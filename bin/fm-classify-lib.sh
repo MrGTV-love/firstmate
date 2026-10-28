@@ -298,15 +298,25 @@ EOF
 # drop an open decision - because a losing writer's offset can only ever be
 # equal to or behind an already-recorded byte position, and the next call
 # re-derives from whatever offset actually landed on disk.
+#
+# The optional timed view uses a separate `.timed` cursor and adds `:timed`
+# to the fold signature, so the ordinary presentation view stays
+# byte-compatible. Timed rows are <key> TAB <verb> TAB <epoch-or-unknown> TAB
+# <note>: the emission-time column comes from the opening line's source
+# [at=<epoch>] tag, and keyless or unstamped openings have unknown age. The
+# column never changes any open/closed rule.
 
-status_open_decisions_incremental() {  # <status-file> [<captured-end-offset>]
+status_open_decisions_incremental() {  # <status-file> [<captured-end-offset>] [timed]
   local f=$1 captured_end=${2:-} cf offset ident open='' trusted_open=''
   local version='' size actual_size cur_ident resolve held chunk chunk_size line cursor_dirty=0
   local target_cursor kind fold_version boundary_rc verb read_rc=0 cold=0
+  local timed=${3:-} timed_note timed_key timed_epoch
+  case "$timed" in ''|timed) ;; *) return 2 ;; esac
   [ -f "$f" ] && [ -r "$f" ] && [ ! -L "$f" ] || return 0
   _fm_status_kind "$f" '' kind
   _fm_open_decisions_fold_signature "$kind" fold_version
   _fm_open_decisions_cursor_path "$f" cf
+  if [ "$timed" = timed ]; then cf="$cf.timed"; fold_version="$fold_version:timed"; fi
   offset=0
   ident=''
   if _fm_open_decisions_checkpoint_parse "$cf"; then
@@ -388,7 +398,22 @@ status_open_decisions_incremental() {  # <status-file> [<captured-end-offset>]
     while IFS= read -r line || [ -n "$line" ]; do
       status_line_verb "$line" verb
       case "$verb" in
-        needs-decision|blocked|done|failed|"$resolve"|"$held")
+        needs-decision|blocked)
+          if [ "$timed" = timed ]; then
+            status_line_note "$line" timed_note
+            while [[ "$timed_note" == *$'\n' ]]; do timed_note=${timed_note%$'\n'}; done
+            timed_epoch=unknown
+            _fm_decision_key_into "$line" '' timed_key || timed_key=''
+            if [ -n "$timed_key" ]; then
+              _fm_status_at_epoch "$line" timed_epoch || timed_epoch=unknown
+            fi
+            _fm_decision_fold_line_into "$open" "$line" "$resolve" "$held" "$kind" open \
+              "$timed_epoch"$'\t'"$timed_note"
+          else
+            _fm_decision_fold_line_into "$open" "$line" "$resolve" "$held" "$kind" open
+          fi
+          ;;
+        done|failed|"$resolve"|"$held")
           _fm_decision_fold_line_into "$open" "$line" "$resolve" "$held" "$kind" open
           ;;
       esac
@@ -616,6 +641,8 @@ status_retire_presentation_task() {  # <state> <task-id> [private-dir]
   if [ ! -e "$state/$task.status" ] && [ ! -L "$state/$task.status" ] \
     && [ ! -e "$state/.$task.open-decisions-cursor" ] \
     && [ ! -L "$state/.$task.open-decisions-cursor" ] \
+    && [ ! -e "$state/.$task.open-decisions-cursor.timed" ] \
+    && [ ! -L "$state/.$task.open-decisions-cursor.timed" ] \
     && [ ! -e "$home_appends" ] && [ ! -L "$home_appends" ] \
     && [ ! -e "$home_appends_lock" ] && [ ! -L "$home_appends_lock" ] \
     && [ ! -e "$signal_marker" ] && [ ! -L "$signal_marker" ] \
@@ -667,6 +694,7 @@ EOF
   fi
   if [ "$rc" -eq 0 ]; then
     rm -f -- "$state/$task.status" "$state/.$task.open-decisions-cursor" \
+      "$state/.$task.open-decisions-cursor.timed" \
       "$home_appends" "$signal_marker" "$heartbeat_marker" "$daemon_marker" || rc=1
     fm_lock_remove_path "$home_appends_lock" 2>/dev/null || true
   fi

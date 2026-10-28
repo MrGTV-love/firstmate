@@ -133,7 +133,8 @@ The watcher and sweep preserve caller relocations rather than synthesizing overr
 While a merge-prune record exists, the poll also starts [`bin/fm-merge-prune.sh`](../bin/fm-merge-prune.sh) `sweep` detached, so a merged task's pool copy is pruned without waiting for a model or a person; [configuration.md](configuration.md#pool-copy-prune-after-a-merge-fm_merge_prune) owns the contract.
 Absorbed wakes advance their suppression markers, log to `state/.watch-triage.log`, and keep the watcher blocking without a queue record or LLM turn.
 Each `fm-wake-drain.sh` presentation runs the same liveness guard as the supervision scripts, so a lapsed watcher chain surfaces even on a turn that only handles queued wakes.
-Routine watcher polling, supervision no-ops, elapsed waiting time, and absorbed benign wakes stay silent.
+Routine watcher polling, supervision no-ops, and absorbed benign wakes stay silent.
+Elapsed waiting time can trigger the optional [open-decision reminders](configuration.md#open-decision-reminders-configopen-decision-reminders).
 A declared external wait or an attended verified captain-held transfer trades that silence for one bounded recheck per pause window, naming the dependency or decision owner; captain-held rechecks follow the posture rule below, and held work remains visible in the return brief.
 Crew status files are append-only wake-event logs, not current-state fields.
 Because of that, a per-wake read of only the latest line can bury an earlier still-open `needs-decision`/`blocked` under later unrelated appends; `fm-wake-drain.sh` prints a separate, fleet-wide OPEN DECISIONS section on every presentation (including the empty-queue path session-start relies on), built through `fm-classify-lib.sh`'s cursor-backed incremental scan so the buried decision keeps surfacing until the authoritative fold closes it.
