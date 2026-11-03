@@ -5,6 +5,7 @@ fm-cursor-primary.test.sh
 fm-daemon-pause-ceiling.test.sh
 fm-daemon.test.sh
 fm-guard-stale-banner.test.sh
+fm-inactive-reconcile-live.test.sh
 fm-inactive-reconcile.test.sh
 fm-landing-loop-train.test.sh
 fm-landing-loop.test.sh
