@@ -39,8 +39,9 @@
 # teardown's own read is the one judge of a silent daemon), an admission refusal
 # (the worker is not finished yet), a
 # landing proof that went stale (the copy's HEAD moved while teardown ran), and a
-# lifecycle action already running. One wake is raised if a task is still not
-# pruned after 24 attempts.
+# lifecycle action already running. At the shared unchanged-input failure bound,
+# the root Main home receives one actionable escalation and retries stop.
+# bin/fm-reap-retention-lib.sh owns the bound, change detection and owner retry.
 #
 # The fallback handles only the two refusal classes that really reach it, which
 # may be false positives that `treehouse destroy` will settle: the ship
@@ -133,9 +134,11 @@
 # that second teardown refuses, the prune backs off and retries it, and only
 # when the retries run out does it raise its one wake.
 #
-# Anything else stays, is never forced or discarded, and raises exactly ONE wake
-# naming the copy and the reason (recorded as sent only once the queue took it). A retained copy is retried silently every six
-# hours in case the cause cleared. The hourly `treehouse prune --all --yes`
+# Anything else stays, is never forced or discarded, and raises one initial wake
+# naming the copy and the reason (recorded as sent only once the queue took it).
+# A retained copy retries every six hours only within its bounded episode;
+# exhaustion escalates to root Main and holds until inputs change or owner retry.
+# The hourly `treehouse prune --all --yes`
 # safety net is not duplicated.
 #
 # A teardown that succeeds and returns the slot to the pool leaves it reset in
@@ -200,6 +203,8 @@ SWEEP_LOCK="$STATE/.merge-prune-sweep.lock"
 . "$SCRIPT_DIR/fm-task-copy-lib.sh"
 # shellcheck source=bin/fm-merge-prune-lib.sh
 . "$SCRIPT_DIR/fm-merge-prune-lib.sh"
+# shellcheck source=bin/fm-reap-retention-lib.sh
+. "$SCRIPT_DIR/fm-reap-retention-lib.sh"
 
 TEARDOWN_BIN="${FM_MERGE_PRUNE_TEARDOWN_BIN:-$SCRIPT_DIR/fm-teardown.sh}"
 CONTROL_BIN="${FM_MERGE_PRUNE_CONTROL_BIN:-$SCRIPT_DIR/fm-control.sh}"
@@ -211,7 +216,6 @@ case "$TEARDOWN_STALL_SECS" in ''|*[!0-9]*|0*) TEARDOWN_STALL_SECS=$(fm_progress
 BACKOFF_START=60
 BACKOFF_CAP=3600
 RETAINED_RETRY=21600
-WAKE_AFTER_ATTEMPTS=24
 
 usage() {
   sed -n '2,/^set -u$/s/^# \{0,1\}//p' "$0" | sed '$d'
@@ -363,6 +367,7 @@ run_teardown() {
 
 # The outcome of a pruned copy: one log line and no wake.
 finish_reaped() {  # <detail>
+  [ -z "${REAP_RECORD:-}" ] || rm -f -- "$REAP_RECORD"
   rm -f -- "$STATE/$ID.merge-prune"
   log_line "reaped: $1"
 }
@@ -370,6 +375,7 @@ finish_reaped() {  # <detail>
 # Teardown completed and kept the copy on purpose: nothing of it is the prune's
 # to remove, so the record goes with one log line and no wake.
 finish_kept() {  # <detail> <why>
+  [ -z "${REAP_RECORD:-}" ] || rm -f -- "$REAP_RECORD"
   rm -f -- "$STATE/$ID.merge-prune"
   log_line "reaped: $1; teardown kept the copy: $2"
 }
@@ -385,11 +391,16 @@ backoff() {  # <detail>: a transient outcome, silent until the attempt limit
   R_STATE=pending
   R_REASON=$1
   R_NEXT=$((NOW + delay))
-  if [ "$R_ATTEMPTS" -ge "$WAKE_AFTER_ATTEMPTS" ]; then
-    raise_wake "check: merge-prune $ID still not pruned after $R_ATTEMPTS attempts: $(clean_detail "$1")"
+  fm_reap_retention_fail "$1" "$R_ATTEMPTS" || log_line "retention escalation could not be recorded or delivered"
+  if [ "$R_ATTEMPTS" -ge "$FM_REAP_RETENTION_LIMIT" ]; then
+    R_STATE=escalated
   fi
   rec_save "$ID" || true
-  log_line "retry in ${delay}s (attempt $R_ATTEMPTS): $1"
+  if [ "$R_STATE" = escalated ]; then
+    log_line "retry bound reached (attempt $R_ATTEMPTS); retries stopped: $1"
+  else
+    log_line "retry in ${delay}s (attempt $R_ATTEMPTS): $1"
+  fi
 }
 
 # The one wake of a task. It is recorded as sent only after the queue took it, so
@@ -414,6 +425,10 @@ retain() {  # <copy> <reason>
   R_COPY=$copy
   R_NEXT=$((NOW + RETAINED_RETRY))
   raise_wake "check: merge-prune kept $copy for $ID: $(clean_detail "$reason")"
+  fm_reap_retention_fail "$reason" "$R_ATTEMPTS" || log_line "retention escalation could not be recorded or delivered"
+  if [ "$R_ATTEMPTS" -ge "$FM_REAP_RETENTION_LIMIT" ]; then
+    R_STATE=escalated
+  fi
   rec_save "$ID" || true
   if [ "$changed" = 1 ]; then
     log_line "retained $copy: $reason"
@@ -928,6 +943,38 @@ cmd_arm() {  # <task-id> [--run]
   exit 0
 }
 
+retention_ready() {  # <explicit-owner-retry: 0|1>
+  local copy project occupancy
+  copy=$(fm_meta_get "$META" worktree)
+  [ -n "$copy" ] || copy=$R_COPY
+  project=$(fm_meta_get "$META" project)
+  [ -n "$project" ] || project=$R_PROJECT
+  occupancy=$(lsof -a -d cwd +D "$copy" -t 2>/dev/null || true)
+  fm_reap_retention_begin merge-prune "$ID" "$copy" "$occupancy" "$STATE" \
+    "$project/.git" "$copy/../../treehouse-state.json" "$copy/../.fm-slot-owner" || return 1
+  if [ ! -f "$REAP_RECORD" ]; then
+    if [ "$R_STATE" = escalated ]; then
+      # Removing the episode record is the owner's explicit retry action.
+      R_ATTEMPTS=0 R_NEXT=0 R_STATE=pending
+    elif [ "$R_ATTEMPTS" -ge "$FM_REAP_RETENTION_LIMIT" ]; then
+      # Upgrade an already-exhausted legacy record without one more teardown.
+      fm_reap_retention_fail "$R_REASON" "$R_ATTEMPTS" || true
+    fi
+  fi
+  if [ "$REAP_CHANGED" = 1 ] || { [ "$1" = 1 ] && [ "$REAP_ATTEMPTS" -ge "$FM_REAP_RETENTION_LIMIT" ]; }; then
+    REAP_ATTEMPTS=0 REAP_SENT=0 REAP_REASON=
+    R_ATTEMPTS=0 R_NEXT=0 R_STATE=pending
+    fm_reap_retention_save || return 1
+    rec_save "$ID" || return 1
+  fi
+  if fm_reap_retention_stopped; then
+    R_STATE=escalated R_NEXT=0
+    rec_save "$ID" || true
+    return 1
+  fi
+  return 0
+}
+
 cmd_run() {  # <task-id> [--now]
   local id=${1:-} force=0 pr
   [ "${2:-}" != --now ] || force=1
@@ -947,6 +994,7 @@ cmd_run() {  # <task-id> [--now]
   fi
   if [ "$R_RETURNED" = 1 ] && [ -n "$R_COPY" ] && { [ ! -f "$META" ] || [ -L "$META" ]; }; then
     # Teardown finished and returned the slot; only the removal of its copy is left.
+    retention_ready "$force" || exit 0
     [ "$force" = 1 ] || [ "$NOW" -ge "$R_NEXT" ] || exit 0
     if [ -e "$R_COPY" ]; then
       remove_returned "$R_COPY" "$R_PROJECT" "teardown completed"
@@ -966,6 +1014,7 @@ cmd_run() {  # <task-id> [--now]
     rm -f -- "$STATE/$ID.merge-prune"
     exit 0
   fi
+  retention_ready "$force" || exit 0
   [ "$force" = 1 ] || [ "$NOW" -ge "$R_NEXT" ] || exit 0
   attempt
   exit 0
@@ -983,6 +1032,16 @@ cmd_sweep() {
     valid_id "$id" || continue
     [ "$started" -lt 3 ] || break
     rec_load "$id" || { rm -f -- "$rec"; continue; }
+    if [ "$R_STATE" = escalated ]; then
+      # Exhausted records must not consume the three real-attempt slots.
+      ID=$id META="$STATE/$id.meta"
+      fm_lock_try_acquire "$STATE/.merge-prune-$id.lock" || continue
+      if ! retention_ready 0; then
+        fm_lock_release "$STATE/.merge-prune-$id.lock" || true
+        continue
+      fi
+      fm_lock_release "$STATE/.merge-prune-$id.lock" || true
+    fi
     [ "$NOW" -ge "$R_NEXT" ] || continue
     started=$((started + 1))
     FM_HOME="$FM_HOME" "$SCRIPT_DIR/fm-merge-prune.sh" run "$id" </dev/null >/dev/null 2>&1 || true

@@ -3032,6 +3032,83 @@ test_flaky_contention_retries_through_the_sweep() {
   pass "the sweep retries a contended task on a later tick and finishes it"
 }
 
+test_merge_retention_full_default_bound() {
+  local n before
+  make_world
+  mkdir -p "$W/main/state"
+  printf 'schema=fm-secondmate-parent.v1\nroute=local\nparent_home=%s\n' "$W/main" > "$HOME_DIR/.fm-secondmate-parent"
+  printf 'lock\n' > "$W/stub.mode"
+  prune arm t1 >/dev/null 2>&1
+  for n in {1..24}; do prune run t1 --now >/dev/null 2>&1; done
+  before=$(stub_calls)
+  set_rec t1 next_at 0
+  prune run t1 >/dev/null 2>&1
+  [ "$(stub_calls)" = "$before" ] || fail "a failed proof retried beyond the production bound"
+  [ "$before" = 24 ] || fail "the production bound did not allow its full 24 attempts"
+  [ "$(grep -c 'reap-retention:' "$W/main/state/.wake-queue" 2>/dev/null)" = 1 ] || fail "the production bound did not escalate to root Main"
+  [ -e "$COPY" ] && [ "$(destroy_calls)" = 0 ] || fail "bounded retries removed a held copy"
+  pass "24 real failed merge attempts escalate once, and attempt 25 does not run"
+}
+
+test_exhausted_merge_retries_notification_not_teardown() {
+  local record before
+  make_world
+  mkdir -p "$W/main/state/.wake-queue"
+  printf 'schema=fm-secondmate-parent.v1\nroute=local\nparent_home=%s\n' "$W/main" > "$HOME_DIR/.fm-secondmate-parent"
+  printf 'lock\n' > "$W/stub.mode"
+  prune arm t1 >/dev/null 2>&1
+  set_rec t1 attempts 23
+  prune run t1 --now >/dev/null 2>&1
+  record=$(find "$STATE/reap-retention/merge-prune" -type f | head -1)
+  [ "$(sed -n 's/^sent=//p' "$record")" = 0 ] || fail "a refused notification was marked delivered"
+  before=$(stub_calls)
+  rmdir "$W/main/state/.wake-queue"
+  prune run t1 >/dev/null 2>&1
+  prune run t1 >/dev/null 2>&1
+  [ "$(stub_calls)" = "$before" ] || fail "notification repair retried teardown"
+  [ "$(grep -c 'reap-retention:' "$W/main/state/.wake-queue")" = 1 ] || fail "notification repair did not deliver exactly once"
+  pass "an exhausted merge retries failed root notification only, never teardown"
+}
+
+test_bounded_retention_escalates_to_root_and_resumes_on_change() {
+  local record before
+  make_world
+  mkdir -p "$W/main/state"
+  printf 'schema=fm-secondmate-parent.v1\nroute=local\nparent_home=%s\n' "$W/main" > "$HOME_DIR/.fm-secondmate-parent"
+  printf 'unknown-new\n' > "$W/stub.mode"
+  go
+  record=$(find "$STATE/reap-retention/merge-prune" -type f 2>/dev/null | head -1)
+  [ -n "$record" ] || fail "no durable retention episode"
+  sed 's/^attempts=.*/attempts=23/' "$record" > "$W/episode" && mv "$W/episode" "$record"
+  set_rec t1 attempts 23
+  go
+  [ "$(sed -n 's/^attempts=//p' "$record")" = 24 ] || fail "the bound was not reached"
+  before=$(stub_calls)
+  printf 'worktree=%s\n' "$W/unrelated" > "$STATE/other-task.meta"
+  printf 'working: unrelated\n' > "$STATE/other-task.status"
+  set_rec t1 next_at 0
+  prune sweep >/dev/null 2>&1
+  [ "$(stub_calls)" = "$before" ] || fail "an exhausted unchanged episode retried teardown"
+  [ "$(grep -c 'reap-retention:' "$W/main/state/.wake-queue")" = 1 ] || fail "root Main did not receive exactly one escalation"
+  grep -F "$COPY" "$W/main/state/.wake-queue" | grep -F 'task=t1' | grep -F 'REFUSED: a refusal text that teardown did not have when this list was written' | grep -q 'clears=' || fail "escalation lacks task, copy, proof or clearing step"
+  printf 'changed\n' >> "$COPY/README.md"
+  prune run t1 >/dev/null 2>&1
+  [ "$(sed -n 's/^attempts=//p' "$record")" = 1 ] || fail "changed inputs did not start a fresh count"
+  [ -e "$COPY" ] && [ "$(destroy_calls)" = 0 ] || fail "retention weakened removal proofs"
+  sed 's/^attempts=.*/attempts=23/' "$record" > "$W/episode" && mv "$W/episode" "$record"
+  set_rec t1 attempts 23
+  go
+  [ "$(grep -c 'reap-retention:' "$W/main/state/.wake-queue")" = 2 ] || fail "a second exhausted episode did not escalate"
+  before=$(stub_calls)
+  prune run t1 --now >/dev/null 2>&1
+  [ "$(stub_calls)" = "$((before + 1))" ] && [ "$(sed -n 's/^attempts=//p' "$record")" = 1 ] || fail "explicit owner retry did not start a fresh proof attempt"
+  printf 'ok\n' > "$W/stub.mode"
+  git -C "$COPY" checkout -q -- README.md
+  prune run t1 --now >/dev/null 2>&1
+  [ ! -e "$COPY" ] || fail "owner retry did not reap a now-proven copy"
+  pass "bounded merge retention escalates to root Main, stops retrying and resets on input change"
+}
+
 test_backoff_doubles_to_a_cap_and_wakes_once() {
   local want got
   make_world
@@ -3825,6 +3902,9 @@ ALL_TESTS=(
   test_silent_teardown_is_stopped_and_retried
   test_flaky_contention_retries_through_the_sweep
   test_backoff_doubles_to_a_cap_and_wakes_once
+  test_bounded_retention_escalates_to_root_and_resumes_on_change
+  test_merge_retention_full_default_bound
+  test_exhausted_merge_retries_notification_not_teardown
   test_sweep_runs_only_due_records_and_at_most_three
   test_fallback_removes_a_clean_pushed_unused_scratch_copy
   test_fallback_keeps_a_changed_file

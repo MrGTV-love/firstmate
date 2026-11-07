@@ -3053,9 +3053,88 @@ test_help_and_bad_calls() {
   pass "help carries the hourly command and bad calls are refused"
 }
 
+test_sweep_retention_full_default_bound() {
+  local n before copy
+  make_world full-retention-bound
+  mkdir -p "$W/main/state"
+  printf 'schema=fm-secondmate-parent.v1\nroute=local\nparent_home=%s\n' "$W/main" > "$HOMED/.fm-secondmate-parent"
+  add_copy dirty
+  copy=$(copy_path dirty)
+  printf 'dirty\n' >> "$copy/README.md"
+  for n in {1..24}; do run_sweep --apply; [ "$RC" = 0 ] || fail "failed apply: $OUT"; done
+  before=$(grep -c ' status ' "$W/git.log")
+  run_sweep --apply
+  [ "$(grep -c ' status ' "$W/git.log")" = "$before" ] || fail "a failed proof retried beyond the production bound"
+  [ "$before" = 24 ] || fail "the production bound did not allow its full 24 attempts"
+  [ "$(grep -c 'reap-retention:' "$W/main/state/.wake-queue" 2>/dev/null)" = 1 ] || fail "the production bound did not escalate to root Main"
+  [ -d "$copy" ] || fail "bounded retries removed a held copy"
+  pass "24 real failed sweep attempts escalate once, and attempt 25 does not run"
+}
+
+test_exhausted_sweep_retries_notification_not_proofs() {
+  local record before
+  make_world failed-retention-notification
+  mkdir -p "$W/main/state/.wake-queue"
+  printf 'schema=fm-secondmate-parent.v1\nroute=local\nparent_home=%s\n' "$W/main" > "$HOMED/.fm-secondmate-parent"
+  add_copy dirty
+  printf 'dirty\n' >> "$(copy_path dirty)/README.md"
+  run_sweep --apply
+  record=$(find "$HOMED/state/reap-retention/copy-sweep" -type f | head -1)
+  sed 's/^attempts=.*/attempts=23/' "$record" > "$W/episode" && mv "$W/episode" "$record"
+  run_sweep --apply
+  [ "$(sed -n 's/^sent=//p' "$record")" = 0 ] || fail "a refused notification was marked delivered"
+  before=$(grep -c ' status ' "$W/git.log")
+  rmdir "$W/main/state/.wake-queue"
+  run_sweep --apply
+  run_sweep --apply
+  [ "$(grep -c ' status ' "$W/git.log")" = "$before" ] || fail "notification repair retried removal proofs"
+  [ "$(grep -c 'reap-retention:' "$W/main/state/.wake-queue")" = 1 ] || fail "notification repair did not deliver exactly once"
+  pass "an exhausted sweep retries failed root notification only, never removal proofs"
+}
+
+test_bounded_retention_escalates_and_resets() {
+  local copy record before
+  make_world bounded-retention
+  mkdir -p "$W/main/state"
+  printf 'schema=fm-secondmate-parent.v1\nroute=local\nparent_home=%s\n' "$W/main" > "$HOMED/.fm-secondmate-parent"
+  add_copy dirty
+  copy=$(copy_path dirty)
+  printf 'not landed\n' >> "$copy/README.md"
+  run_sweep --apply
+  record=$(find "$HOMED/state/reap-retention/copy-sweep" -type f 2>/dev/null | head -1)
+  [ -n "$record" ] || fail "no durable retention episode"
+  sed 's/^attempts=.*/attempts=23/' "$record" > "$W/episode" && mv "$W/episode" "$record"
+  run_sweep --apply
+  [ "$(sed -n 's/^attempts=//p' "$record")" = 24 ] || fail "the bound was not reached"
+  before=$(grep -c ' status ' "$W/git.log")
+  printf 'worktree=%s\n' "$W/unrelated" > "$HOMED/state/other-task.meta"
+  printf 'working: unrelated\n' > "$HOMED/state/other-task.status"
+  run_sweep --apply
+  [ "$(grep -c ' status ' "$W/git.log")" = "$before" ] || fail "an exhausted unchanged copy reran its proof"
+  [ "$(grep -c 'reap-retention:' "$W/main/state/.wake-queue")" = 1 ] || fail "root Main did not receive exactly one escalation"
+  grep -F "$copy" "$W/main/state/.wake-queue" | grep -F 'task=unrecorded' | grep -F 'uncommitted or untracked path(s)' | grep -q 'clears=' || fail "escalation lacks task, copy, exact proof or clearing step"
+  printf 'changed again\n' >> "$copy/README.md"
+  run_sweep --apply
+  [ "$(sed -n 's/^attempts=//p' "$record")" = 1 ] || fail "changed inputs did not start a fresh count"
+  [ -d "$copy" ] || fail "dirty copy was removed"
+  sed 's/^attempts=.*/attempts=23/' "$record" > "$W/episode" && mv "$W/episode" "$record"
+  run_sweep --apply
+  [ "$(grep -c 'reap-retention:' "$W/main/state/.wake-queue")" = 2 ] || fail "a second exhausted episode did not escalate"
+  rm -f "$record"
+  run_sweep --apply
+  [ "$(sed -n 's/^attempts=//p' "$record")" = 1 ] || fail "explicit owner retry did not start a fresh proof attempt"
+  git -C "$copy" checkout -q -- README.md
+  run_sweep --apply
+  [ ! -d "$copy" ] || fail "now-proven copy was not reaped"
+  pass "bounded sweep retention escalates to root Main, stops proofs and resets on input change"
+}
+
 # FM_TEST_ONLY=<function> runs one case, which keeps a mutation proof quick.
 fm_test_only
 
+test_bounded_retention_escalates_and_resets
+test_sweep_retention_full_default_bound
+test_exhausted_sweep_retries_notification_not_proofs
 test_report_lists_every_copy_and_changes_nothing
 test_live_nested_copies_are_named_once_with_age_and_left_untouched
 test_a_lock_probe_cut_by_the_time_bound_reads_unknown_never_directory

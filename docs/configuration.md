@@ -749,7 +749,7 @@ So a job in the task's terminal pane (tmux or herdr) whose working directory is 
 A refusal that only means "not now" is retried on later ticks and says nothing.
 That covers the task lease or project lock held by another actor, a teardown stopped because it went silent, a teardown that exits 75 because a no-mistakes read it needed went silent, a worker that is not finished yet, a landing proof that went stale because the copy's HEAD moved while teardown ran, and another lifecycle action already running.
 The retry waits 60 seconds, then doubles up to 3600 seconds.
-One wake is raised if the task is still not pruned after 24 attempts.
+An exhausted retry episode escalates once to the root Main home and stops retrying the unchanged copy; [`bin/fm-reap-retention-lib.sh`](../bin/fm-reap-retention-lib.sh) owns the shared bound, input-change detection and explicit owner retry.
 
 The fallback handles only the two refusal classes that really reach it.
 Those are the ship deliverable reported as not landed (the case that matters is a squash merge, which `treehouse destroy` counts as merged) and a closeout driver that reports the exact tree of a nested copy as not covered.
@@ -827,9 +827,9 @@ A process table (`ps`) or open-file listing (`lsof`) that fails also counts as a
 
 Anything else stays: an unpushed commit, a changed or untracked file, unique ignored files, a live process, a copy that is not a pool slot of the task's project, a pool slot that another task has claimed, a teardown refusal that is not a known landing refusal, a task whose PR is not a `https://github.com/<owner>/<repo>/pull/<n>` URL, work that is pushed but not merged, which the fallback proves itself before it stops anything (ending the pane's idle shell returns the slot to the pool, reset to the default branch, so `treehouse destroy` would no longer see it as unmerged), or a destroy that fails, including the removal of a copy that teardown returned.
 It is never forced or discarded.
-Exactly one wake names the copy and the reason, and the record is retried silently every six hours in case the cause clears.
+Exactly one initial wake names the copy and the reason, and retained copies retry silently every six hours only within the bounded episode.
 The wake is recorded as sent only after the wake queue took it, so a failed append is raised again by the next attempt.
-Each outcome is one line in `data/<id>/merge-prune.log`; a pruned copy raises no wake, and only a copy that stays raises its one wake, `check: merge-prune kept <copy> for <id>: <reason>`; the prune never writes to the task's status file.
+Each outcome is one line in `data/<id>/merge-prune.log`; a pruned copy raises no wake, and a copy that stays raises its initial wake, `check: merge-prune kept <copy> for <id>: <reason>`; the prune never writes to the task's status file.
 The hourly `treehouse prune --all --yes` safety net is unchanged, and the prune does not alter what teardown itself preserves or refuses: the fallback acts only after teardown has refused, and the removal of a returned copy only after teardown has returned it.
 `bin/fm-merge-prune.sh`'s header owns the exact mechanics; `tests/fm-merge-prune.test.sh` covers them against a fake pool and a stand-in `treehouse`.
 
@@ -2389,6 +2389,7 @@ The wake line carries the count and five copies in all, new copies first and the
 No budget gates it, so it still fires when both budgets are `off`.
 The script header owns what the sweep reads, its classes, the proofs behind `--apply`, and every case it holds back.
 It also owns sizing and the size cache, the load guard and its skip-streak wake, the budget wake and its record, the live-copy fact and its record, and how `check` stays inside the watcher's timeout.
+Unchanged failed-proof retries in `--apply` use the same bounded root-Main escalation contract as merge-prune, owned by [`bin/fm-reap-retention-lib.sh`](../bin/fm-reap-retention-lib.sh); this does not change any removal proof or the observational report/check paths.
 `bin/fm-copy-sweep.sh --help` prints that header.
 The first run on a home is `bin/fm-copy-sweep.sh` with no flag: it removes nothing, moves no ref, touches no worktree, and lists every copy with its class and reason.
 Its content proof is the one `--apply` uses, and that proof can add Git objects to the object store.

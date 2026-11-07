@@ -68,6 +68,12 @@
 #                      changing, so the copy is not idle. It gets no new preserve
 #                      and no driver call, and each run reports it with the reason,
 #                      until a run sees the same fingerprint as the run before.
+#   RETRY-STOPPED      --apply's unchanged copy at the shared retry bound. Root
+#                      Main receives the exact proof and a clearing step once;
+#                      no classifier, plan, preserve or removal retry runs until
+#                      inputs change or the owner removes its episode record.
+#                      bin/fm-reap-retention-lib.sh owns the shared contract.
+#                      Report/check stay observational and do not advance it.
 #   DEFERRED           --apply's otherwise qualifying locked copy after the
 #                      per-run locked release cap is reached, eligible next run.
 #   REAPABLE-PROVEN    clean, HEAD contained in a remote branch (the whole-slot
@@ -353,6 +359,8 @@ MAX_LINE=1600
 . "$SCRIPT_DIR/fm-line-cap-lib.sh"
 # shellcheck source=bin/fm-check-lib.sh
 . "$SCRIPT_DIR/fm-check-lib.sh"
+# shellcheck source=bin/fm-reap-retention-lib.sh
+. "$SCRIPT_DIR/fm-reap-retention-lib.sh"
 
 usage() {
   sed -n '2,/^set -u$/{/^set -u$/d;s/^# \{0,1\}//;p;}' "$0"
@@ -1289,6 +1297,32 @@ record_live_nested_copy() {  # <copy> <clone>
   LIVE_NESTED_ROWS="$LIVE_NESTED_ROWS$secs"$'\t'"$copy"$'\t'"${owner%.meta}"$'\t'"$age"$'\t'"$source"$'\n'
 }
 
+sweep_retention_begin() {  # <copy> <clone>
+  local task
+  task=$(printf '%s' "$LIVE_TASK_COPIES" | awk -F '\t' -v c="$1" 'index(c, $1 "/") == 1 || c == $1 { sub(/[.]meta$/, "", $2); print $2; exit }')
+  fm_reap_retention_begin copy-sweep "${task:-unrecorded}" "$1" "$PROC_OK:$(process_inside "$1")" \
+    "${FM_LOCAL_FIRSTMATE_STATES[@]}" "$2/.git" "$(retained_receipt "$1")" "$(waiting_record "$1")" || return 1
+}
+
+sweep_retention_ready() {  # <copy> <clone>
+  sweep_retention_begin "$@" || return 1
+  ! fm_reap_retention_stopped
+}
+
+account_retention() {
+  local container pool clone copy class kib reason failure
+  while IFS=$'\t' read -r container pool clone copy class kib reason; do
+    [ -n "$copy" ] || continue
+    case "$class" in DEFERRED|RETRY-STOPPED) continue ;; esac
+    failure=$(printf '%s' "$REMOVAL_REPORT" | awk -F '\t' -v c="$copy" '$2 == c && ($1 == "FAILED" || $1 == "SKIPPED" || $1 == "KEPT") { print $3; exit }')
+    case "$class" in
+      REAPABLE-PROVEN|REAPABLE-DRIVER) [ -n "$failure" ] || continue ;;
+    esac
+    sweep_retention_begin "$copy" "$clone" || return 1
+    fm_reap_retention_fail "${failure:-$class: $reason}" || return 1
+  done <<< "$COPIES"
+}
+
 scan_clone() {  # <pool> <container> <clone>
   local pool=$1 container=$2 clone=$3 copy nested
   if ! nested=$(list_nested "$clone"); then
@@ -1304,6 +1338,9 @@ scan_clone() {  # <pool> <container> <clone>
     if [ "$SCAN_MODE" = check ]; then
       CLASS=UNCLASSIFIED
       REASON="check does not classify; run bin/fm-copy-sweep.sh for the class"
+    elif [ "$SCAN_MODE" = apply ] && ! sweep_retention_ready "$copy" "$clone"; then
+      CLASS=RETRY-STOPPED
+      REASON="${REAP_REASON:-retention inputs could not be read}; retries stopped; owner Main; record=$REAP_RECORD"
     else
       classify "$copy" "$clone" "$pool" "$container"
     fi
@@ -1830,6 +1867,9 @@ apply_removals() {
       REMOVAL_REPORT="${REMOVAL_REPORT}FAILED"$'\t'"$copy"$'\t'"removed but its retention receipt could not be cleared"$'\n'
     fi
     receipt=$(waiting_record "$copy") && rm -f -- "$receipt" 2>/dev/null
+    if sweep_retention_begin "$copy" "$clone"; then
+      rm -f -- "$REAP_RECORD"
+    fi
     REMOVED_COUNT=$((REMOVED_COUNT + 1))
     gone="$gone$copy"$'\n'
     preserved=0
@@ -2162,7 +2202,7 @@ print_report() {  # <mode>
     printf 'note: %s\n' "$line"
   done <<< "$NOTES"
   [ "$SCAN_CUT" != 1 ] || printf 'note: the scan stopped at its time bound; unmeasured copies show ? GiB\n'
-  for class in REAPABLE-PROVEN REAPABLE-DRIVER PENDING-DRIVER WAITING DEFERRED HELD-LIVE-TASK HELD-LOCKED HELD-UNPUSHED HELD-DIRTY ORPHAN-NO-RECORD; do
+  for class in REAPABLE-PROVEN REAPABLE-DRIVER PENDING-DRIVER WAITING DEFERRED RETRY-STOPPED HELD-LIVE-TASK HELD-LOCKED HELD-UNPUSHED HELD-DIRTY ORPHAN-NO-RECORD; do
     count=$(printf '%s\n' "$COPIES" | awk -F '\t' -v c="$class" '$5 == c { n++ } END { print n + 0 }')
     printf 'summary: %s=%s\n' "$class" "$count"
   done
@@ -2331,6 +2371,7 @@ run_sweep() {  # report|apply|check
   REMOVAL_REPORT=
   if [ "$mode" = apply ]; then
     apply_removals
+    account_retention || { echo 'fm-copy-sweep: retention accounting or root Main escalation failed' >&2; rc=1; }
     [ "$FAILED_COUNT" -eq 0 ] || rc=1
   fi
   evaluate_budgets
