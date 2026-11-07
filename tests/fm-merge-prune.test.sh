@@ -3057,8 +3057,9 @@ test_merge_age_bound_stops_before_more_proofs_and_keeps_the_first_clock() {
   [ "$(rec_field t1 attempts)" = 1 ] && [ "$(grep -c 'reap-retention:' "$W/main/state/.wake-queue")" = 2 ] || fail "changed inputs did not get one fresh assessment and immediate age-bound escalation"
   printf 'ok\n' > "$W/stub.mode"
   git -C "$COPY" checkout -q -- README.md
-  prune run t1 --now >/dev/null 2>&1
+  prune run t1 >/dev/null 2>&1
   [ ! -e "$COPY" ] || fail "age expiry blocked a now-proven copy from completing"
+  [ "$(grep -c 'reap-retention:' "$W/main/state/.wake-queue")" = 2 ] || fail "healthy post-expiry completion added an escalation"
 
   make_world
   mkdir -p "$W/main/state"
@@ -3115,6 +3116,117 @@ PY
     [ "$(stub_calls)" = "$before" ] && [ "$(grep -c 'reap-retention:' "$W/main/state/.wake-queue")" = 1 ] || fail "$history legacy stop was not durable"
   done
   pass "legacy first-refusal evidence or missing history escalates without replaying a spent attempt"
+}
+
+test_reported_legacy_cases_ignore_stale_sent_but_keep_durable_delivery() {
+  local attempts record before first stamp repeat
+  for attempts in 56 12; do
+    make_world
+    mkdir -p "$W/main/state"
+    printf 'schema=fm-secondmate-parent.v1\nroute=local\nparent_home=%s\n' "$W/main" > "$HOME_DIR/.fm-secondmate-parent"
+    printf 'unknown-new\n' > "$W/stub.mode"
+    go
+    record=$(find "$STATE/reap-retention/merge-prune" -type f | head -1)
+    rm "$record"
+    set_rec t1 attempts "$attempts"
+    set_rec t1 state retained
+    set_rec t1 retention_clock 0
+    set_rec t1 reason 'REFUSED: automatic reap ineligible: parked: paused'
+    # Only the 12-attempt example reports this bit. The other value is a
+    # controlled fixture input, not a claim about the attempt-56 source log.
+    if [ "$attempts" = 12 ]; then set_rec t1 wake_sent 1; else set_rec t1 wake_sent 0; fi
+    first=$((NOW - 172800))
+    stamp=$(python3 - "$first" <<'PY'
+from datetime import datetime, timezone
+import sys
+print(datetime.fromtimestamp(int(sys.argv[1]), timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'))
+PY
+)
+    printf '%s retained %s: REFUSED: automatic reap ineligible: parked: paused\n' "$stamp" "$COPY" > "$DATA/t1/merge-prune.log"
+    before=$(stub_calls)
+    prune sweep >/dev/null 2>&1
+    [ "$(stub_calls)" = "$before" ] && [ -d "$COPY" ] || fail "legacy $attempts replayed teardown or removed its copy"
+    [ "$(grep -c 'reap-retention:' "$W/main/state/.wake-queue")" = 1 ] || fail "legacy $attempts did not reach root Main exactly once"
+    grep -F "$COPY" "$W/main/state/.wake-queue" | grep -q 'proof=REFUSED: automatic reap ineligible: parked: paused' || fail "legacy $attempts did not name the actual saved proof"
+    for ((repeat=0; repeat<3; repeat++)); do prune run t1 >/dev/null 2>&1; done
+    [ "$(stub_calls)" = "$before" ] && [ "$(grep -c 'reap-retention:' "$W/main/state/.wake-queue")" = 1 ] || fail "durable legacy $attempts delivery was duplicated"
+  done
+  pass "separate attempt-56 and stale-sent retained-12 cases escalate once without replaying cleanup"
+}
+
+test_merge_clock_transitions_distinguish_owner_retry_and_new_copy() {
+  local record first current before after
+  make_world
+  mkdir -p "$W/main/state"
+  printf 'schema=fm-secondmate-parent.v1\nroute=local\nparent_home=%s\n' "$W/main" > "$HOME_DIR/.fm-secondmate-parent"
+  printf 'unknown-new\n' > "$W/stub.mode"
+  go
+  record=$(find "$STATE/reap-retention/merge-prune" -type f | head -1)
+  first=$((NOW - 82800))
+  sed "s/^first_refused_at=.*/first_refused_at=$first/" "$record" > "$W/episode" && mv "$W/episode" "$record"
+  go
+  [ "$(rec_field t1 attempts)" = 2 ] || fail "pre-bound fixture did not accumulate failures"
+  printf 'changed but retained\n' >> "$COPY/README.md"
+  prune run t1 >/dev/null 2>&1
+  [ "$(rec_field t1 attempts)" = 1 ] && grep -q "^first_refused_at=$first$" "$record" && [ ! -s "$W/main/state/.wake-queue" ] || fail "pre-bound input change failed to reset count while preserving clock"
+  first=$((NOW - 86401))
+  sed "s/^first_refused_at=.*/first_refused_at=$first/" "$record" > "$W/episode" && mv "$W/episode" "$record"
+  prune run t1 >/dev/null 2>&1
+  prune run t1 --now >/dev/null 2>&1
+  [ "$(rec_field t1 attempts)" = 1 ] || fail "aged owner retry did not reset its assessment count"
+  grep -q "^first_refused_at=$first$" "$record" || fail "aged owner retry restarted its first-refusal clock"
+  [ "$(grep -c 'reap-retention:' "$W/main/state/.wake-queue")" = 2 ] || fail "aged owner retry did not immediately escalate its new failure"
+  mv "$COPY" "$W/replaced-copy"
+  cp -R "$W/replaced-copy" "$COPY"
+  before=$(date +%s)
+  prune run t1 >/dev/null 2>&1
+  after=$(date +%s)
+  current=$(sed -n 's/^first_refused_at=//p' "$record")
+  [ "$current" -ge "$before" ] && [ "$current" -le "$after" ] && [ "$(rec_field t1 attempts)" = 1 ] || fail "a replacement directory inherited the old clock or count"
+  [ "$(grep -c 'reap-retention:' "$W/main/state/.wake-queue")" = 2 ] || fail "the new copy inherited the old copy's expiry"
+  sed "s/^first_refused_at=.*/first_refused_at=$first/" "$record" > "$W/episode" && mv "$W/episode" "$record"
+  prune run t1 >/dev/null 2>&1
+  rm "$record"
+  before=$(date +%s)
+  prune run t1 >/dev/null 2>&1
+  after=$(date +%s)
+  current=$(sed -n 's/^first_refused_at=//p' "$record")
+  [ "$current" -ge "$before" ] && [ "$current" -le "$after" ] && [ "$(rec_field t1 attempts)" = 1 ] || fail "explicit record clear did not start a genuinely new clock"
+  [ "$(grep -c 'reap-retention:' "$W/main/state/.wake-queue")" = 3 ] && [ -d "$COPY" ] || fail "owner rearm bypassed a proof or inherited expiry"
+  pass "ordinary changes and owner --now preserve age; replacement and explicit clear start a new clock"
+}
+
+test_two_merge_copies_expire_together_without_omitting_an_owner_entry() {
+  local second record first before repeat
+  make_world
+  mkdir -p "$W/main/state" "$POOL/pool1/2"
+  printf 'schema=fm-secondmate-parent.v1\nroute=local\nparent_home=%s\n' "$W/main" > "$HOME_DIR/.fm-secondmate-parent"
+  second="$POOL/pool1/2/repo"
+  git -C "$W/project" worktree add -q --detach "$second" origin/main
+  mk_task t2 "$second"
+  printf 'unknown-new\n' > "$W/stub.mode"
+  go
+  prune arm t2 >/dev/null 2>&1
+  prune run t2 --now >/dev/null 2>&1
+  first=$((NOW - 86401))
+  for record in "$STATE/reap-retention/merge-prune"/*; do
+    sed "s/^first_refused_at=.*/first_refused_at=$first/" "$record" > "$W/episode" && mv "$W/episode" "$record"
+  done
+  set_rec t1 next_at 0
+  set_rec t2 next_at 0
+  before=$(stub_calls)
+  prune sweep >/dev/null 2>&1
+  [ "$(stub_calls)" = "$before" ] && [ -d "$COPY" ] && [ -d "$second" ] || fail "simultaneous expiry reran cleanup or removed a copy"
+  [ "$(grep -Fc "$COPY" "$W/main/state/.wake-queue")" = 1 ] && [ "$(grep -Fc "$second" "$W/main/state/.wake-queue")" = 1 ] || fail "simultaneous expiry omitted or duplicated a copy"
+  grep -F "$COPY" "$W/main/state/.wake-queue" | grep -q 'task=t1' || fail "first copy lost its owning task"
+  grep -F "$second" "$W/main/state/.wake-queue" | grep -q 'task=t2' || fail "second copy lost its owning task"
+  for ((repeat=0; repeat<3; repeat++)); do
+    set_rec t1 next_at 0
+    set_rec t2 next_at 0
+    prune sweep >/dev/null 2>&1
+  done
+  [ "$(grep -Fc "$COPY" "$W/main/state/.wake-queue")" = 1 ] && [ "$(grep -Fc "$second" "$W/main/state/.wake-queue")" = 1 ] && [ "$(stub_calls)" = "$before" ] || fail "simultaneous stopped copies were retried or re-escalated"
+  pass "simultaneous expiry covers both copies and task owners exactly once"
 }
 
 test_recovered_lease_keeps_the_same_reap_proofs() {
@@ -3191,6 +3303,7 @@ SH
   prune run t1 >/dev/null 2>&1
   [ "$(stub_calls)" = "$before" ] || fail "sent-state repair retried teardown"
   [ "$(grep -c 'reap-retention:' "$W/main/state/.wake-queue" || true)" = 0 ] || fail "sent-state failure duplicated an already-consumed owner event"
+  [ "$(grep -c 'reap-retention:' "$W/consumed-queue")" = 1 ] || fail "the consumed owner queue contains a duplicate or missing event"
   [ "$(sed -n 's/^sent=//p' "$record")" = 1 ] || fail "durable delivery was not recovered"
   pass "merge publication survives sent-state failure and owner-queue rotation without another event"
 }
@@ -3234,7 +3347,7 @@ test_exhausted_merge_retries_notification_not_teardown() {
 }
 
 test_bounded_retention_escalates_to_root_and_resumes_on_change() {
-  local record before
+  local record before repeat
   make_world
   mkdir -p "$W/main/state"
   printf 'schema=fm-secondmate-parent.v1\nroute=local\nparent_home=%s\n' "$W/main" > "$HOME_DIR/.fm-secondmate-parent"
@@ -3247,6 +3360,11 @@ test_bounded_retention_escalates_to_root_and_resumes_on_change() {
   go
   [ "$(sed -n 's/^attempts=//p' "$record")" = 24 ] || fail "the bound was not reached"
   before=$(stub_calls)
+  for ((repeat=0; repeat<3; repeat++)); do
+    set_rec t1 next_at 0
+    prune sweep >/dev/null 2>&1
+  done
+  [ "$(stub_calls)" = "$before" ] && [ "$(grep -c 'reap-retention:' "$W/main/state/.wake-queue")" = 1 ] || fail "normal post-delivery repeats ran reap work or duplicated an event"
   printf 'worktree=%s\n' "$W/unrelated" > "$STATE/other-task.meta"
   printf 'working: unrelated\n' > "$STATE/other-task.status"
   jq --arg p "$POOL/pool1/2/repo" '.worktrees += [{name:"2", path:$p, leased:true, lease_holder:"other-task"}]' "$POOL/pool1/treehouse-state.json" > "$W/pool-state" || fail "cannot prepare unrelated slot lease"
@@ -4079,6 +4197,9 @@ ALL_TESTS=(
   test_recovered_lease_keeps_the_same_reap_proofs
   test_merge_age_bound_stops_before_more_proofs_and_keeps_the_first_clock
   test_merge_legacy_refusals_expire_without_a_new_teardown
+  test_reported_legacy_cases_ignore_stale_sent_but_keep_durable_delivery
+  test_merge_clock_transitions_distinguish_owner_retry_and_new_copy
+  test_two_merge_copies_expire_together_without_omitting_an_owner_entry
   test_merge_retention_full_default_bound
   test_merge_publication_survives_sent_state_failure_and_rotation
   test_exhausted_merge_retries_notification_not_teardown

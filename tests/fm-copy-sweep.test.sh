@@ -3091,6 +3091,7 @@ test_sweep_age_bound_keeps_first_refusal_across_input_changes() {
   git -C "$copy" checkout -q -- README.md
   run_sweep --apply
   [ ! -d "$copy" ] || fail "age expiry blocked a now-proven copy from completing"
+  [ "$(grep -c 'reap-retention:' "$W/main/state/.wake-queue")" = 2 ] || fail "healthy post-expiry completion added an escalation"
 
   make_world before-age-bound
   mkdir -p "$W/main/state"
@@ -3105,6 +3106,75 @@ test_sweep_age_bound_keeps_first_refusal_across_input_changes() {
   run_sweep --apply
   [ "$(grep -c ' status ' "$W/git.log")" = "$((before + 1))" ] && [ ! -s "$W/main/state/.wake-queue" ] || fail "23-hour episode lost its legitimate retry"
   pass "sweep retention stops by 24 hours, keeps its first clock across input changes, and retries before expiry"
+}
+
+test_sweep_prebound_change_and_new_copy_clock_transitions() {
+  local record copy first current before after
+  make_world clock-transitions
+  mkdir -p "$W/main/state"
+  printf 'schema=fm-secondmate-parent.v1\nroute=local\nparent_home=%s\n' "$W/main" > "$HOMED/.fm-secondmate-parent"
+  add_copy dirty
+  copy=$(copy_path dirty)
+  printf 'dirty\n' >> "$copy/README.md"
+  run_sweep --apply
+  record=$(find "$HOMED/state/reap-retention/copy-sweep" -type f | head -1)
+  first=$(($(date +%s) - 82800))
+  sed "s/^first_refused_at=.*/first_refused_at=$first/" "$record" > "$W/episode" && mv "$W/episode" "$record"
+  run_sweep --apply
+  [ "$(sed -n 's/^attempts=//p' "$record")" = 2 ] || fail "pre-bound fixture did not accumulate failures"
+  printf 'changed but still dirty\n' >> "$copy/README.md"
+  run_sweep --apply
+  [ "$(sed -n 's/^attempts=//p' "$record")" = 1 ] && grep -q "^first_refused_at=$first$" "$record" && [ ! -s "$W/main/state/.wake-queue" ] || fail "pre-bound change lost its fresh count or preserved clock"
+  first=$(($(date +%s) - 86401))
+  sed "s/^first_refused_at=.*/first_refused_at=$first/" "$record" > "$W/episode" && mv "$W/episode" "$record"
+  run_sweep --apply
+  [ "$(grep -c 'reap-retention:' "$W/main/state/.wake-queue")" = 1 ] || fail "old copy did not reach age expiry"
+  mv "$copy" "$W/replaced-copy"
+  cp -R "$W/replaced-copy" "$copy"
+  before=$(date +%s)
+  run_sweep --apply
+  after=$(date +%s)
+  current=$(sed -n 's/^first_refused_at=//p' "$record")
+  [ "$current" -ge "$before" ] && [ "$current" -le "$after" ] && [ "$(sed -n 's/^attempts=//p' "$record")" = 1 ] || fail "replacement copy inherited an old clock or count"
+  [ "$(grep -c 'reap-retention:' "$W/main/state/.wake-queue")" = 1 ] || fail "new copy inherited the old copy's expiry"
+  sed "s/^first_refused_at=.*/first_refused_at=$first/" "$record" > "$W/episode" && mv "$W/episode" "$record"
+  run_sweep --apply
+  rm "$record"
+  before=$(date +%s)
+  run_sweep --apply
+  after=$(date +%s)
+  current=$(sed -n 's/^first_refused_at=//p' "$record")
+  [ "$current" -ge "$before" ] && [ "$current" -le "$after" ] && [ "$(sed -n 's/^attempts=//p' "$record")" = 1 ] || fail "owner record clear did not start a new clock"
+  [ "$(grep -c 'reap-retention:' "$W/main/state/.wake-queue")" = 2 ] && [ -d "$copy" ] || fail "owner rearm bypassed a proof or inherited expiry"
+  pass "sweep pre-bound changes preserve age; replacement and explicit clear start new clocks"
+}
+
+test_two_sweep_copies_expire_together_without_omission() {
+  local copy record first before repeat
+  make_world simultaneous-expiry
+  mkdir -p "$W/main/state"
+  printf 'schema=fm-secondmate-parent.v1\nroute=local\nparent_home=%s\n' "$W/main" > "$HOMED/.fm-secondmate-parent"
+  add_copy dirty-one
+  add_copy dirty-two
+  for copy in "$(copy_path dirty-one)" "$(copy_path dirty-two)"; do
+    printf 'dirty\n' >> "$copy/README.md"
+  done
+  run_sweep --apply
+  first=$(($(date +%s) - 86401))
+  for record in "$HOMED/state/reap-retention/copy-sweep"/*; do
+    sed "s/^first_refused_at=.*/first_refused_at=$first/" "$record" > "$W/episode" && mv "$W/episode" "$record"
+  done
+  before=$(grep -c ' status ' "$W/git.log")
+  run_sweep --apply
+  for copy in "$(copy_path dirty-one)" "$(copy_path dirty-two)"; do
+    [ -d "$copy" ] && [ "$(grep -Fc "$copy" "$W/main/state/.wake-queue")" = 1 ] || fail "simultaneous expiry omitted, duplicated or removed $copy"
+  done
+  for ((repeat=0; repeat<3; repeat++)); do run_sweep --apply; done
+  for copy in "$(copy_path dirty-one)" "$(copy_path dirty-two)"; do
+    [ "$(grep -Fc "$copy" "$W/main/state/.wake-queue")" = 1 ] || fail "simultaneous copy was re-escalated"
+  done
+  [ "$(grep -c ' status ' "$W/git.log")" = "$before" ] || fail "simultaneous stopped copies reran proofs"
+  pass "simultaneous sweep expiry escalates both copies exactly once without more proof attempts"
 }
 
 test_recovered_parent_lease_leaves_nested_proofs_unchanged() {
@@ -3181,6 +3251,7 @@ SH
   run_sweep --apply
   [ "$(grep -c ' status ' "$W/git.log")" = "$before" ] || fail "sent-state repair reran removal proofs"
   [ "$(grep -c 'reap-retention:' "$W/main/state/.wake-queue" || true)" = 0 ] || fail "sent-state failure duplicated an already-consumed owner event"
+  [ "$(grep -c 'reap-retention:' "$W/consumed-queue")" = 1 ] || fail "the consumed owner queue contains a duplicate or missing event"
   [ "$(sed -n 's/^sent=//p' "$record")" = 1 ] || fail "durable delivery was not recovered"
   pass "sweep publication survives sent-state failure and owner-queue rotation without another event"
 }
@@ -3225,7 +3296,7 @@ test_exhausted_sweep_retries_notification_not_proofs() {
 }
 
 test_bounded_retention_escalates_and_resets() {
-  local copy record before
+  local copy record before repeat
   make_world bounded-retention
   mkdir -p "$W/main/state"
   printf 'schema=fm-secondmate-parent.v1\nroute=local\nparent_home=%s\n' "$W/main" > "$HOMED/.fm-secondmate-parent"
@@ -3239,6 +3310,8 @@ test_bounded_retention_escalates_and_resets() {
   run_sweep --apply
   [ "$(sed -n 's/^attempts=//p' "$record")" = 24 ] || fail "the bound was not reached"
   before=$(grep -c ' status ' "$W/git.log")
+  for ((repeat=0; repeat<3; repeat++)); do run_sweep --apply; done
+  [ "$(grep -c ' status ' "$W/git.log")" = "$before" ] && [ "$(grep -c 'reap-retention:' "$W/main/state/.wake-queue")" = 1 ] || fail "normal post-delivery repeats ran reap work or duplicated an event"
   printf 'worktree=%s\n' "$W/unrelated" > "$HOMED/state/other-task.meta"
   printf 'working: unrelated\n' > "$HOMED/state/other-task.status"
   git -C "$SLOT" update-ref refs/heads/fleet-other "$(git -C "$SLOT" commit-tree 'HEAD^{tree}' -p HEAD -m unrelated)" || fail "cannot prepare unrelated branch commit"
@@ -3270,6 +3343,8 @@ fm_test_only
 test_fixture_removal_guard_protects_nonworld_sentinel
 test_recovered_parent_lease_leaves_nested_proofs_unchanged
 test_sweep_age_bound_keeps_first_refusal_across_input_changes
+test_sweep_prebound_change_and_new_copy_clock_transitions
+test_two_sweep_copies_expire_together_without_omission
 test_bounded_retention_escalates_and_resets
 test_sweep_retention_full_default_bound
 test_sweep_publication_survives_sent_state_failure_and_rotation
