@@ -105,6 +105,19 @@ squash_merge_into_main() {  # <copy>
 }
 
 install_stubs() {
+  cat > "$W/bin/th-contained" <<'PY'
+#!/usr/bin/env python3
+import os
+import sys
+
+root = os.path.realpath(os.environ["TREEHOUSE_ROOT"])
+target = os.path.realpath(sys.argv[1])
+if (not os.path.isabs(sys.argv[1]) or os.path.commonpath((root, target)) != root
+        or len(os.path.relpath(target, root).split(os.sep)) < 3):
+    print("stub treehouse: target is outside the fake pool", file=sys.stderr)
+    sys.exit(3)
+print(target)
+PY
   cat > "$W/bin/treehouse" <<'SH'
 #!/usr/bin/env bash
 # Stand-in for treehouse. It accepts exactly the call the reaper makes and
@@ -113,13 +126,10 @@ install_stubs() {
 # slot that is not merged (th-gate).
 printf '%s\n' "$*" >> "$TH_LOG"
 if [ "${1:-}" = destroy ] && [ "$#" -eq 4 ] && [ "$3" = --include-leased ] && [ "$4" = --yes ]; then
-  case "$2" in
-    "$TREEHOUSE_ROOT"/*/*/*) ;;
-    *) echo "stub treehouse: $2 is outside the fake pool" >&2; exit 3 ;;
-  esac
+  target=$("$(dirname "$0")/th-contained" "$2") || exit $?
   [ ! -s "$TH_FAIL" ] || { echo "stub treehouse: destroy refused" >&2; exit 4; }
-  "$(dirname "$0")/th-gate" "$2" || exit 1
-  "$(dirname "$0")/th-remove" "$2"
+  "$(dirname "$0")/th-gate" "$target" || exit 1
+  "$(dirname "$0")/th-remove" "$target"
   exit 0
 fi
 echo "stub treehouse: unexpected arguments: $*" >&2
@@ -129,8 +139,9 @@ SH
 #!/usr/bin/env bash
 # Removes a destroyed slot the way `treehouse destroy` does: the directory and
 # the project's registration of that linked worktree.
-common=$(git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || common=
-rm -rf "$1"
+target=$("$(dirname "$0")/th-contained" "$1") || exit $?
+common=$(git -C "$target" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || common=
+rm -rf -- "$target"
 [ -z "$common" ] || git --git-dir="$common" worktree prune 2>/dev/null || true
 exit 0
 SH
@@ -321,7 +332,7 @@ SH
 (cd / && exec sleep 300) &
 wait
 SH
-  chmod +x "$W/bin/treehouse" "$W/bin/th-gate" "$W/bin/th-remove" "$W/bin/teardown-stub" "$W/bin/control-stub" "$W/bin/tmux" "$W/bin/herdr" \
+  chmod +x "$W/bin/treehouse" "$W/bin/th-contained" "$W/bin/th-gate" "$W/bin/th-remove" "$W/bin/teardown-stub" "$W/bin/control-stub" "$W/bin/tmux" "$W/bin/herdr" \
     "$W/bin/pane-idle" "$W/bin/pane-returns-slot" "$W/bin/pane-busy" "$W/bin/pane-stubborn" "$W/bin/pane-holder"
   mkfifo "$W/hold"
   : > "$W/th.log"; : > "$W/stub.log"; : > "$W/control.log"; : > "$W/th.fail"
@@ -3229,6 +3240,129 @@ test_two_merge_copies_expire_together_without_omitting_an_owner_entry() {
   pass "simultaneous expiry covers both copies and task owners exactly once"
 }
 
+scn_git_only_unblock() {
+  local kind=$1 record before first
+    make_world
+    mkdir -p "$W/main/state"
+    printf 'schema=fm-secondmate-parent.v1\nroute=local\nparent_home=%s\n' "$W/main" > "$HOME_DIR/.fm-secondmate-parent"
+    printf 'ship-not-landed\n' > "$W/stub.mode"
+    if [ "$kind" = index ]; then
+      git -C "$COPY" update-index --chmod=+x README.md
+    else
+      printf 'own stashed work\n' >> "$COPY/work.txt"
+      git -C "$COPY" stash push -qm own-retention
+    fi
+    go
+    record=$(find "$STATE/reap-retention/merge-prune" -type f | head -1)
+    first=$(sed -n 's/^first_refused_at=//p' "$record")
+    sed 's/^attempts=.*/attempts=23/' "$record" > "$W/episode" && mv "$W/episode" "$record"
+    set_rec t1 attempts 23
+    set_rec t1 next_at 0
+    prune run t1 >/dev/null 2>&1
+    [ "$(rec_field t1 attempts)" = 24 ] && [ -d "$COPY" ] || fail "$kind did not reach retained exhaustion"
+    before=$(stub_calls)
+    # Refreshing the index's stat cache is not a changed proof input.
+    git -C "$COPY" update-index --refresh >/dev/null 2>&1 || true
+    if [ "$kind" = stash ]; then
+      git -C "$W/project" checkout -qb fleet-stash origin/main
+      printf 'other task work\n' >> "$W/project/README.md"
+      git -C "$W/project" stash push -qm unrelated-retention
+    fi
+    prune run t1 >/dev/null 2>&1
+    [ "$(stub_calls)" = "$before" ] && [ "$(rec_field t1 attempts)" = 24 ] || fail "$kind cache refresh or another branch's stash reopened the episode"
+    if [ "$kind" = index ]; then
+      git -C "$COPY" restore --staged -- README.md
+    else
+      git -C "$COPY" stash drop -q 'stash@{1}'
+    fi
+    [ -z "$(git -C "$COPY" status --porcelain)" ] || fail "$kind clearing action did not make the worktree clean"
+    prune run t1 >/dev/null 2>&1
+    [ ! -e "$COPY" ] && [ "$(destroy_calls)" = 1 ] || fail "$kind-only unblock did not restart the exhausted copy's normal proofs"
+    [ "$(grep -c 'reap-retention:' "$W/main/state/.wake-queue")" = 1 ] || fail "$kind healthy unblock added an escalation"
+    printf 'git-only unblock: %s first_refused_at=%s healthy removal=1\n' "$kind" "$first"
+}
+
+test_legacy_under_cap_clock_and_spent_attempts_are_preserved() {
+  local record now first armed first_stamp armed_stamp
+  make_world
+  mkdir -p "$W/main/state"
+  printf 'schema=fm-secondmate-parent.v1\nroute=local\nparent_home=%s\n' "$W/main" > "$HOME_DIR/.fm-secondmate-parent"
+  printf 'unknown-new\n' > "$W/stub.mode"
+  go
+  record=$(find "$STATE/reap-retention/merge-prune" -type f | head -1)
+  rm "$record"
+  now=$(date +%s); first=$((now - 7200)); armed=$((now - 864000))
+  first_stamp=$(python3 -c 'from datetime import datetime, timezone; import sys; print(datetime.fromtimestamp(int(sys.argv[1]), timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))' "$first")
+  armed_stamp=$(python3 -c 'from datetime import datetime, timezone; import sys; print(datetime.fromtimestamp(int(sys.argv[1]), timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))' "$armed")
+  printf '%s armed PR #7\n%s retained fixture refusal\n' "$armed_stamp" "$first_stamp" > "$DATA/t1/merge-prune.log"
+  set_rec t1 attempts 5
+  set_rec t1 armed_at "$armed"
+  set_rec t1 retention_clock 0
+  set_rec t1 next_at 0
+  prune run t1
+  [ "$(rec_field t1 attempts)" = 6 ] || fail "known-time legacy retry reset its five spent attempts or stopped prematurely"
+  [ "$(sed -n 's/^first_refused_at=//p' "$record")" = "$first" ] || fail "legacy migration used arm time instead of its reliable actual refusal"
+  if [ -f "$W/main/state/.wake-queue" ]; then
+    ! grep -q 'reap-retention:' "$W/main/state/.wake-queue" || fail "an under-cap known legacy refusal escalated prematurely"
+  fi
+  set_rec t1 attempts 23
+  set_rec t1 next_at 0
+  sed 's/^attempts=.*/attempts=23/' "$record" > "$W/episode" && mv "$W/episode" "$record"
+  prune run t1
+  [ "$(rec_field t1 attempts)" = 24 ] || fail "legacy spent 23 did not reach the bound with one new refusal"
+  [ "$(grep -c 'reap-retention:' "$W/main/state/.wake-queue")" = 1 ] || fail "the known-time 24th refusal did not escalate once"
+  printf 'legacy clock: armed_at=%s first_refused_at=%s; spent 5->6 without escalation, 23->24 with one escalation\n' "$armed" "$first"
+  pass "known actual refusal time and spent attempts survive legacy migration"
+}
+
+test_index_only_unblock_restarts_exhausted_merge() {
+  scn_git_only_unblock index || return 1
+  pass "index-only clearing unblocks exhaustion without treating cache refresh as a change"
+}
+
+test_owned_stash_clear_restarts_exhaustion_without_other_branch_resets() {
+  scn_git_only_unblock stash || return 1
+  pass "owned-stash clearing unblocks exhaustion while another branch's stash does not"
+}
+
+test_fake_treehouse_canonicalizes_every_destructive_operand() {
+  local variant action spelling sentinel before after rc actions
+  for variant in default real-teardown; do
+    if [ "$variant" = default ]; then make_world; actions=destroy; else make_e2e_world; actions='destroy return'; fi
+    sentinel="$TMP_ROOT/sentinel-canonical-$variant"
+    mkdir -p "$sentinel" "$W/deny-writes"
+    printf 'outside-world fixture sentinel\n' > "$sentinel/marker"
+    before=$(find "$sentinel" -type f -exec shasum -a 256 {} +)
+    ln -s "$sentinel" "$POOL/pool1/1/escape"
+    printf 'injected stop after containment\n' > "$W/th.fail"
+    # A broken guard is observed without permitting an outside-world write.
+    # shellcheck disable=SC2016 # The generated child expands its own arguments and log path.
+    printf '#!/usr/bin/env bash\nprintf "blocked write: %%s\\n" "$*" >> "$DENIED_WRITES"\nexit 67\n' > "$W/deny-writes/git"
+    cp "$W/deny-writes/git" "$W/deny-writes/rm"
+    chmod +x "$W/deny-writes/git" "$W/deny-writes/rm"
+    for spelling in "$POOL/pool1/1/../../../../sentinel-canonical-$variant" "$POOL/pool1/1/escape"; do
+      for action in $actions; do
+        rc=0
+        if [ "$action" = destroy ]; then
+          TREEHOUSE_ROOT="$POOL" TH_LOG="$W/th.log" TH_FAIL="$W/th.fail" DENIED_WRITES="$W/denied-writes" PATH="$W/deny-writes:$PATH" \
+            "$W/bin/treehouse" destroy "$spelling" --include-leased --yes > "$W/canonical-refusal" 2>&1 || rc=$?
+        else
+          TREEHOUSE_ROOT="$POOL" TH_LOG="$W/th.log" TH_FAIL="$W/th.fail" DENIED_WRITES="$W/denied-writes" PATH="$W/deny-writes:$PATH" \
+            "$W/bin/treehouse" return "$spelling" > "$W/canonical-refusal" 2>&1 || rc=$?
+        fi
+        [ "$rc" = 3 ] || fail "$variant $action accepted a canonical escape (exit $rc): $spelling"
+      done
+      rc=0
+      TREEHOUSE_ROOT="$POOL" DENIED_WRITES="$W/denied-writes" PATH="$W/deny-writes:$PATH" \
+        "$W/bin/th-remove" "$spelling" > "$W/canonical-refusal" 2>&1 || rc=$?
+      [ "$rc" = 3 ] || fail "the destructive helper accepted a canonical escape (exit $rc)"
+    done
+    after=$(find "$sentinel" -type f -exec shasum -a 256 {} +)
+    [ "$after" = "$before" ] && [ ! -s "$W/denied-writes" ] || fail "$variant containment reached an outside-world write"
+  done
+  pass "default, real-teardown and direct helper routes refuse traversal and symlink escapes before writes"
+}
+
 test_recovered_lease_keeps_the_same_reap_proofs() {
   make_world
   jq '.worktrees[0].lease_holder = "recovered: state file was corrupt or truncated; verify before reuse"' "$POOL/pool1/treehouse-state.json" > "$W/pool-state" || fail "cannot prepare recovered lease"
@@ -3842,6 +3976,7 @@ printf '%s\n' "$*" >> "$TH_LOG"
 case "${1:-}" in
   return)
     for a in "$@"; do wt=$a; done
+    wt=$("$(dirname "$0")/th-contained" "$wt") || exit $?
     git -C "$wt" checkout -q --detach origin/main && git -C "$wt" reset -q --hard && git -C "$wt" clean -ffdxq || exit $?
     real=$(cd "$wt" && pwd -P) || exit 1
     st="${real%/*/*}/treehouse-state.json"
@@ -3850,10 +3985,10 @@ case "${1:-}" in
     exit $? ;;
   destroy)
     [ "$#" -eq 4 ] && [ "$3" = --include-leased ] && [ "$4" = --yes ] || { echo "stub treehouse: unexpected arguments: $*" >&2; exit 9; }
-    case "$2" in "$TREEHOUSE_ROOT"/*/*/*) ;; *) echo "stub treehouse: outside the fake pool" >&2; exit 3 ;; esac
+    target=$("$(dirname "$0")/th-contained" "$2") || exit $?
     [ ! -s "${TH_FAIL:-/dev/null}" ] || { echo "stub treehouse: destroy refused" >&2; exit 4; }
-    "$(dirname "$0")/th-gate" "$2" || exit 1
-    "$(dirname "$0")/th-remove" "$2"; exit 0 ;;
+    "$(dirname "$0")/th-gate" "$target" || exit 1
+    "$(dirname "$0")/th-remove" "$target"; exit 0 ;;
 esac
 exit 0
 SH
@@ -4200,6 +4335,10 @@ ALL_TESTS=(
   test_reported_legacy_cases_ignore_stale_sent_but_keep_durable_delivery
   test_merge_clock_transitions_distinguish_owner_retry_and_new_copy
   test_two_merge_copies_expire_together_without_omitting_an_owner_entry
+  test_legacy_under_cap_clock_and_spent_attempts_are_preserved
+  test_index_only_unblock_restarts_exhausted_merge
+  test_owned_stash_clear_restarts_exhaustion_without_other_branch_resets
+  test_fake_treehouse_canonicalizes_every_destructive_operand
   test_merge_retention_full_default_bound
   test_merge_publication_survives_sent_state_failure_and_rotation
   test_exhausted_merge_retries_notification_not_teardown

@@ -61,7 +61,7 @@ fm_reap_retention_begin() {  # <scope> <task> <copy> <process-occupancy> [input-
   case "$REAP_FIRST_AT" in ''|*[!0-9]*) REAP_FIRST_AT=0 REAP_AGE_UNKNOWN=1 ;; esac
   case "$REAP_AGE_UNKNOWN" in 0|1) ;; *) REAP_AGE_UNKNOWN=1 ;; esac
   identity=$(fm_reap_retention_copy_identity "$copy") || identity=
-  signature=$(python3 "$FM_REAP_RETENTION_DIR/fm-reap-retention-inputs.py" "$copy" "$occupancy" "$task" "$@") || signature=
+  signature=$(python3 "$FM_REAP_RETENTION_DIR/fm-reap-retention-inputs.py" "$copy" "$occupancy" "$task" "$scope" "$@") || signature=
   if [ -n "$signature" ] && [ "$signature" != "$old" ] && { [ -n "$old" ] || [ -f "$REAP_RECORD" ]; }; then
     attempts=0 sent=0 reason='' REAP_CHANGED=1 REAP_EPISODE=''
   fi
@@ -162,15 +162,20 @@ fm_reap_retention_notify() {
   [ "$REAP_SENT" = 0 ] || return 0
   [ -n "$REAP_EPISODE" ] && grep -Fxq "episode=$REAP_EPISODE" "$REAP_RECORD" || return 1
   root=$(fm_firstmate_root_home "$FM_HOME") || return 1
-  case "$REAP_REASON" in
-    *"cannot be read"*|*"cannot read"*|*unreadable*|*"read failed"*|*"probe failed"*|*"listing failed"*)
-      step="Restore readability of the reported proof input/tool and rerun its read successfully; a failed read must never be treated as absence" ;;
-    *process*|*launcher*|*live*|*busy*|*parked*|*paused*|*ineligible*)
-      step="Finish or explicitly close the owning task/process named by the proof; a held task must be reconciled by its owner" ;;
-    *ignored*|*uncommitted*|*untracked*|*changed*|*dirty*|*stash*)
-      step="Preserve or commit the named local work and clear the reported dirty/unique-payload proof without discarding it" ;;
-    *unlanded*|*"not landed"*|*"no remote"*|*HEAD*|*commit*)
+  # Paths and substrings such as "live" in "deliverable" are not proof types.
+  # Match existing cause clauses; leave the exact diagnostic unchanged in the
+  # event, and use the safe owner-investigation route for unknown diagnostics.
+  local proof=${REAP_REASON//"$REAP_COPY"/'<copy>'}
+  proof=${proof#REFUSED: }
+  case "$proof" in
+    "the ship deliverable is not landed;"*|*" has commits that are not in the merged pull request:"*|*" commit(s) on no remote"|*" commit(s) are on no remote "*)
       step="Land the reported work or establish its existing remote/default-branch containment through the normal owner workflow" ;;
+    *"cannot be read"*|*"cannot read"*|*"is unreadable"*|*"receipt unreadable"*|*"read failed"*|*"probe failed"*|*"listing failed"*|*"list failed"*|*"scan failed"*|*"check of the task's terminal pane failed"*|*"cannot be listed"*|*"cannot be checked"*|*"cannot be observed"*)
+      step="Restore readability of the reported proof input/tool and rerun its read successfully; a failed read must never be treated as absence" ;;
+    "automatic reap ineligible:"*|"HELD-LIVE-TASK:"*|"process(es) inside "*|"process "*" is running inside it")
+      step="Finish or explicitly close the owning task/process named by the proof; a held task must be reconciled by its owner" ;;
+    *"ignored files"*|*"ignored entry"*|*"uncommitted or untracked"*|*"changed or untracked files"*|*"stash entries of its own work"*|"HELD-DIRTY:"*|"WAITING:"*)
+      step="Preserve or commit the named local work and clear the reported dirty/unique-payload proof without discarding it" ;;
     *lock*|*lease*|*driver*|*disposition*)
       step="Have the lock/lease or closeout-driver owner reconcile the exact reported disposition through its supported release route" ;;
     *) step="Investigate and resolve the exact reported refusal through the task or copy owner's supported closeout workflow" ;;

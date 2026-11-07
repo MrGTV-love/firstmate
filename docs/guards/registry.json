@@ -150,7 +150,8 @@
     "backlog-transition",
     "compact-adviser",
     "secondmate-inherit",
-    "secondmate-sync"
+    "secondmate-sync",
+    "bounded-reap-retention"
   ],
   "guards": [
     {
@@ -182,6 +183,37 @@
       "tier": "C",
       "harm": "reversible",
       "layer_note": "Existing optional behavior, registered for bypass visibility only; no new refusal or allowance. Ordinary decision coverage remains uninstrumented."
+    },
+    {
+      "id": "bounded-reap-retention",
+      "version": "1",
+      "owner": "bin/fm-reap-retention-lib.sh",
+      "invariant": "Exhausted copies stop unchanged-input reap attempts until their proof inputs change or their owner requests reassessment.",
+      "layer": "runtime-block",
+      "source": "state/reap-retention/<scope>/<canonical-copy-sha256>: attempts, first_refused_at, copy identity, relevant-input signature and durable owner-publication receipt",
+      "trigger": "24 failed attempts or 86400 seconds since the copy first refused; publication failure retries delivery without another reap attempt",
+      "decision": "deny",
+      "fail_direction": "closed",
+      "remedy": "Resolve the exact reported proof through its owner, then request a new assessment with FM_HOME=<home> bash bin/fm-merge-prune.sh run <task> --now, or clear only the named per-copy retention record before the next authorized bin/fm-copy-sweep.sh --apply. Every original removal proof remains required.",
+      "budget": 1,
+      "budget_reason": "One owner escalation per copy episode; stopped evaluations do not rerun reap work. Relevant changes or explicit owner rearm permit a fresh assessment without relaxing any removal proof.",
+      "telemetry": "Not instrumented in state/guard-events.jsonl; the durable root-Main wake queue records accepted escalations, not every guard decision.",
+      "test": "tests/fm-merge-prune.test.sh",
+      "tier": "B",
+      "harm": "reversible",
+      "proxy": false,
+      "proxy_reason": "",
+      "precheck_gap": "",
+      "exemptions": [],
+      "instrumented": false,
+      "status": "active",
+      "sites": [
+        {
+          "file": "bin/fm-reap-retention-lib.sh",
+          "match": "proof=${proof#REFUSED: }"
+        }
+      ],
+      "layer_note": "The scanner site normalizes a saved refusal for remedy rendering, not reap acceptance. Enforcement is fm_reap_retention_limit_reached/fm_reap_retention_stopped, used by both assigned reapers; tests/fm-copy-sweep.test.sh also verifies stop and recovery. Registration adds no enforcement, exemption, retry or telemetry."
     },
     {
       "id": "compact-adviser",

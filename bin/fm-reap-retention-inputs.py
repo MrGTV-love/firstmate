@@ -2,7 +2,8 @@
 """Fingerprint observable local reaper inputs, never authorize copy removal.
 
 Only metadata is walked in the copy: no payload is copied or hashed. Git's
-mutable read caches (index, FETCH_HEAD, logs and objects) are excluded. Linked
+mutable read caches (index stat data, FETCH_HEAD, logs and objects) are excluded.
+The staged index and relevant stash entries are observed semantically. Linked
 copies observe their own branch, remote containment refs, locks and operations,
 not other slots' local branches, registrations or leases. An independent clone
 inside the copy observes all its refs because removal would destroy them.
@@ -19,10 +20,11 @@ import subprocess
 import sys
 
 
-def fingerprint(copy, occupancy, task, inputs):
+def fingerprint(copy, occupancy, task, scope, inputs):
     digest = hashlib.sha256()
     common_seen = set()
     references = {}
+    stashes = {}
     target = Path(copy).resolve() if copy else None
 
     def inside(path):
@@ -30,7 +32,7 @@ def fingerprint(copy, occupancy, task, inputs):
         return target is not None and (resolved == target or target in resolved.parents)
 
     def add(value):
-        digest.update(os.fsencode(str(value)))
+        digest.update(value if isinstance(value, bytes) else os.fsencode(str(value)))
         digest.update(b"\0")
 
     def entry(path):
@@ -89,6 +91,41 @@ def fingerprint(copy, occupancy, task, inputs):
         # independent clone inside the copy is different: all its refs are work
         # removal would destroy, matching the existing reap proof's scope.
         independent = owned and common == admin.resolve()
+        if owned:
+            # Status can change without any payload or HEAD change. Observe
+            # index entries/flags, not its mutable stat cache or file times.
+            add(subprocess.check_output(
+                ["git", "-C", str(dotgit.parent), "ls-files", "--stage", "-v", "-z"]))
+        if owned and scope == "merge-prune":
+            # Only merge-prune has an owned-stash proof. Sweep observation must
+            # not invent additional Git operations or proof inputs for it.
+            branch_name = subprocess.run(
+                ["git", "-C", str(dotgit.parent), "symbolic-ref", "-q", "--short", "HEAD"],
+                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, check=False)
+            if branch_name.returncode not in (0, 1):
+                raise ValueError("Git stash ownership cannot be observed")
+            own_branch = branch_name.stdout.strip() if branch_name.returncode == 0 else ""
+            if common not in stashes:
+                stashes[common] = subprocess.check_output(
+                    ["git", "-C", str(dotgit.parent), "stash", "list", "--format=%H%x09%gs"],
+                    text=True).split("\n")
+            # Match fm_mp_own_stashes: a linked copy owns only its branch's
+            # entries plus unknown/detached entries; an independent clone owns
+            # all entries. OIDs/subjects exclude reflog positions, so another
+            # branch pushing or dropping a stash cannot rearm this copy.
+            for row in stashes[common]:
+                if not row:
+                    continue
+                _, separator, subject = row.partition("\t")
+                if not separator:
+                    raise ValueError("Git stash entry cannot be observed")
+                name = ""
+                for prefix in ("WIP on ", "On "):
+                    if subject.startswith(prefix):
+                        name = subject[len(prefix):].partition(":")[0]
+                        break
+                if independent or not own_branch or name in ("", "(no branch)", own_branch):
+                    add(row)
         if common not in references:
             references[common] = subprocess.check_output(
                 ["git", "--git-dir", str(common), "for-each-ref",
@@ -196,7 +233,7 @@ if __name__ == "__main__":
         if sys.argv[1] == "--first-refusal":
             print(first_refusal_epoch(sys.argv[2]))
         else:
-            print(fingerprint(sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4:]))
+            print(fingerprint(sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5:]))
     except (OSError, ValueError, RecursionError, subprocess.SubprocessError) as error:
         print(f"reap-retention: input observation failed: {error}", file=sys.stderr)
         sys.exit(1)

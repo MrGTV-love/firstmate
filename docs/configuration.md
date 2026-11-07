@@ -752,6 +752,7 @@ The retry waits 60 seconds, then doubles up to 3600 seconds.
 At the earlier of 24 failed attempts or 24 hours after a copy's first refusal, its next scheduled evaluation escalates once to the root Main home and stops unchanged-input reap work.
 The escalation names the task, copy, exact failed proof and safe clearing step; failed publication retries without another reap attempt.
 A relevant change starts a fresh assessment count but preserves the first-refusal clock, so an already-aged copy either passes its proofs or immediately escalates its new failure.
+This includes staged index entries in both scripts and the copy's own stash entries in merge-prune, which owns the stash proof; index stat-cache refreshes and another linked branch's stashes do not restart it.
 Merge-prune caps its next retry at that age deadline; it migrates legacy refusal timestamps from its log and escalates missing history rather than inventing a new grace period.
 An explicit `run <task-id> --now` retries merge-prune without relaxing proofs; clearing the copy's retention record is the owner's explicit fresh-start action for either script.
 [`bin/fm-reap-retention-lib.sh`](../bin/fm-reap-retention-lib.sh) owns the shared bound, input-change detection, retained state paths and owner escalation.

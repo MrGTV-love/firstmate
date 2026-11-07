@@ -109,7 +109,8 @@ case " $* " in
     ;;
   *" worktree remove "*)
     fixture_root=$(cd "${FAKE_GIT_LOG%/*}" && pwd -P) || exit 99
-    target=${*: -1}
+    original_target=${*: -1}
+    target=$(python3 -c 'import os, sys; p = sys.argv[1]; sys.exit(99) if not os.path.isabs(p) else print(os.path.realpath(p))' "$original_target") || exit 99
     case "$target" in
       "$fixture_root"/*)
         printf 'allowed\ttarget=%s\tfixture=%s\thome=%s\n' "$target" "$fixture_root" "${FM_HOME:-}" >> "$FAKE_GIT_LOG.removals" ;;
@@ -122,6 +123,7 @@ case " $* " in
       echo "fatal: injected failure" >&2
       exit 1
     fi
+    set -- "${@:1:$#-1}" "$target"
     ;;
   *" status "*)
     [ -z "${FAKE_GIT_SLEEP_STATUS:-}" ] || sleep "$FAKE_GIT_SLEEP_STATUS"
@@ -3108,6 +3110,68 @@ test_sweep_age_bound_keeps_first_refusal_across_input_changes() {
   pass "sweep retention stops by 24 hours, keeps its first clock across input changes, and retries before expiry"
 }
 
+test_sweep_escalation_names_the_recorded_task() {
+  local copy record
+  make_world known-custody
+  mkdir -p "$W/main/state"
+  printf 'schema=fm-secondmate-parent.v1\nroute=local\nparent_home=%s\n' "$W/main" > "$HOMED/.fm-secondmate-parent"
+  add_copy known
+  copy=$(copy_path known)
+  fm_write_meta "$HOMED/state/known-task.meta" "worktree=$copy" 'kind=ship'
+  run_sweep --apply
+  record=$(find "$HOMED/state/reap-retention/copy-sweep" -type f | head -1)
+  sed 's/^attempts=.*/attempts=23/' "$record" > "$W/episode" && mv "$W/episode" "$record"
+  run_sweep --apply
+  grep -Fq "task=known-task copy=$copy " "$W/main/state/.wake-queue" || fail "the owner event omitted independently recorded task custody"
+  [ -d "$copy" ] || fail "an active known task's retained copy was removed"
+  pass "known task custody is required in the root owner escalation, not an unrecorded marker"
+}
+
+test_index_only_unblock_restarts_exhausted_sweep() {
+  local copy record before
+  make_world index-only-unblock
+  mkdir -p "$W/main/state"
+  printf 'schema=fm-secondmate-parent.v1\nroute=local\nparent_home=%s\n' "$W/main" > "$HOMED/.fm-secondmate-parent"
+  add_copy indexed
+  copy=$(copy_path indexed)
+  git -C "$copy" update-index --chmod=+x indexed.txt
+  run_sweep --apply
+  record=$(find "$HOMED/state/reap-retention/copy-sweep" -type f | head -1)
+  sed 's/^attempts=.*/attempts=23/' "$record" > "$W/episode" && mv "$W/episode" "$record"
+  run_sweep --apply
+  [ "$(sed -n 's/^attempts=//p' "$record")" = 24 ] && [ -d "$copy" ] || fail "index-only fixture did not reach exhaustion"
+  before=$(grep -c ' status ' "$W/git.log")
+  git -C "$copy" update-index --refresh >/dev/null 2>&1 || true
+  run_sweep --apply
+  [ "$(grep -c ' status ' "$W/git.log")" = "$before" ] || fail "index stat-cache refresh reopened an unchanged episode"
+  git -C "$copy" restore --staged -- indexed.txt
+  [ -z "$(git -C "$copy" status --porcelain)" ] || fail "clearing the staged mode did not restore a clean proof"
+  run_sweep --apply
+  [ ! -d "$copy" ] || fail "index-only unblock left an exhausted healthy copy stopped"
+  [ "$(grep -c 'reap-retention:' "$W/main/state/.wake-queue")" = 1 ] || fail "healthy index-only unblock added an escalation"
+  pass "semantic staged-only clearing unblocks the sweep; index cache refresh does not"
+}
+
+test_sweep_fixture_rejects_canonical_escape_spellings() {
+  local sentinel before after spelling rc
+  make_world canonical-escape
+  sentinel="$TMP_ROOT/sentinel-canonical-home"
+  git -C "$SLOT" worktree add -q --detach "$sentinel" HEAD || fail "cannot create the outside-world generated sentinel"
+  before=$(snap "$sentinel" | shasum -a 256)
+  ln -s "$sentinel" "$W/escape"
+  for spelling in "$W/../sentinel-canonical-home" "$W/escape"; do
+    rc=0
+    # The injected remover failure preserves the generated sentinel even when
+    # the old lexical-only guard incorrectly admits the escape.
+    FM_HOME="$HOMED" FAKE_GIT_LOG="$W/git.log" FAKE_REAL_GIT="$REAL_GIT" FAKE_GIT_FAIL_REMOVE=1 \
+      "$FAKEBIN/git" -C "$SLOT" worktree remove -- "$spelling" > "$W/canonical-refusal" 2>&1 || rc=$?
+    [ "$rc" = 99 ] || fail "canonical escape passed the fixture guard (exit $rc): $spelling"
+  done
+  after=$(snap "$sentinel" | shasum -a 256)
+  [ "$after" = "$before" ] || fail "canonical escape changed the outside-world generated sentinel"
+  pass "sweep deletion guard rejects traversal and symlink escape spellings before removal"
+}
+
 test_sweep_prebound_change_and_new_copy_clock_transitions() {
   local record copy first current before after
   make_world clock-transitions
@@ -3343,6 +3407,9 @@ fm_test_only
 test_fixture_removal_guard_protects_nonworld_sentinel
 test_recovered_parent_lease_leaves_nested_proofs_unchanged
 test_sweep_age_bound_keeps_first_refusal_across_input_changes
+test_sweep_escalation_names_the_recorded_task
+test_index_only_unblock_restarts_exhausted_sweep
+test_sweep_fixture_rejects_canonical_escape_spellings
 test_sweep_prebound_change_and_new_copy_clock_transitions
 test_two_sweep_copies_expire_together_without_omission
 test_bounded_retention_escalates_and_resets
