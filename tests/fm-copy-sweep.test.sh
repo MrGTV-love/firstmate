@@ -29,7 +29,7 @@ make_world() {  # <name>
   TH="$W/th"
   SLOT="$TH/pool1/1/repo"
   FAKEBIN="$W/fakebin"
-  mkdir -p "$HOMED/state" "$HOMED/config" "$HOMED/data" "$TH/pool1/1" "$FAKEBIN"
+  mkdir -p "$HOMED/state" "$HOMED/config" "$HOMED/data" "$TH/pool1/1" "$FAKEBIN" "$W/fakehome"
   fm_git_init_commit "$SLOT"
   fm_git_add_origin "$SLOT" "$W/origin.git"
   git -C "$SLOT" fetch -q origin
@@ -108,6 +108,16 @@ case " $* " in
     fi
     ;;
   *" worktree remove "*)
+    fixture_root=$(cd "${FAKE_GIT_LOG%/*}" && pwd -P) || exit 99
+    target=${*: -1}
+    case "$target" in
+      "$fixture_root"/*)
+        printf 'allowed\ttarget=%s\tfixture=%s\thome=%s\n' "$target" "$fixture_root" "${FM_HOME:-}" >> "$FAKE_GIT_LOG.removals" ;;
+      *)
+        printf 'refused\ttarget=%s\tfixture=%s\thome=%s\n' "$target" "$fixture_root" "${FM_HOME:-}" >> "$FAKE_GIT_LOG.removals"
+        echo 'fixture removal refused: target is outside this scratch world' >&2
+        exit 99 ;;
+    esac
     if [ -n "${FAKE_GIT_FAIL_REMOVE:-}" ]; then
       echo "fatal: injected failure" >&2
       exit 1
@@ -155,7 +165,7 @@ EOF
 sweep_cmd() {
   exec env -u FM_ROOT_OVERRIDE -u FM_STATE_OVERRIDE -u FM_CONFIG_OVERRIDE -u FM_DATA_OVERRIDE \
     PATH="$FAKEBIN:$ORIGINAL_PATH" FAKE_REAL_GIT="$REAL_GIT" FAKE_REAL_RM="$REAL_RM" \
-    FM_HOME="$HOMED" FM_COPY_SWEEP_TREEHOUSE_ROOT="$TH" \
+    HOME="$W/fakehome" FM_HOME="$HOMED" FM_COPY_SWEEP_TREEHOUSE_ROOT="$TH" \
     FAKE_DU_TABLE="$W/du-table" FAKE_DU_LOG="$W/du.log" FAKE_DU_ACTIVE="$W/du-active" \
     FAKE_NICE_LOG="$W/nice.log" FAKE_GIT_LOG="$W/git.log" FAKE_RM_LOG="$W/rm.log" \
     FAKE_TREEHOUSE_LOG="$W/treehouse.log" \
@@ -3053,6 +3063,128 @@ test_help_and_bad_calls() {
   pass "help carries the hourly command and bad calls are refused"
 }
 
+test_sweep_age_bound_keeps_first_refusal_across_input_changes() {
+  local record first before now copy
+  now=$(date +%s)
+  make_world age-bound
+  mkdir -p "$W/main/state"
+  printf 'schema=fm-secondmate-parent.v1\nroute=local\nparent_home=%s\n' "$W/main" > "$HOMED/.fm-secondmate-parent"
+  add_copy dirty
+  copy=$(copy_path dirty)
+  printf 'dirty\n' >> "$copy/README.md"
+  run_sweep --apply
+  record=$(find "$HOMED/state/reap-retention/copy-sweep" -type f | head -1)
+  first=$((now - 86401))
+  if grep -q '^first_refused_at=' "$record"; then
+    sed "s/^first_refused_at=.*/first_refused_at=$first/" "$record" > "$W/episode" && mv "$W/episode" "$record"
+  else
+    printf 'first_refused_at=%s\n' "$first" >> "$record"
+  fi
+  before=$(grep -c ' status ' "$W/git.log")
+  run_sweep --apply
+  [ "$(grep -c ' status ' "$W/git.log")" = "$before" ] || fail "24-hour age expiry reran removal proofs"
+  [ "$(grep -c 'reap-retention:' "$W/main/state/.wake-queue")" = 1 ] || fail "age expiry did not escalate below the attempt limit"
+  printf 'changed but still dirty\n' >> "$copy/README.md"
+  run_sweep --apply
+  [ "$(sed -n 's/^first_refused_at=//p' "$record")" = "$first" ] || fail "changed inputs postponed the first-refusal clock"
+  [ "$(sed -n 's/^attempts=//p' "$record")" = 1 ] && [ "$(grep -c 'reap-retention:' "$W/main/state/.wake-queue")" = 2 ] || fail "changed inputs did not get one assessment then age-bound escalation"
+  git -C "$copy" checkout -q -- README.md
+  run_sweep --apply
+  [ ! -d "$copy" ] || fail "age expiry blocked a now-proven copy from completing"
+
+  make_world before-age-bound
+  mkdir -p "$W/main/state"
+  printf 'schema=fm-secondmate-parent.v1\nroute=local\nparent_home=%s\n' "$W/main" > "$HOMED/.fm-secondmate-parent"
+  add_copy dirty
+  printf 'dirty\n' >> "$(copy_path dirty)/README.md"
+  run_sweep --apply
+  record=$(find "$HOMED/state/reap-retention/copy-sweep" -type f | head -1)
+  first=$((now - 82800))
+  sed "s/^first_refused_at=.*/first_refused_at=$first/" "$record" > "$W/episode" && mv "$W/episode" "$record"
+  before=$(grep -c ' status ' "$W/git.log")
+  run_sweep --apply
+  [ "$(grep -c ' status ' "$W/git.log")" = "$((before + 1))" ] && [ ! -s "$W/main/state/.wake-queue" ] || fail "23-hour episode lost its legitimate retry"
+  pass "sweep retention stops by 24 hours, keeps its first clock across input changes, and retries before expiry"
+}
+
+test_recovered_parent_lease_leaves_nested_proofs_unchanged() {
+  local dirty before
+  make_world recovered-parent
+  jq '.worktrees[0] |= (.leased = true | .lease_holder = "recovered: state file was corrupt or truncated; verify before reuse")' "$TH/pool1/treehouse-state.json" > "$W/pool-state" || fail "cannot prepare recovered parent lease"
+  mv "$W/pool-state" "$TH/pool1/treehouse-state.json" || fail "cannot publish recovered parent lease"
+  cp "$TH/pool1/treehouse-state.json" "$W/lease-before"
+  add_copy dirty
+  add_copy clean
+  dirty=$(copy_path dirty)
+  printf 'uncommitted work\n' >> "$dirty/README.md"
+  before=$(snap "$dirty")
+  run_sweep --apply
+  [ "$RC" = 0 ] && [ ! -d "$(copy_path clean)" ] || fail "healthy nested copy stopped completing: $OUT"
+  [ -d "$dirty" ] && [ "$(snap "$dirty")" = "$before" ] || fail "a base-held nested shape was removed or changed"
+  cmp -s "$W/lease-before" "$TH/pool1/treehouse-state.json" || fail "sweep changed the parent recovered lease lifecycle"
+  [ ! -s "$W/treehouse.log" ] || fail "nested sweep operated the whole-slot lifecycle"
+  pass "recovered parent lease stays byte-identical while dirty nested work stays and proven nested work reaps"
+}
+
+test_fixture_removal_guard_protects_nonworld_sentinel() {
+  local sentinel before after rc=0
+  make_world sentinel-isolation
+  sentinel="$TMP_ROOT/sentinel-main-home"
+  git -C "$SLOT" worktree add -q --detach "$sentinel" HEAD || fail "cannot prepare clean sentinel worktree"
+  before=$(snap "$sentinel" | shasum -a 256)
+  FM_HOME="$HOMED" FAKE_GIT_LOG="$W/git.log" FAKE_REAL_GIT="$REAL_GIT" \
+    "$FAKEBIN/git" -C "$SLOT" worktree remove -- "$sentinel" > "$W/sentinel-refusal" 2>&1 || rc=$?
+  [ "$rc" = 99 ] || fail "nonworld removal did not reach the fixture guard"
+  grep -q 'outside this scratch world' "$W/sentinel-refusal" || fail "sentinel refusal was not the isolation guard"
+  add_copy safe
+  run_sweep --apply
+  [ "$RC" = 0 ] && [ ! -d "$(copy_path safe)" ] || fail "the isolation guard blocked legitimate scratch reaping: $OUT"
+  after=$(snap "$sentinel" | shasum -a 256)
+  [ "$after" = "$before" ] || fail "nonworld sentinel contents changed"
+  printf 'isolation: %s\n' "$(cat "$W/git.log.removals")"
+  pass "sweep fixture route refuses an outside sentinel byte-identically and reaps the in-world copy"
+}
+
+test_sweep_publication_survives_sent_state_failure_and_rotation() {
+  local record before
+  make_world sent-state-failure
+  mkdir -p "$W/main/state"
+  printf 'schema=fm-secondmate-parent.v1\nroute=local\nparent_home=%s\n' "$W/main" > "$HOMED/.fm-secondmate-parent"
+  add_copy dirty
+  printf 'dirty\n' >> "$(copy_path dirty)/README.md"
+  run_sweep --apply
+  record=$(find "$HOMED/state/reap-retention/copy-sweep" -type f | head -1)
+  sed 's/^attempts=.*/attempts=23/' "$record" > "$W/episode" && mv "$W/episode" "$record"
+  cat > "$W/sent-fault-env" <<'SH'
+mv() {
+  local source='' destination='' arg
+  for arg; do source=$destination; destination=$arg; done
+  case "$destination" in
+    "${RETENTION_FAULT_RECEIPTS:-}"/*)
+      if command grep -q 'reap-retention:' "$source"; then return 1; fi ;;
+  esac
+  if [ "$destination" = "${RETENTION_FAULT_RECORD:-}" ] && [ ! -e "$RETENTION_FAULT_MARKER" ] \
+    && command grep -q '^sent=1$' "$source"; then
+    : > "$RETENTION_FAULT_MARKER"
+    return 1
+  fi
+  command mv "$@"
+}
+SH
+  RETENTION_FAULT_RECEIPTS="$W/main/state/reap-retention-delivery" RETENTION_FAULT_RECORD="$record" RETENTION_FAULT_MARKER="$W/sent-fault" BASH_ENV="$W/sent-fault-env" run_sweep --apply
+  [ -e "$W/sent-fault" ] && [ "$(sed -n 's/^sent=//p' "$record")" = 0 ] || fail "sent-state failure was not exercised"
+  [ "$(grep -c 'reap-retention:' "$W/main/state/.wake-queue")" = 1 ] || fail "the owner never received the first event"
+  before=$(grep -c ' status ' "$W/git.log")
+  mv "$W/main/state/.wake-queue" "$W/consumed-queue"
+  : > "$W/main/state/.wake-queue"
+  run_sweep --apply
+  run_sweep --apply
+  [ "$(grep -c ' status ' "$W/git.log")" = "$before" ] || fail "sent-state repair reran removal proofs"
+  [ "$(grep -c 'reap-retention:' "$W/main/state/.wake-queue" || true)" = 0 ] || fail "sent-state failure duplicated an already-consumed owner event"
+  [ "$(sed -n 's/^sent=//p' "$record")" = 1 ] || fail "durable delivery was not recovered"
+  pass "sweep publication survives sent-state failure and owner-queue rotation without another event"
+}
+
 test_sweep_retention_full_default_bound() {
   local n before copy
   make_world full-retention-bound
@@ -3109,6 +3241,9 @@ test_bounded_retention_escalates_and_resets() {
   before=$(grep -c ' status ' "$W/git.log")
   printf 'worktree=%s\n' "$W/unrelated" > "$HOMED/state/other-task.meta"
   printf 'working: unrelated\n' > "$HOMED/state/other-task.status"
+  git -C "$SLOT" update-ref refs/heads/fleet-other "$(git -C "$SLOT" commit-tree 'HEAD^{tree}' -p HEAD -m unrelated)" || fail "cannot prepare unrelated branch commit"
+  git -C "$SLOT" config branch.fleet-other.remote origin || fail "cannot prepare unrelated branch config"
+  git -C "$SLOT" pack-refs --all || fail "cannot prepare shared ref packing"
   run_sweep --apply
   [ "$(grep -c ' status ' "$W/git.log")" = "$before" ] || fail "an exhausted unchanged copy reran its proof"
   [ "$(grep -c 'reap-retention:' "$W/main/state/.wake-queue")" = 1 ] || fail "root Main did not receive exactly one escalation"
@@ -3132,8 +3267,12 @@ test_bounded_retention_escalates_and_resets() {
 # FM_TEST_ONLY=<function> runs one case, which keeps a mutation proof quick.
 fm_test_only
 
+test_fixture_removal_guard_protects_nonworld_sentinel
+test_recovered_parent_lease_leaves_nested_proofs_unchanged
+test_sweep_age_bound_keeps_first_refusal_across_input_changes
 test_bounded_retention_escalates_and_resets
 test_sweep_retention_full_default_bound
+test_sweep_publication_survives_sent_state_failure_and_rotation
 test_exhausted_sweep_retries_notification_not_proofs
 test_report_lists_every_copy_and_changes_nothing
 test_live_nested_copies_are_named_once_with_age_and_left_untouched

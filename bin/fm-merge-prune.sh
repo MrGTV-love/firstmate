@@ -39,8 +39,9 @@
 # teardown's own read is the one judge of a silent daemon), an admission refusal
 # (the worker is not finished yet), a
 # landing proof that went stale (the copy's HEAD moved while teardown ran), and a
-# lifecycle action already running. At the shared unchanged-input failure bound,
-# the root Main home receives one actionable escalation and retries stop.
+# lifecycle action already running. At 24 failures or 24 hours after the copy's
+# first refusal (whichever is earlier), root Main receives one actionable
+# escalation and unchanged-input reap retries stop on the next scheduled check.
 # bin/fm-reap-retention-lib.sh owns the bound, change detection and owner retry.
 #
 # The fallback handles only the two refusal classes that really reach it, which
@@ -246,11 +247,11 @@ valid_id() {
 }
 
 # The record: one key=value per line, rewritten atomically.
-R_PR=; R_ATTEMPTS=0; R_NEXT=0; R_STATE=pending; R_REASON=; R_WAKE=0; R_COPY=; R_ARMED=0; R_PROJECT=; R_RETURNED=0; R_BRANCH=
+R_PR=; R_ATTEMPTS=0; R_NEXT=0; R_STATE=pending; R_REASON=; R_WAKE=0; R_COPY=; R_ARMED=0; R_PROJECT=; R_RETURNED=0; R_BRANCH=; R_CLOCK=0
 
 rec_load() {  # <task-id>; 0 when a well-formed record was read
   local file="$STATE/$1.merge-prune" line version=
-  R_PR=; R_ATTEMPTS=0; R_NEXT=0; R_STATE=pending; R_REASON=; R_WAKE=0; R_COPY=; R_ARMED=0; R_PROJECT=; R_RETURNED=0; R_BRANCH=
+  R_PR=; R_ATTEMPTS=0; R_NEXT=0; R_STATE=pending; R_REASON=; R_WAKE=0; R_COPY=; R_ARMED=0; R_PROJECT=; R_RETURNED=0; R_BRANCH=; R_CLOCK=0
   FM_MP_TASK_BRANCH=
   [ -f "$file" ] && [ ! -L "$file" ] || return 1
   while IFS= read -r line || [ -n "$line" ]; do
@@ -267,19 +268,20 @@ rec_load() {  # <task-id>; 0 when a well-formed record was read
       project=*) R_PROJECT=${line#project=} ;;
       returned=*) R_RETURNED=${line#returned=} ;;
       branch=*) R_BRANCH=${line#branch=} ;;
+      retention_clock=*) R_CLOCK=${line#retention_clock=} ;;
     esac
   done < "$file"
   [ "$version" = fm-merge-prune-v1 ] || return 1
   FM_MP_TASK_BRANCH=$R_BRANCH
-  case "$R_ATTEMPTS$R_NEXT$R_WAKE$R_ARMED$R_RETURNED" in ''|*[!0-9]*) return 1 ;; esac
+  case "$R_ATTEMPTS$R_NEXT$R_WAKE$R_ARMED$R_RETURNED$R_CLOCK" in ''|*[!0-9]*) return 1 ;; esac
   [ -n "$R_PR" ]
 }
 
 rec_save() {  # <task-id>
   local file="$STATE/$1.merge-prune" tmp
   tmp=$(mktemp "$STATE/.merge-prune.XXXXXX") || return 1
-  if printf 'version=fm-merge-prune-v1\npr=%s\nattempts=%s\nnext_at=%s\nstate=%s\nreason=%s\nwake_sent=%s\ncopy=%s\narmed_at=%s\nproject=%s\nreturned=%s\nbranch=%s\n' \
-    "$R_PR" "$R_ATTEMPTS" "$R_NEXT" "$R_STATE" "$(clean_detail "$R_REASON")" "$R_WAKE" "$(clean_detail "$R_COPY")" "$R_ARMED" "$(clean_detail "$R_PROJECT")" "$R_RETURNED" "$(clean_detail "$R_BRANCH")" > "$tmp" \
+  if printf 'version=fm-merge-prune-v1\npr=%s\nattempts=%s\nnext_at=%s\nstate=%s\nreason=%s\nwake_sent=%s\ncopy=%s\narmed_at=%s\nproject=%s\nreturned=%s\nbranch=%s\nretention_clock=%s\n' \
+    "$R_PR" "$R_ATTEMPTS" "$R_NEXT" "$R_STATE" "$(clean_detail "$R_REASON")" "$R_WAKE" "$(clean_detail "$R_COPY")" "$R_ARMED" "$(clean_detail "$R_PROJECT")" "$R_RETURNED" "$(clean_detail "$R_BRANCH")" "$R_CLOCK" > "$tmp" \
     && chmod 0600 "$tmp" && mv -f -- "$tmp" "$file"; then
     return 0
   fi
@@ -367,7 +369,7 @@ run_teardown() {
 
 # The outcome of a pruned copy: one log line and no wake.
 finish_reaped() {  # <detail>
-  [ -z "${REAP_RECORD:-}" ] || rm -f -- "$REAP_RECORD"
+  [ -z "${REAP_RECORD:-}" ] || fm_reap_retention_forget
   rm -f -- "$STATE/$ID.merge-prune"
   log_line "reaped: $1"
 }
@@ -375,7 +377,7 @@ finish_reaped() {  # <detail>
 # Teardown completed and kept the copy on purpose: nothing of it is the prune's
 # to remove, so the record goes with one log line and no wake.
 finish_kept() {  # <detail> <why>
-  [ -z "${REAP_RECORD:-}" ] || rm -f -- "$REAP_RECORD"
+  [ -z "${REAP_RECORD:-}" ] || fm_reap_retention_forget
   rm -f -- "$STATE/$ID.merge-prune"
   log_line "reaped: $1; teardown kept the copy: $2"
 }
@@ -392,8 +394,11 @@ backoff() {  # <detail>: a transient outcome, silent until the attempt limit
   R_REASON=$1
   R_NEXT=$((NOW + delay))
   fm_reap_retention_fail "$1" "$R_ATTEMPTS" || log_line "retention escalation could not be recorded or delivered"
-  if [ "$R_ATTEMPTS" -ge "$FM_REAP_RETENTION_LIMIT" ]; then
+  R_CLOCK=1
+  R_NEXT=$(fm_reap_retention_next_at "$R_NEXT")
+  if fm_reap_retention_limit_reached; then
     R_STATE=escalated
+    R_NEXT=$((NOW + BACKOFF_CAP))
   fi
   rec_save "$ID" || true
   if [ "$R_STATE" = escalated ]; then
@@ -426,8 +431,11 @@ retain() {  # <copy> <reason>
   R_NEXT=$((NOW + RETAINED_RETRY))
   raise_wake "check: merge-prune kept $copy for $ID: $(clean_detail "$reason")"
   fm_reap_retention_fail "$reason" "$R_ATTEMPTS" || log_line "retention escalation could not be recorded or delivered"
-  if [ "$R_ATTEMPTS" -ge "$FM_REAP_RETENTION_LIMIT" ]; then
+  R_CLOCK=1
+  R_NEXT=$(fm_reap_retention_next_at "$R_NEXT")
+  if fm_reap_retention_limit_reached; then
     R_STATE=escalated
+    R_NEXT=$((NOW + BACKOFF_CAP))
   fi
   rec_save "$ID" || true
   if [ "$changed" = 1 ]; then
@@ -944,7 +952,7 @@ cmd_arm() {  # <task-id> [--run]
 }
 
 retention_ready() {  # <explicit-owner-retry: 0|1>
-  local copy project occupancy
+  local copy project occupancy save_clock=0
   copy=$(fm_meta_get "$META" worktree)
   [ -n "$copy" ] || copy=$R_COPY
   project=$(fm_meta_get "$META" project)
@@ -952,23 +960,57 @@ retention_ready() {  # <explicit-owner-retry: 0|1>
   occupancy=$(lsof -a -d cwd +D "$copy" -t 2>/dev/null || true)
   fm_reap_retention_begin merge-prune "$ID" "$copy" "$occupancy" "$STATE" \
     "$project/.git" "$copy/../../treehouse-state.json" "$copy/../.fm-slot-owner" || return 1
+  if [ -n "$R_COPY" ] && [ "$R_COPY" != "$REAP_COPY" ] && [ ! "$R_COPY" -ef "$REAP_COPY" ]; then
+    R_ATTEMPTS=0 R_NEXT=0 R_STATE=pending R_REASON='' R_CLOCK=0
+  fi
+  R_COPY=$REAP_COPY
   if [ ! -f "$REAP_RECORD" ]; then
+    save_clock=1
     if [ "$R_STATE" = escalated ]; then
       # Removing the episode record is the owner's explicit retry action.
       R_ATTEMPTS=0 R_NEXT=0 R_STATE=pending
-    elif [ "$R_ATTEMPTS" -ge "$FM_REAP_RETENTION_LIMIT" ]; then
-      # Upgrade an already-exhausted legacy record without one more teardown.
-      fm_reap_retention_fail "$R_REASON" "$R_ATTEMPTS" || true
+    elif [ "$R_ATTEMPTS" -gt 0 ]; then
+      # Legacy refusals already spent these attempts; do not run them again.
+      REAP_ATTEMPTS=$R_ATTEMPTS REAP_REASON=$R_REASON REAP_CHANGED=0
     fi
   fi
-  if [ "$REAP_CHANGED" = 1 ] || { [ "$1" = 1 ] && [ "$REAP_ATTEMPTS" -ge "$FM_REAP_RETENTION_LIMIT" ]; }; then
-    REAP_ATTEMPTS=0 REAP_SENT=0 REAP_REASON=
+  if [ "$REAP_CHANGED" = 0 ]; then
+    # Either atomic record may survive a failed write of the other one.
+    if [ "$R_ATTEMPTS" -gt "$REAP_ATTEMPTS" ]; then
+      REAP_ATTEMPTS=$R_ATTEMPTS REAP_REASON=$R_REASON
+      save_clock=1
+    else
+      R_ATTEMPTS=$REAP_ATTEMPTS
+    fi
+  fi
+  if [ "$REAP_FIRST_AT" = 0 ] && [ "$REAP_AGE_UNKNOWN" = 0 ] && [ "$REAP_NEW_COPY" = 0 ] \
+    && [ "$R_ATTEMPTS" -gt 0 ] && [ -n "$R_REASON" ]; then
+    # Armed-at is not first-refused-at. Missing history goes to the owner now.
+    if ! REAP_FIRST_AT=$(python3 "$SCRIPT_DIR/fm-reap-retention-inputs.py" --first-refusal "$DATA/$ID/merge-prune.log" 2>/dev/null); then
+      REAP_FIRST_AT=0 REAP_AGE_UNKNOWN=1
+    fi
+    save_clock=1
+  fi
+  [ "$R_CLOCK" = 1 ] || save_clock=1
+  R_CLOCK=1
+  R_NEXT=$(fm_reap_retention_next_at "$R_NEXT")
+  if [ "$save_clock" = 1 ]; then
+    fm_reap_retention_save || return 1
+    rec_save "$ID" || return 1
+  fi
+  if [ "$1" = 1 ] && fm_reap_retention_limit_reached && [ "$REAP_SENT" = 0 ]; then
+    # An explicit retry must not silently drop an earlier, now-publishable wake.
+    # An unavailable owner queue still cannot veto the owner's safe reap attempt.
+    fm_reap_retention_notify || log_line "previous episode's owner notification remains unavailable"
+  fi
+  if [ "$REAP_CHANGED" = 1 ] || { [ "$1" = 1 ] && fm_reap_retention_limit_reached; }; then
+    REAP_ATTEMPTS=0 REAP_SENT=0 REAP_REASON='' REAP_EPISODE=''
     R_ATTEMPTS=0 R_NEXT=0 R_STATE=pending
     fm_reap_retention_save || return 1
     rec_save "$ID" || return 1
   fi
   if fm_reap_retention_stopped; then
-    R_STATE=escalated R_NEXT=0
+    R_STATE=escalated R_NEXT=$((NOW + BACKOFF_CAP))
     rec_save "$ID" || true
     return 1
   fi
@@ -1032,8 +1074,9 @@ cmd_sweep() {
     valid_id "$id" || continue
     [ "$started" -lt 3 ] || break
     rec_load "$id" || { rm -f -- "$rec"; continue; }
-    if [ "$R_STATE" = escalated ]; then
-      # Exhausted records must not consume the three real-attempt slots.
+    if [ "$R_STATE" = escalated ] || { [ "$R_CLOCK" = 0 ] && [ "$R_ATTEMPTS" -gt 0 ]; }; then
+      [ "$R_STATE" != escalated ] || [ "$NOW" -ge "$R_NEXT" ] || continue
+      # Enroll legacy age clocks once; exhausted copies consume no reap slots.
       ID=$id META="$STATE/$id.meta"
       fm_lock_try_acquire "$STATE/.merge-prune-$id.lock" || continue
       if ! retention_ready 0; then

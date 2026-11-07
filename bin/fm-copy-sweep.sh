@@ -1868,7 +1868,7 @@ apply_removals() {
     fi
     receipt=$(waiting_record "$copy") && rm -f -- "$receipt" 2>/dev/null
     if sweep_retention_begin "$copy" "$clone"; then
-      rm -f -- "$REAP_RECORD"
+      fm_reap_retention_forget
     fi
     REMOVED_COUNT=$((REMOVED_COUNT + 1))
     gone="$gone$copy"$'\n'

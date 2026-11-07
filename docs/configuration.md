@@ -749,7 +749,12 @@ So a job in the task's terminal pane (tmux or herdr) whose working directory is 
 A refusal that only means "not now" is retried on later ticks and says nothing.
 That covers the task lease or project lock held by another actor, a teardown stopped because it went silent, a teardown that exits 75 because a no-mistakes read it needed went silent, a worker that is not finished yet, a landing proof that went stale because the copy's HEAD moved while teardown ran, and another lifecycle action already running.
 The retry waits 60 seconds, then doubles up to 3600 seconds.
-An exhausted retry episode escalates once to the root Main home and stops retrying the unchanged copy; [`bin/fm-reap-retention-lib.sh`](../bin/fm-reap-retention-lib.sh) owns the shared bound, input-change detection and explicit owner retry.
+At the earlier of 24 failed attempts or 24 hours after a copy's first refusal, its next scheduled evaluation escalates once to the root Main home and stops unchanged-input reap work.
+The escalation names the task, copy, exact failed proof and safe clearing step; failed publication retries without another reap attempt.
+A relevant change starts a fresh assessment count but preserves the first-refusal clock, so an already-aged copy either passes its proofs or immediately escalates its new failure.
+Merge-prune caps its next retry at that age deadline; it migrates legacy refusal timestamps from its log and escalates missing history rather than inventing a new grace period.
+An explicit `run <task-id> --now` retries merge-prune without relaxing proofs; clearing the copy's retention record is the owner's explicit fresh-start action for either script.
+[`bin/fm-reap-retention-lib.sh`](../bin/fm-reap-retention-lib.sh) owns the shared bound, input-change detection, retained state paths and owner escalation.
 
 The fallback handles only the two refusal classes that really reach it.
 Those are the ship deliverable reported as not landed (the case that matters is a squash merge, which `treehouse destroy` counts as merged) and a closeout driver that reports the exact tree of a nested copy as not covered.

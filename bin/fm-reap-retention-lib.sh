@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2034 # Episode outputs are read by the two reaper callers.
 # Shared retry accounting for merge-prune and copy-sweep; never a removal proof.
-# An unchanged copy gets at most 24 failed attempts per episode, reusing the
-# merge-prune threshold that previously only woke and kept retrying (the reported
-# incident reached 56 attempts). Exhaustion ends reap retries, not custody;
+# Stop at the earlier of 24 failed attempts or 24 hours after first refusal.
+# The old 24-attempt wake threshold let six-hour retained retries last 5.75 days
+# (the reported incident reached 56 attempts); Main 1817 adopted the age cap.
+# Changed inputs get a fresh assessment, not a later clock. Exhaustion ends
+# reap retries, not custody;
 # failed wake publication retries separately. Every existing reap proof still
 # runs before any eventual removal.
 # Local copy metadata, Git custody/refs, task records, pool state and process
@@ -16,32 +18,58 @@
 # Callers serialize records with their existing sweep/task locks.
 
 FM_REAP_RETENTION_LIMIT=24
+# measured: owner policy calibration Main 1817 s3, 2026-11-07; not a command timeout.
+FM_REAP_RETENTION_MAX_AGE=86400
 FM_REAP_RETENTION_DIR="$(cd "${BASH_SOURCE[0]%/*}" && pwd)"
 
+fm_reap_retention_copy_identity() {  # <copy>: stable across writes, different for a replacement directory
+  if [ "${_FM_UNAME:-}" = Darwin ]; then
+    /usr/bin/stat -L -f '%d:%i:%B' "$1" 2>/dev/null
+  else
+    stat -L -c '%d:%i:%W' "$1" 2>/dev/null
+  fi
+}
+
 fm_reap_retention_begin() {  # <scope> <task> <copy> <process-occupancy> [input-path ...]
-  local scope=$1 task=$2 copy=$3 occupancy=$4 key line signature old='' attempts=0 sent=0 reason=''
+  local scope=$1 task=$2 copy=$3 occupancy=$4 key line signature old='' attempts=0 sent=0 reason='' old_identity='' identity
   shift 4
+  if [ -d "$copy" ]; then
+    copy=$(cd -- "$copy" && pwd -P) || return 1
+  fi
   key=$(printf '%s' "$copy" | shasum -a 256) || return 1
   key=${key%% *}
   REAP_RECORD="$STATE/reap-retention/$scope/$key"
   REAP_SCOPE=$scope REAP_TASK=$task REAP_COPY=$copy
-  REAP_CHANGED=0 REAP_ATTEMPTS=0 REAP_SENT=0 REAP_REASON='' REAP_SIGNATURE=''
+  REAP_CHANGED=0 REAP_NEW_COPY=0 REAP_ATTEMPTS=0 REAP_SENT=0 REAP_REASON='' REAP_SIGNATURE='' REAP_EPISODE=''
+  REAP_FIRST_AT=0 REAP_AGE_UNKNOWN=0 REAP_IDENTITY=''
   if [ -f "$REAP_RECORD" ] && [ ! -L "$REAP_RECORD" ]; then
     while IFS= read -r line; do
       case "$line" in
         signature=*) old=${line#signature=} ;;
         attempts=*) attempts=${line#attempts=} ;;
         sent=*) sent=${line#sent=} ;;
+        episode=*) REAP_EPISODE=${line#episode=} ;;
+        first_refused_at=*) REAP_FIRST_AT=${line#first_refused_at=} ;;
+        age_unknown=*) REAP_AGE_UNKNOWN=${line#age_unknown=} ;;
+        identity=*) old_identity=${line#identity=} ;;
         reason=*) reason=${line#reason=} ;;
       esac
     done < "$REAP_RECORD"
   fi
   case "$attempts" in ''|*[!0-9]*) attempts=$FM_REAP_RETENTION_LIMIT ;; esac
   case "$sent" in 0|1) ;; *) sent=0 ;; esac
+  case "$REAP_FIRST_AT" in ''|*[!0-9]*) REAP_FIRST_AT=0 REAP_AGE_UNKNOWN=1 ;; esac
+  case "$REAP_AGE_UNKNOWN" in 0|1) ;; *) REAP_AGE_UNKNOWN=1 ;; esac
+  identity=$(fm_reap_retention_copy_identity "$copy") || identity=
   signature=$(python3 "$FM_REAP_RETENTION_DIR/fm-reap-retention-inputs.py" "$copy" "$occupancy" "$task" "$@") || signature=
-  if [ -n "$old" ] && [ -n "$signature" ] && [ "$signature" != "$old" ]; then
-    attempts=0 sent=0 reason='' REAP_CHANGED=1
+  if [ -n "$signature" ] && [ "$signature" != "$old" ] && { [ -n "$old" ] || [ -f "$REAP_RECORD" ]; }; then
+    attempts=0 sent=0 reason='' REAP_CHANGED=1 REAP_EPISODE=''
   fi
+  if [ -n "$old_identity" ] && [ -n "$identity" ] && [ "$identity" != "$old_identity" ]; then
+    attempts=0 sent=0 reason='' REAP_CHANGED=1 REAP_NEW_COPY=1 REAP_EPISODE=''
+    REAP_FIRST_AT=0 REAP_AGE_UNKNOWN=0
+  fi
+  REAP_IDENTITY=${identity:-$old_identity}
   REAP_SIGNATURE=${signature:-$old}
   REAP_ATTEMPTS=$attempts REAP_SENT=$sent REAP_REASON=$reason
 }
@@ -50,8 +78,9 @@ fm_reap_retention_save() {
   local tmp
   mkdir -p "${REAP_RECORD%/*}" || return 1
   tmp=$(mktemp "${REAP_RECORD%/*}/.episode.XXXXXX") || return 1
-  if printf 'signature=%s\nattempts=%s\nsent=%s\ntask=%s\ncopy=%s\nreason=%s\n' \
-    "$REAP_SIGNATURE" "$REAP_ATTEMPTS" "$REAP_SENT" "$REAP_TASK" "$REAP_COPY" "$REAP_REASON" > "$tmp" \
+  [ -n "$REAP_EPISODE" ] || REAP_EPISODE=${tmp##*/}
+  if printf 'signature=%s\nattempts=%s\nsent=%s\nepisode=%s\nfirst_refused_at=%s\nage_unknown=%s\nidentity=%s\ntask=%s\ncopy=%s\nreason=%s\n' \
+    "$REAP_SIGNATURE" "$REAP_ATTEMPTS" "$REAP_SENT" "$REAP_EPISODE" "$REAP_FIRST_AT" "$REAP_AGE_UNKNOWN" "$REAP_IDENTITY" "$REAP_TASK" "$REAP_COPY" "$REAP_REASON" > "$tmp" \
     && chmod 0600 "$tmp" && mv -f -- "$tmp" "$REAP_RECORD"; then
     return 0
   fi
@@ -59,11 +88,83 @@ fm_reap_retention_save() {
   return 1
 }
 
+fm_reap_retention_receipt() {  # <root-home>: one bounded receipt per source copy record
+  local key
+  key=$(printf '%s' "$REAP_RECORD" | shasum -a 256) || return 1
+  printf '%s/state/reap-retention-delivery/%s\n' "$1" "${key%% *}"
+}
+
+fm_reap_retention_published_row() {  # <receipt> <event-key> <clean-payload>
+  local row
+  row=$(FM_REAP_MATCH_KEY=$2 FM_REAP_MATCH_PAYLOAD=$3 awk -F '\t' '
+    NF == 5 && $1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/ && $3 == "check" \
+      && $4 == ENVIRON["FM_REAP_MATCH_KEY"] && $5 == ENVIRON["FM_REAP_MATCH_PAYLOAD"] { print; exit }
+  ' "$1") || return 2
+  [ -n "$row" ] || return 1
+  printf '%s' "$row"
+}
+
+fm_reap_retention_publish_locked() {  # <receipt> <event-key> <payload>; queue lock held
+  local receipt=$1 key=$2 payload=$3 clean row='' rc=1 tmp
+  [ ! -L "$receipt" ] && { [ ! -e "$receipt" ] || [ -f "$receipt" ]; } || return 1
+  clean=$(printf '%s' "$payload" | fm_wake_clean_field) || return 1
+  if [ -f "$receipt" ]; then
+    rc=0
+    row=$(fm_reap_retention_published_row "$receipt" "$key" "$clean") || rc=$?
+  fi
+  case "$rc" in
+    0) ;;  # An earlier append succeeded, even if sent-state persistence failed.
+    1)
+      [ ! -L "$FM_WAKE_QUEUE" ] && { [ ! -e "$FM_WAKE_QUEUE" ] || [ -f "$FM_WAKE_QUEUE" ]; } || return 1
+      (umask 077; : >> "$FM_WAKE_QUEUE") || return 1
+      mkdir -p "${receipt%/*}" || return 1
+      tmp=$(mktemp "${receipt}.XXXXXX") || return 1
+      rm -f -- "$tmp" || return 1
+      # Link BEFORE append, while the drain is excluded. If this process dies
+      # after append, the receipt keeps that queue inode even after the real
+      # drain atomically replaces it (fm-wake-drain.sh). Before-append death
+      # leaves no matching row and is safe to publish on the next invocation.
+      if ! ln "$FM_WAKE_QUEUE" "$tmp" || ! mv -f -- "$tmp" "$receipt"; then
+        rm -f -- "$tmp"
+        return 1
+      fi
+      fm_wake_append_locked check "$key" "$payload" || true
+      row=$(fm_reap_retention_published_row "$receipt" "$key" "$clean") || return 1
+      ;;
+    *) return 1 ;;  # Unreadable publication evidence is not proof of absence.
+  esac
+  # Compact to our single row with atomic replacement. On failure the hard link
+  # remains valid; no full queue is copied and future episodes reuse this path.
+  if tmp=$(mktemp "${receipt}.XXXXXX"); then
+    if ! { printf '%s\n' "$row" > "$tmp" && chmod 0600 "$tmp" && mv -f -- "$tmp" "$receipt"; }; then
+      rm -f -- "$tmp"
+    fi
+  fi
+  REAP_SENT=1
+  fm_reap_retention_save
+}
+
+fm_reap_retention_forget() {
+  local root receipt
+  if root=$(fm_firstmate_root_home "$FM_HOME") && receipt=$(fm_reap_retention_receipt "$root") \
+    && { [ -e "$receipt" ] || [ -L "$receipt" ]; }; then
+    local STATE="$root/state" FM_WAKE_QUEUE="$root/state/.wake-queue" FM_WAKE_QUEUE_LOCK="$root/state/.wake-queue.lock"
+    if fm_lock_acquire_wait "$FM_WAKE_QUEUE_LOCK"; then
+      rm -f -- "$receipt"
+      fm_lock_release "$FM_WAKE_QUEUE_LOCK" || true
+    fi
+  fi
+  rm -f -- "$REAP_RECORD"
+}
+
 fm_reap_retention_notify() {
-  local root step
+  local root step receipt key rc=0
   [ "$REAP_SENT" = 0 ] || return 0
+  [ -n "$REAP_EPISODE" ] && grep -Fxq "episode=$REAP_EPISODE" "$REAP_RECORD" || return 1
   root=$(fm_firstmate_root_home "$FM_HOME") || return 1
   case "$REAP_REASON" in
+    *"cannot be read"*|*"cannot read"*|*unreadable*|*"read failed"*|*"probe failed"*|*"listing failed"*)
+      step="Restore readability of the reported proof input/tool and rerun its read successfully; a failed read must never be treated as absence" ;;
     *process*|*launcher*|*live*|*busy*|*parked*|*paused*|*ineligible*)
       step="Finish or explicitly close the owning task/process named by the proof; a held task must be reconciled by its owner" ;;
     *ignored*|*uncommitted*|*untracked*|*changed*|*dirty*|*stash*)
@@ -78,17 +179,39 @@ fm_reap_retention_notify() {
   # Override the wake library's already-resolved paths, not merely FM_HOME:
   # a secondmate's escalation belongs to root Main, not its own unattended queue.
   local STATE="$root/state" FM_WAKE_QUEUE="$root/state/.wake-queue" FM_WAKE_QUEUE_LOCK="$root/state/.wake-queue.lock"
-  if fm_wake_append check "reap-retention:$REAP_SCOPE:$REAP_TASK:${REAP_RECORD##*/}" \
-      "check: pool health owner=Main home=$root task=$REAP_TASK copy=$REAP_COPY attempts=$REAP_ATTEMPTS proof=$REAP_REASON clears=$step"; then
-    REAP_SENT=1
-    fm_reap_retention_save
-  else
-    return 1
+  receipt=$(fm_reap_retention_receipt "$root") || return 1
+  key="reap-retention:$REAP_SCOPE:$REAP_TASK:${REAP_RECORD##*/}:$REAP_EPISODE"
+  fm_lock_acquire_wait "$FM_WAKE_QUEUE_LOCK" || return 1
+  fm_reap_retention_publish_locked "$receipt" "$key" \
+    "check: pool health owner=Main home=$root task=$REAP_TASK copy=$REAP_COPY attempts=$REAP_ATTEMPTS first_refused_at=$REAP_FIRST_AT age_unknown=$REAP_AGE_UNKNOWN proof=$REAP_REASON clears=$step" || rc=$?
+  fm_lock_release "$FM_WAKE_QUEUE_LOCK" || true
+  return "$rc"
+}
+
+fm_reap_retention_limit_reached() {
+  local now
+  # Changed inputs get one fresh assessment, not a restarted age clock.
+  [ "$REAP_ATTEMPTS" -gt 0 ] || return 1
+  [ "$REAP_ATTEMPTS" -lt "$FM_REAP_RETENTION_LIMIT" ] || return 0
+  [ "$REAP_AGE_UNKNOWN" = 0 ] || return 0
+  [ "$REAP_FIRST_AT" -gt 0 ] || return 1
+  fm_epoch_seconds_to now || return 0
+  [ "$now" -ge "$((REAP_FIRST_AT + FM_REAP_RETENTION_MAX_AGE))" ]
+}
+
+fm_reap_retention_next_at() {  # <backoff candidate>: never schedule beyond the age deadline
+  local next=$1 deadline
+  if [ "$REAP_AGE_UNKNOWN" = 1 ]; then
+    next=0
+  elif [ "$REAP_FIRST_AT" -gt 0 ]; then
+    deadline=$((REAP_FIRST_AT + FM_REAP_RETENTION_MAX_AGE))
+    [ "$next" -le "$deadline" ] || next=$deadline
   fi
+  printf '%s\n' "$next"
 }
 
 fm_reap_retention_stopped() {
-  [ "$REAP_ATTEMPTS" -ge "$FM_REAP_RETENTION_LIMIT" ] || return 1
+  fm_reap_retention_limit_reached || return 1
   fm_reap_retention_notify || true
   return 0
 }
@@ -97,8 +220,13 @@ fm_reap_retention_fail() {  # <exact failed proof> [existing attempt count]
   REAP_REASON=${1//$'\n'/ }
   REAP_REASON=${REAP_REASON//$'\r'/ }
   REAP_ATTEMPTS=${2:-$((REAP_ATTEMPTS + 1))}
+  if [ "$REAP_FIRST_AT" = 0 ] && [ "$REAP_AGE_UNKNOWN" = 0 ]; then
+    fm_epoch_seconds_to REAP_FIRST_AT || REAP_AGE_UNKNOWN=1
+  fi
   # Persist the bound before publishing; a failed publication must not restart
   # expensive attempts, and a later invocation retries only the notification.
   fm_reap_retention_save || return 1
-  [ "$REAP_ATTEMPTS" -lt "$FM_REAP_RETENTION_LIMIT" ] || fm_reap_retention_notify
+  if fm_reap_retention_limit_reached; then
+    fm_reap_retention_notify
+  fi
 }
