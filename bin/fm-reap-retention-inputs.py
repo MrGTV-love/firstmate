@@ -20,7 +20,13 @@ import subprocess
 import sys
 
 
-def fingerprint(copy, occupancy, task, scope, inputs):
+def fingerprint(copy, occupancy, task, scope, state, log, inputs):
+    # These exact operational roots are supplied by the caller, not guessed
+    # from payload names. Their task inputs are observed separately below.
+    inputs = tuple(Path(source) for source in inputs)
+    state_paths = {Path(state).resolve()}
+    state_paths.update(path.resolve() for path in inputs if path.name == "state")
+    output_log = Path(log).resolve() if log else None
     digest = hashlib.sha256()
     common_seen = set()
     references = {}
@@ -48,7 +54,9 @@ def fingerprint(copy, occupancy, task, scope, inputs):
             add(os.readlink(path))
         return info
 
-    def tree(path):
+    def tree(path, payload=False):
+        if payload and (path in state_paths or path == output_log):
+            return
         info = entry(path)
         if info is None or not stat.S_ISDIR(info.st_mode):
             return
@@ -56,7 +64,7 @@ def fingerprint(copy, occupancy, task, scope, inputs):
             if child.name == ".git":
                 git_inputs(child)
             else:
-                tree(child)
+                tree(child, payload)
 
     def git_inputs(dotgit):
         # A linked worktree's .git file and commondir are small custody records.
@@ -92,6 +100,35 @@ def fingerprint(copy, occupancy, task, scope, inputs):
         # removal would destroy, matching the existing reap proof's scope.
         independent = owned and common == admin.resolve()
         if owned:
+            # Ignore rules can clear an untracked regenerable directory without
+            # changing the payload/index. Observe only the effective rule input,
+            # not all shared config or another branch's config writes.
+            repository_ignore = common / "info" / "exclude"
+            entry(repository_ignore)
+            if repository_ignore.is_symlink():
+                entry(repository_ignore.resolve())
+            excluded = subprocess.run(
+                ["git", "-C", str(dotgit.parent), "config", "--null", "--path", "--get", "core.excludesfile"],
+                text=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=False)
+            if excluded.returncode not in (0, 1):
+                raise ValueError("Git ignore configuration cannot be observed")
+            if excluded.returncode == 0:
+                if not excluded.stdout.endswith("\0"):
+                    raise ValueError("Git ignore configuration is incomplete")
+                ignore_name = excluded.stdout[:-1]
+                add(("core.excludesfile", ignore_name))
+                ignore_file = Path(ignore_name) if ignore_name else None
+            else:
+                config_home = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
+                ignore_file = Path(config_home) / "git" / "ignore"
+            if ignore_file is not None:
+                if not ignore_file.is_absolute():
+                    ignore_file = dotgit.parent / ignore_file
+                entry(ignore_file)
+                # Git follows a configured file symlink. Do not recurse into
+                # an invalid directory or copy/hash rule-file payloads.
+                if ignore_file.is_symlink():
+                    entry(ignore_file.resolve())
             # Status can change without any payload or HEAD change. Observe
             # index entries/flags, not its mutable stat cache or file times.
             add(subprocess.check_output(
@@ -182,14 +219,13 @@ def fingerprint(copy, occupancy, task, scope, inputs):
 
     add(occupancy)
     if copy:
-        tree(Path(copy))
+        tree(Path(copy), payload=True)
     else:
         add("no recorded copy")
-    for source in inputs:
-        path = Path(source)
+    for path in inputs:
         # State directories contribute only task inputs, never the retry record,
         # wake queue, size cache, or logs produced by these reapers themselves.
-        if path.is_dir() and path.name == "state":
+        if path.is_dir() and path.resolve() in state_paths:
             owners = {task}
             target_text = str(target) if target is not None else ""
             for meta in sorted(path.glob("*.meta")):
@@ -233,7 +269,8 @@ if __name__ == "__main__":
         if sys.argv[1] == "--first-refusal":
             print(first_refusal_epoch(sys.argv[2]))
         else:
-            print(fingerprint(sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5:]))
+            print(fingerprint(sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4],
+                              sys.argv[5], sys.argv[6], sys.argv[7:]))
     except (OSError, ValueError, RecursionError, subprocess.SubprocessError) as error:
         print(f"reap-retention: input observation failed: {error}", file=sys.stderr)
         sys.exit(1)

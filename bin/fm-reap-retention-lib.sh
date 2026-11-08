@@ -31,7 +31,7 @@ fm_reap_retention_copy_identity() {  # <copy>: stable across writes, different f
 }
 
 fm_reap_retention_begin() {  # <scope> <task> <copy> <process-occupancy> [input-path ...]
-  local scope=$1 task=$2 copy=$3 occupancy=$4 key line signature old='' attempts=0 sent=0 reason='' old_identity='' identity
+  local scope=$1 task=$2 copy=$3 occupancy=$4 key line signature old='' attempts=0 sent=0 reason='' old_identity='' old_task='' identity output_log='' observation_failed=0
   shift 4
   if [ -d "$copy" ]; then
     copy=$(cd -- "$copy" && pwd -P) || return 1
@@ -41,7 +41,7 @@ fm_reap_retention_begin() {  # <scope> <task> <copy> <process-occupancy> [input-
   REAP_RECORD="$STATE/reap-retention/$scope/$key"
   REAP_SCOPE=$scope REAP_TASK=$task REAP_COPY=$copy
   REAP_CHANGED=0 REAP_NEW_COPY=0 REAP_ATTEMPTS=0 REAP_SENT=0 REAP_REASON='' REAP_SIGNATURE='' REAP_EPISODE=''
-  REAP_FIRST_AT=0 REAP_AGE_UNKNOWN=0 REAP_IDENTITY=''
+  REAP_FIRST_AT=0 REAP_AGE_UNKNOWN=0 REAP_IDENTITY='' REAP_ATTEMPTS_UNKNOWN=0 REAP_CUSTODY_REASON='' REAP_OBSERVATION_FAILED=0
   if [ -f "$REAP_RECORD" ] && [ ! -L "$REAP_RECORD" ]; then
     while IFS= read -r line; do
       case "$line" in
@@ -52,6 +52,10 @@ fm_reap_retention_begin() {  # <scope> <task> <copy> <process-occupancy> [input-
         first_refused_at=*) REAP_FIRST_AT=${line#first_refused_at=} ;;
         age_unknown=*) REAP_AGE_UNKNOWN=${line#age_unknown=} ;;
         identity=*) old_identity=${line#identity=} ;;
+        task=*) old_task=${line#task=} ;;
+        attempts_unknown=*) REAP_ATTEMPTS_UNKNOWN=${line#attempts_unknown=} ;;
+        custody_reason=*) REAP_CUSTODY_REASON=${line#custody_reason=} ;;
+        observation_failed=*) observation_failed=${line#observation_failed=} ;;
         reason=*) reason=${line#reason=} ;;
       esac
     done < "$REAP_RECORD"
@@ -60,27 +64,54 @@ fm_reap_retention_begin() {  # <scope> <task> <copy> <process-occupancy> [input-
   case "$sent" in 0|1) ;; *) sent=0 ;; esac
   case "$REAP_FIRST_AT" in ''|*[!0-9]*) REAP_FIRST_AT=0 REAP_AGE_UNKNOWN=1 ;; esac
   case "$REAP_AGE_UNKNOWN" in 0|1) ;; *) REAP_AGE_UNKNOWN=1 ;; esac
+  case "$REAP_ATTEMPTS_UNKNOWN" in 0|1) ;; *) REAP_ATTEMPTS_UNKNOWN=1 ;; esac
   identity=$(fm_reap_retention_copy_identity "$copy") || identity=
-  signature=$(python3 "$FM_REAP_RETENTION_DIR/fm-reap-retention-inputs.py" "$copy" "$occupancy" "$task" "$scope" "$@") || signature=
-  if [ -n "$signature" ] && [ "$signature" != "$old" ] && { [ -n "$old" ] || [ -f "$REAP_RECORD" ]; }; then
-    attempts=0 sent=0 reason='' REAP_CHANGED=1 REAP_EPISODE=''
+  if [ "$task" = unrecorded ] && [ -n "$old_task" ] && [ "$old_task" != unrecorded ] \
+    && [ -n "$identity" ] && [ "$identity" = "$old_identity" ]; then
+    case "$old_task" in
+      *[!a-zA-Z0-9._-]*) ;;
+      *) task=$old_task REAP_TASK=$old_task ;;
+    esac
+  fi
+  case "$scope" in
+    merge-prune) output_log="${DATA:-$FM_HOME/data}/$task/merge-prune.log" ;;
+    copy-sweep) output_log="${DATA_DIR:-$FM_HOME/data}/copy-sweep.log" ;;
+  esac
+  signature=$(python3 "$FM_REAP_RETENTION_DIR/fm-reap-retention-inputs.py" "$copy" "$occupancy" "$task" "$scope" "$STATE" "$output_log" "$@") || signature=
+  [ -n "$signature" ] || REAP_OBSERVATION_FAILED=1
+  if [ -n "$signature" ] && { [ "$signature" != "$old" ] || [ "$observation_failed" = 1 ]; } \
+    && { [ -n "$old" ] || [ -f "$REAP_RECORD" ]; }; then
+    attempts=0 sent=0 reason='' REAP_CHANGED=1 REAP_EPISODE='' REAP_ATTEMPTS_UNKNOWN=0 REAP_CUSTODY_REASON=''
   fi
   if [ -n "$old_identity" ] && [ -n "$identity" ] && [ "$identity" != "$old_identity" ]; then
-    attempts=0 sent=0 reason='' REAP_CHANGED=1 REAP_NEW_COPY=1 REAP_EPISODE=''
+    attempts=0 sent=0 reason='' REAP_CHANGED=1 REAP_NEW_COPY=1 REAP_EPISODE='' REAP_ATTEMPTS_UNKNOWN=0 REAP_CUSTODY_REASON=''
     REAP_FIRST_AT=0 REAP_AGE_UNKNOWN=0
   fi
   REAP_IDENTITY=${identity:-$old_identity}
   REAP_SIGNATURE=${signature:-$old}
   REAP_ATTEMPTS=$attempts REAP_SENT=$sent REAP_REASON=$reason
+  if [ "$REAP_TASK" != unrecorded ] && [ -z "$REAP_CUSTODY_REASON" ]; then
+    REAP_CUSTODY_REASON=recorded
+  fi
+  # Unavailability itself cannot reopen a stopped copy. Remember it even when
+  # sent=1, so successful repair is observable if all original bytes match.
+  if [ "$REAP_OBSERVATION_FAILED" = 1 ] && [ "$observation_failed" != 1 ] \
+    && [ -f "$REAP_RECORD" ] && [ ! -L "$REAP_RECORD" ]; then
+    fm_reap_retention_save || return 1
+  fi
 }
 
 fm_reap_retention_save() {
   local tmp
+  REAP_REASON=${REAP_REASON//$'\n'/ }
+  REAP_REASON=${REAP_REASON//$'\r'/ }
+  REAP_CUSTODY_REASON=${REAP_CUSTODY_REASON//$'\n'/ }
+  REAP_CUSTODY_REASON=${REAP_CUSTODY_REASON//$'\r'/ }
   mkdir -p "${REAP_RECORD%/*}" || return 1
   tmp=$(mktemp "${REAP_RECORD%/*}/.episode.XXXXXX") || return 1
   [ -n "$REAP_EPISODE" ] || REAP_EPISODE=${tmp##*/}
-  if printf 'signature=%s\nattempts=%s\nsent=%s\nepisode=%s\nfirst_refused_at=%s\nage_unknown=%s\nidentity=%s\ntask=%s\ncopy=%s\nreason=%s\n' \
-    "$REAP_SIGNATURE" "$REAP_ATTEMPTS" "$REAP_SENT" "$REAP_EPISODE" "$REAP_FIRST_AT" "$REAP_AGE_UNKNOWN" "$REAP_IDENTITY" "$REAP_TASK" "$REAP_COPY" "$REAP_REASON" > "$tmp" \
+  if printf 'signature=%s\nattempts=%s\nsent=%s\nepisode=%s\nfirst_refused_at=%s\nage_unknown=%s\nidentity=%s\ntask=%s\ncopy=%s\nattempts_unknown=%s\ncustody_reason=%s\nobservation_failed=%s\nreason=%s\n' \
+    "$REAP_SIGNATURE" "$REAP_ATTEMPTS" "$REAP_SENT" "$REAP_EPISODE" "$REAP_FIRST_AT" "$REAP_AGE_UNKNOWN" "$REAP_IDENTITY" "$REAP_TASK" "$REAP_COPY" "$REAP_ATTEMPTS_UNKNOWN" "$REAP_CUSTODY_REASON" "$REAP_OBSERVATION_FAILED" "$REAP_REASON" > "$tmp" \
     && chmod 0600 "$tmp" && mv -f -- "$tmp" "$REAP_RECORD"; then
     return 0
   fi
@@ -145,7 +176,7 @@ fm_reap_retention_publish_locked() {  # <receipt> <event-key> <payload>; queue l
 }
 
 fm_reap_retention_forget() {
-  local root receipt
+  local root receipt enrollment="$STATE/reap-retention-enrollment/$REAP_SCOPE/${REAP_RECORD##*/}"
   if root=$(fm_firstmate_root_home "$FM_HOME") && receipt=$(fm_reap_retention_receipt "$root") \
     && { [ -e "$receipt" ] || [ -L "$receipt" ]; }; then
     local STATE="$root/state" FM_WAKE_QUEUE="$root/state/.wake-queue" FM_WAKE_QUEUE_LOCK="$root/state/.wake-queue.lock"
@@ -154,7 +185,7 @@ fm_reap_retention_forget() {
       fm_lock_release "$FM_WAKE_QUEUE_LOCK" || true
     fi
   fi
-  rm -f -- "$REAP_RECORD"
+  rm -f -- "$enrollment" "$REAP_RECORD"
 }
 
 fm_reap_retention_notify() {
@@ -162,22 +193,37 @@ fm_reap_retention_notify() {
   [ "$REAP_SENT" = 0 ] || return 0
   [ -n "$REAP_EPISODE" ] && grep -Fxq "episode=$REAP_EPISODE" "$REAP_RECORD" || return 1
   root=$(fm_firstmate_root_home "$FM_HOME") || return 1
-  # Paths and substrings such as "live" in "deliverable" are not proof types.
-  # Match existing cause clauses; leave the exact diagnostic unchanged in the
-  # event, and use the safe owner-investigation route for unknown diagnostics.
-  local proof=${REAP_REASON//"$REAP_COPY"/'<copy>'}
+  # Parse the producer's class and anchored cause, never words occurring in a
+  # payload name or diagnostic detail. Keep the original proof in the event.
+  local proof=${REAP_REASON//"$REAP_COPY"/'<copy>'} class='' cause=''
   proof=${proof#REFUSED: }
   case "$proof" in
-    "the ship deliverable is not landed;"*|*" has commits that are not in the merged pull request:"*|*" commit(s) on no remote"|*" commit(s) are on no remote "*)
-      step="Land the reported work or establish its existing remote/default-branch containment through the normal owner workflow" ;;
-    *"cannot be read"*|*"cannot read"*|*"is unreadable"*|*"receipt unreadable"*|*"read failed"*|*"probe failed"*|*"listing failed"*|*"list failed"*|*"scan failed"*|*"check of the task's terminal pane failed"*|*"cannot be listed"*|*"cannot be checked"*|*"cannot be observed"*)
-      step="Restore readability of the reported proof input/tool and rerun its read successfully; a failed read must never be treated as absence" ;;
-    "automatic reap ineligible:"*|"HELD-LIVE-TASK:"*|"process(es) inside "*|"process "*" is running inside it")
-      step="Finish or explicitly close the owning task/process named by the proof; a held task must be reconciled by its owner" ;;
-    *"ignored files"*|*"ignored entry"*|*"uncommitted or untracked"*|*"changed or untracked files"*|*"stash entries of its own work"*|"HELD-DIRTY:"*|"WAITING:"*)
-      step="Preserve or commit the named local work and clear the reported dirty/unique-payload proof without discarding it" ;;
-    *lock*|*lease*|*driver*|*disposition*)
-      step="Have the lock/lease or closeout-driver owner reconcile the exact reported disposition through its supported release route" ;;
+    "HELD-DIRTY: "*|"HELD-UNPUSHED: "*|"HELD-LOCKED: "*|"HELD-LIVE-TASK: "*|"WAITING: "*|"ORPHAN-NO-RECORD: "*)
+      class=${proof%%:*}; proof=${proof#*: } ;;
+  esac
+  case "$proof" in
+    [0-9]*" uncommitted or untracked path(s), first: "*|"<copy> has changed or untracked files ("*|"<copy> holds "[0-9]*" stash entries of its own work"|"<copy> holds an ignored file that is neither scratch nor on the preserve list: "*|"it holds ignored files that exist nowhere else: "*|"content changing:"*) cause=work ;;
+    "the ship deliverable is not landed;"*|"<copy> has commits that are not in the merged pull request:"*|"<copy> has "[0-9]*" commit(s) on no remote"|[0-9]*" commit(s) are on no remote "*) cause=landing ;;
+    "cannot "*|"git status failed in "*|"git stash list failed in "*|"process check of "*|"its HEAD cannot be resolved"|"its HEAD cannot be compared with the remotes"|"its lock state cannot be read"|"its previous driver disposition cannot be checked"|"its ignored files cannot be listed,"*|"its registered nested copies cannot be listed,"*|"its preservable ignored content cannot be read"|"the process scan failed,"*|"the active task records of "*|"it is not a readable git worktree root"|"the pool slot's owner claim cannot be read"|"the lease of the pool slot "*) cause='read' ;;
+    "automatic reap ineligible:"*|"process(es) inside "*|"process "[0-9]*" is running inside it"|"task "*"'s active record names it as its "*|"the worker session is not confirmed stopped,"*|"the idle shell "*) cause=process ;;
+    "worktree lock:"*|"driver retained this copy:"*|"Vernant's closeout driver did not release "*|"another supervision actor holds the task lease"|"another operation holds or is queued for the task's project lock"|"another lifecycle action is already running for task "*|"the pool slot is claimed for task "*|"the pool slot was reassigned to task "*|"the pool slot "*" is still leased in Treehouse state"|"another registered copy is inside it: "*) cause=custody ;;
+    '<copy>/'*) cause=nested ;;
+  esac
+  if [ -z "$cause" ]; then
+    case "$class" in
+      HELD-DIRTY|WAITING) cause=work ;;
+      HELD-UNPUSHED) cause=landing ;;
+      HELD-LOCKED) cause=custody ;;
+      HELD-LIVE-TASK) cause=process ;;
+    esac
+  fi
+  case "$cause" in
+    landing) step="Land the reported work or establish its existing remote/default-branch containment through the normal owner workflow" ;;
+    read) step="Restore readability of the reported proof input/tool and rerun its read successfully; a failed read must never be treated as absence" ;;
+    process) step="Finish or explicitly close the owning task/process named by the proof; a held task must be reconciled by its owner" ;;
+    work) step="Preserve or commit the named local work and clear the reported dirty/unique-payload proof without discarding it" ;;
+    custody) step="Have the lock/lease or closeout-driver owner reconcile the exact reported disposition through its supported release route" ;;
+    nested) step="Preserve or commit the named nested path's work and have its task/copy owner reconcile the reported child proof through supported closeout; land unlanded work or restore unreadable inputs when that is the reported refusal" ;;
     *) step="Investigate and resolve the exact reported refusal through the task or copy owner's supported closeout workflow" ;;
   esac
   step="$step; rerun the same reaper with every proof intact. Remove $REAP_RECORD to request a fresh proof attempt."
@@ -188,7 +234,7 @@ fm_reap_retention_notify() {
   key="reap-retention:$REAP_SCOPE:$REAP_TASK:${REAP_RECORD##*/}:$REAP_EPISODE"
   fm_lock_acquire_wait "$FM_WAKE_QUEUE_LOCK" || return 1
   fm_reap_retention_publish_locked "$receipt" "$key" \
-    "check: pool health owner=Main home=$root task=$REAP_TASK copy=$REAP_COPY attempts=$REAP_ATTEMPTS first_refused_at=$REAP_FIRST_AT age_unknown=$REAP_AGE_UNKNOWN proof=$REAP_REASON clears=$step" || rc=$?
+    "check: pool health owner=Main home=$root task=$REAP_TASK copy=$REAP_COPY attempts=$REAP_ATTEMPTS first_refused_at=$REAP_FIRST_AT age_unknown=$REAP_AGE_UNKNOWN attempts_unknown=$REAP_ATTEMPTS_UNKNOWN custody=$REAP_CUSTODY_REASON proof=$REAP_REASON clears=$step" || rc=$?
   fm_lock_release "$FM_WAKE_QUEUE_LOCK" || true
   return "$rc"
 }
@@ -222,8 +268,7 @@ fm_reap_retention_stopped() {
 }
 
 fm_reap_retention_fail() {  # <exact failed proof> [existing attempt count]
-  REAP_REASON=${1//$'\n'/ }
-  REAP_REASON=${REAP_REASON//$'\r'/ }
+  REAP_REASON=$1
   REAP_ATTEMPTS=${2:-$((REAP_ATTEMPTS + 1))}
   if [ "$REAP_FIRST_AT" = 0 ] && [ "$REAP_AGE_UNKNOWN" = 0 ]; then
     fm_epoch_seconds_to REAP_FIRST_AT || REAP_AGE_UNKNOWN=1

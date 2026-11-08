@@ -2,7 +2,7 @@
 # fm-merge-prune.sh - prune a task's pool copy right after its pull request merges.
 #
 # Usage:
-#   fm-merge-prune.sh arm <task-id> [--run]   Record that the task's merge was verified and its copy is due for pruning; with --run also start one detached attempt now.
+#   fm-merge-prune.sh arm <task-id> [--run]   Record that the task's merge was verified and its copy is due for pruning; with --run also start one detached scheduled evaluation.
 #   fm-merge-prune.sh run <task-id> [--now]   Make one attempt for the task; without --now only when its record is due.
 #   fm-merge-prune.sh sweep                   Make one attempt for every due record (at most 3).
 #
@@ -946,7 +946,9 @@ cmd_arm() {  # <task-id> [--run]
     log_line "armed for $pr"
   fi
   if [ "${2:-}" = --run ]; then
-    FM_HOME="$FM_HOME" "$SCRIPT_DIR/fm-merge-prune.sh" run "$ID" --now </dev/null >/dev/null 2>&1 &
+    # Automatic merge notifications may repeat. They are scheduled work, not
+    # an owner's explicit request to reopen an exhausted refusal episode.
+    FM_HOME="$FM_HOME" "$SCRIPT_DIR/fm-merge-prune.sh" run "$ID" </dev/null >/dev/null 2>&1 &
   fi
   exit 0
 }

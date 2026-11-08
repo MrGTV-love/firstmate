@@ -751,9 +751,16 @@ That covers the task lease or project lock held by another actor, a teardown sto
 The retry waits 60 seconds, then doubles up to 3600 seconds.
 At the earlier of 24 failed attempts or 24 hours after a copy's first refusal, its next scheduled evaluation escalates once to the root Main home and stops unchanged-input reap work.
 The escalation names the task, copy, exact failed proof and safe clearing step; failed publication retries without another reap attempt.
+Clearing steps follow the producer's proof class and cause, not words in payload filenames or other diagnostic details.
 A relevant change starts a fresh assessment count but preserves the first-refusal clock, so an already-aged copy either passes its proofs or immediately escalates its new failure.
-This includes staged index entries in both scripts and the copy's own stash entries in merge-prune, which owns the stash proof; index stat-cache refreshes and another linked branch's stashes do not restart it.
+This includes staged index entries and applicable repository/configured Git ignore-rule metadata in both scripts, plus the copy's own stash entries in merge-prune, which owns the stash proof; index stat-cache refreshes, unrelated branch config and another linked branch's stashes do not restart it.
+An unavailable input observation never reopens an exhausted copy; its persisted unavailable marker makes successful repair a fresh assessment even when the readable input bytes match the prior observation.
+The caller's operational state contributes its task inputs, not generated retry counters, queues or caches, even when that state is inside the retained copy; its own outcome log is not a payload-change signal.
 Merge-prune caps its next retry at that age deadline; it migrates legacy refusal timestamps from its log and escalates missing history rather than inventing a new grace period.
+A known legacy sweep refusal with missing chronology also escalates immediately as age-unknown; unknown spent totals are labelled rather than invented. A bounded per-copy incarnation marker distinguishes first enrollment from the owner explicitly clearing its retry record, and is retired with successful cleanup.
+Unavailable task custody is labelled unrecorded only after source inspection, with an absent, unreadable or no-match reason retained for that episode. A failed source read holds the copy and is counted as a failed retention input, never as proof that no task owns it. A proved-absent sibling state directory does not block a different readable home's proven copies; the original per-home custody proof still protects the unavailable home's copies.
+The sweep records refusals against their input context when classification or a removal outcome produces them, not after later copies change that context; removing a child cannot leave its now-healthy parent stamped with a stale stopped refusal.
+Repeated automatic `arm <task-id> --run` notifications honor the same scheduled bound; they cannot impersonate an owner retry.
 An explicit `run <task-id> --now` retries merge-prune without relaxing proofs; clearing the copy's retention record is the owner's explicit fresh-start action for either script.
 [`bin/fm-reap-retention-lib.sh`](../bin/fm-reap-retention-lib.sh) owns the shared bound, input-change detection, retained state paths and owner escalation.
 
