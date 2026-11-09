@@ -2,6 +2,7 @@
 # Test scripts belonging to the watcher-wake-lock family (one basename per line).
 fm-agy-primary.test.sh
 fm-cursor-primary.test.sh
+fm-daemon-pause-ceiling.test.sh
 fm-daemon.test.sh
 fm-guard-stale-banner.test.sh
 fm-inactive-reconcile.test.sh
@@ -30,6 +31,7 @@ fm-watch-idle-reap.test.sh
 fm-watch-open-decisions.test.sh
 fm-watch-open-loops.test.sh
 fm-watch-pass-cost.test.sh
+fm-watch-pause-ceiling.test.sh
 fm-watch-recovery-loop.test.sh
 fm-watch-triage-waits-away.test.sh
 fm-watch-triage-waits-declared.test.sh
