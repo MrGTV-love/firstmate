@@ -974,43 +974,78 @@ content_quiet() {  # <copy>
 # Sets CLASS and REASON for <copy>, registered by <clone> of <pool> and
 # <container>. A clone under a Firstmate home other than this one is judged as
 # that home would judge it.
-# Sets LIVE_OWNER=1 when <copy> holds what this run needs or a readable active
-# task record names it, whichever hold the classifier reports for it first.
+# Sets LIVE_OWNER=1 and LIVE_OWNER_WHY when <copy> holds what this run needs or
+# a readable active task record overlaps it, whichever hold the classifier
+# reports for it first. Returns 2 when the task records cannot be read.
 LIVE_OWNER=0
+LIVE_OWNER_WHY=
 copy_live_owner() {  # <copy> <pool> <container>
-  local copy=$1 home=$FM_HOME state=$STATE path meta line
+  local copy=$1 home=$FM_HOME state=$STATE path dir meta line field target rc=0
   LIVE_OWNER=0
+  LIVE_OWNER_WHY=
   if [ "$2" = - ] && ! [ "$3/state" -ef "$STATE" ]; then
     home=$3
     state=$3/state
   fi
   for path in "$FM_HOME" "$STATE" "$PWD" "$FM_ROOT"; do
     path=$(fm_task_copy_canonical_dir "$path") || continue
-    case "$path/" in "$copy"/*) LIVE_OWNER=1; return 0 ;; esac
+    case "$path/" in
+      "$copy"/*)
+        LIVE_OWNER=1
+        LIVE_OWNER_WHY="it holds $path, which this run needs"
+        return 0
+        ;;
+    esac
   done
   if [ -d "$copy" ]; then
-    ! FM_HOME=$home fm_task_copy_other_record "" "$state" "$copy" >/dev/null 2>&1 || LIVE_OWNER=1
-    return 0
-  fi
-  for path in "${FM_LOCAL_FIRSTMATE_STATES[@]}"; do
-    for meta in "$path"/*.meta; do
-      [ -f "$meta" ] && [ ! -L "$meta" ] || continue
-      while IFS= read -r line; do
-        [ "${line#* }" != "$copy" ] || { LIVE_OWNER=1; return 0; }
-      done < <(fm_task_copy_record_paths "$meta")
+    FM_HOME=$home fm_task_copy_other_record "" "$state" "$copy" >/dev/null 2>&1 || rc=$?
+    case "$rc" in
+      0) LIVE_OWNER=1 ;;
+      1) return 0 ;;
+      *)
+        LIVE_OWNER_WHY="the active task records of $home cannot be read, so none is ruled out"
+        return 2
+        ;;
+    esac
+  else
+    # A removed directory has no canonical path of its own: resolve the part
+    # of it that still exists, then apply the same overlap rule.
+    path=$copy
+    while [ ! -d "$path" ] && [ "$path" != "${path%/*}" ] && [ -n "${path%/*}" ]; do
+      path=${path%/*}
     done
-  done
+    target=$(fm_task_copy_canonical_dir "$path") || return 0
+    target=$target${copy#"$path"}
+    FM_HOME=$home fm_local_firstmate_state_dirs "$state" >/dev/null 2>&1 || {
+      LIVE_OWNER_WHY="the active task records of $home cannot be read, so none is ruled out"
+      return 2
+    }
+    for dir in "${FM_LOCAL_FIRSTMATE_STATES[@]}"; do
+      for meta in "$dir"/*.meta; do
+        [ -f "$meta" ] && [ ! -L "$meta" ] || continue
+        while IFS= read -r line; do
+          field=${line%% *}
+          path=$(fm_task_copy_canonical_dir "${line#* }") || path=${line#* }
+          fm_task_copy_paths_overlap "$path" "$target" || continue
+          fm_task_copy_ancestor_current "$meta" "$state" "$field" "$path" "$target" && continue
+          FM_TASK_COPY_OTHER_ID=${meta##*/}
+          FM_TASK_COPY_OTHER_ID=${FM_TASK_COPY_OTHER_ID%.meta}
+          FM_TASK_COPY_OTHER_FIELD=$field
+          LIVE_OWNER=1
+          break 3
+        done < <(fm_task_copy_record_paths "$meta")
+      done
+    done
+    [ "$LIVE_OWNER" = 1 ] || return 0
+  fi
+  LIVE_OWNER_WHY="task $FM_TASK_COPY_OTHER_ID's active record names it as its $FM_TASK_COPY_OTHER_FIELD"
 }
 
 classify() {  # <copy> <clone> <pool> <container>
   local copy=$1 clone=$2 pool=$3 container=$4 top rc admin status count name pid unique pending inner nested
-  local home=$FM_HOME state=$STATE locked=0 launcher=
+  local locked=0 launcher=
   CLASS=
   REASON=
-  if [ "$pool" = - ] && ! [ "$container/state" -ef "$STATE" ]; then
-    home=$container
-    state=$container/state
-  fi
   if [ ! -d "$copy" ]; then
     CLASS=ORPHAN-NO-RECORD
     REASON="its directory is gone; git worktree prune is the repair"
@@ -1085,31 +1120,13 @@ classify() {  # <copy> <clone> <pool> <container>
       return 0
       ;;
   esac
-  for pending in "$FM_HOME" "$STATE" "$PWD" "$FM_ROOT"; do
-    pending=$(fm_task_copy_canonical_dir "$pending") || continue
-    case "$pending/" in
-      "$copy"/*)
-        CLASS=HELD-LIVE-TASK
-        REASON="it holds $pending, which this run needs"
-        return 0
-        ;;
-    esac
-  done
   rc=0
-  FM_HOME=$home fm_task_copy_other_record "" "$state" "$copy" >/dev/null 2>&1 || rc=$?
-  case "$rc" in
-    0)
-      CLASS=HELD-LIVE-TASK
-      REASON="task $FM_TASK_COPY_OTHER_ID's active record names it as its $FM_TASK_COPY_OTHER_FIELD"
-      return 0
-      ;;
-    1) ;;
-    *)
-      CLASS=HELD-LIVE-TASK
-      REASON="the active task records of $home cannot be read, so none is ruled out"
-      return 0
-      ;;
-  esac
+  copy_live_owner "$copy" "$pool" "$container" || rc=$?
+  if [ "$LIVE_OWNER" = 1 ] || [ "$rc" != 0 ]; then
+    CLASS=HELD-LIVE-TASK
+    REASON=$LIVE_OWNER_WHY
+    return 0
+  fi
   if [ "$PROC_OK" != 1 ]; then
     CLASS=HELD-LIVE-TASK
     REASON="the process scan failed, so no process is ruled out"
@@ -1411,7 +1428,6 @@ sweep_retention_occupancy() {  # <copy>
   esac
 }
 
-RETENTION_OWNER=
 RETENTION_SEEN=
 sweep_retention_begin() {  # <copy> <clone>
   local task enrollment enrolled='' tmp changed=0 occupancy
@@ -1419,7 +1435,6 @@ sweep_retention_begin() {  # <copy> <clone>
     $1 == c { sub(/[.]meta$/, "", $2); print $2; found = 1; exit }
     index(c, $1 "/") == 1 && length($1) > longest { longest = length($1); owner = $2 }
     END { if (!found && owner != "") { sub(/[.]meta$/, "", owner); print owner } }')
-  RETENTION_OWNER=$task
   occupancy=$(sweep_retention_occupancy "$1") || occupancy=unobserved
   fm_reap_retention_begin copy-sweep "${task:-unrecorded}" "$1" "$occupancy" \
     "${RETENTION_CUSTODY_STATES[@]}" "$2/.git" "$(retained_receipt "$1")" "$(waiting_record "$1")" || return 1
@@ -1431,8 +1446,6 @@ sweep_retention_begin() {  # <copy> <clone>
       else
         REAP_CUSTODY_REASON="retention-record: previously recorded task for this same copy incarnation"
       fi
-    elif [ -n "$CUSTODY_READ_ERRORS" ]; then
-      REAP_CUSTODY_REASON="unreadable: $CUSTODY_READ_ERRORS"
     elif [ "$CUSTODY_RECORDS" = 0 ]; then
       REAP_CUSTODY_REASON="absent: no eligible task custody records in $CUSTODY_INSPECTED_STATES"
     else
@@ -1466,15 +1479,32 @@ sweep_retention_begin() {  # <copy> <clone>
   fi
 }
 
-# Returns 1 when retries are stopped, 2 when only the accounting failed, and 3
-# when a task record that cannot be read may name this copy. A failed source
-# inspection is never evidence that a copy has no owner, but it holds only a
-# copy that no readable record already names.
+# Returns 1 when retries are stopped and 2 when only the accounting failed.
 sweep_retention_ready() {  # <copy> <clone>
   sweep_retention_begin "$@" || return 2
   [ "$LIVE_OWNER" = 1 ] || { fm_reap_retention_stopped && return 1; }
-  [ -z "$CUSTODY_READ_ERRORS" ] || [ -n "$RETENTION_OWNER" ] || return 3
   return 0
+}
+
+# A task record that cannot be read may name any copy, so the run holds every
+# copy and counts none. Root Main gets one message per set of unreadable
+# sources, and the run ends nonzero until they can be read again.
+custody_unreadable_report() {
+  local marker="$STATE/copy-sweep.custody-unreadable" sent='' root
+  if [ -z "$CUSTODY_READ_ERRORS" ]; then
+    [ ! -e "$marker" ] || rm -f -- "$marker"
+    return 0
+  fi
+  echo "fm-copy-sweep: task records cannot be read, so every copy is held: $CUSTODY_READ_ERRORS" >&2
+  [ ! -f "$marker" ] || sent=$(cat -- "$marker" 2>/dev/null) || sent=
+  [ "$sent" != "$CUSTODY_READ_ERRORS" ] || return 1
+  root=$(fm_firstmate_root_home "$FM_HOME") || return 1
+  local STATE="$root/state" FM_WAKE_QUEUE="$root/state/.wake-queue" FM_WAKE_QUEUE_LOCK="$root/state/.wake-queue.lock"
+  if fm_wake_append check "copy-sweep-custody:$FM_HOME" \
+    "check: pool health owner=Main home=$root copy-sweep of $FM_HOME holds every copy: task records cannot be read ($CUSTODY_READ_ERRORS) clears=Restore readability of each named source and rerun the same reaper with every proof intact"; then
+    printf '%s\n' "$CUSTODY_READ_ERRORS" > "$marker" || true
+  fi
+  return 1
 }
 
 RETENTION_FAILED=0
@@ -1517,9 +1547,15 @@ scan_clone() {  # <pool> <container> <clone>
     record_live_nested_copy "$copy" "$clone"
     CLASSIFY_BOUNDED=0
     LIVE_OWNER=0
-    [ "$SCAN_MODE" != apply ] || copy_live_owner "$copy" "$pool" "$container"
     ready=0
-    [ "$SCAN_MODE" != apply ] || sweep_retention_ready "$copy" "$clone" || ready=$?
+    if [ "$SCAN_MODE" = apply ]; then
+      if [ -n "$CUSTODY_READ_ERRORS" ]; then
+        ready=3
+      else
+        copy_live_owner "$copy" "$pool" "$container" || true
+        sweep_retention_ready "$copy" "$clone" || ready=$?
+      fi
+    fi
     if [ "$SCAN_MODE" = check ]; then
       CLASS=UNCLASSIFIED
       REASON="check does not classify; run bin/fm-copy-sweep.sh for the class"
@@ -1534,7 +1570,7 @@ scan_clone() {  # <pool> <container> <clone>
       [ "$ready" = 0 ] || RETENTION_FAILED=1
       classify "$copy" "$clone" "$pool" "$container"
     fi
-    if [ "$SCAN_MODE" = apply ]; then
+    if [ "$SCAN_MODE" = apply ] && [ "$ready" != 3 ]; then
       case "$CLASS" in
         REAPABLE-PROVEN|REAPABLE-DRIVER|DEFERRED|RETRY-STOPPED) ;;
         *) record_retention_failure "$copy" "$clone" "$CLASS: $REASON" ;;
@@ -1955,7 +1991,6 @@ apply_removals() {
   while IFS= read -r line; do
     [ -n "$line" ] || continue
     IFS=$'\t' read -r container pool clone copy _ kib _ <<< "$line"
-    copy_live_owner "$copy" "$pool" "$container"
     scan_processes
     classify "$copy" "$clone" "$pool" "$container"
     case "$CLASS" in
@@ -2583,6 +2618,7 @@ run_sweep() {  # report|apply|check
   if [ "$mode" = apply ]; then
     apply_removals
     [ "$RETENTION_FAILED" = 0 ] || { echo 'fm-copy-sweep: retention accounting or root Main escalation failed' >&2; rc=1; }
+    custody_unreadable_report || rc=1
     [ "$FAILED_COUNT" -eq 0 ] || rc=1
   fi
   evaluate_budgets

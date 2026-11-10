@@ -139,6 +139,7 @@ case " $* " in
     ;;
   *" rev-parse --absolute-git-dir "*)
     [ -z "${FAKE_GIT_SLEEP_ABSDIR:-}" ] || sleep "$FAKE_GIT_SLEEP_ABSDIR"
+    [ -z "${FAKE_GIT_FAIL_ABSDIR:-}" ] || exit 128
     ;;
   *" ls-files "*)
     if [ -n "${FAKE_GIT_FAIL_LSFILES:-}" ]; then
@@ -3197,33 +3198,39 @@ test_sweep_legacy_migration_preserves_known_time_and_rejects_stale_identity() {
 }
 
 test_unreadable_custody_is_not_a_proof_of_absence() {
-  local copy record first
+  local copy other repeat
   make_world unreadable-custody
   mkdir -p "$W/main/state"
   printf 'schema=fm-secondmate-parent.v1\nroute=local\nparent_home=%s\n' "$W/main" > "$HOMED/.fm-secondmate-parent"
   add_copy protected
+  add_copy other
   copy=$(copy_path protected)
+  other=$(copy_path other)
   fm_write_meta "$HOMED/state/hidden-owner.meta" "worktree=$copy" 'kind=ship'
   chmod 000 "$HOMED/state/hidden-owner.meta"
-  run_sweep --apply
-  [ -d "$copy" ] || fail "a failed custody-source read became proof of absence and allowed removal"
-  record=$(find "$HOMED/state/reap-retention/copy-sweep" -type f | head -1)
-  grep -q '^custody_reason=unreadable:' "$record" || fail "failed source inspection was recorded as absence"
-  first=$(($(date +%s) - 86401))
-  sed "s/^first_refused_at=.*/first_refused_at=$first/" "$record" > "$W/episode" && mv "$W/episode" "$record"
-  run_sweep --apply
-  grep -Fq "task=unrecorded copy=$copy " "$W/main/state/.wake-queue" || fail "genuinely unreadable custody did not reach the named owner"
-  grep -q 'custody=unreadable: .*hidden-owner.meta' "$W/main/state/.wake-queue" || fail "owner event omitted the unavailable-source reason"
+  for repeat in 1 2 3; do
+    run_sweep --apply
+    [ "$RC" != 0 ] || fail "a run that could not read a task record ended with a zero exit: $OUT"
+    [ -d "$copy" ] && [ -d "$other" ] || fail "a failed custody-source read became proof of absence and allowed removal"
+    printf '%s\n' "$OUT" | grep -q 'HELD-LIVE-TASK=2' || fail "the held copies did not get the true unreadable-custody label: $OUT"
+    printf '%s\n' "$OUT" | grep -qF 'hidden-owner.meta' || fail "the run did not name the unreadable record: $OUT"
+  done
+  [ "$(grep -c 'copy-sweep-custody:' "$W/main/state/.wake-queue")" = 1 ] || fail "root Main did not get exactly one message for the unreadable record"
+  grep -F 'copy-sweep-custody:' "$W/main/state/.wake-queue" | grep -qF "$HOMED/state/hidden-owner.meta" || fail "the message to Main did not name the unreadable file"
+  ! grep -q 'reap-retention:' "$W/main/state/.wake-queue" || fail "an unreadable task record was counted toward the retry bound"
+  [ -z "$(find "$HOMED/state/reap-retention" -type f 2>/dev/null)" ] || fail "an unreadable task record opened a retention episode"
   chmod 600 "$HOMED/state/hidden-owner.meta"
   run_sweep --apply
+  [ "$RC" = 0 ] || fail "the run still failed after the record became readable: $OUT"
   [ -d "$copy" ] || fail "restored active custody was ignored"
+  [ ! -d "$other" ] || fail "a proven copy stayed held after the record became readable: $OUT"
   printf '%s\n' "$OUT" | grep -q 'HELD-LIVE-TASK=1' || fail "the copy its readable owner holds was not listed as held-live: $OUT"
-  [ "$(grep -c 'reap-retention:' "$W/main/state/.wake-queue")" = 1 ] || fail "a copy its readable live owner holds raised an owner escalation"
   rm "$HOMED/state/hidden-owner.meta"
   run_sweep --apply
   [ ! -d "$copy" ] || fail "a now-healthy proof remained blocked after actual task closeout"
-  [ "$(grep -c 'reap-retention:' "$W/main/state/.wake-queue")" = 1 ] || fail "healthy recovery appended an extra escalation"
-  pass "unreadable custody is retained/escalated with its reason, a readable live owner holds without escalation, and normal healthy closeout still reaps"
+  [ "$(grep -c 'copy-sweep-custody:' "$W/main/state/.wake-queue")" = 1 ] || fail "healthy recovery sent another custody message"
+  ! grep -q 'reap-retention:' "$W/main/state/.wake-queue" || fail "healthy recovery appended a retention escalation"
+  pass "an unreadable task record holds every copy with a true label, one message to Main naming the file and a nonzero exit, counts nothing, and readable custody restores normal reaping"
 }
 
 test_sweep_escalation_names_the_recorded_task() {
@@ -3762,8 +3769,8 @@ test_a_live_owner_hold_is_not_counted_and_a_gone_owner_is() {
 }
 
 test_a_live_task_record_stops_the_count_under_every_hold_label() {
-  local kind copy key record want first
-  for kind in gone root head foreign live dead receipt; do
+  local kind copy key record want first named other
+  for kind in gone slot-gone root other-repo head foreign live dead lock-unread receipt; do
     if [ "$kind" = live ]; then
       make_locked_copy_case "live-record-$kind" live
     else
@@ -3775,9 +3782,19 @@ test_a_live_task_record_stops_the_count_under_every_hold_label() {
     copy=$(copy_path locked)
     key=$(printf '%s' "$copy" | shasum -a 256 | cut -d ' ' -f1)
     record="$HOMED/state/reap-retention/copy-sweep/$key"
-    fm_write_meta "$HOMED/state/owner.meta" "worktree=$copy" 'kind=ship'
+    named=$copy
+    [ "$kind" != slot-gone ] || named=$SLOT
+    fm_write_meta "$HOMED/state/owner.meta" "worktree=$named" 'kind=ship'
     case "$kind" in
-      gone) mv "$copy" "$W/moved-away"; want='its directory is gone' ;;
+      gone|slot-gone) mv "$copy" "$W/moved-away"; want='its directory is gone' ;;
+      other-repo)
+        other="$W/other-repo"
+        fm_git_init_commit "$other"
+        git -C "$other" worktree add -q -b fm/elsewhere "$W/other-wt"
+        printf '%s\n' "$copy/.git" > "$other/.git/worktrees/other-wt/gitdir"
+        printf 'gitdir: %s\n' "$other/.git/worktrees/other-wt" > "$copy/.git"
+        want='it does not belong to the repository that registered it' ;;
+      lock-unread) want='its lock state cannot be read' ;;
       head) git -C "$copy" symbolic-ref HEAD refs/heads/fm/unborn; want='its HEAD cannot be resolved' ;;
       foreign) git -C "$SLOT" worktree lock --reason 'hand-held by an operator' "$copy"; want='not the supported Vernant creation-lock format' ;;
       live) want='is alive' ;;
@@ -3791,7 +3808,7 @@ test_a_live_task_record_stops_the_count_under_every_hold_label() {
         printf 'lock-sha256=%064d\ncopy=%s\nidentity=%s\nREFUSED: the recorded legacy driver disposition stays retained\n' 0 "$copy" "$first" > "$HOMED/data/copy-sweep/retained/$key"
         want='driver retained this copy' ;;
     esac
-    run_sweep --apply
+    FAKE_GIT_FAIL_ABSDIR=$([ "$kind" != lock-unread ] || printf 1) run_sweep --apply
     [ -z "$LIVE_PID" ] || [ "$kind" != live ] || kill -0 "$LIVE_PID" 2>/dev/null || fail "fixture: the live launcher exited early"
     printf '%s\n' "$OUT" | grep -qF -- "$want" || { [ -z "$LIVE_PID" ] || kill "$LIVE_PID" 2>/dev/null; fail "$kind: the expected hold was not reported: $OUT"; }
     ! grep -q 'reap-retention:' "$W/main/state/.wake-queue" 2>/dev/null || { [ -z "$LIVE_PID" ] || kill "$LIVE_PID" 2>/dev/null; fail "$kind: a first assessment of a live owner's copy escalated"; }
@@ -3799,13 +3816,13 @@ test_a_live_task_record_stops_the_count_under_every_hold_label() {
     first=$(( $(date +%s) - 86401 ))
     sed -e "s/^first_refused_at=.*/first_refused_at=$first/" -e 's/^attempts=.*/attempts=1/' "$record" > "$W/aged" && mv "$W/aged" "$record"
     printf 'working: changed input\n' > "$HOMED/state/owner.status"
-    run_sweep --apply
-    run_sweep --apply
+    FAKE_GIT_FAIL_ABSDIR=$([ "$kind" != lock-unread ] || printf 1) run_sweep --apply
+    FAKE_GIT_FAIL_ABSDIR=$([ "$kind" != lock-unread ] || printf 1) run_sweep --apply
     [ -z "$LIVE_PID" ] || kill "$LIVE_PID" 2>/dev/null
     printf '%s\n' "$OUT" | grep -qF -- "$want" || fail "$kind: the hold label changed: $OUT"
     [ "$(sed -n 's/^attempts=//p' "$record")" = 0 ] || fail "$kind: a copy its live task record names was counted"
     ! grep -q 'reap-retention:' "$W/main/state/.wake-queue" 2>/dev/null || fail "$kind: a copy its live task record names escalated after 24 h and a changed signature"
-    [ "$kind" = gone ] || [ -d "$copy" ] || fail "$kind: the live owner's copy was removed"
+    [ "${kind%gone}" != "$kind" ] || [ -d "$copy" ] || fail "$kind: the live owner's copy was removed"
   done
   pass "a copy a readable live task record names is never counted or escalated under any hold label, including a legacy receipt's first enrollment"
 }
