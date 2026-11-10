@@ -3761,6 +3761,55 @@ test_a_live_owner_hold_is_not_counted_and_a_gone_owner_is() {
   pass 'a copy its live owner holds is listed held-live without count, episode wake or removal; a copy whose owner is gone counts and escalates once, on a clock that starts when the owner is gone'
 }
 
+test_a_live_task_record_stops_the_count_under_every_hold_label() {
+  local kind copy key record want first
+  for kind in gone root head foreign live dead receipt; do
+    if [ "$kind" = live ]; then
+      make_locked_copy_case "live-record-$kind" live
+    else
+      make_world "live-record-$kind"
+      add_copy locked
+    fi
+    mkdir -p "$W/main/state"
+    printf 'schema=fm-secondmate-parent.v1\nroute=local\nparent_home=%s\n' "$W/main" > "$HOMED/.fm-secondmate-parent"
+    copy=$(copy_path locked)
+    key=$(printf '%s' "$copy" | shasum -a 256 | cut -d ' ' -f1)
+    record="$HOMED/state/reap-retention/copy-sweep/$key"
+    fm_write_meta "$HOMED/state/owner.meta" "worktree=$copy" 'kind=ship'
+    case "$kind" in
+      gone) mv "$copy" "$W/moved-away"; want='its directory is gone' ;;
+      head) git -C "$copy" symbolic-ref HEAD refs/heads/fm/unborn; want='its HEAD cannot be resolved' ;;
+      foreign) git -C "$SLOT" worktree lock --reason 'hand-held by an operator' "$copy"; want='not the supported Vernant creation-lock format' ;;
+      live) want='is alive' ;;
+      dead)
+        git -C "$SLOT" worktree lock --reason 'vernant-session-active owner=launcher:999999 launcher=999999' "$copy"
+        want='closeout driver or interpreter unavailable' ;;
+      root) mv "$copy/.git" "$W/moved-dotgit"; want='it is not a readable git worktree root' ;;
+      receipt)
+        mkdir -p "$HOMED/data/copy-sweep/retained"
+        if [ "$(uname)" = Darwin ]; then first=$(/usr/bin/stat -f '%i:%B' "$copy/.git"); else first=$(stat -c '%i:%W' "$copy/.git"); fi
+        printf 'lock-sha256=%064d\ncopy=%s\nidentity=%s\nREFUSED: the recorded legacy driver disposition stays retained\n' 0 "$copy" "$first" > "$HOMED/data/copy-sweep/retained/$key"
+        want='driver retained this copy' ;;
+    esac
+    run_sweep --apply
+    [ -z "$LIVE_PID" ] || [ "$kind" != live ] || kill -0 "$LIVE_PID" 2>/dev/null || fail "fixture: the live launcher exited early"
+    printf '%s\n' "$OUT" | grep -qF -- "$want" || { [ -z "$LIVE_PID" ] || kill "$LIVE_PID" 2>/dev/null; fail "$kind: the expected hold was not reported: $OUT"; }
+    ! grep -q 'reap-retention:' "$W/main/state/.wake-queue" 2>/dev/null || { [ -z "$LIVE_PID" ] || kill "$LIVE_PID" 2>/dev/null; fail "$kind: a first assessment of a live owner's copy escalated"; }
+    [ -f "$record" ] || { [ -z "$LIVE_PID" ] || kill "$LIVE_PID" 2>/dev/null; fail "$kind: the copy did not enroll"; }
+    first=$(( $(date +%s) - 86401 ))
+    sed -e "s/^first_refused_at=.*/first_refused_at=$first/" -e 's/^attempts=.*/attempts=1/' "$record" > "$W/aged" && mv "$W/aged" "$record"
+    printf 'working: changed input\n' > "$HOMED/state/owner.status"
+    run_sweep --apply
+    run_sweep --apply
+    [ -z "$LIVE_PID" ] || kill "$LIVE_PID" 2>/dev/null
+    printf '%s\n' "$OUT" | grep -qF -- "$want" || fail "$kind: the hold label changed: $OUT"
+    [ "$(sed -n 's/^attempts=//p' "$record")" = 0 ] || fail "$kind: a copy its live task record names was counted"
+    ! grep -q 'reap-retention:' "$W/main/state/.wake-queue" 2>/dev/null || fail "$kind: a copy its live task record names escalated after 24 h and a changed signature"
+    [ "$kind" = gone ] || [ -d "$copy" ] || fail "$kind: the live owner's copy was removed"
+  done
+  pass "a copy a readable live task record names is never counted or escalated under any hold label, including a legacy receipt's first enrollment"
+}
+
 test_only_its_own_landing_reopens_a_stopped_sweep_copy() {
   local dirty ahead record first before unrelated
   make_world own-landing
@@ -3983,6 +4032,7 @@ test_sweep_failure_classes_share_the_count_and_age_stop
 test_expired_outer_rechecks_after_the_same_scan_reaps_its_child
 test_ignore_rule_only_clear_restarts_exhausted_sweep
 test_a_live_owner_hold_is_not_counted_and_a_gone_owner_is
+test_a_live_task_record_stops_the_count_under_every_hold_label
 test_only_its_own_landing_reopens_a_stopped_sweep_copy
 test_a_stopped_locked_copy_reopens_when_its_launcher_exits
 test_repaired_observation_reopens_the_same_exhausted_inputs

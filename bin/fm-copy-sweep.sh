@@ -974,13 +974,39 @@ content_quiet() {  # <copy>
 # Sets CLASS and REASON for <copy>, registered by <clone> of <pool> and
 # <container>. A clone under a Firstmate home other than this one is judged as
 # that home would judge it.
+# Sets LIVE_OWNER=1 when <copy> holds what this run needs or a readable active
+# task record names it, whichever hold the classifier reports for it first.
 LIVE_OWNER=0
+copy_live_owner() {  # <copy> <pool> <container>
+  local copy=$1 home=$FM_HOME state=$STATE path meta line
+  LIVE_OWNER=0
+  if [ "$2" = - ] && ! [ "$3/state" -ef "$STATE" ]; then
+    home=$3
+    state=$3/state
+  fi
+  for path in "$FM_HOME" "$STATE" "$PWD" "$FM_ROOT"; do
+    path=$(fm_task_copy_canonical_dir "$path") || continue
+    case "$path/" in "$copy"/*) LIVE_OWNER=1; return 0 ;; esac
+  done
+  if [ -d "$copy" ]; then
+    ! FM_HOME=$home fm_task_copy_other_record "" "$state" "$copy" >/dev/null 2>&1 || LIVE_OWNER=1
+    return 0
+  fi
+  for path in "${FM_LOCAL_FIRSTMATE_STATES[@]}"; do
+    for meta in "$path"/*.meta; do
+      [ -f "$meta" ] && [ ! -L "$meta" ] || continue
+      while IFS= read -r line; do
+        [ "${line#* }" != "$copy" ] || { LIVE_OWNER=1; return 0; }
+      done < <(fm_task_copy_record_paths "$meta")
+    done
+  done
+}
+
 classify() {  # <copy> <clone> <pool> <container>
   local copy=$1 clone=$2 pool=$3 container=$4 top rc admin status count name pid unique pending inner nested
   local home=$FM_HOME state=$STATE locked=0 launcher=
   CLASS=
   REASON=
-  LIVE_OWNER=0
   if [ "$pool" = - ] && ! [ "$container/state" -ef "$STATE" ]; then
     home=$container
     state=$container/state
@@ -1065,7 +1091,6 @@ classify() {  # <copy> <clone> <pool> <container>
       "$copy"/*)
         CLASS=HELD-LIVE-TASK
         REASON="it holds $pending, which this run needs"
-        LIVE_OWNER=1
         return 0
         ;;
     esac
@@ -1076,7 +1101,6 @@ classify() {  # <copy> <clone> <pool> <container>
     0)
       CLASS=HELD-LIVE-TASK
       REASON="task $FM_TASK_COPY_OTHER_ID's active record names it as its $FM_TASK_COPY_OTHER_FIELD"
-      LIVE_OWNER=1
       return 0
       ;;
     1) ;;
@@ -1448,7 +1472,7 @@ sweep_retention_begin() {  # <copy> <clone>
 # copy that no readable record already names.
 sweep_retention_ready() {  # <copy> <clone>
   sweep_retention_begin "$@" || return 2
-  fm_reap_retention_stopped && return 1
+  [ "$LIVE_OWNER" = 1 ] || { fm_reap_retention_stopped && return 1; }
   [ -z "$CUSTODY_READ_ERRORS" ] || [ -n "$RETENTION_OWNER" ] || return 3
   return 0
 }
@@ -1493,6 +1517,7 @@ scan_clone() {  # <pool> <container> <clone>
     record_live_nested_copy "$copy" "$clone"
     CLASSIFY_BOUNDED=0
     LIVE_OWNER=0
+    [ "$SCAN_MODE" != apply ] || copy_live_owner "$copy" "$pool" "$container"
     ready=0
     [ "$SCAN_MODE" != apply ] || sweep_retention_ready "$copy" "$clone" || ready=$?
     if [ "$SCAN_MODE" = check ]; then
@@ -1930,6 +1955,7 @@ apply_removals() {
   while IFS= read -r line; do
     [ -n "$line" ] || continue
     IFS=$'\t' read -r container pool clone copy _ kib _ <<< "$line"
+    copy_live_owner "$copy" "$pool" "$container"
     scan_processes
     classify "$copy" "$clone" "$pool" "$container"
     case "$CLASS" in
