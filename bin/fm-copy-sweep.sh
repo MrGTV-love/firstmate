@@ -1455,8 +1455,16 @@ sweep_retention_ready() {  # <copy> <clone>
 
 RETENTION_FAILED=0
 record_retention_failure() {  # <copy> <clone> <exact failed proof>
-  # A copy its live owner holds is not a failed proof of the bound.
-  [ "$LIVE_OWNER" != 1 ] || return 0
+  # A copy its live owner holds is not a failed proof of the bound, and its
+  # clock starts only when that owner is gone.
+  if [ "$LIVE_OWNER" = 1 ]; then
+    [ "$REAP_COPY" = "$1" ] || sweep_retention_begin "$1" "$2" || return 0
+    if [ "$REAP_FIRST_AT$REAP_AGE_UNKNOWN$REAP_ATTEMPTS" != 000 ]; then
+      REAP_FIRST_AT=0 REAP_AGE_UNKNOWN=0 REAP_ATTEMPTS=0 REAP_ATTEMPTS_UNKNOWN=0 REAP_SENT=0 REAP_REASON='' REAP_EPISODE=''
+      fm_reap_retention_save || RETENTION_FAILED=1
+    fi
+    return 0
+  fi
   # Capture the input context when this refusal is observed. A later child
   # removal must not stamp its newly healthy parent with this stale refusal.
   if ! sweep_retention_begin "$1" "$2" || ! fm_reap_retention_fail "$3"; then

@@ -4,8 +4,8 @@
 Only metadata is walked in the copy: no payload is copied or hashed. Git's
 mutable read caches (index stat data, FETCH_HEAD, logs and objects) are excluded.
 The staged index and relevant stash entries are observed semantically. Linked
-copies observe their own branch, their commits on no remote, the default branch
-tip, locks and operations, not other slots' local branches, other fetched
+copies observe their own branch, its remote-tracking ref, their own pull ref,
+their commits on no remote, the default branch tip, locks and operations, not other slots' local branches, other fetched
 branches, registrations or leases. An independent clone inside the copy also
 observes all its local refs because removal would destroy them.
 Any unreadable input fails the observation so it cannot reopen an exhausted episode.
@@ -172,9 +172,15 @@ def fingerprint(copy, occupancy, task, scope, state, log, inputs):
             # Fetched refs are not this copy's work. Another branch's push must
             # not restart its episode, so only the landing proofs' own inputs
             # are observed below.
+            own = {branch}
+            if scope == "merge-prune":
+                own.add(pull_ref())
             for row in references[common]:
                 ref = row.partition(" ")[0]
-                if ref == branch or (independent and not ref.startswith(("refs/remotes/", "refs/pull/"))):
+                fetched = ref.startswith(("refs/remotes/", "refs/pull/"))
+                tracking = branch.startswith("refs/heads/") and ref.startswith("refs/remotes/") \
+                    and ref.split("/", 3)[3:] == [branch[len("refs/heads/"):]]
+                if ref in own or tracking or (independent and not fetched):
                     add(row)
             landing_inputs(dotgit.parent, independent, references[common])
         if common in common_seen:
@@ -194,6 +200,16 @@ def fingerprint(copy, occupancy, task, scope, state, log, inputs):
                 if gitdir.is_file() and inside(Path(gitdir.read_text().strip()).parent):
                     for name in ("gitdir", "locked", "HEAD"):
                         tree(registered / name)
+
+    def pull_ref():
+        record = Path(state) / (task + ".meta")
+        if not record.is_file():
+            return ""
+        number = ""
+        for line in record.read_text().splitlines():
+            if line.startswith("pr="):
+                number = line.rstrip("/").rpartition("/")[2]
+        return f"refs/pull/{number}/head" if number.isdigit() else ""
 
     def landing_inputs(worktree, independent, rows):
         # The commits the landing proofs find on no remote, and the default

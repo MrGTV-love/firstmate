@@ -3750,7 +3750,15 @@ test_a_live_owner_hold_is_not_counted_and_a_gone_owner_is() {
   done
   [ "$(grep -c 'reap-retention:' "$W/main/state/.wake-queue")" = 1 ] || fail "a copy whose owner is gone did not escalate exactly once"
   [ -f "$copy/unsaved.txt" ] || fail "the ownerless failed-proof copy was removed"
-  pass 'a copy its live owner holds is listed held-live without count, episode wake or removal; a copy whose owner is gone counts and escalates once'
+  fm_write_meta "$HOMED/state/gone-task.meta" "worktree=$copy" 'kind=ship'
+  run_sweep --apply
+  [ "$(sed -n 's/^attempts=//p' "$record")" = 0 ] && [ "$(sed -n 's/^first_refused_at=//p' "$record")" = 0 ] || fail "a returned live owner did not clear the copy's count and clock"
+  rm "$HOMED/state/gone-task.meta"
+  run_sweep --apply
+  [ "$(sed -n 's/^attempts=//p' "$record")" = 1 ] && [ "$(sed -n 's/^first_refused_at=//p' "$record")" -gt "$first" ] || fail "the clock did not start when the owner was gone again"
+  [ "$(grep -c 'reap-retention:' "$W/main/state/.wake-queue")" = 1 ] || fail "a fresh clock after the owner left escalated at once"
+  [ -f "$copy/unsaved.txt" ] || fail "the ownerless failed-proof copy was removed"
+  pass 'a copy its live owner holds is listed held-live without count, episode wake or removal; a copy whose owner is gone counts and escalates once, on a clock that starts when the owner is gone'
 }
 
 test_only_its_own_landing_reopens_a_stopped_sweep_copy() {
