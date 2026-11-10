@@ -382,6 +382,18 @@ finish_kept() {  # <detail> <why>
   log_line "reaped: $1; teardown kept the copy: $2"
 }
 
+RETENTION_BROKEN=0
+retention_count() {  # <exact failed proof>: one failed attempt of this run's episode
+  [ "$RETENTION_BROKEN" = 0 ] || return 0
+  fm_reap_retention_fail "$1" "$R_ATTEMPTS" || log_line "retention escalation could not be recorded or delivered"
+  R_CLOCK=1
+  R_NEXT=$(fm_reap_retention_next_at "$R_NEXT")
+  if fm_reap_retention_limit_reached; then
+    R_STATE=escalated
+    R_NEXT=$((NOW + BACKOFF_CAP))
+  fi
+}
+
 backoff() {  # <detail>: a transient outcome, silent until the attempt limit
   local delay=$BACKOFF_START i=1
   R_ATTEMPTS=$((R_ATTEMPTS + 1))
@@ -393,13 +405,7 @@ backoff() {  # <detail>: a transient outcome, silent until the attempt limit
   R_STATE=pending
   R_REASON=$1
   R_NEXT=$((NOW + delay))
-  fm_reap_retention_fail "$1" "$R_ATTEMPTS" || log_line "retention escalation could not be recorded or delivered"
-  R_CLOCK=1
-  R_NEXT=$(fm_reap_retention_next_at "$R_NEXT")
-  if fm_reap_retention_limit_reached; then
-    R_STATE=escalated
-    R_NEXT=$((NOW + BACKOFF_CAP))
-  fi
+  retention_count "$1"
   rec_save "$ID" || true
   if [ "$R_STATE" = escalated ]; then
     log_line "retry bound reached (attempt $R_ATTEMPTS); retries stopped: $1"
@@ -430,13 +436,7 @@ retain() {  # <copy> <reason>
   R_COPY=$copy
   R_NEXT=$((NOW + RETAINED_RETRY))
   raise_wake "check: merge-prune kept $copy for $ID: $(clean_detail "$reason")"
-  fm_reap_retention_fail "$reason" "$R_ATTEMPTS" || log_line "retention escalation could not be recorded or delivered"
-  R_CLOCK=1
-  R_NEXT=$(fm_reap_retention_next_at "$R_NEXT")
-  if fm_reap_retention_limit_reached; then
-    R_STATE=escalated
-    R_NEXT=$((NOW + BACKOFF_CAP))
-  fi
+  retention_count "$reason"
   rec_save "$ID" || true
   if [ "$changed" = 1 ]; then
     log_line "retained $copy: $reason"
@@ -939,6 +939,7 @@ cmd_arm() {  # <task-id> [--run]
   if rec_load "$ID" && [ "$R_PR" = "$pr" ]; then
     fm_lock_release "$LOCK" || true
   else
+    fm_reap_retention_forget_task merge-prune "$ID"
     R_PR=$pr; R_ATTEMPTS=0; R_NEXT=$NOW; R_STATE=pending; R_REASON=; R_WAKE=0; R_COPY=; R_ARMED=$NOW
     R_BRANCH=$(fm_meta_get "$META" branch)
     rec_save "$ID" || { fm_lock_release "$LOCK" || true; die "cannot write the prune record"; }
@@ -953,15 +954,30 @@ cmd_arm() {  # <task-id> [--run]
   exit 0
 }
 
+# The pids whose working directory is inside <copy>, by the bound and the
+# failure reading of fm_mp_prove_unused: a probe that could not answer fails.
+retention_occupancy() {  # <copy>
+  local out rc=0 errfile err
+  errfile=$(mktemp "${TMPDIR:-/tmp}/fm-mp-lsof.XXXXXX" 2>/dev/null) || return 1
+  out=$(fm_run_timed "$(fm_mp_limit merge-prune.lsof 90)" lsof -a -d cwd +D "$1" -t 2>"$errfile" </dev/null) || rc=$?
+  err=$(sed -n 1p "$errfile" 2>/dev/null)
+  rm -f "$errfile"
+  [ "$rc" -le 1 ] && [ -z "$err" ] || return 1
+  printf '%s\n' "$out" | sort -u
+}
+
+# Returns 1 when retries are stopped and 2 when only the accounting failed.
 retention_ready() {  # <explicit-owner-retry: 0|1>
-  local copy project occupancy save_clock=0
+  local copy project occupancy='' save_clock=0
   copy=$(fm_meta_get "$META" worktree)
   [ -n "$copy" ] || copy=$R_COPY
   project=$(fm_meta_get "$META" project)
   [ -n "$project" ] || project=$R_PROJECT
-  occupancy=$(lsof -a -d cwd +D "$copy" -t 2>/dev/null || true)
+  if [ -d "$copy" ]; then
+    occupancy=$(retention_occupancy "$copy") || occupancy=unobserved
+  fi
   fm_reap_retention_begin merge-prune "$ID" "$copy" "$occupancy" "$STATE" \
-    "$project/.git" "$copy/../../treehouse-state.json" "$copy/../.fm-slot-owner" || return 1
+    "$project/.git" "$copy/../../treehouse-state.json" "$copy/../.fm-slot-owner" || return 2
   if [ -n "$R_COPY" ] && [ "$R_COPY" != "$REAP_COPY" ] && [ ! "$R_COPY" -ef "$REAP_COPY" ]; then
     R_ATTEMPTS=0 R_NEXT=0 R_STATE=pending R_REASON='' R_CLOCK=0
   fi
@@ -997,8 +1013,8 @@ retention_ready() {  # <explicit-owner-retry: 0|1>
   R_CLOCK=1
   R_NEXT=$(fm_reap_retention_next_at "$R_NEXT")
   if [ "$save_clock" = 1 ]; then
-    fm_reap_retention_save || return 1
-    rec_save "$ID" || return 1
+    fm_reap_retention_save || return 2
+    rec_save "$ID" || return 2
   fi
   if [ "$1" = 1 ] && fm_reap_retention_limit_reached && [ "$REAP_SENT" = 0 ]; then
     # An explicit retry must not silently drop an earlier, now-publishable wake.
@@ -1008,8 +1024,8 @@ retention_ready() {  # <explicit-owner-retry: 0|1>
   if [ "$REAP_CHANGED" = 1 ] || { [ "$1" = 1 ] && fm_reap_retention_limit_reached; }; then
     REAP_ATTEMPTS=0 REAP_SENT=0 REAP_REASON='' REAP_EPISODE=''
     R_ATTEMPTS=0 R_NEXT=0 R_STATE=pending
-    fm_reap_retention_save || return 1
-    rec_save "$ID" || return 1
+    fm_reap_retention_save || return 2
+    rec_save "$ID" || return 2
   fi
   if fm_reap_retention_stopped; then
     R_STATE=escalated R_NEXT=$((NOW + BACKOFF_CAP))
@@ -1017,6 +1033,17 @@ retention_ready() {  # <explicit-owner-retry: 0|1>
     return 1
   fi
   return 0
+}
+
+# A run whose retries are stopped ends here. A run whose accounting alone
+# failed goes on to every reap proof and ends nonzero.
+retention_gate() {  # <explicit-owner-retry: 0|1>
+  local rc=0
+  retention_ready "$1" || rc=$?
+  [ "$rc" != 1 ] || exit 0
+  [ "$rc" != 0 ] || return 0
+  RETENTION_BROKEN=1
+  log_line "retention accounting failed; this attempt keeps every reap proof and its failure is not counted"
 }
 
 cmd_run() {  # <task-id> [--now]
@@ -1033,39 +1060,42 @@ cmd_run() {  # <task-id> [--now]
   trap 'fm_lock_release "$LOCK"' EXIT
   if ! rec_load "$ID"; then
     log_line "dropped an unreadable prune record"
+    fm_reap_retention_forget_task merge-prune "$ID"
     rm -f -- "$STATE/$ID.merge-prune"
     exit 0
   fi
   if [ "$R_RETURNED" = 1 ] && [ -n "$R_COPY" ] && { [ ! -f "$META" ] || [ -L "$META" ]; }; then
     # Teardown finished and returned the slot; only the removal of its copy is left.
-    retention_ready "$force" || exit 0
-    [ "$force" = 1 ] || [ "$NOW" -ge "$R_NEXT" ] || exit 0
+    retention_gate "$force"
+    [ "$force" = 1 ] || [ "$NOW" -ge "$R_NEXT" ] || exit "$RETENTION_BROKEN"
     if [ -e "$R_COPY" ]; then
       remove_returned "$R_COPY" "$R_PROJECT" "teardown completed"
     else
       finish_reaped "teardown completed; the returned copy is gone"
     fi
-    exit 0
+    exit "$RETENTION_BROKEN"
   fi
   if [ ! -f "$META" ] || [ -L "$META" ]; then
     log_line "task record is gone; nothing left to prune"
+    fm_reap_retention_forget_task merge-prune "$ID"
     rm -f -- "$STATE/$ID.merge-prune"
     exit 0
   fi
   pr=$(fm_meta_get "$META" pr)
   if [ "$pr" != "$R_PR" ]; then
     log_line "task now records a different PR; dropped the prune record"
+    fm_reap_retention_forget_task merge-prune "$ID"
     rm -f -- "$STATE/$ID.merge-prune"
     exit 0
   fi
-  retention_ready "$force" || exit 0
-  [ "$force" = 1 ] || [ "$NOW" -ge "$R_NEXT" ] || exit 0
+  retention_gate "$force"
+  [ "$force" = 1 ] || [ "$NOW" -ge "$R_NEXT" ] || exit "$RETENTION_BROKEN"
   attempt
-  exit 0
+  exit "$RETENTION_BROKEN"
 }
 
 cmd_sweep() {
-  local rec id started=0
+  local rec id started=0 stopped
   [ -d "$STATE" ] || die "state directory not found: $STATE"
   fm_lock_try_acquire "$SWEEP_LOCK" || exit 0
   trap 'fm_lock_release "$SWEEP_LOCK"' EXIT
@@ -1075,17 +1105,17 @@ cmd_sweep() {
     id=${id%.merge-prune}
     valid_id "$id" || continue
     [ "$started" -lt 3 ] || break
-    rec_load "$id" || { rm -f -- "$rec"; continue; }
+    rec_load "$id" || { fm_reap_retention_forget_task merge-prune "$id"; rm -f -- "$rec"; continue; }
     if [ "$R_STATE" = escalated ] || { [ "$R_CLOCK" = 0 ] && [ "$R_ATTEMPTS" -gt 0 ]; }; then
       [ "$R_STATE" != escalated ] || [ "$NOW" -ge "$R_NEXT" ] || continue
       # Enroll legacy age clocks once; exhausted copies consume no reap slots.
       ID=$id META="$STATE/$id.meta"
       fm_lock_try_acquire "$STATE/.merge-prune-$id.lock" || continue
-      if ! retention_ready 0; then
-        fm_lock_release "$STATE/.merge-prune-$id.lock" || true
-        continue
-      fi
+      stopped=0
+      retention_ready 0 || stopped=$?
       fm_lock_release "$STATE/.merge-prune-$id.lock" || true
+      # Only a stopped episode is skipped; failed accounting is the run's to report.
+      [ "$stopped" != 1 ] || continue
     fi
     [ "$NOW" -ge "$R_NEXT" ] || continue
     started=$((started + 1))

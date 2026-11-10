@@ -974,11 +974,13 @@ content_quiet() {  # <copy>
 # Sets CLASS and REASON for <copy>, registered by <clone> of <pool> and
 # <container>. A clone under a Firstmate home other than this one is judged as
 # that home would judge it.
+LIVE_OWNER=0
 classify() {  # <copy> <clone> <pool> <container>
   local copy=$1 clone=$2 pool=$3 container=$4 top rc admin status count name pid unique pending inner nested
   local home=$FM_HOME state=$STATE locked=0 launcher=
   CLASS=
   REASON=
+  LIVE_OWNER=0
   if [ "$pool" = - ] && ! [ "$container/state" -ef "$STATE" ]; then
     home=$container
     state=$container/state
@@ -1063,6 +1065,7 @@ classify() {  # <copy> <clone> <pool> <container>
       "$copy"/*)
         CLASS=HELD-LIVE-TASK
         REASON="it holds $pending, which this run needs"
+        LIVE_OWNER=1
         return 0
         ;;
     esac
@@ -1073,6 +1076,7 @@ classify() {  # <copy> <clone> <pool> <container>
     0)
       CLASS=HELD-LIVE-TASK
       REASON="task $FM_TASK_COPY_OTHER_ID's active record names it as its $FM_TASK_COPY_OTHER_FIELD"
+      LIVE_OWNER=1
       return 0
       ;;
     1) ;;
@@ -1367,14 +1371,35 @@ sweep_retention_legacy() {  # <copy>: import only a prior refusal bound to this 
   fi
 }
 
+# The process and launcher facts the proofs read for <copy>. A probe that
+# could not answer fails, so it cannot pass as a change of those facts.
+sweep_retention_occupancy() {  # <copy>
+  local pid rc=0
+  [ "$PROC_OK" = 1 ] || return 1
+  printf '1:%s' "$(process_inside "$1")"
+  teardown_copy_lock_file "$1" || return 0
+  pid=$(sweep_vernant_lock_pid "$TEARDOWN_FOREIGN_LOCK_FILE") || return 0
+  fm_task_copy_launcher_state "$pid" || rc=$?
+  case "$rc" in
+    0) printf ' launcher=%s:alive' "$pid" ;;
+    1) printf ' launcher=%s:gone' "$pid" ;;
+    *) return 1 ;;
+  esac
+}
+
+RETENTION_OWNER=
+RETENTION_SEEN=
 sweep_retention_begin() {  # <copy> <clone>
-  local task enrollment enrolled='' tmp changed=0
+  local task enrollment enrolled='' tmp changed=0 occupancy
   task=$(printf '%s' "$RETENTION_TASK_CUSTODY" | awk -F '\t' -v c="$1" '
     $1 == c { sub(/[.]meta$/, "", $2); print $2; found = 1; exit }
     index(c, $1 "/") == 1 && length($1) > longest { longest = length($1); owner = $2 }
     END { if (!found && owner != "") { sub(/[.]meta$/, "", owner); print owner } }')
-  fm_reap_retention_begin copy-sweep "${task:-unrecorded}" "$1" "$PROC_OK:$(process_inside "$1")" \
+  RETENTION_OWNER=$task
+  occupancy=$(sweep_retention_occupancy "$1") || occupancy=unobserved
+  fm_reap_retention_begin copy-sweep "${task:-unrecorded}" "$1" "$occupancy" \
     "${RETENTION_CUSTODY_STATES[@]}" "$2/.git" "$(retained_receipt "$1")" "$(waiting_record "$1")" || return 1
+  RETENTION_SEEN="$RETENTION_SEEN$REAP_RECORD"$'\n'
   if [ -z "$REAP_CUSTODY_REASON" ]; then
     if [ "$REAP_TASK" != unrecorded ]; then
       if [ -n "$task" ]; then
@@ -1417,20 +1442,21 @@ sweep_retention_begin() {  # <copy> <clone>
   fi
 }
 
+# Returns 1 when retries are stopped, 2 when only the accounting failed, and 3
+# when a task record that cannot be read may name this copy. A failed source
+# inspection is never evidence that a copy has no owner, but it holds only a
+# copy that no readable record already names.
 sweep_retention_ready() {  # <copy> <clone>
-  sweep_retention_begin "$@" || return 1
+  sweep_retention_begin "$@" || return 2
   fm_reap_retention_stopped && return 1
-  if [ -n "$CUSTODY_READ_ERRORS" ]; then
-    # A failed source inspection is a failed retention input, never evidence
-    # that the copy has no owner. Count/escalate it without attempting reap work.
-    fm_reap_retention_fail "HELD-LIVE-TASK: the active task records of $FM_HOME cannot be read, so none is ruled out ($CUSTODY_READ_ERRORS)" || return 1
-    return 1
-  fi
+  [ -z "$CUSTODY_READ_ERRORS" ] || [ -n "$RETENTION_OWNER" ] || return 3
   return 0
 }
 
 RETENTION_FAILED=0
 record_retention_failure() {  # <copy> <clone> <exact failed proof>
+  # A copy its live owner holds is not a failed proof of the bound.
+  [ "$LIVE_OWNER" != 1 ] || return 0
   # Capture the input context when this refusal is observed. A later child
   # removal must not stamp its newly healthy parent with this stale refusal.
   if ! sweep_retention_begin "$1" "$2" || ! fm_reap_retention_fail "$3"; then
@@ -1447,7 +1473,7 @@ record_retained_outcome() {  # <status> <copy> <clone> <reason>
 }
 
 scan_clone() {  # <pool> <container> <clone>
-  local pool=$1 container=$2 clone=$3 copy nested
+  local pool=$1 container=$2 clone=$3 copy nested ready
   if ! nested=$(list_nested "$clone"); then
     add_note "clone $clone was not read: its registered worktrees cannot be listed"
     return 0
@@ -1458,13 +1484,21 @@ scan_clone() {  # <pool> <container> <clone>
     CLASSIFY_BOUNDED=1
     record_live_nested_copy "$copy" "$clone"
     CLASSIFY_BOUNDED=0
+    LIVE_OWNER=0
+    ready=0
+    [ "$SCAN_MODE" != apply ] || sweep_retention_ready "$copy" "$clone" || ready=$?
     if [ "$SCAN_MODE" = check ]; then
       CLASS=UNCLASSIFIED
       REASON="check does not classify; run bin/fm-copy-sweep.sh for the class"
-    elif [ "$SCAN_MODE" = apply ] && ! sweep_retention_ready "$copy" "$clone"; then
+    elif [ "$ready" = 1 ]; then
       CLASS=RETRY-STOPPED
-      REASON="${REAP_REASON:-retention inputs could not be read}; retries stopped; owner Main; record=$REAP_RECORD"
+      REASON="$REAP_REASON; retries stopped; owner Main; record=$REAP_RECORD"
+    elif [ "$ready" = 3 ]; then
+      CLASS=HELD-LIVE-TASK
+      REASON="the active task records of $FM_HOME cannot be read, so none is ruled out ($CUSTODY_READ_ERRORS)"
     else
+      # Failed accounting alone never keeps a copy from its original proofs.
+      [ "$ready" = 0 ] || RETENTION_FAILED=1
       classify "$copy" "$clone" "$pool" "$container"
     fi
     if [ "$SCAN_MODE" = apply ]; then
@@ -1848,6 +1882,17 @@ clear_stale_receipts() {
       ! read_waiting "$receipt" "$copy" "$identity" || continue
     fi
     rm -f -- "$receipt" 2>/dev/null || true
+  done
+  # A copy that left by another route takes its retry episode with it. Only a
+  # whole scan shows that no registered copy still uses a record.
+  [ "$SCAN_CUT" != 1 ] || return 0
+  for receipt in "$STATE/reap-retention/copy-sweep"/*; do
+    [ -f "$receipt" ] && [ ! -L "$receipt" ] || continue
+    case "$RETENTION_SEEN" in *"$receipt"$'\n'*) continue ;; esac
+    copy=$(sed -n 's/^copy=//p' "$receipt" 2>/dev/null) || continue
+    [ -n "$copy" ] && [ ! -d "$copy" ] || continue
+    REAP_SCOPE=copy-sweep REAP_RECORD=$receipt
+    fm_reap_retention_forget
   done
 }
 

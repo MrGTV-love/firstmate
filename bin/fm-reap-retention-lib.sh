@@ -31,12 +31,14 @@ fm_reap_retention_copy_identity() {  # <copy>: stable across writes, different f
 }
 
 fm_reap_retention_begin() {  # <scope> <task> <copy> <process-occupancy> [input-path ...]
-  local scope=$1 task=$2 copy=$3 occupancy=$4 key line signature old='' attempts=0 sent=0 reason='' old_identity='' old_task='' identity output_log='' observation_failed=0
+  local scope=$1 task=$2 copy=$3 occupancy=$4 key line signature='' old='' attempts=0 sent=0 reason='' old_identity='' old_task='' identity output_log='' observation_failed=0
   shift 4
   if [ -d "$copy" ]; then
     copy=$(cd -- "$copy" && pwd -P) || return 1
   fi
-  key=$(printf '%s' "$copy" | shasum -a 256) || return 1
+  key=$copy
+  case "$copy" in ''|-) key="task:$task" ;; esac
+  key=$(printf '%s' "$key" | shasum -a 256) || return 1
   key=${key%% *}
   REAP_RECORD="$STATE/reap-retention/$scope/$key"
   REAP_SCOPE=$scope REAP_TASK=$task REAP_COPY=$copy
@@ -77,7 +79,9 @@ fm_reap_retention_begin() {  # <scope> <task> <copy> <process-occupancy> [input-
     merge-prune) output_log="${DATA:-$FM_HOME/data}/$task/merge-prune.log" ;;
     copy-sweep) output_log="${DATA_DIR:-$FM_HOME/data}/copy-sweep.log" ;;
   esac
-  signature=$(python3 "$FM_REAP_RETENTION_DIR/fm-reap-retention-inputs.py" "$copy" "$occupancy" "$task" "$scope" "$STATE" "$output_log" "$@") || signature=
+  # A caller whose process probe failed passes "unobserved": no signature.
+  [ "$occupancy" = unobserved ] \
+    || signature=$(python3 "$FM_REAP_RETENTION_DIR/fm-reap-retention-inputs.py" "$copy" "$occupancy" "$task" "$scope" "$STATE" "$output_log" "$@") || signature=
   [ -n "$signature" ] || REAP_OBSERVATION_FAILED=1
   if [ -n "$signature" ] && { [ "$signature" != "$old" ] || [ "$observation_failed" = 1 ]; } \
     && { [ -n "$old" ] || [ -f "$REAP_RECORD" ]; }; then
@@ -186,6 +190,16 @@ fm_reap_retention_forget() {
     fi
   fi
   rm -f -- "$enrollment" "$REAP_RECORD"
+}
+
+fm_reap_retention_forget_task() {  # <scope> <task>: the task ended, so its episodes end with it
+  local record
+  for record in "$STATE/reap-retention/$1"/*; do
+    [ -f "$record" ] && [ ! -L "$record" ] || continue
+    grep -Fxq -- "task=$2" "$record" || continue
+    REAP_SCOPE=$1 REAP_RECORD=$record
+    fm_reap_retention_forget
+  done
 }
 
 fm_reap_retention_notify() {

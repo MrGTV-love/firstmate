@@ -3217,12 +3217,13 @@ test_unreadable_custody_is_not_a_proof_of_absence() {
   chmod 600 "$HOMED/state/hidden-owner.meta"
   run_sweep --apply
   [ -d "$copy" ] || fail "restored active custody was ignored"
-  grep -Fq "task=hidden-owner copy=$copy " "$W/main/state/.wake-queue" || fail "readable custody was not named on reassessment"
+  printf '%s\n' "$OUT" | grep -q 'HELD-LIVE-TASK=1' || fail "the copy its readable owner holds was not listed as held-live: $OUT"
+  [ "$(grep -c 'reap-retention:' "$W/main/state/.wake-queue")" = 1 ] || fail "a copy its readable live owner holds raised an owner escalation"
   rm "$HOMED/state/hidden-owner.meta"
   run_sweep --apply
   [ ! -d "$copy" ] || fail "a now-healthy proof remained blocked after actual task closeout"
-  [ "$(grep -c 'reap-retention:' "$W/main/state/.wake-queue")" = 2 ] || fail "healthy recovery appended an extra escalation"
-  pass "unreadable custody is retained/escalated with its reason, readable custody is named, and normal healthy closeout still reaps"
+  [ "$(grep -c 'reap-retention:' "$W/main/state/.wake-queue")" = 1 ] || fail "healthy recovery appended an extra escalation"
+  pass "unreadable custody is retained/escalated with its reason, a readable live owner holds without escalation, and normal healthy closeout still reaps"
 }
 
 test_sweep_escalation_names_the_recorded_task() {
@@ -3233,12 +3234,19 @@ test_sweep_escalation_names_the_recorded_task() {
   add_copy known
   copy=$(copy_path known)
   fm_write_meta "$HOMED/state/known-task.meta" "worktree=$copy" 'kind=ship'
+  printf 'unsaved work\n' > "$copy/unsaved.txt"
   run_sweep --apply
   record=$(find "$HOMED/state/reap-retention/copy-sweep" -type f | head -1)
+  [ -d "$copy" ] || fail "an active known task's copy was removed"
+  # The task closes without its copy; the failed proof that is left is counted
+  # under the task this same copy was recorded for.
+  rm "$HOMED/state/known-task.meta"
+  run_sweep --apply
+  [ "$(sed -n 's/^attempts=//p' "$record")" = 1 ] || fail "a copy whose owner is gone was not counted"
   sed 's/^attempts=.*/attempts=23/' "$record" > "$W/episode" && mv "$W/episode" "$record"
   run_sweep --apply
   grep -Fq "task=known-task copy=$copy " "$W/main/state/.wake-queue" || fail "the owner event omitted independently recorded task custody"
-  [ -d "$copy" ] || fail "an active known task's retained copy was removed"
+  [ -f "$copy/unsaved.txt" ] || fail "a known task's retained copy was removed"
   pass "known task custody is required in the root owner escalation, not an unrecorded marker"
 }
 
@@ -3512,7 +3520,7 @@ SH
 
 test_sweep_failure_classes_share_the_count_and_age_stop() {
   local name copy key record before first inner
-  local -a names=(dirty unpushed unpushed2 live orphan locked proc ignored outer inner)
+  local -a names=(dirty unpushed unpushed2 orphan locked proc ignored outer inner)
   make_matrix failure-class-bounds
   mkdir -p "$W/main/state"
   printf 'schema=fm-secondmate-parent.v1\nroute=local\nparent_home=%s\n' "$W/main" > "$HOMED/.fm-secondmate-parent"
@@ -3576,9 +3584,13 @@ test_sweep_failure_classes_share_the_count_and_age_stop() {
     [ "$(grep -oF "copy=$copy " "$W/main/state/.wake-queue" | wc -l | tr -d ' ')" = 2 ] || fail "$name age episode was lost, duplicated or suppressed by its prior count episode"
     printf 'sweep class=%s count=seeded23+actual1 age=count1-at-86401s repeats=stopped retained=1\n' "$name"
   done
+  copy=$(copy_path live)
+  key=$(printf '%s' "$copy" | shasum -a 256 | cut -d ' ' -f1)
+  [ -d "$copy" ] && [ "$(sed -n 's/^attempts=//p' "$HOMED/state/reap-retention/copy-sweep/$key")" = 0 ] || fail "the copy its live owner holds was removed or counted as a failed proof"
+  ! grep -qF "copy=$copy " "$W/main/state/.wake-queue" || fail "the copy its live owner holds raised an owner escalation"
   cmp -s "$W/lease-before" "$TH/pool1/treehouse-state.json" || fail "class retention altered the recovered parent lease"
   cat "$W/main/state/.wake-queue"
-  pass "every sweep refusal class shares the unchanged count and age stops while the healthy copy reaps"
+  pass "every counted sweep refusal class shares the unchanged count and age stops, the live owner's copy is only held, and the healthy copy reaps"
 }
 
 test_expired_outer_rechecks_after_the_same_scan_reaps_its_child() {
@@ -3693,9 +3705,9 @@ test_repaired_observation_reopens_the_same_exhausted_inputs() {
   pass 'failed observation stays stopped; repaired input starts a fresh count without resetting age or weakening the dirty proof'
 }
 
-test_retention_outputs_inside_the_copy_do_not_reopen_its_episode() {
-  local copy record key first repeat before after entries
-  make_world own-retention-outputs
+test_a_live_owner_hold_is_not_counted_and_a_gone_owner_is() {
+  local copy record key first repeat
+  make_world live-owner-hold
   add_copy owns-home
   copy=$(copy_path owns-home)
   HOMED="$copy/firstmate-home"
@@ -3706,29 +3718,101 @@ test_retention_outputs_inside_the_copy_do_not_reopen_its_episode() {
   [ "$RC" = 0 ] && [ -d "$copy" ] || fail "the copy containing its fixture home was not safely retained: $OUT"
   key=$(printf '%s' "$copy" | shasum -a 256 | cut -d ' ' -f 1)
   record="$HOMED/state/reap-retention/copy-sweep/$key"
-  [ -f "$record" ] || fail "the owned-home refusal did not enroll"
+  [ -f "$record" ] || fail "the owned-home copy did not enroll"
+  first=$(( $(date +%s) - 86401 ))
+  sed "s/^first_refused_at=.*/first_refused_at=$first/" "$record" > "$W/aged" && mv "$W/aged" "$record"
+  for repeat in 1 2 3; do
+    printf 'working: step %s\n' "$repeat" > "$HOMED/state/home-owner.status"
+    run_sweep --apply
+    [ "$RC" = 0 ] && [ -d "$copy" ] || fail "the working owner's copy was not kept: $OUT"
+    printf '%s\n' "$OUT" | grep -q 'HELD-LIVE-TASK=1' || fail "the working owner's copy was not listed as held-live: $OUT"
+  done
+  [ "$(sed -n 's/^attempts=//p' "$record")" = 0 ] || fail "a copy its live owner holds was counted as a failed proof"
+  ! grep -q 'reap-retention:' "$W/main/state/.wake-queue" 2>/dev/null || fail "a copy its live owner holds raised an owner escalation"
+
+  make_world gone-owner-hold
+  mkdir -p "$W/main/state"
+  printf 'schema=fm-secondmate-parent.v1\nroute=local\nparent_home=%s\n' "$W/main" > "$HOMED/.fm-secondmate-parent"
+  add_copy left
+  copy=$(copy_path left)
+  printf 'unsaved work\n' > "$copy/unsaved.txt"
+  fm_write_meta "$HOMED/state/gone-task.meta" "worktree=$copy" 'kind=ship'
+  run_sweep --apply
+  record=$(find "$HOMED/state/reap-retention/copy-sweep" -type f | head -1)
+  [ "$(sed -n 's/^attempts=//p' "$record")" = 0 ] || fail "the still-owned copy was counted before its owner left"
+  rm "$HOMED/state/gone-task.meta"
+  run_sweep --apply
+  [ "$(sed -n 's/^attempts=//p' "$record")" = 1 ] || fail "a copy whose owner is gone was not counted"
+  first=$(( $(date +%s) - 86401 ))
+  sed "s/^first_refused_at=.*/first_refused_at=$first/" "$record" > "$W/aged" && mv "$W/aged" "$record"
+  for repeat in 1 2; do
+    run_sweep --apply
+  done
+  [ "$(grep -c 'reap-retention:' "$W/main/state/.wake-queue")" = 1 ] || fail "a copy whose owner is gone did not escalate exactly once"
+  [ -f "$copy/unsaved.txt" ] || fail "the ownerless failed-proof copy was removed"
+  pass 'a copy its live owner holds is listed held-live without count, episode wake or removal; a copy whose owner is gone counts and escalates once'
+}
+
+test_only_its_own_landing_reopens_a_stopped_sweep_copy() {
+  local dirty ahead record first before unrelated
+  make_world own-landing
+  mkdir -p "$W/main/state"
+  printf 'schema=fm-secondmate-parent.v1\nroute=local\nparent_home=%s\n' "$W/main" > "$HOMED/.fm-secondmate-parent"
+  add_copy dirty
+  add_copy ahead
+  dirty=$(copy_path dirty)
+  ahead=$(copy_path ahead)
+  printf 'dirty\n' >> "$dirty/dirty.txt"
+  printf 'more\n' > "$ahead/more.txt"
+  git -C "$ahead" add more.txt
+  git -C "$ahead" commit -qm 'not pushed yet'
+  run_sweep --apply
+  first=$(( $(date +%s) - 86401 ))
+  while IFS= read -r record; do
+    sed "s/^first_refused_at=.*/first_refused_at=$first/" "$record" > "$W/aged" && mv "$W/aged" "$record"
+  done < <(find "$HOMED/state/reap-retention/copy-sweep" -type f ! -name '.*')
+  run_sweep --apply
+  [ "$(grep -c 'reap-retention:' "$W/main/state/.wake-queue")" = 2 ] || fail "the two failed-proof copies did not each escalate once: $OUT"
+  before=$(grep -c ' status ' "$W/git.log")
+  # Another task pushes a branch that even contains the dirty copy's HEAD.
+  unrelated=$(git -C "$SLOT" commit-tree 'HEAD^{tree}' -p "$(git -C "$dirty" rev-parse HEAD)" -m unrelated)
+  git -C "$SLOT" push -q origin "$unrelated:refs/heads/fm/unrelated"
+  git -C "$SLOT" fetch -q origin
+  git -C "$SLOT" rev-parse -q --verify refs/remotes/origin/fm/unrelated >/dev/null || fail "fixture: the unrelated branch was not fetched"
+  for record in 1 2; do
+    run_sweep --apply
+    [ "$RC" = 0 ] || fail "the stopped assessment failed: $OUT"
+  done
+  [ "$(grep -c ' status ' "$W/git.log")" = "$before" ] || fail "an unrelated remote branch reran the stopped proofs"
+  [ "$(grep -c 'reap-retention:' "$W/main/state/.wake-queue")" = 2 ] || fail "an unrelated remote branch raised a new owner escalation"
+  [ -d "$dirty" ] && [ -d "$ahead" ] || fail "a stopped copy was removed"
+  git -C "$ahead" push -q origin fm/ahead
+  run_sweep --apply
+  [ ! -d "$ahead" ] || fail "landing the copy's own commits did not reopen and complete it: $OUT"
+  [ -d "$dirty" ] || fail "another copy's landing removed the dirty copy"
+  [ "$(grep -c 'reap-retention:' "$W/main/state/.wake-queue")" = 2 ] || fail "a landed copy's completion raised an owner escalation"
+  pass "an unrelated fetched branch leaves stopped copies stopped with no wake; landing a copy's own commits reopens it"
+}
+
+test_a_stopped_locked_copy_reopens_when_its_launcher_exits() {
+  local copy record first before
+  make_locked_copy_case launcher-exit live
+  mkdir -p "$W/main/state"
+  printf 'schema=fm-secondmate-parent.v1\nroute=local\nparent_home=%s\n' "$W/main" > "$HOMED/.fm-secondmate-parent"
+  copy=$(copy_path locked)
+  run_sweep --apply
+  record=$(find "$HOMED/state/reap-retention/copy-sweep" -type f | head -1)
   first=$(( $(date +%s) - 86401 ))
   sed "s/^first_refused_at=.*/first_refused_at=$first/" "$record" > "$W/aged" && mv "$W/aged" "$record"
   run_sweep --apply
-  [ "$RC" = 0 ] || fail "the owned-home refusal did not reach its age bound: $OUT"
-  before=$(grep -F -c -- "-C $copy rev-parse --show-toplevel" "$W/git.log" || true)
-  for repeat in 1 2; do
-    run_sweep --apply
-    [ "$RC" = 0 ] || fail "the stopped own-home assessment failed: $OUT"
-  done
-  after=$(grep -F -c -- "-C $copy rev-parse --show-toplevel" "$W/git.log" || true)
-  entries=$(grep -c 'reap-retention:' "$W/main/state/.wake-queue" || true)
-  printf 'own-output proof_calls_before=%s proof_calls_after=%s accepted_entries=%s\n' "$before" "$after" "$entries"
-  cat "$W/main/state/.wake-queue"
-  [ "$entries" = 1 ] || fail "reaper output alone produced repeated owner escalations"
-  [ "$after" = "$before" ] || fail "reaper output alone reran the stopped classifier"
-  [ -d "$copy" ] || fail "the active fixture home was removed"
-  printf 'working: actual task input changed\n' > "$HOMED/state/home-owner.status"
   run_sweep --apply
-  [ "$RC" = 0 ] && [ -d "$copy" ] || fail "a real source-state change bypassed the home proof: $OUT"
-  [ "$(grep -F -c -- "-C $copy rev-parse --show-toplevel" "$W/git.log")" = "$((before + 1))" ] || fail "the declared task input was incorrectly excluded with generated output"
-  [ "$(grep -c 'reap-retention:' "$W/main/state/.wake-queue")" = 2 ] || fail "the changed still-failing input did not form a new aged episode"
-  pass 'own operational output stays stopped while a real source-state change reopens full proof assessment'
+  [ "$(grep -c 'reap-retention:' "$W/main/state/.wake-queue")" = 1 ] || { kill "$LIVE_PID" 2>/dev/null; fail "the live-launcher lock did not stop with one escalation: $OUT"; }
+  before=$(grep -F -c -- "-C $copy rev-parse --show-toplevel" "$W/git.log")
+  kill "$LIVE_PID" 2>/dev/null
+  while kill -0 "$LIVE_PID" 2>/dev/null; do sleep 0.1; done
+  run_sweep --apply
+  [ "$(grep -F -c -- "-C $copy rev-parse --show-toplevel" "$W/git.log")" -gt "$before" ] || fail "the launcher's exit did not reopen the stopped locked copy: $OUT"
+  pass "a stopped locked copy gets a fresh proof assessment when its launcher exits"
 }
 
 test_sweep_age_boundary_is_inclusive_without_shortening_defaults() {
@@ -3890,7 +3974,9 @@ test_bounded_retention_escalates_and_resets
 test_sweep_failure_classes_share_the_count_and_age_stop
 test_expired_outer_rechecks_after_the_same_scan_reaps_its_child
 test_ignore_rule_only_clear_restarts_exhausted_sweep
-test_retention_outputs_inside_the_copy_do_not_reopen_its_episode
+test_a_live_owner_hold_is_not_counted_and_a_gone_owner_is
+test_only_its_own_landing_reopens_a_stopped_sweep_copy
+test_a_stopped_locked_copy_reopens_when_its_launcher_exits
 test_repaired_observation_reopens_the_same_exhausted_inputs
 test_sweep_age_boundary_is_inclusive_without_shortening_defaults
 test_sweep_retention_full_default_bound

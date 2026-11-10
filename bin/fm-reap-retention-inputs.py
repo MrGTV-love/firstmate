@@ -4,9 +4,10 @@
 Only metadata is walked in the copy: no payload is copied or hashed. Git's
 mutable read caches (index stat data, FETCH_HEAD, logs and objects) are excluded.
 The staged index and relevant stash entries are observed semantically. Linked
-copies observe their own branch, remote containment refs, locks and operations,
-not other slots' local branches, registrations or leases. An independent clone
-inside the copy observes all its refs because removal would destroy them.
+copies observe their own branch, their commits on no remote, the default branch
+tip, locks and operations, not other slots' local branches, other fetched
+branches, registrations or leases. An independent clone inside the copy also
+observes all its local refs because removal would destroy them.
 Any unreadable input fails the observation so it cannot reopen an exhausted episode.
 """
 
@@ -167,10 +168,15 @@ def fingerprint(copy, occupancy, task, scope, state, log, inputs):
             references[common] = subprocess.check_output(
                 ["git", "--git-dir", str(common), "for-each-ref",
                  "--format=%(refname) %(objectname)"], text=True).splitlines()
-        for row in references[common]:
-            ref = row.partition(" ")[0]
-            if independent or ref == branch or ref.startswith(("refs/remotes/", "refs/pull/")):
-                add(row)
+        if owned:
+            # Fetched refs are not this copy's work. Another branch's push must
+            # not restart its episode, so only the landing proofs' own inputs
+            # are observed below.
+            for row in references[common]:
+                ref = row.partition(" ")[0]
+                if ref == branch or (independent and not ref.startswith(("refs/remotes/", "refs/pull/"))):
+                    add(row)
+            landing_inputs(dotgit.parent, independent, references[common])
         if common in common_seen:
             return
         common_seen.add(common)
@@ -188,6 +194,42 @@ def fingerprint(copy, occupancy, task, scope, state, log, inputs):
                 if gitdir.is_file() and inside(Path(gitdir.read_text().strip()).parent):
                     for name in ("gitdir", "locked", "HEAD"):
                         tree(registered / name)
+
+    def landing_inputs(worktree, independent, rows):
+        # The commits the landing proofs find on no remote, and the default
+        # branch tip their content check compares with.
+        git = ["git", "-C", str(worktree)]
+        revisions = ["--branches"] if independent else []
+        resolved = subprocess.run(
+            git + ["rev-parse", "--quiet", "--verify", "HEAD^{commit}"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+        if resolved.returncode == 0:
+            revisions.insert(0, "HEAD")
+        unlanded = ""
+        if revisions:
+            listed = subprocess.run(
+                git + ["rev-list"] + revisions + ["--not", "--remotes"],
+                text=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=False)
+            unlanded = listed.stdout if listed.returncode == 0 else "unreadable"
+        add(("unlanded", resolved.returncode == 0))
+        add(unlanded)
+        if not unlanded and scope != "merge-prune":
+            # The sweep asks the default branch only for commits on no remote.
+            return
+        tips = dict(row.split(" ", 1) for row in rows)
+        named = subprocess.run(
+            git + ["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"],
+            text=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=False)
+        name = named.stdout.strip()
+        if named.returncode == 0 and name:
+            name = name[len("origin/"):] if name.startswith("origin/") else name
+        else:
+            name = next((n for n in ("main", "master") if f"refs/heads/{n}" in tips), "")
+        origin = subprocess.run(
+            git + ["remote", "get-url", "origin"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+        default = f"refs/remotes/origin/{name}" if origin.returncode == 0 else f"refs/heads/{name}"
+        add(("default", default, tips.get(default, "absent")))
 
     def pool_inputs(path):
         add(path)

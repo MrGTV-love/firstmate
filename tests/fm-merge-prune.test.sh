@@ -3802,6 +3802,9 @@ test_bounded_retention_escalates_to_root_and_resumes_on_change() {
   mv "$W/pool-state" "$POOL/pool1/treehouse-state.json" || fail "cannot publish unrelated slot lease"
   git -C "$W/project" update-ref refs/heads/fleet-other "$(git -C "$W/project" commit-tree 'HEAD^{tree}' -p HEAD -m unrelated)" || fail "cannot prepare unrelated branch commit"
   git -C "$W/project" config branch.fleet-other.remote origin || fail "cannot prepare unrelated branch config"
+  git -C "$W/project" push -q origin "$(git -C "$W/project" commit-tree 'HEAD^{tree}' -p "$(git -C "$COPY" rev-parse HEAD)" -m unrelated-remote):refs/heads/fleet-unrelated" || fail "cannot push an unrelated remote branch"
+  git -C "$COPY" fetch -q origin || fail "cannot fetch the unrelated remote branch"
+  git -C "$COPY" rev-parse -q --verify refs/remotes/origin/fleet-unrelated >/dev/null || fail "fixture: the unrelated remote branch was not fetched"
   git -C "$W/project" pack-refs --all || fail "cannot prepare shared ref packing"
   set_rec t1 next_at 0
   prune sweep >/dev/null 2>&1
@@ -3828,6 +3831,34 @@ test_bounded_retention_escalates_to_root_and_resumes_on_change() {
   prune run t1 --now >/dev/null 2>&1
   [ ! -e "$COPY" ] || fail "owner retry did not reap a now-proven copy"
   pass "bounded merge retention escalates to root Main, stops retrying and resets on input change"
+}
+
+test_merge_retention_ends_with_its_task_and_failed_accounting_blocks_no_proven_copy() {
+  local record rc=0
+  make_world
+  mkdir -p "$W/main/state"
+  printf 'schema=fm-secondmate-parent.v1\nroute=local\nparent_home=%s\n' "$W/main" > "$HOME_DIR/.fm-secondmate-parent"
+  printf 'unknown-new\n' > "$W/stub.mode"
+  go
+  record=$(find "$STATE/reap-retention/merge-prune" -type f 2>/dev/null | head -1)
+  [ -n "$record" ] || fail "no durable retention episode"
+  # The owner closes the task by hand; the slot's next task must not inherit its clock.
+  mv "$STATE/t1.meta" "$W/t1.meta.closed"
+  prune run t1 >/dev/null 2>&1
+  [ ! -e "$STATE/t1.merge-prune" ] || fail "the closed task kept its prune record"
+  [ ! -e "$record" ] || fail "the closed task's retention episode outlived it"
+
+  make_world
+  mkdir -p "$W/main/state"
+  printf 'schema=fm-secondmate-parent.v1\nroute=local\nparent_home=%s\n' "$W/main" > "$HOME_DIR/.fm-secondmate-parent"
+  printf 'ok\n' > "$W/stub.mode"
+  : > "$STATE/reap-retention"
+  prune arm t1 >/dev/null 2>&1
+  prune run t1 --now >/dev/null 2>&1 || rc=$?
+  [ ! -e "$COPY" ] || fail "failed retention accounting kept a copy that passes every proof"
+  [ "$rc" != 0 ] || fail "failed retention accounting ended with a zero exit"
+  [ "$(grep -c 'retention accounting failed' "$DATA/t1/merge-prune.log")" = 1 ] || fail "failed retention accounting was not logged exactly once"
+  pass "a retention episode ends with its task, and failed accounting alone is reported while a proven copy is still pruned"
 }
 
 test_backoff_doubles_to_a_cap_and_wakes_once() {
@@ -4644,6 +4675,7 @@ ALL_TESTS=(
   test_automatic_arm_cannot_rearm_an_exhausted_merge
   test_merge_publication_survives_sent_state_failure_and_rotation
   test_exhausted_merge_retries_notification_not_teardown
+  test_merge_retention_ends_with_its_task_and_failed_accounting_blocks_no_proven_copy
   test_sweep_runs_only_due_records_and_at_most_three
   test_fallback_removes_a_clean_pushed_unused_scratch_copy
   test_fallback_keeps_a_changed_file
