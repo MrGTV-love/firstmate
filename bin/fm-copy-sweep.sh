@@ -974,12 +974,17 @@ content_quiet() {  # <copy>
 # Sets CLASS and REASON for <copy>, registered by <clone> of <pool> and
 # <container>. A clone under a Firstmate home other than this one is judged as
 # that home would judge it.
-# Sets LIVE_OWNER=1 and LIVE_OWNER_WHY when <copy> holds what this run needs or
-# a readable active task record overlaps it, whichever hold the classifier
-# reports for it first. Sets LIVE_OWNER=2 and names the home in
-# CUSTODY_HOME_ERRORS when that home's task records cannot be read.
+# The custody of <copy>, decided once before its proofs and before any retention
+# accounting. LIVE_OWNER=0: none, the only custody that is counted, clocked,
+# stopped or escalated. LIVE_OWNER=1: it holds what this run needs, or a
+# readable active task record overlaps it. LIVE_OWNER=2: a source needed to
+# decide cannot be read; an --apply run that could not read a task record
+# cannot tell which copy that record names, so every copy is unreadable, and a
+# home whose own records cannot be read is named in CUSTODY_HOME_ERRORS.
+# LIVE_OWNER_WHY is the reason and CUSTODY_FOR the copy the decision is for.
 LIVE_OWNER=0
 LIVE_OWNER_WHY=
+CUSTODY_FOR=
 CUSTODY_HOME_ERRORS=
 custody_home_unreadable() {  # <home>
   LIVE_OWNER=2
@@ -993,6 +998,12 @@ copy_live_owner() {  # <copy> <pool> <container>
   local copy=$1 home=$FM_HOME state=$STATE path dir meta line field target rc=0
   LIVE_OWNER=0
   LIVE_OWNER_WHY=
+  CUSTODY_FOR=$copy
+  if [ "$APPLY" = 1 ] && [ -n "$CUSTODY_READ_ERRORS" ]; then
+    LIVE_OWNER=2
+    LIVE_OWNER_WHY="the active task records of $FM_HOME cannot be read, so none is ruled out ($CUSTODY_READ_ERRORS)"
+    return 0
+  fi
   if [ "$2" = - ] && ! [ "$3/state" -ef "$STATE" ]; then
     home=$3
     state=$3/state
@@ -1056,7 +1067,8 @@ classify() {  # <copy> <clone> <pool> <container>
   local locked=0 launcher=
   CLASS=
   REASON=
-  copy_live_owner "$copy" "$pool" "$container"
+  [ "$CUSTODY_FOR" = "$copy" ] || copy_live_owner "$copy" "$pool" "$container"
+  CUSTODY_FOR=
   if [ ! -d "$copy" ]; then
     CLASS=ORPHAN-NO-RECORD
     REASON="its directory is gone; git worktree prune is the repair"
@@ -1496,13 +1508,14 @@ sweep_retention_begin() {  # <copy> <clone>
 # Returns 1 when retries are stopped and 2 when only the accounting failed.
 sweep_retention_ready() {  # <copy> <clone>
   sweep_retention_begin "$@" || return 2
-  [ "$LIVE_OWNER" = 1 ] || { fm_reap_retention_stopped && return 1; }
+  fm_reap_retention_stopped && return 1
   return 0
 }
 
-# A task record that cannot be read may name any copy, so the run holds every
-# copy and counts none. Root Main gets one message per set of unreadable
-# sources, and the run ends nonzero until they can be read again.
+# Custody that cannot be read holds its copies and counts none. Root Main gets
+# one message that names every unreadable source. A task record that cannot be
+# read ends the run nonzero; a home whose own records cannot be read is
+# reported by that message alone, and the run's exit is unchanged.
 custody_unreadable_report() {
   local marker="$STATE/copy-sweep.custody-unreadable" sent='' rc=0 errors="$CUSTODY_READ_ERRORS$CUSTODY_HOME_ERRORS"
   [ -z "$CUSTODY_READ_ERRORS" ] || rc=1
@@ -1527,7 +1540,7 @@ record_retention_failure() {  # <copy> <clone> <exact failed proof>
   # A copy its live owner holds is not a failed proof of the bound, and its
   # clock starts only when that owner is gone. Its record names that owner.
   if [ "$LIVE_OWNER" = 1 ]; then
-    [ "$REAP_COPY" = "$1" ] || sweep_retention_begin "$1" "$2" || return 0
+    [ "${REAP_COPY:-}" = "$1" ] || sweep_retention_begin "$1" "$2" || return 0
     if [ "$REAP_FIRST_AT$REAP_AGE_UNKNOWN$REAP_ATTEMPTS" != 000 ]; then
       REAP_FIRST_AT=0 REAP_AGE_UNKNOWN=0 REAP_ATTEMPTS=0 REAP_ATTEMPTS_UNKNOWN=0 REAP_SENT=0 REAP_REASON='' REAP_EPISODE=''
       REAP_TASK_CHANGED=1
@@ -1565,12 +1578,8 @@ scan_clone() {  # <pool> <container> <clone>
     LIVE_OWNER=0
     ready=0
     if [ "$SCAN_MODE" = apply ]; then
-      if [ -n "$CUSTODY_READ_ERRORS" ]; then
-        ready=3
-      else
-        copy_live_owner "$copy" "$pool" "$container"
-        [ "$LIVE_OWNER" = 2 ] || sweep_retention_ready "$copy" "$clone" || ready=$?
-      fi
+      copy_live_owner "$copy" "$pool" "$container"
+      [ "$LIVE_OWNER" != 0 ] || sweep_retention_ready "$copy" "$clone" || ready=$?
     fi
     if [ "$SCAN_MODE" = check ]; then
       CLASS=UNCLASSIFIED
@@ -1578,17 +1587,14 @@ scan_clone() {  # <pool> <container> <clone>
     elif [ "$ready" = 1 ]; then
       CLASS=RETRY-STOPPED
       REASON="$REAP_REASON; retries stopped; owner Main; record=$REAP_RECORD"
-    elif [ "$ready" = 3 ]; then
-      CLASS=HELD-LIVE-TASK
-      REASON="the active task records of $FM_HOME cannot be read, so none is ruled out ($CUSTODY_READ_ERRORS)"
-    elif [ "$ready" = 2 ]; then
-      CLASS=HELD-LOCKED
-      REASON="its retention record cannot be read or written, so it is held and not counted; record=$REAP_RECORD"
-      RETENTION_FAILED=1
     else
       classify "$copy" "$clone" "$pool" "$container"
     fi
-    if [ "$SCAN_MODE" = apply ] && [ "$ready" -lt 2 ]; then
+    if [ "$ready" = 2 ]; then
+      # The accounting is advisory: the proofs above governed this copy.
+      RETENTION_FAILED=1
+      REASON="$REASON; its retention accounting failed, so this result is not counted"
+    elif [ "$SCAN_MODE" = apply ]; then
       case "$CLASS" in
         REAPABLE-PROVEN|REAPABLE-DRIVER|DEFERRED|RETRY-STOPPED) ;;
         *) record_retention_failure "$copy" "$clone" "$CLASS: $REASON" ;;

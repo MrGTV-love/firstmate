@@ -3954,23 +3954,26 @@ test_the_escalation_names_the_latest_recorded_owner() {
   pass "the retention record and its escalation name the task that last owned the copy"
 }
 
-test_failed_sweep_accounting_holds_a_proven_copy() {
-  local copy
+test_failed_sweep_accounting_leaves_the_proofs_in_charge() {
+  local proven dirty
   make_world broken-accounting
   mkdir -p "$W/main/state"
   printf 'schema=fm-secondmate-parent.v1\nroute=local\nparent_home=%s\n' "$W/main" > "$HOMED/.fm-secondmate-parent"
   add_copy proven
-  copy=$(copy_path proven)
+  add_copy dirty
+  proven=$(copy_path proven)
+  dirty=$(copy_path dirty)
+  printf 'unsaved work\n' > "$dirty/unsaved.txt"
   : > "$HOMED/state/reap-retention"
   run_sweep --apply
-  [ -d "$copy" ] || fail "a copy was reaped while its retention record could not be written: $OUT"
+  [ ! -d "$proven" ] || fail "failed retention accounting kept a copy that passes every proof: $OUT"
+  [ -f "$dirty/unsaved.txt" ] || fail "failed retention accounting let a copy that fails a proof be removed"
   [ "$RC" != 0 ] || fail "failed retention accounting ended with a zero exit: $OUT"
-  printf '%s\n' "$OUT" | grep -qF 'its retention record cannot be read or written' || fail "the held copy did not get the true accounting label: $OUT"
+  printf '%s\n' "$OUT" | grep -F "$dirty" | grep -qF 'its retention accounting failed' || fail "the held copy's report line did not say that its accounting failed: $OUT"
   printf '%s\n' "$OUT" | grep -qF 'retention accounting or root Main escalation failed' || fail "the accounting failure was not logged: $OUT"
-  rm "$HOMED/state/reap-retention"
-  run_sweep --apply
-  [ "$RC" = 0 ] && [ ! -d "$copy" ] || fail "the proven copy stayed held after the accounting path was restored: $OUT"
-  pass "failed retention accounting holds a proven copy with a true label, a log line and a nonzero exit"
+  ! printf '%s\n' "$OUT" | grep -qE 'RETRY-STOPPED=[1-9]|owner Main' || fail "an accounting failure was reported as a stopped retry or as Main's: $OUT"
+  ! grep -q 'reap-retention:' "$W/main/state/.wake-queue" 2>/dev/null || fail "failed accounting sent a retention escalation"
+  pass "with failed retention accounting the proofs still govern: a proven copy is reaped, a dirty copy is held with a true label, and the run exits nonzero"
 }
 
 test_an_unreadable_lane_home_is_not_counted_and_is_named_once() {
@@ -3984,12 +3987,13 @@ test_an_unreadable_lane_home_is_not_counted_and_is_named_once() {
   record="$HOMED/state/reap-retention/copy-sweep/$key"
   for repeat in 1 2 3; do
     run_sweep --apply
+    [ "$RC" = 0 ] || fail "a lane-home binding fault alone changed the exit code ($RC): $OUT"
     [ -d "$copy" ] || fail "a copy of a home whose task records cannot be read was removed"
   done
   [ ! -f "$record" ] || [ "$(sed -n 's/^attempts=//p' "$record")" = 0 ] || fail "a copy of a home whose task records cannot be read was counted"
   [ "$(grep -c 'copy-sweep-custody:' "$HOMED/state/.wake-queue")" = 1 ] || fail "Main did not get exactly one message for the unreadable home"
   grep -F 'copy-sweep-custody:' "$HOMED/state/.wake-queue" | grep -qF "$W/lane-badmarker" || fail "the message did not name the unreadable home"
-  pass "a home whose task records cannot be read has its copies held, uncounted and named in one message"
+  pass "a home whose task records cannot be read has its copies held, uncounted and named in one message, with a zero exit"
 }
 
 test_only_its_own_landing_reopens_a_stopped_sweep_copy() {
@@ -4219,7 +4223,7 @@ test_a_live_owner_found_at_removal_time_is_not_counted
 test_an_unreadable_input_never_reopens_a_stopped_sweep_copy
 test_unread_custody_forgets_no_stopped_record
 test_the_escalation_names_the_latest_recorded_owner
-test_failed_sweep_accounting_holds_a_proven_copy
+test_failed_sweep_accounting_leaves_the_proofs_in_charge
 test_an_unreadable_lane_home_is_not_counted_and_is_named_once
 test_only_its_own_landing_reopens_a_stopped_sweep_copy
 test_a_stopped_locked_copy_reopens_when_its_launcher_exits

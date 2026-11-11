@@ -3855,19 +3855,24 @@ test_merge_retention_ends_with_its_task_and_failed_accounting_blocks_no_proven_c
   : > "$STATE/reap-retention"
   prune arm t1 >/dev/null 2>&1
   prune run t1 --now >/dev/null 2>&1 || rc=$?
-  [ -e "$COPY" ] && [ "$(stub_calls)" = 0 ] || fail "failed retention accounting did not hold the copy without a reap attempt"
+  [ ! -e "$COPY" ] || fail "failed retention accounting kept a copy that passes every proof"
   [ "$rc" != 0 ] || fail "failed retention accounting ended with a zero exit"
   [ "$(grep -c 'retention accounting failed' "$DATA/t1/merge-prune.log")" = 1 ] || fail "failed retention accounting was not logged exactly once"
+
+  make_world
+  mkdir -p "$W/main/state"
+  printf 'schema=fm-secondmate-parent.v1\nroute=local\nparent_home=%s\n' "$W/main" > "$HOME_DIR/.fm-secondmate-parent"
+  printf 'unknown-new\n' > "$W/stub.mode"
+  : > "$STATE/reap-retention"
+  prune arm t1 >/dev/null 2>&1
   rc=0
   set_rec t1 next_at 0
   prune sweep >/dev/null 2>&1 || rc=$?
   [ "$rc" != 0 ] || fail "the scheduled sweep hid the failed retention accounting behind a zero exit"
-  [ -e "$COPY" ] && [ "$(stub_calls)" = 0 ] || fail "the scheduled sweep made a reap attempt with failed accounting"
-  [ "$(grep -c 'merge-prune-retention:t1' "$W/main/state/.wake-queue")" = 1 ] || fail "root Main did not get exactly one message for the failed accounting"
-  rm "$STATE/reap-retention"
-  prune run t1 --now >/dev/null 2>&1 || fail "the run still failed after the accounting path was restored"
-  [ ! -e "$COPY" ] || fail "a proven copy stayed held after the accounting path was restored"
-  pass "a retention episode ends with its task; failed accounting holds the copy, is logged, tells Main once and fails the run and the scheduled sweep"
+  [ -e "$COPY" ] && [ "$(stub_calls)" = 1 ] || fail "a copy that fails its proof was not held after one attempt with failed accounting"
+  [ "$(rec_field t1 next_at)" -gt "$(date +%s)" ] || fail "a refused attempt with failed accounting did not back off"
+  ! grep -q 'reap-retention:' "$W/main/state/.wake-queue" 2>/dev/null || fail "failed accounting sent a retention escalation"
+  pass "a retention episode ends with its task; with failed accounting the proofs still govern, a proven copy is pruned, a refused copy is held with backoff, and the run and the scheduled sweep exit nonzero"
 }
 
 test_backoff_doubles_to_a_cap_and_wakes_once() {
