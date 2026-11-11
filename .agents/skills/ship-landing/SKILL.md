@@ -12,7 +12,9 @@ For PR-based ship tasks, the ready signal depends on mode: `no-mistakes` reports
 `bin/fm-pr-ready-reconcile.sh` registers the ready signal or the checks-green run's PR from `bin/fm-crew-state.sh <id> --ready-pr`.
 If registration is refused, clear the named reason and let the next retry register it, or run `bin/fm-pr-check.sh <id> <PR url>` by hand, which is also the step for a lane with neither automatic reading, such as a green run whose CI monitor has ended without a ready signal, with the PR URL from the ready signal or the resolved checks-green `bin/fm-crew-state.sh` line.
 `bin/fm-dod-lib.sh` owns the named-head gate on that ready signal: a ship `done:` whose named head exists only in the worker's disposable copy is not ready (`bin/fm-crew-state.sh` reports blocked, `bin/fm-pr-check.sh` refuses to register, and a secondmate does not publish that done upstream).
-That blocked reading is the gate working, not a stuck worker, so steer the worker on the commit the refusal names rather than waiting.
+Of those readers only `bin/fm-pr-check.sh` fetches the copy's remotes before it decides, and a no-mistakes pipeline pushes from its own clone, so a no-mistakes ready signal can read blocked until that registration has run: register it before steering.
+A refusal that says it could not refresh a remote decided on the last-known refs, so retry it once that remote is reachable.
+Otherwise that blocked reading is the gate working, not a stuck worker, so steer the worker on the commit the refusal names rather than waiting.
 A direct-PR worker pushes that commit to its PR branch, and a local-only worker commits it on its ship branch.
 A no-mistakes worker re-validates it with /no-mistakes so the pipeline stays the one publisher; it never pushes from its copy.
 In no-mistakes mode the earlier `done [at=<epoch>]: {summary}` is the pipeline handoff and is not gated.

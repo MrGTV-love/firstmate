@@ -16,6 +16,7 @@ fm-open-loops-silence.test.sh
 fm-open-loops-steer-result.test.sh
 fm-open-loops.test.sh
 fm-pipeline-spend.test.sh
+fm-pr-check-refresh.test.sh
 fm-pr-check-security.test.sh
 fm-pr-merge-checks.test.sh
 fm-pr-merge-forges.test.sh
@@ -24,9 +25,9 @@ fm-pr-ready-reconcile.test.sh
 fm-pr-reviewers.test.sh
 fm-pr-state.test.sh
 fm-review-diff.test.sh
-fm-review-record.test.sh
 fm-review-record-calibrated.test.sh
 fm-review-record-zhipu.test.sh
+fm-review-record.test.sh
 fm-session-janitor-controls.test.sh
 fm-session-janitor-guards.test.sh
 fm-session-janitor-relaunch.test.sh
