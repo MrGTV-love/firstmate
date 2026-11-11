@@ -141,6 +141,9 @@ case " $* " in
     [ -z "${FAKE_GIT_SLEEP_ABSDIR:-}" ] || sleep "$FAKE_GIT_SLEEP_ABSDIR"
     [ -z "${FAKE_GIT_FAIL_ABSDIR:-}" ] || exit 128
     ;;
+  *" rev-list "*)
+    [ -z "${FAKE_GIT_FAIL_REVLIST:-}" ] || exit 128
+    ;;
   *" ls-files "*)
     if [ -n "${FAKE_GIT_FAIL_LSFILES:-}" ]; then
       echo "fatal: injected ls-files failure" >&2
@@ -3827,6 +3830,168 @@ test_a_live_task_record_stops_the_count_under_every_hold_label() {
   pass "a copy a readable live task record names is never counted or escalated under any hold label, including a legacy receipt's first enrollment"
 }
 
+test_a_live_owner_found_at_removal_time_is_not_counted() {
+  local copy key record real_lsof
+  make_world removal-race
+  mkdir -p "$W/main/state"
+  printf 'schema=fm-secondmate-parent.v1\nroute=local\nparent_home=%s\n' "$W/main" > "$HOMED/.fm-secondmate-parent"
+  add_copy raced
+  copy=$(copy_path raced)
+  key=$(printf '%s' "$copy" | shasum -a 256 | cut -d ' ' -f1)
+  record="$HOMED/state/reap-retention/copy-sweep/$key"
+  real_lsof="$FAKEBIN/lsof.scan"
+  mv "$FAKEBIN/lsof" "$real_lsof"
+  cat > "$FAKEBIN/lsof" <<SH
+#!/usr/bin/env bash
+calls=\$(cat "$W/lsof-calls" 2>/dev/null || printf 0)
+calls=\$((calls + 1))
+printf '%s\n' "\$calls" > "$W/lsof-calls"
+if [ "\$calls" -ge 2 ] && [ ! -e "$W/raced" ]; then
+  : > "$W/raced"
+  printf 'worktree=%s\nkind=ship\n' "$copy" > "$HOMED/state/late-owner.meta"
+  "$REAL_GIT" -C "$SLOT" worktree lock --reason 'hand-held by an operator' "$copy"
+fi
+exec "$real_lsof" "\$@"
+SH
+  chmod +x "$FAKEBIN/lsof"
+  run_sweep --apply
+  [ -e "$W/raced" ] || fail "fixture: the owner and lock never appeared between the scan and the removal"
+  [ -d "$copy" ] || fail "a copy that gained a live owner and a lock before its removal was removed: $OUT"
+  printf '%s\n' "$OUT" | grep -qF 'no longer proven: HELD-LOCKED' || fail "the removal pass did not report the early lock label: $OUT"
+  [ "$(sed -n 's/^attempts=//p' "$record")" = 0 ] || fail "a live owner found at removal time under an early label was counted"
+  pass "a live task record that appears before the removal stops the count under an early hold label"
+}
+
+test_an_unreadable_input_never_reopens_a_stopped_sweep_copy() {
+  local copy record first before
+  make_world unread-landing
+  mkdir -p "$W/main/state"
+  printf 'schema=fm-secondmate-parent.v1\nroute=local\nparent_home=%s\n' "$W/main" > "$HOMED/.fm-secondmate-parent"
+  add_copy dirty
+  copy=$(copy_path dirty)
+  printf 'dirty\n' >> "$copy/dirty.txt"
+  run_sweep --apply
+  record=$(find "$HOMED/state/reap-retention/copy-sweep" -type f | head -1)
+  first=$(( $(date +%s) - 86401 ))
+  sed "s/^first_refused_at=.*/first_refused_at=$first/" "$record" > "$W/aged" && mv "$W/aged" "$record"
+  run_sweep --apply
+  [ "$(grep -c 'reap-retention:' "$W/main/state/.wake-queue")" = 1 ] || fail "the dirty copy did not stop with one escalation: $OUT"
+  before=$(grep -c ' status ' "$W/git.log")
+  FAKE_GIT_FAIL_REVLIST=1 run_sweep --apply
+  FAKE_GIT_FAIL_REVLIST=1 run_sweep --apply
+  [ "$(grep -c ' status ' "$W/git.log")" = "$before" ] || fail "an unreadable landing input reran the stopped proofs"
+  [ "$(grep -c 'reap-retention:' "$W/main/state/.wake-queue")" = 1 ] || fail "an unreadable landing input raised a new owner escalation"
+
+  make_locked_copy_case unread-lock live
+  mkdir -p "$W/main/state"
+  printf 'schema=fm-secondmate-parent.v1\nroute=local\nparent_home=%s\n' "$W/main" > "$HOMED/.fm-secondmate-parent"
+  copy=$(copy_path locked)
+  run_sweep --apply
+  record=$(find "$HOMED/state/reap-retention/copy-sweep" -type f | head -1)
+  first=$(( $(date +%s) - 86401 ))
+  sed "s/^first_refused_at=.*/first_refused_at=$first/" "$record" > "$W/aged" && mv "$W/aged" "$record"
+  run_sweep --apply
+  [ "$(grep -c 'reap-retention:' "$W/main/state/.wake-queue")" = 1 ] || { kill "$LIVE_PID" 2>/dev/null; fail "the live-launcher lock did not stop with one escalation: $OUT"; }
+  before=$(grep -F -c -- "-C $copy rev-parse --show-toplevel" "$W/git.log")
+  FAKE_GIT_FAIL_ABSDIR=1 run_sweep --apply
+  FAKE_GIT_FAIL_ABSDIR=1 run_sweep --apply
+  kill "$LIVE_PID" 2>/dev/null
+  [ "$(grep -F -c -- "-C $copy rev-parse --show-toplevel" "$W/git.log")" = "$before" ] || fail "an unreadable lock state reran the stopped proofs"
+  [ "$(grep -c 'reap-retention:' "$W/main/state/.wake-queue")" = 1 ] || fail "an unreadable lock state raised a new owner escalation"
+  pass "an unreadable landing input or lock state leaves a stopped copy stopped with no new escalation"
+}
+
+test_unread_custody_forgets_no_stopped_record() {
+  local copy key record first
+  make_world unread-keeps-record
+  mkdir -p "$W/main/state"
+  printf 'schema=fm-secondmate-parent.v1\nroute=local\nparent_home=%s\n' "$W/main" > "$HOMED/.fm-secondmate-parent"
+  add_copy vanished
+  copy=$(copy_path vanished)
+  key=$(printf '%s' "$copy" | shasum -a 256 | cut -d ' ' -f1)
+  record="$HOMED/state/reap-retention/copy-sweep/$key"
+  mv "$copy" "$W/moved-away"
+  run_sweep --apply
+  [ "$(sed -n 's/^attempts=//p' "$record")" = 1 ] || fail "fixture: the vanished registered copy was not counted: $OUT"
+  first=$(( $(date +%s) - 86401 ))
+  sed "s/^first_refused_at=.*/first_refused_at=$first/" "$record" > "$W/aged" && mv "$W/aged" "$record"
+  run_sweep --apply
+  [ "$(grep -c 'reap-retention:' "$W/main/state/.wake-queue")" = 1 ] || fail "fixture: the vanished copy did not stop with one escalation: $OUT"
+  mkdir "$W/elsewhere"
+  fm_write_meta "$HOMED/state/hidden.meta" "worktree=$W/elsewhere" 'kind=ship'
+  chmod 000 "$HOMED/state/hidden.meta"
+  run_sweep --apply
+  [ -f "$record" ] || fail "a run with unread custody forgot a stopped retention record"
+  chmod 600 "$HOMED/state/hidden.meta"
+  run_sweep --apply
+  run_sweep --apply
+  [ "$(grep -c 'reap-retention:' "$W/main/state/.wake-queue")" = 1 ] || fail "the stopped copy escalated again after custody became readable"
+  pass "a run with unread custody keeps every stopped retention record, so the copy does not escalate again"
+}
+
+test_the_escalation_names_the_latest_recorded_owner() {
+  local copy record
+  make_world owner-handover
+  mkdir -p "$W/main/state"
+  printf 'schema=fm-secondmate-parent.v1\nroute=local\nparent_home=%s\n' "$W/main" > "$HOMED/.fm-secondmate-parent"
+  add_copy handed
+  copy=$(copy_path handed)
+  printf 'unsaved work\n' > "$copy/unsaved.txt"
+  fm_write_meta "$HOMED/state/first-owner.meta" "worktree=$copy" 'kind=ship'
+  run_sweep --apply
+  record=$(find "$HOMED/state/reap-retention/copy-sweep" -type f | head -1)
+  grep -qx 'task=first-owner' "$record" || fail "fixture: the first owner was not enrolled"
+  rm "$HOMED/state/first-owner.meta"
+  fm_write_meta "$HOMED/state/second-owner.meta" "worktree=$copy" 'kind=ship'
+  run_sweep --apply
+  grep -qx 'task=second-owner' "$record" || fail "the record kept the earlier owner after the copy changed hands"
+  [ "$(sed -n 's/^attempts=//p' "$record")" = 0 ] || fail "the change of owner was counted as a failed proof"
+  rm "$HOMED/state/second-owner.meta"
+  run_sweep --apply
+  sed 's/^attempts=.*/attempts=23/' "$record" > "$W/episode" && mv "$W/episode" "$record"
+  run_sweep --apply
+  grep -Fq "task=second-owner copy=$copy " "$W/main/state/.wake-queue" || fail "the escalation did not name the latest recorded owner: $(cat "$W/main/state/.wake-queue")"
+  pass "the retention record and its escalation name the task that last owned the copy"
+}
+
+test_failed_sweep_accounting_holds_a_proven_copy() {
+  local copy
+  make_world broken-accounting
+  mkdir -p "$W/main/state"
+  printf 'schema=fm-secondmate-parent.v1\nroute=local\nparent_home=%s\n' "$W/main" > "$HOMED/.fm-secondmate-parent"
+  add_copy proven
+  copy=$(copy_path proven)
+  : > "$HOMED/state/reap-retention"
+  run_sweep --apply
+  [ -d "$copy" ] || fail "a copy was reaped while its retention record could not be written: $OUT"
+  [ "$RC" != 0 ] || fail "failed retention accounting ended with a zero exit: $OUT"
+  printf '%s\n' "$OUT" | grep -qF 'its retention record cannot be read or written' || fail "the held copy did not get the true accounting label: $OUT"
+  printf '%s\n' "$OUT" | grep -qF 'retention accounting or root Main escalation failed' || fail "the accounting failure was not logged: $OUT"
+  rm "$HOMED/state/reap-retention"
+  run_sweep --apply
+  [ "$RC" = 0 ] && [ ! -d "$copy" ] || fail "the proven copy stayed held after the accounting path was restored: $OUT"
+  pass "failed retention accounting holds a proven copy with a true label, a log line and a nonzero exit"
+}
+
+test_an_unreadable_lane_home_is_not_counted_and_is_named_once() {
+  local copy key record repeat
+  make_world unread-lane
+  make_lane badmarker
+  lane_copy badmarker only
+  printf 'garbage\n' > "$W/lane-badmarker/.fm-secondmate-parent"
+  copy="$W/lane-badmarker/projects/p/.claude/worktrees/only"
+  key=$(printf '%s' "$copy" | shasum -a 256 | cut -d ' ' -f1)
+  record="$HOMED/state/reap-retention/copy-sweep/$key"
+  for repeat in 1 2 3; do
+    run_sweep --apply
+    [ -d "$copy" ] || fail "a copy of a home whose task records cannot be read was removed"
+  done
+  [ ! -f "$record" ] || [ "$(sed -n 's/^attempts=//p' "$record")" = 0 ] || fail "a copy of a home whose task records cannot be read was counted"
+  [ "$(grep -c 'copy-sweep-custody:' "$HOMED/state/.wake-queue")" = 1 ] || fail "Main did not get exactly one message for the unreadable home"
+  grep -F 'copy-sweep-custody:' "$HOMED/state/.wake-queue" | grep -qF "$W/lane-badmarker" || fail "the message did not name the unreadable home"
+  pass "a home whose task records cannot be read has its copies held, uncounted and named in one message"
+}
+
 test_only_its_own_landing_reopens_a_stopped_sweep_copy() {
   local dirty ahead record first before unrelated
   make_world own-landing
@@ -4050,6 +4215,12 @@ test_expired_outer_rechecks_after_the_same_scan_reaps_its_child
 test_ignore_rule_only_clear_restarts_exhausted_sweep
 test_a_live_owner_hold_is_not_counted_and_a_gone_owner_is
 test_a_live_task_record_stops_the_count_under_every_hold_label
+test_a_live_owner_found_at_removal_time_is_not_counted
+test_an_unreadable_input_never_reopens_a_stopped_sweep_copy
+test_unread_custody_forgets_no_stopped_record
+test_the_escalation_names_the_latest_recorded_owner
+test_failed_sweep_accounting_holds_a_proven_copy
+test_an_unreadable_lane_home_is_not_counted_and_is_named_once
 test_only_its_own_landing_reopens_a_stopped_sweep_copy
 test_a_stopped_locked_copy_reopens_when_its_launcher_exits
 test_repaired_observation_reopens_the_same_exhausted_inputs

@@ -44,6 +44,7 @@ fm_reap_retention_begin() {  # <scope> <task> <copy> <process-occupancy> [input-
   REAP_SCOPE=$scope REAP_TASK=$task REAP_COPY=$copy
   REAP_CHANGED=0 REAP_NEW_COPY=0 REAP_ATTEMPTS=0 REAP_SENT=0 REAP_REASON='' REAP_SIGNATURE='' REAP_EPISODE=''
   REAP_FIRST_AT=0 REAP_AGE_UNKNOWN=0 REAP_IDENTITY='' REAP_ATTEMPTS_UNKNOWN=0 REAP_CUSTODY_REASON='' REAP_OBSERVATION_FAILED=0
+  REAP_TASK_CHANGED=0
   if [ -f "$REAP_RECORD" ] && [ ! -L "$REAP_RECORD" ]; then
     while IFS= read -r line; do
       case "$line" in
@@ -75,6 +76,7 @@ fm_reap_retention_begin() {  # <scope> <task> <copy> <process-occupancy> [input-
       *) task=$old_task REAP_TASK=$old_task ;;
     esac
   fi
+  [ -z "$old_task" ] || [ "$task" = unrecorded ] || [ "$task" = "$old_task" ] || REAP_TASK_CHANGED=1
   case "$scope" in
     merge-prune) output_log="${DATA:-$FM_HOME/data}/$task/merge-prune.log" ;;
     copy-sweep) output_log="${DATA_DIR:-$FM_HOME/data}/copy-sweep.log" ;;
@@ -200,6 +202,13 @@ fm_reap_retention_forget_task() {  # <scope> <task>: the task ended, so its epis
     REAP_SCOPE=$1 REAP_RECORD=$record
     fm_reap_retention_forget
   done
+}
+
+fm_reap_retention_root_wake() {  # <event-key> <detail>: one check event in root Main's queue
+  local root
+  root=$(fm_firstmate_root_home "$FM_HOME") || return 1
+  local STATE="$root/state" FM_WAKE_QUEUE="$root/state/.wake-queue" FM_WAKE_QUEUE_LOCK="$root/state/.wake-queue.lock"
+  fm_wake_append check "$1" "check: pool health owner=Main home=$root $2"
 }
 
 fm_reap_retention_notify() {

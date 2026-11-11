@@ -247,11 +247,11 @@ valid_id() {
 }
 
 # The record: one key=value per line, rewritten atomically.
-R_PR=; R_ATTEMPTS=0; R_NEXT=0; R_STATE=pending; R_REASON=; R_WAKE=0; R_COPY=; R_ARMED=0; R_PROJECT=; R_RETURNED=0; R_BRANCH=; R_CLOCK=0
+R_PR=; R_ATTEMPTS=0; R_NEXT=0; R_STATE=pending; R_REASON=; R_WAKE=0; R_COPY=; R_ARMED=0; R_PROJECT=; R_RETURNED=0; R_BRANCH=; R_CLOCK=0; R_RFAIL=0
 
 rec_load() {  # <task-id>; 0 when a well-formed record was read
   local file="$STATE/$1.merge-prune" line version=
-  R_PR=; R_ATTEMPTS=0; R_NEXT=0; R_STATE=pending; R_REASON=; R_WAKE=0; R_COPY=; R_ARMED=0; R_PROJECT=; R_RETURNED=0; R_BRANCH=; R_CLOCK=0
+  R_PR=; R_ATTEMPTS=0; R_NEXT=0; R_STATE=pending; R_REASON=; R_WAKE=0; R_COPY=; R_ARMED=0; R_PROJECT=; R_RETURNED=0; R_BRANCH=; R_CLOCK=0; R_RFAIL=0
   FM_MP_TASK_BRANCH=
   [ -f "$file" ] && [ ! -L "$file" ] || return 1
   while IFS= read -r line || [ -n "$line" ]; do
@@ -269,19 +269,20 @@ rec_load() {  # <task-id>; 0 when a well-formed record was read
       returned=*) R_RETURNED=${line#returned=} ;;
       branch=*) R_BRANCH=${line#branch=} ;;
       retention_clock=*) R_CLOCK=${line#retention_clock=} ;;
+      retention_failed=*) R_RFAIL=${line#retention_failed=} ;;
     esac
   done < "$file"
   [ "$version" = fm-merge-prune-v1 ] || return 1
   FM_MP_TASK_BRANCH=$R_BRANCH
-  case "$R_ATTEMPTS$R_NEXT$R_WAKE$R_ARMED$R_RETURNED$R_CLOCK" in ''|*[!0-9]*) return 1 ;; esac
+  case "$R_ATTEMPTS$R_NEXT$R_WAKE$R_ARMED$R_RETURNED$R_CLOCK$R_RFAIL" in ''|*[!0-9]*) return 1 ;; esac
   [ -n "$R_PR" ]
 }
 
 rec_save() {  # <task-id>
   local file="$STATE/$1.merge-prune" tmp
   tmp=$(mktemp "$STATE/.merge-prune.XXXXXX") || return 1
-  if printf 'version=fm-merge-prune-v1\npr=%s\nattempts=%s\nnext_at=%s\nstate=%s\nreason=%s\nwake_sent=%s\ncopy=%s\narmed_at=%s\nproject=%s\nreturned=%s\nbranch=%s\nretention_clock=%s\n' \
-    "$R_PR" "$R_ATTEMPTS" "$R_NEXT" "$R_STATE" "$(clean_detail "$R_REASON")" "$R_WAKE" "$(clean_detail "$R_COPY")" "$R_ARMED" "$(clean_detail "$R_PROJECT")" "$R_RETURNED" "$(clean_detail "$R_BRANCH")" "$R_CLOCK" > "$tmp" \
+  if printf 'version=fm-merge-prune-v1\npr=%s\nattempts=%s\nnext_at=%s\nstate=%s\nreason=%s\nwake_sent=%s\ncopy=%s\narmed_at=%s\nproject=%s\nreturned=%s\nbranch=%s\nretention_clock=%s\nretention_failed=%s\n' \
+    "$R_PR" "$R_ATTEMPTS" "$R_NEXT" "$R_STATE" "$(clean_detail "$R_REASON")" "$R_WAKE" "$(clean_detail "$R_COPY")" "$R_ARMED" "$(clean_detail "$R_PROJECT")" "$R_RETURNED" "$(clean_detail "$R_BRANCH")" "$R_CLOCK" "$R_RFAIL" > "$tmp" \
     && chmod 0600 "$tmp" && mv -f -- "$tmp" "$file"; then
     return 0
   fi
@@ -382,9 +383,7 @@ finish_kept() {  # <detail> <why>
   log_line "reaped: $1; teardown kept the copy: $2"
 }
 
-RETENTION_BROKEN=0
 retention_count() {  # <exact failed proof>: one failed attempt of this run's episode
-  [ "$RETENTION_BROKEN" = 0 ] || return 0
   fm_reap_retention_fail "$1" "$R_ATTEMPTS" || log_line "retention escalation could not be recorded or delivered"
   R_CLOCK=1
   R_NEXT=$(fm_reap_retention_next_at "$R_NEXT")
@@ -1035,15 +1034,23 @@ retention_ready() {  # <explicit-owner-retry: 0|1>
   return 0
 }
 
-# A run whose retries are stopped ends here. A run whose accounting alone
-# failed goes on to every reap proof and ends nonzero.
+# A run whose retries are stopped ends here. A run whose accounting failed
+# holds the copy, makes no reap attempt, tells root Main once and ends nonzero.
 retention_gate() {  # <explicit-owner-retry: 0|1>
   local rc=0
   retention_ready "$1" || rc=$?
   [ "$rc" != 1 ] || exit 0
-  [ "$rc" != 0 ] || return 0
-  RETENTION_BROKEN=1
-  log_line "retention accounting failed; this attempt keeps every reap proof and its failure is not counted"
+  if [ "$rc" = 0 ]; then
+    [ "$R_RFAIL" = 0 ] || { R_RFAIL=0; rec_save "$ID" || true; }
+    return 0
+  fi
+  log_line "retention accounting failed; the copy is held and no reap attempt was made"
+  if rec_load "$ID" && [ "$R_RFAIL" = 0 ] && fm_reap_retention_root_wake "merge-prune-retention:$ID" \
+    "task=$ID copy=$R_COPY merge-prune holds the copy and makes no reap attempt: its retention record under $STATE/reap-retention cannot be read or written clears=Restore that path and rerun bin/fm-merge-prune.sh run $ID with every proof intact"; then
+    R_RFAIL=1
+    rec_save "$ID" || true
+  fi
+  exit 1
 }
 
 cmd_run() {  # <task-id> [--now]
@@ -1067,13 +1074,13 @@ cmd_run() {  # <task-id> [--now]
   if [ "$R_RETURNED" = 1 ] && [ -n "$R_COPY" ] && { [ ! -f "$META" ] || [ -L "$META" ]; }; then
     # Teardown finished and returned the slot; only the removal of its copy is left.
     retention_gate "$force"
-    [ "$force" = 1 ] || [ "$NOW" -ge "$R_NEXT" ] || exit "$RETENTION_BROKEN"
+    [ "$force" = 1 ] || [ "$NOW" -ge "$R_NEXT" ] || exit 0
     if [ -e "$R_COPY" ]; then
       remove_returned "$R_COPY" "$R_PROJECT" "teardown completed"
     else
       finish_reaped "teardown completed; the returned copy is gone"
     fi
-    exit "$RETENTION_BROKEN"
+    exit 0
   fi
   if [ ! -f "$META" ] || [ -L "$META" ]; then
     log_line "task record is gone; nothing left to prune"
@@ -1089,13 +1096,13 @@ cmd_run() {  # <task-id> [--now]
     exit 0
   fi
   retention_gate "$force"
-  [ "$force" = 1 ] || [ "$NOW" -ge "$R_NEXT" ] || exit "$RETENTION_BROKEN"
+  [ "$force" = 1 ] || [ "$NOW" -ge "$R_NEXT" ] || exit 0
   attempt
-  exit "$RETENTION_BROKEN"
+  exit 0
 }
 
 cmd_sweep() {
-  local rec id started=0 stopped
+  local rec id started=0 stopped failed=0
   [ -d "$STATE" ] || die "state directory not found: $STATE"
   fm_lock_try_acquire "$SWEEP_LOCK" || exit 0
   trap 'fm_lock_release "$SWEEP_LOCK"' EXIT
@@ -1106,22 +1113,22 @@ cmd_sweep() {
     valid_id "$id" || continue
     [ "$started" -lt 3 ] || break
     rec_load "$id" || { fm_reap_retention_forget_task merge-prune "$id"; rm -f -- "$rec"; continue; }
+    stopped=0
     if [ "$R_STATE" = escalated ] || { [ "$R_CLOCK" = 0 ] && [ "$R_ATTEMPTS" -gt 0 ]; }; then
       [ "$R_STATE" != escalated ] || [ "$NOW" -ge "$R_NEXT" ] || continue
       # Enroll legacy age clocks once; exhausted copies consume no reap slots.
       ID=$id META="$STATE/$id.meta"
       fm_lock_try_acquire "$STATE/.merge-prune-$id.lock" || continue
-      stopped=0
       retention_ready 0 || stopped=$?
       fm_lock_release "$STATE/.merge-prune-$id.lock" || true
       # Only a stopped episode is skipped; failed accounting is the run's to report.
       [ "$stopped" != 1 ] || continue
     fi
-    [ "$NOW" -ge "$R_NEXT" ] || continue
+    [ "$stopped" = 2 ] || [ "$NOW" -ge "$R_NEXT" ] || continue
     started=$((started + 1))
-    FM_HOME="$FM_HOME" "$SCRIPT_DIR/fm-merge-prune.sh" run "$id" </dev/null >/dev/null 2>&1 || true
+    FM_HOME="$FM_HOME" "$SCRIPT_DIR/fm-merge-prune.sh" run "$id" </dev/null >/dev/null 2>&1 || failed=1
   done
-  exit 0
+  exit "$failed"
 }
 
 case "${1:-}" in

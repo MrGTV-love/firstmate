@@ -226,7 +226,9 @@ def fingerprint(copy, occupancy, task, scope, state, log, inputs):
             listed = subprocess.run(
                 git + ["rev-list"] + revisions + ["--not", "--remotes"],
                 text=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=False)
-            unlanded = listed.stdout if listed.returncode == 0 else "unreadable"
+            if listed.returncode != 0:
+                raise ValueError("unlanded commits cannot be observed")
+            unlanded = listed.stdout
         add(("unlanded", resolved.returncode == 0))
         add(unlanded)
         if not unlanded and scope != "merge-prune":

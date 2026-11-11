@@ -563,7 +563,7 @@ CUSTODY_INSPECTED_STATES=
 CUSTODY_RECORDS=0
 read_live_task_copies() {
   local state_dir meta kind field path line body snapshot='' skipped
-  LIVE_TASK_COPIES='' RETENTION_TASK_CUSTODY='' CUSTODY_READ_ERRORS='' CUSTODY_INSPECTED_STATES='' CUSTODY_RECORDS=0
+  LIVE_TASK_COPIES='' RETENTION_TASK_CUSTODY='' CUSTODY_READ_ERRORS='' CUSTODY_HOME_ERRORS='' CUSTODY_INSPECTED_STATES='' CUSTODY_RECORDS=0
   RETENTION_CUSTODY_STATES=("${FM_LOCAL_FIRSTMATE_STATES[@]}")
   for skipped in ${FM_LOCAL_FIRSTMATE_SKIPPED[@]+"${FM_LOCAL_FIRSTMATE_SKIPPED[@]}"}; do
     CUSTODY_READ_ERRORS="${CUSTODY_READ_ERRORS}unreadable local source: $skipped; "
@@ -976,9 +976,19 @@ content_quiet() {  # <copy>
 # that home would judge it.
 # Sets LIVE_OWNER=1 and LIVE_OWNER_WHY when <copy> holds what this run needs or
 # a readable active task record overlaps it, whichever hold the classifier
-# reports for it first. Returns 2 when the task records cannot be read.
+# reports for it first. Sets LIVE_OWNER=2 and names the home in
+# CUSTODY_HOME_ERRORS when that home's task records cannot be read.
 LIVE_OWNER=0
 LIVE_OWNER_WHY=
+CUSTODY_HOME_ERRORS=
+custody_home_unreadable() {  # <home>
+  LIVE_OWNER=2
+  LIVE_OWNER_WHY="the active task records of $1 cannot be read, so none is ruled out"
+  case "$CUSTODY_HOME_ERRORS" in
+    *"unreadable task records of home: $1; "*) ;;
+    *) CUSTODY_HOME_ERRORS="${CUSTODY_HOME_ERRORS}unreadable task records of home: $1; " ;;
+  esac
+}
 copy_live_owner() {  # <copy> <pool> <container>
   local copy=$1 home=$FM_HOME state=$STATE path dir meta line field target rc=0
   LIVE_OWNER=0
@@ -1003,8 +1013,8 @@ copy_live_owner() {  # <copy> <pool> <container>
       0) LIVE_OWNER=1 ;;
       1) return 0 ;;
       *)
-        LIVE_OWNER_WHY="the active task records of $home cannot be read, so none is ruled out"
-        return 2
+        custody_home_unreadable "$home"
+        return 0
         ;;
     esac
   else
@@ -1017,8 +1027,8 @@ copy_live_owner() {  # <copy> <pool> <container>
     target=$(fm_task_copy_canonical_dir "$path") || return 0
     target=$target${copy#"$path"}
     FM_HOME=$home fm_local_firstmate_state_dirs "$state" >/dev/null 2>&1 || {
-      LIVE_OWNER_WHY="the active task records of $home cannot be read, so none is ruled out"
-      return 2
+      custody_home_unreadable "$home"
+      return 0
     }
     for dir in "${FM_LOCAL_FIRSTMATE_STATES[@]}"; do
       for meta in "$dir"/*.meta; do
@@ -1046,6 +1056,7 @@ classify() {  # <copy> <clone> <pool> <container>
   local locked=0 launcher=
   CLASS=
   REASON=
+  copy_live_owner "$copy" "$pool" "$container"
   if [ ! -d "$copy" ]; then
     CLASS=ORPHAN-NO-RECORD
     REASON="its directory is gone; git worktree prune is the repair"
@@ -1120,9 +1131,7 @@ classify() {  # <copy> <clone> <pool> <container>
       return 0
       ;;
   esac
-  rc=0
-  copy_live_owner "$copy" "$pool" "$container" || rc=$?
-  if [ "$LIVE_OWNER" = 1 ] || [ "$rc" != 0 ]; then
+  if [ "$LIVE_OWNER" != 0 ]; then
     CLASS=HELD-LIVE-TASK
     REASON=$LIVE_OWNER_WHY
     return 0
@@ -1418,7 +1427,12 @@ sweep_retention_occupancy() {  # <copy>
   local pid rc=0
   [ "$PROC_OK" = 1 ] || return 1
   printf '1:%s' "$(process_inside "$1")"
-  teardown_copy_lock_file "$1" || return 0
+  teardown_copy_lock_file "$1" || rc=$?
+  case "$rc" in
+    1) return 0 ;;
+    2) return 1 ;;
+  esac
+  [ -r "$TEARDOWN_FOREIGN_LOCK_FILE" ] || return 1
   pid=$(sweep_vernant_lock_pid "$TEARDOWN_FOREIGN_LOCK_FILE") || return 0
   fm_task_copy_launcher_state "$pid" || rc=$?
   case "$rc" in
@@ -1490,33 +1504,35 @@ sweep_retention_ready() {  # <copy> <clone>
 # copy and counts none. Root Main gets one message per set of unreadable
 # sources, and the run ends nonzero until they can be read again.
 custody_unreadable_report() {
-  local marker="$STATE/copy-sweep.custody-unreadable" sent='' root
-  if [ -z "$CUSTODY_READ_ERRORS" ]; then
+  local marker="$STATE/copy-sweep.custody-unreadable" sent='' rc=0 errors="$CUSTODY_READ_ERRORS$CUSTODY_HOME_ERRORS"
+  [ -z "$CUSTODY_READ_ERRORS" ] || rc=1
+  if [ -z "$errors" ]; then
     [ ! -e "$marker" ] || rm -f -- "$marker"
     return 0
   fi
-  echo "fm-copy-sweep: task records cannot be read, so every copy is held: $CUSTODY_READ_ERRORS" >&2
+  echo "fm-copy-sweep: task records cannot be read, so the affected copies are held and not counted: $errors" >&2
   [ ! -f "$marker" ] || sent=$(cat -- "$marker" 2>/dev/null) || sent=
-  [ "$sent" != "$CUSTODY_READ_ERRORS" ] || return 1
-  root=$(fm_firstmate_root_home "$FM_HOME") || return 1
-  local STATE="$root/state" FM_WAKE_QUEUE="$root/state/.wake-queue" FM_WAKE_QUEUE_LOCK="$root/state/.wake-queue.lock"
-  if fm_wake_append check "copy-sweep-custody:$FM_HOME" \
-    "check: pool health owner=Main home=$root copy-sweep of $FM_HOME holds every copy: task records cannot be read ($CUSTODY_READ_ERRORS) clears=Restore readability of each named source and rerun the same reaper with every proof intact"; then
-    printf '%s\n' "$CUSTODY_READ_ERRORS" > "$marker" || true
+  [ "$sent" != "$errors" ] || return "$rc"
+  if fm_reap_retention_root_wake "copy-sweep-custody:$FM_HOME" \
+    "copy-sweep of $FM_HOME holds the affected copies: task records cannot be read ($errors) clears=Restore readability of each named source and rerun the same reaper with every proof intact"; then
+    printf '%s\n' "$errors" > "$marker" || true
   fi
-  return 1
+  return "$rc"
 }
 
 RETENTION_FAILED=0
 record_retention_failure() {  # <copy> <clone> <exact failed proof>
+  # Custody that cannot be read is never counted.
+  [ "$LIVE_OWNER" != 2 ] || return 0
   # A copy its live owner holds is not a failed proof of the bound, and its
-  # clock starts only when that owner is gone.
+  # clock starts only when that owner is gone. Its record names that owner.
   if [ "$LIVE_OWNER" = 1 ]; then
     [ "$REAP_COPY" = "$1" ] || sweep_retention_begin "$1" "$2" || return 0
     if [ "$REAP_FIRST_AT$REAP_AGE_UNKNOWN$REAP_ATTEMPTS" != 000 ]; then
       REAP_FIRST_AT=0 REAP_AGE_UNKNOWN=0 REAP_ATTEMPTS=0 REAP_ATTEMPTS_UNKNOWN=0 REAP_SENT=0 REAP_REASON='' REAP_EPISODE=''
-      fm_reap_retention_save || RETENTION_FAILED=1
+      REAP_TASK_CHANGED=1
     fi
+    [ "$REAP_TASK_CHANGED" = 0 ] || fm_reap_retention_save || RETENTION_FAILED=1
     return 0
   fi
   # Capture the input context when this refusal is observed. A later child
@@ -1552,8 +1568,8 @@ scan_clone() {  # <pool> <container> <clone>
       if [ -n "$CUSTODY_READ_ERRORS" ]; then
         ready=3
       else
-        copy_live_owner "$copy" "$pool" "$container" || true
-        sweep_retention_ready "$copy" "$clone" || ready=$?
+        copy_live_owner "$copy" "$pool" "$container"
+        [ "$LIVE_OWNER" = 2 ] || sweep_retention_ready "$copy" "$clone" || ready=$?
       fi
     fi
     if [ "$SCAN_MODE" = check ]; then
@@ -1565,12 +1581,14 @@ scan_clone() {  # <pool> <container> <clone>
     elif [ "$ready" = 3 ]; then
       CLASS=HELD-LIVE-TASK
       REASON="the active task records of $FM_HOME cannot be read, so none is ruled out ($CUSTODY_READ_ERRORS)"
+    elif [ "$ready" = 2 ]; then
+      CLASS=HELD-LOCKED
+      REASON="its retention record cannot be read or written, so it is held and not counted; record=$REAP_RECORD"
+      RETENTION_FAILED=1
     else
-      # Failed accounting alone never keeps a copy from its original proofs.
-      [ "$ready" = 0 ] || RETENTION_FAILED=1
       classify "$copy" "$clone" "$pool" "$container"
     fi
-    if [ "$SCAN_MODE" = apply ] && [ "$ready" != 3 ]; then
+    if [ "$SCAN_MODE" = apply ] && [ "$ready" -lt 2 ]; then
       case "$CLASS" in
         REAPABLE-PROVEN|REAPABLE-DRIVER|DEFERRED|RETRY-STOPPED) ;;
         *) record_retention_failure "$copy" "$clone" "$CLASS: $REASON" ;;
@@ -1954,7 +1972,7 @@ clear_stale_receipts() {
   done
   # A copy that left by another route takes its retry episode with it. Only a
   # whole scan shows that no registered copy still uses a record.
-  [ "$SCAN_CUT" != 1 ] || return 0
+  [ "$SCAN_CUT" != 1 ] && [ -z "$CUSTODY_READ_ERRORS$CUSTODY_HOME_ERRORS" ] || return 0
   for receipt in "$STATE/reap-retention/copy-sweep"/*; do
     [ -f "$receipt" ] && [ ! -L "$receipt" ] || continue
     case "$RETENTION_SEEN" in *"$receipt"$'\n'*) continue ;; esac

@@ -191,7 +191,7 @@
       "invariant": "Exhausted copies stop unchanged-input reap attempts until their proof inputs change or their owner requests reassessment.",
       "layer": "runtime-block",
       "source": "state/reap-retention/<scope>/<canonical-copy-sha256>: attempts, first_refused_at, copy identity, relevant-input signature and durable owner-publication receipt",
-      "trigger": "24 failed attempts or 86400 seconds since first refusal, or known legacy refusal with missing chronology under Main1834; failed custody-source inspection is retained/countable, never absence; publication failure retries delivery without another reap attempt",
+      "trigger": "24 failed attempts or 86400 seconds since first refusal, or known legacy refusal with missing chronology under Main1834; failed custody-source inspection holds every affected copy, is never counted and is never absence; publication failure retries delivery without another reap attempt",
       "decision": "deny",
       "fail_direction": "closed",
       "remedy": "Resolve the exact reported proof through its owner, then request a new assessment with FM_HOME=<home> bash bin/fm-merge-prune.sh run <task> --now, or clear only the named per-copy retention record before the next authorized bin/fm-copy-sweep.sh --apply. Every original removal proof remains required.",
