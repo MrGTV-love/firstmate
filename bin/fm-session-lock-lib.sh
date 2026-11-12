@@ -35,6 +35,8 @@ fm_session_lock_proc() {  # <comm|args|ppid> <pid>
 . "${_FM_SESSION_LOCK_LIB_DIR:-/}/fm-cursor-lib.sh"
 # shellcheck source=bin/fm-dsh-lib.sh
 . "${_FM_SESSION_LOCK_LIB_DIR:-/}/fm-dsh-lib.sh"
+# shellcheck source=bin/fm-omp-process-lib.sh
+. "${_FM_SESSION_LOCK_LIB_DIR:-/}/fm-omp-process-lib.sh"
 unset _FM_SESSION_LOCK_LIB_DIR
 
 # Known harness command names; extend when a new adapter is verified. omp and
@@ -81,6 +83,8 @@ fm_harness_path_name() {  # <path>
 #      is identified by its install path on macOS and by argv[0] on Linux.
 #   3. a bare interpreter (node, python) running a harness script path.
 #   4. Cursor's own structural identity, owned by bin/fm-cursor-lib.sh.
+#   5. omp's structural identity, owned by bin/fm-omp-process-lib.sh, which
+#      also covers the bun-package install whose process name is `bun`.
 FM_HARNESS_IS_CLAUDE=0
 fm_harness_process_matches() {  # <comm> <args>
   local comm=$1 args=$2 base argv0 name
@@ -110,6 +114,7 @@ fm_harness_process_matches() {  # <comm> <args>
   # locate its own harness in the ancestry, so every session start refuses the
   # fleet lock as read-only and the park can never arm.
   fm_cursor_process_matches "$comm" "$args" "$argv0" && return 0
+  fm_omp_process_matches "$comm" "$args" && return 0
   return 1
 }
 
