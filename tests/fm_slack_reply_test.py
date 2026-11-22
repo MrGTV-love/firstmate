@@ -2054,7 +2054,8 @@ class SecondPersonFollowUpTest(unittest.TestCase):
                 self.assertEqual(rc, 0)
                 self.assertNotIn('check: slack follow-up', out)
             rows = list(self.their_rows(home).values())
-            self.assertEqual(rows, [{'key': '', 'author': SCOTT, 'reply': reply, 'address': request + '@' + SCOTT, 'reason': NO_AUTHORITY}])
+            self.assertEqual(rows, [{'key': '', 'author': SCOTT, 'reply': reply, 'address': request + '@' + SCOTT,
+                                     'reason': NO_AUTHORITY, 'wake_emitted': True}])
             self.assertEqual(home.journal().get('followups', {}), {})
 
     def test_sc8_3_follow_ups_that_look_like_answers_are_data_with_no_intake_and_a_journal_row_each(self):
@@ -2335,10 +2336,9 @@ class SecondPersonFollowUpTest(unittest.TestCase):
                 self.assertEqual(woken, set(requests), cap)
                 self.assertEqual(reads, set(threads), cap)
 
-    def test_sc8_a_value_only_their_journaled_follow_up_line_holds_withholds_that_line_and_never_the_owners_with_the_setting_set_or_omitted(self):
-        # A follow-up line of theirs still waiting in their journal to be printed (as a run stopped after it was journaled leaves it), and a plane value that
-        # is part of only their follow-up label. With the setting set and with it omitted (then the label is known only from the journaled line itself), the
-        # value is never printed, their line is withheld and kept, and the owner's new request is woken; once the value is gone their line is printed once.
+    def test_sc8_a_journaled_follow_up_waits_for_a_safe_wake_and_is_never_woken_after_opt_out(self):
+        # A stopped run left a queued follow-up, not a woken one. The reply CLI refuses it, and the capture must contain no new post.
+        # A collision must not print the value or delay the owner. Only the still-configured author recovers the queued wake.
         value = 'follow-up from Slack member ' + SCOTT
         for env in ({}, {'FM_SLACK_SECOND_USER': ''}):
             with self.scott() as home:
@@ -2351,19 +2351,29 @@ class SecondPersonFollowUpTest(unittest.TestCase):
                 state.setdefault('followups', {})[request] = {'cursor': reply, 'turn': 0}
                 state['outbox'] = [line]
                 (home.root / 'second.json').write_text(json.dumps(state))
+                key = request + '@' + SCOTT
+                before = self.posted(home)
+                rc, _, err = home.reply(key, reply, 'The public build passed.')
+                self.assertNotEqual(rc, 0, err)
+                self.assertIn('unknown_reply_target', err)
+                self.assertEqual(self.posted(home), before)
                 owner = home.say('an owner request')
                 rc, out, err = home.poll(env={**env, 'SLACK_SIGNING_SECRET': value})
                 self.assertEqual(rc, 0, (env, err))
                 self.assertNotIn(value, out + err, env)
                 self.assertNotIn(line, out.splitlines(), env)
                 self.assertEqual([row['ts'] for row in home.requests(out) if row['user'] == OWNER], [owner], env)
-                self.assertEqual(home.their_journal()['outbox'], [line], env)
-                # It is named as their label's collision (their episode, one row), never as a failure of the owner's output.
+                self.assertEqual(home.their_journal()['outbox'], [] if env else [line], env)
+                # A collision does not interfere with the owner's wake or report an owner transport failure.
                 self.assertNotIn('slack: transport failure', out, env)
                 rows = [json.loads(text) for path in home.root.iterdir() if path.name == 'refusals.jsonl' for text in path.read_text().splitlines()]
                 self.assertEqual([(row['reason'], row['error']) for row in rows], [('second_window_failed', 'secret_collides_with_their_label')], env)
-                printed =[home.poll(env=env)[1].splitlines().count(line) for _ in range(2)]
-                self.assertEqual(printed, [1, 0], env)
+                printed = [home.poll(env=env)[1].splitlines().count(line) for _ in range(2)]
+                self.assertEqual(printed, [0, 0] if env else [1, 0], env)
+                if env:
+                    self.assertNotIn(line, home.poll()[1].splitlines(), 're-enabling must not revive an unwoken follow-up')
+                else:
+                    self.assertEqual(home.reply(key, reply, 'The public build passed.')[0], 0)
 
     def test_sc8_6_at_cap_1_under_a_sustained_owner_request_flood_their_follow_up_is_woken_once_and_every_owner_request_in_order(self):
         # SC8 (6), C = 1 included: the owner sends a new request before EVERY poll (no end to the owner's load). At cap 1 the one slot alternates while

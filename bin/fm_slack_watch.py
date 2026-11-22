@@ -1647,9 +1647,9 @@ class Watch:
                 state['seen'] = {event: {} for event in state['seen']}
         return state
 
-    def commit(self):
+    def commit(self, *, synchronous=False):
         try:
-            if self.is_second and not getattr(self, 'their_check', False):
+            if self.is_second and not synchronous and not getattr(self, 'their_check', False):
                 # Their journal in any run but their own check (the owner's check, arm, mirror, the manual poll): written from a copy, through second_io, so the
                 # owner never waits on it beyond one bound (Main 2082).
                 snapshot, path = copy.deepcopy(self.state), self.path
@@ -1702,12 +1702,36 @@ class Watch:
             self.output.append(line)
             self.state['outbox'] = list(self.output)
 
+    def current_second_followup(self, line):
+        """Resolve a second-person outbox line to its currently authorized, persisted follow-up."""
+        match = re.match(FOLLOWUP_PREFIX + '(' + SLACK_TS.pattern + r') to request (' + SLACK_TS.pattern + r')@(' + USER_ID.pattern
+                         + r') from \3: ' + SECOND_FOLLOWUP_LABEL.pattern, line)
+        if not match:
+            return None
+        reply, thread, author, label_author = match.groups()
+        if not self.second or author != self.second or label_author != author or self.second_window().get('user') != author:
+            return None
+        row = self.state['seen'].get(self.followup_event(thread, reply))
+        if isinstance(row, dict) and row.get('author') == author and row.get('reply') == reply and row.get('address') == '%s@%s' % (thread, author):
+            return row
+        return None
+
+    def can_emit_second_line(self, line):
+        return not line.startswith(FOLLOWUP_PREFIX) or self.current_second_followup(line) is not None
+
     def deliverable(self, bound):
         """The wake lines that may be printed now. A request line waits in the journal while the source is
         unbound: it is neither printed nor removed, and the rebind delivers it once. (A line of any other kind
         is printed as it always was, bound or not.)"""
-        theirs = [] if self.is_second or self.part == 'owner' else [line for line in self.second_lines() if not (self.second_blocked and SECOND_WAKE.match(line))]
-        lines = ([] if self.part == 'second' else list(self.output)) + theirs
+        theirs = []
+        if not self.is_second and self.part != 'owner':
+            for line in self.second_lines():
+                if (not self.second_blocked or not SECOND_WAKE.match(line)) and self.second_view().can_emit_second_line(line):
+                    theirs.append(line)
+        own = [] if self.part == 'second' else self.output
+        if self.is_second:
+            own = [line for line in own if self.can_emit_second_line(line)]
+        lines = own + theirs
         if not bound:
             lines = [line for line in lines if not line.startswith(OWNER_PREFIXES)]
         # The owner's lines go first, in their own order, then the second person's (their own journal's outbox): a queued line of theirs never takes an owner
@@ -1802,6 +1826,10 @@ class Watch:
         kept = list(self.output)
         for line in lines:
             if line in kept:
+                if self.is_second:
+                    row = self.current_second_followup(line)
+                    if row is not None:
+                        row['wake_emitted'] = True
                 kept.remove(line)
         self.output = kept
         if self.state['outbox'] != self.output:
@@ -2239,6 +2267,13 @@ class Watch:
             for message in earlier:
                 if message.get('metadata', {}).get('event_payload', {}).get('id') == marker:
                     return message['ts']
+            reply_attempts = None
+            if person == 'second':
+                reply_attempts = self.state.setdefault('reply_attempts', {})
+                if not isinstance(reply_attempts, dict):
+                    raise SlackError('invalid_reply_attempts')
+                if marker in reply_attempts:
+                    raise SlackError('reply_outcome_unknown')
             args = self.post_fields(event, text, thread, channel)
             # The body is checked BEFORE the attempt mark: a post that a plane value refuses is not an attempt (it counts for none of the three tries and
             # leaves no "state unknown"), and the transport checks the same fields again.
@@ -2262,6 +2297,9 @@ class Watch:
                     self.record_their_post()
                 except OSError:
                     raise SlackError('their_post_unrecorded') from None
+                # Keep the lock until this write settles so a timed-out writer cannot later replace a newer journal snapshot.
+                reply_attempts[marker] = True
+                self.commit(synchronous=True)
                 CALL.sending = self.record_their_post
             try:
                 answer = self.api.call('chat.postMessage', **args)
@@ -2269,7 +2307,9 @@ class Watch:
                     raise SlackError('slack_outcome_unknown')        # an answer that is not ok with a ts proves nothing
                 ts = answer['ts']
             except DeadlineSpent as cut:
-                if person == 'second' and not cut.sent:
+                if reply_attempts is not None and not cut.sent:
+                    del reply_attempts[marker]
+                    self.commit(synchronous=True)
                     raise SlackError('their_post_unrecorded') from None
                 raise
             except SecondBudgetSpent as cut:
@@ -2280,6 +2320,9 @@ class Watch:
                         self.attempt_class(row, 'ambiguous')
                 raise
             except SlackError as error:
+                if reply_attempts is not None and str(error) in SURELY_ABSENT:
+                    del reply_attempts[marker]
+                    self.commit(synchronous=True)
                 if row is not None and row.get('person') == 'second':
                     if str(error) in SURELY_ABSENT:
                         self.surely_absent(row)
@@ -2963,8 +3006,8 @@ class Watch:
 
     def reply_to(self, thread, to, part, text):
         """Post Firstmate's answer into one recorded request's thread through post(): returns (ts, whether this call wrote the message). The same event
-        (thread, to, part) again posts nothing more. The answer is Firstmate's own text, so its Slack markup is escaped; one that does not fit a single
-        message is refused, never cut. thread is named as request_key names it: the second person's request (`<ts>@<member id>`, with to the same key) is
+        (thread, to, part) uses the same marker; post() also fences possibly sent second-person answers. The answer is Firstmate's own text, so its Slack
+        markup is escaped; one that does not fit a single message is refused, never cut. thread is named as request_key names it: the second person's request (`<ts>@<member id>`, with to the same key) is
         answered in their own proven DM, never in the owner's; the answer is information only and makes no answer, approval or script call of theirs."""
         if not self.bound():
             raise SlackError('source_not_bound')
@@ -2973,8 +3016,13 @@ class Watch:
         if not REQUEST_KEY.fullmatch(thread) or not (to == thread or (SLACK_TS.fullmatch(to) and to != thread.partition('@')[0])):
             raise SlackError('invalid_message_ts')
         root, channel, person = self.request_target(thread)
-        if to != thread and self.followup_event(root, to) not in self.state['seen']:
-            raise SlackError('unknown_reply_target')
+        if to != thread:
+            event = self.followup_event(root, to)
+            row = self.state['seen'].get(event)
+            if event not in self.state['seen'] or (person == 'second' and not (
+                    isinstance(row, dict) and row.get('wake_emitted') is True and row.get('author') == self.second
+                    and row.get('address') == thread and row.get('reply') == to)):
+                raise SlackError('unknown_reply_target')
         answer = slack_escape(text.strip())
         if not answer:
             raise SlackError('empty_answer')
@@ -4377,15 +4425,15 @@ class Watch:
             self.retry_unlogged()                                       # local writes only: a queued refusal is logged even in a paused pass (F2)
         except (SecretCollision, OSError):
             pass
+        try:
+            self.drop_stale_followups()
+        except (SecretCollision, OSError):
+            self.restore()
         if self.second_blocked:
             # A plane value is part of their label: nothing of theirs is read, taken in or printed in this run (finding 6 of the review of d0b0c216).
             self.second_episode('secret_collides_with_their_label')
             return
         held, deferred = False, None
-        try:
-            self.drop_stale_followups()
-        except (SecretCollision, OSError):
-            pass
         try:
             with self.second_budget(start=monotonic() if start is None else start):
                 self.retry_unlogged()
@@ -4425,8 +4473,11 @@ class Watch:
         """A follow-up of theirs journaled and not yet woken is dropped, with nothing woken, once the setting no longer names its author (omitted, invalid,
         or another id): as the owner's follow-up of an author off the allowlist is (SC8 (3b), (4)). Their requests stay held as before (request_held)."""
         kept = [row for row in self.state['pending'] if not (row.get('kind') == 'followup' and row.get('person') == 'second' and row.get('author') != self.second)]
-        if len(kept) != len(self.state['pending']):
+        lines = [line for line in self.output if self.can_emit_second_line(line)]
+        if len(kept) != len(self.state['pending']) or lines != self.output:
             self.state['pending'] = kept
+            self.output = lines
+            self.state['outbox'] = lines
             self.commit()
 
     def take_in_second(self, remaining, handed):
@@ -5334,8 +5385,8 @@ REPLY_USAGE = (
     "--thread is the request's ts from its wake line; --to is that same ts, or the reply ts of a follow-up already woken\n"
     'for that request. A request of the second person is named <ts>@<member id> in --thread; --to is that same name, or\n'
     'the reply ts of a follow-up of theirs already woken for that request.\n'
-    'The same --thread, --to and --part again posts nothing more. --part N (a positive integer, default 1)\n'
-    'names a further answer to the same message.')
+    'A visible event marker deduplicates the same --thread, --to and --part. An uncertain second-person reply\n'
+    'does not resend without proof it was not sent. --part N (a positive integer, default 1) names a further answer.')
 READ_USAGE = (
     'Usage: fm-slack-read.sh --thread <request ts> [--message <ts>] [--no-context] [--replay transcript.json]\n'
     'Print the full text of the request, or of one follow-up of it (--message), that a wake line only previewed.\n'

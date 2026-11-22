@@ -5932,11 +5932,9 @@ class Invariant2Identity(InvariantScenario):
             self.assertEqual([line for line in after.out.splitlines() if 'slack follow-up' in line and '200.000200' in line and key in line].__len__(), 1, after.out)
             self.assertNotIn('slack follow-up', home.cli('poll').out)
 
-    def test_inv2_accepted_limit_a_repeated_answer_after_an_accepted_post_whose_response_was_lost_and_an_empty_lookup_posts_again_for_both_people_as_at_base(self):
-        # An accepted limit, documented (owner ruling on U3): only acknowledgement rows carry the no-repost rule (A7); answer posts follow the base rule.
-        # Model: Main's first answer post is accepted by Slack, its response is lost (the transport says slack_outcome_unknown) and the accepted answer is not
-        # yet visible to the marker lookup; Main repeats the identical reply (same thread, to and part). The repeat posts a second answer, in the right DM and
-        # thread, for the second person and for the owner alike: the same behavior as the base owner path.
+    def test_inv2_an_invisible_answer_with_a_lost_response_is_not_posted_again_for_the_second_person(self):
+        # Slack accepts a reply, loses the response and temporarily omits its marker. A repeat cannot send again for the second person.
+        # The owner retains the documented U3 behavior.
         for second in (True, False):
             with self.subTest(person='second' if second else 'owner'), self.home(**({} if second else {'scott': None})) as home:
                 home.cli('poll')
@@ -5963,9 +5961,59 @@ class Invariant2Identity(InvariantScenario):
                     first = home.cli('reply', '--thread', key, '--to', key, stdin='the answer')
                     again = home.cli('reply', '--thread', key, '--to', key, stdin='the answer')
                 self.assertEqual((first.rc, first.err.strip()), (1, 'slack: refused: slack_outcome_unknown'))
-                self.assertEqual(again.rc, 0, (again.out, again.err))
                 answers = [(c, th) for c, th, t in home.texts() if 'the answer' in (t or '')]
-                self.assertEqual(answers, [(dm, '200.000100'), (dm, '200.000100')])
+                self.assertEqual(answers, [(dm, '200.000100')] * (1 if second else 2))
+                if second:
+                    self.assertEqual((again.rc, again.err.strip()), (1, 'slack: refused: reply_outcome_unknown'))
+                    recovered = home.cli('reply', '--thread', key, '--to', key, stdin='the answer')
+                    self.assertEqual(recovered.rc, 0, recovered.err)
+                    self.assertIn('already replied, nothing posted', recovered.out)
+                    self.assertEqual([(c, th) for c, th, t in home.texts() if 'the answer' in (t or '')], answers)
+                else:
+                    self.assertEqual(again.rc, 0, (again.out, again.err))
+
+    def test_inv2_the_registered_check_emits_a_queued_followup_only_for_its_current_author(self):
+        for replacement in (False, True):
+            with self.subTest(replacement=replacement), self.home() as home:
+                home.trust_check()
+                home.cli('poll')
+                request, reply = '200.000100', '200.000200'
+                key = request + '@' + INV_SECOND
+                home.say(request, 'a public status request')
+                home.cli('poll')
+                home.say(reply, 'and the next build?', thread_ts=request)
+                self.assertEqual(home.cli('poll', extra={'FM_SLACK_FAULT': 'after-cursor'}).rc, 75)
+                self.assertNotEqual(home.cli('reply', '--thread', key, '--to', reply, stdin='It passed.').rc, 0)
+                home.add_member(INV_WRONG, 'D0OTHERDM01')
+                setting = {'FM_SLACK_SECOND_USER': INV_WRONG} if replacement else {}
+                first = home.check_pass(extra={'FM_CHECK_EVENT_OUTPUT': '1', **setting})
+                self.assertEqual(first.rc, 0, first.err)
+                self.assertEqual(first.out.count('and the next build?'), 0 if replacement else 1, first.out)
+                self.assertNotIn('and the next build?', home.check_pass(extra={'FM_CHECK_EVENT_OUTPUT': '1'}).out)
+                answer = home.cli('reply', '--thread', key, '--to', reply, stdin='It passed.')
+                self.assertEqual(answer.rc == 0, not replacement, answer.err)
+                self.assertEqual([(c, th) for c, th, t in home.texts() if t == 'It passed.'], [] if replacement else [(INV_SECOND_DM, request)])
+
+    def test_inv2_a_second_person_reply_proven_not_sent_can_be_retried(self):
+        with self.home() as home:
+            home.cli('poll')
+            home.say('200.000100', 'a request')
+            home.cli('poll')
+            key = '200.000100@' + INV_SECOND
+            real = Replay.call
+
+            def closed(replay, method, **fields):
+                if method == 'chat.postMessage' and 'the answer' in (fields.get('text') or ''):
+                    raise SlackError('network_closed')
+                return real(replay, method, **fields)
+
+            with patch.object(Replay, 'call', closed):
+                first = home.cli('reply', '--thread', key, '--to', key, stdin='the answer')
+            self.assertEqual((first.rc, first.err.strip()), (1, 'slack: refused: network_closed'))
+            self.assertFalse(any('the answer' in (t or '') for _, _, t in home.texts()))
+            again = home.cli('reply', '--thread', key, '--to', key, stdin='the answer')
+            self.assertEqual(again.rc, 0, again.err)
+            self.assertEqual([(c, th) for c, th, t in home.texts() if 'the answer' in (t or '')], [(INV_SECOND_DM, '200.000100')])
 
     def test_inv2_a_refused_public_resolve_changes_only_the_identity_record_and_no_request_closure_state_and_makes_no_slack_call(self):
         # The resolve guard through the public command (plane.main, which bin/fm-slack-check.sh resolve runs): a plane armed while the setting was off, then
@@ -7678,7 +7726,13 @@ class Round6CapOne(InvariantScenario):
             home.trust_check()
             home.cli('poll')
             plan = [(3, 3, 'normal'), (1, 1, 'fail'), (0, 0, 'fail'), (1, 0, 'slow'), (0, 1, 'slow'), (0, 0, 'normal')] + [(0, 0, 'normal')] * 10
-            self.check_fair(*self.sweeps(home, plan))
+            sent, got, rows = self.sweeps(home, plan)
+            self.check_fair(sent, got, rows)
+            fault_passes = rows[1:5]
+            self.assertTrue(any(not row['woken'] for row in fault_passes), fault_passes)
+            for a, b in zip(fault_passes, fault_passes[1:]):
+                self.assertTrue(all(a['waiting'].values()) and all(b['waiting'].values()), fault_passes)
+                self.assertIn(INV_OWNER, a['woken'] + b['woken'], (a, b))
 
     def test_r6_d3_at_cap_1_a_slot_their_own_journaled_request_used_is_never_handed_to_them_again_on_the_manual_poll(self):
         # The manual poll (owner's part, then theirs, in one run): a request of theirs left journaled by a cut-off pass uses the slot the turn gave them, and
@@ -7764,6 +7818,22 @@ class Round6CapOne(InvariantScenario):
             self.assertEqual((woken, turn), ([INV_SECOND], 'owner'))
             _, woken, turn = self.one_sweep(home, 4)
             self.assertEqual((woken, turn), ([INV_OWNER], 'second'))
+
+    def test_r6_at_cap_one_owner_history_failure_cannot_hold_two_contested_slots_from_a_healthy_second_person(self):
+        with self.home(cap='1') as home:
+            home.trust_check()
+            home.cli('poll')
+            _, first, _ = self.one_sweep(home, 0, owners=8, theirs=8)
+            self.assertEqual(first, [INV_OWNER])
+            failure = {'conversations.history': {'status': 503}}
+            passes = [first]
+            for k in range(1, 6):
+                _, woken, _ = self.one_sweep(home, k, owner_failure=failure)
+                passes.append(woken)
+            self.assertTrue(any(not woken for woken in passes), passes)
+            # Eight requests on each side and only six passes: both queues are nonempty at every pass.
+            for a, b in zip(passes, passes[1:]):
+                self.assertIn(INV_SECOND, a + b, passes)
 
     def test_r6_d4_at_cap_1_a_check_of_theirs_stopped_mid_call_and_restarted_loses_nothing(self):
         with self.home(cap='1') as home:
