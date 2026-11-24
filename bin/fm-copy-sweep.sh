@@ -551,14 +551,18 @@ LIVE_TASK_COPIES=
 RETENTION_TASK_CUSTODY=
 RETENTION_CUSTODY_STATES=()
 CUSTODY_READ_ERRORS=
+CUSTODY_SKIPPED_ERRORS=
 CUSTODY_INSPECTED_STATES=
 CUSTODY_RECORDS=0
 read_live_task_copies() {
   local state_dir meta kind field path line body snapshot='' skipped
-  LIVE_TASK_COPIES='' RETENTION_TASK_CUSTODY='' CUSTODY_READ_ERRORS='' CUSTODY_HOME_ERRORS='' CUSTODY_INSPECTED_STATES='' CUSTODY_RECORDS=0
+  LIVE_TASK_COPIES='' RETENTION_TASK_CUSTODY='' CUSTODY_READ_ERRORS='' CUSTODY_SKIPPED_ERRORS='' CUSTODY_HOME_ERRORS='' CUSTODY_INSPECTED_STATES='' CUSTODY_RECORDS=0
   RETENTION_CUSTODY_STATES=("${FM_LOCAL_FIRSTMATE_STATES[@]}")
+  # A registered local home that cannot be read is a home-level fault: it holds
+  # every copy uncounted like a task record that cannot be read, but, as for a
+  # home whose own records cannot be read, it leaves the run's exit unchanged.
   for skipped in ${FM_LOCAL_FIRSTMATE_SKIPPED[@]+"${FM_LOCAL_FIRSTMATE_SKIPPED[@]}"}; do
-    CUSTODY_READ_ERRORS="${CUSTODY_READ_ERRORS}unreadable local source: $skipped; "
+    CUSTODY_SKIPPED_ERRORS="${CUSTODY_SKIPPED_ERRORS}unreadable local source: $skipped; "
   done
   for state_dir in "${FM_LOCAL_FIRSTMATE_STATES[@]}"; do
     CUSTODY_INSPECTED_STATES="$CUSTODY_INSPECTED_STATES$state_dir; "
@@ -1051,9 +1055,9 @@ copy_live_owner() {  # <copy> <pool> <container>
   LIVE_OWNER=0
   LIVE_OWNER_WHY=
   CUSTODY_FOR=$copy
-  if [ "$APPLY" = 1 ] && [ -n "$CUSTODY_READ_ERRORS" ]; then
+  if [ "$APPLY" = 1 ] && [ -n "$CUSTODY_READ_ERRORS$CUSTODY_SKIPPED_ERRORS" ]; then
     LIVE_OWNER=2
-    LIVE_OWNER_WHY="the active task records of $FM_HOME cannot be read, so none is ruled out ($CUSTODY_READ_ERRORS)"
+    LIVE_OWNER_WHY="the active task records of $FM_HOME cannot be read, so none is ruled out ($CUSTODY_READ_ERRORS$CUSTODY_SKIPPED_ERRORS)"
     return 0
   fi
   if [ "$2" = - ] && ! [ "$3/state" -ef "$STATE" ]; then
@@ -1580,10 +1584,11 @@ sweep_retention_ready() {  # <copy> <clone>
 
 # Custody that cannot be read holds its copies and counts none. Root Main gets
 # one message that names every unreadable source. A task record that cannot be
-# read ends the run nonzero; a home whose own records cannot be read is
-# reported by that message alone, and the run's exit is unchanged.
+# read ends the run nonzero; a registered home that cannot be read, or a home
+# whose own records cannot be read, is reported by that message alone, and the
+# run's exit is unchanged.
 custody_unreadable_report() {
-  local marker="$STATE/copy-sweep.custody-unreadable" sent='' rc=0 errors="$CUSTODY_READ_ERRORS$CUSTODY_HOME_ERRORS"
+  local marker="$STATE/copy-sweep.custody-unreadable" sent='' rc=0 errors="$CUSTODY_READ_ERRORS$CUSTODY_SKIPPED_ERRORS$CUSTODY_HOME_ERRORS"
   [ -z "$CUSTODY_READ_ERRORS" ] || rc=1
   if [ -z "$errors" ]; then
     [ ! -e "$marker" ] || rm -f -- "$marker"
@@ -2036,7 +2041,7 @@ clear_stale_receipts() {
   done
   # A copy that left by another route takes its retry episode with it. Only a
   # whole scan shows that no registered copy still uses a record.
-  [ "$SCAN_CUT" != 1 ] && [ -z "$CUSTODY_READ_ERRORS$CUSTODY_HOME_ERRORS" ] || return 0
+  [ "$SCAN_CUT" != 1 ] && [ -z "$CUSTODY_READ_ERRORS$CUSTODY_SKIPPED_ERRORS$CUSTODY_HOME_ERRORS" ] || return 0
   for receipt in "$STATE/reap-retention/copy-sweep"/*; do
     [ -f "$receipt" ] && [ ! -L "$receipt" ] || continue
     case "$RETENTION_SEEN" in *"$receipt"$'\n'*) continue ;; esac

@@ -3582,6 +3582,31 @@ test_unreadable_custody_is_not_a_proof_of_absence() {
   pass "an unreadable task record holds every copy with a true label, one message to Main naming the file and a nonzero exit, counts nothing, and readable custody restores normal reaping"
 }
 
+# A registered local home that cannot be read is a home-level fault: like a task
+# record that cannot be read it leaves a retained copy uncounted and names the home
+# to root Main once, but the run's exit stays zero, as at base, where it was a note.
+# Removal stays with the base proofs, which do not read that home.
+test_an_unreadable_registered_home_holds_every_copy_uncounted_with_a_zero_exit() {
+  local copy repeat
+  make_world skipped-home-custody
+  make_lane gone
+  rm -rf "$W/lane-gone"
+  add_copy dirty
+  copy=$(copy_path dirty)
+  printf 'dirty\n' >> "$copy/README.md"
+  for repeat in 1 2 3; do
+    run_sweep --apply
+    [ "$RC" = 0 ] || fail "run $repeat: an unreadable registered home changed the exit ($RC): $OUT"
+    [ -d "$copy" ] || fail "run $repeat: the dirty copy was removed"
+    assert_class dirty HELD-LIVE-TASK
+  done
+  [ "$(grep -c 'copy-sweep-custody:' "$HOMED/state/.wake-queue")" = 1 ] || fail "root Main did not get exactly one message for the unreadable home"
+  grep -F 'copy-sweep-custody:' "$HOMED/state/.wake-queue" | grep -qF "$W/lane-gone" || fail "the message to Main did not name the unreadable home"
+  ! grep -q 'reap-retention:' "$HOMED/state/.wake-queue" || fail "an unreadable home was counted toward the retry bound"
+  [ -z "$(find "$HOMED/state/reap-retention" -type f 2>/dev/null)" ] || fail "an unreadable home opened a retention episode"
+  pass "an unreadable registered home leaves a retained copy uncounted, names the home to root Main once, and leaves the exit zero"
+}
+
 test_sweep_escalation_names_the_recorded_task() {
   local copy record
   make_world known-custody
@@ -4552,6 +4577,7 @@ test_legacy_retained_sweep_refusal_escalates_without_a_new_clock
 test_legacy_waiting_sweep_refusal_escalates_without_a_new_clock
 test_sweep_legacy_migration_preserves_known_time_and_rejects_stale_identity
 test_unreadable_custody_is_not_a_proof_of_absence
+test_an_unreadable_registered_home_holds_every_copy_uncounted_with_a_zero_exit
 test_unrecorded_custody_requires_inspected_absent_or_no_match_sources
 test_sweep_escalation_names_the_recorded_task
 test_payload_names_do_not_change_the_failed_proof_clearing_action
