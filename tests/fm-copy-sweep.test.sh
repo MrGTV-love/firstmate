@@ -1708,6 +1708,65 @@ test_a_teardown_retained_record_protects_the_copy_and_is_cleared_with_it() {
   pass "a teardown-written retained record keeps the sweep from executing, preserving or removing the copy, shows one line as the hold reason, and is cleared with the copy"
 }
 
+# A copy a teardown record keeps is bounded like any other retained copy, not
+# exempt: the record proves no earlier sweep refusal, so the first --apply counts
+# attempt one on an observed clock; at the age bound root Main gets one escalation
+# carrying the record's sentence, never its key lines, and the copy, the record and
+# the driver stay untouched.
+test_a_teardown_retained_record_reaches_the_bound_and_escalates_once() {
+  local copy admin hash record identity lock before episode first now calls queue
+  make_locked_copy_case teardown-record-bound dead
+  mkdir -p "$W/main/state"
+  printf 'schema=fm-secondmate-parent.v1\nroute=local\nparent_home=%s\n' "$W/main" > "$HOMED/.fm-secondmate-parent"
+  install_driver "$SLOT" "$W"
+  copy=$(copy_path locked)
+  admin=$(git -C "$copy" rev-parse --absolute-git-dir)
+  lock=$(shasum -a 256 "$admin/locked" | awk '{print $1}')
+  if [ "$(uname)" = Darwin ]; then identity=$(/usr/bin/stat -f %i:%B "$copy/.git"); else identity=$(stat -c %i:%W "$copy/.git"); fi
+  hash=$(printf '%s' "$copy" | shasum -a 256 | awk '{print $1}')
+  record="$HOMED/data/copy-sweep/retained/$hash"
+  mkdir -p "${record%/*}"
+  {
+    printf 'lock-sha256=%s\ncopy=%s\nidentity=%s\n' "$lock" "$copy" "$identity"
+    printf 'the closeout driver kept this copy (exit 3, cleanup_ignored_payload_archived_tree_retained) for task t\n'
+    printf 'task=t\nslot=%s\nreason=cleanup_ignored_payload_archived_tree_retained\nrecorded-at=2026-11-03T00:00:00Z\n' "$SLOT"
+    complete_retained_fields "$copy" || fail "the fixture record's fields could not be read"
+    printf 'answer-base64=e30=\n'
+  } > "$record"
+  before=$(shasum -a 256 "$record")
+  snap "$copy" > "$W/copy.before"
+  now=$(date +%s)
+  FM_TEARDOWN_VERNANT_PYTHON="$DRIVER_PY" run_sweep --apply
+  [ "$RC" = 0 ] || fail "first apply failed ($RC): $OUT"
+  assert_class locked HELD-LOCKED
+  episode="$HOMED/state/reap-retention/copy-sweep/$hash"
+  [ -f "$episode" ] || fail "the kept copy was not enrolled in bounded retention"
+  grep -q '^attempts=1$' "$episode" || fail "the teardown record was imported as an earlier sweep refusal: $(cat "$episode")"
+  grep -q '^age_unknown=0$' "$episode" || fail "the teardown record was imported as unknown chronology"
+  first=$(sed -n 's/^first_refused_at=//p' "$episode")
+  [ "$first" -ge "$now" ] || fail "the first counted refusal did not start the observed clock"
+  [ ! -s "$W/main/state/.wake-queue" ] || fail "the first counted refusal escalated before either bound"
+  sed "s/^first_refused_at=.*/first_refused_at=$((now - 86401))/" "$episode" > "$W/episode" && mv "$W/episode" "$episode"
+  FM_TEARDOWN_VERNANT_PYTHON="$DRIVER_PY" run_sweep --apply
+  [ "$RC" = 0 ] || fail "bound apply failed ($RC): $OUT"
+  assert_class locked RETRY-STOPPED
+  queue="$W/main/state/.wake-queue"
+  [ "$(grep -c 'reap-retention:' "$queue")" = 1 ] || fail "the kept copy at the age bound did not escalate exactly once: $(cat "$queue" 2>/dev/null)"
+  assert_contains "$(cat "$queue")" "the closeout driver kept this copy (exit 3, cleanup_ignored_payload_archived_tree_retained)" "the escalation did not carry the record's sentence"
+  assert_not_contains "$(cat "$queue")" "payload-sha256" "the escalation leaked the record's key lines"
+  assert_not_contains "$(cat "$queue")" "answer-base64" "the escalation leaked the driver's answer"
+  FM_TEARDOWN_VERNANT_PYTHON="$DRIVER_PY" run_sweep --apply
+  assert_class locked RETRY-STOPPED
+  [ "$(grep -c 'reap-retention:' "$queue")" = 1 ] || fail "a stopped kept copy escalated again"
+  calls=0
+  [ ! -e "$W/closeout.log" ] || calls=$(wc -l < "$W/closeout.log" | tr -d ' ')
+  assert_equals 0 "$calls" "the sweep asked the driver about a copy the record keeps"
+  assert_equals "$before" "$(shasum -a 256 "$record")" "the sweep rewrote the teardown record"
+  snap "$copy" | cmp -s - "$W/copy.before" || fail "the sweep changed the kept copy"
+  registered locked || fail "the kept copy is no longer registered"
+  pass "a teardown-kept copy counts from its first observed refusal, escalates once to root Main at the bound with the record's sentence only, and stays untouched"
+}
+
 # F7 (round 4): a complete retained record holds the copy only while it still describes
 # it: its HEAD, its status, its ignored payload and its creation lock are part of the
 # answer. After a changed ignored payload, after a new pushed commit, and after the creation
@@ -4562,6 +4621,7 @@ test_a_fifo_and_a_stale_socket_neither_block_release_nor_accumulate_preserves
 test_a_receipt_that_cannot_be_written_keeps_no_preserve_and_retries
 test_a_long_sorted_key_refusal_still_shows_the_drivers_reason
 test_a_teardown_retained_record_protects_the_copy_and_is_cleared_with_it
+test_a_teardown_retained_record_reaches_the_bound_and_escalates_once
 test_a_teardown_retained_record_keeps_holding_a_changed_copy_until_its_lock_or_copy_changes
 test_a_sweep_from_another_home_does_not_ask_the_driver_for_a_copy_a_lane_record_holds
 test_a_sweep_holds_a_copy_when_another_homes_records_cannot_be_read

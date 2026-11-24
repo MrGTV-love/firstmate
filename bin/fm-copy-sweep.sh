@@ -1465,10 +1465,17 @@ record_live_nested_copy() {  # <copy> <clone>
 
 # Main1834: a known old refusal without chronology goes straight to Main.
 # One is a proved minimum from the receipt, never an invented exact spent total.
+# A complete record bin/fm-teardown.sh wrote (it names its task) proves the
+# driver kept the copy for that task, not an earlier sweep refusal, so it imports
+# nothing: the copy enrols as an ordinary episode at its first counted refusal.
 sweep_retention_legacy() {  # <copy>: import only a prior refusal bound to this incarnation
   local copy=$1 identity receipt hash saved_copy saved_identity saved_reason
   identity=$(copy_identity "$copy") || return 0
   receipt=$(retained_receipt "$copy") || return 1
+  if [ -f "$receipt" ] && [ ! -L "$receipt" ] && [ -r "$receipt" ] \
+    && [ -n "$(teardown_retained_fields "$receipt" task 2>/dev/null)" ]; then
+    return 0
+  fi
   if [ -f "$receipt" ] && [ ! -L "$receipt" ] \
     && { IFS= read -r hash && IFS= read -r saved_copy && IFS= read -r saved_identity; } < "$receipt" \
     && [[ $hash =~ ^lock-sha256=[0-9a-f]{64}$ ]] \
