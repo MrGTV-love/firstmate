@@ -41,6 +41,9 @@ STATE='$state'
 LOG='$log'
 SEND_FAIL='$send_fail'
 SOCKET='$socket'
+# A pane running its agent reports the shell that installed this fixture as
+# its pane shell: a live pid teardown's endpoint proof can read.
+AGENT_PANE_SHELL='$$'
 SH
   cat >> "$script" <<'SH'
 printf '%s\n' "$*" >> "$LOG"
@@ -106,7 +109,7 @@ case "${1:-} ${2:-}" in
   "pane process-info")
     if [ "$(jq_state -r --arg p "$pane" '.typed[$p] // false')" = true ]; then
       printf '{"result":{"type":"pane_process_info","process_info":{"pane_id":"%s","shell_pid":%s,"foreground_process_group_id":%s,"foreground_processes":[{"pid":%s,"name":"codex","argv0":"codex","argv":["codex"],"cmdline":"codex"}]}}}\n' \
-        "$pane" "$$" "$$" "$$"
+        "$pane" "$AGENT_PANE_SHELL" "$$" "$$"
     else
       shell=$(jq_state -r '.shell_pid // 0')
       printf '{"result":{"type":"pane_process_info","process_info":{"pane_id":"%s","shell_pid":%s,"foreground_process_group_id":%s,"foreground_processes":[{"pid":%s,"name":"bash","argv0":"bash","argv":["bash"],"cmdline":"bash"}]}}}\n' \

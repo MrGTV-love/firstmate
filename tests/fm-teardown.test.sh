@@ -2484,7 +2484,7 @@ test_lsof_error_never_clears_index_lock() {
     run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
 
   expect_code 1 "$rc" "lsof-error-index-lock: teardown should refuse when lsof errors"
-  assert_grep "REFUSED: cannot determine leaked processes" "$case_dir/stderr" \
+  assert_grep "REFUSED: cannot prove every process under $case_dir/wt belongs to task-x1 (lsof failed)" "$case_dir/stderr" \
     "lsof-error-index-lock: teardown did not report the lsof failure"
   assert_not_contains "$(cat "$case_dir/stderr")" "removed provably-stale git lock" \
     "lsof-error-index-lock: teardown removed a lock after lsof failed"

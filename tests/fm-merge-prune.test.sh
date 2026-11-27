@@ -274,8 +274,13 @@ SH
   cat > "$W/bin/tmux" <<'SH'
 #!/usr/bin/env bash
 # Stand-in for tmux: answers the question for the pane's shell pid, and a
-# capture with the content of PANE_TAIL_FILE.
+# capture with the content of PANE_TAIL_FILE. While a pane pid is recorded, the
+# end-to-end task's window fm-t1 is listed with that one pane, as teardown's
+# endpoint proof reads it.
 case "$*" in
+  *$'#{window_name}\t#{pane_id}\t#{pane_pid}'*)
+    [ -s "$PANE_PID_FILE" ] && printf 'fm-t1\t%%1\t%s\n' "$(cat "$PANE_PID_FILE")" ;;
+  list-windows*) [ -s "$PANE_PID_FILE" ] && printf 'fm-t1\n' ;;
   *'#{pane_pid}'*) [ -s "$PANE_PID_FILE" ] && cat "$PANE_PID_FILE" ;;
   capture-pane*) [ -s "${PANE_TAIL_FILE:-}" ] && cat "$PANE_TAIL_FILE" ;;
 esac

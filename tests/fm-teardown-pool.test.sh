@@ -3945,6 +3945,11 @@ test_pool_return_rechecks_work_after_waiting_for_project_custody() {
     printf 'manual\n' > "$case_dir/config/backlog-backend"
     cat > "$case_dir/fakebin/tmux" <<'SH'
 #!/usr/bin/env bash
+case "$*" in
+  *$'#{window_name}\t#{pane_id}\t#{pane_pid}'*)
+    [ -f "$FM_LATE_CASE/closed" ] || printf 'fm-task-x1\t%%1\t%s\n' "$(cat "$FM_LATE_CASE/pane-pid")"
+    exit 0 ;;
+esac
 case "${1:-}" in
   list-windows)
     [ -f "$FM_LATE_CASE/closed" ] || printf '%s\n' fm-task-x1
@@ -4096,6 +4101,11 @@ test_unprovable_pool_state_keeps_project_custody_through_return() {
     slot=$POOL_SLOT
     cat > "$case_dir/fakebin/tmux" <<'SH'
 #!/usr/bin/env bash
+case "$*" in
+  *$'#{window_name}\t#{pane_id}\t#{pane_pid}'*)
+    [ -f "$FM_POOL_CASE/closed" ] || printf 'fm-task-x1\t%%1\t%s\n' "$(cat "$FM_POOL_CASE/pane-pid")"
+    exit 0 ;;
+esac
 case "${1:-}" in
   list-windows)
     [ -f "$FM_POOL_CASE/closed" ] || printf '%s\n' fm-task-x1
@@ -4143,6 +4153,11 @@ test_teardown_follows_the_installed_treehouse_lease_support() {
     slot=$POOL_SLOT
     cat > "$case_dir/fakebin/tmux" <<'SH'
 #!/usr/bin/env bash
+case "$*" in
+  *$'#{window_name}\t#{pane_id}\t#{pane_pid}'*)
+    [ -f "$FM_POOL_CASE/closed" ] || printf 'fm-task-x1\t%%1\t%s\n' "$(cat "$FM_POOL_CASE/pane-pid")"
+    exit 0 ;;
+esac
 case "${1:-}" in
   list-windows)
     [ -f "$FM_POOL_CASE/closed" ] || printf '%s\n' fm-task-x1
@@ -4740,6 +4755,11 @@ test_waited_return_lock_error_is_not_reported_as_contention() {
   : > "$case_dir/project-held"
   cat > "$case_dir/fakebin/tmux" <<'SH'
 #!/usr/bin/env bash
+case "$*" in
+  *$'#{window_name}\t#{pane_id}\t#{pane_pid}'*)
+    [ -f "$FM_POOL_CASE/closed" ] || printf 'fm-task-x1\t%%1\t%s\n' "$(cat "$FM_POOL_CASE/pane-pid")"
+    exit 0 ;;
+esac
 case "${1:-}" in
   list-windows) [ -f "$FM_POOL_CASE/closed" ] || printf '%s\n' fm-task-x1 ;;
   kill-window)
@@ -4832,6 +4852,8 @@ test_legacy_stamp_rollback_rebinds_the_return_pending_record() {
   local case_dir rc
   make_lease_modeling_pool_case pool-legacy-rollback-pending ''
   case_dir=$POOL_CASE
+  # A legacy record is torn down only once its endpoint reads missing.
+  rm -f "$case_dir/pane-pid"
   fm_write_meta "$case_dir/state/task-x1.meta" \
     'window=firstmate:fm-task-x1' 'endpoint_task_id=task-x1' \
     "worktree=$POOL_SLOT" "project=$case_dir/project" 'kind=ship' 'mode=local-only' \
@@ -4976,6 +4998,9 @@ test_shared_slot_claim_release_survives_endpoint_refusal_and_bootstrap() {
   gen="spawn_gen=finished"
   if [ "$mode" = legacy ]; then flags=(--legacy-record); gen="harness=codex"; fi
   case_dir=$(make_case "shared-claim-refusal-$mode")
+  # A legacy record is torn down only once its endpoint reads missing, so its
+  # window lists no pane until the stuck close.
+  [ "$mode" != legacy ] || rm -f "$case_dir/pane-pid"
   wt_commit_file "$case_dir" delivered.txt 'merged task work' 'delivered task'
   delivered=$(git -C "$case_dir/wt" rev-parse HEAD)
   git -C "$case_dir/wt" push -q origin HEAD:main

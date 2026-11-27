@@ -1049,7 +1049,10 @@ test_teardown_conformance_old_vs_new() {
   old_tmux_ref=$(resolve_permissive_tmux_kill_ref) \
     || { BASE_REF=$saved_base_ref; fail "unable to locate a historical bin/backends/tmux.sh with permissive kill-window selectors"; }
   old_bin=$(build_old_bin teardown-old)
-  git -C "$ROOT" show "$old_tmux_ref:bin/backends/tmux.sh" > "$old_bin/bin/backends/tmux.sh" \
+  # The historical adapter is appended to the current one, so its definitions
+  # (the permissive kill-window among them) win, while a helper it predates,
+  # such as the window inventory teardown's endpoint proof reads, stays defined.
+  git -C "$ROOT" show "$old_tmux_ref:bin/backends/tmux.sh" >> "$old_bin/bin/backends/tmux.sh" \
     || { BASE_REF=$saved_base_ref; fail "could not materialize historical tmux adapter from $old_tmux_ref"; }
   BASE_REF=$saved_base_ref
   proj="$TMP_ROOT/teardown-project"; wt="$TMP_ROOT/teardown-wt"

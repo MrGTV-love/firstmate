@@ -1265,8 +1265,11 @@ SH
 }
 
 # Write a meta that predates the spawn_gen field entirely. Args: case_dir mode kind
+# A legacy record is torn down only once its endpoint reads missing, so the
+# case's default pane is dropped and the default tmux lists no window.
 write_legacy_meta() {
   local case_dir=$1 mode=$2 kind=$3
+  rm -f "$case_dir/pane-pid"
   fm_write_meta "$case_dir/state/task-x1.meta" \
     "window=firstmate:fm-task-x1" \
     "endpoint_task_id=task-x1" \
@@ -1401,6 +1404,15 @@ case "\${1:-} \${2:-}" in
     ;;
   "pane list")
     printf '%s\n' '{"result":{"panes":[{"pane_id":"wG:pQ","tab_id":"wG:tQ"}]}}'
+    ;;
+  "pane process-info")
+    # The open pane's shell is the case's pane-pid process, the anchor of
+    # teardown's ownership proof; a closed pane is not found.
+    if [ -e "\${FM_FAKE_HERDR_CLOSED:?}" ]; then
+      printf '%s\n' '{"error":{"code":"pane_not_found"}}' >&2
+      exit 1
+    fi
+    printf '{"result":{"type":"pane_process_info","process_info":{"pane_id":"wG:pQ","shell_pid":%s}}}\n' "\$(cat "$case_dir/pane-pid")"
     ;;
   "status --json")
     printf '%s\n' '{"server":{"running":true}}'
@@ -1615,6 +1627,15 @@ case "\${1:-} \${2:-}" in
       printf '%s\n' '{"result":{"pane":{"pane_id":"wC:p1","tab_id":"wC:t1","workspace_id":"wC"}}}'
     fi
     ;;
+  "pane process-info")
+    # The open pane's shell is the case's pane-pid process, the anchor of
+    # teardown's ownership proof; a closed pane is not found.
+    if [ -e "\${FM_FAKE_HERDR_CLOSED:?}" ]; then
+      printf '%s\n' '{"error":{"code":"pane_not_found"}}' >&2
+      exit 1
+    fi
+    printf '{"result":{"type":"pane_process_info","process_info":{"pane_id":"wC:p1","shell_pid":%s}}}\n' "\$(cat "$case_dir/pane-pid")"
+    ;;
   "pane close") : > "\${FM_FAKE_HERDR_CLOSED:?}" ;;
 esac
 SH
@@ -1690,6 +1711,15 @@ case "\${1:-} \${2:-}" in
       printf '%s\n' '{"result":{"pane":{"pane_id":"wG:p1","tab_id":"wG:t1","workspace_id":"wG"}}}'
     fi
     ;;
+  "pane process-info")
+    # The open pane's shell is the case's pane-pid process, the anchor of
+    # teardown's ownership proof; a closed pane is not found.
+    if [ -e "\${FM_FAKE_HERDR_CLOSED:?}" ]; then
+      printf '%s\n' '{"error":{"code":"pane_not_found"}}' >&2
+      exit 1
+    fi
+    printf '{"result":{"type":"pane_process_info","process_info":{"pane_id":"wG:p1","shell_pid":%s}}}\n' "\$(cat "$case_dir/pane-pid")"
+    ;;
   "pane close")
     if [ -e "$case_dir/child-producers/grandchild-herdr.live" ]; then
       printf 'container\tc-shutdown\tshutdown-grandchild\tfm.task=grandchild-herdr\t\n' >> "\${FM_FAKE_DOCKER_STORE:?}"
@@ -1717,9 +1747,9 @@ configure_herdr_projection_teardown_case() {  # <case-dir>
     'version=1' \
     'task_id=task-x1' \
     "projection_id=$token" > "$case_dir/state/task-x1.herdr-presentation"
-  cat > "$case_dir/fakebin/herdr" <<'SH'
-#!/usr/bin/env bash
-set -u
+  {
+    printf '#!/usr/bin/env bash\nset -u\nfake_pane_pid=%s\n' "$(cat "$case_dir/pane-pid")"
+    cat <<'SH'
 printf '%s\n' "$*" >> "${FM_FAKE_HERDR_LOG:?}"
 case "${1:-} ${2:-}" in
   "workspace list")
@@ -1750,6 +1780,15 @@ case "${1:-} ${2:-}" in
     fi
     : > "${FM_FAKE_HERDR_CLOSED:?}"
     ;;
+  "pane process-info")
+    # The open pane's shell is the case's pane-pid process, the anchor of
+    # teardown's ownership proof; a closed pane is not found.
+    if [ -e "${FM_FAKE_HERDR_CLOSED:?}" ]; then
+      printf '%s\n' '{"error":{"code":"pane_not_found"}}' >&2
+      exit 1
+    fi
+    printf '{"result":{"type":"pane_process_info","process_info":{"pane_id":"w1:p2","shell_pid":%s}}}\n' "$fake_pane_pid"
+    ;;
   "pane get")
     if [ -e "${FM_FAKE_HERDR_CLOSED:?}" ]; then
       if [ "${FM_FAKE_HERDR_PRESENCE_UNKNOWN:-0}" = 1 ]; then
@@ -1777,6 +1816,7 @@ case "${1:-} ${2:-}" in
     ;;
 esac
 SH
+  } > "$case_dir/fakebin/herdr"
   chmod +x "$case_dir/fakebin/herdr"
 }
 
@@ -3704,6 +3744,11 @@ recording_endpoint_tmux() {  # <case-dir>
   local case_dir=$1
   cat > "$case_dir/fakebin/tmux" <<'SH'
 #!/usr/bin/env bash
+case "$*" in
+  *$'#{window_name}\t#{pane_id}\t#{pane_pid}'*)
+    [ -f "$FM_POOL_CASE/endpoint-closed" ] || printf 'fm-task-x1\t%%1\t%s\n' "$(cat "$FM_POOL_CASE/pane-pid")"
+    exit 0 ;;
+esac
 case "${1:-}" in
   list-windows)
     [ -f "$FM_POOL_CASE/endpoint-closed" ] || printf '%s\n' fm-task-x1 ;;
