@@ -290,7 +290,7 @@ fm_reap_retention_stopped() {
   return 0
 }
 
-fm_reap_retention_fail() {  # <exact failed proof> [existing attempt count]
+fm_reap_retention_fail() {  # <exact failed proof> [existing attempt count]: 2 when unsaved, 1 when undelivered
   REAP_REASON=$1
   REAP_ATTEMPTS=${2:-$((REAP_ATTEMPTS + 1))}
   if [ "$REAP_FIRST_AT" = 0 ] && [ "$REAP_AGE_UNKNOWN" = 0 ]; then
@@ -298,7 +298,7 @@ fm_reap_retention_fail() {  # <exact failed proof> [existing attempt count]
   fi
   # Persist the bound before publishing; a failed publication must not restart
   # expensive attempts, and a later invocation retries only the notification.
-  fm_reap_retention_save || return 1
+  fm_reap_retention_save || return 2
   if fm_reap_retention_limit_reached; then
     fm_reap_retention_notify
   fi

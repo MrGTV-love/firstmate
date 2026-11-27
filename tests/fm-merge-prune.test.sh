@@ -3878,6 +3878,58 @@ test_merge_retention_ends_with_its_task_and_failed_accounting_blocks_no_proven_c
   pass "a retention episode ends with its task; with failed accounting the proofs still govern, a proven copy is pruned, a refused copy is held with backoff, and the run and the scheduled sweep exit nonzero"
 }
 
+test_an_unwritable_retention_record_keeps_the_base_backoff() {
+  local dir rc=0 rcs='' delay got
+  make_world
+  mkdir -p "$W/main/state"
+  printf 'schema=fm-secondmate-parent.v1\nroute=local\nparent_home=%s\n' "$W/main" > "$HOME_DIR/.fm-secondmate-parent"
+  printf 'lock\n' > "$W/stub.mode"
+  go
+  dir="$STATE/reap-retention/merge-prune"
+  [ -n "$(find "$dir" -type f 2>/dev/null | head -1)" ] || fail "fixture: no durable retention episode"
+  printf 'changed\n' >> "$COPY/README.md"
+  chmod 555 "$dir"
+  for delay in 1 2 3; do
+    set_rec t1 next_at 0
+    rc=0
+    prune run t1 >/dev/null 2>&1 || rc=$?
+    rcs="$rcs$rc "
+  done
+  got=$(( $(rec_field t1 next_at) - $(date +%s) ))
+  chmod 755 "$dir"
+  case "$rcs" in *"0 "*) fail "a run whose retention record cannot be written exited 0 ($rcs)" ;; esac
+  [ "$got" -ge 400 ] || fail "with an unwritable retention record the next attempt is due in ${got}s, want the base backoff of about 480s"
+  [ -e "$COPY" ] && [ "$(destroy_calls)" = 0 ] || fail "failed accounting removed a refused copy"
+  pass "a retention record that can be read but not written keeps the base backoff and ends each run nonzero"
+}
+
+test_a_failed_count_write_exits_nonzero_and_does_not_escalate() {
+  local record dir rc=0 state
+  make_world
+  mkdir -p "$W/main/state"
+  printf 'schema=fm-secondmate-parent.v1\nroute=local\nparent_home=%s\n' "$W/main" > "$HOME_DIR/.fm-secondmate-parent"
+  printf 'lock\n' > "$W/stub.mode"
+  go
+  dir="$STATE/reap-retention/merge-prune"
+  record=$(find "$dir" -type f 2>/dev/null | head -1)
+  [ -n "$record" ] || fail "fixture: no durable retention episode"
+  sed 's/^attempts=.*/attempts=23/' "$record" > "$W/episode" && mv "$W/episode" "$record"
+  set_rec t1 attempts 23
+  set_rec t1 next_at 0
+  chmod 555 "$dir"
+  prune run t1 >/dev/null 2>&1 || rc=$?
+  state=$(rec_field t1 state)
+  chmod 755 "$dir"
+  [ "$rc" != 0 ] || fail "a run whose retention count could not be written exited 0"
+  [ "$state" != escalated ] || fail "a count that was not saved stored state=escalated"
+  ! grep -q 'reap-retention:' "$W/main/state/.wake-queue" 2>/dev/null || fail "a count that was not saved escalated to root Main"
+  set_rec t1 next_at 0
+  prune run t1 >/dev/null 2>&1
+  [ "$(grep -c 'reap-retention:' "$W/main/state/.wake-queue" 2>/dev/null)" = 1 ] || fail "the bound was lost once the retention record could be written again"
+  [ -e "$COPY" ] && [ "$(destroy_calls)" = 0 ] || fail "failed accounting removed a refused copy"
+  pass "a failed retention write inside a count ends the run nonzero, stores no escalation, and the bound holds once the record can be written"
+}
+
 test_backoff_doubles_to_a_cap_and_wakes_once() {
   local want got
   make_world
@@ -4693,6 +4745,8 @@ ALL_TESTS=(
   test_merge_publication_survives_sent_state_failure_and_rotation
   test_exhausted_merge_retries_notification_not_teardown
   test_merge_retention_ends_with_its_task_and_failed_accounting_blocks_no_proven_copy
+  test_an_unwritable_retention_record_keeps_the_base_backoff
+  test_a_failed_count_write_exits_nonzero_and_does_not_escalate
   test_sweep_runs_only_due_records_and_at_most_three
   test_fallback_removes_a_clean_pushed_unused_scratch_copy
   test_fallback_keeps_a_changed_file

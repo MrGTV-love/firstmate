@@ -384,11 +384,16 @@ finish_kept() {  # <detail> <why>
 
 RETENTION_BROKEN=0
 retention_count() {  # <exact failed proof>: one failed attempt of this run's episode
+  local rc=0
   [ "$RETENTION_BROKEN" = 0 ] || return 0
-  fm_reap_retention_fail "$1" "$R_ATTEMPTS" || log_line "retention escalation could not be recorded or delivered"
+  fm_reap_retention_fail "$1" "$R_ATTEMPTS" || rc=$?
+  if [ "$rc" != 0 ]; then
+    RETENTION_BROKEN=1
+    log_line "retention escalation could not be recorded or delivered"
+  fi
   R_CLOCK=1
   R_NEXT=$(fm_reap_retention_next_at "$R_NEXT")
-  if fm_reap_retention_limit_reached; then
+  if [ "$rc" != 2 ] && fm_reap_retention_limit_reached; then
     R_STATE=escalated
     R_NEXT=$((NOW + BACKOFF_CAP))
   fi
@@ -968,6 +973,13 @@ retention_occupancy() {  # <copy>
 
 # Returns 1 when retries are stopped and 2 when only the accounting failed.
 retention_ready() {  # <explicit-owner-retry: 0|1>
+  local rc=0
+  retention_account "$1" || rc=$?
+  [ "$rc" != 2 ] || rec_load "$ID" || true
+  return "$rc"
+}
+
+retention_account() {  # <explicit-owner-retry: 0|1>
   local copy project occupancy='' save_clock=0
   copy=$(fm_meta_get "$META" worktree)
   [ -n "$copy" ] || copy=$R_COPY

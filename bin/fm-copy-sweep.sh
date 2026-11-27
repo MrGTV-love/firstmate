@@ -558,9 +558,9 @@ read_live_task_copies() {
   local state_dir meta kind field path line body snapshot='' skipped
   LIVE_TASK_COPIES='' RETENTION_TASK_CUSTODY='' CUSTODY_READ_ERRORS='' CUSTODY_SKIPPED_ERRORS='' CUSTODY_HOME_ERRORS='' CUSTODY_INSPECTED_STATES='' CUSTODY_RECORDS=0
   RETENTION_CUSTODY_STATES=("${FM_LOCAL_FIRSTMATE_STATES[@]}")
-  # A registered local home that cannot be read is a home-level fault: it holds
-  # every copy uncounted like a task record that cannot be read, but, as for a
-  # home whose own records cannot be read, it leaves the run's exit unchanged.
+  # A registered local home that cannot be read is a lane-home binding fault:
+  # every copy is held, nothing is counted or removed, root Main gets one
+  # message that names the home, and the run exits 0.
   for skipped in ${FM_LOCAL_FIRSTMATE_SKIPPED[@]+"${FM_LOCAL_FIRSTMATE_SKIPPED[@]}"}; do
     CUSTODY_SKIPPED_ERRORS="${CUSTODY_SKIPPED_ERRORS}unreadable local source: $skipped; "
   done
@@ -625,7 +625,10 @@ enumerate_clones() {
   state_dirs=("${FM_LOCAL_FIRSTMATE_STATES[@]}")
   for state in "$TREEHOUSE_ROOT"/*/treehouse-state.json; do
     [ -f "$state" ] && [ ! -L "$state" ] || continue
-    pool_dir=$(fm_task_copy_canonical_dir "${state%/*}") || continue
+    if ! pool_dir=$(fm_task_copy_canonical_dir "${state%/*}"); then
+      add_note "pool ${state%/*} was not read: its path cannot be resolved"
+      continue
+    fi
     if ! command -v jq >/dev/null 2>&1; then
       add_note "pool $pool_dir was not read: jq is not installed"
       continue
@@ -637,7 +640,10 @@ enumerate_clones() {
     while IFS= read -r path; do
       [ -n "$path" ] || continue
       scan_out_of_time && break 2
-      clone=$(fm_task_copy_canonical_dir "$path") || continue
+      if ! clone=$(fm_task_copy_canonical_dir "$path"); then
+        path_positively_gone "$path" || add_note "clone $path was not read: its path cannot be resolved"
+        continue
+      fi
       case "$clone" in "$pool_dir"/*) ;; *) continue ;; esac
       git -C "$clone" rev-parse --git-dir >/dev/null 2>&1 || continue
       clone_seen "$clone" && continue
@@ -645,11 +651,17 @@ enumerate_clones() {
     done <<< "$entry"
   done
   for state_dir in "${state_dirs[@]}"; do
-    home=$(fm_task_copy_canonical_dir "${state_dir%/*}") || continue
+    if ! home=$(fm_task_copy_canonical_dir "${state_dir%/*}"); then
+      path_positively_gone "${state_dir%/*}" || add_note "home ${state_dir%/*} was not read: its path cannot be resolved"
+      continue
+    fi
     for path in "$home"/projects/*; do
       [ -d "$path" ] || continue
       scan_out_of_time && break 2
-      clone=$(fm_task_copy_canonical_dir "$path") || continue
+      if ! clone=$(fm_task_copy_canonical_dir "$path"); then
+        path_positively_gone "$path" || add_note "clone $path was not read: its path cannot be resolved"
+        continue
+      fi
       top=$(git -C "$clone" rev-parse --show-toplevel 2>/dev/null) || continue
       [ "$(fm_task_copy_canonical_dir "$top")" = "$clone" ] || continue
       clone_seen "$clone" && continue
@@ -1584,9 +1596,10 @@ sweep_retention_ready() {  # <copy> <clone>
 
 # Custody that cannot be read holds its copies and counts none. Root Main gets
 # one message that names every unreadable source. A task record that cannot be
-# read ends the run nonzero; a registered home that cannot be read, or a home
-# whose own records cannot be read, is reported by that message alone, and the
-# run's exit is unchanged.
+# read ends the run nonzero. A lane-home binding fault is reported by that
+# message alone and exits 0: a registered local home that cannot be read holds
+# every copy, and a home whose own records cannot be read holds that home's
+# copies; no held copy is counted or removed.
 custody_unreadable_report() {
   local marker="$STATE/copy-sweep.custody-unreadable" sent='' rc=0 errors="$CUSTODY_READ_ERRORS$CUSTODY_SKIPPED_ERRORS$CUSTODY_HOME_ERRORS"
   [ -z "$CUSTODY_READ_ERRORS" ] || rc=1
@@ -2041,12 +2054,12 @@ clear_stale_receipts() {
   done
   # A copy that left by another route takes its retry episode with it. Only a
   # whole scan shows that no registered copy still uses a record.
-  [ "$SCAN_CUT" != 1 ] && [ -z "$CUSTODY_READ_ERRORS$CUSTODY_SKIPPED_ERRORS$CUSTODY_HOME_ERRORS" ] || return 0
+  [ "$SCAN_CUT" != 1 ] && [ -z "$NOTES$CUSTODY_READ_ERRORS$CUSTODY_SKIPPED_ERRORS$CUSTODY_HOME_ERRORS" ] || return 0
   for receipt in "$STATE/reap-retention/copy-sweep"/*; do
     [ -f "$receipt" ] && [ ! -L "$receipt" ] || continue
     case "$RETENTION_SEEN" in *"$receipt"$'\n'*) continue ;; esac
     copy=$(sed -n 's/^copy=//p' "$receipt" 2>/dev/null) || continue
-    [ -n "$copy" ] && [ ! -d "$copy" ] || continue
+    if [ -z "$copy" ] || ! path_positively_gone "$copy"; then continue; fi
     REAP_SCOPE=copy-sweep REAP_RECORD=$receipt
     fm_reap_retention_forget
   done

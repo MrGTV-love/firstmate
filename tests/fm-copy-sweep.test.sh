@@ -4300,6 +4300,70 @@ test_unread_custody_forgets_no_stopped_record() {
   pass "a run with unread custody keeps every stopped retention record, so the copy does not escalate again"
 }
 
+test_an_incomplete_scan_forgets_no_stopped_record() {
+  local mode copy key record first enrolled delivered farm dir f
+  local -a dirs
+  for mode in no-jq bad-state unlisted unresolvable no-lookup; do
+    make_world "incomplete-scan-$mode"
+    mkdir -p "$W/main/state"
+    printf 'schema=fm-secondmate-parent.v1\nroute=local\nparent_home=%s\n' "$W/main" > "$HOMED/.fm-secondmate-parent"
+    add_copy vanished
+    copy=$(copy_path vanished)
+    key=$(printf '%s' "$copy" | shasum -a 256 | cut -d ' ' -f1)
+    record="$HOMED/state/reap-retention/copy-sweep/$key"
+    printf 'unsaved work\n' > "$copy/unsaved.txt"
+    run_sweep --apply
+    mv "$copy" "$W/moved-away"
+    run_sweep --apply
+    first=$(( $(date +%s) - 86401 ))
+    sed "s/^first_refused_at=.*/first_refused_at=$first/" "$record" > "$W/aged" && mv "$W/aged" "$record"
+    run_sweep --apply
+    [ "$(grep -c 'reap-retention:' "$W/main/state/.wake-queue")" = 1 ] || fail "fixture ($mode): the vanished copy did not stop with one escalation: $OUT"
+    enrolled=$(find "$HOMED/state/reap-retention-enrollment" -type f 2>/dev/null | wc -l | tr -d ' ')
+    delivered=$(find "$W/main/state/reap-retention-delivery" -type f 2>/dev/null | wc -l | tr -d ' ')
+    [ "$enrolled" -ge 1 ] && [ "$delivered" -ge 1 ] || fail "fixture ($mode): no enrollment marker or delivery receipt"
+    case "$mode" in
+      no-jq)
+        farm="$W/no-jq-path"
+        mkdir -p "$farm"
+        IFS=: read -r -a dirs <<< "$ORIGINAL_PATH"
+        for dir in "${dirs[@]}"; do
+          for f in "$dir"/*; do
+            [ -x "$f" ] && [ "${f##*/}" != jq ] && [ ! -e "$farm/${f##*/}" ] || continue
+            ln -s "$f" "$farm/${f##*/}"
+          done
+        done
+        ORIGINAL_PATH=$farm run_sweep --apply
+        ;;
+      bad-state)
+        cp "$TH/pool1/treehouse-state.json" "$W/pool-state"
+        printf 'not json\n' > "$TH/pool1/treehouse-state.json"
+        run_sweep --apply
+        mv "$W/pool-state" "$TH/pool1/treehouse-state.json"
+        ;;
+      unlisted)
+        FAKE_GIT_FAIL_LIST=1 run_sweep --apply
+        ;;
+      unresolvable)
+        chmod 000 "$TH/pool1/1"
+        run_sweep --apply
+        chmod 755 "$TH/pool1/1"
+        ;;
+      no-lookup)
+        git -C "$SLOT" worktree prune
+        chmod 000 "$SLOT/.claude/worktrees"
+        run_sweep --apply
+        chmod 755 "$SLOT/.claude/worktrees"
+        ;;
+    esac
+    [ -f "$record" ] || fail "an incomplete scan ($mode) forgot a stopped retention record: $OUT"
+    [ "$(find "$HOMED/state/reap-retention-enrollment" -type f 2>/dev/null | wc -l | tr -d ' ')" = "$enrolled" ] || fail "an incomplete scan ($mode) forgot an enrollment marker"
+    [ "$(find "$W/main/state/reap-retention-delivery" -type f 2>/dev/null | wc -l | tr -d ' ')" = "$delivered" ] || fail "an incomplete scan ($mode) forgot root Main's delivery receipt"
+    [ "$mode" = no-lookup ] || printf '%s\n' "$OUT" | grep -q '^note: .* was not read: ' || fail "an incomplete scan ($mode) was not reported as a note: $OUT"
+  done
+  pass "a scan that did not read every pool and clone, or cannot look up a copy path, keeps each stopped record, enrollment and delivery receipt"
+}
+
 test_the_escalation_names_the_latest_recorded_owner() {
   local copy record
   make_world owner-handover
@@ -4594,6 +4658,7 @@ test_a_live_task_record_stops_the_count_under_every_hold_label
 test_a_live_owner_found_at_removal_time_is_not_counted
 test_an_unreadable_input_never_reopens_a_stopped_sweep_copy
 test_unread_custody_forgets_no_stopped_record
+test_an_incomplete_scan_forgets_no_stopped_record
 test_the_escalation_names_the_latest_recorded_owner
 test_failed_sweep_accounting_leaves_the_proofs_in_charge
 test_an_unreadable_lane_home_is_not_counted_and_is_named_once
