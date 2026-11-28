@@ -62,8 +62,7 @@ record_word() {  # <case_dir> <head> <words>
 run_verify() {  # <case_dir> <head> [flags...]
   local case_dir=$1 head=$2
   shift 2
-  NM_HOME="$NM_FIXTURE" FM_HOME="$case_dir/home" "$RECORD" verify --pr "$URL" --head "$head" \
-    --task task-x1 --base "$BASE" "$@"
+  verify_on "$case_dir" "$head" "$BASE" "$@"
 }
 
 expect_not_qualified() {  # <json> <message needle> <label>
@@ -655,9 +654,19 @@ unread_merge_into_pr() {  # <case_dir>; prints a merge head that hides one unrea
 }
 
 verify_on() {  # <case_dir> <head> <base> [flags...]
-  local case_dir=$1 head=$2 base=$3
+  verify_with "$RECORD" -- "$@"
+}
+
+verify_with() {  # <record script> [env-args... --] <case_dir> <head> <base> [flags...]
+  # env-args go to env(1) for this call only, for example -u NAME or NAME=value.
+  local script=$1 case_dir head base
+  local -a envs=()
+  shift
+  while [ "$1" != -- ]; do envs+=("$1"); shift; done
+  shift
+  case_dir=$1 head=$2 base=$3
   shift 3
-  NM_HOME="$NM_FIXTURE" FM_HOME="$case_dir/home" "$RECORD" verify --pr "$URL" --head "$head" \
+  env ${envs[@]+"${envs[@]}"} NM_HOME="$NM_FIXTURE" FM_HOME="$case_dir/home" "$script" verify --pr "$URL" --head "$head" \
     --task task-x1 --base "$base" "$@"
 }
 
@@ -738,8 +747,7 @@ needle = 'if lines[0] != live.stdout.strip():'
 assert text.count(needle) == 1, "tree comparison line not found exactly once"
 open(path, "w").write(text.replace(needle, "if False:"))
 PY
-  out=$(NM_HOME="$NM_FIXTURE" FM_HOME="$case_dir/home" "$copy/fm-review-record.py" verify --pr "$URL" \
-    --head "$live" --task task-x1 --base "$TRUNK") || rc=$?
+  out=$(verify_with "$copy/fm-review-record.py" -- "$case_dir" "$live" "$TRUNK") || rc=$?
   expect_code 0 "$rc" "with the tree comparison removed the unread change must be accepted: $out"
   pass "removing only the tree comparison lets the unread change through, so the refusal is the tree proof's"
 }
@@ -966,8 +974,7 @@ needle = 'merged = isolated_merge_tree(scratch, objects.stdout.strip(), object_f
 assert text.count(needle) == 1, "isolated merge call not found exactly once"
 open(path, "w").write(text.replace(needle, 'merged = run("merge-tree", "--write-tree", "--no-messages", point.stdout.strip(), reviewed)'))
 PY2
-  NM_HOME="$NM_FIXTURE" FM_HOME="$case_dir/home" "$copy/fm-review-record.py" verify --pr "$URL" \
-    --head "$live" --task task-x1 --base "$base" >/dev/null 2>&1 || true
+  verify_with "$copy/fm-review-record.py" -- "$case_dir" "$live" "$base" >/dev/null 2>&1 || true
   after=$(find "$case_dir/wt/.git/objects" -type f | sort | shasum | cut -c1-40)
   [ "$before" != "$after" ] || fail "control: without the scratch store the refusing proof must write to the task store, or this case observes nothing"
   pass "the carry-over proof writes its merged trees to a scratch repository, and running it in the worktree makes the store change"
@@ -1041,8 +1048,7 @@ assert text.count(needle) == 1, "proof env line not found exactly once"
 open(path, "w").write(text.replace(needle, '    env = {**os.environ, "GIT_NO_REPLACE_OBJECTS": "1"}\n'))
 PY2
   rc=0
-  out=$(NM_HOME="$NM_FIXTURE" FM_HOME="$case_dir/home" "$copy/fm-review-record.py" verify --pr "$URL" \
-    --head "$live" --task task-x1 --base "$TRUNK" --json) || rc=$?
+  out=$(verify_with "$copy/fm-review-record.py" -- "$case_dir" "$live" "$TRUNK" --json) || rc=$?
   expect_code 0 "$rc" "control: with grafts honored the side work must carry, or this case observes nothing: $out"
   pass "the proof ignores a graft that would pass unread side work off as base content"
 }
@@ -1082,6 +1088,11 @@ test_carry_over_ignores_a_merge_driver_in_the_task_worktree() {
   out=$(verify_on "$case_dir" "$live" "$TRUNK" --json) || rc=$?
   expect_code 1 "$rc" "a worktree merge driver must not hide a conflict resolution: $out"
   expect_not_qualified "$out" "does not merge cleanly" "worktree merge driver"
+  copy="$TMP_ROOT/driver-honoring-bin"
+  plant_proof_in_worktree "$copy"
+  rc=0
+  out=$(verify_with "$copy/fm-review-record.py" -- "$case_dir" "$live" "$TRUNK" --json) || rc=$?
+  expect_code 0 "$rc" "control: a proof run in the worktree must honor the worktree config and root .gitattributes and carry: $out"
   # The same driver through the caller's environment and .git/info/attributes.
   cgit "$case_dir" config --unset merge.forge.driver
   rm "$case_dir/wt/.gitattributes"
@@ -1092,12 +1103,9 @@ test_carry_over_ignores_a_merge_driver_in_the_task_worktree() {
     verify_on "$case_dir" "$live" "$TRUNK" --json) || rc=$?
   expect_code 1 "$rc" "an environment merge driver must not hide a conflict resolution: $out"
   expect_not_qualified "$out" "does not merge cleanly" "environment merge driver"
-  copy="$TMP_ROOT/driver-honoring-bin"
-  plant_proof_in_worktree "$copy"
   rc=0
-  out=$(GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=merge.forge.driver GIT_CONFIG_VALUE_0="printf 'unread driver bytes\\n' > %A" \
-    NM_HOME="$NM_FIXTURE" FM_HOME="$case_dir/home" "$copy/fm-review-record.py" verify --pr "$URL" \
-    --head "$live" --task task-x1 --base "$TRUNK" --json) || rc=$?
+  out=$(verify_with "$copy/fm-review-record.py" GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=merge.forge.driver \
+    GIT_CONFIG_VALUE_0="printf 'unread driver bytes\\n' > %A" -- "$case_dir" "$live" "$TRUNK" --json) || rc=$?
   expect_code 0 "$rc" "control: a proof run in the worktree must honor the driver and carry, or this case observes nothing: $out"
   pass "the proof ignores merge drivers and attributes from the task worktree and the caller's environment"
 }
@@ -1133,13 +1141,239 @@ assert text.count(needle) == 1, "proof env line not found exactly once"
 open(path, "w").write(text.replace(needle, '    env = {**os.environ, "GIT_GRAFT_FILE": os.devnull}\n'))
 PY2
   rc=0
-  out=$(NM_HOME="$NM_FIXTURE" FM_HOME="$case_dir/home" "$copy/fm-review-record.py" verify --pr "$URL" \
-    --head "$live" --task task-x1 --base "$TRUNK" --json) || rc=$?
+  out=$(verify_with "$copy/fm-review-record.py" -- "$case_dir" "$live" "$TRUNK" --json) || rc=$?
   expect_code 0 "$rc" "control: with replace refs honored the side work must carry, or this case observes nothing: $out"
   pass "the proof ignores a replace ref that would pass unread side work off as base content"
 }
 
+conflicted_driver_case() {  # <name>; prints the case dir; sets TRUNK and LIVE to a driver-resolved update
+  local case_dir
+  case_dir=$(make_carry_case "$1")
+  carry_refs "$case_dir"
+  record_review "$case_dir" "$REVIEWED" PASS sonnet '{"ship":["gpt-5.1"]}' >/dev/null || fail "record PASS"
+  cgit "$case_dir" checkout -q trunk
+  printf 'base version\n' > "$case_dir/wt/app.txt"
+  cgit "$case_dir" add app.txt
+  cgit "$case_dir" commit -qm 'base edits the same file'
+  cgit "$case_dir" checkout -q pr
+  printf '%s\n' "$case_dir"
+}
+
+test_carry_over_ignores_global_config_and_global_attributes() {
+  # DeepSeek round-4 finding 4: a merge driver and attribute mapping from the
+  # caller's global configuration, at ~/.gitconfig with core.attributesFile and
+  # at $XDG_CONFIG_HOME/git/config with git/attributes. Each location is
+  # removed twice (GIT_CONFIG_GLOBAL or core.attributesFile, and the scratch
+  # HOME and XDG_CONFIG_HOME), so no one-line removal flips the result; the
+  # control runs the proof unisolated and must carry, so the fixture is real.
+  # System configuration and system attributes are removed too, but a test
+  # cannot plant those files, so they are not exercised here.
+  local layout case_dir fake live out rc copy
+  copy="$TMP_ROOT/global-honoring-bin"
+  plant_proof_in_worktree "$copy"
+  for layout in home xdg; do
+    case_dir=$(conflicted_driver_case "carry-global-$layout")
+    TRUNK=$(cgit "$case_dir" rev-parse trunk)
+    fake="$case_dir/fake-home"
+    mkdir -p "$fake/xdg/git"
+    if [ "$layout" = home ]; then
+      printf 'app.txt merge=forge\n' > "$fake/attrs"
+      git config --file "$fake/.gitconfig" merge.forge.driver "printf 'unread driver bytes\\n' > %A"
+      git config --file "$fake/.gitconfig" core.attributesFile "$fake/attrs"
+    else
+      printf 'app.txt merge=forge\n' > "$fake/xdg/git/attributes"
+      git config --file "$fake/xdg/git/config" merge.forge.driver "printf 'unread driver bytes\\n' > %A"
+    fi
+    # The suite runs every case with GIT_CONFIG_GLOBAL=/dev/null; these calls
+    # lift only that, so the planted files are the caller's real global config.
+    env -u GIT_CONFIG_GLOBAL HOME="$fake" XDG_CONFIG_HOME="$fake/xdg" \
+      git -C "$case_dir/wt" -c user.name='Firstmate Tests' -c user.email='tests@example.invalid' \
+      merge -q --no-edit trunk >"$case_dir/merge.out" 2>&1 \
+      || fail "$layout: the global driver must resolve the conflict: $(cat "$case_dir/merge.out")"
+    live=$(cgit "$case_dir" rev-parse HEAD)
+    [ "$(cat "$case_dir/wt/app.txt")" = "unread driver bytes" ] || fail "$layout fixture: the global driver wrote the merged file"
+    rc=0
+    out=$(verify_with "$RECORD" -u GIT_CONFIG_GLOBAL HOME="$fake" XDG_CONFIG_HOME="$fake/xdg" -- \
+      "$case_dir" "$live" "$TRUNK" --json) || rc=$?
+    expect_code 1 "$rc" "$layout: a global merge driver must not hide a conflict resolution: $out"
+    expect_not_qualified "$out" "does not merge cleanly" "$layout global merge driver"
+    rc=0
+    out=$(verify_with "$copy/fm-review-record.py" -u GIT_CONFIG_GLOBAL HOME="$fake" XDG_CONFIG_HOME="$fake/xdg" -- \
+      "$case_dir" "$live" "$TRUNK" --json) || rc=$?
+    expect_code 0 "$rc" "$layout control: an unisolated proof must honor the global driver and carry: $out"
+  done
+  pass "the proof ignores merge drivers and attributes from the caller's global configuration in both locations"
+}
+
+test_carry_over_scratch_lives_beside_the_review_records() {
+  # DeepSeek round-4 finding 5: the scratch repository is made in the state
+  # directory that holds the review records, not the shared temporary
+  # directory, and is gone afterwards. A git shim logs where git init runs.
+  local case_dir live out rc=0 shim made
+  case_dir=$(make_carry_case carry-scratch-place)
+  carry_refs "$case_dir"
+  record_review "$case_dir" "$REVIEWED" PASS sonnet '{"ship":["gpt-5.1"]}' >/dev/null || fail "record PASS"
+  live=$(merge_trunk_into_pr "$case_dir")
+  shim="$case_dir/shim"
+  mkdir -p "$shim"
+  cat > "$shim/git" <<SH
+#!/usr/bin/env bash
+[ "\$1" != init ] || printf '%s\n' "\${@: -1}" >> "$case_dir/init.log"
+exec $(command -v git) "\$@"
+SH
+  chmod +x "$shim/git"
+  out=$(PATH="$shim:$PATH" TMPDIR="$case_dir/shared-tmp" verify_on "$case_dir" "$live" "$TRUNK") || rc=$?
+  expect_code 0 "$rc" "the clean update must carry: $out"
+  made=$(cat "$case_dir/init.log" 2>/dev/null || true)
+  [ -n "$made" ] || fail "the proof ran no git init"
+  case "$made" in
+    "$case_dir/home/state/.review-carry-"[0-9]*-*/proof.git) ;;
+    *) fail "the scratch repository must be made in the state directory with the verifier's PID, not elsewhere: $made" ;;
+  esac
+  [ -z "$(find "$case_dir/home/state" -maxdepth 1 -name '.review-carry-*')" ] || fail "the scratch directory must be removed after the proof"
+  pass "the proof's scratch repository is made beside the review records and removed afterwards"
+}
+
+test_carry_over_refuses_when_the_state_directory_takes_no_scratch() {
+  # An unwritable state directory is a typed refusal with its reason, never a traceback.
+  local case_dir live out rc=0
+  [ "$(id -u)" != 0 ] || { printf 'skipped: running as root, a mode-500 directory is still writable\n'; return 0; }
+  case_dir=$(make_carry_case carry-scratch-denied)
+  carry_refs "$case_dir"
+  record_review "$case_dir" "$REVIEWED" PASS sonnet '{"ship":["gpt-5.1"]}' >/dev/null || fail "record PASS"
+  live=$(merge_trunk_into_pr "$case_dir")
+  chmod 500 "$case_dir/home/state"
+  out=$(verify_on "$case_dir" "$live" "$TRUNK" --json) || rc=$?
+  chmod 700 "$case_dir/home/state"
+  expect_code 1 "$rc" "no scratch repository must refuse: $out"
+  expect_not_qualified "$out" "cannot make the proof's scratch repository" "unwritable state directory"
+  pass "a state directory that takes no scratch repository refuses carry-over with its reason"
+}
+
+test_carry_over_sweeps_dead_pid_scratch_and_keeps_live_scratch() {
+  # Leftover .review-carry-<pid>-* directories from killed verifiers are swept
+  # on the next carry-over proof, while a live PID's directory is preserved.
+  local case_dir live out rc=0 dead_pid dead_dir live_dir legacy_stale legacy_fresh
+  case_dir=$(make_carry_case carry-scratch-sweep)
+  carry_refs "$case_dir"
+  record_review "$case_dir" "$REVIEWED" PASS sonnet '{"ship":["gpt-5.1"]}' >/dev/null || fail "record PASS"
+  live=$(merge_trunk_into_pr "$case_dir")
+  true &
+  dead_pid=$!
+  wait "$dead_pid"
+  dead_dir="$case_dir/home/state/.review-carry-${dead_pid}-leftover"
+  live_dir="$case_dir/home/state/.review-carry-$$-active"
+  legacy_stale="$case_dir/home/state/.review-carry-legacyold"
+  legacy_fresh="$case_dir/home/state/.review-carry-legacynew"
+  local huge_pid_fresh="$case_dir/home/state/.review-carry-999999999999999999999999-huge"
+  mkdir -p "$dead_dir/proof.git" "$live_dir/proof.git" "$legacy_stale/proof.git" "$legacy_fresh/proof.git" "$huge_pid_fresh/proof.git"
+  touch -t 202001010000 "$legacy_stale"
+  out=$(verify_on "$case_dir" "$live" "$TRUNK") || rc=$?
+  expect_code 0 "$rc" "carry-over must succeed while sweeping stale scratch: $out"
+  [ ! -e "$dead_dir" ] || fail "dead-PID scratch dir must be swept: $dead_dir"
+  [ ! -e "$legacy_stale" ] || fail "aged legacy scratch dir must be swept: $legacy_stale"
+  [ -d "$live_dir" ] || fail "live-PID scratch dir must be preserved: $live_dir"
+  [ -d "$legacy_fresh" ] || fail "fresh legacy scratch dir must be preserved: $legacy_fresh"
+  [ -d "$huge_pid_fresh" ] || fail "fresh out-of-range PID scratch dir must not crash or be swept before max-age: $huge_pid_fresh"
+  rm -rf "$live_dir" "$legacy_fresh" "$huge_pid_fresh"
+  pass "carry-over sweeps dead-PID and aged legacy scratch directories while preserving live ones"
+}
+
+test_carry_over_sweep_leaves_links_and_files_alone() {
+  # A dead-PID name on a symbolic link or a plain file is not a leftover
+  # scratch directory: the sweep must not follow the link or remove either.
+  local case_dir live out rc=0 dead_pid state outside
+  case_dir=$(make_carry_case carry-scratch-sweep-links)
+  carry_refs "$case_dir"
+  record_review "$case_dir" "$REVIEWED" PASS sonnet '{"ship":["gpt-5.1"]}' >/dev/null || fail "record PASS"
+  live=$(merge_trunk_into_pr "$case_dir")
+  true &
+  dead_pid=$!
+  wait "$dead_pid"
+  state="$case_dir/home/state"
+  outside="$case_dir/outside-target"
+  mkdir -p "$outside/proof.git"
+  printf 'keep\n' > "$outside/proof.git/config"
+  ln -s "$outside" "$state/.review-carry-${dead_pid}-link"
+  printf 'plain\n' > "$state/.review-carry-${dead_pid}-file"
+  out=$(verify_on "$case_dir" "$live" "$TRUNK") || rc=$?
+  expect_code 0 "$rc" "carry-over must succeed beside a linked or plain scratch name: $out"
+  [ -L "$state/.review-carry-${dead_pid}-link" ] || fail "a symbolic link named like dead-PID scratch must not be removed"
+  [ "$(cat "$outside/proof.git/config")" = keep ] || fail "the sweep must not follow a symbolic link into its target"
+  [ -f "$state/.review-carry-${dead_pid}-file" ] || fail "a plain file named like dead-PID scratch must not be removed"
+  rm -f "$state/.review-carry-${dead_pid}-link" "$state/.review-carry-${dead_pid}-file"
+  pass "the carry-over sweep leaves symbolic links, their targets and plain files alone"
+}
+
+test_carry_over_refuses_after_a_rewrite_was_itself_read() {
+  # A same-tree rewrite carries from R, but once the rewrite has its own read,
+  # the head it replaced is a reviewed head off the newest reviewed head's
+  # ancestry, so a later update of either sibling refuses until a newer
+  # reviewed head builds on both.
+  # Both row orders: the rewrite read last, and a late read of R after it.
+  # The unread order is the control: the same fixture with no read of the
+  # rewrite must carry, so the extra read is what makes the others refuse.
+  local order case_dir rewrite live out rc
+  # both-merged: a third reviewed head that merges the two siblings carries
+  # while it is the newest reviewed head; both-merged-reread-{original,rewrite}:
+  # a later read of either sibling makes that sibling the newest reviewed head
+  # again, and neither builds on the merged head.
+  local merged
+  for order in unread rewrite-last original-last both-merged both-merged-reread-original both-merged-reread-rewrite; do
+    case_dir=$(make_carry_case "carry-rewrite-read-$order")
+    carry_refs "$case_dir"
+    record_review "$case_dir" "$REVIEWED" PASS sonnet '{"ship":["gpt-5.1"]}' >/dev/null || fail "record PASS at R"
+    cgit "$case_dir" checkout -q pr
+    cgit "$case_dir" commit -q --amend -m 'ship change, reworded'
+    rewrite=$(cgit "$case_dir" rev-parse HEAD)
+    [ "$order" = unread ] || record_review "$case_dir" "$rewrite" PASS sonnet '{"ship":["gpt-5.1"]}' >/dev/null \
+      || fail "record PASS at the rewrite"
+    [ "$order" != original-last ] || record_review "$case_dir" "$REVIEWED" PASS gemini-3-pro '{"ship":["gpt-5.1"]}' >/dev/null \
+      || fail "record a late PASS at R"
+    case "$order" in both-merged*)
+      cgit "$case_dir" merge -q --no-edit "$REVIEWED" || fail "merge original into rewrite"
+      merged=$(cgit "$case_dir" rev-parse HEAD)
+      record_review "$case_dir" "$merged" PASS gemini-3-pro '{"ship":["gpt-5.1"]}' >/dev/null || fail "record PASS at the merged head"
+      case "$order" in
+        both-merged-reread-original)
+          record_review "$case_dir" "$REVIEWED" PASS sonnet '{"ship":["gpt-5.1"]}' >/dev/null || fail "record a re-read of R"
+          ;;
+        both-merged-reread-rewrite)
+          record_review "$case_dir" "$rewrite" PASS sonnet '{"ship":["gpt-5.1"]}' >/dev/null || fail "record a re-read of rewrite"
+          ;;
+      esac
+      ;;
+    esac
+    live=$(merge_trunk_into_pr "$case_dir")
+    rc=0
+    out=$(verify_on "$case_dir" "$live" "$TRUNK" --json) || rc=$?
+    if [ "$order" = unread ]; then
+      expect_code 0 "$rc" "control: an update of a rewrite nobody read must carry from R: $out"
+      # shellcheck disable=SC2016  # jq program; single quotes are intended.
+      "$JQ_BIN" -e --arg r "$REVIEWED" '.carried_from == $r' <<<"$out" >/dev/null \
+        || fail "control: the carry must name R: $out"
+      continue
+    fi
+    if [ "$order" = both-merged ]; then
+      expect_code 0 "$rc" "a reviewed head that merges both siblings must carry while it is the newest reviewed head: $out"
+      # shellcheck disable=SC2016  # jq program; single quotes are intended.
+      "$JQ_BIN" -e --arg m "$merged" '.carried_from == $m' <<<"$out" >/dev/null \
+        || fail "the carry must name the merged reviewed head: $out"
+      continue
+    fi
+    expect_code 1 "$rc" "$order: an update of a rewrite that was itself read must refuse: $out"
+    expect_not_qualified "$out" "which the reviewed head does not build on" "$order read rewrite"
+  done
+  pass "once a same-tree rewrite is itself read, updates of either sibling refuse until a reviewed head builds on both"
+}
+
 fm_test_run_cases \
+  test_carry_over_ignores_global_config_and_global_attributes \
+  test_carry_over_scratch_lives_beside_the_review_records \
+  test_carry_over_sweeps_dead_pid_scratch_and_keeps_live_scratch \
+  test_carry_over_sweep_leaves_links_and_files_alone \
+  test_carry_over_refuses_when_the_state_directory_takes_no_scratch \
+  test_carry_over_refuses_after_a_rewrite_was_itself_read \
   test_carry_over_ignores_a_merge_driver_in_the_task_worktree \
   test_carry_over_ignores_replace_refs \
   test_carry_over_refuses_a_branch_that_is_not_on_the_base \
