@@ -2512,6 +2512,31 @@ PY
   rr_expect_write_keeps_the_crash S24-L15 published-recovered
   rr_ok S24 "L15 with the refusal suffix injected: --check claims write_would=reconcile-pending:<audit>;refuse:agent_not_proven_stopped while the write recovers the crash and exits 0 already recorded"
 }
+
+test_H9f_core_filemode_and_ignore_submodules_do_not_bypass_scope_checks() {
+  local before out
+  rr_setup_L5 H9f-mode
+  chmod +x "$RR_DIR/wt/src/other.txt"
+  git -C "$RR_DIR/wt" config core.fileMode false
+  before=$(rr_sha "$RR_META")
+  if out=$(rr_write); then
+    fail "H9f-mode: rerecord-slot unexpectedly succeeded with core.fileMode=false"$'\n'"$out"
+  fi
+  assert_contains "$out" "scope_release_strands_work: src/other.txt" "H9f-mode refusal"
+  [ "$(rr_sha "$RR_META")" = "$before" ] || fail "H9f-mode mutated record on refusal"
+
+  rr_make_f H9f-gitlink
+  git -C "$RR_DIR/wt" update-index --add --cacheinfo "160000,$RR_M1,module"
+  git -C "$RR_DIR/wt" -c user.name=Tests -c user.email=tests@example.invalid commit -qm "Add module gitlink"
+  git -C "$RR_DIR/wt" config diff.ignoreSubmodules all
+  before=$(rr_sha "$RR_META")
+  if out=$(rr_write); then
+    fail "H9f-gitlink: rerecord-slot unexpectedly succeeded with diff.ignoreSubmodules=all"$'\n'"$out"
+  fi
+  assert_contains "$out" "scope_uncovered_change: module" "H9f-gitlink refusal"
+  [ "$(rr_sha "$RR_META")" = "$before" ] || fail "H9f-gitlink mutated record on refusal"
+  rr_ok H9f "core.fileMode=false and diff.ignoreSubmodules=all cannot mask mode edits or gitlink commits from rerecord-slot scope checks"
+}
 #__REGISTRY__
 control_relaunch_test_cases=(
 test_rec_inventory_oracle_rejects_both_mutants
@@ -2664,5 +2689,6 @@ test_SF4o_control_owner_reread
 test_S23_check_pending_noop_claim
 test_S24_check_pending_refusal_suffix
 test_S25_once_check_fails_S20_S22_and_S7_R1b
+test_H9f_core_filemode_and_ignore_submodules_do_not_bypass_scope_checks
 )
 control_relaunch_run "$@"

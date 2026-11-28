@@ -58,7 +58,7 @@ fm_slot_check_copy() { # <project> <copy>
   common=$(git -C "$project" rev-parse --path-format=absolute --git-common-dir) || return 1
   slot_common=$(git -C "$copy" rev-parse --path-format=absolute --git-common-dir) || return 1
   [ "$common" = "$slot_common" ] || { echo 'error: slot provisioning refused: repository_mismatch' >&2; return 1; }
-  status=$(git -C "$copy" status --porcelain=v1 --untracked-files=all --ignore-submodules=none) || return 1
+  status=$(git -C "$copy" -c core.fileMode=true status --porcelain=v1 --untracked-files=all --ignore-submodules=none) || return 1
   [ -z "$status" ] || { echo 'error: slot provisioning refused: dirty_worktree; preserve and reconcile the scratch state before retrying' >&2; return 1; }
   for marker in MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD rebase-merge rebase-apply sequencer; do
     git_path=$(git -C "$copy" rev-parse --path-format=absolute --git-path "$marker") || return 1
@@ -483,7 +483,7 @@ fm_slot_foresee_refusals() { # <project> <copy> <task-id> <branch> <meta> <owned
       return 1
     }
   done
-  out=$(git -C "$copy" diff --name-only --no-renames -z "$base" HEAD 2>/dev/null | tr '\0' '\n') || out=
+  out=$(git -C "$copy" diff --name-only --no-renames --ignore-submodules=none -z "$base" HEAD 2>/dev/null | tr '\0' '\n') || out=
   outside=
   while IFS= read -r path; do
     [ -n "$path" ] || continue
@@ -1838,7 +1838,7 @@ def git(*args, ok=(0,)):
 
 
 found = set()
-raw = git('status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignore-submodules=none').stdout
+raw = git('-c', 'core.fileMode=true', 'status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignore-submodules=none').stdout
 for code, path, other in status_entries(raw):
     found.add(path)
     if other:
@@ -1918,7 +1918,7 @@ for entry in new:
     if PurePosixPath(entry).as_posix() != entry:
         refuse("scope_not_canonical", "%s is not in canonical form (%s); renew the durable record with the canonical entry" % (escape(entry), escape(PurePosixPath(entry).as_posix())))
 
-changed = set(names(git("diff", "--name-only", "--no-renames", "-z", base, head)))
+changed = set(names(git("diff", "--name-only", "--no-renames", "--ignore-submodules=none", "-z", base, head)))
 tracked = set(names(git("ls-tree", "-r", "-z", "--name-only", base)))
 tracked_dirs = set()
 for path in tracked:
