@@ -235,7 +235,7 @@ JSON
   expect_code 1 "$rc" "standard vs irreversible registry diff must refuse"
   expect_refused "$out" "conflicting scope" "r4 standard vs registry"
 
-  # Fenced and Captain's intent lines must NOT trigger scope
+  # Fenced (including nested 3-backtick inside 4-backtick) and Captain's intent lines must NOT trigger scope
   make_ready_fixture r4-ignored
   rm -f "$REC/readiness.json"
   cat > "$REC/brief.md" <<'MD'
@@ -243,15 +243,59 @@ JSON
 ## Captain's intent
 Guard-design scope: strict
 ## Firstmate spec
+````markdown
 ```text
-Guard-design scope: strict
+example
 ```
+Guard-design scope: strict
+````
 Ordinary non-guard work.
 MD
   rc=0; out=$(run_gate --auto) || rc=$?
-  expect_code 0 "$rc" "fenced/Captain's intent strict lines must stay out of scope: $out"
+  expect_code 0 "$rc" "4-backtick fenced and Captain's intent strict lines must stay out of scope: $out"
   expect_ok "$out" false "r4 ignored"
-  pass "R4 scope conflicts, invalid tokens, and standard-vs-registry conflicts refuse; fenced/intent lines are ignored"
+
+  # Empty Guard-design scope: must refuse fail-closed (Finding 4)
+  make_ready_fixture r4-empty-scope 'Guard-design scope:'
+  rm -f "$REC/readiness.json"
+  rc=0; out=$(run_gate --auto) || rc=$?
+  expect_code 1 "$rc" "empty Guard-design scope line must refuse"
+  expect_refused "$out" "has no value" "r4 empty scope"
+
+  # Duplicate guard IDs / malformed guards in registry.json must refuse fail-closed (Finding 4)
+  make_ready_fixture r4-dup-reg ''
+  rm -f "$REC/readiness.json"
+  cat > "$REPO/docs/guards/registry.json" <<'JSON'
+{"schema_version":1,"guards":[{"id":"dup","tier":"B","harm":"irreversible"},{"id":"dup","tier":"C","harm":"reversible"}]}
+JSON
+  rgit "$REPO" add docs/guards/registry.json
+  GIT_AUTHOR_DATE='1700001100 +0000' GIT_COMMITTER_DATE='1700001100 +0000' \
+    rgit "$REPO" commit -q -m 'duplicate guard id'
+  HEAD=$(rgit "$REPO" rev-parse HEAD)
+  rc=0; out=$(run_gate --auto) || rc=$?
+  expect_code 1 "$rc" "duplicate guard id in registry.json must refuse"
+  expect_refused "$out" "duplicate guard id" "r4 dup reg"
+
+  # Malformed inventory row in case-plan.md must refuse instead of being skipped (Finding 5)
+  make_ready_fixture r4-bad-row
+  python3 - "$REC/case-plan.md" <<'PY'
+import sys
+p = sys.argv[1]
+t = open(p).read()
+t = t.replace("| C2 | check_b enforces strict bound |", "| C2 | check_b enforces strict bound |\n| bad id | malformed row |")
+open(p, "w").write(t)
+PY
+  local ps_bad
+  ps_bad=$(sha256_of "$REC/case-plan.md")
+  printf '%s  case-plan.md\n' "$ps_bad" > "$REC/case-plan.sha256"
+  sed -i.bak "s/^Plan-SHA256:.*/Plan-SHA256: $ps_bad/" "$REC/pre-code-check.md"
+  set_mtime "$REC/case-plan.sha256" 1700000500
+  set_mtime "$REC/pre-code-check.md" 1700000600
+  "$JQ_BIN" --arg p "$ps_bad" '.plan_sha256 = $p' "$REC/readiness.json" > "$REC/r.tmp" && mv "$REC/r.tmp" "$REC/readiness.json"
+  rc=0; out=$(run_gate --auto) || rc=$?
+  expect_code 1 "$rc" "malformed criteria table row must refuse"
+  expect_refused "$out" "has invalid ID" "r4 malformed row"
+  pass "R4 scope conflicts, empty/invalid tokens, registry duplicates, malformed rows, and 4-backtick fences hold"
 }
 
 test_hash_missing_symlink_and_config_digest_refuse() {

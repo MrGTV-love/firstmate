@@ -856,9 +856,6 @@ def check_guard_readiness(home, task, worktree, base, sha, author_families):
 
 
 def request_read(home, task, url, sha, base, side, meta, view, plan, model_id, covers, prior_fail=None):
-    contract, absent = contract_text(home, task)
-    if absent:
-        return f"contract source missing: {', '.join(absent)}"
     worktree, number = meta.get("worktree", ""), PR_URL.fullmatch(url).group(3)
     if not os.path.isabs(worktree):
         return "diff unavailable: the task records no absolute worktree"
@@ -868,6 +865,10 @@ def request_read(home, task, url, sha, base, side, meta, view, plan, model_id, c
         readiness_first, problem = check_guard_readiness(home, task, worktree, base, sha, author_families)
         if problem:
             return problem
+    contract, absent = contract_text(home, task)
+    if absent:
+        return f"contract source missing: {', '.join(absent)}"
+    contract_base = contract
     runner, _ = runner_path(home)
     review_dir = home.root / f"{task}.d" / f"{sha[:12]}-{slug(model_id)}"
     review_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -894,6 +895,9 @@ def request_read(home, task, url, sha, base, side, meta, view, plan, model_id, c
             return problem
         if readiness_second["inputs_sha256"] != readiness_first["inputs_sha256"]:
             return "guard readiness inputs changed while the review pack was built"
+        contract_after, absent_after = contract_text(home, task)
+        if absent_after or contract_after != contract_base:
+            return "contract sources changed while the review pack was built"
     run_dir = review_dir.parent / (review_dir.name + ".run")
     run_dir.mkdir(mode=0o700, exist_ok=True)
     request = {"at": int(time.time()), "model": model_id, "dir": str(review_dir), "head": sha, "covers": covers,

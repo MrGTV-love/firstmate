@@ -651,6 +651,8 @@ def check_readiness_for_verify(home, task, base, read_head, derived_families):
         if not rdir.is_absolute() or rdir.is_symlink() or not rdir.is_dir():
             raise VerificationError(f"guard readiness gate failed: readiness_dir {explicit_dir!r} must be an existing absolute non-symlink directory")
         brief_path = rdir / "brief.md"
+        if kind != "ship":
+            require_scope = scope_meta if scope_meta else "__missing__"
     elif kind == "ship":
         data_root = Path(os.environ.get("FM_DATA_OVERRIDE") or home / "data")
         rdir = data_root / task

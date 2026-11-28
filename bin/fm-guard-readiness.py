@@ -56,7 +56,7 @@ SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 COMMIT_SHA_RE = re.compile(r"^[0-9a-f]{40}$|^[0-9a-f]{64}$")
 ID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]*$")
 LOCATION_RE = re.compile(r"^([^:\s][^:]*)::([A-Za-z_][A-Za-z0-9_]*)$")
-SCOPE_LINE_RE = re.compile(r"^Guard-design\s+scope:\s*(.+)$", re.IGNORECASE)
+SCOPE_LINE_RE = re.compile(r"^Guard-design\s+scope:\s*(.*)$", re.IGNORECASE)
 VALID_SCOPES = {"strict", "standard", "exempt-p12"}
 VALID_FAULT_KINDS = {"absent", "unreadable", "failed", "stale", "malformed", "forged"}
 VALID_VERDICTS = {"PASS", "PASS WITH NOTES"}
@@ -128,20 +128,38 @@ def digest_or_marker(path):
         return "unreadable"
 
 
+def snapshot_input(path):
+    """Read one input file ONCE, returning (exists, raw_bytes, mtime, error, digest_marker)."""
+    if path is None:
+        return False, None, None, None, "absent"
+    p = Path(path)
+    if not os.path.lexists(str(p)):
+        return False, None, None, None, "absent"
+    try:
+        data, mtime = read_regular_file(p)
+        return True, data, mtime, None, hashlib.sha256(data).hexdigest()
+    except OSError as exc:
+        return True, None, None, exc, "unreadable"
+
+
 def iter_unfenced_lines(text):
     """Yield (line_no, stripped_line, current_h2_lower) outside Markdown code fences."""
-    in_fence = None
+    in_fence = None  # (char, length)
     h2 = ""
     for lineno, raw in enumerate(text.splitlines(), 1):
         line = raw.rstrip("\r\n")
         stripped = line.strip()
         fence = re.match(r"^(`{3,}|~{3,})", stripped)
         if fence:
-            marker = fence.group(1)[0]
+            marker_str = fence.group(1)
+            marker_ch, marker_len = marker_str[0], len(marker_str)
             if in_fence is None:
-                in_fence = marker
-            elif in_fence == marker and re.fullmatch(re.escape(marker) + r"{3,}", stripped):
+                in_fence = (marker_ch, marker_len)
+                continue
+            if in_fence[0] == marker_ch and marker_len >= in_fence[1] and re.fullmatch(re.escape(marker_ch) + r"{3,}", stripped):
                 in_fence = None
+                continue
+            # A shorter or different marker inside an open fence is literal code content.
             continue
         if in_fence is not None:
             continue
@@ -150,18 +168,29 @@ def iter_unfenced_lines(text):
         yield lineno, line, h2
 
 
-def parse_brief_scope(brief_path):
+def parse_brief_scope(brief_path, snap=None):
     """Parse Guard-design scope line(s) outside fences and outside Captain's intent.
 
     Returns (scope, error_reason): scope in ('strict', 'standard', 'exempt-p12', None).
     """
-    if not brief_path or not os.path.lexists(str(brief_path)):
-        return None, None
-    try:
-        raw, _ = read_regular_file(brief_path)
-        text = raw.decode("utf-8")
-    except (OSError, UnicodeError) as exc:
-        return "invalid", f"brief {brief_path} could not be read: {exc}"
+    if snap is not None:
+        exists, raw, _, exc, _ = snap
+        if not exists:
+            return None, None
+        if exc is not None or raw is None:
+            return "invalid", f"brief {brief_path} could not be read: {exc}"
+        try:
+            text = raw.decode("utf-8")
+        except UnicodeError as uexc:
+            return "invalid", f"brief {brief_path} could not be read: {uexc}"
+    else:
+        if not brief_path or not os.path.lexists(str(brief_path)):
+            return None, None
+        try:
+            raw, _ = read_regular_file(brief_path)
+            text = raw.decode("utf-8")
+        except (OSError, UnicodeError) as exc:
+            return "invalid", f"brief {brief_path} could not be read: {exc}"
     found = set()
     for _, line, h2 in iter_unfenced_lines(text):
         if h2 == "captain's intent":
@@ -195,15 +224,29 @@ def registry_has_strict_diff(repo_dir, merge_base, head):
         return False, None  # file deleted in head
     try:
         head_reg = json.loads(head_show.stdout)
-        head_guards = {g["id"]: g for g in head_reg.get("guards", []) if isinstance(g, dict) and "id" in g}
-    except (ValueError, TypeError, AttributeError):
+    except ValueError:
         return True, "modified docs/guards/registry.json at head is not valid JSON"
+    if not isinstance(head_reg, dict) or not isinstance(head_reg.get("guards"), list):
+        return True, "modified docs/guards/registry.json at head has invalid guards list"
+    head_guards = {}
+    for idx, entry in enumerate(head_reg["guards"]):
+        if not isinstance(entry, dict):
+            return True, f"modified docs/guards/registry.json guards[{idx}] is not an object"
+        gid = entry.get("id")
+        if not isinstance(gid, str) or not gid.strip():
+            return True, f"modified docs/guards/registry.json guards[{idx}] has missing or invalid id"
+        if gid in head_guards:
+            return True, f"modified docs/guards/registry.json contains duplicate guard id {gid!r}"
+        head_guards[gid] = entry
     base_guards = {}
     base_show = git_run(repo_dir, "show", f"{merge_base}:docs/guards/registry.json")
     if base_show.returncode == 0:
         try:
             base_reg = json.loads(base_show.stdout)
-            base_guards = {g["id"]: g for g in base_reg.get("guards", []) if isinstance(g, dict) and "id" in g}
+            if isinstance(base_reg, dict) and isinstance(base_reg.get("guards"), list):
+                for entry in base_reg["guards"]:
+                    if isinstance(entry, dict) and isinstance(entry.get("id"), str) and entry["id"].strip():
+                        base_guards[entry["id"]] = entry
         except (ValueError, TypeError, AttributeError):
             base_guards = {}
     for gid, entry in head_guards.items():
@@ -240,8 +283,10 @@ def resolve_scope_conflict(scope_token, strict_registry_diff):
     return None
 
 
-def resolve_scope_readiness_file(record_dir):
+def resolve_scope_readiness_file(record_dir, snap=None):
     """Presence of readiness.json (even as a symlink) puts the task in scope for validation."""
+    if snap is not None:
+        return snap[0]
     return os.path.lexists(str(Path(record_dir) / "readiness.json"))
 
 
@@ -253,14 +298,21 @@ def resolve_effective_config_path(explicit_config):
     return None, False
 
 
-def verify_plan_hash(record_dir, readiness):
+def verify_plan_hash(record_dir, readiness, plan_snap=None, sha_snap=None):
     """Check case-plan.md, case-plan.sha256, and readiness.plan_sha256 match exactly."""
     reasons = []
     plan_path = Path(record_dir) / "case-plan.md"
     sha_path = Path(record_dir) / "case-plan.sha256"
     plan_text, actual_sha, sha_mtime = None, None, None
     try:
-        plan_bytes, _ = read_regular_file(plan_path)
+        if plan_snap is not None:
+            exists, plan_bytes, _, exc, _ = plan_snap
+            if not exists:
+                raise FileNotFoundError(str(plan_path))
+            if exc is not None or plan_bytes is None:
+                raise exc or OSError("unreadable")
+        else:
+            plan_bytes, _ = read_regular_file(plan_path)
         plan_text = plan_bytes.decode("utf-8")
         if not plan_text.strip():
             reasons.append("case-plan.md is empty")
@@ -268,7 +320,14 @@ def verify_plan_hash(record_dir, readiness):
     except (OSError, UnicodeError) as exc:
         reasons.append(f"case-plan.md unavailable: {exc}")
     try:
-        sha_bytes, sha_mtime = read_regular_file(sha_path)
+        if sha_snap is not None:
+            exists, sha_bytes, sha_mtime, exc, _ = sha_snap
+            if not exists:
+                raise FileNotFoundError(str(sha_path))
+            if exc is not None or sha_bytes is None:
+                raise exc or OSError("unreadable")
+        else:
+            sha_bytes, sha_mtime = read_regular_file(sha_path)
         tokens = sha_bytes.decode("utf-8").split()
         recorded = tokens[0].lower() if tokens else ""
         if not SHA256_RE.match(recorded):
@@ -285,7 +344,7 @@ def verify_plan_hash(record_dir, readiness):
     return reasons, plan_text, actual_sha, sha_mtime
 
 
-def verify_config_hash(readiness, config_path, explicit):
+def verify_config_hash(readiness, config_path, explicit, config_snap=None):
     """Check readiness.config_sha256 against the resolved effective config file."""
     reasons = []
     declared = readiness.get("config_sha256")
@@ -295,7 +354,14 @@ def verify_config_hash(readiness, config_path, explicit):
     if config_path is None:
         return reasons
     try:
-        raw, _ = read_regular_file(config_path)
+        if config_snap is not None:
+            exists, raw, _, exc, _ = config_snap
+            if not exists:
+                raise FileNotFoundError(str(config_path))
+            if exc is not None or raw is None:
+                raise exc or OSError("unreadable")
+        else:
+            raw, _ = read_regular_file(config_path)
     except OSError as exc:
         if explicit:
             reasons.append(f"effective config file unavailable: {exc}")
@@ -353,13 +419,20 @@ def verify_pre_code_timing(check_mtime, earliest_author):
     return []
 
 
-def parse_pre_code_headers(check_path, expected_plan_sha, design_path):
+def parse_pre_code_headers(check_path, expected_plan_sha, design_path, check_snap=None, design_snap=None):
     """Parse Model, Verdict, Plan-SHA256, and Design-SHA256 headers from pre-code-check.md."""
     reasons = []
     models, verdicts, plan_shas, design_shas = [], [], [], []
     check_mtime = None
     try:
-        raw, check_mtime = read_regular_file(check_path)
+        if check_snap is not None:
+            exists, raw, check_mtime, exc, _ = check_snap
+            if not exists:
+                raise FileNotFoundError(str(check_path))
+            if exc is not None or raw is None:
+                raise exc or OSError("unreadable")
+        else:
+            raw, check_mtime = read_regular_file(check_path)
         text = raw.decode("utf-8")
     except (OSError, UnicodeError) as exc:
         return [f"pre-code-check.md unavailable: {exc}"], [], None
@@ -397,9 +470,15 @@ def parse_pre_code_headers(check_path, expected_plan_sha, design_path):
         reasons.append("pre-code-check.md has conflicting Plan-SHA256 headers")
     elif expected_plan_sha and plan_shas[0] != expected_plan_sha:
         reasons.append("pre-code-check.md Plan-SHA256 does not match case-plan.md")
-    if os.path.lexists(str(design_path)):
+    design_exists = design_snap[0] if design_snap is not None else os.path.lexists(str(design_path))
+    if design_exists:
         try:
-            design_bytes, _ = read_regular_file(design_path)
+            if design_snap is not None:
+                _, design_bytes, _, dexc, _ = design_snap
+                if dexc is not None or design_bytes is None:
+                    raise dexc or OSError("unreadable")
+            else:
+                design_bytes, _ = read_regular_file(design_path)
             actual_design_sha = hashlib.sha256(design_bytes).hexdigest()
             if not design_shas:
                 reasons.append("pre-code-check.md missing Design-SHA256: header while design.md exists")
@@ -483,8 +562,18 @@ def check_criteria_trace(plan_text, readiness):
     reasons = []
     criteria_rows = parse_markdown_table(plan_text or "", "contract criteria")
     case_rows = parse_markdown_table(plan_text or "", "required cases")
-    declared_criteria = [r[0] for r in criteria_rows if r and ID_RE.match(r[0])]
-    declared_cases = [r[0] for r in case_rows if r and ID_RE.match(r[0])]
+    declared_criteria = []
+    for idx, row in enumerate(criteria_rows):
+        if not row or not ID_RE.match(row[0]):
+            reasons.append(f"case-plan.md '## Contract criteria' row {idx + 1} has invalid ID {row[0] if row else ''!r}")
+            continue
+        declared_criteria.append(row[0])
+    declared_cases = []
+    for idx, row in enumerate(case_rows):
+        if not row or not ID_RE.match(row[0]):
+            reasons.append(f"case-plan.md '## Required cases' row {idx + 1} has invalid ID {row[0] if row else ''!r}")
+            continue
+        declared_cases.append(row[0])
     if not declared_criteria:
         reasons.append("case-plan.md must declare at least one ID in a '## Contract criteria' table")
     if not declared_cases:
@@ -550,8 +639,9 @@ def check_decision_faults(plan_text, readiness, repo_dir, merge_base, head):
     reasons = []
     dp_rows = parse_markdown_table(plan_text or "", "decision points")
     declared = {}
-    for row in dp_rows:
+    for idx, row in enumerate(dp_rows):
         if len(row) < 2 or not ID_RE.match(row[0]):
+            reasons.append(f"case-plan.md '## Decision points' row {idx + 1} is malformed: {row!r}")
             continue
         did, loc = row[0], row[1]
         if did in declared:
@@ -637,16 +727,25 @@ def run_check(args):
     pre_check_path = record_dir / "pre-code-check.md"
     readiness_path = record_dir / "readiness.json"
 
+    # Snapshot every input ONCE so inputs_sha256 strictly hashes the exact bytes validated.
+    brief_snap = snapshot_input(brief_path)
+    plan_snap = snapshot_input(plan_path)
+    sha_snap = snapshot_input(sha_path)
+    design_snap = snapshot_input(design_path)
+    pre_check_snap = snapshot_input(pre_check_path)
+    readiness_snap = snapshot_input(readiness_path)
+    config_snap = snapshot_input(config_path)
+
     def build_result(ok, in_scope, reasons, plan_sha="", readiness_sha=""):
         vec = {
             "in_scope": in_scope,
-            "brief": digest_or_marker(brief_path),
-            "case_plan": digest_or_marker(plan_path),
-            "case_plan_sha": digest_or_marker(sha_path),
-            "design": digest_or_marker(design_path),
-            "pre_code_check": digest_or_marker(pre_check_path),
-            "readiness": digest_or_marker(readiness_path),
-            "config": digest_or_marker(config_path),
+            "brief": brief_snap[4],
+            "case_plan": plan_snap[4],
+            "case_plan_sha": sha_snap[4],
+            "design": design_snap[4],
+            "pre_code_check": pre_check_snap[4],
+            "readiness": readiness_snap[4],
+            "config": config_snap[4],
         }
         inputs_sha = hashlib.sha256(json.dumps(vec, sort_keys=True, separators=(",", ":")).encode("ascii")).hexdigest()
         return {
@@ -671,11 +770,11 @@ def run_check(args):
     # Scope resolution under --auto.
     in_scope = True
     if args.auto:
-        brief_exists = os.path.lexists(str(brief_path))
+        brief_exists = brief_snap[0]
         xh_scope, xh_err = resolve_scope_cross_home(args.require_brief_or_scope, brief_exists)
         if xh_err:
             return build_result(False, True, [xh_err])
-        brief_scope, brief_err = parse_brief_scope(brief_path) if brief_exists else (None, None)
+        brief_scope, brief_err = parse_brief_scope(brief_path, snap=brief_snap) if brief_exists else (None, None)
         if brief_err:
             return build_result(False, True, [brief_err])
         scope_token = brief_scope if brief_scope is not None else xh_scope
@@ -687,7 +786,7 @@ def run_check(args):
         conflict = resolve_scope_conflict(scope_token, reg_strict)
         if conflict:
             return build_result(False, True, [conflict])
-        has_readiness = resolve_scope_readiness_file(record_dir)
+        has_readiness = resolve_scope_readiness_file(record_dir, snap=readiness_snap)
         in_scope = (scope_token == "strict") or has_readiness or reg_strict
         if not in_scope:
             return build_result(True, False, [])
@@ -703,7 +802,11 @@ def run_check(args):
     # Full Strict readiness validation.
     reasons = []
     try:
-        readiness_bytes, _ = read_regular_file(readiness_path)
+        r_exists, readiness_bytes, _, r_exc, _ = readiness_snap
+        if not r_exists:
+            raise FileNotFoundError(str(readiness_path))
+        if r_exc is not None or readiness_bytes is None:
+            raise r_exc or OSError("unreadable")
         readiness_sha = hashlib.sha256(readiness_bytes).hexdigest()
         readiness = json.loads(readiness_bytes.decode("utf-8"))
         if not isinstance(readiness, dict):
@@ -724,14 +827,15 @@ def run_check(args):
             or not isinstance(probe.get("observed"), str) or not probe["observed"].strip()):
         reasons.append("readiness.json pre_code_probe must include non-empty command and observed")
 
-    plan_reasons, plan_text, plan_sha, sha_mtime = verify_plan_hash(record_dir, readiness)
+    plan_reasons, plan_text, plan_sha, sha_mtime = verify_plan_hash(record_dir, readiness, plan_snap=plan_snap, sha_snap=sha_snap)
     reasons.extend(plan_reasons)
-    reasons.extend(verify_config_hash(readiness, config_path, explicit_config))
+    reasons.extend(verify_config_hash(readiness, config_path, explicit_config, config_snap=config_snap))
     reasons.extend(verify_head_binding(readiness, head))
     reasons.extend(verify_base_binding(readiness, merge_base))
     reasons.extend(verify_plan_timing(sha_mtime, earliest_author, readiness, plan_text))
 
-    check_reasons, reviewer_models, check_mtime = parse_pre_code_headers(pre_check_path, plan_sha, design_path)
+    check_reasons, reviewer_models, check_mtime = parse_pre_code_headers(
+        pre_check_path, plan_sha, design_path, check_snap=pre_check_snap, design_snap=design_snap)
     reasons.extend(check_reasons)
     reasons.extend(verify_pre_code_timing(check_mtime, earliest_author))
 

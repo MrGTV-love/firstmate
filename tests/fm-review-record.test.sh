@@ -1479,18 +1479,24 @@ PY2
   expect_code 0 "$rc" "R15(e): captain-word must pass: $out"
   assert_equals "review: captain-word" "$out" "R15(e) text"
 
-  # R15(b): cross-home kind=scout WITHOUT readiness_dir refuses EVEN IF landing-local standard brief is planted
+  # R15(b): cross-home kind=scout WITHOUT readiness_dir refuses EVEN IF landing-local standard brief is planted;
+  # and an empty readiness_dir without brief.md ALSO refuses (Finding 1).
   case_dir=$(make_case r15-cross-home-no-fallback)
   cfg="$case_dir/guard-cfg.md"
   printf '# cfg\n' > "$cfg"
   sed -i.bak 's/^kind=ship$/kind=scout/' "$case_dir/home/state/task-x1.meta"
-  mkdir -p "$case_dir/home/data/task-x1"
+  mkdir -p "$case_dir/home/data/task-x1" "$case_dir/empty-rdir"
   printf '# Task\n## Firstmate spec\nGuard-design scope: standard\n' > "$case_dir/home/data/task-x1/brief.md"
   record_review "$case_dir" "$HEAD1" PASS sonnet '{"ship":["gpt-5.1"]}' >/dev/null || fail "record PASS"
   rc=0
   out=$(FM_GUARD_READINESS_CONFIG="$cfg" run_verify "$case_dir" "$HEAD1" --json) || rc=$?
   expect_code 1 "$rc" "R15(b): cross-home kind=scout without readiness_dir must refuse even with planted local standard brief: $out"
   expect_not_qualified "$out" "cross-home landing requires originating readiness_dir" "R15(b)"
+  printf 'readiness_dir=%s\n' "$case_dir/empty-rdir" >> "$case_dir/home/state/task-x1.meta"
+  rc=0
+  out=$(FM_GUARD_READINESS_CONFIG="$cfg" run_verify "$case_dir" "$HEAD1" --json) || rc=$?
+  expect_code 1 "$rc" "R15(b2): cross-home kind=scout with empty readiness_dir (no brief.md) must refuse: $out"
+  expect_not_qualified "$out" "cross-home landing requires originating readiness_dir" "R15(b2)"
 
   # R15(c) & (d): kind=scout on Strict registry diff refuses without readiness_dir, passes with valid readiness_dir
   case_dir=$(make_case r15-cross-home-strict)
