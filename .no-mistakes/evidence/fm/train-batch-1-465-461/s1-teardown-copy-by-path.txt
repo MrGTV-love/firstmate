@@ -1,0 +1,45 @@
+== S1a adversarial: --force refused ==
+$ bin/fm-teardown.sh --copy $FM_HOME/projects/demo/landed-copy --force
+error: teardown --copy takes no --force: a record-less copy is removed only when every proof holds, and nothing here authorizes discarding work; nothing was changed
+[exit 2]
+
+== S1b adversarial: relative path refused ==
+$ bin/fm-teardown.sh --copy projects/demo/landed-copy
+error: teardown --copy needs an absolute path, not projects/demo/landed-copy
+[exit 2]
+
+== S1c adversarial: unlanded copy refuses and stays ==
+$ bin/fm-teardown.sh --copy $FM_HOME/projects/demo/unlanded-copy
+fm-gate-refuse: gate agent lifecycle permitted only against lab home $FM_HOME
+teardown: bundle preservation unavailable: missing preservation record (regular nonsymlink file required): $FM_HOME/data/copy-102ae07dcd2c5af3/preservation-bundles.tsv.
+Create a self-contained external bundle with git -C <copy> bundle create <external-bundle> --all, then record its path, SHA-256 and advertised tips in $FM_HOME/data/copy-102ae07dcd2c5af3/preservation-bundles.tsv using bin/fm-teardown.sh's header recipe; run the same teardown --copy command again.
+REFUSED: guard=FM-TEARDOWN-PRESERVATION rule=copy-landed missing=copy $FM_HOME/projects/demo/unlanded-copy is not removed: its HEAD fc1e31593353 is not proved landed.
+human-only-exit: What verified landing or retained ownership covers $FM_HOME/projects/demo/unlanded-copy (its HEAD fc1e31593353 is not proved landed)? Keep this copy until that evidence exists; no discard is authorized.
+REFUSED: $FM_HOME/projects/demo/unlanded-copy did not pass every proof (rule=copy-landed): its HEAD fc1e31593353 is not proved landed; nothing was removed.
+[exit 1]
+
+$FM_HOME/projects/demo/unlanded-copy
+== S1d adversarial: the project clone itself refuses ==
+$ bin/fm-teardown.sh --copy $FM_HOME/projects/demo
+fm-gate-refuse: gate agent lifecycle permitted only against lab home $FM_HOME
+REFUSED: $FM_HOME/projects/demo is not a worktree registered strictly inside a project clone of this home ($FM_HOME/projects) or a Treehouse slot of one; a slot, a clone, an unregistered directory and a path elsewhere are never removed here; nothing was removed.
+[exit 1]
+
+== S1e happy: landed record-less copy is removed ==
+$ bin/fm-teardown.sh --copy $FM_HOME/projects/demo/landed-copy
+fm-gate-refuse: gate agent lifecycle permitted only against lab home $FM_HOME
+teardown: removed landed foreign copy $FM_HOME/projects/demo/landed-copy from pool slot $FM_HOME/projects/demo
+teardown: removed record-less copy $FM_HOME/projects/demo/landed-copy (HEAD 5638d9a131575b609349db3c8fe2290562889ba0, proof: landed); audit record: $FM_HOME/data/record-less-copy-removals.log
+[exit 0]
+
+$FM_HOME/projects/demo               5638d9a [main]
+$FM_HOME/projects/demo/unlanded-copy fc1e315 [wip]
+-- audit log:
+2026-11-28T21:59:06Z	copy-a9a350138e25c73f	$FM_HOME/projects/demo	$FM_HOME/projects/demo/landed-copy	5638d9a131575b609349db3c8fe2290562889ba0	landed
+
+== S1f rerun on gone copy exits 0 naming audit line ==
+$ bin/fm-teardown.sh --copy $FM_HOME/projects/demo/landed-copy
+fm-gate-refuse: gate agent lifecycle permitted only against lab home $FM_HOME
+teardown: $FM_HOME/projects/demo/landed-copy is already gone, and this run removed nothing: the audit record in $FM_HOME/data/record-less-copy-removals.log shows its removal was authorized at 2026-11-28T21:59:06Z for HEAD 5638d9a131575b609349db3c8fe2290562889ba0 (proof: landed).
+[exit 0]
+

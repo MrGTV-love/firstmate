@@ -1,0 +1,5 @@
+ok - a copy leased by another holder is passed over untouched too
+ok - a recovered-lease copy is passed over untouched and the task runs in the next clean copy
+ok - when every copy carries another holder's lease the spawn ends in one refusal that names each copy and its reason
+ok - text that says 'already leased', with no such lease in the pool state, does not skip the copy
+ok - a clean copy whose one pool row is positively unleased is claimed and used, as before

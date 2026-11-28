@@ -1,0 +1,17 @@
+$ bash tests/fm-teardown-pool.test.sh test_malformed_lease_alias_refuses_as_invalid
+ok - a malformed lease alias spelled <slot>/. refuses as invalid instead of bypassing fm_task_copy_pool_slot_held
+[exit 0]
+
+$ bash tests/fm-test-isolation-proof.test.sh
+ok - unknown candidate pools are refused
+ok - family pool JSON scopes jobs admission to proven concurrency
+ok - candidate --list is non-empty, sorted, unique, and real
+ok - serial classes remain excluded from the parallel candidate set
+ok - audited fake-backend and stub-network extras are candidates
+ok - exclusion list documents serial reasons
+ok - isolation-proof contract test is family-mapped
+ok - parallel shards consume the proven-isolated set only
+ok - fixture repositories pin their initial branch to main
+ok - family isolation proof pools stay within the named family and exclude inherited moved-case scripts
+bash tests/fm-test-isolation-proof.test.sh 2>&1  5.74s user 14.00s system 47% cpu 41.389 total
+tail -25  0.00s user 0.00s system 0% cpu 41.388 total

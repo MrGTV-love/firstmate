@@ -1,0 +1,14 @@
+$ bash tests/fm-teardown-pool-real-treehouse.test.sh
+ok - teardown returns a skipped copy only under the exact holder this task leased it with, never a lookalike holder, with the real treehouse
+[exit 0]
+
+$ bash tests/fm-control-relaunch-real-treehouse.test.sh
+ok - a herdr abort after a pass-over interrupts the pane, records it as unobservable and is never reported as clean
+[exit 0]
+
+$ bash tests/fm-spawn-acquisition-real-treehouse.test.sh
+ok - tmux an abort after a pass-over interrupts the in-flight get, keeps the pane in the passed-over copy and leaves that copy untouched
+ok - tmux the pass-over in-flight case rejects an abort that leaves the second get running
+ok - tmux an abort after a pass-over whose get survives the interrupt says the pane is not settled and records it
+[exit 0]
+

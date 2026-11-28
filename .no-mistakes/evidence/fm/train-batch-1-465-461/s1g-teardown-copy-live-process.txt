@@ -1,0 +1,13 @@
+== S1g adversarial: a process with cwd in the copy blocks removal ==
+$ bin/fm-teardown.sh --copy $FM_HOME/projects/demo/busy-copy   (sleep pid 56558 has cwd there)
+fm-gate-refuse: gate agent lifecycle permitted only against lab home $FM_HOME
+REFUSED: $FM_HOME/projects/demo/busy-copy is in use: process 56558 (sleep) holds $FM_HOME/projects/demo/busy-copy through cwd (processes holding it: 56558); nothing was removed.
+[exit 1]
+$FM_HOME/projects/demo/busy-copy
+
+== after the process exits, the same command removes it ==
+fm-gate-refuse: gate agent lifecycle permitted only against lab home $FM_HOME
+teardown: removed landed foreign copy $FM_HOME/projects/demo/busy-copy from pool slot $FM_HOME/projects/demo
+teardown: removed record-less copy $FM_HOME/projects/demo/busy-copy (HEAD 5638d9a131575b609349db3c8fe2290562889ba0, proof: landed); audit record: $FM_HOME/data/record-less-copy-removals.log
+[exit 0]
+ls: $FM_HOME/projects/demo/busy-copy: No such file or directory
