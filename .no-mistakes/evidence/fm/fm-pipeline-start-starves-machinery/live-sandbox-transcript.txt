@@ -1,0 +1,39 @@
+
+=== S1 fresh start (no-mistakes rerun shape via a stub client) on empty fixture DB, real host memory facts: admitted, exit status 7 passes through ===
+fm-cpu-pass: pipeline-start admitted: counted=0 limit=6 basis=fallback launched=0 pending=0 starts=0 priority=machinery checkout=/Users/charlesabrooker/.no-mistakes/worktrees/32d18ed9638d/01M8HXB99A9C2WCZRYT814MQP3 pool=/Users/charlesabrooker/tmp/nm-live-sb.oec1/pool start_repo=unknown start_branch=unknown
+stub no-mistakes axi run --intent x
+exit=7
+
+=== S2 reattach through --only-fresh: no-mistakes axi run --wait is not queued and runs at once ===
+stub no-mistakes axi run --wait
+exit=7
+pool: no waiter or pending entry left
+
+=== S3 disk floor: config/disk-free-floor set to 100000 GiB defers the fresh start with exit 75, COMMAND not run ===
+deferred: disk free floor refused no-mistakes run start: 48 GiB free on the volume holding /Users/charlesabrooker/tmp/nm-live-sb.oec1, below the floor of 100000 GiB (/Users/charlesabrooker/tmp/nm-live-sb.oec1/fmhome/config/disk-free-floor); nothing was started - free space on that volume, or lower the floor in that file, and start it again
+exit=75
+
+=== S3b disk floor does not touch an --only-fresh reattachment ===
+stub no-mistakes status
+exit=7
+
+=== S4 unreadable run DB (not SQLite): fresh start refused with exit 125 ===
+fm-cpu-pass: pipeline-start refused: file is not a database
+exit=125
+
+=== S5 launch-gate from an unmapped directory: refuses with exit 75, agent never starts ===
+fm-cpu-pass: launch-gate refused: unmapped worktree: worktree /Users/charlesabrooker/tmp/nm-live-sb.oec1/wt, attempt 4631:1795899102877797000; no run records /Users/charlesabrooker/tmp/nm-live-sb.oec1/wt; next action: launch the agent from a run worktree; a launch outside any run is not gated work
+exit=75
+
+=== S6 launch-gate for a run at a non-CI step (review): passes through, agent exit 3 returned ===
+AGENT-RAN args=hello
+exit=3
+
+=== S7 launch-gate: two runs share one worktree: ambiguous worktree refusal ===
+fm-cpu-pass: launch-gate refused: ambiguous worktree: worktree /Users/charlesabrooker/tmp/nm-live-sb.oec1/wt, attempt 7700:1795899104493741000; runs r1,r2 all record /Users/charlesabrooker/tmp/nm-live-sb.oec1/wt; next action: resolve which run owns this worktree; the next fix round enters the gate again
+exit=75
+
+=== pool contents at end ===
+attempt-25af1760d79b9ca3c00cae39dd3c7349.json
+pipeline-start.lock
+sandbox removed
