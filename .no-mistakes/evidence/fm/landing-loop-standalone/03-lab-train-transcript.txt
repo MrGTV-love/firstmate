@@ -1,0 +1,103 @@
+
+===== setup: lab at /Users/charlesabrooker/tmp/fm-landing-lab.DTd92o =====
+base tip f642c43b22d4861b3b7e0bdb97c54a702370b3f4; heads 301=7662ff41c4cfefb97c03c3816349ede20a36f364 302=4bfab69bcee7391a1917ccd3b08e70c8e64aedfc 303=52e84c02b9fe6ed9cd4ce55fc42b8d7bf8592384 305=7b7a6e5a790c50decef2baa83749294ad836b6ac; 302 server merge=678bfebdc7fadf991058bd656baf0624e6a3aed5
+gh resolves to: /Users/charlesabrooker/tmp/fm-landing-lab.DTd92o/shim/gh
+no-mistakes resolves to: /Users/charlesabrooker/tmp/fm-landing-lab.DTd92o/shim/no-mistakes
+
+===== T1 train plan (no build) with --worktree, explicit --prs =====
+train base=main (f642c43b22) selected=3 excluded=1
+  + #301 7662ff41c4 https://github.com/example/lab/pull/301
+  + #302 4bfab69bce https://github.com/example/lab/pull/302
+  + #305 7b7a6e5a79 https://github.com/example/lab/pull/305
+  - https://github.com/example/lab/pull/303 (conflicts with train batch)
+
+===== T2 train from registered ship candidates (no --prs), --max 2, --json =====
+{
+ "ok": true,
+ "base": "main",
+ "base_tip": "f642c43b22d4861b3b7e0bdb97c54a702370b3f4",
+ "selected": [
+  {
+   "task": "task-301",
+   "pr": "https://github.com/example/lab/pull/301",
+   "number": 301,
+   "head": "7662ff41c4cfefb97c03c3816349ede20a36f364",
+   "base_name": "main"
+  },
+  {
+   "task": "task-302",
+   "pr": "https://github.com/example/lab/pull/302",
+   "number": 302,
+   "head": "4bfab69bcee7391a1917ccd3b08e70c8e64aedfc",
+   "base_name": "main"
+  }
+ ],
+ "excluded": [
+  {
+   "pr": "https://github.com/example/lab/pull/305",
+   "head": "7b7a6e5a790c50decef2baa83749294ad836b6ac",
+   "reason": "batch cap (2) reached"
+  }
+ ],
+ "final_tree": "2771928c80400fe284881bb53a32d118ec822101",
+ "branch": null,
+ "built_head": null,
+ "intent_file": null,
+ "closes_block": "<!-- firstmate-backlog-closes:begin -->\nTrain-member: https://github.com/example/lab/pull/301\nTrain-member: https://github.com/example/lab/pull/302\n<!-- firstmate-backlog-closes:end -->\n"
+}
+
+===== T3 train --build from registered candidates; closes block printed and branch tree equals proved tree =====
+rc=0
+{
+ "ok": true,
+ "base": "main",
+ "base_tip": "f642c43b22d4861b3b7e0bdb97c54a702370b3f4",
+ "selected": [
+  {
+   "task": "task-301",
+   "pr": "https://github.com/example/lab/pull/301",
+   "number": 301,
+   "head": "7662ff41c4cfefb97c03c3816349ede20a36f364",
+   "base_name": "main"
+  },
+  {
+   "task": "task-302",
+   "pr": "https://github.com/example/lab/pull/302",
+   "number": 302,
+   "head": "4bfab69bcee7391a1917ccd3b08e70c8e64aedfc",
+   "base_name": "main"
+  },
+  {
+   "task": "task-305",
+   "pr": "https://github.com/example/lab/pull/305",
+   "number": 305,
+   "head": "7b7a6e5a790c50decef2baa83749294ad836b6ac",
+   "base_name": "main"
+  }
+ ],
+ "excluded": [],
+ "final_tree": "40753424273de93ff272113d390a5b2df5df68da",
+ "branch": "fm/train-lab-2",
+ "built_head": "d1ebd36471a6b5e93156705f88ab9eea7bbfb028",
+ "intent_file": "/Users/charlesabrooker/tmp/fm-landing-lab.DTd92o/home/state/.landing-loop/trains/fm_train-lab-2.intent.txt",
+ "closes_block": "<!-- firstmate-backlog-closes:begin -->\nTrain-member: https://github.com/example/lab/pull/301\nTrain-member: https://github.com/example/lab/pull/302\nTrain-member: https://github.com/example/lab/pull/305\n<!-- firstmate-backlog-closes:end -->\n"
+}
+worktree now on: fm/train-lab-2
+intent file:
+Compound merge train landing 3 conflict-free PRs (#301, #302, #305) onto main (f642c43b22).
+
+Include this closes block at the very top of the PR body:
+<!-- firstmate-backlog-closes:begin -->
+Train-member: https://github.com/example/lab/pull/301
+Train-member: https://github.com/example/lab/pull/302
+Train-member: https://github.com/example/lab/pull/305
+<!-- firstmate-backlog-closes:end -->
+
+===== T4 adversarial: dirty train worktree refuses build and leaves branch absent =====
+error: train worktree /Users/charlesabrooker/tmp/fm-landing-lab.DTd92o/repo/main is not clean
+rc=1
+fatal: 'refs/heads/fm/train-lab-3' - not a valid ref
+branch fm/train-lab-3 absent (good)
+
+===== teardown =====
+removed /Users/charlesabrooker/tmp/fm-landing-lab.DTd92o

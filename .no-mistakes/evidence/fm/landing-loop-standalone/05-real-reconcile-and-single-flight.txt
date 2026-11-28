@@ -1,0 +1,17 @@
+== R1 plist program line, no FM_TEST_SEAM, real bin/fm-pr-ready-reconcile.sh under fm-duration.py keep-going, zero ship metas
+gh resolves to /Users/charlesabrooker/tmp/fm-landing-lab.1YbQsT/shim/gh
+step rc=0
+last_reconcile: {'at': 1795905239, 'rc': 0}
+tasks: {}
+inflight: {}
+real reconcile helper left its cache dir: . .. 
+gh calls: none
+== R2 single-flight: step while the landing lock is held makes no gh call and no state write
+(eval):12: no such file or directory: /Users/charlesabrooker/tmp/fm-landing-lab.1YbQsT/gh-calls.log
+locked step rc= 0
+(eval):18: no such file or directory: /Users/charlesabrooker/tmp/fm-landing-lab.1YbQsT/gh-calls.log
+gh calls before=0 after=0; state.json unchanged: yes
+-- same step with the lock free (control):
+rc=0
+gh calls now=       1: gh pr view https://github.com/example/lab/pull/9 --json state,isDraft,mergeable,mergeStateStatus,headRefOid,headRefName,baseRefName,baseRefOid,statusCheckRollup
+removed lab

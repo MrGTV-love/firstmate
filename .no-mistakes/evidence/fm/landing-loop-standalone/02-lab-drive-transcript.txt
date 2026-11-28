@@ -1,0 +1,269 @@
+
+===== setup: lab at /Users/charlesabrooker/tmp/fm-landing-lab.Pgj06K =====
+base tip 3930774acb73bba535215b484e19f3d4a1d5036a; heads 301=e029106254bea49e0ea7065d62dcf1da8f2735b7 302=c00c2fc093385174173efc39a9d3d27e9c54b5d6 303=cc982c6a1406d6fe471300f33272cea886065104 305=95e906e0a90f0641631beebc6b0121a45eb3cd79; 302 server merge=c1c02463f4648706b8fc2e94dd38e461c951ae39
+gh resolves to: /Users/charlesabrooker/tmp/fm-landing-lab.Pgj06K/shim/gh
+no-mistakes resolves to: /Users/charlesabrooker/tmp/fm-landing-lab.Pgj06K/shim/no-mistakes
+
+===== S0 plan (read-only) before any pass =====
+# 301 update     behind=1   task-301 (behind main by 1 (checks green))
+# 302 update     behind=1   task-302 (behind main by 1 (checks green))
+# 303 conflict   behind=1   task-303 (conflicts with current base tip)
+# 305 update     behind=1   task-305 (behind main by 1 (checks green))
+
+===== S1+S2 step #1: reconcile phase runs, one clean stale PR admitted (serial), conflict wakes Main =====
+step rc=0
+reconcile.log:
+reconcile ran FM_HOME=/Users/charlesabrooker/tmp/fm-landing-lab.Pgj06K/home FM_PR_READY_RECONCILE_TIMEOUT=120
+{
+ "at": 1795904996,
+ "rc": 0
+}
+{
+ "task-301": "inflight | launched no-mistakes base update",
+ "task-302": "update | behind main by 1 (checks green)",
+ "task-303": "conflict | conflicts with current base tip",
+ "task-305": "update | behind main by 1 (checks green)"
+}
+wake-queue lines:
+1:1795904998	1	check	landing-loop:task-303:conflict:cc982c6a1406d6fe471300f33272cea886065104	check: landing-loop task-303: https://github.com/example/lab/pull/303 has merge conflicts against main; needs conflict resolution
+nm.log:
+/Users/charlesabrooker/tmp/fm-landing-lab.Pgj06K/repo/t301 rerun rerun
+duration.log:
+run --pipeline-priority merge-train fm-landing-update-task-301
+
+===== S2 step #2 while 301 run is still running: slot stays held, 302 not admitted, conflict wake not repeated =====
+step rc=0
+{
+ "task-301": "inflight | base update already running",
+ "task-302": "update | behind main by 1 (checks green)",
+ "task-303": "conflict | conflicts with current base tip",
+ "task-305": "update | behind main by 1 (checks green)"
+}
+wake-queue lines:
+1:1795904998	1	check	landing-loop:task-303:conflict:cc982c6a1406d6fe471300f33272cea886065104	check: landing-loop task-303: https://github.com/example/lab/pull/303 has merge conflicts against main; needs conflict resolution
+
+===== S5 single-flight: a second step while the lock is held does nothing and exits 0 =====
+locked step rc= 0
+last_step_at before=1795905001 after=1795905001
+
+===== S3 301 run completes -> slot released, direct-PR 302 admitted, server-side update-branch with expected_head_sha =====
+step rc=0
+{
+ "task-301": "updated | update already ran for this head; waiting for forge head to advance",
+ "task-302": "inflight | launched direct-PR base update",
+ "task-303": "conflict | conflicts with current base tip",
+ "task-305": "update | behind main by 1 (checks green)"
+}
+inflight after 302 settles: {
+ "task-305": {
+  "base_tip": "3930774acb73bba535215b484e19f3d4a1d5036a",
+  "branch": "fm/t305",
+  "head": "95e906e0a90f0641631beebc6b0121a45eb3cd79",
+  "mode": "no-mistakes",
+  "pr": "https://github.com/example/lab/pull/305",
+  "pre_run_id": "run_prior0001",
+  "run_dir": "/Users/charlesabrooker/tmp/fm-landing-lab.Pgj06K/home/state/.landing-loop/runs/task-305-95e906e0a9-1795905008",
+  "started_at": 1795905008,
+  "task": "task-305",
+  "worktree": "/Users/charlesabrooker/tmp/fm-landing-lab.Pgj06K/repo/t305"
+ }
+}
+update-branch calls:
+gh api -X PUT repos/example/lab/pulls/302/update-branch -f expected_head_sha=c00c2fc093385174173efc39a9d3d27e9c54b5d6
+302 worktree HEAD untouched: c00c2fc093385174173efc39a9d3d27e9c54b5d6 (was c00c2fc093385174173efc39a9d3d27e9c54b5d6)
+{
+ "task-301": "updated | update already ran for this head; waiting for forge head to advance",
+ "task-302": "at-tip | already contains base tip; handled by auto-review/merge lane",
+ "task-303": "conflict | conflicts with current base tip",
+ "task-305": "inflight | base update already running"
+}
+wake-queue lines:
+1:1795904998	1	check	landing-loop:task-303:conflict:cc982c6a1406d6fe471300f33272cea886065104	check: landing-loop task-303: https://github.com/example/lab/pull/303 has merge conflicts against main; needs conflict resolution
+
+===== S4 305 admitted; its rerun ends failed -> backoff + one update-failed wake; repeat passes do not relaunch =====
+{
+ "task-301": "updated",
+ "task-302": "at-tip",
+ "task-303": "conflict",
+ "task-305": "inflight"
+}
+{
+ "task-301": "updated | update already ran for this head; waiting for forge head to advance",
+ "task-302": "at-tip | already contains base tip; handled by auto-review/merge lane",
+ "task-303": "conflict | conflicts with current base tip",
+ "task-305": "backoff | waiting after failed update: no-mistakes rerun ended with status failed"
+}
+backoff: {
+ "task-305": {
+  "head": "95e906e0a90f0641631beebc6b0121a45eb3cd79",
+  "reason": "no-mistakes rerun ended with status failed",
+  "until": 1795906875
+ }
+}
+rerun launches per task:
+   1 /Users/charlesabrooker/tmp/fm-landing-lab.Pgj06K/repo/t301
+   1 /Users/charlesabrooker/tmp/fm-landing-lab.Pgj06K/repo/t305
+wake-queue lines:
+1:1795904998	1	check	landing-loop:task-303:conflict:cc982c6a1406d6fe471300f33272cea886065104	check: landing-loop task-303: https://github.com/example/lab/pull/303 has merge conflicts against main; needs conflict resolution
+2:1795905075	2	check	landing-loop:task-305:update-failed:95e906e0a90f0641631beebc6b0121a45eb3cd79	check: landing-loop task-305: base update for https://github.com/example/lab/pull/305 failed: no-mistakes rerun ended with status failed (log: /Users/charlesabrooker/tmp/fm-landing-lab.Pgj06K/home/state/.landing-loop/runs/task-305-95e906e0a9-1795905008/output.log)
+
+===== S6 completed-head dedup: 301 head unchanged on forge -> not relaunched =====
+{
+ "action": "updated",
+ "at": 1795905080,
+ "behind_by": 1,
+ "head": "e029106254bea49e0ea7065d62dcf1da8f2735b7",
+ "pr": "https://github.com/example/lab/pull/301",
+ "reason": "update already ran for this head; waiting for forge head to advance"
+}
+
+===== S7 status and events =====
+last_step_at=1795905080 inflight=0
+  task-301: updated behind=1 https://github.com/example/lab/pull/301 (update already ran for this head; waiting for forge head to advance)
+  task-302: at-tip behind=0 https://github.com/example/lab/pull/302 (already contains base tip; handled by auto-review/merge lane)
+  task-303: conflict behind=1 https://github.com/example/lab/pull/303 (conflicts with current base tip)
+  task-305: backoff behind=1 https://github.com/example/lab/pull/305 (waiting after failed update: no-mistakes rerun ended with status failed)
+1795904997 task-301 e029106254be update-started: updating onto main (3930774acb) via no-mistakes
+1795904998 task-303 cc982c6a1406 wake:conflict: https://github.com/example/lab/pull/303 has merge conflicts against main; needs conflict resolution
+1795905004 task-301 e029106254be update-completed: no-mistakes rerun completed (completed)
+1795905005 task-302 c00c2fc09338 update-started: updating onto main (3930774acb) via direct-PR
+1795905007 task-302 c00c2fc09338 update-completed: updated example/lab#302 server-side from c00c2fc093 to c1c02463f4
+1795905008 task-305 95e906e0a90f update-started: updating onto main (3930774acb) via no-mistakes
+1795905075 task-305 95e906e0a90f update-failed: no-mistakes rerun ended with status failed
+1795905076 task-305 95e906e0a90f wake:update-failed: base update for https://github.com/example/lab/pull/305 failed: no-mistakes rerun ended with status failed (log: /Users/charlesabrooker/tmp/fm-landing-lab.Pgj06K/home/state/.landing-loop/runs/task-305-95e906e0a9-1795905008/output.log)
+
+===== S8 train plan + build: cumulative conflict-free batch, Train-member closes block =====
+train base=main (3930774acb) selected=0 excluded=4
+  - https://github.com/example/lab/pull/301 (could not locate worktree object store)
+  - https://github.com/example/lab/pull/302 (could not locate worktree object store)
+  - https://github.com/example/lab/pull/303 (could not locate worktree object store)
+  - https://github.com/example/lab/pull/305 (could not locate worktree object store)
+train base=main (3930774acb) selected=3 excluded=1
+  + #301 e029106254 https://github.com/example/lab/pull/301
+  + #302 c1c02463f4 https://github.com/example/lab/pull/302
+  + #305 95e906e0a9 https://github.com/example/lab/pull/305
+  - https://github.com/example/lab/pull/303 (conflicts with train batch)
+built branch=fm/train-lab-1 head=a6ccbfea30 intent=/Users/charlesabrooker/tmp/fm-landing-lab.Pgj06K/home/state/.landing-loop/trains/fm_train-lab-1.intent.txt
+train build rc=0
+branch now: fm/train-lab-1
+*   a6ccbfe train: merge PR #305 (95e906e0a9)
+|\  
+| * 95e906e fm/t305
+* |   32d5936 train: merge PR #302 (c1c02463f4)
+|\ \  
+| * \   c1c0246 Merge main into fm/t302
+| |\ \  
+| * | | c00c2fc fm/t302
+| | |/  
+| |/|   
+* | |   c88473e train: merge PR #301 (e029106254)
+|\ \ \  
+| |_|/  
+|/| |   
+| * | e029106 fm/t301
+| |/  
+* / 3930774 main advance
+|/  
+files on train branch:
+README.md
+a.txt
+b.txt
+c.txt
+e.txt
+m.txt
+--- re-build with same branch name must refuse:
+error: branch fm/train-lab-1 already exists; pick a new branch name to preserve existing commits
+rebuild rc=1
+fm_train-lab-1.intent.txt
+
+===== S9 adversarial: --no-reconcile refused outside test seam =====
+error: step --no-reconcile is honored only when FM_TEST_SEAM=1
+rc=2
+
+===== S10 installer: --print renders a plist that passes plutil -lint =====
+print rc=0
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  launchd user agent template for bin/fm-landing-loop.py.
+  bin/fm-landing-loop-install.sh fills the tokens between at signs and writes the result to
+  ~/Library/LaunchAgents; do not load this file directly.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.firstmate.landing-loop.1268782625</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/bin/env</string>
+    <string>python3</string>
+    <string>/Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8J3SJYSCZESAAEA002A1KNJ/bin/fm-landing-loop.py</string>
+    <string>step</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>FM_HOME</key>
+    <string>/Users/charlesabrooker/tmp/fm-landing-lab.Pgj06K/home</string>
+    <key>PATH</key>
+    <string>/Users/charlesabrooker/tmp/fm-landing-lab.Pgj06K/shim:/Users/charlesabrooker/.claude/bin:/Users/charlesabrooker/.npm-global/bin:/Users/charlesabrooker/.antigravity/antigravity/bin:/Users/charlesabrooker/.cargo/bin:/Users/charlesabrooker/.bun/bin:/Users/charlesabrooker/.pyenv/shims:/Users/charlesabrooker/.local/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/System/Cryptexes/App/usr/bin:/usr/bin:/bin:/usr/sbin:/sbin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/local/bin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/bin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/appleinternal/bin:/pkg/env/global/bin:/Users/charlesabrooker/go/bin:/Users/charlesabrooker/bin:/usr/local/sbin:/Users/charlesabrooker/.docker/bin:/Applications/Codex.app/Contents/Resources</string>
+  </dict>
+  <key>WorkingDirectory</key>
+  <string>/Users/charlesabrooker/tmp/fm-landing-lab.Pgj06K/home</string>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>StartInterval</key>
+  <integer>60</integer>
+  <key>ProcessType</key>
+  <string>Background</string>
+  <key>StandardOutPath</key>
+  <string>/Users/charlesabrooker/tmp/fm-landing-lab.Pgj06K/home/state/.landing-loop.launchd.log</string>
+  <key>StandardErrorPath</key>
+  <string>/Users/charlesabrooker/tmp/fm-landing-lab.Pgj06K/home/state/.landing-loop.launchd.log</string>
+</dict>
+</plist>
+/Users/charlesabrooker/tmp/fm-landing-lab.Pgj06K/rendered.plist: OK
+--- interval below 30 refused:
+error: interval must be at least 30 seconds
+rc=1
+--- seam without overrides refused:
+error: FM_TEST_SEAM=1 requires both FM_LANDING_LOOP_AGENT_DIR and FM_LANDING_LOOP_LAUNCHCTL
+rc=1
+installed com.firstmate.landing-loop.1268782625 (every 60s) for /Users/charlesabrooker/tmp/fm-landing-lab.Pgj06K/home
+install rc=0
+com.firstmate.landing-loop.1268782625 plist=present launchd=loaded
+installed com.firstmate.landing-loop.1268782625 (every 90s) for /Users/charlesabrooker/tmp/fm-landing-lab.Pgj06K/home
+reinstall rc=0
+  <key>StartInterval</key>
+  <integer>90</integer>
+removed com.firstmate.landing-loop.1268782625
+uninstall rc=0
+com.firstmate.landing-loop.1268782625 plist=absent launchd=not-loaded
+launchctl.log:
+launchctl print gui/501/com.firstmate.landing-loop.1268782625
+launchctl bootstrap gui/501 /Users/charlesabrooker/tmp/fm-landing-lab.Pgj06K/agents/com.firstmate.landing-loop.1268782625.plist
+launchctl print gui/501/com.firstmate.landing-loop.1268782625
+launchctl print gui/501/com.firstmate.landing-loop.1268782625
+launchctl bootout gui/501/com.firstmate.landing-loop.1268782625
+launchctl print gui/501/com.firstmate.landing-loop.1268782625
+launchctl bootstrap gui/501 /Users/charlesabrooker/tmp/fm-landing-lab.Pgj06K/agents/com.firstmate.landing-loop.1268782625.plist
+launchctl print gui/501/com.firstmate.landing-loop.1268782625
+launchctl bootout gui/501/com.firstmate.landing-loop.1268782625
+launchctl print gui/501/com.firstmate.landing-loop.1268782625
+launchctl print gui/501/com.firstmate.landing-loop.1268782625
+total 0
+drwxr-xr-x@  2 charlesabrooker  staff   64 Nov 28 16:31 .
+drwx------@ 14 charlesabrooker  staff  448 Nov 28 16:31 ..
+--- state dir untouched by uninstall: emitted-wakes.log
+events.jsonl
+lock
+runs
+state.json
+trains
+
+===== teardown =====
+/Users/charlesabrooker/tmp/fm-landing-lab.Pgj06K/repo/main a6ccbfe [fm/train-lab-1]
+/Users/charlesabrooker/tmp/fm-landing-lab.Pgj06K/repo/t301 e029106 [fm/t301]
+/Users/charlesabrooker/tmp/fm-landing-lab.Pgj06K/repo/t302 c00c2fc [fm/t302]
+/Users/charlesabrooker/tmp/fm-landing-lab.Pgj06K/repo/t303 cc982c6 [fm/t303]
+/Users/charlesabrooker/tmp/fm-landing-lab.Pgj06K/repo/t305 95e906e [fm/t305]
+removed /Users/charlesabrooker/tmp/fm-landing-lab.Pgj06K
