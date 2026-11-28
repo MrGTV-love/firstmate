@@ -513,8 +513,10 @@ def no_mistakes_pipeline_outcome(worktree, branch, pre_run_id="", run_id=""):
 
     `no-mistakes rerun` returns a launch acknowledgement before the daemon run completes,
     so a no-mistakes inflight slot stays held until the launched run reaches a terminal
-    state or parks at a gate. Passive post-green CI monitoring stays tracked as 'running'
-    until the PR merges/closes and the run reaches terminal status, so a live CI monitor
+    state or parks at a gate; reap_inflight releases it without a wake, before
+    calling here, once the task worktree is removed. Passive post-green CI monitoring
+    stays tracked as 'running' until the PR merges/closes and the run reaches terminal
+    status, so a live CI monitor
     that restarts on base advance can never overlap with another admitted update or park
     unobserved. When `run_id` was captured from the rerun acknowledgement, poll that exact
     run with `--run <id>` so a later run on the same branch can never hide its failure.
