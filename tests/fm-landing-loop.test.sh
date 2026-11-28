@@ -1032,6 +1032,81 @@ PY
   pass "failed wake writes stay pending and retry until delivered, and already-queued alerts clear cleanly once the marker recovers"
 }
 
+test_async_rerun_recognizes_passive_ci_green_and_parked_gate() {
+  local dir="$TMP_ROOT/ci-green-parked" home="$TMP_ROOT/ci-green-parked/home" shim="$TMP_ROOT/ci-green-parked/shim"
+  mkdir -p "$home/state" "$home/config" "$home/data" "$shim"
+  local info wt head tip
+  info=$(make_git_pair "$dir/repo" "fm/ci-green" "g.txt" "main-g.txt" 0)
+  read -r wt head tip <<< "$info"
+  cat > "$dir/status.toon" <<'TOON'
+run:
+  id: "01MONITOR0001"
+  branch: fm/ci-green
+  status: running
+  steps[9]{step,status,findings,duration_ms}:
+    intent,completed,0,1
+    rebase,completed,0,10
+    review,completed,0,10
+    test,completed,0,10
+    document,completed,0,10
+    lint,completed,0,10
+    push,completed,0,10
+    pr,completed,0,10
+    ci,running,0,0
+TOON
+  cat > "$dir/ci.log" <<'LOG'
+  "CI checks running, waiting for results..."
+  all CI checks passed - still monitoring until merged or closed
+  "base branch advanced (111111111111..222222222222), re-arming CI monitor timeout"
+LOG
+  cat > "$shim/no-mistakes" <<SH
+#!/usr/bin/env bash
+if [ "\$1" = axi ] && [ "\$2" = status ]; then
+  cat "$dir/status.toon"
+  exit 0
+fi
+if [ "\$1" = axi ] && [ "\$2" = logs ]; then
+  cat "$dir/ci.log"
+  exit 0
+fi
+exit 1
+SH
+  chmod +x "$shim/no-mistakes"
+  PATH="$shim:$PATH" FM_HOME="$home" python3 - "$LOOP" "$wt" "$dir/status.toon" "$dir/ci.log" <<'PY' || fail "passive CI green / parked gate checks failed"
+import importlib.util, sys
+from pathlib import Path
+
+loop_path, wt, status_path, log_path = sys.argv[1:]
+spec = importlib.util.spec_from_file_location("fm_landing_loop", loop_path)
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+
+# 1. Passive CI merge-monitoring after green checks (even followed by base-advance timeout rearm) -> passed.
+outcome, detail = mod.no_mistakes_pipeline_outcome(wt, "fm/ci-green", run_id="01MONITOR0001")
+assert outcome == "passed", f"expected passed for passive CI monitoring, got {(outcome, detail)}"
+
+# 2. Later not-ready marker in chronological CI log overrides earlier green marker -> still running.
+Path(log_path).write_text(
+    "all CI checks passed - still monitoring until merged or closed\n"
+    "CI checks running, waiting for results...\n",
+    encoding="utf-8",
+)
+outcome, detail = mod.no_mistakes_pipeline_outcome(wt, "fm/ci-green", run_id="01MONITOR0001")
+assert outcome == "running", f"expected running when CI checks restarted after green, got {(outcome, detail)}"
+
+# 3. Parked gate with top-level `status: running` -> failed (wakes supervisor instead of stalling).
+Path(status_path).write_text(
+    'run:\n  id: "01MONITOR0001"\n  branch: fm/ci-green\n  status: running\n'
+    '  steps[9]{step,status,findings,duration_ms}:\n    ci,fix_review,1,100\n'
+    'gate:\n  step: ci\n  status: fix_review\n',
+    encoding="utf-8",
+)
+outcome, detail = mod.no_mistakes_pipeline_outcome(wt, "fm/ci-green", run_id="01MONITOR0001")
+assert outcome == "failed" and "parked at gate" in detail, f"expected failed for parked gate, got {(outcome, detail)}"
+PY
+  pass "no-mistakes rerun recognizes passive post-green CI merge monitoring as passed, stays running when checks restart, and fails fast when parked at a gate"
+}
+
 fm_test_run_cases \
   test_serial_admission_updates_one_clean_stale_pr_at_a_time \
   test_conflict_holds_and_emits_single_wake \
@@ -1041,6 +1116,7 @@ fm_test_run_cases \
   test_unreadable_nm_status_fails_closed \
   test_checked_out_branch_mismatch_refuses_rerun \
   test_async_rerun_holds_serial_slot_and_records_pipeline_failure \
+  test_async_rerun_recognizes_passive_ci_green_and_parked_gate \
   test_failed_wake_write_retries_on_next_pass \
   test_detached_update_timeout_terminates_nested_child \
   test_failed_update_backs_off_and_wakes_main_once \
