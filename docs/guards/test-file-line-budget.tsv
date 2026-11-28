@@ -70,7 +70,7 @@ tests/fm-remote-doctor.test.sh	1204
 tests/fm-remote-job.test.sh	1555
 tests/fm-remote-reply.test.sh	1390
 tests/fm-remote-secondmate-lifecycle-e2e.test.sh	1842
-tests/fm-review-record.test.sh	1350
+tests/fm-review-record.test.sh	1414
 tests/fm-secondmate-harness.test.sh	2819
 tests/fm-secondmate-liveness.test.sh	1067
 tests/fm-secondmate-reconcile.test.sh	1031
