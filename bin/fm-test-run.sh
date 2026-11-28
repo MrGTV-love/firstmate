@@ -50,6 +50,10 @@
 #                   parallel hints, falling back to serial weights if missing.
 #                   Every other selection uses serial weights alone.
 #                   Equal weights are ordered by path under LC_ALL=C.
+#   --no-inherited  select no inherited-only script (add_inherited_script), so
+#                   --family and --changed do not add the real-Treehouse holder
+#                   of moved cases; bin/fm-test-isolation-proof.sh uses it to
+#                   keep a family pool inside that family
 #   --base <ref>    with --changed, compare against this ref (default: origin/main)
 #   --exclude-family <name>
 #                   drop scripts whose primary family matches <name> after selection
