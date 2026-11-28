@@ -262,6 +262,7 @@ ORIGINAL_ARGS=("$@")
 MODE=
 LIST_ONLY=0
 LIST_SCHEDULED=0
+NO_INHERITED=0
 LIST_FAMILIES=0
 LIST_CONCURRENT_SAFE_FAMILIES=0
 LIST_LANES=0
@@ -1790,6 +1791,7 @@ moved_cases_script() {  # <basename>
 # real-treehouse script that a former owner's changed path selects through its family.
 add_inherited_script() {  # <path>
   local p existing
+  [ "$NO_INHERITED" -eq 0 ] || return 0
   p=$(normalize_script_path "$1")
   for existing in "${SCRIPTS[@]+"${SCRIPTS[@]}"}"; do
     [ "$existing" = "$p" ] && return 0
@@ -2819,6 +2821,10 @@ while [ "$#" -gt 0 ]; do
       ;;
     --list-scheduled)
       LIST_SCHEDULED=1
+      shift
+      ;;
+    --no-inherited)
+      NO_INHERITED=1
       shift
       ;;
     --list-families)

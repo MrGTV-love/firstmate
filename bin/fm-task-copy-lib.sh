@@ -751,10 +751,10 @@ fm_task_copy_pool_slot_held() {  # <slot> [<home>...]
     esac
     if [ "$path" != "$slot" ]; then
       # Only ordinary leased entries may be skipped by their raw suffix:
-      # skipping an unleased or recovered-lease alias can hide a conflict
-      # with a matching leased entry.
+      # skipping an unleased, invalid, or recovered-lease alias can hide a
+      # conflict with a matching leased entry.
       case "$leased$holder" in
-        Lunleased*|"LleasedH$FM_TASK_COPY_TREEHOUSE_RECOVERED_HOLDER") ;;
+        Lunleased*|Linvalid*|"LleasedH$FM_TASK_COPY_TREEHOUSE_RECOVERED_HOLDER") ;;
         *) [ "${path#"${path%/*/*}"}" = "$leaf" ] || continue ;;
       esac
       # Bash's inode/device comparison resolves aliases without a subshell

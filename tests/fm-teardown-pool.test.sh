@@ -5064,6 +5064,37 @@ test_a_user_config_base_branch_is_ignored_when_the_repo_has_a_treehouse_toml() {
   pass "a user config base_branch is ignored when the repo has a treehouse.toml, as treehouse does"
 }
 
+test_malformed_lease_alias_refuses_as_invalid() {
+  local case_dir pool slot
+  case_dir=$(fm_test_tmproot fm-malformed-lease-alias)
+  pool="$case_dir/pool"
+  slot="$pool/1/repo"
+  mkdir -p "$slot"
+  cat > "$pool/treehouse-state.json" <<JSON
+{
+  "worktrees": [
+    {"name": "1", "path": "$slot", "leased": true, "lease_holder": "task-a"},
+    {"name": "1-alias", "path": "$slot/.", "leased": "yes", "lease_holder": "task-b"}
+  ]
+}
+JSON
+  (
+    # shellcheck source=bin/fm-task-copy-lib.sh
+    . "$ROOT/bin/fm-task-copy-lib.sh"
+    FM_TASK_COPY_POOL_STATE_FILE=
+    FM_TASK_COPY_POOL_STATE_ENTRIES=
+    if fm_task_copy_pool_slot_held "$slot"; then
+      printf 'unexpectedly passed as held (state=%s rows=%s)\n' "$FM_TASK_COPY_SLOT_STATE" "$FM_TASK_COPY_SLOT_ROWS" >&2
+      exit 1
+    fi
+    [ "$FM_TASK_COPY_SLOT_STATE" = invalid ] || {
+      printf 'expected invalid, got state=%s reason=%s\n' "$FM_TASK_COPY_SLOT_STATE" "$FM_TASK_COPY_SLOT_REASON" >&2
+      exit 1
+    }
+  ) || fail "a valid lease row paired with a malformed <slot>/. alias row must refuse as invalid, never return held"
+  pass "a malformed lease alias spelled <slot>/. refuses as invalid instead of bypassing fm_task_copy_pool_slot_held"
+}
+
 teardown_test_cases=(
 test_vernant_slot_manifest_retirement
 test_shared_project_lock_path_ignores_unresolvable_git_directory_in_cwd
@@ -5184,6 +5215,7 @@ test_a_skipped_copy_with_a_collision_stays_leased_without_origin_head
 test_a_skipped_copy_stays_leased_when_the_reset_target_is_unreadable
 test_a_user_config_base_branch_is_ignored_when_the_repo_has_a_treehouse_toml
 test_a_skipped_copy_whose_run_record_is_locked_stays_leased_and_teardown_still_completes
+test_malformed_lease_alias_refuses_as_invalid
 )
 
 # In the combined tests/fm-teardown.test.sh run,
