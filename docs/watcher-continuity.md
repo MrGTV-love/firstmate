@@ -129,7 +129,7 @@ The Pi and OpenCode extensions still queue every wake as a follow-up and are not
 omp restores queued user follow-ups to the composer when a run is interrupted with Escape or a message is dequeued with Alt+Up, so accepting a wake as a follow-up does not prove a turn consumed it.
 Before recording or sending a wake, `.omp/extensions/fm-primary-omp-watch.ts` normalizes CRLF and CR to LF, expands each tab to three spaces, and strips other C0 controls to match omp's editor restoration.
 Consumption still matches the emitted text exactly.
-An accepted user `message_start` carrying the exact emitted text consumes its pending handoff record and removes its unconsumed token.
+An accepted user `message_start` carrying a wake's exact emitted text, including when omp merges several queued wakes into one message, consumes each matched pending handoff record once per occurrence and removes its unconsumed token.
 With no separately pending watcher work, later turn completion creates no pending mark and runs no queue query.
 Busy session state holds any separately pending watcher work until the turn ends.
 `before_agent_start` alone does not consume it.
