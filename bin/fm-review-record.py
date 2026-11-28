@@ -638,6 +638,57 @@ def carry_over_refusal(home, task, head, reviewed, base, others):
     return None
 
 
+def check_readiness_for_verify(home, task, base, read_head, derived_families):
+    """Enforce Strict-tier pre-review readiness on every independent-review verification."""
+    _, meta = task_metadata(home, task)
+    worktree = Path(nonempty(meta.get("worktree"), "task worktree"))
+    kind = meta.get("kind", "")
+    explicit_dir = meta.get("readiness_dir", "").strip()
+    scope_meta = meta.get("guard_design_scope", "").strip()
+    require_scope = ""
+    if explicit_dir:
+        rdir = Path(explicit_dir)
+        if not rdir.is_absolute() or rdir.is_symlink() or not rdir.is_dir():
+            raise VerificationError(f"guard readiness gate failed: readiness_dir {explicit_dir!r} must be an existing absolute non-symlink directory")
+        brief_path = rdir / "brief.md"
+    elif kind == "ship":
+        data_root = Path(os.environ.get("FM_DATA_OVERRIDE") or home / "data")
+        rdir = data_root / task
+        brief_path = rdir / "brief.md"
+    else:
+        # Cross-home landing records never fall back to a landing-local brief.
+        rdir = Path(os.environ.get("FM_DATA_OVERRIDE") or home / "data") / task
+        brief_path = Path(os.devnull) / "nonexistent-cross-home-brief"
+        require_scope = scope_meta if scope_meta else "__missing__"
+    cmd = [
+        sys.executable, str(BIN / "fm-guard-readiness.py"), "check",
+        "--auto", "--json",
+        "--record-dir", str(rdir),
+        "--repo-dir", str(worktree),
+        "--base", base,
+        "--head", read_head,
+        "--brief", str(brief_path),
+    ]
+    if derived_families:
+        cmd.extend(["--derived-author-families", ",".join(sorted(derived_families))])
+    if require_scope:
+        cmd.extend(["--require-brief-or-scope", require_scope])
+    cfg_override = os.environ.get("FM_GUARD_READINESS_CONFIG")
+    if cfg_override:
+        cmd.extend(["--config-file", cfg_override])
+    result = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    try:
+        parsed = json.loads(result.stdout)
+    except ValueError as exc:
+        detail = (result.stderr.strip() or result.stdout.strip() or f"exit {result.returncode}")[:200]
+        raise VerificationError(f"guard readiness gate failed: unparseable output ({detail})") from exc
+    if not isinstance(parsed, dict) or parsed.get("schema") != "fm-guard-readiness-result.v1":
+        raise VerificationError("guard readiness gate failed: invalid result schema")
+    if result.returncode != 0 or parsed.get("ok") is not True:
+        reasons = parsed.get("reasons") or [f"exit {result.returncode}"]
+        raise VerificationError(f"guard readiness gate failed: {'; '.join(str(r) for r in reasons)}")
+
+
 def verify(records, rows, head, home, pr, task, base, review_only=False, plan=False, reviewed=None):
     word = records["captain-word"]
     review = records["review"]
@@ -801,6 +852,7 @@ def verify(records, rows, head, home, pr, task, base, review_only=False, plan=Fa
     yes = [trigger for trigger in TRIGGERS if review[trigger] == "yes"]
     if yes and review_only:
         raise VerificationError(f"{', '.join(yes)} is yes at live head {head}; --review-only requires an independent PASS with no escalation trigger, and a captain-word is not a substitute")
+    check_readiness_for_verify(home, task, base, read_head, derived_families)
     return "independent-review", with_facts(review)
 
 

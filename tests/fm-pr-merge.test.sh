@@ -3535,7 +3535,200 @@ test_auto_review_scopes_closure_rereviews_and_caps_fail_loops() {
   pass "re-reviews after FAIL carry a scoped closure pack and incremental fix diff, PASS resets the streak, and 3 consecutive failed heads hold once for Main"
 }
 
+auto_write_strict_readiness() {  # <case_dir> <cfg> <base> <head> <author_model> <reviewer_model>
+  local case_dir=$1 cfg=$2 base=$3 head=$4 author=$5 reviewer=$6
+  local rec="$case_dir/home/data/task-x1" plan_sha design_sha cfg_sha
+  cfg_sha=$(python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$cfg")
+  printf '# Design\nHarm: irreversible.\n' > "$rec/design.md"
+  cat > "$rec/case-plan.md" <<'MD'
+# Case plan
+
+## Contract criteria
+| ID | Criterion |
+|---|---|
+| C1 | Guard change tested |
+
+## Decision points
+| Decision ID | Location | Branch |
+|---|---|---|
+| D1 | `changed.txt::change` | Fixture guard token |
+
+## Required cases
+| Row | Source | Case |
+|---|---|---|
+| R1 | C1 | Fixture case |
+MD
+  plan_sha=$(python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$rec/case-plan.md")
+  design_sha=$(python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$rec/design.md")
+  printf '%s  case-plan.md\n' "$plan_sha" > "$rec/case-plan.sha256"
+  cat > "$rec/pre-code-check.md" <<MD
+Model: $reviewer
+Verdict: PASS
+Plan-SHA256: $plan_sha
+Design-SHA256: $design_sha
+
+PRE_CODE_SECRET_SENTINEL
+MD
+  python3 - "$rec/case-plan.md" "$rec/case-plan.sha256" "$rec/design.md" "$rec/pre-code-check.md" <<'PY'
+import os, sys
+for p in sys.argv[1:]:
+    os.utime(p, (1600000000, 1600000000))
+PY
+  cat > "$rec/readiness.json" <<JSON
+{
+  "schema": "fm-guard-readiness.v1",
+  "tier": "strict",
+  "base_sha": "$base",
+  "head_sha": "$head",
+  "plan_sha256": "$plan_sha",
+  "config_sha256": "$cfg_sha",
+  "harm_record": "design.md:2",
+  "author_models": ["$author"],
+  "late_plan": false,
+  "late_plan_reason": "",
+  "pre_code_probe": {"command": "true", "observed": "READINESS_SECRET_SENTINEL"},
+  "criteria_trace": [{"id": "C1", "plan_row": "R1", "test_command": "bash t.sh", "observed": "ok - passed", "result": "pass"}],
+  "decision_point_faults": [{
+    "decision_id": "D1",
+    "location": "changed.txt::change",
+    "branch": "Fixture guard token",
+    "fault_kind": "malformed",
+    "test_command": "bash t.sh",
+    "result": "pass",
+    "control_command": "bash t-ctrl.sh",
+    "control_observed": "failed on bypass"
+  }]
+}
+JSON
+}
+
+test_auto_review_guard_readiness_gate() {
+  # R1, R2, R3, R11, R17(b), R17(c), and R13(f) TOCTOU sensitivity control.
+  local case_dir cfg base h1 h2 scenario contract AUTO_BIN=
+  # R1 & R17(b): Strict brief without readiness holds; adding valid readiness clears hold and dispatches without leaking into contract.md.
+  case_dir=$(auto_case gr-r1)
+  cfg="$case_dir/guard-cfg.md"
+  printf '# guard-design fixture\n' > "$cfg"
+  auto_write_brief "$case_dir" 'G1 fixture item.'
+  printf '\n## Firstmate spec\nGuard-design scope: strict\n' >> "$case_dir/home/data/task-x1/brief.md"
+  FM_GUARD_READINESS_CONFIG="$cfg" auto_step "$case_dir"
+  expect_code 0 "$(auto_calls "$case_dir")" "R1: Strict brief without readiness must dispatch 0 readers"
+  case $(auto_state "$case_dir") in "held: review pack not built: guard readiness gate failed:"*) ;;
+    *) fail "R1: expected readiness hold, got: $(auto_state "$case_dir")" ;; esac
+  base=$(cat "$case_dir/github-base")
+  h1=$(auto_sha "$case_dir" h1)
+  auto_write_strict_readiness "$case_dir" "$cfg" "$base" "$h1" "gpt-5.1-codex" "claude-sonnet-5-5"
+  FM_GUARD_READINESS_CONFIG="$cfg" auto_step "$case_dir"
+  auto_wait "$case_dir"
+  expect_code 1 "$(auto_calls "$case_dir")" "R17(b): fixing readiness artifacts must clear hold and dispatch reader"
+  contract=$(cat "$case_dir"/state/.pr-auto-review/task-x1.d/*/contract.md)
+  ! printf '%s' "$contract" | grep -qF 'READINESS_SECRET_SENTINEL' || fail "R1: readiness.json leaked into contract.md"
+  ! printf '%s' "$contract" | grep -qF 'PRE_CODE_SECRET_SENTINEL' || fail "R1: pre-code-check.md leaked into contract.md"
+
+  # R2: non-guard, standard + bare case-plan.md, exempt-p12, and fenced/Captain's-intent-only strict all pass untouched.
+  for scenario in non-guard standard-plan exempt-p12 fenced-intent; do
+    case_dir=$(auto_case "gr-r2-$scenario")
+    cfg="$case_dir/guard-cfg.md"; printf '# cfg\n' > "$cfg"
+    case $scenario in
+      non-guard) ;;
+      standard-plan)
+        printf '\n## Firstmate spec\nGuard-design scope: standard\n' >> "$case_dir/home/data/task-x1/brief.md"
+        printf '# Standard plan\n' > "$case_dir/home/data/task-x1/case-plan.md" ;;
+      exempt-p12)
+        printf '\n## Firstmate spec\nGuard-design scope: exempt-p12\n' >> "$case_dir/home/data/task-x1/brief.md" ;;
+      fenced-intent)
+        cat > "$case_dir/home/data/task-x1/brief.md" <<'MD'
+# Brief
+## Captain's intent
+Guard-design scope: strict
+## Firstmate spec
+```text
+Guard-design scope: strict
+```
+## Definition Of Done (task)
+G1 fixture item.
+## How You're Graded
+Graded.
+MD
+        ;;
+    esac
+    FM_GUARD_READINESS_CONFIG="$cfg" auto_step "$case_dir"
+    auto_wait "$case_dir"
+    expect_code 1 "$(auto_calls "$case_dir")" "R2($scenario): out-of-scope task must dispatch normally"
+  done
+
+  # R3: Closure re-review (prior_fail present) is NOT blocked by pre-review readiness gate.
+  case_dir=$(auto_case gr-r3-closure)
+  cfg="$case_dir/guard-cfg.md"; printf '# cfg\n' > "$cfg"
+  auto_mode "$case_dir" "$AUTO_SONNET" fail
+  FM_GUARD_READINESS_CONFIG="$cfg" auto_step "$case_dir"; auto_wait "$case_dir"; FM_GUARD_READINESS_CONFIG="$cfg" auto_step "$case_dir"
+  printf '\n## Firstmate spec\nGuard-design scope: strict\n' >> "$case_dir/home/data/task-x1/brief.md"
+  auto_mode "$case_dir" "$AUTO_SONNET" pass
+  auto_push "$case_dir"
+  FM_GUARD_READINESS_CONFIG="$cfg" auto_step "$case_dir"; auto_wait "$case_dir"
+  expect_code 2 "$(auto_calls "$case_dir")" "R3: closure re-review must not be blocked by pre-review readiness gate"
+
+  # R11: Corrupt stdout from fm-guard-readiness.py fails closed.
+  case_dir=$(auto_case gr-r11-corrupt)
+  AUTO_BIN="$case_dir/corrupt-bin"
+  cp -R "$ROOT/bin" "$AUTO_BIN"
+  cat > "$AUTO_BIN/fm-guard-readiness.py" <<'PY'
+#!/usr/bin/env python3
+print("not valid json")
+PY
+  chmod +x "$AUTO_BIN/fm-guard-readiness.py"
+  auto_step "$case_dir"
+  expect_code 0 "$(auto_calls "$case_dir")" "R11: corrupt readiness output must dispatch 0 readers"
+  case $(auto_state "$case_dir") in "held: review pack not built: guard readiness gate failed: unparseable output"*) ;;
+    *) fail "R11: expected fail-closed unparseable output hold, got: $(auto_state "$case_dir")" ;; esac
+  AUTO_BIN=
+
+  # R17(c) & R13(f): TOCTOU mutation between initial check and dispatch aborts with 0 readers (including brief flip from out-of-scope to strict).
+  for scenario in mutate-readiness flip-brief-strict; do
+    case_dir=$(auto_case "gr-r17c-$scenario")
+    cfg="$case_dir/guard-cfg.md"; printf '# cfg\n' > "$cfg"
+    base=$(cat "$case_dir/github-base"); h1=$(auto_sha "$case_dir" h1)
+    if [ "$scenario" = mutate-readiness ]; then
+      printf '\n## Firstmate spec\nGuard-design scope: strict\n' >> "$case_dir/home/data/task-x1/brief.md"
+      auto_write_strict_readiness "$case_dir" "$cfg" "$base" "$h1" "gpt-5.1-codex" "claude-sonnet-5-5"
+    fi
+    AUTO_BIN="$case_dir/toctou-bin"
+    cp -R "$ROOT/bin" "$AUTO_BIN"
+    mv "$AUTO_BIN/fm-review-diff.sh" "$AUTO_BIN/fm-review-diff.real.sh"
+    cat > "$AUTO_BIN/fm-review-diff.sh" <<SH
+#!/usr/bin/env bash
+if [ "$scenario" = mutate-readiness ]; then
+  printf ' ' >> "$case_dir/home/data/task-x1/readiness.json"
+else
+  printf '\n## Firstmate spec\nGuard-design scope: strict\n' >> "$case_dir/home/data/task-x1/brief.md"
+fi
+exec "$AUTO_BIN/fm-review-diff.real.sh" "\$@"
+SH
+    chmod +x "$AUTO_BIN/fm-review-diff.sh"
+    FM_GUARD_READINESS_CONFIG="$cfg" auto_step "$case_dir"
+    expect_code 0 "$(auto_calls "$case_dir")" "R17(c) $scenario: mid-pack mutation must abort dispatch (0 readers)"
+    case $(auto_state "$case_dir") in "held: review pack not built: guard readiness"*) ;;
+      *) fail "R17(c) $scenario: expected readiness TOCTOU hold, got: $(auto_state "$case_dir")" ;; esac
+    if [ "$scenario" = mutate-readiness ]; then
+      # R13(f) sensitivity control: removing the inputs_sha256 comparison allows dispatch to proceed on the mutated input!
+      python3 - "$AUTO_BIN/fm-pr-auto-review.py" <<'PY2' || fail "plant R13(f) fault"
+import sys
+p = sys.argv[1]
+t = open(p).read()
+needle = 'if readiness_second["inputs_sha256"] != readiness_first["inputs_sha256"]:'
+assert t.count(needle) == 1
+open(p, "w").write(t.replace(needle, 'if False:'))
+PY2
+      FM_GUARD_READINESS_CONFIG="$cfg" auto_step "$case_dir"; auto_wait "$case_dir"
+      expect_code 1 "$(auto_calls "$case_dir")" "R13(f) control: bypassing inputs_sha256 comparison must flip abort to dispatch"
+    fi
+    AUTO_BIN=
+  done
+  pass "R1/R2/R3/R11/R17(b,c)/R13(f) auto-review readiness gate, exemptions, closure preservation, fail-closed and TOCTOU hold"
+}
+
 pr_merge_test_cases=(
+test_auto_review_guard_readiness_gate
 test_auto_review_green_uncovered_pr_is_read_recorded_and_merged
 test_auto_review_scopes_closure_rereviews_and_caps_fail_loops
 test_auto_review_makes_no_request_when_the_pr_is_not_ready

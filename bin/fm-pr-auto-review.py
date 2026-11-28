@@ -822,16 +822,55 @@ def closure_pack_section(worktree, sha, review_dir, prior_fail):
     ])
 
 
+def check_guard_readiness(home, task, worktree, base, sha, author_families):
+    """Run bin/fm-guard-readiness.py --auto --json fail-closed; returns (result_dict, error_string)."""
+    record_dir = home.data / task
+    cmd = [
+        sys.executable, str(BIN / "fm-guard-readiness.py"), "check",
+        "--auto", "--json",
+        "--record-dir", str(record_dir),
+        "--repo-dir", str(worktree),
+        "--base", base,
+        "--head", sha,
+        "--brief", str(record_dir / "brief.md"),
+    ]
+    if author_families:
+        cmd.extend(["--derived-author-families", ",".join(sorted(author_families))])
+    cfg_override = os.environ.get("FM_GUARD_READINESS_CONFIG")
+    if cfg_override:
+        cmd.extend(["--config-file", cfg_override])
+    result = run(cmd, home)
+    try:
+        parsed = json.loads(result.stdout)
+    except ValueError:
+        detail = (result.stderr.strip() or result.stdout.strip() or f"exit {result.returncode}")[:200]
+        return None, f"guard readiness gate failed: unparseable output ({detail})"
+    if not isinstance(parsed, dict) or parsed.get("schema") != "fm-guard-readiness-result.v1":
+        return None, "guard readiness gate failed: invalid result schema"
+    if result.returncode != 0 or parsed.get("ok") is not True:
+        reasons = parsed.get("reasons") or [f"exit {result.returncode}"]
+        return parsed, f"guard readiness gate failed: {'; '.join(str(r) for r in reasons)[:300]}"
+    if not isinstance(parsed.get("inputs_sha256"), str) or not parsed["inputs_sha256"]:
+        return None, "guard readiness gate failed: missing inputs_sha256 digest"
+    return parsed, None
+
+
 def request_read(home, task, url, sha, base, side, meta, view, plan, model_id, covers, prior_fail=None):
     contract, absent = contract_text(home, task)
     if absent:
         return f"contract source missing: {', '.join(absent)}"
-    runner, _ = runner_path(home)
-    review_dir = home.root / f"{task}.d" / f"{sha[:12]}-{slug(model_id)}"
-    review_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     worktree, number = meta.get("worktree", ""), PR_URL.fullmatch(url).group(3)
     if not os.path.isabs(worktree):
         return "diff unavailable: the task records no absolute worktree"
+    author_families = {a["family"] for authors in (plan.get("groups") or {}).values() for a in authors if isinstance(a, dict) and a.get("family")}
+    readiness_first = None
+    if prior_fail is None:
+        readiness_first, problem = check_guard_readiness(home, task, worktree, base, sha, author_families)
+        if problem:
+            return problem
+    runner, _ = runner_path(home)
+    review_dir = home.root / f"{task}.d" / f"{sha[:12]}-{slug(model_id)}"
+    review_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     pulled = f"refs/fm-review/pull/{number}/head"
     run(["git", "-C", worktree, "update-ref", "-d", pulled])
     diff = run([str(BIN / "fm-review-diff.sh"), task], home)
@@ -849,6 +888,12 @@ def request_read(home, task, url, sha, base, side, meta, view, plan, model_id, c
     again = gh_view(url)
     if not again or again["headRefOid"] != sha:
         return "the head moved while the review pack was built"
+    if prior_fail is None:
+        readiness_second, problem = check_guard_readiness(home, task, worktree, base, sha, author_families)
+        if problem:
+            return problem
+        if readiness_second["inputs_sha256"] != readiness_first["inputs_sha256"]:
+            return "guard readiness inputs changed while the review pack was built"
     run_dir = review_dir.parent / (review_dir.name + ".run")
     run_dir.mkdir(mode=0o700, exist_ok=True)
     request = {"at": int(time.time()), "model": model_id, "dir": str(review_dir), "head": sha, "covers": covers,

@@ -1367,7 +1367,179 @@ test_carry_over_refuses_after_a_rewrite_was_itself_read() {
   pass "once a same-tree rewrite is itself read, updates of either sibling refuse until a reviewed head builds on both"
 }
 
+write_strict_readiness_dir() {  # <dir> <cfg> <base> <head> <author_model> <reviewer_model> <rel_file> <sym>
+  local dir=$1 cfg=$2 base=$3 head=$4 author=$5 reviewer=$6 rel_file=$7 sym=$8
+  local plan_sha design_sha cfg_sha
+  mkdir -p "$dir"
+  cfg_sha=$(sha256_of "$cfg")
+  cat > "$dir/brief.md" <<'MD'
+# Task
+## Firstmate spec
+Guard-design scope: strict
+MD
+  printf '# Design\nHarm: irreversible.\n' > "$dir/design.md"
+  cat > "$dir/case-plan.md" <<MD
+# Case plan
+
+## Contract criteria
+| ID | Criterion |
+|---|---|
+| C1 | Enforces guard |
+
+## Decision points
+| Decision ID | Location | Branch |
+|---|---|---|
+| D1 | \`$rel_file::$sym\` | Main guard check |
+
+## Required cases
+| Row | Source | Case |
+|---|---|---|
+| R1 | C1 | Guard pair |
+MD
+  plan_sha=$(sha256_of "$dir/case-plan.md")
+  design_sha=$(sha256_of "$dir/design.md")
+  printf '%s  case-plan.md\n' "$plan_sha" > "$dir/case-plan.sha256"
+  cat > "$dir/pre-code-check.md" <<MD
+Model: $reviewer
+Verdict: PASS
+Plan-SHA256: $plan_sha
+Design-SHA256: $design_sha
+MD
+  python3 - "$dir/case-plan.md" "$dir/case-plan.sha256" "$dir/design.md" "$dir/pre-code-check.md" <<'PY'
+import os, sys
+for p in sys.argv[1:]:
+    os.utime(p, (1600000000, 1600000000))
+PY
+  cat > "$dir/readiness.json" <<JSON
+{
+  "schema": "fm-guard-readiness.v1",
+  "tier": "strict",
+  "base_sha": "$base",
+  "head_sha": "$head",
+  "plan_sha256": "$plan_sha",
+  "config_sha256": "$cfg_sha",
+  "harm_record": "design.md:2",
+  "author_models": ["$author"],
+  "late_plan": false,
+  "late_plan_reason": "",
+  "pre_code_probe": {"command": "true", "observed": "ok"},
+  "criteria_trace": [{"id": "C1", "plan_row": "R1", "test_command": "bash t.sh", "observed": "ok - passed", "result": "pass"}],
+  "decision_point_faults": [{
+    "decision_id": "D1",
+    "location": "$rel_file::$sym",
+    "branch": "Main guard check",
+    "fault_kind": "malformed",
+    "test_command": "bash t.sh",
+    "result": "pass",
+    "control_command": "bash t-ctrl.sh",
+    "control_observed": "failed on bypass"
+  }]
+}
+JSON
+}
+
+test_verify_enforces_guard_readiness_and_cross_home_rules() {
+  # R15(a)-(g) and R13(e) sensitivity control.
+  local case_dir cfg out rc copy live base_head
+  # R15(a): Strict ship task without readiness refuses verify even with independent PASS;
+  # R15(e): captain-word still passes; R15(f): FAIL recording is never refused.
+  case_dir=$(make_case r15-strict-ship)
+  cfg="$case_dir/guard-cfg.md"
+  printf '# cfg\n' > "$cfg"
+  mkdir -p "$case_dir/home/data/task-x1"
+  printf '# Task\n## Firstmate spec\nGuard-design scope: strict\n' > "$case_dir/home/data/task-x1/brief.md"
+  record_review "$case_dir" "$HEAD1" FAIL sonnet '{"ship":["gpt-5.1"]}' >/dev/null \
+    || fail "R15(f): FAIL recording must never be refused"
+  record_review "$case_dir" "$HEAD1" PASS sonnet '{"ship":["gpt-5.1"]}' >/dev/null \
+    || fail "record independent PASS"
+  rc=0
+  out=$(FM_GUARD_READINESS_CONFIG="$cfg" run_verify "$case_dir" "$HEAD1" --json) || rc=$?
+  expect_code 1 "$rc" "R15(a): Strict ship without readiness must refuse verify: $out"
+  expect_not_qualified "$out" "guard readiness gate failed" "R15(a)"
+
+  # R13(e) sensitivity control: bypassing check_readiness_for_verify flips refusal to pass.
+  copy="$TMP_ROOT/r13e-no-readiness-bin"
+  cp -R "$ROOT/bin" "$copy"
+  python3 - "$copy/fm-review-record.py" <<'PY2' || fail "plant R13(e) fault"
+import sys
+p = sys.argv[1]
+t = open(p).read()
+needle = '    check_readiness_for_verify(home, task, base, read_head, derived_families)\n'
+assert t.count(needle) == 1
+open(p, "w").write(t.replace(needle, ''))
+PY2
+  rc=0
+  out=$(FM_GUARD_READINESS_CONFIG="$cfg" verify_with "$copy/fm-review-record.py" -- "$case_dir" "$HEAD1" "$BASE" --json) || rc=$?
+  expect_code 0 "$rc" "R13(e) control: bypassing verify readiness hook must flip refusal to pass: $out"
+
+  # R15(e): captain-word passes without readiness
+  record_word "$case_dir" "$HEAD1" 'Merge despite missing readiness.' >/dev/null || fail "record captain-word"
+  rc=0
+  out=$(FM_GUARD_READINESS_CONFIG="$cfg" run_verify "$case_dir" "$HEAD1") || rc=$?
+  expect_code 0 "$rc" "R15(e): captain-word must pass: $out"
+  assert_equals "review: captain-word" "$out" "R15(e) text"
+
+  # R15(b): cross-home kind=scout WITHOUT readiness_dir refuses EVEN IF landing-local standard brief is planted
+  case_dir=$(make_case r15-cross-home-no-fallback)
+  cfg="$case_dir/guard-cfg.md"
+  printf '# cfg\n' > "$cfg"
+  sed -i.bak 's/^kind=ship$/kind=scout/' "$case_dir/home/state/task-x1.meta"
+  mkdir -p "$case_dir/home/data/task-x1"
+  printf '# Task\n## Firstmate spec\nGuard-design scope: standard\n' > "$case_dir/home/data/task-x1/brief.md"
+  record_review "$case_dir" "$HEAD1" PASS sonnet '{"ship":["gpt-5.1"]}' >/dev/null || fail "record PASS"
+  rc=0
+  out=$(FM_GUARD_READINESS_CONFIG="$cfg" run_verify "$case_dir" "$HEAD1" --json) || rc=$?
+  expect_code 1 "$rc" "R15(b): cross-home kind=scout without readiness_dir must refuse even with planted local standard brief: $out"
+  expect_not_qualified "$out" "cross-home landing requires originating readiness_dir" "R15(b)"
+
+  # R15(c) & (d): kind=scout on Strict registry diff refuses without readiness_dir, passes with valid readiness_dir
+  case_dir=$(make_case r15-cross-home-strict)
+  cfg="$case_dir/guard-cfg.md"
+  printf '# cfg\n' > "$cfg"
+  mkdir -p "$case_dir/wt/docs/guards" "$case_dir/wt/bin"
+  printf '{"schema_version":1,"guards":[{"id":"g1","tier":"B","harm":"irreversible"}]}\n' > "$case_dir/wt/docs/guards/registry.json"
+  printf 'def guard_fn():\n    return True\n' > "$case_dir/wt/bin/g.py"
+  git -C "$case_dir/wt" add docs/guards/registry.json bin/g.py
+  git -C "$case_dir/wt" -c user.name='Firstmate Tests' -c user.email='tests@example.invalid' commit -q -m 'add strict guard'
+  base_head=$(git -C "$case_dir/wt" rev-parse HEAD)
+  sed -i.bak 's/^kind=ship$/kind=scout/' "$case_dir/home/state/task-x1.meta"
+  record_review "$case_dir" "$base_head" PASS sonnet '{"ship":["gpt-5.1"]}' >/dev/null || fail "record PASS"
+  rc=0
+  out=$(FM_GUARD_READINESS_CONFIG="$cfg" run_verify "$case_dir" "$base_head" --json) || rc=$?
+  expect_code 1 "$rc" "R15(c): kind=scout on Strict registry diff without readiness_dir must refuse: $out"
+  expect_not_qualified "$out" "guard readiness gate failed" "R15(c)"
+  write_strict_readiness_dir "$case_dir/external-rec" "$cfg" "$BASE" "$base_head" "gpt-5.1" "claude-sonnet-5-5" "bin/g.py" "guard_fn"
+  printf 'readiness_dir=%s\n' "$case_dir/external-rec" >> "$case_dir/home/state/task-x1.meta"
+  rc=0
+  out=$(FM_GUARD_READINESS_CONFIG="$cfg" run_verify "$case_dir" "$base_head" --json) || rc=$?
+  expect_code 0 "$rc" "R15(d): kind=scout with valid readiness_dir must pass: $out"
+
+  # R15(g): clean base-update carry-over with readiness.json bound to R + merge_base passes at live head H
+  case_dir=$(make_carry_case r15-carry)
+  cfg="$case_dir/guard-cfg.md"
+  printf '# cfg\n' > "$cfg"
+  cgit "$case_dir" checkout -q pr
+  mkdir -p "$case_dir/wt/bin"
+  printf 'def carried_fn():\n    return True\n' > "$case_dir/wt/bin/carried.py"
+  cgit "$case_dir" add bin/carried.py
+  cgit "$case_dir" commit -q -m 'add carried guard'
+  REVIEWED=$(cgit "$case_dir" rev-parse HEAD)
+  TRUNK=$(cgit "$case_dir" rev-parse trunk)
+  BASE=$(cgit "$case_dir" merge-base "$TRUNK" "$REVIEWED")
+  write_strict_readiness_dir "$case_dir/home/data/task-x1" "$cfg" "$BASE" "$REVIEWED" "gpt-5.1" "claude-sonnet-5-5" "bin/carried.py" "carried_fn"
+  record_review "$case_dir" "$REVIEWED" PASS sonnet '{"ship":["gpt-5.1"]}' >/dev/null || fail "record PASS at R"
+  live=$(merge_trunk_into_pr "$case_dir")
+  rc=0
+  out=$(FM_GUARD_READINESS_CONFIG="$cfg" verify_on "$case_dir" "$live" "$TRUNK" --json) || rc=$?
+  expect_code 0 "$rc" "R15(g): carry-over with readiness bound to R must pass at H: $out"
+  # shellcheck disable=SC2016
+  "$JQ_BIN" -e --arg r "$REVIEWED" '.ok == true and .carried_from == $r' <<<"$out" >/dev/null \
+    || fail "R15(g): expected carried_from == R, got: $out"
+  pass "R15 verify enforces Strict readiness, rejects cross-home fallback, preserves captain-word/FAIL/carry-over, and R13(e) proves enforcement"
+}
+
 fm_test_run_cases \
+  test_verify_enforces_guard_readiness_and_cross_home_rules \
   test_carry_over_ignores_global_config_and_global_attributes \
   test_carry_over_scratch_lives_beside_the_review_records \
   test_carry_over_sweeps_dead_pid_scratch_and_keeps_live_scratch \
