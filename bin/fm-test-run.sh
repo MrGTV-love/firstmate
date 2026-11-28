@@ -374,9 +374,10 @@ PORTABLE_SERIAL_DEFAULT_WEIGHT_MS=45000
 # now split into separately packed groups (docs/fm-test-portable-shards.md,
 # "Split watch-triage-waits and control-relaunch").
 # The shard count is the fewest that pass and leave lane slack of at least one
-# target. The 2026-10-29 hint refresh set twenty-five shards; moving the
-# concurrent-safe families to the portable family-parallel lane left 216 serial
-# members whose hints and defaults sum to 11582904 ms, and twelve shards pack at
+# target. The 2026-10-29 hint refresh set twenty-five shards (and #480 briefly
+# expanded the unsplit serial lane to twenty-seven); moving the concurrent-safe
+# families to the portable family-parallel lane left 216 serial members whose
+# hints and defaults sum to 11582904 ms, and twelve shards pack at
 # serial_max_ms 965405 ms (docs/fm-test-portable-shards.md, "Portable serial CI
 # shards").
 PORTABLE_SERIAL_MAX_WEIGHT_MS=1200000
