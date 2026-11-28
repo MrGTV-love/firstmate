@@ -255,6 +255,21 @@ MD
   expect_code 0 "$rc" "4-backtick fenced and Captain's intent strict lines must stay out of scope: $out"
   expect_ok "$out" false "r4 ignored"
 
+  # Indented 4-space code block with ```` and ``` must NOT be treated as a fence (D1 regression check)
+  make_ready_fixture r4-indented-fence ''
+  rm -f "$REC/readiness.json"
+  cat > "$REC/brief.md" <<'MD'
+# Task
+## Firstmate spec
+    ````
+    ```
+
+Guard-design scope: strict
+MD
+  rc=0; out=$(run_gate --auto) || rc=$?
+  expect_code 1 "$rc" "indented 4-space code markers must not hide real Guard-design scope: strict"
+  expect_refused "$out" "readiness.json unavailable" "r4 indented fence"
+
   # Empty Guard-design scope: must refuse fail-closed (Finding 4)
   make_ready_fixture r4-empty-scope 'Guard-design scope:'
   rm -f "$REC/readiness.json"
@@ -262,7 +277,7 @@ MD
   expect_code 1 "$rc" "empty Guard-design scope line must refuse"
   expect_refused "$out" "has no value" "r4 empty scope"
 
-  # Duplicate guard IDs / malformed guards in registry.json must refuse fail-closed (Finding 4)
+  # Duplicate guard IDs / missing harm or tier in registry.json must refuse fail-closed (Finding 4)
   make_ready_fixture r4-dup-reg ''
   rm -f "$REC/readiness.json"
   cat > "$REPO/docs/guards/registry.json" <<'JSON'
@@ -276,26 +291,54 @@ JSON
   expect_code 1 "$rc" "duplicate guard id in registry.json must refuse"
   expect_refused "$out" "duplicate guard id" "r4 dup reg"
 
-  # Malformed inventory row in case-plan.md must refuse instead of being skipped (Finding 5)
-  make_ready_fixture r4-bad-row
-  python3 - "$REC/case-plan.md" <<'PY'
+  make_ready_fixture r4-missing-harm-reg ''
+  rm -f "$REC/readiness.json"
+  cat > "$REPO/docs/guards/registry.json" <<'JSON'
+{"schema_version":1,"guards":[{"id":"g-missing-harm","tier":"B"}]}
+JSON
+  rgit "$REPO" add docs/guards/registry.json
+  GIT_AUTHOR_DATE='1700001100 +0000' GIT_COMMITTER_DATE='1700001100 +0000' \
+    rgit "$REPO" commit -q -m 'missing harm classification'
+  HEAD=$(rgit "$REPO" rev-parse HEAD)
+  rc=0; out=$(run_gate --auto) || rc=$?
+  expect_code 1 "$rc" "registry guard missing harm must refuse fail-closed"
+  expect_refused "$out" "missing or invalid harm" "r4 missing harm"
+
+  # Malformed inventory rows (outer pipe, missing trailing pipe, and double leading pipe empty cell) must refuse (Finding 5)
+  for bad_row_kind in bad-id no-trailing-pipe untraced-no-trailing double-leading-pipe; do
+    make_ready_fixture "r4-row-$bad_row_kind"
+    python3 - "$REC/case-plan.md" "$bad_row_kind" <<'PY'
 import sys
-p = sys.argv[1]
+p, kind = sys.argv[1], sys.argv[2]
 t = open(p).read()
-t = t.replace("| C2 | check_b enforces strict bound |", "| C2 | check_b enforces strict bound |\n| bad id | malformed row |")
+if kind == "bad-id":
+    t = t.replace("| C2 | check_b enforces strict bound |", "| C2 | check_b enforces strict bound |\n| bad id | malformed row |")
+elif kind == "no-trailing-pipe":
+    t = t.replace("| C2 | check_b enforces strict bound |", "| C2 | check_b enforces strict bound |\n| bad id | uncovered criterion")
+elif kind == "untraced-no-trailing":
+    t = t.replace("| C2 | check_b enforces strict bound |", "| C2 | check_b enforces strict bound |\n| C3 | uncovered criterion")
+elif kind == "double-leading-pipe":
+    orig = t
+    t = t.replace("| R2 | C2 | check_b negative vs positive |", "| R2 | C2 | check_b negative vs positive |\n||R1|uncovered case|")
+    assert t != orig, "expected R2 row needle in fixture"
 open(p, "w").write(t)
 PY
-  local ps_bad
-  ps_bad=$(sha256_of "$REC/case-plan.md")
-  printf '%s  case-plan.md\n' "$ps_bad" > "$REC/case-plan.sha256"
-  sed -i.bak "s/^Plan-SHA256:.*/Plan-SHA256: $ps_bad/" "$REC/pre-code-check.md"
-  set_mtime "$REC/case-plan.sha256" 1700000500
-  set_mtime "$REC/pre-code-check.md" 1700000600
-  "$JQ_BIN" --arg p "$ps_bad" '.plan_sha256 = $p' "$REC/readiness.json" > "$REC/r.tmp" && mv "$REC/r.tmp" "$REC/readiness.json"
-  rc=0; out=$(run_gate --auto) || rc=$?
-  expect_code 1 "$rc" "malformed criteria table row must refuse"
-  expect_refused "$out" "has invalid ID" "r4 malformed row"
-  pass "R4 scope conflicts, empty/invalid tokens, registry duplicates, malformed rows, and 4-backtick fences hold"
+    local ps_bad
+    ps_bad=$(sha256_of "$REC/case-plan.md")
+    printf '%s  case-plan.md\n' "$ps_bad" > "$REC/case-plan.sha256"
+    sed -i.bak "s/^Plan-SHA256:.*/Plan-SHA256: $ps_bad/" "$REC/pre-code-check.md"
+    set_mtime "$REC/case-plan.sha256" 1700000500
+    set_mtime "$REC/pre-code-check.md" 1700000600
+    "$JQ_BIN" --arg p "$ps_bad" '.plan_sha256 = $p' "$REC/readiness.json" > "$REC/r.tmp" && mv "$REC/r.tmp" "$REC/readiness.json"
+    rc=0; out=$(run_gate --auto) || rc=$?
+    expect_code 1 "$rc" "row shape $bad_row_kind must refuse"
+    if [ "$bad_row_kind" = "untraced-no-trailing" ]; then
+      expect_refused "$out" "omits declared contract criteria: C3" "r4 $bad_row_kind"
+    else
+      expect_refused "$out" "has invalid ID" "r4 $bad_row_kind"
+    fi
+  done
+  pass "R4 scope conflicts, indented fences, empty/invalid tokens, registry validation, and table row boundaries hold"
 }
 
 test_hash_missing_symlink_and_config_digest_refuse() {

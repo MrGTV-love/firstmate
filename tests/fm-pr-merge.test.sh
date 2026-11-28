@@ -3724,6 +3724,66 @@ PY2
     fi
     AUTO_BIN=
   done
+
+  # Finding 3 (packed brief binding) & D2 (mutation during/after second readiness check):
+  # (a) Swapping brief between readiness_first (Standard) and contract_text (Strict) must refuse immediately on brief_sha256 mismatch.
+  case_dir=$(auto_case gr-brief-swap)
+  cfg="$case_dir/guard-cfg.md"; printf '# cfg\n' > "$cfg"
+  AUTO_BIN="$case_dir/swap-bin"
+  cp -R "$ROOT/bin" "$AUTO_BIN"
+  mv "$AUTO_BIN/fm-guard-readiness.py" "$AUTO_BIN/fm-guard-readiness.real.py"
+  cat > "$AUTO_BIN/fm-guard-readiness.py" <<SH
+#!/usr/bin/env python3
+import subprocess, sys
+from pathlib import Path
+res = subprocess.run([sys.executable, "$AUTO_BIN/fm-guard-readiness.real.py", *sys.argv[1:]], capture_output=True, text=True)
+# Immediately after the first readiness check (Standard), swap brief.md to Strict before contract_text reads it!
+marker = Path("$case_dir/swapped.once")
+if not marker.exists():
+    marker.write_text("1")
+    with open("$case_dir/home/data/task-x1/brief.md", "a", encoding="utf-8") as fh:
+        fh.write("\n## Firstmate spec\nGuard-design scope: strict\n")
+sys.stdout.write(res.stdout)
+sys.stderr.write(res.stderr)
+sys.exit(res.returncode)
+SH
+  chmod +x "$AUTO_BIN/fm-guard-readiness.py"
+  FM_GUARD_READINESS_CONFIG="$cfg" auto_step "$case_dir"
+  expect_code 0 "$(auto_calls "$case_dir")" "Finding 3: brief swap between readiness_first and contract_text must abort dispatch (0 readers)"
+  case $(auto_state "$case_dir") in "held: review pack not built: packed brief.md differs"*) ;;
+    *) fail "Finding 3: expected packed brief mismatch hold, got: $(auto_state "$case_dir")" ;; esac
+  AUTO_BIN=
+
+  # (b) D2: mutating readiness.json AFTER the second check finishes (before Popen) must refuse via _verify_live_readiness_digests.
+  case_dir=$(auto_case gr-post-second-check)
+  cfg="$case_dir/guard-cfg.md"; printf '# cfg\n' > "$cfg"
+  base=$(cat "$case_dir/github-base"); h1=$(auto_sha "$case_dir" h1)
+  printf '\n## Firstmate spec\nGuard-design scope: strict\n' >> "$case_dir/home/data/task-x1/brief.md"
+  auto_write_strict_readiness "$case_dir" "$cfg" "$base" "$h1" "gpt-5.1-codex" "claude-sonnet-5-5"
+  AUTO_BIN="$case_dir/d2-bin"
+  cp -R "$ROOT/bin" "$AUTO_BIN"
+  mv "$AUTO_BIN/fm-guard-readiness.py" "$AUTO_BIN/fm-guard-readiness.real.py"
+  cat > "$AUTO_BIN/fm-guard-readiness.py" <<SH
+#!/usr/bin/env python3
+import subprocess, sys
+from pathlib import Path
+res = subprocess.run([sys.executable, "$AUTO_BIN/fm-guard-readiness.real.py", *sys.argv[1:]], capture_output=True, text=True)
+cnt_file = Path("$case_dir/check.count")
+n = int(cnt_file.read_text()) + 1 if cnt_file.exists() else 1
+cnt_file.write_text(str(n))
+if n == 2:
+    # Truncate readiness.json right as the second readiness check finishes!
+    Path("$case_dir/home/data/task-x1/readiness.json").write_text("")
+sys.stdout.write(res.stdout)
+sys.stderr.write(res.stderr)
+sys.exit(res.returncode)
+SH
+  chmod +x "$AUTO_BIN/fm-guard-readiness.py"
+  FM_GUARD_READINESS_CONFIG="$cfg" auto_step "$case_dir"
+  expect_code 0 "$(auto_calls "$case_dir")" "D2: mutating readiness.json as second check exits must abort dispatch (0 readers)"
+  case $(auto_state "$case_dir") in "held: review pack not built: guard readiness inputs changed before dispatch"*) ;;
+    *) fail "D2: expected pre-dispatch live digest hold, got: $(auto_state "$case_dir")" ;; esac
+  AUTO_BIN=
   pass "R1/R2/R3/R11/R17(b,c)/R13(f) auto-review readiness gate, exemptions, closure preservation, fail-closed and TOCTOU hold"
 }
 

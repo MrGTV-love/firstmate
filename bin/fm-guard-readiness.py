@@ -143,25 +143,27 @@ def snapshot_input(path):
 
 
 def iter_unfenced_lines(text):
-    """Yield (line_no, stripped_line, current_h2_lower) outside Markdown code fences."""
+    """Yield (line_no, raw_line, current_h2_lower) outside CommonMark Markdown code fences."""
     in_fence = None  # (char, length)
     h2 = ""
     for lineno, raw in enumerate(text.splitlines(), 1):
         line = raw.rstrip("\r\n")
         stripped = line.strip()
-        fence = re.match(r"^(`{3,}|~{3,})", stripped)
-        if fence:
-            marker_str = fence.group(1)
-            marker_ch, marker_len = marker_str[0], len(marker_str)
-            if in_fence is None:
-                in_fence = (marker_ch, marker_len)
+        if in_fence is None:
+            # CommonMark 4.5: code fences allow 0-3 leading spaces (4+ spaces is indented code).
+            open_bt = re.match(r"^ {0,3}(`{3,})[^`]*$", line)
+            open_ti = re.match(r"^ {0,3}(~{3,}).*$", line)
+            fence = open_bt or open_ti
+            if fence:
+                marker_str = fence.group(1)
+                in_fence = (marker_str[0], len(marker_str))
                 continue
-            if in_fence[0] == marker_ch and marker_len >= in_fence[1] and re.fullmatch(re.escape(marker_ch) + r"{3,}", stripped):
-                in_fence = None
-                continue
-            # A shorter or different marker inside an open fence is literal code content.
-            continue
-        if in_fence is not None:
+        else:
+            close_m = re.match(r"^ {0,3}(`{3,}|~{3,})[ \t]*$", line)
+            if close_m:
+                marker_str = close_m.group(1)
+                if marker_str[0] == in_fence[0] and len(marker_str) >= in_fence[1]:
+                    in_fence = None
             continue
         if stripped.startswith("## "):
             h2 = stripped[3:].strip().lower()
@@ -249,19 +251,43 @@ def registry_has_strict_diff(repo_dir, merge_base, head):
                         base_guards[entry["id"]] = entry
         except (ValueError, TypeError, AttributeError):
             base_guards = {}
+    valid_harms = {"irreversible", "reversible"}
+    valid_tiers = {"A", "B", "C"}
     for gid, entry in head_guards.items():
         if base_guards.get(gid) == entry:
             continue
-        if str(entry.get("harm", "")).lower() == "irreversible" or str(entry.get("tier", "")).upper() == "A":
+        harm_raw = entry.get("harm")
+        tier_raw = entry.get("tier")
+        if not isinstance(harm_raw, str) or harm_raw.strip().lower() not in valid_harms:
+            return True, f"modified docs/guards/registry.json guard {gid!r} has missing or invalid harm classification {harm_raw!r}"
+        if not isinstance(tier_raw, str) or tier_raw.strip().upper() not in valid_tiers:
+            return True, f"modified docs/guards/registry.json guard {gid!r} has missing or invalid tier classification {tier_raw!r}"
+        if harm_raw.strip().lower() == "irreversible" or tier_raw.strip().upper() == "A":
+            return True, None
+    for gid, bentry in base_guards.items():
+        if gid in head_guards:
+            continue
+        bharm = bentry.get("harm")
+        btier = bentry.get("tier")
+        if (isinstance(bharm, str) and bharm.strip().lower() == "irreversible") or (isinstance(btier, str) and btier.strip().upper() == "A"):
             return True, None
     return False, None
 
 
-def resolve_scope_cross_home(require_brief_or_scope, brief_exists):
-    """Cross-home non-ship records require an originating brief or an explicit non-Strict scope."""
+def resolve_scope_cross_home(require_brief_or_scope, brief_snap):
+    """Cross-home non-ship records require a non-empty originating brief or an explicit non-Strict scope."""
     if not require_brief_or_scope:
         return None, None
+    brief_exists, brief_raw, _, brief_exc, _ = brief_snap
     if brief_exists:
+        if brief_exc is not None or brief_raw is None:
+            return "invalid", f"cross-home landing originating brief.md is unreadable: {brief_exc}"
+        try:
+            brief_text = brief_raw.decode("utf-8")
+        except UnicodeError as uexc:
+            return "invalid", f"cross-home landing originating brief.md is unreadable: {uexc}"
+        if not brief_text.strip():
+            return "invalid", "cross-home landing originating brief.md is empty; provide a non-empty originating brief or omit it with explicit guard_design_scope=standard|exempt-p12"
         return None, None
     if require_brief_or_scope == "__missing__":
         return "invalid", "cross-home landing requires originating readiness_dir or explicit guard_design_scope=standard|exempt-p12"
@@ -524,6 +550,16 @@ def verify_reviewer_independence(reviewer_models, declared_authors, derived_auth
     return reasons
 
 
+def _split_markdown_row(stripped):
+    """Split one GFM table row preserving empty leading/trailing cells (strips at most one outer pipe each side)."""
+    s = stripped
+    if s.startswith("|"):
+        s = s[1:]
+    if s.endswith("|"):
+        s = s[:-1]
+    return [c.strip().strip("`") for c in s.split("|")]
+
+
 def parse_markdown_table(text, heading_lower):
     """Return list of cell-lists for the first Markdown table under `## <heading_lower>`."""
     rows = []
@@ -540,19 +576,22 @@ def parse_markdown_table(text, heading_lower):
             continue
         if not in_section:
             continue
-        if not stripped.startswith("|") or not stripped.endswith("|"):
+        if not stripped or stripped.startswith("#") or "|" not in stripped:
             if seen_sep:
                 break
+            if seen_header:
+                seen_header = False
             continue
-        cells = [c.strip().strip("`") for c in stripped.strip("|").split("|")]
+        cells = _split_markdown_row(stripped)
         if not seen_header:
             seen_header = True
             continue
         if not seen_sep:
-            if all(re.fullmatch(r":?-{3,}:?", c.replace(" ", "")) for c in cells if c != ""):
+            if cells and all(re.fullmatch(r":?-{3,}:?", c.replace(" ", "")) for c in cells):
                 seen_sep = True
                 continue
-            break
+            seen_header = False
+            continue
         rows.append(cells)
     return rows
 
@@ -728,6 +767,15 @@ def run_check(args):
     readiness_path = record_dir / "readiness.json"
 
     # Snapshot every input ONCE so inputs_sha256 strictly hashes the exact bytes validated.
+    input_paths = {
+        "brief": brief_path,
+        "case_plan": plan_path,
+        "case_plan_sha": sha_path,
+        "design": design_path,
+        "pre_code_check": pre_check_path,
+        "readiness": readiness_path,
+        "config": config_path,
+    }
     brief_snap = snapshot_input(brief_path)
     plan_snap = snapshot_input(plan_path)
     sha_snap = snapshot_input(sha_path)
@@ -735,27 +783,39 @@ def run_check(args):
     pre_check_snap = snapshot_input(pre_check_path)
     readiness_snap = snapshot_input(readiness_path)
     config_snap = snapshot_input(config_path)
+    start_digests = {
+        "brief": brief_snap[4],
+        "case_plan": plan_snap[4],
+        "case_plan_sha": sha_snap[4],
+        "design": design_snap[4],
+        "pre_code_check": pre_check_snap[4],
+        "readiness": readiness_snap[4],
+        "config": config_snap[4],
+    }
 
     def build_result(ok, in_scope, reasons, plan_sha="", readiness_sha=""):
-        vec = {
-            "in_scope": in_scope,
-            "brief": brief_snap[4],
-            "case_plan": plan_snap[4],
-            "case_plan_sha": sha_snap[4],
-            "design": design_snap[4],
-            "pre_code_check": pre_check_snap[4],
-            "readiness": readiness_snap[4],
-            "config": config_snap[4],
-        }
+        final_ok = ok
+        final_reasons = list(reasons)
+        if final_ok:
+            # Verify no readiness input changed during validation (closes intra-check TOCTOU).
+            changed = [name for name, path in input_paths.items() if snapshot_input(path)[4] != start_digests[name]]
+            if changed:
+                final_ok = False
+                final_reasons.append(f"guard readiness input changed during validation: {', '.join(sorted(changed))}")
+        vec = dict(start_digests)
+        vec["in_scope"] = in_scope
         inputs_sha = hashlib.sha256(json.dumps(vec, sort_keys=True, separators=(",", ":")).encode("ascii")).hexdigest()
         return {
             "schema": "fm-guard-readiness-result.v1",
-            "ok": ok,
+            "ok": final_ok,
             "in_scope": in_scope,
-            "reasons": reasons,
+            "reasons": final_reasons,
             "plan_sha256": plan_sha,
             "readiness_sha256": readiness_sha,
+            "brief_sha256": brief_snap[4],
             "inputs_sha256": inputs_sha,
+            "input_digests": start_digests,
+            "config_path": str(config_path),
         }
 
     # Validate git commits and compute merge_base and earliest commit author time.
@@ -771,7 +831,7 @@ def run_check(args):
     in_scope = True
     if args.auto:
         brief_exists = brief_snap[0]
-        xh_scope, xh_err = resolve_scope_cross_home(args.require_brief_or_scope, brief_exists)
+        xh_scope, xh_err = resolve_scope_cross_home(args.require_brief_or_scope, brief_snap)
         if xh_err:
             return build_result(False, True, [xh_err])
         brief_scope, brief_err = parse_brief_scope(brief_path, snap=brief_snap) if brief_exists else (None, None)

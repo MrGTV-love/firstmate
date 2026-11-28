@@ -107,6 +107,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import time
@@ -677,18 +678,73 @@ def brief_dod(brief):
     return True, span, pointer.strip()
 
 
-def contract_text(home, task):
-    """(text, absent): the brief, its Definition Of Done and every steering message, which is what the reader judges against.
+def _snapshot_digest(path):
+    """Return sha256 hex of a regular non-symlink file, 'absent' if missing, or 'unreadable' on symlink/error."""
+    p = Path(path)
+    if not os.path.lexists(str(p)):
+        return "absent"
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(str(p), flags)
+    except OSError:
+        return "unreadable"
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            return "unreadable"
+        with os.fdopen(fd, "rb", closefd=True) as fh:
+            data = fh.read()
+        return hashlib.sha256(data).hexdigest()
+    except OSError:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        return "unreadable"
 
-    absent names each required source that is missing or empty: the brief, at least one Definition Of
-    Done and the file a DoD pointer names. A Definition Of Done is the brief's own section, or the file
-    its unfenced in-section `DoD file: <absolute path>` line names (which then replaces the section, as
-    bin/fm-dod-lib.sh reads it), or data/dod/<task>.md. A pointer outside data/ is never read.
-    Steering messages are optional.
-    """
+
+def _verify_live_readiness_digests(record_dir, readiness_result):
+    """Verify every live readiness input on disk still matches the validated input_digests."""
+    expected = readiness_result.get("input_digests")
+    config_path = readiness_result.get("config_path")
+    if not isinstance(expected, dict) or not config_path:
+        return "guard readiness gate failed: missing input_digests or config_path"
+    paths = {
+        "brief": record_dir / "brief.md",
+        "case_plan": record_dir / "case-plan.md",
+        "case_plan_sha": record_dir / "case-plan.sha256",
+        "design": record_dir / "design.md",
+        "pre_code_check": record_dir / "pre-code-check.md",
+        "readiness": record_dir / "readiness.json",
+        "config": Path(config_path),
+    }
+    changed = [name for name, p in paths.items() if _snapshot_digest(p) != expected.get(name)]
+    if changed:
+        return f"guard readiness inputs changed before dispatch: {', '.join(sorted(changed))}"
+    return None
+
+
+def contract_text_with_brief(home, task):
+    """(text, absent, brief_sha): same as contract_text plus exact sha256 of the packed brief.md bytes."""
     brief = home.data / task / "brief.md"
     data_root = Path(os.path.realpath(home.data))
-    text = brief.read_text(encoding="utf-8", errors="replace") if brief.is_file() else ""
+    brief_sha = "absent"
+    text = ""
+    if os.path.lexists(str(brief)):
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+        try:
+            fd = os.open(str(brief), flags)
+            st = os.fstat(fd)
+            if stat.S_ISREG(st.st_mode):
+                with os.fdopen(fd, "rb", closefd=True) as fh:
+                    raw = fh.read()
+                brief_sha = hashlib.sha256(raw).hexdigest()
+                text = raw.decode("utf-8", errors="replace")
+            else:
+                os.close(fd)
+                brief_sha = "unreadable"
+        except OSError:
+            brief_sha = "unreadable"
     parts, absent, dod, pointer, seen = [], [], False, "", set()
     sources = [(f"dod/{task}.md", home.data / "dod" / f"{task}.md")]
     if text.strip():
@@ -721,7 +777,20 @@ def contract_text(home, task):
         for message in sorted(folder.glob("*.msg")) if folder.is_dir() else []:
             body = message.read_text(encoding="utf-8", errors="replace").split("\n--\n", 1)[-1]
             parts.append(f"## Main ruling {message.name}\n{body}")
-    return "\n\n".join(parts), absent
+    return "\n\n".join(parts), absent, brief_sha
+
+
+def contract_text(home, task):
+    """(text, absent): the brief, its Definition Of Done and every steering message, which is what the reader judges against.
+
+    absent names each required source that is missing or empty: the brief, at least one Definition Of
+    Done and the file a DoD pointer names. A Definition Of Done is the brief's own section, or the file
+    its unfenced in-section `DoD file: <absolute path>` line names (which then replaces the section, as
+    bin/fm-dod-lib.sh reads it), or data/dod/<task>.md. A pointer outside data/ is never read.
+    Steering messages are optional.
+    """
+    text, absent, _ = contract_text_with_brief(home, task)
+    return text, absent
 
 
 def ci_text(sha, view):
@@ -865,9 +934,11 @@ def request_read(home, task, url, sha, base, side, meta, view, plan, model_id, c
         readiness_first, problem = check_guard_readiness(home, task, worktree, base, sha, author_families)
         if problem:
             return problem
-    contract, absent = contract_text(home, task)
+    contract, absent, packed_brief_sha = contract_text_with_brief(home, task)
     if absent:
         return f"contract source missing: {', '.join(absent)}"
+    if readiness_first is not None and packed_brief_sha != readiness_first.get("brief_sha256"):
+        return "packed brief.md differs from the brief validated by guard readiness"
     contract_base = contract
     runner, _ = runner_path(home)
     review_dir = home.root / f"{task}.d" / f"{sha[:12]}-{slug(model_id)}"
@@ -895,9 +966,14 @@ def request_read(home, task, url, sha, base, side, meta, view, plan, model_id, c
             return problem
         if readiness_second["inputs_sha256"] != readiness_first["inputs_sha256"]:
             return "guard readiness inputs changed while the review pack was built"
-        contract_after, absent_after = contract_text(home, task)
-        if absent_after or contract_after != contract_base:
+        if readiness_second.get("brief_sha256") != packed_brief_sha:
+            return "packed brief.md differs from the brief validated by guard readiness"
+        contract_after, absent_after, brief_sha_after = contract_text_with_brief(home, task)
+        if absent_after or contract_after != contract_base or brief_sha_after != packed_brief_sha:
             return "contract sources changed while the review pack was built"
+        live_err = _verify_live_readiness_digests(home.data / task, readiness_second)
+        if live_err:
+            return live_err
     run_dir = review_dir.parent / (review_dir.name + ".run")
     run_dir.mkdir(mode=0o700, exist_ok=True)
     request = {"at": int(time.time()), "model": model_id, "dir": str(review_dir), "head": sha, "covers": covers,
