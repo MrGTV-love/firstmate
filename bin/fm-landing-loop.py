@@ -1327,16 +1327,22 @@ def cmd_train(home, repo_filter=None, prs_csv=None, max_members=5,
         original_ref = worktree_branch(worktree) or run(
             ["git", "-C", worktree, "rev-parse", "--verify", "--quiet", "HEAD"], timeout=GIT_TIMEOUT
         ).stdout.strip()
-        def abandon_build():
+        def abandon_build(expected_oid=None):
             # Disable hooks during rollback so a failing post-checkout hook cannot block restoring original_ref.
             if original_ref:
                 run(["git", "-C", worktree, "-c", f"core.hooksPath={os.devnull}", "checkout", "--quiet", original_ref], timeout=GIT_TIMEOUT)
-            if run(["git", "-C", worktree, "show-ref", "--verify", "--quiet", f"refs/heads/{branch}"], timeout=GIT_TIMEOUT).returncode == 0:
+            if expected_oid:
+                run(["git", "-C", worktree, "update-ref", "-d", f"refs/heads/{branch}", expected_oid], timeout=GIT_TIMEOUT)
+            elif run(["git", "-C", worktree, "show-ref", "--verify", "--quiet", f"refs/heads/{branch}"], timeout=GIT_TIMEOUT).returncode == 0:
                 run(["git", "-C", worktree, "branch", "-D", branch], timeout=GIT_TIMEOUT)
 
         co = run(["git", "-C", worktree, "checkout", "-b", branch, base_tip], timeout=GIT_TIMEOUT)
         if co.returncode != 0:
-            abandon_build()
+            # Roll back only when checkout -b actually created and switched HEAD onto branch
+            # (e.g. a failing post-checkout hook); if another process raced and created branch
+            # before checkout -b ran, HEAD never moved onto it and that ref must stay intact.
+            if worktree_branch(worktree) == branch:
+                abandon_build(expected_oid=base_tip)
             print(f"error: could not checkout {branch} at {base_tip}: {co.stderr.strip()}", file=sys.stderr)
             return 1
         for member in selected:

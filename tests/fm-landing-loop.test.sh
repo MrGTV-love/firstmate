@@ -595,7 +595,46 @@ JSON
   ! git -C "$wt" show-ref --verify --quiet refs/heads/fm/train-batch-3 || fail "failed post-checkout must delete the newly created branch"
   PATH="$shim:$PATH" FM_HOME="$home" python3 "$LOOP" train --repo example/repo --prs 201,202 --worktree "$wt" --branch fm/train-batch-3 --build --json >/dev/null \
     || fail "train --build must succeed with the same branch name after post-checkout hook rollback"
-  pass "train command proves cumulative conflict-free batch, reports every excluded requested PR, protects existing branches, builds under merge.ff=only, restores the worktree after a failed build or post-checkout hook, and emits canonical Train-member closes block"
+  # A branch created concurrently between the preflight show-ref check and checkout -b must never be deleted on checkout failure.
+  git -C "$wt" checkout -q main
+  PATH="$shim:$PATH" FM_HOME="$home" python3 - "$LOOP" "$wt" "$h201" "$tip" <<'PY' || fail "concurrent branch race check failed"
+import importlib.util, io, contextlib, subprocess, sys
+
+loop_path, wt, pr_head, base_tip = sys.argv[1:]
+spec = importlib.util.spec_from_file_location("fm_landing_loop", loop_path)
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+
+# Create an independent unpublished commit to attach to the raced branch.
+other = subprocess.check_output(
+    ["git", "-C", wt, "commit-tree", f"{base_tip}^{{tree}}", "-p", base_tip, "-m", "independent commit"],
+    text=True,
+).strip()
+branch = "fm/train-batch-race"
+ref = f"refs/heads/{branch}"
+mod.gh_pr_view = lambda url: {"state": "OPEN", "isDraft": False, "baseRefName": "main", "headRefOid": pr_head}
+mod.gh_compare = lambda *args: {"base_tip": base_tip}
+orig_run = mod.run
+raced = []
+
+def interleave(cmd, *args, **kwargs):
+    if len(cmd) >= 6 and cmd[3:6] == ["checkout", "-b", branch]:
+        subprocess.run(["git", "-C", wt, "branch", branch, other], check=True)
+        raced.append(True)
+    return orig_run(cmd, *args, **kwargs)
+
+mod.run = interleave
+err = io.StringIO()
+with contextlib.redirect_stderr(err):
+    rc = mod.cmd_train(mod.Home(), repo_filter="example/repo", prs_csv="201",
+                       worktree=wt, branch=branch, build=True, as_json=True)
+assert raced and rc == 1 and "already exists" in err.getvalue(), (raced, rc, err.getvalue())
+kept = subprocess.check_output(["git", "-C", wt, "rev-parse", "--verify", ref], text=True).strip()
+assert kept == other, f"raced branch must stay at {other}, got {kept}"
+assert subprocess.check_output(["git", "-C", wt, "symbolic-ref", "--short", "HEAD"], text=True).strip() == "main"
+subprocess.run(["git", "-C", wt, "branch", "-D", branch], check=True, stdout=subprocess.DEVNULL)
+PY
+  pass "train command proves cumulative conflict-free batch, reports every excluded requested PR, protects existing branches (including concurrent creation races), builds under merge.ff=only, restores the worktree after a failed build or post-checkout hook, and emits canonical Train-member closes block"
 }
 
 test_unreadable_nm_status_fails_closed() {
