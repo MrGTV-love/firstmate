@@ -405,15 +405,27 @@ def worktree_is_clean(worktree):
     return res.returncode == 0 and res.stdout.strip() == ""
 
 
-TERMINAL_NM_STATUSES = frozenset({
+def worktree_branch(worktree):
+    res = run(["git", "-C", worktree, "symbolic-ref", "--quiet", "--short", "HEAD"])
+    if res.returncode != 0:
+        return ""
+    return res.stdout.strip()
+
+
+SUCCESS_NM_STATUSES = frozenset({
     "completed",
     "passed",
+})
+
+FAILED_NM_STATUSES = frozenset({
     "failed",
     "aborted",
     "cancelled",
     "canceled",
     "ci_monitor_interrupted",
 })
+
+TERMINAL_NM_STATUSES = SUCCESS_NM_STATUSES | FAILED_NM_STATUSES
 
 
 def nm_field(output, key):
@@ -426,11 +438,21 @@ def nm_field(output, key):
 
 
 def no_mistakes_run_state(worktree, branch):
-    """Return (busy_or_unreadable, reason). Requires explicit terminal status; fails closed otherwise.
+    """Return (busy_or_unreadable, reason). Requires checked-out branch match and explicit terminal status; fails closed otherwise.
 
-    The bare answer can name another branch's run when several crews validate the same repository
-    (bin/fm-crew-state.sh), so only an answer naming this task's branch can make it busy.
+    `no-mistakes rerun` targets the worktree's currently checked-out branch, so we must
+    refuse whenever the checked-out branch differs from the task branch or cannot be read.
+    Once the checked-out branch matches, a status naming a different branch belongs to a
+    sibling worktree's run in the shared repository (bin/fm-crew-state.sh) and will not
+    be cancelled by rerunning this branch.
     """
+    if not branch:
+        return True, "task branch unreadable"
+    checked_out = worktree_branch(worktree)
+    if not checked_out:
+        return True, "worktree checked-out branch unreadable or detached"
+    if checked_out != branch:
+        return True, f"worktree checked-out branch ({checked_out}) does not match task branch ({branch})"
     res = run(["no-mistakes", "axi", "status"], cwd=worktree, timeout=GH_TIMEOUT)
     if res.returncode != 0:
         return True, f"no-mistakes axi status unreadable or timed out (exit {res.returncode})"
@@ -439,13 +461,54 @@ def no_mistakes_run_state(worktree, branch):
         return True, "no-mistakes axi status returned no run status"
     seen_status = seen_status.lower()
     run_branch = nm_field(res.stdout, "branch")
-    if not run_branch or not branch:
+    if not run_branch:
         return True, "no-mistakes axi status run branch unreadable"
     if run_branch != branch:
-        return False, f"no own run (status names branch {run_branch})"
+        return False, f"no own run (status names sibling branch {run_branch})"
     if seen_status in TERMINAL_NM_STATUSES:
         return False, f"terminal status ({seen_status})"
     return True, f"no-mistakes run already active in worktree (status: {seen_status})"
+
+
+def no_mistakes_current_run_id(worktree, branch):
+    if not worktree or not branch:
+        return ""
+    res = run(["no-mistakes", "axi", "status"], cwd=worktree, timeout=GH_TIMEOUT)
+    if res.returncode != 0:
+        return ""
+    if nm_field(res.stdout, "branch") != branch:
+        return ""
+    return nm_field(res.stdout, "id") or ""
+
+
+def no_mistakes_pipeline_outcome(worktree, branch, pre_run_id=""):
+    """Return (outcome, detail) where outcome is 'running', 'passed', or 'failed'.
+
+    `no-mistakes rerun` returns a launch acknowledgement before the daemon run completes,
+    so a no-mistakes inflight slot stays held until `no-mistakes axi status` for this
+    branch reaches a terminal state (and, when a pre-launch run id was recorded, a new
+    run id has appeared).
+    """
+    if not worktree or not branch:
+        return "failed", "no-mistakes inflight record missing worktree or branch"
+    res = run(["no-mistakes", "axi", "status"], cwd=worktree, timeout=GH_TIMEOUT)
+    if res.returncode != 0:
+        return "running", f"no-mistakes axi status unreadable or timed out (exit {res.returncode})"
+    seen_status = nm_field(res.stdout, "status")
+    run_branch = nm_field(res.stdout, "branch")
+    seen_id = nm_field(res.stdout, "id") or ""
+    if not seen_status or not run_branch:
+        return "running", "no-mistakes axi status missing status or branch"
+    if run_branch != branch:
+        return "running", f"waiting for {branch} run status (currently observing {run_branch})"
+    seen_status = seen_status.lower()
+    if pre_run_id and seen_id and seen_id == pre_run_id:
+        return "running", f"waiting for rerun to supersede prior run {pre_run_id}"
+    if seen_status in SUCCESS_NM_STATUSES:
+        return "passed", f"no-mistakes rerun completed ({seen_status})"
+    if seen_status in FAILED_NM_STATUSES:
+        return "failed", f"no-mistakes rerun ended with status {seen_status}"
+    return "running", f"no-mistakes rerun still active (status: {seen_status})"
 
 
 def inflight_status(entry):
@@ -466,18 +529,44 @@ def reap_inflight(home, state_doc, state_path=None):
     inflight = state_doc.setdefault("inflight", {})
     backoff = state_doc.setdefault("backoff", {})
     completed = state_doc.setdefault("completed_heads", {})
+    pending_wakes = state_doc.setdefault("pending_wakes", {})
+    for wake_key, pending in list(pending_wakes.items()):
+        delivered = emit_wake_once(
+            home,
+            state_doc,
+            pending["task"],
+            pending["pr"],
+            pending["head"],
+            pending["kind"],
+            pending["message"],
+            state_path=state_path,
+        )
+        if delivered:
+            pending_wakes.pop(wake_key, None)
     still_running = {}
     tracked_dirs = set()
     for task, entry in list(inflight.items()):
         tracked_dirs.add(str(Path(entry["run_dir"]).resolve()))
+        run_dir = Path(entry["run_dir"])
         st = inflight_status(entry)
         if st == "running":
             still_running[task] = entry
             continue
-        run_dir = Path(entry["run_dir"])
         result = read_json(run_dir / "result.json", {})
         rc = result.get("rc", 1 if st == "crashed" else 0)
         detail = result.get("detail") or (f"exited {rc}" if st == "done" else "update worker exited without result")
+        if rc == 0 and entry.get("mode") == "no-mistakes" and entry.get("worktree"):
+            outcome, nm_detail = no_mistakes_pipeline_outcome(
+                entry["worktree"],
+                entry.get("branch", ""),
+                entry.get("pre_run_id", ""),
+            )
+            if outcome == "running":
+                still_running[task] = entry
+                continue
+            detail = nm_detail
+            if outcome != "passed":
+                rc = 1
         if rc == 0:
             append_event(home, task, entry["pr"], entry["head"], "update-completed", detail)
             backoff.pop(task, None)
@@ -485,11 +574,20 @@ def reap_inflight(home, state_doc, state_path=None):
         else:
             backoff[task] = {"until": int(time.time()) + RETRY_SECS, "head": entry["head"], "reason": detail}
             append_event(home, task, entry["pr"], entry["head"], "update-failed", detail)
-            emit_wake_once(
+            msg = f"base update for {entry['pr']} failed: {detail[:200]} (log: {run_dir / 'output.log'})"
+            delivered = emit_wake_once(
                 home, state_doc, task, entry["pr"], entry["head"], "update-failed",
-                f"base update for {entry['pr']} failed: {detail[:200]} (log: {run_dir / 'output.log'})",
+                msg,
                 state_path=state_path,
             )
+            if not delivered:
+                pending_wakes[f"{task}:update-failed:{entry['head']}"] = {
+                    "task": task,
+                    "pr": entry["pr"],
+                    "head": entry["head"],
+                    "kind": "update-failed",
+                    "message": msg,
+                }
     # Also detect any live detached updater whose state.json write was interrupted
     # before persisting, so serial admission (MAX_INFLIGHT) holds even across SIGKILL.
     runs_dir = home.root / "runs"
@@ -510,6 +608,9 @@ def reap_inflight(home, state_doc, state_path=None):
                         "head": str(req.get("head") or ""),
                         "base_tip": str(req.get("base_tip") or ""),
                         "mode": str(req.get("mode") or ""),
+                        "worktree": str(req.get("worktree") or ""),
+                        "branch": str(req.get("branch") or ""),
+                        "pre_run_id": str(req.get("pre_run_id") or ""),
                         "run_dir": str(run_dir),
                         "started_at": int(req.get("at") or time.time()),
                     }
@@ -522,7 +623,9 @@ def launch_update(home, item, base_name, base_tip, state_doc, state_path):
     meta = item["meta"]
     mode = meta["mode"]
     worktree = meta.get("worktree", "")
+    branch = meta.get("branch") or item["view"].get("headRefName") or ""
     head = item["view"]["headRefOid"]
+    pre_run_id = no_mistakes_current_run_id(worktree, branch) if mode == "no-mistakes" else ""
     run_id = f"{task}-{head[:10]}-{int(time.time())}"
     run_dir = home.root / "runs" / run_id
     run_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -535,6 +638,8 @@ def launch_update(home, item, base_name, base_tip, state_doc, state_path):
         "number": int(pr_match.group(3)) if pr_match else item.get("number", 0),
         "mode": mode,
         "worktree": worktree,
+        "branch": branch,
+        "pre_run_id": pre_run_id,
         "head": head,
         "base_name": base_name,
         "base_tip": base_tip,
@@ -552,6 +657,9 @@ def launch_update(home, item, base_name, base_tip, state_doc, state_path):
         "head": head,
         "base_tip": base_tip,
         "mode": mode,
+        "worktree": worktree,
+        "branch": branch,
+        "pre_run_id": pre_run_id,
         "run_dir": str(run_dir),
         "started_at": request["at"],
     }
@@ -597,53 +705,63 @@ def update_worker(run_dir_str, fd_str, req_fd_str):
     detail = ""
     try:
         if mode == "no-mistakes":
-            duration_bin = str(BIN / "fm-duration.py")
-            if os.environ.get("FM_TEST_SEAM") == "1" and os.environ.get("FM_LANDING_LOOP_DURATION_BIN"):
-                duration_bin = os.environ["FM_LANDING_LOOP_DURATION_BIN"]
-            cmd = [
-                sys.executable,
-                duration_bin,
-                "run",
-                "--pipeline-priority",
-                "merge-train",
-                f"fm-landing-update-{req['task']}",
-                "--",
-                "no-mistakes",
-                "rerun",
-            ]
-            proc = subprocess.Popen(
-                cmd,
-                cwd=worktree,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-                start_new_session=True,
-            )
-            try:
-                stdout, stderr = proc.communicate(timeout=UPDATE_TIMEOUT)
-                rc = proc.returncode
-            except subprocess.TimeoutExpired:
-                # One SIGTERM to the wrapper group starts fm-duration.py's own stop:
-                # it signals its child's separate process group and owns the
-                # TERM-to-KILL escalation with no guessed grace number
-                # (bin/fm-duration.py header), so wait for that stop to finish.
-                try:
-                    os.killpg(proc.pid, signal.SIGTERM)
-                except OSError:
-                    proc.terminate()
-                stdout, stderr = proc.communicate()
-                rc = 124
-            log_path.write_text((stdout or "") + (stderr or ""), encoding="utf-8")
-            tail = [
-                line.strip()
-                for line in ((stderr or "") + "\n" + (stdout or "")).splitlines()
-                if line.strip() and not line.strip().startswith(("progress:", "calibration:", "fallback:", "fm-cpu-pass:"))
-            ]
-            if rc == 124:
-                detail = f"no-mistakes rerun timed out after {UPDATE_TIMEOUT}s"
+            expected_branch = str(req.get("branch") or "")
+            checked_out = worktree_branch(worktree)
+            if not expected_branch or checked_out != expected_branch:
+                rc = 1
+                detail = (
+                    f"worktree checked-out branch ({checked_out or 'detached'}) "
+                    f"does not match task branch ({expected_branch or '(unset)'}) before rerun"
+                )
+                log_path.write_text(detail + "\n", encoding="utf-8")
             else:
-                detail = "no-mistakes rerun completed" if rc == 0 else (tail[-1][:200] if tail else f"no-mistakes rerun exited {rc}")
+                duration_bin = str(BIN / "fm-duration.py")
+                if os.environ.get("FM_TEST_SEAM") == "1" and os.environ.get("FM_LANDING_LOOP_DURATION_BIN"):
+                    duration_bin = os.environ["FM_LANDING_LOOP_DURATION_BIN"]
+                cmd = [
+                    sys.executable,
+                    duration_bin,
+                    "run",
+                    "--pipeline-priority",
+                    "merge-train",
+                    f"fm-landing-update-{req['task']}",
+                    "--",
+                    "no-mistakes",
+                    "rerun",
+                ]
+                proc = subprocess.Popen(
+                    cmd,
+                    cwd=worktree,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    start_new_session=True,
+                )
+                try:
+                    stdout, stderr = proc.communicate(timeout=UPDATE_TIMEOUT)
+                    rc = proc.returncode
+                except subprocess.TimeoutExpired:
+                    # One SIGTERM to the wrapper group starts fm-duration.py's own stop:
+                    # it signals its child's separate process group and owns the
+                    # TERM-to-KILL escalation with no guessed grace number
+                    # (bin/fm-duration.py header), so wait for that stop to finish.
+                    try:
+                        os.killpg(proc.pid, signal.SIGTERM)
+                    except OSError:
+                        proc.terminate()
+                    stdout, stderr = proc.communicate()
+                    rc = 124
+                log_path.write_text((stdout or "") + (stderr or ""), encoding="utf-8")
+                tail = [
+                    line.strip()
+                    for line in ((stderr or "") + "\n" + (stdout or "")).splitlines()
+                    if line.strip() and not line.strip().startswith(("progress:", "calibration:", "fallback:", "fm-cpu-pass:"))
+                ]
+                if rc == 124:
+                    detail = f"no-mistakes rerun timed out after {UPDATE_TIMEOUT}s"
+                else:
+                    detail = "no-mistakes rerun launched" if rc == 0 else (tail[-1][:200] if tail else f"no-mistakes rerun exited {rc}")
         elif mode == "direct-PR":
             # Use GitHub's server-side update-branch API bound to expected_head_sha
             # so the local task worktree is never mutated, ignored local files cannot

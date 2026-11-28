@@ -797,6 +797,165 @@ SH
   pass "step runs the reconcile helper under the stall rule, records its status, stops a silent pass with its tree, and refuses --no-reconcile outside the test seam"
 }
 
+test_checked_out_branch_mismatch_refuses_rerun() {
+  local dir="$TMP_ROOT/branch-mismatch" home="$TMP_ROOT/branch-mismatch/home" shim="$TMP_ROOT/branch-mismatch/shim"
+  mkdir -p "$home/state" "$home/config" "$home/data"
+  local info wt head tip
+  info=$(make_git_pair "$dir/repo" "fm/task-saved" "saved.txt" "main-saved.txt" 0)
+  read -r wt head tip <<< "$info"
+  # Check out a different branch in the worktree while an active run targets that checked-out branch.
+  git -C "$wt" checkout -q -b fm/other-active
+  local url="https://github.com/example/repo/pull/111"
+  fm_write_meta "$home/state/task-saved.meta" "kind=ship" "mode=no-mistakes" "branch=fm/task-saved" "worktree=$wt" "pr=$url"
+  cat > "$dir/gh.json" <<JSON
+{
+  "prs": {
+    "$url": {"view": {"state": "OPEN", "isDraft": false, "mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN", "headRefOid": "$head", "headRefName": "fm/task-saved", "baseRefName": "main", "baseRefOid": "$tip", "statusCheckRollup": [{"__typename": "CheckRun", "name": "CI", "status": "COMPLETED", "conclusion": "SUCCESS", "startedAt": "2026-11-27T00:00:00Z"}]}}
+  },
+  "compares": {
+    "$head": {"base_commit": {"sha": "$tip"}, "behind_by": 1}
+  }
+}
+JSON
+  write_fake_gh "$shim" "$dir/gh.json"
+  cat > "$shim/no-mistakes" <<SH
+#!/usr/bin/env bash
+if [ "\$1" = axi ] && [ "\$2" = status ]; then
+  printf 'status: running\nbranch: fm/other-active\n'
+  exit 0
+fi
+printf 'unexpected rerun on %s\n' "\$(git rev-parse --abbrev-ref HEAD)" >> "$dir/nm.log"
+exit 0
+SH
+  chmod +x "$shim/no-mistakes"
+  PATH="$shim:$PATH" FM_HOME="$home" python3 "$LOOP" step --no-reconcile || fail "mismatch step must exit 0"
+  "$JQ_BIN" -e '.tasks["task-saved"].action == "busy"' "$home/state/.landing-loop/state.json" >/dev/null \
+    || fail "worktree checked out on a different branch must fail closed as busy"
+  [ ! -e "$dir/nm.log" ] || fail "branch mismatch must never launch no-mistakes rerun"
+  pass "checked-out branch mismatch fails closed and never runs no-mistakes rerun against another branch"
+}
+
+test_async_rerun_holds_serial_slot_and_records_pipeline_failure() {
+  local dir="$TMP_ROOT/async-rerun" home="$TMP_ROOT/async-rerun/home" shim="$TMP_ROOT/async-rerun/shim"
+  mkdir -p "$home/state" "$home/config" "$home/data" "$shim"
+  local info1 info2 wt1 head1 tip1 wt2 head2 tip2
+  info1=$(make_git_pair "$dir/repo1" "fm/async-a" "a.txt" "main1.txt" 0)
+  read -r wt1 head1 tip1 <<< "$info1"
+  info2=$(make_git_pair "$dir/repo2" "fm/async-b" "b.txt" "main2.txt" 0)
+  read -r wt2 head2 tip2 <<< "$info2"
+  local url1="https://github.com/example/repo/pull/112"
+  local url2="https://github.com/example/repo/pull/113"
+  fm_write_meta "$home/state/async-a.meta" "kind=ship" "mode=no-mistakes" "branch=fm/async-a" "worktree=$wt1" "pr=$url1"
+  fm_write_meta "$home/state/async-b.meta" "kind=ship" "mode=no-mistakes" "branch=fm/async-b" "worktree=$wt2" "pr=$url2"
+  cat > "$dir/gh.json" <<JSON
+{
+  "prs": {
+    "$url1": {"view": {"state": "OPEN", "isDraft": false, "mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN", "headRefOid": "$head1", "headRefName": "fm/async-a", "baseRefName": "main", "baseRefOid": "$tip1", "statusCheckRollup": [{"__typename": "CheckRun", "name": "CI", "status": "COMPLETED", "conclusion": "SUCCESS", "startedAt": "2026-11-27T00:00:00Z"}]}},
+    "$url2": {"view": {"state": "OPEN", "isDraft": false, "mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN", "headRefOid": "$head2", "headRefName": "fm/async-b", "baseRefName": "main", "baseRefOid": "$tip2", "statusCheckRollup": [{"__typename": "CheckRun", "name": "CI", "status": "COMPLETED", "conclusion": "SUCCESS", "startedAt": "2026-11-27T00:00:00Z"}]}}
+  },
+  "compares": {
+    "$head1": {"base_commit": {"sha": "$tip1"}, "behind_by": 1},
+    "$head2": {"base_commit": {"sha": "$tip2"}, "behind_by": 1}
+  }
+}
+JSON
+  write_fake_gh "$shim" "$dir/gh.json"
+  write_fake_nm "$shim" "$dir/nm.log" 0
+  printf 'completed\n' > "$dir/status-a"
+  cat > "$shim/no-mistakes" <<SH
+#!/usr/bin/env bash
+br=\$(git rev-parse --abbrev-ref HEAD)
+if [ "\$1" = axi ] && [ "\$2" = status ]; then
+  if [ "\$br" = fm/async-a ]; then
+    st=\$(cat "$dir/status-a")
+    id=\$(cat "$dir/id-a" 2>/dev/null || echo "OLD001")
+    printf 'id: "%s"\nstatus: %s\nbranch: %s\n' "\$id" "\$st" "\$br"
+  else
+    printf 'id: "OLD002"\nstatus: completed\nbranch: %s\n' "\$br"
+  fi
+  exit 0
+fi
+printf '%s %s\n' "\$PWD" "\$*" >> "$dir/nm.log"
+if [ "\$br" = fm/async-a ]; then
+  printf 'NEW001\n' > "$dir/id-a"
+  printf 'running\n' > "$dir/status-a"
+fi
+exit 0
+SH
+  chmod +x "$shim/no-mistakes"
+  # Step 1: admit async-a; rerun returns immediately (exit 0) leaving daemon status=running.
+  PATH="$shim:$PATH" FM_TEST_SEAM=1 FM_LANDING_LOOP_DURATION_BIN="$shim/fake-duration.py" \
+    FM_HOME="$home" FM_LANDING_LOOP_MAX_INFLIGHT=1 python3 "$LOOP" step --no-reconcile || fail "step 1 failed"
+  # Wait for the launcher subprocess to write result.json (rc=0) while daemon stays running.
+  local i=0
+  while [ "$i" -lt 30 ]; do
+    if ls "$home/state/.landing-loop/runs"/async-a-*/result.json >/dev/null 2>&1; then break; fi
+    sleep 0.1
+    i=$((i + 1))
+  done
+  ls "$home/state/.landing-loop/runs"/async-a-*/result.json >/dev/null 2>&1 || fail "launcher result.json missing"
+  # Step 2: launcher exited 0, but daemon is still running -> serial slot must STAY held, async-b NOT started.
+  PATH="$shim:$PATH" FM_TEST_SEAM=1 FM_LANDING_LOOP_DURATION_BIN="$shim/fake-duration.py" \
+    FM_HOME="$home" FM_LANDING_LOOP_MAX_INFLIGHT=1 python3 "$LOOP" step --no-reconcile || fail "step 2 failed"
+  "$JQ_BIN" -e '.inflight["async-a"] != null and .tasks["async-a"].action == "inflight" and .tasks["async-b"].action == "update"' \
+    "$home/state/.landing-loop/state.json" >/dev/null \
+    || fail "serial slot must remain held while launched no-mistakes pipeline is still running"
+  if grep -q "$wt2" "$dir/nm.log" 2>/dev/null; then
+    fail "async-b must not start while async-a pipeline is still running"
+  fi
+  # Step 3: daemon transitions to failed without moving PR head -> reap must record failure, backoff, and wake.
+  printf 'failed\n' > "$dir/status-a"
+  PATH="$shim:$PATH" FM_TEST_SEAM=1 FM_LANDING_LOOP_DURATION_BIN="$shim/fake-duration.py" \
+    FM_HOME="$home" FM_LANDING_LOOP_MAX_INFLIGHT=1 python3 "$LOOP" step --no-reconcile || fail "step 3 failed"
+  "$JQ_BIN" -e '.backoff["async-a"] != null and .completed_heads["async-a"] == null' \
+    "$home/state/.landing-loop/state.json" >/dev/null \
+    || fail "failed async no-mistakes pipeline must enter backoff and never mark completed_heads"
+  grep -q "landing-loop async-a: base update for $url1 failed" "$home/state/.wake-queue" \
+    || fail "failed async no-mistakes pipeline must wake Main"
+  pass "no-mistakes rerun launch acknowledgement holds the serial slot until terminal status and records daemon failures"
+}
+
+test_failed_wake_write_retries_on_next_pass() {
+  local dir="$TMP_ROOT/wake-retry" home="$TMP_ROOT/wake-retry/home"
+  mkdir -p "$home/state" "$home/config" "$home/data" "$dir/run"
+  printf '{"rc": 1, "detail": "simulated failure"}\n' > "$dir/run/result.json"
+  FM_HOME="$home" python3 - "$LOOP" "$home" "$dir/run" <<'PY' || fail "pending wake retry check failed"
+import importlib.util, sys
+from pathlib import Path
+from unittest.mock import Mock
+
+loop_path, home_dir, run_dir = sys.argv[1:]
+spec = importlib.util.spec_from_file_location("fm_landing_loop", loop_path)
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+
+home = mod.Home()
+state = {
+    "inflight": {
+        "task-w": {
+            "task": "task-w",
+            "pr": "https://github.com/example/repo/pull/114",
+            "head": "a" * 40,
+            "run_dir": run_dir,
+        }
+    }
+}
+calls = []
+def flaky_emit(h, sd, task, pr, head, kind, message, state_path=None):
+    calls.append((task, kind))
+    return len(calls) >= 2
+
+mod.emit_wake_once = flaky_emit
+mod.reap_inflight(home, state)
+assert len(calls) == 1, f"expected 1 emit attempt, got {calls}"
+assert state.get("pending_wakes"), f"failed wake must remain pending for retry: {state}"
+mod.reap_inflight(home, state)
+assert len(calls) == 2, f"expected retry emit attempt on next pass, got {calls}"
+assert not state.get("pending_wakes"), f"delivered wake must be cleared from pending_wakes: {state}"
+PY
+  pass "a failed update-failed wake write stays pending and retries on the next pass until delivered"
+}
+
 fm_test_run_cases \
   test_serial_admission_updates_one_clean_stale_pr_at_a_time \
   test_conflict_holds_and_emits_single_wake \
@@ -804,6 +963,9 @@ fm_test_run_cases \
   test_direct_pr_updates_server_side_without_mutating_worktree \
   test_dirty_no_mistakes_worktree_held_without_wake \
   test_unreadable_nm_status_fails_closed \
+  test_checked_out_branch_mismatch_refuses_rerun \
+  test_async_rerun_holds_serial_slot_and_records_pipeline_failure \
+  test_failed_wake_write_retries_on_next_pass \
   test_detached_update_timeout_terminates_nested_child \
   test_failed_update_backs_off_and_wakes_main_once \
   test_train_plans_and_builds_conflict_free_batch_excluding_conflicts \
