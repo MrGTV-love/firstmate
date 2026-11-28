@@ -603,11 +603,20 @@ def reap_inflight(home, state_doc, state_path=None):
         rc = result.get("rc", 1 if st == "crashed" else 0)
         detail = result.get("detail") or (f"exited {rc}" if st == "done" else "update worker exited without result")
         if rc == 0 and entry.get("mode") == "no-mistakes" and entry.get("worktree"):
+            launched_run_id = str(result.get("run_id") or "")
+            if not launched_run_id and (run_dir / "output.log").is_file():
+                try:
+                    launched_run_id = parse_rerun_id(
+                        (run_dir / "output.log").read_text(encoding="utf-8"),
+                        entry.get("branch", ""),
+                    )
+                except (OSError, UnicodeError):
+                    launched_run_id = ""
             outcome, nm_detail = no_mistakes_pipeline_outcome(
                 entry["worktree"],
                 entry.get("branch", ""),
                 entry.get("pre_run_id", ""),
-                run_id=str(result.get("run_id") or ""),
+                run_id=launched_run_id,
             )
             if outcome == "running":
                 still_running[task] = entry

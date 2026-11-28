@@ -940,14 +940,19 @@ SH
   if grep -q "$wt2" "$dir/nm.log" 2>/dev/null; then
     fail "async-b must not start while launched run 01LAUNCHED0001 is still running"
   fi
-  # Also verify a legacy upgraded inflight record lacking worktree/branch still hydrates from request.json/meta and stays held!
+  # Also verify a legacy upgraded inflight record lacking worktree/branch and a legacy result.json
+  # lacking run_id both hydrate (recovering the launched run ID from output.log) and stay held!
   "$JQ_BIN" 'del(.inflight["async-a"].worktree, .inflight["async-a"].branch)' "$home/state/.landing-loop/state.json" > "$dir/legacy-state.json"
   mv "$dir/legacy-state.json" "$home/state/.landing-loop/state.json"
+  local res_file
+  res_file=$(printf '%s\n' "$home/state/.landing-loop/runs"/async-a-*/result.json | head -n 1)
+  "$JQ_BIN" 'del(.run_id)' "$res_file" > "$dir/legacy-result.json"
+  mv "$dir/legacy-result.json" "$res_file"
   PATH="$shim:$PATH" FM_TEST_SEAM=1 FM_LANDING_LOOP_DURATION_BIN="$shim/fake-duration.py" \
     FM_HOME="$home" FM_LANDING_LOOP_MAX_INFLIGHT=1 python3 "$LOOP" step --no-reconcile || fail "legacy hydrate step failed"
   "$JQ_BIN" -e '.inflight["async-a"] != null and .inflight["async-a"].worktree != ""' \
     "$home/state/.landing-loop/state.json" >/dev/null \
-    || fail "legacy inflight record must hydrate worktree/branch and continue polling launched run"
+    || fail "legacy inflight record + legacy result.json must recover run_id from output.log and stay held"
   # Step 3: launched run 01LAUNCHED0001 transitions to failed (even while branch latest says completed) -> must record failure!
   printf 'failed\n' > "$dir/status-a-launched"
   PATH="$shim:$PATH" FM_TEST_SEAM=1 FM_LANDING_LOOP_DURATION_BIN="$shim/fake-duration.py" \
