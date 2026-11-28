@@ -166,6 +166,25 @@ fm_git_init_commit "$2"
 SH
   unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 GIT_CONFIG_KEY_1 GIT_CONFIG_VALUE_1
 
+  # The config carrier injects the same hooks as GIT_CONFIG_PARAMETERS rows and
+  # records them in FM_GIT_HOOK_ROWS; the helper removes exactly those rows and
+  # keeps every other parameter.
+  rows="'hook.fm-fixture.event'='pre-commit' 'hook.fm-fixture.command'='$dir/failing-hooks/pre-commit'"
+  export FM_GIT_HOOK_ROWS="$rows" GIT_CONFIG_PARAMETERS="'fixture.input'='preserved' $rows"
+  git init -q "$dir/rows-armed"
+  if git -C "$dir/rows-armed" -c user.name=test -c user.email=test@example.invalid \
+    commit -q --allow-empty -m armed > "$dir/rows-armed.log" 2>&1; then
+    fail "the injected hook rows did not run, so the case proves nothing"
+  fi
+  bash -eus -- "$ROOT/tests/lib.sh" "$dir/rows-env" <<'SH' || exit 1
+. "$1"
+fm_git_init_commit "$2"
+[ "$(git -C "$2" log -1 --format=%s)" = initial ] || fail "injected hook rows blocked a fixture commit"
+[ "$(git -C "$2" config --get fixture.input)" = preserved ] || fail "the launcher's other parameter was dropped"
+[ -z "${FM_GIT_HOOK_ROWS+x}" ] || fail "the helper left FM_GIT_HOOK_ROWS for a nested launch to trust"
+SH
+  unset FM_GIT_HOOK_ROWS GIT_CONFIG_PARAMETERS
+
   # The system layer is the shared helper's other half: one entry point settles
   # it, and the caller still signing proves the layer was genuinely armed.
   arm_host_signing system
@@ -602,6 +621,23 @@ test_spawn_tree_follows_untracked_content() (
   second=$(ROOT="$dir/repo" TMPDIR="$dir/tmp" FM_TEST_STUB_SUMMARY_REFRESH=1 fm_test_spawn_script) || fail "the second non-ASCII tree could not be built"
   [ "$first" != "$second" ] || fail "an untracked non-ASCII file whose content changed reused the tree built for the old content: $first"
   pass "the private spawn tree changes when an untracked file with a non-ASCII name changes content"
+  # Earlier state keys for the same checkout are pruned and object storage is shared.
+  local first_dir second_dir other_dir other_tree
+  first_dir=$(dirname "$(dirname "$first")")
+  second_dir=$(dirname "$(dirname "$second")")
+  [ ! -e "$first_dir" ] || fail "stale spawn tree for the same checkout was not pruned: $first_dir"
+  [ -f "$second_dir/.git/objects/info/alternates" ] || fail "spawn tree duplicated git object storage instead of sharing alternates: $second_dir"
+  mkdir -p "$dir/repo2/bin"
+  git init -q "$dir/repo2"
+  printf '#!/bin/sh\n' >"$dir/repo2/bin/fm-spawn.sh"
+  chmod +x "$dir/repo2/bin/fm-spawn.sh"
+  git -C "$dir/repo2" add bin
+  git -C "$dir/repo2" -c user.name=t -c user.email=t@e.invalid commit -qm init
+  other_tree=$(ROOT="$dir/repo2" TMPDIR="$dir/tmp" FM_TEST_STUB_SUMMARY_REFRESH=1 fm_test_spawn_script) || fail "second checkout tree could not be built"
+  other_dir=$(dirname "$(dirname "$other_tree")")
+  [ -d "$second_dir" ] || fail "building a tree for repo2 pruned repo1's active spawn tree"
+  [ -d "$other_dir" ] || fail "repo2's spawn tree was not created"
+  pass "the private spawn tree shares git objects and prunes stale keys only for its own checkout"
 )
 
 test_duration_fixture_isolation || fail "Fixture duration isolation"

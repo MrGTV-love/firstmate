@@ -361,7 +361,8 @@ make_spawn_fakebin() {
 
 # fm_test_run_spawn <home> <pane-path> <fakebin> [fm-spawn args...]
 # Common spawn env. Extra variables in the caller (GROK_HOME, FM_FAKE_LAUNCH_LOG,
-# CLAUDE_CONFIG_DIR, ...) are inherited. Does not add --mode/--yolo; ship tests
+# CLAUDE_CONFIG_DIR, ...) are inherited. The Git hook verdict wait follows
+# tests/lib.sh's default (none) unless the caller sets it. Does not add --mode/--yolo; ship tests
 # that need a delivery contract pass those flags themselves.
 # fm_test_spawn_script: the fm-spawn.sh a test runs. With FM_TEST_STUB_SUMMARY_REFRESH=1 it is the same code in a
 # private copy of this checkout whose detached home-summary refresh does nothing: the real refresh reaches
@@ -369,11 +370,13 @@ make_spawn_fakebin() {
 # history (spawn's own history gate reads it) and is named by the checkout's HEAD, diff and untracked files (name and
 # content), so it is built once per distinct state of the code under test.
 fm_test_spawn_script() {
-  local key tree
+  local root_real root_key key prefix tree stage old
   if [ "${FM_TEST_STUB_SUMMARY_REFRESH:-0}" != 1 ]; then
     printf '%s\n' "$ROOT/bin/fm-spawn.sh"
     return
   fi
+  root_real=$(cd "$ROOT" && pwd -P) || return 1
+  root_key=$(printf '%s\n' "$root_real" | shasum -a 256 | cut -c1-12) || return 1
   key=$(
     set -o pipefail
     { git -C "$ROOT" rev-parse HEAD; git -C "$ROOT" diff HEAD; git -C "$ROOT" ls-files -o --exclude-standard -z | sort -z |
@@ -382,14 +385,30 @@ fm_test_spawn_script() {
         printf '%s %s\n' "$hash" "$untracked"
       done; } 2>/dev/null | shasum -a 256 | cut -c1-16
   ) || return 1
-  tree="${TMPDIR:-/tmp}/fm-spawn-tree-$(id -u)-$key"
+  prefix="${TMPDIR:-/tmp}/fm-spawn-tree-$(id -u)-$root_key-"
+  tree="${prefix}$key"
   if [ ! -x "$tree/bin/fm-spawn.sh" ]; then
-    rm -rf "$tree.part"
-    git clone -q --no-hardlinks "$ROOT" "$tree.part" >/dev/null 2>&1 || return 1
-    (cd "$ROOT" && tar --exclude=.git --exclude=graft --exclude=node_modules -cf - .) | (cd "$tree.part" && tar -xf -) || return 1
-    printf '#!/bin/sh\nexit 0\n' > "$tree.part/bin/fm-home-summary-refresh.sh"
-    chmod +x "$tree.part/bin/fm-home-summary-refresh.sh"
-    mv "$tree.part" "$tree" 2>/dev/null || rm -rf "$tree.part"
+    stage="$tree.part.$$"
+    rm -rf "$stage"
+    if ! git clone -q --shared "$ROOT" "$stage" >/dev/null 2>&1; then
+      rm -rf "$stage"
+      git clone -q --no-hardlinks "$ROOT" "$stage" >/dev/null 2>&1 || return 1
+    fi
+    (cd "$ROOT" && tar --exclude=.git --exclude=graft --exclude=node_modules -cf - .) | (cd "$stage" && tar -xf -) || { rm -rf "$stage"; return 1; }
+    printf '#!/bin/sh\nexit 0\n' > "$stage/bin/fm-home-summary-refresh.sh"
+    chmod +x "$stage/bin/fm-home-summary-refresh.sh"
+    if ! mv "$stage" "$tree" 2>/dev/null; then
+      rm -rf "$stage"
+    fi
+    # Prune earlier state keys for this same checkout so repeated edits do not
+    # accumulate hundreds of MB per edit in TMPDIR.
+    for old in "${prefix}"*; do
+      [ -d "$old" ] || continue
+      case "$old" in
+        "$tree"|*.part.*) continue ;;
+      esac
+      rm -rf "$old" 2>/dev/null || true
+    done
   fi
   printf '%s\n' "$tree/bin/fm-spawn.sh"
 }
@@ -434,6 +453,7 @@ fm_test_run_spawn() {
     FM_PROJECTS_OVERRIDE="$home/projects" FM_CONFIG_OVERRIDE="$home/config" \
     FM_SPAWN_NO_GUARD=1 FM_FAKE_PANE_PATH="$pane" TMUX="${TMUX:-fake,1,0}" \
     FM_CLAUDE_START_POLL_INTERVAL="${FM_CLAUDE_START_POLL_INTERVAL:-0.02}" \
+    FM_GIT_HOOKS_VERDICT_POLLS="${FM_GIT_HOOKS_VERDICT_POLLS:-0}" \
     PATH="$fakebin:$PATH" \
     "$spawn_script" "$@" 2>&1
 }

@@ -284,7 +284,7 @@ PROGRESS_GUARD=0
 
 # How many separate-runner shards the portable serial remainder splits into.
 # One owner: CI lane names carry this count and are refused when they disagree.
-PORTABLE_SERIAL_SHARDS=25
+PORTABLE_SERIAL_SHARDS=27
 
 # How many scripts each portable-parallel job is modeled to run at once. The
 # lane membership is exactly the proven-isolated set, whose recorded four-way
@@ -355,10 +355,11 @@ PORTABLE_SERIAL_DEFAULT_WEIGHT_MS=45000
 # now split into separately packed groups (docs/fm-test-portable-shards.md,
 # "Split watch-triage-waits and control-relaunch").
 # The shard count is the fewest that pass and leave lane slack of at least one
-# target. After the 2026-10-29 hint refresh the table sums to 28352649 ms, so
-# twenty-four shards pass with only 447351 ms of slack and are refused by that
-# rule; twenty-five leave 1647351 ms and pack at serial_max_ms 1134269 ms
-# (docs/fm-test-portable-shards.md, "Portable serial CI shards").
+# target. On 2026-11-28 the 365 serial members sum to 30080793 ms, so
+# twenty-five shards fail (shard 1 packs 1203012 ms above the target) and
+# twenty-six pass with only 1119207 ms of slack and are refused by that rule;
+# twenty-seven leave 2319207 ms and pack at serial_max_ms 1114460 ms
+# (docs/fm-test-portable-shards.md, "Verification inputs").
 PORTABLE_SERIAL_MAX_WEIGHT_MS=1200000
 
 # Largest share of the serial lane allowed to run on the default weight above.
@@ -536,6 +537,7 @@ family_for_basename() {
     fm-omp-composer-box-live-e2e.test.sh|fm-omp-wake-restore-live-e2e.test.sh|fm-omp-fallback-chain-live-e2e.test.sh|\
     fm-omp-stale-wake-live-e2e.test.sh|\
     fm-jev-guard-omp-live-e2e.test.sh|fm-jev-guard-claude-live-e2e.test.sh|\
+    fm-git-hook-carrier-live-e2e.test.sh|\
     fm-claude-titled-composer-live-e2e.test.sh|\
     fm-pr-state-live-e2e.test.sh|\
     fm-sessionstart-hook-live-e2e.test.sh|fm-sessionstart-instruction-refresh-live-e2e.test.sh|\
@@ -561,7 +563,7 @@ family_for_basename() {
     fm-send-inbox.test.sh|fm-spawn-batch.test.sh|\
     fm-spawn-dispatch-profile.test.sh|fm-claude-trust.test.sh|\
     fm-worker-account.test.sh|fm-teamclaude-launch.test.sh|\
-    fm-git-strip-ai-trailers.test.sh|\
+    fm-git-strip-ai-trailers.test.sh|fm-spawn-git-hook-carrier.test.sh|\
     fm-home-writes.test.sh|fm-trace-context-spawn.test.sh|fm-spawn-worktree-settle.test.sh|\
     fm-spawn-acquisition-cleanup.test.sh|\
     fm-spawn-retained-copy.test.sh|\
@@ -569,6 +571,7 @@ family_for_basename() {
     fm-spawn-compact-adviser-disable-remote.test.sh|\
     fm-spawn-herdr-launch-shell.test.sh|\
     fm-project-capacity.test.sh|\
+    fm-disk-floor.test.sh|fm-disk-floor-relaunch.test.sh|\
     fm-teardown-endpoint-safety.test.sh)
       printf '%s\n' backend-dispatch
       ;;
@@ -957,6 +960,8 @@ tests/fm-cursor-primary.test.sh 81994
 tests/fm-daemon.test.sh 56162
 tests/fm-devin-harness.test.sh 5494
 tests/fm-devin-signals-live-e2e.test.sh 1059
+tests/fm-disk-floor-relaunch.test.sh 12000
+tests/fm-disk-floor.test.sh 25000
 tests/fm-dispatch-capacity.test.sh 5387
 tests/fm-dispatch-resolve.test.sh 243463
 tests/fm-documentation-audiences.test.sh 4471
@@ -1084,6 +1089,7 @@ tests/fm-project-origin.test.sh 690
 tests/fm-public-followup.test.sh 531543
 tests/fm-quota-array-dispatch-live-e2e.test.sh 645
 tests/fm-quota-choose.test.sh 4494
+tests/fm-record-paths-scan.test.sh 60000
 tests/fm-remote-backlog-handoff.test.sh 158878
 tests/fm-remote-delta-read.test.sh 6830
 tests/fm-remote-doctor.test.sh 52399
@@ -1184,6 +1190,7 @@ tests/fm-teamclaude-launch.test.sh 13609
 tests/fm-teardown-cleanup.test.sh 1005601
 tests/fm-teardown-endpoint-safety.test.sh 89444
 tests/fm-teardown-pool.test.sh 520244
+tests/fm-teardown-scan-bounds.test.sh 180000
 tests/fm-teardown.test.sh 321463
 tests/fm-test-fixture-cleanup.test.sh 4736
 tests/fm-test-fixtures.test.sh 18329
@@ -1852,6 +1859,9 @@ families_for_changed_path() {
     tests/fm-jev-guard-native-assert.py|tests/fm-jev-guard-native-fixture.py)
       printf '%s\n' "__script__:fm-jev-guard-omp-live-e2e.test.sh"
       printf '%s\n' "__script__:fm-jev-guard-claude-live-e2e.test.sh"
+      ;;
+    tests/fm-git-hook-carrier-live-provider.py)
+      printf '%s\n' "__script__:fm-git-hook-carrier-live-e2e.test.sh"
       ;;
     tests/*.test.sh)
       # A single test file change selects only that script via basename family
