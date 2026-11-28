@@ -1,0 +1,69 @@
+=== S2 serial admission + S3 conflict wake ===
+
+$ fm-landing-loop.py plan
+# 301 update     behind=1   live-a (behind main by 1 (checks green))
+# 302 update     behind=1   live-b (behind main by 1 (checks green))
+# 303 conflict   behind=1   live-c (conflicts with current base tip)
+[exit 0]
+
+$ fm-landing-loop.py step --no-reconcile
+[exit 0]
+
+$ fm-landing-loop.py status
+last_step_at=1795899158 inflight=1
+  live-a: inflight behind=1 https://github.com/example/repo/pull/301 (launched no-mistakes base update)
+  live-b: update behind=1 https://github.com/example/repo/pull/302 (behind main by 1 (checks green))
+  live-c: conflict behind=1 https://github.com/example/repo/pull/303 (conflicts with current base tip)
+[exit 0]
+--- no-mistakes rerun calls so far:
+/private<LAB>/ra/wt rerun
+--- fm-duration.py args the loop requested:
+run --pipeline-priority merge-train fm-landing-update-live-a
+--- wake queue:
+1795899158	1	check	landing-loop:live-c:conflict:e2f33ad5c2c8b92652072f4977b66e8b3c711f65	check: landing-loop live-c: https://github.com/example/repo/pull/303 has merge conflicts against main; needs conflict resolution
+
+$ fm-landing-loop.py step --no-reconcile
+[exit 0]
+--- slot still held by live-a (run 01LIVEfm_live_a reports running); live-b must NOT have started:
+/private<LAB>/ra/wt rerun
+inflight: ['live-a']
+{'live-a': 'inflight', 'live-b': 'update', 'live-c': 'conflict'}
+--- wake queue after repeat pass (conflict wake must stay at 1):
+1
+
+=== S6a library classifier: status 'passed' is not a terminal word; slot stays held ===
+
+$ fm-landing-loop.py step --no-reconcile
+[exit 0]
+inflight: ['live-a']
+completed_heads: []
+
+=== S6b terminal 'completed' releases slot as passed; next PR admitted ===
+
+$ fm-landing-loop.py step --no-reconcile
+[exit 0]
+inflight: ['live-b']
+completed_heads: ['live-a']
+{'live-a': 'updated', 'live-b': 'inflight', 'live-c': 'conflict'}
+--- no-mistakes rerun calls:
+/private<LAB>/ra/wt rerun
+/private<LAB>/rb/wt rerun
+
+=== S6c parked gate (top-level status running + gate block) fails fast into backoff + wake ===
+
+$ fm-landing-loop.py step --no-reconcile
+[exit 0]
+inflight: []
+backoff: ['live-b']
+--- wake queue:
+1795899158	1	check	landing-loop:live-c:conflict:e2f33ad5c2c8b92652072f4977b66e8b3c711f65	check: landing-loop live-c: https://github.com/example/repo/pull/303 has merge conflicts against main; needs conflict resolution
+1795899165	2	check	landing-loop:live-b:update-failed:a0125e620bcc0ea5bf140ebf179b6c5bfddbb575	check: landing-loop live-b: base update for https://github.com/example/repo/pull/302 failed: no-mistakes rerun parked at gate (run 01LIVEfm_live_b) (log: <LAB>/home/state/.landing-loop/runs/live-b-a0125e620b-1795899163/output.log)
+
+$ fm-landing-loop.py events --limit 20
+1795899158 live-a fc387b413275 update-started: updating onto main (f65a0db2f9) via no-mistakes
+1795899158 live-c e2f33ad5c2c8 wake:conflict: https://github.com/example/repo/pull/303 has merge conflicts against main; needs conflict resolution
+1795899162 live-a fc387b413275 update-completed: no-mistakes rerun completed (completed)
+1795899163 live-b a0125e620bcc update-started: updating onto main (5a5ed2247d) via no-mistakes
+1795899165 live-b a0125e620bcc update-failed: no-mistakes rerun parked at gate (run 01LIVEfm_live_b)
+1795899165 live-b a0125e620bcc wake:update-failed: base update for https://github.com/example/repo/pull/302 failed: no-mistakes rerun parked at gate (run 01LIVEfm_live_b) (log: <LAB>/home/state/.landing-loop/runs/live-b-a0125e620b-1795899163/output.log)
+[exit 0]

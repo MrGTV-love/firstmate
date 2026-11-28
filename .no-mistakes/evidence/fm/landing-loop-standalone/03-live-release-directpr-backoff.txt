@@ -1,0 +1,66 @@
+=== S5 torn-down task worktree releases the held serial slot (no wake), next PR admitted ===
+
+$ fm-landing-loop.py step --no-reconcile
+[exit 0]
+
+$ fm-landing-loop.py step --no-reconcile
+[exit 0]
+inflight: ['rel-a'] | backoff: [] | completed_heads: []
+tasks: {'rel-a': 'inflight', 'rel-b': 'update'}
+
+$ rm -rf <rel-a worktree>; rm <rel-a meta>   # what fm-teardown.sh does while the rerun is still 'running'
+
+$ fm-landing-loop.py step --no-reconcile
+[exit 0]
+inflight: ['rel-b'] | backoff: [] | completed_heads: []
+tasks: {'rel-b': 'inflight'}
+
+$ fm-landing-loop.py events --limit 10
+1795899196 rel-a b68ec067c8ec update-started: updating onto main (6efd39dc3b) via no-mistakes
+1795899198 rel-a b68ec067c8ec update-released: task worktree removed (<LAB>/r1/ra/wt); released serial slot
+1795899198 rel-b 4e4785aa223a update-started: updating onto main (dcb15eb263) via no-mistakes
+[exit 0]
+--- wake queue lines for rel-a (expect none):
+0
+--- no-mistakes rerun calls:
+<LAB>/r1/ra/wt rerun
+<LAB>/r1/rb/wt rerun
+
+=== S4 direct-PR: server-side update-branch bound to expected_head_sha; local worktree untouched ===
+
+$ fm-landing-loop.py step --no-reconcile
+[exit 0]
+
+$ fm-landing-loop.py step --no-reconcile
+[exit 0]
+inflight: [] | backoff: [] | completed_heads: ['direct-a']
+tasks: {'direct-a': 'unreadable'}
+--- gh calls that mutate (PUT):
+api -X PUT repos/example/repo/pulls/501/update-branch -f expected_head_sha=67d373109e9258cdb544706690ef9054f0af36f6
+--- any 'gh pr merge' or git push calls by the loop:
+none
+local HEAD before=4ee7961706b2c1f79db9af97fda5ae13b6adeb6e after=4ee7961706b2c1f79db9af97fda5ae13b6adeb6e
+origin fm/direct-a=67d373109e9258cdb544706690ef9054f0af36f6 (PR head was 67d373109e9258cdb544706690ef9054f0af36f6)
+
+$ fm-landing-loop.py events --limit 10
+1795899200 direct-a 67d373109e92 update-started: updating onto main (6e7b2e288f) via direct-PR
+1795899202 direct-a 67d373109e92 update-completed: updated example/repo#501 server-side from 67d373109e to bbbbbbbbbb
+[exit 0]
+
+=== S9 failed update backs off and wakes Main once; no retry in backoff ===
+
+$ fm-landing-loop.py step --no-reconcile
+[exit 0]
+
+$ fm-landing-loop.py step --no-reconcile
+[exit 0]
+
+$ fm-landing-loop.py step --no-reconcile
+[exit 0]
+inflight: [] | backoff: ['fail-a'] | completed_heads: []
+tasks: {'fail-a': 'backoff'}
+--- rerun attempts (expect 1):
+       1
+--- wake lines for fail-a (expect 1):
+1
+check: landing-loop fail-a: base update for https://github.com/example/repo/pull/601 failed: simulated rerun failure (log: <LAB>/f/home/state/.landing-loop/runs/fail-a-7b3348116a-1795899205/output.log)

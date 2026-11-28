@@ -1,0 +1,11 @@
+First live attempt (lab /tmp/fm-lab-landing.vyQzba, since deleted) ran the real bin/fm-duration.py with no
+duration seam. `ps` showed the loop's detached worker going through the real wrapper into the host CPU
+admission gate with merge-train priority:
+
+ 5729     1  00:20 python3 <worktree>/bin/fm-landing-loop.py _update <LAB>/home/state/.landing-loop/runs/live-a-aa1cb1bf6a-1795899103 4 5
+ 5884  5729  00:20 python3 <worktree>/bin/fm-cpu-pass.py pipeline-start --priority merge-train -- python3 <worktree>/bin/fm-duration.py run --pipeline-admitted --pipeline-priority merge-train fm-landing-update-live-a -- no-mistakes rerun
+
+The host was busy, so admission waited. That gate is shared host state (~/.cache/fm-cpu-pool and the
+read-only ~/.no-mistakes/state.sqlite). I stopped both processes (kill 5884 5729) after about 20 seconds,
+so the lab would not hold a host start slot. `ps` later confirmed that no fm-landing-update-* process was
+left. Every later lab run used a passthrough FM_LANDING_LOOP_DURATION_BIN under FM_TEST_SEAM=1.

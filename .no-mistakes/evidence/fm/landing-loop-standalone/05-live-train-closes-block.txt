@@ -1,0 +1,21 @@
+$ cat <LAB>/t/home/state/.landing-loop/trains/fm_train-live-1.intent.txt
+Compound merge train landing 3 conflict-free PRs (#701, #702, #704) onto main (e749086db5).
+
+Include this closes block at the very top of the PR body:
+<!-- firstmate-backlog-closes:begin -->
+Train-member: https://github.com/example/repo/pull/701
+Train-member: https://github.com/example/repo/pull/702
+Train-member: https://github.com/example/repo/pull/704
+<!-- firstmate-backlog-closes:end -->
+
+$ fm-landing-loop.py train --repo example/repo --prs 701,702,703,704 --worktree <wt> --json  (plan only)
+selected: [701, 702, 704]
+excluded: [('https://github.com/example/repo/pull/703', 'conflicts with train batch')]
+closes_block:
+<!-- firstmate-backlog-closes:begin -->
+Train-member: https://github.com/example/repo/pull/701
+Train-member: https://github.com/example/repo/pull/702
+Train-member: https://github.com/example/repo/pull/704
+<!-- firstmate-backlog-closes:end -->
+
+[exit 0]
