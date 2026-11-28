@@ -565,7 +565,22 @@ JSON
     || fail "closes block must list PR 201"
   "$JQ_BIN" -r '.closes_block' <<<"$out" | grep -qx 'Train-member: https://github.com/example/repo/pull/202' \
     || fail "closes block must list PR 202"
-  pass "train command proves cumulative conflict-free batch, reports every excluded requested PR, protects existing branches, builds under merge.ff=only, and emits canonical Train-member closes block"
+  # A member merge that fails mid-build must restore the original ref and drop the half-built branch.
+  git -C "$wt" checkout -q main
+  mkdir -p "$dir/hooks"
+  printf '#!/bin/sh\nexit 1\n' > "$dir/hooks/pre-merge-commit"
+  chmod +x "$dir/hooks/pre-merge-commit"
+  git -C "$wt" config core.hooksPath "$dir/hooks"
+  if PATH="$shim:$PATH" FM_HOME="$home" python3 "$LOOP" train --repo example/repo --prs 201,202 --worktree "$wt" --branch fm/train-batch-2 --build --json >/dev/null 2>&1; then
+    fail "train --build must fail when a member merge fails"
+  fi
+  [ "$(git -C "$wt" symbolic-ref --short HEAD)" = main ] || fail "failed train --build must restore the original checked-out ref"
+  ! git -C "$wt" show-ref --verify --quiet refs/heads/fm/train-batch-2 || fail "failed train --build must delete the half-built branch"
+  [ -z "$(git -C "$wt" status --porcelain)" ] || fail "failed train --build must leave the worktree clean"
+  git -C "$wt" config --unset core.hooksPath
+  PATH="$shim:$PATH" FM_HOME="$home" python3 "$LOOP" train --repo example/repo --prs 201,202 --worktree "$wt" --branch fm/train-batch-2 --build --json >/dev/null \
+    || fail "train --build must succeed with the same branch name after a failed build"
+  pass "train command proves cumulative conflict-free batch, reports every excluded requested PR, protects existing branches, builds under merge.ff=only, restores the worktree after a failed build, and emits canonical Train-member closes block"
 }
 
 test_unreadable_nm_status_fails_closed() {
@@ -940,19 +955,6 @@ SH
   if grep -q "$wt2" "$dir/nm.log" 2>/dev/null; then
     fail "async-b must not start while launched run 01LAUNCHED0001 is still running"
   fi
-  # Also verify a legacy upgraded inflight record lacking worktree/branch and a legacy result.json
-  # lacking run_id both hydrate (recovering the launched run ID from output.log) and stay held!
-  "$JQ_BIN" 'del(.inflight["async-a"].worktree, .inflight["async-a"].branch)' "$home/state/.landing-loop/state.json" > "$dir/legacy-state.json"
-  mv "$dir/legacy-state.json" "$home/state/.landing-loop/state.json"
-  local res_file
-  res_file=$(printf '%s\n' "$home/state/.landing-loop/runs"/async-a-*/result.json | head -n 1)
-  "$JQ_BIN" 'del(.run_id)' "$res_file" > "$dir/legacy-result.json"
-  mv "$dir/legacy-result.json" "$res_file"
-  PATH="$shim:$PATH" FM_TEST_SEAM=1 FM_LANDING_LOOP_DURATION_BIN="$shim/fake-duration.py" \
-    FM_HOME="$home" FM_LANDING_LOOP_MAX_INFLIGHT=1 python3 "$LOOP" step --no-reconcile || fail "legacy hydrate step failed"
-  "$JQ_BIN" -e '.inflight["async-a"] != null and .inflight["async-a"].worktree != ""' \
-    "$home/state/.landing-loop/state.json" >/dev/null \
-    || fail "legacy inflight record + legacy result.json must recover run_id from output.log and stay held"
   # Step 3: launched run 01LAUNCHED0001 transitions to failed (even while branch latest says completed) -> must record failure!
   printf 'failed\n' > "$dir/status-a-launched"
   PATH="$shim:$PATH" FM_TEST_SEAM=1 FM_LANDING_LOOP_DURATION_BIN="$shim/fake-duration.py" \
@@ -962,7 +964,92 @@ SH
     || fail "failed launched run 01LAUNCHED0001 must enter backoff and never mark completed_heads"
   grep -q "landing-loop async-a: base update for $url1 failed" "$home/state/.wake-queue" \
     || fail "failed launched run must wake Main"
-  pass "no-mistakes rerun polls the exact launched run ID (including across legacy inflight hydration), holds the serial slot, and detects failures even if a later run completes"
+  pass "no-mistakes rerun polls the exact launched run ID, holds the serial slot, and detects failures even if a later run completes"
+}
+
+test_removed_worktree_releases_held_no_mistakes_slot() {
+  local dir="$TMP_ROOT/released" home="$TMP_ROOT/released/home" shim="$TMP_ROOT/released/shim"
+  mkdir -p "$home/state" "$home/config" "$home/data" "$shim"
+  local info1 info2 wt1 head1 tip1 wt2 head2 tip2
+  info1=$(make_git_pair "$dir/repo1" "fm/rel-a" "a.txt" "main-a.txt" 0)
+  read -r wt1 head1 tip1 <<< "$info1"
+  info2=$(make_git_pair "$dir/repo2" "fm/rel-b" "b.txt" "main-b.txt" 0)
+  read -r wt2 head2 tip2 <<< "$info2"
+  local url1="https://github.com/example/repo/pull/118"
+  local url2="https://github.com/example/repo/pull/119"
+  fm_write_meta "$home/state/rel-a.meta" "kind=ship" "mode=no-mistakes" "branch=fm/rel-a" "worktree=$wt1" "pr=$url1"
+  fm_write_meta "$home/state/rel-b.meta" "kind=ship" "mode=no-mistakes" "branch=fm/rel-b" "worktree=$wt2" "pr=$url2"
+  cat > "$dir/gh.json" <<JSON
+{
+  "prs": {
+    "$url1": {"view": {"state": "OPEN", "isDraft": false, "mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN", "headRefOid": "$head1", "headRefName": "fm/rel-a", "baseRefName": "main", "baseRefOid": "$tip1", "statusCheckRollup": [{"__typename": "CheckRun", "name": "CI", "status": "COMPLETED", "conclusion": "SUCCESS", "startedAt": "2026-11-27T00:00:00Z"}]}},
+    "$url2": {"view": {"state": "OPEN", "isDraft": false, "mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN", "headRefOid": "$head2", "headRefName": "fm/rel-b", "baseRefName": "main", "baseRefOid": "$tip2", "statusCheckRollup": [{"__typename": "CheckRun", "name": "CI", "status": "COMPLETED", "conclusion": "SUCCESS", "startedAt": "2026-11-27T00:00:00Z"}]}}
+  },
+  "compares": {
+    "$head1": {"base_commit": {"sha": "$tip1"}, "behind_by": 1},
+    "$head2": {"base_commit": {"sha": "$tip2"}, "behind_by": 1}
+  }
+}
+JSON
+  write_fake_gh "$shim" "$dir/gh.json"
+  cat > "$shim/no-mistakes" <<SH
+#!/usr/bin/env bash
+br=\$(git rev-parse --abbrev-ref HEAD)
+if [ "\$1" = axi ] && [ "\$2" = status ]; then
+  if [ "\$3" = --run ] && [ "\$4" = "01RELEASE0001" ]; then
+    printf 'id: "01RELEASE0001"\nstatus: running\nbranch: fm/rel-a\n'
+    exit 0
+  fi
+  printf 'id: "01PRIOR0001"\nstatus: completed\nbranch: %s\n' "\$br"
+  exit 0
+fi
+printf '%s %s\n' "\$PWD" "\$*" >> "$dir/nm.log"
+if [ "\$br" = fm/rel-a ]; then
+  printf '  ✓ Rerun started for %s %s\n' "\$br" "01RELEASE0001"
+fi
+exit 0
+SH
+  chmod +x "$shim/no-mistakes"
+  cat > "$shim/fake-duration.py" <<'PY'
+#!/usr/bin/env python3
+import subprocess, sys
+args = sys.argv[1:]
+cmd = args[args.index("--") + 1:]
+sys.exit(subprocess.run(cmd).returncode)
+PY
+  chmod +x "$shim/fake-duration.py"
+  PATH="$shim:$PATH" FM_TEST_SEAM=1 FM_LANDING_LOOP_DURATION_BIN="$shim/fake-duration.py" \
+    FM_HOME="$home" FM_LANDING_LOOP_MAX_INFLIGHT=1 python3 "$LOOP" step --no-reconcile || fail "step 1 failed"
+  local i=0
+  while [ "$i" -lt 30 ]; do
+    if ls "$home/state/.landing-loop/runs"/rel-a-*/result.json >/dev/null 2>&1; then break; fi
+    sleep 0.1
+    i=$((i + 1))
+  done
+  ls "$home/state/.landing-loop/runs"/rel-a-*/result.json >/dev/null 2>&1 || fail "launcher result.json missing"
+  PATH="$shim:$PATH" FM_TEST_SEAM=1 FM_LANDING_LOOP_DURATION_BIN="$shim/fake-duration.py" \
+    FM_HOME="$home" FM_LANDING_LOOP_MAX_INFLIGHT=1 python3 "$LOOP" step --no-reconcile || fail "step 2 failed"
+  "$JQ_BIN" -e '.inflight["rel-a"] != null' "$home/state/.landing-loop/state.json" >/dev/null \
+    || fail "running launched rerun must hold the serial slot while its worktree exists"
+  if grep -q "^$wt2 rerun" "$dir/nm.log" 2>/dev/null; then
+    fail "rel-b must not start while rel-a holds the serial slot"
+  fi
+  # Teardown removes the task worktree and meta while the launched run is still running.
+  rm -rf "$wt1"
+  rm -f "$home/state/rel-a.meta"
+  PATH="$shim:$PATH" FM_TEST_SEAM=1 FM_LANDING_LOOP_DURATION_BIN="$shim/fake-duration.py" \
+    FM_HOME="$home" FM_LANDING_LOOP_MAX_INFLIGHT=1 python3 "$LOOP" step --no-reconcile || fail "step 3 failed"
+  "$JQ_BIN" -e '.inflight["rel-a"] == null and .backoff["rel-a"] == null and .completed_heads["rel-a"] == null' \
+    "$home/state/.landing-loop/state.json" >/dev/null \
+    || fail "removed task worktree must release the serial slot without backoff or completion"
+  "$JQ_BIN" -se 'any(.[]; .task == "rel-a" and .kind == "update-released")' "$home/state/.landing-loop/events.jsonl" >/dev/null \
+    || fail "released slot must record an update-released event"
+  if grep -q "landing-loop rel-a:" "$home/state/.wake-queue" 2>/dev/null; then
+    fail "released slot for a torn-down task must not wake Main"
+  fi
+  "$JQ_BIN" -e '.inflight["rel-b"] != null and .tasks["rel-b"].action == "inflight"' "$home/state/.landing-loop/state.json" >/dev/null \
+    || fail "released slot must let the next stale-base PR start its update: $("$JQ_BIN" -c '.tasks' "$home/state/.landing-loop/state.json")"
+  pass "a held no-mistakes slot is released without a wake once the task worktree is removed, and the next stale-base PR is admitted"
 }
 
 test_failed_wake_write_retries_on_next_pass() {
@@ -1157,6 +1244,7 @@ fm_test_run_cases \
   test_checked_out_branch_mismatch_refuses_rerun \
   test_async_rerun_holds_serial_slot_and_records_pipeline_failure \
   test_async_rerun_holds_live_ci_monitor_and_fails_fast_on_parked_gate \
+  test_removed_worktree_releases_held_no_mistakes_slot \
   test_failed_wake_write_retries_on_next_pass \
   test_detached_update_timeout_terminates_nested_child \
   test_failed_update_backs_off_and_wakes_main_once \

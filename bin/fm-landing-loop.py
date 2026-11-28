@@ -413,29 +413,39 @@ def worktree_branch(worktree):
     return res.stdout.strip()
 
 
-SUCCESS_NM_STATUSES = frozenset({
-    "completed",
-    "passed",
-})
+NM_STATUS_READ = r'''
+. "$1/fm-nm-run-lib.sh" >/dev/null || exit 127
+out=$2
+for key in id status branch; do
+  if fm_nm_field_to v "$out" "$key"; then
+    fm_nm_strip_quotes_to v "$v"
+    printf '%s=%s\n' "$key" "$v"
+  fi
+done
+fm_nm_field_to s "$out" status || s=
+fm_nm_strip_quotes_to s "$s"
+printf 'class=%s\n' "$(fm_nm_run_status_class "$s")"
+if fm_nm_run_is_parked "$out"; then printf 'parked=1\n'; fi
+'''
 
-FAILED_NM_STATUSES = frozenset({
-    "failed",
-    "aborted",
-    "cancelled",
-    "canceled",
-    "ci_monitor_interrupted",
-})
 
-TERMINAL_NM_STATUSES = SUCCESS_NM_STATUSES | FAILED_NM_STATUSES
+def nm_status_read(output):
+    """Read `no-mistakes axi status` TOON through bin/fm-nm-run-lib.sh (fm_nm_field, fm_nm_run_status_class, fm_nm_run_is_parked).
 
-
-def nm_field(output, key):
-    """First TOON scalar for key in `no-mistakes axi status` output, quotes stripped (bin/fm-nm-run-lib.sh:fm_nm_field)."""
-    for line in output.splitlines():
-        stripped = line.strip()
-        if stripped.startswith(f"{key}:"):
-            return stripped.split(":", 1)[1].strip().strip('"')
-    return None
+    Returns a dict with the present id/status/branch scalars, `class`, and `parked`,
+    or None when the shared library could not classify the output.
+    """
+    res = run(["bash", "-c", NM_STATUS_READ, "fm-landing-loop", str(BIN), output or ""])
+    if res.returncode != 0:
+        return None
+    fields = {}
+    for line in res.stdout.splitlines():
+        key, sep, value = line.partition("=")
+        if sep and key not in fields:
+            fields[key] = value
+    if not fields.get("class"):
+        return None
+    return fields
 
 
 def no_mistakes_run_state(worktree, branch):
@@ -457,16 +467,18 @@ def no_mistakes_run_state(worktree, branch):
     res = run(["no-mistakes", "axi", "status"], cwd=worktree, timeout=GH_TIMEOUT)
     if res.returncode != 0:
         return True, f"no-mistakes axi status unreadable or timed out (exit {res.returncode})"
-    seen_status = nm_field(res.stdout, "status")
+    fields = nm_status_read(res.stdout)
+    if fields is None:
+        return True, "no-mistakes axi status could not be classified"
+    seen_status = fields.get("status")
     if seen_status is None:
         return True, "no-mistakes axi status returned no run status"
-    seen_status = seen_status.lower()
-    run_branch = nm_field(res.stdout, "branch")
+    run_branch = fields.get("branch")
     if not run_branch:
         return True, "no-mistakes axi status run branch unreadable"
     if run_branch != branch:
         return False, f"no own run (status names sibling branch {run_branch})"
-    if seen_status in TERMINAL_NM_STATUSES:
+    if fields["class"] == "terminal":
         return False, f"terminal status ({seen_status})"
     return True, f"no-mistakes run already active in worktree (status: {seen_status})"
 
@@ -477,27 +489,13 @@ def no_mistakes_current_run_id(worktree, branch):
     res = run(["no-mistakes", "axi", "status"], cwd=worktree, timeout=GH_TIMEOUT)
     if res.returncode != 0:
         return ""
-    if nm_field(res.stdout, "branch") != branch:
+    fields = nm_status_read(res.stdout) or {}
+    if fields.get("branch") != branch:
         return ""
-    return nm_field(res.stdout, "id") or ""
+    return fields.get("id") or ""
 
 
 ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
-# Same parked-gate markers as bin/fm-nm-run-lib.sh (fm_nm_run_is_parked): no-mistakes
-# leaves top-level `status: running` while parked at a gate.
-NM_PARKED_RES = (
-    re.compile(r"^\s*gate:\s*"),
-    re.compile(r"^\s*awaiting_agent:"),
-    re.compile(r'^\s*(status|state):\s*"?(awaiting_approval|fix_review)"?\s*$'),
-    re.compile(r'^\s*[^,]+,\s*"?(awaiting_approval|fix_review)"?\s*,'),
-)
-
-
-def nm_status_is_parked(status_output):
-    for line in (status_output or "").splitlines():
-        if any(pattern.search(line) for pattern in NM_PARKED_RES):
-            return True
-    return False
 
 
 def parse_rerun_id(stdout, branch=""):
@@ -507,8 +505,7 @@ def parse_rerun_id(stdout, branch=""):
         m = re.search(r"\bRerun started for\s+(\S+)\s+([A-Za-z0-9][A-Za-z0-9_-]{7,})\b", line)
         if m and (not branch or m.group(1) == branch):
             return m.group(2)
-    found = nm_field(clean, "id")
-    return found or ""
+    return (nm_status_read(clean) or {}).get("id") or ""
 
 
 def no_mistakes_pipeline_outcome(worktree, branch, pre_run_id="", run_id=""):
@@ -522,15 +519,18 @@ def no_mistakes_pipeline_outcome(worktree, branch, pre_run_id="", run_id=""):
     unobserved. When `run_id` was captured from the rerun acknowledgement, poll that exact
     run with `--run <id>` so a later run on the same branch can never hide its failure.
     """
-    if not worktree or (not run_id and not branch):
-        return "failed", "no-mistakes inflight record missing worktree or branch"
+    if not run_id and not branch:
+        return "failed", "no-mistakes inflight record missing branch"
     cmd = ["no-mistakes", "axi", "status", "--run", run_id] if run_id else ["no-mistakes", "axi", "status"]
     res = run(cmd, cwd=worktree, timeout=GH_TIMEOUT)
     if res.returncode != 0:
         return "running", f"no-mistakes axi status unreadable or timed out (exit {res.returncode})"
-    seen_status = nm_field(res.stdout, "status")
-    run_branch = nm_field(res.stdout, "branch")
-    seen_id = nm_field(res.stdout, "id") or ""
+    fields = nm_status_read(res.stdout)
+    if fields is None:
+        return "running", "no-mistakes axi status could not be classified"
+    seen_status = fields.get("status")
+    run_branch = fields.get("branch")
+    seen_id = fields.get("id") or ""
     if not seen_status:
         return "running", "no-mistakes axi status missing status"
     if run_id:
@@ -545,12 +545,11 @@ def no_mistakes_pipeline_outcome(worktree, branch, pre_run_id="", run_id=""):
             return "running", f"waiting for {branch} run status (currently observing {run_branch})"
         if pre_run_id and seen_id and seen_id == pre_run_id:
             return "running", f"waiting for rerun to supersede prior run {pre_run_id}"
-    seen_status = seen_status.lower()
-    if seen_status in SUCCESS_NM_STATUSES:
-        return "passed", f"no-mistakes rerun completed ({seen_status})"
-    if seen_status in FAILED_NM_STATUSES:
+    if fields["class"] == "terminal":
+        if seen_status == "completed":
+            return "passed", f"no-mistakes rerun completed ({seen_status})"
         return "failed", f"no-mistakes rerun ended with status {seen_status}"
-    if nm_status_is_parked(res.stdout):
+    if fields.get("parked"):
         return "failed", f"no-mistakes rerun parked at gate (run {seen_id or run_id or 'unknown'})"
     return "running", f"no-mistakes rerun still active (status: {seen_status})"
 
@@ -567,27 +566,6 @@ def inflight_status(entry):
         return "running"
     except OSError:
         return "crashed"
-
-
-def hydrate_inflight_entry(home, task, entry):
-    """Backfill mode/worktree/branch/pre_run_id for inflight records created by earlier versions."""
-    out = dict(entry)
-    run_dir = Path(out["run_dir"])
-    if not (out.get("mode") and out.get("worktree") and out.get("branch")):
-        req = read_json(run_dir / "request.json", {})
-        if isinstance(req, dict):
-            for field in ("mode", "worktree", "branch", "pre_run_id"):
-                if not out.get(field) and req.get(field):
-                    out[field] = str(req[field])
-    if out.get("mode") == "no-mistakes" and not (out.get("worktree") and out.get("branch")):
-        meta_path = home.state / f"{task}.meta"
-        if meta_path.is_file() and not meta_path.is_symlink():
-            meta = read_meta(meta_path) or {}
-            if not out.get("worktree") and meta.get("worktree"):
-                out["worktree"] = str(meta["worktree"])
-            if not out.get("branch") and meta.get("branch"):
-                out["branch"] = str(meta["branch"])
-    return out
 
 
 def reap_inflight(home, state_doc, state_path=None):
@@ -611,32 +589,26 @@ def reap_inflight(home, state_doc, state_path=None):
             pending_wakes.pop(wake_key, None)
     still_running = {}
     tracked_dirs = set()
-    for task, raw_entry in list(inflight.items()):
-        entry = hydrate_inflight_entry(home, task, raw_entry)
+    for task, entry in list(inflight.items()):
         tracked_dirs.add(str(Path(entry["run_dir"]).resolve()))
         run_dir = Path(entry["run_dir"])
         st = inflight_status(entry)
         if st == "running":
             still_running[task] = entry
             continue
+        if entry.get("mode") == "no-mistakes" and not os.path.isdir(entry.get("worktree") or ""):
+            append_event(home, task, entry["pr"], entry["head"], "update-released",
+                         f"task worktree removed ({entry.get('worktree') or '(unset)'}); released serial slot")
+            continue
         result = read_json(run_dir / "result.json", {})
         rc = result.get("rc", 1 if st == "crashed" else 0)
         detail = result.get("detail") or (f"exited {rc}" if st == "done" else "update worker exited without result")
-        if rc == 0 and entry.get("mode") == "no-mistakes" and entry.get("worktree"):
-            launched_run_id = str(result.get("run_id") or "")
-            if not launched_run_id and (run_dir / "output.log").is_file():
-                try:
-                    launched_run_id = parse_rerun_id(
-                        (run_dir / "output.log").read_text(encoding="utf-8"),
-                        entry.get("branch", ""),
-                    )
-                except (OSError, UnicodeError):
-                    launched_run_id = ""
+        if rc == 0 and entry.get("mode") == "no-mistakes":
             outcome, nm_detail = no_mistakes_pipeline_outcome(
                 entry["worktree"],
                 entry.get("branch", ""),
                 entry.get("pre_run_id", ""),
-                run_id=launched_run_id,
+                run_id=str(result.get("run_id") or ""),
             )
             if outcome == "running":
                 still_running[task] = entry
@@ -1332,10 +1304,17 @@ def cmd_train(home, repo_filter=None, prs_csv=None, max_members=5,
             print(f"error: branch {branch} already exists; pick a new branch name to preserve existing commits", file=sys.stderr)
             return 1
         run(["git", "-C", worktree, "fetch", "--quiet", "origin", base_name, *(m["head"] for m in selected)], timeout=GIT_TIMEOUT)
+        original_ref = worktree_branch(worktree) or run(
+            ["git", "-C", worktree, "rev-parse", "--verify", "--quiet", "HEAD"], timeout=GIT_TIMEOUT
+        ).stdout.strip()
         co = run(["git", "-C", worktree, "checkout", "-b", branch, base_tip], timeout=GIT_TIMEOUT)
         if co.returncode != 0:
             print(f"error: could not checkout {branch} at {base_tip}: {co.stderr.strip()}", file=sys.stderr)
             return 1
+
+        def abandon_build():
+            run(["git", "-C", worktree, "checkout", "--quiet", original_ref, "--"], timeout=GIT_TIMEOUT)
+            run(["git", "-C", worktree, "branch", "-D", branch], timeout=GIT_TIMEOUT)
         for member in selected:
             mg = run(
                 ["git", "-C", worktree, "-c", "merge.ff=false", "merge", "--no-ff", "--no-edit",
@@ -1344,10 +1323,12 @@ def cmd_train(home, repo_filter=None, prs_csv=None, max_members=5,
             )
             if mg.returncode != 0:
                 run(["git", "-C", worktree, "merge", "--abort"], timeout=GIT_TIMEOUT)
+                abandon_build()
                 print(f"error: merge failed for {member['pr']}: {mg.stderr.strip()}", file=sys.stderr)
                 return 1
         built_tree = run(["git", "-C", worktree, "rev-parse", "HEAD^{tree}"], timeout=GIT_TIMEOUT).stdout.strip()
         if final_tree and built_tree != final_tree:
+            abandon_build()
             print(f"error: built train tree {built_tree[:12]} diverged from proven final_tree {final_tree[:12]}", file=sys.stderr)
             return 1
         built_head = run(["git", "-C", worktree, "rev-parse", "HEAD"], timeout=GIT_TIMEOUT).stdout.strip()
