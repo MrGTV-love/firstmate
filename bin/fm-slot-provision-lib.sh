@@ -885,9 +885,9 @@ import subprocess
 def own_line(git, tip, head):
     def split(raw):
         return [part for part in raw.split(b"\0") if part]
-    own = set(split(git("log", "--first-parent", "--no-merges", "--no-renames", "--name-only", "-z", "--format=", head, "--not", tip).stdout))
+    own = set(split(git("log", "--first-parent", "--no-merges", "--no-renames", "--ignore-submodules=none", "--name-only", "-z", "--format=", head, "--not", tip).stdout))
     for merge in git("rev-list", "--first-parent", "--merges", head, "--not", tip).stdout.decode().split():
-        own |= set(split(git("show", "--cc", "--name-only", "-z", "--format=", merge, ok=(0, 128)).stdout))
+        own |= set(split(git("show", "--cc", "--ignore-submodules=none", "--name-only", "-z", "--format=", merge, ok=(0, 128)).stdout))
     return own
 FMOWNLINEPY
 )

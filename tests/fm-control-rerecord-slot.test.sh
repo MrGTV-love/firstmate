@@ -2535,7 +2535,19 @@ test_H9f_core_filemode_and_ignore_submodules_do_not_bypass_scope_checks() {
   fi
   assert_contains "$out" "scope_uncovered_change: module" "H9f-gitlink refusal"
   [ "$(rr_sha "$RR_META")" = "$before" ] || fail "H9f-gitlink mutated record on refusal"
-  rr_ok H9f "core.fileMode=false and diff.ignoreSubmodules=all cannot mask mode edits or gitlink commits from rerecord-slot scope checks"
+
+  # Accepted renewal with a task-authored file and gitlink under the same owned directory must not mislabel as side_branch_mixed.
+  rr_make_f H9f-gitlink-own
+  mkdir -p "$RR_DIR/wt/tools"
+  printf 'readme\n' > "$RR_DIR/wt/tools/own.txt"
+  git -C "$RR_DIR/wt" add tools/own.txt
+  git -C "$RR_DIR/wt" update-index --add --cacheinfo "160000,$RR_M1,tools/gitlink-sub"
+  git -C "$RR_DIR/wt" -c user.name=Tests -c user.email=tests@example.invalid commit -qm "Add file and gitlink under tools"
+  git -C "$RR_DIR/wt" config diff.ignoreSubmodules all
+  rr_manifest_set owned_paths '["src","lib","tools"]'
+  out=$(rr_write) || fail "H9f-gitlink-own: accepted renewal unexpectedly refused"$'\n'"$out"
+  assert_not_contains "$out" "side_branch_mixed=tools" "H9f-gitlink-own must not mislabel own-line gitlink as side_branch_mixed"
+  rr_ok H9f "core.fileMode=false and diff.ignoreSubmodules=all cannot mask mode edits or gitlink commits from rerecord-slot scope checks or own-line provenance"
 }
 #__REGISTRY__
 control_relaunch_test_cases=(
