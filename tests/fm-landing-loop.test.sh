@@ -1086,6 +1086,10 @@ if [ "\$1" = axi ] && [ "\$2" = status ]; then
   printf 'id: "01PRIOR0001"\nstatus: completed\nbranch: %s\n' "\$br"
   exit 0
 fi
+if [ "\$1" = axi ] && [ "\$2" = logs ]; then
+  printf 'all CI checks passed - still monitoring until merged or closed\n'
+  exit 0
+fi
 printf '%s %s\n' "\$PWD" "\$*" >> "$dir/nm.log"
 if [ "\$br" = fm/mon-a ]; then
   printf '  ✓ Rerun started for %s %s\n' "\$br" "01MONITOR0001"
