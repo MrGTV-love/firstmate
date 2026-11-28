@@ -832,7 +832,36 @@ SH
   "$JQ_BIN" -e '.tasks["task-saved"].action == "busy"' "$home/state/.landing-loop/state.json" >/dev/null \
     || fail "worktree checked out on a different branch must fail closed as busy"
   [ ! -e "$dir/nm.log" ] || fail "branch mismatch must never launch no-mistakes rerun"
-  pass "checked-out branch mismatch fails closed and never runs no-mistakes rerun against another branch"
+  # Now switch back to fm/task-saved for admission, but simulate switching to fm/other-active
+  # DURING the fm-duration/fm-cpu-pass admission wait; the post-admission guard must refuse rerun.
+  git -C "$wt" checkout -q fm/task-saved
+  cat > "$shim/no-mistakes" <<SH
+#!/usr/bin/env bash
+if [ "\$1" = axi ] && [ "\$2" = status ]; then
+  printf 'status: completed\nbranch: fm/task-saved\n'
+  exit 0
+fi
+printf 'unexpected post-admission rerun on %s\n' "\$(git rev-parse --abbrev-ref HEAD)" >> "$dir/nm.log"
+exit 0
+SH
+  chmod +x "$shim/no-mistakes"
+  cat > "$shim/switch-during-wait.py" <<PY
+#!/usr/bin/env python3
+import subprocess, sys
+args = sys.argv[1:]
+cmd = args[args.index("--") + 1:]
+subprocess.run(["git", "checkout", "-q", "fm/other-active"], check=True)
+sys.exit(subprocess.run(cmd).returncode)
+PY
+  chmod +x "$shim/switch-during-wait.py"
+  PATH="$shim:$PATH" FM_TEST_SEAM=1 FM_LANDING_LOOP_DURATION_BIN="$shim/switch-during-wait.py" \
+    FM_HOME="$home" python3 "$LOOP" step --no-reconcile || fail "switch-during-wait step must exit 0"
+  PATH="$shim:$PATH" FM_TEST_SEAM=1 FM_LANDING_LOOP_DURATION_BIN="$shim/switch-during-wait.py" \
+    wait_for_inflight_done "$home" || fail "post-admission mismatch worker must finish"
+  [ ! -e "$dir/nm.log" ] || fail "branch switch during admission wait must never reach real no-mistakes rerun"
+  "$JQ_BIN" -e '.backoff["task-saved"] != null' "$home/state/.landing-loop/state.json" >/dev/null \
+    || fail "post-admission branch mismatch must fail into backoff"
+  pass "checked-out branch mismatch fails closed both before and after admission wait and never runs no-mistakes rerun against another branch"
 }
 
 test_async_rerun_holds_serial_slot_and_records_pipeline_failure() {
@@ -861,32 +890,40 @@ test_async_rerun_holds_serial_slot_and_records_pipeline_failure() {
 JSON
   write_fake_gh "$shim" "$dir/gh.json"
   write_fake_nm "$shim" "$dir/nm.log" 0
-  printf 'completed\n' > "$dir/status-a"
+  printf 'completed\n' > "$dir/status-a-launched"
+  printf 'completed\n' > "$dir/status-a-latest"
   cat > "$shim/no-mistakes" <<SH
 #!/usr/bin/env bash
 br=\$(git rev-parse --abbrev-ref HEAD)
 if [ "\$1" = axi ] && [ "\$2" = status ]; then
+  if [ "\$3" = --run ] && [ "\$4" = "01LAUNCHED0001" ]; then
+    st=\$(cat "$dir/status-a-launched")
+    printf 'id: "01LAUNCHED0001"\nstatus: %s\nbranch: %s\n' "\$st" "\$br"
+    exit 0
+  fi
   if [ "\$br" = fm/async-a ]; then
-    st=\$(cat "$dir/status-a")
-    id=\$(cat "$dir/id-a" 2>/dev/null || echo "OLD001")
+    st=\$(cat "$dir/status-a-latest")
+    id=\$(cat "$dir/id-a" 2>/dev/null || echo "01PRIORRUN0001")
     printf 'id: "%s"\nstatus: %s\nbranch: %s\n' "\$id" "\$st" "\$br"
   else
-    printf 'id: "OLD002"\nstatus: completed\nbranch: %s\n' "\$br"
+    printf 'id: "01PRIORRUN0002"\nstatus: completed\nbranch: %s\n' "\$br"
   fi
   exit 0
 fi
 printf '%s %s\n' "\$PWD" "\$*" >> "$dir/nm.log"
 if [ "\$br" = fm/async-a ]; then
-  printf 'NEW001\n' > "$dir/id-a"
-  printf 'running\n' > "$dir/status-a"
+  printf '01LATERRUN0002\n' > "$dir/id-a"
+  printf 'running\n' > "$dir/status-a-launched"
+  # Even if a later run on the branch reports completed, polling --run 01LAUNCHED0001 must track the launched run!
+  printf 'completed\n' > "$dir/status-a-latest"
+  printf '  ✓ Rerun started for %s %s\n' "\$br" "01LAUNCHED0001"
 fi
 exit 0
 SH
   chmod +x "$shim/no-mistakes"
-  # Step 1: admit async-a; rerun returns immediately (exit 0) leaving daemon status=running.
+  # Step 1: admit async-a; rerun prints run ID 01LAUNCHED0001 and returns immediately (exit 0).
   PATH="$shim:$PATH" FM_TEST_SEAM=1 FM_LANDING_LOOP_DURATION_BIN="$shim/fake-duration.py" \
     FM_HOME="$home" FM_LANDING_LOOP_MAX_INFLIGHT=1 python3 "$LOOP" step --no-reconcile || fail "step 1 failed"
-  # Wait for the launcher subprocess to write result.json (rc=0) while daemon stays running.
   local i=0
   while [ "$i" -lt 30 ]; do
     if ls "$home/state/.landing-loop/runs"/async-a-*/result.json >/dev/null 2>&1; then break; fi
@@ -894,37 +931,45 @@ SH
     i=$((i + 1))
   done
   ls "$home/state/.landing-loop/runs"/async-a-*/result.json >/dev/null 2>&1 || fail "launcher result.json missing"
-  # Step 2: launcher exited 0, but daemon is still running -> serial slot must STAY held, async-b NOT started.
+  # Step 2: latest branch status is completed (from a later run), but launched run 01LAUNCHED0001 is still running -> slot stays held!
   PATH="$shim:$PATH" FM_TEST_SEAM=1 FM_LANDING_LOOP_DURATION_BIN="$shim/fake-duration.py" \
     FM_HOME="$home" FM_LANDING_LOOP_MAX_INFLIGHT=1 python3 "$LOOP" step --no-reconcile || fail "step 2 failed"
   "$JQ_BIN" -e '.inflight["async-a"] != null and .tasks["async-a"].action == "inflight" and .tasks["async-b"].action == "update"' \
     "$home/state/.landing-loop/state.json" >/dev/null \
-    || fail "serial slot must remain held while launched no-mistakes pipeline is still running"
+    || fail "serial slot must remain held while launched run 01LAUNCHED0001 is still running"
   if grep -q "$wt2" "$dir/nm.log" 2>/dev/null; then
-    fail "async-b must not start while async-a pipeline is still running"
+    fail "async-b must not start while launched run 01LAUNCHED0001 is still running"
   fi
-  # Step 3: daemon transitions to failed without moving PR head -> reap must record failure, backoff, and wake.
-  printf 'failed\n' > "$dir/status-a"
+  # Also verify a legacy upgraded inflight record lacking worktree/branch still hydrates from request.json/meta and stays held!
+  "$JQ_BIN" 'del(.inflight["async-a"].worktree, .inflight["async-a"].branch)' "$home/state/.landing-loop/state.json" > "$dir/legacy-state.json"
+  mv "$dir/legacy-state.json" "$home/state/.landing-loop/state.json"
+  PATH="$shim:$PATH" FM_TEST_SEAM=1 FM_LANDING_LOOP_DURATION_BIN="$shim/fake-duration.py" \
+    FM_HOME="$home" FM_LANDING_LOOP_MAX_INFLIGHT=1 python3 "$LOOP" step --no-reconcile || fail "legacy hydrate step failed"
+  "$JQ_BIN" -e '.inflight["async-a"] != null and .inflight["async-a"].worktree != ""' \
+    "$home/state/.landing-loop/state.json" >/dev/null \
+    || fail "legacy inflight record must hydrate worktree/branch and continue polling launched run"
+  # Step 3: launched run 01LAUNCHED0001 transitions to failed (even while branch latest says completed) -> must record failure!
+  printf 'failed\n' > "$dir/status-a-launched"
   PATH="$shim:$PATH" FM_TEST_SEAM=1 FM_LANDING_LOOP_DURATION_BIN="$shim/fake-duration.py" \
     FM_HOME="$home" FM_LANDING_LOOP_MAX_INFLIGHT=1 python3 "$LOOP" step --no-reconcile || fail "step 3 failed"
   "$JQ_BIN" -e '.backoff["async-a"] != null and .completed_heads["async-a"] == null' \
     "$home/state/.landing-loop/state.json" >/dev/null \
-    || fail "failed async no-mistakes pipeline must enter backoff and never mark completed_heads"
+    || fail "failed launched run 01LAUNCHED0001 must enter backoff and never mark completed_heads"
   grep -q "landing-loop async-a: base update for $url1 failed" "$home/state/.wake-queue" \
-    || fail "failed async no-mistakes pipeline must wake Main"
-  pass "no-mistakes rerun launch acknowledgement holds the serial slot until terminal status and records daemon failures"
+    || fail "failed launched run must wake Main"
+  pass "no-mistakes rerun polls the exact launched run ID (including across legacy inflight hydration), holds the serial slot, and detects failures even if a later run completes"
 }
 
 test_failed_wake_write_retries_on_next_pass() {
   local dir="$TMP_ROOT/wake-retry" home="$TMP_ROOT/wake-retry/home"
-  mkdir -p "$home/state" "$home/config" "$home/data" "$dir/run"
+  mkdir -p "$home/state" "$home/config" "$home/data" "$dir/run" "$dir/run2"
   printf '{"rc": 1, "detail": "simulated failure"}\n' > "$dir/run/result.json"
-  FM_HOME="$home" python3 - "$LOOP" "$home" "$dir/run" <<'PY' || fail "pending wake retry check failed"
-import importlib.util, sys
+  printf '{"rc": 1, "detail": "marker write failure"}\n' > "$dir/run2/result.json"
+  FM_HOME="$home" python3 - "$LOOP" "$home" "$dir/run" "$dir/run2" <<'PY' || fail "pending wake retry check failed"
+import importlib.util, os, sys
 from pathlib import Path
-from unittest.mock import Mock
 
-loop_path, home_dir, run_dir = sys.argv[1:]
+loop_path, home_dir, run_dir, run_dir2 = sys.argv[1:]
 spec = importlib.util.spec_from_file_location("fm_landing_loop", loop_path)
 mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
@@ -941,6 +986,7 @@ state = {
     }
 }
 calls = []
+orig_emit = mod.emit_wake_once
 def flaky_emit(h, sd, task, pr, head, kind, message, state_path=None):
     calls.append((task, kind))
     return len(calls) >= 2
@@ -952,8 +998,33 @@ assert state.get("pending_wakes"), f"failed wake must remain pending for retry: 
 mod.reap_inflight(home, state)
 assert len(calls) == 2, f"expected retry emit attempt on next pass, got {calls}"
 assert not state.get("pending_wakes"), f"delivered wake must be cleared from pending_wakes: {state}"
+
+# Real queue append succeeds while marker write fails (unwritable marker path);
+# restoring marker path lets retry recognize the queued alert and clear pending_wakes without duplicate append.
+mod.emit_wake_once = orig_emit
+marker = home.root / "emitted-wakes.log"
+marker.parent.mkdir(parents=True, exist_ok=True)
+marker.mkdir()  # directory at marker file path forces marker append failure after queue append succeeds
+state2 = {
+    "inflight": {
+        "task-m": {
+            "task": "task-m",
+            "pr": "https://github.com/example/repo/pull/115",
+            "head": "b" * 40,
+            "run_dir": run_dir2,
+        }
+    }
+}
+mod.reap_inflight(home, state2)
+assert state2.get("pending_wakes"), f"marker failure must keep alert pending: {state2}"
+queue_path = home.state / ".wake-queue"
+assert queue_path.is_file() and queue_path.read_text(encoding="utf-8").count("landing-loop task-m:") == 1
+marker.rmdir()
+mod.reap_inflight(home, state2)
+assert not state2.get("pending_wakes"), f"already-queued alert must clear pending_wakes after marker recovery: {state2}"
+assert queue_path.read_text(encoding="utf-8").count("landing-loop task-m:") == 1
 PY
-  pass "a failed update-failed wake write stays pending and retries on the next pass until delivered"
+  pass "failed wake writes stay pending and retry until delivered, and already-queued alerts clear cleanly once the marker recovers"
 }
 
 fm_test_run_cases \
