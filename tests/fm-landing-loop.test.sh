@@ -1032,16 +1032,35 @@ PY
   pass "failed wake writes stay pending and retry until delivered, and already-queued alerts clear cleanly once the marker recovers"
 }
 
-test_async_rerun_recognizes_passive_ci_green_and_parked_gate() {
-  local dir="$TMP_ROOT/ci-green-parked" home="$TMP_ROOT/ci-green-parked/home" shim="$TMP_ROOT/ci-green-parked/shim"
+test_async_rerun_holds_live_ci_monitor_and_fails_fast_on_parked_gate() {
+  local dir="$TMP_ROOT/ci-monitor-parked" home="$TMP_ROOT/ci-monitor-parked/home" shim="$TMP_ROOT/ci-monitor-parked/shim"
   mkdir -p "$home/state" "$home/config" "$home/data" "$shim"
-  local info wt head tip
-  info=$(make_git_pair "$dir/repo" "fm/ci-green" "g.txt" "main-g.txt" 0)
-  read -r wt head tip <<< "$info"
-  cat > "$dir/status.toon" <<'TOON'
+  local info1 info2 wt1 head1 tip1 wt2 head2 tip2
+  info1=$(make_git_pair "$dir/repo1" "fm/mon-a" "a.txt" "main-a.txt" 0)
+  read -r wt1 head1 tip1 <<< "$info1"
+  info2=$(make_git_pair "$dir/repo2" "fm/mon-b" "b.txt" "main-b.txt" 0)
+  read -r wt2 head2 tip2 <<< "$info2"
+  local url1="https://github.com/example/repo/pull/116"
+  local url2="https://github.com/example/repo/pull/117"
+  fm_write_meta "$home/state/mon-a.meta" "kind=ship" "mode=no-mistakes" "branch=fm/mon-a" "worktree=$wt1" "pr=$url1"
+  fm_write_meta "$home/state/mon-b.meta" "kind=ship" "mode=no-mistakes" "branch=fm/mon-b" "worktree=$wt2" "pr=$url2"
+  cat > "$dir/gh.json" <<JSON
+{
+  "prs": {
+    "$url1": {"view": {"state": "OPEN", "isDraft": false, "mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN", "headRefOid": "$head1", "headRefName": "fm/mon-a", "baseRefName": "main", "baseRefOid": "$tip1", "statusCheckRollup": [{"__typename": "CheckRun", "name": "CI", "status": "COMPLETED", "conclusion": "SUCCESS", "startedAt": "2026-11-27T00:00:00Z"}]}},
+    "$url2": {"view": {"state": "OPEN", "isDraft": false, "mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN", "headRefOid": "$head2", "headRefName": "fm/mon-b", "baseRefName": "main", "baseRefOid": "$tip2", "statusCheckRollup": [{"__typename": "CheckRun", "name": "CI", "status": "COMPLETED", "conclusion": "SUCCESS", "startedAt": "2026-11-27T00:00:00Z"}]}}
+  },
+  "compares": {
+    "$head1": {"base_commit": {"sha": "$tip1"}, "behind_by": 1},
+    "$head2": {"base_commit": {"sha": "$tip2"}, "behind_by": 1}
+  }
+}
+JSON
+  write_fake_gh "$shim" "$dir/gh.json"
+  cat > "$dir/status-a.toon" <<'TOON'
 run:
   id: "01MONITOR0001"
-  branch: fm/ci-green
+  branch: fm/mon-a
   status: running
   steps[9]{step,status,findings,duration_ms}:
     intent,completed,0,1
@@ -1053,58 +1072,75 @@ run:
     push,completed,0,10
     pr,completed,0,10
     ci,running,0,0
+  active_steps[1]{step,status,active_for,round_active_for,last_activity,agent_pid,round}:
+    ci,running,5m,5m,"quiet 1m ago: log: all CI checks passed - still monitoring until merged or closed","",starting
 TOON
-  cat > "$dir/ci.log" <<'LOG'
-  "CI checks running, waiting for results..."
-  all CI checks passed - still monitoring until merged or closed
-  "base branch advanced (111111111111..222222222222), re-arming CI monitor timeout"
-LOG
   cat > "$shim/no-mistakes" <<SH
 #!/usr/bin/env bash
+br=\$(git rev-parse --abbrev-ref HEAD)
 if [ "\$1" = axi ] && [ "\$2" = status ]; then
-  cat "$dir/status.toon"
+  if [ "\$3" = --run ] && [ "\$4" = "01MONITOR0001" ]; then
+    cat "$dir/status-a.toon"
+    exit 0
+  fi
+  printf 'id: "01PRIOR0001"\nstatus: completed\nbranch: %s\n' "\$br"
   exit 0
 fi
-if [ "\$1" = axi ] && [ "\$2" = logs ]; then
-  cat "$dir/ci.log"
-  exit 0
+printf '%s %s\n' "\$PWD" "\$*" >> "$dir/nm.log"
+if [ "\$br" = fm/mon-a ]; then
+  printf '  ✓ Rerun started for %s %s\n' "\$br" "01MONITOR0001"
 fi
-exit 1
+exit 0
 SH
   chmod +x "$shim/no-mistakes"
-  PATH="$shim:$PATH" FM_HOME="$home" python3 - "$LOOP" "$wt" "$dir/status.toon" "$dir/ci.log" <<'PY' || fail "passive CI green / parked gate checks failed"
-import importlib.util, sys
-from pathlib import Path
-
-loop_path, wt, status_path, log_path = sys.argv[1:]
-spec = importlib.util.spec_from_file_location("fm_landing_loop", loop_path)
-mod = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(mod)
-
-# 1. Passive CI merge-monitoring after green checks (even followed by base-advance timeout rearm) -> passed.
-outcome, detail = mod.no_mistakes_pipeline_outcome(wt, "fm/ci-green", run_id="01MONITOR0001")
-assert outcome == "passed", f"expected passed for passive CI monitoring, got {(outcome, detail)}"
-
-# 2. Later not-ready marker in chronological CI log overrides earlier green marker -> still running.
-Path(log_path).write_text(
-    "all CI checks passed - still monitoring until merged or closed\n"
-    "CI checks running, waiting for results...\n",
-    encoding="utf-8",
-)
-outcome, detail = mod.no_mistakes_pipeline_outcome(wt, "fm/ci-green", run_id="01MONITOR0001")
-assert outcome == "running", f"expected running when CI checks restarted after green, got {(outcome, detail)}"
-
-# 3. Parked gate with top-level `status: running` -> failed (wakes supervisor instead of stalling).
-Path(status_path).write_text(
-    'run:\n  id: "01MONITOR0001"\n  branch: fm/ci-green\n  status: running\n'
-    '  steps[9]{step,status,findings,duration_ms}:\n    ci,fix_review,1,100\n'
-    'gate:\n  step: ci\n  status: fix_review\n',
-    encoding="utf-8",
-)
-outcome, detail = mod.no_mistakes_pipeline_outcome(wt, "fm/ci-green", run_id="01MONITOR0001")
-assert outcome == "failed" and "parked at gate" in detail, f"expected failed for parked gate, got {(outcome, detail)}"
+  cat > "$shim/fake-duration.py" <<'PY'
+#!/usr/bin/env python3
+import subprocess, sys
+args = sys.argv[1:]
+cmd = args[args.index("--") + 1:]
+sys.exit(subprocess.run(cmd).returncode)
 PY
-  pass "no-mistakes rerun recognizes passive post-green CI merge monitoring as passed, stays running when checks restart, and fails fast when parked at a gate"
+  chmod +x "$shim/fake-duration.py"
+  # Step 1: admit mon-a -> launches 01MONITOR0001.
+  PATH="$shim:$PATH" FM_TEST_SEAM=1 FM_LANDING_LOOP_DURATION_BIN="$shim/fake-duration.py" \
+    FM_HOME="$home" FM_LANDING_LOOP_MAX_INFLIGHT=1 python3 "$LOOP" step --no-reconcile || fail "step 1 failed"
+  local i=0
+  while [ "$i" -lt 30 ]; do
+    if ls "$home/state/.landing-loop/runs"/mon-a-*/result.json >/dev/null 2>&1; then break; fi
+    sleep 0.1
+    i=$((i + 1))
+  done
+  ls "$home/state/.landing-loop/runs"/mon-a-*/result.json >/dev/null 2>&1 || fail "launcher result.json missing"
+  # Step 2: 01MONITOR0001 is still in live CI merge-monitoring (status: running) -> MUST stay tracked and hold serial slot so mon-b cannot overlap!
+  PATH="$shim:$PATH" FM_TEST_SEAM=1 FM_LANDING_LOOP_DURATION_BIN="$shim/fake-duration.py" \
+    FM_HOME="$home" FM_LANDING_LOOP_MAX_INFLIGHT=1 python3 "$LOOP" step --no-reconcile || fail "step 2 failed"
+  "$JQ_BIN" -e '.inflight["mon-a"] != null and .completed_heads["mon-a"] == null and .tasks["mon-b"].action == "update"' \
+    "$home/state/.landing-loop/state.json" >/dev/null \
+    || fail "live CI monitoring run must remain tracked in inflight and hold the serial slot"
+  if grep -q "$wt2" "$dir/nm.log" 2>/dev/null; then
+    fail "mon-b must not start while mon-a CI monitor is still active"
+  fi
+  # Step 3: 01MONITOR0001 later parks at fix_review with top-level status: running -> must fail fast into backoff and wake Main!
+  cat > "$dir/status-a.toon" <<'TOON'
+run:
+  id: "01MONITOR0001"
+  branch: fm/mon-a
+  status: running
+  awaiting_agent: parked 10s
+  steps[9]{step,status,findings,duration_ms}:
+    ci,fix_review,1,100
+gate:
+  step: ci
+  status: fix_review
+TOON
+  PATH="$shim:$PATH" FM_TEST_SEAM=1 FM_LANDING_LOOP_DURATION_BIN="$shim/fake-duration.py" \
+    FM_HOME="$home" FM_LANDING_LOOP_MAX_INFLIGHT=1 python3 "$LOOP" step --no-reconcile || fail "step 3 failed"
+  "$JQ_BIN" -e '.inflight["mon-a"] == null and .backoff["mon-a"] != null and .completed_heads["mon-a"] == null' \
+    "$home/state/.landing-loop/state.json" >/dev/null \
+    || fail "parked gate must fail fast into backoff and clear inflight"
+  grep -q "landing-loop mon-a: base update for $url1 failed: no-mistakes rerun parked at gate" "$home/state/.wake-queue" \
+    || fail "parked gate must wake Main"
+  pass "no-mistakes rerun keeps holding the serial slot through live CI monitoring until terminal completion and fails fast into backoff and wake when parked at a gate"
 }
 
 fm_test_run_cases \
@@ -1116,7 +1152,7 @@ fm_test_run_cases \
   test_unreadable_nm_status_fails_closed \
   test_checked_out_branch_mismatch_refuses_rerun \
   test_async_rerun_holds_serial_slot_and_records_pipeline_failure \
-  test_async_rerun_recognizes_passive_ci_green_and_parked_gate \
+  test_async_rerun_holds_live_ci_monitor_and_fails_fast_on_parked_gate \
   test_failed_wake_write_retries_on_next_pass \
   test_detached_update_timeout_terminates_nested_child \
   test_failed_update_backs_off_and_wakes_main_once \

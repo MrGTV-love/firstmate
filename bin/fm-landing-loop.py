@@ -491,13 +491,6 @@ NM_PARKED_RES = (
     re.compile(r'^\s*(status|state):\s*"?(awaiting_approval|fix_review)"?\s*$'),
     re.compile(r'^\s*[^,]+,\s*"?(awaiting_approval|fix_review)"?\s*,'),
 )
-# Same chronological CI-log markers as bin/fm-crew-state.sh (nm_ci_checks_state):
-# for repos where merge stays manual, no-mistakes keeps `status: running` and `ci,running`
-# indefinitely after all checks pass until the PR is merged or closed.
-NM_CI_MARKER_RE = re.compile(
-    r"CI checks passed|no CI checks reported - still monitoring"
-    r"|no CI checks reported yet|checks failed|issues detected|CI checks running"
-)
 
 
 def nm_status_is_parked(status_output):
@@ -505,23 +498,6 @@ def nm_status_is_parked(status_output):
         if any(pattern.search(line) for pattern in NM_PARKED_RES):
             return True
     return False
-
-
-def nm_ci_checks_green(worktree, status_output, run_id):
-    if not run_id or not re.search(r"^\s*ci,\s*running\s*,", status_output or "", re.M):
-        return False
-    res = run(
-        ["no-mistakes", "axi", "logs", "--step", "ci", "--run", run_id, "--full"],
-        cwd=worktree,
-        timeout=GH_TIMEOUT,
-    )
-    if res.returncode != 0 or not res.stdout:
-        return False
-    last_marker = ""
-    for line in res.stdout.splitlines():
-        if NM_CI_MARKER_RE.search(line):
-            last_marker = line
-    return ("CI checks passed" in last_marker) or ("no CI checks reported - still monitoring" in last_marker)
 
 
 def parse_rerun_id(stdout, branch=""):
@@ -540,9 +516,11 @@ def no_mistakes_pipeline_outcome(worktree, branch, pre_run_id="", run_id=""):
 
     `no-mistakes rerun` returns a launch acknowledgement before the daemon run completes,
     so a no-mistakes inflight slot stays held until the launched run reaches a terminal
-    state, parks at a gate, or reaches passive post-green CI merge monitoring. When
-    `run_id` was captured from the rerun acknowledgement, poll that exact run with
-    `--run <id>` so a later run on the same branch can never hide its failure.
+    state or parks at a gate. Passive post-green CI monitoring stays tracked as 'running'
+    until the PR merges/closes and the run reaches terminal status, so a live CI monitor
+    that restarts on base advance can never overlap with another admitted update or park
+    unobserved. When `run_id` was captured from the rerun acknowledgement, poll that exact
+    run with `--run <id>` so a later run on the same branch can never hide its failure.
     """
     if not worktree or (not run_id and not branch):
         return "failed", "no-mistakes inflight record missing worktree or branch"
@@ -574,8 +552,6 @@ def no_mistakes_pipeline_outcome(worktree, branch, pre_run_id="", run_id=""):
         return "failed", f"no-mistakes rerun ended with status {seen_status}"
     if nm_status_is_parked(res.stdout):
         return "failed", f"no-mistakes rerun parked at gate (run {seen_id or run_id or 'unknown'})"
-    if seen_status == "running" and nm_ci_checks_green(worktree, res.stdout, seen_id or run_id):
-        return "passed", "no-mistakes rerun checks passed (monitoring for merge)"
     return "running", f"no-mistakes rerun still active (status: {seen_status})"
 
 
