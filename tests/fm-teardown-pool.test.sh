@@ -3453,7 +3453,30 @@ SH
     fi
     teardown_fixture_stop "$pid"
   done
-  pass "the forced-holders preflight checks an owned child pool slot that will be returned and skips a child slot reassigned to another task"
+  # Orca and direct-remove child routes also destroy the child copy, so they must
+  # stay covered by the holder check rather than bypassing it.
+  local got
+  got=$(ROOT=$ROOT bash -c '
+    python3 -I - "$ROOT/bin/fm-teardown.sh" <<'\''PY'\'' | cat > /dev/null
+import pathlib, sys
+s = pathlib.Path(sys.argv[1]).read_text()
+assert "teardown_child_route_returns() {" in s
+PY
+    eval "$(python3 -I - "$ROOT/bin/fm-teardown.sh" <<'\''PY'\''
+import pathlib, sys
+s = pathlib.Path(sys.argv[1]).read_text()
+start = s.index("\nteardown_child_route_returns() {") + 1
+end = s.index("\n}\n", start) + 3
+print(s[start:end])
+PY
+)"
+    for r in return pool orca remove keep reassigned none home; do
+      TEARDOWN_CHILD_ROUTE=$r
+      if teardown_child_route_returns; then printf "%s=check " "$r"; else printf "%s=skip " "$r"; fi
+    done')
+  assert_equals "return=check pool=check orca=check remove=check keep=skip reassigned=skip none=skip home=skip " "$got" \
+    "child-route: orca and remove must check holders while keep/reassigned/none/home skip"
+  pass "the forced-holders preflight checks owned, orca, and direct-remove child copies and skips a child slot reassigned to another task"
 }
 
 # runner_group_fixture <cwd> <out> <member>: starts a detached session and
@@ -3486,11 +3509,13 @@ runner_group_fixture() {  # <cwd> <out> <member>
   for _ in $(seq 100); do [ -s "$2" ] && break; sleep 0.05; done
 }
 
-# A process in a returned secondmate home is the home's own only when its
-# process group is led by a process-event runner of that home that passes the
-# leader proof the home's sweep makes before it signals that group. Every other
-# home holder refuses before any endpoint close, with every process left
-# running (a runner that leads no group is the runner-nonleader shape above):
+# A process in a returned secondmate home is the home's own only when it IS the
+# proved process-event runner itself (never merely a member of its process
+# group). Every other home holder refuses before any endpoint close, with every
+# process left running (a runner that leads no group is the runner-nonleader
+# shape above):
+#   member-proved    group member M's leader L is proved (cwd /), but M is only
+#                    a group member, not the runner itself;
 #   member-reused    group member M's leader L has its cwd at /, but L's claim
 #                    records another birth identity;
 #   member-content   L's .runner file names another pid than its claim;
@@ -3498,7 +3523,7 @@ runner_group_fixture() {  # <cwd> <out> <member>
 #                    and group of its own.
 test_home_holder_outside_a_proved_runner_group_refuses() {
   local shape case_dir home rc out claims holder leader identity other other_leader
-  for shape in member-reused member-content outside; do
+  for shape in member-proved member-reused member-content outside; do
     case_dir=$(make_case "runner-group-$shape")
     write_meta "$case_dir" local-only secondmate
     home="$case_dir/secondmate-home"
@@ -3579,12 +3604,11 @@ SH
 }
 
 # A secondmate home returned through Treehouse runs one real process-event
-# source: its runner was started from inside the home, and its source child
-# holds its cwd in the home inside the runner's group. The runner's owner guard
-# has its cwd at / once it reported ready, so it holds no home folder. The
-# forced teardown completes: the decision accepts the runner and its group
-# member as the home's own, and the home's own sweep then stops that whole
-# group before the home is returned.
+# source: its runner was started from inside the home, while its source child
+# and owner guard hold / so only the proved runner PID itself holds the home.
+# The forced teardown completes: the decision accepts the proved runner PID as
+# the home's own, and the home's own sweep then stops that runner group before
+# the home is returned.
 test_home_with_a_live_process_event_runner_tears_down() {
   local case_dir home rc claims stub marker runner child guard cwd
   case_dir=$(make_case runner-group-live)
@@ -3625,7 +3649,7 @@ SH
   marker="$case_dir/source"
   cat > "$stub" <<'SH'
 #!/usr/bin/env bash
-cd "$1" || exit 1
+cd / || exit 1
 printf '%s\n' "$$" > "$2.pid"
 while [ ! -e "$2.trigger" ]; do
   [ "$SECONDS" -lt 120 ] || exit 75
@@ -3635,7 +3659,7 @@ printf 'payload\n'
 SH
   chmod +x "$stub"
   fm_test_track_procevent_home "$home" "$claims"
-  ( cd "$home" && FM_HOME="$home" FM_PROCEVENT_CLAIM_ROOT="$claims" \
+  ( cd / && FM_HOME="$home" FM_PROCEVENT_CLAIM_ROOT="$claims" \
       "$home/bin/fm-procevent.sh" register lavish live-src -- "$stub" "$home" "$marker" >/dev/null \
     && FM_HOME="$home" FM_PROCEVENT_CLAIM_ROOT="$claims" "$home/bin/fm-procevent.sh" reconcile >/dev/null ) \
     || fail "runner-group-live: the source could not be started"
@@ -3650,8 +3674,8 @@ SH
     || fail "runner-group-live: the runner does not lead its group"
   [ "$("$REAL_PS_FOR_TEST" -o pgid= -p "$child" | tr -d ' ')" = "$runner" ] \
     || fail "runner-group-live: the source child is not in the runner's group"
-  [ "$("$REAL_LSOF_FOR_TEST" -a -d cwd -p "$child" -Fn 2>/dev/null | sed -n 's/^n//p')" = "$(cd "$home" && pwd -P)" ] \
-    || fail "runner-group-live: the source child does not hold its cwd in the home"
+  [ "$("$REAL_LSOF_FOR_TEST" -a -d cwd -p "$child" -Fn 2>/dev/null | sed -n 's/^n//p')" = / ] \
+    || fail "runner-group-live: the source child does not hold /"
   guard=$("$REAL_PS_FOR_TEST" -axo pid=,command= | awk -v r="$runner" '$0 ~ ("_owner-watchdog live-src " r " ") { print $1; exit }')
   [ -n "$guard" ] || fail "runner-group-live: the runner's owner guard was not found"
   cwd=$("$REAL_LSOF_FOR_TEST" -a -d cwd -p "$guard" -Fn 2>/dev/null | sed -n 's/^n//p')

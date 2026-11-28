@@ -696,11 +696,9 @@
 #     close, run abort or signal: the task's endpoint, then for a secondmate
 #     every child endpoint and child copy (each proved against that child's own
 #     pane) and the home it returns, and for any other task the roots its route
-#     sweeps and their launch agents. A process in a returned home counts as the
-#     home's own only when its process group is led by a process-event runner of
-#     that home whose claim's recorded birth identity matches the live leader,
-#     the proof its sweep makes before it signals that whole group; any other
-#     process in the home does not.
+#     sweeps and their launch agents. A home's process-event runner counts only
+#     when its claim's recorded birth identity matches the live process, the
+#     check its sweep makes before its first signal; its group members do not.
 #     Any process the decision cannot prove refuses before anything is closed or
 #     signalled, even with --force, naming its pid, birth identity and
 #     executable (never its arguments), and the copy and task stay. The later
@@ -3826,19 +3824,16 @@ require_registered_slot_copies() {  # <task> <slot> [<proven-copy>...]
 # --if-reset-ref) cannot serve here: it also refuses untracked files and an
 # unlanded HEAD and never cleans, which forced cleanup needs. A holder arriving
 # between this scan and treehouse's own scan is a disclosed residual.
-# Succeeds when <pid> is a member of the process group a process-event runner
-# of <home> leads, the group the home's sweep signals: its process group id is
-# the pid of a runner whose claim is owned by that home, whose .runner file is
-# exactly one line of digits naming the claim's pid, and for which
-# fm_procevent_runner_leader_proved (the acceptance the home's sweep itself
-# requires before its first group signal: the recorded birth identity matches
-# and the runner leads its process group) holds at this same check. A group
-# whose leader is a reused pid, a non-leader, or a pid another .runner line
-# names proves nothing, and neither does a process outside every such group.
-# Both the forced-cleanup preflight and the check right before the home's
-# return use this rule.
+# Succeeds when <pid> is a process-event runner of <home>: its claim is owned by
+# that home, its .runner file is exactly one line of digits naming the claim's
+# pid, and fm_procevent_runner_leader_proved (the acceptance the home's sweep
+# itself requires before its first group signal: the recorded birth identity
+# matches and the runner leads its process group) holds. A reused pid, a
+# non-leader, a .runner naming another pid, or any member of the runner's group
+# proves nothing. Both the forced-cleanup preflight and the check right before
+# the home's return use this rule.
 teardown_home_runner_member() {  # <home> <pid>
-  local live pgid
+  local live
   live=$(
     set +e
     # shellcheck source=bin/fm-procevent-lib.sh
@@ -3865,9 +3860,7 @@ teardown_home_runner_member() {  # <home> <pid>
       printf '%s\n' "$FM_PROCEVENT_CLAIM_PID"
     done
   ) || return 1
-  pgid=$(LC_ALL=C ps -o pgid= -p "$2" 2>/dev/null | tr -d '[:space:]') || return 1
-  case "$pgid" in ''|*[!0-9]*) return 1 ;; esac
-  printf '%s\n' "$live" | grep -Fxq -- "$pgid"
+  printf '%s\n' "$live" | grep -Fxq -- "$2"
 }
 
 teardown_return_holders_proven() {  # <dir> <label>
@@ -3970,27 +3963,27 @@ teardown_child_copy_route() {  # <meta> <id> <kind> <backend> <project> <worktre
   fi
 }
 
-# Whether the route teardown_child_copy_route chose ends in a forced treehouse
-# return of the child's copy.
+# Whether the route teardown_child_copy_route chose removes or forcibly returns
+# the child's copy (return, pool, orca, or remove), so holders in that copy must
+# be proved before any child endpoint closes. Only keep, reassigned, none, and
+# home (which recurses separately) skip this check.
 teardown_child_route_returns() {
   case "$TEARDOWN_CHILD_ROUTE" in
-    return) return 0 ;;
-    pool) command -v treehouse >/dev/null 2>&1 ;;
+    return|pool|orca|remove) return 0 ;;
     *) return 1 ;;
   esac
 }
 
-# Forced secondmate cleanup closes each child endpoint and then returns the
-# child's copy, and finally the home, with forced returns that end every process
-# in them. Decide every one of those returns first: before any child endpoint is
-# closed, every child endpoint must be closable, every process in each child
-# copy whose route ends in a forced return must be that child's own (its pane
-# shell or a descendant) or this task's, and every process in a home that will
-# be returned must be this task's, a child's, or the home's own: a member of the
-# process group whose leader is a process-event runner of that home and passes
-# fm_procevent_runner_leader_proved at that same check, the group the home's
-# sweep signals. Any other holder refuses with no endpoint closed and nothing
-# signalled. The check right before each return still runs.
+# Forced secondmate cleanup closes each child endpoint and then returns or
+# removes each child's copy, and finally the home, ending processes in them.
+# Decide every one of those copies first: before any child endpoint is closed,
+# every child endpoint must be closable, every process in each child copy that
+# cleanup will return or remove (including Orca and direct removal) must be that
+# child's own (its pane shell or a descendant) or this task's, and every process
+# in a home that will be returned must be this task's, a child's, or the home's
+# own proved process-event runner (never merely a group member). Any other
+# holder refuses with no endpoint closed and nothing signalled. The check right
+# before each return still runs.
 teardown_forced_holders_preflight() {  # <home>
   local home=$1 sub_state child_meta child_id child_wt child_proj child_kind child_home child_backend child_t
   sub_state="$home/state"
@@ -6257,9 +6250,7 @@ teardown_nested_slot() {  # prove | landed | decide | retire | reprove | return
       # decision just before this fixed (teardown_decide_before_any_close runs
       # it, and nothing runs between). The reaper's own scans apply the same
       # holder rule again before its signals; the nested copies' queued
-      # processes keep the proof recorded when they were decided, so one that
-      # still has its birth identity is signalled and one that has gone is
-      # reported gone.
+      # processes are proved again before theirs.
       [ "${TEARDOWN_SWEPT_SET:-0}" = 1 ] || teardown_nested_slot decide || exit 1
       swept=(${TEARDOWN_SWEPT[@]+"${TEARDOWN_SWEPT[@]}"})
       for root in ${swept[@]+"${swept[@]}"}; do
