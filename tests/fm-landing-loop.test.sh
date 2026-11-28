@@ -595,6 +595,30 @@ JSON
   ! git -C "$wt" show-ref --verify --quiet refs/heads/fm/train-batch-3 || fail "failed post-checkout must delete the newly created branch"
   PATH="$shim:$PATH" FM_HOME="$home" python3 "$LOOP" train --repo example/repo --prs 201,202 --worktree "$wt" --branch fm/train-batch-3 --build --json >/dev/null \
     || fail "train --build must succeed with the same branch name after post-checkout hook rollback"
+  # If restoring original_ref itself fails (e.g. a failing post-checkout hook left an untracked
+  # file colliding with original_ref), rollback must keep the checked-out branch intact instead
+  # of deleting refs/heads/<branch> out from under HEAD.
+  git -C "$wt" checkout -q -b fm/with-blocked-file main
+  printf 'tracked on original\n' > "$wt/blocked.txt"
+  git -C "$wt" add blocked.txt
+  git -C "$wt" commit -q -m 'track blocked.txt on original ref'
+  mkdir -p "$dir/hooks-blocked"
+  printf '#!/bin/sh\nprintf "untracked collision\\n" > blocked.txt\nexit 1\n' > "$dir/hooks-blocked/post-checkout"
+  chmod +x "$dir/hooks-blocked/post-checkout"
+  git -C "$wt" config core.hooksPath "$dir/hooks-blocked"
+  if PATH="$shim:$PATH" FM_HOME="$home" python3 "$LOOP" train --repo example/repo --prs 201,202 --worktree "$wt" --branch fm/train-batch-blocked --build --json >/dev/null 2>&1; then
+    fail "train --build must fail when post-checkout hook fails and collides with original_ref"
+  fi
+  git -C "$wt" config --unset core.hooksPath
+  [ "$(git -C "$wt" symbolic-ref --short HEAD)" = "fm/train-batch-blocked" ] \
+    || fail "failed rollback restore must keep HEAD on fm/train-batch-blocked"
+  git -C "$wt" show-ref --verify --quiet refs/heads/fm/train-batch-blocked \
+    || fail "failed rollback restore must not delete the still-checked-out branch"
+  [ "$(git -C "$wt" rev-parse --verify HEAD)" = "$tip" ] \
+    || fail "failed rollback restore must leave HEAD pointing at a valid commit ($tip)"
+  rm -f "$wt/blocked.txt"
+  git -C "$wt" checkout -q main
+  git -C "$wt" branch -q -D fm/train-batch-blocked fm/with-blocked-file
   # A branch created concurrently between the preflight show-ref check and checkout -b must never be deleted on checkout failure.
   git -C "$wt" checkout -q main
   PATH="$shim:$PATH" FM_HOME="$home" python3 - "$LOOP" "$wt" "$h201" "$tip" <<'PY' || fail "concurrent branch race check failed"

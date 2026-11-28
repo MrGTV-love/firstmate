@@ -1329,8 +1329,16 @@ def cmd_train(home, repo_filter=None, prs_csv=None, max_members=5,
         ).stdout.strip()
         def abandon_build(expected_oid=None):
             # Disable hooks during rollback so a failing post-checkout hook cannot block restoring original_ref.
+            # Never delete the branch if HEAD is still on it (e.g., if restoring original_ref failed).
             if original_ref:
-                run(["git", "-C", worktree, "-c", f"core.hooksPath={os.devnull}", "checkout", "--quiet", original_ref], timeout=GIT_TIMEOUT)
+                co_back = run(
+                    ["git", "-C", worktree, "-c", f"core.hooksPath={os.devnull}", "checkout", "--quiet", original_ref],
+                    timeout=GIT_TIMEOUT,
+                )
+                if co_back.returncode != 0 or worktree_branch(worktree) == branch:
+                    return
+            elif worktree_branch(worktree) == branch:
+                return
             if expected_oid:
                 run(["git", "-C", worktree, "update-ref", "-d", f"refs/heads/{branch}", expected_oid], timeout=GIT_TIMEOUT)
             elif run(["git", "-C", worktree, "show-ref", "--verify", "--quiet", f"refs/heads/{branch}"], timeout=GIT_TIMEOUT).returncode == 0:
