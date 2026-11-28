@@ -1,0 +1,8 @@
+=== fm-brief.sh plain-ship proj --mode direct-PR : head exit=0 base exit=0
+identical to base after path normalisation (     174 lines)
+=== fm-brief.sh plain-nm proj --mode no-mistakes : head exit=0 base exit=0
+identical to base after path normalisation (     228 lines)
+=== fm-brief.sh plain-scout proj --scout : head exit=0 base exit=0
+identical to base after path normalisation (     155 lines)
+=== fm-brief.sh plain-sm --secondmate --no-projects : head exit=0 base exit=0
+identical to base after path normalisation (      73 lines)

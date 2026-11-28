@@ -1,0 +1,18 @@
+$ FM_HOME=<lab> python3 s6-auto-review-contract.py <repo> ar-twins ar-one
+--- ar-twins brief ---
+# Task
+## Firstmate spec
+Do it.
+## Definition Of Done (task)
+DoD file: /Users/charlesabrooker/tmp/fm-lab.NIXRPO/data/crit/one.md
+DoD file: /Users/charlesabrooker/tmp/fm-lab.NIXRPO/data/crit/two.md
+## How You're Graded
+All pass.
+
+=== task ar-twins
+absent (holds the head, no reader dispatched when nonempty): ["the brief's Definition Of Done (conflicting DoD files: /Users/charlesabrooker/tmp/fm-lab.NIXRPO/data/crit/one.md; /Users/charlesabrooker/tmp/fm-lab.NIXRPO/data/crit/two.md; resolve the adopted source)", "a Definition Of Done (the brief's section, a DoD file it names, or dod/<task>.md)"]
+criteria files carried to the reader: ['<!-- brief.md -->']
+=== task ar-one
+absent (holds the head, no reader dispatched when nonempty): []
+criteria files carried to the reader: ['<!-- brief.md -->', '<!-- DoD file one.md -->']
+exit=0

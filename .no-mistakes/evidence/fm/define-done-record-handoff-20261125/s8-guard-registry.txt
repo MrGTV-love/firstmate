@@ -1,0 +1,48 @@
+$ jq (parse docs/guards/registry.json; list the three new guards with their invariant and refusal sites)
+[
+  {
+    "id": "spawn-brief-review-record",
+    "invariant": "a fresh dispatch refuses a review brief whose Reviewed task record line names a record that cannot be opened",
+    "sites": [
+      {
+        "file": "bin/fm-spawn.sh",
+        "match": "spawn-brief-review-record deny",
+        "count": 1
+      }
+    ]
+  },
+  {
+    "id": "verification-plan-dod-absent",
+    "invariant": "a verification plan is never built for an unpromoted brief with no task Definition Of Done section",
+    "sites": [
+      {
+        "file": "bin/fm-dod-lib.sh",
+        "match": "it has no %s section, so nothing grades this task",
+        "count": 1
+      }
+    ]
+  },
+  {
+    "id": "dod-file-directive-conflict",
+    "invariant": "a brief whose DoD file directive is malformed or names more than one file is refused rather than guessed",
+    "sites": [
+      {
+        "file": "bin/fm-dod-lib.sh",
+        "match": "verification plan refuses %s\\n",
+        "count": 1
+      },
+      {
+        "file": "bin/fm-spawn.sh",
+        "match": "dod-file-directive-conflict deny",
+        "count": 1
+      }
+    ]
+  }
+]
+
+$ for each site: literal occurrences of the registry match text in the named file
+spawn-brief-review-record	bin/fm-spawn.sh	match='spawn-brief-review-record deny'	registry count=1	found=1
+verification-plan-dod-absent	bin/fm-dod-lib.sh	match='it has no %s section, so nothing grades this task'	registry count=1	found=1
+dod-file-directive-conflict	bin/fm-dod-lib.sh	match='verification plan refuses %s\\n'	registry count=1	found=1
+dod-file-directive-conflict	bin/fm-spawn.sh	match='dod-file-directive-conflict deny'	registry count=1	found=1
+old id verification-plan-dod-file-conflict present: False

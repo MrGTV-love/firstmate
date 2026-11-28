@@ -1,0 +1,176 @@
+$ cd data/vp   (briefs passed by relative path; rubric text after "# Shared review rubric" trimmed)
+(tiered-bad.md = tiered.md with the V1 "Authority: gate" field removed)
+
+===== $ bash bin/fm-dod-lib.sh --verification-plan no-dod.md
+--- brief: ---
+# Task
+## Firstmate spec
+Do it.
+### Out of scope
+None.
+--- result: ---
+error: verification plan refuses no-dod.md: it has no ## Definition Of Done (task) section, so nothing grades this task; add the section with at least one mandatory item and its grading
+exit=1
+
+===== $ bash bin/fm-dod-lib.sh --verification-plan promoted-no-dod.md
+--- brief: ---
+# Task
+## Firstmate spec
+Do it.
+# Current ship Firstmate spec
+Ship it.
+--- result: ---
+# Verification plan
+Author-supplied verification evidence, not captain intent or authorization to broaden scope.
+Source task brief: /Users/charlesabrooker/tmp/fm-lab.NIXRPO/data/vp/promoted-no-dod.md
+This plan is a snapshot of what was supplied. The record of what this home adopted for the task is its durable brief, data/<task-id>/brief.md, with any DoD file it names; the source task brief above is that record only when it is that file, and otherwise a copy. Where this plan or a copy differs from that record, the record governs. A source or snapshot alone does not establish adoption or currency; resolve conflicting sources or grading with the task owner; a crewmate reports it to firstmate. A record that does not hold both a Definition Of Done and grading sections, and no # Current ship Firstmate spec, leaves the dependent outcome ungraded until the task owner supplies them or names the adopted record.
+
+This task was promoted from a scout: the Task Definition Of Done, brief grading, and Out-of-scope list below are scout-time context from the original scout brief, not ship criteria.
+Where they conflict with the promoted ship intent, the promoted ship intent governs.
+
+## Task Definition Of Done (scout-time context)
+Task Definition Of Done: absent from this brief.
+
+## Task brief grading (scout-time context)
+Task brief grading: absent from this brief.
+
+## Out-of-scope list (scout-time context)
+Out-of-scope list: no recognized `### Out of scope` subsection or column-0 `Out of scope:` paragraph was found in this brief; check the Firstmate spec for inline exclusions.
+
+[... shared review rubric trimmed ...]
+exit=0
+
+===== $ bash bin/fm-dod-lib.sh --verification-plan twins.md
+--- brief: ---
+# Task
+## Firstmate spec
+Do it.
+## Definition Of Done (task)
+DoD file: /Users/charlesabrooker/tmp/fm-lab.NIXRPO/data/vp/tiered.md
+DoD file: /Users/charlesabrooker/tmp/fm-lab.NIXRPO/data/vp/other.md
+## How You're Graded
+All pass.
+--- result: ---
+error: verification plan refuses conflicting DoD files: /Users/charlesabrooker/tmp/fm-lab.NIXRPO/data/vp/tiered.md; /Users/charlesabrooker/tmp/fm-lab.NIXRPO/data/vp/other.md; resolve the adopted source
+exit=1
+
+===== $ bash bin/fm-dod-lib.sh --verification-plan inline.md
+--- brief: ---
+# Task
+## Firstmate spec
+Do it.
+### Out of scope
+None.
+## Definition Of Done (task)
+### Mandatory items
+M1 Source: captain. Expected: works. Verify: run. Edge/negative: refused. Evidence place: log. Authority: grader
+## How You're Graded
+GRADING-MARKER: every mandatory item must pass.
+--- result: ---
+# Verification plan
+Author-supplied verification evidence, not captain intent or authorization to broaden scope.
+Source task brief: /Users/charlesabrooker/tmp/fm-lab.NIXRPO/data/vp/inline.md
+This plan is a snapshot of what was supplied. The record of what this home adopted for the task is its durable brief, data/<task-id>/brief.md, with any DoD file it names; the source task brief above is that record only when it is that file, and otherwise a copy. Where this plan or a copy differs from that record, the record governs. A source or snapshot alone does not establish adoption or currency; resolve conflicting sources or grading with the task owner; a crewmate reports it to firstmate. A record that does not hold both a Definition Of Done and grading sections, and no # Current ship Firstmate spec, leaves the dependent outcome ungraded until the task owner supplies them or names the adopted record.
+
+## Task Definition Of Done
+### Mandatory items
+M1 Source: captain. Expected: works. Verify: run. Edge/negative: refused. Evidence place: log. Authority: grader
+
+## Task brief grading
+GRADING-MARKER: every mandatory item must pass.
+
+## Out-of-scope list
+None.
+
+[... shared review rubric trimmed ...]
+exit=0
+
+===== $ bash bin/fm-dod-lib.sh --verification-plan tiered-brief.md
+--- brief: ---
+# Task
+## Firstmate spec
+Deliver.
+### Out of scope
+None.
+## Definition Of Done (task)
+DoD file: /Users/charlesabrooker/tmp/fm-lab.NIXRPO/data/vp/tiered.md
+## How You're Graded
+The task brief says U1 may fail.
+--- result: ---
+# Verification plan
+Author-supplied verification evidence, not captain intent or authorization to broaden scope.
+Source task brief: /Users/charlesabrooker/tmp/fm-lab.NIXRPO/data/vp/tiered-brief.md
+Source DoD file: /Users/charlesabrooker/tmp/fm-lab.NIXRPO/data/vp/tiered.md
+This plan is a snapshot of what was supplied. The record of what this home adopted for the task is its durable brief, data/<task-id>/brief.md, with any DoD file it names; the source task brief above is that record only when it is that file, and otherwise a copy. Where this plan or a copy differs from that record, the record governs. A source or snapshot alone does not establish adoption or currency; resolve conflicting sources or grading with the task owner; a crewmate reports it to firstmate. A record that does not hold both a Definition Of Done and grading sections, and no # Current ship Firstmate spec, leaves the dependent outcome ungraded until the task owner supplies them or names the adopted record.
+
+## Task Definition Of Done
+## Definition Of Done
+
+### User Outcome Achieved
+
+- **U1** The command reports a successful result.
+  *(mandatory)*
+  - Basis: The request requires the result.
+  - Expected: The command prints READY.
+  - Verify: Run the command and inspect the output.
+    - **Setup:** Create the input.
+    - **Run:** Execute the command.
+    ```text
+    - **FAKE** A fenced example is not a criterion. *(mandatory)*
+    ```
+  - Edge/negative: ERROR does not pass.
+  - Evidence: first result record.
+  - Authority: grader
+
+### Further outcome
+
+- **S1** Supporting output is readable. *(supporting)*
+  - Basis: The request values readability.
+  - Expected: Output is legible.
+  - Verify: Inspect the output.
+  - Edge/negative: Unreadable output is not complete.
+  - Evidence: supporting record.
+  - Authority: agent
+
+### Verification Complete
+
+- **V1** Required results are current. *(mandatory)*
+  - Basis: Current evidence is necessary.
+  - Expected: U1 has a current disposition.
+  - Verify: Inspect the result record for the reviewed revision.
+  - Edge/negative: Missing results are unverified.
+  - Evidence: later result record.
+  - Authority: gate
+
+## How You're Graded
+All mandatory items must pass, and S1 cannot offset a failure.
+
+## Contract Review
+- Revision: fixture-r1
+- Exit and basis: hypothetical fixture only, not a real review.
+
+## Task brief grading
+The task brief says U1 may fail.
+
+## Out-of-scope list
+None.
+
+[... shared review rubric trimmed ...]
+exit=0
+
+===== $ bash bin/fm-dod-lib.sh --verification-plan tiered-bad-brief.md
+--- brief: ---
+# Task
+## Firstmate spec
+Deliver.
+### Out of scope
+None.
+## Definition Of Done (task)
+DoD file: /Users/charlesabrooker/tmp/fm-lab.NIXRPO/data/vp/tiered-bad.md
+## How You're Graded
+The task brief says U1 may fail.
+--- result: ---
+error: verification plan refuses /Users/charlesabrooker/tmp/fm-lab.NIXRPO/data/vp/tiered-bad.md: canonical item V1 is missing Authority
+Use the defining skill tiered schema or the Firstmate shape below.
+Each mandatory item starts its own line as `<ID> Source: ... Expected: ... Verify: ... Edge/negative: ... Evidence place: ... Authority: ...`, with an id matching `[A-Za-z][A-Za-z0-9_.-]*` that is unique within the section and every field nonempty; Authority is exactly agent, gate, or grader.
+exit=1

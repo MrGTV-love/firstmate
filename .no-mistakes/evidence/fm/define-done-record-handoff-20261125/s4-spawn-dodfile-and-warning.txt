@@ -1,0 +1,50 @@
+### H: one DoD file line naming a finished file (control)
+$ bin/fm-spawn.sh df-one /Users/charlesabrooker/tmp/fm-lab.NIXRPO/projects/proj claude --mode direct-PR --yolo off
+launch-brief written: yes
+
+### I: two DoD file lines naming different files
+$ bin/fm-spawn.sh df-twins /Users/charlesabrooker/tmp/fm-lab.NIXRPO/projects/proj claude --mode direct-PR --yolo off
+error: /Users/charlesabrooker/tmp/fm-lab.NIXRPO/data/df-twins/brief.md cannot be dispatched; every input problem is listed once:
+  conflicting DoD files: /Users/charlesabrooker/tmp/fm-lab.NIXRPO/data/crit/one.md; /Users/charlesabrooker/tmp/fm-lab.NIXRPO/data/crit/two.md; resolve the adopted source
+error: repair: edit /Users/charlesabrooker/tmp/fm-lab.NIXRPO/data/df-twins/brief.md and replace {TASK} and {FIRSTMATE_SPEC} in ## Captain's intent and ## Firstmate spec, fill every listed task Definition of Done token, or put an unfenced 'DoD file: <absolute path>' line inside ## Definition Of Done (task) naming a finished criteria file; bin/fm-brief.sh <task> <repo> --mode <mode> scaffolds a complete brief
+launch-brief written: no
+
+### J: a relative DoD file line
+$ bin/fm-spawn.sh df-rel /Users/charlesabrooker/tmp/fm-lab.NIXRPO/projects/proj claude --mode direct-PR --yolo off
+error: /Users/charlesabrooker/tmp/fm-lab.NIXRPO/data/df-rel/brief.md cannot be dispatched; every input problem is listed once:
+  invalid DoD file: data/crit/one.md; a DoD file requires an absolute path
+error: repair: edit /Users/charlesabrooker/tmp/fm-lab.NIXRPO/data/df-rel/brief.md and replace {TASK} and {FIRSTMATE_SPEC} in ## Captain's intent and ## Firstmate spec, fill every listed task Definition of Done token, or put an unfenced 'DoD file: <absolute path>' line inside ## Definition Of Done (task) naming a finished criteria file; bin/fm-brief.sh <task> <repo> --mode <mode> scaffolds a complete brief
+launch-brief written: no
+
+### K: same file named twice (not a conflict)
+$ bin/fm-spawn.sh df-dup /Users/charlesabrooker/tmp/fm-lab.NIXRPO/projects/proj claude --mode direct-PR --yolo off
+launch-brief written: yes
+
+### L: leftover placeholder plus two DoD file lines (both guards deny)
+$ bin/fm-spawn.sh df-mixed /Users/charlesabrooker/tmp/fm-lab.NIXRPO/projects/proj claude --mode direct-PR --yolo off
+error: /Users/charlesabrooker/tmp/fm-lab.NIXRPO/data/df-mixed/brief.md still contains {TASK} or {FIRSTMATE_SPEC}; every unfinished item is listed once:
+  conflicting DoD files: /Users/charlesabrooker/tmp/fm-lab.NIXRPO/data/crit/one.md; /Users/charlesabrooker/tmp/fm-lab.NIXRPO/data/crit/two.md; resolve the adopted source
+error: repair: edit /Users/charlesabrooker/tmp/fm-lab.NIXRPO/data/df-mixed/brief.md and replace {TASK} and {FIRSTMATE_SPEC} in ## Captain's intent and ## Firstmate spec, fill every listed task Definition of Done token, or put an unfenced 'DoD file: <absolute path>' line inside ## Definition Of Done (task) naming a finished criteria file; bin/fm-brief.sh <task> <repo> --mode <mode> scaffolds a complete brief
+launch-brief written: no
+
+### M: no-mistakes ship brief with no task DoD section
+$ bin/fm-spawn.sh nm-legacy /Users/charlesabrooker/tmp/fm-lab.NIXRPO/projects/proj claude --mode no-mistakes --yolo off
+warning: task nm-legacy: /Users/charlesabrooker/tmp/fm-lab.NIXRPO/data/nm-legacy/brief.md has no ## Definition Of Done (task) section, so nothing grades this task; its no-mistakes run cannot build its verification plan until the section is added; spawning anyway
+warning: /Users/charlesabrooker/tmp/fm-lab.NIXRPO/data/nm-legacy/launch-brief.md records no ship branch; defaulting to legacy branch fm/nm-legacy
+launch-brief written: yes
+
+### N: direct-PR ship brief with no task DoD section (old warning kept)
+$ bin/fm-spawn.sh pr-legacy /Users/charlesabrooker/tmp/fm-lab.NIXRPO/projects/proj claude --mode direct-PR --yolo off
+warning: task pr-legacy: /Users/charlesabrooker/tmp/fm-lab.NIXRPO/data/pr-legacy/brief.md has no ## Definition Of Done (task) section, so nothing grades this task; spawning anyway
+warning: /Users/charlesabrooker/tmp/fm-lab.NIXRPO/data/pr-legacy/launch-brief.md records no ship branch; defaulting to legacy branch fm/pr-legacy
+launch-brief written: yes
+
+### guard events for the brief guards
+spawn-brief-dod-placeholders	allow	df-one	true
+dod-file-directive-conflict	deny	df-twins	true
+dod-file-directive-conflict	deny	df-rel	true
+spawn-brief-dod-placeholders	allow	df-dup	true
+dod-file-directive-conflict	deny	df-mixed	true
+spawn-brief-dod-placeholders	deny	df-mixed	true
+spawn-brief-dod-placeholders	allow	nm-legacy	true
+spawn-brief-dod-placeholders	allow	pr-legacy	true

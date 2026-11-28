@@ -1,0 +1,86 @@
+### A: record deleted after scaffold
+$ bin/fm-spawn.sh rv-gone /Users/charlesabrooker/tmp/fm-lab.NIXRPO/projects/proj claude --scout
+error: /Users/charlesabrooker/tmp/fm-lab.NIXRPO/data/rv-gone/brief.md cannot be dispatched; every input problem is listed once:
+  Reviewed task record /Users/charlesabrooker/tmp/fm-lab.NIXRPO/data/reviewed-work/brief.md is not a readable file
+error: repair: edit /Users/charlesabrooker/tmp/fm-lab.NIXRPO/data/rv-gone/brief.md and replace {TASK} and {FIRSTMATE_SPEC} in ## Captain's intent and ## Firstmate spec, fill every listed task Definition of Done token, or put an unfenced 'DoD file: <absolute path>' line inside ## Definition Of Done (task) naming a finished criteria file; bin/fm-brief.sh <task> <repo> --mode <mode> scaffolds a complete brief
+error: repair: a 'Reviewed task record: <absolute path>' line under ## Firstmate spec must name a readable, nonempty file, or read 'Reviewed task record: none' when the reviewed work has no task record; bin/fm-brief.sh <task> <repo> --review-of <task-id|none> writes the line
+launch-brief written: no
+
+### B: record emptied
+$ bin/fm-spawn.sh rv-gone /Users/charlesabrooker/tmp/fm-lab.NIXRPO/projects/proj claude --scout
+error: /Users/charlesabrooker/tmp/fm-lab.NIXRPO/data/rv-gone/brief.md cannot be dispatched; every input problem is listed once:
+  Reviewed task record /Users/charlesabrooker/tmp/fm-lab.NIXRPO/data/reviewed-work/brief.md is empty
+error: repair: edit /Users/charlesabrooker/tmp/fm-lab.NIXRPO/data/rv-gone/brief.md and replace {TASK} and {FIRSTMATE_SPEC} in ## Captain's intent and ## Firstmate spec, fill every listed task Definition of Done token, or put an unfenced 'DoD file: <absolute path>' line inside ## Definition Of Done (task) naming a finished criteria file; bin/fm-brief.sh <task> <repo> --mode <mode> scaffolds a complete brief
+error: repair: a 'Reviewed task record: <absolute path>' line under ## Firstmate spec must name a readable, nonempty file, or read 'Reviewed task record: none' when the reviewed work has no task record; bin/fm-brief.sh <task> <repo> --review-of <task-id|none> writes the line
+launch-brief written: no
+
+### C: relative record path
+$ bin/fm-spawn.sh rv-rel /Users/charlesabrooker/tmp/fm-lab.NIXRPO/projects/proj claude --scout
+error: /Users/charlesabrooker/tmp/fm-lab.NIXRPO/data/rv-rel/brief.md cannot be dispatched; every input problem is listed once:
+  invalid Reviewed task record: data/reviewed-work/brief.md; it requires an absolute path or none
+error: repair: edit /Users/charlesabrooker/tmp/fm-lab.NIXRPO/data/rv-rel/brief.md and replace {TASK} and {FIRSTMATE_SPEC} in ## Captain's intent and ## Firstmate spec, fill every listed task Definition of Done token, or put an unfenced 'DoD file: <absolute path>' line inside ## Definition Of Done (task) naming a finished criteria file; bin/fm-brief.sh <task> <repo> --mode <mode> scaffolds a complete brief
+error: repair: a 'Reviewed task record: <absolute path>' line under ## Firstmate spec must name a readable, nonempty file, or read 'Reviewed task record: none' when the reviewed work has no task record; bin/fm-brief.sh <task> <repo> --review-of <task-id|none> writes the line
+launch-brief written: no
+
+### D: two disagreeing record lines
+$ bin/fm-spawn.sh rv-twins /Users/charlesabrooker/tmp/fm-lab.NIXRPO/projects/proj claude --scout
+error: /Users/charlesabrooker/tmp/fm-lab.NIXRPO/data/rv-twins/brief.md cannot be dispatched; every input problem is listed once:
+  conflicting Reviewed task record lines; name one adopted record or none
+error: repair: edit /Users/charlesabrooker/tmp/fm-lab.NIXRPO/data/rv-twins/brief.md and replace {TASK} and {FIRSTMATE_SPEC} in ## Captain's intent and ## Firstmate spec, fill every listed task Definition of Done token, or put an unfenced 'DoD file: <absolute path>' line inside ## Definition Of Done (task) naming a finished criteria file; bin/fm-brief.sh <task> <repo> --mode <mode> scaffolds a complete brief
+error: repair: a 'Reviewed task record: <absolute path>' line under ## Firstmate spec must name a readable, nonempty file, or read 'Reviewed task record: none' when the reviewed work has no task record; bin/fm-brief.sh <task> <repo> --review-of <task-id|none> writes the line
+launch-brief written: no
+
+### E: sound record (restored)
+$ bin/fm-spawn.sh rv-gone /Users/charlesabrooker/tmp/fm-lab.NIXRPO/projects/proj claude --scout
+launch-brief written: yes
+
+Reviewed task record: /Users/charlesabrooker/tmp/fm-lab.NIXRPO/data/reviewed-work/brief.md
+### F: none
+$ bin/fm-spawn.sh rv-none /Users/charlesabrooker/tmp/fm-lab.NIXRPO/projects/proj claude --scout
+launch-brief written: yes
+
+### G: plain scout, no record line
+$ bin/fm-spawn.sh rv-plain /Users/charlesabrooker/tmp/fm-lab.NIXRPO/projects/proj claude --scout
+launch-brief written: yes
+
+### guard events (guard decision task)
+gate-agent-containment	allow	rv-gone	true
+guard-watcher-down-warning	bypass	rv-gone	true
+claude-api-billing	allow	rv-gone	true
+disk-free-floor	allow	rv-gone	true
+spawn-brief-review-record	deny	rv-gone	true
+gate-agent-containment	allow	rv-gone	true
+guard-watcher-down-warning	bypass	rv-gone	true
+claude-api-billing	allow	rv-gone	true
+disk-free-floor	allow	rv-gone	true
+spawn-brief-review-record	deny	rv-gone	true
+gate-agent-containment	allow	rv-rel	true
+guard-watcher-down-warning	bypass	rv-rel	true
+claude-api-billing	allow	rv-rel	true
+disk-free-floor	allow	rv-rel	true
+spawn-brief-review-record	deny	rv-rel	true
+gate-agent-containment	allow	rv-twins	true
+guard-watcher-down-warning	bypass	rv-twins	true
+claude-api-billing	allow	rv-twins	true
+disk-free-floor	allow	rv-twins	true
+spawn-brief-review-record	deny	rv-twins	true
+gate-agent-containment	allow	rv-gone	true
+guard-watcher-down-warning	bypass	rv-gone	true
+claude-api-billing	allow	rv-gone	true
+disk-free-floor	allow	rv-gone	true
+spawn-brief-dod-placeholders	allow	rv-gone	true
+spawn-brief-review-record	allow	rv-gone	true
+jev-egress-grant	allow	rv-gone	true
+gate-agent-containment	allow	rv-none	true
+guard-watcher-down-warning	bypass	rv-none	true
+claude-api-billing	allow	rv-none	true
+disk-free-floor	allow	rv-none	true
+spawn-brief-dod-placeholders	allow	rv-none	true
+spawn-brief-review-record	allow	rv-none	true
+jev-egress-grant	allow	rv-none	true
+gate-agent-containment	allow	rv-plain	true
+guard-watcher-down-warning	bypass	rv-plain	true
+claude-api-billing	allow	rv-plain	true
+disk-free-floor	allow	rv-plain	true
+spawn-brief-dod-placeholders	allow	rv-plain	true
+jev-egress-grant	allow	rv-plain	true

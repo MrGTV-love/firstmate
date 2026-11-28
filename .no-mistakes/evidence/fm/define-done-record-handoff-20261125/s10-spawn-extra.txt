@@ -1,0 +1,34 @@
+### O: ship brief with a blank ### Out of scope list (kept main decision: accepted)
+--- the Out of scope subsection as spawned ---
+### Out of scope
+
+# Herdr lifecycle declaration - NOT ENABLED
+**HARD SAFETY GATE:** this scaffold cannot inspect the task text filled in above.
+$ bin/fm-spawn.sh oos-blank /Users/charlesabrooker/tmp/fm-lab.Zp1IXG/projects/proj claude --mode direct-PR --yolo off
+launch-brief written: yes
+
+### P: relative Reviewed task record plus leftover {TASK}/{FIRSTMATE_SPEC} placeholders (both guards deny)
+$ bin/fm-spawn.sh rv-mixed ... --scout   (full refusal, placeholder lines included)
+launch-brief written: no
+
+### Q: --verification-plan on a brief whose DoD file line is relative
+$ bash bin/fm-dod-lib.sh --verification-plan data/rel-plan.md
+error: verification plan refuses invalid DoD file: data/crit.md; a DoD file requires an absolute path
+exit=1
+
+### brief-guard events (guard decision task)
+spawn-brief-dod-placeholders	allow	oos-blank
+spawn-brief-review-record	deny	rv-mixed
+spawn-brief-dod-placeholders	deny	rv-mixed
+### P (full refusal text): $ bin/fm-spawn.sh rv-mixed <proj> claude --scout
+error: /Users/charlesabrooker/tmp/fm-lab.Zp1IXG/data/rv-mixed/brief.md still contains {TASK} or {FIRSTMATE_SPEC}, and has an unfinished task Definition of Done; every unfinished item is listed once:
+  ## Captain's intent still holds {TASK}
+  ## Firstmate spec still holds {FIRSTMATE_SPEC}
+  invalid Reviewed task record: data/rw/brief.md; it requires an absolute path or none
+  ## Definition Of Done (task) still holds {DOD_CAPABILITY}
+  ### Mandatory items still holds {DOD_MANDATORY_ITEMS}
+  ### Supporting items still holds {DOD_SUPPORTING_ITEMS}
+  ### Hard gates still holds {DOD_HARD_GATES}
+  ### Honesty rule still holds {DOD_HONESTY_RULE}
+error: repair: edit /Users/charlesabrooker/tmp/fm-lab.Zp1IXG/data/rv-mixed/brief.md and replace {TASK} and {FIRSTMATE_SPEC} in ## Captain's intent and ## Firstmate spec, fill every listed task Definition of Done token, or put an unfenced 'D
+error: repair: a 'Reviewed task record: <absolute path>' line under ## Firstmate spec must name a readable, nonempty file, or read 'Reviewed task record: none' when the reviewed work has no task record; bin/fm-brief.sh <task> <repo> --revie
