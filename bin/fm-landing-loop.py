@@ -52,6 +52,7 @@ FM_LANDING_LOOP_DURATION_BIN replaces bin/fm-duration.py for the no-mistakes rer
 when FM_TEST_SEAM=1.
 """
 import argparse
+import errno
 import fcntl
 import importlib.util
 import json
@@ -570,6 +571,17 @@ def inflight_status(entry):
         return "crashed"
 
 
+def path_positively_absent(path):
+    """Return True only when os.lstat proves path does not exist; permission and I/O errors fail closed."""
+    if not path:
+        return False
+    try:
+        os.lstat(path)
+        return False
+    except OSError as exc:
+        return exc.errno in (errno.ENOENT, errno.ENOTDIR)
+
+
 def reap_inflight(home, state_doc, state_path=None):
     inflight = state_doc.setdefault("inflight", {})
     backoff = state_doc.setdefault("backoff", {})
@@ -598,9 +610,14 @@ def reap_inflight(home, state_doc, state_path=None):
         if st == "running":
             still_running[task] = entry
             continue
-        if entry.get("mode") == "no-mistakes" and not os.path.isdir(entry.get("worktree") or ""):
+        meta_path = str(home.state / f"{task}.meta")
+        if (
+            entry.get("mode") == "no-mistakes"
+            and path_positively_absent(entry.get("worktree") or "")
+            and path_positively_absent(meta_path)
+        ):
             append_event(home, task, entry["pr"], entry["head"], "update-released",
-                         f"task worktree removed ({entry.get('worktree') or '(unset)'}); released serial slot")
+                         f"task worktree and record removed ({entry.get('worktree') or '(unset)'}); released serial slot")
             continue
         result = read_json(run_dir / "result.json", {})
         rc = result.get("rc", 1 if st == "crashed" else 0)
@@ -1309,14 +1326,18 @@ def cmd_train(home, repo_filter=None, prs_csv=None, max_members=5,
         original_ref = worktree_branch(worktree) or run(
             ["git", "-C", worktree, "rev-parse", "--verify", "--quiet", "HEAD"], timeout=GIT_TIMEOUT
         ).stdout.strip()
+        def abandon_build():
+            # Disable hooks during rollback so a failing post-checkout hook cannot block restoring original_ref.
+            if original_ref:
+                run(["git", "-C", worktree, "-c", f"core.hooksPath={os.devnull}", "checkout", "--quiet", original_ref], timeout=GIT_TIMEOUT)
+            if run(["git", "-C", worktree, "show-ref", "--verify", "--quiet", f"refs/heads/{branch}"], timeout=GIT_TIMEOUT).returncode == 0:
+                run(["git", "-C", worktree, "branch", "-D", branch], timeout=GIT_TIMEOUT)
+
         co = run(["git", "-C", worktree, "checkout", "-b", branch, base_tip], timeout=GIT_TIMEOUT)
         if co.returncode != 0:
+            abandon_build()
             print(f"error: could not checkout {branch} at {base_tip}: {co.stderr.strip()}", file=sys.stderr)
             return 1
-
-        def abandon_build():
-            run(["git", "-C", worktree, "checkout", "--quiet", original_ref, "--"], timeout=GIT_TIMEOUT)
-            run(["git", "-C", worktree, "branch", "-D", branch], timeout=GIT_TIMEOUT)
         for member in selected:
             mg = run(
                 ["git", "-C", worktree, "-c", "merge.ff=false", "merge", "--no-ff", "--no-edit",

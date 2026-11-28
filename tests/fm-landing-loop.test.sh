@@ -580,7 +580,22 @@ JSON
   git -C "$wt" config --unset core.hooksPath
   PATH="$shim:$PATH" FM_HOME="$home" python3 "$LOOP" train --repo example/repo --prs 201,202 --worktree "$wt" --branch fm/train-batch-2 --build --json >/dev/null \
     || fail "train --build must succeed with the same branch name after a failed build"
-  pass "train command proves cumulative conflict-free batch, reports every excluded requested PR, protects existing branches, builds under merge.ff=only, restores the worktree after a failed build, and emits canonical Train-member closes block"
+  # A failing post-checkout hook exits 1 after git checkout -b creates and switches to the new branch;
+  # rollback must still restore original_ref and delete the newly created branch so retrying succeeds.
+  git -C "$wt" checkout -q main
+  mkdir -p "$dir/hooks-co"
+  printf '#!/bin/sh\nexit 1\n' > "$dir/hooks-co/post-checkout"
+  chmod +x "$dir/hooks-co/post-checkout"
+  git -C "$wt" config core.hooksPath "$dir/hooks-co"
+  if PATH="$shim:$PATH" FM_HOME="$home" python3 "$LOOP" train --repo example/repo --prs 201,202 --worktree "$wt" --branch fm/train-batch-3 --build --json >/dev/null 2>&1; then
+    fail "train --build must fail when post-checkout hook fails"
+  fi
+  git -C "$wt" config --unset core.hooksPath
+  [ "$(git -C "$wt" symbolic-ref --short HEAD)" = main ] || fail "failed post-checkout must restore the original checked-out ref"
+  ! git -C "$wt" show-ref --verify --quiet refs/heads/fm/train-batch-3 || fail "failed post-checkout must delete the newly created branch"
+  PATH="$shim:$PATH" FM_HOME="$home" python3 "$LOOP" train --repo example/repo --prs 201,202 --worktree "$wt" --branch fm/train-batch-3 --build --json >/dev/null \
+    || fail "train --build must succeed with the same branch name after post-checkout hook rollback"
+  pass "train command proves cumulative conflict-free batch, reports every excluded requested PR, protects existing branches, builds under merge.ff=only, restores the worktree after a failed build or post-checkout hook, and emits canonical Train-member closes block"
 }
 
 test_unreadable_nm_status_fails_closed() {
@@ -1034,8 +1049,25 @@ PY
   if grep -q "^$wt2 rerun" "$dir/nm.log" 2>/dev/null; then
     fail "rel-b must not start while rel-a holds the serial slot"
   fi
-  # Teardown removes the task worktree and meta while the launched run is still running.
+  # A permission error (EACCES) on the worktree parent must fail closed and keep the serial slot held.
+  local wt1_parent
+  wt1_parent=$(dirname "$wt1")
+  chmod 000 "$wt1_parent"
+  PATH="$shim:$PATH" FM_TEST_SEAM=1 FM_LANDING_LOOP_DURATION_BIN="$shim/fake-duration.py" \
+    FM_HOME="$home" FM_LANDING_LOOP_MAX_INFLIGHT=1 python3 "$LOOP" step --no-reconcile || { chmod 700 "$wt1_parent"; fail "step EACCES failed"; }
+  chmod 700 "$wt1_parent"
+  "$JQ_BIN" -e '.inflight["rel-a"] != null' "$home/state/.landing-loop/state.json" >/dev/null \
+    || fail "EACCES on worktree parent must keep serial slot held"
+  if grep -q "^$wt2 rerun" "$dir/nm.log" 2>/dev/null; then
+    fail "rel-b must not start when rel-a worktree hit EACCES"
+  fi
+  # Removing only the worktree while rel-a.meta still exists must also fail closed (no positive teardown proof yet).
   rm -rf "$wt1"
+  PATH="$shim:$PATH" FM_TEST_SEAM=1 FM_LANDING_LOOP_DURATION_BIN="$shim/fake-duration.py" \
+    FM_HOME="$home" FM_LANDING_LOOP_MAX_INFLIGHT=1 python3 "$LOOP" step --no-reconcile || fail "step worktree-only failed"
+  "$JQ_BIN" -e '.inflight["rel-a"] != null' "$home/state/.landing-loop/state.json" >/dev/null \
+    || fail "removing worktree while task meta still exists must keep serial slot held"
+  # Teardown removes both the task worktree and meta while the launched run is still running.
   rm -f "$home/state/rel-a.meta"
   PATH="$shim:$PATH" FM_TEST_SEAM=1 FM_LANDING_LOOP_DURATION_BIN="$shim/fake-duration.py" \
     FM_HOME="$home" FM_LANDING_LOOP_MAX_INFLIGHT=1 python3 "$LOOP" step --no-reconcile || fail "step 3 failed"
