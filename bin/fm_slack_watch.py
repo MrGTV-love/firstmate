@@ -2273,7 +2273,12 @@ class Watch:
                 if not isinstance(reply_attempts, dict):
                     raise SlackError('invalid_reply_attempts')
                 if marker in reply_attempts:
-                    raise SlackError('reply_outcome_unknown')
+                    recorded = reply_attempts[marker]
+                    if recorded is True:
+                        raise SlackError('reply_outcome_unknown')
+                    if isinstance(recorded, str) and SLACK_TS.fullmatch(recorded):
+                        return recorded
+                    raise SlackError('invalid_reply_attempts')
             args = self.post_fields(event, text, thread, channel)
             # The body is checked BEFORE the attempt mark: a post that a plane value refuses is not an attempt (it counts for none of the three tries and
             # leaves no "state unknown"), and the transport checks the same fields again.
@@ -2332,6 +2337,9 @@ class Watch:
             finally:
                 if person == 'second':
                     CALL.sending = None
+            if reply_attempts is not None and SLACK_TS.fullmatch(ts):
+                reply_attempts[marker] = ts
+                self.commit(synchronous=True)
             self.posted_fresh = True
             return ts
 
@@ -2519,15 +2527,18 @@ class Watch:
                     channel=channel['id'], scopes=sorted(getattr(self.api, 'scopes', set())),
                     intake_cursor=self.newest(latest.get('messages')))
 
-    def prepare(self):
-        self.started = monotonic()
-        self.begin_clock()
+    def prepare(self, arm_second=False):
+        if arm_second:
+            self.started = monotonic()
+            self.begin_clock()
         if not self.bound():
             raise SlackError('source_not_bound')
         self.state.update(self.dm_boundary())
         self.state.pop('intake_bounds', None)
         self.commit()
         self.dm_proven = True
+        if not arm_second:
+            return
         # The second person's arm is their own pass's: it writes only their journal, and nothing in it can fail or change the owner's arm.
         try:
             self.second_view().arm_second()
@@ -5385,8 +5396,10 @@ REPLY_USAGE = (
     "--thread is the request's ts from its wake line; --to is that same ts, or the reply ts of a follow-up already woken\n"
     'for that request. A request of the second person is named <ts>@<member id> in --thread; --to is that same name, or\n'
     'the reply ts of a follow-up of theirs already woken for that request.\n'
-    'A visible event marker deduplicates the same --thread, --to and --part. An uncertain second-person reply\n'
-    'does not resend without proof it was not sent. --part N (a positive integer, default 1) names a further answer.')
+    'A visible event marker deduplicates the same --thread, --to and --part. A second-person reply that Slack accepted\n'
+    'is recorded by its ts, so a repeat posts nothing. An uncertain second-person reply stops with reply_outcome_unknown:\n'
+    'do not resend it and do not use another --part for the same answer; read the thread with fm-slack-read.sh and report.\n'
+    '--part N (a positive integer, default 1) names a further, different answer.')
 READ_USAGE = (
     'Usage: fm-slack-read.sh --thread <request ts> [--message <ts>] [--no-context] [--replay transcript.json]\n'
     'Print the full text of the request, or of one follow-up of it (--message), that a wake line only previewed.\n'
@@ -5685,7 +5698,7 @@ def check(watch, action):
         return 0
     if action == 'arm':
         try:
-            watch.prepare()
+            watch.prepare(arm_second=True)
         except SlackError as error:
             error = redacted_error(error)
             watch.out.diagnostic('err', 'slack: refused: ' + str(error))
@@ -5696,7 +5709,7 @@ def check(watch, action):
         return 0
     try:
         watch.poll('second' if action == 'check-second' else 'owner')
-        if not watch.ran_unbound:
+        if not watch.ran_unbound and action != 'check-second':
             watch.clear_failure()
     except SecondBudgetSpent:
         # Their run reached its deadline outside their pass (the poll's own binding check, Main 3345 (2)): nothing was posted or taken in by it, and a later

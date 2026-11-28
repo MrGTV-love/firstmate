@@ -714,7 +714,7 @@ class IntakeTest(unittest.TestCase):
                 with patch.object(watch, 'bound', return_value=True), \
                      patch.object(watch, 'backlog', return_value=[]):
                     try:
-                        watch.prepare()
+                        watch.prepare(arm_second=True)
                         # Arming is a run of its own, not a poll: the polls that follow have their own history read.
                         watch.window_reads = 0
                         violations = []
@@ -5044,7 +5044,7 @@ class SecondPersonTest(unittest.TestCase):
             # Disarmed: they type while no poll runs; then the owner arms again.
             self.says(replay, '200.000100', 'typed while disarmed')
             self.says(replay, '200.000200', 'also typed while disarmed')
-            watch.prepare()
+            watch.prepare(arm_second=True)
             self.assertEqual(self.theirs(watch)['second'], {'user': self.SECOND, 'channel': self.SECOND_DM, 'intake_cursor': '200.000200'})
             self.assertEqual(watch.second_view().request_target('150.000100@' + self.SECOND), ('150.000100', self.SECOND_DM, 'second'))
             for _ in range(2):
@@ -5058,7 +5058,7 @@ class SecondPersonTest(unittest.TestCase):
     def test_sc4_a_message_of_theirs_typed_after_arm_and_before_the_first_poll_is_taken_in(self):
         with self.second() as (watch, replay):
             self.says(replay, '200.000100', 'typed while disarmed')
-            watch.prepare()
+            watch.prepare(arm_second=True)
             self.says(replay, '200.000200', 'typed after the arm, before any poll')
             self.again(watch)
             self.assertEqual(self.requests_woken(watch), [('200.000200', self.SECOND)])
@@ -5072,7 +5072,7 @@ class SecondPersonTest(unittest.TestCase):
             self.assertEqual(watch.failed_requests(), ['150.000100@' + self.SECOND])
             self.says(replay, '200.000100', 'typed while disarmed')
             self.says(replay, '200.000200', 'also typed while disarmed')
-            watch.prepare()
+            watch.prepare(arm_second=True)
             self.assertEqual(self.theirs(watch)['second'], {'user': self.SECOND, 'channel': self.SECOND_DM, 'intake_cursor': '200.000200'})
             for _ in range(2):
                 self.again(watch)
@@ -5091,7 +5091,7 @@ class SecondPersonTest(unittest.TestCase):
             self.again(watch)
             self.assertEqual(len([row for row in self.theirs(watch).get('pending', []) if row.get('person') == 'second']), 1)
             self.says(replay, '200.000200', 'typed while disarmed')
-            watch.prepare()
+            watch.prepare(arm_second=True)
             self.assertEqual(self.theirs(watch)['second'], {'user': self.SECOND, 'channel': self.SECOND_DM, 'intake_cursor': '200.000200'})
             refused.clear()
             for _ in range(2):
@@ -5112,7 +5112,7 @@ class SecondPersonTest(unittest.TestCase):
             # Slack's own clock, moving on 0.4 s a call and reported in whole seconds as an HTTP Date is; this host's is never consulted.
             replay.transcript.update(slack_clock=200.3, slack_clock_step=0.4, slack_clock_whole=True)
             with patch.object(watch, 'read_window', failing):
-                watch.prepare()
+                watch.prepare(arm_second=True)
             self.assertEqual(watch.state['intake_cursor'], '200.000200')
             # The arm's first Date says 200; it then saw 201, so 201 is exact: everything typed after the arm is at 201 or later.
             self.assertEqual(self.theirs(watch)['second'], {'user': self.SECOND, 'channel': self.SECOND_DM, 'intake_cursor': '200.999999'})
@@ -5972,6 +5972,71 @@ class Invariant2Identity(InvariantScenario):
                 else:
                     self.assertEqual(again.rc, 0, (again.out, again.err))
 
+    @contextlib.contextmanager
+    def hidden_answer_home(self):
+        """A second-person request whose answers Slack accepts and whose markers conversations.replies does not show yet."""
+        key = '200.000100@' + INV_SECOND
+        with self.home() as home:
+            home.cli('poll')
+            home.say('200.000100', 'a request')
+            for _ in range(2):
+                home.cli('poll')
+            real, hidden = Replay.call, set()
+
+            def call(replay, method, **fields):
+                result = real(replay, method, **fields)
+                if method == 'chat.postMessage' and 'the answer' in (fields.get('text') or ''):
+                    hidden.add(result['ts'])
+                if method == 'conversations.replies' and hidden:
+                    result = dict(result, messages=[m for m in result.get('messages', []) if m.get('ts') not in hidden])
+                return result
+            with patch.object(Replay, 'call', call):
+                yield home, key
+
+    def answers_to_them(self, home):
+        return [(c, th) for c, th, t in home.texts() if 'the answer' in (t or '')]
+
+    def test_inv2_an_accepted_answer_to_the_second_person_is_recorded_by_its_ts_and_a_repeat_posts_nothing(self):
+        with self.hidden_answer_home() as (home, key):
+            first = home.cli('reply', '--thread', key, '--to', key, stdin='the answer')
+            self.assertEqual(first.rc, 0, first.err)
+            posted = first.out.split(' message ')[-1].strip()
+            again = home.cli('reply', '--thread', key, '--to', key, stdin='the answer')
+            self.assertEqual(again.rc, 0, again.err)
+            self.assertIn('already replied, nothing posted', again.out)
+            self.assertTrue(again.out.strip().endswith(' message ' + posted), again.out)
+            self.assertEqual(self.answers_to_them(home), [(INV_SECOND_DM, '200.000100')])
+            self.assertEqual(list(home.theirs()['reply_attempts'].values()), [posted])
+
+    def test_inv2_an_unreadable_reply_record_of_the_second_person_is_refused_and_posts_nothing(self):
+        for value in (7, 'not-a-ts', False, None):
+            with self.subTest(value=value), self.hidden_answer_home() as (home, key):
+                self.assertEqual(home.cli('reply', '--thread', key, '--to', key, stdin='the answer').rc, 0)
+                theirs = home.theirs()
+                theirs['reply_attempts'] = {marker: value for marker in theirs['reply_attempts']}
+                (home.state_dir / plane.SECOND_FILE).write_text(json.dumps(theirs))
+                again = home.cli('reply', '--thread', key, '--to', key, stdin='the answer')
+                self.assertEqual((again.rc, again.err.strip()), (1, 'slack: refused: invalid_reply_attempts'))
+                self.assertEqual(self.answers_to_them(home), [(INV_SECOND_DM, '200.000100')])
+
+    def test_inv2_their_standing_check_never_ends_an_owner_failure_episode(self):
+        for scott in (INV_SECOND, None):
+            with self.subTest(scott=scott), self.home(scott=scott) as home:
+                home.trust_check()
+                home.cli('poll')
+
+                def failing(watch):
+                    raise SlackError('api_error')
+                with patch.object(Watch, 'mirror', failing):
+                    lines = []
+                    for _ in range(3):
+                        result = home.check_pass()
+                        lines += [l for l in result.out.splitlines() if l.startswith('slack: transport failure: api_error')]
+                self.assertEqual(len(lines), 1, lines)
+                self.assertEqual(home.state().get('failure'), 'api_error')
+                home.check_pass()
+                self.assertEqual(home.state().get('failure'), '')
+
     def test_inv2_the_registered_check_emits_a_queued_followup_only_for_its_current_author(self):
         for replacement in (False, True):
             with self.subTest(replacement=replacement), self.home() as home:
@@ -6651,6 +6716,31 @@ class Invariant5Reactions(InvariantScenario):
     def test_inv5_a_removed_and_re_added_reaction_is_a_second_attempt(self):
         counts, answers = self.drive([('react', 'one'), ('poll',), ('unreact', 'one'), ('poll',), ('react', 'one'), ('poll',), ('poll',)])
         self.assertEqual((counts, answers), ([1, 1, 2, 2], []))
+
+    def test_inv5_an_owner_poll_or_mirror_that_opens_the_owner_dm_again_makes_no_call_of_theirs(self):
+        for command in ('check', 'mirror'):
+            with self.subTest(command=command), self.home(authors=INV_OWNER) as home:
+                home.trust_check()
+                rows, _, fake_run = self.card(home)
+                with patch.object(Watch, 'backlog', lambda self: rows), patch.object(Watch, 'board', lambda self: (None, {})), \
+                        patch.object(Watch, 'probe', lambda self, key: (0, 'live')), patch.object(plane, 'run', fake_run):
+                    home.cli('poll')
+                    self.assertTrue(home.state()['threads'])
+                    state = home.state()
+                    state.pop('channel')
+                    (home.state_dir / 'state.json').write_text(json.dumps(state))
+                    before = home.theirs().get('second')
+                    real, theirs = Replay.call, []
+
+                    def call(replay, method, **fields):
+                        if fields.get('users') == INV_SECOND or fields.get('channel') == INV_SECOND_DM:
+                            theirs.append(method)
+                        return real(replay, method, **fields)
+                    with patch.object(Replay, 'call', call):
+                        home.cli(command, action='check' if command == 'check' else '')
+                self.assertEqual(home.state().get('channel'), INV_OWNER_DM)
+                self.assertEqual(theirs, [])
+                self.assertEqual(home.theirs().get('second'), before)
 
     def card_home(self, scopes=None, options=True, failures=None, scott=INV_SECOND):
         """A started plane with one held card in the owner DM; yields (home, card ts, answers calls)."""

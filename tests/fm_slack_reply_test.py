@@ -245,7 +245,7 @@ class Plane:
         with patch.dict(os.environ, self.env):
             watch = plane.Watch(replay=Traced(self.transcript, self.root))
             try:
-                watch.prepare()
+                watch.prepare(arm_second=True)
             finally:
                 watch.lock.close()
         Traced.TRACE.clear()
