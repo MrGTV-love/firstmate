@@ -5043,7 +5043,13 @@ if [ "$KIND" = ship ] || [ "$KIND" = scout ]; then
       case "$DISPATCH_PROBLEMS" in
         *'eviewed task record'*) "$SCRIPT_DIR/fm-guard-event.sh" spawn-brief-review-record deny --task "$ID" --source-ok "$review_source_ok" 2>/dev/null || true ;;
       esac
-      if printf '%s\n' "$DISPATCH_PROBLEMS" | grep -vF 'eviewed task record' | grep -q .; then
+      dod_file_directive='^(conflicting DoD files:|invalid DoD file:|unable to inspect DoD file references)'
+      if printf '%s\n' "$DISPATCH_PROBLEMS" | grep -Eq "$dod_file_directive"; then
+        dod_file_source_ok=true
+        printf '%s\n' "$DISPATCH_PROBLEMS" | grep -q '^unable to inspect DoD file references' && dod_file_source_ok=false
+        "$SCRIPT_DIR/fm-guard-event.sh" dod-file-directive-conflict deny --task "$ID" --source-ok "$dod_file_source_ok" 2>/dev/null || true
+      fi
+      if printf '%s\n' "$DISPATCH_PROBLEMS" | grep -vF 'eviewed task record' | grep -Ev "$dod_file_directive" | grep -q .; then
         "$SCRIPT_DIR/fm-guard-event.sh" spawn-brief-dod-placeholders deny --task "$ID" --source-ok true 2>/dev/null || true
       fi
       exit 1
@@ -5054,7 +5060,11 @@ if [ "$KIND" = ship ] || [ "$KIND" = scout ]; then
       "$SCRIPT_DIR/fm-guard-event.sh" spawn-brief-review-record allow --task "$ID" --cleared-by proceed 2>/dev/null || true
     fi
     if ! fm_brief_heading_present "$BRIEF" "$FM_TASK_DOD_SECTION_TITLE"; then
-      echo "warning: task $ID: $BRIEF has no $FM_TASK_DOD_SECTION_TITLE section, so nothing grades this task; spawning anyway" >&2
+      if [ "$KIND" = ship ] && [ "$MODE" = no-mistakes ]; then
+        echo "warning: task $ID: $BRIEF has no $FM_TASK_DOD_SECTION_TITLE section, so nothing grades this task; its no-mistakes run cannot build its verification plan until the section is added; spawning anyway" >&2
+      else
+        echo "warning: task $ID: $BRIEF has no $FM_TASK_DOD_SECTION_TITLE section, so nothing grades this task; spawning anyway" >&2
+      fi
     fi
   elif DISPATCH_PROBLEMS=$(fm_brief_dispatch_problems "$BRIEF" task-only); then
     print_brief_dispatch_refusal "$BRIEF" "$DISPATCH_PROBLEMS"

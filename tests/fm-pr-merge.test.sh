@@ -3308,7 +3308,7 @@ test_auto_review_reaches_the_merge_gate_on_a_recorded_routine_pass() {
 test_auto_review_incomplete_review_pack_is_held_and_never_dispatched() {
   local case_dir scenario n
   # F2: a contract source that is absent holds the head and surfaces it; no reader is dispatched.
-  for scenario in no-brief empty-brief no-dod dod-md missing-pointer empty-pointer; do
+  for scenario in no-brief empty-brief no-dod dod-md missing-pointer empty-pointer conflicting-pointer; do
     case_dir=$(auto_case "pack-$scenario")
     case $scenario in
       no-brief) rm "$case_dir/home/data/task-x1/brief.md" ;;
@@ -3317,6 +3317,11 @@ test_auto_review_incomplete_review_pack_is_held_and_never_dispatched() {
       dod-md) auto_write_brief "$case_dir"; printf '## Definition Of Done\nG1 fixture item.\n' > "$case_dir/home/data/task-x1/dod.md" ;;
       missing-pointer) auto_write_brief "$case_dir" "DoD file: $case_dir/home/data/missing-dod.md" ;;
       empty-pointer) auto_write_brief "$case_dir" "DoD file: $case_dir/home/data/empty-dod.md"; : > "$case_dir/home/data/empty-dod.md" ;;
+      conflicting-pointer)
+        # Two named criteria files that both open: the reviewer must not pick one or grade with neither.
+        printf 'First criteria fixture.\n' > "$case_dir/home/data/first-dod.md"
+        printf 'Second criteria fixture.\n' > "$case_dir/home/data/second-dod.md"
+        auto_write_brief "$case_dir" "$(printf 'DoD file: %s\nDoD file: %s' "$case_dir/home/data/first-dod.md" "$case_dir/home/data/second-dod.md")" ;;
     esac
     auto_step "$case_dir"; auto_step "$case_dir"
     expect_code 0 "$(auto_calls "$case_dir")" "pack-$scenario: no reader may be dispatched on an incomplete contract"
@@ -3325,6 +3330,8 @@ test_auto_review_incomplete_review_pack_is_held_and_never_dispatched() {
     expect_code 0 "$(auto_merges "$case_dir")" "pack-$scenario: nothing may merge"
     case $(auto_state "$case_dir") in "held: review pack not built: "*) ;;
       *) fail "pack-$scenario: current state should read held: review pack not built, got: $(auto_state "$case_dir")" ;; esac
+    [ "$scenario" != conflicting-pointer ] || case $(auto_state "$case_dir") in *"conflicting DoD files:"*) ;;
+      *) fail "pack-$scenario: the hold should name the conflicting DoD files, got: $(auto_state "$case_dir")" ;; esac
     expect_code 1 "$(auto_wakes "$case_dir")" "pack-$scenario: Main is woken once"
   done
   # F2, pass case: a complete contract is dispatched, and a repaired contract is read on the same head.

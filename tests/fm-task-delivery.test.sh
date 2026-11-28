@@ -154,6 +154,17 @@ EOF
   [ "$(printf '%s\n' "$out" | grep -c 'has no ## Definition Of Done (task) section')" -eq 1 ] \
     || fail "the missing-section warning must print exactly once: $out"
   assert_present "$home/data/$id/launch-brief.md" "a brief with no task Definition of Done section did not get past the check"
+  assert_not_contains "$out" "no-mistakes run cannot build its verification plan" \
+    "a direct-PR brief was warned about a no-mistakes verification plan"
+
+  id=dod-legacy-nm
+  write_brief "$home" "$id" no-mistakes
+  out=$(run_spawn "$home" "$fakebin" "$id" "$proj" claude --mode no-mistakes --yolo off)
+  assert_not_contains "$out" "$refusal" "a no-mistakes brief with no task Definition of Done section was refused"
+  assert_contains "$out" "warning: task $id: $home/data/$id/brief.md has no ## Definition Of Done (task) section, so nothing grades this task; its no-mistakes run cannot build its verification plan until the section is added; spawning anyway" \
+    "a no-mistakes brief with no task Definition of Done section was not warned that its run cannot build a verification plan"
+  [ "$(printf '%s\n' "$out" | grep -c 'has no ## Definition Of Done (task) section')" -eq 1 ] \
+    || fail "the no-mistakes missing-section warning must print exactly once: $out"
   pass "fm-spawn: a leftover task Definition of Done placeholder is refused, a filled one proceeds"
 }
 
@@ -245,7 +256,7 @@ EOF
 # finished file replaces the section's own placeholders; a missing, empty, or
 # unfinished file is still refused.
 test_spawn_accepts_a_dod_file_that_passes_the_same_check() {
-  local rec home proj fakebin out id brief criteria refusal="unfinished task Definition of Done"
+  local rec home proj fakebin out id brief criteria second events refusal="unfinished task Definition of Done"
   rec=$(make_home dodfile)
   IFS='|' read -r home proj fakebin <<EOF
 $rec
@@ -272,6 +283,30 @@ EOF
   out=$(run_spawn "$home" "$fakebin" "$id" "$proj" claude --mode direct-PR --yolo off)
   assert_not_contains "$out" "$refusal" "a finished DoD file was refused though the brief's own placeholders remain"
   assert_present "$home/data/$id/launch-brief.md" "a finished DoD file did not get past the check"
+
+  # A malformed or second DoD file line is refused as its own guard, never as a placeholder refusal.
+  events="$TMP_ROOT/dodfile-guard-events.jsonl"
+  fm_test_dod_item C2 > "$home/data/$id/other.md"
+  for second in "$home/data/$id/other.md" "data/$id/nope.md"; do
+    case $second in /*) id=dod-file-twins ;; *) id=dod-file-relative ;; esac
+    FM_HOME="$home" "$BRIEF" "$id" proj --mode direct-PR >/dev/null 2>&1 || fail "ship brief should scaffold"
+    brief="$home/data/$id/brief.md"
+    fill_task_subsections "$brief" "Fix the thing." "Keep it small."
+    add_dod_file_line "$brief" "$second"
+    add_dod_file_line "$brief" "$criteria"
+    : > "$events"
+    out=$(FM_GUARD_EVENT_LOG="$events" run_spawn "$home" "$fakebin" "$id" "$proj" claude --mode direct-PR --yolo off)
+    case $second in
+      /*) assert_contains "$out" "conflicting DoD files: $criteria; $second; resolve the adopted source" "two DoD file lines naming different files were not refused" ;;
+      *) assert_contains "$out" "invalid DoD file: $second; a DoD file requires an absolute path" "a relative DoD file line was not refused" ;;
+    esac
+    assert_absent "$home/data/$id/launch-brief.md" "a brief with a refused DoD file directive was launched"
+    jq -e 'select(.guard == "dod-file-directive-conflict" and .decision == "deny")' "$events" >/dev/null \
+      || fail "the DoD file directive refusal emitted no deny event"
+    if jq -e 'select(.guard == "spawn-brief-dod-placeholders" and .decision == "deny")' "$events" >/dev/null; then
+      fail "a DoD file directive refusal was attributed to the placeholder guard"
+    fi
+  done
   pass "fm-spawn: a DoD file line inside the task section naming a finished criteria file is the only Definition of Done escape"
 }
 

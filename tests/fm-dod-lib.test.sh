@@ -24,7 +24,7 @@ write_merge_marker() {  # <state> <id> <provider> <host> <path> <number>
 # Append a minimal inline criteria block to a fixture whose subject is another
 # part of the plan: a brief without criteria is refused outright.
 append_criteria() {  # <brief> <item>
-  printf '\n## Definition Of Done (task)\n### Mandatory items\n%s\n## How You'"'"'s Graded\nMandatory items pass or fail.\n' "$2" >> "$1"
+  printf '\n## Definition Of Done (task)\n### Mandatory items\n%s\n## How You'"'"'re Graded\nMandatory items pass or fail.\n' "$2" >> "$1"
 }
 
 test_dod_file_examples_are_not_directives() {
@@ -2181,7 +2181,7 @@ EOF
 
 # A finished review brief whose ## Firstmate spec starts with <spec-lines>.
 fm_test_review_brief() {  # <file> <spec-lines>
-  printf '# Task\n\n## Captain'"'"'s intent\nHave the work reviewed.\n\n## Firstmate spec\n%sReport to firstmate.\n\n### Out of scope\nNone.\n\n## Definition Of Done (task)\n### Mandatory items\n%s\n## How You'"'"'s Graded\nMandatory items pass or fail.\n' \
+  printf '# Task\n\n## Captain'"'"'s intent\nHave the work reviewed.\n\n## Firstmate spec\n%sReport to firstmate.\n\n### Out of scope\nNone.\n\n## Definition Of Done (task)\n### Mandatory items\n%s\n## How You'"'"'re Graded\nMandatory items pass or fail.\n' \
     "$2" "$(fm_test_dod_item M1)" > "$1"
 }
 
