@@ -4,14 +4,14 @@ $ start two 'fm-landing-loop.py step' at the same time (reconcile helper sleeps 
 [pass 2 exit 0]
 [pass 1 exit 0]
 --- reconcile helper runs recorded:
-reconcile pass pid 51901 start 1795899390
-reconcile pass pid 51901 end 1795899394
+reconcile pass pid 91912 start 1795902190
+reconcile pass pid 91912 end 1795902194
 
 === S11 reconcile hands a registered ship PR to bin/fm-pr-auto-review.py (real helpers, fake forge, no review runner) ===
 
 $ FM_HOME=<lab> fm-landing-loop.py step   (no test seam; FM_REVIEW_RUNNER unset)
 [exit 0]
-last_reconcile: {'at': 1795899396, 'rc': 0}
+last_reconcile: {'at': 1795902196, 'rc': 0}
 
 $ fm-pr-auto-review.py events ar-a
 [exit 0]
@@ -24,27 +24,21 @@ pr view https://github.com/example/repo/pull/801 --json state,isDraft,mergeable,
 api repos/example/repo/branches/main
 api --paginate repos/example/repo/rules/branches/main
 pr view https://github.com/example/repo/pull/801 --json state,isDraft,mergeable,mergeStateStatus,headRefOid,headRefName,baseRefName,baseRefOid,statusCheckRollup
-api repos/example/repo/compare/main...1628f3748c61465548dcb82f625d82fe111a51dd?per_page=1
+api repos/example/repo/compare/main...bb5ccf8cb007157c9f5c1c7c37e9a6f81c357857?per_page=1
 --- any merge call? 
 pr view https://github.com/example/repo/pull/801 --json state,isDraft,mergeable,mergeStateStatus,headRefOid,baseRefName,baseRefOid,statusCheckRollup
 pr view https://github.com/example/repo/pull/801 --json state,isDraft,mergeable,mergeStateStatus,headRefOid,headRefName,baseRefName,baseRefOid,statusCheckRollup
 
 === S4b routine direct-PR update raises no wake ===
-1795899398 direct-a 88e7df565cba update-started: updating onto main (b4cc502208) via direct-PR
-1795899399 direct-a 88e7df565cba update-completed: updated example/repo#501 server-side from 88e7df565c to bbbbbbbbbb
+1795902198 direct-a 4bc55a62fbc6 update-started: updating onto main (e5645b088a) via direct-PR
+1795902199 direct-a 4bc55a62fbc6 update-completed: updated example/repo#501 server-side from 4bc55a62fb to bbbbbbbbbb
 --- wake queue for direct-a (expect none):
 (no wake queue file)
 
 === S7b train --build from a detached HEAD restores the detached commit after a failed build ===
-before: HEAD=e7b5b7700095af993cbd73c6e8d331dbe0e30881 symbolic=detached
+before: HEAD=3d921cf206e2a80af7bf209cd1bd1ef94c433d50 symbolic=detached
 
 $ fm-landing-loop.py train --repo example/repo --prs 901 --worktree <wt> --branch fm/train-det --build
 error: could not resolve live tip of example/repo main
 [exit 1]
-after: HEAD=e7b5b7700095af993cbd73c6e8d331dbe0e30881 symbolic=detached branch-left=no status=''
-=== S7b (fixture fixed: fake forge now answers the base-tip compare) ===
-before: HEAD=e7b5b7700095af993cbd73c6e8d331dbe0e30881 symbolic=detached
-$ fm-landing-loop.py train --repo example/repo --prs 901 --worktree <wt> --branch fm/train-det --build   (failing pre-merge-commit hook)
-error: merge failed for https://github.com/example/repo/pull/901: Not committing merge; use 'git commit' to complete the merge.
-[exit 1]
-after: HEAD=e7b5b7700095af993cbd73c6e8d331dbe0e30881 symbolic=detached branch-left=no status=''
+after: HEAD=3d921cf206e2a80af7bf209cd1bd1ef94c433d50 symbolic=detached branch-left=no status=''

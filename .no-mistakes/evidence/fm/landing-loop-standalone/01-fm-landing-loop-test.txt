@@ -28,7 +28,7 @@ ok - detached update timeout forwards SIGTERM through wrapper and terminates nes
 warning: You appear to have cloned an empty repository.
 ok - failed update records backoff and wakes Main once
 warning: You appear to have cloned an empty repository.
-ok - train command proves cumulative conflict-free batch, reports every excluded requested PR, protects existing branches, builds under merge.ff=only, restores the worktree after a failed build, and emits canonical Train-member closes block
+ok - train command proves cumulative conflict-free batch, reports every excluded requested PR, protects existing branches, builds under merge.ff=only, restores the worktree after a failed build or post-checkout hook, and emits canonical Train-member closes block
 warning: You appear to have cloned an empty repository.
 ok - train without --prs keeps members in the first candidate's repository and reports the others as excluded
 ok - step runs the reconcile helper under the stall rule, records its status, stops a silent pass with its tree, and refuses --no-reconcile outside the test seam

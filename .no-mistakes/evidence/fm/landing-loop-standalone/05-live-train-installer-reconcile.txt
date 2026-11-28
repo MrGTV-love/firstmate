@@ -1,0 +1,110 @@
+=== S7 train: prove cumulative conflict-free batch, build Train-member branch, restore on failed build ===
+
+$ fm-landing-loop.py train --repo example/repo --prs 701,702,703,704
+train base=main (3f61ad297f) selected=0 excluded=4
+  - https://github.com/example/repo/pull/701 (could not locate worktree object store)
+  - https://github.com/example/repo/pull/702 (could not locate worktree object store)
+  - https://github.com/example/repo/pull/703 (could not locate worktree object store)
+  - https://github.com/example/repo/pull/704 (could not locate worktree object store)
+[exit 0]
+
+$ git -C <wt> config core.hooksPath <failing pre-merge-commit hook>   # force a member merge to fail mid-build
+
+$ fm-landing-loop.py train --repo example/repo --prs 701,702,703,704 --worktree <LAB>/3/t/wt --branch fm/train-live-1 --build
+error: merge failed for https://github.com/example/repo/pull/701: hook-refused
+Not committing merge; use 'git commit' to complete the merge.
+[exit 1]
+after failed build: HEAD=main; branch fm/train-live-1 exists? no; status=''
+
+$ fm-landing-loop.py train --repo example/repo --prs 701,702,703,704 --worktree <LAB>/3/t/wt --branch fm/train-live-1 --build
+train base=main (3f61ad297f) selected=3 excluded=1
+  + #701 fc98766eac https://github.com/example/repo/pull/701
+  + #702 6408d3981c https://github.com/example/repo/pull/702
+  + #704 ea354307b3 https://github.com/example/repo/pull/704
+  - https://github.com/example/repo/pull/703 (conflicts with train batch)
+built branch=fm/train-live-1 head=63e1104499 intent=<LAB>/3/t/home/state/.landing-loop/trains/fm_train-live-1.intent.txt
+[exit 0]
+after good build: HEAD=fm/train-live-1
+*   63e1104 train: merge PR #704 (ea354307b3)
+|\  
+| * ea35430 fm/t704
+*   92f008f train: merge PR #702 (6408d3981c)
+|\  
+| * 6408d39 fm/t702
+* fcdfed0 train: merge PR #701 (fc98766eac)
+* fc98766 fm/t701
+files: a.txt='from 701' b.txt='from 702' c.txt='from 704'
+
+$ fm-landing-loop.py train --repo example/repo --prs 701,702 --worktree <LAB>/3/t/wt --branch fm/train-live-1 --build
+error: branch fm/train-live-1 already exists; pick a new branch name to preserve existing commits
+[exit 1]
+--- persisted train intent files:
+fm_train-live-1.intent.txt
+
+=== S8 installer renders a valid launchd plist (--print, no system change) ===
+
+$ FM_HOME=<lab home> bin/fm-landing-loop-install.sh install --interval 90 --print
+[exit 0]
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  launchd user agent template for bin/fm-landing-loop.py.
+  bin/fm-landing-loop-install.sh fills the tokens between at signs and writes the result to
+  ~/Library/LaunchAgents; do not load this file directly.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.firstmate.landing-loop.3062185808</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/bin/env</string>
+    <string>python3</string>
+    <string>/Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8J10220GH592761TXK407KN/bin/fm-landing-loop.py</string>
+    <string>step</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>FM_HOME</key>
+    <string><LAB>/3/t/home</string>
+    <key>PATH</key>
+    <string>/Users/charlesabrooker/.claude/bin:/Users/charlesabrooker/.npm-global/bin:/Users/charlesabrooker/.antigravity/antigravity/bin:/Users/charlesabrooker/.cargo/bin:/Users/charlesabrooker/.bun/bin:/Users/charlesabrooker/.pyenv/shims:/Users/charlesabrooker/.local/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/System/Cryptexes/App/usr/bin:/usr/bin:/bin:/usr/sbin:/sbin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/local/bin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/bin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/appleinternal/bin:/pkg/env/global/bin:/Users/charlesabrooker/go/bin:/Users/charlesabrooker/bin:/usr/local/sbin:/Users/charlesabrooker/.docker/bin:/Applications/Codex.app/Contents/Resources</string>
+  </dict>
+  <key>WorkingDirectory</key>
+  <string><LAB>/3/t/home</string>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>StartInterval</key>
+  <integer>90</integer>
+  <key>ProcessType</key>
+  <string>Background</string>
+  <key>StandardOutPath</key>
+  <string><LAB>/3/t/home/state/.landing-loop.launchd.log</string>
+  <key>StandardErrorPath</key>
+  <string><LAB>/3/t/home/state/.landing-loop.launchd.log</string>
+</dict>
+</plist>
+
+$ plutil -lint; parse with plistlib
+<LAB>/3/agent.plist: OK
+Label: com.firstmate.landing-loop.3062185808
+StartInterval: 90
+ProgramArguments: ['/usr/bin/env', 'python3', '/Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8J10220GH592761TXK407KN/bin/fm-landing-loop.py', 'step']
+FM_HOME: <LAB>/3/t/home
+RunAtLoad: True
+
+$ installer refuses interval below minimum
+error: interval must be at least 30 seconds
+[exit 1]
+
+=== S1 step runs the REAL bin/fm-pr-ready-reconcile.sh (no seam) and records its status ===
+
+$ FM_HOME=<empty lab home> fm-landing-loop.py step
+[exit 0]
+last_reconcile: {'at': 1795902189, 'rc': 0}
+<LAB>/3/rec/home/state/.pr-ready-reconcile
+(real reconcile created its own cache dir in the lab home)
+
+$ fm-landing-loop.py step --no-reconcile without FM_TEST_SEAM (must be refused)
+error: step --no-reconcile is honored only when FM_TEST_SEAM=1
+[exit 2]

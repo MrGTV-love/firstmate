@@ -1,0 +1,8 @@
+
+=== S7b train --build from a detached HEAD restores the detached commit after a failed build ===
+before: HEAD=f26f85428986abe2fe56fe11ee2df57c3e4ec3be symbolic=detached
+
+$ fm-landing-loop.py train --repo example/repo --prs 901 --worktree <wt> --branch fm/train-det --build
+error: merge failed for https://github.com/example/repo/pull/901: Not committing merge; use 'git commit' to complete the merge.
+[exit 1]
+after: HEAD=f26f85428986abe2fe56fe11ee2df57c3e4ec3be symbolic=detached branch-left=no status=''

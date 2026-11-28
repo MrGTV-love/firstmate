@@ -1,0 +1,92 @@
+=== A1 worktree removed but task record (.meta) still present: slot stays HELD (no positive teardown proof) ===
+
+$ fm-landing-loop.py step --no-reconcile
+[exit 0]
+
+$ fm-landing-loop.py step --no-reconcile
+[exit 0]
+inflight: ['half-a'] | backoff: []
+tasks: {'half-a': 'inflight', 'half-b': 'update'}
+
+$ rm -rf <half-a worktree>   # meta left in place
+
+$ fm-landing-loop.py step --no-reconcile
+[exit 0]
+inflight: ['half-a'] | backoff: []
+tasks: {'half-a': 'inflight', 'half-b': 'update'}
+
+$ fm-landing-loop.py step --no-reconcile
+[exit 0]
+inflight: ['half-a'] | backoff: []
+tasks: {'half-a': 'inflight', 'half-b': 'update'}
+--- rerun calls (expect only half-a):
+/private<LAB>/half/ra/wt rerun
+--- update-released events (expect 0):
+0
+
+$ rm <half-a meta>   # now both are gone
+
+$ fm-landing-loop.py step --no-reconcile
+[exit 0]
+inflight: ['half-b'] | backoff: []
+tasks: {'half-b': 'inflight'}
+
+$ fm-landing-loop.py events --limit 6
+1795902130 half-a 425b2d0bab3f update-started: updating onto main (e536b78d64) via no-mistakes
+1795902133 half-a 425b2d0bab3f update-released: task worktree and record removed (<LAB>/half/ra/wt); released serial slot
+1795902134 half-b 792bb05ce697 update-started: updating onto main (8a47049678) via no-mistakes
+[exit 0]
+
+=== A2 worktree path unreadable (EACCES on lstat) and meta removed: slot stays HELD (fail closed) ===
+
+$ fm-landing-loop.py step --no-reconcile
+[exit 0]
+
+$ fm-landing-loop.py step --no-reconcile
+[exit 0]
+inflight: ['perm-a'] | backoff: []
+tasks: {'perm-a': 'inflight', 'perm-b': 'update'}
+
+$ rm <perm-a meta>; chmod 000 <perm-a worktree parent>   # lstat(worktree) -> EACCES, not ENOENT
+lstat errno: 13 Permission denied
+
+$ fm-landing-loop.py step --no-reconcile
+[exit 0]
+inflight: ['perm-a'] | backoff: []
+tasks: {'perm-b': 'update'}
+--- update-released events (expect 0):
+0
+
+$ chmod 755 <parent>; rm -rf <perm-a worktree>   # now provably absent
+
+$ fm-landing-loop.py step --no-reconcile
+[exit 0]
+inflight: ['perm-b'] | backoff: []
+tasks: {'perm-b': 'inflight'}
+
+$ fm-landing-loop.py events --limit 4
+1795902136 perm-a 804186341229 update-started: updating onto main (2788e7d080) via no-mistakes
+1795902139 perm-a 804186341229 update-released: task worktree and record removed (<LAB>/perm/ra/wt); released serial slot
+1795902140 perm-b 9d208c02d61b update-started: updating onto main (721a321e39) via no-mistakes
+[exit 0]
+
+=== A3 train --build: failing post-checkout hook on 'checkout -b' rolls back to original branch and deletes the new branch ===
+before: HEAD=operator-work at b26b889
+
+$ fm-landing-loop.py train --repo example/repo --prs 801,802 --worktree <LAB>/5/tp/wt --branch fm/train-hook --build
+error: could not checkout fm/train-hook at b26b889ec30ed5e0e5dcc449756e089dd27a2cb7: Switched to a new branch 'fm/train-hook'
+post-checkout-refused
+[exit 1]
+after failed build: HEAD=operator-work; branch fm/train-hook exists? no; status=''; hooksPath still=<LAB>/tp/hooks
+
+$ fm-landing-loop.py train --repo example/repo --prs 801,802 --worktree <LAB>/5/tp/wt --branch fm/train-hook --build
+train base=main (b26b889ec3) selected=2 excluded=0
+  + #801 705ebb33a0 https://github.com/example/repo/pull/801
+  + #802 7b51a68593 https://github.com/example/repo/pull/802
+built branch=fm/train-hook head=40cfbf5ac6 intent=<LAB>/5/tp/home/state/.landing-loop/trains/fm_train-hook.intent.txt
+[exit 0]
+after retry with same --branch: HEAD=fm/train-hook
+40cfbf5 train: merge PR #802 (7b51a68593)
+7e227d3 train: merge PR #801 (705ebb33a0)
+7b51a68 fm/p802
+705ebb3 fm/p801

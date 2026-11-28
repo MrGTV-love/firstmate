@@ -1,0 +1,9 @@
+$ cat <lab home>/state/.landing-loop/trains/fm_train-live-1.intent.txt   # written by train --build in 05
+Compound merge train landing 3 conflict-free PRs (#701, #702, #704) onto main (3f61ad297f).
+
+Include this closes block at the very top of the PR body:
+<!-- firstmate-backlog-closes:begin -->
+Train-member: https://github.com/example/repo/pull/701
+Train-member: https://github.com/example/repo/pull/702
+Train-member: https://github.com/example/repo/pull/704
+<!-- firstmate-backlog-closes:end -->
