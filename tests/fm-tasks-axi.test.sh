@@ -2641,6 +2641,162 @@ SH
   pass "a hold or a live-task record published during a closing proof waits for the close, and a committed hold stops the proof"
 )
 
+# A closing proof's target can close after the proof checked it. A tasks-axi shim
+# runs <hook> once, at a chosen point of the proof: `list`, the dependents read
+# that follows every target check, or the `update --archive-body` write, right
+# after the duplicate's text was appended to the kept item. The hook closes the target with a direct
+# tasks-axi write, which takes no wrapper lock, and notes whether the kept item's
+# control lock was held at that moment. The close must then stop, with the item
+# open (Main 4432; harm-reassessment R1 and R2).
+make_close_race_shim() {  # <case-dir> <fakebin>
+  local dir=$1 real
+  real=$(command -v tasks-axi)
+  cat > "$2/tasks-axi" <<SH
+#!/usr/bin/env bash
+fire() {
+  [ ! -d "$dir/home/state/.control-\$(cat "$dir/hook-kept" 2>/dev/null).lock" ] || : > "$dir/kept-lock-held"
+  bash "$dir/hook.sh" > "$dir/hook.out" 2>&1 || : > "$dir/hook-failed"
+}
+if [ "\${1:-}" = list ] && [ -e "$dir/hook-at-list" ] && printf '%s ' "\$@" | grep -q blocked_by; then
+  rm -f "$dir/hook-at-list"
+  fire
+fi
+if [ "\${1:-}" = update ] && [ -e "$dir/hook-at-update" ] && printf '%s ' "\$@" | grep -q -- --archive-body; then
+  rm -f "$dir/hook-at-update"
+  "$real" "\$@"
+  st=\$?
+  fire
+  exit "\$st"
+fi
+exec "$real" "\$@"
+SH
+  chmod +x "$2/tasks-axi"
+}
+
+arm_close_race() {  # <case-dir> <list|update> <kept-id or -> <command...>
+  local dir=$1 at=$2 kept=$3
+  shift 3
+  rm -f "$dir/kept-lock-held" "$dir/hook-failed" "$dir/hook.out"
+  printf '%s' "$kept" > "$dir/hook-kept"
+  printf '%q ' "$@" > "$dir/hook.sh"
+  : > "$dir/hook-at-$at"
+}
+
+# One case home for the races below: a local and a remote registered home, each
+# with open destination items, and open items rc-<key> in this home.
+RECHECK_DIR=
+RECHECK_FAKEBIN=
+make_recheck_case() {  # <name> <key>...
+  local dir fakebin n
+  dir=$(make_split "$1")
+  shift
+  fakebin=$(fm_fakebin "$dir")
+  make_fake_ssh "$fakebin"
+  make_close_race_shim "$dir" "$fakebin"
+  make_peer_home "$dir/sm1" rc-dest rc-dest2
+  make_peer_home "$dir/remote-fs$dir/far-home" rc-far rc-far2
+  {
+    printf -- '- sm-one - A local home (home: %s; scope: demo scope; projects: p; added 2026-11-01)\n' "$dir/sm1"
+    printf -- '- sm-far - A far home (host: far-box; root: %s; home: %s; scope: far scope; projects: p; added 2026-11-01)\n' "$ROOT" "$dir/far-home"
+  } > "$dir/home/data/secondmates.md"
+  for n in "$@"; do
+    wrapper_from_code "$dir" add "rc-$n" "$(ftitle "rc-$n")" --objective O7 --kind docs --body "BODY-$n" >/dev/null \
+      || fail "could not file rc-$n"
+  done
+  RECHECK_DIR=$dir
+  RECHECK_FAKEBIN=$fakebin
+}
+
+# R1: the kept item closes after its check, before the append. Nothing is appended
+# and the duplicate stays open. The kept item's control lock is held at that
+# moment, so a wrapper command on the kept item waits for the close instead.
+test_duplicate_of_stops_when_the_kept_item_closes_before_the_append() {
+  local dir fakebin out rc real backlog
+  make_recheck_case proof-recheck-dup-early k1 d1 k2 d2
+  dir=$RECHECK_DIR fakebin=$RECHECK_FAKEBIN backlog="$RECHECK_DIR/home/data/backlog.md"
+  real=$(command -v tasks-axi)
+  # Control: with no race, the duplicate closes and the kept item stays open.
+  PATH="$fakebin:$PATH" wrapper_from_code "$dir" "done" rc-d1 --duplicate-of rc-k1 >/dev/null 2>&1 \
+    || fail "a duplicate with no race did not close"
+  [ "$(row_state "$dir" rc-d1)" = x ] || fail "the control duplicate is not Done"
+  [ "$(row_state "$dir" rc-k1)" = " " ] || fail "the control kept item is not open"
+  arm_close_race "$dir" list rc-k2 "$real" "done" rc-k2 --file "$backlog"
+  rc=0
+  out=$(PATH="$fakebin:$PATH" wrapper_from_code "$dir" "done" rc-d2 --duplicate-of rc-k2 2>&1) || rc=$?
+  assert_absent "$dir/hook-failed" "the race hook did not close the kept item: $(cat "$dir/hook.out" 2>/dev/null)"
+  [ "$(row_state "$dir" rc-k2)" = x ] || fail "the race hook did not run"
+  [ "$(row_state "$dir" rc-d2)" = " " ] || fail "a duplicate closed into a kept item that closed after the check"
+  case "$("$real" show rc-k2 --full --file "$backlog")" in *BODY-d2*) fail "text was appended to a kept item that had closed" ;; esac
+  expect_code 2 "$rc" "a duplicate whose kept item closed after the check: $out"
+  assert_contains "$out" "no longer Queued or In flight" "the closed kept item was not named"
+  assert_present "$dir/kept-lock-held" "the kept item's control lock was not held from the check to the close"
+  pass "--duplicate-of holds the kept item's lock from its check and stops when the kept item closes before the append"
+}
+
+# R1: the kept item closes after the append, before the close. The close stops and
+# the duplicate's text stays in the kept item, so nothing is lost.
+test_duplicate_of_stops_when_the_kept_item_closes_after_the_append() {
+  local dir fakebin out rc real backlog
+  make_recheck_case proof-recheck-dup-late k3 d3
+  dir=$RECHECK_DIR fakebin=$RECHECK_FAKEBIN backlog="$RECHECK_DIR/home/data/backlog.md"
+  real=$(command -v tasks-axi)
+  arm_close_race "$dir" update rc-k3 "$real" "done" rc-k3 --file "$backlog"
+  rc=0
+  out=$(PATH="$fakebin:$PATH" wrapper_from_code "$dir" "done" rc-d3 --duplicate-of rc-k3 2>&1) || rc=$?
+  assert_absent "$dir/hook-failed" "the race hook did not close the kept item: $(cat "$dir/hook.out" 2>/dev/null)"
+  [ "$(row_state "$dir" rc-k3)" = x ] || fail "the race hook did not run"
+  [ "$(row_state "$dir" rc-d3)" = " " ] || fail "a duplicate closed after its kept item closed"
+  case "$("$real" show rc-k3 --full --file "$backlog")" in *BODY-d3*) ;; *) fail "the duplicate's text did not stay in the kept item" ;; esac
+  expect_code 2 "$rc" "a duplicate whose kept item closed after the append: $out"
+  assert_contains "$out" "closed after the check" "the late-closed kept item was not named"
+  pass "--duplicate-of stops when the kept item closes after the append, and the appended text stays"
+}
+
+# R2: the destination in a local registered home closes after its check.
+test_moved_to_stops_when_a_local_destination_closes() {
+  local dir fakebin out rc real
+  make_recheck_case proof-recheck-moved-local m1 m2 m4
+  dir=$RECHECK_DIR fakebin=$RECHECK_FAKEBIN
+  real=$(command -v tasks-axi)
+  # Control: with no race, the move closes.
+  PATH="$fakebin:$PATH" wrapper_from_code "$dir" "done" rc-m1 --moved-to sm-one rc-dest2 >/dev/null 2>&1 \
+    || fail "a local move with no race did not close"
+  [ "$(row_state "$dir" rc-m1)" = x ] || fail "the control move is not Done"
+  arm_close_race "$dir" list - "$real" "done" rc-dest --file "$dir/sm1/data/backlog.md"
+  rc=0
+  out=$(PATH="$fakebin:$PATH" wrapper_from_code "$dir" "done" rc-m2 --moved-to sm-one rc-dest 2>&1) || rc=$?
+  assert_absent "$dir/hook-failed" "the race hook did not close the destination: $(cat "$dir/hook.out" 2>/dev/null)"
+  [ "$(row_state "$dir" rc-m2)" = " " ] || fail "a move closed after its local destination closed"
+  expect_code 2 "$rc" "a move whose local destination closed after the check: $out"
+  assert_contains "$out" "closed after the check" "the late-closed destination was not named"
+  # A move never combines with an old proof flag.
+  for out in "--pr https://github.com/o/r/pull/9" "--report data/x/report.md" "--drop-file words.txt" "--note words"; do
+    # shellcheck disable=SC2086  # each case is one flag and its value
+    refusal_of "$dir" "moved-to with ${out%% *}" "done" rc-m4 --moved-to sm-one rc-dest2 $out >/dev/null
+  done
+  [ "$(row_state "$dir" rc-m4)" = " " ] || fail "a refused mixed move changed the item"
+  pass "--moved-to stops when its local destination closes after the check, and never mixes with an old proof"
+}
+
+# R2: the destination in a remote registered home closes after its check.
+test_moved_to_stops_when_a_remote_destination_closes() {
+  local dir fakebin out rc real
+  make_recheck_case proof-recheck-moved-remote m3 m5
+  dir=$RECHECK_DIR fakebin=$RECHECK_FAKEBIN
+  real=$(command -v tasks-axi)
+  arm_close_race "$dir" list - "$real" "done" rc-far --file "$dir/remote-fs$dir/far-home/data/backlog.md"
+  rc=0
+  out=$(PATH="$fakebin:$PATH" moved_close "$dir" rc-m3 sm-far rc-far) || rc=$?
+  assert_absent "$dir/hook-failed" "the race hook did not close the remote destination: $(cat "$dir/hook.out" 2>/dev/null)"
+  [ "$(row_state "$dir" rc-m3)" = " " ] || fail "a move closed after its remote destination closed"
+  expect_code 2 "$rc" "a move whose remote destination closed after the check: $out"
+  assert_contains "$out" "closed after the check" "the late-closed remote destination was not named"
+  # Control: with no race, a remote move closes.
+  PATH="$fakebin:$PATH" moved_close "$dir" rc-m5 sm-far rc-far2 >/dev/null || fail "a remote move with no race did not close"
+  [ "$(row_state "$dir" rc-m5)" = x ] || fail "the control remote move is not Done"
+  pass "--moved-to stops when its remote destination closes after the check"
+}
+
 if [ "$#" -gt 0 ]; then
   fm_test_run_cases -- "$@"
   exit 0
@@ -2701,6 +2857,10 @@ if [ "$HAVE_TASKS_AXI" = 1 ]; then
   test_closing_proofs_keep_open_dependents_blocked
   test_closing_proofs_leave_the_owners_items_alone
   test_closing_proofs_serialize_with_holds_and_live_tasks || exit "$?"
+  test_duplicate_of_stops_when_the_kept_item_closes_before_the_append
+  test_duplicate_of_stops_when_the_kept_item_closes_after_the_append
+  test_moved_to_stops_when_a_local_destination_closes
+  test_moved_to_stops_when_a_remote_destination_closes
 else
   echo "skip: tasks-axi not found; home-addressing cases not run"
 fi

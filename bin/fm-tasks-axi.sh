@@ -121,14 +121,19 @@
 # and no owner words, for an item of any kind:
 #   --duplicate-of <kept-id>  the kept item exists and is Queued or In flight;
 #                             the duplicate's title and body are appended to it
-#                             first (under the kept item's control lock, with the
-#                             body read again before the write), then the
-#                             duplicate closes.
+#                             first, then the duplicate closes. The kept item's
+#                             control lock is held from its check to the close,
+#                             and its state is read again before the append and
+#                             before the close, so a kept item that closed in
+#                             between stops the close.
 #   --moved-to <home> <id>    <home> is registered exactly once in the
 #                             secondmate registry of this operation's own data
 #                             directory, is a different backlog from this one, and
 #                             its own backlog holds <id> open. A local home is read
 #                             through tasks-axi; a remote home through bin/fm-on.sh.
+#                             The item is read again just before the close; no lock
+#                             spans two homes, so that read narrows the window to
+#                             the close's own write and cannot remove it.
 # Both stop at an item the owner filed (bin/fm-backlog-intake.py OWNER_PATTERN), an
 # open owner call (bin/fm-captain-hold.sh open, where a call it cannot read counts
 # as undecided), an item with a live task record, a closed item, and an item that
@@ -403,11 +408,18 @@ kept_lock_release() {
 # again just before the write; a change in between is read afresh and merged, so
 # another writer's text is never overwritten. A repeat after an interrupted run
 # finds the whole block (the exact marker line and the body) already in the body
-# and adds nothing; any other text is appended.
-append_to_kept() {  # <kept-id> <origin label> <title> <body>
-  local kept=$1 label=$2 title=$3 body=$4 shown again current latest block tmp attempt=0
+# and adds nothing; any other text is appended. With <require-open> (the
+# --duplicate-of proof), that last read must also show the kept item Queued or In
+# flight, so a kept item a direct tasks-axi write closed after the proof's check
+# takes no text and the duplicate stays open. A caller that already holds the
+# kept item's lock keeps it; otherwise the lock is taken and released here.
+append_to_kept() {  # <kept-id> <origin label> <title> <body> [require-open]
+  local kept=$1 label=$2 title=$3 body=$4 require_open=${5:-} shown again current latest block tmp attempt=0 own_lock=0 state
   block=$(printf -- '---\nMerged from %s: %s\n%s' "$label" "$title" "$body")
-  kept_lock_acquire "$kept"
+  if [ "$KEPT_LOCK_HELD" != 1 ]; then
+    kept_lock_acquire "$kept"
+    own_lock=1
+  fi
   tmp=$(mktemp "${TMPDIR:-/tmp}/fm-tasks-axi-merge.XXXXXX" 2>/dev/null) \
     || fail "cannot create a scratch file to merge into $kept"
   while [ "$attempt" -lt 3 ]; do
@@ -415,19 +427,29 @@ append_to_kept() {  # <kept-id> <origin label> <title> <body>
     shown=$(fm_backlog_row_show "$DATA" "$kept" --full) \
       || { rm -f -- "$tmp"; fail "cannot read the kept item $kept: $(printf '%s\n' "$shown" | sed -n '1p')"; }
     current=$(printf '%s\n' "$shown" | intake_python field body) || current=
-    case $'\n'"$current"$'\n' in *$'\n'"$block"$'\n'*) rm -f -- "$tmp"; kept_lock_release; return 0 ;; esac
+    case $'\n'"$current"$'\n' in *$'\n'"$block"$'\n'*) rm -f -- "$tmp"; [ "$own_lock" = 0 ] || kept_lock_release; return 0 ;; esac
     {
       [ -z "$current" ] || printf '%s\n\n' "$current"
       printf '%s\n' "$block"
     } > "$tmp"
     again=$(fm_backlog_row_show "$DATA" "$kept" --full) \
       || { rm -f -- "$tmp"; fail "cannot read the kept item $kept: $(printf '%s\n' "$again" | sed -n '1p')"; }
+    if [ -n "$require_open" ]; then
+      state=$(printf '%s\n' "$again" | sed -n 's/^  state: *//p' | sed -n '1p')
+      case "$state" in
+        queued|in_flight) ;;
+        *)
+          rm -f -- "$tmp"
+          backlog_refuse backlog-close-duplicate-of kept-not-open "a Queued or In flight kept item" machine "bin/fm-tasks-axi.sh done $TASK_ID --duplicate-of <kept-id>" "$TASK_ID" "the kept item $kept is no longer Queued or In flight (it reads ${state:-unreadable}); it changed after the check, so nothing was appended and nothing was closed"
+          ;;
+      esac
+    fi
     latest=$(printf '%s\n' "$again" | intake_python field body) || latest=
     [ "$latest" = "$current" ] || continue
     fm_backlog_mutate "$DATA" update "$kept" --body-file "$tmp" --archive-body \
       || { rm -f -- "$tmp"; fail "could not append to the kept item $kept: ${FM_BACKLOG_TRANSITION_ERROR:-tasks-axi said no}"; }
     rm -f -- "$tmp"
-    kept_lock_release
+    [ "$own_lock" = 0 ] || kept_lock_release
     return 0
   done
   rm -f -- "$tmp"
@@ -582,6 +604,11 @@ guard_closing_proof() {
     [[ "$kept" =~ ^[A-Za-z0-9._-]+$ ]] || fail "unsupported kept item id '$kept'"
     [ "$kept" != "$id" ] \
       || backlog_refuse backlog-close-duplicate-of kept-is-self "a kept item other than this one" machine "bin/fm-tasks-axi.sh done $id --duplicate-of <kept-id>" "$id" "an item cannot be a duplicate of itself"
+    # The kept item's control lock is held from its state check until the close is
+    # written (task_mutation_cleanup releases it at exit), so no wrapper command can
+    # close or change the kept item in between. A direct tasks-axi write takes no
+    # lock; the read in append_to_kept and recheck_closing_target catch it.
+    kept_lock_acquire "$kept"
     fm_backlog_row_probe "$DATA" "$kept" || {
       [ "$FM_BACKLOG_ROW_RESULT" = not_found ] \
         && backlog_refuse backlog-close-duplicate-of kept-missing "a kept item in this backlog" machine "bin/fm-tasks-axi.sh done $id --duplicate-of <kept-id>" "$id" "the kept item $kept does not exist in this backlog"
@@ -593,8 +620,9 @@ guard_closing_proof() {
     esac
     guard_open_dependents "$id" "Re-point every one first, held or not: bin/fm-tasks-axi.sh block <dependent> --by $kept, then bin/fm-tasks-axi.sh unblock <dependent> --by $id (the kept item $kept itself needs only the unblock step)."
     backlog_guard_allow backlog-close-item-eligible
-    append_to_kept "$kept" "duplicate $id" "$title" "$body"
+    append_to_kept "$kept" "duplicate $id" "$title" "$body" require-open
     backlog_guard_allow backlog-close-duplicate-of
+    CLOSE_RECHECK=duplicate
     GUARD_ARGS=(--note "duplicate of $kept")
     LEDGER_CLOSE_ARGS=(--duplicate-of "$kept")
   else
@@ -641,10 +669,62 @@ guard_closing_proof() {
     guard_open_dependents "$id" "Re-point each one first: for a dependent with no hold, bin/fm-tasks-axi.sh hold <dependent> --reason \"waits for $item in $home_id\" (a blocker cannot name an item in another backlog); then, for every dependent, bin/fm-tasks-axi.sh unblock <dependent> --by $id. A dependent already on a hold keeps that hold and needs only the unblock step, because a new hold replaces the old one and can erase an owner call."
     backlog_guard_allow backlog-close-item-eligible
     backlog_guard_allow backlog-close-moved-to
+    if [ "$SECONDMATE_REGISTRY_REMOTE" = 1 ]; then CLOSE_RECHECK=moved-remote; else CLOSE_RECHECK=moved-local; fi
+    CLOSE_HOME_DATA=$home_data
     GUARD_ARGS=(--note "moved to $home_id as $item")
     LEDGER_CLOSE_ARGS=(--moved-to "$home_id" "$item")
   fi
   GUARD_STRIP_PROOF=1
+}
+
+# A closing proof's target is read again just before the close is written, so a
+# kept item or a destination item that closed after guard_closing_proof checked
+# it stops the close (Main 4432). The kept item's control lock is still held
+# here, so only a direct tasks-axi write can have closed it. Another home's item
+# shares no lock with this one, so a destination closed between this read and the
+# write is not caught; this read only shrinks that window to the write itself.
+# Nothing has been written to this item yet; a refused --duplicate-of leaves the
+# appended text in the kept item, so no text is lost.
+CLOSE_RECHECK=
+CLOSE_HOME_DATA=
+recheck_closing_target() {
+  local id=$TASK_ID kept=$TASK_DUP_OF home_id=$TASK_MOVED_HOME item=$TASK_MOVED_ITEM state probe_status
+  case "$CLOSE_RECHECK" in
+    duplicate)
+      fm_backlog_row_probe "$DATA" "$kept" \
+        || backlog_source_stop backlog-close-duplicate-of "cannot read the kept item $kept again before the close, so nothing was closed: ${FM_BACKLOG_ROW_ERROR:-unreadable backlog}"
+      state=${FM_BACKLOG_ROW_STATE%% *}
+      case "$state" in
+        queued|in_flight) ;;
+        *) backlog_refuse backlog-close-duplicate-of kept-not-open "a Queued or In flight kept item" machine "bin/fm-tasks-axi.sh done $id --duplicate-of <kept-id>" "$id" "the kept item $kept closed after the check (it reads $state), so $id was not closed; its text is already in $kept" ;;
+      esac
+      ;;
+    moved-local)
+      fm_backlog_row_probe "$CLOSE_HOME_DATA" "$item"
+      probe_status=$?
+      fm_backlog_tasks_axi_addressing "$DATA" || fail "${FM_BACKLOG_TRANSITION_ERROR:-data directory cannot be resolved: $DATA}"
+      state=${FM_BACKLOG_ROW_STATE%% *}
+      if [ "$probe_status" -ne 0 ]; then
+        [ "$FM_BACKLOG_ROW_RESULT" = not_found ] \
+          || backlog_source_stop backlog-close-moved-to "cannot read $home_id's item $item again before the close, so nothing was closed: ${FM_BACKLOG_ROW_ERROR:-unreadable backlog}"
+        state=absent
+      fi
+      ;;
+    moved-remote)
+      remote_item_state "$home_id" "$item"
+      probe_status=$?
+      case "$probe_status" in
+        0) state=${REMOTE_ITEM_STATE%% *} ;;
+        1) state=absent ;;
+        *) backlog_source_stop backlog-close-moved-to "cannot read $home_id's item $item again before the close, so nothing was closed: ${REMOTE_ITEM_ERROR:-unreachable remote}" ;;
+      esac
+      ;;
+    *) return 0 ;;
+  esac
+  case "$CLOSE_RECHECK:$state" in
+    duplicate:*|moved-*:queued|moved-*:in_flight) ;;
+    *) backlog_refuse backlog-close-moved-to item-not-open "an open item in the new home" machine "bin/fm-tasks-axi.sh done $id --moved-to $home_id <item-id>" "$id" "$home_id's item $item closed after the check (it reads $state), so $id was not closed" ;;
+  esac
 }
 
 # Intake: parse an add, drop the flags tasks-axi does not know, and judge the
@@ -1216,6 +1296,7 @@ case "$TASK_COMMAND" in
     ;;
 esac
 if [ "$TASK_CONTROL_LOCK_HELD" = 1 ]; then
+  recheck_closing_target
   tasks-axi ${ARGS[@]+"${ARGS[@]}"}
   task_status=$?
   [ "$task_status" -ne 0 ] || [ "${#LEDGER_CLOSE_ARGS[@]}" -eq 0 ] \

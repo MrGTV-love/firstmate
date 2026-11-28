@@ -574,6 +574,9 @@ The script header owns the flags, the refusals, and their exit status; [`bin/fm-
   The same machine, directory and inode is the same backlog, whatever name reaches it, and an identity that cannot be read or is not complete refuses the move.
   Only standard output is the identity: it must be exactly the lines `machine=`, `data=` and `dev_ino=`, each once, and any other line makes the answer unreadable; standard error is kept apart for the error message and never enters the comparison.
   The same path on another machine is a different backlog.
+  Each proof reads its target again just before the close is written, and a kept item or destination that is no longer open stops the close with the item still open.
+  For `--duplicate-of`, the kept item's control lock is held from its check to the close, and its state is also read before the append, so a kept item that closed first takes no text; one that closes after the append keeps the text.
+  A destination in another home shares no lock with this one, so that read narrows the window to the close's own write and cannot remove it.
   Both proofs stop at an item the owner filed, an item whose owner call is open, an item with a live task record, a closed item, and an item that still blocks an open item, and each refusal names what to do next.
   A proof close leaves the work open elsewhere, so the refusal names the open items it would release and tells the operator to re-point them first; the tool never re-points them itself.
   For `--duplicate-of`, every dependent, held or not, is re-pointed with `block <dependent> --by <kept-id>` and then `unblock <dependent> --by <id>`; the kept item itself needs only the unblock step.
