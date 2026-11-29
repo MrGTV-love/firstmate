@@ -55,6 +55,10 @@
 #                   serial weights if missing. Every other selection uses serial
 #                   weights alone.
 #                   Equal weights are ordered by path under LC_ALL=C.
+#   --no-inherited  select no inherited-only script (add_inherited_script), so
+#                   --family and --changed do not add the real-Treehouse holder
+#                   of moved cases; bin/fm-test-isolation-proof.sh uses it to
+#                   keep a family pool inside that family
 #   --modeled-lane-ms
 #                   print the modeled wall clock (ms) of running the selection
 #                   with automatic concurrency, and exit 0: the proven-isolated
@@ -86,7 +90,10 @@
 #                   safe to run concurrently: individually in the proven-isolated
 #                   set (bin/fm-test-isolation-proof.sh --list), or in a family
 #                   carrying a recorded concurrent proof
-#                   (list_concurrent_safe_families below). Overall cap is 8;
+#                   (list_concurrent_safe_families below). A script that
+#                   entered only as the holder of moved real-Treehouse cases
+#                   (add_inherited_script) is not refused; it
+#                   runs in the serial phase. Overall cap is 8;
 #                   family proofs may impose a lower cap. Individually proven
 #                   scripts share one phase; scripts admitted only by a family
 #                   proof run in a separate phase for each family. Concurrent
@@ -145,7 +152,7 @@
 # is logged with its reason and recorded in the timing artifact.
 #
 # expected_gate_skip classes name why a family is allowed to skip: herdr (the
-# pinned real-Herdr lane), optional-binary (a backend whose binary is optional),
+# pinned real-Herdr lane), optional-binary (a backend or tool whose binary is optional, such as the real treehouse),
 # live-capability (a live-harness guard governed by fm_live_gate, which records
 # unavailable tools and explicit policy skips; see tests/lib.sh), or none.
 #
@@ -283,6 +290,7 @@ ORIGINAL_ARGS=("$@")
 MODE=
 LIST_ONLY=0
 LIST_SCHEDULED=0
+NO_INHERITED=0
 PRINT_MODELED_LANE=0
 LIST_FAMILIES=0
 LIST_CONCURRENT_SAFE_FAMILIES=0
@@ -294,6 +302,7 @@ LANE=
 BASE_REF=origin/main
 JSON_PATH=
 SCRIPTS=()
+INHERITED_SCRIPTS=()
 EXCLUDE_FAMILIES=()
 FAIL_ON_GATE_SKIP=()
 JOBS=1
@@ -496,7 +505,7 @@ family_for_basename() {
     fm-timeout-lib.test.sh|fm-duration.test.sh|fm-test-wait-until.test.sh|\
     fm-tmux-submit-busy.test.sh|fm-trace-context-lib.test.sh|\
     fm-transition-lib.test.sh|\
-    fm-test-run.test.sh|fm-test-isolation-proof.test.sh)
+    fm-test-run.test.sh|fm-test-run-moved-treehouse.test.sh|fm-test-isolation-proof.test.sh)
       printf '%s\n' pure-contract-unit
       ;;
     fm-daemon.test.sh|fm-guard-stale-banner.test.sh|fm-pi-watch-extension.test.sh|\
@@ -594,7 +603,7 @@ family_for_basename() {
     fm-tmux-agent-liveness.test.sh|\
     fm-control.test.sh|fm-control-relaunch.test.sh|\
     fm-control-relaunch-recovery.test.sh|fm-control-relaunch-backends.test.sh|\
-    fm-control-reassociate.test.sh|fm-control-rerecord-slot.test.sh|\
+    fm-control-reassociate.test.sh|fm-control-rerecord-slot.test.sh|fm-control-rerecord-slot-hardening.test.sh|fm-control-rerecord-slot-controls.test.sh|\
     fm-launch-proof.test.sh|\
     fm-session-launch-policy.test.sh|\
     fm-herdr-session-cleanup.test.sh|fm-send-resolve-key.test.sh|fm-send-strict.test.sh|\
@@ -617,7 +626,7 @@ family_for_basename() {
     fm-pr-merge.test.sh|fm-pr-merge-forges.test.sh|fm-pr-merge-checks.test.sh|\
     fm-pr-reviewers.test.sh|fm-pr-state.test.sh|\
     fm-review-diff.test.sh|fm-review-record.test.sh|fm-teardown.test.sh|fm-teardown-pool.test.sh|fm-teardown-pool-nested.test.sh|\
-    fm-teardown-cleanup.test.sh|fm-teardown-docker.test.sh|fm-teardown-retained.test.sh|fm-teardown-closeout.test.sh|\
+    fm-teardown-cleanup.test.sh|fm-teardown-docker.test.sh|fm-teardown-retained.test.sh|fm-teardown-closeout.test.sh|fm-teardown-copy-closeout.test.sh|fm-teardown-by-path.test.sh|fm-teardown-by-path-edge.test.sh|fm-teardown-by-path-audit.test.sh|\
     fm-teardown-real-treehouse.test.sh|fm-idle-session-reap.test.sh|fm-open-loops.test.sh|\
     fm-open-loops-episodes.test.sh|fm-open-loops-steer-result.test.sh|fm-x-mode.test.sh)
       printf '%s\n' pr-forge
@@ -638,6 +647,10 @@ family_for_basename() {
       ;;
     fm-backend-orca.test.sh)
       printf '%s\n' orca
+      ;;
+    fm-spawn-real-treehouse.test.sh|fm-spawn-acquisition-real-treehouse.test.sh|\
+    fm-control-relaunch-real-treehouse.test.sh|fm-teardown-pool-real-treehouse.test.sh)
+      printf '%s\n' real-treehouse
       ;;
     fm-branch-supervision.test.sh|fm-busy-adapter-wiring.test.sh|\
     fm-busy-state.test.sh|fm-classify-corr-token.test.sh|\
@@ -668,6 +681,7 @@ expected_gate_skip_for_family() {
     live-harness-optin) printf '%s\n' live-capability ;;
     cmux|zellij|orca) printf '%s\n' optional-binary ;;
     snapshot-bearings) printf '%s\n' optional-binary ;;
+    real-treehouse) printf '%s\n' optional-binary ;;
     *) printf '%s\n' none ;;
   esac
 }
@@ -687,6 +701,7 @@ snapshot-bearings
 cmux
 zellij
 orca
+real-treehouse
 standalone
 unclassified
 EOF
@@ -787,6 +802,7 @@ tests/fm-send-settle.test.sh 4688
 tests/fm-send-strict.test.sh 10759
 tests/fm-spawn-batch.test.sh 8416
 tests/fm-supervision-instructions.test.sh 2911
+tests/fm-test-run-moved-treehouse.test.sh 15000
 tests/fm-test-run.test.sh 925194
 tests/fm-tmux-submit-busy.test.sh 14620
 tests/fm-transition-lib.test.sh 1172
@@ -1036,8 +1052,12 @@ tests/fm-control-reassociate.test.sh 350297
 tests/fm-control-relaunch-adopt.test.sh 133944
 tests/fm-control-relaunch-backends.test.sh 579552
 tests/fm-control-relaunch-provision.test.sh 28323
+tests/fm-control-relaunch-real-treehouse.test.sh 5000
 tests/fm-control-relaunch-recovery.test.sh 621091
 tests/fm-control-relaunch.test.sh 402879
+tests/fm-control-rerecord-slot-controls.test.sh 60000
+tests/fm-control-rerecord-slot-hardening.test.sh 60000
+tests/fm-control-rerecord-slot.test.sh 60000
 tests/fm-control.test.sh 141375
 tests/fm-copy-sweep-orphan.test.sh 55522
 tests/fm-copy-sweep.test.sh 495537
@@ -1262,6 +1282,7 @@ tests/fm-slack-watch-intake.test.sh 277964
 tests/fm-slack-watch.test.sh 255647
 tests/fm-slot-adopt.test.sh 6973
 tests/fm-spawn-acquisition-cleanup.test.sh 663681
+tests/fm-spawn-acquisition-real-treehouse.test.sh 15000
 tests/fm-spawn-claude-api-key-guard.test.sh 113354
 tests/fm-spawn-claude-start-confirm.test.sh 71371
 tests/fm-spawn-compact-adviser-disable-remote.test.sh 482668
@@ -1271,7 +1292,8 @@ tests/fm-spawn-git-hook-carrier.test.sh 155192
 tests/fm-spawn-herdr-launch-shell.test.sh 24047
 tests/fm-spawn-model-pin.test.sh 67970
 tests/fm-spawn-orca-worktree.test.sh 9086
-tests/fm-spawn-pool-base-freshen.test.sh 114254
+tests/fm-spawn-pool-base-freshen.test.sh 57254
+tests/fm-spawn-real-treehouse.test.sh 57000
 tests/fm-spawn-retained-copy.test.sh 41760
 tests/fm-spawn-slot-move.test.sh 76098
 tests/fm-spawn-worktree-settle.test.sh 40626
@@ -1296,8 +1318,13 @@ tests/fm-teamclaude-launch-live-e2e.test.sh 842
 tests/fm-teamclaude-launch.test.sh 13467
 tests/fm-teardown-cleanup.test.sh 255000
 tests/fm-teardown-closeout.test.sh 250000
+tests/fm-teardown-copy-closeout.test.sh 60000
+tests/fm-teardown-by-path.test.sh 120000
+tests/fm-teardown-by-path-edge.test.sh 120000
+tests/fm-teardown-by-path-audit.test.sh 120000
 tests/fm-teardown-docker.test.sh 255000
 tests/fm-teardown-endpoint-safety.test.sh 73620
+tests/fm-teardown-pool-real-treehouse.test.sh 3000
 tests/fm-teardown-pool-nested.test.sh 260000
 tests/fm-teardown-pool.test.sh 260000
 tests/fm-teardown-retained.test.sh 250000
@@ -2295,14 +2322,29 @@ normalize_script_path() {
   esac
 }
 
-# Append unique relative-or-absolute script paths to SCRIPTS.
+# Append unique relative-or-absolute script paths to SCRIPTS. A script added here is named directly, so it is no
+# longer inherited-only (INHERITED_SCRIPTS, add_inherited_script below).
 add_script() {
   local p existing
+  local -a kept=()
   p=$(normalize_script_path "$1")
+  for existing in "${INHERITED_SCRIPTS[@]+"${INHERITED_SCRIPTS[@]}"}"; do
+    [ "$existing" = "$p" ] || kept+=("$existing")
+  done
+  INHERITED_SCRIPTS=("${kept[@]+"${kept[@]}"}")
   for existing in "${SCRIPTS[@]+"${SCRIPTS[@]}"}"; do
     [ "$existing" = "$p" ] && return 0
   done
   SCRIPTS+=("$p")
+}
+
+# script_is_inherited_only <path>: <path> entered the selection only through add_inherited_script.
+script_is_inherited_only() {  # <path>
+  local existing
+  for existing in "${INHERITED_SCRIPTS[@]+"${INHERITED_SCRIPTS[@]}"}"; do
+    [ "$existing" = "$1" ] && return 0
+  done
+  return 1
 }
 
 select_all() {
@@ -2313,6 +2355,45 @@ select_all() {
   done < <(all_repo_tests)
 }
 
+# moved_cases_script <basename>: the script that holds cases moved out of <basename> into the real-treehouse family,
+# where only an installed Treehouse runs them. The one owner of that pairing: --family and --changed select the moved
+# script wherever they select the script its cases came from, so a selection that ran a case before the move still runs
+# it. Lanes keep each script in its own family's lane only, so CI still runs every script once.
+moved_cases_script() {  # <basename>
+  case "$1" in
+    fm-spawn-pool-base-freshen.test.sh) printf '%s\n' fm-spawn-real-treehouse.test.sh ;;
+    fm-spawn-acquisition-cleanup.test.sh) printf '%s\n' fm-spawn-acquisition-real-treehouse.test.sh ;;
+    fm-control-relaunch-backends.test.sh) printf '%s\n' fm-control-relaunch-real-treehouse.test.sh ;;
+    fm-teardown-pool.test.sh) printf '%s\n' fm-teardown-pool-real-treehouse.test.sh ;;
+  esac
+}
+
+# add_inherited_script <path>: add <path> to SCRIPTS as inherited-only (if not already selected), so under an explicit
+# --jobs it runs in the serial phase after every concurrent phase instead of being refused. A later add_script call
+# promotes it to directly selected. Two routes call it: add_script_with_moved_cases, and select_changed for a
+# real-treehouse script that a former owner's changed path selects through its family.
+add_inherited_script() {  # <path>
+  local p existing
+  [ "$NO_INHERITED" -eq 0 ] || return 0
+  p=$(normalize_script_path "$1")
+  for existing in "${SCRIPTS[@]+"${SCRIPTS[@]}"}"; do
+    [ "$existing" = "$p" ] && return 0
+  done
+  SCRIPTS+=("$p")
+  INHERITED_SCRIPTS+=("$p")
+}
+
+# add_script_with_moved_cases <path>: add_script, plus the script holding any cases moved out of <path>. A moved script
+# not otherwise selected is recorded in INHERITED_SCRIPTS: under an explicit --jobs it is not refused for lacking a
+# concurrency proof, because the caller did not name it; it runs in the serial phase after every concurrent phase.
+add_script_with_moved_cases() {  # <path>
+  local moved
+  add_script "$1"
+  moved=$(moved_cases_script "$(basename "$1")")
+  [ -n "$moved" ] && [ -f "tests/$moved" ] || return 0
+  add_inherited_script "tests/$moved"
+}
+
 select_family() {
   local want=$1 s base fam found=0
   [ -n "$want" ] || die "--family requires a name"
@@ -2321,51 +2402,104 @@ select_family() {
     base=$(basename "$s")
     fam=$(family_for_basename "$base")
     if [ "$fam" = "$want" ]; then
-      add_script "$s"
+      add_script_with_moved_cases "$s"
       found=1
     fi
   done < <(all_repo_tests)
   [ "$found" -eq 1 ] || die "no tests mapped to family '$want'"
 }
 
-# The given needles, one per line, plus the basename of every tests/*-helpers.sh
-# that names one of them directly or through another such helper. A test that
-# sources a helper reaches every needle that helper names.
-reference_needles() {  # <needle>...
-  local needle h base seen=' ' grown=1
-  local -a args=()
-  for needle in "$@"; do
-    args+=(-e "$needle")
-    printf '%s\n' "$needle"
-  done
+# test_source_edges: one "E<TAB><file><TAB>tests/<name>.sh" line for each `.` or `source` line of a tests/*.sh file,
+# naming the last <name>.sh on that line.
+test_source_edges() {
+  # shellcheck disable=SC2035
+  grep -HE '^[[:space:]]*(\.|source)[[:space:]]' tests/*.sh 2>/dev/null | awk '{
+    file = substr($0, 1, index($0, ":") - 1); rest = substr($0, index($0, ":") + 1)
+    name = ""
+    while (match(rest, /[A-Za-z0-9._-]+\.sh/)) { name = substr(rest, RSTART, RLENGTH); rest = substr(rest, RSTART + RLENGTH) }
+    if (name != "") print "E\t" file "\ttests/" name
+  }'
+}
+
+# tests_naming <needle>...: the tests/*.test.sh scripts that name a needle, in their own text or through a tests/*.sh
+# helper. Two rules follow helpers. Rule 1, by name: a tests/*-helpers.sh file whose text names a needle, comment lines
+# included, adds its own basename as a needle, repeated until no helper is added; every test that names any needle
+# is selected, so a test whose comment or source line names the helper is reached. Rule 2, by source edge: a sourced
+# file (a `.` or `source` line naming <name>.sh) for which tests/<name>.sh exists, whose code lines (comment lines are
+# not read) name a needle, selects every test that sources it, followed through helpers that source further helpers.
+# Neither rule follows the base library - tests/lib.sh and every helper it sources: every test loads it, so a
+# reference there would select the complete suite, which this map never does; a change to a base file itself is
+# selected by its own arm below.
+tests_naming() {  # <needle>...
+  local needle f h edges base_libs seen=' ' grown=1
+  local -a needles=() helpers=()
+  for needle in "$@"; do needles+=(-e "$needle"); done
+  edges=$(test_source_edges)
+  base_libs=$(printf '%s\n' "$edges" | awk -F'\t' '
+    $1 == "E" { from[++n] = $2; to[n] = $3 }
+    END {
+      base["tests/lib.sh"] = 1
+      changed = 1
+      while (changed) {
+        changed = 0
+        for (i = 1; i <= n; i++) if (base[from[i]] && !base[to[i]]) { base[to[i]] = 1; changed = 1 }
+      }
+      for (f in base) if (base[f]) print f
+    }')
   while [ "$grown" -eq 1 ]; do
     grown=0
     for h in tests/*-helpers.sh; do
       [ -f "$h" ] || continue
-      base=${h##*/}
-      case $seen in *" $base "*) continue ;; esac
-      if grep -Fq "${args[@]}" "$h"; then
-        args+=(-e "$base")
-        seen="$seen$base "
+      case $'\n'"$base_libs"$'\n' in *$'\n'"$h"$'\n'*) continue ;; esac
+      case $seen in *" $h "*) continue ;; esac
+      if grep -Fq "${needles[@]}" "$h"; then
+        needles+=(-e "${h##*/}")
+        seen="$seen$h "
         grown=1
-        printf '%s\n' "$base"
       fi
     done
   done
+  # shellcheck disable=SC2035
+  for f in tests/*.sh; do
+    case "$f" in *.test.sh) ;; *) [ -f "$f" ] && helpers+=("$f") ;; esac
+  done
+  {
+    # shellcheck disable=SC2035
+    for f in tests/*.sh; do [ -f "$f" ] && printf 'F\t%s\n' "$f"; done
+    printf '%s\n' "$base_libs" | awk 'NF { print "B\t" $0 }'
+    # shellcheck disable=SC2035
+    grep -lF "${needles[@]}" tests/*.test.sh 2>/dev/null | awk '{ print "M\t" $0 }'
+    if [ "${#helpers[@]}" -gt 0 ]; then
+      FM_TESTS_NAMING_NEEDLES=$(printf '%s\n' "$@") awk '
+        BEGIN { count = split(ENVIRON["FM_TESTS_NAMING_NEEDLES"], needle, "\n") }
+        /^[[:space:]]*#/ { next }
+        { for (i = 1; i <= count; i++) if (needle[i] != "" && index($0, needle[i])) { print "M\t" FILENAME; nextfile } }
+      ' "${helpers[@]}" 2>/dev/null
+    fi
+    printf '%s\n' "$edges"
+  } | awk -F'\t' '
+    $1 == "F" { exists[$2] = 1; next }
+    $1 == "B" { base[$2] = 1; next }
+    $1 == "M" { named[$2] = 1; next }
+    $1 == "E" { from[++edges] = $2; to[edges] = $3 }
+    END {
+      changed = 1
+      while (changed) {
+        changed = 0
+        for (i = 1; i <= edges; i++) if (exists[to[i]] && !base[to[i]] && named[to[i]] && !named[from[i]]) { named[from[i]] = 1; changed = 1 }
+      }
+      for (f in named) if (f ~ /\.test\.sh$/) print f
+    }' | LC_ALL=C sort
 }
 
 families_for_test_reference() {  # <needle>...
-  local s needle
+  local s
   local found=0
-  local -a needles=()
-  while IFS= read -r needle; do needles+=(-e "$needle"); done <<<"$(reference_needles "$@")"
   while IFS= read -r s; do
     [ -n "$s" ] || continue
-    if grep -Fq "${needles[@]}" "$s"; then
-      family_for_basename "$(basename "$s")"
-      found=1
-    fi
-  done < <(all_repo_tests)
+    family_for_basename "$(basename "$s")"
+    found=1
+  done < <(tests_naming "$@")
   [ "$found" -eq 1 ]
 }
 
@@ -2374,17 +2508,13 @@ families_for_test_reference() {  # <needle>...
 # evidence, so it selects per script: one real-Herdr E2E sourcing a shared
 # helper must not drag in every other script of that expensive family.
 scripts_for_test_reference() {
-  local s needle
+  local needle=$1 s
   local found=0
-  local -a needles=()
-  while IFS= read -r needle; do needles+=(-e "$needle"); done <<<"$(reference_needles "$1")"
   while IFS= read -r s; do
     [ -n "$s" ] || continue
-    if grep -Fq "${needles[@]}" "$s"; then
-      printf '__script__:%s\n' "$(basename "$s")"
-      found=1
-    fi
-  done < <(all_repo_tests)
+    printf '__script__:%s\n' "$(basename "$s")"
+    found=1
+  done < <(tests_naming "$needle")
   [ "$found" -eq 1 ]
 }
 
@@ -2450,6 +2580,7 @@ families_for_changed_path() {
     tests/fm-backend-herdr-eventwait.test.py)
       printf '%s\n' real-herdr-gated
       printf '%s\n' backend-dispatch
+      printf '%s\n' real-treehouse
       ;;
     tests/omp_wake_turns.py)
       printf '%s\n' "__script__:fm-omp-wake-turns.test.sh"
@@ -2542,33 +2673,40 @@ families_for_changed_path() {
     bin/backends/herdr*|bin/fm-herdr-lab.sh|tests/herdr-test-safety.sh|tests/herdr-client-pair-fixture.sh)
       printf '%s\n' real-herdr-gated
       printf '%s\n' backend-dispatch
+      printf '%s\n' real-treehouse
       printf '%s\n' pure-contract-unit
       ;;
     bin/fm-herdr-session-cleanup.sh)
       printf '%s\n' session-bootstrap
       printf '%s\n' real-herdr-gated
       printf '%s\n' backend-dispatch
+      printf '%s\n' real-treehouse
       ;;
     bin/backends/zellij*|tests/zellij-test-safety.sh)
       printf '%s\n' zellij
       printf '%s\n' backend-dispatch
+      printf '%s\n' real-treehouse
       ;;
     bin/backends/cmux*|tests/cmux-test-safety.sh)
       printf '%s\n' cmux
       printf '%s\n' backend-dispatch
+      printf '%s\n' real-treehouse
       ;;
     bin/backends/orca*|bin/backends/tmux.sh)
       printf '%s\n' backend-dispatch
+      printf '%s\n' real-treehouse
       printf '%s\n' orca
       ;;
     bin/fm-backend.sh|bin/fm-backend-hometag-lib.sh)
       printf '%s\n' backend-dispatch
+      printf '%s\n' real-treehouse
       printf '%s\n' real-herdr-gated
       ;;
     bin/fm-agent-process-lib.sh)
       # The shared harness-process classifier feeds both the tmux and Herdr
       # liveness verdicts, so a change to it is proven by both backends' suites.
       printf '%s\n' backend-dispatch
+      printf '%s\n' real-treehouse
       printf '%s\n' real-herdr-gated
       printf '%s\n' pure-contract-unit
       ;;
@@ -2582,6 +2720,7 @@ families_for_changed_path() {
       printf '%s\n' afk
       printf '%s\n' watcher-wake-lock
       printf '%s\n' backend-dispatch
+      printf '%s\n' real-treehouse
       printf '%s\n' pr-forge
       printf '%s\n' snapshot-bearings
       printf '%s\n' "__script__:fm-afk-pi-herdr-return-e2e.test.sh"
@@ -2658,6 +2797,7 @@ families_for_changed_path() {
       printf '%s\n' "__script__:fm-control-relaunch.test.sh"
       printf '%s\n' "__script__:fm-control-relaunch-recovery.test.sh"
       printf '%s\n' "__script__:fm-control-relaunch-backends.test.sh"
+      printf '%s\n' "__script__:fm-control-relaunch-real-treehouse.test.sh"
       printf '%s\n' "__script__:fm-session-end-relaunch.test.sh"
       ;;
     bin/fm-quota-axi-lib.sh)
@@ -2716,6 +2856,7 @@ families_for_changed_path() {
       printf '%s\n' "__script__:fm-control-relaunch.test.sh"
       printf '%s\n' "__script__:fm-control-relaunch-recovery.test.sh"
       printf '%s\n' "__script__:fm-control-relaunch-backends.test.sh"
+      printf '%s\n' "__script__:fm-control-relaunch-real-treehouse.test.sh"
       printf '%s\n' "__script__:fm-review-agent-select.test.sh"
       printf '%s\n' session-bootstrap
       ;;
@@ -2730,6 +2871,7 @@ families_for_changed_path() {
       # The one .env accessor, sourced by bin/fm-x-lib.sh (Relay token) and
       # bin/fm-typesafe-lib.sh (dispatch and skill-pick TypeSafe and OpenRouter keys).
       printf '%s\n' pr-forge
+      printf '%s\n' real-treehouse
       printf '%s\n' "__script__:fm-dispatch-resolve.test.sh"
       printf '%s\n' "__script__:fm-skill-pick.test.sh"
       ;;
@@ -2814,6 +2956,7 @@ families_for_changed_path() {
       printf '%s\n' __script__:fm-lint-slots.test.sh
       printf '%s\n' __script__:fm-lint-report.test.sh
       printf '%s\n' __script__:fm-test-run.test.sh
+      printf '%s\n' __script__:fm-test-run-moved-treehouse.test.sh
       ;;
     bin/fm-timeout-lib.sh)
       # The shared hard bound: session start's runtime bound, the fleet/bearings
@@ -2833,11 +2976,13 @@ families_for_changed_path() {
     bin/fm-pr-*|bin/fm-merge-local.sh|bin/fm-teardown.sh|bin/fm-teardown-nested-lib.sh|bin/fm-idle-session-reap.sh|bin/fm-review-diff.sh|\
     bin/fm-x-*|bin/fm-check*|bin/fm-pipeline-spend.sh)
       printf '%s\n' pr-forge
+      printf '%s\n' real-treehouse
       ;;
     bin/fm-task-docker-lib.sh)
       # The task-owned Docker ownership rules, sourced by bin/fm-teardown.sh
       # (pr-forge) and proven against a real Docker by its live guard.
       printf '%s\n' pr-forge
+      printf '%s\n' real-treehouse
       printf '%s\n' live-harness-optin
       ;;
     bin/fm-nm-run-lib.sh)
@@ -2846,6 +2991,7 @@ families_for_changed_path() {
       # pre-teardown run abort (pr-forge).
       printf '%s\n' pure-contract-unit
       printf '%s\n' pr-forge
+      printf '%s\n' real-treehouse
       ;;
     bin/fm-task-copy-lib.sh)
       # Which local copy a task record may name: fm-spawn's isolation guard
@@ -2854,14 +3000,17 @@ families_for_changed_path() {
       printf '%s\n' pr-forge
       printf '%s\n' session-bootstrap
       printf '%s\n' secondmate
+      printf '%s\n' real-treehouse
       ;;
     bin/fm-control-lib.sh)
       printf '%s\n' backend-dispatch
+      printf '%s\n' real-treehouse
       printf '%s\n' session-bootstrap
       printf '%s\n' "__script__:fm-quota-choose.test.sh"
       ;;
     bin/fm-launch-proof-lib.sh|bin/fm-reboot-recover.sh)
       printf '%s\n' backend-dispatch
+      printf '%s\n' real-treehouse
       printf '%s\n' session-bootstrap
       printf '%s\n' "__script__:fm-supervision-events.test.sh"
       printf '%s\n' "__script__:fm-omp-reboot-live-e2e.test.sh"
@@ -2872,6 +3021,7 @@ families_for_changed_path() {
       # re-selects the live guard (fm-composer-matrix-live-e2e) alongside the
       # portable families.
       printf '%s\n' backend-dispatch
+      printf '%s\n' real-treehouse
       printf '%s\n' pure-contract-unit
       printf '%s\n' live-harness-optin
       printf '%s\n' "__script__:fm-composer-native-band.test.sh"
@@ -2883,16 +3033,19 @@ families_for_changed_path() {
     bin/fm-spawn.sh)
       printf '%s\n' backend-dispatch
       printf '%s\n' pure-contract-unit
+      printf '%s\n' real-treehouse
       printf '%s\n' "__script__:fm-skill-pick.test.sh"
       ;;
     bin/fm-send.sh|bin/fm-harness.sh|bin/fm-peek.sh|bin/fm-composer*)
       printf '%s\n' backend-dispatch
+      printf '%s\n' real-treehouse
       printf '%s\n' pure-contract-unit
       ;;
     bin/fm-teamclaude-launch.sh)
       # The TeamClaude launcher reads the installed TeamClaude CLI's exports, so
       # a change re-selects its live guard alongside the launch-path suites.
       printf '%s\n' backend-dispatch
+      printf '%s\n' real-treehouse
       printf '%s\n' live-harness-optin
       ;;
     bin/fm-task-inbox-lib.sh)
@@ -2900,6 +3053,7 @@ families_for_changed_path() {
       # (backend-dispatch), the watcher's re-ring check (watcher-wake-lock),
       # and the live doorbell guard against real harnesses.
       printf '%s\n' backend-dispatch
+      printf '%s\n' real-treehouse
       printf '%s\n' watcher-wake-lock
       printf '%s\n' live-harness-optin
       retirement_tests_for_reference "$path" || true
@@ -2957,8 +3111,9 @@ families_for_changed_path() {
       printf '%s\n' pure-contract-unit
       ;;
     tests/git-config-helpers.sh)
-      # The reference scan is not transitive, so match the two helpers that
-      # source this one as well: most suites inherit it only through them.
+      # The reference scan does not follow the base library (tests/lib.sh and
+      # what it sources), so match the two helpers that source this one as
+      # well: most suites inherit it only through them.
       families_for_test_reference git-config-helpers.sh lib.sh herdr-test-safety.sh \
         || printf '%s\n' "__unmapped__:$path"
       ;;
@@ -2980,6 +3135,17 @@ families_for_changed_path() {
         families_for_test_reference "fixtures/$fixture_ref" \
           || printf '%s\n' "__unmapped__:$path"
       fi
+      ;;
+    tests/wake-helpers.sh)
+      # The supervision and triage groups inherit this helper through shared fixtures.
+      families_for_test_reference wake-helpers.sh fm-supervision-host-helpers.sh fm-watch-triage-helpers.sh \
+        || printf '%s\n' "__unmapped__:$path"
+      ;;
+    tests/git-lock-helpers.sh)
+      # tests/fm-teardown-helpers.sh sources this helper; the reference scan
+      # follows that, and naming the module keeps the selection explicit.
+      families_for_test_reference git-lock-helpers.sh fm-teardown-helpers.sh \
+        || printf '%s\n' "__unmapped__:$path"
       ;;
     tests/lib.sh|tests/*-helpers.sh|tests/fixtures.sh|tests/*-fixture.sh)
       # Shared top-level test files, selected by the suites that name them.
@@ -3060,14 +3226,20 @@ select_changed() {
     while IFS= read -r s; do
       [ -n "$s" ] || continue
       if [ "$(family_for_basename "$(basename "$s")")" = "$f" ]; then
-        add_script "$s"
+        if [ "$f" = real-treehouse ]; then
+          # Entered only via a former owner's changed-path mapping (moved real-Treehouse cases);
+          # if a real-treehouse test script itself changed, wanted_scripts below promotes it via add_script.
+          add_inherited_script "$s"
+        else
+          add_script_with_moved_cases "$s"
+        fi
       fi
     done < <(all_repo_tests)
   done
 
   for script_name in "${wanted_scripts[@]+"${wanted_scripts[@]}"}"; do
     if [ -f "tests/$script_name" ]; then
-      add_script "tests/$script_name"
+      add_script_with_moved_cases "tests/$script_name"
     fi
   done
 
@@ -3292,6 +3464,10 @@ while [ "$#" -gt 0 ]; do
       ;;
     --list-scheduled)
       LIST_SCHEDULED=1
+      shift
+      ;;
+    --no-inherited)
+      NO_INHERITED=1
       shift
       ;;
     --modeled-lane-ms)
@@ -3603,6 +3779,8 @@ fi
 
 # An explicit --jobs names a concurrency for exactly the selection given, so an
 # unproven script in it is a refusal rather than something to schedule around.
+# The one exception is an inherited-only script (add_inherited_script): the
+# caller never named it, so it runs serially.
 if [ "$JOBS" -gt 1 ] && [ "$AUTO_CONCURRENCY" -eq 0 ]; then
   # A single heavy suite can occupy a whole serial shard. Its family may have
   # a separate concurrency proof, but that never changes this lane's contract.
@@ -3612,6 +3790,10 @@ if [ "$JOBS" -gt 1 ] && [ "$AUTO_CONCURRENCY" -eq 0 ]; then
     esac
   fi
   for s in "${SCRIPTS[@]}"; do
+    if ! script_allows_concurrency "$s" && script_is_inherited_only "$s"; then
+      log "$s entered this selection only as the holder of cases moved out of a selected script and has no concurrency proof, so it runs in the serial phase after every concurrent phase"
+      continue
+    fi
     if ! script_allows_concurrency "$s"; then
       die "--jobs $JOBS refused: $s is not in the proven-isolated set (see bin/fm-test-isolation-proof.sh --list) and its family has no recorded concurrent proof. Unproven stateful scripts stay serial."
     fi

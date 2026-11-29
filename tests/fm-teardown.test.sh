@@ -2745,16 +2745,6 @@ record_preservation_bundle() {  # <case> <copy> <bundle> [revision...]
   hold_bundle_call "$case_dir"
 }
 
-run_captain_hold() {  # <case> <arg>...
-  local case_dir=$1
-  shift
-  if [ "${1:-}" = hold ]; then
-    set -- "$@" --boundary destructive --if-no 'Keep the copy and bundle; do not discard the commits'
-  fi
-  FM_HOME="$case_dir/home" FM_STATE_OVERRIDE="$case_dir/state" FM_DATA_OVERRIDE="$case_dir/data" \
-    FM_CONFIG_OVERRIDE="$case_dir/config" PATH="$case_dir/fakebin:$PATH" "$ROOT/bin/fm-captain-hold.sh" "$@"
-}
-
 # The recipe's last step: the captain's land-or-drop call, held on <task-id>
 # (task-x1 by default, seeded In flight when the case has no backlog yet), with
 # a reason naming the recorded bundle and every recorded tip.
@@ -2768,12 +2758,6 @@ hold_bundle_call() {  # <case> [<task-id> <title>]
   [ -f "$case_dir/data/backlog.md" ] || seed_backlog_in_flight "$case_dir"
   run_captain_hold "$case_dir" hold "$id" --owner captain ${title[@]+"${title[@]}"} \
     --reason "Land or drop the unlanded commits of task-x1: preserved in bundle $bundle, recorded tips $tips." >/dev/null
-}
-
-# The held backlog with every hold reason decoded, for assertions on what the
-# captain is asked.
-decoded_backlog() {  # <case>
-  ( . "$ROOT/bin/fm-hold-reason-lib.sh"; fm_hold_reason_decode_stream markdown ) < "$1/data/backlog.md"
 }
 
 make_bundle_copy_case() {  # <name> [mode]
@@ -3675,9 +3659,8 @@ test_bundle_route_requires_the_captains_call() {
     fi
     (
       cd "$ROOT"
-      export FM_HOME="$case_dir/home" FM_STATE_OVERRIDE="$case_dir/state" FM_DATA_OVERRIDE="$case_dir/data" \
-        FM_CONFIG_OVERRIDE="$case_dir/config" PATH="$case_dir/fakebin:$PATH"
-      eval "$command"
+      FM_HOME="$case_dir/home" FM_STATE_OVERRIDE="$case_dir/state" FM_DATA_OVERRIDE="$case_dir/data" \
+        FM_CONFIG_OVERRIDE="$case_dir/config" PATH="$case_dir/fakebin:$PATH" eval "$command"
     ) > "$case_dir/hold.out" 2>&1 || fail "bundle-call-$shape: the printed command failed: $command: $(cat "$case_dir/hold.out")"
     decoded_backlog "$case_dir" > "$case_dir/backlog.decoded" || fail "bundle-call-$shape: cannot decode the hold reason"
     assert_grep "unlanded commits of task-x1, tips $head:" "$case_dir/backlog.decoded" \
@@ -4121,7 +4104,6 @@ SH
   done
   pass 'foreign bundles permit ordinary cleanup but never excuse dirty bytes or live foreign processes, and unpreserved ignored files hold the copy'
 }
-
 
 teardown_test_cases=(
 test_empty_recorded_slot_nested_drop

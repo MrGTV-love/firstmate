@@ -49,52 +49,9 @@ unset FM_GUARD_EVENT_LOG FM_GUARD_LINT_EVENT_ACTOR FM_TASK_ID
 
 # fixture <name> -> echoes a fresh root with a valid single-guard registry and
 # the files its owner and test paths name.
-fixture() {
-  local dir="$TMP/$1"
-  mkdir -p "$dir/docs/guards" "$dir/bin" "$dir/tests"
-  : >"$dir/bin/gguard.sh"
-  : >"$dir/tests/gguard.test.sh"
-  printf 'fm_guard_event() { :; }\n' >"$dir/bin/gguard-instrumented.sh"
-  cat >"$dir/docs/guards/registry.json" <<'JSON'
-{"schema_version":1,"system":"firstmate","audited":1,"excluded":[],
- "guards":[{"id":"gguard","owner":"bin/gguard.sh","invariant":"a fixture invariant",
-   "layer":"runtime-block","source":"a fixture source","trigger":"a fixture trigger",
-   "decision":"deny","fail_direction":"closed","remedy":"bin/gguard.sh --clear <id>",
-   "budget":1,"telemetry":"state/guard-events.jsonl","test":"tests/gguard.test.sh",
-   "tier":"C","harm":"reversible","exemptions":[]}]}
-JSON
-  printf '{"schema_version":1,"allowed":[]}\n' >"$dir/docs/guards/lint-allowlist.json"
-  printf '[]\n' >"$dir/docs/guards/retired.json"
-  printf '%s\n' "$dir"
-}
+# shellcheck source=tests/fm-guard-lint-helpers.sh
+. "$(dirname "${BASH_SOURCE[0]}")/fm-guard-lint-helpers.sh"
 
-# mutate <root> <jq-filter> -> rewrites the registry through the filter.
-mutate() {
-  local dir=$1 filter=$2 tmp
-  tmp="$dir/reg.tmp"
-  jq "$filter" "$dir/docs/guards/registry.json" >"$tmp" || fail "jq filter failed: $filter"
-  mv "$tmp" "$dir/docs/guards/registry.json"
-}
-
-run_lint() {  # <root> [extra args...]
-  local dir=$1; shift
-  "$LINT" --root "$dir" --mode enforce "$@" 2>&1
-}
-
-assert_fails_with() {  # <label> <root> <rule>
-  local label=$1 dir=$2 rule=$3 out
-  out=$(run_lint "$dir") && fail "$label: expected failure"
-  printf '%s\n' "$out" | grep -q "^VIOLATION $rule " \
-    || fail "$label: expected VIOLATION $rule, got: $out"
-  pass "$label"
-}
-
-assert_clean() {  # <label> <root>
-  local label=$1 dir=$2 out
-  out=$(run_lint "$dir") || fail "$label: expected clean exit, got: $out"
-  printf '%s\n' "$out" | grep -q '^VIOLATION ' && fail "$label: unexpected violation: $out"
-  pass "$label"
-}
 
 # --- clean baseline ---------------------------------------------------------
 BASE=$(fixture base)
@@ -159,6 +116,42 @@ assert_fails_with "R7 fails a nonexistent owner file" "$MISSINGOWNER" R7
 MISSINGTEST=$(fixture missingtest)
 rm -f "$MISSINGTEST/tests/gguard.test.sh"
 assert_fails_with "R7 fails a nonexistent test file" "$MISSINGTEST" R7
+
+TWOTESTS=$(fixture twotests)
+: >"$TWOTESTS/tests/gguard-real.test.sh"
+mutate "$TWOTESTS" '.guards[0].test = "tests/gguard.test.sh, tests/gguard-real.test.sh"'
+assert_clean "R7 accepts a test list whose every file resolves" "$TWOTESTS"
+rm -f "$TWOTESTS/tests/gguard-real.test.sh"
+assert_fails_with "R7 fails a test list with one nonexistent file" "$TWOTESTS" R7
+
+# A test list that names no path once its empty items are dropped proves nothing, the same as an empty field.
+n=0
+for empty in '' ',' ', ,'; do
+  n=$((n + 1))
+  NOTEST=$(fixture "notest$n")
+  mutate "$NOTEST" ".guards[0].test = \"$empty\""
+  assert_fails_with "R7 fails a test list naming no file ('$empty')" "$NOTEST" R7
+done
+
+# Each item is checked exactly as written: only its outer spaces and tabs are trimmed, so an inner space stays part of
+# the path, and a path that differs from an existing file only by that space does not exist.
+INNER=$(fixture innerspace)
+mutate "$INNER" '.guards[0].test = "tests/gguard. test.sh"'
+assert_fails_with "R7 fails a test path with an inner space that names no file" "$INNER" R7
+TRIMMED=$(fixture trimmed)
+: >"$TRIMMED/tests/gguard-real.test.sh"
+mutate "$TRIMMED" '.guards[0].test = " tests/gguard.test.sh , tests/gguard-real.test.sh "'
+assert_clean "R7 accepts a test list whose items carry outer spaces" "$TRIMMED"
+rm -f "$TRIMMED/tests/gguard-real.test.sh"
+assert_fails_with "R7 checks the second trimmed item too" "$TRIMMED" R7
+
+# An item holding a control character is refused, whatever file its other characters spell: the shell drops a NUL, so
+# "tests/gguard.\u0000test.sh" would otherwise be checked as the existing tests/gguard.test.sh.
+for ctl in '\u0000' '\u0001'; do
+  CTL=$(fixture "control-$ctl")
+  mutate "$CTL" ".guards[0].test = \"tests/gguard.${ctl}test.sh\""
+  assert_fails_with "R7 fails a test path holding $ctl" "$CTL" R7
+done
 
 # --- R8 telemetry -----------------------------------------------------------
 NOTEL=$(fixture notel)
