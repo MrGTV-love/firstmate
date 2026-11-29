@@ -3725,3 +3725,21 @@ SH
 # printf %b form; retained_inventory_name decodes one. The builder's own bytes are the
 # expected values: nothing is read back from the product.
 RETAINED_INVENTORY=()
+
+# run_captain_hold: fm-captain-hold.sh against the case home; a hold carries the
+# destructive boundary and its keep-the-copy default.
+run_captain_hold() {  # <case> <arg>...
+  local case_dir=$1
+  shift
+  if [ "${1:-}" = hold ]; then
+    set -- "$@" --boundary destructive --if-no 'Keep the copy and bundle; do not discard the commits'
+  fi
+  FM_HOME="$case_dir/home" FM_STATE_OVERRIDE="$case_dir/state" FM_DATA_OVERRIDE="$case_dir/data" \
+    FM_CONFIG_OVERRIDE="$case_dir/config" PATH="$case_dir/fakebin:$PATH" "$ROOT/bin/fm-captain-hold.sh" "$@"
+}
+
+# The held backlog with every hold reason decoded, for assertions on what the
+# captain is asked.
+decoded_backlog() {  # <case>
+  ( . "$ROOT/bin/fm-hold-reason-lib.sh"; fm_hold_reason_decode_stream markdown ) < "$1/data/backlog.md"
+}
