@@ -1717,11 +1717,9 @@ test_fresh_same_id_spawn_cannot_cycle_with_slow_teardown() {
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$FM_FAKE_CALL_LOG"
 case "$*" in *'#{pane_current_path}'*) printf '%s\n' "${FM_FAKE_PANE_PATH:-}"; exit 0 ;; esac
+case "$*" in *$'#{window_name}\t#{pane_id}\t#{pane_pid}'*) [ -f "$FM_SLOW_CASE/closed" ] || printf 'fm-retire\t%%1\t%s\n' "$FM_SLOW_PANE_PID"; exit 0 ;; esac
 case "${1:-}" in
-  list-windows)
-    [ -f "$FM_SLOW_CASE/closed" ] || printf '%s\n' fm-retire
-    exit 0
-    ;;
+  list-windows) [ -f "$FM_SLOW_CASE/closed" ] || printf '%s\n' fm-retire; exit 0 ;;
   kill-window)
     : > "$FM_SLOW_CASE/closing"
     i=0
@@ -1739,7 +1737,8 @@ SH
   chmod +x "$case_dir/fakebin/tmux"
   lock=$(FM_HOME="$home" bash -c '. "$1/bin/fm-wake-lib.sh"; fm_treehouse_project_lock_path "$2"' \
     _ "$ROOT" "$case_dir/project")
-  FM_SLOW_CASE="$case_dir" FM_PROJECT_LOCK_POLL_SECS=0.05 \
+  # The open window's one pane shell is this test's shell, a live pid.
+  FM_SLOW_CASE="$case_dir" FM_SLOW_PANE_PID=$$ FM_PROJECT_LOCK_POLL_SECS=0.05 \
     FM_ROOT_OVERRIDE='' FM_HOME="$home" FM_STATE_OVERRIDE='' FM_DATA_OVERRIDE='' FM_CONFIG_OVERRIDE='' \
     FM_FAKE_CALL_LOG="$case_dir/calls.log" PATH="$case_dir/fakebin:$PATH" \
     "$TEARDOWN" retire --force --drop-file "$(fm_test_drop_file)" > "$case_dir/retire.out" 2>&1 &

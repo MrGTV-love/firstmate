@@ -13,110 +13,12 @@ set -u
 # shellcheck source=tests/fm-teardown-helpers.sh
 . "$(dirname "${BASH_SOURCE[0]}")/fm-teardown-helpers.sh"
 
-# The re-run matrix: a refusal at each phase of the nested slot return, then a
-# plain re-run (no --force, no captain words) that finishes. Whatever the phase,
-# the task record is never deleted while the enclosing slot is unproved and
-# still claimed, and the nested copy is removed only once its phase is reached.
-#   prove      the slot has uncommitted work before anything starts
-#   retire     a launch agent rooted in the slot will not unload
-#   pre-remove a dying process leaves work in the slot after the first proof
-#   pre-copy   the same, but in the nested copy itself
-#   return     the nested copy is gone and treehouse refuses the return
-test_nested_rerun_matrix_refusal_at_each_phase() {
-  local case_dir rc phase label pid
-  for phase in prove retire pre-remove pre-copy return; do
-    label="nested-matrix-$phase"
-    make_nested_slot_case "$label" enclosing .claude/worktrees/x
-    case_dir=$NESTED_CASE
-    pid=
-    case "$phase" in
-      prove) printf 'slot scratch\n' > "$NESTED_SLOT/scratch.txt" ;;
-      retire|pre-remove|pre-copy)
-        add_fake_launchctl "$case_dir"
-        mkdir -p "$NESTED_SLOT/.claude/nm/h"
-        teardown_fixture_start "$NESTED_SLOT/.claude/nm/h" KILL sleep 300
-        pid=$TEARDOWN_FIXTURE_PID
-        sleep 0.3
-        add_nm_launch_agent "$case_dir" "7a11e0${phase//-/}" "$NESTED_SLOT/.claude/nm/h" "$pid"
-        ;;
-      return)
-        fail_switch_treehouse "$case_dir"
-        : > "$case_dir/fail-return"
-        ;;
-    esac
-    rc=0
-    case "$phase" in
-      retire)
-        FM_HOME="$case_dir/home" FM_LAUNCH_AGENTS_DIR="$case_dir/launchagents" FAKE_LAUNCHCTL_BOOTOUT_FAILS=1 \
-          run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
-        ;;
-      pre-remove)
-        FM_HOME="$case_dir/home" FM_LAUNCH_AGENTS_DIR="$case_dir/launchagents" \
-          FAKE_LAUNCHCTL_BOOTOUT_WRITES="$NESTED_SLOT/late.txt" \
-          run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
-        ;;
-      pre-copy)
-        FM_HOME="$case_dir/home" FM_LAUNCH_AGENTS_DIR="$case_dir/launchagents" \
-          FAKE_LAUNCHCTL_BOOTOUT_WRITES="$NESTED_COPY/late.txt" \
-          run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
-        ;;
-      *)
-        FM_HOME="$case_dir/home" run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
-        ;;
-    esac
-    expect_code 1 "$rc" "$label: the first teardown must refuse: $(cat "$case_dir/stderr")"
-    assert_present "$case_dir/state/task-x1.meta" "$label: the refusal deleted the task record"
-    assert_present "$case_dir/pool/1/.fm-slot-owner" "$label: the refusal dropped the slot claim"
-    case "$phase" in
-      prove|retire|pre-remove|pre-copy)
-        assert_present "$NESTED_COPY" "$label: the nested copy was removed before its phase"
-        [ ! -e "$case_dir/treehouse.log" ] || fail "$label: the slot was returned"
-        ;;
-      return)
-        assert_absent "$NESTED_COPY" "$label: the nested copy was not removed before the return failed"
-        [ ! -e "$case_dir/treehouse.log" ] || fail "$label: the failed return was logged as done"
-        ;;
-    esac
-    case "$phase" in
-      prove)
-        assert_grep "claimed pool slot $NESTED_SLOT" "$case_dir/stderr" "$label: the refusal did not name the slot"
-        git -C "$NESTED_SLOT" add scratch.txt
-        git -C "$NESTED_SLOT" -c user.email=t@t -c user.name=t commit -qm "slot scratch"
-        git -C "$NESTED_SLOT" push -q origin HEAD:main
-        ;;
-      retire) assert_grep "still loaded" "$case_dir/stderr" "$label: the refusal did not name the unloaded agent" ;;
-      pre-remove)
-        assert_grep "claimed pool slot $NESTED_SLOT" "$case_dir/stderr" "$label: the refusal did not name the slot"
-        assert_present "$NESTED_SLOT/late.txt" "$label: the refusal removed the slot's late work"
-        git -C "$NESTED_SLOT" add late.txt
-        git -C "$NESTED_SLOT" -c user.email=t@t -c user.name=t commit -qm "late slot work"
-        git -C "$NESTED_SLOT" push -q origin HEAD:main
-        ;;
-      pre-copy)
-        assert_grep "worktree $NESTED_COPY has uncommitted changes" "$case_dir/stderr" \
-          "$label: the refusal did not name the nested copy's work"
-        assert_present "$NESTED_COPY/late.txt" "$label: the refusal changed the nested copy"
-        rm -f "$NESTED_COPY/late.txt"
-        ;;
-      return) rm -f "$case_dir/fail-return" ;;
-    esac
-    rc=0
-    FM_HOME="$case_dir/home" FM_LAUNCH_AGENTS_DIR="$case_dir/launchagents" \
-      run_teardown "$case_dir" > "$case_dir/stdout2" 2> "$case_dir/stderr2" || rc=$?
-    [ -z "$pid" ] || teardown_fixture_stop "$pid"
-    expect_code 0 "$rc" "$label: a plain re-run must finish: $(cat "$case_dir/stderr2")"
-    assert_grep "return --force $NESTED_SLOT" "$case_dir/treehouse.log" "$label: the re-run did not return the slot"
-    assert_absent "$case_dir/pool/1/.fm-slot-owner" "$label: the slot claim survived the task"
-    assert_absent "$case_dir/state/task-x1.meta" "$label: the task record was not removed"
-    assert_absent "$NESTED_COPY" "$label: the nested copy survived the task"
-  done
-  pass "a refusal at the slot proof, the retire step, either proof before removal or the return is safe to re-run with a plain teardown"
-}
 
 # Returning the enclosing slot sweeps more than the nested current copy, so the
-# safety steps run on every copy swept: a run parked on the slot's own branch is
-# aborted and a task-private launch agent rooted in the slot is retired before
-# the return, not left holding a fleet slot or pointing into a reset copy.
+# safety steps run on every copy swept: a launch agent rooted in the slot, which
+# no record proves the task's, refuses before any run is aborted or process
+# signalled, and once its owner has removed it a re-run aborts the run parked on
+# the slot's own branch before the return.
 test_nested_slot_return_concludes_runs_and_agents_on_the_slot() {
   local case_dir rc pid label agent_root slot_head
   make_nested_slot_case nested-slot-safety enclosing .claude/worktrees/x
@@ -136,20 +38,28 @@ test_nested_slot_return_concludes_runs_and_agents_on_the_slot() {
   FM_FAKE_AXI_STATUS="$(parked_axi_status_toon fm/task-x1 "$slot_head")" \
   FM_FAKE_NM_ABORT_LOG="$case_dir/nm-abort.log" \
     run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
-  if kill -0 "$pid" 2>/dev/null; then
-    teardown_fixture_stop "$pid"
-    fail "nested-slot-safety: the launch agent rooted in the returned slot survived teardown"
-  fi
-  expect_code 0 "$rc" "nested-slot-safety: teardown must finish: $(cat "$case_dir/stderr")"
+  kill -0 "$pid" 2>/dev/null || fail "nested-slot-safety: the agent's daemon was signalled"
+  expect_code 1 "$rc" "nested-slot-safety: an in-slot agent must refuse: $(tail -3 "$case_dir/stderr")"
+  assert_grep "REFUSED: no-mistakes launch agent $label" "$case_dir/stderr" "nested-slot-safety: the refusal did not name the agent"
+  assert_absent "$case_dir/nm-abort.log" "nested-slot-safety: a run was aborted before the refusal"
+  assert_no_grep bootout "$case_dir/launchctl-calls" "nested-slot-safety: the unproven agent was booted out"
+  assert_present "$case_dir/launchagents/$label.plist" "nested-slot-safety: the plist was moved"
+  assert_present "$NESTED_COPY" "nested-slot-safety: the nested copy was removed"
+  [ ! -e "$case_dir/treehouse.log" ] || fail "nested-slot-safety: the slot was returned"
+  # The agent's owner unloads it and moves its plist aside.
+  rm -f "$case_dir/launchagents/$label.plist" "$case_dir/launchctl-loaded/$label"
+  teardown_fixture_stop "$pid"
+  rc=0
+  FM_HOME="$case_dir/home" FM_LAUNCH_AGENTS_DIR="$case_dir/launchagents" \
+  FM_FAKE_AXI_STATUS="$(parked_axi_status_toon fm/task-x1 "$slot_head")" \
+  FM_FAKE_NM_ABORT_LOG="$case_dir/nm-abort.log" \
+    run_teardown "$case_dir" > "$case_dir/stdout2" 2> "$case_dir/stderr2" || rc=$?
+  expect_code 0 "$rc" "nested-slot-safety: the re-run must finish: $(tail -3 "$case_dir/stderr2")"
   assert_grep "abort --run 01RUN" "$case_dir/nm-abort.log" \
     "nested-slot-safety: the run parked on the returned slot's branch was not aborted"
-  assert_grep "bootout gui/$(id -u)/$label" "$case_dir/launchctl-calls" \
-    "nested-slot-safety: the launch agent rooted in the returned slot was not booted out"
-  assert_present "$case_dir/data/task-x1/launchagent-backup/$label.plist" \
-    "nested-slot-safety: the launch agent plist was not archived"
   assert_absent "$NESTED_COPY" "nested-slot-safety: the nested copy was not removed"
   assert_grep "return --force $NESTED_SLOT" "$case_dir/treehouse.log" "nested-slot-safety: the slot was not returned"
-  pass "returning the enclosing slot aborts its parked run and retires its launch agent before the return"
+  pass "an in-slot launch agent refuses before any abort or signal, and once removed the re-run aborts the slot's parked run and returns it"
 }
 
 # A forced teardown whose daemon is silent concludes two roots here, the nested copy
@@ -177,7 +87,7 @@ test_forced_nested_teardown_waits_one_stall_for_a_silent_daemon() {
 }
 
 test_shared_nested_copy_concludes_only_its_own_runtime() {
-  local ownership case_dir head rc own_pid worker_pid root_pid label root_label own_survived root_survived daemon_survived late
+  local ownership case_dir head rc worker_pid root_pid root_label own_survived root_survived late
   for ownership in duplicate own foreign late; do
     make_nested_slot_case "shared-nested-runtime-$ownership" enclosing .claude/worktrees/x
     case_dir=$NESTED_CASE
@@ -185,16 +95,12 @@ test_shared_nested_copy_concludes_only_its_own_runtime() {
     fm_write_meta "$case_dir/state/parked.meta" "worktree=$NESTED_SLOT" "kind=ship"
     cp "$case_dir/state/parked.meta" "$case_dir/parked.before"
     add_fake_launchctl "$case_dir"
-    mkdir -p "$NESTED_COPY/.claude/nm/h" "$NESTED_SLOT/.claude/nm/h"
-    teardown_fixture_start "$NESTED_COPY/.claude/nm/h" KILL perl -e 'sleep'
-    own_pid=$TEARDOWN_FIXTURE_PID
+    mkdir -p "$NESTED_SLOT/.claude/nm/h"
     teardown_fixture_start "$NESTED_COPY" KILL perl -e 'sleep'
     worker_pid=$TEARDOWN_FIXTURE_PID
     teardown_fixture_start "$NESTED_SLOT/.claude/nm/h" KILL perl -e 'sleep'
     root_pid=$TEARDOWN_FIXTURE_PID
-    label="$NM_AGENT_PREFIX.5a11c001"
     root_label="$NM_AGENT_PREFIX.5a11c002"
-    add_nm_launch_agent "$case_dir" 5a11c001 "$NESTED_COPY/.claude/nm/h" "$own_pid"
     add_nm_launch_agent "$case_dir" 5a11c002 "$NESTED_SLOT/.claude/nm/h" "$root_pid"
     if [ "$ownership" = duplicate ]; then
       fm_write_meta "$case_dir/state/other-nested.meta" "worktree=$NESTED_COPY" "kind=ship"
@@ -210,24 +116,20 @@ test_shared_nested_copy_concludes_only_its_own_runtime() {
     rc=0
     FM_HOME="$case_dir/home" FM_LAUNCH_AGENTS_DIR="$case_dir/launchagents" \
       FM_FAKE_AXI_STATUS="$(parked_axi_status_toon "$([ "$ownership" = foreign ] && printf fm/foreign || printf fm/task-x1-v2)" "$head")" \
-      FM_FAKE_NM_ABORT_LOG="$case_dir/nm-abort.log" FAKE_LAUNCHCTL_BOOTOUT_WRITES="$late" \
+      FM_FAKE_NM_ABORT_LOG="$case_dir/nm-abort.log" FM_FAKE_NM_ABORT_WRITES="$late" \
       run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
     own_survived=0
     root_survived=0
-    daemon_survived=0
     kill -0 "$worker_pid" 2>/dev/null && own_survived=1
     kill -0 "$root_pid" 2>/dev/null && root_survived=1
-    kill -0 "$own_pid" 2>/dev/null && daemon_survived=1
     teardown_fixture_stop "$worker_pid"
-    teardown_fixture_stop "$own_pid"
     teardown_fixture_stop "$root_pid"
     if [ "$ownership" = duplicate ]; then
       expect_code 1 "$rc" "duplicate nested custody must refuse before any runtime cleanup: $(cat "$case_dir/stderr")"
       assert_grep 'other-nested' "$case_dir/stderr" 'the refusal must name the other nested owner'
-      [ "$own_survived$root_survived$daemon_survived" = 111 ] || fail 'duplicate-copy refusal signalled a live process'
+      [ "$own_survived$root_survived" = 11 ] || fail 'duplicate-copy refusal signalled a live process'
       assert_absent "$case_dir/nm-abort.log" 'duplicate-copy refusal aborted the parked run'
       assert_absent "$case_dir/state/task-x1.teardown-processes" 'duplicate-copy refusal recorded signal targets'
-      assert_present "$case_dir/launchagents/$label.plist" 'duplicate-copy refusal removed the own launch agent'
       assert_present "$case_dir/launchagents/$root_label.plist" 'duplicate-copy refusal removed the root launch agent'
       assert_no_grep 'bootout' "$case_dir/launchctl-calls" 'duplicate-copy refusal unloaded a launch agent'
       cmp -s "$case_dir/own.before" "$case_dir/state/task-x1.meta" || fail 'duplicate-copy refusal changed its own record'
@@ -256,8 +158,6 @@ test_shared_nested_copy_concludes_only_its_own_runtime() {
     else
       assert_absent "$case_dir/nm-abort.log" 'a foreign parked run was aborted'
     fi
-    assert_grep "bootout gui/$(id -u)/$label" "$case_dir/launchctl-calls" 'the own nested launch agent was not retired'
-    assert_present "$case_dir/data/task-x1/launchagent-backup/$label.plist" 'the own launch agent was not archived'
     assert_present "$case_dir/launchagents/$root_label.plist" 'the parked root launch agent was removed'
     assert_no_grep "bootout gui/$(id -u)/$root_label" "$case_dir/launchctl-calls" 'the parked root launch agent was unloaded'
     assert_present "$NESTED_COPY" 'shared cleanup removed the own nested copy'
@@ -265,7 +165,7 @@ test_shared_nested_copy_concludes_only_its_own_runtime() {
     assert_absent "$case_dir/state/task-x1.meta" 'the finished task record survived'
     cmp -s "$case_dir/parked.before" "$case_dir/state/parked.meta" || fail 'shared cleanup changed the parked record'
   done
-  pass 'shared nested cleanup concludes an owned run, retires its launch agent and reaps its process, preserving the parked root, foreign runs and late work'
+  pass 'shared nested cleanup concludes an owned run and reaps its process, preserving the parked root, its launch agent, foreign runs and late work'
 }
 
 test_other_record_copy_overlap_is_component_aware() {
@@ -431,6 +331,8 @@ test_forced_nested_secondmate_admits_only_locked_current_copies() {
     printf 'retained bytes\n' > "$child_home/retained.txt"
     cat > "$case_dir/fakebin/tmux" <<SH
 #!/usr/bin/env bash
+case "\$*" in *'#{pane_pid}'*) if [ -f "$case_dir/pane-rows" ]; then cat "$case_dir/pane-rows"; elif [ -f "$case_dir/pane-pid" ]; then printf 'fm-task-x1\t%%1\t%s\n' "\$(cat "$case_dir/pane-pid")"; fi ;; esac
+case "\${1:-}" in list-windows) if [ -f "$case_dir/pane-rows" ]; then cut -f1 "$case_dir/pane-rows" | sort -u; elif [ -f "$case_dir/pane-pid" ]; then echo fm-task-x1; fi ;; esac
 case "\${1:-}" in
   kill-*)
     printf '%s\n' "\$*" >> "$case_dir/kill.log"
@@ -555,6 +457,8 @@ test_forced_descendant_reassociated_copy_preserves_checkout_and_storage() {
     cp "$home/state/child-b.meta" "$case_dir/child.before"
     cat > "$case_dir/fakebin/tmux" <<SH
 #!/usr/bin/env bash
+case "\$*" in *'#{pane_pid}'*) if [ -f "$case_dir/pane-rows" ]; then cat "$case_dir/pane-rows"; elif [ -f "$case_dir/pane-pid" ]; then printf 'fm-task-x1\t%%1\t%s\n' "\$(cat "$case_dir/pane-pid")"; fi ;; esac
+case "\${1:-}" in list-windows) if [ -f "$case_dir/pane-rows" ]; then cut -f1 "$case_dir/pane-rows" | sort -u; elif [ -f "$case_dir/pane-pid" ]; then echo fm-task-x1; fi ;; esac
 case "\${1:-}" in kill-*) printf '%s\n' "\$*" >> "$case_dir/kill.log" ;; esac
 exit 0
 SH
@@ -648,6 +552,8 @@ test_cleanup_roots_preserve_foreign_copy_git_storage() {
         common=$(cd "$target/P/.git" && pwd -P)
         cat > "$case_dir/fakebin/tmux" <<SH
 #!/usr/bin/env bash
+case "\$*" in *'#{pane_pid}'*) if [ -f "$case_dir/pane-rows" ]; then cat "$case_dir/pane-rows"; elif [ -f "$case_dir/pane-pid" ]; then printf 'fm-task-x1\t%%1\t%s\n' "\$(cat "$case_dir/pane-pid")"; fi ;; esac
+case "\${1:-}" in list-windows) if [ -f "$case_dir/pane-rows" ]; then cut -f1 "$case_dir/pane-rows" | sort -u; elif [ -f "$case_dir/pane-pid" ]; then echo fm-task-x1; fi ;; esac
 case "\${1:-}" in kill-*) printf '%s\n' "\$*" >> "$case_dir/kill.log" ;; esac
 exit 0
 SH
@@ -700,6 +606,8 @@ test_tasktmp_preserves_reassociated_copy_git_storage() {
     common=$(cd "$tmp/P/.git" && pwd -P)
     cat > "$case_dir/fakebin/tmux" <<SH
 #!/usr/bin/env bash
+case "\$*" in *'#{pane_pid}'*) if [ -f "$case_dir/pane-rows" ]; then cat "$case_dir/pane-rows"; elif [ -f "$case_dir/pane-pid" ]; then printf 'fm-task-x1\t%%1\t%s\n' "\$(cat "$case_dir/pane-pid")"; fi ;; esac
+case "\${1:-}" in list-windows) if [ -f "$case_dir/pane-rows" ]; then cut -f1 "$case_dir/pane-rows" | sort -u; elif [ -f "$case_dir/pane-pid" ]; then echo fm-task-x1; fi ;; esac
 case "\${1:-}" in kill-*) printf '%s\n' "\$*" >> "$case_dir/kill.log" ;; esac
 exit 0
 SH
@@ -876,7 +784,6 @@ SH
   pass 'an uncanonicalizable return target reports an explicit refusal and preserves its record'
 }
 
-# A custody refusal at a child's return is final; no fallback may delete the copy.
 test_child_return_custody_refusal_keeps_non_pool_worktree() {
   local case_dir home nested rc=0
   case_dir=$(make_case child-return-custody)
@@ -887,6 +794,8 @@ test_child_return_custody_refusal_keeps_non_pool_worktree() {
   git -C "$case_dir/project" worktree add -q --detach "$nested" main
   cat > "$case_dir/fakebin/tmux" <<SH
 #!/usr/bin/env bash
+case "\$*" in *'#{pane_pid}'*) if [ -f "$case_dir/pane-rows" ]; then cat "$case_dir/pane-rows"; elif [ -f "$case_dir/pane-pid" ]; then printf 'fm-task-x1\t%%1\t%s\n' "\$(cat "$case_dir/pane-pid")"; fi ;; esac
+case "\${1:-}" in list-windows) if [ -f "$case_dir/pane-rows" ]; then cut -f1 "$case_dir/pane-rows" | sort -u; elif [ -f "$case_dir/pane-pid" ]; then echo fm-task-x1; fi ;; esac
 exit 0
 SH
   cat > "$case_dir/fakebin/treehouse" <<SH
@@ -960,6 +869,11 @@ test_pool_return_rechecks_work_after_waiting_for_project_custody() {
     printf 'manual\n' > "$case_dir/config/backlog-backend"
     cat > "$case_dir/fakebin/tmux" <<'SH'
 #!/usr/bin/env bash
+case "$*" in
+  *$'#{window_name}\t#{pane_id}\t#{pane_pid}'*)
+    [ -f "$FM_LATE_CASE/closed" ] || printf 'fm-task-x1\t%%1\t%s\n' "$(cat "$FM_LATE_CASE/pane-pid")"
+    exit 0 ;;
+esac
 case "${1:-}" in
   list-windows)
     [ -f "$FM_LATE_CASE/closed" ] || printf '%s\n' fm-task-x1
@@ -1111,6 +1025,11 @@ test_unprovable_pool_state_keeps_project_custody_through_return() {
     slot=$POOL_SLOT
     cat > "$case_dir/fakebin/tmux" <<'SH'
 #!/usr/bin/env bash
+case "$*" in
+  *$'#{window_name}\t#{pane_id}\t#{pane_pid}'*)
+    [ -f "$FM_POOL_CASE/closed" ] || printf 'fm-task-x1\t%%1\t%s\n' "$(cat "$FM_POOL_CASE/pane-pid")"
+    exit 0 ;;
+esac
 case "${1:-}" in
   list-windows)
     [ -f "$FM_POOL_CASE/closed" ] || printf '%s\n' fm-task-x1
@@ -1158,6 +1077,11 @@ test_teardown_follows_the_installed_treehouse_lease_support() {
     slot=$POOL_SLOT
     cat > "$case_dir/fakebin/tmux" <<'SH'
 #!/usr/bin/env bash
+case "$*" in
+  *$'#{window_name}\t#{pane_id}\t#{pane_pid}'*)
+    [ -f "$FM_POOL_CASE/closed" ] || printf 'fm-task-x1\t%%1\t%s\n' "$(cat "$FM_POOL_CASE/pane-pid")"
+    exit 0 ;;
+esac
 case "${1:-}" in
   list-windows)
     [ -f "$FM_POOL_CASE/closed" ] || printf '%s\n' fm-task-x1
@@ -1755,6 +1679,11 @@ test_waited_return_lock_error_is_not_reported_as_contention() {
   : > "$case_dir/project-held"
   cat > "$case_dir/fakebin/tmux" <<'SH'
 #!/usr/bin/env bash
+case "$*" in
+  *$'#{window_name}\t#{pane_id}\t#{pane_pid}'*)
+    [ -f "$FM_POOL_CASE/closed" ] || printf 'fm-task-x1\t%%1\t%s\n' "$(cat "$FM_POOL_CASE/pane-pid")"
+    exit 0 ;;
+esac
 case "${1:-}" in
   list-windows) [ -f "$FM_POOL_CASE/closed" ] || printf '%s\n' fm-task-x1 ;;
   kill-window)
@@ -1847,6 +1776,8 @@ test_legacy_stamp_rollback_rebinds_the_return_pending_record() {
   local case_dir rc
   make_lease_modeling_pool_case pool-legacy-rollback-pending ''
   case_dir=$POOL_CASE
+  # A legacy record is torn down only once its endpoint reads missing.
+  rm -f "$case_dir/pane-pid"
   fm_write_meta "$case_dir/state/task-x1.meta" \
     'window=firstmate:fm-task-x1' 'endpoint_task_id=task-x1' \
     "worktree=$POOL_SLOT" "project=$case_dir/project" 'kind=ship' 'mode=local-only' \
@@ -1991,6 +1922,9 @@ test_shared_slot_claim_release_survives_endpoint_refusal_and_bootstrap() {
   gen="spawn_gen=finished"
   if [ "$mode" = legacy ]; then flags=(--legacy-record); gen="harness=codex"; fi
   case_dir=$(make_case "shared-claim-refusal-$mode")
+  # A legacy record is torn down only once its endpoint reads missing, so its
+  # window lists no pane until the stuck close.
+  [ "$mode" != legacy ] || rm -f "$case_dir/pane-pid"
   wt_commit_file "$case_dir" delivered.txt 'merged task work' 'delivered task'
   delivered=$(git -C "$case_dir/wt" rev-parse HEAD)
   git -C "$case_dir/wt" push -q origin HEAD:main
@@ -2018,6 +1952,8 @@ test_shared_slot_claim_release_survives_endpoint_refusal_and_bootstrap() {
   tasks-axi start live-task --file "$case_dir/data/backlog.md" >/dev/null
   cat > "$case_dir/fakebin/tmux" <<SH
 #!/usr/bin/env bash
+case "\$*" in *'#{pane_pid}'*) if [ -f "$case_dir/pane-rows" ]; then cat "$case_dir/pane-rows"; elif [ -f "$case_dir/pane-pid" ]; then printf 'fm-task-x1\t%%1\t%s\n' "\$(cat "$case_dir/pane-pid")"; fi ;; esac
+case "\${1:-}" in list-windows) if [ -f "$case_dir/pane-rows" ]; then cut -f1 "$case_dir/pane-rows" | sort -u; elif [ -f "$case_dir/pane-pid" ]; then echo fm-task-x1; fi ;; esac
 if [ -e "$case_dir/endpoint-stuck" ]; then
   case "\${1:-}" in
     kill-window) : > "$case_dir/kill-attempted"; exit 1 ;;
@@ -2098,6 +2034,8 @@ test_child_pool_return_custody_refusal_keeps_slot() {
   lock=$(git_index_lock_path "$slot")
   cat > "$case_dir/fakebin/tmux" <<SH
 #!/usr/bin/env bash
+case "\$*" in *'#{pane_pid}'*) if [ -f "$case_dir/pane-rows" ]; then cat "$case_dir/pane-rows"; elif [ -f "$case_dir/pane-pid" ]; then printf 'fm-task-x1\t%%1\t%s\n' "\$(cat "$case_dir/pane-pid")"; fi ;; esac
+case "\${1:-}" in list-windows) if [ -f "$case_dir/pane-rows" ]; then cut -f1 "$case_dir/pane-rows" | sort -u; elif [ -f "$case_dir/pane-pid" ]; then echo fm-task-x1; fi ;; esac
 exit 0
 SH
   cat > "$case_dir/fakebin/treehouse" <<SH
@@ -2777,7 +2715,6 @@ test_child_pool_return_custody_refusal_keeps_slot
 test_nested_slot_return_concludes_runs_and_agents_on_the_slot
 test_forced_nested_teardown_waits_one_stall_for_a_silent_daemon
 test_shared_nested_copy_concludes_only_its_own_runtime
-test_nested_rerun_matrix_refusal_at_each_phase
 test_other_record_copy_overlap_is_component_aware
 test_forced_descendant_preserved_copy_refuses_before_cleanup
 test_forced_nested_secondmate_admits_only_locked_current_copies

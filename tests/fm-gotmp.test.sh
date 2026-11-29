@@ -53,10 +53,13 @@ make_fake_root() {
   ln -s "$TEARDOWN" "$fake/bin/fm-teardown.sh"
   # fm-backend.sh is real, while its adapter is stubbed so this temp-cleanup
   # test cannot depend on or mutate a host tmux server. Teardown still refuses
-  # unless every sibling the real tmux adapter sources is present.
+  # unless every sibling the real tmux adapter sources is present. The stub's
+  # window inventory answers that no session exists (exit 2), so teardown's
+  # endpoint proof reads the task's window as absent.
   ln -s "$ROOT/bin/fm-backend.sh" "$fake/bin/fm-backend.sh"
   cat > "$fake/bin/backends/tmux.sh" <<'SH'
 fm_backend_tmux_kill() { return 0; }
+fm_backend_tmux_window_inventory() { return 2; }
 SH
   ln -s "$ROOT/bin/fm-tmux-lib.sh" "$fake/bin/fm-tmux-lib.sh"
   ln -s "$ROOT/bin/fm-session-lock-lib.sh" "$fake/bin/fm-session-lock-lib.sh"
