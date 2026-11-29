@@ -6,9 +6,11 @@
 #
 # Options:
 #   --apply                  Remove entries that pass every safety check (default is dry-run).
-#   --min-age-hours N        Minimum age in hours for non-session buckets (integer >= 6;
-#                            overrides per-bucket defaults of 24h or 48h).
-#   --session-age-hours N    Minimum age in hours for omp-sessions (integer >= 24; default 168 / 7d).
+#   --min-age-hours N        Minimum age in hours for non-session buckets (integer >= 6,
+#                            no leading zero, at most 6 digits; overrides per-bucket
+#                            defaults of 24h or 48h).
+#   --session-age-hours N    Minimum age in hours for omp-sessions (integer >= 24, no
+#                            leading zero, at most 6 digits; default 168 / 7d).
 #   --bucket NAME            Only inspect the named bucket (repeatable).
 #   -h, --help               Print this usage header.
 #
@@ -24,7 +26,8 @@
 # Hard safety invariants (checked in order; every check fails closed):
 #   1. Control-character names are never touched (`control-character-name`).
 #   2. Symlinks, sockets, and FIFOs are never touched (`special-file`), and any
-#      directory tree containing a socket or FIFO is kept (`contains-socket`).
+#      directory tree containing a socket, FIFO, or nested symlink is kept
+#      (`contains-special-file`).
 #   3. Daemon and socket names (`com.apple.*`, `cc-socks`, `cc-daemon-*`,
 #      `tmux-*`, `firstmate-herdr-*`) are kept (`daemon-protected`).
 #   4. Protected roots (`~/.treehouse`, `~/firstmate/data`, `$FM_HOME/data`,
@@ -52,9 +55,10 @@
 #      a process opening an aged (>=6h-168h untouched) entry in the microsecond
 #      window between the pre-remove `lsof` check and `rm -rf` cannot be observed
 #      by userspace snapshot checks.
-#  12. For `omp-sessions`, `<stem>.jsonl` and its sibling `<stem>/` directory
-#      inside each `<project>/` folder are evaluated as one atomic session group:
-#      if either part is young, active, or protected, both parts are kept.
+#  12. For `omp-sessions`, `<stem>.jsonl`, its sibling `<stem>/` directory, and
+#      its hidden `.<stem>.jsonl.*` lock files (`.lock.os`, `.owner.lock`) inside
+#      each `<project>/` folder are evaluated as one atomic session group: if any
+#      part is young, active, or protected, every part is kept.
 #  13. For `uv-cache`, the reaper is advisory-only (operator-approved 2026-11-29):
 #      it reports cache size and recommends running `uv cache prune` manually
 #      when idle, never deleting files inside `~/.cache/uv` automatically.
@@ -113,7 +117,7 @@ done
 
 if [ -n "$MIN_AGE_OVERRIDE" ]; then
   case "$MIN_AGE_OVERRIDE" in
-    ''|*[!0-9]*) echo "fm-tier1-reap: --min-age-hours requires an integer >= 6" >&2; exit 2 ;;
+    ''|*[!0-9]*|0*|???????*) echo "fm-tier1-reap: --min-age-hours requires an integer >= 6 with no leading zero and at most 6 digits" >&2; exit 2 ;;
   esac
   if [ "$MIN_AGE_OVERRIDE" -lt 6 ]; then
     echo "fm-tier1-reap: --min-age-hours must be >= 6 (got $MIN_AGE_OVERRIDE)" >&2
@@ -122,7 +126,7 @@ if [ -n "$MIN_AGE_OVERRIDE" ]; then
 fi
 
 case "$SESSION_AGE_HOURS" in
-  ''|*[!0-9]*) echo "fm-tier1-reap: --session-age-hours requires an integer >= 24" >&2; exit 2 ;;
+  ''|*[!0-9]*|0*|???????*) echo "fm-tier1-reap: --session-age-hours requires an integer >= 24 with no leading zero and at most 6 digits" >&2; exit 2 ;;
 esac
 if [ "$SESSION_AGE_HOURS" -lt 24 ]; then
   echo "fm-tier1-reap: --session-age-hours must be >= 24 (got $SESSION_AGE_HOURS)" >&2
@@ -623,7 +627,7 @@ UV_CACHE_EFF=${FM_TIER1_UV_CACHE:-$HOME/.cache/uv}
 GO_CACHE_EFF=${FM_TIER1_GO_CACHE:-$HOME/Library/Caches/go-build}
 
 scan_bucket() { # <bucket>
-  local bucket=$1 root age_hours entry child base size_kb q_root stem sibling
+  local bucket=$1 root age_hours entry child base size_kb q_root stem sibling members
   if [ "$bucket" = uv-cache ]; then
     root=$UV_CACHE_EFF
     [ -d "$root" ] && [ ! -L "$root" ] || return 0
@@ -652,12 +656,25 @@ scan_bucket() { # <bucket>
         stem=${child##*/}
         case "$stem" in
           *.jsonl)
-            sibling="$entry/${stem%.jsonl}"
-            if [ -e "$sibling" ] || [ -L "$sibling" ]; then
-              process_candidate_group "$bucket" "$age_hours" "$child" "$sibling"
+            members=("$child")
+            for sibling in "$entry/${stem%.jsonl}" "$entry/.${stem}".*; do
+              if [ -e "$sibling" ] || [ -L "$sibling" ]; then
+                members+=("$sibling")
+              fi
+            done
+            if [ "${#members[@]}" -gt 1 ]; then
+              process_candidate_group "$bucket" "$age_hours" "${members[@]}"
             else
               process_candidate "$bucket" "$child" "$age_hours"
             fi
+            ;;
+          .*.jsonl.*)
+            sibling="$entry/${stem#.}"
+            sibling="${sibling%.jsonl.*}.jsonl"
+            if [ -e "$sibling" ] || [ -L "$sibling" ]; then
+              continue
+            fi
+            process_candidate "$bucket" "$child" "$age_hours"
             ;;
           *)
             # If this directory/entry has a companion <name>.jsonl, it is

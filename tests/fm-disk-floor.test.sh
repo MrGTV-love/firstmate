@@ -168,7 +168,7 @@ test_the_floor_is_inclusive_and_rounds_down() {
   expect_code 0 "$rc" "exactly 20 GiB free was refused: $out"
   assert_contains "$out" "spawned task-a" "exactly 20 GiB free did not launch the worker"
   assert_not_contains "$out" "disk free floor" "an admitted spawn printed a floor message"
-  [ -n "$(guard_events "$case_dir" allow)" ] || fail "the admission wrote no allow guard event"
+  [ -n "$(guard_events "$case_dir" warn)" ] || fail "the admission below the early-warning floor wrote no warn guard event"
   rc=0
   out=$(spawn_ship "$case_dir" "$(kb 19 1048575)" task-b "$case_dir/unused") || rc=$?
   expect_code "$DEFER_EXIT" "$rc" "20 GiB minus 1 KiB (19.999 GiB) was admitted: $out"
@@ -176,6 +176,7 @@ test_the_floor_is_inclusive_and_rounds_down() {
   rc=0
   out=$(spawn_ship "$case_dir" "$(kb 500)" task-c) || rc=$?
   expect_code 0 "$rc" "500 GiB free was refused: $out"
+  [ -n "$(guard_events "$case_dir" allow)" ] || fail "the admission wrote no allow guard event"
   pass "exactly 20 GiB admits, 20 GiB minus 1 KiB refuses at 19 GiB, and more admits"
 }
 
@@ -396,7 +397,8 @@ test_early_warning_floor_warns_and_admits() {
     "early warning should name the 50 GiB threshold"
   warn_events=$(guard_events "$case_dir" warn)
   [ -n "$warn_events" ] || fail "early warning did not record disk-free-floor warn event"
-  [ -n "$(guard_events "$case_dir" allow)" ] || fail "early warning did not record disk-free-floor allow event"
+  assert_equals "1" "$(printf '%s\n' "$warn_events" | grep -c .)" "early warning must record exactly one warn event"
+  assert_equals "" "$(guard_events "$case_dir" allow)" "early warning must not also record an allow event"
   # At 50 GiB free (exact inclusive boundary): silent admission.
   rc=0
   out=$(FM_GUARD_EVENT_LOG="$case_dir/guard-events.jsonl" \

@@ -42,8 +42,8 @@
 # Early-warning floor: 50 GiB. config/disk-warn-floor overrides it with the same
 # positive-integer syntax. When free space is at or above the hard floor but
 # below the early-warning floor, `admit` still admits (exit 0), prints one
-# `warning:` line to stderr, and records a `disk-free-floor` warn event in
-# addition to the allow event.
+# `warning:` line to stderr, and records one `disk-free-floor` warn event in
+# place of the allow event.
 #
 # Deferral: below the floor `admit` prints one `deferred:` line naming the free
 # GiB, the floor, the path measured and the config file, and returns 75. The
@@ -55,8 +55,8 @@
 # meter must not stop recovery.
 #
 # Every decision is recorded through bin/fm-guard-event.sh as guard
-# `disk-free-floor` (deny below the floor, warn on an unreadable meter, allow
-# otherwise); that writer is best effort and never changes the verdict.
+# `disk-free-floor` (deny below the floor, warn on an unreadable meter or below
+# the early-warning floor, allow otherwise); that writer is best effort and never changes the verdict.
 #
 # Exempt by construction, because this library is called only where NEW work
 # starts: a relaunch of an existing worker (same copy, nothing allocated) and
@@ -201,6 +201,7 @@ fm_disk_floor_admit() { # <step> <path> [<config-dir>] [<task-id>]
     printf 'warning: free space low for %s: %s GiB free on the volume holding %s, below the early-warning floor of %s GiB (hard floor %s GiB, %s); run bin/fm-tier1-reap.sh to reclaim space\n' \
       "$step" "$free" "$path" "$FM_DISK_WARN_GIB" "$FM_DISK_FLOOR_GIB" "$FM_DISK_WARN_FILE" >&2
     fm_disk_floor_event warn "$task" true
+    return 0
   fi
   fm_disk_floor_event allow "$task"
   return 0
@@ -234,7 +235,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
       awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' "$0"
       ;;
     *)
-      echo 'usage: fm-disk-floor-lib.sh free|floor|admit ... (--help for the contract)' >&2
+      echo 'usage: fm-disk-floor-lib.sh free|floor|warn-floor|admit ... (--help for the contract)' >&2
       exit 64
       ;;
   esac

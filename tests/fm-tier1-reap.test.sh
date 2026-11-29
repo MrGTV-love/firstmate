@@ -5,7 +5,7 @@
 # re-verification, active state/*.meta (including local secondmates), socket/daemon/
 # nested-symlink protection, live WAL SQLite DB (*.sqlite*) protection, operational
 # markdown/record and enclosing protected-root protection, real-layout per-project
-# OMP session retention, coordinated uv cache prune, and fail-closed ps/lsof.
+# OMP session retention, advisory-only uv cache reporting, and fail-closed ps/lsof.
 set -u
 
 # shellcheck source=tests/lib.sh
@@ -61,7 +61,6 @@ run_reap() { # <world> <ps-cmd> <lsof-cmd> [reap-args...]
   FM_TIER1_OMP_DIR="$w/omp" \
   FM_TIER1_GRAFT_CACHE="$w/graft" \
   FM_TIER1_UV_CACHE="$w/uv" \
-  FM_TIER1_UV_BIN="$w/bin/uv" \
   FM_TEST_UV_LOG="$w/uv.log" \
   FM_TIER1_GO_CACHE="$w/go-build" \
   FM_TIER1_PS_CMD="$ps_cmd" \
@@ -100,6 +99,12 @@ test_dry_run_and_apply_across_all_buckets() {
   printf 'ancient-blob\n' > "$w/omp/agent/sessions/proj-active/ancient/blob.dat"
   set_age_hours "$w/omp/agent/sessions/proj-active/ancient/blob.dat" 200
   set_age_hours "$w/omp/agent/sessions/proj-active/ancient" 200
+  : > "$w/omp/agent/sessions/proj-active/.recent.jsonl.lock.os"
+  set_age_hours "$w/omp/agent/sessions/proj-active/.recent.jsonl.lock.os" 240
+  : > "$w/omp/agent/sessions/proj-active/.recent.jsonl.owner.lock"
+  set_age_hours "$w/omp/agent/sessions/proj-active/.recent.jsonl.owner.lock" 240
+  : > "$w/omp/agent/sessions/proj-active/.ancient.jsonl.lock.os"
+  set_age_hours "$w/omp/agent/sessions/proj-active/.ancient.jsonl.lock.os" 200
 
   mkdir -p "$w/graft/projects/dead-wt"
   printf 'x\n' > "$w/graft/projects/dead-wt/index.bin"
@@ -141,6 +146,9 @@ test_dry_run_and_apply_across_all_buckets() {
   assert_absent "$w/omp/agent/sessions/proj-active/ancient" "apply did not remove ancient omp session sibling dir"
   assert_present "$w/omp/agent/sessions/proj-active/recent.jsonl" "apply removed <7d omp session"
   assert_present "$w/omp/agent/sessions/proj-active/recent/blob.dat" "apply removed >7d sibling dir of recent <7d omp session"
+  assert_present "$w/omp/agent/sessions/proj-active/.recent.jsonl.lock.os" "apply removed >7d lock file of recent <7d omp session"
+  assert_present "$w/omp/agent/sessions/proj-active/.recent.jsonl.owner.lock" "apply removed >7d owner lock of recent <7d omp session"
+  assert_absent "$w/omp/agent/sessions/proj-active/.ancient.jsonl.lock.os" "apply did not remove ancient omp session lock file"
   assert_absent "$w/graft/projects/dead-wt" "apply did not remove graft-projects"
   assert_absent "$w/go-build/ab" "apply did not remove go-build-cache"
   assert_present "$w/go-build/README" "apply removed non-hex go-build README"
@@ -213,6 +221,8 @@ SH
   set_age_hours "$w/omp/agent/sessions/proj-race/late.jsonl" 200
   set_age_hours "$w/omp/agent/sessions/proj-race/late/blob.dat" 200
   set_age_hours "$w/omp/agent/sessions/proj-race/late" 200
+  : > "$w/omp/agent/sessions/proj-race/.late.jsonl.lock.os"
+  set_age_hours "$w/omp/agent/sessions/proj-race/.late.jsonl.lock.os" 200
   local canon_omp_jsonl
   canon_omp_jsonl=$(cd "$w/omp/agent/sessions/proj-race" && pwd -P)/late.jsonl
   cat > "$w/bin/racy-omp-lsof" <<SH
@@ -232,6 +242,7 @@ SH
   assert_present "$w/omp/agent/sessions/proj-race/late.jsonl" "late-opened OMP jsonl was removed"
   assert_present "$w/omp/agent/sessions/proj-race/late/blob.dat" "sibling dir of late-opened OMP jsonl was removed"
   assert_contains "$out" "kept omp-sessions $w/omp/agent/sessions/proj-race/late reason=open-handle" "OMP sibling dir not kept on late open"
+  assert_present "$w/omp/agent/sessions/proj-race/.late.jsonl.lock.os" "lock file of late-opened OMP jsonl was removed"
   assert_equals "2" "$(wc -l < "$w/omp-lsof-count" | tr -d ' ')" "group recheck must take one shared lsof snapshot (2 total calls: initial + shared recheck)"
   pass "exact-path-boundary ps check and shared pre-remove lsof re-verification protect active and newly opened entries including OMP groups"
 }
@@ -340,6 +351,14 @@ test_fail_closed_on_ps_lsof_and_invalid_age() {
   rc=0
   out=$(run_reap "$w" "printf 'init\n'" "printf 'n/unrelated\n'" --session-age-hours 12) || rc=$?
   expect_code 2 "$rc" "--session-age-hours 12 must exit 2: $out"
+  local bad_age
+  for bad_age in "--session-age-hours 024" "--min-age-hours 06" "--min-age-hours 99999999999999999999" "--session-age-hours 1000000"; do
+    rc=0
+    # shellcheck disable=SC2086
+    out=$(run_reap "$w" "printf 'init\n'" "printf 'n/unrelated\n'" $bad_age) || rc=$?
+    expect_code 2 "$rc" "$bad_age must exit 2: $out"
+  done
+  assert_present "$w/tmp/claude-999/eligible" "an invalid age argument still removed an entry"
 
   rc=0
   out=$(run_reap "$w" "exit 1" "printf 'n/unrelated\n'" --bucket claude-tmp --apply) || rc=$?
