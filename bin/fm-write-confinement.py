@@ -13,7 +13,8 @@ sandboxed and the kernel denies writes to the existing regular STATE/TASK.meta.
 It inspects policy without attempting a write; missing proof exits 1.
 
 Writes are allowed by default; the profile denies writes to named protected
-assets: project primary checkouts, other task worktrees, other tasks' state
+assets: project primary checkouts, other task worktrees, nested
+<worktree>/.claude/worktrees directories inside the task's own worktree, other tasks' state
 records, every task's metadata and relaunch records, the home data root apart
 from this task's directory and the duration ledger, other tasks' branches, loose
 or packed (this task keeps its declared branch and its
@@ -347,6 +348,25 @@ def build(args):
     lines += [rule for task, rule in home_tmp.items() if task not in args.task]
     for root in (worktree, gitdir, data, *sorted(own_slugs)):
         lines.append(f"(allow file-write* (subpath {quoted(root)}))")
+    # Never allow a confined worker to create nested Claude worktrees inside
+    # its assigned worktree/slot (which duplicates .venv/graft and leaves
+    # locked nested copies). Ensure <worktree>/.claude exists as a real
+    # directory at build time (an empty directory is invisible to git status)
+    # and anchor it against rename, deletion, and replacement, while keeping
+    # other files under <worktree>/.claude/ writable.
+    nested_worktrees = [worktree + "/.claude/worktrees"]
+    wt_claude = Path(worktree) / ".claude"
+    if wt_claude.is_symlink():
+        nested_worktrees.append(canonical(wt_claude) + "/worktrees")
+    elif not wt_claude.exists():
+        wt_claude.mkdir(exist_ok=True)
+    wt_nested = Path(worktree) / ".claude/worktrees"
+    if wt_nested.is_symlink():
+        nested_worktrees.append(canonical(wt_nested))
+    for path in dict.fromkeys(nested_worktrees):
+        lines.append(f"(deny file-write* (subpath {quoted(path)}))")
+    lines.append("(deny file-write* " + under(
+        worktree, r"\.[Cc][Ll][Aa][Uu][Dd][Ee]/[Ww][Oo][Rr][Kk][Tt][Rr][Ee][Ee][Ss](/.*)?") + ")")
     # The home duration ledger, its lock and its compaction scratch file.
     for name in ("", ".lock", ".compact"):
         lines.append(f"(allow file-write* (literal {quoted(data_root + '/command-durations.jsonl' + name)}))")
@@ -383,12 +403,15 @@ def build(args):
     lines += [f"(deny file-write* {item})" for item in harness_protected]
     # A protected folder, a folder holding protected entries, and every folder
     # above them refuse rename and deletion; creating children stays allowed.
-    anchors = deny + git_shared + claude_children + [state, common, str(gates), home + "/tmp", claude_tmp]
+    anchors = deny + git_shared + claude_children + [state, common, str(gates), home + "/tmp", claude_tmp, worktree]
+    if wt_claude.is_dir() and not wt_claude.is_symlink():
+        anchors.append(str(wt_claude))
     fixed = []
     for anchor in anchors:
         path = Path(anchor)
         fixed += ([str(path)] if path.is_dir() else []) + [str(parent) for parent in path.parents if str(parent) != "/"]
     lines += [f"(deny file-write* (literal {quoted(path)}))" for path in dict.fromkeys(fixed)]
+    lines.append(f"(deny file-write* (literal {quoted(str(wt_claude))}))")
     lines += startup_read_rules(home)
     Path(args.profile).write_text("\n".join(lines) + "\n")
 
