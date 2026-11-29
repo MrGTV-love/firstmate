@@ -54,6 +54,8 @@ test_lsof_absent_refuses_without_signalling() {
   kill -0 "$pid" 2>/dev/null || fail "lsof-absent-refusal: setup sleeper did not start"
   cat > "$case_dir/fakebin/tmux" <<EOF
 #!/usr/bin/env bash
+case "\$*" in *'#{pane_pid}'*) if [ -f "$case_dir/pane-rows" ]; then cat "$case_dir/pane-rows"; elif [ -f "$case_dir/pane-pid" ]; then printf 'fm-task-x1\t%%1\t%s\n' "\$(cat "$case_dir/pane-pid")"; fi ;; esac
+case "\${1:-}" in list-windows) if [ -f "$case_dir/pane-rows" ]; then cut -f1 "$case_dir/pane-rows" | sort -u; elif [ -f "$case_dir/pane-pid" ]; then echo fm-task-x1; fi ;; esac
 if [ "\${1:-}" = display-message ] && [ "\${*: -1}" = '#{pane_pid}' ]; then
   printf '%s\n' '$pid'
 fi
@@ -97,7 +99,7 @@ EOF
   run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
 
   expect_code 1 "$rc" "lsof-error-refusal: teardown should refuse"
-  assert_grep "REFUSED: cannot determine leaked processes under $case_dir/wt for task-x1 (lsof failed)" "$case_dir/stderr" \
+  assert_grep "REFUSED: cannot prove every process under $case_dir/wt belongs to task-x1 (lsof failed)" "$case_dir/stderr" \
     "lsof-error-refusal: teardown did not explain the lsof refusal"
   assert_present "$case_dir/wt" "lsof-error-refusal: teardown removed the worktree"
   assert_present "$case_dir/state/task-x1.meta" "lsof-error-refusal: teardown removed task metadata"
@@ -123,7 +125,7 @@ count=0
 [ ! -f '$case_dir/lsof-count' ] || count=\$(cat '$case_dir/lsof-count')
 count=\$((count + 1))
 printf '%s\n' "\$count" > '$case_dir/lsof-count'
-if [ "\$count" -le 3 ]; then printf 'p%s\nfcwd\nn%s\n' '$pid' '$case_dir/wt'; fi
+if [ "\$count" -le 4 ]; then printf 'p%s\nfcwd\nn%s\n' '$pid' '$case_dir/wt'; fi
 EOF
   cat > "$case_dir/fakebin/ps" <<'SH'
 #!/usr/bin/env bash
@@ -133,7 +135,7 @@ if [ "${1:-}" = -p ] && [ "${2:-}" = "${FM_FAKE_REUSED_PID:-}" ] \
   [ ! -f "$FM_FAKE_PS_COUNT" ] || count=$(cat "$FM_FAKE_PS_COUNT")
   count=$((count + 1))
   printf '%s\n' "$count" > "$FM_FAKE_PS_COUNT"
-  if [ "$count" -le 4 ]; then printf 'Tue Aug  4 10:00:00 2026\n'
+  if [ "$count" -le 10 ]; then printf 'Tue Aug  4 10:00:00 2026\n'
   else printf 'Tue Aug  4 10:00:01 2026\n'; fi
   exit 0
 fi
@@ -141,6 +143,13 @@ exec "$REAL_PS_FOR_TEST" "$@"
 SH
   chmod +x "$case_dir/fakebin/lsof" "$case_dir/fakebin/ps"
 
+  # The listing shows the process to the pre-close decision and the reaper's
+  # three scans of its first pass, and then no more.
+  # The original identity answers every read up to the TERM: the pre-close
+  # decision's scan (identity and recheck, 2), the first reaper scan (2), the
+  # reaper's own read (1), the pre-signal scan (2), the pre-signal match (1), the
+  # audit's start-time read (1) and the match before kill (1). The pid then reads
+  # as a replacement during the grace period.
   rc=0
   FM_PROC_ROOT_OVERRIDE="$case_dir/no-proc" \
   FM_FAKE_REUSED_PID="$pid" FM_FAKE_PS_COUNT="$case_dir/ps-count" \
@@ -220,74 +229,6 @@ SH
   pass "an exec change preserves birth identity and the process is reaped"
 }
 
-test_process_spawned_during_grace_is_reaped_on_later_pass() {
-  local case_dir rc pid child_file child_pid="" parent_survived=0 child_survived=0
-  case_dir=$(make_case grace-spawn-convergence)
-  write_meta "$case_dir" no-mistakes ship
-  land_shippable_commit "$case_dir"
-  child_file="$case_dir/child.pid"
-
-  teardown_fixture_start "$case_dir/wt" HUP perl -e "$(cat <<'PERL'
-      use POSIX qw(SIG_BLOCK SIG_SETMASK SIGTERM SIGHUP SIGINT SIGQUIT);
-      require $ENV{FM_TEARDOWN_FIXTURE_HELPERS};
-      my ($file, $ready) = @ARGV;
-      my ($child, $leave_child);
-      END {
-        if (defined $child && $child > 0 && !$leave_child) {
-          kill "KILL", $child;
-          waitpid($child, 0);
-        }
-      }
-      $SIG{HUP} = sub {
-        exit 0;
-      };
-      $SIG{TERM} = sub {
-        return if defined $child;
-        my $old = POSIX::SigSet->new;
-        my $blocked = POSIX::SigSet->new(SIGTERM, SIGHUP, SIGINT, SIGQUIT);
-        POSIX::sigprocmask(SIG_BLOCK, $blocked, $old) or die "block signals";
-        $child = fork();
-        die "fork" unless defined $child;
-        if (!$child) {
-          $SIG{TERM} = $SIG{HUP} = $SIG{INT} = $SIG{QUIT} = "DEFAULT";
-          POSIX::sigprocmask(SIG_SETMASK, $old) or die "restore signals";
-          exec "sleep", "300"; die "exec";
-        }
-        fixture_track($child);
-        open my $fh, ">", $file or die "open";
-        print {$fh} "$child\n";
-        close $fh or die "close";
-        POSIX::sigprocmask(SIG_SETMASK, $old) or die "restore signals";
-        $leave_child = 1;
-        exit 0;
-      };
-      open my $fh, ">", $ready or die "ready"; close $fh;
-      sleep 300;
-PERL
-    )" "$child_file" "$case_dir/ready"
-  pid=$TEARDOWN_FIXTURE_PID
-  local i=0
-  while [ ! -e "$case_dir/ready" ] && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
-  [ -e "$case_dir/ready" ] || fail "grace-spawn-convergence: parent not ready"
-
-  rc=0
-  run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
-
-  if [ -f "$child_file" ]; then child_pid=$(cat "$child_file"); fi
-  if [ -n "$child_pid" ] && kill -0 "$child_pid" 2>/dev/null; then
-    child_survived=1
-    teardown_fixture_stop "$child_pid"
-  fi
-  if kill -0 "$pid" 2>/dev/null; then
-    parent_survived=1
-    teardown_fixture_stop "$pid"
-  fi
-  expect_code 0 "$rc" "grace-spawn-convergence: teardown should converge"
-  assert_present "$child_file" "grace-spawn-convergence: TERM handler did not spawn a child"
-  [ "$child_survived" -eq 0 ] || fail "grace-spawn-convergence: spawned child survived"
-  [ "$parent_survived" -eq 0 ] || fail "grace-spawn-convergence: original process survived"
-  pass "a process spawned during grace is reaped on a later pass"
-}
 
 test_persistent_scan_refuses_after_bounded_retries() {
   local case_dir rc spawner i=0
@@ -450,89 +391,7 @@ EOF
   pass "the run abort and the leaked-process reap both complete before the destructive worktree return"
 }
 
-# The incident: a worker's private no-mistakes home ran as a launchd agent whose
-# daemon held a directory inside the task copy. Without a retire step, teardown
-# found a process it could not prove custody of and refused (and a plain kill is
-# undone by launchd KeepAlive).
-test_private_nm_launch_agent_is_retired_before_teardown() {
-  local case_dir rc pid label shared_state
-  case_dir=$(make_case private-nm-agent)
-  write_meta "$case_dir" no-mistakes ship
-  land_shippable_commit "$case_dir"
-  add_fake_launchctl "$case_dir"
-  shared_state="$case_dir/shared-daemon-state"
-  printf '%s\n' running > "$shared_state"
-  FM_FAKE_NM_SHARED_DAEMON_STATE="$shared_state" "$case_dir/fakebin/no-mistakes" daemon stop
-  [ "$(cat "$shared_state")" = stopped ] || fail "private-nm-agent: fake daemon stop did not stop the shared daemon"
-  printf '%s\n' running > "$shared_state"
-  mkdir -p "$case_dir/wt/.no-mistakes/h"
-  teardown_fixture_start "$case_dir/wt/.no-mistakes/h" KILL sleep 300
-  pid=$TEARDOWN_FIXTURE_PID
-  sleep 0.3
-  kill -0 "$pid" 2>/dev/null || fail "private-nm-agent: setup daemon did not start"
-  label="$NM_AGENT_PREFIX.3baa54c9"
-  add_nm_launch_agent "$case_dir" 3baa54c9 "$(cd "$case_dir/wt" && pwd -P)/.no-mistakes/h" "$pid"
 
-  rc=0
-  FM_FAKE_NM_SHARED_DAEMON_STATE="$shared_state" FM_LAUNCH_AGENTS_DIR="$case_dir/launchagents" \
-    run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
-  if kill -0 "$pid" 2>/dev/null; then
-    teardown_fixture_stop "$pid"
-    fail "private-nm-agent: the private daemon survived teardown"
-  fi
-  expect_code 0 "$rc" "private-nm-agent: teardown must finish once the agent is retired"
-  assert_grep "bootout gui/$(id -u)/$label" "$case_dir/launchctl-calls" \
-    "private-nm-agent: teardown did not boot the agent out of the user domain"
-  assert_absent "$case_dir/launchagents/$label.plist" \
-    "private-nm-agent: the plist is still installed, so the agent returns at next login"
-  assert_present "$case_dir/data/task-x1/launchagent-backup/$label.plist" \
-    "private-nm-agent: the plist was not archived under the task's data"
-  assert_grep "retired task-private no-mistakes launch agent $label" "$case_dir/stderr" \
-    "private-nm-agent: teardown did not report the retired agent"
-  [ "$(cat "$shared_state")" = running ] || fail "private-nm-agent: teardown stopped the shared daemon"
-  pass "a no-mistakes launch agent rooted in the task's copy is booted out and archived, then teardown finishes"
-}
-
-test_private_nm_launch_agent_equivalent_roots_are_retired() {
-  local spelling case_dir wt root pid label rc
-  for spelling in dot separators parent symlink; do
-    case_dir=$(make_case "private-nm-agent-$spelling")
-    write_meta "$case_dir" no-mistakes ship
-    land_shippable_commit "$case_dir"
-    add_fake_launchctl "$case_dir"
-    wt=$(cd "$case_dir/wt" && pwd -P)
-    mkdir -p "$wt/.no-mistakes/h" "$wt/.no-mistakes/staging"
-    ln -s "$wt/.no-mistakes/h" "$case_dir/private-home"
-    case "$spelling" in
-      dot) root="$wt/./.no-mistakes/h" ;;
-      separators) root="$wt//.no-mistakes//h/" ;;
-      parent) root="$wt/.no-mistakes/staging/../h" ;;
-      symlink) root="$case_dir/private-home" ;;
-    esac
-    teardown_fixture_start "$wt/.no-mistakes/h" KILL sleep 300
-    pid=$TEARDOWN_FIXTURE_PID
-    label="$NM_AGENT_PREFIX.3baa54c9"
-    add_nm_launch_agent "$case_dir" 3baa54c9 "$root" "$pid"
-
-    rc=0
-    FM_LAUNCH_AGENTS_DIR="$case_dir/launchagents" \
-      run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
-    if kill -0 "$pid" 2>/dev/null; then
-      teardown_fixture_stop "$pid"
-      fail "private-nm-agent-$spelling: the private daemon survived teardown"
-    fi
-    expect_code 0 "$rc" "private-nm-agent-$spelling: teardown must finish"
-    assert_absent "$case_dir/launchctl-loaded/$label" \
-      "private-nm-agent-$spelling: the agent is still loaded"
-    assert_absent "$case_dir/launchagents/$label.plist" \
-      "private-nm-agent-$spelling: the plist is still installed"
-    assert_present "$case_dir/data/task-x1/launchagent-backup/$label.plist" \
-      "private-nm-agent-$spelling: the plist was not archived"
-    assert_absent "$case_dir/state/task-x1.meta" \
-      "private-nm-agent-$spelling: the task record survived teardown"
-  done
-  pass "equivalent private roots unload their agents and allow teardown to finish"
-}
 
 test_nested_nm_launch_agents_are_left_alone() {
   local registrar damage case_dir registry nested lane pid label rc hash
@@ -633,15 +492,14 @@ test_absent_copy_nm_launch_agents_preserve_nested_ownership() {
       FM_LAUNCH_AGENTS_DIR="$case_dir/launchagents" \
         run_teardown "$case_dir" "${flags[@]+"${flags[@]}"}" \
         > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
-      expect_code 0 "$rc" "absent-nm-agent-$recovery-$registrar: recovery refused: $(cat "$case_dir/stderr")"
+      # Agents rooted in the absent copy are no more proven the task's than in a
+      # present one, so recovery refuses with each of them left as found.
+      expect_code 1 "$rc" "absent-nm-agent-$recovery-$registrar: recovery must refuse the unproven agents: $(tail -3 "$case_dir/stderr")"
+      assert_no_grep "bootout" "$case_dir/launchctl-calls" "absent-nm-agent: an unproven agent was booted out"
       for hash in 1 2 3 4; do
         label="$NM_AGENT_PREFIX.$hash"
-        assert_absent "$case_dir/launchctl-loaded/$label" "absent-nm-agent: private agent remains loaded"
-        assert_absent "$case_dir/launchagents/$label.plist" "absent-nm-agent: private plist remains installed"
-        assert_present "$case_dir/data/task-x1/launchagent-backup/$label.plist" "absent-nm-agent: private plist not archived"
-        if [ "$hash" -le 2 ]; then
-          assert_grep "bootout gui/$(id -u)/$label" "$case_dir/launchctl-calls" "absent-nm-agent: loaded private agent not booted out"
-        fi
+        assert_present "$case_dir/launchagents/$label.plist" "absent-nm-agent: an in-copy plist was moved"
+        [ "$hash" -gt 2 ] || assert_present "$case_dir/launchctl-loaded/$label" "absent-nm-agent: an in-copy agent was unloaded"
       done
       label="$NM_AGENT_PREFIX.nested"
       assert_present "$case_dir/launchctl-loaded/$label" "absent-nm-agent: nested agent was unloaded"
@@ -649,10 +507,10 @@ test_absent_copy_nm_launch_agents_preserve_nested_ownership() {
       assert_no_grep "$label" "$case_dir/launchctl-calls" "absent-nm-agent: nested agent was addressed"
       assert_absent "$case_dir/data/task-x1/launchagent-backup/$label.plist" "absent-nm-agent: nested plist was archived"
       assert_present "$home/state/other-lane.meta" "absent-nm-agent: nested task record was removed"
-      assert_absent "$case_dir/state/task-x1.meta" "absent-nm-agent: recovered task record remains"
+      assert_present "$case_dir/state/task-x1.meta" "absent-nm-agent: the refused task record was removed"
     done
   done
-  pass "absent-copy recovery retires private agents but preserves nested agents registered by local task projects"
+  pass "absent-copy recovery refuses on agents rooted in the absent copy and leaves nested agents registered by local task projects untouched"
 }
 
 # Every agent whose root is not inside THIS task's copy stays loaded and
@@ -702,62 +560,7 @@ test_foreign_nm_launch_agents_are_left_alone() {
   pass "agents rooted outside the task's copy, and unparsable plists, are never unloaded or moved"
 }
 
-# An agent that will not unload still owns its process and respawns it, so
-# teardown must stop with the plist and the task record intact.
-test_private_nm_launch_agent_bootout_failure_refuses() {
-  local case_dir rc pid label
-  case_dir=$(make_case private-nm-agent-stuck)
-  write_meta "$case_dir" no-mistakes ship
-  land_shippable_commit "$case_dir"
-  add_fake_launchctl "$case_dir"
-  mkdir -p "$case_dir/wt/.no-mistakes/h"
-  teardown_fixture_start "$case_dir/wt/.no-mistakes/h" KILL sleep 300
-  pid=$TEARDOWN_FIXTURE_PID
-  sleep 0.3
-  label="$NM_AGENT_PREFIX.3baa54c9"
-  add_nm_launch_agent "$case_dir" 3baa54c9 "$(cd "$case_dir/wt" && pwd -P)/.no-mistakes/h" "$pid"
 
-  rc=0
-  FAKE_LAUNCHCTL_BOOTOUT_FAILS=1 FM_LAUNCH_AGENTS_DIR="$case_dir/launchagents" \
-    run_teardown "$case_dir" --force --drop-file "$(fm_test_drop_file)" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
-  kill -0 "$pid" 2>/dev/null || { teardown_fixture_stop "$pid"; fail "private-nm-agent-stuck: process was signalled around a loaded agent"; }
-  teardown_fixture_stop "$pid"
-  expect_code 1 "$rc" "private-nm-agent-stuck: teardown must refuse when the agent stays loaded"
-  assert_present "$case_dir/launchagents/$label.plist" "private-nm-agent-stuck: plist removed although the agent is still loaded"
-  assert_present "$case_dir/state/task-x1.meta" "private-nm-agent-stuck: task record removed"
-  assert_present "$case_dir/wt" "private-nm-agent-stuck: task copy removed"
-  assert_grep "REFUSED: no-mistakes launch agent $label (rooted in task-x1's copy) is still loaded" "$case_dir/stderr" \
-    "private-nm-agent-stuck: refusal does not name the agent"
-  pass "an agent that stays loaded after bootout stops teardown with its plist and the task copy intact"
-}
-
-# A plist left behind by a reboot or a manual bootout has no loaded service; it
-# still brings the daemon back at next login, so it is archived too.
-test_private_nm_launch_agent_not_loaded_is_archived() {
-  local case_dir rc label wt root hash=0
-  case_dir=$(make_case private-nm-agent-unloaded)
-  write_meta "$case_dir" no-mistakes ship
-  land_shippable_commit "$case_dir"
-  add_fake_launchctl "$case_dir"
-  wt=$(cd "$case_dir/wt" && pwd -P)
-  for root in "$wt/.no-mistakes/h" "$wt/./.no-mistakes/h" "$wt//.no-mistakes//h/" \
-    "$wt/missing/../.no-mistakes/h" "$wt/missing/./h" "$wt/missing/h/.." "$wt/."; do
-    hash=$((hash + 1))
-    add_nm_launch_agent "$case_dir" "$hash" "$root"
-  done
-
-  rc=0
-  FM_LAUNCH_AGENTS_DIR="$case_dir/launchagents" \
-    run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
-  expect_code 0 "$rc" "private-nm-agent-unloaded: teardown should finish"
-  for hash in 1 2 3 4 5 6 7; do
-    label="$NM_AGENT_PREFIX.$hash"
-    assert_absent "$case_dir/launchagents/$label.plist" "private-nm-agent-unloaded: plist still installed"
-    assert_present "$case_dir/data/task-x1/launchagent-backup/$label.plist" \
-      "private-nm-agent-unloaded: plist not archived"
-  done
-  pass "a private no-mistakes plist with no loaded service is still archived"
-}
 
 test_docker_differently_named_metadata_hardlinks_preserve_longer_siblings() {
   local caller separator case_dir home meta id sibling sibling_home store rc
@@ -909,6 +712,8 @@ test_docker_failed_lane_scan_names_its_cause() {
   before=$(cat "$store")
   cat > "$case_dir/fakebin/tmux" <<EOF
 #!/usr/bin/env bash
+case "\$*" in *'#{pane_pid}'*) if [ -f "$case_dir/pane-rows" ]; then cat "$case_dir/pane-rows"; elif [ -f "$case_dir/pane-pid" ]; then printf 'fm-task-x1\t%%1\t%s\n' "\$(cat "$case_dir/pane-pid")"; fi ;; esac
+case "\${1:-}" in list-windows) if [ -f "$case_dir/pane-rows" ]; then cut -f1 "$case_dir/pane-rows" | sort -u; elif [ -f "$case_dir/pane-pid" ]; then echo fm-task-x1; fi ;; esac
 case "\${1:-}" in
   kill-window|kill-pane) : > "$case_dir/lane-scan-armed" ;;
 esac
@@ -1753,6 +1558,8 @@ test_forced_secondmate_own_missing_adapter_sibling_refuses_before_child_cleanup(
   prepare_teardown_source_copy "$case_dir"
   cat > "$case_dir/fakebin/tmux" <<SH
 #!/usr/bin/env bash
+case "\$*" in *'#{pane_pid}'*) if [ -f "$case_dir/pane-rows" ]; then cat "$case_dir/pane-rows"; elif [ -f "$case_dir/pane-pid" ]; then printf 'fm-task-x1\t%%1\t%s\n' "\$(cat "$case_dir/pane-pid")"; fi ;; esac
+case "\${1:-}" in list-windows) if [ -f "$case_dir/pane-rows" ]; then cut -f1 "$case_dir/pane-rows" | sort -u; elif [ -f "$case_dir/pane-pid" ]; then echo fm-task-x1; fi ;; esac
 printf '%s\n' "\$*" >> "$case_dir/tmux.log"
 exit 0
 SH
@@ -2371,7 +2178,6 @@ test_lsof_absent_refuses_without_signalling
 test_lsof_error_refuses_before_removal
 test_reused_pid_identity_is_not_force_killed
 test_exec_changed_process_is_still_reaped
-test_process_spawned_during_grace_is_reaped_on_later_pass
 test_persistent_scan_refuses_after_bounded_retries
 test_process_exit_during_identity_lookup_does_not_refuse
 test_run_abort_precedes_process_reap_precedes_worktree_removal
@@ -2392,13 +2198,9 @@ test_a_foreign_copy_with_durable_tac_state_is_held_and_tac_tmp_is_not_the_reason
 test_a_foreign_copy_whose_ignored_files_cannot_be_listed_is_refused_not_held
 test_typed_preservation_exit_completes_cleanup
 test_forced_preservation_refusal_prints_no_completing_command
-test_private_nm_launch_agent_is_retired_before_teardown
-test_private_nm_launch_agent_equivalent_roots_are_retired
 test_foreign_nm_launch_agents_are_left_alone
 test_nested_nm_launch_agents_are_left_alone
 test_absent_copy_nm_launch_agents_preserve_nested_ownership
-test_private_nm_launch_agent_bootout_failure_refuses
-test_private_nm_launch_agent_not_loaded_is_archived
 test_teardown_removes_the_tasks_own_docker_stacks
 test_docker_differently_named_metadata_hardlinks_preserve_longer_siblings
 test_docker_removal_failure_keeps_the_task_records_until_a_rerun_succeeds

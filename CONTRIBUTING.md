@@ -44,9 +44,13 @@ Add required status checks with `strict_required_status_checks_policy: false`; a
 Bind the checks to the GitHub Actions app already producing them, rather than accepting the same context from any integration.
 No new app installation or manual runner setup is needed for that setting.
 
-Require the actual job contexts: `Lint 1` through `Lint 3`, `Test coverage guard`, `Repo invariants`, `Stock macOS Bash snapshot compatibility`, `Behavior portable parallel 1`, `Behavior portable parallel 2`, `Behavior portable family-parallel 1` through `Behavior portable family-parallel 8`, `Behavior portable serial 1` through `Behavior portable serial 12`, `Behavior tests (Herdr 1)` through `Behavior tests (Herdr 3)`, `Behavior timing aggregate`, and `PR must be raised via no-mistakes`.
-The last name is the compliance job context, not its workflow title; its existing automation exceptions remain unchanged.
-The timing aggregate is not a substitute for individual jobs because it can succeed while collecting evidence from a failed run.
+Require exactly two job contexts: `CI gate` and `PR must be raised via no-mistakes`.
+`CI gate` needs every other `ci.yml` job, runs even when they fail, and fails when any of them failed or was cancelled, when `Test coverage guard` or `Repo invariants` did not succeed, when neither `Lint (PR changed)` nor every `Lint` partition succeeded, or when neither `Behavior tests (PR changed)` nor every full portable lane succeeded.
+Ordinary PRs run the changed-file gate (`Lint (PR changed)` and `Behavior tests (PR changed)`, plus the Herdr shards when Herdr suites are selected and stock macOS Bash when shell files change).
+Pushes to `main`, `workflow_dispatch`, and PRs that carry the `full-ci` label, touch core CI or runner files, select more than sixty portable tests, or whose whole changed-test run (`bin/fm-test-run.sh --modeled-lane-ms`: every concurrent phase plus the serial tail) models past 35 minutes run the complete suite instead.
+Adding the `full-ci` label alone starts no run; push a commit or re-open the PR to apply it.
+Do not require the per-lane contexts, because a lane that the chosen scope skips never reports.
+The `PR must be raised via no-mistakes` name is the compliance job context, not its workflow title; its existing automation exceptions remain unchanged.
 
 Apply the approved rule change only after the corresponding workflow is green and landed, confirming exact names and the Actions integration id from real checks first.
 Snapshot the current ruleset, amend that same rule with the authenticated GitHub API or settings UI, and read back both the ruleset and effective branch rules.
@@ -71,7 +75,7 @@ Coordinate any workflow rollback with its required-check names so a retired chec
   Test scripts and helpers in `tests/` are plain bash too.
   Teardown real-process regressions in `tests/fm-teardown-cleanup.test.sh` and `tests/fm-teardown-docker.test.sh` use the suite-local fixture helpers in `tests/fm-teardown-helpers.sh`; preserve their identity-checked cleanup, replacement-readiness synchronization, audit-collection exit/live-failure controls, and exempt-retry close-replay checks when extending those cases.
   `bin/fm-lint.sh` must pass: it is the single owner of the lint definition (the shellcheck file set, config, pinned shellcheck version, pinned actionlint workflow lint, and the backend-purity check rejecting direct Beads CLI calls in core `bin/` scripts).
-  CI checks its full canonical partitions and reuses the successful-result cache only through its explicit `FM_LINT_ALLOW_CI_CACHE=1` opt-in; the no-mistakes pre-push gate uses the context-selected default.
+  CI checks its full canonical partitions on `main` and full-CI PRs, and uses `bin/fm-lint.sh --changed-base HEAD^1` for ordinary PR fast-gate runs, reusing the successful-result cache only through its explicit `FM_LINT_ALLOW_CI_CACHE=1` opt-in; the no-mistakes pre-push gate uses the context-selected default.
   `docs/fm-test-portable-shards.md` owns partition verification and performance evidence.
   Its header and `--help` output own the exact local lint modes, dependency selection, cache behavior, and analysis flags.
   A malformed `.github/workflows/*.yml`, including a self-broken `ci.yml`, fails that local lint path before merge because a broken workflow cannot report its own breakage.
