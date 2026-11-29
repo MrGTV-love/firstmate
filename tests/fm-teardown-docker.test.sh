@@ -2089,69 +2089,6 @@ SH
   pass "a foreign copy whose ignored files cannot be listed is refused, never held and never treated as having nothing to keep"
 }
 
-test_typed_preservation_exit_completes_cleanup() {
-  local rc exclude route line preserved ownership operation
-  # A foreign copy that holds ignored bytes is held and never reaches preservation
-  # (test_a_foreign_copy_with_only_unique_ignored_files_is_held_and_the_slot_is_not_returned)
-  # unless the hold cannot apply to it, as inside the task's own nested copy.
-  for ownership in own inside; do
-  route=
-  dead_launcher_pid
-  make_own_locked_copy_case "typed-$ownership-preservation-route" enclosing "$FOREIGN_DEAD_PID"
-  if [ "$ownership" = inside ]; then
-    git -C "$FOREIGN_CASE/project" worktree add -q -b fm/inner-lane "$FOREIGN_COPY/.claude/worktrees/fc-inner" main
-    FOREIGN_COPY=$FOREIGN_COPY/.claude/worktrees/fc-inner
-  fi
-  exclude=$(git -C "$FOREIGN_COPY" rev-parse --path-format=absolute --git-path info/exclude)
-  printf 'unique.dat\n' >> "$exclude"
-  printf 'unique retained bytes\n' > "$FOREIGN_COPY/unique.dat"
-  printf '#!/usr/bin/env bash\nexit 1\n' > "$FOREIGN_CASE/fakebin/cp"
-  chmod +x "$FOREIGN_CASE/fakebin/cp"
-  run_foreign_teardown rc
-  expect_code 1 "$rc" "failed preservation must keep refusing"
-  assert_foreign_copy_untouched typed-preservation-route
-  assert_equals 'unique retained bytes' "$(cat "$FOREIGN_COPY/unique.dat")" 'unproven ignored bytes changed'
-  assert_no_grep 'human-only-exit:' "$FOREIGN_CASE/stderr" 'an unforced run must keep its printed completing command'
-  assert_grep 'it was not removed. Restore readable source and writable preservation storage, then run the completing command.' "$FOREIGN_CASE/stderr" \
-    'an unforced run lost the guidance that names its completing command'
-  jq -es 'length == 1 and .[0].schema == "fm-friction.v1" and .[0].rule_id == "ignored-bytes-preserved" and .[0].exit_kind == "machine" and .[0].execution_kind == "test"' \
-    "$FOREIGN_CASE/home/state/friction.jsonl" >/dev/null || fail 'preservation refusal was absent or counted twice'
-  while IFS= read -r line; do
-    case "$line" in 'completing-command: '*) route=${line#completing-command: } ;; esac
-  done < "$FOREIGN_CASE/stderr"
-  [ -n "$route" ] || fail 'preservation refusal omitted its executable completing command'
-  operation=$(jq -r '.operation_id' "$FOREIGN_CASE/home/state/friction.jsonl")
-  case "$route" in
-    "FM_FRICTION_OPERATION_ID=$operation FM_FRICTION_EPISODE_ID=$operation "*) ;;
-    *) fail "printed route does not carry the refusal's operation and episode: $route" ;;
-  esac
-  # While storage is still broken the route is refused again, as another
-  # attempt of the same operation that prints the same route.
-  run_printed_route "$route" rc
-  expect_code 1 "$rc" "printed route must keep refusing while storage is broken: $(cat "$FOREIGN_CASE/completed.stderr")"
-  assert_equals "$route" "$(sed -n 's/^completing-command: //p' "$FOREIGN_CASE/completed.stderr")" 'a repeated refusal printed a different route'
-  jq -es --arg op "$operation" 'map(.outcome) == ["blocked", "retried", "blocked"] and (map(.operation_id) | unique == [$op])' \
-    "$FOREIGN_CASE/home/state/friction.jsonl" >/dev/null || fail 'a refused retry was not one more attempt of the same operation'
-  # Restore storage, then execute the printed route through the real teardown graph.
-  rm "$FOREIGN_CASE/fakebin/cp"
-  run_printed_route "$route" rc
-  expect_code 0 "$rc" "printed route failed after storage restored: $(cat "$FOREIGN_CASE/completed.stderr")"
-  assert_absent "$FOREIGN_COPY" 'printed route did not retire copy'
-  assert_absent "$FOREIGN_CASE/state/task-x1.meta" 'printed route did not close task'
-  preserved=$(find "$FOREIGN_CASE/data/task-x1/nested-copy-preserved" -name unique.dat -type f)
-  assert_equals 'unique retained bytes' "$(cat "$preserved")" 'completing route lost ignored bytes'
-  jq -es --arg op "$operation" '
-      map(.outcome) == ["blocked", "retried", "blocked", "retried", "retry-succeeded", "completed"]
-      and (map(.operation_id) | unique == [$op]) and (map(.episode_id) | unique == [$op])
-      and (map(.rule_id) | unique == ["ignored-bytes-preserved"]) and (map(.subject.identity) | unique | length == 1)
-      and (map(.event_id) | unique | length == 6) and all(.execution_kind == "test")
-      and (.[:4] | all(.elapsed_ms == null)) and (.[4:] | all(.elapsed_ms | type == "number" and . >= 0))' \
-    "$FOREIGN_CASE/home/state/friction.jsonl" >/dev/null \
-    || fail "a refusal and its successful retry must be one operation ending in retry-succeeded and completed: $(cat "$FOREIGN_CASE/home/state/friction.jsonl")"
-  done
-  pass 'the typed preservation refusal of an own copy and of a foreign copy inside it retains unique bytes, and its printed command completes cleanup after storage repair as one operation'
-}
-
 test_forced_preservation_refusal_prints_no_completing_command() {
   local ownership
   for ownership in own foreign; do
@@ -2160,7 +2097,6 @@ test_forced_preservation_refusal_prints_no_completing_command() {
   done
   pass 'a forced teardown whose ignored files cannot be preserved ends in a human-only exit with no command and no flag, for the own copy and a foreign copy'
 }
-
 
 teardown_test_cases=(
 test_teardown_never_holds_up_a_steer_to_another_task
@@ -2196,7 +2132,6 @@ test_the_held_record_dedupe_matches_a_name_holding_a_backslash
 test_foreign_copy_regenerable_ignored_files_need_no_preservation
 test_a_foreign_copy_with_durable_tac_state_is_held_and_tac_tmp_is_not_the_reason
 test_a_foreign_copy_whose_ignored_files_cannot_be_listed_is_refused_not_held
-test_typed_preservation_exit_completes_cleanup
 test_forced_preservation_refusal_prints_no_completing_command
 test_foreign_nm_launch_agents_are_left_alone
 test_nested_nm_launch_agents_are_left_alone

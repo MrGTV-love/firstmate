@@ -23,261 +23,9 @@ fm_git_identity
 # Sets W, HOMED, TH, SLOT, FAKEBIN for a fresh world: a Firstmate home, a
 # Treehouse root with one pool slot whose clone has a local bare origin, and the
 # fake tools every case runs against.
-make_world() {  # <name>
-  W="$TMP_ROOT/$1"
-  HOMED="$W/home"
-  TH="$W/th"
-  SLOT="$TH/pool1/1/repo"
-  FAKEBIN="$W/fakebin"
-  mkdir -p "$HOMED/state" "$HOMED/config" "$HOMED/data" "$TH/pool1/1" "$FAKEBIN"
-  fm_git_init_commit "$SLOT"
-  fm_git_add_origin "$SLOT" "$W/origin.git"
-  git -C "$SLOT" fetch -q origin
-  printf '{"worktrees":[{"name":"1","path":"%s"}]}\n' "$SLOT" > "$TH/pool1/treehouse-state.json"
-  : > "$W/du-table"
-  install_fakes
-}
+# shellcheck source=tests/fm-copy-sweep-helpers.sh
+. "$(dirname "${BASH_SOURCE[0]}")/fm-copy-sweep-helpers.sh"
 
-install_fakes() {
-  cat > "$FAKEBIN/lsof" <<'EOF'
-#!/usr/bin/env bash
-[ -z "${FAKE_LSOF_SLEEP:-}" ] || sleep "$FAKE_LSOF_SLEEP"
-[ -n "${FAKE_LSOF_CWD:-}" ] || exit 0
-printf 'p4242\nfcwd\nn%s\n' "$FAKE_LSOF_CWD"
-EOF
-  cat > "$FAKEBIN/uptime" <<'EOF'
-#!/usr/bin/env bash
-if [ "${FAKE_UPTIME_STYLE:-mac}" = linux ]; then
-  printf ' 10:00:00 up 1 day,  1 user,  load average: %s, 1.00, 1.00\n' "${FAKE_LOAD:-0.50}"
-else
-  printf '10:00  up 1 day,  1 user,  load averages: %s 1.00 1.00\n' "${FAKE_LOAD:-0.50}"
-fi
-EOF
-  cat > "$FAKEBIN/nice" <<'EOF'
-#!/usr/bin/env bash
-printf '%s\n' "$*" >> "$FAKE_NICE_LOG"
-[ "$1" = -n ] && [ "$2" = 20 ] || exit 99
-shift 2
-exec "$@"
-EOF
-  cat > "$FAKEBIN/du" <<'EOF'
-#!/usr/bin/env bash
-path=${*: -1}
-mkdir -p "$FAKE_DU_ACTIVE"
-: > "$FAKE_DU_ACTIVE/$$"
-find "$FAKE_DU_ACTIVE" -type f | wc -l | tr -d ' ' >> "$FAKE_DU_LOG.conc"
-# FAKE_DU_HANG_AFTER=<n>: finish the first n calls at once, then hang past the bound.
-if [ -n "${FAKE_DU_HANG_AFTER:-}" ]; then
-  finished=0
-  [ ! -f "$FAKE_DU_LOG" ] || finished=$(wc -l < "$FAKE_DU_LOG" | tr -d ' ')
-  [ "$finished" -lt "$FAKE_DU_HANG_AFTER" ] || sleep 30
-else
-  sleep 0.05
-fi
-rm -f "$FAKE_DU_ACTIVE/$$"
-printf '%s\n' "$path" >> "$FAKE_DU_LOG"
-kib=$(awk -F '\t' -v p="$path" '$1 == p { print $2 }' "$FAKE_DU_TABLE")
-case "$path" in */nested-copy-preserved|*/nested-copy-preserved/*) kib=${kib:-${FAKE_DU_PRESERVED_KIB:-}} ;; esac
-printf '%s\t%s\n' "${kib:-100}" "$path"
-EOF
-  cat > "$FAKEBIN/git" <<'EOF'
-#!/usr/bin/env bash
-if [ "${FAKE_DRIVER:-0}" = 1 ]; then
-  printf '%s\n' "$*" >> "$FAKE_GIT_LOG.driver"
-else
-  printf '%s\n' "$*" >> "$FAKE_GIT_LOG"
-fi
-case " $* " in
-  *" worktree list "*)
-    [ -z "${FAKE_GIT_FAIL_LIST:-}" ] || exit 128
-    if [ -n "${FAKE_GIT_FAIL_LIST_AFTER:-}" ]; then
-      count=$(cat "$FAKE_GIT_LOG.list-count" 2>/dev/null || printf 0)
-      count=$((count + 1))
-      printf '%s\n' "$count" > "$FAKE_GIT_LOG.list-count"
-      [ "$count" -le "$FAKE_GIT_FAIL_LIST_AFTER" ] || exit 128
-    fi
-    if [ -n "${FAKE_GIT_FAIL_LIST_FILE:-}" ] && [ -f "$FAKE_GIT_FAIL_LIST_FILE" ]; then
-      exit 128
-    fi
-    if [ -n "${FAKE_GIT_PARTIAL_LIST_FILE:-}" ] && [ -f "$FAKE_GIT_PARTIAL_LIST_FILE" ]; then
-      copy=$(cat "$FAKE_GIT_PARTIAL_LIST_FILE")
-      rm -f "$FAKE_GIT_PARTIAL_LIST_FILE"
-      printf '%s\n' "$copy" >> "$FAKE_GIT_PARTIAL_LIST_FILE.log"
-      printf 'worktree %s\0' "$copy"
-      exit 128
-    fi
-    ;;
-  *" worktree remove "*)
-    if [ -n "${FAKE_GIT_FAIL_REMOVE:-}" ]; then
-      echo "fatal: injected failure" >&2
-      exit 1
-    fi
-    ;;
-  *" status "*)
-    [ -z "${FAKE_GIT_SLEEP_STATUS:-}" ] || sleep "$FAKE_GIT_SLEEP_STATUS"
-    ;;
-  *" rev-parse --git-dir "*)
-    [ -z "${FAKE_GIT_SLEEP_ENUM:-}" ] || sleep "$FAKE_GIT_SLEEP_ENUM"
-    ;;
-  *" rev-parse --show-toplevel "*)
-    [ -z "${FAKE_GIT_SLEEP_HOME:-}" ] || sleep "$FAKE_GIT_SLEEP_HOME"
-    ;;
-  *" rev-parse HEAD "*)
-    [ -z "${FAKE_GIT_HEAD_HOOK:-}" ] || bash "$FAKE_GIT_HEAD_HOOK" "$@"
-    ;;
-  *" rev-parse --absolute-git-dir "*)
-    [ -z "${FAKE_GIT_SLEEP_ABSDIR:-}" ] || sleep "$FAKE_GIT_SLEEP_ABSDIR"
-    ;;
-  *" ls-files "*)
-    if [ -n "${FAKE_GIT_FAIL_LSFILES:-}" ]; then
-      echo "fatal: injected ls-files failure" >&2
-      exit 128
-    fi
-    ;;
-esac
-exec "$FAKE_REAL_GIT" "$@"
-EOF
-  cat > "$FAKEBIN/rm" <<'EOF'
-#!/usr/bin/env bash
-printf '%s\n' "$*" >> "$FAKE_RM_LOG"
-exec "$FAKE_REAL_RM" "$@"
-EOF
-  cat > "$FAKEBIN/treehouse" <<'EOF'
-#!/usr/bin/env bash
-printf '%s\n' "$*" >> "$FAKE_TREEHOUSE_LOG"
-exit 0
-EOF
-  chmod +x "$FAKEBIN"/*
-}
-
-# Replaces the calling subshell with the sweep in the current world, so $! of a
-# backgrounded `( sweep_cmd ... ) &` is the sweep's own pid.
-sweep_cmd() {
-  exec env -u FM_ROOT_OVERRIDE -u FM_STATE_OVERRIDE -u FM_CONFIG_OVERRIDE -u FM_DATA_OVERRIDE \
-    PATH="$FAKEBIN:$ORIGINAL_PATH" FAKE_REAL_GIT="$REAL_GIT" FAKE_REAL_RM="$REAL_RM" \
-    FM_HOME="$HOMED" FM_COPY_SWEEP_TREEHOUSE_ROOT="$TH" \
-    FAKE_DU_TABLE="$W/du-table" FAKE_DU_LOG="$W/du.log" FAKE_DU_ACTIVE="$W/du-active" \
-    FAKE_NICE_LOG="$W/nice.log" FAKE_GIT_LOG="$W/git.log" FAKE_RM_LOG="$W/rm.log" \
-    FAKE_TREEHOUSE_LOG="$W/treehouse.log" \
-    "$SWEEP" "$@"
-}
-
-# Runs the sweep in the current world; sets OUT and RC.
-run_sweep() {
-  RC=0
-  OUT=$( ( sweep_cmd "$@" ) 2>&1) || RC=$?
-  sweep_observe "$@"
-}
-
-# With FM_RETAINED_EVIDENCE=<file>, one line per sweep run, written by the run itself:
-# the form (report or --apply), exit status, the class the sweep gave the nested copy
-# named "locked", whether that copy is still on disk and registered, the closeout
-# driver's call count, this home's retention receipts (count and a hash of their
-# bytes), other homes' receipts (count and hash), and whether the run listed a
-# RECEIPT-CLEARED line. Nothing here changes what a test asserts.
-sweep_observe() {
-  [ -n "${FM_RETAINED_EVIDENCE:-}" ] || return 0
-  local fn test_name=unknown form=report arg calls=0 mine others copy class present registered cleared=no
-  for fn in "${FUNCNAME[@]}"; do
-    case "$fn" in test_*) test_name=$fn; break ;; esac
-  done
-  for arg in "$@"; do [ "$arg" != --apply ] || form=apply; done
-  copy=$SLOT/.claude/worktrees/locked
-  class=$(printf '%s\n' "$OUT" | awk -F '\t' -v p="$copy" '$3 == p { print $1 }' | head -n 1)
-  present=gone; [ ! -e "$copy" ] || present=present
-  registered=no; git -C "$SLOT" worktree list --porcelain 2>/dev/null | grep -qxF "worktree $copy" && registered=yes
-  [ ! -e "$W/closeout.log" ] || calls=$(wc -l < "$W/closeout.log" | tr -d ' ')
-  mine="$(find "$HOMED/data/copy-sweep/retained" -type f 2>/dev/null | wc -l | tr -d ' ') sha256=$(find "$HOMED/data/copy-sweep/retained" -type f -exec shasum -a 256 {} + 2>/dev/null | awk '{print $1}' | LC_ALL=C sort | shasum -a 256 | cut -c1-16)"
-  others="$(find "$W"/lane-*/data/copy-sweep/retained -type f 2>/dev/null | wc -l | tr -d ' ') sha256=$(find "$W"/lane-*/data/copy-sweep/retained -type f -exec shasum -a 256 {} + 2>/dev/null | awk '{print $1}' | LC_ALL=C sort | shasum -a 256 | cut -c1-16)"
-  case "$OUT" in *RECEIPT-CLEARED*) cleared=yes ;; esac
-  printf '%s | case=%s | form=%s | exit=%s | class=%s | copy=%s registered=%s | driver-calls=%s | own-receipts=%s | other-home-receipts=%s | receipt-cleared=%s\n' \
-    "$test_name" "${W##*/}" "$form" "$RC" "${class:-none}" "$present" "$registered" "$calls" "$mine" "$others" "$cleared" >> "$FM_RETAINED_EVIDENCE"
-  return 0
-}
-
-# add_copy <name>: a nested copy of the slot on branch fm/<name>, one commit,
-# pushed to the origin: clean, on a remote, nobody's.
-add_copy() {
-  local name=$1 copy="$SLOT/.claude/worktrees/$1"
-  git -C "$SLOT" worktree add -q -b "fm/$name" "$copy"
-  printf '%s\n' "$name" > "$copy/$name.txt"
-  git -C "$copy" add "$name.txt"
-  git -C "$copy" commit -qm "$name"
-  git -C "$copy" push -q origin "fm/$name"
-}
-
-copy_path() { printf '%s\n' "$SLOT/.claude/worktrees/$1"; }
-
-# A file listing and the sha256 of every file, so "byte-identical" is literal.
-snap() {  # <dir>
-  local dir=$1
-  (
-    cd "$dir" || exit 1
-    find . -print | LC_ALL=C sort
-    find . -type f -print0 | LC_ALL=C sort -z | xargs -0 shasum -a 256
-  )
-}
-
-class_of() {  # <name> -> class of nested copy <name> in $OUT
-  printf '%s\n' "$OUT" | awk -F '\t' -v p="$(copy_path "$1")" '$3 == p { print $1 }'
-}
-
-assert_class() {  # <name> <class>
-  local got
-  got=$(class_of "$1")
-  [ "$got" = "$2" ] || fail "copy $1 should be $2, got '${got:-none}': $OUT"
-}
-
-registered() {  # <name> -> 0 when the slot still registers the copy
-  git -C "$SLOT" worktree list --porcelain | grep -qxF "worktree $(copy_path "$1")"
-}
-
-du_calls() { [ -f "$W/du.log" ] && wc -l < "$W/du.log" | tr -d ' ' || printf '0\n'; }
-
-# The classes the matrix needs, one copy of each.
-make_matrix() {  # <name>
-  make_world "$1"
-  add_copy reap
-  add_copy dirty
-  printf 'scratch\n' > "$(copy_path dirty)/untracked.txt"
-  add_copy unpushed
-  git -C "$SLOT" worktree add -q -b fm/unpushed-extra "$SLOT/.claude/worktrees/unpushed2"
-  printf 'x\n' > "$SLOT/.claude/worktrees/unpushed2/local.txt"
-  git -C "$SLOT/.claude/worktrees/unpushed2" add local.txt
-  git -C "$SLOT/.claude/worktrees/unpushed2" commit -qm local-only
-  printf 'y\n' > "$(copy_path unpushed)/local.txt"
-  git -C "$(copy_path unpushed)" add local.txt
-  git -C "$(copy_path unpushed)" commit -qm local-only
-  add_copy live
-  fm_write_meta "$HOMED/state/live-task.meta" "worktree=$(copy_path live)" "kind=ship"
-  add_copy orphan
-  printf 'garbage\n' > "$(copy_path orphan)/.git"
-  add_copy locked
-  git -C "$SLOT" worktree lock --reason 'vernant-session-active owner=launcher:999999 launcher=999999' "$(copy_path locked)"
-  add_copy proc
-}
-
-take_snapshots() {  # <suffix> <names...>
-  local suffix=$1 name
-  shift
-  for name in "$@"; do
-    snap "$(copy_path "$name")" > "$W/snap-$name-$suffix"
-    local admin
-    admin=$(git -C "$(copy_path "$name")" rev-parse --absolute-git-dir 2>/dev/null) || admin=
-    if [ -n "$admin" ] && [ -f "$admin/locked" ]; then
-      shasum -a 256 "$admin/locked" >> "$W/snap-$name-$suffix"
-    fi
-  done
-}
-
-assert_untouched() {  # <names...>: before and after snapshots match
-  local name
-  for name in "$@"; do
-    cmp -s "$W/snap-$name-before" "$W/snap-$name-after" \
-      || fail "copy $name is no longer byte-identical: $(diff "$W/snap-$name-before" "$W/snap-$name-after" | head -5)"
-    registered "$name" || fail "copy $name is no longer registered with its clone"
-  done
-}
 
 HELD_NAMES=(dirty unpushed unpushed2 live orphan locked proc)
 
@@ -480,11 +228,84 @@ test_unreadable_registration_is_reported_without_walking_for_copies() {
   add_copy nested
   fm_write_meta "$HOMED/state/owner.meta" "worktree=$SLOT" 'kind=ship'
   FAKE_GIT_FAIL_LIST=1 run_sweep
-  assert_contains "$OUT" "clone $SLOT was not read: its registered worktrees cannot be listed" 'enumeration failure was silently treated as no copies'
+  assert_contains "$OUT" "clone $SLOT was not read: its worktree registration list could not be read" 'enumeration failure was silently treated as no copies'
   assert_not_contains "$OUT" 'HELD-LIVE-TASK nested copies=' 'failed enumeration invented a live copy'
   [ "$(du_calls)" = 0 ] || fail 'failed enumeration walked the directory and measured a copy'
   registered nested || fail 'unreadable enumeration changed a registration'
   pass 'unreadable registered-worktree enumeration reports the gap without a directory-walk fallback'
+}
+
+# git leaves out a registration it cannot read and still exits 0, so a clone whose registration is a
+# link to nothing lists one copy fewer and looks complete. The sweep does not take that list for the
+# clone's registrations: it reads nothing from the clone, removes no copy of it, and names the
+# registration it could not read. With the registration readable the same sweep reaps the clean copy.
+test_a_registration_held_by_a_link_to_nothing_keeps_every_copy_of_its_clone() {
+  local store list rc=0
+  make_world link-held-registration
+  add_copy reap
+  add_copy hidden
+  store=$SLOT/.git/worktrees
+  mv "$store/hidden/gitdir" "$W/hidden-gitdir.saved"
+  ln -s "$W/no-such-target" "$store/hidden/gitdir"
+  [ -L "$store/hidden/gitdir" ] && [ ! -e "$store/hidden/gitdir" ] || fail 'the fixture did not make the registration a link to nothing'
+  list=$(git -C "$SLOT" worktree list --porcelain 2>/dev/null) || rc=$?
+  [ "$rc" = 0 ] || fail "the fixture does not bite: git exited $rc"
+  printf '%s\n' "$list" | grep -qxF "worktree $(copy_path reap)" || fail 'the fixture does not bite: git lost the readable registration too'
+  printf '%s\n' "$list" | grep -qxF "worktree $(copy_path hidden)" && fail 'the fixture does not bite: git still lists the hidden registration'
+  run_sweep --apply
+  [ "$RC" = 0 ] || fail "link-held registration: apply failed ($RC): $OUT"
+  assert_contains "$OUT" "clone $SLOT was not read: its worktree registration list could not be read (registration " 'a clone with an unreadable registration was read'
+  assert_contains "$OUT" '.git/worktrees/hidden/gitdir cannot be read)' 'the sweep did not name the registration it could not read'
+  assert_not_contains "$OUT" "REMOVED"$'\t' 'a copy of a clone with an unreadable registration was removed'
+  [ -e "$(copy_path reap)" ] || fail 'the clean copy of a clone with an unreadable registration was removed'
+  registered reap || fail 'the clean copy of a clone with an unreadable registration was unregistered'
+  mv -f "$W/hidden-gitdir.saved" "$store/hidden/gitdir"
+  run_sweep --apply
+  [ "$RC" = 0 ] || fail "readable registration: apply failed ($RC): $OUT"
+  assert_contains "$OUT" "REMOVED"$'\t'"$(copy_path reap)" 'with the registration readable the clean copy was not reaped'
+  pass 'a registration held by a link to nothing keeps every copy of its clone and is named, and a readable one lets the clean copy go'
+}
+
+# A registration whose name begins with a dot is read like any other: held by a link to nothing, it keeps every
+# copy of its clone and the sweep names it.
+test_a_dot_named_registration_held_by_a_link_to_nothing_keeps_every_copy_of_its_clone() {
+  local store name list rc
+  for name in .ghost ..ghost; do
+    make_world "dot-registration-$name"
+    add_copy reap
+    store=$SLOT/.git/worktrees
+    mkdir -p "$store/$name"
+    ln -s "$W/no-such-target" "$store/$name/gitdir"
+    [ -L "$store/$name/gitdir" ] && [ ! -e "$store/$name/gitdir" ] || fail "$name: the fixture did not make the registration a link to nothing"
+    rc=0
+    list=$(git -C "$SLOT" worktree list --porcelain 2>/dev/null) || rc=$?
+    [ "$rc" = 0 ] || fail "$name: the fixture does not bite: git exited $rc"
+    printf '%s\n' "$list" | grep -qxF "worktree $(copy_path reap)" || fail "$name: the fixture does not bite: git lost the readable registration"
+    run_sweep --apply
+    [ "$RC" = 0 ] || fail "$name: apply failed ($RC): $OUT"
+    assert_contains "$OUT" "clone $SLOT was not read: its worktree registration list could not be read (registration " "$name: a clone with an unreadable registration was read"
+    assert_contains "$OUT" ".git/worktrees/$name/gitdir cannot be read)" "$name: the sweep did not name the registration it could not read"
+    assert_not_contains "$OUT" "REMOVED"$'\t' "$name: a copy of a clone with an unreadable registration was removed"
+    [ -e "$(copy_path reap)" ] || fail "$name: the clean copy of such a clone was removed"
+    registered reap || fail "$name: the clean copy of such a clone was unregistered"
+  done
+  pass 'a dot-named registration held by a link to nothing keeps every copy of its clone and is named'
+}
+
+# A git whose `worktree list` prints one nested path and then fails, with every registration readable, is a
+# list that could not be read: the sweep reads nothing from the clone and names no registration.
+test_a_listing_that_fails_after_partial_output_names_no_registration() {
+  make_world partial-listing
+  add_copy reap
+  printf '%s\n' "$(copy_path reap)" > "$W/partial-list"
+  FAKE_GIT_PARTIAL_LIST_FILE="$W/partial-list" run_sweep --apply
+  [ "$RC" = 0 ] || fail "partial listing: apply failed ($RC): $OUT"
+  assert_present "$W/partial-list.log" 'the git stand-in did not print its partial listing'
+  assert_contains "$OUT" "clone $SLOT was not read: its worktree registration list could not be read" 'a listing that failed was read'
+  assert_not_contains "$OUT" '(registration ' 'the sweep named a registration the scan found readable'
+  assert_not_contains "$OUT" "REMOVED"$'\t' 'a copy of a clone whose listing failed was removed'
+  registered reap || fail 'the copy of a clone whose listing failed was unregistered'
+  pass 'a listing that fails after partial output keeps every copy and names no registration'
 }
 
 test_apply_removes_only_the_reapable_copy() {
@@ -861,7 +682,7 @@ test_failed_nested_registration_proof_holds_copy() {
   before=$(shasum -a 256 "$admin/locked")
   FAKE_GIT_FAIL_LIST_AFTER=1 FM_TEARDOWN_VERNANT_PYTHON="$DRIVER_PY" run_sweep
   assert_class locked HELD-DIRTY
-  assert_contains "$OUT" "registered nested copies cannot be listed" "unreadable inner-copy proof was not named"
+  assert_contains "$OUT" "its clone's worktree registration list could not be read, so no inner copy is ruled out" "unreadable inner-copy proof was not named"
   rm -f "$W/git.log.list-count"
   FAKE_GIT_FAIL_LIST_AFTER=1 FM_TEARDOWN_VERNANT_PYTHON="$DRIVER_PY" run_sweep --apply
   assert_not_contains "$OUT" "REMOVED"$'\t' "failed inner-copy proof was reported removed"
@@ -887,6 +708,8 @@ SH
   FAKE_GIT_FAIL_LIST_FILE="$W/post-execute-list-fails" FM_TEARDOWN_VERNANT_PYTHON="$DRIVER_PY" run_sweep --apply
   [ "$RC" = 1 ] || fail "unproved post-removal registration should fail: $OUT"
   assert_contains "$OUT" "registration after removal could not be proved" "failed post-removal proof was not reported"
+  assert_contains "$OUT" "registration after removal could not be proved: its clone's worktree registration list could not be read; no retention receipt was cleared" \
+    "the failed post-removal proof did not say the registration list could not be read"
   assert_not_contains "$OUT" "REMOVED"$'\t' "unknown registration was reported removed"
   assert_absent "$HOMED/data/copy-sweep.log" "unknown registration was logged as removed"
   assert_equals 1 "$(find "$HOMED/data/copy-sweep/retained" -type f | wc -l | tr -d ' ')" "unknown registration cleared the retention receipt"
@@ -2499,6 +2322,105 @@ test_live_foreign_or_unreleasable_locks_are_kept() {
   pass "a live launcher, a lock that is not Vernant's, and a missing driver all keep their copy untouched"
 }
 
+# A ps in this world that answers for <pid> the way <shape> says (refused: the
+# sandbox refuses it with 126; absent: no such process) and passes every other
+# call to the real ps.
+sweep_fake_launcher_ps() {  # <pid> <refused|absent>
+  local real_ps
+  real_ps=$(command -v ps)
+  cat > "$FAKEBIN/ps" <<SH
+#!/usr/bin/env bash
+if [ "\$*" = "-p $1 -o pid=" ]; then
+  case "$2" in
+    refused) echo 'ps: Operation not permitted' >&2; exit 126 ;;
+    absent) exit 1 ;;
+  esac
+fi
+exec "$real_ps" "\$@"
+SH
+  chmod +x "$FAKEBIN/ps"
+}
+
+# A python3 in this world whose `fm-proc-info.py table pid` answer is a process table built here, never
+# read from the real one (which reads only Darwin's sysctl, so on Linux it is empty): the test shell's own
+# pid and pid 1, which leaves the live launcher out. It is the partial table a confined reader sees when
+# the sandbox that refused ps also hides processes from it. Every other call goes to the real python3.
+sweep_serve_partial_table() {
+  local real_python
+  real_python=$(command -v python3)
+  cat > "$FAKEBIN/python3" <<SH
+#!/usr/bin/env bash
+for last; do :; done
+if [ "\$#" -ge 3 ] && [ "\${@: -2:1}" = table ] && [ "\$last" = pid ]; then
+  printf '%s\n' $$ 1
+  exit 0
+fi
+exec "$real_python" "\$@"
+SH
+  chmod +x "$FAKEBIN/python3"
+}
+
+# On every platform: the table the code under test is served is nonempty, lists only pids, lists at
+# least one other live pid, and leaves the live launcher out, while the launcher itself is alive.
+sweep_assert_partial_table() {  # <launcher-pid>
+  local table listed other_live=
+  table=$(PATH="$FAKEBIN:$ORIGINAL_PATH" python3 "$ROOT/bin/fm-proc-info.py" table pid) || fail "the served process table could not be read"
+  [ -n "$table" ] || fail "the served process table is empty"
+  if printf '%s\n' "$table" | grep -qv '^[0-9][0-9]*$'; then fail "the served process table holds a line that is not a pid"; fi
+  if printf '%s\n' "$table" | grep -qx -- "$1"; then fail "the served process table lists the live launcher"; fi
+  for listed in $table; do
+    [ "$listed" = "$1" ] || ! kill -0 "$listed" 2>/dev/null || other_live=$listed
+  done
+  [ -n "$other_live" ] || fail "the served process table lists no other live pid"
+  kill -0 "$1" 2>/dev/null || fail "the launcher is not alive"
+}
+
+# A refused ps is no proof that a Vernant launcher is gone, even when a
+# table read made under the same restriction leaves it out: the copy is
+# held and the driver is never asked. A readable ps that shows the launcher gone
+# still sends the same kind of copy to the driver.
+test_a_refused_ps_holds_a_locked_copy_the_confined_table_cannot_see() {
+  local admin before rc pid
+  make_locked_copy_case refused-ps-hidden live
+  install_driver "$SLOT" "$W"
+  pid=$LIVE_PID
+  admin=$(git -C "$(copy_path locked)" rev-parse --absolute-git-dir)
+  before=$(shasum -a 256 "$admin/locked")
+  sweep_fake_launcher_ps "$pid" refused
+  sweep_serve_partial_table
+  rc=0
+  PATH="$FAKEBIN:$ORIGINAL_PATH" ps -p "$pid" -o pid= >/dev/null 2>&1 || rc=$?
+  assert_equals 126 "$rc" "the fake ps does not refuse the launcher"
+  sweep_assert_partial_table "$pid"
+  FM_TEARDOWN_VERNANT_PYTHON="$DRIVER_PY" run_sweep --apply
+  kill -0 "$pid" 2>/dev/null || fail "the live launcher ended before the verdict"
+  kill "$pid" 2>/dev/null || true
+  wait "$pid" 2>/dev/null || true
+  LIVE_PID=
+  [ "$RC" = 0 ] || fail "refused ps: apply failed ($RC): $OUT"
+  assert_class locked HELD-LOCKED
+  assert_contains "$OUT" "launcher $pid cannot be observed; absence is not proved" \
+    "a refused ps was not reported as unobservable"
+  assert_absent "$W/closeout.log" "the closeout driver ran for a launcher ps could not observe"
+  [ -e "$(copy_path locked)" ] || fail "the copy of an unobservable launcher was removed"
+  registered locked || fail "the copy of an unobservable launcher was unregistered"
+  assert_equals "$before" "$(shasum -a 256 "$admin/locked")" "the unobservable launcher's lock changed"
+
+  make_locked_copy_case refused-ps-control dead
+  install_driver "$SLOT" "$W"
+  admin=$(git -C "$(copy_path locked)" rev-parse --absolute-git-dir)
+  pid=$(sed -n 's/.*launcher=\([0-9][0-9]*\).*/\1/p' "$admin/locked")
+  [ -n "$pid" ] || fail "the control lock names no launcher pid"
+  sweep_fake_launcher_ps "$pid" absent
+  FM_TEARDOWN_VERNANT_PYTHON="$DRIVER_PY" run_sweep --apply
+  [ "$RC" = 0 ] || fail "readable ps: apply failed ($RC): $OUT"
+  assert_contains "$OUT" "REMOVED"$'\t'"$(copy_path locked)" "a launcher ps showed gone did not reach the driver"
+  assert_contains "$(cat "$W/closeout.log" 2>/dev/null)" "--cleanup-worktree $(copy_path locked) --execute-cleanup" \
+    "the driver was not asked to release the copy"
+  [ ! -e "$(copy_path locked)" ] || fail "the driver did not remove the copy"
+  pass "a refused ps holds a Vernant-locked copy even when the confined table cannot see its launcher, and a readable ps that shows the launcher gone still reaches the driver"
+}
+
 test_copy_with_one_untracked_file_and_unpushed_tip_are_kept() {
   local bundle digest tips
   make_world edges
@@ -3309,6 +3231,61 @@ test_real_lsof_sees_a_process_inside_a_copy() {
   pass "the host's own lsof finds a process whose working directory is inside a copy"
 }
 
+# Under a C locale lsof prints a backslash as \\ and every non-ASCII byte as \xNN; the
+# copy's path holds both, so the process is found only once the name is decoded.
+test_real_lsof_sees_a_process_inside_a_copy_with_an_escaped_name() {
+  local pid copy got
+  command -v lsof >/dev/null 2>&1 || { pass "real lsof absent on this host; skipped"; return 0; }
+  make_world reallsof-escaped
+  add_copy busy
+  copy="$SLOT/.claude/worktrees/Jos$(printf '\303\251') a\\b"
+  git -C "$SLOT" worktree move "$(copy_path busy)" "$copy"
+  (cd "$copy" && exec sleep 60) &
+  pid=$!
+  sleep 1
+  mkdir -p "$W/fakebin-real-lsof"
+  cp "$FAKEBIN/uptime" "$FAKEBIN/nice" "$FAKEBIN/du" "$FAKEBIN/git" "$FAKEBIN/rm" "$W/fakebin-real-lsof/"
+  LC_ALL=C LANG=C FAKEBIN="$W/fakebin-real-lsof" run_sweep
+  kill "$pid" 2>/dev/null || true
+  wait "$pid" 2>/dev/null || true
+  [ "$RC" = 0 ] || fail "report failed ($RC): $OUT"
+  got=$(printf '%s\n' "$OUT" | while IFS=$'\t' read -r class _ path _; do [ "$path" != "$copy" ] || printf '%s\n' "$class"; done)
+  [ "$got" = HELD-LIVE-TASK ] || fail "the copy with an escaped name should be HELD-LIVE-TASK, got '${got:-none}': $OUT"
+  assert_contains "$OUT" "process $pid is running inside it" "the real lsof did not find the process under a C locale"
+  pass "the host's own lsof finds a process inside a copy whose name lsof escapes"
+}
+
+# Decoded tabs and newlines in lsof names must not truncate paths or split process-table rows.
+test_lsof_control_chars_preserve_process_table_boundaries() {
+  local copy got_tab got_nl
+  make_world lsof-ctrl
+  add_copy busy
+  copy=$(copy_path busy)
+  cat > "$FAKEBIN/lsof" <<EOF
+#!/usr/bin/env bash
+printf '%s\n' 'p11111' "n/tmp/other\\n\\t$copy" 'p22222' "n$copy"
+EOF
+  chmod +x "$FAKEBIN/lsof"
+  run_sweep --apply
+  [ "$RC" = 0 ] || fail "apply with newline-escaped lsof row failed ($RC): $OUT"
+  assert_class busy HELD-LIVE-TASK
+  assert_contains "$OUT" "process 22222 is running inside it" "newline-escaped row masked genuine holder"
+  assert_present "$copy" "apply removed a copy held by process 22222"
+  got_tab=$(bash -eu -c '
+    eval "$(sed -n "/^fm_lsof_name_to()/,/^}/p" "$1")"
+    eval "$(sed -n "/^PROC_PIDS=/,/^}/p" "$2")"
+    eval "$(sed -n "/^process_inside()/,/^}/p" "$2")"
+    lsof() { printf "%s\n" p11111 "n/tmp/other\n\t/tmp/work\tcopy" p33333 "n/tmp/work\tcopy/sub" p44444 "n/tmp/line\ncopy/sub"; }
+    scan_processes
+    printf "%s:%s\n" "$(process_inside $'\''/tmp/work\tcopy'\'')" "$(process_inside $'\''/tmp/line\ncopy'\'')"
+  ' _ "$ROOT/bin/fm-teardown-nested-lib.sh" "$SWEEP")
+  got_nl=${got_tab#*:}
+  got_tab=${got_tab%%:*}
+  assert_equals "33333" "$got_tab" "tab in decoded lsof path was truncated"
+  assert_equals "44444" "$got_nl" "newline in decoded lsof path split the record"
+  pass "decoded tabs and newlines in lsof paths preserve process-table record boundaries"
+}
+
 test_arm_and_disarm_bind_the_check() {
   local out
   make_world arm
@@ -3351,6 +3328,9 @@ test_the_wake_names_the_oldest_five_live_copies_and_points_at_the_report
 test_a_new_youngest_copy_is_named_first_and_the_wake_stays_bounded
 test_closed_task_and_secondmate_home_do_not_raise_live_nested_fact
 test_unreadable_registration_is_reported_without_walking_for_copies
+test_a_registration_held_by_a_link_to_nothing_keeps_every_copy_of_its_clone
+test_a_dot_named_registration_held_by_a_link_to_nothing_keeps_every_copy_of_its_clone
+test_a_listing_that_fails_after_partial_output_names_no_registration
 test_apply_removes_only_the_reapable_copy
 test_recycled_launcher_lock_is_held
 test_dead_launcher_dirty_copy_is_held
@@ -3402,6 +3382,7 @@ test_two_sweeps_of_one_path_keep_both_preserved_directories
 test_a_removal_with_no_measured_size_says_so
 test_locked_copy_with_an_unpushed_equivalence_is_still_held
 test_live_foreign_or_unreleasable_locks_are_kept
+test_a_refused_ps_holds_a_locked_copy_the_confined_table_cannot_see
 test_copy_with_one_untracked_file_and_unpushed_tip_are_kept
 test_landed_content_without_a_pushed_tip_is_reaped_by_apply
 test_lane_home_project_clone_is_swept
@@ -3435,6 +3416,8 @@ test_check_respects_its_interval
 test_check_never_removes
 test_bad_config_is_refused
 test_real_lsof_sees_a_process_inside_a_copy
+test_real_lsof_sees_a_process_inside_a_copy_with_an_escaped_name
+test_lsof_control_chars_preserve_process_table_boundaries
 test_arm_and_disarm_bind_the_check
 test_help_and_bad_calls
 pass "fm-copy-sweep"
