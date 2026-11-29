@@ -1,0 +1,30 @@
+checkout=/tmp/fmrun/base label=base
+git=archive of base 51bb88aec
+--- p1a: exit=still-waiting (expect head: admitted at first poll, COMMAND exit 3 passed through)
+  fm-cpu-pass: pipeline-start waiting: counted=11 need=88723286911 budget=40361946642 reservation=6195490324 slack=14377403023 runs_measured=13 priority=machinery
+--- p1b: exit=still-waiting marker_exists=False (expect head: admitted)
+  fm-cpu-pass: pipeline-start waiting: counted=12 need=94918777235 budget=47610228244 reservation=6195490324 slack=14377403023 runs_measured=13 priority=other
+--- p1c: exit=still-waiting marker_exists=False (expect: waiting, COMMAND not run)
+  fm-cpu-pass: pipeline-start waiting: counted=12 need=94918777235 budget=29067357716 reservation=6195490324 slack=14377403023 runs_measured=13 priority=other
+--- p1c: exit=still-waiting after available raised to 40 GiB: marker_exists=False (expect: admitted by itself)
+  fm-cpu-pass: pipeline-start waiting: counted=12 need=94918777235 budget=29067357716 reservation=6195490324 slack=14377403023 runs_measured=13 priority=other
+--- p4-pressure: exit=still-waiting marker_exists=False (expect: held at pressure 2)
+  fm-cpu-pass: pipeline-start waiting: overload: memory: native memory pressure level 2 (2 or higher defers) counted=2 priority=other
+--- p4-pressure: exit=0 after pressure 1: admitted in 1.8s marker_exists=True
+  fm-cpu-pass: pipeline-start waiting: overload: memory: native memory pressure level 2 (2 or higher defers) counted=2 priority=other
+  fm-cpu-pass: pipeline-start admitted: counted=2 need=32963873995 budget=65637837700 reservation=6195490324 slack=14377403023 runs_measured=13 priority=other
+--- p5-order: admission order = ['merge-train', 'machinery', 'vernant-build', 'other'] (expect merge-train, machinery, vernant-build, other)
+--- order-other: exit=0 
+  fm-cpu-pass: pipeline-start waiting: counted=0 priority=other behind a higher-priority or earlier start
+  fm-cpu-pass: pipeline-start admitted: counted=0 need=20572893347 budget=64424509440 reservation=6195490324 slack=14377403023 runs_measured=13 priority=other
+--- order-vernant-build: exit=0 
+  fm-cpu-pass: pipeline-start waiting: counted=0 priority=vernant-build behind a higher-priority or earlier start
+  fm-cpu-pass: pipeline-start admitted: counted=0 need=20572893347 budget=64424509440 reservation=6195490324 slack=14377403023 runs_measured=13 priority=vernant-build
+--- order-machinery: exit=0 
+  fm-cpu-pass: pipeline-start waiting: counted=0 priority=machinery behind a higher-priority or earlier start
+  fm-cpu-pass: pipeline-start admitted: counted=0 need=20572893347 budget=64424509440 reservation=6195490324 slack=14377403023 runs_measured=13 priority=machinery
+--- order-merge-train: exit=0 
+  fm-cpu-pass: pipeline-start waiting: overload: memory: native memory pressure level 2 (2 or higher defers) counted=0 priority=merge-train
+  fm-cpu-pass: pipeline-start admitted: counted=0 need=20572893347 budget=64424509440 reservation=6195490324 slack=14377403023 runs_measured=13 priority=merge-train
+--- p5-nodb: exit=125 marker_exists=False (expect 125, not run)
+  fm-cpu-pass: pipeline-start refused: unable to open database file

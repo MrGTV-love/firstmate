@@ -1,0 +1,33 @@
+checkout=/Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8JRPPNSS94SX7X9SNW57QQY
+--- dur-fresh-intent [PASS] expect=wait exit=still-waiting client_called='' waiter_files=['pipeline-waiter-o5im2457.lock']
+  fm-cpu-pass: pipeline-start waiting: counted=12 projected=42187975503 budget=30173478912 available=8589934592 held=21583544320 reservation=6195490324 active_term=1298357528 slack=14377403023 runs_measured=13 readings_measured=1 reserved=[run-00:active:1298357528,run-01:active:1298357528,run-02:active:1298357528,run-03:active:129
+    after memory freed: exit=0 client_called='client argv: axi run --intent x'
+--- dur-fresh-intent-file-eq [PASS] expect=wait exit=still-waiting client_called='' waiter_files=['pipeline-waiter-b6tict9b.lock']
+  fm-cpu-pass: pipeline-start waiting: counted=12 projected=42187975503 budget=30173478912 available=8589934592 held=21583544320 reservation=6195490324 active_term=1298357528 slack=14377403023 runs_measured=13 readings_measured=1 reserved=[run-00:active:1298357528,run-01:active:1298357528,run-02:active:1298357528,run-03:active:129
+    after memory freed: exit=0 client_called='client argv: axi run --intent-file=/dev/null'
+--- dur-fresh-abs-path [PASS] expect=wait exit=still-waiting client_called='' waiter_files=['pipeline-waiter-uxbcxsna.lock']
+  fm-cpu-pass: pipeline-start waiting: counted=12 projected=42187975503 budget=30173478912 available=8589934592 held=21583544320 reservation=6195490324 active_term=1298357528 slack=14377403023 runs_measured=13 readings_measured=1 reserved=[run-00:active:1298357528,run-01:active:1298357528,run-02:active:1298357528,run-03:active:129
+    after memory freed: exit=0 client_called='client argv: axi run --intent -'
+--- dur-rerun [PASS] expect=wait exit=still-waiting client_called='' waiter_files=['pipeline-waiter-edww80jl.lock']
+  fm-cpu-pass: pipeline-start waiting: counted=12 projected=42187975503 budget=30173478912 available=8589934592 held=21583544320 reservation=6195490324 active_term=1298357528 slack=14377403023 runs_measured=13 readings_measured=1 reserved=[run-00:active:1298357528,run-01:active:1298357528,run-02:active:1298357528,run-03:active:129
+    after memory freed: exit=0 client_called='client argv: rerun'
+--- dur-shell-wrapped [PASS] expect=wait exit=still-waiting client_called='' waiter_files=['pipeline-waiter-3010a9mb.lock']
+  fm-cpu-pass: pipeline-start waiting: counted=12 projected=42187975503 budget=30173478912 available=8589934592 held=21583544320 reservation=6195490324 active_term=1298357528 slack=14377403023 runs_measured=13 readings_measured=1 reserved=[run-00:active:1298357528,run-01:active:1298357528,run-02:active:1298357528,run-03:active:129
+    after memory freed: exit=0 client_called='client argv: axi run --intent wrapped'
+--- dur-reattach-wait [PASS] expect=run exit=0 client_called='client argv: axi run --wait' waiter_files=[]
+  calibration: "0 of 5 samples for k on Mac-Studio.local"
+  fallback: "no destructive deadline; collect samples"
+  progress: "k elapsed=0.1s output_bytes=0 tree_cpu=0.00s"
+--- dur-respond [PASS] expect=run exit=0 client_called='client argv: axi respond --action approve' waiter_files=[]
+  calibration: "0 of 5 samples for k on Mac-Studio.local"
+  fallback: "no destructive deadline; collect samples"
+  progress: "k elapsed=0.1s output_bytes=0 tree_cpu=0.00s"
+--- dur-status [PASS] expect=run exit=0 client_called='client argv: axi status' waiter_files=[]
+  calibration: "0 of 5 samples for k on Mac-Studio.local"
+  fallback: "no destructive deadline; collect samples"
+  progress: "k elapsed=0.4s output_bytes=0 tree_cpu=0.06s"
+--- memguard-fresh [PASS] expect=wait exit=still-waiting client_called='' waiter_files=['pipeline-waiter-x_o14d74.lock']
+  fm-cpu-pass: pipeline-start waiting: counted=12 projected=42187975503 budget=30173478912 available=8589934592 held=21583544320 reservation=6195490324 active_term=1298357528 slack=14377403023 runs_measured=13 readings_measured=2 reserved=[run-00:active:1298357528,run-01:active:1298357528,run-02:active:1298357528,run-03:active:129
+    after memory freed: exit=0 client_called='client argv: axi run --intent x'
+--- memguard-reattach [PASS] expect=run exit=0 client_called='client argv: axi run' waiter_files=[]
+--- memguard-other [PASS] expect=run exit=0 client_called='other-command' waiter_files=[]

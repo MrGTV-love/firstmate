@@ -1,0 +1,9 @@
+work=/tmp/fmrun/fmgate-09ugfdqt real=/private/tmp/fmrun/fmgate-09ugfdqt
+--- s: exit=75 [pwd-unset] recorded worktree_dir=/tmp/fmrun/fmgate-09ugfdqt/s-pwd-unset/wt-x, real cwd=/private/tmp/fmrun/fmgate-09ugfdqt/s-pwd-unset/wt-x
+  err| fm-cpu-pass: launch-gate refused: unmapped worktree: worktree /private/tmp/fmrun/fmgate-09ugfdqt/s-pwd-unset/wt-x, attempt 11336:1795929777421304000; no run records /private/tmp/fmrun/fmgate-09ugfdqt/s-pwd-unset/wt-x; next action: launch the agent from a run worktree; a launch outside any run is not gated work
+  durable wake record (.wake-queue):
+  wake| 1795929778	1	check	launch-gate-unmapped	check: launch-gate: launch-gate refused: unmapped worktree: worktree /private/tmp/fmrun/fmgate-09ugfdqt/s-pwd-unset/wt-x, attempt 11336:1795929777421304000; no run records /private/tmp/fmrun/fmgate-09ugfdqt/s-pwd-unset/wt-x; next action: launch the agent from a run worktree; a launch outside any run is not gated work
+--- s: exit=75 [pwd-symlink-form] recorded worktree_dir=/tmp/fmrun/fmgate-09ugfdqt/s-pwd-symlink-form/wt-x, real cwd=/private/tmp/fmrun/fmgate-09ugfdqt/s-pwd-symlink-form/wt-x
+  err| fm-cpu-pass: launch-gate refused: unmapped worktree: worktree /private/tmp/fmrun/fmgate-09ugfdqt/s-pwd-symlink-form/wt-x, attempt 13233:1795929778485434000; no run records /private/tmp/fmrun/fmgate-09ugfdqt/s-pwd-symlink-form/wt-x; next action: launch the agent from a run worktree; a launch outside any run is not gated work
+  durable wake record (.wake-queue):
+  wake| 1795929778	1	check	launch-gate-unmapped	check: launch-gate: launch-gate refused: unmapped worktree: worktree /private/tmp/fmrun/fmgate-09ugfdqt/s-pwd-symlink-form/wt-x, attempt 13233:1795929778485434000; no run records /private/tmp/fmrun/fmgate-09ugfdqt/s-pwd-symlink-form/wt-x; next action: launch the agent from a run worktree; a launch outside any run is not gated work
