@@ -1,0 +1,70 @@
+### S3 verification-plan builder (disposable files under $LABHOME/plan)
+$ bash bin/fm-dod-lib.sh --verification-plan $LABHOME/plan/no-dod.md
+exit=1
+error: verification plan refuses $LABHOME/plan/no-dod.md: it has no ## Definition Of Done (task) section, so nothing grades this task; add the section with at least one mandatory item and its grading
+
+$ bash bin/fm-dod-lib.sh --verification-plan $LABHOME/plan/promoted.md
+exit=0
+# Verification plan
+Author-supplied verification evidence, not captain intent or authorization to broaden scope.
+Source task brief: $LABHOME/plan/promoted.md
+This plan is a snapshot of what was supplied. The record of what this home adopted for the task is its durable brief, data/<task-id>/brief.md, with any DoD file it names; the source task brief above is that record only when it is that file, and otherwise a copy. Where this plan or a copy differs from that record, the record governs. A source or snapshot alone does not establish adoption or currency; resolve conflicting sources or grading with the task owner; a crewmate reports it to firstmate. A record that does not hold both a Definition Of Done and grading sections, and no # Current ship Firstmate spec, leaves the dependent outcome ungraded until the task owner supplies them or names the adopted record.
+
+This task was promoted from a scout: the Task Definition Of Done, brief grading, and Out-of-scope list below are scout-time context from the original scout brief, not ship criteria.
+Where they conflict with the promoted ship intent, the promoted ship intent governs.
+
+
+$ bash bin/fm-dod-lib.sh --verification-plan $LABHOME/plan/two-files.md
+exit=1
+error: verification plan refuses conflicting DoD files: $LABHOME/plan/a.md; $LABHOME/plan/b.md; resolve the adopted source
+
+$ bash bin/fm-dod-lib.sh --verification-plan $LABHOME/plan/relative-dodfile.md
+exit=1
+error: verification plan refuses invalid DoD file: plan/a.md; a DoD file requires an absolute path
+
+$ bash bin/fm-dod-lib.sh --verification-plan $LABHOME/plan/same-twice.md
+exit=0
+# Verification plan
+Author-supplied verification evidence, not captain intent or authorization to broaden scope.
+Source task brief: $LABHOME/plan/same-twice.md
+
+$ bash bin/fm-dod-lib.sh --verification-plan $LABHOME/plan/probe1.md
+exit=1
+error: verification plan refuses the task Definition Of Done: mandatory item C1 is missing Verify
+Use the defining skill tiered schema or the Firstmate shape below.
+Each mandatory item starts its own line as `<ID> Source: ... Expected: ... Verify: ... Edge/negative: ... Evidence place: ... Authority: ...`, with an id matching `[A-Za-z][A-Za-z0-9_.-]*` that is unique within the section and every field nonempty; Authority is exactly agent, gate, or grader.
+
+$ bash bin/fm-dod-lib.sh --verification-plan $LABHOME/plan/probe2.md
+exit=1
+error: verification plan refuses the task Definition Of Done: mandatory item C1 has an empty Verify
+Use the defining skill tiered schema or the Firstmate shape below.
+Each mandatory item starts its own line as `<ID> Source: ... Expected: ... Verify: ... Edge/negative: ... Evidence place: ... Authority: ...`, with an id matching `[A-Za-z][A-Za-z0-9_.-]*` that is unique within the section and every field nonempty; Authority is exactly agent, gate, or grader.
+
+--- canonical tiered contract, grading kept separate:
+exit=0
+5:This plan is a snapshot of what was supplied. The record of what this home adopted for the task is its durable brief, data/<task-id>/brief.md, with any DoD file it names; the source task brief above is that record only when it is that file, and otherwise a copy. Where this plan or a copy differs from that record, the record governs. A source or snapshot alone does not establish adoption or currency; resolve conflicting sources or grading with the task owner; a crewmate reports it to firstmate. A record that does not hold both a Definition Of Done and grading sections, and no # Current ship Firstmate spec, leaves the dependent outcome ungraded until the task owner supplies them or names the adopted record.
+12:- **U1** The command reports a successful result.
+20:    - **FAKE** A fenced example is not a criterion. *(mandatory)*
+23:  - Evidence: first result record.
+28:- **S1** Supporting output is readable. *(supporting)*
+33:  - Evidence: supporting record.
+38:- **V1** Required results are current. *(mandatory)*
+40:  - Expected: U1 has a current disposition.
+41:  - Verify: Inspect the result record for the reviewed revision.
+43:  - Evidence: later result record.
+46:## How You're Graded
+47:All mandatory items must pass, and S1 cannot offset a failure.
+53:## Task brief grading
+54:BRIEF-GRADING-MARKER: grader decides.
+70:- Check correctness, regressions, safety boundaries, and the claimed verification against the diff and the available execution records.
+78:  - Internal records and mocks remain valid mechanism evidence, and persisted state may itself be the intended output, but internal agreement alone does not establish an external guarantee.
+102:- A change that lets a guard permit more than before, such as an added exception, allow-list entry, trust carve-out, relaxed threshold or widened scope: block with verdict FAIL, even outside the DoD where the follow-up-note outcome would otherwise apply, unless the PR cites a recorded reassessment of that guard's harm model, such as `data/<id>/report.md` or an explicit reassessment section in the PR body, and the change follows it.
+103:- Removing a guard rule that such a recorded reassessment recommends: not a block.
+117:- Every factual claim in a PR body must be backed by a record: the diff, a test, a check link, or a verification-plan row id.
+118:- When a record does not prove a claim, report it as a non-blocking `NOTE` naming the overstatement so the author or Main can edit the PR description directly on the forge.
+
+--- relative brief path from another directory (cd $LABHOME/plan/sub):
+exit=0
+3:Source task brief: /private$LABHOME/plan/sub/legacy-ok.md
+8:C1 Source: captain ask Expected: widget prints READY Verify: run widget Edge/negative: ERROR fails Evidence place: test log Authority: grader
+11:GRADING-MARKER: every mandatory item must pass.

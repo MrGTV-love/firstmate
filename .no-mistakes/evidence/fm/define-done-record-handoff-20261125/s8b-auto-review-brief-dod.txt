@@ -1,0 +1,5 @@
+### S8b bin/fm-pr-auto-review.py brief_dod() on disposable briefs
+two-files.md -> "the brief's Definition Of Done (conflicting DoD files: $LABHOME/plan/a.md; $LABHOME/plan/b.md; resolve the adopted source)"
+relative-dodfile.md -> "the brief's Definition Of Done (invalid DoD file: plan/a.md; a DoD file requires an absolute path)"
+same-twice.md -> (True, 'DoD file: $LABHOME/plan/a.md\nDoD file: $LABHOME/plan/a.md\n', '$LABHOME/plan/a.md')
+no-dod.md -> (False, '', '')

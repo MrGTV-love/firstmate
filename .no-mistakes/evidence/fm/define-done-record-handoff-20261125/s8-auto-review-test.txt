@@ -1,0 +1,4 @@
+$ bash tests/fm-pr-merge.test.sh test_auto_review_incomplete_review_pack_is_held_and_never_dispatched
+ok - an incomplete review pack is held with its missing source and never dispatched; a complete or repaired one is read
+bash tests/fm-pr-merge.test.sh   7.07s user 9.59s system 54% cpu 30.598 total
+exit=0

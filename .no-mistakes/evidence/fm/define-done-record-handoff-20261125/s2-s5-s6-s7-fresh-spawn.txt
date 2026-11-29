@@ -1,0 +1,123 @@
+### S2 fresh spawn: Reviewed task record guard
+# record deleted after scaffold
+$ fm-spawn.sh rv-gone $LAB/live/projects/proj claude --scout
+exit=1
+error: $LAB/live/home/data/rv-gone/brief.md cannot be dispatched; every input problem is listed once:
+  Reviewed task record $LAB/live/home/data/reviewed-work/brief.md is not a readable file
+error: repair: a 'Reviewed task record: <absolute path>' line under ## Firstmate spec must name a readable, nonempty file, or read 'Reviewed task record: none' when the reviewed work has no task record; bin/fm-brief.sh <task> <repo> --review-of <task-id|none> writes the line
+launched=no
+
+# record now empty
+$ fm-spawn.sh rv-gone $LAB/live/projects/proj claude --scout
+exit=1
+error: $LAB/live/home/data/rv-gone/brief.md cannot be dispatched; every input problem is listed once:
+  Reviewed task record $LAB/live/home/data/reviewed-work/brief.md is empty
+error: repair: a 'Reviewed task record: <absolute path>' line under ## Firstmate spec must name a readable, nonempty file, or read 'Reviewed task record: none' when the reviewed work has no task record; bin/fm-brief.sh <task> <repo> --review-of <task-id|none> writes the line
+launched=no
+
+# record restored
+$ fm-spawn.sh rv-gone $LAB/live/projects/proj claude --scout
+exit=1
+launched=yes
+
+# line made relative
+$ fm-spawn.sh rv-rel $LAB/live/projects/proj claude --scout
+exit=1
+error: $LAB/live/home/data/rv-rel/brief.md cannot be dispatched; every input problem is listed once:
+  invalid Reviewed task record: data/reviewed-work/brief.md; it requires an absolute path or none
+error: repair: a 'Reviewed task record: <absolute path>' line under ## Firstmate spec must name a readable, nonempty file, or read 'Reviewed task record: none' when the reviewed work has no task record; bin/fm-brief.sh <task> <repo> --review-of <task-id|none> writes the line
+launched=no
+
+# second contradicting line
+$ fm-spawn.sh rv-twin $LAB/live/projects/proj claude --scout
+exit=1
+error: $LAB/live/home/data/rv-twin/brief.md cannot be dispatched; every input problem is listed once:
+  conflicting Reviewed task record lines; name one adopted record or none
+error: repair: a 'Reviewed task record: <absolute path>' line under ## Firstmate spec must name a readable, nonempty file, or read 'Reviewed task record: none' when the reviewed work has no task record; bin/fm-brief.sh <task> <repo> --review-of <task-id|none> writes the line
+launched=no
+
+# same line twice (not a contradiction)
+$ fm-spawn.sh rv-same $LAB/live/projects/proj claude --scout
+exit=1
+launched=yes
+
+# none
+$ fm-spawn.sh rv-none $LAB/live/projects/proj claude --scout
+exit=1
+launched=yes
+
+--- guard events (guard decision):
+   3 claude-api-billing allow task=rv-gone source_ok=true
+   1 claude-api-billing allow task=rv-none source_ok=true
+   1 claude-api-billing allow task=rv-rel source_ok=true
+   1 claude-api-billing allow task=rv-same source_ok=true
+   1 claude-api-billing allow task=rv-twin source_ok=true
+   3 disk-free-floor allow task=rv-gone source_ok=true
+   1 disk-free-floor allow task=rv-none source_ok=true
+   1 disk-free-floor allow task=rv-rel source_ok=true
+   1 disk-free-floor allow task=rv-same source_ok=true
+   1 disk-free-floor allow task=rv-twin source_ok=true
+   3 gate-agent-containment bypass task=rv-gone source_ok=true
+   1 gate-agent-containment bypass task=rv-none source_ok=true
+   1 gate-agent-containment bypass task=rv-rel source_ok=true
+   1 gate-agent-containment bypass task=rv-same source_ok=true
+   1 gate-agent-containment bypass task=rv-twin source_ok=true
+   3 guard-watcher-down-warning bypass task=rv-gone source_ok=true
+   1 guard-watcher-down-warning bypass task=rv-none source_ok=true
+   1 guard-watcher-down-warning bypass task=rv-rel source_ok=true
+   1 guard-watcher-down-warning bypass task=rv-same source_ok=true
+   1 guard-watcher-down-warning bypass task=rv-twin source_ok=true
+   1 jev-egress-grant allow task=rv-gone source_ok=true
+   1 jev-egress-grant allow task=rv-none source_ok=true
+   1 jev-egress-grant allow task=rv-same source_ok=true
+   1 spawn-brief-dod-placeholders allow task=rv-gone source_ok=true
+   1 spawn-brief-dod-placeholders allow task=rv-none source_ok=true
+   1 spawn-brief-dod-placeholders allow task=rv-same source_ok=true
+   1 spawn-brief-review-record allow task=rv-gone source_ok=true
+   1 spawn-brief-review-record allow task=rv-none source_ok=true
+   1 spawn-brief-review-record allow task=rv-same source_ok=true
+   2 spawn-brief-review-record deny task=rv-gone source_ok=true
+   1 spawn-brief-review-record deny task=rv-rel source_ok=true
+   1 spawn-brief-review-record deny task=rv-twin source_ok=true
+
+### S5 fresh spawn: DoD file directive conflict
+$ fm-spawn.sh dodf-twins $LAB/live/projects/proj claude --mode direct-PR --yolo off
+exit=1
+error: $LAB/live/home/data/dodf-twins/brief.md cannot be dispatched; every input problem is listed once:
+  conflicting DoD files: $LAB/live/home/data/c1.md; $LAB/live/home/data/c2.md; resolve the adopted source
+launched=no
+
+$ fm-spawn.sh dodf-relative $LAB/live/projects/proj claude --mode direct-PR --yolo off
+exit=1
+error: $LAB/live/home/data/dodf-relative/brief.md cannot be dispatched; every input problem is listed once:
+  invalid DoD file: data/nope.md; a DoD file requires an absolute path
+launched=no
+
+--- guard events:
+   2 claude-api-billing allow
+   2 disk-free-floor allow
+   2 dod-file-directive-conflict deny
+   2 gate-agent-containment bypass
+   2 guard-watcher-down-warning bypass
+
+### S6 fresh spawn: no task DoD section warnings
+$ fm-spawn.sh nodod-dpr $LAB/live/projects/proj claude --mode direct-PR --yolo off
+exit=1
+warning: task nodod-dpr: $LAB/live/home/data/nodod-dpr/brief.md has no ## Definition Of Done (task) section, so nothing grades this task; spawning anyway
+warning: $LAB/live/home/data/nodod-dpr/launch-brief.md records no ship branch; defaulting to legacy branch fm/nodod-dpr
+launched=yes
+
+$ fm-spawn.sh nodod-nm $LAB/live/projects/proj claude --mode no-mistakes --yolo off
+exit=1
+warning: task nodod-nm: $LAB/live/home/data/nodod-nm/brief.md has no ## Definition Of Done (task) section, so nothing grades this task; its no-mistakes run cannot build its verification plan until the section is added; spawning anyway
+warning: $LAB/live/home/data/nodod-nm/launch-brief.md records no ship branch; defaulting to legacy branch fm/nodod-nm
+launched=yes
+
+### S7 fresh spawn: blank ### Out of scope list still accepted (main decision kept)
+# Out of scope section body:
+### Out of scope
+||
+$ fm-spawn.sh oos-blank $LAB/live/projects/proj claude --mode direct-PR --yolo off
+exit=1
+launched=yes
+

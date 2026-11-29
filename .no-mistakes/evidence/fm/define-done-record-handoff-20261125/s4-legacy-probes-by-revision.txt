@@ -1,0 +1,7 @@
+### S4 legacy probes across revisions (base=5eba04457, pre-fix=d4bc4465d, target=93eb4be1e)
+probe1 @ 5eba04457: exit=1 error: verification plan refuses the task Definition Of Done: mandatory item C1 is missing Verify
+probe1 @ d4bc4465d: exit=0 # Verification plan
+probe1 @ target: exit=1 error: verification plan refuses the task Definition Of Done: mandatory item C1 is missing Verify
+probe2 @ 5eba04457: exit=1 error: verification plan refuses the task Definition Of Done: mandatory item C1 has an empty Verify
+probe2 @ d4bc4465d: exit=0 # Verification plan
+probe2 @ target: exit=1 error: verification plan refuses the task Definition Of Done: mandatory item C1 has an empty Verify

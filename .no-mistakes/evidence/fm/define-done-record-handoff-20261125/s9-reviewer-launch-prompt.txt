@@ -1,0 +1,5 @@
+### S9 rendered scout launch brief (generated prompt delivered to the reviewer): $LAB/role/home/data/rv/launch-brief.md
+12:The official record of a task's adopted Definition Of Done and grading in the supervising firstmate home is that task's durable brief, `data/<task-id>/brief.md`: its `## Definition Of Done (task)` and `## How You're Graded` sections and any `DoD file:` they
+13:An independent review begins by opening the record of the adopted Definition Of Done and grading. Your assignment does one of two things: it names the path of that record (for a task, its durable brief, including any `DoD file:` it names; any other path is 
+14:If you cannot, the review stops there: your report names the gap and what firstmate must supply, and it is your whole report. You do not read, run, or judge the work, because until the record is open the work has no criteria, no stated intent, and no exclus
+88:Reviewed task record: $LAB/role/home/data/reviewed-work/brief.md
