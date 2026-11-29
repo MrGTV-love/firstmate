@@ -18,7 +18,7 @@
 #   claude-telemetry   ${FM_TIER1_CLAUDE_DIR:-$HOME/.claude}/logs/harness-telemetry/* (default 48h)
 #   omp-sessions       ${FM_TIER1_OMP_DIR:-$HOME/.omp}/agent/sessions/<project>/* (default 168h / 7d)
 #   graft-projects     ${FM_TIER1_GRAFT_CACHE:-$HOME/.cache/graft}/projects/* (default 48h)
-#   uv-cache           ${FM_TIER1_UV_CACHE:-$HOME/.cache/uv} (coordinated `uv cache prune`)
+#   uv-cache           ${FM_TIER1_UV_CACHE:-$HOME/.cache/uv} (advisory-only; never auto-mutated)
 #   go-build-cache     ${FM_TIER1_GO_CACHE:-$HOME/Library/Caches/go-build}/[0-9a-f][0-9a-f] (default 48h)
 #
 # Hard safety invariants (checked in order; every check fails closed):
@@ -55,9 +55,9 @@
 #  12. For `omp-sessions`, `<stem>.jsonl` and its sibling `<stem>/` directory
 #      inside each `<project>/` folder are evaluated as one atomic session group:
 #      if either part is young, active, or protected, both parts are kept.
-#  13. For `uv-cache`, protected-root, `ps`, and `lsof` checks must all pass
-#      before delegating to `uv cache prune --cache-dir <dir>` (which uses uv's
-#      own cache lock).
+#  13. For `uv-cache`, the reaper is advisory-only (operator-approved 2026-11-29):
+#      it reports cache size and recommends running `uv cache prune` manually
+#      when idle, never deleting files inside `~/.cache/uv` automatically.
 #
 # Environment seams (for tests and alternate roots):
 #   FM_HOME, FM_STATE_OVERRIDE, FM_DATA_OVERRIDE
@@ -561,13 +561,14 @@ process_candidate_group() { # <bucket> <age-hours> <entry>...
     return 0
   fi
   if [ "$APPLY" -eq 1 ]; then
-    # Take ONE fresh ps + lsof snapshot for the whole group and check every
-    # member against it so an interleaving open on an earlier member is caught.
+    # Take fresh lsof + ps snapshots for the whole group (running ps both before
+    # and after lsof) and match every member against them so no late open or
+    # newly started process on any member is missed.
+    local c
     refresh_ps_snapshot
     if [ "$PS_OK" -ne 1 ]; then
       reason=ps-failed
     else
-      local c
       for c in "${canons[@]}"; do
         if ps_matches_path_exact "$c"; then
           reason=active-ps
@@ -583,6 +584,19 @@ process_candidate_group() { # <bucket> <age-hours> <entry>...
         for c in "${canons[@]}"; do
           if lsof_matches_path_exact "$c"; then
             reason=open-handle
+            break
+          fi
+        done
+      fi
+    fi
+    if [ -z "$reason" ]; then
+      refresh_ps_snapshot
+      if [ "$PS_OK" -ne 1 ]; then
+        reason=ps-failed
+      else
+        for c in "${canons[@]}"; do
+          if ps_matches_path_exact "$c"; then
+            reason=active-ps
             break
           fi
         done
@@ -621,37 +635,13 @@ UV_CACHE_EFF=${FM_TIER1_UV_CACHE:-$HOME/.cache/uv}
 GO_CACHE_EFF=${FM_TIER1_GO_CACHE:-$HOME/Library/Caches/go-build}
 
 scan_bucket() { # <bucket>
-  local bucket=$1 root age_hours entry child base uv_bin canon_root stem sibling
+  local bucket=$1 root age_hours entry child base size_kb stem sibling
   if [ "$bucket" = uv-cache ]; then
     root=$UV_CACHE_EFF
-    age_hours=${MIN_AGE_OVERRIDE:-48}
     [ -d "$root" ] && [ ! -L "$root" ] || return 0
-    # Enforce EVERY safety invariant on the uv cache root (protected root,
-    # operational/daemon/sqlite/git/special files, active meta, age floor,
-    # ps, and lsof) before delegating to uv's own lock-coordinated pruner.
-    if ! check_candidate_eligible uv-cache "$root" "$age_hours"; then
-      printf 'kept uv-cache %s reason=%s\n' "$root" "$CANDIDATE_REASON"
-      return 0
-    fi
-    canon_root=$CANDIDATE_CANON
-    uv_bin=${FM_TIER1_UV_BIN:-uv}
-    if ! command -v "$uv_bin" >/dev/null 2>&1; then
-      printf 'kept uv-cache %s reason=uv-unavailable\n' "$root"
-      return 0
-    fi
-    if [ "$APPLY" -eq 1 ]; then
-      if ! recheck_live_before_remove "$canon_root"; then
-        printf 'kept uv-cache %s reason=%s\n' "$root" "$CANDIDATE_REASON"
-        return 0
-      fi
-      if "$uv_bin" cache prune --cache-dir "$root" >/dev/null 2>&1; then
-        printf 'pruned uv-cache %s\n' "$root"
-      else
-        printf 'kept uv-cache %s reason=uv-prune-failed\n' "$root"
-      fi
-    else
-      printf 'would-run uv-cache %s cache prune --cache-dir %s\n' "$uv_bin" "$root"
-    fi
+    size_kb=$(du -sk "$root" 2>/dev/null | awk '{print $1}')
+    [ -n "$size_kb" ] || size_kb=unknown
+    printf "advisory uv-cache %s size_kb=%s run 'uv cache prune' manually when no uv process is active\n" "$root" "$size_kb"
     return 0
   fi
   case "$bucket" in

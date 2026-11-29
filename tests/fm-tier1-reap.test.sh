@@ -105,7 +105,9 @@ test_dry_run_and_apply_across_all_buckets() {
   set_age_hours "$w/graft/projects/dead-wt/index.bin" 60
   set_age_hours "$w/graft/projects/dead-wt" 60
 
-  # Age the uv cache root past 48h so coordinated prune is eligible.
+  # uv-cache is advisory-only: create a file inside it and verify it is never deleted.
+  printf 'keep-uv\n' > "$w/uv/entry.bin"
+  set_age_hours "$w/uv/entry.bin" 60
   set_age_hours "$w/uv" 60
 
   mkdir -p "$w/go-build/ab"
@@ -121,11 +123,11 @@ test_dry_run_and_apply_across_all_buckets() {
   assert_contains "$out" "would-remove claude-tmp $w/tmp/claude-999/old-proj" "dry-run missed claude-tmp"
   assert_contains "$out" "would-remove omp-sessions $w/omp/agent/sessions/proj-active/ancient.jsonl" "dry-run missed ancient omp session in active project"
   assert_contains "$out" "kept omp-sessions $w/omp/agent/sessions/proj-active/recent.jsonl reason=young-or-unreadable" "recent omp session was not kept"
-  assert_contains "$out" "would-run uv-cache" "dry-run did not report coordinated uv cache prune"
+  assert_contains "$out" "advisory uv-cache $w/uv" "dry-run did not print uv-cache advisory"
   assert_present "$w/tmp/claude-999/old-proj" "dry-run deleted claude-tmp entry"
-  assert_absent "$w/uv.log" "dry-run invoked uv cache prune"
+  assert_present "$w/uv/entry.bin" "dry-run touched advisory uv-cache"
 
-  # Apply: removes all eligible entries, runs uv cache prune, keeps recent session and README.
+  # Apply: removes all eligible entries across the 6 automated buckets, keeps uv-cache untouched, recent session, and README.
   rc=0
   out=$(run_reap "$w" "printf 'init\n'" "printf 'n/unrelated\n'" --apply) || rc=$?
   expect_code 0 "$rc" "--apply failed: $out"
@@ -139,8 +141,9 @@ test_dry_run_and_apply_across_all_buckets() {
   assert_absent "$w/graft/projects/dead-wt" "apply did not remove graft-projects"
   assert_absent "$w/go-build/ab" "apply did not remove go-build-cache"
   assert_present "$w/go-build/README" "apply removed non-hex go-build README"
-  assert_contains "$(cat "$w/uv.log")" "uv cache prune --cache-dir $w/uv" "apply did not run coordinated uv cache prune"
-  pass "dry-run and --apply enforce age floors, real-layout OMP retention, and coordinated uv cache prune across all 7 Tier 1 buckets"
+  assert_present "$w/uv/entry.bin" "apply mutated advisory-only uv-cache"
+  assert_contains "$out" "advisory uv-cache $w/uv" "apply did not print uv-cache advisory"
+  pass "dry-run and --apply enforce age floors, real-layout OMP retention, and advisory-only uv-cache across all Tier 1 buckets"
 }
 
 test_exact_path_boundary_ps_and_mid_run_lsof_recheck() {
@@ -187,7 +190,34 @@ SH
   expect_code 0 "$rc" "mid-run lsof recheck failed: $out"
   assert_present "$w/tmp/claude-999/race-dir" "candidate opened after initial lsof snapshot was removed"
   assert_contains "$out" "kept claude-tmp $w/tmp/claude-999/race-dir reason=open-handle" "mid-run open handle was not reported"
-  pass "exact-path-boundary ps check and pre-remove lsof re-verification protect active and newly opened entries"
+
+  # Late-opening OMP session group: initial lsof is clean, pre-remove lsof
+  # reports late.jsonl open -> BOTH late.jsonl and its sibling late/ dir stay!
+  mkdir -p "$w/omp/agent/sessions/proj-race/late"
+  printf 'x\n' > "$w/omp/agent/sessions/proj-race/late.jsonl"
+  printf 'b\n' > "$w/omp/agent/sessions/proj-race/late/blob.dat"
+  set_age_hours "$w/omp/agent/sessions/proj-race/late.jsonl" 200
+  set_age_hours "$w/omp/agent/sessions/proj-race/late/blob.dat" 200
+  set_age_hours "$w/omp/agent/sessions/proj-race/late" 200
+  local canon_omp_jsonl
+  canon_omp_jsonl=$(cd "$w/omp/agent/sessions/proj-race" && pwd -P)/late.jsonl
+  cat > "$w/bin/racy-omp-lsof" <<SH
+#!/usr/bin/env bash
+if [ ! -f "$w/omp-lsof-called" ]; then
+  : > "$w/omp-lsof-called"
+  printf 'n/unrelated\n'
+else
+  printf 'n%s\n' "$canon_omp_jsonl"
+fi
+SH
+  chmod +x "$w/bin/racy-omp-lsof"
+  rc=0
+  out=$(run_reap "$w" "printf 'init\n'" "$w/bin/racy-omp-lsof" --bucket omp-sessions --apply) || rc=$?
+  expect_code 0 "$rc" "late-opening OMP group check failed: $out"
+  assert_present "$w/omp/agent/sessions/proj-race/late.jsonl" "late-opened OMP jsonl was removed"
+  assert_present "$w/omp/agent/sessions/proj-race/late/blob.dat" "sibling dir of late-opened OMP jsonl was removed"
+  assert_contains "$out" "kept omp-sessions $w/omp/agent/sessions/proj-race/late reason=open-handle" "OMP sibling dir not kept on late open"
+  pass "exact-path-boundary ps check and pre-remove lsof re-verification protect active and newly opened entries including OMP groups"
 }
 
 test_active_meta_secondmate_and_hard_safety_invariants() {
@@ -306,44 +336,7 @@ test_fail_closed_on_ps_lsof_and_invalid_age() {
   expect_code 3 "$rc" "failing lsof must exit 3: $out"
   assert_present "$w/tmp/claude-999/eligible" "failing lsof still removed entry"
   assert_contains "$out" "reason=lsof-failed" "failing lsof did not report lsof-failed"
-
-  # uv-cache respects protected-root, age floor, operational-record, and failing ps.
-  mkdir -p "$w/home/data/uv-inside-data"
-  set_age_hours "$w/home/data/uv-inside-data" 72
-  rc=0
-  out=$(FM_HOME="$w/home" FM_STATE_OVERRIDE="$w/home/state" FM_DATA_OVERRIDE="$w/home/data" \
-    FM_TIER1_UV_CACHE="$w/home/data/uv-inside-data" FM_TIER1_UV_BIN="$w/bin/uv" FM_TEST_UV_LOG="$w/uv-prot.log" \
-    FM_TIER1_PS_CMD="printf 'init\n'" FM_TIER1_LSOF_CMD="printf 'n/unrelated\n'" \
-    bash "$REAP" --bucket uv-cache --apply 2>&1) || rc=$?
-  expect_code 0 "$rc" "uv protected-root check failed: $out"
-  assert_contains "$out" "kept uv-cache $w/home/data/uv-inside-data reason=protected-root" "uv-cache did not enforce protected-root"
-  assert_absent "$w/uv-prot.log" "uv cache prune ran on a protected root"
-
-  # Young uv-cache (freshly touched) must NOT be pruned.
-  rc=0
-  out=$(run_reap "$w" "printf 'init\n'" "printf 'n/unrelated\n'" --bucket uv-cache --apply) || rc=$?
-  expect_code 0 "$rc" "young uv-cache check failed: $out"
-  assert_contains "$out" "kept uv-cache $w/uv reason=young-or-unreadable" "young uv-cache was not kept"
-  assert_absent "$w/uv.log" "uv cache prune ran on young cache"
-
-  # Aged uv-cache holding a decision-* record must NOT be pruned.
-  printf 'keep\n' > "$w/uv/decision-1.md"
-  set_age_hours "$w/uv/decision-1.md" 72
-  set_age_hours "$w/uv" 72
-  rc=0
-  out=$(run_reap "$w" "printf 'init\n'" "printf 'n/unrelated\n'" --bucket uv-cache --apply) || rc=$?
-  expect_code 0 "$rc" "uv operational-record check failed: $out"
-  assert_contains "$out" "kept uv-cache $w/uv reason=operational-record" "uv-cache with decision-* record was not kept"
-  assert_absent "$w/uv.log" "uv cache prune ran on cache with operational record"
-  rm -f "$w/uv/decision-1.md"
-  set_age_hours "$w/uv" 72
-
-  rc=0
-  out=$(run_reap "$w" "exit 1" "printf 'n/unrelated\n'" --bucket uv-cache --apply) || rc=$?
-  expect_code 3 "$rc" "failing ps on uv-cache must exit 3: $out"
-  assert_contains "$out" "kept uv-cache $w/uv reason=ps-failed" "uv-cache did not fail closed on ps failure"
-  assert_absent "$w/uv.log" "uv cache prune ran despite failing ps"
-  pass "invalid age floors exit 2 and failing ps/lsof/protected-root/age/record fail closed for all buckets including uv-cache"
+  pass "invalid age floors exit 2 and failing ps/lsof fail closed with exit 3"
 }
 
 tier1_reap_test_cases=(
