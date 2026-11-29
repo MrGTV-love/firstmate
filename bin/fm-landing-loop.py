@@ -8,7 +8,8 @@ Usage (FM_HOME names the absolute home; FM_STATE_OVERRIDE and FM_CONFIG_OVERRIDE
                            [--build --worktree DIR --branch B]
                                                                    plan or build a non-conflicting Train-member batch branch
                                                                    (members must target --base, default main; --max default 5;
-                                                                   without --worktree, proves in the first candidate's worktree)
+                                                                   without --worktree, proves in the first candidate's worktree,
+                                                                   which like --worktree must be a git worktree root)
   fm-landing-loop.py status [--json]                               print durable landing-loop state
   fm-landing-loop.py events [--limit N]                            print recent landing-loop events
 
