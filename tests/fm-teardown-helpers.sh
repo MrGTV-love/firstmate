@@ -1,9 +1,7 @@
 #!/usr/bin/env bash
 # Shared definitions and fixture setup for the independently runnable
-# fm-teardown suites: tests/fm-teardown.test.sh (the landed-work proof and
-# refusal matrix), tests/fm-teardown-pool.test.sh (pool slots, leases, custody,
-# and returns), and tests/fm-teardown-cleanup.test.sh (post-close cleanup of
-# processes, foreign copies, launch agents, and Docker stacks).
+# fm-teardown group files that docs/fm-test-portable-shards.md#teardown-groups
+# maps.
 #
 # Source this from a group file and register that group's cases there.
 # Each sourcing process owns one temporary root, one tracked-fixture process
