@@ -454,6 +454,27 @@ test_record_loading_fails_closed_and_spans_local_homes() {
   assert_present "$w/tmp/claude-999/eligible" "missing state dir still removed an entry"
   assert_absent "$w/bare-home/state" "refused run created the state dir"
 
+  # A copy run from a linked git worktree without FM_HOME refuses even when the
+  # worktree has an (empty) state dir; the same copy in a primary checkout runs.
+  mkdir -p "$w/wt/bin" "$w/wt/state"
+  cp "$REAP" "$ROOT/bin/fm-secondmate-registry-lib.sh" "$ROOT/bin/fm-wake-lib.sh" \
+    "$ROOT/bin/fm-path-lib.sh" "$ROOT/bin/fm-secondmate-parent-lib.sh" "$w/wt/bin/"
+  printf 'gitdir: %s/nowhere\n' "$w" > "$w/wt/.git"
+  rc=0
+  out=$(env -u FM_HOME -u FM_STATE_OVERRIDE -u FM_DATA_OVERRIDE FM_TIER1_UID=999 FM_TIER1_TMPDIR="$w/tmp" \
+    FM_TIER1_PS_CMD="printf 'init\n'" FM_TIER1_LSOF_CMD="printf 'n/unrelated\n'" \
+    bash "$w/wt/bin/fm-tier1-reap.sh" --bucket claude-tmp --apply 2>&1) || rc=$?
+  expect_code 2 "$rc" "worktree default home must exit 2: $out"
+  assert_present "$w/tmp/claude-999/eligible" "worktree default home still removed an entry"
+  rm -f "$w/wt/.git"
+  mkdir "$w/wt/.git"
+  rc=0
+  out=$(env -u FM_HOME -u FM_STATE_OVERRIDE -u FM_DATA_OVERRIDE FM_TIER1_UID=999 FM_TIER1_TMPDIR="$w/tmp" \
+    FM_TIER1_PS_CMD="printf 'init\n'" FM_TIER1_LSOF_CMD="printf 'n/unrelated\n'" \
+    bash "$w/wt/bin/fm-tier1-reap.sh" --bucket claude-tmp 2>&1) || rc=$?
+  expect_code 0 "$rc" "primary-checkout default home must run: $out"
+  assert_contains "$out" "would-remove claude-tmp $w/tmp/claude-999/eligible" "primary-checkout default home did not list the inactive entry"
+
   # A run from a local secondmate home loads the primary's and a sibling
   # secondmate's records through the parent binding.
   mkdir -p "$w/sm-a/state" "$w/sm-a/data" "$w/sm-b/state" "$w/p-wt" "$w/b-wt"

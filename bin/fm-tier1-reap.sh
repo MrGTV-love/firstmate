@@ -45,8 +45,9 @@
 #      (`active-meta`). Records load from every local Firstmate home on this
 #      machine: the local root home reached through `.fm-secondmate-parent`
 #      bindings and every local secondmate registered below it
-#      (fm_local_firstmate_state_dirs in bin/fm-wake-lib.sh). A missing
-#      `$FM_HOME/state`, a secondmate home without a parent binding, an
+#      (fm_local_firstmate_state_dirs in bin/fm-wake-lib.sh). An unset `FM_HOME`
+#      whose default home (this script's checkout) is a linked git worktree, a
+#      missing `$FM_HOME/state`, a secondmate home without a parent binding, an
 #      unresolvable home tree, an unreadable `.meta`, or an unparseable
 #      `.omp-session.json` refuses the whole run with exit 2.
 #   9. Deep mtime age floor: nothing at or under the candidate may have an mtime
@@ -160,6 +161,9 @@ refuse_records() { # <reason>
   exit 2
 }
 
+if [ -z "${FM_HOME:-}" ] && [ -e "$FM_HOME_EFF/.git" ] && [ ! -d "$FM_HOME_EFF/.git" ]; then
+  refuse_records "FM_HOME is unset and the default home $FM_HOME_EFF is a linked git worktree, not a Firstmate home"
+fi
 [ -d "$STATE_DIR" ] || refuse_records "state dir $STATE_DIR does not exist"
 if [ -e "$FM_HOME_EFF/.fm-secondmate-home" ] \
     && ! { [ -e "$FM_HOME_EFF/.fm-secondmate-parent" ] || [ -L "$FM_HOME_EFF/.fm-secondmate-parent" ]; }; then
