@@ -307,8 +307,13 @@ test_the_admit_command_defers_and_admits() {
   rc=0
   out=$(FM_FAKE_DF_AVAIL_KB="$(kb 20)" bash "$LIB" admit stack "$case_dir" "$case_dir/home/config" 2>&1) || rc=$?
   expect_code 0 "$rc" "the admit command at 20 GiB free was refused: $out"
-  assert_equals "" "$out" "an admitted start printed output"
-  pass "fm-disk-floor-lib.sh admit defers at 3 GiB free with 75 and admits at 20 GiB silently"
+  assert_contains "$out" "warning: free space low for stack: 20 GiB free" \
+    "an admitted start below the 50 GiB early-warning floor did not emit the early warning"
+  rc=0
+  out=$(FM_FAKE_DF_AVAIL_KB="$(kb 50)" bash "$LIB" admit stack "$case_dir" "$case_dir/home/config" 2>&1) || rc=$?
+  expect_code 0 "$rc" "the admit command at 50 GiB free was refused: $out"
+  assert_equals "" "$out" "an admitted start at or above the early-warning floor printed output"
+  pass "fm-disk-floor-lib.sh admit defers at 3 GiB free with 75, warns at 20 GiB, and admits at 50 GiB silently"
 }
 
 # The stack entry point the worker brief names: below the floor the command is
