@@ -1,0 +1,11 @@
+=== builder: base (2ab8b5028) fault control (.claude is a symlink to <tmp>/real-claude) ===
+write .claude/settings.local.json (via symlink)      rc=0   allowed  (want allowed)
+mkdir -p .claude/worktrees/s (via symlink)           rc=0   allowed  (want refused)
+mkdir -p <target>/worktrees/s (direct)               rc=0   allowed  (want refused)
+mkdir -p .claude/WorkTrees/s (case, via symlink)     rc=0   allowed  (want refused)
+mkdir -p <target>/WorkTrees/s (case, direct)         rc=0   allowed  (want refused)
+rm symlink, then mkdir .claude/worktrees/q           rc=0   allowed  (want refused)
+--- state after ---
+real-claude entries: settings.local.json worktrees 
+.claude kind: real-directory
+worktrees anywhere: <tmp>/real-claude/worktrees <tmp>/slot-wt/.claude/worktrees 

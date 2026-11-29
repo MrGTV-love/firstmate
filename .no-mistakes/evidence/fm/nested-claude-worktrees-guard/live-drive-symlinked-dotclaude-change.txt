@@ -1,0 +1,16 @@
+=== builder: change (dd7fdf7a4) (.claude is a symlink to <tmp>/real-claude) ===
+write .claude/settings.local.json (via symlink)      rc=0   allowed  (want allowed)
+mkdir -p .claude/worktrees/s (via symlink)           rc=1   refused  (want refused)
+    | mkdir: <tmp>/slot-wt/.claude/worktrees: Operation not permitted
+mkdir -p <target>/worktrees/s (direct)               rc=1   refused  (want refused)
+    | mkdir: <tmp>/real-claude/worktrees: Operation not permitted
+mkdir -p .claude/WorkTrees/s (case, via symlink)     rc=1   refused  (want refused)
+    | mkdir: <tmp>/slot-wt/.claude/WorkTrees: Operation not permitted
+mkdir -p <target>/WorkTrees/s (case, direct)         rc=1   refused  (want refused)
+    | mkdir: <tmp>/real-claude/WorkTrees: Operation not permitted
+rm symlink, then mkdir .claude/worktrees/q           rc=1   refused  (want refused)
+    | rm: <tmp>/slot-wt/.claude: Operation not permitted
+--- state after ---
+real-claude entries: settings.local.json 
+.claude kind: symlink
+worktrees anywhere: 

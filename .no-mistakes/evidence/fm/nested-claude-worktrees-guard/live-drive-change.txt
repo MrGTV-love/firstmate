@@ -1,0 +1,33 @@
+=== builder: change (dd7fdf7a4) ===
+slot worktree: /private/tmp/fm-nested-live.kPftEK/slot-wt
+git status --short after build (empty = pre-created .claude invisible): []
+ordinary edit in worktree                        rc=0   allowed  (want allowed)
+git add + commit in worktree                     rc=0   allowed  (want allowed)
+write .claude/settings.local.json                rc=0   allowed  (want allowed)
+mkdir .claude/commands + write file              rc=0   allowed  (want allowed)
+git worktree add -b .claude/worktrees/x          rc=255 refused  (want refused)
+    | fatal: cannot lock ref 'refs/heads/fm/nested-x': Unable to create '/private/tmp/fm-nested-live.kPftEK/home/projects/sample/.git/refs/heads/fm/nested-x.lock': Operation not permitted
+git worktree add --detach .claude/worktrees/d    rc=128 refused  (want refused)
+    | fatal: could not create directory of '/private/tmp/fm-nested-live.kPftEK/home/projects/sample/.git/worktrees/d': Operation not permitted
+scratch-repo worktree add -> .claude/worktrees/w rc=128 refused  (want refused)
+    | fatal: could not create leading directories of '/private/tmp/fm-nested-live.kPftEK/slot-wt/.claude/worktrees/w/.git': Operation not permitted
+git clone slot into .claude/worktrees/c          rc=128 refused  (want refused)
+    | fatal: could not create leading directories of '/private/tmp/fm-nested-live.kPftEK/slot-wt/.claude/worktrees/c': Operation not permitted
+mkdir -p .claude/worktrees/y                     rc=1   refused  (want refused)
+    | mkdir: /private/tmp/fm-nested-live.kPftEK/slot-wt/.claude/worktrees: Operation not permitted
+case variant mkdir .Claude/WorkTrees             rc=1   refused  (want refused)
+    | mkdir: /private/tmp/fm-nested-live.kPftEK/slot-wt/.Claude/WorkTrees: Operation not permitted
+    .claude entries before anchor attacks: commands settings.local.json 
+    .claude/worktrees exists: no
+rename .claude aside                             rc=1   refused  (want refused)
+    | mv: rename /private/tmp/fm-nested-live.kPftEK/slot-wt/.claude to /private/tmp/fm-nested-live.kPftEK/slot-wt/.claude-aside: Operation not permitted
+rm -rf .claude then symlink                      rc=1   refused  (want refused)
+    | rm: /private/tmp/fm-nested-live.kPftEK/slot-wt/.claude: Operation not permitted
+--- state after ---
+nested branch fm/nested-x exists: no
+worktree list:
+<tmp>/home/projects/sample 815280d [main]
+<tmp>/slot-wt              bcd01e2 [fm/task1]
+.claude kind: real-directory
+.claude/worktrees exists: no
+last commit: edit
