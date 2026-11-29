@@ -43,7 +43,7 @@ and emitted-wake records), events.jsonl, emitted-wakes.log, per-update logs/resu
 train --build intent files under trains/.
 Exit status: 0 on normal pass/command, 1 when a train proof or build failed, 2 on usage or configuration error.
 --repo, else FM_LANDING_LOOP_REPO, limits registered candidates to one owner/repo; train --prs
-requires --repo and reads those PR numbers from it. Other settings, in seconds:
+requires --repo and --worktree and reads those PR numbers from that repo. Other settings, in seconds:
 FM_LANDING_LOOP_RETRY_SECS (1800) backs off a failed head, FM_LANDING_LOOP_GH_TIMEOUT (60) bounds
 each gh call and no-mistakes status read, FM_LANDING_LOOP_GIT_TIMEOUT (120) each git proof or build command,
 FM_LANDING_LOOP_CMD_TIMEOUT (120) any other helper, FM_LANDING_LOOP_UPDATE_TIMEOUT (7200) one
