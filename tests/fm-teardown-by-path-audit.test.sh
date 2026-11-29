@@ -144,10 +144,55 @@ SH
   done
   pass 'teardown --copy refuses a holder that starts after the first scan: a late cwd by the reused proof, a late open file by the scan repeated before the removal'
 }
+# lsof prints a backslash as \\ and, under a C locale, every non-ASCII byte as \xNN, so a holder of a copy
+# whose path holds both is matched only once its name is decoded. The open-file shape is caught by the holder
+# scan; the cwd shape is hidden from that scan by a filtering lsof, so only the reused cwd proof
+# (pids_with_cwd_under) can catch it.
+test_by_path_matches_a_holder_whose_path_lsof_escapes() {
+  local shape case_dir rc pid moved
+  for shape in open-file cwd; do
+    make_by_path_case "by-path-escaped-$shape"
+    case_dir=$BP_CASE
+    moved="${BP_COPY%/*}/Jos$(printf '\303\251') a\\b"
+    git -C "$BP_CLONE" worktree move "$BP_COPY" "$moved" || fail "by-path-escaped-$shape: cannot move the copy to an escaped name"
+    BP_COPY=$(cd "$moved" && pwd -P)
+    BP_HEAD=$(git -C "$BP_COPY" rev-parse HEAD)
+    if [ "$shape" = open-file ]; then
+      bash -c 'exec 3< "$1"; echo $$ > "$2"; exec sleep 300' bash "$BP_COPY/.git" "$case_dir/holder.pid" >/dev/null 2>&1 </dev/null &
+    else
+      (cd "$BP_COPY" && exec bash -c 'echo $$ > "$1"; exec sleep 300' bash "$case_dir/holder.pid") >/dev/null 2>&1 </dev/null &
+      cat > "$case_dir/fakebin/lsof" <<'SH'
+#!/usr/bin/env bash
+[ "${1:-}" = -nP ] || exec "$REAL_LSOF_FOR_TEST" "$@"
+"$REAL_LSOF_FOR_TEST" "$@" | awk -v hide="p$(cat "$BP_ESCAPED_PID_FILE")" '/^p/ { skip = ($0 == hide) } !skip'
+exit "${PIPESTATUS[0]}"
+SH
+      chmod +x "$case_dir/fakebin/lsof"
+    fi
+    for _ in $(seq 100); do [ -s "$case_dir/holder.pid" ] && break; sleep 0.05; done
+    [ -s "$case_dir/holder.pid" ] || fail "by-path-escaped-$shape: the holder did not start"
+    pid=$(cat "$case_dir/holder.pid")
+    teardown_fixture_track "$pid"
+    rc=0
+    LC_ALL=C LANG=C BP_ESCAPED_PID_FILE=$case_dir/holder.pid \
+      run_by_path "$case_dir" "$BP_COPY" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+    expect_code 1 "$rc" "by-path-escaped-$shape: a holder under an escaped name must refuse: $(cat "$case_dir/stderr")"
+    if [ "$shape" = open-file ]; then
+      assert_grep "is in use: process $pid " "$case_dir/stderr" "by-path-escaped-$shape: the holder scan did not name the holder"
+    else
+      assert_grep 'rule=process-cwd-owner' "$case_dir/stderr" "by-path-escaped-$shape: the cwd proof did not refuse the holder"
+    fi
+    by_path_assert_untouched "$case_dir" "by-path-escaped-$shape"
+    kill -0 "$pid" 2>/dev/null || fail "by-path-escaped-$shape: the run signalled the holder"
+    teardown_fixture_stop "$pid"
+  done
+  pass 'teardown --copy refuses a holder under a name lsof escapes, through the holder scan and the cwd proof'
+}
 
 teardown_test_cases=(
 test_by_path_refuses_a_gone_copy_when_the_projects_folder_cannot_be_read
 test_by_path_counts_a_bare_repository_only_when_git_does_not_hold_it_landed
 test_by_path_refuses_a_holder_that_starts_after_the_first_scan
+test_by_path_matches_a_holder_whose_path_lsof_escapes
 )
 fm_test_run_cases "${teardown_test_cases[@]}" -- "$@"

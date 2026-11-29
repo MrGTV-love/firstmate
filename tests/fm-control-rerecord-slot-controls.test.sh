@@ -231,6 +231,19 @@ test_H9f_core_filemode_and_ignore_submodules_do_not_bypass_scope_checks() {
   rr_ok H9f "core.fileMode=false and diff.ignoreSubmodules=all cannot mask mode edits or gitlink commits from rerecord-slot scope checks or own-line provenance"
 }
 
+# A rename git sees only in the working copy is written " R <new>\0<old>": both ends are uncommitted, so a narrowing
+# that releases the old end strands its deletion.
+test_H9g_a_worktree_side_rename_strands_its_old_path() {
+  local status
+  rr_setup_L5 H9g
+  mv "$RR_DIR/wt/src/other.txt" "$RR_DIR/wt/lib/other.txt"
+  git -C "$RR_DIR/wt" add -N lib/other.txt
+  status=$(git -C "$RR_DIR/wt" status --porcelain=v1 lib/other.txt src/other.txt)
+  [ "$status" = ' R src/other.txt -> lib/other.txt' ] || fail "H9g: git does not report a worktree-side rename: $status"
+  rr_expect_refusal H9g 'scope_release_strands_work: src/other.txt'
+  [ -f "$RR_DIR/wt/lib/other.txt" ] && [ ! -e "$RR_DIR/wt/src/other.txt" ] || fail "H9g: the copy changed"
+}
+
 control_relaunch_test_cases=(
 test_S15_reconcile
 test_S16_pending_state
@@ -247,5 +260,6 @@ test_S23_check_pending_noop_claim
 test_S24_check_pending_refusal_suffix
 test_S25_once_check_fails_S20_S22_and_S7_R1b
 test_H9f_core_filemode_and_ignore_submodules_do_not_bypass_scope_checks
+test_H9g_a_worktree_side_rename_strands_its_old_path
 )
 control_relaunch_run "$@"

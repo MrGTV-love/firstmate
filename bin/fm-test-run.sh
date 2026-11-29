@@ -2119,28 +2119,52 @@ select_family() {
   [ "$found" -eq 1 ] || die "no tests mapped to family '$want'"
 }
 
-# tests_naming <needle>...: the tests/*.test.sh scripts that name a needle, either in their own text or in the code of
-# a tests/*.sh helper they source, followed through helpers that source further helpers. A helper is a sourced file
-# (a `.` or `source` line naming <name>.sh) for which tests/<name>.sh exists; one rule for every helper, so a
-# reference that moves from a test into a helper it sources still selects that test. A helper's comment lines are not
-# read. The base library - tests/lib.sh and every helper it sources - is not followed: every test loads it, so a
+# test_source_edges: one "E<TAB><file><TAB>tests/<name>.sh" line for each `.` or `source` line of a tests/*.sh file,
+# naming the last <name>.sh on that line.
+test_source_edges() {
+  # shellcheck disable=SC2035
+  grep -HE '^[[:space:]]*(\.|source)[[:space:]]' tests/*.sh 2>/dev/null | awk '{
+    file = substr($0, 1, index($0, ":") - 1); rest = substr($0, index($0, ":") + 1)
+    name = ""
+    while (match(rest, /[A-Za-z0-9._-]+\.sh/)) { name = substr(rest, RSTART, RLENGTH); rest = substr(rest, RSTART + RLENGTH) }
+    if (name != "") print "E\t" file "\ttests/" name
+  }'
+}
+
+# tests_naming <needle>...: the tests/*.test.sh scripts that name a needle, in their own text or through a tests/*.sh
+# helper. Two rules follow helpers. Rule 1, by name: a tests/*-helpers.sh file whose text names a needle, comment lines
+# included, adds its own basename as a needle, repeated until no helper is added; every test that names any needle
+# is selected, so a test whose comment or source line names the helper is reached. Rule 2, by source edge: a sourced
+# file (a `.` or `source` line naming <name>.sh) for which tests/<name>.sh exists, whose code lines (comment lines are
+# not read) name a needle, selects every test that sources it, followed through helpers that source further helpers.
+# Neither rule follows the base library - tests/lib.sh and every helper it sources: every test loads it, so a
 # reference there would select the complete suite, which this map never does; a change to a base file itself is
 # selected by its own arm below.
 tests_naming() {  # <needle>...
-  local needle f h base seen=' ' grown=1
+  local needle f h edges base_libs seen=' ' grown=1
   local -a needles=() helpers=()
   for needle in "$@"; do needles+=(-e "$needle"); done
-  # Expand through dedicated tests/*-helpers.sh files that name a needle (or another such helper),
-  # matching how split-suite fixtures reference their *-helpers.sh modules.
+  edges=$(test_source_edges)
+  base_libs=$(printf '%s\n' "$edges" | awk -F'\t' '
+    $1 == "E" { from[++n] = $2; to[n] = $3 }
+    END {
+      base["tests/lib.sh"] = 1
+      changed = 1
+      while (changed) {
+        changed = 0
+        for (i = 1; i <= n; i++) if (base[from[i]] && !base[to[i]]) { base[to[i]] = 1; changed = 1 }
+      }
+      for (f in base) print f
+    }')
   while [ "$grown" -eq 1 ]; do
     grown=0
     for h in tests/*-helpers.sh; do
       [ -f "$h" ] || continue
-      base=${h##*/}
-      case $seen in *" $base "*) continue ;; esac
+      case $'\n'"$base_libs"$'\n' in *$'\n'"$h"$'\n'*) continue ;; esac
+      case $seen in *" $h "*) continue ;; esac
       if grep -Fq "${needles[@]}" "$h"; then
-        needles+=(-e "$base")
-        seen="$seen$base "
+        needles+=(-e "${h##*/}")
+        seen="$seen$h "
         grown=1
       fi
     done
@@ -2152,6 +2176,7 @@ tests_naming() {  # <needle>...
   {
     # shellcheck disable=SC2035
     for f in tests/*.sh; do [ -f "$f" ] && printf 'F\t%s\n' "$f"; done
+    printf '%s\n' "$base_libs" | awk 'NF { print "B\t" $0 }'
     # shellcheck disable=SC2035
     grep -lF "${needles[@]}" tests/*.test.sh 2>/dev/null | awk '{ print "M\t" $0 }'
     if [ "${#helpers[@]}" -gt 0 ]; then
@@ -2161,24 +2186,13 @@ tests_naming() {  # <needle>...
         { for (i = 1; i <= count; i++) if (needle[i] != "" && index($0, needle[i])) { print "M\t" FILENAME; nextfile } }
       ' "${helpers[@]}" 2>/dev/null
     fi
-    # shellcheck disable=SC2035
-    grep -HE '^[[:space:]]*(\.|source)[[:space:]]' tests/*.sh 2>/dev/null | awk '{ print "E\t" $0 }'
+    printf '%s\n' "$edges"
   } | awk -F'\t' '
     $1 == "F" { exists[$2] = 1; next }
+    $1 == "B" { base[$2] = 1; next }
     $1 == "M" { named[$2] = 1; next }
-    $1 == "E" {
-      line = $2; file = substr(line, 1, index(line, ":") - 1); rest = substr(line, index(line, ":") + 1)
-      name = ""
-      while (match(rest, /[A-Za-z0-9._-]+\.sh/)) { name = substr(rest, RSTART, RLENGTH); rest = substr(rest, RSTART + RLENGTH) }
-      if (name != "") { from[++edges] = file; to[edges] = "tests/" name }
-    }
+    $1 == "E" { from[++edges] = $2; to[edges] = $3 }
     END {
-      base["tests/lib.sh"] = 1
-      changed = 1
-      while (changed) {
-        changed = 0
-        for (i = 1; i <= edges; i++) if (base[from[i]] && exists[to[i]] && !base[to[i]]) { base[to[i]] = 1; changed = 1 }
-      }
       changed = 1
       while (changed) {
         changed = 0

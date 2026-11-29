@@ -656,7 +656,7 @@ PROC_OK=1
 
 # One "pid<TAB>cwd" line per process, from a bounded system-wide cwd scan.
 scan_processes() {
-  local out line pid=
+  local out line name pid=
   PROC_TABLE=
   PROC_OK=1
   if ! out=$(lsof -a -d cwd -Fpn 2>/dev/null); then
@@ -668,7 +668,8 @@ scan_processes() {
       p*) pid=${line#p} ;;
       n*)
         case "$pid" in ''|*[!0-9]*) continue ;; esac
-        [ "$pid" = "$$" ] || PROC_TABLE="$PROC_TABLE$pid"$'\t'"${line#n}"$'\n'
+        fm_lsof_name_to name "${line#n}"
+        [ "$pid" = "$$" ] || PROC_TABLE="$PROC_TABLE$pid"$'\t'"$name"$'\n'
         ;;
     esac
   done <<< "$out"
@@ -676,7 +677,8 @@ scan_processes() {
 
 # Prints the first pid whose cwd is the copy or inside it.
 process_inside() {  # <copy>
-  printf '%s' "$PROC_TABLE" | awk -F '\t' -v c="$1" '
+  printf '%s' "$PROC_TABLE" | FM_COPY_SWEEP_INSIDE=$1 LC_ALL=C awk -F '\t' '
+    BEGIN { c = ENVIRON["FM_COPY_SWEEP_INSIDE"] }
     index($2, c) == 1 && (length($2) == length(c) || substr($2, length(c) + 1, 1) == "/") { print $1; exit }'
 }
 

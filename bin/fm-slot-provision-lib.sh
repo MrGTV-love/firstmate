@@ -982,7 +982,8 @@ FMFLAGGEDPY
 
 # One parser of `git status --porcelain=v1 -z` output for the drift report and rerecord-slot's uncommitted set: each
 # caller runs its own status command and passes the raw bytes. status_entries(raw) yields (code, path, other), where
-# other is the second path of a rename or copy entry (both ends are reported) and None for every other entry.
+# other is the second path of a rename or copy entry, staged or worktree-side (both ends are reported), and None for
+# every other entry.
 FM_SLOT_STATUS_DEF=$(cat <<'FMSTATUSPY'
 def status_entries(raw):
     fields = raw.split(b"\0")
@@ -993,7 +994,7 @@ def status_entries(raw):
         if len(entry) < 4:
             continue
         code, path = entry[:2], entry[3:]
-        if code[:1] in b"RC":
+        if b"R" in code or b"C" in code:
             other = fields[i] if i < len(fields) else b""
             i += 1
             yield code, path, other

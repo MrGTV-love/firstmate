@@ -3231,6 +3231,30 @@ test_real_lsof_sees_a_process_inside_a_copy() {
   pass "the host's own lsof finds a process whose working directory is inside a copy"
 }
 
+# Under a C locale lsof prints a backslash as \\ and every non-ASCII byte as \xNN; the
+# copy's path holds both, so the process is found only once the name is decoded.
+test_real_lsof_sees_a_process_inside_a_copy_with_an_escaped_name() {
+  local pid copy got
+  command -v lsof >/dev/null 2>&1 || { pass "real lsof absent on this host; skipped"; return 0; }
+  make_world reallsof-escaped
+  add_copy busy
+  copy="$SLOT/.claude/worktrees/Jos$(printf '\303\251') a\\b"
+  git -C "$SLOT" worktree move "$(copy_path busy)" "$copy"
+  (cd "$copy" && exec sleep 60) &
+  pid=$!
+  sleep 1
+  mkdir -p "$W/fakebin-real-lsof"
+  cp "$FAKEBIN/uptime" "$FAKEBIN/nice" "$FAKEBIN/du" "$FAKEBIN/git" "$FAKEBIN/rm" "$W/fakebin-real-lsof/"
+  LC_ALL=C LANG=C FAKEBIN="$W/fakebin-real-lsof" run_sweep
+  kill "$pid" 2>/dev/null || true
+  wait "$pid" 2>/dev/null || true
+  [ "$RC" = 0 ] || fail "report failed ($RC): $OUT"
+  got=$(printf '%s\n' "$OUT" | while IFS=$'\t' read -r class _ path _; do [ "$path" != "$copy" ] || printf '%s\n' "$class"; done)
+  [ "$got" = HELD-LIVE-TASK ] || fail "the copy with an escaped name should be HELD-LIVE-TASK, got '${got:-none}': $OUT"
+  assert_contains "$OUT" "process $pid is running inside it" "the real lsof did not find the process under a C locale"
+  pass "the host's own lsof finds a process inside a copy whose name lsof escapes"
+}
+
 test_arm_and_disarm_bind_the_check() {
   local out
   make_world arm
@@ -3361,6 +3385,7 @@ test_check_respects_its_interval
 test_check_never_removes
 test_bad_config_is_refused
 test_real_lsof_sees_a_process_inside_a_copy
+test_real_lsof_sees_a_process_inside_a_copy_with_an_escaped_name
 test_arm_and_disarm_bind_the_check
 test_help_and_bad_calls
 pass "fm-copy-sweep"

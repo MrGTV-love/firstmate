@@ -3218,6 +3218,17 @@ teardown_by_path_locate() {  # <canonical-copy>
   return 1
 }
 
+# lsof does not print a name byte for byte: it writes a backslash as \\, a byte it
+# cannot print as \xNN (every non-ASCII byte under a C or POSIX locale) and some
+# controls as \n, \t, \r, \b or \f. Sets <output-variable> to the bytes the name
+# holds, so a compare with a real path is exact in every locale.
+fm_lsof_name_to() {  # <output-variable> <lsof -F n field>
+  case "$2" in
+    *\\*) printf -v "$1" '%b' "$2" ;;
+    *) printf -v "$1" '%s' "$2" ;;
+  esac
+}
+
 # Refuses while any process has <copy> as its cwd or holds a file open inside it.
 # One scan of every open file: a failed scan, or no lsof, refuses, because a copy
 # whose holders are unknown is not proved idle. Nothing is ever signalled.
@@ -3237,7 +3248,7 @@ teardown_by_path_holders() {  # <copy>
       c*) command=${line#c} ;;
       f*) fd=${line#f} ;;
       n*)
-        name=${line#n}
+        fm_lsof_name_to name "${line#n}"
         case "$name" in
           "$copy"|"$copy"/*)
             [ "$pid" = "$$" ] || case " $hits " in

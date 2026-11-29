@@ -4487,7 +4487,7 @@ pids_with_cwd_under() {  # <dir>
       fcwd) [ -n "$pid" ] || return 1 ;;
       n*)
         [ -n "$pid" ] || return 1
-        path=${line#n}
+        fm_lsof_name_to path "${line#n}"
         case "$path" in
           "$dir"|"$dir"/*)
             [ -n "$pid" ] && [ "$pid" != "$$" ] && printf '%s\t%s\n' "$pid" "$path"
