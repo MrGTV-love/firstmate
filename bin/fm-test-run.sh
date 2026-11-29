@@ -1472,7 +1472,8 @@ portable_serial_weight_for() {
 }
 
 # Measured portable-family-parallel three-abreast script durations (ms) from
-# green run 46192544400 fm-test-timing-aggregate.json. Used to balance and
+# green run 46192544400 fm-test-timing-aggregate.json, with the unmeasured
+# exceptions documented in docs/fm-test-portable-shards.md. Used to balance and
 # schedule portable-family-parallel-<k>of<n> shards at --jobs 3.
 portable_family_parallel_weight_hints() {
   cat <<'EOF'

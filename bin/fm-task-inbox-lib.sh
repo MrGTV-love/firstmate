@@ -366,6 +366,8 @@ fm_task_inbox_write_idempotent() {  # <state-dir> <task-id> <text> [delivery-mod
 
 # The exact enqueued text back out of a record, read with builtins when the
 # body holds no NUL byte so the idempotent scan launches no process per record.
+# A NUL-bearing body falls back to cat for external callers, but returns 3 when
+# _fm_task_inbox_skip_nul is set so fm_task_inbox_write_idempotent skips it.
 fm_task_inbox_body() {  # <record-path>
   local rec=$1 line body sep=0 nul=0 LC_ALL=C
   [ -f "$rec" ] || return 1
