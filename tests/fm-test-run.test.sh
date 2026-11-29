@@ -848,7 +848,7 @@ test_partition_checks_judge_loss_and_duplication() {
 test_teardown_groups_register_each_case_once() {
   assert_partition_exact teardown array teardown_test_cases '' \
     fm-teardown fm-teardown-pipeline fm-teardown-locks fm-teardown-bundle fm-teardown-bundle-sweep fm-teardown-pool fm-teardown-pool-pending fm-teardown-pool-rerun fm-teardown-pool-nested \
-    fm-teardown-cleanup fm-teardown-docker fm-teardown-retained fm-teardown-closeout fm-teardown-kept-helper fm-teardown-kept-e2e fm-teardown-real-treehouse
+    fm-teardown-cleanup fm-teardown-docker fm-teardown-retained fm-teardown-closeout fm-teardown-copy-closeout fm-teardown-by-path fm-teardown-by-path-edge fm-teardown-by-path-audit fm-teardown-kept-helper fm-teardown-kept-e2e fm-teardown-real-treehouse fm-teardown-pool-real-treehouse
   pass "the teardown groups are a duplicate-free cover, each case registered by the file that defines it"
 }
 
@@ -857,7 +857,7 @@ test_teardown_groups_register_each_case_once() {
 # landing and cleanup paths the former single file carried.
 test_teardown_groups_share_helper_and_stay_selectable() {
   local tmp repo listed listed_alone family script group helper lock_helper
-  local -a groups=(fm-teardown fm-teardown-pipeline fm-teardown-locks fm-teardown-bundle fm-teardown-bundle-sweep fm-teardown-pool fm-teardown-pool-pending fm-teardown-pool-rerun fm-teardown-pool-nested fm-teardown-cleanup fm-teardown-docker fm-teardown-retained fm-teardown-closeout fm-teardown-kept-helper fm-teardown-kept-e2e fm-teardown-real-treehouse)
+  local -a groups=(fm-teardown fm-teardown-pipeline fm-teardown-locks fm-teardown-bundle fm-teardown-bundle-sweep fm-teardown-pool fm-teardown-pool-pending fm-teardown-pool-rerun fm-teardown-pool-nested fm-teardown-cleanup fm-teardown-docker fm-teardown-retained fm-teardown-closeout fm-teardown-copy-closeout fm-teardown-by-path fm-teardown-by-path-edge fm-teardown-by-path-audit fm-teardown-kept-helper fm-teardown-kept-e2e fm-teardown-real-treehouse)
   helper=fm-teardown-helpers
   helper=$helper.sh
   lock_helper=git-lock-helpers
@@ -1264,7 +1264,7 @@ test_changed_status_owners_select_all_consuming_tests() {
       || fail "$owner owner-only change failed selection"
     expected=$(
       {
-        for family in pure-contract-unit standalone secondmate session-bootstrap afk watcher-wake-lock backend-dispatch pr-forge snapshot-bearings; do
+        for family in pure-contract-unit standalone secondmate session-bootstrap afk watcher-wake-lock backend-dispatch pr-forge snapshot-bearings real-treehouse; do
           "$repo/bin/fm-test-run.sh" --list --family "$family"
         done
         printf '%s\n' \
@@ -1278,7 +1278,7 @@ test_changed_status_owners_select_all_consuming_tests() {
       } | LC_ALL=C sort -u
     )
     [ "$(printf '%s\n' "$listed" | LC_ALL=C sort)" = "$expected" ] \
-      || fail "$owner change must select exactly its nine consuming families and owner-specific scripts: $listed"
+      || fail "$owner change must select exactly its ten consuming families and owner-specific scripts: $listed"
     for script in \
       fm-classify-corr-token.test.sh \
       fm-pending-reply.test.sh \
@@ -3491,7 +3491,7 @@ test_aggregate_json
 # group file defines is registered by that file or run as a command from another
 # line of it (the omp adoption cases), and no case is registered by two groups.
 test_control_relaunch_groups_partition_one_inventory() {
-  assert_partition_exact control-relaunch array-nested control_relaunch_test_cases '' fm-control-relaunch fm-control-relaunch-recovery fm-control-relaunch-backends fm-control-relaunch-adopt fm-control-relaunch-provision fm-disk-floor-relaunch fm-control-rerecord-slot fm-control-rerecord-slot-holds fm-control-rerecord-slot-seam
+  assert_partition_exact control-relaunch array-nested control_relaunch_test_cases '' fm-control-relaunch fm-control-relaunch-recovery fm-control-relaunch-backends fm-control-relaunch-adopt fm-control-relaunch-provision fm-control-relaunch-real-treehouse fm-disk-floor-relaunch fm-control-rerecord-slot fm-control-rerecord-slot-hardening fm-control-rerecord-slot-controls
   pass "the control-relaunch groups are a duplicate-free cover, each case registered by the file that defines it"
 }
 

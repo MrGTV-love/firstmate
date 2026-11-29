@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+# shellcheck shell=bash
 # fm-control.sh <id> rerecord-slot: re-record a governed task's renewed slot identity.
 #
 # Every case runs the real entry point, bin/fm-control.sh, in a hermetic fixture home: a governed ship task admitted by
@@ -406,9 +406,7 @@ rr_control_published() { # <control> <case> <before-slot-lines> <out> <rc>
 
 # --- the oracle ---------------------------------------------------------------------------------
 
-
 # --- the shared journal classifier (supplement) ---------------------------------------------------
-
 
 # --- legitimate cases -----------------------------------------------------------------------------
 
@@ -431,13 +429,7 @@ rr_assert_l1() { # <id> <out> <prior-record-copy>
   [ -z "$(rr_leftovers)" ] || fail "$id: temporaries left: $(rr_leftovers)"
 }
 
-
-
-
-
-
 rr_setup_L5() { rr_make_f "$1"; rr_renew --owned-path src/owned.txt --owned-path lib --owned-path tools/x.sh; }
-
 
 rr_setup_L6() {
   local peer
@@ -453,18 +445,13 @@ rr_setup_L6() {
   rr_renew --owned-path src --owned-path lib --owned-path tools/x.sh --owned-path tools/y.sh
 }
 
-
 rr_setup_L7() {
   rr_make_f "$1" --no-renew
   rr_branch_commit 'nested new file' tools/sub/new.sh=new
   rr_renew --owned-path src --owned-path lib --owned-path tools/x.sh --owned-path "${2:-tools/sub}"
 }
 
-
 rr_setup_L8() { rr_make_f "$1"; rr_record_slots "$RR_M1" src lib tools/x.sh; }
-
-
-
 
 rr_setup_L10() {
   rr_make_f "$1"
@@ -472,9 +459,6 @@ rr_setup_L10() {
   { grep -vE '^(slot_base_sha|slot_owned_path)=' "$RR_META"; printf 'slot_base_sha=%s\nslot_owned_path=src\n' "$RR_M0"; } \
     > "$RR_DIR/home/state/$RR_ID.control-relaunch.meta-prior"
 }
-
-
-
 
 # rr_setup_crashed <name>: a write SIGKILLed after its publish leaves the staged record under a pending audit record
 # (R6a). Sets RR_L13_AUDIT.
@@ -505,7 +489,6 @@ rr_expect_write_rolls_back_the_crash() {
   [ "$(rr_field "$RR_L13_AUDIT" result)" = rolled-back ] || fail "$id: the crashed write's audit is '$(rr_field "$RR_L13_AUDIT" result)'"
   [ "$(rr_results)" = 'published rolled-back' ] || fail "$id: audit results are '$(rr_results)'"
 }
-
 
 # rr_check_pending <id> <state>: --check with the agent alive and the one pending audit record RR_L13_AUDIT in <state>:
 # exit 0, the pre-reconcile proof and basis lines, the digest and the command, and nothing written. Sets RR_OUT.
@@ -547,21 +530,13 @@ rr_expect_rollback_tail() {
   assert_not_contains "$2" "no record, manifest, copy or journal was changed" "$1: the refusal tail must not claim the record was unchanged"
 }
 
-
-
-
 # rr_fail_mktemp <pattern>: the verb's mktemp fails for every argument list the case pattern <pattern> matches.
 rr_fail_mktemp() {
   printf '#!/usr/bin/env bash\ncase "$*" in %s) exit 1 ;; esac\nexec %s "$@"\n' "$1" "$(command -v mktemp)" > "$RR_DIR/fakebin/mktemp"
   chmod +x "$RR_DIR/fakebin/mktemp"
 }
 
-
-
-
 # --- end to end -----------------------------------------------------------------------------------
-
-
 
 # rr_replay <root>: fm_slot_rerecord_verdict from <root>/bin on the case's live manifest, judged against the record as it
 # is before the write (its base and scope), as RR_REPLAY and its exit status as RR_REPLAY_RC.
@@ -579,8 +554,6 @@ rr_replay_before_write() { # <id>: rr_replay of the shipped bin/, which must run
   [ "$RR_REPLAY_RC" = 0 ] || fail "$1: the replay could not run (exit $RR_REPLAY_RC): $RR_REPLAY"
 }
 
-
-
 # rr_copy_journal_fp: the copy's HEAD, status and every working file's bytes, and the relaunch journal's bytes (or its
 # absence), so a run that changes either changes the fingerprint.
 rr_copy_journal_fp() {
@@ -591,8 +564,6 @@ rr_copy_journal_fp() {
   if [ -e "$journal" ]; then shasum -a 256 "$journal"; else echo 'journal absent'; fi
 }
 
-
-
 # What a rollback reports comes from the record's bytes at print time. A restore publish whose rename lands but whose
 # post-rename check fails leaves the prior record: the run fails, and says the prior record was restored and names the
 # publisher's error. A restore publish that leaves no readable record is reported as unreadable, not as other bytes.
@@ -600,9 +571,6 @@ rr_restore_publish_shim() { # <body run in place of the restore's publish>
   rr_wrap fm-backlog-transition-lib.sh fm_backlog_atomic_transition
   rr_shim fm-backlog-transition-lib.sh "fm_backlog_atomic_transition() { case \"\${2:-}\" in *.meta.rerecord-restore.*) $1 ;; esac; real_fm_backlog_atomic_transition \"\$@\"; }"
 }
-
-
-
 # --- harmful cases (H) and their setups -------------------------------------------------------------
 # Each rr_setup_<ID> builds F and changes its decisive fact; the sensitivity controls reuse the same setups.
 
@@ -655,7 +623,7 @@ rr_setup_H13b() { rr_make_f "$1"; printf '%s\n' 999999 > "$RR_DIR/home/state/.lo
 rr_setup_H13c() { rr_make_f "$1"; }
 rr_setup_H14() {
   rr_make_f "$1"
-  # shellcheck disable=SC2034 # Read by sourcing test suites.
+# shellcheck disable=SC2034
   RR_STALE_SHA=$(rr_msha)
   rr_manifest_set created_at_iso '"2099-01-01T00:00:00+00:00"'
 }
@@ -713,7 +681,6 @@ rr_setup_H9e() {
   git -C "$RR_DIR/wt" update-index --assume-unchanged 'src/sp ace.txt'
   printf 'hidden edit\n' > "$RR_DIR/wt/src/sp ace.txt"
 }
-
 # --- named refusals (N) -----------------------------------------------------------------------------
 
 rr_setup_N1() { rr_make_f "$1"; printf 'kind=ship\n' >> "$RR_META"; }
@@ -755,8 +722,6 @@ rr_setup_N15() { rr_make_f "$1"; rr_manifest_set owned_paths '["src", "lib/", "t
 rr_setup_N16() { rr_make_f "$1"; rr_manifest_set owned_paths '["src", "lib", "tools/x.sh", "newdir"]'; }
 rr_setup_N17() { rr_make_f "$1"; RR_ACTOR=branch; }
 rr_setup_N18() { rr_make_f "$1"; printf '{not json' > "$RR_MANIFEST"; }
-
-
 
 # --- faults, crashes and signals (R) ----------------------------------------------------------------
 
@@ -808,15 +773,12 @@ rr_expect_refused_after_archive() { # <id>: input_changed_during_rerecord, the r
   RR_OUT=$out
 }
 
-
 rr_setup_R2() { rr_make_f "$1"; }
-
 rr_custody_fails_second_call() {
   rr_wrap fm-slot-provision-lib.sh fm_slot_custody_check
   rr_shim fm-slot-provision-lib.sh "fm_slot_custody_check() { local n; n=\$(cat '$RR_DIR/custody-calls' 2>/dev/null || echo 0); n=\$((n + 1)); echo \$n > '$RR_DIR/custody-calls'; if [ \"\$n\" = 2 ]; then fm_slot_custody_fail custody_slot_claim 'injected second-call refusal'; return 1; fi; real_fm_slot_custody_check \"\$@\"; }"
 }
 rr_setup_R3() { rr_make_f "$1"; rr_custody_fails_second_call; }
-
 rr_stage_rewrite() { # <sed-expression>: a shim rewriting the staged record right after the real staging
   rr_wrap fm-slot-provision-lib.sh fm_slot_rerecord_stage
   rr_shim fm-slot-provision-lib.sh "fm_slot_rerecord_stage() { real_fm_slot_rerecord_stage \"\$@\" || return; sed '$1' \"\$3\" > \"\$3.x\" && cat \"\$3.x\" > \"\$3\" && rm -f \"\$3.x\"; }"
@@ -832,7 +794,6 @@ rr_expect_precheck_refusal() { # <id>
   [ "$before" = "$(rec_inventory)" ] || fail "$id: something was written (an archive, an audit record or a staged file)"
   rr_ok "$id" "adopt_precheck_failed; rec_inventory unchanged; no archive, no staged file, no audit record"
 }
-
 # rr_crash_run <target> <before|after> <nth> [run args]: a write run SIGKILLed by the mv stub around its <nth> mv onto
 # <target>.
 rr_crash_run() {
@@ -842,14 +803,7 @@ rr_crash_run() {
   [ "$rc" = 137 ] || fail "crash run: expected the verb to be killed (137), got $rc"$'\n'"$out"
 }
 
-
-
-
-
 rr_setup_R6d() { rr_make_f "$1"; rr_custody_fails_second_call; }
-
-
-
 rr_signal_in_postcheck() { # <SIG>
   rr_shim fm-slot-provision-lib.sh "fm_slot_rerecord_postcheck() { kill -$1 \$\$; }"
 }
@@ -884,8 +838,6 @@ rr_expect_signal_rollback() { # <id> <SIG> <rc> [signal installer, default rr_si
 rr_signal_in_shape() { # <SIG>
   rr_shim fm-slot-provision-lib.sh "fm_slot_rerecord_prove_shape() { kill -$1 \$\$; }"
 }
-
-
 # rr_signal_run [match-line]: TERM sent by the mv stub to the verb while its publish mv (or, with a match line, the mv
 # whose source holds that line) is still to land; the stub waits for the verb to exit before its mv lands.
 rr_signal_run() {
@@ -894,13 +846,9 @@ rr_signal_run() {
   out=$(FM_FAKE_MV_SIGNAL=TERM FM_FAKE_MV_CRASH_TARGET=$RR_META FM_FAKE_MV_CRASH_NTH=1 FM_FAKE_MV_SIGNAL_MATCH=$match \
     FM_FAKE_MV_SIGNAL_WAIT=$RR_TERM_IMMEDIATE rr_write); rc=$?
   RR_OUT=$out
-  # shellcheck disable=SC2034 # Read by sourcing test suites.
+# shellcheck disable=SC2034
   RR_RC=$rc
 }
-
-
-
-
 
 # --- review should-fix cases -------------------------------------------------------------------------
 
@@ -940,7 +888,6 @@ rr_expect_restored_tail() {
   assert_contains "$2" "; no manifest, copy or journal was changed" "$1"
   assert_not_contains "$2" "no record, manifest, copy or journal was changed" "$1: the refusal must not say that no record was changed"
 }
-
 # rr_expect_l20_stop <id> <output> <first-audit>: the stop after L20's failed resumed restore names the audit step 3 closed
 # and the audit it was closing (RR_L13_AUDIT, left rolling-back), each exactly once, in one line.
 rr_expect_l20_stop() {
@@ -950,14 +897,12 @@ rr_expect_l20_stop() {
   [ "$(printf '%s\n' "$2" | grep -c -F "audit $RR_L13_AUDIT ")" = 1 ] || fail "$1: the audit being closed was not named exactly once"$'\n'"$2"
   [ "$(printf '%s\n' "$2" | grep -c 'this run stopped while')" = 1 ] || fail "$1: expected only the closing entry's 'this run stopped while'"$'\n'"$2"
 }
-
-
 # --- sensitivity controls (S) ---------------------------------------------------------------------
 # Each control runs a named case through the shim with every enforcement point that reads the decisive fact set to
 # allow, and passes only when the named assertion fails with the expected observation (the harm itself). A shimmed run
 # that refuses, rolls back or fails for any other reason fails the control.
 
-# shellcheck disable=SC2034 # Read by sourcing test suites.
+# shellcheck disable=SC2034
 rr_adopt_verdict_allow='fm_slot_adopt_verdict() { printf "ok\t%s\n" "$(python3 -c "import json,sys; print(json.load(open(sys.argv[1])).get(\"repo_root\", \"\"))" "$1")"; }'
 
 # rr_control_run <control> <case> [run args]: run the case's write through the shim and require that it published.
