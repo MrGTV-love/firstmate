@@ -16,9 +16,9 @@
 #   claude-tmp         ${FM_TIER1_TMPDIR:-/private/tmp}/claude-<uid>/*   (default 24h)
 #   claude-jobs        ${FM_TIER1_CLAUDE_DIR:-$HOME/.claude}/jobs/*      (default 24h)
 #   claude-telemetry   ${FM_TIER1_CLAUDE_DIR:-$HOME/.claude}/logs/harness-telemetry/* (default 48h)
-#   omp-sessions       ${FM_TIER1_OMP_DIR:-$HOME/.omp}/agent/sessions/*  (default 168h / 7d)
+#   omp-sessions       ${FM_TIER1_OMP_DIR:-$HOME/.omp}/agent/sessions/<project>/* (default 168h / 7d)
 #   graft-projects     ${FM_TIER1_GRAFT_CACHE:-$HOME/.cache/graft}/projects/* (default 48h)
-#   uv-cache           ${FM_TIER1_UV_CACHE:-$HOME/.cache/uv}/archive-v0/* (default 48h)
+#   uv-cache           ${FM_TIER1_UV_CACHE:-$HOME/.cache/uv} (coordinated `uv cache prune`)
 #   go-build-cache     ${FM_TIER1_GO_CACHE:-$HOME/Library/Caches/go-build}/[0-9a-f][0-9a-f] (default 48h)
 #
 # Hard safety invariants (checked in order; every check fails closed):
@@ -65,6 +65,8 @@ set -u
 usage() { sed -n '2,/^set -u$/p' "${BASH_SOURCE[0]}" | sed '$d; s/^# \{0,1\}//'; }
 
 SCRIPT_DIR=$(CDPATH='' cd -P -- "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+# shellcheck source=bin/fm-secondmate-registry-lib.sh
+. "$SCRIPT_DIR/fm-secondmate-registry-lib.sh"
 FM_HOME_EFF=${FM_HOME:-$(CDPATH='' cd -P -- "$SCRIPT_DIR/.." && pwd -P)}
 STATE_DIR=${FM_STATE_OVERRIDE:-$FM_HOME_EFF/state}
 DATA_DIR=${FM_DATA_OVERRIDE:-$FM_HOME_EFF/data}
@@ -177,6 +179,9 @@ is_under_protected_root() { # <path>
     case "$p" in
       "$root"|"$root"/*) return 0 ;;
     esac
+    case "$root" in
+      "$p"|"$p"/*) return 0 ;;
+    esac
   done
   return 1
 }
@@ -223,16 +228,14 @@ collect_meta_dir() { # <state-dir>
 collect_meta_dir "$STATE_DIR"
 if [ -f "$DATA_DIR/secondmates.md" ] && [ ! -L "$DATA_DIR/secondmates.md" ] && [ -r "$DATA_DIR/secondmates.md" ]; then
   while IFS= read -r sm_line; do
-    case "$sm_line" in
-      *home=*)
-        sm_home=${sm_line#*home=}
-        sm_home=${sm_home%%[[:space:]]*}
-        sm_home=${sm_home%%,*}
-        sm_home=${sm_home#\~}
-        case "$sm_line" in *home=~*) sm_home="$HOME$sm_home" ;; esac
-        [ -d "$sm_home/state" ] && collect_meta_dir "$sm_home/state"
-        ;;
-    esac
+    if secondmate_registry_parse_line "$sm_line" && [ "$SECONDMATE_REGISTRY_REMOTE" -eq 0 ] && [ -n "$SECONDMATE_REGISTRY_HOME" ]; then
+      sm_home=$SECONDMATE_REGISTRY_HOME
+      case "$sm_home" in
+        \~) sm_home=$HOME ;;
+        \~/*) sm_home="$HOME/${sm_home#\~/}" ;;
+      esac
+      [ -d "$sm_home/state" ] && collect_meta_dir "$sm_home/state"
+    fi
   done < "$DATA_DIR/secondmates.md"
 fi
 
@@ -283,12 +286,12 @@ is_operational_record_name() { # <name>
 
 is_sqlite_name() { # <name>
   case "$1" in
-    *.db|*.db-wal|*.db-shm|*.db-journal|*.sqlite|*.sqlite-wal|*.sqlite-shm|*.sqlite-journal|judgment-cache.db*) return 0 ;;
+    *.db|*.db-wal|*.db-shm|*.db-journal|*.sqlite*|judgment-cache.db*) return 0 ;;
   esac
   return 1
 }
 
-# Lazy snapshots for ps and lsof.
+# Lazy snapshots for ps and lsof, with forced refresh before deletion.
 PS_LOADED=0
 PS_OK=0
 PS_SNAPSHOT=
@@ -297,8 +300,7 @@ LSOF_OK=0
 LSOF_SNAPSHOT=
 INSPECT_FAILED=0
 
-ensure_ps_snapshot() {
-  [ "$PS_LOADED" -eq 0 ] || return 0
+refresh_ps_snapshot() {
   PS_LOADED=1
   local rc=0
   if [ -n "${FM_TIER1_PS_CMD:-}" ]; then
@@ -312,6 +314,11 @@ ensure_ps_snapshot() {
     PS_OK=0
     INSPECT_FAILED=1
   fi
+}
+
+ensure_ps_snapshot() {
+  [ "$PS_LOADED" -eq 0 ] || return 0
+  refresh_ps_snapshot
 }
 
 # Exact-path-boundary match against PS_SNAPSHOT (NOT substring match):
@@ -354,8 +361,7 @@ ps_matches_path_exact() { # <path>
   ' <<< "$PS_SNAPSHOT"
 }
 
-ensure_lsof_snapshot() {
-  [ "$LSOF_LOADED" -eq 0 ] || return 0
+refresh_lsof_snapshot() {
   LSOF_LOADED=1
   local rc=0
   if [ -n "${FM_TIER1_LSOF_CMD:-}" ]; then
@@ -374,6 +380,11 @@ ensure_lsof_snapshot() {
     LSOF_OK=0
     INSPECT_FAILED=1
   fi
+}
+
+ensure_lsof_snapshot() {
+  [ "$LSOF_LOADED" -eq 0 ] || return 0
+  refresh_lsof_snapshot
 }
 
 lsof_matches_path_exact() { # <path>
@@ -432,15 +443,19 @@ process_candidate() { # <bucket> <entry> <age-hours>
       printf 'kept %s %s reason=operational-record\n' "$bucket" "$entry"
       return 0
     fi
+    if ! hit=$(find "$entry" \( -name 'com.apple.*' -o -name 'cc-socks' -o -name 'cc-daemon-*' -o -name 'tmux-*' -o -name 'firstmate-herdr-*' \) -print -quit 2>/dev/null) || [ -n "$hit" ]; then
+      printf 'kept %s %s reason=daemon-protected\n' "$bucket" "$entry"
+      return 0
+    fi
     if ! hit=$(find "$entry" \( -name '.git' -o -name '.fm-slot-owner' \) -print -quit 2>/dev/null) || [ -n "$hit" ]; then
       printf 'kept %s %s reason=git-or-slot\n' "$bucket" "$entry"
       return 0
     fi
-    if ! hit=$(find "$entry" \( -type s -o -type p \) -print -quit 2>/dev/null) || [ -n "$hit" ]; then
-      printf 'kept %s %s reason=contains-socket\n' "$bucket" "$entry"
+    if ! hit=$(find "$entry" \( -type s -o -type p -o -type l \) -print -quit 2>/dev/null) || [ -n "$hit" ]; then
+      printf 'kept %s %s reason=contains-special-file\n' "$bucket" "$entry"
       return 0
     fi
-    if ! hit=$(find "$entry" \( -name '*.db' -o -name '*.db-wal' -o -name '*.db-shm' -o -name '*.db-journal' -o -name '*.sqlite' -o -name '*.sqlite-wal' -o -name '*.sqlite-shm' -o -name '*.sqlite-journal' -o -name 'judgment-cache.db*' \) -print -quit 2>/dev/null) || [ -n "$hit" ]; then
+    if ! hit=$(find "$entry" \( -name '*.db' -o -name '*.db-wal' -o -name '*.db-shm' -o -name '*.db-journal' -o -name '*.sqlite*' -o -name 'judgment-cache.db*' \) -print -quit 2>/dev/null) || [ -n "$hit" ]; then
       printf 'kept %s %s reason=sqlite-db\n' "$bucket" "$entry"
       return 0
     fi
@@ -449,7 +464,9 @@ process_candidate() { # <bucket> <entry> <age-hours>
     printf 'kept %s %s reason=active-meta\n' "$bucket" "$entry"
     return 0
   fi
-  if ! fresh=$(find "$entry" -mmin -"$((age_hours * 60))" -print -quit 2>/dev/null) || [ -n "$fresh" ]; then
+  # Add 1 minute to the floor so macOS find -mmin's upward minute rounding
+  # never admits a file aged just under the requested hour boundary.
+  if ! fresh=$(find "$entry" -mmin -"$((age_hours * 60 + 1))" -print -quit 2>/dev/null) || [ -n "$fresh" ]; then
     printf 'kept %s %s reason=young-or-unreadable\n' "$bucket" "$entry"
     return 0
   fi
@@ -472,6 +489,26 @@ process_candidate() { # <bucket> <entry> <age-hours>
     return 0
   fi
   if [ "$APPLY" -eq 1 ]; then
+    # Re-verify ps and lsof immediately before deleting so a candidate that
+    # became active after the initial scan is never removed.
+    refresh_ps_snapshot
+    if [ "$PS_OK" -ne 1 ]; then
+      printf 'kept %s %s reason=ps-failed\n' "$bucket" "$entry"
+      return 0
+    fi
+    if ps_matches_path_exact "$canon"; then
+      printf 'kept %s %s reason=active-ps\n' "$bucket" "$entry"
+      return 0
+    fi
+    refresh_lsof_snapshot
+    if [ "$LSOF_OK" -ne 1 ]; then
+      printf 'kept %s %s reason=lsof-failed\n' "$bucket" "$entry"
+      return 0
+    fi
+    if lsof_matches_path_exact "$canon"; then
+      printf 'kept %s %s reason=open-handle\n' "$bucket" "$entry"
+      return 0
+    fi
     if [ -L "$entry" ] || [ ! -e "$entry" ]; then
       printf 'kept %s %s reason=changed-before-remove\n' "$bucket" "$entry"
       return 0
@@ -495,14 +532,32 @@ UV_CACHE_EFF=${FM_TIER1_UV_CACHE:-$HOME/.cache/uv}
 GO_CACHE_EFF=${FM_TIER1_GO_CACHE:-$HOME/Library/Caches/go-build}
 
 scan_bucket() { # <bucket>
-  local bucket=$1 root age_hours entry base
+  local bucket=$1 root age_hours entry child base uv_bin
+  if [ "$bucket" = uv-cache ]; then
+    root=$UV_CACHE_EFF
+    [ -d "$root" ] && [ ! -L "$root" ] || return 0
+    uv_bin=${FM_TIER1_UV_BIN:-uv}
+    if ! command -v "$uv_bin" >/dev/null 2>&1; then
+      printf 'kept uv-cache %s reason=uv-unavailable\n' "$root"
+      return 0
+    fi
+    if [ "$APPLY" -eq 1 ]; then
+      if "$uv_bin" cache prune --cache-dir "$root" >/dev/null 2>&1; then
+        printf 'pruned uv-cache %s\n' "$root"
+      else
+        printf 'kept uv-cache %s reason=uv-prune-failed\n' "$root"
+      fi
+    else
+      printf 'would-run uv-cache %s cache prune --cache-dir %s\n' "$uv_bin" "$root"
+    fi
+    return 0
+  fi
   case "$bucket" in
     claude-tmp)       root="$TMPDIR_EFF/claude-$UID_EFF"; age_hours=${MIN_AGE_OVERRIDE:-24} ;;
     claude-jobs)      root="$CLAUDE_DIR_EFF/jobs"; age_hours=${MIN_AGE_OVERRIDE:-24} ;;
     claude-telemetry) root="$CLAUDE_DIR_EFF/logs/harness-telemetry"; age_hours=${MIN_AGE_OVERRIDE:-48} ;;
     omp-sessions)     root="$OMP_DIR_EFF/agent/sessions"; age_hours=$SESSION_AGE_HOURS ;;
     graft-projects)   root="$GRAFT_CACHE_EFF/projects"; age_hours=${MIN_AGE_OVERRIDE:-48} ;;
-    uv-cache)         root="$UV_CACHE_EFF/archive-v0"; age_hours=${MIN_AGE_OVERRIDE:-48} ;;
     go-build-cache)   root="$GO_CACHE_EFF"; age_hours=${MIN_AGE_OVERRIDE:-48} ;;
     *) return 0 ;;
   esac
@@ -510,6 +565,13 @@ scan_bucket() { # <bucket>
   for entry in "$root"/* "$root"/.[!.]* "$root"/..?*; do
     { [ -e "$entry" ] || [ -L "$entry" ]; } || continue
     base=${entry##*/}
+    if [ "$bucket" = omp-sessions ] && [ -d "$entry" ] && [ ! -L "$entry" ]; then
+      for child in "$entry"/* "$entry"/.[!.]* "$entry"/..?*; do
+        { [ -e "$child" ] || [ -L "$child" ]; } || continue
+        process_candidate "$bucket" "$child" "$age_hours"
+      done
+      continue
+    fi
     if [ "$bucket" = go-build-cache ]; then
       case "$base" in
         [0-9a-f][0-9a-f]) ;;
