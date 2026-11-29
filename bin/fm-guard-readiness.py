@@ -28,7 +28,8 @@ Single owner of the mechanical pre-review readiness contract (guard-design Step 
      author families (reconciled against `--derived-author-families`), using
      `bin/fm-review-record.py` as the single owner of model-family derivation.
   4. Strict JSON inventory reconciliation: parses `case-plan.json` (`schema: "fm-case-plan.v1"`)
-     with `json.loads()`, requires non-empty `callers`, `routes`, and `states` lists,
+     with `json.loads()`, requires non-empty `callers`, `routes`, and `states` lists whose
+     every entry is a non-blank string or an object with a non-blank string value,
      verifies `criteria_trace` covers every ID in `contract_criteria`
      and every row in `required_cases`, and verifies `decision_point_faults` covers every
      atomic decision ID in `decision_points` at its exact `<repo-relative-path>::<symbol>`
