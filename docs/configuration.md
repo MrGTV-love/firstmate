@@ -4857,6 +4857,7 @@ Making any of them a precondition is what leaves a provably dead runner owning i
 - If restoration or rearming also fails, teardown returns a distinct status and reports the retained registration backup path for manual recovery instead of hiding the retired waits.
 - The sweep retires local registrations and machine-wide claims whose recorded state-root identity matches that home's resolved state root through the same identity-checked, generation-bound retirement path, and leaves foreign-home claims untouched.
 - Teardown refuses with the home, lease, routing evidence, registrations, claims, and runners retained when identity is uncertain, ownership is unreadable or unreleased, or relevant state exists without a sweep-capable child script.
+- A home returned through Treehouse is decided before that sweep runs, so a live source process other than its runner with a cwd in the home refuses the teardown, even with `--force`; run `FM_HOME=<home> <home>/bin/fm-procevent.sh retire <source-id>` first, then rerun teardown. The [teardown header](../bin/fm-teardown.sh)'s Fix 2 owns this rule.
 
 **Recover from unsupported manual deletion**
 
