@@ -2,7 +2,7 @@
 # The real-Treehouse case of bin/fm-teardown.sh's release of skipped copies: a skipped-copies row naming any holder but
 # this task's own is never returned, with the pool and every return run by the installed treehouse binary.
 # The case needs jq and `get --lease`, which makes its two slots, and nothing else from Treehouse; without them the first
-# output line is the runner's gate skip naming what is missing, and the script exits 0. The other pool-slot cases live in tests/fm-teardown-pool.test.sh.
+# output line is the runner's gate skip naming what is missing, and the script exits 0. The other pool-slot cases live in tests/fm-teardown-pool*.test.sh.
 # Shared fixtures: tests/fm-teardown-helpers.sh.
 # Usage: bash tests/fm-teardown-pool-real-treehouse.test.sh [test_function_name ...]
 
