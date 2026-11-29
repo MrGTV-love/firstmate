@@ -520,7 +520,7 @@ family_for_basename() {
     fm-watch-triage.test.sh|fm-watch-triage-waits.test.sh|\
     fm-watch-triage-waits-declared.test.sh|fm-watch-triage-waits-pauses.test.sh|\
     fm-watch-triage-waits-away.test.sh|\
-    fm-watch-open-loops.test.sh|fm-watch-idle-reap.test.sh|fm-watch-typesafe-health.test.sh|fm-watch-github-accounting.test.sh|fm-task-inbox.test.sh|\
+    fm-watch-open-loops.test.sh|fm-watch-idle-reap.test.sh|fm-watch-typesafe-health.test.sh|fm-watch-github-accounting.test.sh|fm-task-inbox.test.sh|fm-task-inbox-dedup.test.sh|\
     fm-watcher-lock.test.sh|fm-inactive-reconcile.test.sh|fm-watchdog-check.test.sh|fm-landing-loop.test.sh|fm-landing-loop-train.test.sh|fm-work-progress.test.sh|\
     fm-status-runaway-guard.test.sh)
       printf '%s\n' watcher-wake-lock
@@ -1312,6 +1312,7 @@ tests/fm-supervision-host.test.sh 503482
 tests/fm-tangle-guard.test.sh 11259
 tests/fm-task-delivery.test.sh 136427
 tests/fm-task-docker-live-e2e.test.sh 5875
+tests/fm-task-inbox-dedup.test.sh 15000
 tests/fm-task-inbox.test.sh 94266
 tests/fm-tasks-axi.test.sh 115439
 tests/fm-teamclaude-launch-live-e2e.test.sh 842
@@ -1584,6 +1585,7 @@ tests/fm-stow-cascade.test.sh 5025
 tests/fm-supervision-events.test.sh 23344
 tests/fm-tangle-guard.test.sh 11885
 tests/fm-task-delivery.test.sh 162129
+tests/fm-task-inbox-dedup.test.sh 15000
 tests/fm-task-inbox.test.sh 132214
 tests/fm-teardown-cleanup.test.sh 218993
 tests/fm-teardown-closeout.test.sh 1207434
