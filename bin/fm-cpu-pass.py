@@ -2354,12 +2354,12 @@ def process_table() -> Dict[int, int]:
 
 def process_argv(pid: int) -> Optional[List[str]]:
     """PID's argument vector, unescaped, or None when it cannot be read (the process ended)."""
+    import struct
     try:
         if os.path.isdir("/proc/self"):
             with open("/proc/%d/cmdline" % pid, "rb") as handle:
                 words = handle.read().split(b"\0")[:-1]
         else:
-            import struct
             info = sibling("fm_proc_info", "fm-proc-info.py")
             data = info.sysctl(info.CTL_KERN, info.KERN_PROCARGS2, pid)
             argc = struct.unpack_from("i", data, 0)[0]

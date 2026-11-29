@@ -423,7 +423,7 @@ fm_test_late_dirt_shim() {
   real_git=$(command -v git)
   cat > "$1/git" <<SH
 #!/usr/bin/env bash
-case "\$*" in *'-C $2 status --porcelain=v1 --untracked-files=all --ignore-submodules=none')
+case "\$*" in *'-C $2 '*'status --porcelain=v1 --untracked-files=all --ignore-submodules=none'|*'-C $2 status --porcelain=v1 --untracked-files=all --ignore-submodules=none')
   if [ ! -e '$1/late-dirt.done' ]; then : > '$1/late-dirt.done'; printf '%s\\n' '$4' > '$3'; fi ;;
 esac
 exec '$real_git' "\$@"

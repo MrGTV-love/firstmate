@@ -132,9 +132,14 @@ esac
 exec env PATH="$HERDR_ORIGINAL_PATH" "$HERDR_LAB_HELPER" run "$HERDR_LAB_SESSION" "$@"
 WRAPPER
 chmod +x "$TEST_DIR/fakebin/herdr"
+mkdir "$TEST_DIR/treehouse-pool"
 cat > "$TEST_DIR/fakebin/treehouse" <<'WRAPPER'
 #!/usr/bin/env bash
 set -euo pipefail
+# The real `treehouse pool-dir` always names the project's pool folder; the
+# generated copies are plain folders, so the folder named here (empty) holds
+# none of them and a fresh spawn may use one as an ordinary copy.
+[ "$*" != pool-dir ] || { printf '%s\n' "$TEST_DIR/treehouse-pool"; exit 0; }
 # Accept only an exact generated-copy return from its generated project. Any
 # other form refuses; nothing here reaches the shared allocator.
 [ "$#" = 3 ] && [ "$1" = return ] && [ "$2" = --force ] || exit 1
@@ -321,12 +326,15 @@ fixture_process "$TEST_DIR/offline-owned"
 OFFLINE_OWNED_PID=$FIXTURE_PID
 fixture_process "$TEST_DIR/offline-unrelated"
 UNRELATED_PID=$FIXTURE_PID
-python3 - "$ROOT/bin/fm-teardown.sh" "$TEST_DIR/runtime-cleanup.sh" <<'PY'
+python3 - "$ROOT/bin/fm-teardown.sh" "$ROOT/bin/fm-teardown-nested-lib.sh" "$TEST_DIR/runtime-cleanup.sh" <<'PY'
 import pathlib, sys
 source = pathlib.Path(sys.argv[1]).read_text()
 start = source.index("pids_with_cwd_under() {")
 end = source.index("\n}\n", source.index("reap_task_worktree_processes() {", start)) + 3
-pathlib.Path(sys.argv[2]).write_text(source[start:end])
+nested = pathlib.Path(sys.argv[2]).read_text()
+decoder = nested.index("fm_lsof_name_to() {")
+decoder_end = nested.index("\n}\n", decoder) + 3
+pathlib.Path(sys.argv[3]).write_text(nested[decoder:decoder_end] + source[start:end])
 PY
 . "$ROOT/bin/fm-nm-run-lib.sh"
 . "$ROOT/bin/fm-backlog-transition-lib.sh"
