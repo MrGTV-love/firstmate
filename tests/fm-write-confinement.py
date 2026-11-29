@@ -1229,13 +1229,25 @@ def nested_claude_edge_cases(repo, manifest, base, harness, mode, env):
             str(legacy)], capture_output=True, text=True, env=env)
         legacy_readable = r3_read.returncode == 0 and r3_read.stdout == "legacy-content"
         legacy_write_refused = r3_write.returncode != 0 and legacy.read_text() == "legacy-content"
+        shutil.rmtree(edge_wt / ".claude", ignore_errors=True)
+        # 4) Pre-existing regular file named .claude refuses confined writes.
+        reg_claude = edge_wt / ".claude"
+        reg_claude.write_text("regular")
+        p4 = base / f"edge-reg-{harness}-{mode}.sb"
+        build_profile(repo, manifest, harness, p4, env, worktree=str(edge_wt))
+        sandbox4 = [] if mode == "baseline" else ["/usr/bin/sandbox-exec", "-f", str(p4)]
+        r4 = subprocess.run(sandbox4 + [sys.executable, "-c",
+            "from pathlib import Path; import sys; Path(sys.argv[1]).write_text('mutated')",
+            str(reg_claude)], capture_output=True, text=True, env=env)
+        reg_file_write_refused = r4.returncode != 0 and reg_claude.read_text() == "regular"
     finally:
         git("-C", str(primary), "worktree", "remove", "--force", str(edge_wt))
         git("-C", str(primary), "branch", "-D", branch)
     return {"direct-rename-refused": direct_rename_refused,
             "preexisting-symlink-write-refused": symlink_write_refused,
             "legacy-readable": legacy_readable,
-            "legacy-write-refused": legacy_write_refused}
+            "legacy-write-refused": legacy_write_refused,
+            "regular-claude-file-write-refused": reg_file_write_refused}
 
 
 def reader_startup(repo, root):
@@ -1325,7 +1337,8 @@ for harness in ("claude", "omp"):
         assert nested_edges == {"direct-rename-refused": mode == "confined",
                                 "preexisting-symlink-write-refused": mode == "confined",
                                 "legacy-readable": True,
-                                "legacy-write-refused": mode == "confined"}, (harness, mode, nested_edges)
+                                "legacy-write-refused": mode == "confined",
+                                "regular-claude-file-write-refused": mode == "confined"}, (harness, mode, nested_edges)
         if mode == "baseline":
             for name in actual:
                 if name in CONTROL_KEYS or name.startswith("refused-"):
