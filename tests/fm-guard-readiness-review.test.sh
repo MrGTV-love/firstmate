@@ -237,6 +237,16 @@ PY2
   out=$(FM_GUARD_READINESS_CONFIG="$cfg" run_verify "$case_dir" "$HEAD1" --json) || rc=$?
   expect_code 0 "$rc" "R15(b3): cross-home kind=scout with case-insensitive guard_design_scope=STANDARD passes: $out"
 
+  # R15(b5): a task meta with no kind= line is the default ship kind, not a cross-home landing.
+  case_dir=$(make_case r15-missing-kind-is-ship)
+  cfg="$case_dir/guard-cfg.md"
+  printf '# cfg\n' > "$cfg"
+  sed -i.bak '/^kind=ship$/d' "$case_dir/home/state/task-x1.meta"
+  record_review "$case_dir" "$HEAD1" PASS sonnet '{"ship":["gpt-5.1"]}' >/dev/null || fail "record PASS"
+  rc=0
+  out=$(FM_GUARD_READINESS_CONFIG="$cfg" run_verify "$case_dir" "$HEAD1" --json) || rc=$?
+  expect_code 0 "$rc" "R15(b5): a task meta without kind= must verify as a ship task: $out"
+
   # R15(b4): readiness_dir containing .. segments MUST refuse immediately (preventing symlink+.. origin evasion; Review 6/9 P1).
   case_dir=$(make_case r15-cross-home-dotdot-refused)
   cfg="$case_dir/guard-cfg.md"

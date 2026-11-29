@@ -642,7 +642,7 @@ def check_readiness_for_verify(home, task, base, read_head, derived_families, pr
     """Enforce Strict-tier pre-review readiness on every independent-review verification."""
     _, meta = task_metadata(home, task)
     worktree = Path(nonempty(meta.get("worktree"), "task worktree"))
-    kind = meta.get("kind", "")
+    kind = meta.get("kind") or "ship"
     explicit_dir = meta.get("readiness_dir", "").strip()
     meta_path = state_dir(home) / f"{task}.meta"
     try:
