@@ -21,7 +21,8 @@
 #   - no other active task record names it, no process outside this teardown's
 #     own runs in it, and no live process outside this teardown's own is its
 #     lock launcher (a process is this teardown's own when it, or an ancestor by
-#     parent chain, has a cwd exactly at a root retire sweeps, and a pid that
+#     parent chain, has a cwd exactly at a root retire sweeps and passes Fix 2's
+#     ownership proof in bin/fm-teardown.sh, and a pid that
 #     started after the lock file was written is recycled and owns nothing). The
 #     retire phase sends TERM to each such launcher and each such process running
 #     in the copy, waits a bounded time, and sends no KILL; one still alive
@@ -74,7 +75,8 @@
 # STATE, WT, TASK_TMP, FORCE, KIND, LEGACY_RECORD_GIVEN, TEARDOWN_NESTED_COPIES,
 # TEARDOWN_RETURN_SLOT, TEARDOWN_PEER_SLOT, TEARDOWN_HELD_SLOT) and functions
 # (teardown_landed, pids_with_cwd_under, task_process_identity,
-# task_process_identity_matches, task_record_process_signal) it uses.
+# task_process_identity_matches, task_pid_proved_own, task_record_process_signal)
+# it uses.
 # bin/fm-copy-sweep.sh also calls teardown_preserve_ignored, with DATA set to its
 # data directory and ID to a per-release id, for a copy it proved on its own, and
 # teardown_run_closeout for such a copy that is locked.
@@ -100,6 +102,7 @@ TEARDOWN_PRESERVE_DIR=
 # own process it was chosen through.
 TEARDOWN_FOREIGN_PROCS=()
 TEARDOWN_OWN_CWD=
+TEARDOWN_OWN_ANCHOR=
 TEARDOWN_OWN_SCAN=
 TEARDOWN_OWN_SCANNED=0
 TEARDOWN_FOREIGN_WHY=
@@ -257,11 +260,14 @@ teardown_lock_launcher_may_be_live() {  # <pid> <lock-file>
   [ "$age" -ge $(( now - mtime - 2 )) ]
 }
 
-# Reads into TEARDOWN_OWN_SCAN the "pid<TAB>cwd" lines of the processes whose cwd
+# Reads into TEARDOWN_OWN_SCAN the "pid<TAB>cwd<TAB>birth identity" lines of the processes whose cwd
 # is exactly a root the retire phase sweeps (the task's copy, the returned slot,
-# a nested copy of the task, its scratch directory). Fails when a scan fails.
+# a nested copy of the task, its scratch directory) and that Fix 2's ownership
+# proof (task_pid_proved_own) shows are the task's own: a cwd at a root alone,
+# such as a shared daemon's, never makes a process or its children teardown's.
+# Fails when a scan fails.
 teardown_own_scan() {
-  local root out owned_pid owned_path
+  local root out owned_pid owned_path owned_identity
   TEARDOWN_OWN_SCAN=
   TEARDOWN_OWN_SCANNED=0
   for root in "$WT" "$TEARDOWN_RETURN_SLOT" "$TASK_TMP" \
@@ -270,7 +276,10 @@ teardown_own_scan() {
     root=$(cd "$root" && pwd -P) || return 1
     out=$(pids_with_cwd_under "$root") || return 1
     while IFS=$'\t' read -r owned_pid owned_path; do
-      [ "$owned_path" != "$root" ] || TEARDOWN_OWN_SCAN+="$owned_pid"$'\t'"$owned_path"$'\n'
+      [ -n "$owned_pid" ] && [ "$owned_path" = "$root" ] || continue
+      owned_identity=$(task_process_identity "$owned_pid") || continue
+      task_pid_proved_own "$owned_pid" "$owned_identity" || continue
+      TEARDOWN_OWN_SCAN+="$owned_pid"$'\t'"$owned_path"$'\t'"$owned_identity"$'\n'
     done <<< "$out"
   done
   TEARDOWN_OWN_SCANNED=1
@@ -278,30 +287,41 @@ teardown_own_scan() {
 
 # Is <pid> a process this teardown ends itself: one in TEARDOWN_OWN_SCAN, or a
 # descendant of one by parent chain? Sets TEARDOWN_OWN_CWD to the cwd of the
-# process it was found through. A scan that fails says no, so the process then
-# counts as foreign. Callers reset TEARDOWN_OWN_SCANNED to read the process table
-# afresh.
+# process it was found through, and TEARDOWN_OWN_ANCHOR to that process's
+# "pid<TAB>birth identity", the support its ownership rests on. A scan that
+# fails says no, so the process then counts as foreign. Callers reset
+# TEARDOWN_OWN_SCANNED to read the process table afresh.
 teardown_pid_is_task_own() {  # <pid>
-  local pid=$1 owned_pid owned_path hops=0
+  local pid=$1 owned_pid owned_path owned_identity hops=0
   TEARDOWN_OWN_CWD=
+  TEARDOWN_OWN_ANCHOR=
   [ "$TEARDOWN_OWN_SCANNED" = 1 ] || teardown_own_scan || return 1
   while [ -n "$pid" ] && [ "$pid" -gt 1 ] && [ "$hops" -lt 64 ]; do
-    while IFS=$'\t' read -r owned_pid owned_path; do
-      [ "$owned_pid" != "$pid" ] || { TEARDOWN_OWN_CWD=$owned_path; return 0; }
+    while IFS=$'\t' read -r owned_pid owned_path owned_identity; do
+      [ "$owned_pid" != "$pid" ] || {
+        task_process_identity_matches "$owned_pid" "$owned_identity" || return 1
+        TEARDOWN_OWN_CWD=$owned_path
+        TEARDOWN_OWN_ANCHOR=$owned_pid$'\t'$owned_identity
+        return 0
+      }
     done <<< "$TEARDOWN_OWN_SCAN"
     pid=$(LC_ALL=C ps -o ppid= -p "$pid" 2>/dev/null | tr -d '[:space:]') || return 1
+    case "$pid" in ''|*[!0-9]*) return 1 ;; esac
     hops=$((hops + 1))
   done
   return 1
 }
 
-# Records live own process <pid>, just found by teardown_pid_is_task_own, for the
-# retire phase to signal.
-teardown_foreign_proc_record() {  # <pid>
+# Proves <pid> teardown's own and queues it for the retire phase to signal. Its
+# birth identity is read before the ancestry proof and rechecked after it, so a
+# pid that exited and was reused during the proof is never queued: an unreadable
+# or changed identity is unproven.
+teardown_foreign_proc_prove_and_record() {  # <pid>
   local identity
-  if identity=$(task_process_identity "$1"); then
-    TEARDOWN_FOREIGN_PROCS+=("$1"$'\t'"$identity"$'\t'"$TEARDOWN_OWN_CWD")
-  fi
+  identity=$(task_process_identity "$1") || return 1
+  teardown_pid_is_task_own "$1" || return 1
+  task_process_identity_matches "$1" "$identity" || return 1
+  TEARDOWN_FOREIGN_PROCS+=("$1"$'\t'"$identity"$'\t'"$TEARDOWN_OWN_CWD"$'\t'"$TEARDOWN_OWN_ANCHOR")
 }
 
 # Graft's generated output at the root of <copy>: the exact .ignore overlay graft
@@ -1223,13 +1243,12 @@ teardown_foreign_copy_unowned() {  # <copy>
   fi
   while IFS=$'\t' read -r pid _; do
     [ -n "$pid" ] || continue
-    if ! teardown_pid_is_task_own "$pid"; then
+    if ! teardown_foreign_proc_prove_and_record "$pid"; then
       TEARDOWN_FOREIGN_RULE=process-cwd-owner
       TEARDOWN_FOREIGN_PID=$pid
       TEARDOWN_FOREIGN_WHY="process $pid is running in it"
       return 1
     fi
-    teardown_foreign_proc_record "$pid"
   done <<< "$pids"
   rc=0
   teardown_copy_lock_file "$copy" || rc=$?
@@ -1241,13 +1260,12 @@ teardown_foreign_copy_unowned() {  # <copy>
         return 1
       fi
       if teardown_lock_launcher_may_be_live "$pid" "$TEARDOWN_FOREIGN_LOCK_FILE"; then
-        if ! teardown_pid_is_task_own "$pid"; then
+        if ! teardown_foreign_proc_prove_and_record "$pid"; then
           TEARDOWN_FOREIGN_RULE='lock-launcher-owner'
           TEARDOWN_FOREIGN_PID=$pid
           TEARDOWN_FOREIGN_WHY="its creation-lock launcher process $pid may still be running"
           return 1
         fi
-        teardown_foreign_proc_record "$pid"
       fi
       ;;
     1) ;;
@@ -1572,14 +1590,29 @@ teardown_held_copies_record() {
 # sweep, which refuses a process inside a nested copy and does not reach a
 # descendant whose cwd lies outside its roots. Each signal is audited first, as
 # the sweep's are; a recorded process that has gone or no longer has its recorded
-# birth identity is skipped. No KILL is sent: a process still alive after the
-# wait is refused by pid, by the sweep when it is in the copy and by the release
-# proof otherwise.
+# birth identity is skipped. Every queued process is proved again from one fresh
+# scan before the first signal, and a live one that lost its proof refuses with
+# nothing signalled. Right before each signal, the support its proof rests on
+# must still be proved, or be a support this step signalled itself; otherwise
+# the step refuses and signals nothing further. No KILL is sent: a process still
+# alive after the wait is refused by pid, by the sweep when it is in the copy
+# and by the release proof otherwise.
 teardown_foreign_procs_retire() {
-  local record pid identity cwd i
+  local record pid identity cwd anchor_pid anchor_identity i anchor_ended
   local -a signalled_pids=() signalled_identities=()
+  # Every queued proof is taken again from one fresh scan before the first
+  # signal; a live process that lost it is unproven and nothing is signalled.
+  TEARDOWN_OWN_SCANNED=0
   for record in ${TEARDOWN_FOREIGN_PROCS[@]+"${TEARDOWN_FOREIGN_PROCS[@]}"}; do
-    IFS=$'\t' read -r pid identity cwd <<< "$record"
+    IFS=$'\t' read -r pid identity cwd _ _ <<< "$record"
+    task_process_identity_matches "$pid" "$identity" || continue
+    if ! teardown_pid_is_task_own "$pid" || ! task_process_identity_matches "$pid" "$identity"; then
+      echo "REFUSED: process $pid ($identity) lost its proof of belonging to $ID before any signal; preserving the worktree without signalling anything." >&2
+      return 1
+    fi
+  done
+  for record in ${TEARDOWN_FOREIGN_PROCS[@]+"${TEARDOWN_FOREIGN_PROCS[@]}"}; do
+    IFS=$'\t' read -r pid identity cwd anchor_pid anchor_identity <<< "$record"
     case " ${signalled_pids[*]-} " in *" $pid "*) continue ;; esac
     task_process_identity_matches "$pid" "$identity" || continue
     TASK_SCAN_PIDS=("$pid")
@@ -1592,6 +1625,25 @@ teardown_foreign_procs_retire() {
       return 1
     fi
     task_process_identity_matches "$pid" "$identity" || continue
+    # Right before the signal, the support this target's ownership rests on -
+    # the root process it was proved through - must be a chain-proved process
+    # under exactly the pid and birth identity saved with the target, and that
+    # pid must still have that birth identity now, read live with the same
+    # task_process_identity the proof used, unless it is a support this step
+    # itself signalled under that same pid and birth identity, whose proof held
+    # when it was signalled. A cached record alone never counts: a support that
+    # exited on its own, or whose pid another process now holds, proves
+    # nothing, and nothing further is signalled.
+    anchor_ended=0
+    for i in "${!signalled_pids[@]}"; do
+      [ "${signalled_pids[$i]}" != "$anchor_pid" ] || [ "${signalled_identities[$i]}" != "$anchor_identity" ] \
+        || anchor_ended=1
+    done
+    if [ -z "$anchor_pid" ] || ! task_owned_contains "$anchor_pid" "$anchor_identity" \
+       || { [ "$anchor_ended" = 0 ] && ! task_process_identity_matches "$anchor_pid" "$anchor_identity"; }; then
+      echo "REFUSED: the proof that process $pid ($identity) belongs to $ID rested on process ${anchor_pid:-<none>}, whose ownership proof has expired; signalling nothing further and preserving the worktree. Every remaining queued process is unproven." >&2
+      return 1
+    fi
     kill -TERM "$pid" 2>/dev/null || true
     signalled_pids+=("$pid")
     signalled_identities+=("$identity")

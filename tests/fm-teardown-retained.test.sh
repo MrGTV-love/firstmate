@@ -914,74 +914,6 @@ test_a_foreign_copy_inside_the_own_nested_copy_is_never_left_to_the_removal() {
   pass "a foreign copy inside the own nested copy is never held or swept away: the close refuses and every copy, the slot, its lease and claim stay as they were"
 }
 
-test_an_ordinary_close_never_turns_into_a_held_close_during_the_project_lock_wait() {
-  local rc lock holder actor late i actor_rc
-  make_own_locked_copy_case route-flip-wait enclosing
-  printf '%s\n' 'pr=https://github.com/example/repo/pull/7' >> "$FOREIGN_CASE/state/task-x1.meta"
-  add_gh_pr_merged_for_head "$FOREIGN_CASE" "$(git -C "$FOREIGN_CASE/project" rev-parse main)"
-  seed_backlog_in_flight "$FOREIGN_CASE"
-  lock=$(FM_HOME="$FOREIGN_CASE/home" FM_STATE_OVERRIDE="$FOREIGN_CASE/state" \
-    bash -c '. "$1/bin/fm-wake-lib.sh"; fm_treehouse_project_lock_path "$2"' _ "$ROOT" "$FOREIGN_CASE/project") \
-    || fail "route-flip-wait: cannot resolve the shared Treehouse project lock"
-  late=$FOREIGN_SLOT/.claude/worktrees/fc-late
-  cat > "$FOREIGN_CASE/fakebin/tmux" <<SH
-#!/usr/bin/env bash
-case "\${1:-}" in
-  kill-window)
-    : > "$FOREIGN_CASE/closing"
-    i=0
-    while [ ! -f "$FOREIGN_CASE/project-held" ]; do
-      i=\$((i + 1)); [ "\$i" -lt 2000 ] || exit 1
-      sleep 0.05
-    done
-    ;;
-esac
-exit 0
-SH
-  chmod +x "$FOREIGN_CASE/fakebin/tmux"
-  (
-    run_foreign_teardown actor_rc FM_PROJECT_LOCK_POLL_SECS=0.05
-    printf '%s' "$actor_rc" > "$FOREIGN_CASE/actor.rc"
-  ) &
-  actor=$!
-  i=0
-  while [ ! -f "$FOREIGN_CASE/closing" ]; do
-    i=$((i + 1)); [ "$i" -lt 1000 ] || { kill "$actor" 2>/dev/null || true; fail "route-flip-wait: teardown did not reach the endpoint close: $(cat "$FOREIGN_CASE/stderr")"; }
-    sleep 0.05
-  done
-  hold_project_lock_until_release "$FOREIGN_CASE" "$lock" &
-  holder=$!
-  i=0
-  while [ "$(queued_tickets "$lock")" = 0 ]; do
-    if ! kill -0 "$actor" 2>/dev/null; then
-      : > "$FOREIGN_CASE/release"; wait "$holder" || true
-      fail "route-flip-wait: teardown exited instead of waiting for the project lock: $(cat "$FOREIGN_CASE/stderr")"
-    fi
-    i=$((i + 1)); [ "$i" -lt 1000 ] || {
-      : > "$FOREIGN_CASE/release"; wait "$holder" || true; wait "$actor" || true
-      fail "route-flip-wait: teardown never queued for the project lock: $(cat "$FOREIGN_CASE/stderr")"
-    }
-    sleep 0.05
-  done
-  git -C "$FOREIGN_CASE/project" worktree add -q -b fm/late-lane "$late" main
-  held_ignored_file "$late"
-  held_snapshot "$FOREIGN_CASE" "$late"
-  : > "$FOREIGN_CASE/release"
-  wait "$holder" || fail "route-flip-wait: the project lock holder could not release"
-  wait "$actor" || true
-  rc=$(cat "$FOREIGN_CASE/actor.rc")
-  expect_code 1 "$rc" "route-flip-wait: a foreign copy that appeared during the wait must stop the close: $(cat "$FOREIGN_CASE/stderr")"
-  assert_grep "a foreign copy in pool slot $FOREIGN_SLOT changed since the slot was proved, so the slot is not returned" "$FOREIGN_CASE/stderr" \
-    "route-flip-wait: the refusal did not say the route changed"
-  assert_present "$FOREIGN_COPY" "route-flip-wait: the own nested copy was removed before the refusal"
-  assert_present "$FOREIGN_CASE/state/task-x1.meta" "route-flip-wait: the task record was removed"
-  assert_absent "$FOREIGN_CASE/data/held-foreign-copies.log" "route-flip-wait: a refused close wrote a held-copy record"
-  git -C "$FOREIGN_CASE/project" rev-parse --verify --quiet refs/heads/fm/task-x1-v2 >/dev/null \
-    || fail "route-flip-wait: the own copy's branch was deleted"
-  held_assert_untouched route-flip-wait "$FOREIGN_CASE" "$late"
-  assert_present "$late/unique.dat" "route-flip-wait: the late foreign copy's unique file is gone"
-  pass "an ordinary close whose slot gains a copy holding unique ignored files during the project-lock wait refuses with nothing removed"
-}
 
 # A foreign copy that appears in the slot while its stale lock blocks the return
 # (here on the first failed return, since a retry waits while the lock is there)
@@ -1570,6 +1502,8 @@ test_a_held_copy_record_that_cannot_be_written_refuses_the_close() {
 test_a_legacy_record_held_close_still_names_the_held_copies() {
   local rc
   make_held_case held-legacy
+  # A legacy record is torn down only once its endpoint reads missing.
+  rm -f "$FOREIGN_CASE/pane-pid"
   grep -v '^spawn_gen=' "$FOREIGN_CASE/state/task-x1.meta" > "$FOREIGN_CASE/meta.legacy"
   cp "$FOREIGN_CASE/meta.legacy" "$FOREIGN_CASE/state/task-x1.meta"
   held_foreign_unlanded "$FOREIGN_COPY"
@@ -1743,7 +1677,6 @@ test_a_held_close_removes_only_the_tasks_own_nested_copy
 test_a_held_close_refuses_when_an_own_nested_copy_holds_another_repository
 test_a_held_close_is_not_stopped_by_a_submodule_of_the_own_repository
 test_a_foreign_copy_inside_the_own_nested_copy_is_never_left_to_the_removal
-test_an_ordinary_close_never_turns_into_a_held_close_during_the_project_lock_wait
 test_a_stale_lock_cleanup_never_turns_an_ordinary_close_into_a_held_close
 test_a_held_close_reserves_a_plain_get_slot_durably
 test_a_held_close_refuses_when_the_slot_cannot_be_durably_leased

@@ -2484,7 +2484,7 @@ test_lsof_error_never_clears_index_lock() {
     run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
 
   expect_code 1 "$rc" "lsof-error-index-lock: teardown should refuse when lsof errors"
-  assert_grep "REFUSED: cannot determine leaked processes" "$case_dir/stderr" \
+  assert_grep "REFUSED: cannot prove every process under $case_dir/wt belongs to task-x1 (lsof failed)" "$case_dir/stderr" \
     "lsof-error-index-lock: teardown did not report the lsof failure"
   assert_not_contains "$(cat "$case_dir/stderr")" "removed provably-stale git lock" \
     "lsof-error-index-lock: teardown removed a lock after lsof failed"
@@ -2889,7 +2889,7 @@ test_recorded_slot_lost_lease_still_refuses() {
   cp "${slot%/*}/.fm-slot-owner" "$case_dir/owner.before"
   # Lose a real lease after reservation but before the final return check.
   cat > "$case_dir/fakebin/tmux" <<SH
-#!/usr/bin/env bash
+$(fake_tmux_head "$case_dir")
 if [ "\${1:-}" = kill-window ]; then
   printf '{"worktrees":[{"name":"1","path":"%s","leased":false}]}\n' '$slot' > '$case_dir/pool/treehouse-state.json'
 fi
@@ -3198,7 +3198,7 @@ test_bundle_stored_after_entry_is_owner_only() {
   [ "$mode" = default ] || chmod "$mode" "$BUNDLE_PATH"
   : > "$case_dir/run-dir-stages.log"
   cat > "$case_dir/fakebin/tmux" <<SH
-#!/usr/bin/env bash
+$(fake_tmux_head "$case_dir")
 case "\${1:-}" in kill-*) rm -f '$case_dir/data/task-x1/preserved-bundles/'*.bundle ;; esac
 exit 0
 SH
@@ -3402,7 +3402,7 @@ test_bundle_restore_memo_misses_a_changed_record_or_bundle() {
     case "$shape" in
       recorded-tips)
         cat > "$case_dir/fakebin/tmux" <<SH
-#!/usr/bin/env bash
+$(fake_tmux_head "$case_dir")
 case "\${1:-}" in kill-*) printf '%s\t%s\t%s\n' '$BUNDLE_PATH' "\$(shasum -a 256 '$BUNDLE_PATH' | awk '{print \$1}')" '$head' > '$case_dir/data/task-x1/preservation-bundles.tsv' ;; esac
 exit 0
 SH
@@ -3411,7 +3411,7 @@ SH
         size=$(wc -c < "$BUNDLE_PATH")
         tips=$(git bundle list-heads "$BUNDLE_PATH" | awk '{print $1}' | LC_ALL=C sort -u | paste -sd ' ' -)
         cat > "$case_dir/fakebin/tmux" <<SH
-#!/usr/bin/env bash
+$(fake_tmux_head "$case_dir")
 case "\${1:-}" in kill-*)
   head -c $((size - 16)) '$BUNDLE_PATH' > '$BUNDLE_PATH.cut' && mv '$BUNDLE_PATH.cut' '$BUNDLE_PATH'
   printf '%s\t%s\t%s\n' '$BUNDLE_PATH' "\$(shasum -a 256 '$BUNDLE_PATH' | awk '{print \$1}')" '$tips' > '$case_dir/data/task-x1/preservation-bundles.tsv' ;;
@@ -3838,7 +3838,7 @@ test_bundle_is_reverified_before_copy_removal() {
   case_dir=$NESTED_CASE
   # Endpoint cleanup happens after admission but before the final safety proof.
   cat > "$case_dir/fakebin/tmux" <<SH
-#!/usr/bin/env bash
+$(fake_tmux_head "$case_dir")
 case "\${1:-}" in kill-*) printf 'changed after admission\\n' >> "$BUNDLE_PATH" ;; esac
 exit 0
 SH

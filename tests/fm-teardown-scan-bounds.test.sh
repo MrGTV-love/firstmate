@@ -838,11 +838,11 @@ walk_children_case() {  # <label> [mutant]
   DSC_TWO=1 dsc_make_case "dsc-$1" leaseless
   c=$DSC_CASE
   export FM_FAKE_NO_LEASE=1
-  make_gate_bin "$c/gate" teardown_preserves_reassociated_copy 'cleanup_firstmate_home_children *' '*/child.meta' "${2:-}"
+  make_gate_bin "$c/gate" teardown_preserves_reassociated_copy 'teardown_child_copy_route cleanup_firstmate_home_children *' '*/child.meta' "${2:-}"
   start_dsc_teardown "$c" "$c/gate/bin" FM_TEARDOWN_SCAN_DEADLINE_SECS=3 FM_FAKE_NO_LEASE=1
   wait_for_file "$c/block/blocked.walk"
   [ "$(project_lock_state "$c" "$DSC_HOME")" = held ] || fail "child loop: the cleanup does not hold the project lock (the case would prove nothing)"
-  assert_contains "$(cat "$c/block/blocked.walk")" "teardown_preserves_reassociated_copy cleanup_firstmate_home_children" "child loop: the gate caught another call"
+  assert_contains "$(cat "$c/block/blocked.walk")" "teardown_preserves_reassociated_copy teardown_child_copy_route cleanup_firstmate_home_children" "child loop: the gate caught another call"
   wait_until_clock_passes 4
   : > "$c/block/release.walk"
   finish_scan_teardown "$c"

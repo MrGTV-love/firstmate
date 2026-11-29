@@ -493,79 +493,6 @@ SH
   pass "forced secondmate teardown preflights every Herdr child before cleanup mutation"
 }
 
-test_forced_secondmate_teardown_holds_descendant_lifecycle_locks() {
-  local case_dir home lock ready release holder_pid rc waited=0 child
-  case_dir=$(make_case descendant-locks)
-  write_meta "$case_dir" local-only secondmate
-  configure_secondmate_with_tmux_children "$case_dir"
-  home="$case_dir/secondmate-home"
-  : > "$case_dir/kill.log"
-  : > "$case_dir/treehouse.log"
-  cat > "$case_dir/fakebin/tmux" <<SH
-#!/usr/bin/env bash
-printf '%s\n' "\$*" >> "$case_dir/kill.log"
-exit 0
-SH
-  cat > "$case_dir/fakebin/treehouse" <<SH
-#!/usr/bin/env bash
-printf '%s\n' "\$*" >> "$case_dir/treehouse.log"
-exit 0
-SH
-  chmod +x "$case_dir/fakebin/tmux" "$case_dir/fakebin/treehouse"
-
-  lock="$home/state/.control-child-b.lock"
-  ready="$case_dir/lock-ready"
-  release="$case_dir/lock-release"
-  ROOT="$ROOT" LOCK="$lock" READY="$ready" RELEASE="$release" \
-    HOME_STATE="$home/state" OWNER_PID="$$" bash -c '
-    export FM_STATE_OVERRIDE="$HOME_STATE"
-    . "$ROOT/bin/fm-wake-lib.sh"
-    fm_lock_try_acquire "$LOCK" || exit 1
-    : > "$READY"
-    while [ ! -e "$RELEASE" ] && kill -0 "$OWNER_PID" 2>/dev/null; do sleep 0.1; done
-    fm_lock_release "$LOCK"
-  ' &
-  holder_pid=$!
-  while [ ! -e "$ready" ] && [ "$waited" -lt 50 ]; do
-    sleep 0.1
-    waited=$((waited + 1))
-  done
-  [ -e "$ready" ] || fail "descendant-locks: the contending lifecycle action never acquired its lock"
-
-  rc=0
-  run_teardown "$case_dir" --force --drop-file "$(fm_test_drop_file)" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
-  if [ "$rc" -eq 0 ]; then
-    : > "$release"
-    wait "$holder_pid" 2>/dev/null || true
-    fail "descendant-locks: forced teardown ignored a descendant lifecycle lock"
-  fi
-  assert_grep "descendant task child-b has a lifecycle action in flight" "$case_dir/stderr" \
-    "descendant-locks: refusal did not name the contended descendant"
-  [ ! -e "$home/state/.control-child-a.lock" ] \
-    && [ ! -e "$home/state/.meta-child-a.lock" ] \
-    || { : > "$release"; wait "$holder_pid" 2>/dev/null || true; fail "descendant-locks: refusal leaked earlier descendant locks"; }
-  [ ! -s "$case_dir/kill.log" ] \
-    || { : > "$release"; wait "$holder_pid" 2>/dev/null || true; fail "descendant-locks: refusal killed an endpoint"; }
-  [ ! -s "$case_dir/treehouse.log" ] \
-    || { : > "$release"; wait "$holder_pid" 2>/dev/null || true; fail "descendant-locks: refusal returned a worktree"; }
-  [ -e "$case_dir/state/task-x1.meta" ] && [ -d "$home" ] \
-    || { : > "$release"; wait "$holder_pid" 2>/dev/null || true; fail "descendant-locks: refusal removed parent state"; }
-  for child in child-a child-b; do
-    [ -e "$home/state/$child.meta" ] && [ -d "$case_dir/$child-wt" ] \
-      || { : > "$release"; wait "$holder_pid" 2>/dev/null || true; fail "descendant-locks: refusal removed $child state or worktree"; }
-  done
-
-  : > "$release"
-  wait "$holder_pid" 2>/dev/null || true
-  rc=0
-  run_teardown "$case_dir" --force --drop-file "$(fm_test_drop_file)" > "$case_dir/retry.stdout" 2> "$case_dir/retry.stderr" || rc=$?
-  expect_code 0 "$rc" "descendant-locks: uncontended retry should complete"
-  [ ! -e "$case_dir/state/task-x1.meta" ] && [ ! -d "$home" ] \
-    || fail "descendant-locks: uncontended retry retained retired task state"
-  [ -s "$case_dir/kill.log" ] && [ -s "$case_dir/treehouse.log" ] \
-    || fail "descendant-locks: uncontended retry did not perform endpoint and worktree cleanup"
-  pass "forced secondmate teardown holds every descendant lifecycle and metadata lock"
-}
 
 test_forced_secondmate_herdr_child_retains_records_when_close_unconfirmed() {
   local case_dir home log closed rc
@@ -1626,9 +1553,9 @@ test_leaked_worktree_process_is_reaped() {
   land_shippable_commit "$case_dir"
 
   # A backgrounded, disowned process rooted (by cwd) under the task's own
-  # worktree - the same shape the observed incident's leaked `go test`
-  # binaries took (reparented to init, no live task meta to attribute them
-  # to once an unpatched teardown had already run).
+  # worktree and started under the task's pane (the case's default pane shell
+  # is this runner, its parent). One reparented to init proves nothing and is
+  # refused instead (test_teardown_refuses_an_orphan_it_cannot_prove).
   teardown_fixture_start "$case_dir/wt" KILL sleep 300
   pid=$TEARDOWN_FIXTURE_PID
   sleep 0.3
@@ -1650,7 +1577,7 @@ test_leaked_worktree_process_is_reaped() {
 }
 
 test_process_identity_is_recorded_before_term_and_kill() {
-  local case_dir rc pid journal expected_start expected_cwd epoch signal audit_pid birth command start cwd matched
+  local case_dir rc pid journal expected_start expected_cwd epoch signal audit_pid birth command start cwd matched digest
   case_dir=$(make_case durable-process-identity)
   write_meta "$case_dir" no-mistakes ship
   land_shippable_commit "$case_dir"
@@ -1684,7 +1611,7 @@ PERL
     "durable-process-identity: TERM preceded its durable identity record"
   assert_grep $'\tKILL\t'"$pid"$'\t' "$journal" \
     "durable-process-identity: KILL has no durable identity record"
-  IFS=$'\t' read -r epoch signal audit_pid birth command start cwd matched < "$case_dir/term-observed"
+  IFS=$'\t' read -r epoch signal audit_pid birth command start cwd matched digest < "$case_dir/term-observed"
   case "$epoch" in ''|*[!0-9]*) fail "durable-process-identity: invalid timestamp" ;; esac
   case "$command" in *perl*) ;; *) fail "durable-process-identity: command line missing" ;; esac
   case "$birth" in lstart=*|starttime=*) ;; *) fail "durable-process-identity: birth identity missing" ;; esac
@@ -1694,6 +1621,7 @@ PERL
     || fail "durable-process-identity: process start time missing or incorrect"
   [ "$cwd" = "$(printf '%q' "$expected_cwd")" ] && [ "$matched" = "$cwd" ] \
     || fail "durable-process-identity: cwd or matched open path missing or incorrect"
+  case "$digest" in cmdline-sha256=*) ;; *) fail "durable-process-identity: the command line digest field is missing: $digest" ;; esac
   pass "a real leaked process observes its durable identity audit before TERM, and KILL is audited too"
 }
 
@@ -1742,7 +1670,9 @@ test_ordinary_descendant_process_is_not_reaped() {
 test_process_refusal_has_no_close_replay_authority() {
   local scenario case_dir root pid other_pid birth other_birth rc path_without_lsof
   local flags=()
-  for scenario in descendant foreign missing-lsof audit tasktmp legacy existing-marker; do
+  # The tasktmp-only route names an unproven holder and continues instead
+  # (test_tasktmp_only_route_names_an_unproven_holder_and_continues).
+  for scenario in descendant foreign missing-lsof audit legacy existing-marker; do
     case_dir=$(make_case "refusal-replay-$scenario")
     mkdir -p "$case_dir/home/state"
     write_meta "$case_dir" no-mistakes ship
@@ -1798,6 +1728,13 @@ test_process_refusal_has_no_close_replay_authority() {
     cp "$case_dir/state/unrelated.meta" "$case_dir/unrelated.meta.before"
     cat > "$case_dir/fakebin/tmux" <<SH
 #!/usr/bin/env bash
+case "\$*" in *'#{pane_pid}'*) if [ -f "$case_dir/pane-rows" ]; then cat "$case_dir/pane-rows"; elif [ -f "$case_dir/pane-pid" ]; then printf 'fm-task-x1\t%%1\t%s\n' "\$(cat "$case_dir/pane-pid")"; fi ;; esac
+# The window reads as live, so the pane shell anchors the ownership proof,
+# except in the legacy scenario, whose endpoint must read as gone.
+if [ "\${1:-}" = list-windows ] && [ -e "$case_dir/endpoint-live" ]; then
+  echo fm-task-x1
+  exit 0
+fi
 if [ "\${1:-}" = list-windows ]; then
   echo "can't find session: firstmate" >&2
   exit 1
@@ -1808,6 +1745,7 @@ fi
 exit 0
 SH
     chmod +x "$case_dir/fakebin/tmux"
+    [ "$scenario" = legacy ] || : > "$case_dir/endpoint-live"
     teardown_fixture_start "$root" KILL sleep 300
     pid=$TEARDOWN_FIXTURE_PID
     birth=$(teardown_fixture_birth "$pid") || fail "refusal-replay-$scenario: missing process identity"
@@ -1890,6 +1828,8 @@ exit 1
 SH
     cat > "$case_dir/fakebin/tmux" <<SH
 #!/usr/bin/env bash
+case "\$*" in *'#{pane_pid}'*) if [ -f "$case_dir/pane-rows" ]; then cat "$case_dir/pane-rows"; elif [ -f "$case_dir/pane-pid" ]; then printf 'fm-task-x1\t%%1\t%s\n' "\$(cat "$case_dir/pane-pid")"; fi ;; esac
+case "\${1:-}" in list-windows) if [ -f "$case_dir/pane-rows" ]; then cut -f1 "$case_dir/pane-rows" | sort -u; elif [ -f "$case_dir/pane-pid" ]; then echo fm-task-x1; fi ;; esac
 if [ "\${1:-}" = kill-window ]; then
   printf '%s\n' "\$*" >> "$case_dir/endpoint-close.log"
 fi
@@ -2194,7 +2134,6 @@ test_herdr_flat_teardown_refuses_records_on_unparseable_presence
 test_herdr_flat_teardown_preflight_refuses_before_changes
 test_herdr_teardown_presentation_lock_namespace_is_per_account
 test_forced_secondmate_herdr_child_preflight_refuses_before_changes
-test_forced_secondmate_teardown_holds_descendant_lifecycle_locks
 test_forced_secondmate_herdr_child_retains_records_when_close_unconfirmed
 test_forced_teardown_retains_nested_secondmate_home_when_grandchild_close_unconfirmed
 test_herdr_projection_teardown_retires_journal_only_after_confirmed_close

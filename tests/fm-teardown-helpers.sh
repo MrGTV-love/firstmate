@@ -189,6 +189,18 @@ SH
   chmod +x "$fakebin/gh-axi" "$fakebin/gh"
 }
 
+# fake_tmux_head <case_dir>: the opening lines of a case's fake tmux. They
+# answer teardown's endpoint proof: list-panes prints the case's pane-rows file
+# verbatim (window name, pane id, pane pid), or without one a single fm-task-x1
+# row carrying the case's pane-pid file, and list-windows names those windows.
+fake_tmux_head() {  # <case_dir>
+  cat <<SH
+#!/usr/bin/env bash
+case "\$*" in *'#{pane_pid}'*) if [ -f "$1/pane-rows" ]; then cat "$1/pane-rows"; elif [ -f "$1/pane-pid" ]; then printf 'fm-task-x1\t%%1\t%s\n' "\$(cat "$1/pane-pid")"; fi ;; esac
+case "\${1:-}" in list-windows) if [ -f "$1/pane-rows" ]; then cut -f1 "$1/pane-rows" | sort -u; elif [ -f "$1/pane-pid" ]; then echo fm-task-x1; fi ;; esac
+SH
+}
+
 make_case() {
   local name=$1 case_dir fakebin
   case_dir="$TMP_ROOT/$name"
@@ -206,11 +218,16 @@ make_case() {
 # `treehouse return --force <wt>`: succeed silently.
 exit 0
 SH
-  cat > "$fakebin/tmux" <<'SH'
-#!/usr/bin/env bash
-# tmux kill-window etc.: succeed silently.
+  # tmux kill-window etc. succeed silently. Teardown's process ownership proof
+  # anchors on the task pane's shell, the only pane of the recorded window (see
+  # fake_tmux_head). The case's pane-pid file is by default this test runner's
+  # own shell, the parent of every teardown_fixture_start process, so those
+  # fixtures are the task's leaks. Ownership cases point it elsewhere.
+  cat > "$fakebin/tmux" <<SH
+$(fake_tmux_head "$case_dir")
 exit 0
 SH
+  printf '%s\n' "$$" > "$case_dir/pane-pid"
   add_gh_no_pr "$case_dir"
   # Default hermetic no-mistakes stub: `axi status` answers FM_FAKE_AXI_STATUS
   # verbatim (empty by default, i.e. no active run - the pre-teardown run-abort
@@ -287,6 +304,8 @@ case "${1:-}" in
       abort)
         shift
         [ -z "${FM_FAKE_NM_ABORT_LOG:-}" ] || printf 'abort %s\n' "$*" >> "$FM_FAKE_NM_ABORT_LOG"
+        # A run whose abort leaves late work behind, as a dying step can.
+        [ -z "${FM_FAKE_NM_ABORT_WRITES:-}" ] || printf 'late work\n' > "$FM_FAKE_NM_ABORT_WRITES"
         exit 0 ;;
     esac
     ;;
@@ -1254,8 +1273,11 @@ SH
 }
 
 # Write a meta that predates the spawn_gen field entirely. Args: case_dir mode kind
+# A legacy record is torn down only once its endpoint reads missing, so the
+# case's default pane is dropped and the default tmux lists no window.
 write_legacy_meta() {
   local case_dir=$1 mode=$2 kind=$3
+  rm -f "$case_dir/pane-pid"
   fm_write_meta "$case_dir/state/task-x1.meta" \
     "window=firstmate:fm-task-x1" \
     "endpoint_task_id=task-x1" \
@@ -1390,6 +1412,15 @@ case "\${1:-} \${2:-}" in
     ;;
   "pane list")
     printf '%s\n' '{"result":{"panes":[{"pane_id":"wG:pQ","tab_id":"wG:tQ"}]}}'
+    ;;
+  "pane process-info")
+    # The open pane's shell is the case's pane-pid process, the anchor of
+    # teardown's ownership proof; a closed pane is not found.
+    if [ -e "\${FM_FAKE_HERDR_CLOSED:?}" ]; then
+      printf '%s\n' '{"error":{"code":"pane_not_found"}}' >&2
+      exit 1
+    fi
+    printf '{"result":{"type":"pane_process_info","process_info":{"pane_id":"wG:pQ","shell_pid":%s}}}\n' "\$(cat "$case_dir/pane-pid")"
     ;;
   "status --json")
     printf '%s\n' '{"server":{"running":true}}'
@@ -1604,6 +1635,15 @@ case "\${1:-} \${2:-}" in
       printf '%s\n' '{"result":{"pane":{"pane_id":"wC:p1","tab_id":"wC:t1","workspace_id":"wC"}}}'
     fi
     ;;
+  "pane process-info")
+    # The open pane's shell is the case's pane-pid process, the anchor of
+    # teardown's ownership proof; a closed pane is not found.
+    if [ -e "\${FM_FAKE_HERDR_CLOSED:?}" ]; then
+      printf '%s\n' '{"error":{"code":"pane_not_found"}}' >&2
+      exit 1
+    fi
+    printf '{"result":{"type":"pane_process_info","process_info":{"pane_id":"wC:p1","shell_pid":%s}}}\n' "\$(cat "$case_dir/pane-pid")"
+    ;;
   "pane close") : > "\${FM_FAKE_HERDR_CLOSED:?}" ;;
 esac
 SH
@@ -1679,6 +1719,15 @@ case "\${1:-} \${2:-}" in
       printf '%s\n' '{"result":{"pane":{"pane_id":"wG:p1","tab_id":"wG:t1","workspace_id":"wG"}}}'
     fi
     ;;
+  "pane process-info")
+    # The open pane's shell is the case's pane-pid process, the anchor of
+    # teardown's ownership proof; a closed pane is not found.
+    if [ -e "\${FM_FAKE_HERDR_CLOSED:?}" ]; then
+      printf '%s\n' '{"error":{"code":"pane_not_found"}}' >&2
+      exit 1
+    fi
+    printf '{"result":{"type":"pane_process_info","process_info":{"pane_id":"wG:p1","shell_pid":%s}}}\n' "\$(cat "$case_dir/pane-pid")"
+    ;;
   "pane close")
     if [ -e "$case_dir/child-producers/grandchild-herdr.live" ]; then
       printf 'container\tc-shutdown\tshutdown-grandchild\tfm.task=grandchild-herdr\t\n' >> "\${FM_FAKE_DOCKER_STORE:?}"
@@ -1706,9 +1755,9 @@ configure_herdr_projection_teardown_case() {  # <case-dir>
     'version=1' \
     'task_id=task-x1' \
     "projection_id=$token" > "$case_dir/state/task-x1.herdr-presentation"
-  cat > "$case_dir/fakebin/herdr" <<'SH'
-#!/usr/bin/env bash
-set -u
+  {
+    printf '#!/usr/bin/env bash\nset -u\nfake_pane_pid=%s\n' "$(cat "$case_dir/pane-pid")"
+    cat <<'SH'
 printf '%s\n' "$*" >> "${FM_FAKE_HERDR_LOG:?}"
 case "${1:-} ${2:-}" in
   "workspace list")
@@ -1739,6 +1788,15 @@ case "${1:-} ${2:-}" in
     fi
     : > "${FM_FAKE_HERDR_CLOSED:?}"
     ;;
+  "pane process-info")
+    # The open pane's shell is the case's pane-pid process, the anchor of
+    # teardown's ownership proof; a closed pane is not found.
+    if [ -e "${FM_FAKE_HERDR_CLOSED:?}" ]; then
+      printf '%s\n' '{"error":{"code":"pane_not_found"}}' >&2
+      exit 1
+    fi
+    printf '{"result":{"type":"pane_process_info","process_info":{"pane_id":"w1:p2","shell_pid":%s}}}\n' "$fake_pane_pid"
+    ;;
   "pane get")
     if [ -e "${FM_FAKE_HERDR_CLOSED:?}" ]; then
       if [ "${FM_FAKE_HERDR_PRESENCE_UNKNOWN:-0}" = 1 ]; then
@@ -1766,6 +1824,7 @@ case "${1:-} ${2:-}" in
     ;;
 esac
 SH
+  } > "$case_dir/fakebin/herdr"
   chmod +x "$case_dir/fakebin/herdr"
 }
 
@@ -2218,6 +2277,8 @@ printf '%s\n' '{"ok":true}'
 EOF
   cat > "$case_dir/fakebin/tmux" <<EOF
 #!/usr/bin/env bash
+case "\$*" in *'#{pane_pid}'*) if [ -f "$case_dir/pane-rows" ]; then cat "$case_dir/pane-rows"; elif [ -f "$case_dir/pane-pid" ]; then printf 'fm-task-x1\t%%1\t%s\n' "\$(cat "$case_dir/pane-pid")"; fi ;; esac
+case "\${1:-}" in list-windows) if [ -f "$case_dir/pane-rows" ]; then cut -f1 "$case_dir/pane-rows" | sort -u; elif [ -f "$case_dir/pane-pid" ]; then echo fm-task-x1; fi ;; esac
 case "\${1:-}" in
   kill-window|kill-pane) exec "$case_dir/fakebin/child-boundary" "\$@" ;;
 esac
@@ -2461,6 +2522,8 @@ exit 0
 SH
   cat > "$case_dir/fakebin/tmux" <<SH
 #!/usr/bin/env bash
+case "\$*" in *'#{pane_pid}'*) if [ -f "$case_dir/pane-rows" ]; then cat "$case_dir/pane-rows"; elif [ -f "$case_dir/pane-pid" ]; then printf 'fm-task-x1\t%%1\t%s\n' "\$(cat "$case_dir/pane-pid")"; fi ;; esac
+case "\${1:-}" in list-windows) if [ -f "$case_dir/pane-rows" ]; then cut -f1 "$case_dir/pane-rows" | sort -u; elif [ -f "$case_dir/pane-pid" ]; then echo fm-task-x1; fi ;; esac
 printf '%s\n' "\$*" >> "$case_dir/endpoint.log"
 exit 0
 SH
@@ -2580,6 +2643,8 @@ nested_seed_task_files() {
   printf 'tasktmp=%s\n' "$case_dir/tasktmp" >> "$case_dir/state/task-x1.meta"
   cat > "$case_dir/fakebin/tmux" <<SH
 #!/usr/bin/env bash
+case "\$*" in *'#{pane_pid}'*) if [ -f "$case_dir/pane-rows" ]; then cat "$case_dir/pane-rows"; elif [ -f "$case_dir/pane-pid" ]; then printf 'fm-task-x1\t%%1\t%s\n' "\$(cat "$case_dir/pane-pid")"; fi ;; esac
+case "\${1:-}" in list-windows) if [ -f "$case_dir/pane-rows" ]; then cut -f1 "$case_dir/pane-rows" | sort -u; elif [ -f "$case_dir/pane-pid" ]; then echo fm-task-x1; fi ;; esac
 case "\${1:-}" in kill-*) printf '%s\n' "\$*" >> "$case_dir/endpoint.log" ;; esac
 exit 0
 SH
@@ -2776,6 +2841,8 @@ stuck_endpoint_tmux() {  # <case-dir>
   local case_dir=$1
   cat > "$case_dir/fakebin/tmux" <<SH
 #!/usr/bin/env bash
+case "\$*" in *'#{pane_pid}'*) if [ -f "$case_dir/pane-rows" ]; then cat "$case_dir/pane-rows"; elif [ -f "$case_dir/pane-pid" ]; then printf 'fm-task-x1\t%%1\t%s\n' "\$(cat "$case_dir/pane-pid")"; fi ;; esac
+case "\${1:-}" in list-windows) if [ -f "$case_dir/pane-rows" ]; then cut -f1 "$case_dir/pane-rows" | sort -u; elif [ -f "$case_dir/pane-pid" ]; then echo fm-task-x1; fi ;; esac
 if [ -e "$case_dir/endpoint-stuck" ]; then
   case "\${1:-}" in
     kill-window) exit 1 ;;
@@ -3069,6 +3136,8 @@ run_preservation_refusal() {
   if [ "$record" = legacy ]; then
     grep -v '^spawn_gen=' "$FOREIGN_CASE/state/task-x1.meta" > "$FOREIGN_CASE/state/task-x1.meta.new"
     mv "$FOREIGN_CASE/state/task-x1.meta.new" "$FOREIGN_CASE/state/task-x1.meta"
+    # A legacy record is torn down only once its endpoint reads missing.
+    rm -f "$FOREIGN_CASE/pane-pid"
   fi
   seed_backlog_in_flight "$FOREIGN_CASE"
   exclude=$(git -C "$FOREIGN_COPY" rev-parse --path-format=absolute --git-path info/exclude)
@@ -3270,7 +3339,9 @@ SH
 # session runs in the slot and whose creation lock names a launcher. shape agent:
 # the launcher is the session itself; child: a descendant of the session whose
 # cwd is /; stubborn: that descendant, ignoring TERM; unrelated: a process outside
-# the session. The session is not told to take its descendant down. Sets
+# the session; detached: the "session" is a double-forked session leader that
+# descends from no task process (a shared daemon), and the launcher is its child
+# with cwd /. The session is not told to take its descendant down. Sets
 # FOREIGN_AGENT and FOREIGN_LAUNCHER. The stub lsof reports the session in the
 # slot while it lives, as lsof reports a process by its cwd.
 start_foreign_session_case() {
@@ -3285,6 +3356,27 @@ start_foreign_session_case() {
       FOREIGN_AGENT=$TEARDOWN_FIXTURE_PID
       for i in $(seq 100); do [ -s "$pidfile" ] && break; sleep 0.05; done
       FOREIGN_LAUNCHER=$(cat "$pidfile")
+      ;;
+    detached)
+      # shellcheck disable=SC2016 # perl, not the shell, expands these variables.
+      perl -MPOSIX -e '
+        my ($cwd, $out) = @ARGV;
+        my $first = fork(); die "fork" unless defined $first;
+        if ($first) { waitpid($first, 0); exit 0; }
+        POSIX::setsid();
+        my $second = fork(); die "fork" unless defined $second;
+        POSIX::_exit(0) if $second;
+        chdir $cwd or die "chdir";
+        open STDIN, "<", "/dev/null"; open STDOUT, ">", "/dev/null"; open STDERR, ">", "/dev/null";
+        $SIG{CHLD} = "IGNORE";
+        my $child = fork(); die "fork" unless defined $child;
+        if (!$child) { chdir "/"; exec "sleep", "300"; }
+        open my $fh, ">", "$out.tmp" or die "open"; print {$fh} "$$ $child\n"; close $fh; rename "$out.tmp", $out or die "rename";
+        sleep 300 while 1;' "$FOREIGN_SLOT" "$pidfile"
+      for i in $(seq 100); do [ -s "$pidfile" ] && break; sleep 0.05; done
+      read -r FOREIGN_AGENT FOREIGN_LAUNCHER < "$pidfile" || fail "detached session fixture did not start"
+      teardown_fixture_track "$FOREIGN_AGENT" KILL
+      teardown_fixture_track "$FOREIGN_LAUNCHER" KILL
       ;;
     *)
       teardown_fixture_start "$FOREIGN_SLOT" KILL sleep 300
@@ -3345,9 +3437,16 @@ make_own_locked_copy_case() {
 # class the recorded cases hold, and notes/unique.dat, the class teardown's own
 # preservation selects). Snapshots the copy, the slot claim and the lease record.
 make_retained_case() {
-  local exclude
+  local exclude admin
   dead_launcher_pid
   make_own_locked_copy_case "$1" "${2:-enclosing}" "$FOREIGN_DEAD_PID"
+  # The lock names a launcher that has already exited. Its pid can be reused
+  # while the fixture is still being built, and a reuse that starts before the
+  # lock is written (or within ps's two-second rounding of it) would read as a
+  # live launcher. The lock is backdated an hour, so any reuse started after it
+  # and is a recycled pid by the creation-lock rule.
+  admin=$(git -C "$FOREIGN_COPY" rev-parse --absolute-git-dir)
+  fm_touch_epoch "$(( $(date +%s) - 3600 ))" "$admin/locked"
   printf '%s\n' 'pr=https://github.com/example/repo/pull/7' >> "$FOREIGN_CASE/state/task-x1.meta"
   add_gh_pr_merged_for_head "$FOREIGN_CASE" "$(git -C "$FOREIGN_CASE/project" rev-parse main)"
   seed_backlog_in_flight "$FOREIGN_CASE"
@@ -3573,6 +3672,11 @@ make_idle_reap_pool_case() {  # <name>
     || fail 'could not record the scout captain-call inventory'
   cat > "$case_dir/fakebin/tmux" <<'SH'
 #!/usr/bin/env bash
+case "$*" in
+  *$'#{window_name}\t#{pane_id}\t#{pane_pid}'*)
+    [ -f "$FM_POOL_CASE/closed" ] || printf 'fm-task-x1\t%%1\t%s\n' "$(cat "$FM_POOL_CASE/pane-pid")"
+    exit 0 ;;
+esac
 case "${1:-}" in
   list-windows)
     [ -f "$FM_POOL_CASE/closed" ] || printf '%s\n' fm-task-x1
@@ -3655,6 +3759,11 @@ recording_endpoint_tmux() {  # <case-dir>
   local case_dir=$1
   cat > "$case_dir/fakebin/tmux" <<'SH'
 #!/usr/bin/env bash
+case "$*" in
+  *$'#{window_name}\t#{pane_id}\t#{pane_pid}'*)
+    [ -f "$FM_POOL_CASE/endpoint-closed" ] || printf 'fm-task-x1\t%%1\t%s\n' "$(cat "$FM_POOL_CASE/pane-pid")"
+    exit 0 ;;
+esac
 case "${1:-}" in
   list-windows)
     [ -f "$FM_POOL_CASE/endpoint-closed" ] || printf '%s\n' fm-task-x1 ;;
@@ -3718,3 +3827,12 @@ SH
 # printf %b form; retained_inventory_name decodes one. The builder's own bytes are the
 # expected values: nothing is read back from the product.
 RETAINED_INVENTORY=()
+
+# kept_assert_lacks <text> <file> <message>: <file> is a readable regular file that does not
+# hold <text>. Unlike the shared assert_no_grep (tests/lib.sh), a missing or unreadable file
+# fails here instead of passing as "no match"; the shared helper is left as it is because 63
+# suites call it and some pass a file that may rightly be absent.
+kept_assert_lacks() {
+  { [ -f "$2" ] && [ -r "$2" ]; } || fail "$3 (the file $2 to search is missing or unreadable)"
+  ! grep -F -- "$1" "$2" >/dev/null || fail "$3"
+}
