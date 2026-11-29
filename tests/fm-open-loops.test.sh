@@ -1893,7 +1893,6 @@ printf '%s' "$LEDGER" | jq -e '
   any(.rows[]; .category == "unanswered_question" and .subject == "held-drop:retained")
   and all(.rows[]; .subject != "held-drop" or (.category != "failed_task" and .category != "unlanded_commit"))' >/dev/null \
   || { echo "FAIL: retained dropped work must preserve only its unresolved question" >&2; exit 1; }
-
 HOLD_HOME=$TMP_ROOT/captain-question-home
 mkdir -p "$HOLD_HOME/state" "$HOLD_HOME/data" "$HOLD_HOME/config" "$HOLD_HOME/projects"
 cat > "$HOLD_HOME/data/backlog.md" <<'BACKLOG'
@@ -1955,3 +1954,4 @@ printf '%s' "$INPUT" | jq -e '.tasks[] | select(.id == "worker")
   and (.current_state.detail | startswith("current-state command failed (exit "))' >/dev/null \
   || { echo "FAIL: current-state timeout must retain failure evidence" >&2; exit 1; }
 echo "PASS: current-state timeout retains independent observation failure"
+echo "ok - open-work reconciliation reports owned obligations from live records"

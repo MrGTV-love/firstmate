@@ -17,16 +17,6 @@ record_preservation_bundle() {  # <case> <copy> <bundle> [revision...]
   hold_bundle_call "$case_dir"
 }
 
-run_captain_hold() {  # <case> <arg>...
-  local case_dir=$1
-  shift
-  if [ "${1:-}" = hold ]; then
-    set -- "$@" --boundary destructive --if-no 'Keep the copy and bundle; do not discard the commits'
-  fi
-  FM_HOME="$case_dir/home" FM_STATE_OVERRIDE="$case_dir/state" FM_DATA_OVERRIDE="$case_dir/data" \
-    FM_CONFIG_OVERRIDE="$case_dir/config" PATH="$case_dir/fakebin:$PATH" "$ROOT/bin/fm-captain-hold.sh" "$@"
-}
-
 # The recipe's last step: the captain's land-or-drop call, held on <task-id>
 # (task-x1 by default, seeded In flight when the case has no backlog yet), with
 # a reason naming the recorded bundle and every recorded tip.
@@ -40,13 +30,6 @@ hold_bundle_call() {  # <case> [<task-id> <title>]
   [ -f "$case_dir/data/backlog.md" ] || seed_backlog_in_flight "$case_dir"
   run_captain_hold "$case_dir" hold "$id" --owner captain ${title[@]+"${title[@]}"} \
     --reason "Land or drop the unlanded commits of task-x1: preserved in bundle $bundle, recorded tips $tips." >/dev/null
-}
-
-# The held backlog with every hold reason decoded, for assertions on what the
-# captain is asked.
-decoded_backlog() {  # <case>
-  # shellcheck disable=SC2016 # Inner bash expands $1.
-  bash -c '. "$1"; fm_hold_reason_decode_stream markdown' _ "$ROOT/bin/fm-hold-reason-lib.sh" < "$1/data/backlog.md"
 }
 
 make_bundle_copy_case() {  # <name> [mode]

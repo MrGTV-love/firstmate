@@ -3865,7 +3865,8 @@ run_captain_hold() {  # <case> <arg>...
 # The held backlog with every hold reason decoded, for assertions on what the
 # captain is asked.
 decoded_backlog() {  # <case>
-  ( . "$ROOT/bin/fm-hold-reason-lib.sh"; fm_hold_reason_decode_stream markdown ) < "$1/data/backlog.md"
+  # shellcheck disable=SC2016 # Inner bash expands $1.
+  bash -c '. "$1"; fm_hold_reason_decode_stream markdown' _ "$ROOT/bin/fm-hold-reason-lib.sh" < "$1/data/backlog.md"
 }
 
 # kept_assert_lacks <text> <file> <message>: <file> is a readable regular file that does not
