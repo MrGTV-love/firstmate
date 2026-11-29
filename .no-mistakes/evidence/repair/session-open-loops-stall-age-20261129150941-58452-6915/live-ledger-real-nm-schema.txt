@@ -1,0 +1,40 @@
+## A1 real `no-mistakes axi status` (uninitialized repo, no local store)
+   complete=True
+   stalled_worker: overdue=True age=7200 evidence='waiting on pipeline run; last progress at 1899992800; declaration at 1899992800'
+   state.sqlite created by real binary: True
+## A2 rerun: WAL store left by real binary with no -shm (no daemon) is unreadable read-only; must fail safe (same as base e09adb975)
+   complete=False
+   stalled_worker: overdue=True age=7200 evidence='waiting on pipeline run; last progress at 1899992800; declaration at 1899992800'
+   coverage: no-mistakes run store t1: unable to open database file
+## B1 old paused declaration + fresh last_activity_at (20s) in real-schema store
+   complete=True
+   stalled_worker: (none)
+## B2 adversarial: own step aged 7000s, fresh run on another branch of same repo
+   complete=True
+   stalled_worker: overdue=True age=5400 evidence='pipeline step review; step started at 1899992800; last progress at 1899994600; declaration at 1899992800'
+## B3 adversarial: fresh paused line (10s) while owning run hung
+   complete=True
+   stalled_worker: overdue=True age=5400 evidence='pipeline step review; step started at 1899992800; last progress at 1899994600; declaration at 1899999990'
+## B4 NULL last_activity_at, fresh <NM_HOME>/logs/run1/review.log (30s)
+   complete=True
+   stalled_worker: (none)
+## B5 NULL last_activity_at, relative step_results.log_path fresh (15s)
+   complete=True
+   stalled_worker: (none)
+## B6 control: all logs aged 2h -> genuine stall still reported
+   complete=True
+   stalled_worker: overdue=True age=5400 evidence='pipeline step review; step started at 1899992800; last progress at 1899994600; declaration at 1899999990'
+## B7 adversarial: corrupt store -> degraded coverage + stall
+   complete=False
+   stalled_worker: overdue=True age=7200 evidence='waiting on pipeline run; last progress at 1899992800; declaration at 1899992800'
+   coverage: no-mistakes run store t1: file is not a database
+
+A1: PASS
+A2: PASS
+B1: PASS
+B2: PASS
+B3: PASS
+B4: PASS
+B5: PASS
+B6: PASS
+B7: PASS
