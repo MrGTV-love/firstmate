@@ -59,3 +59,16 @@ A pull request gets one full independent review; after a `FAIL`, each follow-up 
 - Every factual claim in a PR body must be backed by a record: the diff, a test, a check link, or a verification-plan row id.
 - When a record does not prove a claim, report it as a non-blocking `NOTE` naming the overstatement so the author or Main can edit the PR description directly on the forge.
 - PR-body phrasing and missing citations are not part of the commit head; they never produce `FAIL`, never require a new commit, and never trigger a code re-review.
+
+## Standing-merge rubric fields
+
+Every independent review reports four standing-merge rubric fields as explicit `yes` or `no` answers alongside the verdict:
+
+- `loosens_deny_allow_list`: whether the change loosens an existing deny list, allow list, or permission rule (`yes` or `no`).
+  `loosens_deny_allow_list` is recorded as a factual disclosure without blocking routine merge when the change is within the stated intent.
+- `widens_guard`: whether the change lets any automated guard permit more than before (`yes` or `no`).
+  `widens_guard: yes` blocks with verdict `FAIL` unless the PR cites a recorded reassessment of that guard's harm model in `docs/configuration.md`, `data/<id>/report.md`, or an explicit reassessment section in the PR body and the change follows that reassessment.
+- `customer_data_billing_spend`: whether the change touches customer data handling, billing, or monetary spend controls (`yes` or `no`).
+  `customer_data_billing_spend` is recorded as a factual disclosure without blocking routine merge when the change is within the stated intent.
+- `protected_class`: whether the change falls into any protected class covering `destructive`, `irreversible`, or `security-sensitive` changes (`yes` or `no`).
+  `protected_class: yes` holds the merge for explicit owner approval before landing even when the technical review passes.

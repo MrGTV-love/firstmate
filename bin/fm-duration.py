@@ -418,6 +418,150 @@ def may_write(path, home):
     return root is None or (contained(path, home) and (root / 'bin' / 'fm-duration.py').exists())
 
 
+TASK_ID_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]*$')
+
+
+def parse_author_models_env(raw):
+    """Parse an existing NM_AUTHOR_MODELS env string (JSON array or comma list) into non-empty model strings."""
+    text = (raw or '').strip()
+    if not text:
+        return []
+    try:
+        parsed = json.loads(text)
+    except ValueError:
+        parsed = None
+    if isinstance(parsed, list):
+        return [item.strip() for item in parsed if isinstance(item, str) and item.strip()]
+    return [part.strip() for part in text.split(',') if part.strip()]
+
+
+def _read_regular_text(path):
+    """Read UTF-8 text from a regular non-symlink file, or return None if absent or unreadable."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return None
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            os.close(fd)
+            return None
+        stream = os.fdopen(fd, 'r', encoding='utf-8', errors='replace')
+    except BaseException:
+        os.close(fd)
+        raise
+    try:
+        with stream:
+            return stream.read()
+    except (OSError, UnicodeError):
+        return None
+
+
+def _parse_kv_text(text):
+    return dict(line.rstrip('\r\n').split('=', 1) for line in text.splitlines() if '=' in line)
+
+
+def resolve_ship_author_models(home=None, state_dir=None, task_id=None, worktree=None, environ=None):
+    """Collect all non-empty ship models from task meta, launch-models history, and relaunch prior."""
+    env = environ if environ is not None else os.environ
+    state_raw = str(state_dir) if state_dir is not None else (env.get('FM_STATE_OVERRIDE') or '').strip()
+    if not state_raw:
+        home_raw = str(home) if home is not None else ((env.get('FM_HOME') or '').strip() or (env.get('FM_DURATION_HOME') or '').strip())
+        if home_raw:
+            state_raw = os.path.join(home_raw, 'state')
+    if not state_raw or not os.path.isabs(state_raw):
+        return []
+    try:
+        st = os.lstat(state_raw)
+    except OSError:
+        return []
+    if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+        return []
+    state = Path(state_raw)
+    tid = (task_id if task_id is not None else (env.get('FM_TASK_ID') or '')).strip()
+    meta = None
+    if tid:
+        if not TASK_ID_RE.fullmatch(tid):
+            return []
+        text = _read_regular_text(state / f'{tid}.meta')
+        if text is None:
+            return []
+        meta = _parse_kv_text(text)
+    else:
+        base_dir = Path(os.path.realpath(worktree or os.getcwd()))
+        targets = {str(base_dir)}
+        wt_top = work_tree_root(base_dir)
+        if wt_top is not None:
+            targets.add(os.path.realpath(wt_top))
+        matches = []
+        try:
+            candidates = sorted(state.glob('*.meta'))
+        except OSError:
+            return []
+        for path in candidates:
+            stem = path.stem
+            if not TASK_ID_RE.fullmatch(stem):
+                continue
+            text = _read_regular_text(path)
+            if text is None:
+                continue
+            fields = _parse_kv_text(text)
+            wt = (fields.get('worktree') or '').strip()
+            if not wt:
+                continue
+            try:
+                wt_real = os.path.realpath(wt)
+            except OSError:
+                continue
+            if wt_real in targets:
+                try:
+                    mtime = path.lstat().st_mtime_ns
+                except OSError:
+                    mtime = 0
+                is_ship = 1 if fields.get('kind', '') in ('', 'ship') else 0
+                matches.append((is_ship, mtime, stem, fields))
+        if not matches:
+            return []
+        matches.sort(key=lambda item: (-item[0], -item[1], item[2]))
+        tid, meta = matches[0][2], matches[0][3]
+    models = []
+    current = (meta.get('model') or '').strip()
+    if current:
+        models.append(current)
+    history_text = _read_regular_text(state / f'{tid}.launch-models')
+    if history_text is not None:
+        entries = [line.split('\t') for line in history_text.splitlines()]
+        pending, seen = [(meta.get('spawn_gen') or '').strip()], set()
+        while pending:
+            gen = pending.pop()
+            if not gen or gen in seen:
+                continue
+            seen.add(gen)
+            for fields in entries:
+                if len(fields) == 3 and fields[0].strip() == gen:
+                    m_val = fields[2].strip()
+                    if m_val:
+                        models.append(m_val)
+                    pending.append(fields[1].strip())
+    prior_text = _read_regular_text(state / f'{tid}.control-relaunch.meta-prior')
+    if prior_text is not None:
+        p_val = (_parse_kv_text(prior_text).get('model') or '').strip()
+        if p_val:
+            models.append(p_val)
+    return list(dict.fromkeys(models))
+
+
+def merged_author_models_value(home=None, state_dir=None, task_id=None, worktree=None, environ=None):
+    """Return a JSON-array string merging existing NM_AUTHOR_MODELS with resolved ship models, or None when empty."""
+    env = environ if environ is not None else os.environ
+    existing = parse_author_models_env(env.get('NM_AUTHOR_MODELS', ''))
+    resolved = resolve_ship_author_models(home=home, state_dir=state_dir, task_id=task_id, worktree=worktree, environ=env)
+    merged = list(dict.fromkeys([*existing, *resolved]))
+    if not merged:
+        return None
+    return json.dumps(merged, separators=(',', ':'))
+
+
 def refuse(reason):
     if not REFUSED:
         REFUSED.append(reason)
@@ -1817,6 +1961,9 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None):
     started = time.monotonic()
     load_start = load_now()
     child_env = dict(os.environ, FM_DURATION_MANAGED_KEY=key)
+    author_models = merged_author_models_value(environ=child_env)
+    if author_models is not None:
+        child_env['NM_AUTHOR_MODELS'] = author_models
     owner = os.getppid()
     if calibration_file is not None:
         child_env['FM_DURATION_CALIBRATION_FILE'] = str(calibration_file)
@@ -2214,6 +2361,9 @@ def main():
         command = args.command[1:] if args.command[:1] == ['--'] else args.command
         if not command:
             parser.error('run requires -- COMMAND')
+        author_models = merged_author_models_value()
+        if author_models is not None:
+            os.environ['NM_AUTHOR_MODELS'] = author_models
         fresh_pipeline = False
         # Every measured command meets the admission owner's test (Main 4938): a fresh start reached through PATH
         # (a script, xargs, a variable) under any key is admitted by the exec interception. A copy of this tool with

@@ -625,10 +625,10 @@ family_for_basename() {
     fm-check-unregister.test.sh|fm-pipeline-spend.test.sh|fm-pr-check-security.test.sh|fm-pr-ready-reconcile.test.sh|\
     fm-pr-merge.test.sh|fm-pr-merge-forges.test.sh|fm-pr-merge-checks.test.sh|\
     fm-pr-reviewers.test.sh|fm-pr-state.test.sh|\
-    fm-review-diff.test.sh|fm-review-record.test.sh|fm-teardown.test.sh|fm-teardown-pool.test.sh|fm-teardown-pool-nested.test.sh|\
+    fm-review-diff.test.sh|fm-review-record.test.sh|fm-review-record-calibrated.test.sh|fm-teardown.test.sh|fm-teardown-pool.test.sh|fm-teardown-pool-nested.test.sh|\
     fm-teardown-cleanup.test.sh|fm-teardown-docker.test.sh|fm-teardown-retained.test.sh|fm-teardown-closeout.test.sh|fm-teardown-copy-closeout.test.sh|fm-teardown-by-path.test.sh|fm-teardown-by-path-edge.test.sh|fm-teardown-by-path-audit.test.sh|\
     fm-teardown-real-treehouse.test.sh|fm-idle-session-reap.test.sh|fm-open-loops.test.sh|\
-    fm-open-loops-episodes.test.sh|fm-open-loops-steer-result.test.sh|fm-x-mode.test.sh)
+    fm-open-loops-calibrated.test.sh|fm-open-loops-episodes.test.sh|fm-open-loops-steer-result.test.sh|fm-x-mode.test.sh)
       printf '%s\n' pr-forge
       ;;
     fm-afk-contract.test.sh|fm-afk-inject-e2e.test.sh|fm-afk-return.test.sh|\
@@ -1167,6 +1167,7 @@ tests/fm-omp-task-session-live-e2e.test.sh 1042
 tests/fm-omp-wake-restore-live-e2e.test.sh 1141
 tests/fm-omp-wake-turns.test.sh 213
 tests/fm-on.test.sh 31676
+tests/fm-open-loops-calibrated.test.sh 25212
 tests/fm-open-loops.test.sh 700272
 tests/fm-opencode-primary-live-e2e.test.sh 781
 tests/fm-operational-input.test.sh 2999
@@ -1241,6 +1242,7 @@ tests/fm-retired-jev-write-secrets-kind.test.sh 1108
 tests/fm-retired-persistent-cd-guard.test.sh 3705
 tests/fm-retired-spawn-brief-out-of-scope.test.sh 10690
 tests/fm-review-agent-select.test.sh 7599
+tests/fm-review-record-calibrated.test.sh 46338
 tests/fm-review-record.test.sh 7000
 tests/fm-rovo-harness.test.sh 22027
 tests/fm-rovo-signals-live-e2e.test.sh 1068
@@ -1525,6 +1527,7 @@ tests/fm-omp-harness-extensions.test.sh 346322
 tests/fm-omp-harness-watch.test.sh 253395
 tests/fm-omp-harness.test.sh 306143
 tests/fm-on.test.sh 33305
+tests/fm-open-loops-calibrated.test.sh 25212
 tests/fm-open-loops-episodes.test.sh 52743
 tests/fm-open-loops-steer-result.test.sh 53980
 tests/fm-open-loops.test.sh 765503
@@ -1560,6 +1563,7 @@ tests/fm-remote-secondmate-parent-binding.test.sh 102319
 tests/fm-remote-secondmate-relaunch.test.sh 141750
 tests/fm-remote-secondmate-trace-context.test.sh 639048
 tests/fm-remote-transport-lanes.test.sh 74609
+tests/fm-review-record-calibrated.test.sh 46338
 tests/fm-review-record.test.sh 28169
 tests/fm-rovo-harness.test.sh 28888
 tests/fm-secondmate-harness.test.sh 208690
@@ -2729,6 +2733,7 @@ families_for_changed_path() {
       fi
       ;;
     bin/fm-open-loops.sh|bin/fm_open_loops.py)
+      printf '%s\n' "__script__:fm-open-loops-calibrated.test.sh"
       printf '%s\n' "__script__:fm-open-loops-steer-result.test.sh"
       printf '%s\n' "__script__:fm-open-loops-episodes.test.sh"
       printf '%s\n' "__script__:fm-open-loops.test.sh"
@@ -2969,6 +2974,13 @@ families_for_changed_path() {
     bin/fm-merge-prune.sh|bin/fm-merge-prune-lib.sh)
       # The pool-copy prune after a merge, proven against a fake pool.
       printf '%s\n' "__script__:fm-merge-prune.test.sh"
+      ;;
+    bin/fm-review-record.py)
+      printf '%s\n' pr-forge
+      printf '%s\n' real-treehouse
+      printf '%s\n' "__script__:fm-landing-loop.test.sh"
+      printf '%s\n' "__script__:fm-captain-hold-cleanup.test.sh"
+      printf '%s\n' "__script__:fm-watch-open-loops.test.sh"
       ;;
     bin/fm-pr-*|bin/fm-merge-local.sh|bin/fm-teardown.sh|bin/fm-teardown-nested-lib.sh|bin/fm-idle-session-reap.sh|bin/fm-review-diff.sh|\
     bin/fm-x-*|bin/fm-check*|bin/fm-pipeline-spend.sh)

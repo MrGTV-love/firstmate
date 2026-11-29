@@ -33,6 +33,9 @@
 # for isolated tests; every fixture reading is explicitly marked in the log.
 # Off macOS, run takes no memory reading and hands COMMAND straight to
 # pipeline-start --only-fresh; its legacy diagnostic remains available.
+# When available from the task record, run exports NM_AUTHOR_MODELS as a JSON
+# array merged with any inherited NM_AUTHOR_MODELS so no-mistakes selects an
+# independent reviewer family.
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 if [ "${1:-}" = --help ] || [ "${2:-}" = --help ]; then
@@ -49,6 +52,19 @@ if [ "$mode" = run ]; then
   disk_rc=0
   "$SCRIPT_DIR/fm-disk-floor-lib.sh" admit 'no-mistakes run start' "$PWD" || disk_rc=$?
   [ "$disk_rc" -eq 0 ] || exit "$disk_rc"
+  if [ -f "$SCRIPT_DIR/fm-duration.py" ] && command -v python3 >/dev/null 2>&1; then
+    nm_author_models=$(python3 -c 'import importlib.util, sys
+spec = importlib.util.spec_from_file_location("fm_duration", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+val = mod.merged_author_models_value()
+if val is not None:
+    print(val)
+' "$SCRIPT_DIR/fm-duration.py" 2>/dev/null) || nm_author_models=
+    if [ -n "${nm_author_models:-}" ]; then
+      export NM_AUTHOR_MODELS="$nm_author_models"
+    fi
+  fi
 else
   [ "$#" -eq 0 ] || { echo 'unexpected memory guard arguments' >&2; exit 2; }
 fi
