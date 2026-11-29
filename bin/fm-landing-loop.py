@@ -1299,13 +1299,15 @@ def cmd_train(home, repo_filter=None, prs_csv=None, max_members=5,
                     "head": r["head"],
                     "base_name": cand_base,
                 })
+            else:
+                excluded_pre.append({"pr": r["pr"], "head": r["head"], "reason": r["reason"] or r["action"]})
     if not candidates:
         out = {"ok": True, "selected": [], "excluded": excluded_pre, "closes_block": ""}
         print(json.dumps(out, indent=1) if as_json else "landing-loop train: no eligible PRs")
         return 0
     wt = worktree or first_meta.get("worktree", "")
-    if not wt or not os.path.isdir(wt):
-        print(f"error: train worktree {wt or '(unset)'} is not a directory; pass --worktree DIR", file=sys.stderr)
+    if not wt or not os.path.isdir(wt) or run(["git", "-C", wt, "rev-parse", "--git-common-dir"], timeout=GIT_TIMEOUT).returncode != 0:
+        print(f"error: train worktree {wt or '(unset)'} is not a git repository; pass --worktree DIR", file=sys.stderr)
         return 2
     cmp = gh_compare(owner, repo, base_name, candidates[0]["head"])
     if not cmp:

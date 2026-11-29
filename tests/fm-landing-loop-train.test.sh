@@ -541,7 +541,25 @@ JSON
   rc=0
   PATH="$shim:$PATH" FM_HOME="$home" python3 "$LOOP" train --json >/dev/null 2>&1 || rc=$?
   [ "$rc" = 2 ] || fail "train must exit 2 when the first candidate's recorded worktree is missing, got $rc"
-  pass "train without --worktree proves in the first candidate's recorded worktree, keeps one repository, and fails closed when no worktree is usable"
+  mkdir -p "$dir/not-a-repo"
+  fm_write_meta "$home/state/one.meta" "kind=ship" "mode=direct-PR" "branch=fm/one" "worktree=$dir/not-a-repo" "pr=$url1"
+  rc=0
+  PATH="$shim:$PATH" FM_HOME="$home" python3 "$LOOP" train --json >/dev/null 2>&1 || rc=$?
+  [ "$rc" = 2 ] || fail "train must exit 2 when the recorded worktree is a non-git directory, got $rc"
+  # A registered PR behind base whose worktree is missing is held during assessment and must appear in excluded (never silently dropped).
+  rm -f "$home/state/two.meta"
+  fm_write_meta "$home/state/one.meta" "kind=ship" "mode=direct-PR" "branch=fm/one" "worktree=$dir/gone" "pr=$url1"
+  python3 - "$dir/gh.json" "$head1" <<'PY'
+import json, sys
+p, h = sys.argv[1], sys.argv[2]
+d = json.load(open(p))
+d["compares"][h]["behind_by"] = 1
+json.dump(d, open(p, "w"))
+PY
+  out=$(PATH="$shim:$PATH" FM_HOME="$home" python3 "$LOOP" train --json) || fail "train plan with held behind-base PR failed"
+  "$JQ_BIN" -e "(.selected | length) == 0 and any(.excluded[]; .pr == \"$url1\" and (.reason | contains(\"worktree missing\")))" \
+    <<<"$out" >/dev/null || fail "held behind-base PR with missing worktree must be reported in excluded: $out"
+  pass "train without --worktree proves in the first candidate's recorded worktree, keeps one repository, reports held candidates in excluded, and fails closed when no git worktree is usable"
 }
 
 test_launchd_installer_renders_installs_and_uninstalls() {
