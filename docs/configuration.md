@@ -1006,9 +1006,10 @@ Only exact `github.com` hosts are admitted or projected, and an unsupported orig
 A project whose origin is a local filesystem path (an absolute or relative path or a `file://` URL) has no forge pull requests to collect, so it adds an informational `coverage` row named `no forge coverage: <project>` and does not degrade the ledger.
 An existing worker endpoint with reconciled `working` state counts as live when its backend's recovery verdict is `unverified`; other inconclusive liveness adds degraded coverage unless the worker recorded a stop.
 Unknown current task state adds degraded coverage independently of liveness, except when a recorded stop or a confirmed dead or missing agent with `backend target gone:` detail explains it.
-Only nonfuture progress timestamps count as work evidence.
+Progress timestamps written after collection started but at or before the source read count at the collection timestamp, while timestamps beyond the read clock remain ignored.
 Pipeline progress uses each task's worktree to resolve a relative `NM_HOME`; unset or empty values select `$HOME/.no-mistakes`.
-Progress remains scoped to that resolved store and the task's project and branch.
+Progress reads step timestamps and uncompleted step logs in that store, plus bounded `no-mistakes axi status` `active_steps` `last_activity` when an active run owns a ship task, scoped to the task's repository root (including a linked worktree's shared Git root) and branch.
+When an active `no-mistakes` run owns the task and the worker holds a standing pause declaration, run and commit activity govern `stalled_worker` rather than the pause declaration's mtime.
 The ledger covers this home's current backlog, direct-report task records, status questions, unhandled captured board answers, interrupted teardown records, and discovered GitHub PRs; each secondmate home runs its own watcher and reports through its own parent channel.
 A recorded PR head that is not a local object in the task's copy cannot be compared, so PR coverage is skipped for that task alone: its unlanded-commit row names the absent head and counts every commit not on the default branch, and the ledger stays complete.
 Commit inspection is limited to recorded ship copies; archive bundles, stashes, recovery refs, canonical-PR landing in another repository, captured-answer routing proofs, and cross-home aggregation are not covered.

@@ -112,10 +112,81 @@ def fingerprint(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
 
 
+COMPACT_DURATION = re.compile(r"^(?:(\d+)d)?(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$")
+AXI_ACTIVE_STEPS_HEADER = re.compile(r"^(\s*)active_steps\[\d+\]\{([^}]*)\}:\s*$")
+AXI_LAST_ACTIVITY = re.compile(r"^(?:quiet\s+)?([0-9dhms]+)\s+ago(?::\s*.*)?$")
+
+
+def parse_compact_duration(text):
+    match = COMPACT_DURATION.fullmatch((text or "").strip())
+    if not match or not any(match.groups()):
+        return None
+    days, hours, minutes, seconds = (int(group or 0) for group in match.groups())
+    return ((days * 24 + hours) * 60 + minutes) * 60 + seconds
+
+
+def split_toon_row(line):
+    cells, buf, in_quotes, index, text = [], [], False, 0, line.strip()
+    while index < len(text):
+        ch = text[index]
+        if in_quotes:
+            if ch == "\\" and index + 1 < len(text):
+                esc = text[index + 1]
+                buf.append({"n": "\n", "r": "\r", "t": "\t"}.get(esc, esc))
+                index += 2
+                continue
+            if ch == '"':
+                if index + 1 < len(text) and text[index + 1] == '"':
+                    buf.append('"')
+                    index += 2
+                    continue
+                in_quotes = False
+                index += 1
+                continue
+            buf.append(ch)
+        else:
+            if ch == '"' and not buf:
+                in_quotes = True
+            elif ch == ",":
+                cells.append("".join(buf).strip())
+                buf = []
+            else:
+                buf.append(ch)
+        index += 1
+    cells.append("".join(buf).strip())
+    return cells
+
+
+def parse_axi_active_steps(toon_text):
+    rows, columns, header_indent = [], None, 0
+    for line in toon_text.splitlines():
+        if columns is None:
+            match = AXI_ACTIVE_STEPS_HEADER.match(line)
+            if match:
+                header_indent = len(match.group(1))
+                columns = [col.strip() for col in match.group(2).split(",")]
+            continue
+        if not line.strip():
+            break
+        indent = len(line) - len(line.lstrip(" \t"))
+        if indent <= header_indent:
+            break
+        cells = split_toon_row(line)
+        entry = {columns[i]: cells[i] if i < len(cells) else "" for i in range(len(columns))}
+        activity = entry.get("last_activity", "").strip()
+        age = None
+        act_match = AXI_LAST_ACTIVITY.fullmatch(activity)
+        if act_match:
+            age = parse_compact_duration(act_match.group(1))
+        rows.append((entry.get("step", "").strip(), entry.get("status", "").strip(), age))
+    return rows
+
+
 class Collector:
-    def __init__(self, home, now):
+    def __init__(self, home, now, fixed_now=None):
         self.home = Path(home).resolve()
         self.now = now
+        self.fixed_now = ("FM_OPEN_LOOPS_NOW" in os.environ) if fixed_now is None else bool(fixed_now)
         self.state = Path(os.environ.get("FM_STATE_OVERRIDE") or self.home / "state")
         self.data = Path(os.environ.get("FM_DATA_OVERRIDE") or self.home / "data")
         self.config = Path(os.environ.get("FM_CONFIG_OVERRIDE") or self.home / "config")
@@ -582,81 +653,196 @@ class Collector:
                 self.source("progress " + task["id"], self.stalled, task)
             self.source("unlanded work " + task["id"], self.unlanded, task)
 
-    def pipeline_progress(self, worktree):
-        """Latest recorded pipeline step time per (project, branch); no store is not a failure."""
-        self.pipeline_waits.clear()
-        root = Path(os.environ.get("NM_HOME") or Path.home() / ".no-mistakes")
-        if not root.is_absolute():
+    def observed_epoch(self, value, ceiling=None):
+        """Progress timestamp observed during collection, clamped to self.now when written after collection started."""
+        stamp = epoch(value)
+        if stamp is None:
+            return None
+        upper = self.now if self.fixed_now else max(self.now, int(time.time()) if ceiling is None else ceiling)
+        if stamp > upper:
+            return None
+        return min(stamp, self.now)
+
+    def task_repo_roots(self, task, worktree):
+        roots = set()
+        if task.get("project"):
+            roots.add(str(Path(task["project"]).resolve()))
+        if worktree:
+            wt = Path(worktree).resolve()
+            roots.add(str(wt))
+            common = Path(self.git(worktree, "rev-parse", "--path-format=absolute", "--git-common-dir")).resolve()
+            if common.name == ".git":
+                roots.add(str(common.parent))
+        return roots
+
+    def pipeline_progress(self, worktree, branch=None, roots=()):
+        """Latest recorded pipeline step activity and active step for (roots, branch); no store is not a failure."""
+        nm_root = Path(os.environ.get("NM_HOME") or Path.home() / ".no-mistakes")
+        if not nm_root.is_absolute():
             if not worktree:
                 raise ValueError("relative NM_HOME requires a task worktree")
-            root = Path(worktree) / root
-        database = root.resolve() / "state.sqlite"
+            nm_root = Path(worktree) / nm_root
+        resolved_root = nm_root.resolve()
+        database = resolved_root / "state.sqlite"
         if not database.exists():
-            return {}
-        out = {}
-        with sqlite3.connect(database.as_uri() + "?mode=ro", uri=True, timeout=2) as db:
+            return False, None, None
+        best = None
+        active_step = None
+        with sqlite3.connect(database.as_uri() + "?mode=ro", uri=True, timeout=min(self.timeout, 30)) as db:
             db.row_factory = sqlite3.Row
-            columns = {c[1] for c in db.execute("PRAGMA table_info(step_results)")}
-            fields = [k for k in ("started_at", "round_started_at", "completed_at", "last_activity_at") if k in columns]
+            step_cols = {c[1] for c in db.execute("PRAGMA table_info(step_results)")}
+            fields = [k for k in ("started_at", "round_started_at", "completed_at", "last_activity_at") if k in step_cols]
             if not fields:
                 raise ValueError("pipeline step progress fields unavailable")
-            step = next((name for name in ("step", "step_name", "name") if name in columns), None)
-            selected = fields + ([step] if step else [])
-            run_status = "status" in {c[1] for c in db.execute("PRAGMA table_info(runs)")}
+            step = next((name for name in ("step", "step_name", "name") if name in step_cols), None)
+            has_log_path = "log_path" in step_cols
+            selected = fields + ([step] if step else []) + (["log_path"] if has_log_path else [])
+            run_cols = {c[1] for c in db.execute("PRAGMA table_info(runs)")}
+            has_run_status = "status" in run_cols
+            has_run_id = "id" in run_cols
+            has_worktree_dir = "worktree_dir" in run_cols
             query = ("SELECT runs.branch, repos.working_path, runs.created_at, "
-                     + ("runs.status AS run_status, " if run_status else "")
+                     + ("runs.id AS run_id, " if has_run_id else "")
+                     + ("runs.status AS run_status, " if has_run_status else "")
+                     + ("runs.worktree_dir AS run_worktree_dir, " if has_worktree_dir else "")
                      + ", ".join("step_results." + f for f in selected)
                      + " FROM runs JOIN repos ON runs.repo_id = repos.id"
-                     " LEFT JOIN step_results ON step_results.run_id = runs.id")
-            for row in db.execute(query):
-                stamps = [epoch(row["created_at"])] + [epoch(row[f]) for f in fields]
-                key = (str(Path(row["working_path"]).resolve()), row["branch"])
-                valid = [s for s in stamps if s is not None and s <= self.now]
+                     " LEFT JOIN step_results ON step_results.run_id = runs.id"
+                     + (" WHERE runs.branch = ?" if branch is not None else ""))
+            params = (branch,) if branch is not None else ()
+            resolved_worktree = str(Path(worktree).resolve()) if worktree and Path(worktree).exists() else None
+            for row in db.execute(query, params):
+                if branch is not None and row["branch"] != branch:
+                    continue
+                repo_match = bool(row["working_path"]) and str(Path(row["working_path"]).resolve()) in roots
+                wt_match = (has_worktree_dir and resolved_worktree is not None
+                            and bool(row["run_worktree_dir"])
+                            and str(Path(row["run_worktree_dir"]).resolve()) == resolved_worktree)
+                if roots and not (repo_match or wt_match):
+                    continue
+                stamps = [self.observed_epoch(row["created_at"])] + [self.observed_epoch(row[f]) for f in fields]
+                completed = row["completed_at"] if "completed_at" in fields else None
+                last_act = row["last_activity_at"] if "last_activity_at" in fields else None
+                if completed is None and last_act is None:
+                    if has_log_path and row["log_path"]:
+                        log_candidate = Path(row["log_path"])
+                        if not log_candidate.is_absolute():
+                            log_candidate = resolved_root / log_candidate
+                        stamps.append(self.observed_epoch(mtime(log_candidate)))
+                    if has_run_id and step and row["run_id"] is not None and row[step]:
+                        stamps.append(self.observed_epoch(
+                            mtime(resolved_root / "logs" / str(row["run_id"]) / f"{row[step]}.log")))
+                valid = [s for s in stamps if s is not None]
                 if valid:
-                    out[key] = max([out[key]] + valid) if key in out else max(valid)
-                started = epoch(row["started_at"]) if "started_at" in fields else None
-                if run_status and row["run_status"] in ("running", "fixing", "pending") \
-                        and step and "completed_at" in fields and row["completed_at"] is None \
-                        and row[step] and started is not None and started <= self.now:
-                    previous = self.pipeline_waits.get(key)
-                    if previous is None or started > previous[1]:
-                        self.pipeline_waits[key] = (row[step], started)
-        return out
+                    row_max = max(valid)
+                    best = row_max if best is None or row_max > best else best
+                started = self.observed_epoch(row["started_at"]) if "started_at" in fields else None
+                if has_run_status and row["run_status"] in ("running", "fixing", "pending") \
+                        and step and "completed_at" in fields and completed is None \
+                        and row[step] and started is not None:
+                    if active_step is None or started > active_step[1]:
+                        active_step = (row[step], started)
+        return True, best, active_step
+
+    def axi_active_step_progress(self, worktree, branch):
+        """Bounded read-only axi status active_steps fallback when an active run owns the task."""
+        out = self.bash(
+            '. "$1/fm-nm-run-lib.sh"; '
+            '[ -n "$2" ] && [ -d "$2" ] && command -v no-mistakes >/dev/null 2>&1 || exit 0; '
+            'out=$(FM_NM_READ_PROGRESS=1 fm_nm_run_bounded "$2" "$3" axi status 2>/dev/null) || { '
+            'err=$(fm_nm_strip_quotes "$(fm_nm_field "$out" error)"); '
+            '[ "$err" = "repo not initialized (run \'no-mistakes init\' first)" ] && exit 0; '
+            'printf "ERROR\\t%s\\n" "${err:-no-mistakes axi status failed}"; exit 0; }; '
+            'fm_nm_run_is_executing "$out" || exit 0; '
+            '[ "$(fm_nm_strip_quotes "$(fm_nm_field "$out" branch)")" = "$4" ] || exit 0; '
+            'printf "%s\\n" "$out"',
+            BIN, worktree, str(self.timeout), branch)
+        if out.startswith("ERROR\t"):
+            raise RuntimeError(out.split("\t", 1)[1].splitlines()[0][:200])
+        if not out.strip():
+            return None, None
+        obs_now = self.now if self.fixed_now else max(self.now, int(time.time()))
+        best_fresh = None
+        step_name = None
+        for name, _status, age in parse_axi_active_steps(out):
+            if name and step_name is None:
+                step_name = name
+            if age is None:
+                continue
+            stamp = self.observed_epoch(obs_now - age, ceiling=obs_now)
+            if stamp is not None and self.now - stamp < self.ages["stalled_worker"]:
+                best_fresh = stamp if best_fresh is None or stamp > best_fresh else best_fresh
+        return best_fresh, step_name
 
     def stalled(self, task):
-        stamps = [mtime(self.state / (task["id"] + ".status"))]
+        status_path = self.state / (task["id"] + ".status")
+        status_stamp = self.observed_epoch(mtime(status_path))
+        other_stamps = []
         worktree = self.task_worktree(task)
         if worktree:
-            stamps.append(int(self.git(worktree, "show", "-s", "--format=%ct", "HEAD")))
+            other_stamps.append(self.observed_epoch(int(self.git(worktree, "show", "-s", "--format=%ct", "HEAD"))))
             # The reflog stamps when a commit was observed, not when it was authored.
-            stamps.append(mtime(Path(self.git(worktree, "rev-parse", "--absolute-git-dir")) / "logs/HEAD"))
-        if task.get("project") and task.get("branch"):
-            runs = self.source("no-mistakes run store " + task["id"], self.pipeline_progress,
-                               task["paths"]["worktree"].get("path")) or {}
-            stamps.append(runs.get((str(Path(task["project"]).resolve()), task["branch"])))
-        since = max((s for s in stamps if s is not None and s <= self.now), default=None)
+            other_stamps.append(self.observed_epoch(
+                mtime(Path(self.git(worktree, "rev-parse", "--absolute-git-dir")) / "logs/HEAD")))
+        active_step = None
+        axi_step_name = None
+        store_checked = False
+        raw_worktree = task["paths"]["worktree"].get("path")
+        roots = self.task_repo_roots(task, worktree)
+        if roots and task.get("branch"):
+            progress = self.source("no-mistakes run store " + task["id"], self.pipeline_progress,
+                                   raw_worktree, task["branch"], roots)
+            if progress is None:
+                store_checked = True
+            else:
+                store_checked, run_stamp, active_step = progress
+                other_stamps.append(run_stamp)
+        other_since = max((s for s in other_stamps if s is not None), default=None)
+        if not store_checked and (other_since is None or self.now - other_since >= self.ages["stalled_worker"]) \
+                and task.get("kind") == "ship" and task["current_state"].get("source") == "run-step" \
+                and worktree and task.get("branch"):
+            axi_progress = self.source("no-mistakes axi status " + task["id"],
+                                       self.axi_active_step_progress, worktree, task["branch"])
+            if axi_progress:
+                axi_stamp, axi_step_name = axi_progress
+                if axi_stamp is not None:
+                    other_stamps.append(axi_stamp)
+                    other_since = max((s for s in other_stamps if s is not None), default=None)
+        if other_since is not None and self.now - other_since < self.ages["stalled_worker"]:
+            return
+        status_out = self.bash(
+            '. "$1"; last=$(last_status_line "$2" || :); '
+            'if status_is_paused "$(status_declared_wait_line "$2" || :)"; then paused=1; else paused=0; fi; '
+            'printf "%s\\n%s\\n" "$paused" "$last"',
+            BIN / "fm-status-event-lib.sh", status_path)
+        paused_flag, _, declaration = status_out.partition("\n")
+        is_paused = paused_flag.strip() == "1"
+        declaration = declaration.strip()
+        run_owns_task = task["current_state"].get("source") == "run-step" \
+            and (active_step is not None or axi_step_name is not None)
+        stamps = list(other_stamps)
+        if not (run_owns_task and is_paused):
+            stamps.append(status_stamp)
+        since = max((s for s in stamps if s is not None), default=None)
         if since is not None and self.now - since < self.ages["stalled_worker"]:
             return
         pane = [re.sub(r"[0-9]+", "#", line.strip())
                 for line in self.run([BIN / "fm-peek.sh", task["id"], "80"]).splitlines()]
         signatures = [line for line in pane if SIGNATURE.search(line)]
-        declaration = self.bash('. "$1"; last_status_line "$2" || :', BIN / "fm-status-event-lib.sh",
-                                self.state / (task["id"] + ".status")).strip()
         waits = [line for line in pane if re.search(r"\b(waiting|awaiting|lint|background job|step)\b", line, re.I)]
         wait = (waits[-1] if waits else declaration)[:150]
         if re.fullmatch(r"(?:harness |agent )?busy[.!]?", declaration.split(":", 1)[-1].strip(), re.I) and not waits:
             wait = ""
-        pipeline_key = (str(Path(task["project"]).resolve()), task["branch"]) \
-            if task.get("project") and task.get("branch") else None
-        active_step = self.pipeline_waits.get(pipeline_key)
         if active_step:
             wait = f"pipeline step {str(active_step[0])[:100]}; step started at {active_step[1]}"
+        elif axi_step_name:
+            wait = f"pipeline step {str(axi_step_name)[:100]}"
         # Elapsed time belongs in age_seconds, not in the evidence identity: time
         # passing alone must not turn the same stalled obligation into changed work.
         progress = "last progress unknown" if since is None else f"last progress at {since}"
         evidence = f"{wait or 'worker has not recorded its concrete wait'}; {progress}"
         declared_at = re.search(r"\[at=([0-9]+)\]", declaration.split(":", 1)[0])
-        if declaration and declared_at and int(declared_at[1]) <= self.now:
+        if declaration and declared_at and self.observed_epoch(int(declared_at[1])) is not None:
             evidence += f"; declaration at {declared_at[1]}"
         if signatures:
             evidence += "; " + signatures[-1][:150]

@@ -1,0 +1,430 @@
+#!/usr/bin/env bash
+# Open-loop stalled_worker reconciliation with live no-mistakes run activity.
+set -eu
+# shellcheck source=tests/lib.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+TMP_ROOT=$(fm_test_tmproot fm-open-loops-nm-activity)
+python3 - "$ROOT" "$TMP_ROOT" <<'PY'
+import datetime as dt
+import json
+import os
+from pathlib import Path
+import shutil
+import sqlite3
+import subprocess
+import sys
+import time
+
+root, world = map(Path, sys.argv[1:])
+code, fake = world / "code", world / "fakebin"
+shutil.copytree(root / "bin", code / "bin")
+fake.mkdir()
+
+for name in ("ssh", "gh", "gh-axi", "claude", "codex", "dsh", "omp"):
+    tool = fake / name
+    tool.write_text('#!/bin/sh\nexit 97\n')
+    tool.chmod(0o755)
+
+snapshot = code / "bin/fm-fleet-snapshot.sh"
+snapshot.write_text(
+    "#!/usr/bin/env python3\n"
+    "import os, sqlite3, sys, time, datetime as dt\n"
+    "from pathlib import Path\n"
+    "home = Path(os.environ['FM_HOME'])\n"
+    "hook = home / 'snapshot_hook.py'\n"
+    "if hook.is_file():\n"
+    "    exec(hook.read_text(), {'home': home, 'os': os, 'time': time, 'sqlite3': sqlite3, 'dt': dt, 'Path': Path})\n"
+    "print((home / 'snapshot.json').read_text())\n"
+)
+snapshot.chmod(0o755)
+
+peek = code / "bin/fm-peek.sh"
+peek.write_text('#!/bin/sh\nprintf "waiting on pipeline run\\n"\n')
+peek.chmod(0o755)
+
+
+def iso(stamp):
+    return dt.datetime.fromtimestamp(stamp, dt.timezone.utc).isoformat()
+
+
+def git(repo, *args, env=None):
+    merged = dict(os.environ)
+    if env:
+        merged.update(env)
+    return subprocess.run(
+        ["git", "-C", str(repo), *args],
+        check=True,
+        capture_output=True,
+        text=True,
+        env=merged,
+    ).stdout.strip()
+
+
+def make_repo(path, branch, commit_epoch):
+    path.mkdir(parents=True, exist_ok=True)
+    stamp = str(commit_epoch)
+    git_env = {
+        "GIT_AUTHOR_NAME": "Test",
+        "GIT_AUTHOR_EMAIL": "test@example.com",
+        "GIT_COMMITTER_NAME": "Test",
+        "GIT_COMMITTER_EMAIL": "test@example.com",
+        "GIT_AUTHOR_DATE": f"@{stamp} +0000",
+        "GIT_COMMITTER_DATE": f"@{stamp} +0000",
+    }
+    git(path, "init", "-q", "-b", "main", env=git_env)
+    (path / "README.md").write_text("base\n")
+    git(path, "add", "README.md", env=git_env)
+    git(path, "commit", "-q", "-m", "initial", env=git_env)
+    if branch != "main":
+        git(path, "checkout", "-q", "-b", branch, env=git_env)
+        (path / "work.txt").write_text("change\n")
+        git(path, "add", "work.txt", env=git_env)
+        git(path, "commit", "-q", "-m", "feature", env=git_env)
+    reflog = Path(git(path, "rev-parse", "--absolute-git-dir")) / "logs/HEAD"
+    os.utime(reflog, (commit_epoch, commit_epoch))
+    return path
+
+
+def make_home(name):
+    home = (world / name).resolve()
+    for part in ("state", "data", "config", "projects", "nm"):
+        (home / part).mkdir(parents=True, exist_ok=True)
+    return home
+
+
+def write_task_fixture(home, task_id, project, worktree, branch, status_text, status_epoch,
+                       source="run-step", state="working"):
+    status = home / f"state/{task_id}.status"
+    status.write_text(status_text)
+    os.utime(status, (status_epoch, status_epoch))
+    meta = home / f"state/{task_id}.meta"
+    meta.write_text(
+        f"kind=ship\nproject={project}\nworktree={worktree}\nbranch={branch}\n"
+        "mode=no-mistakes\nbackend=tmux\nspawn_gen=gen-1\n"
+    )
+    os.utime(meta, (status_epoch, status_epoch))
+    snap = {
+        "schema": "fm-fleet-home-input.v1",
+        "backlog": {"present": True, "records": []},
+        "tasks": [
+            {
+                "id": task_id,
+                "kind": "ship",
+                "project": str(project),
+                "branch": branch,
+                "mode": "no-mistakes",
+                "backend": "tmux",
+                "spawn_gen": "gen-1",
+                "current_state": {"state": state, "source": source, "detail": "run active"},
+                "endpoint": {"exists": True, "target": "sess:1", "agent_alive": "alive"},
+                "pr": {"url": ""},
+                "paths": {"worktree": {"path": str(worktree)}},
+            }
+        ],
+    }
+    (home / "snapshot.json").write_text(json.dumps(snap))
+
+
+def init_nm_db(db_path):
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    with sqlite3.connect(db_path) as db:
+        db.executescript(
+            "CREATE TABLE IF NOT EXISTS repos (id TEXT PRIMARY KEY, working_path TEXT);"
+            "CREATE TABLE IF NOT EXISTS runs ("
+            "  id TEXT PRIMARY KEY, repo_id TEXT, branch TEXT, created_at TEXT,"
+            "  status TEXT, worktree_dir TEXT"
+            ");"
+            "CREATE TABLE IF NOT EXISTS step_results ("
+            "  id TEXT PRIMARY KEY, run_id TEXT, step TEXT, started_at TEXT,"
+            "  round_started_at TEXT, completed_at TEXT, last_activity_at TEXT, log_path TEXT"
+            ");"
+        )
+
+
+def run_ledger(home, *args, now_epoch=None, extra_env=None):
+    env = dict(
+        os.environ,
+        PATH=f"{fake}:{os.environ['PATH']}",
+        FM_HOME=str(home),
+        NM_HOME=str(home / "nm"),
+    )
+    if now_epoch is None:
+        env.pop("FM_OPEN_LOOPS_NOW", None)
+    else:
+        env["FM_OPEN_LOOPS_NOW"] = str(now_epoch)
+    if extra_env:
+        env.update(extra_env)
+    proc = subprocess.run(
+        [str(code / "bin/fm-open-loops.sh"), *(args or ("--json",))],
+        capture_output=True,
+        text=True,
+        env=env,
+    )
+    assert proc.returncode == 0, (proc.returncode, proc.stdout, proc.stderr)
+    return json.loads(proc.stdout) if (not args or "--json" in args) else proc.stdout
+
+
+def rows_by_cat(report, category):
+    return {row["subject"]: row for row in report["rows"] if row["category"] == category}
+
+
+# ---------------------------------------------------------------------------
+# 1. Production wall-clock collection lag: last_activity_at written AFTER
+#    Collector.now (during slow snapshot/forge reads) counts as live progress,
+#    while genuinely future clock-skew timestamps still reject and trip stall.
+# ---------------------------------------------------------------------------
+lag_home = make_home("wallclock-lag")
+t0 = int(time.time())
+lag_wt = make_repo(lag_home / "wt", "fm/lag-fix", t0 - 7200)
+write_task_fixture(
+    lag_home,
+    "lag-worker",
+    lag_wt,
+    lag_wt,
+    "fm/lag-fix",
+    f"paused [at={t0 - 7200}]: waiting on no-mistakes review fix round\n",
+    t0 - 7200,
+)
+init_nm_db(lag_home / "nm/state.sqlite")
+with sqlite3.connect(lag_home / "nm/state.sqlite") as db:
+    db.execute("INSERT INTO repos VALUES ('r1', ?)", (str(lag_wt),))
+    db.execute(
+        "INSERT INTO runs VALUES ('run-lag', 'r1', 'fm/lag-fix', ?, 'fixing', ?)",
+        (iso(t0 - 7200), str(lag_wt)),
+    )
+    db.execute(
+        "INSERT INTO step_results VALUES ('s1', 'run-lag', 'review', ?, ?, NULL, ?, NULL)",
+        (iso(t0 - 7200), iso(t0 - 5400), iso(t0 - 7200)),
+    )
+
+# Simulate a multi-second collection pass during which no-mistakes flushes fresh
+# claude output into step_results.last_activity_at (> collector.now, <= read time).
+(lag_home / "snapshot_hook.py").write_text(
+    "time.sleep(2.1)\n"
+    "now_live = int(time.time())\n"
+    "with sqlite3.connect(home / 'nm/state.sqlite') as db:\n"
+    "    db.execute('UPDATE step_results SET last_activity_at = ? WHERE id = ?',\n"
+    "               (dt.datetime.fromtimestamp(now_live, dt.timezone.utc).isoformat(), 's1'))\n"
+)
+lag_report = run_ledger(lag_home, now_epoch=None)
+assert lag_report["complete"], lag_report
+assert "lag-worker" not in rows_by_cat(lag_report, "stalled_worker"), lag_report
+
+# Sensitivity control on the same wall-clock path: a genuinely future timestamp
+# (+7200s beyond read clock) must still be ignored so the 2h-old step trips stall.
+(lag_home / "snapshot_hook.py").unlink()
+with sqlite3.connect(lag_home / "nm/state.sqlite") as db:
+    db.execute(
+        "UPDATE step_results SET last_activity_at = ? WHERE id = 's1'",
+        (iso(int(time.time()) + 7200),),
+    )
+skew_report = run_ledger(lag_home, now_epoch=None)
+assert skew_report["complete"], skew_report
+assert "lag-worker" in rows_by_cat(skew_report, "stalled_worker"), skew_report
+print("PASS: live step_results.last_activity_at written during collection clears stall while future skew still trips", flush=True)
+
+
+# ---------------------------------------------------------------------------
+# 2. Pinned clock: step_results.last_activity_at, uncompleted step-log mtime
+#    fallback, and pooled linked-worktree shared Git common-dir matching.
+# ---------------------------------------------------------------------------
+now = 1_800_000_000
+pool_home = make_home("pooled-store")
+primary_checkout = make_repo(pool_home / "projects/demo", "main", now - 10_000)
+pool_base = make_repo(pool_home / "pool/demo-base", "main", now - 10_000)
+linked_wt = pool_home / "pool/slot-1/demo"
+linked_wt.parent.mkdir(parents=True, exist_ok=True)
+git(pool_base, "worktree", "add", "-q", "-b", "fm/pooled-task", str(linked_wt), "main")
+for path in (
+    Path(git(linked_wt, "rev-parse", "--absolute-git-dir")) / "logs/HEAD",
+):
+    os.utime(path, (now - 7200, now - 7200))
+
+# Task metadata names primary_checkout as project, while no-mistakes registered
+# pool_base (the linked worktree's shared Git root) in repos.working_path.
+write_task_fixture(
+    pool_home,
+    "pooled-worker",
+    primary_checkout,
+    linked_wt,
+    "fm/pooled-task",
+    f"paused [at={now - 7200}]: waiting on fix round\n",
+    now - 7200,
+)
+init_nm_db(pool_home / "nm/state.sqlite")
+with sqlite3.connect(pool_home / "nm/state.sqlite") as db:
+    db.execute("INSERT INTO repos VALUES ('pool-repo', ?)", (str(pool_base),))
+    db.execute("INSERT INTO repos VALUES ('other-repo', ?)", (str(make_repo(pool_home / "other", "fm/pooled-task", now - 9000)),))
+    db.execute(
+        "INSERT INTO runs VALUES ('run-pool', 'pool-repo', 'fm/pooled-task', ?, 'fixing', NULL)",
+        (iso(now - 7200),),
+    )
+    db.execute(
+        "INSERT INTO step_results VALUES ('sp1', 'run-pool', 'review', ?, ?, NULL, ?, NULL)",
+        (iso(now - 7200), iso(now - 5000), iso(now - 25)),
+    )
+
+pooled_fresh = run_ledger(pool_home, now_epoch=now)
+assert pooled_fresh["complete"], pooled_fresh
+assert "pooled-worker" not in rows_by_cat(pooled_fresh, "stalled_worker"), pooled_fresh
+
+# Uncompleted step with NULL last_activity_at falls back to <NM_HOME>/logs/<run_id>/<step>.log mtime.
+step_log = pool_home / "nm/logs/run-pool/review.log"
+step_log.parent.mkdir(parents=True, exist_ok=True)
+step_log.write_text("streaming agent output\n")
+os.utime(step_log, (now - 30, now - 30))
+with sqlite3.connect(pool_home / "nm/state.sqlite") as db:
+    db.execute("UPDATE step_results SET last_activity_at = NULL WHERE id = 'sp1'")
+log_fresh = run_ledger(pool_home, now_epoch=now)
+assert log_fresh["complete"], log_fresh
+assert "pooled-worker" not in rows_by_cat(log_fresh, "stalled_worker"), log_fresh
+
+# Aging the step log past the stall limit AND adding fresh runs on another branch
+# or another repo must NOT mask the stall (strict repo+branch scoping).
+os.utime(step_log, (now - 7200, now - 7200))
+with sqlite3.connect(pool_home / "nm/state.sqlite") as db:
+    db.execute(
+        "INSERT INTO runs VALUES ('run-wrong-branch', 'pool-repo', 'fm/other-branch', ?, 'fixing', NULL)",
+        (iso(now - 10),),
+    )
+    db.execute(
+        "INSERT INTO step_results VALUES ('sp2', 'run-wrong-branch', 'review', ?, ?, NULL, ?, NULL)",
+        (iso(now - 10), iso(now - 10), iso(now - 5)),
+    )
+    db.execute(
+        "INSERT INTO runs VALUES ('run-wrong-repo', 'other-repo', 'fm/pooled-task', ?, 'fixing', NULL)",
+        (iso(now - 10),),
+    )
+    db.execute(
+        "INSERT INTO step_results VALUES ('sp3', 'run-wrong-repo', 'review', ?, ?, NULL, ?, NULL)",
+        (iso(now - 10), iso(now - 10), iso(now - 5)),
+    )
+scoped_stall = run_ledger(pool_home, now_epoch=now)
+assert scoped_stall["complete"], scoped_stall
+stall_row = rows_by_cat(scoped_stall, "stalled_worker")["pooled-worker"]
+assert stall_row["overdue"] and f"pipeline step review; step started at {now - 7200}" in stall_row["evidence"], stall_row
+print("PASS: pooled Git common-dir roots, step-log mtime fallback, and strict repo+branch scoping hold", flush=True)
+
+
+# ---------------------------------------------------------------------------
+# 3. Bounded `no-mistakes axi status` `active_steps` `last_activity` fallback
+#    when current_state.source == "run-step" and local SQLite has no store.
+# ---------------------------------------------------------------------------
+axi_home = make_home("axi-fallback")
+axi_wt = make_repo(axi_home / "wt", "fm/axi-task", now - 7200)
+write_task_fixture(
+    axi_home,
+    "axi-worker",
+    axi_wt,
+    axi_wt,
+    "fm/axi-task",
+    f"paused [at={now - 7200}]: waiting on daemon run\n",
+    now - 7200,
+)
+
+nm_shim = fake / "no-mistakes"
+nm_shim.write_text(
+    "#!/usr/bin/env python3\n"
+    "import os, sys\n"
+    "from pathlib import Path\n"
+    "mode = os.environ.get('FAKE_NM_MODE', 'fresh')\n"
+    "if sys.argv[1:3] != ['axi', 'status']:\n"
+    "    sys.exit(2)\n"
+    "if mode == 'error':\n"
+    "    print('error: \"daemon socket broken\"')\n"
+    "    sys.exit(1)\n"
+    "activity = {\n"
+    "    'fresh': '\"5s ago: claude producing output\"',\n"
+    "    'quiet_recent': '\"quiet 11m0s ago: codex started pid=4242\"',\n"
+    "    'quiet_hung': '\"quiet 2h5m ago: claude started pid=4242\"',\n"
+    "    'unknown': 'unknown',\n"
+    "}[mode]\n"
+    "print('run:\\n'\n"
+    "      '  id: 01M87WF8CWC922YSP5WMR2ES91\\n'\n"
+    "      '  branch: fm/axi-task\\n'\n"
+    "      '  status: fixing\\n'\n"
+    "      '  active_steps[1]{step,status,active_for,round_active_for,last_activity,agent_pid,round}:\\n'\n"
+    "      f'    review,fixing,2h10m,20m0s,{activity},\"4242\",auto-fix 1/3')\n"
+)
+nm_shim.chmod(0o755)
+
+for active_mode in ("fresh", "quiet_recent"):
+    rep = run_ledger(axi_home, now_epoch=now, extra_env={"FAKE_NM_MODE": active_mode})
+    assert rep["complete"], (active_mode, rep)
+    assert "axi-worker" not in rows_by_cat(rep, "stalled_worker"), (active_mode, rep)
+
+hung_rep_1 = run_ledger(axi_home, now_epoch=now, extra_env={"FAKE_NM_MODE": "quiet_hung"})
+hung_rep_2 = run_ledger(axi_home, now_epoch=now + 37, extra_env={"FAKE_NM_MODE": "quiet_hung"})
+assert hung_rep_1["complete"] and hung_rep_2["complete"], (hung_rep_1, hung_rep_2)
+hung_row_1 = rows_by_cat(hung_rep_1, "stalled_worker")["axi-worker"]
+hung_row_2 = rows_by_cat(hung_rep_2, "stalled_worker")["axi-worker"]
+assert hung_row_1["overdue"] and "pipeline step review" in hung_row_1["evidence"], hung_row_1
+assert hung_row_1["evidence"] == hung_row_2["evidence"], (hung_row_1, hung_row_2)
+
+unknown_rep = run_ledger(axi_home, now_epoch=now, extra_env={"FAKE_NM_MODE": "unknown"})
+assert unknown_rep["complete"], unknown_rep
+assert "axi-worker" in rows_by_cat(unknown_rep, "stalled_worker"), unknown_rep
+
+err_rep = run_ledger(axi_home, now_epoch=now, extra_env={"FAKE_NM_MODE": "error"})
+assert not err_rep["complete"], err_rep
+assert "no-mistakes axi status axi-worker" in rows_by_cat(err_rep, "coverage")["ledger degraded"]["evidence"], err_rep
+assert "axi-worker" in rows_by_cat(err_rep, "stalled_worker"), err_rep
+nm_shim.unlink()
+print("PASS: bounded axi status active_steps fallback clears live runs, preserves hung evidence stability, and fails safe on errors", flush=True)
+
+
+# ---------------------------------------------------------------------------
+# 4. Genuine stall cases & pause-declaration non-masking when a run owns task:
+#    a fresh `paused` line cannot hide a 2h-hung owning run, whereas real
+#    `working` resumption or fresh run activity clears it, and corrupt SQLite
+#    still trips stall while degrading coverage.
+# ---------------------------------------------------------------------------
+hung_home = make_home("hung-run-fresh-pause")
+hung_wt = make_repo(hung_home / "wt", "fm/hung-task", now - 7200)
+# Worker was steered and posted a fresh `paused` line 10s ago, while the owning
+# no-mistakes run step has been hung with no activity for 2 hours!
+write_task_fixture(
+    hung_home,
+    "hung-worker",
+    hung_wt,
+    hung_wt,
+    "fm/hung-task",
+    f"paused [at={now - 10}]: still waiting on no-mistakes run\n",
+    now - 10,
+    source="run-step",
+    state="working",
+)
+init_nm_db(hung_home / "nm/state.sqlite")
+with sqlite3.connect(hung_home / "nm/state.sqlite") as db:
+    db.execute("INSERT INTO repos VALUES ('r-hung', ?)", (str(hung_wt),))
+    db.execute(
+        "INSERT INTO runs VALUES ('run-hung', 'r-hung', 'fm/hung-task', ?, 'fixing', ?)",
+        (iso(now - 7200), str(hung_wt)),
+    )
+    db.execute(
+        "INSERT INTO step_results VALUES ('sh1', 'run-hung', 'review', ?, ?, NULL, ?, NULL)",
+        (iso(now - 7200), iso(now - 7200), iso(now - 7200)),
+    )
+
+hung_pause_rep = run_ledger(hung_home, now_epoch=now)
+assert hung_pause_rep["complete"], hung_pause_rep
+hung_pause_row = rows_by_cat(hung_pause_rep, "stalled_worker")["hung-worker"]
+assert hung_pause_row["overdue"] and hung_pause_row["age_seconds"] == 7200, hung_pause_row
+
+# When the worker actually resumes active work (`working`, not `paused`), worker activity counts.
+status_file = hung_home / "state/hung-worker.status"
+status_file.write_text(f"paused [at={now - 7200}]: waiting\nworking [at={now - 10}]: inspecting stuck step\n")
+os.utime(status_file, (now - 10, now - 10))
+resumed_rep = run_ledger(hung_home, now_epoch=now)
+assert "hung-worker" not in rows_by_cat(resumed_rep, "stalled_worker"), resumed_rep
+
+# Corrupt SQLite store with aged worker fails safe: degrades coverage AND still trips stalled_worker.
+status_file.write_text(f"paused [at={now - 7200}]: waiting\n")
+os.utime(status_file, (now - 7200, now - 7200))
+(hung_home / "nm/state.sqlite").write_text("corrupt sqlite bytes\n")
+corrupt_rep = run_ledger(hung_home, now_epoch=now)
+assert not corrupt_rep["complete"], corrupt_rep
+assert "no-mistakes run store hung-worker" in rows_by_cat(corrupt_rep, "coverage")["ledger degraded"]["evidence"], corrupt_rep
+assert "hung-worker" in rows_by_cat(corrupt_rep, "stalled_worker"), corrupt_rep
+print("PASS: hung owning runs cannot be masked by fresh paused lines and corrupt stores fail safe", flush=True)
+PY
