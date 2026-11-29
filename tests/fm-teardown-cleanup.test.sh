@@ -12,6 +12,8 @@ set -u
 
 # shellcheck source=tests/fm-teardown-helpers.sh
 . "$(dirname "${BASH_SOURCE[0]}")/fm-teardown-helpers.sh"
+# shellcheck source=tests/fm-teardown-branch-dirs-helpers.sh
+. "$(dirname "${BASH_SOURCE[0]}")/fm-teardown-branch-dirs-helpers.sh"
 
 test_local_only_force_overrides_unpushed() {
   local case_dir rc
@@ -781,29 +783,6 @@ PY
 
 # --- branch-ref folder restore after the task branch delete (C4) ------------
 
-# run_branch_dirs_teardown <name> [registry-line]: a landed pool-route ship teardown
-# whose task branch is the only (or one of the) loose refs under refs/heads/fm.
-# Prints the case dir; stdout and stderr are kept beside it.
-run_branch_dirs_teardown() {
-  local name=$1 registry=${2:-} extra=${3:-none} case_dir rc=0
-  case_dir=$(make_case "$name")
-  write_meta "$case_dir" no-mistakes ship
-  land_shippable_commit "$case_dir"
-  [ -z "$registry" ] || printf '%s\n' "$registry" > "$case_dir/data/projects.md"
-  case "$extra" in
-    other) git -C "$case_dir/project" branch fm/other-task ;;
-    packed) git -C "$case_dir/project" pack-refs --all --prune ;;
-  esac
-  run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
-  printf '%s\n' "$rc" > "$case_dir/rc"
-  printf '%s\n' "$case_dir"
-}
-
-branch_dirs_clean_output() {  # <case-dir> <file>
-  # The supervision guard's banner (lines opening with a bullet) depends on watcher timing, not on the delete.
-  sed "s#$1#CASE#g" "$1/$2" | grep -v '^$' | grep -v '^●' || true
-}
-
 test_teardown_restores_the_branch_ref_folder_after_the_last_ref() {
   local case_dir other
   case_dir=$(run_branch_dirs_teardown branchdirs-last)
@@ -837,21 +816,8 @@ test_teardown_restores_the_registered_and_the_deleted_branch_folder_and_never_fo
   [ -d "$case_dir/project/.git/refs/heads/fm" ] || fail "branchdirs-prefix: the deleted fm/task-x1 branch's folder fm was not restored beside the registered fix"
   [ -d "$case_dir/project/.git/logs/refs/heads/fm" ] || fail "branchdirs-prefix: the deleted branch's reflog folder fm was not restored"
   # A link at the first component of a two-segment prefix is never followed.
-  case_dir=$TMP_ROOT/branchdirs-link
   outside="$TMP_ROOT/branchdirs-link-outside"
-  mkdir -p "$outside"
-  case_dir=$(
-    name=branchdirs-link
-    case_dir=$(make_case "$name")
-    write_meta "$case_dir" no-mistakes ship
-    land_shippable_commit "$case_dir"
-    printf '%s\n' "- project [no-mistakes branch=team/fm/] - link fixture" > "$case_dir/data/projects.md"
-    ln -s "$outside" "$case_dir/project/.git/refs/heads/team"
-    rc=0
-    run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
-    printf '%s\n' "$rc" > "$case_dir/rc"
-    printf '%s\n' "$case_dir"
-  )
+  case_dir=$(run_branch_dirs_link_teardown branchdirs-link "$outside")
   assert_equals 0 "$(cat "$case_dir/rc")" "branchdirs-link: teardown failed: $(cat "$case_dir/stderr")"
   assert_equals "" "$(ls -A "$outside")" "branchdirs-link: the restore made something behind the link at refs/heads/team"
   [ -L "$case_dir/project/.git/refs/heads/team" ] || fail "branchdirs-link: the link was replaced"
