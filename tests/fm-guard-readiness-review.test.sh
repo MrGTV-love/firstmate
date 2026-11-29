@@ -433,6 +433,25 @@ PY2
     expect_code 1 "$rc" "R15(h) $dup: duplicate local guard_design_scope must refuse: $out"
     expect_not_qualified "$out" "duplicate or conflicting guard_design_scope" "R15(h)-$dup"
   done
+  # R15(i): no-mistakes pipeline runs (one in the pre-code reviewer's family, one with no recorded model) never count against pre-code independence.
+  case_dir=$(make_case r15-pipeline-families)
+  cfg="$case_dir/guard-cfg.md"
+  printf '# cfg\n' > "$cfg"
+  mkdir -p "$case_dir/wt/bin" "$case_dir/home/data"
+  printf 'def guard_fn():\n    return True\n' > "$case_dir/wt/bin/g.py"
+  cgit "$case_dir" add bin/g.py
+  cgit "$case_dir" commit -q -m 'add strict guard'
+  base_head=$(cgit "$case_dir" rev-parse HEAD)
+  printf 'guard_design_scope=strict\n' >> "$case_dir/home/state/task-x1.meta"
+  write_strict_readiness_dir "$case_dir/home/data/task-x1" "$cfg" "$BASE" "$base_head" "gpt-5.1" "claude-sonnet-5-5" "bin/g.py" "guard_fn"
+  fm_test_empty_pipeline_db "$case_dir/nm"
+  python3 -c 'import sqlite3, sys; db = sqlite3.connect(sys.argv[1]); db.execute("INSERT INTO runs VALUES (?, ?, ?, ?)", ("r1", "", "", sys.argv[2])); db.executemany("INSERT INTO agent_invocations VALUES (?, ?, ?, ?)", [("r1", "claude", "claude-sonnet-5-5", ""), ("r1", "codex", "", "")]); db.commit()' \
+    "$case_dir/nm/state.sqlite" "$URL"
+  record_review "$case_dir" "$base_head" PASS sonnet '{"ship":["gpt-5.1"],"no-mistakes:unknown":["unknown"]}' >/dev/null || fail "record ship PASS"
+  record_review "$case_dir" "$base_head" PASS gpt-5.1 '{"no-mistakes:anthropic":["claude-sonnet-5-5"]}' >/dev/null || fail "record pipeline PASS"
+  rc=0
+  out=$(NM_FIXTURE="$case_dir/nm" FM_GUARD_READINESS_CONFIG="$cfg" run_verify "$case_dir" "$base_head" --json) || rc=$?
+  expect_code 0 "$rc" "R15(i): pipeline families must not reject a valid pre-code check: $out"
   pass "R15 verify enforces Strict readiness, rejects cross-home fallback, preserves captain-word/FAIL/carry-over, and R13(e) proves enforcement"
 }
 

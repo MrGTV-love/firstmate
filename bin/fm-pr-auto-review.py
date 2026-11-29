@@ -1030,7 +1030,7 @@ def request_read(home, task, url, sha, base, side, meta, view, plan, model_id, c
     worktree, number = meta.get("worktree", ""), PR_URL.fullmatch(url).group(3)
     if not os.path.isabs(worktree):
         return "diff unavailable: the task records no absolute worktree"
-    author_families = {a["family"] for authors in (plan.get("groups") or {}).values() for a in authors if isinstance(a, dict) and a.get("family")}
+    author_families = {a["family"] for a in (plan.get("groups") or {}).get("ship", []) if isinstance(a, dict) and a.get("family")}
     readiness_first = None
     scope_first = ""
     if prior_fail is None:

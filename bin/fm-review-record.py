@@ -942,7 +942,7 @@ def verify(records, rows, head, home, pr, task, base, review_only=False, plan=Fa
     yes = [trigger for trigger in TRIGGERS if review[trigger] == "yes"]
     if yes and review_only:
         raise VerificationError(f"{', '.join(yes)} is yes at live head {head}; --review-only requires an independent PASS with no escalation trigger, and a captain-word is not a substitute")
-    check_readiness_for_verify(home, task, base, read_head, derived_families, pr=pr)
+    check_readiness_for_verify(home, task, base, read_head, {a["family"] for a in derived.get("ship", [])}, pr=pr)
     return "independent-review", with_facts(review)
 
 

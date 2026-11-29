@@ -170,13 +170,13 @@ def _is_strict_guard_entry(entry):
     )
 
 
-ROUTINE_REGISTRY_FIELDS = frozenset({"sites", "count", "notes", "last_audited", "audited_at"})
+ROUTINE_REGISTRY_FIELDS = frozenset({"sites", "test", "layer_note", "telemetry_note", "fail_direction_note", "budget_reason", "remedy_verified", "emitters", "version"})
 
 
 def _guard_contract(entry):
-    if not isinstance(entry, dict):
-        return entry
-    return {k: v for k, v in entry.items() if k not in ROUTINE_REGISTRY_FIELDS}
+    if isinstance(entry, dict):
+        entry = {k: v for k, v in entry.items() if k not in ROUTINE_REGISTRY_FIELDS}
+    return json.dumps(entry, sort_keys=True)
 
 
 def parse_scope_token(raw_scope):
@@ -237,7 +237,8 @@ def registry_has_strict_diff(repo_dir, merge_base, head):
     valid_tiers = {"A", "B", "C"}
     strict_found = False
     for gid, entry in head_guards.items():
-        if base_guards.get(gid) == entry:
+        base_entry = base_guards.get(gid)
+        if json.dumps(base_entry, sort_keys=True) == json.dumps(entry, sort_keys=True):
             continue
         harm_raw = entry.get("harm")
         tier_raw = entry.get("tier")
@@ -245,7 +246,6 @@ def registry_has_strict_diff(repo_dir, merge_base, head):
             return True, f"modified docs/guards/registry.json guard {gid!r} has missing or invalid harm classification {harm_raw!r}"
         if not isinstance(tier_raw, str) or tier_raw.strip().upper() not in valid_tiers:
             return True, f"modified docs/guards/registry.json guard {gid!r} has missing or invalid tier classification {tier_raw!r}"
-        base_entry = base_guards.get(gid)
         if _guard_contract(base_entry) == _guard_contract(entry):
             continue
         if _is_strict_guard_entry(entry) or _is_strict_guard_entry(base_entry):

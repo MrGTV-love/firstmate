@@ -817,17 +817,18 @@ PY
   expect_code 0 "$rc" "reversible tier-C guard without Strict scope must stay out of scope: $out"
   expect_ok "$out" false "r16c"
 
-  # R16(g): routine sites/count/notes edits to an existing irreversible guard stay out of scope
+  # R16(g): routine bookkeeping edits (sites, test, layer_note, version) to an existing irreversible guard stay out of scope
   local reg_base mut i=0
-  reg_base='{"schema_version":1,"guards":[{"id":"g","tier":"B","harm":"irreversible","decision":"deny","enforcement":"block","exemptions":[],"sites":["a"]}]}'
-  registry_case r16-routine "$reg_base" "$("$JQ_BIN" -c '.guards[0].sites += ["b"] | .guards[0].count = 2 | .guards[0].notes = "n"' <<<"$reg_base")"
+  reg_base='{"schema_version":1,"guards":[{"id":"g","version":"1","tier":"B","harm":"irreversible","decision":"deny","remedy":"r","trigger":"t","source":"s","exemptions":[],"budget":1,"test":"tests/a.test.sh","layer_note":"x","sites":["a"]}]}'
+  registry_case r16-routine "$reg_base" "$("$JQ_BIN" -c '.guards[0].sites += ["b"] | .guards[0].test = "tests/b.test.sh" | .guards[0].layer_note = "y" | .guards[0].version = "2"' <<<"$reg_base")"
   rc=0; out=$(run_gate --auto) || rc=$?
-  expect_code 0 "$rc" "routine sites/count edit to an irreversible guard must stay out of scope: $out"
+  expect_code 0 "$rc" "routine bookkeeping edit to an irreversible guard must stay out of scope: $out"
   expect_ok "$out" false "r16g"
 
-  # R16(e)/(h): downgrade, contract-field changes, deletion, or a new Strict guard trigger Strict
+  # R16(e)/(h): downgrade, contract-field changes (including budget 1 -> true beside a sites edit), deletion, or a new Strict guard trigger Strict
   for mut in '.guards[0].tier = "C" | .guards[0].harm = "reversible"' '.guards[0].tier = "A"' '.guards[0].harm = "reversible"' \
-    '.guards[0].decision = "warn"' '.guards[0].enforcement = "log"' '.guards[0].exemptions = ["p12"]' '.guards = []' \
+    '.guards[0].remedy = "r2"' '.guards[0].trigger = "t2"' '.guards[0].source = "s2"' '.guards[0].exemptions = ["p12"]' \
+    '.guards[0].decision = "warn"' '.guards[0].budget = true | .guards[0].sites += ["b"]' '.guards = []' \
     '.guards += [{"id":"g2","tier":"A","harm":"reversible"}]'; do
     i=$((i + 1))
     registry_case "r16-contract-$i" "$reg_base" "$("$JQ_BIN" -c "$mut" <<<"$reg_base")"

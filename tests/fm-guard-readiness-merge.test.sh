@@ -202,6 +202,19 @@ test_auto_review_guard_readiness_gate() {
   ! printf '%s' "$contract" | grep -qF 'READINESS_SECRET_SENTINEL' || fail "R1: readiness.json leaked into contract.md"
   ! printf '%s' "$contract" | grep -qF 'PRE_CODE_SECRET_SENTINEL' || fail "R1: pre-code-check.md leaked into contract.md"
 
+  # No-mistakes pipeline runs (one in the pre-code reviewer's family, one with no recorded model) never count against pre-code independence.
+  case_dir=$(auto_case gr-pipeline-families)
+  cfg="$case_dir/guard-cfg.md"
+  printf '# guard-design fixture\n' > "$cfg"
+  printf 'guard_design_scope=strict\n' >> "$case_dir/state/task-x1.meta"
+  auto_write_strict_readiness "$case_dir" "$cfg" "$(cat "$case_dir/github-base")" "$(auto_sha "$case_dir" h1)" "gpt-5.1-codex" "claude-sonnet-5-5"
+  python3 -c 'import sqlite3, sys; db = sqlite3.connect(sys.argv[1]); db.execute("INSERT INTO runs VALUES (?, ?, ?, ?)", ("r1", "", "", sys.argv[2])); db.executemany("INSERT INTO agent_invocations VALUES (?, ?, ?, ?)", [("r1", "claude", "claude-sonnet-5-5", ""), ("r1", "codex", "", "")]); db.commit()' \
+    "$case_dir/user-home/.no-mistakes/state.sqlite" "$AUTO_URL"
+  FM_GUARD_READINESS_CONFIG="$cfg" auto_step "$case_dir"
+  auto_wait "$case_dir"
+  case $(auto_state "$case_dir") in *"guard readiness"*) fail "pipeline families must not hold readiness: $(auto_state "$case_dir")" ;; esac
+  [ "$(auto_calls "$case_dir")" -ge 1 ] || fail "pipeline families: expected a dispatched reader, got: $(auto_state "$case_dir")"
+
   # R2: non-guard, standard + bare case-plan.md, and exempt-p12 (even on read-only record dir!) all pass untouched.
   for scenario in non-guard standard-plan exempt-p12-readonly; do
     case_dir=$(auto_case "gr-r2-$scenario")
