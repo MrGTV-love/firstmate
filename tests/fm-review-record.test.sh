@@ -1545,6 +1545,46 @@ PY2
   expect_code 1 "$rc" "R15(b4c): duplicate pr= in first candidate must refuse even when physical candidate matches: $out"
   expect_not_qualified "$out" "duplicate pr entries" "R15(b4c)"
 
+  # R15(b4d): existing unscoped origin candidate with mismatched or missing pr= (in EITHER candidate order)
+  # permanently disqualifies non-Strict inheritance, while matching PR provenance passes cleanly (Review 10 P1).
+  for subcase in mismatch-first missing-first mismatch-second matching-control; do
+    case_dir=$(make_case "r15-dual-prov-$subcase")
+    cfg="$case_dir/guard-cfg.md"
+    printf '# cfg\n' > "$cfg"
+    mkdir -p "$case_dir/wt/docs/guards"
+    printf '{"schema_version":1,"guards":[{"id":"g-dual-prov","tier":"A","harm":"irreversible"}]}\n' > "$case_dir/wt/docs/guards/registry.json"
+    git -C "$case_dir/wt" add docs/guards/registry.json
+    git -C "$case_dir/wt" -c user.name='Firstmate Tests' -c user.email='tests@example.invalid' commit -q -m 'add strict guard'
+    base_head=$(git -C "$case_dir/wt" rev-parse HEAD)
+    sed -i.bak 's/^kind=ship$/kind=scout/' "$case_dir/home/state/task-x1.meta"
+    mkdir -p "$case_dir/physical/data/task-dual" "$case_dir/physical/state" "$case_dir/origin/state"
+    ln -s "$case_dir/physical/data" "$case_dir/origin/data"
+    case $subcase in
+      mismatch-first)
+        printf 'pr=https://github.com/o/r/pull/999\n' > "$case_dir/origin/state/task-dual.meta"
+        printf 'guard_design_scope=exempt-p12\npr=%s\n' "$URL" > "$case_dir/physical/state/task-dual.meta" ;;
+      missing-first)
+        printf 'kind=ship\n' > "$case_dir/origin/state/task-dual.meta"
+        printf 'guard_design_scope=exempt-p12\npr=%s\n' "$URL" > "$case_dir/physical/state/task-dual.meta" ;;
+      mismatch-second)
+        printf 'guard_design_scope=exempt-p12\npr=%s\n' "$URL" > "$case_dir/origin/state/task-dual.meta"
+        printf 'pr=https://github.com/o/r/pull/999\n' > "$case_dir/physical/state/task-dual.meta" ;;
+      matching-control)
+        printf 'pr=%s\n' "$URL" > "$case_dir/origin/state/task-dual.meta"
+        printf 'guard_design_scope=exempt-p12\npr=%s\n' "$URL" > "$case_dir/physical/state/task-dual.meta" ;;
+    esac
+    printf 'readiness_dir=%s\n' "$case_dir/origin/data/task-dual" >> "$case_dir/home/state/task-x1.meta"
+    record_review "$case_dir" "$base_head" PASS sonnet '{"ship":["gpt-5.1"]}' >/dev/null || fail "record PASS"
+    rc=0
+    out=$(FM_GUARD_READINESS_CONFIG="$cfg" run_verify "$case_dir" "$base_head" --json) || rc=$?
+    if [ "$subcase" = matching-control ]; then
+      expect_code 0 "$rc" "R15(b4d) $subcase: matching PR provenance across both candidates must pass: $out"
+    else
+      expect_code 1 "$rc" "R15(b4d) $subcase: mismatched/missing unscoped candidate must disqualify exemption: $out"
+      expect_not_qualified "$out" "cross-home landing requires originating readiness_dir" "R15(b4d)-$subcase"
+    fi
+  done
+
   # R15(b5b): blank conflicting guard_design_scope= entry in origin MUST refuse instead of conferring exemption (Review 8 P1).
   case_dir=$(make_case r15-cross-home-blank-scope-conflict)
   cfg="$case_dir/guard-cfg.md"

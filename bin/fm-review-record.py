@@ -702,6 +702,13 @@ def check_readiness_for_verify(home, task, base, read_head, derived_families, pr
                     origin_prs.append(v.strip())
             if len(origin_prs) > 1:
                 raise VerificationError(f"guard readiness gate failed: originating task metadata {origin_meta} has duplicate pr entries")
+            # Reconcile PR provenance for EVERY existing candidate (even unscoped or blank-scope
+            # metadata) before skipping, so an earlier or later candidate with mismatched/missing
+            # PR provenance permanently disqualifies inheriting a non-Strict exemption while still
+            # preserving unconditional Strict propagation and explicit landing scopes.
+            if not (pr and len(origin_prs) == 1 and origin_prs[0] == pr):
+                non_strict_disqualified = True
+                inherited_non_strict = None
             if not origin_scopes:
                 continue
             if len(set(origin_scopes)) > 1:
@@ -721,17 +728,12 @@ def check_readiness_for_verify(home, task, base, read_head, derived_families, pr
                 # Originating Strict classification always propagates.
                 scope_meta = "strict"
                 inherited_non_strict = None
-            elif pr and len(origin_prs) == 1 and origin_prs[0] == pr:
+            elif not non_strict_disqualified:
                 if inherited_non_strict is not None and inherited_non_strict != origin_scope:
                     raise VerificationError(
                         f"guard readiness gate failed: conflicting originating guard_design_scope ({inherited_non_strict!r} vs {origin_scope!r})"
                     )
                 inherited_non_strict = origin_scope
-            else:
-                # Sticky disqualification: a later eligible candidate can never erase an
-                # earlier candidate's mismatched or missing PR provenance.
-                non_strict_disqualified = True
-                inherited_non_strict = None
         if not scope_meta and inherited_non_strict and not non_strict_disqualified:
             scope_meta = inherited_non_strict
     elif kind == "ship":
