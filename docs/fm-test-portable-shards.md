@@ -352,6 +352,11 @@ Membership is derived rather than enumerated, so a newly added test lands here b
 
 `portable-family-parallel` holds the remaining scripts of the families in `list_concurrent_safe_families`, each admitted by a family proof in [fm-test-isolation-proof.md](fm-test-isolation-proof.md#family-concurrency-proofs).
 The CI job `tests-portable-family-parallel` splits that lane into `portable-family-parallel-<k>of<n>` shards and runs each shard with `--jobs 3`.
+`bin/fm-test-run.sh` stores the measured three-abreast durations for those scripts in `portable_family_parallel_weight_hints` (first populated on 2026-11-28 from green run [46192544400](https://github.com/MrGTV-love/firstmate/actions/runs/46192544400)).
+Because `bin/fm-test-run.sh` executes distinct families in separate concurrent phases, `portable_family_parallel_assignments` uses family-pure slice allocation whenever the configured shard count is at least the number of non-empty concurrent-safe families: each family receives one or more dedicated shards proportional to its measured three-abreast weight, and its scripts are LPT-packed across only those shards so no runner pays cross-family serial barriers.
+On the run 46192544400 measurements across eight shards (`pr-forge`: 2, `watcher-wake-lock`: 2, `standalone`: 1, `secondmate`: 1, `pure-contract-unit`: 1, `session-bootstrap`: 1), family-pure allocation drops the slowest shard's modeled three-abreast makespan from 40.7 minutes (mixed families) to 20.1 minutes with zero additional runners.
+Refresh `portable_family_parallel_weight_hints` using the same `fm-test-timing-aggregate.json` extraction as `portable_serial_weight_hints`, filtering `lane_selection` on `portable-family-parallel-` and retaining the slowest successful (`exit == 0`) `duration_ms` per script across green runs.
+`real_herdr_weight_hints` was refreshed from the same green run's `fm-test-timing-herdr-1` through `fm-test-timing-herdr-3` artifacts (19 scripts across 3 shards at 11.9 to 12.3 minutes).
 
 ## Portable serial CI shards
 
@@ -413,7 +418,7 @@ This is a replay of recorded durations, not a measured CI run.
 The refreshed serial hints sum to 28352649 ms, so twenty-four shards still pass `--check-coverage` (`serial_shards=24 serial_unhinted=0 serial_max_ms=1181663 serial_budget_ms=1200000`) but leave only 447351 ms of lane slack (24 x 1200000 - 28352649), less than one 1200000 ms target, and the [shard-count rule](#portable-serial-ci-shards) refuses them.
 Twenty-five leave 1647351 ms and pass (`serial_shards=25 serial_unhinted=0 serial_max_ms=1134269 serial_budget_ms=1200000`), so twenty-five is the fewest serial shards that pass and keep one target of slack.
 `PORTABLE_SERIAL_SHARDS` in `bin/fm-test-run.sh`, the `shard` matrix in `.github/workflows/ci.yml`, and the required-check list in `CONTRIBUTING.md` then all named twenty-five (briefly twenty-seven in `#480`).
-The six concurrent-safe families then moved into the [portable family-parallel lane](#portable-family-parallel-lane), which holds 154 scripts, and those three places now name twelve serial shards; read the current packing from `--check-coverage`.
+The six concurrent-safe families then moved into the [portable family-parallel lane](#portable-family-parallel-lane), which holds 154 scripts, and those three places moved to twelve serial shards before the 2026-11-28 refresh from green run [46192544400](https://github.com/MrGTV-love/firstmate/actions/runs/46192544400) added the 21 previously unhinted serial scripts (`serial_unhinted=0`) and refreshed 143 measured serial entries (sum 14746312 ms), moving `PORTABLE_SERIAL_SHARDS` to fourteen (`serial_max_ms=1060488`, slack 2053688 ms = 1.71 targets); read the current packing from `--check-coverage`.
 The same scripts run, so serial-script minutes do not change, but the twenty-fifth shard adds one job's setup; the twenty-five-shard assignment has not been replayed.
 The estimates use per-file maxima from different runs, not measured rebalanced jobs or an end-to-end latency guarantee.
 Even so, maxima from five runs do not establish a P95 or guarantee future headroom.
@@ -509,7 +514,7 @@ macOS cannot exercise the CI address-space limit; required-bounds coverage must 
 
 The longer-term performance objective remains a complete green run under fifteen minutes including start delay; a passing packing model does not establish that latency.
 The immediate packing target is the runner's modeled script budget, not a claim that more shards alone can make an indivisible script faster.
-The layout uses twenty-eight long-lived Linux jobs (twelve serial, eight family-parallel, two parallel, three Herdr, three lint), plus short checks and macOS; insufficient shared account capacity can erase the packing gain.
+The full-suite layout uses thirty long-lived Linux jobs on `main` and full-CI PRs (fourteen serial, eight family-parallel, two parallel, three Herdr, three lint), plus short checks and macOS; ordinary PRs run the fast changed-file gate (`pr-plan`, `test-coverage`, `invariants`, `lint-pr`, `tests-pr-changed`, plus conditional Herdr and macOS jobs when relevant paths change), keeping runner fan-out low while rolling `main` maintains full-corpus coverage.
 Compare complete before/after runs, preserve cancelled and partial-run evidence, and measure a representative normal-run sample before claiming a P95 improvement.
 The workflow retains per-PR supersession and coalesces main pushes into one group per branch, so a burst of merges queues one pending run for the newest commit and never cancels the running one.
 The compliance workflow keeps its own event semantics.
@@ -529,8 +534,8 @@ The bounds sit at true extremes, far above healthy duration, so a loaded runner 
 
 | Tier | Jobs | Bound | Rationale |
 |---|---|---|---|
-| Fast | coverage guard, repo invariants, timing aggregate | 5 minutes | Seconds-long local work, so the tripwire only catches a hung runner. |
-| Normal | lint partitions, portable parallel shards, portable family-parallel shards, portable serial shards, macOS stock Bash | 60 minutes, one value shared by every job in the tier | One shared hang tripwire keeps every ordinary test and lint lane on the same policy instead of allowing per-lane packing estimates or one-off caps to set the bound. |
+| Fast | PR gate planner, coverage guard, repo invariants, timing aggregate | 5 minutes | Seconds-long local work, so the tripwire only catches a hung runner. |
+| Normal | lint partitions, PR changed lint, PR changed behavior tests, portable parallel shards, portable family-parallel shards, portable serial shards, CPU pass concurrency proofs, macOS stock Bash | 60 minutes, one value shared by every job in the tier | One shared hang tripwire keeps every ordinary test and lint lane on the same policy instead of allowing per-lane packing estimates or one-off caps to set the bound. |
 | Heavy | Herdr | family-run step 60 minutes under a 120-minute job-level last-resort backstop | Across the last 30 completed `ci.yml` runs (run numbers 425 to 454), the 29 successful family-run steps took 13m51s to 17m12s. Three times the longest is 51m36s, so the step is capped at 60 minutes, an extreme hang tripwire a loaded runner does not reach. It fails a wedged suite while the `always()` cleanup and timing upload still run, and the job cap only catches a hang outside that step. |
 
 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) holds the executable values and names each job's tier beside its `timeout-minutes`.

@@ -75,8 +75,8 @@ puts YAML.load_file(ARGV[0]).fetch("jobs").fetch(ARGV[1]).fetch("timeout-minutes
 # Tier membership is the executable inventory of the timeout policy: a new job
 # must join a tier, and a job-level value outside these tiers is exactly the
 # one-off number the policy removed.
-FAST_TIER_JOBS='test-coverage invariants tests-timing-aggregate'
-NORMAL_TIER_JOBS='lint tests-portable-parallel-1 tests-portable-parallel-2 tests-portable-family-parallel tests-portable-serial cpu-pass-concurrency macos-stock-bash'
+FAST_TIER_JOBS='pr-plan test-coverage invariants tests-timing-aggregate'
+NORMAL_TIER_JOBS='lint lint-pr tests-pr-changed tests-portable-parallel-1 tests-portable-parallel-2 tests-portable-family-parallel tests-portable-serial cpu-pass-concurrency macos-stock-bash'
 HEAVY_TIER_JOBS='tests-herdr'
 
 # Print the one timeout every listed job shares; fail on any disagreement.
@@ -386,8 +386,167 @@ RUBY
   pass "both pull_request workflows upload the actual checked merge tree and parent for the run attempt"
 }
 
+test_pr_plan_and_split_gate_wiring() {
+  ruby -ryaml - "$CI_WORKFLOW" <<'RUBY' || fail "split PR/main CI gate wiring"
+doc = YAML.load_file(ARGV[0])
+jobs = doc.fetch("jobs")
+
+plan = jobs.fetch("pr-plan")
+raise "pr-plan must only run on pull_request" unless plan["if"].to_s.strip == "github.event_name == 'pull_request'"
+outputs = plan.fetch("outputs")
+%w[run_full run_herdr run_macos changed_count].each do |key|
+  raise "pr-plan missing output #{key}" unless outputs.key?(key)
+end
+
+%w[lint-pr tests-pr-changed].each do |job_name|
+  job = jobs.fetch(job_name)
+  raise "#{job_name} must depend on pr-plan" unless Array(job["needs"]).include?("pr-plan")
+  cond = job["if"].to_s
+  raise "#{job_name} must gate on pull_request and run_full != 'true', got #{cond.inspect}" \
+    unless cond.include?("github.event_name == 'pull_request'") && cond.include?("needs.pr-plan.outputs.run_full != 'true'")
+end
+
+%w[
+  lint
+  cpu-pass-concurrency
+  tests-portable-parallel-1
+  tests-portable-parallel-2
+  tests-portable-family-parallel
+  tests-portable-serial
+  tests-herdr
+  macos-stock-bash
+  tests-timing-aggregate
+].each do |job_name|
+  job = jobs.fetch(job_name)
+  raise "#{job_name} must depend on pr-plan" unless Array(job["needs"]).include?("pr-plan")
+  cond = job["if"].to_s
+  raise "#{job_name} must guard against skipped pr-plan on push via !cancelled(), got #{cond.inspect}" \
+    unless cond.include?("!cancelled()") && cond.include?("github.event_name != 'pull_request'") && cond.include?("needs.pr-plan.outputs.run_full == 'true'")
+end
+
+raise "tests-herdr must also run on run_herdr == 'true'" \
+  unless jobs.fetch("tests-herdr")["if"].to_s.include?("needs.pr-plan.outputs.run_herdr == 'true'")
+raise "macos-stock-bash must also run on run_macos == 'true'" \
+  unless jobs.fetch("macos-stock-bash")["if"].to_s.include?("needs.pr-plan.outputs.run_macos == 'true'")
+
+# Ensure tested-tree is uploaded only by pr-plan (not duplicated on lint).
+lint_uploads = jobs.fetch("lint").fetch("steps").select do |s|
+  s.fetch("uses", "").start_with?("actions/upload-artifact@") &&
+    s.fetch("with", {}).fetch("name", "").start_with?("fm-tested-tree-")
+end
+raise "lint must not duplicate the fm-tested-tree upload now owned by pr-plan" unless lint_uploads.empty?
+RUBY
+  pass "split PR changed-gate and rolling full main CI wiring hold"
+}
+
+test_family_parallel_shards_are_family_pure() {
+  local shards
+  shards=$("$ROOT/bin/fm-test-run.sh" --list-lanes | grep -c '^portable-family-parallel-[0-9]*of[0-9]*$')
+  [ "$shards" -gt 0 ] || fail "no portable-family-parallel shards listed"
+  # Verify family purity directly via the runner's own family classifier.
+  python3 - "$ROOT" "$shards" <<'PY' || fail "family-parallel shard purity check"
+import subprocess, sys
+root, shards = sys.argv[1], int(sys.argv[2])
+safe_fams = subprocess.check_output([f"{root}/bin/fm-test-run.sh", "--list-concurrent-safe-families"], text=True).splitlines()
+by_fam = {}
+for fam in safe_fams:
+    if not fam.strip():
+        continue
+    scripts = subprocess.check_output([f"{root}/bin/fm-test-run.sh", "--family", fam, "--list"], text=True).splitlines()
+    for s in scripts:
+        if s.strip():
+            by_fam[s.strip()] = fam.strip()
+
+seen = set()
+for k in range(1, shards + 1):
+    scripts = [s.strip() for s in subprocess.check_output(
+        [f"{root}/bin/fm-test-run.sh", "--lane", f"portable-family-parallel-{k}of{shards}", "--list"], text=True
+    ).splitlines() if s.strip()]
+    if not scripts:
+        raise SystemExit(f"shard {k}of{shards} is empty")
+    fams = {by_fam[s] for s in scripts}
+    if len(fams) != 1:
+        raise SystemExit(f"shard {k}of{shards} mixed multiple families: {sorted(fams)}")
+    overlap = seen.intersection(scripts)
+    if overlap:
+        raise SystemExit(f"shard {k}of{shards} duplicated scripts: {sorted(overlap)}")
+    seen.update(scripts)
+PY
+  pass "every portable-family-parallel shard is single-family pure with zero cross-family barriers"
+}
+
+test_lint_changed_base_overrides_ci_full_inventory() {
+  local tmp repo out rc required_sc
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-lint-changed-base.XXXXXX") || fail "mktemp failed"
+  # shellcheck disable=SC2064
+  trap "rm -rf '$tmp'" RETURN
+  repo="$tmp/repo"
+  mkdir -p "$repo/bin/backends" "$repo/tests" "$tmp/fakebin"
+  cp "$ROOT/bin/fm-lint.sh" "$ROOT/bin/fm-lint-cache.pl" "$ROOT/bin/fm-duration.py" "$repo/bin/"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$repo/bin/fm-lint-workflows.sh"
+  chmod +x "$repo/bin/fm-lint.sh" "$repo/bin/fm-lint-workflows.sh"
+  required_sc=$("$repo/bin/fm-lint.sh" --required-version)
+  cat > "$tmp/fakebin/shellcheck" <<SH
+#!/usr/bin/env bash
+if [ "\${1:-}" = --version ]; then
+  printf 'ShellCheck - shell script analysis tool\nversion: %s\n' '$required_sc'
+  exit 0
+fi
+exit 0
+SH
+  chmod +x "$tmp/fakebin/shellcheck"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$repo/bin/a.sh"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$repo/bin/b.sh"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$repo/bin/backends/stub.sh"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$repo/tests/t.test.sh"
+  git -C "$repo" init -q
+  git -C "$repo" config user.name fixture
+  git -C "$repo" config user.email fixture@example.invalid
+  git -C "$repo" add .
+  git -C "$repo" commit -qm base
+  git -C "$repo" checkout -qb feat
+  printf '# changed\n' >> "$repo/bin/a.sh"
+  git -C "$repo" add bin/a.sh
+  git -C "$repo" commit -qm change
+
+  # Bare CI=true still selects the complete canonical inventory.
+  out=$(CI=true GITHUB_ACTIONS=true "$repo/bin/fm-lint.sh" --list-files) || fail "CI full list failed"
+  assert_contains "$out" "bin/b.sh" "bare CI=true did not keep full canonical inventory"
+
+  # Explicit --changed-base overrides CI=true to changed roots only.
+  out=$(CI=true GITHUB_ACTIONS=true "$repo/bin/fm-lint.sh" --changed-base HEAD^1 --list-files) \
+    || fail "--changed-base list failed under CI=true"
+  [ "$out" = "bin/a.sh" ] || fail "expected only bin/a.sh, got: $out"
+
+  # Conflicting flags, leading-dash refs, and unresolvable refs fail closed with exit 2.
+  rc=0
+  "$repo/bin/fm-lint.sh" --changed-base HEAD^1 --partition 1of3 --list-files >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 2 ] || fail "--changed-base + --partition should exit 2, got $rc"
+  rc=0
+  "$repo/bin/fm-lint.sh" --changed-base --fork-point --list-files >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 2 ] || fail "leading-dash --changed-base should exit 2, got $rc"
+  rc=0
+  "$repo/bin/fm-lint.sh" --changed-base refs/heads/does-not-exist --list-files >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 2 ] || fail "unresolvable --changed-base should exit 2, got $rc"
+
+  # Full execution with --changed-base passes --base to fm-duration.py check-literals
+  # even when no origin/main or main branch exists.
+  git -C "$repo" checkout -q -b trunk
+  git -C "$repo" branch -D main master >/dev/null 2>&1 || true
+  printf '# doc-only change\n' > "$repo/README.md"
+  git -C "$repo" add README.md
+  git -C "$repo" commit -qm doc-only
+  out=$(PATH="$tmp/fakebin:$PATH" CI=true GITHUB_ACTIONS=true "$repo/bin/fm-lint.sh" --changed-base HEAD^1 2>&1) \
+    || fail "--changed-base zero-target run failed without main branch: $out"
+  assert_contains "$out" "no changed lint targets" "zero-target --changed-base run did not report empty targets"
+  pass "bin/fm-lint.sh --changed-base scopes CI PR runs while preserving default CI full inventory"
+}
+
 test_pull_request_uploads_actual_tested_tree
 test_ci_matrices_match_executable_partitions
+test_pr_plan_and_split_gate_wiring
+test_family_parallel_shards_are_family_pure
+test_lint_changed_base_overrides_ci_full_inventory
 test_pr_pushes_supersede_within_one_pr
 test_separate_prs_do_not_cancel_each_other
 test_main_pushes_coalesce_without_cancelling
