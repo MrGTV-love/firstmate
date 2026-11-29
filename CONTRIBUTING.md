@@ -44,9 +44,13 @@ Add required status checks with `strict_required_status_checks_policy: false`; a
 Bind the checks to the GitHub Actions app already producing them, rather than accepting the same context from any integration.
 No new app installation or manual runner setup is needed for that setting.
 
-Require the actual job contexts: `Plan PR gate`, `Test coverage guard`, `Repo invariants`, and `PR must be raised via no-mistakes` on every PR; ordinary PRs validate via `Lint (PR changed)` and `Behavior tests (PR changed)` (plus `Behavior tests (Herdr 1)` through `Behavior tests (Herdr 3)` when Herdr-mapped files change and `Stock macOS Bash snapshot compatibility` when shell files change), while pushes to `main`, `workflow_dispatch`, PRs carrying the `full-ci` label, PRs touching core CI or runner files, and PRs selecting more than sixty portable tests run the complete suite (`Lint 1` through `Lint 3`, `Stock macOS Bash snapshot compatibility`, `Behavior portable parallel 1`, `Behavior portable parallel 2`, `Behavior portable family-parallel 1` through `Behavior portable family-parallel 8`, `Behavior portable serial 1` through `Behavior portable serial 14`, `Behavior tests (Herdr 1)` through `Behavior tests (Herdr 3)`, `CPU pass concurrency proofs`, and `Behavior timing aggregate`).
+Require exactly two job contexts: `CI gate` and `PR must be raised via no-mistakes`.
+`CI gate` needs every other `ci.yml` job, runs even when they fail, and fails when any of them failed or was cancelled, when `Test coverage guard` or `Repo invariants` did not succeed, when neither `Lint (PR changed)` nor every `Lint` partition succeeded, or when neither `Behavior tests (PR changed)` nor every full portable lane succeeded.
+Ordinary PRs run the changed-file gate (`Lint (PR changed)` and `Behavior tests (PR changed)`, plus the Herdr shards when Herdr suites are selected and stock macOS Bash when shell files change).
+Pushes to `main`, `workflow_dispatch`, and PRs that carry the `full-ci` label, touch core CI or runner files, select more than sixty portable tests, or whose serial tail (`bin/fm-test-run.sh --modeled-serial-tail-ms`) models past 35 minutes run the complete suite instead.
+Adding the `full-ci` label alone starts no run; push a commit or re-open the PR to apply it.
+Do not require the per-lane contexts, because a lane that the chosen scope skips never reports.
 The `PR must be raised via no-mistakes` name is the compliance job context, not its workflow title; its existing automation exceptions remain unchanged.
-The timing aggregate is not a substitute for individual jobs because it can succeed while collecting evidence from a failed run.
 
 Apply the approved rule change only after the corresponding workflow is green and landed, confirming exact names and the Actions integration id from real checks first.
 Snapshot the current ruleset, amend that same rule with the authenticated GitHub API or settings UI, and read back both the ruleset and effective branch rules.

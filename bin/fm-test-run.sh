@@ -21,6 +21,7 @@
 #   fm-test-run.sh --list --lane portable-parallel-1
 #   fm-test-run.sh --list-scheduled --family <name>
 #   fm-test-run.sh --list-scheduled --lane portable-parallel-1
+#   fm-test-run.sh --modeled-serial-tail-ms --changed --base <git-ref>
 #   fm-test-run.sh --list-families
 #   fm-test-run.sh --list-concurrent-safe-families
 #   fm-test-run.sh --concurrent-safe-family-jobs-max <name>
@@ -54,6 +55,13 @@
 #                   serial weights if missing. Every other selection uses serial
 #                   weights alone.
 #                   Equal weights are ordered by path under LC_ALL=C.
+#   --modeled-serial-tail-ms
+#                   print the summed serial weight (ms) of the selected scripts
+#                   that cannot run concurrently, the serial tail that runs one
+#                   at a time after every concurrent phase, and exit 0. Each
+#                   script weighs its serial hint, else the serial default
+#                   weight. The PR gate planner in .github/workflows/ci.yml
+#                   escalates to the full suite past its budget.
 #   --base <ref>    with --changed, compare against this ref (default: origin/main)
 #   --exclude-family <name>
 #                   drop scripts whose primary family matches <name> after selection
@@ -270,6 +278,7 @@ ORIGINAL_ARGS=("$@")
 MODE=
 LIST_ONLY=0
 LIST_SCHEDULED=0
+PRINT_SERIAL_TAIL=0
 LIST_FAMILIES=0
 LIST_CONCURRENT_SAFE_FAMILIES=0
 LIST_LANES=0
@@ -1638,12 +1647,7 @@ portable_family_parallel_assignments() (
     | LC_ALL=C awk -F '\t' -v def="$PORTABLE_SERIAL_DEFAULT_WEIGHT_MS" -v shards="$PORTABLE_FAMILY_PARALLEL_SHARDS" '
         BEGIN { def = def + 0; shards = shards + 0 }
         $0 == "--" { section++; next }
-        section == 0 {
-          split($0, a, /[ \t]+/)
-          if (a[1] != "" && !(a[1] in w)) w[a[1]] = a[2] + 0
-          next
-        }
-        section == 1 {
+        section < 2 {
           split($0, a, /[ \t]+/)
           if (a[1] != "" && !(a[1] in w)) w[a[1]] = a[2] + 0
           next
@@ -3280,6 +3284,10 @@ while [ "$#" -gt 0 ]; do
       LIST_SCHEDULED=1
       shift
       ;;
+    --modeled-serial-tail-ms)
+      PRINT_SERIAL_TAIL=1
+      shift
+      ;;
     --list-families)
       LIST_FAMILIES=1
       shift
@@ -3425,10 +3433,11 @@ esac
 # Refuse before any suite is selected or run. The inspection modes execute
 # nothing: --list-families, --list-concurrent-safe-families, --list-lanes,
 # --check-coverage, --concurrent-safe-family-jobs-max and --aggregate-json have
-# already exited above, and --list/--list-scheduled print their selection and
-# exit below. An unset MODE still falls through to the usage error, so a caller
+# already exited above, and --list, --list-scheduled and --modeled-serial-tail-ms
+# print their selection and exit below. An unset MODE still falls through to the usage error, so a caller
 # who named no selection mode is told that rather than this.
-if [ -n "${MODE:-}" ] && [ "$LIST_ONLY" -eq 0 ] && [ "$LIST_SCHEDULED" -eq 0 ]; then
+if [ -n "${MODE:-}" ] && [ "$LIST_ONLY" -eq 0 ] && [ "$LIST_SCHEDULED" -eq 0 ] \
+  && [ "$PRINT_SERIAL_TAIL" -eq 0 ]; then
   refuse_primary_checkout_for_task
 fi
 
@@ -3474,6 +3483,21 @@ fi
 for token in "${FAIL_ON_GATE_SKIP[@]+"${FAIL_ON_GATE_SKIP[@]}"}"; do
   SELECTION_DESC="${SELECTION_DESC};fail-on-gate-skip=$token"
 done
+if [ "$PRINT_SERIAL_TAIL" -eq 1 ]; then
+  {
+    portable_serial_weight_hints || exit 1
+    printf '%s\n' '--'
+    for s in "${SCRIPTS[@]+"${SCRIPTS[@]}"}"; do
+      script_allows_concurrency "$s" || printf '%s\n' "$s"
+    done
+  } | awk -v def="$PORTABLE_SERIAL_DEFAULT_WEIGHT_MS" '
+    $0 == "--" { scripts = 1; next }
+    !scripts { if (NF && !($1 in w)) w[$1] = $2 + 0; next }
+    NF { total += ($0 in w) ? w[$0] : def + 0 }
+    END { printf "%d\n", total }
+  '
+  exit 0
+fi
 if [ "$LIST_ONLY" -eq 1 ] || [ "$LIST_SCHEDULED" -eq 1 ]; then
   if [ "$LIST_SCHEDULED" -eq 1 ]; then
     for s in "${SCRIPTS[@]+"${SCRIPTS[@]}"}"; do
