@@ -205,11 +205,9 @@ SH
 # + cloned project) once per test invocation so every make_case call copies it
 # instead of spawning 6 redundant git subprocesses per case.
 ensure_case_template() {
-  local tpl="$TMP_ROOT/_case_template" build fakebin
-  [ -f "$tpl/.ready" ] && return 0
-  build="$TMP_ROOT/_case_template.build.$$"
-  fakebin="$build/fakebin"
-  rm -rf "$build"
+  local tpl="$TMP_ROOT/_case_template" fakebin
+  [ -d "$tpl/project" ] && return 0
+  fakebin="$tpl/fakebin"
   mkdir -p "$fakebin"
 
   # Mocks for the post-check teardown steps. Refuse logic exits before these
@@ -219,7 +217,7 @@ ensure_case_template() {
 # `treehouse return --force <wt>`: succeed silently.
 exit 0
 SH
-  add_gh_no_pr "$build"
+  add_gh_no_pr "$tpl"
   # Default hermetic no-mistakes stub: `axi status` answers FM_FAKE_AXI_STATUS
   # verbatim (empty by default, i.e. no active run - the pre-teardown run-abort
   # step is then a no-op), `axi abort` appends one line to
@@ -318,21 +316,17 @@ SH
   fm_fake_docker "$fakebin"
 
   # Bare origin so the clone has an `origin` remote and origin/HEAD.
-  git init -q --bare "$build/origin.git"
-  git -C "$build/origin.git" symbolic-ref HEAD refs/heads/main
+  git init -q --bare "$tpl/origin.git"
+  git -C "$tpl/origin.git" symbolic-ref HEAD refs/heads/main
   # Seed origin with one commit BEFORE cloning so the clone is not empty.
-  git clone -q "$build/origin.git" "$build/_seed" 2>/dev/null
-  git -C "$build/_seed" -c user.email=t@t -c user.name=t \
+  git clone -q "$tpl/origin.git" "$tpl/_seed" 2>/dev/null
+  git -C "$tpl/_seed" -c user.email=t@t -c user.name=t \
     commit -q --allow-empty -m "origin baseline"
-  git -C "$build/_seed" push -q origin main
-  rm -rf "$build/_seed"
+  git -C "$tpl/_seed" push -q origin main
+  rm -rf "$tpl/_seed"
   # Clone as the project; give it a `main` branch and an origin/HEAD.
-  git clone -q "$build/origin.git" "$build/project"
-  git -C "$build/project" remote set-head origin main 2>/dev/null || true
-  touch "$build/.ready"
-  if ! mv "$build" "$tpl" 2>/dev/null; then
-    rm -rf "$build"
-  fi
+  git clone -q "$tpl/origin.git" "$tpl/project"
+  git -C "$tpl/project" remote set-head origin main 2>/dev/null || true
 }
 
 make_case() {

@@ -2945,6 +2945,11 @@ families_for_changed_path() {
       printf '%s\n' snapshot-bearings
       if [ "$path" = bin/fm-fleet-snapshot.sh ]; then
         printf '%s\n' __script__:fm-open-loops.test.sh
+        printf '%s\n' __script__:fm-open-loops-silence.test.sh
+        printf '%s\n' __script__:fm-open-loops-inbox.test.sh
+        printf '%s\n' __script__:fm-open-loops-drain.test.sh
+        printf '%s\n' __script__:fm-open-loops-batch.test.sh
+        printf '%s\n' __script__:fm-open-loops-delivery.test.sh
       fi
       ;;
     bin/fm-install-herdr.sh|bin/fm-install-treehouse.sh|bin/fm-herdr-ci-cleanup.sh)

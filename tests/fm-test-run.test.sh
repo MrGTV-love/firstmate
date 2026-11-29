@@ -1171,10 +1171,11 @@ test_changed_dependency_selection_and_unmapped_failure() {
 
 test_changed_fleet_snapshot_selects_only_its_exact_ledger_consumer() {
   local tmp repo owner script listed expected family
+  local consumers=(fm-open-loops.test.sh fm-open-loops-silence.test.sh fm-open-loops-inbox.test.sh fm-open-loops-drain.test.sh fm-open-loops-batch.test.sh fm-open-loops-delivery.test.sh)
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-test-run-fleet-snapshot.XXXXXX")
   repo="$tmp/repo"
   init_changed_fixture_repo "$repo"
-  for script in fm-open-loops.test.sh fm-fleet-snapshot-view.test.sh; do
+  for script in "${consumers[@]}" fm-fleet-snapshot-view.test.sh; do
     printf '#!/usr/bin/env bash\n' >"$repo/tests/$script"
     chmod +x "$repo/tests/$script"
   done
@@ -1189,10 +1190,9 @@ test_changed_fleet_snapshot_selects_only_its_exact_ledger_consumer() {
     printf '\n' >>"$repo/bin/$owner"
     listed=$(cd "$repo" && bin/fm-test-run.sh --list --changed --base HEAD) \
       || fail "$owner changed selection failed"
+    expected=$(printf '%s\n' "$family" | LC_ALL=C sort)
     if [ "$owner" = fm-fleet-snapshot.sh ]; then
-      expected=$(printf '%s\n%s\n' "$family" tests/fm-open-loops.test.sh | LC_ALL=C sort)
-    else
-      expected=$(printf '%s\n' "$family" | LC_ALL=C sort)
+      expected=$(printf '%s\n' "$family" "${consumers[@]/#/tests/}" | LC_ALL=C sort)
     fi
     [ "$(printf '%s\n' "$listed" | LC_ALL=C sort)" = "$expected" ] \
       || fail "$owner selected unrelated suites, omitted a consumer, or duplicated a suite: $listed"
@@ -1201,7 +1201,7 @@ test_changed_fleet_snapshot_selects_only_its_exact_ledger_consumer() {
     git -C "$repo" -c user.name=test -c user.email=test@example.invalid commit -qm "$owner-change"
   done
   rm -rf "$tmp"
-  pass "fleet snapshot selects its exact ledger consumer without widening snapshot siblings"
+  pass "fleet snapshot selects its exact ledger consumers without widening snapshot siblings"
 }
 
 test_changed_watch_helpers_select_runnable_consumers() {
