@@ -291,6 +291,21 @@ test_fixture_repo_branch_is_pinned() {
   pass "fixture repositories pin their initial branch to main"
 }
 
+test_family_pool_candidates_exclude_inherited_other_family_scripts() {
+  local fam listed moved
+  for fam in standalone pr-forge backend-dispatch; do
+    listed=$(bash "$PROOF" --pool "$fam" --list) || fail "--pool $fam --list failed"
+    for moved in fm-spawn-real-treehouse.test.sh fm-spawn-acquisition-real-treehouse.test.sh fm-control-relaunch-real-treehouse.test.sh fm-teardown-pool-real-treehouse.test.sh; do
+      assert_not_contains "$listed" "tests/$moved" \
+        "isolation proof pool $fam must not pull in inherited $moved from family real-treehouse"
+    done
+  done
+  listed=$(bash "$PROOF" --pool real-treehouse --list) || fail "--pool real-treehouse --list failed"
+  assert_contains "$listed" "tests/fm-spawn-real-treehouse.test.sh" \
+    "isolation proof pool real-treehouse still lists its own scripts"
+  pass "family isolation proof pools stay within the named family and exclude inherited moved-case scripts"
+}
+
 test_unknown_pool_is_refused
 test_family_pool_json_identifies_admission
 test_list_candidates_nonempty_and_stable
@@ -300,3 +315,4 @@ test_list_exclusions_documents_reasons
 test_family_map_labels_this_contract
 test_parallel_shards_consume_the_proven_set
 test_fixture_repo_branch_is_pinned
+test_family_pool_candidates_exclude_inherited_other_family_scripts

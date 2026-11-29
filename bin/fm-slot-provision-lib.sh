@@ -58,7 +58,7 @@ fm_slot_check_copy() { # <project> <copy>
   common=$(git -C "$project" rev-parse --path-format=absolute --git-common-dir) || return 1
   slot_common=$(git -C "$copy" rev-parse --path-format=absolute --git-common-dir) || return 1
   [ "$common" = "$slot_common" ] || { echo 'error: slot provisioning refused: repository_mismatch' >&2; return 1; }
-  status=$(git -C "$copy" status --porcelain=v1 --untracked-files=all --ignore-submodules=none) || return 1
+  status=$(git -C "$copy" -c core.fileMode=true status --porcelain=v1 --untracked-files=all --ignore-submodules=none) || return 1
   [ -z "$status" ] || { echo 'error: slot provisioning refused: dirty_worktree; preserve and reconcile the scratch state before retrying' >&2; return 1; }
   for marker in MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD rebase-merge rebase-apply sequencer; do
     git_path=$(git -C "$copy" rev-parse --path-format=absolute --git-path "$marker") || return 1
@@ -483,7 +483,7 @@ fm_slot_foresee_refusals() { # <project> <copy> <task-id> <branch> <meta> <owned
       return 1
     }
   done
-  out=$(git -C "$copy" diff --name-only --no-renames -z "$base" HEAD 2>/dev/null | tr '\0' '\n') || out=
+  out=$(git -C "$copy" diff --name-only --no-renames --ignore-submodules=none -z "$base" HEAD 2>/dev/null | tr '\0' '\n') || out=
   outside=
   while IFS= read -r path; do
     [ -n "$path" ] || continue
@@ -885,9 +885,9 @@ import subprocess
 def own_line(git, tip, head):
     def split(raw):
         return [part for part in raw.split(b"\0") if part]
-    own = set(split(git("log", "--first-parent", "--no-merges", "--no-renames", "--name-only", "-z", "--format=", head, "--not", tip).stdout))
+    own = set(split(git("log", "--first-parent", "--no-merges", "--no-renames", "--ignore-submodules=none", "--name-only", "-z", "--format=", head, "--not", tip).stdout))
     for merge in git("rev-list", "--first-parent", "--merges", head, "--not", tip).stdout.decode().split():
-        own |= set(split(git("show", "--cc", "--name-only", "-z", "--format=", merge, ok=(0, 128)).stdout))
+        own |= set(split(git("show", "--cc", "--ignore-submodules=none", "--name-only", "-z", "--format=", merge, ok=(0, 128)).stdout))
     return own
 FMOWNLINEPY
 )
@@ -982,7 +982,8 @@ FMFLAGGEDPY
 
 # One parser of `git status --porcelain=v1 -z` output for the drift report and rerecord-slot's uncommitted set: each
 # caller runs its own status command and passes the raw bytes. status_entries(raw) yields (code, path, other), where
-# other is the second path of a rename or copy entry (both ends are reported) and None for every other entry.
+# other is the second path of a rename or copy entry, staged or worktree-side (both ends are reported), and None for
+# every other entry.
 FM_SLOT_STATUS_DEF=$(cat <<'FMSTATUSPY'
 def status_entries(raw):
     fields = raw.split(b"\0")
@@ -993,7 +994,7 @@ def status_entries(raw):
         if len(entry) < 4:
             continue
         code, path = entry[:2], entry[3:]
-        if code[:1] in b"RC":
+        if b"R" in code or b"C" in code:
             other = fields[i] if i < len(fields) else b""
             i += 1
             yield code, path, other
@@ -1838,7 +1839,7 @@ def git(*args, ok=(0,)):
 
 
 found = set()
-raw = git('status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignore-submodules=none').stdout
+raw = git('-c', 'core.fileMode=true', 'status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignore-submodules=none').stdout
 for code, path, other in status_entries(raw):
     found.add(path)
     if other:
@@ -1918,7 +1919,7 @@ for entry in new:
     if PurePosixPath(entry).as_posix() != entry:
         refuse("scope_not_canonical", "%s is not in canonical form (%s); renew the durable record with the canonical entry" % (escape(entry), escape(PurePosixPath(entry).as_posix())))
 
-changed = set(names(git("diff", "--name-only", "--no-renames", "-z", base, head)))
+changed = set(names(git("diff", "--name-only", "--no-renames", "--ignore-submodules=none", "-z", base, head)))
 tracked = set(names(git("ls-tree", "-r", "-z", "--name-only", base)))
 tracked_dirs = set()
 for path in tracked:
