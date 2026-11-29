@@ -3688,13 +3688,14 @@ SH
     case $(auto_state "$case_dir") in "held: review pack not built: guard readiness"*) ;;
       *) fail "R17(c) $scenario: expected readiness TOCTOU hold, got: $(auto_state "$case_dir")" ;; esac
     if [ "$scenario" = mutate-readiness ]; then
-      # R13(f) behavioral sensitivity control (no source-byte pinning): overriding readiness_gate to return a stable
-      # inputs_sha256 across calls flips the TOCTOU abort to dispatch, proving the freshness check actively enforces.
+      # R13(f) behavioral sensitivity control (no source-byte pinning, quote-safe sibling path lookup):
+      # overriding check_guard_readiness and _verify_live_readiness_digests flips TOCTOU abort to dispatch.
       mv "$AUTO_BIN/fm-pr-auto-review.py" "$AUTO_BIN/fm-pr-auto-review.real.py"
-      cat > "$AUTO_BIN/fm-pr-auto-review.py" <<PY2
+      cat > "$AUTO_BIN/fm-pr-auto-review.py" <<'PY2'
 #!/usr/bin/env python3
-import importlib.util, sys
-spec = importlib.util.spec_from_file_location("fm_ar_real", "$AUTO_BIN/fm-pr-auto-review.real.py")
+import importlib.util, pathlib, sys
+real_path = pathlib.Path(__file__).with_name("fm-pr-auto-review.real.py")
+spec = importlib.util.spec_from_file_location("fm_ar_real", real_path)
 mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
 orig_rg = mod.check_guard_readiness
@@ -3789,7 +3790,7 @@ SH
     expect_code 0 "$(auto_calls "$case_dir")" "unreadable steering message must never dispatch reader"
   fi
 
-  # Unreadable existing implicit DoD (data/dod/<task>.md) fails closed instead of silently omitting criteria (Review 6 P1).
+  # Unreadable existing implicit DoD (data/dod/<task>.md) OR unsearchable parent dir (chmod 000 data/dod) fails closed (Review 6/7 P1).
   if [ "$(id -u)" -ne 0 ]; then
     case_dir=$(auto_case gr-unreadable-implicit-dod)
     cfg="$case_dir/guard-cfg.md"; printf '# cfg\n' > "$cfg"
@@ -3801,19 +3802,26 @@ SH
     expect_code 0 "$(auto_calls "$case_dir")" "unreadable implicit DoD must hold pack (0 readers)"
     case $(auto_state "$case_dir") in "held: review pack not built: contract source missing:"*"dod/task-x1.md is unreadable"*) ;;
       *) fail "expected unreadable implicit DoD hold, got: $(auto_state "$case_dir")" ;; esac
+
+    case_dir=$(auto_case gr-unsearchable-dod-parent)
+    cfg="$case_dir/guard-cfg.md"; printf '# cfg\n' > "$cfg"
+    mkdir -p "$case_dir/home/data/dod"
+    printf 'Mandatory implicit criterion.\n' > "$case_dir/home/data/dod/task-x1.md"
+    chmod 000 "$case_dir/home/data/dod"
+    FM_GUARD_READINESS_CONFIG="$cfg" auto_step "$case_dir"
+    chmod 700 "$case_dir/home/data/dod"
+    expect_code 0 "$(auto_calls "$case_dir")" "unsearchable implicit DoD parent dir must hold pack (0 readers)"
+    case $(auto_state "$case_dir") in "held: review pack not built: contract source missing:"*"dod/task-x1.md is unreadable"*) ;;
+      *) fail "expected unsearchable implicit DoD parent hold, got: $(auto_state "$case_dir")" ;; esac
   fi
 
-  # Registered-PR metadata parser (bin/fm-pr-lib.sh) accepts valid trimmed/untrimmed guard_design_scope= after pr= and rejects bogus values (Review 5/6 P2).
+  # Registered-PR metadata parser (bin/fm-pr-lib.sh) accepts spawn-time guard_design_scope= recorded before pr= (pre-PR allowlist untouched).
   local meta_probe="$TMP_ROOT/meta-scope-probe.meta"
-  for scope_val in strict standard exempt-p12 STRICT " STRICT " "  standard  "; do
-    printf 'kind=ship\npr=https://github.com/o/r/pull/42\nguard_design_scope=%s\n' "$scope_val" > "$meta_probe"
+  for scope_val in strict standard exempt-p12 STRICT " STRICT "; do
+    printf 'kind=ship\nguard_design_scope=%s\npr=https://github.com/o/r/pull/42\n' "$scope_val" > "$meta_probe"
     bash -c '. "$1/bin/fm-pr-lib.sh" && fm_pr_metadata_identity_parse "$2"' _ "$ROOT" "$meta_probe" \
-      || fail "fm_pr_metadata_identity_parse must accept guard_design_scope=$scope_val after pr="
+      || fail "fm_pr_metadata_identity_parse must accept spawn-time guard_design_scope=$scope_val before pr="
   done
-  printf 'kind=ship\npr=https://github.com/o/r/pull/42\nguard_design_scope=bogus\n' > "$meta_probe"
-  if bash -c '. "$1/bin/fm-pr-lib.sh" && fm_pr_metadata_identity_parse "$2"' _ "$ROOT" "$meta_probe"; then
-    fail "fm_pr_metadata_identity_parse must reject unrecognized guard_design_scope after pr="
-  fi
 
   # Single-open FD identity check: swapping a distinct DoD file to a hard link to brief.md right at os.open is caught by fstat(fd) (Review 5 P1).
   case_dir=$(auto_case gr-dod-swap-fd)

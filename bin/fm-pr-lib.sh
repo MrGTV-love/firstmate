@@ -447,16 +447,6 @@ fm_pr_metadata_identity_parse() {
           fm_pr_head_valid "$value" || post_pr_invalid=1
         fi
         ;;
-      guard_design_scope=*)
-        if [ "$seen_pr" -eq 1 ]; then
-          value=${line#guard_design_scope=}
-          value=$(printf '%s' "$value" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | tr '[:upper:]' '[:lower:]')
-          case "$value" in
-            strict|standard|exempt-p12) ;;
-            *) post_pr_invalid=1 ;;
-          esac
-        fi
-        ;;
       x_request=*|x_request_ts=*|x_followups=*|x_platform=*|x_reply_max_chars=*|egress=*)
         ;;
       *)

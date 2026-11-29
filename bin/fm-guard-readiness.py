@@ -417,15 +417,16 @@ def parse_pre_code_headers(pre_check_path, expected_plan_sha, design_path, check
     except (OSError, UnicodeError) as exc:
         return [f"pre-code-check.md unavailable: {exc}"], [], None
 
-    header_re = re.compile(r"^[ ]{0,3}(Model|Verdict|Plan-SHA256|Design-SHA256):\s*(.+?)\s*$", re.IGNORECASE)
+    header_re = re.compile(r"^\s*(Model|Verdict|Plan-SHA256|Design-SHA256):\s*(.+?)\s*$", re.IGNORECASE)
     heading_re = re.compile(r"^[ ]{0,3}#{1,6}[ \t]+\S")
-    body_verdict_re = re.compile(r"^[ ]{0,3}Verdict:\s*(.+?)\s*$", re.IGNORECASE)
+    body_verdict_re = re.compile(r"^Verdict:\s*(.+?)\s*$", re.IGNORECASE)
     bt_fence_open_re = re.compile(r"^[ ]{0,3}(`{3,})[^`]*$")
     tilde_fence_open_re = re.compile(r"^[ ]{0,3}(~{3,}).*$")
     lines = text.splitlines()
     idx = 0
     body_start = len(lines)
     started = False
+    ended_on_blank = False
     # Parse only the leading unfenced header block (allowing leading blank lines or Markdown ATX
     # headings before the first header, never fences or arbitrary prose); stop on the first blank
     # or non-header line once headers begin.
@@ -436,6 +437,7 @@ def parse_pre_code_headers(pre_check_path, expected_plan_sha, design_path, check
             idx += 1
             if started:
                 body_start = idx
+                ended_on_blank = True
                 break
             continue
         if not started and heading_re.match(raw_line):
@@ -456,21 +458,38 @@ def parse_pre_code_headers(pre_check_path, expected_plan_sha, design_path, check
             plan_shas.append(val.lower())
         elif key == "design-sha256":
             design_shas.append(val.lower())
-    # Scan all remaining unfenced, non-indented lines for any conflicting or failing Verdict: line.
+    # Scan all remaining unfenced lines (excluding genuine CommonMark indented code blocks
+    # that begin after a blank line, while still catching indented paragraph continuations)
+    # for any conflicting or failing Verdict: line.
     fence_char, fence_len = None, 0
+    prev_blank = ended_on_blank
+    in_indented_code = False
     for line in lines[body_start:]:
         if fence_char is None:
+            if not line.strip():
+                prev_blank = True
+                in_indented_code = False
+                continue
+            is_indented = line.startswith("    ") or line.startswith("\t")
+            if is_indented and (prev_blank or in_indented_code):
+                in_indented_code = True
+                prev_blank = False
+                continue
+            in_indented_code = False
             fm = bt_fence_open_re.match(line) or tilde_fence_open_re.match(line)
             if fm:
                 fence_char = fm.group(1)[0]
                 fence_len = len(fm.group(1))
+                prev_blank = False
                 continue
+            prev_blank = False
         else:
             close_re = re.compile(rf"^[ ]{{0,3}}{re.escape(fence_char)}{{{fence_len},}}[ \t]*$")
             if close_re.match(line):
                 fence_char, fence_len = None, 0
+                prev_blank = False
             continue
-        vm = body_verdict_re.match(line)
+        vm = body_verdict_re.match(line.strip())
         if vm:
             body_verdicts.append(vm.group(1).strip().upper())
 

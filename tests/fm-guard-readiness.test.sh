@@ -464,17 +464,25 @@ PY
   expect_code 1 "$rc" "body-only Verdict: PASS must not satisfy missing Verdict: header"
   expect_refused "$out" "missing Verdict: header" "r7d6"
 
-  # R7(d7): leading ATX heading and 4-space indented code block Verdict: FAIL both pass (Review 6 P1)
+  # R7(d7): leading ATX heading, indented header line, and genuine 4-space indented code block (after blank line) pass;
+  # indented paragraph continuation (no blank line before 4-space Verdict: FAIL) MUST refuse (Review 7 P1).
   make_ready_fixture r7-heading-and-indented
   python3 - "$REC/pre-code-check.md" <<'PY'
 import sys
 p = sys.argv[1]
-t = open(p).read()
+t = open(p).read().replace("Verdict: PASS", "    Verdict: PASS", 1)
 open(p, "w").write("# Independent pre-code review\n\n" + t + "\nIndented code example:\n\n    Verdict: FAIL\n")
 PY
   set_mtime "$REC/pre-code-check.md" 1700000600
   rc=0; out=$(run_gate --auto) || rc=$?
-  expect_code 0 "$rc" "leading ATX heading and 4-space indented Verdict: FAIL example must pass: $out"
+  expect_code 0 "$rc" "leading ATX heading, indented header, and genuine blank-preceded indented Verdict: FAIL must pass: $out"
+
+  make_ready_fixture r7-indented-paragraph-continuation-fail
+  printf '\nSummary:\n    Verdict: FAIL\n' >> "$REC/pre-code-check.md"
+  set_mtime "$REC/pre-code-check.md" 1700000600
+  rc=0; out=$(run_gate --auto) || rc=$?
+  expect_code 1 "$rc" "indented paragraph continuation Verdict: FAIL must refuse"
+  expect_refused "$out" "invalid or conflicting Verdict" "r7d8"
 
   # R7(e): stale Design-SHA256 refuses
   make_ready_fixture r7-stale-design

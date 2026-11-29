@@ -1443,13 +1443,16 @@ test_verify_enforces_guard_readiness_and_cross_home_rules() {
   expect_code 1 "$rc" "R15(a): Strict ship without readiness must refuse verify: $out"
   expect_not_qualified "$out" "guard readiness gate failed" "R15(a)"
 
-  # R13(e) behavioral sensitivity control (no source-byte pinning): bypassing check_readiness_for_verify flips refusal to pass.
+  # R13(e) behavioral sensitivity control (no source-byte pinning, quote-safe path passing via sidecar file):
+  # bypassing check_readiness_for_verify flips refusal to pass.
   copy="$TMP_ROOT/r13e-no-readiness-bin"
   mkdir -p "$copy"
-  cat > "$copy/fm-review-record.py" <<PY2
+  printf '%s' "$ROOT/bin/fm-review-record.py" > "$copy/real.path"
+  cat > "$copy/fm-review-record.py" <<'PY2'
 #!/usr/bin/env python3
-import importlib.util, sys
-spec = importlib.util.spec_from_file_location("fm_rr_real", "$ROOT/bin/fm-review-record.py")
+import importlib.util, pathlib, sys
+real_path = pathlib.Path(__file__).with_name("real.path").read_text(encoding="utf-8")
+spec = importlib.util.spec_from_file_location("fm_rr_real", real_path)
 mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
 mod.check_readiness_for_verify = lambda *_a, **_kw: None
@@ -1505,7 +1508,23 @@ PY2
   expect_code 1 "$rc" "R15(b4): landing standard scope with .. spelling must still refuse when origin declares strict: $out"
   expect_not_qualified "$out" "conflicting guard_design_scope" "R15(b4)"
 
-  # R15(b5): unrelated origin task declaring exempt-p12 CANNOT grant exemption to a Strict landing without matching PR provenance (Review 6 P1).
+  # R15(b4b): symlinked `data` parent directory (`<origin>/data -> <origin>/storage`) STILL reconciles originating Strict scope (Review 7 P1).
+  case_dir=$(make_case r15-cross-home-symlink-data-parent)
+  cfg="$case_dir/guard-cfg.md"
+  printf '# cfg\n' > "$cfg"
+  sed -i.bak 's/^kind=ship$/kind=scout/' "$case_dir/home/state/task-x1.meta"
+  mkdir -p "$case_dir/origin-home/storage/task-orig" "$case_dir/origin-home/state"
+  ln -s "$case_dir/origin-home/storage" "$case_dir/origin-home/data"
+  printf 'guard_design_scope=strict\n' > "$case_dir/origin-home/state/task-orig.meta"
+  printf 'readiness_dir=%s\n' "$case_dir/origin-home/data/task-orig" >> "$case_dir/home/state/task-x1.meta"
+  printf 'guard_design_scope=standard\n' >> "$case_dir/home/state/task-x1.meta"
+  record_review "$case_dir" "$HEAD1" PASS sonnet '{"ship":["gpt-5.1"]}' >/dev/null || fail "record PASS"
+  rc=0
+  out=$(FM_GUARD_READINESS_CONFIG="$cfg" run_verify "$case_dir" "$HEAD1" --json) || rc=$?
+  expect_code 1 "$rc" "R15(b4b): symlinked data parent must still reconcile originating strict scope: $out"
+  expect_not_qualified "$out" "conflicting guard_design_scope" "R15(b4b)"
+
+  # R15(b5): unrelated origin task (or duplicate contradictory pr= fields) declaring exempt-p12 CANNOT grant exemption (Review 6/7 P1).
   case_dir=$(make_case r15-cross-home-unrelated-p12)
   cfg="$case_dir/guard-cfg.md"
   printf '# cfg\n' > "$cfg"
@@ -1516,12 +1535,12 @@ PY2
   base_head=$(git -C "$case_dir/wt" rev-parse HEAD)
   sed -i.bak 's/^kind=ship$/kind=scout/' "$case_dir/home/state/task-x1.meta"
   mkdir -p "$case_dir/origin-home/data/unrelated-p12" "$case_dir/origin-home/state"
-  printf 'guard_design_scope=exempt-p12\npr=https://github.com/o/r/pull/999\n' > "$case_dir/origin-home/state/unrelated-p12.meta"
+  printf 'guard_design_scope=exempt-p12\npr=https://github.com/o/r/pull/999\npr=%s\n' "$URL" > "$case_dir/origin-home/state/unrelated-p12.meta"
   printf 'readiness_dir=%s\n' "$case_dir/origin-home/data/unrelated-p12" >> "$case_dir/home/state/task-x1.meta"
   record_review "$case_dir" "$base_head" PASS sonnet '{"ship":["gpt-5.1"]}' >/dev/null || fail "record PASS"
   rc=0
   out=$(FM_GUARD_READINESS_CONFIG="$cfg" run_verify "$case_dir" "$base_head" --json) || rc=$?
-  expect_code 1 "$rc" "R15(b5): unrelated origin exempt-p12 must not grant exemption to Strict landing: $out"
+  expect_code 1 "$rc" "R15(b5): duplicate conflicting pr= in origin exempt-p12 must not grant exemption to Strict landing: $out"
   expect_not_qualified "$out" "cross-home landing requires originating readiness_dir" "R15(b5)"
 
   # R15(c) & (d): kind=scout on Strict registry diff refuses without readiness_dir, passes with valid readiness_dir

@@ -798,9 +798,15 @@ def contract_text_with_brief(home, task):
     else:
         absent.append("brief.md")
     for name, path in sources:
-        if not os.path.lexists(str(path)):
+        try:
+            os.lstat(str(path))
+        except FileNotFoundError:
             if name.startswith("DoD file "):
                 absent.append(name)
+            continue
+        except OSError:
+            # Never treat a permission/traversal error on a DoD parent directory as absent.
+            absent.append(f"{name} is unreadable")
             continue
         try:
             if brief_real is not None and Path(os.path.realpath(path)) == brief_real:
