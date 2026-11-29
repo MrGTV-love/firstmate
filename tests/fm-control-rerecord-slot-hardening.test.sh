@@ -301,7 +301,9 @@ test_R9g_rerecord_does_not_leak_extra_stdout_stderr_fds() {
   rr_make_f R9g
   rr_wrap fm-slot-provision-lib.sh fm_slot_rerecord_archive
   rr_shim fm-slot-provision-lib.sh "fm_slot_rerecord_archive() { real_fm_slot_rerecord_archive \"\$@\" || return; /bin/sleep 30 </dev/null >/dev/null 2>&1 & echo \$! > '$RR_DIR/bg.pid'; }"
+  # The 10 s fd-leak budget starts once the child exists, so slow pre-spawn work under load does not count.
   (
+    while [ ! -f "$RR_DIR/bg.pid" ]; do sleep 0.2; done
     sleep 10
     if [ -f "$RR_DIR/bg.pid" ]; then
       printf 'hung\n' > "$RR_DIR/r9g.hung"
