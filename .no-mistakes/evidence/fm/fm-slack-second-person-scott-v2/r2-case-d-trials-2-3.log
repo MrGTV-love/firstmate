@@ -1,0 +1,9 @@
+case D trial 2 head=2b696ad6b609fc3be4db779b3984cb5ec446126f Sat Nov 28 18:44:16 CST 2026 18:44  up 3 days,  8:53, 1 user, load averages: 67.26 64.84 69.46
+case D per sweep: [{'sweep': 1, 'posts': 20, 'reads': 20, 'check_seconds': 24.02, 'shortest_post_gap': 1.05}, {'sweep': 2, 'posts': 20, 'reads': 20, 'check_seconds': 25.31, 'shortest_post_gap': 1.05}, {'sweep': 3, 'posts': 20, 'reads': 20, 'check_seconds': 24.61, 'shortest_post_gap': 1.051}]; wake lines printed 0, journaled for delivery 60
+ok - at C = 20 and 1.0 s a call, 60 new requests of theirs are acknowledged and woken for delivery and 60 threads read within 3 sweeps
+rc=0
+case D trial 3 head=2b696ad6b609fc3be4db779b3984cb5ec446126f Sat Nov 28 18:46:52 CST 2026 18:46  up 3 days,  8:56, 1 user, load averages: 88.73 72.55 71.62
+case D per sweep: [{'sweep': 1, 'posts': 20, 'reads': 20, 'check_seconds': 24.93, 'shortest_post_gap': 1.051}, {'sweep': 2, 'posts': 20, 'reads': 20, 'check_seconds': 24.3, 'shortest_post_gap': 1.051}, {'sweep': 3, 'posts': 20, 'reads': 20, 'check_seconds': 24.79, 'shortest_post_gap': 1.034}]; wake lines printed 0, journaled for delivery 60
+ok - at C = 20 and 1.0 s a call, 60 new requests of theirs are acknowledged and woken for delivery and 60 threads read within 3 sweeps
+rc=0
+end 18:49  up 3 days,  8:58, 1 user, load averages: 105.85 79.32 74.06

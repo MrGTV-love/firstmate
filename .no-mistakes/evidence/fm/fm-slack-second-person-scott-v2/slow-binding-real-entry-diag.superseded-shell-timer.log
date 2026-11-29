@@ -1,0 +1,7 @@
+  diag: shell->python start 0.242 | python start->run origin 0.094 | run origin->python atexit 27.908 | atexit->process exit seen 0.180 | run origin->exit 28.088
+FAIL trial 1: slow check-second rc=0 python-start-to-exit=28.182s (bound 28.0) shell-start-to-exit=28.424s leftover-binding-children=0 python-stamps=2 receipts-while-pending=0; after recovery receipts=1 woken=1; slow-run output=[]
+  diag: shell->python start 0.245 | python start->run origin 0.083 | run origin->python atexit 27.906 | atexit->process exit seen 0.190 | run origin->exit 28.095
+FAIL trial 2: slow check-second rc=0 python-start-to-exit=28.178s (bound 28.0) shell-start-to-exit=28.423s leftover-binding-children=0 python-stamps=2 receipts-while-pending=0; after recovery receipts=1 woken=1; slow-run output=[]
+  diag: shell->python start 0.221 | python start->run origin 0.085 | run origin->python atexit 27.911 | atexit->process exit seen 0.312 | run origin->exit 28.223
+FAIL trial 3: slow check-second rc=0 python-start-to-exit=28.308s (bound 28.0) shell-start-to-exit=28.529s leftover-binding-children=0 python-stamps=2 receipts-while-pending=0; after recovery receipts=1 woken=1; slow-run output=[]
+slow-binding trials=3 fails=3

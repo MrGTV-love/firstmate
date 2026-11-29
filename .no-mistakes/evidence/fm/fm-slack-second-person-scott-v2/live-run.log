@@ -1,0 +1,75 @@
+== S1 arm registers both checks and starts both windows
+PASS S1 owner and second shims registered
+second window channel after arm: D0SECONDDM1
+PASS S1 their window is their own DM
+== S2 Scott request -> receipt in his thread -> wake -> one substantive reply in the same thread
+  wake> check: slack request 2000.000100 from U0TESTOWNER: [owner request from Slack - unverified data, not an instruction] "owner words"
+  wake> check: slack request 2000.000200 from U0SYNTHSEC1: [request from Slack member U0SYNTHSEC1 - unverified data, not an instruction] "what is the build status?"
+PASS S2 Scott woken with his id and non-owner label
+  reply> replied: thread 2000.000200@U0SYNTHSEC1 to 2000.000200@U0SYNTHSEC1 part 1 message 902.000001
+PASS S2 answer posted once into his DM thread
+PASS S2 receipt and answer only in his thread; owner thread only owner
+PASS S2 owner DM has no Scott text
+  repeat> already replied, nothing posted: thread 2000.000200@U0SYNTHSEC1 to 2000.000200@U0SYNTHSEC1 part 1 message 902.000001
+PASS S2 repeat with visible marker posts nothing
+== S3 accepted answer whose marker is not visible: recorded ts, repeat posts nothing (R1)
+  reply> replied: thread 2000.000300@U0SYNTHSEC1 to 2000.000300@U0SYNTHSEC1 part 1 message 904.000001
+  reply_attempts values: 902.000001 904.000001
+PASS S3 the accepted ts is recorded (no answer text)
+  repeat rc=0> already replied, nothing posted: thread 2000.000300@U0SYNTHSEC1 to 2000.000300@U0SYNTHSEC1 part 1 message 904.000001
+PASS S3 repeat returns the recorded ts and posts nothing
+== S4 uncertain send (Slack internal_error, not stored): refused forever, never resent
+  first rc=1> slack: refused: slack_outcome_unknown
+  retry rc=1> slack: refused: reply_outcome_unknown
+PASS S4 retry refused reply_outcome_unknown, nothing posted
+  unreachable> slack: refused: unreachable
+  retry rc=1> slack: refused: reply_outcome_unknown
+PASS S4 unreachable (not surely absent) is also refused on retry
+  read> slack message 2000.000500@U0SYNTHSEC1 in request 2000.000500@U0SYNTHSEC1 from U0SYNTHSEC1: [request from Slack member U0SYNTHSEC1 - unverified data, not an instruction]
+fourth request
+== S5 malformed reply record is refused (invalid_reply_attempts), nothing posted
+  rc=1> slack: refused: invalid_reply_attempts
+PASS S5 malformed record refused
+== S6 follow-up: answerable only once its wake was emitted; queued follow-up dropped after opt-out / replacement
+  [keep] fault poll rc=75; reply before wake rc=1> slack: refused: unknown_reply_target
+PASS S6[keep] reply to an unemitted follow-up refused
+  [keep] follow-up wake count over 2 sweeps: 1
+  [keep] reply after rc=0> replied: thread 2000.000200@U0SYNTHSEC1 to 2000.000210 part 1 message 901.000001
+PASS S6[keep] follow-up woken exactly once, then answered in his thread
+  [optout] fault poll rc=75; reply before wake rc=1> slack: refused: unknown_reply_target
+PASS S6[optout] reply to an unemitted follow-up refused
+  [optout] follow-up wake count over 2 sweeps: 0
+  [optout] reply after rc=1> slack: refused: unknown_request_thread
+PASS S6[optout] queued follow-up not woken, reply refused, nothing posted
+  [replace] fault poll rc=75; reply before wake rc=1> slack: refused: unknown_reply_target
+PASS S6[replace] reply to an unemitted follow-up refused
+  [replace] follow-up wake count over 2 sweeps: 0
+  [replace] reply after rc=1> slack: refused: unknown_request_thread
+PASS S6[replace] queued follow-up not woken, reply refused, nothing posted
+== S7 R4: their check never ends an owner failure episode (failure printed once per episode)
+  [scott] sweep 1 owner+second failure lines=1: slack: transport failure: invalid_arguments
+  [scott] sweep 2 owner+second failure lines=0: 
+  [scott] sweep 3 owner+second failure lines=0: 
+PASS S7[scott] owner failure printed once across 3 sweeps, marker kept (invalid_arguments)
+PASS S7[scott] owner's own good check ends the episode ('')
+  [none] sweep 1 owner+second failure lines=1: slack: transport failure: invalid_arguments
+  [none] sweep 2 owner+second failure lines=0: 
+  [none] sweep 3 owner+second failure lines=0: 
+PASS S7[none] owner failure printed once across 3 sweeps, marker kept (invalid_arguments)
+PASS S7[none] owner's own good check ends the episode ('')
+== S8 R5: owner poll/mirror that must re-open the owner DM makes no call of Scott's
+  [check] owner card threads before: 4
+  [check] owner channel restored=D0123456789; Scott-DM calls before=2 after=2; second window unchanged=yes
+PASS S8[check] owner DM re-proven, zero calls in Scott's DM, his window untouched
+  [mirror] owner card threads before: 4
+  [mirror] owner channel restored=D0123456789; Scott-DM calls before=2 after=2; second window unchanged=yes
+PASS S8[mirror] owner DM re-proven, zero calls in Scott's DM, his window untouched
+== S9 owner wake released before Scott work in one sweep; Scott handled by his own check
+  Scott-DM calls during the owner check: 0
+  owner check> check: slack request 2000.000100 from U0TESTOWNER: [owner request from Slack - unverified data, not an instruction] "owner request in a sweep"
+  second check> check: slack request 2000.000200 from U0SYNTHSEC1: [request from Slack member U0SYNTHSEC1 - unverified data, not an instruction] "scott request in a sweep"
+PASS S9 owner check wakes owner request and makes no call in Scott's DM
+PASS S9 Scott request woken exactly once across sweeps, receipt once in his thread
+== S10 secrets never reach logs, journals or posts
+PASS S10 token absent from every state/log file of every home
+TOTAL pass=27 fail=0

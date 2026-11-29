@@ -1,0 +1,14 @@
+PR-added released-wake/resume checkpoint tests, head 2b696ad6 (same archive copy, bodies unmodified)
+--- test_a_queued_wake_is_released_before_the_second_person_check_and_the_next_run_resumes_that_sweep_at_it 18:50:35 18:50  up 3 days, 9 hrs, 1 user, load averages: 98.94 83.88 76.25
+ok - a queued wake is released before the second person's check, and the next run resumes that sweep at it with the same token
+rc=0
+--- test_an_owner_turn_longer_than_the_check_interval_still_resumes_the_sweep_at_the_second_person_check 18:51:09 18:51  up 3 days, 9 hrs, 1 user, load averages: 82.30 81.34 75.63
+ok - an owner turn longer than the check interval still resumes the released sweep at the second person's check
+rc=0
+--- test_a_resume_record_of_another_or_ended_session_or_a_changed_check_starts_a_new_sweep 18:51:43 18:51  up 3 days,  9:01, 1 user, load averages: 74.81 79.36 75.12
+ok - a resume record of another or ended session, or of a changed, re-armed or removed check, starts a new sweep
+rc=0
+--- test_a_released_sweep_resumes_in_the_same_session_when_ps_is_refused 18:53:02 18:53  up 3 days,  9:02, 1 user, load averages: 76.22 78.15 75.00
+ok - with ps refused the same session still resumes its released sweep at the second person's check
+rc=0
+end 18:53  up 3 days,  9:03, 1 user, load averages: 71.85 76.90 74.67

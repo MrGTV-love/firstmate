@@ -1,0 +1,7 @@
+  diag: shell->python start 0.060 | python start->run origin 0.081 | run origin->python atexit 27.906 | atexit->process exit seen 0.011 | run origin->exit 27.917
+PASS trial 1: slow check-second rc=0 run-origin-to-exit=27.917s (bound 28.0, counted from Watch.run_origin) python-start-to-exit=27.998s shell-start-to-exit=28.058s leftover-binding-children=0 python-stamps=2 receipts-while-pending=0; after recovery receipts=1 woken=1; slow-run output=[]
+  diag: shell->python start 0.059 | python start->run origin 0.077 | run origin->python atexit 27.907 | atexit->process exit seen 0.015 | run origin->exit 27.922
+PASS trial 2: slow check-second rc=0 run-origin-to-exit=27.922s (bound 28.0, counted from Watch.run_origin) python-start-to-exit=27.999s shell-start-to-exit=28.058s leftover-binding-children=0 python-stamps=2 receipts-while-pending=0; after recovery receipts=1 woken=1; slow-run output=[]
+  diag: shell->python start 0.063 | python start->run origin 0.078 | run origin->python atexit 27.908 | atexit->process exit seen 0.011 | run origin->exit 27.918
+PASS trial 3: slow check-second rc=0 run-origin-to-exit=27.918s (bound 28.0, counted from Watch.run_origin) python-start-to-exit=27.997s shell-start-to-exit=28.06s leftover-binding-children=0 python-stamps=2 receipts-while-pending=0; after recovery receipts=1 woken=1; slow-run output=[]
+slow-binding trials=3 fails=0

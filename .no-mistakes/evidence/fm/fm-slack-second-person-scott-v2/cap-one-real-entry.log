@@ -1,0 +1,17 @@
+  [owner fails] sweep 0: taken in=O (owner +1, second +0) notices=[]
+  [owner fails] sweep 1: taken in=S (owner +0, second +1) notices=[]
+  [owner fails] sweep 2: taken in=- (owner +0, second +0) notices=[transport failure: unreachable,]
+  [owner fails] sweep 3: taken in=S (owner +0, second +1) notices=[]
+  [owner fails] sweep 4: taken in=- (owner +0, second +0) notices=[transport failure: unreachable,]
+  [owner fails] sweep 5: taken in=S (owner +0, second +1) notices=[]
+  [owner fails] sweep 6: taken in=O (owner +1, second +0) notices=[]
+[owner fails] sequence: O S - S - S O
+  [second fails] sweep 0: taken in=O (owner +1, second +0) notices=[]
+  [second fails] sweep 1: taken in=- (owner +0, second +0) notices=[second person window failure: unreachable,]
+  [second fails] sweep 2: taken in=O (owner +1, second +0) notices=[]
+  [second fails] sweep 3: taken in=- (owner +0, second +0) notices=[]
+  [second fails] sweep 4: taken in=O (owner +1, second +0) notices=[]
+  [second fails] sweep 5: taken in=- (owner +0, second +0) notices=[]
+  [second fails] sweep 6: taken in=O (owner +1, second +0) notices=[]
+[second fails] sequence: O - O - O - O
+cap-one fails=0

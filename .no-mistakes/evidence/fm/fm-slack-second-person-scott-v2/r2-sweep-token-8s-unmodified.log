@@ -1,0 +1,13 @@
+T3 unmodified 8 s sweep-token test, head 2b696ad6 (git archive copy; only the trailing list of test calls removed; function body and --seconds 8 byte-identical)
+--- run 1 18:49:49 18:49  up 3 days,  8:59, 1 user, load averages: 109.26 81.90 75.12
+not ok - the checks of sweep 99324.1795913398.30480 did not share its token: a-sweep 99324.1795913394.16011
+b-sweep 99324.1795913394.16011
+a-sweep 99324.1795913398.30480
+run 1 rc=1 elapsed=11.7s
+--- run 2 18:50:01 18:50  up 3 days,  8:59, 1 user, load averages: 113.95 83.83 75.88
+ok - the checks of one sweep share one sweep token and the next sweep gets a new one
+run 2 rc=0 elapsed=11.49s
+--- run 3 18:50:13 18:50  up 3 days,  8:59, 1 user, load averages: 117.28 86.02 76.80
+ok - the checks of one sweep share one sweep token and the next sweep gets a new one
+run 3 rc=0 elapsed=11.48s
+end 18:50  up 3 days,  8:59, 1 user, load averages: 107.45 84.95 76.53

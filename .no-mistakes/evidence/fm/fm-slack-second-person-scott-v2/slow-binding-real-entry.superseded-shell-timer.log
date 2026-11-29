@@ -1,0 +1,4 @@
+FAIL trial 1: slow check-second rc=0 python-start-to-exit=28.337s (bound 28.0) shell-start-to-exit=28.56s leftover-binding-children=0 python-stamps=2 receipts-while-pending=0; after recovery receipts=1 woken=1; slow-run output=[]
+FAIL trial 2: slow check-second rc=0 python-start-to-exit=28.401s (bound 28.0) shell-start-to-exit=28.6s leftover-binding-children=0 python-stamps=2 receipts-while-pending=0; after recovery receipts=1 woken=1; slow-run output=[]
+FAIL trial 3: slow check-second rc=0 python-start-to-exit=28.168s (bound 28.0) shell-start-to-exit=28.464s leftover-binding-children=0 python-stamps=2 receipts-while-pending=0; after recovery receipts=1 woken=1; slow-run output=[]
+slow-binding trials=3 fails=3

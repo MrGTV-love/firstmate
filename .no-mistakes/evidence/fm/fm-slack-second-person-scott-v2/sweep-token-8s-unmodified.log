@@ -1,0 +1,8 @@
+not ok - two sweeps did not get two tokens: a-sweep 39864.1795911625.14924
+b-sweep 39864.1795911625.14924
+run 1 rc=
+not ok - two sweeps did not get two tokens: a-sweep 59483.1795911639.6850
+b-sweep 59483.1795911639.6850
+run 2 rc=
+not ok - two sweeps did not get two tokens: a-sweep 76817.1795911650.19427
+run 3 rc=

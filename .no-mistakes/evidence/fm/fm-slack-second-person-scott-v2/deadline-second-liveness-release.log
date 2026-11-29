@@ -1,0 +1,6 @@
+ok - the owner check delivers its wake before any call of theirs, and a stopped second-person check is recovered by the next pass
+ok - under the default bound the real watcher is never made to stop a check by held calls of the second person
+ok - with the second person off the owner check wakes the owner and no call of theirs is made
+case D per sweep: [{'sweep': 1, 'posts': 20, 'reads': 20, 'check_seconds': 24.13, 'shortest_post_gap': 1.051}, {'sweep': 2, 'posts': 20, 'reads': 20, 'check_seconds': 24.04, 'shortest_post_gap': 1.051}, {'sweep': 3, 'posts': 20, 'reads': 20, 'check_seconds': 24.33, 'shortest_post_gap': 1.051}]; wake lines printed 0, journaled for delivery 60
+ok - at C = 20 and 1.0 s a call, 60 new requests of theirs are acknowledged and woken for delivery and 60 threads read within 3 sweeps
+ok - the owner wake is released after 8.2s without waiting for the second person check, and the next watcher run takes their request in once
