@@ -648,12 +648,14 @@ def check_readiness_for_verify(home, task, base, read_head, derived_families, pr
     require_scope = kind != "ship"
     if explicit_dir:
         rdir = Path(explicit_dir)
-        if not rdir.is_absolute() or rdir.is_symlink() or not rdir.is_dir():
-            raise VerificationError(f"guard readiness gate failed: readiness_dir {explicit_dir!r} must be an existing absolute non-symlink directory")
-        # Resolve readiness_dir step-by-step matching POSIX kernel symlink + `..` traversal
-        # so we identify the exact parent directory BEFORE dereferencing a symlinked `data`
-        # parent (without inventing nonexistent lexical candidates from `symlink/..`), AND
-        # also check the fully resolved physical layout.
+        if not rdir.is_absolute() or ".." in rdir.parts or rdir.is_symlink() or not rdir.is_dir():
+            raise VerificationError(
+                f"guard readiness gate failed: readiness_dir {explicit_dir!r} must be a clean absolute non-symlink directory without '..' segments"
+            )
+        # Resolve intermediate symlinks up to the immediate parent (preserving a symlinked
+        # `data` parent directory so `<origin>/state/<task>.meta` is always found) AND check
+        # the fully resolved physical layout. Because `..` segments are forbidden above, both
+        # layouts denote the exact same real directory with no invented lexical candidates.
         try:
             rdir_real = rdir.resolve(strict=True)
         except OSError as exc:
@@ -661,16 +663,9 @@ def check_readiness_for_verify(home, task, base, read_head, derived_families, pr
         parts = [c for c in rdir.parts[1:] if c and c != "."]
         cur = Path(rdir.anchor)
         for i, comp in enumerate(parts):
-            if comp == "..":
-                cur = cur.resolve(strict=True).parent
-            else:
-                if i < len(parts) - 1 and cur != Path(rdir.anchor) and cur.is_symlink():
-                    cur = cur.resolve(strict=True)
-                cur = cur / comp
-        # At this point, `cur` has resolved all intermediate symlinks and `..` segments
-        # up through `cur.parent.parent`, preserving `cur.parent` if `cur.parent` is a
-        # symlink named `data` (e.g., `x/link/../data/t` where `x/link -> x/origin/sub`
-        # and `x/origin/data -> x/storage` yields `cur.parent = x/origin/data`!).
+            if i < len(parts) - 1 and cur != Path(rdir.anchor) and cur.is_symlink():
+                cur = cur.resolve(strict=True)
+            cur = cur / comp
         origin_candidates = []
         seen_candidates = set()
         for cand_rdir in (cur, rdir_real):
@@ -681,6 +676,7 @@ def check_readiness_for_verify(home, task, base, read_head, derived_families, pr
                     seen_candidates.add(om_key)
                     origin_candidates.append(om)
         inherited_non_strict = None
+        non_strict_disqualified = False
         for origin_meta in origin_candidates:
             try:
                 om_st = os.lstat(str(origin_meta))
@@ -704,6 +700,8 @@ def check_readiness_for_verify(home, task, base, read_head, derived_families, pr
                     origin_scopes.append(v.strip().lower())
                 elif k == "pr":
                     origin_prs.append(v.strip())
+            if len(origin_prs) > 1:
+                raise VerificationError(f"guard readiness gate failed: originating task metadata {origin_meta} has duplicate pr entries")
             if not origin_scopes:
                 continue
             if len(set(origin_scopes)) > 1:
@@ -730,9 +728,11 @@ def check_readiness_for_verify(home, task, base, read_head, derived_families, pr
                     )
                 inherited_non_strict = origin_scope
             else:
-                # Duplicate or mismatched PR provenance refuses inheriting a non-Strict exemption.
+                # Sticky disqualification: a later eligible candidate can never erase an
+                # earlier candidate's mismatched or missing PR provenance.
+                non_strict_disqualified = True
                 inherited_non_strict = None
-        if not scope_meta and inherited_non_strict:
+        if not scope_meta and inherited_non_strict and not non_strict_disqualified:
             scope_meta = inherited_non_strict
     elif kind == "ship":
         data_root = Path(os.environ.get("FM_DATA_OVERRIDE") or home / "data")

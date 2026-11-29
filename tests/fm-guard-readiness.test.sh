@@ -416,42 +416,42 @@ PY
   expect_code 1 "$rc" "fenced header example + later unfenced Verdict: FAIL must refuse"
   expect_refused "$out" "missing Model: header" "r7d2"
 
-  # R7(d3): valid header block + later unfenced Verdict: FAIL MUST refuse, while fenced FAIL example passes
+  # R7(d3): ANY standalone conflicting Verdict: line anywhere in body refuses (strict attestation rule, no Markdown code-block exemption);
+  # inline prose mention (`Verdict: FAIL` inside a sentence) passes cleanly.
   make_ready_fixture r7-later-unfenced-fail
   printf '\nSummary:\nVerdict: FAIL\n' >> "$REC/pre-code-check.md"
   set_mtime "$REC/pre-code-check.md" 1700000600
   rc=0; out=$(run_gate --auto) || rc=$?
-  expect_code 1 "$rc" "later unfenced Verdict: FAIL must refuse"
+  expect_code 1 "$rc" "later standalone Verdict: FAIL must refuse"
   expect_refused "$out" "invalid or conflicting Verdict" "r7d3"
 
-  make_ready_fixture r7-later-fenced-example
-  printf '\nExample failure format:\n```\nVerdict: FAIL\n```\n' >> "$REC/pre-code-check.md"
+  make_ready_fixture r7-inline-prose-mention
+  printf '\nNote: a blocking finding would have returned `Verdict: FAIL` instead.\n' >> "$REC/pre-code-check.md"
   set_mtime "$REC/pre-code-check.md" 1700000600
   rc=0; out=$(run_gate --auto) || rc=$?
-  expect_code 0 "$rc" "fenced Verdict: FAIL example after valid unfenced headers must pass: $out"
+  expect_code 0 "$rc" "inline prose mention of Verdict: FAIL after valid headers must pass: $out"
 
-  # R7(d4): closing fence with trailing tab + later unfenced FAIL MUST refuse (Review 6 P1)
-  make_ready_fixture r7-fence-tab-fail
+  # R7(d4): fenced, nested-list-fenced, list-heading, and indented standalone Verdict: FAIL lines ALL refuse (strict attestation rule)
+  make_ready_fixture r7-nested-list-and-fence-fail
   python3 - "$REC/pre-code-check.md" <<'PY'
 import sys
 p = sys.argv[1]
 with open(p, "a") as f:
-    f.write("\n```\nexample\n```\t\n\nVerdict: FAIL\n")
+    f.write("\n- Outer\n  - Inner\n    ```\n    example\n    ```\nVerdict: FAIL\n")
 PY
   set_mtime "$REC/pre-code-check.md" 1700000600
   rc=0; out=$(run_gate --auto) || rc=$?
-  expect_code 1 "$rc" "closing fence with trailing tab followed by unfenced Verdict: FAIL must refuse"
+  expect_code 1 "$rc" "nested list fence followed by Verdict: FAIL must refuse"
   expect_refused "$out" "invalid or conflicting Verdict" "r7d4"
 
-  # R7(d5): inline triple-backtick code span before later unfenced FAIL MUST refuse (Review 6 P1)
-  make_ready_fixture r7-inline-bt-fail
-  printf '\n```inline example```\n\nVerdict: FAIL\n' >> "$REC/pre-code-check.md"
+  make_ready_fixture r7-list-heading-and-indented-fail
+  printf '\n- Analysis:\n  ## Findings\n    Verdict: FAIL\n' >> "$REC/pre-code-check.md"
   set_mtime "$REC/pre-code-check.md" 1700000600
   rc=0; out=$(run_gate --auto) || rc=$?
-  expect_code 1 "$rc" "inline backtick line before unfenced Verdict: FAIL must refuse"
+  expect_code 1 "$rc" "list-heading indented Verdict: FAIL must refuse"
   expect_refused "$out" "invalid or conflicting Verdict" "r7d5"
 
-  # R7(d6): missing Verdict: header cannot be supplied by body Verdict: PASS (Review 6 P1)
+  # R7(d6): missing Verdict: header cannot be supplied by body Verdict: PASS
   make_ready_fixture r7-body-only-verdict
   python3 - "$REC/pre-code-check.md" <<'PY'
 import sys
@@ -464,27 +464,18 @@ PY
   expect_code 1 "$rc" "body-only Verdict: PASS must not satisfy missing Verdict: header"
   expect_refused "$out" "missing Verdict: header" "r7d6"
 
-  # R7(d7): leading ATX heading, indented header line, and genuine 4-space indented code block (after blank line) pass;
-  # indented paragraph continuation (no blank line before 4-space Verdict: FAIL) MUST refuse (Review 7 P1).
-  make_ready_fixture r7-heading-and-indented
+  # R7(d7): leading ATX heading + indented continuation header line passes; all-4-space indented header refuses
+  make_ready_fixture r7-heading-and-cont-header
   python3 - "$REC/pre-code-check.md" <<'PY'
 import sys
 p = sys.argv[1]
 t = open(p).read().replace("Verdict: PASS", "    Verdict: PASS", 1)
-open(p, "w").write("# Independent pre-code review\n\n" + t + "\nIndented code example:\n\n    Verdict: FAIL\n")
+open(p, "w").write("# Independent pre-code review\n\n" + t + "\nAll checks passed.\n")
 PY
   set_mtime "$REC/pre-code-check.md" 1700000600
   rc=0; out=$(run_gate --auto) || rc=$?
-  expect_code 0 "$rc" "leading ATX heading, indented header, and genuine blank-preceded indented Verdict: FAIL must pass: $out"
+  expect_code 0 "$rc" "leading ATX heading with indented continuation header must pass: $out"
 
-  make_ready_fixture r7-indented-paragraph-continuation-fail
-  printf '\nSummary:\n    Verdict: FAIL\n' >> "$REC/pre-code-check.md"
-  set_mtime "$REC/pre-code-check.md" 1700000600
-  rc=0; out=$(run_gate --auto) || rc=$?
-  expect_code 1 "$rc" "indented paragraph continuation Verdict: FAIL must refuse"
-  expect_refused "$out" "invalid or conflicting Verdict" "r7d8"
-
-  # R7(d9): all-4-space indented header (CommonMark code block) MUST refuse (Review 8 P1)
   make_ready_fixture r7-all-indented-header
   python3 - "$REC/pre-code-check.md" <<'PY'
 import sys
@@ -496,26 +487,6 @@ PY
   rc=0; out=$(run_gate --auto) || rc=$?
   expect_code 1 "$rc" "4-space indented code-block header must refuse"
   expect_refused "$out" "missing Model: header" "r7d9"
-
-  # R7(d10): list-item paragraph continuation Verdict: FAIL MUST refuse (Review 8 P1)
-  make_ready_fixture r7-list-continuation-fail
-  printf '\n- Analysis:\n\n    Summary:\n    Verdict: FAIL\n' >> "$REC/pre-code-check.md"
-  set_mtime "$REC/pre-code-check.md" 1700000600
-  rc=0; out=$(run_gate --auto) || rc=$?
-  expect_code 1 "$rc" "indented paragraph inside list item with Verdict: FAIL must refuse"
-  expect_refused "$out" "invalid or conflicting Verdict" "r7d10"
-
-  # R7(d11): heading-preceded indented code block and space+tab indented code block both pass (Review 8 P2)
-  make_ready_fixture r7-heading-and-spacetab-code
-  python3 - "$REC/pre-code-check.md" <<'PY'
-import sys
-p = sys.argv[1]
-with open(p, "a") as f:
-    f.write("\n## Example\n    Verdict: FAIL\n\n \tVerdict: FAIL\n")
-PY
-  set_mtime "$REC/pre-code-check.md" 1700000600
-  rc=0; out=$(run_gate --auto) || rc=$?
-  expect_code 0 "$rc" "heading-preceded and space+tab indented code examples must pass: $out"
 
   # R7(e): stale Design-SHA256 refuses
   make_ready_fixture r7-stale-design

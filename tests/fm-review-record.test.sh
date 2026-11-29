@@ -1492,23 +1492,23 @@ PY2
   out=$(FM_GUARD_READINESS_CONFIG="$cfg" run_verify "$case_dir" "$HEAD1" --json) || rc=$?
   expect_code 0 "$rc" "R15(b3): cross-home kind=scout with case-insensitive guard_design_scope=STANDARD passes: $out"
 
-  # R15(b4): cross-home originating Strict scope in <origin-home>/state/<origin-task>.meta
-  # CANNOT be downgraded by landing guard_design_scope=standard (both canonical and `..` path spellings; Review 5/6 P1).
-  case_dir=$(make_case r15-cross-home-origin-strict)
+  # R15(b4): readiness_dir containing `..` segments MUST refuse immediately (preventing symlink+.. origin evasion; Review 6/9 P1).
+  case_dir=$(make_case r15-cross-home-dotdot-refused)
   cfg="$case_dir/guard-cfg.md"
   printf '# cfg\n' > "$cfg"
   sed -i.bak 's/^kind=ship$/kind=scout/' "$case_dir/home/state/task-x1.meta"
-  mkdir -p "$case_dir/origin-home/data/task-orig" "$case_dir/origin-home/state"
+  mkdir -p "$case_dir/origin-home/storage/task-orig" "$case_dir/origin-home/state"
+  ln -s "$case_dir/origin-home/storage" "$case_dir/origin-home/data"
   printf 'guard_design_scope=strict\n' > "$case_dir/origin-home/state/task-orig.meta"
   printf 'readiness_dir=%s\n' "$case_dir/origin-home/data/task-orig/../task-orig" >> "$case_dir/home/state/task-x1.meta"
   printf 'guard_design_scope=standard\n' >> "$case_dir/home/state/task-x1.meta"
   record_review "$case_dir" "$HEAD1" PASS sonnet '{"ship":["gpt-5.1"]}' >/dev/null || fail "record PASS"
   rc=0
   out=$(FM_GUARD_READINESS_CONFIG="$cfg" run_verify "$case_dir" "$HEAD1" --json) || rc=$?
-  expect_code 1 "$rc" "R15(b4): landing standard scope with .. spelling must still refuse when origin declares strict: $out"
-  expect_not_qualified "$out" "conflicting guard_design_scope" "R15(b4)"
+  expect_code 1 "$rc" "R15(b4): readiness_dir with .. segments must refuse: $out"
+  expect_not_qualified "$out" "without '..' segments" "R15(b4)"
 
-  # R15(b4b): symlinked `data` parent directory (`<origin>/data -> <origin>/storage`) STILL reconciles originating Strict scope (Review 7 P1).
+  # R15(b4b): clean symlinked `data` parent directory (`<origin>/data -> <origin>/storage`) reconciles originating Strict scope.
   case_dir=$(make_case r15-cross-home-symlink-data-parent)
   cfg="$case_dir/guard-cfg.md"
   printf '# cfg\n' > "$cfg"
@@ -1524,22 +1524,26 @@ PY2
   expect_code 1 "$rc" "R15(b4b): symlinked data parent must still reconcile originating strict scope: $out"
   expect_not_qualified "$out" "conflicting guard_design_scope" "R15(b4b)"
 
-  # R15(b4c): combined symlink + `..` + symlinked `data` parent (`x/link/../data/t`) STILL reconciles real Strict origin (Review 8 P1).
-  case_dir=$(make_case r15-cross-home-symlink-dotdot-data)
+  # R15(b4c): duplicate pr= in an earlier symlinked candidate CANNOT be masked by a valid physical candidate (Review 9 P1).
+  case_dir=$(make_case r15-cross-home-dup-pr-dual-candidate)
   cfg="$case_dir/guard-cfg.md"
   printf '# cfg\n' > "$cfg"
+  mkdir -p "$case_dir/wt/docs/guards"
+  printf '{"schema_version":1,"guards":[{"id":"g-dual","tier":"A","harm":"irreversible"}]}\n' > "$case_dir/wt/docs/guards/registry.json"
+  git -C "$case_dir/wt" add docs/guards/registry.json
+  git -C "$case_dir/wt" -c user.name='Firstmate Tests' -c user.email='tests@example.invalid' commit -q -m 'add strict guard'
+  base_head=$(git -C "$case_dir/wt" rev-parse HEAD)
   sed -i.bak 's/^kind=ship$/kind=scout/' "$case_dir/home/state/task-x1.meta"
-  mkdir -p "$case_dir/x/origin/sub" "$case_dir/x/origin/state" "$case_dir/x/storage/task-orig"
-  ln -s "$case_dir/x/origin/sub" "$case_dir/x/link"
-  ln -s "$case_dir/x/storage" "$case_dir/x/origin/data"
-  printf 'guard_design_scope=strict\n' > "$case_dir/x/origin/state/task-orig.meta"
-  printf 'readiness_dir=%s\n' "$case_dir/x/link/../data/task-orig" >> "$case_dir/home/state/task-x1.meta"
-  printf 'guard_design_scope=standard\n' >> "$case_dir/home/state/task-x1.meta"
-  record_review "$case_dir" "$HEAD1" PASS sonnet '{"ship":["gpt-5.1"]}' >/dev/null || fail "record PASS"
+  mkdir -p "$case_dir/physical/data/task-dual" "$case_dir/physical/state" "$case_dir/origin/state"
+  ln -s "$case_dir/physical/data" "$case_dir/origin/data"
+  printf 'guard_design_scope=exempt-p12\npr=%s\npr=https://github.com/o/r/pull/999\n' "$URL" > "$case_dir/origin/state/task-dual.meta"
+  printf 'guard_design_scope=exempt-p12\npr=%s\n' "$URL" > "$case_dir/physical/state/task-dual.meta"
+  printf 'readiness_dir=%s\n' "$case_dir/origin/data/task-dual" >> "$case_dir/home/state/task-x1.meta"
+  record_review "$case_dir" "$base_head" PASS sonnet '{"ship":["gpt-5.1"]}' >/dev/null || fail "record PASS"
   rc=0
-  out=$(FM_GUARD_READINESS_CONFIG="$cfg" run_verify "$case_dir" "$HEAD1" --json) || rc=$?
-  expect_code 1 "$rc" "R15(b4c): combined symlink + .. + symlinked data parent must still refuse Strict/Standard conflict: $out"
-  expect_not_qualified "$out" "conflicting guard_design_scope" "R15(b4c)"
+  out=$(FM_GUARD_READINESS_CONFIG="$cfg" run_verify "$case_dir" "$base_head" --json) || rc=$?
+  expect_code 1 "$rc" "R15(b4c): duplicate pr= in first candidate must refuse even when physical candidate matches: $out"
+  expect_not_qualified "$out" "duplicate pr entries" "R15(b4c)"
 
   # R15(b5b): blank conflicting guard_design_scope= entry in origin MUST refuse instead of conferring exemption (Review 8 P1).
   case_dir=$(make_case r15-cross-home-blank-scope-conflict)
@@ -1560,7 +1564,7 @@ PY2
   expect_code 1 "$rc" "R15(b5b): blank conflicting guard_design_scope= must refuse: $out"
   expect_not_qualified "$out" "conflicting guard_design_scope" "R15(b5b)"
 
-  # R15(b5): unrelated origin task (or duplicate contradictory pr= fields) declaring exempt-p12 CANNOT grant exemption (Review 6/7 P1).
+  # R15(b5): duplicate contradictory pr= fields in origin declaring exempt-p12 MUST refuse (Review 6/7/9 P1).
   case_dir=$(make_case r15-cross-home-unrelated-p12)
   cfg="$case_dir/guard-cfg.md"
   printf '# cfg\n' > "$cfg"
@@ -1576,8 +1580,8 @@ PY2
   record_review "$case_dir" "$base_head" PASS sonnet '{"ship":["gpt-5.1"]}' >/dev/null || fail "record PASS"
   rc=0
   out=$(FM_GUARD_READINESS_CONFIG="$cfg" run_verify "$case_dir" "$base_head" --json) || rc=$?
-  expect_code 1 "$rc" "R15(b5): duplicate conflicting pr= in origin exempt-p12 must not grant exemption to Strict landing: $out"
-  expect_not_qualified "$out" "cross-home landing requires originating readiness_dir" "R15(b5)"
+  expect_code 1 "$rc" "R15(b5): duplicate conflicting pr= in origin exempt-p12 must refuse: $out"
+  expect_not_qualified "$out" "duplicate pr entries" "R15(b5)"
 
   # R15(c) & (d): kind=scout on Strict registry diff refuses without readiness_dir, passes with valid readiness_dir
   case_dir=$(make_case r15-cross-home-strict)

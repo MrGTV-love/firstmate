@@ -18,12 +18,14 @@ Single owner of the mechanical pre-review readiness contract (guard-design Step 
      `base_sha == merge-base(base, head)`, non-empty `pre_code_probe`, and cooperative
      pre-code timing (allowing `late_plan: true` with reason and `late_plan_disclosed: true`
      in `case-plan.json`, never waiving late `pre-code-check.md`).
-  3. Pre-code different-family check: verifies `pre-code-check.md` binds `Plan-SHA256`
-     (and `Design-SHA256` when `design.md` exists), carries a non-conflicting
-     `Verdict: PASS` or `Verdict: PASS WITH NOTES`, and names a known reviewer family
-     strictly outside all known author families (reconciled against
-     `--derived-author-families`), using `bin/fm-review-record.py` as the single owner of
-     model-family derivation.
+  3. Pre-code different-family check: verifies `pre-code-check.md` starts with an unfenced,
+     unindented header block (`Model:`, `Verdict:`, `Plan-SHA256:`, and `Design-SHA256:` when
+     `design.md` exists; optional leading blank lines or `# Heading` permitted), contains no
+     conflicting standalone `Verdict:` line anywhere in the file (strict attestation rule, no
+     Markdown code-block exemption in the body), carries `Verdict: PASS` or
+     `Verdict: PASS WITH NOTES`, and names a known reviewer family strictly outside all known
+     author families (reconciled against `--derived-author-families`), using
+     `bin/fm-review-record.py` as the single owner of model-family derivation.
   4. Strict JSON inventory reconciliation: parses `case-plan.json` (`schema: "fm-case-plan.v1"`)
      with `json.loads()`, verifies `criteria_trace` covers every ID in `contract_criteria`
      and every row in `required_cases`, and verifies `decision_point_faults` covers every
@@ -428,41 +430,16 @@ def parse_pre_code_headers(pre_check_path, expected_plan_sha, design_path, check
                 break
         return col
 
-    def list_marker_content_col(s):
-        """Return content column if line begins a CommonMark list item at < 4 indent, else None."""
-        col = 0
-        pos = 0
-        n = len(s)
-        while pos < n and s[pos] in (" ", "\t"):
-            col += 1 if s[pos] == " " else (4 - (col % 4))
-            pos += 1
-        if pos >= n:
-            return None
-        rest = s[pos:]
-        lm = re.match(r"^(?:[-+*]|\d{1,9}[.)])(?:([ \t]+)|$)", rest)
-        if not lm:
-            return None
-        marker_end = pos + len(lm.group(0))
-        c = col
-        for ch in s[pos:marker_end]:
-            c += (4 - (c % 4)) if ch == "\t" else 1
-        if not lm.group(1):
-            c += 1
-        return col, c
-
     header_re = re.compile(r"^\s*(Model|Verdict|Plan-SHA256|Design-SHA256):\s*(.+?)\s*$", re.IGNORECASE)
     heading_re = re.compile(r"^[ ]{0,3}#{1,6}(?:[ \t]+.*|[ \t]*)$")
     body_verdict_re = re.compile(r"^Verdict:\s*(.+?)\s*$", re.IGNORECASE)
-    bt_fence_open_re = re.compile(r"^[ ]{0,3}(`{3,})[^`]*$")
-    tilde_fence_open_re = re.compile(r"^[ ]{0,3}(~{3,}).*$")
     lines = text.splitlines()
     idx = 0
     body_start = len(lines)
     started = False
-    ended_on_blank = False
-    # Parse only the leading unfenced header block (allowing leading blank lines or Markdown ATX
-    # headings before the first header, never fences, arbitrary prose, or a 4-column indented code
-    # block as the first header line); stop on the first blank or non-header line once headers begin.
+    # Parse only the leading unfenced header block (allowing leading blank lines or ATX
+    # headings before the first header, never fences, prose, or a 4-column indented block as
+    # the first header line); stop at the first blank or non-header line once headers begin.
     while idx < len(lines):
         raw_line = lines[idx]
         s = raw_line.strip()
@@ -470,7 +447,6 @@ def parse_pre_code_headers(pre_check_path, expected_plan_sha, design_path, check
             idx += 1
             if started:
                 body_start = idx
-                ended_on_blank = True
                 break
             continue
         if not started and leading_indent_cols(raw_line) >= 4:
@@ -494,60 +470,11 @@ def parse_pre_code_headers(pre_check_path, expected_plan_sha, design_path, check
             plan_shas.append(val.lower())
         elif key == "design-sha256":
             design_shas.append(val.lower())
-    # Scan all remaining unfenced lines for conflicting/failing Verdict: declarations,
-    # respecting CommonMark fenced code blocks, ATX headings, list-container indentation,
-    # and genuine 4-column indented code blocks (including space+tab column expansion).
-    fence_char, fence_len = None, 0
-    can_start_indented_code = ended_on_blank
-    in_indented_code = False
-    list_stack = []  # stack of content columns for active list containers
+    # Strict attestation rule (no hand-rolled Markdown block parser): ANY standalone
+    # `Verdict:` line anywhere in the body (regardless of fences, lists, or indentation)
+    # is collected and must not conflict with the passing header verdict. Mentioning a
+    # verdict inline in prose (e.g. `` `Verdict: FAIL` ``) does not start a line.
     for line in lines[body_start:]:
-        if fence_char is None:
-            if not line.strip():
-                can_start_indented_code = True
-                in_indented_code = False
-                continue
-            indent_col = leading_indent_cols(line)
-            # Pop list containers whose content column exceeds this non-blank line's indentation.
-            while list_stack and indent_col < list_stack[-1]:
-                list_stack.pop()
-            base_col = list_stack[-1] if list_stack else 0
-            if indent_col >= base_col + 4 and (can_start_indented_code or in_indented_code):
-                in_indented_code = True
-                can_start_indented_code = False
-                continue
-            in_indented_code = False
-            # Strip active list-container indent prefix for block-construct matching.
-            unindented = line.lstrip(" \t")
-            rel_indent = indent_col - base_col
-            if rel_indent < 4:
-                lm = list_marker_content_col(line)
-                if lm is not None and lm[0] - base_col < 4:
-                    list_stack.append(lm[1])
-                    can_start_indented_code = False
-                    # Check inline text after list marker in case a Verdict: starts on the marker line.
-                    after_marker = re.sub(r"^[ \t]*(?:[-+*]|\d{1,9}[.)])[ \t]*", "", line)
-                    vm = body_verdict_re.match(after_marker.strip())
-                    if vm:
-                        body_verdicts.append(vm.group(1).strip().upper())
-                    continue
-                if heading_re.match(" " * rel_indent + unindented):
-                    list_stack.clear()
-                    can_start_indented_code = True
-                    continue
-                fm = bt_fence_open_re.match(" " * rel_indent + unindented) or tilde_fence_open_re.match(" " * rel_indent + unindented)
-                if fm:
-                    fence_char = fm.group(1)[0]
-                    fence_len = len(fm.group(1))
-                    can_start_indented_code = False
-                    continue
-            can_start_indented_code = False
-        else:
-            close_re = re.compile(rf"^[ ]{{0,3}}{re.escape(fence_char)}{{{fence_len},}}[ \t]*$")
-            if close_re.match(line):
-                fence_char, fence_len = None, 0
-                can_start_indented_code = True
-            continue
         vm = body_verdict_re.match(line.strip())
         if vm:
             body_verdicts.append(vm.group(1).strip().upper())
