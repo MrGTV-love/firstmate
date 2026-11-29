@@ -1229,10 +1229,10 @@ test_own_and_absent_slot_claims_still_tear_down() {
 # demonstrably still there afterwards. Real tmux cannot be made to accept a
 # kill-window and leave the window alive, so blocking the call is the only way
 # to reach that state against a real endpoint.
-# When FM_TEST_UNREADABLE_LIST is set, `list-windows` fails with a response
-# that is NOT one of tmux's definitive missing-session/server answers, which is
-# the transient-server and tmux-absent-from-PATH shape: the read never happened,
-# so it proves nothing about whether the window survived.
+# When FM_TEST_UNREADABLE_LIST is set, `list-windows` fails once a kill-window
+# was tried (so the pre-close decision still reads the live window) with an
+# answer that is NOT one of tmux's definitive missing-session/server answers:
+# the read never happened, so it proves nothing about whether the window survived.
 # Keep the socket relative to <dir>; reap_isolated_tmux above owns the path-limit rationale.
 write_close_failing_tmux_shim() {  # <dir> <socket-name> <real-tmux>
   local dir=$1 socket=$2 real=$3
@@ -1246,7 +1246,7 @@ if [ -n "\${FM_TEST_BLOCK_KILL:-}" ] && [ "\${1:-}" = kill-window ]; then
   echo "can't find window" >&2
   exit 1
 fi
-if [ -n "\${FM_TEST_UNREADABLE_LIST:-}" ] && [ "\${1:-}" = list-windows ]; then
+if [ -n "\${FM_TEST_UNREADABLE_LIST:-}" ] && [ "\${1:-}" = list-windows ] && grep -q '^tmux <kill-window>' "\$FM_RUNTIME_LOG"; then
   echo "lost server" >&2
   exit 1
 fi

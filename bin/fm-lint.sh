@@ -189,6 +189,7 @@
 #   fm-lint.sh <path>...               lint explicit roots with the same config
 #   fm-lint.sh --jobs <1|2> [path]...  override concurrent worker count
 #   fm-lint.sh --partition <1of3|2of3|3of3> lint one canonical CI partition (see fallback above)
+#   fm-lint.sh --changed-base <ref>    lint changed roots and callers against <ref> (even in CI)
 #   fm-lint.sh --telemetry <path> ...  write a quiet metrics snapshot
 #   fm-lint.sh --required-version      print the ShellCheck pin
 #   fm-lint.sh --check-version         report whether the ShellCheck/actionlint pins are current
@@ -710,7 +711,11 @@ fm_lint_run_workflows() {
 # lifecycle path.
 fm_lint_run_backend_purity() {
   if [ -r "$SELF_DIR/fm-duration.py" ]; then
-    python3 "$SELF_DIR/fm-duration.py" check-literals || return $?
+    if [ -n "${CHANGED_BASE:-}" ] && [ -n "${merge_base:-}" ]; then
+      python3 "$SELF_DIR/fm-duration.py" check-literals --base "$merge_base" || return $?
+    else
+      python3 "$SELF_DIR/fm-duration.py" check-literals || return $?
+    fi
   fi
   local findings path canonical
   local -a purity_roots audit_command
@@ -954,6 +959,8 @@ ANALYSIS_MODE=full
 STRICT_VERSION=0
 PARTITION=
 PARTITION_REQUESTED=0
+CHANGED_BASE=
+CHANGED_BASE_REQUESTED=0
 LIST_FILES=0
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -984,6 +991,17 @@ while [ "$#" -gt 0 ]; do
     --partition=*)
       PARTITION=${1#*=}
       PARTITION_REQUESTED=1
+      shift
+      ;;
+    --changed-base)
+      [ "$#" -ge 2 ] || { printf 'fm-lint.sh: --changed-base requires a git ref.\n' >&2; exit 2; }
+      CHANGED_BASE=$2
+      CHANGED_BASE_REQUESTED=1
+      shift 2
+      ;;
+    --changed-base=*)
+      CHANGED_BASE=${1#*=}
+      CHANGED_BASE_REQUESTED=1
       shift
       ;;
     --fast)
@@ -1053,6 +1071,23 @@ case "$PARTITION" in
   *) printf 'fm-lint.sh: --partition must be 1of3, 2of3 or 3of3, got %s.\n' "$PARTITION" >&2; exit 2 ;;
 esac
 
+if [ "$CHANGED_BASE_REQUESTED" -eq 1 ]; then
+  if [ -z "$CHANGED_BASE" ]; then
+    printf 'fm-lint.sh: --changed-base requires a git ref.\n' >&2
+    exit 2
+  fi
+  case "$CHANGED_BASE" in
+    -*)
+      printf 'fm-lint.sh: --changed-base ref must not start with -: %s\n' "$CHANGED_BASE" >&2
+      exit 2
+      ;;
+  esac
+  if [ -n "$PARTITION" ] || [ "$#" -gt 0 ]; then
+    printf 'fm-lint.sh: --changed-base cannot be combined with --partition or explicit paths.\n' >&2
+    exit 2
+  fi
+fi
+
 if [ "$FAST" -eq 1 ] && { [ "${GITHUB_ACTIONS:-}" = true ] || [ "${CI:-}" = true ]; }; then
   printf 'fm-lint.sh: --fast is local-only; CI uses full ShellCheck analysis.\n' >&2
   exit 2
@@ -1100,7 +1135,19 @@ if [ "$#" -gt 0 ]; then
   ROOTS=("$@")
 else
   full_lint=1
-  if [ -z "$PARTITION" ] && [ "${GITHUB_ACTIONS:-}" != true ] && [ "${CI:-}" != true ] \
+  if [ -n "$CHANGED_BASE" ]; then
+    if ! command -v git >/dev/null 2>&1 \
+      || ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+      printf 'fm-lint.sh: --changed-base requires a git work tree.\n' >&2
+      exit 2
+    fi
+    merge_base=$(git merge-base "$CHANGED_BASE" HEAD 2>/dev/null) || merge_base=
+    if [ -z "$merge_base" ]; then
+      printf 'fm-lint.sh: --changed-base ref could not resolve a merge-base: %s\n' "$CHANGED_BASE" >&2
+      exit 2
+    fi
+    full_lint=0
+  elif [ -z "$PARTITION" ] && [ "${GITHUB_ACTIONS:-}" != true ] && [ "${CI:-}" != true ] \
     && command -v git >/dev/null 2>&1 \
     && git rev-parse --is-inside-work-tree >/dev/null 2>&1 \
     && [ "$(git rev-parse --abbrev-ref HEAD 2>/dev/null)" != main ]; then

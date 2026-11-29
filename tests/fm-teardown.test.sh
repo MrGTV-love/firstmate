@@ -2484,7 +2484,7 @@ test_lsof_error_never_clears_index_lock() {
     run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
 
   expect_code 1 "$rc" "lsof-error-index-lock: teardown should refuse when lsof errors"
-  assert_grep "REFUSED: cannot determine leaked processes" "$case_dir/stderr" \
+  assert_grep "REFUSED: cannot prove every process under $case_dir/wt belongs to task-x1 (lsof failed)" "$case_dir/stderr" \
     "lsof-error-index-lock: teardown did not report the lsof failure"
   assert_not_contains "$(cat "$case_dir/stderr")" "removed provably-stale git lock" \
     "lsof-error-index-lock: teardown removed a lock after lsof failed"
@@ -2745,16 +2745,6 @@ record_preservation_bundle() {  # <case> <copy> <bundle> [revision...]
   hold_bundle_call "$case_dir"
 }
 
-run_captain_hold() {  # <case> <arg>...
-  local case_dir=$1
-  shift
-  if [ "${1:-}" = hold ]; then
-    set -- "$@" --boundary destructive --if-no 'Keep the copy and bundle; do not discard the commits'
-  fi
-  FM_HOME="$case_dir/home" FM_STATE_OVERRIDE="$case_dir/state" FM_DATA_OVERRIDE="$case_dir/data" \
-    FM_CONFIG_OVERRIDE="$case_dir/config" PATH="$case_dir/fakebin:$PATH" "$ROOT/bin/fm-captain-hold.sh" "$@"
-}
-
 # The recipe's last step: the captain's land-or-drop call, held on <task-id>
 # (task-x1 by default, seeded In flight when the case has no backlog yet), with
 # a reason naming the recorded bundle and every recorded tip.
@@ -2768,12 +2758,6 @@ hold_bundle_call() {  # <case> [<task-id> <title>]
   [ -f "$case_dir/data/backlog.md" ] || seed_backlog_in_flight "$case_dir"
   run_captain_hold "$case_dir" hold "$id" --owner captain ${title[@]+"${title[@]}"} \
     --reason "Land or drop the unlanded commits of task-x1: preserved in bundle $bundle, recorded tips $tips." >/dev/null
-}
-
-# The held backlog with every hold reason decoded, for assertions on what the
-# captain is asked.
-decoded_backlog() {  # <case>
-  ( . "$ROOT/bin/fm-hold-reason-lib.sh"; fm_hold_reason_decode_stream markdown ) < "$1/data/backlog.md"
 }
 
 make_bundle_copy_case() {  # <name> [mode]
@@ -2889,7 +2873,7 @@ test_recorded_slot_lost_lease_still_refuses() {
   cp "${slot%/*}/.fm-slot-owner" "$case_dir/owner.before"
   # Lose a real lease after reservation but before the final return check.
   cat > "$case_dir/fakebin/tmux" <<SH
-#!/usr/bin/env bash
+$(fake_tmux_head "$case_dir")
 if [ "\${1:-}" = kill-window ]; then
   printf '{"worktrees":[{"name":"1","path":"%s","leased":false}]}\n' '$slot' > '$case_dir/pool/treehouse-state.json'
 fi
@@ -3198,7 +3182,7 @@ test_bundle_stored_after_entry_is_owner_only() {
   [ "$mode" = default ] || chmod "$mode" "$BUNDLE_PATH"
   : > "$case_dir/run-dir-stages.log"
   cat > "$case_dir/fakebin/tmux" <<SH
-#!/usr/bin/env bash
+$(fake_tmux_head "$case_dir")
 case "\${1:-}" in kill-*) rm -f '$case_dir/data/task-x1/preserved-bundles/'*.bundle ;; esac
 exit 0
 SH
@@ -3402,7 +3386,7 @@ test_bundle_restore_memo_misses_a_changed_record_or_bundle() {
     case "$shape" in
       recorded-tips)
         cat > "$case_dir/fakebin/tmux" <<SH
-#!/usr/bin/env bash
+$(fake_tmux_head "$case_dir")
 case "\${1:-}" in kill-*) printf '%s\t%s\t%s\n' '$BUNDLE_PATH' "\$(shasum -a 256 '$BUNDLE_PATH' | awk '{print \$1}')" '$head' > '$case_dir/data/task-x1/preservation-bundles.tsv' ;; esac
 exit 0
 SH
@@ -3411,7 +3395,7 @@ SH
         size=$(wc -c < "$BUNDLE_PATH")
         tips=$(git bundle list-heads "$BUNDLE_PATH" | awk '{print $1}' | LC_ALL=C sort -u | paste -sd ' ' -)
         cat > "$case_dir/fakebin/tmux" <<SH
-#!/usr/bin/env bash
+$(fake_tmux_head "$case_dir")
 case "\${1:-}" in kill-*)
   head -c $((size - 16)) '$BUNDLE_PATH' > '$BUNDLE_PATH.cut' && mv '$BUNDLE_PATH.cut' '$BUNDLE_PATH'
   printf '%s\t%s\t%s\n' '$BUNDLE_PATH' "\$(shasum -a 256 '$BUNDLE_PATH' | awk '{print \$1}')" '$tips' > '$case_dir/data/task-x1/preservation-bundles.tsv' ;;
@@ -3675,9 +3659,8 @@ test_bundle_route_requires_the_captains_call() {
     fi
     (
       cd "$ROOT"
-      export FM_HOME="$case_dir/home" FM_STATE_OVERRIDE="$case_dir/state" FM_DATA_OVERRIDE="$case_dir/data" \
-        FM_CONFIG_OVERRIDE="$case_dir/config" PATH="$case_dir/fakebin:$PATH"
-      eval "$command"
+      FM_HOME="$case_dir/home" FM_STATE_OVERRIDE="$case_dir/state" FM_DATA_OVERRIDE="$case_dir/data" \
+        FM_CONFIG_OVERRIDE="$case_dir/config" PATH="$case_dir/fakebin:$PATH" eval "$command"
     ) > "$case_dir/hold.out" 2>&1 || fail "bundle-call-$shape: the printed command failed: $command: $(cat "$case_dir/hold.out")"
     decoded_backlog "$case_dir" > "$case_dir/backlog.decoded" || fail "bundle-call-$shape: cannot decode the hold reason"
     assert_grep "unlanded commits of task-x1, tips $head:" "$case_dir/backlog.decoded" \
@@ -3838,7 +3821,7 @@ test_bundle_is_reverified_before_copy_removal() {
   case_dir=$NESTED_CASE
   # Endpoint cleanup happens after admission but before the final safety proof.
   cat > "$case_dir/fakebin/tmux" <<SH
-#!/usr/bin/env bash
+$(fake_tmux_head "$case_dir")
 case "\${1:-}" in kill-*) printf 'changed after admission\\n' >> "$BUNDLE_PATH" ;; esac
 exit 0
 SH
@@ -4121,7 +4104,6 @@ SH
   done
   pass 'foreign bundles permit ordinary cleanup but never excuse dirty bytes or live foreign processes, and unpreserved ignored files hold the copy'
 }
-
 
 teardown_test_cases=(
 test_empty_recorded_slot_nested_drop
