@@ -597,7 +597,7 @@ family_for_basename() {
     fm-teardown-endpoint-safety.test.sh)
       printf '%s\n' backend-dispatch
       ;;
-    fm-check-unregister.test.sh|fm-guard-readiness.test.sh|fm-pipeline-spend.test.sh|fm-pr-check-security.test.sh|fm-pr-ready-reconcile.test.sh|\
+    fm-check-unregister.test.sh|fm-guard-readiness.test.sh|fm-guard-readiness-merge.test.sh|fm-guard-readiness-review.test.sh|fm-pipeline-spend.test.sh|fm-pr-check-security.test.sh|fm-pr-ready-reconcile.test.sh|\
     fm-pr-merge.test.sh|fm-pr-merge-forges.test.sh|fm-pr-merge-checks.test.sh|\
     fm-pr-reviewers.test.sh|fm-pr-state.test.sh|\
     fm-review-diff.test.sh|fm-review-record.test.sh|fm-teardown.test.sh|fm-teardown-pool.test.sh|fm-teardown-pool-nested.test.sh|\
@@ -1058,6 +1058,8 @@ tests/fm-grok-stop-live-e2e.test.sh 786
 tests/fm-guard-audit-closure.test.sh 50569
 tests/fm-guard-lint.test.sh 23440
 tests/fm-guard-readiness.test.sh 10000
+tests/fm-guard-readiness-merge.test.sh 15000
+tests/fm-guard-readiness-review.test.sh 10000
 tests/fm-guard-refcheck.test.sh 1423
 tests/fm-guard-stale-banner.test.sh 26224
 tests/fm-guard-telemetry.test.sh 4443

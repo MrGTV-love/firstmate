@@ -34,8 +34,20 @@ expect_code() {
 
 expect_ok() {
   local json=$1 want_scope=$2 label=$3
+  # shellcheck disable=SC2016 # jq expression
   "$JQ_BIN" -e --argjson sc "$want_scope" '.schema == "fm-guard-readiness-result.v1" and .ok == true and .in_scope == $sc' <<<"$json" >/dev/null \
     || fail "$label: expected ok=true in_scope=$want_scope, got: $json"
+}
+
+rehash_plan() {
+  local sha_mtime=${1:-1700000500} check_mtime=${2:-1700000600} jq_extra=${3:-} ps
+  ps=$(sha256_of "$REC/case-plan.json")
+  printf '%s  case-plan.json\n' "$ps" > "$REC/case-plan.sha256"
+  sed -i.bak "s/^Plan-SHA256:.*/Plan-SHA256: $ps/" "$REC/pre-code-check.md"
+  set_mtime "$REC/case-plan.sha256" "$sha_mtime"
+  set_mtime "$REC/pre-code-check.md" "$check_mtime"
+  # shellcheck disable=SC2016 # jq expression
+  "$JQ_BIN" --arg p "$ps" ".plan_sha256 = \$p${jq_extra}" "$REC/readiness.json" > "$REC/r.tmp" && mv "$REC/r.tmp" "$REC/readiness.json"
 }
 
 expect_refused() {
@@ -326,12 +338,7 @@ test_timing_late_plan_rebase_and_unrelated_base_commit() {
 
   # R6(c): late_plan=true + late_reason + late_plan_disclosed: true passes
   "$JQ_BIN" '.late_plan_disclosed = true' "$REC/case-plan.json" > "$REC/p.tmp" && mv "$REC/p.tmp" "$REC/case-plan.json"
-  ps=$(sha256_of "$REC/case-plan.json")
-  printf '%s  case-plan.json\n' "$ps" > "$REC/case-plan.sha256"
-  sed -i.bak "s/^Plan-SHA256:.*/Plan-SHA256: $ps/" "$REC/pre-code-check.md"
-  set_mtime "$REC/case-plan.sha256" 1700002000
-  set_mtime "$REC/pre-code-check.md" 1700000600
-  "$JQ_BIN" --arg p "$ps" '.plan_sha256 = $p' "$REC/readiness.json" > "$REC/r.tmp" && mv "$REC/r.tmp" "$REC/readiness.json"
+  rehash_plan 1700002000 1700000600
   rc=0; out=$(run_gate --auto) || rc=$?
   expect_code 0 "$rc" "late_plan=true with reason and JSON disclosure must pass: $out"
   expect_ok "$out" true "r6c"
@@ -355,6 +362,7 @@ test_timing_late_plan_rebase_and_unrelated_base_commit() {
   rgit "$REPO" rebase -q "$new_base"
   BASE="$new_base"
   HEAD=$(rgit "$REPO" rev-parse HEAD)
+  # shellcheck disable=SC2016 # jq expression
   "$JQ_BIN" --arg b "$BASE" --arg h "$HEAD" '.base_sha = $b | .head_sha = $h' "$REC/readiness.json" > "$REC/r.tmp"
   mv "$REC/r.tmp" "$REC/readiness.json"
   rc=0; out=$(run_gate --auto) || rc=$?
@@ -426,6 +434,7 @@ PY
   expect_refused "$out" "invalid or conflicting Verdict" "r7d3"
 
   make_ready_fixture r7-inline-prose-mention
+  # shellcheck disable=SC2016 # Backticks are literal Markdown.
   printf '\nNote: a blocking finding would have returned `Verdict: FAIL` instead.\n' >> "$REC/pre-code-check.md"
   set_mtime "$REC/pre-code-check.md" 1700000600
   rc=0; out=$(run_gate --auto) || rc=$?
@@ -566,13 +575,7 @@ test_criteria_trace_reconciliation() {
   # Malformed contract_criteria entry in case-plan.json refuses cleanly
   make_ready_fixture r8-bad-json-id
   "$JQ_BIN" '.contract_criteria += [{"id": "bad id", "description": "invalid"}]' "$REC/case-plan.json" > "$REC/p.tmp" && mv "$REC/p.tmp" "$REC/case-plan.json"
-  local ps
-  ps=$(sha256_of "$REC/case-plan.json")
-  printf '%s  case-plan.json\n' "$ps" > "$REC/case-plan.sha256"
-  sed -i.bak "s/^Plan-SHA256:.*/Plan-SHA256: $ps/" "$REC/pre-code-check.md"
-  set_mtime "$REC/case-plan.sha256" 1700000500
-  set_mtime "$REC/pre-code-check.md" 1700000600
-  "$JQ_BIN" --arg p "$ps" '.plan_sha256 = $p' "$REC/readiness.json" > "$REC/r.tmp" && mv "$REC/r.tmp" "$REC/readiness.json"
+  rehash_plan
   rc=0; out=$(run_gate --auto) || rc=$?
   expect_code 1 "$rc" "malformed JSON criterion id must refuse"
   expect_refused "$out" "has invalid id" "r8 bad id"
@@ -636,14 +639,7 @@ test_decision_point_fault_reconciliation_and_symbol_check() {
 
   make_ready_fixture r9-bad-sym
   "$JQ_BIN" '.decision_points[0].location = "bin/demo.py::ghost_fn"' "$REC/case-plan.json" > "$REC/p.tmp" && mv "$REC/p.tmp" "$REC/case-plan.json"
-  local ps
-  ps=$(sha256_of "$REC/case-plan.json")
-  printf '%s  case-plan.json\n' "$ps" > "$REC/case-plan.sha256"
-  sed -i.bak "s/^Plan-SHA256:.*/Plan-SHA256: $ps/" "$REC/pre-code-check.md"
-  set_mtime "$REC/case-plan.sha256" 1700000500
-  set_mtime "$REC/pre-code-check.md" 1700000600
-  "$JQ_BIN" --arg p "$ps" '.plan_sha256 = $p | .decision_point_faults[0].location = "bin/demo.py::ghost_fn"' "$REC/readiness.json" > "$REC/r.tmp"
-  mv "$REC/r.tmp" "$REC/readiness.json"
+  rehash_plan 1700000500 1700000600 ' | .decision_point_faults[0].location = "bin/demo.py::ghost_fn"'
   rc=0; out=$(run_gate --auto) || rc=$?
   expect_code 1 "$rc" "missing symbol in head blob must refuse"
   expect_refused "$out" "symbol 'ghost_fn' not found" "r9g"
@@ -684,13 +680,7 @@ test_git_and_json_failures_fail_closed() {
   ]
 }
 JSON
-  local ps
-  ps=$(sha256_of "$REC/case-plan.json")
-  printf '%s  case-plan.json\n' "$ps" > "$REC/case-plan.sha256"
-  sed -i.bak "s/^Plan-SHA256:.*/Plan-SHA256: $ps/" "$REC/pre-code-check.md"
-  set_mtime "$REC/case-plan.sha256" 1700000500
-  set_mtime "$REC/pre-code-check.md" 1700000600
-  "$JQ_BIN" --arg p "$ps" '.plan_sha256 = $p' "$REC/readiness.json" > "$REC/r.tmp" && mv "$REC/r.tmp" "$REC/readiness.json"
+  rehash_plan
   rc=0; out=$(run_gate --auto) || rc=$?
   expect_code 1 "$rc" "duplicate JSON keys in case-plan.json must refuse"
   expect_refused "$out" "duplicate JSON object key" "r10 dup keys"
@@ -709,12 +699,7 @@ JSON
   ]
 }
 JSON
-  ps=$(sha256_of "$REC/case-plan.json")
-  printf '%s  case-plan.json\n' "$ps" > "$REC/case-plan.sha256"
-  sed -i.bak "s/^Plan-SHA256:.*/Plan-SHA256: $ps/" "$REC/pre-code-check.md"
-  set_mtime "$REC/case-plan.sha256" 1700000500
-  set_mtime "$REC/pre-code-check.md" 1700000600
-  "$JQ_BIN" --arg p "$ps" '.plan_sha256 = $p' "$REC/readiness.json" > "$REC/r.tmp" && mv "$REC/r.tmp" "$REC/readiness.json"
+  rehash_plan
   rc=0; out=$(run_gate --auto) || rc=$?
   expect_code 1 "$rc" "non-standard NaN constant in case-plan.json must refuse"
   expect_refused "$out" "non-standard JSON constant" "r10 nan"
