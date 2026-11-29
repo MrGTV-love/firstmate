@@ -350,8 +350,9 @@ def build(args):
         lines.append(f"(allow file-write* (subpath {quoted(root)}))")
     # Never allow a confined worker to create nested Claude worktrees inside
     # its assigned worktree/slot (which duplicates .venv/graft and leaves
-    # locked nested copies). Other files under <worktree>/.claude/ stay
-    # writable.
+    # locked nested copies). Lock <worktree>/.claude itself so it can only be
+    # created as a real directory (never planted as a symlink, renamed, or
+    # deleted), while other files under <worktree>/.claude/ stay writable.
     nested_worktrees = [worktree + "/.claude/worktrees"]
     wt_claude = Path(worktree) / ".claude"
     if wt_claude.is_symlink():
@@ -363,6 +364,8 @@ def build(args):
         lines.append(f"(deny file-write* (subpath {quoted(path)}))")
     lines.append("(deny file-write* " + under(
         worktree, r"\.[Cc][Ll][Aa][Uu][Dd][Ee]/[Ww][Oo][Rr][Kk][Tt][Rr][Ee][Ee][Ss](/.*)?") + ")")
+    lines.append(f"(deny file-write* (literal {quoted(str(wt_claude))}))")
+    created.append(f"(require-all (literal {quoted(str(wt_claude))}) (vnode-type DIRECTORY))")
     # The home duration ledger, its lock and its compaction scratch file.
     for name in ("", ".lock", ".compact"):
         lines.append(f"(allow file-write* (literal {quoted(data_root + '/command-durations.jsonl' + name)}))")
@@ -399,9 +402,7 @@ def build(args):
     lines += [f"(deny file-write* {item})" for item in harness_protected]
     # A protected folder, a folder holding protected entries, and every folder
     # above them refuse rename and deletion; creating children stays allowed.
-    anchors = deny + git_shared + claude_children + [state, common, str(gates), home + "/tmp", claude_tmp]
-    if wt_claude.is_dir() and not wt_claude.is_symlink():
-        anchors.append(str(wt_claude))
+    anchors = deny + git_shared + claude_children + [state, common, str(gates), home + "/tmp", claude_tmp, worktree]
     fixed = []
     for anchor in anchors:
         path = Path(anchor)

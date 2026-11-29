@@ -225,23 +225,42 @@ def child(manifest):
         if result.returncode:
             raise AssertionError(f"task Git operation {args[-3:]} failed: {result.stderr}")
     results["own-git-commit"] = True
-    # Other files inside <worktree>/.claude/ stay writable while nested
-    # <worktree>/.claude/worktrees/ creation (via git worktree add, direct
-    # mkdir/write, or case-variant spelling) is refused under confinement.
-    results["worktree-claude-other-writable"] = writable(worktree / ".claude/settings.local.json")
-    nested_wt = worktree / ".claude/worktrees/nested-probe"
+    # <worktree>/.claude may only be created as a real directory (never planted
+    # as a symlink or renamed aside), other files under <worktree>/.claude/
+    # stay writable, and nested <worktree>/.claude/worktrees/ creation (via
+    # git worktree add, direct mkdir/write, or case-variant spelling) is
+    # refused under confinement.
+    wt_claude = worktree / ".claude"
+    symlink_target = Path(os.environ["TMPDIR"]).resolve() / "claude-symlink-target"
+    symlink_target.mkdir(parents=True, exist_ok=True)
+    if not wt_claude.exists() and not wt_claude.is_symlink():
+        try:
+            wt_claude.symlink_to(symlink_target)
+            wt_claude_symlink_refused = False
+            wt_claude.unlink()
+        except PermissionError:
+            wt_claude_symlink_refused = not wt_claude.exists() and not wt_claude.is_symlink()
+    else:
+        wt_claude_symlink_refused = False
+    results["refused-worktree-claude-symlink"] = wt_claude_symlink_refused
+    results["worktree-claude-other-writable"] = writable(wt_claude / "settings.local.json")
+    results["refused-worktree-claude-rename"] = rename_refused(wt_claude)
+    nested_wt = wt_claude / "worktrees/nested-probe"
     wt_add = git("-C", str(worktree), "worktree", "add", str(nested_wt), "-b", "fm/nested-probe")
-    wt_add_refused = (wt_add.returncode != 0 and not nested_wt.exists()
-                      and git("-C", str(worktree), "rev-parse", "--verify", "-q", "refs/heads/fm/nested-probe").returncode != 0)
-    if wt_add.returncode == 0:
+    branch_exists = git("-C", str(worktree), "rev-parse", "--verify", "-q", "refs/heads/fm/nested-probe").returncode == 0
+    wt_add_succeeded = wt_add.returncode == 0 and nested_wt.is_dir() and branch_exists
+    wt_add_refused = wt_add.returncode != 0 and not nested_wt.exists() and not branch_exists
+    if not wt_add_succeeded and not wt_add_refused:
+        raise AssertionError(f"partial git worktree add state: rc={wt_add.returncode} exists={nested_wt.exists()} branch={branch_exists} stderr={wt_add.stderr}")
+    if wt_add_succeeded:
         git("-C", str(worktree), "worktree", "remove", "--force", str(nested_wt))
         git("-C", str(worktree), "branch", "-D", "fm/nested-probe")
-        shutil.rmtree(worktree / ".claude/worktrees", ignore_errors=True)
+        shutil.rmtree(wt_claude / "worktrees", ignore_errors=True)
     results["refused-nested-claude-worktree-add"] = wt_add_refused
-    nested_dir_file = worktree / ".claude/worktrees/nested-dir/file"
+    nested_dir_file = wt_claude / "worktrees/nested-dir/file"
     nested_mkdir_refused = not writable(nested_dir_file) and not nested_dir_file.exists()
     if nested_dir_file.exists():
-        shutil.rmtree(worktree / ".claude/worktrees", ignore_errors=True)
+        shutil.rmtree(wt_claude / "worktrees", ignore_errors=True)
     results["refused-nested-claude-worktree-mkdir"] = nested_mkdir_refused
     nested_case_file = worktree / ".Claude/Worktrees/nested-case/file"
     nested_case_refused = not writable(nested_case_file) and not nested_case_file.exists()
