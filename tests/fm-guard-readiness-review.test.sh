@@ -411,6 +411,18 @@ PY2
   # shellcheck disable=SC2016
   "$JQ_BIN" -e --arg r "$REVIEWED" '.ok == true and .carried_from == $r' <<<"$out" >/dev/null \
     || fail "R15(g): expected carried_from == R, got: $out"
+  # R15(h): duplicate or conflicting guard_design_scope lines in the task's own meta refuse instead of last-wins.
+  for dup in 'strict:exempt-p12' 'exempt-p12:' 'exempt-p12:exempt-p12'; do
+    case_dir=$(make_case "r15-local-dup-scope-${dup//:/-}")
+    cfg="$case_dir/guard-cfg.md"
+    printf '# cfg\n' > "$cfg"
+    printf 'guard_design_scope=%s\nguard_design_scope=%s\n' "${dup%%:*}" "${dup#*:}" >> "$case_dir/home/state/task-x1.meta"
+    record_review "$case_dir" "$HEAD1" PASS sonnet '{"ship":["gpt-5.1"]}' >/dev/null || fail "record PASS"
+    rc=0
+    out=$(FM_GUARD_READINESS_CONFIG="$cfg" run_verify "$case_dir" "$HEAD1" --json) || rc=$?
+    expect_code 1 "$rc" "R15(h) $dup: duplicate local guard_design_scope must refuse: $out"
+    expect_not_qualified "$out" "duplicate or conflicting guard_design_scope" "R15(h)-$dup"
+  done
   pass "R15 verify enforces Strict readiness, rejects cross-home fallback, preserves captain-word/FAIL/carry-over, and R13(e) proves enforcement"
 }
 

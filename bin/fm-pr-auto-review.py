@@ -178,6 +178,17 @@ def read_meta(home, task):
     return dict(line.split("=", 1) for line in lines if "=" in line)
 
 
+def read_meta_scope(home, task):
+    try:
+        lines = (home.state / f"{task}.meta").read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeError):
+        return None, "task metadata unavailable"
+    scopes = [line.split("=", 1)[1].strip().lower() for line in lines if line.startswith("guard_design_scope=")]
+    if len(scopes) > 1:
+        return None, "task metadata has duplicate or conflicting guard_design_scope entries"
+    return (scopes[0] if scopes else ""), None
+
+
 def write_atomic(path, text):
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
@@ -714,10 +725,9 @@ def _verify_live_readiness_digests(home, task, record_dir, readiness_result, exp
     config_path = readiness_result.get("config_path")
     if not isinstance(expected, dict) or not config_path:
         return "guard readiness gate failed: missing input_digests or config_path"
-    live_meta = read_meta(home, task)
-    if live_meta is None:
-        return "guard readiness gate failed: task metadata unavailable before dispatch"
-    live_scope = (live_meta.get("guard_design_scope") or "").strip().lower()
+    live_scope, scope_err = read_meta_scope(home, task)
+    if scope_err:
+        return f"guard readiness gate failed: {scope_err} before dispatch"
     if live_scope != expected_scope:
         return "guard readiness inputs changed before dispatch: guard_design_scope"
     all_paths = {
@@ -977,10 +987,9 @@ def closure_pack_section(worktree, sha, review_dir, prior_fail):
 
 def check_guard_readiness(home, task, worktree, base, sha, author_families):
     """Run bin/fm-guard-readiness.py --auto --json fail-closed; returns (result_dict, scope_str, error_string)."""
-    live_meta = read_meta(home, task)
-    if live_meta is None:
-        return None, "", "guard readiness gate failed: task metadata unavailable"
-    scope_meta = (live_meta.get("guard_design_scope") or "").strip().lower()
+    scope_meta, scope_err = read_meta_scope(home, task)
+    if scope_err:
+        return None, "", f"guard readiness gate failed: {scope_err}"
     record_dir = home.data / task
     cmd = [
         sys.executable, str(BIN / "fm-guard-readiness.py"), "check",

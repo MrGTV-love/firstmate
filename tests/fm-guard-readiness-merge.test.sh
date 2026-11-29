@@ -247,6 +247,17 @@ PY
     *) fail "R11: expected fail-closed unparseable output hold, got: $(auto_state "$case_dir")" ;; esac
   AUTO_BIN=""
 
+  # Duplicate or conflicting guard_design_scope lines in the task's own meta hold instead of resolving last-wins.
+  for scenario in strict:exempt-p12 exempt-p12: standard:standard; do
+    case_dir=$(auto_case "gr-dup-scope-${scenario//:/-}")
+    cfg="$case_dir/guard-cfg.md"; printf '# cfg\n' > "$cfg"
+    printf 'guard_design_scope=%s\nguard_design_scope=%s\n' "${scenario%%:*}" "${scenario#*:}" >> "$case_dir/state/task-x1.meta"
+    FM_GUARD_READINESS_CONFIG="$cfg" auto_step "$case_dir"
+    expect_code 0 "$(auto_calls "$case_dir")" "duplicate local scope $scenario must dispatch 0 readers"
+    case $(auto_state "$case_dir") in "held: review pack not built: guard readiness gate failed: task metadata has duplicate or conflicting guard_design_scope"*) ;;
+      *) fail "duplicate local scope $scenario: expected hold, got: $(auto_state "$case_dir")" ;; esac
+  done
+
   # R17(c) & R13(f): TOCTOU mutation between initial check and dispatch aborts with 0 readers (readiness.json OR guard_design_scope flip).
   for scenario in mutate-readiness flip-scope-strict; do
     case_dir=$(auto_case "gr-r17c-$scenario")

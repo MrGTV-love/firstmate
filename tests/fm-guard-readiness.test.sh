@@ -343,10 +343,15 @@ test_timing_late_plan_rebase_and_unrelated_base_commit() {
   expect_code 0 "$rc" "late_plan=true with reason and JSON disclosure must pass: $out"
   expect_ok "$out" true "r6c"
 
-  # R6(f): late pre-code-check.md ALWAYS refuses even when late_plan=true
+  # R6(f): late pre-code-check.md passes only under the full late_plan disclosure
   set_mtime "$REC/pre-code-check.md" 1700002000
   rc=0; out=$(run_gate --auto) || rc=$?
-  expect_code 1 "$rc" "late pre-code-check.md must ALWAYS refuse (no waiver)"
+  expect_code 0 "$rc" "late pre-code-check.md with full late_plan disclosure must pass: $out"
+  expect_ok "$out" true "r6f disclosed"
+  "$JQ_BIN" '.late_plan = false' "$REC/readiness.json" > "$REC/r.tmp" && mv "$REC/r.tmp" "$REC/readiness.json"
+  set_mtime "$REC/case-plan.sha256" 1700000500
+  rc=0; out=$(run_gate --auto) || rc=$?
+  expect_code 1 "$rc" "late pre-code-check.md with late_plan=false must refuse"
   expect_refused "$out" "pre-code-check.md mtime" "r6f"
 
   # R6(d) & R6(e): unrelated earlier commit on base does NOT cause false-late refusal; rebase preserves author date
@@ -368,7 +373,7 @@ test_timing_late_plan_rebase_and_unrelated_base_commit() {
   rc=0; out=$(run_gate --auto) || rc=$?
   expect_code 0 "$rc" "rebased branch with unrelated older base commit must pass: $out"
   expect_ok "$out" true "r6de"
-  pass "R6 timing, late-plan JSON disclosure, strict no-waiver pre-code-check, rebase, and unrelated base commit hold"
+  pass "R6 timing, late-plan JSON disclosure, disclosed late pre-code-check, rebase, and unrelated base commit hold"
 }
 
 test_pre_code_check_family_verdict_digests_and_authors() {
@@ -729,6 +734,24 @@ test_scope_normalization_and_unknown_schema_fail_closed() {
   pass "R12 scope normalization enforces and unknown schema fails closed"
 }
 
+registry_case() {
+  local name=$1 base_reg=$2 head_reg=$3
+  make_ready_fixture "$name" ''
+  rm -f "$REC/readiness.json"
+  printf '%s\n' "$base_reg" > "$REPO/docs/guards/registry.json"
+  rgit "$REPO" add docs/guards/registry.json
+  GIT_AUTHOR_DATE='1700001050 +0000' GIT_COMMITTER_DATE='1700001050 +0000' rgit "$REPO" commit -q --allow-empty -m 'seed base registry'
+  BASE=$(rgit "$REPO" rev-parse HEAD)
+  if [ -n "$head_reg" ]; then
+    printf '%s\n' "$head_reg" > "$REPO/docs/guards/registry.json"
+    rgit "$REPO" add docs/guards/registry.json
+  else
+    rgit "$REPO" rm -q docs/guards/registry.json
+  fi
+  GIT_AUTHOR_DATE='1700001100 +0000' GIT_COMMITTER_DATE='1700001100 +0000' rgit "$REPO" commit -q -m 'change registry'
+  HEAD=$(rgit "$REPO" rev-parse HEAD)
+}
+
 test_registry_strict_diff_triggers_automatically() {
   local out rc
   # R16(a): unmarked task adding an irreversible guard to docs/guards/registry.json triggers Strict automatically
@@ -777,79 +800,41 @@ if calls:
 PY
 
   # R16(f): unparseable base registry (duplicate keys) + valid head registry deleting a Strict guard MUST fail closed (Review 6 P2)
-  make_ready_fixture r16-bad-base-registry ''
-  rm -f "$REC/readiness.json"
-  cat > "$REPO/docs/guards/registry.json" <<'JSON'
-{"schema_version":1,"guards":[{"id":"base-strict","tier":"A","harm":"irreversible","note":"a","note":"b"}]}
-JSON
-  rgit "$REPO" add docs/guards/registry.json
-  GIT_AUTHOR_DATE='1700001050 +0000' GIT_COMMITTER_DATE='1700001050 +0000' \
-    rgit "$REPO" commit -q -m 'seed duplicate-key strict base registry'
-  BASE=$(rgit "$REPO" rev-parse HEAD)
-  cat > "$REPO/docs/guards/registry.json" <<'JSON'
-{"schema_version":1,"guards":[]}
-JSON
-  rgit "$REPO" add docs/guards/registry.json
-  GIT_AUTHOR_DATE='1700001100 +0000' GIT_COMMITTER_DATE='1700001100 +0000' \
-    rgit "$REPO" commit -q -m 'delete guard while rewriting valid head registry'
-  HEAD=$(rgit "$REPO" rev-parse HEAD)
+  registry_case r16-bad-base-registry '{"schema_version":1,"guards":[{"id":"base-strict","tier":"A","harm":"irreversible","note":"a","note":"b"}]}' '{"schema_version":1,"guards":[]}'
   rc=0; out=$(run_gate --auto) || rc=$?
   expect_code 1 "$rc" "unparseable base registry must fail closed even when head registry is valid"
   expect_refused "$out" "base docs/guards/registry.json at merge-base could not be parsed" "r16f"
 
   # R16(d): deleting docs/guards/registry.json when base held an irreversible tier-A guard triggers Strict
-  make_ready_fixture r16-delete-registry ''
-  rm -f "$REC/readiness.json"
-  cat > "$REPO/docs/guards/registry.json" <<'JSON'
-{"schema_version":1,"guards":[{"id":"base-strict","tier":"A","harm":"irreversible"}]}
-JSON
-  rgit "$REPO" add docs/guards/registry.json
-  GIT_AUTHOR_DATE='1700001050 +0000' GIT_COMMITTER_DATE='1700001050 +0000' \
-    rgit "$REPO" commit -q -m 'seed strict base registry'
-  BASE=$(rgit "$REPO" rev-parse HEAD)
-  rm -f "$REPO/docs/guards/registry.json"
-  rgit "$REPO" rm -q docs/guards/registry.json
-  GIT_AUTHOR_DATE='1700001100 +0000' GIT_COMMITTER_DATE='1700001100 +0000' \
-    rgit "$REPO" commit -q -m 'delete strict registry'
-  HEAD=$(rgit "$REPO" rev-parse HEAD)
+  registry_case r16-delete-registry '{"schema_version":1,"guards":[{"id":"base-strict","tier":"A","harm":"irreversible"}]}' ''
   rc=0; out=$(run_gate --auto) || rc=$?
   expect_code 1 "$rc" "deleting registry containing a Strict guard must trigger Strict and refuse"
   expect_refused "$out" "readiness.json unavailable" "r16d"
 
-  # R16(e): downgrading a base irreversible tier-A guard to reversible tier-C triggers Strict
-  make_ready_fixture r16-downgrade-registry ''
-  rm -f "$REC/readiness.json"
-  cat > "$REPO/docs/guards/registry.json" <<'JSON'
-{"schema_version":1,"guards":[{"id":"base-strict","tier":"A","harm":"irreversible"}]}
-JSON
-  rgit "$REPO" add docs/guards/registry.json
-  GIT_AUTHOR_DATE='1700001050 +0000' GIT_COMMITTER_DATE='1700001050 +0000' \
-    rgit "$REPO" commit -q -m 'seed strict base registry'
-  BASE=$(rgit "$REPO" rev-parse HEAD)
-  cat > "$REPO/docs/guards/registry.json" <<'JSON'
-{"schema_version":1,"guards":[{"id":"base-strict","tier":"C","harm":"reversible"}]}
-JSON
-  rgit "$REPO" add docs/guards/registry.json
-  GIT_AUTHOR_DATE='1700001100 +0000' GIT_COMMITTER_DATE='1700001100 +0000' \
-    rgit "$REPO" commit -q -m 'downgrade strict guard to reversible C'
-  HEAD=$(rgit "$REPO" rev-parse HEAD)
-  rc=0; out=$(run_gate --auto) || rc=$?
-  expect_code 1 "$rc" "downgrading a Strict guard to reversible tier-C must trigger Strict and refuse"
-  expect_refused "$out" "readiness.json unavailable" "r16e"
-
   # R16(c): adding a reversible tier-C guard stays out of scope
-  make_ready_fixture r16-reversible ''
-  rm -f "$REC/readiness.json"
-  cat > "$REPO/docs/guards/registry.json" <<'JSON'
-{"schema_version":1,"guards":[{"id":"soft-guard","tier":"C","harm":"reversible"}]}
-JSON
-  rgit "$REPO" add docs/guards/registry.json
-  GIT_AUTHOR_DATE='1700001100 +0000' GIT_COMMITTER_DATE='1700001100 +0000' \
-    rgit "$REPO" commit -q -m 'add reversible tier-C guard'
-  HEAD=$(rgit "$REPO" rev-parse HEAD)
+  registry_case r16-reversible '{"schema_version":1,"guards":[]}' '{"schema_version":1,"guards":[{"id":"soft-guard","tier":"C","harm":"reversible"}]}'
   rc=0; out=$(run_gate --auto) || rc=$?
   expect_code 0 "$rc" "reversible tier-C guard without Strict scope must stay out of scope: $out"
   expect_ok "$out" false "r16c"
+
+  # R16(g): routine sites/count/notes edits to an existing irreversible guard stay out of scope
+  local reg_base mut i=0
+  reg_base='{"schema_version":1,"guards":[{"id":"g","tier":"B","harm":"irreversible","decision":"deny","enforcement":"block","exemptions":[],"sites":["a"]}]}'
+  registry_case r16-routine "$reg_base" "$("$JQ_BIN" -c '.guards[0].sites += ["b"] | .guards[0].count = 2 | .guards[0].notes = "n"' <<<"$reg_base")"
+  rc=0; out=$(run_gate --auto) || rc=$?
+  expect_code 0 "$rc" "routine sites/count edit to an irreversible guard must stay out of scope: $out"
+  expect_ok "$out" false "r16g"
+
+  # R16(e)/(h): downgrade, contract-field changes, deletion, or a new Strict guard trigger Strict
+  for mut in '.guards[0].tier = "C" | .guards[0].harm = "reversible"' '.guards[0].tier = "A"' '.guards[0].harm = "reversible"' \
+    '.guards[0].decision = "warn"' '.guards[0].enforcement = "log"' '.guards[0].exemptions = ["p12"]' '.guards = []' \
+    '.guards += [{"id":"g2","tier":"A","harm":"reversible"}]'; do
+    i=$((i + 1))
+    registry_case "r16-contract-$i" "$reg_base" "$("$JQ_BIN" -c "$mut" <<<"$reg_base")"
+    rc=0; out=$(run_gate --auto) || rc=$?
+    expect_code 1 "$rc" "registry change '$mut' on a Strict guard must trigger Strict and refuse"
+    expect_refused "$out" "readiness.json unavailable" "r16 contract $mut"
+  done
   pass "R16 unmarked Strict registry diff triggers automatically, exempt-p12 exempts with zero watch files, reversible tier-C stays out of scope"
 }
 

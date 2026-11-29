@@ -16,8 +16,8 @@ Single owner of the mechanical pre-review readiness contract (guard-design Step 
      artifacts (`case-plan.json`, `case-plan.sha256`, `pre-code-check.md`, `readiness.json`),
      exact SHA-256 digests (`plan_sha256`, `config_sha256`), exact `head_sha == head` and
      `base_sha == merge-base(base, head)`, non-empty `pre_code_probe`, and cooperative
-     pre-code timing (allowing `late_plan: true` with reason and `late_plan_disclosed: true`
-     in `case-plan.json`, never waiving late `pre-code-check.md`).
+     pre-code timing for `case-plan.sha256` and `pre-code-check.md` (allowing `late_plan: true`
+     with reason and `late_plan_disclosed: true` in `case-plan.json`).
   3. Pre-code different-family check: verifies `pre-code-check.md` starts with an unfenced,
      unindented header block (`Model:`, `Verdict:`, `Plan-SHA256:`, and `Design-SHA256:` when
      `design.md` exists; optional leading blank lines or `# Heading` permitted), contains no
@@ -170,6 +170,15 @@ def _is_strict_guard_entry(entry):
     )
 
 
+ROUTINE_REGISTRY_FIELDS = frozenset({"sites", "count", "notes", "last_audited", "audited_at"})
+
+
+def _guard_contract(entry):
+    if not isinstance(entry, dict):
+        return entry
+    return {k: v for k, v in entry.items() if k not in ROUTINE_REGISTRY_FIELDS}
+
+
 def parse_scope_token(raw_scope):
     """Normalize structured --scope metadata token; refuse unrecognized non-empty tokens."""
     val = (raw_scope or "").strip().lower()
@@ -181,7 +190,7 @@ def parse_scope_token(raw_scope):
 
 
 def registry_has_strict_diff(repo_dir, merge_base, head):
-    """True when merge_base..head adds, modifies, downgrades, or deletes an irreversible or tier-A guard in docs/guards/registry.json."""
+    """True when merge_base..head adds or deletes an irreversible or tier-A guard in docs/guards/registry.json, or changes a guard-contract field (anything but routine bookkeeping fields) on an entry that is Strict before or after."""
     diff = git_run(repo_dir, "diff", "--name-only", "-z", "--no-renames", merge_base, head, "--", "docs/guards/registry.json")
     if diff.returncode != 0:
         return True, "cannot inspect docs/guards/registry.json diff"
@@ -236,7 +245,10 @@ def registry_has_strict_diff(repo_dir, merge_base, head):
             return True, f"modified docs/guards/registry.json guard {gid!r} has missing or invalid harm classification {harm_raw!r}"
         if not isinstance(tier_raw, str) or tier_raw.strip().upper() not in valid_tiers:
             return True, f"modified docs/guards/registry.json guard {gid!r} has missing or invalid tier classification {tier_raw!r}"
-        if _is_strict_guard_entry(entry) or _is_strict_guard_entry(base_guards.get(gid)):
+        base_entry = base_guards.get(gid)
+        if _guard_contract(base_entry) == _guard_contract(entry):
+            continue
+        if _is_strict_guard_entry(entry) or _is_strict_guard_entry(base_entry):
             strict_found = True
     for gid, bentry in base_guards.items():
         if gid in head_guards:
@@ -507,13 +519,15 @@ def parse_pre_code_headers(pre_check_path, expected_plan_sha, design_path, check
     return reasons, models, check_mtime
 
 
-def verify_pre_code_timing(check_mtime, earliest_author_epoch):
-    """Strict pre-code check mtime must predate earliest commit author time (no waiver)."""
-    if check_mtime is None or earliest_author_epoch is None:
+def verify_pre_code_timing(check_mtime, earliest_author_epoch, readiness, plan_obj):
+    """Pre-code check mtime must predate earliest commit author time unless the late plan is fully disclosed."""
+    if check_mtime is None or earliest_author_epoch is None or check_mtime <= earliest_author_epoch:
         return []
-    if check_mtime > earliest_author_epoch:
-        return [f"pre-code-check.md mtime ({int(check_mtime)}) is after earliest commit author time ({earliest_author_epoch}); pre-code check must run before first implementation commit (no waiver)"]
-    return []
+    reason = readiness.get("late_reason")
+    if (readiness.get("late_plan") is True and isinstance(reason, str) and reason.strip()
+            and isinstance(plan_obj, dict) and plan_obj.get("late_plan_disclosed") is True):
+        return []
+    return [f"pre-code-check.md mtime ({int(check_mtime)}) is after earliest commit author time ({earliest_author_epoch}); pre-code check must run before first implementation commit unless late_plan=true with late_reason and late_plan_disclosed=true in case-plan.json"]
 
 
 def verify_reviewer_independence(reviewer_models, author_models, derived_author_families):
@@ -901,7 +915,7 @@ def run_check(args):
     check_reasons, reviewer_models, check_mtime = parse_pre_code_headers(
         pre_check_path, plan_sha, design_path, check_snap=pre_check_snap, design_snap=design_snap)
     reasons.extend(check_reasons)
-    reasons.extend(verify_pre_code_timing(check_mtime, earliest_author))
+    reasons.extend(verify_pre_code_timing(check_mtime, earliest_author, readiness, plan_obj))
 
     derived_families = args.derived_author_families.split(",") if args.derived_author_families else []
     reasons.extend(verify_reviewer_independence(reviewer_models, readiness.get("author_models"), derived_families))

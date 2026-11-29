@@ -644,6 +644,13 @@ def check_readiness_for_verify(home, task, base, read_head, derived_families, pr
     worktree = Path(nonempty(meta.get("worktree"), "task worktree"))
     kind = meta.get("kind", "")
     explicit_dir = meta.get("readiness_dir", "").strip()
+    meta_path = state_dir(home) / f"{task}.meta"
+    try:
+        local_scopes = [line for line in meta_path.read_text().splitlines() if line.startswith("guard_design_scope=")]
+    except (OSError, UnicodeError) as exc:
+        raise VerificationError(f"guard readiness gate failed: cannot read task metadata {meta_path}") from exc
+    if len(local_scopes) > 1:
+        raise VerificationError(f"guard readiness gate failed: task metadata {meta_path} has duplicate or conflicting guard_design_scope entries")
     scope_meta = meta.get("guard_design_scope", "").strip()
     require_scope = kind != "ship"
     if explicit_dir:
