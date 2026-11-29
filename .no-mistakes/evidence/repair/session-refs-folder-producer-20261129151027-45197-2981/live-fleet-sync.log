@@ -1,0 +1,54 @@
+git: git version 2.54.0 (Apple Git-157)
+head: 7f6d6e2645d8f5b014f8e8fc1ac5775530c33694
+base: 2ab8b502835ab07fc07863f1391b960be71e1d1d
+
+=== S1: whole-fleet fleet-sync writes the key in every clone root and the home repo ===
+--- fleet-sync stdout (head) ---
+klock: warning: could not set maintenance.pack-refs.enabled=false: error: could not lock config file .git/config: File exists
+alpha: already current
+beta: skipped: local-only project
+delta: skipped: fetch failed: fatal: '/Users/charlesabrooker/tmp/fm-live-packrefs.Ly2P06/home/remotes/missing.git' does not appear to be a git repository
+gamma: STUCK: on branch side with uncommitted changes, 0 commits behind origin/main - needs attention
+klock: already current
+notclone: skipped: not a clone root (git would act on /Users/charlesabrooker/tmp/fm-live-packrefs.Ly2P06/home)
+exit=0
+alpha: file:.git/config	false
+beta: file:.git/config	false
+gamma: file:.git/config	false
+delta: file:.git/config	false
+klock: (unset)
+home: file:.git/config	false
+notclone has own .git: no
+alpha maintenance.auto: unset
+--- alpha config diff before vs after (only the new key may appear) ---
+13a14,15
+> [maintenance "pack-refs"]
+> 	enabled = false
+--- second run: config bytes stable ---
+second run changed no byte: yes
+--- base fleet-sync on a fresh home (red control) ---
+base alpha: (unset)
+base beta: (unset)
+
+=== S2: a commit from a linked worktree with 21 loose refs ===
+keyed before commit: refs/heads/fm present (20 loose)
+keyed commit exit=0; refs/heads/fm present (20 loose); pack-refs child in trace2: 0
+keyed next commit exit=0 stderr_bytes=0
+keyless before commit: refs/heads/fm present (20 loose)
+keyless commit exit=0; refs/heads/fm ABSENT; pack-refs child in trace2: 1
+keyless next commit exit=0 stderr_bytes=0
+
+=== S3: prune of the last loose fm ref restores the folder (head vs base) ===
+head before: refs/heads/fm present (1 loose)
+pr: pruned fm/done
+head after: refs/heads/fm present (0 loose); logs/refs/heads/fm present; fm/done exists: no
+base before: refs/heads/fm present (1 loose)
+pr: pruned fm/done
+base after: refs/heads/fm ABSENT; logs/refs/heads/fm ABSENT; fm/done exists: no
+
+=== S4 (adversarial): a link at refs/heads/fm pointing outside the clone is not followed ===
+pl: pruned fm/done
+refs/heads/fm is still a link: yes
+entries created in the link target: 0
+done
+exit=0

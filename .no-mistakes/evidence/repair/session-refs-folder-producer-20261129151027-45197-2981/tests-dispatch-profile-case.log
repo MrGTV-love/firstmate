@@ -1,0 +1,7 @@
+ok - default codex mutable export absent from env, Python and child Bash in /bin/bash; task, TERM and operational carriers kept
+ok - default codex readonly export absent from env, Python and child Bash in /bin/bash; task, TERM and operational carriers kept
+ok - default codex non-identifier export absent from env, Python and child Bash in /bin/bash; task, TERM and operational carriers kept
+ok - default codex mutable export absent from env, Python and child Bash in /bin/zsh; task, TERM and operational carriers kept
+ok - default codex readonly export absent from env, Python and child Bash in /bin/zsh; task, TERM and operational carriers kept
+# /bin/zsh removes non-identifier entries before the production launch; not counted as boundary proof
+exit=0

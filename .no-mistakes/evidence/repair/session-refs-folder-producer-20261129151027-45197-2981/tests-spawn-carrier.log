@@ -1,0 +1,78 @@
+FM_TEST_BEGIN 2026-11-29T23:04:46Z tests/fm-spawn-git-hook-carrier.test.sh family=backend-dispatch expected_gate_skip=none
+note: ps inside the worker: no (confinement seatbelt-v1)
+ok - a listed harness runs the config carrier from sh, bash, zsh and ksh panes with every frozen G3-G6, G9 case and control
+ok - a pane git that ignores the rows gets the verified legacy carrier with every protection
+ok - an unlisted harness stays on the legacy carrier even when the pane git honours the rows
+ok - control: a probe that passes on a git hiding the rows lets the credential and trailer land, so the probe is load-bearing
+ok - a pane with no git, malformed GIT_CONFIG_PARAMETERS or a malformed GIT_CONFIG_COUNT refuses the launch; a healthy pane runs it
+ok - relaunches in one pane switch carriers both ways and always leave exactly one, keeping operator parameters first
+ok - an allowlisted GIT_CONFIG_PARAMETERS keeps exactly one row set and the operator's own rows
+ok - keep-ai-trailers keeps the trailer and still refuses a credential on the config carrier
+ok - a real endpoint whose git honours neither carrier fails the spawn, names the reason, starts no harness and leaves no endpoint, hooks dir or status line; without the verdict wait it is falsely reported spawned
+ok - once teardown removes the hooks dir, a process still carrying the rows runs no fm hooks, as the legacy carrier's dangling hooksPath does
+ok - a refused relaunch keeps the task's pane, hooks dir and record and writes the refusal to its status
+ok - herdr: a refused fresh spawn closes its pane through the herdr adapter and leaves no hooks dir, status line or record
+ok - the verdict bound is a test-only seam: unset FM_TEST_SEAM or a non-numeric value keeps the production bound, so a slow refusal is still reported
+ok - the default env -i route carries one maintenance.pack-refs.enabled=false entry beside core.hooksPath, and its commit leaves refs/heads/fm (control: it vanishes without)
+ok - the allowlist route carries one maintenance.pack-refs.enabled=false entry, and its commit leaves refs/heads/fm
+pending: the confined commit of the seatbelt-v1 routes (no sandbox here): the supervisor runs it (evidence/c5-command.txt)
+ok - the seatbelt-v1 claude and omp launch texts carry one maintenance.pack-refs.enabled=false entry beside fetch.prune=false and the task hooks (the confined commit is pending)
+ok - a pane that already holds the key leaves exactly one false entry after the outer and the inner selection
+ok - the shared check fails each of KEY_0 dropped, VALUE_0 dropped, COUNT one too high, COUNT one too low, and the dsh-shaped environment, each for its own reason
+# all fm-spawn-git-hook-carrier tests passed
+FM_TEST_END 2026-11-29T23:14:05Z tests/fm-spawn-git-hook-carrier.test.sh exit=0 duration_ms=559330 gate_skip=false
+ledger: "/Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8MQY1A7T4E446M3JBVWJ5Y1/data/command-durations.jsonl is checkout-local and not durable: FM_DURATION_HOME is unset"
+FM_TEST_BEGIN 2026-11-29T23:14:05Z tests/fm-dsh-spawn.test.sh family=unclassified expected_gate_skip=none
+ok - fm-harness: dsh detects by anchored name or script argv, including nested native startup; its marker needs real dsh ancestry
+ok - modern CLI: finite 17-link chains work, cycles and observer-relative argv stay out
+ok - session lock: modern DSH is the nearest host and cannot own its outer Claude lock
+ok - session lock: a live TUI keeps its pre-recognition immediate launcher lock; sibling and non-immediate launchers stay foreign
+ok - session lock and process classification: dsh is anchored, decoys stay out
+ok - fm_backend_tmux_agent_state: dsh is alive by name and by script argv, an unrelated node is not
+ok - fm_busy_classify: dsh follows the launch's own durable session log
+ok - fm-spawn: a ship and a scout on a DeepSeek model with no harness launch on dsh instead of the crew default
+ok - fm-spawn: DeepSeek spellings omp would resolve to the deepseek provider route to dsh with no harness
+ok - fm-spawn: a DeepSeek spelling of a retired id refuses before launch once canonicalized
+ok - fm-spawn: an explicit dsh pin is honored and a dsh launch without a DeepSeek model is refused
+ok - fm-spawn: the dsh launch clears foreign markers, selects full access, and keeps the operator's git config and no-mistakes home under a private HOME
+ok - a dsh worker and a dsh scout keep a consistent git config environment through dsh's credential scrub, carrying the maintenance key, the task hooks and a pane entry as parameter rows
+ok - a raw dsh-tui launch carries the hook rows and the maintenance key as parameter rows, with no numbered entry
+ok - a raw codex launch whose argument merely contains dsh keeps its numbered carrier
+ok - dsh's installed scrub drops GIT_CONFIG_KEY_n and keeps GIT_CONFIG_COUNT, GIT_CONFIG_VALUE_n and GIT_CONFIG_PARAMETERS, as the emulation does
+ok - fm-spawn: the dsh launch keeps an operator's XDG-only git identity under a private HOME
+ok - fm-spawn: a dsh crew harness mirrored from a DSH primary carries its bound model and the operator's install, and refuses without a live record
+ok - fm-spawn: a dsh secondmate starts on its positional brief and carries the operator's DSH install and home to nested spawns
+ok - fm-spawn: a plain, same-model or same-model role dsh secondmate relaunch keeps its recorded model and effort and resumes the same generation
+ok - fm-spawn: a dsh ship relaunch resumes past uncommitted subagent and newer-version headers and refuses rather than discard a conversation it cannot read
+ok - fm-spawn: the restricted session policy admits canonical dsh-tui DeepSeek launches
+ok - fm-spawn: explicit, raw, and indexed DeepSeek-through-omp routes refuse before launch
+ok - fm-spawn: catalog-listed DeepSeek defaults refuse without --model; non-DeepSeek defaults retain omp
+ok - fm-spawn: a successful version probe and durable turn cannot admit an unrecognized dsh screen
+ok - fm-spawn: a dsh first turn launches once the provider accepted it; an errored, unaccepted or superseded first turn refuses by name
+ok - fm-spawn: a dsh screen proves the composer only while this launch's own dsh-tui launcher is running
+ok - fm-spawn: a failed dsh start-state poll refuses with its own cause
+ok - fm-spawn: exhausted omp replaces its declared DeepSeek stand-in with dsh-tui under the session policy
+ok - live guards: an opted-in run with a missing lab input or no DeepSeek model preference fails before any lab action; the opt-out still skips
+FM_TEST_END 2026-11-29T23:21:44Z tests/fm-dsh-spawn.test.sh exit=0 duration_ms=458360 gate_skip=false
+ledger: "/Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8MQY1A7T4E446M3JBVWJ5Y1/data/command-durations.jsonl is checkout-local and not durable: FM_DURATION_HOME is unset"
+FM_TEST_BEGIN 2026-11-29T23:21:45Z tests/fm-spawn-dispatch-profile.test.sh family=backend-dispatch expected_gate_skip=none
+ok - allowlist=absent preserves the operational floor and filters the ambient environment
+ok - allowlist=missing-config preserves the operational floor and filters the ambient environment
+ok - allowlist=enabled preserves the operational floor and filters the ambient environment
+ok - allowlist=empty preserves the operational floor and filters the ambient environment
+ok - default codex mutable export absent from env, Python and child Bash in /bin/bash; task, TERM and operational carriers kept
+ok - default codex readonly export absent from env, Python and child Bash in /bin/bash; task, TERM and operational carriers kept
+ok - default codex non-identifier export absent from env, Python and child Bash in /bin/bash; task, TERM and operational carriers kept
+ok - default codex mutable export absent from env, Python and child Bash in /bin/zsh; task, TERM and operational carriers kept
+ok - default codex readonly export absent from env, Python and child Bash in /bin/zsh; task, TERM and operational carriers kept
+# /bin/zsh removes non-identifier entries before the production launch; not counted as boundary proof
+ok - invalid allowlist names refuse before launch or task publication
+ok - inaccessible config with present allowlist refuses before launch or task publication
+ok - inaccessible config with absent allowlist refuses before launch or task publication
+ok - inaccessible ancestor with present allowlist refuses before launch or task publication
+ok - inaccessible ancestor with absent allowlist refuses before launch or task publication
+ok - secondmate launch inherits the allowlist for subsequent worker launches
+ok - local inheritance preserves the allowlist on source errors and mirrors proven absence
+ok - remote inheritance preserves the allowlist on source errors and mirrors proven absence
+ok - spawn records and launches concrete role ids and refuses retired literals before publication
+ok - a config/secondmate-harness model pin resolves roles and refuses retired ids through the model index

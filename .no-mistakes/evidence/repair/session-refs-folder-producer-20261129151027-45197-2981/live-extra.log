@@ -1,0 +1,11 @@
+=== (a) a higher-rank env value true does not add a second warning ===
+exit=0
+p: already current
+warning lines: 0
+local key: false
+home key: false
+=== (b) stand-in for a missing create grant: refs/heads made read-only after a commit ===
+keyed: key=false refs/heads/fm=present second-commit exit=0 stderr_bytes=0
+keyless: key=unset refs/heads/fm=ABSENT second-commit exit=128 stderr_bytes=154
+  stderr: fatal: cannot lock ref 'HEAD': unable to create directory for /Users/charlesabrooker/tmp/fm-live-extra.L68bH7/b-keyless/projects/p/.git/refs/heads/fm/task
+exit=0
