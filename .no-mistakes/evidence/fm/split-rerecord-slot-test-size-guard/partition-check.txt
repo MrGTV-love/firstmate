@@ -1,0 +1,11 @@
+== A: target groups list (as committed) on target tree
+<no problems: exact cover>
+== B: base groups list (companions NOT registered) on target tree
+tests/fm-control-rerecord-slot-controls.test.sh uses the same suite but is not a listed group
+tests/fm-control-rerecord-slot-recovery.test.sh uses the same suite but is not a listed group
+tests/fm-control-rerecord-slot-refusals.test.sh uses the same suite but is not a listed group
+== C: throwaway copy with test_H10_manifest_shadowed dropped from the refusals registry
+tests/fm-control-rerecord-slot-refusals.test.sh defines test_H10_manifest_shadowed but does not register it
+== D: throwaway copy with test_H10_manifest_shadowed also registered in the controls suite
+tests/fm-control-rerecord-slot-controls.test.sh registers test_H10_manifest_shadowed but does not define it
+registered in more than one group: test_H10_manifest_shadowed 

@@ -1,0 +1,10 @@
+$ (pad tests/fm-control-rerecord-slot-recovery.test.sh to 1001 lines in a throwaway copy)
+    1001
+$ bin/fm-test-size-guard.sh --root /tmp/nm-adv-guard
+fm-test-size-guard: tests/fm-control-rerecord-slot-recovery.test.sh: 1001 lines exceeds the 1000-line cap for new test files (split into focused suites <= 1000 lines)
+exit=1
+
+$ (helpers padded to 2000 lines instead; recovery restored)
+    2013
+FM_TEST_SIZE_GUARD ok total=435 max_lines=1000 grandfathered=115
+exit=0

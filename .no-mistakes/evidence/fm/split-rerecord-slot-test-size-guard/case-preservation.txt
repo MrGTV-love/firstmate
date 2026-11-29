@@ -1,0 +1,13 @@
+tests/fm-control-rerecord-slot.test.sh: 644 lines, 36 registered cases
+tests/fm-control-rerecord-slot-refusals.test.sh: 216 lines, 48 registered cases
+tests/fm-control-rerecord-slot-recovery.test.sh: 522 lines, 35 registered cases
+tests/fm-control-rerecord-slot-controls.test.sh: 418 lines, 31 registered cases
+base registered cases: 150; split total: 150; dup in split: 0
+cases only in base: []
+cases only in split: []
+base order preserved within concatenation: True
+base functions: 292; split functions: 292
+functions only in base: []
+functions only in split: []
+functions with changed bodies: []
+functions defined more than once in split: []

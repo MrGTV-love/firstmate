@@ -1,0 +1,11 @@
+$ (target tree) run test_control_relaunch_groups_partition_one_inventory from tests/fm-test-run.test.sh
+{ 
+    assert_partition_exact control-relaunch array-nested control_relaunch_test_cases '' fm-control-relaunch fm-control-relaunch-recovery fm-control-relaunch-backends fm-control-relaunch-adopt fm-control-relaunch-provision fm-disk-floor-relaunch fm-control-rerecord-slot fm-control-rerecord-slot-refusals fm-control-rerecord-slot-recovery fm-control-rerecord-slot-controls;
+ok - the control-relaunch groups are a duplicate-free cover, each case registered by the file that defines it
+exit=0
+
+$ (target tests + BASE fm-test-run.test.sh assertion) same case
+{ 
+    assert_partition_exact control-relaunch array-nested control_relaunch_test_cases '' fm-control-relaunch fm-control-relaunch-recovery fm-control-relaunch-backends fm-control-relaunch-adopt fm-control-relaunch-provision fm-disk-floor-relaunch fm-control-rerecord-slot;
+not ok - the control-relaunch groups do not partition their suite: tests/fm-control-rerecord-slot-controls.test.sh uses the same suite but is not a listed group;tests/fm-control-rerecord-slot-recovery.test.sh uses the same suite but is not a listed group;tests/fm-control-rerecord-slot-refusals.test.sh uses the same suite but is not a listed group
+exit=1
