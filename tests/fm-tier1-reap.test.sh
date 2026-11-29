@@ -213,8 +213,10 @@ SH
   assert_present "$w/tmp/claude-999/race-dir" "candidate opened after initial lsof snapshot was removed"
   assert_contains "$out" "kept claude-tmp $w/tmp/claude-999/race-dir reason=open-handle" "mid-run open handle was not reported"
 
-  # Late-opening OMP session group: initial lsof is clean, pre-remove lsof
-  # reports late.jsonl open -> BOTH late.jsonl and its sibling late/ dir stay!
+  # Late-opening OMP session group: initial lsof is clean, shared pre-remove
+  # lsof reports the SECOND member (late/blob.dat, not late.jsonl) open ->
+  # kills any per-member recheck mutant that would remove late.jsonl before
+  # checking late/, and keeps all three companions (jsonl, sibling dir, lock).
   mkdir -p "$w/omp/agent/sessions/proj-race/late"
   printf 'x\n' > "$w/omp/agent/sessions/proj-race/late.jsonl"
   printf 'b\n' > "$w/omp/agent/sessions/proj-race/late/blob.dat"
@@ -223,8 +225,8 @@ SH
   set_age_hours "$w/omp/agent/sessions/proj-race/late" 200
   : > "$w/omp/agent/sessions/proj-race/.late.jsonl.lock.os"
   set_age_hours "$w/omp/agent/sessions/proj-race/.late.jsonl.lock.os" 200
-  local canon_omp_jsonl
-  canon_omp_jsonl=$(cd "$w/omp/agent/sessions/proj-race" && pwd -P)/late.jsonl
+  local canon_omp_dir
+  canon_omp_dir=$(cd "$w/omp/agent/sessions/proj-race/late" && pwd -P)
   cat > "$w/bin/racy-omp-lsof" <<SH
 #!/usr/bin/env bash
 printf '1\n' >> "$w/omp-lsof-count"
@@ -232,19 +234,73 @@ n=\$(wc -l < "$w/omp-lsof-count" | tr -d ' ')
 if [ "\$n" -eq 1 ]; then
   printf 'n/unrelated\n'
 else
-  printf 'n%s\n' "$canon_omp_jsonl"
+  printf 'n%s/blob.dat\n' "$canon_omp_dir"
 fi
 SH
   chmod +x "$w/bin/racy-omp-lsof"
   rc=0
   out=$(run_reap "$w" "printf 'init\n'" "$w/bin/racy-omp-lsof" --bucket omp-sessions --apply) || rc=$?
   expect_code 0 "$rc" "late-opening OMP group check failed: $out"
-  assert_present "$w/omp/agent/sessions/proj-race/late.jsonl" "late-opened OMP jsonl was removed"
-  assert_present "$w/omp/agent/sessions/proj-race/late/blob.dat" "sibling dir of late-opened OMP jsonl was removed"
+  assert_present "$w/omp/agent/sessions/proj-race/late.jsonl" "late-opened OMP jsonl was removed before sibling check"
+  assert_present "$w/omp/agent/sessions/proj-race/late/blob.dat" "sibling dir of late-opened OMP group was removed"
+  assert_present "$w/omp/agent/sessions/proj-race/.late.jsonl.lock.os" "lock file of late-opened OMP group was removed"
+  assert_contains "$out" "kept omp-sessions $w/omp/agent/sessions/proj-race/late.jsonl reason=open-handle" "OMP jsonl not kept on sibling late open"
   assert_contains "$out" "kept omp-sessions $w/omp/agent/sessions/proj-race/late reason=open-handle" "OMP sibling dir not kept on late open"
-  assert_present "$w/omp/agent/sessions/proj-race/.late.jsonl.lock.os" "lock file of late-opened OMP jsonl was removed"
   assert_equals "2" "$(wc -l < "$w/omp-lsof-count" | tr -d ' ')" "group recheck must take one shared lsof snapshot (2 total calls: initial + shared recheck)"
-  pass "exact-path-boundary ps check and shared pre-remove lsof re-verification protect active and newly opened entries including OMP groups"
+
+  # Post-lsof process-start interleaving on an OMP session group: initial ps
+  # (call 1) and pre-lsof ps (call 2) are clean, lsof is clean, and a process
+  # starts during lsof naming pslate.jsonl on post-lsof ps (call 3) -> all
+  # three companions stay intact with reason=active-ps.
+  rm -rf "$w/omp/agent/sessions/proj-race"
+  mkdir -p "$w/omp/agent/sessions/proj-psrace/pslate"
+  printf 'x\n' > "$w/omp/agent/sessions/proj-psrace/pslate.jsonl"
+  printf 'b\n' > "$w/omp/agent/sessions/proj-psrace/pslate/blob.dat"
+  set_age_hours "$w/omp/agent/sessions/proj-psrace/pslate.jsonl" 200
+  set_age_hours "$w/omp/agent/sessions/proj-psrace/pslate/blob.dat" 200
+  set_age_hours "$w/omp/agent/sessions/proj-psrace/pslate" 200
+  : > "$w/omp/agent/sessions/proj-psrace/.pslate.jsonl.lock.os"
+  set_age_hours "$w/omp/agent/sessions/proj-psrace/.pslate.jsonl.lock.os" 200
+  local canon_ps_jsonl
+  canon_ps_jsonl=$(cd "$w/omp/agent/sessions/proj-psrace" && pwd -P)/pslate.jsonl
+  cat > "$w/bin/racy-omp-ps" <<SH
+#!/usr/bin/env bash
+printf '1\n' >> "$w/omp-ps-count"
+n=\$(wc -l < "$w/omp-ps-count" | tr -d ' ')
+if [ "\$n" -ge 3 ]; then
+  printf 'omp --session %s\n' "$canon_ps_jsonl"
+else
+  printf 'init\n'
+fi
+SH
+  chmod +x "$w/bin/racy-omp-ps"
+  rc=0
+  out=$(run_reap "$w" "$w/bin/racy-omp-ps" "printf 'n/unrelated\n'" --bucket omp-sessions --apply) || rc=$?
+  expect_code 0 "$rc" "post-lsof ps interleaving check failed: $out"
+  assert_present "$w/omp/agent/sessions/proj-psrace/pslate.jsonl" "post-lsof active-ps OMP jsonl was removed"
+  assert_present "$w/omp/agent/sessions/proj-psrace/pslate/blob.dat" "post-lsof active-ps OMP sibling dir was removed"
+  assert_present "$w/omp/agent/sessions/proj-psrace/.pslate.jsonl.lock.os" "post-lsof active-ps OMP lock file was removed"
+  assert_contains "$out" "kept omp-sessions $w/omp/agent/sessions/proj-psrace/pslate.jsonl reason=active-ps" "post-lsof active-ps was not reported"
+  assert_equals "3" "$(wc -l < "$w/omp-ps-count" | tr -d ' ')" "group recheck must take initial + pre-lsof + post-lsof ps snapshots (3 total calls)"
+
+  # Control: an eligible inactive OMP group (jsonl + sibling dir + lock) is
+  # removed completely under --apply when both ps and lsof are clean.
+  rm -rf "$w/omp/agent/sessions/proj-psrace"
+  mkdir -p "$w/omp/agent/sessions/proj-dead/dead"
+  printf 'x\n' > "$w/omp/agent/sessions/proj-dead/dead.jsonl"
+  printf 'b\n' > "$w/omp/agent/sessions/proj-dead/dead/blob.dat"
+  set_age_hours "$w/omp/agent/sessions/proj-dead/dead.jsonl" 200
+  set_age_hours "$w/omp/agent/sessions/proj-dead/dead/blob.dat" 200
+  set_age_hours "$w/omp/agent/sessions/proj-dead/dead" 200
+  : > "$w/omp/agent/sessions/proj-dead/.dead.jsonl.lock.os"
+  set_age_hours "$w/omp/agent/sessions/proj-dead/.dead.jsonl.lock.os" 200
+  rc=0
+  out=$(run_reap "$w" "printf 'init\n'" "printf 'n/unrelated\n'" --bucket omp-sessions --apply) || rc=$?
+  expect_code 0 "$rc" "eligible inactive OMP group apply failed: $out"
+  assert_absent "$w/omp/agent/sessions/proj-dead/dead.jsonl" "eligible inactive OMP jsonl was not removed"
+  assert_absent "$w/omp/agent/sessions/proj-dead/dead" "eligible inactive OMP sibling dir was not removed"
+  assert_absent "$w/omp/agent/sessions/proj-dead/.dead.jsonl.lock.os" "eligible inactive OMP lock file was not removed"
+  pass "exact-path-boundary ps check, shared pre-remove lsof, and post-lsof ps re-verification protect active and newly opened entries including OMP groups"
 }
 
 test_active_meta_secondmate_and_hard_safety_invariants() {

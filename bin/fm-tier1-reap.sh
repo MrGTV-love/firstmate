@@ -495,7 +495,9 @@ check_candidate_eligible() { # <bucket> <entry> <age-hours>
   return 0
 }
 
-# Re-verify ps and lsof immediately before deleting <canon>.
+# Re-verify ps, lsof, and a final post-lsof ps immediately before deleting
+# <canon> so a process that opens a handle before lsof OR starts during lsof
+# naming <canon> in its arguments is detected.
 recheck_live_before_remove() { # <canon>
   CANDIDATE_REASON=
   refresh_ps_snapshot
@@ -511,6 +513,13 @@ recheck_live_before_remove() { # <canon>
   fi
   if lsof_matches_path_exact "$1"; then
     CANDIDATE_REASON=open-handle; return 1
+  fi
+  refresh_ps_snapshot
+  if [ "$PS_OK" -ne 1 ]; then
+    CANDIDATE_REASON=ps-failed; return 1
+  fi
+  if ps_matches_path_exact "$1"; then
+    CANDIDATE_REASON=active-ps; return 1
   fi
   return 0
 }
@@ -565,10 +574,10 @@ process_candidate_group() { # <bucket> <age-hours> <entry>...
     return 0
   fi
   if [ "$APPLY" -eq 1 ]; then
-    # Take one fresh ps snapshot followed immediately by one fresh lsof
-    # snapshot for the whole group (matching recheck_live_before_remove so
-    # lsof runs immediately before rm -rf with no extra process work after it),
-    # matching every member against both snapshots.
+    # Take one shared ps snapshot, one shared lsof snapshot, and one final
+    # post-lsof ps snapshot for the whole group, matching every member against
+    # each snapshot so both late-opening handles and processes starting during
+    # lsof protect every companion path atomically.
     local c
     refresh_ps_snapshot
     if [ "$PS_OK" -ne 1 ]; then
@@ -589,6 +598,19 @@ process_candidate_group() { # <bucket> <age-hours> <entry>...
         for c in "${canons[@]}"; do
           if lsof_matches_path_exact "$c"; then
             reason=open-handle
+            break
+          fi
+        done
+      fi
+    fi
+    if [ -z "$reason" ]; then
+      refresh_ps_snapshot
+      if [ "$PS_OK" -ne 1 ]; then
+        reason=ps-failed
+      else
+        for c in "${canons[@]}"; do
+          if ps_matches_path_exact "$c"; then
+            reason=active-ps
             break
           fi
         done
