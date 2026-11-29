@@ -450,7 +450,8 @@ fm_pr_metadata_identity_parse() {
       guard_design_scope=*)
         if [ "$seen_pr" -eq 1 ]; then
           value=${line#guard_design_scope=}
-          case $(printf '%s' "$value" | tr '[:upper:]' '[:lower:]') in
+          value=$(printf '%s' "$value" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | tr '[:upper:]' '[:lower:]')
+          case "$value" in
             strict|standard|exempt-p12) ;;
             *) post_pr_invalid=1 ;;
           esac

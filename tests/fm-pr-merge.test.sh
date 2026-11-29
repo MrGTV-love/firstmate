@@ -3688,17 +3688,28 @@ SH
     case $(auto_state "$case_dir") in "held: review pack not built: guard readiness"*) ;;
       *) fail "R17(c) $scenario: expected readiness TOCTOU hold, got: $(auto_state "$case_dir")" ;; esac
     if [ "$scenario" = mutate-readiness ]; then
-      # R13(f) sensitivity control: removing the inputs_sha256 comparison allows dispatch to proceed on the mutated input!
-      python3 - "$AUTO_BIN/fm-pr-auto-review.py" <<'PY2' || fail "plant R13(f) fault"
-import sys
-p = sys.argv[1]
-t = open(p).read()
-needle = 'if scope_second != scope_first or readiness_second["inputs_sha256"] != readiness_first["inputs_sha256"]:'
-assert t.count(needle) == 1
-open(p, "w").write(t.replace(needle, 'if False:'))
+      # R13(f) behavioral sensitivity control (no source-byte pinning): overriding readiness_gate to return a stable
+      # inputs_sha256 across calls flips the TOCTOU abort to dispatch, proving the freshness check actively enforces.
+      mv "$AUTO_BIN/fm-pr-auto-review.py" "$AUTO_BIN/fm-pr-auto-review.real.py"
+      cat > "$AUTO_BIN/fm-pr-auto-review.py" <<PY2
+#!/usr/bin/env python3
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("fm_ar_real", "$AUTO_BIN/fm-pr-auto-review.real.py")
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+orig_rg = mod.check_guard_readiness
+first_res = []
+def stable_rg(*args, **kwargs):
+    if not first_res:
+        first_res.append(orig_rg(*args, **kwargs))
+    return first_res[0]
+mod.check_guard_readiness = stable_rg
+mod._verify_live_readiness_digests = lambda *_a, **_kw: None
+sys.exit(mod.main(sys.argv))
 PY2
+      chmod +x "$AUTO_BIN/fm-pr-auto-review.py"
       FM_GUARD_READINESS_CONFIG="$cfg" auto_step "$case_dir"; auto_wait "$case_dir"
-      expect_code 1 "$(auto_calls "$case_dir")" "R13(f) control: bypassing inputs_sha256 comparison must flip abort to dispatch"
+      expect_code 1 "$(auto_calls "$case_dir")" "R13(f) control: bypassing readiness freshness check must flip abort to dispatch"
     fi
     AUTO_BIN=
   done
@@ -3778,9 +3789,23 @@ SH
     expect_code 0 "$(auto_calls "$case_dir")" "unreadable steering message must never dispatch reader"
   fi
 
-  # Registered-PR metadata parser (bin/fm-pr-lib.sh) accepts valid guard_design_scope= after pr= and rejects bogus values (Review 5 P2).
+  # Unreadable existing implicit DoD (data/dod/<task>.md) fails closed instead of silently omitting criteria (Review 6 P1).
+  if [ "$(id -u)" -ne 0 ]; then
+    case_dir=$(auto_case gr-unreadable-implicit-dod)
+    cfg="$case_dir/guard-cfg.md"; printf '# cfg\n' > "$cfg"
+    mkdir -p "$case_dir/home/data/dod"
+    printf 'Mandatory implicit criterion.\n' > "$case_dir/home/data/dod/task-x1.md"
+    chmod 000 "$case_dir/home/data/dod/task-x1.md"
+    FM_GUARD_READINESS_CONFIG="$cfg" auto_step "$case_dir"
+    chmod 600 "$case_dir/home/data/dod/task-x1.md"
+    expect_code 0 "$(auto_calls "$case_dir")" "unreadable implicit DoD must hold pack (0 readers)"
+    case $(auto_state "$case_dir") in "held: review pack not built: contract source missing:"*"dod/task-x1.md is unreadable"*) ;;
+      *) fail "expected unreadable implicit DoD hold, got: $(auto_state "$case_dir")" ;; esac
+  fi
+
+  # Registered-PR metadata parser (bin/fm-pr-lib.sh) accepts valid trimmed/untrimmed guard_design_scope= after pr= and rejects bogus values (Review 5/6 P2).
   local meta_probe="$TMP_ROOT/meta-scope-probe.meta"
-  for scope_val in strict standard exempt-p12 STRICT; do
+  for scope_val in strict standard exempt-p12 STRICT " STRICT " "  standard  "; do
     printf 'kind=ship\npr=https://github.com/o/r/pull/42\nguard_design_scope=%s\n' "$scope_val" > "$meta_probe"
     bash -c '. "$1/bin/fm-pr-lib.sh" && fm_pr_metadata_identity_parse "$2"' _ "$ROOT" "$meta_probe" \
       || fail "fm_pr_metadata_identity_parse must accept guard_design_scope=$scope_val after pr="
@@ -3817,8 +3842,10 @@ try:
     _text, absent, _sha = mod.contract_text_with_brief(home, "task-x1")
 finally:
     os.open = orig_open
-assert swapped[0], "interposition did not trigger"
-assert any("cannot alias brief.md" in item for item in absent), f"expected alias refusal, got absent={absent}"
+if not swapped[0]:
+    raise SystemExit("interposition did not trigger")
+if not any("cannot alias brief.md" in item for item in absent):
+    raise SystemExit(f"expected alias refusal, got absent={absent}")
 PY
   pass "R1/R2/R3/R11/R17(b,c)/R13(f) auto-review readiness gate, exemptions, closure preservation, fail-closed and TOCTOU hold"
 }

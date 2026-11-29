@@ -638,7 +638,7 @@ def carry_over_refusal(home, task, head, reviewed, base, others):
     return None
 
 
-def check_readiness_for_verify(home, task, base, read_head, derived_families):
+def check_readiness_for_verify(home, task, base, read_head, derived_families, pr=""):
     """Enforce Strict-tier pre-review readiness on every independent-review verification."""
     _, meta = task_metadata(home, task)
     worktree = Path(nonempty(meta.get("worktree"), "task worktree"))
@@ -650,11 +650,14 @@ def check_readiness_for_verify(home, task, base, read_head, derived_families):
         rdir = Path(explicit_dir)
         if not rdir.is_absolute() or rdir.is_symlink() or not rdir.is_dir():
             raise VerificationError(f"guard readiness gate failed: readiness_dir {explicit_dir!r} must be an existing absolute non-symlink directory")
-        # Cross-home reconciliation: if the originating home's state/<origin-task>.meta
-        # exists alongside <origin-home>/data/<origin-task>, preserve its guard_design_scope
-        # and fail closed on any contradiction (e.g., originating strict vs landing standard).
-        if rdir.parent.name == "data":
-            origin_meta = rdir.parent.parent / "state" / f"{rdir.name}.meta"
+        # Canonicalize pathname (resolving `..` segments) before cross-home reconciliation
+        # so spelling variants cannot bypass originating Strict scope.
+        try:
+            rdir_real = rdir.resolve(strict=True)
+        except OSError as exc:
+            raise VerificationError(f"guard readiness gate failed: readiness_dir {explicit_dir!r} cannot be resolved ({exc})") from exc
+        if rdir_real.parent.name == "data":
+            origin_meta = rdir_real.parent.parent / "state" / f"{rdir_real.name}.meta"
             if os.path.lexists(str(origin_meta)):
                 if origin_meta.is_symlink() or not origin_meta.is_file():
                     raise VerificationError(f"guard readiness gate failed: originating task metadata {origin_meta} is not a regular non-symlink file")
@@ -676,7 +679,12 @@ def check_readiness_for_verify(home, task, base, read_head, derived_families):
                             raise VerificationError(
                                 f"guard readiness gate failed: conflicting guard_design_scope between originating task ({origin_scope!r}) and landing record ({landing_scope!r})"
                             )
-                    else:
+                    elif origin_scope == "strict":
+                        # Originating Strict classification always propagates.
+                        scope_meta = "strict"
+                    elif pr and origin_fields.get("pr", "").strip() == pr:
+                        # Non-Strict exemptions/standard scopes inherit ONLY when originating
+                        # metadata proves provenance for this exact PR.
                         scope_meta = origin_scope
     elif kind == "ship":
         data_root = Path(os.environ.get("FM_DATA_OVERRIDE") or home / "data")
@@ -877,7 +885,7 @@ def verify(records, rows, head, home, pr, task, base, review_only=False, plan=Fa
     yes = [trigger for trigger in TRIGGERS if review[trigger] == "yes"]
     if yes and review_only:
         raise VerificationError(f"{', '.join(yes)} is yes at live head {head}; --review-only requires an independent PASS with no escalation trigger, and a captain-word is not a substitute")
-    check_readiness_for_verify(home, task, base, read_head, derived_families)
+    check_readiness_for_verify(home, task, base, read_head, derived_families, pr=pr)
     return "independent-review", with_facts(review)
 
 

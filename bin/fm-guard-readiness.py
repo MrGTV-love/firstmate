@@ -199,10 +199,10 @@ def registry_has_strict_diff(repo_dir, merge_base, head):
                 base_parse_err = True
         except (ValueError, TypeError, AttributeError):
             base_parse_err = True
+    if base_parse_err:
+        return True, "base docs/guards/registry.json at merge-base could not be parsed as strict JSON"
     head_show = git_run(repo_dir, "show", f"{head}:docs/guards/registry.json")
     if head_show.returncode != 0:
-        if base_parse_err:
-            return True, "deleted docs/guards/registry.json could not be parsed at merge-base"
         if any(_is_strict_guard_entry(bentry) for bentry in base_guards.values()):
             return True, None
         return False, None
@@ -399,7 +399,8 @@ def parse_pre_code_headers(pre_check_path, expected_plan_sha, design_path, check
     """Parse structured header block at top of pre-code-check.md (before first blank line)."""
     reasons = []
     models = []
-    verdicts = []
+    header_verdicts = []
+    body_verdicts = []
     plan_shas = []
     design_shas = []
     check_mtime = None
@@ -416,62 +417,72 @@ def parse_pre_code_headers(pre_check_path, expected_plan_sha, design_path, check
     except (OSError, UnicodeError) as exc:
         return [f"pre-code-check.md unavailable: {exc}"], [], None
 
-    header_re = re.compile(r"^(Model|Verdict|Plan-SHA256|Design-SHA256):\s*(.+?)\s*$", re.IGNORECASE)
-    verdict_re = re.compile(r"^Verdict:\s*(.+?)\s*$", re.IGNORECASE)
-    fence_open_re = re.compile(r"^[ ]{0,3}(`{3,}|~{3,})")
+    header_re = re.compile(r"^[ ]{0,3}(Model|Verdict|Plan-SHA256|Design-SHA256):\s*(.+?)\s*$", re.IGNORECASE)
+    heading_re = re.compile(r"^[ ]{0,3}#{1,6}[ \t]+\S")
+    body_verdict_re = re.compile(r"^[ ]{0,3}Verdict:\s*(.+?)\s*$", re.IGNORECASE)
+    bt_fence_open_re = re.compile(r"^[ ]{0,3}(`{3,})[^`]*$")
+    tilde_fence_open_re = re.compile(r"^[ ]{0,3}(~{3,}).*$")
     lines = text.splitlines()
     idx = 0
     body_start = len(lines)
-    # Parse only the leading unfenced header block (ignoring leading blank lines);
-    # stop immediately on the first non-header line so a fenced example at top cannot pass as headers.
+    started = False
+    # Parse only the leading unfenced header block (allowing leading blank lines or Markdown ATX
+    # headings before the first header, never fences or arbitrary prose); stop on the first blank
+    # or non-header line once headers begin.
     while idx < len(lines):
-        s = lines[idx].strip()
+        raw_line = lines[idx]
+        s = raw_line.strip()
         if not s:
             idx += 1
-            if models or verdicts or plan_shas or design_shas:
+            if started:
                 body_start = idx
                 break
             continue
-        m = header_re.match(s)
+        if not started and heading_re.match(raw_line):
+            idx += 1
+            continue
+        m = header_re.match(raw_line)
         if not m:
             body_start = idx
             break
+        started = True
         idx += 1
         key, val = m.group(1).lower(), m.group(2).strip()
         if key == "model":
             models.append(val)
         elif key == "verdict":
-            verdicts.append(val.upper())
+            header_verdicts.append(val.upper())
         elif key == "plan-sha256":
             plan_shas.append(val.lower())
         elif key == "design-sha256":
             design_shas.append(val.lower())
-    # Scan all remaining unfenced lines for any conflicting or failing Verdict: declaration.
+    # Scan all remaining unfenced, non-indented lines for any conflicting or failing Verdict: line.
     fence_char, fence_len = None, 0
     for line in lines[body_start:]:
-        fm = fence_open_re.match(line)
         if fence_char is None:
+            fm = bt_fence_open_re.match(line) or tilde_fence_open_re.match(line)
             if fm:
                 fence_char = fm.group(1)[0]
                 fence_len = len(fm.group(1))
                 continue
         else:
-            close_re = re.compile(rf"^[ ]{{0,3}}{re.escape(fence_char)}{{{fence_len},}}[ ]*$")
+            close_re = re.compile(rf"^[ ]{{0,3}}{re.escape(fence_char)}{{{fence_len},}}[ \t]*$")
             if close_re.match(line):
                 fence_char, fence_len = None, 0
             continue
-        vm = verdict_re.match(line.strip())
+        vm = body_verdict_re.match(line)
         if vm:
-            verdicts.append(vm.group(1).strip().upper())
+            body_verdicts.append(vm.group(1).strip().upper())
 
     if not models:
         reasons.append("pre-code-check.md missing Model: header")
-    if not verdicts:
+    if not header_verdicts:
         reasons.append("pre-code-check.md missing Verdict: header")
     else:
-        bad = [v for v in verdicts if v not in VALID_VERDICTS]
-        if bad or len(set(verdicts)) > 1:
-            reasons.append(f"pre-code-check.md has invalid or conflicting Verdict headers: {verdicts}")
+        all_verdicts = header_verdicts + body_verdicts
+        bad = [v for v in all_verdicts if v not in VALID_VERDICTS]
+        if bad or len(set(all_verdicts)) > 1:
+            reasons.append(f"pre-code-check.md has invalid or conflicting Verdict headers: {all_verdicts}")
     if not plan_shas or len(set(plan_shas)) != 1 or (expected_plan_sha and plan_shas[0] != expected_plan_sha):
         reasons.append("pre-code-check.md Plan-SHA256 header missing or does not match case-plan.json")
     design_exists = design_snap[0] if design_snap is not None else os.path.lexists(str(design_path))

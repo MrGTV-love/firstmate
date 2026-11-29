@@ -430,6 +430,52 @@ PY
   rc=0; out=$(run_gate --auto) || rc=$?
   expect_code 0 "$rc" "fenced Verdict: FAIL example after valid unfenced headers must pass: $out"
 
+  # R7(d4): closing fence with trailing tab + later unfenced FAIL MUST refuse (Review 6 P1)
+  make_ready_fixture r7-fence-tab-fail
+  python3 - "$REC/pre-code-check.md" <<'PY'
+import sys
+p = sys.argv[1]
+with open(p, "a") as f:
+    f.write("\n```\nexample\n```\t\n\nVerdict: FAIL\n")
+PY
+  set_mtime "$REC/pre-code-check.md" 1700000600
+  rc=0; out=$(run_gate --auto) || rc=$?
+  expect_code 1 "$rc" "closing fence with trailing tab followed by unfenced Verdict: FAIL must refuse"
+  expect_refused "$out" "invalid or conflicting Verdict" "r7d4"
+
+  # R7(d5): inline triple-backtick code span before later unfenced FAIL MUST refuse (Review 6 P1)
+  make_ready_fixture r7-inline-bt-fail
+  printf '\n```inline example```\n\nVerdict: FAIL\n' >> "$REC/pre-code-check.md"
+  set_mtime "$REC/pre-code-check.md" 1700000600
+  rc=0; out=$(run_gate --auto) || rc=$?
+  expect_code 1 "$rc" "inline backtick line before unfenced Verdict: FAIL must refuse"
+  expect_refused "$out" "invalid or conflicting Verdict" "r7d5"
+
+  # R7(d6): missing Verdict: header cannot be supplied by body Verdict: PASS (Review 6 P1)
+  make_ready_fixture r7-body-only-verdict
+  python3 - "$REC/pre-code-check.md" <<'PY'
+import sys
+p = sys.argv[1]
+t = open(p).read().replace("Verdict: PASS\n", "")
+open(p, "w").write(t + "\nExample:\nVerdict: PASS\n")
+PY
+  set_mtime "$REC/pre-code-check.md" 1700000600
+  rc=0; out=$(run_gate --auto) || rc=$?
+  expect_code 1 "$rc" "body-only Verdict: PASS must not satisfy missing Verdict: header"
+  expect_refused "$out" "missing Verdict: header" "r7d6"
+
+  # R7(d7): leading ATX heading and 4-space indented code block Verdict: FAIL both pass (Review 6 P1)
+  make_ready_fixture r7-heading-and-indented
+  python3 - "$REC/pre-code-check.md" <<'PY'
+import sys
+p = sys.argv[1]
+t = open(p).read()
+open(p, "w").write("# Independent pre-code review\n\n" + t + "\nIndented code example:\n\n    Verdict: FAIL\n")
+PY
+  set_mtime "$REC/pre-code-check.md" 1700000600
+  rc=0; out=$(run_gate --auto) || rc=$?
+  expect_code 0 "$rc" "leading ATX heading and 4-space indented Verdict: FAIL example must pass: $out"
+
   # R7(e): stale Design-SHA256 refuses
   make_ready_fixture r7-stale-design
   printf '\nmore design detail\n' >> "$REC/design.md"
@@ -727,9 +773,32 @@ args = argparse.Namespace(record_dir=sys.argv[2], repo_dir=sys.argv[3], base=sys
                           scope="exempt-p12", require_scope=False, config_file=sys.argv[6],
                           derived_author_families="", auto=True, json=True)
 res = mod.run_check(args)
-assert res["ok"] is True and res["in_scope"] is False and res["input_digests"] == {}, res
-assert calls == [], f"expected 0 snapshot_input calls on exempt-p12, got {calls}"
+if not (res["ok"] is True and res["in_scope"] is False and res["input_digests"] == {}):
+    raise SystemExit(f"unexpected exempt-p12 result: {res}")
+if calls:
+    raise SystemExit(f"expected 0 snapshot_input calls on exempt-p12, got {calls}")
 PY
+
+  # R16(f): unparseable base registry (duplicate keys) + valid head registry deleting a Strict guard MUST fail closed (Review 6 P2)
+  make_ready_fixture r16-bad-base-registry ''
+  rm -f "$REC/readiness.json"
+  cat > "$REPO/docs/guards/registry.json" <<'JSON'
+{"schema_version":1,"guards":[{"id":"base-strict","tier":"A","harm":"irreversible","note":"a","note":"b"}]}
+JSON
+  rgit "$REPO" add docs/guards/registry.json
+  GIT_AUTHOR_DATE='1700001050 +0000' GIT_COMMITTER_DATE='1700001050 +0000' \
+    rgit "$REPO" commit -q -m 'seed duplicate-key strict base registry'
+  BASE=$(rgit "$REPO" rev-parse HEAD)
+  cat > "$REPO/docs/guards/registry.json" <<'JSON'
+{"schema_version":1,"guards":[]}
+JSON
+  rgit "$REPO" add docs/guards/registry.json
+  GIT_AUTHOR_DATE='1700001100 +0000' GIT_COMMITTER_DATE='1700001100 +0000' \
+    rgit "$REPO" commit -q -m 'delete guard while rewriting valid head registry'
+  HEAD=$(rgit "$REPO" rev-parse HEAD)
+  rc=0; out=$(run_gate --auto) || rc=$?
+  expect_code 1 "$rc" "unparseable base registry must fail closed even when head registry is valid"
+  expect_refused "$out" "base docs/guards/registry.json at merge-base could not be parsed" "r16f"
 
   # R16(d): deleting docs/guards/registry.json when base held an irreversible tier-A guard triggers Strict
   make_ready_fixture r16-delete-registry ''
@@ -841,7 +910,8 @@ args = argparse.Namespace(record_dir=sys.argv[2], repo_dir=sys.argv[3], base=sys
                           scope="strict", require_scope=False, config_file=sys.argv[6],
                           derived_author_families="", auto=True, json=True)
 res = mod.run_check(args)
-assert res["ok"] is True and res["in_scope"] is False, res
+if not (res["ok"] is True and res["in_scope"] is False):
+    raise SystemExit(f"expected bypass to pass out-of-scope: {res}")
 PY
 
   # R13(b): bypass plan hash check
@@ -850,7 +920,7 @@ PY
   rc=0; out=$(run_gate --auto) || rc=$?
   expect_code 1 "$rc" "R13(b) baseline must refuse"
   python3 - "$GATE" "$REC" "$REPO" "$BASE" "$HEAD" "$CFG" <<'PY' || fail "R13(b) control failed"
-import argparse, importlib.util, json, sys
+import argparse, importlib.util, sys
 spec = importlib.util.spec_from_file_location("fm_gr", sys.argv[1])
 mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
@@ -863,7 +933,8 @@ args = argparse.Namespace(record_dir=sys.argv[2], repo_dir=sys.argv[3], base=sys
                           scope="strict", require_scope=False, config_file=sys.argv[6],
                           derived_author_families="", auto=True, json=True)
 res = mod.run_check(args)
-assert res["ok"] is True and res["in_scope"] is True, res
+if not (res["ok"] is True and res["in_scope"] is True):
+    raise SystemExit(f"expected bypass to pass in-scope: {res}")
 PY
 
   # R13(c): bypass family independence check
@@ -882,7 +953,8 @@ args = argparse.Namespace(record_dir=sys.argv[2], repo_dir=sys.argv[3], base=sys
                           scope="strict", require_scope=False, config_file=sys.argv[6],
                           derived_author_families="", auto=True, json=True)
 res = mod.run_check(args)
-assert res["ok"] is True and res["in_scope"] is True, res
+if not (res["ok"] is True and res["in_scope"] is True):
+    raise SystemExit(f"expected bypass to pass in-scope: {res}")
 PY
 
   # R13(d): bypass omitted decision-point branch check
@@ -900,7 +972,8 @@ args = argparse.Namespace(record_dir=sys.argv[2], repo_dir=sys.argv[3], base=sys
                           scope="strict", require_scope=False, config_file=sys.argv[6],
                           derived_author_families="", auto=True, json=True)
 res = mod.run_check(args)
-assert res["ok"] is True and res["in_scope"] is True, res
+if not (res["ok"] is True and res["in_scope"] is True):
+    raise SystemExit(f"expected bypass to pass in-scope: {res}")
 PY
   pass "R13 sensitivity controls prove scope, hash, family, and omitted-branch protections actively enforce"
 }

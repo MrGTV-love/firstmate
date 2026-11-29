@@ -818,6 +818,8 @@ def contract_text_with_brief(home, task):
             if not stat.S_ISREG(st.st_mode):
                 if name.startswith("DoD file "):
                     absent.append(name)
+                elif not stat.S_ISDIR(st.st_mode):
+                    absent.append(f"{name} is not a regular file")
                 continue
             if brief_dev_ino is not None and (st.st_dev, st.st_ino) == brief_dev_ino:
                 absent.append(f"{name} cannot alias brief.md")
@@ -825,9 +827,13 @@ def contract_text_with_brief(home, task):
             with os.fdopen(sfd, "rb", closefd=True) as fh:
                 sfd = -1
                 body = fh.read().decode("utf-8", errors="replace")
-        except OSError:
+        except FileNotFoundError:
             if name.startswith("DoD file "):
                 absent.append(name)
+            continue
+        except OSError:
+            # Never silently omit an existing DoD source (explicit or implicit) when it cannot be read.
+            absent.append(f"{name} is unreadable")
             continue
         finally:
             if sfd >= 0:
