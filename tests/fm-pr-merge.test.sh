@@ -3763,18 +3763,63 @@ SH
   expect_code 1 "$(auto_calls "$case_dir")" "FIFO at optional case-plan.json on out-of-scope task must not hang or block dispatch"
 
   # Unreadable steering message fails closed (raises instead of silently omitting ruling; Review 4 P1).
-  case_dir=$(auto_case gr-unreadable-msg)
-  cfg="$case_dir/guard-cfg.md"; printf '# cfg\n' > "$cfg"
-  mkdir -p "$case_dir/state/task-x1.inbox"
-  printf 'header\n--\nRuling text\n' > "$case_dir/state/task-x1.inbox/001.msg"
-  chmod 000 "$case_dir/state/task-x1.inbox/001.msg"
-  rc=0
-  FM_GUARD_READINESS_CONFIG="$cfg" auto_helper "$case_dir" step || rc=$?
-  chmod 600 "$case_dir/state/task-x1.inbox/001.msg"
-  if [ "$rc" -eq 0 ]; then
-    fail "unreadable steering message must fail closed (nonzero exit)"
+  if [ "$(id -u)" -ne 0 ]; then
+    case_dir=$(auto_case gr-unreadable-msg)
+    cfg="$case_dir/guard-cfg.md"; printf '# cfg\n' > "$cfg"
+    mkdir -p "$case_dir/state/task-x1.inbox"
+    printf 'header\n--\nRuling text\n' > "$case_dir/state/task-x1.inbox/001.msg"
+    chmod 000 "$case_dir/state/task-x1.inbox/001.msg"
+    rc=0
+    FM_GUARD_READINESS_CONFIG="$cfg" auto_helper "$case_dir" step || rc=$?
+    chmod 600 "$case_dir/state/task-x1.inbox/001.msg"
+    if [ "$rc" -eq 0 ]; then
+      fail "unreadable steering message must fail closed (nonzero exit)"
+    fi
+    expect_code 0 "$(auto_calls "$case_dir")" "unreadable steering message must never dispatch reader"
   fi
-  expect_code 0 "$(auto_calls "$case_dir")" "unreadable steering message must never dispatch reader"
+
+  # Registered-PR metadata parser (bin/fm-pr-lib.sh) accepts valid guard_design_scope= after pr= and rejects bogus values (Review 5 P2).
+  local meta_probe="$TMP_ROOT/meta-scope-probe.meta"
+  for scope_val in strict standard exempt-p12 STRICT; do
+    printf 'kind=ship\npr=https://github.com/o/r/pull/42\nguard_design_scope=%s\n' "$scope_val" > "$meta_probe"
+    bash -c '. "$1/bin/fm-pr-lib.sh" && fm_pr_metadata_identity_parse "$2"' _ "$ROOT" "$meta_probe" \
+      || fail "fm_pr_metadata_identity_parse must accept guard_design_scope=$scope_val after pr="
+  done
+  printf 'kind=ship\npr=https://github.com/o/r/pull/42\nguard_design_scope=bogus\n' > "$meta_probe"
+  if bash -c '. "$1/bin/fm-pr-lib.sh" && fm_pr_metadata_identity_parse "$2"' _ "$ROOT" "$meta_probe"; then
+    fail "fm_pr_metadata_identity_parse must reject unrecognized guard_design_scope after pr="
+  fi
+
+  # Single-open FD identity check: swapping a distinct DoD file to a hard link to brief.md right at os.open is caught by fstat(fd) (Review 5 P1).
+  case_dir=$(auto_case gr-dod-swap-fd)
+  printf 'Explicit DoD text.\n' > "$case_dir/home/data/explicit-dod.md"
+  auto_write_brief "$case_dir" "DoD file: $case_dir/home/data/explicit-dod.md"
+  python3 - "$ROOT/bin/fm-pr-auto-review.py" "$case_dir/home" "$case_dir/state" "$case_dir/home/data" "$case_dir/home/data/explicit-dod.md" "$case_dir/home/data/task-x1/brief.md" <<'PY' || fail "FD-level brief alias swap must be rejected"
+import importlib.util, os, sys
+spec = importlib.util.spec_from_file_location("fm_ar", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+os.environ["FM_HOME"] = sys.argv[2]
+os.environ["FM_STATE_OVERRIDE"] = sys.argv[3]
+os.environ["FM_DATA_OVERRIDE"] = sys.argv[4]
+home = mod.Home()
+dod_path, brief_path = sys.argv[5], sys.argv[6]
+orig_open = os.open
+swapped = [False]
+def swap_on_dod_open(path, *args, **kwargs):
+    if not swapped[0] and os.path.realpath(path) == os.path.realpath(dod_path):
+        swapped[0] = True
+        os.unlink(dod_path)
+        os.link(brief_path, dod_path)
+    return orig_open(path, *args, **kwargs)
+os.open = swap_on_dod_open
+try:
+    _text, absent, _sha = mod.contract_text_with_brief(home, "task-x1")
+finally:
+    os.open = orig_open
+assert swapped[0], "interposition did not trigger"
+assert any("cannot alias brief.md" in item for item in absent), f"expected alias refusal, got absent={absent}"
+PY
   pass "R1/R2/R3/R11/R17(b,c)/R13(f) auto-review readiness gate, exemptions, closure preservation, fail-closed and TOCTOU hold"
 }
 

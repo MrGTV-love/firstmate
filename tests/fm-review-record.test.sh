@@ -1487,6 +1487,22 @@ PY2
   out=$(FM_GUARD_READINESS_CONFIG="$cfg" run_verify "$case_dir" "$HEAD1" --json) || rc=$?
   expect_code 0 "$rc" "R15(b3): cross-home kind=scout with case-insensitive guard_design_scope=STANDARD passes: $out"
 
+  # R15(b4): cross-home originating Strict scope in <origin-home>/state/<origin-task>.meta
+  # CANNOT be downgraded by landing guard_design_scope=standard (Review 5 P1).
+  case_dir=$(make_case r15-cross-home-origin-strict)
+  cfg="$case_dir/guard-cfg.md"
+  printf '# cfg\n' > "$cfg"
+  sed -i.bak 's/^kind=ship$/kind=scout/' "$case_dir/home/state/task-x1.meta"
+  mkdir -p "$case_dir/origin-home/data/task-orig" "$case_dir/origin-home/state"
+  printf 'guard_design_scope=strict\n' > "$case_dir/origin-home/state/task-orig.meta"
+  printf 'readiness_dir=%s\n' "$case_dir/origin-home/data/task-orig" >> "$case_dir/home/state/task-x1.meta"
+  printf 'guard_design_scope=standard\n' >> "$case_dir/home/state/task-x1.meta"
+  record_review "$case_dir" "$HEAD1" PASS sonnet '{"ship":["gpt-5.1"]}' >/dev/null || fail "record PASS"
+  rc=0
+  out=$(FM_GUARD_READINESS_CONFIG="$cfg" run_verify "$case_dir" "$HEAD1" --json) || rc=$?
+  expect_code 1 "$rc" "R15(b4): landing standard scope must refuse when originating task declares strict: $out"
+  expect_not_qualified "$out" "conflicting guard_design_scope" "R15(b4)"
+
   # R15(c) & (d): kind=scout on Strict registry diff refuses without readiness_dir, passes with valid readiness_dir
   case_dir=$(make_case r15-cross-home-strict)
   cfg="$case_dir/guard-cfg.md"

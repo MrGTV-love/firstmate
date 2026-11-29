@@ -737,23 +737,6 @@ def _verify_live_readiness_digests(home, task, record_dir, readiness_result, exp
     return None
 
 
-def _is_same_file(path, brief_real, brief_dev_ino):
-    """True when path refers to the same underlying file as brief.md via pathname or (st_dev, st_ino) hard link."""
-    try:
-        if brief_real is not None and Path(os.path.realpath(path)) == brief_real:
-            return True
-    except OSError:
-        pass
-    if brief_dev_ino is not None:
-        try:
-            st = os.stat(str(path))
-            if (st.st_dev, st.st_ino) == brief_dev_ino:
-                return True
-        except OSError:
-            pass
-    return False
-
-
 def contract_text_with_brief(home, task):
     """(text, absent, brief_sha): same as contract_text plus exact sha256 of the packed brief.md bytes."""
     brief = home.data / task / "brief.md"
@@ -815,10 +798,43 @@ def contract_text_with_brief(home, task):
     else:
         absent.append("brief.md")
     for name, path in sources:
-        if os.path.lexists(str(path)) and _is_same_file(path, brief_real, brief_dev_ino):
-            absent.append(f"{name} cannot alias brief.md")
+        if not os.path.lexists(str(path)):
+            if name.startswith("DoD file "):
+                absent.append(name)
             continue
-        body = path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
+        try:
+            if brief_real is not None and Path(os.path.realpath(path)) == brief_real:
+                absent.append(f"{name} cannot alias brief.md")
+                continue
+        except OSError:
+            pass
+        # Open each DoD source ONCE and verify fstat(fd) identity against the captured brief
+        # before accepting any bytes, eliminating any check-then-open alias swap window.
+        sfd = -1
+        body = ""
+        try:
+            sfd = os.open(str(path), os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
+            st = os.fstat(sfd)
+            if not stat.S_ISREG(st.st_mode):
+                if name.startswith("DoD file "):
+                    absent.append(name)
+                continue
+            if brief_dev_ino is not None and (st.st_dev, st.st_ino) == brief_dev_ino:
+                absent.append(f"{name} cannot alias brief.md")
+                continue
+            with os.fdopen(sfd, "rb", closefd=True) as fh:
+                sfd = -1
+                body = fh.read().decode("utf-8", errors="replace")
+        except OSError:
+            if name.startswith("DoD file "):
+                absent.append(name)
+            continue
+        finally:
+            if sfd >= 0:
+                try:
+                    os.close(sfd)
+                except OSError:
+                    pass
         if not body.strip():
             if name.startswith("DoD file "):
                 absent.append(name)

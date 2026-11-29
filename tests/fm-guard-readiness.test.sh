@@ -154,18 +154,22 @@ PY
     {
       "decision_id": "D1",
       "location": "bin/demo.py::check_a",
+      "branch": "Empty input refusal",
       "fault_kind": "absent",
       "test_command": "bash tests/demo.test.sh test_a_fault",
       "observed": "refused absent input",
+      "result": "pass",
       "control_command": "bash tests/demo.test.sh test_a_ctrl",
       "control_observed": "bypassed assertion failed"
     },
     {
       "decision_id": "D2",
       "location": "bin/demo.py::check_b",
+      "branch": "Negative count refusal",
       "fault_kind": "malformed",
       "test_command": "bash tests/demo.test.sh test_b_fault",
       "observed": "refused negative value",
+      "result": "pass",
       "control_command": "bash tests/demo.test.sh test_b_ctrl",
       "control_observed": "bypassed assertion failed"
     }
@@ -398,6 +402,34 @@ PY
   expect_code 1 "$rc" "conflicting Verdict headers must refuse"
   expect_refused "$out" "invalid or conflicting Verdict" "r7d"
 
+  # R7(d2): fenced header block at top + unfenced Verdict: FAIL later MUST refuse (Review 5 P1)
+  make_ready_fixture r7-fenced-header
+  python3 - "$REC/pre-code-check.md" <<'PY'
+import sys
+p = sys.argv[1]
+orig = open(p).read()
+body = "```markdown\n" + orig + "\n```\n\nActual review:\nVerdict: FAIL\n"
+open(p, "w").write(body)
+PY
+  set_mtime "$REC/pre-code-check.md" 1700000600
+  rc=0; out=$(run_gate --auto) || rc=$?
+  expect_code 1 "$rc" "fenced header example + later unfenced Verdict: FAIL must refuse"
+  expect_refused "$out" "missing Model: header" "r7d2"
+
+  # R7(d3): valid header block + later unfenced Verdict: FAIL MUST refuse, while fenced FAIL example passes
+  make_ready_fixture r7-later-unfenced-fail
+  printf '\nSummary:\nVerdict: FAIL\n' >> "$REC/pre-code-check.md"
+  set_mtime "$REC/pre-code-check.md" 1700000600
+  rc=0; out=$(run_gate --auto) || rc=$?
+  expect_code 1 "$rc" "later unfenced Verdict: FAIL must refuse"
+  expect_refused "$out" "invalid or conflicting Verdict" "r7d3"
+
+  make_ready_fixture r7-later-fenced-example
+  printf '\nExample failure format:\n```\nVerdict: FAIL\n```\n' >> "$REC/pre-code-check.md"
+  set_mtime "$REC/pre-code-check.md" 1700000600
+  rc=0; out=$(run_gate --auto) || rc=$?
+  expect_code 0 "$rc" "fenced Verdict: FAIL example after valid unfenced headers must pass: $out"
+
   # R7(e): stale Design-SHA256 refuses
   make_ready_fixture r7-stale-design
   printf '\nmore design detail\n' >> "$REC/design.md"
@@ -514,8 +546,26 @@ test_decision_point_fault_reconciliation_and_symbol_check() {
   expect_code 1 "$rc" "omitted sibling decision_id must refuse"
   expect_refused "$out" "omits declared decision points: D2" "r9d"
 
+  make_ready_fixture r9-fail-result
+  "$JQ_BIN" '.decision_point_faults[0].result = "fail"' "$REC/readiness.json" > "$REC/r.tmp" && mv "$REC/r.tmp" "$REC/readiness.json"
+  rc=0; out=$(run_gate --auto) || rc=$?
+  expect_code 1 "$rc" "failed decision_point_faults result must refuse"
+  expect_refused "$out" "must be 'pass'" "r9-fail-res"
+
+  make_ready_fixture r9-missing-result
+  "$JQ_BIN" 'del(.decision_point_faults[0].result)' "$REC/readiness.json" > "$REC/r.tmp" && mv "$REC/r.tmp" "$REC/readiness.json"
+  rc=0; out=$(run_gate --auto) || rc=$?
+  expect_code 1 "$rc" "missing decision_point_faults result must refuse"
+  expect_refused "$out" "must be 'pass'" "r9-miss-res"
+
+  make_ready_fixture r9-missing-branch
+  "$JQ_BIN" 'del(.decision_point_faults[0].branch)' "$REC/readiness.json" > "$REC/r.tmp" && mv "$REC/r.tmp" "$REC/readiness.json"
+  rc=0; out=$(run_gate --auto) || rc=$?
+  expect_code 1 "$rc" "missing decision_point_faults branch must refuse"
+  expect_refused "$out" "decision_point_faults[0].branch must be a non-empty string" "r9-miss-branch"
+
   make_ready_fixture r9-undeclared
-  "$JQ_BIN" '.decision_point_faults += [{"decision_id":"D99","location":"bin/demo.py::check_a","fault_kind":"absent","test_command":"t","observed":"o","control_command":"c","control_observed":"co"}]' "$REC/readiness.json" > "$REC/r.tmp" && mv "$REC/r.tmp" "$REC/readiness.json"
+  "$JQ_BIN" '.decision_point_faults += [{"decision_id":"D99","location":"bin/demo.py::check_a","branch":"extra","fault_kind":"absent","test_command":"t","observed":"o","result":"pass","control_command":"c","control_observed":"co"}]' "$REC/readiness.json" > "$REC/r.tmp" && mv "$REC/r.tmp" "$REC/readiness.json"
   rc=0; out=$(run_gate --auto) || rc=$?
   expect_code 1 "$rc" "undeclared decision_id must refuse"
   expect_refused "$out" "undeclared decision_id 'D99'" "r9e"
@@ -562,13 +612,64 @@ test_git_and_json_failures_fail_closed() {
   expect_code 1 "$rc" "malformed JSON must refuse"
   expect_refused "$out" "unavailable or invalid" "r10 bad json"
 
-  make_ready_fixture r10-chmod000
-  chmod 000 "$REC/readiness.json"
+  # R10(d): duplicate JSON keys in case-plan.json (rehashed) refuse (strict RFC 8259 JSON)
+  make_ready_fixture r10-dup-json-keys
+  cat > "$REC/case-plan.json" <<'JSON'
+{
+  "schema": "fm-case-plan.v1",
+  "contract_criteria": [{"id": "C1"}, {"id": "C2"}, {"id": "C3"}],
+  "contract_criteria": [{"id": "C1"}, {"id": "C2"}],
+  "required_cases": [{"id": "R1", "source": "C1"}, {"id": "R2", "source": "C2"}],
+  "decision_points": [
+    {"id": "D1", "location": "bin/demo.py::check_a", "branch": "empty"},
+    {"id": "D2", "location": "bin/demo.py::check_b", "branch": "negative"}
+  ]
+}
+JSON
+  local ps
+  ps=$(sha256_of "$REC/case-plan.json")
+  printf '%s  case-plan.json\n' "$ps" > "$REC/case-plan.sha256"
+  sed -i.bak "s/^Plan-SHA256:.*/Plan-SHA256: $ps/" "$REC/pre-code-check.md"
+  set_mtime "$REC/case-plan.sha256" 1700000500
+  set_mtime "$REC/pre-code-check.md" 1700000600
+  "$JQ_BIN" --arg p "$ps" '.plan_sha256 = $p' "$REC/readiness.json" > "$REC/r.tmp" && mv "$REC/r.tmp" "$REC/readiness.json"
   rc=0; out=$(run_gate --auto) || rc=$?
-  chmod 600 "$REC/readiness.json"
-  expect_code 1 "$rc" "chmod 000 readiness.json must refuse"
-  expect_refused "$out" "unavailable or invalid" "r10 chmod000"
-  pass "R10 unreachable git commits, empty strict range, malformed JSON, and unreadable readiness fail closed"
+  expect_code 1 "$rc" "duplicate JSON keys in case-plan.json must refuse"
+  expect_refused "$out" "duplicate JSON object key" "r10 dup keys"
+
+  # R10(e): bare NaN in case-plan.json (rehashed) refuses (strict RFC 8259 JSON)
+  make_ready_fixture r10-nan-json
+  cat > "$REC/case-plan.json" <<'JSON'
+{
+  "schema": "fm-case-plan.v1",
+  "score": NaN,
+  "contract_criteria": [{"id": "C1"}, {"id": "C2"}],
+  "required_cases": [{"id": "R1", "source": "C1"}, {"id": "R2", "source": "C2"}],
+  "decision_points": [
+    {"id": "D1", "location": "bin/demo.py::check_a", "branch": "empty"},
+    {"id": "D2", "location": "bin/demo.py::check_b", "branch": "negative"}
+  ]
+}
+JSON
+  ps=$(sha256_of "$REC/case-plan.json")
+  printf '%s  case-plan.json\n' "$ps" > "$REC/case-plan.sha256"
+  sed -i.bak "s/^Plan-SHA256:.*/Plan-SHA256: $ps/" "$REC/pre-code-check.md"
+  set_mtime "$REC/case-plan.sha256" 1700000500
+  set_mtime "$REC/pre-code-check.md" 1700000600
+  "$JQ_BIN" --arg p "$ps" '.plan_sha256 = $p' "$REC/readiness.json" > "$REC/r.tmp" && mv "$REC/r.tmp" "$REC/readiness.json"
+  rc=0; out=$(run_gate --auto) || rc=$?
+  expect_code 1 "$rc" "non-standard NaN constant in case-plan.json must refuse"
+  expect_refused "$out" "non-standard JSON constant" "r10 nan"
+
+  if [ "$(id -u)" -ne 0 ]; then
+    make_ready_fixture r10-chmod000
+    chmod 000 "$REC/readiness.json"
+    rc=0; out=$(run_gate --auto) || rc=$?
+    chmod 600 "$REC/readiness.json"
+    expect_code 1 "$rc" "chmod 000 readiness.json must refuse"
+    expect_refused "$out" "unavailable or invalid" "r10 chmod000"
+  fi
+  pass "R10 unreachable git commits, empty strict range, malformed/strict JSON, and unreadable readiness fail closed"
 }
 
 test_scope_normalization_and_unknown_schema_fail_closed() {
@@ -601,12 +702,74 @@ JSON
   expect_code 1 "$rc" "unmarked irreversible guard diff must trigger Strict and refuse"
   expect_refused "$out" "readiness.json unavailable" "r16a"
 
-  # R16(b): exempt-p12 opts out immediately (zero watch keys, zero delay)
+  # R16(b): exempt-p12 opts out immediately BEFORE reading any readiness file (zero watch keys, zero delay)
   SCOPE_ARG="exempt-p12"
+  rm -f "$REC/case-plan.json"
+  mkfifo "$REC/case-plan.json"
   rc=0; out=$(run_gate --auto) || rc=$?
-  expect_code 0 "$rc" "exempt-p12 must opt out even on Strict registry diff: $out"
+  rm -f "$REC/case-plan.json"
+  expect_code 0 "$rc" "exempt-p12 must opt out immediately without reading case-plan.json: $out"
   expect_ok "$out" false "r16b"
   "$JQ_BIN" -e '.input_digests == {}' <<<"$out" >/dev/null || fail "exempt-p12 should watch 0 readiness files: $out"
+  # Also prove snapshot_input is called 0 times for exempt-p12 via direct Python probe
+  python3 - "$GATE" "$REC" "$REPO" "$BASE" "$HEAD" "$CFG" <<'PY' || fail "exempt-p12 must perform 0 readiness file reads"
+import argparse, importlib.util, sys
+spec = importlib.util.spec_from_file_location("fm_gr", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+calls = []
+orig = mod.snapshot_input
+def spy(*a, **kw):
+    calls.append(a)
+    return orig(*a, **kw)
+mod.snapshot_input = spy
+args = argparse.Namespace(record_dir=sys.argv[2], repo_dir=sys.argv[3], base=sys.argv[4], head=sys.argv[5],
+                          scope="exempt-p12", require_scope=False, config_file=sys.argv[6],
+                          derived_author_families="", auto=True, json=True)
+res = mod.run_check(args)
+assert res["ok"] is True and res["in_scope"] is False and res["input_digests"] == {}, res
+assert calls == [], f"expected 0 snapshot_input calls on exempt-p12, got {calls}"
+PY
+
+  # R16(d): deleting docs/guards/registry.json when base held an irreversible tier-A guard triggers Strict
+  make_ready_fixture r16-delete-registry ''
+  rm -f "$REC/readiness.json"
+  cat > "$REPO/docs/guards/registry.json" <<'JSON'
+{"schema_version":1,"guards":[{"id":"base-strict","tier":"A","harm":"irreversible"}]}
+JSON
+  rgit "$REPO" add docs/guards/registry.json
+  GIT_AUTHOR_DATE='1700001050 +0000' GIT_COMMITTER_DATE='1700001050 +0000' \
+    rgit "$REPO" commit -q -m 'seed strict base registry'
+  BASE=$(rgit "$REPO" rev-parse HEAD)
+  rm -f "$REPO/docs/guards/registry.json"
+  rgit "$REPO" rm -q docs/guards/registry.json
+  GIT_AUTHOR_DATE='1700001100 +0000' GIT_COMMITTER_DATE='1700001100 +0000' \
+    rgit "$REPO" commit -q -m 'delete strict registry'
+  HEAD=$(rgit "$REPO" rev-parse HEAD)
+  rc=0; out=$(run_gate --auto) || rc=$?
+  expect_code 1 "$rc" "deleting registry containing a Strict guard must trigger Strict and refuse"
+  expect_refused "$out" "readiness.json unavailable" "r16d"
+
+  # R16(e): downgrading a base irreversible tier-A guard to reversible tier-C triggers Strict
+  make_ready_fixture r16-downgrade-registry ''
+  rm -f "$REC/readiness.json"
+  cat > "$REPO/docs/guards/registry.json" <<'JSON'
+{"schema_version":1,"guards":[{"id":"base-strict","tier":"A","harm":"irreversible"}]}
+JSON
+  rgit "$REPO" add docs/guards/registry.json
+  GIT_AUTHOR_DATE='1700001050 +0000' GIT_COMMITTER_DATE='1700001050 +0000' \
+    rgit "$REPO" commit -q -m 'seed strict base registry'
+  BASE=$(rgit "$REPO" rev-parse HEAD)
+  cat > "$REPO/docs/guards/registry.json" <<'JSON'
+{"schema_version":1,"guards":[{"id":"base-strict","tier":"C","harm":"reversible"}]}
+JSON
+  rgit "$REPO" add docs/guards/registry.json
+  GIT_AUTHOR_DATE='1700001100 +0000' GIT_COMMITTER_DATE='1700001100 +0000' \
+    rgit "$REPO" commit -q -m 'downgrade strict guard to reversible C'
+  HEAD=$(rgit "$REPO" rev-parse HEAD)
+  rc=0; out=$(run_gate --auto) || rc=$?
+  expect_code 1 "$rc" "downgrading a Strict guard to reversible tier-C must trigger Strict and refuse"
+  expect_refused "$out" "readiness.json unavailable" "r16e"
 
   # R16(c): adding a reversible tier-C guard stays out of scope
   make_ready_fixture r16-reversible ''
@@ -659,53 +822,49 @@ test_freshness_and_inputs_sha256_covers_all_inputs() {
 }
 
 test_sensitivity_controls_prove_enforcement() {
-  local fault_bin out rc
-  fault_bin="$TMP_ROOT/fault-bin"
-  mkdir -p "$fault_bin"
-  cp "$ROOT/bin/fm-review-record.py" "$fault_bin/fm-review-record.py"
+  local out rc
+  # Behavioral sensitivity controls (no source-byte pinning): each control disables one named
+  # validation function via Python module override and verifies the refusal flips to pass.
 
   # R13(a): bypass scope resolution
   make_ready_fixture r13-scope strict
   rm -f "$REC/readiness.json"
   rc=0; out=$(run_gate --auto) || rc=$?
   expect_code 1 "$rc" "R13(a) baseline must refuse"
-  cp "$GATE" "$fault_bin/gate-a.py"
-  python3 - "$fault_bin/gate-a.py" <<'PY'
-import sys
-p = sys.argv[1]
-t = open(p).read()
-needle = 'in_scope = (scope_token == "strict") or has_readiness or reg_strict'
-assert t.count(needle) == 1
-open(p, "w").write(t.replace(needle, 'in_scope = False'))
+  python3 - "$GATE" "$REC" "$REPO" "$BASE" "$HEAD" "$CFG" <<'PY' || fail "R13(a) control failed"
+import argparse, importlib.util, sys
+spec = importlib.util.spec_from_file_location("fm_gr", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+mod.parse_scope_token = lambda _raw: (None, None)
+args = argparse.Namespace(record_dir=sys.argv[2], repo_dir=sys.argv[3], base=sys.argv[4], head=sys.argv[5],
+                          scope="strict", require_scope=False, config_file=sys.argv[6],
+                          derived_author_families="", auto=True, json=True)
+res = mod.run_check(args)
+assert res["ok"] is True and res["in_scope"] is False, res
 PY
-  rc=0; out=$(python3 "$fault_bin/gate-a.py" check --auto --json --record-dir "$REC" --repo-dir "$REPO" \
-    --base "$BASE" --head "$HEAD" --scope strict --config-file "$CFG") || rc=$?
-  expect_code 0 "$rc" "R13(a) control: bypassing scope check must flip refusal to pass"
 
   # R13(b): bypass plan hash check
   make_ready_fixture r13-hash
   printf '\n' >> "$REC/case-plan.json"
   rc=0; out=$(run_gate --auto) || rc=$?
   expect_code 1 "$rc" "R13(b) baseline must refuse"
-  cp "$GATE" "$fault_bin/gate-b.py"
-  python3 - "$fault_bin/gate-b.py" <<'PY'
-import sys
-p = sys.argv[1]
-t = open(p).read()
-needle = 'elif actual_sha and recorded != actual_sha:\n            reasons.append("case-plan.sha256 does not match case-plan.json bytes")'
-assert t.count(needle) == 1
-t = t.replace(needle, 'elif False:\n            pass')
-needle2 = 'elif actual_sha and declared_sha != actual_sha:\n        reasons.append("readiness.json plan_sha256 does not match case-plan.json")'
-assert t.count(needle2) == 1
-t = t.replace(needle2, 'elif False:\n        pass')
-needle3 = 'if not plan_shas or len(set(plan_shas)) != 1 or (expected_plan_sha and plan_shas[0] != expected_plan_sha):'
-assert t.count(needle3) == 1
-t = t.replace(needle3, 'if False:')
-open(p, "w").write(t)
+  python3 - "$GATE" "$REC" "$REPO" "$BASE" "$HEAD" "$CFG" <<'PY' || fail "R13(b) control failed"
+import argparse, importlib.util, json, sys
+spec = importlib.util.spec_from_file_location("fm_gr", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+orig_vph = mod.verify_plan_hash
+def bypass_vph(record_dir, readiness, plan_snap=None, sha_snap=None):
+    _r, plan_obj, _sha, sha_mtime = orig_vph(record_dir, readiness, plan_snap=plan_snap, sha_snap=sha_snap)
+    return [], plan_obj, readiness["plan_sha256"], sha_mtime
+mod.verify_plan_hash = bypass_vph
+args = argparse.Namespace(record_dir=sys.argv[2], repo_dir=sys.argv[3], base=sys.argv[4], head=sys.argv[5],
+                          scope="strict", require_scope=False, config_file=sys.argv[6],
+                          derived_author_families="", auto=True, json=True)
+res = mod.run_check(args)
+assert res["ok"] is True and res["in_scope"] is True, res
 PY
-  rc=0; out=$(python3 "$fault_bin/gate-b.py" check --auto --json --record-dir "$REC" --repo-dir "$REPO" \
-    --base "$BASE" --head "$HEAD" --scope strict --config-file "$CFG") || rc=$?
-  expect_code 0 "$rc" "R13(b) control: bypassing plan hash check must flip refusal to pass"
 
   # R13(c): bypass family independence check
   make_ready_fixture r13-family
@@ -713,36 +872,36 @@ PY
   set_mtime "$REC/pre-code-check.md" 1700000600
   rc=0; out=$(run_gate --auto) || rc=$?
   expect_code 1 "$rc" "R13(c) baseline must refuse"
-  cp "$GATE" "$fault_bin/gate-c.py"
-  python3 - "$fault_bin/gate-c.py" <<'PY'
-import sys
-p = sys.argv[1]
-t = open(p).read()
-needle = 'if not qualifying:\n            reasons.append("pre-code-check.md requires at least one known reviewer family outside all known author families")'
-assert t.count(needle) == 1
-open(p, "w").write(t.replace(needle, 'if False:\n            pass'))
+  python3 - "$GATE" "$REC" "$REPO" "$BASE" "$HEAD" "$CFG" <<'PY' || fail "R13(c) control failed"
+import argparse, importlib.util, sys
+spec = importlib.util.spec_from_file_location("fm_gr", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+mod.verify_reviewer_independence = lambda *_a, **_kw: []
+args = argparse.Namespace(record_dir=sys.argv[2], repo_dir=sys.argv[3], base=sys.argv[4], head=sys.argv[5],
+                          scope="strict", require_scope=False, config_file=sys.argv[6],
+                          derived_author_families="", auto=True, json=True)
+res = mod.run_check(args)
+assert res["ok"] is True and res["in_scope"] is True, res
 PY
-  rc=0; out=$(python3 "$fault_bin/gate-c.py" check --auto --json --record-dir "$REC" --repo-dir "$REPO" \
-    --base "$BASE" --head "$HEAD" --scope strict --config-file "$CFG") || rc=$?
-  expect_code 0 "$rc" "R13(c) control: bypassing family check must flip refusal to pass"
 
   # R13(d): bypass omitted decision-point branch check
   make_ready_fixture r13-dp
   "$JQ_BIN" '.decision_point_faults = [.decision_point_faults[0]]' "$REC/readiness.json" > "$REC/r.tmp" && mv "$REC/r.tmp" "$REC/readiness.json"
   rc=0; out=$(run_gate --auto) || rc=$?
   expect_code 1 "$rc" "R13(d) baseline must refuse"
-  cp "$GATE" "$fault_bin/gate-d.py"
-  python3 - "$fault_bin/gate-d.py" <<'PY'
-import sys
-p = sys.argv[1]
-t = open(p).read()
-needle = 'if missing:\n        reasons.append(f"decision_point_faults omits declared decision points: {\', \'.join(missing)}")'
-assert t.count(needle) == 1
-open(p, "w").write(t.replace(needle, 'if False:\n        pass'))
+  python3 - "$GATE" "$REC" "$REPO" "$BASE" "$HEAD" "$CFG" <<'PY' || fail "R13(d) control failed"
+import argparse, importlib.util, sys
+spec = importlib.util.spec_from_file_location("fm_gr", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+mod.check_decision_faults = lambda *_a, **_kw: []
+args = argparse.Namespace(record_dir=sys.argv[2], repo_dir=sys.argv[3], base=sys.argv[4], head=sys.argv[5],
+                          scope="strict", require_scope=False, config_file=sys.argv[6],
+                          derived_author_families="", auto=True, json=True)
+res = mod.run_check(args)
+assert res["ok"] is True and res["in_scope"] is True, res
 PY
-  rc=0; out=$(python3 "$fault_bin/gate-d.py" check --auto --json --record-dir "$REC" --repo-dir "$REPO" \
-    --base "$BASE" --head "$HEAD" --scope strict --config-file "$CFG") || rc=$?
-  expect_code 0 "$rc" "R13(d) control: bypassing omitted-branch check must flip refusal to pass"
   pass "R13 sensitivity controls prove scope, hash, family, and omitted-branch protections actively enforce"
 }
 

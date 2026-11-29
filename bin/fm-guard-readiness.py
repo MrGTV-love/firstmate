@@ -136,6 +136,38 @@ def snapshot_input(path, include_mtime=False):
         return True, None, None, exc, "unreadable"
 
 
+def _reject_nonstandard_json_constant(token):
+    raise ValueError(f"non-standard JSON constant {token!r} is not allowed")
+
+
+def _reject_duplicate_json_keys(pairs):
+    obj = {}
+    for key, val in pairs:
+        if key in obj:
+            raise ValueError(f"duplicate JSON object key {key!r}")
+        obj[key] = val
+    return obj
+
+
+def strict_json_loads(text):
+    """Parse strict RFC 8259 JSON, rejecting duplicate object keys and NaN/Infinity constants."""
+    return json.loads(
+        text,
+        object_pairs_hook=_reject_duplicate_json_keys,
+        parse_constant=_reject_nonstandard_json_constant,
+    )
+
+
+def _is_strict_guard_entry(entry):
+    if not isinstance(entry, dict):
+        return False
+    harm = entry.get("harm")
+    tier = entry.get("tier")
+    return (isinstance(harm, str) and harm.strip().lower() == "irreversible") or (
+        isinstance(tier, str) and tier.strip().upper() == "A"
+    )
+
+
 def parse_scope_token(raw_scope):
     """Normalize structured --scope metadata token; refuse unrecognized non-empty tokens."""
     val = (raw_scope or "").strip().lower()
@@ -147,17 +179,35 @@ def parse_scope_token(raw_scope):
 
 
 def registry_has_strict_diff(repo_dir, merge_base, head):
-    """True when merge_base..head adds, modifies, or deletes an irreversible or tier-A guard in docs/guards/registry.json."""
+    """True when merge_base..head adds, modifies, downgrades, or deletes an irreversible or tier-A guard in docs/guards/registry.json."""
     diff = git_run(repo_dir, "diff", "--name-only", "-z", "--no-renames", merge_base, head, "--", "docs/guards/registry.json")
     if diff.returncode != 0:
         return True, "cannot inspect docs/guards/registry.json diff"
     if not diff.stdout:
         return False, None
+    base_guards = {}
+    base_parse_err = False
+    base_show = git_run(repo_dir, "show", f"{merge_base}:docs/guards/registry.json")
+    if base_show.returncode == 0:
+        try:
+            base_reg = strict_json_loads(base_show.stdout)
+            if isinstance(base_reg, dict) and isinstance(base_reg.get("guards"), list):
+                for entry in base_reg["guards"]:
+                    if isinstance(entry, dict) and isinstance(entry.get("id"), str) and entry["id"].strip():
+                        base_guards[entry["id"]] = entry
+            else:
+                base_parse_err = True
+        except (ValueError, TypeError, AttributeError):
+            base_parse_err = True
     head_show = git_run(repo_dir, "show", f"{head}:docs/guards/registry.json")
     if head_show.returncode != 0:
+        if base_parse_err:
+            return True, "deleted docs/guards/registry.json could not be parsed at merge-base"
+        if any(_is_strict_guard_entry(bentry) for bentry in base_guards.values()):
+            return True, None
         return False, None
     try:
-        head_reg = json.loads(head_show.stdout)
+        head_reg = strict_json_loads(head_show.stdout)
     except ValueError:
         return True, "modified docs/guards/registry.json at head is not valid JSON"
     if not isinstance(head_reg, dict) or not isinstance(head_reg.get("guards"), list):
@@ -172,17 +222,6 @@ def registry_has_strict_diff(repo_dir, merge_base, head):
         if gid in head_guards:
             return True, f"modified docs/guards/registry.json contains duplicate guard id {gid!r}"
         head_guards[gid] = entry
-    base_guards = {}
-    base_show = git_run(repo_dir, "show", f"{merge_base}:docs/guards/registry.json")
-    if base_show.returncode == 0:
-        try:
-            base_reg = json.loads(base_show.stdout)
-            if isinstance(base_reg, dict) and isinstance(base_reg.get("guards"), list):
-                for entry in base_reg["guards"]:
-                    if isinstance(entry, dict) and isinstance(entry.get("id"), str) and entry["id"].strip():
-                        base_guards[entry["id"]] = entry
-        except (ValueError, TypeError, AttributeError):
-            base_guards = {}
     valid_harms = {"irreversible", "reversible"}
     valid_tiers = {"A", "B", "C"}
     strict_found = False
@@ -195,14 +234,12 @@ def registry_has_strict_diff(repo_dir, merge_base, head):
             return True, f"modified docs/guards/registry.json guard {gid!r} has missing or invalid harm classification {harm_raw!r}"
         if not isinstance(tier_raw, str) or tier_raw.strip().upper() not in valid_tiers:
             return True, f"modified docs/guards/registry.json guard {gid!r} has missing or invalid tier classification {tier_raw!r}"
-        if harm_raw.strip().lower() == "irreversible" or tier_raw.strip().upper() == "A":
+        if _is_strict_guard_entry(entry) or _is_strict_guard_entry(base_guards.get(gid)):
             strict_found = True
     for gid, bentry in base_guards.items():
         if gid in head_guards:
             continue
-        bharm = bentry.get("harm")
-        btier = bentry.get("tier")
-        if (isinstance(bharm, str) and bharm.strip().lower() == "irreversible") or (isinstance(btier, str) and btier.strip().upper() == "A"):
+        if _is_strict_guard_entry(bentry):
             strict_found = True
     return strict_found, None
 
@@ -257,7 +294,7 @@ def verify_plan_hash(record_dir, readiness, plan_snap=None, sha_snap=None):
         else:
             plan_bytes, _ = read_regular_file(plan_path)
         actual_sha = hashlib.sha256(plan_bytes).hexdigest()
-        parsed = json.loads(plan_bytes.decode("utf-8"))
+        parsed = strict_json_loads(plan_bytes.decode("utf-8"))
         if not isinstance(parsed, dict):
             reasons.append("case-plan.json top-level value must be a JSON object")
         elif parsed.get("schema") != "fm-case-plan.v1":
@@ -380,17 +417,26 @@ def parse_pre_code_headers(pre_check_path, expected_plan_sha, design_path, check
         return [f"pre-code-check.md unavailable: {exc}"], [], None
 
     header_re = re.compile(r"^(Model|Verdict|Plan-SHA256|Design-SHA256):\s*(.+?)\s*$", re.IGNORECASE)
-    for line in text.splitlines():
-        s = line.strip()
+    verdict_re = re.compile(r"^Verdict:\s*(.+?)\s*$", re.IGNORECASE)
+    fence_open_re = re.compile(r"^[ ]{0,3}(`{3,}|~{3,})")
+    lines = text.splitlines()
+    idx = 0
+    body_start = len(lines)
+    # Parse only the leading unfenced header block (ignoring leading blank lines);
+    # stop immediately on the first non-header line so a fenced example at top cannot pass as headers.
+    while idx < len(lines):
+        s = lines[idx].strip()
         if not s:
+            idx += 1
             if models or verdicts or plan_shas or design_shas:
+                body_start = idx
                 break
             continue
         m = header_re.match(s)
         if not m:
-            if models or verdicts or plan_shas or design_shas:
-                break
-            continue
+            body_start = idx
+            break
+        idx += 1
         key, val = m.group(1).lower(), m.group(2).strip()
         if key == "model":
             models.append(val)
@@ -400,6 +446,23 @@ def parse_pre_code_headers(pre_check_path, expected_plan_sha, design_path, check
             plan_shas.append(val.lower())
         elif key == "design-sha256":
             design_shas.append(val.lower())
+    # Scan all remaining unfenced lines for any conflicting or failing Verdict: declaration.
+    fence_char, fence_len = None, 0
+    for line in lines[body_start:]:
+        fm = fence_open_re.match(line)
+        if fence_char is None:
+            if fm:
+                fence_char = fm.group(1)[0]
+                fence_len = len(fm.group(1))
+                continue
+        else:
+            close_re = re.compile(rf"^[ ]{{0,3}}{re.escape(fence_char)}{{{fence_len},}}[ ]*$")
+            if close_re.match(line):
+                fence_char, fence_len = None, 0
+            continue
+        vm = verdict_re.match(line.strip())
+        if vm:
+            verdicts.append(vm.group(1).strip().upper())
 
     if not models:
         reasons.append("pre-code-check.md missing Model: header")
@@ -618,16 +681,32 @@ def check_decision_faults(plan_obj, readiness, repo_dir, merge_base, head):
             continue
         did = item.get("decision_id")
         loc = item.get("location")
+        branch = item.get("branch")
         fkind = item.get("fault_kind")
         tcmd = item.get("test_command")
         obs = item.get("observed")
+        res = item.get("result")
         ccmd = item.get("control_command")
         cobs = item.get("control_observed")
-        for fname, fval in (("decision_id", did), ("location", loc), ("test_command", tcmd), ("observed", obs), ("control_command", ccmd), ("control_observed", cobs)):
+        entry_ok = True
+        for fname, fval in (
+            ("decision_id", did),
+            ("location", loc),
+            ("branch", branch),
+            ("test_command", tcmd),
+            ("observed", obs),
+            ("control_command", ccmd),
+            ("control_observed", cobs),
+        ):
             if not isinstance(fval, str) or not fval.strip():
                 reasons.append(f"decision_point_faults[{idx}].{fname} must be a non-empty string")
+                entry_ok = False
         if not isinstance(fkind, str) or fkind not in VALID_FAULT_KINDS:
             reasons.append(f"decision_point_faults[{idx}].fault_kind ({fkind!r}) must be one of {sorted(VALID_FAULT_KINDS)}")
+            entry_ok = False
+        if res != "pass":
+            reasons.append(f"decision_point_faults[{idx}] ({did}) result is {res!r}, must be 'pass'")
+            continue
         if not isinstance(did, str) or did not in declared:
             reasons.append(f"decision_point_faults[{idx}] references undeclared decision_id {did!r}")
             continue
@@ -652,7 +731,8 @@ def check_decision_faults(plan_obj, readiness, repo_dir, merge_base, head):
         if not blob_contains_symbol(rel_path, blob, symbol):
             reasons.append(f"decision {did!r} symbol {symbol!r} not found in {head[:12]}:{rel_path}")
             continue
-        covered.add(did)
+        if entry_ok:
+            covered.add(did)
     missing = [d for d in declared if d not in covered]
     if missing:
         reasons.append(f"decision_point_faults omits declared decision points: {', '.join(missing)}")
@@ -679,25 +759,21 @@ def run_check(args):
         "readiness": (readiness_path, False),
         "config": (config_path, False),
     }
-    plan_snap = snapshot_input(plan_path, False)
-    sha_snap = snapshot_input(sha_path, True)
-    design_snap = snapshot_input(design_path, False)
-    pre_check_snap = snapshot_input(pre_check_path, True)
-    readiness_snap = snapshot_input(readiness_path, False)
-    config_snap = snapshot_input(config_path, False)
-    start_digests = {
-        "case_plan": plan_snap[4],
-        "case_plan_sha": sha_snap[4],
-        "design": design_snap[4],
-        "pre_code_check": pre_check_snap[4],
-        "readiness": readiness_snap[4],
-        "config": config_snap[4],
-    }
+    snaps = {}
+    start_digests = {}
+
+    def get_snap(name):
+        if name not in snaps:
+            p, inc_mtime = input_paths[name]
+            snap = snapshot_input(p, inc_mtime)
+            snaps[name] = snap
+            start_digests[name] = snap[4]
+        return snaps[name]
 
     def build_result(ok, in_scope, reasons, plan_sha="", readiness_sha="", watch_keys=None):
         final_ok = ok
         final_reasons = list(reasons)
-        keys_to_watch = list(watch_keys) if watch_keys is not None else list(input_paths.keys())
+        keys_to_watch = list(watch_keys) if watch_keys is not None else list(start_digests.keys())
         if final_ok:
             changed = [
                 name for name in keys_to_watch
@@ -706,7 +782,7 @@ def run_check(args):
             if changed:
                 final_ok = False
                 final_reasons.append(f"guard readiness input changed during validation: {', '.join(sorted(changed))}")
-        watched_digests = {name: start_digests[name] for name in keys_to_watch}
+        watched_digests = {name: start_digests[name] for name in keys_to_watch if name in start_digests}
         vec = dict(watched_digests)
         vec["in_scope"] = in_scope
         vec["scope"] = (args.scope or "").strip().lower()
@@ -723,34 +799,46 @@ def run_check(args):
             "config_path": str(config_path),
         }
 
+    # Resolve P12 exemption before reading ANY readiness file or running git diffs (zero delay to P12).
+    if args.auto:
+        scope_token, scope_err = parse_scope_token(args.scope)
+        if scope_err:
+            return build_result(False, True, [scope_err], watch_keys=())
+        if resolve_scope_exempt(scope_token):
+            return build_result(True, False, [], watch_keys=())
+
     for label, ref in (("base", base), ("head", head)):
         if git_run(repo_dir, "cat-file", "-e", f"{ref}^{{commit}}").returncode != 0:
-            return build_result(False, True, [f"{label} commit {ref} is not reachable in {repo_dir}"])
+            return build_result(False, True, [f"{label} commit {ref} is not reachable in {repo_dir}"], watch_keys=())
     mb_res = git_run(repo_dir, "merge-base", base, head)
     if mb_res.returncode != 0 or not COMMIT_SHA_RE.match(mb_res.stdout.strip()):
-        return build_result(False, True, [f"cannot compute merge-base of {base} and {head} in {repo_dir}"])
+        return build_result(False, True, [f"cannot compute merge-base of {base} and {head} in {repo_dir}"], watch_keys=())
     merge_base = mb_res.stdout.strip()
 
     in_scope = True
     if args.auto:
-        scope_token, scope_err = parse_scope_token(args.scope)
-        if scope_err:
-            return build_result(False, True, [scope_err])
+        readiness_snap = get_snap("readiness")
         has_readiness = resolve_scope_readiness_file(record_dir, snap=readiness_snap)
         xh_err = resolve_scope_cross_home(args.require_scope, scope_token, has_readiness)
         if xh_err:
-            return build_result(False, True, [xh_err])
-        if resolve_scope_exempt(scope_token):
-            return build_result(True, False, [], watch_keys=())
+            return build_result(False, True, [xh_err], watch_keys=("readiness",))
         reg_strict, reg_err = registry_has_strict_diff(repo_dir, merge_base, head)
         if reg_err:
-            return build_result(False, True, [reg_err])
+            return build_result(False, True, [reg_err], watch_keys=("readiness",))
         conflict = resolve_scope_conflict(scope_token, reg_strict)
         if conflict:
-            return build_result(False, True, [conflict])
+            return build_result(False, True, [conflict], watch_keys=("readiness",))
         in_scope = (scope_token == "strict") or has_readiness or reg_strict
         if not in_scope:
             return build_result(True, False, [], watch_keys=("readiness",))
+
+    # Only now that the task is confirmed in-scope do we snapshot all readiness artifacts.
+    readiness_snap = get_snap("readiness")
+    plan_snap = get_snap("case_plan")
+    sha_snap = get_snap("case_plan_sha")
+    design_snap = get_snap("design")
+    pre_check_snap = get_snap("pre_code_check")
+    config_snap = get_snap("config")
 
     log_res = git_run(repo_dir, "log", "--format=%at", f"{merge_base}..{head}")
     if log_res.returncode != 0:
@@ -768,7 +856,7 @@ def run_check(args):
         if r_exc is not None or readiness_bytes is None:
             raise r_exc or OSError("unreadable")
         readiness_sha = hashlib.sha256(readiness_bytes).hexdigest()
-        readiness = json.loads(readiness_bytes.decode("utf-8"))
+        readiness = strict_json_loads(readiness_bytes.decode("utf-8"))
         if not isinstance(readiness, dict):
             raise ValueError("top-level JSON must be an object")
     except (OSError, UnicodeError, ValueError) as exc:

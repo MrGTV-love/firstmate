@@ -650,6 +650,34 @@ def check_readiness_for_verify(home, task, base, read_head, derived_families):
         rdir = Path(explicit_dir)
         if not rdir.is_absolute() or rdir.is_symlink() or not rdir.is_dir():
             raise VerificationError(f"guard readiness gate failed: readiness_dir {explicit_dir!r} must be an existing absolute non-symlink directory")
+        # Cross-home reconciliation: if the originating home's state/<origin-task>.meta
+        # exists alongside <origin-home>/data/<origin-task>, preserve its guard_design_scope
+        # and fail closed on any contradiction (e.g., originating strict vs landing standard).
+        if rdir.parent.name == "data":
+            origin_meta = rdir.parent.parent / "state" / f"{rdir.name}.meta"
+            if os.path.lexists(str(origin_meta)):
+                if origin_meta.is_symlink() or not origin_meta.is_file():
+                    raise VerificationError(f"guard readiness gate failed: originating task metadata {origin_meta} is not a regular non-symlink file")
+                try:
+                    origin_fields = dict(
+                        line.split("=", 1)
+                        for line in origin_meta.read_text(encoding="utf-8").splitlines()
+                        if "=" in line
+                    )
+                except (OSError, UnicodeError) as exc:
+                    raise VerificationError(f"guard readiness gate failed: originating task metadata {origin_meta} is unreadable ({exc})") from exc
+                origin_scope = origin_fields.get("guard_design_scope", "").strip().lower()
+                if origin_scope:
+                    if origin_scope not in ("strict", "standard", "exempt-p12"):
+                        raise VerificationError(f"guard readiness gate failed: originating guard_design_scope has unrecognized value {origin_scope!r}")
+                    if scope_meta:
+                        landing_scope = scope_meta.lower()
+                        if landing_scope != origin_scope:
+                            raise VerificationError(
+                                f"guard readiness gate failed: conflicting guard_design_scope between originating task ({origin_scope!r}) and landing record ({landing_scope!r})"
+                            )
+                    else:
+                        scope_meta = origin_scope
     elif kind == "ship":
         data_root = Path(os.environ.get("FM_DATA_OVERRIDE") or home / "data")
         rdir = data_root / task
