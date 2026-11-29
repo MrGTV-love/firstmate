@@ -1,0 +1,2 @@
+ok - R15 verify enforces Strict readiness, rejects cross-home fallback, preserves captain-word/FAIL/carry-over, and R13(e) proves enforcement
+bash tests/fm-guard-readiness-review.test.sh  4.91s user 7.43s system 54% cpu 22.798 total

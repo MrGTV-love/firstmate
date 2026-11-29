@@ -1,0 +1,16 @@
+$ git diff --quiet origin/main..HEAD -- bin/fm-pr-lib.sh (vs base 51bb88aec)
+fm-pr-lib.sh byte-identical to base: yes
+fe946a8e7591dea4096ea2ee1dd82b7be97e0694
+fe946a8e7591dea4096ea2ee1dd82b7be97e0694
+
+$ bin/fm-doc-audience-check.sh
+fm-doc-audience-check: ok surfaces=159 local_links=1845
+rc=0
+
+$ bin/fm-guard-lint.sh
+INFO wake-ack-unacked-inbox-note: exemptions=1
+INFO guard-watcher-down-warning: exemptions=1
+INFO teardown-unlanded: exemptions=1
+INFO guard-readiness-gate: exemptions=1
+LINT_SUMMARY mode=enforce guards=194 violations=283 allowlisted=283 stale=0 shown=0 sites=1172
+rc=0

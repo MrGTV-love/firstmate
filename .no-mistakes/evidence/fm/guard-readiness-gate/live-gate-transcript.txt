@@ -1,0 +1,105 @@
+
+### S1 valid Strict record is ready (scope=strict)
+$ fm-guard-readiness.py check --auto --json ...
+exit=0
+{"ok":true,"in_scope":true,"reason":[],"input_digests":["case_plan","case_plan_sha","config","design","pre_code_check","readiness"]}
+
+### S2 exempt-p12 with NO record dir short-circuits (scope=exempt-p12)
+$ fm-guard-readiness.py check --auto --json ...
+exit=0
+{"ok":true,"in_scope":false,"reason":[],"input_digests":[]}
+
+### S3a baseline: on-time pre-code-check (before first commit), late_plan=false (scope=strict)
+$ fm-guard-readiness.py check --auto --json ...
+exit=0
+{"ok":true,"in_scope":true,"reason":[],"input_digests":["case_plan","case_plan_sha","config","design","pre_code_check","readiness"]}
+
+### S3b pre-code-check.md mtime after first commit, no waiver (scope=strict)
+$ fm-guard-readiness.py check --auto --json ...
+exit=1
+{"ok":false,"in_scope":true,"reason":["pre-code-check.md mtime (1700002000) is after earliest commit author time (1700001000); pre-code check must run before first implementation commit unless late_plan=true with late_reason and late_plan_disclosed=true in case-plan.json"],"input_digests":["case_plan","case_plan_sha","config","design","pre_code_check","readiness"]}
+
+### S3x attack: late_plan=true + reason but NO late_plan_disclosed, late pre-code-check (scope=strict)
+$ fm-guard-readiness.py check --auto --json ...
+exit=1
+{"ok":false,"in_scope":true,"reason":["late_plan is true but case-plan.json does not set late_plan_disclosed: true","pre-code-check.md mtime (1700002000) is after earliest commit author time (1700001000); pre-code check must run before first implementation commit unless late_plan=true with late_reason and late_plan_disclosed=true in case-plan.json"],"input_digests":["case_plan","case_plan_sha","config","design","pre_code_check","readiness"]}
+
+### S3y attack: late_plan disclosed but EMPTY late_reason, late pre-code-check (scope=strict)
+$ fm-guard-readiness.py check --auto --json ...
+exit=1
+{"ok":false,"in_scope":true,"reason":["late_plan is true but readiness.json late_reason is missing or empty","pre-code-check.md mtime (1700002000) is after earliest commit author time (1700001000); pre-code check must run before first implementation commit unless late_plan=true with late_reason and late_plan_disclosed=true in case-plan.json"],"input_digests":["case_plan","case_plan_sha","config","design","pre_code_check","readiness"]}
+
+### S3c disclosed late plan + late pre-code-check (waiver) (scope=strict)
+$ fm-guard-readiness.py check --auto --json ...
+exit=0
+{"ok":true,"in_scope":true,"reason":[],"input_digests":["case_plan","case_plan_sha","config","design","pre_code_check","readiness"]}
+
+### S3d disclosed late plan but Verdict FAIL (scope=strict)
+$ fm-guard-readiness.py check --auto --json ...
+exit=1
+{"ok":false,"in_scope":true,"reason":["pre-code-check.md has invalid or conflicting Verdict headers: ['FAIL']"],"input_digests":["case_plan","case_plan_sha","config","design","pre_code_check","readiness"]}
+
+### S4a conflicting standalone Verdict: FAIL line (scope=strict)
+$ fm-guard-readiness.py check --auto --json ...
+exit=1
+{"ok":false,"in_scope":true,"reason":["pre-code-check.md has invalid or conflicting Verdict headers: ['PASS', 'FAIL']"],"input_digests":["case_plan","case_plan_sha","config","design","pre_code_check","readiness"]}
+
+### S4b pre-code check by same family as author (scope=strict)
+$ fm-guard-readiness.py check --auto --json ...
+exit=1
+{"ok":false,"in_scope":true,"reason":["pre-code-check.md requires at least one known reviewer family outside all known author families"],"input_digests":["case_plan","case_plan_sha","config","design","pre_code_check","readiness"]}
+
+### S5a case-plan.json edited after hashing (scope=strict)
+$ fm-guard-readiness.py check --auto --json ...
+exit=1
+{"ok":false,"in_scope":true,"reason":["case-plan.sha256 does not match case-plan.json bytes","readiness.json plan_sha256 does not match case-plan.json","pre-code-check.md Plan-SHA256 header missing or does not match case-plan.json","case-plan.json contract_criteria must be a non-empty list","case-plan.json required_cases must be a non-empty list","case-plan.json decision_points must be a non-empty list","decision_point_faults[0] references undeclared decision_id 'D1'"],"input_digests":["case_plan","case_plan_sha","config","design","pre_code_check","readiness"]}
+
+### S5b case-plan.json is a symlink (scope=strict)
+$ fm-guard-readiness.py check --auto --json ...
+exit=1
+{"ok":false,"in_scope":true,"reason":["case-plan.json unavailable or invalid: /Users/charlesabrooker/tmp/fm-live-gate.YUpvyb/s5b/rec/case-plan.json cannot be opened as a regular non-symlink file (Too many levels of symbolic links)","case-plan.json invalid; cannot reconcile criteria_trace","case-plan.json invalid; cannot reconcile decision_point_faults"],"input_digests":["case_plan","case_plan_sha","config","design","pre_code_check","readiness"]}
+
+### S5c strict scope, readiness.json missing (scope=strict)
+$ fm-guard-readiness.py check --auto --json ...
+exit=1
+{"ok":false,"in_scope":true,"reason":["readiness.json unavailable or invalid: /Users/charlesabrooker/tmp/fm-live-gate.YUpvyb/s5c/rec/readiness.json"],"input_digests":["case_plan","case_plan_sha","config","design","pre_code_check","readiness"]}
+
+### S6a registry: sites/count-only edit to irreversible guard, no scope (scope=<none>)
+$ fm-guard-readiness.py check --auto --json ...
+exit=0
+{"ok":true,"in_scope":false,"reason":[],"input_digests":["readiness"]}
+
+### S6b registry: downgrade irreversible guard, no scope (scope=<none>)
+$ fm-guard-readiness.py check --auto --json ...
+exit=1
+{"ok":false,"in_scope":true,"reason":["readiness.json unavailable or invalid: /Users/charlesabrooker/tmp/fm-live-gate.YUpvyb/r2/rec/readiness.json"],"input_digests":["case_plan","case_plan_sha","config","design","pre_code_check","readiness"]}
+
+### S6c registry: change enforcement on irreversible guard (scope=<none>)
+$ fm-guard-readiness.py check --auto --json ...
+exit=1
+{"ok":false,"in_scope":true,"reason":["readiness.json unavailable or invalid: /Users/charlesabrooker/tmp/fm-live-gate.YUpvyb/r3/rec/readiness.json"],"input_digests":["case_plan","case_plan_sha","config","design","pre_code_check","readiness"]}
+
+### S6d registry: add tier-A guard (scope=<none>)
+$ fm-guard-readiness.py check --auto --json ...
+exit=1
+{"ok":false,"in_scope":true,"reason":["readiness.json unavailable or invalid: /Users/charlesabrooker/tmp/fm-live-gate.YUpvyb/r4/rec/readiness.json"],"input_digests":["case_plan","case_plan_sha","config","design","pre_code_check","readiness"]}
+
+### S6e registry: whole-file deletion with Strict base (scope=<none>)
+$ fm-guard-readiness.py check --auto --json ...
+exit=1
+{"ok":false,"in_scope":true,"reason":["readiness.json unavailable or invalid: /Users/charlesabrooker/tmp/fm-live-gate.YUpvyb/r5/rec/readiness.json"],"input_digests":["case_plan","case_plan_sha","config","design","pre_code_check","readiness"]}
+
+### S6f registry: unparseable base (duplicate keys) (scope=<none>)
+$ fm-guard-readiness.py check --auto --json ...
+exit=1
+{"ok":false,"in_scope":true,"reason":["base docs/guards/registry.json at merge-base could not be parsed as strict JSON"],"input_digests":["readiness"]}
+
+### S6g registry downgrade while exempt-p12 (scope=exempt-p12)
+$ fm-guard-readiness.py check --auto --json ...
+exit=0
+{"ok":true,"in_scope":false,"reason":[],"input_digests":[]}
+
+### S6h registry downgrade while scope=standard (scope=standard)
+$ fm-guard-readiness.py check --auto --json ...
+exit=1
+{"ok":false,"in_scope":true,"reason":["conflicting scope: guard_design_scope declares standard while diff adds, modifies, or deletes an irreversible or tier-A guard in docs/guards/registry.json"],"input_digests":["readiness"]}

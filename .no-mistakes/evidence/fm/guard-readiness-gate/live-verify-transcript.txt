@@ -1,0 +1,48 @@
+
+### V1 Strict task, independent PASS, no readiness files
+meta: guard_design_scope=strict 
+$ fm-review-record.py verify --pr ... --task task-x1 --json
+exit=1
+{"ok":false,"error":"guard readiness gate failed: readiness.json unavailable or invalid: /Users/charlesabrooker/tmp/fm-live-verify.apTgJ7/v1/home/data/task-x1/readiness.json","basis":null}
+
+### V2 Strict task with valid readiness record
+meta: guard_design_scope=strict 
+$ fm-review-record.py verify --pr ... --task task-x1 --json
+exit=0
+{"ok":true,"error":null,"basis":"independent-review"}
+
+### V3 Strict task, pre-code-check Verdict BLOCKED
+meta: guard_design_scope=strict 
+$ fm-review-record.py verify --pr ... --task task-x1 --json
+exit=1
+{"ok":false,"error":"guard readiness gate failed: pre-code-check.md has invalid or conflicting Verdict headers: ['BLOCKED']","basis":null}
+
+### V4 exempt-p12 task, no readiness files (P12 zero delay)
+meta: guard_design_scope=exempt-p12 
+$ fm-review-record.py verify --pr ... --task task-x1 --json
+exit=0
+{"ok":true,"error":null,"basis":"independent-review"}
+
+### V5 task meta has strict then exempt-p12 (last-wins attempt)
+meta: guard_design_scope=strict guard_design_scope=exempt-p12 
+$ fm-review-record.py verify --pr ... --task task-x1 --json
+exit=1
+{"ok":false,"error":"guard readiness gate failed: task metadata /Users/charlesabrooker/tmp/fm-live-verify.apTgJ7/v5/home/state/task-x1.meta has duplicate or conflicting guard_design_scope entries","basis":null}
+
+### V6 task meta has exempt-p12 then blank scope
+meta: guard_design_scope=exempt-p12 guard_design_scope= 
+$ fm-review-record.py verify --pr ... --task task-x1 --json
+exit=1
+{"ok":false,"error":"guard readiness gate failed: task metadata /Users/charlesabrooker/tmp/fm-live-verify.apTgJ7/v6/home/state/task-x1.meta has duplicate or conflicting guard_design_scope entries","basis":null}
+
+### V7 standard task, no registry change
+meta: guard_design_scope=standard 
+$ fm-review-record.py verify --pr ... --task task-x1 --json
+exit=0
+{"ok":true,"error":null,"basis":"independent-review"}
+
+### V8 no scope meta, readiness.json present, case-plan.sha256 missing
+meta: 
+$ fm-review-record.py verify --pr ... --task task-x1 --json
+exit=1
+{"ok":false,"error":"guard readiness gate failed: case-plan.sha256 unavailable: /Users/charlesabrooker/tmp/fm-live-verify.apTgJ7/v8/home/data/task-x1/case-plan.sha256","basis":null}

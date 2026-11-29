@@ -1,0 +1,29 @@
+
+### R1 this PR's own diff (51bb88aec6f84d13fbe346c899c1700524e9e144..e57f2e122199b520642a5bd5f020f1cf462f4725), no scope, empty record dir (PR adds irreversible guard-readiness-gate)
+exit=1
+{"ok":false,"in_scope":true,"reason":["readiness.json unavailable or invalid: /Users/charlesabrooker/tmp/fm-live-reg.0d6Thi/emptyrec/readiness.json"]}
+
+### R2 same diff with scope=exempt-p12
+exit=0
+{"ok":true,"in_scope":false,"reason":[]}
+(real irreversible guard used: merge-unproved-outcome; registry guards=194)
+
+### R3 real registry: sites[0].count bump on merge-unproved-outcome (routine)
+exit=0
+{"ok":true,"in_scope":false,"reason":[]}
+
+### R4 real registry: append a sites entry on merge-unproved-outcome (routine)
+exit=0
+{"ok":true,"in_scope":false,"reason":[]}
+
+### R5 real registry: change decision on merge-unproved-outcome (contract)
+exit=1
+{"ok":false,"in_scope":true,"reason":["readiness.json unavailable or invalid: /Users/charlesabrooker/tmp/fm-live-reg.0d6Thi/emptyrec/readiness.json"]}
+
+### R6 real registry: downgrade merge-unproved-outcome to reversible tier C
+exit=1
+{"ok":false,"in_scope":true,"reason":["readiness.json unavailable or invalid: /Users/charlesabrooker/tmp/fm-live-reg.0d6Thi/emptyrec/readiness.json"]}
+
+### R7 real registry: delete merge-unproved-outcome
+exit=1
+{"ok":false,"in_scope":true,"reason":["readiness.json unavailable or invalid: /Users/charlesabrooker/tmp/fm-live-reg.0d6Thi/emptyrec/readiness.json"]}
