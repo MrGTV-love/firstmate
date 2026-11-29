@@ -1,0 +1,98 @@
+{"method": "conversations.open", "recipient": "U0TESTOWNER", "channel": "D0123456789"}
+{"method": "conversations.history", "recipient": "U0TESTOWNER", "channel": "D0123456789", "thread_ts": null, "cursor": 0, "oldest": null, "latest": null, "limit": 1}
+{"method": "conversations.open", "recipient": "U0SYNTHSEC1", "channel": "D0SECONDDM1"}
+{"method": "conversations.history", "recipient": "U0TESTOWNER", "channel": "D0SECONDDM1", "thread_ts": null, "cursor": 0, "oldest": null, "latest": null, "limit": 1}
+{"method": "conversations.open", "recipient": "U0TESTOWNER", "channel": "D0123456789"}
+{"method": "conversations.history", "recipient": "U0TESTOWNER", "channel": "D0123456789", "thread_ts": null, "cursor": 0, "oldest": null, "latest": null, "limit": 100}
+{"method": "chat.postMessage", "recipient": "U0TESTOWNER", "channel": "D0123456789", "thread_ts": null, "ts": "900.000001", "text": "Task: owner-call\nDecision: Owner private decision\nQuestion: OWNER-PRIVATE-QUESTION choose the release\nOptions:\n1. Ship it (ship) - Deploy now\n2. Wait (wait) - Hold\nTap a number reaction or type the option number in this thread.\nIf you both tap and type: disagreement records neither answer."}
+{"method": "reactions.add", "recipient": "U0TESTOWNER", "channel": "D0123456789", "ts": "900.000001", "name": "one"}
+{"method": "reactions.add", "recipient": "U0TESTOWNER", "channel": "D0123456789", "ts": "900.000001", "name": "two"}
+{"method": "conversations.replies", "recipient": "U0TESTOWNER", "channel": "D0123456789", "thread_ts": "900.000001", "cursor": 0, "oldest": null, "latest": null, "limit": 100}
+{"method": "reactions.get", "recipient": "U0TESTOWNER", "channel": "D0123456789", "ts": "900.000001"}
+{"method": "conversations.history", "recipient": "U0TESTOWNER", "channel": "D0123456789", "thread_ts": null, "cursor": 0, "oldest": "100.000100", "latest": null, "limit": 200}
+{"method": "conversations.open", "recipient": "U0SYNTHSEC1", "channel": "D0SECONDDM1"}
+{"method": "conversations.history", "recipient": "U0TESTOWNER", "channel": "D0SECONDDM1", "thread_ts": null, "cursor": 0, "oldest": "100.000200", "latest": null, "limit": 200}
+{"method": "conversations.replies", "recipient": "U0TESTOWNER", "channel": "D0123456789", "thread_ts": "900.000001", "cursor": 0, "oldest": null, "latest": null, "limit": 100}
+{"method": "reactions.get", "recipient": "U0TESTOWNER", "channel": "D0123456789", "ts": "900.000001"}
+{"method": "conversations.open", "recipient": "U0TESTOWNER", "channel": "D0123456789"}
+{"method": "conversations.history", "recipient": "U0TESTOWNER", "channel": "D0123456789", "thread_ts": null, "cursor": 0, "oldest": "900.000001", "latest": null, "limit": 200}
+{"method": "conversations.replies", "recipient": "U0TESTOWNER", "channel": "D0123456789", "thread_ts": "2000.000100", "cursor": 0, "oldest": null, "latest": null, "limit": 100}
+{"method": "chat.postMessage", "recipient": "U0TESTOWNER", "channel": "D0123456789", "thread_ts": "2000.000100", "ts": "901.000001", "text": "Request received. Firstmate has been notified; any change is confirmed in the terminal chat first."}
+{"method": "conversations.open", "recipient": "U0SYNTHSEC1", "channel": "D0SECONDDM1"}
+{"method": "conversations.history", "recipient": "U0TESTOWNER", "channel": "D0SECONDDM1", "thread_ts": null, "cursor": 0, "oldest": "100.000200", "latest": null, "limit": 200}
+{"method": "chat.postMessage", "recipient": "U0TESTOWNER", "channel": "D0SECONDDM1", "thread_ts": "2000.000200", "ts": "902.000001", "text": "Request received. Firstmate has been notified; any change is confirmed in the terminal chat first."}
+{"method": "conversations.replies", "recipient": "U0TESTOWNER", "channel": "D0123456789", "thread_ts": "900.000001", "cursor": 0, "oldest": null, "latest": null, "limit": 100}
+{"method": "reactions.get", "recipient": "U0TESTOWNER", "channel": "D0123456789", "ts": "900.000001"}
+{"method": "conversations.open", "recipient": "U0TESTOWNER", "channel": "D0123456789"}
+{"method": "conversations.replies", "recipient": "U0TESTOWNER", "channel": "D0123456789", "thread_ts": "2000.000100", "cursor": 0, "oldest": "2000.000100", "latest": null, "limit": 100}
+{"method": "conversations.history", "recipient": "U0TESTOWNER", "channel": "D0123456789", "thread_ts": null, "cursor": 0, "oldest": "2000.000100", "latest": null, "limit": 200}
+{"method": "conversations.open", "recipient": "U0SYNTHSEC1", "channel": "D0SECONDDM1"}
+{"method": "conversations.replies", "recipient": "U0TESTOWNER", "channel": "D0SECONDDM1", "thread_ts": "2000.000200", "cursor": 0, "oldest": "2000.000200", "latest": null, "limit": 100}
+{"method": "conversations.history", "recipient": "U0TESTOWNER", "channel": "D0SECONDDM1", "thread_ts": null, "cursor": 0, "oldest": "2000.000200", "latest": null, "limit": 200}
+{"method": "conversations.open", "recipient": "U0SYNTHSEC1", "channel": "D0SECONDDM1"}
+{"method": "conversations.replies", "recipient": "U0TESTOWNER", "channel": "D0SECONDDM1", "thread_ts": "2000.000200", "cursor": 0, "oldest": null, "latest": null, "limit": 100}
+{"method": "conversations.open", "recipient": "U0SYNTHSEC1", "channel": "D0SECONDDM1"}
+{"method": "conversations.replies", "recipient": "U0TESTOWNER", "channel": "D0SECONDDM1", "thread_ts": "2000.000200", "cursor": 0, "oldest": null, "latest": null, "limit": 100}
+{"method": "chat.postMessage", "recipient": "U0TESTOWNER", "channel": "D0SECONDDM1", "thread_ts": "2000.000200", "ts": "903.000001", "text": "The release is on track for Friday; two PRs remain in review."}
+{"method": "conversations.open", "recipient": "U0SYNTHSEC1", "channel": "D0SECONDDM1"}
+{"method": "conversations.replies", "recipient": "U0TESTOWNER", "channel": "D0SECONDDM1", "thread_ts": "2000.000200", "cursor": 0, "oldest": null, "latest": null, "limit": 100}
+{"method": "conversations.replies", "recipient": "U0TESTOWNER", "channel": "D0123456789", "thread_ts": "900.000001", "cursor": 0, "oldest": null, "latest": null, "limit": 100}
+{"method": "reactions.get", "recipient": "U0TESTOWNER", "channel": "D0123456789", "ts": "900.000001"}
+{"method": "conversations.open", "recipient": "U0TESTOWNER", "channel": "D0123456789"}
+{"method": "conversations.replies", "recipient": "U0TESTOWNER", "channel": "D0123456789", "thread_ts": "2000.000100", "cursor": 0, "oldest": "2000.000100", "latest": null, "limit": 100}
+{"method": "conversations.history", "recipient": "U0TESTOWNER", "channel": "D0123456789", "thread_ts": null, "cursor": 0, "oldest": "2000.000100", "latest": null, "limit": 200}
+{"method": "conversations.open", "recipient": "U0SYNTHSEC1", "channel": "D0SECONDDM1"}
+{"method": "conversations.replies", "recipient": "U0TESTOWNER", "channel": "D0SECONDDM1", "thread_ts": "2000.000200", "cursor": 0, "oldest": "2000.000200", "latest": null, "limit": 100}
+{"method": "conversations.history", "recipient": "U0TESTOWNER", "channel": "D0SECONDDM1", "thread_ts": null, "cursor": 0, "oldest": "2000.000200", "latest": null, "limit": 200}
+{"method": "chat.postMessage", "recipient": "U0TESTOWNER", "channel": "D0SECONDDM1", "thread_ts": "2000.000300", "ts": "904.000001", "text": "Request received. Firstmate has been notified; any change is confirmed in the terminal chat first."}
+{"method": "conversations.replies", "recipient": "U0TESTOWNER", "channel": "D0123456789", "thread_ts": "900.000001", "cursor": 0, "oldest": null, "latest": null, "limit": 100}
+{"method": "reactions.get", "recipient": "U0TESTOWNER", "channel": "D0123456789", "ts": "900.000001"}
+{"method": "conversations.open", "recipient": "U0TESTOWNER", "channel": "D0123456789"}
+{"method": "conversations.replies", "recipient": "U0TESTOWNER", "channel": "D0123456789", "thread_ts": "2000.000100", "cursor": 0, "oldest": "2000.000100", "latest": null, "limit": 100}
+{"method": "conversations.history", "recipient": "U0TESTOWNER", "channel": "D0123456789", "thread_ts": null, "cursor": 0, "oldest": "2000.000100", "latest": null, "limit": 200}
+{"method": "conversations.open", "recipient": "U0SYNTHSEC1", "channel": "D0SECONDDM1"}
+{"method": "conversations.replies", "recipient": "U0TESTOWNER", "channel": "D0SECONDDM1", "thread_ts": "2000.000200", "cursor": 0, "oldest": "2000.000310", "latest": null, "limit": 100}
+{"method": "conversations.history", "recipient": "U0TESTOWNER", "channel": "D0SECONDDM1", "thread_ts": null, "cursor": 0, "oldest": "2000.000300", "latest": null, "limit": 200}
+{"method": "conversations.replies", "recipient": "U0TESTOWNER", "channel": "D0SECONDDM1", "thread_ts": "2000.000300", "cursor": 0, "oldest": "2000.000300", "latest": null, "limit": 100}
+{"method": "conversations.replies", "recipient": "U0TESTOWNER", "channel": "D0123456789", "thread_ts": "900.000001", "cursor": 0, "oldest": null, "latest": null, "limit": 100}
+{"method": "reactions.get", "recipient": "U0TESTOWNER", "channel": "D0123456789", "ts": "900.000001"}
+{"method": "conversations.open", "recipient": "U0TESTOWNER", "channel": "D0123456789"}
+{"method": "conversations.replies", "recipient": "U0TESTOWNER", "channel": "D0123456789", "thread_ts": "2000.000100", "cursor": 0, "oldest": "2000.000100", "latest": null, "limit": 100}
+{"method": "conversations.history", "recipient": "U0TESTOWNER", "channel": "D0123456789", "thread_ts": null, "cursor": 0, "oldest": "2000.000100", "latest": null, "limit": 200}
+{"method": "conversations.open", "recipient": "U0SYNTHSEC1", "channel": "D0SECONDDM1"}
+{"method": "conversations.replies", "recipient": "U0TESTOWNER", "channel": "D0SECONDDM1", "thread_ts": "2000.000200", "cursor": 0, "oldest": "2000.000310", "latest": null, "limit": 100}
+{"method": "conversations.replies", "recipient": "U0TESTOWNER", "channel": "D0SECONDDM1", "thread_ts": "2000.000300", "cursor": 0, "oldest": "2000.000300", "latest": null, "limit": 100}
+{"method": "conversations.history", "recipient": "U0TESTOWNER", "channel": "D0SECONDDM1", "thread_ts": null, "cursor": 0, "oldest": "2000.000300", "latest": null, "limit": 200}
+{"method": "conversations.open", "recipient": "U0SYNTHSEC1", "channel": "D0SECONDDM1"}
+{"method": "conversations.replies", "recipient": "U0TESTOWNER", "channel": "D0SECONDDM1", "thread_ts": "2000.000300", "cursor": 0, "oldest": null, "latest": null, "limit": 100}
+{"method": "conversations.open", "recipient": "U0SYNTHSEC1", "channel": "D0SECONDDM1"}
+{"method": "conversations.replies", "recipient": "U0TESTOWNER", "channel": "D0SECONDDM1", "thread_ts": "2000.000300", "cursor": 0, "oldest": null, "latest": null, "limit": 100}
+{"method": "conversations.open", "recipient": "U0SYNTHSEC1", "channel": "D0SECONDDM1"}
+{"method": "conversations.replies", "recipient": "U0TESTOWNER", "channel": "D0SECONDDM1", "thread_ts": "2000.000300", "cursor": 0, "oldest": null, "latest": null, "limit": 100}
+{"method": "conversations.open", "recipient": "U0SYNTHSEC1", "channel": "D0SECONDDM1"}
+{"method": "conversations.replies", "recipient": "U0TESTOWNER", "channel": "D0SECONDDM1", "thread_ts": "2000.000200", "cursor": 0, "oldest": null, "latest": null, "limit": 100}
+{"method": "conversations.replies", "recipient": "U0TESTOWNER", "channel": "D0123456789", "thread_ts": "900.000001", "cursor": 0, "oldest": null, "latest": null, "limit": 100}
+{"method": "reactions.get", "recipient": "U0TESTOWNER", "channel": "D0123456789", "ts": "900.000001"}
+{"method": "conversations.open", "recipient": "U0TESTOWNER", "channel": "D0123456789"}
+{"method": "conversations.replies", "recipient": "U0TESTOWNER", "channel": "D0123456789", "thread_ts": "2000.000100", "cursor": 0, "oldest": "2000.000100", "latest": null, "limit": 100}
+{"method": "conversations.history", "recipient": "U0TESTOWNER", "channel": "D0123456789", "thread_ts": null, "cursor": 0, "oldest": "2000.000100", "latest": null, "limit": 200}
+{"method": "conversations.replies", "recipient": "U0TESTOWNER", "channel": "D0123456789", "thread_ts": "900.000001", "cursor": 0, "oldest": null, "latest": null, "limit": 100}
+{"method": "reactions.get", "recipient": "U0TESTOWNER", "channel": "D0123456789", "ts": "900.000001"}
+{"method": "conversations.open", "recipient": "U0TESTOWNER", "channel": "D0123456789"}
+{"method": "conversations.replies", "recipient": "U0TESTOWNER", "channel": "D0123456789", "thread_ts": "2000.000100", "cursor": 0, "oldest": "2000.000100", "latest": null, "limit": 100}
+{"method": "conversations.history", "recipient": "U0TESTOWNER", "channel": "D0123456789", "thread_ts": null, "cursor": 0, "oldest": "2000.000100", "latest": null, "limit": 200}
+{"method": "conversations.open", "recipient": "U0REPLACED1", "channel": "D0REPLACED1"}
+{"method": "conversations.history", "recipient": "U0TESTOWNER", "channel": "D0REPLACED1", "thread_ts": null, "cursor": 0, "oldest": "2000.000099", "latest": null, "limit": 200}
+{"method": "conversations.replies", "recipient": "U0TESTOWNER", "channel": "D0123456789", "thread_ts": "900.000001", "cursor": 0, "oldest": null, "latest": null, "limit": 100}
+{"method": "reactions.get", "recipient": "U0TESTOWNER", "channel": "D0123456789", "ts": "900.000001"}
+{"method": "conversations.open", "recipient": "U0TESTOWNER", "channel": "D0123456789"}
+{"method": "conversations.replies", "recipient": "U0TESTOWNER", "channel": "D0123456789", "thread_ts": "2000.000100", "cursor": 0, "oldest": "2000.000100", "latest": null, "limit": 100}
+{"method": "conversations.history", "recipient": "U0TESTOWNER", "channel": "D0123456789", "thread_ts": null, "cursor": 0, "oldest": "2000.000100", "latest": null, "limit": 200}
+{"method": "conversations.open", "recipient": "U0SYNTHSEC1", "channel": "D0SECONDDM1"}
+{"method": "conversations.history", "recipient": "U0TESTOWNER", "channel": "D0SECONDDM1", "thread_ts": null, "cursor": 0, "oldest": "2000.000300", "latest": null, "limit": 200}
+{"method": "chat.postMessage", "recipient": "U0TESTOWNER", "channel": "D0SECONDDM1", "thread_ts": "2000.000500", "ts": "905.000001", "text": "Request received. Firstmate has been notified; any change is confirmed in the terminal chat first."}
+{"method": "conversations.open", "recipient": "U0SYNTHSEC1", "channel": "D0SECONDDM1"}
+{"method": "conversations.replies", "recipient": "U0TESTOWNER", "channel": "D0SECONDDM1", "thread_ts": "2000.000500", "cursor": 0, "oldest": null, "latest": null, "limit": 100}
+{"method": "conversations.open", "recipient": "U0SYNTHSEC1", "channel": "D0SECONDDM1"}
+{"method": "conversations.replies", "recipient": "U0TESTOWNER", "channel": "D0SECONDDM1", "thread_ts": "2000.000500", "cursor": 0, "oldest": null, "latest": null, "limit": 100}
+{"method": "chat.postMessage", "recipient": "U0TESTOWNER", "channel": "D0SECONDDM1", "thread_ts": "2000.000500", "ts": "906.000001", "text": "Proven-non-send answer."}

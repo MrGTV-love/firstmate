@@ -1,0 +1,15 @@
+trial 1 04:46:25 load averages: 53.46 54.70 60.28
+ok - the checks of one sweep share one sweep token and the next sweep gets a new one
+trial 1 rc=0
+trial 2 04:46:38 load averages: 50.29 53.98 59.96
+ok - the checks of one sweep share one sweep token and the next sweep gets a new one
+trial 2 rc=0
+trial 3 04:46:51 load averages: 45.60 52.77 59.42
+ok - the checks of one sweep share one sweep token and the next sweep gets a new one
+trial 3 rc=0
+trial 4 04:47:04 load averages: 49.43 53.33 59.54
+ok - the checks of one sweep share one sweep token and the next sweep gets a new one
+trial 4 rc=0
+trial 5 04:47:17 load averages: 51.65 53.64 59.54
+ok - the checks of one sweep share one sweep token and the next sweep gets a new one
+trial 5 rc=0

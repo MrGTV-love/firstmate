@@ -1,0 +1,63 @@
+# Diagnostic only (not the PR test). Blocks 1-2 ran outside the test's environment, so unrelated watcher wakes (open-loop-ledger, memory-health) ended them early; they are not evidence either way. Block 3 ran in the PR test's own environment (tests/wake-helpers.sh) and is the comparison.
+# --- block 1: plain environment
+bound=8s exit=124 checkpoint_start=1795947081.87 checkpoint_end=1795947090.24 out=[checkpoint: no actionable wake within 8s ]
+  a-sweep 54053.1795947085.18474 at +4.18s
+  b-sweep 54053.1795947085.18474 at +5.02s
+bound=20s exit=0 checkpoint_start=1795947090.60 checkpoint_end=1795947097.63 out=[check: open-loop-ledger (1 overdue assigned obligations; read state/open-loops.json) ]
+  a-sweep 72798.1795947093.1136 at +3.71s
+  b-sweep 72798.1795947093.1136 at +4.16s
+bound=20s exit=0 checkpoint_start=1795947098.07 checkpoint_end=1795947105.87 out=[check: open-loop-ledger (1 overdue assigned obligations; read state/open-loops.json) ]
+  a-sweep 87801.1795947101.12523 at +4.24s
+  b-sweep 87801.1795947101.12523 at +5.20s
+# open-loop ledger helper replaced by /usr/bin/true for the diagnostic only; load: 79.98 82.78 74.16
+bound=20s exit=0 checkpoint_start=1795947138.77 checkpoint_end=1795947145.89 out=[check: memory-health: the non-fleet RSS alarm is uncalibrated (no baseline at /Users/charlesabrooker/tmp/fm-diag-sweep.cbDQqx/home/state/.memory-baseline.json); admission is unaffected. Record healthy readings, then read fm-mem-guard.sh --help before running its baseline command in /Users/charlesabrooker/tmp/fm-diag-sweep.cbDQqx/home. ]
+  a-sweep 74139.1795947142.24925 at +4.04s
+  b-sweep 74139.1795947142.24925 at +4.75s
+bound=20s exit=0 checkpoint_start=1795947147.18 checkpoint_end=1795947155.60 out=[check: memory-health: the non-fleet RSS alarm is uncalibrated (no baseline at /Users/charlesabrooker/tmp/fm-diag-sweep.4feMl8/home/state/.memory-baseline.json); admission is unaffected. Record healthy readings, then read fm-mem-guard.sh --help before running its baseline command in /Users/charlesabrooker/tmp/fm-diag-sweep.4feMl8/home. ]
+  a-sweep 91656.1795947150.8589 at +4.22s
+  b-sweep 91656.1795947150.8589 at +5.84s
+bound=20s exit=0 checkpoint_start=1795947155.96 checkpoint_end=1795947163.52 out=[check: memory-health: the non-fleet RSS alarm is uncalibrated (no baseline at /Users/charlesabrooker/tmp/fm-diag-sweep.mXurYT/home/state/.memory-baseline.json); admission is unaffected. Record healthy readings, then read fm-mem-guard.sh --help before running its baseline command in /Users/charlesabrooker/tmp/fm-diag-sweep.mXurYT/home. ]
+  a-sweep 15107.1795947160.15252 at +4.93s
+  b-sweep 15107.1795947160.15252 at +5.45s
+bound=8s exit=0 checkpoint_start=1795947164.22 checkpoint_end=1795947170.85 out=[check: memory-health: the non-fleet RSS alarm is uncalibrated (no baseline at /Users/charlesabrooker/tmp/fm-diag-sweep.kvVbLz/home/state/.memory-baseline.json); admission is unaffected. Record healthy readings, then read fm-mem-guard.sh --help before running its baseline command in /Users/charlesabrooker/tmp/fm-diag-sweep.kvVbLz/home. ]
+  a-sweep 32315.1795947167.28522 at +4.07s
+  b-sweep 32315.1795947167.28522 at +4.67s
+bound=8s exit=0 checkpoint_start=1795947171.65 checkpoint_end=1795947178.86 out=[check: memory-health: the non-fleet RSS alarm is uncalibrated (no baseline at /Users/charlesabrooker/tmp/fm-diag-sweep.CFVFwS/home/state/.memory-baseline.json); admission is unaffected. Record healthy readings, then read fm-mem-guard.sh --help before running its baseline command in /Users/charlesabrooker/tmp/fm-diag-sweep.CFVFwS/home. ]
+  a-sweep 48609.1795947175.217 at +4.13s
+  b-sweep 48609.1795947175.217 at +5.32s
+bound=8s exit=0 checkpoint_start=1795947179.69 checkpoint_end=1795947187.49 out=[check: memory-health: the non-fleet RSS alarm is uncalibrated (no baseline at /Users/charlesabrooker/tmp/fm-diag-sweep.Urh1BM/home/state/.memory-baseline.json); admission is unaffected. Record healthy readings, then read fm-mem-guard.sh --help before running its baseline command in /Users/charlesabrooker/tmp/fm-diag-sweep.Urh1BM/home. ]
+  a-sweep 68532.1795947184.5773 at +5.23s
+  b-sweep 68532.1795947184.5773 at +5.69s
+# load after: 80.29 82.81 74.69
+# --- rerun in the PR test's own environment (tests/wake-helpers.sh); load: 80.18 82.62 74.81
+bound=20s exit=124 checkpoint_start=1795947209.40 checkpoint_end=1795947230.18 out=[checkpoint: no actionable wake within 20s ]
+  a-sweep 36161.1795947212.15258 at +3.62s
+  b-sweep 36161.1795947212.15258 at +4.26s
+  a-sweep 36161.1795947216.6721 at +7.02s
+  b-sweep 36161.1795947216.6721 at +7.47s
+bound=20s exit=124 checkpoint_start=1795947234.72 checkpoint_end=1795947255.08 out=[checkpoint: no actionable wake within 20s ]
+  a-sweep 95088.1795947237.30852 at +3.67s
+  b-sweep 95088.1795947237.30852 at +4.30s
+  a-sweep 95088.1795947241.1172 at +7.05s
+  b-sweep 95088.1795947241.1172 at +8.75s
+bound=20s exit=124 checkpoint_start=1795947260.25 checkpoint_end=1795947280.57 out=[checkpoint: no actionable wake within 20s ]
+  a-sweep 57333.1795947262.5244 at +3.40s
+  b-sweep 57333.1795947262.5244 at +4.52s
+  a-sweep 57333.1795947267.4372 at +7.53s
+  b-sweep 57333.1795947267.4372 at +9.29s
+bound=8s exit=124 checkpoint_start=1795947285.15 checkpoint_end=1795947293.47 out=[checkpoint: no actionable wake within 8s ]
+  a-sweep 19705.1795947287.24682 at +3.33s
+  b-sweep 19705.1795947287.24682 at +3.84s
+  a-sweep 19705.1795947291.13068 at +7.13s
+  b-sweep 19705.1795947291.13068 at +7.62s
+bound=8s exit=124 checkpoint_start=1795947298.00 checkpoint_end=1795947306.32 out=[checkpoint: no actionable wake within 8s ]
+  a-sweep 52043.1795947300.4728 at +3.37s
+  b-sweep 52043.1795947300.4728 at +3.87s
+  a-sweep 52043.1795947304.8799 at +7.22s
+  b-sweep 52043.1795947304.8799 at +7.73s
+bound=8s exit=124 checkpoint_start=1795947310.82 checkpoint_end=1795947319.13 out=[checkpoint: no actionable wake within 8s ]
+  a-sweep 85120.1795947313.5199 at +3.15s
+  b-sweep 85120.1795947313.5199 at +3.98s
+  a-sweep 85120.1795947317.8638 at +6.92s
+  b-sweep 85120.1795947317.8638 at +7.40s
+# load after: 78.11 81.08 75.19

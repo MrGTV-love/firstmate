@@ -1,0 +1,12 @@
+Sun Nov 29 04:23:15 CST 2026
+test_a_binding_answer_seen_only_after_the_deadline_allows_nothing (fm_slack_watch_test.BoundedBindingChildDeadlineTest.test_a_binding_answer_seen_only_after_the_deadline_allows_nothing) ... ok
+test_a_slow_binding_child_is_ended_at_the_deadline_counted_from_before_its_launch (fm_slack_watch_test.BoundedBindingChildDeadlineTest.test_a_slow_binding_child_is_ended_at_the_deadline_counted_from_before_its_launch) ... ok
+test_a_timely_binding_answer_after_a_slow_launch_is_still_used (fm_slack_watch_test.BoundedBindingChildDeadlineTest.test_a_timely_binding_answer_after_a_slow_launch_is_still_used) ... ok
+test_m3345_2_a_slow_binding_check_at_their_final_print_ends_at_their_deadline_and_the_line_is_kept (fm_slack_watch_test.Round9Findings.test_m3345_2_a_slow_binding_check_at_their_final_print_ends_at_their_deadline_and_the_line_is_kept) ... ok
+test_m3345_2_a_slow_binding_check_inside_their_pass_ends_at_their_deadline_with_nothing_posted_and_the_request_is_posted_once_later (fm_slack_watch_test.Round9Findings.test_m3345_2_a_slow_binding_check_inside_their_pass_ends_at_their_deadline_with_nothing_posted_and_the_request_is_posted_once_later) ... ok
+
+----------------------------------------------------------------------
+Ran 5 tests in 59.408s
+
+OK
+rc=0

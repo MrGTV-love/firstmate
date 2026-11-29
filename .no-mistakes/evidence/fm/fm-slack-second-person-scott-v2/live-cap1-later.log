@@ -1,0 +1,7 @@
+sweep 0 owner_history_503=no their_history_503=no rc=0/0 owner_woken=1 second_woken=0 transport_failure_lines=0 turn_after=second
+sweep 1 owner_history_503=yes their_history_503=no rc=0/0 owner_woken=0 second_woken=1 transport_failure_lines=0 turn_after=owner
+sweep 2 owner_history_503=yes their_history_503=no rc=0/0 owner_woken=0 second_woken=0 transport_failure_lines=1 turn_after=second
+sweep 3 owner_history_503=yes their_history_503=no rc=0/0 owner_woken=0 second_woken=1 transport_failure_lines=0 turn_after=owner
+sweep 4 owner_history_503=yes their_history_503=no rc=0/0 owner_woken=0 second_woken=0 transport_failure_lines=1 turn_after=second
+sweep 5 owner_history_503=yes their_history_503=no rc=0/0 owner_woken=0 second_woken=1 transport_failure_lines=0 turn_after=owner
+RESULT variant=later (owner's own read fails: the metric is the healthy second person) second_woken_per_sweep=[ 0 1 0 1 0 1 ] two_consecutive_sweeps_without_second=0

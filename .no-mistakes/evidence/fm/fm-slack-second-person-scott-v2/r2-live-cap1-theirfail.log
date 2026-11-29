@@ -1,0 +1,10 @@
+Sun Nov 29 04:33:26 CST 2026
+ 4:33  up 3 days, 18:42, 1 user, load averages: 57.12 66.03 68.38
+sweep 0 owner_history_503=no their_history_503=no rc=0/0 owner_woken=1 second_woken=0 transport_failure_lines=0 turn_after=second
+sweep 1 owner_history_503=no their_history_503=yes rc=0/0 owner_woken=0 second_woken=0 transport_failure_lines=0 turn_after=owner
+sweep 2 owner_history_503=no their_history_503=yes rc=0/0 owner_woken=1 second_woken=0 transport_failure_lines=0 turn_after=second
+sweep 3 owner_history_503=no their_history_503=yes rc=0/0 owner_woken=0 second_woken=0 transport_failure_lines=0 turn_after=owner
+sweep 4 owner_history_503=no their_history_503=yes rc=0/0 owner_woken=1 second_woken=0 transport_failure_lines=0 turn_after=second
+sweep 5 owner_history_503=no their_history_503=yes rc=0/0 owner_woken=0 second_woken=0 transport_failure_lines=0 turn_after=owner
+RESULT variant=theirfail (their own read fails: the metric is the healthy owner) owner_woken_per_sweep=[ 1 0 1 0 1 0 ] two_consecutive_sweeps_without_owner=0
+rc=0

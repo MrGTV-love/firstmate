@@ -1,0 +1,19 @@
+trial 1 04:10:01 load: 97.74 84.70 73.23
+not ok - the checks of sweep 89147.1795947010.835 did not share its token: a-sweep 89147.1795947006.10381
+b-sweep 89147.1795947006.10381
+a-sweep 89147.1795947010.835
+trial 1 rc=1
+trial 2 04:10:13 load: 93.63 84.26 73.21
+not ok - the checks of sweep 14673.1795947023.13537 did not share its token: a-sweep 14673.1795947019.6648
+b-sweep 14673.1795947019.6648
+a-sweep 14673.1795947023.13537
+trial 2 rc=1
+trial 3 04:10:26 load: 93.50 84.71 73.56
+not ok - the checks of sweep 45732.1795947036.20311 did not share its token: a-sweep 45732.1795947032.11594
+b-sweep 45732.1795947032.11594
+a-sweep 45732.1795947036.20311
+trial 3 rc=1
+trial 4 04:10:39 load: 91.00 84.47 73.61
+not ok - two sweeps did not get two tokens: a-sweep 76777.1795947045.11535
+b-sweep 76777.1795947045.11535
+trial 4 rc=1

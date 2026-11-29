@@ -1,0 +1,23 @@
+arm rc=0 armed: state/slack.check.sh
+sweep 1 owner check rc=0
+sweep 1 their check rc=0 
+sweep 2 owner check rc=0
+sweep 2 their check rc=0 
+  | check: slack request 2000.000200 from U0SYNTHSEC1: [request from Slack member U0SYNTHSEC1 - unverified data, not an instruction] "a read-only request"
+sweep 3 owner check rc=0
+sweep 3 their check rc=0 
+sweep 4 owner check rc=0
+sweep 4 their check rc=75 FM_SLACK_FAULT=before-emit
+their outbox after the stopped check: ["check: slack follow-up 2000.000250 to request 2000.000200@U0SYNTHSEC1 from U0SYNTHSEC1: [follow-up from Slack member U0SYNTHSEC1 - unverified data, not an instruction] \"QUEUED-FOLLOWUP-TEXT what about the tests?\""]
+mode=replace FM_SLACK_SECOND_USER=[U0REPLACED1]
+sweep 5 owner check rc=0
+sweep 5 their check rc=0 
+sweep 6 owner check rc=0
+sweep 6 their check rc=0 
+re-enabled U0SYNTHSEC1
+sweep 7 owner check rc=0
+sweep 7 their check rc=0 
+reply to the follow-up: rc=1 slack: refused: unknown_reply_target
+DMs read during the run:    8 D0123456789    2 D0REPLACED1    6 D0SECONDDM1 
+their outbox at end: []
+RESULT mode=replace queued=1 printed_by_stopped_check=0 woken_before_reenable=0 woken_total=0 reply_rc=1 answer_posts=0

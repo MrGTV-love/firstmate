@@ -1,0 +1,7 @@
+Sun Nov 29 04:43:38 CST 2026
+ 4:43  up 3 days, 18:53, 1 user, load averages: 67.73 59.92 63.18
+ok - a queued wake is released before the second person's check, and the next run resumes that sweep at it with the same token
+ok - an owner turn longer than the check interval still resumes the released sweep at the second person's check
+ok - a resume record of another or ended session, or of a changed, re-armed or removed check, starts a new sweep
+ok - with ps refused the same session still resumes its released sweep at the second person's check
+rc=0
