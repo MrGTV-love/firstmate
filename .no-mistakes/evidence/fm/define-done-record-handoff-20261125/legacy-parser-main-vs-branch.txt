@@ -1,0 +1,48 @@
+=== main   p1-supporting-bullet-malformed-id  PLAN-BUILT (rc=0)
+    check: [task_dod_problem rc=1]
+=== branch p1-supporting-bullet-malformed-id  PLAN-BUILT (rc=0)
+    check: [task_dod_problem rc=1]
+=== main   p2-indented-next-item-header       PLAN-REFUSED (rc=1)
+    plan: error: verification plan refuses the task Definition Of Done: mandatory item C1 is missing Verify
+    plan: Each mandatory item starts its own line as `<ID> Source: ... Expected: ... Verify: ... Edge/negative: ... Evidence place: ... Authority: ...`, with an id matching `[A-Za-z][A-Za-z0-9_.-]*` that is unique within the section and every field nonempty; Authority is exactly agent, gate, or grader.
+    check: mandatory item C1 is missing Verify
+    check: [task_dod_problem rc=0]
+=== branch p2-indented-next-item-header       PLAN-REFUSED (rc=1)
+    plan: error: verification plan refuses the task Definition Of Done: mandatory item C1 is missing Verify
+    plan: Use the defining skill tiered schema or the Firstmate shape below.
+    plan: Each mandatory item starts its own line as `<ID> Source: ... Expected: ... Verify: ... Edge/negative: ... Evidence place: ... Authority: ...`, with an id matching `[A-Za-z][A-Za-z0-9_.-]*` that is unique within the section and every field nonempty; Authority is exactly agent, gate, or grader.
+    check: mandatory item C1 is missing Verify
+    check: [task_dod_problem rc=0]
+=== main   p3-prose-fills-empty-verify        PLAN-REFUSED (rc=1)
+    plan: error: verification plan refuses the task Definition Of Done: mandatory item C1 has an empty Verify
+    plan: Each mandatory item starts its own line as `<ID> Source: ... Expected: ... Verify: ... Edge/negative: ... Evidence place: ... Authority: ...`, with an id matching `[A-Za-z][A-Za-z0-9_.-]*` that is unique within the section and every field nonempty; Authority is exactly agent, gate, or grader.
+    check: mandatory item C1 has an empty Verify
+    check: [task_dod_problem rc=0]
+=== branch p3-prose-fills-empty-verify        PLAN-REFUSED (rc=1)
+    plan: error: verification plan refuses the task Definition Of Done: mandatory item C1 has an empty Verify
+    plan: Use the defining skill tiered schema or the Firstmate shape below.
+    plan: Each mandatory item starts its own line as `<ID> Source: ... Expected: ... Verify: ... Edge/negative: ... Evidence place: ... Authority: ...`, with an id matching `[A-Za-z][A-Za-z0-9_.-]*` that is unique within the section and every field nonempty; Authority is exactly agent, gate, or grader.
+    check: mandatory item C1 has an empty Verify
+    check: [task_dod_problem rc=0]
+=== main   p4-tiered-defining-skill           PLAN-REFUSED (rc=1)
+    plan: error: verification plan refuses the task Definition Of Done: ### Mandatory items is missing
+    plan: Each mandatory item starts its own line as `<ID> Source: ... Expected: ... Verify: ... Edge/negative: ... Evidence place: ... Authority: ...`, with an id matching `[A-Za-z][A-Za-z0-9_.-]*` that is unique within the section and every field nonempty; Authority is exactly agent, gate, or grader.
+    check: ### Mandatory items is missing
+    check: [task_dod_problem rc=0]
+=== branch p4-tiered-defining-skill           PLAN-BUILT (rc=0)
+    check: [task_dod_problem rc=1]
+=== main   p5-no-task-dod                     PLAN-BUILT (rc=0)
+    check: [task_dod_problem rc=1]
+=== branch p5-no-task-dod                     PLAN-REFUSED (rc=1)
+    plan: error: verification plan refuses <probe>/briefs/p5-no-task-dod.md: it has no ## Definition Of Done (task) section, so nothing grades this task; add the section with at least one mandatory item and its grading
+    check: [task_dod_problem rc=1]
+=== main   p6-two-dod-file-lines              PLAN-BUILT (rc=0)
+    check: [task_dod_problem rc=1]
+=== branch p6-two-dod-file-lines              PLAN-REFUSED (rc=1)
+    plan: error: verification plan refuses conflicting DoD files: <probe>/briefs/crit-a.md; <probe>/briefs/crit-b.md; resolve the adopted source
+    check: conflicting DoD files: <probe>/briefs/crit-a.md; <probe>/briefs/crit-b.md; resolve the adopted source
+    check: [task_dod_problem rc=0]
+=== main   p7-valid-legacy-item               PLAN-BUILT (rc=0)
+    check: [task_dod_problem rc=1]
+=== branch p7-valid-legacy-item               PLAN-BUILT (rc=0)
+    check: [task_dod_problem rc=1]

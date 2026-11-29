@@ -1,0 +1,8 @@
+## conflicting-pointer
+  readers dispatched: 0
+  merges: 0
+  state: held: review pack not built: contract source missing: the brief's Definition Of Done (conflicting DoD files: <case>/home/data/first-dod.md; <case>/home/data/second-dod.md; resolve the adopted source), a Definition Of Done (the brief's section, a DoD file it names, or dod/<task>.md)
+## single-pointer
+  readers dispatched: 1
+  merges: 1
+  state: merged https://github.com/example/repo/pull/9

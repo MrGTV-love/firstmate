@@ -1,0 +1,7 @@
+ok - fm-spawn: a leftover task Definition of Done placeholder is refused, a filled one proceeds
+ok - fm-spawn: the Definition of Done check reads the whole section and matches placeholders only where the scaffold puts them
+ok - fm-spawn: a DoD file line outside the task Definition of Done section is ignored
+ok - fm-spawn: a DoD file line inside the task section naming a finished criteria file is the only Definition of Done escape
+ok - fm-spawn: a review brief is refused while its record cannot be opened and dispatched once it can
+# all fm-task-delivery-dod tests passed
+bash tests/fm-task-delivery-dod.test.sh  36.04s user 33.59s system 61% cpu 1:53.02 total

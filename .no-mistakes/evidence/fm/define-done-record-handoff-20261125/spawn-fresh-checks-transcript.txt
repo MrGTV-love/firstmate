@@ -1,0 +1,58 @@
+## S-a: no-mistakes ship brief with no task DoD section (legacy)
+warning: task legacy-nm: <FM_HOME>/data/legacy-nm/brief.md has no ## Definition Of Done (task) section, so nothing grades this task; its no-mistakes run cannot build its verification plan until the section is added; spawning anyway
+warning: <FM_HOME>/data/legacy-nm/launch-brief.md records no ship branch; defaulting to legacy branch fm/legacy-nm
+launch-brief written: yes
+### plan builder on the same brief:
+error: verification plan refuses <FM_HOME>/data/legacy-nm/brief.md: it has no ## Definition Of Done (task) section, so nothing grades this task; add the section with at least one mandatory item and its grading
+{"guard":"claude-api-billing","decision":"allow"}
+{"guard":"disk-free-floor","decision":"allow"}
+{"guard":"gate-agent-containment","decision":"bypass"}
+{"guard":"guard-watcher-down-warning","decision":"bypass"}
+{"guard":"jev-egress-grant","decision":"allow"}
+{"guard":"spawn-brief-dod-placeholders","decision":"allow"}
+
+## S-b: direct-PR ship brief with no task DoD section (warning has no plan clause)
+warning: task legacy-dpr: <FM_HOME>/data/legacy-dpr/brief.md has no ## Definition Of Done (task) section, so nothing grades this task; spawning anyway
+warning: <FM_HOME>/data/legacy-dpr/launch-brief.md records no ship branch; defaulting to legacy branch fm/legacy-dpr
+
+## S-c: brief with two DoD file lines naming different files
+error: <FM_HOME>/data/dodfile-twins/brief.md cannot be dispatched; every input problem is listed once:
+  conflicting DoD files: <FM_HOME>/data/dodfile-twins/b.md; <FM_HOME>/data/dodfile-twins/a.md; resolve the adopted source
+error: repair: edit <FM_HOME>/data/dodfile-twins/brief.md and replace {TASK} and {FIRSTMATE_SPEC} in ## Captain's intent and ## Firstmate spec, fill every listed task Definition of Done token, or put an unfenced 'DoD file: <absolute path>' line inside ## Definition Of Done (task) naming a finished criteria file; bin/fm-brief.sh <task> <repo> --mode <mode> scaffolds a complete brief
+launch-brief written: no
+guard events:
+{"guard":"claude-api-billing","decision":"allow"}
+{"guard":"disk-free-floor","decision":"allow"}
+{"guard":"dod-file-directive-conflict","decision":"deny"}
+{"guard":"gate-agent-containment","decision":"bypass"}
+{"guard":"guard-watcher-down-warning","decision":"bypass"}
+
+## S-d: review scout whose record file was deleted after scaffold
+error: <FM_HOME>/data/review-gone/brief.md cannot be dispatched; every input problem is listed once:
+  Reviewed task record <FM_HOME>/data/reviewed/brief.md is not a readable file
+error: repair: edit <FM_HOME>/data/review-gone/brief.md and replace {TASK} and {FIRSTMATE_SPEC} in ## Captain's intent and ## Firstmate spec, fill every listed task Definition of Done token, or put an unfenced 'DoD file: <absolute path>' line inside ## Definition Of Done (task) naming a finished criteria file; bin/fm-brief.sh <task> <repo> --mode <mode> scaffolds a complete brief
+error: repair: a 'Reviewed task record: <absolute path>' line under ## Firstmate spec must name a readable, nonempty file, or read 'Reviewed task record: none' when the reviewed work has no task record; bin/fm-brief.sh <task> <repo> --review-of <task-id|none> writes the line
+launch-brief written: no
+guard events:
+{"guard":"claude-api-billing","decision":"allow"}
+{"guard":"disk-free-floor","decision":"allow"}
+{"guard":"gate-agent-containment","decision":"bypass"}
+{"guard":"guard-watcher-down-warning","decision":"bypass"}
+{"guard":"spawn-brief-review-record","decision":"deny"}
+### restore record and respawn:
+launch-brief written: yes
+Reviewed task record: <FM_HOME>/data/reviewed/brief.md
+guard events:
+{"guard":"claude-api-billing","decision":"allow"}
+{"guard":"disk-free-floor","decision":"allow"}
+{"guard":"gate-agent-containment","decision":"bypass"}
+{"guard":"guard-watcher-down-warning","decision":"bypass"}
+{"guard":"jev-egress-grant","decision":"allow"}
+{"guard":"spawn-brief-dod-placeholders","decision":"allow"}
+{"guard":"spawn-brief-review-record","decision":"allow"}
+
+## S-e: review scout with a relative record path
+error: <FM_HOME>/data/review-rel/brief.md cannot be dispatched; every input problem is listed once:
+  invalid Reviewed task record: data/reviewed/brief.md; it requires an absolute path or none
+error: repair: edit <FM_HOME>/data/review-rel/brief.md and replace {TASK} and {FIRSTMATE_SPEC} in ## Captain's intent and ## Firstmate spec, fill every listed task Definition of Done token, or put an unfenced 'DoD file: <absolute path>' line inside ## Definition Of Done (task) naming a finished criteria file; bin/fm-brief.sh <task> <repo> --mode <mode> scaffolds a complete brief
+error: repair: a 'Reviewed task record: <absolute path>' line under ## Firstmate spec must name a readable, nonempty file, or read 'Reviewed task record: none' when the reviewed work has no task record; bin/fm-brief.sh <task> <repo> --review-of <task-id|none> writes the line

@@ -1,0 +1,12 @@
+ok - canonical external and inline contracts retain tiers, groups, source and grading
+ok - canonical malformed items, duplicate ids and ambiguous tiers are refused
+ok - conflicting, malformed or unreadable contract references require resolution
+ok - legacy supporting prose remains valid while mixed mandatory formats are refused
+ok - relative brief inputs yield an absolute, independently resolvable source
+ok - mandatory items require unique ids, every --shape field nonempty, and a known Authority; fences and empty sections are refused
+ok - fm-brief.sh: --review-of records the reviewed record's absolute path or none, and is refused where it cannot
+ok - worker role sends a reviewer to the official record and leaves an unrecorded outcome ungraded
+ok - verification plan names the record that governs over the snapshot
+ok - a Reviewed task record line is refused unless it opens or says none
+all fm-dod-contract tests passed
+bash tests/fm-dod-contract.test.sh  6.11s user 14.37s system 67% cpu 30.203 total
