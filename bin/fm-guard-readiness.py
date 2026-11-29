@@ -21,13 +21,14 @@ Single owner of the mechanical pre-review readiness contract (guard-design Step 
   3. Pre-code different-family check: verifies `pre-code-check.md` starts with an unfenced,
      unindented header block (`Model:`, `Verdict:`, `Plan-SHA256:`, and `Design-SHA256:` when
      `design.md` exists; optional leading blank lines or `# Heading` permitted), contains no
-     conflicting standalone `Verdict:` line anywhere in the file (strict attestation rule, no
-     Markdown code-block exemption in the body), carries `Verdict: PASS` or
+     conflicting standalone `Verdict:` line outside fenced code in the body (strict
+     attestation rule; an unclosed fence refuses), carries `Verdict: PASS` or
      `Verdict: PASS WITH NOTES`, and names a known reviewer family strictly outside all known
      author families (reconciled against `--derived-author-families`), using
      `bin/fm-review-record.py` as the single owner of model-family derivation.
   4. Strict JSON inventory reconciliation: parses `case-plan.json` (`schema: "fm-case-plan.v1"`)
-     with `json.loads()`, verifies `criteria_trace` covers every ID in `contract_criteria`
+     with `json.loads()`, requires non-empty `callers`, `routes`, and `states` lists,
+     verifies `criteria_trace` covers every ID in `contract_criteria`
      and every row in `required_cases`, and verifies `decision_point_faults` covers every
      atomic decision ID in `decision_points` at its exact `<repo-relative-path>::<symbol>`
      location present in `<head>` and modified in `merge_base..head`.
@@ -482,14 +483,28 @@ def parse_pre_code_headers(pre_check_path, expected_plan_sha, design_path, check
             plan_shas.append(val.lower())
         elif key == "design-sha256":
             design_shas.append(val.lower())
-    # Strict attestation rule (no hand-rolled Markdown block parser): ANY standalone
-    # `Verdict:` line anywhere in the body (regardless of fences, lists, or indentation)
-    # is collected and must not conflict with the passing header verdict. Mentioning a
+    # Strict attestation rule (no hand-rolled Markdown block parser): every standalone
+    # `Verdict:` line in the body outside fenced code (regardless of lists or indentation)
+    # is collected and must not conflict with the passing header verdict. A fence opens on
+    # a stripped line starting with 3+ backticks or tildes and closes on a stripped line of
+    # only that character at least as long; an unclosed fence refuses. Mentioning a
     # verdict inline in prose (e.g. `` `Verdict: FAIL` ``) does not start a line.
+    fence = None
     for line in lines[body_start:]:
-        vm = body_verdict_re.match(line.strip())
+        s = line.strip()
+        if fence is not None:
+            if s and set(s) == {fence[0]} and len(s) >= len(fence):
+                fence = None
+            continue
+        fm = re.match(r"^(`{3,}|~{3,})", s)
+        if fm:
+            fence = fm.group(1)
+            continue
+        vm = body_verdict_re.match(s)
         if vm:
             body_verdicts.append(vm.group(1).strip().upper())
+    if fence is not None:
+        reasons.append("pre-code-check.md has an unclosed fenced code block")
 
     if not models:
         reasons.append("pre-code-check.md missing Model: header")
@@ -579,6 +594,10 @@ def check_criteria_trace(plan_obj, readiness):
     reasons = []
     if not isinstance(plan_obj, dict):
         return ["case-plan.json invalid; cannot reconcile criteria_trace"]
+    for key in ("callers", "routes", "states"):
+        items = plan_obj.get(key)
+        if not isinstance(items, list) or not items or any(not item for item in items):
+            reasons.append(f"case-plan.json {key} must be a non-empty list of non-empty entries")
     raw_criteria = plan_obj.get("contract_criteria")
     raw_cases = plan_obj.get("required_cases")
     if not isinstance(raw_criteria, list) or not raw_criteria:

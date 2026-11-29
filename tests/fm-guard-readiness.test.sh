@@ -88,6 +88,7 @@ MD
   cat > "$REC/case-plan.json" <<'JSON'
 {
   "schema": "fm-case-plan.v1",
+  "callers": ["bin/demo.py"], "routes": ["demo CLI"], "states": ["absent input"],
   "contract_criteria": [
     {"id": "C1", "description": "check_a rejects false"},
     {"id": "C2", "description": "check_b enforces strict bound"}
@@ -429,7 +430,7 @@ PY
   expect_code 1 "$rc" "fenced header example + later unfenced Verdict: FAIL must refuse"
   expect_refused "$out" "missing Model: header" "r7d2"
 
-  # R7(d3): ANY standalone conflicting Verdict: line anywhere in body refuses (strict attestation rule, no Markdown code-block exemption);
+  # R7(d3): any unfenced standalone conflicting Verdict: line in the body refuses (strict attestation rule);
   # inline prose mention (`Verdict: FAIL` inside a sentence) passes cleanly.
   make_ready_fixture r7-later-unfenced-fail
   printf '\nSummary:\nVerdict: FAIL\n' >> "$REC/pre-code-check.md"
@@ -445,7 +446,7 @@ PY
   rc=0; out=$(run_gate --auto) || rc=$?
   expect_code 0 "$rc" "inline prose mention of Verdict: FAIL after valid headers must pass: $out"
 
-  # R7(d4): fenced, nested-list-fenced, list-heading, and indented standalone Verdict: FAIL lines ALL refuse (strict attestation rule)
+  # R7(d4): Verdict: FAIL after a nested-list fence, under a list heading, or indented ALL refuse (strict attestation rule)
   make_ready_fixture r7-nested-list-and-fence-fail
   python3 - "$REC/pre-code-check.md" <<'PY'
 import sys
@@ -464,6 +465,17 @@ PY
   rc=0; out=$(run_gate --auto) || rc=$?
   expect_code 1 "$rc" "list-heading indented Verdict: FAIL must refuse"
   expect_refused "$out" "invalid or conflicting Verdict" "r7d5"
+
+  # R7(d5b): a Verdict: FAIL inside a closed fence is excluded; an unclosed fence refuses
+  make_ready_fixture r7-fenced-fail-excluded
+  printf '\nExample:\n```text\nVerdict: FAIL\n```\n' >> "$REC/pre-code-check.md"
+  set_mtime "$REC/pre-code-check.md" 1700000600; rc=0; out=$(run_gate --auto) || rc=$?
+  expect_code 0 "$rc" "Verdict: FAIL inside a closed fence must be excluded: $out"
+  make_ready_fixture r7-unclosed-fence
+  printf '\n~~~\nVerdict: FAIL\n' >> "$REC/pre-code-check.md"
+  set_mtime "$REC/pre-code-check.md" 1700000600; rc=0; out=$(run_gate --auto) || rc=$?
+  expect_code 1 "$rc" "unclosed fence must refuse"
+  expect_refused "$out" "unclosed fenced code block" "r7d5b"
 
   # R7(d6): missing Verdict: header cannot be supplied by body Verdict: PASS
   make_ready_fixture r7-body-only-verdict
@@ -584,6 +596,16 @@ test_criteria_trace_reconciliation() {
   rc=0; out=$(run_gate --auto) || rc=$?
   expect_code 1 "$rc" "malformed JSON criterion id must refuse"
   expect_refused "$out" "has invalid id" "r8 bad id"
+
+  # R8(g): callers, routes, and states must each be a non-empty list (missing or empty refuses)
+  local k f n=0
+  for k in callers routes states; do for f in "del(.$k)" ".$k = []" ".$k = [\"\"]"; do
+    n=$((n + 1)); make_ready_fixture "r8-inv-$n"
+    "$JQ_BIN" "$f" "$REC/case-plan.json" > "$REC/p.tmp" && mv "$REC/p.tmp" "$REC/case-plan.json"
+    rehash_plan; rc=0; out=$(run_gate --auto) || rc=$?
+    expect_code 1 "$rc" "case-plan.json $f must refuse"
+    expect_refused "$out" "case-plan.json $k must be a non-empty list" "r8g $f"
+  done; done
   pass "R8 full JSON contract criteria and required-case inventory reconciliation holds"
 }
 

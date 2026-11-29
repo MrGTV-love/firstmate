@@ -129,6 +129,7 @@ auto_write_strict_readiness() {  # <case_dir> <cfg> <base> <head> <author_model>
   cat > "$rec/case-plan.json" <<JSON
 {
   "schema": "fm-case-plan.v1",
+  "callers": ["bin/demo.py"], "routes": ["demo CLI"], "states": ["absent input"],
   "contract_criteria": [{"id": "C1", "description": "Guard change tested"}],
   "required_cases": [{"id": "R1", "source": "C1", "description": "Fixture case"}],
   "decision_points": [{"id": "D1", "location": "changed.txt::change", "branch": "Fixture guard token"}]

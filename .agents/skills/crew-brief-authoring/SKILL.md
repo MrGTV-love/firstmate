@@ -33,6 +33,7 @@ If a ship task adds or changes a guard, a consequential hook, or workflow machin
 For those in-scope ship tasks, append `guard_design_scope=strict` to `state/<task>.meta` once `bin/fm-spawn.sh` creates the task record and before `pr=` is recorded (the pre-PR metadata order required by `bin/fm-pr-lib.sh`), include the harm record (path and line) in `## Firstmate spec`, and label any route, caller, or state list the brief gives as known so far.
 In that spec, require the worker to load `guard-design`, and also `hook-design` when the task adds or changes a hook (or read `~/.agents/skills/<name>/SKILL.md` when one does not load by name).
 Before the first code, configuration, or hook-registration change, the worker saves `case-plan.md`, its structured inventory `case-plan.json` (`schema: "fm-case-plan.v1"`), and `case-plan.sha256` (the SHA-256 of the exact `case-plan.json` bytes) with a pre-code real-entry-point probe.
+That `case-plan.json` also lists non-empty `callers`, `routes`, and `states` beside `contract_criteria`, `required_cases`, and `decision_points`.
 The worker then completes the Step 3 different-family pre-code design check and saves it as `pre-code-check.md`, with a different-family `Verdict: PASS` that matches the current `Plan-SHA256`.
 When `late_plan` is false, `pre-code-check.md` predates the first implementation commit.
 It may follow that commit only when `readiness.json` sets `late_plan: true` with a `late_reason` and `case-plan.json` sets `late_plan_disclosed: true`.

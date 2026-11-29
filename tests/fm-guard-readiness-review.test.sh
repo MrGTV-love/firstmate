@@ -121,6 +121,7 @@ write_strict_readiness_dir() {
   cat > "$dir/case-plan.json" <<JSON
 {
   "schema": "fm-case-plan.v1",
+  "callers": ["bin/demo.py"], "routes": ["demo CLI"], "states": ["absent input"],
   "contract_criteria": [{"id": "C1", "description": "Enforces guard"}],
   "required_cases": [{"id": "R1", "source": "C1", "description": "Guard pair"}],
   "decision_points": [{"id": "D1", "location": "$rel_file::$sym", "branch": "Main guard check"}]
