@@ -3961,6 +3961,10 @@ class Watch:
             if not (self.cap_one_contested and state.get('turn') == 'second'):
                 return 0
             state['turn'] = 'owner'
+            if getattr(self, 'part', '') == 'owner' and isinstance(state.get('cap_left'), dict):
+                # This sweep's hand-over (start_cap_hand_over) records that the slot is theirs, so an owner check stopped before it completes the hand-over
+                # is never taken for one that held the slot (owner_held_slot).
+                state['cap_left'] = dict(state['cap_left'], given=True)
             view.commit()
         except (SecretCollision, SlackError, OSError, ValueError):
             return 0
@@ -4033,6 +4037,11 @@ class Watch:
                 for value in (ledger.get('clock_first'), ledger.get('clock_last')):
                     self.note_date(value)
         self.hand_over_incomplete = not proven
+        # The owner's check of THIS sweep started its hand-over, kept the slot (it did not give it to them) and never completed the hand-over (its work failed
+        # or stopped on the slot): the owner held this sweep's slot, so with their backlog the next contested slot is theirs, even when the owner's check
+        # could not yet see that backlog (take_in_second).
+        self.owner_held_slot = (bool(token) and bool(ledger.get('fresh')) and ledger.get('sweep') == token and ledger.get('complete') is not True
+                                and ledger.get('given') is not True)
         pick = view.state.get('followup_pick') if isinstance(view.state.get('followup_pick'), dict) else {}
         reads = pick.get('reads')
         # Their share of this sweep's thread reads (SC8 (6)), split by the owner's check of THIS sweep, is used only with the same proof as the cap.
@@ -4499,7 +4508,8 @@ class Watch:
         read and the acknowledgements run on this one (take_in_requests_lane), each request's share decided before it from the reads ended before it; the
         reads are applied here, in read order, once both lanes have ended. Returns the first per-thread read error, to be reported after their other work.
         handed is what the owner's check left them this sweep, before their own journaled requests used any of it (resume_second); a hand-over their check
-        could not prove is no hand-over at all, so it never moves the turn."""
+        could not prove is no hand-over at all, so it never moves the turn, except that the owner's check of this sweep started its hand-over, kept the slot and
+        never completed the hand-over (owner_held_slot): the owner held this sweep's slot, so the next contested one is theirs."""
         reads = self.second_reads
         reader = ThreadReader(self, getattr(self, 'followup_reads', 0) or 0)
         reader.start()
@@ -4525,7 +4535,7 @@ class Watch:
         ready = self.ready_requests(plan)
         if self.second_reads > reads:
             self.state['backlog'] = plan is None or taken + ready + waiting > max(remaining, 0)
-            if handed <= 0 and self.state['backlog'] and not getattr(self.owner, 'hand_over_incomplete', False):
+            if handed <= 0 and self.state['backlog'] and (not getattr(self.owner, 'hand_over_incomplete', False) or getattr(self.owner, 'owner_held_slot', False)):
                 self.state['turn'] = 'second'               # the owner's work had this sweep's slot: the next contested one is theirs
             self.commit()
         if remaining <= 0:

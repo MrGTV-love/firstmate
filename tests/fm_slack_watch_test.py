@@ -6315,6 +6315,9 @@ if order:
     Replay.call, plane.Out.line = ordered_call, ordered_line
 plane.Watch.bound = lambda self: True
 plane.Watch.backlog = lambda self: []
+if os.environ.get('INV4_OWNER_DIE_AT_HAND_OVER'):
+    # The owner's check is stopped after all its work and before it completes its hand-over: no flush, no cleanup.
+    plane.Watch.leave_cap = lambda self, left: os._exit(137)
 plane.run = lambda script, *args, text=None: subprocess.CompletedProcess([], 0, stdout='x\n', stderr='')
 if os.environ.get('INV4_BLOCK_RESOLVER'):
     # A system resolver that never returns (Main 1729 (b)): every name lookup of this process blocks for good; no network, no signal, no child process.
@@ -7924,6 +7927,44 @@ class Round6CapOne(InvariantScenario):
             # Eight requests on each side and only six passes: both queues are nonempty at every pass.
             for a, b in zip(passes, passes[1:]):
                 self.assertIn(INV_SECOND, a + b, passes)
+
+    def test_r6_at_cap_one_owner_history_failure_from_the_first_contested_sweep_never_passes_them_over_twice(self):
+        # Both sides wait at cap 1 and the owner's history read fails from the first contested sweep, before their backlog is known to the owner's check.
+        # The owner's check of that sweep held the slot (its hand-over of this sweep was started and never completed), so the next contested slot is theirs.
+        with self.home(cap='1') as home:
+            home.trust_check()
+            home.cli('poll')
+            failure = {'conversations.history': {'status': 503}}
+            out, woken, turn = self.one_sweep(home, 0, owners=4, theirs=4, owner_failure=failure)
+            self.assertIn('transport failure: unreachable', out)
+            self.assertEqual((woken, turn), ([], 'second'))
+            passes = [woken]
+            for k in range(1, 6):
+                _, woken, _ = self.one_sweep(home, k, owner_failure=failure)
+                passes.append(woken)
+            self.assertEqual(passes[1], [INV_SECOND], passes)
+            for a, b in zip(passes, passes[1:]):
+                self.assertIn(INV_SECOND, a + b, passes)
+
+    def test_r6_at_cap_one_an_owner_check_stopped_after_it_gave_them_the_slot_leaves_the_next_contested_slot_to_the_owner(self):
+        # Both busy at cap 1, their turn: the owner's check gives them the slot, then is stopped before it completes its hand-over. Their check of that sweep
+        # has no proven hand-over and takes nothing in; the slot was theirs, not the owner's, so the next contested slot is the owner's.
+        with self.home(cap='1') as home:
+            home.trust_check()
+            home.cli('poll')
+            _, woken, turn = self.one_sweep(home, 0, owners=3, theirs=3)
+            self.assertEqual((woken, turn), ([INV_OWNER], 'second'))
+            with patch.dict(os.environ, {'INV4_OWNER_DIE_AT_HAND_OVER': '1'}):
+                rc1, out1, calls1 = self.run_check(home, 'normal', 'owner-1', command='check')
+            self.assertEqual((rc1, calls1), (137, []))
+            rc2, out2, _ = self.run_check(home, 'normal', 'second-1', command='check-second')
+            self.assertEqual(rc2, 0)
+            self.assertEqual(self.REQ.findall(out1 + '\n' + out2), [])
+            self.assertEqual(json.loads((home.state_dir / 'second.json').read_text()).get('turn'), 'owner')
+            _, woken, turn = self.one_sweep(home, 2)
+            self.assertEqual((woken, turn), ([INV_OWNER], 'second'))
+            _, woken, turn = self.one_sweep(home, 3)
+            self.assertEqual((woken, turn), ([INV_SECOND], 'owner'))
 
     def test_r6_d4_at_cap_1_a_check_of_theirs_stopped_mid_call_and_restarted_loses_nothing(self):
         with self.home(cap='1') as home:
