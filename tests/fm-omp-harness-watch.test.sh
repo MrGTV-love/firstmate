@@ -1658,6 +1658,8 @@ if (sent.some((m) => m.includes("FAILED"))) throw new Error(`a slow but progress
 // It is still alive and starting: a repair call leaves it alone.
 const during = await tool.execute(idle);
 if (!/^watcher: unchanged/.test(during.content[0].text)) throw new Error(`a live starting successor was replaced: ${during.content[0].text}`);
+// The successor logs its own start; under load that write can trail the wake.
+await until(() => arms() >= 2, "the slow successor's arm log entry");
 if (arms() !== 2) throw new Error(`a live starting successor was replaced: ${arms()} arms`);
 // It finishes startup well past the notice window and was never dropped.
 await until(() => existsSync(`${home}/state/.slow-ready-reported`), "the slow successor own report");
