@@ -1,0 +1,15 @@
+warning: You appear to have cloned an empty repository.
+warning: You appear to have cloned an empty repository.
+ok - no-mistakes rerun polls the exact launched run ID, holds the serial slot, and detects failures even if a later run completes
+warning: You appear to have cloned an empty repository.
+warning: You appear to have cloned an empty repository.
+ok - no-mistakes rerun keeps holding the serial slot through live CI monitoring until terminal completion and fails fast into backoff and wake when parked at a gate
+warning: You appear to have cloned an empty repository.
+warning: You appear to have cloned an empty repository.
+ok - a held no-mistakes slot is released without a wake once the task worktree is removed, and the next stale-base PR is admitted
+warning: You appear to have cloned an empty repository.
+ok - train command proves cumulative conflict-free batch, reports every excluded requested PR, protects existing branches (including concurrent creation races), builds under merge.ff=only, restores the worktree after a failed build or post-checkout hook, and emits canonical Train-member closes block
+warning: You appear to have cloned an empty repository.
+ok - train without --worktree proves in the first candidate's recorded worktree, keeps one repository, and fails closed when no worktree is usable
+ok - launchd installer renders the agent, waits out asynchronous bootout on reinstall and uninstall, refuses a stuck reinstall without touching the plist, and enforces test-seam overrides
+bash tests/fm-landing-loop-train.test.sh  7.66s user 11.21s system 46% cpu 40.908 total

@@ -1,0 +1,77 @@
+LAB=/private/tmp/fmll-live2.NaxfQ9
+
+===== S-cumulative: train --json, no --worktree; 503 is clean vs main but conflicts with 501 =====
+merge-tree main+503 alone: clean
+merge-tree 501+503: CONFLICT
+{
+  "selected": [
+    "https://github.com/example/repo/pull/501",
+    "https://github.com/example/repo/pull/502",
+    "https://github.com/example/repo/pull/510"
+  ],
+  "excluded": [
+    {
+      "pr": "https://github.com/example/repo/pull/503",
+      "head": "fa49c18a8b6ecb951ab781251f781c441c54e676",
+      "reason": "conflicts with train batch"
+    }
+  ],
+  "closes_block": "<!-- firstmate-backlog-closes:begin -->\nTrain-member: https://github.com/example/repo/pull/501\nTrain-member: https://github.com/example/repo/pull/502\nTrain-member: https://github.com/example/repo/pull/510\n<!-- firstmate-backlog-closes:end -->\n"
+}
+rc=0
+
+===== S-single-flight: two overlapping steps =====
+second step: rc=0, took 1s while the first held the lock
+first step: rc=0
+--- reconcile.log (one start/end pair = one pass ran reconcile):
+reconcile start 1795911180
+reconcile end 1795911188
+--- update-branch PUTs so far:
+0
+--- inflight: ["t501"]
+
+===== S-no-mistakes merge-train + completed-head dedup: keep stepping =====
+pass 1: inflight=["t501"] tasks={"t501":"inflight","t502":"update","t503":"update","t510":"update"}
+pass 2: inflight=["t502"] tasks={"t501":"at-tip","t502":"inflight","t503":"update","t510":"update"}
+pass 3: inflight=["t503"] tasks={"t501":"at-tip","t502":"at-tip","t503":"inflight","t510":"update"}
+pass 4: inflight=["t510"] tasks={"t501":"at-tip","t502":"at-tip","t503":"at-tip","t510":"inflight"}
+pass 5: inflight=[] tasks={"t501":"at-tip","t502":"at-tip","t503":"at-tip","t510":"updated"}
+pass 6: inflight=[] tasks={"t501":"at-tip","t502":"at-tip","t503":"at-tip","t510":"updated"}
+pass 7: inflight=[] tasks={"t501":"at-tip","t502":"at-tip","t503":"at-tip","t510":"updated"}
+pass 8: inflight=[] tasks={"t501":"at-tip","t502":"at-tip","t503":"at-tip","t510":"updated"}
+--- fm-duration invocations (rerun wrapper):
+fm-duration.py run --pipeline-priority merge-train fm-landing-update-t510 -- no-mistakes rerun
+--- no-mistakes rerun invocations:
+/private/tmp/fmll-live2.NaxfQ9/wt510 | no-mistakes rerun
+--- completed_heads:
+{
+  "t501": {
+    "at": 1795911194,
+    "head": "4db8ba505bc7ba3abe2672bc5bd84a349f530a95"
+  },
+  "t502": {
+    "at": 1795911198,
+    "head": "0f074d99b54b70aa8540c732f8752271f7132ff4"
+  },
+  "t503": {
+    "at": 1795911202,
+    "head": "fa49c18a8b6ecb951ab781251f781c441c54e676"
+  },
+  "t510": {
+    "at": 1795911205,
+    "head": "44def2df96dc7b97c1024d3d1a0bcb0388f203b0"
+  }
+}
+--- t510 row:
+  t510: updated behind=1 https://github.com/example/repo/pull/510 (update already ran for this head; waiting for forge head to advance)
+--- forge PR 510 head unchanged (rerun shim does not push): 44def2df96dc7b97c1024d3d1a0bcb0388f203b0
+--- wake queue:
+(empty)
+
+===== S-real-reconcile: real bin/fm-pr-ready-reconcile.sh, no seam, fresh home with zero metas =====
+rc=0
+{
+  "at": 1795911217,
+  "rc": 0
+}
+LAB_DONE=/private/tmp/fmll-live2.NaxfQ9

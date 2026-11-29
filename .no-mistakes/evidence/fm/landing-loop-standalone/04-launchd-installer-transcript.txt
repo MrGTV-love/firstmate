@@ -1,0 +1,86 @@
+===== install --print --interval 90 (renders only) =====
+rc=0
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  launchd user agent template for bin/fm-landing-loop.py.
+  bin/fm-landing-loop-install.sh fills the tokens between at signs and writes the result to
+  ~/Library/LaunchAgents; do not load this file directly.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.firstmate.landing-loop.552965918</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/bin/env</string>
+    <string>python3</string>
+    <string>/Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8J8Y8EPPRRQBF6F04P7118E/bin/fm-landing-loop.py</string>
+    <string>step</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>FM_HOME</key>
+    <string>/tmp/fmll-live.znsHwn/home</string>
+    <key>PATH</key>
+    <string>&lt;operator PATH redacted&gt;</string>
+  </dict>
+  <key>WorkingDirectory</key>
+  <string>/tmp/fmll-live.znsHwn/home</string>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>StartInterval</key>
+  <integer>90</integer>
+  <key>ProcessType</key>
+  <string>Background</string>
+  <key>StandardOutPath</key>
+  <string>/tmp/fmll-live.znsHwn/home/state/.landing-loop.launchd.log</string>
+  <key>StandardErrorPath</key>
+  <string>/tmp/fmll-live.znsHwn/home/state/.landing-loop.launchd.log</string>
+</dict>
+</plist>
+===== plutil -lint rendered plist =====
+/tmp/fmll-live.znsHwn/rendered.plist: OK
+===== parsed plist (plutil -convert json) =====
+{
+  "StandardErrorPath": "/tmp/fmll-live.znsHwn/home/state/.landing-loop.launchd.log",
+  "EnvironmentVariables": {
+    "FM_HOME": "/tmp/fmll-live.znsHwn/home",
+    "PATH": "<operator PATH redacted>"
+  },
+  "ProcessType": "Background",
+  "StartInterval": 90,
+  "StandardOutPath": "/tmp/fmll-live.znsHwn/home/state/.landing-loop.launchd.log",
+  "ProgramArguments": [
+    "/usr/bin/env",
+    "python3",
+    "/Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8J8Y8EPPRRQBF6F04P7118E/bin/fm-landing-loop.py",
+    "step"
+  ],
+  "WorkingDirectory": "/tmp/fmll-live.znsHwn/home",
+  "RunAtLoad": true,
+  "Label": "com.firstmate.landing-loop.552965918"
+}
+===== interval below minimum (29) =====
+error: interval must be at least 30 seconds
+rc=1
+===== install via test seam (temp agent dir, stub launchctl) =====
+installed com.firstmate.landing-loop.552965918 (every 120s) for /tmp/fmll-live.znsHwn/home
+rc=0
+com.firstmate.landing-loop.552965918.plist
+/tmp/fmll-live.znsHwn/agents/com.firstmate.landing-loop.552965918.plist: OK
+===== status =====
+com.firstmate.landing-loop.552965918 plist=present launchd=not-loaded
+rc=0
+===== uninstall =====
+removed com.firstmate.landing-loop.552965918
+rc=0
+agent dir after uninstall: []
+===== launchctl calls =====
+launchctl print gui/501/com.firstmate.landing-loop.552965918
+launchctl bootstrap gui/501 /tmp/fmll-live.znsHwn/agents/com.firstmate.landing-loop.552965918.plist
+launchctl print gui/501/com.firstmate.landing-loop.552965918
+launchctl print gui/501/com.firstmate.landing-loop.552965918
+===== seam set without overrides is refused =====
+error: FM_TEST_SEAM=1 requires both FM_LANDING_LOOP_AGENT_DIR and FM_LANDING_LOOP_LAUNCHCTL
+rc=1

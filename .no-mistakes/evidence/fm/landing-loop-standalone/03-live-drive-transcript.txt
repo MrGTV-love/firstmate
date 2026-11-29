@@ -1,0 +1,300 @@
+LAB=/private/tmp/fmll-live.znsHwn
+
+===== S0 home is not a git repository =====
+fatal: not a git repository (or any of the parent directories): .git
+
+===== S0 before any pass =====
+PR 401 behind main by 1
+PR 402 behind main by 1
+PR 403 behind main by 1
+PR 404 behind main by 1
+
+===== S1 plan --json (read-only) =====
+{
+ "tasks": [
+  {
+   "task": "t401",
+   "pr": "https://github.com/example/repo/pull/401",
+   "number": 401,
+   "mode": "direct-PR",
+   "action": "update",
+   "reason": "behind main by 1 (checks green)",
+   "behind_by": 1,
+   "head": "dfeb12c535f0f0a0a2ce95e0890c914a99216e19",
+   "base_name": "main",
+   "base_tip": "a4d5655cd4f233b4d1c29dee49bcb418db306c38"
+  },
+  {
+   "task": "t402",
+   "pr": "https://github.com/example/repo/pull/402",
+   "number": 402,
+   "mode": "direct-PR",
+   "action": "update",
+   "reason": "behind main by 1 (checks green)",
+   "behind_by": 1,
+   "head": "2d01f6d604c2e9a7d4e906cdb20330ca10c49323",
+   "base_name": "main",
+   "base_tip": "a4d5655cd4f233b4d1c29dee49bcb418db306c38"
+  },
+  {
+   "task": "t403",
+   "pr": "https://github.com/example/repo/pull/403",
+   "number": 403,
+   "mode": "direct-PR",
+   "action": "conflict",
+   "reason": "conflicts with current base tip",
+   "behind_by": 1,
+   "head": "662164876e3c7bdc9a4c6786a11b75232dfe3ed9",
+   "base_name": "main",
+   "base_tip": "a4d5655cd4f233b4d1c29dee49bcb418db306c38"
+  },
+  {
+   "task": "t404",
+   "pr": "https://github.com/example/repo/pull/404",
+   "number": 404,
+   "mode": "direct-PR",
+   "action": "update",
+   "reason": "behind main by 1 (checks green)",
+   "behind_by": 1,
+   "head": "356c9965f33321ec90ff6146c92b158d01487934",
+   "base_name": "main",
+   "base_tip": "a4d5655cd4f233b4d1c29dee49bcb418db306c38"
+  }
+ ],
+ "max_inflight": 1
+}
+rc=0
+
+===== step pass 1 =====
+rc=0
+PR 401 behind main by 0
+PR 402 behind main by 1
+PR 403 behind main by 1
+PR 404 behind main by 1
+--- inflight: ["t401"]
+--- tasks: {"t401":"inflight","t402":"update","t403":"conflict","t404":"update"}
+--- wake queue (/private/tmp/fmll-live.znsHwn/home/state/.wake-queue):
+1795910938	1	check	landing-loop:t403:conflict:662164876e3c7bdc9a4c6786a11b75232dfe3ed9	check: landing-loop t403: https://github.com/example/repo/pull/403 has merge conflicts against main; needs conflict resolution
+
+===== step pass 2 =====
+rc=0
+PR 401 behind main by 0
+PR 402 behind main by 0
+PR 403 behind main by 1
+PR 404 behind main by 1
+--- inflight: ["t402"]
+--- tasks: {"t401":"at-tip","t402":"inflight","t403":"conflict","t404":"update"}
+--- wake queue (/private/tmp/fmll-live.znsHwn/home/state/.wake-queue):
+1795910938	1	check	landing-loop:t403:conflict:662164876e3c7bdc9a4c6786a11b75232dfe3ed9	check: landing-loop t403: https://github.com/example/repo/pull/403 has merge conflicts against main; needs conflict resolution
+
+===== step pass 3 =====
+rc=0
+PR 401 behind main by 0
+PR 402 behind main by 0
+PR 403 behind main by 1
+PR 404 behind main by 1
+--- inflight: ["t404"]
+--- tasks: {"t401":"at-tip","t402":"at-tip","t403":"conflict","t404":"inflight"}
+--- wake queue (/private/tmp/fmll-live.znsHwn/home/state/.wake-queue):
+1795910938	1	check	landing-loop:t403:conflict:662164876e3c7bdc9a4c6786a11b75232dfe3ed9	check: landing-loop t403: https://github.com/example/repo/pull/403 has merge conflicts against main; needs conflict resolution
+
+===== step pass 4 =====
+rc=0
+PR 401 behind main by 0
+PR 402 behind main by 0
+PR 403 behind main by 1
+PR 404 behind main by 1
+--- inflight: []
+--- tasks: {"t401":"at-tip","t402":"at-tip","t403":"conflict","t404":"backoff"}
+--- wake queue (/private/tmp/fmll-live.znsHwn/home/state/.wake-queue):
+1795910938	1	check	landing-loop:t403:conflict:662164876e3c7bdc9a4c6786a11b75232dfe3ed9	check: landing-loop t403: https://github.com/example/repo/pull/403 has merge conflicts against main; needs conflict resolution
+1795910952	2	check	landing-loop:t404:update-failed:356c9965f33321ec90ff6146c92b158d01487934	check: landing-loop t404: base update for https://github.com/example/repo/pull/404 failed: update-branch failed (exit 1): HTTP 422: simulated forge refusal (log: /private/tmp/fmll-live.znsHwn/home/state/.landing-loop/runs/t404-356c9965f3-1795910949/output.log)
+
+===== step pass 5 =====
+rc=0
+PR 401 behind main by 0
+PR 402 behind main by 0
+PR 403 behind main by 1
+PR 404 behind main by 1
+--- inflight: []
+--- tasks: {"t401":"at-tip","t402":"at-tip","t403":"conflict","t404":"backoff"}
+--- wake queue (/private/tmp/fmll-live.znsHwn/home/state/.wake-queue):
+1795910938	1	check	landing-loop:t403:conflict:662164876e3c7bdc9a4c6786a11b75232dfe3ed9	check: landing-loop t403: https://github.com/example/repo/pull/403 has merge conflicts against main; needs conflict resolution
+1795910952	2	check	landing-loop:t404:update-failed:356c9965f33321ec90ff6146c92b158d01487934	check: landing-loop t404: base update for https://github.com/example/repo/pull/404 failed: update-branch failed (exit 1): HTTP 422: simulated forge refusal (log: /private/tmp/fmll-live.znsHwn/home/state/.landing-loop/runs/t404-356c9965f3-1795910949/output.log)
+
+===== step pass 6 =====
+rc=0
+PR 401 behind main by 0
+PR 402 behind main by 0
+PR 403 behind main by 1
+PR 404 behind main by 1
+--- inflight: []
+--- tasks: {"t401":"at-tip","t402":"at-tip","t403":"conflict","t404":"backoff"}
+--- wake queue (/private/tmp/fmll-live.znsHwn/home/state/.wake-queue):
+1795910938	1	check	landing-loop:t403:conflict:662164876e3c7bdc9a4c6786a11b75232dfe3ed9	check: landing-loop t403: https://github.com/example/repo/pull/403 has merge conflicts against main; needs conflict resolution
+1795910952	2	check	landing-loop:t404:update-failed:356c9965f33321ec90ff6146c92b158d01487934	check: landing-loop t404: base update for https://github.com/example/repo/pull/404 failed: update-branch failed (exit 1): HTTP 422: simulated forge refusal (log: /private/tmp/fmll-live.znsHwn/home/state/.landing-loop/runs/t404-356c9965f3-1795910949/output.log)
+
+===== update-branch PUT calls seen by the forge =====
+gh api -X PUT repos/example/repo/pulls/401/update-branch -f expected_head_sha=dfeb12c535f0f0a0a2ce95e0890c914a99216e19
+gh api -X PUT repos/example/repo/pulls/402/update-branch -f expected_head_sha=2d01f6d604c2e9a7d4e906cdb20330ca10c49323
+gh api -X PUT repos/example/repo/pulls/404/update-branch -f expected_head_sha=356c9965f33321ec90ff6146c92b158d01487934
+
+===== reconcile helper runs =====
+reconcile ran for FM_HOME=/private/tmp/fmll-live.znsHwn/home timeout=120
+reconcile ran for FM_HOME=/private/tmp/fmll-live.znsHwn/home timeout=120
+reconcile ran for FM_HOME=/private/tmp/fmll-live.znsHwn/home timeout=120
+reconcile ran for FM_HOME=/private/tmp/fmll-live.znsHwn/home timeout=120
+reconcile ran for FM_HOME=/private/tmp/fmll-live.znsHwn/home timeout=120
+reconcile ran for FM_HOME=/private/tmp/fmll-live.znsHwn/home timeout=120
+
+===== status =====
+last_step_at=1795910962 inflight=0
+  t401: at-tip behind=0 https://github.com/example/repo/pull/401 (already contains base tip; handled by auto-review/merge lane)
+  t402: at-tip behind=0 https://github.com/example/repo/pull/402 (already contains base tip; handled by auto-review/merge lane)
+  t403: conflict behind=1 https://github.com/example/repo/pull/403 (conflicts with current base tip)
+  t404: backoff behind=1 https://github.com/example/repo/pull/404 (waiting after failed update: update-branch failed (exit 1): HTTP 422: simulated forge refusal)
+
+===== events =====
+1795910938 t401 dfeb12c535f0 update-started: updating onto main (a4d5655cd4) via direct-PR
+1795910939 t403 662164876e3c wake:conflict: https://github.com/example/repo/pull/403 has merge conflicts against main; needs conflict resolution
+1795910942 t401 dfeb12c535f0 update-completed: updated example/repo#401 server-side from dfeb12c535 to 4ef2709e35
+1795910944 t402 2d01f6d604c2 update-started: updating onto main (a4d5655cd4) via direct-PR
+1795910947 t402 2d01f6d604c2 update-completed: updated example/repo#402 server-side from 2d01f6d604 to 3244433706
+1795910949 t404 356c9965f333 update-started: updating onto main (a4d5655cd4) via direct-PR
+1795910952 t404 356c9965f333 update-failed: update-branch failed (exit 1): HTTP 422: simulated forge refusal
+1795910952 t404 356c9965f333 wake:update-failed: base update for https://github.com/example/repo/pull/404 failed: update-branch failed (exit 1): HTTP 422: simulated forge refusal (log: /private/tmp/fmll-live.znsHwn/home/state/.landing-loop/runs/t404-356c9965f3-1795910949/output.log)
+
+===== backoff/completed in state.json =====
+{
+  "backoff": {
+    "t404": {
+      "head": "356c9965f33321ec90ff6146c92b158d01487934",
+      "reason": "update-branch failed (exit 1): HTTP 422: simulated forge refusal",
+      "until": 1795912752
+    }
+  },
+  "completed": null
+}
+
+===== S4 train --json WITHOUT --worktree (home is not git) =====
+{
+ "ok": true,
+ "base": "main",
+ "base_tip": "a4d5655cd4f233b4d1c29dee49bcb418db306c38",
+ "selected": [
+  {
+   "task": "t401",
+   "pr": "https://github.com/example/repo/pull/401",
+   "number": 401,
+   "head": "4ef2709e358fa82ff91f78dcfbbbc77c4f064158",
+   "base_name": "main"
+  },
+  {
+   "task": "t402",
+   "pr": "https://github.com/example/repo/pull/402",
+   "number": 402,
+   "head": "324443370687266bf1a266be7b92c958d61e1f65",
+   "base_name": "main"
+  }
+ ],
+ "excluded": [],
+ "final_tree": "7da4c98bf8a253f334a525f73c326def1feb2b2d",
+ "branch": null,
+ "built_head": null,
+ "intent_file": null,
+ "closes_block": "<!-- firstmate-backlog-closes:begin -->\nTrain-member: https://github.com/example/repo/pull/401\nTrain-member: https://github.com/example/repo/pull/402\n<!-- firstmate-backlog-closes:end -->\n"
+}
+rc=0
+home/.git exists? no
+
+===== S5 train --repo example/repo --prs 401,402 WITHOUT --worktree =====
+error: --prs requires --worktree DIR (a checkout of the PRs' repository)
+rc=2
+
+===== S5b train --repo example/repo --prs 401,402,403 --worktree =====
+{
+ "ok": true,
+ "base": "main",
+ "base_tip": "a4d5655cd4f233b4d1c29dee49bcb418db306c38",
+ "selected": [
+  {
+   "task": "pr-401",
+   "pr": "https://github.com/example/repo/pull/401",
+   "number": 401,
+   "head": "4ef2709e358fa82ff91f78dcfbbbc77c4f064158",
+   "base_name": "main"
+  },
+  {
+   "task": "pr-402",
+   "pr": "https://github.com/example/repo/pull/402",
+   "number": 402,
+   "head": "324443370687266bf1a266be7b92c958d61e1f65",
+   "base_name": "main"
+  }
+ ],
+ "excluded": [
+  {
+   "pr": "https://github.com/example/repo/pull/403",
+   "head": "662164876e3c7bdc9a4c6786a11b75232dfe3ed9",
+   "reason": "conflicts with train batch"
+  }
+ ],
+ "final_tree": "7da4c98bf8a253f334a525f73c326def1feb2b2d",
+ "branch": null,
+ "built_head": null,
+ "intent_file": null,
+ "closes_block": "<!-- firstmate-backlog-closes:begin -->\nTrain-member: https://github.com/example/repo/pull/401\nTrain-member: https://github.com/example/repo/pull/402\n<!-- firstmate-backlog-closes:end -->\n"
+}
+rc=0
+
+===== S7 train --build --worktree --branch train/batch-1 =====
+train base=main (a4d5655cd4) selected=2 excluded=0
+  + #401 4ef2709e35 https://github.com/example/repo/pull/401
+  + #402 3244433706 https://github.com/example/repo/pull/402
+built branch=train/batch-1 head=5e0e38b713 intent=/private/tmp/fmll-live.znsHwn/home/state/.landing-loop/trains/train_batch-1.intent.txt
+rc=0
+--- worktree HEAD now: train/batch-1
+*   5e0e38b train: merge PR #402 (3244433706)
+|\  
+| *   3244433 Merge branch 'main' into fm/t402
+| |\  
+| * | 2d01f6d fm/t402
+* | |   726988f train: merge PR #401 (4ef2709e35)
+|\ \ \  
+| |_|/  
+|/| |   
+| * |   4ef2709 Merge branch 'main' into fm/t401
+| |\ \  
+| |/ /  
+|/| |   
+* | | a4d5655 main advance
+| |/  
+|/|   
+--- files on train/batch-1:
+README.md
+a.txt
+b.txt
+c.txt
+m.txt
+--- intent file under home/state/.landing-loop/trains/ (not in the branch):
+train_batch-1.intent.txt
+Compound merge train landing 2 conflict-free PRs (#401, #402) onto main (a4d5655cd4).
+
+Include this closes block at the very top of the PR body:
+<!-- firstmate-backlog-closes:begin -->
+Train-member: https://github.com/example/repo/pull/401
+Train-member: https://github.com/example/repo/pull/402
+<!-- firstmate-backlog-closes:end -->
+
+===== S7b train --build again with same branch (must refuse, exit 1) =====
+error: branch train/batch-1 already exists; pick a new branch name to preserve existing commits
+rc=1
+
+===== S6 first candidate's recorded worktree missing =====
+error: train worktree /private/tmp/fmll-live.znsHwn/gone is not a directory; pass --worktree DIR
+rc=2
+
+===== S8 --no-reconcile refused outside test seam =====
+error: step --no-reconcile is honored only when FM_TEST_SEAM=1
+rc=2
+LAB_DONE=/private/tmp/fmll-live.znsHwn
