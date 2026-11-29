@@ -1,0 +1,229 @@
+-- real ps rows naming the world (argv):
+65265 python3 -c import time; time.sleep(900) <W>/claude/jobs/busy
+65276 python3 -c import time; time.sleep(900) <W>/claude/jobs/short-longer/x
+65295 sed s#<W>#<W>#g
+-- real lsof rows naming the world (open handles):
+n<W>/claude/jobs/openfile/f
+n<W>/omp/agent/sessions/-proj/live.jsonl
+
+===== S1 dry-run is the default (real ps + real lsof) =====
+  entries on disk BEFORE dry-run:       77
+$ fm-tier1-reap.sh   # no --apply
+kept claude-tmp <W>/tmp/claude-999/-Users-someone-wt-active-task reason=active-meta
+would-remove claude-tmp <W>/tmp/claude-999/old-proj age>=24h
+kept claude-tmp <W>/tmp/claude-999/young-proj reason=young-or-unreadable
+kept claude-jobs <W>/claude/jobs/busy reason=active-ps
+kept claude-jobs <W>/claude/jobs/decision-log reason=operational-record
+kept claude-jobs <W>/claude/jobs/fifo reason=contains-special-file
+kept claude-jobs <W>/claude/jobs/gitrepo reason=git-or-slot
+kept claude-jobs <W>/claude/jobs/job-sess-sm-1234 reason=active-meta
+kept claude-jobs <W>/claude/jobs/nested-record reason=operational-record
+would-remove claude-jobs <W>/claude/jobs/old-job age>=24h
+kept claude-jobs <W>/claude/jobs/openfile reason=open-handle
+would-remove claude-jobs <W>/claude/jobs/short age>=24h
+kept claude-jobs <W>/claude/jobs/short-longer reason=active-ps
+kept claude-jobs <W>/claude/jobs/slotted reason=git-or-slot
+kept claude-jobs <W>/claude/jobs/sock reason=contains-special-file
+kept claude-jobs <W>/claude/jobs/sqlitey reason=sqlite-db
+kept claude-jobs <W>/claude/jobs/symlinked reason=contains-special-file
+kept claude-jobs <W>/claude/jobs/top-symlink reason=special-file
+kept claude-jobs <W>/claude/jobs/wal reason=sqlite-db
+kept claude-telemetry <W>/claude/logs/harness-telemetry/mid.jsonl reason=young-or-unreadable
+would-remove claude-telemetry <W>/claude/logs/harness-telemetry/old.jsonl age>=48h
+would-remove omp-sessions <W>/omp/agent/sessions/-proj/ancient.jsonl age>=168h
+would-remove omp-sessions <W>/omp/agent/sessions/-proj/ancient age>=168h
+would-remove omp-sessions <W>/omp/agent/sessions/-proj/.ancient.jsonl.lock.os age>=168h
+kept omp-sessions <W>/omp/agent/sessions/-proj/live.jsonl reason=open-handle
+kept omp-sessions <W>/omp/agent/sessions/-proj/live reason=open-handle
+kept omp-sessions <W>/omp/agent/sessions/-proj/.live.jsonl.lock.os reason=open-handle
+kept omp-sessions <W>/omp/agent/sessions/-proj/young.jsonl reason=young-or-unreadable
+kept omp-sessions <W>/omp/agent/sessions/-proj/young reason=young-or-unreadable
+kept omp-sessions <W>/omp/agent/sessions/-proj/.young.jsonl.lock.os reason=young-or-unreadable
+would-remove omp-sessions <W>/omp/agent/sessions/-proj/.orphan.jsonl.lock.os age>=168h
+would-remove graft-projects <W>/graft/projects/dead-wt age>=48h
+advisory uv-cache <W>/uv size_kb=4 run: uv cache prune --cache-dir <W>/uv (manually when no uv process is active)
+would-remove go-build-cache <W>/go-build/ab age>=48h
+exit=0
+-- after dry-run, every fixture still exists:
+  entries on disk AFTER dry-run:       77
+  present: claude/jobs/old-job
+  present: omp/agent/sessions/-proj/ancient.jsonl
+
+===== S2 --apply (real ps + real lsof) =====
+$ fm-tier1-reap.sh --apply
+kept claude-tmp <W>/tmp/claude-999/-Users-someone-wt-active-task reason=active-meta
+removed claude-tmp <W>/tmp/claude-999/old-proj age>=24h
+kept claude-tmp <W>/tmp/claude-999/young-proj reason=young-or-unreadable
+kept claude-jobs <W>/claude/jobs/busy reason=active-ps
+kept claude-jobs <W>/claude/jobs/decision-log reason=operational-record
+kept claude-jobs <W>/claude/jobs/fifo reason=contains-special-file
+kept claude-jobs <W>/claude/jobs/gitrepo reason=git-or-slot
+kept claude-jobs <W>/claude/jobs/job-sess-sm-1234 reason=active-meta
+kept claude-jobs <W>/claude/jobs/nested-record reason=operational-record
+removed claude-jobs <W>/claude/jobs/old-job age>=24h
+kept claude-jobs <W>/claude/jobs/openfile reason=open-handle
+removed claude-jobs <W>/claude/jobs/short age>=24h
+kept claude-jobs <W>/claude/jobs/short-longer reason=active-ps
+kept claude-jobs <W>/claude/jobs/slotted reason=git-or-slot
+kept claude-jobs <W>/claude/jobs/sock reason=contains-special-file
+kept claude-jobs <W>/claude/jobs/sqlitey reason=sqlite-db
+kept claude-jobs <W>/claude/jobs/symlinked reason=contains-special-file
+kept claude-jobs <W>/claude/jobs/top-symlink reason=special-file
+kept claude-jobs <W>/claude/jobs/wal reason=sqlite-db
+kept claude-telemetry <W>/claude/logs/harness-telemetry/mid.jsonl reason=young-or-unreadable
+removed claude-telemetry <W>/claude/logs/harness-telemetry/old.jsonl age>=48h
+removed omp-sessions <W>/omp/agent/sessions/-proj/ancient.jsonl age>=168h
+removed omp-sessions <W>/omp/agent/sessions/-proj/ancient age>=168h
+removed omp-sessions <W>/omp/agent/sessions/-proj/.ancient.jsonl.lock.os age>=168h
+kept omp-sessions <W>/omp/agent/sessions/-proj/live.jsonl reason=open-handle
+kept omp-sessions <W>/omp/agent/sessions/-proj/live reason=open-handle
+kept omp-sessions <W>/omp/agent/sessions/-proj/.live.jsonl.lock.os reason=open-handle
+kept omp-sessions <W>/omp/agent/sessions/-proj/young.jsonl reason=young-or-unreadable
+kept omp-sessions <W>/omp/agent/sessions/-proj/young reason=young-or-unreadable
+kept omp-sessions <W>/omp/agent/sessions/-proj/.young.jsonl.lock.os reason=young-or-unreadable
+removed omp-sessions <W>/omp/agent/sessions/-proj/.orphan.jsonl.lock.os age>=168h
+removed graft-projects <W>/graft/projects/dead-wt age>=48h
+advisory uv-cache <W>/uv size_kb=4 run: uv cache prune --cache-dir <W>/uv (manually when no uv process is active)
+removed go-build-cache <W>/go-build/ab age>=48h
+exit=0
+-- on-disk state after apply:
+  GONE:    tmp/claude-999/old-proj
+  present: tmp/claude-999/young-proj
+  present: tmp/claude-999/-Users-someone-wt-active-task
+  present: claude/jobs/job-sess-sm-1234
+  GONE:    claude/jobs/old-job
+  present: claude/jobs/busy
+  GONE:    claude/jobs/short
+  present: claude/jobs/short-longer
+  present: claude/jobs/openfile
+  present: claude/jobs/sock
+  present: claude/jobs/fifo
+  present: claude/jobs/symlinked
+  present: claude/jobs/top-symlink
+  present: claude/jobs/gitrepo
+  present: claude/jobs/slotted
+  present: claude/jobs/wal
+  present: claude/jobs/sqlitey
+  present: claude/jobs/decision-log
+  present: claude/jobs/nested-record
+  GONE:    claude/logs/harness-telemetry/old.jsonl
+  present: claude/logs/harness-telemetry/mid.jsonl
+  GONE:    omp/agent/sessions/-proj/ancient.jsonl
+  GONE:    omp/agent/sessions/-proj/ancient
+  GONE:    omp/agent/sessions/-proj/.ancient.jsonl.lock.os
+  present: omp/agent/sessions/-proj/live.jsonl
+  present: omp/agent/sessions/-proj/live
+  present: omp/agent/sessions/-proj/.live.jsonl.lock.os
+  present: omp/agent/sessions/-proj/young.jsonl
+  present: omp/agent/sessions/-proj/young
+  present: omp/agent/sessions/-proj/.young.jsonl.lock.os
+  GONE:    omp/agent/sessions/-proj/.orphan.jsonl.lock.os
+  GONE:    graft/projects/dead-wt
+  present: uv/entry.bin
+  GONE:    go-build/ab
+  present: go-build/zz
+  present: go-build/README
+  present: go-build/trim.txt
+
+===== S3 enclosing protected root: FM data dir lives inside a bucket entry =====
+$ FM_DATA_OVERRIDE=<jobs>/encloser/fmdata fm-tier1-reap.sh --apply --bucket claude-jobs
+kept claude-jobs <W>/claude/jobs/encloser reason=protected-root
+  present: claude/jobs/encloser
+
+===== S4 age floor + 1-minute find -mmin rounding margin at --min-age-hours 6 =====
+$ fm-tier1-reap.sh --apply --bucket claude-jobs --min-age-hours 6   # under6h = 5h59m30s, over6h = 6h01m30s
+removed claude-jobs <W>/claude/jobs/over6h age>=6h
+kept claude-jobs <W>/claude/jobs/under6h reason=young-or-unreadable
+  present: claude/jobs/under6h
+  GONE:    claude/jobs/over6h
+
+===== S5 invalid age arguments exit 2 =====
+  --min-age-hours 5                          exit=2  fm-tier1-reap: --min-age-hours must be >= 6 (got 5)
+  --min-age-hours 06                         exit=2  fm-tier1-reap: --min-age-hours requires an integer >= 6 with no leading zero and at most 6 digits
+  --min-age-hours 99999999999999999999       exit=2  fm-tier1-reap: --min-age-hours requires an integer >= 6 with no leading zero and at most 6 digits
+  --min-age-hours abc                        exit=2  fm-tier1-reap: --min-age-hours requires an integer >= 6 with no leading zero and at most 6 digits
+  --session-age-hours 23                     exit=2  fm-tier1-reap: --session-age-hours must be >= 24 (got 23)
+  --session-age-hours 024                    exit=2  fm-tier1-reap: --session-age-hours requires an integer >= 24 with no leading zero and at most 6 digits
+  --session-age-hours 1234567                exit=2  fm-tier1-reap: --session-age-hours requires an integer >= 24 with no leading zero and at most 6 digits
+  --bucket nope                              exit=2  fm-tier1-reap: unknown bucket: nope
+  --min-age-hours 6 --session-age-hours 24 exit=0 (accepted)
+
+===== S6 fail closed: ps fails (PATH ps shadowed by a failing ps) =====
+$ PATH=<fakebin-with-failing-ps>:$PATH fm-tier1-reap.sh --apply --bucket claude-jobs
+kept claude-jobs <W>/claude/jobs/victim-ps reason=ps-failed
+exit=3
+  present: claude/jobs/victim-ps
+
+===== S7 fail closed: lsof fails (FM_TIER1_LSOF_CMD=false), real ps =====
+$ FM_TIER1_LSOF_CMD=false fm-tier1-reap.sh --apply --bucket claude-jobs
+kept claude-jobs <W>/claude/jobs/victim-ps reason=lsof-failed
+exit=3
+  present: claude/jobs/victim-ps
+-- control: with real ps + real lsof the same entry is removed, exit 0
+removed claude-jobs <W>/claude/jobs/victim-ps age>=24h
+exit=0
+  GONE:    claude/jobs/victim-ps
+
+===== S8 lsof re-verified before delete: file opened after first check is kept =====
+$ FM_TIER1_LSOF_CMD=<first call clean, second call real lsof after a process opens late-open/f> --apply --bucket claude-jobs
+kept claude-jobs <W>/claude/jobs/late-open reason=open-handle
+  present: claude/jobs/late-open
+
+===== S9 daemon names are kept (top-level and nested) =====
+$ fm-tier1-reap.sh --apply --bucket claude-tmp
+kept claude-tmp <W>/tmp/claude-999/com.apple.launchd.abc reason=daemon-protected
+kept claude-tmp <W>/tmp/claude-999/holder reason=daemon-protected
+kept claude-tmp <W>/tmp/claude-999/tmux-501 reason=daemon-protected
+  present: tmp/claude-999/tmux-501
+  present: tmp/claude-999/holder
+  present: tmp/claude-999/com.apple.launchd.abc
+
+===== S10 session default 168h floor with 1-minute -mmin margin (group at 167h59m30s kept, 168h01m30s removed) =====
+$ fm-tier1-reap.sh --apply --bucket omp-sessions   # default --session-age-hours 168
+removed omp-sessions <W>/omp/agent/sessions/-edge/over.jsonl age>=168h
+removed omp-sessions <W>/omp/agent/sessions/-edge/over age>=168h
+removed omp-sessions <W>/omp/agent/sessions/-edge/.over.jsonl.lock.os age>=168h
+removed omp-sessions <W>/omp/agent/sessions/-edge/.over.jsonl.owner.lock age>=168h
+kept omp-sessions <W>/omp/agent/sessions/-edge/under.jsonl reason=young-or-unreadable
+kept omp-sessions <W>/omp/agent/sessions/-edge/under reason=young-or-unreadable
+kept omp-sessions <W>/omp/agent/sessions/-edge/.under.jsonl.lock.os reason=young-or-unreadable
+kept omp-sessions <W>/omp/agent/sessions/-edge/.under.jsonl.owner.lock reason=young-or-unreadable
+  present: omp/agent/sessions/-edge/under.jsonl
+  present: omp/agent/sessions/-edge/under
+  present: omp/agent/sessions/-edge/.under.jsonl.lock.os
+  present: omp/agent/sessions/-edge/.under.jsonl.owner.lock
+  GONE:    omp/agent/sessions/-edge/over.jsonl
+  GONE:    omp/agent/sessions/-edge/over
+  GONE:    omp/agent/sessions/-edge/.over.jsonl.lock.os
+  GONE:    omp/agent/sessions/-edge/.over.jsonl.owner.lock
+
+===== S11 old OMP group where a process holds ONLY .owner.lock open -> whole group kept (real lsof) =====
+$ fm-tier1-reap.sh --apply --bucket omp-sessions
+kept omp-sessions <W>/omp/agent/sessions/-lockheld/s1.jsonl reason=open-handle
+kept omp-sessions <W>/omp/agent/sessions/-lockheld/s1 reason=open-handle
+kept omp-sessions <W>/omp/agent/sessions/-lockheld/.s1.jsonl.lock.os reason=open-handle
+kept omp-sessions <W>/omp/agent/sessions/-lockheld/.s1.jsonl.owner.lock reason=open-handle
+  present: omp/agent/sessions/-lockheld/s1.jsonl
+  present: omp/agent/sessions/-lockheld/s1
+  present: omp/agent/sessions/-lockheld/.s1.jsonl.lock.os
+  present: omp/agent/sessions/-lockheld/.s1.jsonl.owner.lock
+
+===== S12 tasktmp= in an active state/*.meta protects that dir =====
+$ fm-tier1-reap.sh --apply --bucket claude-jobs   # state/task-b.meta: tasktmp=<jobs>/task-scratch
+kept claude-jobs <W>/claude/jobs/task-scratch reason=active-meta
+  present: claude/jobs/task-scratch
+
+===== S13 /private/tmp alias: a process naming /tmp/... protects the /private/tmp/... entry (real ps) =====
+-- real ps row:
+python3 -c import time; time.sleep(900) <W2-via-/tmp-alias>/claude-999/aliased
+$ FM_TIER1_TMPDIR=<W2> fm-tier1-reap.sh --apply --bucket claude-tmp
+kept claude-tmp <W2>/claude-999/aliased reason=active-ps
+removed claude-tmp <W2>/claude-999/unaliased age>=24h
+  present: <W2>/claude-999/aliased
+  GONE:    <W2>/claude-999/unaliased
+~/.no-mistakes/evidence/01M8MJBHJ8NRPNW638KK5S2HCQ/live-reap-driver.sh: line 12: 65265 Terminated: 15          python3 -c 'import time; time.sleep(900)' "$W/claude/jobs/busy"
+~/.no-mistakes/evidence/01M8MJBHJ8NRPNW638KK5S2HCQ/live-reap-driver.sh: line 12: 65276 Terminated: 15          python3 -c 'import time; time.sleep(900)' "$W/claude/jobs/short-longer/x"
+~/.no-mistakes/evidence/01M8MJBHJ8NRPNW638KK5S2HCQ/live-reap-driver.sh: line 12: 65279 Terminated: 15          FMP="$W/claude/jobs/openfile/f" python3 -c 'import os,time; f=open(os.environ["FMP"]); time.sleep(900)'
+~/.no-mistakes/evidence/01M8MJBHJ8NRPNW638KK5S2HCQ/live-reap-driver.sh: line 12: 65281 Terminated: 15          FMP="$P/live.jsonl" python3 -c 'import os,time; f=open(os.environ["FMP"]); time.sleep(900)'
+~/.no-mistakes/evidence/01M8MJBHJ8NRPNW638KK5S2HCQ/live-reap-driver.sh: line 12: 99909 Terminated: 15          FMP="$R/.s1.jsonl.owner.lock" python3 -c 'import os,time; f=open(os.environ["FMP"]); time.sleep(900)'
+~/.no-mistakes/evidence/01M8MJBHJ8NRPNW638KK5S2HCQ/live-reap-driver.sh: line 12: 23422 Terminated: 15          python3 -c 'import time; time.sleep(900)' "$ALIAS"

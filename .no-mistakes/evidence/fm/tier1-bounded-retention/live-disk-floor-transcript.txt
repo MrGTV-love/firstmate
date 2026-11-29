@@ -1,0 +1,80 @@
+
+===== D1 real boot volume, no config: default warn floor is 50, plenty of space -> silent admit =====
+  real df free: 510 GiB
+  warn-floor default: 50
+  hard floor default: 20
+$ fm-disk-floor-lib.sh admit spawn <T> <T>/home/config task-d1
+  exit=0
+  guard events: 1 -> [('disk-free-floor', 'allow')]
+
+===== D2 config/disk-warn-floor raised above real free space -> admit with one warning + one warn event =====
+$ fm-disk-floor-lib.sh admit spawn <T> <T>/home/config task-d2
+  stderr: warning: free space low for spawn: 510 GiB free on the volume holding <T>, below the early-warning floor of 999999 GiB (hard floor 20 GiB, <T>/home/config/disk-warn-floor); run bin/fm-tier1-reap.sh to reclaim space
+  exit=0
+  guard events: 1 -> [('disk-free-floor', 'warn')]
+
+===== D3 malformed config/disk-warn-floor -> exit 2, start refused =====
+-- disk-warn-floor content: 050
+$ fm-disk-floor-lib.sh admit spawn <T> <T>/home/config 
+  stderr: error: disk free floor refused spawn: <T>/home/config/disk-warn-floor must hold one positive whole number of GiB of at most six digits, with no leading zero (got '050'); fix or remove that file and start again
+  exit=2
+  guard events: 0
+  warn-floor subcommand exit=2
+-- disk-warn-floor content: abc
+$ fm-disk-floor-lib.sh admit spawn <T> <T>/home/config 
+  stderr: error: disk free floor refused spawn: <T>/home/config/disk-warn-floor must hold one positive whole number of GiB of at most six digits, with no leading zero (got 'abc'); fix or remove that file and start again
+  exit=2
+  guard events: 0
+  warn-floor subcommand exit=2
+-- disk-warn-floor content: 0
+$ fm-disk-floor-lib.sh admit spawn <T> <T>/home/config 
+  stderr: error: disk free floor refused spawn: <T>/home/config/disk-warn-floor must hold one positive whole number of GiB of at most six digits, with no leading zero (got '0'); fix or remove that file and start again
+  exit=2
+  guard events: 0
+  warn-floor subcommand exit=2
+-- disk-warn-floor content: 1234567
+$ fm-disk-floor-lib.sh admit spawn <T> <T>/home/config 
+  stderr: error: disk free floor refused spawn: <T>/home/config/disk-warn-floor must hold one positive whole number of GiB of at most six digits, with no leading zero (got '1234567'); fix or remove that file and start again
+  exit=2
+  guard events: 0
+  warn-floor subcommand exit=2
+-- disk-warn-floor content: $'60\n70'
+$ fm-disk-floor-lib.sh admit spawn <T> <T>/home/config 
+  stderr: error: disk free floor refused spawn: <T>/home/config/disk-warn-floor holds more than one line; it must hold one positive whole number of GiB; fix or remove that file and start again
+  exit=2
+  guard events: 0
+  warn-floor subcommand exit=2
+-- disk-warn-floor is a directory
+$ fm-disk-floor-lib.sh admit spawn <T> <T>/home/config 
+  stderr: error: disk free floor refused spawn: <T>/home/config/disk-warn-floor is not a readable regular file; fix or remove that file and start again
+  exit=2
+  guard events: 0
+
+===== D4 hard floor still wins: config/disk-free-floor above real free -> deferred 75 =====
+$ fm-disk-floor-lib.sh admit spawn <T> <T>/home/config task-d4
+  stderr: deferred: disk free floor refused spawn: 510 GiB free on the volume holding <T>, below the floor of 999999 GiB (<T>/home/config/disk-free-floor); nothing was started - free space on that volume, or lower the floor in that file, and start it again
+  exit=75
+  guard events: 1 -> [('disk-free-floor', 'deny')]
+
+===== D5 real 40 GiB volume (sparse image), default config -> 20 <= free < 50 -> warn but admit =====
+  real df free on the image: 39 GiB
+$ fm-disk-floor-lib.sh admit spawn <T>/mnt-warn40/new-worktree <T>/home/config task-d5
+  stderr: warning: free space low for spawn: 39 GiB free on the volume holding <T>/mnt-warn40/new-worktree, below the early-warning floor of 50 GiB (hard floor 20 GiB, <T>/home/config/disk-warn-floor); run bin/fm-tier1-reap.sh to reclaim space
+  exit=0
+  guard events: 1 -> [('disk-free-floor', 'warn')]
+
+===== D6 real 10 GiB volume (sparse image), default config -> below 20 hard floor -> deferred 75 =====
+  real df free on the image: 9 GiB
+$ fm-disk-floor-lib.sh admit spawn <T>/mnt-hard10 <T>/home/config task-d6
+  stderr: deferred: disk free floor refused spawn: 9 GiB free on the volume holding <T>/mnt-hard10, below the floor of 20 GiB (<T>/home/config/disk-free-floor); nothing was started - free space on that volume, or lower the floor in that file, and start it again
+  exit=75
+  guard events: 1 -> [('disk-free-floor', 'deny')]
+
+===== D7 real 60 GiB volume (sparse image), default config -> above 50 -> silent admit =====
+  real df free on the image: 59 GiB
+$ fm-disk-floor-lib.sh admit spawn <T>/mnt-ok60 <T>/home/config task-d7
+  exit=0
+  guard events: 1 -> [('disk-free-floor', 'allow')]
+
+===== teardown =====
+  mounted images left: 0
