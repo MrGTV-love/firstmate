@@ -670,7 +670,7 @@ The write is one transaction under `RERECORD_STAGE`, which the EXIT trap reads t
 The trap discards the staged record while it is unpublished, rolls back after publish, and changes nothing while the publish rename, the commit rename, or the restore's own rename may still be in flight; each of those windows is closed by the next write run.
 Every write run first removes this task's leftover temporaries (`state/.<id>.meta.rerecord.*`, `.rerecord-restore.*`, `.rerecord-snap.*`), so a rename an earlier run left in flight can no longer land, and then resolves each `pending` or `rolling-back` audit record by the record's bytes: unchanged prior bytes close it `abandoned` or `rolled-back`; the staged bytes re-run the post-publish verification (`published-recovered`) or resume the rollback; a record another writer changed closes it `superseded-new`, `superseded-prior`, or `superseded-other` without touching the task record.
 An audit record that cannot be read refuses `rerecord_audit_unreadable`; moving that private file aside closes the refusal.
-On this host's bash 3.2.57 a TERM or HUP runs the EXIT trap at once even while a foreground child runs, and the cases in `tests/fm-control-rerecord-slot.test.sh` probe the bash they run under before judging the in-flight windows.
+On this host's bash 3.2.57 a TERM or HUP runs the EXIT trap at once even while a foreground child runs, and the signal cases in `tests/fm-control-rerecord-slot-recovery.test.sh` and `tests/fm-control-rerecord-slot-controls.test.sh` probe the bash they run under (`rr_term_runs_trap_with_child` in `tests/fm-control-rerecord-slot-helpers.sh`) before judging the in-flight windows.
 
 Residuals:
 
