@@ -2339,182 +2339,6 @@ SH
   pass 'Main serializes different firstmate tasks through their forge outcomes'
 )
 
-# --- automatic exact-head review and merge (bin/fm-pr-auto-review.py) -------
-# Real fm-pr-auto-review.py, fm-review-record.py, fm-review-diff.sh and fm-pr-merge.sh
-# over the shared GitHub mocks; the review runner is a FAKE script that logs its argv
-# and writes a canned report. Nothing here reads, merges or records a real PR.
-AUTO_URL=https://github.com/example/repo/pull/9
-AUTO_TERRA=openai-codex/gpt-6.1-terra
-AUTO_SONNET='claude-sonnet-5-5[1m]'
-AUTO_DEEPSEEK=deepseek/deepseek-v4-flash
-
-auto_slug() { printf '%s' "$1" | tr -c 'A-Za-z0-9._-' '_'; }
-
-auto_write_runner() {  # <case_dir>
-  cat > "$1/fake-runner.sh" <<'SH'
-#!/usr/bin/env bash
-# FAKE review runner: <review-dir> <pr-url> <head> <diff-file> <repo-root> [model]
-D=$1; URL=$2; H=$3; DIFF=$4; PROJECT=$5; MODEL=${6:-default}
-C=$FM_AUTO_CASE
-printf 'argv: %s|%s|%s|%s|%s|%s contract=%s ci=%s diff=%s\n' "$D" "$URL" "$H" "$DIFF" "$PROJECT" "$MODEL" \
-  "$(wc -c < "$D/contract.md" | tr -d ' ')" "$(wc -c < "$D/ci-evidence.md" | tr -d ' ')" "$(wc -c < "$D/$DIFF" | tr -d ' ')" >> "$C/runner.calls"
-slug=$(printf '%s' "$MODEL" | tr -c 'A-Za-z0-9._-' '_')
-mode=$(cat "$C/runner/$slug.mode" 2>/dev/null || cat "$C/runner/default.mode" 2>/dev/null || echo pass)
-named=$H
-served=$MODEL
-if [ "$mode" = hang ] || [ "$(cat "$C/hang-head" 2>/dev/null)" = "$H" ]; then
-  printf '%s\n' "$$" > "$C/runner.pid"
-  while [ ! -e "$C/runner.release" ] && [ -d "$C" ]; do sleep 0.1; done
-  mode=pass
-fi
-case $mode in
-  quota) echo usage_limit_reached >&2; echo "rc=1 report=$D/review.md"; exit 1 ;;
-  crash) exit 3 ;;
-  wrong-head) named=0000000000000000000000000000000000000000; mode=pass ;;
-  switched) served=openai-codex/gpt-6.1-sol; mode=pass ;;
-  switched-fail) served=openai-codex/gpt-6.1-sol; mode=fail ;;
-  prose-only) served=; echo 'Terra quota exhausted (marker x); using openai-codex/gpt-6.1-sol' >&2; echo "switching to $MODEL now"; mode=pass ;;
-  no-served) served=; mode=pass ;;
-  bad-served) served="$MODEL extra"; mode=pass ;;
-  rc17) exit_rc=17; mode=pass ;;
-  rc17-fail) exit_rc=17; mode=fail ;;
-esac
-word=PASS; case $mode in fail|fail-truncated) word=FAIL ;; incomplete) word=INCOMPLETE ;; esac
-loosens=no; [ "$mode" != loosens-yes ] || loosens=yes
-eol='\n'; [ "$mode" != crlf ] || eol='\r\n'
-{
-  printf "VERDICT: %s head=%s$eol" "$word" "$named"
-  printf 'Reader %s read the pack.\n' "$MODEL"
-  if [ "$mode" != no-facts ]; then
-    printf -- '- Loosens a deny or allow list: %s - fixture\n' "$loosens"
-    printf -- '- Widens what a guard permits: no - fixture\n'
-    printf -- '- Touches customer data, billing or spend: no - fixture\n'
-  fi
-  case $mode in
-    protected-yes) printf 'Protected class: yes - security-sensitive fixture\n' ;;
-    protected-missing) ;;
-    protected-malformed) printf 'Protected class: maybe\n' ;;
-    *) printf 'Protected class: no - fixture\n' ;;
-  esac
-  [ "$mode" = fail-truncated ] || printf 'VERDICT: %s\n' "$word"
-} > "$D/review.md"
-[ -z "$served" ] || echo "served-model: $served"
-echo "rc=${exit_rc:-0} report=$D/review.md"
-exit "${exit_rc:-0}"
-SH
-  chmod +x "$1/fake-runner.sh"
-}
-
-auto_publish_head() {  # <case_dir> <label>: the ship tip becomes the PR head on the fake forge and its origin
-  git -C "$1/wt" push -q -f origin "HEAD:refs/pull/9/head"
-  git -C "$1/wt" rev-parse HEAD > "$1/$2"
-  write_github_live_json "$1" "$(cat "$1/$2")"
-}
-auto_push() {  # <case_dir>: a push makes a new head h2
-  printf 'more\n' >> "$1/wt/changed.txt"
-  git -C "$1/wt" commit -q -am 'ship change 2'
-  auto_publish_head "$1" h2
-}
-auto_sha() { cat "$1/$2"; }
-
-auto_case() {  # <name> [ship author model]; echoes the case dir
-  local name=$1 author=${2:-gpt-5.1-codex} case_dir
-  case_dir=$(make_case "auto-$name")
-  : > "$case_dir/explicit-review"
-  # fm-review-diff.sh needs a project clone and a ship branch that differs from main.
-  fm_git_init_commit "$case_dir/project"
-  git -C "$case_dir/project" branch -M main
-  git -C "$case_dir/wt" checkout -q -B fm/fixture
-  printf 'change\n' > "$case_dir/wt/changed.txt"
-  git -C "$case_dir/wt" add changed.txt
-  git -C "$case_dir/wt" commit -q -m 'ship change'
-  git -C "$case_dir/wt" branch -f main "$(cat "$case_dir/github-base")"
-  # The PR head is a real commit served from refs/pull/9/head, so the diff can be bound to it.
-  git init -q --bare "$case_dir/origin.git"
-  git -C "$case_dir/wt" remote add origin "$case_dir/origin.git"
-  git -C "$case_dir/wt" push -q origin main fm/fixture
-  add_gh_mocks "$case_dir" "$(git -C "$case_dir/wt" rev-parse HEAD)"
-  : > "$case_dir/gh-axi.log"
-  auto_publish_head "$case_dir" h1
-  fm_write_meta "$case_dir/state/task-x1.meta" "window=fm-task-x1" "worktree=$case_dir/wt" \
-    "project=$case_dir/project" "kind=ship" "model=$author" "branch=fm/fixture" "mode=no-mistakes" "pr=$AUTO_URL"
-  mkdir -p "$case_dir/home/data/task-x1" "$case_dir/runner"
-  # The default layout: bin/fm-brief.sh scaffolds the Definition Of Done as an inline section of brief.md.
-  auto_write_brief "$case_dir" 'G1 fixture item.'
-  mkdir -p "$case_dir/state/task-x1.inbox/handled"
-  printf 'schema=fm-task-inbox.v1\nat=x\n--\nMain ruling fixture.\n' > "$case_dir/state/task-x1.inbox/handled/001.msg"
-  cat > "$case_dir/home/config/crew-dispatch.json" <<JSON
-{"rules":[{"when":"Isolated independent quality review of a specific pull request","use":[{"harness":"omp","model":"$AUTO_TERRA"},{"harness":"claude","model":"$AUTO_SONNET"}],"fallback":[{"harness":"dsh","model":"$AUTO_DEEPSEEK"}]}]}
-JSON
-  auto_write_runner "$case_dir"
-  printf '%s\n' "$case_dir/fake-runner.sh" > "$case_dir/home/config/review-runner"
-  : > "$case_dir/runner.calls"
-  printf '%s\n' "$case_dir"
-}
-
-auto_mode() { mkdir -p "$1/runner"; printf '%s\n' "$3" > "$1/runner/$(auto_slug "$2").mode"; }
-
-# <case_dir> [<section-body>]: rewrite the task brief; with a body it carries the scaffolded
-# `## Definition Of Done (task)` section through `## How You're Graded`, without one it has neither.
-auto_write_brief() {
-  {
-    printf '# Brief\n## Captain'\''s intent\nFixture intent.\n'
-    [ $# -lt 2 ] || printf '\n## Definition Of Done (task)\n%s\n\n## How You'\''re Graded\nGraded by the fixture.\n' "$2"
-  } > "$1/home/data/task-x1/brief.md"
-}
-
-auto_helper() {  # <case_dir> <verb> [env...]: run bin/fm-pr-auto-review.py <verb> task-x1 in the sandbox
-  local case_dir=$1 verb=$2 saved=$PR_MERGE rc=0
-  shift 2
-  PR_MERGE=${AUTO_BIN:-$ROOT/bin}/fm-pr-auto-review.py
-  FM_AUTO_CASE="$case_dir" FM_PR_AUTO_REVIEW_INTERVAL=0 FM_PR_AUTO_REVIEW_MERGE_RETRY="${AUTO_MERGE_RETRY:-600}" \
-    run_pr_merge "$case_dir" "$verb" "${AUTO_TASK:-task-x1}" > "$case_dir/helper.out" 2> "$case_dir/helper.err" || rc=$?
-  PR_MERGE=$saved
-  return "$rc"
-}
-auto_state() { auto_helper "$1" state; cat "$1/helper.out"; }
-# FM_AUTO_EVIDENCE=1 prints what each step and each scenario left behind (fake-reader evidence).
-auto_step() {
-  auto_helper "$1" step || fail "$1: the review step must exit 0: $(cat "$1/helper.err")"
-  [ -z "${FM_AUTO_EVIDENCE:-}" ] || printf '  step -> state=[%s] reads=%s reviews=%s merges=%s\n' "$(auto_state "$1")" "$(auto_calls "$1")" "$(auto_reviews "$1")" "$(auto_merges "$1")" | sed "s#$TMP_ROOT#<tmp>#g"
-}
-auto_dump() {  # <case_dir> <label>
-  [ -n "${FM_AUTO_EVIDENCE:-}" ] || return 0
-  printf '## %s\n  fake runner argv:\n' "$2"
-  sed -e "s#$TMP_ROOT#<tmp>#g" -e 's/^/    /' "$1/runner.calls"
-  printf '  review-lane events (fm-pr-auto-review.py events task-x1):\n'
-  sed -e "s#$TMP_ROOT#<tmp>#g" -e 's/^/    /' "$(auto_event_file "$1")" 2>/dev/null || true
-  printf '  review records (state/review-records.jsonl):\n'
-  jq -c '{verdict,head:.head[0:12],reader_model,reader_family,covered_groups,loosens:.loosens_deny_allow_list,widens:.widens_guard,data:.customer_data_billing_spend}' "$1/state/review-records.jsonl" 2>/dev/null | sed 's/^/    /' || true
-  printf '  forge merge calls (fake gh log):\n'
-  grep '^pr merge ' "$1/gh.log" | sed 's/^/    /' || true
-  printf '  current state: %s\n' "$(auto_state "$1" | sed "s#$TMP_ROOT#<tmp>#g")"
-}
-
-auto_wait() {  # <case_dir>: until every requested read has returned
-  local case_dir=$1 n req
-  for n in $(seq 1 150); do
-    req=0
-    for dir in "$case_dir"/state/.pr-auto-review/task-x1.d/*.run; do
-      [ -f "$dir/request.json" ] && [ ! -f "$dir/result.json" ] && [ ! -f "$dir/killed" ] && req=1
-    done
-    [ "$req" = 0 ] && return 0
-    sleep 0.2
-  done
-  fail "$case_dir: a fake read never returned"
-}
-
-auto_count() { local n; n=$(grep -cF -- "$1" "$2" 2>/dev/null) || n=0; printf '%s' "${n:-0}"; }
-auto_calls() { auto_count 'argv:' "$1/runner.calls"; }
-auto_merges() { auto_count 'pr merge ' "$1/gh.log"; }
-auto_reviews() { auto_count '"kind":"review"' "$1/state/review-records.jsonl"; }
-auto_event_file() {  # <case_dir>: the review-lane events the helper printed, as a file path
-  auto_helper "$1" events
-  cp "$1/helper.out" "$1/events.txt"
-  printf '%s' "$1/events.txt"
-}
-auto_notes() { auto_count "$2" "$(auto_event_file "$1")"; }
-
 test_auto_review_green_uncovered_pr_is_read_recorded_and_merged() {
   local case_dir rc
   case_dir=$(auto_case green-uncovered)
@@ -3308,7 +3132,7 @@ test_auto_review_reaches_the_merge_gate_on_a_recorded_routine_pass() {
 test_auto_review_incomplete_review_pack_is_held_and_never_dispatched() {
   local case_dir scenario n
   # F2: a contract source that is absent holds the head and surfaces it; no reader is dispatched.
-  for scenario in no-brief empty-brief no-dod dod-md missing-pointer empty-pointer; do
+  for scenario in no-brief empty-brief no-dod dod-md missing-pointer empty-pointer conflicting-pointer; do
     case_dir=$(auto_case "pack-$scenario")
     case $scenario in
       no-brief) rm "$case_dir/home/data/task-x1/brief.md" ;;
@@ -3317,6 +3141,11 @@ test_auto_review_incomplete_review_pack_is_held_and_never_dispatched() {
       dod-md) auto_write_brief "$case_dir"; printf '## Definition Of Done\nG1 fixture item.\n' > "$case_dir/home/data/task-x1/dod.md" ;;
       missing-pointer) auto_write_brief "$case_dir" "DoD file: $case_dir/home/data/missing-dod.md" ;;
       empty-pointer) auto_write_brief "$case_dir" "DoD file: $case_dir/home/data/empty-dod.md"; : > "$case_dir/home/data/empty-dod.md" ;;
+      conflicting-pointer)
+        # Two named criteria files that both open: the reviewer must not pick one or grade with neither.
+        printf 'First criteria fixture.\n' > "$case_dir/home/data/first-dod.md"
+        printf 'Second criteria fixture.\n' > "$case_dir/home/data/second-dod.md"
+        auto_write_brief "$case_dir" "$(printf 'DoD file: %s\nDoD file: %s' "$case_dir/home/data/first-dod.md" "$case_dir/home/data/second-dod.md")" ;;
     esac
     auto_step "$case_dir"; auto_step "$case_dir"
     expect_code 0 "$(auto_calls "$case_dir")" "pack-$scenario: no reader may be dispatched on an incomplete contract"
@@ -3325,6 +3154,8 @@ test_auto_review_incomplete_review_pack_is_held_and_never_dispatched() {
     expect_code 0 "$(auto_merges "$case_dir")" "pack-$scenario: nothing may merge"
     case $(auto_state "$case_dir") in "held: review pack not built: "*) ;;
       *) fail "pack-$scenario: current state should read held: review pack not built, got: $(auto_state "$case_dir")" ;; esac
+    [ "$scenario" != conflicting-pointer ] || case $(auto_state "$case_dir") in *"conflicting DoD files:"*) ;;
+      *) fail "pack-$scenario: the hold should name the conflicting DoD files, got: $(auto_state "$case_dir")" ;; esac
     expect_code 1 "$(auto_wakes "$case_dir")" "pack-$scenario: Main is woken once"
   done
   # F2, pass case: a complete contract is dispatched, and a repaired contract is read on the same head.
