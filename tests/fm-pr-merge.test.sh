@@ -3540,27 +3540,17 @@ auto_write_strict_readiness() {  # <case_dir> <cfg> <base> <head> <author_model>
   local rec="$case_dir/home/data/task-x1" plan_sha design_sha cfg_sha
   cfg_sha=$(python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$cfg")
   printf '# Design\nHarm: irreversible.\n' > "$rec/design.md"
-  cat > "$rec/case-plan.md" <<'MD'
-# Case plan
-
-## Contract criteria
-| ID | Criterion |
-|---|---|
-| C1 | Guard change tested |
-
-## Decision points
-| Decision ID | Location | Branch |
-|---|---|---|
-| D1 | `changed.txt::change` | Fixture guard token |
-
-## Required cases
-| Row | Source | Case |
-|---|---|---|
-| R1 | C1 | Fixture case |
-MD
-  plan_sha=$(python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$rec/case-plan.md")
+  cat > "$rec/case-plan.json" <<JSON
+{
+  "schema": "fm-case-plan.v1",
+  "contract_criteria": [{"id": "C1", "description": "Guard change tested"}],
+  "required_cases": [{"id": "R1", "source": "C1", "description": "Fixture case"}],
+  "decision_points": [{"id": "D1", "location": "changed.txt::change", "branch": "Fixture guard token"}]
+}
+JSON
+  plan_sha=$(python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$rec/case-plan.json")
   design_sha=$(python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$rec/design.md")
-  printf '%s  case-plan.md\n' "$plan_sha" > "$rec/case-plan.sha256"
+  printf '%s  case-plan.json\n' "$plan_sha" > "$rec/case-plan.sha256"
   cat > "$rec/pre-code-check.md" <<MD
 Model: $reviewer
 Verdict: PASS
@@ -3569,7 +3559,7 @@ Design-SHA256: $design_sha
 
 PRE_CODE_SECRET_SENTINEL
 MD
-  python3 - "$rec/case-plan.md" "$rec/case-plan.sha256" "$rec/design.md" "$rec/pre-code-check.md" <<'PY'
+  python3 - "$rec/case-plan.json" "$rec/case-plan.sha256" "$rec/design.md" "$rec/pre-code-check.md" <<'PY'
 import os, sys
 for p in sys.argv[1:]:
     os.utime(p, (1600000000, 1600000000))
@@ -3585,7 +3575,7 @@ PY
   "harm_record": "design.md:2",
   "author_models": ["$author"],
   "late_plan": false,
-  "late_plan_reason": "",
+  "late_reason": "",
   "pre_code_probe": {"command": "true", "observed": "READINESS_SECRET_SENTINEL"},
   "criteria_trace": [{"id": "C1", "plan_row": "R1", "test_command": "bash t.sh", "observed": "ok - passed", "result": "pass"}],
   "decision_point_faults": [{
@@ -3594,6 +3584,7 @@ PY
     "branch": "Fixture guard token",
     "fault_kind": "malformed",
     "test_command": "bash t.sh",
+    "observed": "refused malformed input",
     "result": "pass",
     "control_command": "bash t-ctrl.sh",
     "control_observed": "failed on bypass"
@@ -3603,16 +3594,16 @@ JSON
 }
 
 test_auto_review_guard_readiness_gate() {
-  # R1, R2, R3, R11, R17(b), R17(c), and R13(f) TOCTOU sensitivity control.
-  local case_dir cfg base h1 h2 scenario contract AUTO_BIN=
-  # R1 & R17(b): Strict brief without readiness holds; adding valid readiness clears hold and dispatches without leaking into contract.md.
+  # R1, R2, R3, R11, R17(b), R17(c), R13(f) sensitivity control, hard-link alias, mtime, FIFO, and unreadable steering fail-closed.
+  local case_dir cfg base h1 h2 scenario contract AUTO_BIN= rc=0
+  # R1 & R17(b): Strict meta scope without readiness holds; adding valid readiness clears hold and dispatches without leaking into contract.md.
   case_dir=$(auto_case gr-r1)
   cfg="$case_dir/guard-cfg.md"
   printf '# guard-design fixture\n' > "$cfg"
   auto_write_brief "$case_dir" 'G1 fixture item.'
-  printf '\n## Firstmate spec\nGuard-design scope: strict\n' >> "$case_dir/home/data/task-x1/brief.md"
+  printf 'guard_design_scope=strict\n' >> "$case_dir/state/task-x1.meta"
   FM_GUARD_READINESS_CONFIG="$cfg" auto_step "$case_dir"
-  expect_code 0 "$(auto_calls "$case_dir")" "R1: Strict brief without readiness must dispatch 0 readers"
+  expect_code 0 "$(auto_calls "$case_dir")" "R1: Strict meta without readiness must dispatch 0 readers"
   case $(auto_state "$case_dir") in "held: review pack not built: guard readiness gate failed:"*) ;;
     *) fail "R1: expected readiness hold, got: $(auto_state "$case_dir")" ;; esac
   base=$(cat "$case_dir/github-base")
@@ -3625,35 +3616,22 @@ test_auto_review_guard_readiness_gate() {
   ! printf '%s' "$contract" | grep -qF 'READINESS_SECRET_SENTINEL' || fail "R1: readiness.json leaked into contract.md"
   ! printf '%s' "$contract" | grep -qF 'PRE_CODE_SECRET_SENTINEL' || fail "R1: pre-code-check.md leaked into contract.md"
 
-  # R2: non-guard, standard + bare case-plan.md, exempt-p12, and fenced/Captain's-intent-only strict all pass untouched.
-  for scenario in non-guard standard-plan exempt-p12 fenced-intent; do
+  # R2: non-guard, standard + bare case-plan.md, and exempt-p12 (even on read-only record dir!) all pass untouched.
+  for scenario in non-guard standard-plan exempt-p12-readonly; do
     case_dir=$(auto_case "gr-r2-$scenario")
     cfg="$case_dir/guard-cfg.md"; printf '# cfg\n' > "$cfg"
     case $scenario in
       non-guard) ;;
       standard-plan)
-        printf '\n## Firstmate spec\nGuard-design scope: standard\n' >> "$case_dir/home/data/task-x1/brief.md"
+        printf 'guard_design_scope=standard\n' >> "$case_dir/state/task-x1.meta"
         printf '# Standard plan\n' > "$case_dir/home/data/task-x1/case-plan.md" ;;
-      exempt-p12)
-        printf '\n## Firstmate spec\nGuard-design scope: exempt-p12\n' >> "$case_dir/home/data/task-x1/brief.md" ;;
-      fenced-intent)
-        cat > "$case_dir/home/data/task-x1/brief.md" <<'MD'
-# Brief
-## Captain's intent
-Guard-design scope: strict
-## Firstmate spec
-```text
-Guard-design scope: strict
-```
-## Definition Of Done (task)
-G1 fixture item.
-## How You're Graded
-Graded.
-MD
-        ;;
+      exempt-p12-readonly)
+        printf 'guard_design_scope=exempt-p12\n' >> "$case_dir/state/task-x1.meta"
+        chmod 500 "$case_dir/home/data/task-x1" ;;
     esac
     FM_GUARD_READINESS_CONFIG="$cfg" auto_step "$case_dir"
     auto_wait "$case_dir"
+    chmod 700 "$case_dir/home/data/task-x1"
     expect_code 1 "$(auto_calls "$case_dir")" "R2($scenario): out-of-scope task must dispatch normally"
   done
 
@@ -3662,7 +3640,7 @@ MD
   cfg="$case_dir/guard-cfg.md"; printf '# cfg\n' > "$cfg"
   auto_mode "$case_dir" "$AUTO_SONNET" fail
   FM_GUARD_READINESS_CONFIG="$cfg" auto_step "$case_dir"; auto_wait "$case_dir"; FM_GUARD_READINESS_CONFIG="$cfg" auto_step "$case_dir"
-  printf '\n## Firstmate spec\nGuard-design scope: strict\n' >> "$case_dir/home/data/task-x1/brief.md"
+  printf 'guard_design_scope=strict\n' >> "$case_dir/state/task-x1.meta"
   auto_mode "$case_dir" "$AUTO_SONNET" pass
   auto_push "$case_dir"
   FM_GUARD_READINESS_CONFIG="$cfg" auto_step "$case_dir"; auto_wait "$case_dir"
@@ -3683,13 +3661,13 @@ PY
     *) fail "R11: expected fail-closed unparseable output hold, got: $(auto_state "$case_dir")" ;; esac
   AUTO_BIN=
 
-  # R17(c) & R13(f): TOCTOU mutation between initial check and dispatch aborts with 0 readers (including brief flip from out-of-scope to strict).
-  for scenario in mutate-readiness flip-brief-strict; do
+  # R17(c) & R13(f): TOCTOU mutation between initial check and dispatch aborts with 0 readers (readiness.json OR guard_design_scope flip).
+  for scenario in mutate-readiness flip-scope-strict; do
     case_dir=$(auto_case "gr-r17c-$scenario")
     cfg="$case_dir/guard-cfg.md"; printf '# cfg\n' > "$cfg"
     base=$(cat "$case_dir/github-base"); h1=$(auto_sha "$case_dir" h1)
     if [ "$scenario" = mutate-readiness ]; then
-      printf '\n## Firstmate spec\nGuard-design scope: strict\n' >> "$case_dir/home/data/task-x1/brief.md"
+      printf 'guard_design_scope=strict\n' >> "$case_dir/state/task-x1.meta"
       auto_write_strict_readiness "$case_dir" "$cfg" "$base" "$h1" "gpt-5.1-codex" "claude-sonnet-5-5"
     fi
     AUTO_BIN="$case_dir/toctou-bin"
@@ -3700,7 +3678,7 @@ PY
 if [ "$scenario" = mutate-readiness ]; then
   printf ' ' >> "$case_dir/home/data/task-x1/readiness.json"
 else
-  printf '\n## Firstmate spec\nGuard-design scope: strict\n' >> "$case_dir/home/data/task-x1/brief.md"
+  printf 'guard_design_scope=strict\n' >> "$case_dir/state/task-x1.meta"
 fi
 exec "$AUTO_BIN/fm-review-diff.real.sh" "\$@"
 SH
@@ -3715,7 +3693,7 @@ SH
 import sys
 p = sys.argv[1]
 t = open(p).read()
-needle = 'if readiness_second["inputs_sha256"] != readiness_first["inputs_sha256"]:'
+needle = 'if scope_second != scope_first or readiness_second["inputs_sha256"] != readiness_first["inputs_sha256"]:'
 assert t.count(needle) == 1
 open(p, "w").write(t.replace(needle, 'if False:'))
 PY2
@@ -3725,103 +3703,78 @@ PY2
     AUTO_BIN=
   done
 
-  # Finding 3 (packed brief binding) & D2 (mutation during/after second readiness check):
-  # (a) Swapping brief between readiness_first (Standard) and contract_text (Strict) must refuse immediately on brief_sha256 mismatch.
-  case_dir=$(auto_case gr-brief-swap)
+  # Hard-link brief alias via DoD file: pointer must be refused by (st_dev, st_ino) check (Review 4 Finding 3).
+  case_dir=$(auto_case gr-hardlink-alias)
   cfg="$case_dir/guard-cfg.md"; printf '# cfg\n' > "$cfg"
-  AUTO_BIN="$case_dir/swap-bin"
-  cp -R "$ROOT/bin" "$AUTO_BIN"
-  mv "$AUTO_BIN/fm-guard-readiness.py" "$AUTO_BIN/fm-guard-readiness.real.py"
-  cat > "$AUTO_BIN/fm-guard-readiness.py" <<SH
-#!/usr/bin/env python3
-import subprocess, sys
-from pathlib import Path
-res = subprocess.run([sys.executable, "$AUTO_BIN/fm-guard-readiness.real.py", *sys.argv[1:]], capture_output=True, text=True)
-# Immediately after the first readiness check (Standard), swap brief.md to Strict before contract_text reads it!
-marker = Path("$case_dir/swapped.once")
-if not marker.exists():
-    marker.write_text("1")
-    with open("$case_dir/home/data/task-x1/brief.md", "a", encoding="utf-8") as fh:
-        fh.write("\n## Firstmate spec\nGuard-design scope: strict\n")
-sys.stdout.write(res.stdout)
-sys.stderr.write(res.stderr)
-sys.exit(res.returncode)
-SH
-  chmod +x "$AUTO_BIN/fm-guard-readiness.py"
+  mkdir -p "$case_dir/home/data/dod"
+  cat > "$case_dir/home/data/task-x1/brief.md" <<MD
+# Task
+## Definition Of Done (task)
+DoD file: $case_dir/home/data/dod/alias.md
+## How You're Graded
+Graded.
+MD
+  ln "$case_dir/home/data/task-x1/brief.md" "$case_dir/home/data/dod/alias.md"
   FM_GUARD_READINESS_CONFIG="$cfg" auto_step "$case_dir"
-  expect_code 0 "$(auto_calls "$case_dir")" "Finding 3: brief swap between readiness_first and contract_text must abort dispatch (0 readers)"
-  case $(auto_state "$case_dir") in "held: review pack not built: packed brief.md differs"*) ;;
-    *) fail "Finding 3: expected packed brief mismatch hold, got: $(auto_state "$case_dir")" ;; esac
-  AUTO_BIN=
+  expect_code 0 "$(auto_calls "$case_dir")" "hard-link DoD alias to brief.md must refuse pack build (0 readers)"
+  case $(auto_state "$case_dir") in "held: review pack not built: contract source missing:"*"cannot alias brief.md"*) ;;
+    *) fail "expected hard-link brief alias hold, got: $(auto_state "$case_dir")" ;; esac
 
-  # (b) D2: mutating readiness.json AFTER the second check finishes (before Popen) must refuse via _verify_live_readiness_digests.
-  case_dir=$(auto_case gr-post-second-check)
-  cfg="$case_dir/guard-cfg.md"; printf '# cfg\n' > "$cfg"
-  base=$(cat "$case_dir/github-base"); h1=$(auto_sha "$case_dir" h1)
-  printf '\n## Firstmate spec\nGuard-design scope: strict\n' >> "$case_dir/home/data/task-x1/brief.md"
-  auto_write_strict_readiness "$case_dir" "$cfg" "$base" "$h1" "gpt-5.1-codex" "claude-sonnet-5-5"
-  AUTO_BIN="$case_dir/d2-bin"
-  cp -R "$ROOT/bin" "$AUTO_BIN"
-  mv "$AUTO_BIN/fm-guard-readiness.py" "$AUTO_BIN/fm-guard-readiness.real.py"
-  cat > "$AUTO_BIN/fm-guard-readiness.py" <<SH
-#!/usr/bin/env python3
-import subprocess, sys
-from pathlib import Path
-res = subprocess.run([sys.executable, "$AUTO_BIN/fm-guard-readiness.real.py", *sys.argv[1:]], capture_output=True, text=True)
-cnt_file = Path("$case_dir/check.count")
-n = int(cnt_file.read_text()) + 1 if cnt_file.exists() else 1
-cnt_file.write_text(str(n))
-if n == 2:
-    # Truncate readiness.json right as the second readiness check finishes!
-    Path("$case_dir/home/data/task-x1/readiness.json").write_text("")
-sys.stdout.write(res.stdout)
-sys.stderr.write(res.stderr)
-sys.exit(res.returncode)
-SH
-  chmod +x "$AUTO_BIN/fm-guard-readiness.py"
-  FM_GUARD_READINESS_CONFIG="$cfg" auto_step "$case_dir"
-  expect_code 0 "$(auto_calls "$case_dir")" "D2: mutating readiness.json as second check exits must abort dispatch (0 readers)"
-  case $(auto_state "$case_dir") in "held: review pack not built: guard readiness inputs changed before dispatch"*) ;;
-    *) fail "D2: expected pre-dispatch live digest hold, got: $(auto_state "$case_dir")" ;; esac
-  AUTO_BIN=
-
-  # (c) D2 mtime-only mutation on pre-code-check.md + P2 non-blocking FIFO at optional case-plan.md on out-of-scope task:
-  case_dir=$(auto_case gr-mtime-only)
-  cfg="$case_dir/guard-cfg.md"; printf '# cfg\n' > "$cfg"
-  base=$(cat "$case_dir/github-base"); h1=$(auto_sha "$case_dir" h1)
-  printf '\n## Firstmate spec\nGuard-design scope: strict\n' >> "$case_dir/home/data/task-x1/brief.md"
-  auto_write_strict_readiness "$case_dir" "$cfg" "$base" "$h1" "gpt-5.1-codex" "claude-sonnet-5-5"
-  AUTO_BIN="$case_dir/mtime-bin"
-  cp -R "$ROOT/bin" "$AUTO_BIN"
-  mv "$AUTO_BIN/fm-guard-readiness.py" "$AUTO_BIN/fm-guard-readiness.real.py"
-  cat > "$AUTO_BIN/fm-guard-readiness.py" <<SH
+  # Post-second-check readiness truncation AND pre-code-check.md mtime-only mutation both abort before Popen.
+  for mut_kind in truncate-readiness touch-mtime; do
+    case_dir=$(auto_case "gr-post-$mut_kind")
+    cfg="$case_dir/guard-cfg.md"; printf '# cfg\n' > "$cfg"
+    base=$(cat "$case_dir/github-base"); h1=$(auto_sha "$case_dir" h1)
+    printf 'guard_design_scope=strict\n' >> "$case_dir/state/task-x1.meta"
+    auto_write_strict_readiness "$case_dir" "$cfg" "$base" "$h1" "gpt-5.1-codex" "claude-sonnet-5-5"
+    AUTO_BIN="$case_dir/post-bin"
+    cp -R "$ROOT/bin" "$AUTO_BIN"
+    mv "$AUTO_BIN/fm-guard-readiness.py" "$AUTO_BIN/fm-guard-readiness.real.py"
+    cat > "$AUTO_BIN/fm-guard-readiness.py" <<SH
 #!/usr/bin/env python3
 import os, subprocess, sys
 from pathlib import Path
 res = subprocess.run([sys.executable, "$AUTO_BIN/fm-guard-readiness.real.py", *sys.argv[1:]], capture_output=True, text=True)
-cnt_file = Path("$case_dir/m.count")
+cnt_file = Path("$case_dir/c.count")
 n = int(cnt_file.read_text()) + 1 if cnt_file.exists() else 1
 cnt_file.write_text(str(n))
 if n == 2:
-    # Touch ONLY pre-code-check.md mtime (same bytes) right as the second check finishes!
-    os.utime("$case_dir/home/data/task-x1/pre-code-check.md", (1900000000, 1900000000))
+    if "$mut_kind" == "truncate-readiness":
+        Path("$case_dir/home/data/task-x1/readiness.json").write_text("")
+    else:
+        os.utime("$case_dir/home/data/task-x1/pre-code-check.md", (1900000000, 1900000000))
 sys.stdout.write(res.stdout)
 sys.stderr.write(res.stderr)
 sys.exit(res.returncode)
 SH
-  chmod +x "$AUTO_BIN/fm-guard-readiness.py"
-  FM_GUARD_READINESS_CONFIG="$cfg" auto_step "$case_dir"
-  expect_code 0 "$(auto_calls "$case_dir")" "D2 mtime-only: touching pre-code-check.md mtime before dispatch must abort (0 readers)"
-  case $(auto_state "$case_dir") in "held: review pack not built: guard readiness inputs changed before dispatch: pre_code_check"*) ;;
-    *) fail "D2 mtime-only: expected pre_code_check hold, got: $(auto_state "$case_dir")" ;; esac
-  AUTO_BIN=
+    chmod +x "$AUTO_BIN/fm-guard-readiness.py"
+    FM_GUARD_READINESS_CONFIG="$cfg" auto_step "$case_dir"
+    expect_code 0 "$(auto_calls "$case_dir")" "post-check $mut_kind must abort dispatch (0 readers)"
+    case $(auto_state "$case_dir") in "held: review pack not built: guard readiness inputs changed before dispatch"*) ;;
+      *) fail "post-check $mut_kind: expected pre-dispatch live digest hold, got: $(auto_state "$case_dir")" ;; esac
+    AUTO_BIN=
+  done
 
-  # Out-of-scope Standard task with a FIFO at optional case-plan.md must NOT hang and dispatches normally (P2 FIFO).
+  # Out-of-scope task with a FIFO at optional case-plan.json must NOT hang and dispatches normally.
   case_dir=$(auto_case gr-fifo-nonblock)
   cfg="$case_dir/guard-cfg.md"; printf '# cfg\n' > "$cfg"
-  mkfifo "$case_dir/home/data/task-x1/case-plan.md"
+  mkfifo "$case_dir/home/data/task-x1/case-plan.json"
   FM_GUARD_READINESS_CONFIG="$cfg" auto_step "$case_dir"; auto_wait "$case_dir"
-  expect_code 1 "$(auto_calls "$case_dir")" "P2 FIFO: optional FIFO case-plan.md on out-of-scope task must not hang or block dispatch"
+  expect_code 1 "$(auto_calls "$case_dir")" "FIFO at optional case-plan.json on out-of-scope task must not hang or block dispatch"
+
+  # Unreadable steering message fails closed (raises instead of silently omitting ruling; Review 4 P1).
+  case_dir=$(auto_case gr-unreadable-msg)
+  cfg="$case_dir/guard-cfg.md"; printf '# cfg\n' > "$cfg"
+  mkdir -p "$case_dir/state/task-x1.inbox"
+  printf 'header\n--\nRuling text\n' > "$case_dir/state/task-x1.inbox/001.msg"
+  chmod 000 "$case_dir/state/task-x1.inbox/001.msg"
+  rc=0
+  FM_GUARD_READINESS_CONFIG="$cfg" auto_helper "$case_dir" step || rc=$?
+  chmod 600 "$case_dir/state/task-x1.inbox/001.msg"
+  if [ "$rc" -eq 0 ]; then
+    fail "unreadable steering message must fail closed (nonzero exit)"
+  fi
+  expect_code 0 "$(auto_calls "$case_dir")" "unreadable steering message must never dispatch reader"
   pass "R1/R2/R3/R11/R17(b,c)/R13(f) auto-review readiness gate, exemptions, closure preservation, fail-closed and TOCTOU hold"
 }
 

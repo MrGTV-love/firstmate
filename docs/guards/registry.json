@@ -7853,7 +7853,7 @@
       ],
       "invariant": "In-scope Strict-tier guard PRs never dispatch an independent first review or pass independent review verification without valid pre-review readiness proof.",
       "layer": "runtime-block",
-      "source": "Task brief Guard-design scope line, docs/guards/registry.json diff for irreversible or tier-A guards, hashed case-plan.md, pre-code-check.md, readiness.json, and git merge-base..head",
+      "source": "Task metadata guard_design_scope, docs/guards/registry.json diff for irreversible or tier-A guards, hashed case-plan.json, pre-code-check.md, readiness.json, and git merge-base..head",
       "trigger": "A Strict-scoped or Strict-registry-touching non-P12 task enters first review dispatch in bin/fm-pr-auto-review.py or independent review verification in bin/fm-review-record.py without matching exact-head readiness proof",
       "decision": "deny",
       "fail_direction": "closed",

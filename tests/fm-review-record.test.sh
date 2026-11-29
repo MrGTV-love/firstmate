@@ -1372,40 +1372,25 @@ write_strict_readiness_dir() {  # <dir> <cfg> <base> <head> <author_model> <revi
   local plan_sha design_sha cfg_sha
   mkdir -p "$dir"
   cfg_sha=$(sha256_of "$cfg")
-  cat > "$dir/brief.md" <<'MD'
-# Task
-## Firstmate spec
-Guard-design scope: strict
-MD
   printf '# Design\nHarm: irreversible.\n' > "$dir/design.md"
-  cat > "$dir/case-plan.md" <<MD
-# Case plan
-
-## Contract criteria
-| ID | Criterion |
-|---|---|
-| C1 | Enforces guard |
-
-## Decision points
-| Decision ID | Location | Branch |
-|---|---|---|
-| D1 | \`$rel_file::$sym\` | Main guard check |
-
-## Required cases
-| Row | Source | Case |
-|---|---|---|
-| R1 | C1 | Guard pair |
-MD
-  plan_sha=$(sha256_of "$dir/case-plan.md")
+  cat > "$dir/case-plan.json" <<JSON
+{
+  "schema": "fm-case-plan.v1",
+  "contract_criteria": [{"id": "C1", "description": "Enforces guard"}],
+  "required_cases": [{"id": "R1", "source": "C1", "description": "Guard pair"}],
+  "decision_points": [{"id": "D1", "location": "$rel_file::$sym", "branch": "Main guard check"}]
+}
+JSON
+  plan_sha=$(sha256_of "$dir/case-plan.json")
   design_sha=$(sha256_of "$dir/design.md")
-  printf '%s  case-plan.md\n' "$plan_sha" > "$dir/case-plan.sha256"
+  printf '%s  case-plan.json\n' "$plan_sha" > "$dir/case-plan.sha256"
   cat > "$dir/pre-code-check.md" <<MD
 Model: $reviewer
 Verdict: PASS
 Plan-SHA256: $plan_sha
 Design-SHA256: $design_sha
 MD
-  python3 - "$dir/case-plan.md" "$dir/case-plan.sha256" "$dir/design.md" "$dir/pre-code-check.md" <<'PY'
+  python3 - "$dir/case-plan.json" "$dir/case-plan.sha256" "$dir/design.md" "$dir/pre-code-check.md" <<'PY'
 import os, sys
 for p in sys.argv[1:]:
     os.utime(p, (1600000000, 1600000000))
@@ -1421,7 +1406,7 @@ PY
   "harm_record": "design.md:2",
   "author_models": ["$author"],
   "late_plan": false,
-  "late_plan_reason": "",
+  "late_reason": "",
   "pre_code_probe": {"command": "true", "observed": "ok"},
   "criteria_trace": [{"id": "C1", "plan_row": "R1", "test_command": "bash t.sh", "observed": "ok - passed", "result": "pass"}],
   "decision_point_faults": [{
@@ -1430,6 +1415,7 @@ PY
     "branch": "Main guard check",
     "fault_kind": "malformed",
     "test_command": "bash t.sh",
+    "observed": "refused malformed input",
     "result": "pass",
     "control_command": "bash t-ctrl.sh",
     "control_observed": "failed on bypass"
@@ -1447,7 +1433,7 @@ test_verify_enforces_guard_readiness_and_cross_home_rules() {
   cfg="$case_dir/guard-cfg.md"
   printf '# cfg\n' > "$cfg"
   mkdir -p "$case_dir/home/data/task-x1"
-  printf '# Task\n## Firstmate spec\nGuard-design scope: strict\n' > "$case_dir/home/data/task-x1/brief.md"
+  printf 'guard_design_scope=strict\n' >> "$case_dir/home/state/task-x1.meta"
   record_review "$case_dir" "$HEAD1" FAIL sonnet '{"ship":["gpt-5.1"]}' >/dev/null \
     || fail "R15(f): FAIL recording must never be refused"
   record_review "$case_dir" "$HEAD1" PASS sonnet '{"ship":["gpt-5.1"]}' >/dev/null \
@@ -1479,41 +1465,27 @@ PY2
   expect_code 0 "$rc" "R15(e): captain-word must pass: $out"
   assert_equals "review: captain-word" "$out" "R15(e) text"
 
-  # R15(b): cross-home kind=scout WITHOUT readiness_dir refuses EVEN IF landing-local standard brief is planted;
-  # and an empty readiness_dir without brief.md ALSO refuses (Finding 1).
+  # R15(b): cross-home kind=scout WITHOUT readiness_dir/guard_design_scope refuses;
+  # empty readiness_dir without readiness.json ALSO refuses; explicit case-insensitive STANDARD passes.
   case_dir=$(make_case r15-cross-home-no-fallback)
   cfg="$case_dir/guard-cfg.md"
   printf '# cfg\n' > "$cfg"
   sed -i.bak 's/^kind=ship$/kind=scout/' "$case_dir/home/state/task-x1.meta"
   mkdir -p "$case_dir/home/data/task-x1" "$case_dir/empty-rdir"
-  printf '# Task\n## Firstmate spec\nGuard-design scope: standard\n' > "$case_dir/home/data/task-x1/brief.md"
   record_review "$case_dir" "$HEAD1" PASS sonnet '{"ship":["gpt-5.1"]}' >/dev/null || fail "record PASS"
   rc=0
   out=$(FM_GUARD_READINESS_CONFIG="$cfg" run_verify "$case_dir" "$HEAD1" --json) || rc=$?
-  expect_code 1 "$rc" "R15(b): cross-home kind=scout without readiness_dir must refuse even with planted local standard brief: $out"
+  expect_code 1 "$rc" "R15(b): cross-home kind=scout without readiness_dir or scope must refuse: $out"
   expect_not_qualified "$out" "cross-home landing requires originating readiness_dir" "R15(b)"
   printf 'readiness_dir=%s\n' "$case_dir/empty-rdir" >> "$case_dir/home/state/task-x1.meta"
   rc=0
   out=$(FM_GUARD_READINESS_CONFIG="$cfg" run_verify "$case_dir" "$HEAD1" --json) || rc=$?
-  expect_code 1 "$rc" "R15(b2): cross-home kind=scout with empty readiness_dir (no brief.md) must refuse: $out"
+  expect_code 1 "$rc" "R15(b2): cross-home kind=scout with empty readiness_dir (no readiness.json) must refuse: $out"
   expect_not_qualified "$out" "cross-home landing requires originating readiness_dir" "R15(b2)"
-  # Truncated/empty OR partially truncated (unmarked '# Task\n') brief.md inside readiness_dir must ALSO refuse (Finding 1),
-  # while explicit standard scope passes.
-  : > "$case_dir/empty-rdir/brief.md"
+  printf 'guard_design_scope=STANDARD\n' >> "$case_dir/home/state/task-x1.meta"
   rc=0
   out=$(FM_GUARD_READINESS_CONFIG="$cfg" run_verify "$case_dir" "$HEAD1" --json) || rc=$?
-  expect_code 1 "$rc" "R15(b3): cross-home kind=scout with empty/truncated brief.md must refuse: $out"
-  expect_not_qualified "$out" "originating brief.md is empty" "R15(b3)"
-  printf '# Task\n' > "$case_dir/empty-rdir/brief.md"
-  rc=0
-  out=$(FM_GUARD_READINESS_CONFIG="$cfg" run_verify "$case_dir" "$HEAD1" --json) || rc=$?
-  expect_code 1 "$rc" "R15(b3b): cross-home kind=scout with partially truncated unmarked brief.md must refuse: $out"
-  expect_not_qualified "$out" "declares no Guard-design scope" "R15(b3b)"
-  rm -f "$case_dir/empty-rdir/brief.md"
-  printf 'guard_design_scope=standard\n' >> "$case_dir/home/state/task-x1.meta"
-  rc=0
-  out=$(FM_GUARD_READINESS_CONFIG="$cfg" run_verify "$case_dir" "$HEAD1" --json) || rc=$?
-  expect_code 0 "$rc" "R15(b4): cross-home kind=scout with explicit guard_design_scope=standard and no brief passes: $out"
+  expect_code 0 "$rc" "R15(b3): cross-home kind=scout with case-insensitive guard_design_scope=STANDARD passes: $out"
 
   # R15(c) & (d): kind=scout on Strict registry diff refuses without readiness_dir, passes with valid readiness_dir
   case_dir=$(make_case r15-cross-home-strict)

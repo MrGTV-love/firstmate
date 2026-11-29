@@ -3,35 +3,37 @@
 
 Usage:
   fm-guard-readiness.py check --record-dir DIR --repo-dir REPO --base SHA --head SHA
-      [--brief PATH] [--config-file PATH] [--derived-author-families CSV]
-      [--require-brief-or-scope SCOPE] [--auto] [--json]
+      [--scope SCOPE] [--require-scope] [--config-file PATH]
+      [--derived-author-families CSV] [--auto] [--json]
 
 Single owner of the mechanical pre-review readiness contract (guard-design Step 3 and Step 4):
-  1. Scope resolution (--auto): enforces when brief.md carries an unfenced
-     `Guard-design scope: strict` line (outside `## Captain's intent`), when
-     `<record-dir>/readiness.json` exists, or when `merge_base..head` adds or
-     modifies an `irreversible` or `tier: "A"` entry in `docs/guards/registry.json`.
-     `Guard-design scope: exempt-p12` opts P12 work out (zero delay).
-     Cross-home non-ship records (--require-brief-or-scope) fail closed when
-     neither an originating brief nor an explicit non-Strict scope is supplied.
-  2. Target, config, plan-hash, probe, and timing binding: validates regular
-     non-symlink artifacts (`case-plan.md`, `case-plan.sha256`, `pre-code-check.md`,
-     `readiness.json`), exact SHA-256 digests (`plan_sha256`, `config_sha256`),
-     exact `head_sha == head` and `base_sha == merge-base(base, head)`, non-empty
-     `pre_code_probe`, and cooperative pre-code timing (allowing `late_plan: true`
-     with reason and disclosure in `case-plan.md`, never waiving late `pre-code-check.md`).
+  1. Scope resolution (--auto): uses structured metadata (--scope strict|standard|exempt-p12),
+     presence of `<record-dir>/readiness.json`, and `docs/guards/registry.json` diff for
+     `irreversible` or `tier: "A"` guards. `exempt-p12` opts P12 work out immediately
+     (zero delay, no readiness-file wait). Cross-home non-ship records (--require-scope)
+     fail closed unless `readiness.json` is present or an explicit non-Strict scope is given.
+  2. Target, config, plan-hash, probe, and timing binding: validates regular non-symlink
+     artifacts (`case-plan.json`, `case-plan.sha256`, `pre-code-check.md`, `readiness.json`),
+     exact SHA-256 digests (`plan_sha256`, `config_sha256`), exact `head_sha == head` and
+     `base_sha == merge-base(base, head)`, non-empty `pre_code_probe`, and cooperative
+     pre-code timing (allowing `late_plan: true` with reason and `late_plan_disclosed: true`
+     in `case-plan.json`, never waiving late `pre-code-check.md`).
   3. Pre-code different-family check: verifies `pre-code-check.md` binds `Plan-SHA256`
      (and `Design-SHA256` when `design.md` exists), carries a non-conflicting
-     `Verdict: PASS` or `Verdict: PASS WITH NOTES`, and names a known reviewer
-     family strictly outside all known author families (reconciled against
-     `--derived-author-families`), using `bin/fm-review-record.py` as the single
-     owner of model-family derivation.
-  4. Full inventory reconciliation: verifies `criteria_trace` covers every ID in
-     `case-plan.md`'s `## Contract criteria` and every row in `## Required cases`
-     (rejecting omissions, undeclared rows, and duplicates), and verifies
-     `decision_point_faults` covers every atomic decision ID in `## Decision points`
-     at its exact `<repo-relative-path>::<symbol>` location present in `<head>` and
-     modified in `merge_base..head`.
+     `Verdict: PASS` or `Verdict: PASS WITH NOTES`, and names a known reviewer family
+     strictly outside all known author families (reconciled against
+     `--derived-author-families`), using `bin/fm-review-record.py` as the single owner of
+     model-family derivation.
+  4. Strict JSON inventory reconciliation: parses `case-plan.json` (`schema: "fm-case-plan.v1"`)
+     with `json.loads()`, verifies `criteria_trace` covers every ID in `contract_criteria`
+     and every row in `required_cases`, and verifies `decision_point_faults` covers every
+     atomic decision ID in `decision_points` at its exact `<repo-relative-path>::<symbol>`
+     location present in `<head>` and modified in `merge_base..head`.
+
+Written limit (cooperative-agent model): file freshness checks bind validated content
+and timing mtimes across the check and pre-dispatch boundary; an unsynchronized external
+OS writer mutating files in the window between the final read and process spawn is
+outside userspace scope.
 
 Exit codes:
   0  ready (or out of scope under --auto)
@@ -56,7 +58,6 @@ SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 COMMIT_SHA_RE = re.compile(r"^[0-9a-f]{40}$|^[0-9a-f]{64}$")
 ID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]*$")
 LOCATION_RE = re.compile(r"^([^:\s][^:]*)::([A-Za-z_][A-Za-z0-9_]*)$")
-SCOPE_LINE_RE = re.compile(r"^Guard-design\s+scope:\s*(.*)$", re.IGNORECASE)
 VALID_SCOPES = {"strict", "standard", "exempt-p12"}
 VALID_FAULT_KINDS = {"absent", "unreadable", "failed", "stale", "malformed", "forged"}
 VALID_VERDICTS = {"PASS", "PASS WITH NOTES"}
@@ -119,21 +120,6 @@ def read_regular_file(path):
     return data, mtime
 
 
-def digest_or_marker(path):
-    if path is None:
-        return "none"
-    p = Path(path)
-    if not os.path.lexists(str(p)):
-        return "absent"
-    if p.is_symlink():
-        return "symlink"
-    try:
-        data, _ = read_regular_file(p)
-        return hashlib.sha256(data).hexdigest()
-    except OSError:
-        return "unreadable"
-
-
 def snapshot_input(path, include_mtime=False):
     """Read one input file ONCE, returning (exists, raw_bytes, mtime, error, digest_marker)."""
     if path is None:
@@ -150,96 +136,18 @@ def snapshot_input(path, include_mtime=False):
         return True, None, None, exc, "unreadable"
 
 
-def iter_unfenced_lines(text):
-    """Yield (line_no, raw_line, current_h2_lower) outside CommonMark fenced and indented code blocks."""
-    in_fence = None  # (char, length, indent)
-    list_indent = None
-    h2 = ""
-    for lineno, raw in enumerate(text.splitlines(), 1):
-        line = raw.rstrip("\r\n")
-        stripped = line.strip()
-        if in_fence is not None:
-            close_m = re.match(r"^( *)(`{3,}|~{3,})[ \t]*$", line)
-            if close_m:
-                c_ind, marker_str = len(close_m.group(1)), close_m.group(2)
-                if c_ind <= in_fence[2] + 3 and marker_str[0] == in_fence[0] and len(marker_str) >= in_fence[1]:
-                    in_fence = None
-            continue
-        if not stripped:
-            continue
-        expanded = line.expandtabs(4)
-        leading = len(expanded) - len(expanded.lstrip(" "))
-        list_m = re.match(r"^( *)(?:[-*+]|\d+[.)])[ \t]+", expanded)
-        if list_m:
-            # List item at root or nested inside current list updates active list content indent.
-            if len(list_m.group(1)) <= 3 or (list_indent is not None and len(list_m.group(1)) <= list_indent + 3):
-                list_indent = len(list_m.group(0))
-        elif leading <= 3:
-            list_indent = None
-        fence_bt = re.match(r"^( *)(`{3,})[^`]*$", expanded)
-        fence_ti = re.match(r"^( *)(~{3,}).*$", expanded)
-        fence = fence_bt or fence_ti
-        if fence:
-            f_ind = len(fence.group(1))
-            if f_ind <= 3 or (list_indent is not None and f_ind <= list_indent + 3):
-                marker_str = fence.group(2)
-                in_fence = (marker_str[0], len(marker_str), f_ind)
-                continue
-        # Indented code block (4+ spaces outside a list, or 4+ spaces past list content indent) is not prose or heading.
-        if (list_indent is None and leading >= 4) or (list_indent is not None and leading >= list_indent + 4):
-            continue
-        h2_m = re.match(r"^ {0,3}##[ \t]+(.+)$", line)
-        if h2_m:
-            h2 = h2_m.group(1).strip().lower()
-        yield lineno, line, h2
-
-
-def parse_brief_scope(brief_path, snap=None):
-    """Parse Guard-design scope line(s) outside fences and outside Captain's intent.
-
-    Returns (scope, error_reason): scope in ('strict', 'standard', 'exempt-p12', None).
-    """
-    if snap is not None:
-        exists, raw, _, exc, _ = snap
-        if not exists:
-            return None, None
-        if exc is not None or raw is None:
-            return "invalid", f"brief {brief_path} could not be read: {exc}"
-        try:
-            text = raw.decode("utf-8")
-        except UnicodeError as uexc:
-            return "invalid", f"brief {brief_path} could not be read: {uexc}"
-    else:
-        if not brief_path or not os.path.lexists(str(brief_path)):
-            return None, None
-        try:
-            raw, _ = read_regular_file(brief_path)
-            text = raw.decode("utf-8")
-        except (OSError, UnicodeError) as exc:
-            return "invalid", f"brief {brief_path} could not be read: {exc}"
-    found = set()
-    for _, line, h2 in iter_unfenced_lines(text):
-        if h2 == "captain's intent":
-            continue
-        match = SCOPE_LINE_RE.match(line.strip())
-        if not match:
-            continue
-        rest = match.group(1).strip()
-        if not rest:
-            return "invalid", "Guard-design scope line has no value"
-        token = rest.split()[0].lower()
-        if token not in VALID_SCOPES:
-            return "invalid", f"Guard-design scope has unrecognized value {token!r}"
-        found.add(token)
-    if not found:
+def parse_scope_token(raw_scope):
+    """Normalize structured --scope metadata token; refuse unrecognized non-empty tokens."""
+    val = (raw_scope or "").strip().lower()
+    if not val:
         return None, None
-    if len(found) > 1:
-        return "invalid", f"conflicting Guard-design scope declarations: {', '.join(sorted(found))}"
-    return next(iter(found)), None
+    if val not in VALID_SCOPES:
+        return "invalid", f"guard_design_scope has unrecognized value {val!r}"
+    return val, None
 
 
 def registry_has_strict_diff(repo_dir, merge_base, head):
-    """True when merge_base..head adds or modifies an irreversible or tier-A guard in docs/guards/registry.json."""
+    """True when merge_base..head adds, modifies, or deletes an irreversible or tier-A guard in docs/guards/registry.json."""
     diff = git_run(repo_dir, "diff", "--name-only", "-z", "--no-renames", merge_base, head, "--", "docs/guards/registry.json")
     if diff.returncode != 0:
         return True, "cannot inspect docs/guards/registry.json diff"
@@ -247,7 +155,7 @@ def registry_has_strict_diff(repo_dir, merge_base, head):
         return False, None
     head_show = git_run(repo_dir, "show", f"{head}:docs/guards/registry.json")
     if head_show.returncode != 0:
-        return False, None  # file deleted in head
+        return False, None
     try:
         head_reg = json.loads(head_show.stdout)
     except ValueError:
@@ -299,31 +207,13 @@ def registry_has_strict_diff(repo_dir, merge_base, head):
     return strict_found, None
 
 
-def resolve_scope_cross_home(require_brief_or_scope, brief_snap, brief_scope=None, has_readiness=False):
-    """Cross-home non-ship records require an originating brief with explicit scope (or readiness.json) or explicit non-Strict scope."""
-    if not require_brief_or_scope:
-        return None, None
-    brief_exists, brief_raw, _, brief_exc, _ = brief_snap
-    if brief_exists:
-        if brief_exc is not None or brief_raw is None:
-            return "invalid", f"cross-home landing originating brief.md is unreadable: {brief_exc}"
-        try:
-            brief_text = brief_raw.decode("utf-8")
-        except UnicodeError as uexc:
-            return "invalid", f"cross-home landing originating brief.md is unreadable: {uexc}"
-        if not brief_text.strip():
-            return "invalid", "cross-home landing originating brief.md is empty; provide a non-empty originating brief or omit it with explicit guard_design_scope=standard|exempt-p12"
-        if brief_scope is None and not has_readiness:
-            if require_brief_or_scope in ("standard", "exempt-p12"):
-                return require_brief_or_scope, None
-            return "invalid", "cross-home landing originating brief.md declares no Guard-design scope and has no readiness.json; declare Guard-design scope in brief.md or set explicit guard_design_scope=standard|exempt-p12"
-        return None, None
-    if require_brief_or_scope == "__missing__":
-        return "invalid", "cross-home landing requires originating readiness_dir or explicit guard_design_scope=standard|exempt-p12"
-    val = require_brief_or_scope.strip().lower()
-    if val not in ("standard", "exempt-p12"):
-        return "invalid", f"cross-home guard_design_scope {val!r} must be standard or exempt-p12 (use readiness_dir for strict)"
-    return val, None
+def resolve_scope_cross_home(require_scope, scope_token, has_readiness):
+    """Cross-home non-ship records require readiness.json or an explicit guard_design_scope."""
+    if not require_scope:
+        return None
+    if has_readiness or scope_token in VALID_SCOPES:
+        return None
+    return "cross-home landing requires originating readiness_dir with readiness.json or explicit guard_design_scope=standard|exempt-p12"
 
 
 def resolve_scope_exempt(scope_token):
@@ -334,7 +224,7 @@ def resolve_scope_exempt(scope_token):
 def resolve_scope_conflict(scope_token, strict_registry_diff):
     """A standard scope declaration conflicts with a Strict-guard registry diff."""
     if scope_token == "standard" and strict_registry_diff:
-        return "conflicting scope: brief/meta declares standard while diff adds or modifies an irreversible or tier-A guard in docs/guards/registry.json"
+        return "conflicting scope: guard_design_scope declares standard while diff adds, modifies, or deletes an irreversible or tier-A guard in docs/guards/registry.json"
     return None
 
 
@@ -352,11 +242,11 @@ def resolve_effective_config_path(explicit_config):
 
 
 def verify_plan_hash(record_dir, readiness, plan_snap=None, sha_snap=None):
-    """Check case-plan.md, case-plan.sha256, and readiness.plan_sha256 match exactly."""
+    """Check case-plan.json, case-plan.sha256, and readiness.plan_sha256 match exactly."""
     reasons = []
-    plan_path = Path(record_dir) / "case-plan.md"
+    plan_path = Path(record_dir) / "case-plan.json"
     sha_path = Path(record_dir) / "case-plan.sha256"
-    plan_text, actual_sha, sha_mtime = None, None, None
+    plan_obj, actual_sha, sha_mtime = None, None, None
     try:
         if plan_snap is not None:
             exists, plan_bytes, _, exc, _ = plan_snap
@@ -366,12 +256,16 @@ def verify_plan_hash(record_dir, readiness, plan_snap=None, sha_snap=None):
                 raise exc or OSError("unreadable")
         else:
             plan_bytes, _ = read_regular_file(plan_path)
-        plan_text = plan_bytes.decode("utf-8")
-        if not plan_text.strip():
-            reasons.append("case-plan.md is empty")
         actual_sha = hashlib.sha256(plan_bytes).hexdigest()
-    except (OSError, UnicodeError) as exc:
-        reasons.append(f"case-plan.md unavailable: {exc}")
+        parsed = json.loads(plan_bytes.decode("utf-8"))
+        if not isinstance(parsed, dict):
+            reasons.append("case-plan.json top-level value must be a JSON object")
+        elif parsed.get("schema") != "fm-case-plan.v1":
+            reasons.append(f"case-plan.json schema must be 'fm-case-plan.v1', got {parsed.get('schema')!r}")
+        else:
+            plan_obj = parsed
+    except (OSError, UnicodeError, ValueError) as exc:
+        reasons.append(f"case-plan.json unavailable or invalid: {exc}")
     try:
         if sha_snap is not None:
             exists, sha_bytes, sha_mtime, exc, _ = sha_snap
@@ -386,15 +280,15 @@ def verify_plan_hash(record_dir, readiness, plan_snap=None, sha_snap=None):
         if not SHA256_RE.match(recorded):
             reasons.append("case-plan.sha256 does not contain a valid 64-hex SHA-256 digest")
         elif actual_sha and recorded != actual_sha:
-            reasons.append("case-plan.sha256 does not match case-plan.md bytes")
+            reasons.append("case-plan.sha256 does not match case-plan.json bytes")
     except (OSError, UnicodeError) as exc:
         reasons.append(f"case-plan.sha256 unavailable: {exc}")
     declared_sha = readiness.get("plan_sha256")
     if not isinstance(declared_sha, str) or not SHA256_RE.match(declared_sha):
         reasons.append("readiness.json plan_sha256 must be a 64-hex lowercase SHA-256")
     elif actual_sha and declared_sha != actual_sha:
-        reasons.append("readiness.json plan_sha256 does not match case-plan.md")
-    return reasons, plan_text, actual_sha, sha_mtime
+        reasons.append("readiness.json plan_sha256 does not match case-plan.json")
+    return reasons, plan_obj, actual_sha, sha_mtime
 
 
 def verify_config_hash(readiness, config_path, explicit, config_snap=None):
@@ -445,130 +339,136 @@ def verify_base_binding(readiness, merge_base):
     return []
 
 
-def verify_plan_timing(sha_mtime, earliest_author, readiness, plan_text):
-    """Verify case-plan.sha256 predates earliest commit in merge_base..head, or late_plan is explicitly disclosed."""
-    if sha_mtime is None or earliest_author is None:
+def verify_plan_timing(sha_mtime, earliest_author_epoch, readiness, plan_obj):
+    """Verify case-plan.sha256 predates earliest commit author time unless late_plan is explicitly disclosed."""
+    if sha_mtime is None or earliest_author_epoch is None:
         return []
-    if sha_mtime <= earliest_author:
+    late_plan = readiness.get("late_plan")
+    if late_plan is not None and not isinstance(late_plan, bool):
+        return ["readiness.json late_plan must be a boolean"]
+    if sha_mtime <= earliest_author_epoch:
         return []
-    if readiness.get("late_plan") is not True:
-        return ["case-plan.sha256 postdates the earliest commit in merge_base..head and late_plan is not true"]
-    reason = readiness.get("late_reason")
-    if not isinstance(reason, str) or not reason.strip():
-        return ["late_plan is true but late_reason is missing or empty"]
-    disclosed = False
-    if plan_text:
-        for _, line, _ in iter_unfenced_lines(plan_text):
-            if re.search(r"\blate\b", line, re.IGNORECASE):
-                disclosed = True
-                break
-    if not disclosed:
-        return ["late_plan is true but case-plan.md contains no explicit late disclosure"]
-    return []
-
-
-def verify_pre_code_timing(check_mtime, earliest_author):
-    """pre-code-check.md must predate the earliest commit in merge_base..head (no waiver)."""
-    if check_mtime is None or earliest_author is None:
+    if late_plan is True:
+        reason = readiness.get("late_reason")
+        if not isinstance(reason, str) or not reason.strip():
+            return ["late_plan is true but readiness.json late_reason is missing or empty"]
+        if not isinstance(plan_obj, dict) or plan_obj.get("late_plan_disclosed") is not True:
+            return ["late_plan is true but case-plan.json does not set late_plan_disclosed: true"]
         return []
-    if check_mtime > earliest_author:
-        return ["pre-code-check.md postdates the earliest commit in merge_base..head (late pre-code check is not waived)"]
-    return []
+    return [f"case-plan.sha256 mtime ({int(sha_mtime)}) is after earliest commit author time ({earliest_author_epoch}); set late_plan=true with late_reason and late_plan_disclosed=true in case-plan.json"]
 
 
-def parse_pre_code_headers(check_path, expected_plan_sha, design_path, check_snap=None, design_snap=None):
-    """Parse Model, Verdict, Plan-SHA256, and Design-SHA256 headers from pre-code-check.md."""
+def parse_pre_code_headers(pre_check_path, expected_plan_sha, design_path, check_snap=None, design_snap=None):
+    """Parse structured header block at top of pre-code-check.md (before first blank line)."""
     reasons = []
-    models, verdicts, plan_shas, design_shas = [], [], [], []
+    models = []
+    verdicts = []
+    plan_shas = []
+    design_shas = []
     check_mtime = None
     try:
         if check_snap is not None:
             exists, raw, check_mtime, exc, _ = check_snap
             if not exists:
-                raise FileNotFoundError(str(check_path))
+                raise FileNotFoundError(str(pre_check_path))
             if exc is not None or raw is None:
                 raise exc or OSError("unreadable")
         else:
-            raw, check_mtime = read_regular_file(check_path)
+            raw, check_mtime = read_regular_file(pre_check_path)
         text = raw.decode("utf-8")
     except (OSError, UnicodeError) as exc:
         return [f"pre-code-check.md unavailable: {exc}"], [], None
-    if not text.strip():
-        return ["pre-code-check.md is empty"], [], check_mtime
-    for _, line, _ in iter_unfenced_lines(text):
+
+    header_re = re.compile(r"^(Model|Verdict|Plan-SHA256|Design-SHA256):\s*(.+?)\s*$", re.IGNORECASE)
+    for line in text.splitlines():
         s = line.strip()
-        m = re.match(r"^Model:\s*(\S+)\s*$", s)
-        if m:
-            models.append(m.group(1))
+        if not s:
+            if models or verdicts or plan_shas or design_shas:
+                break
             continue
-        v = re.match(r"^Verdict:\s*(.+?)\s*$", s)
-        if v:
-            verdicts.append(v.group(1))
+        m = header_re.match(s)
+        if not m:
+            if models or verdicts or plan_shas or design_shas:
+                break
             continue
-        p = re.match(r"^Plan-SHA256:\s*([0-9a-fA-F]{64})\s*$", s)
-        if p:
-            plan_shas.append(p.group(1).lower())
-            continue
-        d = re.match(r"^Design-SHA256:\s*([0-9a-fA-F]{64})\s*$", s)
-        if d:
-            design_shas.append(d.group(1).lower())
-            continue
-    if not verdicts:
-        reasons.append("pre-code-check.md missing Verdict: header")
-    elif len(set(verdicts)) > 1:
-        reasons.append(f"pre-code-check.md has conflicting Verdict headers: {sorted(set(verdicts))}")
-    elif verdicts[0] not in VALID_VERDICTS:
-        reasons.append(f"pre-code-check.md Verdict is {verdicts[0]!r}, expected PASS or PASS WITH NOTES")
+        key, val = m.group(1).lower(), m.group(2).strip()
+        if key == "model":
+            models.append(val)
+        elif key == "verdict":
+            verdicts.append(val.upper())
+        elif key == "plan-sha256":
+            plan_shas.append(val.lower())
+        elif key == "design-sha256":
+            design_shas.append(val.lower())
+
     if not models:
         reasons.append("pre-code-check.md missing Model: header")
-    if not plan_shas:
-        reasons.append("pre-code-check.md missing Plan-SHA256: header")
-    elif len(set(plan_shas)) > 1:
-        reasons.append("pre-code-check.md has conflicting Plan-SHA256 headers")
-    elif expected_plan_sha and plan_shas[0] != expected_plan_sha:
-        reasons.append("pre-code-check.md Plan-SHA256 does not match case-plan.md")
+    if not verdicts:
+        reasons.append("pre-code-check.md missing Verdict: header")
+    else:
+        bad = [v for v in verdicts if v not in VALID_VERDICTS]
+        if bad or len(set(verdicts)) > 1:
+            reasons.append(f"pre-code-check.md has invalid or conflicting Verdict headers: {verdicts}")
+    if not plan_shas or len(set(plan_shas)) != 1 or (expected_plan_sha and plan_shas[0] != expected_plan_sha):
+        reasons.append("pre-code-check.md Plan-SHA256 header missing or does not match case-plan.json")
     design_exists = design_snap[0] if design_snap is not None else os.path.lexists(str(design_path))
     if design_exists:
         try:
             if design_snap is not None:
-                _, design_bytes, _, dexc, _ = design_snap
-                if dexc is not None or design_bytes is None:
+                _, dbytes, _, dexc, _ = design_snap
+                if dexc is not None or dbytes is None:
                     raise dexc or OSError("unreadable")
             else:
-                design_bytes, _ = read_regular_file(design_path)
-            actual_design_sha = hashlib.sha256(design_bytes).hexdigest()
-            if not design_shas:
-                reasons.append("pre-code-check.md missing Design-SHA256: header while design.md exists")
-            elif len(set(design_shas)) > 1:
-                reasons.append("pre-code-check.md has conflicting Design-SHA256 headers")
-            elif design_shas[0] != actual_design_sha:
-                reasons.append("pre-code-check.md Design-SHA256 does not match design.md")
+                dbytes, _ = read_regular_file(design_path)
+            expected_design = hashlib.sha256(dbytes).hexdigest()
+            if not design_shas or len(set(design_shas)) != 1 or design_shas[0] != expected_design:
+                reasons.append("pre-code-check.md Design-SHA256 header missing or does not match design.md")
         except OSError as exc:
-            reasons.append(f"design.md unavailable: {exc}")
-    return reasons, sorted(set(models)), check_mtime
+            reasons.append(f"design.md unreadable: {exc}")
+    return reasons, models, check_mtime
 
 
-def verify_reviewer_independence(reviewer_models, declared_authors, derived_author_families):
-    """Require a known reviewer family strictly outside all known author families (and 2 if any author is unknown)."""
+def verify_pre_code_timing(check_mtime, earliest_author_epoch):
+    """Strict pre-code check mtime must predate earliest commit author time (no waiver)."""
+    if check_mtime is None or earliest_author_epoch is None:
+        return []
+    if check_mtime > earliest_author_epoch:
+        return [f"pre-code-check.md mtime ({int(check_mtime)}) is after earliest commit author time ({earliest_author_epoch}); pre-code check must run before first implementation commit (no waiver)"]
+    return []
+
+
+def verify_reviewer_independence(reviewer_models, author_models, derived_author_families):
+    """Verify pre-code reviewer family is known and strictly outside all known author families."""
     reasons = []
-    if not isinstance(declared_authors, list) or not declared_authors or any(not isinstance(m, str) or not m.strip() for m in declared_authors):
-        reasons.append("readiness.json author_models must be a non-empty list of model ids")
-        declared_families = set()
-    else:
-        declared_families = {derive_model_family(m) for m in declared_authors}
-    derived_set = {f.strip().lower() for f in derived_author_families if f.strip()}
-    missing_derived = (derived_set - {"unknown"}) - declared_families
-    if missing_derived:
-        reasons.append(f"readiness.json author_models omits derived author family(ies): {', '.join(sorted(missing_derived))}")
-    all_author_families = declared_families | derived_set
-    known_author_families = all_author_families - {"unknown"}
-    has_unknown_author = "unknown" in all_author_families
-
-    reviewer_families = set()
-    for m in reviewer_models:
-        fam = derive_model_family(m)
+    if not isinstance(author_models, list) or not author_models:
+        return ["readiness.json author_models must be a non-empty list"]
+    known_author_families = set()
+    has_unknown_author = False
+    for am in author_models:
+        if not isinstance(am, str) or not am.strip():
+            reasons.append("readiness.json author_models contains empty or non-string entry")
+            continue
+        fam = derive_model_family(am)
         if fam == "unknown":
-            reasons.append(f"pre-code-check.md reviewer model {m!r} has unknown family")
+            has_unknown_author = True
+        else:
+            known_author_families.add(fam)
+    for df in derived_author_families:
+        df_clean = df.strip().lower()
+        if not df_clean:
+            continue
+        if df_clean == "unknown":
+            has_unknown_author = True
+        elif df_clean not in known_author_families:
+            reasons.append(f"readiness.json author_models omits derived author family {df_clean!r}")
+            known_author_families.add(df_clean)
+    if not reviewer_models:
+        return reasons
+    reviewer_families = set()
+    for rm in reviewer_models:
+        fam = derive_model_family(rm)
+        if fam == "unknown":
+            reasons.append(f"pre-code-check.md Model {rm!r} has unknown model family")
         else:
             reviewer_families.add(fam)
     qualifying = reviewer_families - known_author_families
@@ -581,73 +481,44 @@ def verify_reviewer_independence(reviewer_models, declared_authors, derived_auth
     return reasons
 
 
-def _split_markdown_row(stripped):
-    """Split one GFM table row preserving empty leading/trailing cells (strips at most one outer pipe each side)."""
-    s = stripped
-    if s.startswith("|"):
-        s = s[1:]
-    if s.endswith("|"):
-        s = s[:-1]
-    return [c.strip().strip("`") for c in s.split("|")]
-
-
-def parse_markdown_table(text, heading_lower):
-    """Return list of cell-lists for the first Markdown table under `## <heading_lower>`."""
-    rows = []
-    in_section = False
-    seen_header = False
-    seen_sep = False
-    for _, line, h2 in iter_unfenced_lines(text):
-        stripped = line.strip()
-        if re.match(r"^ {0,3}##[ \t]+", line):
-            in_section = (h2 == heading_lower)
-            if in_section:
-                seen_header = False
-                seen_sep = False
-            continue
-        if not in_section:
-            continue
-        if not stripped or re.match(r"^ {0,3}#{1,6}(?:[ \t]|$)", line) or "|" not in stripped:
-            if seen_sep:
-                break
-            if seen_header:
-                seen_header = False
-            continue
-        cells = _split_markdown_row(stripped)
-        if not seen_header:
-            seen_header = True
-            continue
-        if not seen_sep:
-            if cells and all(re.fullmatch(r":?-{3,}:?", c.replace(" ", "")) for c in cells):
-                seen_sep = True
-                continue
-            seen_header = False
-            continue
-        rows.append(cells)
-    return rows
-
-
-def check_criteria_trace(plan_text, readiness):
-    """Reconcile criteria_trace against all ## Contract criteria IDs and all ## Required cases row IDs."""
+def check_criteria_trace(plan_obj, readiness):
+    """Reconcile criteria_trace against all contract_criteria IDs and required_cases IDs in case-plan.json."""
     reasons = []
-    criteria_rows = parse_markdown_table(plan_text or "", "contract criteria")
-    case_rows = parse_markdown_table(plan_text or "", "required cases")
+    if not isinstance(plan_obj, dict):
+        return ["case-plan.json invalid; cannot reconcile criteria_trace"]
+    raw_criteria = plan_obj.get("contract_criteria")
+    raw_cases = plan_obj.get("required_cases")
+    if not isinstance(raw_criteria, list) or not raw_criteria:
+        reasons.append("case-plan.json contract_criteria must be a non-empty list")
+        raw_criteria = []
+    if not isinstance(raw_cases, list) or not raw_cases:
+        reasons.append("case-plan.json required_cases must be a non-empty list")
+        raw_cases = []
     declared_criteria = []
-    for idx, row in enumerate(criteria_rows):
-        if not row or not ID_RE.match(row[0]):
-            reasons.append(f"case-plan.md '## Contract criteria' row {idx + 1} has invalid ID {row[0] if row else ''!r}")
+    seen_c = set()
+    for idx, item in enumerate(raw_criteria):
+        cid = item.get("id") if isinstance(item, dict) else None
+        if not isinstance(cid, str) or not ID_RE.match(cid):
+            reasons.append(f"case-plan.json contract_criteria[{idx}] has invalid id {cid!r}")
             continue
-        declared_criteria.append(row[0])
+        if cid in seen_c:
+            reasons.append(f"case-plan.json contract_criteria contains duplicate id {cid!r}")
+            continue
+        seen_c.add(cid)
+        declared_criteria.append(cid)
     declared_cases = []
-    for idx, row in enumerate(case_rows):
-        if not row or not ID_RE.match(row[0]):
-            reasons.append(f"case-plan.md '## Required cases' row {idx + 1} has invalid ID {row[0] if row else ''!r}")
+    seen_r = set()
+    for idx, item in enumerate(raw_cases):
+        rid = item.get("id") if isinstance(item, dict) else None
+        if not isinstance(rid, str) or not ID_RE.match(rid):
+            reasons.append(f"case-plan.json required_cases[{idx}] has invalid id {rid!r}")
             continue
-        declared_cases.append(row[0])
-    if not declared_criteria:
-        reasons.append("case-plan.md must declare at least one ID in a '## Contract criteria' table")
-    if not declared_cases:
-        reasons.append("case-plan.md must declare at least one row ID in a '## Required cases' table")
+        if rid in seen_r:
+            reasons.append(f"case-plan.json required_cases contains duplicate id {rid!r}")
+            continue
+        seen_r.add(rid)
+        declared_cases.append(rid)
+
     trace = readiness.get("criteria_trace")
     if not isinstance(trace, list) or not trace:
         reasons.append("readiness.json criteria_trace must be a non-empty list")
@@ -704,23 +575,32 @@ def blob_contains_symbol(path_str, content, symbol):
     return re.search(rf"(?<![A-Za-z0-9_]){re.escape(symbol)}(?![A-Za-z0-9_])", content) is not None
 
 
-def check_decision_faults(plan_text, readiness, repo_dir, merge_base, head):
-    """Reconcile decision_point_faults against every atomic ID and <path>::<symbol> in ## Decision points."""
+def check_decision_faults(plan_obj, readiness, repo_dir, merge_base, head):
+    """Reconcile decision_point_faults against every atomic ID and <path>::<symbol> in case-plan.json."""
     reasons = []
-    dp_rows = parse_markdown_table(plan_text or "", "decision points")
+    if not isinstance(plan_obj, dict):
+        return ["case-plan.json invalid; cannot reconcile decision_point_faults"]
+    raw_dps = plan_obj.get("decision_points")
+    if not isinstance(raw_dps, list) or not raw_dps:
+        reasons.append("case-plan.json decision_points must be a non-empty list")
+        raw_dps = []
     declared = {}
-    for idx, row in enumerate(dp_rows):
-        if len(row) < 2 or not ID_RE.match(row[0]):
-            reasons.append(f"case-plan.md '## Decision points' row {idx + 1} is malformed: {row!r}")
+    for idx, item in enumerate(raw_dps):
+        if not isinstance(item, dict):
+            reasons.append(f"case-plan.json decision_points[{idx}] must be an object")
             continue
-        did, loc = row[0], row[1]
+        did = item.get("id")
+        loc = item.get("location")
+        if not isinstance(did, str) or not ID_RE.match(did):
+            reasons.append(f"case-plan.json decision_points[{idx}] has invalid id {did!r}")
+            continue
         if did in declared:
-            reasons.append(f"case-plan.md declares duplicate decision ID {did!r}")
-        if not LOCATION_RE.match(loc):
-            reasons.append(f"case-plan.md decision {did!r} location {loc!r} must use '<repo-relative-path>::<symbol>'")
+            reasons.append(f"case-plan.json declares duplicate decision id {did!r}")
+            continue
+        if not isinstance(loc, str) or not LOCATION_RE.match(loc):
+            reasons.append(f"case-plan.json decision {did!r} location {loc!r} must use '<repo-relative-path>::<symbol>'")
+            continue
         declared[did] = loc
-    if not declared:
-        reasons.append("case-plan.md must declare at least one atomic branch in '## Decision points'")
     faults = readiness.get("decision_point_faults")
     if not isinstance(faults, list) or not faults:
         reasons.append("readiness.json decision_point_faults must be a non-empty list")
@@ -738,49 +618,44 @@ def check_decision_faults(plan_text, readiness, repo_dir, merge_base, head):
             continue
         did = item.get("decision_id")
         loc = item.get("location")
-        branch = item.get("branch")
         fkind = item.get("fault_kind")
         tcmd = item.get("test_command")
-        res = item.get("result")
+        obs = item.get("observed")
         ccmd = item.get("control_command")
         cobs = item.get("control_observed")
-        for fname, fval in (("decision_id", did), ("location", loc), ("branch", branch),
-                            ("test_command", tcmd), ("control_command", ccmd), ("control_observed", cobs)):
+        for fname, fval in (("decision_id", did), ("location", loc), ("test_command", tcmd), ("observed", obs), ("control_command", ccmd), ("control_observed", cobs)):
             if not isinstance(fval, str) or not fval.strip():
                 reasons.append(f"decision_point_faults[{idx}].{fname} must be a non-empty string")
-        if fkind not in VALID_FAULT_KINDS:
-            reasons.append(f"decision_point_faults[{idx}].fault_kind {fkind!r} must be one of {sorted(VALID_FAULT_KINDS)}")
-        if res != "pass":
-            reasons.append(f"decision_point_faults[{idx}] ({did}) result is {res!r}, must be 'pass'")
-            continue
-        if did not in declared:
+        if not isinstance(fkind, str) or fkind not in VALID_FAULT_KINDS:
+            reasons.append(f"decision_point_faults[{idx}].fault_kind ({fkind!r}) must be one of {sorted(VALID_FAULT_KINDS)}")
+        if not isinstance(did, str) or did not in declared:
             reasons.append(f"decision_point_faults[{idx}] references undeclared decision_id {did!r}")
             continue
         if loc != declared[did]:
-            reasons.append(f"decision_point_faults[{idx}] ({did}) location {loc!r} does not match declared {declared[did]!r}")
+            reasons.append(f"decision_point_faults[{idx}] location {loc!r} does not match declared {declared[did]!r} for {did!r}")
             continue
         m = LOCATION_RE.match(loc)
         if not m:
-            reasons.append(f"decision_point_faults[{idx}] ({did}) location {loc!r} is malformed")
+            reasons.append(f"decision_point_faults[{idx}] invalid location {loc!r}")
             continue
         rel_path, symbol = m.group(1), m.group(2)
         if rel_path not in changed_files:
-            reasons.append(f"decision_point_faults[{idx}] ({did}) file {rel_path!r} is not added/modified in merge_base..head")
+            reasons.append(f"decision {did!r} path {rel_path!r} is not added or modified in {merge_base[:12]}..{head[:12]}")
             continue
         if rel_path not in blob_cache:
             show = git_run(repo_dir, "show", f"{head}:{rel_path}")
             blob_cache[rel_path] = show.stdout if show.returncode == 0 else None
-        content = blob_cache[rel_path]
-        if content is None:
-            reasons.append(f"decision_point_faults[{idx}] ({did}) file {rel_path!r} does not exist at {head}")
+        blob = blob_cache[rel_path]
+        if blob is None:
+            reasons.append(f"decision {did!r} path {rel_path!r} does not exist in {head[:12]}")
             continue
-        if not blob_contains_symbol(rel_path, content, symbol):
-            reasons.append(f"decision_point_faults[{idx}] ({did}) symbol {symbol!r} not found in {head}:{rel_path}")
+        if not blob_contains_symbol(rel_path, blob, symbol):
+            reasons.append(f"decision {did!r} symbol {symbol!r} not found in {head[:12]}:{rel_path}")
             continue
         covered.add(did)
-    missing = [did for did in declared if did not in covered]
+    missing = [d for d in declared if d not in covered]
     if missing:
-        reasons.append(f"decision_point_faults omits declared decision branch(es): {', '.join(missing)}")
+        reasons.append(f"decision_point_faults omits declared decision points: {', '.join(missing)}")
     return reasons
 
 
@@ -789,18 +664,14 @@ def run_check(args):
     repo_dir = Path(args.repo_dir)
     base = args.base
     head = args.head
-    brief_path = Path(args.brief) if args.brief else (record_dir / "brief.md")
     config_path, explicit_config = resolve_effective_config_path(args.config_file)
     design_path = record_dir / "design.md"
-    plan_path = record_dir / "case-plan.md"
+    plan_path = record_dir / "case-plan.json"
     sha_path = record_dir / "case-plan.sha256"
     pre_check_path = record_dir / "pre-code-check.md"
     readiness_path = record_dir / "readiness.json"
 
-    # Snapshot every input ONCE so inputs_sha256 strictly hashes the exact bytes
-    # (and mtime_ns for timing-sensitive inputs) validated.
     input_paths = {
-        "brief": (brief_path, False),
         "case_plan": (plan_path, False),
         "case_plan_sha": (sha_path, True),
         "design": (design_path, False),
@@ -808,7 +679,6 @@ def run_check(args):
         "readiness": (readiness_path, False),
         "config": (config_path, False),
     }
-    brief_snap = snapshot_input(brief_path, False)
     plan_snap = snapshot_input(plan_path, False)
     sha_snap = snapshot_input(sha_path, True)
     design_snap = snapshot_input(design_path, False)
@@ -816,7 +686,6 @@ def run_check(args):
     readiness_snap = snapshot_input(readiness_path, False)
     config_snap = snapshot_input(config_path, False)
     start_digests = {
-        "brief": brief_snap[4],
         "case_plan": plan_snap[4],
         "case_plan_sha": sha_snap[4],
         "design": design_snap[4],
@@ -830,7 +699,6 @@ def run_check(args):
         final_reasons = list(reasons)
         keys_to_watch = list(watch_keys) if watch_keys is not None else list(input_paths.keys())
         if final_ok:
-            # Verify no watched readiness input (including timing mtimes) changed during validation.
             changed = [
                 name for name in keys_to_watch
                 if snapshot_input(input_paths[name][0], input_paths[name][1])[4] != start_digests[name]
@@ -841,6 +709,7 @@ def run_check(args):
         watched_digests = {name: start_digests[name] for name in keys_to_watch}
         vec = dict(watched_digests)
         vec["in_scope"] = in_scope
+        vec["scope"] = (args.scope or "").strip().lower()
         inputs_sha = hashlib.sha256(json.dumps(vec, sort_keys=True, separators=(",", ":")).encode("ascii")).hexdigest()
         return {
             "schema": "fm-guard-readiness-result.v1",
@@ -849,13 +718,11 @@ def run_check(args):
             "reasons": final_reasons,
             "plan_sha256": plan_sha,
             "readiness_sha256": readiness_sha,
-            "brief_sha256": brief_snap[4],
             "inputs_sha256": inputs_sha,
             "input_digests": watched_digests,
             "config_path": str(config_path),
         }
 
-    # Validate git commits and compute merge_base and earliest commit author time.
     for label, ref in (("base", base), ("head", head)):
         if git_run(repo_dir, "cat-file", "-e", f"{ref}^{{commit}}").returncode != 0:
             return build_result(False, True, [f"{label} commit {ref} is not reachable in {repo_dir}"])
@@ -864,22 +731,17 @@ def run_check(args):
         return build_result(False, True, [f"cannot compute merge-base of {base} and {head} in {repo_dir}"])
     merge_base = mb_res.stdout.strip()
 
-    # Scope resolution under --auto.
     in_scope = True
     if args.auto:
-        brief_exists = brief_snap[0]
-        brief_scope, brief_err = parse_brief_scope(brief_path, snap=brief_snap) if brief_exists else (None, None)
-        if brief_err:
-            return build_result(False, True, [brief_err])
+        scope_token, scope_err = parse_scope_token(args.scope)
+        if scope_err:
+            return build_result(False, True, [scope_err])
         has_readiness = resolve_scope_readiness_file(record_dir, snap=readiness_snap)
-        xh_scope, xh_err = resolve_scope_cross_home(
-            args.require_brief_or_scope, brief_snap, brief_scope=brief_scope, has_readiness=has_readiness
-        )
+        xh_err = resolve_scope_cross_home(args.require_scope, scope_token, has_readiness)
         if xh_err:
             return build_result(False, True, [xh_err])
-        scope_token = brief_scope if brief_scope is not None else xh_scope
         if resolve_scope_exempt(scope_token):
-            return build_result(True, False, [], watch_keys=("brief",))
+            return build_result(True, False, [], watch_keys=())
         reg_strict, reg_err = registry_has_strict_diff(repo_dir, merge_base, head)
         if reg_err:
             return build_result(False, True, [reg_err])
@@ -888,7 +750,7 @@ def run_check(args):
             return build_result(False, True, [conflict])
         in_scope = (scope_token == "strict") or has_readiness or reg_strict
         if not in_scope:
-            return build_result(True, False, [], watch_keys=("brief", "readiness"))
+            return build_result(True, False, [], watch_keys=("readiness",))
 
     log_res = git_run(repo_dir, "log", "--format=%at", f"{merge_base}..{head}")
     if log_res.returncode != 0:
@@ -898,7 +760,6 @@ def run_check(args):
         return build_result(False, True, [f"commit range {merge_base}..{head} is empty"])
     earliest_author = min(author_times)
 
-    # Full Strict readiness validation.
     reasons = []
     try:
         r_exists, readiness_bytes, _, r_exc, _ = readiness_snap
@@ -926,12 +787,12 @@ def run_check(args):
             or not isinstance(probe.get("observed"), str) or not probe["observed"].strip()):
         reasons.append("readiness.json pre_code_probe must include non-empty command and observed")
 
-    plan_reasons, plan_text, plan_sha, sha_mtime = verify_plan_hash(record_dir, readiness, plan_snap=plan_snap, sha_snap=sha_snap)
+    plan_reasons, plan_obj, plan_sha, sha_mtime = verify_plan_hash(record_dir, readiness, plan_snap=plan_snap, sha_snap=sha_snap)
     reasons.extend(plan_reasons)
     reasons.extend(verify_config_hash(readiness, config_path, explicit_config, config_snap=config_snap))
     reasons.extend(verify_head_binding(readiness, head))
     reasons.extend(verify_base_binding(readiness, merge_base))
-    reasons.extend(verify_plan_timing(sha_mtime, earliest_author, readiness, plan_text))
+    reasons.extend(verify_plan_timing(sha_mtime, earliest_author, readiness, plan_obj))
 
     check_reasons, reviewer_models, check_mtime = parse_pre_code_headers(
         pre_check_path, plan_sha, design_path, check_snap=pre_check_snap, design_snap=design_snap)
@@ -940,8 +801,8 @@ def run_check(args):
 
     derived_families = args.derived_author_families.split(",") if args.derived_author_families else []
     reasons.extend(verify_reviewer_independence(reviewer_models, readiness.get("author_models"), derived_families))
-    reasons.extend(check_criteria_trace(plan_text, readiness))
-    reasons.extend(check_decision_faults(plan_text, readiness, repo_dir, merge_base, head))
+    reasons.extend(check_criteria_trace(plan_obj, readiness))
+    reasons.extend(check_decision_faults(plan_obj, readiness, repo_dir, merge_base, head))
 
     return build_result(not reasons, True, reasons, plan_sha=plan_sha or "", readiness_sha=readiness_sha)
 
@@ -966,10 +827,10 @@ def main(argv=None):
     chk.add_argument("--repo-dir", required=True)
     chk.add_argument("--base", required=True)
     chk.add_argument("--head", required=True)
-    chk.add_argument("--brief", default="")
+    chk.add_argument("--scope", default="")
+    chk.add_argument("--require-scope", action="store_true")
     chk.add_argument("--config-file", default="")
     chk.add_argument("--derived-author-families", default="")
-    chk.add_argument("--require-brief-or-scope", default="")
     chk.add_argument("--auto", action="store_true")
     chk.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)

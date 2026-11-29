@@ -645,23 +645,17 @@ def check_readiness_for_verify(home, task, base, read_head, derived_families):
     kind = meta.get("kind", "")
     explicit_dir = meta.get("readiness_dir", "").strip()
     scope_meta = meta.get("guard_design_scope", "").strip()
-    require_scope = ""
+    require_scope = kind != "ship"
     if explicit_dir:
         rdir = Path(explicit_dir)
         if not rdir.is_absolute() or rdir.is_symlink() or not rdir.is_dir():
             raise VerificationError(f"guard readiness gate failed: readiness_dir {explicit_dir!r} must be an existing absolute non-symlink directory")
-        brief_path = rdir / "brief.md"
-        if kind != "ship":
-            require_scope = scope_meta if scope_meta else "__missing__"
     elif kind == "ship":
         data_root = Path(os.environ.get("FM_DATA_OVERRIDE") or home / "data")
         rdir = data_root / task
-        brief_path = rdir / "brief.md"
     else:
-        # Cross-home landing records never fall back to a landing-local brief.
-        rdir = Path(os.environ.get("FM_DATA_OVERRIDE") or home / "data") / task
-        brief_path = Path(os.devnull) / "nonexistent-cross-home-brief"
-        require_scope = scope_meta if scope_meta else "__missing__"
+        # Cross-home landing records never fall back to a landing-local readiness directory.
+        rdir = Path(os.devnull) / "nonexistent-cross-home-readiness-dir"
     cmd = [
         sys.executable, str(BIN / "fm-guard-readiness.py"), "check",
         "--auto", "--json",
@@ -669,12 +663,13 @@ def check_readiness_for_verify(home, task, base, read_head, derived_families):
         "--repo-dir", str(worktree),
         "--base", base,
         "--head", read_head,
-        "--brief", str(brief_path),
     ]
+    if scope_meta:
+        cmd.extend(["--scope", scope_meta])
+    if require_scope:
+        cmd.append("--require-scope")
     if derived_families:
         cmd.extend(["--derived-author-families", ",".join(sorted(derived_families))])
-    if require_scope:
-        cmd.extend(["--require-brief-or-scope", require_scope])
     cfg_override = os.environ.get("FM_GUARD_READINESS_CONFIG")
     if cfg_override:
         cmd.extend(["--config-file", cfg_override])
