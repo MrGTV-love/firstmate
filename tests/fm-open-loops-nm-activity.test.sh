@@ -303,7 +303,64 @@ scoped_stall = run_ledger(pool_home, now_epoch=now)
 assert scoped_stall["complete"], scoped_stall
 stall_row = rows_by_cat(scoped_stall, "stalled_worker")["pooled-worker"]
 assert stall_row["overdue"] and f"pipeline step review; step started at {now - 7200}" in stall_row["evidence"], stall_row
+# Uncompleted step with NULL last_activity_at also falls back to step_results.log_path mtime,
+# both as an absolute path and relative to NM_HOME.
+abs_log = pool_home / "elsewhere/review-abs.log"
+abs_log.parent.mkdir(parents=True, exist_ok=True)
+abs_log.write_text("streaming agent output\n")
+os.utime(abs_log, (now - 30, now - 30))
+rel_log = pool_home / "nm/custom/review-rel.log"
+rel_log.parent.mkdir(parents=True, exist_ok=True)
+rel_log.write_text("streaming agent output\n")
+os.utime(rel_log, (now - 30, now - 30))
+for log_value in (str(abs_log), "custom/review-rel.log"):
+    with sqlite3.connect(pool_home / "nm/state.sqlite") as db:
+        db.execute("UPDATE step_results SET log_path = ? WHERE id = 'sp1'", (log_value,))
+    log_path_rep = run_ledger(pool_home, now_epoch=now)
+    assert log_path_rep["complete"], (log_value, log_path_rep)
+    assert "pooled-worker" not in rows_by_cat(log_path_rep, "stalled_worker"), (log_value, log_path_rep)
+with sqlite3.connect(pool_home / "nm/state.sqlite") as db:
+    db.execute("UPDATE step_results SET log_path = NULL WHERE id = 'sp1'")
 print("PASS: pooled Git common-dir roots, step-log mtime fallback, and strict repo+branch scoping hold", flush=True)
+
+
+# ---------------------------------------------------------------------------
+# 2b. runs.worktree_dir alone matches the task worktree when repos.working_path
+#     names an unrelated root.
+# ---------------------------------------------------------------------------
+wtdir_home = make_home("worktree-dir-match")
+wtdir_wt = make_repo(wtdir_home / "wt", "fm/wtdir-task", now - 7200)
+unrelated_root = make_repo(wtdir_home / "unrelated", "main", now - 7200)
+write_task_fixture(
+    wtdir_home,
+    "wtdir-worker",
+    wtdir_wt,
+    wtdir_wt,
+    "fm/wtdir-task",
+    f"paused [at={now - 7200}]: waiting on fix round\n",
+    now - 7200,
+)
+init_nm_db(wtdir_home / "nm/state.sqlite")
+with sqlite3.connect(wtdir_home / "nm/state.sqlite") as db:
+    db.execute("INSERT INTO repos VALUES ('r-unrelated', ?)", (str(unrelated_root),))
+    db.execute(
+        "INSERT INTO runs VALUES ('run-wtdir', 'r-unrelated', 'fm/wtdir-task', ?, 'fixing', ?)",
+        (iso(now - 7200), str(wtdir_wt)),
+    )
+    db.execute(
+        "INSERT INTO step_results VALUES ('sw1', 'run-wtdir', 'review', ?, ?, NULL, ?, NULL)",
+        (iso(now - 7200), iso(now - 5000), iso(now - 25)),
+    )
+wtdir_fresh = run_ledger(wtdir_home, now_epoch=now)
+assert wtdir_fresh["complete"], wtdir_fresh
+assert "wtdir-worker" not in rows_by_cat(wtdir_fresh, "stalled_worker"), wtdir_fresh
+
+with sqlite3.connect(wtdir_home / "nm/state.sqlite") as db:
+    db.execute("UPDATE runs SET worktree_dir = ? WHERE id = 'run-wtdir'", (str(unrelated_root),))
+wtdir_unmatched = run_ledger(wtdir_home, now_epoch=now)
+assert wtdir_unmatched["complete"], wtdir_unmatched
+assert "wtdir-worker" in rows_by_cat(wtdir_unmatched, "stalled_worker"), wtdir_unmatched
+print("PASS: runs.worktree_dir alone scopes run progress to the task worktree", flush=True)
 
 
 # ---------------------------------------------------------------------------

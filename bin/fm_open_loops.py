@@ -183,17 +183,16 @@ def parse_axi_active_steps(toon_text):
 
 
 class Collector:
-    def __init__(self, home, now, fixed_now=None):
+    def __init__(self, home, now):
         self.home = Path(home).resolve()
         self.now = now
-        self.fixed_now = ("FM_OPEN_LOOPS_NOW" in os.environ) if fixed_now is None else bool(fixed_now)
+        self.fixed_now = "FM_OPEN_LOOPS_NOW" in os.environ
         self.state = Path(os.environ.get("FM_STATE_OVERRIDE") or self.home / "state")
         self.data = Path(os.environ.get("FM_DATA_OVERRIDE") or self.home / "data")
         self.config = Path(os.environ.get("FM_CONFIG_OVERRIDE") or self.home / "config")
         self.projects_dir = Path(os.environ.get("FM_PROJECTS_OVERRIDE") or self.home / "projects")
         self.load_config()
         self.required = {}
-        self.pipeline_waits = {}
         self.env = dict(os.environ, FM_HOME=str(self.home), FM_STATE_OVERRIDE=str(self.state),
                         FM_DATA_OVERRIDE=str(self.data), FM_CONFIG_OVERRIDE=str(self.config),
                         FM_PROJECTS_OVERRIDE=str(self.projects_dir), FM_SNAPSHOT_NOW_EPOCH=str(now),
@@ -653,12 +652,12 @@ class Collector:
                 self.source("progress " + task["id"], self.stalled, task)
             self.source("unlanded work " + task["id"], self.unlanded, task)
 
-    def observed_epoch(self, value, ceiling=None):
+    def observed_epoch(self, value):
         """Progress timestamp observed during collection, clamped to self.now when written after collection started."""
         stamp = epoch(value)
         if stamp is None:
             return None
-        upper = self.now if self.fixed_now else max(self.now, int(time.time()) if ceiling is None else ceiling)
+        upper = self.now if self.fixed_now else max(self.now, int(time.time()))
         if stamp > upper:
             return None
         return min(stamp, self.now)
@@ -675,7 +674,7 @@ class Collector:
                 roots.add(str(common.parent))
         return roots
 
-    def pipeline_progress(self, worktree, branch=None, roots=()):
+    def pipeline_progress(self, worktree, branch, roots):
         """Latest recorded pipeline step activity and active step for (roots, branch); no store is not a failure."""
         nm_root = Path(os.environ.get("NM_HOME") or Path.home() / ".no-mistakes")
         if not nm_root.is_absolute():
@@ -688,7 +687,7 @@ class Collector:
             return False, None, None
         best = None
         active_step = None
-        with sqlite3.connect(database.as_uri() + "?mode=ro", uri=True, timeout=min(self.timeout, 30)) as db:
+        with sqlite3.connect(database.as_uri() + "?mode=ro", uri=True, timeout=2) as db:
             db.row_factory = sqlite3.Row
             step_cols = {c[1] for c in db.execute("PRAGMA table_info(step_results)")}
             fields = [k for k in ("started_at", "round_started_at", "completed_at", "last_activity_at") if k in step_cols]
@@ -701,24 +700,21 @@ class Collector:
             has_run_status = "status" in run_cols
             has_run_id = "id" in run_cols
             has_worktree_dir = "worktree_dir" in run_cols
-            query = ("SELECT runs.branch, repos.working_path, runs.created_at, "
+            query = ("SELECT repos.working_path, runs.created_at, "
                      + ("runs.id AS run_id, " if has_run_id else "")
                      + ("runs.status AS run_status, " if has_run_status else "")
                      + ("runs.worktree_dir AS run_worktree_dir, " if has_worktree_dir else "")
                      + ", ".join("step_results." + f for f in selected)
                      + " FROM runs JOIN repos ON runs.repo_id = repos.id"
                      " LEFT JOIN step_results ON step_results.run_id = runs.id"
-                     + (" WHERE runs.branch = ?" if branch is not None else ""))
-            params = (branch,) if branch is not None else ()
+                     " WHERE runs.branch = ?")
             resolved_worktree = str(Path(worktree).resolve()) if worktree and Path(worktree).exists() else None
-            for row in db.execute(query, params):
-                if branch is not None and row["branch"] != branch:
-                    continue
+            for row in db.execute(query, (branch,)):
                 repo_match = bool(row["working_path"]) and str(Path(row["working_path"]).resolve()) in roots
                 wt_match = (has_worktree_dir and resolved_worktree is not None
                             and bool(row["run_worktree_dir"])
                             and str(Path(row["run_worktree_dir"]).resolve()) == resolved_worktree)
-                if roots and not (repo_match or wt_match):
+                if not (repo_match or wt_match):
                     continue
                 stamps = [self.observed_epoch(row["created_at"])] + [self.observed_epoch(row[f]) for f in fields]
                 completed = row["completed_at"] if "completed_at" in fields else None
@@ -769,7 +765,7 @@ class Collector:
                 step_name = name
             if age is None:
                 continue
-            stamp = self.observed_epoch(obs_now - age, ceiling=obs_now)
+            stamp = self.observed_epoch(obs_now - age)
             if stamp is not None and self.now - stamp < self.ages["stalled_worker"]:
                 best_fresh = stamp if best_fresh is None or stamp > best_fresh else best_fresh
         return best_fresh, step_name
