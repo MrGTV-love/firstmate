@@ -71,7 +71,7 @@ jobs:
           run_herdr=false
           run_macos=false
           changed_count=0
-          serial_tail_ms=0
+          modeled_lane=0
           reason=changed-gate
 
           changed_files=$(git diff --name-only HEAD^1 HEAD)
@@ -100,9 +100,9 @@ jobs:
 
           # Fail closed on unmapped source paths on every PR. Escalate to the
           # sharded full matrix when the selection is broad (>60 portable
-          # changed scripts) or its one-at-a-time serial tail models past 35
-          # minutes, which keeps 25 minutes of headroom under the 60-minute
-          # tests-pr-changed cap.
+          # changed scripts) or its whole tests-pr-changed run (every
+          # concurrent phase plus the serial tail) models past 35 minutes,
+          # which keeps 25 minutes of headroom under the 60-minute cap.
           portable_list=$(bin/fm-test-run.sh --changed --base HEAD^1 --exclude-family real-herdr-gated --list)
           if [ -n "$portable_list" ]; then
             changed_count=$(printf '%s\n' "$portable_list" | wc -l | tr -d ' ')
@@ -112,10 +112,10 @@ jobs:
             reason="broad-selection:${changed_count}"
           fi
           if [ "$run_full" = false ]; then
-            serial_tail_ms=$(bin/fm-test-run.sh --modeled-serial-tail-ms --changed --base HEAD^1 --exclude-family real-herdr-gated)
-            if [ "$serial_tail_ms" -gt 2100000 ]; then
+            modeled_lane=$(bin/fm-test-run.sh --modeled-lane-ms --changed --base HEAD^1 --exclude-family real-herdr-gated)
+            if [ "$modeled_lane" -gt 2100000 ]; then
               run_full=true
-              reason="serial-tail-ms:${serial_tail_ms}"
+              reason="modeled-lane-ms:${modeled_lane}"
             fi
           fi
 
@@ -128,7 +128,7 @@ jobs:
             fi
           fi
 
-          echo "pr-plan: run_full=$run_full run_herdr=$run_herdr run_macos=$run_macos changed_count=$changed_count serial_tail_ms=$serial_tail_ms reason=$reason"
+          echo "pr-plan: run_full=$run_full run_herdr=$run_herdr run_macos=$run_macos changed_count=$changed_count modeled_lane_ms=$modeled_lane reason=$reason"
           {
             printf 'run_full=%s\n' "$run_full"
             printf 'run_herdr=%s\n' "$run_herdr"

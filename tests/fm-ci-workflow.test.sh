@@ -529,12 +529,13 @@ base = git.call("rev-parse", "HEAD")
   ["full-ci label", "README.md", ["full-ci"], {"run_full" => "true", "run_herdr" => "false", "run_macos" => "false"}, "label:full-ci"],
   ["unrelated label", "README.md", ["docs"], {"run_full" => "false", "run_herdr" => "false", "run_macos" => "false"}, "changed-gate"],
   ["core infra", ".github/workflows/ci.yml", [], {"run_full" => "true", "run_herdr" => "false", "run_macos" => "false"}, "core-infra:.github/workflows/ci.yml"],
-  ["long serial tail", "bin/backends/tmux.sh", [], {"run_full" => "true", "run_herdr" => "false", "run_macos" => "true"}, "serial-tail-ms:"],
+  ["long serial tail", ["bin/backends/tmux.sh"], [], {"run_full" => "true", "run_herdr" => "false", "run_macos" => "true"}, "modeled-lane-ms:"],
+  ["heavy concurrent phases", ["bin/fm-watch.sh", "bin/fm-pr-merge.sh"], [], {"run_full" => "true", "run_herdr" => "false", "run_macos" => "true"}, "modeled-lane-ms:"],
   ["Herdr suite", "tests/fm-backend-herdr-smoke.test.sh", [], {"run_full" => "false", "run_herdr" => "true", "run_macos" => "true"}, "changed-gate"],
-].each do |label, path, labels, want, reason|
+].each do |label, paths, labels, want, reason|
   git.call("checkout", "-q", "--detach", base)
-  File.open(File.join(dir, path), "a") { |f| f.write("\n# pr-plan fixture change\n") }
-  git.call("commit", "-qam", "change #{path}")
+  Array(paths).each { |path| File.open(File.join(dir, path), "a") { |f| f.write("\n# pr-plan fixture change\n") } }
+  git.call("commit", "-qam", "change #{label}")
   head = git.call("rev-parse", "HEAD")
   git.call("checkout", "-q", "--detach", base)
   git.call("merge", "--no-ff", "-qm", "merge", head)
