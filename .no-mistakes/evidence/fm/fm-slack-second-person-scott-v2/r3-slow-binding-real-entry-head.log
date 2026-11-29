@@ -1,0 +1,10 @@
+head=fdeb5abc4aa2556e7605b6156b98f8a438a162da Sat Nov 28 20:54:16 CST 2026 20:54  up 3 days, 11:03, 1 user, load averages: 61.94 91.08 94.65
+  diag: shell->python start 0.066 | python start->run origin 0.084 | run origin->python atexit 27.909 | atexit->process exit seen 0.013 | run origin->exit 27.921
+PASS trial 1: slow check-second rc=0 run-origin-to-exit=27.921s (bound 28.0, counted from Watch.run_origin) python-start-to-exit=28.005s shell-start-to-exit=28.072s leftover-binding-children=0 python-stamps=2 receipts-while-pending=0; after recovery receipts=1 woken=1; slow-run output=[]
+  diag: shell->python start 0.062 | python start->run origin 0.083 | run origin->python atexit 27.906 | atexit->process exit seen 0.012 | run origin->exit 27.918
+PASS trial 2: slow check-second rc=0 run-origin-to-exit=27.918s (bound 28.0, counted from Watch.run_origin) python-start-to-exit=28.001s shell-start-to-exit=28.063s leftover-binding-children=0 python-stamps=2 receipts-while-pending=0; after recovery receipts=1 woken=1; slow-run output=[]
+  diag: shell->python start 0.075 | python start->run origin 0.077 | run origin->python atexit 27.906 | atexit->process exit seen 0.013 | run origin->exit 27.918
+PASS trial 3: slow check-second rc=0 run-origin-to-exit=27.918s (bound 28.0, counted from Watch.run_origin) python-start-to-exit=27.995s shell-start-to-exit=28.07s leftover-binding-children=0 python-stamps=2 receipts-while-pending=0; after recovery receipts=1 woken=1; slow-run output=[]
+slow-binding trials=3 fails=0
+rc=0
+end 20:56  up 3 days, 11:05, 1 user, load averages: 66.64 83.68 91.31

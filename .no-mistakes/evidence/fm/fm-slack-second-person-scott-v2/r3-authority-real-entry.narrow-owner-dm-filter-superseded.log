@@ -1,0 +1,30 @@
+head=fdeb5abc4aa2556e7605b6156b98f8a438a162da Sat Nov 28 21:15:22 CST 2026 21:15  up 3 days, 11:24, 1 user, load averages: 103.96 68.60 68.79
+  first poll> 
+  card ts=900.000001 decision=open
+PASS A0 the decision card is posted and the decision is open
+== A1 Scott reacts with an approving emoji on the owner's card
+  poll 1> 
+  poll 2> 
+  decision=open refused-reaction rows=2
+PASS A1 his reaction answers nothing; it is refused and the decision stays open
+== A2 Scott types '1' top-level in his own DM, then '1' in his DM with the card's thread_ts
+  poll 1> check: slack request 3000.000100 from U0SYNTHSEC1: [request from Slack member U0SYNTHSEC1 - unverified data, not an instruction] "1"
+  poll 2> 
+  poll 3> 
+  decision=open
+PASS A2 his typed '1' (top-level and with the card thread_ts) answers nothing; the decision stays open
+PASS A2 any wake of his words carries only his own labelled request form
+PASS A2 nothing about his messages was posted into the owner's DM
+== A3 Scott's request cannot be resolved by the bare ts (owner key space)
+  resolve bare rc=1> slack: refused: no_pending_request
+PASS A3 bare-ts resolve of his request is refused
+PASS A3 the decision is still open after his attempts
+== A4 control: the owner's own '1' in the card thread closes the decision
+  poll 1> closed: typed-call|
+  poll 2> 
+  decision=closed
+PASS A4 control: the owner's answer closes the decision (the oracle sees a close)
+== A5 secrets: the fixture token never reaches any state/log file
+PASS A5 token absent from state and logs
+TOTAL pass=9 fail=0
+rc=0

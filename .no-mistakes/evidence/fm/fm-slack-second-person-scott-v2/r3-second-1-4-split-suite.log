@@ -1,0 +1,8 @@
+SECOND-1..4 block of the merged, split tests/fm-slack-watch.test.sh, head fdeb5abc (git archive copy; file lines 1-5 (helpers source) + line 491 to end, unmodified; skipped: line 7 python unittest run and DOD/S cases) Sat Nov 28 21:19:14 CST 2026 21:19  up 3 days, 11:28, 1 user, load averages: 70.85 76.47 72.71
+ok - SECOND-1
+ok - SECOND-2
+ok - SECOND-3
+ok - SECOND-4
+ok - Slack watch core checks
+rc=0
+end 21:20  up 3 days, 11:29, 1 user, load averages: 70.25 75.28 72.47

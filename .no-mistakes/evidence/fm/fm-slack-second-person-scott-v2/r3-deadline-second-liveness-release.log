@@ -1,0 +1,10 @@
+head=fdeb5abc4aa2556e7605b6156b98f8a438a162da Sat Nov 28 20:56:11 CST 2026 20:56  up 3 days, 11:05, 1 user, load averages: 69.00 83.64 91.21
+cmd: FM_TEST_SLACK_DEADLINE_CASES=second,liveness,release python3 tests/fm_slack_deadline_test.py
+ok - the owner check delivers its wake before any call of theirs, and a stopped second-person check is recovered by the next pass
+ok - under the default bound the real watcher is never made to stop a check by held calls of the second person
+ok - with the second person off the owner check wakes the owner and no call of theirs is made
+case D per sweep: [{'sweep': 1, 'posts': 20, 'reads': 20, 'check_seconds': 24.28, 'shortest_post_gap': 1.05}, {'sweep': 2, 'posts': 20, 'reads': 20, 'check_seconds': 24.2, 'shortest_post_gap': 1.051}, {'sweep': 3, 'posts': 20, 'reads': 20, 'check_seconds': 24.12, 'shortest_post_gap': 1.051}]; wake lines printed 0, journaled for delivery 60
+ok - at C = 20 and 1.0 s a call, 60 new requests of theirs are acknowledged and woken for delivery and 60 threads read within 3 sweeps
+ok - the owner wake is released after 7.5s without waiting for the second person check, and the next watcher run takes their request in once
+rc=0
+end 20:59  up 3 days, 11:09, 1 user, load averages: 51.09 69.13 83.54

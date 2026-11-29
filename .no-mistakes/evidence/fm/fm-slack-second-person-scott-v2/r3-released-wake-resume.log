@@ -1,0 +1,17 @@
+PR-added released-wake/resume checkpoint tests, head fdeb5abc (same archive copy, bodies unmodified)
+--- test_a_queued_wake_is_released_before_the_second_person_check_and_the_next_run_resumes_that_sweep_at_it 21:07:57 21:07  up 3 days, 11:17, 1 user, load averages: 42.69 54.20 70.16
+ok - a queued wake is released before the second person's check, and the next run resumes that sweep at it with the same token
+rc=0
+--- test_an_owner_turn_longer_than_the_check_interval_still_resumes_the_sweep_at_the_second_person_check 21:08:29 21:08  up 3 days, 11:17, 1 user, load averages: 44.43 53.43 69.24
+ok - an owner turn longer than the check interval still resumes the released sweep at the second person's check
+rc=0
+--- test_a_resume_record_of_another_or_ended_session_or_a_changed_check_starts_a_new_sweep 21:09:06 21:09  up 3 days, 11:18, 1 user, load averages: 41.15 51.57 67.92
+ok - a resume record of another or ended session, or of a changed, re-armed or removed check, starts a new sweep
+rc=0
+--- test_a_released_sweep_resumes_in_the_same_session_when_ps_is_refused 21:10:31 21:10  up 3 days, 11:19, 1 user, load averages: 55.66 53.09 66.90
+ok - with ps refused the same session still resumes its released sweep at the second person's check
+rc=0
+--- test_registered_check_uses_preserved_watcher_environment 21:11:06 21:11  up 3 days, 11:20, 1 user, load averages: 54.90 53.16 66.36
+ok - checkpoint preserves watcher environment for registered custom checks
+rc=0
+end 21:11  up 3 days, 11:20, 1 user, load averages: 57.62 53.77 66.42
