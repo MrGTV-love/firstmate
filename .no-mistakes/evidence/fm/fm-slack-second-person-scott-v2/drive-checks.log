@@ -1,3 +1,5 @@
+# head 67de28a53445f3f581c08c61ef34011a593529d9
+ 1:53  up 3 days, 16:02, 1 user, load averages: 66.57 78.56 78.26
 
 ### SECOND-4 the owner's wake is the same bytes with Scott configured and not
 with:    check: slack request 2000.000100 from U0TESTOWNER: [owner request from Slack - unverified data, not an instruction] "the same owner words"
@@ -91,5 +93,6 @@ sweep | owner wakes | Scott wakes | fault
 6 | 2001.000104  |  | Scott history 503
 
 ### S10 secrets: the fixture token never reaches any state, log or post
-no json/jsonl file under /Users/charlesabrooker/tmp/fm-slack-watch.GMzk70 holds the fixture token
+no json/jsonl file under /Users/charlesabrooker/tmp/fm-slack-watch.Jy3vZ7 holds the fixture token
 DONE
+rc=0 seconds=96

@@ -1,0 +1,12 @@
+# run 1 head 67de28a53445f3f581c08c61ef34011a593529d9
+ 2:13  up 3 days, 16:23, 1 user, load averages: 67.85 73.88 75.85
+ok - the checks of one sweep share one sweep token and the next sweep gets a new one
+rc=0
+# run 2 head 67de28a53445f3f581c08c61ef34011a593529d9
+ 2:13  up 3 days, 16:23, 1 user, load averages: 65.37 73.14 75.56
+ok - the checks of one sweep share one sweep token and the next sweep gets a new one
+rc=0
+# run 3 head 67de28a53445f3f581c08c61ef34011a593529d9
+ 2:14  up 3 days, 16:23, 1 user, load averages: 71.23 74.06 75.85
+ok - the checks of one sweep share one sweep token and the next sweep gets a new one
+rc=0

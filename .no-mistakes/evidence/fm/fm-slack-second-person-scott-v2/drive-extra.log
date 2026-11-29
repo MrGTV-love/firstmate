@@ -1,3 +1,4 @@
+# head 67de28a53445f3f581c08c61ef34011a593529d9
 
 ### S9b authority on a live decision card: Scott's 'go' closes nothing, the owner's 'go' closes it
 card thread for scott-test-call in state.json: ts=903.000001 channel=D0123456789
@@ -30,3 +31,4 @@ reply_attempts after: {}
 7:is recorded by its ts, so a repeat posts nothing. An uncertain second-person reply stops with reply_outcome_unknown:
 8:do not resend it and do not use another --part for the same answer; read the thread with fm-slack-read.sh and report.
 9:--part N (a positive integer, default 1) names a further, different answer.
+rc=0 seconds=106

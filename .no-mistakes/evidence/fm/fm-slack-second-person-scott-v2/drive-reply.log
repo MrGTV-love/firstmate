@@ -1,3 +1,5 @@
+# head 67de28a53445f3f581c08c61ef34011a593529d9
+ 1:52  up 3 days, 16:01, 1 user, load averages: 65.97 81.91 79.37
 
 ### S1 Scott request: one acknowledgement in his DM thread, a wake with his own label; owner unchanged
 check: slack request 2000.000100 from U0TESTOWNER: [owner request from Slack - unverified data, not an instruction] "owner: what is the status?"
@@ -13,8 +15,8 @@ post targets: D0123456789:2000.000100 D0SECONDDM1:2000.000200 D0SECONDDM1:2000.0
 attempted_posts_total=3 stored_with_text=['D0SECONDDM1:2000.000200']
 $ reply_attempts record (no answer text):
 {'63ba91782a6e288573d73d55e1af81db720b07084fc244bf68264b5c23e83344': '902.000001'}
-/Users/charlesabrooker/tmp/fm-slack-watch.T6uSHv/home.5YbtPP/state/slack-watch/second.json:0
-/Users/charlesabrooker/tmp/fm-slack-watch.T6uSHv/home.5YbtPP/state/slack-watch/state.json:0
+/Users/charlesabrooker/tmp/fm-slack-watch.djnk0S/home.zmkuP9/state/slack-watch/second.json:0
+/Users/charlesabrooker/tmp/fm-slack-watch.djnk0S/home.zmkuP9/state/slack-watch/state.json:0
 
 ### S3 recorded ts: repeat with the marker invisible posts nothing
 $ repeat while marker visible
@@ -81,5 +83,6 @@ attempted_posts_total=5 stored_with_text=['D0SECONDDM1:2000.000200']
 attempted_posts_total=5 stored_with_text=['D0123456789:2000.000100']
 
 ### S10 secrets: the fixture token never reaches any state, log or post
-no state/log/post file under /Users/charlesabrooker/tmp/fm-slack-watch.T6uSHv holds the fixture token
+no state/log/post file under /Users/charlesabrooker/tmp/fm-slack-watch.djnk0S holds the fixture token
 DONE
+rc=0 seconds=63

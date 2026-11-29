@@ -1,0 +1,5 @@
+# head 67de28a53445f3f581c08c61ef34011a593529d9
+ 2:09  up 3 days, 16:19, 1 user, load averages: 65.29 73.71 76.13
+not ok - two sweeps did not get two tokens: a-sweep 48629.1795939779.3730
+b-sweep 48629.1795939779.3730
+rc=1 seconds=14

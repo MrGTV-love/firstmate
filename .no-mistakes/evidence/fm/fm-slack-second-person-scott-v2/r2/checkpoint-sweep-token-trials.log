@@ -1,0 +1,22 @@
+# run 1 head 67de28a53445f3f581c08c61ef34011a593529d9
+ 2:43  up 3 days, 16:53, 1 user, load averages: 78.44 81.11 75.32
+ok - the checks of one sweep share one sweep token and the next sweep gets a new one
+rc=0
+# run 2 head 67de28a53445f3f581c08c61ef34011a593529d9
+ 2:44  up 3 days, 16:53, 1 user, load averages: 79.65 81.25 75.47
+ok - the checks of one sweep share one sweep token and the next sweep gets a new one
+rc=0
+# run 3 head 67de28a53445f3f581c08c61ef34011a593529d9
+ 2:44  up 3 days, 16:53, 1 user, load averages: 77.17 80.67 75.33
+ok - the checks of one sweep share one sweep token and the next sweep gets a new one
+rc=0
+# run 4 head 67de28a53445f3f581c08c61ef34011a593529d9
+ 2:44  up 3 days, 16:53, 1 user, load averages: 74.58 79.95 75.17
+ok - the checks of one sweep share one sweep token and the next sweep gets a new one
+rc=0
+# run 5 head 67de28a53445f3f581c08c61ef34011a593529d9
+ 2:44  up 3 days, 16:54, 1 user, load averages: 72.46 79.17 74.97
+not ok - the checks of sweep 26337.1795941890.30836 did not share its token: a-sweep 26337.1795941886.15032
+b-sweep 26337.1795941886.15032
+a-sweep 26337.1795941890.30836
+rc=1

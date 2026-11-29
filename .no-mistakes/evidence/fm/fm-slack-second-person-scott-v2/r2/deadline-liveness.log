@@ -1,0 +1,5 @@
+# round 2 head 67de28a53445f3f581c08c61ef34011a593529d9 case=liveness
+ 2:33  up 3 days, 16:42, 1 user, load averages: 84.92 69.30 68.87
+case D per sweep: [{'sweep': 1, 'posts': 20, 'reads': 20, 'check_seconds': 24.44, 'shortest_post_gap': 1.051}, {'sweep': 2, 'posts': 20, 'reads': 20, 'check_seconds': 24.1, 'shortest_post_gap': 1.051}, {'sweep': 3, 'posts': 20, 'reads': 20, 'check_seconds': 24.01, 'shortest_post_gap': 1.05}]; wake lines printed 0, journaled for delivery 60
+ok - at C = 20 and 1.0 s a call, 60 new requests of theirs are acknowledged and woken for delivery and 60 threads read within 3 sweeps
+rc=0 seconds=155

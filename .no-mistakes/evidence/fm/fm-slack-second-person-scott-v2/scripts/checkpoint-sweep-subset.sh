@@ -3,7 +3,7 @@
 set -u
 
 # shellcheck source=tests/wake-helpers.sh
-. "/Users/charlesabrooker/.no-mistakes/worktrees/c8c49b7a17e5/01M8JTJPB942RYA26FB0FH52AK/tests/wake-helpers.sh"
+. "/Users/charlesabrooker/.no-mistakes/worktrees/c8c49b7a17e5/01M8K42WR8WT3WDTZN69XFYAS4/tests/wake-helpers.sh"
 
 CHECKPOINT="$ROOT/bin/fm-watch-checkpoint.sh"
 TMP_ROOT=$(fm_test_tmproot fm-watch-checkpoint)
@@ -915,7 +915,3 @@ test_real_host_checkpoint_ends_quietly_at_its_bound() {
 }
 
 test_checks_of_one_sweep_share_one_sweep_token_and_the_next_sweep_gets_a_new_one
-test_a_queued_wake_is_released_before_the_second_person_check_and_the_next_run_resumes_that_sweep_at_it
-test_an_owner_turn_longer_than_the_check_interval_still_resumes_the_sweep_at_the_second_person_check
-test_a_resume_record_of_another_or_ended_session_or_a_changed_check_starts_a_new_sweep
-test_a_released_sweep_resumes_in_the_same_session_when_ps_is_refused

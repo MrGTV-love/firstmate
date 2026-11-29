@@ -1,0 +1,35 @@
+# round 2 head 67de28a53445f3f581c08c61ef34011a593529d9
+ 2:31  up 3 days, 16:41, 1 user, load averages: 74.31 63.68 67.08
+sweep 0 owner check: [slack: transport failure: unreachable]
+    second.json: {"backlog": false, "cap_left": {"at": 1795941114.9567978, "fresh": true, "left": 0, "sweep": "r.0"}, "cards": {}, "channel": "D0123456789", "last_run": "100.000100", "schema": "fm-slack-second.v1", "team": "T0123456789", "threads": {}, "user": "U0TESTOWNER"}
+sweep 0 slacksecond: []
+    second.json: {"backlog": true, "cap_left": {"at": 1795941114.9567978, "fresh": false, "left": 0, "sweep": "r.0"}, "cards": {}, "channel": "D0123456789", "last_run": "100.000100", "schema": "fm-slack-second.v1", "second_started": 1795941116.044831, "team": "T0123456789", "threads": {}, "turn": "second", "user": "U0TESTOWNER"}
+sweep 1 owner check: []
+    second.json: {"backlog": true, "cap_left": {"at": 1795941116.926517, "clock_first": null, "clock_last": null, "complete": true, "fresh": true, "left": 1, "sweep": "r.1"}, "cards": {}, "channel": "D0123456789", "last_run": "100.000100", "schema": "fm-slack-second.v1", "second_started": 1795941116.044831, "team": "T0123456789", "threads": {}, "turn": "owner", "user": "U0TESTOWNER"}
+sweep 1 slacksecond: [request 2000.000200 from U0SYNTHSEC1 ]
+    second.json: {"backlog": true, "cap_left": {"at": 1795941116.926517, "clock_first": null, "clock_last": null, "complete": true, "fresh": false, "left": 1, "sweep": "r.1"}, "cards": {}, "channel": "D0123456789", "last_run": "100.000100", "schema": "fm-slack-second.v1", "second_started": 1795941117.7201788, "team": "T0123456789", "threads": {}, "turn": "owner", "user": "U0TESTOWNER"}
+sweep 2 owner check: [slack: transport failure: unreachable]
+    second.json: {"backlog": true, "cap_left": {"at": 1795941118.746445, "fresh": true, "left": 0, "sweep": "r.2"}, "cards": {}, "channel": "D0123456789", "followup_pick": {"reads": 1, "sweep": "r.2"}, "last_run": "100.000100", "schema": "fm-slack-second.v1", "second_started": 1795941117.7201788, "team": "T0123456789", "threads": {}, "turn": "second", "user": "U0TESTOWNER"}
+sweep 2 slacksecond: []
+    second.json: {"backlog": true, "cap_left": {"at": 1795941118.746445, "fresh": false, "left": 0, "sweep": "r.2"}, "cards": {}, "channel": "D0123456789", "followup_pick": {"reads": 1, "sweep": "r.2"}, "last_run": "100.000100", "schema": "fm-slack-second.v1", "second_started": 1795941119.849225, "team": "T0123456789", "threads": {}, "turn": "second", "user": "U0TESTOWNER"}
+sweep 3 owner check: []
+    second.json: {"backlog": true, "cap_left": {"at": 1795941120.710756, "clock_first": null, "clock_last": null, "complete": true, "fresh": true, "left": 1, "sweep": "r.3"}, "cards": {}, "channel": "D0123456789", "followup_pick": {"reads": 1, "sweep": "r.3"}, "last_run": "100.000100", "schema": "fm-slack-second.v1", "second_started": 1795941119.849225, "team": "T0123456789", "threads": {}, "turn": "owner", "user": "U0TESTOWNER"}
+sweep 3 slacksecond: [request 2000.000201 from U0SYNTHSEC1 ]
+    second.json: {"backlog": true, "cap_left": {"at": 1795941120.710756, "clock_first": null, "clock_last": null, "complete": true, "fresh": false, "left": 1, "sweep": "r.3"}, "cards": {}, "channel": "D0123456789", "followup_pick": {"reads": 1, "sweep": "r.3"}, "last_run": "100.000100", "schema": "fm-slack-second.v1", "second_started": 1795941121.564644, "team": "T0123456789", "threads": {}, "turn": "owner", "user": "U0TESTOWNER"}
+sweep 4 owner check: [slack: transport failure: unreachable]
+    second.json: {"backlog": true, "cap_left": {"at": 1795941122.570205, "fresh": true, "left": 0, "sweep": "r.4"}, "cards": {}, "channel": "D0123456789", "followup_pick": {"reads": 1, "sweep": "r.4"}, "last_run": "100.000100", "schema": "fm-slack-second.v1", "second_started": 1795941121.564644, "team": "T0123456789", "threads": {}, "turn": "second", "user": "U0TESTOWNER"}
+sweep 4 slacksecond: []
+    second.json: {"backlog": true, "cap_left": {"at": 1795941122.570205, "fresh": false, "left": 0, "sweep": "r.4"}, "cards": {}, "channel": "D0123456789", "followup_pick": {"reads": 1, "sweep": "r.4"}, "last_run": "100.000100", "schema": "fm-slack-second.v1", "second_started": 1795941123.705725, "team": "T0123456789", "threads": {}, "turn": "second", "user": "U0TESTOWNER"}
+sweep 5 owner check: []
+    second.json: {"backlog": true, "cap_left": {"at": 1795941124.7288268, "clock_first": null, "clock_last": null, "complete": true, "fresh": true, "left": 1, "sweep": "r.5"}, "cards": {}, "channel": "D0123456789", "followup_pick": {"reads": 1, "sweep": "r.5"}, "last_run": "100.000100", "schema": "fm-slack-second.v1", "second_started": 1795941123.705725, "team": "T0123456789", "threads": {}, "turn": "owner", "user": "U0TESTOWNER"}
+sweep 5 slacksecond: [request 2000.000202 from U0SYNTHSEC1 ]
+    second.json: {"backlog": true, "cap_left": {"at": 1795941124.7288268, "clock_first": null, "clock_last": null, "complete": true, "fresh": false, "left": 1, "sweep": "r.5"}, "cards": {}, "channel": "D0123456789", "followup_pick": {"reads": 1, "sweep": "r.5"}, "last_run": "100.000100", "schema": "fm-slack-second.v1", "second_started": 1795941125.5085409, "team": "T0123456789", "threads": {}, "turn": "owner", "user": "U0TESTOWNER"}
+sweep 6 owner check: [slack: transport failure: unreachable]
+    second.json: {"backlog": true, "cap_left": {"at": 1795941126.487333, "fresh": true, "left": 0, "sweep": "r.6"}, "cards": {}, "channel": "D0123456789", "followup_pick": {"reads": 1, "sweep": "r.6"}, "last_run": "100.000100", "schema": "fm-slack-second.v1", "second_started": 1795941125.5085409, "team": "T0123456789", "threads": {}, "turn": "second", "user": "U0TESTOWNER"}
+sweep 6 slacksecond: []
+    second.json: {"backlog": true, "cap_left": {"at": 1795941126.487333, "fresh": false, "left": 0, "sweep": "r.6"}, "cards": {}, "channel": "D0123456789", "followup_pick": {"reads": 1, "sweep": "r.6"}, "last_run": "100.000100", "schema": "fm-slack-second.v1", "second_started": 1795941127.537812, "team": "T0123456789", "threads": {}, "turn": "second", "user": "U0TESTOWNER"}
+sweep 7 owner check: []
+    second.json: {"backlog": true, "cap_left": {"at": 1795941128.783393, "clock_first": null, "clock_last": null, "complete": true, "fresh": true, "left": 1, "sweep": "r.7"}, "cards": {}, "channel": "D0123456789", "followup_pick": {"reads": 1, "sweep": "r.7"}, "last_run": "100.000100", "schema": "fm-slack-second.v1", "second_started": 1795941127.537812, "team": "T0123456789", "threads": {}, "turn": "owner", "user": "U0TESTOWNER"}
+sweep 7 slacksecond: [request 2000.000203 from U0SYNTHSEC1 ]
+    second.json: {"backlog": true, "cap_left": {"at": 1795941128.783393, "clock_first": null, "clock_last": null, "complete": true, "fresh": false, "left": 1, "sweep": "r.7"}, "cards": {}, "channel": "D0123456789", "followup_pick": {"reads": 1, "sweep": "r.7"}, "last_run": "100.000100", "schema": "fm-slack-second.v1", "second_started": 1795941129.583659, "team": "T0123456789", "threads": {}, "turn": "owner", "user": "U0TESTOWNER"}
+rc=0 seconds=25

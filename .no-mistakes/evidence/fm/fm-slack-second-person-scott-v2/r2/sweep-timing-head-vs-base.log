@@ -1,0 +1,49 @@
+# diagnostic: sweep timing of the real 8 s checkpoint (FM_POLL=1, FM_CHECK_INTERVAL=1, two plain checks), head 67de28a5 vs base 739ebbd3, interleaved; times are seconds after checkpoint launch
+## trial 1 head
+ 2:47  up 3 days, 16:56, 1 user, load averages: 75.28 78.73 75.54
+checkpoint rc=0 out=[check: open-loop-ledger (1 overdue assigned obligations; read state/open-loops.json)]
+  a-sweep +3.88s token=57814.1795942036.16751
+  b-sweep +4.40s token=57814.1795942036.16751
+  complete sweeps: 1
+## trial 1 base
+ 2:47  up 3 days, 16:56, 1 user, load averages: 76.85 78.95 75.66
+checkpoint rc=0 out=[check: open-loop-ledger (1 overdue assigned obligations; read state/open-loops.json)]
+  a-sweep +4.04s token=none
+  b-sweep +4.49s token=none
+  complete sweeps: 1
+## trial 2 head
+ 2:47  up 3 days, 16:56, 1 user, load averages: 75.02 78.53 75.53
+checkpoint rc=0 out=[check: open-loop-ledger (1 overdue assigned obligations; read state/open-loops.json)]
+  a-sweep +4.75s token=90695.1795942051.32482
+  b-sweep +5.83s token=90695.1795942051.32482
+  complete sweeps: 1
+## trial 2 base
+ 2:47  up 3 days, 16:57, 1 user, load averages: 76.39 78.73 75.63
+checkpoint rc=124 out=[checkpoint: no actionable wake within 8s]
+  a-sweep +4.92s token=none
+  b-sweep +6.52s token=none
+  complete sweeps: 1
+## trial 3 head
+ 2:47  up 3 days, 16:57, 1 user, load averages: 74.00 78.10 75.45
+checkpoint rc=0 out=[check: open-loop-ledger (1 overdue assigned obligations; read state/open-loops.json)]
+  a-sweep +3.51s token=25442.1795942068.17589
+  b-sweep +5.35s token=25442.1795942068.17589
+  complete sweeps: 1
+## trial 3 base
+ 2:47  up 3 days, 16:57, 1 user, load averages: 76.00 78.45 75.58
+checkpoint rc=124 out=[checkpoint: no actionable wake within 8s]
+  a-sweep +5.89s token=none
+  b-sweep +6.65s token=none
+  complete sweeps: 1
+## trial 4 head
+ 2:48  up 3 days, 16:57, 1 user, load averages: 79.47 79.12 75.86
+checkpoint rc=124 out=[checkpoint: no actionable wake within 8s]
+  a-sweep +4.96s token=66424.1795942088.23609
+  b-sweep +5.48s token=66424.1795942088.23609
+  complete sweeps: 1
+## trial 4 base
+ 2:48  up 3 days, 16:57, 1 user, load averages: 79.46 79.12 75.89
+checkpoint rc=124 out=[checkpoint: no actionable wake within 8s]
+  a-sweep +4.57s token=none
+  complete sweeps: 0
+0

@@ -3,7 +3,7 @@
 set -u
 
 # shellcheck source=tests/wake-helpers.sh
-. "/Users/charlesabrooker/.no-mistakes/worktrees/c8c49b7a17e5/01M8JTJPB942RYA26FB0FH52AK/tests/wake-helpers.sh"
+. "/Users/charlesabrooker/.no-mistakes/worktrees/c8c49b7a17e5/01M8K42WR8WT3WDTZN69XFYAS4/tests/wake-helpers.sh"
 
 CHECKPOINT="$ROOT/bin/fm-watch-checkpoint.sh"
 TMP_ROOT=$(fm_test_tmproot fm-watch-checkpoint)

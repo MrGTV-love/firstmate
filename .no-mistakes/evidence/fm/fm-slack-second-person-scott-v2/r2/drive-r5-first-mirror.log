@@ -1,0 +1,15 @@
+# round 2 head 67de28a53445f3f581c08c61ef34011a593529d9
+ 2:30  up 3 days, 16:40, 1 user, load averages: 60.53 59.89 66.22
+== fixture mirror: first mirror before arm, FM_SLACK_SECOND_USER=U0SYNTHSEC1 (no owner journal yet)
+mirror rc=0
+mirror stdout lines=0 stderr=[]
+owner journal channel now: D0123456789
+after mirror: total_attempts=11 calls_on_their_dm=0 opens_for_them=0 opens_for_owner=1 methods=['auth.test', 'chat.postMessage', 'conversations.history', 'conversations.open']
+positive control, after arm: total_attempts=16 calls_on_their_dm=1 opens_for_them=1 opens_for_owner=2 methods=['auth.test', 'chat.postMessage', 'conversations.history', 'conversations.open']
+== fixture second-person: first mirror before arm, FM_SLACK_SECOND_USER=U0SYNTHSEC1 (no owner journal yet)
+mirror rc=0
+mirror stdout lines=0 stderr=[]
+owner journal channel now: no-journal
+after mirror: total_attempts=0 calls_on_their_dm=0 opens_for_them=0 opens_for_owner=0 methods=[]
+positive control, after arm: total_attempts=5 calls_on_their_dm=1 opens_for_them=1 opens_for_owner=1 methods=['auth.test', 'conversations.history', 'conversations.open']
+rc=0 seconds=53

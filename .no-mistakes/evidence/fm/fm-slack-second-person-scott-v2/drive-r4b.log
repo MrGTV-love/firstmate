@@ -1,4 +1,6 @@
+# head 67de28a53445f3f581c08c61ef34011a593529d9
 sweep 1 | owner check: [slack: transport failure: unreachable] | slacksecond: [] | Slack calls on Scott DM during slacksecond: 1 | owner state.failure: unreachable
 sweep 2 | owner check: [] | slacksecond: [] | Slack calls on Scott DM during slacksecond: 1 | owner state.failure: unreachable
 sweep 3 | owner check: [] | slacksecond: [] | Slack calls on Scott DM during slacksecond: 1 | owner state.failure: unreachable
 owner failure lines printed across 3 failing sweeps: 1
+rc=0 seconds=18
