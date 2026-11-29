@@ -2526,7 +2526,10 @@ run_owned_capture() {
   trap 'FM_CHECK_SIGNAL_PENDING=1' HUP INT TERM
   set -m
   check_started=$SECONDS
-  (
+  # Every branch below sends the check's own stderr elsewhere, so the group's
+  # stderr is discarded before the fork for the same bash 3.2 setpgid race as
+  # watcher_capture.
+  { (
     eval "exec $FM_CHECK_WAIT_FD<&-"
     # Only the watcher retains this writer. SIGKILL therefore gives the shared
     # guardian an independent owner-loss signal even when EXIT cannot run.
@@ -2538,7 +2541,7 @@ run_owned_capture() {
     else
       "$@" 2>&1
     fi
-  ) > "$FM_CHECK_OUTPUT" &
+  ) > "$FM_CHECK_OUTPUT" & } 2>/dev/null
   FM_ACTIVE_CHECK_PID=$!
   FM_ACTIVE_CHECK_PGID=$FM_ACTIVE_CHECK_PID
   FM_ACTIVE_CHECK_GRACE=$capture_grace
@@ -2941,9 +2944,8 @@ watch_lock_wait_tick() {  # <lock> <wait-start-SECONDS> <waiter-pid>
 # forge call dies with its pass and the persisted admission cursor lets the next
 # tick start after that record.
 PR_READY_RECONCILE_PID=
-PR_READY_RECONCILE_TIMEOUT=${FM_PR_READY_RECONCILE_TIMEOUT:-}
 # Seconds of silence that stop one pass; the helper reads the same setting for each of its own reads.
-case "$PR_READY_RECONCILE_TIMEOUT" in ''|*[!0-9]*|0*) PR_READY_RECONCILE_TIMEOUT=120 ;; esac
+PR_READY_RECONCILE_TIMEOUT=$(fm_pr_ready_reconcile_secs)
 pr_ready_reconcile_tick() {
   if [ -n "$PR_READY_RECONCILE_PID" ]; then
     kill -0 "$PR_READY_RECONCILE_PID" 2>/dev/null && return 0
@@ -3567,21 +3569,11 @@ open_loops_surface() {
   fi
   # Keep the legacy display-field identity and append the producer's opaque
   # current-row token; never infer an opening from mutable source or handling history.
-  ids=$(jq -rs '
-    if length == 1 then .[0] else error("expected one open-loop ledger") end
-    | if type == "object" and .schema == "fm-open-loops.v1"
-        and (.generated_epoch | type) == "number"
-        and (.home | type) == "string" and (.home | length) > 0
-        and (.complete | type) == "boolean" and (.rows | type) == "array"
-        and all(.rows[]; type == "object" and (.id | type) == "string"
-          and (.id | length) > 0 and (.overdue | type) == "boolean"
-          and (if has("current_identity") then
-            (.current_identity | type == "string" and test("^[0-9a-f]{24}$")) else true end))
-      then [.rows[] | select(.overdue) | [.id, .category, .subject, .owner, .next_action, .evidence]
-        + (if has("current_identity") then [.current_identity] else [] end)]
-        | sort | .[] | @json
-      else error("invalid open-loop ledger") end
-  ' "$ledger" 2>/dev/null) || return 0
+  if ! declare -F fm_open_loops_extract_overdue_ids >/dev/null 2>&1; then
+    # shellcheck source=bin/fm-open-loops-validate-lib.sh
+    . "$SCRIPT_DIR/fm-open-loops-validate-lib.sh"
+  fi
+  ids=$(fm_open_loops_extract_overdue_ids "$ledger") || return 0
   if [ -f "$ledger" ] && [ ! -L "$ledger" ] \
     && [ "$(age_of "$ledger")" -lt $((OPEN_LOOPS_INTERVAL * 3)) ]; then
     rm -f "$STATE/.open-loops-stale-surfaced"
