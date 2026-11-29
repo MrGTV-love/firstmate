@@ -124,8 +124,10 @@ test_dry_run_and_apply_across_all_buckets() {
   assert_contains "$out" "would-remove omp-sessions $w/omp/agent/sessions/proj-active/ancient.jsonl" "dry-run missed ancient omp session in active project"
   assert_contains "$out" "kept omp-sessions $w/omp/agent/sessions/proj-active/recent.jsonl reason=young-or-unreadable" "recent omp session was not kept"
   assert_contains "$out" "advisory uv-cache $w/uv" "dry-run did not print uv-cache advisory"
+  assert_contains "$out" "uv cache prune --cache-dir $w/uv" "dry-run uv advisory did not target measured cache dir"
   assert_present "$w/tmp/claude-999/old-proj" "dry-run deleted claude-tmp entry"
   assert_present "$w/uv/entry.bin" "dry-run touched advisory uv-cache"
+  assert_absent "$w/uv.log" "dry-run invoked uv binary"
 
   # Apply: removes all eligible entries across the 6 automated buckets, keeps uv-cache untouched, recent session, and README.
   rc=0
@@ -142,7 +144,8 @@ test_dry_run_and_apply_across_all_buckets() {
   assert_absent "$w/go-build/ab" "apply did not remove go-build-cache"
   assert_present "$w/go-build/README" "apply removed non-hex go-build README"
   assert_present "$w/uv/entry.bin" "apply mutated advisory-only uv-cache"
-  assert_contains "$out" "advisory uv-cache $w/uv" "apply did not print uv-cache advisory"
+  assert_absent "$w/uv.log" "apply invoked uv binary for advisory-only uv-cache"
+  assert_contains "$out" "uv cache prune --cache-dir $w/uv" "apply uv advisory did not target measured cache dir"
   pass "dry-run and --apply enforce age floors, real-layout OMP retention, and advisory-only uv-cache across all Tier 1 buckets"
 }
 

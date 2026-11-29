@@ -561,9 +561,10 @@ process_candidate_group() { # <bucket> <age-hours> <entry>...
     return 0
   fi
   if [ "$APPLY" -eq 1 ]; then
-    # Take fresh lsof + ps snapshots for the whole group (running ps both before
-    # and after lsof) and match every member against them so no late open or
-    # newly started process on any member is missed.
+    # Take one fresh ps snapshot followed immediately by one fresh lsof
+    # snapshot for the whole group (matching recheck_live_before_remove so
+    # lsof runs immediately before rm -rf with no extra process work after it),
+    # matching every member against both snapshots.
     local c
     refresh_ps_snapshot
     if [ "$PS_OK" -ne 1 ]; then
@@ -584,19 +585,6 @@ process_candidate_group() { # <bucket> <age-hours> <entry>...
         for c in "${canons[@]}"; do
           if lsof_matches_path_exact "$c"; then
             reason=open-handle
-            break
-          fi
-        done
-      fi
-    fi
-    if [ -z "$reason" ]; then
-      refresh_ps_snapshot
-      if [ "$PS_OK" -ne 1 ]; then
-        reason=ps-failed
-      else
-        for c in "${canons[@]}"; do
-          if ps_matches_path_exact "$c"; then
-            reason=active-ps
             break
           fi
         done
@@ -641,7 +629,7 @@ scan_bucket() { # <bucket>
     [ -d "$root" ] && [ ! -L "$root" ] || return 0
     size_kb=$(du -sk "$root" 2>/dev/null | awk '{print $1}')
     [ -n "$size_kb" ] || size_kb=unknown
-    printf "advisory uv-cache %s size_kb=%s run 'uv cache prune' manually when no uv process is active\n" "$root" "$size_kb"
+    printf "advisory uv-cache %s size_kb=%s run 'uv cache prune --cache-dir %s' manually when no uv process is active\n" "$root" "$size_kb" "$root"
     return 0
   fi
   case "$bucket" in
