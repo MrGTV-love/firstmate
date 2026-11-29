@@ -2154,7 +2154,7 @@ tests_naming() {  # <needle>...
         changed = 0
         for (i = 1; i <= n; i++) if (base[from[i]] && !base[to[i]]) { base[to[i]] = 1; changed = 1 }
       }
-      for (f in base) print f
+      for (f in base) if (base[f]) print f
     }')
   while [ "$grown" -eq 1 ]; do
     grown=0

@@ -167,6 +167,53 @@ test_changed_owners_of_the_moved_real_treehouse_cases_select_them() {
   rm -rf "$tmp"
   pass "every owner change that selected a moved real-Treehouse case still selects it, and an unrelated change does not"
 }
+# A helper that a suite loads with a real `.` line, and that sources a helper of its own, is followed by both helper
+# rules: a bin path on a code line of the helper (by source edge) or only in its comment (by name) selects every suite
+# that sources it. A path named only by a helper of the base library (tests/lib.sh sources it) does not widen selection.
+test_changed_selection_follows_a_really_sourced_helper() {
+  local tmp repo listed rc script probe
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-test-run-real-source.XXXXXX")
+  repo="$tmp/repo"
+  init_changed_fixture_repo "$repo"
+  # shellcheck disable=SC2016  # literal fixture text: the source lines must reach the files verbatim.
+  printf '. "$ROOT/tests/git-config-helpers.sh"\n' >"$repo/tests/lib.sh"
+  printf '# bin/fm-demo-base-probe.sh\n' >>"$repo/tests/git-config-helpers.sh"
+  # The helper sources a helper of its own, so it is the from end of a source edge as well as the to end.
+  # shellcheck disable=SC2016  # literal fixture text, as above.
+  printf '. "$ROOT/tests/fm-demo-inner-helpers.sh"\nprobe=bin/fm-demo-code-probe.sh\n# bin/fm-demo-comment-probe.sh\n' \
+    >"$repo/tests/fm-demo-real-helpers.sh"
+  : >"$repo/tests/fm-demo-inner-helpers.sh"
+  for script in fm-demo-real.test.sh fm-demo-real-edge.test.sh; do
+    # shellcheck disable=SC2016  # literal fixture text, as above.
+    printf '#!/usr/bin/env bash\n. "$ROOT/tests/lib.sh"\n. "$ROOT/tests/fm-demo-real-helpers.sh"\n' >"$repo/tests/$script"
+    chmod +x "$repo/tests/$script"
+  done
+  # shellcheck disable=SC2016  # literal fixture text, as above.
+  printf '#!/usr/bin/env bash\n. "$ROOT/tests/lib.sh"\n' >"$repo/tests/fm-demo-real-unrelated.test.sh"
+  chmod +x "$repo/tests/fm-demo-real-unrelated.test.sh"
+  for probe in code comment base; do : >"$repo/bin/fm-demo-$probe-probe.sh"; done
+  git -C "$repo" add bin tests
+  git -C "$repo" -c user.name=test -c user.email=test@example.invalid commit -qm real-source-fixture
+
+  for probe in code comment; do
+    printf '\n' >>"$repo/bin/fm-demo-$probe-probe.sh"
+    listed=$(cd "$repo" && bin/fm-test-run.sh --list --changed --base HEAD) \
+      || fail "bin/fm-demo-$probe-probe.sh, named on a $probe line of a sourced helper, failed changed selection"
+    for script in fm-demo-real.test.sh fm-demo-real-edge.test.sh; do
+      assert_contains "$listed" "tests/$script" "bin/fm-demo-$probe-probe.sh selects $script through its sourced helper"
+    done
+    assert_not_contains "$listed" "tests/fm-demo-real-unrelated.test.sh" "bin/fm-demo-$probe-probe.sh must not widen to a suite that does not source the helper"
+    git -C "$repo" checkout -q -- bin
+  done
+  printf '\n' >>"$repo/bin/fm-demo-base-probe.sh"
+  rc=0
+  listed=$(cd "$repo" && bin/fm-test-run.sh --list --changed --base HEAD 2>/dev/null) || rc=$?
+  assert_not_contains "$listed" "tests/fm-demo-real-unrelated.test.sh" "a path named only by a base-library helper must not select every suite"
+  [ "$rc" -ne 0 ] || [ -z "$listed" ] || fail "a path named only by a base-library helper selected suites: $listed"
+  rm -rf "$tmp"
+  pass "a really sourced helper is followed by both rules, and a base-library helper is not"
+}
+
 # A case moved out of a script into the real-treehouse family is selected wherever that former host script is: by the
 # host's --family, by a change to the host itself, and by a path that selects the host. A reference that moved from the
 # host into a helper the host sources still selects the host (the reference scan follows sourced helpers).
@@ -317,3 +364,4 @@ PY
 test_changed_owners_of_the_moved_real_treehouse_cases_select_them
 test_moved_real_treehouse_cases_follow_their_former_host
 test_inherited_moved_script_runs_serially_under_explicit_jobs
+test_changed_selection_follows_a_really_sourced_helper
