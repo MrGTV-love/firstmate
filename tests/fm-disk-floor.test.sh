@@ -386,8 +386,8 @@ test_early_warning_floor_warns_and_admits() {
     "49 GiB free should emit early-warning message"
   assert_contains "$out" "below the early-warning floor of 50 GiB" \
     "early warning should name the 50 GiB threshold"
-  warn_events=$(jq -c 'select(.guard == "disk-free-warn" and .decision == "warn")' "$case_dir/guard-events.jsonl" 2>/dev/null)
-  [ -n "$warn_events" ] || fail "early warning did not record disk-free-warn event"
+  warn_events=$(guard_events "$case_dir" warn)
+  [ -n "$warn_events" ] || fail "early warning did not record disk-free-floor warn event"
   [ -n "$(guard_events "$case_dir" allow)" ] || fail "early warning did not record disk-free-floor allow event"
   # At 50 GiB free (exact inclusive boundary): silent admission.
   rc=0

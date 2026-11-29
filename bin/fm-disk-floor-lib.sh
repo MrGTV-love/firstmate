@@ -42,8 +42,8 @@
 # Early-warning floor: 50 GiB. config/disk-warn-floor overrides it with the same
 # positive-integer syntax. When free space is at or above the hard floor but
 # below the early-warning floor, `admit` still admits (exit 0), prints one
-# `warning:` line to stderr, and records a `disk-free-warn` warn event in
-# addition to the `disk-free-floor` allow event.
+# `warning:` line to stderr, and records a `disk-free-floor` warn event in
+# addition to the allow event.
 #
 # Deferral: below the floor `admit` prints one `deferred:` line naming the free
 # GiB, the floor, the path measured and the config file, and returns 75. The
@@ -164,31 +164,27 @@ fm_disk_floor_read_warn() { # [<config-dir>]
   FM_DISK_WARN_GIB=$FM_DISK_PARSED_GIB
 }
 
-fm_disk_floor_event_named() { # <guard-name> <deny|warn|allow> <task-id> [<source-ok>]
+fm_disk_floor_event() { # <deny|warn|allow> <task-id> [<source-ok>]
   local script_dir
   script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd) || return 0
   [ -x "$script_dir/fm-guard-event.sh" ] || return 0
-  "$script_dir/fm-guard-event.sh" "$1" "$2" ${3:+--task "$3"} \
-    ${4:+--source-ok "$4"} >/dev/null 2>&1 || true
-}
-
-fm_disk_floor_event() { # <deny|warn|allow> <task-id> [<source-ok>]
-  fm_disk_floor_event_named disk-free-floor "$1" "${2:-}" "${3:-}"
+  "$script_dir/fm-guard-event.sh" disk-free-floor "$1" ${2:+--task "$2"} \
+    ${3:+--source-ok "$3"} >/dev/null 2>&1 || true
 }
 
 # Decide one start; see the header.
 fm_disk_floor_admit() { # <step> <path> [<config-dir>] [<task-id>]
-  local step=$1 path=$2 config=${3:-} task=${4:-} free
-  fm_disk_floor_read "$config" || {
+  local step=$1 path=$2 config=${3:-} task=${4:-} free cfg_err=
+  if ! fm_disk_floor_read "$config"; then
+    cfg_err=$FM_DISK_FLOOR_ERROR
+  elif ! fm_disk_floor_read_warn "$config"; then
+    cfg_err=$FM_DISK_WARN_ERROR
+  fi
+  if [ -n "$cfg_err" ]; then
     printf 'error: disk free floor refused %s: %s; fix or remove that file and start again\n' \
-      "$step" "$FM_DISK_FLOOR_ERROR" >&2
+      "$step" "$cfg_err" >&2
     return 2
-  }
-  fm_disk_floor_read_warn "$config" || {
-    printf 'error: disk warn floor refused %s: %s; fix or remove that file and start again\n' \
-      "$step" "$FM_DISK_WARN_ERROR" >&2
-    return 2
-  }
+  fi
   if ! free=$(fm_disk_floor_free_gib "$path") || [ -z "$free" ]; then
     printf 'warning: disk free floor not enforced for %s: cannot read the free space of %s; admitted\n' \
       "$step" "$path" >&2
@@ -204,7 +200,7 @@ fm_disk_floor_admit() { # <step> <path> [<config-dir>] [<task-id>]
   if [ "$free" -lt "$FM_DISK_WARN_GIB" ]; then
     printf 'warning: free space low for %s: %s GiB free on the volume holding %s, below the early-warning floor of %s GiB (hard floor %s GiB, %s); run bin/fm-tier1-reap.sh to reclaim space\n' \
       "$step" "$free" "$path" "$FM_DISK_WARN_GIB" "$FM_DISK_FLOOR_GIB" "$FM_DISK_WARN_FILE" >&2
-    fm_disk_floor_event_named disk-free-warn warn "$task"
+    fm_disk_floor_event warn "$task" true
   fi
   fm_disk_floor_event allow "$task"
   return 0
