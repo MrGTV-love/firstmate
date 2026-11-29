@@ -2585,6 +2585,10 @@ An absent file means 20.
 A malformed file refuses the start with exit 2 and an `error:` line naming the file, and never defers, because retrying cannot repair it.
 Secondmate homes inherit the file from the primary like other inheritable config.
 
+The optional local, gitignored `config/disk-warn-floor` sets an early-warning floor above the hard floor (default 50 GiB, using the same positive whole-number syntax and exit-2 malformed refusal).
+When free space is at or above the hard floor but below the early-warning floor, `bin/fm-disk-floor-lib.sh admit` still admits the step (exit 0), prints one `warning:` line pointing to `bin/fm-tier1-reap.sh`, and records a `disk-free-warn` `warn` event alongside the `disk-free-floor` `allow` event.
+`bin/fm-tier1-reap.sh` provides dry-run-by-default bounded retention for aged Tier 1 agent-state and cache buckets (`/private/tmp/claude-<uid>`, `~/.claude/jobs`, `~/.claude/logs/harness-telemetry`, `~/.omp/agent/sessions`, `~/.cache/graft/projects`, `~/.cache/uv/archive-v0`, and `~/Library/Caches/go-build` hex buckets) while enforcing age floors, exact-path-boundary `ps` and `lsof` checks, active `state/*.meta` protection, and protection for sockets, daemons, live WAL SQLite databases, `.git`/slot markers, and operational records.
+
 The meter is `df -Pk` on the nearest existing ancestor of the path the step writes to, so a copy that does not exist yet is measured on the volume it will be created on.
 The available kilobytes are divided by 1048576 in integer arithmetic, which is the 1,024-based whole-GiB figure `df -g` prints on macOS, rounded down.
 Exactly the floor admits, and one kilobyte below it refuses.

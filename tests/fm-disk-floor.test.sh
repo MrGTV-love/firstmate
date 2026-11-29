@@ -363,6 +363,48 @@ test_a_failing_df_with_parseable_output_admits_with_a_warning() {
   pass "a df that prints a valid line then exits 1 admits the spawn with one warning and a warn event, at low and plentiful values"
 }
 
+test_early_warning_floor_warns_and_admits() {
+  local case_dir home out rc=0 warn_events
+  case_dir=$(make_case warn-floor task-w1)
+  home="$case_dir/home"
+  # Default warn floor is 50 GiB.
+  out=$("$LIB" warn-floor "$home/config" 2>&1) || rc=$?
+  expect_code 0 "$rc" "warn-floor default failed: $out"
+  assert_equals "50" "$out" "default warn-floor should be 50"
+  # At 49 GiB free (above 20 GiB hard floor, below 50 GiB warn floor): admits with warning.
+  rc=0
+  out=$(FM_GUARD_EVENT_LOG="$case_dir/guard-events.jsonl" \
+    FM_FAKE_DF_AVAIL_KB="$(kb 49)" \
+    "$LIB" admit spawn "$case_dir/project" "$home/config" task-w1 2>&1) || rc=$?
+  expect_code 0 "$rc" "49 GiB free should be admitted: $out"
+  assert_contains "$out" "warning: free space low for spawn: 49 GiB free" \
+    "49 GiB free should emit early-warning message"
+  assert_contains "$out" "below the early-warning floor of 50 GiB" \
+    "early warning should name the 50 GiB threshold"
+  warn_events=$(jq -c 'select(.guard == "disk-free-warn" and .decision == "warn")' "$case_dir/guard-events.jsonl" 2>/dev/null)
+  [ -n "$warn_events" ] || fail "early warning did not record disk-free-warn event"
+  [ -n "$(guard_events "$case_dir" allow)" ] || fail "early warning did not record disk-free-floor allow event"
+  # At 50 GiB free (exact inclusive boundary): silent admission.
+  rc=0
+  out=$(FM_GUARD_EVENT_LOG="$case_dir/guard-events.jsonl" \
+    FM_FAKE_DF_AVAIL_KB="$(kb 50)" \
+    "$LIB" admit spawn "$case_dir/project" "$home/config" task-w1 2>&1) || rc=$?
+  expect_code 0 "$rc" "50 GiB free should be admitted: $out"
+  assert_not_contains "$out" "warning: free space low" "50 GiB free should not warn"
+  # Override via config/disk-warn-floor and malformed refusal.
+  printf '80\n' > "$home/config/disk-warn-floor"
+  rc=0
+  out=$(FM_FAKE_DF_AVAIL_KB="$(kb 79)" "$LIB" admit spawn "$case_dir/project" "$home/config" task-w1 2>&1) || rc=$?
+  expect_code 0 "$rc" "79 GiB free with warn-floor 80 should admit: $out"
+  assert_contains "$out" "below the early-warning floor of 80 GiB" "custom warn-floor 80 did not apply"
+  printf 'not-a-number\n' > "$home/config/disk-warn-floor"
+  rc=0
+  out=$(FM_FAKE_DF_AVAIL_KB="$(kb 500)" "$LIB" admit spawn "$case_dir/project" "$home/config" task-w1 2>&1) || rc=$?
+  expect_code 2 "$rc" "malformed disk-warn-floor must exit 2: $out"
+  assert_contains "$out" "disk-warn-floor" "malformed disk-warn-floor error did not name the file"
+  pass "early-warning floor defaults to 50 GiB, warns while admitting below it, honors config/disk-warn-floor, and refuses malformed config with exit 2"
+}
+
 disk_floor_test_cases=(
 test_new_spawn_below_the_floor_defers_and_leaves_nothing
 test_the_floor_is_inclusive_and_rounds_down
@@ -374,6 +416,7 @@ test_the_mem_guard_run_start_refuses_below_and_admits_above
 test_the_admit_command_defers_and_admits
 test_the_stack_start_refuses_below_and_admits_above
 test_a_failing_df_with_parseable_output_admits_with_a_warning
+test_early_warning_floor_warns_and_admits
 )
 
 fm_test_run_cases "${disk_floor_test_cases[@]}" -- "$@"
