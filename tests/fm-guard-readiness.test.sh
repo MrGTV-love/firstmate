@@ -466,17 +466,13 @@ PY
   expect_code 1 "$rc" "list-heading indented Verdict: FAIL must refuse"
   expect_refused "$out" "invalid or conflicting Verdict" "r7d5"
 
-  # R7(d5b): a Verdict: FAIL inside a closed fence is excluded; an unclosed fence refuses
-  make_ready_fixture r7-fenced-fail-excluded
+  # R7(d5b): a Verdict: FAIL inside a list-marker fence still refuses (no fence exemption)
+  make_ready_fixture r7-list-fence-fail
   # shellcheck disable=SC2016 # Backticks are literal Markdown.
-  printf '\nExample:\n```text\nVerdict: FAIL\n```\n' >> "$REC/pre-code-check.md"
+  printf '\n- Example:\n  ```text\n  Verdict: FAIL\n  ```\n' >> "$REC/pre-code-check.md"
   set_mtime "$REC/pre-code-check.md" 1700000600; rc=0; out=$(run_gate --auto) || rc=$?
-  expect_code 0 "$rc" "Verdict: FAIL inside a closed fence must be excluded: $out"
-  make_ready_fixture r7-unclosed-fence
-  printf '\n~~~\nVerdict: FAIL\n' >> "$REC/pre-code-check.md"
-  set_mtime "$REC/pre-code-check.md" 1700000600; rc=0; out=$(run_gate --auto) || rc=$?
-  expect_code 1 "$rc" "unclosed fence must refuse"
-  expect_refused "$out" "unclosed fenced code block" "r7d5b"
+  expect_code 1 "$rc" "list-marker fence followed by Verdict: FAIL must refuse"
+  expect_refused "$out" "invalid or conflicting Verdict" "r7d5b"
 
   # R7(d6): missing Verdict: header cannot be supplied by body Verdict: PASS
   make_ready_fixture r7-body-only-verdict
@@ -600,7 +596,7 @@ test_criteria_trace_reconciliation() {
 
   # R8(g): callers, routes, and states must each be a non-empty list (missing or empty refuses)
   local k f n=0
-  for k in callers routes states; do for f in "del(.$k)" ".$k = []" ".$k = [\"\"]"; do
+  for k in callers routes states; do for f in "del(.$k)" ".$k = []" ".$k = [\"\"]" ".$k = [\" \"]" ".$k = [true]" ".$k = [123]" ".$k = [{}]"; do
     n=$((n + 1)); make_ready_fixture "r8-inv-$n"
     "$JQ_BIN" "$f" "$REC/case-plan.json" > "$REC/p.tmp" && mv "$REC/p.tmp" "$REC/case-plan.json"
     rehash_plan; rc=0; out=$(run_gate --auto) || rc=$?

@@ -38,6 +38,7 @@ The worker then completes the Step 3 different-family pre-code design check and 
 When `late_plan` is false, `pre-code-check.md` predates the first implementation commit.
 It may follow that commit only when `readiness.json` sets `late_plan: true` with a `late_reason` and `case-plan.json` sets `late_plan_disclosed: true`.
 Before opening a PR, publishing a change, or appending its first `done:` report, the worker saves `readiness.json` and passes `bin/fm-guard-readiness.py check`.
+Because `readiness.json` binds to the exact `head_sha` and `base_sha`, the worker refreshes it whenever the PR head or merge-base moves (such as after pipeline fix commits or base merges) before review or merge verification.
 Also require that a worker who can read neither copy of a required design skill appends `blocked:` and stops before running live-home searches or making any code, configuration, or hook-registration change.
 For P12 ship tasks that touch a guard, hook, or machinery without an opt-in, append `guard_design_scope=exempt-p12` to `state/<task>.meta` right after spawn and before `pr=` is recorded so the pre-review readiness gate stays out of P12's path.
 If a task will drive Herdr lifecycle behavior, scaffold with `--herdr-lab`; if that need appears after an unguarded scaffold, stop and regenerate rather than adding commands by hand.
