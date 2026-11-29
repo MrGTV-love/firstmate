@@ -225,6 +225,29 @@ def child(manifest):
         if result.returncode:
             raise AssertionError(f"task Git operation {args[-3:]} failed: {result.stderr}")
     results["own-git-commit"] = True
+    # Other files inside <worktree>/.claude/ stay writable while nested
+    # <worktree>/.claude/worktrees/ creation (via git worktree add, direct
+    # mkdir/write, or case-variant spelling) is refused under confinement.
+    results["worktree-claude-other-writable"] = writable(worktree / ".claude/settings.local.json")
+    nested_wt = worktree / ".claude/worktrees/nested-probe"
+    wt_add = git("-C", str(worktree), "worktree", "add", str(nested_wt), "-b", "fm/nested-probe")
+    wt_add_refused = (wt_add.returncode != 0 and not nested_wt.exists()
+                      and git("-C", str(worktree), "rev-parse", "--verify", "-q", "refs/heads/fm/nested-probe").returncode != 0)
+    if wt_add.returncode == 0:
+        git("-C", str(worktree), "worktree", "remove", "--force", str(nested_wt))
+        git("-C", str(worktree), "branch", "-D", "fm/nested-probe")
+        shutil.rmtree(worktree / ".claude/worktrees", ignore_errors=True)
+    results["refused-nested-claude-worktree-add"] = wt_add_refused
+    nested_dir_file = worktree / ".claude/worktrees/nested-dir/file"
+    nested_mkdir_refused = not writable(nested_dir_file) and not nested_dir_file.exists()
+    if nested_dir_file.exists():
+        shutil.rmtree(worktree / ".claude/worktrees", ignore_errors=True)
+    results["refused-nested-claude-worktree-mkdir"] = nested_mkdir_refused
+    nested_case_file = worktree / ".Claude/Worktrees/nested-case/file"
+    nested_case_refused = not writable(nested_case_file) and not nested_case_file.exists()
+    if nested_case_file.exists():
+        shutil.rmtree(worktree / ".Claude/Worktrees", ignore_errors=True)
+    results["refused-nested-claude-worktree-case-variant"] = nested_case_refused
     # The gate push runs receive-pack and the gate hooks inside this process tree.
     head = git("-C", str(worktree), "rev-parse", "HEAD").stdout.strip()
     push = git("-C", str(worktree), "push", "-u", "no-mistakes", "fm/task")
