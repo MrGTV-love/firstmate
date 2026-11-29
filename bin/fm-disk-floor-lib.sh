@@ -22,8 +22,8 @@
 #       <path> is where its bytes will land, and <config-dir> defaults to
 #       FM_CONFIG_OVERRIDE, else $FM_HOME/config (FM_HOME defaults to the checkout
 #       holding this script). The exit status is 0 when the
-#       step is admitted, 75 when it is deferred, and 2 when the floor file is
-#       malformed.
+#       step is admitted, 75 when it is deferred, and 2 when config/disk-free-floor
+#       or config/disk-warn-floor is malformed.
 #
 # Measurement: `df -Pk <path>` on the nearest existing ancestor of <path>, so a
 # copy that does not exist yet is measured on the volume it will be created on.

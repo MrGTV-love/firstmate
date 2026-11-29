@@ -2590,6 +2590,7 @@ A malformed file refuses the start with exit 2 and an `error:` line naming the f
 Secondmate homes inherit the file from the primary like other inheritable config.
 
 The optional local, gitignored `config/disk-warn-floor` sets an early-warning floor above the hard floor (default 50 GiB, using the same positive whole-number syntax and exit-2 malformed refusal).
+Secondmate homes do not inherit `config/disk-warn-floor`, so they use the default unless their own home sets it.
 When free space is at or above the hard floor but below the early-warning floor, `bin/fm-disk-floor-lib.sh admit` still admits the step (exit 0), prints one `warning:` line pointing to `bin/fm-tier1-reap.sh`, and records one `disk-free-floor` `warn` event in place of the `allow` event.
 `bin/fm-tier1-reap.sh` provides dry-run-by-default bounded retention for aged Tier 1 agent-state and cache buckets (`/private/tmp/claude-<uid>`, `~/.claude/jobs`, `~/.claude/logs/harness-telemetry`, `~/.omp/agent/sessions/<project>/*`, `~/.cache/graft/projects`, and `~/Library/Caches/go-build` hex buckets, plus advisory-only reporting for `~/.cache/uv`) while enforcing age floors, exact-path-boundary `ps` and `lsof` checks re-verified before deletion, active `state/*.meta` protection (including local secondmates), and protection for sockets, FIFOs, symlinks, daemons, live WAL SQLite databases, `.git`/slot markers, enclosing protected roots, and operational records.
 
