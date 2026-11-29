@@ -35,11 +35,16 @@
 #     a separate root; its callers analyze it through their sources. Runtime
 #     backend imports participate in selection and cache invalidation even when
 #     their static source annotations intentionally isolate adapter analysis.
-#     Unresolved runtime imports select possible callers on changed/deleted shell
-#     or known source inputs and disable cache reuse, regardless of annotations.
+#     Unresolved top-level runtime imports select possible callers on
+#     changed/deleted shell or known source inputs and disable cache reuse,
+#     regardless of annotations.
 #     Discovery recognizes source/. command words, balanced substitutions, and
-#     executable bash/sh -c and program-stdin heredocs. Source annotations remain
-#     inputs; ordinary comments, inert quoted programs, and heredoc data do not.
+#     executable bash/sh -c and program-stdin heredocs. Source targets inside
+#     child bash/sh -c strings or shell-fed heredocs select the root as a
+#     possible caller, but because ShellCheck never reads child-shell strings
+#     they stay out of cache inputs and never mark the root unknown.
+#     Source annotations remain inputs; ordinary comments, inert quoted
+#     programs, and heredoc data do not.
 #     Quoted child positional arguments are resolved; <<- strips leading tabs.
 #     Changes to bin/fm-lint.sh or bin/fm-lint-cache.pl select all. An empty
 #     set skips ShellCheck but still checks backend purity and workflows. A
@@ -56,7 +61,8 @@
 # and ShellCheck binary. Identical concurrent misses share one check through flock.
 # Only successful, input-stable results are retained; findings always run again.
 # FM_LINT_CACHE_DIR overrides ${XDG_CACHE_HOME:-$HOME/.cache}/firstmate/lint;
-# "off" disables reuse. CI always disables reuse so every canonical root is checked.
+# "off" disables reuse. CI disables reuse by default so every canonical root is
+# checked unless FM_LINT_ALLOW_CI_CACHE=1 and FM_LINT_CACHE_DIR are both set.
 # Nothing prunes that directory; each key leaves small files until removed by hand.
 # A missing, unwritable or unresolvable cache falls back to real analysis.
 #
@@ -183,6 +189,7 @@
 #   fm-lint.sh <path>...               lint explicit roots with the same config
 #   fm-lint.sh --jobs <1|2> [path]...  override concurrent worker count
 #   fm-lint.sh --partition <1of3|2of3|3of3> lint one canonical CI partition (see fallback above)
+#   fm-lint.sh --changed-base <ref>    lint changed roots and callers against <ref> (even in CI)
 #   fm-lint.sh --telemetry <path> ...  write a quiet metrics snapshot
 #   fm-lint.sh --required-version      print the ShellCheck pin
 #   fm-lint.sh --check-version         report whether the ShellCheck/actionlint pins are current
@@ -704,7 +711,11 @@ fm_lint_run_workflows() {
 # lifecycle path.
 fm_lint_run_backend_purity() {
   if [ -r "$SELF_DIR/fm-duration.py" ]; then
-    python3 "$SELF_DIR/fm-duration.py" check-literals || return $?
+    if [ -n "${CHANGED_BASE:-}" ] && [ -n "${merge_base:-}" ]; then
+      python3 "$SELF_DIR/fm-duration.py" check-literals --base "$merge_base" || return $?
+    else
+      python3 "$SELF_DIR/fm-duration.py" check-literals || return $?
+    fi
   fi
   local findings path canonical
   local -a purity_roots audit_command
@@ -948,6 +959,8 @@ ANALYSIS_MODE=full
 STRICT_VERSION=0
 PARTITION=
 PARTITION_REQUESTED=0
+CHANGED_BASE=
+CHANGED_BASE_REQUESTED=0
 LIST_FILES=0
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -978,6 +991,17 @@ while [ "$#" -gt 0 ]; do
     --partition=*)
       PARTITION=${1#*=}
       PARTITION_REQUESTED=1
+      shift
+      ;;
+    --changed-base)
+      [ "$#" -ge 2 ] || { printf 'fm-lint.sh: --changed-base requires a git ref.\n' >&2; exit 2; }
+      CHANGED_BASE=$2
+      CHANGED_BASE_REQUESTED=1
+      shift 2
+      ;;
+    --changed-base=*)
+      CHANGED_BASE=${1#*=}
+      CHANGED_BASE_REQUESTED=1
       shift
       ;;
     --fast)
@@ -1047,6 +1071,23 @@ case "$PARTITION" in
   *) printf 'fm-lint.sh: --partition must be 1of3, 2of3 or 3of3, got %s.\n' "$PARTITION" >&2; exit 2 ;;
 esac
 
+if [ "$CHANGED_BASE_REQUESTED" -eq 1 ]; then
+  if [ -z "$CHANGED_BASE" ]; then
+    printf 'fm-lint.sh: --changed-base requires a git ref.\n' >&2
+    exit 2
+  fi
+  case "$CHANGED_BASE" in
+    -*)
+      printf 'fm-lint.sh: --changed-base ref must not start with -: %s\n' "$CHANGED_BASE" >&2
+      exit 2
+      ;;
+  esac
+  if [ -n "$PARTITION" ] || [ "$#" -gt 0 ]; then
+    printf 'fm-lint.sh: --changed-base cannot be combined with --partition or explicit paths.\n' >&2
+    exit 2
+  fi
+fi
+
 if [ "$FAST" -eq 1 ] && { [ "${GITHUB_ACTIONS:-}" = true ] || [ "${CI:-}" = true ]; }; then
   printf 'fm-lint.sh: --fast is local-only; CI uses full ShellCheck analysis.\n' >&2
   exit 2
@@ -1094,7 +1135,19 @@ if [ "$#" -gt 0 ]; then
   ROOTS=("$@")
 else
   full_lint=1
-  if [ -z "$PARTITION" ] && [ "${GITHUB_ACTIONS:-}" != true ] && [ "${CI:-}" != true ] \
+  if [ -n "$CHANGED_BASE" ]; then
+    if ! command -v git >/dev/null 2>&1 \
+      || ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+      printf 'fm-lint.sh: --changed-base requires a git work tree.\n' >&2
+      exit 2
+    fi
+    merge_base=$(git merge-base "$CHANGED_BASE" HEAD 2>/dev/null) || merge_base=
+    if [ -z "$merge_base" ]; then
+      printf 'fm-lint.sh: --changed-base ref could not resolve a merge-base: %s\n' "$CHANGED_BASE" >&2
+      exit 2
+    fi
+    full_lint=0
+  elif [ -z "$PARTITION" ] && [ "${GITHUB_ACTIONS:-}" != true ] && [ "${CI:-}" != true ] \
     && command -v git >/dev/null 2>&1 \
     && git rev-parse --is-inside-work-tree >/dev/null 2>&1 \
     && [ "$(git rev-parse --abbrev-ref HEAD 2>/dev/null)" != main ]; then
@@ -1797,7 +1850,9 @@ if [ "$resolved" != "$REQUIRED_SHELLCHECK" ]; then
 fi
 CACHE_DIR=${FM_LINT_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/firstmate/lint}
 if [ "${GITHUB_ACTIONS:-}" = true ] || [ "${CI:-}" = true ]; then
-  CACHE_DIR=off
+  if [ "${FM_LINT_ALLOW_CI_CACHE:-0}" != 1 ] || [ -z "${FM_LINT_CACHE_DIR:-}" ]; then
+    CACHE_DIR=off
+  fi
 fi
 if [ "$FAST" -eq 1 ]; then
   printf 'fm-lint.sh: fast local mode; ShellCheck extended analysis disabled\n' >&2
@@ -1834,11 +1889,12 @@ ROOT_GRACE=${FM_LINT_ROOT_GRACE:-5}
 # demand for the heaviest roots is near 5.5-6 GiB: the 8 GiB address-space
 # cap's ~5.33 GiB wall caught bin/fm-spawn.sh, bin/fm-teardown.sh,
 # tests/fm-pending-reply.test.sh, and
-# tests/fm-launch-prompt-signals-live-e2e.test.sh. CI runs one root per
-# lint job, so worst-case resident demand is ~8 GiB plus runner overhead,
-# inside the 16 GiB runner. Local lint defaults to two workers; two such
-# caps allow ~16 GiB resident plus host overhead, so use FM_LINT_JOBS=1 on
-# smaller local machines. A root that exceeds its cap fails by name.
+# tests/fm-launch-prompt-signals-live-e2e.test.sh. CI runs up to FM_LINT_JOBS=2
+# workers per lint job (with ShellCheck cache opt-in via FM_LINT_ALLOW_CI_CACHE=1):
+# two of those measured 5.5-6 GiB roots fit the 16 GiB hosted runner. Local lint
+# also defaults to two workers; two such caps allow ~16 GiB resident plus host
+# overhead, so use FM_LINT_JOBS=1 on smaller local machines. A root that exceeds
+# its cap fails by name.
 # Never drop diagnostic rules or leave a source owner unchecked to fit a root
 # under its cap. The roots sidecar records peak RSS even without bounds; roots
 # peaking above about 3 GiB resident remain source-graph reduction candidates.

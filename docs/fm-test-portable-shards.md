@@ -33,6 +33,9 @@ The packing target stays at 1200000 ms, and the 60-minute job timeout is unchang
 On 2026-10-24 the four unhinted `tests/fm-retired-jev-write-*.test.sh` retirement suites, packed at the 45000 ms default weight, join main's twenty-one serial shards, which still pass `--check-coverage` (`serial_shards=21 serial_unhinted=10 serial_max_ms=1155486`); the packing target and job timeout are unchanged.
 They were left at the default because the change that added them read the refcheck guard as forbidding retired ids in the hint table; that guard masks a file which names the retirement test's path before matching the retired id, so the [2026-10-26 refresh](#refresh-every-hint-from-three-green-main-runs) measured and hinted them.
 On 2026-10-27 the unhinted `tests/fm-retired-persistent-cd-guard.test.sh` retirement suite and `tests/fm-home-writes.test.sh` behavioral suite, each packed at the 45000 ms default weight until a green CI run measures it, joined the twenty-one serial shards then, which passed `--check-coverage` (`serial_shards=21 serial_unhinted=5 serial_max_ms=1193769`); the [2026-10-28 refresh](#refresh-the-hints-and-shard-count) measured both and moved the lane to twenty-four shards.
+On 2026-11-28 after `#469` and `#473` brought `main` to 365 serial members summing 30080793 ms (339 hinted plus 26 unhinted at 45000 ms), twenty-five shards failed `--check-coverage` (serial shard 1 packed 1203012 ms against the 1200000 ms target, with -80793 ms of lane slack), and twenty-six left 1119207 ms of lane slack, below the one 1200000 ms target the [shard-count rule](#portable-serial-ci-shards) requires.
+The lane therefore moved to twenty-seven shards, the fewest that pass `--check-coverage` (`serial_shards=27 serial_unhinted=26 serial_max_ms=1114460 serial_budget_ms=1200000`) and keep at least one target of lane slack (2319207 ms); the packing target and job timeout are unchanged, and `PORTABLE_SERIAL_SHARDS` in `bin/fm-test-run.sh`, the `shard` matrix in `.github/workflows/ci.yml`, and the required-check list in `CONTRIBUTING.md` all name twenty-seven.
+The unhinted `tests/fm-control-rerecord-slot.test.sh` behavioral suite then joined at the 45000 ms default weight until a green CI run measures it: the 366 serial members sum to 30125793 ms (339 hinted plus 27 at 45000 ms), and twenty-seven shards still pass `--check-coverage` with the rerecord suite on serial shard 2 (`serial=366 serial_shards=27 serial_unhinted=27 serial_max_ms=1116092 serial_budget_ms=1200000`), leaving 2274207 ms of lane slack (27 x 1200000 - 30125793), at least one target.
 The guard checks each shard on its own: it refuses a shard whose packed sum is above the target and above that shard's own largest script.
 So a shard that holds one indivisible script alone may exceed the target, and no other shard may borrow that size; `serial_indivisible_ms` reports the largest single script.
 `tests/fm-watch-triage-waits.test.sh` and `tests/fm-control-relaunch.test.sh` were the two remaining indivisible members and are now four and three independently runnable groups, as [Split watch-triage-waits and control-relaunch](#split-watch-triage-waits-and-control-relaunch) describes.
@@ -77,6 +80,13 @@ All three shard summaries report `failed=0`, and each measured row reports `exit
 The existing fourteen serial shards were full (`serial_max_ms=1199961` before this suite), so the suite brought a fifteenth serial shard (`serial_shards=15 serial_max_ms=1121528`); this is a dated packing check on 2026-10-17, not a CI duration.
 `tests/fm-jev-guard.test.sh` now uses a conservative 475590 ms local macOS arm64 sample from its complete frozen-source run on 2026-10-17, including all final pass markers, because real three-try deadline regressions outgrew its former 70429 ms CI hint.
 This is not an Ubuntu measurement; replace it with successful completed CI samples when available.
+The five real-Treehouse hints are estimates, not CI measurements, set when the real-Treehouse cases moved into the `real-treehouse` family (expected gate skip `optional-binary`) on 2026-11-26.
+`tests/fm-spawn-pool-base-freshen.test.sh` and `tests/fm-spawn-real-treehouse.test.sh` split the former file's measured 114254 ms hint from the [2026-10-28 refresh](#refresh-the-hints-and-shard-count) into 57254 and 57000 ms.
+`tests/fm-spawn-acquisition-real-treehouse.test.sh` (15000 ms), `tests/fm-control-relaunch-real-treehouse.test.sh` (5000 ms), and `tests/fm-teardown-pool-real-treehouse.test.sh` (3000 ms) are estimates with no measurement behind them; the files the cases left keep their hints.
+The one local observation is that the change's test step measured `tests/fm-spawn-real-treehouse.test.sh` at about 958 s on a heavily loaded host; that is not a hint source.
+Replace all five from the first completed healthy CI measurements.
+The three `rerecord-slot` serial suites, `tests/fm-control-rerecord-slot.test.sh`, `tests/fm-control-rerecord-slot-hardening.test.sh`, and `tests/fm-control-rerecord-slot-controls.test.sh`, each carry a 60000 ms hint with no recorded measurement; replace all three from the first completed healthy CI measurements.
+Five [family-parallel](#portable-family-parallel-lane) scripts have no `portable_family_parallel_weight_hints` row, so they pack at `portable_serial_weight_hints` estimates with no recorded measurement: `tests/fm-teardown-by-path.test.sh`, `tests/fm-teardown-by-path-edge.test.sh`, and `tests/fm-teardown-by-path-audit.test.sh` at 120000 ms each, `tests/fm-teardown-copy-closeout.test.sh` at 60000 ms, and `tests/fm-test-run-moved-treehouse.test.sh` at 15000 ms; replace all five from the first completed healthy CI measurements.
 The new `tests/fm-omp-wake-restore-live-e2e.test.sh` hint is its successful 51 ms record from portable serial shard 3 of [run 37663635202](https://github.com/MrGTV-love/firstmate/actions/runs/37663635202) on 2026-10-07.
 That shard completed with zero failures; the live test took its opt-in capability skip, so this hint models ordinary portable CI gate evaluation, not live wake-recovery runtime.
 The Jev native guard hints come from successful portable gate evaluations in [run 38679288718](https://github.com/MrGTV-love/firstmate/actions/runs/38679288718), attempt 1: the `pull_request` event records head `2b6268384a91da03d02631250a4e3154f5d2ef4d` and base `3dac70173544419de0d828dbaab4e205008495b1`, and checkout tested merge `a278da0cd2732a7b130055510dfe4fcea8b579a2`.
@@ -185,7 +195,7 @@ No case body, assertion, or `ok -` line was shortened or removed.
 ## Teardown groups
 
 The former combined `tests/fm-teardown.test.sh` was an indivisible member: serial shard 2 of [run 39838628417](https://github.com/MrGTV-love/firstmate/actions/runs/39838628417) held it alone, its script time was 1587660 ms, and that job finished 26 minutes 49 seconds after the workflow started against the 1200000 ms packing target.
-Its 338 cases now run exactly once across three independently runnable files:
+Its 338 cases first ran exactly once across three independently runnable files:
 
 | File | Area |
 |---|---|
@@ -193,12 +203,15 @@ Its 338 cases now run exactly once across three independently runnable files:
 | `tests/fm-teardown-pool.test.sh` | pool slots, leases, custody, and returns: reservation before cleanup, proved landing after a wait, return-pending records across a refusal, reassigned and enclosing slots, reassociated and prior copies, nested slots, and subordinate cleanup custody |
 | `tests/fm-teardown-cleanup.test.sh` | post-close cleanup: the bounded process reap, foreign and held copies with the closeout driver, private no-mistakes launch agents, Docker stacks with their retained records, Herdr projection journals, and secondmate delivery and retirement |
 
-All three source `tests/fm-teardown-helpers.sh`, which owns every fixture and assertion helper plus the working tree's temporary root, the birth-identity fixture registry, and the EXIT cleanup.
+`tests/fm-teardown-cleanup.test.sh` later split into itself plus `tests/fm-teardown-closeout.test.sh`, `tests/fm-teardown-docker.test.sh`, and `tests/fm-teardown-retained.test.sh`, and `tests/fm-teardown-pool.test.sh` into itself plus `tests/fm-teardown-pool-nested.test.sh`; `tests/fm-teardown-copy-closeout.test.sh` then took cases from both the Docker and the pool-nested files, so the areas in the last two rows now span those files.
+The record-less `--copy` teardown is a later area of its own, in `tests/fm-teardown-by-path.test.sh`, `tests/fm-teardown-by-path-edge.test.sh`, and `tests/fm-teardown-by-path-audit.test.sh`; the later real-Treehouse skipped-row case is in `tests/fm-teardown-pool-real-treehouse.test.sh`, in the `real-treehouse` family, not `pr-forge`.
+
+Every group file sources `tests/fm-teardown-helpers.sh`, the three by-path files through `tests/fm-teardown-by-path-helpers.sh`, which adds their own fixtures; the shared helper owns every other fixture and assertion helper plus the working tree's temporary root, the birth-identity fixture registry, and the EXIT cleanup.
 Each invocation owns its temporary root, its registered cleanup, and its own process inspection, so the final `ok -` line appears once per file.
 Every case still builds and tears down its own sandbox through `make_case`, and selecting one case by name still works in the file that owns it.
-The three files stay serial in the CI lanes: `bin/fm-test-isolation-proof.sh` lists them beside the landing and lock-race reason, which keeps them out of the mixed PORTABLE pool.
-A local `--family pr-forge` run at an admitted job count runs them concurrently with the family, and [fm-test-isolation-proof.md](fm-test-isolation-proof.md#pr-forge-admitted) records the 2026-10-22 proof of that membership.
-`tests/fm-test-run.test.sh` holds the partition: `test_teardown_groups_register_each_case_once` judges the three group files by the partition rules in the comment above `partition_problems` there and pins no case total, so adding a test needs no edit there, and `test_teardown_groups_share_helper_and_stay_selectable` requires each group to be independently selectable, a change to the shared helper or to the `tests/git-lock-helpers.sh` it sources to select its pr-forge family, and that family to keep all three.
+`bin/fm-test-isolation-proof.sh` lists `fm-teardown`, `fm-teardown-pool`, `fm-teardown-cleanup`, and `fm-teardown-real-treehouse` beside the landing and lock-race reason, which keeps them out of the mixed PORTABLE pool.
+The group files run concurrently with the rest of the admitted `pr-forge` family, both in a local `--family pr-forge` run at an admitted job count and in the [portable family-parallel lane](#portable-family-parallel-lane), and [fm-test-isolation-proof.md](fm-test-isolation-proof.md#pr-forge-admitted) records the 2026-10-22 proof of that membership.
+`tests/fm-test-run.test.sh` holds the partition: `test_teardown_groups_register_each_case_once` judges the group files by the partition rules in the comment above `partition_problems` there and pins no case total, so adding a test needs no edit there, and `test_teardown_groups_share_helper_and_stay_selectable` requires each group to be independently selectable, a change to the shared helper or to the `tests/git-lock-helpers.sh` it sources to select its pr-forge family, and that family to keep every group.
 
 On the pre-rebase 332-case inventory, the intact suite and the three groups reported the same 335 `ok -` lines and no failures in a local Ubuntu 26.04 container, which is the behavior-parity evidence for the split.
 The rebase then added upstream's `test_closeout_refusal_reports_tail_and_preserves_complete_output`, taken verbatim into `tests/fm-teardown-cleanup.test.sh`, which makes the inventory 333; the 2026-10-22 pr-forge isolation proof ran all three group files to exit 0 on that 333-case head.
@@ -266,7 +279,7 @@ The second group (49) is the GitLab, Forgejo, reporting, and backlog cases, plus
 The third group (50) is the check-run, rollup, waiver, and away-authority matrix.
 Every helper and case body is a byte-for-byte move, each group registers its cases in order and hands its arguments to `pr_merge_run`, and `test_pr_merge_groups_partition_one_inventory` judges that cover by the partition rules above `partition_problems` in `tests/fm-test-run.test.sh`, without pinning a case total.
 Only `tests/fm-pr-merge.test.sh` stays in the proven-isolated parallel set, with its hint first apportioned from the former hint by case share (370000 ms) pending the first measured artifact for it; the [2026-10-26 refresh](#refresh-every-hint-from-three-green-main-runs) replaced that estimate with a measured 401410 ms.
-`tests/fm-pr-merge-forges.test.sh` and `tests/fm-pr-merge-checks.test.sh` stay in the `pr-forge` family but run in the portable serial remainder, because the 2026-10-24 portable-pool proof that would admit them did not pass cleanly ([isolation proof](fm-test-isolation-proof.md#fm-pr-merge-split-re-check)); their serial hints were apportioned estimates pending measurement, so the packer did not model them at the 45000 ms default, and the [2026-10-26 refresh](#refresh-every-hint-from-three-green-main-runs) replaced them with measured 196785 ms and 282357 ms.
+`tests/fm-pr-merge-forges.test.sh` and `tests/fm-pr-merge-checks.test.sh` stay in the `pr-forge` family but out of the proven-isolated parallel set, because the 2026-10-24 portable-pool proof that would admit them did not pass cleanly ([isolation proof](fm-test-isolation-proof.md#fm-pr-merge-split-re-check)); they first ran in the portable serial remainder and now run with their family in the [portable family-parallel lane](#portable-family-parallel-lane); their serial hints were apportioned estimates pending measurement, so the packer did not model them at the 45000 ms default, and the [2026-10-26 refresh](#refresh-every-hint-from-three-green-main-runs) replaced them with measured 196785 ms and 282357 ms.
 Both derive from 461903 ms, the former file's serial-era measurement in [run 39709903843](https://github.com/MrGTV-love/firstmate/actions/runs/39709903843), where the parallel jobs ran their scripts serially: `fm-pr-merge-forges` takes its 49-of-148 case share, from before the former file's 149th case landed (152927 ms, rounded to 153000), and `fm-pr-merge-checks` takes its share of the three groups' 2026-10-24 portable-proof time, 302702 of 730151 ms (191493 ms, rounded to 191000), because its cases run longer than the case count suggests.
 With those hints the serial corpus had 318 members, 313 of them hinted with hints that summed to 23810727 ms, and the unchanged twenty-one serial shards passed `--check-coverage` at `serial_max_ms` 1144838 with `serial_unhinted=5`, the five result-delivery retirement tests then at the default weight.
 With the two groups out of the parallel set, the lanes summed 2123043 ms and 2894605 ms, 26.7 percent apart, so `tests/fm-captain-hold-cleanup.test.sh` (366226 ms) moved from lane 2 to lane 1.
@@ -340,9 +353,19 @@ The measurements are CI `duration_ms` records; the totals, replays, and the shar
 
 ## Portable serial remainder
 
-`portable-serial` includes every `tests/*.test.sh` that is neither proven-isolated nor `real-herdr-gated`.
-It keeps watcher, lock, AFK, real tmux, daemon, secondmate lifecycle, bootstrap, the `live-harness-optin` family, GUI-backend, and other unproven work serial.
+`portable-serial` includes every `tests/*.test.sh` that is not proven-isolated, not `real-herdr-gated`, and not in a family listed by `list_concurrent_safe_families`.
+It keeps lock, AFK, real tmux, daemon, the `live-harness-optin` family, GUI-backend, and other unproven work serial.
 Membership is derived rather than enumerated, so a newly added test lands here by default.
+
+## Portable family-parallel lane
+
+`portable-family-parallel` holds the remaining scripts of the families in `list_concurrent_safe_families`, each admitted by a family proof in [fm-test-isolation-proof.md](fm-test-isolation-proof.md#family-concurrency-proofs).
+The CI job `tests-portable-family-parallel` splits that lane into `portable-family-parallel-<k>of<n>` shards and runs each shard with `--jobs 3`.
+`bin/fm-test-run.sh` stores the measured three-abreast durations for those scripts in `portable_family_parallel_weight_hints` (first populated on 2026-11-28 from green run [46192544400](https://github.com/MrGTV-love/firstmate/actions/runs/46192544400)).
+Because `bin/fm-test-run.sh` executes distinct families in separate concurrent phases, `portable_family_parallel_assignments` uses family-pure slice allocation whenever the configured shard count is at least the number of non-empty concurrent-safe families: each family receives one or more dedicated shards proportional to its measured three-abreast weight, and its scripts are LPT-packed across only those shards so no runner pays cross-family serial barriers.
+On the run 46192544400 measurements across eight shards (`pr-forge`: 2, `watcher-wake-lock`: 2, `standalone`: 1, `secondmate`: 1, `pure-contract-unit`: 1, `session-bootstrap`: 1), family-pure allocation drops the slowest shard's modeled three-abreast makespan from 40.7 minutes (mixed families) to 20.1 minutes with zero additional runners.
+Refresh `portable_family_parallel_weight_hints` using the same `fm-test-timing-aggregate.json` extraction as `portable_serial_weight_hints`, filtering `lane_selection` on `portable-family-parallel-` and retaining the slowest successful (`exit == 0`) `duration_ms` per script across green runs.
+`real_herdr_weight_hints` was refreshed from the same green run's `fm-test-timing-herdr-1` through `fm-test-timing-herdr-3` artifacts (19 scripts across 3 shards at 11.9 to 12.3 minutes).
 
 ## Portable serial CI shards
 
@@ -377,7 +400,7 @@ A count that passes with less slack is refused, because the next unhinted member
 `bin/fm-test-run.sh` owns the per-shard packing, so its `--check-coverage` output is the current account of lane size and coverage rather than a copied inventory.
 Its header and `--help` own the modeled-budget check and output fields; read the current estimates from `--check-coverage` instead of retaining copied lane sums here.
 [`tests/fm-test-run.test.sh`](../tests/fm-test-run.test.sh), in `test_portable_serial_packing_budget_boundary`, verifies through the executable runner that a lone script above the budget is accepted, that a multi-script shard summing to exactly the budget is accepted, and that the same shard one millisecond above it is refused as exceeding its own largest script.
-The boundary, inventory-growth, generation-failure, and duplicate-refusal fixtures share tiny serial timing inputs independent of production hint growth; the boundary cases raise the seeded script, plus three more scripts to 700000 ms in the packed-shard refusal fixture, and every other member stays at its tiny fixture hint. The separate real-repository coverage check continues to validate the actual timing table and packing budget.
+The boundary, inventory-growth, generation-failure, and duplicate-refusal fixtures share tiny serial timing inputs independent of production hint growth; the boundary cases raise the seeded script, plus three more scripts to 700000 ms in the packed-shard refusal fixture, and every other member stays at its tiny fixture hint. The boundary cases also pin `PORTABLE_SERIAL_DEFAULT_WEIGHT_MS` to their filler weight, so a new unhinted suite cannot outweigh their seeded scripts. The separate real-repository coverage check continues to validate the actual timing table and packing budget.
 The family-admission regression executes fixture members through the real runner and checks execution, the proven worker cap and external-path refusal, rather than nesting watcher lifecycle suites and their independent startup deadlines. Those real suites retain their own complete lane membership.
 The former combined `tests/fm-watch-triage.test.sh` measured 1355995-1429810 ms in the latest three main runs, so no shard count could fit it within the unchanged 1200000 ms packing target.
 Its 159 existing cases now run exactly once across `tests/fm-watch-triage.test.sh` (93 classifier, signal, delivery, and heartbeat cases) and `tests/fm-watch-triage-waits.test.sh` (66 stale, wait, escalation, and away-mode cases); that waits half is now four groups, as [Split watch-triage-waits and control-relaunch](#split-watch-triage-waits-and-control-relaunch) describes.
@@ -403,7 +426,8 @@ Replaying each run's recorded script durations through the twenty-four-shard mem
 This is a replay of recorded durations, not a measured CI run.
 The refreshed serial hints sum to 28352649 ms, so twenty-four shards still pass `--check-coverage` (`serial_shards=24 serial_unhinted=0 serial_max_ms=1181663 serial_budget_ms=1200000`) but leave only 447351 ms of lane slack (24 x 1200000 - 28352649), less than one 1200000 ms target, and the [shard-count rule](#portable-serial-ci-shards) refuses them.
 Twenty-five leave 1647351 ms and pass (`serial_shards=25 serial_unhinted=0 serial_max_ms=1134269 serial_budget_ms=1200000`), so twenty-five is the fewest serial shards that pass and keep one target of slack.
-`PORTABLE_SERIAL_SHARDS` in `bin/fm-test-run.sh`, the `shard` matrix in `.github/workflows/ci.yml`, and the required-check list in `CONTRIBUTING.md` all name twenty-five.
+`PORTABLE_SERIAL_SHARDS` in `bin/fm-test-run.sh`, the `shard` matrix in `.github/workflows/ci.yml`, and the required-check list in `CONTRIBUTING.md` then all named twenty-five (briefly twenty-seven in `#480`).
+The six concurrent-safe families then moved into the [portable family-parallel lane](#portable-family-parallel-lane), which holds 154 scripts, and those three places moved to twelve serial shards before the 2026-11-28 refresh from green run [46192544400](https://github.com/MrGTV-love/firstmate/actions/runs/46192544400) added the 21 previously unhinted serial scripts (`serial_unhinted=0`) and refreshed 143 measured serial entries (sum 14746312 ms), moving `PORTABLE_SERIAL_SHARDS` to fourteen (`serial_max_ms=1060488`, slack 2053688 ms = 1.71 targets); read the current packing from `--check-coverage`.
 The same scripts run, so serial-script minutes do not change, but the twenty-fifth shard adds one job's setup; the twenty-five-shard assignment has not been replayed.
 The estimates use per-file maxima from different runs, not measured rebalanced jobs or an end-to-end latency guarantee.
 Even so, maxima from five runs do not establish a P95 or guarantee future headroom.
@@ -429,8 +453,8 @@ Measure native-Windows-only scripts through the focused Git Bash runner and reta
 ## Coverage guard
 
 `bin/fm-test-run.sh --check-coverage` verifies that both parallel lanes partition the proven-isolated set.
-It also verifies that the parallel lanes, portable serial lane, and real-Herdr family are disjoint and cover every `tests/*.test.sh` script.
-It separately verifies that the portable serial CI shards are non-empty, disjoint, and together equal the portable serial lane.
+It also verifies that the parallel lanes, portable family-parallel lane, portable serial lane, and real-Herdr family are disjoint and cover every `tests/*.test.sh` script.
+It separately verifies that the portable family-parallel, portable serial, and real-Herdr CI shards are non-empty, disjoint, and together equal their lanes.
 Its hint-coverage and modeled-budget checks are described in [Portable serial CI shards](#portable-serial-ci-shards); neither replaces inspection of actual CI timing artifacts.
 
 Merge-integration fixtures preserve teardown's completion and custody prerequisites: capacity releases an unfinished worker only through retained captain-authorized discard words, and a missing-copy spend case records its merged PR before ordinary completion. Neither fixture bypasses process auditing or local-slot ownership.
@@ -446,7 +470,7 @@ The bearings Perl-timeout fixture includes `uname` for the PR library's cached p
 
 ## Timing artifacts
 
-Portable shards, each portable serial shard, and the Herdr lane upload runner-generated timing JSON.
+Portable shards, each portable family-parallel and portable serial shard, and each Herdr shard upload runner-generated timing JSON.
 `bin/fm-test-run.sh --aggregate-json` creates the combined summary artifact.
 `.github/workflows/ci.yml` owns the exact artifact names and aggregation wiring.
 Each script record carries `duration_ms` and, when the host-wide slot gate wrapped the script, `cpu_ms`.
@@ -471,7 +495,7 @@ CI requires its per-root bounds, so an unenforceable deadline or address-space l
 Its `--list-files` interface exposes partition membership; `tests/fm-lint.test.sh` verifies complete/disjoint executed roots, changed-source selection, and shared-cache invalidation.
 `tests/fm-lint-report.test.sh` verifies initial analysis flags, fallback reporting, and seeded finding parity.
 The workflow uploads each partition's quiet telemetry plus its per-root lifecycle sidecar to distinguish analysis cost, memory use, and host contention.
-No fast mode, path skips, or paid runner provisioning is part of this layout.
+No fast mode, path skips, or paid runner provisioning is part of the partition layout; ordinary PRs replace the partitions with the changed-file lint described below.
 The [lint script header](../bin/fm-lint.sh) owns host-wide slot controls and queue-time accounting; `tests/fm-lint-slots.test.sh` covers the CPU-derived cap, concurrent admission, per-run fair share between unequal runs, FIFO progress without barging past older or stopped waiters, cache-hit slot bypass, ungated fallback, inherited-slot lifetime, queued-root timing, and the macOS resident-memory watch's bound, footprint bound, narrower retry, owner-loss cleanup, own-tree sampling, reader reply deadlines, stalled-reader replacement, and restart limit, plus refusal of a test shim that resolves to itself.
 
 The [lint script header](../bin/fm-lint.sh) owns local dependency discovery, conservative unresolved-import selection, and successful-result cache controls; these do not replace full joint source analysis.
@@ -499,7 +523,10 @@ macOS cannot exercise the CI address-space limit; required-bounds coverage must 
 
 The longer-term performance objective remains a complete green run under fifteen minutes including start delay; a passing packing model does not establish that latency.
 The immediate packing target is the runner's modeled script budget, not a claim that more shards alone can make an indivisible script faster.
-The layout uses thirty-one long-lived Linux jobs (twenty-five serial, two parallel, Herdr, three lint), plus short checks and macOS; insufficient shared account capacity can erase the packing gain.
+The full-suite layout uses thirty long-lived Linux jobs on `main` and full-CI PRs (fourteen serial, eight family-parallel, two parallel, three Herdr, three lint), plus short checks and macOS; ordinary PRs run the fast changed-file gate (`pr-plan`, `test-coverage`, `invariants`, `lint-pr`, `tests-pr-changed`, plus conditional Herdr and macOS jobs when relevant paths change), keeping runner fan-out low while rolling `main` maintains full-corpus coverage.
+`pr-plan` escalates a PR to the full suite on the `full-ci` label, a core CI or runner file edit, more than sixty selected portable tests, or a modeled `tests-pr-changed` wall clock (`bin/fm-test-run.sh --modeled-lane-ms`) above 2100000 ms, which keeps 25 minutes of headroom under the 60-minute cap.
+That model packs the proven-isolated phase and each concurrent-safe family phase longest-first into `portable_parallel_effective_jobs` bins, as the automatic `--changed` scheduler runs them one phase after another, and adds the serial weight of every script that cannot run concurrently.
+On every run, `ci-gate` reads the results of all other jobs and is the single required CI context.
 Compare complete before/after runs, preserve cancelled and partial-run evidence, and measure a representative normal-run sample before claiming a P95 improvement.
 The workflow retains per-PR supersession and coalesces main pushes into one group per branch, so a burst of merges queues one pending run for the newest commit and never cancels the running one.
 The compliance workflow keeps its own event semantics.
@@ -519,8 +546,8 @@ The bounds sit at true extremes, far above healthy duration, so a loaded runner 
 
 | Tier | Jobs | Bound | Rationale |
 |---|---|---|---|
-| Fast | coverage guard, repo invariants, timing aggregate | 5 minutes | Seconds-long local work, so the tripwire only catches a hung runner. |
-| Normal | lint partitions, portable parallel shards, portable serial shards, macOS stock Bash | 60 minutes, one value shared by every job in the tier | One shared hang tripwire keeps every ordinary test and lint lane on the same policy instead of allowing per-lane packing estimates or one-off caps to set the bound. |
+| Fast | PR gate planner, CI gate, coverage guard, repo invariants, timing aggregate | 5 minutes | Seconds-long local work, so the tripwire only catches a hung runner. |
+| Normal | lint partitions, PR changed lint, PR changed behavior tests, portable parallel shards, portable family-parallel shards, portable serial shards, CPU pass concurrency proofs, macOS stock Bash | 60 minutes, one value shared by every job in the tier | One shared hang tripwire keeps every ordinary test and lint lane on the same policy instead of allowing per-lane packing estimates or one-off caps to set the bound. |
 | Heavy | Herdr | family-run step 60 minutes under a 120-minute job-level last-resort backstop | Across the last 30 completed `ci.yml` runs (run numbers 425 to 454), the 29 successful family-run steps took 13m51s to 17m12s. Three times the longest is 51m36s, so the step is capped at 60 minutes, an extreme hang tripwire a loaded runner does not reach. It fails a wedged suite while the `always()` cleanup and timing upload still run, and the job cap only catches a hang outside that step. |
 
 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) holds the executable values and names each job's tier beside its `timeout-minutes`.

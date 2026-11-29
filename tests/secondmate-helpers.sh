@@ -22,9 +22,43 @@ make_fake_tmux() {
   # A real, positively identified empty agent composer. A blank capture is
   # deliberately unknown under the fleet-wide strict blank-row posture.
   printf '❯\n' > "$capture"
-  cat > "$fakebin/tmux" <<'SH'
-#!/usr/bin/env bash
-set -u
+  # Each listed window holds one pane, whose shell is the shell that built
+  # this fake: a live pid teardown's endpoint proof can read.
+  {
+    printf '#!/usr/bin/env bash\nset -u\nfake_pane_pid=%s\n' "$$"
+    cat <<'SH'
+fake_session_windows() {
+  local session=$1 recorded
+  while IFS= read -r recorded; do
+    [ -n "$recorded" ] || continue
+    if [ -z "$session" ]; then
+      printf '%s\n' "$recorded"
+      continue
+    fi
+    case "$recorded" in
+      "$session":*) printf '%s\n' "${recorded#*:}" ;;
+      *:*) ;;
+      *) printf '%s\n' "$recorded" ;;
+    esac
+  done <<EOF
+${FM_FAKE_TMUX_WINDOW:-}
+EOF
+}
+fake_target_session() {
+  local prev= arg
+  for arg in "$@"; do
+    if [ "$prev" = -t ]; then printf '%s\n' "${arg#=}"; return 0; fi
+    prev=$arg
+  done
+}
+case "$*" in
+  *$'#{window_name}\t#{pane_id}\t#{pane_pid}'*)
+    fake_session_windows "$(fake_target_session "$@")" | while IFS= read -r name; do
+      printf '%s\t%%1\t%s\n' "$name" "$fake_pane_pid"
+    done
+    exit 0
+    ;;
+esac
 case "${1:-}" in
   has-session|new-session|new-window|kill-window)
     printf '%s\n' "$*" >> "$FM_FAKE_TMUX_LOG"
@@ -48,26 +82,7 @@ case "${1:-}" in
     exit 0
     ;;
   list-windows)
-    session=
-    prev=
-    for arg in "$@"; do
-      if [ "$prev" = -t ]; then session=${arg#=}; break; fi
-      prev=$arg
-    done
-    while IFS= read -r recorded; do
-      [ -n "$recorded" ] || continue
-      if [ -z "$session" ]; then
-        printf '%s\n' "$recorded"
-        continue
-      fi
-      case "$recorded" in
-        "$session":*) printf '%s\n' "${recorded#*:}" ;;
-        *:*) ;;
-        *) printf '%s\n' "$recorded" ;;
-      esac
-    done <<EOF
-${FM_FAKE_TMUX_WINDOW:-}
-EOF
+    fake_session_windows "$(fake_target_session "$@")"
     exit 0
     ;;
   display-message)
@@ -85,6 +100,7 @@ EOF
 esac
 exit 1
 SH
+  } > "$fakebin/tmux"
   cat > "$fakebin/treehouse" <<'SH'
 #!/usr/bin/env bash
 set -u

@@ -130,12 +130,16 @@
     "spawn-write-confinement-raw-parse",
     "slot-provision-attestation",
     "slot-adopt-kept-wiring",
+    "slot-rerecord-identity",
     "spawn-local-source-selection",
     "jev-tool-coverage",
     "jev-egress-grant",
     "jev-github-write-op",
     "omp-worker-url-reads-off",
     "verification-plan-dod-shape",
+    "spawn-brief-review-record",
+    "dod-file-directive-conflict",
+    "verification-plan-dod-absent",
     "git-commit-credential-shapes",
     "git-push-credential-shapes",
     "spawn-confinement-coverage",
@@ -152,6 +156,8 @@
     "github-accounting-foreign-database",
     "open-loops-one-deferral",
     "pipeline-start-unreadable-source",
+    "launch-gate-capacity-before-agent",
+    "gate-activation-once",
     "merge-required-reported",
     "merge-landing-tree-tested",
     "merge-auto-not-armed",
@@ -173,9 +179,12 @@
     "backlog-close-item-eligible",
     "backlog-close-duplicate-of",
     "backlog-close-moved-to",
+    "teardown-by-path",
     "home-state-write",
     "spawn-reconciled-source",
-    "backpass-core-role-inputs"
+    "backpass-core-role-inputs",
+    "main-checkout-commit",
+    "disk-free-floor"
   ],
   "guards": [
     {
@@ -731,17 +740,17 @@
       "id": "nm-launch-agent-unloaded-first",
       "version": "1",
       "owner": "bin/fm-teardown.sh",
-      "invariant": "Task-copy removal leaves no task-private loaded no-mistakes launch agent pointing into it.",
+      "invariant": "Task-copy removal never proceeds while a no-mistakes launch agent is rooted in the copy, and never unloads or archives one no task record proves the task created.",
       "layer": "runtime-block",
       "source": "the task's current metadata, ownership/copy/process inventory, pending outcomes and lock-bound cleanup proofs; existing decision points: site:bin/fm-teardown.sh:811302f52a",
-      "trigger": "refuses removing a copy while a no-mistakes launchd agent rooted in it cannot be classified, unloaded (launchctl missing/unknown/still loaded) or its plist archived",
+      "trigger": "refuses removing a copy while a no-mistakes launchd agent, loaded or not, is rooted in it (no Firstmate record proves a task created one) or its root cannot be classified",
       "decision": "deny",
       "fail_direction": "closed",
-      "remedy": "Preserve the copy and launch-agent plist; have the owner confirm its task-private root and unload only that agent, then retry bash bin/fm-teardown.sh <task> without force; never stop the shared daemon.",
+      "remedy": "Preserve the copy and launch-agent plist; have the agent's owner unload it (launchctl bootout) and move its plist aside, or move its root out of the copy, then retry bash bin/fm-teardown.sh <task> without force; never stop the shared daemon.",
       "budget": 1,
       "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
       "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
-      "test": "tests/fm-teardown-cleanup.test.sh",
+      "test": "tests/fm-teardown-docker.test.sh",
       "tier": "B",
       "harm": "reversible",
       "proxy": false,
@@ -761,19 +770,11 @@
         },
         {
           "file": "bin/fm-teardown.sh",
-          "match": "echo \"REFUSED: cannot tell whether no-mistakes launch agent $label (rooted in $ID's copy) is loaded (launchctl print exited $rc); preserving the worktree and $plist.\" >&2"
+          "match": "echo \"REFUSED: no-mistakes launch agent $label ($plist) has its daemon root $root inside $ID's copy, but no record of $ID proves the task created it, so teardown neither unloads nor archives it and keeps the copy. If it is this task's private agent, stop it yourself (launchctl bootout gui/$uid/$label, then move $plist aside) and rerun teardown; if it is another owner's service, leave it and move its root out of the copy first.\" >&2"
         },
         {
           "file": "bin/fm-teardown.sh",
-          "match": "echo \"REFUSED: could not archive no-mistakes launch agent plist $plist to $dest; preserving the worktree.\" >&2"
-        },
-        {
-          "file": "bin/fm-teardown.sh",
-          "match": "echo \"REFUSED: no-mistakes launch agent $label (rooted in $ID's copy) is still loaded after launchctl bootout; preserving the worktree and $plist.\" >&2"
-        },
-        {
-          "file": "bin/fm-teardown.sh",
-          "match": "echo \"REFUSED: no-mistakes launch agent $label is rooted in $ID's copy but launchctl is unavailable, so it cannot be unloaded; preserving the worktree and $plist.\" >&2"
+          "match": "echo \"REFUSED: no-mistakes launch agent plist $plist is a symbolic link to $(readlink \"$plist\" 2>/dev/null || printf '<unreadable>') whose target cannot be read or parsed, so whether its agent is rooted in $ID's copy cannot be decided; teardown neither unloads nor archives it and keeps the copy. Repair or remove the link $plist, then rerun teardown.\" >&2"
         }
       ]
     },
@@ -1081,17 +1082,17 @@
       "id": "pooled-copy-no-discard",
       "version": "1",
       "owner": "bin/fm-spawn.sh",
-      "invariant": "Refreshing a pooled launch base moves a copy only after a read-only proof that it is clean (submodules and index flags counted) and idle, and only by a fast-forward that git itself refuses to complete over lost work. A copy proved untouched by a known state (dirty, a holder, an ignored file in the way, HEAD not an ancestor, a stale submodule) is skipped, leased and recorded, and its record is read back before another copy is taken. Any unknown (an unreadable status, a holder row with no directory, a flagged path, a failed record write, a path that cannot be resolved) refuses the whole spawn and leases the copy where it stands. Once a move has begun, any later failed check stops the spawn, leaves HEAD, refs and files exactly as they are, holds the copy and refuses; no undo runs. The copy's own refs (HEAD, the branch it had at the first snapshot, the branch the move advances and the anchor its preparation created) are compared exactly from the first snapshot; a change to any other ref in the namespace the pool shares is reported as context, never a refusal. Ignored entries are compared by identity (type, size, mtime, inode) and read for content only at or under a path the target tracks. A fresh Orca worktree, created by the spawn and no pool slot, is moved by the same fast-forward without the idle proof. One window is not excluded and not detected: an ignored file or a holder that appears after the proof and before the merge is in neither inventory, so the second snapshot does not report it and the merge may overwrite it.",
+      "invariant": "Refreshing a pooled launch base moves a copy only after a read-only proof that it is clean (submodules and index flags counted) and idle, and only by a fast-forward that git itself refuses to complete over lost work. A copy proved untouched by a known state (dirty, a holder, an ignored file in the way, HEAD not an ancestor, a stale submodule) is skipped, leased and recorded, and its record is read back before another copy is taken; a copy the pool hands out whose pool state, read before anything is written, already shows one consistent lease of another holder (ordinary or recovered) is passed over before any claim, lease or proof, so nothing is written to it, and is recorded under that holder, which teardown never returns; a copy is passed over or claimed only on a pool state file that first passes a strict read of the whole file exactly as written (every row's field types and literal forms as the installed Treehouse decodes them, no key twice, nothing coerced; bin/fm-task-copy-lib.sh fm_task_copy_pool_state_strict), and is classified from the rows of the document that read proved, never from a second, lenient reading; the file is proved and classified twice, and a state that fails the read on either reading or gives the copy a different row, holder or state on the second refuses the whole spawn before any claim (a change made and undone between two readings is seen by neither); a pool state that fails it anywhere or is not exactly one consistent row for the copy (unreadable, missing or symlinked for a copy not positively shown outside this project's pool by the pool directory Treehouse names, a second row by name or by physical path, a conflicting entry) refuses the whole spawn before any claim. Any unknown (an unreadable status, a holder row with no directory, a flagged path, a failed record write, a path that cannot be resolved) refuses the whole spawn and leases the copy where it stands. Once a move has begun, any later failed check stops the spawn, leaves HEAD, refs and files exactly as they are, holds the copy and refuses; no undo runs. The copy's own refs (HEAD, the branch it had at the first snapshot, the branch the move advances and the anchor its preparation created) are compared exactly from the first snapshot; a change to any other ref in the namespace the pool shares is reported as context, never a refusal. Ignored entries are compared by identity (type, size, mtime, inode) and read for content only at or under a path the target tracks. A fresh Orca worktree, created by the spawn and no pool slot, is moved by the same fast-forward without the idle proof. One window is not excluded and not detected: an ignored file or a holder that appears after the proof and before the merge is in neither inventory, so the second snapshot does not report it and the merge may overwrite it.",
       "layer": "runtime-block",
       "source": "git status --porcelain and the checked-out submodule pins of the pooled copy; existing decision points: site:bin/fm-spawn.sh:6eceab4636",
-      "trigger": "refreshing a pooled worktree's base when it is dirty, holds commits the target lacks, has ignored work at a path the target tree tracks, has an index flag on a tracked file or inside a submodule, has a live holder (any process in it outside the spawn's own pane or launcher and, on a relaunch, outside the agent-free tree of the task's recorded endpoint (the holder rule in bin/fm-slot-provision-lib.sh), a lock, a lease, or a contention row, readable or not), or has a stale submodule checkout; skips or refuses it with nothing written to it, and leases a skipped copy in place",
+      "trigger": "refreshing a pooled worktree's base when it is dirty, holds commits the target lacks, has ignored work at a path the target tree tracks, has an index flag on a tracked file or inside a submodule, has a live holder (any process in it outside the spawn's own pane or launcher and, on a relaunch, outside the agent-free tree of the task's recorded endpoint (the holder rule in bin/fm-slot-provision-lib.sh), a lock, a lease, or a contention row, readable or not), or has a stale submodule checkout; skips or refuses it with nothing written to it, and leases a skipped copy in place; a copy whose pool state already shows another holder's lease is passed over instead, with nothing written to it and no lease from this home",
       "decision": "deny",
       "fail_direction": "closed",
       "remedy": "Preserve the task's current copy and endpoint; repair the named prerequisite with its owner, then retry bash bin/fm-spawn.sh <task> <project> --mode <mode> --yolo <on-or-off> without forcing or discarding work.",
       "budget": 1,
       "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
       "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
-      "test": "tests/fm-spawn-pool-base-freshen.test.sh",
+      "test": "tests/fm-spawn-pool-base-freshen.test.sh, tests/fm-spawn-real-treehouse.test.sh",
       "tier": "B",
       "harm": "irreversible",
       "proxy": false,
@@ -1124,6 +1125,14 @@
         {
           "file": "bin/fm-spawn.sh",
           "match": "echo \"error: could not write and read back the record of skipped copy $real"
+        },
+        {
+          "file": "bin/fm-spawn.sh",
+          "match": "echo \"error: copy '$passed' cannot be resolved to a real path"
+        },
+        {
+          "file": "bin/fm-spawn.sh",
+          "match": "echo \"error: could not write and read back the record of passed-over copy $real"
         },
         {
           "file": "bin/fm-spawn.sh",
@@ -2458,7 +2467,7 @@
       "invariant": "Process reaping preserves any process whose task-copy custody cannot be proved.",
       "layer": "runtime-block",
       "source": "the task's current metadata, ownership/copy/process inventory, pending outcomes and lock-bound cleanup proofs; existing decision points: site:bin/fm-teardown.sh:3b8c73e3b6",
-      "trigger": "refuses process reaping and preserves worktree/tasktmp when a matched process sits in a nested lane or descendant cwd whose ownership is unproven, leaked processes cannot be enumerated or identified, or survive 3 reap passes",
+      "trigger": "refuses process reaping and preserves worktree/tasktmp when a matched process sits in a nested lane or descendant cwd whose ownership is unproven, a process at a task root, or anywhere in a copy a forced cleanup would return or remove, is not proved the task's (the validated endpoint pane shell, its descendant by parent chain, or a descendant of a proved process; in a returned firstmate home also that home's own proved process-event runner, never a group-only member) before any signal, close, or removal, leaked processes cannot be enumerated or identified, or survive 3 reap passes",
       "decision": "deny",
       "fail_direction": "closed",
       "remedy": "Preserve the task and its records; have the owner satisfy the named custody or completion prerequisite, then retry FM_HOME=<home> bash bin/fm-teardown.sh <task> without force.",
@@ -2495,6 +2504,58 @@
         {
           "file": "bin/fm-teardown.sh",
           "match": "echo \"REFUSED: process $pid ($identity) matched path $path inside registered nested worktree lane $lane, whose ownership by $ID is not proven; preserving it and task $ID without signalling.\" >&2"
+        },
+        {
+          "file": "bin/fm-teardown.sh",
+          "match": "echo \"REFUSED: process $pid has its cwd at $dir but no readable birth identity, so its ownership by $ID cannot be proven; preserving it and task $ID without signalling.\" >&2"
+        },
+        {
+          "file": "bin/fm-teardown.sh",
+          "match": "echo \"REFUSED: process $pid ($identity${command:+, $command}) has its cwd at $dir, but nothing proves it belongs to $ID: $TASK_ANCHOR_NOTE. It may be a shared service (a daemon that started in this copy), so teardown leaves it running and keeps the copy; if it is this task's own leftover, stop it and rerun teardown, otherwise rerun once it has exited or moved.\" >&2"
+        },
+        {
+          "file": "bin/fm-teardown.sh",
+          "match": "echo \"REFUSED: leaked process $pid changed identity between its ownership proof and its signal for $ID; preserving the worktree/tasktmp for manual inspection or retry.\" >&2"
+        },
+        {
+          "file": "bin/fm-teardown.sh",
+          "match": "echo \"REFUSED: lsof is unavailable, so the processes the forced return of $label $dir would end cannot be proved $ID's; nothing was returned.\" >&2"
+        },
+        {
+          "file": "bin/fm-teardown.sh",
+          "match": "echo \"REFUSED: the processes in $label $dir cannot be listed, so the forced return could end one that is not $ID's; nothing was returned.\" >&2"
+        },
+        {
+          "file": "bin/fm-teardown.sh",
+          "match": "echo \"REFUSED: process $pid ($identity${command:+, $command}) has its cwd at $path in $label $dir, which the forced return would end, but nothing proves it belongs to $ID: $TASK_ANCHOR_NOTE. Teardown leaves it running and returns nothing; if it is this task's own leftover, stop it and rerun teardown, otherwise rerun once it has exited or moved.\" >&2"
+        },
+        {
+          "file": "bin/fm-teardown.sh",
+          "match": "echo \"REFUSED: cannot prove every process under ${TASK_PIDS_FAILED_DIR:-<missing>} belongs to $ID ($TASK_PIDS_ERROR); nothing was signalled and the worktree/tasktmp is preserved.\" >&2"
+        },
+        {
+          "file": "bin/fm-teardown-nested-lib.sh",
+          "match": "echo \"REFUSED: process $pid ($identity) lost its proof of belonging to $ID before any signal; preserving the worktree without signalling anything.\" >&2"
+        },
+        {
+          "file": "bin/fm-teardown.sh",
+          "match": "echo \"REFUSED: leaked process $pid has no recorded parent-chain proof that it belongs to $ID before its signal; preserving the worktree/tasktmp without signalling it.\" >&2"
+        },
+        {
+          "file": "bin/fm-teardown.sh",
+          "match": "echo \"REFUSED: leaked process $pid has no recorded parent-chain proof that it belongs to $ID before its signal; preserving the worktree/tasktmp without force-killing it.\" >&2"
+        },
+        {
+          "file": "bin/fm-teardown.sh",
+          "match": "echo \"REFUSED: the tasktmp sweep for $ID refused and $(if [ \"$TASK_ANCHOR_STATE\" != proven ]; then printf '%s' \"$TASK_ANCHOR_NOTE\"; else printf 'the refusal was not an unproven holder'; fi), so teardown stops before closing the endpoint; every durable task record is kept.\" >&2"
+        },
+        {
+          "file": "bin/fm-teardown.sh",
+          "match": "echo \"REFUSED: the endpoint ${T:-<none>} of $1 cannot be closed safely: $TASK_ANCHOR_NOTE. Teardown closes and signals nothing; every durable task record is kept.\" >&2"
+        },
+        {
+          "file": "bin/fm-teardown-nested-lib.sh",
+          "match": "echo \"REFUSED: the proof that process $pid ($identity) belongs to $ID rested on process ${anchor_pid:-<none>}, whose ownership proof has expired; signalling nothing further and preserving the worktree. Every remaining queued process is unproven.\" >&2"
         }
       ]
     },
@@ -3782,6 +3843,35 @@
         {
           "file": "bin/fm-teardown.sh",
           "match": "echo \"REFUSED: task $record_id's cleanup target $canonical overlaps Git common-dir storage $copy_common for task $(basename \"$other_meta\" .meta)'s recorded $field ($copy_real); preserved $field custody overlaps it, so nothing was changed - not even with --force.\" >&2"
+        },
+        {
+          "file": "bin/fm-teardown.sh",
+          "match": "echo \"REFUSED: the copy-clearance scan for task $1 ran past its ${2}s scan deadline (FM_TEARDOWN_SCAN_DEADLINE_SECS) while holding the project lock, so it released the lock without changing anything; retry the teardown\" >&2"
+        },
+        {
+          "file": "bin/fm-teardown-nested-lib.sh",
+          "match": "echo \"REFUSED: $2 ran past its ${1}s scan deadline (FM_TEARDOWN_SCAN_DEADLINE_SECS) while holding the project lock, so it stopped before the next step and released the lock; nothing more was changed; retry the teardown\" >&2"
+        },
+        {
+          "file": "bin/fm-teardown-nested-lib.sh",
+          "match": "[ \"$1\" -le 0 ] || [ \"$SECONDS\" -lt \"$1\" ] || teardown_scan_deadline_refuse \"$2\" \"$3\""
+        },
+        {
+          "file": "bin/fm-teardown.sh",
+          "match": "teardown_clearance_deadline_refuse \"$record_id\" \"$scan_limit\"",
+          "count": 2
+        },
+        {
+          "file": "bin/fm-teardown.sh",
+          "match": "[ \"$released\" != 3 ] || teardown_scan_deadline_refuse \"$scan_limit\" \"the peer walk for task $ID\""
+        },
+        {
+          "file": "bin/fm-teardown-nested-lib.sh",
+          "match": "3) teardown_scan_deadline_refuse \"$scan_limit\" \"the ownership walk for foreign copy $(fm_refuse_text \"$copy\") in task $ID's pool slot\" ;;"
+        },
+        {
+          "file": "bin/fm-teardown.sh",
+          "match": "echo \"REFUSED: task $record_id's copy-clearance scan could not create its scratch file under ${TMPDIR:-/tmp}, so no other holder of $canonical is proved absent; nothing was changed; fix the directory (or TMPDIR) and retry the teardown\" >&2"
         }
       ]
     },
@@ -4470,7 +4560,7 @@
       "budget": 1,
       "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
       "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
-      "test": "tests/fm-teardown-cleanup.test.sh",
+      "test": "tests/fm-teardown-retained.test.sh",
       "tier": "B",
       "harm": "reversible",
       "proxy": false,
@@ -5659,6 +5749,42 @@
       "status": "active",
       "telemetry": "state/guard-events.jsonl",
       "version": "1",
+      "id": "slot-rerecord-identity",
+      "owner": "bin/fm-slot-provision-lib.sh",
+      "sites": [
+        {"file": "bin/fm-slot-provision-lib.sh", "match": "error: slot rerecord refused:"},
+        {"file": "bin/fm-slot-provision-lib.sh", "match": "refuse(\"", "count": 10},
+        {"file": "bin/fm-slot-provision-lib.sh", "match": "could not be closed as refused"},
+        {"file": "bin/fm-slot-provision-lib.sh", "match": "adoption refuses the published record"},
+        {"file": "bin/fm-slot-provision-lib.sh", "match": "fm_slot_rerecord_step_refuse ", "count": 5},
+        {"file": "bin/fm-control.sh", "match": "fm_slot_rerecord_refuse ", "count": 2},
+        {"file": "bin/fm-control.sh", "match": "|| rerecord_refuse", "count": 18},
+        {"file": "bin/fm-control.sh", "match": "*) rerecord_refuse ;;"},
+        {"file": "bin/fm-control.sh", "match": "would=\"refuse:", "count": 4},
+        {"file": "bin/fm-control.sh", "match": "rerecord-slot refuses to race it"}
+      ],
+      "invariant": "no task record is published whose slot identity names a manifest that is not this task's own durable record for its copy, branch and owner, whose base is anything but a forward move of the recorded base to the copy's current merge-base with the project default branch, or whose scope exceeds the previously recorded scope plus the minimal cover of every path changed on the branch, and a write is published only when the record, manifest and copy HEAD it was judged on are unchanged",
+      "layer": "runtime-block",
+      "source": "the task record and the renewed manifest (snapshotted and fingerprinted), the provisioner's durable and legacy record paths, the copy's refs, history, operation markers and working-copy status, the copy-custody owners, the relaunch journal, the backlog-close marker, the endpoint's agent state and the per-task spawn lock",
+      "trigger": "fm-control <task> rerecord-slot finds the renewed manifest not this task's own lease, a base that is not the copy's current merge-base reached by a forward move, a scope entry outside the recorded scope and the branch's changes or an uncovered changed path, a release that strands uncommitted work, an agent not proven stopped, a live spawn-lock holder, an in-flight or unreadable relaunch journal, a pending backlog close, a missing note, a manifest digest the operator did not name, or an input that changed before publish (fm_slot_rerecord_refuse prints `error: slot rerecord refused: <reason>`)",
+      "remedy": "renew the durable slot record at its source with the canonical scope against the current merge-base, stop the agent with bin/fm-control.sh <task> exit, then bin/fm-control.sh <task> rerecord-slot --check and bin/fm-control.sh <task> rerecord-slot --manifest-sha <sha256> --note <ruling>",
+      "budget": 1,
+      "test": "tests/fm-control-rerecord-slot.test.sh",
+      "tier": "C",
+      "harm": "irreversible",
+      "layer_note": "deny without a guard event: bin/fm-control.sh refuses before any write and prints the refusal on stderr; a failure after publish restores the prior record from its archive and the audit record under data/<task>/slot-rerecord/ names the outcome"
+    },
+    {
+      "decision": "deny",
+      "fail_direction": "closed",
+      "proxy": false,
+      "proxy_reason": "",
+      "precheck_gap": "",
+      "exemptions": [],
+      "instrumented": false,
+      "status": "active",
+      "telemetry": "state/guard-events.jsonl",
+      "version": "1",
       "id": "spawn-local-source-selection",
       "owner": "bin/fm-spawn.sh",
       "sites": [
@@ -6077,6 +6203,36 @@
       "proxy_reason": "",
       "precheck_gap": "",
       "exemptions": [],
+      "instrumented": true,
+      "status": "active",
+      "telemetry": "state/guard-events.jsonl",
+      "version": "1",
+      "id": "spawn-brief-review-record",
+      "owner": "bin/fm-dod-lib.sh",
+      "sites": [
+        {"file": "bin/fm-spawn.sh", "match": "spawn-brief-review-record deny", "count": 1}
+      ],
+      "invariant": "a fresh dispatch refuses a review brief whose Reviewed task record line names a record that cannot be opened",
+      "layer": "runtime-block",
+      "source": "the unfenced Reviewed task record line in # Task",
+      "trigger": "fm_brief_dispatch_problems finds a Reviewed task record line that is not an absolute path or none, disagrees with a second such line, or names a missing, unreadable, or empty file",
+      "remedy": "edit <brief> so its Reviewed task record line names a readable, nonempty file by absolute path or says none; bin/fm-brief.sh <task> <repo> --review-of <task-id|none> writes the line",
+      "budget": 1,
+      "test": "tests/fm-task-delivery-dod.test.sh",
+      "tier": "C",
+      "harm": "reversible",
+      "remedy_verified": "fixture",
+      "emitters": [
+        "bin/fm-spawn.sh"
+      ]
+    },
+    {
+      "decision": "deny",
+      "fail_direction": "closed",
+      "proxy": false,
+      "proxy_reason": "",
+      "precheck_gap": "",
+      "exemptions": [],
       "instrumented": false,
       "status": "active",
       "telemetry": "state/guard-events.jsonl",
@@ -6084,18 +6240,76 @@
       "id": "verification-plan-dod-shape",
       "owner": "bin/fm-dod-lib.sh",
       "sites": [
-        {"file": "bin/fm-dod-lib.sh", "match": "verification plan refuses", "count": 2}
+        {"file": "bin/fm-dod-lib.sh", "match": "Use the defining skill tiered schema or the Firstmate shape below", "count": 2}
       ],
-      "invariant": "a verification plan is never built from a Definition of Done that holds no mandatory item in the shape fm-dod-lib.sh --shape prints",
+      "invariant": "a verification plan is never built from a Definition of Done that holds no well-formed mandatory item in either the defining skill tiered schema or the shape fm-dod-lib.sh --shape prints",
       "layer": "runtime-block",
       "source": "brief ## Definition Of Done (task) section body or its DoD file",
-      "trigger": "fm_dod_criteria_text_problem finds an empty section, a mandatory item with no id, a duplicate id, or an item with a missing or empty field",
-      "remedy": "edit <brief> so each mandatory item reads as bash bin/fm-dod-lib.sh --shape prints it; bin/fm-brief.sh <task> <repo> --mode <mode> scaffolds the section",
+      "trigger": "fm_dod_criteria_text_problem finds, in the defining skill tiered schema or the --shape format, an empty section, a mandatory item with no id, a duplicate id, an item with a missing, empty, or invalid field, or the two formats mixed in one contract",
+      "remedy": "edit <brief> so its criteria follow the defining skill tiered schema, or so each mandatory item reads as bash bin/fm-dod-lib.sh --shape prints it; bin/fm-brief.sh <task> <repo> --mode <mode> scaffolds the section",
       "budget": 1,
-      "test": "tests/fm-dod-lib.test.sh",
+      "test": "tests/fm-dod-contract.test.sh",
       "tier": "B",
       "harm": "reversible",
       "remedy_verified": "fixture"
+    },
+    {
+      "decision": "deny",
+      "fail_direction": "closed",
+      "proxy": false,
+      "proxy_reason": "",
+      "precheck_gap": "",
+      "exemptions": [],
+      "instrumented": false,
+      "status": "active",
+      "telemetry": "state/guard-events.jsonl",
+      "version": "1",
+      "id": "verification-plan-dod-absent",
+      "owner": "bin/fm-dod-lib.sh",
+      "sites": [
+        {"file": "bin/fm-dod-lib.sh", "match": "it has no %s section, so nothing grades this task", "count": 1}
+      ],
+      "invariant": "a verification plan is never built for an unpromoted brief with no task Definition Of Done section",
+      "layer": "runtime-block",
+      "source": "brief headings under # Task",
+      "trigger": "fm_brief_verification_plan finds no ## Definition Of Done (task) heading and no # Current ship Firstmate spec heading",
+      "remedy": "edit <brief> to add a ## Definition Of Done (task) section with at least one mandatory item in the shape bash bin/fm-dod-lib.sh --shape prints; bin/fm-brief.sh <task> <repo> --mode <mode> scaffolds the section",
+      "budget": 1,
+      "test": "tests/fm-dod-contract.test.sh",
+      "tier": "C",
+      "harm": "reversible",
+      "remedy_verified": "fixture"
+    },
+    {
+      "decision": "deny",
+      "fail_direction": "closed",
+      "proxy": false,
+      "proxy_reason": "",
+      "precheck_gap": "",
+      "exemptions": [],
+      "instrumented": true,
+      "status": "active",
+      "telemetry": "state/guard-events.jsonl",
+      "version": "1",
+      "id": "dod-file-directive-conflict",
+      "owner": "bin/fm-dod-lib.sh",
+      "sites": [
+        {"file": "bin/fm-dod-lib.sh", "match": "verification plan refuses %s\\n", "count": 1},
+        {"file": "bin/fm-spawn.sh", "match": "dod-file-directive-conflict deny", "count": 1}
+      ],
+      "invariant": "a brief whose DoD file directive is malformed or names more than one file is refused rather than guessed",
+      "layer": "runtime-block",
+      "source": "unfenced DoD file lines in the brief ## Definition Of Done (task) section",
+      "trigger": "fm_brief_task_dod_file_problem finds a DoD file line without an absolute path, or two that name different files, when fm_brief_verification_plan builds a plan or fm_brief_dispatch_problems judges a fresh spawn",
+      "remedy": "edit <brief> to keep one unfenced 'DoD file: <absolute path>' line inside ## Definition Of Done (task); bash bin/fm-dod-lib.sh --shape prints the item shape that file must hold",
+      "budget": 1,
+      "test": "tests/fm-dod-contract.test.sh",
+      "tier": "C",
+      "harm": "reversible",
+      "remedy_verified": "fixture",
+      "emitters": [
+        "bin/fm-spawn.sh"
+      ]
     },
     {
       "decision": "deny",
@@ -6137,6 +6351,10 @@
         },
         {
           "file": "bin/fm-teardown.sh",
+          "match": "fm_refuse_if_gate_agent"
+        },
+        {
+          "file": "bin/fm-teardown-nested-lib.sh",
           "match": "fm_refuse_if_gate_agent"
         },
         {
@@ -6503,7 +6721,7 @@
       "sites": [
         {"file":"bin/fm-teardown.sh","match":"teardown-unlanded bypass"},
         {"file": "bin/fm-teardown.sh", "match": "teardown-unlanded deny", "count": 6},
-        {"file": "bin/fm-teardown-nested-lib.sh", "match": "teardown_bundle_refuse ", "count": 14},
+        {"file": "bin/fm-teardown-nested-lib.sh", "match": "teardown_bundle_refuse ", "count": 15},
         {"file": "bin/fm-teardown.sh", "match": "holds bundle-preserved commits that only its data/ keeps"},
         {"file": "bin/fm-teardown.sh", "match": "during cleanup admitted by recorded bundle $bundle", "count": 2},
         {"file": "bin/fm-teardown.sh", "match": "echo \"REFUSED: $dir changed to HEAD $head after its landing proof; retain the lease and task record and retry for a fresh proof\" >&2"},
@@ -6554,7 +6772,7 @@
       "trigger": "a slot that must stay held is not in the project's current Treehouse pool, and the installed treehouse has no lease --path or its lease by path cannot be proved",
       "remedy": "install treehouse v3.1.7-fm or later, which has treehouse lease --path, or, when its lease by path cannot be proved, run the printed treehouse lease --path <slot> --lease-holder <task> from the project, and rerun bin/fm-teardown.sh <task>",
       "budget": 1,
-      "test": "tests/fm-teardown-cleanup.test.sh",
+      "test": "tests/fm-teardown-retained.test.sh",
       "tier": "C",
       "harm": "irreversible",
       "remedy_verified": "fixture",
@@ -6748,6 +6966,35 @@
       "remedy": "bin/fm-mem-guard.py --json (prints the measured pressure and the verdict used by the recovery playbook); after an admission refusal the backlog item stays queued, so repeat its bin/fm-spawn.sh <task> <project-clone> dispatch with the same arguments once bin/fm-mem-guard.sh sample shows pressure below 2",
       "budget": 1,
       "test": "tests/fm-mem-guard.test.sh",
+      "tier": "B",
+      "harm": "reversible",
+      "remedy_verified": "fixture"
+    },
+    {
+      "decision": "deny",
+      "fail_direction": "open",
+      "proxy": false,
+      "proxy_reason": "",
+      "precheck_gap": "",
+      "exemptions": [],
+      "instrumented": true,
+      "status": "active",
+      "telemetry": "state/guard-events.jsonl",
+      "version": "1",
+      "id": "disk-free-floor",
+      "owner": "bin/fm-disk-floor-lib.sh",
+      "sites": [
+        {"file": "bin/fm-disk-floor-lib.sh", "match": "deferred: disk free floor refused"},
+        {"file": "bin/fm-disk-floor-lib.sh", "match": "error: disk free floor refused"},
+        {"file": "bin/fm-disk-floor-lib.sh", "match": "fm-guard-event.sh\" disk-free-floor"}
+      ],
+      "invariant": "a new spawn, no-mistakes run or brief-named stack start never starts while the volume it writes to has less free disk than the floor",
+      "layer": "runtime-block",
+      "source": "df -Pk on the nearest existing ancestor of the path the step writes to, and config/disk-free-floor (default 20 GiB)",
+      "trigger": "whole free GiB on the volume is below the floor when a fresh bin/fm-spawn.sh spawn, a fresh no-mistakes run start through bin/fm-mem-guard.sh run or bin/fm-cpu-pass.sh pipeline-start, or a bin/fm-stack-start.sh stack start begins; a relaunch and every teardown never ask",
+      "remedy": "bin/fm-disk-floor-lib.sh free <path> prints the free GiB the guard reads; after freeing space on that volume repeat the deferred dispatch with the same arguments, because the backlog item stays queued (a malformed config/disk-free-floor refuses with exit 2 until it holds one positive whole number of GiB)",
+      "budget": 1,
+      "test": "tests/fm-disk-floor.test.sh",
       "tier": "B",
       "harm": "reversible",
       "remedy_verified": "fixture"
@@ -7269,10 +7516,10 @@
       "trigger": "bin/fm-slack-check.sh retarget runs after FM_SLACK_DM_USER changed while the pending journal still holds an answer, notice, or request for a thread in the old DM, or when the retarget's own read of an old thread stages one, or while the old DM still holds an owner request, or a recorded request thread still holds an owner follow-up, that no poll has taken in (dm_user_changed_with_unread_requests)",
       "remedy": "restore BOTH old settings, the old FM_SLACK_DM_USER and the old FM_SLACK_ALLOWED_AUTHORS (or the old allowlist in the home configuration file), and run bin/fm-slack-poll.sh with them until it drains the old DM, then set the new values, then run bin/fm-slack-check.sh disarm, bin/fm-slack-check.sh retarget, bin/fm-slack-check.sh arm (restoring only the old owner loses requests: a poll takes in a request only from an author on the allowlist that is set when it runs); if retarget refuses with dm_user_changed_with_pending_work or dm_user_changed_with_unread_requests, restore both old settings and poll again, or run bin/fm-slack-check.sh resolve <ts> for each open failed request the poll lists; last resort, when a pending row can never drain because its thread or channel is gone: run bin/fm-slack-check.sh disarm, check the pending rows by hand, then remove state/slack-watch/ to start a fresh DM, which can re-read replies that were already answered; the same last resort covers an old thread that retarget can never read or judge (a hold id that can never be probed, a tapper whose users.info lookup keeps failing, a deleted card): first read that thread in Slack by hand and record any answer with bin/fm-captain-hold.sh answer, then disarm and remove state/slack-watch/, which abandons that thread's unread reply",
       "budget": 1,
-      "test": "tests/fm-slack-watch.test.sh",
+      "test": "tests/fm-slack-watch-edge.test.sh",
       "tier": "C",
       "harm": "irreversible",
-      "layer_note": "added by the Slack watch activation-readiness change; deny without a guard event: retarget exits non-zero with slack: refused: dm_user_changed_with_pending_work (raised in Watch.retarget in bin/fm_slack_watch.py) and changes the journal only by the rows its own read of the old threads staged; without the guard, answers pending on the old DM would be lost or misrouted after a retarget; the two bin/fm-slack-check.sh help lines document the refusal and its remedy; test X26 proves the refusal on a journal that already holds work and the retarget that succeeds once the journal is empty; test X41 proves the refusal after the retarget read stages an unread reply, that only that row is added, and the retarget that succeeds once it drains; retarget also exits non-zero with slack: refused: dm_user_changed_with_unread_requests (raised in Watch.retarget through Watch.unread_requests) while the old DM still holds an owner request newer than its starting point that no poll has taken in, and it only looks and never takes a request or a follow-up in itself; the INTAKE-5 drain scenario in tests/fm-slack-watch.test.sh proves the refusal after a capped poll and the retarget that succeeds once polling has delivered every request, and the retarget unit tests in tests/fm_slack_watch_test.py prove that messages which are not requests do not block it"
+      "layer_note": "added by the Slack watch activation-readiness change; deny without a guard event: retarget exits non-zero with slack: refused: dm_user_changed_with_pending_work (raised in Watch.retarget in bin/fm_slack_watch.py) and changes the journal only by the rows its own read of the old threads staged; without the guard, answers pending on the old DM would be lost or misrouted after a retarget; the two bin/fm-slack-check.sh help lines document the refusal and its remedy; test X26 proves the refusal on a journal that already holds work and the retarget that succeeds once the journal is empty; test X41 proves the refusal after the retarget read stages an unread reply, that only that row is added, and the retarget that succeeds once it drains; retarget also exits non-zero with slack: refused: dm_user_changed_with_unread_requests (raised in Watch.retarget through Watch.unread_requests) while the old DM still holds an owner request newer than its starting point that no poll has taken in, and it only looks and never takes a request or a follow-up in itself; the INTAKE-5 drain scenario in tests/fm-slack-watch-intake.test.sh proves the refusal after a capped poll and the retarget that succeeds once polling has delivered every request, and the retarget unit tests in tests/fm_slack_watch_test.py prove that messages which are not requests do not block it"
     },
     {
       "decision": "deny",
@@ -7300,13 +7547,13 @@
       "invariant": "fm-slack-check.sh resolve closes only an open failed Slack request row",
       "layer": "runtime-block",
       "source": "the pending journal in state/slack-watch/state.json, read by Watch.close_request() in bin/fm_slack_watch.py",
-      "trigger": "bin/fm-slack-check.sh resolve <request-ts> names a ts with no pending request row (no_pending_request), a request row that is not failed (request_not_failed), or the state cannot be read or written",
-      "remedy": "run bin/fm-slack-poll.sh and pass bin/fm-slack-check.sh resolve <request-ts> one ts from a slack: request <ts> not acknowledged (failed, owner Main) line it prints; a request that is not failed needs no resolve, because polling acknowledges and delivers it",
+      "trigger": "bin/fm-slack-check.sh resolve <request-ts>[@<member id>] names a key with no pending request row (no_pending_request), a request row that is not failed (request_not_failed), or the state cannot be read or written",
+      "remedy": "run bin/fm-slack-poll.sh and pass bin/fm-slack-check.sh resolve exactly the key from a slack: request <key> not acknowledged (failed, owner Main) line it prints (the bare ts for the owner's request, <ts>@<member id> for the second person's); a request that is not failed needs no resolve, because polling acknowledges and delivers it",
       "budget": 1,
-      "test": "tests/fm-slack-watch.test.sh",
+      "test": "tests/fm-slack-watch-intake.test.sh",
       "tier": "C",
       "harm": "reversible",
-      "layer_note": "added by the Slack main-window intake change; deny without a guard event: resolve exits non-zero with one slack: refused: line on stderr, printed through the run's one writer (no_pending_request or request_not_failed, raised in Watch.close_request in bin/fm_slack_watch.py, or local_state_or_response_error), makes no Slack call and leaves the journal unchanged; the bin/fm-slack-check.sh help line documents the refusal; the INTAKE-3 [resolve] scenario in tests/fm-slack-watch.test.sh proves the refusal for an unknown ts and a request that is not failed and the resolve that closes the failed row, and test_resolve_closes_only_a_failed_request_and_makes_no_slack_call in tests/fm_slack_watch_test.py proves the same at the unit level"
+      "layer_note": "added by the Slack main-window intake change; deny without a guard event: resolve exits non-zero with one slack: refused: line on stderr, printed through the run's one writer (no_pending_request or request_not_failed, raised in Watch.close_request in bin/fm_slack_watch.py, or local_state_or_response_error), makes no Slack call and leaves the journal unchanged; the bin/fm-slack-check.sh help line documents the refusal; the INTAKE-3 [resolve] scenario in tests/fm-slack-watch-intake.test.sh proves the refusal for an unknown ts and a request that is not failed and the resolve that closes the failed row, and test_resolve_closes_only_a_failed_request_and_makes_no_slack_call in tests/fm_slack_watch_test.py proves the same at the unit level"
     },
     {
       "decision": "deny",
@@ -7324,7 +7571,7 @@
       "sites": [
         {
           "file": "bin/fm_slack_watch.py",
-          "match": "refuse_a_value_that_the_marker_holds()",
+          "match": "refuse_a_value_that_the_marker_holds(WAKE_FIXED_TEXT + tuple(extra_fixed))",
           "count": 1
         },
         {
@@ -7335,6 +7582,16 @@
         {
           "file": "bin/fm_slack_watch.py",
           "match": "refuse_a_value_that_the_marker_holds(COMMAND_FIXED_TEXT.get(action, WAKE_FIXED_TEXT))",
+          "count": 1
+        },
+        {
+          "file": "bin/fm_slack_watch.py",
+          "match": "refuse_a_value_that_the_marker_holds(watch.second_fixed_texts())",
+          "count": 1
+        },
+        {
+          "file": "bin/fm_slack_watch.py",
+          "match": "refuse_a_value_that_the_marker_holds(self.second_fixed_texts())",
           "count": 1
         },
         {
@@ -7358,7 +7615,7 @@
           "count": 1
         }
       ],
-      "invariant": "the Slack intake takes no request in, poll, mirror, check and arm refuse, and the failed-row listing prints no row text, while a plane secret value is part of the replacement marker, the flag text or any other fixed text of a wake line or of the listing, because such a value could never be replaced for good; disarm, resolve and retarget refuse only for a value inside a constant that command prints itself, so a collision in the wake or listing text never stops resolve or disarm",
+      "invariant": "the Slack intake takes no request in, poll, mirror, check and arm refuse, and the failed-row listing prints no row text, while a plane secret value is part of the replacement marker, the flag text or any other fixed text of a wake line or of the listing, because such a value could never be replaced for good; disarm, resolve and retarget refuse only for a value inside a constant that command prints itself, so a collision in the wake or listing text never stops resolve or disarm; a value inside the second person's label, a fixed text of their wake lines only, never makes poll, check, arm or an owner read refuse: it pauses their work for the run, keeps their wake lines unprinted in their own journal (second.json, never the owner's state.json) and refuses only the read of their request, so nothing holding the value is written or printed",
       "layer": "runtime-block",
       "source": "the bot token and signing secret in the plane process environment, compared with the fixed marker and flag texts by refuse_a_value_that_the_marker_holds() in bin/fm_slack_watch.py",
       "trigger": "a plane secret value (SLACK_BOT_TOKEN or SLACK_SIGNING_SECRET) occurs inside the marker, the flag text or another fixed text of a wake line (the prefix, the label, the unacknowledged note, the pointer words, the queue marker) when poll, mirror, check or arm starts or a new owner message is about to be taken in, or inside a constant that arm, disarm, resolve or retarget prints when that command starts",
@@ -7501,10 +7758,10 @@
       "trigger": "bin/fm-captain-hold.sh unbind <source> runs while state/decision-bindings exists and cannot be examined or opened",
       "remedy": "restore access to the state/decision-bindings folder and run the unbind again",
       "budget": 1,
-      "test": "tests/fm-slack-watch.test.sh",
+      "test": "tests/fm-slack-watch-intake.test.sh",
       "tier": "C",
       "harm": "reversible",
-      "layer_note": "added by the Slack main-window intake change; deny without a guard event: unbind exits non-zero with one fm-captain-hold: line on stderr and no unbound: line, the binding is unchanged, and the wait has no override; the INTAKE-6 [unbind inaccessible state] scenario in tests/fm-slack-watch.test.sh proves the refusal, and [unbind wait], [unbind no override] and [unbind slow] prove that a delivery under way is waited for with no time limit and one alarm line after 60 seconds"
+      "layer_note": "added by the Slack main-window intake change; deny without a guard event: unbind exits non-zero with one fm-captain-hold: line on stderr and no unbound: line, the binding is unchanged, and the wait has no override; the INTAKE-6 [unbind inaccessible state] scenario in tests/fm-slack-watch-intake.test.sh proves the refusal, and [unbind wait], [unbind no override] and [unbind slow] prove that a delivery under way is waited for with no time limit and one alarm line after 60 seconds"
     },
     {
       "decision": "deny",
@@ -7529,16 +7786,16 @@
           "match": "refuse_a_value_that_the_marker_holds(COMMAND_FIXED_TEXT[name])"
         }
       ],
-      "invariant": "Firstmate's Slack answer and full-text read touch only an allowlisted human's messages in a request thread the plane took in, in the owner DM Slack itself opens",
+      "invariant": "Firstmate's Slack answer and full-text read touch only an allowlisted human's messages in a request thread the plane took in, in the owner DM Slack itself opens, and, in the DM Slack itself opens for the second person, their request itself and, in that request's thread, for the full-text read any human reply with text by the id the setting names now, and for the answer only such a follow-up of theirs that the plane woke; the only other acts of the plane in or from the second person's DM are the fixed acknowledgement of one of their requests, posted into that request's own thread (REQUEST_ACK), the intake read of their top-level messages (start_second, arm_second and take_in_second, and report_unplaced, which only counts the messages of a span an arm could not place), and the read of their own request threads for their follow-ups (ThreadReader, applied by apply_their_reads, within their share of each poll's thread reads), which wakes each as data with no authority; never a card, notice, resolution or answer",
       "layer": "runtime-block",
-      "source": "the request and follow-up events in state/slack-watch/state.json (seen), the conversations.open proof of the owner DM, and the thread read through the plane's existing conversations.replies call by Watch.reply_to() and Watch.read_message() in bin/fm_slack_watch.py, against FM_SLACK_DM_USER and FM_SLACK_ALLOWED_AUTHORS",
-      "trigger": "bin/fm-slack-reply.sh or bin/fm-slack-read.sh runs with a thread the plane never took in as a request, a --to or --message that is not that request or an allowlisted human's follow-up in it (a stranger's, a bot's or app's message, or the plane's own), an empty or over-long answer, a malformed ts, the plane off, the slack-dm source unbound, a changed FM_SLACK_DM_USER, or a stored channel that is not the owner's proven DM",
-      "remedy": "name the request's ts from its `check: slack request <ts>` wake and a message of that same thread from its `check: slack follow-up <reply ts> to request <ts>` wake, then run bin/fm-slack-reply.sh --thread <request ts> --to <message ts> with the answer on standard input, or bin/fm-slack-read.sh --thread <request ts> --message <message ts>; for source_not_bound run bin/fm-captain-hold.sh bind slack-dm; for dm_user_changed or stored_channel_not_owner_dm follow the retarget order in bin/fm-slack-check.sh --help",
+      "source": "the request and follow-up events in state/slack-watch/state.json for the owner and in the second person's own journal state/slack-watch/second.json for theirs (seen, and the pending rows of a request woken as not acknowledged), the conversations.open proof of the owner DM (of the second person's DM for a <ts>@<member id> key, for their acknowledgement and for the intake read of their DM), and the thread read through the plane's existing conversations.replies call by Watch.reply_to(), Watch.read_message() and, for the second person's follow-ups, ThreadReader.run() through Watch.new_replies(), applied by Watch.apply_their_reads(), and the history read through the plane's existing conversations.history call by Watch.start_second(), Watch.arm_second(), Watch.take_in_second() and Watch.report_unplaced(), all in bin/fm_slack_watch.py, against FM_SLACK_DM_USER, FM_SLACK_ALLOWED_AUTHORS and FM_SLACK_SECOND_USER",
+      "trigger": "bin/fm-slack-reply.sh or bin/fm-slack-read.sh runs with a thread the plane never took in as a request, a --to or --message that is not that request or an allowlisted human's follow-up in it (for a <ts>@<member id> key: for --message, a human reply with text by that configured person in that thread; for --to, such a follow-up that the plane woke; never a stranger's, a bot's or app's message, or the plane's own), an empty or over-long answer, a malformed ts, the plane off, the slack-dm source unbound, a changed FM_SLACK_DM_USER, a <ts>@<member id> key whose id is not the one FM_SLACK_SECOND_USER names now, or a stored channel that is not the owner's or the second person's proven DM; and the poll's acknowledgement into the second person's DM, or its intake read of that DM, whose stored channel is not their proven DM, or that is the owner's DM",
+      "remedy": "name the request's ts from its `check: slack request <ts>` wake (<ts>@<member id> in both --thread and --to for the second person's request, also when its acknowledgement failed and it waits for `bin/fm-slack-check.sh resolve`) and a message of that same thread from its `check: slack follow-up <reply ts> to request <ts>` wake (`to request <ts>@<member id>` for the second person's follow-up, answered with --thread <ts>@<member id> --to <reply ts>), then run bin/fm-slack-reply.sh --thread <request ts> --to <message ts> with the answer on standard input, or bin/fm-slack-read.sh --thread <request ts> --message <message ts>; for source_not_bound run bin/fm-captain-hold.sh bind slack-dm; for dm_user_changed or stored_channel_not_owner_dm follow the retarget order in bin/fm-slack-check.sh --help",
       "budget": 1,
       "test": "tests/fm-slack-reply.test.sh",
       "tier": "C",
       "harm": "irreversible",
-      "layer_note": "added by the Slack thread-reply change; deny without a guard event: the command exits non-zero with slack: refused: <reason> (unknown_request_thread, unknown_reply_target, not_an_owner_message, message_not_found, invalid_message_ts, empty_answer, answer_too_long, invalid_arguments, source_not_bound, dm_not_prepared, stored_channel_not_owner_dm, dm_user_changed or a configuration refusal) and posts or prints nothing; without the guard an answer could land outside the request's thread or in a conversation that is not the owner's DM, and a stranger's or bot's text could reach Firstmate as if it were the owner's; tests/fm_slack_reply_test.py ReplyPostTest, ReadTest and SafetyTest and tests/fm-slack-reply.test.sh REPLY-2 and REPLY-9 prove each refusal and the legitimate control beside it"
+      "layer_note": "added by the Slack thread-reply change; deny without a guard event: the command exits non-zero with slack: refused: <reason> (unknown_request_thread, unknown_reply_target, not_an_owner_message, message_not_found, invalid_message_ts, empty_answer, answer_too_long, invalid_arguments, source_not_bound, dm_not_prepared, stored_channel_not_owner_dm, stored_channel_not_second_dm, target_is_not_a_DM, their_post_unrecorded, reply_outcome_unknown, invalid_reply_attempts, dm_user_changed or a configuration refusal) and posts or prints nothing; an owner reply whose response was lost and whose marker is not visible may be posted again, while a second-person reply is recorded before its send and, once Slack accepts it, by its ts, so a repeat returns that ts and an unknown outcome is refused as reply_outcome_unknown and never resent; and the poll's acknowledgement and intake read of the second person's DM fail the same proof as one second_window_failed row per episode, never raised, with nothing posted or read there; second_dm_not_prepared is second_channel's own defence in depth, because a key with no window is refused first as unknown_request_thread; without the guard an answer could land outside the request's thread or in a conversation that is not the owner's DM, and a stranger's or bot's text could reach Firstmate as if it were the owner's; tests/fm_slack_reply_test.py ReplyPostTest, ReadTest, SafetyTest, SecondPersonReplyTest and SecondPersonFollowUpTest, tests/fm_slack_watch_test.py SecondPersonTest, Invariant1Boundary and Invariant2Identity, and tests/fm-slack-reply.test.sh REPLY-2 and REPLY-9 prove each refusal and the legitimate control beside it"
     },
     {
       "id": "pipeline-start-unreadable-source",
@@ -7548,17 +7805,21 @@
         {
           "file": "bin/fm-cpu-pass.py",
           "match": "pipeline-start refused: %s"
+        },
+        {
+          "file": "bin/fm-cpu-pass.sh",
+          "match": "needs python3 to judge and admit a fresh start"
         }
       ],
       "invariant": "a Firstmate-driven fresh no-mistakes start never launches without a readable run database and CPU count",
       "layer": "runtime-block",
       "source": "the pool directory's pipeline-start.lock and waiter files, the runs rows of ~/.no-mistakes/state.sqlite opened read-only, and the native CPU count, read by cmd_pipeline_start in bin/fm-cpu-pass.py",
-      "trigger": "bin/fm-cpu-pass.sh pipeline-start, directly or through bin/fm-duration.py run on a fresh no-mistakes start, cannot use its pool directory or waiter files, cannot read the state database, or cannot read a positive CPU count before it launches the command",
+      "trigger": "bin/fm-cpu-pass.sh pipeline-start, directly or through bin/fm-duration.py run or bin/fm-mem-guard.sh run on a fresh no-mistakes start, cannot use its pool directory or waiter files, cannot open the state database at all (missing, unreadable or not SQLite), or cannot read a positive CPU count before it launches the command; a failed read of a state database that opens, such as a locked one, waits with a named reason and is not this refusal",
       "decision": "deny",
       "fail_direction": "closed",
-      "remedy": "repair the source the error line names, then issue the same fresh start again: python3 bin/fm-duration.py run <key> -- no-mistakes axi run <inputs>",
+      "remedy": "repair the source the error line names, then issue the same fresh start again the same way: python3 bin/fm-duration.py run <key> -- no-mistakes axi run <inputs>, or bin/fm-mem-guard.sh run -- no-mistakes axi run <inputs>",
       "budget": 1,
-      "telemetry": "state/guard-events.jsonl",
+      "telemetry": "stderr",
       "test": "tests/fm-cpu-pass.test.sh",
       "tier": "C",
       "harm": "reversible",
@@ -7569,6 +7830,75 @@
       "instrumented": false,
       "status": "active",
       "layer_note": "deny without a guard event: the refusal exits 125 with the reason on stderr and never launches the command, so no run or start lock is left; a start that sees headroom used up waits in the queue and is not this refusal; tests/fm-cpu-pass.test.sh runs tests/fm-cpu-pass-admission.py, which proves the 125 exit with no start on a missing database and a garbage database, and proves the admitted start on readable sources; an unreadable memory or process observation does not refuse but pauses the start (pause-only backstop, proved in the same fixtures)"
+    },
+    {
+      "id": "launch-gate-capacity-before-agent",
+      "version": "1",
+      "owner": "bin/fm-cpu-pass.py",
+      "sites": [
+        {
+          "file": "bin/fm-cpu-pass.py",
+          "match": "launch-gate refused: %s: %s; %s; next action: %s"
+        },
+        {
+          "file": "bin/fm-cpu-pass.py",
+          "match": "launch-gate refused: gate error: %s; %s; next action:"
+        },
+        {
+          "file": "bin/fm-cpu-pass.py",
+          "match": "refuse_visibly(text, \"launch-gate-\"",
+          "count": 2
+        }
+      ],
+      "invariant": "a no-mistakes CI fix agent launched through the gate starts only after the pipeline-start rule admits one more active run for its run",
+      "layer": "runtime-block",
+      "source": "the launch's working directory mapped to runs.worktree_dir and its open step in ~/.no-mistakes/state.sqlite opened read-only, the pipeline-start rule's memory and process reading, agent_timeout in ~/.no-mistakes/config.yaml and completed step ci agent_invocations durations, read by cmd_launch_gate in bin/fm-cpu-pass.py",
+      "trigger": "bin/fm-cpu-pass.sh launch-gate, the agent launcher's final exec, cannot map its directory to exactly one run, cannot read the run database, cannot establish the run's open step (step not established), cannot record the attempt before its agent runs (process facts unreadable), cannot write a first hold's wake (hold line not recorded), or finds no fit within its hold bound for a ci launch or any launch of a run that is not counted",
+      "decision": "deny",
+      "fail_direction": "closed",
+      "remedy": "repair the cause the refusal line names (for a hold bound, wait until capacity returns), then answer the run's parked CI decision with no-mistakes axi respond --action fix, or, for a run that is not counted and failed with its launch, start that run again; its next launch enters bin/fm-cpu-pass.sh launch-gate again",
+      "budget": 3,
+      "telemetry": "state/.wake-queue; a wake written while the queue lock is busy waits in state/.wake-spill.<seq> until the next append to that queue, or the watcher's next start, replays it",
+      "test": "tests/fm-cpu-pass.test.sh",
+      "tier": "C",
+      "harm": "reversible",
+      "proxy": false,
+      "proxy_reason": "",
+      "precheck_gap": "",
+      "exemptions": [],
+      "instrumented": false,
+      "status": "active",
+      "layer_note": "deny without a guard event: the refusal exits 75 with one line naming the cause and the next action and never starts the agent; for a counted run at its ci step the daemon logs it as warning: CI fix failed, spends one auto_fix.ci attempt and parks the CI findings as an ask-user decision after the last one, while a run that is not counted fails with its launch; each refusal, first hold and admission after a hold appends a launch-gate check wake to the root home's queue; a launch that waits for capacity inside its bound is a hold, not this refusal; the rule it asks charges one R beside its demand for each run created after activation whose launch history is not shown complete, where activation is the pool's gate-activation.json (written once by bin/fm-cpu-pass.sh activate), and charges a run created before activation max(demand, R) until it leaves the census; tests/fm-cpu-pass-gate.py proves the three mapping refusals, the bound refusal and the absence of the daemon's retry phrases; the gate protects nothing until the captain approves the one launcher line and the activation step follows it"
+    },
+    {
+      "id": "gate-activation-once",
+      "version": "1",
+      "owner": "bin/fm-cpu-pass.py",
+      "sites": [
+        {
+          "file": "bin/fm-cpu-pass.py",
+          "match": "activate refused: %s; no record written"
+        }
+      ],
+      "invariant": "the pool's gate activation record is written once, never replaced or moved later, from a readable gate file, and never while a waiter of the earlier engine is queued",
+      "layer": "runtime-block",
+      "source": "the pool directory's gate-activation.json and pipeline-waiter entries and the gate file named by --gate, read by cmd_activate in bin/fm-cpu-pass.py",
+      "trigger": "bin/fm-cpu-pass.sh activate finds the activation record already present, cannot read the gate file, cannot read the pool's waiters, or finds a live waiter with no pid (one the earlier engine wrote)",
+      "decision": "deny",
+      "fail_direction": "closed",
+      "remedy": "for an existing record do nothing (activation is already done); otherwise repair the cause the line names, or have the waiter's owner re-issue that start, then run bin/fm-cpu-pass.sh activate --gate <the gate file the launcher line names> again",
+      "budget": 1,
+      "telemetry": "stderr",
+      "test": "tests/fm-cpu-pass.test.sh",
+      "tier": "C",
+      "harm": "reversible",
+      "proxy": false,
+      "proxy_reason": "",
+      "precheck_gap": "",
+      "exemptions": [],
+      "instrumented": false,
+      "status": "active",
+      "layer_note": "deny without a guard event: the refusal exits 1 with one line naming the reason and writes nothing; the record is published by a hard link that never replaces an existing record; tests/fm-cpu-pass.test.sh runs tests/fm-cpu-pass-attribution.py, which proves the written record, the second activation that leaves the first byte-identical, and the unreadable-gate and earlier-engine-waiter refusals with no record"
     },
     {
       "id": "github-accounting-foreign-database",
@@ -7891,6 +8221,44 @@
       "layer_note": "nothing is closed on a refusal; an unreachable or unreadable home stops the close with a deny event that marks source_ok false; an allow event records each pass"
     },
     {
+      "id": "teardown-by-path",
+      "version": "1",
+      "owner": "bin/fm-teardown-nested-lib.sh",
+      "invariant": "A nested worktree that no task record names is removed by path only when the ownership, process, cleanliness and landing proofs of the ordinary foreign-copy release all hold, and the held-task exception its bundle route takes is judged again, row by row, where it is granted.",
+      "layer": "runtime-block",
+      "source": "the copy's registration in its project clone or Treehouse slot, the task records and slot claims of every local home, the projects folder, the process table and the ps read of a creation lock's launcher, the copy's Git status and ignored files, locks, registered worktrees and any other Git repository inside it (a nested clone, another project's worktree or a bare repository not held as tracked, unmodified content), the landed-work and recorded-bundle proofs, and the open captain-held rows, as teardown_by_path_run reads them",
+      "trigger": "teardown --copy <path> refuses when the path is not exactly a registered nested worktree of this home or a registration list or the projects folder cannot be read, a live record or slot claim names it (a claim naming its own record id included), a process holds it as cwd or open file or the scan cannot run, it is dirty, locked by anything but Vernant's creation lock or by that lock with a launcher ps does not prove gone, holds another registered worktree, any other Git repository (a nested clone, another project's worktree or a bare repository whose files are not all tracked and unmodified) or an ignored file that exists nowhere else outside .claude and .opencode (which the removal preserves whole), its HEAD is neither landed nor held by a verified bundle with the captain's call filed, the audit record or the preserve cannot be written, or another run holds the path",
+      "decision": "deny",
+      "fail_direction": "closed",
+      "remedy": "Keep the copy; fix what the refusal names (end the process, land or bundle the commits, file the printed bin/fm-captain-hold.sh call), then rerun FM_HOME=<home> bash bin/fm-teardown.sh --copy <path>; the entry takes no --force.",
+      "budget": 1,
+      "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
+      "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
+      "test": "tests/fm-teardown-by-path.test.sh, tests/fm-teardown-by-path-edge.test.sh, tests/fm-teardown-by-path-audit.test.sh",
+      "tier": "B",
+      "harm": "irreversible",
+      "proxy": false,
+      "proxy_reason": "",
+      "precheck_gap": "",
+      "exemptions": [],
+      "instrumented": false,
+      "status": "active",
+      "sites": [
+        {
+          "file": "bin/fm-teardown-nested-lib.sh",
+          "match": "echo \"REFUSED: $1; nothing was removed.\" >&2"
+        },
+        {
+          "file": "bin/fm-teardown-nested-lib.sh",
+          "match": "teardown_by_path_refuse \"$TEARDOWN_BY_PATH_WHY\""
+        },
+        {
+          "file": "bin/fm-teardown-nested-lib.sh",
+          "match": "teardown_refuse_copy \"$TEARDOWN_FOREIGN_RULE\" \"copy $copy is not removed: $TEARDOWN_FOREIGN_WHY.\" \"$copy\""
+        }
+      ]
+    },
+    {
       "id": "home-state-write",
       "version": "1",
       "owner": "bin/fm-home-write.py",
@@ -7977,6 +8345,44 @@
       "exemptions": [],
       "instrumented": false,
       "status": "active"
+    },
+    {
+      "id": "main-checkout-commit",
+      "version": "1",
+      "owner": "bin/fm-main-checkout-hook.sh",
+      "emitters": [
+        "bin/fm-main-checkout-hook.sh"
+      ],
+      "invariant": "Direct commits or merges never land in a repository's primary checkout when the managed hook is installed.",
+      "layer": "runtime-block",
+      "source": "git rev-parse --path-format=absolute --git-dir and --git-common-dir physical path comparison, plus hook marker inspection and git rev-parse --path-format=absolute --git-path hooks on install/remove/status",
+      "trigger": "git invokes the installed pre-commit or pre-merge-commit hook in the primary checkout without FM_ALLOW_MAIN_COMMIT=1, or worktree identity cannot be resolved, or the hook's guard script is missing, or install/remove encounters an unmanaged or symlinked hook, a core.hooksPath that redirects hooks away from the common dir, or (install only) a linked-worktree copy with no executable primary-checkout copy",
+      "decision": "deny",
+      "fail_direction": "closed",
+      "remedy": "Commit from an isolated worktree via bin/fm-spawn.sh or treehouse get --base main -b fm/<topic>, or pass FM_ALLOW_MAIN_COMMIT=1 for an emergency primary-checkout commit.",
+      "budget": 1,
+      "budget_reason": "One refusal per attempted primary-checkout commit or merge; clearing requires switching to a linked worktree or explicitly setting FM_ALLOW_MAIN_COMMIT=1.",
+      "telemetry": "state/guard-events.jsonl; one main-checkout-commit event per check decision with guard, decision, source_ok, and override.",
+      "test": "tests/fm-main-checkout-hook.test.sh",
+      "tier": "C",
+      "harm": "reversible",
+      "proxy": false,
+      "proxy_reason": "",
+      "precheck_gap": "",
+      "exemptions": [],
+      "instrumented": true,
+      "status": "active",
+      "sites": [
+        {
+          "file": "bin/fm-main-checkout-hook.sh",
+          "match": "fm-main-checkout-hook: refused:",
+          "count": 15
+        },
+        {
+          "file": "bin/fm-main-checkout-hook.sh",
+          "match": "fm-guard-event.sh\" main-checkout-commit"
+        }
+      ]
     }
   ],
   "excluded": [
