@@ -3255,6 +3255,37 @@ test_real_lsof_sees_a_process_inside_a_copy_with_an_escaped_name() {
   pass "the host's own lsof finds a process inside a copy whose name lsof escapes"
 }
 
+# Decoded tabs and newlines in lsof names must not truncate paths or split process-table rows.
+test_lsof_control_chars_preserve_process_table_boundaries() {
+  local copy got_tab got_nl
+  make_world lsof-ctrl
+  add_copy busy
+  copy=$(copy_path busy)
+  cat > "$FAKEBIN/lsof" <<EOF
+#!/usr/bin/env bash
+printf '%s\n' 'p11111' "n/tmp/other\\n\\t$copy" 'p22222' "n$copy"
+EOF
+  chmod +x "$FAKEBIN/lsof"
+  run_sweep --apply
+  [ "$RC" = 0 ] || fail "apply with newline-escaped lsof row failed ($RC): $OUT"
+  assert_class busy HELD-LIVE-TASK
+  assert_contains "$OUT" "process 22222 is running inside it" "newline-escaped row masked genuine holder"
+  assert_present "$copy" "apply removed a copy held by process 22222"
+  got_tab=$(bash -eu -c '
+    eval "$(sed -n "/^fm_lsof_name_to()/,/^}/p" "$1")"
+    eval "$(sed -n "/^PROC_PIDS=/,/^}/p" "$2")"
+    eval "$(sed -n "/^process_inside()/,/^}/p" "$2")"
+    lsof() { printf "%s\n" p11111 "n/tmp/other\n\t/tmp/work\tcopy" p33333 "n/tmp/work\tcopy/sub" p44444 "n/tmp/line\ncopy/sub"; }
+    scan_processes
+    printf "%s:%s\n" "$(process_inside $'\''/tmp/work\tcopy'\'')" "$(process_inside $'\''/tmp/line\ncopy'\'')"
+  ' _ "$ROOT/bin/fm-teardown-nested-lib.sh" "$SWEEP")
+  got_nl=${got_tab#*:}
+  got_tab=${got_tab%%:*}
+  assert_equals "33333" "$got_tab" "tab in decoded lsof path was truncated"
+  assert_equals "44444" "$got_nl" "newline in decoded lsof path split the record"
+  pass "decoded tabs and newlines in lsof paths preserve process-table record boundaries"
+}
+
 test_arm_and_disarm_bind_the_check() {
   local out
   make_world arm
@@ -3386,6 +3417,7 @@ test_check_never_removes
 test_bad_config_is_refused
 test_real_lsof_sees_a_process_inside_a_copy
 test_real_lsof_sees_a_process_inside_a_copy_with_an_escaped_name
+test_lsof_control_chars_preserve_process_table_boundaries
 test_arm_and_disarm_bind_the_check
 test_help_and_bad_calls
 pass "fm-copy-sweep"
