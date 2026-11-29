@@ -48,8 +48,7 @@ A recorded provider, matched exactly as a canonical family name or a Zhipu
 route name, can resolve an otherwise unknown model alias, except that a Zhipu
 provider fills zhipu only for an empty model and no provider fills a
 malformed, non-ASCII or non-GLM id with a glm, zhipu, zai or z-ai segment;
-conflicting
-provider/model families are unreadable unknown. An invocation that records no
+conflicting provider/model families are unreadable unknown. An invocation that records no
 model and no provider is absent unknown unless its agent is exactly claude. Every invocation counts, including
 cancelled and errored ones. An invocation with an empty model takes a family
 from its agent only when the agent is exactly claude (anthropic); any other
