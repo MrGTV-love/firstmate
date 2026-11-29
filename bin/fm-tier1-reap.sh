@@ -561,13 +561,33 @@ process_candidate_group() { # <bucket> <age-hours> <entry>...
     return 0
   fi
   if [ "$APPLY" -eq 1 ]; then
-    local c
-    for c in "${canons[@]}"; do
-      if ! recheck_live_before_remove "$c"; then
-        reason=$CANDIDATE_REASON
-        break
+    # Take ONE fresh ps + lsof snapshot for the whole group and check every
+    # member against it so an interleaving open on an earlier member is caught.
+    refresh_ps_snapshot
+    if [ "$PS_OK" -ne 1 ]; then
+      reason=ps-failed
+    else
+      local c
+      for c in "${canons[@]}"; do
+        if ps_matches_path_exact "$c"; then
+          reason=active-ps
+          break
+        fi
+      done
+    fi
+    if [ -z "$reason" ]; then
+      refresh_lsof_snapshot
+      if [ "$LSOF_OK" -ne 1 ]; then
+        reason=lsof-failed
+      else
+        for c in "${canons[@]}"; do
+          if lsof_matches_path_exact "$c"; then
+            reason=open-handle
+            break
+          fi
+        done
       fi
-    done
+    fi
     if [ -n "$reason" ]; then
       for m in "${members[@]}"; do
         printf 'kept %s %s reason=%s\n' "$bucket" "$m" "$reason"
@@ -604,29 +624,16 @@ scan_bucket() { # <bucket>
   local bucket=$1 root age_hours entry child base uv_bin canon_root stem sibling
   if [ "$bucket" = uv-cache ]; then
     root=$UV_CACHE_EFF
+    age_hours=${MIN_AGE_OVERRIDE:-48}
     [ -d "$root" ] && [ ! -L "$root" ] || return 0
-    if ! canon_root=$(canon_dir "$root") || is_under_protected_root "$canon_root" || is_under_protected_root "$root"; then
-      printf 'kept uv-cache %s reason=protected-root\n' "$root"
+    # Enforce EVERY safety invariant on the uv cache root (protected root,
+    # operational/daemon/sqlite/git/special files, active meta, age floor,
+    # ps, and lsof) before delegating to uv's own lock-coordinated pruner.
+    if ! check_candidate_eligible uv-cache "$root" "$age_hours"; then
+      printf 'kept uv-cache %s reason=%s\n' "$root" "$CANDIDATE_REASON"
       return 0
     fi
-    ensure_ps_snapshot
-    if [ "$PS_OK" -ne 1 ]; then
-      printf 'kept uv-cache %s reason=ps-failed\n' "$root"
-      return 0
-    fi
-    if ps_matches_path_exact "$canon_root"; then
-      printf 'kept uv-cache %s reason=active-ps\n' "$root"
-      return 0
-    fi
-    ensure_lsof_snapshot
-    if [ "$LSOF_OK" -ne 1 ]; then
-      printf 'kept uv-cache %s reason=lsof-failed\n' "$root"
-      return 0
-    fi
-    if lsof_matches_path_exact "$canon_root"; then
-      printf 'kept uv-cache %s reason=open-handle\n' "$root"
-      return 0
-    fi
+    canon_root=$CANDIDATE_CANON
     uv_bin=${FM_TIER1_UV_BIN:-uv}
     if ! command -v "$uv_bin" >/dev/null 2>&1; then
       printf 'kept uv-cache %s reason=uv-unavailable\n' "$root"

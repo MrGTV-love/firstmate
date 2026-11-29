@@ -105,6 +105,9 @@ test_dry_run_and_apply_across_all_buckets() {
   set_age_hours "$w/graft/projects/dead-wt/index.bin" 60
   set_age_hours "$w/graft/projects/dead-wt" 60
 
+  # Age the uv cache root past 48h so coordinated prune is eligible.
+  set_age_hours "$w/uv" 60
+
   mkdir -p "$w/go-build/ab"
   printf 'x\n' > "$w/go-build/ab/obj"
   set_age_hours "$w/go-build/ab/obj" 60
@@ -304,8 +307,9 @@ test_fail_closed_on_ps_lsof_and_invalid_age() {
   assert_present "$w/tmp/claude-999/eligible" "failing lsof still removed entry"
   assert_contains "$out" "reason=lsof-failed" "failing lsof did not report lsof-failed"
 
-  # uv-cache respects protected-root and failing ps checks before invoking uv.
+  # uv-cache respects protected-root, age floor, operational-record, and failing ps.
   mkdir -p "$w/home/data/uv-inside-data"
+  set_age_hours "$w/home/data/uv-inside-data" 72
   rc=0
   out=$(FM_HOME="$w/home" FM_STATE_OVERRIDE="$w/home/state" FM_DATA_OVERRIDE="$w/home/data" \
     FM_TIER1_UV_CACHE="$w/home/data/uv-inside-data" FM_TIER1_UV_BIN="$w/bin/uv" FM_TEST_UV_LOG="$w/uv-prot.log" \
@@ -315,12 +319,31 @@ test_fail_closed_on_ps_lsof_and_invalid_age() {
   assert_contains "$out" "kept uv-cache $w/home/data/uv-inside-data reason=protected-root" "uv-cache did not enforce protected-root"
   assert_absent "$w/uv-prot.log" "uv cache prune ran on a protected root"
 
+  # Young uv-cache (freshly touched) must NOT be pruned.
+  rc=0
+  out=$(run_reap "$w" "printf 'init\n'" "printf 'n/unrelated\n'" --bucket uv-cache --apply) || rc=$?
+  expect_code 0 "$rc" "young uv-cache check failed: $out"
+  assert_contains "$out" "kept uv-cache $w/uv reason=young-or-unreadable" "young uv-cache was not kept"
+  assert_absent "$w/uv.log" "uv cache prune ran on young cache"
+
+  # Aged uv-cache holding a decision-* record must NOT be pruned.
+  printf 'keep\n' > "$w/uv/decision-1.md"
+  set_age_hours "$w/uv/decision-1.md" 72
+  set_age_hours "$w/uv" 72
+  rc=0
+  out=$(run_reap "$w" "printf 'init\n'" "printf 'n/unrelated\n'" --bucket uv-cache --apply) || rc=$?
+  expect_code 0 "$rc" "uv operational-record check failed: $out"
+  assert_contains "$out" "kept uv-cache $w/uv reason=operational-record" "uv-cache with decision-* record was not kept"
+  assert_absent "$w/uv.log" "uv cache prune ran on cache with operational record"
+  rm -f "$w/uv/decision-1.md"
+  set_age_hours "$w/uv" 72
+
   rc=0
   out=$(run_reap "$w" "exit 1" "printf 'n/unrelated\n'" --bucket uv-cache --apply) || rc=$?
   expect_code 3 "$rc" "failing ps on uv-cache must exit 3: $out"
   assert_contains "$out" "kept uv-cache $w/uv reason=ps-failed" "uv-cache did not fail closed on ps failure"
   assert_absent "$w/uv.log" "uv cache prune ran despite failing ps"
-  pass "invalid age floors exit 2 and failing ps/lsof/protected-root fail closed for all buckets including uv-cache"
+  pass "invalid age floors exit 2 and failing ps/lsof/protected-root/age/record fail closed for all buckets including uv-cache"
 }
 
 tier1_reap_test_cases=(
