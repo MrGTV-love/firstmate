@@ -2,8 +2,9 @@
 # Behavior tests for bin/fm-tier1-reap.sh (bounded retention for remaining Tier 1
 # leak buckets) and every hard safety invariant: age floor (including macOS find
 # -mmin rounding boundary), exact-path-boundary ps matching, mid-run ps/lsof
-# re-verification, active state/*.meta (including local secondmates), socket/daemon/
-# nested-symlink protection, live WAL SQLite DB (*.sqlite*) protection, operational
+# re-verification, active state/*.meta and *.omp-session.json records from every
+# local home (including runs from a secondmate home), fail-closed record loading,
+# socket/daemon/nested-symlink protection, live WAL SQLite DB (*.sqlite*) protection, operational
 # markdown/record and enclosing protected-root protection, real-layout per-project
 # OMP session retention, advisory-only uv cache reporting, and fail-closed ps/lsof.
 set -u
@@ -430,11 +431,102 @@ test_fail_closed_on_ps_lsof_and_invalid_age() {
   pass "invalid age floors exit 2 and failing ps/lsof fail closed with exit 3"
 }
 
+test_record_loading_fails_closed_and_spans_local_homes() {
+  local w out rc=0 mode p p_slug sib_slug sess
+  local -a args
+  w=$(make_world records)
+  mkdir -p "$w/tmp/claude-999/eligible"
+  set_age_hours "$w/tmp/claude-999/eligible" 48
+
+  # A home without a state dir (a task worktree with no FM_HOME) refuses in
+  # both modes, removes nothing, and does not create the state dir.
+  mkdir -p "$w/bare-home"
+  for mode in dry-run --apply; do
+    args=(--bucket claude-tmp)
+    [ "$mode" = dry-run ] || args+=("$mode")
+    rc=0
+    out=$(FM_HOME="$w/bare-home" FM_TIER1_UID=999 FM_TIER1_TMPDIR="$w/tmp" \
+      FM_TIER1_PS_CMD="printf 'init\n'" FM_TIER1_LSOF_CMD="printf 'n/unrelated\n'" \
+      bash "$REAP" "${args[@]}" 2>&1) || rc=$?
+    expect_code 2 "$rc" "missing state dir must exit 2 (mode $mode): $out"
+    assert_not_contains "$out" "would-remove" "missing state dir still listed candidates"
+  done
+  assert_present "$w/tmp/claude-999/eligible" "missing state dir still removed an entry"
+  assert_absent "$w/bare-home/state" "refused run created the state dir"
+
+  # A run from a local secondmate home loads the primary's and a sibling
+  # secondmate's records through the parent binding.
+  mkdir -p "$w/sm-a/state" "$w/sm-a/data" "$w/sm-b/state" "$w/p-wt" "$w/b-wt"
+  printf 'sm-a\n' > "$w/sm-a/.fm-secondmate-home"
+  printf 'schema=fm-secondmate-parent.v1\nroute=local\nparent_home=%s\n' \
+    "$(cd "$w/home" && pwd -P)" > "$w/sm-a/.fm-secondmate-parent"
+  {
+    printf -- '- sm-a - mate a (home: %s; scope: a; projects: p1; added 2026-11-01)\n' "$w/sm-a"
+    printf -- '- sm-b - mate b (home: %s; scope: b; projects: p1; added 2026-11-01)\n' "$w/sm-b"
+  } > "$w/home/data/secondmates.md"
+  printf 'worktree=%s\n' "$w/p-wt" > "$w/home/state/p-task.meta"
+  printf 'worktree=%s\n' "$w/b-wt" > "$w/sm-b/state/b-task.meta"
+  p_slug=$(printf '%s' "$w/p-wt" | tr -c 'A-Za-z0-9' '-')
+  sib_slug=$(printf '%s' "$w/b-wt" | tr -c 'A-Za-z0-9' '-')
+  mkdir -p "$w/tmp/claude-999/$p_slug" "$w/tmp/claude-999/$sib_slug"
+  set_age_hours "$w/tmp/claude-999/$p_slug" 48
+  set_age_hours "$w/tmp/claude-999/$sib_slug" 48
+  rc=0
+  out=$(FM_HOME="$w/sm-a" FM_TIER1_UID=999 FM_TIER1_TMPDIR="$w/tmp" \
+    FM_TIER1_PS_CMD="printf 'init\n'" FM_TIER1_LSOF_CMD="printf 'n/unrelated\n'" \
+    bash "$REAP" --bucket claude-tmp --apply 2>&1) || rc=$?
+  expect_code 0 "$rc" "secondmate-home run failed: $out"
+  assert_contains "$out" "kept claude-tmp $w/tmp/claude-999/$p_slug reason=active-meta" "secondmate-home run did not protect the primary's task"
+  assert_contains "$out" "kept claude-tmp $w/tmp/claude-999/$sib_slug reason=active-meta" "secondmate-home run did not protect a sibling secondmate's task"
+  assert_absent "$w/tmp/claude-999/eligible" "secondmate-home run did not remove an inactive entry"
+
+  # A secondmate home without a parent binding refuses.
+  mkdir -p "$w/tmp/claude-999/eligible"
+  set_age_hours "$w/tmp/claude-999/eligible" 48
+  rm -f "$w/sm-a/.fm-secondmate-parent"
+  rc=0
+  out=$(FM_HOME="$w/sm-a" FM_TIER1_UID=999 FM_TIER1_TMPDIR="$w/tmp" \
+    FM_TIER1_PS_CMD="printf 'init\n'" FM_TIER1_LSOF_CMD="printf 'n/unrelated\n'" \
+    bash "$REAP" --bucket claude-tmp --apply 2>&1) || rc=$?
+  expect_code 2 "$rc" "secondmate home without a parent binding must exit 2: $out"
+  assert_present "$w/tmp/claude-999/eligible" "unbound secondmate home still removed an entry"
+
+  # An OMP session record protects its whole aged session group; an
+  # unrecorded aged group in the same project is still removed.
+  sess="$w/omp/agent/sessions/proj"
+  mkdir -p "$sess/kept" "$sess/gone"
+  printf 'x\n' > "$sess/kept.jsonl"
+  printf 'x\n' > "$sess/gone.jsonl"
+  : > "$sess/.kept.jsonl.lock.os"
+  for p in kept.jsonl kept .kept.jsonl.lock.os gone.jsonl gone; do
+    set_age_hours "$sess/$p" 200
+  done
+  printf '{"version":1,"task_session_file":"%s","current_session_file":"%s"}\n' \
+    "$sess/kept.jsonl" "$sess/kept.jsonl" > "$w/home/state/p-task.omp-session.json"
+  rc=0
+  out=$(run_reap "$w" "printf 'init\n'" "printf 'n/unrelated\n'" --bucket omp-sessions --apply) || rc=$?
+  expect_code 0 "$rc" "OMP record run failed: $out"
+  assert_contains "$out" "kept omp-sessions $sess/kept.jsonl reason=active-meta" "recorded OMP session was not kept"
+  assert_present "$sess/kept" "recorded OMP session dir was removed"
+  assert_present "$sess/.kept.jsonl.lock.os" "recorded OMP session lock was removed"
+  assert_absent "$sess/gone.jsonl" "unrecorded aged OMP session was not removed"
+  assert_absent "$sess/gone" "unrecorded aged OMP session dir was not removed"
+
+  # An unparseable OMP session record refuses and removes nothing.
+  printf 'not json\n' > "$w/home/state/p-task.omp-session.json"
+  rc=0
+  out=$(run_reap "$w" "printf 'init\n'" "printf 'n/unrelated\n'" --bucket claude-tmp --apply) || rc=$?
+  expect_code 2 "$rc" "unparseable OMP session record must exit 2: $out"
+  assert_present "$w/tmp/claude-999/eligible" "unparseable OMP record still removed an entry"
+  pass "record loading fails closed and spans the primary, sibling secondmates, and OMP session records"
+}
+
 tier1_reap_test_cases=(
 test_dry_run_and_apply_across_all_buckets
 test_exact_path_boundary_ps_and_mid_run_lsof_recheck
 test_active_meta_secondmate_and_hard_safety_invariants
 test_fail_closed_on_ps_lsof_and_invalid_age
+test_record_loading_fails_closed_and_spans_local_homes
 )
 
 fm_test_run_cases "${tier1_reap_test_cases[@]}" -- "$@"

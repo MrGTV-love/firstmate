@@ -39,9 +39,16 @@
 #   7. Live WAL SQLite databases (`*.db`, `*.db-wal`, `*.db-shm`, `*.db-journal`,
 #      `*.sqlite*`, `judgment-cache.db*`) at top level or inside a candidate are
 #      kept (`sqlite-db`).
-#   8. Active `state/*.meta` records (in `$FM_HOME/state` and local secondmate
-#      homes listed in `$FM_HOME/data/secondmates.md`) protect active worktrees,
-#      tasktmp dirs, Claude project slugs, and Claude session IDs (`active-meta`).
+#   8. Active `state/*.meta` records protect active worktrees, tasktmp dirs,
+#      Claude project slugs, and Claude session IDs, and `state/*.omp-session.json`
+#      records protect their `task_session_file` and `current_session_file`
+#      (`active-meta`). Records load from every local Firstmate home on this
+#      machine: the local root home reached through `.fm-secondmate-parent`
+#      bindings and every local secondmate registered below it
+#      (fm_local_firstmate_state_dirs in bin/fm-wake-lib.sh). A missing
+#      `$FM_HOME/state`, a secondmate home without a parent binding, an
+#      unresolvable home tree, an unreadable `.meta`, or an unparseable
+#      `.omp-session.json` refuses the whole run with exit 2.
 #   9. Deep mtime age floor: nothing at or under the candidate may have an mtime
 #      newer than the bucket age floor; a failed find keeps it (`young-or-unreadable`).
 #  10. Exact-path-boundary `ps` check (not substring match, so a shorter sibling
@@ -71,7 +78,7 @@
 #
 # Exit status:
 #   0  Completed cleanly (all candidates decided).
-#   2  Invalid arguments.
+#   2  Invalid arguments, or active task records cannot be loaded (see invariant 8).
 #   3  Process (`ps`) or open-handle (`lsof`) inspection failed; nothing unsafe removed.
 #
 # Regression coverage: tests/fm-tier1-reap.test.sh.
@@ -80,8 +87,6 @@ set -u
 usage() { sed -n '2,/^set -u$/p' "${BASH_SOURCE[0]}" | sed '$d; s/^# \{0,1\}//'; }
 
 SCRIPT_DIR=$(CDPATH='' cd -P -- "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
-# shellcheck source=bin/fm-secondmate-registry-lib.sh
-. "$SCRIPT_DIR/fm-secondmate-registry-lib.sh"
 FM_HOME_EFF=${FM_HOME:-$(CDPATH='' cd -P -- "$SCRIPT_DIR/.." && pwd -P)}
 STATE_DIR=${FM_STATE_OVERRIDE:-$FM_HOME_EFF/state}
 DATA_DIR=${FM_DATA_OVERRIDE:-$FM_HOME_EFF/data}
@@ -150,6 +155,23 @@ else
   BUCKETS=("${ALL_BUCKETS[@]}")
 fi
 
+refuse_records() { # <reason>
+  echo "fm-tier1-reap: $1; refusing so active tasks stay protected (run from a Firstmate home or set FM_HOME)" >&2
+  exit 2
+}
+
+[ -d "$STATE_DIR" ] || refuse_records "state dir $STATE_DIR does not exist"
+if [ -e "$FM_HOME_EFF/.fm-secondmate-home" ] \
+    && ! { [ -e "$FM_HOME_EFF/.fm-secondmate-parent" ] || [ -L "$FM_HOME_EFF/.fm-secondmate-parent" ]; }; then
+  refuse_records "secondmate home $FM_HOME_EFF has no .fm-secondmate-parent binding to its parent home"
+fi
+FM_HOME=$FM_HOME_EFF
+STATE=$STATE_DIR
+# shellcheck source=bin/fm-secondmate-registry-lib.sh
+. "$SCRIPT_DIR/fm-secondmate-registry-lib.sh"
+# shellcheck source=bin/fm-wake-lib.sh
+. "$SCRIPT_DIR/fm-wake-lib.sh"
+
 canon_dir() { # <dir>
   (CDPATH='' cd -P -- "$1" 2>/dev/null && pwd -P)
 }
@@ -201,7 +223,7 @@ is_under_protected_root() { # <path>
   return 1
 }
 
-# Collect active meta state from this home and any local secondmate homes.
+# Collect active task records from every local Firstmate home on this machine.
 ACTIVE_PATHS=()
 ACTIVE_SLUGS=()
 ACTIVE_SESSIONS=()
@@ -211,10 +233,10 @@ claude_slug() { # <path>
 }
 
 collect_meta_dir() { # <state-dir>
-  local sdir=$1 meta key val cval
-  [ -d "$sdir" ] || return 0
+  local sdir=$1 meta rec key val cval vals
   for meta in "$sdir"/*.meta; do
-    [ -f "$meta" ] && [ ! -L "$meta" ] && [ -r "$meta" ] || continue
+    [ -f "$meta" ] && [ ! -L "$meta" ] || continue
+    [ -r "$meta" ] || refuse_records "cannot read active task record $meta"
     while IFS='=' read -r key val; do
       [ -n "$val" ] || continue
       case "$key" in
@@ -238,21 +260,25 @@ collect_meta_dir() { # <state-dir>
       esac
     done < "$meta"
   done
+  for rec in "$sdir"/*.omp-session.json; do
+    [ -f "$rec" ] && [ ! -L "$rec" ] || continue
+    vals=$(jq -r '.task_session_file, .current_session_file | strings' "$rec" 2>/dev/null) \
+      || refuse_records "cannot parse OMP session record $rec"
+    while IFS= read -r val; do
+      [ -n "$val" ] || continue
+      ACTIVE_PATHS+=("${val%/}")
+      if cval=$(canon_path "$val" 2>/dev/null); then
+        ACTIVE_PATHS+=("${cval%/}")
+      fi
+    done <<< "$vals"
+  done
 }
 
-collect_meta_dir "$STATE_DIR"
-if [ -f "$DATA_DIR/secondmates.md" ] && [ ! -L "$DATA_DIR/secondmates.md" ] && [ -r "$DATA_DIR/secondmates.md" ]; then
-  while IFS= read -r sm_line; do
-    if secondmate_registry_parse_line "$sm_line" && [ "$SECONDMATE_REGISTRY_REMOTE" -eq 0 ] && [ -n "$SECONDMATE_REGISTRY_HOME" ]; then
-      sm_home=$SECONDMATE_REGISTRY_HOME
-      case "$sm_home" in
-        \~) sm_home=$HOME ;;
-        \~/*) sm_home="$HOME/${sm_home#\~/}" ;;
-      esac
-      [ -d "$sm_home/state" ] && collect_meta_dir "$sm_home/state"
-    fi
-  done < "$DATA_DIR/secondmates.md"
-fi
+fm_local_firstmate_state_dirs "$STATE_DIR" \
+  || refuse_records "cannot resolve every local Firstmate home: $FM_LOCAL_FIRSTMATE_ERROR"
+for sdir in "${FM_LOCAL_FIRSTMATE_STATES[@]}"; do
+  collect_meta_dir "$sdir"
+done
 
 is_active_meta() { # <bucket> <entry-path> <entry-name>
   local bucket=$1 entry=$2 name=$3 p s
@@ -490,7 +516,7 @@ check_candidate_eligible() { # <bucket> <entry> <age-hours>
     CANDIDATE_REASON=lsof-failed; return 1
   fi
   if lsof_matches_path_exact "$canon"; then
-    CANDIDATE_REASON=open-handle; return 1
+    CANDIDATE_REASON='open-handle'; return 1
   fi
   return 0
 }
@@ -512,7 +538,7 @@ recheck_live_before_remove() { # <canon>
     CANDIDATE_REASON=lsof-failed; return 1
   fi
   if lsof_matches_path_exact "$1"; then
-    CANDIDATE_REASON=open-handle; return 1
+    CANDIDATE_REASON='open-handle'; return 1
   fi
   refresh_ps_snapshot
   if [ "$PS_OK" -ne 1 ]; then
@@ -597,7 +623,7 @@ process_candidate_group() { # <bucket> <age-hours> <entry>...
       else
         for c in "${canons[@]}"; do
           if lsof_matches_path_exact "$c"; then
-            reason=open-handle
+            reason='open-handle'
             break
           fi
         done
