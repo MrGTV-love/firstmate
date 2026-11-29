@@ -1,0 +1,10 @@
+BASE-2ab8b50: new-write 31.27s | same-text resend 0.39s | match handled 0007 38.51s | same body non-FAF 10.60s
+  new-write -> t1.inbox/1601.msg
+  resend -> t1.inbox/1601.msg
+  handled match -> t1.inbox/1602.msg
+  non-FAF same body -> t1.inbox/1603.msg
+TARGET-4da327a: new-write 1.39s | same-text resend 0.59s | match handled 0007 1.43s | same body non-FAF 0.74s
+  new-write -> t1.inbox/1601.msg
+  resend -> t1.inbox/1601.msg
+  handled match -> t1.inbox/1602.msg
+  non-FAF same body -> t1.inbox/1603.msg

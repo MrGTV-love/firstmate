@@ -1,0 +1,7 @@
+grep on PATH -> /tmp/fm-grepfail-state.ovaE/shim/grep; grep exit: 2
+deep handled exact match (rc=0) -> t1.inbox/handled/1555.msg
+fresh text (rc=0) -> t1.inbox/1601.msg
+unhandled records now in inbox root: 1 (expect 1)
+1601.msg
+handled
+/tmp/fm-grepfail.sh "$PWD"  0.82s user 1.32s system 86% cpu 2.473 total

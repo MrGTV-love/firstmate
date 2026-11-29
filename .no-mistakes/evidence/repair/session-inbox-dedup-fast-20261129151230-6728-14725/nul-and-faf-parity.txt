@@ -1,0 +1,10 @@
+BASE:
+body rc=0 bytes(hex)=61620063640a656e640a
+idempotent 'ab' vs NUL record -> t1.inbox/002.msg
+FAF header w/o trailing NL rc=0
+FAF only in body rc=1
+TARGET:
+body rc=0 bytes(hex)=61620063640a656e640a
+idempotent 'ab' vs NUL record -> t1.inbox/002.msg
+FAF header w/o trailing NL rc=0
+FAF only in body rc=1

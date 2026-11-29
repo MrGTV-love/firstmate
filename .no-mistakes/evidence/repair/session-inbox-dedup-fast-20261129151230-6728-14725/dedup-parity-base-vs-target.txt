@@ -1,0 +1,4 @@
+BASE 2ab8b50:
+fm-base.iTl9: deep-handled exact non-FAF -> t1.inbox/handled/1500.msg | FAF twin -> t1.inbox/1601.msg | blank-line body -> t1.inbox/handled/0900.msg | prefix-only 'tail 15' -> t1.inbox/handled/0015.msg | no trailing NL -> t1.inbox/1602.msg
+TARGET 4da327a:
+01M8MQK7481P9VN35F5ZFX1QP5: deep-handled exact non-FAF -> t1.inbox/handled/1500.msg | FAF twin -> t1.inbox/1601.msg | blank-line body -> t1.inbox/handled/0900.msg | prefix-only 'tail 15' -> t1.inbox/handled/0015.msg | no trailing NL -> t1.inbox/1602.msg
