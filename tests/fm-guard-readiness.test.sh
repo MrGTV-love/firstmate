@@ -468,6 +468,7 @@ PY
 
   # R7(d5b): a Verdict: FAIL inside a closed fence is excluded; an unclosed fence refuses
   make_ready_fixture r7-fenced-fail-excluded
+  # shellcheck disable=SC2016 # Backticks are literal Markdown.
   printf '\nExample:\n```text\nVerdict: FAIL\n```\n' >> "$REC/pre-code-check.md"
   set_mtime "$REC/pre-code-check.md" 1700000600; rc=0; out=$(run_gate --auto) || rc=$?
   expect_code 0 "$rc" "Verdict: FAIL inside a closed fence must be excluded: $out"
