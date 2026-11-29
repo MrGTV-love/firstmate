@@ -1306,8 +1306,9 @@ def cmd_train(home, repo_filter=None, prs_csv=None, max_members=5,
         print(json.dumps(out, indent=1) if as_json else "landing-loop train: no eligible PRs")
         return 0
     wt = worktree or first_meta.get("worktree", "")
-    if not wt or not os.path.isdir(wt) or run(["git", "-C", wt, "rev-parse", "--git-common-dir"], timeout=GIT_TIMEOUT).returncode != 0:
-        print(f"error: train worktree {wt or '(unset)'} is not a git repository; pass --worktree DIR", file=sys.stderr)
+    wt_top = run(["git", "-C", wt, "rev-parse", "--show-toplevel"], timeout=GIT_TIMEOUT) if wt and os.path.isdir(wt) else None
+    if not wt_top or wt_top.returncode != 0 or not wt_top.stdout.strip() or os.path.realpath(wt_top.stdout.strip()) != os.path.realpath(wt):
+        print(f"error: train worktree {wt or '(unset)'} is not a git worktree root; pass --worktree DIR", file=sys.stderr)
         return 2
     cmp = gh_compare(owner, repo, base_name, candidates[0]["head"])
     if not cmp:

@@ -546,6 +546,12 @@ JSON
   rc=0
   PATH="$shim:$PATH" FM_HOME="$home" python3 "$LOOP" train --json >/dev/null 2>&1 || rc=$?
   [ "$rc" = 2 ] || fail "train must exit 2 when the recorded worktree is a non-git directory, got $rc"
+  mkdir -p "$wt/plain-subdir"
+  fm_write_meta "$home/state/one.meta" "kind=ship" "mode=direct-PR" "branch=fm/one" "worktree=$wt/plain-subdir" "pr=$url1"
+  rc=0
+  PATH="$shim:$PATH" FM_HOME="$home" python3 "$LOOP" train --json >/dev/null 2>&1 || rc=$?
+  [ "$rc" = 2 ] || fail "train must exit 2 when the recorded worktree is a plain subdirectory inside a checkout, got $rc"
+  rmdir "$wt/plain-subdir"
   # A registered PR behind base whose worktree is missing is held during assessment and must appear in excluded (never silently dropped).
   rm -f "$home/state/two.meta"
   fm_write_meta "$home/state/one.meta" "kind=ship" "mode=direct-PR" "branch=fm/one" "worktree=$dir/gone" "pr=$url1"
