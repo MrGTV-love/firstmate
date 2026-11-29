@@ -94,8 +94,8 @@ def git_run(repo_dir, *args):
                           capture_output=True, text=True, check=False, env=clean_git_env())
 
 
-def read_regular_file(path):
-    """Open a regular, non-symlink file with O_NOFOLLOW and return (bytes, mtime)."""
+def read_regular_file_stat(path):
+    """Open a regular, non-symlink file with O_NOFOLLOW|O_NONBLOCK and return (bytes, mtime, mtime_ns)."""
     try:
         fd = os.open(str(path), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except OSError as exc:
@@ -107,10 +107,16 @@ def read_regular_file(path):
         with os.fdopen(fd, "rb") as stream:
             fd = -1
             data = stream.read()
-        return data, info.st_mtime
+        return data, info.st_mtime, info.st_mtime_ns
     finally:
         if fd >= 0:
             os.close(fd)
+
+
+def read_regular_file(path):
+    """Open a regular, non-symlink file with O_NOFOLLOW and return (bytes, mtime)."""
+    data, mtime, _ = read_regular_file_stat(path)
+    return data, mtime
 
 
 def digest_or_marker(path):
@@ -128,7 +134,7 @@ def digest_or_marker(path):
         return "unreadable"
 
 
-def snapshot_input(path):
+def snapshot_input(path, include_mtime=False):
     """Read one input file ONCE, returning (exists, raw_bytes, mtime, error, digest_marker)."""
     if path is None:
         return False, None, None, None, "absent"
@@ -136,37 +142,55 @@ def snapshot_input(path):
     if not os.path.lexists(str(p)):
         return False, None, None, None, "absent"
     try:
-        data, mtime = read_regular_file(p)
-        return True, data, mtime, None, hashlib.sha256(data).hexdigest()
+        data, mtime, mtime_ns = read_regular_file_stat(p)
+        digest = hashlib.sha256(data).hexdigest()
+        marker = f"{digest}:{mtime_ns}" if include_mtime else digest
+        return True, data, mtime, None, marker
     except OSError as exc:
         return True, None, None, exc, "unreadable"
 
 
 def iter_unfenced_lines(text):
-    """Yield (line_no, raw_line, current_h2_lower) outside CommonMark Markdown code fences."""
-    in_fence = None  # (char, length)
+    """Yield (line_no, raw_line, current_h2_lower) outside CommonMark fenced and indented code blocks."""
+    in_fence = None  # (char, length, indent)
+    list_indent = None
     h2 = ""
     for lineno, raw in enumerate(text.splitlines(), 1):
         line = raw.rstrip("\r\n")
         stripped = line.strip()
-        if in_fence is None:
-            # CommonMark 4.5: code fences allow 0-3 leading spaces (4+ spaces is indented code).
-            open_bt = re.match(r"^ {0,3}(`{3,})[^`]*$", line)
-            open_ti = re.match(r"^ {0,3}(~{3,}).*$", line)
-            fence = open_bt or open_ti
-            if fence:
-                marker_str = fence.group(1)
-                in_fence = (marker_str[0], len(marker_str))
-                continue
-        else:
-            close_m = re.match(r"^ {0,3}(`{3,}|~{3,})[ \t]*$", line)
+        if in_fence is not None:
+            close_m = re.match(r"^( *)(`{3,}|~{3,})[ \t]*$", line)
             if close_m:
-                marker_str = close_m.group(1)
-                if marker_str[0] == in_fence[0] and len(marker_str) >= in_fence[1]:
+                c_ind, marker_str = len(close_m.group(1)), close_m.group(2)
+                if c_ind <= in_fence[2] + 3 and marker_str[0] == in_fence[0] and len(marker_str) >= in_fence[1]:
                     in_fence = None
             continue
-        if stripped.startswith("## "):
-            h2 = stripped[3:].strip().lower()
+        if not stripped:
+            continue
+        expanded = line.expandtabs(4)
+        leading = len(expanded) - len(expanded.lstrip(" "))
+        list_m = re.match(r"^( *)(?:[-*+]|\d+[.)])[ \t]+", expanded)
+        if list_m:
+            # List item at root or nested inside current list updates active list content indent.
+            if len(list_m.group(1)) <= 3 or (list_indent is not None and len(list_m.group(1)) <= list_indent + 3):
+                list_indent = len(list_m.group(0))
+        elif leading <= 3:
+            list_indent = None
+        fence_bt = re.match(r"^( *)(`{3,})[^`]*$", expanded)
+        fence_ti = re.match(r"^( *)(~{3,}).*$", expanded)
+        fence = fence_bt or fence_ti
+        if fence:
+            f_ind = len(fence.group(1))
+            if f_ind <= 3 or (list_indent is not None and f_ind <= list_indent + 3):
+                marker_str = fence.group(2)
+                in_fence = (marker_str[0], len(marker_str), f_ind)
+                continue
+        # Indented code block (4+ spaces outside a list, or 4+ spaces past list content indent) is not prose or heading.
+        if (list_indent is None and leading >= 4) or (list_indent is not None and leading >= list_indent + 4):
+            continue
+        h2_m = re.match(r"^ {0,3}##[ \t]+(.+)$", line)
+        if h2_m:
+            h2 = h2_m.group(1).strip().lower()
         yield lineno, line, h2
 
 
@@ -253,6 +277,7 @@ def registry_has_strict_diff(repo_dir, merge_base, head):
             base_guards = {}
     valid_harms = {"irreversible", "reversible"}
     valid_tiers = {"A", "B", "C"}
+    strict_found = False
     for gid, entry in head_guards.items():
         if base_guards.get(gid) == entry:
             continue
@@ -263,19 +288,19 @@ def registry_has_strict_diff(repo_dir, merge_base, head):
         if not isinstance(tier_raw, str) or tier_raw.strip().upper() not in valid_tiers:
             return True, f"modified docs/guards/registry.json guard {gid!r} has missing or invalid tier classification {tier_raw!r}"
         if harm_raw.strip().lower() == "irreversible" or tier_raw.strip().upper() == "A":
-            return True, None
+            strict_found = True
     for gid, bentry in base_guards.items():
         if gid in head_guards:
             continue
         bharm = bentry.get("harm")
         btier = bentry.get("tier")
         if (isinstance(bharm, str) and bharm.strip().lower() == "irreversible") or (isinstance(btier, str) and btier.strip().upper() == "A"):
-            return True, None
-    return False, None
+            strict_found = True
+    return strict_found, None
 
 
-def resolve_scope_cross_home(require_brief_or_scope, brief_snap):
-    """Cross-home non-ship records require a non-empty originating brief or an explicit non-Strict scope."""
+def resolve_scope_cross_home(require_brief_or_scope, brief_snap, brief_scope=None, has_readiness=False):
+    """Cross-home non-ship records require an originating brief with explicit scope (or readiness.json) or explicit non-Strict scope."""
     if not require_brief_or_scope:
         return None, None
     brief_exists, brief_raw, _, brief_exc, _ = brief_snap
@@ -288,6 +313,10 @@ def resolve_scope_cross_home(require_brief_or_scope, brief_snap):
             return "invalid", f"cross-home landing originating brief.md is unreadable: {uexc}"
         if not brief_text.strip():
             return "invalid", "cross-home landing originating brief.md is empty; provide a non-empty originating brief or omit it with explicit guard_design_scope=standard|exempt-p12"
+        if brief_scope is None and not has_readiness:
+            if require_brief_or_scope in ("standard", "exempt-p12"):
+                return require_brief_or_scope, None
+            return "invalid", "cross-home landing originating brief.md declares no Guard-design scope and has no readiness.json; declare Guard-design scope in brief.md or set explicit guard_design_scope=standard|exempt-p12"
         return None, None
     if require_brief_or_scope == "__missing__":
         return "invalid", "cross-home landing requires originating readiness_dir or explicit guard_design_scope=standard|exempt-p12"
@@ -319,9 +348,7 @@ def resolve_scope_readiness_file(record_dir, snap=None):
 def resolve_effective_config_path(explicit_config):
     if explicit_config:
         return Path(explicit_config), True
-    if os.path.lexists(str(DEFAULT_GUARD_DESIGN_SKILL)):
-        return DEFAULT_GUARD_DESIGN_SKILL, False
-    return None, False
+    return DEFAULT_GUARD_DESIGN_SKILL, False
 
 
 def verify_plan_hash(record_dir, readiness, plan_snap=None, sha_snap=None):
@@ -383,10 +410,14 @@ def verify_config_hash(readiness, config_path, explicit, config_snap=None):
         if config_snap is not None:
             exists, raw, _, exc, _ = config_snap
             if not exists:
+                if not explicit:
+                    return reasons
                 raise FileNotFoundError(str(config_path))
             if exc is not None or raw is None:
                 raise exc or OSError("unreadable")
         else:
+            if not explicit and not os.path.lexists(str(config_path)):
+                return reasons
             raw, _ = read_regular_file(config_path)
     except OSError as exc:
         if explicit:
@@ -568,7 +599,7 @@ def parse_markdown_table(text, heading_lower):
     seen_sep = False
     for _, line, h2 in iter_unfenced_lines(text):
         stripped = line.strip()
-        if stripped.startswith("## "):
+        if re.match(r"^ {0,3}##[ \t]+", line):
             in_section = (h2 == heading_lower)
             if in_section:
                 seen_header = False
@@ -576,7 +607,7 @@ def parse_markdown_table(text, heading_lower):
             continue
         if not in_section:
             continue
-        if not stripped or stripped.startswith("#") or "|" not in stripped:
+        if not stripped or re.match(r"^ {0,3}#{1,6}(?:[ \t]|$)", line) or "|" not in stripped:
             if seen_sep:
                 break
             if seen_header:
@@ -766,23 +797,24 @@ def run_check(args):
     pre_check_path = record_dir / "pre-code-check.md"
     readiness_path = record_dir / "readiness.json"
 
-    # Snapshot every input ONCE so inputs_sha256 strictly hashes the exact bytes validated.
+    # Snapshot every input ONCE so inputs_sha256 strictly hashes the exact bytes
+    # (and mtime_ns for timing-sensitive inputs) validated.
     input_paths = {
-        "brief": brief_path,
-        "case_plan": plan_path,
-        "case_plan_sha": sha_path,
-        "design": design_path,
-        "pre_code_check": pre_check_path,
-        "readiness": readiness_path,
-        "config": config_path,
+        "brief": (brief_path, False),
+        "case_plan": (plan_path, False),
+        "case_plan_sha": (sha_path, True),
+        "design": (design_path, False),
+        "pre_code_check": (pre_check_path, True),
+        "readiness": (readiness_path, False),
+        "config": (config_path, False),
     }
-    brief_snap = snapshot_input(brief_path)
-    plan_snap = snapshot_input(plan_path)
-    sha_snap = snapshot_input(sha_path)
-    design_snap = snapshot_input(design_path)
-    pre_check_snap = snapshot_input(pre_check_path)
-    readiness_snap = snapshot_input(readiness_path)
-    config_snap = snapshot_input(config_path)
+    brief_snap = snapshot_input(brief_path, False)
+    plan_snap = snapshot_input(plan_path, False)
+    sha_snap = snapshot_input(sha_path, True)
+    design_snap = snapshot_input(design_path, False)
+    pre_check_snap = snapshot_input(pre_check_path, True)
+    readiness_snap = snapshot_input(readiness_path, False)
+    config_snap = snapshot_input(config_path, False)
     start_digests = {
         "brief": brief_snap[4],
         "case_plan": plan_snap[4],
@@ -793,16 +825,21 @@ def run_check(args):
         "config": config_snap[4],
     }
 
-    def build_result(ok, in_scope, reasons, plan_sha="", readiness_sha=""):
+    def build_result(ok, in_scope, reasons, plan_sha="", readiness_sha="", watch_keys=None):
         final_ok = ok
         final_reasons = list(reasons)
+        keys_to_watch = list(watch_keys) if watch_keys is not None else list(input_paths.keys())
         if final_ok:
-            # Verify no readiness input changed during validation (closes intra-check TOCTOU).
-            changed = [name for name, path in input_paths.items() if snapshot_input(path)[4] != start_digests[name]]
+            # Verify no watched readiness input (including timing mtimes) changed during validation.
+            changed = [
+                name for name in keys_to_watch
+                if snapshot_input(input_paths[name][0], input_paths[name][1])[4] != start_digests[name]
+            ]
             if changed:
                 final_ok = False
                 final_reasons.append(f"guard readiness input changed during validation: {', '.join(sorted(changed))}")
-        vec = dict(start_digests)
+        watched_digests = {name: start_digests[name] for name in keys_to_watch}
+        vec = dict(watched_digests)
         vec["in_scope"] = in_scope
         inputs_sha = hashlib.sha256(json.dumps(vec, sort_keys=True, separators=(",", ":")).encode("ascii")).hexdigest()
         return {
@@ -814,7 +851,7 @@ def run_check(args):
             "readiness_sha256": readiness_sha,
             "brief_sha256": brief_snap[4],
             "inputs_sha256": inputs_sha,
-            "input_digests": start_digests,
+            "input_digests": watched_digests,
             "config_path": str(config_path),
         }
 
@@ -831,25 +868,27 @@ def run_check(args):
     in_scope = True
     if args.auto:
         brief_exists = brief_snap[0]
-        xh_scope, xh_err = resolve_scope_cross_home(args.require_brief_or_scope, brief_snap)
-        if xh_err:
-            return build_result(False, True, [xh_err])
         brief_scope, brief_err = parse_brief_scope(brief_path, snap=brief_snap) if brief_exists else (None, None)
         if brief_err:
             return build_result(False, True, [brief_err])
+        has_readiness = resolve_scope_readiness_file(record_dir, snap=readiness_snap)
+        xh_scope, xh_err = resolve_scope_cross_home(
+            args.require_brief_or_scope, brief_snap, brief_scope=brief_scope, has_readiness=has_readiness
+        )
+        if xh_err:
+            return build_result(False, True, [xh_err])
         scope_token = brief_scope if brief_scope is not None else xh_scope
         if resolve_scope_exempt(scope_token):
-            return build_result(True, False, [])
+            return build_result(True, False, [], watch_keys=("brief",))
         reg_strict, reg_err = registry_has_strict_diff(repo_dir, merge_base, head)
         if reg_err:
             return build_result(False, True, [reg_err])
         conflict = resolve_scope_conflict(scope_token, reg_strict)
         if conflict:
             return build_result(False, True, [conflict])
-        has_readiness = resolve_scope_readiness_file(record_dir, snap=readiness_snap)
         in_scope = (scope_token == "strict") or has_readiness or reg_strict
         if not in_scope:
-            return build_result(True, False, [])
+            return build_result(True, False, [], watch_keys=("brief", "readiness"))
 
     log_res = git_run(repo_dir, "log", "--format=%at", f"{merge_base}..{head}")
     if log_res.returncode != 0:

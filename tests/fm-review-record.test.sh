@@ -1497,12 +1497,18 @@ PY2
   out=$(FM_GUARD_READINESS_CONFIG="$cfg" run_verify "$case_dir" "$HEAD1" --json) || rc=$?
   expect_code 1 "$rc" "R15(b2): cross-home kind=scout with empty readiness_dir (no brief.md) must refuse: $out"
   expect_not_qualified "$out" "cross-home landing requires originating readiness_dir" "R15(b2)"
-  # Truncated/empty brief.md inside readiness_dir must ALSO refuse (Finding 1), while explicit standard scope with no brief passes.
+  # Truncated/empty OR partially truncated (unmarked '# Task\n') brief.md inside readiness_dir must ALSO refuse (Finding 1),
+  # while explicit standard scope passes.
   : > "$case_dir/empty-rdir/brief.md"
   rc=0
   out=$(FM_GUARD_READINESS_CONFIG="$cfg" run_verify "$case_dir" "$HEAD1" --json) || rc=$?
   expect_code 1 "$rc" "R15(b3): cross-home kind=scout with empty/truncated brief.md must refuse: $out"
   expect_not_qualified "$out" "originating brief.md is empty" "R15(b3)"
+  printf '# Task\n' > "$case_dir/empty-rdir/brief.md"
+  rc=0
+  out=$(FM_GUARD_READINESS_CONFIG="$cfg" run_verify "$case_dir" "$HEAD1" --json) || rc=$?
+  expect_code 1 "$rc" "R15(b3b): cross-home kind=scout with partially truncated unmarked brief.md must refuse: $out"
+  expect_not_qualified "$out" "declares no Guard-design scope" "R15(b3b)"
   rm -f "$case_dir/empty-rdir/brief.md"
   printf 'guard_design_scope=standard\n' >> "$case_dir/home/state/task-x1.meta"
   rc=0

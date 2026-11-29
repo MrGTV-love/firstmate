@@ -3784,6 +3784,44 @@ SH
   case $(auto_state "$case_dir") in "held: review pack not built: guard readiness inputs changed before dispatch"*) ;;
     *) fail "D2: expected pre-dispatch live digest hold, got: $(auto_state "$case_dir")" ;; esac
   AUTO_BIN=
+
+  # (c) D2 mtime-only mutation on pre-code-check.md + P2 non-blocking FIFO at optional case-plan.md on out-of-scope task:
+  case_dir=$(auto_case gr-mtime-only)
+  cfg="$case_dir/guard-cfg.md"; printf '# cfg\n' > "$cfg"
+  base=$(cat "$case_dir/github-base"); h1=$(auto_sha "$case_dir" h1)
+  printf '\n## Firstmate spec\nGuard-design scope: strict\n' >> "$case_dir/home/data/task-x1/brief.md"
+  auto_write_strict_readiness "$case_dir" "$cfg" "$base" "$h1" "gpt-5.1-codex" "claude-sonnet-5-5"
+  AUTO_BIN="$case_dir/mtime-bin"
+  cp -R "$ROOT/bin" "$AUTO_BIN"
+  mv "$AUTO_BIN/fm-guard-readiness.py" "$AUTO_BIN/fm-guard-readiness.real.py"
+  cat > "$AUTO_BIN/fm-guard-readiness.py" <<SH
+#!/usr/bin/env python3
+import os, subprocess, sys
+from pathlib import Path
+res = subprocess.run([sys.executable, "$AUTO_BIN/fm-guard-readiness.real.py", *sys.argv[1:]], capture_output=True, text=True)
+cnt_file = Path("$case_dir/m.count")
+n = int(cnt_file.read_text()) + 1 if cnt_file.exists() else 1
+cnt_file.write_text(str(n))
+if n == 2:
+    # Touch ONLY pre-code-check.md mtime (same bytes) right as the second check finishes!
+    os.utime("$case_dir/home/data/task-x1/pre-code-check.md", (1900000000, 1900000000))
+sys.stdout.write(res.stdout)
+sys.stderr.write(res.stderr)
+sys.exit(res.returncode)
+SH
+  chmod +x "$AUTO_BIN/fm-guard-readiness.py"
+  FM_GUARD_READINESS_CONFIG="$cfg" auto_step "$case_dir"
+  expect_code 0 "$(auto_calls "$case_dir")" "D2 mtime-only: touching pre-code-check.md mtime before dispatch must abort (0 readers)"
+  case $(auto_state "$case_dir") in "held: review pack not built: guard readiness inputs changed before dispatch: pre_code_check"*) ;;
+    *) fail "D2 mtime-only: expected pre_code_check hold, got: $(auto_state "$case_dir")" ;; esac
+  AUTO_BIN=
+
+  # Out-of-scope Standard task with a FIFO at optional case-plan.md must NOT hang and dispatches normally (P2 FIFO).
+  case_dir=$(auto_case gr-fifo-nonblock)
+  cfg="$case_dir/guard-cfg.md"; printf '# cfg\n' > "$cfg"
+  mkfifo "$case_dir/home/data/task-x1/case-plan.md"
+  FM_GUARD_READINESS_CONFIG="$cfg" auto_step "$case_dir"; auto_wait "$case_dir"
+  expect_code 1 "$(auto_calls "$case_dir")" "P2 FIFO: optional FIFO case-plan.md on out-of-scope task must not hang or block dispatch"
   pass "R1/R2/R3/R11/R17(b,c)/R13(f) auto-review readiness gate, exemptions, closure preservation, fail-closed and TOCTOU hold"
 }
 

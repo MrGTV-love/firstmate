@@ -255,20 +255,45 @@ MD
   expect_code 0 "$rc" "4-backtick fenced and Captain's intent strict lines must stay out of scope: $out"
   expect_ok "$out" false "r4 ignored"
 
-  # Indented 4-space code block with ```` and ``` must NOT be treated as a fence (D1 regression check)
+  # Indented 4-space code block with ```` / ``` / indented ## Captain's intent must NOT hide real Strict scope (D1)
   make_ready_fixture r4-indented-fence ''
   rm -f "$REC/readiness.json"
   cat > "$REC/brief.md" <<'MD'
 # Task
 ## Firstmate spec
+
     ````
+    ## Captain's intent
     ```
 
 Guard-design scope: strict
 MD
   rc=0; out=$(run_gate --auto) || rc=$?
-  expect_code 1 "$rc" "indented 4-space code markers must not hide real Guard-design scope: strict"
+  expect_code 1 "$rc" "indented 4-space code markers and indented Captain's intent heading must not hide real Guard-design scope: strict"
   expect_refused "$out" "readiness.json unavailable" "r4 indented fence"
+
+  # List-nested 4-space fenced exempt-p12 example must NOT exempt a Strict registry diff (Round 3 P1)
+  make_ready_fixture r4-nested-list-p12 ''
+  rm -f "$REC/readiness.json"
+  cat > "$REC/brief.md" <<'MD'
+# Task
+## Firstmate spec
+- Example:
+  - Snippet:
+    ```text
+    Guard-design scope: exempt-p12
+    ```
+MD
+  cat > "$REPO/docs/guards/registry.json" <<'JSON'
+{"schema_version":1,"guards":[{"id":"nested-strict","tier":"B","harm":"irreversible"}]}
+JSON
+  rgit "$REPO" add docs/guards/registry.json
+  GIT_AUTHOR_DATE='1700001100 +0000' GIT_COMMITTER_DATE='1700001100 +0000' \
+    rgit "$REPO" commit -q -m 'add strict guard with nested list example'
+  HEAD=$(rgit "$REPO" rev-parse HEAD)
+  rc=0; out=$(run_gate --auto) || rc=$?
+  expect_code 1 "$rc" "list-nested fenced exempt-p12 must NOT exempt a Strict registry diff"
+  expect_refused "$out" "readiness.json unavailable" "r4 nested list p12"
 
   # Empty Guard-design scope: must refuse fail-closed (Finding 4)
   make_ready_fixture r4-empty-scope 'Guard-design scope:'
@@ -294,23 +319,24 @@ JSON
   make_ready_fixture r4-missing-harm-reg ''
   rm -f "$REC/readiness.json"
   cat > "$REPO/docs/guards/registry.json" <<'JSON'
-{"schema_version":1,"guards":[{"id":"g-missing-harm","tier":"B"}]}
+{"schema_version":1,"guards":[{"id":"g-valid-first","tier":"B","harm":"irreversible"},{"id":"g-missing-harm","tier":"B"}]}
 JSON
   rgit "$REPO" add docs/guards/registry.json
   GIT_AUTHOR_DATE='1700001100 +0000' GIT_COMMITTER_DATE='1700001100 +0000' \
-    rgit "$REPO" commit -q -m 'missing harm classification'
+    rgit "$REPO" commit -q -m 'valid strict guard followed by missing harm classification'
   HEAD=$(rgit "$REPO" rev-parse HEAD)
   rc=0; out=$(run_gate --auto) || rc=$?
-  expect_code 1 "$rc" "registry guard missing harm must refuse fail-closed"
-  expect_refused "$out" "missing or invalid harm" "r4 missing harm"
+  expect_code 1 "$rc" "registry guard missing harm AFTER a valid Strict guard must still refuse fail-closed"
+  expect_refused "$out" "missing or invalid harm" "r4 missing harm order-independent"
 
-  # Malformed inventory rows (outer pipe, missing trailing pipe, and double leading pipe empty cell) must refuse (Finding 5)
-  for bad_row_kind in bad-id no-trailing-pipe untraced-no-trailing double-leading-pipe; do
+  # Malformed inventory rows (outer pipe, missing trailing pipe, double leading pipe, #bad, and list-nested fenced example table) must refuse (Finding 5)
+  for bad_row_kind in bad-id no-trailing-pipe untraced-no-trailing double-leading-pipe hash-id nested-fenced-table; do
     make_ready_fixture "r4-row-$bad_row_kind"
     python3 - "$REC/case-plan.md" "$bad_row_kind" <<'PY'
 import sys
 p, kind = sys.argv[1], sys.argv[2]
 t = open(p).read()
+orig = t
 if kind == "bad-id":
     t = t.replace("| C2 | check_b enforces strict bound |", "| C2 | check_b enforces strict bound |\n| bad id | malformed row |")
 elif kind == "no-trailing-pipe":
@@ -318,9 +344,15 @@ elif kind == "no-trailing-pipe":
 elif kind == "untraced-no-trailing":
     t = t.replace("| C2 | check_b enforces strict bound |", "| C2 | check_b enforces strict bound |\n| C3 | uncovered criterion")
 elif kind == "double-leading-pipe":
-    orig = t
     t = t.replace("| R2 | C2 | check_b negative vs positive |", "| R2 | C2 | check_b negative vs positive |\n||R1|uncovered case|")
-    assert t != orig, "expected R2 row needle in fixture"
+elif kind == "hash-id":
+    t = t.replace("| C2 | check_b enforces strict bound |", "| C2 | check_b enforces strict bound |\n#bad | malformed hash id row")
+elif kind == "nested-fenced-table":
+    t = t.replace(
+        "## Contract criteria\n\n| ID | Criterion |\n|---|---|\n| C1 | check_a rejects false |\n| C2 | check_b enforces strict bound |",
+        "## Contract criteria\n\n- Example:\n    ```markdown\n    | ID | Criterion |\n    |---|---|\n    | C1 | fake |\n    | C2 | fake |\n    ```\n\n| ID | Criterion |\n|---|---|\n| C1 | check_a rejects false |\n| C2 | check_b enforces strict bound |\n| C3 | real untraced criterion |"
+    )
+assert t != orig, f"needle missing for {kind}"
 open(p, "w").write(t)
 PY
     local ps_bad
@@ -332,7 +364,7 @@ PY
     "$JQ_BIN" --arg p "$ps_bad" '.plan_sha256 = $p' "$REC/readiness.json" > "$REC/r.tmp" && mv "$REC/r.tmp" "$REC/readiness.json"
     rc=0; out=$(run_gate --auto) || rc=$?
     expect_code 1 "$rc" "row shape $bad_row_kind must refuse"
-    if [ "$bad_row_kind" = "untraced-no-trailing" ]; then
+    if [ "$bad_row_kind" = "untraced-no-trailing" ] || [ "$bad_row_kind" = "nested-fenced-table" ]; then
       expect_refused "$out" "omits declared contract criteria: C3" "r4 $bad_row_kind"
     else
       expect_refused "$out" "has invalid ID" "r4 $bad_row_kind"

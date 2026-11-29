@@ -110,6 +110,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.parse
 
@@ -678,12 +679,12 @@ def brief_dod(brief):
     return True, span, pointer.strip()
 
 
-def _snapshot_digest(path):
-    """Return sha256 hex of a regular non-symlink file, 'absent' if missing, or 'unreadable' on symlink/error."""
+def _snapshot_digest(path, include_mtime=False):
+    """Return sha256 (plus ':mtime_ns' when include_mtime) of a regular non-symlink file, 'absent', or 'unreadable'."""
     p = Path(path)
     if not os.path.lexists(str(p)):
         return "absent"
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
     try:
         fd = os.open(str(p), flags)
     except OSError:
@@ -693,64 +694,116 @@ def _snapshot_digest(path):
         if not stat.S_ISREG(st.st_mode):
             return "unreadable"
         with os.fdopen(fd, "rb", closefd=True) as fh:
+            fd = -1
             data = fh.read()
-        return hashlib.sha256(data).hexdigest()
+        digest = hashlib.sha256(data).hexdigest()
+        return f"{digest}:{st.st_mtime_ns}" if include_mtime else digest
     except OSError:
-        try:
-            os.close(fd)
-        except OSError:
-            pass
         return "unreadable"
+    finally:
+        if fd >= 0:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
 
 
 def _verify_live_readiness_digests(record_dir, readiness_result):
-    """Verify every live readiness input on disk still matches the validated input_digests."""
+    """Verify every watched live readiness input (and timing mtime_ns) still matches input_digests."""
     expected = readiness_result.get("input_digests")
     config_path = readiness_result.get("config_path")
     if not isinstance(expected, dict) or not config_path:
         return "guard readiness gate failed: missing input_digests or config_path"
-    paths = {
-        "brief": record_dir / "brief.md",
-        "case_plan": record_dir / "case-plan.md",
-        "case_plan_sha": record_dir / "case-plan.sha256",
-        "design": record_dir / "design.md",
-        "pre_code_check": record_dir / "pre-code-check.md",
-        "readiness": record_dir / "readiness.json",
-        "config": Path(config_path),
+    all_paths = {
+        "brief": (record_dir / "brief.md", False),
+        "case_plan": (record_dir / "case-plan.md", False),
+        "case_plan_sha": (record_dir / "case-plan.sha256", True),
+        "design": (record_dir / "design.md", False),
+        "pre_code_check": (record_dir / "pre-code-check.md", True),
+        "readiness": (record_dir / "readiness.json", False),
+        "config": (Path(config_path), False),
     }
-    changed = [name for name, p in paths.items() if _snapshot_digest(p) != expected.get(name)]
+    changed = [
+        name for name, exp_val in expected.items()
+        if name in all_paths and _snapshot_digest(all_paths[name][0], all_paths[name][1]) != exp_val
+    ]
     if changed:
         return f"guard readiness inputs changed before dispatch: {', '.join(sorted(changed))}"
     return None
+
+
+def _read_regular_text_nonblock(path):
+    """Read a regular file without blocking on FIFOs; returns text or empty string."""
+    flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0)
+    try:
+        fd = os.open(str(path), flags)
+    except OSError:
+        return ""
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            return ""
+        with os.fdopen(fd, "rb", closefd=True) as fh:
+            fd = -1
+            return fh.read().decode("utf-8", errors="replace")
+    except OSError:
+        return ""
+    finally:
+        if fd >= 0:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
 
 
 def contract_text_with_brief(home, task):
     """(text, absent, brief_sha): same as contract_text plus exact sha256 of the packed brief.md bytes."""
     brief = home.data / task / "brief.md"
     data_root = Path(os.path.realpath(home.data))
+    brief_real = Path(os.path.realpath(brief)) if os.path.lexists(str(brief)) else None
     brief_sha = "absent"
+    raw = b""
     text = ""
     if os.path.lexists(str(brief)):
-        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+        fd = -1
         try:
             fd = os.open(str(brief), flags)
             st = os.fstat(fd)
             if stat.S_ISREG(st.st_mode):
                 with os.fdopen(fd, "rb", closefd=True) as fh:
+                    fd = -1
                     raw = fh.read()
                 brief_sha = hashlib.sha256(raw).hexdigest()
                 text = raw.decode("utf-8", errors="replace")
             else:
-                os.close(fd)
                 brief_sha = "unreadable"
         except OSError:
             brief_sha = "unreadable"
+        finally:
+            if fd >= 0:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
     parts, absent, dod, pointer, seen = [], [], False, "", set()
     sources = [(f"dod/{task}.md", home.data / "dod" / f"{task}.md")]
     if text.strip():
         parts.append(f"<!-- brief.md -->\n{text}")
         seen.add(text)
-        section = brief_dod(brief)
+        # Parse DoD from the exact snapshotted brief bytes (never rereading live brief.md).
+        tmp_path = None
+        try:
+            with tempfile.NamedTemporaryFile(prefix="fm-brief-snap-", suffix=".md", delete=False) as tf:
+                tf.write(raw)
+                tmp_path = tf.name
+            section = brief_dod(tmp_path)
+        finally:
+            if tmp_path:
+                try:
+                    os.unlink(tmp_path)
+                except OSError:
+                    pass
         if section is None:
             absent.append("the Definition Of Done reader (bin/fm-dod-lib.sh) failed")
         else:
@@ -758,11 +811,15 @@ def contract_text_with_brief(home, task):
             dod = present and not pointer and bool(span.strip())
             target = Path(os.path.realpath(pointer)) if pointer else None
             if target is not None and data_root in target.parents:
-                sources.insert(0, (f"DoD file {target.name}", target))
+                if brief_real is not None and target == brief_real:
+                    # Reject self-referential DoD pointer to brief.md so it can never smuggle a reread brief.
+                    absent.append("DoD file cannot alias brief.md")
+                else:
+                    sources.insert(0, (f"DoD file {target.name}", target))
     else:
         absent.append("brief.md")
     for name, path in sources:
-        body = path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
+        body = _read_regular_text_nonblock(path)
         if not body.strip():
             if name.startswith("DoD file "):
                 absent.append(name)
@@ -775,7 +832,7 @@ def contract_text_with_brief(home, task):
         absent.append("a Definition Of Done (the brief's section, a DoD file it names, or dod/<task>.md)")
     for folder in (home.state / f"{task}.inbox" / "handled", home.state / f"{task}.inbox"):
         for message in sorted(folder.glob("*.msg")) if folder.is_dir() else []:
-            body = message.read_text(encoding="utf-8", errors="replace").split("\n--\n", 1)[-1]
+            body = _read_regular_text_nonblock(message).split("\n--\n", 1)[-1]
             parts.append(f"## Main ruling {message.name}\n{body}")
     return "\n\n".join(parts), absent, brief_sha
 
@@ -960,35 +1017,57 @@ def request_read(home, task, url, sha, base, side, meta, view, plan, model_id, c
     again = gh_view(url)
     if not again or again["headRefOid"] != sha:
         return "the head moved while the review pack was built"
-    if prior_fail is None:
-        readiness_second, problem = check_guard_readiness(home, task, worktree, base, sha, author_families)
-        if problem:
-            return problem
-        if readiness_second["inputs_sha256"] != readiness_first["inputs_sha256"]:
-            return "guard readiness inputs changed while the review pack was built"
-        if readiness_second.get("brief_sha256") != packed_brief_sha:
-            return "packed brief.md differs from the brief validated by guard readiness"
-        contract_after, absent_after, brief_sha_after = contract_text_with_brief(home, task)
-        if absent_after or contract_after != contract_base or brief_sha_after != packed_brief_sha:
-            return "contract sources changed while the review pack was built"
-        live_err = _verify_live_readiness_digests(home.data / task, readiness_second)
-        if live_err:
-            return live_err
-    run_dir = review_dir.parent / (review_dir.name + ".run")
-    run_dir.mkdir(mode=0o700, exist_ok=True)
-    request = {"at": int(time.time()), "model": model_id, "dir": str(review_dir), "head": sha, "covers": covers,
-               "runner": runner, "pr": url, "root": meta.get("project", ""), "argv_model": model_id,
-               "closure_of": prior_fail["head"] if prior_fail is not None else None}
-    write_atomic(run_dir / "request.json", json.dumps(request, indent=1) + "\n")
-    head = side.head(sha)
-    head["attempts"][model_id] = {"state": "requested", "at": request["at"], "dir": str(review_dir), "covers": covers}
-    side.save()
-    lock = open(run_dir / "lock", "a+")
-    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "_read", str(run_dir), str(lock.fileno())],
-                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                     pass_fds=(lock.fileno(),), start_new_session=True, env=home.env())
-    lock.close()
+    readiness_lock = None
+    try:
+        if prior_fail is None:
+            record_dir = home.data / task
+            if record_dir.is_dir():
+                readiness_lock = open(record_dir / ".readiness.lock", "a+")
+                fcntl.flock(readiness_lock, fcntl.LOCK_EX)
+            readiness_second, problem = check_guard_readiness(home, task, worktree, base, sha, author_families)
+            if problem:
+                return problem
+            if readiness_second["inputs_sha256"] != readiness_first["inputs_sha256"]:
+                return "guard readiness inputs changed while the review pack was built"
+            if readiness_second.get("brief_sha256") != packed_brief_sha:
+                return "packed brief.md differs from the brief validated by guard readiness"
+            contract_after, absent_after, brief_sha_after = contract_text_with_brief(home, task)
+            if absent_after or contract_after != contract_base or brief_sha_after != packed_brief_sha:
+                return "contract sources changed while the review pack was built"
+            live_err = _verify_live_readiness_digests(record_dir, readiness_second)
+            if live_err:
+                return live_err
+            write_atomic(review_dir / "readiness-verified.json", json.dumps({
+                "head": sha,
+                "in_scope": readiness_second.get("in_scope"),
+                "inputs_sha256": readiness_second.get("inputs_sha256"),
+                "brief_sha256": readiness_second.get("brief_sha256"),
+                "plan_sha256": readiness_second.get("plan_sha256"),
+                "readiness_sha256": readiness_second.get("readiness_sha256"),
+                "input_digests": readiness_second.get("input_digests"),
+            }, indent=1, sort_keys=True) + "\n")
+        run_dir = review_dir.parent / (review_dir.name + ".run")
+        run_dir.mkdir(mode=0o700, exist_ok=True)
+        request = {"at": int(time.time()), "model": model_id, "dir": str(review_dir), "head": sha, "covers": covers,
+                   "runner": runner, "pr": url, "root": meta.get("project", ""), "argv_model": model_id,
+                   "closure_of": prior_fail["head"] if prior_fail is not None else None}
+        write_atomic(run_dir / "request.json", json.dumps(request, indent=1) + "\n")
+        head = side.head(sha)
+        head["attempts"][model_id] = {"state": "requested", "at": request["at"], "dir": str(review_dir), "covers": covers}
+        side.save()
+        lock = open(run_dir / "lock", "a+")
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "_read", str(run_dir), str(lock.fileno())],
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         pass_fds=(lock.fileno(),), start_new_session=True, env=home.env())
+        lock.close()
+    finally:
+        if readiness_lock is not None:
+            try:
+                fcntl.flock(readiness_lock, fcntl.LOCK_UN)
+                readiness_lock.close()
+            except OSError:
+                pass
     phase(side, sha, "reading", f"{sha[:12]} by {model_id}")
     closure_note = f" (closure of {prior_fail['head'][:12]})" if prior_fail is not None else ""
     emit(home, task, side, sha, f"requested:{model_id}", f"reading {sha[:12]} by {model_id} for {','.join(covers)}{closure_note}")
