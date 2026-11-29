@@ -1,300 +1,441 @@
-LAB=/private/tmp/fmll-live.znsHwn
 
-===== S0 home is not a git repository =====
-fatal: not a git repository (or any of the parent directories): .git
+===== LAB A setup: 4 stale-base PRs on one real git forge =====
+PR 201 behind main by: 1
+PR 202 behind main by: 1
+PR 203 behind main by: 1
+PR 204 behind main by: 1
+PR 205 behind main by: 1
+PR 206 behind main by: 1
 
-===== S0 before any pass =====
-PR 401 behind main by 1
-PR 402 behind main by 1
-PR 403 behind main by 1
-PR 404 behind main by 1
+===== A1 read-only plan before any pass =====
+$ env FM_HOME=/Users/charlesabrooker/tmp/fm-landing-live.YIHhqe/homeA FM_TEST_SEAM=1 FM_LANDING_LOOP_DURATION_BIN=/Users/charlesabrooker/.no-mistakes/evidence/01M8JHGNHQXWHSZEFWY9X1GRV5/record-duration.py FM_LANDING_LOOP_UPDATE_POLL_SECS=10 NM_FAIL_BRANCH=fm/eps NM_NOPUSH_BRANCH=fm/zeta python3 /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8JHGNHQXWHSZEFWY9X1GRV5/bin/fm-landing-loop.py plan
+# 201 update     behind=1   alpha (behind main by 1 (checks green))
+# 204 conflict   behind=1   delta (conflicts with current base tip)
+[exit 0]
 
-===== S1 plan --json (read-only) =====
-{
- "tasks": [
-  {
-   "task": "t401",
-   "pr": "https://github.com/example/repo/pull/401",
-   "number": 401,
-   "mode": "direct-PR",
-   "action": "update",
-   "reason": "behind main by 1 (checks green)",
-   "behind_by": 1,
-   "head": "dfeb12c535f0f0a0a2ce95e0890c914a99216e19",
-   "base_name": "main",
-   "base_tip": "a4d5655cd4f233b4d1c29dee49bcb418db306c38"
-  },
-  {
-   "task": "t402",
-   "pr": "https://github.com/example/repo/pull/402",
-   "number": 402,
-   "mode": "direct-PR",
-   "action": "update",
-   "reason": "behind main by 1 (checks green)",
-   "behind_by": 1,
-   "head": "2d01f6d604c2e9a7d4e906cdb20330ca10c49323",
-   "base_name": "main",
-   "base_tip": "a4d5655cd4f233b4d1c29dee49bcb418db306c38"
-  },
-  {
-   "task": "t403",
-   "pr": "https://github.com/example/repo/pull/403",
-   "number": 403,
-   "mode": "direct-PR",
-   "action": "conflict",
-   "reason": "conflicts with current base tip",
-   "behind_by": 1,
-   "head": "662164876e3c7bdc9a4c6786a11b75232dfe3ed9",
-   "base_name": "main",
-   "base_tip": "a4d5655cd4f233b4d1c29dee49bcb418db306c38"
-  },
-  {
-   "task": "t404",
-   "pr": "https://github.com/example/repo/pull/404",
-   "number": 404,
-   "mode": "direct-PR",
-   "action": "update",
-   "reason": "behind main by 1 (checks green)",
-   "behind_by": 1,
-   "head": "356c9965f33321ec90ff6146c92b158d01487934",
-   "base_name": "main",
-   "base_tip": "a4d5655cd4f233b4d1c29dee49bcb418db306c38"
-  }
- ],
- "max_inflight": 1
-}
-rc=0
+===== A2 step #1 WITH phase-1 reconcile (real bin/fm-pr-ready-reconcile.sh; no watcher running; only direct-PR metas registered so no real fm-duration/cpu-pool call is possible) =====
+/Users/charlesabrooker/tmp/fm-landing-live.YIHhqe/homeA/state/alpha.meta
+/Users/charlesabrooker/tmp/fm-landing-live.YIHhqe/homeA/state/delta.meta
+no fm-watch.sh process for lab home A (watcher is down)
+$ env FM_HOME=/Users/charlesabrooker/tmp/fm-landing-live.YIHhqe/homeA FM_LANDING_LOOP_UPDATE_POLL_SECS=10 NM_FAIL_BRANCH=fm/eps python3 /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8JHGNHQXWHSZEFWY9X1GRV5/bin/fm-landing-loop.py step
+[exit 0]
+-- state.last_reconcile:
+{'at': 1795921364, 'rc': 0}
+-- real auto-review sidecars written by the reconcile pass:
+alpha.json
+alpha.lock
+delta.json
+delta.lock
+alpha sidecar keys: ['base', 'heads', 'next_at', 'phase', 'pr', 'v']
+alpha []
+-- gh calls made during step #1 (reconcile + loop):
+      2 api --paginate repos/example/landing/rules/branches/main
+      1 api -X PUT repos/example/landing/pulls/201/update-branch -f expected_head_sha=9eef2c03f095e8f0476ed1c7ed973a3aae2fe68d
+      1 api graphql -f query=query($owner:String!,$repo:String!,$number:Int!){repos... -f owner=example -f repo=landing -F number=201
+      2 api repos/example/landing/branches/main
+      2 api repos/example/landing/compare/main...8872b53a4d16795a5dae48cafb7aeeb94dbe6feb?per_page=1
+      2 api repos/example/landing/compare/main...9eef2c03f095e8f0476ed1c7ed973a3aae2fe68d?per_page=1
+      1 pr view https://github.com/example/landing/pull/201 --json state,isDraft,mergeable,mergeStateStatus,headRefOid,baseRefName,baseRefOid,statusCheckRollup
+      3 pr view https://github.com/example/landing/pull/201 --json state,isDraft,mergeable,mergeStateStatus,headRefOid,headRefName,baseRefName,baseRefOid,statusCheckRollup
+      1 pr view https://github.com/example/landing/pull/204 --json state,isDraft,mergeable,mergeStateStatus,headRefOid,baseRefName,baseRefOid,statusCheckRollup
+      2 pr view https://github.com/example/landing/pull/204 --json state,isDraft,mergeable,mergeStateStatus,headRefOid,headRefName,baseRefName,baseRefOid,statusCheckRollup
+-- update-branch PUT calls so far:
+1
+$ env FM_HOME=/Users/charlesabrooker/tmp/fm-landing-live.YIHhqe/homeA python3 /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8JHGNHQXWHSZEFWY9X1GRV5/bin/fm-landing-loop.py status
+last_step_at=1795921365 inflight=1
+  alpha: inflight behind=1 https://github.com/example/landing/pull/201 (launched direct-PR base update)
+  delta: conflict behind=1 https://github.com/example/landing/pull/204 (conflicts with current base tip)
+[exit 0]
+-- the real reconcile helper run directly once on lab home A (output the loop sends to /dev/null):
+$ env FM_HOME=/Users/charlesabrooker/tmp/fm-landing-live.YIHhqe/homeA /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8JHGNHQXWHSZEFWY9X1GRV5/bin/fm-pr-ready-reconcile.sh
+[exit 0]
+-- gh calls made by the direct reconcile run:
+-- auto-review state for alpha (real bin/fm-pr-auto-review.py):
+$ env FM_HOME=/Users/charlesabrooker/tmp/fm-landing-live.YIHhqe/homeA python3 /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8JHGNHQXWHSZEFWY9X1GRV5/bin/fm-pr-auto-review.py state alpha
+waiting: required checks unreadable: the branch rules could not be read
+[exit 0]
+$ env FM_HOME=/Users/charlesabrooker/tmp/fm-landing-live.YIHhqe/homeA python3 /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8JHGNHQXWHSZEFWY9X1GRV5/bin/fm-pr-auto-review.py events alpha
+[exit 0]
 
-===== step pass 1 =====
-rc=0
-PR 401 behind main by 0
-PR 402 behind main by 1
-PR 403 behind main by 1
-PR 404 behind main by 1
---- inflight: ["t401"]
---- tasks: {"t401":"inflight","t402":"update","t403":"conflict","t404":"update"}
---- wake queue (/private/tmp/fmll-live.znsHwn/home/state/.wake-queue):
-1795910938	1	check	landing-loop:t403:conflict:662164876e3c7bdc9a4c6786a11b75232dfe3ed9	check: landing-loop t403: https://github.com/example/repo/pull/403 has merge conflicts against main; needs conflict resolution
+===== A2b register the no-mistakes PRs (beta 202, gamma 203, eps 205 rerun fails, zeta 206 rerun completes without moving the head) =====
 
-===== step pass 2 =====
-rc=0
-PR 401 behind main by 0
-PR 402 behind main by 0
-PR 403 behind main by 1
-PR 404 behind main by 1
---- inflight: ["t402"]
---- tasks: {"t401":"at-tip","t402":"inflight","t403":"conflict","t404":"update"}
---- wake queue (/private/tmp/fmll-live.znsHwn/home/state/.wake-queue):
-1795910938	1	check	landing-loop:t403:conflict:662164876e3c7bdc9a4c6786a11b75232dfe3ed9	check: landing-loop t403: https://github.com/example/repo/pull/403 has merge conflicts against main; needs conflict resolution
+===== A3 drive further passes (no reconcile, test seam) until every slot drains =====
+pass  1 inflight=[beta]
+pass  2 inflight=[gamma]
+pass  3 inflight=[eps]
+pass  4 inflight=[zeta]
+pass  5 inflight=[]
+pass  6 inflight=[]
+pass  7 inflight=[]
+pass  8 inflight=[]
+pass  9 inflight=[]
+pass 10 inflight=[]
+pass 11 inflight=[]
+pass 12 inflight=[]
+pass 13 inflight=[]
+pass 14 inflight=[]
+$ env FM_HOME=/Users/charlesabrooker/tmp/fm-landing-live.YIHhqe/homeA python3 /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8JHGNHQXWHSZEFWY9X1GRV5/bin/fm-landing-loop.py status
+last_step_at=1795921401 inflight=0
+  alpha: at-tip behind=0 https://github.com/example/landing/pull/201 (already contains base tip; handled by auto-review/merge lane)
+  beta: at-tip behind=0 https://github.com/example/landing/pull/202 (already contains base tip; handled by auto-review/merge lane)
+  delta: conflict behind=1 https://github.com/example/landing/pull/204 (conflicts with current base tip)
+  eps: backoff behind=1 https://github.com/example/landing/pull/205 (waiting after failed update: simulated rerun failure on fm/eps)
+  gamma: at-tip behind=0 https://github.com/example/landing/pull/203 (already contains base tip; handled by auto-review/merge lane)
+  zeta: updated behind=1 https://github.com/example/landing/pull/206 (update already ran for this head; waiting for forge head to advance)
+[exit 0]
+-- rerun launches (exact runner argv, in order):
+fm-duration.py run --pipeline-priority merge-train fm-landing-update-beta -- no-mistakes rerun
+fm-duration.py run --pipeline-priority merge-train fm-landing-update-gamma -- no-mistakes rerun
+fm-duration.py run --pipeline-priority merge-train fm-landing-update-eps -- no-mistakes rerun
+fm-duration.py run --pipeline-priority merge-train fm-landing-update-zeta -- no-mistakes rerun
+-- no-mistakes calls:
+wt-beta :: no-mistakes rerun
+wt-gamma :: no-mistakes rerun
+wt-eps :: no-mistakes rerun
+wt-zeta :: no-mistakes rerun
+-- update-branch PUT calls (direct-PR):
+api -X PUT repos/example/landing/pulls/201/update-branch -f expected_head_sha=9eef2c03f095e8f0476ed1c7ed973a3aae2fe68d
+-- '--yes' passed anywhere?
+/Users/charlesabrooker/tmp/fm-landing-live.YIHhqe/forgeA/duration-calls.log:0
+/Users/charlesabrooker/tmp/fm-landing-live.YIHhqe/forgeA/nm-calls.log:0
+-- events in order (admit/finish):
+   1795921365 alpha 9eef2c03f095 update-started: updating onto main (4b77a33987) via direct-PR
+   1795921365 delta 8872b53a4d16 wake:conflict: https://github.com/example/landing/pull/204 has merge conflicts against main; needs conflict resolution
+   1795921367 alpha 9eef2c03f095 update-completed: updated example/landing#201 server-side from 9eef2c03f0 to 82b6cb36de
+   1795921370 beta 8370685806a5 update-started: updating onto main (4b77a33987) via no-mistakes
+   1795921371 beta 8370685806a5 update-completed: no-mistakes rerun completed (completed)
+   1795921373 gamma a35e54b2b18c update-started: updating onto main (4b77a33987) via no-mistakes
+   1795921374 gamma a35e54b2b18c update-completed: no-mistakes rerun completed (completed)
+   1795921376 eps d73c5de74586 update-started: updating onto main (4b77a33987) via no-mistakes
+   1795921377 eps d73c5de74586 update-failed: simulated rerun failure on fm/eps
+   1795921377 eps d73c5de74586 wake:update-failed: base update for https://github.com/example/landing/pull/205 failed: simulated rerun failure on fm/eps (log: /Users/charlesabrooker/tmp/fm-landing-live.YIHhqe/homeA/state/.landing-loop/runs/eps-d73c5de745-1795921376/output.log)
+   1795921379 zeta 8f4784b99097 update-started: updating onto main (4b77a33987) via no-mistakes
+   1795921380 zeta 8f4784b99097 update-completed: no-mistakes rerun completed (completed)
+-- alpha (direct-PR) new forge head parents (expect old head 9eef2c03f095e8f0476ed1c7ed973a3aae2fe68d and base tip 4b77a339874bbec7aecd5002d798d8a631685d00):
+   82b6cb36dee32a312f7fdbca0f9a72ff0f6c4350 parents: 9eef2c03f095e8f0476ed1c7ed973a3aae2fe68d 4b77a339874bbec7aecd5002d798d8a631685d00  "Merge remote-tracking branch 'origin/main' into fm/alpha"
+-- PR behind_by now:
+   PR 201 behind_by=0
+   PR 202 behind_by=0
+   PR 203 behind_by=0
+   PR 204 behind_by=1
+   PR 205 behind_by=1
+   PR 206 behind_by=1
+-- wake queue (Main wakes):
+   1795921365	1	check	landing-loop:delta:conflict:8872b53a4d16795a5dae48cafb7aeeb94dbe6feb	check: landing-loop delta: https://github.com/example/landing/pull/204 has merge conflicts against main; needs conflict resolution
+   1795921377	2	check	landing-loop:eps:update-failed:d73c5de74586f878c819eff4d8fa5c76afe43efe	check: landing-loop eps: base update for https://github.com/example/landing/pull/205 failed: simulated rerun failure on fm/eps (log: /Users/charlesabrooker/tmp/fm-landing-live.YIHhqe/homeA/state/.landing-loop/runs/eps-d73c5de745-1795921376/output.log)
 
-===== step pass 3 =====
-rc=0
-PR 401 behind main by 0
-PR 402 behind main by 0
-PR 403 behind main by 1
-PR 404 behind main by 1
---- inflight: ["t404"]
---- tasks: {"t401":"at-tip","t402":"at-tip","t403":"conflict","t404":"inflight"}
---- wake queue (/private/tmp/fmll-live.znsHwn/home/state/.wake-queue):
-1795910938	1	check	landing-loop:t403:conflict:662164876e3c7bdc9a4c6786a11b75232dfe3ed9	check: landing-loop t403: https://github.com/example/repo/pull/403 has merge conflicts against main; needs conflict resolution
+===== A4 adversarial: 5 more passes must not re-wake, re-update, or retry backoff =====
+update-branch PUTs: 1 -> 1
+wake lines:        2 ->        2
+no-mistakes calls:        4 ->        4
+$ env FM_HOME=/Users/charlesabrooker/tmp/fm-landing-live.YIHhqe/homeA python3 /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8JHGNHQXWHSZEFWY9X1GRV5/bin/fm-landing-loop.py status
+last_step_at=1795921413 inflight=0
+  alpha: at-tip behind=0 https://github.com/example/landing/pull/201 (already contains base tip; handled by auto-review/merge lane)
+  beta: at-tip behind=0 https://github.com/example/landing/pull/202 (already contains base tip; handled by auto-review/merge lane)
+  delta: conflict behind=1 https://github.com/example/landing/pull/204 (conflicts with current base tip)
+  eps: backoff behind=1 https://github.com/example/landing/pull/205 (waiting after failed update: simulated rerun failure on fm/eps)
+  gamma: at-tip behind=0 https://github.com/example/landing/pull/203 (already contains base tip; handled by auto-review/merge lane)
+  zeta: updated behind=1 https://github.com/example/landing/pull/206 (update already ran for this head; waiting for forge head to advance)
+[exit 0]
 
-===== step pass 4 =====
-rc=0
-PR 401 behind main by 0
-PR 402 behind main by 0
-PR 403 behind main by 1
-PR 404 behind main by 1
---- inflight: []
---- tasks: {"t401":"at-tip","t402":"at-tip","t403":"conflict","t404":"backoff"}
---- wake queue (/private/tmp/fmll-live.znsHwn/home/state/.wake-queue):
-1795910938	1	check	landing-loop:t403:conflict:662164876e3c7bdc9a4c6786a11b75232dfe3ed9	check: landing-loop t403: https://github.com/example/repo/pull/403 has merge conflicts against main; needs conflict resolution
-1795910952	2	check	landing-loop:t404:update-failed:356c9965f33321ec90ff6146c92b158d01487934	check: landing-loop t404: base update for https://github.com/example/repo/pull/404 failed: update-branch failed (exit 1): HTTP 422: simulated forge refusal (log: /private/tmp/fmll-live.znsHwn/home/state/.landing-loop/runs/t404-356c9965f3-1795910949/output.log)
+===== A5 adversarial: a concurrent pass while one holds the lock is a no-op (single-flight) =====
+concurrent step exit=0 after 1s while another pass holds the lock
+state.json unchanged by the locked-out pass
 
-===== step pass 5 =====
-rc=0
-PR 401 behind main by 0
-PR 402 behind main by 0
-PR 403 behind main by 1
-PR 404 behind main by 1
---- inflight: []
---- tasks: {"t401":"at-tip","t402":"at-tip","t403":"conflict","t404":"backoff"}
---- wake queue (/private/tmp/fmll-live.znsHwn/home/state/.wake-queue):
-1795910938	1	check	landing-loop:t403:conflict:662164876e3c7bdc9a4c6786a11b75232dfe3ed9	check: landing-loop t403: https://github.com/example/repo/pull/403 has merge conflicts against main; needs conflict resolution
-1795910952	2	check	landing-loop:t404:update-failed:356c9965f33321ec90ff6146c92b158d01487934	check: landing-loop t404: base update for https://github.com/example/repo/pull/404 failed: update-branch failed (exit 1): HTTP 422: simulated forge refusal (log: /private/tmp/fmll-live.znsHwn/home/state/.landing-loop/runs/t404-356c9965f3-1795910949/output.log)
+===== A6 adversarial: train on home A when the first (at-tip) candidate's recorded worktree is unusable =====
+(worktree missing)
+$ env FM_HOME=/Users/charlesabrooker/tmp/fm-landing-live.YIHhqe/homeA python3 /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8JHGNHQXWHSZEFWY9X1GRV5/bin/fm-landing-loop.py train --json
+error: train worktree /Users/charlesabrooker/tmp/fm-landing-live.YIHhqe/does-not-exist is not a git worktree root; pass --worktree DIR
+[exit 2]
+(non-git dir)
+$ env FM_HOME=/Users/charlesabrooker/tmp/fm-landing-live.YIHhqe/homeA python3 /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8JHGNHQXWHSZEFWY9X1GRV5/bin/fm-landing-loop.py train --json
+error: train worktree /Users/charlesabrooker/tmp/fm-landing-live.YIHhqe/plain-a is not a git worktree root; pass --worktree DIR
+[exit 2]
+(subdir inside a checkout)
+$ env FM_HOME=/Users/charlesabrooker/tmp/fm-landing-live.YIHhqe/homeA python3 /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8JHGNHQXWHSZEFWY9X1GRV5/bin/fm-landing-loop.py train --json
+error: train worktree /Users/charlesabrooker/tmp/fm-landing-live.YIHhqe/forgeA/wt-alpha/plain-subdir is not a git worktree root; pass --worktree DIR
+[exit 2]
+(restored worktree)
+$ env FM_HOME=/Users/charlesabrooker/tmp/fm-landing-live.YIHhqe/homeA python3 /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8JHGNHQXWHSZEFWY9X1GRV5/bin/fm-landing-loop.py train
+train base=main (4b77a33987) selected=3 excluded=3
+  + #201 82b6cb36de https://github.com/example/landing/pull/201
+  + #202 9d98ed1844 https://github.com/example/landing/pull/202
+  + #203 f234eae5d9 https://github.com/example/landing/pull/203
+  - https://github.com/example/landing/pull/204 (conflicts with current base tip)
+  - https://github.com/example/landing/pull/205 (waiting after failed update: simulated rerun failure on fm/eps)
+  - https://github.com/example/landing/pull/206 (update already ran for this head; waiting for forge head to advance)
+[exit 0]
 
-===== step pass 6 =====
-rc=0
-PR 401 behind main by 0
-PR 402 behind main by 0
-PR 403 behind main by 1
-PR 404 behind main by 1
---- inflight: []
---- tasks: {"t401":"at-tip","t402":"at-tip","t403":"conflict","t404":"backoff"}
---- wake queue (/private/tmp/fmll-live.znsHwn/home/state/.wake-queue):
-1795910938	1	check	landing-loop:t403:conflict:662164876e3c7bdc9a4c6786a11b75232dfe3ed9	check: landing-loop t403: https://github.com/example/repo/pull/403 has merge conflicts against main; needs conflict resolution
-1795910952	2	check	landing-loop:t404:update-failed:356c9965f33321ec90ff6146c92b158d01487934	check: landing-loop t404: base update for https://github.com/example/repo/pull/404 failed: update-branch failed (exit 1): HTTP 422: simulated forge refusal (log: /private/tmp/fmll-live.znsHwn/home/state/.landing-loop/runs/t404-356c9965f3-1795910949/output.log)
+===== LAB B setup: 5 PRs for a compound train (one conflicts with main, two conflict with each other) =====
+lab home B is a git repo? no
 
-===== update-branch PUT calls seen by the forge =====
-gh api -X PUT repos/example/repo/pulls/401/update-branch -f expected_head_sha=dfeb12c535f0f0a0a2ce95e0890c914a99216e19
-gh api -X PUT repos/example/repo/pulls/402/update-branch -f expected_head_sha=2d01f6d604c2e9a7d4e906cdb20330ca10c49323
-gh api -X PUT repos/example/repo/pulls/404/update-branch -f expected_head_sha=356c9965f33321ec90ff6146c92b158d01487934
-
-===== reconcile helper runs =====
-reconcile ran for FM_HOME=/private/tmp/fmll-live.znsHwn/home timeout=120
-reconcile ran for FM_HOME=/private/tmp/fmll-live.znsHwn/home timeout=120
-reconcile ran for FM_HOME=/private/tmp/fmll-live.znsHwn/home timeout=120
-reconcile ran for FM_HOME=/private/tmp/fmll-live.znsHwn/home timeout=120
-reconcile ran for FM_HOME=/private/tmp/fmll-live.znsHwn/home timeout=120
-reconcile ran for FM_HOME=/private/tmp/fmll-live.znsHwn/home timeout=120
-
-===== status =====
-last_step_at=1795910962 inflight=0
-  t401: at-tip behind=0 https://github.com/example/repo/pull/401 (already contains base tip; handled by auto-review/merge lane)
-  t402: at-tip behind=0 https://github.com/example/repo/pull/402 (already contains base tip; handled by auto-review/merge lane)
-  t403: conflict behind=1 https://github.com/example/repo/pull/403 (conflicts with current base tip)
-  t404: backoff behind=1 https://github.com/example/repo/pull/404 (waiting after failed update: update-branch failed (exit 1): HTTP 422: simulated forge refusal)
-
-===== events =====
-1795910938 t401 dfeb12c535f0 update-started: updating onto main (a4d5655cd4) via direct-PR
-1795910939 t403 662164876e3c wake:conflict: https://github.com/example/repo/pull/403 has merge conflicts against main; needs conflict resolution
-1795910942 t401 dfeb12c535f0 update-completed: updated example/repo#401 server-side from dfeb12c535 to 4ef2709e35
-1795910944 t402 2d01f6d604c2 update-started: updating onto main (a4d5655cd4) via direct-PR
-1795910947 t402 2d01f6d604c2 update-completed: updated example/repo#402 server-side from 2d01f6d604 to 3244433706
-1795910949 t404 356c9965f333 update-started: updating onto main (a4d5655cd4) via direct-PR
-1795910952 t404 356c9965f333 update-failed: update-branch failed (exit 1): HTTP 422: simulated forge refusal
-1795910952 t404 356c9965f333 wake:update-failed: base update for https://github.com/example/repo/pull/404 failed: update-branch failed (exit 1): HTTP 422: simulated forge refusal (log: /private/tmp/fmll-live.znsHwn/home/state/.landing-loop/runs/t404-356c9965f3-1795910949/output.log)
-
-===== backoff/completed in state.json =====
-{
-  "backoff": {
-    "t404": {
-      "head": "356c9965f33321ec90ff6146c92b158d01487934",
-      "reason": "update-branch failed (exit 1): HTTP 422: simulated forge refusal",
-      "until": 1795912752
-    }
-  },
-  "completed": null
-}
-
-===== S4 train --json WITHOUT --worktree (home is not git) =====
-{
- "ok": true,
- "base": "main",
- "base_tip": "a4d5655cd4f233b4d1c29dee49bcb418db306c38",
- "selected": [
-  {
-   "task": "t401",
-   "pr": "https://github.com/example/repo/pull/401",
-   "number": 401,
-   "head": "4ef2709e358fa82ff91f78dcfbbbc77c4f064158",
-   "base_name": "main"
-  },
-  {
-   "task": "t402",
-   "pr": "https://github.com/example/repo/pull/402",
-   "number": 402,
-   "head": "324443370687266bf1a266be7b92c958d61e1f65",
-   "base_name": "main"
-  }
- ],
- "excluded": [],
- "final_tree": "7da4c98bf8a253f334a525f73c326def1feb2b2d",
- "branch": null,
- "built_head": null,
- "intent_file": null,
- "closes_block": "<!-- firstmate-backlog-closes:begin -->\nTrain-member: https://github.com/example/repo/pull/401\nTrain-member: https://github.com/example/repo/pull/402\n<!-- firstmate-backlog-closes:end -->\n"
-}
-rc=0
-home/.git exists? no
-
-===== S5 train --repo example/repo --prs 401,402 WITHOUT --worktree =====
-error: --prs requires --worktree DIR (a checkout of the PRs' repository)
-rc=2
-
-===== S5b train --repo example/repo --prs 401,402,403 --worktree =====
+===== B1 train plan without --worktree (proves in first candidate's recorded worktree) =====
+$ env FM_HOME=/Users/charlesabrooker/tmp/fm-landing-live.YIHhqe/homeB python3 /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8JHGNHQXWHSZEFWY9X1GRV5/bin/fm-landing-loop.py train
+train base=main (c6413c3a2b) selected=3 excluded=2
+  + #301 f731690557 https://github.com/example/landing/pull/301
+  + #302 2d359b5eab https://github.com/example/landing/pull/302
+  + #304 e583d2cc46 https://github.com/example/landing/pull/304
+  - https://github.com/example/landing/pull/303 (conflicts with current base tip)
+  - https://github.com/example/landing/pull/305 (conflicts with train batch)
+[exit 0]
+$ env FM_HOME=/Users/charlesabrooker/tmp/fm-landing-live.YIHhqe/homeB python3 /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8JHGNHQXWHSZEFWY9X1GRV5/bin/fm-landing-loop.py train --json
 {
  "ok": true,
  "base": "main",
- "base_tip": "a4d5655cd4f233b4d1c29dee49bcb418db306c38",
+ "base_tip": "c6413c3a2bc67287b35dbe0ea9dedd6fb46db56a",
  "selected": [
   {
-   "task": "pr-401",
-   "pr": "https://github.com/example/repo/pull/401",
-   "number": 401,
-   "head": "4ef2709e358fa82ff91f78dcfbbbc77c4f064158",
+   "task": "t1",
+   "pr": "https://github.com/example/landing/pull/301",
+   "number": 301,
+   "head": "f73169055784b68ef6ab82f0ecd501bcebe95bf4",
    "base_name": "main"
   },
   {
-   "task": "pr-402",
-   "pr": "https://github.com/example/repo/pull/402",
-   "number": 402,
-   "head": "324443370687266bf1a266be7b92c958d61e1f65",
+   "task": "t2",
+   "pr": "https://github.com/example/landing/pull/302",
+   "number": 302,
+   "head": "2d359b5eabd7dc2f67b816acf814d6005ae6edcc",
+   "base_name": "main"
+  },
+  {
+   "task": "t4",
+   "pr": "https://github.com/example/landing/pull/304",
+   "number": 304,
+   "head": "e583d2cc46228c5f0ee5ee5a7157a5e03e5743c1",
    "base_name": "main"
   }
  ],
  "excluded": [
   {
-   "pr": "https://github.com/example/repo/pull/403",
-   "head": "662164876e3c7bdc9a4c6786a11b75232dfe3ed9",
+   "pr": "https://github.com/example/landing/pull/303",
+   "head": "13a2bd2aed2e6f7bf7e4ae7224b81c002d2b139d",
+   "reason": "conflicts with current base tip"
+  },
+  {
+   "pr": "https://github.com/example/landing/pull/305",
+   "head": "45c80264affd98d1cb918eb7dcd92528d4c22e61",
    "reason": "conflicts with train batch"
   }
  ],
- "final_tree": "7da4c98bf8a253f334a525f73c326def1feb2b2d",
+ "final_tree": "82fed53a5c88c3a84639f3ea41fdc057e32f3fb3",
  "branch": null,
  "built_head": null,
  "intent_file": null,
- "closes_block": "<!-- firstmate-backlog-closes:begin -->\nTrain-member: https://github.com/example/repo/pull/401\nTrain-member: https://github.com/example/repo/pull/402\n<!-- firstmate-backlog-closes:end -->\n"
+ "closes_block": "<!-- firstmate-backlog-closes:begin -->\nTrain-member: https://github.com/example/landing/pull/301\nTrain-member: https://github.com/example/landing/pull/302\nTrain-member: https://github.com/example/landing/pull/304\n<!-- firstmate-backlog-closes:end -->\n"
 }
-rc=0
+[exit 0]
+home B .git created? no
 
-===== S7 train --build --worktree --branch train/batch-1 =====
-train base=main (a4d5655cd4) selected=2 excluded=0
-  + #401 4ef2709e35 https://github.com/example/repo/pull/401
-  + #402 3244433706 https://github.com/example/repo/pull/402
-built branch=train/batch-1 head=5e0e38b713 intent=/private/tmp/fmll-live.znsHwn/home/state/.landing-loop/trains/train_batch-1.intent.txt
-rc=0
---- worktree HEAD now: train/batch-1
-*   5e0e38b train: merge PR #402 (3244433706)
-|\  
-| *   3244433 Merge branch 'main' into fm/t402
-| |\  
-| * | 2d01f6d fm/t402
-* | |   726988f train: merge PR #401 (4ef2709e35)
-|\ \ \  
-| |_|/  
-|/| |   
-| * |   4ef2709 Merge branch 'main' into fm/t401
-| |\ \  
-| |/ /  
-|/| |   
-* | | a4d5655 main advance
-| |/  
-|/|   
---- files on train/batch-1:
-README.md
-a.txt
-b.txt
-c.txt
-m.txt
---- intent file under home/state/.landing-loop/trains/ (not in the branch):
-train_batch-1.intent.txt
-Compound merge train landing 2 conflict-free PRs (#401, #402) onto main (a4d5655cd4).
+===== B2 train --build: build the Train-member branch =====
+$ env FM_HOME=/Users/charlesabrooker/tmp/fm-landing-live.YIHhqe/homeB python3 /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8JHGNHQXWHSZEFWY9X1GRV5/bin/fm-landing-loop.py train --build --worktree /Users/charlesabrooker/tmp/fm-landing-live.YIHhqe/train-wt --branch train/lab-batch-1
+train base=main (c6413c3a2b) selected=3 excluded=2
+  + #301 f731690557 https://github.com/example/landing/pull/301
+  + #302 2d359b5eab https://github.com/example/landing/pull/302
+  + #304 e583d2cc46 https://github.com/example/landing/pull/304
+  - https://github.com/example/landing/pull/303 (conflicts with current base tip)
+  - https://github.com/example/landing/pull/305 (conflicts with train batch)
+built branch=train/lab-batch-1 head=0ab27a5ab1 intent=/Users/charlesabrooker/tmp/fm-landing-live.YIHhqe/homeB/state/.landing-loop/trains/train_lab-batch-1.intent.txt
+[exit 0]
+-- train branch log:
+   *   0ab27a5 train: merge PR #304 (e583d2cc46)
+   |\  
+   | * e583d2c work on fm/t4
+   * |   847bcfa train: merge PR #302 (2d359b5eab)
+   |\ \  
+   | * | 2d359b5 work on fm/t2
+   | |/  
+   * |   2fb0d94 train: merge PR #301 (f731690557)
+   |\ \  
+   | * | f731690 work on fm/t1
+   | |/  
+   * / c6413c3 main advance
+   |/  
+   * d74466b base
+-- built tree 82fed53a5c88c3a84639f3ea41fdc057e32f3fb3 vs proved final_tree from B1 --json 82fed53a5c88c3a84639f3ea41fdc057e32f3fb3
+-- files on train branch:
+   README.md
+   pair.txt
+   shared.txt
+   t1.txt
+   t2.txt
+-- shared.txt on train branch (must be main's v2):
+shared v2 from main
+-- persisted intent file:
+Compound merge train landing 3 conflict-free PRs (#301, #302, #304) onto main (c6413c3a2b).
 
 Include this closes block at the very top of the PR body:
 <!-- firstmate-backlog-closes:begin -->
-Train-member: https://github.com/example/repo/pull/401
-Train-member: https://github.com/example/repo/pull/402
+Train-member: https://github.com/example/landing/pull/301
+Train-member: https://github.com/example/landing/pull/302
+Train-member: https://github.com/example/landing/pull/304
 <!-- firstmate-backlog-closes:end -->
 
-===== S7b train --build again with same branch (must refuse, exit 1) =====
-error: branch train/batch-1 already exists; pick a new branch name to preserve existing commits
-rc=1
+===== B3 adversarial: same --branch again must refuse, not clobber =====
+$ env FM_HOME=/Users/charlesabrooker/tmp/fm-landing-live.YIHhqe/homeB python3 /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8JHGNHQXWHSZEFWY9X1GRV5/bin/fm-landing-loop.py train --build --worktree /Users/charlesabrooker/tmp/fm-landing-live.YIHhqe/train-wt --branch train/lab-batch-1
+error: branch train/lab-batch-1 already exists; pick a new branch name to preserve existing commits
+[exit 1]
 
-===== S6 first candidate's recorded worktree missing =====
-error: train worktree /private/tmp/fmll-live.znsHwn/gone is not a directory; pass --worktree DIR
-rc=2
+===== B4 adversarial: train --prs without --worktree =====
+$ env FM_HOME=/Users/charlesabrooker/tmp/fm-landing-live.YIHhqe/homeB python3 /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8JHGNHQXWHSZEFWY9X1GRV5/bin/fm-landing-loop.py train --repo example/landing --prs 301,302
+error: --prs requires --worktree DIR (a checkout of the PRs' repository)
+[exit 2]
 
-===== S8 --no-reconcile refused outside test seam =====
-error: step --no-reconcile is honored only when FM_TEST_SEAM=1
-rc=2
-LAB_DONE=/private/tmp/fmll-live.znsHwn
+===== B5 adversarial: --worktree is a plain subdirectory inside a checkout =====
+$ env FM_HOME=/Users/charlesabrooker/tmp/fm-landing-live.YIHhqe/homeB python3 /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8JHGNHQXWHSZEFWY9X1GRV5/bin/fm-landing-loop.py train --worktree /Users/charlesabrooker/tmp/fm-landing-live.YIHhqe/train-wt/sub --json
+error: train worktree /Users/charlesabrooker/tmp/fm-landing-live.YIHhqe/train-wt/sub is not a git worktree root; pass --worktree DIR
+[exit 2]
+
+===== B6 adversarial: --worktree is a non-git directory =====
+$ env FM_HOME=/Users/charlesabrooker/tmp/fm-landing-live.YIHhqe/homeB python3 /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8JHGNHQXWHSZEFWY9X1GRV5/bin/fm-landing-loop.py train --worktree /Users/charlesabrooker/tmp/fm-landing-live.YIHhqe/plain
+error: train worktree /Users/charlesabrooker/tmp/fm-landing-live.YIHhqe/plain is not a git worktree root; pass --worktree DIR
+[exit 2]
+
+===== B7 adversarial: first behind-base candidate t1 has its recorded worktree removed -> t1 held in excluded, train proceeds from t2 =====
+$ env FM_HOME=/Users/charlesabrooker/tmp/fm-landing-live.YIHhqe/homeB python3 /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8JHGNHQXWHSZEFWY9X1GRV5/bin/fm-landing-loop.py train --json
+{
+ "ok": true,
+ "base": "main",
+ "base_tip": "c6413c3a2bc67287b35dbe0ea9dedd6fb46db56a",
+ "selected": [
+  {
+   "task": "t2",
+   "pr": "https://github.com/example/landing/pull/302",
+   "number": 302,
+   "head": "2d359b5eabd7dc2f67b816acf814d6005ae6edcc",
+   "base_name": "main"
+  },
+  {
+   "task": "t4",
+   "pr": "https://github.com/example/landing/pull/304",
+   "number": 304,
+   "head": "e583d2cc46228c5f0ee5ee5a7157a5e03e5743c1",
+   "base_name": "main"
+  }
+ ],
+ "excluded": [
+  {
+   "pr": "https://github.com/example/landing/pull/301",
+   "head": "f73169055784b68ef6ab82f0ecd501bcebe95bf4",
+   "reason": "worktree missing: /Users/charlesabrooker/tmp/fm-landing-live.YIHhqe/forgeB/wt-t1"
+  },
+  {
+   "pr": "https://github.com/example/landing/pull/303",
+   "head": "13a2bd2aed2e6f7bf7e4ae7224b81c002d2b139d",
+   "reason": "conflicts with current base tip"
+  },
+  {
+   "pr": "https://github.com/example/landing/pull/305",
+   "head": "45c80264affd98d1cb918eb7dcd92528d4c22e61",
+   "reason": "conflicts with train batch"
+  }
+ ],
+ "final_tree": "2e1dfed4c1af2223a0966ce29b8f14e26a9b096e",
+ "branch": null,
+ "built_head": null,
+ "intent_file": null,
+ "closes_block": "<!-- firstmate-backlog-closes:begin -->\nTrain-member: https://github.com/example/landing/pull/302\nTrain-member: https://github.com/example/landing/pull/304\n<!-- firstmate-backlog-closes:end -->\n"
+}
+[exit 0]
+
+===== B8 train --prs with --worktree (explicit PR list) =====
+$ env FM_HOME=/Users/charlesabrooker/tmp/fm-landing-live.YIHhqe/homeB python3 /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8JHGNHQXWHSZEFWY9X1GRV5/bin/fm-landing-loop.py train --repo example/landing --prs 302,304,305 --worktree /Users/charlesabrooker/tmp/fm-landing-live.YIHhqe/train-wt --json
+{
+ "ok": true,
+ "base": "main",
+ "base_tip": "c6413c3a2bc67287b35dbe0ea9dedd6fb46db56a",
+ "selected": [
+  {
+   "task": "pr-302",
+   "pr": "https://github.com/example/landing/pull/302",
+   "number": 302,
+   "head": "2d359b5eabd7dc2f67b816acf814d6005ae6edcc",
+   "base_name": "main"
+  },
+  {
+   "task": "pr-304",
+   "pr": "https://github.com/example/landing/pull/304",
+   "number": 304,
+   "head": "e583d2cc46228c5f0ee5ee5a7157a5e03e5743c1",
+   "base_name": "main"
+  }
+ ],
+ "excluded": [
+  {
+   "pr": "https://github.com/example/landing/pull/305",
+   "head": "45c80264affd98d1cb918eb7dcd92528d4c22e61",
+   "reason": "conflicts with train batch"
+  }
+ ],
+ "final_tree": "2e1dfed4c1af2223a0966ce29b8f14e26a9b096e",
+ "branch": null,
+ "built_head": null,
+ "intent_file": null,
+ "closes_block": "<!-- firstmate-backlog-closes:begin -->\nTrain-member: https://github.com/example/landing/pull/302\nTrain-member: https://github.com/example/landing/pull/304\n<!-- firstmate-backlog-closes:end -->\n"
+}
+[exit 0]
+
+===== C installer: --print renders a valid launchd plist; install/status/uninstall into a lab agent dir =====
+[--print exit 0]
+$ plutil -lint /Users/charlesabrooker/tmp/fm-landing-live.YIHhqe/print.plist
+/Users/charlesabrooker/tmp/fm-landing-live.YIHhqe/print.plist: OK
+[exit 0]
+{
+    "StandardErrorPath": "/Users/charlesabrooker/tmp/fm-landing-live.YIHhqe/homeB/state/.landing-loop.launchd.log",
+    "EnvironmentVariables": {
+        "FM_HOME": "/Users/charlesabrooker/tmp/fm-landing-live.YIHhqe/homeB",
+        "PATH": "/Users/charlesabrooker/tmp/fm-landing-live.YIHhqe/shim:/Users/charlesabrooker/.claude/bin:/Users/charlesabrooker/.npm-global/bin:/Users/charlesabrooker/.antigravity/antigravity/bin:/Users/charlesabrooker/.cargo/bin:/Users/charlesabrooker/.bun/bin:/Users/charlesabrooker/.pyenv/shims:/Users/charlesabrooker/.local/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/System/Cryptexes/App/usr/bin:/usr/bin:/bin:/usr/sbin:/sbin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/local/bin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/bin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/appleinternal/bin:/pkg/env/global/bin:/Users/charlesabrooker/go/bin:/Users/charlesabrooker/bin:/usr/local/sbin:/Users/charlesabrooker/.docker/bin:/Applications/Codex.app/Contents/Resources"
+    },
+    "ProcessType": "Background",
+    "StartInterval": 90,
+    "StandardOutPath": "/Users/charlesabrooker/tmp/fm-landing-live.YIHhqe/homeB/state/.landing-loop.launchd.log",
+    "ProgramArguments": [
+        "/usr/bin/env",
+        "python3",
+        "/Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8JHGNHQXWHSZEFWY9X1GRV5/bin/fm-landing-loop.py",
+        "step"
+    ],
+    "WorkingDirectory": "/Users/charlesabrooker/tmp/fm-landing-live.YIHhqe/homeB",
+    "RunAtLoad": true,
+    "Label": "com.firstmate.landing-loop.1411636381"
+}
+$ env FM_TEST_SEAM=1 FM_HOME=/Users/charlesabrooker/tmp/fm-landing-live.YIHhqe/homeB FM_LANDING_LOOP_AGENT_DIR=/Users/charlesabrooker/tmp/fm-landing-live.YIHhqe/LaunchAgents FM_LANDING_LOOP_LAUNCHCTL=/Users/charlesabrooker/tmp/fm-landing-live.YIHhqe/launchctl /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8JHGNHQXWHSZEFWY9X1GRV5/bin/fm-landing-loop-install.sh install --interval 60
+installed com.firstmate.landing-loop.1411636381 (every 60s) for /Users/charlesabrooker/tmp/fm-landing-live.YIHhqe/homeB
+[exit 0]
+com.firstmate.landing-loop.1411636381.plist
+$ env FM_TEST_SEAM=1 FM_HOME=/Users/charlesabrooker/tmp/fm-landing-live.YIHhqe/homeB FM_LANDING_LOOP_AGENT_DIR=/Users/charlesabrooker/tmp/fm-landing-live.YIHhqe/LaunchAgents FM_LANDING_LOOP_LAUNCHCTL=/Users/charlesabrooker/tmp/fm-landing-live.YIHhqe/launchctl /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8JHGNHQXWHSZEFWY9X1GRV5/bin/fm-landing-loop-install.sh status
+com.firstmate.landing-loop.1411636381 plist=present launchd=loaded
+[exit 0]
+-- run the installed plist's ProgramArguments exactly as launchd would (env from plist, lab home B: direct-PR metas only):
+$ /usr/bin/env python3 /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8JHGNHQXWHSZEFWY9X1GRV5/bin/fm-landing-loop.py step  (FM_HOME=/Users/charlesabrooker/tmp/fm-landing-live.YIHhqe/homeB)
+[exit 0]
+-- lab home B status after the launchd-shaped pass:
+last_step_at=1795921458 inflight=1
+  t1: held behind=1 https://github.com/example/landing/pull/301 (worktree missing: /Users/charlesabrooker/tmp/fm-landing-live.YIHhqe/forgeB/wt-t1)
+  t2: inflight behind=1 https://github.com/example/landing/pull/302 (launched direct-PR base update)
+  t3: conflict behind=1 https://github.com/example/landing/pull/303 (conflicts with current base tip)
+  t4: update behind=1 https://github.com/example/landing/pull/304 (behind main by 1 (checks green))
+  t5: update behind=1 https://github.com/example/landing/pull/305 (behind main by 1 (checks green))
+-- update-branch calls made by that pass:
+api -X PUT repos/example/landing/pulls/302/update-branch -f expected_head_sha=2d359b5eabd7dc2f67b816acf814d6005ae6edcc
+$ env FM_TEST_SEAM=1 FM_HOME=/Users/charlesabrooker/tmp/fm-landing-live.YIHhqe/homeB FM_LANDING_LOOP_AGENT_DIR=/Users/charlesabrooker/tmp/fm-landing-live.YIHhqe/LaunchAgents FM_LANDING_LOOP_LAUNCHCTL=/Users/charlesabrooker/tmp/fm-landing-live.YIHhqe/launchctl /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8JHGNHQXWHSZEFWY9X1GRV5/bin/fm-landing-loop-install.sh uninstall
+removed com.firstmate.landing-loop.1411636381
+[exit 0]
+$ env FM_TEST_SEAM=1 FM_HOME=/Users/charlesabrooker/tmp/fm-landing-live.YIHhqe/homeB FM_LANDING_LOOP_AGENT_DIR=/Users/charlesabrooker/tmp/fm-landing-live.YIHhqe/LaunchAgents FM_LANDING_LOOP_LAUNCHCTL=/Users/charlesabrooker/tmp/fm-landing-live.YIHhqe/launchctl /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8JHGNHQXWHSZEFWY9X1GRV5/bin/fm-landing-loop-install.sh status
+com.firstmate.landing-loop.1411636381 plist=absent launchd=not-loaded
+[exit 0]
+-- launchctl calls:
+launchctl print gui/501/com.firstmate.landing-loop.1411636381
+launchctl bootstrap gui/501 /Users/charlesabrooker/tmp/fm-landing-live.YIHhqe/LaunchAgents/com.firstmate.landing-loop.1411636381.plist
+launchctl print gui/501/com.firstmate.landing-loop.1411636381
+launchctl print gui/501/com.firstmate.landing-loop.1411636381
+launchctl bootout gui/501/com.firstmate.landing-loop.1411636381
+launchctl print gui/501/com.firstmate.landing-loop.1411636381
+launchctl print gui/501/com.firstmate.landing-loop.1411636381
+
+===== C2 adversarial: test seam without overrides must refuse (never touch ~/Library/LaunchAgents) =====
+$ env FM_TEST_SEAM=1 FM_HOME=/Users/charlesabrooker/tmp/fm-landing-live.YIHhqe/homeB /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8JHGNHQXWHSZEFWY9X1GRV5/bin/fm-landing-loop-install.sh status
+error: FM_TEST_SEAM=1 requires both FM_LANDING_LOOP_AGENT_DIR and FM_LANDING_LOOP_LAUNCHCTL
+[exit 1]
+
+===== DONE (lab /Users/charlesabrooker/tmp/fm-landing-live.YIHhqe removed on exit) =====
