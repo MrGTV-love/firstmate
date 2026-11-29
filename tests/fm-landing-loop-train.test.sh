@@ -528,11 +528,20 @@ test_train_without_prs_stays_in_one_repository() {
 JSON
   write_fake_gh "$shim" "$dir/gh.json"
   local out
-  out=$(PATH="$shim:$PATH" FM_HOME="$home" python3 "$LOOP" train --worktree "$wt" --json) || fail "train plan failed"
+  git -C "$home" rev-parse --git-dir >/dev/null 2>&1 && fail "test home must not be inside a git repository"
+  out=$(PATH="$shim:$PATH" FM_HOME="$home" python3 "$LOOP" train --json) || fail "train plan without --worktree failed"
   "$JQ_BIN" -e \
     "(.selected | map(.pr)) == [\"$url1\"] and any(.excluded[]; .pr == \"$url2\" and (.reason | contains(\"not train repository example/repo\")))" \
-    <<<"$out" >/dev/null || fail "a train must hold members of one repository only: $out"
-  pass "train without --prs keeps members in the first candidate's repository and reports the others as excluded"
+    <<<"$out" >/dev/null || fail "a train must prove in the first candidate's worktree and hold one repository only: $out"
+  [ ! -e "$home/.git" ] || fail "train must never fetch into the home checkout"
+  local rc=0
+  PATH="$shim:$PATH" FM_HOME="$home" python3 "$LOOP" train --repo example/repo --prs 301 --json >/dev/null 2>&1 || rc=$?
+  [ "$rc" = 2 ] || fail "train --prs without --worktree must exit 2, got $rc"
+  fm_write_meta "$home/state/one.meta" "kind=ship" "mode=direct-PR" "branch=fm/one" "worktree=$dir/gone" "pr=$url1"
+  rc=0
+  PATH="$shim:$PATH" FM_HOME="$home" python3 "$LOOP" train --json >/dev/null 2>&1 || rc=$?
+  [ "$rc" = 2 ] || fail "train must exit 2 when the first candidate's recorded worktree is missing, got $rc"
+  pass "train without --worktree proves in the first candidate's recorded worktree, keeps one repository, and fails closed when no worktree is usable"
 }
 
 test_launchd_installer_renders_installs_and_uninstalls() {

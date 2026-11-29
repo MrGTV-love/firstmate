@@ -4,10 +4,11 @@
 Usage (FM_HOME names the absolute home; FM_STATE_OVERRIDE and FM_CONFIG_OVERRIDE select state/config):
   fm-landing-loop.py step [--repo O/R]                             one bounded pass (launchd entrypoint)
   fm-landing-loop.py plan [--repo O/R] [--json]                    read-only plan of candidates and trains
-  fm-landing-loop.py train [--repo O/R] [--prs N,M] [--max K] [--base B] [--json]
+  fm-landing-loop.py train [--repo O/R] [--prs N,M --worktree DIR] [--max K] [--base B] [--json]
                            [--build --worktree DIR --branch B]
                                                                    plan or build a non-conflicting Train-member batch branch
-                                                                   (members must target --base, default main; --max default 5)
+                                                                   (members must target --base, default main; --max default 5;
+                                                                   without --worktree, proves in the first candidate's worktree)
   fm-landing-loop.py status [--json]                               print durable landing-loop state
   fm-landing-loop.py events [--limit N]                            print recent landing-loop events
 
@@ -40,7 +41,7 @@ merge gate or weakening any guard:
 Durable state lives under <state>/.landing-loop/: lock, state.json (in-flight, backoff, completed-head
 and emitted-wake records), events.jsonl, emitted-wakes.log, per-update logs/results under runs/, and
 train --build intent files under trains/.
-Exit status: 0 on normal pass/command, 2 on usage or configuration error.
+Exit status: 0 on normal pass/command, 1 when a train proof or build failed, 2 on usage or configuration error.
 --repo, else FM_LANDING_LOOP_REPO, limits registered candidates to one owner/repo; train --prs
 requires --repo and reads those PR numbers from it. Other settings, in seconds:
 FM_LANDING_LOOP_RETRY_SECS (1800) backs off a failed head, FM_LANDING_LOOP_GH_TIMEOUT (60) bounds
@@ -1181,8 +1182,6 @@ def plan_train_batch(worktree, base_tip, candidates, max_members=5):
     Returns (selected, excluded, final_tree).
     """
     wt = Path(worktree)
-    if not wt.is_dir():
-        return [], [{"pr": c["pr"], "reason": f"worktree {worktree} missing"} for c in candidates], None
     fetch_missing_commits(wt, [base_tip, *(c["head"] for c in candidates)])
     selected, excluded = [], []
     final_tree = None
@@ -1237,12 +1236,15 @@ def format_train_closes_block(members):
 
 def cmd_train(home, repo_filter=None, prs_csv=None, max_members=5,
               worktree=None, branch=None, base_name="main", build=False, as_json=False):
-    wt = worktree or str(home.home)
     candidates = []
     excluded_pre = []
+    first_meta = {}
     if prs_csv:
         if not repo_filter or "/" not in repo_filter:
             print("error: --prs requires --repo <owner/repo>", file=sys.stderr)
+            return 2
+        if not worktree:
+            print("error: --prs requires --worktree DIR (a checkout of the PRs' repository)", file=sys.stderr)
             return 2
         for tok in [t.strip() for t in prs_csv.split(",") if t.strip()]:
             if not re.fullmatch(r"[1-9][0-9]*", tok):
@@ -1286,6 +1288,7 @@ def cmd_train(home, repo_filter=None, prs_csv=None, max_members=5,
                 match = PR_URL.fullmatch(r["pr"])
                 if owner is None:
                     owner, repo = match.group(1), match.group(2)
+                    first_meta = r["meta"]
                 elif f"{match.group(1)}/{match.group(2)}".lower() != f"{owner}/{repo}".lower():
                     excluded_pre.append({"pr": r["pr"], "head": r["head"], "reason": f"in {match.group(1)}/{match.group(2)}, not train repository {owner}/{repo}"})
                     continue
@@ -1300,6 +1303,10 @@ def cmd_train(home, repo_filter=None, prs_csv=None, max_members=5,
         out = {"ok": True, "selected": [], "excluded": excluded_pre, "closes_block": ""}
         print(json.dumps(out, indent=1) if as_json else "landing-loop train: no eligible PRs")
         return 0
+    wt = worktree or first_meta.get("worktree", "")
+    if not wt or not os.path.isdir(wt):
+        print(f"error: train worktree {wt or '(unset)'} is not a directory; pass --worktree DIR", file=sys.stderr)
+        return 2
     cmp = gh_compare(owner, repo, base_name, candidates[0]["head"])
     if not cmp:
         print(f"error: could not resolve live tip of {owner}/{repo} {base_name}", file=sys.stderr)
