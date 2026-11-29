@@ -1651,15 +1651,13 @@ const idle = { isIdle: () => true };
 const mod = await import(pathToFileURL(process.env.EXT).href);
 mod.default(pi);
 await handlers.get("session_start")({ type: "session_start" }, idle);
-// The slow successor passes the 300ms notice window; the wake goes out saying so.
-await until(() => sent.some((m) => m.includes("signal: omp-ready done")) && sent.some((m) => m.includes("still starting")), "the still-starting wake");
+// The slow successor passes the 300ms notice window; the wake goes out saying so, and the arm log entry of the successor (which can trail the wake under load) lands.
+await until(() => sent.some((m) => m.includes("signal: omp-ready done")) && sent.some((m) => m.includes("still starting")) && arms() >= 2, "the still-starting wake and the successor arm");
 if (existsSync(`${home}/state/.slow-ready-reported`)) throw new Error("the wake waited for the slow successor to report");
 if (sent.some((m) => m.includes("FAILED"))) throw new Error(`a slow but progressing successor was reported failed: ${JSON.stringify(sent)}`);
 // It is still alive and starting: a repair call leaves it alone.
 const during = await tool.execute(idle);
 if (!/^watcher: unchanged/.test(during.content[0].text)) throw new Error(`a live starting successor was replaced: ${during.content[0].text}`);
-// The successor logs its own start; under load that write can trail the wake.
-await until(() => arms() >= 2, "the slow successor's arm log entry");
 if (arms() !== 2) throw new Error(`a live starting successor was replaced: ${arms()} arms`);
 // It finishes startup well past the notice window and was never dropped.
 await until(() => existsSync(`${home}/state/.slow-ready-reported`), "the slow successor own report");
