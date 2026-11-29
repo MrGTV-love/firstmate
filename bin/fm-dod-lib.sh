@@ -596,7 +596,6 @@ fm_dod_criteria_problem() {  # <mandatory-items-body>
       sub(/\r$/, "", line)
       if (line ~ /^[ \t]*$/) next
       s = trim(line)
-      line_indent = match(line, /[^ \t]/) - 1
 
       # A fenced example is never parsed as an item, a field label, or a
       # heading. Its nonblank content still belongs to the current field, so a
@@ -632,29 +631,14 @@ fm_dod_criteria_problem() {  # <mandatory-items-body>
       # An item header carries its id and the lead field on one line.
       p = index(s, lead ":")
       if (p > 1 && substr(s, p - 1, 1) ~ /[ \t]/) {
-        is_bullet = s ~ /^[-*+][ \t]+/
         prefix = trim(substr(s, 1, p - 1))
         sub(/^[-*+][ \t]+/, "", prefix)
         candidate = trim(prefix)
         sub(/[.:)]+$/, "", candidate)
-        # A full item-shaped line or bullet at sibling indentation is ambiguous
-        # when its id is malformed; other prose naming the lead field is ignored.
-        if (candidate !~ idre) {
-          n_fields = split(fields, required_fields, "|")
-          full_item = 1
-          for (j = 1; j <= n_fields; j++) {
-            label_pattern = required_fields[j]
-            gsub(/ /, "[ \t]+", label_pattern)
-            if (s !~ (label_pattern ":")) full_item = 0
-          }
-          if ((is_bullet || (full_item && candidate !~ /[`<>]/)) && (id == "" || line_indent <= item_indent)) {
-            print "mandatory item has an invalid id: " candidate "; fence it when it is an example"
-            bad = 1
-          }
-          next
-        }
+        # The scaffold instruction line mentions the lead field too; only a
+        # lone id token starts an item, and other prose is ignored.
+        if (candidate !~ idre) next
         finish()
-        item_indent = line_indent
         id = candidate
         field = lead
         seen[field] = 1

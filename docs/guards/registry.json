@@ -6148,7 +6148,7 @@
       "invariant": "a verification plan is never built from a Definition of Done that holds no well-formed mandatory item in either the defining skill tiered schema or the shape fm-dod-lib.sh --shape prints",
       "layer": "runtime-block",
       "source": "brief ## Definition Of Done (task) section body or its DoD file",
-      "trigger": "fm_dod_criteria_text_problem finds, in the defining skill tiered schema or the --shape format, an empty section, a mandatory item with no id or an invalid id, a duplicate id, an item with a missing, empty, or invalid field, or the two formats mixed in one contract",
+      "trigger": "fm_dod_criteria_text_problem finds, in the defining skill tiered schema or the --shape format, an empty section, a mandatory item with no id, a duplicate id, an item with a missing, empty, or invalid field, or the two formats mixed in one contract",
       "remedy": "edit <brief> so its criteria follow the defining skill tiered schema, or so each mandatory item reads as bash bin/fm-dod-lib.sh --shape prints it; bin/fm-brief.sh <task> <repo> --mode <mode> scaffolds the section",
       "budget": 1,
       "test": "tests/fm-dod-contract.test.sh",

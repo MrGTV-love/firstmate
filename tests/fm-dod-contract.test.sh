@@ -60,16 +60,6 @@ EOF
     "$(fm_test_dod_item C1 "-$authority_field")" \
     "$(fm_test_dod_item C1 "$authority_field=captain")" \
     "$valid
-bad id Source: scope. Expected: preserve data. Verify: check. Edge/negative: fail. Evidence place: output. Authority: grader" \
-    "$valid
-bad id Source: scope. Expected: preserve data. Verify: check. Edge/negative: fail. Evidence  place: output. Authority: grader" \
-    "$valid
-- bad id Source: scope." \
-    "$valid
-- \`bad id\` Source: scope." \
-    "$alternate_order
-bad id Source: scope. Expected: preserve data. Verify: check. Edge/negative: fail. Evidence place: output. Authority: grader" \
-    "$valid
 $(fm_test_dod_item C1)"; do
     printf '%s\n' "$case_text" > "$criteria_file"
     cat > "$brief" <<EOF
@@ -81,9 +71,6 @@ EOF
     [ "$rc" -eq 0 ] || fail "an invalid external criteria set was accepted: $case_text"
     out=$(fm_brief_dispatch_problems "$brief"); rc=$?
     [ "$rc" -eq 0 ] || fail "an invalid external criteria set passed the dispatch verdict: $case_text"
-    case "$case_text" in
-      *'bad id'*) assert_contains "$out" 'fence it when it is an example' 'ambiguous legacy item lacked a repair';;
-    esac
   done
 
   printf '%s\n' "$valid" > "$criteria_file"
@@ -171,6 +158,19 @@ EOF
     'lead-field prose was read into the empty field'
   bash "$ROOT/bin/fm-dod-lib.sh" --verification-plan "$brief" >/dev/null 2>&1 \
     && fail 'a plan was built when lead-field prose filled an empty Verify'
+
+  # A supporting bullet that names the lead field without a valid id is ignored.
+  cat > "$brief" <<'EOF'
+## Definition Of Done (task)
+### Mandatory items
+- C1 Source: the ask. Expected: x. Verify: y. Edge/negative: z. Evidence place: out. Authority: grader
+- Context: see the Source: README for background
+## How You're Graded
+EOF
+  out=$(fm_brief_task_dod_problem "$brief"); rc=$?
+  [ "$rc" -eq 1 ] && [ -z "$out" ] || fail "a supporting bullet naming the lead field refused a valid contract: $out"
+  out=$(fm_brief_dispatch_problems "$brief"); rc=$?
+  [ "$rc" -eq 1 ] && [ -z "$out" ] || fail "a supporting bullet naming the lead field failed the dispatch verdict: $out"
 
   # Fenced examples are not criteria, and a fenced field label inside a real
   # Verify value is not a new criterion.
