@@ -1,0 +1,25 @@
+=== fast PR all green (expect pass): CI gate exit=0
+
+=== fast PR, lint-pr failed (expect fail): CI gate exit=1
+::error::lint-pr finished failure
+::error::neither the PR changed lint nor the full lint partitions succeeded
+=== Herdr PR, tests-herdr failed (expect fail): CI gate exit=1
+::error::tests-herdr finished failure
+=== macOS PR, macos-stock-bash cancelled (expect fail): CI gate exit=1
+::error::macos-stock-bash finished cancelled
+=== full push all green (expect pass): CI gate exit=0
+
+=== full push, one family shard failed (expect fail): CI gate exit=1
+::error::tests-portable-family-parallel finished failure
+::error::neither the PR changed behavior tests nor every full portable lane succeeded
+=== plan failed so everything skipped (expect fail): CI gate exit=1
+::error::pr-plan finished failure
+::error::neither the PR changed lint nor the full lint partitions succeeded
+::error::neither the PR changed behavior tests nor every full portable lane succeeded
+=== nothing ran at all (expect fail): CI gate exit=1
+::error::test-coverage must succeed
+::error::invariants must succeed
+::error::neither the PR changed lint nor the full lint partitions succeeded
+::error::neither the PR changed behavior tests nor every full portable lane succeeded
+=== fast PR, invariants skipped (expect fail): CI gate exit=1
+::error::invariants must succeed

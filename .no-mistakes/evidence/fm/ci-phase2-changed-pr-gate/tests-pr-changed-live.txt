@@ -1,0 +1,43 @@
+$ bin/fm-test-run.sh --changed --base HEAD^1 --exclude-family real-herdr-gated --fail-on-gate-skip "Pi extension typecheck prerequisite not found" --json timing.json
+ok - fm-teardown skips gracefully when tasktmp= points to a nonexistent dir
+ledger: "/private/tmp/fm-live-drive/run.PPeJ/data/command-durations.jsonl is checkout-local and not durable: FM_DURATION_HOME is unset"
+FM_TEST_END 2026-11-29T04:20:50Z tests/fm-gotmp.test.sh exit=0 duration_ms=13834 gate_skip=false
+FM_TEST_SUMMARY total=1 failed=0 skipped_gate=0 duration_ms=16532
+FM_TEST_SUMMARY_FAMILY family=session-bootstrap count=1 duration_ms=13834 failed=0
+FM_TEST_SLOWEST rank=1 script=tests/fm-gotmp.test.sh duration_ms=13834
+fm-test-run: wrote timing artifact: /tmp/fm-live-drive/run.PPeJ/timing.json
+ledger: "/private/tmp/fm-live-drive/run.PPeJ/data/command-durations.jsonl is checkout-local and not durable: FM_DURATION_HOME is unset"
+exit=0
+--- timing.json
+{
+  "families": [
+    {
+      "count": 1,
+      "duration_ms": 13834,
+      "failed": 0,
+      "name": "session-bootstrap"
+    }
+  ],
+  "finished_at": "2026-11-29T04:20:50Z",
+  "run_id": "fm-test-run-1795926033698-84087",
+  "scripts": [
+    {
+      "cpu_ms": 8600,
+      "duration_ms": 13834,
+      "exit": 0,
+      "expected_gate_skip": "none",
+      "family": "session-bootstrap",
+      "gate_skip": false,
+      "gate_skip_reason": "",
+      "path": "tests/fm-gotmp.test.sh"
+    }
+  ],
+  "selection": "changed:base=HEAD^1;exclude-family=real-herdr-gated;fail-on-gate-skip=Pi extension typecheck prerequisite not found;jobs=1",
+  "started_at": "2026-11-29T04:20:33Z",
+  "summary": {
+    "duration_ms": 16532,
+    "failed": 0,
+    "skipped_gate": 0,
+    "total": 1
+  }
+}

@@ -1,0 +1,47 @@
+$ env CI=true GITHUB_ACTIONS=true bin/fm-lint.sh --list-files
+bin/a.sh
+bin/b.sh
+bin/fm-lint-workflows.sh
+bin/fm-lint.sh
+bin/backends/*.sh
+tests/*.sh
+exit=0
+
+$ env CI=true GITHUB_ACTIONS=true bin/fm-lint.sh --changed-base HEAD^1 --list-files
+bin/a.sh
+exit=0
+
+$ env CI=true bin/fm-lint.sh --changed-base=HEAD^1 --list-files
+bin/a.sh
+exit=0
+
+$ bin/fm-lint.sh --changed-base
+fm-lint.sh: --changed-base requires a git ref.
+exit=2
+
+$ bin/fm-lint.sh --changed-base= --list-files
+fm-lint.sh: --changed-base requires a git ref.
+exit=2
+
+$ bin/fm-lint.sh --changed-base --fork-point --list-files
+fm-lint.sh: --changed-base ref must not start with -: --fork-point
+exit=2
+
+$ bin/fm-lint.sh --changed-base HEAD^1 --partition 1of3 --list-files
+fm-lint.sh: --changed-base cannot be combined with --partition or explicit paths.
+exit=2
+
+$ bin/fm-lint.sh --changed-base HEAD^1 bin/b.sh
+fm-lint.sh: --changed-base cannot be combined with --partition or explicit paths.
+exit=2
+
+$ bin/fm-lint.sh --changed-base refs/heads/nope --list-files
+fm-lint.sh: --changed-base ref could not resolve a merge-base: refs/heads/nope
+exit=2
+
+$ env PATH=/tmp/fm-live-drive/lint.ThyY/fakebin:/Users/charlesabrooker/.claude/bin:/Users/charlesabrooker/.npm-global/bin:/Users/charlesabrooker/.antigravity/antigravity/bin:/Users/charlesabrooker/.cargo/bin:/Users/charlesabrooker/.bun/bin:/Users/charlesabrooker/.pyenv/shims:/Users/charlesabrooker/.local/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/System/Cryptexes/App/usr/bin:/usr/bin:/bin:/usr/sbin:/sbin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/local/bin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/bin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/appleinternal/bin:/pkg/env/global/bin:/Users/charlesabrooker/go/bin:/Users/charlesabrooker/bin:/usr/local/sbin:/Users/charlesabrooker/.docker/bin:/Applications/Codex.app/Contents/Resources CI=true GITHUB_ACTIONS=true bin/fm-lint.sh --changed-base HEAD^1
+fm-lint.sh: ShellCheck 0.11.0 (pinned 0.11.0)
+fm-lint.sh: full ShellCheck extended analysis enabled
+error: "bin/a.sh:4: new time limit 917; add adjacent measured: value=917 date=YYYY-MM-DD host=<host> margin=<factor> with empirical evidence, or use fm-duration.py limit"
+exit=1
+

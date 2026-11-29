@@ -1,0 +1,29 @@
+=== light single test edit (1 path(s))
+exit=0
+pr-plan: run_full=false run_herdr=false run_macos=true changed_count=1 modeled_lane_ms=3999 reason=changed-gate
+GITHUB_OUTPUT: run_full=false run_herdr=false run_macos=true
+=== unmapped new bin source (must fail closed) (1 path(s))
+exit=2
+fm-test-run: no changed-test mapping for source path: bin/fm-zz-unmapped-new.sh
+GITHUB_OUTPUT: 
+=== core infra bin/fm-lint.sh (1 path(s))
+exit=0
+pr-plan: run_full=true run_herdr=false run_macos=true changed_count=57 modeled_lane_ms=0 reason=core-infra:bin/fm-lint.sh
+GITHUB_OUTPUT: run_full=true run_herdr=false run_macos=true
+=== core infra tests/lib.sh (1 path(s))
+exit=0
+pr-plan: run_full=true run_herdr=false run_macos=true changed_count=405 modeled_lane_ms=0 reason=core-infra:tests/lib.sh
+GITHUB_OUTPUT: run_full=true run_herdr=false run_macos=true
+=== 61 test edits (broad selection) (61 path(s))
+exit=0
+pr-plan: run_full=true run_herdr=false run_macos=true changed_count=59 modeled_lane_ms=2685255 reason=modeled-lane-ms:2685255
+GITHUB_OUTPUT: run_full=true run_herdr=false run_macos=true
+=== full-ci label on docs edit (1 path(s))
+exit=0
+fm-test-run: no tests selected for changes vs HEAD^1 (map is conservative; use --all for the complete suite)
+pr-plan: run_full=true run_herdr=false run_macos=false changed_count=0 modeled_lane_ms=0 reason=label:full-ci
+GITHUB_OUTPUT: run_full=true run_herdr=false run_macos=false
+=== 75 test edits (broad selection) (75 path(s))
+exit=0
+pr-plan: run_full=true run_herdr=false run_macos=true changed_count=73 modeled_lane_ms=0 reason=broad-selection:73
+GITHUB_OUTPUT: run_full=true run_herdr=false run_macos=true
