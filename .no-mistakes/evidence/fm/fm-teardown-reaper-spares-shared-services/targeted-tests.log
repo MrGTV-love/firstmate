@@ -1,0 +1,11 @@
+ok - a detached daemon at the copy root that descends from no task process survives teardown, which refuses and keeps the copy without printing its arguments
+ok - a leaked child of the task's pane at the copy root is reaped and the task closes
+ok - the tasktmp-only route names and leaves an unproven tasktmp holder and continues, still reaps a proved leak, refuses with no endpoint closed when the anchor itself is unprovable, and refuses when its sweep fails for another reason
+ok - two panes in the recorded window refuse before any close, with nothing in the roots, on the owned and the tasktmp-only route
+ok - a queued nested process is not signalled when its support is only a shared group or carries a reused pid's stale identity, and is signalled when the step's own signal ended its support
+ok - a forced teardown still refuses an in-copy agent no record proves the task's
+ok - a forced child-worktree return refuses on a holder it cannot prove the task's, and the fault control shows the check is what stops it
+ok - a member of an unproved runner's group and a home holder outside every runner group refuse before any close, with every process left running
+ok - a home with a live process-event runner tears down: its source child and guard hold no home folder, only the proved runner may, and the home's sweep stops the group
+FM_TEST_SIZE_GUARD ok total=427 max_lines=1000 grandfathered=115
+size-guard rc=0

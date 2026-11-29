@@ -1,0 +1,13 @@
+worktree /Users/charlesabrooker/tmp/fm-teardown-tests.atyEix/real-live-other-window/project
+HEAD 8d7ac6f4429d8883d90450b7c88df1eda974dd94
+branch refs/heads/main
+
+worktree /Users/charlesabrooker/tmp/fm-teardown-tests.atyEix/real-live-other-window/realroot/.treehouse/project-497c3b/1/project
+HEAD 8d7ac6f4429d8883d90450b7c88df1eda974dd94
+detached
+
+worktree /Users/charlesabrooker/tmp/fm-teardown-tests.atyEix/real-live-other-window/realroot/.treehouse/project-497c3b/1/project/.claude/worktrees/fc-one
+HEAD 8d7ac6f4429d8883d90450b7c88df1eda974dd94
+branch refs/heads/fm/task-x1-v2
+locked vernant-session-active owner=launcher:40192 launcher=40192
+

@@ -1,13 +1,13 @@
-worktree /Users/charlesabrooker/tmp/fm-teardown-tests.ubuKqQ/real-own-daemon/project
-HEAD 63b5b069c3e697e19ef5d0c355d3c53aeba15d00
+worktree /Users/charlesabrooker/tmp/fm-teardown-tests.KHcW2k/real-own-daemon/project
+HEAD c670d4fb314306c2d54c45b85b6acf42fc6e7fc5
 branch refs/heads/main
 
-worktree /Users/charlesabrooker/tmp/fm-teardown-tests.ubuKqQ/real-own-daemon/realroot/.treehouse/project-b7a656/1/project
-HEAD 63b5b069c3e697e19ef5d0c355d3c53aeba15d00
+worktree /Users/charlesabrooker/tmp/fm-teardown-tests.KHcW2k/real-own-daemon/realroot/.treehouse/project-56acd8/1/project
+HEAD c670d4fb314306c2d54c45b85b6acf42fc6e7fc5
 detached
 
-worktree /Users/charlesabrooker/tmp/fm-teardown-tests.ubuKqQ/real-own-daemon/realroot/.treehouse/project-b7a656/1/project/.claude/worktrees/fc-one
-HEAD 63b5b069c3e697e19ef5d0c355d3c53aeba15d00
+worktree /Users/charlesabrooker/tmp/fm-teardown-tests.KHcW2k/real-own-daemon/realroot/.treehouse/project-56acd8/1/project/.claude/worktrees/fc-one
+HEAD c670d4fb314306c2d54c45b85b6acf42fc6e7fc5
 branch refs/heads/fm/task-x1-v2
-locked vernant-session-active owner=launcher:8735 launcher=8735
+locked vernant-session-active owner=launcher:13174 launcher=13174
 

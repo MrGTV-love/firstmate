@@ -1,0 +1,18 @@
+panes before: %0 59204 %1 62850 
+exit=1
+REFUSED: the endpoint firstmate:fm-task-x1 of task task-x1 cannot be closed safely: no single live pane shell could be read from the task's endpoint firstmate:fm-task-x1 (its window holds several panes). Teardown closes and signals nothing; every durable task record is kept.
+panes after: %0 59204 %1 62850 
+ok - live-shared-window: a user-split real task window is refused by name, the window and the user pane survive, no signal, slot leased
+exit=1
+REFUSED: process 2338 (lstart=Sat Nov 28 23:28:35 2026, sleep) has its cwd at /Users/charlesabrooker/tmp/fm-teardown-tests.atyEix/real-live-forced-daemon/realroot/.treehouse/project-8a1453/1/project, but nothing proves it belongs to task-x1: it does not descend from the task's pane shell 98001 (lstart=Sat Nov 28 23:28:33 2026) or from a process proved the task's. It may be a shared service (a daemon that started in this copy), so teardown leaves it running and keeps the copy; if it is this task's own leftover, stop it and rerun teardown, otherwise rerun once it has exited or moved.
+REFUSED: cannot prove every process under /Users/charlesabrooker/tmp/fm-teardown-tests.atyEix/real-live-forced-daemon/realroot/.treehouse/project-8a1453/1/project belongs to task-x1 (process 2338 at the root is not proven to belong to task-x1); nothing was signalled and the worktree/tasktmp is preserved.
+ok - live-forced-daemon: --force teardown still refuses naming the detached daemon, which survives with the window, slot and record
+exit=1
+REFUSED: process 49594 (lstart=Sat Nov 28 23:28:51 2026, sleep) has its cwd at /Users/charlesabrooker/tmp/fm-teardown-tests.atyEix/real-live-other-window/realroot/.treehouse/project-497c3b/1/project, but nothing proves it belongs to task-x1: it does not descend from the task's pane shell 46036 (lstart=Sat Nov 28 23:28:49 2026) or from a process proved the task's. It may be a shared service (a daemon that started in this copy), so teardown leaves it running and keeps the copy; if it is this task's own leftover, stop it and rerun teardown, otherwise rerun once it has exited or moved.
+REFUSED: cannot prove every process under /Users/charlesabrooker/tmp/fm-teardown-tests.atyEix/real-live-other-window/realroot/.treehouse/project-497c3b/1/project belongs to task-x1 (process 49594 at the root is not proven to belong to task-x1); nothing was signalled and the worktree/tasktmp is preserved.
+ok - live-other-window: a process from another real tmux window at the slot root survives and teardown refuses naming it
+pane=2358 leak=2421 daemon=3204
+exit=1
+REFUSED: process 3204 (lstart=Sat Nov 28 23:29:08 2026, sleep) has its cwd at /Users/charlesabrooker/tmp/fm-teardown-tests.atyEix/real-live-mixed/realroot/.treehouse/project-64f7bb/1/project, but nothing proves it belongs to task-x1: it does not descend from the task's pane shell 2358 (lstart=Sat Nov 28 23:29:08 2026) or from a process proved the task's. It may be a shared service (a daemon that started in this copy), so teardown leaves it running and keeps the copy; if it is this task's own leftover, stop it and rerun teardown, otherwise rerun once it has exited or moved.
+REFUSED: cannot prove every process under /Users/charlesabrooker/tmp/fm-teardown-tests.atyEix/real-live-mixed/realroot/.treehouse/project-64f7bb/1/project belongs to task-x1 (process 3204 at the root is not proven to belong to task-x1); nothing was signalled and the worktree/tasktmp is preserved.
+ok - live-mixed: with a provable leak and an unproven daemon in the real slot, teardown refuses naming the daemon and signals neither; window, slot and record stay
