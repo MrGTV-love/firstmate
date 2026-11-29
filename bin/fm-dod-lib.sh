@@ -632,19 +632,13 @@ fm_dod_criteria_problem() {  # <mandatory-items-body>
       # An item header carries its id and the lead field on one line.
       p = index(s, lead ":")
       if (p > 1 && substr(s, p - 1, 1) ~ /[ \t]/) {
-        # A deeper line in a current field is an example or continuation, not a
-        # sibling item, even when its text resembles an item header.
-        if (id != "" && field != "" && field != authority_field && line_indent > item_indent) {
-          value[field] = value[field] " " s
-          next
-        }
         is_bullet = s ~ /^[-*+][ \t]+/
         prefix = trim(substr(s, 1, p - 1))
         sub(/^[-*+][ \t]+/, "", prefix)
         candidate = trim(prefix)
         sub(/[.:)]+$/, "", candidate)
         # A full item-shaped line or bullet at sibling indentation is ambiguous
-        # when its id is malformed; ordinary continuation prose stays content.
+        # when its id is malformed; other prose naming the lead field is ignored.
         if (candidate !~ idre) {
           n_fields = split(fields, required_fields, "|")
           full_item = 1
@@ -654,10 +648,8 @@ fm_dod_criteria_problem() {  # <mandatory-items-body>
             if (s !~ (label_pattern ":")) full_item = 0
           }
           if ((is_bullet || (full_item && candidate !~ /[`<>]/)) && (id == "" || line_indent <= item_indent)) {
-            print "mandatory item has an invalid id: " candidate "; indent an example beneath the item or fence it"
+            print "mandatory item has an invalid id: " candidate "; fence it when it is an example"
             bad = 1
-          } else if (id != "" && field != "" && field != authority_field) {
-            value[field] = value[field] " " s
           }
           next
         }

@@ -1501,7 +1501,7 @@ EOF
     out=$(fm_brief_dispatch_problems "$brief"); rc=$?
     [ "$rc" -eq 0 ] || fail "an invalid external criteria set passed the dispatch verdict: $case_text"
     case "$case_text" in
-      *'bad id'*) assert_contains "$out" 'indent an example beneath the item or fence it' 'ambiguous legacy item lacked a repair';;
+      *'bad id'*) assert_contains "$out" 'fence it when it is an example' 'ambiguous legacy item lacked a repair';;
     esac
   done
 
@@ -1543,8 +1543,10 @@ C1 Source: The request.
 Expected: A current report.
 Verify: Inspect the recorded result.
   - Example: the release note prints *(mandatory)*.
+  ```text
   - Example Source: a cited sample, not another criterion.
   bad id Source: scope. Expected: preserve data. Verify: check. Edge/negative: fail. Evidence place: output. Authority: grader
+  ```
 The report contains Source: pipeline, Expected: green, Verify: final head.
 Edge/negative: Missing reports fail.
 Evidence place: The report.
@@ -1553,9 +1555,41 @@ Authority: grader
 Mandatory items pass or fail.
 EOF
   out=$(fm_brief_task_dod_problem "$brief"); rc=$?
-  [ "$rc" -eq 1 ] && [ -z "$out" ] || fail "ordinary multiline verification prose was mistaken for an item: $out"
+  [ "$rc" -eq 1 ] && [ -z "$out" ] || fail "multiline verification prose with fenced item-shaped examples was mistaken for an item: $out"
   out=$(bash "$ROOT/bin/fm-dod-lib.sh" --verification-plan "$brief") \
     || fail 'ordinary multiline verification prose prevented plan construction'
+
+  # Indentation never hides a sibling item, so the item above it stays incomplete.
+  cat > "$brief" <<'EOF'
+## Definition Of Done (task)
+### Mandatory items
+C1 Source: a Expected: b
+ C2 Source: q Expected: r
+ Verify: c Edge/negative: d Evidence place: e Authority: grader
+## How You're Graded
+EOF
+  out=$(fm_brief_task_dod_problem "$brief"); rc=$?
+  [ "$rc" -eq 0 ] || fail 'an indented item header was folded into the item above it'
+  assert_contains "$out" 'mandatory item C1 is missing Verify' \
+    'an indented item header did not start its own item'
+  bash "$ROOT/bin/fm-dod-lib.sh" --verification-plan "$brief" >/dev/null 2>&1 \
+    && fail 'a plan was built when an indented item header hid an incomplete item'
+
+  # Prose naming the lead field with a malformed id never fills an empty field.
+  cat > "$brief" <<'EOF'
+## Definition Of Done (task)
+### Mandatory items
+C1 Source: a Expected: b Verify:
+see the Source: docs for this
+Edge/negative: d Evidence place: e Authority: grader
+## How You're Graded
+EOF
+  out=$(fm_brief_task_dod_problem "$brief"); rc=$?
+  [ "$rc" -eq 0 ] || fail 'lead-field prose filled an empty Verify'
+  assert_contains "$out" 'mandatory item C1 has an empty Verify' \
+    'lead-field prose was read into the empty field'
+  bash "$ROOT/bin/fm-dod-lib.sh" --verification-plan "$brief" >/dev/null 2>&1 \
+    && fail 'a plan was built when lead-field prose filled an empty Verify'
 
   # Fenced examples are not criteria, and a fenced field label inside a real
   # Verify value is not a new criterion.
