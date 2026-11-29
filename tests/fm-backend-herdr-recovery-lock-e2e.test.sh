@@ -437,7 +437,7 @@ FOCUS=$(fm_backend_herdr_projection_focus_snapshot "$HERDR_LAB_SESSION")
 : > "$TEST_DIR/mutation-owners"
 spawn() { # <home> <task-id> <lane>
   exec env FM_HOME="$TEST_DIR/home-$1" FM_ROOT_OVERRIDE="$ROOT" FM_GATE_REFUSE_BYPASS=1 FM_SPAWN_NO_GUARD=1 \
-    bash "$ROOT/bin/fm-spawn.sh" "$2" "$TEST_DIR/project-$3" "sh -c 'while :; do sleep 60; done'" --mode no-mistakes --yolo off --backend herdr
+    bash "$ROOT/bin/fm-spawn.sh" "$2" "$TEST_DIR/project-$3" "sh -c 'exec sleep 86400'" --mode no-mistakes --yolo off --backend herdr
 }
 # This suite does not source tests/lib.sh, so a run launched from a Claude primary would make
 # bin/fm-harness.sh report claude, the home would run the supervision host, and a second teardown

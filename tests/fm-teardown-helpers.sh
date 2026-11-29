@@ -3136,6 +3136,8 @@ run_preservation_refusal() {
   if [ "$record" = legacy ]; then
     grep -v '^spawn_gen=' "$FOREIGN_CASE/state/task-x1.meta" > "$FOREIGN_CASE/state/task-x1.meta.new"
     mv "$FOREIGN_CASE/state/task-x1.meta.new" "$FOREIGN_CASE/state/task-x1.meta"
+    # A legacy record is torn down only once its endpoint reads missing.
+    rm -f "$FOREIGN_CASE/pane-pid"
   fi
   seed_backlog_in_flight "$FOREIGN_CASE"
   exclude=$(git -C "$FOREIGN_COPY" rev-parse --path-format=absolute --git-path info/exclude)
@@ -3670,6 +3672,11 @@ make_idle_reap_pool_case() {  # <name>
     || fail 'could not record the scout captain-call inventory'
   cat > "$case_dir/fakebin/tmux" <<'SH'
 #!/usr/bin/env bash
+case "$*" in
+  *$'#{window_name}\t#{pane_id}\t#{pane_pid}'*)
+    [ -f "$FM_POOL_CASE/closed" ] || printf 'fm-task-x1\t%%1\t%s\n' "$(cat "$FM_POOL_CASE/pane-pid")"
+    exit 0 ;;
+esac
 case "${1:-}" in
   list-windows)
     [ -f "$FM_POOL_CASE/closed" ] || printf '%s\n' fm-task-x1

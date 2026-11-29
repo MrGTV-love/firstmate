@@ -1502,6 +1502,8 @@ test_a_held_copy_record_that_cannot_be_written_refuses_the_close() {
 test_a_legacy_record_held_close_still_names_the_held_copies() {
   local rc
   make_held_case held-legacy
+  # A legacy record is torn down only once its endpoint reads missing.
+  rm -f "$FOREIGN_CASE/pane-pid"
   grep -v '^spawn_gen=' "$FOREIGN_CASE/state/task-x1.meta" > "$FOREIGN_CASE/meta.legacy"
   cp "$FOREIGN_CASE/meta.legacy" "$FOREIGN_CASE/state/task-x1.meta"
   held_foreign_unlanded "$FOREIGN_COPY"

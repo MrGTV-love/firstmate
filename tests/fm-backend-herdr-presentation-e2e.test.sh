@@ -526,7 +526,7 @@ spawn_task() {  # <id> <home> <project> [extra fm-spawn args...]; SPAWN_DEADLINE
   local -a deadline_cmd=()
   [ -z "${SPAWN_DEADLINE_SECONDS:-}" ] || deadline_cmd=(fm_run_timed "$SPAWN_DEADLINE_SECONDS")
   FM_GATE_REFUSE_BYPASS=1 FM_SPAWN_NO_GUARD=1 FM_HOME="$home" FM_ROOT_OVERRIDE="$FIXTURE_ROOT" \
-    ${deadline_cmd[@]+"${deadline_cmd[@]}"} "$FIXTURE_ROOT/bin/fm-spawn.sh" "$id" "$project" "sh -c 'while :; do sleep 60; done'" \
+    ${deadline_cmd[@]+"${deadline_cmd[@]}"} "$FIXTURE_ROOT/bin/fm-spawn.sh" "$id" "$project" "sh -c 'exec sleep 86400'" \
     --mode no-mistakes --yolo off --backend herdr "$@"
 }
 
@@ -567,7 +567,7 @@ finish_concurrent_expected_abort() {  # <id> <status> <stdout> <stderr>
 spawn_secondmate_task() {
   local id=$1 home=$2
   FM_GATE_REFUSE_BYPASS=1 FM_SPAWN_NO_GUARD=1 FM_HOME="$HOME_DIR" FM_ROOT_OVERRIDE="$FIXTURE_ROOT" \
-    "$FIXTURE_ROOT/bin/fm-spawn.sh" "$id" "$home" "sh -c 'while :; do sleep 60; done'" --secondmate --backend herdr
+    "$FIXTURE_ROOT/bin/fm-spawn.sh" "$id" "$home" "sh -c 'exec sleep 86400'" --secondmate --backend herdr
 }
 
 teardown_task() {  # <id> <home>
@@ -1054,7 +1054,7 @@ finish_concurrent_teardown order-a "$ORDER_A_TEARDOWN_STATUS" "$TMP_ROOT/order-a
 finish_concurrent_teardown order-b "$ORDER_B_TEARDOWN_STATUS" "$TMP_ROOT/order-b-teardown.out" "$TMP_ROOT/order-b-teardown.err"
 assert_focus_is "$CAPTAIN_FOCUS" "concurrent projected teardowns"
 teardown_task order-fail "$HOME_DIR" > "$TMP_ROOT/order-fail-teardown.out" 2> "$TMP_ROOT/order-fail-teardown.err" \
-  || fail "projected ordering failure fixture teardown failed"
+  || fail "projected ordering failure fixture teardown failed: $(cat "$TMP_ROOT/order-fail-teardown.err")"
 assert_focus_is "$CAPTAIN_FOCUS" "failed-order projection teardown"
 pass "real Herdr lab: concurrent projected cleanup is serialized and leaves active workspace/tab unchanged"
 
