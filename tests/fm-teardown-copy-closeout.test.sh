@@ -4,7 +4,7 @@
 # Shared fixtures: tests/fm-teardown-helpers.sh.
 # Usage: bash tests/fm-teardown-copy-closeout.test.sh [test_function_name ...]
 
-set -u
+set -eu
 
 # shellcheck source=tests/fm-teardown-helpers.sh
 . "$(dirname "${BASH_SOURCE[0]}")/fm-teardown-helpers.sh"
