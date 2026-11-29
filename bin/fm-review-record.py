@@ -638,7 +638,7 @@ def carry_over_refusal(home, task, head, reviewed, base, others):
     return None
 
 
-def check_readiness_for_verify(home, task, base, read_head, derived_families, pr=""):
+def check_readiness_for_verify(home, task, base, head, derived_families, pr=""):
     """Enforce Strict-tier pre-review readiness on every independent-review verification."""
     _, meta = task_metadata(home, task)
     worktree = Path(nonempty(meta.get("worktree"), "task worktree"))
@@ -755,7 +755,7 @@ def check_readiness_for_verify(home, task, base, read_head, derived_families, pr
         "--record-dir", str(rdir),
         "--repo-dir", str(worktree),
         "--base", base,
-        "--head", read_head,
+        "--head", head,
     ]
     if scope_meta:
         cmd.extend(["--scope", scope_meta])
@@ -942,7 +942,8 @@ def verify(records, rows, head, home, pr, task, base, review_only=False, plan=Fa
     yes = [trigger for trigger in TRIGGERS if review[trigger] == "yes"]
     if yes and review_only:
         raise VerificationError(f"{', '.join(yes)} is yes at live head {head}; --review-only requires an independent PASS with no escalation trigger, and a captain-word is not a substitute")
-    check_readiness_for_verify(home, task, base, read_head, {a["family"] for a in derived.get("ship", [])}, pr=pr)
+    # Readiness binds to the live head even on carry-over; the worker refreshes it per head.
+    check_readiness_for_verify(home, task, base, head, {a["family"] for a in derived.get("ship", [])}, pr=pr)
     return "independent-review", with_facts(review)
 
 

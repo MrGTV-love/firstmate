@@ -401,7 +401,7 @@ PY2
   out=$(FM_GUARD_READINESS_CONFIG="$cfg" run_verify "$case_dir" "$base_head" --json) || rc=$?
   expect_code 0 "$rc" "R15(d): kind=scout with valid readiness_dir must pass: $out"
 
-  # R15(g): clean base-update carry-over with readiness.json bound to R + merge_base passes at live head H
+  # R15(g): clean base-update carry-over refuses readiness.json bound to R and passes once it is refreshed to live head H
   case_dir=$(make_carry_case r15-carry)
   cfg="$case_dir/guard-cfg.md"
   printf '# cfg\n' > "$cfg"
@@ -418,7 +418,12 @@ PY2
   live=$(merge_trunk_into_pr "$case_dir")
   rc=0
   out=$(FM_GUARD_READINESS_CONFIG="$cfg" verify_on "$case_dir" "$live" "$TRUNK" --json) || rc=$?
-  expect_code 0 "$rc" "R15(g): carry-over with readiness bound to R must pass at H: $out"
+  expect_code 1 "$rc" "R15(g): carry-over with readiness still bound to R must refuse at H: $out"
+  expect_not_qualified "$out" "does not match target head $live" "R15(g)-stale"
+  write_strict_readiness_dir "$case_dir/home/data/task-x1" "$cfg" "$TRUNK" "$live" "gpt-5.1" "claude-sonnet-5-5" "bin/carried.py" "carried_fn"
+  rc=0
+  out=$(FM_GUARD_READINESS_CONFIG="$cfg" verify_on "$case_dir" "$live" "$TRUNK" --json) || rc=$?
+  expect_code 0 "$rc" "R15(g): carry-over with readiness refreshed to H must pass: $out"
   # shellcheck disable=SC2016
   "$JQ_BIN" -e --arg r "$REVIEWED" '.ok == true and .carried_from == $r' <<<"$out" >/dev/null \
     || fail "R15(g): expected carried_from == R, got: $out"
