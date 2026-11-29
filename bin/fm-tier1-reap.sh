@@ -623,13 +623,14 @@ UV_CACHE_EFF=${FM_TIER1_UV_CACHE:-$HOME/.cache/uv}
 GO_CACHE_EFF=${FM_TIER1_GO_CACHE:-$HOME/Library/Caches/go-build}
 
 scan_bucket() { # <bucket>
-  local bucket=$1 root age_hours entry child base size_kb stem sibling
+  local bucket=$1 root age_hours entry child base size_kb q_root stem sibling
   if [ "$bucket" = uv-cache ]; then
     root=$UV_CACHE_EFF
     [ -d "$root" ] && [ ! -L "$root" ] || return 0
     size_kb=$(du -sk "$root" 2>/dev/null | awk '{print $1}')
     [ -n "$size_kb" ] || size_kb=unknown
-    printf "advisory uv-cache %s size_kb=%s run 'uv cache prune --cache-dir %s' manually when no uv process is active\n" "$root" "$size_kb" "$root"
+    printf -v q_root '%q' "$root"
+    printf 'advisory uv-cache %s size_kb=%s run: uv cache prune --cache-dir %s (manually when no uv process is active)\n' "$root" "$size_kb" "$q_root"
     return 0
   fi
   case "$bucket" in

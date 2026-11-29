@@ -66,6 +66,7 @@ run_reap() { # <world> <ps-cmd> <lsof-cmd> [reap-args...]
   FM_TIER1_GO_CACHE="$w/go-build" \
   FM_TIER1_PS_CMD="$ps_cmd" \
   FM_TIER1_LSOF_CMD="$lsof_cmd" \
+  PATH="$w/bin:$PATH" \
   bash "$REAP" "$@" 2>&1
 }
 
@@ -146,7 +147,17 @@ test_dry_run_and_apply_across_all_buckets() {
   assert_present "$w/uv/entry.bin" "apply mutated advisory-only uv-cache"
   assert_absent "$w/uv.log" "apply invoked uv binary for advisory-only uv-cache"
   assert_contains "$out" "uv cache prune --cache-dir $w/uv" "apply uv advisory did not target measured cache dir"
-  pass "dry-run and --apply enforce age floors, real-layout OMP retention, and advisory-only uv-cache across all Tier 1 buckets"
+
+  # Advisory uv-cache with spaces in path emits shell-quoted --cache-dir.
+  mkdir -p "$w/uv cache"
+  rc=0
+  out=$(FM_HOME="$w/home" FM_STATE_OVERRIDE="$w/home/state" FM_DATA_OVERRIDE="$w/home/data" \
+    FM_TIER1_UV_CACHE="$w/uv cache" FM_TEST_UV_LOG="$w/uv-space.log" PATH="$w/bin:$PATH" \
+    bash "$REAP" --bucket uv-cache --apply 2>&1) || rc=$?
+  expect_code 0 "$rc" "space-path uv advisory failed: $out"
+  assert_contains "$out" "uv cache prune --cache-dir $w/uv\ cache" "uv advisory did not shell-quote path with spaces"
+  assert_absent "$w/uv-space.log" "space-path uv advisory invoked uv"
+  pass "dry-run and --apply enforce age floors, real-layout OMP retention, and shell-quoted advisory-only uv-cache across all Tier 1 buckets"
 }
 
 test_exact_path_boundary_ps_and_mid_run_lsof_recheck() {
@@ -206,8 +217,9 @@ SH
   canon_omp_jsonl=$(cd "$w/omp/agent/sessions/proj-race" && pwd -P)/late.jsonl
   cat > "$w/bin/racy-omp-lsof" <<SH
 #!/usr/bin/env bash
-if [ ! -f "$w/omp-lsof-called" ]; then
-  : > "$w/omp-lsof-called"
+printf '1\n' >> "$w/omp-lsof-count"
+n=\$(wc -l < "$w/omp-lsof-count" | tr -d ' ')
+if [ "\$n" -eq 1 ]; then
   printf 'n/unrelated\n'
 else
   printf 'n%s\n' "$canon_omp_jsonl"
@@ -220,7 +232,8 @@ SH
   assert_present "$w/omp/agent/sessions/proj-race/late.jsonl" "late-opened OMP jsonl was removed"
   assert_present "$w/omp/agent/sessions/proj-race/late/blob.dat" "sibling dir of late-opened OMP jsonl was removed"
   assert_contains "$out" "kept omp-sessions $w/omp/agent/sessions/proj-race/late reason=open-handle" "OMP sibling dir not kept on late open"
-  pass "exact-path-boundary ps check and pre-remove lsof re-verification protect active and newly opened entries including OMP groups"
+  assert_equals "2" "$(wc -l < "$w/omp-lsof-count" | tr -d ' ')" "group recheck must take one shared lsof snapshot (2 total calls: initial + shared recheck)"
+  pass "exact-path-boundary ps check and shared pre-remove lsof re-verification protect active and newly opened entries including OMP groups"
 }
 
 test_active_meta_secondmate_and_hard_safety_invariants() {
