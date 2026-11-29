@@ -1,0 +1,32 @@
+sweep 0 owner check: [slack: transport failure: unreachable]
+    owner state.json failure='unreachable'
+sweep 0 slacksecond: []
+    owner state.json failure='unreachable'
+sweep 1 owner check: []
+    owner state.json failure=''
+sweep 1 slacksecond: [request 2000.000200 from U0SYNTHSEC1 ]
+    owner state.json failure=''
+sweep 2 owner check: [slack: transport failure: unreachable]
+    owner state.json failure='unreachable'
+sweep 2 slacksecond: []
+    owner state.json failure='unreachable'
+sweep 3 owner check: []
+    owner state.json failure=''
+sweep 3 slacksecond: [request 2000.000201 from U0SYNTHSEC1 ]
+    owner state.json failure=''
+sweep 4 owner check: [slack: transport failure: unreachable]
+    owner state.json failure='unreachable'
+sweep 4 slacksecond: []
+    owner state.json failure='unreachable'
+sweep 5 owner check: []
+    owner state.json failure=''
+sweep 5 slacksecond: [request 2000.000202 from U0SYNTHSEC1 ]
+    owner state.json failure=''
+sweep 6 owner check: [slack: transport failure: unreachable]
+    owner state.json failure='unreachable'
+sweep 6 slacksecond: []
+    owner state.json failure='unreachable'
+sweep 7 owner check: []
+    owner state.json failure=''
+sweep 7 slacksecond: [request 2000.000203 from U0SYNTHSEC1 ]
+    owner state.json failure=''

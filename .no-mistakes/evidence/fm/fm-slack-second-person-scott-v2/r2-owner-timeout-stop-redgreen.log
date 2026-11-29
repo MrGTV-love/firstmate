@@ -1,0 +1,10 @@
+== at head 5b6cc959 (+ this test)
+test_r6_at_cap_one_owner_history_timeout_or_stop_from_the_first_contested_sweep_never_passes_them_over_twice (fm_slack_watch_test.Round6CapOne.test_r6_at_cap_one_owner_history_timeout_or_stop_from_the_first_contested_sweep_never_passes_them_over_twice) ... EVIDENCE fault=timeout per-sweep woken: [[], ['U0SYNTHSEC1'], [], ['U0SYNTHSEC1'], [], []]
+EVIDENCE fault=die per-sweep woken: [[], ['U0SYNTHSEC1'], [], ['U0SYNTHSEC1'], [], []]
+Ran 1 test in 2.094s
+OK
+== product at HEAD^ (before the fix), same test
+EVIDENCE fault=timeout per-sweep woken: [[], [], ['U0SYNTHSEC1'], [], ['U0SYNTHSEC1'], []]
+FEVIDENCE fault=die per-sweep woken: [[], [], [], [], [], []]
+Ran 1 test in 2.121s
+FAILED (failures=2)

@@ -1,0 +1,16 @@
+sweep 0 owner check: [slack: transport failure: unreachable]
+    second.json: {"backlog": false, "cap_left": {"at": 1795931023.266012, "fresh": true, "left": 0, "sweep": "r.0"}, "cards": {}, "channel": "D0123456789", "last_run": "100.000100", "schema": "fm-slack-second.v1", "team": "T0123456789", "threads": {}, "user": "U0TESTOWNER"}
+sweep 0 slacksecond: []
+    second.json: {"backlog": true, "cap_left": {"at": 1795931023.266012, "fresh": false, "left": 0, "sweep": "r.0"}, "cards": {}, "channel": "D0123456789", "last_run": "100.000100", "schema": "fm-slack-second.v1", "second_started": 1795931024.619468, "team": "T0123456789", "threads": {}, "user": "U0TESTOWNER"}
+sweep 1 owner check: []
+    second.json: {"backlog": true, "cap_left": {"at": 1795931025.608248, "fresh": true, "left": 0, "sweep": "r.1"}, "cards": {}, "channel": "D0123456789", "last_run": "100.000100", "schema": "fm-slack-second.v1", "second_started": 1795931024.619468, "team": "T0123456789", "threads": {}, "turn": "second", "user": "U0TESTOWNER"}
+sweep 1 slacksecond: []
+    second.json: {"backlog": true, "cap_left": {"at": 1795931025.608248, "fresh": false, "left": 0, "sweep": "r.1"}, "cards": {}, "channel": "D0123456789", "last_run": "100.000100", "schema": "fm-slack-second.v1", "second_started": 1795931026.708062, "team": "T0123456789", "threads": {}, "turn": "second", "user": "U0TESTOWNER"}
+sweep 2 owner check: []
+    second.json: {"backlog": true, "cap_left": {"at": 1795931027.985164, "clock_first": null, "clock_last": null, "complete": true, "fresh": true, "left": 1, "sweep": "r.2"}, "cards": {}, "channel": "D0123456789", "last_run": "100.000100", "schema": "fm-slack-second.v1", "second_started": 1795931026.708062, "team": "T0123456789", "threads": {}, "turn": "owner", "user": "U0TESTOWNER"}
+sweep 2 slacksecond: [request 2000.000200 from U0SYNTHSEC1 ]
+    second.json: {"backlog": true, "cap_left": {"at": 1795931027.985164, "clock_first": null, "clock_last": null, "complete": true, "fresh": false, "left": 1, "sweep": "r.2"}, "cards": {}, "channel": "D0123456789", "last_run": "100.000100", "schema": "fm-slack-second.v1", "second_started": 1795931029.507761, "team": "T0123456789", "threads": {}, "turn": "owner", "user": "U0TESTOWNER"}
+sweep 3 owner check: [slack: transport failure: unreachable]
+    second.json: {"backlog": true, "cap_left": {"at": 1795931030.897656, "fresh": true, "left": 0, "sweep": "r.3"}, "cards": {}, "channel": "D0123456789", "followup_pick": {"reads": 1, "sweep": "r.3"}, "last_run": "100.000100", "schema": "fm-slack-second.v1", "second_started": 1795931029.507761, "team": "T0123456789", "threads": {}, "turn": "second", "user": "U0TESTOWNER"}
+sweep 3 slacksecond: []
+    second.json: {"backlog": true, "cap_left": {"at": 1795931030.897656, "fresh": false, "left": 0, "sweep": "r.3"}, "cards": {}, "channel": "D0123456789", "followup_pick": {"reads": 1, "sweep": "r.3"}, "last_run": "100.000100", "schema": "fm-slack-second.v1", "second_started": 1795931032.9477959, "team": "T0123456789", "threads": {}, "turn": "second", "user": "U0TESTOWNER"}

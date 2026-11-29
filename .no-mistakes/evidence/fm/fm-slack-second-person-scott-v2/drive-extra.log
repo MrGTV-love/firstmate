@@ -1,0 +1,32 @@
+
+### S9b authority on a live decision card: Scott's 'go' closes nothing, the owner's 'go' closes it
+card thread for scott-test-call in state.json: ts=903.000001 channel=D0123456789
+hold open before: rc=0 (0 = open)
+poll after Scott's 'go' in the card thread: closed lines=0
+  
+hold open after Scott's go: rc=0 (0 = open)
+positive control, poll after the owner's 'go': closed lines=1
+  closed: scott-test-call
+hold open after owner's go: rc=1 (1 = closed)
+
+### S7b (R4) with a Scott request woken by the slacksecond check between two failing owner checks
+owner check sweep 1: [slack: transport failure: unreachable]
+slacksecond sweep 1: []
+owner check sweep 2: []
+owner state.failure now: unreachable
+failure lines across both owner checks: 1
+
+### S5 proven non-send attempt: a second-person reply with the token removed
+slack: refused: unconfigured
+rc=1
+chat.postMessage attempts before=1 after=1; last attempts:
+  {"method": "conversations.history", "channel": "D0SECONDDM1", "thread_ts": null, "oldest": "100.000200", "latest": null}
+  {"method": "chat.postMessage", "channel": "D0SECONDDM1", "thread_ts": "2000.000200", "oldest": null, "latest": null}
+reply_attempts after: {}
+
+### S4c reply --help text (the only guard against a --part bump for the same answer)
+1:Usage: printf %s "$answer" | fm-slack-reply.sh --thread <request ts> --to <message ts> [--part N] [--replay transcript.json]
+6:A visible event marker deduplicates the same --thread, --to and --part. A second-person reply that Slack accepted
+7:is recorded by its ts, so a repeat posts nothing. An uncertain second-person reply stops with reply_outcome_unknown:
+8:do not resend it and do not use another --part for the same answer; read the thread with fm-slack-read.sh and report.
+9:--part N (a positive integer, default 1) names a further, different answer.

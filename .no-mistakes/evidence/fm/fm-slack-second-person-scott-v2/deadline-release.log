@@ -1,0 +1,3 @@
+23:15  up 3 days, 13:25, 1 user, load averages: 47.49 52.18 54.72
+ok - the owner wake is released after 7.7s without waiting for the second person check, and the next watcher run takes their request in once
+rc=0 seconds=23

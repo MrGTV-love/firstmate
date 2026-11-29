@@ -1,0 +1,5 @@
+23:59  up 3 days, 14:09, 1 user, load averages: 158.72 158.23 122.72
+ok - the owner check delivers its wake before any call of theirs, and a stopped second-person check is recovered by the next pass
+ok - under the default bound the real watcher is never made to stop a check by held calls of the second person
+ok - with the second person off the owner check wakes the owner and no call of theirs is made
+rc=0 seconds=44
