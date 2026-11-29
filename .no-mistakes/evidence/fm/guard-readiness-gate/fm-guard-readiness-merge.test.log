@@ -1,2 +1,1 @@
 ok - R1/R2/R3/R11/R17(b,c)/R13(f) auto-review readiness gate, exemptions, closure preservation, fail-closed and TOCTOU hold
-bash tests/fm-guard-readiness-merge.test.sh  18.17s user 28.67s system 50% cpu 1:32.27 total

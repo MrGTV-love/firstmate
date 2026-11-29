@@ -10,4 +10,3 @@ ok - R12 scope normalization enforces and unknown schema fails closed
 ok - R16 unmarked Strict registry diff triggers automatically, exempt-p12 exempts with zero watch files, reversible tier-C stays out of scope
 ok - R17a freshness bindings, mtime_ns tracking, and non-None absent default config path hold
 ok - R13 sensitivity controls prove scope, hash, family, and omitted-branch protections actively enforce
-bash tests/fm-guard-readiness.test.sh  22.03s user 29.91s system 28% cpu 2:59.27 total

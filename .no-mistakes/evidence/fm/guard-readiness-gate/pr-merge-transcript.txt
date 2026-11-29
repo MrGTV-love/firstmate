@@ -1,0 +1,53 @@
+=== PASS: M1 no guard_design_scope, no readiness: ordinary task merges
+$ fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/9
+exit=0 forge-merge-called=yes
+meta guard_design_scope: <none>
+stderr (readiness lines):
+●  This is a supervision warning only; the guarded operation WILL still run.
+
+=== PASS: M2 guard_design_scope=strict without readiness.json: merge refused before the forge merge
+$ fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/9
+exit=1 forge-merge-called=no
+meta guard_design_scope: guard_design_scope=strict
+stderr (readiness lines):
+●  This is a supervision warning only; the guarded operation WILL still run.
+error: guard readiness gate failed: readiness.json unavailable or invalid: ~/tmp/fm-pr-merge-tests.pmZMdu/drive-strict-missing/home/data/task-x1/readiness.json; inspect review-records.jsonl in the PR task home before retrying
+
+=== PASS: M3 guard_design_scope=strict with valid readiness bound to live head: merges
+$ fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/9
+exit=0 forge-merge-called=yes
+meta guard_design_scope: guard_design_scope=strict
+stderr (readiness lines):
+●  This is a supervision warning only; the guarded operation WILL still run.
+
+=== PASS: M4 head moved after readiness was written: merge refused (stale head)
+$ fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/9
+exit=1 forge-merge-called=no
+meta guard_design_scope: guard_design_scope=strict
+stderr (readiness lines):
+●  This is a supervision warning only; the guarded operation WILL still run.
+error: guard readiness gate failed: readiness.json head_sha ('571ab3d3f2ee412c297266b46ef40a5dd6119b0c') does not match target head 3a8c864c04aca473b81f35c4c6b2f1a63ee7b773; inspect review-records.jsonl in the PR task home before retrying
+
+=== PASS: M5 guard_design_scope=exempt-p12 (readiness.json is a FIFO trap): merges without reading readiness.json
+$ fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/9
+exit=0 forge-merge-called=yes
+meta guard_design_scope: guard_design_scope=exempt-p12
+stderr (readiness lines):
+●  This is a supervision warning only; the guarded operation WILL still run.
+
+=== PASS: M6 conflicting duplicate guard_design_scope lines: merge refused
+$ fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/9
+exit=1 forge-merge-called=no
+meta guard_design_scope: guard_design_scope=standard
+guard_design_scope=exempt-p12
+stderr (readiness lines):
+●  This is a supervision warning only; the guarded operation WILL still run.
+error: guard readiness gate failed: task metadata ~/tmp/fm-pr-merge-tests.pmZMdu/drive-dup/state/task-x1.meta has duplicate or conflicting guard_design_scope entries; inspect review-records.jsonl in the PR task home before retrying
+
+SUMMARY
+  PASS  M1 no guard_design_scope, no readiness: ordinary task merges
+  PASS  M2 guard_design_scope=strict without readiness.json: merge refused before the forge merge
+  PASS  M3 guard_design_scope=strict with valid readiness bound to live head: merges
+  PASS  M4 head moved after readiness was written: merge refused (stale head)
+  PASS  M5 guard_design_scope=exempt-p12 (readiness.json is a FIFO trap): merges without reading readiness.json
+  PASS  M6 conflicting duplicate guard_design_scope lines: merge refused

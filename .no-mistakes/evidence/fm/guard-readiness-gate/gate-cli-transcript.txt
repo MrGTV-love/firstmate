@@ -1,0 +1,264 @@
+=== PASS: S1 ready Strict fixture passes (scope=strict)
+$ fm-guard-readiness.py check --auto --json --scope strict ...
+exit=0 ok=True in_scope=True
+reasons=[]
+
+    input_digests keys: ['case_plan', 'case_plan_md', 'case_plan_sha', 'config', 'design', 'pre_code_check', 'readiness']
+
+=== PASS: S2 editing case-plan.md changes input_digests.case_plan_md and inputs_sha256
+before inputs_sha256=b5d3139e23b9348eded8342dcc35531d52d9e1076532906fd9ba4dcf1290c411
+after  inputs_sha256=7850f5dbe063094f33d7ab49cdda329e6e5d5561af04ccc23956579a1eb3c3d2
+
+=== PASS: S3 stale head_sha refused
+$ fm-guard-readiness.py check --auto --json --scope strict ...
+exit=1 ok=False in_scope=True
+reasons=["readiness.json head_sha ('a4677697ea8677c0acda488e2e33eca4ffb3793b') does not match target head 8a7094ae6d21f9bc78786336eccfe24a7d0a8e57"]
+
+=== PASS: S4 stale base_sha refused
+$ fm-guard-readiness.py check --auto --json --scope strict ...
+exit=1 ok=False in_scope=True
+reasons=["readiness.json base_sha ('8a7094ae6d21f9bc78786336eccfe24a7d0a8e57') does not match merge-base a4677697ea8677c0acda488e2e33eca4ffb3793b"]
+
+=== PASS: S5 case-plan.json with trailing comma (non-RFC-8259) refused
+$ fm-guard-readiness.py check --auto --json --scope strict ...
+exit=1 ok=False in_scope=True
+reasons=["case-plan.json unavailable or invalid: Illegal trailing comma before end of object: line 1 column 385 (char 384)", "case-plan.json invalid; cannot reconcile criteria_trace", "case-plan.json invalid; cannot reconcile decision_point_faults"]
+
+=== PASS: S6 case-plan.json with NaN constant refused
+$ fm-guard-readiness.py check --auto --json --scope strict ...
+exit=1 ok=False in_scope=True
+reasons=["case-plan.json unavailable or invalid: non-standard JSON constant 'NaN' is not allowed", "case-plan.json invalid; cannot reconcile criteria_trace", "case-plan.json invalid; cannot reconcile decision_point_faults"]
+
+=== PASS: S7 empty callers refused
+$ fm-guard-readiness.py check --auto --json --scope strict ...
+exit=1 ok=False in_scope=True
+reasons=["case-plan.json callers must be a non-empty list of non-empty entries"]
+
+=== PASS: S8 whitespace-only states entry refused
+$ fm-guard-readiness.py check --auto --json --scope strict ...
+exit=1 ok=False in_scope=True
+reasons=["case-plan.json states must be a non-empty list of non-empty entries"]
+
+=== PASS: S9 dict routes entry with only blank values refused
+$ fm-guard-readiness.py check --auto --json --scope strict ...
+exit=1 ok=False in_scope=True
+reasons=["case-plan.json routes must be a non-empty list of non-empty entries"]
+
+=== PASS: S10 dict routes entry with one real value passes
+$ fm-guard-readiness.py check --auto --json --scope strict ...
+exit=0 ok=True in_scope=True
+reasons=[]
+
+=== PASS: S11 decision fault result != pass refused
+$ fm-guard-readiness.py check --auto --json --scope strict ...
+exit=1 ok=False in_scope=True
+reasons=["decision_point_faults[0] (D1) result is 'fail', must be 'pass'", "decision_point_faults omits declared decision points: D1"]
+
+=== PASS: S12 decision point at a symbol absent from head refused
+$ fm-guard-readiness.py check --auto --json --scope strict ...
+exit=1 ok=False in_scope=True
+reasons=["decision 'D1' symbol 'nope' not found in 8a7094ae6d21:bin/demo.py", "decision_point_faults omits declared decision points: D1"]
+
+=== PASS: S13 'Verdict: FAIL' inside a code fence is refused (no fence exemption)
+$ fm-guard-readiness.py check --auto --json --scope strict ...
+exit=1 ok=False in_scope=True
+reasons=["pre-code-check.md has invalid or conflicting Verdict headers: ['PASS', 'FAIL']"]
+
+=== PASS: S14 uppercase 'VERDICT: BLOCKED' body line refused
+$ fm-guard-readiness.py check --auto --json --scope strict ...
+exit=1 ok=False in_scope=True
+reasons=["pre-code-check.md has invalid or conflicting Verdict headers: ['PASS', 'BLOCKED']"]
+
+=== PASS: S15 indented '    Verdict: FAIL' body line refused
+$ fm-guard-readiness.py check --auto --json --scope strict ...
+exit=1 ok=False in_scope=True
+reasons=["pre-code-check.md has invalid or conflicting Verdict headers: ['PASS', 'FAIL']"]
+
+=== PASS: S16 inline prose mention `Verdict: FAIL` passes
+$ fm-guard-readiness.py check --auto --json --scope strict ...
+exit=0 ok=True in_scope=True
+reasons=[]
+
+=== PASS: S17 header 'Verdict: FAIL' refused
+$ fm-guard-readiness.py check --auto --json --scope strict ...
+exit=1 ok=False in_scope=True
+reasons=["pre-code-check.md has invalid or conflicting Verdict headers: ['FAIL']"]
+
+=== PASS: S18 pre-code reviewer from the author's family refused
+$ fm-guard-readiness.py check --auto --json --scope strict ...
+exit=1 ok=False in_scope=True
+reasons=["pre-code-check.md requires at least one known reviewer family outside all known author families"]
+
+=== PASS: S19 case-plan.sha256 written after first commit, undisclosed, refused
+$ fm-guard-readiness.py check --auto --json --scope strict ...
+exit=1 ok=False in_scope=True
+reasons=["case-plan.sha256 mtime (1700002000) is after earliest commit author time (1700001000); set late_plan=true with late_reason and late_plan_disclosed=true in case-plan.json", "pre-code-check.md mtime (1700002100) is after earliest commit author time (1700001000); pre-code check must run before first implementation commit unless late_plan=true with late_reason and late_plan_disclosed=true in case-plan.json"]
+
+=== PASS: S20 late plan fully disclosed passes
+$ fm-guard-readiness.py check --auto --json --scope strict ...
+exit=0 ok=True in_scope=True
+reasons=[]
+
+=== PASS: S21 late plan with late_plan=true but no case-plan disclosure refused
+$ fm-guard-readiness.py check --auto --json --scope strict ...
+exit=1 ok=False in_scope=True
+reasons=["late_plan is true but case-plan.json does not set late_plan_disclosed: true", "pre-code-check.md mtime (1700002100) is after earliest commit author time (1700001000); pre-code check must run before first implementation commit unless late_plan=true with late_reason and late_plan_disclosed=true in case-plan.json"]
+
+=== PASS: S22 symlinked readiness.json refused
+$ fm-guard-readiness.py check --auto --json --scope strict ...
+exit=1 ok=False in_scope=True
+reasons=["readiness.json unavailable or invalid: ~/tmp/fm-gate-drive-d0necq7m/symlink/record/readiness.json cannot be opened as a regular non-symlink file (Too many levels of symbolic links)"]
+
+=== PASS: S23 symlinked case-plan.json refused
+$ fm-guard-readiness.py check --auto --json --scope strict ...
+exit=1 ok=False in_scope=True
+reasons=["case-plan.json unavailable or invalid: ~/tmp/fm-gate-drive-d0necq7m/symplan/record/case-plan.json cannot be opened as a regular non-symlink file (Too many levels of symbolic links)", "case-plan.json invalid; cannot reconcile criteria_trace", "case-plan.json invalid; cannot reconcile decision_point_faults"]
+
+=== PASS: S24 no scope, no readiness, no registry change: out of scope, passes
+$ fm-guard-readiness.py check --auto --json --scope <none> ...
+exit=0 ok=True in_scope=False
+reasons=[]
+
+=== PASS: S25 no scope, no readiness, registry ADDS tier-A guard: in scope, refused
+$ fm-guard-readiness.py check --auto --json --scope <none> ...
+exit=1 ok=False in_scope=True
+reasons=["readiness.json unavailable or invalid: ~/tmp/fm-gate-drive-d0necq7m/regadd/record/readiness.json"]
+
+=== PASS: S26 registry file deleted while base held a Strict guard: in scope, refused
+$ fm-guard-readiness.py check --auto --json --scope <none> ...
+exit=1 ok=False in_scope=True
+reasons=["readiness.json unavailable or invalid: ~/tmp/fm-gate-drive-d0necq7m/regdel/record/readiness.json"]
+
+=== PASS: S27 registry downgrade irreversible/A -> reversible/B: in scope, refused
+$ fm-guard-readiness.py check --auto --json --scope <none> ...
+exit=1 ok=False in_scope=True
+reasons=["readiness.json unavailable or invalid: ~/tmp/fm-gate-drive-d0necq7m/regdown/record/readiness.json"]
+
+=== PASS: S28 unparseable base registry: fail closed
+$ fm-guard-readiness.py check --auto --json --scope <none> ...
+exit=1 ok=False in_scope=True
+reasons=["base docs/guards/registry.json at merge-base could not be parsed as strict JSON"]
+
+=== PASS: S29 routine bookkeeping-only edit (sites) on a Strict guard: not a trigger, passes out of scope
+$ fm-guard-readiness.py check --auto --json --scope <none> ...
+exit=0 ok=True in_scope=False
+reasons=[]
+
+=== PASS: S30 scope=standard with a Strict registry diff: conflicting scope refused
+$ fm-guard-readiness.py check --auto --json --scope standard ...
+exit=1 ok=False in_scope=True
+reasons=["conflicting scope: guard_design_scope declares standard while diff adds, modifies, or deletes an irreversible or tier-A guard in docs/guards/registry.json"]
+
+=== PASS: S31 unrecognized scope token refused
+$ fm-guard-readiness.py check --auto --json --scope stricter ...
+exit=1 ok=False in_scope=True
+reasons=["guard_design_scope has unrecognized value 'stricter'"]
+
+=== PASS: S32 readiness.json present with no scope: in scope and validated (passes)
+$ fm-guard-readiness.py check --auto --json --scope <none> ...
+exit=0 ok=True in_scope=True
+reasons=[]
+
+=== PASS: S33 scope=strict with no readiness.json refused
+$ fm-guard-readiness.py check --auto --json --scope strict ...
+exit=1 ok=False in_scope=True
+reasons=["readiness.json unavailable or invalid: ~/tmp/fm-gate-drive-d0necq7m/strictnone/record/readiness.json"]
+
+=== PASS: S35 case-plan.json edited after case-plan.sha256 was written refused
+$ fm-guard-readiness.py check --auto --json --scope strict ...
+exit=1 ok=False in_scope=True
+reasons=["case-plan.sha256 does not match case-plan.json bytes", "readiness.json plan_sha256 does not match case-plan.json", "pre-code-check.md Plan-SHA256 header missing or does not match case-plan.json"]
+
+=== PASS: S36 guard-design config changed after readiness.json was written refused
+$ fm-guard-readiness.py check --auto --json --scope strict ...
+exit=1 ok=False in_scope=True
+reasons=["readiness.json config_sha256 does not match effective guard-design skill digest"]
+
+=== PASS: S37 readiness.json wrong schema refused
+$ fm-guard-readiness.py check --auto --json --scope strict ...
+exit=1 ok=False in_scope=True
+reasons=["readiness.json schema must be 'fm-guard-readiness.v1', got 'fm-guard-readiness.v0'"]
+
+=== PASS: S38 case-plan.json wrong schema refused
+$ fm-guard-readiness.py check --auto --json --scope strict ...
+exit=1 ok=False in_scope=True
+reasons=["case-plan.json schema must be 'fm-case-plan.v1', got 'fm-case-plan.v0'", "case-plan.json invalid; cannot reconcile criteria_trace", "case-plan.json invalid; cannot reconcile decision_point_faults"]
+
+=== PASS: S39 empty contract_criteria refused
+$ fm-guard-readiness.py check --auto --json --scope strict ...
+exit=1 ok=False in_scope=True
+reasons=["case-plan.json contract_criteria must be a non-empty list"]
+
+=== PASS: S40 empty required_cases refused
+$ fm-guard-readiness.py check --auto --json --scope strict ...
+exit=1 ok=False in_scope=True
+reasons=["case-plan.json required_cases must be a non-empty list"]
+
+=== PASS: S41 empty decision_points refused
+$ fm-guard-readiness.py check --auto --json --scope strict ...
+exit=1 ok=False in_scope=True
+reasons=["case-plan.json decision_points must be a non-empty list", "decision_point_faults[0] references undeclared decision_id 'D1'"]
+
+=== PASS: S42 OBSERVATION: blank branch in a case-plan decision_points entry is ACCEPTED (only the fault-row branch is enforced, see S43)
+$ fm-guard-readiness.py check --auto --json --scope strict ...
+exit=0 ok=True in_scope=True
+reasons=[]
+
+=== PASS: S43 blank branch in a readiness decision_point_faults entry refused
+$ fm-guard-readiness.py check --auto --json --scope strict ...
+exit=1 ok=False in_scope=True
+reasons=["decision_point_faults[0].branch must be a non-empty string", "decision_point_faults omits declared decision points: D1"]
+
+=== PASS: S34 exempt-p12: zero readiness-file opens and zero git subprocesses
+exit=0 ok=True in_scope=False
+audited events under record dir / subprocesses: []
+
+=== PASS: S34-control scope=strict: the same probe does see readiness opens
+exit=1 ok=False in_scope=True
+audited events under record dir / subprocesses: [('popen', 'git -C ~/tmp/fm-gate-drive-d0necq7m/p12-strict/repo cat-fil'), ('popen', 'git -C ~/tmp/fm-gate-drive-d0necq7m/p12-strict/repo cat-fil'), ('popen', 'git -C ~/tmp/fm-gate-drive-d0necq7m/p12-strict/repo merge-b'), ('open', '~/tmp/fm-gate-drive-d0necq7m/p12-strict/record/readiness.json'), ('popen', 'git -C ~/tmp/fm-gate-drive-d0necq7m/p12-strict/repo diff --'), ('open', '~/tmp/fm-gate-drive-d0necq7m/p12-strict/record/case-plan.json'), ('open', '~/tmp/fm-gate-drive-d0necq7m/p12-strict/record/case-plan.md'), ('open', '~/tmp/fm-gate-drive-d0necq7m/p12-strict/record/case-plan.sha256'), ('open', '~/tmp/fm-gate-drive-d0necq7m/p12-strict/record/design.md'), ('open', '~/tmp/fm-gate-drive-d0necq7m/p12-strict/record/pre-code-check.md'), ('popen', 'git -C ~/tmp/fm-gate-drive-d0necq7m/p12-strict/repo log --f')]
+
+SUMMARY
+  PASS  S1 ready Strict fixture passes (scope=strict)
+  PASS  S2 editing case-plan.md changes input_digests.case_plan_md and inputs_sha256
+  PASS  S3 stale head_sha refused
+  PASS  S4 stale base_sha refused
+  PASS  S5 case-plan.json with trailing comma (non-RFC-8259) refused
+  PASS  S6 case-plan.json with NaN constant refused
+  PASS  S7 empty callers refused
+  PASS  S8 whitespace-only states entry refused
+  PASS  S9 dict routes entry with only blank values refused
+  PASS  S10 dict routes entry with one real value passes
+  PASS  S11 decision fault result != pass refused
+  PASS  S12 decision point at a symbol absent from head refused
+  PASS  S13 'Verdict: FAIL' inside a code fence is refused (no fence exemption)
+  PASS  S14 uppercase 'VERDICT: BLOCKED' body line refused
+  PASS  S15 indented '    Verdict: FAIL' body line refused
+  PASS  S16 inline prose mention `Verdict: FAIL` passes
+  PASS  S17 header 'Verdict: FAIL' refused
+  PASS  S18 pre-code reviewer from the author's family refused
+  PASS  S19 case-plan.sha256 written after first commit, undisclosed, refused
+  PASS  S20 late plan fully disclosed passes
+  PASS  S21 late plan with late_plan=true but no case-plan disclosure refused
+  PASS  S22 symlinked readiness.json refused
+  PASS  S23 symlinked case-plan.json refused
+  PASS  S24 no scope, no readiness, no registry change: out of scope, passes
+  PASS  S25 no scope, no readiness, registry ADDS tier-A guard: in scope, refused
+  PASS  S26 registry file deleted while base held a Strict guard: in scope, refused
+  PASS  S27 registry downgrade irreversible/A -> reversible/B: in scope, refused
+  PASS  S28 unparseable base registry: fail closed
+  PASS  S29 routine bookkeeping-only edit (sites) on a Strict guard: not a trigger, passes out of scope
+  PASS  S30 scope=standard with a Strict registry diff: conflicting scope refused
+  PASS  S31 unrecognized scope token refused
+  PASS  S32 readiness.json present with no scope: in scope and validated (passes)
+  PASS  S33 scope=strict with no readiness.json refused
+  PASS  S35 case-plan.json edited after case-plan.sha256 was written refused
+  PASS  S36 guard-design config changed after readiness.json was written refused
+  PASS  S37 readiness.json wrong schema refused
+  PASS  S38 case-plan.json wrong schema refused
+  PASS  S39 empty contract_criteria refused
+  PASS  S40 empty required_cases refused
+  PASS  S41 empty decision_points refused
+  PASS  S42 OBSERVATION: blank branch in a case-plan decision_points entry is ACCEPTED (only the fault-row branch is enforced, see S43)
+  PASS  S43 blank branch in a readiness decision_point_faults entry refused
+  PASS  S34 exempt-p12: zero readiness-file opens and zero git subprocesses
+  PASS  S34-control scope=strict: the same probe does see readiness opens
