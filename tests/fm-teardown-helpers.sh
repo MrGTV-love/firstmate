@@ -3812,3 +3812,12 @@ SH
 # printf %b form; retained_inventory_name decodes one. The builder's own bytes are the
 # expected values: nothing is read back from the product.
 RETAINED_INVENTORY=()
+
+# kept_assert_lacks <text> <file> <message>: <file> is a readable regular file that does not
+# hold <text>. Unlike the shared assert_no_grep (tests/lib.sh), a missing or unreadable file
+# fails here instead of passing as "no match"; the shared helper is left as it is because 63
+# suites call it and some pass a file that may rightly be absent.
+kept_assert_lacks() {
+  { [ -f "$2" ] && [ -r "$2" ]; } || fail "$3 (the file $2 to search is missing or unreadable)"
+  ! grep -F -- "$1" "$2" >/dev/null || fail "$3"
+}
