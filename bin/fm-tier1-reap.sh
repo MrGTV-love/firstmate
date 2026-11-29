@@ -47,6 +47,17 @@
 #  11. Open-handle `lsof` check (exact path boundary against realpath and
 #      `/private`-stripped alias); a failed or empty lsof snapshot keeps remaining
 #      candidates (`lsof-failed`) and exits 3.
+#      In `--apply` mode, both `ps` and `lsof` are re-verified immediately before
+#      removing each eligible entry. Honest limit (matching bin/fm-scratch-reaper.sh):
+#      a process opening an aged (>=6h-168h untouched) entry in the microsecond
+#      window between the pre-remove `lsof` check and `rm -rf` cannot be observed
+#      by userspace snapshot checks.
+#  12. For `omp-sessions`, `<stem>.jsonl` and its sibling `<stem>/` directory
+#      inside each `<project>/` folder are evaluated as one atomic session group:
+#      if either part is young, active, or protected, both parts are kept.
+#  13. For `uv-cache`, protected-root, `ps`, and `lsof` checks must all pass
+#      before delegating to `uv cache prune --cache-dir <dir>` (which uses uv's
+#      own cache lock).
 #
 # Environment seams (for tests and alternate roots):
 #   FM_HOME, FM_STATE_OVERRIDE, FM_DATA_OVERRIDE
@@ -407,106 +418,113 @@ lsof_matches_path_exact() { # <path>
   ' <<< "$LSOF_SNAPSHOT"
 }
 
-process_candidate() { # <bucket> <entry> <age-hours>
+# Evaluate whether <entry> passes every safety check for <bucket> and <age_hours>.
+# Sets CANDIDATE_REASON on keep (returns 1) or leaves it empty when eligible (returns 0).
+CANDIDATE_REASON=
+CANDIDATE_CANON=
+check_candidate_eligible() { # <bucket> <entry> <age-hours>
   local bucket=$1 entry=$2 age_hours=$3 name canon hit fresh
+  CANDIDATE_REASON=
+  CANDIDATE_CANON=
   name=${entry##*/}
   if has_control_chars "$name"; then
-    printf 'kept %s %s reason=control-character-name\n' "$bucket" "$(printf '%s' "$entry" | tr '[:cntrl:]' '?')"
-    return 0
+    CANDIDATE_REASON=control-character-name; return 1
   fi
   if [ -L "$entry" ] || [ -S "$entry" ] || [ -p "$entry" ]; then
-    printf 'kept %s %s reason=special-file\n' "$bucket" "$entry"
-    return 0
+    CANDIDATE_REASON=special-file; return 1
   fi
   if is_daemon_protected_name "$name"; then
-    printf 'kept %s %s reason=daemon-protected\n' "$bucket" "$entry"
-    return 0
+    CANDIDATE_REASON=daemon-protected; return 1
   fi
   if ! canon=$(canon_path "$entry"); then
-    printf 'kept %s %s reason=unresolvable\n' "$bucket" "$entry"
-    return 0
+    CANDIDATE_REASON=unresolvable; return 1
   fi
+  CANDIDATE_CANON=$canon
   if is_under_protected_root "$canon" || is_under_protected_root "$entry"; then
-    printf 'kept %s %s reason=protected-root\n' "$bucket" "$entry"
-    return 0
+    CANDIDATE_REASON=protected-root; return 1
   fi
   if is_operational_record_name "$name"; then
-    printf 'kept %s %s reason=operational-record\n' "$bucket" "$entry"
-    return 0
+    CANDIDATE_REASON=operational-record; return 1
   fi
   if is_sqlite_name "$name"; then
-    printf 'kept %s %s reason=sqlite-db\n' "$bucket" "$entry"
-    return 0
+    CANDIDATE_REASON=sqlite-db; return 1
   fi
   if [ -d "$entry" ]; then
     if ! hit=$(find "$entry" \( -name 'owner-answer*' -o -name 'captain-*' -o -name 'decision*' -o -name 'standing*' \) -print -quit 2>/dev/null) || [ -n "$hit" ]; then
-      printf 'kept %s %s reason=operational-record\n' "$bucket" "$entry"
-      return 0
+      CANDIDATE_REASON=operational-record; return 1
     fi
     if ! hit=$(find "$entry" \( -name 'com.apple.*' -o -name 'cc-socks' -o -name 'cc-daemon-*' -o -name 'tmux-*' -o -name 'firstmate-herdr-*' \) -print -quit 2>/dev/null) || [ -n "$hit" ]; then
-      printf 'kept %s %s reason=daemon-protected\n' "$bucket" "$entry"
-      return 0
+      CANDIDATE_REASON=daemon-protected; return 1
     fi
     if ! hit=$(find "$entry" \( -name '.git' -o -name '.fm-slot-owner' \) -print -quit 2>/dev/null) || [ -n "$hit" ]; then
-      printf 'kept %s %s reason=git-or-slot\n' "$bucket" "$entry"
-      return 0
+      CANDIDATE_REASON=git-or-slot; return 1
     fi
     if ! hit=$(find "$entry" \( -type s -o -type p -o -type l \) -print -quit 2>/dev/null) || [ -n "$hit" ]; then
-      printf 'kept %s %s reason=contains-special-file\n' "$bucket" "$entry"
-      return 0
+      CANDIDATE_REASON=contains-special-file; return 1
     fi
     if ! hit=$(find "$entry" \( -name '*.db' -o -name '*.db-wal' -o -name '*.db-shm' -o -name '*.db-journal' -o -name '*.sqlite*' -o -name 'judgment-cache.db*' \) -print -quit 2>/dev/null) || [ -n "$hit" ]; then
-      printf 'kept %s %s reason=sqlite-db\n' "$bucket" "$entry"
-      return 0
+      CANDIDATE_REASON=sqlite-db; return 1
     fi
   fi
   if is_active_meta "$bucket" "$canon" "$name"; then
-    printf 'kept %s %s reason=active-meta\n' "$bucket" "$entry"
-    return 0
+    CANDIDATE_REASON=active-meta; return 1
   fi
   # Add 1 minute to the floor so macOS find -mmin's upward minute rounding
   # never admits a file aged just under the requested hour boundary.
   if ! fresh=$(find "$entry" -mmin -"$((age_hours * 60 + 1))" -print -quit 2>/dev/null) || [ -n "$fresh" ]; then
-    printf 'kept %s %s reason=young-or-unreadable\n' "$bucket" "$entry"
-    return 0
+    CANDIDATE_REASON=young-or-unreadable; return 1
   fi
   ensure_ps_snapshot
   if [ "$PS_OK" -ne 1 ]; then
-    printf 'kept %s %s reason=ps-failed\n' "$bucket" "$entry"
-    return 0
+    CANDIDATE_REASON=ps-failed; return 1
   fi
   if ps_matches_path_exact "$canon"; then
-    printf 'kept %s %s reason=active-ps\n' "$bucket" "$entry"
-    return 0
+    CANDIDATE_REASON=active-ps; return 1
   fi
   ensure_lsof_snapshot
   if [ "$LSOF_OK" -ne 1 ]; then
-    printf 'kept %s %s reason=lsof-failed\n' "$bucket" "$entry"
-    return 0
+    CANDIDATE_REASON=lsof-failed; return 1
   fi
   if lsof_matches_path_exact "$canon"; then
-    printf 'kept %s %s reason=open-handle\n' "$bucket" "$entry"
+    CANDIDATE_REASON=open-handle; return 1
+  fi
+  return 0
+}
+
+# Re-verify ps and lsof immediately before deleting <canon>.
+recheck_live_before_remove() { # <canon>
+  CANDIDATE_REASON=
+  refresh_ps_snapshot
+  if [ "$PS_OK" -ne 1 ]; then
+    CANDIDATE_REASON=ps-failed; return 1
+  fi
+  if ps_matches_path_exact "$1"; then
+    CANDIDATE_REASON=active-ps; return 1
+  fi
+  refresh_lsof_snapshot
+  if [ "$LSOF_OK" -ne 1 ]; then
+    CANDIDATE_REASON=lsof-failed; return 1
+  fi
+  if lsof_matches_path_exact "$1"; then
+    CANDIDATE_REASON=open-handle; return 1
+  fi
+  return 0
+}
+
+process_candidate() { # <bucket> <entry> <age-hours>
+  local bucket=$1 entry=$2 age_hours=$3 canon
+  if ! check_candidate_eligible "$bucket" "$entry" "$age_hours"; then
+    if [ "$CANDIDATE_REASON" = control-character-name ]; then
+      printf 'kept %s %s reason=%s\n' "$bucket" "$(printf '%s' "$entry" | tr '[:cntrl:]' '?')" "$CANDIDATE_REASON"
+    else
+      printf 'kept %s %s reason=%s\n' "$bucket" "$entry" "$CANDIDATE_REASON"
+    fi
     return 0
   fi
+  canon=$CANDIDATE_CANON
   if [ "$APPLY" -eq 1 ]; then
-    # Re-verify ps and lsof immediately before deleting so a candidate that
-    # became active after the initial scan is never removed.
-    refresh_ps_snapshot
-    if [ "$PS_OK" -ne 1 ]; then
-      printf 'kept %s %s reason=ps-failed\n' "$bucket" "$entry"
-      return 0
-    fi
-    if ps_matches_path_exact "$canon"; then
-      printf 'kept %s %s reason=active-ps\n' "$bucket" "$entry"
-      return 0
-    fi
-    refresh_lsof_snapshot
-    if [ "$LSOF_OK" -ne 1 ]; then
-      printf 'kept %s %s reason=lsof-failed\n' "$bucket" "$entry"
-      return 0
-    fi
-    if lsof_matches_path_exact "$canon"; then
-      printf 'kept %s %s reason=open-handle\n' "$bucket" "$entry"
+    if ! recheck_live_before_remove "$canon"; then
+      printf 'kept %s %s reason=%s\n' "$bucket" "$entry" "$CANDIDATE_REASON"
       return 0
     fi
     if [ -L "$entry" ] || [ ! -e "$entry" ]; then
@@ -523,6 +541,57 @@ process_candidate() { # <bucket> <entry> <age-hours>
   fi
 }
 
+# Evaluate a group of sibling OMP session paths (e.g. <stem>.jsonl + <stem>/)
+# atomically: if any member fails any check, every member in the group is kept.
+process_candidate_group() { # <bucket> <age-hours> <entry>...
+  local bucket=$1 age_hours=$2
+  shift 2
+  local members=("$@") canons=() m reason=
+  for m in "${members[@]}"; do
+    if ! check_candidate_eligible "$bucket" "$m" "$age_hours"; then
+      reason=$CANDIDATE_REASON
+      break
+    fi
+    canons+=("$CANDIDATE_CANON")
+  done
+  if [ -n "$reason" ]; then
+    for m in "${members[@]}"; do
+      printf 'kept %s %s reason=%s\n' "$bucket" "$m" "$reason"
+    done
+    return 0
+  fi
+  if [ "$APPLY" -eq 1 ]; then
+    local c
+    for c in "${canons[@]}"; do
+      if ! recheck_live_before_remove "$c"; then
+        reason=$CANDIDATE_REASON
+        break
+      fi
+    done
+    if [ -n "$reason" ]; then
+      for m in "${members[@]}"; do
+        printf 'kept %s %s reason=%s\n' "$bucket" "$m" "$reason"
+      done
+      return 0
+    fi
+    for m in "${members[@]}"; do
+      if [ -L "$m" ] || [ ! -e "$m" ]; then
+        printf 'kept %s %s reason=changed-before-remove\n' "$bucket" "$m"
+        continue
+      fi
+      if rm -rf -- "$m"; then
+        printf 'removed %s %s age>=%sh\n' "$bucket" "$m" "$age_hours"
+      else
+        printf 'kept %s %s reason=remove-failed\n' "$bucket" "$m"
+      fi
+    done
+  else
+    for m in "${members[@]}"; do
+      printf 'would-remove %s %s age>=%sh\n' "$bucket" "$m" "$age_hours"
+    done
+  fi
+}
+
 UID_EFF=${FM_TIER1_UID:-$(id -u)}
 TMPDIR_EFF=${FM_TIER1_TMPDIR:-/private/tmp}
 CLAUDE_DIR_EFF=${FM_TIER1_CLAUDE_DIR:-$HOME/.claude}
@@ -532,16 +601,42 @@ UV_CACHE_EFF=${FM_TIER1_UV_CACHE:-$HOME/.cache/uv}
 GO_CACHE_EFF=${FM_TIER1_GO_CACHE:-$HOME/Library/Caches/go-build}
 
 scan_bucket() { # <bucket>
-  local bucket=$1 root age_hours entry child base uv_bin
+  local bucket=$1 root age_hours entry child base uv_bin canon_root stem sibling
   if [ "$bucket" = uv-cache ]; then
     root=$UV_CACHE_EFF
     [ -d "$root" ] && [ ! -L "$root" ] || return 0
+    if ! canon_root=$(canon_dir "$root") || is_under_protected_root "$canon_root" || is_under_protected_root "$root"; then
+      printf 'kept uv-cache %s reason=protected-root\n' "$root"
+      return 0
+    fi
+    ensure_ps_snapshot
+    if [ "$PS_OK" -ne 1 ]; then
+      printf 'kept uv-cache %s reason=ps-failed\n' "$root"
+      return 0
+    fi
+    if ps_matches_path_exact "$canon_root"; then
+      printf 'kept uv-cache %s reason=active-ps\n' "$root"
+      return 0
+    fi
+    ensure_lsof_snapshot
+    if [ "$LSOF_OK" -ne 1 ]; then
+      printf 'kept uv-cache %s reason=lsof-failed\n' "$root"
+      return 0
+    fi
+    if lsof_matches_path_exact "$canon_root"; then
+      printf 'kept uv-cache %s reason=open-handle\n' "$root"
+      return 0
+    fi
     uv_bin=${FM_TIER1_UV_BIN:-uv}
     if ! command -v "$uv_bin" >/dev/null 2>&1; then
       printf 'kept uv-cache %s reason=uv-unavailable\n' "$root"
       return 0
     fi
     if [ "$APPLY" -eq 1 ]; then
+      if ! recheck_live_before_remove "$canon_root"; then
+        printf 'kept uv-cache %s reason=%s\n' "$root" "$CANDIDATE_REASON"
+        return 0
+      fi
       if "$uv_bin" cache prune --cache-dir "$root" >/dev/null 2>&1; then
         printf 'pruned uv-cache %s\n' "$root"
       else
@@ -568,7 +663,25 @@ scan_bucket() { # <bucket>
     if [ "$bucket" = omp-sessions ] && [ -d "$entry" ] && [ ! -L "$entry" ]; then
       for child in "$entry"/* "$entry"/.[!.]* "$entry"/..?*; do
         { [ -e "$child" ] || [ -L "$child" ]; } || continue
-        process_candidate "$bucket" "$child" "$age_hours"
+        stem=${child##*/}
+        case "$stem" in
+          *.jsonl)
+            sibling="$entry/${stem%.jsonl}"
+            if [ -e "$sibling" ] || [ -L "$sibling" ]; then
+              process_candidate_group "$bucket" "$age_hours" "$child" "$sibling"
+            else
+              process_candidate "$bucket" "$child" "$age_hours"
+            fi
+            ;;
+          *)
+            # If this directory/entry has a companion <name>.jsonl, it is
+            # evaluated atomically when the .jsonl entry is visited.
+            if [ -e "$child.jsonl" ] || [ -L "$child.jsonl" ]; then
+              continue
+            fi
+            process_candidate "$bucket" "$child" "$age_hours"
+            ;;
+        esac
       done
       continue
     fi

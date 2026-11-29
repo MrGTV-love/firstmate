@@ -86,13 +86,19 @@ test_dry_run_and_apply_across_all_buckets() {
   set_age_hours "$w/claude/logs/harness-telemetry/old-tel.jsonl" 60
 
   # Real OMP layout: one project directory holding BOTH a recent (<7d) session
-  # and an ancient (>=7d) session. The ancient session must be reclaimed while
-  # the recent session and project directory stay intact.
-  mkdir -p "$w/omp/agent/sessions/proj-active"
+  # whose sibling asset directory is >7d old (must keep BOTH parts!) AND an
+  # ancient (>=7d) session with its own >7d sibling directory (must remove BOTH!).
+  mkdir -p "$w/omp/agent/sessions/proj-active/recent" "$w/omp/agent/sessions/proj-active/ancient"
   printf 'recent\n' > "$w/omp/agent/sessions/proj-active/recent.jsonl"
-  set_age_hours "$w/omp/agent/sessions/proj-active/recent.jsonl" 100
+  set_age_hours "$w/omp/agent/sessions/proj-active/recent.jsonl" 96
+  printf 'old-blob\n' > "$w/omp/agent/sessions/proj-active/recent/blob.dat"
+  set_age_hours "$w/omp/agent/sessions/proj-active/recent/blob.dat" 240
+  set_age_hours "$w/omp/agent/sessions/proj-active/recent" 240
   printf 'ancient\n' > "$w/omp/agent/sessions/proj-active/ancient.jsonl"
   set_age_hours "$w/omp/agent/sessions/proj-active/ancient.jsonl" 200
+  printf 'ancient-blob\n' > "$w/omp/agent/sessions/proj-active/ancient/blob.dat"
+  set_age_hours "$w/omp/agent/sessions/proj-active/ancient/blob.dat" 200
+  set_age_hours "$w/omp/agent/sessions/proj-active/ancient" 200
 
   mkdir -p "$w/graft/projects/dead-wt"
   printf 'x\n' > "$w/graft/projects/dead-wt/index.bin"
@@ -124,7 +130,9 @@ test_dry_run_and_apply_across_all_buckets() {
   assert_absent "$w/claude/jobs/old-job" "apply did not remove claude-jobs"
   assert_absent "$w/claude/logs/harness-telemetry/old-tel.jsonl" "apply did not remove claude-telemetry"
   assert_absent "$w/omp/agent/sessions/proj-active/ancient.jsonl" "apply did not remove ancient omp session"
+  assert_absent "$w/omp/agent/sessions/proj-active/ancient" "apply did not remove ancient omp session sibling dir"
   assert_present "$w/omp/agent/sessions/proj-active/recent.jsonl" "apply removed <7d omp session"
+  assert_present "$w/omp/agent/sessions/proj-active/recent/blob.dat" "apply removed >7d sibling dir of recent <7d omp session"
   assert_absent "$w/graft/projects/dead-wt" "apply did not remove graft-projects"
   assert_absent "$w/go-build/ab" "apply did not remove go-build-cache"
   assert_present "$w/go-build/README" "apply removed non-hex go-build README"
@@ -295,7 +303,24 @@ test_fail_closed_on_ps_lsof_and_invalid_age() {
   expect_code 3 "$rc" "failing lsof must exit 3: $out"
   assert_present "$w/tmp/claude-999/eligible" "failing lsof still removed entry"
   assert_contains "$out" "reason=lsof-failed" "failing lsof did not report lsof-failed"
-  pass "invalid age floors exit 2 and failing ps/lsof fail closed with exit 3"
+
+  # uv-cache respects protected-root and failing ps checks before invoking uv.
+  mkdir -p "$w/home/data/uv-inside-data"
+  rc=0
+  out=$(FM_HOME="$w/home" FM_STATE_OVERRIDE="$w/home/state" FM_DATA_OVERRIDE="$w/home/data" \
+    FM_TIER1_UV_CACHE="$w/home/data/uv-inside-data" FM_TIER1_UV_BIN="$w/bin/uv" FM_TEST_UV_LOG="$w/uv-prot.log" \
+    FM_TIER1_PS_CMD="printf 'init\n'" FM_TIER1_LSOF_CMD="printf 'n/unrelated\n'" \
+    bash "$REAP" --bucket uv-cache --apply 2>&1) || rc=$?
+  expect_code 0 "$rc" "uv protected-root check failed: $out"
+  assert_contains "$out" "kept uv-cache $w/home/data/uv-inside-data reason=protected-root" "uv-cache did not enforce protected-root"
+  assert_absent "$w/uv-prot.log" "uv cache prune ran on a protected root"
+
+  rc=0
+  out=$(run_reap "$w" "exit 1" "printf 'n/unrelated\n'" --bucket uv-cache --apply) || rc=$?
+  expect_code 3 "$rc" "failing ps on uv-cache must exit 3: $out"
+  assert_contains "$out" "kept uv-cache $w/uv reason=ps-failed" "uv-cache did not fail closed on ps failure"
+  assert_absent "$w/uv.log" "uv cache prune ran despite failing ps"
+  pass "invalid age floors exit 2 and failing ps/lsof/protected-root fail closed for all buckets including uv-cache"
 }
 
 tier1_reap_test_cases=(
