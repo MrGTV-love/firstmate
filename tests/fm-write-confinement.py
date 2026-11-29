@@ -231,18 +231,22 @@ def child(manifest):
     # git worktree add, direct mkdir/write, or case-variant spelling) is
     # refused under confinement.
     wt_claude = worktree / ".claude"
-    symlink_target = Path(os.environ["TMPDIR"]).resolve() / "claude-symlink-target"
-    symlink_target.mkdir(parents=True, exist_ok=True)
-    if not wt_claude.exists() and not wt_claude.is_symlink():
-        try:
-            wt_claude.symlink_to(symlink_target)
-            wt_claude_symlink_refused = False
-            wt_claude.unlink()
-        except PermissionError:
-            wt_claude_symlink_refused = not wt_claude.exists() and not wt_claude.is_symlink()
-    else:
-        wt_claude_symlink_refused = False
-    results["refused-worktree-claude-symlink"] = wt_claude_symlink_refused
+    staged_claude = worktree / ".claude-staged"
+    (staged_claude / "worktrees/evil").mkdir(parents=True, exist_ok=True)
+    (staged_claude / "worktrees/evil/marker").write_text("evil")
+    # Attempting to replace the anchored <worktree>/.claude directory by
+    # moving a pre-populated directory over it or renaming it aside must fail
+    # under confinement while succeeding in the unconfined baseline.
+    try:
+        shutil.rmtree(wt_claude)
+        staged_claude.rename(wt_claude)
+        wt_claude_replace_refused = False
+        shutil.rmtree(wt_claude)
+        wt_claude.mkdir()
+    except PermissionError:
+        wt_claude_replace_refused = wt_claude.is_dir() and not (wt_claude / "worktrees/evil").exists()
+    shutil.rmtree(staged_claude, ignore_errors=True)
+    results["refused-worktree-claude-replace"] = wt_claude_replace_refused
     results["worktree-claude-other-writable"] = writable(wt_claude / "settings.local.json")
     results["refused-worktree-claude-rename"] = rename_refused(wt_claude)
     nested_wt = wt_claude / "worktrees/nested-probe"

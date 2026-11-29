@@ -350,13 +350,16 @@ def build(args):
         lines.append(f"(allow file-write* (subpath {quoted(root)}))")
     # Never allow a confined worker to create nested Claude worktrees inside
     # its assigned worktree/slot (which duplicates .venv/graft and leaves
-    # locked nested copies). Lock <worktree>/.claude itself so it can only be
-    # created as a real directory (never planted as a symlink, renamed, or
-    # deleted), while other files under <worktree>/.claude/ stay writable.
+    # locked nested copies). Ensure <worktree>/.claude exists as a real
+    # directory at build time (an empty directory is invisible to git status)
+    # and anchor it against rename, deletion, and replacement, while keeping
+    # other files under <worktree>/.claude/ writable.
     nested_worktrees = [worktree + "/.claude/worktrees"]
     wt_claude = Path(worktree) / ".claude"
     if wt_claude.is_symlink():
         nested_worktrees.append(canonical(wt_claude) + "/worktrees")
+    elif not wt_claude.exists():
+        wt_claude.mkdir(exist_ok=True)
     wt_nested = Path(worktree) / ".claude/worktrees"
     if wt_nested.is_symlink():
         nested_worktrees.append(canonical(wt_nested))
@@ -364,8 +367,6 @@ def build(args):
         lines.append(f"(deny file-write* (subpath {quoted(path)}))")
     lines.append("(deny file-write* " + under(
         worktree, r"\.[Cc][Ll][Aa][Uu][Dd][Ee]/[Ww][Oo][Rr][Kk][Tt][Rr][Ee][Ee][Ss](/.*)?") + ")")
-    lines.append(f"(deny file-write* (literal {quoted(str(wt_claude))}))")
-    created.append(f"(require-all (literal {quoted(str(wt_claude))}) (vnode-type DIRECTORY))")
     # The home duration ledger, its lock and its compaction scratch file.
     for name in ("", ".lock", ".compact"):
         lines.append(f"(allow file-write* (literal {quoted(data_root + '/command-durations.jsonl' + name)}))")
@@ -403,6 +404,8 @@ def build(args):
     # A protected folder, a folder holding protected entries, and every folder
     # above them refuse rename and deletion; creating children stays allowed.
     anchors = deny + git_shared + claude_children + [state, common, str(gates), home + "/tmp", claude_tmp, worktree]
+    if wt_claude.is_dir() and not wt_claude.is_symlink():
+        anchors.append(str(wt_claude))
     fixed = []
     for anchor in anchors:
         path = Path(anchor)
