@@ -1,0 +1,8 @@
+$ git diff --stat b8b7887fc 3eeaf8a59 -- bin/fm-review-record.py tests/fm-review-record-zhipu.test.sh
+(empty = PR content unchanged by merge)
+$ git diff 2ab8b5028 3eeaf8a59 --stat
+ bin/fm-review-record.py              |  61 +++++++--
+ bin/fm-test-run.sh                   |   3 +-
+ docs/fm-test-isolation-proof.md      |   2 +-
+ tests/fm-review-record-zhipu.test.sh | 250 +++++++++++++++++++++++++++++++++++
+ 4 files changed, 303 insertions(+), 13 deletions(-)

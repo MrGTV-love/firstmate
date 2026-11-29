@@ -1,0 +1,25 @@
+$ bin/fm-test-run.sh --list-families
+pure-contract-unit
+watcher-wake-lock
+real-herdr-gated
+secondmate
+session-bootstrap
+live-harness-optin
+backend-dispatch
+pr-forge
+afk
+snapshot-bearings
+cmux
+zellij
+orca
+real-treehouse
+standalone
+unclassified
+$ bin/fm-test-run.sh --list --family pr-forge | grep review-record
+tests/fm-review-record-zhipu.test.sh
+tests/fm-review-record.test.sh
+$ bin/fm-test-run.sh --list --family unclassified | grep -c zhipu
+0
+$ bin/fm-test-run.sh --list-scheduled --family pr-forge | grep -n review-record
+24:tests/fm-review-record.test.sh
+26:tests/fm-review-record-zhipu.test.sh
