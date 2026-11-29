@@ -264,6 +264,67 @@ test_idempotent_write_survives_ack_nested_dirs_and_newline_paths() {
       || fail "scan point $k: temp file or lock left behind"
   done
 
+  # Fire-and-forget ack race across scan points AND mode-reader open failure
+  # (matching fire-and-forget must dedup onto handled/; mismatched ordinary mode
+  # must NOT collapse onto a fire-and-forget record that moved before open).
+  for k in 0 1 2; do
+    state="$TMP_ROOT/idem-ack-faf-$k/state"
+    base="$state/t1.inbox"
+    shims="$TMP_ROOT/idem-ack-faf-$k/shims"
+    cnt="$TMP_ROOT/idem-ack-faf-$k/count"
+    seed_handled_records "$state" t1 19
+    printf 'schema=fm-task-inbox.v1\nat=2026-11-20T00:00:00Z\ndelivery=fire-and-forget\n--\n%s' "$body" > "$base/0020.msg"
+    : > "$cnt"
+    interleave_grep_shim "$shims" "$cnt"
+    rec=$(PATH="$shims:$PATH" FM_STATE_OVERRIDE="$state" GREP_MOVE_BEFORE="$k" \
+      GREP_MOVE_SRC="$base/0020.msg" GREP_MOVE_DST="$base/handled/0020.msg" bash -c '
+        . "$1"
+        fm_task_inbox_write_idempotent "$2" t1 "$3" fire-and-forget
+      ' _ "$ROOT/bin/fm-task-inbox-lib.sh" "$state" "$body") \
+      || fail "fire-and-forget recovery failed at scan point $k"
+    [ "$rec" = "$base/handled/0020.msg" ] || [ "$rec" = "$base/0020.msg" ] \
+      || fail "fire-and-forget scan point $k: expected 0020.msg, got $rec"
+    [ "$(find "$base" -name '*.msg' | wc -l | tr -d ' ')" = 20 ] \
+      || fail "fire-and-forget scan point $k wrote a duplicate record"
+  done
+
+  # Mode-reader open failure after candidate existence check: root path exists
+  # when candidate loop checks [ -e ], then vanishes/fails to open while handled/
+  # holds the moved fire-and-forget record.
+  state="$TMP_ROOT/idem-faf-mode-race/state"
+  base="$state/t1.inbox"
+  seed_handled_records "$state" t1 19
+  printf 'schema=fm-task-inbox.v1\nat=2026-11-20T00:00:00Z\ndelivery=fire-and-forget\n--\n%s' "$body" > "$base/0020.msg"
+  rec=$(FM_STATE_OVERRIDE="$state" STATE_DIR="$state" bash -c '
+    . "$1"
+    eval "$(declare -f fm_task_inbox_is_fire_and_forget | sed "1s/fm_task_inbox_is_fire_and_forget/_orig_faf/")"
+    fm_task_inbox_is_fire_and_forget() {
+      [ ! -e "$STATE_DIR/t1.inbox/0020.msg" ] || mv "$STATE_DIR/t1.inbox/0020.msg" "$STATE_DIR/t1.inbox/handled/0020.msg"
+      _orig_faf "$1"
+    }
+    fm_task_inbox_write_idempotent "$2" t1 "$3" fire-and-forget
+  ' _ "$ROOT/bin/fm-task-inbox-lib.sh" "$state" "$body") || fail "faf mode-reader move failed"
+  [ "$rec" = "$base/handled/0020.msg" ] || fail "faf mode-reader move did not dedup onto handled/0020.msg: $rec"
+  [ "$(find "$base" -name '*.msg' | wc -l | tr -d ' ')" = 20 ] || fail "faf mode-reader move wrote duplicate"
+
+  if [ "$(id -u)" -ne 0 ]; then
+    state="$TMP_ROOT/idem-faf-open-fail/state"
+    base="$state/t1.inbox"
+    seed_handled_records "$state" t1 19
+    printf 'schema=fm-task-inbox.v1\nat=2026-11-20T00:00:00Z\ndelivery=fire-and-forget\n--\n%s' "$body" > "$base/handled/0020.msg"
+    : > "$base/0020.msg"
+    chmod 000 "$base/0020.msg"
+    rec=$(inbox_lib "$state" fm_task_inbox_write_idempotent "$state" t1 "$body" fire-and-forget) \
+      || fail "faf open-fail fallback failed"
+    [ "$rec" = "$base/handled/0020.msg" ] \
+      || fail "faf open-fail on root record must fall back to handled/0020.msg, got $rec"
+    r2=$(inbox_lib "$state" fm_task_inbox_write_idempotent "$state" t1 "$body") \
+      || fail "ordinary enqueue beside faf open-fail failed"
+    [ "$r2" = "$base/021.msg" ] \
+      || fail "ordinary enqueue must not collapse onto handled fire-and-forget record, got $r2"
+    chmod 600 "$base/0020.msg"
+  fi
+
   # Nested directories inside inbox or handled/ are ignored.
   state="$TMP_ROOT/idem-nested/state"
   base="$state/t1.inbox"
