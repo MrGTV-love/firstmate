@@ -1,0 +1,102 @@
+
+### V1 Strict task, independent PASS, no readiness files
+meta: guard_design_scope=strict 
+$ fm-review-record.py verify --pr ... --task task-x1 --json
+exit=1
+{"ok":false,"error":"guard readiness gate failed: readiness.json unavailable or invalid: /Users/charlesabrooker/tmp/fm-live-verify.d9teiA/v1/home/data/task-x1/readiness.json","basis":null}
+
+### V2 Strict task with valid readiness record
+meta: guard_design_scope=strict 
+$ fm-review-record.py verify --pr ... --task task-x1 --json
+exit=0
+{"ok":true,"error":null,"basis":"independent-review"}
+
+### V3 Strict task, pre-code-check Verdict BLOCKED
+meta: guard_design_scope=strict 
+$ fm-review-record.py verify --pr ... --task task-x1 --json
+exit=1
+{"ok":false,"error":"guard readiness gate failed: pre-code-check.md has invalid or conflicting Verdict headers: ['BLOCKED']","basis":null}
+
+### V4 exempt-p12 task, no readiness files (P12 zero delay)
+meta: guard_design_scope=exempt-p12 
+$ fm-review-record.py verify --pr ... --task task-x1 --json
+exit=0
+{"ok":true,"error":null,"basis":"independent-review"}
+
+### V5 task meta has strict then exempt-p12 (last-wins attempt)
+meta: guard_design_scope=strict guard_design_scope=exempt-p12 
+$ fm-review-record.py verify --pr ... --task task-x1 --json
+exit=1
+{"ok":false,"error":"guard readiness gate failed: task metadata /Users/charlesabrooker/tmp/fm-live-verify.d9teiA/v5/home/state/task-x1.meta has duplicate or conflicting guard_design_scope entries","basis":null}
+
+### V6 task meta has exempt-p12 then blank scope
+meta: guard_design_scope=exempt-p12 guard_design_scope= 
+$ fm-review-record.py verify --pr ... --task task-x1 --json
+exit=1
+{"ok":false,"error":"guard readiness gate failed: task metadata /Users/charlesabrooker/tmp/fm-live-verify.d9teiA/v6/home/state/task-x1.meta has duplicate or conflicting guard_design_scope entries","basis":null}
+
+### V7 standard task, no registry change
+meta: guard_design_scope=standard 
+$ fm-review-record.py verify --pr ... --task task-x1 --json
+exit=0
+{"ok":true,"error":null,"basis":"independent-review"}
+
+### V8 no scope meta, readiness.json present, case-plan.sha256 missing
+meta: 
+$ fm-review-record.py verify --pr ... --task task-x1 --json
+exit=1
+{"ok":false,"error":"guard readiness gate failed: case-plan.sha256 unavailable: /Users/charlesabrooker/tmp/fm-live-verify.d9teiA/v8/home/data/task-x1/case-plan.sha256","basis":null}
+
+### V9 Strict task, valid readiness except case-plan.json states=[]
+meta: guard_design_scope=strict 
+$ fm-review-record.py verify --pr ... --task task-x1 --json
+exit=1
+{"ok":false,"error":"guard readiness gate failed: case-plan.json states must be a non-empty list of non-empty entries","basis":null}
+
+### V10 Strict task, valid readiness, pre-code-check quotes Verdict: FAIL inside a fence -> now REFUSED
+meta: guard_design_scope=strict 
+$ fm-review-record.py verify --pr ... --task task-x1 --json
+exit=1
+{"ok":false,"error":"guard readiness gate failed: pre-code-check.md has invalid or conflicting Verdict headers: ['PASS', 'FAIL']","basis":null}
+
+### V13 Strict task, valid readiness except case-plan.json callers=[true]
+meta: guard_design_scope=strict 
+$ fm-review-record.py verify --pr ... --task task-x1 --json
+exit=1
+{"ok":false,"error":"guard readiness gate failed: case-plan.json callers must be a non-empty list of non-empty entries","basis":null}
+
+### V14 Strict task, valid readiness except case-plan.json routes=["  "]
+meta: guard_design_scope=strict 
+$ fm-review-record.py verify --pr ... --task task-x1 --json
+exit=1
+{"ok":false,"error":"guard readiness gate failed: case-plan.json routes must be a non-empty list of non-empty entries","basis":null}
+
+### V15 Strict task, valid readiness except case-plan.json states=[{}]
+meta: guard_design_scope=strict 
+$ fm-review-record.py verify --pr ... --task task-x1 --json
+exit=1
+{"ok":false,"error":"guard readiness gate failed: case-plan.json states must be a non-empty list of non-empty entries","basis":null}
+
+### V16 CONTROL: states=[{state:"ready"}] valid object entry -> verify passes
+meta: guard_design_scope=strict 
+$ fm-review-record.py verify --pr ... --task task-x1 --json
+exit=0
+{"ok":true,"error":null,"basis":"independent-review"}
+
+### V11 Strict, valid readiness (pre-code reviewer claude-sonnet-5-5); no-mistakes pipeline ran claude-sonnet-5-5 on this PR
+meta: guard_design_scope=strict 
+$ fm-review-record.py verify --pr ... --task task-x1 --json
+exit=0
+{"ok":true,"error":null,"basis":"independent-review"}
+
+### V12 Strict, valid readiness; no-mistakes pipeline invocation has NULL model (unknown family)
+meta: guard_design_scope=strict 
+$ fm-review-record.py verify --pr ... --task task-x1 --json
+exit=0
+{"ok":true,"error":null,"basis":"independent-review"}
+
+### V11c CONTROL: same as V11 but without the second (non-anthropic) review -> pipeline rows are read, refusal is review independence, not readiness
+meta: guard_design_scope=strict 
+$ fm-review-record.py verify --pr ... --task task-x1 --json
+exit=1
+{"ok":false,"error":"uncovered commit group no-mistakes:anthropic, family anthropic; each author family needs an exact-head PASS reading this group whose reader_family is known and different from it (see --help for unknown-pipeline coverage); obtain the named read, set its actual trigger answers and local report, then record it with: FM_HOME=/Users/charlesabrooker/tmp/fm-live-verify.d9teiA/v11c/home FM_STATE_OVERRIDE=/Users/charlesabrooker/tmp/fm-live-verify.d9teiA/v11c/home/state /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8K0GW2EAKS5HASPESPZWXW5/bin/fm-review-record.py review --pr https://github.com/example/repo/pull/9 --head 28f52dd5e883216752dd166b4a6cd2ebf61fdf59 --verdict PASS --reader-model OUTSIDE_FAMILY_MODEL --author-groups '{\"ship\":[\"gpt-5.1\"],\"no-mistakes:anthropic\":[\"claude-sonnet-5-5\"]}' --covered-groups '[\"no-mistakes:anthropic\"]' --loosens-deny-allow-list no --widens-guard no --customer-data-billing-spend no --report LOCAL_READER_REPORT","basis":null}

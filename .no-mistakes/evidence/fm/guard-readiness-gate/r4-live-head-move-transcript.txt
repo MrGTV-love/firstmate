@@ -1,0 +1,16 @@
+== H. readiness.json head binding after a pipeline fix commit ==
+
+### H1 readiness saved at head H1 -> ready (scope=strict)
+$ fm-guard-readiness.py check --auto --json ...
+exit=0
+{"ok":true,"in_scope":true,"reasons":[]}
+
+### H2 pipeline fix commit moves head to H2, readiness.json not refreshed -> refused (scope=strict)
+$ fm-guard-readiness.py check --auto --json ...
+exit=1
+{"ok":false,"in_scope":true,"reasons":["readiness.json head_sha ('1dc3f21e294cbf26cba313f99c7eb8bb23b164fb') does not match target head 9d43ad48bb8e5f0b350ce84fc8fc86ce108976ff"]}
+
+### H3 worker refreshes readiness.json head_sha to H2 -> ready again (scope=strict)
+$ fm-guard-readiness.py check --auto --json ...
+exit=0
+{"ok":true,"in_scope":true,"reasons":[]}

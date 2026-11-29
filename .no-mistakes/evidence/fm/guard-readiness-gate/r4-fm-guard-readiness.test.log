@@ -1,0 +1,12 @@
+ok - valid Strict fixture passes in JSON and text modes with mtime_ns digests
+ok - R4 structured scope conflicts, invalid tokens, order-independent registry validation, and cross-home provenance hold
+ok - R5 hash mismatch, missing files, symlinks, and config digest mismatches all refuse
+ok - R6 timing, late-plan JSON disclosure, disclosed late pre-code-check, rebase, and unrelated base commit hold
+ok - R7 pre-code check family, verdict, plan+design digests, derived authors, and unknown-author rule hold
+ok - R8 full JSON contract criteria and required-case inventory reconciliation holds
+ok - R9 decision-point branch fault reconciliation and head blob symbol verification hold
+ok - R10 unreachable git commits, empty strict range, malformed/strict JSON, and unreadable readiness fail closed
+ok - R12 scope normalization enforces and unknown schema fails closed
+ok - R16 unmarked Strict registry diff triggers automatically, exempt-p12 exempts with zero watch files, reversible tier-C stays out of scope
+ok - R17a freshness bindings, mtime_ns tracking, and non-None absent default config path hold
+ok - R13 sensitivity controls prove scope, hash, family, and omitted-branch protections actively enforce

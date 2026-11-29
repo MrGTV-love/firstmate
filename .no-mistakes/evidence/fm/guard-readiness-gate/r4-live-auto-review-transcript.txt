@@ -1,0 +1,30 @@
+
+### A1 Strict task, no readiness files -> step
+meta scope lines: guard_design_scope=strict 
+readers dispatched: 0
+$ fm-pr-auto-review.py state task-x1
+held: review pack not built: guard readiness gate failed: readiness.json unavailable or invalid: /Users/charlesabrooker/tmp/fm-pr-merge-tests.1bIhwk/auto-live-a1/home/data/task-x1/readiness.json
+
+### A2 same task after valid readiness written -> step
+meta scope lines: guard_design_scope=strict 
+readers dispatched: 1
+$ fm-pr-auto-review.py state task-x1
+reading 28eaa0671300 by claude-sonnet-5-5[1m]
+
+### A3 exempt-p12 task, record dir read-only, no readiness -> step
+meta scope lines: guard_design_scope=exempt-p12 
+readers dispatched: 1
+$ fm-pr-auto-review.py state task-x1
+reading 73fb18e8b2e4 by claude-sonnet-5-5[1m]
+
+### A4 local meta strict then exempt-p12 (last-wins attempt) -> step
+meta scope lines: guard_design_scope=strict guard_design_scope=exempt-p12 
+readers dispatched: 0
+$ fm-pr-auto-review.py state task-x1
+held: review pack not built: guard readiness gate failed: task metadata has duplicate or conflicting guard_design_scope entries
+
+### A5 ordinary non-guard task -> step
+meta scope lines: 
+readers dispatched: 1
+$ fm-pr-auto-review.py state task-x1
+reading d50feb744e5d by claude-sonnet-5-5[1m]

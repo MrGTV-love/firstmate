@@ -1,0 +1,21 @@
+$ bin/fm-doc-audience-check.sh
+fm-doc-audience-check: ok surfaces=159 local_links=1850
+exit=0
+$ bin/fm-guard-lint.sh
+INFO wake-ack-unacked-inbox-note: exemptions=1
+INFO guard-watcher-down-warning: exemptions=1
+INFO teardown-unlanded: exemptions=1
+INFO guard-readiness-gate: exemptions=1
+LINT_SUMMARY mode=enforce guards=199 violations=283 allowlisted=283 stale=0 shown=0 sites=1195
+exit=0
+$ bin/fm-test-size-guard.sh
+FM_TEST_SIZE_GUARD ok total=434 max_lines=1000 grandfathered=115
+exit=0
+$ git diff --quiet d5cb51337 518e1ca75 -- bin/fm-pr-lib.sh
+exit=0 (0 = byte-identical to base)
+$ wc -l tests/fm-guard-readiness.test.sh
+     996 tests/fm-guard-readiness.test.sh
+$ python3 -c json.load registry
+guards 199 ['guard-readiness-gate']
+$ grep -n "Step 4\|hostile" .agents/skills/crew-brief-authoring/SKILL.md
+exit=1
