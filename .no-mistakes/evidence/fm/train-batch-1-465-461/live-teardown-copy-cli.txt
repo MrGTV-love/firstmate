@@ -1,0 +1,29 @@
+### 1. landed record-less copy: bin/fm-teardown.sh --copy $FM_HOME/projects/proj/.claude/worktrees/stray
+fm-gate-refuse: gate agent lifecycle permitted only against lab home $FM_HOME
+teardown: removed landed foreign copy $FM_HOME/projects/proj/.claude/worktrees/stray from pool slot $FM_HOME/projects/proj
+teardown: removed record-less copy $FM_HOME/projects/proj/.claude/worktrees/stray (HEAD eaf8760aeda0244fcfddf8d6df4ff0bd74ec935a, proof: landed); audit record: $FM_HOME/data/record-less-copy-removals.log
+exit=0
+copy removed from disk
+--- git worktree list:
+$FM_HOME/projects/proj                                 eaf8760 [main]
+"$FM_HOME/projects/proj/.claude/worktrees/Jos\303\251" eaf8760 [fm/jose]
+--- audit log:
+2026-11-29T16:38:11Z	copy-7318bca5e0d7299e	$FM_HOME/projects/proj	$FM_HOME/projects/proj/.claude/worktrees/stray	eaf8760aeda0244fcfddf8d6df4ff0bd74ec935a	landed
+### 2. --force is refused by name
+error: teardown --copy takes no --force: a record-less copy is removed only when every proof holds, and nothing here authorizes discarding work; nothing was changed
+exit=2
+### 3. adversarial: a process has cwd in $FM_HOME/projects/proj/.claude/worktrees/José; run with LANG unset and LC_ALL=C
+--- lsof name line under LC_ALL=C (escaped):
+n$FM_HOME/projects/proj/.claude/worktrees/Jos\xc3\xa9
+fm-gate-refuse: gate agent lifecycle permitted only against lab home $FM_HOME
+REFUSED: $FM_HOME/projects/proj/.claude/worktrees/José is in use: process 5685 (sleep) holds $FM_HOME/projects/proj/.claude/worktrees/José through cwd (processes holding it: 5685); nothing was removed.
+exit=1
+copy kept on disk
+holder process still alive (not signalled by teardown)
+### 4. same copy once the holder exits, still LC_ALL=C
+fm-gate-refuse: gate agent lifecycle permitted only against lab home $FM_HOME
+teardown: removed landed foreign copy $FM_HOME/projects/proj/.claude/worktrees/José from pool slot $FM_HOME/projects/proj
+teardown: removed record-less copy $FM_HOME/projects/proj/.claude/worktrees/José (HEAD eaf8760aeda0244fcfddf8d6df4ff0bd74ec935a, proof: landed); audit record: $FM_HOME/data/record-less-copy-removals.log
+exit=0
+copy removed from disk
+$FM_HOME/projects/proj eaf8760 [main]

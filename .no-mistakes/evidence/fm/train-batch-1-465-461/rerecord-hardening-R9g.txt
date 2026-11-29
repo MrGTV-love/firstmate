@@ -1,0 +1,2 @@
+ok - R9g: backgrounded child stayed alive while caller stdout/stderr pipe reached EOF immediately
+exit=0

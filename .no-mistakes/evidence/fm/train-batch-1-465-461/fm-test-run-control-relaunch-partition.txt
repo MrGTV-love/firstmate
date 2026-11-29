@@ -1,0 +1,2 @@
+ok - the control-relaunch groups are a duplicate-free cover, each case registered by the file that defines it
+exit=0

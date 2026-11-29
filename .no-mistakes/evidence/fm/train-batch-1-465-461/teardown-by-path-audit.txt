@@ -1,0 +1,3 @@
+ok - teardown --copy refuses a holder that starts after the first scan: a late cwd by the reused proof, a late open file by the scan repeated before the removal
+ok - teardown --copy refuses a holder under a name lsof escapes, through the holder scan and the cwd proof
+exit=0

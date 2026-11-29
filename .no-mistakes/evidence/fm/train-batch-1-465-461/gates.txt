@@ -1,0 +1,20 @@
+$ bash bin/fm-test-size-guard.sh
+FM_TEST_SIZE_GUARD ok total=443 max_lines=1000 grandfathered=115
+exit=0
+$ bash bin/fm-test-run.sh --check-coverage
+FM_TEST_COVERAGE ok total=443 parallel=31 parallel_max_ms=3088788 parallel_imbalance_ms=26570 parallel_unhinted=0 parallel_jobs=3 parallel_effective_jobs=3 parallel_makespan_ms=1030514 parallel_budget_ms=1200000 family_parallel=163 family_parallel_shards=8 family_parallel_jobs=3 serial=230 serial_shards=14 serial_unhinted=3 serial_max_ms=1081809 serial_budget_ms=1200000 serial_indivisible_ms=1060488 herdr=19 herdr_shards=3
+exit=0
+$ bash bin/fm-guard-refcheck.sh
+REFCHECK_SUMMARY registrations=51 paths=106 missing=0 registry_missing=0 retired=16 resurrected=0
+exit=0
+$ bash bin/fm-guard-lint.sh
+INFO wake-ack-unacked-inbox-note: exemptions=1
+INFO guard-watcher-down-warning: exemptions=1
+INFO teardown-unlanded: exemptions=1
+LINT_SUMMARY mode=enforce guards=200 violations=283 allowlisted=283 stale=0 shown=0 sites=1245
+exit=
+guard-lint exit=0
+tests/fm-teardown-by-path.test.sh, tests/fm-teardown-by-path-edge.test.sh, tests/fm-teardown-by-path-audit.test.sh
+tests/fm-teardown-by-path.test.sh copy-cases=28
+tests/fm-teardown-by-path-edge.test.sh copy-cases=22
+tests/fm-teardown-by-path-audit.test.sh copy-cases=5

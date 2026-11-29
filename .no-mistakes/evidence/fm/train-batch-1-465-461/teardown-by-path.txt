@@ -1,0 +1,6 @@
+ok - teardown --copy removes a landed record-less nested copy, in a project clone or a pool slot, with one audit record and no slot return
+ok - teardown --copy removes a bundle-held copy only once an open captain-held row names the bundle and every tip
+ok - teardown --copy refuses unlanded commits that no verified bundle holds
+ok - teardown --copy refuses a copy that is a process's cwd or holds an open file, never signals it, and removes the copy once it is idle
+ok - teardown --copy takes no --force, --drop-file or --legacy-record and refuses them by name before reading anything
+exit=0

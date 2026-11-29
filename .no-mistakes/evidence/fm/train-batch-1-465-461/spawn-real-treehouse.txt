@@ -1,0 +1,4 @@
+ok - a copy leased by another holder is passed over untouched too
+ok - a clean copy whose one pool row is positively unleased is claimed and used, as before
+ok - when every copy carries another holder's lease the spawn ends in one refusal that names each copy and its reason
+exit=0
