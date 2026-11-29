@@ -676,16 +676,20 @@ def brief_dod(brief):
 
     present: the `## Definition Of Done (task)` heading exists outside a fence. span: the lines through
     `## How You're Graded`. pointer: the unfenced `DoD file: <absolute path>` line inside that span, if any.
-    Returns None when the reader itself failed, which the caller reports as a missing source.
+    Returns a string instead when no Definition Of Done can be named: the DoD file directive problem
+    fm_brief_task_dod_file_problem reports, or the reader's own failure. The caller reports it as a missing source.
     """
     script = ('. "$1/fm-dod-lib.sh" || exit 3; fm_brief_heading_present "$2" "$FM_TASK_DOD_SECTION_TITLE" || exit 4; '
+              'if problem=$(fm_brief_task_dod_file_problem "$2"); then printf "%s" "$problem"; exit 5; fi; '
               'fm_brief_task_dod_file "$2"; printf "\\0"; '
               'fm_brief_heading_span "$2" "$FM_TASK_DOD_SECTION_TITLE" "$FM_TASK_DOD_GRADED_TITLE"')
     done = run(["bash", "-c", script, "fm-pr-auto-review", str(BIN), str(brief)])
     if done.returncode == 4:
         return False, "", ""
+    if done.returncode == 5 and done.stdout.strip():
+        return f"the brief's Definition Of Done ({done.stdout.strip()})"
     if done.returncode != 0 or "\0" not in done.stdout:
-        return None
+        return "the Definition Of Done reader (bin/fm-dod-lib.sh) failed"
     pointer, span = done.stdout.split("\0", 1)
     return True, span, pointer.strip()
 
@@ -797,8 +801,8 @@ def contract_text_with_brief(home, task):
                     os.unlink(tmp_path)
                 except OSError:
                     pass
-        if section is None:
-            absent.append("the Definition Of Done reader (bin/fm-dod-lib.sh) failed")
+        if isinstance(section, str):
+            absent.append(section)
         else:
             present, span, pointer = section
             dod = present and not pointer and bool(span.strip())

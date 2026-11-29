@@ -201,7 +201,7 @@ init_changed_fixture_repo() {
   : >"$repo/docs/fm-test-isolation-proof.md"
   : >"$repo/CONTRIBUTING.md"
   : >"$repo/src/unmapped.ts"
-  git -C "$repo" init -q
+  git -C "$repo" init -q && printf '__pycache__/\n' >>"$repo/.git/info/exclude"
   git -C "$repo" add .
   git -C "$repo" -c user.name=test -c user.email=test@example.invalid commit -qm baseline
 }
