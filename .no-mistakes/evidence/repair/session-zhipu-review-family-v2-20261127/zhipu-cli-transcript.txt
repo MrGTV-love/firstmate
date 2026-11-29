@@ -1,0 +1,100 @@
+### S1 different-family: GLM reader covers other families
+== GLM reads Claude
+  reader=zai/glm-5.4 author=claude-opus-5-5
+  exit=0
+  ok=True reader_family=zhipu error=
+== GLM reads GPT
+  reader=z-ai/glm-5.4 author=gpt-5.1
+  exit=0
+  ok=True reader_family=zhipu error=
+== uppercase GLM reads Claude
+  reader=ZAI/GLM-5.4 author=claude-opus-5-5
+  exit=0
+  ok=True reader_family=zhipu error=
+== Claude reads GLM author
+  reader=claude-opus-5-5 author=zai/glm-5.4
+  exit=0
+  ok=True reader_family=anthropic error=
+
+### S2 same-family: GLM reader must not cover GLM author
+== zai GLM reads openrouter z-ai GLM
+  reader=zai/glm-5.4 author=openrouter/z-ai/glm-5.4
+  exit=1
+  ok=False reader_family=None error=uncovered commit group ship, family zhipu; each author family needs an exact-head PASS reading this group whose reader_family is known and different from it (see --help for unknown-pipeline coverage); obtain the named re
+== glm reads zhipu
+  reader=glm-4.6 author=zhipu/glm-5
+  exit=1
+  ok=False reader_family=None error=uncovered commit group ship, family zhipu; each author family needs an exact-head PASS reading this group whose reader_family is known and different from it (see --help for unknown-pipeline coverage); obtain the named re
+
+### S3 malformed / unknown / non-ASCII / trailing-slash readers stay unknown
+== bad reader 'zai'
+  reader=zai author=claude-opus-5-5
+  exit=1
+  ok=False reader_family=None error=model family unknown for newest reader zai; uncovered commit group ship, family anthropic; each author family needs an exact-head PASS reading this group whose reader_family is known and different from it (see --help for
+== bad reader 'z-ai'
+  reader=z-ai author=claude-opus-5-5
+  exit=1
+  ok=False reader_family=None error=model family unknown for newest reader z-ai; uncovered commit group ship, family anthropic; each author family needs an exact-head PASS reading this group whose reader_family is known and different from it (see --help fo
+== bad reader 'zai/'
+  reader=zai/ author=claude-opus-5-5
+  exit=1
+  ok=False reader_family=None error=model family unknown for newest reader zai/; uncovered commit group ship, family anthropic; each author family needs an exact-head PASS reading this group whose reader_family is known and different from it (see --help fo
+== bad reader 'z-ai/'
+  reader=z-ai/ author=claude-opus-5-5
+  exit=1
+  ok=False reader_family=None error=model family unknown for newest reader z-ai/; uncovered commit group ship, family anthropic; each author family needs an exact-head PASS reading this group whose reader_family is known and different from it (see --help f
+== bad reader 'zai/mystery-1'
+  reader=zai/mystery-1 author=claude-opus-5-5
+  exit=1
+  ok=False reader_family=None error=model family unknown for newest reader zai/mystery-1; uncovered commit group ship, family anthropic; each author family needs an exact-head PASS reading this group whose reader_family is known and different from it (see 
+== bad reader 'z-ai/mystery-1'
+  reader=z-ai/mystery-1 author=claude-opus-5-5
+  exit=1
+  ok=False reader_family=None error=model family unknown for newest reader z-ai/mystery-1; uncovered commit group ship, family anthropic; each author family needs an exact-head PASS reading this group whose reader_family is known and different from it (see
+== bad reader 'glm!!!'
+  reader=glm!!! author=claude-opus-5-5
+  exit=1
+  ok=False reader_family=None error=model family unknown for newest reader glm!!!; uncovered commit group ship, family anthropic; each author family needs an exact-head PASS reading this group whose reader_family is known and different from it (see --help 
+== bad reader 'glm---'
+  reader=glm--- author=claude-opus-5-5
+  exit=1
+  ok=False reader_family=None error=model family unknown for newest reader glm---; uncovered commit group ship, family anthropic; each author family needs an exact-head PASS reading this group whose reader_family is known and different from it (see --help 
+== bad reader 'glm-5.4---'
+  reader=glm-5.4--- author=claude-opus-5-5
+  exit=1
+  ok=False reader_family=None error=model family unknown for newest reader glm-5.4---; uncovered commit group ship, family anthropic; each author family needs an exact-head PASS reading this group whose reader_family is known and different from it (see --h
+== bad reader 'zai/glm!!!'
+  reader=zai/glm!!! author=claude-opus-5-5
+  exit=1
+  ok=False reader_family=None error=model family unknown for newest reader zai/glm!!!; uncovered commit group ship, family anthropic; each author family needs an exact-head PASS reading this group whose reader_family is known and different from it (see --h
+== bad reader 'zai/glm-5.4/'
+  reader=zai/glm-5.4/ author=claude-opus-5-5
+  exit=1
+  ok=False reader_family=None error=model family unknown for newest reader zai/glm-5.4/; uncovered commit group ship, family anthropic; each author family needs an exact-head PASS reading this group whose reader_family is known and different from it (see -
+== bad reader 'glm/'
+  reader=glm/ author=claude-opus-5-5
+  exit=1
+  ok=False reader_family=None error=model family unknown for newest reader glm/; uncovered commit group ship, family anthropic; each author family needs an exact-head PASS reading this group whose reader_family is known and different from it (see --help fo
+== bad reader 'zhipu/'
+  reader=zhipu/ author=claude-opus-5-5
+  exit=1
+  ok=False reader_family=None error=model family unknown for newest reader zhipu/; uncovered commit group ship, family anthropic; each author family needs an exact-head PASS reading this group whose reader_family is known and different from it (see --help 
+== bad reader 'glimpse-1'
+  reader=glimpse-1 author=claude-opus-5-5
+  exit=1
+  ok=False reader_family=None error=model family unknown for newest reader glimpse-1; uncovered commit group ship, family anthropic; each author family needs an exact-head PASS reading this group whose reader_family is known and different from it (see --he
+== bad reader 'zai/glm-5.4ſ'
+  reader=zai/glm-5.4ſ author=claude-opus-5-5
+  exit=1
+  ok=False reader_family=None error=model family unknown for newest reader zai/glm-5.4ſ; uncovered commit group ship, family anthropic; each author family needs an exact-head PASS reading this group whose reader_family is known and different from it (see -
+== bad reader 'zäi/glm-5.4'
+  reader=zäi/glm-5.4 author=claude-opus-5-5
+  exit=1
+  ok=False reader_family=None error=model family unknown for newest reader zäi/glm-5.4; uncovered commit group ship, family anthropic; each author family needs an exact-head PASS reading this group whose reader_family is known and different from it (see --
+
+### S4 pipeline DB provider boundary (plan output groups)
+  group no-mistakes:openai       models=[('unknown', 'openai')]
+  group no-mistakes:unknown      models=[('glm-5.4', 'unknown'), ('glm!!!', 'unknown'), ('mystery-12', 'unknown'), ('glm---', 'unknown'), ('zai/', 'unknown'), ('z-ai/', 'unknown'), ('zai/mystery-1', 'unknown'), ('glm-5.4ſ', 'unknown'), ('mystery-9', 'unknown'), ('mystery-10', 'unknown')]
+  group no-mistakes:zhipu        models=[('unknown', 'zhipu'), ('glm-5.4', 'zhipu')]
+  group ship                     models=[('claude-opus-5-5', 'anthropic')]
+  uncovered: [('no-mistakes:unknown', ['unknown']), ('no-mistakes:openai', ['openai']), ('no-mistakes:zhipu', ['zhipu'])]

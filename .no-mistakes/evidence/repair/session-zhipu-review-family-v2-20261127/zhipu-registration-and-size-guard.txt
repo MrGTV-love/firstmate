@@ -1,0 +1,17 @@
+$ bin/fm-test-size-guard.sh
+FM_TEST_SIZE_GUARD ok total=429 max_lines=1000 grandfathered=115
+exit=0
+
+$ wc -l tests/fm-review-record.test.sh tests/fm-review-record-zhipu.test.sh
+    1414 tests/fm-review-record.test.sh
+     250 tests/fm-review-record-zhipu.test.sh
+    1664 total
+tests/fm-review-record.test.sh	1414
+
+$ bin/fm-test-run.sh --list --family pr-forge | grep review-record
+tests/fm-review-record-zhipu.test.sh
+tests/fm-review-record.test.sh
+
+$ bin/fm-test-run.sh --check-coverage
+FM_TEST_COVERAGE ok total=429 parallel=31 parallel_max_ms=3088788 parallel_imbalance_ms=26570 parallel_unhinted=0 parallel_jobs=3 parallel_effective_jobs=3 parallel_makespan_ms=1030514 parallel_budget_ms=1200000 family_parallel=159 family_parallel_shards=8 family_parallel_jobs=3 serial=220 serial_shards=12 serial_unhinted=21 serial_max_ms=992887 serial_budget_ms=1200000 serial_indivisible_ms=681931 herdr=19 herdr_shards=3
+exit=0
