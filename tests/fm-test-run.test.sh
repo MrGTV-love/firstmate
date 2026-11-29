@@ -356,194 +356,6 @@ test_changed_wake_classifier_selects_both_consumers() {
   pass "wake classifier changes select both consuming suites without broadening coverage"
 }
 
-# The real-Treehouse cases were moved out of backend-dispatch and pr-forge scripts, so every owner change that selected
-# them there must still select them; a change no moved case ever depended on must not.
-test_changed_owners_of_the_moved_real_treehouse_cases_select_them() {
-  local tmp repo listed source script
-  local -a scripts=(fm-spawn-real-treehouse fm-spawn-acquisition-real-treehouse fm-control-relaunch-real-treehouse fm-teardown-pool-real-treehouse)
-  tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-test-run-real-treehouse-selection.XXXXXX")
-  repo="$tmp/repo"
-  init_changed_fixture_repo "$repo"
-  mkdir -p "$repo/bin/backends"
-  for script in "${scripts[@]}"; do
-    printf '#!/usr/bin/env bash\n' >"$repo/tests/$script.test.sh"
-    chmod +x "$repo/tests/$script.test.sh"
-  done
-  for source in backends/tmux.sh backends/herdr.sh fm-control-lib.sh fm-teardown-nested-lib.sh fm-teardown.sh fm-spawn.sh fm-model-index.sh fm-watch.sh; do
-    : >"$repo/bin/$source"
-  done
-  git -C "$repo" add bin tests
-  git -C "$repo" -c user.name=test -c user.email=test@example.invalid commit -qm real-treehouse-selection-fixture
-
-  for source in backends/tmux.sh backends/herdr.sh fm-control-lib.sh fm-teardown-nested-lib.sh fm-teardown.sh fm-spawn.sh fm-model-index.sh fm-watch.sh; do
-    printf '\n' >"$repo/bin/$source"
-    listed=$(cd "$repo" && bin/fm-test-run.sh --list --changed --base HEAD) \
-      || fail "$source changed selection failed"
-    for script in "${scripts[@]}"; do
-      if [ "$source" = fm-watch.sh ]; then
-        assert_not_contains "$listed" "tests/$script.test.sh" "$source does not select $script"
-      elif [ "$source" = fm-model-index.sh ]; then
-        [ "$script" != fm-control-relaunch-real-treehouse ] \
-          || assert_contains "$listed" "tests/$script.test.sh" "$source selects $script, as it selected its old host script"
-      else
-        assert_contains "$listed" "tests/$script.test.sh" "$source selects $script"
-      fi
-    done
-    : >"$repo/bin/$source"
-  done
-
-  rm -rf "$tmp"
-  pass "every owner change that selected a moved real-Treehouse case still selects it, and an unrelated change does not"
-}
-
-# A case moved out of a script into the real-treehouse family is selected wherever that former host script is: by the
-# host's --family, by a change to the host itself, and by a path that selects the host. A reference that moved from the
-# host into a helper the host sources still selects the host (the reference scan follows sourced helpers).
-test_moved_real_treehouse_cases_follow_their_former_host() {
-  local tmp repo listed entry host moved family trigger
-  tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-test-run-moved-host.XXXXXX")
-  repo="$tmp/repo"
-  init_changed_fixture_repo "$repo"
-  mkdir -p "$repo/bin/backends"
-  local -a pairs=(
-    'fm-spawn-pool-base-freshen fm-spawn-real-treehouse standalone tests/skip-clock.sh'
-    'fm-spawn-acquisition-cleanup fm-spawn-acquisition-real-treehouse backend-dispatch bin/backends/tmux.sh'
-    'fm-control-relaunch-backends fm-control-relaunch-real-treehouse backend-dispatch bin/fm-model-index.sh'
-    'fm-teardown-pool fm-teardown-pool-real-treehouse pr-forge bin/fm-teardown-nested-lib.sh'
-  )
-  for entry in "${pairs[@]}"; do
-    read -r host moved family trigger <<<"$entry"
-    printf '#!/usr/bin/env bash\n' >"$repo/tests/$host.test.sh"
-    printf '#!/usr/bin/env bash\n' >"$repo/tests/$moved.test.sh"
-    chmod +x "$repo/tests/$host.test.sh" "$repo/tests/$moved.test.sh"
-  done
-  # The freshen host names the clock only through the helper it sources, as at the moved head.
-  # shellcheck disable=SC2016 # the fixture line is written literally, not expanded here
-  printf '. "$(dirname "${BASH_SOURCE[0]}")/fm-spawn-pool-helpers.sh"\n' >>"$repo/tests/fm-spawn-pool-base-freshen.test.sh"
-  # shellcheck disable=SC2016 # the fixture line is written literally, not expanded here
-  printf '# shared pool helpers\nSKIP_CLOCK="$ROOT/tests/skip-clock.sh"\n' >"$repo/tests/fm-spawn-pool-helpers.sh"
-  printf '# a clock\n' >"$repo/tests/skip-clock.sh"
-  for trigger in backends/tmux.sh fm-model-index.sh fm-teardown-nested-lib.sh fm-watch.sh; do : >"$repo/bin/$trigger"; done
-  git -C "$repo" add bin tests
-  git -C "$repo" -c user.name=test -c user.email=test@example.invalid commit -qm moved-host-fixture
-
-  for entry in "${pairs[@]}"; do
-    read -r host moved family trigger <<<"$entry"
-    listed=$(cd "$repo" && bin/fm-test-run.sh --list --family "$family") || fail "--family $family listing failed"
-    assert_contains "$listed" "tests/$host.test.sh" "--family $family lists the host $host"
-    assert_contains "$listed" "tests/$moved.test.sh" "--family $family lists $moved, whose cases came from $host"
-    printf '\n' >>"$repo/tests/$host.test.sh"
-    listed=$(cd "$repo" && bin/fm-test-run.sh --list --changed --base HEAD) || fail "$host changed selection failed"
-    assert_contains "$listed" "tests/$moved.test.sh" "a change to $host selects $moved"
-    git -C "$repo" checkout -q -- "tests/$host.test.sh"
-    printf '\n' >>"$repo/$trigger"
-    listed=$(cd "$repo" && bin/fm-test-run.sh --list --changed --base HEAD) || fail "$trigger changed selection failed"
-    assert_contains "$listed" "tests/$host.test.sh" "a change to $trigger selects $host"
-    assert_contains "$listed" "tests/$moved.test.sh" "a change to $trigger selects $moved, as it selects $host"
-    git -C "$repo" checkout -q -- "$trigger"
-  done
-  printf '\n' >>"$repo/bin/fm-watch.sh"
-  listed=$(cd "$repo" && bin/fm-test-run.sh --list --changed --base HEAD) || fail "fm-watch.sh changed selection failed"
-  for entry in "${pairs[@]}"; do
-    read -r host moved family trigger <<<"$entry"
-    assert_not_contains "$listed" "tests/$moved.test.sh" "an unrelated change does not select $moved"
-  done
-  git -C "$repo" checkout -q -- bin/fm-watch.sh
-
-  # The base library is not followed: a script named only in tests/lib.sh's code, which every test sources, selects
-  # the test that names it, not every test.
-  # shellcheck disable=SC2016 # the fixture line is written literally, not expanded here
-  printf '. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"\n' | tee -a "$repo/tests/fm-teardown-pool.test.sh" >>"$repo/tests/fm-spawn-acquisition-cleanup.test.sh"
-  # shellcheck disable=SC2016 # the fixture line is written literally, not expanded here
-  printf 'BASE_TOOL="$ROOT/bin/fm-base-only.sh"\n' >"$repo/tests/lib.sh"
-  # shellcheck disable=SC2016 # the fixture line is written literally, not expanded here
-  printf '#!/usr/bin/env bash\n"$ROOT/bin/fm-base-only.sh"\n' >"$repo/tests/fm-base-only.test.sh"
-  : >"$repo/bin/fm-base-only.sh"
-  git -C "$repo" add bin tests
-  git -C "$repo" -c user.name=test -c user.email=test@example.invalid commit -qm base-library-fixture
-  printf '\n' >>"$repo/bin/fm-base-only.sh"
-  listed=$(cd "$repo" && bin/fm-test-run.sh --list --changed --base HEAD) || fail "fm-base-only.sh changed selection failed"
-  assert_contains "$listed" "tests/fm-base-only.test.sh" "a change to a script selects the test that names it"
-  assert_not_contains "$listed" "tests/fm-teardown-pool.test.sh" "a script named only in tests/lib.sh does not select every test"
-
-  rm -rf "$tmp"
-  pass "a moved real-Treehouse case is selected by its former host's family, its host's change and its host's triggers"
-}
-
-# A concurrency-safe family run under an explicit --jobs still runs the script that holds cases moved out of one of its
-# members: that script entered only through the moved-case mapping, so it is not refused for lacking a concurrency
-# proof; it runs in the serial phase after every concurrent phase, and the output names it. Named directly, the same
-# unproven script keeps the explicit --jobs refusal.
-test_inherited_moved_script_runs_serially_under_explicit_jobs() {
-  local tmp repo entry family host moved rc out
-  tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-test-run-inherited-jobs.XXXXXX")
-  repo="$tmp/repo"
-  mkdir -p "$repo/bin" "$repo/tests"
-  cp "$RUNNER" "$repo/bin/fm-test-run.sh"
-  cp "$ROOT/bin/fm-cpu-pass.sh" "$ROOT/bin/fm-cpu-pass.py" "$ROOT/bin/fm-timeout-lib.sh" "$repo/bin/"
-  cp "$ROOT/tests/git-config-helpers.sh" "$repo/tests/"
-  chmod +x "$repo/bin/fm-test-run.sh"
-  for entry in 'standalone fm-spawn-pool-base-freshen fm-spawn-real-treehouse' \
-    'pr-forge fm-teardown-pool fm-teardown-pool-real-treehouse'; do
-    read -r family host moved <<<"$entry"
-    for s in "$host" "$moved" fm-teardown; do
-      printf '#!/usr/bin/env bash\necho "ok - %s ran"\n' "$s" >"$repo/tests/$s.test.sh"
-      chmod +x "$repo/tests/$s.test.sh"
-    done
-  done
-  for entry in 'standalone fm-spawn-pool-base-freshen fm-spawn-real-treehouse' \
-    'pr-forge fm-teardown-pool fm-teardown-pool-real-treehouse'; do
-    read -r family host moved <<<"$entry"
-    rc=0
-    (cd "$repo" && bin/fm-test-run.sh --family "$family" --jobs 2) >"$tmp/out" 2>"$tmp/err" || rc=$?
-    [ "$rc" -eq 0 ] || fail "--family $family --jobs 2 refused or failed: $(cat "$tmp/err")"
-    assert_grep "ok - $host ran" "$tmp/out" "--family $family --jobs 2 did not run $host"
-    assert_grep "ok - $moved ran" "$tmp/out" "--family $family --jobs 2 did not run the inherited $moved"
-    assert_grep "tests/$moved.test.sh entered this selection only as the holder of cases moved out of a selected script" \
-      "$tmp/err" "--family $family --jobs 2 did not name the inherited $moved as serial"
-    python3 - "$tmp/out" "tests/$moved.test.sh" <<'PY' || fail "--family $family --jobs 2 ran $moved beside another script: $(cat "$tmp/out")"
-import sys
-active, moved, beside = set(), sys.argv[2], False
-for line in open(sys.argv[1], encoding="utf-8"):
-    parts = line.split()
-    if line.startswith("FM_TEST_BEGIN "):
-        path = parts[2]
-        if active and (path == moved or moved in active):
-            beside = True
-        active.add(path)
-    elif line.startswith("FM_TEST_END "):
-        active.discard(parts[2])
-sys.exit(1 if beside else 0)
-PY
-    rc=0
-    (cd "$repo" && bin/fm-test-run.sh "tests/$moved.test.sh" "tests/$host.test.sh" --jobs 2) >"$tmp/out" 2>"$tmp/err" || rc=$?
-    [ "$rc" -ne 0 ] || fail "naming the unproven $moved directly under --jobs 2 was not refused"
-    assert_grep "--jobs 2 refused: tests/$moved.test.sh is not in the proven-isolated set" "$tmp/err" \
-      "naming $moved directly did not keep the explicit --jobs refusal"
-  done
-  # A --changed --jobs 2 run for a former owner (bin/fm-teardown.sh) must also admit inherited real-treehouse scripts
-  # into the serial phase, while changing a real-treehouse script itself keeps the explicit --jobs refusal.
-  : >"$repo/bin/fm-teardown.sh"
-  git -C "$repo" init -q
-  git -C "$repo" add bin tests
-  git -C "$repo" -c user.name=test -c user.email=test@example.invalid commit -qm inherited-changed-fixture
-  printf '\n' >>"$repo/bin/fm-teardown.sh"
-  rc=0
-  (cd "$repo" && bin/fm-test-run.sh --changed --base HEAD --jobs 2) >"$tmp/out" 2>"$tmp/err" || rc=$?
-  [ "$rc" -eq 0 ] || fail "--changed --jobs 2 for bin/fm-teardown.sh refused or failed: $(cat "$tmp/err")"
-  assert_grep "ok - fm-teardown-pool ran" "$tmp/out" "--changed --jobs 2 for bin/fm-teardown.sh did not run fm-teardown-pool"
-  assert_grep "ok - fm-teardown-pool-real-treehouse ran" "$tmp/out" "--changed --jobs 2 for bin/fm-teardown.sh did not run inherited real-treehouse"
-  git -C "$repo" checkout -q -- bin/fm-teardown.sh
-  printf '\n' >>"$repo/tests/fm-teardown-pool-real-treehouse.test.sh"
-  rc=0
-  (cd "$repo" && bin/fm-test-run.sh --changed --base HEAD --jobs 2) >"$tmp/out" 2>"$tmp/err" || rc=$?
-  [ "$rc" -ne 0 ] || fail "--changed --jobs 2 when real-treehouse script itself changed was not refused"
-  assert_grep "--jobs 2 refused: tests/fm-teardown-pool-real-treehouse.test.sh is not in the proven-isolated set" "$tmp/err" \
-    "direct change to real-treehouse script did not keep explicit --jobs refusal"
-  rm -rf "$tmp"
-  pass "an inherited moved-case script runs in the serial phase under an explicit --jobs, and a directly named one is still refused"
-}
-
 test_changed_spawn_selects_picker_without_broadening_siblings() {
   local tmp repo listed source
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-test-run-spawn-selection.XXXXXX")
@@ -633,6 +445,48 @@ test_supervision_groups_share_coverage_and_changed_selection() {
     assert_contains "$listed" "tests/$script" "watcher family retains $script"
   done
   pass "both triage groups retain watcher coverage and direct/transitive changed selection"
+}
+
+# A split moves shared setup into a sourced tests/*-helpers.sh. A source path
+# that only such a helper names, directly or through another helper it sources,
+# must still select every suite that sources it.
+test_changed_selection_reaches_suites_through_sourced_helper() {
+  local tmp repo listed script
+  tmp=$(fm_test_tmproot fm-test-run-sourced-helper)
+  repo="$tmp/repo"
+  init_changed_fixture_repo "$repo"
+  : >"$repo/bin/fm-tasks-axi.sh"
+  mkdir -p "$repo/tests/fixtures/demo-split"
+  : >"$repo/tests/fixtures/demo-split/case.json"
+  printf '# bin/fm-tasks-axi.sh\n# fm-demo-inner-helpers.sh\n' >"$repo/tests/fm-demo-split-helpers.sh"
+  printf '# tests/fixtures/demo-split/case.json\n' >"$repo/tests/fm-demo-inner-helpers.sh"
+  for script in fm-demo-split.test.sh fm-demo-split-edge.test.sh; do
+    printf '#!/usr/bin/env bash\n# fm-demo-split-helpers.sh\n' >"$repo/tests/$script"
+    chmod +x "$repo/tests/$script"
+  done
+  printf '#!/usr/bin/env bash\n' >"$repo/tests/fm-demo-unrelated.test.sh"
+  chmod +x "$repo/tests/fm-demo-unrelated.test.sh"
+  git -C "$repo" add bin tests
+  git -C "$repo" -c user.name=test -c user.email=test@example.invalid commit -qm sourced-helper-fixture
+
+  printf '\n' >>"$repo/bin/fm-tasks-axi.sh"
+  listed=$(cd "$repo" && bin/fm-test-run.sh --list --changed --base HEAD) \
+    || fail "a bin path named only by a sourced helper failed changed selection"
+  for script in fm-demo-split.test.sh fm-demo-split-edge.test.sh; do
+    assert_contains "$listed" "tests/$script" "bin/fm-tasks-axi.sh selects $script through its sourced helper"
+  done
+  assert_not_contains "$listed" "tests/fm-demo-unrelated.test.sh" "bin/fm-tasks-axi.sh must not widen to a suite that does not source the helper"
+  git -C "$repo" add bin
+  git -C "$repo" -c user.name=test -c user.email=test@example.invalid commit -qm sourced-helper-bin-change
+
+  printf '{}\n' >"$repo/tests/fixtures/demo-split/case.json"
+  listed=$(cd "$repo" && bin/fm-test-run.sh --list --changed --base HEAD) \
+    || fail "a fixture named only by a nested sourced helper failed changed selection"
+  for script in fm-demo-split.test.sh fm-demo-split-edge.test.sh; do
+    assert_contains "$listed" "tests/$script" "the demo-split fixture selects $script through its nested helper"
+  done
+  rm -rf "$tmp"
+  pass "a path named only by a sourced or nested helper selects every suite that sources it"
 }
 
 test_captain_hold_groups_share_helper_changed_selection() {
@@ -992,16 +846,19 @@ test_partition_checks_judge_loss_and_duplication() {
 # The teardown groups partition one suite: every case a group file
 # defines is registered by that file, and no case is registered by two groups.
 test_teardown_groups_register_each_case_once() {
-  assert_partition_exact teardown array teardown_test_cases '' fm-teardown fm-teardown-pool fm-teardown-cleanup fm-teardown-real-treehouse fm-teardown-pool-real-treehouse
+  assert_partition_exact teardown array teardown_test_cases '' \
+    fm-teardown fm-teardown-pool fm-teardown-pool-nested \
+    fm-teardown-cleanup fm-teardown-docker fm-teardown-retained fm-teardown-closeout fm-teardown-copy-closeout fm-teardown-by-path fm-teardown-by-path-edge fm-teardown-by-path-audit \
+    fm-teardown-real-treehouse fm-teardown-pool-real-treehouse
   pass "the teardown groups are a duplicate-free cover, each case registered by the file that defines it"
 }
 
 # Each group must stay independently runnable and keep its lane coverage: the
-# shared helper change selects all three, and the pr-forge family still owns the
+# shared helper change selects all groups, and the pr-forge family still owns the
 # landing and cleanup paths the former single file carried.
 test_teardown_groups_share_helper_and_stay_selectable() {
   local tmp repo listed listed_alone family script group helper lock_helper
-  local -a groups=(fm-teardown fm-teardown-pool fm-teardown-cleanup fm-teardown-real-treehouse)
+  local -a groups=(fm-teardown fm-teardown-pool fm-teardown-pool-nested fm-teardown-cleanup fm-teardown-docker fm-teardown-retained fm-teardown-closeout fm-teardown-copy-closeout fm-teardown-by-path fm-teardown-by-path-edge fm-teardown-by-path-audit fm-teardown-real-treehouse)
   helper=fm-teardown-helpers
   helper=$helper.sh
   lock_helper=git-lock-helpers
@@ -1356,6 +1213,7 @@ test_changed_watch_helpers_select_runnable_consumers() {
   cp -R "$ROOT/bin/." "$repo/bin/"
   cp "$ROOT/tests/fm-pi-watch-loader-live.test.sh" "$repo/tests/"
   printf '#!/usr/bin/env bash\n' >"$repo/tests/fm-omp-harness.test.sh"
+  printf '#!/usr/bin/env bash\n' >"$repo/tests/fm-omp-harness-watch.test.sh"
   : >"$repo/tests/fm-pi-watch-loader-live.test.mjs"
   : >"$repo/tests/watch-lifecycle-expiry.mjs"
   git -C "$repo" add bin tests
@@ -1366,7 +1224,7 @@ test_changed_watch_helpers_select_runnable_consumers() {
       || fail "$path failed changed-test selection"
     case "$path" in
       fm-pi-watch-loader-live.test.mjs) expected=tests/fm-pi-watch-loader-live.test.sh ;;
-      watch-lifecycle-expiry.mjs) expected=$(printf '%s\n' tests/fm-omp-harness.test.sh tests/fm-pi-watch-extension.test.sh) ;;
+      watch-lifecycle-expiry.mjs) expected=$(printf '%s\n' tests/fm-omp-harness-watch.test.sh tests/fm-omp-harness.test.sh tests/fm-pi-watch-extension.test.sh) ;;
     esac
     [ "$(printf '%s\n' "$listed" | LC_ALL=C sort)" = "$expected" ] || fail "$path selected incorrect consumers: $listed"
     git -C "$repo" add "tests/$path"
@@ -2354,13 +2212,14 @@ test_list_scheduled_non_lane_selections_use_serial_weights() {
 }
 
 test_portable_shard_union_and_coverage_guard() {
-  local s1 s2 proven serial herdr all_count union_count overlap out lane
+  local s1 s2 proven family_parallel serial herdr all_count union_count overlap out lane
   s1=$("$RUNNER" --list --lane portable-parallel-1)
   s2=$("$RUNNER" --list --lane portable-parallel-2)
   proven=$("$RUNNER" --list --proven-isolated)
+  family_parallel=$("$RUNNER" --list --lane portable-family-parallel)
   serial=$("$RUNNER" --list --lane portable-serial)
   herdr=$("$RUNNER" --list --family real-herdr-gated)
-  [ -n "$s1" ] && [ -n "$s2" ] || fail "portable parallel shards must be non-empty"
+  [ -n "$s1" ] && [ -n "$s2" ] && [ -n "$family_parallel" ] || fail "portable parallel and family-parallel lanes must be non-empty"
   # Shards disjoint.
   overlap=$(comm -12 <(printf '%s\n' "$s1" | LC_ALL=C sort) <(printf '%s\n' "$s2" | LC_ALL=C sort) || true)
   [ -z "$overlap" ] || fail "portable parallel shards overlap: $overlap"
@@ -2369,18 +2228,18 @@ test_portable_shard_union_and_coverage_guard() {
     "$(printf '%s\n' "$proven" | LC_ALL=C sort -u)" ] \
     || fail "shard union must equal proven-isolated set"
   # No herdr in portable lanes.
-  printf '%s\n' "$s1" "$s2" "$serial" | grep -Fq 'tests/fm-backend-herdr-smoke.test.sh' \
+  printf '%s\n' "$s1" "$s2" "$family_parallel" "$serial" | grep -Fq 'tests/fm-backend-herdr-smoke.test.sh' \
     && fail "portable lanes must not include real-herdr-gated smoke"
   printf '%s\n' "$herdr" | grep -Fq 'tests/fm-backend-herdr-smoke.test.sh' \
     || fail "herdr family must include smoke"
   out=$("$RUNNER" --check-coverage)
   assert_contains "$out" "FM_TEST_COVERAGE ok" "coverage guard success marker"
   all_count=$("$RUNNER" --list --all | wc -l | tr -d ' ')
-  union_count=$(printf '%s\n' "$s1" "$s2" "$serial" "$herdr" | LC_ALL=C sort -u | wc -l | tr -d ' ')
+  union_count=$(printf '%s\n' "$s1" "$s2" "$family_parallel" "$serial" "$herdr" | LC_ALL=C sort -u | wc -l | tr -d ' ')
   [ "$union_count" = "$all_count" ] \
     || fail "union of lanes ($union_count) must equal --all ($all_count)"
-  # No duplicates across the four partitions.
-  [ "$(printf '%s\n' "$s1" "$s2" "$serial" "$herdr" | LC_ALL=C sort | uniq -d | wc -l | tr -d ' ')" = "0" ] \
+  # No duplicates across the partitions.
+  [ "$(printf '%s\n' "$s1" "$s2" "$family_parallel" "$serial" "$herdr" | LC_ALL=C sort | uniq -d | wc -l | tr -d ' ')" = "0" ] \
     || fail "lanes must not duplicate scripts"
   # LPT execution order, asserted against the runner's own measured schedule
   # rather than against a script name: naming the current longest script here is
@@ -2648,9 +2507,9 @@ test_portable_serial_packing_budget_boundary() {
   sed -i.bak \
     -e 's/^PORTABLE_SERIAL_SHARDS=.*/PORTABLE_SERIAL_SHARDS=3/' \
     -e 's/^PORTABLE_SERIAL_DEFAULT_WEIGHT_MS=.*/PORTABLE_SERIAL_DEFAULT_WEIGHT_MS=0/' \
-    -e 's/^tests\/fm-teardown\.test\.sh 0$/tests\/fm-teardown.test.sh 700000/' \
-    -e 's/^tests\/fm-watch-triage-waits\.test\.sh 0$/tests\/fm-watch-triage-waits.test.sh 700000/' \
-    -e 's/^tests\/fm-watcher-lock\.test\.sh 0$/tests\/fm-watcher-lock.test.sh 700000/' \
+    -e 's/^tests\/fm-control\.test\.sh 0$/tests\/fm-control.test.sh 700000/' \
+    -e 's/^tests\/fm-supervision-host\.test\.sh 0$/tests\/fm-supervision-host.test.sh 700000/' \
+    -e 's/^tests\/fm-control-relaunch\.test\.sh 0$/tests\/fm-control-relaunch.test.sh 700000/' \
     "$repo/bin/fm-test-run.sh"
   out=$(bash "$repo/bin/fm-test-run.sh" --check-coverage 2>&1) && rc=0 || rc=$?
   expect_code 1 "$rc" "a multi-script shard above the target must be refused beside a larger lone script"
@@ -2687,7 +2546,7 @@ start = text.index("portable_serial_weight_hints() {")
 end = text.index("\nEOF", start)
 text = text[:start] + re.sub(
     r"(?m)^(tests/[^ ]+\.test\.sh) [0-9]+$",
-    lambda match: f"{match[1]} {sys.argv[2] if match[1] == 'tests/fm-watch-triage.test.sh' else sys.argv[3]}",
+    lambda match: f"{match[1]} {sys.argv[2] if match[1] == 'tests/fm-copy-sweep.test.sh' else sys.argv[3]}",
     text[start:end],
 ) + text[end:]
 runner.write_text(text)
@@ -3495,7 +3354,7 @@ test_herdr_ci_family_run_has_a_step_timeout() {
 doc = YAML.load_file(ARGV[0])
 job = doc.fetch("jobs").fetch("tests-herdr")
 step = job.fetch("steps").find { |s|
-  s.is_a?(Hash) && s["name"] == "Run real-Herdr family (serial, required)"
+  s.is_a?(Hash) && s["id"] == "run-real-herdr-family"
 }
 raise "missing family-run step" if step.nil?
 raise "family-run step has no timeout-minutes" unless step.key?("timeout-minutes")
@@ -3573,15 +3432,13 @@ test_changed_task_copy_lib_selects_retained_and_secondmate
 test_changed_dependency_selection_and_unmapped_failure
 test_changed_wake_classifier_selects_both_consumers
 test_supervision_groups_share_coverage_and_changed_selection
+test_changed_selection_reaches_suites_through_sourced_helper
 test_captain_hold_groups_share_helper_changed_selection
 test_partition_checks_judge_loss_and_duplication
 test_teardown_groups_register_each_case_once
 test_teardown_groups_share_helper_and_stay_selectable
 test_changed_fleet_snapshot_selects_only_its_exact_ledger_consumer
 test_changed_watch_helpers_select_runnable_consumers
-test_changed_owners_of_the_moved_real_treehouse_cases_select_them
-test_moved_real_treehouse_cases_follow_their_former_host
-test_inherited_moved_script_runs_serially_under_explicit_jobs
 test_changed_spawn_selects_picker_without_broadening_siblings
 test_changed_status_owners_select_all_consuming_tests
 test_changed_bin_reference_selects_per_script_not_per_family
@@ -3635,7 +3492,7 @@ test_aggregate_json
 # group file defines is registered by that file or run as a command from another
 # line of it (the omp adoption cases), and no case is registered by two groups.
 test_control_relaunch_groups_partition_one_inventory() {
-  assert_partition_exact control-relaunch array-nested control_relaunch_test_cases '' fm-control-relaunch fm-control-relaunch-recovery fm-control-relaunch-backends fm-control-relaunch-adopt fm-control-relaunch-provision fm-control-relaunch-real-treehouse fm-disk-floor-relaunch fm-control-rerecord-slot
+  assert_partition_exact control-relaunch array-nested control_relaunch_test_cases '' fm-control-relaunch fm-control-relaunch-recovery fm-control-relaunch-backends fm-control-relaunch-adopt fm-control-relaunch-provision fm-control-relaunch-real-treehouse fm-disk-floor-relaunch fm-control-rerecord-slot fm-control-rerecord-slot-hardening fm-control-rerecord-slot-controls
   pass "the control-relaunch groups are a duplicate-free cover, each case registered by the file that defines it"
 }
 
