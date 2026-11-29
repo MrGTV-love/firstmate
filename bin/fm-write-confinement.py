@@ -411,6 +411,7 @@ def build(args):
         path = Path(anchor)
         fixed += ([str(path)] if path.is_dir() else []) + [str(parent) for parent in path.parents if str(parent) != "/"]
     lines += [f"(deny file-write* (literal {quoted(path)}))" for path in dict.fromkeys(fixed)]
+    lines.append(f"(deny file-write* (literal {quoted(str(wt_claude))}))")
     lines += startup_read_rules(home)
     Path(args.profile).write_text("\n".join(lines) + "\n")
 

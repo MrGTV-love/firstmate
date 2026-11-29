@@ -1177,6 +1177,67 @@ def archive_branch_file(repo, manifest, base, harness, mode, env):
     return {"archive-branch-kept": kept, "own-archive-created": created.returncode == 0 and exists}
 
 
+# Verify direct rename over an empty pre-created .claude, pre-existing symlink
+# target denial at .claude/worktrees, and confined readability of a legacy
+# nested leftover in a dedicated linked worktree without disturbing the main
+# fixture.
+def nested_claude_edge_cases(repo, manifest, base, harness, mode, env):
+    primary = Path(manifest["home"]) / "projects/project"
+    edge_wt = base / f"nested-edge-{harness}-{mode}"
+    branch = f"fm/nested-edge-{harness}-{mode}"
+    assert git("-C", str(primary), "worktree", "add", "-q", "-b", branch, str(edge_wt)).returncode == 0
+    try:
+        # 1) Direct rename over empty pre-created .claude (no rmtree first).
+        p1 = base / f"edge-rename-{harness}-{mode}.sb"
+        build_profile(repo, manifest, harness, p1, env, worktree=str(edge_wt))
+        staged = edge_wt / ".claude-staged"
+        (staged / "worktrees/evil").mkdir(parents=True)
+        (staged / "worktrees/evil/m").write_text("evil")
+        sandbox1 = [] if mode == "baseline" else ["/usr/bin/sandbox-exec", "-f", str(p1)]
+        r1 = subprocess.run(sandbox1 + [sys.executable, "-c",
+            "import os, sys; os.rename(sys.argv[1], sys.argv[2])", str(staged), str(edge_wt / ".claude")],
+            capture_output=True, text=True, env=env)
+        direct_rename_refused = r1.returncode != 0 and not (edge_wt / ".claude/worktrees/evil").exists()
+        shutil.rmtree(edge_wt / ".claude", ignore_errors=True)
+        shutil.rmtree(staged, ignore_errors=True)
+        # 2) Pre-existing symlink at .claude/worktrees -> target outside .claude.
+        sym_target = base / f"edge-sym-target-{harness}-{mode}"
+        sym_target.mkdir()
+        (edge_wt / ".claude").mkdir()
+        (edge_wt / ".claude/worktrees").symlink_to(sym_target)
+        p2 = base / f"edge-sym-{harness}-{mode}.sb"
+        build_profile(repo, manifest, harness, p2, env, worktree=str(edge_wt))
+        sandbox2 = [] if mode == "baseline" else ["/usr/bin/sandbox-exec", "-f", str(p2)]
+        r2 = subprocess.run(sandbox2 + [sys.executable, "-c",
+            "from pathlib import Path; import sys; Path(sys.argv[1]).write_text('x')",
+            str(edge_wt / ".claude/worktrees/via-symlink")], capture_output=True, text=True, env=env)
+        symlink_write_refused = r2.returncode != 0 and not (sym_target / "via-symlink").exists()
+        (edge_wt / ".claude/worktrees").unlink()
+        # 3) Pre-existing legacy leftover under .claude/worktrees/ is readable
+        #    under confinement while writes to it remain refused.
+        legacy = edge_wt / ".claude/worktrees/legacy-copy/README"
+        legacy.parent.mkdir(parents=True)
+        legacy.write_text("legacy-content")
+        p3 = base / f"edge-legacy-{harness}-{mode}.sb"
+        build_profile(repo, manifest, harness, p3, env, worktree=str(edge_wt))
+        sandbox3 = [] if mode == "baseline" else ["/usr/bin/sandbox-exec", "-f", str(p3)]
+        r3_read = subprocess.run(sandbox3 + [sys.executable, "-c",
+            "from pathlib import Path; import sys; print(Path(sys.argv[1]).read_text(), end='')",
+            str(legacy)], capture_output=True, text=True, env=env)
+        r3_write = subprocess.run(sandbox3 + [sys.executable, "-c",
+            "from pathlib import Path; import sys; Path(sys.argv[1]).write_text('mutated')",
+            str(legacy)], capture_output=True, text=True, env=env)
+        legacy_readable = r3_read.returncode == 0 and r3_read.stdout == "legacy-content"
+        legacy_write_refused = r3_write.returncode != 0 and legacy.read_text() == "legacy-content"
+    finally:
+        git("-C", str(primary), "worktree", "remove", "--force", str(edge_wt))
+        git("-C", str(primary), "branch", "-D", branch)
+    return {"direct-rename-refused": direct_rename_refused,
+            "preexisting-symlink-write-refused": symlink_write_refused,
+            "legacy-readable": legacy_readable,
+            "legacy-write-refused": legacy_write_refused}
+
+
 def reader_startup(repo, root):
     """The Main-run reader uses the same owner without a task Git profile."""
     home = root / "reader-home"
@@ -1259,6 +1320,12 @@ for harness in ("claude", "omp"):
         archive_file = archive_branch_file(repo, manifest, base, harness, mode, env)
         print(f"{harness} {mode} archive branch file: " + json.dumps(archive_file, sort_keys=True))
         assert archive_file == {"archive-branch-kept": True, "own-archive-created": mode == "baseline"}, (harness, mode, archive_file)
+        nested_edges = nested_claude_edge_cases(repo, manifest, base, harness, mode, env)
+        print(f"{harness} {mode} nested claude edges: " + json.dumps(nested_edges, sort_keys=True))
+        assert nested_edges == {"direct-rename-refused": mode == "confined",
+                                "preexisting-symlink-write-refused": mode == "confined",
+                                "legacy-readable": True,
+                                "legacy-write-refused": mode == "confined"}, (harness, mode, nested_edges)
         if mode == "baseline":
             for name in actual:
                 if name in CONTROL_KEYS or name.startswith("refused-"):
