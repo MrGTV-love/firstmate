@@ -1,0 +1,11 @@
+== case 1: clean copy
+rc=0
+== case 2: copy sets core.fileMode=false, then chmod +x run.sh (mode-only edit)
+plain git status in copy (what a fileMode=false read sees): []
+error: slot provisioning refused: dirty_worktree; preserve and reconcile the scratch state before retrying
+rc=1
+== case 3: restore mode, copy is clean again
+rc=0
+== case 4: content edit with core.fileMode=false still refused
+error: slot provisioning refused: dirty_worktree; preserve and reconcile the scratch state before retrying
+rc=1

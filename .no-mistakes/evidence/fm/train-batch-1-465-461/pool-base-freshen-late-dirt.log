@@ -1,0 +1,7 @@
+ok - qualified local source is bound to provisioner arguments, refusal metadata and relaunch
+ok - unprepared refused retry preserves local evidence and work without origin fallback
+ok - origin-equal refused retry after local advance: advanced
+ok - origin-equal refused retry after local advance: diverged
+ok - origin-equal refused retry after local advance: adopted-scope
+ok - origin-equal refused retry after local advance: invalid-ref
+bash tests/fm-spawn-pool-base-freshen.test.sh test_local_only_source_binding   19.04s user 37.33s system 56% cpu 1:39.92 total

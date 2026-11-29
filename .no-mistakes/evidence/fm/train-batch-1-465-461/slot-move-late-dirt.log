@@ -1,0 +1,3 @@
+ok - a copy that turns dirty after the proof is never prepared
+# all fm-spawn-slot-move tests passed
+bash tests/fm-spawn-slot-move.test.sh   1.48s user 3.84s system 72% cpu 7.328 total

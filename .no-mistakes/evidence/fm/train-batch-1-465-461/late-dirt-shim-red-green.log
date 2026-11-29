@@ -1,0 +1,7 @@
+### RED: tests/fixtures.sh at d444e697f^ (old shim pattern)
+not ok - the preparation admitted a copy that turned dirty after the proof: 
+rc=
+### GREEN: tests/fixtures.sh at d444e697f (fixed shim pattern)
+ok - a copy that turns dirty after the proof is never prepared
+# all fm-spawn-slot-move tests passed
+rc=
