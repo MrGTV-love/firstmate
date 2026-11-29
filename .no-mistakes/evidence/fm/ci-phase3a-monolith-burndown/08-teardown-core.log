@@ -1,0 +1,244 @@
+ledger: "/Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8M5B8CJEJG8160ZZD0ZZX89/data/command-durations.jsonl is checkout-local and not durable: FM_DURATION_HOME is unset"
+FM_TEST_BEGIN 2026-11-29T22:34:48Z tests/fm-teardown-docker.test.sh family=pr-forge expected_gate_skip=none
+FM_TEST_BEGIN 2026-11-29T22:34:48Z tests/fm-teardown-pipeline.test.sh family=pr-forge expected_gate_skip=none
+FM_TEST_BEGIN 2026-11-29T22:34:48Z tests/fm-teardown-locks.test.sh family=pr-forge expected_gate_skip=none
+FM_TEST_BEGIN 2026-11-29T22:34:48Z tests/fm-teardown.test.sh family=pr-forge expected_gate_skip=none
+ok - a forced secondmate teardown returns a child scout copy with a nested clone clean
+ok - a forced secondmate teardown warns about a dirty child return and still completes
+ok - a return that leaves no readable copy reports the slot as unverified, not clean
+ok - ignored files survive the scratch clean and plain scratch does not
+ok - gh lookup error with content not in default refuses (fail-safe)
+ok - a record predating spawn_gen refuses teardown until --legacy-record is passed
+ok - a windowless leftover with a missing worktree refuses without delivery proof
+ok - --legacy-record does not waive a missing copy's delivery proof
+ok - absent and non-Git ship copies complete only with their recorded merged PR
+ok - ships without Git copies refuse open, closed, unreachable, unrecorded, and unsupported PR proof
+ok - ships without Git copies require retained captain words for forced drops
+ok - a windowless leftover still refuses while its worktree holds unlanded work
+ok - a windowless record with a spawn_gen, a non-tmux backend or endpoint identity, no backlog validation, or ambiguous, foreign, or malformed identity still refuses
+WARNING: watcher still down (same stale episode; last beat: 8s ago, grace 300s) - full banner already printed this episode.
+ok - a windowless leftover retries its retained legacy stamp without --legacy-record
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  1 task(s) in flight, but no live watcher process holds this home lock (last beat: 3s ago).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  watcher supervision needs Stop-owned automatic recovery: the Stop hook runs /Users/charlesabrooker/tmp/fm-test-run.3VZO3x/w3/tmp/fm-teardown-tests.FTWnpz/legacy-allow/code-root/bin/fm-claude-stop-autoarm.sh, which owns continuity and re-arms the watcher at the next turn end, so a second manual cycle is wrong.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ok - a landed legacy record with a dead endpoint tears down and logs its accepted incarnation
+ok - --legacy-record never relaxes the unlanded-work refusal
+ok - an endpoint that cannot be confidently read as dead refuses --legacy-record teardown
+ok - --legacy-record teardown rolls its stamp back when the close marker write fails
+ok - a legacy stamp a failed rollback left behind still faces the endpoint gate
+ok - a corrupt spawn_gen is never accepted as a legacy record
+ok - provably-stale worktree index.lock (old, no live holder) is cleared and teardown succeeds
+ok - an idle non-Git cwd holder does not block stale index.lock cleanup
+ok - real Git-held worktree index.lock is never removed and teardown refuses
+ok - lsof errors leave worktree index.lock in place and refuse teardown
+ok - stale lock cleanup rechecks and refuses dirty worktree before return
+ok - normal repo index.lock is resolved from the worktree and cleared when stale
+ok - index-lock mtime fault injection is PATH-based; skipped on Darwin where stat is /usr/bin/stat
+ok - transient index.lock cleared after first failed return is retried successfully without force-remove
+ok - persistent index.lock exhausts retries and refuses without force-removing the lock
+ok - empty retry wait overrides use the default without aborting teardown
+ok - fractional legacy retry wait remains supported without arithmetic
+FM_TEST_END 2026-11-29T22:39:49Z tests/fm-teardown-locks.test.sh exit=0 duration_ms=300321 gate_skip=false
+FM_TEST_BEGIN 2026-11-29T22:39:49Z tests/fm-teardown-bundle.test.sh family=pr-forge expected_gate_skip=none
+ok - squash-merged PR accepts replayed unpushed local patches contained in the PR head
+ok - the landed-patch proof ignores an unresolvable git directory in the caller's working directory
+ok - merged PR does not allow teardown after a later local commit
+ok - squash-merged task whose local branch followed the pipeline rebase is torn down
+ok - teardown proves a Forgejo task landed from the merged pull request when the content check is inconclusive
+ok - squash-merged same-path different content still refuses
+ok - squash-merged rebased local still refuses a genuinely unlanded follow-up commit
+ok - squash-merged stale local still refuses when the forge is unreachable
+ok - squash-merged PR accepts a pushed pre-rebase copy whose patches are all in the PR head
+ok - squash-pushed-missing subject match ignores a commit ID ending in add and detects a genuine add a
+ok - squash-merged PR still refuses a pushed pre-rebase copy with a commit missing from the PR head
+Automatic merge went well; stopped before committing as requested
+ok - squash-merged PR still refuses a merge commit that carries a change of its own
+Automatic merge went well; stopped before committing as requested
+ok - squash-merged PR accepts a pre-rebase copy that merged a later main commit the PR head lacks
+ok - merged PR accepts a diverged earlier iteration that the recorded run started from
+ok - merged PR accepts the local input that the recorded run rewrote and extended
+ok - a slow but working run-record read still proves the copy was the pipeline's input
+ok - a silent run-record read is unknown and retried, while an answered one still refuses
+ok - a run-record read that SQLite's busy wait gives up on is unknown and retried, not refused
+ok - merged PR still refuses a copy that is behind the recorded run's input head
+ok - merged PR is proven by the run that pushed its head, not by an earlier run on the same PR
+ok - merged PR still refuses a copy with a commit made after the recorded run started
+ok - merged PR still refuses a copy that is not part of the recorded run's input
+ok - merged PR still refuses when the only recorded run belongs to another PR
+ok - merged PR still refuses when no recorded run pushed the merged PR head
+ok - merged PR still refuses and names the state database when it is missing
+ok - merged PR still refuses and names the input head when the run did not record it
+ok - merged PR still refuses and names the pushed head when the run did not record it
+ok - merged PR still refuses and names the column when the run table has no input head
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  1 task(s) in flight, but no live watcher process holds this home lock (last beat: 1s ago).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  watcher supervision needs Stop-owned automatic recovery: the Stop hook runs /Users/charlesabrooker/tmp/fm-test-run.3VZO3x/w2/tmp/fm-teardown-tests.HS8086/pr-check-stale/code-root/bin/fm-claude-stop-autoarm.sh, which owns continuity and re-arms the watcher at the next turn end, so a second manual cycle is wrong.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+fm-contributions: data directory unavailable
+contributions: observation not armed; coverage is unconfirmed
+WARNING: watcher still down (same stale episode; last beat: 3s ago, grace 300s) - full banner already printed this episode.
+fm-contributions: data directory unavailable
+contributions: observation not armed; coverage is unconfirmed
+ok - fm-pr-check does not refresh PR head after HEAD moves
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  1 task(s) in flight, but no live watcher process holds this home lock (last beat: 1s ago).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  watcher supervision needs Stop-owned automatic recovery: the Stop hook runs /Users/charlesabrooker/tmp/fm-test-run.3VZO3x/w2/tmp/fm-teardown-tests.HS8086/pr-check-local-lags/code-root/bin/fm-claude-stop-autoarm.sh, which owns continuity and re-arms the watcher at the next turn end, so a second manual cycle is wrong.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+fm-contributions: data directory unavailable
+contributions: observation not armed; coverage is unconfirmed
+ok - fm-pr-check records the remote PR head when the local worktree lags
+ok - worktree whose content already landed in the default branch is torn down (content fallback)
+ok - teardown removes the task's PR-ready refusal marker and no other task's
+ok - the content-landed fallback checks a task's recorded base branch, not the default branch
+ok - content fallback refreshes origin default before comparing trees
+ok - dirty worktree is refused even when its committed work has landed (dirty always wins)
+ok - untracked/no-mistakes: dirty refusal classifies leftovers and preserves work
+ok - untracked/local-only: dirty refusal classifies leftovers and preserves work
+ok - tracked/no-mistakes: dirty refusal classifies leftovers and preserves work
+ok - tracked/local-only: dirty refusal classifies leftovers and preserves work
+ok - mixed/no-mistakes: dirty refusal classifies leftovers and preserves work
+ok - mixed/local-only: dirty refusal classifies leftovers and preserves work
+ok - scout copy with a nested clone and a scratch file returns with no untracked entries
+ok - ship copy with a nested clone is refused and its bytes stay
+ok - a return that leaves residue names the lost slot and the remaining paths
+ok - a dirty return is reported even when a later teardown step refuses
+FM_TEST_END 2026-11-29T22:40:11Z tests/fm-teardown-pipeline.test.sh exit=0 duration_ms=323105 gate_skip=false
+FM_TEST_BEGIN 2026-11-29T22:40:12Z tests/fm-teardown-bundle-sweep.test.sh family=pr-forge expected_gate_skip=none
+ok - local-only worktree with HEAD on a fork remote is torn down and the home summary is refreshed
+ok - teardown does not wait for the home summary refresh
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  1 task(s) in flight, but no live watcher process holds this home lock (last beat: 4s ago).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  watcher supervision needs Stop-owned automatic recovery: the Stop hook runs /Users/charlesabrooker/tmp/fm-test-run.3VZO3x/w4/tmp/fm-teardown-tests.0QTDxE/tasks-axi-close/code-root/bin/fm-claude-stop-autoarm.sh, which owns continuity and re-arms the watcher at the next turn end, so a second manual cycle is wrong.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ok - teardown closes its own backlog item before reporting success
+ok - ledger on: a completed teardown records one task.closed with the PR, and a repeat records none
+ok - ledger on: the closed record names local main and a captain's drop as its evidence
+ok - a refused teardown records nothing, and an unwritable ledger costs one stderr line without changing teardown
+ok - teardown closes a landed Gerrit task with its change URL as a note and a GitHub task with --pr
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  1 task(s) in flight, but no live watcher process holds this home lock (last beat: 3s ago).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  watcher supervision needs Stop-owned automatic recovery: the Stop hook runs /Users/charlesabrooker/tmp/fm-test-run.3VZO3x/w4/tmp/fm-teardown-tests.0QTDxE/tasks-axi-manual-optout/code-root/bin/fm-claude-stop-autoarm.sh, which owns continuity and re-arms the watcher at the next turn end, so a second manual cycle is wrong.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ok - teardown honors config/backlog-backend=manual and still finishes cleanly
+ok - local-only worktree with truly unpushed work is refused (safety preserved)
+ok - local main landing succeeds independently of pushed and remote availability
+ok - a pushed but unmerged ship refuses, and only the captain's own words discard it
+ok - a data folder on another filesystem refuses a drop record at entry and lets a plain landed close through
+ok - a device read that fails refuses at entry and says the filesystem could not be read
+ok - the captain's words are published 0600 whatever the words file's own mode
+ok - --drop-file needs --force and a readable words file
+ok - forced dirty ships record dropped and scouts retain delivered reports, with exact captain words retained for both
+ok - a scout completes only with a regular non-empty report
+ok - no-mistakes worktree with genuinely unlanded work is refused (safety preserved)
+ok - squash-merged + deleted-branch worktree (PR merged) is torn down (the fix)
+ok - teardown reaps only this task's ancestor and patch-equivalent archives carried by the squash
+ok - teardown judges only the task's exact custody archive names, never another task's
+ok - unlanded edits, cherry-invisible merge edits, and checked-out archives stay named and intact
+ok - archives that link to another ref stay named and never reap the linked branch
+ok - even ancestor archives stay when squash content differs or the merge object is unproven
+ok - archive merge proof includes deleted paths and treats pathspec-like filenames literally
+ok - landing refusal and forced discard never reap recovery archives
+ok - content-only landing with an unreachable forge keeps and names recovery archives
+ok - squash-merged PR accepts a local HEAD that is an ancestor of the final PR head
+ok - teardown discovers a merged PR by branch name and tears down when no pr= was ever recorded
+FM_TEST_END 2026-11-29T22:41:24Z tests/fm-teardown.test.sh exit=0 duration_ms=395505 gate_skip=false
+ok - a ship kept only by a verified bundle leaves its captain-held row open, naming every tip and the bundle
+ok - ledger on: a bundle-kept ship is retained, and its answered close records no landing evidence
+ok - the bundle route refuses until the captain's land-or-drop call is held, prints the command that files it, and passes once it is
+ok - the bundle route refuses in a manual-backlog home and an Orca cleanup recovery, printing no command that cannot pass
+ok - landed work with a preservation record passes the ordinary proof and never needs the captain's call
+ok - a copy with no local-only commits is not advised to build a bundle
+ok - a pushed copy whose only local-only commits sit on a side branch still needs its delivery proof
+ok - a HEAD that moves after a bundle admission refuses at final custody without advising a bundle
+ok - a bundle changed after admission is rejected before copy removal
+ok - a verified bundle never excuses uncommitted changes
+ok - a verified bundle never excuses a removed copy holding unpreserved ignored files
+ok - bundle admission refuses before sweeping anchored or landed prior copies with unique ignored bytes
+ok - a removed copy's bundle-admitted branch refuses before retire while a swept prior holds unique ignored bytes
+ok - foreign bundle admission refuses before sweeping anchored own ignored bytes, while clean copies remain recoverable
+grep: /Users/charlesabrooker/tmp/fm-test-run.3VZO3x/w6/tmp/fm-teardown-tests.GBdCld/foreign-bundle-ignored/treehouse.log: No such file or directory
+ok - foreign bundles permit ordinary cleanup but never excuse dirty bytes or live foreign processes, and unpreserved ignored files hold the copy
+FM_TEST_END 2026-11-29T22:51:01Z tests/fm-teardown-bundle-sweep.test.sh exit=0 duration_ms=648461 gate_skip=false
+ok - a steer to another task completes while a cleanup holds its own task's lease lock
+ok - the lane-registry scan reads each distinct registry once however many records name it
+ok - task teardown completes without reaping another home's abandoned worker
+ok - a missing teardown startup source refuses before cleanup
+ok - an unreadable teardown startup source refuses before cleanup
+ok - a missing adapter sibling refuses before cleanup
+ok - a forced descendant with a missing adapter sibling refuses before cleanup
+ok - a forced secondmate with a missing own adapter sibling refuses before child cleanup
+ok - present required sources still reach the ordinary teardown refusal
+ok - top-level status and ledger query failures remain best effort
+ok - a leaked descendant process rooted under the task's per-task tasktmp is reaped by teardown too
+ok - missing lsof refuses teardown instead of sending unaudited process-group signals
+ok - an erroring lsof scan refuses teardown and preserves the task
+ok - a reused pid with a different start time is never force-killed
+ok - an exec change preserves birth identity and the process is reaped
+ok - persistent leaked processes refuse teardown after bounded retries
+ok - a process exiting during identity lookup does not block teardown
+ok - the run abort and the leaked-process reap both complete before the destructive worktree return
+ok - a landed copy locked by Vernant is released through the closeout driver, removed, and the slot is returned
+ok - an unlocked landed foreign copy is removed with a plain git worktree remove and the slot is returned
+ok - the reaper's first refusal line for a foreign copy that stays is the copy's own written reason
+ok - uncommitted files make a foreign copy refuse the close
+ok - an own landed copy beside a foreign copy with only a unique ignored file closes, the foreign copy is kept byte-identical, treehouse return --force is not called, and the record has one line
+ok - the next step for a copy held for ignored files says to review and save them, and names no removal
+ok - held-copy notices and the record show control characters as ?, and the printed command quotes the copy path so it pastes back unchanged
+ok - a forced close preserves a foreign copy's unique ignored file with its SHA-256 and releases the copy, as the held-copy rule never applies to it
+ok - graft output alone does not hold a foreign copy; a custom .ignore or a clone below graft/ still does
+ok - a released own nested copy preserves none of its graft output; a custom .ignore or a clone below graft/ is still preserved
+ok - a foreign copy inside the task's own nested copy keeps its unique ignored file preserved and is released with it, never refused for that file
+ok - a rerun adds no second record line for a held copy whose ignored file name holds a backslash followed by a letter
+ok - regenerable ignored caches are allow-listed and need no preservation or refusal
+ok - durable .tac state holds a foreign copy untouched, while regenerable .tac/tmp is never the reason
+ok - a foreign copy whose ignored files cannot be listed is refused, never held and never treated as having nothing to keep
+ok - a forced teardown whose ignored files cannot be preserved ends in a human-only exit with no command and no flag, for the own copy and a foreign copy
+ok - agents rooted outside the task's copy, and unparsable plists, are never unloaded or moved
+ok - nested-lane agents remain loaded and installed across registry, path, and lane-damage variants
+ok - absent-copy recovery refuses on agents rooted in the absent copy and leaves nested agents registered by local task projects untouched
+ok - teardown removes the task's labelled, named, compose-project and worktree-compose stacks and its marker- or project-labelled volumes, and leaves every other Docker object
+ok - differently named metadata hardlinks preserve longer sibling stacks in top-level and forced-child cleanup
+ok - an owned container that cannot be removed stops teardown with the record kept, and a rerun finishes it
+ok - --force retains task identity when Docker container removal fails
+ok - a Docker removal error that leaves no owned container does not stop teardown
+ok - a failed lane scan before Docker cleanup names its cause and retains records until retry
+ok - a stopped Docker daemon stops ship, scout and forced-child teardown only when the task record retains docker_projects; otherwise it warns and continues
+ok - a host without Docker retires task records without changing Docker state
+ok - actual configured Supabase identity vetoes names, paths and either project label, but not explicit markers
+ok - Supabase protection refuses an unreadable config, preserves the shared stack on retry, and permits an absent config
+ok - project labels match only the exact id for containers, networks and volumes while container names retain boundary and live-sibling rules
+ok - Docker workdir ownership canonicalizes both sides and excludes nested lanes, foreign symlinks and task temp roots
+ok - foreign project carriers veto empty heuristic networks, all-owned projects propagate and explicit markers remain authoritative
+ok - foreign carriers observed after container removal veto both project-label heuristics but not explicit network markers
+ok - standalone secondmate retirement skips Docker even when the daemon is unavailable
+ok - secondmate retirement exempts only its own missing home from the custody walk
+ok - retiring a home that keeps a stored preservation bundle refuses until the bundle leaves it
+ok - failed project-identity publication preserves the task record and container evidence
+ok - a verified Docker cleanup clears retained project identities, so a later stopped daemon does not refuse the retry
+ok - ambiguous task ids authorize only worktree evidence
+ok - every Docker listing, verification and removal failure retains forced task records until a successful retry
+ok - forced secondmate closes each child endpoint before its Docker cleanup and retains failures for retry
+ok - forced Orca children clean Docker before worktree removal and retain identity and worktrees on failure
+ok - recursive forced secondmate cleanup closes the grandchild endpoint before Docker cleanup and retains failed identity for retry
+ok - a container arriving during network cleanup blocks retirement until retry removes it
+ok - teardown retires the task's own dsh launch state and no other task's
+FM_TEST_END 2026-11-29T22:52:20Z tests/fm-teardown-docker.test.sh exit=0 duration_ms=1052139 gate_skip=false
+Terminated: 15
+rm: /Users/charlesabrooker/tmp/fm-test-run.3VZO3x/w5: Directory not empty
+rm: /Users/charlesabrooker/tmp/fm-test-run.3VZO3x: Directory not empty

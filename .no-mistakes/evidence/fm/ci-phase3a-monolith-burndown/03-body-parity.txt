@@ -1,0 +1,16 @@
+fm-teardown: base_functions=148 identical_in_head=148 changed=0 not_found=0
+fm-teardown-closeout: base_functions=104 identical_in_head=102 changed=1 not_found=1
+   changed: kept_helper_dispose
+      3c3
+      <   local kc=$1 runs=$2 run copy
+      ---
+      >   local kc=$1 runs=$2 copy
+      5c5
+      <   for run in $(seq 1 "$runs"); do
+      ---
+      >   for _ in $(seq 1 "$runs"); do
+   not found: fm_test_before_case
+fm-teardown-pool: base_functions=67 identical_in_head=66 changed=0 not_found=1
+   not found: fm_test_before_case
+fm-open-loops: base_functions=1 identical_in_head=0 changed=0 not_found=1
+   not found: *

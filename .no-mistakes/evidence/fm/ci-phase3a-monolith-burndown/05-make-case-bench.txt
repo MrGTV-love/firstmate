@@ -1,0 +1,9 @@
+round 1
+  base: make_case x20: 6.63s total, 332 ms/case
+  head: make_case x20: 2.58s total, 129 ms/case
+round 2
+  base: make_case x20: 7.34s total, 367 ms/case
+  head: make_case x20: 3.68s total, 184 ms/case
+round 3
+  base: make_case x20: 7.52s total, 376 ms/case
+  head: make_case x20: 3.24s total, 162 ms/case

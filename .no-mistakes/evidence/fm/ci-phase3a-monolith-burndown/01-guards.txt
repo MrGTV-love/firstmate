@@ -1,0 +1,40 @@
+$ bin/fm-test-size-guard.sh
+FM_TEST_SIZE_GUARD ok total=457 max_lines=1000 grandfathered=112
+exit=0
+
+$ bin/fm-test-run.sh --check-coverage
+FM_TEST_COVERAGE ok total=457 parallel=31 parallel_max_ms=3088788 parallel_imbalance_ms=26570 parallel_unhinted=0 parallel_jobs=3 parallel_effective_jobs=3 parallel_makespan_ms=1030514 parallel_budget_ms=1200000 family_parallel=177 family_parallel_shards=8 family_parallel_jobs=3 serial=230 serial_shards=14 serial_unhinted=3 serial_max_ms=1081809 serial_budget_ms=1200000 serial_indivisible_ms=1060488 herdr=19 herdr_shards=3
+exit=0
+
+$ bin/fm-doc-audience-check.sh
+fm-doc-audience-check: ok surfaces=159 local_links=1858
+exit=0
+
+$ grandfathered entries base vs head
+base: 115
+head: 112
+
+$ wc -l new/split test files
+     839 tests/fm-teardown.test.sh
+     981 tests/fm-teardown-pipeline.test.sh
+     968 tests/fm-teardown-locks.test.sh
+     792 tests/fm-teardown-bundle.test.sh
+     603 tests/fm-teardown-bundle-sweep.test.sh
+     932 tests/fm-teardown-pool.test.sh
+     639 tests/fm-teardown-pool-pending.test.sh
+     614 tests/fm-teardown-pool-rerun.test.sh
+     716 tests/fm-teardown-closeout.test.sh
+     868 tests/fm-teardown-kept-helper.test.sh
+     839 tests/fm-teardown-kept-e2e.test.sh
+    1957 tests/fm-open-loops.test.sh
+     287 tests/fm-open-loops-silence.test.sh
+     731 tests/fm-open-loops-inbox.test.sh
+     817 tests/fm-open-loops-drain.test.sh
+     445 tests/fm-open-loops-batch.test.sh
+     689 tests/fm-open-loops-delivery.test.sh
+      20 tests/fm-watch-triage-waits-declared.test.sh
+      18 tests/fm-watch-triage-waits-wedge.test.sh
+     284 tests/fm-control-rerecord-slot-controls.test.sh
+     724 tests/fm-control-rerecord-slot-hardening.test.sh
+     756 tests/fm-control-rerecord-slot.test.sh
+   15519 total

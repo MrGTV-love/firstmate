@@ -1,0 +1,29 @@
+== teardown case registrations (base monolith vs head split files)
+fm-teardown: base=139 head=139 head_unique=139 missing=0 added=0
+   fm-teardown                  29 cases
+   fm-teardown-pipeline         42 cases
+   fm-teardown-locks            31 cases
+   fm-teardown-bundle           22 cases
+   fm-teardown-bundle-sweep     15 cases
+fm-teardown-closeout: base=67 head=67 head_unique=67 missing=0 added=0
+   fm-teardown-closeout         27 cases
+   fm-teardown-kept-helper      17 cases
+   fm-teardown-kept-e2e         23 cases
+fm-teardown-pool: base=57 head=57 head_unique=57 missing=0 added=0
+   fm-teardown-pool             17 cases
+   fm-teardown-pool-pending     22 cases
+   fm-teardown-pool-rerun       18 cases
+
+== open-loops PASS lines (base monolith vs head core + 5 siblings)
+base: 85
+   tests/fm-open-loops.test.sh              46
+   tests/fm-open-loops-silence.test.sh      3
+   tests/fm-open-loops-inbox.test.sh        8
+   tests/fm-open-loops-drain.test.sh        4
+   tests/fm-open-loops-batch.test.sh        16
+   tests/fm-open-loops-delivery.test.sh     8
+head total: 85
+PASS messages in base but not head: 0
+
+== watch-triage waits-declared case calls
+base=17 declared=8 wedge=9 same_set=yes

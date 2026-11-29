@@ -1,0 +1,10 @@
+$ tests/fm-test-run.test.sh with only the 5 edited guard cases called
+ok - the teardown groups are a duplicate-free cover, each case registered by the file that defines it
+ok - every teardown group stays independently selectable, the shared and git lock helpers select its pr-forge family, and pr-forge keeps them
+ok - fleet snapshot selects its exact ledger consumers without widening snapshot siblings
+ok - the watch-triage scripts call each helper-defined case exactly once
+ok - every split group is independently selectable and keeps its lane family
+real 34.65
+user 6.95
+sys 15.82
+exit=0

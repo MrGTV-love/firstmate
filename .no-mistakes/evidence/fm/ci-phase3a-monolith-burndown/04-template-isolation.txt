@@ -1,0 +1,18 @@
+PASS  template built once under $TMP_ROOT/_case_template
+PASS  template has no tmux stub (tmux is per case)
+PASS  case-a origin remote is case-a/origin.git
+PASS  case-b origin remote is case-b/origin.git
+PASS  case-a tmux stub names case-a only
+PASS  case-b tmux stub names case-b only
+PASS  pane-pid is this runner shell ($$) in each case
+PASS  no copied file outside git reflogs names the template path
+PASS  each case has a real git worktree on fm/task-x1
+PASS  template project has no worktree registered
+PASS  fakebin stubs are executable in each case
+PASS  a push from case-a lands in case-a/origin.git
+PASS  the push does not reach case-b/origin.git
+PASS  the push does not reach the template origin
+PASS  editing case-a gh stub leaves case-b gh stub intact
+PASS  a later case built after both edits is still clean
+fails=0
+exit=0

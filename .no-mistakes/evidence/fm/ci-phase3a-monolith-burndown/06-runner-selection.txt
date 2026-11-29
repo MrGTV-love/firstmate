@@ -1,0 +1,213 @@
+== each new split file: family membership, and selectable alone
+  fm-teardown-pipeline               family=pr-forge                     alone=ok
+  fm-teardown-locks                  family=pr-forge                     alone=ok
+  fm-teardown-bundle                 family=pr-forge                     alone=ok
+  fm-teardown-bundle-sweep           family=pr-forge                     alone=ok
+  fm-teardown-pool-pending           family=pr-forge                     alone=ok
+  fm-teardown-pool-rerun             family=pr-forge                     alone=ok
+  fm-teardown-kept-helper            family=pr-forge                     alone=ok
+  fm-teardown-kept-e2e               family=pr-forge                     alone=ok
+  fm-open-loops-silence              family=pr-forge                     alone=ok
+  fm-open-loops-inbox                family=pr-forge                     alone=ok
+  fm-open-loops-drain                family=pr-forge                     alone=ok
+  fm-open-loops-batch                family=pr-forge                     alone=ok
+  fm-open-loops-delivery             family=pr-forge                     alone=ok
+  fm-watch-triage-waits-wedge        family=watcher-wake-lock            alone=ok
+
+== --changed --base HEAD after touching bin/fm-fleet-snapshot.sh
+  exit=0 total_selected=49
+  tests/fm-open-loops-batch.test.sh
+  tests/fm-open-loops-delivery.test.sh
+  tests/fm-open-loops-drain.test.sh
+  tests/fm-open-loops-episodes.test.sh
+  tests/fm-open-loops-inbox.test.sh
+  tests/fm-open-loops-silence.test.sh
+  tests/fm-open-loops-steer-result.test.sh
+  tests/fm-open-loops.test.sh
+  tests/fm-teardown-bundle-sweep.test.sh
+  tests/fm-teardown-bundle.test.sh
+  tests/fm-teardown-by-path-audit.test.sh
+  tests/fm-teardown-by-path-edge.test.sh
+  tests/fm-teardown-by-path.test.sh
+  tests/fm-teardown-cleanup.test.sh
+  tests/fm-teardown-closeout.test.sh
+  tests/fm-teardown-copy-closeout.test.sh
+  tests/fm-teardown-docker.test.sh
+  tests/fm-teardown-kept-e2e.test.sh
+  tests/fm-teardown-kept-helper.test.sh
+  tests/fm-teardown-locks.test.sh
+  tests/fm-teardown-pipeline.test.sh
+  tests/fm-teardown-pool-nested.test.sh
+  tests/fm-teardown-pool-pending.test.sh
+  tests/fm-teardown-pool-rerun.test.sh
+  tests/fm-teardown-pool.test.sh
+  tests/fm-teardown-pool-real-treehouse.test.sh
+  tests/fm-teardown-real-treehouse.test.sh
+  tests/fm-teardown-retained.test.sh
+  tests/fm-teardown.test.sh
+
+== --changed --base HEAD after touching bin/fm-open-loops.sh
+  exit=0 total_selected=43
+  tests/fm-open-loops-batch.test.sh
+  tests/fm-open-loops-delivery.test.sh
+  tests/fm-open-loops-drain.test.sh
+  tests/fm-open-loops-episodes.test.sh
+  tests/fm-open-loops-inbox.test.sh
+  tests/fm-open-loops-silence.test.sh
+  tests/fm-open-loops-steer-result.test.sh
+  tests/fm-open-loops.test.sh
+  tests/fm-teardown-bundle-sweep.test.sh
+  tests/fm-teardown-bundle.test.sh
+  tests/fm-teardown-by-path-audit.test.sh
+  tests/fm-teardown-by-path-edge.test.sh
+  tests/fm-teardown-by-path.test.sh
+  tests/fm-teardown-cleanup.test.sh
+  tests/fm-teardown-closeout.test.sh
+  tests/fm-teardown-copy-closeout.test.sh
+  tests/fm-teardown-docker.test.sh
+  tests/fm-teardown-kept-e2e.test.sh
+  tests/fm-teardown-kept-helper.test.sh
+  tests/fm-teardown-locks.test.sh
+  tests/fm-teardown-pipeline.test.sh
+  tests/fm-teardown-pool-nested.test.sh
+  tests/fm-teardown-pool-pending.test.sh
+  tests/fm-teardown-pool-rerun.test.sh
+  tests/fm-teardown-pool.test.sh
+  tests/fm-teardown-pool-real-treehouse.test.sh
+  tests/fm-teardown-real-treehouse.test.sh
+  tests/fm-teardown-retained.test.sh
+  tests/fm-teardown.test.sh
+
+== --changed --base HEAD after touching bin/fm-teardown.sh
+  exit=0 total_selected=45
+  tests/fm-open-loops-batch.test.sh
+  tests/fm-open-loops-delivery.test.sh
+  tests/fm-open-loops-drain.test.sh
+  tests/fm-open-loops-episodes.test.sh
+  tests/fm-open-loops-inbox.test.sh
+  tests/fm-open-loops-silence.test.sh
+  tests/fm-open-loops-steer-result.test.sh
+  tests/fm-open-loops.test.sh
+  tests/fm-teardown-bundle-sweep.test.sh
+  tests/fm-teardown-bundle.test.sh
+  tests/fm-teardown-by-path-audit.test.sh
+  tests/fm-teardown-by-path-edge.test.sh
+  tests/fm-teardown-by-path.test.sh
+  tests/fm-teardown-cleanup.test.sh
+  tests/fm-teardown-closeout.test.sh
+  tests/fm-teardown-copy-closeout.test.sh
+  tests/fm-teardown-docker.test.sh
+  tests/fm-teardown-kept-e2e.test.sh
+  tests/fm-teardown-kept-helper.test.sh
+  tests/fm-teardown-locks.test.sh
+  tests/fm-teardown-pipeline.test.sh
+  tests/fm-teardown-pool-nested.test.sh
+  tests/fm-teardown-pool-pending.test.sh
+  tests/fm-teardown-pool-rerun.test.sh
+  tests/fm-teardown-pool.test.sh
+  tests/fm-teardown-pool-real-treehouse.test.sh
+  tests/fm-teardown-real-treehouse.test.sh
+  tests/fm-teardown-retained.test.sh
+  tests/fm-teardown.test.sh
+
+== --changed --base HEAD after touching tests/fm-teardown-helpers.sh
+  exit=0 total_selected=237
+  tests/fm-teardown-pool-ownership.test.sh
+  tests/fm-teardown-reaper-ownership.test.sh
+  tests/fm-teardown-reaper-refusals.test.sh
+  tests/fm-teardown-scan-bounds.test.sh
+  tests/fm-open-loops-batch.test.sh
+  tests/fm-open-loops-delivery.test.sh
+  tests/fm-open-loops-drain.test.sh
+  tests/fm-open-loops-episodes.test.sh
+  tests/fm-open-loops-inbox.test.sh
+  tests/fm-open-loops-silence.test.sh
+  tests/fm-open-loops-steer-result.test.sh
+  tests/fm-open-loops.test.sh
+  tests/fm-teardown-bundle-sweep.test.sh
+  tests/fm-teardown-bundle.test.sh
+  tests/fm-teardown-by-path-audit.test.sh
+  tests/fm-teardown-by-path-edge.test.sh
+  tests/fm-teardown-by-path.test.sh
+  tests/fm-teardown-cleanup.test.sh
+  tests/fm-teardown-closeout.test.sh
+  tests/fm-teardown-copy-closeout.test.sh
+  tests/fm-teardown-docker.test.sh
+  tests/fm-teardown-kept-e2e.test.sh
+  tests/fm-teardown-kept-helper.test.sh
+  tests/fm-teardown-locks.test.sh
+  tests/fm-teardown-pipeline.test.sh
+  tests/fm-teardown-pool-nested.test.sh
+  tests/fm-teardown-pool-pending.test.sh
+  tests/fm-teardown-pool-rerun.test.sh
+  tests/fm-teardown-pool.test.sh
+  tests/fm-teardown-pool-real-treehouse.test.sh
+  tests/fm-teardown-real-treehouse.test.sh
+  tests/fm-teardown-retained.test.sh
+  tests/fm-teardown.test.sh
+
+== --changed --base HEAD after touching tests/fm-teardown-bundle-helpers.sh
+  exit=0 total_selected=42
+  tests/fm-open-loops-batch.test.sh
+  tests/fm-open-loops-delivery.test.sh
+  tests/fm-open-loops-drain.test.sh
+  tests/fm-open-loops-episodes.test.sh
+  tests/fm-open-loops-inbox.test.sh
+  tests/fm-open-loops-silence.test.sh
+  tests/fm-open-loops-steer-result.test.sh
+  tests/fm-open-loops.test.sh
+  tests/fm-teardown-bundle-sweep.test.sh
+  tests/fm-teardown-bundle.test.sh
+  tests/fm-teardown-by-path-audit.test.sh
+  tests/fm-teardown-by-path-edge.test.sh
+  tests/fm-teardown-by-path.test.sh
+  tests/fm-teardown-cleanup.test.sh
+  tests/fm-teardown-closeout.test.sh
+  tests/fm-teardown-copy-closeout.test.sh
+  tests/fm-teardown-docker.test.sh
+  tests/fm-teardown-kept-e2e.test.sh
+  tests/fm-teardown-kept-helper.test.sh
+  tests/fm-teardown-locks.test.sh
+  tests/fm-teardown-pipeline.test.sh
+  tests/fm-teardown-pool-nested.test.sh
+  tests/fm-teardown-pool-pending.test.sh
+  tests/fm-teardown-pool-rerun.test.sh
+  tests/fm-teardown-pool.test.sh
+  tests/fm-teardown-pool-real-treehouse.test.sh
+  tests/fm-teardown-real-treehouse.test.sh
+  tests/fm-teardown-retained.test.sh
+  tests/fm-teardown.test.sh
+
+== --changed --base HEAD after touching tests/fm-watch-triage-helpers.sh
+  exit=0 total_selected=138
+  tests/fm-watch-triage-waits-declared.test.sh
+  tests/fm-watch-triage-waits-wedge.test.sh
+  tests/fm-open-loops-batch.test.sh
+  tests/fm-open-loops-delivery.test.sh
+  tests/fm-open-loops-drain.test.sh
+  tests/fm-open-loops-episodes.test.sh
+  tests/fm-open-loops-inbox.test.sh
+  tests/fm-open-loops-silence.test.sh
+  tests/fm-open-loops-steer-result.test.sh
+  tests/fm-open-loops.test.sh
+  tests/fm-teardown-bundle-sweep.test.sh
+  tests/fm-teardown-bundle.test.sh
+  tests/fm-teardown-by-path-audit.test.sh
+  tests/fm-teardown-by-path-edge.test.sh
+  tests/fm-teardown-by-path.test.sh
+  tests/fm-teardown-cleanup.test.sh
+  tests/fm-teardown-closeout.test.sh
+  tests/fm-teardown-copy-closeout.test.sh
+  tests/fm-teardown-docker.test.sh
+  tests/fm-teardown-kept-e2e.test.sh
+  tests/fm-teardown-kept-helper.test.sh
+  tests/fm-teardown-locks.test.sh
+  tests/fm-teardown-pipeline.test.sh
+  tests/fm-teardown-pool-nested.test.sh
+  tests/fm-teardown-pool-pending.test.sh
+  tests/fm-teardown-pool-rerun.test.sh
+  tests/fm-teardown-pool.test.sh
+  tests/fm-teardown-pool-real-treehouse.test.sh
+  tests/fm-teardown-real-treehouse.test.sh
+  tests/fm-teardown-retained.test.sh
+  tests/fm-teardown.test.sh
