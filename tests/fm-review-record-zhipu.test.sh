@@ -140,6 +140,10 @@ db.execute("INSERT INTO agent_invocations VALUES ('r-prov', 'pi', 'glm-5.4\u017f
 db.execute("INSERT INTO agent_invocations VALUES ('r-prov', 'pi', 'z\u00e4i/glm-5.4', 'openai')")
 db.execute("INSERT INTO agent_invocations VALUES ('r-prov', 'pi', 'zai/glm-5.4/', 'openai')")
 db.execute("INSERT INTO agent_invocations VALUES ('r-prov', 'pi', 'z\u00e4i/glm-5.4/', 'anthropic')")
+db.execute("INSERT INTO agent_invocations VALUES ('r-prov', 'pi', 'zai/', 'openai')")
+db.execute("INSERT INTO agent_invocations VALUES ('r-prov', 'pi', 'z-ai/', 'anthropic')")
+db.execute("INSERT INTO agent_invocations VALUES ('r-prov', 'pi', 'openrouter/z-ai/', 'openai')")
+db.execute("INSERT INTO agent_invocations VALUES ('r-prov', 'pi', 'zai/mystery-1', 'anthropic')")
 db.commit()
 PY2
   case_dir=$(make_case zhipu-provider-no-widening claude-opus-5-5)
@@ -147,8 +151,8 @@ PY2
     || fail "record provider-boundary PASS"
   out=$(NM_HOME="$nm_prov" FM_HOME="$case_dir/home" "$RECORD" plan --pr "$URL" --head "$HEAD1" \
     --task task-x1 --base "$BASE") || fail "plan failed on non-zhipu provider alias db"
-  "$JQ_BIN" -e '.groups["no-mistakes:unknown"] | length == 11' <<<"$out" >/dev/null \
-    || fail "gpt/OpenAI/moonshot-long-s and malformed/non-ASCII/trailing-slash zhipu models under any provider must all stay no-mistakes:unknown: $out"
+  "$JQ_BIN" -e '.groups["no-mistakes:unknown"] | length == 15' <<<"$out" >/dev/null \
+    || fail "gpt/OpenAI/moonshot-long-s and malformed/non-ASCII/trailing-slash/zai-route zhipu models under any provider must all stay no-mistakes:unknown: $out"
   "$JQ_BIN" -e '.groups["no-mistakes:openai"] == null and .groups["no-mistakes:anthropic"] == null and .groups["no-mistakes:moonshot"] == null and .groups["no-mistakes:zhipu"] == null' \
     <<<"$out" >/dev/null || fail "malformed models and non-Zhipu providers must not widen attribution: $out"
 
