@@ -885,7 +885,8 @@ def contract_text(home, task):
     Done and the file a DoD pointer names. A Definition Of Done is the brief's own section, or the file
     its unfenced in-section `DoD file: <absolute path>` line names (which then replaces the section, as
     bin/fm-dod-lib.sh reads it), or data/dod/<task>.md. A pointer outside data/ is never read.
-    Steering messages are optional.
+    An existing DoD source that cannot be read, or that is brief.md itself (by path or hard link),
+    is also named in absent. Steering messages are optional.
     """
     text, absent, _ = contract_text_with_brief(home, task)
     return text, absent

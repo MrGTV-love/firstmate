@@ -9,7 +9,8 @@ Usage:
 Single owner of the mechanical pre-review readiness contract (guard-design Step 3 and Step 4):
   1. Scope resolution (--auto): uses structured metadata (--scope strict|standard|exempt-p12),
      presence of `<record-dir>/readiness.json`, and `docs/guards/registry.json` diff for
-     `irreversible` or `tier: "A"` guards. `exempt-p12` opts P12 work out immediately
+     `irreversible` or `tier: "A"` guards (an edit that changes only ROUTINE_REGISTRY_FIELDS
+     bookkeeping is not a trigger). `exempt-p12` opts P12 work out immediately
      (zero delay, no readiness-file wait). Cross-home non-ship records (--require-scope)
      fail closed unless `readiness.json` is present or an explicit non-Strict scope is given.
   2. Target, config, plan-hash, probe, and timing binding: validates regular non-symlink
