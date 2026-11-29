@@ -699,12 +699,20 @@
 #     sweeps and their launch agents. A home's process-event runner counts only
 #     when its claim's recorded birth identity matches the live process, the
 #     check its sweep makes before its first signal; its group members do not.
+#     So a home that teardown returns through Treehouse, and whose process-event
+#     source has a process other than the runner itself in the home (a source
+#     child that inherited a cwd there), refuses even with --force: run
+#     `fm-procevent.sh retire <source-id>` for that home first, then rerun
+#     teardown.
 #     Any process the decision cannot prove refuses before anything is closed or
 #     signalled, even with --force, naming its pid, birth identity and
 #     executable (never its arguments), and the copy and task stay. The later
 #     checks right before each signal and each forced return apply the same
-#     rule, so they cannot refuse a set the decision accepted except for a
-#     process that arrived after it. Proceeding would not spare an unproven
+#     rule, so they refuse a set the decision accepted only for a process that
+#     arrived after it, or one whose proof has changed since: the nested retire
+#     proves its queued processes again after the task's no-mistakes runs are
+#     concluded, and refuses one that lost its proof, or whose support lost its
+#     own other than by that retire's signal. Proceeding would not spare an unproven
 #     holder: `treehouse return --force` ends every process with its cwd in
 #     the copy, so teardown_return_holders_proven runs immediately before each
 #     forced return (slot, child worktree and home alike). A holder arriving
@@ -736,10 +744,12 @@
 #     each only when the ancestry test proved it teardown's own (it is, or
 #     descends by parent chain from, a process whose cwd is exactly a scan root
 #     and that the ownership proof above shows is the task's), whatever its own
-#     cwd. That proof is recorded by pid and birth identity when it is decided,
-#     so retire does not walk the chain again: a queued process that still has
-#     its birth identity is signalled, and one that has exited or whose pid was
-#     reused is reported gone and never signalled. It waits a bounded time and
+#     cwd. That proof is recorded by pid and birth identity, with the support it
+#     rests on, when it is decided. Retire proves every queued process again from
+#     one fresh scan before its first signal and refuses, signalling nothing, when
+#     a live one lost its proof; right before each signal its support must still
+#     be proved or be one retire itself signalled. A queued process that has
+#     exited or whose pid was reused is skipped and never signalled. It waits a bounded time and
 #     sends no KILL; one still alive refuses, named by its pid, and a process
 #     that fails the test is never queued or signalled and refuses.
 #     A missing lsof refuses too: without the scan no target can be audited, so
@@ -4040,8 +4050,9 @@ teardown_endpoint_closable() {  # <label>
 # signal of this teardown (Fix 2 header): the task's own endpoint, then for a
 # forced secondmate every child endpoint, child copy and returned home, and for
 # any other task the roots its route sweeps. It accepts only proofs that cannot
-# expire, by the same rule the later checks use, so those later checks cannot
-# refuse a set it accepted. Runs once.
+# expire, by the same rule the later checks use, so those later checks refuse a
+# set it accepted only for a process that arrived or lost its proof since (Fix 2
+# header). Runs once.
 TEARDOWN_DECIDED=0
 TEARDOWN_SWEPT=()
 TEARDOWN_SWEPT_SET=0
@@ -4058,22 +4069,22 @@ teardown_decide_before_any_close() {
     retire_task_private_nm_launch_agents "$WT" || return 1
     task_reap_preflight "$WT" "$TASK_TMP" || return 1
   else
-    teardown_tasktmp_only_decision || return 1
+    task_pids_under_roots "$TASK_TMP" || teardown_tasktmp_only_decision || return 1
   fi
   TEARDOWN_DECIDED=1
 }
 
-# The tasktmp-only route (the task no longer owns its copy): an unproven
-# tasktmp holder is named and left running, since removing the directory does
-# not need it dead, only while the endpoint's pane shell was proved; any other
-# refusal stops teardown. Prints the holders it leaves.
+# The tasktmp-only route (the task no longer owns its copy), after its tasktmp
+# scan or sweep refused: an unproven tasktmp holder is named and left running,
+# since removing the directory does not need it dead, only when that refusal's
+# own last scan found the unproven holder and the endpoint's pane shell was
+# proved; any other refusal stops teardown.
 teardown_tasktmp_only_decision() {
-  task_pids_under_roots "$TASK_TMP" && return 0
   task_anchor_load
   if [ "${TASK_PIDS_HOLDER_UNPROVEN:-0}" = 1 ] && [ "$TASK_ANCHOR_STATE" = proven ]; then
     return 0
   fi
-  echo "REFUSED: the tasktmp sweep for $ID refused and $(if [ "$TASK_ANCHOR_STATE" != proven ]; then printf '%s' "$TASK_ANCHOR_NOTE"; else printf 'the refusal was not an unproven holder'; fi), so teardown stops before any endpoint close or signal; every durable task record is kept." >&2
+  echo "REFUSED: the tasktmp sweep for $ID refused and $(if [ "$TASK_ANCHOR_STATE" != proven ]; then printf '%s' "$TASK_ANCHOR_NOTE"; else printf 'the refusal was not an unproven holder'; fi), so teardown stops before closing the endpoint; every durable task record is kept." >&2
   return 1
 }
 
@@ -5014,11 +5025,6 @@ task_pids_under_roots() {  # <dir>...
       fi
       if [ -n "$lane" ]; then
         identity=$(task_process_identity "$pid") || identity="identity unavailable"
-        # A process that has already exited (kernel ESRCH) holds nothing.
-        if [ "$identity" = "identity unavailable" ] \
-           && perl -MErrno=ESRCH -e 'exit((kill(0, $ARGV[0]) == 0 && $! == ESRCH) ? 0 : 1)' -- "$pid"; then
-          continue
-        fi
         echo "REFUSED: process $pid ($identity) matched path $path inside registered nested worktree lane $lane, whose ownership by $ID is not proven; preserving it and task $ID without signalling." >&2
         TASK_PIDS_FAILED_DIR=$lane
         TASK_PIDS_ERROR="registered nested worktree lane holds process $pid"
@@ -5027,11 +5033,6 @@ task_pids_under_roots() {  # <dir>...
       fi
       if [ "$path" != "$dir" ]; then
         identity=$(task_process_identity "$pid") || identity="identity unavailable"
-        # A process that has already exited (kernel ESRCH) holds nothing.
-        if [ "$identity" = "identity unavailable" ] \
-           && perl -MErrno=ESRCH -e 'exit((kill(0, $ARGV[0]) == 0 && $! == ESRCH) ? 0 : 1)' -- "$pid"; then
-          continue
-        fi
         echo "REFUSED: process $pid ($identity) matched path $path beneath scan root $dir, whose ownership by $ID is not proven; preserving it and task $ID without signalling." >&2
         TASK_PIDS_FAILED_DIR=$path
         TASK_PIDS_ERROR="descendant cwd holds process $pid without proven task custody"

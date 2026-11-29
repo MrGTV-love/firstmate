@@ -433,11 +433,6 @@ SH
   # stay covered by the holder check rather than bypassing it.
   local got
   got=$(ROOT=$ROOT bash -c '
-    python3 -I - "$ROOT/bin/fm-teardown.sh" <<'\''PY'\'' | cat > /dev/null
-import pathlib, sys
-s = pathlib.Path(sys.argv[1]).read_text()
-assert "teardown_child_route_returns() {" in s
-PY
     eval "$(python3 -I - "$ROOT/bin/fm-teardown.sh" <<'\''PY'\''
 import pathlib, sys
 s = pathlib.Path(sys.argv[1]).read_text()
@@ -580,11 +575,12 @@ SH
 }
 
 # A secondmate home returned through Treehouse runs one real process-event
-# source: its runner was started from inside the home, while its source child
-# and owner guard hold / so only the proved runner PID itself holds the home.
-# The forced teardown completes: the decision accepts the proved runner PID as
-# the home's own, and the home's own sweep then stops that runner group before
-# the home is returned.
+# source. Its source child and owner guard hold /, so they are not home holders
+# and are never judged; only the proved runner PID itself could hold the home,
+# and the decision accepts that PID (never a member of its group) as the home's
+# own. The forced teardown completes, and the home's own sweep then stops that
+# runner group before the home is returned. A source child that held the home
+# would refuse (test_home_holder_outside_a_proved_runner_group_refuses).
 test_home_with_a_live_process_event_runner_tears_down() {
   local case_dir home rc claims stub marker runner child guard cwd
   case_dir=$(make_case runner-group-live)
@@ -668,7 +664,7 @@ SH
   ! "$REAL_PS_FOR_TEST" -o pid= -p "$child" >/dev/null 2>&1 || fail "runner-group-live: the sweep left the runner's source child running"
   assert_grep "return --force" "$case_dir/treehouse.log" "runner-group-live: the home was not returned"
   assert_absent "$case_dir/state/task-x1.meta" "runner-group-live: the secondmate record was not retired"
-  pass "a home with a live process-event runner tears down: its group member is the home's own, the guard holds no home folder, and the home's sweep stops the group"
+  pass "a home with a live process-event runner tears down: its source child and guard hold no home folder, only the proved runner may, and the home's sweep stops the group"
 }
 
 # fm_procevent_runner_leader_proved is the one owner of runner acceptance, used

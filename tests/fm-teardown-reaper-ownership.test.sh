@@ -615,10 +615,12 @@ SH
 
 # The tasktmp-only route (the task no longer owns its copy): an unproven holder
 # of the tasktmp root is named and left running, teardown continues and closes
-# the task, and a proved leak there is still reaped.
+# the task, and a proved leak there is still reaped. A sweep refusal that is not
+# an unproven holder (audit: the signal audit cannot be written) stops teardown
+# with the records kept, although a fresh scan would prove the holder.
 test_tasktmp_only_route_names_an_unproven_holder_and_continues() {
   local shape case_dir rc pid root first_pane
-  for shape in unproven proved ambiguous; do
+  for shape in unproven proved ambiguous audit; do
     case_dir=$(make_case "tasktmp-only-$shape")
     mkdir -p "$case_dir/home/state"
     write_meta "$case_dir" no-mistakes ship
@@ -658,6 +660,7 @@ SH
       ownership_detached "$root" setsid
       pid=$OWN_DETACHED_PID
     else
+      [ "$shape" != audit ] || mkdir "$case_dir/state/task-x1.teardown-processes"
       teardown_fixture_start "$root" KILL sleep 300
       pid=$TEARDOWN_FIXTURE_PID
       sleep 0.3
@@ -665,6 +668,17 @@ SH
     rc=0
     FM_HOME="$case_dir/home" run_teardown "$case_dir" --force --drop-file "$(fm_test_drop_file)" \
       > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+    if [ "$shape" = audit ]; then
+      expect_code 1 "$rc" "tasktmp-only-audit: a failed signal audit must refuse: $(tail -3 "$case_dir/stderr")"
+      ownership_alive "$pid" || fail "tasktmp-only-audit: the proved holder was signalled without an audit"
+      assert_present "$case_dir/state/task-x1.meta" "tasktmp-only-audit: the task record was removed"
+      assert_grep "cannot durably record leaked process $pid identity" "$case_dir/stderr" \
+        "tasktmp-only-audit: the refusal did not name the audit failure"
+      assert_no_grep "leaving the tasktmp process(es) named above running" "$case_dir/stderr" \
+        "tasktmp-only-audit: teardown continued past a refusal that was not an unproven holder"
+      teardown_fixture_stop "$pid"
+      continue
+    fi
     if [ "$shape" = ambiguous ]; then
       expect_code 1 "$rc" "tasktmp-only-ambiguous: an unprovable anchor must refuse: $(tail -3 "$case_dir/stderr")"
       assert_absent "$case_dir/endpoint-close.log" "tasktmp-only-ambiguous: the endpoint was closed: $(cat "$case_dir/endpoint-close.log" 2>/dev/null)"
@@ -695,7 +709,7 @@ SH
         "tasktmp-only-proved: the leak's signal was not audited"
     fi
   done
-  pass "the tasktmp-only route names and leaves an unproven tasktmp holder and continues, still reaps a proved leak, and refuses with no endpoint closed when the anchor itself is unprovable"
+  pass "the tasktmp-only route names and leaves an unproven tasktmp holder and continues, still reaps a proved leak, refuses with no endpoint closed when the anchor itself is unprovable, and refuses when its sweep fails for another reason"
 }
 
 # The narrowed claim: an orphan reparented to init that never left its session

@@ -464,15 +464,18 @@ SH
 
 # The nested retire step rechecks, right before each signal, the support its
 # target's ownership rests on: it counts only as a chain-proved record whose pid
-# still has the recorded birth identity, read live. Three supports fail and the
+# still has the recorded birth identity, read live, or as a support this same
+# step signalled under that pid and birth identity. Two supports fail and the
 # queued descendant D is never signalled, nothing further is, and the step
 # refuses:
 #   group    A shares a process group with chain-proved M but was never itself
 #            chain-proved (M, queued first on its own proof, is signalled);
 #   reused   A's record in TASK_OWNED names a birth identity its pid no longer
-#            has, as when the support exited and its pid was reused;
-#   exited   A is chain-proved and queued first: its signal ends it, so when D's
-#            turn comes the cached record still matches but the live read fails.
+#            has, as when the support exited and its pid was reused.
+# One holds:
+#   exited   A is chain-proved and queued first: the step's own signal ends it,
+#            so when D's turn comes the live read fails, but A is the support
+#            the step itself signalled, so D is signalled too and nothing refuses.
 test_nested_retire_stops_when_a_support_proof_expires() {
   local tmp m a d rc _ shape first
   for shape in group reused exited; do
@@ -546,17 +549,24 @@ PY
   ' > "$tmp/stdout" 2> "$tmp/stderr" || rc=$?
     first=$m
     [ "$shape" != exited ] || first=$a
-    ownership_alive "$d" || fail "support-$shape: D was signalled although its support no longer proved anything"
     ownership_wait_dead "$first" || fail "support-$shape: the first target, whose own proof held, was not signalled: $(cat "$tmp/stderr")"
-    expect_code 1 "$rc" "support-$shape: the retire step must refuse: $(cat "$tmp/stderr")"
     assert_grep $'\tTERM\t'"$first"$'\t' "$tmp/state/support-expiry.teardown-processes" "support-$shape: the first target's signal was not audited"
-    grep -Eq "REFUSED: the proof that process $d .*rested on process $a, whose ownership proof has expired; signalling nothing further" "$tmp/stderr" \
-      || fail "support-$shape: the refusal did not name the unproven support: $(cat "$tmp/stderr")"
+    if [ "$shape" = exited ]; then
+      ownership_wait_dead "$d" || fail "support-exited: D was not signalled although its support was the step's own target: $(cat "$tmp/stderr")"
+      expect_code 0 "$rc" "support-exited: the retire step must complete: $(cat "$tmp/stderr")"
+      assert_grep $'\tTERM\t'"$d"$'\t' "$tmp/state/support-expiry.teardown-processes" "support-exited: D's signal was not audited"
+      assert_no_grep "REFUSED" "$tmp/stderr" "support-exited: the step refused after its own signal ended the support"
+    else
+      ownership_alive "$d" || fail "support-$shape: D was signalled although its support no longer proved anything"
+      expect_code 1 "$rc" "support-$shape: the retire step must refuse: $(cat "$tmp/stderr")"
+      grep -Eq "REFUSED: the proof that process $d .*rested on process $a, whose ownership proof has expired; signalling nothing further" "$tmp/stderr" \
+        || fail "support-$shape: the refusal did not name the unproven support: $(cat "$tmp/stderr")"
+    fi
     teardown_fixture_stop "$d"
     teardown_fixture_stop "$a"
     teardown_fixture_stop "$m"
   done
-  pass "a queued nested process is not signalled when its support is only a shared group, carries a reused pid's stale identity, or has exited since the scan"
+  pass "a queued nested process is not signalled when its support is only a shared group or carries a reused pid's stale identity, and is signalled when the step's own signal ended its support"
 }
 
 # Reassignment releases the claimant's copy from judgement, not the stale

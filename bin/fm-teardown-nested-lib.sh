@@ -1590,11 +1590,15 @@ teardown_held_copies_record() {
 # sweep, which refuses a process inside a nested copy and does not reach a
 # descendant whose cwd lies outside its roots. Each signal is audited first, as
 # the sweep's are; a recorded process that has gone or no longer has its recorded
-# birth identity is skipped. No KILL is sent: a process still alive after the
-# wait is refused by pid, by the sweep when it is in the copy and by the release
-# proof otherwise.
+# birth identity is skipped. Every queued process is proved again from one fresh
+# scan before the first signal, and a live one that lost its proof refuses with
+# nothing signalled. Right before each signal, the support its proof rests on
+# must still be proved, or be a support this step signalled itself; otherwise
+# the step refuses and signals nothing further. No KILL is sent: a process still
+# alive after the wait is refused by pid, by the sweep when it is in the copy
+# and by the release proof otherwise.
 teardown_foreign_procs_retire() {
-  local record pid identity cwd anchor_pid anchor_identity i
+  local record pid identity cwd anchor_pid anchor_identity i anchor_ended
   local -a signalled_pids=() signalled_identities=()
   # Every queued proof is taken again from one fresh scan before the first
   # signal; a live process that lost it is unproven and nothing is signalled.
@@ -1625,11 +1629,18 @@ teardown_foreign_procs_retire() {
     # the root process it was proved through - must be a chain-proved process
     # under exactly the pid and birth identity saved with the target, and that
     # pid must still have that birth identity now, read live with the same
-    # task_process_identity the proof used. A cached record alone never counts:
-    # a support that exited, or whose pid another process now holds, proves
+    # task_process_identity the proof used, unless it is a support this step
+    # itself signalled under that same pid and birth identity, whose proof held
+    # when it was signalled. A cached record alone never counts: a support that
+    # exited on its own, or whose pid another process now holds, proves
     # nothing, and nothing further is signalled.
+    anchor_ended=0
+    for i in "${!signalled_pids[@]}"; do
+      [ "${signalled_pids[$i]}" != "$anchor_pid" ] || [ "${signalled_identities[$i]}" != "$anchor_identity" ] \
+        || anchor_ended=1
+    done
     if [ -z "$anchor_pid" ] || ! task_owned_contains "$anchor_pid" "$anchor_identity" \
-       || ! task_process_identity_matches "$anchor_pid" "$anchor_identity"; then
+       || { [ "$anchor_ended" = 0 ] && ! task_process_identity_matches "$anchor_pid" "$anchor_identity"; }; then
       echo "REFUSED: the proof that process $pid ($identity) belongs to $ID rested on process ${anchor_pid:-<none>}, whose ownership proof has expired; signalling nothing further and preserving the worktree. Every remaining queued process is unproven." >&2
       return 1
     fi

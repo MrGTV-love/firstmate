@@ -189,6 +189,18 @@ SH
   chmod +x "$fakebin/gh-axi" "$fakebin/gh"
 }
 
+# fake_tmux_head <case_dir>: the opening lines of a case's fake tmux. They
+# answer teardown's endpoint proof: list-panes prints the case's pane-rows file
+# verbatim (window name, pane id, pane pid), or without one a single fm-task-x1
+# row carrying the case's pane-pid file, and list-windows names those windows.
+fake_tmux_head() {  # <case_dir>
+  cat <<SH
+#!/usr/bin/env bash
+case "\$*" in *'#{pane_pid}'*) if [ -f "$1/pane-rows" ]; then cat "$1/pane-rows"; elif [ -f "$1/pane-pid" ]; then printf 'fm-task-x1\t%%1\t%s\n' "\$(cat "$1/pane-pid")"; fi ;; esac
+case "\${1:-}" in list-windows) if [ -f "$1/pane-rows" ]; then cut -f1 "$1/pane-rows" | sort -u; elif [ -f "$1/pane-pid" ]; then echo fm-task-x1; fi ;; esac
+SH
+}
+
 make_case() {
   local name=$1 case_dir fakebin
   case_dir="$TMP_ROOT/$name"
@@ -207,16 +219,12 @@ make_case() {
 exit 0
 SH
   # tmux kill-window etc. succeed silently. Teardown's process ownership proof
-  # anchors on the task pane's shell, which it finds with list-panes as the only
-  # pane of the recorded window: the case's pane-rows file is that listing
-  # verbatim (window name, pane id, pane pid), and without one a single row for
-  # fm-task-x1 carries the case's pane-pid file, by default this test runner's
+  # anchors on the task pane's shell, the only pane of the recorded window (see
+  # fake_tmux_head). The case's pane-pid file is by default this test runner's
   # own shell, the parent of every teardown_fixture_start process, so those
   # fixtures are the task's leaks. Ownership cases point it elsewhere.
   cat > "$fakebin/tmux" <<SH
-#!/usr/bin/env bash
-case "\$*" in *'#{pane_pid}'*) if [ -f "$case_dir/pane-rows" ]; then cat "$case_dir/pane-rows"; elif [ -f "$case_dir/pane-pid" ]; then printf 'fm-task-x1\t%%1\t%s\n' "\$(cat "$case_dir/pane-pid")"; fi ;; esac
-case "\${1:-}" in list-windows) if [ -f "$case_dir/pane-rows" ]; then cut -f1 "$case_dir/pane-rows" | sort -u; elif [ -f "$case_dir/pane-pid" ]; then echo fm-task-x1; fi ;; esac
+$(fake_tmux_head "$case_dir")
 exit 0
 SH
   printf '%s\n' "$$" > "$case_dir/pane-pid"

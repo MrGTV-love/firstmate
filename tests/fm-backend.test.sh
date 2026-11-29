@@ -1040,18 +1040,15 @@ run_teardown_case() {
 test_teardown_conformance_old_vs_new() {
   local old_bin fb proj wt id old_tmux_ref saved_base_ref
   local state_old state_new config_old config_new data log_old log_new out_old out_new rc_old rc_new
-  # Force the post-squash topology inside this case: merge-base with main may
-  # equal HEAD on default-branch CI, and that must not make the legacy kill
-  # fixture self-referential. build_old_bin still uses BASE_REF for entrypoints;
-  # only the tmux kill adapter is pinned to the content-historical permissive ref.
+  # Force the post-squash topology: merge-base with main may equal HEAD on
+  # default-branch CI, which must not make the legacy kill fixture self-referential.
+  # build_old_bin uses BASE_REF for entrypoints; the permissive historical tmux
+  # adapter is appended to the current one, so its kill-window wins and newer helpers stay.
   saved_base_ref=$BASE_REF
   BASE_REF=$(git -C "$ROOT" rev-parse HEAD)
   old_tmux_ref=$(resolve_permissive_tmux_kill_ref) \
     || { BASE_REF=$saved_base_ref; fail "unable to locate a historical bin/backends/tmux.sh with permissive kill-window selectors"; }
   old_bin=$(build_old_bin teardown-old)
-  # The historical adapter is appended to the current one, so its definitions
-  # (the permissive kill-window among them) win, while a helper it predates,
-  # such as the window inventory teardown's endpoint proof reads, stays defined.
   git -C "$ROOT" show "$old_tmux_ref:bin/backends/tmux.sh" >> "$old_bin/bin/backends/tmux.sh" \
     || { BASE_REF=$saved_base_ref; fail "could not materialize historical tmux adapter from $old_tmux_ref"; }
   BASE_REF=$saved_base_ref
