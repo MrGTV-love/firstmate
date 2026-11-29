@@ -297,12 +297,15 @@ fixture_process "$TEST_DIR/offline-owned"
 OFFLINE_OWNED_PID=$FIXTURE_PID
 fixture_process "$TEST_DIR/offline-unrelated"
 UNRELATED_PID=$FIXTURE_PID
-python3 - "$ROOT/bin/fm-teardown.sh" "$TEST_DIR/runtime-cleanup.sh" <<'PY'
+python3 - "$ROOT/bin/fm-teardown.sh" "$ROOT/bin/fm-teardown-nested-lib.sh" "$TEST_DIR/runtime-cleanup.sh" <<'PY'
 import pathlib, sys
 source = pathlib.Path(sys.argv[1]).read_text()
 start = source.index("pids_with_cwd_under() {")
 end = source.index("\n}\n", source.index("reap_task_worktree_processes() {", start)) + 3
-pathlib.Path(sys.argv[2]).write_text(source[start:end])
+nested = pathlib.Path(sys.argv[2]).read_text()
+decoder = nested.index("fm_lsof_name_to() {")
+decoder_end = nested.index("\n}\n", decoder) + 3
+pathlib.Path(sys.argv[3]).write_text(nested[decoder:decoder_end] + source[start:end])
 PY
 . "$ROOT/bin/fm-nm-run-lib.sh"
 . "$ROOT/bin/fm-backlog-transition-lib.sh"
