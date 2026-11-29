@@ -7999,7 +7999,7 @@
       "budget": 1,
       "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
       "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
-      "test": "tests/fm-teardown.test.sh",
+      "test": "tests/fm-teardown-by-path.test.sh, tests/fm-teardown-by-path-edge.test.sh, tests/fm-teardown-by-path-audit.test.sh",
       "tier": "B",
       "harm": "irreversible",
       "proxy": false,
