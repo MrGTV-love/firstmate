@@ -967,10 +967,11 @@
 #     recorded exactly in FM_GIT_HOOK_ROWS. The repository's core.hooksPath
 #     stays in force, so its hooks, reference-transaction included, run
 #     natively. Selected only when the harness is in GIT_HOOKS_CONFIG_HARNESSES
-#     and `git hook list` on the composed rows names every fm hook.
+#     or is dsh (see GIT_HOOKS_DSH below), and `git hook list` on the composed
+#     rows names every fm hook.
 #   legacy: this task's directory as a numbered GIT_CONFIG core.hooksPath
 #     entry, verified with `git config --get core.hooksPath` against the same
-#     git; every other launch.
+#     git; every other launch except dsh, which refuses instead.
 # Both carriers also add one numbered GIT_CONFIG maintenance.pack-refs.enabled=false
 # entry (a dsh launch, which cannot use any numbered entry, carries it as a
 # GIT_CONFIG_PARAMETERS row instead; see GIT_HOOKS_DSH below), so git's own automatic maintenance never packs the loose refs and deletes
