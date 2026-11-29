@@ -1,0 +1,8 @@
+== teardown by-path audit: lsof-escaped holder
+ok - teardown --copy refuses a holder under a name lsof escapes, through the holder scan and the cwd proof
+timeout 400 bash tests/fm-teardown-by-path-audit.test.sh   35.51s user 7.07s system 94% cpu 45.054 total
+rc=0
+== rerecord controls: H9g worktree-side rename
+ok - H9g: refuses scope_release_strands_work: src/other.txt; rec_inventory, manifest inventory, sentinel and send-keys log unchanged
+timeout 400 bash tests/fm-control-rerecord-slot-controls.test.sh   1.63s user 3.05s system 58% cpu 7.949 total
+rc=0

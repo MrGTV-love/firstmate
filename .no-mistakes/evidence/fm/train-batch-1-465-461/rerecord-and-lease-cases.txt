@@ -1,0 +1,18 @@
+== rerecord-slot test_L1_publishes_the_renewal
+ok - L1: exit 0; slot_lines are M1 and the manifest scope; one archive equal to the prior record; audit published; labels as frozen
+rc=0
+== rerecord-slot test_L5_a_narrowing_releases_the_old_entry
+ok - L5: exit 0; released_scope=src printed and in the audit record
+rc=0
+== rerecord-slot test_E1_relaunch_after_rerecord_adopts
+ok - E1: relaunch after rerecord exits 0, journal complete, new agent alive, no adoption refusal, manifest unchanged, sentinel empty (relaunch staged on a dead pane rather than server-dead; see report)
+rc=0
+== hardening R9g fd-leak
+ok - R9g: backgrounded child stayed alive while caller stdout/stderr pipe reached EOF immediately
+rc=0
+== teardown-pool malformed lease alias (#428 fix)
+Unknown test case: test_malformed_lease_alias_refuses_as_invalid (not defined by fm-teardown-pool.test.sh)
+rc=2
+== teardown-copy-closeout malformed lease alias (#428 fix)
+ok - a malformed lease alias spelled <slot>/. refuses as invalid instead of bypassing fm_task_copy_pool_slot_held
+rc=0

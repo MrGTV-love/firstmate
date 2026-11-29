@@ -1,0 +1,19 @@
+== by-path-edge (CI shard 1 case)
+rc=124
+== by-path (CI shard 7 case)
+ok - teardown --copy removes a bundle-held copy only once an open captain-held row names the bundle and every tip
+rc=0
+== teardown (uses both moved helpers)
+ok - a ship kept only by a verified bundle leaves its captain-held row open, naming every tip and the bundle
+rc=0
+== by-path-edge (CI shard 1 case), retry with 580s
+timeout 580 bash tests/fm-teardown-by-path-edge.test.sh   421.74s user 81.58s system 86% cpu 9:41.82 total
+rc=124
+== by-path-edge harm-row case, shapes 1-7 (control..h3-registered-worktree)
+ok - the by-path exception to the held-task rule itself refuses each harm row made after every earlier check, names that row in the final REFUSED line, and removes the bundle-held copy while every row is clear
+timeout 590 bash tests/zz-tmp-edge-a.test.sh   340.82s user 63.94s system 89% cpu 7:33.78 total
+rc=0
+== by-path-edge harm-row case, shapes 8-15 (h3-bare-repository..h7-unique-ignored)
+ok - the by-path exception to the held-task rule itself refuses each harm row made after every earlier check, names that row in the final REFUSED line, and removes the bundle-held copy while every row is clear
+timeout 590 bash tests/zz-tmp-edge-b.test.sh   342.42s user 69.70s system 92% cpu 7:23.46 total
+rc=0

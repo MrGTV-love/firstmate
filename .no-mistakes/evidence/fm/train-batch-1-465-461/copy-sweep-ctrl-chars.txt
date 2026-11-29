@@ -1,0 +1,19 @@
+== fixed bin/fm-copy-sweep.sh
+ok - decoded tabs and newlines in lsof paths preserve process-table record boundaries
+rc=0
+== pre-fix fm-copy-sweep.sh (from 351035c99^), all other bin files current
+not ok - copy busy should be HELD-LIVE-TASK, got 'none': copy-sweep: mode=apply containers=0 copies=0
+REMOVED	/Users/charlesabrooker/tmp/fm-copy-sweep.cnTk4r/lsof-ctrl/th/pool1/1/repo/.claude/worktrees/busy	branch fm/busy at 31e2181dee28, copy 0.00 GiB, preserved 0.00 GiB, net freed 0.00 GiB (clean, no process, no record, HEAD contained in a remote branch)
+summary: REAPABLE-PROVEN=0
+summary: REAPABLE-DRIVER=0
+summary: PENDING-DRIVER=0
+summary: WAITING=0
+summary: DEFERRED=0
+summary: HELD-LIVE-TASK=0
+summary: HELD-LOCKED=0
+summary: HELD-UNPUSHED=0
+summary: HELD-DIRTY=0
+summary: ORPHAN-NO-RECORD=0
+sizes: 0 scanned copies unmeasured, 0 removed copies unmeasured
+copies=1 GiB=0.00 reaped=1 freed=0.00
+rc=1

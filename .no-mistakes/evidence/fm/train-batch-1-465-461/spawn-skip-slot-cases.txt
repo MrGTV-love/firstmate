@@ -1,0 +1,9 @@
+== fm-spawn-pool-base-freshen, transient copy running only the 4 #428 skip-slot cases (call list trimmed, bodies unchanged)
+ok - a dirty copy is leased in place, left byte-identical, and a second copy is taken and launched from
+ok - a copy holding an unlanded commit is skipped with the commit kept, and the task runs on another copy
+ok - with no other copy the spawn refuses, names the skipped copy and its reason, and launches nothing
+ok - a copy that cannot be leased is not abandoned: no second copy is requested and the copy is untouched
+ok - no get is typed once the bound was spent between two gets
+# all fm-spawn-pool-base-freshen tests passed
+timeout 580 bash tests/zz-tmp-pool.test.sh  8.07s user 16.17s system 46% cpu 51.885 total
+rc=0

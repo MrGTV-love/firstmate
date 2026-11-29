@@ -1,0 +1,74 @@
+##### FIXED (HEAD bin/fm-copy-sweep.sh)
+sweep under test: /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8KGAKNK083F1XNCC32FWC1D/bin/fm-copy-sweep.sh
+== Case A (decoy pid 45517 with newline+tab cwd, holder pid 45518) rc=0
+copy-sweep: mode=apply containers=1 copies=1
+HELD-LIVE-TASK^I0.00 GiB^I/Users/charlesabrooker/tmp/fm-copy-sweep-live.JQWAvD/live-decoy/th/pool1/1/repo/.claude/worktrees/busy^Iprocess 45518 is running inside it
+summary: REAPABLE-PROVEN=0
+summary: REAPABLE-DRIVER=0
+summary: PENDING-DRIVER=0
+summary: WAITING=0
+summary: DEFERRED=0
+summary: HELD-LIVE-TASK=1
+summary: HELD-LOCKED=0
+summary: HELD-UNPUSHED=0
+summary: HELD-DIRTY=0
+summary: ORPHAN-NO-RECORD=0
+budget pool /Users/charlesabrooker/tmp/fm-copy-sweep-live.JQWAvD/live-decoy/th/pool1: 0.00 GiB of 60 GiB, ok
+budget container /Users/charlesabrooker/tmp/fm-copy-sweep-live.JQWAvD/live-decoy/th/pool1/1/repo: 0.00 GiB of 20 GiB, ok
+sizes: 0 scanned copies unmeasured, 0 removed copies unmeasured
+copies=1 GiB=0.00 reaped=0 freed=0.00
+class=HELD-LIVE-TASK copy_present=yes
+== Case B (copy name with a tab, holder pid 52011 in copy/sub) rc=0
+copy-sweep: mode=apply containers=1 copies=1
+copy^I0.00 GiB^I/Users/charlesabrooker/tmp/fm-copy-sweep-live.JQWAvD/live-tab/th/pool1/1/repo/.claude/worktrees/busy^I100
+summary: REAPABLE-PROVEN=0
+summary: REAPABLE-DRIVER=0
+summary: PENDING-DRIVER=0
+summary: WAITING=0
+summary: DEFERRED=0
+summary: HELD-LIVE-TASK=0
+summary: HELD-LOCKED=0
+summary: HELD-UNPUSHED=0
+summary: HELD-DIRTY=0
+summary: ORPHAN-NO-RECORD=0
+budget pool /Users/charlesabrooker/tmp/fm-copy-sweep-live.JQWAvD/live-tab/th/pool1: 0.00 GiB of 60 GiB, ok
+budget container /Users/charlesabrooker/tmp/fm-copy-sweep-live.JQWAvD/live-tab/th/pool1/1/repo: 0.00 GiB of 20 GiB, ok
+sizes: 0 scanned copies unmeasured, 0 removed copies unmeasured
+copies=1 GiB=0.00 reaped=0 freed=0.00
+class= copy_present=yes
+##### PRE-FIX (351035c99^ fm-copy-sweep.sh, other bin files current)
+sweep under test: /tmp/fm-mut.ROvH/bin/fm-copy-sweep.sh
+== Case A (decoy pid 59172 with newline+tab cwd, holder pid 59173) rc=0
+copy-sweep: mode=apply containers=0 copies=0
+REMOVED^I/Users/charlesabrooker/tmp/fm-copy-sweep-live.7bSWhn/live-decoy/th/pool1/1/repo/.claude/worktrees/busy^Ibranch fm/busy at 6b37379e884e, copy 0.00 GiB, preserved 0.00 GiB, net freed 0.00 GiB (clean, no process, no record, HEAD contained in a remote branch)
+summary: REAPABLE-PROVEN=0
+summary: REAPABLE-DRIVER=0
+summary: PENDING-DRIVER=0
+summary: WAITING=0
+summary: DEFERRED=0
+summary: HELD-LIVE-TASK=0
+summary: HELD-LOCKED=0
+summary: HELD-UNPUSHED=0
+summary: HELD-DIRTY=0
+summary: ORPHAN-NO-RECORD=0
+sizes: 0 scanned copies unmeasured, 0 removed copies unmeasured
+copies=1 GiB=0.00 reaped=1 freed=0.00
+class= copy_present=no
+== Case B (copy name with a tab, holder pid 74160 in copy/sub) rc=0
+copy-sweep: mode=apply containers=1 copies=1
+copy^I0.00 GiB^I/Users/charlesabrooker/tmp/fm-copy-sweep-live.7bSWhn/live-tab/th/pool1/1/repo/.claude/worktrees/busy^I100
+summary: REAPABLE-PROVEN=0
+summary: REAPABLE-DRIVER=0
+summary: PENDING-DRIVER=0
+summary: WAITING=0
+summary: DEFERRED=0
+summary: HELD-LIVE-TASK=0
+summary: HELD-LOCKED=0
+summary: HELD-UNPUSHED=0
+summary: HELD-DIRTY=0
+summary: ORPHAN-NO-RECORD=0
+budget pool /Users/charlesabrooker/tmp/fm-copy-sweep-live.7bSWhn/live-tab/th/pool1: 0.00 GiB of 60 GiB, ok
+budget container /Users/charlesabrooker/tmp/fm-copy-sweep-live.7bSWhn/live-tab/th/pool1/1/repo: 0.00 GiB of 20 GiB, ok
+sizes: 0 scanned copies unmeasured, 0 removed copies unmeasured
+copies=1 GiB=0.00 reaped=0 freed=0.00
+class= copy_present=yes
