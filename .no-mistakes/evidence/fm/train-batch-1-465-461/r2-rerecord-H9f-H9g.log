@@ -1,0 +1,4 @@
+### bash tests/fm-control-rerecord-slot-controls.test.sh test_H9f_core_filemode_and_ignore_submodules_do_not_bypass_scope_checks test_H9g_a_worktree_side_rename_strands_its_old_path
+ok - H9f: core.fileMode=false and diff.ignoreSubmodules=all cannot mask mode edits or gitlink commits from rerecord-slot scope checks or own-line provenance
+ok - H9g: refuses scope_release_strands_work: src/other.txt; rec_inventory, manifest inventory, sentinel and send-keys log unchanged
+rc=0

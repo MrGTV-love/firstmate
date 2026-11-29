@@ -1,0 +1,12 @@
+### run 1, HEAD b08b3938a, load: load averages: 66.75 80.93 81.92: bash tests/fm-control-rerecord-slot-hardening.test.sh test_R9g_rerecord_does_not_leak_extra_stdout_stderr_fds
+not ok - R9g: command substitution hung waiting for backgrounded child to close inherited stdout/stderr fd
+real 17.15
+user 2.52
+sys 5.48
+rc=1
+### run 2, HEAD b08b3938a, load: load averages: 61.94 79.19 81.28: bash tests/fm-control-rerecord-slot-hardening.test.sh test_R9g_rerecord_does_not_leak_extra_stdout_stderr_fds
+not ok - R9g: command substitution hung waiting for backgrounded child to close inherited stdout/stderr fd
+real 17.88
+user 2.50
+sys 5.74
+rc=1

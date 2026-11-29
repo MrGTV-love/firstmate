@@ -1,0 +1,18 @@
+### run 1, HEAD c240e03c5, load averages: 61.80 75.14 76.78: bash tests/fm-control-rerecord-slot-hardening.test.sh test_R9g_rerecord_does_not_leak_extra_stdout_stderr_fds
+ok - R9g: backgrounded child stayed alive while caller stdout/stderr pipe reached EOF immediately
+real 18.19
+user 2.60
+sys 5.89
+rc=0
+### run 2, HEAD c240e03c5, load averages: 63.46 74.66 76.56: bash tests/fm-control-rerecord-slot-hardening.test.sh test_R9g_rerecord_does_not_leak_extra_stdout_stderr_fds
+ok - R9g: backgrounded child stayed alive while caller stdout/stderr pipe reached EOF immediately
+real 17.74
+user 2.58
+sys 5.84
+rc=0
+### run 3, HEAD c240e03c5, load averages: 63.65 74.20 76.37: bash tests/fm-control-rerecord-slot-hardening.test.sh test_R9g_rerecord_does_not_leak_extra_stdout_stderr_fds
+ok - R9g: backgrounded child stayed alive while caller stdout/stderr pipe reached EOF immediately
+real 15.09
+user 2.51
+sys 5.61
+rc=0

@@ -1,0 +1,3 @@
+ok - the host's own lsof finds a process whose working directory is inside a copy
+ok - the host's own lsof finds a process inside a copy whose name lsof escapes
+ok - fm-copy-sweep targeted

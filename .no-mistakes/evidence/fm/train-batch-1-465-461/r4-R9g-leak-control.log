@@ -1,0 +1,10 @@
+### adversarial: HEAD c240e03c5 in temp copy, child keeps the caller's stdout/stderr (a real fd leak), load averages: 65.29 73.71 76.13
+303c303
+<   rr_shim fm-slot-provision-lib.sh "fm_slot_rerecord_archive() { real_fm_slot_rerecord_archive \"\$@\" || return; /bin/sleep 30 </dev/null >/dev/null 2>&1 & echo \$! > '$RR_DIR/bg.pid'; }"
+---
+>   rr_shim fm-slot-provision-lib.sh "fm_slot_rerecord_archive() { real_fm_slot_rerecord_archive \"\$@\" || return; /bin/sleep 30 </dev/null & echo \$! > '$RR_DIR/bg.pid'; }"
+not ok - R9g: command substitution hung waiting for backgrounded child to close inherited stdout/stderr fd
+real 25.50
+user 2.54
+sys 5.86
+rc=1

@@ -1,0 +1,6 @@
+### run 1, HEAD b08b3938a + candidate fix in a temp copy, load averages: 65.95 71.06 72.24
+ok - R9g: backgrounded child stayed alive while caller stdout/stderr pipe reached EOF immediately
+rc=0
+### run 2, HEAD b08b3938a + candidate fix in a temp copy, load averages: 69.32 71.59 72.41
+ok - R9g: backgrounded child stayed alive while caller stdout/stderr pipe reached EOF immediately
+rc=0

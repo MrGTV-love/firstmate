@@ -1,0 +1,18 @@
+### HEAD b08b3938a: bash tests/fm-test-run-moved-treehouse.test.sh
+ok - every owner change that selected a moved real-Treehouse case still selects it, and an unrelated change does not
+ok - a moved real-Treehouse case is selected by its former host's family, its host's change and its host's triggers
+ok - an inherited moved-case script runs in the serial phase under an explicit --jobs, and a directly named one is still refused
+ok - a really sourced helper is followed by both rules, and a base-library helper is not
+rc=0
+### HEAD b08b3938a: bash tests/fm-teardown-by-path-audit.test.sh test_by_path_matches_a_holder_whose_path_lsof_escapes
+ok - teardown --copy refuses a holder under a name lsof escapes, through the holder scan and the cwd proof
+rc=0
+### HEAD b08b3938a: FM_TEST_ONLY=test_real_lsof_sees_a_process_inside_a_copy_with_an_escaped_name bash tests/fm-copy-sweep.test.sh
+ok - the host's own lsof finds a process inside a copy whose name lsof escapes
+rc=0
+### HEAD b08b3938a: bash tests/fm-test-run.sh --list --changed --base 51bb88aec | grep rerecord-slot
+tests/fm-test-run-moved-treehouse.test.sh
+tests/fm-control-rerecord-slot-controls.test.sh
+tests/fm-control-rerecord-slot-hardening.test.sh
+tests/fm-control-rerecord-slot.test.sh
+tests/fm-teardown-by-path-audit.test.sh

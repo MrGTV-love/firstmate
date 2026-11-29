@@ -1,0 +1,5 @@
+ok - a path named only by a sourced or nested helper selects every suite that sources it
+ok - every captain-hold group is independently selectable and the shared helper selects all of them
+ok - every teardown group stays independently selectable, the shared and git lock helpers select its pr-forge family, and pr-forge keeps them
+ok - a changed shared test fixture selects its readers while an unread tests/ path still refuses
+ok - fm-test-run targeted helper selection

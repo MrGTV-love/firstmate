@@ -1,0 +1,11 @@
+Not currently on any branch.
+nothing to commit, working tree clean
+=== Rule 1 (by name, comment line): bin/fm-zz-c.sh named only in a comment of tests/fm-teardown-helpers.sh
+--- head: rc=2 selected=0 teardown-suites=0
+  fm-test-run: no changed-test mapping for source path: bin/fm-zz-c.sh
+--- fix: rc=0 selected=18 teardown-suites=14
+=== This PR's own changed-file selection: --list --changed --base 51bb88aec (train base)
+--- head: rc=0 selected=438
+--- fix: rc=0 selected=438
+--- suites the fixed runner selects that HEAD's runner drops:
+--- suites HEAD selects that the fixed runner does not:

@@ -1,0 +1,2 @@
+ok - H9f: core.fileMode=false and diff.ignoreSubmodules=all cannot mask mode edits or gitlink commits from rerecord-slot scope checks or own-line provenance
+ok - H9g: refuses scope_release_strands_work: src/other.txt; rec_inventory, manifest inventory, sentinel and send-keys log unchanged

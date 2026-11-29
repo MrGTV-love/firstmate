@@ -1,0 +1,3 @@
+### HEAD b08b3938a: tests/fm-test-run.test.sh with only test_control_relaunch_groups_partition_one_inventory enabled (other top-level case calls disabled in a temp copy)
+ok - the control-relaunch groups are a duplicate-free cover, each case registered by the file that defines it
+rc=0

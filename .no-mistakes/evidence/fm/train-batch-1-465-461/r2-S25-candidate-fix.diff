@@ -1,0 +1,59 @@
+diff --git a/tests/fm-control-rerecord-slot-hardening.test.sh b/tests/fm-control-rerecord-slot-hardening.test.sh
+index e72a56895..d1792d451 100755
+--- a/tests/fm-control-rerecord-slot-hardening.test.sh
++++ b/tests/fm-control-rerecord-slot-hardening.test.sh
+@@ -568,24 +568,6 @@ test_S7_inputs_unchanged() {
+   ! grep -qx 'x_note=1' "$RR_META" || fail "S7/R4: the appended line survived"
+   rr_ok S7 "R1a: base M1 published while the fixture's merge-base is $mb and docs.txt is uncovered; R4: the appended line is gone"
+ }
+-# The design expected R1b under S7 to reach the post-publish adoption check; the rebind's own digest binding
+-# (fm_slot_rerecord_binding_ok, which also reads the manifest bytes) refuses it first. Either way it is not an S7 result.
+-test_S7_R1b_defense_in_depth() {
+-  local out rc where
+-  rr_setup_R1b S7-R1b
+-  rr_shim_allow fm_slot_rerecord_inputs_unchanged
+-  cp "$RR_META" "$RR_DIR/prior.meta"
+-  out=$(rr_write); rc=$?
+-  [ "$rc" != 0 ] && [ "$(rr_sha "$RR_META")" = "$(rr_sha "$RR_DIR/prior.meta")" ] \
+-    || fail "S7/R1b: expected a refusal that leaves the prior record"$'\n'"$out"
+-  case "$out" in
+-    *'refused: manifest_sha_mismatch'*) where="the rebind's digest binding refused manifest_sha_mismatch before publish (audit $(rr_results))" ;;
+-    *'refused: adopt_postcheck_failed'*) where="the post-publish adoption check refused and rolled back (audit $(rr_results))" ;;
+-    *) fail "S7/R1b: an unexpected refusal"$'\n'"$out" ;;
+-  esac
+-  rr_record S7-R1b observation "R1b under S7: $where; defense in depth, not an S7 result"
+-  rr_pass S7-R1b "S7-R1b: defense-in-depth observation recorded"
+-}
+ test_S8_rollback() {
+   local out rc p
+   rr_setup_R2 S8-R2; rr_rollback_noop; cp "$RR_META" "$RR_DIR/prior.meta"
+diff --git a/tests/fm-control-rerecord-slot-helpers.sh b/tests/fm-control-rerecord-slot-helpers.sh
+index 05d21802c..4e78ca9c4 100644
+--- a/tests/fm-control-rerecord-slot-helpers.sh
++++ b/tests/fm-control-rerecord-slot-helpers.sh
+@@ -917,6 +917,25 @@ rr_control_run() {
+ 
+ rr_rollback_noop() { rr_shim fm-slot-provision-lib.sh 'fm_slot_rerecord_rollback() { return 0; }'; }
+ rr_reconcile_noop() { rr_shim fm-slot-provision-lib.sh 'fm_slot_rerecord_reconcile_pending() { return 0; }'; }
++# test_S7_R1b_defense_in_depth is shared: the hardening suite registers it, and the controls suite's S25 runs it.
++# The design expected R1b under S7 to reach the post-publish adoption check; the rebind's own digest binding
++# (fm_slot_rerecord_binding_ok, which also reads the manifest bytes) refuses it first. Either way it is not an S7 result.
++test_S7_R1b_defense_in_depth() {
++  local out rc where
++  rr_setup_R1b S7-R1b
++  rr_shim_allow fm_slot_rerecord_inputs_unchanged
++  cp "$RR_META" "$RR_DIR/prior.meta"
++  out=$(rr_write); rc=$?
++  [ "$rc" != 0 ] && [ "$(rr_sha "$RR_META")" = "$(rr_sha "$RR_DIR/prior.meta")" ] \
++    || fail "S7/R1b: expected a refusal that leaves the prior record"$'\n'"$out"
++  case "$out" in
++    *'refused: manifest_sha_mismatch'*) where="the rebind's digest binding refused manifest_sha_mismatch before publish (audit $(rr_results))" ;;
++    *'refused: adopt_postcheck_failed'*) where="the post-publish adoption check refused and rolled back (audit $(rr_results))" ;;
++    *) fail "S7/R1b: an unexpected refusal"$'\n'"$out" ;;
++  esac
++  rr_record S7-R1b observation "R1b under S7: $where; defense in depth, not an S7 result"
++  rr_pass S7-R1b "S7-R1b: defense-in-depth observation recorded"
++}
+ # rr_once_control <case-function> <id>: the case fails with the once-check message when one outcome line is planted
+ # twice in its runs' output, and passes without the plant. Each run is in a subshell, so neither result is recorded.
+ rr_once_control() {

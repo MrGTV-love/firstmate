@@ -1,0 +1,22 @@
+throwaway clone at cbae62b61 (HEAD). suites with a real . / source line for tests/fm-teardown-helpers.sh: 11
+=== B Rule 2 (source edge): bin/fm-zz-edge.sh on a code line of tests/fm-teardown-helpers.sh
+--- B [head runner]: rc=0 selected=18 teardown-suites=14
+--- B [old runner]: rc=2 selected=0 teardown-suites=0
+  fm-test-run: no changed-test mapping for source path: bin/fm-zz-edge.sh
+=== C Rule 1 (by name): bin/fm-zz-c.sh only in a comment of tests/fm-teardown-helpers.sh
+--- C [head runner]: rc=0 selected=18 teardown-suites=14
+--- C [old runner]: rc=2 selected=0 teardown-suites=0
+  fm-test-run: no changed-test mapping for source path: bin/fm-zz-c.sh
+=== A adversarial base library: bin/fm-zz-base.sh only in a comment of tests/git-config-helpers.sh (tests/lib.sh sources it)
+--- A [head runner]: rc=2 selected=0 teardown-suites=0
+  fm-test-run: no changed-test mapping for source path: bin/fm-zz-base.sh
+--- A [old runner]: rc=2 selected=0 teardown-suites=0
+  fm-test-run: no changed-test mapping for source path: bin/fm-zz-base.sh
+=== A2 adversarial base library: bin/fm-zz-base2.sh on a code line of tests/git-config-helpers.sh
+--- A2 [head runner]: rc=2 selected=0 teardown-suites=0
+  fm-test-run: no changed-test mapping for source path: bin/fm-zz-base2.sh
+--- A2 [old runner]: rc=2 selected=0 teardown-suites=0
+  fm-test-run: no changed-test mapping for source path: bin/fm-zz-base2.sh
+=== D this PR's own selection: --list --changed --base 51bb88aec
+head rc=0 selected=438
+  includes new regression suite: 1

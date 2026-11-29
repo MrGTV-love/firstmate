@@ -1,0 +1,35 @@
+### HEAD b08b3938a: bash tests/fm-control-rerecord-slot-hardening.test.sh <every case registered after R9g>
+ok - L22: TERM during a step 3 restore rename (immediate trap: 1): the trap keeps it and names the rolling-back audit record once
+ok - R10: archive_unverified; record unchanged; no audit record; no staged file; the unverified archive kept
+ok - R11: rerecord_audit_unreadable naming the file; record unchanged; after moving it aside the rerun publishes
+ok - SF4-head: HEAD moved after the rebind returned: adopt_postcheck_failed, rolled back to P, audit rolled-back; the refusal says the run published and then restored the prior record
+ok - SF4-head-reconciled: a crashed earlier write is abandoned in step 3, then HEAD moves after the rebind: the refusal says the run published and restored the prior record and names the abandoned audit
+ok - SF4-head-unrestored: the restore after a failed post-publish check cannot stage: the run says it published, that the prior record could not be restored, and names the archive; the record holds the staged bytes
+ok - SF4-head-restore-publish: the restore publish after a failed post-publish check fails: the rollback names its error, and the run's outcome line is printed once
+ok - L20: step 3 closes a first audit as superseded-other, then the second's resumed restore fails: the stop names both audits, each once
+ok - TS4: a TERM right after L20's rc 2 outcome is stored, while the closing marker names the second audit: the printed stop names both audits, each once
+ok - SF4-owner: manifest owner_id changed after the rebind returned: adopt_postcheck_failed, rolled back, audit rolled-back
+ok - SF5: TERM to fm-control relaunch: journal failed:launching, control lock free, fm-spawn (pid 97889) still holds the spawn lock, rerecord refuses launch_in_progress naming it
+ok - S1a: H1 under the allow: the other-owner manifest's base and scope were published, audit published
+ok - S1b: H2, N5 and N6 under the allows: the foreign-copy, released and other-branch manifests were published
+ok - S2: H10 under the allow: the shadowed pointer's base and scope were published
+ok - S3: H3, H4, H5, N11, N12 and N13 under the allow: each wrong base was published
+ok - S4: H6, H7, H8, H17, N14, N15 and N16 under the allow: each wrong scope was published
+ok - S5: H11, H19 and H19b under the allow: written under a live agent; send-keys still empty and the agent still alive
+ok - S6: H14 under the allow: published against bytes the operator never named
+ok - S7: R1a: base M1 published while the fixture's merge-base is e2f79b3e6e2f1ae9f9533452179a8f9066288b66 and docs.txt is uncovered; R4: the appended line is gone
+ok - S8: R2, R3, R6b and R9a with a no-op rollback: the new record stays published after the failure or signal
+ok - S9: R5: an archive exists and audit rolled-back from adopt_postcheck_failed; R5b: the altered model= line was published
+ok - S10: H13a, H13b and N17 under the allow: published by a worker, by a session without the lock, and by the supervision branch
+ok - S11: H13c under the allow: published with an empty note in the audit record
+ok - S12: H12, H12b and H21 under the allow: published during an in-flight or unreadable journal; journal bytes unchanged
+ok - S13: H15, N1 and N3 under the allow: the local-only, double-kind and refused-provisioning records were rewritten
+ok - S14a: L6 with every changed path on the own line: no side-branch line printed or recorded (L6's assertion fails)
+ok - S14b: L6 with an empty own line: tools/x.sh is listed as side-branch-only (L6's assertion fails)
+rc=0
+### adversarial: the hardening file no longer owns S7_R1b
+Unknown test case: test_S7_R1b_defense_in_depth (not defined by fm-control-rerecord-slot-hardening.test.sh)
+rc=2
+### the controls file runs S7_R1b by name
+ok - S7-R1b: defense-in-depth observation recorded
+rc=0

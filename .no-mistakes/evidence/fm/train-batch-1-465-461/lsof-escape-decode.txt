@@ -1,0 +1,6 @@
+real path: /private/var/folders/z8/7g01lsx95d77m5k2z1qzsngr0000gn/T/tmp.ORYAz9nMuD/José a\b
+--- LC_ALL=C lsof -a -p 76621 -d cwd -Fn (raw name line):
+n/private/var/folders/z8/7g01lsx95d77m5k2z1qzsngr0000gn/T/tmp.ORYAz9nMuD/Jos\xc3\xa9 a\\b
+raw != real path (lsof escaped it)
+--- decoded by fm_lsof_name_to: /private/var/folders/z8/7g01lsx95d77m5k2z1qzsngr0000gn/T/tmp.ORYAz9nMuD/José a\b
+MATCH: decoded name equals real path

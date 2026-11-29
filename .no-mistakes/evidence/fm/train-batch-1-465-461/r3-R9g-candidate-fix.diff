@@ -1,0 +1,19 @@
+--- tests/fm-control-rerecord-slot-hardening.test.sh	2026-11-29 00:30:47
++++ tests/fm-control-rerecord-slot-hardening.test.sh (candidate)	2026-11-29 01:43:29
+@@ -4,7 +4,7 @@
+ set -u
+ 
+ # shellcheck source=tests/fm-control-rerecord-slot-helpers.sh
+-. "$(dirname "${BASH_SOURCE[0]}")/fm-control-rerecord-slot-helpers.sh"
++. "/Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8JRDMBZ0BHA57AM7Y1BSAYR/tests/fm-control-rerecord-slot-helpers.sh"
+ 
+ test_N12_base_invalid() { rr_h N12 base_invalid; }
+ test_N13_base_not_in_head() { rr_h N13 base_not_in_head; }
+@@ -302,6 +302,7 @@
+   rr_wrap fm-slot-provision-lib.sh fm_slot_rerecord_archive
+   rr_shim fm-slot-provision-lib.sh "fm_slot_rerecord_archive() { real_fm_slot_rerecord_archive \"\$@\" || return; /bin/sleep 30 </dev/null >/dev/null 2>&1 & echo \$! > '$RR_DIR/bg.pid'; }"
+   (
++    i=0; while [ ! -f "$RR_DIR/bg.pid" ] && [ "$i" -lt 600 ]; do sleep 0.5; i=$((i+1)); done
+     sleep 10
+     if [ -f "$RR_DIR/bg.pid" ]; then
+       printf 'hung\n' > "$RR_DIR/r9g.hung"

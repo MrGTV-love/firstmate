@@ -1,0 +1,19 @@
+suites that source tests/fm-teardown-helpers.sh: 11
+=== A (adversarial, base library): bin/fm-zz-base.sh named only in a comment of tests/git-config-helpers.sh (sourced by tests/lib.sh)
+--- HEAD 8f0aa64b3 runner:
+  rc=2 selected=0 teardown-suites=0
+  fm-test-run: no changed-test mapping for source path: bin/fm-zz-base.sh
+--- pre-fix 61ccd4fdb runner:
+  rc=0 selected=6 teardown-suites=0
+=== B (Rule 2, source edge): bin/fm-zz-edge.sh named in a code line of tests/fm-teardown-helpers.sh
+--- HEAD 8f0aa64b3 runner:
+  rc=2 selected=0 teardown-suites=0
+  fm-test-run: no changed-test mapping for source path: bin/fm-zz-edge.sh
+--- pre-fix 61ccd4fdb runner:
+  rc=0 selected=18 teardown-suites=14
+2157:      for (f in base) print f
+ bin/fm-test-run.sh | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+--- with candidate fix, change bin/fm-zz-base.sh: rc=2 selected=0 teardown-suites=0
+  fm-test-run: no changed-test mapping for source path: bin/fm-zz-base.sh
+--- with candidate fix, change bin/fm-zz-edge.sh: rc=0 selected=18 teardown-suites=14

@@ -1,0 +1,7 @@
+### throwaway clone: new test with the pre-fix runner from 8f0aa64b3
+ok - every owner change that selected a moved real-Treehouse case still selects it, and an unrelated change does not
+ok - a moved real-Treehouse case is selected by its former host's family, its host's change and its host's triggers
+ok - an inherited moved-case script runs in the serial phase under an explicit --jobs, and a directly named one is still refused
+fm-test-run: no changed-test mapping for source path: bin/fm-demo-code-probe.sh
+not ok - bin/fm-demo-code-probe.sh, named on a code line of a sourced helper, failed changed selection
+rc=1

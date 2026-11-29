@@ -1,0 +1,7 @@
+### HEAD cbae62b61: bash tests/fm-test-run-moved-treehouse.test.sh
+ok - every owner change that selected a moved real-Treehouse case still selects it, and an unrelated change does not
+ok - a moved real-Treehouse case is selected by its former host's family, its host's change and its host's triggers
+ok - an inherited moved-case script runs in the serial phase under an explicit --jobs, and a directly named one is still refused
+ok - a really sourced helper is followed by both rules, and a base-library helper is not
+bash tests/fm-test-run-moved-treehouse.test.sh  6.01s user 13.10s system 75% cpu 25.340 total
+rc=0

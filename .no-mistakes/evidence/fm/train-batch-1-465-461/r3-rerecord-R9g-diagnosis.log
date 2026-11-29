@@ -1,0 +1,4 @@
+### HEAD b08b3938a, load averages: 54.60 74.16 79.27: R9g in a temp copy with the watchdog raised from 10s to 90s and timing added (background child is 'sleep 30')
+DIAG write_secs=11 archive_done_to_return_secs=2
+ok - R9g: backgrounded child stayed alive while caller stdout/stderr pipe reached EOF immediately
+rc=0

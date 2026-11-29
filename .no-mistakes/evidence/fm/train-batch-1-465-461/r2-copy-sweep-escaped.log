@@ -1,0 +1,3 @@
+### FM_TEST_ONLY=test_real_lsof_sees_a_process_inside_a_copy_with_an_escaped_name bash tests/fm-copy-sweep.test.sh
+ok - the host's own lsof finds a process inside a copy whose name lsof escapes
+rc=0

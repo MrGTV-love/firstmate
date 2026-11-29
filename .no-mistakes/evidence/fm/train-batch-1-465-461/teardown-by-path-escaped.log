@@ -1,0 +1,1 @@
+ok - teardown --copy refuses a holder under a name lsof escapes, through the holder scan and the cwd proof
