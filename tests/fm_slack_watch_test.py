@@ -6283,6 +6283,11 @@ def call(self, method, **fields):
             clock[0] += 10.0                                 # a call of theirs that blocks until the 10 s socket ceiling
         if mode == 'slow':
             clock[0] += float(os.environ['INV4_DELAY'])      # a call of theirs that is slow and still succeeds
+    elif os.environ.get('INV4_OWNER_FAULT') and os.environ.get('FM_SLACK_CHECK_ACTION') == 'check' and method == 'conversations.history':
+        if os.environ['INV4_OWNER_FAULT'] == 'die':
+            os._exit(137)                                    # the owner's check is stopped while its history read is blocked: no flush, no cleanup
+        clock[0] += 10.0                                     # the owner's history read blocks until the 10 s socket ceiling, which the transport reports
+        raise plane.SlackError('unreachable')                # as unreachable (fm_slack.Slack._exchange)
     return real(self, method, **fields)
 Replay.call = call
 if os.environ.get('INV4_LOCK_WAIT'):
@@ -7945,6 +7950,36 @@ class Round6CapOne(InvariantScenario):
             self.assertEqual(passes[1], [INV_SECOND], passes)
             for a, b in zip(passes, passes[1:]):
                 self.assertIn(INV_SECOND, a + b, passes)
+
+    def test_r6_at_cap_one_owner_history_timeout_or_stop_from_the_first_contested_sweep_never_passes_them_over_twice(self):
+        # Both sides wait at cap 1 and, from the first contested sweep on, the owner's history read times out (10 s, then unreachable) or the owner's check is
+        # stopped during that read. Their calls are healthy: they are never passed over on two sweeps in a row because of the owner's fault.
+        for fault in ('timeout', 'die'):
+            with self.subTest(fault=fault), self.home(cap='1') as home:
+                home.trust_check()
+                home.cli('poll')
+                passes = []
+                for k in range(6):
+                    for n, who in enumerate([INV_OWNER] * 2 + [INV_SECOND] * 2 if k == 0 else []):
+                        home.say('%d.%06d' % (5100 + n, 100 if who == INV_OWNER else 200), 'request %d' % n, user=who,
+                                 dm=INV_OWNER_DM if who == INV_OWNER else INV_SECOND_DM)
+                    with patch.dict(os.environ, {'INV4_OWNER_FAULT': fault}):
+                        rc1, out1, calls1 = self.run_check(home, 'normal', 'owner-%d' % k, command='check')
+                    # A sweep whose slot is theirs makes no history read of the owner's, so a stopped check is seen only on the owner's sweeps.
+                    self.assertIn(rc1, (0, 137) if fault == 'die' else (0,), (k, out1, passes))
+                    self.assertEqual(calls1, [])
+                    if k == 0:
+                        self.assertEqual(rc1, 137 if fault == 'die' else 0)
+                    if fault == 'timeout' and k == 0:
+                        self.assertIn('transport failure: unreachable', out1)
+                    rc2, out2, _ = self.run_check(home, 'normal', 'second-%d' % k, command='check-second')
+                    self.assertEqual(rc2, 0)
+                    woken = [who for _, who in self.REQ.findall(out1 + '\n' + out2)]
+                    self.assertNotIn(INV_OWNER, woken)
+                    passes.append(woken)
+                self.assertEqual(sum(w.count(INV_SECOND) for w in passes), 2, passes)
+                for a, b in zip(passes[:4], passes[1:4]):
+                    self.assertIn(INV_SECOND, a + b, passes)
 
     def test_r6_at_cap_one_an_owner_check_stopped_after_it_gave_them_the_slot_leaves_the_next_contested_slot_to_the_owner(self):
         # Both busy at cap 1, their turn: the owner's check gives them the slot, then is stopped before it completes its hand-over. Their check of that sweep
