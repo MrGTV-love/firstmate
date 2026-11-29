@@ -35,10 +35,10 @@ Single owner of the mechanical pre-review readiness contract (guard-design Step 
      atomic decision ID in `decision_points` at its exact `<repo-relative-path>::<symbol>`
      location present in `<head>` and modified in `merge_base..head`.
 
-Written limit (cooperative-agent model): file freshness checks bind validated content
-and timing mtimes across the check and pre-dispatch boundary; an unsynchronized external
-OS writer mutating files in the window between the final read and process spawn is
-outside userspace scope.
+Written limit (cooperative-agent model): file freshness checks bind validated content,
+the `case-plan.md` bytes, and timing mtimes across the check and pre-dispatch boundary;
+an unsynchronized external OS writer mutating files in the window between the final read
+and process spawn is outside userspace scope.
 
 Exit codes:
   0  ready (or out of scope under --auto)
@@ -796,6 +796,7 @@ def run_check(args):
 
     input_paths = {
         "case_plan": (plan_path, False),
+        "case_plan_md": (record_dir / "case-plan.md", False),
         "case_plan_sha": (sha_path, True),
         "design": (design_path, False),
         "pre_code_check": (pre_check_path, True),
@@ -878,6 +879,7 @@ def run_check(args):
     # Only now that the task is confirmed in-scope do we snapshot all readiness artifacts.
     readiness_snap = get_snap("readiness")
     plan_snap = get_snap("case_plan")
+    get_snap("case_plan_md")
     sha_snap = get_snap("case_plan_sha")
     design_snap = get_snap("design")
     pre_check_snap = get_snap("pre_code_check")

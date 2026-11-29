@@ -736,6 +736,7 @@ def _verify_live_readiness_digests(home, task, record_dir, readiness_result, exp
         return "guard readiness inputs changed before dispatch: guard_design_scope"
     all_paths = {
         "case_plan": (record_dir / "case-plan.json", False),
+        "case_plan_md": (record_dir / "case-plan.md", False),
         "case_plan_sha": (record_dir / "case-plan.sha256", True),
         "design": (record_dir / "design.md", False),
         "pre_code_check": (record_dir / "pre-code-check.md", True),

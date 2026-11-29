@@ -884,11 +884,14 @@ test_freshness_and_inputs_sha256_covers_all_inputs() {
   "$JQ_BIN" -e '.config_path != "None" and (.config_path | endswith("guard-design/SKILL.md")) and .input_digests.config == "absent"' <<<"$out1" >/dev/null \
     || fail "absent default config must serialize real path (never None): $out1"
 
-  # Stale head_sha refuses
-  "$JQ_BIN" '.head_sha = "1111111111111111111111111111111111111111"' "$REC/readiness.json" > "$REC/r.tmp" && mv "$REC/r.tmp" "$REC/readiness.json"
+  # Stale head_sha refuses; then, from the pristine readiness.json, a stale base_sha alone refuses independently.
+  cp "$REC/readiness.json" "$REC/r.orig"; "$JQ_BIN" '.head_sha = "1111111111111111111111111111111111111111"' "$REC/r.orig" > "$REC/readiness.json"
   rc=0; out2=$(run_gate --auto) || rc=$?
   expect_code 1 "$rc" "stale head_sha must refuse"
   expect_refused "$out2" "head_sha" "r17a head"
+  "$JQ_BIN" '.base_sha = "2222222222222222222222222222222222222222"' "$REC/r.orig" > "$REC/readiness.json"
+  rc=0; out2=$(run_gate --auto) || rc=$?; expect_code 1 "$rc" "stale base_sha alone must refuse"
+  expect_refused "$out2" "does not match merge-base" "r17a base"; [[ $out2 != *"does not match target head"* ]] || fail "r17a base: head must stay valid: $out2"
   pass "R17a freshness bindings, mtime_ns tracking, and non-None absent default config path hold"
 }
 

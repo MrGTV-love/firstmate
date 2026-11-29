@@ -126,6 +126,7 @@ auto_write_strict_readiness() {  # <case_dir> <cfg> <base> <head> <author_model>
   local rec="$case_dir/home/data/task-x1" plan_sha design_sha cfg_sha
   cfg_sha=$(python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$cfg")
   printf '# Design\nHarm: irreversible.\n' > "$rec/design.md"
+  printf '# Case plan\nR1 covers C1.\n' > "$rec/case-plan.md"
   cat > "$rec/case-plan.json" <<JSON
 {
   "schema": "fm-case-plan.v1",
@@ -182,7 +183,7 @@ JSON
 
 test_auto_review_guard_readiness_gate() {
   # R1, R2, R3, R11, R17(b), R17(c), R13(f) sensitivity control, hard-link alias, mtime, FIFO, and unreadable steering fail-closed.
-  local case_dir cfg base h1 scenario contract AUTO_BIN="" rc=0
+  local case_dir cfg base h1 scenario contract rec explicit target want AUTO_BIN="" rc=0
   # R1 & R17(b): Strict meta scope without readiness holds; adding valid readiness clears hold and dispatches without leaking into contract.md.
   case_dir=$(auto_case gr-r1)
   cfg="$case_dir/guard-cfg.md"
@@ -272,35 +273,49 @@ PY
       *) fail "duplicate local scope $scenario: expected hold, got: $(auto_state "$case_dir")" ;; esac
   done
 
-  # R17(c) & R13(f): TOCTOU mutation between initial check and dispatch aborts with 0 readers (readiness.json OR guard_design_scope flip).
-  for scenario in mutate-readiness flip-scope-strict; do
-    case_dir=$(auto_case "gr-r17c-$scenario")
-    cfg="$case_dir/guard-cfg.md"; printf '# cfg\n' > "$cfg"
+  # R17(c) & R13(f): a mid-pack mutation of any watched readiness input (or a guard_design_scope flip) aborts dispatch with 0 readers.
+  # File rows then restore the bytes and mtime and rerun with check_guard_readiness pinned to its first result,
+  # so only the live pre-dispatch digest check can catch the mutation, and it must name the exact input key.
+  for scenario in readiness flip-scope-strict case_plan_md case_plan case_plan_sha design config default-config; do
+    case_dir=$(auto_case "gr-r17c-${scenario//_/-}")
+    rec="$case_dir/home/data/task-x1"; cfg="$case_dir/guard-cfg.md"; explicit=$cfg
+    if [ "$scenario" = default-config ]; then
+      cfg="$case_dir/user-home/.agents/skills/guard-design/SKILL.md"; explicit=""; mkdir -p "${cfg%/*}"
+    fi
+    printf '# cfg\n' > "$cfg"
     base=$(cat "$case_dir/github-base"); h1=$(auto_sha "$case_dir" h1)
-    if [ "$scenario" = mutate-readiness ]; then
+    case $scenario in
+      readiness) target=$rec/readiness.json ;; case_plan_md) target=$rec/case-plan.md ;; case_plan) target=$rec/case-plan.json ;;
+      case_plan_sha) target=$rec/case-plan.sha256 ;; design) target=$rec/design.md ;; *config) target=$cfg ;; *) target="" ;;
+    esac
+    if [ -n "$target" ]; then
       printf 'guard_design_scope=strict\n' >> "$case_dir/state/task-x1.meta"
       auto_write_strict_readiness "$case_dir" "$cfg" "$base" "$h1" "gpt-5.1-codex" "claude-sonnet-5-5"
+      cp -p "$target" "$case_dir/pristine"
     fi
     AUTO_BIN="$case_dir/toctou-bin"
     cp -R "$ROOT/bin" "$AUTO_BIN"
     mv "$AUTO_BIN/fm-review-diff.sh" "$AUTO_BIN/fm-review-diff.real.sh"
     cat > "$AUTO_BIN/fm-review-diff.sh" <<SH
 #!/usr/bin/env bash
-if [ "$scenario" = mutate-readiness ]; then
-  printf ' ' >> "$case_dir/home/data/task-x1/readiness.json"
+if [ -n "$target" ]; then
+  printf ' ' >> "$target"
 else
   printf 'guard_design_scope=strict\n' >> "$case_dir/state/task-x1.meta"
 fi
 exec "$AUTO_BIN/fm-review-diff.real.sh" "\$@"
 SH
     chmod +x "$AUTO_BIN/fm-review-diff.sh"
-    FM_GUARD_READINESS_CONFIG="$cfg" auto_step "$case_dir"
+    FM_GUARD_READINESS_CONFIG="$explicit" auto_step "$case_dir"
     expect_code 0 "$(auto_calls "$case_dir")" "R17(c) $scenario: mid-pack mutation must abort dispatch (0 readers)"
-    case $(auto_state "$case_dir") in "held: review pack not built: guard readiness"*) ;;
-      *) fail "R17(c) $scenario: expected readiness TOCTOU hold, got: $(auto_state "$case_dir")" ;; esac
-    if [ "$scenario" = mutate-readiness ]; then
+    want="held: review pack not built: guard readiness"
+    [ "$scenario" != case_plan_md ] || want="$want inputs changed while the review pack was built"
+    case $(auto_state "$case_dir") in "$want"*) ;;
+      *) fail "R17(c) $scenario: expected '$want' hold, got: $(auto_state "$case_dir")" ;; esac
+    if [ -n "$target" ]; then
+      cp -p "$case_dir/pristine" "$target"
       # R13(f) behavioral sensitivity control (no source-byte pinning, quote-safe sibling path lookup):
-      # overriding check_guard_readiness and _verify_live_readiness_digests flips TOCTOU abort to dispatch.
+      # pinning check_guard_readiness leaves only _verify_live_readiness_digests; also overriding it flips abort to dispatch.
       mv "$AUTO_BIN/fm-pr-auto-review.py" "$AUTO_BIN/fm-pr-auto-review.real.py"
       cat > "$AUTO_BIN/fm-pr-auto-review.py" <<'PY2'
 #!/usr/bin/env python3
@@ -316,16 +331,24 @@ def stable_rg(*args, **kwargs):
         first_res.append(orig_rg(*args, **kwargs))
     return first_res[0]
 mod.check_guard_readiness = stable_rg
-mod._verify_live_readiness_digests = lambda *_a, **_kw: None
+if not pathlib.Path(__file__).with_name("keep-live").exists():
+    mod._verify_live_readiness_digests = lambda *_a, **_kw: None
 sys.exit(mod.main(sys.argv))
 PY2
       chmod +x "$AUTO_BIN/fm-pr-auto-review.py"
-      FM_GUARD_READINESS_CONFIG="$cfg" auto_step "$case_dir"; auto_wait "$case_dir"
-      expect_code 1 "$(auto_calls "$case_dir")" "R13(f) control: bypassing readiness freshness check must flip abort to dispatch"
+      [ "$scenario" = readiness ] || : > "$AUTO_BIN/keep-live"
+      FM_GUARD_READINESS_CONFIG="$explicit" auto_step "$case_dir"
+      if [ "$scenario" = readiness ]; then
+        auto_wait "$case_dir"
+        expect_code 1 "$(auto_calls "$case_dir")" "R13(f) control: bypassing readiness freshness check must flip abort to dispatch"
+      else
+        expect_code 0 "$(auto_calls "$case_dir")" "R17(c) $scenario pinned: live digest check must abort dispatch (0 readers)"
+        want="held: review pack not built: guard readiness inputs changed before dispatch: ${scenario#default-}"
+        [ "$(auto_state "$case_dir")" = "$want" ] || fail "R17(c) $scenario pinned: expected '$want', got: $(auto_state "$case_dir")"
+      fi
     fi
     AUTO_BIN=""
   done
-
   # Hard-link brief alias via DoD file: pointer must be refused by (st_dev, st_ino) check (Review 4 Finding 3).
   case_dir=$(auto_case gr-hardlink-alias)
   cfg="$case_dir/guard-cfg.md"; printf '# cfg\n' > "$cfg"
