@@ -1,0 +1,65 @@
+# Replay over the last 60 base-history commits touching docs/guards/registry.json.
+# Each row: fm-guard-readiness.py check --auto --json --record-dir <empty> --config-file <temp> --base <parent> --head <commit>, no --scope.
+# new = gate at branch head 7ffb4a011; old = gate at 2cc7b8de0 (before the round-3 routine-field fix).
+# strict_fields = fields changed on irreversible or tier-A entries (before or after). Routine set now: sites,test,layer_note,telemetry_note,fail_direction_note,budget_reason,remedy_verified,emitters,version.
+commit     new                  old                  strict_fields                                           note
+755f46082  ok=true scope=false  ok=true scope=false  -                                                       
+739ebbd3e  ok=true scope=false  ok=true scope=false  -                                                       
+5eba04457  ok=true scope=false  ok=false scope=true  layer_note,test                                          FIXED: was Strict before round-3 fix
+c4a207ac3  ok=true scope=false  ok=true scope=false  -                                                       
+932cb0bf2  ok=true scope=false  ok=true scope=false  sites                                                   
+2440b75c6  ok=true scope=false  ok=true scope=false  -                                                       
+535c96290  ok=true scope=false  ok=true scope=false  -                                                       
+992eb720f  ok=true scope=false  ok=true scope=false  sites                                                   
+2b2bf6a88  ok=false scope=true  ok=false scope=true  +strict-guard                                           contract change on a Strict guard (owner ruled remedy/trigger/source/invariant/exemptions contract fields)
+db663db94  ok=true scope=false  ok=false scope=true  layer_note                                               FIXED: was Strict before round-3 fix
+7db75b5ab  ok=true scope=false  ok=true scope=false  -                                                       
+342ac52b2  ok=false scope=true  ok=false scope=true  +strict-guard,layer_note,sites,source,test,trigger      contract change on a Strict guard (owner ruled remedy/trigger/source/invariant/exemptions contract fields)
+d432729a2  ok=true scope=false  ok=true scope=false  -                                                       
+875d3e9ee  ok=true scope=false  ok=true scope=false  -                                                       
+7f3a198b3  ok=true scope=false  ok=true scope=false  sites                                                   
+2a4694b74  ok=true scope=false  ok=true scope=false  sites                                                   
+4f02e2bbb  ok=true scope=false  ok=true scope=false  sites                                                   
+514055849  ok=true scope=false  ok=true scope=false  -                                                       
+5c91a7f38  ok=false scope=true  ok=false scope=true  invariant,sites,trigger                                 contract change on a Strict guard (owner ruled remedy/trigger/source/invariant/exemptions contract fields)
+c605af99a  ok=true scope=false  ok=true scope=false  sites                                                   
+932cecc21  ok=false scope=true  ok=false scope=true  sites,trigger                                           contract change on a Strict guard (owner ruled remedy/trigger/source/invariant/exemptions contract fields)
+77d78d38d  ok=true scope=false  ok=true scope=false  -                                                       
+9d516486d  ok=false scope=true  ok=false scope=true  +strict-guard,layer_note,source,trigger                 contract change on a Strict guard (owner ruled remedy/trigger/source/invariant/exemptions contract fields)
+5abdbbbb1  ok=false scope=true  ok=false scope=true  invariant,layer_note,remedy,sites,source,trigger        contract change on a Strict guard (owner ruled remedy/trigger/source/invariant/exemptions contract fields)
+a7c354002  ok=true scope=false  ok=true scope=false  -                                                       
+37a733cba  ok=true scope=false  ok=true scope=false  -                                                       
+8c42969cb  ok=false scope=true  ok=false scope=true  +strict-guard,sites,source,trigger                      contract change on a Strict guard (owner ruled remedy/trigger/source/invariant/exemptions contract fields)
+d36f554e4  ok=true scope=false  ok=true scope=false  -                                                       
+f77b7973c  ok=true scope=false  ok=true scope=false  -                                                       
+8d6064f8c  ok=false scope=true  ok=false scope=true  +strict-guard,sites                                     fail-closed: base registry had a duplicate JSON key
+a29046611  ok=false scope=true  ok=false scope=true  telemetry_note                                          fail-closed: base registry had a duplicate JSON key
+98acb6fb6  ok=false scope=true  ok=false scope=true  sites                                                   fail-closed: base registry had a duplicate JSON key
+ceb842a7e  ok=false scope=true  ok=false scope=true  -                                                       fail-closed: base registry had a duplicate JSON key
+a390006ee  ok=false scope=true  ok=false scope=true  -strict-guard,emitters,sites                            contract change on a Strict guard (owner ruled remedy/trigger/source/invariant/exemptions contract fields)
+1ebbbaebf  ok=false scope=true  ok=false scope=true  +strict-guard,sites,source,trigger                      contract change on a Strict guard (owner ruled remedy/trigger/source/invariant/exemptions contract fields)
+5c2bbe29e  ok=false scope=true  ok=false scope=true  remedy,sites                                            contract change on a Strict guard (owner ruled remedy/trigger/source/invariant/exemptions contract fields)
+d5d740d6d  ok=false scope=true  ok=false scope=true  remedy                                                  contract change on a Strict guard (owner ruled remedy/trigger/source/invariant/exemptions contract fields)
+5b2a65442  ok=true scope=false  ok=true scope=false  -                                                       
+9ab57b63d  ok=false scope=true  ok=false scope=true  -strict-guard                                           contract change on a Strict guard (owner ruled remedy/trigger/source/invariant/exemptions contract fields)
+2ad809ace  ok=true scope=false  ok=true scope=false  sites                                                   
+4260742bb  ok=true scope=false  ok=true scope=false  -                                                       
+ac092a864  ok=false scope=true  ok=false scope=true  invariant,sites,source,trigger                          contract change on a Strict guard (owner ruled remedy/trigger/source/invariant/exemptions contract fields)
+39d6c3db3  ok=false scope=true  ok=false scope=true  +strict-guard,layer_note,sites                          contract change on a Strict guard (owner ruled remedy/trigger/source/invariant/exemptions contract fields)
+26c5d4c62  ok=true scope=false  ok=true scope=false  sites                                                   
+8153acf22  ok=false scope=true  ok=false scope=true  remedy,sites,source,telemetry_note,trigger              contract change on a Strict guard (owner ruled remedy/trigger/source/invariant/exemptions contract fields)
+9ad346e9c  ok=false scope=true  ok=false scope=true  remedy,sites                                            contract change on a Strict guard (owner ruled remedy/trigger/source/invariant/exemptions contract fields)
+ccee45f72  ok=false scope=true  ok=false scope=true  exemptions,sites                                        contract change on a Strict guard (owner ruled remedy/trigger/source/invariant/exemptions contract fields)
+7356e6c2e  ok=true scope=false  ok=true scope=false  -                                                       
+ff15a3d58  ok=true scope=false  ok=true scope=false  -                                                       
+d79867ff3  ok=true scope=false  ok=true scope=false  -                                                       
+6dd4ff3a3  ok=true scope=false  ok=true scope=false  -                                                       
+f1bf81747  ok=false scope=true  ok=false scope=true  trigger                                                 contract change on a Strict guard (owner ruled remedy/trigger/source/invariant/exemptions contract fields)
+8d859b746  ok=false scope=true  ok=false scope=true  source                                                  contract change on a Strict guard (owner ruled remedy/trigger/source/invariant/exemptions contract fields)
+877a2040e  ok=true scope=false  ok=true scope=false  -                                                       
+10d3d4e45  ok=true scope=false  ok=true scope=false  sites                                                   
+8cdffecc3  ok=false scope=true  ok=false scope=true  invariant,remedy,sites,source,telemetry_note,trigger    contract change on a Strict guard (owner ruled remedy/trigger/source/invariant/exemptions contract fields)
+0e35b7983  ok=false scope=true  ok=false scope=true  invariant                                               contract change on a Strict guard (owner ruled remedy/trigger/source/invariant/exemptions contract fields)
+1fd03217b  ok=true scope=false  ok=true scope=false  -                                                       
+34d520608  ok=true scope=false  ok=true scope=false  -                                                       
+34b4d9324  ok=false scope=true  ok=false scope=true  invariant,remedy,sites,source,telemetry_note,trigger    contract change on a Strict guard (owner ruled remedy/trigger/source/invariant/exemptions contract fields)

@@ -1,0 +1,40 @@
+
+### M1 Strict task, independent PASS review, NO readiness files
+meta scope lines: guard_design_scope=strict 
+$ bin/fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/4242
+exit=1
+forge merge command issued: no
+stderr (guard/verify lines):
+error: guard readiness gate failed: readiness.json unavailable or invalid: /Users/charlesabrooker/tmp/fm-pr-merge-tests.3tmaQm/r3-m1/home/data/task-x1/readiness.json; inspect review-records.jsonl in the PR task home before retrying
+
+### M2 Strict task with valid readiness record
+meta scope lines: guard_design_scope=strict 
+$ bin/fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/4242
+exit=0
+forge merge command issued: yes
+stderr (guard/verify lines):
+review: PASS
+
+### M3 exempt-p12 task, no readiness files
+meta scope lines: guard_design_scope=exempt-p12 
+$ bin/fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/4242
+exit=0
+forge merge command issued: yes
+stderr (guard/verify lines):
+review: PASS
+
+### M4 Strict task, pre-code-check has an unfenced Verdict: FAIL body line
+meta scope lines: guard_design_scope=strict 
+$ bin/fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/4242
+exit=1
+forge merge command issued: no
+stderr (guard/verify lines):
+error: guard readiness gate failed: pre-code-check.md has invalid or conflicting Verdict headers: ['PASS', 'FAIL']; inspect review-records.jsonl in the PR task home before retrying
+
+### M5 ordinary task, no scope, no readiness, no registry change
+meta scope lines: 
+$ bin/fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/4242
+exit=0
+forge merge command issued: yes
+stderr (guard/verify lines):
+review: PASS

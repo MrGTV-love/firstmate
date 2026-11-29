@@ -1,0 +1,268 @@
+== A. Happy path and scope ==
+
+### A1 valid Strict record (callers/routes/states + decision_points) is ready (scope=strict)
+$ fm-guard-readiness.py check --auto --json ...
+exit=0
+{"ok":true,"in_scope":true,"reasons":[]}
+
+### A2 scope=strict but readiness.json missing (scope=strict)
+$ fm-guard-readiness.py check --auto --json ...
+exit=1
+{"ok":false,"in_scope":true,"reasons":["readiness.json unavailable or invalid: /Users/charlesabrooker/tmp/fm-r3-gate.mXOyR1/a2/rec/readiness.json"]}
+
+### A3 no scope, no readiness.json, no registry change -> out of scope (scope=<none>)
+$ fm-guard-readiness.py check --auto --json ...
+exit=0
+{"ok":true,"in_scope":false,"reasons":[]}
+
+### A4 no scope metadata, readiness.json present -> in scope and validated (scope=<none>)
+$ fm-guard-readiness.py check --auto --json ...
+exit=0
+{"ok":true,"in_scope":true,"reasons":[]}
+
+### A5 unknown scope token (scope=strictish)
+$ fm-guard-readiness.py check --auto --json ...
+exit=1
+{"ok":false,"in_scope":true,"reasons":["guard_design_scope has unrecognized value 'strictish'"]}
+
+== B. exempt-p12 zero-read short-circuit ==
+
+### B1 exempt-p12, record dir chmod 000, garbage readiness.json, repo dir does not exist (scope=exempt-p12)
+$ fm-guard-readiness.py check --auto --json ...
+exit=0
+{"ok":true,"in_scope":false,"reasons":[]}
+
+### B2 exempt-p12 under a Python audit hook: every open() of a record-dir path is logged
+exit=0
+{"schema":"fm-guard-readiness-result.v1","ok":true,"in_scope":false,"reasons":[],"plan_sha256":"","readiness_sha256":"","inputs_sha256":"27833c834c861ed80a5b90cc6069425732f987cd79806148ec5459cbae758c99","input_digests":{},"config_path":"/Users/charlesabrooker/tmp/fm-r3-gate.mXOyR1/b1/skill.md"}
+record-dir opens / subprocesses during exempt-p12 run: NONE
+
+### B3 exempt-p12 while the diff deletes the whole registry with a Strict guard (scope=exempt-p12)
+$ fm-guard-readiness.py check --auto --json ...
+exit=0
+{"ok":true,"in_scope":false,"reasons":[]}
+
+== C. case-plan.json strict JSON and inventories ==
+
+### C1-callers: case-plan.json callers is an empty list (scope=strict)
+$ fm-guard-readiness.py check --auto --json ...
+exit=1
+{"ok":false,"in_scope":true,"reasons":["case-plan.json callers must be a non-empty list of non-empty entries"]}
+
+### C2-callers: case-plan.json callers key missing (scope=strict)
+$ fm-guard-readiness.py check --auto --json ...
+exit=1
+{"ok":false,"in_scope":true,"reasons":["case-plan.json callers must be a non-empty list of non-empty entries"]}
+
+### C1-routes: case-plan.json routes is an empty list (scope=strict)
+$ fm-guard-readiness.py check --auto --json ...
+exit=1
+{"ok":false,"in_scope":true,"reasons":["case-plan.json routes must be a non-empty list of non-empty entries"]}
+
+### C2-routes: case-plan.json routes key missing (scope=strict)
+$ fm-guard-readiness.py check --auto --json ...
+exit=1
+{"ok":false,"in_scope":true,"reasons":["case-plan.json routes must be a non-empty list of non-empty entries"]}
+
+### C1-states: case-plan.json states is an empty list (scope=strict)
+$ fm-guard-readiness.py check --auto --json ...
+exit=1
+{"ok":false,"in_scope":true,"reasons":["case-plan.json states must be a non-empty list of non-empty entries"]}
+
+### C2-states: case-plan.json states key missing (scope=strict)
+$ fm-guard-readiness.py check --auto --json ...
+exit=1
+{"ok":false,"in_scope":true,"reasons":["case-plan.json states must be a non-empty list of non-empty entries"]}
+
+### C1-decision_points: case-plan.json decision_points is an empty list (scope=strict)
+$ fm-guard-readiness.py check --auto --json ...
+exit=1
+{"ok":false,"in_scope":true,"reasons":["case-plan.json decision_points must be a non-empty list","decision_point_faults[0] references undeclared decision_id 'D1'"]}
+
+### C2-decision_points: case-plan.json decision_points key missing (scope=strict)
+$ fm-guard-readiness.py check --auto --json ...
+exit=1
+{"ok":false,"in_scope":true,"reasons":["case-plan.json decision_points must be a non-empty list","decision_point_faults[0] references undeclared decision_id 'D1'"]}
+
+### C3 callers contains an empty string entry (scope=strict)
+$ fm-guard-readiness.py check --auto --json ...
+exit=1
+{"ok":false,"in_scope":true,"reasons":["case-plan.json callers must be a non-empty list of non-empty entries"]}
+
+### C4 duplicate JSON key in case-plan.json (scope=strict)
+$ fm-guard-readiness.py check --auto --json ...
+exit=1
+{"ok":false,"in_scope":true,"reasons":["case-plan.json unavailable or invalid: duplicate JSON object key 'callers'","case-plan.json invalid; cannot reconcile criteria_trace","case-plan.json invalid; cannot reconcile decision_point_faults"]}
+
+### C5 NaN constant (not RFC 8259) in case-plan.json (scope=strict)
+$ fm-guard-readiness.py check --auto --json ...
+exit=1
+{"ok":false,"in_scope":true,"reasons":["case-plan.json unavailable or invalid: non-standard JSON constant 'NaN' is not allowed","case-plan.json invalid; cannot reconcile criteria_trace","case-plan.json invalid; cannot reconcile decision_point_faults"]}
+
+### C6 trailing comma in case-plan.json (scope=strict)
+$ fm-guard-readiness.py check --auto --json ...
+exit=1
+{"ok":false,"in_scope":true,"reasons":["case-plan.json unavailable or invalid: Illegal trailing comma before end of object: line 1 column 28 (char 27)","case-plan.json invalid; cannot reconcile criteria_trace","case-plan.json invalid; cannot reconcile decision_point_faults"]}
+
+### C7 wrong case-plan schema (scope=strict)
+$ fm-guard-readiness.py check --auto --json ...
+exit=1
+{"ok":false,"in_scope":true,"reasons":["case-plan.json schema must be 'fm-case-plan.v1', got 'fm-case-plan.v0'","case-plan.json invalid; cannot reconcile criteria_trace","case-plan.json invalid; cannot reconcile decision_point_faults"]}
+
+### C8 case-plan.json edited after hashing (sha256 mismatch) (scope=strict)
+$ fm-guard-readiness.py check --auto --json ...
+exit=1
+{"ok":false,"in_scope":true,"reasons":["case-plan.sha256 does not match case-plan.json bytes","readiness.json plan_sha256 does not match case-plan.json","pre-code-check.md Plan-SHA256 header missing or does not match case-plan.json","case-plan.json callers must be a non-empty list of non-empty entries","case-plan.json routes must be a non-empty list of non-empty entries","case-plan.json states must be a non-empty list of non-empty entries","case-plan.json contract_criteria must be a non-empty list","case-plan.json required_cases must be a non-empty list","case-plan.json decision_points must be a non-empty list","decision_point_faults[0] references undeclared decision_id 'D1'"]}
+
+### C9 case-plan.json is a symlink (scope=strict)
+$ fm-guard-readiness.py check --auto --json ...
+exit=1
+{"ok":false,"in_scope":true,"reasons":["case-plan.json unavailable or invalid: /Users/charlesabrooker/tmp/fm-r3-gate.mXOyR1/c9/rec/case-plan.json cannot be opened as a regular non-symlink file (Too many levels of symbolic links)","case-plan.json invalid; cannot reconcile criteria_trace","case-plan.json invalid; cannot reconcile decision_point_faults"]}
+
+== D. decision_point_faults ==
+
+### D1 decision fault result is fail (scope=strict)
+$ fm-guard-readiness.py check --auto --json ...
+exit=1
+{"ok":false,"in_scope":true,"reasons":["decision_point_faults[0] (D1) result is 'fail', must be 'pass'","decision_point_faults omits declared decision points: D1"]}
+
+### D2 decision fault branch is empty (scope=strict)
+$ fm-guard-readiness.py check --auto --json ...
+exit=1
+{"ok":false,"in_scope":true,"reasons":["decision_point_faults[0].branch must be a non-empty string","decision_point_faults omits declared decision points: D1"]}
+
+### D3 decision D1 has no fault row (scope=strict)
+$ fm-guard-readiness.py check --auto --json ...
+exit=1
+{"ok":false,"in_scope":true,"reasons":["readiness.json decision_point_faults must be a non-empty list"]}
+
+### D4 plan and fault both name bin/demo.py::no_such_fn, a symbol absent at head (scope=strict)
+$ fm-guard-readiness.py check --auto --json ...
+exit=1
+{"ok":false,"in_scope":true,"reasons":["decision 'D1' symbol 'no_such_fn' not found in 1dc3f21e294c:bin/demo.py","decision_point_faults omits declared decision points: D1"]}
+
+### D4b decision location in a file not modified in merge_base..head (scope=strict)
+$ fm-guard-readiness.py check --auto --json ...
+exit=1
+{"ok":false,"in_scope":true,"reasons":["decision 'D1' path 'README.md' is not added or modified in 235b9fa53534..1dc3f21e294c","decision_point_faults omits declared decision points: D1"]}
+
+### D5 criteria_trace result is not pass (scope=strict)
+$ fm-guard-readiness.py check --auto --json ...
+exit=1
+{"ok":false,"in_scope":true,"reasons":["criteria_trace[0] (C1/R1) result is 'skip', must be 'pass'","criteria_trace omits declared contract criteria: C1","criteria_trace omits declared required case rows: R1"]}
+
+== E. pre-code-check.md standalone verdict scan ==
+
+### E1 Verdict: FAIL only inside a backtick fence -> ready (scope=strict)
+$ fm-guard-readiness.py check --auto --json ...
+exit=0
+{"ok":true,"in_scope":true,"reasons":[]}
+
+### E2 VERDICT: BLOCKED only inside a tilde fence -> ready (scope=strict)
+$ fm-guard-readiness.py check --auto --json ...
+exit=0
+{"ok":true,"in_scope":true,"reasons":[]}
+
+### E3 unfenced standalone Verdict: FAIL in body (scope=strict)
+$ fm-guard-readiness.py check --auto --json ...
+exit=1
+{"ok":false,"in_scope":true,"reasons":["pre-code-check.md has invalid or conflicting Verdict headers: ['PASS', 'FAIL']"]}
+
+### E4 (observed edge) bullet-prefixed "- VERDICT: BLOCKED" line is not a standalone verdict line (scope=strict)
+$ fm-guard-readiness.py check --auto --json ...
+exit=0
+{"ok":true,"in_scope":true,"reasons":[]}
+
+### E5 unclosed fence in body (scope=strict)
+$ fm-guard-readiness.py check --auto --json ...
+exit=1
+{"ok":false,"in_scope":true,"reasons":["pre-code-check.md has an unclosed fenced code block"]}
+
+### E6 Verdict: FAIL right after a closed fence (scope=strict)
+$ fm-guard-readiness.py check --auto --json ...
+exit=1
+{"ok":false,"in_scope":true,"reasons":["pre-code-check.md has invalid or conflicting Verdict headers: ['PASS', 'FAIL']"]}
+
+### E7 header Verdict: FAIL (scope=strict)
+$ fm-guard-readiness.py check --auto --json ...
+exit=1
+{"ok":false,"in_scope":true,"reasons":["pre-code-check.md has invalid or conflicting Verdict headers: ['FAIL']"]}
+
+### E8 header VERDICT: BLOCKED (scope=strict)
+$ fm-guard-readiness.py check --auto --json ...
+exit=1
+{"ok":false,"in_scope":true,"reasons":["pre-code-check.md has invalid or conflicting Verdict headers: ['BLOCKED']"]}
+
+### E9 inline-code mention of Verdict: FAIL in prose -> ready (scope=strict)
+$ fm-guard-readiness.py check --auto --json ...
+exit=0
+{"ok":true,"in_scope":true,"reasons":[]}
+
+### E10 pre-code reviewer is same family as author (scope=strict)
+$ fm-guard-readiness.py check --auto --json ...
+exit=1
+{"ok":false,"in_scope":true,"reasons":["pre-code-check.md requires at least one known reviewer family outside all known author families"]}
+
+### E11 pre-code-check.md written after first commit, no late_plan (scope=strict)
+$ fm-guard-readiness.py check --auto --json ...
+exit=1
+{"ok":false,"in_scope":true,"reasons":["pre-code-check.md mtime (1700002000) is after earliest commit author time (1700001000); pre-code check must run before first implementation commit unless late_plan=true with late_reason and late_plan_disclosed=true in case-plan.json"]}
+
+== F. bindings ==
+
+### F1 readiness head_sha does not match head (scope=strict)
+$ fm-guard-readiness.py check --auto --json ...
+exit=1
+{"ok":false,"in_scope":true,"reasons":["readiness.json head_sha ('0000000000000000000000000000000000000000') does not match target head 1dc3f21e294cbf26cba313f99c7eb8bb23b164fb"]}
+
+### F2 readiness.json is a symlink (scope=strict)
+$ fm-guard-readiness.py check --auto --json ...
+exit=1
+{"ok":false,"in_scope":true,"reasons":["readiness.json unavailable or invalid: /Users/charlesabrooker/tmp/fm-r3-gate.mXOyR1/f2/rec/readiness.json cannot be opened as a regular non-symlink file (Too many levels of symbolic links)"]}
+
+== G. registry.json trigger ==
+
+### G1 routine sites/test/layer_note edit on irreversible guard -> out of scope (scope=<none>)
+$ fm-guard-readiness.py check --auto --json ...
+exit=0
+{"ok":true,"in_scope":false,"reasons":[]}
+
+### G2 remedy wording edit on irreversible guard -> Strict (scope=<none>)
+$ fm-guard-readiness.py check --auto --json ...
+exit=1
+{"ok":false,"in_scope":true,"reasons":["readiness.json unavailable or invalid: /Users/charlesabrooker/tmp/fm-r3-gate.mXOyR1/g2/rec/readiness.json"]}
+
+### G3 downgrade irreversible guard -> Strict (scope=<none>)
+$ fm-guard-readiness.py check --auto --json ...
+exit=1
+{"ok":false,"in_scope":true,"reasons":["readiness.json unavailable or invalid: /Users/charlesabrooker/tmp/fm-r3-gate.mXOyR1/g3/rec/readiness.json"]}
+
+### G4 add tier-A guard -> Strict (scope=<none>)
+$ fm-guard-readiness.py check --auto --json ...
+exit=1
+{"ok":false,"in_scope":true,"reasons":["readiness.json unavailable or invalid: /Users/charlesabrooker/tmp/fm-r3-gate.mXOyR1/g4/rec/readiness.json"]}
+
+### G5 whole-file registry deletion with Strict base -> Strict (scope=<none>)
+$ fm-guard-readiness.py check --auto --json ...
+exit=1
+{"ok":false,"in_scope":true,"reasons":["readiness.json unavailable or invalid: /Users/charlesabrooker/tmp/fm-r3-gate.mXOyR1/g5/rec/readiness.json"]}
+
+### G6 unparseable base registry -> fail closed (scope=<none>)
+$ fm-guard-readiness.py check --auto --json ...
+exit=1
+{"ok":false,"in_scope":true,"reasons":["base docs/guards/registry.json at merge-base could not be parsed as strict JSON"]}
+
+### G7 downgrade while scope=standard -> conflict (scope=standard)
+$ fm-guard-readiness.py check --auto --json ...
+exit=1
+{"ok":false,"in_scope":true,"reasons":["conflicting scope: guard_design_scope declares standard while diff adds, modifies, or deletes an irreversible or tier-A guard in docs/guards/registry.json"]}
+
+### G8 budget 1 -> true alongside a sites edit -> Strict (scope=<none>)
+$ fm-guard-readiness.py check --auto --json ...
+exit=1
+{"ok":false,"in_scope":true,"reasons":["readiness.json unavailable or invalid: /Users/charlesabrooker/tmp/fm-r3-gate.mXOyR1/g8/rec/readiness.json"]}
+
+### G9 edit to a reversible tier-C guard -> out of scope (scope=<none>)
+$ fm-guard-readiness.py check --auto --json ...
+exit=0
+{"ok":true,"in_scope":false,"reasons":[]}

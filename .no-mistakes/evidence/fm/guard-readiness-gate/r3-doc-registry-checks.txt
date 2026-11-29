@@ -1,0 +1,12 @@
+$ git diff --quiet 755f46082 HEAD -- bin/fm-pr-lib.sh  (755f46082 = main tip / PR base)
+byte-identical: exit 0
+blob base: fe946a8e7591dea4096ea2ee1dd82b7be97e0694
+blob head: fe946a8e7591dea4096ea2ee1dd82b7be97e0694
+
+$ bin/fm-doc-audience-check.sh
+fm-doc-audience-check: ok surfaces=159 local_links=1849
+exit=0
+
+$ bin/fm-guard-lint.sh | tail -1
+LINT_SUMMARY mode=enforce guards=199 violations=283 allowlisted=283 stale=0 shown=0 sites=1182
+exit=0
