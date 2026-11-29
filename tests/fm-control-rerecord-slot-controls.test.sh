@@ -182,6 +182,24 @@ PY
   rr_expect_write_keeps_the_crash S24-L15 published-recovered
   rr_ok S24 "L15 with the refusal suffix injected: --check claims write_would=reconcile-pending:<audit>;refuse:agent_not_proven_stopped while the write recovers the crash and exits 0 already recorded"
 }
+# The design expected R1b under S7 to reach the post-publish adoption check; the rebind's own digest binding
+# (fm_slot_rerecord_binding_ok, which also reads the manifest bytes) refuses it first. Either way it is not an S7 result.
+test_S7_R1b_defense_in_depth() {
+  local out rc where
+  rr_setup_R1b S7-R1b
+  rr_shim_allow fm_slot_rerecord_inputs_unchanged
+  cp "$RR_META" "$RR_DIR/prior.meta"
+  out=$(rr_write); rc=$?
+  [ "$rc" != 0 ] && [ "$(rr_sha "$RR_META")" = "$(rr_sha "$RR_DIR/prior.meta")" ] \
+    || fail "S7/R1b: expected a refusal that leaves the prior record"$'\n'"$out"
+  case "$out" in
+    *'refused: manifest_sha_mismatch'*) where="the rebind's digest binding refused manifest_sha_mismatch before publish (audit $(rr_results))" ;;
+    *'refused: adopt_postcheck_failed'*) where="the post-publish adoption check refused and rolled back (audit $(rr_results))" ;;
+    *) fail "S7/R1b: an unexpected refusal"$'\n'"$out" ;;
+  esac
+  rr_record S7-R1b observation "R1b under S7: $where; defense in depth, not an S7 result"
+  rr_pass S7-R1b "S7-R1b: defense-in-depth observation recorded"
+}
 # The r9 once-check controls: S20, S22 and S7/R1b each end through the once-check, so a planted duplicate fails them.
 test_S25_once_check_fails_S20_S22_and_S7_R1b() {
   rr_once_control test_S7_R1b_defense_in_depth S25-S7-R1b
@@ -258,6 +276,7 @@ test_SF4_owner_reread_alone_refuses
 test_SF4o_control_owner_reread
 test_S23_check_pending_noop_claim
 test_S24_check_pending_refusal_suffix
+test_S7_R1b_defense_in_depth
 test_S25_once_check_fails_S20_S22_and_S7_R1b
 test_H9f_core_filemode_and_ignore_submodules_do_not_bypass_scope_checks
 test_H9g_a_worktree_side_rename_strands_its_old_path

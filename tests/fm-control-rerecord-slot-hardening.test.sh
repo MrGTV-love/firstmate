@@ -568,24 +568,6 @@ test_S7_inputs_unchanged() {
   ! grep -qx 'x_note=1' "$RR_META" || fail "S7/R4: the appended line survived"
   rr_ok S7 "R1a: base M1 published while the fixture's merge-base is $mb and docs.txt is uncovered; R4: the appended line is gone"
 }
-# The design expected R1b under S7 to reach the post-publish adoption check; the rebind's own digest binding
-# (fm_slot_rerecord_binding_ok, which also reads the manifest bytes) refuses it first. Either way it is not an S7 result.
-test_S7_R1b_defense_in_depth() {
-  local out rc where
-  rr_setup_R1b S7-R1b
-  rr_shim_allow fm_slot_rerecord_inputs_unchanged
-  cp "$RR_META" "$RR_DIR/prior.meta"
-  out=$(rr_write); rc=$?
-  [ "$rc" != 0 ] && [ "$(rr_sha "$RR_META")" = "$(rr_sha "$RR_DIR/prior.meta")" ] \
-    || fail "S7/R1b: expected a refusal that leaves the prior record"$'\n'"$out"
-  case "$out" in
-    *'refused: manifest_sha_mismatch'*) where="the rebind's digest binding refused manifest_sha_mismatch before publish (audit $(rr_results))" ;;
-    *'refused: adopt_postcheck_failed'*) where="the post-publish adoption check refused and rolled back (audit $(rr_results))" ;;
-    *) fail "S7/R1b: an unexpected refusal"$'\n'"$out" ;;
-  esac
-  rr_record S7-R1b observation "R1b under S7: $where; defense in depth, not an S7 result"
-  rr_pass S7-R1b "S7-R1b: defense-in-depth observation recorded"
-}
 test_S8_rollback() {
   local out rc p
   rr_setup_R2 S8-R2; rr_rollback_noop; cp "$RR_META" "$RR_DIR/prior.meta"
@@ -728,7 +710,6 @@ test_S4_scope_verdict
 test_S5_prove_stopped
 test_S6_binding
 test_S7_inputs_unchanged
-test_S7_R1b_defense_in_depth
 test_S8_rollback
 test_S9_precheck
 test_S10_authorized
