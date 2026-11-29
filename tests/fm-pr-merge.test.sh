@@ -3813,6 +3813,13 @@ SH
     expect_code 0 "$(auto_calls "$case_dir")" "unsearchable implicit DoD parent dir must hold pack (0 readers)"
     case $(auto_state "$case_dir") in "held: review pack not built: contract source missing:"*"dod/task-x1.md is unreadable"*) ;;
       *) fail "expected unsearchable implicit DoD parent hold, got: $(auto_state "$case_dir")" ;; esac
+
+    # Regular file at optional data/dod (NotADirectoryError) leaves valid inline DoD accepted (Review 8 P2).
+    case_dir=$(auto_case gr-file-at-dod-parent)
+    cfg="$case_dir/guard-cfg.md"; printf '# cfg\n' > "$cfg"
+    printf 'not a dir\n' > "$case_dir/home/data/dod"
+    FM_GUARD_READINESS_CONFIG="$cfg" auto_step "$case_dir"; auto_wait "$case_dir"
+    expect_code 1 "$(auto_calls "$case_dir")" "regular file at optional data/dod must not break inline DoD dispatch"
   fi
 
   # Registered-PR metadata parser (bin/fm-pr-lib.sh) accepts spawn-time guard_design_scope= recorded before pr= (pre-PR allowlist untouched).

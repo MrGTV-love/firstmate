@@ -800,7 +800,7 @@ def contract_text_with_brief(home, task):
     for name, path in sources:
         try:
             os.lstat(str(path))
-        except FileNotFoundError:
+        except (FileNotFoundError, NotADirectoryError):
             if name.startswith("DoD file "):
                 absent.append(name)
             continue

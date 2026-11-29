@@ -1524,6 +1524,42 @@ PY2
   expect_code 1 "$rc" "R15(b4b): symlinked data parent must still reconcile originating strict scope: $out"
   expect_not_qualified "$out" "conflicting guard_design_scope" "R15(b4b)"
 
+  # R15(b4c): combined symlink + `..` + symlinked `data` parent (`x/link/../data/t`) STILL reconciles real Strict origin (Review 8 P1).
+  case_dir=$(make_case r15-cross-home-symlink-dotdot-data)
+  cfg="$case_dir/guard-cfg.md"
+  printf '# cfg\n' > "$cfg"
+  sed -i.bak 's/^kind=ship$/kind=scout/' "$case_dir/home/state/task-x1.meta"
+  mkdir -p "$case_dir/x/origin/sub" "$case_dir/x/origin/state" "$case_dir/x/storage/task-orig"
+  ln -s "$case_dir/x/origin/sub" "$case_dir/x/link"
+  ln -s "$case_dir/x/storage" "$case_dir/x/origin/data"
+  printf 'guard_design_scope=strict\n' > "$case_dir/x/origin/state/task-orig.meta"
+  printf 'readiness_dir=%s\n' "$case_dir/x/link/../data/task-orig" >> "$case_dir/home/state/task-x1.meta"
+  printf 'guard_design_scope=standard\n' >> "$case_dir/home/state/task-x1.meta"
+  record_review "$case_dir" "$HEAD1" PASS sonnet '{"ship":["gpt-5.1"]}' >/dev/null || fail "record PASS"
+  rc=0
+  out=$(FM_GUARD_READINESS_CONFIG="$cfg" run_verify "$case_dir" "$HEAD1" --json) || rc=$?
+  expect_code 1 "$rc" "R15(b4c): combined symlink + .. + symlinked data parent must still refuse Strict/Standard conflict: $out"
+  expect_not_qualified "$out" "conflicting guard_design_scope" "R15(b4c)"
+
+  # R15(b5b): blank conflicting guard_design_scope= entry in origin MUST refuse instead of conferring exemption (Review 8 P1).
+  case_dir=$(make_case r15-cross-home-blank-scope-conflict)
+  cfg="$case_dir/guard-cfg.md"
+  printf '# cfg\n' > "$cfg"
+  mkdir -p "$case_dir/wt/docs/guards"
+  printf '{"schema_version":1,"guards":[{"id":"g-blank-conflict","tier":"A","harm":"irreversible"}]}\n' > "$case_dir/wt/docs/guards/registry.json"
+  git -C "$case_dir/wt" add docs/guards/registry.json
+  git -C "$case_dir/wt" -c user.name='Firstmate Tests' -c user.email='tests@example.invalid' commit -q -m 'add strict guard'
+  base_head=$(git -C "$case_dir/wt" rev-parse HEAD)
+  sed -i.bak 's/^kind=ship$/kind=scout/' "$case_dir/home/state/task-x1.meta"
+  mkdir -p "$case_dir/origin-home/data/task-blank" "$case_dir/origin-home/state"
+  printf 'guard_design_scope=exempt-p12\nguard_design_scope=\npr=%s\n' "$URL" > "$case_dir/origin-home/state/task-blank.meta"
+  printf 'readiness_dir=%s\n' "$case_dir/origin-home/data/task-blank" >> "$case_dir/home/state/task-x1.meta"
+  record_review "$case_dir" "$base_head" PASS sonnet '{"ship":["gpt-5.1"]}' >/dev/null || fail "record PASS"
+  rc=0
+  out=$(FM_GUARD_READINESS_CONFIG="$cfg" run_verify "$case_dir" "$base_head" --json) || rc=$?
+  expect_code 1 "$rc" "R15(b5b): blank conflicting guard_design_scope= must refuse: $out"
+  expect_not_qualified "$out" "conflicting guard_design_scope" "R15(b5b)"
+
   # R15(b5): unrelated origin task (or duplicate contradictory pr= fields) declaring exempt-p12 CANNOT grant exemption (Review 6/7 P1).
   case_dir=$(make_case r15-cross-home-unrelated-p12)
   cfg="$case_dir/guard-cfg.md"

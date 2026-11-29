@@ -417,8 +417,41 @@ def parse_pre_code_headers(pre_check_path, expected_plan_sha, design_path, check
     except (OSError, UnicodeError) as exc:
         return [f"pre-code-check.md unavailable: {exc}"], [], None
 
+    def leading_indent_cols(s):
+        col = 0
+        for ch in s:
+            if ch == " ":
+                col += 1
+            elif ch == "\t":
+                col += 4 - (col % 4)
+            else:
+                break
+        return col
+
+    def list_marker_content_col(s):
+        """Return content column if line begins a CommonMark list item at < 4 indent, else None."""
+        col = 0
+        pos = 0
+        n = len(s)
+        while pos < n and s[pos] in (" ", "\t"):
+            col += 1 if s[pos] == " " else (4 - (col % 4))
+            pos += 1
+        if pos >= n:
+            return None
+        rest = s[pos:]
+        lm = re.match(r"^(?:[-+*]|\d{1,9}[.)])(?:([ \t]+)|$)", rest)
+        if not lm:
+            return None
+        marker_end = pos + len(lm.group(0))
+        c = col
+        for ch in s[pos:marker_end]:
+            c += (4 - (c % 4)) if ch == "\t" else 1
+        if not lm.group(1):
+            c += 1
+        return col, c
+
     header_re = re.compile(r"^\s*(Model|Verdict|Plan-SHA256|Design-SHA256):\s*(.+?)\s*$", re.IGNORECASE)
-    heading_re = re.compile(r"^[ ]{0,3}#{1,6}[ \t]+\S")
+    heading_re = re.compile(r"^[ ]{0,3}#{1,6}(?:[ \t]+.*|[ \t]*)$")
     body_verdict_re = re.compile(r"^Verdict:\s*(.+?)\s*$", re.IGNORECASE)
     bt_fence_open_re = re.compile(r"^[ ]{0,3}(`{3,})[^`]*$")
     tilde_fence_open_re = re.compile(r"^[ ]{0,3}(~{3,}).*$")
@@ -428,8 +461,8 @@ def parse_pre_code_headers(pre_check_path, expected_plan_sha, design_path, check
     started = False
     ended_on_blank = False
     # Parse only the leading unfenced header block (allowing leading blank lines or Markdown ATX
-    # headings before the first header, never fences or arbitrary prose); stop on the first blank
-    # or non-header line once headers begin.
+    # headings before the first header, never fences, arbitrary prose, or a 4-column indented code
+    # block as the first header line); stop on the first blank or non-header line once headers begin.
     while idx < len(lines):
         raw_line = lines[idx]
         s = raw_line.strip()
@@ -440,6 +473,9 @@ def parse_pre_code_headers(pre_check_path, expected_plan_sha, design_path, check
                 ended_on_blank = True
                 break
             continue
+        if not started and leading_indent_cols(raw_line) >= 4:
+            body_start = idx
+            break
         if not started and heading_re.match(raw_line):
             idx += 1
             continue
@@ -458,36 +494,59 @@ def parse_pre_code_headers(pre_check_path, expected_plan_sha, design_path, check
             plan_shas.append(val.lower())
         elif key == "design-sha256":
             design_shas.append(val.lower())
-    # Scan all remaining unfenced lines (excluding genuine CommonMark indented code blocks
-    # that begin after a blank line, while still catching indented paragraph continuations)
-    # for any conflicting or failing Verdict: line.
+    # Scan all remaining unfenced lines for conflicting/failing Verdict: declarations,
+    # respecting CommonMark fenced code blocks, ATX headings, list-container indentation,
+    # and genuine 4-column indented code blocks (including space+tab column expansion).
     fence_char, fence_len = None, 0
-    prev_blank = ended_on_blank
+    can_start_indented_code = ended_on_blank
     in_indented_code = False
+    list_stack = []  # stack of content columns for active list containers
     for line in lines[body_start:]:
         if fence_char is None:
             if not line.strip():
-                prev_blank = True
+                can_start_indented_code = True
                 in_indented_code = False
                 continue
-            is_indented = line.startswith("    ") or line.startswith("\t")
-            if is_indented and (prev_blank or in_indented_code):
+            indent_col = leading_indent_cols(line)
+            # Pop list containers whose content column exceeds this non-blank line's indentation.
+            while list_stack and indent_col < list_stack[-1]:
+                list_stack.pop()
+            base_col = list_stack[-1] if list_stack else 0
+            if indent_col >= base_col + 4 and (can_start_indented_code or in_indented_code):
                 in_indented_code = True
-                prev_blank = False
+                can_start_indented_code = False
                 continue
             in_indented_code = False
-            fm = bt_fence_open_re.match(line) or tilde_fence_open_re.match(line)
-            if fm:
-                fence_char = fm.group(1)[0]
-                fence_len = len(fm.group(1))
-                prev_blank = False
-                continue
-            prev_blank = False
+            # Strip active list-container indent prefix for block-construct matching.
+            unindented = line.lstrip(" \t")
+            rel_indent = indent_col - base_col
+            if rel_indent < 4:
+                lm = list_marker_content_col(line)
+                if lm is not None and lm[0] - base_col < 4:
+                    list_stack.append(lm[1])
+                    can_start_indented_code = False
+                    # Check inline text after list marker in case a Verdict: starts on the marker line.
+                    after_marker = re.sub(r"^[ \t]*(?:[-+*]|\d{1,9}[.)])[ \t]*", "", line)
+                    vm = body_verdict_re.match(after_marker.strip())
+                    if vm:
+                        body_verdicts.append(vm.group(1).strip().upper())
+                    continue
+                if heading_re.match(" " * rel_indent + unindented):
+                    list_stack.clear()
+                    can_start_indented_code = True
+                    continue
+                fm = bt_fence_open_re.match(" " * rel_indent + unindented) or tilde_fence_open_re.match(" " * rel_indent + unindented)
+                if fm:
+                    fence_char = fm.group(1)[0]
+                    fence_len = len(fm.group(1))
+                    can_start_indented_code = False
+                    continue
+            can_start_indented_code = False
         else:
             close_re = re.compile(rf"^[ ]{{0,3}}{re.escape(fence_char)}{{{fence_len},}}[ \t]*$")
             if close_re.match(line):
                 fence_char, fence_len = None, 0
-                prev_blank = False
+                can_start_indented_code = True
             continue
         vm = body_verdict_re.match(line.strip())
         if vm:

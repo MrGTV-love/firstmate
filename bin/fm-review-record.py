@@ -650,23 +650,37 @@ def check_readiness_for_verify(home, task, base, read_head, derived_families, pr
         rdir = Path(explicit_dir)
         if not rdir.is_absolute() or rdir.is_symlink() or not rdir.is_dir():
             raise VerificationError(f"guard readiness gate failed: readiness_dir {explicit_dir!r} must be an existing absolute non-symlink directory")
-        # Check BOTH the normalized lexical layout (resolving `..` without dropping a
-        # symlinked `data` parent) and the resolved physical layout so neither `..`
-        # spelling nor a symlinked `data` directory can hide originating Strict metadata.
+        # Resolve readiness_dir step-by-step matching POSIX kernel symlink + `..` traversal
+        # so we identify the exact parent directory BEFORE dereferencing a symlinked `data`
+        # parent (without inventing nonexistent lexical candidates from `symlink/..`), AND
+        # also check the fully resolved physical layout.
         try:
             rdir_real = rdir.resolve(strict=True)
         except OSError as exc:
             raise VerificationError(f"guard readiness gate failed: readiness_dir {explicit_dir!r} cannot be resolved ({exc})") from exc
-        rdir_norm = Path(os.path.normpath(str(rdir)))
+        parts = [c for c in rdir.parts[1:] if c and c != "."]
+        cur = Path(rdir.anchor)
+        for i, comp in enumerate(parts):
+            if comp == "..":
+                cur = cur.resolve(strict=True).parent
+            else:
+                if i < len(parts) - 1 and cur != Path(rdir.anchor) and cur.is_symlink():
+                    cur = cur.resolve(strict=True)
+                cur = cur / comp
+        # At this point, `cur` has resolved all intermediate symlinks and `..` segments
+        # up through `cur.parent.parent`, preserving `cur.parent` if `cur.parent` is a
+        # symlink named `data` (e.g., `x/link/../data/t` where `x/link -> x/origin/sub`
+        # and `x/origin/data -> x/storage` yields `cur.parent = x/origin/data`!).
         origin_candidates = []
         seen_candidates = set()
-        for cand_rdir in (rdir_norm, rdir_real):
+        for cand_rdir in (cur, rdir_real):
             if cand_rdir.parent.name == "data":
                 om = cand_rdir.parent.parent / "state" / f"{cand_rdir.name}.meta"
                 om_key = os.path.normpath(str(om))
                 if om_key not in seen_candidates:
                     seen_candidates.add(om_key)
                     origin_candidates.append(om)
+        inherited_non_strict = None
         for origin_meta in origin_candidates:
             try:
                 om_st = os.lstat(str(origin_meta))
@@ -687,19 +701,18 @@ def check_readiness_for_verify(home, task, base, read_head, derived_families, pr
                     continue
                 k, v = raw_line.split("=", 1)
                 if k == "guard_design_scope":
-                    sv = v.strip().lower()
-                    if sv:
-                        origin_scopes.append(sv)
+                    origin_scopes.append(v.strip().lower())
                 elif k == "pr":
                     origin_prs.append(v.strip())
             if not origin_scopes:
                 continue
-            for sv in origin_scopes:
-                if sv not in ("strict", "standard", "exempt-p12"):
-                    raise VerificationError(f"guard readiness gate failed: originating guard_design_scope has unrecognized value {sv!r}")
             if len(set(origin_scopes)) > 1:
                 raise VerificationError(f"guard readiness gate failed: originating task metadata {origin_meta} has conflicting guard_design_scope entries")
             origin_scope = origin_scopes[0]
+            if not origin_scope:
+                continue
+            if origin_scope not in ("strict", "standard", "exempt-p12"):
+                raise VerificationError(f"guard readiness gate failed: originating guard_design_scope has unrecognized value {origin_scope!r}")
             if scope_meta:
                 landing_scope = scope_meta.lower()
                 if landing_scope != origin_scope:
@@ -709,10 +722,18 @@ def check_readiness_for_verify(home, task, base, read_head, derived_families, pr
             elif origin_scope == "strict":
                 # Originating Strict classification always propagates.
                 scope_meta = "strict"
+                inherited_non_strict = None
             elif pr and len(origin_prs) == 1 and origin_prs[0] == pr:
-                # Non-Strict exemptions/standard scopes inherit ONLY when originating
-                # metadata has unambiguous single-PR provenance matching this exact PR.
-                scope_meta = origin_scope
+                if inherited_non_strict is not None and inherited_non_strict != origin_scope:
+                    raise VerificationError(
+                        f"guard readiness gate failed: conflicting originating guard_design_scope ({inherited_non_strict!r} vs {origin_scope!r})"
+                    )
+                inherited_non_strict = origin_scope
+            else:
+                # Duplicate or mismatched PR provenance refuses inheriting a non-Strict exemption.
+                inherited_non_strict = None
+        if not scope_meta and inherited_non_strict:
+            scope_meta = inherited_non_strict
     elif kind == "ship":
         data_root = Path(os.environ.get("FM_DATA_OVERRIDE") or home / "data")
         rdir = data_root / task

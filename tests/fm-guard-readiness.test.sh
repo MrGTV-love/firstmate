@@ -484,6 +484,39 @@ PY
   expect_code 1 "$rc" "indented paragraph continuation Verdict: FAIL must refuse"
   expect_refused "$out" "invalid or conflicting Verdict" "r7d8"
 
+  # R7(d9): all-4-space indented header (CommonMark code block) MUST refuse (Review 8 P1)
+  make_ready_fixture r7-all-indented-header
+  python3 - "$REC/pre-code-check.md" <<'PY'
+import sys
+p = sys.argv[1]
+lines = open(p).read().splitlines()
+open(p, "w").write("\n".join("    " + l if l.strip() else l for l in lines) + "\n")
+PY
+  set_mtime "$REC/pre-code-check.md" 1700000600
+  rc=0; out=$(run_gate --auto) || rc=$?
+  expect_code 1 "$rc" "4-space indented code-block header must refuse"
+  expect_refused "$out" "missing Model: header" "r7d9"
+
+  # R7(d10): list-item paragraph continuation Verdict: FAIL MUST refuse (Review 8 P1)
+  make_ready_fixture r7-list-continuation-fail
+  printf '\n- Analysis:\n\n    Summary:\n    Verdict: FAIL\n' >> "$REC/pre-code-check.md"
+  set_mtime "$REC/pre-code-check.md" 1700000600
+  rc=0; out=$(run_gate --auto) || rc=$?
+  expect_code 1 "$rc" "indented paragraph inside list item with Verdict: FAIL must refuse"
+  expect_refused "$out" "invalid or conflicting Verdict" "r7d10"
+
+  # R7(d11): heading-preceded indented code block and space+tab indented code block both pass (Review 8 P2)
+  make_ready_fixture r7-heading-and-spacetab-code
+  python3 - "$REC/pre-code-check.md" <<'PY'
+import sys
+p = sys.argv[1]
+with open(p, "a") as f:
+    f.write("\n## Example\n    Verdict: FAIL\n\n \tVerdict: FAIL\n")
+PY
+  set_mtime "$REC/pre-code-check.md" 1700000600
+  rc=0; out=$(run_gate --auto) || rc=$?
+  expect_code 0 "$rc" "heading-preceded and space+tab indented code examples must pass: $out"
+
   # R7(e): stale Design-SHA256 refuses
   make_ready_fixture r7-stale-design
   printf '\nmore design detail\n' >> "$REC/design.md"
