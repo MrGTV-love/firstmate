@@ -847,9 +847,8 @@ test_partition_checks_judge_loss_and_duplication() {
 # defines is registered by that file, and no case is registered by two groups.
 test_teardown_groups_register_each_case_once() {
   assert_partition_exact teardown array teardown_test_cases '' \
-    fm-teardown fm-teardown-pool fm-teardown-pool-nested \
-    fm-teardown-cleanup fm-teardown-docker fm-teardown-retained fm-teardown-closeout \
-    fm-teardown-real-treehouse
+    fm-teardown fm-teardown-pipeline fm-teardown-locks fm-teardown-bundle fm-teardown-bundle-sweep fm-teardown-pool fm-teardown-pool-pending fm-teardown-pool-rerun fm-teardown-pool-nested \
+    fm-teardown-cleanup fm-teardown-docker fm-teardown-retained fm-teardown-closeout fm-teardown-kept-helper fm-teardown-kept-e2e fm-teardown-real-treehouse
   pass "the teardown groups are a duplicate-free cover, each case registered by the file that defines it"
 }
 
@@ -858,7 +857,7 @@ test_teardown_groups_register_each_case_once() {
 # landing and cleanup paths the former single file carried.
 test_teardown_groups_share_helper_and_stay_selectable() {
   local tmp repo listed listed_alone family script group helper lock_helper
-  local -a groups=(fm-teardown fm-teardown-pool fm-teardown-pool-nested fm-teardown-cleanup fm-teardown-docker fm-teardown-retained fm-teardown-closeout fm-teardown-real-treehouse)
+  local -a groups=(fm-teardown fm-teardown-pipeline fm-teardown-locks fm-teardown-bundle fm-teardown-bundle-sweep fm-teardown-pool fm-teardown-pool-pending fm-teardown-pool-rerun fm-teardown-pool-nested fm-teardown-cleanup fm-teardown-docker fm-teardown-retained fm-teardown-closeout fm-teardown-kept-helper fm-teardown-kept-e2e fm-teardown-real-treehouse)
   helper=fm-teardown-helpers
   helper=$helper.sh
   lock_helper=git-lock-helpers
@@ -3492,7 +3491,7 @@ test_aggregate_json
 # group file defines is registered by that file or run as a command from another
 # line of it (the omp adoption cases), and no case is registered by two groups.
 test_control_relaunch_groups_partition_one_inventory() {
-  assert_partition_exact control-relaunch array-nested control_relaunch_test_cases '' fm-control-relaunch fm-control-relaunch-recovery fm-control-relaunch-backends fm-control-relaunch-adopt fm-control-relaunch-provision fm-disk-floor-relaunch fm-control-rerecord-slot
+  assert_partition_exact control-relaunch array-nested control_relaunch_test_cases '' fm-control-relaunch fm-control-relaunch-recovery fm-control-relaunch-backends fm-control-relaunch-adopt fm-control-relaunch-provision fm-disk-floor-relaunch fm-control-rerecord-slot fm-control-rerecord-slot-holds fm-control-rerecord-slot-seam
   pass "the control-relaunch groups are a duplicate-free cover, each case registered by the file that defines it"
 }
 
@@ -3502,7 +3501,7 @@ test_control_relaunch_groups_partition_one_inventory() {
 # call must name a defined case, so a case moved between them is fine and a case
 # called by none (or twice) is not.
 test_watch_triage_waits_groups_partition_one_inventory() {
-  assert_partition_exact watch-triage calls '' fm-watch-triage-helpers.sh fm-watch-triage fm-watch-triage-waits fm-watch-triage-waits-declared fm-watch-triage-waits-pauses fm-watch-triage-waits-away
+  assert_partition_exact watch-triage calls '' fm-watch-triage-helpers.sh fm-watch-triage fm-watch-triage-waits fm-watch-triage-waits-declared fm-watch-triage-waits-wedge fm-watch-triage-waits-pauses fm-watch-triage-waits-away
   pass "the watch-triage scripts call each helper-defined case exactly once"
 }
 
@@ -3510,7 +3509,7 @@ test_watch_triage_waits_groups_partition_one_inventory() {
 test_split_suites_stay_selectable_in_their_families() {
   local watcher backend group script listed
   local -a control_groups=(fm-control-relaunch fm-control-relaunch-recovery fm-control-relaunch-backends)
-  local -a waits_groups=(fm-watch-triage-waits fm-watch-triage-waits-declared fm-watch-triage-waits-pauses fm-watch-triage-waits-away)
+  local -a waits_groups=(fm-watch-triage-waits fm-watch-triage-waits-declared fm-watch-triage-waits-wedge fm-watch-triage-waits-pauses fm-watch-triage-waits-away)
   watcher=$("$RUNNER" --list --family watcher-wake-lock)
   backend=$("$RUNNER" --list --family backend-dispatch)
   for group in "${waits_groups[@]}"; do

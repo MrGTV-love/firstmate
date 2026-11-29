@@ -201,15 +201,16 @@ case "\${1:-}" in list-windows) if [ -f "$1/pane-rows" ]; then cut -f1 "$1/pane-
 SH
 }
 
-make_case() {
-  local name=$1 case_dir fakebin
-  case_dir="$TMP_ROOT/$name"
-  fakebin="$case_dir/fakebin"
-  mkdir -p "$case_dir/state" "$case_dir/config" "$case_dir/data" "$case_dir/primary-home" "$fakebin"
-  # Keep the runtime code boundary beside task targets, even when TMPDIR is
-  # inside the source checkout; commands still come from the real source bin.
-  mkdir -p "$case_dir/code-root"
-  ln -s "$ROOT/bin" "$case_dir/code-root/bin"
+# Build one reusable baseline template (static fakebin stubs + seeded origin.git
+# + cloned project) once per test invocation so every make_case call copies it
+# instead of spawning 6 redundant git subprocesses per case.
+ensure_case_template() {
+  local tpl="$TMP_ROOT/_case_template" build fakebin
+  [ -f "$tpl/.ready" ] && return 0
+  build="$TMP_ROOT/_case_template.build.$$"
+  fakebin="$build/fakebin"
+  rm -rf "$build"
+  mkdir -p "$fakebin"
 
   # Mocks for the post-check teardown steps. Refuse logic exits before these
   # run; the ALLOW cases need them so the script can complete cleanly.
@@ -218,17 +219,7 @@ make_case() {
 # `treehouse return --force <wt>`: succeed silently.
 exit 0
 SH
-  # tmux kill-window etc. succeed silently. Teardown's process ownership proof
-  # anchors on the task pane's shell, the only pane of the recorded window (see
-  # fake_tmux_head). The case's pane-pid file is by default this test runner's
-  # own shell, the parent of every teardown_fixture_start process, so those
-  # fixtures are the task's leaks. Ownership cases point it elsewhere.
-  cat > "$fakebin/tmux" <<SH
-$(fake_tmux_head "$case_dir")
-exit 0
-SH
-  printf '%s\n' "$$" > "$case_dir/pane-pid"
-  add_gh_no_pr "$case_dir"
+  add_gh_no_pr "$build"
   # Default hermetic no-mistakes stub: `axi status` answers FM_FAKE_AXI_STATUS
   # verbatim (empty by default, i.e. no active run - the pre-teardown run-abort
   # step is then a no-op), `axi abort` appends one line to
@@ -321,23 +312,55 @@ case "${1:-}" in
 esac
 exit 0
 SH
-  chmod +x "$fakebin/treehouse" "$fakebin/tmux" "$fakebin/gh-axi" "$fakebin/gh" "$fakebin/no-mistakes"
+  chmod +x "$fakebin/treehouse" "$fakebin/gh-axi" "$fakebin/gh" "$fakebin/no-mistakes"
   # Teardown now asks Docker which stacks the task owns. Shadow the host's real
   # Docker with the fixture-store fake (empty by default) so no case reaches it.
   fm_fake_docker "$fakebin"
 
   # Bare origin so the clone has an `origin` remote and origin/HEAD.
-  git init -q --bare "$case_dir/origin.git"
-  git -C "$case_dir/origin.git" symbolic-ref HEAD refs/heads/main
+  git init -q --bare "$build/origin.git"
+  git -C "$build/origin.git" symbolic-ref HEAD refs/heads/main
   # Seed origin with one commit BEFORE cloning so the clone is not empty.
-  git clone -q "$case_dir/origin.git" "$case_dir/_seed" 2>/dev/null
-  git -C "$case_dir/_seed" -c user.email=t@t -c user.name=t \
+  git clone -q "$build/origin.git" "$build/_seed" 2>/dev/null
+  git -C "$build/_seed" -c user.email=t@t -c user.name=t \
     commit -q --allow-empty -m "origin baseline"
-  git -C "$case_dir/_seed" push -q origin main
-  rm -rf "$case_dir/_seed"
+  git -C "$build/_seed" push -q origin main
+  rm -rf "$build/_seed"
   # Clone as the project; give it a `main` branch and an origin/HEAD.
-  git clone -q "$case_dir/origin.git" "$case_dir/project"
-  git -C "$case_dir/project" remote set-head origin main 2>/dev/null || true
+  git clone -q "$build/origin.git" "$build/project"
+  git -C "$build/project" remote set-head origin main 2>/dev/null || true
+  touch "$build/.ready"
+  if ! mv "$build" "$tpl" 2>/dev/null; then
+    rm -rf "$build"
+  fi
+}
+
+make_case() {
+  local name=$1 case_dir fakebin tpl
+  ensure_case_template
+  tpl="$TMP_ROOT/_case_template"
+  case_dir="$TMP_ROOT/$name"
+  fakebin="$case_dir/fakebin"
+  mkdir -p "$case_dir/state" "$case_dir/config" "$case_dir/data" "$case_dir/primary-home" "$case_dir/code-root"
+  # Keep the runtime code boundary beside task targets, even when TMPDIR is
+  # inside the source checkout; commands still come from the real source bin.
+  ln -s "$ROOT/bin" "$case_dir/code-root/bin"
+  cp -R "$tpl/fakebin" "$fakebin"
+  # tmux kill-window etc. succeed silently. Teardown's process ownership proof
+  # anchors on the task pane's shell, the only pane of the recorded window (see
+  # fake_tmux_head). The case's pane-pid file is by default this test runner's
+  # own shell, the parent of every teardown_fixture_start process, so those
+  # fixtures are the task's leaks. Ownership cases point it elsewhere.
+  cat > "$fakebin/tmux" <<SH
+$(fake_tmux_head "$case_dir")
+exit 0
+SH
+  chmod +x "$fakebin/tmux"
+  printf '%s\n' "$$" > "$case_dir/pane-pid"
+
+  cp -R "$tpl/origin.git" "$case_dir/origin.git"
+  cp -R "$tpl/project" "$case_dir/project"
+  git -C "$case_dir/project" remote set-url origin "$case_dir/origin.git"
   # Add a worktree on a fresh task branch; that branch is where the crewmate commits.
   git -C "$case_dir/project" worktree add -q -b fm/task-x1 "$case_dir/wt" main
 
@@ -3835,4 +3858,17 @@ RETAINED_INVENTORY=()
 kept_assert_lacks() {
   { [ -f "$2" ] && [ -r "$2" ]; } || fail "$3 (the file $2 to search is missing or unreadable)"
   ! grep -F -- "$1" "$2" >/dev/null || fail "$3"
+}
+
+kept_tree() {
+  [ -d "$1" ] || { echo "absent"; return 0; }
+  (cd "$1" && perl -MFile::Find -MDigest::SHA -e '
+    my @l;
+    find({ no_chdir => 1, wanted => sub {
+      my $p = $File::Find::name; return if $p eq ".";
+      if (-l $p) { push @l, "L $p " . unpack("H*", readlink $p) }
+      elsif (-f $p) { open(my $f, "<:raw", $p) or die; push @l, "F $p " . Digest::SHA->new(256)->addfile($f)->hexdigest }
+      elsif (-p $p) { push @l, "P $p" }
+    } }, ".");
+    print "$_\n" for sort @l;')
 }
