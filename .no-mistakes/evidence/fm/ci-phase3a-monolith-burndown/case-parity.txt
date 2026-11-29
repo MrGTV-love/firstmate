@@ -1,0 +1,33 @@
+  DUP-DEF fm_test_before_case fm-teardown-closeout
+== teardown: base test fns=263 invoked=263 (uniq 263) pass-calls=267 fail-calls=371
+   target test fns=263 invoked=263 (uniq 263) pass-calls=267 fail-calls=370
+   tests missing at target: none
+   invoked at base, not invoked at target: none
+   invoked at target, not invoked at base: none
+   invoked twice at target: none
+   functions whose body changed: ['decoded_backlog', 'kept_helper_dispose']
+   non-test fns gone: ['fm_test_before_case']
+== rerecord: base test fns=131 invoked=150 (uniq 150) pass-calls=7 fail-calls=284
+   target test fns=150 invoked=150 (uniq 150) pass-calls=2 fail-calls=234
+   tests missing at target: none
+   invoked at base, not invoked at target: none
+   invoked at target, not invoked at base: none
+   invoked twice at target: none
+   functions whose body changed: ['rr_setup_H14', 'rr_setup_N18', 'rr_signal_run']
+   non-test fns gone: ['rr_hook']
+== open-loops: base test fns=0 invoked=0 (uniq 0) pass-calls=5 fail-calls=0
+   target test fns=0 invoked=0 (uniq 0) pass-calls=5 fail-calls=0
+   tests missing at target: none
+   invoked at base, not invoked at target: none
+   invoked at target, not invoked at base: none
+   invoked twice at target: none
+   functions whose body changed: none
+   non-test fns gone: none
+== waits-declared: base test fns=0 invoked=17 (uniq 17) pass-calls=0 fail-calls=0
+   target test fns=0 invoked=17 (uniq 17) pass-calls=0 fail-calls=0
+   tests missing at target: none
+   invoked at base, not invoked at target: none
+   invoked at target, not invoked at base: none
+   invoked twice at target: none
+   functions whose body changed: none
+   non-test fns gone: none

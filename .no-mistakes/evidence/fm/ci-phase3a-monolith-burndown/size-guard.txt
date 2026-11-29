@@ -1,0 +1,47 @@
+== BASE (e3ee5d2b7) size guard ==
+fm-test-size-guard: tests/fm-control-rerecord-slot.test.sh: 2668 lines exceeds the 1000-line cap for new test files (split into focused suites <= 1000 lines)
+exit=1
+
+== TARGET (f9d28ab9e) size guard ==
+FM_TEST_SIZE_GUARD ok total=448 max_lines=1000 grandfathered=112
+exit=0
+
+== target line counts of new/split files ==
+     604 tests/fm-teardown-bundle-sweep.test.sh
+     792 tests/fm-teardown-bundle.test.sh
+    2199 tests/fm-teardown-cleanup.test.sh
+     716 tests/fm-teardown-closeout.test.sh
+    2240 tests/fm-teardown-docker.test.sh
+    1652 tests/fm-teardown-endpoint-safety.test.sh
+     839 tests/fm-teardown-kept-e2e.test.sh
+     868 tests/fm-teardown-kept-helper.test.sh
+     968 tests/fm-teardown-locks.test.sh
+     981 tests/fm-teardown-pipeline.test.sh
+    2810 tests/fm-teardown-pool-nested.test.sh
+     870 tests/fm-teardown-pool-ownership.test.sh
+     639 tests/fm-teardown-pool-pending.test.sh
+     614 tests/fm-teardown-pool-rerun.test.sh
+     932 tests/fm-teardown-pool.test.sh
+     631 tests/fm-teardown-real-treehouse.test.sh
+     769 tests/fm-teardown-reaper-ownership.test.sh
+     758 tests/fm-teardown-reaper-refusals.test.sh
+    1751 tests/fm-teardown-retained.test.sh
+    1035 tests/fm-teardown-scan-bounds.test.sh
+     839 tests/fm-teardown.test.sh
+     445 tests/fm-open-loops-batch.test.sh
+     689 tests/fm-open-loops-delivery.test.sh
+     817 tests/fm-open-loops-drain.test.sh
+     457 tests/fm-open-loops-episodes.test.sh
+     731 tests/fm-open-loops-inbox.test.sh
+     287 tests/fm-open-loops-silence.test.sh
+     436 tests/fm-open-loops-steer-result.test.sh
+    1957 tests/fm-open-loops.test.sh
+     464 tests/fm-control-rerecord-slot-holds.test.sh
+     691 tests/fm-control-rerecord-slot-seam.test.sh
+     703 tests/fm-control-rerecord-slot.test.sh
+      20 tests/fm-watch-triage-waits-declared.test.sh
+      18 tests/fm-watch-triage-waits-wedge.test.sh
+    3551 tests/fm-test-run.test.sh
+   34773 total
+
+budget entries: base=116 target=113

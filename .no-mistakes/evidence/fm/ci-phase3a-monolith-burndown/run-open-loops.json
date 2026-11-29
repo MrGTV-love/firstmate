@@ -1,0 +1,82 @@
+{
+  "families": [
+    {
+      "count": 6,
+      "duration_ms": 1711531,
+      "failed": 0,
+      "name": "pr-forge"
+    }
+  ],
+  "finished_at": "2026-11-29T18:08:59Z",
+  "run_id": "fm-test-run-1795975037518-75103",
+  "scripts": [
+    {
+      "cpu_ms": 114530,
+      "duration_ms": 168641,
+      "exit": 0,
+      "expected_gate_skip": "none",
+      "family": "pr-forge",
+      "gate_skip": false,
+      "gate_skip_reason": "",
+      "path": "tests/fm-open-loops-inbox.test.sh"
+    },
+    {
+      "cpu_ms": 183760,
+      "duration_ms": 254995,
+      "exit": 0,
+      "expected_gate_skip": "none",
+      "family": "pr-forge",
+      "gate_skip": false,
+      "gate_skip_reason": "",
+      "path": "tests/fm-open-loops-delivery.test.sh"
+    },
+    {
+      "cpu_ms": 67800,
+      "duration_ms": 101034,
+      "exit": 0,
+      "expected_gate_skip": "none",
+      "family": "pr-forge",
+      "gate_skip": false,
+      "gate_skip_reason": "",
+      "path": "tests/fm-open-loops-batch.test.sh"
+    },
+    {
+      "cpu_ms": 48540,
+      "duration_ms": 53982,
+      "exit": 0,
+      "expected_gate_skip": "none",
+      "family": "pr-forge",
+      "gate_skip": false,
+      "gate_skip_reason": "",
+      "path": "tests/fm-open-loops-silence.test.sh"
+    },
+    {
+      "cpu_ms": 314240,
+      "duration_ms": 433737,
+      "exit": 0,
+      "expected_gate_skip": "none",
+      "family": "pr-forge",
+      "gate_skip": false,
+      "gate_skip_reason": "",
+      "path": "tests/fm-open-loops-drain.test.sh"
+    },
+    {
+      "cpu_ms": 504750,
+      "duration_ms": 699142,
+      "exit": 0,
+      "expected_gate_skip": "none",
+      "family": "pr-forge",
+      "gate_skip": false,
+      "gate_skip_reason": "",
+      "path": "tests/fm-open-loops.test.sh"
+    }
+  ],
+  "selection": "scripts;jobs=4",
+  "started_at": "2026-11-29T17:57:17Z",
+  "summary": {
+    "duration_ms": 702074,
+    "failed": 0,
+    "skipped_gate": 0,
+    "total": 6
+  }
+}

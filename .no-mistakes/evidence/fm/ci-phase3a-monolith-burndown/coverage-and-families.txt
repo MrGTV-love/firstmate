@@ -1,0 +1,34 @@
+== --check-coverage ==
+FM_TEST_COVERAGE ok total=448 parallel=31 parallel_max_ms=3088788 parallel_imbalance_ms=26570 parallel_unhinted=0 parallel_jobs=3 parallel_effective_jobs=3 parallel_makespan_ms=1030514 parallel_budget_ms=1200000 family_parallel=172 family_parallel_shards=8 family_parallel_jobs=3 serial=226 serial_shards=14 serial_unhinted=6 serial_max_ms=1072838 serial_budget_ms=1200000 serial_indivisible_ms=1060488 herdr=19 herdr_shards=3
+bin/fm-test-run.sh --check-coverage  8.16s user 16.29s system 90% cpu 27.091 total
+exit=0
+
+== --list --family pr-forge (split files) ==
+tests/fm-open-loops-batch.test.sh
+tests/fm-open-loops-delivery.test.sh
+tests/fm-open-loops-drain.test.sh
+tests/fm-open-loops-episodes.test.sh
+tests/fm-open-loops-inbox.test.sh
+tests/fm-open-loops-silence.test.sh
+tests/fm-open-loops-steer-result.test.sh
+tests/fm-open-loops.test.sh
+tests/fm-teardown-bundle-sweep.test.sh
+tests/fm-teardown-bundle.test.sh
+tests/fm-teardown-cleanup.test.sh
+tests/fm-teardown-closeout.test.sh
+tests/fm-teardown-docker.test.sh
+tests/fm-teardown-kept-e2e.test.sh
+tests/fm-teardown-kept-helper.test.sh
+tests/fm-teardown-locks.test.sh
+tests/fm-teardown-pipeline.test.sh
+tests/fm-teardown-pool-nested.test.sh
+tests/fm-teardown-pool-pending.test.sh
+tests/fm-teardown-pool-rerun.test.sh
+tests/fm-teardown-pool.test.sh
+tests/fm-teardown-real-treehouse.test.sh
+tests/fm-teardown-retained.test.sh
+tests/fm-teardown.test.sh
+
+fm-watch-triage-waits-wedge -> 1
+fm-control-rerecord-slot-holds -> 1
+fm-control-rerecord-slot-seam -> 1

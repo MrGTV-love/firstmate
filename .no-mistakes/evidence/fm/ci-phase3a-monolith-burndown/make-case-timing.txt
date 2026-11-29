@@ -1,0 +1,4 @@
+base: 20 make_case calls in 6.51s (326 ms each)
+target: 20 make_case calls in 2.80s (140 ms each)
+base: 20 make_case calls in 7.15s (358 ms each)
+target: 20 make_case calls in 2.84s (142 ms each)

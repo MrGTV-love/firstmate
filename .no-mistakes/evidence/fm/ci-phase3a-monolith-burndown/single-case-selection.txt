@@ -1,0 +1,12 @@
+$ bash tests/fm-teardown-kept-helper.test.sh <first case>
+ok - a valid kept answer is recorded once with the answer and the state, closes around the unchanged copy, and is judged again on the next run without the driver
+bash tests/fm-teardown-kept-helper.test.sh $c  1.07s user 2.27s system 83% cpu 4.019 total
+exit=0
+
+$ bash tests/fm-teardown-pool-rerun.test.sh test_no_such_case
+Unknown test case: test_no_such_case (not defined by fm-teardown-pool-rerun.test.sh)
+exit=2
+
+$ bash tests/fm-control-rerecord-slot-seam.test.sh test_no_such_case
+Unknown test case: test_no_such_case (not defined by fm-control-rerecord-slot-seam.test.sh)
+exit=2

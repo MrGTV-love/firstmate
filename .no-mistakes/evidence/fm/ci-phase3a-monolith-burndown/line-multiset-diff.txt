@@ -1,0 +1,222 @@
+##### teardown: assertion-ish lines base/target: fail=459/458 pass=274/274 assert=1119/1119
+--- lines only in BASE (removed):
+  -6x #
+  -1x #       test_local_only_force_overrides_unpushed lives in tests/fm-teardown-cleanup.test.sh)
+  -1x #     contribution PRs are teardown-eligible (the pre-fix code false-refused them).
+  -1x #     error signature (even if the lock self-clears mid-check), then only removes a
+  -1x #     git index.lock that blocks teardown. The return path retries on the lock
+  -1x #     in main) as landed.
+  -1x #     main. Reachability alone false-refused this common GitHub flow; the check now
+  -1x #     provably stale lock before re-running safety checks.
+  -1x #     recognizes a merged PR head containing the local work (or the content already
+  -1x #     remote after a squash merge deletes the head branch, yet the change is fully in
+  -1x #   (a) local-only + HEAD on a fork remote-tracking branch     -> ALLOW  (fork fix)
+  -1x #   (b) local-only + truly unpushed work (no remote, not main) -> REFUSE (safety)
+  -1x #   (c) local-only + merged into local main, no remote         -> ALLOW  (no regression)
+  -1x #   (d) no-mistakes + real work pushed to origin, PR not merged -> REFUSE (pushed is not landed)
+  -1x #   (e) no-mistakes + unpushed, no PR, content not in default  -> REFUSE (safety)
+  -1x #   (f) local-only + truly unpushed + --force                  -> ALLOW  (escape hatch;
+  -1x #   (g) no-mistakes + squash-merged PR, exact PR head          -> ALLOW  (squash fix)
+  -1x #   (h) no-mistakes + no PR but content already in default     -> ALLOW  (content fallback)
+  -1x #   (i) no-mistakes + dirty worktree, even when work landed     -> REFUSE (dirty wins)
+  -1x #   (j) no-mistakes + gh lookup errors + content not in default -> REFUSE (fail-safe)
+  -1x #   (k) no-mistakes + merged PR but HEAD moved afterward        -> REFUSE (stale PR)
+  -1x #   (l) no-mistakes + stale origin/main but fetched content     -> ALLOW  (fresh fetch)
+  -1x #   (m) no-mistakes + local HEAD ancestor of merged PR head     -> ALLOW  (lagging local)
+  -1x #   (n) no-mistakes + replayed unpushed patch in merged PR head -> ALLOW  (replayed local)
+  -1x #   (o) fm-pr-check rerun after HEAD moved                      -> no stale pr_head
+  -1x #   (p) fm-pr-check when local HEAD lags                        -> record remote PR head
+  -1x #   (q) no-mistakes + NO pr= recorded, PR discovered by branch  -> ALLOW  (yolo/no-CI merge)
+  -1x #   (q10) same, but the copy's HEAD is not exactly the run's input head (behind it, past it, or elsewhere), or no recorded run ties to the merged PR head, or a record is missing -> REFUSE
+  -1x #   (q2) no-mistakes + squash-merged, local followed pipeline rebase -> ALLOW
+  -1x #   (q3) no-mistakes + squash-merged, same file, different content   -> REFUSE
+  -1x #   (q4) no-mistakes + squash-merged rebased local plus extra commit -> REFUSE
+  -1x #   (q5) gh down + squash-merged stale local, content not in default -> REFUSE
+  -1x #   (q6) no-mistakes + squash-merged, pre-rebase copy pushed elsewhere, every patch in PR head -> ALLOW
+  -1x #   (q7) same, but one pre-rebase commit's change is missing from the PR head -> REFUSE
+  -1x #   (q8) same, but the merge of main carries a change of its own     -> REFUSE
+  -1x #   (q9) no-mistakes + squash-merged, copy is the input of the run that pushed the merged PR head, pipeline rewrote it -> ALLOW
+  -1x #   (r) provably-stale index.lock (old mtime, no live holder) -> lock removed, ALLOW
+  -1x #   (s) index.lock with a live holder, any age                -> lock kept, REFUSE
+  -1x #   (t) lsof error while checking index.lock                  -> lock kept, REFUSE
+  -1x #   (u) dirty worktree after stale lock cleanup               -> lock removed, REFUSE
+  -1x #   (v) non-linked repo index.lock                            -> lock removed, ALLOW
+  -1x #   (w) index.lock mtime read failure                         -> lock kept, REFUSE
+  -1x #   (x) transient lock cleared after first failed return      -> retry ALLOW
+  -1x #   (y) persistent lock (never clears, not provably stale)    -> REFUSE loudly
+  -1x #   (z1) scout + nested clone + scratch file                 -> no untracked entries
+  -1x #   (z2) ship + nested clone, no --force                     -> REFUSE, bytes unchanged
+  -1x #   (z3) return leaves residue                               -> lost-slot warning, cleanup, exit 4
+  -1x #   (z3b) residue, then a later step refuses                 -> lost-slot warning still printed
+  -1x #   (z3c) forced secondmate + child scout nested clone       -> child copy returns clean
+  -1x #   (z3d) forced secondmate + child return leaves residue    -> warning, retirement completes, exit 4
+  -1x #   (z3e) return removes the copy                            -> cannot-verify warning, exit 4
+  -1x #   (z4) scout + ignored file                                -> ignored file survives
+  -1x #   - local-only fork-remote: a fork IS a remote, so fork-pushed upstream-
+  -1x #   - squash-merge-then-delete-branch: the branch's own commits live nowhere on a
+  -1x #   - teardown-lock-race: a killed crew process can leave a transient worktree
+  -1x # Also covers backlog teardown-lock-race: a git index.lock left in the worktree by a
+  -1x # Covers three fixes:
+  -1x # Matrix:
+  -1x # Nested repositories survive Treehouse's own `git clean -fd`:
+  -1x # OR - for a normal ship task whose commits are not so reachable - its PR is merged
+  -1x # Pool slots, leases, custody, and returns for bin/fm-teardown.sh's destructive
+  -1x # Post-close cleanup for bin/fm-teardown.sh, split from
+  -2x # Restore errexit at the first case the original combined run ran with errexit on.
+  -1x # Tests for bin/fm-teardown.sh's landed-work safety and stale-lock recovery.
+  -1x # The check refuses to tear down a worktree whose work has not LANDED, because
+  -1x # The landed-work proof matrix and refusal diagnostics live in
+  -1x # The landed-work proof matrix lives in tests/fm-teardown.test.sh; pool slots
+  -1x # Treehouse return: reservation before cleanup, proved landing after a wait,
+  -1x # Usage: bash tests/fm-teardown-closeout.test.sh [test_function_name ...]
+  -1x # Usage: bash tests/fm-teardown-pool.test.sh [test_function_name ...]
+  -1x # Usage: bash tests/fm-teardown.test.sh [test_function_name ...]
+  -1x # With no names, run every registered case in order. Named cases run in that
+  -1x # and GitHub reports a PR head that contains the current local work, or its content
+  -1x # and returns live in tests/fm-teardown-pool.test.sh. Shared fixtures:
+  -1x # closeout refusals.
+  -1x # driver keeps or releases, the kept-copy helper's records and preserves, and
+  -1x # is already in the up-to-date default branch.
+  -1x # killed crew process (bin/fm-teardown.sh's teardown_treehouse_return).
+  -1x # reassociated and prior copies, and nested-slot entry checks and reruns.
+  -1x # return-pending records across a refusal, reassigned and enclosing slots,
+  -1x # same order; unknown names are rejected before any test case runs.
+  -1x # tests/fm-teardown-cleanup.test.sh. Shared fixtures: tests/fm-teardown-helpers.sh.
+  -1x # tests/fm-teardown-cleanup.test.sh: own and foreign copies that the closeout
+  -1x # tests/fm-teardown-helpers.sh.
+  -1x # tests/fm-teardown.test.sh; post-close cleanup lives in
+  -1x # treehouse return hard-resets the worktree. "Landed" means reachable from a remote
+  -1x ( . "$ROOT/bin/fm-hold-reason-lib.sh"; fm_hold_reason_decode_stream markdown ) < "$1/data/backlog.md"
+  -1x . "$(dirname "${BASH_SOURCE[0]}")/fm-teardown-helpers.sh" || exit 1
+  -1x add_gh_no_pr "$case_dir"
+  -1x chmod +x "$fakebin/treehouse" "$fakebin/tmux" "$fakebin/gh-axi" "$fakebin/gh" "$fakebin/no-mistakes"
+  -2x errexit_restored=false
+  -2x errexit_restored=true
+  -2x fi
+  -2x fm_test_before_case() {
+  -1x for run in $(seq 1 "$runs"); do
+  -1x git -C "$case_dir/_seed" -c user.email=t@t -c user.name=t \
+  -1x git -C "$case_dir/_seed" push -q origin main
+  -1x git -C "$case_dir/origin.git" symbolic-ref HEAD refs/heads/main
+  -1x git -C "$case_dir/project" remote set-head origin main 2>/dev/null || true
+  -1x git clone -q "$case_dir/origin.git" "$case_dir/_seed" 2>/dev/null
+  -1x git clone -q "$case_dir/origin.git" "$case_dir/project"
+  -1x git init -q --bare "$case_dir/origin.git"
+  -1x if [ "$errexit_restored" = false ] && [ "$1" = test_a_foreign_copy_whose_landing_could_not_be_checked_is_not_held ]; then
+  -1x if [ "$errexit_restored" = false ] && [ "$1" = test_reassigned_dirty_slot_retires_only_finished_task ]; then
+  -1x local kc=$1 runs=$2 run copy
+  -1x local name=$1 case_dir fakebin
+  -1x mkdir -p "$case_dir/code-root"
+  -1x mkdir -p "$case_dir/state" "$case_dir/config" "$case_dir/data" "$case_dir/primary-home" "$fakebin"
+  -1x rm -rf "$case_dir/_seed"
+  -1x }
+--- lines only in TARGET (added): 107 lines
+  +1x # + cloned project) once per test invocation so every make_case call copies it
+  +1x # Build one reusable baseline template (static fakebin stubs + seeded origin.git
+  +1x # Shared preservation-bundle fixture helpers for tests/fm-teardown-bundle*.test.sh.
+  +1x # Teardown dirty-worktree, legacy-record, and index-lock retry tests (split from tests/fm-teardown.test.sh).
+  +1x # Teardown foreign-copy and locked own-nested closeout driver tests.
+  +1x # Teardown kept-copy end-to-end retention and archive tests (split from tests/fm-teardown-closeout.test.sh).
+  +1x # Teardown kept-copy helper unit tests (split from tests/fm-teardown-closeout.test.sh).
+  +1x # Teardown landed-work proof, backlog close, and task archive tests.
+  +1x # Teardown nested pool slot cross-device, gate-409, and rerun tests (split from tests/fm-teardown-pool.test.sh).
+  +1x # Teardown nested pool slot pending-close and entry preflight tests (split from tests/fm-teardown-pool.test.sh).
+  +1x # Teardown pool slot reassignment, reassociation, and prior-copy custody tests.
+  +1x # Teardown preservation-bundle admission, storage, and restore-memo tests (split from tests/fm-teardown.test.sh).
+  +1x # Teardown preservation-bundle captain-call, sweep, and foreign-bundle tests (split from tests/fm-teardown.test.sh).
+  +1x # Teardown squash-rebased, prerebase, and pipeline-input proof tests (split from tests/fm-teardown.test.sh).
+  +1x # instead of spawning 6 redundant git subprocesses per case.
+  +1x # shellcheck disable=SC2016 # Inner bash expands $1.
+  +2x # shellcheck source=tests/fm-teardown-bundle-helpers.sh
+  +7x # shellcheck source=tests/fm-teardown-helpers.sh
+  +9x #!/usr/bin/env bash
+  +8x )
+  +2x . "$(dirname "${BASH_SOURCE[0]}")/fm-teardown-bundle-helpers.sh"
+  +8x . "$(dirname "${BASH_SOURCE[0]}")/fm-teardown-helpers.sh"
+  +1x [ -d "$tpl/project" ] && return 0
+  +1x add_gh_no_pr "$tpl"
+  +1x bash -c '. "$1"; fm_hold_reason_decode_stream markdown' _ "$ROOT/bin/fm-hold-reason-lib.sh" < "$1/data/backlog.md"
+  +1x chmod +x "$fakebin/tmux"
+  +1x chmod +x "$fakebin/treehouse" "$fakebin/gh-axi" "$fakebin/gh" "$fakebin/no-mistakes"
+  +1x cp -R "$tpl/fakebin" "$fakebin"
+  +1x cp -R "$tpl/origin.git" "$case_dir/origin.git"
+  +1x cp -R "$tpl/project" "$case_dir/project"
+  +1x ensure_case_template
+  +1x ensure_case_template() {
+  +1x fakebin="$tpl/fakebin"
+  +8x fm_test_run_cases "${teardown_test_cases[@]}" -- "$@"
+  +1x for _ in $(seq 1 "$runs"); do
+  +1x git -C "$case_dir/project" remote set-url origin "$case_dir/origin.git"
+  +1x git -C "$tpl/_seed" -c user.email=t@t -c user.name=t \
+  +1x git -C "$tpl/_seed" push -q origin main
+  +1x git -C "$tpl/origin.git" symbolic-ref HEAD refs/heads/main
+  +1x git -C "$tpl/project" remote set-head origin main 2>/dev/null || true
+  +1x git clone -q "$tpl/origin.git" "$tpl/_seed" 2>/dev/null
+  +1x git clone -q "$tpl/origin.git" "$tpl/project"
+  +1x git init -q --bare "$tpl/origin.git"
+  +1x local kc=$1 runs=$2 copy
+  +1x local name=$1 case_dir fakebin tpl
+  +1x local tpl="$TMP_ROOT/_case_template" fakebin
+  +1x mkdir -p "$case_dir/state" "$case_dir/config" "$case_dir/data" "$case_dir/primary-home" "$case_dir/code-root"
+  +1x mkdir -p "$fakebin"
+  +1x rm -rf "$tpl/_seed"
+  +4x set -e
+  +8x set -u
+  +8x teardown_test_cases=(
+  +1x tpl="$TMP_ROOT/_case_template"
+##### rerecord: assertion-ish lines base/target: fail=284/284 pass=7/7 assert=162/162
+--- lines only in BASE (removed):
+--- lines only in TARGET (added): 27 lines
+  +1x # fm-control rerecord-slot core lifecycle, journal, and replay tests.
+  +1x # fm-control rerecord-slot hold, refusal, archive, and signal-rollback tests (split from tests/fm-control-rerecord-slot.test.sh).
+  +1x # fm-control rerecord-slot seam, post-publish, and reconciliation tests (split from tests/fm-control-rerecord-slot.test.sh).
+  +3x # shellcheck disable=SC2016,SC2119,SC2015,SC2031
+  +3x # shellcheck disable=SC2034 # Read by sourcing test suites.
+  +3x # shellcheck source=tests/fm-control-rerecord-slot-helpers.sh
+  +3x #!/usr/bin/env bash
+  +2x )
+  +3x . "$(dirname "${BASH_SOURCE[0]}")/fm-control-rerecord-slot-helpers.sh"
+  +2x control_relaunch_run "$@"
+  +2x control_relaunch_test_cases=(
+  +3x set -u
+##### open-loops: assertion-ish lines base/target: fail=5/5 pass=100/100 assert=963/963
+--- lines only in BASE (removed):
+  -1x # Report silence through the real snapshot, ledger, inbox send and pending-reply store.
+  -1x echo "ok - open-work reconciliation reports owned obligations from live records"
+--- lines only in TARGET (added): 40 lines
+  +1x # Open-work action recording, drain/ack boundaries, parked rows, and stale detection.
+  +1x # Open-work inbox records, actor visibility, and daemon acknowledgement handling.
+  +1x # Open-work reply correlation, visibility filtering, GitLab completion, and delivery tracking.
+  +1x # Open-work silence clock resets, check-in deduplication, and real timeout process cleanup.
+  +1x # Open-work snapshot timeout escalation, batch publishing, and stored ledger persistence.
+  +5x # Split from tests/fm-open-loops.test.sh.
+  +5x # shellcheck source=tests/lib.sh
+  +5x #!/usr/bin/env bash
+  +5x . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+  +1x TMP_ROOT=$(fm_test_tmproot fm-open-loops-batch)
+  +1x TMP_ROOT=$(fm_test_tmproot fm-open-loops-delivery)
+  +1x TMP_ROOT=$(fm_test_tmproot fm-open-loops-drain)
+  +1x TMP_ROOT=$(fm_test_tmproot fm-open-loops-inbox)
+  +1x TMP_ROOT=$(fm_test_tmproot fm-open-loops-silence)
+  +5x fm_git_identity fmtest fmtest@example.invalid
+  +5x set -eu
+##### waits-declared: assertion-ish lines base/target: fail=0/0 pass=0/0 assert=0/0
+--- lines only in BASE (removed):
+  -1x # Declared waits, paused records, restated waits, resurface throttles, wedge
+  -1x # The stale/wedge/write-deferral cases live in
+  -1x # cases live in tests/fm-watch-triage-waits-pauses.test.sh; the away/quiet
+  -1x # tests/fm-watch-triage-waits.test.sh; the captain-call and secondmate pause
+  -1x # threshold deferral, and the bounded recheck of a declared time.
+--- lines only in TARGET (added): 12 lines
+  +1x # Companion to tests/fm-watch-triage-waits-declared.test.sh.
+  +1x # Declared waits, paused records, restated waits, and resurface throttles.
+  +1x # The wedge-threshold and bounded-recheck cases live in
+  +1x # Wedge-threshold deferral to declared waits or parked gates and bounded
+  +1x # live in tests/fm-watch-triage-waits.test.sh; captain-call and secondmate
+  +1x # pause cases live in tests/fm-watch-triage-waits-pauses.test.sh; away/quiet
+  +1x # recheck of passed or out-of-range paused_until timestamps.
+  +1x # shellcheck source=tests/fm-watch-triage-helpers.sh
+  +1x # tests/fm-watch-triage-waits-wedge.test.sh; stale/wedge/write-deferral cases
+  +1x #!/usr/bin/env bash
+  +1x . "$(dirname "${BASH_SOURCE[0]}")/fm-watch-triage-helpers.sh"
+  +1x set -u

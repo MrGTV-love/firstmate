@@ -1,0 +1,93 @@
+## case-a
+D .
+D ./code-root
+L ./code-root/bin
+D ./config
+D ./data
+D ./fakebin
+F ./fakebin/docker 755
+F ./fakebin/gh 755
+F ./fakebin/gh-axi 755
+F ./fakebin/no-mistakes 755
+F ./fakebin/tmux 755
+F ./fakebin/treehouse 755
+D ./origin.git
+F ./origin.git/HEAD 644
+F ./origin.git/config 644
+F ./origin.git/description 644
+D ./origin.git/hooks
+F ./origin.git/hooks/applypatch-msg.sample 755
+F ./origin.git/hooks/commit-msg.sample 755
+F ./origin.git/hooks/fsmonitor-watchman.sample 755
+F ./origin.git/hooks/post-update.sample 755
+F ./origin.git/hooks/pre-applypatch.sample 755
+F ./origin.git/hooks/pre-commit.sample 755
+F ./origin.git/hooks/pre-merge-commit.sample 755
+F ./origin.git/hooks/pre-push.sample 755
+F ./origin.git/hooks/pre-rebase.sample 755
+F ./origin.git/hooks/pre-receive.sample 755
+F ./origin.git/hooks/prepare-commit-msg.sample 755
+F ./origin.git/hooks/push-to-checkout.sample 755
+F ./origin.git/hooks/sendemail-validate.sample 755
+F ./origin.git/hooks/update.sample 755
+D ./origin.git/info
+F ./origin.git/info/exclude 644
+D ./origin.git/refs
+F ./pane-pid 644
+D ./primary-home
+D ./project
+D ./project/.git
+F ./project/.git/HEAD 644
+F ./project/.git/config 644
+F ./project/.git/description 644
+D ./project/.git/hooks
+F ./project/.git/hooks/applypatch-msg.sample 755
+F ./project/.git/hooks/commit-msg.sample 755
+F ./project/.git/hooks/fsmonitor-watchman.sample 755
+F ./project/.git/hooks/post-update.sample 755
+F ./project/.git/hooks/pre-applypatch.sample 755
+F ./project/.git/hooks/pre-commit.sample 755
+F ./project/.git/hooks/pre-merge-commit.sample 755
+F ./project/.git/hooks/pre-push.sample 755
+F ./project/.git/hooks/pre-rebase.sample 755
+F ./project/.git/hooks/pre-receive.sample 755
+F ./project/.git/hooks/prepare-commit-msg.sample 755
+F ./project/.git/hooks/push-to-checkout.sample 755
+F ./project/.git/hooks/sendemail-validate.sample 755
+F ./project/.git/hooks/update.sample 755
+F ./project/.git/index 644
+D ./project/.git/info
+F ./project/.git/info/exclude 644
+D ./project/.git/logs
+D ./project/.git/refs
+D ./project/.git/worktrees
+D ./project/.git/worktrees/wt
+F ./project/.git/worktrees/wt/HEAD 644
+F ./project/.git/worktrees/wt/commondir 644
+F ./project/.git/worktrees/wt/gitdir 644
+F ./project/.git/worktrees/wt/index 644
+D ./project/.git/worktrees/wt/logs
+D ./project/.git/worktrees/wt/refs
+D ./state
+F ./state/.last-watcher-beat 644
+remote: <CASE>/origin.git
+origin/HEAD: refs/remotes/origin/main
+branches: refs/heads/fm/task-x1 refs/heads/main refs/remotes/origin/HEAD refs/remotes/origin/main 
+worktrees: worktree <CASE>/project branch refs/heads/main worktree <CASE>/wt branch refs/heads/fm/task-x1 
+wt HEAD branch: fm/task-x1 upstream-of-main: origin/main
+origin.git HEAD: refs/heads/main commits: 1 msg: origin baseline
+fsck: 0 issues; origin fsck: 0 issues
+pane-pid is runner shell: yes
+tmux stub names own case dir: 2 lines; names other case: 2
+fakebin/treehouse sha=80c3a8b339de
+fakebin/gh-axi sha=6ccd3f96585f
+fakebin/gh sha=35cc72e4fa87
+fakebin/no-mistakes sha=6576156019e2
+fakebin/docker sha=311f757cb23d
+fakebin/tmux sha=43aa69eb0844
+== isolation: push from case-a must not reach case-b or the template
+case-a origin advanced: yes
+case-b origin unchanged: yes
+template origin unchanged: yes
+case-b project has no case-a commit: 0
+TIMING target two make_case calls: 0.690s
