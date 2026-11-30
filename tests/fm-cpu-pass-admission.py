@@ -107,7 +107,7 @@ if sys.argv[1:4] == ['axi', 'run', '--intent']:
         entries = [json.loads(path.read_text()) for path in (folder / 'pool').glob('pipeline-waiter-*.lock')]
         return [entry['priority'] for entry in sorted(entries, key=lambda entry: entry['queued_ns'])]
 
-    def ordered(name, route, expected_priority, expected_first):
+    def ordered(name, route, expected_priority, expected_first, inner_priority=None):
         folder, db, env = fixture(name)
         first = launch(guard + ['--'] + client + ['first'], env, folder / 'first', cwd=folder)
         arrivals = waiter_priorities(folder, first, 1, 'first')
@@ -132,6 +132,13 @@ if sys.argv[1:4] == ['axi', 'run', '--intent']:
                     f'priority={expected_priority}' not in logs['second'] or
                     'admitted by its enclosing start' not in logs['second']):
                 errors.append(name)
+            notices = [line for line in logs['second'].splitlines() if 'requested_priority=' in line]
+            if inner_priority:
+                if len(notices) != 1 or not all(field in notices[0] for field in (
+                        f'requested_priority={inner_priority}', f'admitted_priority={expected_priority}')):
+                    errors.append(name + ': missing mismatch diagnostic with requested and admitted classes')
+            elif notices:
+                errors.append(name + ': unexpected mismatch diagnostic')
         except AssertionError as exc:
             print(json.dumps(dict(case=name, waiter_priorities=arrivals, error=str(exc),
                                   stderr=(folder / 'second.stderr').read_text())), flush=True)
@@ -141,7 +148,7 @@ if sys.argv[1:4] == ['axi', 'run', '--intent']:
                     os.killpg(child.pid, signal.SIGKILL)
                 child.wait()
 
-    ordered('chain-a-classless', guard + ['--'] + measured, 'other', 'first')
+    ordered('chain-a-classless', guard + ['--'] + measured, 'other', 'first', inner_priority='machinery')
     ordered('chain-a-explicit', guard + ['--pipeline-priority', 'machinery', '--'] + measured, 'machinery', 'second')
     ordered('chain-b', measured + guard + ['--'], 'machinery', 'second')
 
