@@ -1,0 +1,15 @@
+home: /private/tmp/fm-lab-tier1h.9qf8mI/fmhome  (.git is a directory), FM_HOME unset
+== S-H0: exit-2 refusal (--apply) leaves the aged entry ==
+fm-tier1-reap: state dir /private/tmp/fm-lab-tier1h.9qf8mI/fmhome/state does not exist; refusing so active tasks stay protected (run from a Firstmate home or set FM_HOME)
+[exit 2]
+PASS: aged entry (removable, 30h > 24h floor) survived exit-2 --apply
+== S-H1: dry-run, FM_HOME unset, default home = script checkout ==
+kept claude-tmp /private/tmp/fm-lab-tier1h.9qf8mI/tmp/claude-501/-private-tmp-fm-lab-tier1h-9qf8mI-wt-a reason=active-meta
+would-remove claude-tmp /private/tmp/fm-lab-tier1h.9qf8mI/tmp/claude-501/aged age>=24h
+[exit 0]
+== S-H2: --apply, FM_HOME unset ==
+kept claude-tmp /private/tmp/fm-lab-tier1h.9qf8mI/tmp/claude-501/-private-tmp-fm-lab-tier1h-9qf8mI-wt-a reason=active-meta
+removed claude-tmp /private/tmp/fm-lab-tier1h.9qf8mI/tmp/claude-501/aged age>=24h
+[exit 0]
+PASS: aged entry removed
+PASS: active-meta slug dir kept

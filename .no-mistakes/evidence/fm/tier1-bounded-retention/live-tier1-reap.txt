@@ -1,0 +1,236 @@
+=== lab: /private/tmp/fm-lab-tier1.h4XN9l (uid 501) ===
+=== holder processes (real) ===
+27469 /Users/charlesabrooker/.pyenv/versions/3.13.6/bin/python3 -I -c import time; time.sleep(900) /tmp/fm-lab-tier1.h4XN9l/tmp/claude-501/proj-ab
+27474 /Users/charlesabrooker/.pyenv/versions/3.13.6/bin/python3 -I -c import os,time; f=open(os.environ["HOLD"]); open(os.environ["READY"],"w").close(); time.sleep(900)
+27479 /Users/charlesabrooker/.pyenv/versions/3.13.6/bin/python3 -I -c import os,time; f=open(os.environ["HOLD"]); open(os.environ["READY"],"w").close(); time.sleep(900)
+=== lsof (real) on held files ===
+n/private/tmp/fm-lab-tier1.h4XN9l/omp/agent/sessions/proj/.C.jsonl.lock.os
+n/private/tmp/fm-lab-tier1.h4XN9l/tmp/claude-501/held/file.log
+
+############ S-A1: default dry-run, real ps/lsof ############
+kept claude-tmp /private/tmp/fm-lab-tier1.h4XN9l/tmp/claude-501/-private-tmp-fm-lab-tier1-h4XN9l-sm-wt reason=active-meta
+kept claude-tmp /private/tmp/fm-lab-tier1.h4XN9l/tmp/claude-501/-private-tmp-fm-lab-tier1-h4XN9l-wt-active reason=active-meta
+kept claude-tmp /private/tmp/fm-lab-tier1.h4XN9l/tmp/claude-501/cache.sqlite3 reason=sqlite-db
+kept claude-tmp /private/tmp/fm-lab-tier1.h4XN9l/tmp/claude-501/captain-notes.md reason=operational-record
+kept claude-tmp /private/tmp/fm-lab-tier1.h4XN9l/tmp/claude-501/com.apple.launchd.lab reason=daemon-protected
+kept claude-tmp /private/tmp/fm-lab-tier1.h4XN9l/tmp/claude-501/dbdir reason=sqlite-db
+would-remove claude-tmp /private/tmp/fm-lab-tier1.h4XN9l/tmp/claude-501/encl age>=24h
+kept claude-tmp /private/tmp/fm-lab-tier1.h4XN9l/tmp/claude-501/fifo reason=special-file
+kept claude-tmp /private/tmp/fm-lab-tier1.h4XN9l/tmp/claude-501/gitdir reason=git-or-slot
+kept claude-tmp /private/tmp/fm-lab-tier1.h4XN9l/tmp/claude-501/held reason=open-handle
+kept claude-tmp /private/tmp/fm-lab-tier1.h4XN9l/tmp/claude-501/link reason=special-file
+kept claude-tmp /private/tmp/fm-lab-tier1.h4XN9l/tmp/claude-501/noted reason=operational-record
+would-remove claude-tmp /private/tmp/fm-lab-tier1.h4XN9l/tmp/claude-501/old-eligible age>=24h
+would-remove claude-tmp /private/tmp/fm-lab-tier1.h4XN9l/tmp/claude-501/proj-a age>=24h
+kept claude-tmp /private/tmp/fm-lab-tier1.h4XN9l/tmp/claude-501/proj-ab reason=active-ps
+kept claude-tmp /private/tmp/fm-lab-tier1.h4XN9l/tmp/claude-501/slotdir reason=git-or-slot
+kept claude-tmp /private/tmp/fm-lab-tier1.h4XN9l/tmp/claude-501/sock reason=special-file
+kept claude-tmp /private/tmp/fm-lab-tier1.h4XN9l/tmp/claude-501/sockdir reason=contains-special-file
+kept claude-tmp /private/tmp/fm-lab-tier1.h4XN9l/tmp/claude-501/tasktmp-x reason=active-meta
+kept claude-tmp /private/tmp/fm-lab-tier1.h4XN9l/tmp/claude-501/tmux-lab reason=daemon-protected
+kept claude-tmp /private/tmp/fm-lab-tier1.h4XN9l/tmp/claude-501/young reason=young-or-unreadable
+kept claude-jobs /private/tmp/fm-lab-tier1.h4XN9l/claude/jobs/job-11111111-2222-4333-8444-555555555555 reason=active-meta
+would-remove claude-jobs /private/tmp/fm-lab-tier1.h4XN9l/claude/jobs/job-old age>=24h
+would-remove claude-telemetry /private/tmp/fm-lab-tier1.h4XN9l/claude/logs/harness-telemetry/old.jsonl age>=48h
+kept claude-telemetry /private/tmp/fm-lab-tier1.h4XN9l/claude/logs/harness-telemetry/recent.jsonl reason=young-or-unreadable
+would-remove omp-sessions /private/tmp/fm-lab-tier1.h4XN9l/omp/agent/sessions/proj/A.jsonl age>=168h
+would-remove omp-sessions /private/tmp/fm-lab-tier1.h4XN9l/omp/agent/sessions/proj/A age>=168h
+would-remove omp-sessions /private/tmp/fm-lab-tier1.h4XN9l/omp/agent/sessions/proj/.A.jsonl.lock.os age>=168h
+kept omp-sessions /private/tmp/fm-lab-tier1.h4XN9l/omp/agent/sessions/proj/B.jsonl reason=young-or-unreadable
+kept omp-sessions /private/tmp/fm-lab-tier1.h4XN9l/omp/agent/sessions/proj/B reason=young-or-unreadable
+kept omp-sessions /private/tmp/fm-lab-tier1.h4XN9l/omp/agent/sessions/proj/.B.jsonl.lock.os reason=young-or-unreadable
+kept omp-sessions /private/tmp/fm-lab-tier1.h4XN9l/omp/agent/sessions/proj/C.jsonl reason=open-handle
+kept omp-sessions /private/tmp/fm-lab-tier1.h4XN9l/omp/agent/sessions/proj/C reason=open-handle
+kept omp-sessions /private/tmp/fm-lab-tier1.h4XN9l/omp/agent/sessions/proj/.C.jsonl.lock.os reason=open-handle
+kept omp-sessions /private/tmp/fm-lab-tier1.h4XN9l/omp/agent/sessions/proj/D.jsonl reason=active-meta
+kept omp-sessions /private/tmp/fm-lab-tier1.h4XN9l/omp/agent/sessions/proj/D reason=active-meta
+kept omp-sessions /private/tmp/fm-lab-tier1.h4XN9l/omp/agent/sessions/proj/.D.jsonl.lock.os reason=active-meta
+kept graft-projects /private/tmp/fm-lab-tier1.h4XN9l/graft/projects/cachedb reason=sqlite-db
+would-remove graft-projects /private/tmp/fm-lab-tier1.h4XN9l/graft/projects/dead age>=48h
+advisory uv-cache /private/tmp/fm-lab-tier1.h4XN9l/uv size_kb=4 run: uv cache prune --cache-dir /private/tmp/fm-lab-tier1.h4XN9l/uv (manually when no uv process is active)
+would-remove go-build-cache /private/tmp/fm-lab-tier1.h4XN9l/go-build/ab age>=48h
+[exit 0]
+PASS: dry-run exit 0
+PASS: dry-run changed nothing on disk (recursive listing identical)
+PASS: line: would-remove claude-tmp /private/tmp/fm-lab-tier1.h4XN9l/tmp/claude-501/old-eligible age>=24h
+PASS: line: would-remove claude-tmp /private/tmp/fm-lab-tier1.h4XN9l/tmp/claude-501/proj-a age>=24h
+PASS: line: kept claude-tmp /private/tmp/fm-lab-tier1.h4XN9l/tmp/claude-501/proj-ab reason=active-ps
+PASS: line: kept claude-tmp /private/tmp/fm-lab-tier1.h4XN9l/tmp/claude-501/held reason=open-handle
+PASS: line: kept claude-tmp /private/tmp/fm-lab-tier1.h4XN9l/tmp/claude-501/young reason=young-or-unreadable
+PASS: line: kept claude-tmp /private/tmp/fm-lab-tier1.h4XN9l/tmp/claude-501/-private-tmp-fm-lab-tier1-h4XN9l-wt-active reason=active-meta
+PASS: line: kept claude-tmp /private/tmp/fm-lab-tier1.h4XN9l/tmp/claude-501/tasktmp-x reason=active-meta
+PASS: line: kept claude-tmp /private/tmp/fm-lab-tier1.h4XN9l/tmp/claude-501/-private-tmp-fm-lab-tier1-h4XN9l-sm-wt reason=active-meta
+PASS: line: kept claude-tmp /private/tmp/fm-lab-tier1.h4XN9l/tmp/claude-501/com.apple.launchd.lab reason=daemon-protected
+PASS: line: kept claude-tmp /private/tmp/fm-lab-tier1.h4XN9l/tmp/claude-501/tmux-lab reason=daemon-protected
+PASS: line: kept claude-tmp /private/tmp/fm-lab-tier1.h4XN9l/tmp/claude-501/gitdir reason=git-or-slot
+PASS: line: kept claude-tmp /private/tmp/fm-lab-tier1.h4XN9l/tmp/claude-501/slotdir reason=git-or-slot
+PASS: line: kept claude-tmp /private/tmp/fm-lab-tier1.h4XN9l/tmp/claude-501/dbdir reason=sqlite-db
+PASS: line: kept claude-tmp /private/tmp/fm-lab-tier1.h4XN9l/tmp/claude-501/cache.sqlite3 reason=sqlite-db
+PASS: line: kept claude-tmp /private/tmp/fm-lab-tier1.h4XN9l/tmp/claude-501/captain-notes.md reason=operational-record
+PASS: line: kept claude-tmp /private/tmp/fm-lab-tier1.h4XN9l/tmp/claude-501/noted reason=operational-record
+PASS: line: kept claude-tmp /private/tmp/fm-lab-tier1.h4XN9l/tmp/claude-501/sock reason=special-file
+PASS: line: kept claude-tmp /private/tmp/fm-lab-tier1.h4XN9l/tmp/claude-501/fifo reason=special-file
+PASS: line: kept claude-tmp /private/tmp/fm-lab-tier1.h4XN9l/tmp/claude-501/link reason=special-file
+PASS: line: kept claude-tmp /private/tmp/fm-lab-tier1.h4XN9l/tmp/claude-501/sockdir reason=contains-special-file
+PASS: line: would-remove claude-jobs /private/tmp/fm-lab-tier1.h4XN9l/claude/jobs/job-old age>=24h
+PASS: line: kept claude-jobs /private/tmp/fm-lab-tier1.h4XN9l/claude/jobs/job-11111111-2222-4333-8444-555555555555 reason=active-meta
+PASS: line: would-remove claude-telemetry /private/tmp/fm-lab-tier1.h4XN9l/claude/logs/harness-telemetry/old.jsonl age>=48h
+PASS: line: kept claude-telemetry /private/tmp/fm-lab-tier1.h4XN9l/claude/logs/harness-telemetry/recent.jsonl reason=young-or-unreadable
+PASS: line: would-remove omp-sessions /private/tmp/fm-lab-tier1.h4XN9l/omp/agent/sessions/proj/A.jsonl age>=168h
+PASS: line: would-remove omp-sessions /private/tmp/fm-lab-tier1.h4XN9l/omp/agent/sessions/proj/A age>=168h
+PASS: line: would-remove omp-sessions /private/tmp/fm-lab-tier1.h4XN9l/omp/agent/sessions/proj/.A.jsonl.lock.os age>=168h
+PASS: line: kept omp-sessions /private/tmp/fm-lab-tier1.h4XN9l/omp/agent/sessions/proj/B.jsonl reason=young-or-unreadable
+PASS: line: kept omp-sessions /private/tmp/fm-lab-tier1.h4XN9l/omp/agent/sessions/proj/B reason=young-or-unreadable
+PASS: line: kept omp-sessions /private/tmp/fm-lab-tier1.h4XN9l/omp/agent/sessions/proj/.B.jsonl.lock.os reason=young-or-unreadable
+PASS: line: kept omp-sessions /private/tmp/fm-lab-tier1.h4XN9l/omp/agent/sessions/proj/C.jsonl reason=open-handle
+PASS: line: kept omp-sessions /private/tmp/fm-lab-tier1.h4XN9l/omp/agent/sessions/proj/C reason=open-handle
+PASS: line: kept omp-sessions /private/tmp/fm-lab-tier1.h4XN9l/omp/agent/sessions/proj/.C.jsonl.lock.os reason=open-handle
+PASS: line: kept omp-sessions /private/tmp/fm-lab-tier1.h4XN9l/omp/agent/sessions/proj/D.jsonl reason=active-meta
+PASS: line: kept omp-sessions /private/tmp/fm-lab-tier1.h4XN9l/omp/agent/sessions/proj/D reason=active-meta
+PASS: line: kept omp-sessions /private/tmp/fm-lab-tier1.h4XN9l/omp/agent/sessions/proj/.D.jsonl.lock.os reason=active-meta
+PASS: line: would-remove graft-projects /private/tmp/fm-lab-tier1.h4XN9l/graft/projects/dead age>=48h
+PASS: line: kept graft-projects /private/tmp/fm-lab-tier1.h4XN9l/graft/projects/cachedb reason=sqlite-db
+PASS: line: would-remove go-build-cache /private/tmp/fm-lab-tier1.h4XN9l/go-build/ab age>=48h
+PASS: go-build non-hex entries (zz, README) are not touched
+PASS: uv-cache advisory line printed
+
+############ S-A2: --apply, real ps/lsof re-verified before each delete ############
+kept claude-tmp /private/tmp/fm-lab-tier1.h4XN9l/tmp/claude-501/-private-tmp-fm-lab-tier1-h4XN9l-sm-wt reason=active-meta
+kept claude-tmp /private/tmp/fm-lab-tier1.h4XN9l/tmp/claude-501/-private-tmp-fm-lab-tier1-h4XN9l-wt-active reason=active-meta
+kept claude-tmp /private/tmp/fm-lab-tier1.h4XN9l/tmp/claude-501/cache.sqlite3 reason=sqlite-db
+kept claude-tmp /private/tmp/fm-lab-tier1.h4XN9l/tmp/claude-501/captain-notes.md reason=operational-record
+kept claude-tmp /private/tmp/fm-lab-tier1.h4XN9l/tmp/claude-501/com.apple.launchd.lab reason=daemon-protected
+kept claude-tmp /private/tmp/fm-lab-tier1.h4XN9l/tmp/claude-501/dbdir reason=sqlite-db
+removed claude-tmp /private/tmp/fm-lab-tier1.h4XN9l/tmp/claude-501/encl age>=24h
+kept claude-tmp /private/tmp/fm-lab-tier1.h4XN9l/tmp/claude-501/fifo reason=special-file
+kept claude-tmp /private/tmp/fm-lab-tier1.h4XN9l/tmp/claude-501/gitdir reason=git-or-slot
+kept claude-tmp /private/tmp/fm-lab-tier1.h4XN9l/tmp/claude-501/held reason=open-handle
+kept claude-tmp /private/tmp/fm-lab-tier1.h4XN9l/tmp/claude-501/link reason=special-file
+kept claude-tmp /private/tmp/fm-lab-tier1.h4XN9l/tmp/claude-501/noted reason=operational-record
+removed claude-tmp /private/tmp/fm-lab-tier1.h4XN9l/tmp/claude-501/old-eligible age>=24h
+removed claude-tmp /private/tmp/fm-lab-tier1.h4XN9l/tmp/claude-501/proj-a age>=24h
+kept claude-tmp /private/tmp/fm-lab-tier1.h4XN9l/tmp/claude-501/proj-ab reason=active-ps
+kept claude-tmp /private/tmp/fm-lab-tier1.h4XN9l/tmp/claude-501/slotdir reason=git-or-slot
+kept claude-tmp /private/tmp/fm-lab-tier1.h4XN9l/tmp/claude-501/sock reason=special-file
+kept claude-tmp /private/tmp/fm-lab-tier1.h4XN9l/tmp/claude-501/sockdir reason=contains-special-file
+kept claude-tmp /private/tmp/fm-lab-tier1.h4XN9l/tmp/claude-501/tasktmp-x reason=active-meta
+kept claude-tmp /private/tmp/fm-lab-tier1.h4XN9l/tmp/claude-501/tmux-lab reason=daemon-protected
+kept claude-tmp /private/tmp/fm-lab-tier1.h4XN9l/tmp/claude-501/young reason=young-or-unreadable
+kept claude-jobs /private/tmp/fm-lab-tier1.h4XN9l/claude/jobs/job-11111111-2222-4333-8444-555555555555 reason=active-meta
+removed claude-jobs /private/tmp/fm-lab-tier1.h4XN9l/claude/jobs/job-old age>=24h
+removed claude-telemetry /private/tmp/fm-lab-tier1.h4XN9l/claude/logs/harness-telemetry/old.jsonl age>=48h
+kept claude-telemetry /private/tmp/fm-lab-tier1.h4XN9l/claude/logs/harness-telemetry/recent.jsonl reason=young-or-unreadable
+removed omp-sessions /private/tmp/fm-lab-tier1.h4XN9l/omp/agent/sessions/proj/A.jsonl age>=168h
+removed omp-sessions /private/tmp/fm-lab-tier1.h4XN9l/omp/agent/sessions/proj/A age>=168h
+removed omp-sessions /private/tmp/fm-lab-tier1.h4XN9l/omp/agent/sessions/proj/.A.jsonl.lock.os age>=168h
+kept omp-sessions /private/tmp/fm-lab-tier1.h4XN9l/omp/agent/sessions/proj/B.jsonl reason=young-or-unreadable
+kept omp-sessions /private/tmp/fm-lab-tier1.h4XN9l/omp/agent/sessions/proj/B reason=young-or-unreadable
+kept omp-sessions /private/tmp/fm-lab-tier1.h4XN9l/omp/agent/sessions/proj/.B.jsonl.lock.os reason=young-or-unreadable
+kept omp-sessions /private/tmp/fm-lab-tier1.h4XN9l/omp/agent/sessions/proj/C.jsonl reason=open-handle
+kept omp-sessions /private/tmp/fm-lab-tier1.h4XN9l/omp/agent/sessions/proj/C reason=open-handle
+kept omp-sessions /private/tmp/fm-lab-tier1.h4XN9l/omp/agent/sessions/proj/.C.jsonl.lock.os reason=open-handle
+kept omp-sessions /private/tmp/fm-lab-tier1.h4XN9l/omp/agent/sessions/proj/D.jsonl reason=active-meta
+kept omp-sessions /private/tmp/fm-lab-tier1.h4XN9l/omp/agent/sessions/proj/D reason=active-meta
+kept omp-sessions /private/tmp/fm-lab-tier1.h4XN9l/omp/agent/sessions/proj/.D.jsonl.lock.os reason=active-meta
+kept graft-projects /private/tmp/fm-lab-tier1.h4XN9l/graft/projects/cachedb reason=sqlite-db
+removed graft-projects /private/tmp/fm-lab-tier1.h4XN9l/graft/projects/dead age>=48h
+advisory uv-cache /private/tmp/fm-lab-tier1.h4XN9l/uv size_kb=4 run: uv cache prune --cache-dir /private/tmp/fm-lab-tier1.h4XN9l/uv (manually when no uv process is active)
+removed go-build-cache /private/tmp/fm-lab-tier1.h4XN9l/go-build/ab age>=48h
+[exit 0]
+PASS: apply exit 0
+PASS: apply removed exactly the dry-run would-remove set
+PASS: every removed path is gone and every kept path exists (checked above, FAIL lines would show)
+PASS: symlink target canary survived
+PASS: uv cache file survived (advisory only)
+PASS: uv binary never invoked (PATH-first shim logged nothing)
+PASS: go-build non-hex entries survive
+
+############ S-B: candidate that encloses a protected root (FM_DATA_OVERRIDE inside it) ############
+kept claude-tmp /private/tmp/fm-lab-tier1.h4XN9l/tmp/claude-501/encl reason=protected-root
+[exit 0]
+PASS: line: kept claude-tmp /private/tmp/fm-lab-tier1.h4XN9l/tmp/claude-501/encl reason=protected-root
+PASS: enclosing dir survived --apply
+
+############ S-C: age floor (>=6h, 1-minute -mmin margin) and argument validation ############
+would-remove claude-telemetry /private/tmp/fm-lab-tier1.h4XN9l/claude/logs/harness-telemetry/edge-over.jsonl age>=6h
+kept claude-telemetry /private/tmp/fm-lab-tier1.h4XN9l/claude/logs/harness-telemetry/edge-under.jsonl reason=young-or-unreadable
+would-remove claude-telemetry /private/tmp/fm-lab-tier1.h4XN9l/claude/logs/harness-telemetry/recent.jsonl age>=6h
+[exit 0]
+PASS: line: kept claude-telemetry /private/tmp/fm-lab-tier1.h4XN9l/claude/logs/harness-telemetry/edge-under.jsonl reason=young-or-unreadable
+PASS: line: would-remove claude-telemetry /private/tmp/fm-lab-tier1.h4XN9l/claude/logs/harness-telemetry/edge-over.jsonl age>=6h
+$ fm-tier1-reap.sh --apply --min-age-hours 5 -> [exit 2] fm-tier1-reap: --min-age-hours must be >= 6 (got 5)
+PASS: invalid '--min-age-hours 5' exits 2
+$ fm-tier1-reap.sh --apply --min-age-hours 024 -> [exit 2] fm-tier1-reap: --min-age-hours requires an integer >= 6 with no leading zero and at most 6 digits
+PASS: invalid '--min-age-hours 024' exits 2
+$ fm-tier1-reap.sh --apply --min-age-hours 99999999999999999999 -> [exit 2] fm-tier1-reap: --min-age-hours requires an integer >= 6 with no leading zero and at most 6 digits
+PASS: invalid '--min-age-hours 99999999999999999999' exits 2
+$ fm-tier1-reap.sh --apply --min-age-hours abc -> [exit 2] fm-tier1-reap: --min-age-hours requires an integer >= 6 with no leading zero and at most 6 digits
+PASS: invalid '--min-age-hours abc' exits 2
+$ fm-tier1-reap.sh --apply --session-age-hours 23 -> [exit 2] fm-tier1-reap: --session-age-hours must be >= 24 (got 23)
+PASS: invalid '--session-age-hours 23' exits 2
+$ fm-tier1-reap.sh --apply --session-age-hours 024 -> [exit 2] fm-tier1-reap: --session-age-hours requires an integer >= 24 with no leading zero and at most 6 digits
+PASS: invalid '--session-age-hours 024' exits 2
+$ fm-tier1-reap.sh --apply --session-age-hours 1234567 -> [exit 2] fm-tier1-reap: --session-age-hours requires an integer >= 24 with no leading zero and at most 6 digits
+PASS: invalid '--session-age-hours 1234567' exits 2
+$ fm-tier1-reap.sh --apply --bucket nope -> [exit 2] fm-tier1-reap: unknown bucket: nope
+PASS: invalid '--bucket nope' exits 2
+PASS: nothing removed by any invalid-argument --apply run
+
+############ S-D: ps/lsof failure fails closed with exit 3 (with --apply) ############
+(lsof absent from PATH)
+kept claude-telemetry /private/tmp/fm-lab-tier1.h4XN9l/claude/logs/harness-telemetry/edge-over.jsonl reason=lsof-failed
+kept claude-telemetry /private/tmp/fm-lab-tier1.h4XN9l/claude/logs/harness-telemetry/edge-under.jsonl reason=young-or-unreadable
+kept claude-telemetry /private/tmp/fm-lab-tier1.h4XN9l/claude/logs/harness-telemetry/recent.jsonl reason=lsof-failed
+[exit 3]
+PASS: missing lsof exits 3
+PASS: line: kept claude-telemetry /private/tmp/fm-lab-tier1.h4XN9l/claude/logs/harness-telemetry/edge-over.jsonl reason=lsof-failed
+(ps on PATH exits 1)
+kept claude-telemetry /private/tmp/fm-lab-tier1.h4XN9l/claude/logs/harness-telemetry/edge-over.jsonl reason=ps-failed
+kept claude-telemetry /private/tmp/fm-lab-tier1.h4XN9l/claude/logs/harness-telemetry/edge-under.jsonl reason=young-or-unreadable
+kept claude-telemetry /private/tmp/fm-lab-tier1.h4XN9l/claude/logs/harness-telemetry/recent.jsonl reason=ps-failed
+[exit 3]
+PASS: failing ps exits 3
+PASS: line: kept claude-telemetry /private/tmp/fm-lab-tier1.h4XN9l/claude/logs/harness-telemetry/edge-over.jsonl reason=ps-failed
+PASS: eligible entry survived both exit-3 runs
+
+############ S-E: record-loading refusals exit 2 before any bucket (with --apply) ############
+missing state dir -> [exit 2] fm-tier1-reap: state dir /private/tmp/fm-lab-tier1.h4XN9l/nostate/state does not exist; refusing so active tasks stay protected (run from a Firstmate home or set FM_HOME)
+PASS: missing state dir exits 2
+unparseable omp-session.json -> [exit 2] fm-tier1-reap: cannot parse OMP session record /private/tmp/fm-lab-tier1.h4XN9l/home/state/t2.omp-session.json; refusing so active tasks stay protected (run from a Firstmate home or set FM_HOME)
+PASS: unparseable .omp-session.json exits 2
+registered secondmate home missing -> [exit 2] fm-tier1-reap: cannot resolve every local Firstmate home: registered local Firstmate home is unavailable: /private/tmp/fm-lab-tier1.h4XN9l/sm-home; refusing so active tasks stay protected (run from a Firstmate home or set FM_HOME)
+PASS: unavailable registered secondmate exits 2
+secondmate home without parent binding -> [exit 2] fm-tier1-reap: secondmate home /private/tmp/fm-lab-tier1.h4XN9l/sm-home has no .fm-secondmate-parent binding to its parent home; refusing so active tasks stay protected (run from a Firstmate home or set FM_HOME)
+PASS: secondmate without parent binding exits 2
+linked worktree with state/, FM_HOME unset -> [exit 2] fm-tier1-reap: FM_HOME is unset and the default home /private/tmp/fm-lab-tier1.h4XN9l/linked is a linked git worktree, not a Firstmate home; refusing so active tasks stay protected (run from a Firstmate home or set FM_HOME)
+PASS: linked worktree default home exits 2 even with state/
+PASS: eligible entry survived every exit-2 --apply run
+
+############ S-F: run from a secondmate home loads the primary's records ############
+kept claude-tmp /private/tmp/fm-lab-tier1.h4XN9l/tmp/claude-501/-private-tmp-fm-lab-tier1-h4XN9l-sm-wt reason=active-meta
+kept claude-tmp /private/tmp/fm-lab-tier1.h4XN9l/tmp/claude-501/-private-tmp-fm-lab-tier1-h4XN9l-wt-active reason=active-meta
+would-remove claude-tmp /private/tmp/fm-lab-tier1.h4XN9l/tmp/claude-501/encl age>=24h
+kept claude-tmp /private/tmp/fm-lab-tier1.h4XN9l/tmp/claude-501/tasktmp-x reason=active-meta
+kept claude-jobs /private/tmp/fm-lab-tier1.h4XN9l/claude/jobs/job-11111111-2222-4333-8444-555555555555 reason=active-meta
+[exit 0]
+PASS: secondmate-home run exit 0
+PASS: line: kept claude-tmp /private/tmp/fm-lab-tier1.h4XN9l/tmp/claude-501/-private-tmp-fm-lab-tier1-h4XN9l-wt-active reason=active-meta
+PASS: line: kept claude-jobs /private/tmp/fm-lab-tier1.h4XN9l/claude/jobs/job-11111111-2222-4333-8444-555555555555 reason=active-meta
+PASS: line: kept claude-tmp /private/tmp/fm-lab-tier1.h4XN9l/tmp/claude-501/-private-tmp-fm-lab-tier1-h4XN9l-sm-wt reason=active-meta
+
+############ S-G: handle opened AFTER the first lsof snapshot is caught by the pre-remove recheck ############
+lsof handles on late.jsonl before run: 0
+kept claude-telemetry /private/tmp/fm-lab-tier1.h4XN9l/claude/logs/harness-telemetry/edge-over.jsonl reason=young-or-unreadable
+kept claude-telemetry /private/tmp/fm-lab-tier1.h4XN9l/claude/logs/harness-telemetry/late.jsonl reason=open-handle
+[exit 0] ps calls: 2
+PASS: line: kept claude-telemetry /private/tmp/fm-lab-tier1.h4XN9l/claude/logs/harness-telemetry/late.jsonl reason=open-handle
+PASS: late-opened file survived --apply
+
+ALL LIVE CHECKS PASSED
+/tmp/fm-lab-tier1-driver/driver.sh: line 13: 27469 Terminated: 15          python3 -I -c 'import time; time.sleep(900)' "$LT/tmp/claude-$UIDN/proj-ab"
+/tmp/fm-lab-tier1-driver/driver.sh: line 13: 27474 Terminated: 15          HOLD="$CT/held/file.log" READY="$L/ready/held" python3 -I -c 'import os,time; f=open(os.environ["HOLD"]); open(os.environ["READY"],"w").close(); time.sleep(900)'
+/tmp/fm-lab-tier1-driver/driver.sh: line 13: 27479 Terminated: 15          HOLD="$O/.C.jsonl.lock.os" READY="$L/ready/omp" python3 -I -c 'import os,time; f=open(os.environ["HOLD"]); open(os.environ["READY"],"w").close(); time.sleep(900)'
+/tmp/fm-lab-tier1-driver/driver.sh: line 13: 21554 Terminated: 15          HOLD="$LATE" TRIG="$TRIG" READY="$ACK" python3 -I -c '
+import os,time
+while not os.path.exists(os.environ["TRIG"]): time.sleep(0.02)
+f=open(os.environ["HOLD"]); open(os.environ["READY"],"w").close(); time.sleep(900)'

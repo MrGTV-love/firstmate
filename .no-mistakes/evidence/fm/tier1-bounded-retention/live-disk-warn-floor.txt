@@ -1,0 +1,78 @@
+== real df free GiB on lab volume ==
+$ bash /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8MS4C9PB62JACPV80TGV483/bin/fm-disk-floor-lib.sh free /tmp/fm-lab-diskwarn.Yb19i0/home
+494
+[exit 0]
+
+== default warn floor (no config/disk-warn-floor) ==
+$ bash /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8MS4C9PB62JACPV80TGV483/bin/fm-disk-floor-lib.sh warn-floor /tmp/fm-lab-diskwarn.Yb19i0/home/config
+50
+[exit 0]
+
+== S1: free (494 GiB) below warn floor, above hard floor -> admit 0 + one warning + one warn event ==
+$ bash /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8MS4C9PB62JACPV80TGV483/bin/fm-disk-floor-lib.sh admit spawn /tmp/fm-lab-diskwarn.Yb19i0/home /tmp/fm-lab-diskwarn.Yb19i0/home/config lab-task-warn
+warning: free space low for spawn: 494 GiB free on the volume holding /tmp/fm-lab-diskwarn.Yb19i0/home, below the early-warning floor of 594 GiB (hard floor 1 GiB, /tmp/fm-lab-diskwarn.Yb19i0/home/config/disk-warn-floor); run bin/fm-tier1-reap.sh to reclaim space
+[exit 0]
+-- guard events:
+{"guard":"disk-free-floor","decision":"warn","task":"lab-task-warn","source_ok":true}
+
+== S2: free above warn floor -> silent admit 0 + one allow event ==
+$ bash /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8MS4C9PB62JACPV80TGV483/bin/fm-disk-floor-lib.sh admit spawn /tmp/fm-lab-diskwarn.Yb19i0/home /tmp/fm-lab-diskwarn.Yb19i0/home/config lab-task-allow
+[exit 0]
+-- guard events:
+{"guard":"disk-free-floor","decision":"allow"}
+
+== S3: hard floor above free -> defer 75 + deny event ==
+$ bash /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8MS4C9PB62JACPV80TGV483/bin/fm-disk-floor-lib.sh admit spawn /tmp/fm-lab-diskwarn.Yb19i0/home /tmp/fm-lab-diskwarn.Yb19i0/home/config lab-task-deny
+deferred: disk free floor refused spawn: 494 GiB free on the volume holding /tmp/fm-lab-diskwarn.Yb19i0/home, below the floor of 504 GiB (/tmp/fm-lab-diskwarn.Yb19i0/home/config/disk-free-floor); nothing was started - free space on that volume, or lower the floor in that file, and start it again
+[exit 75]
+-- guard events:
+{"guard":"disk-free-floor","decision":"deny"}
+
+== S4: malformed config/disk-warn-floor = 050 -> exit 2 ==
+$ bash /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8MS4C9PB62JACPV80TGV483/bin/fm-disk-floor-lib.sh admit spawn /tmp/fm-lab-diskwarn.Yb19i0/home /tmp/fm-lab-diskwarn.Yb19i0/home/config lab-task-bad
+error: disk free floor refused spawn: /tmp/fm-lab-diskwarn.Yb19i0/home/config/disk-warn-floor must hold one positive whole number of GiB of at most six digits, with no leading zero (got '050'); fix or remove that file and start again
+[exit 2]
+-- guard events written: 0
+
+== S4: malformed config/disk-warn-floor = abc -> exit 2 ==
+$ bash /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8MS4C9PB62JACPV80TGV483/bin/fm-disk-floor-lib.sh admit spawn /tmp/fm-lab-diskwarn.Yb19i0/home /tmp/fm-lab-diskwarn.Yb19i0/home/config lab-task-bad
+error: disk free floor refused spawn: /tmp/fm-lab-diskwarn.Yb19i0/home/config/disk-warn-floor must hold one positive whole number of GiB of at most six digits, with no leading zero (got 'abc'); fix or remove that file and start again
+[exit 2]
+-- guard events written: 0
+
+== S4: malformed config/disk-warn-floor = 0 -> exit 2 ==
+$ bash /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8MS4C9PB62JACPV80TGV483/bin/fm-disk-floor-lib.sh admit spawn /tmp/fm-lab-diskwarn.Yb19i0/home /tmp/fm-lab-diskwarn.Yb19i0/home/config lab-task-bad
+error: disk free floor refused spawn: /tmp/fm-lab-diskwarn.Yb19i0/home/config/disk-warn-floor must hold one positive whole number of GiB of at most six digits, with no leading zero (got '0'); fix or remove that file and start again
+[exit 2]
+-- guard events written: 0
+
+== S4: malformed config/disk-warn-floor = 1234567 -> exit 2 ==
+$ bash /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8MS4C9PB62JACPV80TGV483/bin/fm-disk-floor-lib.sh admit spawn /tmp/fm-lab-diskwarn.Yb19i0/home /tmp/fm-lab-diskwarn.Yb19i0/home/config lab-task-bad
+error: disk free floor refused spawn: /tmp/fm-lab-diskwarn.Yb19i0/home/config/disk-warn-floor must hold one positive whole number of GiB of at most six digits, with no leading zero (got '1234567'); fix or remove that file and start again
+[exit 2]
+-- guard events written: 0
+
+== S4: malformed config/disk-warn-floor = 60$'
+'70 -> exit 2 ==
+$ bash /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8MS4C9PB62JACPV80TGV483/bin/fm-disk-floor-lib.sh admit spawn /tmp/fm-lab-diskwarn.Yb19i0/home /tmp/fm-lab-diskwarn.Yb19i0/home/config lab-task-bad
+error: disk free floor refused spawn: /tmp/fm-lab-diskwarn.Yb19i0/home/config/disk-warn-floor holds more than one line; it must hold one positive whole number of GiB; fix or remove that file and start again
+[exit 2]
+-- guard events written: 0
+
+== S4: malformed config/disk-warn-floor = '' -> exit 2 ==
+$ bash /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8MS4C9PB62JACPV80TGV483/bin/fm-disk-floor-lib.sh admit spawn /tmp/fm-lab-diskwarn.Yb19i0/home /tmp/fm-lab-diskwarn.Yb19i0/home/config lab-task-bad
+error: disk free floor refused spawn: /tmp/fm-lab-diskwarn.Yb19i0/home/config/disk-warn-floor must hold one positive whole number of GiB of at most six digits, with no leading zero (got 'nothing'); fix or remove that file and start again
+[exit 2]
+-- guard events written: 0
+
+== S4b: disk-warn-floor is a directory -> exit 2 ==
+$ bash /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8MS4C9PB62JACPV80TGV483/bin/fm-disk-floor-lib.sh admit spawn /tmp/fm-lab-diskwarn.Yb19i0/home /tmp/fm-lab-diskwarn.Yb19i0/home/config
+error: disk free floor refused spawn: /tmp/fm-lab-diskwarn.Yb19i0/home/config/disk-warn-floor is not a readable regular file; fix or remove that file and start again
+[exit 2]
+
+== S5: no config/disk-warn-floor or disk-free-floor (defaults 20/50), real df ==
+$ ls config/:
+$ fm-disk-floor-lib.sh admit spawn <lab-home> <lab-config> lab-task-default
+[exit 0] (494 GiB free >= default 50 GiB warn floor: silent)
+-- guard events:
+{"guard":"disk-free-floor","decision":"allow"}

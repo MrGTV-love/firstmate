@@ -1,5 +1,5 @@
 ok - dry-run and --apply enforce age floors, real-layout OMP retention, and shell-quoted advisory-only uv-cache across all Tier 1 buckets
-ok - exact-path-boundary ps check and shared pre-remove lsof re-verification protect active and newly opened entries including OMP groups
+ok - exact-path-boundary ps check, shared pre-remove lsof, and post-lsof ps re-verification protect active and newly opened entries including OMP groups
 ok - primary/secondmate meta, nested daemons/symlinks/sqlite3, enclosing protected roots, and exact 6h rounding boundary are all enforced
 ok - invalid age floors exit 2 and failing ps/lsof fail closed with exit 3
-bash tests/fm-tier1-reap.test.sh  2.02s user 4.03s system 27% cpu 22.165 total
+ok - record loading fails closed and spans the primary, sibling secondmates, and OMP session records

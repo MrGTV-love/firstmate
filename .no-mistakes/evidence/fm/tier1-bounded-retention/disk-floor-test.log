@@ -9,4 +9,3 @@ ok - fm-disk-floor-lib.sh admit defers at 3 GiB free with 75, warns at 20 GiB, a
 ok - the stack start defers at 19.999 GiB, runs at 20 GiB passing its exit status through, and admits an unreadable meter with a warning
 ok - a df that prints a valid line then exits 1 admits the spawn with one warning and a warn event, at low and plentiful values
 ok - early-warning floor defaults to 50 GiB, warns while admitting below it, honors config/disk-warn-floor, and refuses malformed config with exit 2
-bash tests/fm-disk-floor.test.sh  22.42s user 43.79s system 41% cpu 2:37.86 total
