@@ -715,7 +715,11 @@ class Collector:
         database = resolved_root / "state.sqlite"
         if not database.exists():
             return False, None, None
-        with sqlite3.connect(database.as_uri() + "?mode=ro", uri=True, timeout=2) as db:
+        # A read-only open cannot create a WAL store's -shm, so a store with neither side file
+        # (all committed pages in the main file) is read as immutable.
+        no_side_files = not any(Path(str(database) + side).exists() for side in ("-wal", "-shm"))
+        uri = database.as_uri() + ("?mode=ro&immutable=1" if no_side_files else "?mode=ro")
+        with sqlite3.connect(uri, uri=True, timeout=2) as db:
             db.row_factory = sqlite3.Row
             step_cols = {c[1] for c in db.execute("PRAGMA table_info(step_results)")}
             fields = [k for k in ("started_at", "round_started_at", "completed_at", "last_activity_at") if k in step_cols]

@@ -837,6 +837,24 @@ assert not err_rep["complete"], err_rep
 assert "no-mistakes axi status axi-worker" in rows_by_cat(err_rep, "coverage")["ledger degraded"]["evidence"], err_rep
 assert "axi-worker" in rows_by_cat(err_rep, "stalled_worker"), err_rep
 nm_shim.unlink()
+# A WAL-mode store left with no -wal/-shm side files (as `no-mistakes axi status` creates it) stays readable.
+axi_db = axi_home / "nm/state.sqlite"
+init_nm_db(axi_db)
+axi_head = git(axi_wt, "rev-parse", "HEAD")
+with sqlite3.connect(axi_db) as db:
+    db.execute("PRAGMA journal_mode=WAL")
+    db.execute("INSERT INTO repos VALUES ('r-axi', ?)", (str(axi_wt),))
+    db.execute("INSERT INTO runs VALUES ('run-axi', 'r-axi', 'fm/axi-task', ?, ?, ?, 'fixing', NULL)",
+               (axi_head, axi_head, iso(now - 7200)))
+    db.execute("INSERT INTO step_results VALUES ('sa1', 'run-axi', 'review', 'fixing', ?, ?, NULL, ?, NULL)",
+               (iso(now - 7200), iso(now - 7200), iso(now - 15)))
+db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+db.close()
+for side in ("-wal", "-shm"):
+    Path(str(axi_db) + side).unlink(missing_ok=True)
+wal_rep = run_ledger(axi_home, now_epoch=now)
+assert wal_rep["complete"], wal_rep
+assert "axi-worker" not in rows_by_cat(wal_rep, "stalled_worker"), wal_rep
 print("PASS: bounded axi status active_steps fallback clears live runs, preserves hung evidence stability, and fails safe on errors", flush=True)
 
 
