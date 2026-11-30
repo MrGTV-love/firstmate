@@ -20,7 +20,7 @@
 # The existing lock's steal mutex fences handoff, pending-marker consumption,
 # publication, streak changes, wake appends, and release against stale-owner recovery;
 # each critical section checks parent liveness and ownership while holding it.
-# The shared progress owner covers state initialization, lock acquisition,
+# The shared progress owner covers state verification, lock acquisition,
 # validation and publication. FM_HOME_SUMMARY_TIMEOUT selects its no-output/no-CPU
 # interval (default 900 seconds), never a wall-clock deadline; productive work
 # keeps running. bin/fm-duration.py owns progress detection and signal cleanup.
@@ -127,15 +127,13 @@ esac
 
 if [ "$HOME_SUMMARY_MODE" != parent ]; then
   # A detached refresh can outlive its home. Every child works inside an
-  # existing state directory and never re-creates a removed one, so stop here,
-  # before fm-wake-lib.sh would create it.
-  if [ ! -d "$STATE" ]; then
-    printf 'fm-home-summary-refresh: state directory is unavailable: %s\n' "$STATE" >&2
-    exit 1
-  fi
+  # existing state directory and never re-creates a removed one; export the
+  # wake-library guard so fm-wake-lib.sh (and any transitive child that sources
+  # it) never runs mkdir -p "$STATE".
+  export FM_WAKE_REQUIRE_EXISTING_STATE=1
   # shellcheck source=bin/fm-wake-lib.sh
   # shellcheck disable=SC1091
-  . "$SCRIPT_DIR/fm-wake-lib.sh"
+  . "$SCRIPT_DIR/fm-wake-lib.sh" || exit 1
 fi
 
 # shellcheck disable=SC2329 # Invoked by the signal and EXIT traps below.
