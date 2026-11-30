@@ -3,9 +3,8 @@
 # tests/fm-teardown-cleanup.test.sh: Docker stacks and their retained projects,
 # private no-mistakes launch agents, foreign copies with unique ignored files,
 # and process-scan refusals before removal.
-# The landed-work proof matrix lives in tests/fm-teardown.test.sh; pool slots
-# and returns live in tests/fm-teardown-pool.test.sh. Shared fixtures:
-# tests/fm-teardown-helpers.sh.
+# docs/fm-test-portable-shards.md#teardown-groups maps the other teardown groups.
+# Shared fixtures: tests/fm-teardown-helpers.sh.
 # Usage: bash tests/fm-teardown-docker.test.sh [test_function_name ...]
 
 set -u
