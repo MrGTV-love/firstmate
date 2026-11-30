@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Shared fixtures for the governed-relaunch suites (tests/fm-control-relaunch-adopt.test.sh,
-# tests/fm-control-relaunch-provision.test.sh and tests/fm-control-rerecord-slot.test.sh): a create-only fixture provisioner that counts its runs, and a live
+# tests/fm-control-relaunch-provision.test.sh and tests/fm-control-rerecord-slot-helpers.sh): a create-only fixture provisioner that counts its runs, and a live
 # governed ship task admitted by it. Sourced after tests/fm-control-relaunch-helpers.sh.
 
 # write_fixture_provisioner <repo>: a create-only provisioner that counts its runs.

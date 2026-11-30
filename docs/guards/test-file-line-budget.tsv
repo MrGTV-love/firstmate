@@ -52,7 +52,7 @@ tests/fm-merge-prune.test.sh	3978
 tests/fm-model-index.test.sh	1220
 tests/fm-omp-harness-extensions.test.sh	1497
 tests/fm-omp-harness-watch.test.sh	1812
-tests/fm-open-loops.test.sh	4888
+tests/fm-open-loops.test.sh	1957
 tests/fm-pending-reply.test.sh	2660
 tests/fm-pi-branch-extension.test.sh	6090
 tests/fm-pi-branch-live-e2e.test.sh	1103
@@ -97,14 +97,11 @@ tests/fm-task-delivery.test.sh	2429
 tests/fm-task-inbox.test.sh	1356
 tests/fm-tasks-axi.test.sh	1281
 tests/fm-teardown-cleanup.test.sh	2260
-tests/fm-teardown-closeout.test.sh	2432
 tests/fm-teardown-docker.test.sh	2438
 tests/fm-teardown-endpoint-safety.test.sh	1652
 tests/fm-teardown-pool-nested.test.sh	2873
-tests/fm-teardown-pool.test.sh	2220
 tests/fm-teardown-retained.test.sh	1818
 tests/fm-teardown-scan-bounds.test.sh	1035
-tests/fm-teardown.test.sh	4268
 tests/fm-test-run.test.sh	3552
 tests/fm-tool-update-check.test.sh	1128
 tests/fm-turnend-guard.test.sh	3192
