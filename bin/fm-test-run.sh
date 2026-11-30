@@ -622,7 +622,7 @@ family_for_basename() {
     fm-teardown-endpoint-safety.test.sh)
       printf '%s\n' backend-dispatch
       ;;
-    fm-check-unregister.test.sh|fm-pipeline-spend.test.sh|fm-pr-check-security.test.sh|fm-pr-ready-reconcile.test.sh|\
+    fm-check-unregister.test.sh|fm-guard-readiness.test.sh|fm-guard-readiness-merge.test.sh|fm-guard-readiness-review.test.sh|fm-pipeline-spend.test.sh|fm-pr-check-security.test.sh|fm-pr-ready-reconcile.test.sh|\
     fm-pr-merge.test.sh|fm-pr-merge-forges.test.sh|fm-pr-merge-checks.test.sh|\
     fm-pr-reviewers.test.sh|fm-pr-state.test.sh|\
     fm-review-diff.test.sh|fm-review-record.test.sh|fm-teardown.test.sh|fm-teardown-pipeline.test.sh|fm-teardown-locks.test.sh|\
@@ -1111,6 +1111,9 @@ tests/fm-grok-continuity-live-e2e.test.sh 566
 tests/fm-grok-stop-live-e2e.test.sh 786
 tests/fm-guard-audit-closure.test.sh 74693
 tests/fm-guard-lint.test.sh 26769
+tests/fm-guard-readiness.test.sh 10000
+tests/fm-guard-readiness-merge.test.sh 15000
+tests/fm-guard-readiness-review.test.sh 10000
 tests/fm-guard-refcheck.test.sh 1195
 tests/fm-guard-stale-banner.test.sh 26224
 tests/fm-guard-telemetry.test.sh 7825
@@ -3015,7 +3018,7 @@ families_for_changed_path() {
       # The pool-copy prune after a merge, proven against a fake pool.
       printf '%s\n' "__script__:fm-merge-prune.test.sh"
       ;;
-    bin/fm-pr-*|bin/fm-merge-local.sh|bin/fm-teardown.sh|bin/fm-teardown-nested-lib.sh|bin/fm-idle-session-reap.sh|bin/fm-review-diff.sh|\
+    bin/fm-pr-*|bin/fm-guard-readiness.py|bin/fm-merge-local.sh|bin/fm-teardown.sh|bin/fm-teardown-nested-lib.sh|bin/fm-idle-session-reap.sh|bin/fm-review-diff.sh|\
     bin/fm-x-*|bin/fm-check*|bin/fm-pipeline-spend.sh)
       printf '%s\n' pr-forge
       printf '%s\n' real-treehouse
