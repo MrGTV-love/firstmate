@@ -1,0 +1,232 @@
+[
+ {
+  "scenario": "S1 live run flushes last_activity_at during collection (old pause)",
+  "expect_target_stalled": false,
+  "base": {
+   "complete": true,
+   "stalled": true,
+   "stall_evidence": "pipeline step review; step started at 1795997575; last progress at 1795997575; declaration at 1795997575",
+   "stall_age": 7200,
+   "degraded": null,
+   "secs": 3.4
+  },
+  "target": {
+   "complete": true,
+   "stalled": false,
+   "stall_evidence": null,
+   "stall_age": null,
+   "degraded": null,
+   "secs": 3.4
+  },
+  "target_ok": true
+ },
+ {
+  "scenario": "S2 live run with recent last_activity_at (old pause)",
+  "expect_target_stalled": false,
+  "base": {
+   "complete": true,
+   "stalled": false,
+   "stall_evidence": null,
+   "stall_age": null,
+   "degraded": null,
+   "secs": 0.6
+  },
+  "target": {
+   "complete": true,
+   "stalled": false,
+   "stall_evidence": null,
+   "stall_age": null,
+   "degraded": null,
+   "secs": 0.6
+  },
+  "target_ok": true
+ },
+ {
+  "scenario": "S3 NULL last_activity_at falls back to fresh step log mtime",
+  "expect_target_stalled": false,
+  "base": {
+   "complete": true,
+   "stalled": true,
+   "stall_evidence": "pipeline step review; step started at 1795997584; last progress at 1795997584; declaration at 1795997584",
+   "stall_age": 7200,
+   "degraded": null,
+   "secs": 0.6
+  },
+  "target": {
+   "complete": true,
+   "stalled": false,
+   "stall_evidence": null,
+   "stall_age": null,
+   "degraded": null,
+   "secs": 0.7
+  },
+  "target_ok": true
+ },
+ {
+  "scenario": "S4 hung run is still flagged even with a fresh pause declaration",
+  "expect_target_stalled": true,
+  "base": {
+   "complete": true,
+   "stalled": false,
+   "stall_evidence": null,
+   "stall_age": null,
+   "degraded": null,
+   "secs": 0.6
+  },
+  "target": {
+   "complete": true,
+   "stalled": true,
+   "stall_evidence": "pipeline step review; step started at 1795997586; last progress at 1795997586; declaration at 1796004776",
+   "stall_age": 7201,
+   "degraded": null,
+   "secs": 0.8
+  },
+  "target_ok": true
+ },
+ {
+  "scenario": "S5 terminal (completed) run with fresh activity does not hide the stall",
+  "expect_target_stalled": true,
+  "base": {
+   "complete": true,
+   "stalled": false,
+   "stall_evidence": null,
+   "stall_age": null,
+   "degraded": null,
+   "secs": 0.6
+  },
+  "target": {
+   "complete": true,
+   "stalled": true,
+   "stall_evidence": "waiting on pipeline run; last progress at 1795997588; declaration at 1795997588",
+   "stall_age": 7200,
+   "degraded": null,
+   "secs": 0.7
+  },
+  "target_ok": true
+ },
+ {
+  "scenario": "S6 run in a foreign sibling clone does not hide the stall",
+  "expect_target_stalled": true,
+  "base": {
+   "complete": true,
+   "stalled": true,
+   "stall_evidence": "waiting on pipeline run; last progress at 1795997589; declaration at 1795997589",
+   "stall_age": 7200,
+   "degraded": null,
+   "secs": 0.6
+  },
+  "target": {
+   "complete": true,
+   "stalled": true,
+   "stall_evidence": "waiting on pipeline run; last progress at 1795997590; declaration at 1795997590",
+   "stall_age": 7200,
+   "degraded": null,
+   "secs": 0.7
+  },
+  "target_ok": true
+ },
+ {
+  "scenario": "S7 future-dated last_activity_at is rejected",
+  "expect_target_stalled": true,
+  "base": {
+   "complete": true,
+   "stalled": true,
+   "stall_evidence": "pipeline step review; step started at 1795997591; last progress at 1795997591; declaration at 1795997591",
+   "stall_age": 7200,
+   "degraded": null,
+   "secs": 0.6
+  },
+  "target": {
+   "complete": true,
+   "stalled": true,
+   "stall_evidence": "pipeline step review; step started at 1795997592; last progress at 1795997592; declaration at 1795997592",
+   "stall_age": 7200,
+   "degraded": null,
+   "secs": 0.7
+  },
+  "target_ok": true
+ },
+ {
+  "scenario": "S8 corrupt store with fresh pause: degraded and still stalled",
+  "expect_target_stalled": true,
+  "base": {
+   "complete": false,
+   "stalled": false,
+   "stall_evidence": null,
+   "stall_age": null,
+   "degraded": "no-mistakes run store live-worker: file is not a database",
+   "secs": 0.6
+  },
+  "target": {
+   "complete": false,
+   "stalled": true,
+   "stall_evidence": "waiting on pipeline run; last progress at 1795997594; declaration at 1796004789",
+   "stall_age": 7200,
+   "degraded": "no-mistakes run store live-worker: file is not a database",
+   "secs": 0.7
+  },
+  "target_ok": true
+ },
+ {
+  "scenario": "S9 no local store: axi status last_activity 7s ago clears stall",
+  "expect_target_stalled": false,
+  "base": {
+   "complete": true,
+   "stalled": true,
+   "stall_evidence": "waiting on pipeline run; last progress at 1795997594; declaration at 1795997594",
+   "stall_age": 7201,
+   "degraded": null,
+   "secs": 0.6
+  },
+  "target": {
+   "complete": true,
+   "stalled": false,
+   "stall_evidence": null,
+   "stall_age": null,
+   "degraded": null,
+   "secs": 0.9
+  },
+  "target_ok": true
+ },
+ {
+  "scenario": "S10 no local store: axi status quiet 2h5m ago keeps stall",
+  "expect_target_stalled": true,
+  "base": {
+   "complete": true,
+   "stalled": true,
+   "stall_evidence": "waiting on pipeline run; last progress at 1795997596; declaration at 1795997596",
+   "stall_age": 7201,
+   "degraded": null,
+   "secs": 0.6
+  },
+  "target": {
+   "complete": true,
+   "stalled": true,
+   "stall_evidence": "pipeline step review; last progress at 1795997597; declaration at 1795997597",
+   "stall_age": 7200,
+   "degraded": null,
+   "secs": 0.9
+  },
+  "target_ok": true
+ },
+ {
+  "scenario": "S11 hung axi evidence identical across reads 3s apart",
+  "first": {
+   "complete": true,
+   "stalled": true,
+   "stall_evidence": "pipeline step review; last progress at 1795997598; declaration at 1795997598",
+   "stall_age": 7200,
+   "degraded": null,
+   "secs": 0.9
+  },
+  "second": {
+   "complete": true,
+   "stalled": true,
+   "stall_evidence": "pipeline step review; last progress at 1795997598; declaration at 1795997598",
+   "stall_age": 7204,
+   "degraded": null,
+   "secs": 1.0
+  },
+  "target_ok": true
+ }
+]
