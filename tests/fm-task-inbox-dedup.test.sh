@@ -286,44 +286,102 @@ test_idempotent_write_survives_ack_nested_dirs_and_newline_paths() {
       || fail "fire-and-forget scan point $k: expected 0020.msg, got $rec"
     [ "$(find "$base" -name '*.msg' | wc -l | tr -d ' ')" = 20 ] \
       || fail "fire-and-forget scan point $k wrote a duplicate record"
+
+    # Mismatched ordinary write when fire-and-forget 0020.msg moves at scan point k.
+    state="$TMP_ROOT/idem-ack-mismatch-$k/state"
+    base="$state/t1.inbox"
+    shims="$TMP_ROOT/idem-ack-mismatch-$k/shims"
+    cnt="$TMP_ROOT/idem-ack-mismatch-$k/count"
+    seed_handled_records "$state" t1 19
+    printf 'schema=fm-task-inbox.v1\nat=2026-11-20T00:00:00Z\ndelivery=fire-and-forget\n--\n%s' "$body" > "$base/0020.msg"
+    : > "$cnt"
+    interleave_grep_shim "$shims" "$cnt"
+    r2=$(PATH="$shims:$PATH" FM_STATE_OVERRIDE="$state" GREP_MOVE_BEFORE="$k" \
+      GREP_MOVE_SRC="$base/0020.msg" GREP_MOVE_DST="$base/handled/0020.msg" bash -c '
+        . "$1"
+        fm_task_inbox_write_idempotent "$2" t1 "$3"
+      ' _ "$ROOT/bin/fm-task-inbox-lib.sh" "$state" "$body") \
+      || fail "mismatched ordinary write failed at scan point $k"
+    [ "$r2" = "$base/021.msg" ] \
+      || fail "mismatched ordinary write collapsed onto fire-and-forget record at scan point $k: $r2"
   done
 
-  # Mode-reader open failure after candidate existence check: root path exists
-  # when candidate loop checks [ -e ], then vanishes/fails to open while handled/
-  # holds the moved fire-and-forget record.
-  state="$TMP_ROOT/idem-faf-mode-race/state"
-  base="$state/t1.inbox"
-  seed_handled_records "$state" t1 19
-  printf 'schema=fm-task-inbox.v1\nat=2026-11-20T00:00:00Z\ndelivery=fire-and-forget\n--\n%s' "$body" > "$base/0020.msg"
-  rec=$(FM_STATE_OVERRIDE="$state" STATE_DIR="$state" bash -c '
-    . "$1"
-    eval "$(declare -f fm_task_inbox_is_fire_and_forget | sed "1s/fm_task_inbox_is_fire_and_forget/_orig_faf/")"
-    fm_task_inbox_is_fire_and_forget() {
-      [ ! -e "$STATE_DIR/t1.inbox/0020.msg" ] || mv "$STATE_DIR/t1.inbox/0020.msg" "$STATE_DIR/t1.inbox/handled/0020.msg"
-      _orig_faf "$1"
-    }
-    fm_task_inbox_write_idempotent "$2" t1 "$3" fire-and-forget
-  ' _ "$ROOT/bin/fm-task-inbox-lib.sh" "$state" "$body") || fail "faf mode-reader move failed"
-  [ "$rec" = "$base/handled/0020.msg" ] || fail "faf mode-reader move did not dedup onto handled/0020.msg: $rec"
-  [ "$(find "$base" -name '*.msg' | wc -l | tr -d ' ')" = 20 ] || fail "faf mode-reader move wrote duplicate"
+  # Root-only candidate interleaving across every [ check on 0020.msg (m=1..6):
+  # candidate selection finishes with 0020.msg only in the inbox root, and the
+  # worker moves 0020.msg -> handled/0020.msg immediately after the m-th [ test
+  # on 0020.msg (covering post-stat/pre-open windows in candidate, mode, and
+  # body checks) for both matching fire-and-forget and mismatched ordinary writes.
+  run_stat_open_race() {  # <state-dir> <move-at> <write-mode> [override-snippet]
+    local sdir=$1 m=$2 wmode=$3 snippet=${4:-}
+    mkdir -p "$sdir/t1.inbox/handled"
+    seed_handled_records "$sdir" t1 19
+    printf 'schema=fm-task-inbox.v1\nat=2026-11-20T00:00:00Z\ndelivery=fire-and-forget\n--\n%s' "$body" > "$sdir/t1.inbox/0020.msg"
+    FM_STATE_OVERRIDE="$sdir" RACE_SRC="$sdir/t1.inbox/0020.msg" \
+      RACE_DST="$sdir/t1.inbox/handled/0020.msg" RACE_MOVE_AT="$m" \
+      OVERRIDE_SNIPPET="$snippet" bash -c '
+        . "$1"
+        [ -z "$OVERRIDE_SNIPPET" ] || eval "$OVERRIDE_SNIPPET"
+        function [ {
+          builtin [ "$@"
+          local rc=$? a
+          if builtin [ -e "$RACE_SRC" ]; then
+            for a in "$@"; do
+              if builtin [ "$a" = "$RACE_SRC" ]; then
+                RACE_HITS=$(( ${RACE_HITS:-0} + 1 ))
+                if builtin [ "$RACE_HITS" -ge "$RACE_MOVE_AT" ]; then
+                  mv "$RACE_SRC" "$RACE_DST"
+                fi
+                break
+              fi
+            done
+          fi
+          return "$rc"
+        }
+        fm_task_inbox_write_idempotent "$2" t1 "$3" "$4"
+      ' _ "$ROOT/bin/fm-task-inbox-lib.sh" "$sdir" "$body" "$wmode"
+  }
 
-  if [ "$(id -u)" -ne 0 ]; then
-    state="$TMP_ROOT/idem-faf-open-fail/state"
-    base="$state/t1.inbox"
-    seed_handled_records "$state" t1 19
-    printf 'schema=fm-task-inbox.v1\nat=2026-11-20T00:00:00Z\ndelivery=fire-and-forget\n--\n%s' "$body" > "$base/handled/0020.msg"
-    : > "$base/0020.msg"
-    chmod 000 "$base/0020.msg"
-    rec=$(inbox_lib "$state" fm_task_inbox_write_idempotent "$state" t1 "$body" fire-and-forget) \
-      || fail "faf open-fail fallback failed"
-    [ "$rec" = "$base/handled/0020.msg" ] \
-      || fail "faf open-fail on root record must fall back to handled/0020.msg, got $rec"
-    r2=$(inbox_lib "$state" fm_task_inbox_write_idempotent "$state" t1 "$body") \
-      || fail "ordinary enqueue beside faf open-fail failed"
-    [ "$r2" = "$base/021.msg" ] \
-      || fail "ordinary enqueue must not collapse onto handled fire-and-forget record, got $r2"
-    chmod 600 "$base/0020.msg"
-  fi
+  for k in 1 2 3 4 5 6; do
+    state="$TMP_ROOT/idem-stat-race-faf-$k/state"
+    rec=$(run_stat_open_race "$state" "$k" fire-and-forget) \
+      || fail "stat-open race m=$k matching fire-and-forget failed"
+    [ "$rec" = "$state/t1.inbox/handled/0020.msg" ] || [ "$rec" = "$state/t1.inbox/0020.msg" ] \
+      || fail "stat-open race m=$k matching fire-and-forget wrote duplicate: $rec"
+    [ "$(find "$state/t1.inbox" -name '*.msg' | wc -l | tr -d ' ')" = 20 ] \
+      || fail "stat-open race m=$k matching fire-and-forget left != 20 records"
+
+    state="$TMP_ROOT/idem-stat-race-ord-$k/state"
+    r2=$(run_stat_open_race "$state" "$k" "") \
+      || fail "stat-open race m=$k mismatched ordinary failed"
+    [ "$r2" = "$state/t1.inbox/021.msg" ] \
+      || fail "stat-open race m=$k mismatched ordinary collapsed onto fire-and-forget: $r2"
+  done
+
+  # Sensitivity controls: verify the m=1..6 sweep rejects pre-check/open mutants
+  # that return 1 or 2 on root open failure without retrying handled/.
+  local mut_rc mutant_caught
+  for mut_rc in 1 2; do
+    mutant_caught=0
+    for k in 1 2 3 4 5 6; do
+      state="$TMP_ROOT/idem-mut-$mut_rc-$k/state"
+      rec=$(run_stat_open_race "$state" "$k" fire-and-forget "
+        fm_task_inbox_is_fire_and_forget() {
+          local t=\$1 line found=1
+          if [ ! -f \"\$t\" ]; then t=\"\${t%/*}/handled/\${t##*/}\"; [ -f \"\$t\" ] || return $mut_rc; fi
+          while IFS= read -r line || [ -n \"\$line\" ]; do
+            [ \"\$line\" != -- ] || break
+            [ \"\$line\" != delivery=fire-and-forget ] || found=0
+          done 2>/dev/null < \"\$t\" || return $mut_rc
+          return \"\$found\"
+        }") || true
+      if [ "$rec" != "$state/t1.inbox/handled/0020.msg" ] && [ "$rec" != "$state/t1.inbox/0020.msg" ]; then
+        mutant_caught=1
+        break
+      fi
+    done
+    [ "$mutant_caught" = 1 ] \
+      || fail "stat-open race sweep failed to catch pre-check/open mutant returning $mut_rc"
+  done
 
   # Nested directories inside inbox or handled/ are ignored.
   state="$TMP_ROOT/idem-nested/state"
