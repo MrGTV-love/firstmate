@@ -64,6 +64,21 @@ The unconfined control produced `false` for a, b, c, both foreign-status rewrite
 The gate hooks are the installed no-mistakes hooks with `NM_BIN` pointed at a model-free stand-in for the daemon client, so no real daemon run starts.
 The probes invoke the real `createGuardService.record` and `createTaskSessionProof` writers, including native proof publication and shutdown invalidation; no audit or session writer is mocked.
 The task audit succeeds without changing seeded shared legacy history, while another task's audit append fails with `AuditUnavailableError`.
+`bash tests/fm-jev-guard-audit.test.sh` passed 24 offline cases, including shared-plus-task history merging, homes with no shared log and explicit failure on corrupt history.
+The settle case runs the launch `fm-spawn.sh` delivers for omp and Claude with a stand-in harness: the primary-checkout write is refused, the own status append succeeds, `TMPDIR` is the task temp root, `FM_WRITE_CONFINEMENT` is `seatbelt-v1` and `git config fetch.prune` reads `false`.
+No checked-in test starts a real harness session.
+One-time measurements on 2026-10-24 ran real sessions of Claude Code 2.1.310 (`haiku` through the TeamClaude launcher) and omp (`openai-codex/gpt-6-luna`) under the generated profiles; the task's private record is `data/fm-jev-guard-t5-os-write-confinement/n2-measurement.md` in the owning home, beside the exact profiles and raw session outputs.
+omp's shell, read and edit tools completed with `agent/settings.json` and `agent/memories/` protected.
+A first Claude session without a fixed session id completed Bash, Read and Edit, but every `SessionStart` hook failed with `EPERM` creating `session-env/<session-id>`.
+A second Claude session launched with `--session-id` under the session-scoped profile ran all four `SessionStart` hooks successfully and completed Bash, Read and Edit, with `shell-snapshots/` and every other session's entries protected.
+Its transcript and temp directories used the builder's derived slug.
+Neither Claude session had a to-do tool in print mode or wrote `todos/`, so `todos/` carries no grant.
+A third Claude session ran interactively, as `fm-spawn.sh` launches workers, under a profile that also granted its own `tasks/<session-id>/` and kept `sessions/` protected: all four `SessionStart` hooks finished with status 0 and Bash, Read and Edit completed, with Edit writing its own `file-history/<session-id>/`.
+TaskCreate was not available in that session, so `tasks/<session-id>/` was not exercised by a real session; its model-free write is proven by `tests/fm-write-confinement.test.sh`.
+Claude's debug log showed the `sessions/` registry write refused without failing any tool, prompt history unsaved because that profile did not grant `history.jsonl.lock` (the profile now grants the lock directory; no real session has exercised it, and its model-free write is proven by `tests/fm-write-confinement.test.sh`), and `ps` refused because macOS runs no setuid program inside a sandbox; the Firstmate tools the [configuration owner](../configuration.md#worker-os-write-confinement) names read process facts through `bin/fm-proc-info.py` instead, and the direct fixture proves a process budget, a procevent poll and a session-lock ancestry walk under each profile.
+All three sessions ran under profiles that still let the worker write `.claude.json`; the shipped profile now denies `.claude.json` in both layouts, and under that denial only a model-free Claude Code protocol initialization and local `/status` command ran (decision 022), so `SessionStart` hooks, Bash, Read and Edit are not measured under the shipped profile.
+The unified log recorded no Seatbelt denial even for a deliberate refused write, so denials were read from tool results, hook output and error strings; a denial a harness swallows silently would not be seen.
+Linux enforcement is deliberately not enabled and was not graded as a passing confinement case.
 
 ### Vernant lifecycle records
 
@@ -92,21 +107,6 @@ Every one of the 65 attempts, these four among them, stopped with `EPERM Operati
 Removing only the literal deny on the worker's worktree folder turned exactly its two cases through, and removing only the literal deny on its gitdir folder turned exactly its two cases through, every other case staying refused.
 In the worker run, after the refused writes, `git status`, `add`, `commit`, `checkout -B` of the task's own branch, `branch --list`, two `git config --get` reads, `rev-parse`, `fetch` and `git gc` exited 0, and `git worktree add --detach` of another path stopped with `Operation not permitted` naming `<shared Git directory>/worktrees/<name>`, a deny the base already had; a separate confined probe showed `git gc` reporting `failed to run pack-refs` while exiting 0, as before, and `touch` on the worktree folder refused.
 The same test file against the previous head builder `c7cf75307` exited 1 with 4 `FAIL` lines per profile, exactly these four cases with `changed: true`, and against the base builder `1f83ee0e7` exited 1 with 70 `FAIL` lines per profile; no log of this run is kept in the owning home.
-`bash tests/fm-jev-guard-audit.test.sh` passed 24 offline cases, including shared-plus-task history merging, homes with no shared log and explicit failure on corrupt history.
-The settle case runs the launch `fm-spawn.sh` delivers for omp and Claude with a stand-in harness: the primary-checkout write is refused, the own status append succeeds, `TMPDIR` is the task temp root, `FM_WRITE_CONFINEMENT` is `seatbelt-v1` and `git config fetch.prune` reads `false`.
-No checked-in test starts a real harness session.
-One-time measurements on 2026-10-24 ran real sessions of Claude Code 2.1.310 (`haiku` through the TeamClaude launcher) and omp (`openai-codex/gpt-6-luna`) under the generated profiles; the task's private record is `data/fm-jev-guard-t5-os-write-confinement/n2-measurement.md` in the owning home, beside the exact profiles and raw session outputs.
-omp's shell, read and edit tools completed with `agent/settings.json` and `agent/memories/` protected.
-A first Claude session without a fixed session id completed Bash, Read and Edit, but every `SessionStart` hook failed with `EPERM` creating `session-env/<session-id>`.
-A second Claude session launched with `--session-id` under the session-scoped profile ran all four `SessionStart` hooks successfully and completed Bash, Read and Edit, with `shell-snapshots/` and every other session's entries protected.
-Its transcript and temp directories used the builder's derived slug.
-Neither Claude session had a to-do tool in print mode or wrote `todos/`, so `todos/` carries no grant.
-A third Claude session ran interactively, as `fm-spawn.sh` launches workers, under a profile that also granted its own `tasks/<session-id>/` and kept `sessions/` protected: all four `SessionStart` hooks finished with status 0 and Bash, Read and Edit completed, with Edit writing its own `file-history/<session-id>/`.
-TaskCreate was not available in that session, so `tasks/<session-id>/` was not exercised by a real session; its model-free write is proven by `tests/fm-write-confinement.test.sh`.
-Claude's debug log showed the `sessions/` registry write refused without failing any tool, prompt history unsaved because that profile did not grant `history.jsonl.lock` (the profile now grants the lock directory; no real session has exercised it, and its model-free write is proven by `tests/fm-write-confinement.test.sh`), and `ps` refused because macOS runs no setuid program inside a sandbox; the Firstmate tools the [configuration owner](../configuration.md#worker-os-write-confinement) names read process facts through `bin/fm-proc-info.py` instead, and the direct fixture proves a process budget, a procevent poll and a session-lock ancestry walk under each profile.
-All three sessions ran under profiles that still let the worker write `.claude.json`; the shipped profile now denies `.claude.json` in both layouts, and under that denial only a model-free Claude Code protocol initialization and local `/status` command ran (decision 022), so `SessionStart` hooks, Bash, Read and Edit are not measured under the shipped profile.
-The unified log recorded no Seatbelt denial even for a deliberate refused write, so denials were read from tool results, hook output and error strings; a denial a harness swallows silently would not be seen.
-Linux enforcement is deliberately not enabled and was not graded as a passing confinement case.
 
 ## Pool-only cleanup critical sections
 
