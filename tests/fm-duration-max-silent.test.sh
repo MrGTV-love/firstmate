@@ -211,13 +211,27 @@ slow_sampler_res = subprocess.run(
 assert slow_sampler_res.returncode == 0 and slow_sampler_done.exists(), (slow_sampler_res.returncode, slow_sampler_res.stderr)
 assert 'hb-0\n' in slow_sampler_res.stdout and 'max_silent' not in slow_sampler_res.stderr, (slow_sampler_res.stdout, slow_sampler_res.stderr)
 
-# 3a. Temporary downstream backpressure (>150KB across a slow reader paused 2.2s > max_silent=1.5)
-# neither false-trips max_silent while paused nor truncates output after exit 0.
+# 2c. Slow ps (3s) cannot hide a 2.2s silence interval before a late print under --max-silent-seconds 1.5.
+late_done = tmp / 'late-print.done'
+begun = time.monotonic()
+late_res = subprocess.run(
+    [sys.executable, str(helper), 'run', '--max-silent-seconds', '1.5', 'ps.slow.hide', '--',
+     sys.executable, '-c', 'import pathlib, sys, time; time.sleep(2.2); print("late", flush=True); pathlib.Path(sys.argv[1]).touch()', str(late_done)],
+    env=dict(slow_ps_env, FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_ABSOLUTE_SECS='60'),
+    cwd=workrepo, capture_output=True, text=True, timeout=20,
+)
+late_elapsed = time.monotonic() - begun
+assert late_res.returncode == 124 and not late_done.exists(), (late_res.returncode, late_res.stdout, late_res.stderr)
+assert 'late' not in late_res.stdout and late_elapsed < 10, (late_elapsed, late_res.stdout, late_res.stderr)
+assert 'fm-duration: command produced no output for ' in late_res.stderr, late_res.stderr
+
+# 3a. Temporary downstream backpressure (>150KB across a slow reader paused 2.2s > max_silent=1.5 and > no_progress=1)
+# neither false-trips max_silent/no_progress while paused nor truncates output after exit 0.
 expected_payload = ('0123456789abcdef' * 10240).encode('ascii')  # 160 KiB (> 64 KiB pipe + 64 KiB buffer)
 slow_bp_proc = subprocess.Popen(
     [sys.executable, str(helper), 'run', '--max-silent-seconds', '1.5', 'bp.complete', '--',
      sys.executable, '-c', 'import sys; sys.stdout.write("0123456789abcdef" * 10240); sys.stdout.flush()'],
-    env=dict(env, FM_DURATION_NO_PROGRESS_SECS='30', FM_DURATION_ABSOLUTE_SECS='60'),
+    env=dict(env, FM_DURATION_NO_PROGRESS_SECS='1', FM_DURATION_ABSOLUTE_SECS='60'),
     cwd=workrepo, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
 )
 time.sleep(2.2)
@@ -226,14 +240,14 @@ assert slow_bp_proc.returncode == 0, (slow_bp_proc.returncode, got_stderr.decode
 assert 'max_silent' not in got_stderr.decode('utf-8', 'replace'), got_stderr
 assert got_stdout == expected_payload, f'truncated output under slow reader: got {len(got_stdout)} expected {len(expected_payload)}'
 
-# 3b. Unread downstream pipe below pause threshold (80 KiB) + silent child still fires max_silent without freezing.
+# 3b. Unread downstream pipe below pause threshold (4 KiB, portable across 8 KiB+ OS pipes) + silent child still fires max_silent.
 bp_r, bp_w = os.pipe()
 bp_err_r, bp_err_w = os.pipe()
 try:
     begun = time.monotonic()
     bp_proc = subprocess.Popen(
         [sys.executable, str(helper), 'run', '--max-silent-seconds', '1.5', 'bp.silent', '--',
-         sys.executable, '-c', 'import sys, time; sys.stdout.write("x" * 80000); sys.stdout.flush(); time.sleep(30)'],
+         sys.executable, '-c', 'import sys, time; sys.stdout.write("x" * 4096); sys.stdout.flush(); time.sleep(30)'],
         env=dict(env, FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_ABSOLUTE_SECS='60'),
         cwd=workrepo, stdout=bp_w, stderr=bp_err_w,
     )
@@ -248,6 +262,19 @@ finally:
     for fd in (bp_r, bp_err_r):
         with contextlib.suppress(OSError):
             os.close(fd)
+
+# 3c. Full stderr buffer on timeout still delivers max_silent diagnostic before exit 124.
+err_bp_proc = subprocess.Popen(
+    [sys.executable, str(helper), 'run', '--max-silent-seconds', '1.5', 'bp.stderr', '--',
+     sys.executable, '-c', 'import sys, time; sys.stderr.write("e" * 70000); sys.stderr.flush(); time.sleep(30)'],
+    env=dict(env, FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_ABSOLUTE_SECS='60'),
+    cwd=workrepo, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+)
+time.sleep(2.2)
+_, err_bp_stderr = err_bp_proc.communicate(timeout=20)
+err_bp_text = err_bp_stderr.decode('utf-8', 'replace')
+assert err_bp_proc.returncode == 124, (err_bp_proc.returncode, err_bp_text[-500:])
+assert 'fm-duration: command produced no output for ' in err_bp_text, err_bp_text[-500:]
 
 # 4. Child emitting periodic output completes 0 under --max-silent-seconds 2 (stdout and stderr).
 out_done = tmp / 'periodic.done'
