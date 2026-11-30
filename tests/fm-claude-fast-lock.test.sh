@@ -63,6 +63,10 @@ install_disposable_bin() {  # <dst-dir>
   done
 }
 
+patch_copy() {  # <src> <dst> <old> <new>
+  "$PY_REAL" -c 'import sys; s=open(sys.argv[1]).read(); assert sys.argv[3] in s, sys.argv[3]; open(sys.argv[2],"w").write(s.replace(sys.argv[3], sys.argv[4], 1))' "$@"
+}
+
 # Write a non-pyenv python3 wrapper on PATH that redirects fm-proc-chain.py to
 # use --proc-root <dir> while running /opt/homebrew or /usr/bin python3 cleanly.
 make_proc_root_py_wrapper() {  # <wrapper-dir> <proc-root> [proc-chain-override]
@@ -99,17 +103,8 @@ test_proc_chain_cli_and_proc_root_contracts() {
   mkdir -p "$proot"
 
   # Bad CLI invocations must exit 2 before emitting FM_PROC_CHAIN_V1.
-  for case_args in \
-    "" \
-    "--bad-flag chain 1" \
-    "--proc-root" \
-    "--proc-root  chain 1" \
-    "bogus 1" \
-    "chain 0" \
-    "chain -1" \
-    "chain abc" \
-    "one ٣" \
-    "chain 1 extra"; do
+  for case_args in "" "--bad-flag chain 1" "--proc-root" "--proc-root  chain 1" \
+    "bogus 1" "chain 0" "chain -1" "chain abc" "one ٣" "chain 1 extra"; do
     rc=0
     # shellcheck disable=SC2086
     out=$("$PY_REAL" -E -s "$PROC_CHAIN" $case_args 2>/dev/null) || rc=$?
@@ -173,18 +168,12 @@ test_proc_chain_cli_and_proc_root_contracts() {
   assert_equals "" "$out" "malformed stat must exit before emitting header"
 
   # 16-hop boundary: hop 16 included, hop 17 excluded.
-  local hproot="$work/hops" i prev=1 next
+  local hproot="$work/hops" i
   mkdir -p "$hproot"
-  for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17; do
-    if [ "$i" -eq 1 ]; then
-      write_proc_node "$hproot" 901 0 "claude" "claude" 1 nul
-    elif [ "$i" -eq 2 ]; then
-      write_proc_node "$hproot" 902 901 "claude" "claude" 1 nul
-    else
-      next=$((900 + i))
-      prev=$((900 + i - 1))
-      write_proc_node "$hproot" "$next" "$prev" "bash" "bash" 1 nul
-    fi
+  write_proc_node "$hproot" 901 0 "claude" "claude" 1 nul
+  write_proc_node "$hproot" 902 901 "claude" "claude" 1 nul
+  for i in 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17; do
+    write_proc_node "$hproot" "$((900 + i))" "$((900 + i - 1))" "bash" "bash" 1 nul
   done
   out=$("$PY_REAL" -E -s "$PROC_CHAIN" --proc-root "$hproot" chain 917) || fail "hop-17 chain failed"
   assert_contains "$out" $'\n902\t901\t1\tclaude\t1\tclaude' "hop 16 from 917 must be included"
@@ -195,8 +184,7 @@ test_proc_chain_cli_and_proc_root_contracts() {
   # DP2 sensitivity control: shifting anchor to os.getpid() in disposable copy misses hop-16 target.
   install_disposable_bin "$work/sens"
   rm -f "$work/sens/bin/fm-proc-chain.py"
-  "$PY_REAL" -c 'import sys; t=open(sys.argv[1]).read(); old="pid = start_pid"; assert old in t, "target missing"; open(sys.argv[2],"w").write(t.replace(old, "pid = os.getpid()"))' \
-    "$PROC_CHAIN" "$work/sens/bin/fm-proc-chain.py"
+  patch_copy "$PROC_CHAIN" "$work/sens/bin/fm-proc-chain.py" "pid = start_pid" "pid = os.getpid()"
   chmod +x "$work/sens/bin/fm-proc-chain.py"
   out=$("$PY_REAL" -E -s "$work/sens/bin/fm-proc-chain.py" --proc-root "$hproot" chain 916) || fail "sensitivity script errored"
   assert_not_contains "$out" $'\n901\t' "DP2 sensitivity control: os.getpid()-anchored mutant must fail hop-16 oracle"
@@ -268,14 +256,8 @@ test_use_py_gate_and_python_env_hardening() {
   # Hostile PYTHONPATH / PYTHONSTARTUP / PYTHONHOME / PYTHONUSERBASE neutralized by -E -s.
   evil_dir="$work/evil-py"
   mkdir -p "$evil_dir"
-  cat > "$evil_dir/sitecustomize.py" <<SH
-with open("$work/hijacked-pythonpath", "w") as f:
-    f.write("hijacked\n")
-SH
-  cat > "$evil_dir/startup.py" <<SH
-with open("$work/hijacked-startup", "w") as f:
-    f.write("hijacked\n")
-SH
+  printf 'with open("%s", "w") as f: f.write("hijacked\\n")\n' "$work/hijacked-pythonpath" > "$evil_dir/sitecustomize.py"
+  printf 'with open("%s", "w") as f: f.write("hijacked\\n")\n' "$work/hijacked-startup" > "$evil_dir/startup.py"
   PYTHONPATH="$evil_dir" PYTHONSTARTUP="$evil_dir/startup.py" PYTHONHOME="$evil_dir" PYTHONUSERBASE="$evil_dir" \
     bash -c '. "$1"; fm_claude_fast_ancestry_pids >/dev/null 2>&1 || true' _ "$LIB_FAST"
   assert_absent "$work/hijacked-pythonpath" "PYTHONPATH sitecustomize executed despite -E -s"
@@ -291,7 +273,7 @@ SH
   expect_code 0 "$rc" "C7 sensitivity control: removing fm_session_lock_proc check must admit mutated proc reader"
 
   rm -f "$work/sens/bin/fm-claude-fast-lock-lib.sh"
-  "$PY_REAL" -c 'import sys; s=open(sys.argv[1]).read(); old="\"$_FM_PY_BIN\" -E -s"; assert old in s; open(sys.argv[2],"w").write(s.replace(old,"\"$_FM_PY_BIN\""))' "$LIB_FAST" "$work/sens/bin/fm-claude-fast-lock-lib.sh"
+  patch_copy "$LIB_FAST" "$work/sens/bin/fm-claude-fast-lock-lib.sh" '"$_FM_PY_BIN" -E -s' '"$_FM_PY_BIN"'
   PYTHONPATH="$evil_dir" bash -c '. "$1"; fm_claude_fast_ancestry_pids >/dev/null 2>&1 || true' _ "$work/sens/bin/fm-claude-fast-lock-lib.sh"
   assert_present "$work/hijacked-pythonpath" "C7 sensitivity control: dropping -E -s must execute hostile sitecustomize"
 
@@ -344,19 +326,15 @@ test_fast_vs_shell_harness_parity_and_lookalikes() {
     cat > "$fakeps/ps" <<SH
 #!/usr/bin/env bash
 field= pid=
-while [ "\$#" -gt 0 ]; do
-  case "\$1" in -o) field=\$2; shift 2 ;; -p) pid=\$2; shift 2 ;; *) shift ;; esac
-done
+while [ "\$#" -gt 0 ]; do case "\$1" in -o) field=\$2; shift 2 ;; -p) pid=\$2; shift 2 ;; *) shift ;; esac; done
 case "\$pid:\$field" in
-  1:comm=) printf 'init\n' ;;
-  1:args=) printf 'init\n' ;;
+  1:comm=|1:args=) printf 'init\n' ;;
   1:ppid=) printf '0\n' ;;
   $live_bg:comm=) printf '%s\n' $(printf '%q' "$comm") ;;
   $live_bg:args=) printf '%s\n' $(printf '%q' "$args") ;;
   $live_bg:ppid=) printf '1\n' ;;
-  *:comm=) printf 'bash\n' ;;
-  *:args=) printf 'bash\n' ;;
   *:ppid=) printf '%s\n' '$live_bg' ;;
+  *:comm=|*:args=) printf 'bash\n' ;;
 esac
 SH
     chmod +x "$fakeps/ps"
@@ -397,13 +375,7 @@ SH
   rm -rf "$work/sens"
   install_disposable_bin "$work/sens"
   rm -f "$work/sens/bin/fm-session-lock-lib.sh"
-  "$PY_REAL" -c '
-import sys
-s = open(sys.argv[1]).read()
-old = "^pi$|^pi-signed$|^omp$"
-assert old in s, "target regex missing"
-open(sys.argv[2], "w").write(s.replace(old, "pi|omp"))
-' "$LIB_BASE" "$work/sens/bin/fm-session-lock-lib.sh"
+  patch_copy "$LIB_BASE" "$work/sens/bin/fm-session-lock-lib.sh" '^pi$|^pi-signed$|^omp$' 'pi|omp'
   proot="$work/look-spider/proc"
   pywrap="$work/look-spider/pywrap"
   sleep 60 &
@@ -436,20 +408,11 @@ MODE=\${FM_TEST_PY_FAULT_MODE:-ok}
 case "\$*" in
   *fm-proc-chain.py*)
     case "\$MODE" in
-      init_fs_encoding)
-        printf 'Fatal Python error: init_fs_encoding\n' >&2
-        exit 1
-        ;;
-      exit2) exit 2 ;;
-      exit125) exit 125 ;;
-      exit126) exit 126 ;;
-      exit127) exit 127 ;;
+      init_fs_encoding) printf 'Fatal Python error: init_fs_encoding\n' >&2; exit 1 ;;
+      exit2) exit 2 ;; exit125) exit 125 ;; exit126) exit 126 ;; exit127) exit 127 ;;
       sigterm) kill -TERM "\$\$"; sleep 1 ;;
       badheader) printf 'GARBAGE_NO_HEADER\n'; exit 0 ;;
-      zerorow)
-        printf 'FM_PROC_CHAIN_V1\n'
-        exit 0
-        ;;
+      zerorow) printf 'FM_PROC_CHAIN_V1\n'; exit 0 ;;
     esac
     ;;
   *fm-proc-info.py*)
@@ -577,13 +540,7 @@ SH
   rm -rf "$work/sens-c6"
   install_disposable_bin "$work/sens-c6"
   rm -f "$work/sens-c6/bin/fm-claude-fast-lock-lib.sh"
-  "$PY_REAL" -c '
-import sys
-s = open(sys.argv[1]).read()
-old = """  if [ "$rc" -ne 0 ] || [ "${raw1%%\x27\\n\x27*}" != FM_PROC_CHAIN_V1 ]; then""".replace("\x27\\n\x27", "$\x27\\n\x27")
-assert old in s, "target line missing"
-open(sys.argv[2], "w").write(s.replace(old, "  if false; then", 1))
-' "$LIB_FAST" "$work/sens-c6/bin/fm-claude-fast-lock-lib.sh"
+  patch_copy "$LIB_FAST" "$work/sens-c6/bin/fm-claude-fast-lock-lib.sh" '  if [ "$rc" -ne 0 ] || [ "${raw1%%$'\''\n'\''*}" != FM_PROC_CHAIN_V1 ]; then' '  if false; then'
   rc=0
   "$fake_claude/claude" -c '
     printf "%s\n" "$$" > "$1/state/.lock"
@@ -593,13 +550,7 @@ open(sys.argv[2], "w").write(s.replace(old, "  if false; then", 1))
 
   # (b) Allowing fallback on 0-row FM_PROC_CHAIN_V1 improperly falls through to shell walk.
   rm -f "$work/sens-c6/bin/fm-claude-fast-lock-lib.sh"
-  "$PY_REAL" -c '
-import sys
-s = open(sys.argv[1]).read()
-old = "_fm_claude_fast_match_raw \"$raw1\" || return 1"
-assert old in s, "target line missing"
-open(sys.argv[2], "w").write(s.replace(old, "_fm_claude_fast_match_raw \"$raw1\" || { fm_session_lock_owned_by_self \"$state\"; return; }"))
-' "$LIB_FAST" "$work/sens-c6/bin/fm-claude-fast-lock-lib.sh"
+  patch_copy "$LIB_FAST" "$work/sens-c6/bin/fm-claude-fast-lock-lib.sh" '_fm_claude_fast_match_raw "$raw1" || return 1' '_fm_claude_fast_match_raw "$raw1" || { fm_session_lock_owned_by_self "$state"; return; }'
   : > "$fallback_log"
   rc=0
   "$fake_claude/claude" -c '
@@ -610,13 +561,7 @@ open(sys.argv[2], "w").write(s.replace(old, "_fm_claude_fast_match_raw \"$raw1\"
 
   # (c) Removing args_ok != 1 POSIX+errexit guard causes divergence (returns 0 instead of 1).
   rm -f "$work/sens-c6/bin/fm-claude-fast-lock-lib.sh"
-  "$PY_REAL" -c '
-import sys
-s = open(sys.argv[1]).read()
-old = "_chk=$(false; printf ok) || return 1"
-assert old in s, "target line missing"
-open(sys.argv[2], "w").write(s.replace(old, "_chk=ok"))
-' "$LIB_FAST" "$work/sens-c6/bin/fm-claude-fast-lock-lib.sh"
+  patch_copy "$LIB_FAST" "$work/sens-c6/bin/fm-claude-fast-lock-lib.sh" '_chk=$(false; printf ok) || return 1' '_chk=ok'
   rc=0
   PATH="$pywrap:$PATH" PROOT="$proot" /bin/bash -e -o posix -u -c '
     pdir="$PROOT/$$"
@@ -742,13 +687,7 @@ JS
   # C3 sensitivity control: bypassing native ID comparison in disposable copy fails refusal oracle.
   install_disposable_bin "$work/sens-c3"
   rm -f "$work/sens-c3/bin/fm-claude-fast-lock-lib.sh"
-  "$PY_REAL" -c '
-import sys
-s = open(sys.argv[1]).read()
-old = "[ \"$recorded\" = \"$trusted\" ]"
-assert old in s, "target line missing"
-open(sys.argv[2], "w").write(s.replace(old, "[ -n \"$recorded\" ] || [ -n \"$trusted\" ]"))
-' "$LIB_FAST" "$work/sens-c3/bin/fm-claude-fast-lock-lib.sh"
+  patch_copy "$LIB_FAST" "$work/sens-c3/bin/fm-claude-fast-lock-lib.sh" '[ "$recorded" = "$trusted" ]' '[ -n "$recorded" ] || [ -n "$trusted" ]'
   if [ -n "$node_bin" ]; then
     rc=0
     PATH="$pywrap:$PATH" DSH_PROFILE=web DSH_SHELL=1 DSH_SESSION_ID=sess-1 \
@@ -768,94 +707,210 @@ open(sys.argv[2], "w").write(s.replace(old, "[ -n \"$recorded\" ] || [ -n \"$tru
     expect_code 0 "$rc" "C3 sensitivity control: bypassing native ID match must falsely allow wrong sidecar"
   fi
 
-  # C4: Real reparented process tree + synchronized inter-walk witness proving TWO
-  # independent fresh 16-hop OS walks on DSH_PROFILE=web!
-  local wwalk="$work/two-walk"
-  mkdir -p "$wwalk/state" "$wwalk/wbin" "$wwalk/proc"
-  cat > "$wwalk/wbin/python3" <<SH
-#!/usr/bin/env bash
-set -u
-REAL_PY=$(printf '%q' "$PY_REAL")
-WWALK=$(printf '%q' "$wwalk")
-PROOT=$(printf '%q' "$wwalk/proc")
-args=()
-is_chain=0
-for a in "\$@"; do
-  if [[ "\$a" == *fm-proc-chain.py ]]; then is_chain=1; args+=("\$a" --proc-root "\$PROOT"); else args+=("\$a"); fi
-done
-if [ "\$is_chain" -eq 1 ]; then
-  n=\$(cat "\$WWALK/walk-count" 2>/dev/null || echo 0)
-  n=\$((n + 1)); printf '%s\n' "\$n" > "\$WWALK/walk-count"
-  if [ "\$n" -eq 2 ] && [ -e "\$WWALK/hold-walk2" ]; then
-    : > "\$WWALK/walk2-waiting"; i=0
-    while [ ! -e "\$WWALK/walk2-go" ] && [ "\$i" -lt 200 ]; do sleep 0.02; i=\$((i + 1)); done
-  fi
-fi
-exec "\$REAL_PY" "\${args[@]}"
-SH
-  chmod +x "$wwalk/wbin/python3"
+  # C4 (1 & 2): Real OS kernel two-walk tests (no --proc-root!).
+  [ -n "$node_bin" ] || fail "node executable required for C4 real OS tests"
+  local c4live="$work/c4-live" c4_dsh_js c4_mode c4_home c4_sync c4_state c4_lib c4_p_pid c4_rc c4_walks c4_one c4_wi s_pid rep_ppid c4_row c4_ppid
+  mkdir -p "$c4live/web/node_modules/@deepseek-ai/dsh/lib"
+  c4_dsh_js="$c4live/web/node_modules/@deepseek-ai/dsh/lib/bin.js"
+  cat > "$c4_dsh_js" <<'JS'
+const fs = require("fs"), { spawn } = require("child_process");
+if (process.env.FM_C4_ORPHAN_MODE === "1") {
+  const s = process.env.C4_STATE, sync = process.env.FM_C4_SYNC_DIR;
+  fs.writeFileSync(s + "/.lock", String(process.pid) + "\n");
+  fs.writeFileSync(s + "/.lock-session", "dsh-web:sess-reparent\n", { mode: 0o600 });
+  const ch = spawn("/bin/bash", ["-c", 'printf "%s\\n" "$$" > "$FM_C4_SYNC_DIR/s.pid"; . "$C4_LIB"; fm_claude_fast_owned_by_self "$C4_STATE"; printf "%s\\n" "$?" > "$FM_C4_SYNC_DIR/s.rc"'], {
+    detached: true, stdio: "ignore",
+    env: Object.assign({}, process.env, { DSH_PROFILE: "web", DSH_SHELL: "1", DSH_SESSION_ID: "sess-reparent" })
+  });
+  ch.unref();
+  let ticks = 0;
+  const poll = () => (fs.existsSync(sync + "/walk1.done") || ++ticks >= 800) ? process.exit(0) : setTimeout(poll, 10);
+  setTimeout(poll, 10);
+} else {
+  if (process.env.DSH_READY_FILE) {
+    const tmp = process.env.DSH_READY_FILE + ".tmp";
+    fs.writeFileSync(tmp, String(process.pid));
+    fs.renameSync(tmp, process.env.DSH_READY_FILE);
+  }
+  setTimeout(() => {}, 15000);
+}
+JS
 
-  : > "$wwalk/hold-walk2"
-  printf '0\n' > "$wwalk/walk-count"
-  PATH="$wwalk/wbin:$PATH" DSH_PROFILE=web \
-    WWALK="$wwalk" LIB_FAST="$LIB_FAST" DSH_JS="$work/node_modules/@deepseek-ai/dsh/lib/bin.js" \
-    bash -c '
-      pdir="$WWALK/proc/$$"
-      mkdir -p "$pdir" "$WWALK/proc/700"
-      printf "700 (claude) S 1 1 1 0\n" > "$WWALK/proc/700/stat"
-      printf "claude\n" > "$WWALK/proc/700/comm"
-      printf "claude\0" > "$WWALK/proc/700/cmdline"
-      printf "%s (bash) S 700 1 1 0\n" "$$" > "$pdir/stat"
-      printf "bash\n" > "$pdir/comm"
-      printf "bash\0" > "$pdir/cmdline"
-      printf "%s\n" "$$" > "$WWALK/child-pid"
-      printf "700\n" > "$WWALK/state/.lock"
-      . "$LIB_FAST"
-      fm_claude_fast_owned_by_self "$WWALK/state"
-      printf "%s\n" "$?" > "$WWALK/rc"
-    ' &
-  local probe_pid=$!
-  local i=0
-  while [ ! -e "$wwalk/walk2-waiting" ] && [ "$i" -lt 200 ]; do sleep 0.02; i=$((i + 1)); done
-  [ -e "$wwalk/walk2-waiting" ] || fail "C4: second fresh chain walk never ran under DSH_PROFILE=web"
-  # Flip the subshell's parent in proc/ to native-web before releasing Walk 2!
-  local cpid
-  cpid=$(cat "$wwalk/child-pid")
-  mkdir -p "$wwalk/proc/800"
-  printf '800 (node) S 1 1 1 0\n' > "$wwalk/proc/800/stat"
-  printf 'node\n' > "$wwalk/proc/800/comm"
-  printf 'node\0%s\0' "$work/node_modules/@deepseek-ai/dsh/lib/bin.js" > "$wwalk/proc/800/cmdline"
-  printf '%s (bash) S 800 1 1 0\n' "$cpid" > "$wwalk/proc/$cpid/stat"
-  : > "$wwalk/walk2-go"
-  wait "$probe_pid" || true
-  expect_code 1 "$(cat "$wwalk/rc")" "C4: two independent fresh walks must deny mid-walk reparenting"
-  [ "$(cat "$wwalk/walk-count")" -ge 2 ] || fail "C4: expected >=2 fresh chain walks, got $(cat "$wwalk/walk-count")"
+  _setup_c4_home() {
+    c4_home=$1; c4_sync="$c4_home/sync"; c4_state="$c4_home/state"
+    mkdir -p "$c4_sync" "$c4_state"
+    install_disposable_bin "$c4_home"
+    rm -f "$c4_home/bin/fm-proc-chain.py"
+    cat > "$c4_home/bin/fm-proc-chain.py" <<'PY'
+#!/usr/bin/env python3
+import os, subprocess, sys, time
+sync = os.environ["FM_C4_SYNC_DIR"]
+real_pc = os.environ["FM_C4_REAL_PROC_CHAIN"]
+sub = sys.argv[1] if len(sys.argv) > 1 else ""
+if sub == "chain":
+    cfile = os.path.join(sync, "walk.count")
+    n = int(open(cfile).read().strip()) + 1 if os.path.exists(cfile) else 1
+    with open(cfile, "w") as f: f.write(f"{n}\n")
+    if n == 2 and os.path.exists(os.path.join(sync, "hold.walk2")):
+        open(os.path.join(sync, "walk2.entered"), "w").close()
+        ready = os.environ.get("FM_C4_WAIT_FOR_FILE", "")
+        deadline = time.monotonic() + 10.0
+        while ready and not (os.path.exists(ready) and os.path.getsize(ready) > 0) and time.monotonic() < deadline:
+            time.sleep(0.01)
+res = subprocess.run([sys.executable, "-E", "-s", real_pc] + sys.argv[1:], capture_output=True, text=True)
+if sub == "chain" and int(open(os.path.join(sync, "walk.count")).read().strip()) == 1:
+    open(os.path.join(sync, "walk1.done"), "w").close()
+sys.stdout.write(res.stdout); sys.stderr.write(res.stderr); sys.exit(res.returncode)
+PY
+    chmod +x "$c4_home/bin/fm-proc-chain.py"
+    c4_lib="$c4_home/bin/fm-claude-fast-lock-lib.sh"
+  }
 
-  # C4 sensitivity control: mutant caching Walk 1 for Walk 2 skips 2nd walk and falsely allows!
-  install_disposable_bin "$work/sens-c4"
-  rm -f "$work/sens-c4/bin/fm-claude-fast-lock-lib.sh"
-  "$PY_REAL" -c '
-import sys
-s = open(sys.argv[1]).read()
-old = "raw2=$(\"$_FM_PY_BIN\" -E -s \"$_FM_CLAUDE_FAST_PROC_CHAIN\" chain \"$$\" 2>/dev/null) || rc2=$?"
-assert old in s, "target line missing"
-open(sys.argv[2], "w").write(s.replace(old, "raw2=$raw1; rc2=0"))
-' "$LIB_FAST" "$work/sens-c4/bin/fm-claude-fast-lock-lib.sh"
-  rm -f "$wwalk/walk2-waiting" "$wwalk/walk2-go" "$wwalk/hold-walk2" "$wwalk/rc"
-  printf '0\n' > "$wwalk/walk-count"
-  PATH="$wwalk/wbin:$PATH" DSH_PROFILE=web \
-    WWALK="$wwalk" LIB_FAST="$work/sens-c4/bin/fm-claude-fast-lock-lib.sh" \
-    bash -c '
-      pdir="$WWALK/proc/$$"; mkdir -p "$pdir" "$WWALK/proc/700"
-      printf "700 (claude) S 1 1 1 0\n" > "$WWALK/proc/700/stat"
-      printf "claude\n" > "$WWALK/proc/700/comm"; printf "claude\0" > "$WWALK/proc/700/cmdline"
-      printf "%s (bash) S 700 1 1 0\n" "$$" > "$pdir/stat"
-      printf "bash\n" > "$pdir/comm"; printf "bash\0" > "$pdir/cmdline"
-      printf "700\n" > "$WWALK/state/.lock"
-      . "$LIB_FAST"; fm_claude_fast_owned_by_self "$WWALK/state"; printf "%s\n" "$?" > "$WWALK/rc"
-    '
-  assert_equals "1" "$(cat "$wwalk/walk-count")" "C4 sensitivity control: cached mutant runs only 1 walk"
-  expect_code 0 "$(cat "$wwalk/rc")" "C4 sensitivity control: cached Walk-1 mutant flips to false allow"
+  # C4 (1): Live OS execve ancestor transition (claude -> node .../dsh/lib/bin.js) + cached-walk mutant.
+  for c4_mode in prod cached_mutant; do
+    _setup_c4_home "$c4live/exec-$c4_mode"
+    if [ "$c4_mode" = cached_mutant ]; then
+      rm -f "$c4_lib"
+      patch_copy "$LIB_FAST" "$c4_lib" 'raw2=$("$_FM_PY_BIN" -E -s "$_FM_CLAUDE_FAST_PROC_CHAIN" chain "$$" 2>/dev/null) || rc2=$?' 'while [ ! -s "${FM_C4_WAIT_FOR_FILE:-/dev/null}" ]; do sleep 0.01; done; raw2=$raw1; rc2=0'
+    else
+      : > "$c4_sync/hold.walk2"
+    fi
+    FM_C4_SYNC_DIR="$c4_sync" FM_C4_REAL_PROC_CHAIN="$PROC_CHAIN" FM_C4_WAIT_FOR_FILE="$c4_sync/dsh.ready" \
+      DSH_READY_FILE="$c4_sync/dsh.ready" C4_STATE="$c4_state" C4_LIB="$c4_lib" C4_NODE="$node_bin" C4_JS="$c4_dsh_js" \
+      "$fc/claude" -c '
+        printf "%s\n" "$$" > "$C4_STATE/.lock"
+        DSH_PROFILE=web bash -c '\''. "$C4_LIB"; fm_claude_fast_owned_by_self "$C4_STATE"; printf "%s\n" "$?" > "$FM_C4_SYNC_DIR/s.rc"'\'' </dev/null >/dev/null 2>&1 &
+        i=0; while [ ! -e "$FM_C4_SYNC_DIR/walk1.done" ] && [ "$i" -lt 800 ]; do sleep 0.01; i=$((i + 1)); done
+        exec "$C4_NODE" "$C4_JS"
+      ' </dev/null >/dev/null 2>&1 &
+    c4_p_pid=$!; c4_wi=0
+    while { [ ! -s "$c4_sync/s.rc" ] || [ ! -s "$c4_sync/dsh.ready" ]; } && [ "$c4_wi" -lt 500 ]; do sleep 0.02; c4_wi=$((c4_wi + 1)); done
+    [ -s "$c4_sync/s.rc" ] && [ -s "$c4_sync/dsh.ready" ] || fail "C4 exec ($c4_mode): incomplete sync"
+    assert_equals "$c4_p_pid" "$(cat "$c4_sync/dsh.ready")" "C4 exec ($c4_mode): exec must preserve PID $c4_p_pid"
+    c4_one=$("$PY_REAL" -E -s "$PROC_CHAIN" one "$c4_p_pid") || fail "C4 exec ($c4_mode): live one failed"
+    assert_contains "$c4_one" "@deepseek-ai/dsh/lib/bin.js" "C4 exec ($c4_mode): kernel one must show node dsh"
+    kill "$c4_p_pid" 2>/dev/null || true; wait "$c4_p_pid" 2>/dev/null || true
+    c4_rc=$(cat "$c4_sync/s.rc"); c4_walks=$(cat "$c4_sync/walk.count" 2>/dev/null || echo 0)
+    if [ "$c4_mode" = prod ]; then
+      assert_equals "2" "$c4_walks" "C4 exec prod: must execute 2 independent kernel walks"
+      expect_code 1 "$c4_rc" "C4 exec prod: live claude->exec(node dsh) transition must deny"
+    else
+      assert_equals "1" "$c4_walks" "C4 exec cached mutant: runs only 1 kernel walk"
+      expect_code 0 "$c4_rc" "C4 exec cached mutant: same-race transition flips to false allow"
+    fi
+  done
+
+  # C4 (2): Real OS kernel orphan reparenting (PPID -> 1) + early-stop mutant on live Darwin kernel.
+  for c4_mode in prod early_stop_mutant; do
+    _setup_c4_home "$c4live/orphan-$c4_mode"
+    if [ "$c4_mode" = early_stop_mutant ]; then
+      rm -f "$c4_lib"
+      patch_copy "$LIB_FAST" "$c4_lib" 'raw2=$("$_FM_PY_BIN" -E -s "$_FM_CLAUDE_FAST_PROC_CHAIN" chain "$$" 2>/dev/null) || rc2=$?' 'i=0; while [ ! -s "${FM_C4_WAIT_FOR_FILE:-/dev/null}" ] && [ "$i" -lt 800 ]; do sleep 0.01; i=$((i + 1)); done; raw2=$raw1; rc2=0'
+      patch_copy "$c4_lib" "$c4_lib" $'    [ "$lock_pid" = "$nearest1" ] || return 1\n    fm_claude_fast_pid_alive "$lock_pid"' $'    [ "$lock_pid" = "$nearest1" ] || return 1\n    true'
+    else
+      : > "$c4_sync/hold.walk2"
+    fi
+    FM_C4_ORPHAN_MODE=1 FM_C4_SYNC_DIR="$c4_sync" FM_C4_REAL_PROC_CHAIN="$PROC_CHAIN" \
+      FM_C4_WAIT_FOR_FILE="$c4_sync/orphan.ready" C4_STATE="$c4_state" C4_LIB="$c4_lib" \
+      "$node_bin" "$c4_dsh_js" </dev/null >/dev/null 2>&1 &
+    c4_p_pid=$!; c4_wi=0
+    while [ ! -s "$c4_sync/s.pid" ] && [ "$c4_wi" -lt 400 ]; do sleep 0.02; c4_wi=$((c4_wi + 1)); done
+    [ -s "$c4_sync/s.pid" ] || fail "C4 orphan ($c4_mode): child S never recorded PID"
+    s_pid=$(cat "$c4_sync/s.pid")
+    wait "$c4_p_pid" 2>/dev/null || true
+    rep_ppid=
+    for c4_wi in $(seq 1 400); do
+      c4_one=$("$PY_REAL" -E -s "$PROC_CHAIN" one "$s_pid" 2>/dev/null || true)
+      c4_row=${c4_one#*$'\n'}; c4_ppid=
+      [ "$c4_one" != "$c4_row" ] && [ -n "$c4_row" ] && IFS=$'\t' read -r _ c4_ppid _ <<< "$c4_row"
+      if [ "$c4_ppid" = 1 ]; then rep_ppid=1; break; fi
+      sleep 0.01
+    done
+    assert_equals "1" "$rep_ppid" "C4 orphan ($c4_mode): fm-proc-chain.py one $s_pid must observe real kernel ppid=1"
+    printf '1\n' > "$c4_sync/orphan.ready.tmp" && mv -f "$c4_sync/orphan.ready.tmp" "$c4_sync/orphan.ready"
+    c4_wi=0; while [ ! -s "$c4_sync/s.rc" ] && [ "$c4_wi" -lt 500 ]; do sleep 0.02; c4_wi=$((c4_wi + 1)); done
+    [ -s "$c4_sync/s.rc" ] || fail "C4 orphan ($c4_mode): child S never finished"
+    c4_rc=$(cat "$c4_sync/s.rc"); c4_walks=$(cat "$c4_sync/walk.count" 2>/dev/null || echo 0)
+    if [ "$c4_mode" = prod ]; then
+      assert_equals "2" "$c4_walks" "C4 orphan prod: must execute 2 independent kernel walks"
+      expect_code 1 "$c4_rc" "C4 orphan prod: real PPID->1 reparent must deny"
+    else
+      assert_equals "1" "$c4_walks" "C4 orphan early-stop mutant: runs only 1 kernel walk"
+      expect_code 0 "$c4_rc" "C4 orphan early-stop mutant: same PPID->1 race flips to false allow"
+    fi
+  done
+
+  # C4 (3): Shell-fallback counterexamples (ownership-reparent and nearest-race) against untouched fm-session-lock-lib.sh.
+  local sf="$work/c4-shell-fallback" rep_out nr_out nr_mode
+  mkdir -p "$sf/reparent" "$sf/nearest-baseline" "$sf/nearest-naive_cache"
+  rep_out=$(STATE="$sf/reparent" LIB_BASE="$LIB_BASE" bash -c '
+    printf "700\n" > "$STATE/.lock"
+    export DSH_PROFILE=web
+    unset CLAUDE_CODE_SESSION_ID CLAUDE_PID DSH_SESSION_ID 2>/dev/null || :
+    . "$LIB_BASE"
+    fm_harness_ancestry_pids() {
+      local n=0
+      [ ! -f "$STATE/cnt" ] || IFS= read -r n < "$STATE/cnt"
+      n=$((n + 1)); printf "%s\n" "$n" > "$STATE/cnt"
+      if [ "$n" -eq 1 ]; then printf "700\n"; else printf "800\n"; fi
+    }
+    fm_session_lock_proc() {
+      case "$1:$2" in args:800) printf "native-web\n" ;; args:700) printf "claude\n" ;; *) return 1 ;; esac
+    }
+    fm_dsh_args_are_dsh() { [ "$1" = native-web ]; }
+    if fm_session_lock_owned_by_self "$STATE"; then b=allow; else b=deny; fi
+    printf "0\n" > "$STATE/cnt"
+    pids=$(fm_harness_ancestry_pids) || exit 1
+    if fm_session_lock_is_native_web "$pids"; then c=deny; else
+      c=deny; while IFS= read -r p; do [ "$p" = 700 ] && c=allow; done <<< "$pids"
+    fi
+    printf "baseline=%s naive_cache=%s\n" "$b" "$c"
+  ') || fail "C4 ownership-reparent shell counterexample errored"
+  assert_equals "baseline=deny naive_cache=allow" "$rep_out" "C4 shell ownership-reparent counterexample"
+
+  for nr_mode in baseline naive_cache; do
+    nr_out=$(STATE="$sf/nearest-$nr_mode" MODE="$nr_mode" LIB_BASE="$LIB_BASE" DSH_JS="$c4_dsh_js" bash -c '
+      . "$LIB_BASE"
+      self=$$
+      printf "%s\n" "$self" > "$STATE/.lock"
+      printf "0\n" > "$STATE/pq"
+      export DSH_PROFILE=web DSH_SHELL=1 DSH_SESSION_ID=synthetic-session
+      unset CLAUDE_CODE_SESSION_ID CLAUDE_PID
+      fm_session_lock_proc() {
+        local n
+        case "$1:$2" in
+          "comm:$self") printf "claude\n" ;;
+          "args:$self") n=$(< "$STATE/pq"); if [ "$n" -ge 2 ]; then printf "node %s\n" "$DSH_JS"; else printf "claude\n"; fi ;;
+          "ppid:$self") printf "701\n" ;;
+          comm:701) n=$(< "$STATE/pq"); printf "%s\n" "$((n + 1))" > "$STATE/pq"; printf "claude\n" ;;
+          args:701) printf "claude\n" ;;
+          ppid:701) printf "1\n" ;;
+          *) return 1 ;;
+        esac
+      }
+      if [ "$MODE" = naive_cache ]; then
+        fm_session_lock_is_native_web() {
+          local pids=${1:-} args pid=$$ comm
+          [ "${DSH_PROFILE:-}" = web ] || return 1
+          if [ -z "$pids" ]; then
+            comm=$(fm_session_lock_proc comm "$pid") || return 1
+            args=$(fm_session_lock_proc args "$pid")
+            fm_harness_process_matches "$comm" "$args" || return 1
+            pids=$pid
+          fi
+          args=$(fm_session_lock_proc args "${pids%%$'\''\n'\''*}") || return 1
+          fm_dsh_args_are_dsh "$args"
+        }
+      fi
+      if fm_session_lock_owned_by_self "$STATE"; then v=allow; else v=deny; fi
+      printf "%s=%s\n" "$MODE" "$v"
+    ') || fail "C4 nearest-race ($nr_mode) errored"
+    if [ "$nr_mode" = baseline ]; then
+      assert_equals "baseline=deny" "$nr_out" "C4 shell nearest-race baseline must deny"
+    else
+      assert_equals "naive_cache=allow" "$nr_out" "C4 shell nearest-race candidate must falsely allow"
+    fi
+  done
 
   # C5 & C15: Real fm-lock.sh lock + publish_lock_session verified by fm_claude_fast_owned_by_self,
   # recycled helper chain trust, non-ancestor CLAUDE_PID refusal, live foreign owner, and dead owner.

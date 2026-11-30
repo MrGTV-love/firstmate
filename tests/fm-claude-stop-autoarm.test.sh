@@ -39,7 +39,7 @@ install_autoarm_scripts() {
   cp "$ROOT/bin/fm-wake-lib.sh" "$dir/bin/fm-wake-lib.sh"
   cp "$ROOT/bin/fm-path-lib.sh" "$dir/bin/fm-path-lib.sh"
   cp "$ROOT/bin/fm-secondmate-parent-lib.sh" "$dir/bin/fm-secondmate-parent-lib.sh"
-  for f in fm-session-lock-lib.sh fm-claude-fast-lock-lib.sh fm-proc-chain.py; do cp "$ROOT/bin/$f" "$dir/bin/$f"; done
+  for f in fm-session-lock-lib.sh fm-claude-fast-lock-lib.sh fm-proc-chain.py fm-proc-info.py; do cp "$ROOT/bin/$f" "$dir/bin/$f"; done
   cp "$ROOT/bin/fm-cursor-lib.sh" "$dir/bin/fm-cursor-lib.sh"
   cp "$ROOT/bin/fm-dsh-lib.sh" "$dir/bin/fm-dsh-lib.sh"
   cp "$ROOT/bin/fm-hook-host-lib.sh" "$dir/bin/fm-hook-host-lib.sh"
@@ -2279,7 +2279,7 @@ test_stands_down_only_on_pi_code_transcript_path
 # but it must neither arm supervision nor consume the pending review.
 POST_HOME=$(make_primary_dir "$TMP_ROOT/posttool")
 for post_script in fm-procevent-posttool-check.sh fm-procevent-lib.sh fm-procevent-lavish.sh \
-  fm-pr-lib.sh fm-file-identity-lib.sh fm-status-wake-lib.sh; do
+  fm-pr-lib.sh fm-scratch-lib.sh fm-file-identity-lib.sh fm-status-wake-lib.sh; do
   cp "$ROOT/bin/$post_script" "$POST_HOME/bin/$post_script"
 done
 write_arm_fixture "$POST_HOME" actionable
@@ -2394,7 +2394,7 @@ helper_turn_pe register lavish helper-turn-src -- "$HELPER_TURN_STUB" >/dev/null
 helper_turn_event >/dev/null
 helper_turn_pe reconcile >/dev/null
 HELPER_TURN_RUNNER_FILE="$HELPER_TURN_HOME/state/procevent/helper-turn-src.runner"
-for _ in $(seq 1 100); do [ -s "$HELPER_TURN_RUNNER_FILE" ] && break; helper_turn_event >/dev/null; done
+for _ in $(seq 1 100); do [ -s "$HELPER_TURN_RUNNER_FILE" ] && break; sleep 0.05; helper_turn_event >/dev/null; done
 [ -s "$HELPER_TURN_RUNNER_FILE" ] || fail "the helper-turn listener never recorded its runner"
 HELPER_TURN_RUNNER=$(cat "$HELPER_TURN_RUNNER_FILE")
 helper_turn_deadline=$((SECONDS + 15))
