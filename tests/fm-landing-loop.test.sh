@@ -522,6 +522,7 @@ if mode in ("wait", "wait-hung", "pending", "default-wait", "zero", "negative"):
     if mode == "pending":
         os.write(1, marker)  # A valid line from the wrong stream must not start a clock.
         os.write(2, b"not an admission: " + b"x" * (1024 * 1024) + marker)
+        os.write(2, b'progress: "fm-landing-update-timeout-a elapsed=2.0s output_bytes=0 tree_cpu=0.00s"\n')
     os.write(2, b"fm-cpu-pass: pipeline-start waiting: priority=merge-train\n")
     (root / "waiting").touch()
     await_file("grant")
@@ -579,7 +580,8 @@ if mode in ("hung", "wait-hung", "default-hung", "closed", "claimed", "write-fai
         progress(1)
         deadline = time.monotonic() + 6
         while child.poll() is None and time.monotonic() < deadline:
-            os.write(1, b"progress: wrong stream\n" * 128)
+            os.write(1, b'progress: "fm-landing-update-timeout-a elapsed=5.0s output_bytes=0 tree_cpu=0.00s"\n' * 32)
+            os.write(2, b'progress: "fm-landing-update-wrong-task elapsed=5.0s output_bytes=0 tree_cpu=0.00s"\n')
             os.write(2, marker)
             progress(1)  # A replay is not a new progress event.
             time.sleep(0.002)
@@ -645,7 +647,10 @@ if sys.argv[1:2] == ["_update"]:
 
     selectors.DefaultSelector = FixtureSelector
 PY
-  export PATH="$shim:$PATH" PYTHONPATH="$shim${PYTHONPATH:+:$PYTHONPATH}" FM_HOME="$home" FM_TEST_SEAM=1
+  step_with_fixture() {
+    PATH="$shim:$PATH" PYTHONPATH="$shim${PYTHONPATH:+:$PYTHONPATH}" FM_HOME="$home" FM_TEST_SEAM=1 \
+      python3 "$LOOP" step --no-reconcile
+  }
   export FM_LANDING_LOOP_DURATION_BIN="$shim/fake-duration.py" DEADLINE_FIXTURE="$dir" DEADLINE_CASE="$mode"
   unset FM_STATE_OVERRIDE FM_CONFIG_OVERRIDE FM_DATA_OVERRIDE
   case "$mode" in
@@ -676,7 +681,7 @@ PY
     *) advance_clock 10000 ;;
   esac || fail "setting fixture clock"
   if [ "$mode" = invalid ]; then
-    if python3 "$LOOP" step --no-reconcile > "$dir/error" 2>&1; then
+    if step_with_fixture > "$dir/error" 2>&1; then
       fail "non-integer override must fail configuration parsing"
     fi
     grep -q 'ValueError.*not-an-integer' "$dir/error" || fail "non-integer override failed for a different reason"
@@ -684,7 +689,7 @@ PY
     pass "landing rerun deadline: $mode"
     return
   fi
-  python3 "$LOOP" step --no-reconcile || fail "$mode initial step must succeed"
+  step_with_fixture || fail "$mode initial step must succeed"
   run_dir=$("$JQ_BIN" -er '.inflight["timeout-a"].run_dir' "$home/state/.landing-loop/state.json") || fail "missing in-flight record"
   result="$run_dir/result.json" log="$run_dir/output.log"
   case "$mode" in
@@ -701,8 +706,9 @@ PY
         fail "$mode wrapper terminated in the admission queue"
       fi
       if [ "$mode" = pending ]; then
-        python3 "$LOOP" step --no-reconcile || fail "second step while queued must succeed"
+        step_with_fixture || fail "second step while queued must succeed"
         # The later pass must preserve this exact lock generation, not launch a replacement.
+        # shellcheck disable=SC2016 # jq expands its own parameter.
         "$JQ_BIN" -e --arg path "$run_dir" '.inflight["timeout-a"].run_dir == $path and .tasks["timeout-a"].action == "inflight" and (.backoff | length) == 0' \
           "$home/state/.landing-loop/state.json" >/dev/null || fail "queued update lost its in-flight slot"
         [ "$(find "${run_dir%/*}" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')" = 1 ] || fail "duplicate update launched"
@@ -769,6 +775,7 @@ PY
       "$JQ_BIN" -e '.rc == 124' "$result" >/dev/null || fail "$mode must record timeout rc 124"
       if [ "$mode" = wait-hung ] || [ "$mode" = default-hung ]; then
         [ "$mode" != default-hung ] || limit=240
+        # shellcheck disable=SC2016 # jq expands its own parameter.
         "$JQ_BIN" -e --arg detail "no-mistakes rerun timed out after ${limit}s without progress post-admission" '.detail == $detail' \
           "$result" >/dev/null || fail "$mode must name the post-admission limit"
       fi
@@ -784,7 +791,7 @@ PY
       fi
       if [ "$mode" = wait-hung ]; then
         [ "$(grep -c '^fixture bulk output$' "$log")" = 65536 ] || fail "lost stderr before timeout"
-        python3 "$LOOP" step --no-reconcile || fail "reaping timed-out update must succeed"
+        step_with_fixture || fail "reaping timed-out update must succeed"
         "$JQ_BIN" -e '.inflight["timeout-a"] == null and .backoff["timeout-a"] != null' "$home/state/.landing-loop/state.json" >/dev/null \
           || fail "timed-out run must release its slot and enter backoff"
       fi ;;

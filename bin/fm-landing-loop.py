@@ -47,8 +47,10 @@ Exit status: 0 on normal pass/command, 1 when a train proof or build failed, 2 o
 requires --repo and --worktree and reads those PR numbers from that repo. Other settings, in seconds:
 FM_LANDING_LOOP_RETRY_SECS (1800) backs off a failed head, FM_LANDING_LOOP_GH_TIMEOUT (60) bounds
 each gh call and no-mistakes status read, FM_LANDING_LOOP_GIT_TIMEOUT (120) each git proof or build command,
-FM_LANDING_LOOP_CMD_TIMEOUT (120) any other helper, FM_LANDING_LOOP_UPDATE_TIMEOUT (7200) one
-no-mistakes rerun, and FM_LANDING_LOOP_UPDATE_POLL_SECS (120) the direct-PR head-advance poll.
+FM_LANDING_LOOP_CMD_TIMEOUT (120) any other helper, and FM_LANDING_LOOP_UPDATE_POLL_SECS (120) the
+direct-PR head-advance poll. FM_LANDING_LOOP_UPDATE_TIMEOUT overrides the measured 240-second
+no-progress window for a no-mistakes rerun. It starts at pipeline admission and renews on new
+rerun progress; admission queue time never counts.
 step --no-reconcile skips phase 1, FM_LANDING_LOOP_RECONCILE_BIN replaces the reconcile helper, and
 FM_LANDING_LOOP_DURATION_BIN replaces bin/fm-duration.py for the no-mistakes rerun, all honored only
 when FM_TEST_SEAM=1.
@@ -61,11 +63,14 @@ import json
 import os
 from pathlib import Path
 import re
+import selectors
 import shutil
 import signal
+import struct
 import subprocess
 import sys
 import tempfile
+import termios
 import time
 import urllib.parse
 
@@ -77,7 +82,10 @@ RETRY_SECS = int(os.environ.get("FM_LANDING_LOOP_RETRY_SECS", "1800") or 1800)
 GH_TIMEOUT = int(os.environ.get("FM_LANDING_LOOP_GH_TIMEOUT", "60") or 60)
 GIT_TIMEOUT = int(os.environ.get("FM_LANDING_LOOP_GIT_TIMEOUT", "120") or 120)
 DEFAULT_CMD_TIMEOUT = int(os.environ.get("FM_LANDING_LOOP_CMD_TIMEOUT", "120") or 120)
-UPDATE_TIMEOUT = int(os.environ.get("FM_LANDING_LOOP_UPDATE_TIMEOUT", "7200") or 7200)
+# Successful reruns had a 1.018 s maximum observed quiet gap; allow four 60 s report intervals.
+# measured: value=240 date=2026-11-30 host=Mac-Studio.local margin=235.76
+DEFAULT_UPDATE_TIMEOUT = 240
+UPDATE_TIMEOUT = int(os.environ.get("FM_LANDING_LOOP_UPDATE_TIMEOUT") or DEFAULT_UPDATE_TIMEOUT)
 UPDATE_POLL_SECS = int(os.environ.get("FM_LANDING_LOOP_UPDATE_POLL_SECS", "120") or 120)
 
 _AUTO_REVIEW_MOD = []
@@ -763,6 +771,116 @@ def launch_update(home, item, base_name, base_tip, state_doc, state_path):
     append_event(home, task, item["pr"], head, "update-started", f"updating onto {base_name} ({base_tip[:10]}) via {mode}")
 
 
+RERUN_ADMITTED = b"fm-cpu-pass: pipeline-start admitted: "
+RERUN_CLAIMED = re.compile(
+    rb"fm-cpu-pass: pipeline-start: this start was admitted by its enclosing start \(pid [0-9]+\); not queued again"
+)
+RERUN_NOISE = ("progress:", "calibration:", "fallback:", "fm-cpu-pass:")
+
+
+def capture_rerun(proc, log, duration_key):
+    """Drain both pipes and stop only when an admitted rerun goes quiet."""
+    # The admission owner and duration runner share stderr with the client.
+    # Only their complete grant and task-keyed progress records arm/renew the clock.
+    progress = re.compile(
+        rb"progress: " + re.escape(json.dumps(duration_key, ensure_ascii=False)[:-1].encode("utf-8"))
+        + rb' elapsed=([0-9]+\.[0-9]+)s output_bytes=[0-9]+ tree_cpu=[0-9]+\.[0-9]+s"'
+    )
+    stdout = bytearray()
+    stderr_prefix = b""
+    stderr_clipped = False
+    last_stderr = ""
+    last_elapsed = -1.0
+    deadline = None
+    stopped = False
+    log_error = ""
+
+    def observe_stderr(chunk):
+        nonlocal stderr_prefix, stderr_clipped, last_stderr, last_elapsed, deadline
+        # Keep only the start of a long line: a continuation cannot become a grant or progress.
+        lines = chunk.split(b"\n")
+        for i, part in enumerate(lines):
+            room = 1024 - len(stderr_prefix)
+            stderr_prefix += part[:room]
+            stderr_clipped |= len(part) > room
+            if i == len(lines) - 1:
+                break
+            if not stopped:
+                if deadline is None:
+                    # The grant reason can carry checkout/pool paths longer than the retained prefix.
+                    if (stderr_prefix.startswith(RERUN_ADMITTED) and len(stderr_prefix) > len(RERUN_ADMITTED)
+                            or (not stderr_clipped and RERUN_CLAIMED.fullmatch(stderr_prefix))):
+                        deadline = time.monotonic() + UPDATE_TIMEOUT
+                elif (not stderr_clipped and (event := progress.fullmatch(stderr_prefix))
+                      and (elapsed := float(event[1])) > last_elapsed):
+                    last_elapsed = elapsed
+                    deadline = time.monotonic() + UPDATE_TIMEOUT
+            text = stderr_prefix.decode("utf-8", errors="replace").strip()
+            if text and not text.startswith(RERUN_NOISE):
+                last_stderr = text[:200]
+            stderr_prefix = b""
+            stderr_clipped = False
+
+    def relay(stream, size):
+        nonlocal log_error
+        chunk = os.read(stream.fileno(), size)
+        if chunk:
+            if stream is proc.stderr:
+                observe_stderr(chunk)
+            else:
+                stdout.extend(chunk)
+            if not log_error:
+                try:
+                    if log.write(chunk) != len(chunk):
+                        log_error = "short write to rerun output log"
+                except OSError as exc:
+                    # A failed sink must not abandon the wrapper, its pipes, or the slot.
+                    log_error = str(exc)
+        return len(chunk)
+
+    def drain_queued(stream):
+        remaining = struct.unpack("i", fcntl.ioctl(stream.fileno(), termios.FIONREAD, bytes(4)))[0]
+        while remaining > 0:
+            copied = relay(stream, min(remaining, 65536))
+            if not copied:
+                break
+            remaining -= copied
+
+    with selectors.DefaultSelector() as streams:
+        for stream in (proc.stdout, proc.stderr):
+            streams.register(stream, selectors.EVENT_READ)
+        while proc.poll() is None:
+            # The poll notices wrapper exit even if a descendant still holds its pipes.
+            wait = 1.0 if deadline is None or stopped else max(0.0, min(1.0, deadline - time.monotonic()))
+            if streams.get_map():
+                for ready, _ in streams.select(wait):
+                    if not relay(ready.fileobj, 65536):
+                        streams.unregister(ready.fileobj)
+            else:
+                try:
+                    proc.wait(timeout=wait)
+                except subprocess.TimeoutExpired:
+                    pass
+            if deadline is None or stopped or time.monotonic() < deadline or proc.poll() is not None:
+                continue
+            # Give already queued progress a chance before tripping, without waiting on a noisy writer.
+            if proc.stderr.fileno() in streams.get_map():
+                drain_queued(proc.stderr)
+            if time.monotonic() < deadline or proc.poll() is not None:
+                continue
+            # The wrapper owns the nested child's TERM-to-KILL stop, not this observer.
+            try:
+                os.killpg(proc.pid, signal.SIGTERM)
+            except OSError:
+                proc.terminate()
+            stopped = True
+        for stream in (proc.stdout, proc.stderr):
+            drain_queued(stream)
+    if stderr_prefix:
+        observe_stderr(b"\n")
+    return stdout.decode("utf-8", errors="replace"), last_stderr, stopped, log_error
+
+
 def update_worker(run_dir_str, fd_str, req_fd_str):
     run_dir = Path(run_dir_str)
     with os.fdopen(int(req_fd_str), "r", encoding="utf-8") as req_stream:
@@ -773,6 +891,7 @@ def update_worker(run_dir_str, fd_str, req_fd_str):
     base_tip = req["base_tip"]
     expected_head = req["head"]
     log_path = run_dir / "output.log"
+    log_error = ""
     rc = 1
     detail = ""
     launched_run_id = ""
@@ -822,53 +941,38 @@ def update_worker(run_dir_str, fd_str, req_fd_str):
                 duration_bin = str(BIN / "fm-duration.py")
                 if os.environ.get("FM_TEST_SEAM") == "1" and os.environ.get("FM_LANDING_LOOP_DURATION_BIN"):
                     duration_bin = os.environ["FM_LANDING_LOOP_DURATION_BIN"]
+                duration_key = f"fm-landing-update-{req['task']}"
                 cmd = [
                     sys.executable,
                     duration_bin,
                     "run",
                     "--pipeline-priority",
                     "merge-train",
-                    f"fm-landing-update-{req['task']}",
+                    duration_key,
                     "--",
                     "no-mistakes",
                     "rerun",
                 ]
-                proc = subprocess.Popen(
+                with log_path.open("wb", buffering=0) as log, subprocess.Popen(
                     cmd,
                     cwd=worktree,
                     stdin=subprocess.DEVNULL,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.PIPE,
-                    text=True,
                     start_new_session=True,
                     env=worker_env,
-                )
-                try:
-                    stdout, stderr = proc.communicate(timeout=UPDATE_TIMEOUT)
-                    rc = proc.returncode
-                except subprocess.TimeoutExpired:
-                    # One SIGTERM to the wrapper group starts fm-duration.py's own stop:
-                    # it signals its child's separate process group and owns the
-                    # TERM-to-KILL escalation with no guessed grace number
-                    # (bin/fm-duration.py header), so wait for that stop to finish.
-                    try:
-                        os.killpg(proc.pid, signal.SIGTERM)
-                    except OSError:
-                        proc.terminate()
-                    stdout, stderr = proc.communicate()
-                    rc = 124
-                log_path.write_text((stdout or "") + (stderr or ""), encoding="utf-8")
-                if rc == 0:
-                    launched_run_id = parse_rerun_id(stdout or "", expected_branch)
-                tail = [
-                    line.strip()
-                    for line in ((stderr or "") + "\n" + (stdout or "")).splitlines()
-                    if line.strip() and not line.strip().startswith(("progress:", "calibration:", "fallback:", "fm-cpu-pass:"))
-                ]
-                if rc == 124:
-                    detail = f"no-mistakes rerun timed out after {UPDATE_TIMEOUT}s"
+                ) as proc:
+                    stdout, last_stderr, stopped, log_error = capture_rerun(proc, log, duration_key)
+                rc = 124 if stopped else proc.returncode
+                if stopped:
+                    detail = f"no-mistakes rerun timed out after {UPDATE_TIMEOUT}s without progress post-admission"
+                elif rc == 0:
+                    launched_run_id = parse_rerun_id(stdout, expected_branch)
+                    detail = "no-mistakes rerun launched"
                 else:
-                    detail = "no-mistakes rerun launched" if rc == 0 else (tail[-1][:200] if tail else f"no-mistakes rerun exited {rc}")
+                    last_stdout = next((line for raw in reversed(stdout.splitlines()) if (line := raw.strip())
+                                        and not line.startswith(RERUN_NOISE)), "")
+                    detail = last_stdout[:200] or last_stderr or f"no-mistakes rerun exited {rc}"
         elif mode == "direct-PR":
             # Use GitHub's server-side update-branch API bound to expected_head_sha
             # so the local task worktree is never mutated, ignored local files cannot
@@ -947,6 +1051,8 @@ def update_worker(run_dir_str, fd_str, req_fd_str):
     result_doc = {"rc": rc, "detail": detail, "at": int(time.time())}
     if launched_run_id:
         result_doc["run_id"] = launched_run_id
+    if log_error:
+        result_doc["log_error"] = log_error
     write_atomic(run_dir / "result.json", json.dumps(result_doc) + "\n")
     try:
         os.close(int(fd_str))
