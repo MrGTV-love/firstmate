@@ -1651,7 +1651,7 @@ rerecord_branch_check_copy() {  # <copy> <project>
     || rerecord_branch_error "the recorded copy cannot be proved to be a registered worktree of task $ID's project"
   fm_slot_custody_check "$project" "$copy" "$ID" "$META" "$STATE" \
     || rerecord_branch_error "the recorded copy is not proved to be task $ID's own worktree: $FM_SLOT_CUSTODY_DETAIL"
-  status=$(git -C "$copy" -c core.fsmonitor=false status --porcelain=v1 --untracked-files=all --ignore-submodules=none 2>/dev/null) \
+  status=$(git -C "$copy" -c core.fsmonitor=false -c core.fileMode=true status --porcelain=v1 --untracked-files=all --ignore-submodules=none 2>/dev/null) \
     || rerecord_branch_error "the recorded worktree could not be inspected for a clean status"
   [ -z "$status" ] || rerecord_branch_error "the recorded worktree is not clean: $status"
   # Git status skips worktree bytes for these flags, so a clean status alone

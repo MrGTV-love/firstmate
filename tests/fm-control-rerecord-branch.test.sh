@@ -633,6 +633,14 @@ test_hidden_untracked_config() {
   printf 'hidden untracked\n' > "$RB_COPY/untracked.txt"
   rb_refuse 'untracked.txt'
 }
+test_hidden_filemode_config() {
+  rb_fixture hidden-filemode-config
+  git -C "$RB_COPY" config core.fileMode false
+  chmod +x "$RB_COPY/work.txt"
+  [ -z "$(git -C "$RB_COPY" status --porcelain)" ] || fail 'fixture setting did not hide the mode-only change'
+  rb_refuse 'work.txt'
+  [ -x "$RB_COPY/work.txt" ] || fail 'the tracked mode change was overwritten'
+}
 rb_inherited_repository() (
   rb_fixture "$1"
   RB_EXTRA_REPO=$RB_DIR/unrelated
@@ -792,7 +800,7 @@ cases=(
   test_behind test_tag_collision test_noncommit_old_ref test_replace_history test_graft_history
   test_brief_publish_failure test_brief_post_publish_failure test_rollback_failure
   test_late_dirt test_late_owner test_final_dirt test_final_owner test_late_head test_late_branch
-  test_skip_worktree test_hidden_untracked_config test_inherited_repository test_inherited_objects test_primary_alias
+  test_skip_worktree test_hidden_untracked_config test_hidden_filemode_config test_inherited_repository test_inherited_objects test_primary_alias
   test_drop_fifo test_drop_directory test_drop_device test_words_source_changed test_retained_after_failure
   test_missing_record_branch test_duplicate_record_branch test_missing_brief_branch test_duplicate_brief_branch
   test_foreign test_primary test_shared_slot test_foreign_claim test_other_repository
