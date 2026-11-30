@@ -1,0 +1,15 @@
+== [OLD (base e09adb97)] remote code root: /Users/charlesabrooker/tmp/fm-ab.tfDgnY/base-root ; handled records: 3000 ; budget: default FM_SEND_REMOTE_BUDGET (30 s)
+steer: rc=1 elapsed=31.53s new-record=
+fire-and-forget send+same-id resend: rc=0/0 elapsed=32.14s unhandled-records=3001.msg 
+leftover temp/lock files: 2
+--- 3001.msg
+schema=fm-task-inbox.v1
+at=2026-11-29T23:57:33Z
+delivery=fire-and-forget
+--
+[fm-from-firstmate]⁣delivery=abcdabcdabcd0001 deploy notice
+line two
+●  This is a supervision warning only; the requested message WILL still be sent.
+●  watcher supervision needs Stop-owned automatic recovery: the Stop hook runs /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8MV0D0KBS3BMXQ7ZHKYFZN6/bin/fm-claude-stop-autoarm.sh, which owns continuity and re-arms the watcher at the next turn end, so a second manual cycle is wrong.
+error: steer to remote secondmate rsm is unconfirmed (the remote transport did not complete within its 30s budget; remote completion unknown). Only the correlation-reusing resend below is idempotent and lands on the same remote inbox record:
+FM_HOME=/Users/charlesabrooker/tmp/fm-ab.tfDgnY/old/home FM_PENDING_REPLY_EXISTING_CORR=e9033956e115818e /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8MV0D0KBS3BMXQ7ZHKYFZN6/bin/fm-send.sh rsm --answers-none -- please\ rename\ the\ metric

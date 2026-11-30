@@ -1,0 +1,8 @@
+== resend after old-code timeout, remote leg now on NEW code; corr=e9033956e115818e
+resend #1: rc=0 elapsed=3.82s unhandled=3001.msg 3002.msg 
+resend #2: rc=0 elapsed=4.16s unhandled=3001.msg 3002.msg 
+--- 3002.msg
+schema=fm-task-inbox.v1
+at=2026-11-29T23:58:00Z
+--
+[fm-from-firstmate]⁣corr=e9033956e115818e please rename the metric

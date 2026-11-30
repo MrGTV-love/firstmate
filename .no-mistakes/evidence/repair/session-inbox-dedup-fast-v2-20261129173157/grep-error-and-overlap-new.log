@@ -1,0 +1,14 @@
+  broken-grep launches: 5 ; results: handled/001.msg handled/002.msg 003.msg 004.msg 005.msg
+PASS: grep exits 2: fallback scans all records; exact handled+unhandled dedup holds; ordinary text vs faf record stays new (004); new text -> 005
+  resend 030.msg worker-running before/after=yes/yes moved-so-far=10 -> 030.msg
+  resend 090.msg worker-running before/after=yes/yes moved-so-far=23 -> 090.msg
+  resend 150.msg worker-running before/after=yes/yes moved-so-far=34 -> 150.msg
+  resend 210.msg worker-running before/after=yes/yes moved-so-far=43 -> 210.msg
+  resend 280.msg worker-running before/after=yes/yes moved-so-far=54 -> 280.msg
+  resend 300.msg worker-running before/after=yes/yes moved-so-far=64 -> 300.msg
+  resend 299.msg worker-running before/after=yes/yes moved-so-far=74 -> 299.msg
+  resend 005.msg worker-running before/after=yes/yes moved-so-far=91 -> handled/005.msg
+  resend 140.msg worker-running before/after=yes/yes moved-so-far=101 -> 140.msg
+  resend 260.msg worker-running before/after=yes/yes moved-so-far=112 -> 260.msg
+PASS: concurrent ack: 10/10 resends fully overlapped the running mv worker; all returned the original record; 0 new records
+failures=0

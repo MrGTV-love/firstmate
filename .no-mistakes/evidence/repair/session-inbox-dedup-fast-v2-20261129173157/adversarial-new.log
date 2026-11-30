@@ -1,0 +1,9 @@
+PASS: A concurrent ack: 10 resends during a 400-record mv into handled/ all returned the original record; 0 new records
+PASS: B mode guard: ordinary vs fire-and-forget never collapse (got 003.msg 001.msg 004.msg 002.msg)
+PASS: C body-line delivery= is not a header: ordinary resend dedups to handled/001.msg
+PASS: D newline state path + option/regex first line + leading blank line: exact dedup; one-byte-shorter text is new (003.msg)
+PASS: E NUL record: fm_task_inbox_body returns exact bytes (686173006e756c0a); dedup skips it and writes 002.msg
+PASS: F unreadable root + handled twin: mode reader rc=0 via twin; faf resend dedups to handled/001.msg; ordinary steer stays new (002.msg)
+PASS: F2 neither path opens: fm_task_inbox_is_fire_and_forget returns 2
+  next record after 008,0009,abc,12x + handled/0099 (+dir handled/5000.msg): 5001.msg
+failures=0

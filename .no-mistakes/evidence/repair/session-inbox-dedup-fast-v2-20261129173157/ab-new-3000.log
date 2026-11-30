@@ -1,0 +1,16 @@
+== [NEW (target 9d86cb79)] remote code root: /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8MV0D0KBS3BMXQ7ZHKYFZN6 ; handled records: 3000 ; budget: default FM_SEND_REMOTE_BUDGET (30 s)
+steer: rc=0 elapsed=3.62s new-record=3001.msg 
+fire-and-forget send+same-id resend: rc=0/0 elapsed=5.37s unhandled-records=3001.msg 3002.msg 
+leftover temp/lock files: 0
+--- 3001.msg
+schema=fm-task-inbox.v1
+at=2026-11-29T23:56:20Z
+--
+[fm-from-firstmate]⁣corr=093d604e0fd0b22d please rename the metric
+--- 3002.msg
+schema=fm-task-inbox.v1
+at=2026-11-29T23:56:23Z
+delivery=fire-and-forget
+--
+[fm-from-firstmate]⁣delivery=abcdabcdabcd0001 deploy notice
+line two
