@@ -566,13 +566,13 @@ sys.stdout.buffer.write(result.stdout)
 sys.stderr.buffer.write(result.stderr)
 sys.exit(result.returncode)
 ''')
-degraded = ledger('--heartbeat')
+retired = ledger('--heartbeat')
 (fake / 'bash').unlink()
-assert not degraded['complete'], degraded
+assert retired['complete'] and 'ledger degraded' not in rows(retired, 'coverage'), retired
 for name in ('a', 'b'):
-    obligation = rows(degraded, 'unanswered_question')[name + ':answer']
+    obligation = rows(retired, 'unanswered_question')[name + ':answer']
     assert obligation['overdue'] and not obligation.get('stale') and not obligation.get('informational'), obligation
-assert 'source' not in rows(degraded, 'unanswered_question')['a:answer'], degraded
+assert 'source' not in rows(retired, 'unanswered_question')['a:answer'], retired
 (home / 'state/a.status').write_text(f'blocked [at={hours(10)}] [key=answer]: a needs an answer\n')
 for name in ('a', 'b'):
     (home / f'state/{name}.status').unlink()
