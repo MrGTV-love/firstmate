@@ -2156,7 +2156,61 @@ def case_proof_contention():
     return case
 
 
-CASES = [case_nested, case_nested_miss_control, case_nested_two_level, case_nested_other_key, case_sibling_runners, case_mixed_cycle, case_lease_slot_cycle, case_holder_killed, case_one_candidate_proof, case_unusable_modes, case_guard_unavailable, case_guard_pipe_window, case_degrade_nested, case_pass_count_bounds, case_missing_helper_counts, case_proof_contention, case_proof_own_interval, case_async_cycle, case_gate_chain_cycle, case_multiholder_cycle, case_cycle_tail, case_mixed_version_records, case_shell_between_waits, case_one_reservation, case_jobs_clamp, case_duration_sample, case_padded_marker, case_key_guard, case_cross_key, case_malformed, case_brief_route, case_runner_holder, case_lint, case_isolation_proof, case_waiting, case_burst_drain, case_drain, case_wait_cause_control, case_same_class_order, case_sampler_control, case_soak]
+def case_terminal_sampler_gap():
+    case = Case('terminal sampler gap', 'a worker living wholly in the final gap invalidates the cap proof')
+    world = World('terminal-sampler-gap')
+    stop = world.folder / 'sampler.stop'
+    output = world.folder / 'sampler.json'
+    last_sample = 10.0
+    # Keep the real sampler's lock scan and stop-file protocol. Drive the missed worker and
+    # the stop request while the sampler sleeps, then let it wake after the virtual cutoff.
+    driver = '''import fcntl, runpy, sys, time
+from pathlib import Path
+
+clock = float(sys.argv.pop())
+script = sys.argv.pop(1)
+alive, stop = map(Path, sys.argv[1:3])
+visible = alive / 'visible.1'
+(alive / 'starts.log').write_text('visible 1 99.75\\n')
+
+def wake_after_stop(_seconds):
+    global clock
+    visible.unlink()
+    hidden = alive / 'hidden.2'
+    with hidden.open('w') as marker:
+        fcntl.flock(marker, fcntl.LOCK_EX)
+        with (alive / 'starts.log').open('a') as log:
+            log.write('hidden 2 100.5\\n')
+        (alive / 'ends.log').write_text('visible 1 100.25\\nhidden 2 100.75\\n')
+        hidden.unlink()
+    stop.write_text(str(clock + 2))
+    clock += 5
+
+with visible.open('w') as marker:
+    fcntl.flock(marker, fcntl.LOCK_EX)
+    time.monotonic = lambda: clock
+    time.sleep = wake_after_stop
+    runpy.run_path(script, run_name='__main__')
+'''
+    child = world.launch('sampler', [python, '-c', driver, str(sampler), str(world.alive), str(stop), str(output),
+                                     str(world.pool), str(world.cores), str(last_sample)])
+    codes = wait_all([child], timeout=30)
+    if codes != [0]:
+        case.check(False, 'terminal sampler did not finish: %s %s' % (codes, world.text('sampler')))
+        return case
+    seen = json.loads(output.read_text())
+    gap_ms = (float(stop.read_text()) - last_sample) * 1000
+    case.measure(workers_seen=seen['workers_seen'], gap_to_stop_ms=gap_ms, reported_max_gap_ms=seen['gap_max_ms'])
+    case.check(seen['workers_seen'] == ['visible.1'], 'the terminal control must see the first worker and miss the second')
+    case.check(seen['gap_max_ms'] == gap_ms, 'terminal gap did not end at the recorded stop request')
+    verdict = Case('terminal cap proof', 'terminal gap can hide a worker')
+    sampling_valid(verdict, dict(seen, stopped_at=102.0), world, 'terminal')
+    case.check(any('the sampler skipped too long' in violation for violation in verdict.violations),
+               'the cap proof accepted a terminal gap that hid a worker: %s' % verdict.violations)
+    return case
+
+
+CASES = [case_terminal_sampler_gap, case_nested, case_nested_miss_control, case_nested_two_level, case_nested_other_key, case_sibling_runners, case_mixed_cycle, case_lease_slot_cycle, case_holder_killed, case_one_candidate_proof, case_unusable_modes, case_guard_unavailable, case_guard_pipe_window, case_degrade_nested, case_pass_count_bounds, case_missing_helper_counts, case_proof_contention, case_proof_own_interval, case_async_cycle, case_gate_chain_cycle, case_multiholder_cycle, case_cycle_tail, case_mixed_version_records, case_shell_between_waits, case_one_reservation, case_jobs_clamp, case_duration_sample, case_padded_marker, case_key_guard, case_cross_key, case_malformed, case_brief_route, case_runner_holder, case_lint, case_isolation_proof, case_waiting, case_burst_drain, case_drain, case_wait_cause_control, case_same_class_order, case_sampler_control, case_soak]
 
 
 def main():
