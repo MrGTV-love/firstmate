@@ -126,6 +126,13 @@ case "$HOME_SUMMARY_IF_IDLE" in
 esac
 
 if [ "$HOME_SUMMARY_MODE" != parent ]; then
+  # A detached refresh can outlive its home. Every child works inside an
+  # existing state directory and never re-creates a removed one, so stop here,
+  # before fm-wake-lib.sh would create it.
+  if [ ! -d "$STATE" ]; then
+    printf 'fm-home-summary-refresh: state directory is unavailable: %s\n' "$STATE" >&2
+    exit 1
+  fi
   # shellcheck source=bin/fm-wake-lib.sh
   # shellcheck disable=SC1091
   . "$SCRIPT_DIR/fm-wake-lib.sh"
@@ -149,10 +156,6 @@ home_summary_fail() {
 
 home_summary_refresh_once() {
   local producer_rc producer_error worker_pid
-  if ! mkdir -p "$STATE" 2>/dev/null; then
-    home_summary_fail "state directory is unavailable: $STATE"
-    return 1
-  fi
   trap home_summary_cleanup EXIT
   trap 'exit 129' HUP
   trap 'exit 130' INT

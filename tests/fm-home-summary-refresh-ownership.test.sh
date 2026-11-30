@@ -199,6 +199,16 @@ try:
     assert not (path / "state/.home-summary-refresh.streak").exists(), "success failed to clear streak"
     released(path)
     print("ok - three acquired failures escalate and release despite blocked logging", flush=True)
+
+    path = home("removed-state")
+    shutil.rmtree(path / "state")
+    finish(launch(path, ("--best-effort",)))
+    direct = launch(path, stderr=subprocess.PIPE)
+    _, error = direct.communicate(timeout=20)
+    assert direct.returncode != 0, "a refresh of a removed state directory reported success"
+    assert b"state directory is unavailable" in error, f"unexpected refresh error: {error!r}"
+    assert not os.path.lexists(path / "state"), "a refresh re-created a removed state directory"
+    print("ok - a refresh never re-creates a removed state directory", flush=True)
 finally:
     for gate in gates:
         gate.unlink(missing_ok=True)
