@@ -2,7 +2,7 @@
 # fm-mem-guard.sh - local memory diagnostic and measured macOS work admission.
 # Usage: fm-mem-guard.sh [legacy diagnostic flags]
 #        fm-mem-guard.sh sample|baseline|admit|probe
-#        fm-mem-guard.sh run -- <new-run command...>
+#        fm-mem-guard.sh run [--pipeline-priority CLASS] -- <new-run command...>
 # Legacy flags retain the fail-open diagnostic contract in the engine header.
 # sample records facts only; admit returns 75 if native pressure is 2 or higher
 # or required facts are unreadable. No new work runs after that return, and no
@@ -17,9 +17,9 @@
 # admit, run and sample only record a reading in the invoking home's state.
 # After the disk and memory checks, run hands COMMAND to
 # fm-cpu-pass.py pipeline-start --only-fresh: a command that begins a new
-# no-mistakes run (its engine's fresh_pipeline_start) queues there in class
-# other; any other command runs with only the engine's exec interception added
-# first on PATH, which admits a fresh no-mistakes the command itself reaches.
+# no-mistakes run (its engine's fresh_pipeline_start) queues in the stated
+# class (default other); any other command runs with only the engine's exec
+# interception added first on PATH, which admits a fresh run the command reaches.
 # probe is the root local home's periodic host observation; elsewhere it does
 # nothing. It records the host's run and pressure calibration and queues
 # identifying check wakes through fm-wake-lib.sh in the root home's own queue.
@@ -36,6 +36,7 @@
 # When available from the task record, run exports NM_AUTHOR_MODELS as a JSON
 # array merged with any inherited NM_AUTHOR_MODELS so no-mistakes selects an
 # independent reviewer family.
+# Without python3, off macOS run execs COMMAND directly, with or without a class.
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 if [ "${1:-}" = --help ] || [ "${2:-}" = --help ]; then
@@ -47,7 +48,24 @@ case "${1:-}" in
   *) exec python3 "$SCRIPT_DIR/fm-mem-guard.py" "$@" ;;
 esac
 if [ "$mode" = run ]; then
-  [ "${1:-}" = -- ] && [ "$#" -gt 1 ] || { echo 'usage: fm-mem-guard.sh run -- <new-run command...>' >&2; exit 2; }
+  run_usage() {
+    echo 'usage: fm-mem-guard.sh run [--pipeline-priority CLASS] -- <new-run command...>' >&2
+    exit 2
+  }
+  pipeline_start=(pipeline-start --only-fresh)
+  if [ "${1:-}" = --pipeline-priority ]; then
+    [ "$#" -ge 4 ] && [ "$3" = -- ] || run_usage
+    # The engine validates its own choices before --help exits without running admission.
+    # Map its parser error to this wrapper's usage status, not a pipeline admission refusal.
+    if command -v python3 >/dev/null 2>&1; then
+      priority_rc=0
+      python3 "$SCRIPT_DIR/fm-cpu-pass.py" pipeline-start "--priority=$2" --help >/dev/null || priority_rc=$?
+      case "$priority_rc" in 0) ;; 125) exit 2 ;; *) exit "$priority_rc" ;; esac
+    fi
+    pipeline_start+=(--priority "$2")
+    shift 2
+  fi
+  [ "${1:-}" = -- ] && [ "$#" -gt 1 ] || run_usage
   shift
   disk_rc=0
   "$SCRIPT_DIR/fm-disk-floor-lib.sh" admit 'no-mistakes run start' "$PWD" || disk_rc=$?
@@ -72,7 +90,7 @@ if [ "$(uname -s)" != Darwin ] && [ -z "${FM_MEMORY_FIXTURE_DIR:-}" ]; then
   if [ "$mode" = run ]; then
     # Without python3 the base's direct exec stands (Main 4938): no reading and no pipeline-start admission here.
     command -v python3 >/dev/null 2>&1 || exec "$@"
-    exec python3 "$SCRIPT_DIR/fm-cpu-pass.py" pipeline-start --only-fresh -- "$@"
+    exec python3 "$SCRIPT_DIR/fm-cpu-pass.py" "${pipeline_start[@]}" -- "$@"
   fi
   exit 0
 fi
@@ -141,7 +159,7 @@ if [ "$mode" = probe ]; then
 fi
 if [ "$mode" = run ]; then
   if [ "$rc" -ne 0 ]; then printf '%s\n' "$reading" >&2; exit "$rc"; fi
-  exec python3 "$SCRIPT_DIR/fm-cpu-pass.py" pipeline-start --only-fresh -- "$@"
+  exec python3 "$SCRIPT_DIR/fm-cpu-pass.py" "${pipeline_start[@]}" -- "$@"
 fi
 printf '%s\n' "$reading"
 exit "$rc"

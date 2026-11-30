@@ -20,7 +20,149 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from fm_cpu_pass_fixture import *  # noqa: E402,F401,F403
 from fm_cpu_pass_fixture import cleanup  # noqa: E402
 
+def mem_guard_priority_cases():
+    guard = ['bash', str(repo / 'bin/fm-mem-guard.sh'), 'run']
+    classes = ('machinery', 'merge-train', 'vernant-build', 'other')
+    fake_df = repo / 'tests/assets/fake-bin'
+    tools = root / 'guard-priority-tools'
+    tools.mkdir()
+    recorder = tools / 'python3'
+    recorder.write_text('#!' + python + '\n' + '''import json, os, pathlib, sys
+args = sys.argv[1:]
+if pathlib.Path(args[0]).name == 'fm-cpu-pass.py' and '--' in args:
+    pathlib.Path(os.environ['GUARD_ENGINE_ARGV']).write_text(json.dumps(args[1:]))
+    command = args[args.index('--') + 1:]
+    os.execvp(command[0], command)
+os.execv(sys.executable, [sys.executable] + args)
+''')
+    recorder.chmod(0o700)
+    other_os = root / 'guard-priority-linux'
+    other_os.mkdir()
+    (other_os / 'uname').write_text('#!/bin/sh\nif [ "$1" = -s ]; then echo Linux; else exec /usr/bin/uname "$@"; fi\n')
+    (other_os / 'uname').chmod(0o700)
+    errors = []
+
+    def observation(name, priority, mode='fixture', free=20, pressure=1, expected=0, malformed=None):
+        folder, _, env = case('guard-priority-' + name)
+        facts(folder, pressure=pressure)
+        argv, disk, ran = (folder / key for key in ('argv.json', 'df.log', 'ran'))
+        env.update(HOME=str(folder), FM_STATE_OVERRIDE=str(folder / 'fmhome/state'),
+                   PATH=os.pathsep.join(map(str, (tools, fake_df, env['PATH']))),
+                   FM_FAKE_DF_AVAIL_KB=str(free * 1048576), FM_FAKE_DF_LOG=str(disk), GUARD_ENGINE_ARGV=str(argv))
+        if mode == 'off-macOS':
+            env.pop('FM_MEMORY_FIXTURE_DIR')
+            env['PATH'] = str(other_os) + os.pathsep + env['PATH']
+        option = ['--pipeline-priority', priority] if priority is not None else []
+        command = ['touch', str(ran)]
+        tail = ['--'] + command if malformed is None else malformed
+        result = run_to_exit(guard + option + tail, name, cwd=folder, env=env, capture_output=True, text=True)
+        seen = json.loads(argv.read_text()) if argv.exists() else None
+        reading = (folder / 'fmhome/state/memory-readings.jsonl').exists()
+        print(json.dumps(dict(case=name, exit=result.returncode, argv=seen, disk_read=disk.exists(),
+                              memory_read=reading, command_ran=ran.exists(), stderr=result.stderr.strip())), flush=True)
+        wanted = ['pipeline-start', '--only-fresh'] + (['--priority', priority] if priority is not None else []) + ['--'] + command
+        if (result.returncode, seen, ran.exists(), disk.exists(), reading) != (
+                expected, wanted if expected == 0 else None, expected == 0, expected != 2,
+                expected != 2 and mode == 'fixture' and free >= 20):
+            errors.append(name)
+        if priority == 'not-a-priority' and not all(item in result.stderr for item in classes + (priority,)):
+            errors.append(name + ': diagnostic must name the invalid class and allowed classes')
+        if malformed is not None and 'usage:' not in result.stderr.lower():
+            errors.append(name + ': missing usage diagnostic')
+
+    for mode in ('fixture', 'off-macOS'):
+        for priority in (None,) + classes:
+            observation(mode + '-' + (priority or 'default'), priority, mode=mode)
+    for priority in classes:
+        observation('disk-refusal-' + priority, priority, free=19, expected=75)
+        observation('memory-refusal-' + priority, priority, pressure=2, expected=75)
+    observation('unknown', 'not-a-priority', free=19, pressure=2, expected=2)
+    observation('missing-separator', 'machinery', malformed=['true'], expected=2)
+    observation('missing-command', 'machinery', malformed=['--'], expected=2)
+
+    # Use the real engine (native facts and DB redirected by the suite's shim), not the recorder.
+    fake_bin = root / 'guard-priority-client'
+    fake_bin.mkdir()
+    fake = fake_bin / 'no-mistakes'
+    fake.write_text('#!' + python + '\n' + '''import os, pathlib, sqlite3, sys
+folder = pathlib.Path(os.environ['CASE_FOLDER'])
+name = sys.argv[-1]
+if sys.argv[1:4] == ['axi', 'run', '--intent']:
+    with sqlite3.connect(folder / 'state.sqlite') as db:
+        db.execute("INSERT INTO runs (id, status) VALUES (?, 'running')", (name,))
+(folder / 'order').open('a').write(name + '\\n')
+''')
+    fake.chmod(0o700)
+    client = ['no-mistakes', 'axi', 'run', '--intent']
+    measured = [str(proxy), str(repo / 'bin/fm-duration.py'), 'run', '--pipeline-priority', 'machinery', 'no-mistakes.priority', '--']
+
+    def fixture(name):
+        folder, db, env = case('guard-priority-' + name, cores=3, running=1)
+        env.update(HOME=str(folder), FM_STATE_OVERRIDE=str(folder / 'fmhome/state'), FM_FAKE_DF_AVAIL_KB=str(20 * 1048576),
+                   PATH=os.pathsep.join(map(str, (fake_bin, fake_df, env['PATH']))))
+        return folder, db, env
+
+    def waiter_priorities(folder, child, count, label):
+        wait_for(lambda: live_entries(folder) == count, 'waiter registration for ' + label, log=folder / label, child=child)
+        entries = [json.loads(path.read_text()) for path in (folder / 'pool').glob('pipeline-waiter-*.lock')]
+        return [entry['priority'] for entry in sorted(entries, key=lambda entry: entry['queued_ns'])]
+
+    def ordered(name, route, expected_priority, expected_first, inner_priority=None):
+        folder, db, env = fixture(name)
+        first = launch(guard + ['--'] + client + ['first'], env, folder / 'first', cwd=folder)
+        arrivals = waiter_priorities(folder, first, 1, 'first')
+        second = launch(route + client + ['second'], env, folder / 'second', cwd=folder)
+        try:
+            arrivals = waiter_priorities(folder, second, 2, 'second')
+            # Released rows stand for earlier completed work, not an unattributed run created inside a new claim's
+            # one-second SQLite timestamp overlap. Age those rows in the same transaction that releases the slot.
+            change(db, "UPDATE runs SET status = 'completed', created_at = 1 WHERE id = 'baseline-0'")
+            order = folder / 'order'
+            wait_for(lambda: order.exists() and order.read_text().endswith('\n'), 'first fake client to run', log=folder / expected_first)
+            winner = order.read_text().strip()
+            if winner not in ('first', 'second'):
+                raise AssertionError('more than one fake client ran in one slot: ' + winner)
+            change(db, "UPDATE runs SET status = 'completed', created_at = 1 WHERE id = ?", (winner,))
+            finish(first)
+            finish(second)
+            logs = {label: (folder / (label + '.stderr')).read_text() for label in ('first', 'second')}
+            print(json.dumps(dict(case=name, waiter_priorities=arrivals, order=order.read_text().splitlines(), logs=logs)), flush=True)
+            if (arrivals != ['other', expected_priority] or winner != expected_first or
+                    len(order.read_text().splitlines()) != 2 or any(text.count('pipeline-start admitted:') != 1 for text in logs.values()) or
+                    f'priority={expected_priority}' not in logs['second'] or
+                    'admitted by its enclosing start' not in logs['second']):
+                errors.append(name)
+            notices = [line for line in logs['second'].splitlines() if 'requested_priority=' in line]
+            if inner_priority:
+                if len(notices) != 1 or not all(field in notices[0] for field in (
+                        f'requested_priority={inner_priority}', f'admitted_priority={expected_priority}')):
+                    errors.append(name + ': missing mismatch diagnostic with requested and admitted classes')
+            elif notices:
+                errors.append(name + ': unexpected mismatch diagnostic')
+        except AssertionError as exc:
+            print(json.dumps(dict(case=name, waiter_priorities=arrivals, error=str(exc),
+                                  stderr=(folder / 'second.stderr').read_text())), flush=True)
+            errors.append(name)
+            for child in (first, second):
+                if child.poll() is None:
+                    os.killpg(child.pid, signal.SIGKILL)
+                child.wait()
+
+    ordered('chain-a-classless', guard + ['--'] + measured, 'other', 'first', inner_priority='machinery')
+    ordered('chain-a-explicit', guard + ['--pipeline-priority', 'machinery', '--'] + measured, 'machinery', 'second')
+    ordered('chain-b', measured + guard + ['--'], 'machinery', 'second')
+
+    folder, _, env = fixture('non-start')
+    result = run_to_exit(guard + ['--pipeline-priority', 'machinery', '--', 'printf', '%s', 'not a start'],
+                         'non-start command under a stated class', cwd=folder, env=env, capture_output=True, text=True)
+    print(json.dumps(dict(case='non-start', exit=result.returncode, stdout=result.stdout, stderr=result.stderr)), flush=True)
+    if (result.returncode, result.stdout) != (0, 'not a start') or 'pipeline-start admitted:' in result.stderr:
+        errors.append('non-start')
+    assert not errors, errors
+
+
 try:
+    mem_guard_priority_cases()
     # Native core scaling: 18 cores admit six counted runs and 10 cores three.
     # One below the limit admits at once; at the limit the next start queues
     # without running until a counted run is released.
@@ -2175,6 +2317,10 @@ while not (folder / ('release-' + intent)).exists(): time.sleep(0.05)
         out = run_to_exit([str(tools / 'bash'), str(repo / 'bin/fm-mem-guard.sh'), 'run', '--', 'touch', str(folder / 'ran')],
                           'the lean fm-mem-guard.sh run to exit', env=lean, capture_output=True, text=True)
         assert out.returncode == 0 and (folder / 'ran').exists(), (out.returncode, out.stderr)
+        classed = [str(tools / 'bash'), str(repo / 'bin/fm-mem-guard.sh'), 'run', '--pipeline-priority', 'machinery', '--',
+                   'sh', '-c', 'touch "$1"; exit 7', 'sh', str(folder / 'classed')]
+        out = run_to_exit(classed, 'the lean classed fm-mem-guard.sh run to exit', env=lean, capture_output=True, text=True)
+        assert out.returncode == 7 and (folder / 'classed').exists(), (out.returncode, out.stderr)
 
     def one_run_covers_branch():
         # Main 3852 (replaces "Main 1683 a row never releases another start"): starts A and B, both admitted, live and

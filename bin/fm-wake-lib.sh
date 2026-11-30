@@ -32,6 +32,11 @@
 # order, and an append whose row was spilled mid-write replays it instead of
 # writing it again, so none is dropped, duplicated or reordered.
 
+# A caller that must never resurrect a removed or retired home's state directory
+# (such as a detached refresh worker) exports FM_WAKE_REQUIRE_EXISTING_STATE=1
+# before sourcing this library; sourcing then requires an existing STATE
+# directory and fails closed without invoking mkdir -p.
+
 FM_WAKE_LIB_DIR="$(d=${BASH_SOURCE[0]%/*}; [ "$d" != "${BASH_SOURCE[0]}" ] || d=.; cd "${d:-/}" && pwd)"
 FM_WAKE_DEFAULT_ROOT="$(cd "$FM_WAKE_LIB_DIR/.." && pwd)"
 FM_ROOT="${FM_ROOT_OVERRIDE:-${FM_ROOT:-$FM_WAKE_DEFAULT_ROOT}}"
@@ -48,7 +53,17 @@ FM_LOCK_STALE_AFTER="${FM_LOCK_STALE_AFTER:-2}"
 # confirm and 0.5s attach polls, and forking uname per call is a measurable cost on
 # the platform (Git Bash/MSYS) that already pays the highest fork price.
 _FM_UNAME=$(uname 2>/dev/null || echo unknown)
-mkdir -p "$STATE"
+if [ "${FM_WAKE_REQUIRE_EXISTING_STATE:-0}" = 1 ]; then
+  if [ ! -d "$STATE" ]; then
+    printf 'fm-wake-lib: state directory is unavailable: %s\n' "$STATE" >&2
+    if [ "${BASH_SOURCE[0]}" != "$0" ]; then
+      return 1
+    fi
+    exit 1
+  fi
+else
+  mkdir -p "$STATE"
+fi
 
 _fm_wake_require_status() {
   command -v status_observed_signature >/dev/null 2>&1 && return 0

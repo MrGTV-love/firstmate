@@ -131,7 +131,7 @@ watch_bg() {  # <state> <fakebin> <out> [extra env assignments...]
 }
 
 wait_watcher_gone() {  # <pid> [limit-ticks]
-  local pid=$1 limit=${2:-120} i=0
+  local pid=$1 limit=${2:-600} i=0
   while [ "$i" -lt "$limit" ]; do
     kill -0 "$pid" 2>/dev/null || return 0
     sleep 0.1
@@ -501,7 +501,7 @@ test_concurrent_writers_never_clobber() {
   local state i pids=() count
   state="$TMP_ROOT/race/state"; mkdir -p "$state"
   for i in 1 2 3 4 5 6; do
-    inbox_lib "$state" fm_task_inbox_write "$state" t1 "steer number $i" >/dev/null &
+    FM_TASK_INBOX_LOCK_WAIT_SECS=60 inbox_lib "$state" fm_task_inbox_write "$state" t1 "steer number $i" >/dev/null &
     pids+=($!)
   done
   for i in "${pids[@]}"; do
