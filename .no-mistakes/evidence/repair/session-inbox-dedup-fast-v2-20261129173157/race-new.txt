@@ -1,0 +1,11 @@
+round 1  ack-delay=0.00s  resend rc=0  records-with-id=1  ok
+round 2  ack-delay=0.60s  resend rc=0  records-with-id=1  ok
+round 3  ack-delay=1.20s  resend rc=0  records-with-id=1  ok
+round 4  ack-delay=1.80s  resend rc=0  records-with-id=1  ok
+round 5  ack-delay=2.40s  resend rc=0  records-with-id=1  ok
+round 6  ack-delay=3.00s  resend rc=0  records-with-id=1  ok
+round 7  ack-delay=3.60s  resend rc=0  records-with-id=1  ok
+round 8  ack-delay=4.20s  resend rc=0  records-with-id=1  ok
+ordinary steer "race round 1": rc=0 records 1610 -> 1611  newest=1611.msg delivery=ordinary
+leftover temp/lock files: 0
+failures=0

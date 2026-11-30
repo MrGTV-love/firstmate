@@ -1,0 +1,17 @@
+== order=faf-first (state path contains a newline, 1600 handled records share the first line)
+  ok   same text in other mode gets its own record (1601.msg vs 1602.msg)
+  ok   repeat of first mode returns 1601.msg
+  ok   repeat of second mode returns 1602.msg
+  ok   repeat after ack returns handled/1601.msg
+  ok   body bytes of 1602.msg match exactly
+  ok   empty text dedups onto 1603.msg (empty-first-line fallback)
+  ok   no .dedup scratch files left
+== order=ordinary-first (state path contains a newline, 1600 handled records share the first line)
+  ok   same text in other mode gets its own record (1601.msg vs 1602.msg)
+  ok   repeat of first mode returns 1601.msg
+  ok   repeat of second mode returns 1602.msg
+  ok   repeat after ack returns handled/1601.msg
+  ok   body bytes of 1602.msg match exactly
+  ok   empty text dedups onto 1603.msg (empty-first-line fallback)
+  ok   no .dedup scratch files left
+failures=0

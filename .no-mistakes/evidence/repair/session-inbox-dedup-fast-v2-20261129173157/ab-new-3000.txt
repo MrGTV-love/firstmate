@@ -1,0 +1,9 @@
+== root=/Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8MXVGV3EWBQ4MT058GJZ4Q5  handled records=3000
+1 ordinary steer             rc=0   secs=4.32
+2 faf first send             rc=0   secs=2.22
+3 faf same-id resend         rc=0   secs=2.55
+4 faf resend after ack       rc=0   secs=2.00
+-- unhandled records in inbox root:
+   3001.msg  delivery=ordinary  first-body-line=[fm-from-firstmate]⁣corr=19eb7c254aa4c0fc please rename the metric
+-- newest handled: 3000.msg 3002.msg 
+-- leftover temp/lock files: 0

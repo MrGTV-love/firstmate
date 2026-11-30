@@ -1,0 +1,17 @@
+== root=/Users/charlesabrooker/tmp/fm-ab.OXIyNI/oldroot  handled records=3000
+1 ordinary steer             rc=1   secs=31.99
+    stderr: ●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    stderr: error: steer to remote secondmate rsm is unconfirmed (the remote transport did not complete within its 30s budget; remote completion unknown). Only the correlation-reusing resend below is idempotent and lands on the same remote inbox record:
+    stderr: FM_HOME=/Users/charlesabrooker/tmp/fm-ab.OXIyNI/old3k/home FM_PENDING_REPLY_EXISTING_CORR=a7dd98f90589be6c /Users/charlesabrooker/tmp/fm-ab.OXIyNI/oldroot/bin/fm-send.sh rsm --answers-none -- please\ rename\ the\ metric
+2 faf first send             rc=3   secs=30.97
+    stderr: WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+    stderr: error: fire-and-forget steer to remote secondmate rsm is unconfirmed (delivery-id=aaaabbbbccccdddd); retry only with the same delivery id
+3 faf same-id resend         rc=3   secs=30.99
+    stderr: WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+    stderr: error: fire-and-forget steer to remote secondmate rsm is unconfirmed (delivery-id=aaaabbbbccccdddd); retry only with the same delivery id
+4 faf resend after ack       rc=3   secs=31.34
+    stderr: WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+    stderr: error: fire-and-forget steer to remote secondmate rsm is unconfirmed (delivery-id=aaaabbbbccccdddd); retry only with the same delivery id
+-- unhandled records in inbox root:
+-- newest handled: 2999.msg 3000.msg 
+-- leftover temp/lock files: 6

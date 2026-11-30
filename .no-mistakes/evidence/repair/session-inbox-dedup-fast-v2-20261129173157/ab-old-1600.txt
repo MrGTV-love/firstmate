@@ -1,0 +1,9 @@
+== root=/Users/charlesabrooker/tmp/fm-ab.OXIyNI/oldroot  handled records=1600
+1 ordinary steer             rc=0   secs=30.08
+2 faf first send             rc=0   secs=22.05
+3 faf same-id resend         rc=0   secs=2.60
+4 faf resend after ack       rc=0   secs=25.52
+-- unhandled records in inbox root:
+   1601.msg  delivery=ordinary  first-body-line=[fm-from-firstmate]⁣corr=3cd4838211ea4351 please rename the metric
+-- newest handled: 1600.msg 1602.msg 
+-- leftover temp/lock files: 0
