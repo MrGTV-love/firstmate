@@ -59,7 +59,6 @@ GITHUB_ORIGIN = re.compile(r"(?:https?://github[.]com/|git://github[.]com/"
                            r"|ssh://(?:git@)?github[.]com/|git@github[.]com:)"
                            r"([^/]+/[^/]+?)(?:[.]git)?")
 PIPELINE_ENDED = {"completed", "failed", "cancelled", "aborted"}
-LIVE_RUN_STATUSES = {"pending", "running", "fixing", "ci", "awaiting_approval", "fix_review"}
 EXECUTING_RUN_STATUSES = {"pending", "running", "fixing", "ci"}
 STOP_STATES = {"done", "parked", "paused"}
 # fm-crew-state.sh verdicts of a live session; unknown covers a gone, dead or unreadable one.
@@ -138,10 +137,6 @@ def split_toon_row(line):
                 index += 2
                 continue
             if ch == '"':
-                if index + 1 < len(text) and text[index + 1] == '"':
-                    buf.append('"')
-                    index += 2
-                    continue
                 in_quotes = False
                 index += 1
                 continue
@@ -672,13 +667,13 @@ class Collector:
                             missing_ok=True).strip()
         return ""
 
-    def task_repo_root(self, task, worktree, run_step):
+    def task_repo_roots(self, task, worktree, run_step):
         if run_step and worktree:
             common = Path(self.git(worktree, "rev-parse", "--path-format=absolute", "--git-common-dir")).resolve()
-            return str(common.parent if common.name == ".git" else Path(worktree).resolve())
+            return [str(Path(worktree).resolve())] + ([str(common.parent)] if common.name == ".git" else [])
         if task.get("project"):
-            return str(Path(task["project"]).resolve())
-        return ""
+            return [str(Path(task["project"]).resolve())]
+        return []
 
     def head_matches_worktree(self, worktree, *candidates):
         local_head = self.run(["git", "-C", worktree, "rev-parse", "HEAD"], missing_ok=True).strip()
@@ -699,7 +694,7 @@ class Collector:
                 return True
         return False
 
-    def pipeline_progress(self, raw_worktree, worktree, branch, repo_root, run_step):
+    def pipeline_progress(self, raw_worktree, worktree, branch, repo_roots, run_step):
         """Latest recorded activity and active step for the task's attributed pipeline run; no store is not a failure."""
         nm_root = Path(os.environ.get("NM_HOME") or Path.home() / ".no-mistakes")
         if not nm_root.is_absolute():
@@ -710,7 +705,6 @@ class Collector:
         database = resolved_root / "state.sqlite"
         if not database.exists():
             return False, None, None
-        target_repo = str(Path(repo_root).resolve())
         with sqlite3.connect(database.as_uri() + "?mode=ro", uri=True, timeout=2) as db:
             db.row_factory = sqlite3.Row
             step_cols = {c[1] for c in db.execute("PRAGMA table_info(step_results)")}
@@ -722,13 +716,16 @@ class Collector:
             has_step_status = "status" in step_cols
             selected = (fields + ([step] if step else []) + (["log_path"] if has_log_path else [])
                         + (["status AS step_status"] if has_step_status else []))
+            registered = {str(Path(path).resolve()) for (path,) in db.execute("SELECT working_path FROM repos")
+                          if isinstance(path, str) and path}
+            target_repo = next((root for root in repo_roots if root in registered), None)
+            if target_repo is None:
+                return True, None, None
             run_cols = {c[1] for c in db.execute("PRAGMA table_info(runs)")}
             has_run_status = "status" in run_cols
-            has_run_id = "id" in run_cols
             has_head_sha = "head_sha" in run_cols
             has_submitted_head = "submitted_head_sha" in run_cols
-            query = ("SELECT repos.working_path, runs.created_at, "
-                     + ("runs.id AS run_id, " if has_run_id else "")
+            query = ("SELECT repos.working_path, runs.created_at, runs.id AS run_id, "
                      + ("runs.status AS run_status, " if has_run_status else "")
                      + ("runs.head_sha AS run_head_sha, " if has_head_sha else "")
                      + ("runs.submitted_head_sha AS run_submitted_head_sha, " if has_submitted_head else "")
@@ -737,47 +734,31 @@ class Collector:
                      " LEFT JOIN step_results ON step_results.run_id = runs.id"
                      " WHERE runs.branch = ?")
             grouped = {}
-            legacy_rows = []
             for row in db.execute(query, (branch,)):
                 if not row["working_path"] or str(Path(row["working_path"]).resolve()) != target_repo:
                     continue
-                if has_run_id and row["run_id"] is not None:
-                    grouped.setdefault(row["run_id"], []).append(row)
-                else:
-                    legacy_rows.append(row)
-        if grouped:
-            def run_sort_key(item):
-                run_id, rrows = item
-                created = epoch(rrows[0]["created_at"])
-                id_key = (1, run_id) if isinstance(run_id, int) else (0, str(run_id))
-                return (created if created is not None else -1, id_key)
+                grouped.setdefault(row["run_id"], []).append(row)
+        if not grouped:
+            return True, None, None
 
-            ordered = [item[1] for item in sorted(grouped.items(), key=run_sort_key, reverse=True)]
-            chosen = ordered[0]
-            if has_run_status:
-                live_count = sum(1 for rrows in ordered if rrows[0]["run_status"] in LIVE_RUN_STATUSES)
-                newest_status = chosen[0]["run_status"]
-                if newest_status in LIVE_RUN_STATUSES and live_count > 1:
-                    return True, None, None
-                if newest_status not in EXECUTING_RUN_STATUSES:
-                    return True, None, None
-                if not run_step and worktree and (has_head_sha or has_submitted_head):
-                    head_val = chosen[0]["run_head_sha"] if has_head_sha else None
-                    sub_val = chosen[0]["run_submitted_head_sha"] if has_submitted_head else None
-                    if not self.head_matches_worktree(worktree, head_val, sub_val):
-                        return True, None, None
-            elif not run_step and worktree and (has_head_sha or has_submitted_head):
-                head_val = chosen[0]["run_head_sha"] if has_head_sha else None
-                sub_val = chosen[0]["run_submitted_head_sha"] if has_submitted_head else None
-                if not self.head_matches_worktree(worktree, head_val, sub_val):
-                    return True, None, None
-            target_rows = chosen
-        else:
-            if not legacy_rows:
+        def run_sort_key(item):
+            run_id, rrows = item
+            created = epoch(rrows[0]["created_at"])
+            id_key = (1, run_id) if isinstance(run_id, int) else (0, str(run_id))
+            return (created if created is not None else -1, id_key)
+
+        ordered = [item[1] for item in sorted(grouped.items(), key=run_sort_key, reverse=True)]
+        target_rows = ordered[0]
+        if has_run_status:
+            if target_rows[0]["run_status"] not in EXECUTING_RUN_STATUSES:
                 return True, None, None
-            if has_run_status and any(r["run_status"] not in EXECUTING_RUN_STATUSES for r in legacy_rows):
+            if sum(1 for rrows in ordered if rrows[0]["run_status"] in EXECUTING_RUN_STATUSES) > 1:
                 return True, None, None
-            target_rows = legacy_rows
+        if not run_step and worktree and (has_head_sha or has_submitted_head):
+            head_val = target_rows[0]["run_head_sha"] if has_head_sha else None
+            sub_val = target_rows[0]["run_submitted_head_sha"] if has_submitted_head else None
+            if not self.head_matches_worktree(worktree, head_val, sub_val):
+                return True, None, None
         best = None
         active_step = None
         for row in target_rows:
@@ -792,7 +773,7 @@ class Collector:
                     if not log_candidate.is_absolute():
                         log_candidate = resolved_root / log_candidate
                     stamps.append(self.observed_epoch(mtime(log_candidate)))
-                if has_run_id and step and row["run_id"] is not None and row[step]:
+                if step and row[step]:
                     stamps.append(self.observed_epoch(
                         mtime(resolved_root / "logs" / str(row["run_id"]) / f"{row[step]}.log")))
             valid = [s for s in stamps if s is not None]
@@ -852,10 +833,10 @@ class Collector:
         raw_worktree = task["paths"]["worktree"].get("path")
         run_step = task["current_state"].get("source") == "run-step"
         branch = self.task_branch(task, worktree)
-        repo_root = self.task_repo_root(task, worktree, run_step)
-        if repo_root and branch:
+        repo_roots = self.task_repo_roots(task, worktree, run_step)
+        if repo_roots and branch:
             progress = self.source("no-mistakes run store " + task["id"], self.pipeline_progress,
-                                   raw_worktree, worktree, branch, repo_root, run_step)
+                                   raw_worktree, worktree, branch, repo_roots, run_step)
             if progress is None:
                 store_checked = True
             else:

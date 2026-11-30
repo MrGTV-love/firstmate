@@ -473,6 +473,62 @@ print("PASS: branchless task metadata derives the worktree branch and rejects ot
 
 
 # ---------------------------------------------------------------------------
+# 2d. A repository registered at the linked worktree itself is matched before
+#     the main worktree root, and parked older runs do not compete.
+# ---------------------------------------------------------------------------
+wtreg_home = make_home("worktree-registered")
+wtreg_base = make_repo(wtreg_home / "pool/demo-base", "main", now - 10_000)
+wtreg_wt = wtreg_home / "pool/slot-3/demo"
+wtreg_wt.parent.mkdir(parents=True, exist_ok=True)
+git(wtreg_base, "worktree", "add", "-q", "-b", "fm/wt-registered", str(wtreg_wt), "main")
+os.utime(Path(git(wtreg_wt, "rev-parse", "--absolute-git-dir")) / "logs/HEAD", (now - 7200, now - 7200))
+wtreg_head = git(wtreg_wt, "rev-parse", "HEAD")
+write_task_fixture(
+    wtreg_home,
+    "wtreg-worker",
+    wtreg_base,
+    wtreg_wt,
+    "fm/wt-registered",
+    f"paused [at={now - 7200}]: waiting on fix round\n",
+    now - 7200,
+)
+init_nm_db(wtreg_home / "nm/state.sqlite")
+with sqlite3.connect(wtreg_home / "nm/state.sqlite") as db:
+    db.execute("INSERT INTO repos VALUES ('r-wt', ?)", (str(wtreg_wt),))
+    db.execute("INSERT INTO repos VALUES ('r-base', ?)", (str(wtreg_base),))
+    db.execute(
+        "INSERT INTO runs VALUES ('run-wt-parked', 'r-wt', 'fm/wt-registered', ?, ?, ?, 'awaiting_approval', NULL)",
+        (wtreg_head, wtreg_head, iso(now - 9000)),
+    )
+    db.execute(
+        "INSERT INTO runs VALUES ('run-wt', 'r-wt', 'fm/wt-registered', ?, ?, ?, 'fixing', NULL)",
+        (wtreg_head, wtreg_head, iso(now - 7200)),
+    )
+    db.execute(
+        "INSERT INTO step_results VALUES ('swt1', 'run-wt', 'review', 'fixing', ?, ?, NULL, ?, NULL)",
+        (iso(now - 7200), iso(now - 7200), iso(now - 20)),
+    )
+wtreg_fresh = run_ledger(wtreg_home, now_epoch=now)
+assert wtreg_fresh["complete"], wtreg_fresh
+assert "wtreg-worker" not in rows_by_cat(wtreg_fresh, "stalled_worker"), wtreg_fresh
+
+with sqlite3.connect(wtreg_home / "nm/state.sqlite") as db:
+    db.execute("UPDATE step_results SET last_activity_at = ? WHERE id = 'swt1'", (iso(now - 7200),))
+    db.execute(
+        "INSERT INTO runs VALUES ('run-base', 'r-base', 'fm/wt-registered', ?, ?, ?, 'fixing', NULL)",
+        (wtreg_head, wtreg_head, iso(now - 10)),
+    )
+    db.execute(
+        "INSERT INTO step_results VALUES ('swt2', 'run-base', 'review', 'fixing', ?, ?, NULL, ?, NULL)",
+        (iso(now - 10), iso(now - 10), iso(now - 5)),
+    )
+wtreg_stale = run_ledger(wtreg_home, now_epoch=now)
+assert wtreg_stale["complete"], wtreg_stale
+assert rows_by_cat(wtreg_stale, "stalled_worker")["wtreg-worker"]["overdue"], wtreg_stale
+print("PASS: worktree-registered repository wins over the main worktree root and parked runs do not compete", flush=True)
+
+
+# ---------------------------------------------------------------------------
 # 3. Bounded `no-mistakes axi status` `active_steps` `last_activity` fallback
 #    when current_state.source == "run-step" and local SQLite has no store
 #    (including branchless task records).
