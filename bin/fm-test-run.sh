@@ -2627,6 +2627,9 @@ families_for_changed_path() {
     tests/fm-git-hook-carrier-live-provider.py)
       printf '%s\n' "__script__:fm-git-hook-carrier-live-e2e.test.sh"
       ;;
+    bin/fm-tier1-reap.sh)
+      printf '%s\n' "__script__:fm-tier1-reap.test.sh"
+      ;;
     tests/*.test.sh)
       # A single test file change selects only that script via basename family
       # resolution in the caller; emit a marker family of __script__

@@ -177,7 +177,8 @@
     "spawn-reconciled-source",
     "backpass-core-role-inputs",
     "main-checkout-commit",
-    "disk-free-floor"
+    "disk-free-floor",
+    "tier1-reap-active-records"
   ],
   "guards": [
     {
@@ -6991,6 +6992,34 @@
       "tier": "B",
       "harm": "reversible",
       "remedy_verified": "fixture"
+    },
+    {
+      "id": "tier1-reap-active-records",
+      "version": "1",
+      "owner": "bin/fm-tier1-reap.sh",
+      "sites": [
+        {"file": "bin/fm-tier1-reap.sh", "match": "refusing so active tasks stay protected"},
+        {"file": "bin/fm-tier1-reap.sh", "match": "refuse_records \"", "count": 6}
+      ],
+      "invariant": "the Tier 1 reaper removes nothing unless the active task records of every local Firstmate home were loaded",
+      "layer": "runtime-block",
+      "source": "the effective home's state/ dir, its .git entry, .fm-secondmate-home and .fm-secondmate-parent markers, every local home fm_local_firstmate_state_dirs resolves, and each state/*.meta and state/*.omp-session.json record in them",
+      "trigger": "bin/fm-tier1-reap.sh starts with FM_HOME unset and a default home that is a linked git worktree, a missing state dir, a secondmate home without its parent binding, an unreadable state/*.meta record, an unparseable state/*.omp-session.json record, or a local home set that cannot be resolved",
+      "decision": "deny",
+      "fail_direction": "closed",
+      "remedy": "FM_HOME=<firstmate-home> bin/fm-tier1-reap.sh (dry-run) from the primary Firstmate home, after fixing the record or binding the refusal names; add --apply only once the dry-run lists what you expect",
+      "budget": 1,
+      "budget_reason": "One refused invocation before the operator fixes the named home or record; no cross-invocation counter is implemented, so a repeat invocation refuses again. Do not turn that into an automatic retry loop.",
+      "telemetry": "Not instrumented under this family id; the refusal prints on stderr and the run exits 2 before any removal. This registration adds no event emitter to state/guard-events.jsonl.",
+      "test": "tests/fm-tier1-reap.test.sh",
+      "tier": "C",
+      "harm": "irreversible",
+      "proxy": false,
+      "proxy_reason": "",
+      "precheck_gap": "",
+      "exemptions": [],
+      "instrumented": false,
+      "status": "active"
     },
     {
       "decision": "deny",

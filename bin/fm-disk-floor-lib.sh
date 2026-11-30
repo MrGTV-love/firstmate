@@ -13,14 +13,17 @@
 #       output when the meter cannot be read.
 #   fm-disk-floor-lib.sh floor [<config-dir>]
 #       Prints the floor in GiB. Exits 2 when config/disk-free-floor is malformed.
+#   fm-disk-floor-lib.sh warn-floor [<config-dir>]
+#       Prints the early-warning floor in GiB (default 50). Exits 2 when
+#       config/disk-warn-floor is malformed.
 #   fm-disk-floor-lib.sh admit <step> <path> [<config-dir>] [<task-id>]
 #       Decides one start. <step> names what starts (spawn, pipeline or stack; bin/fm-stack-start.sh
 #       is the stack caller),
 #       <path> is where its bytes will land, and <config-dir> defaults to
 #       FM_CONFIG_OVERRIDE, else $FM_HOME/config (FM_HOME defaults to the checkout
 #       holding this script). The exit status is 0 when the
-#       step is admitted, 75 when it is deferred, and 2 when the floor file is
-#       malformed.
+#       step is admitted, 75 when it is deferred, and 2 when config/disk-free-floor
+#       or config/disk-warn-floor is malformed.
 #
 # Measurement: `df -Pk <path>` on the nearest existing ancestor of <path>, so a
 # copy that does not exist yet is measured on the volume it will be created on.
@@ -36,6 +39,12 @@
 # the file; a malformed floor is never guessed and never defers, because retrying
 # a deferral cannot repair it.
 #
+# Early-warning floor: 50 GiB. config/disk-warn-floor overrides it with the same
+# positive-integer syntax. When free space is at or above the hard floor but
+# below the early-warning floor, `admit` still admits (exit 0), prints one
+# `warning:` line to stderr, and records one `disk-free-floor` warn event in
+# place of the allow event.
+#
 # Deferral: below the floor `admit` prints one `deferred:` line naming the free
 # GiB, the floor, the path measured and the config file, and returns 75. The
 # caller's queued task, if any, stays queued and is dispatched again; 75 is never
@@ -46,8 +55,8 @@
 # meter must not stop recovery.
 #
 # Every decision is recorded through bin/fm-guard-event.sh as guard
-# `disk-free-floor` (deny below the floor, warn on an unreadable meter, allow
-# otherwise); that writer is best effort and never changes the verdict.
+# `disk-free-floor` (deny below the floor, warn on an unreadable meter or below
+# the early-warning floor, allow otherwise); that writer is best effort and never changes the verdict.
 #
 # Exempt by construction, because this library is called only where NEW work
 # starts: a relaunch of an existing worker (same copy, nothing allocated) and
@@ -57,6 +66,7 @@
 # No side effects on source.
 
 FM_DISK_FLOOR_DEFAULT_GIB=20
+FM_DISK_WARN_DEFAULT_GIB=50
 # shellcheck disable=SC2034 # read by callers after sourcing.
 FM_DISK_FLOOR_DEFER_EXIT=75
 
@@ -87,22 +97,17 @@ fm_disk_floor_free_gib() { # <path>
   printf '%s\n' $((avail / 1048576))
 }
 
-# Sets FM_DISK_FLOOR_GIB and FM_DISK_FLOOR_FILE; on a malformed file returns 2
-# with FM_DISK_FLOOR_ERROR set.
-fm_disk_floor_read() { # [<config-dir>]
-  local config=${1:-} line value home
-  if [ -z "$config" ]; then
-    home=${FM_HOME:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." 2>/dev/null && pwd)}
-    config=${FM_CONFIG_OVERRIDE:-$home/config}
-  fi
-  FM_DISK_FLOOR_FILE="$config/disk-free-floor"
-  FM_DISK_FLOOR_GIB=$FM_DISK_FLOOR_DEFAULT_GIB
-  FM_DISK_FLOOR_ERROR=
-  if [ ! -e "$FM_DISK_FLOOR_FILE" ] && [ ! -L "$FM_DISK_FLOOR_FILE" ]; then
+# Shared positive-integer GiB file reader. Sets FM_DISK_PARSED_GIB or
+# FM_DISK_PARSED_ERROR (returns 2).
+fm_disk_floor_parse_file() { # <file> <default-gib>
+  local file=$1 default_gib=$2 line value
+  FM_DISK_PARSED_GIB=$default_gib
+  FM_DISK_PARSED_ERROR=
+  if [ ! -e "$file" ] && [ ! -L "$file" ]; then
     return 0
   fi
-  if [ ! -f "$FM_DISK_FLOOR_FILE" ] || [ ! -r "$FM_DISK_FLOOR_FILE" ]; then
-    FM_DISK_FLOOR_ERROR="$FM_DISK_FLOOR_FILE is not a readable regular file"
+  if [ ! -f "$file" ] || [ ! -r "$file" ]; then
+    FM_DISK_PARSED_ERROR="$file is not a readable regular file"
     return 2
   fi
   value=
@@ -111,21 +116,55 @@ fm_disk_floor_read() { # [<config-dir>]
     line=${line%"${line##*[![:space:]]}"}
     [ -n "$line" ] || continue
     if [ -n "$value" ]; then
-      FM_DISK_FLOOR_ERROR="$FM_DISK_FLOOR_FILE holds more than one line; it must hold one positive whole number of GiB"
+      FM_DISK_PARSED_ERROR="$file holds more than one line; it must hold one positive whole number of GiB"
       return 2
     fi
     value=$line
-  done <"$FM_DISK_FLOOR_FILE"
+  done <"$file"
   case "$value" in
     '' | *[!0-9]* | 0* | ???????*)
-      FM_DISK_FLOOR_ERROR="$FM_DISK_FLOOR_FILE must hold one positive whole number of GiB of at most six digits, with no leading zero (got '${value:-nothing}')"
+      FM_DISK_PARSED_ERROR="$file must hold one positive whole number of GiB of at most six digits, with no leading zero (got '${value:-nothing}')"
       return 2
       ;;
   esac
-  FM_DISK_FLOOR_GIB=$value
+  FM_DISK_PARSED_GIB=$value
 }
 
-fm_disk_floor_event() { # <deny|warn|allow> <task-id>
+# Sets FM_DISK_FLOOR_GIB and FM_DISK_FLOOR_FILE; on a malformed file returns 2
+# with FM_DISK_FLOOR_ERROR set.
+fm_disk_floor_read() { # [<config-dir>]
+  local config=${1:-} home
+  if [ -z "$config" ]; then
+    home=${FM_HOME:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." 2>/dev/null && pwd)}
+    config=${FM_CONFIG_OVERRIDE:-$home/config}
+  fi
+  FM_DISK_FLOOR_FILE="$config/disk-free-floor"
+  FM_DISK_FLOOR_ERROR=
+  if ! fm_disk_floor_parse_file "$FM_DISK_FLOOR_FILE" "$FM_DISK_FLOOR_DEFAULT_GIB"; then
+    FM_DISK_FLOOR_ERROR=$FM_DISK_PARSED_ERROR
+    return 2
+  fi
+  FM_DISK_FLOOR_GIB=$FM_DISK_PARSED_GIB
+}
+
+# Sets FM_DISK_WARN_GIB and FM_DISK_WARN_FILE; on a malformed file returns 2
+# with FM_DISK_WARN_ERROR set.
+fm_disk_floor_read_warn() { # [<config-dir>]
+  local config=${1:-} home
+  if [ -z "$config" ]; then
+    home=${FM_HOME:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." 2>/dev/null && pwd)}
+    config=${FM_CONFIG_OVERRIDE:-$home/config}
+  fi
+  FM_DISK_WARN_FILE="$config/disk-warn-floor"
+  FM_DISK_WARN_ERROR=
+  if ! fm_disk_floor_parse_file "$FM_DISK_WARN_FILE" "$FM_DISK_WARN_DEFAULT_GIB"; then
+    FM_DISK_WARN_ERROR=$FM_DISK_PARSED_ERROR
+    return 2
+  fi
+  FM_DISK_WARN_GIB=$FM_DISK_PARSED_GIB
+}
+
+fm_disk_floor_event() { # <deny|warn|allow> <task-id> [<source-ok>]
   local script_dir
   script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd) || return 0
   [ -x "$script_dir/fm-guard-event.sh" ] || return 0
@@ -135,12 +174,17 @@ fm_disk_floor_event() { # <deny|warn|allow> <task-id>
 
 # Decide one start; see the header.
 fm_disk_floor_admit() { # <step> <path> [<config-dir>] [<task-id>]
-  local step=$1 path=$2 config=${3:-} task=${4:-} free
-  fm_disk_floor_read "$config" || {
+  local step=$1 path=$2 config=${3:-} task=${4:-} free cfg_err=
+  if ! fm_disk_floor_read "$config"; then
+    cfg_err=$FM_DISK_FLOOR_ERROR
+  elif ! fm_disk_floor_read_warn "$config"; then
+    cfg_err=$FM_DISK_WARN_ERROR
+  fi
+  if [ -n "$cfg_err" ]; then
     printf 'error: disk free floor refused %s: %s; fix or remove that file and start again\n' \
-      "$step" "$FM_DISK_FLOOR_ERROR" >&2
+      "$step" "$cfg_err" >&2
     return 2
-  }
+  fi
   if ! free=$(fm_disk_floor_free_gib "$path") || [ -z "$free" ]; then
     printf 'warning: disk free floor not enforced for %s: cannot read the free space of %s; admitted\n' \
       "$step" "$path" >&2
@@ -152,6 +196,12 @@ fm_disk_floor_admit() { # <step> <path> [<config-dir>] [<task-id>]
       "$step" "$free" "$path" "$FM_DISK_FLOOR_GIB" "$FM_DISK_FLOOR_FILE" >&2
     fm_disk_floor_event deny "$task"
     return "$FM_DISK_FLOOR_DEFER_EXIT"
+  fi
+  if [ "$free" -lt "$FM_DISK_WARN_GIB" ]; then
+    printf 'warning: free space low for %s: %s GiB free on the volume holding %s, below the early-warning floor of %s GiB (hard floor %s GiB, %s); run bin/fm-tier1-reap.sh to reclaim space\n' \
+      "$step" "$free" "$path" "$FM_DISK_WARN_GIB" "$FM_DISK_FLOOR_GIB" "$FM_DISK_WARN_FILE" >&2
+    fm_disk_floor_event warn "$task" true
+    return 0
   fi
   fm_disk_floor_event allow "$task"
   return 0
@@ -169,6 +219,11 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
       fm_disk_floor_read "${2:-}" || { printf 'error: %s\n' "$FM_DISK_FLOOR_ERROR" >&2; exit 2; }
       printf '%s\n' "$FM_DISK_FLOOR_GIB"
       ;;
+    warn-floor)
+      [ "$#" -le 2 ] || { echo 'usage: fm-disk-floor-lib.sh warn-floor [<config-dir>]' >&2; exit 64; }
+      fm_disk_floor_read_warn "${2:-}" || { printf 'error: %s\n' "$FM_DISK_WARN_ERROR" >&2; exit 2; }
+      printf '%s\n' "$FM_DISK_WARN_GIB"
+      ;;
     admit)
       [ "$#" -ge 3 ] && [ "$#" -le 5 ] || {
         echo 'usage: fm-disk-floor-lib.sh admit <step> <path> [<config-dir>] [<task-id>]' >&2
@@ -180,7 +235,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
       awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' "$0"
       ;;
     *)
-      echo 'usage: fm-disk-floor-lib.sh free|floor|admit ... (--help for the contract)' >&2
+      echo 'usage: fm-disk-floor-lib.sh free|floor|warn-floor|admit ... (--help for the contract)' >&2
       exit 64
       ;;
   esac
