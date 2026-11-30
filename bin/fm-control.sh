@@ -22,6 +22,7 @@
 #        fm-control.sh <task-id> rerecord-slot --manifest-sha <sha256>
 #                                              (--note <text> | --note-file <path>)
 #        fm-control.sh <task-id> rerecord-slot --check
+#        fm-control.sh <task-id> rerecord-branch [--drop-file <path>]
 # --recover-launch is Herdr-only inspection under the control lock.
 # Managed and stopped agents are left untouched. Unmanaged live agents are
 # reported without lifecycle input; native restoration does not prove ownership.
@@ -113,6 +114,12 @@
 # functions own the proofs and the transaction; docs/agent-control.md
 # "Re-recording a renewed slot identity" owns every refusal and the operator
 # contract.
+# rerecord-branch is metadata-only: the lock-owning main Firstmate updates a
+# local ship's branch= and the brief's Ship branch line from its existing
+# clean, exclusively owned worktree. If the old local branch tip is not an
+# ancestor, --drop-file supplies the captain's words naming both branches;
+# see bin/fm-tasks-axi.sh for the words-file format and docs/agent-control.md
+# "Re-recording a ship's branch" for the proofs, retained words and limits.
 # adopt repairs only a local Herdr omp task's state/<id>.omp-session.json,
 # under the task's control and metadata locks. The lock-owning main Firstmate
 # alone may run it: a worker, the supervision branch, or a session that does
@@ -416,6 +423,14 @@ CONTROL_META_LOCK_HELD=0
 CONTROL_META_TMP=
 CONTROL_PROJECT_LOCK=
 CONTROL_PROJECT_LOCK_HELD=0
+FM_COMPOSER_DIALOG_SINK=
+BRANCH_RERECORD_ACTIVE=0
+BRANCH_BRIEF=
+BRANCH_META_TMP=
+BRANCH_BRIEF_TMP=
+BRANCH_META_PRIOR=
+BRANCH_BRIEF_PRIOR=
+BRANCH_DROP_TMP=
 REASSOCIATE_ACTIVE=0
 # rerecord-slot's transaction stage (the stage rules are fm_slot_rerecord_trap_action's), its private snapshot
 # directory, and the task spawn lock it holds to exit. Initialized here so an inherited value cannot select a trap action.
@@ -470,6 +485,11 @@ control_cleanup() {
      && declare -F relaunch_rollback >/dev/null 2>&1; then
     relaunch_rollback || true
   fi
+  if [ "$BRANCH_RERECORD_ACTIVE" = 1 ]; then
+    control_record_restore "$BRANCH_META_TMP" "$BRANCH_META_PRIOR" "$META" "task record" "$STATE"
+    control_record_restore "$BRANCH_BRIEF_TMP" "$BRANCH_BRIEF_PRIOR" "$BRANCH_BRIEF" "task brief" "$DATA"
+  fi
+  [ -z "$BRANCH_DROP_TMP" ] || rm -f -- "$BRANCH_DROP_TMP"
   if [ "$REASSOCIATE_ACTIVE" = 1 ] \
      && declare -F reassociate_rollback >/dev/null 2>&1; then
     reassociate_rollback || true
@@ -586,6 +606,8 @@ RECOVER_LAUNCH=0
 RERECORD_CHECK=0
 RERECORD_MANIFEST_SHA=
 RERECORD_MANIFEST_SHA_SET=0
+BRANCH_DROP_FILE=
+BRANCH_DROP_SET=0
 OWNED_PATHS=()
 REQUIRE_IDLE_GEN=
 ALSO_IDS=()
@@ -627,6 +649,7 @@ for control_arg in "$@"; do
         ;;
       also) parse_also "$control_arg" ;;
       manifest-sha) RERECORD_MANIFEST_SHA=$control_arg; RERECORD_MANIFEST_SHA_SET=1 ;;
+      drop-file) BRANCH_DROP_FILE=$control_arg; BRANCH_DROP_SET=1 ;;
       note_file)
         [ -f "$control_arg" ] || die "--note-file '$control_arg' is not a readable file"
         NOTE=$(cat "$control_arg")
@@ -661,6 +684,8 @@ for control_arg in "$@"; do
       ;;
     --manifest-sha) control_want_value="manifest-sha" ;;
     --manifest-sha=*) RERECORD_MANIFEST_SHA=${control_arg#--manifest-sha=}; RERECORD_MANIFEST_SHA_SET=1 ;;
+    --drop-file) control_want_value=drop-file ;;
+    --drop-file=*) BRANCH_DROP_FILE=${control_arg#--drop-file=}; BRANCH_DROP_SET=1 ;;
     --check) RERECORD_CHECK=1 ;;
     --claude-debug) CLAUDE_DEBUG=1 ;;
     --recover-launch) RECOVER_LAUNCH=1 ;;
@@ -674,6 +699,7 @@ if [ -n "$control_want_value" ]; then
   die "--$control_want_value requires a value"
 fi
 
+[ "$BRANCH_DROP_SET" = 0 ] || [ "$VERB" = rerecord-branch ] || die "--drop-file applies to 'rerecord-branch' only"
 [ -z "$REQUIRE_IDLE_GEN" ] || [ "$VERB" = exit ] || die "--require-idle-gen applies to 'exit' only"
 [ "${#ALSO_IDS[@]}" = 0 ] || [ "$VERB" = reassociate ] \
   || die "--also applies to 'reassociate' only"
@@ -734,7 +760,9 @@ CONTROL_LOCK_HELD=1
 # EXIT trap, so the parent has to hold the path the trap removes. Set it
 # only once the lock is held: a process that loses the lock runs the same
 # trap, and would remove the file the lock holder is reading.
-FM_COMPOSER_DIALOG_SINK=$STATE/$ID.composer-dialog
+if [ "$VERB" != rerecord-branch ]; then
+  FM_COMPOSER_DIALOG_SINK=$STATE/$ID.composer-dialog
+fi
 META="$STATE/$ID.meta"
 if [ ! -f "$META" ]; then
   case "$RAW_ID" in
@@ -790,6 +818,53 @@ if [ "$VERB" = authorize-continuation ]; then
   exit 0
 fi
 
+# The metadata-only writers share operator authority, lock order, publication
+# backups and rollback. The staged filename disappearing means the rename
+# landed, even if its publisher then failed a post-rename check.
+control_require_main() {  # <worker verb phrase> <operation name>
+  [ -z "${FM_TASK_ID:-}" ] || die "workers cannot $1"
+  fm_lease_forbid_branch "$2 (fm-control)"
+  # shellcheck source=bin/fm-session-lock-lib.sh
+  . "$SCRIPT_DIR/fm-session-lock-lib.sh"
+  fm_session_lock_owned_by_self "$STATE" || die "$2 requires the actual lock-owning main Firstmate"
+}
+
+control_lock_project() {  # <project> <action>
+  local project=$1
+  CONTROL_PROJECT_LOCK=$(fm_treehouse_project_lock_path "$project") \
+    || die "cannot resolve the shared Treehouse project lock for $project; nothing was changed"
+  fm_project_lock_try "$CONTROL_PROJECT_LOCK" "$2" \
+    || die "another task copy allocation, return, or reassociation is in progress for $project; refusing to race it, nothing was changed"
+  CONTROL_PROJECT_LOCK_HELD=1
+}
+
+control_lock_task_record() {
+  CONTROL_META_LOCK=$(fm_meta_lock_path "$META") || die "cannot resolve the task's metadata lock"
+  fm_lock_acquire_wait "$CONTROL_META_LOCK"
+  CONTROL_META_LOCK_HELD=1
+}
+
+control_record_backup() {  # <record> <mktemp-template>
+  local backup
+  backup=$(mktemp "$2") || return 1
+  cp -p -- "$1" "$backup" || { rm -f -- "$backup"; return 1; }
+  printf '%s\n' "$backup"
+}
+
+control_record_restore() {  # <staged> <backup> <target> <label> <authorized-root>
+  local staged=$1 backup=$2 target=$3 label=$4 root=$5
+  if [ -n "$backup" ]; then
+    if [ -z "$staged" ] || [ ! -e "$staged" ]; then
+      if ! fm_backlog_atomic_transition publish "$backup" "$target" "$label" "$root" && [ -e "$backup" ]; then
+        printf 'error: %s %s could not be restored; the prior bytes are at %s\n' "$label" "$target" "$backup" >&2
+      fi
+    else
+      rm -f -- "$backup"
+    fi
+  fi
+  [ -z "$staged" ] || rm -f -- "$staged"
+}
+
 # --- reassociate: re-point the record at a replacement copy -----------------
 #
 # Nothing here stops, starts, deletes, resets, or returns anything.
@@ -824,10 +899,8 @@ RA_OWN=()
 RA_PROOFS=()
 RA_BRIEF_TMPS=()
 RA_BRIEF_BACKUPS=()
-RA_BRIEF_PUBLISHED=()
 RA_META_TMPS=()
 RA_META_BACKUPS=()
-RA_META_PUBLISHED=()
 RA_JOURNALS=()
 RA_JOURNAL_ARCHIVES=()
 RA_JOURNAL_MOVED=()
@@ -841,8 +914,6 @@ REASSOCIATE_CLAIMED=0
 reassociate_rollback() {
   local i marker backup
   for ((i=${#RA_IDS[@]} - 1; i >= 0; i--)); do
-    [ -z "${RA_META_TMPS[i]:-}" ] || rm -f -- "${RA_META_TMPS[i]}"
-    [ -z "${RA_BRIEF_TMPS[i]:-}" ] || rm -f -- "${RA_BRIEF_TMPS[i]}"
     # Archives are permanent evidence, even if this attempt fails. Until the
     # final rename the original never moved; a joint call may have moved an
     # earlier task's journal before a later rename failed, so restore its name.
@@ -850,24 +921,8 @@ reassociate_rollback() {
       cp -p -- "${RA_JOURNAL_ARCHIVES[i]}" "${RA_JOURNALS[i]}" \
         || echo "error: task ${RA_IDS[i]}'s relaunch journal could not be restored; its archive is at ${RA_JOURNAL_ARCHIVES[i]}" >&2
     fi
-    if [ "${RA_META_PUBLISHED[i]:-0}" = 1 ]; then
-      if fm_backlog_atomic_transition publish "${RA_META_BACKUPS[i]}" "${RA_METAS[i]}" "task record" "$STATE"; then
-        RA_META_BACKUPS[i]=
-      else
-        echo "error: task ${RA_IDS[i]}'s record could not be restored after the failed reassociation; the prior record is at ${RA_META_BACKUPS[i]}" >&2
-      fi
-    elif [ -n "${RA_META_BACKUPS[i]:-}" ]; then
-      rm -f -- "${RA_META_BACKUPS[i]}"
-    fi
-    if [ "${RA_BRIEF_PUBLISHED[i]:-0}" = 1 ] && [ -n "${RA_BRIEF_BACKUPS[i]:-}" ]; then
-      if mv -f -- "${RA_BRIEF_BACKUPS[i]}" "${RA_BRIEFS[i]}" 2>/dev/null; then
-        RA_BRIEF_BACKUPS[i]=
-      else
-        echo "error: task ${RA_IDS[i]}'s instructions could not be restored after the failed reassociation; the prior copy is at ${RA_BRIEF_BACKUPS[i]}" >&2
-      fi
-    elif [ -n "${RA_BRIEF_BACKUPS[i]:-}" ]; then
-      rm -f -- "${RA_BRIEF_BACKUPS[i]}"
-    fi
+    control_record_restore "${RA_META_TMPS[i]:-}" "${RA_META_BACKUPS[i]:-}" "${RA_METAS[i]}" "task record" "$STATE"
+    control_record_restore "${RA_BRIEF_TMPS[i]:-}" "${RA_BRIEF_BACKUPS[i]:-}" "${RA_BRIEFS[i]:-}" "task instructions" "$DATA"
   done
   for ((i=${#REASSOCIATE_OWNER_PATHS[@]} - 1; i >= 0; i--)); do
     marker=${REASSOCIATE_OWNER_PATHS[i]}
@@ -991,7 +1046,7 @@ reassociate_require_pr_head() {  # <pr-url> <replacement-copy> <project>
     fi
     git -C "$project" cat-file -e "$head^{commit}" 2>/dev/null \
       || die "PR head $head for $pr is missing from $project's Git objects; fetch that PR's history before reassociating; nothing was changed"
-    git -C "$copy" merge-base --is-ancestor "$head" HEAD \
+    fm_control_copy_has_ancestor "$copy" "$head" HEAD \
       || die "replacement copy $copy does not contain PR head $head for $pr; use the copy whose branch tip equals or descends from that head; nothing was changed"
   done
 }
@@ -1017,7 +1072,7 @@ reassociate_list() {
 reassociate_check() {  # <record-index>
   local m=$1 old_wt project kind kind_count branch_count old_branch new_wt new_branch="" pr
   local old_real="" old_state=present slot_result=none old_released=0 set_branch=0 brief_branch_other=0
-  local line slot registered prior_real j brief
+  local line slot registered prior_real j brief branch_rc=0
   local -a left_slots=() new_slots=() own_copies=() proofs=()
   reassociate_select "$m"
   new_wt=${RA_NEWWT[m]}
@@ -1093,10 +1148,12 @@ reassociate_check() {  # <record-index>
     || die "task $ID's record already names $new_wt; nothing to reassociate"
 
   if [ "$kind" = ship ]; then
-    new_branch=$(git -C "$new_wt" symbolic-ref --quiet --short HEAD 2>/dev/null) \
-      || die "replacement copy $new_wt has a detached HEAD; a ship's record names the branch it delivers, so check that branch out there first"
-    git check-ref-format --branch "$new_branch" >/dev/null 2>&1 \
-      || die "replacement copy $new_wt is on '$new_branch', which is not a valid branch name"
+    new_branch=$(fm_control_copy_branch "$new_wt") || branch_rc=$?
+    case "$branch_rc" in
+      0) ;;
+      1) die "replacement copy $new_wt has a detached HEAD; a ship's record names the branch it delivers, so check that branch out there first" ;;
+      *) die "replacement copy $new_wt does not have a readable, valid current branch" ;;
+    esac
     branch_count=$(grep -c '^branch=' "$META" 2>/dev/null || true)
     [ "${branch_count:-0}" -le 1 ] || die "task $ID records more than one branch; nothing was changed"
     old_branch=$(fm_meta_get "$META" branch)
@@ -1294,7 +1351,7 @@ $FM_TASK_COPY_DIRTY}"
 
 # Stage record <m>'s new instructions and record next to the originals.
 reassociate_stage() {  # <record-index> <timestamp>
-  local m=$1 stamp=$2 line prior prior_real slot brief_text meta_text
+  local m=$1 stamp=$2 line prior prior_real slot meta_text
   local new_wt=${RA_NEWWT[m]} new_branch=${RA_NEWBRANCH[m]} old_wt=${RA_OLDWT[m]} old_real=${RA_OLDREAL[m]}
   local set_branch=${RA_SETBRANCH[m]} old_branch=${RA_OLDBRANCH[m]:-} old_released=${RA_OLDRELEASED[m]}
   local anchor=${RA_ANCHOR[m]:-} branch_count=${RA_BRANCHCOUNT[m]:-0}
@@ -1308,17 +1365,8 @@ reassociate_stage() {  # <record-index> <timestamp>
     || die "could not stage task $ID's instructions"
   # Each staged write is checked, and each source is read whole first, so a
   # failed read or write refuses instead of publishing a truncated file.
-  brief_text=$(cat -- "${RA_BRIEFS[m]}" && printf .) \
-    || die "could not read task $ID's instructions; nothing was changed"
-  brief_text=${brief_text%.}
   (
-    while IFS= read -r line || [ -n "$line" ]; do
-      if [ "$set_branch" = 1 ] && [ "$line" = "Ship branch: $old_branch" ]; then
-        printf 'Ship branch: %s\n' "$new_branch" || exit 1
-      else
-        printf '%s\n' "$line" || exit 1
-      fi
-    done < <(printf '%s' "$brief_text")
+    fm_control_rewrite_branch_line "${RA_BRIEFS[m]}" 'Ship branch: ' "$old_branch" "$new_branch" reassociate || exit 1
     line="Work only in $new_wt."
     [ -z "$new_branch" ] || line="Work only in $new_wt, on branch $new_branch."
     prior="It replaces $old_wt, which is preserved exactly as it was; do not change it."
@@ -1434,14 +1482,8 @@ do_reassociate() {
       || die "tasks ${RA_IDS[0]} and ${RA_IDS[m]} record different projects; one reassociation re-points tasks of a single project; nothing was changed"
   done
   reassociate_select 0
-  CONTROL_PROJECT_LOCK=$(fm_treehouse_project_lock_path "${RA_PREPROJECT[0]}") \
-    || die "cannot resolve the shared Treehouse project lock for ${RA_PREPROJECT[0]}; nothing was changed"
-  fm_project_lock_try "$CONTROL_PROJECT_LOCK" "reassociate $ID" \
-    || die "another task copy allocation, return, or reassociation is in progress for ${RA_PREPROJECT[0]}; refusing to race it, nothing was changed"
-  CONTROL_PROJECT_LOCK_HELD=1
-  CONTROL_META_LOCK=$(fm_meta_lock_path "$META") || exit 1
-  fm_lock_acquire_wait "$CONTROL_META_LOCK"
-  CONTROL_META_LOCK_HELD=1
+  control_lock_project "${RA_PREPROJECT[0]}" "reassociate $ID"
+  control_lock_task_record
   for ((m=1; m<${#RA_IDS[@]}; m++)); do
     x=$(fm_meta_lock_path "${RA_METAS[m]}") || exit 1
     fm_lock_acquire_wait "$x"
@@ -1501,9 +1543,7 @@ do_reassociate() {
   # record leaves while another keeps it ends claimed by the one that keeps it.
   for ((m=0; m<${#RA_IDS[@]}; m++)); do
     reassociate_select "$m"
-    RA_META_BACKUPS[m]=$(mktemp "$STATE/.$ID.meta.prior.XXXXXX") \
-      || die "could not preserve task $ID's record"
-    cp -p -- "$META" "${RA_META_BACKUPS[m]}" \
+    RA_META_BACKUPS[m]=$(control_record_backup "$META" "$STATE/.$ID.meta.prior.XXXXXX") \
       || die "could not preserve task $ID's record"
   done
   for ((m=0; m<${#RA_IDS[@]}; m++)); do
@@ -1525,21 +1565,17 @@ do_reassociate() {
   done
   for ((m=0; m<${#RA_IDS[@]}; m++)); do
     reassociate_select "$m"
-    RA_BRIEF_BACKUPS[m]=$(mktemp "$DATA/$ID/.brief.prior.XXXXXX") \
-      || die "could not preserve task $ID's instructions"
-    cp -p "${RA_BRIEFS[m]}" "${RA_BRIEF_BACKUPS[m]}" \
+    RA_BRIEF_BACKUPS[m]=$(control_record_backup "${RA_BRIEFS[m]}" "$DATA/$ID/.brief.prior.XXXXXX") \
       || die "could not preserve task $ID's instructions"
     mv -f -- "${RA_BRIEF_TMPS[m]}" "${RA_BRIEFS[m]}" \
       || die "could not publish task $ID's instructions"
     RA_BRIEF_TMPS[m]=
-    RA_BRIEF_PUBLISHED[m]=1
   done
   for ((m=0; m<${#RA_IDS[@]}; m++)); do
     reassociate_select "$m"
     fm_backlog_atomic_transition publish "${RA_META_TMPS[m]}" "$META" "task record" "$STATE" \
       || die "$FM_BACKLOG_TRANSITION_ERROR"
     RA_META_TMPS[m]=
-    RA_META_PUBLISHED[m]=1
   done
   # Only now retire the active journal names, by rename rather than deletion.
   # Each destination is this attempt's exclusively reserved, byte-exact copy.
@@ -1575,16 +1611,176 @@ do_reassociate() {
 }
 
 if [ "$VERB" = reassociate ]; then
-  [ -z "${FM_TASK_ID:-}" ] \
-    || die "workers cannot reassociate a task record"
-  fm_lease_forbid_branch "task copy reassociation (fm-control)"
-  # shellcheck source=bin/fm-session-lock-lib.sh
-  . "$SCRIPT_DIR/fm-session-lock-lib.sh"
-  fm_session_lock_owned_by_self "$STATE" \
-    || die "task copy reassociation requires the actual lock-owning main Firstmate"
+  control_require_main "reassociate a task record" "task copy reassociation"
   do_reassociate
   exit 0
 fi
+# --- rerecord-branch: bind the recorded branch to the existing copy ---------
+
+rerecord_branch_error() { die "branch re-recording refused: $1"; }
+
+# A copied .git pointer can open another worktree's index and branch even if
+# both paths appear in Git's list. Bind the effective admin directory's own
+# registration back-pointer to this worktree and not just the shared store.
+rerecord_branch_registered_copy() {  # <copy>
+  local admin marker
+  admin=$(git -C "$1" rev-parse --absolute-git-dir 2>/dev/null) || return 1
+  [ -f "$admin/gitdir" ] && [ ! -L "$admin/gitdir" ] || return 1
+  IFS= read -r marker < "$admin/gitdir" || return 1
+  case "$marker" in /*|[A-Za-z]:/*) ;; *) marker=$admin/$marker ;; esac
+  [ "$1/.git" -ef "$marker" ] && [ "$1" -ef "${marker%/*}" ]
+}
+
+rerecord_branch_check_copy() {  # <copy> <project>
+  local copy=$1 project=$2 status flags
+  fm_task_copy_isolated "$copy" "$project" \
+    || rerecord_branch_error "the recorded copy is not task $ID's own worktree: $FM_TASK_COPY_REASON"
+  fm_task_copy_same_repository "$copy" "$project" \
+    || rerecord_branch_error "the recorded copy uses a different repository than task $ID's project"
+  rerecord_branch_registered_copy "$copy" \
+    || rerecord_branch_error "the recorded copy cannot be proved to be a registered worktree of task $ID's project"
+  fm_slot_custody_check "$project" "$copy" "$ID" "$META" "$STATE" \
+    || rerecord_branch_error "the recorded copy is not proved to be task $ID's own worktree: $FM_SLOT_CUSTODY_DETAIL"
+  status=$(git -C "$copy" -c core.fsmonitor=false status --porcelain=v1 --untracked-files=all --ignore-submodules=none 2>/dev/null) \
+    || rerecord_branch_error "the recorded worktree could not be inspected for a clean status"
+  [ -z "$status" ] || rerecord_branch_error "the recorded worktree is not clean: $status"
+  # Git status skips worktree bytes for these flags, so a clean status alone
+  # is not proof. Do not clear flags or refresh the index in a metadata verb.
+  flags=$(git -C "$copy" ls-files -v -z | perl -0ne 'if (/\A[a-zS] /) { $found = 1 } END { print "flagged" if $found }') \
+    || rerecord_branch_error "the recorded worktree's index could not be inspected"
+  [ -z "$flags" ] || rerecord_branch_error "the index can hide changes (assume-unchanged or skip-worktree); prove a clean worktree without those flags first"
+}
+
+rerecord_branch_tip() {  # <copy> <branch>; only a local branch ref to a commit
+  local head
+  head=$(git -C "$1" show-ref --verify --hash -- "refs/heads/$2" 2>/dev/null) || return 1
+  [ "$(git -C "$1" cat-file -t "$head" 2>/dev/null)" = commit ] || return 1
+  printf '%s\n' "$head"
+}
+
+rerecord_branch_recheck_tips() {  # <copy> <old-branch> <old-tip> <new-branch> <new-tip>
+  local copy=$1 old=$2 old_tip=$3 new=$4 new_tip=$5
+  [ "$(fm_control_copy_branch "$copy")" = "$new" ] \
+    || rerecord_branch_error "the checked-out branch changed during re-recording"
+  [ "$(rerecord_branch_tip "$copy" "$new")" = "$new_tip" ] \
+    || rerecord_branch_error "the checked-out branch head changed during re-recording"
+  [ "$(rerecord_branch_tip "$copy" "$old")" = "$old_tip" ] \
+    || rerecord_branch_error "the old branch $old changed during re-recording"
+}
+
+rerecord_branch_keep_drop() {  # <old-branch> <new-branch>
+  local target
+  BRANCH_DROP_TMP=$(mktemp "$DATA/$ID/.branch-rerecord-drop.XXXXXX") \
+    || rerecord_branch_error "could not stage a file to retain the drop words"
+  fm_backlog_drop_words_file_valid "$BRANCH_DROP_FILE" snapshot > "$BRANCH_DROP_TMP" \
+    || rerecord_branch_error "drop file must be a readable regular nonsymlink file with 1..8192 bytes of non-whitespace words and no NUL"
+  # Bare words may end with sentence punctuation that cannot extend a Git
+  # ref. A comma, semicolon, or exclamation mark needs a closing quote first.
+  perl -0777 -e '
+    my ($old, $new) = splice(@ARGV, 0, 2);
+    my $words = <>;
+    my %words = map { $_ => 1 } split(/\s+/, $words);
+    for my $name ($old, $new) {
+      my $found = grep { $words{$name . $_} } ("", ".", ":", "?");
+      for my $form ("\x27$name\x27", "\x22$name\x22", "`$name`") {
+        $found ||= grep { $words{$form . $_} } ("", ".", ",", ":", ";", "!", "?");
+      }
+      exit 1 unless $found;
+    }
+  ' -- "$1" "$2" "$BRANCH_DROP_TMP" \
+    || rerecord_branch_error "drop words must name both branches, $1 and $2"
+  target="$DATA/$ID/${BRANCH_DROP_TMP##*/.}"
+  if [ -e "$target" ] || [ -L "$target" ]; then
+    rerecord_branch_error "could not reserve a new file to retain the drop words"
+  fi
+  fm_backlog_atomic_transition publish "$BRANCH_DROP_TMP" "$target" "branch drop words" "$DATA" \
+    || rerecord_branch_error "could not retain the drop words next to the task's brief"
+  BRANCH_DROP_TMP=
+}
+
+do_rerecord_branch() {
+  local project copy kind old new old_tip new_tip rc=0 git_vars name
+  control_require_main "re-record a task's branch" "branch re-recording"
+  # A hook's repository selectors could point at a clean index or another Git
+  # store. Prove the recorded worktree, never the caller's current repository.
+  git_vars=$(git rev-parse --local-env-vars) || rerecord_branch_error "could not isolate Git's worktree inputs"
+  while IFS= read -r name; do unset "$name"; done <<< "$git_vars"
+  export GIT_OPTIONAL_LOCKS=0 GIT_NO_REPLACE_OBJECTS=1 GIT_GRAFT_FILE=/dev/null
+  set -o pipefail
+
+  fm_backlog_record_present "$META" "task record" "$STATE" || rerecord_branch_error "$FM_BACKLOG_TRANSITION_ERROR"
+  project=$(fm_backend_meta_exact_value "$META" project) || rerecord_branch_error "task $ID has no single recorded project"
+  control_lock_project "$project" "rerecord-branch $ID"
+  control_lock_task_record
+  fm_backlog_record_present "$META" "task record" "$STATE" || rerecord_branch_error "$FM_BACKLOG_TRANSITION_ERROR"
+  [ "$(fm_backend_meta_exact_value "$META" project)" = "$project" ] \
+    || rerecord_branch_error "the task's recorded project changed while acquiring its lock"
+  [ -z "$(fm_meta_get "$META" remote_host)" ] || rerecord_branch_error "branch re-recording requires a local task"
+  kind=$(fm_backend_meta_exact_value "$META" kind) || kind=
+  [ "$kind" = ship ] || rerecord_branch_error "branch re-recording requires a ship task"
+  copy=$(fm_backend_meta_exact_value "$META" worktree) || rerecord_branch_error "task $ID has no single recorded worktree"
+  case "$copy" in /*) ;; *) rerecord_branch_error "task $ID's recorded worktree is not an absolute path" ;; esac
+  rerecord_branch_check_copy "$copy" "$project"
+  new=$(fm_control_copy_branch "$copy") || rc=$?
+  case "$rc" in
+    0) ;;
+    1) rerecord_branch_error "the recorded worktree has a detached HEAD; check out its branch first" ;;
+    *) rerecord_branch_error "the recorded worktree's current branch could not be read" ;;
+  esac
+  old=$(fm_backend_meta_exact_value "$META" branch) || rerecord_branch_error "task $ID needs one recorded branch"
+  old=${old%$'\r'}
+  git check-ref-format "refs/heads/$old" || rerecord_branch_error "task $ID has no valid recorded branch"
+  [ ! -L "$DATA/$ID" ] || rerecord_branch_error "the task brief directory must not be a symbolic link"
+  BRANCH_BRIEF="$DATA/$ID/brief.md"
+  fm_backlog_record_present "$BRANCH_BRIEF" "task brief" "$DATA" || rerecord_branch_error "$FM_BACKLOG_TRANSITION_ERROR"
+  if [ "$old" = "$new" ]; then
+    fm_control_rewrite_branch_line "$BRANCH_BRIEF" 'Ship branch: ' "$old" "$new" strict >/dev/null \
+      || rerecord_branch_error "the brief needs one Ship branch line agreeing with $old"
+    printf 'rerecord-branch %s: already recorded (%s)\n' "$ID" "$new"
+    return 0
+  fi
+
+  old_tip=$(rerecord_branch_tip "$copy" "$old") || rerecord_branch_error "the tip of the old branch $old is missing or unreadable"
+  new_tip=$(rerecord_branch_tip "$copy" "$new") || rerecord_branch_error "the tip of the checked-out branch $new is missing or unreadable"
+  fm_control_copy_has_ancestor "$copy" "$old_tip" "$new_tip" || rc=$?
+  case "$rc" in
+    0) ;;
+    1) [ "$BRANCH_DROP_SET" = 1 ] \
+         || rerecord_branch_error "the head of $old is not an ancestor of $new; preserve it or supply --drop-file with the captain's words" ;;
+    *) rerecord_branch_error "could not establish ancestry from the old branch $old to $new" ;;
+  esac
+
+  BRANCH_RERECORD_ACTIVE=1
+  BRANCH_META_TMP=$(mktemp "$STATE/.$ID.meta.branch.XXXXXX") || rerecord_branch_error "could not stage the task record"
+  BRANCH_BRIEF_TMP=$(mktemp "$DATA/$ID/.brief.branch.XXXXXX") || rerecord_branch_error "could not stage the task brief"
+  BRANCH_META_PRIOR=$(control_record_backup "$META" "$STATE/.$ID.meta.prior.XXXXXX") \
+    || rerecord_branch_error "could not preserve the prior task record"
+  BRANCH_BRIEF_PRIOR=$(control_record_backup "$BRANCH_BRIEF" "$DATA/$ID/.brief.prior.XXXXXX") \
+    || rerecord_branch_error "could not preserve the prior task brief"
+  fm_control_rewrite_branch_line "$BRANCH_META_PRIOR" branch= "$old" "$new" strict > "$BRANCH_META_TMP" \
+    || rerecord_branch_error "the task record needs one branch line agreeing with $old"
+  fm_control_rewrite_branch_line "$BRANCH_BRIEF_PRIOR" 'Ship branch: ' "$old" "$new" strict > "$BRANCH_BRIEF_TMP" \
+    || rerecord_branch_error "the brief needs one Ship branch line agreeing with $old"
+  [ "$rc" = 0 ] || rerecord_branch_keep_drop "$old" "$new"
+
+  fm_backlog_atomic_transition publish "$BRANCH_BRIEF_TMP" "$BRANCH_BRIEF" "task brief" "$DATA" \
+    || rerecord_branch_error "$FM_BACKLOG_TRANSITION_ERROR"
+  rerecord_branch_check_copy "$copy" "$project"
+  rerecord_branch_recheck_tips "$copy" "$old" "$old_tip" "$new" "$new_tip"
+  cmp -s "$BRANCH_META_PRIOR" "$META" || rerecord_branch_error "the task record changed during re-recording"
+  fm_backlog_atomic_transition publish "$BRANCH_META_TMP" "$META" "task record" "$STATE" \
+    || rerecord_branch_error "$FM_BACKLOG_TRANSITION_ERROR"
+  rerecord_branch_recheck_tips "$copy" "$old" "$old_tip" "$new" "$new_tip"
+  BRANCH_RERECORD_ACTIVE=0
+  rm -f -- "$BRANCH_META_PRIOR" "$BRANCH_BRIEF_PRIOR"
+  printf 'rerecord-branch %s: %s -> %s\n' "$ID" "$old" "$new"
+}
+
+if [ "$VERB" = rerecord-branch ]; then
+  do_rerecord_branch
+  exit 0
+fi
+
 # A remotely placed secondmate records its endpoint on ANOTHER host, so every
 # postcondition this plane verifies - the agent-state classification, the busy
 # verdict, the endpoint's existence - would be read here for an endpoint that

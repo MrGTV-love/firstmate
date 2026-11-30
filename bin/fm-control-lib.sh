@@ -54,14 +54,53 @@ reassociate
 adopt
 stay
 rerecord-slot
+rerecord-branch
 EOF
 }
 
 fm_control_verb_allowed() {  # <verb>
   case "${1-}" in
-    interrupt|exit|relaunch|authorize-continuation|reassociate|adopt|stay|rerecord-slot) return 0 ;;
+    interrupt|exit|relaunch|authorize-continuation|reassociate|adopt|stay|rerecord-slot|rerecord-branch) return 0 ;;
   esac
   return 1
+}
+
+# Resolve HEAD's branch from the full ref so a same-named tag cannot make a
+# branch read return an ambiguous short name. Return 1 for detached HEAD.
+fm_control_copy_branch() {  # <copy>
+  local ref
+  ref=$(git -C "$1" symbolic-ref --quiet HEAD 2>/dev/null) || return $?
+  case "$ref" in refs/heads/?*) ;; *) return 2 ;; esac
+  git check-ref-format "$ref" || return 2
+  printf '%s\n' "${ref#refs/heads/}"
+}
+
+fm_control_copy_has_ancestor() {  # <copy> <ancestor> <descendant>
+  git -C "$1" merge-base --is-ancestor "$2" "$3" 2>/dev/null
+}
+
+# Replace only the branch declaration, treating names as literal bytes.
+# Reassociation permits a missing declaration and always appends instructions
+# after a complete line; branch re-recording needs exactly one matching line.
+fm_control_rewrite_branch_line() {  # <path> <prefix> <old> <new> <strict|reassociate>
+  perl -e '
+    my ($path, $prefix, $old, $new, $mode) = @ARGV;
+    open(my $in, "<:raw", $path) or exit 1;
+    local $/;
+    my $text = <$in>;
+    close $in or exit 1;
+    if ($mode eq "strict") {
+      defined($text) or exit 1;
+      my $count = () = $text =~ /^\Q$prefix\E/mg;
+      $count == 1 && $text =~ s/^\Q$prefix$old\E(?=\r?$)/$prefix$new/m or exit 1;
+    } else {
+      exit 0 unless defined $text;
+      $text =~ s/^\Q$prefix$old\E$/$prefix$new/mg;
+      $text .= "\n" unless $text =~ /\n\z/;
+    }
+    binmode STDOUT;
+    print($text) && close(STDOUT) or exit 1;
+  ' -- "$@"
 }
 
 # The harnesses whose control mechanics are verified. Mirrors AGENTS.md

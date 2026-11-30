@@ -131,6 +131,7 @@
     "slot-provision-attestation",
     "slot-adopt-kept-wiring",
     "slot-rerecord-identity",
+    "branch-rerecord-proof",
     "spawn-local-source-selection",
     "jev-tool-coverage",
     "jev-egress-grant",
@@ -2678,10 +2679,10 @@
       "id": "treehouse-slot-lock-serialization",
       "version": "1",
       "owner": "bin/fm-teardown.sh",
-      "invariant": "Copy allocation, return and reassociation share the same project serialization lock.",
+      "invariant": "Copy allocation, return, reassociation and branch re-recording share the same project serialization lock.",
       "layer": "runtime-block",
-      "source": "the project identity and its shared Treehouse lock path before copy allocation, return or reassociation; existing decision points: site:bin/fm-control.sh:1620adace5, site:bin/fm-spawn.sh:c04b3f041c, site:bin/fm-teardown.sh:1742691fb0",
-      "trigger": "reassociate while another copy allocation/return/reassociation holds the shared Treehouse project lock / creating/relocating a task copy while the shared Treehouse project lock is held or cannot be taken (split from spawn-lock-no-race) / refuses teardown (or forced child teardown) when the shared Treehouse project lock cannot be resolved or acquired, or another slot allocation/return is in progress",
+      "source": "the project identity and its shared Treehouse lock path taken by bin/fm-control.sh, bin/fm-spawn.sh and bin/fm-teardown.sh",
+      "trigger": "reassociate or rerecord-branch while another copy allocation, return or record update holds the shared Treehouse project lock / creating/relocating a task copy while the shared Treehouse project lock is held or cannot be taken (split from spawn-lock-no-race) / refuses teardown (or forced child teardown) when the shared Treehouse project lock cannot be resolved or acquired, or another slot allocation/return is in progress",
       "decision": "deny",
       "fail_direction": "closed",
       "remedy": "Preserve the task and its records; have the owner satisfy the named custody or completion prerequisite, then retry FM_HOME=<home> bash bin/fm-teardown.sh <task> without force.",
@@ -2700,7 +2701,7 @@
       "sites": [
         {
           "file": "bin/fm-control.sh",
-          "match": "|| die \"another task copy allocation, return, or reassociation is in progress for ${RA_PREPROJECT[0]}; refusing to race it, nothing was changed\""
+          "match": "|| die \"another task copy allocation, return, or reassociation is in progress for $project; refusing to race it, nothing was changed\""
         },
         {
           "file": "bin/fm-spawn.sh",
@@ -5766,6 +5767,26 @@
       "tier": "C",
       "harm": "irreversible",
       "layer_note": "deny without a guard event: bin/fm-control.sh refuses before any write and prints the refusal on stderr; a failure after publish restores the prior record from its archive and the audit record under data/<task>/slot-rerecord/ names the outcome"
+    },
+    {
+      "version": "1",
+      "id": "branch-rerecord-proof",
+      "owner": "bin/fm-control.sh",
+      "sites": [
+        {"file": "bin/fm-control.sh", "match": "branch re-recording refused:"}
+      ],
+      "invariant": "A ship's branch is re-recorded only from its own clean copy with proof that the old local tip is preserved or separately authorized to be dropped.",
+      "layer": "runtime-block",
+      "source": "the ship's locked task record and brief, the worktree custody proof, Git status, index flags and exact local branch refs, and optionally the retained captain words naming both branches",
+      "trigger": "fm-control rerecord-branch cannot establish exclusive custody, cleanliness, an attached branch, an agreeing brief or preservation of the old tip, or an input changes during publication",
+      "decision": "deny",
+      "fail_direction": "closed",
+      "remedy": "Establish the named proof and retry bin/fm-control.sh <task> rerecord-branch; use the documented --drop-file only for a known non-ancestor with the recorded words.",
+      "budget": 1,
+      "telemetry": "Refusals name the missing proof on stderr; records retained beside the brief carry the words used for an exception. No guard event is emitted.",
+      "test": "tests/fm-control-rerecord-branch.test.sh",
+      "tier": "C",
+      "harm": "irreversible"
     },
     {
       "decision": "deny",

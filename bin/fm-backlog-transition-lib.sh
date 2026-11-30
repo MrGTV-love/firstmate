@@ -139,9 +139,22 @@ fm_backlog_control_bytes_valid() {  # <allow-newline: 0|1> <od-bytes>
 # A captain's drop is a completion deliverable, like a scout report: the exact
 # words are retained at data/<id>/captain-drop.md and the row records only the
 # fixed note "dropped". The words must exist before any state is discarded.
-fm_backlog_drop_words_file_valid() {  # <path>
+fm_backlog_drop_words_file_valid() {  # <path> [snapshot: print validated bytes]
   [ -f "$1" ] && [ ! -L "$1" ] || return 1
-  perl -0777 -e 'my $s = <>; exit(defined($s) && length($s) <= 8192 && $s =~ /\S/ && index($s, "\0") == -1 ? 0 : 1)' < "$1"
+  # Open once and inspect that descriptor: a replaced symlink or FIFO is
+  # neither a valid input nor allowed to block the bounded words read.
+  perl -MFcntl=O_RDONLY,O_NONBLOCK,O_NOFOLLOW -e '
+    my ($path, $snapshot) = @ARGV;
+    sysopen(my $in, $path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW) or exit 1;
+    -f $in or exit 1;
+    binmode $in;
+    my $n = read($in, my $words, 8193);
+    defined($n) && $n <= 8192 && $words =~ /\S/ && index($words, "\0") == -1 or exit 1;
+    if (defined $snapshot) {
+      binmode STDOUT;
+      print($words) && close(STDOUT) or exit 1;
+    }
+  ' -- "$@"
 }
 
 # Whether fm_backlog_drop_record below would succeed now, decided without
