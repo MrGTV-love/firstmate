@@ -972,20 +972,23 @@ retention_occupancy() {  # <copy>
 }
 
 # Returns 1 when retries are stopped and 2 when only the accounting failed.
-retention_ready() {  # <explicit-owner-retry: 0|1>
+# Without a scan the copy is not observed: no process probe, no input walk.
+retention_ready() {  # <explicit-owner-retry: 0|1> [scan: 1|0]
   local rc=0
-  retention_account "$1" || rc=$?
+  retention_account "$@" || rc=$?
   [ "$rc" != 2 ] || rec_load "$ID" || true
   return "$rc"
 }
 
-retention_account() {  # <explicit-owner-retry: 0|1>
+retention_account() {  # <explicit-owner-retry: 0|1> [scan: 1|0]
   local copy project occupancy='' save_clock=0
   copy=$(fm_meta_get "$META" worktree)
   [ -n "$copy" ] || copy=$R_COPY
   project=$(fm_meta_get "$META" project)
   [ -n "$project" ] || project=$R_PROJECT
-  if [ -d "$copy" ]; then
+  if [ "${2:-1}" = 0 ]; then
+    occupancy=deferred
+  elif [ -d "$copy" ]; then
     occupancy=$(retention_occupancy "$copy") || occupancy=unobserved
   fi
   fm_reap_retention_begin merge-prune "$ID" "$copy" "$occupancy" "$STATE" \
@@ -1108,7 +1111,7 @@ cmd_run() {  # <task-id> [--now]
 }
 
 cmd_sweep() {
-  local rec id started=0 stopped failed=0
+  local rec id started=0 stopped failed=0 scan
   [ -d "$STATE" ] || die "state directory not found: $STATE"
   fm_lock_try_acquire "$SWEEP_LOCK" || exit 0
   trap 'fm_lock_release "$SWEEP_LOCK"' EXIT
@@ -1122,10 +1125,13 @@ cmd_sweep() {
     if [ "$R_STATE" = escalated ] || { [ "$R_CLOCK" = 0 ] && [ "$R_ATTEMPTS" -gt 0 ]; }; then
       [ "$R_STATE" != escalated ] || [ "$NOW" -ge "$R_NEXT" ] || continue
       # Enroll legacy age clocks once; exhausted copies consume no reap slots.
+      # The copy is scanned only once it is due.
+      scan=1
+      [ "$NOW" -ge "$R_NEXT" ] || scan=0
       ID=$id META="$STATE/$id.meta"
       fm_lock_try_acquire "$STATE/.merge-prune-$id.lock" || continue
       stopped=0
-      retention_ready 0 || stopped=$?
+      retention_ready 0 "$scan" || stopped=$?
       fm_lock_release "$STATE/.merge-prune-$id.lock" || true
       # Only a stopped episode is skipped; failed accounting is the run's to report.
       [ "$stopped" != 1 ] || continue

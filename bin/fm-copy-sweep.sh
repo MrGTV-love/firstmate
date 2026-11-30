@@ -527,6 +527,16 @@ add_note() {
   NOTES="$NOTES$1"$'\n'
 }
 
+# True when <dir> cannot be listed: it exists but is not readable and searchable.
+dir_unlisted() {  # <dir>
+  [ -d "$1" ] && { [ ! -r "$1" ] || [ ! -x "$1" ]; }
+}
+
+# True when <dir> holds a .git entry, so a failed git read of it is a read failure.
+holds_dot_git() {  # <dir>
+  [ -e "$1/.git" ] || [ -L "$1/.git" ]
+}
+
 clone_seen() {  # <canonical-clone>
   printf '%s' "$CLONES" | awk -F '\t' -v c="$1" '$3 == c { found = 1 } END { exit !found }'
 }
@@ -627,8 +637,18 @@ enumerate_clones() {
   done
   read_live_task_copies
   state_dirs=("${FM_LOCAL_FIRSTMATE_STATES[@]}")
-  for state in "$TREEHOUSE_ROOT"/*/treehouse-state.json; do
-    [ -f "$state" ] && [ ! -L "$state" ] || continue
+  ! dir_unlisted "$TREEHOUSE_ROOT" || add_note "Treehouse root $TREEHOUSE_ROOT was not read: it cannot be listed"
+  for pool_dir in "$TREEHOUSE_ROOT"/*; do
+    if [ -d "$pool_dir" ] && [ ! -x "$pool_dir" ]; then
+      add_note "pool $pool_dir was not read: it cannot be searched"
+      continue
+    fi
+    state=$pool_dir/treehouse-state.json
+    if [ -L "$state" ]; then
+      add_note "pool $pool_dir was not read: its Treehouse state is a symlink"
+      continue
+    fi
+    [ -f "$state" ] || continue
     if ! pool_dir=$(fm_task_copy_canonical_dir "${state%/*}"); then
       add_note "pool ${state%/*} was not read: its path cannot be resolved"
       continue
@@ -649,7 +669,10 @@ enumerate_clones() {
         continue
       fi
       case "$clone" in "$pool_dir"/*) ;; *) continue ;; esac
-      git -C "$clone" rev-parse --git-dir >/dev/null 2>&1 || continue
+      if ! git -C "$clone" rev-parse --git-dir >/dev/null 2>&1; then
+        ! holds_dot_git "$clone" || add_note "clone $clone was not read: git cannot open it"
+        continue
+      fi
       clone_seen "$clone" && continue
       emit_clone "$pool_dir" "$clone" "$clone"
     done <<< "$entry"
@@ -659,6 +682,7 @@ enumerate_clones() {
       path_positively_gone "${state_dir%/*}" || add_note "home ${state_dir%/*} was not read: its path cannot be resolved"
       continue
     fi
+    ! dir_unlisted "$home/projects" || add_note "home $home was not read: its projects cannot be listed"
     for path in "$home"/projects/*; do
       [ -d "$path" ] || continue
       scan_out_of_time && break 2
@@ -666,8 +690,15 @@ enumerate_clones() {
         path_positively_gone "$path" || add_note "clone $path was not read: its path cannot be resolved"
         continue
       fi
-      top=$(git -C "$clone" rev-parse --show-toplevel 2>/dev/null) || continue
-      [ "$(fm_task_copy_canonical_dir "$top")" = "$clone" ] || continue
+      if ! top=$(git -C "$clone" rev-parse --show-toplevel 2>/dev/null); then
+        ! holds_dot_git "$clone" || add_note "clone $clone was not read: git cannot open it"
+        continue
+      fi
+      if ! top=$(fm_task_copy_canonical_dir "$top"); then
+        add_note "clone $clone was not read: its top level cannot be resolved"
+        continue
+      fi
+      [ "$top" = "$clone" ] || continue
       clone_seen "$clone" && continue
       emit_clone - "$home" "$clone"
     done

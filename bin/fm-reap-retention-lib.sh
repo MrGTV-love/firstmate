@@ -82,11 +82,17 @@ fm_reap_retention_begin() {  # <scope> <task> <copy> <process-occupancy> [input-
     copy-sweep) output_log="${DATA_DIR:-$FM_HOME/data}/copy-sweep.log" ;;
   esac
   # A caller whose process probe failed passes "unobserved": no signature.
-  [ "$occupancy" = unobserved ] \
-    || signature=$(python3 "$FM_REAP_RETENTION_DIR/fm-reap-retention-inputs.py" "$copy" "$occupancy" "$task" "$scope" "$STATE" "$output_log" "$@") || signature=
-  [ -n "$signature" ] || REAP_OBSERVATION_FAILED=1
+  # A caller that defers observation passes "deferred": the stored one stands.
+  case "$occupancy" in
+    deferred) REAP_OBSERVATION_FAILED=$observation_failed ;;
+    unobserved) REAP_OBSERVATION_FAILED=1 ;;
+    *)
+      signature=$(python3 "$FM_REAP_RETENTION_DIR/fm-reap-retention-inputs.py" "$copy" "$occupancy" "$task" "$scope" "$STATE" "$output_log" "$@") || signature=
+      [ -n "$signature" ] || REAP_OBSERVATION_FAILED=1
+      ;;
+  esac
   if [ -n "$signature" ] && { [ "$signature" != "$old" ] || [ "$observation_failed" = 1 ]; } \
-    && { [ -n "$old" ] || [ -f "$REAP_RECORD" ]; }; then
+    && { [ -n "$old" ] || [ "$observation_failed" = 1 ]; }; then
     attempts=0 sent=0 reason='' REAP_CHANGED=1 REAP_EPISODE='' REAP_ATTEMPTS_UNKNOWN=0 REAP_CUSTODY_REASON=''
   fi
   if [ -n "$old_identity" ] && [ -n "$identity" ] && [ "$identity" != "$old_identity" ]; then
@@ -101,7 +107,9 @@ fm_reap_retention_begin() {  # <scope> <task> <copy> <process-occupancy> [input-
   fi
   # Unavailability itself cannot reopen a stopped copy. Remember it even when
   # sent=1, so successful repair is observable if all original bytes match.
-  if [ "$REAP_OBSERVATION_FAILED" = 1 ] && [ "$observation_failed" != 1 ] \
+  # A record enrolled before any observation takes its first one as its baseline.
+  if { { [ "$REAP_OBSERVATION_FAILED" = 1 ] && [ "$observation_failed" != 1 ]; } \
+    || { [ -z "$old" ] && [ -n "$signature" ] && [ "$observation_failed" != 1 ]; }; } \
     && [ -f "$REAP_RECORD" ] && [ ! -L "$REAP_RECORD" ]; then
     fm_reap_retention_save || return 1
   fi

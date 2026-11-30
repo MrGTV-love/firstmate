@@ -3903,6 +3903,95 @@ test_an_unwritable_retention_record_keeps_the_base_backoff() {
   pass "a retention record that can be read but not written keeps the base backoff and ends each run nonzero"
 }
 
+# Logs every process probe and input walk of a copy to $W/scan.log, so a test
+# sees whether a sweep scanned it. Reading the refusal log is not a scan.
+install_scan_log() {
+  local real_python real_lsof
+  real_python=$(command -v python3)
+  real_lsof=$(command -v lsof || printf /usr/sbin/lsof)
+  cat > "$W/bin/lsof" <<SH
+#!/usr/bin/env bash
+printf 'lsof %s\n' "\$*" >> "$W/scan.log"
+exec "$real_lsof" "\$@"
+SH
+  cat > "$W/bin/python3" <<SH
+#!/usr/bin/env bash
+case "\$1" in
+  */fm-reap-retention-inputs.py) [ "\${2:-}" = --first-refusal ] || printf 'walk %s\n' "\$*" >> "$W/scan.log" ;;
+esac
+exec "$real_python" "\$@"
+SH
+  chmod +x "$W/bin/lsof" "$W/bin/python3"
+  : > "$W/scan.log"
+}
+
+# A record written before bounded retention: 12 spent attempts, no retention
+# clock, no refusal history, and its next retry six hours away.
+make_legacy_retained_record() {
+  make_world
+  mkdir -p "$W/main/state"
+  printf 'schema=fm-secondmate-parent.v1\nroute=local\nparent_home=%s\n' "$W/main" > "$HOME_DIR/.fm-secondmate-parent"
+  printf 'unknown-new\n' > "$W/stub.mode"
+  go
+  rm "$(find "$STATE/reap-retention/merge-prune" -type f | head -1)"
+  set_rec t1 attempts 12
+  set_rec t1 state retained
+  set_rec t1 retention_clock 0
+  set_rec t1 wake_sent 1
+  set_rec t1 reason 'REFUSED: automatic reap ineligible: parked: paused'
+  set_rec t1 next_at $(( $(date +%s) + 21600 ))
+  rm -f "$DATA/t1/merge-prune.log"
+}
+
+test_a_legacy_record_escalates_on_its_first_tick_and_is_scanned_only_when_due() {
+  local before
+  make_legacy_retained_record
+  install_scan_log
+  before=$(stub_calls)
+  prune sweep >/dev/null 2>&1
+  [ "$(grep -c 'reap-retention:' "$W/main/state/.wake-queue" 2>/dev/null)" = 1 ] || fail "a legacy record with no refusal history did not escalate on its first tick"
+  [ "$(rec_field t1 state)" = escalated ] || fail "the escalated legacy record was not stored as escalated"
+  [ ! -s "$W/scan.log" ] || fail "a sweep scanned a legacy record before it was due: $(cat "$W/scan.log")"
+  [ "$(stub_calls)" = "$before" ] && [ -d "$COPY" ] || fail "the legacy escalation ran a teardown or removed the copy"
+  set_rec t1 next_at 0
+  prune sweep >/dev/null 2>&1
+  grep -q '^walk ' "$W/scan.log" || fail "a due escalated legacy record was not scanned"
+  [ "$(stub_calls)" = "$before" ] && [ "$(grep -c 'reap-retention:' "$W/main/state/.wake-queue")" = 1 ] || fail "the first scan of an escalated legacy record reopened it with unchanged inputs"
+  printf 'changed\n' >> "$COPY/README.md"
+  set_rec t1 next_at 0
+  prune sweep >/dev/null 2>&1
+  [ "$(stub_calls)" -gt "$before" ] || fail "a changed input did not reopen the escalated legacy record"
+  [ -d "$COPY" ] || fail "the reopened attempt removed a refused copy"
+  pass "a legacy record escalates on its first tick without a scan, and its first due scan is the baseline a changed input reopens from"
+}
+
+test_no_scan_runs_before_a_legacy_record_is_due_when_records_cannot_be_written() {
+  local variant tick
+  for variant in read-only-retention full-disk; do
+    make_legacy_retained_record
+    install_scan_log
+    case "$variant" in
+      read-only-retention) chmod 555 "$STATE/reap-retention/merge-prune" ;;
+      full-disk)
+        cat > "$W/bin/mktemp" <<'SH'
+#!/usr/bin/env bash
+case "$*" in *"/.merge-prune."*|*"/.episode."*) exit 1 ;; esac
+exec /usr/bin/mktemp "$@"
+SH
+        chmod +x "$W/bin/mktemp"
+        ;;
+    esac
+    for ((tick = 0; tick < 3; tick++)); do prune sweep >/dev/null 2>&1; done
+    [ "$variant" != read-only-retention ] || chmod 755 "$STATE/reap-retention/merge-prune"
+    rm -f "$W/bin/mktemp"
+    [ -z "$(find "$STATE/reap-retention/merge-prune" -type f)" ] || fail "fixture ($variant): a retention record was written"
+    [ "$(rec_field t1 retention_clock)" = 0 ] || fail "fixture ($variant): the legacy record was enrolled"
+    [ ! -s "$W/scan.log" ] || fail "with $variant a sweep scanned a legacy record before it was due: $(cat "$W/scan.log")"
+    [ "$(destroy_calls)" = 0 ] && [ -d "$COPY" ] || fail "with $variant a sweep removed a refused copy"
+  done
+  pass "no process probe or input walk runs before a legacy record is due, with a read-only retention directory or a full disk"
+}
+
 test_a_failed_count_write_exits_nonzero_and_does_not_escalate() {
   local record dir rc=0 state
   make_world
@@ -4746,6 +4835,8 @@ ALL_TESTS=(
   test_exhausted_merge_retries_notification_not_teardown
   test_merge_retention_ends_with_its_task_and_failed_accounting_blocks_no_proven_copy
   test_an_unwritable_retention_record_keeps_the_base_backoff
+  test_a_legacy_record_escalates_on_its_first_tick_and_is_scanned_only_when_due
+  test_no_scan_runs_before_a_legacy_record_is_due_when_records_cannot_be_written
   test_a_failed_count_write_exits_nonzero_and_does_not_escalate
   test_sweep_runs_only_due_records_and_at_most_three
   test_fallback_removes_a_clean_pushed_unused_scratch_copy

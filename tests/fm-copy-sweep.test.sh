@@ -4264,7 +4264,7 @@ test_unread_custody_forgets_no_stopped_record() {
 test_an_incomplete_scan_forgets_no_stopped_record() {
   local mode copy key record first enrolled delivered farm dir f
   local -a dirs
-  for mode in no-jq bad-state unlisted unresolvable no-lookup; do
+  for mode in no-jq bad-state unlisted unresolvable no-lookup th-root pool-dir state-link slot-git projects-unlisted clone-git; do
     make_world "incomplete-scan-$mode"
     mkdir -p "$W/main/state"
     printf 'schema=fm-secondmate-parent.v1\nroute=local\nparent_home=%s\n' "$W/main" > "$HOMED/.fm-secondmate-parent"
@@ -4316,6 +4316,45 @@ test_an_incomplete_scan_forgets_no_stopped_record() {
         run_sweep --apply
         chmod 755 "$SLOT/.claude/worktrees"
         ;;
+      th-root)
+        chmod 311 "$TH"
+        run_sweep --apply
+        chmod 755 "$TH"
+        ;;
+      pool-dir)
+        chmod 600 "$TH/pool1"
+        run_sweep --apply
+        chmod 755 "$TH/pool1"
+        ;;
+      state-link)
+        mv "$TH/pool1/treehouse-state.json" "$W/pool-state"
+        ln -s "$W/pool-state" "$TH/pool1/treehouse-state.json"
+        run_sweep --apply
+        rm "$TH/pool1/treehouse-state.json"
+        mv "$W/pool-state" "$TH/pool1/treehouse-state.json"
+        ;;
+      slot-git)
+        chmod 000 "$SLOT/.git"
+        run_sweep --apply
+        chmod 755 "$SLOT/.git"
+        ;;
+      projects-unlisted|clone-git)
+        cp "$TH/pool1/treehouse-state.json" "$W/pool-state"
+        printf '{"worktrees":[]}\n' > "$TH/pool1/treehouse-state.json"
+        mkdir -p "$HOMED/projects"
+        ln -s "$SLOT" "$HOMED/projects/repo"
+        if [ "$mode" = projects-unlisted ]; then
+          chmod 300 "$HOMED/projects"
+          run_sweep --apply
+          chmod 755 "$HOMED/projects"
+        else
+          chmod 000 "$SLOT/.git"
+          run_sweep --apply
+          chmod 755 "$SLOT/.git"
+        fi
+        rm "$HOMED/projects/repo"
+        mv "$W/pool-state" "$TH/pool1/treehouse-state.json"
+        ;;
     esac
     [ -f "$record" ] || fail "an incomplete scan ($mode) forgot a stopped retention record: $OUT"
     [ "$(find "$HOMED/state/reap-retention-enrollment" -type f 2>/dev/null | wc -l | tr -d ' ')" = "$enrolled" ] || fail "an incomplete scan ($mode) forgot an enrollment marker"
@@ -4323,6 +4362,28 @@ test_an_incomplete_scan_forgets_no_stopped_record() {
     [ "$mode" = no-lookup ] || printf '%s\n' "$OUT" | grep -q '^note: .* was not read: ' || fail "an incomplete scan ($mode) was not reported as a note: $OUT"
   done
   pass "a scan that did not read every pool and clone, or cannot look up a copy path, keeps each stopped record, enrollment and delivery receipt"
+}
+
+test_a_plain_folder_under_projects_does_not_block_forgetting() {
+  local copy key record
+  make_world plain-projects-folder
+  mkdir -p "$W/main/state"
+  printf 'schema=fm-secondmate-parent.v1\nroute=local\nparent_home=%s\n' "$W/main" > "$HOMED/.fm-secondmate-parent"
+  add_copy vanished
+  copy=$(copy_path vanished)
+  key=$(printf '%s' "$copy" | shasum -a 256 | cut -d ' ' -f1)
+  record="$HOMED/state/reap-retention/copy-sweep/$key"
+  printf 'unsaved work\n' > "$copy/unsaved.txt"
+  run_sweep --apply
+  [ -f "$record" ] || fail "fixture: the held copy has no retention record: $OUT"
+  mv "$copy" "$W/moved-away"
+  git -C "$SLOT" worktree prune
+  mkdir -p "$HOMED/projects/plain"
+  printf 'notes\n' > "$HOMED/projects/plain/README"
+  run_sweep --apply
+  ! printf '%s\n' "$OUT" | grep -q '^note: ' || fail "a readable folder that is not a repository was reported as unread: $OUT"
+  [ ! -e "$record" ] || fail "a readable folder that is not a repository kept the record of a copy that is gone: $OUT"
+  pass "a readable folder under projects that is not a repository still lets a whole scan forget a gone copy's record"
 }
 
 test_the_escalation_names_the_latest_recorded_owner() {
@@ -4620,6 +4681,7 @@ test_a_live_owner_found_at_removal_time_is_not_counted
 test_an_unreadable_input_never_reopens_a_stopped_sweep_copy
 test_unread_custody_forgets_no_stopped_record
 test_an_incomplete_scan_forgets_no_stopped_record
+test_a_plain_folder_under_projects_does_not_block_forgetting
 test_the_escalation_names_the_latest_recorded_owner
 test_failed_sweep_accounting_leaves_the_proofs_in_charge
 test_an_unreadable_lane_home_is_not_counted_and_is_named_once
