@@ -450,10 +450,10 @@ PY
   pass "failed wake writes stay pending and retry until delivered, and already-queued alerts clear cleanly once the marker recovers"
 }
 
-test_detached_update_timeout_terminates_nested_child() {
-  local dir="$TMP_ROOT/timeout-child" home="$TMP_ROOT/timeout-child/home" shim="$TMP_ROOT/timeout-child/shim"
+run_update_deadline_case() (
+  local mode=$1 dir="$TMP_ROOT/deadline-$1" limit=3
+  local home="$dir/home" shim="$dir/shim" info wt head tip run_dir result log cpid
   mkdir -p "$home/state" "$home/config" "$home/data" "$shim"
-  local info wt head tip
   info=$(make_git_pair "$dir/repo" "fm/timeout-a" "t.txt" "main-t.txt" 0)
   read -r wt head tip <<< "$info"
   local url="https://github.com/example/repo/pull/108"
@@ -463,51 +463,372 @@ test_detached_update_timeout_terminates_nested_child() {
   "prs": {
     "$url": {"view": {"state": "OPEN", "isDraft": false, "mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN", "headRefOid": "$head", "headRefName": "fm/timeout-a", "baseRefName": "main", "baseRefOid": "$tip", "statusCheckRollup": [{"__typename": "CheckRun", "name": "CI", "status": "COMPLETED", "conclusion": "SUCCESS", "startedAt": "2026-11-27T00:00:00Z"}]}}
   },
-  "compares": {
-    "$head": {"base_commit": {"sha": "$tip"}, "behind_by": 1}
-  }
+  "compares": {"$head": {"base_commit": {"sha": "$tip"}, "behind_by": 1}}
 }
 JSON
   write_fake_gh "$shim" "$dir/gh.json"
-  cat > "$shim/no-mistakes" <<SH
+  cat > "$shim/no-mistakes" <<'SH'
 #!/usr/bin/env bash
-if [ "\$1" = axi ] && [ "\$2" = status ]; then
-  printf 'status: completed\nbranch: %s\n' "\$(git rev-parse --abbrev-ref HEAD)"
+if [ "$1" = axi ] && [ "$2" = status ]; then
+  printf 'status: completed\nbranch: %s\n' "$(git rev-parse --abbrev-ref HEAD)"
   exit 0
 fi
-printf '%s\n' "\$\$" > "$dir/child.pid"
-exec sleep 60
+printf '%s\n' "$$" > "$DEADLINE_FIXTURE/child.pid"
+exec sleep 20
 SH
   chmod +x "$shim/no-mistakes"
-  cat > "$shim/fake-duration.py" <<PY
-#!/usr/bin/env python3
-import os, signal, subprocess, sys
-args = sys.argv[1:]
-cmd = args[args.index("--") + 1:]
-child = subprocess.Popen(cmd, start_new_session=True)
-def forward(sig, _f):
+  cat > "$shim/fake-duration.py" <<'PY'
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import time
+
+root = Path(os.environ["DEADLINE_FIXTURE"])
+mode = os.environ["DEADLINE_CASE"]
+marker = (b"fm-cpu-pass: pipeline-start admitted: counted=1 need=10 budget=20 "
+          b"reservation=3 slack=4 runs_measured=5 priority=merge-train\n")
+
+
+def await_file(name):
+    deadline = time.monotonic() + 14
+    while not (root / name).exists():
+        if time.monotonic() >= deadline:
+            sys.exit(f"fixture did not get {name}")
+        time.sleep(0.02)
+
+
+(root / "wrapper-started").touch()
+
+
+def start_client():
+    child = subprocess.Popen(sys.argv[sys.argv.index("--") + 1:], start_new_session=True,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    def forward(_sig, _frame):
+        (root / "terminated").touch()
+        try:
+            os.killpg(child.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+
+    signal.signal(signal.SIGTERM, forward)
+    return child
+
+
+child = start_client() if mode in ("zero", "negative") else None
+if mode in ("wait", "wait-hung", "pending", "default-wait", "zero", "negative"):
+    if mode == "pending":
+        os.write(1, marker)  # A valid line from the wrong stream must not start a clock.
+        os.write(2, b"not an admission: " + b"x" * (1024 * 1024) + marker)
+    os.write(2, b"fm-cpu-pass: pipeline-start waiting: priority=merge-train\n")
+    (root / "waiting").touch()
+    await_file("grant")
+    os.write(2, b"fm-cpu-pass: pipeline-start waiting: priority=merge-train\n")
+if mode == "refused":
+    os.write(2, b"fm-cpu-pass: pipeline-start refused: fixture census unreadable\n")
+    sys.exit(125)
+if mode in ("stdout", "stderr", "wait-hung"):
+    sink = sys.stdout.buffer if mode == "stdout" else sys.stderr.buffer
+    sink.write(b"fixture bulk output\n" * 65536)
+    sink.flush()
+if mode == "claimed":
+    os.write(2, b"fm-cpu-pass: pipeline-start: this start was admitted by its enclosing start (pid 42); not queued again\n")
+elif mode == "stderr":
+    # Deliberately write the marker in two parts after flooding stderr.
+    os.write(2, marker[:26])
+    time.sleep(0.08)
+    os.write(2, marker[26:])
+else:
+    os.write(2, marker)
+
+def progress(elapsed):
+    os.write(2, f'progress: "fm-landing-update-timeout-a elapsed={elapsed:.1f}s output_bytes=0 tree_cpu=0.00s"\n'.encode())
+
+
+if mode.startswith("orphan-"):
+    # Outlive the wrapper and keep both descriptors busy until this fixture releases us.
+    child_code = r"""
+import os, sys, time
+from pathlib import Path
+root = Path(sys.argv[1])
+(root / 'orphan-ready').touch()
+limit = time.monotonic() + 10
+while not (root / 'release-orphan').exists() and time.monotonic() < limit:
     try:
-        os.killpg(child.pid, signal.SIGTERM)
-    except OSError:
+        os.write(1, b'progress: pipe holder\n')
+        os.write(2, b'progress: pipe holder\n')
+    except BrokenPipeError:
         pass
-signal.signal(signal.SIGTERM, forward)
-sys.exit(child.wait())
+    time.sleep(0.002)
+(root / 'orphan-released').touch()
+"""
+    subprocess.Popen([sys.executable, "-c", child_code, str(root)], start_new_session=True)
+    await_file("orphan-ready")
+
+if mode in ("hung", "wait-hung", "default-hung", "closed", "claimed", "write-fail", "orphan-term", "zero", "negative"):
+    if child is None:
+        child = start_client()
+    if mode == "closed":
+        os.close(1)
+        os.close(2)
+        (root / "closed").touch()
+    if mode == "wait-hung":
+        await_file("progress")
+        progress(1)
+        deadline = time.monotonic() + 6
+        while child.poll() is None and time.monotonic() < deadline:
+            os.write(1, b"progress: wrong stream\n" * 128)
+            os.write(2, marker)
+            progress(1)  # A replay is not a new progress event.
+            time.sleep(0.002)
+    sys.exit(child.wait())
+
+if mode == "slow":
+    for index in range(1, 5):
+        await_file(f"tick-{index}")
+        progress(200 * index)
+if mode in ("wait", "slow", "default-wait"):
+    await_file("finish")
+print("Rerun started for fm/timeout-a 01ADMISSION0001", flush=True)
 PY
-  chmod +x "$shim/fake-duration.py"
-  PATH="$shim:$PATH" FM_TEST_SEAM=1 FM_LANDING_LOOP_DURATION_BIN="$shim/fake-duration.py" \
-    FM_LANDING_LOOP_UPDATE_TIMEOUT=1 FM_HOME="$home" python3 "$LOOP" step --no-reconcile \
-    || fail "timeout step must exit 0"
-  PATH="$shim:$PATH" FM_TEST_SEAM=1 FM_LANDING_LOOP_DURATION_BIN="$shim/fake-duration.py" \
-    FM_LANDING_LOOP_UPDATE_TIMEOUT=1 wait_for_inflight_done "$home" \
-    || fail "timed-out update worker must exit and be reaped"
-  local cpid
-  cpid=$(cat "$dir/child.pid" 2>/dev/null || true)
-  [ -n "$cpid" ] || fail "nested child must have started and written its pid"
-  if kill -0 "$cpid" 2>/dev/null; then
-    kill -9 "$cpid" 2>/dev/null || true
-    fail "nested child pid $cpid survived the update timeout"
+  cat > "$shim/sitecustomize.py" <<'PY'
+# Advance only the detached worker's clock, not the wrapper, the test observer,
+# or the foreground step. Short selector wakes let a silent pipe see a clock jump.
+import os
+import selectors
+import sys
+import time
+from pathlib import Path
+
+if sys.argv[1:2] == ["_update"]:
+    root = Path(os.environ["DEADLINE_FIXTURE"])
+    monotonic = time.monotonic
+
+    def fixture_clock():
+        value = (root / "clock").read_text().strip()
+        return monotonic() if value == "real" else float(value)
+
+    time.monotonic = fixture_clock
+    mode = os.environ["DEADLINE_CASE"]
+    if mode in ("open-fail", "write-fail"):
+        actual_open = Path.open
+
+        class FullLog:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                pass
+
+            def write(self, _):
+                raise OSError(28, "fixture disk full")
+
+        def open_log(path, *args, **kwargs):
+            if path.name != "output.log":
+                return actual_open(path, *args, **kwargs)
+            if mode == "open-fail":
+                raise PermissionError("fixture log open refused")
+            return FullLog()
+
+        Path.open = open_log
+
+    class FixtureSelector(selectors.DefaultSelector):
+        def select(self, timeout=None):
+            if timeout is not None:
+                # Only deadline scheduling yields less than the 1 s process-exit poll.
+                if 0 < timeout < 0.75 and not (root / "near-deadline").exists():
+                    (root / "near-deadline").touch()
+                timeout = min(timeout, 0.04)
+            return super().select(timeout)
+
+    selectors.DefaultSelector = FixtureSelector
+PY
+  export PATH="$shim:$PATH" PYTHONPATH="$shim${PYTHONPATH:+:$PYTHONPATH}" FM_HOME="$home" FM_TEST_SEAM=1
+  export FM_LANDING_LOOP_DURATION_BIN="$shim/fake-duration.py" DEADLINE_FIXTURE="$dir" DEADLINE_CASE="$mode"
+  unset FM_STATE_OVERRIDE FM_CONFIG_OVERRIDE FM_DATA_OVERRIDE
+  case "$mode" in
+    default-*|slow) unset FM_LANDING_LOOP_UPDATE_TIMEOUT ;;
+    zero) limit=0; export FM_LANDING_LOOP_UPDATE_TIMEOUT="$limit" ;;
+    negative) limit=-1; export FM_LANDING_LOOP_UPDATE_TIMEOUT="$limit" ;;
+    invalid) export FM_LANDING_LOOP_UPDATE_TIMEOUT=not-an-integer ;;
+    *) export FM_LANDING_LOOP_UPDATE_TIMEOUT="$limit" ;;
+  esac
+  advance_clock() {
+    printf '%s\n' "$1" > "$dir/clock-next" && mv "$dir/clock-next" "$dir/clock"
+  }
+  await_event() {
+    fm_test_wait_until --inactivity 8 --progress-file "$dir" --progress-file "$result" \
+      -- test -f "$dir/$1" || fail "$mode never observed $1: $(cat "$result" 2>/dev/null)"
+  }
+  print_result() {
+    printf '%s: ' "$mode"
+    cat "$result" 2>/dev/null || printf 'no result\n'
+  }
+  await_log() {
+    fm_test_wait_until --inactivity 8 --progress-file "$log" --progress-file "$result" \
+      -- grep -q "$1" "$log" || fail "$mode never logged $1: $(cat "$result" 2>/dev/null)"
+  }
+  case "$mode" in
+    wait|wait-hung|pending|hung|claimed|refused|stdout|stderr|write-fail|orphan-*) advance_clock real ;;
+    default-wait) advance_clock 0 ;;
+    *) advance_clock 10000 ;;
+  esac || fail "setting fixture clock"
+  if [ "$mode" = invalid ]; then
+    if python3 "$LOOP" step --no-reconcile > "$dir/error" 2>&1; then
+      fail "non-integer override must fail configuration parsing"
+    fi
+    grep -q 'ValueError.*not-an-integer' "$dir/error" || fail "non-integer override failed for a different reason"
+    [ ! -e "$dir/wrapper-started" ] || fail "invalid override started a wrapper"
+    pass "landing rerun deadline: $mode"
+    return
   fi
-  pass "detached update timeout forwards SIGTERM through wrapper and terminates nested child process group"
+  python3 "$LOOP" step --no-reconcile || fail "$mode initial step must succeed"
+  run_dir=$("$JQ_BIN" -er '.inflight["timeout-a"].run_dir' "$home/state/.landing-loop/state.json") || fail "missing in-flight record"
+  result="$run_dir/result.json" log="$run_dir/output.log"
+  case "$mode" in
+    wait|wait-hung|pending|default-wait|zero|negative)
+      await_event waiting
+      if [ "$mode" = default-wait ]; then
+        advance_clock 10000 || fail "advancing default queue clock"
+      else
+        # This real interval also reproduces the launch-relative bug on the base.
+        if [ "$limit" -gt 0 ]; then sleep "$((limit + 1))"; else sleep 0.2; fi
+      fi
+      if [ -e "$result" ] || [ -e "$dir/terminated" ]; then
+        print_result
+        fail "$mode wrapper terminated in the admission queue"
+      fi
+      if [ "$mode" = pending ]; then
+        python3 "$LOOP" step --no-reconcile || fail "second step while queued must succeed"
+        # The later pass must preserve this exact lock generation, not launch a replacement.
+        "$JQ_BIN" -e --arg path "$run_dir" '.inflight["timeout-a"].run_dir == $path and .tasks["timeout-a"].action == "inflight" and (.backoff | length) == 0' \
+          "$home/state/.landing-loop/state.json" >/dev/null || fail "queued update lost its in-flight slot"
+        [ "$(find "${run_dir%/*}" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')" = 1 ] || fail "duplicate update launched"
+        grep -q '^fm-cpu-pass: pipeline-start waiting:' "$log" || fail "queue wait must be visible before completion"
+      fi
+      advance_clock 10000 || fail "freezing clock at grant"
+      touch "$dir/grant" ;;
+  esac
+  case "$mode" in
+    wait|default-wait|slow)
+      await_log '^fm-cpu-pass: pipeline-start admitted: '
+      case "$mode" in
+        wait) advance_clock 10002.5 && await_event near-deadline ;;
+        default-wait) advance_clock 10239.5 && await_event near-deadline ;;
+        slow)
+          local tick
+          for tick in 1 2 3 4; do
+            advance_clock "$((10000 + 200 * tick))" || fail "advancing productive client clock"
+            touch "$dir/tick-$tick"
+            await_log "^progress: .*elapsed=$((200 * tick))[.]0s "
+            [ ! -e "$result" ] || fail "productive client lost its slot"
+          done
+          advance_clock 11000 ;;
+      esac || fail "advancing clock after admission"
+      touch "$dir/finish" ;;
+    wait-hung)
+      await_log '^fm-cpu-pass: pipeline-start admitted: '
+      await_event child.pid
+      advance_clock 10001 || fail "advancing admitted clock"
+      touch "$dir/progress"
+      await_log '^progress: .*elapsed=1[.]0s '
+      advance_clock 10003.5 || fail "approaching inactivity limit after real progress"
+      await_event near-deadline
+      [ ! -e "$result" ] || fail "terminated before the admitted limit"
+      advance_clock 10004 || fail "advancing admitted clock to the renewed limit" ;;
+    default-hung)
+      await_log '^fm-cpu-pass: pipeline-start admitted: '
+      await_event child.pid
+      advance_clock 10239.5 || fail "approaching default limit"
+      await_event near-deadline
+      [ ! -e "$result" ] && [ ! -e "$dir/terminated" ] || fail "default killed before 240 seconds after admission"
+      advance_clock 10240 || fail "advancing admitted clock to the default limit" ;;
+    closed)
+      await_log '^fm-cpu-pass: pipeline-start admitted: '
+      await_event closed
+      await_event child.pid
+      advance_clock 10003 || fail "advancing clock after output closes" ;;
+  esac
+  if [[ "$mode" = orphan-* ]]; then
+    await_event orphan-ready
+    fm_test_wait_until --inactivity 4 --progress-file "$result" -- test -f "$result" \
+      || fail "result blocked behind an unrelated pipe holder"
+    [ ! -e "$dir/orphan-released" ] || fail "pipe holder already exited before worker completed"
+    touch "$dir/release-orphan"
+    await_event orphan-released
+    grep -q '^progress: pipe holder$' "$log" || fail "lost writer output before wrapper exit"
+  else
+    fm_test_wait_until --inactivity 8 --progress-file "$log" --progress-file "$result" -- test -f "$result" \
+      || fail "$mode wrapper did not publish a result"
+  fi
+  print_result
+  case "$mode" in
+    hung|wait-hung|default-hung|closed|claimed|write-fail|orphan-term|zero|negative)
+      "$JQ_BIN" -e '.rc == 124' "$result" >/dev/null || fail "$mode must record timeout rc 124"
+      if [ "$mode" = wait-hung ] || [ "$mode" = default-hung ]; then
+        [ "$mode" != default-hung ] || limit=240
+        "$JQ_BIN" -e --arg detail "no-mistakes rerun timed out after ${limit}s without progress post-admission" '.detail == $detail' \
+          "$result" >/dev/null || fail "$mode must name the post-admission limit"
+      fi
+      [ -e "$dir/terminated" ] || fail "$mode wrapper must receive SIGTERM"
+      cpid=$(cat "$dir/child.pid" 2>/dev/null || true)
+      [ -n "$cpid" ] || fail "nested child must have started and written its pid"
+      if kill -0 "$cpid" 2>/dev/null; then
+        kill -9 "$cpid" 2>/dev/null || true
+        fail "nested child pid $cpid survived the update timeout"
+      fi
+      if [ "$mode" = write-fail ]; then
+        "$JQ_BIN" -e '.log_error | contains("fixture disk full")' "$result" >/dev/null || fail "log failure was lost"
+      fi
+      if [ "$mode" = wait-hung ]; then
+        [ "$(grep -c '^fixture bulk output$' "$log")" = 65536 ] || fail "lost stderr before timeout"
+        python3 "$LOOP" step --no-reconcile || fail "reaping timed-out update must succeed"
+        "$JQ_BIN" -e '.inflight["timeout-a"] == null and .backoff["timeout-a"] != null' "$home/state/.landing-loop/state.json" >/dev/null \
+          || fail "timed-out run must release its slot and enter backoff"
+      fi ;;
+    refused) "$JQ_BIN" -e '.rc == 125' "$result" >/dev/null || fail "admission refusal must keep its exit status" ;;
+    open-fail)
+      "$JQ_BIN" -e '.rc == 1 and (.detail | contains("fixture log open refused"))' "$result" >/dev/null \
+        || fail "opening a log must fail before launch"
+      [ ! -e "$dir/wrapper-started" ] || fail "wrapper started despite missing log" ;;
+    *) "$JQ_BIN" -e '.rc == 0 and .detail == "no-mistakes rerun launched" and .run_id == "01ADMISSION0001"' "$result" >/dev/null \
+      || fail "$mode must preserve the successful rerun and its ID" ;;
+  esac
+  case "$mode" in
+    wait|stdout|stderr)
+      # Format independently transcribed from pipeline-start's recorded stderr.
+      # Numeric decision telemetry varies with host load and is not part of the signal.
+      local format
+      format=$(grep '^fm-cpu-pass: pipeline-start admitted: ' "$log" | sed -E 's/=[0-9]+/=N/g')
+      assert_equals 'fm-cpu-pass: pipeline-start admitted: counted=N need=N budget=N reservation=N slack=N runs_measured=N priority=merge-train' \
+        "$format" "fixture must emit the real admission format" ;;
+  esac
+  case "$mode" in
+    stdout|stderr)
+      [ "$(grep -c '^fixture bulk output$' "$log")" = 65536 ] || fail "lost $mode output" ;;
+  esac
+  pass "landing rerun deadline: $mode"
+)
+
+test_detached_update_timeout_terminates_nested_child() { run_update_deadline_case hung; }
+test_wait_does_not_spend_rerun_deadline() { run_update_deadline_case wait; }
+test_wait_then_hang_uses_post_admission_deadline() { run_update_deadline_case wait-hung; }
+test_waiting_update_keeps_slot() { run_update_deadline_case pending; }
+test_default_deadline_starts_after_grant() {
+  run_update_deadline_case default-wait && run_update_deadline_case default-hung && run_update_deadline_case slow
+}
+test_rerun_drains_large_stdout_and_stderr() { run_update_deadline_case stdout && run_update_deadline_case stderr; }
+test_rerun_deadline_handles_refusal_eof_and_enclosing_admission() {
+  run_update_deadline_case refused && run_update_deadline_case closed && run_update_deadline_case claimed &&
+    run_update_deadline_case orphan-natural && run_update_deadline_case orphan-term
+}
+test_rerun_deadline_preserves_override_edge_values() {
+  run_update_deadline_case zero && run_update_deadline_case negative && run_update_deadline_case invalid
+}
+test_log_failures_do_not_leave_an_untracked_rerun() {
+  run_update_deadline_case open-fail && run_update_deadline_case write-fail
 }
 
 test_failed_update_backs_off_and_wakes_main_once() {
@@ -587,5 +908,13 @@ fm_test_run_cases \
   test_checked_out_branch_mismatch_refuses_rerun \
   test_failed_wake_write_retries_on_next_pass \
   test_detached_update_timeout_terminates_nested_child \
+  test_wait_does_not_spend_rerun_deadline \
+  test_wait_then_hang_uses_post_admission_deadline \
+  test_waiting_update_keeps_slot \
+  test_default_deadline_starts_after_grant \
+  test_rerun_drains_large_stdout_and_stderr \
+  test_rerun_deadline_handles_refusal_eof_and_enclosing_admission \
+  test_rerun_deadline_preserves_override_edge_values \
+  test_log_failures_do_not_leave_an_untracked_rerun \
   test_failed_update_backs_off_and_wakes_main_once \
   test_step_runs_reconcile_under_stall_rule -- "$@"
