@@ -549,10 +549,10 @@ def _run_sink_pump_process(sink_fd, sink_direct, data_r, stat_w, limit_bound):
                         unreported_diag[0] = 0
                         return
 
-        def send_stat_error(err_no):
+        def send_stat_pkt(tag_byte, val_int):
             if stat_closed[0]:
                 return
-            pkt = struct.pack('!Bi', ord('E'), int(err_no or errno.EIO))
+            pkt = struct.pack('!Bi', tag_byte, int(val_int))
             for _ in range(5):
                 try:
                     os.write(stat_w, pkt)
@@ -564,6 +564,9 @@ def _run_sink_pump_process(sink_fd, sink_direct, data_r, stat_w, limit_bound):
                 except (BrokenPipeError, OSError):
                     stat_closed[0] = True
                     return
+
+        def send_stat_error(err_no):
+            send_stat_pkt(ord('E'), int(err_no or errno.EIO))
 
         def read_exact_pipe(n_bytes):
             buf = bytearray()
@@ -580,6 +583,8 @@ def _run_sink_pump_process(sink_fd, sink_direct, data_r, stat_w, limit_bound):
             return bytes(buf)
 
         def pump_reader():
+            clean_eof = False
+            last_ack = time.monotonic()
             try:
                 while True:
                     with q_lock:
@@ -587,6 +592,7 @@ def _run_sink_pump_process(sink_fd, sink_direct, data_r, stat_w, limit_bound):
                             break
                     hdr = read_exact_pipe(5)
                     if not hdr:
+                        clean_eof = True
                         with q_lock:
                             eof_seen[0] = True
                             detached_end[0] = time.monotonic() + limit_bound
@@ -597,6 +603,7 @@ def _run_sink_pump_process(sink_fd, sink_direct, data_r, stat_w, limit_bound):
                         continue
                     chunk = read_exact_pipe(seg_len)
                     if not chunk:
+                        clean_eof = True
                         with q_lock:
                             eof_seen[0] = True
                             detached_end[0] = time.monotonic() + limit_bound
@@ -607,9 +614,15 @@ def _run_sink_pump_process(sink_fd, sink_direct, data_r, stat_w, limit_bound):
                             break
                         pump_q.append((bool(is_rel), chunk))
                         q_cond.notify_all()
+                    now_r = time.monotonic()
+                    if now_r - last_ack >= poll_slice:
+                        last_ack = now_r
+                        send_stat_pkt(ord('A'), 0)
             finally:
                 with contextlib.suppress(OSError):
                     os.close(data_r)
+                if clean_eof:
+                    send_stat_pkt(ord('F'), 0)
 
         reader_thread = threading.Thread(target=pump_reader, daemon=True)
         reader_thread.start()
@@ -733,6 +746,8 @@ class SinkPump:
         self.parent_closing_stat = False
         self.error = None
         self.stat_eof = False
+        self.pump_saw_eof = False
+        self.last_progress_at = time.monotonic()
         self._feeder_thread = None
         self._stat_thread = None
 
@@ -769,6 +784,7 @@ class SinkPump:
                     continue
                 if n <= 0:
                     return False
+                self.last_progress_at = time.monotonic()
                 started_frame = True
                 mv = mv[n:]
             off += len(seg)
@@ -844,9 +860,11 @@ class SinkPump:
                     tag, val = struct.unpack_from('!Bi', buf, 0)
                     del buf[:5]
                     if tag in (ord('R'), ord('D')) and val > 0:
+                        now_prog = time.monotonic()
+                        self.last_progress_at = now_prog
                         is_rel = tag == ord('R')
                         if is_rel and self._on_activity is not None:
-                            self._on_activity(time.monotonic(), False)
+                            self._on_activity(now_prog, False)
                         with self.lock:
                             if is_rel:
                                 self.relay_pending_bytes = max(0, self.relay_pending_bytes - val)
@@ -855,6 +873,15 @@ class SinkPump:
                             self.cond.notify_all()
                         if drained_zero and self._on_activity is not None:
                             self._on_activity(None, True)
+                    elif tag == ord('A'):
+                        with self.lock:
+                            self.last_progress_at = time.monotonic()
+                            self.cond.notify_all()
+                    elif tag == ord('F'):
+                        with self.lock:
+                            self.pump_saw_eof = True
+                            self.last_progress_at = time.monotonic()
+                            self.cond.notify_all()
                     elif tag == ord('E'):
                         err_no = val or errno.EIO
                         exc = (
@@ -1003,19 +1030,42 @@ class SinkPump:
         with self.lock:
             return (bool(self.in_q) or self.feeder_writing) and self.error is None and not self.stat_eof
 
-    def close_parent_handles(self, feeder_timeout=None):
+    def close_parent_handles(self, stall_timeout=None, drain_started=None):
+        if drain_started is None:
+            drain_started = time.monotonic()
+        poll_step = PROGRESS_REPORT_AFTER / 1200
         with self.lock:
             self.parent_closing_stat = True
             self.feeder_done = True
             self.cond.notify_all()
         if self._feeder_thread is not None:
-            self._feeder_thread.join(timeout=feeder_timeout)
-            if self._feeder_thread.is_alive():
-                with self.lock:
-                    self.abandon_feeder = True
-                    self.cond.notify_all()
-                self._feeder_thread.join(timeout=PROGRESS_REPORT_AFTER / 240)
+            if stall_timeout is None:
+                self._feeder_thread.join()
+            else:
+                while self._feeder_thread.is_alive():
+                    idle_for = time.monotonic() - max(drain_started, self.last_progress_at)
+                    rem = stall_timeout - idle_for
+                    if rem <= 0:
+                        break
+                    self._feeder_thread.join(timeout=min(poll_step, rem))
+                if self._feeder_thread.is_alive():
+                    self.kill()
+                    return
+        had_open_data_w = self.data_w is not None
         self._close_data_w()
+        if stall_timeout is not None:
+            eof_anchor = time.monotonic() if had_open_data_w else drain_started
+            with self.lock:
+                while not (self.pump_saw_eof or self.stat_eof or self.error is not None):
+                    idle_eof = time.monotonic() - max(eof_anchor, self.last_progress_at)
+                    rem_eof = stall_timeout - idle_eof
+                    if rem_eof <= 0:
+                        break
+                    self.cond.wait(min(poll_step, rem_eof))
+                wedged = not (self.pump_saw_eof or self.stat_eof or self.error is not None)
+            if wedged:
+                self.kill()
+                return
         with self.lock:
             s_r = self.stat_r
             self.stat_r = None
@@ -1113,14 +1163,16 @@ def start_sink_pump(sink_fd, sink_direct, limit_bound, on_activity, on_error):
     return SinkPump(sink_fd, pump_pid, data_w, stat_r, on_activity, on_error)
 
 
-def write_cli_error_bounded(stream, text, budget):
-    """Write text to stream within budget without spawning in-process threads.
+_BG_WRITER_ABANDONED = False
 
-    Non-regular descriptors use synchronous non-blocking I/O in the caller
-    thread (safe under RLIMIT_NPROC exhaustion). Regular files use a detached
-    double-forked child so a stalled Linux FUSE write never enters
-    TASK_UNINTERRUPTIBLE in the parent process.
-    """
+
+class _BoundedWriteExpired(Exception):
+    pass
+
+
+def write_cli_error_bounded(stream, text, budget):
+    """Write text to stream within budget without mutating shared O_NONBLOCK flags."""
+    global _BG_WRITER_ABANDONED
     try:
         raw = text.encode('utf-8', 'replace')
         if not raw:
@@ -1134,28 +1186,25 @@ def write_cli_error_bounded(stream, text, budget):
                 return True
             return False
         try:
-            regular = stat.S_ISREG(os.fstat(fd).st_mode)
+            st_mode = os.fstat(fd).st_mode
         except OSError:
             return False
+        regular = stat.S_ISREG(st_mode)
         if not regular:
             end_at = time.monotonic() + budget
-            was_blocking = None
-            currently_nonblocking = False
-            with contextlib.suppress(OSError):
-                was_blocking = os.get_blocking(fd)
-                if was_blocking:
-                    os.set_blocking(fd, False)
-                currently_nonblocking = not os.get_blocking(fd)
-            try:
-                mv = memoryview(raw)
-                while mv:
+            if poll_fd_writable(fd, budget) != 'ready':
+                return False
+
+            def write_nonreg_loop(use_poll):
+                mv_nr = memoryview(raw)
+                while mv_nr:
                     rem = end_at - time.monotonic()
                     if rem <= 0:
                         return False
-                    if not currently_nonblocking and poll_fd_writable(fd, rem) != 'ready':
+                    if use_poll and poll_fd_writable(fd, rem) != 'ready':
                         return False
                     try:
-                        n = os.write(fd, mv[:512])
+                        n = os.write(fd, mv_nr[:512])
                     except InterruptedError:
                         continue
                     except BlockingIOError:
@@ -1172,12 +1221,82 @@ def write_cli_error_bounded(stream, text, budget):
                         return False
                     if n <= 0:
                         return False
-                    mv = mv[n:]
+                    mv_nr = mv_nr[n:]
                 return True
-            finally:
-                if was_blocking:
-                    with contextlib.suppress(OSError):
-                        os.set_blocking(fd, True)
+
+            done_box = [False]
+            worker = threading.Thread(target=lambda: done_box.__setitem__(0, write_nonreg_loop(False)), daemon=True)
+            try:
+                worker.start()
+            except RuntimeError:
+                already_nb = False
+                with contextlib.suppress(OSError):
+                    already_nb = not os.get_blocking(fd)
+                if already_nb:
+                    return write_nonreg_loop(False)
+                if stat.S_ISSOCK(st_mode):
+                    import socket as _socket
+                    if hasattr(_socket, 'MSG_DONTWAIT'):
+                        dup_fd = None
+                        sock = None
+                        try:
+                            dup_fd = os.dup(fd)
+                            sock = _socket.socket(fileno=dup_fd)
+                            dup_fd = None
+                            mv_s = memoryview(raw)
+                            while mv_s:
+                                rem_s = end_at - time.monotonic()
+                                if rem_s <= 0:
+                                    return False
+                                try:
+                                    n = sock.send(mv_s[:512], _socket.MSG_DONTWAIT)
+                                except InterruptedError:
+                                    continue
+                                except BlockingIOError:
+                                    if poll_fd_writable(fd, rem_s) == 'closed':
+                                        return False
+                                    continue
+                                except OSError:
+                                    return False
+                                if n <= 0:
+                                    return False
+                                mv_s = mv_s[n:]
+                            return True
+                        except OSError:
+                            return False
+                        finally:
+                            if sock is not None:
+                                with contextlib.suppress(OSError):
+                                    sock.close()
+                            if dup_fd is not None:
+                                with contextlib.suppress(OSError):
+                                    os.close(dup_fd)
+                if hasattr(signal, 'setitimer') and hasattr(signal, 'ITIMER_REAL') and threading.current_thread() is threading.main_thread():
+                    rem_alrm = end_at - time.monotonic()
+                    if rem_alrm <= 0:
+                        return False
+                    prev_alrm = signal.getsignal(signal.SIGALRM)
+                    prev_timer = signal.getitimer(signal.ITIMER_REAL)
+                    try:
+                        def _raise_write_expired(_s, _f):
+                            raise _BoundedWriteExpired()
+                        signal.signal(signal.SIGALRM, _raise_write_expired)
+                        if hasattr(signal, 'siginterrupt'):
+                            signal.siginterrupt(signal.SIGALRM, True)
+                        signal.setitimer(signal.ITIMER_REAL, max(PROGRESS_REPORT_AFTER / 60000, rem_alrm))
+                        return write_nonreg_loop(True)
+                    except _BoundedWriteExpired:
+                        return False
+                    finally:
+                        with contextlib.suppress(OSError, ValueError):
+                            signal.setitimer(signal.ITIMER_REAL, *prev_timer)
+                        with contextlib.suppress(OSError, ValueError, TypeError):
+                            signal.signal(signal.SIGALRM, prev_alrm)
+                return write_nonreg_loop(True)
+            worker.join(timeout=max(0.0, end_at - time.monotonic()))
+            if worker.is_alive():
+                _BG_WRITER_ABANDONED = True
+            return bool(done_box[0])
 
         def write_regular_direct():
             mv_fb = memoryview(raw)
@@ -1193,6 +1312,25 @@ def write_cli_error_bounded(stream, text, budget):
                 mv_fb = mv_fb[n:]
             return True
 
+        def write_regular_fallback():
+            global _BG_WRITER_ABANDONED
+            reg_done = [False]
+            reg_worker = threading.Thread(target=lambda: reg_done.__setitem__(0, write_regular_direct()), daemon=True)
+            try:
+                reg_worker.start()
+            except RuntimeError:
+                if fcntl is not None:
+                    with contextlib.suppress(OSError):
+                        fl = fcntl.fcntl(fd, fcntl.F_GETFL)
+                        sync_mask = getattr(os, 'O_SYNC', 0) | getattr(os, 'O_DSYNC', 0) | getattr(os, 'O_RSYNC', 0)
+                        if sync_mask and (fl & sync_mask):
+                            return False
+                return write_regular_direct()
+            reg_worker.join(timeout=budget)
+            if reg_worker.is_alive():
+                _BG_WRITER_ABANDONED = True
+            return bool(reg_done[0])
+
         ack_r = ack_w = None
         try:
             ack_r, ack_w = os.pipe()
@@ -1203,7 +1341,7 @@ def write_cli_error_bounded(stream, text, budget):
                 if c_fd is not None:
                     with contextlib.suppress(OSError):
                         os.close(c_fd)
-            return write_regular_direct()
+            return write_regular_fallback()
         if pid1 == 0:
             try:
                 with contextlib.suppress(OSError):
@@ -1259,7 +1397,7 @@ def write_cli_error_bounded(stream, text, budget):
                 except InterruptedError:
                     continue
             if os.WIFEXITED(st_code) and os.WEXITSTATUS(st_code) == 2:
-                return write_regular_direct()
+                return write_regular_fallback()
             if not (os.WIFEXITED(st_code) and os.WEXITSTATUS(st_code) == 0):
                 return False
             if not poll_fd_readable(ack_r, budget):
@@ -1470,6 +1608,8 @@ def observation(key, milliseconds, code, sample_id=None, calibration=True, load_
 
 def record_many(entries, resolve_outcome=None):
     entries = [e for e in entries if os.environ.get('FM_DURATION_MANAGED_KEY') != e['key']]
+    if entries:
+        repo()
     with ledger() as (handle, rows):
         if resolve_outcome is not None:
             resolved_code, resolved_timed_out = resolve_outcome()
@@ -1610,10 +1750,15 @@ def own_timeout(key, milliseconds, event_id=None):
     if previous:
         body += f'. The timeout recurred after {previous} was closed'
     body += '. Measure completion latency across host load, then repair the limit with an explicit margin. A read wait ending is not command failure.'
+    def _unblock_task_signals():
+        if hasattr(signal, 'pthread_sigmask'):
+            signal.pthread_sigmask(signal.SIG_UNBLOCK, (signal.SIGINT, signal.SIGTERM, signal.SIGHUP))
+
+    task_preexec = _unblock_task_signals if os.name == 'posix' else None
     # Inspect before retrying an interrupted publication, using the deterministic id.
-    if subprocess.run(cmd + ['show', task], capture_output=True, text=True, env=env).returncode:
-        result = subprocess.run(cmd + ['add', task, f'Measure and repair repeated timeout: {repo()} {key}', '--kind', 'ship', '--repo', filing_project(), '--body', body], capture_output=True, text=True, env=env)
-        if result.returncode and subprocess.run(cmd + ['show', task], capture_output=True, text=True, env=env).returncode:
+    if subprocess.run(cmd + ['show', task], capture_output=True, text=True, env=env, preexec_fn=task_preexec).returncode:
+        result = subprocess.run(cmd + ['add', task, f'Measure and repair repeated timeout: {repo()} {key}', '--kind', 'ship', '--repo', filing_project(), '--body', body], capture_output=True, text=True, env=env, preexec_fn=task_preexec)
+        if result.returncode and subprocess.run(cmd + ['show', task], capture_output=True, text=True, env=env, preexec_fn=task_preexec).returncode:
             raise RuntimeError('timeout work could not be filed: ' + result.stderr.strip() + result.stdout.strip())
     with ledger() as (handle, rows):
         if not any(mine(r, key) and r.get('event') == 'filed' and r.get('task') == task for r in rows):
@@ -2460,23 +2605,76 @@ def progress_check(path, pid, inactivity, paths, while_alive=False):
     return 0
 
 
-def _waitid_exited_info(pid, nohang=True):
-    if not (hasattr(os, 'waitid') and hasattr(os, 'WNOWAIT')):
-        return None
-    flags = os.WEXITED | os.WNOWAIT | (os.WNOHANG if nohang else 0)
+@functools.lru_cache(maxsize=1)
+def _darwin_waitid_binding():
+    import ctypes
+
+    class _DarwinSiginfo(ctypes.Structure):
+        _fields_ = [
+            ('si_signo', ctypes.c_int),
+            ('si_errno', ctypes.c_int),
+            ('si_code', ctypes.c_int),
+            ('si_pid', ctypes.c_int),
+            ('si_uid', ctypes.c_uint),
+            ('si_status', ctypes.c_int),
+            ('_pad', ctypes.c_byte * 128),
+        ]
+
+    libc = ctypes.CDLL('/usr/lib/libSystem.B.dylib', use_errno=True)
+    libc.waitid.argtypes = [ctypes.c_int, ctypes.c_uint, ctypes.POINTER(_DarwinSiginfo), ctypes.c_int]
+    libc.waitid.restype = ctypes.c_int
+    return ctypes, libc, _DarwinSiginfo
+
+
+def _darwin_libc_waitid_unreaped(pid, nohang=True):
+    ctypes, libc, siginfo_cls = _darwin_waitid_binding()
+    opts = 0x04 | 0x20 | (0x01 if nohang else 0)  # WEXITED | WNOWAIT | WNOHANG
     while True:
-        try:
-            return os.waitid(os.P_PID, pid, flags)
-        except InterruptedError:
+        info = siginfo_cls()
+        rc = libc.waitid(1, int(pid), ctypes.byref(info), opts)  # P_PID = 1
+        if rc == 0:
+            if info.si_pid == pid and info.si_signo != 0:
+                return info.si_code == 1, int(info.si_status)  # CLD_EXITED = 1
+            return None
+        err = ctypes.get_errno()
+        if err == errno.EINTR:
             continue
+        if err == errno.ECHILD:
+            raise ChildProcessError(err, os.strerror(err))
+        raise OSError(err, os.strerror(err))
+
+
+def _has_unreaped_waitid():
+    return (hasattr(os, 'waitid') and hasattr(os, 'WNOWAIT')) or sys.platform == 'darwin'
+
+
+def _waitid_unreaped_status(pid, nohang=True):
+    if hasattr(os, 'waitid') and hasattr(os, 'WNOWAIT'):
+        flags = os.WEXITED | os.WNOWAIT | (os.WNOHANG if nohang else 0)
+        while True:
+            try:
+                info = os.waitid(os.P_PID, pid, flags)
+                break
+            except InterruptedError:
+                continue
+        if info is None:
+            return None
+        return info.si_code == os.CLD_EXITED, int(info.si_status)
+    if sys.platform == 'darwin':
+        return _darwin_libc_waitid_unreaped(pid, nohang=nohang)
+    return None
+
+
+def _waitid_exited_info(pid, nohang=True):
+    return _waitid_unreaped_status(pid, nohang=nohang)
 
 
 def _child_exited_unreaped(child):
     if child.returncode is not None:
         return True
-    if hasattr(os, 'waitid') and hasattr(os, 'WNOWAIT'):
+    if _has_unreaped_waitid():
         try:
-            return _waitid_exited_info(child.pid, nohang=True) is not None
+            return _waitid_unreaped_status(child.pid, nohang=True) is not None
         except (ChildProcessError, OSError):
             return child.poll() is not None
     return child.poll() is not None
@@ -2485,15 +2683,14 @@ def _child_exited_unreaped(child):
 def child_exit_code_unreaped(child):
     if child.returncode is not None:
         return 128 - child.returncode if child.returncode < 0 else child.returncode
-    if hasattr(os, 'waitid') and hasattr(os, 'WNOWAIT'):
+    if _has_unreaped_waitid():
         try:
-            info = _waitid_exited_info(child.pid, nohang=False)
+            res = _waitid_unreaped_status(child.pid, nohang=False)
         except (ChildProcessError, OSError):
-            info = None
-        if info is not None:
-            if info.si_code == os.CLD_EXITED:
-                return info.si_status
-            return 128 + info.si_status
+            res = None
+        if res is not None:
+            exited_normally, status_val = res
+            return status_val if exited_normally else 128 + status_val
     rc = child.wait()
     return 128 - rc if rc < 0 else rc
 
@@ -3246,7 +3443,7 @@ def gate(key, command, log_fd, wait_file=None, cpu_file=None, pass_label=None, p
         admission.release()
 
 
-def run(key, command, calibration_file, *, inactivity=None, admission=None, max_silent=0):
+def run(key, command, calibration_file, *, inactivity=None, admission=None, max_silent=0, cli_exit=False):
     global _STDERR_WRITE_BUDGET, _ACTIVE_STDERR_PUMP
     if os.name != 'posix':
         raise RuntimeError('progress runner requires the Firstmate POSIX shell and POSIX Python process groups')
@@ -3338,9 +3535,13 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
                 darwin_cpu_reader()
 
     clean_pump_handoff = False
+    run_completed = False
     group_swept_after_exit = False
     handlers_restored = False
     outcome_resolved = False
+    signals_masked_for_exit = False
+    expired = False
+    killed = False
     child = None
     stream_sinks = ()
     streams = None
@@ -3362,12 +3563,23 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
     stop_state_lock = threading.Lock()
     guarded_signals = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
     saved_handlers = {}
+    orig_sigmask = signal.pthread_sigmask(signal.SIG_BLOCK, ()) if hasattr(signal, 'pthread_sigmask') else None
+
+    def child_running():
+        return child is not None and not _child_exited_unreaped(child)
+
+    def block_guarded_signals_and_drain():
+        nonlocal signals_masked_for_exit
+        if not signals_masked_for_exit and hasattr(signal, 'pthread_sigmask'):
+            signal.pthread_sigmask(signal.SIG_BLOCK, guarded_signals)
+            signals_masked_for_exit = True
+            time.sleep(0)
 
     def restore_signal_handlers():
         nonlocal handlers_restored
         if not handlers_restored:
             for sig, prev_handler in saved_handlers.items():
-                signal.signal(sig, prev_handler)
+                signal.signal(sig, signal.SIG_IGN if (cli_exit and outcome_resolved) else prev_handler)
             handlers_restored = True
 
     def kill_active_ps():
@@ -3465,17 +3677,7 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
             stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             pass_fds=pass_fds, preexec_fn=child_preexec,
         )
-
-        def child_running():
-            if child.returncode is not None:
-                return False
-            if hasattr(os, 'waitid') and hasattr(os, 'WNOWAIT'):
-                try:
-                    return os.waitid(os.P_PID, child.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is None
-                except (ChildProcessError, OSError):
-                    return child.poll() is None
-            return child.poll() is None
-
+        stream_sinks = ((child.stdout, sys.stdout.buffer), (child.stderr, sys.stderr.buffer))
         if admission is not None:
             admission.close_guard_write()
         if interrupted:
@@ -3488,7 +3690,6 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
                 signal_group(child, signal.SIGTERM)
                 for p in pumps_by_fd.values():
                     p.raise_cap_for_stopping()
-        stream_sinks = ((child.stdout, sys.stdout.buffer), (child.stderr, sys.stderr.buffer))
         if max_silent <= 0:
             streams = selectors.DefaultSelector()
             for stream, sink in stream_sinks:
@@ -3522,11 +3723,9 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
         # across the gap is never read as progress either.
         last_sampled = started
         occurrence_id = str(uuid.uuid4())
-        expired = False
         last_progress = started
         next_progress_report = started
         slower_reported = False
-        killed = False
         blind = warned_blind = False
         cadence = min(1, no_progress / 4)
 
@@ -3923,7 +4122,7 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
         while child_running():
             if max_silent <= 0:
                 if not streams.get_map():
-                    if hasattr(os, 'waitid') and hasattr(os, 'WNOWAIT'):
+                    if _has_unreaped_waitid():
                         poll_end = time.monotonic() + cadence
                         while child_running():
                             rem_c = poll_end - time.monotonic()
@@ -4165,7 +4364,7 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
         def resolve_outcome():
             nonlocal outcome_resolved, group_swept_after_exit, code, timed_out
             if not outcome_resolved:
-                restore_signal_handlers()
+                block_guarded_signals_and_drain()
                 if (stopping_since or interrupted_since) and not group_swept_after_exit:
                     signal_group(child, signal.SIGKILL)
                     group_swept_after_exit = True
@@ -4179,6 +4378,7 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
                 p.finish_input(PROGRESS_REPORT_AFTER / 60)
             code, _ = resolve_outcome()
             clean_pump_handoff = len(interrupted) <= 1
+            run_completed = True
             return code  # Read-only operational mode never writes timing/backlog records.
         duration_ms = round((time.monotonic() - started) * 1000)
         calibration = calibration_file is None or not calibration_file.exists() or calibration_file.read_text().strip() == '1'
@@ -4209,8 +4409,12 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
                     except (BlockingIOError, OSError):
                         break
             clean_pump_handoff = len(interrupted) <= 1
+        run_completed = True
         return code
     finally:
+        if admission is not None:
+            with contextlib.suppress(Exception):
+                admission.close_guard_write()
         done_event.set()
         sampler_req_event.set()
         probe_wake_event.set()
@@ -4223,14 +4427,15 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
         for rt in relay_threads:
             if rt.is_alive():
                 rt.join(timeout=exit_stderr_flush_budget)
-        restore_signal_handlers()
+        block_guarded_signals_and_drain()
         _STDERR_WRITE_BUDGET = saved_stderr_budget
         _ACTIVE_STDERR_PUMP = saved_active_stderr_pump
         stopped_run = bool(expired or interrupted or killed)
-        feeder_drain_cap = max(PROGRESS_REPORT_AFTER / 60, exit_stderr_flush_budget) if stopped_run else None
+        stall_drain_cap = max(PROGRESS_REPORT_AFTER / 60, exit_stderr_flush_budget) if stopped_run else None
+        cleanup_entered_at = time.monotonic()
         for p in pumps_by_fd.values():
             if clean_pump_handoff and len(interrupted) <= 1:
-                p.close_parent_handles(feeder_timeout=feeder_drain_cap)
+                p.close_parent_handles(stall_timeout=stall_drain_cap, drain_started=cleanup_entered_at)
             else:
                 p.kill()
         for fd in (wake_r, wake_w):
@@ -4243,10 +4448,13 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
             if not relay_threads or not relay_threads[idx].is_alive():
                 close_child_stream(stream)
         if child is not None:
-            if child_running() or ((stopping_since or interrupted_since) and not group_swept_after_exit):
+            if not run_completed or child_running() or ((stopping_since or interrupted_since) and not group_swept_after_exit):
                 signal_group(child, signal.SIGKILL)
                 group_swept_after_exit = True
             child.wait()
+        restore_signal_handlers()
+        if signals_masked_for_exit and orig_sigmask is not None:
+            signal.pthread_sigmask(signal.SIG_SETMASK, orig_sigmask)
 
 
 BOUND = re.compile(r'''(?ix)
@@ -4491,7 +4699,7 @@ def main():
         command = args.command[1:] if args.command[:1] == ['--'] else args.command
         if not command:
             parser.error('keep-going requires -- COMMAND')
-        return run('operational-read', command, None, inactivity=args.inactivity)
+        return run('operational-read', command, None, inactivity=args.inactivity, cli_exit=True)
     elif args.action == 'run':
         command = args.command[1:] if args.command[:1] == ['--'] else args.command
         if not command:
@@ -4523,7 +4731,7 @@ def main():
             return 130
         try:
             with calibration_scratch() as calibration_file:
-                return run(args.key, command, calibration_file, admission=admission, max_silent=max_silent)
+                return run(args.key, command, calibration_file, admission=admission, max_silent=max_silent, cli_exit=True)
         finally:
             admission.release()
     elif args.action == 'gate':
@@ -4543,4 +4751,6 @@ if __name__ == '__main__':
         if not write_cli_error_bounded(sys.stdout, err_line, err_budget):
             write_cli_error_bounded(sys.stderr, err_line, err_budget)
         os._exit(1)
+    if _BG_WRITER_ABANDONED:
+        os._exit(rc or 0)
     sys.exit(rc)
