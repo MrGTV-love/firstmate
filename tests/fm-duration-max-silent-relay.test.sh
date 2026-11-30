@@ -54,6 +54,51 @@ def rows():
 
 expected_payload = ('0123456789abcdef' * 10240).encode('ascii')  # 160 KiB (> 64 KiB pipe + 64 KiB buffer)
 
+
+def make_4k_pair(fill=None):
+    r_sock, w_sock = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+    r_sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+    w_sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)
+    if fill is not None:
+        w_sock.setblocking(False)
+        with contextlib.suppress(BlockingIOError):
+            while True:
+                w_sock.send(fill * 4096)
+        w_sock.setblocking(True)
+    return r_sock, w_sock
+
+
+def drain_sock(sock, timeout=5):
+    sock.settimeout(timeout)
+    buf = bytearray()
+    while True:
+        chunk = sock.recv(65536)
+        if not chunk:
+            return bytes(buf)
+        buf.extend(chunk)
+
+
+def wait_file(path, timeout=8):
+    end = time.monotonic() + timeout
+    while not path.exists() and time.monotonic() < end:
+        time.sleep(0.03)
+    assert path.exists(), f'timed out waiting for {path}'
+
+
+def write_mod_wrapper(path, pre_src='', post_src=''):
+    path.write_text(
+        'import errno, importlib.util, os, pathlib, select, selectors, signal, stat, subprocess, sys, time\n'
+        + pre_src
+        + 'spec = importlib.util.spec_from_file_location("fm_duration", sys.argv[1])\n'
+        'module = importlib.util.module_from_spec(spec)\n'
+        'sys.modules["fm_duration"] = module\n'
+        'spec.loader.exec_module(module)\n'
+        + post_src
+        + 'sys.argv = sys.argv[1:]\n'
+        'sys.exit(module.main())\n'
+    )
+
+
 # 3d (C4 + F1 + F6). Unread full stderr with checkout-local defaults (in isolated temp copy, never touching real data/)
 # exits 124 promptly without holding ledger lock AND delivers max_silent diagnostic when reader drains after exit.
 fake_repo = tmp / 'fake-repo'
@@ -61,18 +106,11 @@ fake_repo = tmp / 'fake-repo'
 shutil.copy2(helper, fake_repo / 'bin/fm-duration.py')
 shutil.copy2(root / 'bin/fm-proc-info.py', fake_repo / 'bin/fm-proc-info.py')
 subprocess.run(['git', 'init', '-q', str(fake_repo)], check=True)
-s1, s2 = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+s1, s2 = make_4k_pair(b'p')
 local_env = dict(env, FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_ABSOLUTE_SECS='60')
 for k in ('FM_DURATION_FILE', 'FM_DURATION_HOME', 'FM_HOME', 'FM_DATA_OVERRIDE'):
     local_env.pop(k, None)
 try:
-    s1.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
-    s2.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)
-    s2.setblocking(False)
-    with contextlib.suppress(BlockingIOError):
-        while True:
-            s2.send(b'p' * 4096)
-    s2.setblocking(True)
     begun = time.monotonic()
     unread_err_proc = subprocess.Popen(
         [sys.executable, str(fake_repo / 'bin/fm-duration.py'), 'run', '--max-silent-seconds', '1.0', 'bp.stderr.unread', '--',
@@ -91,13 +129,7 @@ try:
         fcntl.flock(lock_fd, fcntl.LOCK_UN)
     finally:
         os.close(lock_fd)
-    s1.settimeout(5)
-    drained = bytearray()
-    while True:
-        chunk = s1.recv(65536)
-        if not chunk:
-            break
-        drained.extend(chunk)
+    drained = drain_sock(s1)
     assert b'max_silent:' in drained and b'bp.stderr.unread' in drained, drained[-400:]
 finally:
     for sock in (s1, s2):
@@ -106,14 +138,7 @@ finally:
 
 # Start a second full-stderr timeout whose reader stays delayed >15s while remaining cases run concurrently,
 # plus one whose reader closes immediately without draining (proving detached writer neither abandons at 15s nor leaks).
-delayed_s1, delayed_s2 = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
-delayed_s1.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
-delayed_s2.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)
-delayed_s2.setblocking(False)
-with contextlib.suppress(BlockingIOError):
-    while True:
-        delayed_s2.send(b'q' * 4096)
-delayed_s2.setblocking(True)
+delayed_s1, delayed_s2 = make_4k_pair(b'q')
 delayed_err_proc = subprocess.Popen(
     [sys.executable, str(fake_repo / 'bin/fm-duration.py'), 'run', '--max-silent-seconds', '1.0', 'bp.stderr.delayed15s', '--',
      sys.executable, '-c', 'import time; time.sleep(30)'],
@@ -123,15 +148,8 @@ delayed_s2.close()
 assert delayed_err_proc.wait(timeout=15) == 124
 delayed_exited_at = time.monotonic()
 
-closed_s1, closed_s2 = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+closed_s1, closed_s2 = make_4k_pair(b'z')
 try:
-    closed_s1.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
-    closed_s2.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)
-    closed_s2.setblocking(False)
-    with contextlib.suppress(BlockingIOError):
-        while True:
-            closed_s2.send(b'z' * 4096)
-    closed_s2.setblocking(True)
     closed_err_proc = subprocess.Popen(
         [sys.executable, str(fake_repo / 'bin/fm-duration.py'), 'run', '--max-silent-seconds', '1.0', 'bp.stderr.readerclosed', '--',
          sys.executable, '-c', 'import time; time.sleep(30)'],
@@ -261,12 +279,10 @@ assert c8_proc.returncode == 0 and c8_done.exists(), (c8_proc.returncode, c8_err
 assert b'after-bp\n' in c8_out, len(c8_out)
 
 # Pump-only drain (> max_silent) after child already finished writing first burst still grants full fresh silence window.
-seq_r, seq_w = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+seq_r, seq_w = make_4k_pair()
 seq_ready = tmp / 'seq-bp.ready'
 seq_done = tmp / 'seq-bp.done'
 try:
-    seq_r.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
-    seq_w.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)
     seq_child = (
         'import os, pathlib, time\n'
         'os.write(1, b"Q" * 24576)\n'
@@ -282,25 +298,12 @@ try:
         cwd=workrepo, stdout=seq_w, stderr=subprocess.PIPE,
     )
     seq_w.close()
-    deadline_sq = time.monotonic() + 8
-    while not seq_ready.exists() and time.monotonic() < deadline_sq:
-        time.sleep(0.03)
-    assert seq_ready.exists(), 'seq_child did not finish initial 24 KiB write'
+    wait_file(seq_ready)
     time.sleep(2.0)  # Exceed 1.5s max_silent while bytes sit strictly in SinkPump!
-    seq_r.settimeout(5)
-    seq_buf = bytearray()
-    while len(seq_buf) < 24576:
-        part = seq_r.recv(65536)
-        assert part, len(seq_buf)
-        seq_buf.extend(part)
-    while True:
-        part = seq_r.recv(65536)
-        if not part:
-            break
-        seq_buf.extend(part)
+    seq_buf = drain_sock(seq_r)
     _, seq_err = seq_proc.communicate(timeout=10)
     assert seq_proc.returncode == 0 and seq_done.exists(), (seq_proc.returncode, seq_err)
-    assert bytes(seq_buf) == (b'Q' * 24576 + b'AFTER_DRAIN_OK\n'), len(seq_buf)
+    assert seq_buf == (b'Q' * 24576 + b'AFTER_DRAIN_OK\n'), len(seq_buf)
 finally:
     for sock in (seq_r, seq_w):
         with contextlib.suppress(OSError):
@@ -320,10 +323,8 @@ assert f3_proc.returncode == 0 and f3_done.exists(), (f3_proc.returncode, f3_err
 assert f3_out == expected_payload, len(f3_out)
 
 # 3i (F4). Full small-buffer (4 KiB) stderr sink does NOT block stdout delivery or normal exit when consumer awaits stdout marker first.
-f4_err_r, f4_err_w = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+f4_err_r, f4_err_w = make_4k_pair()
 try:
-    f4_err_r.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
-    f4_err_w.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)
     f4_child = (
         'import os, threading, time\n'
         'started = threading.Event()\n'
@@ -349,15 +350,8 @@ try:
     f4_err_w.close()
     readable, _, _ = select.select([f4_proc.stdout], [], [], 10)
     assert readable, 'stdout READY marker blocked behind full 4 KiB stderr sink'
-    ready_line = f4_proc.stdout.readline()
-    assert ready_line == b'READY\n', ready_line
-    f4_err_r.settimeout(15)
-    f4_err_chunks = bytearray()
-    while True:
-        chunk = f4_err_r.recv(65536)
-        if not chunk:
-            break
-        f4_err_chunks.extend(chunk)
+    assert f4_proc.stdout.readline() == b'READY\n'
+    f4_err_chunks = drain_sock(f4_err_r, timeout=15)
     assert f4_proc.wait(timeout=15) == 0
     assert f4_proc.stdout.read() == b''
     f4_proc.stdout.close()
@@ -411,21 +405,17 @@ assert epipe_proc.returncode != 0 and epipe_elapsed < 5, (epipe_proc.returncode,
 assert not any(r.get('key') == 'f5.epipe' and r.get('exit') == 0 for r in rows()), rows()
 
 enospc_wrapper = tmp / 'enospc-sink-wrapper.py'
-enospc_wrapper.write_text(
-    'import errno, importlib.util, os, sys\n'
-    'orig_write = os.write\n'
-    'stdout_fd = sys.stdout.fileno()\n'
-    'def failing_write(fd, data):\n'
-    '    if fd == stdout_fd:\n'
-    '        raise OSError(errno.ENOSPC, "No space left on device")\n'
-    '    return orig_write(fd, data)\n'
-    'os.write = failing_write\n'
-    'spec = importlib.util.spec_from_file_location("fm_duration", sys.argv[1])\n'
-    'module = importlib.util.module_from_spec(spec)\n'
-    'sys.modules["fm_duration"] = module\n'
-    'spec.loader.exec_module(module)\n'
-    'sys.argv = sys.argv[1:]\n'
-    'sys.exit(module.main())\n'
+write_mod_wrapper(
+    enospc_wrapper,
+    pre_src=(
+        'orig_write = os.write\n'
+        'stdout_fd = sys.stdout.fileno()\n'
+        'def failing_write(fd, data):\n'
+        '    if fd == stdout_fd:\n'
+        '        raise OSError(errno.ENOSPC, "No space left on device")\n'
+        '    return orig_write(fd, data)\n'
+        'os.write = failing_write\n'
+    ),
 )
 enospc_out = tmp / 'enospc.out'
 with open(enospc_out, 'wb') as out_fh:
@@ -441,42 +431,38 @@ assert not any(r.get('key') == 'sink.enospc' and r.get('exit') == 0 for r in row
 # 3l. Regular-file stdout/stderr redirections (> out.log 2> err.log) preserve all output and timeout diagnostics,
 # including when selector/poll registration raises EPERM on regular files (as Linux epoll does) or non-blocking fds.
 eperm_sel_wrapper = tmp / 'eperm-sel-wrapper.py'
-eperm_sel_wrapper.write_text(
-    'import errno, importlib.util, os, select, selectors, stat, sys\n'
-    'force_all = os.environ.get("FM_TEST_EPERM_ALL_WRITE_POLL") == "1"\n'
-    'def check_eperm(fileobj, events=None):\n'
-    '    fd = fileobj if isinstance(fileobj, int) else fileobj.fileno()\n'
-    '    if force_all or stat.S_ISREG(os.fstat(fd).st_mode):\n'
-    '        raise PermissionError(errno.EPERM, "Operation not permitted")\n'
-    'for cls_name in ("DefaultSelector", "SelectSelector", "PollSelector", "EpollSelector", "KqueueSelector"):\n'
-    '    cls = getattr(selectors, cls_name, None)\n'
-    '    if cls is not None and "register" in cls.__dict__:\n'
-    '        orig_reg = cls.register\n'
-    '        def make_reg(orig):\n'
-    '            def wrapped(self, fileobj, events, data=None):\n'
-    '                if events & selectors.EVENT_WRITE:\n'
-    '                    check_eperm(fileobj, events)\n'
-    '                return orig(self, fileobj, events, data)\n'
-    '            return wrapped\n'
-    '        cls.register = make_reg(orig_reg)\n'
-    'if hasattr(select, "poll"):\n'
-    '    orig_poll = select.poll\n'
-    '    class EpermPoll:\n'
-    '        def __init__(self):\n'
-    '            self._inner = orig_poll()\n'
-    '        def register(self, fd, eventmask=select.POLLIN | select.POLLPRI | select.POLLOUT):\n'
-    '            if eventmask & select.POLLOUT:\n'
-    '                check_eperm(fd, eventmask)\n'
-    '            return self._inner.register(fd, eventmask)\n'
-    '        def poll(self, *args):\n'
-    '            return self._inner.poll(*args)\n'
-    '    select.poll = EpermPoll\n'
-    'spec = importlib.util.spec_from_file_location("fm_duration", sys.argv[1])\n'
-    'module = importlib.util.module_from_spec(spec)\n'
-    'sys.modules["fm_duration"] = module\n'
-    'spec.loader.exec_module(module)\n'
-    'sys.argv = sys.argv[1:]\n'
-    'sys.exit(module.main())\n'
+write_mod_wrapper(
+    eperm_sel_wrapper,
+    pre_src=(
+        'force_all = os.environ.get("FM_TEST_EPERM_ALL_WRITE_POLL") == "1"\n'
+        'def check_eperm(fileobj, events=None):\n'
+        '    fd = fileobj if isinstance(fileobj, int) else fileobj.fileno()\n'
+        '    if force_all or stat.S_ISREG(os.fstat(fd).st_mode):\n'
+        '        raise PermissionError(errno.EPERM, "Operation not permitted")\n'
+        'for cls_name in ("DefaultSelector", "SelectSelector", "PollSelector", "EpollSelector", "KqueueSelector"):\n'
+        '    cls = getattr(selectors, cls_name, None)\n'
+        '    if cls is not None and "register" in cls.__dict__:\n'
+        '        orig_reg = cls.register\n'
+        '        def make_reg(orig):\n'
+        '            def wrapped(self, fileobj, events, data=None):\n'
+        '                if events & selectors.EVENT_WRITE:\n'
+        '                    check_eperm(fileobj, events)\n'
+        '                return orig(self, fileobj, events, data)\n'
+        '            return wrapped\n'
+        '        cls.register = make_reg(orig_reg)\n'
+        'if hasattr(select, "poll"):\n'
+        '    orig_poll = select.poll\n'
+        '    class EpermPoll:\n'
+        '        def __init__(self):\n'
+        '            self._inner = orig_poll()\n'
+        '        def register(self, fd, eventmask=select.POLLIN | select.POLLPRI | select.POLLOUT):\n'
+        '            if eventmask & select.POLLOUT:\n'
+        '                check_eperm(fd, eventmask)\n'
+        '            return self._inner.register(fd, eventmask)\n'
+        '        def poll(self, *args):\n'
+        '            return self._inner.poll(*args)\n'
+        '    select.poll = EpermPoll\n'
+    ),
 )
 reg_out_ok = tmp / 'reg-ok.out.log'
 reg_err_ok = tmp / 'reg-ok.err.log'
@@ -532,11 +518,9 @@ finally:
             os.close(fd)
 
 # 3m (Finding #4). Blocked relay after leader exit 0 remains responsive to SIGTERM (returns 143 without waiting on reader).
-post_r, post_w = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+post_r, post_w = make_4k_pair()
 post_exited = tmp / 'post-leader.exited'
 try:
-    post_r.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
-    post_w.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)
     post_proc = subprocess.Popen(
         [sys.executable, str(helper), 'run', '--max-silent-seconds', '5.0', 'post.exit.term', '--',
          sys.executable, '-c', f'import os, pathlib; os.write(1, b"X" * 32768); pathlib.Path({str(post_exited)!r}).touch()'],
@@ -544,10 +528,7 @@ try:
         cwd=workrepo, stdout=post_w, stderr=subprocess.PIPE,
     )
     post_w.close()
-    deadline = time.monotonic() + 8
-    while not post_exited.exists() and time.monotonic() < deadline:
-        time.sleep(0.05)
-    assert post_exited.exists(), 'leader did not finish writing buffered payload'
+    wait_file(post_exited)
     time.sleep(0.2)
     assert post_proc.poll() is None, 'wrapper should still be blocked on unread downstream socket before SIGTERM'
     begun = time.monotonic()
@@ -562,22 +543,18 @@ finally:
 
 # 3n. Failed relay poll setup (EMFILE) propagates non-zero instead of losing output and returning 0.
 emfile_wrapper = tmp / 'emfile-poll-wrapper.py'
-emfile_wrapper.write_text(
-    'import errno, importlib.util, sys\n'
-    'spec = importlib.util.spec_from_file_location("fm_duration", sys.argv[1])\n'
-    'module = importlib.util.module_from_spec(spec)\n'
-    'sys.modules["fm_duration"] = module\n'
-    'spec.loader.exec_module(module)\n'
-    'orig_poll_readable = module.poll_fd_readable\n'
-    'calls = [0]\n'
-    'def fail_relay_poll(fd, wait_secs):\n'
-    '    calls[0] += 1\n'
-    '    if calls[0] == 1:\n'
-    '        raise OSError(errno.EMFILE, "Too many open files")\n'
-    '    return orig_poll_readable(fd, wait_secs)\n'
-    'module.poll_fd_readable = fail_relay_poll\n'
-    'sys.argv = sys.argv[1:]\n'
-    'sys.exit(module.main())\n'
+write_mod_wrapper(
+    emfile_wrapper,
+    post_src=(
+        'orig_poll_readable = module.poll_fd_readable\n'
+        'calls = [0]\n'
+        'def fail_relay_poll(fd, wait_secs):\n'
+        '    calls[0] += 1\n'
+        '    if calls[0] == 1:\n'
+        '        raise OSError(errno.EMFILE, "Too many open files")\n'
+        '    return orig_poll_readable(fd, wait_secs)\n'
+        'module.poll_fd_readable = fail_relay_poll\n'
+    ),
 )
 emfile_res = subprocess.run(
     [sys.executable, str(emfile_wrapper), str(helper), 'run', '--max-silent-seconds', '5.0', 'relay.emfile', '--',
@@ -588,33 +565,56 @@ emfile_res = subprocess.run(
 assert emfile_res.returncode != 0, (emfile_res.returncode, emfile_res.stdout, emfile_res.stderr)
 assert not any(r.get('key') == 'relay.emfile' and r.get('exit') == 0 for r in rows()), rows()
 
-# Failed SinkPump second-fork handshake through real __main__ CLI fails closed promptly even on stalled regular-file stdout or full unread socketpairs.
+# Failed SinkPump handshake & task exhaustion through real __main__ CLI fail closed promptly without thread/FUSE hangs.
 site_dir = tmp / 'site-hooks'
 site_dir.mkdir()
 (site_dir / 'sitecustomize.py').write_text(
-    'import errno, os, time\n'
+    'import errno, os, threading, time\n'
     'if os.environ.pop("FM_TEST_SITE_ACTIVE", None) == "1":\n'
+    '    root_pid = os.getpid()\n'
     '    if os.environ.get("FM_TEST_FAIL_SECOND_FORK") == "1":\n'
     '        orig_fork = os.fork\n'
-    '        depth = [0]\n'
+    '        p_forks = [0]\n'
     '        def fail_second_fork():\n'
-    '            depth[0] += 1\n'
-    '            if depth[0] == 2:\n'
+    '            if os.getpid() == root_pid:\n'
+    '                p_forks[0] += 1\n'
+    '            elif p_forks[0] == 1:\n'
     '                raise OSError(errno.EAGAIN, "Resource temporarily unavailable")\n'
-    '            pid = orig_fork()\n'
-    '            if pid == 0:\n'
-    '                depth[0] = 1\n'
-    '            return pid\n'
+    '            return orig_fork()\n'
     '        os.fork = fail_second_fork\n'
+    '    if os.environ.get("FM_TEST_EXHAUST_TASKS") == "1":\n'
+    '        def deny_fork():\n'
+    '            raise OSError(errno.EAGAIN, "Resource temporarily unavailable")\n'
+    '        def deny_thread(_self):\n'
+    '            raise RuntimeError("can\'t start new thread")\n'
+    '        os.fork = deny_fork\n'
+    '        threading.Thread.start = deny_thread\n'
     '    if os.environ.get("FM_TEST_STALL_STDOUT_WRITE") == "1":\n'
     '        orig_write = os.write\n'
     '        def stall_stdout(fd, data):\n'
     '            if fd == 1:\n'
-    '                time.sleep(30)\n'
+    '                time.sleep(4)\n'
     '            return orig_write(fd, data)\n'
     '        os.write = stall_stdout\n'
+    '    if os.environ.get("FM_TEST_DELAY_PUMP_READER") == "1":\n'
+    '        orig_read = os.read\n'
+    '        delayed_once = [False]\n'
+    '        def slow_pump_read(fd, n):\n'
+    '            if os.getpid() != root_pid and not delayed_once[0] and threading.current_thread() is not threading.main_thread():\n'
+    '                delayed_once[0] = True\n'
+    '                time.sleep(0.45)\n'
+    '            return orig_read(fd, n)\n'
+    '        os.read = slow_pump_read\n'
 )
 hook_py_path = f'{site_dir}{os.pathsep}{env["PYTHONPATH"]}' if env.get('PYTHONPATH') else str(site_dir)
+with open(tmp / 'cli-ok.out', 'wb') as cli_ok_fh:
+    ff_ok = subprocess.run(
+        [sys.executable, str(helper), 'run', '--max-silent-seconds', '1.0', 'pump.handshake.reg.ok', '--', 'true'],
+        env=dict(env, PYTHONPATH=hook_py_path, FM_TEST_SITE_ACTIVE='1', FM_TEST_FAIL_SECOND_FORK='1'),
+        cwd=workrepo, stdout=cli_ok_fh, stderr=subprocess.PIPE, timeout=6,
+    )
+assert ff_ok.returncode != 0 and b'error:' in (tmp / 'cli-ok.out').read_bytes(), (ff_ok.returncode, ff_ok.stderr)
+
 with open(tmp / 'cli-stall.out', 'wb') as cli_out_fh:
     begun = time.monotonic()
     ff_reg = subprocess.run(
@@ -622,19 +622,14 @@ with open(tmp / 'cli-stall.out', 'wb') as cli_out_fh:
         env=dict(env, PYTHONPATH=hook_py_path, FM_TEST_SITE_ACTIVE='1', FM_TEST_FAIL_SECOND_FORK='1', FM_TEST_STALL_STDOUT_WRITE='1'),
         cwd=workrepo, stdout=cli_out_fh, stderr=subprocess.PIPE, timeout=6,
     )
-    assert ff_reg.returncode != 0 and (time.monotonic() - begun) < 2.5 and b'error:' in ff_reg.stderr, (ff_reg.returncode, ff_reg.stderr)
+    assert ff_reg.returncode != 0 and (time.monotonic() - begun) < 2.0 and b'error:' in ff_reg.stderr, (ff_reg.returncode, ff_reg.stderr)
 
-ff_r, ff_w = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
-fe_r, fe_w = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+ff_r, ff_w = make_4k_pair(b'f')
+fe_r, fe_w = make_4k_pair(b'f')
+ex_r, ex_w = make_4k_pair(b'f')
+ex2_r, ex2_w = make_4k_pair(b'f')
+ex3_r, ex3_w = make_4k_pair(b'f')
 try:
-    for s_a, s_b in ((ff_r, ff_w), (fe_r, fe_w)):
-        s_a.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
-        s_b.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)
-        s_b.setblocking(False)
-        with contextlib.suppress(BlockingIOError):
-            while True:
-                s_b.send(b'f' * 4096)
-        s_b.setblocking(True)
     begun = time.monotonic()
     ff_res = subprocess.run(
         [sys.executable, str(helper), 'run', '--max-silent-seconds', '1.0', 'pump.handshake.fail', '--',
@@ -643,30 +638,41 @@ try:
         cwd=workrepo, stdout=ff_w, stderr=fe_w, timeout=6,
     )
     assert ff_res.returncode != 0 and (time.monotonic() - begun) < 2.5, ff_res.returncode
-    assert not any(r.get('key') in ('pump.handshake.fail', 'pump.handshake.reg.stall') and r.get('exit') == 0 for r in rows()), rows()
+    begun = time.monotonic()
+    ex_pipe = subprocess.run(
+        [sys.executable, str(helper), 'run', '--max-silent-seconds', '1.0', 'pump.exhaust.pipe', '--', 'true'],
+        env=dict(env, PYTHONPATH=hook_py_path, FM_TEST_SITE_ACTIVE='1', FM_TEST_EXHAUST_TASKS='1'),
+        cwd=workrepo, stdout=subprocess.PIPE, stderr=ex_w, timeout=6,
+    )
+    assert ex_pipe.returncode == 1 and (time.monotonic() - begun) < 2.0 and b'error:' in ex_pipe.stdout and b'Traceback' not in ex_pipe.stdout, (ex_pipe.returncode, ex_pipe.stdout)
+    begun = time.monotonic()
+    ex_full = subprocess.run(
+        [sys.executable, str(helper), 'run', '--max-silent-seconds', '1.0', 'pump.exhaust.full', '--', 'true'],
+        env=dict(env, PYTHONPATH=hook_py_path, FM_TEST_SITE_ACTIVE='1', FM_TEST_EXHAUST_TASKS='1'),
+        cwd=workrepo, stdout=ex2_w, stderr=ex3_w, timeout=6,
+    )
+    assert ex_full.returncode == 1 and (time.monotonic() - begun) < 2.0, ex_full.returncode
+    bad_keys = {'pump.handshake.fail', 'pump.handshake.reg.stall', 'pump.handshake.reg.ok', 'pump.exhaust.pipe', 'pump.exhaust.full'}
+    assert not any(r.get('key') in bad_keys and r.get('exit') == 0 for r in rows()), rows()
 finally:
-    for sock in (ff_r, ff_w, fe_r, fe_w):
+    for sock in (ff_r, ff_w, fe_r, fe_w, ex_r, ex_w, ex2_r, ex2_w, ex3_r, ex3_w):
         with contextlib.suppress(OSError):
             sock.close()
 
 pump_die_wrapper = tmp / 'pump-die-wrapper.py'
-pump_die_wrapper.write_text(
-    'import importlib.util, os, signal, sys\n'
-    'spec = importlib.util.spec_from_file_location("fm_duration", sys.argv[1])\n'
-    'module = importlib.util.module_from_spec(spec)\n'
-    'sys.modules["fm_duration"] = module\n'
-    'spec.loader.exec_module(module)\n'
-    'orig_start = module.start_sink_pump\n'
-    'killed_one = [False]\n'
-    'def kill_first_pump(*args, **kwargs):\n'
-    '    pump = orig_start(*args, **kwargs)\n'
-    '    if not killed_one[0]:\n'
-    '        killed_one[0] = True\n'
-    '        os.kill(pump.pid, signal.SIGKILL)\n'
-    '    return pump\n'
-    'module.start_sink_pump = kill_first_pump\n'
-    'sys.argv = sys.argv[1:]\n'
-    'sys.exit(module.main())\n'
+write_mod_wrapper(
+    pump_die_wrapper,
+    post_src=(
+        'orig_start = module.start_sink_pump\n'
+        'killed_one = [False]\n'
+        'def kill_first_pump(*args, **kwargs):\n'
+        '    pump = orig_start(*args, **kwargs)\n'
+        '    if not killed_one[0]:\n'
+        '        killed_one[0] = True\n'
+        '        os.kill(pump.pid, signal.SIGKILL)\n'
+        '    return pump\n'
+        'module.start_sink_pump = kill_first_pump\n'
+    ),
 )
 pd_res = subprocess.run(
     [sys.executable, str(pump_die_wrapper), str(helper), 'run', '--max-silent-seconds', '5.0', 'pump.unexpected.exit', '--',
@@ -678,12 +684,10 @@ assert pd_res.returncode != 0, (pd_res.returncode, pd_res.stdout, pd_res.stderr)
 assert not any(r.get('key') == 'pump.unexpected.exit' and r.get('exit') == 0 for r in rows()), rows()
 
 # 3o. Full unread stdout sink never hides stderr EPIPE sink failure after leader exit.
-blk_r, blk_w = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+blk_r, blk_w = make_4k_pair()
 err_pipe_r, err_pipe_w = os.pipe()
 os.close(err_pipe_r)
 try:
-    blk_r.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
-    blk_w.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)
     begun = time.monotonic()
     cross_res = subprocess.run(
         [sys.executable, str(helper), 'run', '--max-silent-seconds', '5.0', 'cross.sink.err', '--',
@@ -691,8 +695,7 @@ try:
         env=dict(env, FM_DURATION_NO_PROGRESS_SECS='10', FM_DURATION_ABSOLUTE_SECS='60'),
         cwd=workrepo, stdout=blk_w, stderr=err_pipe_w, timeout=8,
     )
-    cross_elapsed = time.monotonic() - begun
-    assert cross_res.returncode != 0 and cross_elapsed < 4.0, (cross_res.returncode, cross_elapsed)
+    assert cross_res.returncode != 0 and (time.monotonic() - begun) < 4.0, cross_res.returncode
     assert not any(r.get('key') == 'cross.sink.err' and r.get('exit') == 0 for r in rows()), rows()
 finally:
     for obj in (blk_r, blk_w):
@@ -702,13 +705,10 @@ finally:
         os.close(err_pipe_w)
 
 # 3p. Backpressured earlier chunk + buffered SIGTERM cleanup marker are BOTH preserved when reader drains >0.8s after exit.
-cb_out_r, cb_out_w = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
-cb_err_r, cb_err_w = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+cb_out_r, cb_out_w = make_4k_pair()
+cb_err_r, cb_err_w = make_4k_pair()
 cb_ready = tmp / 'cleanup-bp.ready'
 try:
-    for s_r, s_w in ((cb_out_r, cb_out_w), (cb_err_r, cb_err_w)):
-        s_r.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
-        s_w.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)
     bp_cleanup_child = (
         'import os, pathlib, signal, time\n'
         'def on_term(_s, _f):\n'
@@ -727,34 +727,21 @@ try:
     )
     cb_out_w.close()
     cb_err_w.close()
-    deadline_cb = time.monotonic() + 8
-    while not cb_ready.exists() and time.monotonic() < deadline_cb:
-        time.sleep(0.05)
-    assert cb_ready.exists(), 'child did not reach backpressured ready marker'
+    wait_file(cb_ready)
     time.sleep(0.2)
     cb_proc.send_signal(signal.SIGTERM)
-    cb_code = cb_proc.wait(timeout=5)
-    assert cb_code == 143, cb_code
+    assert cb_proc.wait(timeout=5) == 143
     time.sleep(0.8)  # Exceed 0.25s post-exit flush deadline before draining!
-    cb_out_r.settimeout(5)
-    cb_drained = bytearray()
-    while True:
-        chunk = cb_out_r.recv(65536)
-        if not chunk:
-            break
-        cb_drained.extend(chunk)
-    assert bytes(cb_drained) == (b'E' * 20480 + b'CLEANUP_DONE\n'), (len(cb_drained), cb_drained[-64:])
+    cb_drained = drain_sock(cb_out_r)
+    assert cb_drained == (b'E' * 20480 + b'CLEANUP_DONE\n'), (len(cb_drained), cb_drained[-64:])
 finally:
     for sock in (cb_out_r, cb_out_w, cb_err_r, cb_err_w):
         with contextlib.suppress(OSError):
             sock.close()
 
-to_out_r, to_out_w = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
-to_err_r, to_err_w = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+to_out_r, to_out_w = make_4k_pair()
+to_err_r, to_err_w = make_4k_pair()
 try:
-    for s_r, s_w in ((to_out_r, to_out_w), (to_err_r, to_err_w)):
-        s_r.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
-        s_w.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)
     to_cleanup_child = (
         'import os, signal, time\n'
         'def on_term(_s, _f):\n'
@@ -772,25 +759,12 @@ try:
     )
     to_out_w.close()
     to_err_w.close()
-    to_code = to_proc.wait(timeout=6)
-    assert to_code == 124, to_code
+    assert to_proc.wait(timeout=6) == 124
     time.sleep(0.8)  # Exceed 0.25s post-exit flush deadline before draining!
-    to_out_r.settimeout(5)
-    to_err_r.settimeout(5)
-    to_out_bytes = bytearray()
-    while True:
-        chunk = to_out_r.recv(65536)
-        if not chunk:
-            break
-        to_out_bytes.extend(chunk)
-    to_err_bytes = bytearray()
-    while True:
-        chunk = to_err_r.recv(65536)
-        if not chunk:
-            break
-        to_err_bytes.extend(chunk)
-    assert bytes(to_out_bytes) == (b'M' * 20480 + b'CLEANUP_DONE\n'), (len(to_out_bytes), to_out_bytes[-64:])
-    assert b'max_silent:' in to_err_bytes and b'CLEANUP_ERR_DONE\n' in to_err_bytes, bytes(to_err_bytes[-200:])
+    to_out_bytes = drain_sock(to_out_r)
+    to_err_bytes = drain_sock(to_err_r)
+    assert to_out_bytes == (b'M' * 20480 + b'CLEANUP_DONE\n'), (len(to_out_bytes), to_out_bytes[-64:])
+    assert b'max_silent:' in to_err_bytes and b'CLEANUP_ERR_DONE\n' in to_err_bytes, to_err_bytes[-200:]
 finally:
     for sock in (to_out_r, to_out_w, to_err_r, to_err_w):
         with contextlib.suppress(OSError):
@@ -798,41 +772,35 @@ finally:
 
 # 3q. Competing pipe writer filling sink between poll_fd_writable and blocking os.write never loses or replays chunks.
 comp_wrapper = tmp / 'competing-writer-wrapper.py'
-comp_wrapper.write_text(
-    'import importlib.util, os, sys\n'
-    'spec = importlib.util.spec_from_file_location("fm_duration", sys.argv[1])\n'
-    'module = importlib.util.module_from_spec(spec)\n'
-    'sys.modules["fm_duration"] = module\n'
-    'spec.loader.exec_module(module)\n'
-    'orig_poll = module.poll_fd_writable\n'
-    'out_fd = sys.stdout.fileno()\n'
-    'filled = [False]\n'
-    'def competing_poll(fd, wait_secs):\n'
-    '    res = orig_poll(fd, wait_secs)\n'
-    '    if fd == out_fd and res == "ready" and not filled[0]:\n'
-    '        filled[0] = True\n'
-    '        dup_out = os.dup(fd)\n'
-    '        was_blocking = os.get_blocking(dup_out)\n'
-    '        os.set_blocking(dup_out, False)\n'
-    '        try:\n'
-    '            while True:\n'
-    '                os.write(dup_out, b"P" * 4096)\n'
-    '        except BlockingIOError:\n'
-    '            pass\n'
-    '        finally:\n'
-    '            os.set_blocking(dup_out, was_blocking)\n'
-    '            os.close(dup_out)\n'
-    '        assert os.get_blocking(fd) is True\n'
-    '    return res\n'
-    'module.poll_fd_writable = competing_poll\n'
-    'sys.argv = sys.argv[1:]\n'
-    'sys.exit(module.main())\n'
+write_mod_wrapper(
+    comp_wrapper,
+    post_src=(
+        'orig_poll = module.poll_fd_writable\n'
+        'out_fd = sys.stdout.fileno()\n'
+        'filled = [False]\n'
+        'def competing_poll(fd, wait_secs):\n'
+        '    res = orig_poll(fd, wait_secs)\n'
+        '    if fd == out_fd and res == "ready" and not filled[0]:\n'
+        '        filled[0] = True\n'
+        '        dup_out = os.dup(fd)\n'
+        '        was_blocking = os.get_blocking(dup_out)\n'
+        '        os.set_blocking(dup_out, False)\n'
+        '        try:\n'
+        '            while True:\n'
+        '                os.write(dup_out, b"P" * 4096)\n'
+        '        except BlockingIOError:\n'
+        '            pass\n'
+        '        finally:\n'
+        '            os.set_blocking(dup_out, was_blocking)\n'
+        '            os.close(dup_out)\n'
+        '        assert os.get_blocking(fd) is True\n'
+        '    return res\n'
+        'module.poll_fd_writable = competing_poll\n'
+    ),
 )
-cw_r, cw_w = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+cw_r, cw_w = make_4k_pair()
 cw_ready = tmp / 'competing.ready'
 try:
-    cw_r.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
-    cw_w.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)
     cw_child = (
         'import os, pathlib, signal, time\n'
         'def on_term(_s, _f):\n'
@@ -850,24 +818,13 @@ try:
         cwd=workrepo, stdout=cw_w, stderr=subprocess.PIPE,
     )
     cw_w.close()
-    deadline_cw = time.monotonic() + 8
-    while not cw_ready.exists() and time.monotonic() < deadline_cw:
-        time.sleep(0.05)
-    assert cw_ready.exists(), 'competing-writer child did not start'
+    wait_file(cw_ready)
     time.sleep(0.2)
     cw_proc.send_signal(signal.SIGTERM)
-    cw_code = cw_proc.wait(timeout=5)
-    assert cw_code == 143, cw_code
+    assert cw_proc.wait(timeout=5) == 143
     time.sleep(0.5)
-    cw_r.settimeout(5)
-    cw_bytes = bytearray()
-    while True:
-        chunk = cw_r.recv(65536)
-        if not chunk:
-            break
-        cw_bytes.extend(chunk)
-    stripped = bytes(cw_bytes).lstrip(b'P')
-    assert stripped == b'FIRST_CHUNK_DATA\nCLEANUP_DONE\n', (len(cw_bytes), stripped)
+    stripped = drain_sock(cw_r).lstrip(b'P')
+    assert stripped == b'FIRST_CHUNK_DATA\nCLEANUP_DONE\n', stripped
 finally:
     for sock in (cw_r, cw_w):
         with contextlib.suppress(OSError):
@@ -875,21 +832,17 @@ finally:
 
 # 3r. Stalled regular-file stdout sink + forwarded SIGTERM + child cleanup output exits promptly without hanging on fallback drain.
 stall_reg_out_wrapper = tmp / 'stall-reg-out-wrapper.py'
-stall_reg_out_wrapper.write_text(
-    'import importlib.util, os, sys, time\n'
-    'orig_write = os.write\n'
-    'out_fd = sys.stdout.fileno()\n'
-    'def slow_out_write(fd, data):\n'
-    '    if fd == out_fd:\n'
-    '        time.sleep(30)\n'
-    '    return orig_write(fd, data)\n'
-    'os.write = slow_out_write\n'
-    'spec = importlib.util.spec_from_file_location("fm_duration", sys.argv[1])\n'
-    'module = importlib.util.module_from_spec(spec)\n'
-    'sys.modules["fm_duration"] = module\n'
-    'spec.loader.exec_module(module)\n'
-    'sys.argv = sys.argv[1:]\n'
-    'sys.exit(module.main())\n'
+write_mod_wrapper(
+    stall_reg_out_wrapper,
+    pre_src=(
+        'orig_write = os.write\n'
+        'out_fd = sys.stdout.fileno()\n'
+        'def slow_out_write(fd, data):\n'
+        '    if fd == out_fd:\n'
+        '        time.sleep(4)\n'
+        '    return orig_write(fd, data)\n'
+        'os.write = slow_out_write\n'
+    ),
 )
 stall_out_file = tmp / 'stall-reg.out.log'
 sr_ready = tmp / 'stall-reg.ready'
@@ -910,24 +863,18 @@ with open(stall_out_file, 'wb') as sr_fh:
         env=dict(env, FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_ABSOLUTE_SECS='60'),
         cwd=workrepo, stdout=sr_fh, stderr=subprocess.PIPE,
     )
-    deadline_sr = time.monotonic() + 8
-    while not sr_ready.exists() and time.monotonic() < deadline_sr:
-        time.sleep(0.05)
-    assert sr_ready.exists(), 'stalled regular-file child did not start'
+    wait_file(sr_ready)
     time.sleep(0.15)
     begun = time.monotonic()
     sr_proc.send_signal(signal.SIGTERM)
     sr_code = sr_proc.wait(timeout=5)
-    sr_elapsed = time.monotonic() - begun
-    assert sr_code == 143 and sr_elapsed < 2.5, (sr_code, sr_elapsed)
+    assert sr_code == 143 and (time.monotonic() - begun) < 2.5, sr_code
 
 # 3s. Failed stderr sink (EPIPE) after a forwarded SIGTERM never discards buffered or cleanup stdout bytes.
-ep_out_r, ep_out_w = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+ep_out_r, ep_out_w = make_4k_pair()
 ep_err_r, ep_err_w = os.pipe()
 ep_sig_ready = tmp / 'stderr-epipe-sig.ready'
 try:
-    ep_out_r.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
-    ep_out_w.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)
     ep_sig_child = (
         'import os, pathlib, signal, time\n'
         'def on_term(_s, _f):\n'
@@ -949,25 +896,15 @@ try:
     ep_out_w.close()
     os.close(ep_err_w)
     ep_err_w = -1
-    deadline_ep = time.monotonic() + 8
-    while not ep_sig_ready.exists() and time.monotonic() < deadline_ep:
-        time.sleep(0.05)
-    assert ep_sig_ready.exists(), 'stderr-epipe-sig child did not reach ready marker'
+    wait_file(ep_sig_ready)
     time.sleep(0.2)
     ep_sig_proc.send_signal(signal.SIGTERM)
     os.close(ep_err_r)
     ep_err_r = -1
-    ep_sig_code = ep_sig_proc.wait(timeout=5)
-    assert ep_sig_code == 143, ep_sig_code
+    assert ep_sig_proc.wait(timeout=5) == 143
     time.sleep(0.5)
-    ep_out_r.settimeout(5)
-    ep_out_bytes = bytearray()
-    while True:
-        chunk = ep_out_r.recv(65536)
-        if not chunk:
-            break
-        ep_out_bytes.extend(chunk)
-    assert bytes(ep_out_bytes) == (b'K' * 20480 + b'CLEANUP_DONE\n'), (len(ep_out_bytes), ep_out_bytes[-64:])
+    ep_out_bytes = drain_sock(ep_out_r)
+    assert ep_out_bytes == (b'K' * 20480 + b'CLEANUP_DONE\n'), (len(ep_out_bytes), ep_out_bytes[-64:])
 finally:
     for sock in (ep_out_r, ep_out_w):
         with contextlib.suppress(OSError):
@@ -977,18 +914,80 @@ finally:
             with contextlib.suppress(OSError):
                 os.close(fd_val)
 
+# 3t. Delayed pump_reader (>0.25s drain budget) + >128 KiB SIGTERM cleanup output preserves 100% of bytes on healthy sink.
+dr_ready = tmp / 'delayed-reader.ready'
+dr_out = tmp / 'delayed-reader.out'
+dr_child = (
+    'import os, pathlib, signal, time\n'
+    'def on_term(_s, _f):\n'
+    '    os.write(1, ("0123456789abcdef" * 10240).encode("ascii"))\n'
+    '    os._exit(0)\n'
+    'signal.signal(signal.SIGTERM, on_term)\n'
+    f'pathlib.Path({str(dr_ready)!r}).touch()\n'
+    'time.sleep(30)\n'
+)
+with open(dr_out, 'wb') as dr_fh:
+    dr_proc = subprocess.Popen(
+        [sys.executable, str(helper), 'run', '--max-silent-seconds', '5.0', 'pump.delayed.reader', '--',
+         sys.executable, '-c', dr_child],
+        env=dict(env, PYTHONPATH=hook_py_path, FM_TEST_SITE_ACTIVE='1', FM_TEST_DELAY_PUMP_READER='1',
+                 FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_ABSOLUTE_SECS='60'),
+        cwd=workrepo, stdout=dr_fh, stderr=subprocess.PIPE,
+    )
+    wait_file(dr_ready)
+    dr_proc.send_signal(signal.SIGTERM)
+    assert dr_proc.wait(timeout=8) == 143
+time.sleep(0.4)
+assert dr_out.read_bytes() == expected_payload, len(dr_out.read_bytes())
+
+# 3u. SIGTERM while record() waits on ledger lock after child reap neither sweeps PGID nor mismatches recorded exit.
+reap_mark = tmp / 'late-rec.reaped'
+kill_log = tmp / 'late-rec.kills'
+late_rec_wrap = tmp / 'late-rec-wrap.py'
+write_mod_wrapper(
+    late_rec_wrap,
+    pre_src=(
+        'orig_killpg, orig_wait = os.killpg, subprocess.Popen.wait\n'
+        f'reap_p, kill_p = pathlib.Path({str(reap_mark)!r}), pathlib.Path({str(kill_log)!r})\n'
+        'def rec_wait(self, *a, **kw):\n'
+        '    rc = orig_wait(self, *a, **kw)\n'
+        '    if list(getattr(self, "args", ())) == ["true"]:\n'
+        '        reap_p.touch()\n'
+        '    return rc\n'
+        'def rec_killpg(pgid, sig):\n'
+        '    if reap_p.exists():\n'
+        '        with open(kill_p, "a") as fh:\n'
+        '            fh.write(f"{pgid}:{int(sig)}\\n")\n'
+        '    return orig_killpg(pgid, sig)\n'
+        'subprocess.Popen.wait, os.killpg = rec_wait, rec_killpg\n'
+    ),
+)
+held_lock_fd = os.open(str(ledger) + '.lock', os.O_RDWR | os.O_CREAT, 0o600)
+try:
+    fcntl.flock(held_lock_fd, fcntl.LOCK_SH)
+    lr_proc = subprocess.Popen(
+        [sys.executable, str(late_rec_wrap), str(helper), 'run', '--max-silent-seconds', '5.0', 'late.record.sig', '--', 'true'],
+        env=dict(env, FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_ABSOLUTE_SECS='60'),
+        cwd=workrepo, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    )
+    wait_file(reap_mark)
+    time.sleep(0.1)
+    lr_proc.send_signal(signal.SIGTERM)
+    time.sleep(0.1)
+    fcntl.flock(held_lock_fd, fcntl.LOCK_UN)
+finally:
+    os.close(held_lock_fd)
+assert lr_proc.wait(timeout=8) == 0
+assert not kill_log.exists(), kill_log.read_text()
+lr_rows = [r for r in rows() if r.get('key') == 'late.record.sig']
+assert len(lr_rows) == 1 and lr_rows[0]['exit'] == 0, lr_rows
+
 # Complete the >15s delayed stderr drain started in 3d: proves detached writer has no 15s abandonment cutoff.
 try:
     rem_delay = 15.6 - (time.monotonic() - delayed_exited_at)
     if rem_delay > 0:
         time.sleep(rem_delay)
-    delayed_s1.settimeout(5)
-    delayed_drained = bytearray()
-    while True:
-        chunk = delayed_s1.recv(65536)
-        if not chunk:
-            break
-        delayed_drained.extend(chunk)
+    delayed_drained = drain_sock(delayed_s1)
     assert b'max_silent:' in delayed_drained and b'bp.stderr.delayed15s' in delayed_drained, delayed_drained[-400:]
 finally:
     delayed_s1.close()
