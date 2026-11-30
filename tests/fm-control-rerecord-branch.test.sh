@@ -76,10 +76,9 @@ rb_no_runtime_effect() {
 }
 
 rb_no_external_effect() {
-  local expected=${1:-$RB_DIR/prior.git}
   rb_no_runtime_effect
   rb_git_state > "$RB_DIR/after.git"
-  diff -u "$expected" "$RB_DIR/after.git" || fail 'a Git ref, worktree registration, file, or index changed'
+  diff -u "$RB_DIR/prior.git" "$RB_DIR/after.git" || fail 'a Git ref, worktree registration, file, or index changed'
 }
 
 rb_pair_unchanged() {
@@ -126,16 +125,27 @@ rb_assert_success() {
   assert_contains "$RB_OUT" "$RB_OLD" 'success must name the former branch'
   assert_contains "$RB_OUT" "$RB_NEW" 'success must name the current branch'
   case "$RB_OUT" in *$'\n'*) fail "expected a one-line outcome: $RB_OUT" ;; esac
-  python3 - "$RB_DIR" "$RB_META" "$RB_BRIEF" "$RB_OLD" "$RB_NEW" <<'PY' || fail 'publication differs from the two exact line replacements'
+  python3 - "$RB_DIR" "$RB_META" "$RB_BRIEF" "$RB_OLD" "$RB_NEW" <<'PY' || fail 'publication differs from the exact line replacements and the dated brief note'
 from pathlib import Path
 import re, sys
 root, meta, brief, old, new = sys.argv[1:]
+old, new = old.encode(), new.encode()
 for target, before, prefix in [(meta, 'prior.meta', b'branch='), (brief, 'prior.brief', b'Ship branch: ')]:
     prior = (Path(root) / before).read_bytes()
-    old_line = re.compile(b'^' + re.escape(prefix + old.encode()) + rb'\r?$', re.M)
-    expected, matches = old_line.subn(lambda _: prefix + new.encode(), prior)
+    old_line = re.compile(b'^' + re.escape(prefix + old) + rb'\r?$', re.M)
+    expected, matches = old_line.subn(lambda _: prefix + new, prior)
     assert matches == 1, prior
-    assert Path(target).read_bytes() == expected, target
+    actual = Path(target).read_bytes()
+    if target == meta:
+        assert actual == expected, target
+        continue
+    if not expected.endswith(b'\n'):
+        expected += b'\n'
+    assert actual.startswith(expected), actual
+    note = re.fullmatch(rb'\n## Branch re-record \(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\)\n\n(.+)\n', actual[len(expected):], re.S)
+    assert note, actual
+    assert new in note.group(1) and old not in note.group(1), note.group(1)
+    assert not re.search(rb'^Ship branch: ', note.group(1), re.M), note.group(1)
 PY
   rb_no_external_effect
 }
@@ -186,7 +196,7 @@ rb_mark_record_current() {
   fi
 }
 
-rb_valid_drop() { printf "Approved: drop the old \`%s\` in favor of \"%s\".\n\n" "$RB_OLD" "$RB_NEW" > "$RB_DROP"; }
+rb_valid_drop() { printf "Approved: drop the old \`%s\` in favor of %s as recorded.\n\n" "$RB_OLD" "$RB_NEW" > "$RB_DROP"; }
 
 rb_git_fault() {
   export RB_REAL_GIT RB_GIT_FAULT=$1
@@ -202,8 +212,7 @@ SH
 }
 
 rb_mv_fault() {
-  export RB_FAULT=$1 RB_META RB_BRIEF RB_COPY RB_PROJECT RB_DIR RB_OLD RB_DROP
-  export -f rb_git_state copy_fingerprint
+  export RB_FAULT=$1 RB_META RB_BRIEF RB_DIR RB_DROP
   cat > "$RB_DIR/fakebin/mv" <<'SH'
 #!/usr/bin/env bash
 set -eu
@@ -231,48 +240,6 @@ if [ ! -e "$RB_DIR/fault-ran" ]; then
       /bin/mv "$@"
       : > "$RB_DIR/fault-ran"
       exit 1
-      ;;
-    branch-moved:"$RB_BRIEF")
-      /bin/mv "$@"
-      git -C "$RB_COPY" checkout -q fm/drift
-      rb_git_state > "$RB_DIR/injected.git"
-      : > "$RB_DIR/fault-ran"
-      exit 0
-      ;;
-    old-ref-moved:"$RB_META")
-      /bin/mv "$@"
-      git -C "$RB_COPY" update-ref "refs/heads/$RB_OLD" refs/heads/fm/drift
-      rb_git_state > "$RB_DIR/injected.git"
-      : > "$RB_DIR/fault-ran"
-      exit 0
-      ;;
-    late-dirt:"$RB_BRIEF"|final-dirt:"$RB_META")
-      /bin/mv "$@"
-      printf 'late dirt\n' > "$RB_COPY/late.txt"
-      rb_git_state > "$RB_DIR/injected.git"
-      : > "$RB_DIR/fault-ran"
-      exit 0
-      ;;
-    late-owner:"$RB_BRIEF"|final-owner:"$RB_META")
-      /bin/mv "$@"
-      printf 'kind=ship\nworktree=%s\n' "$RB_COPY" > "$RB_DIR/home/state/peer.meta"
-      rb_git_state > "$RB_DIR/injected.git"
-      : > "$RB_DIR/fault-ran"
-      exit 0
-      ;;
-    late-head:"$RB_META")
-      /bin/mv "$@"
-      git -C "$RB_COPY" commit -q --allow-empty -m 'Late commit'
-      rb_git_state > "$RB_DIR/injected.git"
-      : > "$RB_DIR/fault-ran"
-      exit 0
-      ;;
-    late-branch:"$RB_META")
-      /bin/mv "$@"
-      git -C "$RB_COPY" checkout -q fm/drift
-      rb_git_state > "$RB_DIR/injected.git"
-      : > "$RB_DIR/fault-ran"
-      exit 0
       ;;
     words-source-changed:"${RB_BRIEF%/*}"/branch-rerecord-drop.*)
       printf 'unrelated words\n' > "$RB_DROP"
@@ -413,6 +380,7 @@ test_ignored() {
   rb_fixture ignored
   printf 'ignored.txt\n' >> "$(git -C "$RB_COPY" rev-parse --path-format=absolute --git-path info/exclude)"
   printf 'ignored bytes\n' > "$RB_COPY/ignored.txt"
+  printf '\n' >> "$RB_BRIEF"
   rb_success
   rb_no_words
   pass 'ignored-only content did not prevent branch re-recording'
@@ -423,10 +391,16 @@ test_drop_dirty() { rb_fixture drop-dirty; rb_diverge; rb_valid_drop; printf 'di
 test_divergent() { rb_fixture divergent; rb_diverge; rb_refuse 'not an ancestor'; }
 test_absent_old_ref() {
   rb_fixture absent-old-ref
+  local recorded_head
+  recorded_head=$(git -C "$RB_COPY" rev-parse "refs/heads/$RB_OLD")
   git -C "$RB_COPY" branch -D "$RB_OLD" >/dev/null
   git -C "$RB_COPY" tag "refs/heads/$RB_OLD" HEAD^
   rb_valid_drop
   rb_refuse 'old branch' --drop-file "$RB_DROP"
+  git -C "$RB_COPY" branch "$RB_OLD" "$recorded_head"
+  rb_success
+  rb_no_words
+  pass 'recreating the old ref from the recorded head with git branch let the retry succeed'
 }
 test_unreadable_ancestry() (
   rb_fixture unreadable-ancestry
@@ -473,7 +447,29 @@ test_drop_oversize() {
 }
 test_drop_nul() { rb_fixture drop-nul; rb_diverge; rb_valid_drop; printf '\000' >> "$RB_DROP"; rb_bad_drop; }
 test_drop_neither() { rb_fixture drop-neither; rb_diverge; printf 'hello\n' > "$RB_DROP"; rb_refuse 'name both' --drop-file "$RB_DROP"; }
-test_drop_one() { rb_fixture drop-one; rb_diverge; printf 'Drop %s.\n' "$RB_OLD" > "$RB_DROP"; rb_refuse 'name both' --drop-file "$RB_DROP"; }
+test_drop_one() { rb_fixture drop-one; rb_diverge; printf 'Drop %s only\n' "\`$RB_OLD\`" > "$RB_DROP"; rb_refuse 'name both' --drop-file "$RB_DROP"; }
+rb_drop_form_success() {  # <case> <quote>
+  rb_fixture "$1"
+  rb_diverge
+  printf 'Drop %s and keep %s instead\n' "$2$RB_OLD$2" "$2$RB_NEW$2" > "$RB_DROP"
+  rb_success --drop-file "$RB_DROP"
+  rb_drop_check
+  pass "$1 accepted as the captain's drop words"
+}
+test_drop_bare() { rb_drop_form_success drop-bare ''; }
+test_drop_backticks() { rb_drop_form_success drop-backticks "\`"; }
+test_drop_other_forms() {
+  rb_fixture drop-other-forms
+  rb_diverge
+  local i q="\`"
+  local -a pre=("'" '"' '' "$q" "$q" '(') post=("'" '"' . "$q," '' ')')
+  for i in "${!pre[@]}"; do
+    printf 'Drop %s and keep %s instead\n' "${pre[i]}$RB_OLD${post[i]}" "$q$RB_NEW$q" > "$RB_DROP"
+    rb_refuse 'name both' --drop-file "$RB_DROP"
+    printf 'Drop %s and keep %s instead\n' "$q$RB_OLD$q" "${pre[i]}$RB_NEW${post[i]}" > "$RB_DROP"
+    rb_refuse 'name both' --drop-file "$RB_DROP"
+  done
+}
 test_drop_substrings() {
   rb_fixture drop-substrings
   rb_diverge
@@ -510,36 +506,6 @@ rb_injected_publication_failure() (
 )
 test_publish_failure() { rb_injected_publication_failure publish-failure before-meta; }
 test_post_publish_failure() { rb_injected_publication_failure post-publish-failure after-meta; }
-test_branch_moved() (
-  rb_fixture branch-moved
-  git -C "$RB_COPY" branch fm/drift
-  rb_mv_fault branch-moved
-  rb_snapshot
-  rb_run
-  rb_expect_refusal 'branch changed'
-  rb_fault_ran
-  rb_no_external_effect "$RB_DIR/injected.git"
-  [ "$(git -C "$RB_COPY" branch --show-current)" = fm/drift ] || fail 'the external branch change was lost'
-  rb_no_words
-  pass 'a branch switch between brief and meta publication did not change either record'
-)
-test_old_ref_moved() (
-  rb_fixture old-ref-moved
-  git -C "$RB_COPY" branch fm/drift "$RB_OLD^"
-  git -C "$RB_COPY" checkout -q fm/drift
-  git -C "$RB_COPY" commit -q --allow-empty -m 'Unreachable old branch advancement'
-  git -C "$RB_COPY" checkout -q "$RB_NEW"
-  rb_mv_fault old-ref-moved
-  rb_snapshot
-  rb_run
-  rb_expect_refusal 'old branch'
-  rb_fault_ran
-  rb_no_external_effect "$RB_DIR/injected.git"
-  [ "$(git -C "$RB_COPY" branch --show-current)" = "$RB_NEW" ] || fail 'test did not preserve the branch name'
-  [ "$(git -C "$RB_COPY" rev-parse "$RB_OLD")" = "$(git -C "$RB_COPY" rev-parse fm/drift)" ] || fail 'old branch ref was not advanced'
-  rb_no_words
-  pass 'old tip moved during publication without either branch name changing; prior pair restored'
-)
 test_lock_busy() {
   rb_fixture lock-busy
   local lock=$RB_DIR/home/state/.control-ship.lock
@@ -599,30 +565,6 @@ test_rollback_failure() (
   [ "$recovered" = 1 ] || fail "no recoverable prior instructions named: $RB_OUT"
   pass 'failed restoration names the preserved prior instructions'
 )
-rb_late_refusal() (
-  rb_fixture "$1"
-  git -C "$RB_COPY" branch fm/drift
-  rb_mv_fault "$1"
-  rb_snapshot
-  rb_run
-  rb_expect_refusal "$2"
-  rb_fault_ran
-  rb_no_external_effect "$RB_DIR/injected.git"
-  rb_no_words
-  case "$1" in
-    late-dirt|final-dirt) [ "$(cat "$RB_COPY/late.txt")" = 'late dirt' ] ;;
-    late-owner|final-owner) grep -Fxq "worktree=$RB_COPY" "$RB_DIR/home/state/peer.meta" ;;
-    late-head) [ "$(git -C "$RB_COPY" log -1 --format=%s)" = 'Late commit' ] ;;
-    late-branch) [ "$(git -C "$RB_COPY" branch --show-current)" = fm/drift ] ;;
-  esac || fail 'the external change was overwritten'
-  pass "$1 preserved the external change and restored the record pair"
-)
-test_late_dirt() { rb_late_refusal late-dirt 'late.txt'; }
-test_late_owner() { rb_late_refusal late-owner 'own worktree'; }
-test_final_dirt() { rb_late_refusal final-dirt 'late.txt'; }
-test_final_owner() { rb_late_refusal final-owner 'own worktree'; }
-test_late_head() { rb_late_refusal late-head 'head changed'; }
-test_late_branch() { rb_late_refusal late-branch 'branch changed'; }
 
 test_skip_worktree() {
   rb_fixture skip-worktree
@@ -885,7 +827,6 @@ cases=(
   test_unregistered_copy test_registered_wrong_pointer test_brief_foreign_parent test_drop_ref_tokens test_lock_busy test_drop_accepted
   test_behind test_tag_collision test_noncommit_old_ref test_replace_history test_graft_history
   test_brief_publish_failure test_brief_post_publish_failure test_rollback_failure
-  test_late_dirt test_late_owner test_final_dirt test_final_owner test_late_head test_late_branch
   test_skip_worktree test_hidden_untracked_config test_hidden_filemode_config test_inherited_repository test_inherited_objects test_primary_alias
   test_drop_fifo test_drop_directory test_drop_device test_words_source_changed test_retained_after_failure
   test_missing_record_branch test_duplicate_record_branch test_missing_brief_branch test_duplicate_brief_branch
@@ -897,7 +838,8 @@ cases=(
   test_detached test_scout test_remote test_worker test_bad_branch_option
   test_drop_unused test_drop_missing test_drop_empty test_drop_whitespace
   test_drop_symlink test_drop_oversize test_drop_nul test_drop_neither test_drop_one test_drop_substrings
+  test_drop_bare test_drop_backticks test_drop_other_forms
   test_retention_failure test_retention_before_publish
-  test_brief_mismatch test_publish_failure test_post_publish_failure test_branch_moved test_old_ref_moved
+  test_brief_mismatch test_publish_failure test_post_publish_failure
 )
 fm_test_run_cases "${cases[@]}" -- "$@"

@@ -5780,7 +5780,7 @@
       "invariant": "A ship's branch is re-recorded only from its own clean copy with proof that the old local tip is preserved or separately authorized to be dropped.",
       "layer": "runtime-block",
       "source": "the ship's locked task record and brief, the worktree custody proof, Git status, index flags and exact local branch refs, and optionally the retained captain words naming both branches",
-      "trigger": "fm-control rerecord-branch cannot establish exclusive custody, cleanliness, a valid attached branch and recorded branch name, an agreeing brief or preservation of the old tip, or an input changes during publication",
+      "trigger": "fm-control rerecord-branch cannot establish exclusive custody, cleanliness, a valid attached branch and recorded branch name, an agreeing brief or preservation of the old tip, or the task record or brief changes before its publication",
       "decision": "deny",
       "fail_direction": "closed",
       "remedy": "Establish the named proof and retry bin/fm-control.sh <task> rerecord-branch; use the documented --drop-file only for a known non-ancestor with the recorded words.",

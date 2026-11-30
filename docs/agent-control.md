@@ -43,7 +43,7 @@ A recorded `harness=` is not always an exact adapter name: a task launched from 
 | `authorize-continuation` | Clear a ship or scout's recorded reconciliation-only restriction without launching or messaging a worker. | Only `recovery=reconcile-only` is removed atomically; unrelated metadata, holds, and dependencies are preserved. |
 | `reassociate` | Re-point a ship or scout's record at the replacement copy its work moved to, without stopping, starting, or removing anything. With `--also <task>=<copy>` it re-points several records that share one pool slot root in the same call. | The record names the replacement copy and the copy it left as `prior_worktree=` (or `released_worktree=` for a pool slot it left); the old copy, the endpoint, and any pipeline run are untouched. Every record named in one call is re-pointed or none is. See [Reassociating a task with a replacement copy](#reassociating-a-task-with-a-replacement-copy). |
 | `rerecord-slot` | Re-record a governed ship or scout's slot identity (`slot_base_sha=` and `slot_owned_path=`) from its own renewed durable slot record, without stopping, starting, or messaging anything; `--check` reports the verdict and writes nothing. | The record carries the renewed base and scope, the prior record is archived with an audit record, and the real adoption check admits the published record; any failure after publish restores the prior bytes. See [Re-recording a renewed slot identity](#re-recording-a-renewed-slot-identity). |
-| `rerecord-branch` | Re-record the checked-out branch of a local ship's existing clean worktree, without touching the copy or the agent. | Only `branch=` and the brief's `Ship branch` line change; a matching branch reports `already recorded` after the same custody and clean-worktree proofs. See [Re-recording a ship's branch](#re-recording-a-ships-branch). |
+| `rerecord-branch` | Re-record the checked-out branch of a local ship's existing clean worktree, without touching the copy or the agent. | Only `branch=` and the brief's `Ship branch` line change, and the brief gains a dated note naming the new branch; a matching branch reports `already recorded` after the same custody and clean-worktree proofs. See [Re-recording a ship's branch](#re-recording-a-ships-branch). |
 
 An exit that delivers lifecycle input but cannot prove the agent stopped fails with `exit=unconfirmed`, reports the observed agent state and any interrupt cancellation claim, and never claims that nothing changed.
 Interrupt never rewrites busy state as proof of its own success.
@@ -575,15 +575,18 @@ An ignored file is not dirt; a tracked index flag that can conceal changes is no
 
 The old recorded local branch tip must be an ancestor of the branch checked out in the copy.
 A missing or unreadable tip refuses, even with an exception file.
-For a known non-ancestor only, `--drop-file <path>` takes the captain's own words under the [words-file contract](../bin/fm-tasks-axi.sh), naming both branches literally as standalone names, bare or quoted.
-Quote branch names when separating them from an adjacent comma, semicolon or exclamation mark; Git permits those characters in a name.
+The verb creates no ref. When the old branch is gone, the operator first recreates it from the verified recorded head with `git branch <old> <recorded-head>`, then retries.
+For a known non-ancestor only, `--drop-file <path>` takes the captain's own words under the [words-file contract](../bin/fm-tasks-axi.sh), naming both branches literally.
+Each name must appear as its own whitespace-separated token, either bare (`fm/old`) or in backticks (`` `fm/old` ``); a name with attached punctuation or other quotes does not count.
 The verb retains those exact bytes under `data/<task-id>/branch-rerecord-drop.*` before publishing the record, and never uses or retains the file when ancestry already proves the move.
 Retained words are evidence, not a replay token, and do not waive copy ownership or cleanliness.
 
 The verb holds the task's control, shared project and record locks and stages both changes before publishing the brief and then the metadata.
+The brief keeps every original byte except the `Ship branch` line and gains a dated `## Branch re-record (<UTC time>)` note that names only the new branch and supersedes earlier branch mentions, so older instructions in the brief are not read as directions to work on the old branch.
 A reported write failure restores the prior brief and task record, or names a preserved original if it cannot restore that file. Drop words already retained stay on disk.
-A matching branch is a no-op only when relaunch can read both agreeing declarations.
-It rechecks the copy and branch proofs during publication, but the locks do not serialize unrelated Git commands or make the two files crash-atomic.
+A matching branch is a no-op, with no new note, only when relaunch can read both agreeing declarations.
+It proves custody, cleanliness and ancestry once under those locks, then compares each file with its staged prior bytes just before publishing it.
+The locks serialize Firstmate's own writers, not unrelated Git commands or manual edits, and do not make the two files crash-atomic. A change by such an outside writer after the proof can go undetected and record the wrong branch for adoption or teardown.
 It neither changes a Git ref, worktree file, backlog row, slot claim or manifest nor starts, stops or messages an agent.
 The usual adoption and teardown checks are unchanged. For a governed ship, a slot manifest that still names the old branch can still prevent adoption after re-recording.
 

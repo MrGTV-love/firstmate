@@ -116,7 +116,8 @@
 # contract.
 # rerecord-branch is metadata-only: the lock-owning main Firstmate updates a
 # local ship's branch= and the brief's Ship branch line from its existing
-# clean, exclusively owned worktree. If the old local branch tip is not an
+# clean, exclusively owned worktree, and appends a dated brief note naming the
+# new branch. If the old local branch tip is not an
 # ancestor, --drop-file supplies the captain's words naming both branches;
 # see bin/fm-tasks-axi.sh for the words-file format and docs/agent-control.md
 # "Re-recording a ship's branch" for the proofs, retained words and limits.
@@ -1669,34 +1670,17 @@ rerecord_branch_tip() {  # <copy> <branch>; only a local branch ref to a commit
   printf '%s\n' "$head"
 }
 
-rerecord_branch_recheck_tips() {  # <copy> <old-branch> <old-tip> <new-branch> <new-tip>
-  local copy=$1 old=$2 old_tip=$3 new=$4 new_tip=$5 current
-  current=$(fm_control_copy_branch "$copy") && [ "$current" = "$new" ] \
-    || rerecord_branch_error "the checked-out branch changed during re-recording"
-  [ "$(rerecord_branch_tip "$copy" "$new")" = "$new_tip" ] \
-    || rerecord_branch_error "the checked-out branch head changed during re-recording"
-  [ "$(rerecord_branch_tip "$copy" "$old")" = "$old_tip" ] \
-    || rerecord_branch_error "the old branch $old changed during re-recording"
-}
-
 rerecord_branch_keep_drop() {  # <old-branch> <new-branch>
   local target
   BRANCH_DROP_TMP=$(mktemp "$DATA/$ID/.branch-rerecord-drop.XXXXXX") \
     || rerecord_branch_error "could not stage a file to retain the drop words"
   fm_backlog_drop_words_file_valid "$BRANCH_DROP_FILE" snapshot > "$BRANCH_DROP_TMP" \
     || rerecord_branch_error "drop file must be a readable regular nonsymlink file with 1..8192 bytes of non-whitespace words and no NUL"
-  # Bare words may end with sentence punctuation that cannot extend a Git
-  # ref. A comma, semicolon, or exclamation mark needs a closing quote first.
   perl -0777 -e '
     my ($old, $new) = splice(@ARGV, 0, 2);
-    my $words = <>;
-    my %words = map { $_ => 1 } split(/\s+/, $words);
+    my %words = map { $_ => 1 } split(/\s+/, <>);
     for my $name ($old, $new) {
-      my $found = grep { $words{$name . $_} } ("", ".", ":", "?");
-      for my $form ("\x27$name\x27", "\x22$name\x22", "`$name`") {
-        $found ||= grep { $words{$form . $_} } ("", ".", ",", ":", ";", "!", "?");
-      }
-      exit 1 unless $found;
+      exit 1 unless $words{$name} || $words{"`$name`"};
     }
   ' -- "$1" "$2" "$BRANCH_DROP_TMP" \
     || rerecord_branch_error "drop words must name both branches, $1 and $2"
@@ -1710,7 +1694,7 @@ rerecord_branch_keep_drop() {  # <old-branch> <new-branch>
 }
 
 do_rerecord_branch() {
-  local project copy kind recorded old new old_tip new_tip rc=0 git_vars name
+  local project copy kind recorded old new old_tip new_tip rc=0 git_vars name stamp last
   control_require_main "re-record a task's branch" "branch re-recording"
   # A hook's repository selectors could point at a clean index or another Git
   # store. Prove the recorded worktree, never the caller's current repository.
@@ -1774,18 +1758,22 @@ do_rerecord_branch() {
     || rerecord_branch_error "the task record needs one branch line agreeing with $old"
   fm_control_rewrite_branch_line "$BRANCH_BRIEF_PRIOR" 'Ship branch: ' "$old" "$new" strict > "$BRANCH_BRIEF_TMP" \
     || rerecord_branch_error "the brief needs one Ship branch line agreeing with $old"
+  stamp=$(date -u +%Y-%m-%dT%H:%M:%SZ) || rerecord_branch_error "could not date the brief's branch note"
+  last=$(tail -c 1 -- "$BRANCH_BRIEF_PRIOR") || rerecord_branch_error "could not read the prior task brief"
+  {
+    [ -z "$last" ] || printf '\n'
+    printf '%s\n' "" "## Branch re-record ($stamp)" "" \
+      "This task's branch is now $new. Work, commit and report only on branch $new." \
+      "This dated note supersedes every earlier branch named in this brief, including earlier notes."
+  } >> "$BRANCH_BRIEF_TMP" || rerecord_branch_error "could not stage the brief's branch note"
   [ "$rc" = 0 ] || rerecord_branch_keep_drop "$old" "$new"
 
   cmp -s "$BRANCH_BRIEF_PRIOR" "$BRANCH_BRIEF" || rerecord_branch_error "the task brief changed during re-recording"
   fm_backlog_atomic_transition publish "$BRANCH_BRIEF_TMP" "$BRANCH_BRIEF" "task brief" "$DATA" \
     || rerecord_branch_error "$FM_BACKLOG_TRANSITION_ERROR"
-  rerecord_branch_check_copy "$copy" "$project"
-  rerecord_branch_recheck_tips "$copy" "$old" "$old_tip" "$new" "$new_tip"
   cmp -s "$BRANCH_META_PRIOR" "$META" || rerecord_branch_error "the task record changed during re-recording"
   fm_backlog_atomic_transition publish "$BRANCH_META_TMP" "$META" "task record" "$STATE" \
     || rerecord_branch_error "$FM_BACKLOG_TRANSITION_ERROR"
-  rerecord_branch_check_copy "$copy" "$project"
-  rerecord_branch_recheck_tips "$copy" "$old" "$old_tip" "$new" "$new_tip"
   BRANCH_RERECORD_ACTIVE=0
   rm -f -- "$BRANCH_META_PRIOR" "$BRANCH_BRIEF_PRIOR"
   printf 'rerecord-branch %s: %s -> %s\n' "$ID" "$old" "$new"
