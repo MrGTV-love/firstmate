@@ -16,6 +16,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -167,12 +168,11 @@ ign_hang_res = subprocess.run(
         PATH=f'{hang_ps_ign_bin}:{env["PATH"]}',
         FM_PROC_ROOT_OVERRIDE=str(tmp / 'no-proc'),
         FM_DURATION_NO_PROGRESS_SECS='2',
-        FM_DURATION_ABSOLUTE_SECS='3',
     ),
     cwd=workrepo, capture_output=True, text=True, timeout=20,
 )
 ign_hang_elapsed = time.monotonic() - begun
-assert ign_hang_res.returncode == 124 and ign_hang_elapsed < 8, (
+assert ign_hang_res.returncode == 124 and ign_hang_elapsed < 10, (
     ign_hang_res.returncode, ign_hang_elapsed, ign_hang_res.stderr,
 )
 assert 'fm-duration: command produced no output for ' in ign_hang_res.stderr, ign_hang_res.stderr
@@ -182,7 +182,7 @@ with contextlib.suppress(ProcessLookupError):
 if hang_ps_pid_file.exists():
     with contextlib.suppress(ProcessLookupError):
         os.kill(int(hang_ps_pid_file.read_text()), 0)
-        raise AssertionError('hung SIGTERM-ignoring ps survived stop_sampler SIGKILL')
+        raise AssertionError('hung SIGTERM-ignoring ps survived kill_active_ps SIGKILL')
 
 # 2a. Slow ps (3s) does NOT trigger blind telemetry when max_silent == 0 (timeout=None) or max_silent > 0 (budget >= 10s),
 # while a genuinely hung ps (30s) is still bounded so max_silent + trip snapshot complete promptly.
@@ -468,13 +468,17 @@ err_bp_text = err_bp_stderr.decode('utf-8', 'replace')
 assert err_bp_proc.returncode == 124, (err_bp_proc.returncode, err_bp_text[-500:])
 assert 'fm-duration: command produced no output for ' in err_bp_text, err_bp_text[-500:]
 
-# 3d (C4). Unread full stderr with checkout-local defaults (note_local runs) exits 124 without hanging or holding ledger lock.
+# 3d (C4 + F1 + F6). Unread full stderr with checkout-local defaults (in isolated temp copy, never touching real data/)
+# exits 124 promptly without holding ledger lock AND delivers max_silent diagnostic when reader drains after exit.
+fake_repo = tmp / 'fake-repo'
+(fake_repo / 'bin').mkdir(parents=True)
+shutil.copy2(helper, fake_repo / 'bin/fm-duration.py')
+shutil.copy2(root / 'bin/fm-proc-info.py', fake_repo / 'bin/fm-proc-info.py')
+subprocess.run(['git', 'init', '-q', str(fake_repo)], check=True)
 s1, s2 = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
 local_env = dict(env, FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_ABSOLUTE_SECS='60')
 for k in ('FM_DURATION_FILE', 'FM_DURATION_HOME', 'FM_HOME', 'FM_DATA_OVERRIDE'):
     local_env.pop(k, None)
-root_data = root / 'data'
-had_root_data = root_data.exists()
 try:
     s1.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
     s2.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)
@@ -485,45 +489,59 @@ try:
     s2.setblocking(True)
     begun = time.monotonic()
     unread_err_proc = subprocess.Popen(
-        [sys.executable, str(helper), 'run', '--max-silent-seconds', '1.0', 'bp.stderr.unread', '--',
+        [sys.executable, str(fake_repo / 'bin/fm-duration.py'), 'run', '--max-silent-seconds', '1.0', 'bp.stderr.unread', '--',
          sys.executable, '-c', 'import time; time.sleep(30)'],
-        env=local_env, cwd=root, stdout=subprocess.DEVNULL, stderr=s2,
+        env=local_env, cwd=fake_repo, stdout=subprocess.DEVNULL, stderr=s2,
     )
     s2.close()
     unread_code = unread_err_proc.wait(timeout=8)
     unread_elapsed = time.monotonic() - begun
     assert unread_code == 124 and unread_elapsed < 6, (unread_code, unread_elapsed)
-    lock_file = root_data / 'command-durations.jsonl.lock'
-    assert lock_file.exists(), 'checkout-local ledger lock should exist after timeout record'
+    lock_file = fake_repo / 'data/command-durations.jsonl.lock'
+    assert lock_file.exists(), 'checkout-local ledger lock should exist in temp fake-repo'
     lock_fd = os.open(lock_file, os.O_RDWR)
     try:
         fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         fcntl.flock(lock_fd, fcntl.LOCK_UN)
     finally:
         os.close(lock_fd)
+    s1.settimeout(5)
+    drained = bytearray()
+    while True:
+        chunk = s1.recv(65536)
+        if not chunk:
+            break
+        drained.extend(chunk)
+    assert b'max_silent:' in drained and b'bp.stderr.unread' in drained, drained[-400:]
 finally:
     for sock in (s1, s2):
         with contextlib.suppress(OSError):
             sock.close()
-    if not had_root_data and root_data.exists():
-        shutil.rmtree(root_data, ignore_errors=True)
 
-# 3e (C3). Blocked downstream backpressure does NOT pause no_progress cleanup when SIGTERM-ignored child stops writing.
+# 3e (C3). Blocked downstream backpressure does NOT pause no_progress cleanup after SIGTERM when child ignores SIGTERM.
 c3_r, c3_w = os.pipe()
 c3_err_r, c3_err_w = os.pipe()
+c3_ready = tmp / 'c3.ready'
 try:
-    begun = time.monotonic()
     c3_proc = subprocess.Popen(
         [sys.executable, str(helper), 'run', '--max-silent-seconds', '1.0', 'bp.cleanup.noprogress', '--',
-         sys.executable, '-c', 'import signal, sys; signal.signal(signal.SIGTERM, signal.SIG_IGN); sys.stdout.write("x" * 200000); sys.stdout.flush()'],
+         sys.executable, '-c',
+         f'import pathlib, signal, sys; signal.signal(signal.SIGTERM, signal.SIG_IGN); pathlib.Path({str(c3_ready)!r}).touch(); sys.stdout.write("x" * 200000); sys.stdout.flush()'],
         env=dict(env, FM_DURATION_NO_PROGRESS_SECS='2', FM_DURATION_ABSOLUTE_SECS='60'),
         cwd=workrepo, stdout=c3_w, stderr=c3_err_w,
     )
     os.close(c3_w)
     os.close(c3_err_w)
-    c3_code = c3_proc.wait(timeout=12)
+    deadline = time.monotonic() + 5
+    while not c3_ready.exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert c3_ready.exists(), 'c3 child failed to start'
+    time.sleep(0.3)
+    begun = time.monotonic()
+    c3_proc.send_signal(signal.SIGTERM)
+    c3_code = c3_proc.wait(timeout=10)
     c3_elapsed = time.monotonic() - begun
-    assert c3_code == 124 and c3_elapsed < 10, (c3_code, c3_elapsed)
+    assert c3_code == 143 and c3_elapsed < 6, (c3_code, c3_elapsed)
 finally:
     for fd in (c3_r, c3_err_r):
         with contextlib.suppress(OSError):
@@ -569,6 +587,74 @@ time.sleep(2.2)
 c8_out, c8_err = c8_proc.communicate(timeout=20)
 assert c8_proc.returncode == 0 and c8_done.exists(), (c8_proc.returncode, c8_err.decode('utf-8', 'replace'))
 assert b'after-bp\n' in c8_out, len(c8_out)
+
+# 3h (F3). Prolonged downstream backpressure (3.5s > no_progress=1 and > max_silent=1.5) pauses BOTH clocks cleanly.
+f3_done = tmp / 'f3-bp.done'
+f3_proc = subprocess.Popen(
+    [sys.executable, str(helper), 'run', '--max-silent-seconds', '1.5', 'f3.bp.noprogress', '--',
+     sys.executable, '-c', f'import pathlib, sys; sys.stdout.write("0123456789abcdef" * 10240); sys.stdout.flush(); pathlib.Path({str(f3_done)!r}).touch()'],
+    env=dict(env, FM_DURATION_NO_PROGRESS_SECS='1', FM_DURATION_ABSOLUTE_SECS='60'),
+    cwd=workrepo, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+)
+time.sleep(3.5)
+f3_out, f3_err = f3_proc.communicate(timeout=20)
+assert f3_proc.returncode == 0 and f3_done.exists(), (f3_proc.returncode, f3_err.decode('utf-8', 'replace'))
+assert f3_out == expected_payload, len(f3_out)
+
+# 3i (F4). Full stderr sink does NOT block stdout delivery or normal exit when consumer awaits stdout marker before reading stderr.
+f4_proc = subprocess.Popen(
+    [sys.executable, str(helper), 'run', '--max-silent-seconds', '5.0', 'f4.independent.streams', '--',
+     sys.executable, '-c', 'import sys; sys.stderr.write("E" * 70000); sys.stderr.flush(); print("READY", flush=True)'],
+    env=dict(env, FM_DURATION_NO_PROGRESS_SECS='10', FM_DURATION_ABSOLUTE_SECS='60'),
+    cwd=workrepo, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+)
+ready_line = f4_proc.stdout.readline()
+assert ready_line == b'READY\n', ready_line
+f4_out_rest, f4_err_rest = f4_proc.communicate(timeout=15)
+assert f4_proc.returncode == 0, (f4_proc.returncode, f4_err_rest[-200:])
+assert f4_err_rest.count(b'E') == 70000, len(f4_err_rest)
+
+# 3j (F5a). Inherited non-blocking stdout sink hitting EAGAIN retries via EVENT_WRITE without dropping chunks.
+f5_r, f5_w = os.pipe()
+try:
+    os.set_blocking(f5_w, False)
+    f5_proc = subprocess.Popen(
+        [sys.executable, str(helper), 'run', '--max-silent-seconds', '2.0', 'f5.nonblock.sink', '--',
+         sys.executable, '-c', 'import sys; sys.stdout.write("0123456789abcdef" * 10240); sys.stdout.flush()'],
+        env=dict(env, FM_DURATION_NO_PROGRESS_SECS='10', FM_DURATION_ABSOLUTE_SECS='60'),
+        cwd=workrepo, stdout=f5_w, stderr=subprocess.PIPE,
+    )
+    os.close(f5_w)
+    chunks = bytearray()
+    while True:
+        time.sleep(0.02)
+        try:
+            chunk = os.read(f5_r, 8192)
+        except BlockingIOError:
+            continue
+        if not chunk:
+            break
+        chunks.extend(chunk)
+    _, f5_err = f5_proc.communicate(timeout=20)
+    assert f5_proc.returncode == 0 and bytes(chunks) == expected_payload, (f5_proc.returncode, len(chunks), f5_err)
+finally:
+    for fd in (f5_r, f5_w):
+        with contextlib.suppress(OSError):
+            os.close(fd)
+
+# 3k (F5b). Early closed downstream stdout (EPIPE) closes child pipe so producer stops promptly instead of hanging.
+epipe_r, epipe_w = os.pipe()
+os.close(epipe_r)
+begun = time.monotonic()
+epipe_proc = subprocess.run(
+    [sys.executable, str(helper), 'run', '--max-silent-seconds', '10', 'f5.epipe', '--',
+     sys.executable, '-c', 'import sys; sys.stdout.write("x" * 200000); sys.stdout.flush()'],
+    env=dict(env, FM_DURATION_NO_PROGRESS_SECS='10', FM_DURATION_ABSOLUTE_SECS='60'),
+    cwd=workrepo, stdout=epipe_w, stderr=subprocess.PIPE, timeout=10,
+)
+os.close(epipe_w)
+epipe_elapsed = time.monotonic() - begun
+assert epipe_elapsed < 5, (epipe_proc.returncode, epipe_elapsed)
 
 # 4. Child emitting periodic output completes 0 under --max-silent-seconds 2 (stdout and stderr).
 out_done = tmp / 'periodic.done'

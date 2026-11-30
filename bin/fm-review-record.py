@@ -348,10 +348,19 @@ def state_dir(home):
     return state
 
 
+def resolve_hint_dir(raw):
+    if os.path.isabs(raw):
+        return raw
+    base, leaf = os.path.split(raw)
+    if leaf in ("", ".", ".."):
+        return os.path.realpath(raw)
+    return os.path.join(os.path.realpath(base or "."), leaf)
+
+
 def return_hint(state):
     parts = ["env"]
     raw_home = os.environ.get("FM_HOME")
-    home = (raw_home if os.path.isabs(raw_home) else os.path.abspath(raw_home)) if raw_home else str(state.parent)
+    home = resolve_hint_dir(raw_home) if raw_home else str(state.parent)
     for var in ("FM_ROOT_OVERRIDE", "FM_STATE_OVERRIDE", "FM_DATA_OVERRIDE", "FM_CONFIG_OVERRIDE"):
         if not os.environ.get(var):
             parts.extend(["-u", var])
@@ -359,8 +368,7 @@ def return_hint(state):
     for var in ("FM_STATE_OVERRIDE", "FM_DATA_OVERRIDE", "FM_CONFIG_OVERRIDE", "FM_ROOT_OVERRIDE"):
         value = os.environ.get(var)
         if value:
-            resolved = value if os.path.isabs(value) else os.path.abspath(value)
-            parts.append(f"{var}={shlex.quote(resolved)}")
+            parts.append(f"{var}={shlex.quote(resolve_hint_dir(value))}")
     parts.append(shlex.quote(str(BIN / "fm-afk-return.sh")))
     return " ".join(parts)
 

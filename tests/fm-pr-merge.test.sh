@@ -694,6 +694,13 @@ test_captain_word_refused_while_away() {
         > "$case_dir/out-rel-override" 2>&1 || rc=$?
       expect_code 2 "$rc" "captain-word with relative FM_DATA_OVERRIDE must refuse under an away record"
       assert_grep "FM_DATA_OVERRIDE=$case_dir/rel-data " "$case_dir/out-rel-override" "away refusal resolves relative transient overrides against caller cwd"
+      mkdir -p "$case_dir/sub/work"
+      ln -s sub/work "$case_dir/link"
+      rc=0
+      (cd "$case_dir" && env -u FM_STATE_OVERRIDE -u FM_CONFIG_OVERRIDE -u FM_ROOT_OVERRIDE FM_HOME="$case_dir/home" FM_DATA_OVERRIDE="link/../target-data" "$ROOT/bin/fm-review-record.py" captain-word --pr "$url" --head "$head" --words 'merge PR 9 when green') \
+        > "$case_dir/out-symlink-override" 2>&1 || rc=$?
+      expect_code 2 "$rc" "captain-word with symlinked relative FM_DATA_OVERRIDE must refuse under an away record"
+      assert_grep "FM_DATA_OVERRIDE=$case_dir/sub/target-data " "$case_dir/out-symlink-override" "away refusal resolves symlink traversal against real OS target"
       [ ! -e "$case_dir/state/review-records.jsonl" ] || fail "an away refusal must not append a captain-word"
     else
       expect_code 0 "$rc" "captain-word must record under posture $posture: $(cat "$case_dir/out")"
