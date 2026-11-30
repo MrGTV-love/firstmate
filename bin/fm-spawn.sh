@@ -9200,7 +9200,7 @@ fi
 # shellcheck disable=SC2016 # The destination shell expands this function.
 IFS= read -r -d '' GIT_HOOKS_LAUNCH_FUNCTION <<'SH' || true
 fm_launch_git_hooks() {
-  fm_hooks=$1 fm_rows=$2 fm_carrier=$3 fm_dsh=${4-}
+  fm_hooks=$1 fm_rows=$2 fm_carrier=$3 fm_dsh=${4-} fm_stage=${5-}
   if [ -n "$fm_dsh" ]; then
     fm_rows="$fm_rows 'maintenance.pack-refs.enabled'='false'"
   fi
@@ -9235,7 +9235,15 @@ fm_launch_git_hooks() {
   esac
   fm_i=0 fm_out=0
   while [ "$fm_i" -lt "$fm_count" ]; do
-    eval "fm_key=\${GIT_CONFIG_KEY_$fm_i-} fm_value=\${GIT_CONFIG_VALUE_$fm_i-}"
+    eval "fm_has_key=\${GIT_CONFIG_KEY_$fm_i+1} fm_key=\${GIT_CONFIG_KEY_$fm_i-} fm_has_val=\${GIT_CONFIG_VALUE_$fm_i+1} fm_value=\${GIT_CONFIG_VALUE_$fm_i-}"
+    if [ "$fm_stage" = inner ] && [ -z "$fm_has_key" ] && [ -z "$fm_has_val" ]; then
+      fm_i=$((fm_i + 1))
+      continue
+    fi
+    if [ -z "$fm_key" ] || [ -z "$fm_has_val" ]; then
+      fm_reason="fm-spawn: this pane's GIT_CONFIG_KEY_$fm_i/GIT_CONFIG_VALUE_$fm_i pair is incomplete; refusing to launch a worker without the task Git hooks"
+      return 1
+    fi
     if { [ "$fm_key" != core.hooksPath ] || [ "$fm_value" != "$fm_hooks" ]; } && [ "$fm_key" != maintenance.pack-refs.enabled ]; then
       if [ "$fm_i" -ne "$fm_out" ]; then
         export "GIT_CONFIG_KEY_$fm_out=$fm_key" "GIT_CONFIG_VALUE_$fm_out=$fm_value"
@@ -9245,6 +9253,7 @@ fm_launch_git_hooks() {
     fm_i=$((fm_i + 1))
   done
   if [ "$fm_dsh" = inner ]; then
+    fm_numbered=
     fm_i=0
     while [ "$fm_i" -lt "$fm_out" ]; do
       eval "fm_key=\${GIT_CONFIG_KEY_$fm_i-} fm_value=\${GIT_CONFIG_VALUE_$fm_i-}"
@@ -9253,10 +9262,11 @@ fm_launch_git_hooks() {
         fm_key=${fm_key%x}
         fm_value=$(printf '%sx' "$fm_value" | sed "s/'/'\\\\''/g")
         fm_value=${fm_value%x}
-        fm_gcp="${fm_gcp:+$fm_gcp }'$fm_key'='$fm_value'"
+        fm_numbered="${fm_numbered:+$fm_numbered }'$fm_key'='$fm_value'"
       fi
       fm_i=$((fm_i + 1))
     done
+    fm_gcp="${fm_numbered:+$fm_numbered${fm_gcp:+ }}$fm_gcp"
     fm_out=0
   elif [ -z "$fm_dsh" ]; then
     export "GIT_CONFIG_KEY_$fm_out=maintenance.pack-refs.enabled" "GIT_CONFIG_VALUE_$fm_out=false"
@@ -9335,15 +9345,15 @@ esac
 GIT_HOOKS_VERDICT_REFUSED="$TASK_TMP/git-hooks-refused.$SPAWN_GEN"
 GIT_HOOKS_VERDICT_ADMITTED="$TASK_TMP/git-hooks-admitted.$SPAWN_GEN"
 git_hooks_guard() {
-  local unset_vars='unset fm_hooks fm_rows fm_carrier fm_dsh fm_gcp fm_old fm_count fm_i fm_out fm_key fm_value fm_new fm_cm fm_pp fm_ok fm_mode fm_reason; unset -f fm_launch_git_hooks'
+  local unset_vars='unset fm_hooks fm_rows fm_carrier fm_dsh fm_stage fm_gcp fm_old fm_count fm_i fm_out fm_has_key fm_has_val fm_key fm_value fm_numbered fm_new fm_cm fm_pp fm_ok fm_mode fm_reason; unset -f fm_launch_git_hooks'
   local admitted=: dsh_mode=
   [ -z "$GIT_HOOKS_DSH" ] || dsh_mode=$1
   # shellcheck disable=SC2016 # The destination shell expands these references.
   [ "$1" != inner ] || admitted='{ printf "%s\n" "$fm_mode" > '"$(shell_quote "$GIT_HOOKS_VERDICT_ADMITTED")"'; } 2>/dev/null || :'
   # shellcheck disable=SC2016 # The destination shell expands these references.
-  printf '%s\nfm_reason=\nif fm_launch_git_hooks %s %s %s %s; then\n%s\n%s\n%s\nelse\nprintf "%%s\\n" "$fm_reason" >&2\n{ printf "%%s\\n" "$fm_reason" > %s; } 2>/dev/null || :\n%s\nfalse\nfi\n' \
+  printf '%s\nfm_reason=\nif fm_launch_git_hooks %s %s %s %s %s; then\n%s\n%s\n%s\nelse\nprintf "%%s\\n" "$fm_reason" >&2\n{ printf "%%s\\n" "$fm_reason" > %s; } 2>/dev/null || :\n%s\nfalse\nfi\n' \
     "$GIT_HOOKS_LAUNCH_FUNCTION" "$(shell_quote "$GIT_HOOKS_DIR")" "$(shell_quote "$GIT_HOOKS_ROWS")" \
-    "$GIT_HOOKS_CARRIER" "$(shell_quote "$dsh_mode")" "$admitted" "$unset_vars" "$2" \
+    "$GIT_HOOKS_CARRIER" "$(shell_quote "$dsh_mode")" "$(shell_quote "$1")" "$admitted" "$unset_vars" "$2" \
     "$(shell_quote "$GIT_HOOKS_VERDICT_REFUSED")" "$unset_vars"
 }
 # A launch the selector refused leaves a bare shell in the endpoint. Wait,

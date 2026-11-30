@@ -764,7 +764,13 @@ test_key_write_is_idempotent_and_touches_only_the_key() {
   sum_after=$(cksum < "$clone/.git/config")
   assert_equals "$sum_before" "$sum_after" "a second run changed a byte of .git/config"
   assert_equals 1 "$(git -C "$clone" config --local --get-all maintenance.pack-refs.enabled | wc -l | tr -d ' ')" "the key is present more than once"
-  pass "a second run leaves .git/config byte-identical, and only the key is added"
+  # A bare boolean `enabled` after `enabled = false` makes Git evaluate true while untyped --get-all ends in an empty line; sync must replace it.
+  printf '\tenabled\n' >> "$clone/.git/config"
+  assert_equals true "$(git -C "$clone" config --local --type=bool --get maintenance.pack-refs.enabled)" "fixture bare enabled did not turn the key true"
+  run_sync "$home" kidem >/dev/null
+  assert_equals false "$(git -C "$clone" config --local --type=bool --get maintenance.pack-refs.enabled)" "a bare boolean enabled after false was not replaced"
+  assert_equals 1 "$(git -C "$clone" config --local --type=bool --get-all maintenance.pack-refs.enabled | wc -l | tr -d ' ')" "replacing bare boolean enabled left more than one entry"
+  pass "a second run leaves .git/config byte-identical, only the key is added, and a trailing bare boolean enabled is replaced"
 }
 
 test_single_name_form_writes_the_key_and_a_non_root_is_untouched() {

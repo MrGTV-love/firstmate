@@ -1354,6 +1354,23 @@ def cmd_train(home, repo_filter=None, prs_csv=None, max_members=5,
                 run(["git", "-C", worktree, "update-ref", "-d", f"refs/heads/{branch}", expected_oid], timeout=GIT_TIMEOUT)
             elif run(["git", "-C", worktree, "show-ref", "--verify", "--quiet", f"refs/heads/{branch}"], timeout=GIT_TIMEOUT).returncode == 0:
                 run(["git", "-C", worktree, "branch", "-D", branch], timeout=GIT_TIMEOUT)
+            project_name = first_meta.get("project") or ""
+            if not project_name:
+                common = run(["git", "-C", worktree, "rev-parse", "--git-common-dir"], timeout=GIT_TIMEOUT)
+                common_path = (Path(worktree) / common.stdout.strip()).resolve() if common.returncode == 0 and common.stdout.strip() else None
+                projects_root = (home.home / "projects").resolve()
+                if common_path and common_path.name == ".git" and common_path.parent.parent == projects_root:
+                    project_name = common_path.parent.name
+                else:
+                    project_name = repo
+            run(
+                [
+                    "bash", "-c", '. "$1" && fm_restore_branch_ref_dirs "$2" "$3" "$4"',
+                    "fm-landing-loop", str(BIN / "fm-branch-ref-dirs-lib.sh"), worktree, project_name, branch,
+                ],
+                home=home,
+                timeout=DEFAULT_CMD_TIMEOUT,
+            )
 
         co = run(["git", "-C", worktree, "checkout", "-b", branch, base_tip], timeout=GIT_TIMEOUT)
         if co.returncode != 0:

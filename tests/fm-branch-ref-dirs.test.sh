@@ -181,6 +181,15 @@ test_a_linked_worktree_restores_in_the_shared_git_dir() {
   pass "called from a linked worktree, the helper restores the shared clone's folders"
 }
 
+test_an_exported_cdpath_never_prevents_restoration() {
+  new_clone "branch=fm/"
+  assert_equals .git "$(git -C "$CLONE" rev-parse --git-common-dir)" "fixture did not produce a relative git-common-dir"
+  CDPATH=".:$TMP_ROOT" FM_DATA_OVERRIDE="$DATA_DIR" fm_restore_branch_ref_dirs "$CLONE" proj
+  [ -d "$CLONE/.git/refs/heads/fm" ] || fail "an exported CDPATH prevented refs/heads/fm restoration"
+  [ -d "$CLONE/.git/logs/refs/heads/fm" ] || fail "an exported CDPATH prevented logs/refs/heads/fm restoration"
+  pass "an exported CDPATH never prevents folder restoration on a relative git-common-dir"
+}
+
 test_several_segment_prefix_is_made_component_by_component
 test_the_default_prefix_is_used_when_nothing_is_registered
 test_an_empty_or_unsafe_prefix_restores_nothing
@@ -190,3 +199,4 @@ test_links_and_files_at_any_component_are_never_followed_or_replaced
 test_a_link_at_refs_heads_itself_is_left_alone
 test_existing_folders_and_a_concurrent_mkdir_change_nothing
 test_a_linked_worktree_restores_in_the_shared_git_dir
+test_an_exported_cdpath_never_prevents_restoration

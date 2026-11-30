@@ -555,7 +555,7 @@ test_dsh_launch_survives_the_dsh_credential_scrub() {
     make_dsh_case "scrub-$kind" "$id"
     if [ "$kind" = scout-allowlist ]; then
       # The allowlist route: /bin/sh -c with exactly the listed names; the carrier still runs inside it.
-      printf '%s\n' DEEPSEEK_API_KEY GIT_CONFIG_GLOBAL > "$HOME_DIR/config/launch-env-allowlist"
+      printf '%s\n' DEEPSEEK_API_KEY GIT_CONFIG_GLOBAL GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 > "$HOME_DIR/config/launch-env-allowlist"
     fi
     if [ "$kind" != ship ]; then
       out=$(run_dsh_spawn "$id" --model "$DSH_MODEL" --scout) || fail "dsh scout spawn failed: $out"
@@ -567,6 +567,10 @@ test_dsh_launch_survives_the_dsh_credential_scrub() {
       log="$CASE_DIR/dsh-$variant.log"
       if [ "$variant" = plain ]; then
         run_recorded_launch "$log" DEEPSEEK_API_KEY=fake-deepseek-sentinel || fail "$kind: the recorded dsh launch failed"
+      elif [ "$kind" = scout-allowlist ]; then
+        run_recorded_launch "$log" DEEPSEEK_API_KEY=fake-deepseek-sentinel \
+          GIT_CONFIG_PARAMETERS="'http.sslVerify'='true'" \
+          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.sslVerify GIT_CONFIG_VALUE_0=false || fail "$kind: the recorded dsh allowlist precedence launch failed"
       else
         run_recorded_launch "$log" DEEPSEEK_API_KEY=fake-deepseek-sentinel \
           GIT_CONFIG_COUNT=3 GIT_CONFIG_KEY_0=fetch.prune GIT_CONFIG_VALUE_0=false \
@@ -579,7 +583,10 @@ test_dsh_launch_survives_the_dsh_credential_scrub() {
       assert_equals false "$values" "dsh $kind ($variant): the scrubbed environment does not hold exactly one maintenance.pack-refs.enabled=false"
       python3 -I -c 'import sys; sys.exit(0 if b"GIT_CONFIG_PARAMETERS=" in open(sys.argv[1], "rb").read() and b"hook.fm-scan-commit.event" in open(sys.argv[1], "rb").read() else 1)' "$log.env0.scrubbed" \
         || fail "dsh $kind ($variant): the task Git hook rows did not survive dsh's scrub"
-      if [ "$variant" = pane-entry ] && [ "$kind" != scout-allowlist ]; then
+      if [ "$variant" = pane-entry ] && [ "$kind" = scout-allowlist ]; then
+        assert_equals "'true'" "$(git_config_value_in_env "$log.env0.scrubbed" "$probe" http.sslVerify)" \
+          "dsh allowlist: converting numbered entries reversed GIT_CONFIG_PARAMETERS precedence over GIT_CONFIG_KEY_0"
+      elif [ "$variant" = pane-entry ]; then
         assert_equals "'it\\'s a \"test\" \\\\ \$HOME'" "$(git_config_value_in_env "$log.env0.scrubbed" "$probe" probe.quote)" \
           "dsh $kind: a pane entry with quotes, spaces and a backslash was altered on its way into a parameter row"
         assert_equals "'ends with a newline\\n'" "$(git_config_value_in_env "$log.env0.scrubbed" "$probe" probe.tail)" \

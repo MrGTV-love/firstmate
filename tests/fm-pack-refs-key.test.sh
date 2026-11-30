@@ -106,6 +106,8 @@ prepare_trigger() {
       setup_quiet git -C "$clone" fetch -q origin
       ;;
     rebase)
+      printf 'a\n' > "$wt/f"; git -C "$wt" add f
+      setup_quiet git -C "$wt" commit -q -m work
       git -C "$pusher" commit -q --allow-empty -m advanced
       git -C "$pusher" push -q origin main
       setup_quiet git -C "$clone" fetch -q origin
@@ -114,18 +116,17 @@ prepare_trigger() {
 }
 
 run_trigger() {  # <name> <clone> <wt> <trace>
-  local name=$1 clone=$2 wt=$3 trace=$4
+  local name=$1 wt=$3 trace=$4
   : > "$trace"
   case "$name" in
     commit) GIT_TRACE2_EVENT="$trace" git -C "$wt" commit -q -m second ;;
     amend) GIT_TRACE2_EVENT="$trace" git -C "$wt" commit -q --amend --no-edit --allow-empty ;;
-    fetch) GIT_TRACE2_EVENT="$trace" git -C "$clone" fetch -q origin ;;
+    fetch) GIT_TRACE2_EVENT="$trace" git -C "$wt" fetch -q origin ;;
     merge) GIT_TRACE2_EVENT="$trace" git -C "$wt" merge -q --ff-only origin/main ;;
-    # The producer measurement's rebase shape: a commit, then the rebase. On this git
-    # the rebase alone starts no maintenance run (the commit before it does), and the
-    # rebase then rewrites its own branch ref, which recreates its own one-file folder,
-    # so this trigger is told apart by the pack-refs child and by the loose refs left.
-    rebase) GIT_TRACE2_EVENT="$trace" sh -c 'git -C "$1" commit -q --allow-empty -m e && git -C "$1" rebase -q origin/main' sh "$wt" ;;
+    # The apply backend invokes git maintenance run --auto directly at the end of rebase,
+    # whereas Git 2.54's merge rebase backend invokes maintenance only when a commit or am
+    # runs, so rebase --apply exercises standalone git rebase from the linked worktree.
+    rebase) GIT_TRACE2_EVENT="$trace" git -C "$wt" rebase -q --apply origin/main ;;
   esac
 }
 
@@ -159,7 +160,7 @@ EOF
     has_maintenance_child "$trace" || fail "control $name: git started no maintenance run, so the case would pass vacuously"
     has_pack_refs_child "$trace" || fail "control $name: trace2 shows no git pack-refs child without the key"
     [ "$(loose_fm_refs "$clone")" -lt 20 ] || fail "control $name: the loose fm refs were not packed away without the key"
-    [ "$name" = rebase ] || assert_equals ABSENT "$(folder_state "$clone")" "control $name: the folder survived without the key"
+    assert_equals ABSENT "$(folder_state "$clone")" "control $name: the folder survived without the key"
   done
   pass "without the key each of commit, amend, fetch, merge --ff-only and rebase starts git pack-refs and removes refs/heads/fm (control)"
 }

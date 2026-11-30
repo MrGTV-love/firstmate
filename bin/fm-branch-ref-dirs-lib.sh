@@ -8,8 +8,9 @@
 # logs/refs/heads/<prefix>) once the last loose ref under it is deleted. A worker
 # whose confinement profile has no create grant for those folders then fails its
 # next commit with "unable to create directory for .../refs/heads/<prefix>/<branch>".
-# The two firstmate deletes that can empty the folder - the gone-upstream prune in
-# bin/fm-fleet-sync.sh and the task-branch deletes in bin/fm-teardown.sh - call this
+# The firstmate deletes that can empty the folder - the gone-upstream prune in
+# bin/fm-fleet-sync.sh, the task-branch deletes in bin/fm-teardown.sh, and the
+# train-build rollback in bin/fm-landing-loop.py - call this
 # helper right after the delete, whether or not the delete succeeded, so the
 # folders are back before any worker needs them.
 #
@@ -41,7 +42,7 @@ fm_branch_ref_dirs_parent() {
 
 fm_branch_ref_dirs_folder() {
   local name=$1 prefix script_dir
-  script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  script_dir=$(CDPATH='' cd -P -- "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
   prefix=$("$script_dir/fm-project-mode.sh" --branch-prefix "$name" 2>/dev/null) || return 1
   fm_branch_ref_dirs_parent "$prefix"
 }
@@ -86,7 +87,7 @@ fm_restore_branch_ref_dirs() {
   [ -n "$common" ] || return 0
   case "$common" in
     /*) ;;
-    *) common=$(cd "$dir" && cd "$common" && pwd -P) || return 0 ;;
+    *) common=$(CDPATH='' cd -P -- "$dir" && CDPATH='' cd -P -- "$common" && pwd -P) || return 0 ;;
   esac
   [ -z "$registered" ] || fm_branch_ref_dirs_make "$common" "$registered"
   [ -z "$deleted" ] || fm_branch_ref_dirs_make "$common" "$deleted"

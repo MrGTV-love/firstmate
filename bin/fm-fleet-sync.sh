@@ -262,9 +262,10 @@ fetch_with_packed_refs_lock_guard() {
 # value is already exactly "false". A different value, or several values, is replaced.
 # A failed write is reported on stdout and never stops the caller.
 ensure_pack_refs_key() {
-  local dir=$1 lbl=$2 current out
-  current=$(git -C "$dir" config --local --get-all maintenance.pack-refs.enabled 2>/dev/null) || current=
-  if [ "$current" != false ]; then
+  local dir=$1 lbl=$2 current false_one out
+  false_one=$(printf 'false\nx')
+  current=$(git -C "$dir" config --local --get-all maintenance.pack-refs.enabled 2>/dev/null && printf x) || current=
+  if [ "$current" != "$false_one" ]; then
     if ! out=$(git -C "$dir" config --local --replace-all maintenance.pack-refs.enabled false 2>&1); then
       echo "$lbl: warning: could not set maintenance.pack-refs.enabled=false: $(first_line "$out")"
       return 0

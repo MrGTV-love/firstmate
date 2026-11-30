@@ -402,8 +402,10 @@ JSON
     || fail "closes block must list PR 201"
   "$JQ_BIN" -r '.closes_block' <<<"$out" | grep -qx 'Train-member: https://github.com/example/repo/pull/202' \
     || fail "closes block must list PR 202"
-  # A member merge that fails mid-build must restore the original ref and drop the half-built branch.
+  # A member merge that fails mid-build must restore the original ref, drop the half-built branch,
+  # and restore refs/heads/fm even when the deleted train branch was the last loose fm/* ref.
   git -C "$wt" checkout -q main
+  git -C "$wt" pack-refs --all --prune
   mkdir -p "$dir/hooks"
   printf '#!/bin/sh\nexit 1\n' > "$dir/hooks/pre-merge-commit"
   chmod +x "$dir/hooks/pre-merge-commit"
@@ -413,13 +415,17 @@ JSON
   fi
   [ "$(git -C "$wt" symbolic-ref --short HEAD)" = main ] || fail "failed train --build must restore the original checked-out ref"
   ! git -C "$wt" show-ref --verify --quiet refs/heads/fm/train-batch-2 || fail "failed train --build must delete the half-built branch"
+  local wt_common
+  wt_common=$(CDPATH='' cd -P -- "$wt" && CDPATH='' cd -P -- "$(git -C "$wt" rev-parse --git-common-dir)" && pwd -P)
+  [ -d "$wt_common/refs/heads/fm" ] || fail "failed train --build branch -D rollback must restore refs/heads/fm"
   [ -z "$(git -C "$wt" status --porcelain)" ] || fail "failed train --build must leave the worktree clean"
   git -C "$wt" config --unset core.hooksPath
   PATH="$shim:$PATH" FM_HOME="$home" python3 "$LOOP" train --repo example/repo --prs 201,202 --worktree "$wt" --branch fm/train-batch-2 --build --json >/dev/null \
     || fail "train --build must succeed with the same branch name after a failed build"
   # A failing post-checkout hook exits 1 after git checkout -b creates and switches to the new branch;
-  # rollback must still restore original_ref and delete the newly created branch so retrying succeeds.
+  # rollback must still restore original_ref, delete the newly created branch, and keep refs/heads/fm.
   git -C "$wt" checkout -q main
+  git -C "$wt" pack-refs --all --prune
   mkdir -p "$dir/hooks-co"
   printf '#!/bin/sh\nexit 1\n' > "$dir/hooks-co/post-checkout"
   chmod +x "$dir/hooks-co/post-checkout"
@@ -430,6 +436,7 @@ JSON
   git -C "$wt" config --unset core.hooksPath
   [ "$(git -C "$wt" symbolic-ref --short HEAD)" = main ] || fail "failed post-checkout must restore the original checked-out ref"
   ! git -C "$wt" show-ref --verify --quiet refs/heads/fm/train-batch-3 || fail "failed post-checkout must delete the newly created branch"
+  [ -d "$wt_common/refs/heads/fm" ] || fail "failed post-checkout update-ref -d rollback must restore refs/heads/fm"
   PATH="$shim:$PATH" FM_HOME="$home" python3 "$LOOP" train --repo example/repo --prs 201,202 --worktree "$wt" --branch fm/train-batch-3 --build --json >/dev/null \
     || fail "train --build must succeed with the same branch name after post-checkout hook rollback"
   # If restoring original_ref itself fails (e.g. a failing post-checkout hook left an untracked

@@ -860,7 +860,14 @@ test_allowlist_route_carries_the_key_and_a_commit_leaves_the_folder() {
   err=$(replay "$dir" pk-allow /bin/bash "$(pane_path "$dir")")
   assert_pack_key_route "$dir" pk-allow "allowlist route" no numbered
   assert_pack_commit_leaves_folder "$dir" pk-allow "allowlist route"
-  pass "the allowlist route carries one maintenance.pack-refs.enabled=false entry, and its commit leaves refs/heads/fm"
+  # Keeping GIT_CONFIG_COUNT and slot 0 without outer-appended slots 1.. must compact cleanly in inner and launch.
+  dir=$(CASE_ALLOWLIST='GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 GIT_CONFIG_GLOBAL' pack_case pk-allow-slot0 codex) || exit 1
+  err=$(replay "$dir" pk-allow-slot0 /bin/bash "$(pane_path "$dir")" \
+    GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=user.name GIT_CONFIG_VALUE_0='Al Ice')
+  assert_pack_key_route "$dir" pk-allow-slot0 "allowlist slot-0 route" no numbered
+  assert_equals "Al Ice" "$(route_entries "$dir" pk-allow-slot0 user.name)" "allowlist slot-0 route: kept GIT_CONFIG_KEY_0 was lost"
+  assert_pack_commit_leaves_folder "$dir" pk-allow-slot0 "allowlist slot-0 route"
+  pass "the allowlist route carries one maintenance.pack-refs.enabled=false entry (including when GIT_CONFIG_COUNT and slot 0 are allowlisted), and its commit leaves refs/heads/fm"
 }
 
 test_seatbelt_routes_carry_the_key_in_the_staged_text() {
