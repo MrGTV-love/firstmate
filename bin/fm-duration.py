@@ -24,6 +24,10 @@ The admission owner re-executes this runner once with an internal argument that
 this runner consumes, so only that measured child skips requeueing; the wrapped
 client and its descendants receive no exemption. Reattachments without fresh
 inputs and responses are unchanged. A missing admission source never reads as an empty host.
+run and keep-going export NM_AUTHOR_MODELS to the command as a JSON array: any
+inherited value merged with the FM_TASK_ID task's ship models (current meta,
+launch-models history and relaunch prior), so no-mistakes selects a reviewer
+family independent of the ship author; with neither, it is left unchanged.
 
 keep-going is the record-free operational command runner: its only automatic
 stop is INACTIVITY_SECONDS without output or cumulative process-tree CPU growth.
