@@ -719,6 +719,7 @@ class Collector:
         # (all committed pages in the main file) is read as immutable.
         no_side_files = not any(Path(str(database) + side).exists() for side in ("-wal", "-shm"))
         uri = database.as_uri() + ("?mode=ro&immutable=1" if no_side_files else "?mode=ro")
+        # measured: value=2 date=2026-11-30 host=Mac-Studio.local margin=42.6x (10 live state.sqlite mode=ro schema and repos reads: p50 0.426 ms, slowest 47.0 ms)
         with sqlite3.connect(uri, uri=True, timeout=2) as db:
             db.row_factory = sqlite3.Row
             step_cols = {c[1] for c in db.execute("PRAGMA table_info(step_results)")}
