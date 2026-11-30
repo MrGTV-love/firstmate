@@ -1210,7 +1210,7 @@ assert rows(origins, 'open_pr'), 'healthy GitHub peers still reconcile'
 for path in (broken_repo, broken_config):
     shutil.rmtree(path)
 
-# A status with no metadata must be readable; symbolic-link statuses stay excluded.
+# A status with no metadata must be readable and must not be a symbolic link.
 unreadable = home / 'state/unreadable.status'
 unreadable.write_text(f'needs-decision [at={hours(1)}] [key=bad]: unreadable\n')
 unreadable.chmod(0)
@@ -1225,8 +1225,6 @@ cut_report = ledger()
 assert cut_report['complete'] and not rows(cut_report, 'coverage'), cut_report
 assert 'cut:cut' in rows(cut_report, 'unanswered_question'), cut_report
 cut.unlink()
-(home / 'state/symlink.status').symlink_to(home / 'state/asker.status')
-assert ledger()['complete'], 'symlink status exclusion is not coverage failure'
 state_mode = (home / 'state').stat().st_mode & 0o777
 (home / 'state').chmod(0o300)
 try:

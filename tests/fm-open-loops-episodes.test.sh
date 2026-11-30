@@ -5,6 +5,198 @@
 set -eu
 # shellcheck source=tests/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+test_status_retirement() {
+  local tmp
+  tmp=$(fm_test_tmproot fm-open-loops-status-retirement)
+  python3 - "$ROOT" "$tmp" <<'PY'
+import json, os, shutil, stat, subprocess, sys
+from pathlib import Path
+
+root, world = map(Path, sys.argv[1:])
+code, home, fake = world / 'code', world / 'home', world / 'fakebin'
+shutil.copytree(root / 'bin', code)
+for path in (fake, *(home / name for name in ('state', 'config', 'data', 'projects', 'user', 'worktree'))):
+    path.mkdir(parents=True)
+state = home / 'state'
+log = 'needs-decision [at=1783814400] [key=choice]: choose rollout order\n'
+failures = []
+env = {'PATH': f'{fake}:{os.environ["PATH"]}', 'FM_HOME': str(home), 'FM_ROOT_OVERRIDE': str(home),
+       'HOME': str(home / 'user'), 'NM_HOME': str(home / 'nm'), 'FM_DURATION_FILE': 'off',
+       'FM_CREW_STATE_NO_FORGE': '1', 'FM_OPEN_LOOPS_NOW': '1783821600',
+       'GIT_CONFIG_NOSYSTEM': '1', 'GIT_CONFIG_GLOBAL': '/dev/null'}
+
+def script(path, body):
+    path.write_text(body)
+    path.chmod(0o755)
+
+def run(*args, **options):
+    return subprocess.run(args, env=dict(env, **options), cwd=home, timeout=60, check=True,
+                          text=True, capture_output=True).stdout.strip()
+
+def observe(label, expected_complete, *, questions=(), evidence='', command=None, **options):
+    report = json.loads(run(*(command or (code / 'fm-open-loops.sh', '--json')), **options))
+    actual_questions = sorted(r['subject'] for r in report['rows'] if r['category'] == 'unanswered_question')
+    coverage = [r['evidence'] for r in report['rows'] if r['subject'] == 'ledger degraded']
+    ok = (report['complete'] == expected_complete and len(coverage) == int(not expected_complete)
+          and actual_questions == list(questions) and (not evidence or evidence in coverage[0]))
+    print(f'{"PASS" if ok else "FAIL"}: {label}: complete={report["complete"]}, '
+          f'questions={actual_questions}, degraded={coverage}', flush=True)
+    if not ok:
+        failures.append(label)
+
+script(fake / 'no-mistakes', '#!/bin/sh\nexit 1\n')
+script(fake / 'gh', '#!/bin/sh\nexit 1\n')
+snapshot = code / 'fm-fleet-snapshot.sh'
+snapshot.rename(code / 'fixture-fleet-snapshot.sh')
+script(snapshot, '''#!/usr/bin/env bash
+set -e
+out=$(bash "${BASH_SOURCE[0]%/*}/fixture-fleet-snapshot.sh" "$@")
+if [ "${REMOVE_AFTER_LISTING:-}" = 1 ]; then
+  test -f "$FM_HOME/state/closed.status"
+  rm -- "$FM_HOME/state/closed.status"
+fi
+if [ "${FINISH_CLOSE_AFTER_SNAPSHOT:-}" = 1 ] && [ "$1" = --home-input ]; then
+  rm -- "$FM_HOME/state/closing.meta"
+  mv -- "$FM_HOME/data/finished-backlog.md" "$FM_HOME/data/backlog.md"
+  rm -- "$FM_HOME/state/closing.backlog-close"
+fi
+printf '%s\\n' "$out"
+''')
+script(fake / 'perl', '#!/usr/bin/env python3\n' + f'PERL = {shutil.which("perl")!r}\n' + r'''
+import os, sys
+from pathlib import Path
+mode = os.environ.get('STATUS_READ_FAULT')
+if mode and sys.argv[-2:-1] == ['--whole-with-identity']:
+    path = Path(sys.argv[-6])
+    if path.parent == Path(os.environ['FM_HOME']) / 'state':
+        if mode == 'remove':
+            path.unlink()
+        else:
+            sys.stderr.write('injected status read error\n')
+            sys.exit(1)
+os.execv(PERL, [PERL, *sys.argv[1:]])
+''')
+backlog = home / 'data/backlog.md'
+backlog.write_text('## In flight\n- [ ] live - Active (repo: fixture) (kind: ship)\n\n'
+                   '## Done\n- [x] closed - Retired (repo: fixture) (kind: ship) (done 2026-07-11)\n')
+observe('closed status absent before listing', True)
+closed = state / 'closed.status'
+closed.write_text(log)
+observe('closed status removed after listing', True, REMOVE_AFTER_LISTING='1')
+assert not closed.exists()
+live = state / 'live.status'
+live.write_text(log)
+observe('regular live status supplies its open question', True, questions=['live:choice'])
+live.unlink()
+observe('removed live status cannot supply a decision', True)
+for task, path in (('closed', closed), ('live', live)):
+    path.write_text(log)
+    observe(f'{task} status removed at open', True, STATUS_READ_FAULT='remove')
+    assert not path.exists()
+    path.write_text(log)
+    observe(f'{task} status read fails after validation', False,
+            evidence=f'questions {path.name}: injected status read error', STATUS_READ_FAULT='error')
+    path.chmod(0)
+    observe(f'{task} unreadable regular status', False, evidence=f'questions {path.name}')
+    path.unlink()
+    target = home / 'symlink-target'
+    target.write_text(log)
+    path.symlink_to(target)
+    observe(f'{task} linked status', False, evidence=f'questions {path.name}')
+    target.unlink()
+    observe(f'{task} dangling linked status', False, evidence=f'questions {path.name}')
+    path.unlink()
+    path.mkdir()
+    observe(f'{task} directory status', False, evidence=f'questions {path.name}')
+    path.rmdir()
+    os.mkfifo(path)
+    observe(f'{task} FIFO status', False, evidence=f'questions {path.name}')
+    path.unlink()
+    try:
+        os.mknod(path, stat.S_IFCHR | 0o600, os.stat('/dev/null').st_rdev)
+    except OSError as error:
+        # A nonprivileged runner cannot create a device. Substitute only its stat mode
+        # for this one path; still observe the real ledger CLI's coverage output.
+        print(f'Device fixture uses injected stat mode: {error.strerror}', flush=True)
+        path.touch()
+        launch = '''
+from pathlib import Path
+import os, runpy, stat, sys
+entry, target = sys.argv[1:]
+real_stat = Path.stat
+def device_stat(path, *args, **kwargs):
+    info = real_stat(path, *args, **kwargs)
+    return os.stat_result((stat.S_IFCHR | 0o600, *info[1:])) if str(path) == target else info
+Path.stat = device_stat
+sys.argv = [entry, '--json']
+runpy.run_path(entry, run_name='__main__')
+'''
+        command = [sys.executable, '-c', launch, code / 'fm_open_loops.py', path]
+    else:
+        command = None
+    observe(f'{task} device status', False, evidence=f'questions {path.name}', command=command)
+    path.unlink()
+
+run('git', 'init', '-q', '-b', 'main', home / 'worktree')
+run('git', '-C', home / 'worktree', '-c', 'user.name=fixture', '-c', 'user.email=fixture@example.invalid',
+    'commit', '-qm', 'landed baseline', '--allow-empty')
+# Emulate the early pane and later endpoint inventory views without a sleep or real pane.
+# Only the real crew-state subprocess sees the view in which the retired window still responds.
+script(fake / 'tmux', '''#!/bin/sh
+case "$1" in
+  list-windows)
+    printf '%s\\n' fm-live
+    [ -z "${FM_CREW_STATE_META_OVERRIDE:-}" ] || printf '%s\\n' fm-closing ;;
+  display-message) case "$*" in *pane_current_command*) printf '%s\\n' claude ;; esac ;;
+  capture-pane) : ;;
+  *) exit 2 ;;
+esac
+''')
+backlog.write_text('## In flight\n- [ ] closing - Retiring (repo: fixture) (kind: ship)\n'
+                   '- [ ] live - Active (repo: fixture) (kind: ship)\n\n## Done\n')
+for task in ('closing', 'live'):
+    (state / f'{task}.meta').write_text(f'kind=ship\nharness=claude\nmode=local-only\n'
+                                     f'window=fixture:fm-{task}\nworktree={home / "worktree"}\nspawn_gen=s-new\n')
+    gen = run(code / 'fm-busy-event.sh', 'arm', state, task)
+    run(code / 'fm-busy-event.sh', 'apply', state, task, 'idle', '--gen', gen,
+        '--source', 'claude-hook', '--event', 'stop')
+marker = state / 'closing.backlog-close'
+run('bash', '-c', '. "$1"; shift; fm_backlog_close_marker_stage "$@"', '_',
+    code / 'fm-backlog-transition-lib.sh', marker, 'closing', home / 'data', 's-new', state, '0')
+closing = state / 'closing.status'
+closing.write_text(log)
+closing.unlink()
+views = {t['id']: t for t in json.loads(run(snapshot, '--home-input'))['tasks']}
+for task in ('closing', 'live'):
+    view = views[task]
+    assert view['current_state']['detail'] == 'no current-state source available', view
+    assert view['endpoint']['exists'] == (task == 'live'), view
+    assert (state / f'{task}.meta').is_file() and not (state / f'{task}.status').exists()
+    print(f'Fixture snapshot: {task}: {view["current_state"]}, {view["endpoint"]}', flush=True)
+observe('live worker without current-state source stays degraded', False,
+        evidence='worker current state live: no current-state source available')
+(state / 'live.meta').unlink()
+observe('closing generation without status or endpoint is complete', True)
+marker.write_text(marker.read_text().replace('spawn_gen=s-new', 'spawn_gen=s-old'))
+observe('stale close marker does not hide an unknown worker', False,
+        evidence='worker current state closing: no current-state source available')
+closed_backlog = ('## In flight\n\n## Done\n'
+                  '- [x] closing - Retired (repo: fixture) (kind: ship) (done 2026-07-11)\n')
+in_flight = backlog.read_text()
+closing_record = marker.read_text().replace('spawn_gen=s-old', 'spawn_gen=s-new')
+marker.unlink()
+backlog.write_text(closed_backlog)
+observe('closed backlog task without status or endpoint is complete', True)
+backlog.write_text(in_flight)
+marker.write_text(closing_record)
+(backlog.parent / 'finished-backlog.md').write_text(closed_backlog)
+observe('close finished after snapshot is not unknown coverage', True, FINISH_CLOSE_AFTER_SNAPSHOT='1')
+assert not (state / 'closing.meta').exists() and not marker.exists() and backlog.read_text() == closed_backlog
+assert not failures, failures
+PY
+}
+fm_test_only
+fm_test_run_cases test_status_retirement --
 TMP_ROOT=$(fm_test_tmproot fm-open-loops-episodes)
 python3 - "$ROOT" "$TMP_ROOT" <<'PY'
 import datetime as dt
@@ -256,11 +448,10 @@ for mode in ('combined', 'before', 'whole', 'over-cap', 'unchanged', 'after'):
     change = json.loads(trigger.read_text())
     if mode in ('before', 'combined', 'whole'):
         home.present(True)
-        if mode == 'combined':
-            assert not report['complete'] and observed.get('source') is None, report
-            home.route_coverage()
-        else:
-            assert report['complete'] and observed.get('source'), report
+        # A removed path cannot prove live provenance, but the new opening was
+        # already read from a real stream and must still invalidate the prior receipt.
+        assert report['complete'], report
+        assert bool(observed.get('source')) == (mode != 'combined'), observed
         home.check(True)
         assert observed['opening']['stream'] == change['input_stream']
         assert observed['opening']['stream'] != original['stream']
@@ -273,13 +464,9 @@ for mode in ('combined', 'before', 'whole', 'over-cap', 'unchanged', 'after'):
         print('ok - actual opened whole-file cap is enforced without claiming a clipped prefix complete', flush=True)
     else:
         assert observed['opening'] == original
-        if mode == 'after':
-            assert not report['complete'] and observed.get('source') is None, report
-        else:
-            assert report['complete'] and observed.get('source'), report
+        assert report['complete'], report
+        assert bool(observed.get('source')) == (mode != 'after'), observed
         home.present(False)
-        if mode == 'after':
-            home.route_coverage()
         home.check(False)
         print('ok - ' + mode + '-reader control preserves the confirmed opening', flush=True)
 
