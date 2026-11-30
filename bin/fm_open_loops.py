@@ -661,10 +661,8 @@ class Collector:
 
     def task_branch(self, task, worktree):
         if worktree:
-            branch = self.run(["git", "-C", worktree, "symbolic-ref", "--quiet", "--short", "HEAD"],
-                              missing_ok=True).strip()
-            if branch:
-                return branch
+            return self.run(["git", "-C", worktree, "symbolic-ref", "--quiet", "--short", "HEAD"],
+                            missing_ok=True).strip()
         return task.get("branch") or ""
 
     def worktree_repo_roots(self, worktree):
@@ -845,11 +843,12 @@ class Collector:
         axi_step_name = None
         store_checked = False
         raw_worktree = task["paths"]["worktree"].get("path")
+        is_ship = task.get("kind") == "ship"
         run_step = task["current_state"].get("source") == "run-step"
         branch = self.task_branch(task, worktree)
         project_root = str(Path(task["project"]).resolve()) if task.get("project") else ""
         has_meta_branch = bool(task.get("branch"))
-        if (worktree or project_root) and branch:
+        if is_ship and (worktree or project_root) and branch:
             progress = self.source("no-mistakes run store " + task["id"], self.pipeline_progress,
                                    raw_worktree, worktree, branch, project_root, has_meta_branch, run_step)
             if progress is None:
@@ -859,7 +858,7 @@ class Collector:
                 other_stamps.append(run_stamp)
         other_since = max((s for s in other_stamps if s is not None), default=None)
         if not store_checked and (other_since is None or self.now - other_since >= self.ages["stalled_worker"]) \
-                and task.get("kind") == "ship" and run_step and worktree and branch:
+                and is_ship and run_step and worktree and branch:
             axi_progress = self.source("no-mistakes axi status " + task["id"],
                                        self.axi_active_step_progress, worktree, branch)
             if axi_progress:
@@ -878,7 +877,7 @@ class Collector:
         is_paused = paused_flag.strip() == "1"
         declaration = declaration.strip()
         stamps = list(other_stamps)
-        if not (run_step and is_paused):
+        if not (is_ship and run_step and is_paused):
             stamps.append(status_stamp)
         since = max((s for s in stamps if s is not None), default=None)
         if since is not None and self.now - since < self.ages["stalled_worker"]:

@@ -103,15 +103,16 @@ def make_home(name):
 
 
 def write_task_fixture(home, task_id, project, worktree, branch, status_text, status_epoch,
-                       source="run-step", state="working"):
+                       source="run-step", state="working", kind="ship"):
     status = home / f"state/{task_id}.status"
     status.write_text(status_text)
     os.utime(status, (status_epoch, status_epoch))
     meta = home / f"state/{task_id}.meta"
     branch_line = f"branch={branch}\n" if branch is not None else ""
+    mode = "scout" if kind == "scout" else "no-mistakes"
     meta.write_text(
-        f"kind=ship\nproject={project}\nworktree={worktree}\n{branch_line}"
-        "mode=no-mistakes\nbackend=tmux\nspawn_gen=gen-1\n"
+        f"kind={kind}\nproject={project}\nworktree={worktree}\n{branch_line}"
+        f"mode={mode}\nbackend=tmux\nspawn_gen=gen-1\n"
     )
     os.utime(meta, (status_epoch, status_epoch))
     snap = {
@@ -120,10 +121,10 @@ def write_task_fixture(home, task_id, project, worktree, branch, status_text, st
         "tasks": [
             {
                 "id": task_id,
-                "kind": "ship",
+                "kind": kind,
                 "project": str(project),
                 "branch": branch,
-                "mode": "no-mistakes",
+                "mode": mode,
                 "backend": "tmux",
                 "spawn_gen": "gen-1",
                 "current_state": {"state": state, "source": source, "detail": "run active"},
@@ -181,10 +182,10 @@ def rows_by_cat(report, category):
     return {row["subject"]: row for row in report["rows"] if row["category"] == category}
 
 
-# Poison caller environment with FM_*_OVERRIDE directories to prove complete isolation (Finding 4).
-poison_overrides = world / "poison-overrides"
+# Populate caller environment with separate FM_*_OVERRIDE directories to prove complete isolation (Finding 4).
+isolated_overrides = world / "isolated-overrides"
 for key in OVERRIDE_KEYS:
-    sub = poison_overrides / key.lower()
+    sub = isolated_overrides / key.lower()
     sub.mkdir(parents=True, exist_ok=True)
     os.environ[key] = str(sub)
 
@@ -670,9 +671,9 @@ print("PASS: sibling-clone isolation, absorbed-submodule core.worktree lookup, a
 
 
 # ---------------------------------------------------------------------------
-# 2f. Worktree head compatibility outside run-step, detached-HEAD metadata
-#     branch= fallback, and no project-root attribution for a missing worktree
-#     on a store with runs.head_sha.
+# 2f. Worktree head compatibility outside run-step, detached-HEAD refusal of
+#     linked-worktree foreign runs, headless legacy branch= fallback, and no
+#     project-root attribution for a missing worktree on a head-aware store.
 # ---------------------------------------------------------------------------
 hc_home = make_home("head-compat")
 hc_wt = make_repo(hc_home / "wt", "fm/hc-task", now - 7200)
@@ -703,12 +704,73 @@ assert hc_stalled(hc_parent, hc_parent)
 assert not hc_stalled(hc_child, None)
 assert not hc_stalled("e" * 40, hc_head)
 assert not hc_stalled(hc_parent, hc_parent, source="run-step")
-git(hc_wt, "checkout", "-q", "--detach")
-os.utime(Path(git(hc_wt, "rev-parse", "--absolute-git-dir")) / "logs/HEAD", (now - 7200, now - 7200))
-assert not hc_stalled(hc_head, hc_head)
-assert hc_stalled(hc_head, hc_head, run_branch="fm/other-branch")
+
+# Detached worker at H with metadata branch=fm/hc-task must NOT borrow another linked
+# worktree's fresh run on fm/hc-task at H; re-attaching to an owning branch clears it.
+hc_detached = hc_home / "wt-detached"
+git(hc_wt, "worktree", "add", "-q", "--detach", str(hc_detached), hc_head)
+os.utime(Path(git(hc_detached, "rev-parse", "--absolute-git-dir")) / "logs/HEAD", (now - 7200, now - 7200))
+assert hc_stalled(hc_head, hc_head, worktree=hc_detached)
+assert not hc_stalled(hc_head, hc_head, worktree=hc_wt)
 assert hc_stalled(hc_head, hc_head, worktree=hc_home / "gone")
-print("PASS: head compatibility, detached-HEAD metadata branch, and missing-worktree project-root isolation hold", flush=True)
+
+# Legacy store without runs.head_sha preserves metadata branch= fallback when worktree is absent.
+legacy_home = make_home("headless-legacy")
+write_task_fixture(legacy_home, "leg-worker", hc_wt, legacy_home / "gone", "fm/hc-task",
+                   f"working [at={now - 7200}]: editing\n", now - 7200, source="pane")
+with sqlite3.connect(legacy_home / "nm/state.sqlite") as db:
+    db.executescript(
+        "CREATE TABLE repos (id TEXT, working_path TEXT);"
+        "CREATE TABLE runs (id TEXT, repo_id TEXT, branch TEXT, created_at TEXT, status TEXT);"
+        "CREATE TABLE step_results (run_id TEXT, step_name TEXT, status TEXT, started_at TEXT, completed_at TEXT, last_activity_at TEXT);"
+    )
+    db.execute("INSERT INTO repos VALUES ('rl', ?)", (str(hc_wt),))
+    db.execute("INSERT INTO runs VALUES ('run-l', 'rl', 'fm/hc-task', ?, 'running')", (iso(now - 7200),))
+    db.execute("INSERT INTO step_results VALUES ('run-l', 'review', 'running', ?, NULL, ?)",
+               (iso(now - 7200), iso(now - 20)))
+leg_rep = run_ledger(legacy_home, now_epoch=now)
+assert "leg-worker" not in rows_by_cat(leg_rep, "stalled_worker"), leg_rep
+with sqlite3.connect(legacy_home / "nm/state.sqlite") as db:
+    db.execute("UPDATE runs SET branch = 'fm/other'")
+leg_other = run_ledger(legacy_home, now_epoch=now)
+assert "leg-worker" in rows_by_cat(leg_other, "stalled_worker"), leg_other
+print("PASS: head compatibility, detached-worktree isolation, headless legacy branch fallback, and missing-worktree isolation hold", flush=True)
+
+
+# ---------------------------------------------------------------------------
+# 2g. Scouts skip pipeline attribution even when sharing a pool root or branch
+#     with a live ship run, while the owning pane-sourced ship still clears.
+# ---------------------------------------------------------------------------
+scout_home = make_home("scout-shared-pool")
+scout_pool = make_repo(scout_home / "pool/demo", "fm/shared-branch", now - 7200)
+scout_proj = make_repo(scout_home / "projects/demo", "main", now - 7200)
+scout_head = git(scout_pool, "rev-parse", "HEAD")
+scout_wt = scout_home / "scout-wt"
+git(scout_pool, "worktree", "add", "-q", "--detach", str(scout_wt), scout_head)
+os.utime(Path(git(scout_wt, "rev-parse", "--absolute-git-dir")) / "logs/HEAD", (now - 7200, now - 7200))
+init_nm_db(scout_home / "nm/state.sqlite")
+with sqlite3.connect(scout_home / "nm/state.sqlite") as db:
+    db.execute("INSERT INTO repos VALUES ('r-pool', ?)", (str(scout_pool),))
+    db.execute("INSERT INTO runs VALUES ('run-ship', 'r-pool', 'fm/shared-branch', ?, ?, ?, 'running', NULL)",
+               (scout_head, scout_head, iso(now - 7200)))
+    db.execute("INSERT INTO step_results VALUES ('ssc1', 'run-ship', 'review', 'running', ?, ?, NULL, ?, NULL)",
+               (iso(now - 7200), iso(now - 7200), iso(now - 15)))
+
+for wt_choice, meta_branch in ((scout_pool, None), (scout_pool, "fm/shared-branch"), (scout_wt, "fm/shared-branch")):
+    write_task_fixture(scout_home, "scout-worker", scout_proj, wt_choice, meta_branch,
+                       f"working [at={now - 7200}]: investigating\n", now - 7200, source="pane", kind="scout")
+    sc_rep = run_ledger(scout_home, now_epoch=now)
+    assert sc_rep["complete"], sc_rep
+    assert rows_by_cat(sc_rep, "stalled_worker")["scout-worker"]["age_seconds"] == 7200, (wt_choice, meta_branch, sc_rep)
+
+# Owning pane-sourced ship on scout_pool still clears from that run and restores when aged.
+write_task_fixture(scout_home, "ship-owner", scout_proj, scout_pool, None,
+                   f"working [at={now - 7200}]: waiting on pipeline\n", now - 7200, source="pane", kind="ship")
+assert "ship-owner" not in rows_by_cat(run_ledger(scout_home, now_epoch=now), "stalled_worker")
+with sqlite3.connect(scout_home / "nm/state.sqlite") as db:
+    db.execute("UPDATE step_results SET last_activity_at = ? WHERE id = 'ssc1'", (iso(now - 7200),))
+assert rows_by_cat(run_ledger(scout_home, now_epoch=now), "stalled_worker")["ship-owner"]["age_seconds"] == 7200
+print("PASS: scouts never borrow ship pipeline activity while pane-sourced owning ships retain attribution", flush=True)
 
 
 # ---------------------------------------------------------------------------
@@ -846,9 +908,9 @@ assert "no-mistakes run store hung-worker" in rows_by_cat(corrupt_rep, "coverage
 corrupt_stall = rows_by_cat(corrupt_rep, "stalled_worker")["hung-worker"]
 assert corrupt_stall["overdue"] and corrupt_stall["age_seconds"] == 7200, corrupt_stall
 
-# Finding 4: Verify zero files leaked into any poisoned FM_*_OVERRIDE directory.
+# Finding 4: Verify zero files leaked into any synthetic FM_*_OVERRIDE directory.
 for key in OVERRIDE_KEYS:
-    leaked = list((poison_overrides / key.lower()).iterdir())
+    leaked = list((isolated_overrides / key.lower()).iterdir())
     assert leaked == [], (key, leaked)
 print("PASS: pending/corrupt-store pause non-masking and FM_*_OVERRIDE env isolation hold", flush=True)
 PY
