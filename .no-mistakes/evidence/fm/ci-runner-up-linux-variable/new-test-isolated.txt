@@ -1,0 +1,2 @@
+new-test ruby block: PASS
+noguard exit=1
