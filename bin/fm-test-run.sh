@@ -634,7 +634,7 @@ family_for_basename() {
     fm-teardown-real-treehouse.test.sh|fm-idle-session-reap.test.sh|fm-open-loops.test.sh|\
     fm-open-loops-calibrated.test.sh|fm-open-loops-silence.test.sh|fm-open-loops-inbox.test.sh|fm-open-loops-drain.test.sh|\
     fm-open-loops-batch.test.sh|fm-open-loops-delivery.test.sh|\
-    fm-open-loops-episodes.test.sh|fm-open-loops-steer-result.test.sh|fm-x-mode.test.sh)
+    fm-open-loops-episodes.test.sh|fm-open-loops-nm-activity.test.sh|fm-open-loops-steer-result.test.sh|fm-x-mode.test.sh)
       printf '%s\n' pr-forge
       ;;
     fm-afk-contract.test.sh|fm-afk-inject-e2e.test.sh|fm-afk-return.test.sh|\
@@ -1558,6 +1558,7 @@ tests/fm-open-loops-delivery.test.sh 213000
 tests/fm-open-loops-drain.test.sh 252000
 tests/fm-open-loops-episodes.test.sh 52743
 tests/fm-open-loops-inbox.test.sh 226000
+tests/fm-open-loops-nm-activity.test.sh 15000
 tests/fm-open-loops-silence.test.sh 90000
 tests/fm-open-loops-steer-result.test.sh 53980
 tests/fm-open-loops.test.sh 605000
@@ -2777,6 +2778,7 @@ families_for_changed_path() {
       ;;
     bin/fm-open-loops.sh|bin/fm_open_loops.py)
       printf '%s\n' "__script__:fm-open-loops-calibrated.test.sh"
+      printf '%s\n' "__script__:fm-open-loops-nm-activity.test.sh"
       printf '%s\n' "__script__:fm-open-loops-steer-result.test.sh"
       printf '%s\n' "__script__:fm-open-loops-episodes.test.sh"
       printf '%s\n' "__script__:fm-open-loops.test.sh"
