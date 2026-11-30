@@ -1,0 +1,33 @@
+{
+  "scenario": "fresh",
+  "snapshot_current_state": {
+    "state": "working",
+    "source": "run-step",
+    "detail": "validating (running) \u00b7 run: run-a5cd355e",
+    "raw": "state: working \u00b7 source: run-step \u00b7 validating (running) \u00b7 run: run-a5cd355e",
+    "observed_at": "2026-11-30T09:04:06Z",
+    "freshness": "fresh"
+  },
+  "snapshot_endpoint": {
+    "target": "fmlab:fm-live-ship",
+    "exists": false,
+    "agent_alive": "missing",
+    "status": "absent",
+    "observed_at": "2026-11-30T09:04:06Z",
+    "freshness": "fresh"
+  },
+  "ledger_rc": 0,
+  "ledger_complete": false,
+  "stalled_worker_rows": [],
+  "coverage_rows": [
+    {
+      "subject": "ledger degraded",
+      "evidence": "fleet snapshot: backlog is unavailable"
+    }
+  ],
+  "other_task_rows": [
+    "missing_worker",
+    "unlanded_commit"
+  ]
+}
+RESULT: fresh no stalled_worker

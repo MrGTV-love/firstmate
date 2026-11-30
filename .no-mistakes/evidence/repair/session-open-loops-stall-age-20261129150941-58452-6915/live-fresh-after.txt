@@ -1,0 +1,28 @@
+{
+  "scenario": "fresh",
+  "snapshot_current_state": {
+    "state": "working",
+    "source": "run-step",
+    "detail": "validating (running) \u00b7 run: run-529a1acc",
+    "raw": "state: working \u00b7 source: run-step \u00b7 validating (running) \u00b7 run: run-529a1acc",
+    "observed_at": "2026-11-30T09:05:43Z",
+    "freshness": "fresh"
+  },
+  "snapshot_endpoint": {
+    "target": "fmlab:fm-live-ship",
+    "exists": true,
+    "agent_alive": "alive",
+    "status": "alive",
+    "observed_at": "2026-11-30T09:05:43Z",
+    "freshness": "fresh"
+  },
+  "ledger_rc": 0,
+  "ledger_complete": true,
+  "stalled_worker_rows": [],
+  "coverage_rows": [],
+  "other_task_rows": [
+    "silent_report",
+    "unlanded_commit"
+  ]
+}
+RESULT: fresh no stalled_worker

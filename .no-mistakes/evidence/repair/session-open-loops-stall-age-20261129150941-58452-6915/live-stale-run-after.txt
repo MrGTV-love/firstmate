@@ -1,0 +1,41 @@
+{
+  "scenario": "stale-run",
+  "snapshot_current_state": {
+    "state": "working",
+    "source": "run-step",
+    "detail": "validating (running) \u00b7 run: run-851328b9",
+    "raw": "state: working \u00b7 source: run-step \u00b7 validating (running) \u00b7 run: run-851328b9",
+    "observed_at": "2026-11-30T09:06:25Z",
+    "freshness": "fresh"
+  },
+  "snapshot_endpoint": {
+    "target": "fmlab:fm-live-ship",
+    "exists": true,
+    "agent_alive": "alive",
+    "status": "alive",
+    "observed_at": "2026-11-30T09:06:25Z",
+    "freshness": "fresh"
+  },
+  "ledger_rc": 0,
+  "ledger_complete": true,
+  "stalled_worker_rows": [
+    {
+      "id": "7fa8a96ff0e97543007cfc92",
+      "category": "stalled_worker",
+      "subject": "live-ship",
+      "owner": "worker:live-ship",
+      "next_action": "follow up on the recorded wait and recover the worker",
+      "age_seconds": 7003,
+      "limit_seconds": 3600,
+      "overdue": true,
+      "evidence": "pipeline step review; step started at 1796022504; last progress at 1796022584; declaration at 1796022384",
+      "current_identity": "42c8f2048543a2320f1a5c4e"
+    }
+  ],
+  "coverage_rows": [],
+  "other_task_rows": [
+    "silent_report",
+    "unlanded_commit"
+  ]
+}
+RESULT: stale-run stalled_worker

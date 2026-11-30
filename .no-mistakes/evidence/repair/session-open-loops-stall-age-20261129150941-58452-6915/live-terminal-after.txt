@@ -1,0 +1,28 @@
+{
+  "scenario": "terminal",
+  "snapshot_current_state": {
+    "state": "unknown",
+    "source": "run-step",
+    "detail": "run evidence unverified: the run exposes no verification-plan snapshot, so its review coverage cannot be accounted for \u00b7 run: run-4c06dcf6",
+    "raw": "state: unknown \u00b7 source: run-step \u00b7 run evidence unverified: the run exposes no verification-plan snapshot, so its review coverage cannot be accounted for \u00b7 run: run-4c06dcf6",
+    "observed_at": "2026-11-30T09:06:50Z",
+    "freshness": "fresh"
+  },
+  "snapshot_endpoint": {
+    "target": "fmlab:fm-live-ship",
+    "exists": true,
+    "agent_alive": "alive",
+    "status": "alive",
+    "observed_at": "2026-11-30T09:06:50Z",
+    "freshness": "fresh"
+  },
+  "ledger_rc": 0,
+  "ledger_complete": true,
+  "stalled_worker_rows": [],
+  "coverage_rows": [],
+  "other_task_rows": [
+    "silent_report",
+    "unlanded_commit"
+  ]
+}
+RESULT: terminal no stalled_worker

@@ -1,0 +1,41 @@
+{
+  "scenario": "detached",
+  "snapshot_current_state": {
+    "state": "working",
+    "source": "pane",
+    "detail": "harness busy (claude-hook)",
+    "raw": "state: working \u00b7 source: pane \u00b7 harness busy (claude-hook)",
+    "observed_at": "2026-11-30T09:06:42Z",
+    "freshness": "fresh"
+  },
+  "snapshot_endpoint": {
+    "target": "fmlab:fm-live-ship",
+    "exists": true,
+    "agent_alive": "alive",
+    "status": "alive",
+    "observed_at": "2026-11-30T09:06:42Z",
+    "freshness": "fresh"
+  },
+  "ledger_rc": 0,
+  "ledger_complete": true,
+  "stalled_worker_rows": [
+    {
+      "id": "7fa8a96ff0e97543007cfc92",
+      "category": "stalled_worker",
+      "subject": "live-ship",
+      "owner": "worker:live-ship",
+      "next_action": "follow up on the recorded wait and recover the worker",
+      "age_seconds": 7201,
+      "limit_seconds": 3600,
+      "overdue": true,
+      "evidence": "paused [at=1796022402]: waiting on no-mistakes review fix round; last progress at 1796022402; declaration at 1796022402",
+      "current_identity": "93a45afd4df727800f1d3591"
+    }
+  ],
+  "coverage_rows": [],
+  "other_task_rows": [
+    "silent_report",
+    "unlanded_commit"
+  ]
+}
+RESULT: detached stalled_worker

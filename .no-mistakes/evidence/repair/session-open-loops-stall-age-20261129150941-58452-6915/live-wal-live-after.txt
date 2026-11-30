@@ -1,0 +1,29 @@
+wal sidecars: ['state.sqlite-shm', 'state.sqlite-wal'] wal bytes: 41232
+{
+  "scenario": "wal-live",
+  "snapshot_current_state": {
+    "state": "working",
+    "source": "run-step",
+    "detail": "validating (running) \u00b7 run: run-a86b419e",
+    "raw": "state: working \u00b7 source: run-step \u00b7 validating (running) \u00b7 run: run-a86b419e",
+    "observed_at": "2026-11-30T09:06:30Z",
+    "freshness": "fresh"
+  },
+  "snapshot_endpoint": {
+    "target": "fmlab:fm-live-ship",
+    "exists": true,
+    "agent_alive": "alive",
+    "status": "alive",
+    "observed_at": "2026-11-30T09:06:30Z",
+    "freshness": "fresh"
+  },
+  "ledger_rc": 0,
+  "ledger_complete": true,
+  "stalled_worker_rows": [],
+  "coverage_rows": [],
+  "other_task_rows": [
+    "silent_report",
+    "unlanded_commit"
+  ]
+}
+RESULT: wal-live no stalled_worker
