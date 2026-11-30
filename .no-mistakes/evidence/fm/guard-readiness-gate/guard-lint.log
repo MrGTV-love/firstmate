@@ -3,4 +3,4 @@ INFO guard-watcher-down-warning: exemptions=1
 INFO teardown-unlanded: exemptions=1
 INFO guard-readiness-gate: exemptions=1
 LINT_SUMMARY mode=enforce guards=201 violations=283 allowlisted=283 stale=0 shown=0 sites=1246
-exit=0
+fm-guard-lint exit=0

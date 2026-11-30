@@ -1,0 +1,94 @@
+
+=== S1 valid Strict record -> ready  [expect exit 0, got 0] => PASS
+ok=True in_scope=True scope=None
+
+=== S2 exempt-p12 with record dir chmod 000 (zero reads) -> out of scope, ok  [expect exit 0, got 0] => PASS
+ok=True in_scope=False scope=None
+
+=== S2b exempt-p12 with record dir absent -> ok  [expect exit 0, got 0] => PASS
+ok=True in_scope=False scope=None
+
+=== S3 standard scope, no readiness, no registry diff -> out of scope, ok  [expect exit 0, got 0] => PASS
+ok=True in_scope=False scope=None
+
+=== S4 strict scope, readiness.json missing -> refused  [expect exit 1, got 1] => PASS
+ok=False in_scope=True scope=None
+  reason: readiness.json unavailable or invalid: /Users/charlesabrooker/tmp/fm-gate-live.YqxCYv/noready/record/readiness.json
+
+=== S5 no scope metadata, registry diff adds irreversible guard -> in scope, refused  [expect exit 1, got 1] => PASS
+ok=False in_scope=True scope=None
+  reason: readiness.json unavailable or invalid: /Users/charlesabrooker/tmp/fm-gate-live.YqxCYv/reg/record/readiness.json
+
+=== S6 registry whole-file deletion of Strict guards -> in scope, refused  [expect exit 1, got 1] => PASS
+ok=False in_scope=True scope=None
+  reason: readiness.json unavailable or invalid: /Users/charlesabrooker/tmp/fm-gate-live.YqxCYv/regdel/record/readiness.json
+
+=== S7 unparseable base registry.json in diff -> fail closed  [expect exit 1, got 1] => PASS
+ok=False in_scope=True scope=None
+  reason: base docs/guards/registry.json at merge-base could not be parsed as strict JSON
+
+=== S7b registry downgrade of Strict guard to tier C -> in scope, refused  [expect exit 1, got 1] => PASS
+ok=False in_scope=True scope=None
+  reason: readiness.json unavailable or invalid: /Users/charlesabrooker/tmp/fm-gate-live.YqxCYv/regdown/record/readiness.json
+
+=== S8 readiness.json is a symlink -> refused  [expect exit 1, got 1] => PASS
+ok=False in_scope=True scope=None
+  reason: readiness.json unavailable or invalid: /Users/charlesabrooker/tmp/fm-gate-live.YqxCYv/sym/record/readiness.json cannot be opened as a regular non-symlink file (Too many levels of symbolic links)
+
+=== S9 Verdict: FAIL on a body line inside a code fence -> refused (no fence exemption)  [expect exit 1, got 1] => PASS
+ok=False in_scope=True scope=None
+  reason: pre-code-check.md has invalid or conflicting Verdict headers: ['PASS', 'FAIL']
+
+=== S10 inline prose mention of `Verdict: FAIL` -> still ready  [expect exit 0, got 0] => PASS
+ok=True in_scope=True scope=None
+
+=== S11 case-plan.json with NaN (not RFC 8259) -> refused  [expect exit 1, got 1] => PASS
+ok=False in_scope=True scope=None
+  reason: case-plan.json unavailable or invalid: non-standard JSON constant 'NaN' is not allowed
+  reason: case-plan.json invalid; cannot reconcile criteria_trace
+  reason: case-plan.json invalid; cannot reconcile decision_point_faults
+
+=== S12 case-plan.json states entry is whitespace -> refused  [expect exit 1, got 1] => PASS
+ok=False in_scope=True scope=None
+  reason: case-plan.json states must be a non-empty list of non-empty entries
+
+=== S13 case-plan.json empty callers -> refused  [expect exit 1, got 1] => PASS
+ok=False in_scope=True scope=None
+  reason: case-plan.json callers must be a non-empty list of non-empty entries
+
+=== S14 decision-point fault row result=fail -> refused  [expect exit 1, got 1] => PASS
+ok=False in_scope=True scope=None
+  reason: decision_point_faults[0] (D1) result is 'fail', must be 'pass'
+  reason: decision_point_faults omits declared decision points: D1
+
+=== S15 decision-point fault row blank branch -> refused  [expect exit 1, got 1] => PASS
+ok=False in_scope=True scope=None
+  reason: decision_point_faults[0].branch must be a non-empty string
+  reason: decision_point_faults omits declared decision points: D1
+
+=== S16 case-plan.json edited after hashing -> refused  [expect exit 1, got 1] => PASS
+ok=False in_scope=True scope=None
+  reason: case-plan.sha256 does not match case-plan.json bytes
+  reason: readiness.json plan_sha256 does not match case-plan.json
+  reason: pre-code-check.md Plan-SHA256 header missing or does not match case-plan.json
+
+=== S17 head moved after readiness.json was written -> refused  [expect exit 1, got 1] => PASS
+ok=False in_scope=True scope=None
+  reason: readiness.json head_sha ('4f00ef25ee5dfdbe7498847e40e34901d66cd56c') does not match target head 18f5504134468c6054857bc7fa45bebed2b9fd49
+
+=== S18 pre-code check by same family as author -> refused  [expect exit 1, got 1] => PASS
+ok=False in_scope=True scope=None
+  reason: pre-code-check.md requires at least one known reviewer family outside all known author families
+
+=== S19 pre-code-check.md after first impl commit, no disclosure -> refused  [expect exit 1, got 1] => PASS
+ok=False in_scope=True scope=None
+  reason: pre-code-check.md mtime (1700002000) is after earliest commit author time (1700001000); pre-code check must run before first implementation commit unless late_plan=true with late_reason and late_plan_disclosed=true in case-plan.json
+
+=== S20 late pre-code-check fully disclosed (late_plan+late_reason+late_plan_disclosed) -> ready  [expect exit 0, got 0] => PASS
+ok=True in_scope=True scope=None
+
+=== S21 invalid scope token -> refused  [expect exit 1, got 1] => PASS
+ok=False in_scope=True scope=None
+  reason: guard_design_scope has unrecognized value 'bogus'
+
+SUMMARY: 0 scenario(s) did not match expectation
