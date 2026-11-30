@@ -190,11 +190,11 @@ def locked(path):
     finally:
         os.close(fd)
 peak_total, peak_group, peak_held, samples, gaps, labels, sighted = 0, {}, 0, 0, [], set(), set()
-last = time.monotonic()
+started = time.monotonic()
+observations = []
 while not os.path.exists(stop):
-    now = time.monotonic()
-    gaps.append(now - last)
-    last = now
+    last = time.monotonic()
+    observations.append(last)
     groups = {}
     for name in os.listdir(alive):
         if name.startswith('.') or '.' not in name or name.endswith('.log'):
@@ -226,6 +226,17 @@ while not os.path.exists(stop):
         time.sleep(blind)
         blind_window = [begin, time.time()]
     time.sleep(0.02)
+# A sampler that wakes after the stop signal still has to account for the last gap. Use the
+# request's monotonic timestamp, not when this process finally noticed it or finished writing JSON.
+with open(stop) as request:
+    stopped = float(request.read())
+previous = started
+for observed in observations:
+    if observed > stopped:
+        break  # the parent was delayed publishing the stop request
+    gaps.append(observed - previous)
+    previous = observed
+gaps.append(max(0, stopped - previous))
 gaps.sort()
 json.dump(dict(peak_total=peak_total, peak_group=peak_group, peak_held=peak_held, samples=samples,
                gap_p99_ms=round(gaps[int(len(gaps) * 0.99) - 1] * 1000) if gaps else 0,
@@ -295,8 +306,11 @@ class World:
         time.sleep(0.15)
 
     def sample_stop(self):
+        stop = self.folder / 'sampler.stop'
+        pending = stop.with_suffix('.pending')
         stopped_at = time.time()  # same wall clock as the worker records
-        (self.folder / 'sampler.stop').touch()
+        pending.write_text(str(time.monotonic()))
+        pending.rename(stop)
         self.sampling.wait(timeout=30)
         return dict(json.loads((self.folder / 'sampler.json').read_text()), stopped_at=stopped_at)
 
