@@ -1,0 +1,21 @@
+# Real seatbelt-v1 launch text staged by bin/fm-spawn.sh, replayed WITH its sandbox-exec wrapper (fixture harness binary, real git, real profile)
+## claude: launch text has sandbox-exec wrapper: yes
+  done=yes
+  commit_rc=0
+  maintenance_child=yes
+  packrefs_child=no
+  folder=present
+  loose_after=20
+  maintenance.pack-refs.enabled entries in launched env: false
+  profile check: creating a new refs/heads/<folder> is DENIED (no create grant, as the ruling says)
+  profile check: writing inside refs/heads/fm is DENIED
+## omp: launch text has sandbox-exec wrapper: yes
+  done=yes
+  commit_rc=0
+  maintenance_child=yes
+  packrefs_child=no
+  folder=present
+  loose_after=20
+  maintenance.pack-refs.enabled entries in launched env: false
+  profile check: creating a new refs/heads/<folder> is DENIED (no create grant, as the ruling says)
+  profile check: writing inside refs/heads/fm is DENIED

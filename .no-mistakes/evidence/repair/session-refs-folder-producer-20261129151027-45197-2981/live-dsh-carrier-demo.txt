@@ -1,0 +1,46 @@
+### Control: pane env passed through dsh scrub with NO carrier (what dsh would do to numbered entries)
+  env after dsh scrub: GIT_CONFIG_COUNT="2" GIT_CONFIG_GLOBAL="/dev/null" GIT_CONFIG_NOSYSTEM="1" GIT_CONFIG_PARAMETERS="'user.name'='gcp-pane'" GIT_CONFIG_VALUE_0="numbered-pane" GIT_CONFIG_VALUE_1="numbered-pager"
+error: missing config key GIT_CONFIG_KEY_0
+fatal: unable to parse command-line config
+  git config maintenance.pack-refs.enabled => (unset, rc=128; error: missing config key GIT_CONFIG_KEY_0
+fatal: unable to parse command-line config)
+error: missing config key GIT_CONFIG_KEY_0
+fatal: unable to parse command-line config
+  git config user.name => (unset, rc=128; error: missing config key GIT_CONFIG_KEY_0
+fatal: unable to parse command-line config)
+error: missing config key GIT_CONFIG_KEY_0
+fatal: unable to parse command-line config
+  git config core.pager => (unset, rc=128; error: missing config key GIT_CONFIG_KEY_0
+fatal: unable to parse command-line config)
+error: missing config key GIT_CONFIG_KEY_0
+fatal: unable to parse command-line config
+  git hook list commit-msg => (error) error: missing config key GIT_CONFIG_KEY_0
+fatal: unable to parse command-line config
+### Baseline: effective user.name in the raw pane (no carrier, no scrub)
+  git config --get user.name => gcp-pane
+### dsh carrier as fm-spawn runs it: outer selection, then inner selection in the launch shell
+  outer admitted mode=config
+  inner admitted mode=config
+  GIT_CONFIG_PARAMETERS='user.name'='numbered-pane' 'core.pager'='numbered-pager' 'user.name'='gcp-pane' 'hook.fm-scan-commit.event'='commit-msg' 'hook.fm-scan-commit.command'='true' 'hook.fm-scan-push.event'='pre-push' 'hook.fm-scan-push.command'='true' 'maintenance.pack-refs.enabled'='false'
+  GIT_CONFIG_COUNT=(unset)
+  (pane precedence before: numbered user.name, then GCP user.name => git picked gcp-pane; must stay gcp-pane)
+  env after dsh scrub: GIT_CONFIG_GLOBAL="/dev/null" GIT_CONFIG_NOSYSTEM="1" GIT_CONFIG_PARAMETERS="'user.name'='numbered-pane' 'core.pager'='numbered-pager' 'user.name'='gcp-pane' 'hook.fm-scan-commit.event'='commit-msg' 'hook.fm-scan-commit.command'='true' 'hook.fm-scan-push.event'='pre-push' 'hook.fm-scan-push.command'='true' 'maintenance.pack-refs.enabled'='false'"
+  git config maintenance.pack-refs.enabled => false
+  git config user.name => numbered-pane,gcp-pane
+  git config core.pager => numbered-pager
+  git hook list commit-msg => fm-scan-commit
+  effective after carrier (no scrub): git config --get user.name => gcp-pane
+### Non-dsh (claude-style) carrier for comparison: key travels as a numbered entry
+  admitted mode=config
+  GIT_CONFIG_COUNT=3
+  GIT_CONFIG_KEY_0=user.name
+  GIT_CONFIG_KEY_1=core.pager
+  GIT_CONFIG_KEY_2=maintenance.pack-refs.enabled
+  GIT_CONFIG_VALUE_0=numbered-pane
+  GIT_CONFIG_VALUE_1=numbered-pager
+  GIT_CONFIG_VALUE_2=false
+  git config maintenance.pack-refs.enabled => false
+### Adversarial: incomplete numbered pair (KEY_1 missing) on outer stage
+  REFUSED: fm-spawn: this pane's GIT_CONFIG_KEY_1/GIT_CONFIG_VALUE_1 pair is incomplete; refusing to launch a worker without the task Git hooks
+### Adversarial: dsh with a git that has no config hooks -> refuse (simulated by rows naming no fm hook)
+  REFUSED: fm-spawn: this pane's git has no config-based hooks, and dsh drops every numbered GIT_CONFIG_KEY_n entry from its tools (its credential-name scrub), so the legacy carrier cannot reach a dsh worker; refusing to launch a worker without the task Git hooks

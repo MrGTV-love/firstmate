@@ -1,0 +1,56 @@
+
+### S1: whole-fleet fleet-sync writes the key in every clone and the home repo
+before: proj=(unset) fixproj=(unset) home=(unset)
+  fleet-sync> fixproj: already current
+  fleet-sync> proj: already current
+after:  proj=false fixproj=false home=false
+
+### S2: git's own auto maintenance (21 loose refs, commit from a linked worktree) vs the folder
+control: key=(unset) after commit -> refs/heads/fm ABSENT, packed-refs fm lines=21
+proj: key=false after commit -> refs/heads/fm PRESENT, packed-refs fm lines=0
+
+### S3: confined worker's next commit (refs/heads not writable, like a profile with no create grant)
+control: confined commit FAILED: fatal: cannot lock ref 'HEAD': unable to create directory for <tmp>/control/.git/refs/heads/fm/task-1
+proj: confined commit OK
+
+### S3b: same next commit under a real macOS Seatbelt profile that denies creating refs/heads/fm (sandbox-exec)
+control: seatbelt-confined commit FAILED: fatal: cannot lock ref 'HEAD': unable to create directory for <tmp>/control/.git/refs/heads/fm/task-1
+proj: seatbelt-confined commit OK (refs/heads/fm PRESENT)
+
+### S4: fleet-sync prune of the LAST loose fm ref restores refs/heads/fm (registered fm/)
+before prune: loose fm refs=done 
+  fleet-sync> proj: pruned fm/done
+  fleet-sync> proj: already current
+after prune: refs/heads/fm PRESENT; logs: present
+confined worker creates fm/task-2: OK
+control (plain git branch -D of the last fm ref, no restore):
+  control: refs/heads/fm ABSENT
+  control confined create FAILED: fatal: cannot lock ref 'refs/heads/fm/task-2': unable to create directory for .git/refs/heads/fm/task-2
+
+### S5: registered prefix fix/ - prune of the last fm/ ref restores BOTH fix and fm folders
+before: refs/heads/fix ABSENT, refs/heads/fm PRESENT
+  fleet-sync> fixproj: pruned fm/odd
+  fleet-sync> fixproj: already current
+after:  refs/heads/fix PRESENT, refs/heads/fm PRESENT  (run with CDPATH exported)
+
+### S6: key write failure warns once and sync continues
+  fleet-sync> fixproj: warning: could not set maintenance.pack-refs.enabled=false: error: could not lock config file .git/config: File exists
+  fleet-sync> fixproj: already current
+  fleet-sync> proj: already current
+fixproj key now: (unset)
+
+### S8: new clone through the guarded init step (bin/fm-fleet-sync.sh <name>) gets the key
+before: newproj=(unset)
+  fleet-sync> newproj: already current
+after:  newproj=false
+
+### S9: home repository key write failure names firstmate
+  fleet-sync> firstmate: warning: could not set maintenance.pack-refs.enabled=false: error: could not lock config file .git/config: File exists
+  fleet-sync> fixproj: already current
+  fleet-sync> newproj: already current
+  fleet-sync> proj: already current
+
+### S7: idempotent - second run leaves proj .git/config byte-identical; trailing bare boolean replaced
+byte-identical: yes
+after appending a bare boolean: false,,
+after sync: false,
