@@ -1,264 +1,125 @@
-=== PASS: S1 ready Strict fixture passes (scope=strict)
-$ fm-guard-readiness.py check --auto --json --scope strict ...
-exit=0 ok=True in_scope=True
-reasons=[]
+### S1 happy path: valid Strict readiness passes
+$ fm-guard-readiness.py check --json --scope strict
+{"schema":"fm-guard-readiness-result.v1","ok":true,"in_scope":true,"reasons":[],"plan_sha256":"6e4a8f47f2a260b70d2d47fb13d3deb751294d99ebee5b75ebad5ab245e342e1","readiness_sha256":"9d851f5b5bf2ebcc2b74de501262564db14697b094f3039b551e28d61c311539","inputs_sha256":"c15bf6dd0f9c162c9eb39ea7e9483dc369e91d2b311d448597b9e8fea6fab25b","input_digests":{"readiness":"9d851f5b5bf2ebcc2b74de501262564db14697b094f3039b551e28d61c311539","case_plan":"6e4a8f47f2a260b70d2d47fb13d3deb751294d99ebee5b75ebad5ab245e342e1","case_plan_md":"d6ebe433bc2c2320fe0010947efdfc9cbaa6d8e84f2f6862fc57b60ff55b735f","case_plan_sha":"e290535a13d6ea9d8857782db24c6813cebda50858d49024a09b11c21523be91:1700000500000000000","design":"1329c16d3e652311a188487323fd5528c4e9d5a96bd2585b7cd22f469c10a116","pre_code_check":"f8367a43f9590a0ea569bdfa00b129180deb10287846047c83768705481f765e:1700000600000000000","config":"6504f2de0a1febf7492c3b98f93d9ab49558eb364607a706f02fe9a75aa7f75b"},"config_path":"$T/s1/skill.md"}
+[exit=0]
 
-    input_digests keys: ['case_plan', 'case_plan_md', 'case_plan_sha', 'config', 'design', 'pre_code_check', 'readiness']
+### S2 exempt-p12 with valid readiness files present: out of scope, no inputs digested
+$ fm-guard-readiness.py check --json --scope exempt-p12 --auto
+{"schema":"fm-guard-readiness-result.v1","ok":true,"in_scope":false,"reasons":[],"plan_sha256":"","readiness_sha256":"","inputs_sha256":"27833c834c861ed80a5b90cc6069425732f987cd79806148ec5459cbae758c99","input_digests":{},"config_path":"$T/s2/skill.md"}
+[exit=0]
 
-=== PASS: S2 editing case-plan.md changes input_digests.case_plan_md and inputs_sha256
-before inputs_sha256=b5d3139e23b9348eded8342dcc35531d52d9e1076532906fd9ba4dcf1290c411
-after  inputs_sha256=7850f5dbe063094f33d7ab49cdda329e6e5d5561af04ccc23956579a1eb3c3d2
+### S2b exempt-p12 after chmod 000 on rec dir and garbage readiness.json
+$ fm-guard-readiness.py check --json --scope exempt-p12 --auto
+{"schema":"fm-guard-readiness-result.v1","ok":true,"in_scope":false,"reasons":[],"plan_sha256":"","readiness_sha256":"","inputs_sha256":"27833c834c861ed80a5b90cc6069425732f987cd79806148ec5459cbae758c99","input_digests":{},"config_path":"$T/s2/skill.md"}
+[exit=0]
 
-=== PASS: S3 stale head_sha refused
-$ fm-guard-readiness.py check --auto --json --scope strict ...
-exit=1 ok=False in_scope=True
-reasons=["readiness.json head_sha ('a4677697ea8677c0acda488e2e33eca4ffb3793b') does not match target head 8a7094ae6d21f9bc78786336eccfe24a7d0a8e57"]
+### S3 Strict scope with readiness.json missing: refuses
+$ fm-guard-readiness.py check --json --scope strict --auto
+{"schema":"fm-guard-readiness-result.v1","ok":false,"in_scope":true,"reasons":["readiness.json unavailable or invalid: $T/s3/rec/readiness.json"],"plan_sha256":"","readiness_sha256":"","inputs_sha256":"2305d0b1bbaf690ddf3c8ed9ae2aff4af1f008a313556ce435231b9a36ae0fa8","input_digests":{"readiness":"absent","case_plan":"6e4a8f47f2a260b70d2d47fb13d3deb751294d99ebee5b75ebad5ab245e342e1","case_plan_md":"d6ebe433bc2c2320fe0010947efdfc9cbaa6d8e84f2f6862fc57b60ff55b735f","case_plan_sha":"e290535a13d6ea9d8857782db24c6813cebda50858d49024a09b11c21523be91:1700000500000000000","design":"1329c16d3e652311a188487323fd5528c4e9d5a96bd2585b7cd22f469c10a116","pre_code_check":"f8367a43f9590a0ea569bdfa00b129180deb10287846047c83768705481f765e:1700000600000000000","config":"6504f2de0a1febf7492c3b98f93d9ab49558eb364607a706f02fe9a75aa7f75b"},"config_path":"$T/s3/skill.md"}
+[exit=1]
 
-=== PASS: S4 stale base_sha refused
-$ fm-guard-readiness.py check --auto --json --scope strict ...
-exit=1 ok=False in_scope=True
-reasons=["readiness.json base_sha ('8a7094ae6d21f9bc78786336eccfe24a7d0a8e57') does not match merge-base a4677697ea8677c0acda488e2e33eca4ffb3793b"]
+### S4 fenced standalone VERDICT: FAIL in pre-code-check body: refuses (no fence exemption)
+$ fm-guard-readiness.py check --json --scope strict
+{"schema":"fm-guard-readiness-result.v1","ok":false,"in_scope":true,"reasons":["pre-code-check.md has invalid or conflicting Verdict headers: ['PASS', 'FAIL']"],"plan_sha256":"6e4a8f47f2a260b70d2d47fb13d3deb751294d99ebee5b75ebad5ab245e342e1","readiness_sha256":"9d851f5b5bf2ebcc2b74de501262564db14697b094f3039b551e28d61c311539","inputs_sha256":"254f24d424c5fbfdc62a951e105f8aa21afcb2f93bd13154c86c9575fc67c7ad","input_digests":{"readiness":"9d851f5b5bf2ebcc2b74de501262564db14697b094f3039b551e28d61c311539","case_plan":"6e4a8f47f2a260b70d2d47fb13d3deb751294d99ebee5b75ebad5ab245e342e1","case_plan_md":"d6ebe433bc2c2320fe0010947efdfc9cbaa6d8e84f2f6862fc57b60ff55b735f","case_plan_sha":"e290535a13d6ea9d8857782db24c6813cebda50858d49024a09b11c21523be91:1700000500000000000","design":"1329c16d3e652311a188487323fd5528c4e9d5a96bd2585b7cd22f469c10a116","pre_code_check":"16997b9ae1db3472cf5119c849d9d1c23597066f46cddb90debb05ba79b00b03:1700000600000000000","config":"6504f2de0a1febf7492c3b98f93d9ab49558eb364607a706f02fe9a75aa7f75b"},"config_path":"$T/s4/skill.md"}
+[exit=1]
 
-=== PASS: S5 case-plan.json with trailing comma (non-RFC-8259) refused
-$ fm-guard-readiness.py check --auto --json --scope strict ...
-exit=1 ok=False in_scope=True
-reasons=["case-plan.json unavailable or invalid: Illegal trailing comma before end of object: line 1 column 385 (char 384)", "case-plan.json invalid; cannot reconcile criteria_trace", "case-plan.json invalid; cannot reconcile decision_point_faults"]
+### S5 inline prose mention of Verdict: FAIL does not start a line: passes
+$ fm-guard-readiness.py check --json --scope strict
+{"schema":"fm-guard-readiness-result.v1","ok":true,"in_scope":true,"reasons":[],"plan_sha256":"6e4a8f47f2a260b70d2d47fb13d3deb751294d99ebee5b75ebad5ab245e342e1","readiness_sha256":"9d851f5b5bf2ebcc2b74de501262564db14697b094f3039b551e28d61c311539","inputs_sha256":"47951fc2fe52a4144ed6ebd08abb033b1b7000d547c1824f5be8627e41b7b490","input_digests":{"readiness":"9d851f5b5bf2ebcc2b74de501262564db14697b094f3039b551e28d61c311539","case_plan":"6e4a8f47f2a260b70d2d47fb13d3deb751294d99ebee5b75ebad5ab245e342e1","case_plan_md":"d6ebe433bc2c2320fe0010947efdfc9cbaa6d8e84f2f6862fc57b60ff55b735f","case_plan_sha":"e290535a13d6ea9d8857782db24c6813cebda50858d49024a09b11c21523be91:1700000500000000000","design":"1329c16d3e652311a188487323fd5528c4e9d5a96bd2585b7cd22f469c10a116","pre_code_check":"7a56aa9a1fa88c487e728b4ffadee3ac6dde7108b0c656adfff5bc92ee157901:1700000600000000000","config":"6504f2de0a1febf7492c3b98f93d9ab49558eb364607a706f02fe9a75aa7f75b"},"config_path":"$T/s5/skill.md"}
+[exit=0]
 
-=== PASS: S6 case-plan.json with NaN constant refused
-$ fm-guard-readiness.py check --auto --json --scope strict ...
-exit=1 ok=False in_scope=True
-reasons=["case-plan.json unavailable or invalid: non-standard JSON constant 'NaN' is not allowed", "case-plan.json invalid; cannot reconcile criteria_trace", "case-plan.json invalid; cannot reconcile decision_point_faults"]
+### S6 whitespace-only callers entry in case-plan.json: refuses
+$ fm-guard-readiness.py check --json --scope strict
+{"schema":"fm-guard-readiness-result.v1","ok":false,"in_scope":true,"reasons":["case-plan.json callers must be a non-empty list of non-empty entries"],"plan_sha256":"e01b03b2535837159f1786ed6410e23b31ddc4996ce464104fc347bc9e11a12f","readiness_sha256":"4d467d87c0ebff7273852f182241cebd28a4dfff9842ddd847171ba55870af89","inputs_sha256":"43feb96690cfc2bf8d0532cd648b992445a2054cffaf6dbc5079637c0d3c1872","input_digests":{"readiness":"4d467d87c0ebff7273852f182241cebd28a4dfff9842ddd847171ba55870af89","case_plan":"e01b03b2535837159f1786ed6410e23b31ddc4996ce464104fc347bc9e11a12f","case_plan_md":"d6ebe433bc2c2320fe0010947efdfc9cbaa6d8e84f2f6862fc57b60ff55b735f","case_plan_sha":"da2edce60306e67d0602cbbf8d70f1d6f1da827aaca4247229099319aa988859:1700000500000000000","design":"1329c16d3e652311a188487323fd5528c4e9d5a96bd2585b7cd22f469c10a116","pre_code_check":"b401aa1486c9a2fefa5f844f838c020675a38d10ee54bcc0059205947904d719:1700000600000000000","config":"6504f2de0a1febf7492c3b98f93d9ab49558eb364607a706f02fe9a75aa7f75b"},"config_path":"$T/s6/skill.md"}
+[exit=1]
 
-=== PASS: S7 empty callers refused
-$ fm-guard-readiness.py check --auto --json --scope strict ...
-exit=1 ok=False in_scope=True
-reasons=["case-plan.json callers must be a non-empty list of non-empty entries"]
+### S7 non-RFC-8259 case-plan.json (NaN): refuses
+$ fm-guard-readiness.py check --json --scope strict
+{"schema":"fm-guard-readiness-result.v1","ok":false,"in_scope":true,"reasons":["case-plan.json unavailable or invalid: non-standard JSON constant 'NaN' is not allowed","case-plan.json invalid; cannot reconcile criteria_trace","case-plan.json invalid; cannot reconcile decision_point_faults"],"plan_sha256":"714fa5c882375035d985af3784bf710c19b9b2456c9bd49f4e3b17196371335f","readiness_sha256":"2ce4becb64e3e17c1232ace557da3ec333ee9ad17ac9d36350947495e1946c9d","inputs_sha256":"ecf20b8de600aaf5e980985e11b69c9295e7dcf594bcec5cc03ffb4193befb9c","input_digests":{"readiness":"2ce4becb64e3e17c1232ace557da3ec333ee9ad17ac9d36350947495e1946c9d","case_plan":"714fa5c882375035d985af3784bf710c19b9b2456c9bd49f4e3b17196371335f","case_plan_md":"d6ebe433bc2c2320fe0010947efdfc9cbaa6d8e84f2f6862fc57b60ff55b735f","case_plan_sha":"f2c4c8aed06ec90c554aad9e59d6a097059caa9f88f689a6411dbb0361ed59fc:1700000500000000000","design":"1329c16d3e652311a188487323fd5528c4e9d5a96bd2585b7cd22f469c10a116","pre_code_check":"66fb443f27b55f75b39faedf8db73d65245b7a09ea6217b7c99d4f2d5e2fab1d:1700000600000000000","config":"6504f2de0a1febf7492c3b98f93d9ab49558eb364607a706f02fe9a75aa7f75b"},"config_path":"$T/s7/skill.md"}
+[exit=1]
 
-=== PASS: S8 whitespace-only states entry refused
-$ fm-guard-readiness.py check --auto --json --scope strict ...
-exit=1 ok=False in_scope=True
-reasons=["case-plan.json states must be a non-empty list of non-empty entries"]
+### S8 case-plan.sha256 mismatch: refuses
+$ fm-guard-readiness.py check --json --scope strict
+{"schema":"fm-guard-readiness-result.v1","ok":false,"in_scope":true,"reasons":["case-plan.sha256 does not match case-plan.json bytes"],"plan_sha256":"6e4a8f47f2a260b70d2d47fb13d3deb751294d99ebee5b75ebad5ab245e342e1","readiness_sha256":"9d851f5b5bf2ebcc2b74de501262564db14697b094f3039b551e28d61c311539","inputs_sha256":"f8562c6ad2173d52e92f3ca6c0858136fc9145792e865fe90b3772bc695b03c2","input_digests":{"readiness":"9d851f5b5bf2ebcc2b74de501262564db14697b094f3039b551e28d61c311539","case_plan":"6e4a8f47f2a260b70d2d47fb13d3deb751294d99ebee5b75ebad5ab245e342e1","case_plan_md":"d6ebe433bc2c2320fe0010947efdfc9cbaa6d8e84f2f6862fc57b60ff55b735f","case_plan_sha":"70f355b53f6e0264c5b7a79fab91234cb8c7952496cce5596d5e214052c8008e:1700000500000000000","design":"1329c16d3e652311a188487323fd5528c4e9d5a96bd2585b7cd22f469c10a116","pre_code_check":"f8367a43f9590a0ea569bdfa00b129180deb10287846047c83768705481f765e:1700000600000000000","config":"6504f2de0a1febf7492c3b98f93d9ab49558eb364607a706f02fe9a75aa7f75b"},"config_path":"$T/s8/skill.md"}
+[exit=1]
 
-=== PASS: S9 dict routes entry with only blank values refused
-$ fm-guard-readiness.py check --auto --json --scope strict ...
-exit=1 ok=False in_scope=True
-reasons=["case-plan.json routes must be a non-empty list of non-empty entries"]
+### S9 symlinked readiness.json: refuses
+$ fm-guard-readiness.py check --json --scope strict
+{"schema":"fm-guard-readiness-result.v1","ok":false,"in_scope":true,"reasons":["readiness.json unavailable or invalid: $T/s9/rec/readiness.json cannot be opened as a regular non-symlink file (Too many levels of symbolic links)"],"plan_sha256":"","readiness_sha256":"","inputs_sha256":"b6b8f1069228bda1eee44f2b7d819be59ccef636cbca98b2175340be62beed30","input_digests":{"readiness":"unreadable","case_plan":"6e4a8f47f2a260b70d2d47fb13d3deb751294d99ebee5b75ebad5ab245e342e1","case_plan_md":"d6ebe433bc2c2320fe0010947efdfc9cbaa6d8e84f2f6862fc57b60ff55b735f","case_plan_sha":"e290535a13d6ea9d8857782db24c6813cebda50858d49024a09b11c21523be91:1700000500000000000","design":"1329c16d3e652311a188487323fd5528c4e9d5a96bd2585b7cd22f469c10a116","pre_code_check":"f8367a43f9590a0ea569bdfa00b129180deb10287846047c83768705481f765e:1700000600000000000","config":"6504f2de0a1febf7492c3b98f93d9ab49558eb364607a706f02fe9a75aa7f75b"},"config_path":"$T/s9/skill.md"}
+[exit=1]
 
-=== PASS: S10 dict routes entry with one real value passes
-$ fm-guard-readiness.py check --auto --json --scope strict ...
-exit=0 ok=True in_scope=True
-reasons=[]
+### S10 pre-code reviewer from same family as author: refuses
+$ fm-guard-readiness.py check --json --scope strict
+{"schema":"fm-guard-readiness-result.v1","ok":false,"in_scope":true,"reasons":["pre-code-check.md requires at least one known reviewer family outside all known author families"],"plan_sha256":"6e4a8f47f2a260b70d2d47fb13d3deb751294d99ebee5b75ebad5ab245e342e1","readiness_sha256":"9d851f5b5bf2ebcc2b74de501262564db14697b094f3039b551e28d61c311539","inputs_sha256":"939a37b28e352e3c741af0592228954413ab0e644811ec52835e6d6c26d9bec0","input_digests":{"readiness":"9d851f5b5bf2ebcc2b74de501262564db14697b094f3039b551e28d61c311539","case_plan":"6e4a8f47f2a260b70d2d47fb13d3deb751294d99ebee5b75ebad5ab245e342e1","case_plan_md":"d6ebe433bc2c2320fe0010947efdfc9cbaa6d8e84f2f6862fc57b60ff55b735f","case_plan_sha":"e290535a13d6ea9d8857782db24c6813cebda50858d49024a09b11c21523be91:1700000500000000000","design":"1329c16d3e652311a188487323fd5528c4e9d5a96bd2585b7cd22f469c10a116","pre_code_check":"3805bb23eae86b88b6361675cb9bf7c46f7dd0d025142453274b9015a219e9b9:1700000600000000000","config":"6504f2de0a1febf7492c3b98f93d9ab49558eb364607a706f02fe9a75aa7f75b"},"config_path":"$T/s10/skill.md"}
+[exit=1]
 
-=== PASS: S11 decision fault result != pass refused
-$ fm-guard-readiness.py check --auto --json --scope strict ...
-exit=1 ok=False in_scope=True
-reasons=["decision_point_faults[0] (D1) result is 'fail', must be 'pass'", "decision_point_faults omits declared decision points: D1"]
+### S11 pre-code-check.md written after implementation commit, no late disclosure: refuses
+$ fm-guard-readiness.py check --json --scope strict
+{"schema":"fm-guard-readiness-result.v1","ok":false,"in_scope":true,"reasons":["pre-code-check.md mtime (1700002000) is after earliest commit author time (1700001000); pre-code check must run before first implementation commit unless late_plan=true with late_reason and late_plan_disclosed=true in case-plan.json"],"plan_sha256":"6e4a8f47f2a260b70d2d47fb13d3deb751294d99ebee5b75ebad5ab245e342e1","readiness_sha256":"9d851f5b5bf2ebcc2b74de501262564db14697b094f3039b551e28d61c311539","inputs_sha256":"c71e4364ae51f17cc474417b8b539ebe3e2bc096b18c2f0057761fd52ed082da","input_digests":{"readiness":"9d851f5b5bf2ebcc2b74de501262564db14697b094f3039b551e28d61c311539","case_plan":"6e4a8f47f2a260b70d2d47fb13d3deb751294d99ebee5b75ebad5ab245e342e1","case_plan_md":"d6ebe433bc2c2320fe0010947efdfc9cbaa6d8e84f2f6862fc57b60ff55b735f","case_plan_sha":"e290535a13d6ea9d8857782db24c6813cebda50858d49024a09b11c21523be91:1700000500000000000","design":"1329c16d3e652311a188487323fd5528c4e9d5a96bd2585b7cd22f469c10a116","pre_code_check":"f8367a43f9590a0ea569bdfa00b129180deb10287846047c83768705481f765e:1700002000000000000","config":"6504f2de0a1febf7492c3b98f93d9ab49558eb364607a706f02fe9a75aa7f75b"},"config_path":"$T/s11/skill.md"}
+[exit=1]
 
-=== PASS: S12 decision point at a symbol absent from head refused
-$ fm-guard-readiness.py check --auto --json --scope strict ...
-exit=1 ok=False in_scope=True
-reasons=["decision 'D1' symbol 'nope' not found in 8a7094ae6d21:bin/demo.py", "decision_point_faults omits declared decision points: D1"]
+### S12 unmarked Strict-tier registry diff with no metadata and no readiness.json: auto-triggers and refuses
+$ fm-guard-readiness.py check --json --auto
+{"schema":"fm-guard-readiness-result.v1","ok":false,"in_scope":true,"reasons":["readiness.json unavailable or invalid: $T/s12/rec/readiness.json"],"plan_sha256":"","readiness_sha256":"","inputs_sha256":"2e3f0bca2a3fba7dd794748a94e1c1740c96318ea3883efcf60dd39e437f5036","input_digests":{"readiness":"absent","case_plan":"6e4a8f47f2a260b70d2d47fb13d3deb751294d99ebee5b75ebad5ab245e342e1","case_plan_md":"d6ebe433bc2c2320fe0010947efdfc9cbaa6d8e84f2f6862fc57b60ff55b735f","case_plan_sha":"e290535a13d6ea9d8857782db24c6813cebda50858d49024a09b11c21523be91:1700000500000000000","design":"1329c16d3e652311a188487323fd5528c4e9d5a96bd2585b7cd22f469c10a116","pre_code_check":"f8367a43f9590a0ea569bdfa00b129180deb10287846047c83768705481f765e:1700000600000000000","config":"6504f2de0a1febf7492c3b98f93d9ab49558eb364607a706f02fe9a75aa7f75b"},"config_path":"$T/s12/skill.md"}
+[exit=1]
 
-=== PASS: S13 'Verdict: FAIL' inside a code fence is refused (no fence exemption)
-$ fm-guard-readiness.py check --auto --json --scope strict ...
-exit=1 ok=False in_scope=True
-reasons=["pre-code-check.md has invalid or conflicting Verdict headers: ['PASS', 'FAIL']"]
+### S12b whole-file registry deletion with Strict guard at base: auto-triggers and refuses
+$ fm-guard-readiness.py check --json --auto
+{"schema":"fm-guard-readiness-result.v1","ok":false,"in_scope":true,"reasons":["readiness.json unavailable or invalid: $T/s12/rec/readiness.json"],"plan_sha256":"","readiness_sha256":"","inputs_sha256":"2e3f0bca2a3fba7dd794748a94e1c1740c96318ea3883efcf60dd39e437f5036","input_digests":{"readiness":"absent","case_plan":"6e4a8f47f2a260b70d2d47fb13d3deb751294d99ebee5b75ebad5ab245e342e1","case_plan_md":"d6ebe433bc2c2320fe0010947efdfc9cbaa6d8e84f2f6862fc57b60ff55b735f","case_plan_sha":"e290535a13d6ea9d8857782db24c6813cebda50858d49024a09b11c21523be91:1700000500000000000","design":"1329c16d3e652311a188487323fd5528c4e9d5a96bd2585b7cd22f469c10a116","pre_code_check":"f8367a43f9590a0ea569bdfa00b129180deb10287846047c83768705481f765e:1700000600000000000","config":"6504f2de0a1febf7492c3b98f93d9ab49558eb364607a706f02fe9a75aa7f75b"},"config_path":"$T/s12/skill.md"}
+[exit=1]
 
-=== PASS: S14 uppercase 'VERDICT: BLOCKED' body line refused
-$ fm-guard-readiness.py check --auto --json --scope strict ...
-exit=1 ok=False in_scope=True
-reasons=["pre-code-check.md has invalid or conflicting Verdict headers: ['PASS', 'BLOCKED']"]
+### S13 control: reversible tier-C registry diff stays out of scope
+$ fm-guard-readiness.py check --json --auto
+{"schema":"fm-guard-readiness-result.v1","ok":true,"in_scope":false,"reasons":[],"plan_sha256":"","readiness_sha256":"","inputs_sha256":"fc5940aa6b546985bbd0fc09442588d279a2264b43b36b216306e84d5c1efb6b","input_digests":{"readiness":"absent"},"config_path":"$T/s13/skill.md"}
+[exit=0]
 
-=== PASS: S15 indented '    Verdict: FAIL' body line refused
-$ fm-guard-readiness.py check --auto --json --scope strict ...
-exit=1 ok=False in_scope=True
-reasons=["pre-code-check.md has invalid or conflicting Verdict headers: ['PASS', 'FAIL']"]
+### S14 control: standard scope, no readiness.json: out of scope
+$ fm-guard-readiness.py check --json --scope standard --auto
+{"schema":"fm-guard-readiness-result.v1","ok":true,"in_scope":false,"reasons":[],"plan_sha256":"","readiness_sha256":"","inputs_sha256":"10f88d0928d8c38b0b870fa061253bd71fcfd05943e2667e92fdf88eb11c140d","input_digests":{"readiness":"absent"},"config_path":"$T/s14/skill.md"}
+[exit=0]
 
-=== PASS: S16 inline prose mention `Verdict: FAIL` passes
-$ fm-guard-readiness.py check --auto --json --scope strict ...
-exit=0 ok=True in_scope=True
-reasons=[]
+### S15 adversarial: registry entry with no harm field fails closed (in scope, refused)
+$ fm-guard-readiness.py check --json --auto
+{"schema":"fm-guard-readiness-result.v1","ok":false,"in_scope":true,"reasons":["modified docs/guards/registry.json guard 'g-z' has missing or invalid harm classification None"],"plan_sha256":"","readiness_sha256":"","inputs_sha256":"cef03de6bbf125e4de27db62e5faa1ae0d19e6b48f82ceb1d9b25160673cd189","input_digests":{"readiness":"absent"},"config_path":"$T/s15/skill.md"}
+[exit=1]
 
-=== PASS: S17 header 'Verdict: FAIL' refused
-$ fm-guard-readiness.py check --auto --json --scope strict ...
-exit=1 ok=False in_scope=True
-reasons=["pre-code-check.md has invalid or conflicting Verdict headers: ['FAIL']"]
+### S16 fully disclosed late plan (late_plan + late_reason + late_plan_disclosed) with late mtimes: passes
+$ fm-guard-readiness.py check --json --scope strict
+{"schema":"fm-guard-readiness-result.v1","ok":true,"in_scope":true,"reasons":[],"plan_sha256":"84dbb9229e9e89284a0d1e380624c5100dcaa0fb06ce0ca850ab3a6cdd7f26a5","readiness_sha256":"4a0ceeac818fa41be88ad3aafdd51c1f54dfc9911badf08dad1d488bd20e6a32","inputs_sha256":"269336565d635a38f404779be42c5785b308d1a35f77966b78a96ff2326d8ea6","input_digests":{"readiness":"4a0ceeac818fa41be88ad3aafdd51c1f54dfc9911badf08dad1d488bd20e6a32","case_plan":"84dbb9229e9e89284a0d1e380624c5100dcaa0fb06ce0ca850ab3a6cdd7f26a5","case_plan_md":"d6ebe433bc2c2320fe0010947efdfc9cbaa6d8e84f2f6862fc57b60ff55b735f","case_plan_sha":"3e58501fdeb8557becf454292ad5efc486ea889f9f49994ea9581f94dab47a8f:1700002000000000000","design":"1329c16d3e652311a188487323fd5528c4e9d5a96bd2585b7cd22f469c10a116","pre_code_check":"0a06c8e4fbfc1fae1961ac9f9466d37a4b6afccded846245b133849d1726f35a:1700002100000000000","config":"6504f2de0a1febf7492c3b98f93d9ab49558eb364607a706f02fe9a75aa7f75b"},"config_path":"$T/s16/skill.md"}
+[exit=0]
 
-=== PASS: S18 pre-code reviewer from the author's family refused
-$ fm-guard-readiness.py check --auto --json --scope strict ...
-exit=1 ok=False in_scope=True
-reasons=["pre-code-check.md requires at least one known reviewer family outside all known author families"]
+### S17 control: readiness bound to current head passes
+$ fm-guard-readiness.py check --json --scope strict
+{"schema":"fm-guard-readiness-result.v1","ok":true,"in_scope":true,"reasons":[],"plan_sha256":"6e4a8f47f2a260b70d2d47fb13d3deb751294d99ebee5b75ebad5ab245e342e1","readiness_sha256":"9d851f5b5bf2ebcc2b74de501262564db14697b094f3039b551e28d61c311539","inputs_sha256":"c15bf6dd0f9c162c9eb39ea7e9483dc369e91d2b311d448597b9e8fea6fab25b","input_digests":{"readiness":"9d851f5b5bf2ebcc2b74de501262564db14697b094f3039b551e28d61c311539","case_plan":"6e4a8f47f2a260b70d2d47fb13d3deb751294d99ebee5b75ebad5ab245e342e1","case_plan_md":"d6ebe433bc2c2320fe0010947efdfc9cbaa6d8e84f2f6862fc57b60ff55b735f","case_plan_sha":"e290535a13d6ea9d8857782db24c6813cebda50858d49024a09b11c21523be91:1700000500000000000","design":"1329c16d3e652311a188487323fd5528c4e9d5a96bd2585b7cd22f469c10a116","pre_code_check":"f8367a43f9590a0ea569bdfa00b129180deb10287846047c83768705481f765e:1700000600000000000","config":"6504f2de0a1febf7492c3b98f93d9ab49558eb364607a706f02fe9a75aa7f75b"},"config_path":"$T/s17/skill.md"}
+[exit=0]
 
-=== PASS: S19 case-plan.sha256 written after first commit, undisclosed, refused
-$ fm-guard-readiness.py check --auto --json --scope strict ...
-exit=1 ok=False in_scope=True
-reasons=["case-plan.sha256 mtime (1700002000) is after earliest commit author time (1700001000); set late_plan=true with late_reason and late_plan_disclosed=true in case-plan.json", "pre-code-check.md mtime (1700002100) is after earliest commit author time (1700001000); pre-code check must run before first implementation commit unless late_plan=true with late_reason and late_plan_disclosed=true in case-plan.json"]
+### S17b same readiness.json after head moved to a new commit: refuses (stale head_sha)
+$ fm-guard-readiness.py check --json --scope strict
+{"schema":"fm-guard-readiness-result.v1","ok":false,"in_scope":true,"reasons":["readiness.json head_sha ('931a0d5d5196db55fe8854c6e3d31908ec1a4895') does not match target head a96116646ee489d9ca29dedbc3f321cb8d4088f3"],"plan_sha256":"6e4a8f47f2a260b70d2d47fb13d3deb751294d99ebee5b75ebad5ab245e342e1","readiness_sha256":"9d851f5b5bf2ebcc2b74de501262564db14697b094f3039b551e28d61c311539","inputs_sha256":"c15bf6dd0f9c162c9eb39ea7e9483dc369e91d2b311d448597b9e8fea6fab25b","input_digests":{"readiness":"9d851f5b5bf2ebcc2b74de501262564db14697b094f3039b551e28d61c311539","case_plan":"6e4a8f47f2a260b70d2d47fb13d3deb751294d99ebee5b75ebad5ab245e342e1","case_plan_md":"d6ebe433bc2c2320fe0010947efdfc9cbaa6d8e84f2f6862fc57b60ff55b735f","case_plan_sha":"e290535a13d6ea9d8857782db24c6813cebda50858d49024a09b11c21523be91:1700000500000000000","design":"1329c16d3e652311a188487323fd5528c4e9d5a96bd2585b7cd22f469c10a116","pre_code_check":"f8367a43f9590a0ea569bdfa00b129180deb10287846047c83768705481f765e:1700000600000000000","config":"6504f2de0a1febf7492c3b98f93d9ab49558eb364607a706f02fe9a75aa7f75b"},"config_path":"$T/s17/skill.md"}
+[exit=1]
 
-=== PASS: S20 late plan fully disclosed passes
-$ fm-guard-readiness.py check --auto --json --scope strict ...
-exit=0 ok=True in_scope=True
-reasons=[]
+### S18 presence trigger: no --scope, valid readiness.json present: in scope and passes
+$ fm-guard-readiness.py check --json --auto
+{"schema":"fm-guard-readiness-result.v1","ok":true,"in_scope":true,"reasons":[],"plan_sha256":"6e4a8f47f2a260b70d2d47fb13d3deb751294d99ebee5b75ebad5ab245e342e1","readiness_sha256":"9d851f5b5bf2ebcc2b74de501262564db14697b094f3039b551e28d61c311539","inputs_sha256":"3b2f5229c1a137539905bbfb0d6c52c5af8974c555ad05a7ea38d361b5162a1d","input_digests":{"readiness":"9d851f5b5bf2ebcc2b74de501262564db14697b094f3039b551e28d61c311539","case_plan":"6e4a8f47f2a260b70d2d47fb13d3deb751294d99ebee5b75ebad5ab245e342e1","case_plan_md":"d6ebe433bc2c2320fe0010947efdfc9cbaa6d8e84f2f6862fc57b60ff55b735f","case_plan_sha":"e290535a13d6ea9d8857782db24c6813cebda50858d49024a09b11c21523be91:1700000500000000000","design":"1329c16d3e652311a188487323fd5528c4e9d5a96bd2585b7cd22f469c10a116","pre_code_check":"f8367a43f9590a0ea569bdfa00b129180deb10287846047c83768705481f765e:1700000600000000000","config":"6504f2de0a1febf7492c3b98f93d9ab49558eb364607a706f02fe9a75aa7f75b"},"config_path":"$T/s18/skill.md"}
+[exit=0]
 
-=== PASS: S21 late plan with late_plan=true but no case-plan disclosure refused
-$ fm-guard-readiness.py check --auto --json --scope strict ...
-exit=1 ok=False in_scope=True
-reasons=["late_plan is true but case-plan.json does not set late_plan_disclosed: true", "pre-code-check.md mtime (1700002100) is after earliest commit author time (1700001000); pre-code check must run before first implementation commit unless late_plan=true with late_reason and late_plan_disclosed=true in case-plan.json"]
+### S18b presence trigger: no --scope, broken readiness.json present: in scope and refuses
+$ fm-guard-readiness.py check --json --auto
+{"schema":"fm-guard-readiness-result.v1","ok":false,"in_scope":true,"reasons":["readiness.json tier must be 'strict', got None","readiness.json harm_record must be a non-empty string","readiness.json pre_code_probe must include non-empty command and observed","readiness.json plan_sha256 must be a 64-hex lowercase SHA-256","readiness.json config_sha256 must be a 64-hex lowercase SHA-256","readiness.json head_sha (None) does not match target head 931a0d5d5196db55fe8854c6e3d31908ec1a4895","readiness.json base_sha (None) does not match merge-base e4c48343ebf6d7a7f4fab01a7673415569ae26c5","readiness.json author_models must be a non-empty list","readiness.json criteria_trace must be a non-empty list","readiness.json decision_point_faults must be a non-empty list"],"plan_sha256":"6e4a8f47f2a260b70d2d47fb13d3deb751294d99ebee5b75ebad5ab245e342e1","readiness_sha256":"4e044c26c8da92432eb1acaec45e0872e3c0d539122b96045d900f6b3a6c8c73","inputs_sha256":"3818974a967bba7d4aa6d457baf0091238a1e7eaf1f73641179bef8b27411403","input_digests":{"readiness":"4e044c26c8da92432eb1acaec45e0872e3c0d539122b96045d900f6b3a6c8c73","case_plan":"6e4a8f47f2a260b70d2d47fb13d3deb751294d99ebee5b75ebad5ab245e342e1","case_plan_md":"d6ebe433bc2c2320fe0010947efdfc9cbaa6d8e84f2f6862fc57b60ff55b735f","case_plan_sha":"e290535a13d6ea9d8857782db24c6813cebda50858d49024a09b11c21523be91:1700000500000000000","design":"1329c16d3e652311a188487323fd5528c4e9d5a96bd2585b7cd22f469c10a116","pre_code_check":"f8367a43f9590a0ea569bdfa00b129180deb10287846047c83768705481f765e:1700000600000000000","config":"6504f2de0a1febf7492c3b98f93d9ab49558eb364607a706f02fe9a75aa7f75b"},"config_path":"$T/s18/skill.md"}
+[exit=1]
 
-=== PASS: S22 symlinked readiness.json refused
-$ fm-guard-readiness.py check --auto --json --scope strict ...
-exit=1 ok=False in_scope=True
-reasons=["readiness.json unavailable or invalid: ~/tmp/fm-gate-drive-d0necq7m/symlink/record/readiness.json cannot be opened as a regular non-symlink file (Too many levels of symbolic links)"]
+### S19 explicit --scope standard while readiness.json is present: record behavior
+$ fm-guard-readiness.py check --json --scope standard --auto
+{"schema":"fm-guard-readiness-result.v1","ok":true,"in_scope":true,"reasons":[],"plan_sha256":"6e4a8f47f2a260b70d2d47fb13d3deb751294d99ebee5b75ebad5ab245e342e1","readiness_sha256":"9d851f5b5bf2ebcc2b74de501262564db14697b094f3039b551e28d61c311539","inputs_sha256":"902906d0f79c1904b852f67e5fbb75eabf7b5b54a2966ba4b8767e436b9c1c45","input_digests":{"readiness":"9d851f5b5bf2ebcc2b74de501262564db14697b094f3039b551e28d61c311539","case_plan":"6e4a8f47f2a260b70d2d47fb13d3deb751294d99ebee5b75ebad5ab245e342e1","case_plan_md":"d6ebe433bc2c2320fe0010947efdfc9cbaa6d8e84f2f6862fc57b60ff55b735f","case_plan_sha":"e290535a13d6ea9d8857782db24c6813cebda50858d49024a09b11c21523be91:1700000500000000000","design":"1329c16d3e652311a188487323fd5528c4e9d5a96bd2585b7cd22f469c10a116","pre_code_check":"f8367a43f9590a0ea569bdfa00b129180deb10287846047c83768705481f765e:1700000600000000000","config":"6504f2de0a1febf7492c3b98f93d9ab49558eb364607a706f02fe9a75aa7f75b"},"config_path":"$T/s19/skill.md"}
+[exit=0]
 
-=== PASS: S23 symlinked case-plan.json refused
-$ fm-guard-readiness.py check --auto --json --scope strict ...
-exit=1 ok=False in_scope=True
-reasons=["case-plan.json unavailable or invalid: ~/tmp/fm-gate-drive-d0necq7m/symplan/record/case-plan.json cannot be opened as a regular non-symlink file (Too many levels of symbolic links)", "case-plan.json invalid; cannot reconcile criteria_trace", "case-plan.json invalid; cannot reconcile decision_point_faults"]
+### S20 registry downgrade irreversible -> reversible, no metadata: auto-triggers and refuses
+$ fm-guard-readiness.py check --json --auto
+{"schema":"fm-guard-readiness-result.v1","ok":false,"in_scope":true,"reasons":["readiness.json unavailable or invalid: $T/s20/rec/readiness.json"],"plan_sha256":"","readiness_sha256":"","inputs_sha256":"2e3f0bca2a3fba7dd794748a94e1c1740c96318ea3883efcf60dd39e437f5036","input_digests":{"readiness":"absent","case_plan":"6e4a8f47f2a260b70d2d47fb13d3deb751294d99ebee5b75ebad5ab245e342e1","case_plan_md":"d6ebe433bc2c2320fe0010947efdfc9cbaa6d8e84f2f6862fc57b60ff55b735f","case_plan_sha":"e290535a13d6ea9d8857782db24c6813cebda50858d49024a09b11c21523be91:1700000500000000000","design":"1329c16d3e652311a188487323fd5528c4e9d5a96bd2585b7cd22f469c10a116","pre_code_check":"f8367a43f9590a0ea569bdfa00b129180deb10287846047c83768705481f765e:1700000600000000000","config":"6504f2de0a1febf7492c3b98f93d9ab49558eb364607a706f02fe9a75aa7f75b"},"config_path":"$T/s20/skill.md"}
+[exit=1]
 
-=== PASS: S24 no scope, no readiness, no registry change: out of scope, passes
-$ fm-guard-readiness.py check --auto --json --scope <none> ...
-exit=0 ok=True in_scope=False
-reasons=[]
+### S21 unparseable base registry.json, valid head, no metadata: fails closed
+$ fm-guard-readiness.py check --json --auto
+{"schema":"fm-guard-readiness-result.v1","ok":false,"in_scope":true,"reasons":["base docs/guards/registry.json at merge-base could not be parsed as strict JSON"],"plan_sha256":"","readiness_sha256":"","inputs_sha256":"cef03de6bbf125e4de27db62e5faa1ae0d19e6b48f82ceb1d9b25160673cd189","input_digests":{"readiness":"absent"},"config_path":"$T/s21/skill.md"}
+[exit=1]
 
-=== PASS: S25 no scope, no readiness, registry ADDS tier-A guard: in scope, refused
-$ fm-guard-readiness.py check --auto --json --scope <none> ...
-exit=1 ok=False in_scope=True
-reasons=["readiness.json unavailable or invalid: ~/tmp/fm-gate-drive-d0necq7m/regadd/record/readiness.json"]
-
-=== PASS: S26 registry file deleted while base held a Strict guard: in scope, refused
-$ fm-guard-readiness.py check --auto --json --scope <none> ...
-exit=1 ok=False in_scope=True
-reasons=["readiness.json unavailable or invalid: ~/tmp/fm-gate-drive-d0necq7m/regdel/record/readiness.json"]
-
-=== PASS: S27 registry downgrade irreversible/A -> reversible/B: in scope, refused
-$ fm-guard-readiness.py check --auto --json --scope <none> ...
-exit=1 ok=False in_scope=True
-reasons=["readiness.json unavailable or invalid: ~/tmp/fm-gate-drive-d0necq7m/regdown/record/readiness.json"]
-
-=== PASS: S28 unparseable base registry: fail closed
-$ fm-guard-readiness.py check --auto --json --scope <none> ...
-exit=1 ok=False in_scope=True
-reasons=["base docs/guards/registry.json at merge-base could not be parsed as strict JSON"]
-
-=== PASS: S29 routine bookkeeping-only edit (sites) on a Strict guard: not a trigger, passes out of scope
-$ fm-guard-readiness.py check --auto --json --scope <none> ...
-exit=0 ok=True in_scope=False
-reasons=[]
-
-=== PASS: S30 scope=standard with a Strict registry diff: conflicting scope refused
-$ fm-guard-readiness.py check --auto --json --scope standard ...
-exit=1 ok=False in_scope=True
-reasons=["conflicting scope: guard_design_scope declares standard while diff adds, modifies, or deletes an irreversible or tier-A guard in docs/guards/registry.json"]
-
-=== PASS: S31 unrecognized scope token refused
-$ fm-guard-readiness.py check --auto --json --scope stricter ...
-exit=1 ok=False in_scope=True
-reasons=["guard_design_scope has unrecognized value 'stricter'"]
-
-=== PASS: S32 readiness.json present with no scope: in scope and validated (passes)
-$ fm-guard-readiness.py check --auto --json --scope <none> ...
-exit=0 ok=True in_scope=True
-reasons=[]
-
-=== PASS: S33 scope=strict with no readiness.json refused
-$ fm-guard-readiness.py check --auto --json --scope strict ...
-exit=1 ok=False in_scope=True
-reasons=["readiness.json unavailable or invalid: ~/tmp/fm-gate-drive-d0necq7m/strictnone/record/readiness.json"]
-
-=== PASS: S35 case-plan.json edited after case-plan.sha256 was written refused
-$ fm-guard-readiness.py check --auto --json --scope strict ...
-exit=1 ok=False in_scope=True
-reasons=["case-plan.sha256 does not match case-plan.json bytes", "readiness.json plan_sha256 does not match case-plan.json", "pre-code-check.md Plan-SHA256 header missing or does not match case-plan.json"]
-
-=== PASS: S36 guard-design config changed after readiness.json was written refused
-$ fm-guard-readiness.py check --auto --json --scope strict ...
-exit=1 ok=False in_scope=True
-reasons=["readiness.json config_sha256 does not match effective guard-design skill digest"]
-
-=== PASS: S37 readiness.json wrong schema refused
-$ fm-guard-readiness.py check --auto --json --scope strict ...
-exit=1 ok=False in_scope=True
-reasons=["readiness.json schema must be 'fm-guard-readiness.v1', got 'fm-guard-readiness.v0'"]
-
-=== PASS: S38 case-plan.json wrong schema refused
-$ fm-guard-readiness.py check --auto --json --scope strict ...
-exit=1 ok=False in_scope=True
-reasons=["case-plan.json schema must be 'fm-case-plan.v1', got 'fm-case-plan.v0'", "case-plan.json invalid; cannot reconcile criteria_trace", "case-plan.json invalid; cannot reconcile decision_point_faults"]
-
-=== PASS: S39 empty contract_criteria refused
-$ fm-guard-readiness.py check --auto --json --scope strict ...
-exit=1 ok=False in_scope=True
-reasons=["case-plan.json contract_criteria must be a non-empty list"]
-
-=== PASS: S40 empty required_cases refused
-$ fm-guard-readiness.py check --auto --json --scope strict ...
-exit=1 ok=False in_scope=True
-reasons=["case-plan.json required_cases must be a non-empty list"]
-
-=== PASS: S41 empty decision_points refused
-$ fm-guard-readiness.py check --auto --json --scope strict ...
-exit=1 ok=False in_scope=True
-reasons=["case-plan.json decision_points must be a non-empty list", "decision_point_faults[0] references undeclared decision_id 'D1'"]
-
-=== PASS: S42 OBSERVATION: blank branch in a case-plan decision_points entry is ACCEPTED (only the fault-row branch is enforced, see S43)
-$ fm-guard-readiness.py check --auto --json --scope strict ...
-exit=0 ok=True in_scope=True
-reasons=[]
-
-=== PASS: S43 blank branch in a readiness decision_point_faults entry refused
-$ fm-guard-readiness.py check --auto --json --scope strict ...
-exit=1 ok=False in_scope=True
-reasons=["decision_point_faults[0].branch must be a non-empty string", "decision_point_faults omits declared decision points: D1"]
-
-=== PASS: S34 exempt-p12: zero readiness-file opens and zero git subprocesses
-exit=0 ok=True in_scope=False
-audited events under record dir / subprocesses: []
-
-=== PASS: S34-control scope=strict: the same probe does see readiness opens
-exit=1 ok=False in_scope=True
-audited events under record dir / subprocesses: [('popen', 'git -C ~/tmp/fm-gate-drive-d0necq7m/p12-strict/repo cat-fil'), ('popen', 'git -C ~/tmp/fm-gate-drive-d0necq7m/p12-strict/repo cat-fil'), ('popen', 'git -C ~/tmp/fm-gate-drive-d0necq7m/p12-strict/repo merge-b'), ('open', '~/tmp/fm-gate-drive-d0necq7m/p12-strict/record/readiness.json'), ('popen', 'git -C ~/tmp/fm-gate-drive-d0necq7m/p12-strict/repo diff --'), ('open', '~/tmp/fm-gate-drive-d0necq7m/p12-strict/record/case-plan.json'), ('open', '~/tmp/fm-gate-drive-d0necq7m/p12-strict/record/case-plan.md'), ('open', '~/tmp/fm-gate-drive-d0necq7m/p12-strict/record/case-plan.sha256'), ('open', '~/tmp/fm-gate-drive-d0necq7m/p12-strict/record/design.md'), ('open', '~/tmp/fm-gate-drive-d0necq7m/p12-strict/record/pre-code-check.md'), ('popen', 'git -C ~/tmp/fm-gate-drive-d0necq7m/p12-strict/repo log --f')]
-
-SUMMARY
-  PASS  S1 ready Strict fixture passes (scope=strict)
-  PASS  S2 editing case-plan.md changes input_digests.case_plan_md and inputs_sha256
-  PASS  S3 stale head_sha refused
-  PASS  S4 stale base_sha refused
-  PASS  S5 case-plan.json with trailing comma (non-RFC-8259) refused
-  PASS  S6 case-plan.json with NaN constant refused
-  PASS  S7 empty callers refused
-  PASS  S8 whitespace-only states entry refused
-  PASS  S9 dict routes entry with only blank values refused
-  PASS  S10 dict routes entry with one real value passes
-  PASS  S11 decision fault result != pass refused
-  PASS  S12 decision point at a symbol absent from head refused
-  PASS  S13 'Verdict: FAIL' inside a code fence is refused (no fence exemption)
-  PASS  S14 uppercase 'VERDICT: BLOCKED' body line refused
-  PASS  S15 indented '    Verdict: FAIL' body line refused
-  PASS  S16 inline prose mention `Verdict: FAIL` passes
-  PASS  S17 header 'Verdict: FAIL' refused
-  PASS  S18 pre-code reviewer from the author's family refused
-  PASS  S19 case-plan.sha256 written after first commit, undisclosed, refused
-  PASS  S20 late plan fully disclosed passes
-  PASS  S21 late plan with late_plan=true but no case-plan disclosure refused
-  PASS  S22 symlinked readiness.json refused
-  PASS  S23 symlinked case-plan.json refused
-  PASS  S24 no scope, no readiness, no registry change: out of scope, passes
-  PASS  S25 no scope, no readiness, registry ADDS tier-A guard: in scope, refused
-  PASS  S26 registry file deleted while base held a Strict guard: in scope, refused
-  PASS  S27 registry downgrade irreversible/A -> reversible/B: in scope, refused
-  PASS  S28 unparseable base registry: fail closed
-  PASS  S29 routine bookkeeping-only edit (sites) on a Strict guard: not a trigger, passes out of scope
-  PASS  S30 scope=standard with a Strict registry diff: conflicting scope refused
-  PASS  S31 unrecognized scope token refused
-  PASS  S32 readiness.json present with no scope: in scope and validated (passes)
-  PASS  S33 scope=strict with no readiness.json refused
-  PASS  S35 case-plan.json edited after case-plan.sha256 was written refused
-  PASS  S36 guard-design config changed after readiness.json was written refused
-  PASS  S37 readiness.json wrong schema refused
-  PASS  S38 case-plan.json wrong schema refused
-  PASS  S39 empty contract_criteria refused
-  PASS  S40 empty required_cases refused
-  PASS  S41 empty decision_points refused
-  PASS  S42 OBSERVATION: blank branch in a case-plan decision_points entry is ACCEPTED (only the fault-row branch is enforced, see S43)
-  PASS  S43 blank branch in a readiness decision_point_faults entry refused
-  PASS  S34 exempt-p12: zero readiness-file opens and zero git subprocesses
-  PASS  S34-control scope=strict: the same probe does see readiness opens

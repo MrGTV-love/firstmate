@@ -1,0 +1,75 @@
+S1 happy path: valid Strict readiness passes
+   ok=True in_scope=True input_digests_keys=['case_plan', 'case_plan_md', 'case_plan_sha', 'config', 'design', 'pre_code_check', 'readiness'] reasons=[]
+   [exit=0]
+S2 exempt-p12 with valid readiness files present: out of scope, no inputs digested
+   ok=True in_scope=False input_digests_keys=[] reasons=[]
+   [exit=0]
+S2b exempt-p12 after chmod 000 on rec dir and garbage readiness.json
+   ok=True in_scope=False input_digests_keys=[] reasons=[]
+   [exit=0]
+S3 Strict scope with readiness.json missing: refuses
+   ok=False in_scope=True input_digests_keys=['case_plan', 'case_plan_md', 'case_plan_sha', 'config', 'design', 'pre_code_check', 'readiness'] reasons=['readiness.json unavailable or invalid: $T/s3/rec/readiness.json']
+   [exit=1]
+S4 fenced standalone VERDICT: FAIL in pre-code-check body: refuses (no fence exemption)
+   ok=False in_scope=True input_digests_keys=['case_plan', 'case_plan_md', 'case_plan_sha', 'config', 'design', 'pre_code_check', 'readiness'] reasons=["pre-code-check.md has invalid or conflicting Verdict headers: ['PASS', 'FAIL']"]
+   [exit=1]
+S5 inline prose mention of Verdict: FAIL does not start a line: passes
+   ok=True in_scope=True input_digests_keys=['case_plan', 'case_plan_md', 'case_plan_sha', 'config', 'design', 'pre_code_check', 'readiness'] reasons=[]
+   [exit=0]
+S6 whitespace-only callers entry in case-plan.json: refuses
+   ok=False in_scope=True input_digests_keys=['case_plan', 'case_plan_md', 'case_plan_sha', 'config', 'design', 'pre_code_check', 'readiness'] reasons=['case-plan.json callers must be a non-empty list of non-empty entries']
+   [exit=1]
+S7 non-RFC-8259 case-plan.json (NaN): refuses
+   ok=False in_scope=True input_digests_keys=['case_plan', 'case_plan_md', 'case_plan_sha', 'config', 'design', 'pre_code_check', 'readiness'] reasons=["case-plan.json unavailable or invalid: non-standard JSON constant 'NaN' is not allowed", 'case-plan.json invalid; cannot reconcile criteria_trace', 'case-plan.json invalid; cannot reconcile decision_point_faults']
+   [exit=1]
+S8 case-plan.sha256 mismatch: refuses
+   ok=False in_scope=True input_digests_keys=['case_plan', 'case_plan_md', 'case_plan_sha', 'config', 'design', 'pre_code_check', 'readiness'] reasons=['case-plan.sha256 does not match case-plan.json bytes']
+   [exit=1]
+S9 symlinked readiness.json: refuses
+   ok=False in_scope=True input_digests_keys=['case_plan', 'case_plan_md', 'case_plan_sha', 'config', 'design', 'pre_code_check', 'readiness'] reasons=['readiness.json unavailable or invalid: $T/s9/rec/readiness.json cannot be opened as a regular non-symlink file (Too many levels of symbolic links)']
+   [exit=1]
+S10 pre-code reviewer from same family as author: refuses
+   ok=False in_scope=True input_digests_keys=['case_plan', 'case_plan_md', 'case_plan_sha', 'config', 'design', 'pre_code_check', 'readiness'] reasons=['pre-code-check.md requires at least one known reviewer family outside all known author families']
+   [exit=1]
+S11 pre-code-check.md written after implementation commit, no late disclosure: refuses
+   ok=False in_scope=True input_digests_keys=['case_plan', 'case_plan_md', 'case_plan_sha', 'config', 'design', 'pre_code_check', 'readiness'] reasons=['pre-code-check.md mtime (1700002000) is after earliest commit author time (1700001000); pre-code check must run before first implementation commit unless late_plan=true with late_reason and late_plan_disclosed=true in case-plan.json']
+   [exit=1]
+S12 unmarked Strict-tier registry diff with no metadata and no readiness.json: auto-triggers and refuses
+   ok=False in_scope=True input_digests_keys=['case_plan', 'case_plan_md', 'case_plan_sha', 'config', 'design', 'pre_code_check', 'readiness'] reasons=['readiness.json unavailable or invalid: $T/s12/rec/readiness.json']
+   [exit=1]
+S12b whole-file registry deletion with Strict guard at base: auto-triggers and refuses
+   ok=False in_scope=True input_digests_keys=['case_plan', 'case_plan_md', 'case_plan_sha', 'config', 'design', 'pre_code_check', 'readiness'] reasons=['readiness.json unavailable or invalid: $T/s12/rec/readiness.json']
+   [exit=1]
+S13 control: reversible tier-C registry diff stays out of scope
+   ok=True in_scope=False input_digests_keys=['readiness'] reasons=[]
+   [exit=0]
+S14 control: standard scope, no readiness.json: out of scope
+   ok=True in_scope=False input_digests_keys=['readiness'] reasons=[]
+   [exit=0]
+S15 adversarial: registry entry with no harm field fails closed (in scope, refused)
+   ok=False in_scope=True input_digests_keys=['readiness'] reasons=["modified docs/guards/registry.json guard 'g-z' has missing or invalid harm classification None"]
+   [exit=1]
+S16 fully disclosed late plan (late_plan + late_reason + late_plan_disclosed) with late mtimes: passes
+   ok=True in_scope=True input_digests_keys=['case_plan', 'case_plan_md', 'case_plan_sha', 'config', 'design', 'pre_code_check', 'readiness'] reasons=[]
+   [exit=0]
+S17 control: readiness bound to current head passes
+   ok=True in_scope=True input_digests_keys=['case_plan', 'case_plan_md', 'case_plan_sha', 'config', 'design', 'pre_code_check', 'readiness'] reasons=[]
+   [exit=0]
+S17b same readiness.json after head moved to a new commit: refuses (stale head_sha)
+   ok=False in_scope=True input_digests_keys=['case_plan', 'case_plan_md', 'case_plan_sha', 'config', 'design', 'pre_code_check', 'readiness'] reasons=["readiness.json head_sha ('931a0d5d5196db55fe8854c6e3d31908ec1a4895') does not match target head a96116646ee489d9ca29dedbc3f321cb8d4088f3"]
+   [exit=1]
+S18 presence trigger: no --scope, valid readiness.json present: in scope and passes
+   ok=True in_scope=True input_digests_keys=['case_plan', 'case_plan_md', 'case_plan_sha', 'config', 'design', 'pre_code_check', 'readiness'] reasons=[]
+   [exit=0]
+S18b presence trigger: no --scope, broken readiness.json present: in scope and refuses
+   ok=False in_scope=True input_digests_keys=['case_plan', 'case_plan_md', 'case_plan_sha', 'config', 'design', 'pre_code_check', 'readiness'] reasons=["readiness.json tier must be 'strict', got None", 'readiness.json harm_record must be a non-empty string', 'readiness.json pre_code_probe must include non-empty command and observed', 'readiness.json plan_sha256 must be a 64-hex lowercase SHA-256', 'readiness.json config_sha256 must be a 64-hex lowercase SHA-256', 'readiness.json head_sha (None) does not match target head 931a0d5d5196db55fe8854c6e3d31908ec1a4895', 'readiness.json base_sha (None) does not match merge-base e4c48343ebf6d7a7f4fab01a7673415569ae26c5', 'readiness.json author_models must be a non-empty list', 'readiness.json criteria_trace must be a non-empty list', 'readiness.json decision_point_faults must be a non-empty list']
+   [exit=1]
+S19 explicit --scope standard while readiness.json is present: record behavior
+   ok=True in_scope=True input_digests_keys=['case_plan', 'case_plan_md', 'case_plan_sha', 'config', 'design', 'pre_code_check', 'readiness'] reasons=[]
+   [exit=0]
+S20 registry downgrade irreversible -> reversible, no metadata: auto-triggers and refuses
+   ok=False in_scope=True input_digests_keys=['case_plan', 'case_plan_md', 'case_plan_sha', 'config', 'design', 'pre_code_check', 'readiness'] reasons=['readiness.json unavailable or invalid: $T/s20/rec/readiness.json']
+   [exit=1]
+S21 unparseable base registry.json, valid head, no metadata: fails closed
+   ok=False in_scope=True input_digests_keys=['readiness'] reasons=['base docs/guards/registry.json at merge-base could not be parsed as strict JSON']
+   [exit=1]
