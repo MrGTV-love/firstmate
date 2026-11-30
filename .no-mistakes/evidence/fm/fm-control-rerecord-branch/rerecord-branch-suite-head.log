@@ -1,0 +1,205 @@
+FM_TEST_BEGIN 2026-11-30T14:15:51Z tests/fm-control-rerecord-branch.test.sh family=unclassified expected_gate_skip=none
+case: invalid_checked_out_branch
+ok - not a valid branch name; meta, brief, Git, backlog and endpoint unchanged
+case: invalid_recorded_branch
+ok - not a valid branch name; meta, brief, Git, backlog and endpoint unchanged
+case: reassociate_invalid_branch
+case: brief_changed_before_publish
+case: foreign_alias
+ok - own worktree; meta, brief, Git, backlog and endpoint unchanged
+case: project_lock_busy
+ok - refusing to race; meta, brief, Git, backlog and endpoint unchanged
+case: descendant
+ok - descendant changed exactly two branch lines without other effects
+case: no_op
+ok - second invocation changed nothing
+case: exact_record_bytes
+ok - literal branch names are relaunch-readable and unrelated CRLF, prose and prefix fields survived
+case: index_stat_unchanged
+ok - identical working bytes with stale stat data did not rewrite the index
+case: matching_brief_mismatch
+ok - Ship branch; meta, brief, Git, backlog and endpoint unchanged
+case: unregistered_copy
+ok - registered worktree; meta, brief, Git, backlog and endpoint unchanged
+case: registered_wrong_pointer
+ok - registered worktree; meta, brief, Git, backlog and endpoint unchanged
+case: brief_foreign_parent
+ok - task brief directory; meta, brief, Git, backlog and endpoint unchanged
+case: drop_ref_tokens
+ok - name both; meta, brief, Git, backlog and endpoint unchanged
+case: lock_busy
+ok - another lifecycle action; meta, brief, Git, backlog and endpoint unchanged
+case: drop_accepted
+ok - divergent old tip allowed only with the exact retained words
+case: behind
+ok - not an ancestor; meta, brief, Git, backlog and endpoint unchanged
+case: tag_collision
+ok - same-named tags did not affect either branch proof
+case: noncommit_old_ref
+ok - old branch; meta, brief, Git, backlog and endpoint unchanged
+case: replace_history
+ok - not an ancestor; meta, brief, Git, backlog and endpoint unchanged
+case: graft_history
+hint: Support for <GIT_DIR>/info/grafts is deprecated
+hint: and will be removed in a future Git version.
+hint:
+hint: Please use "git replace --convert-graft-file"
+hint: to convert the grafts into replace refs.
+hint:
+hint: Turn this message off by running
+hint: "git config set advice.graftFileDeprecated false"
+hint: Support for <GIT_DIR>/info/grafts is deprecated
+hint: and will be removed in a future Git version.
+hint:
+hint: Please use "git replace --convert-graft-file"
+hint: to convert the grafts into replace refs.
+hint:
+hint: Turn this message off by running
+hint: "git config set advice.graftFileDeprecated false"
+ok - not an ancestor; meta, brief, Git, backlog and endpoint unchanged
+case: brief_publish_failure
+ok - publication failed; meta, brief, Git, backlog and endpoint unchanged
+ok - the failed publication restored both files and a fresh attempt worked
+case: brief_post_publish_failure
+ok - publication failed; meta, brief, Git, backlog and endpoint unchanged
+ok - the failed publication restored both files and a fresh attempt worked
+case: rollback_failure
+ok - failed restoration names the preserved prior instructions
+case: skip_worktree
+ok - index; meta, brief, Git, backlog and endpoint unchanged
+case: hidden_untracked_config
+ok - untracked.txt; meta, brief, Git, backlog and endpoint unchanged
+case: hidden_filemode_config
+ok - work.txt; meta, brief, Git, backlog and endpoint unchanged
+case: inherited_repository
+ok - inherited repository location did not change the proof target
+case: inherited_objects
+ok - inherited object storage did not replace the copy's object database
+case: primary_alias
+ok - project checkout; meta, brief, Git, backlog and endpoint unchanged
+case: drop_fifo
+ok - drop file; meta, brief, Git, backlog and endpoint unchanged
+case: drop_directory
+ok - drop file; meta, brief, Git, backlog and endpoint unchanged
+case: drop_device
+ok - drop file; meta, brief, Git, backlog and endpoint unchanged
+case: words_source_changed
+ok - replacing the source did not replace the accepted evidence snapshot
+case: retained_after_failure
+ok - failed write preserved old and new evidence and did not publish either record
+case: missing_record_branch
+ok - recorded branch; meta, brief, Git, backlog and endpoint unchanged
+case: duplicate_record_branch
+ok - recorded branch; meta, brief, Git, backlog and endpoint unchanged
+case: missing_brief_branch
+ok - Ship branch; meta, brief, Git, backlog and endpoint unchanged
+case: duplicate_brief_branch
+ok - Ship branch; meta, brief, Git, backlog and endpoint unchanged
+case: foreign
+ok - own worktree; meta, brief, Git, backlog and endpoint unchanged
+case: primary
+ok - project checkout; meta, brief, Git, backlog and endpoint unchanged
+case: shared_slot
+ok - own worktree; meta, brief, Git, backlog and endpoint unchanged
+case: foreign_claim
+ok - claimed by task peer; meta, brief, Git, backlog and endpoint unchanged
+case: other_repository
+ok - repository; meta, brief, Git, backlog and endpoint unchanged
+case: matching_foreign
+ok - own worktree; meta, brief, Git, backlog and endpoint unchanged
+case: drop_foreign
+ok - own worktree; meta, brief, Git, backlog and endpoint unchanged
+case: peer_unreadable
+ok - could not be read; meta, brief, Git, backlog and endpoint unchanged
+case: same_id_foreign_home
+ok - another home; meta, brief, Git, backlog and endpoint unchanged
+case: tracked
+ok - work.txt; meta, brief, Git, backlog and endpoint unchanged
+case: staged
+ok - work.txt; meta, brief, Git, backlog and endpoint unchanged
+case: untracked
+ok - untracked.txt; meta, brief, Git, backlog and endpoint unchanged
+case: hidden_index
+ok - index; meta, brief, Git, backlog and endpoint unchanged
+case: status_unreadable
+ok - clean; meta, brief, Git, backlog and endpoint unchanged
+case: inherited_index
+ok - alternate index does not mask staged dirt in the real copy
+case: ignored
+ok - ignored-only content did not prevent branch re-recording
+case: matching_dirty
+ok - work.txt; meta, brief, Git, backlog and endpoint unchanged
+case: drop_dirty
+ok - dirt.txt; meta, brief, Git, backlog and endpoint unchanged
+case: divergent
+ok - not an ancestor; meta, brief, Git, backlog and endpoint unchanged
+case: absent_old_ref
+ok - old branch; meta, brief, Git, backlog and endpoint unchanged
+ok - recreating the old ref from the recorded head with git branch let the retry succeed
+case: unreadable_ancestry
+ok - ancestry; meta, brief, Git, backlog and endpoint unchanged
+case: detached
+ok - detached HEAD; meta, brief, Git, backlog and endpoint unchanged
+case: scout
+ok - ship task; meta, brief, Git, backlog and endpoint unchanged
+case: remote
+ok - local; meta, brief, Git, backlog and endpoint unchanged
+case: worker
+ok - workers cannot; meta, brief, Git, backlog and endpoint unchanged
+case: bad_branch_option
+ok - unexpected argument; meta, brief, Git, backlog and endpoint unchanged
+case: drop_unused
+ok - proof of ancestry needed no evidence file and retained nothing extra
+case: drop_missing
+ok - drop file; meta, brief, Git, backlog and endpoint unchanged
+case: drop_empty
+ok - drop file; meta, brief, Git, backlog and endpoint unchanged
+case: drop_whitespace
+ok - drop file; meta, brief, Git, backlog and endpoint unchanged
+case: drop_symlink
+ok - drop file; meta, brief, Git, backlog and endpoint unchanged
+case: drop_oversize
+ok - drop file; meta, brief, Git, backlog and endpoint unchanged
+case: drop_nul
+ok - drop file; meta, brief, Git, backlog and endpoint unchanged
+case: drop_neither
+ok - name both; meta, brief, Git, backlog and endpoint unchanged
+case: drop_one
+ok - name both; meta, brief, Git, backlog and endpoint unchanged
+case: drop_substrings
+ok - name both; meta, brief, Git, backlog and endpoint unchanged
+case: drop_bare
+ok - drop-bare accepted as the captain's drop words
+case: drop_backticks
+ok - drop-backticks accepted as the captain's drop words
+case: drop_other_forms
+ok - name both; meta, brief, Git, backlog and endpoint unchanged
+ok - name both; meta, brief, Git, backlog and endpoint unchanged
+ok - name both; meta, brief, Git, backlog and endpoint unchanged
+ok - name both; meta, brief, Git, backlog and endpoint unchanged
+ok - name both; meta, brief, Git, backlog and endpoint unchanged
+ok - name both; meta, brief, Git, backlog and endpoint unchanged
+ok - name both; meta, brief, Git, backlog and endpoint unchanged
+ok - name both; meta, brief, Git, backlog and endpoint unchanged
+ok - name both; meta, brief, Git, backlog and endpoint unchanged
+ok - name both; meta, brief, Git, backlog and endpoint unchanged
+ok - name both; meta, brief, Git, backlog and endpoint unchanged
+ok - name both; meta, brief, Git, backlog and endpoint unchanged
+case: retention_failure
+ok - retain; meta, brief, Git, backlog and endpoint unchanged
+case: retention_before_publish
+ok - the exact audit bytes were already retained when metadata was published
+case: brief_mismatch
+ok - Ship branch; meta, brief, Git, backlog and endpoint unchanged
+case: publish_failure
+ok - publication failed; meta, brief, Git, backlog and endpoint unchanged
+ok - the failed publication restored both files and a fresh attempt worked
+case: post_publish_failure
+ok - publication failed; meta, brief, Git, backlog and endpoint unchanged
+ok - the failed publication restored both files and a fresh attempt worked
+FM_TEST_END 2026-11-30T14:19:59Z tests/fm-control-rerecord-branch.test.sh exit=0 duration_ms=247690 gate_skip=false
+ledger: "/Users/charlesabrooker/.no-mistakes/worktrees/32d18ed9638d/01M8PAEBNMMXPRW8J9TWBN9ZAX/data/command-durations.jsonl is checkout-local and not durable: FM_DURATION_HOME is unset"
+FM_TEST_SUMMARY total=1 failed=0 skipped_gate=0 duration_ms=255869
+FM_TEST_SUMMARY_FAMILY family=unclassified count=1 duration_ms=247690 failed=0
+FM_TEST_SLOWEST rank=1 script=tests/fm-control-rerecord-branch.test.sh duration_ms=247690
+ledger: "/Users/charlesabrooker/.no-mistakes/worktrees/32d18ed9638d/01M8PAEBNMMXPRW8J9TWBN9ZAX/data/command-durations.jsonl is checkout-local and not durable: FM_DURATION_HOME is unset"

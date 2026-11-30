@@ -1,0 +1,353 @@
+# lab FM_HOME=/Users/charlesabrooker/tmp/fm-lab.2ZA54Q  work=/Users/charlesabrooker/tmp/fm-rb-work.8qNsge  session-lock anchor pid=68808
+
+================ S1 success: copy on descendant branch ================
+$ fm-control.sh s1 rerecord-branch 
+  | rerecord-branch s1: fm/s1-a -> fm/s1-b
+  exit=0
+  --- meta diff (prior -> now)
+  9c9
+  < branch=fm/s1-a
+  ---
+  > branch=fm/s1-b
+  --- brief diff (prior -> now)
+  7c7
+  < Ship branch: fm/s1-a
+  ---
+  > Ship branch: fm/s1-b
+  9a10,14
+  > 
+  > ## Branch re-record (2026-11-30T14:24:51Z)
+  > 
+  > This task's branch is now fm/s1-b. Work, commit and report only on branch fm/s1-b.
+  > This dated note supersedes every earlier branch named in this brief, including earlier notes.
+  => git refs, worktrees, status unchanged
+  --- newest brief (what a relaunch reads)
+  > # Task
+  > ## Captain's intent
+  > Live drive for s1.
+  > 
+  > # Definition of done
+  > Delivery contract: mode=no-mistakes
+  > Ship branch: fm/s1-b
+  > 
+  > Commit on your branch `fm/s1-a` and append `done s1: ready in branch fm/s1-a`.
+  > 
+  > ## Branch re-record (2026-11-30T14:24:51Z)
+  > 
+  > This task's branch is now fm/s1-b. Work, commit and report only on branch fm/s1-b.
+  > This dated note supersedes every earlier branch named in this brief, including earlier notes.
+  Ship branch lines: 1 -> Ship branch: fm/s1-b
+
+================ S2 idempotent rerun: already recorded, no second note ================
+$ fm-control.sh s1 rerecord-branch 
+  | rerecord-branch s1: already recorded (fm/s1-b)
+  exit=0
+  => meta, brief and git state byte-identical
+  re-record notes in brief: 1
+
+================ S3 divergent branch without drop words refuses ================
+$ fm-control.sh s3 rerecord-branch 
+  | error: branch re-recording refused: the head of fm/s3-a is not an ancestor of fm/s3-b; preserve it or supply --drop-file with the captain's words
+  exit=1
+  => meta, brief and git state byte-identical
+
+================ S4 divergent + bare-token drop words succeeds and retains exact bytes ================
+$ fm-control.sh s3 rerecord-branch --drop-file /Users/charlesabrooker/tmp/fm-rb-work.8qNsge/s3/words.txt
+  | rerecord-branch s3: fm/s3-a -> fm/s3-b
+  exit=0
+  --- meta diff (prior -> now)
+  9c9
+  < branch=fm/s3-a
+  ---
+  > branch=fm/s3-b
+  --- brief diff (prior -> now)
+  7c7
+  < Ship branch: fm/s3-a
+  ---
+  > Ship branch: fm/s3-b
+  9a10,14
+  > 
+  > ## Branch re-record (2026-11-30T14:24:58Z)
+  > 
+  > This task's branch is now fm/s3-b. Work, commit and report only on branch fm/s3-b.
+  > This dated note supersedes every earlier branch named in this brief, including earlier notes.
+  => git refs, worktrees, status unchanged
+  => retained branch-rerecord-drop.C85YNm is byte-identical to the supplied words
+
+================ S5 divergent + backtick-token drop words succeeds ================
+  words file: Approved: drop `fm/s5-a` for `fm/s5-b` as recorded
+$ fm-control.sh s5 rerecord-branch --drop-file /Users/charlesabrooker/tmp/fm-rb-work.8qNsge/s5/words.txt
+  | rerecord-branch s5: fm/s5-a -> fm/s5-b
+  exit=0
+  --- meta diff (prior -> now)
+  9c9
+  < branch=fm/s5-a
+  ---
+  > branch=fm/s5-b
+  --- brief diff (prior -> now)
+  7c7
+  < Ship branch: fm/s5-a
+  ---
+  > Ship branch: fm/s5-b
+  9a10,14
+  > 
+  > ## Branch re-record (2026-11-30T14:25:01Z)
+  > 
+  > This task's branch is now fm/s5-b. Work, commit and report only on branch fm/s5-b.
+  > This dated note supersedes every earlier branch named in this brief, including earlier notes.
+  data: branch-rerecord-drop.p8Ntgd
+  data: brief.md
+  (control) same words with a period attached to the second name: Approved: drop `fm/s5-a` for `fm/s5-b`.
+$ fm-control.sh s5c rerecord-branch --drop-file /Users/charlesabrooker/tmp/fm-rb-work.8qNsge/s5c/w2.txt
+  | error: branch re-recording refused: drop words must name both branches, fm/s5c-a and fm/s5c-b
+  exit=1
+  => meta, brief and git state byte-identical
+
+================ S6 drop words that do not cover the gap refuse ================
+  words file: hello
+$ fm-control.sh s6 rerecord-branch --drop-file /Users/charlesabrooker/tmp/fm-rb-work.8qNsge/s6/w.txt
+  | error: branch re-recording refused: drop words must name both branches, fm/s6-a and fm/s6-b
+  exit=1
+  => meta, brief and git state byte-identical
+  words file: drop fm/s6-a only
+$ fm-control.sh s6 rerecord-branch --drop-file /Users/charlesabrooker/tmp/fm-rb-work.8qNsge/s6/w.txt
+  | error: branch re-recording refused: drop words must name both branches, fm/s6-a and fm/s6-b
+  exit=1
+  => meta, brief and git state byte-identical
+  words file: drop fm/s6 and fm/s6-b-x
+$ fm-control.sh s6 rerecord-branch --drop-file /Users/charlesabrooker/tmp/fm-rb-work.8qNsge/s6/w.txt
+  | error: branch re-recording refused: drop words must name both branches, fm/s6-a and fm/s6-b
+  exit=1
+  => meta, brief and git state byte-identical
+  words file: drop "fm/s6-a" and "fm/s6-b"
+$ fm-control.sh s6 rerecord-branch --drop-file /Users/charlesabrooker/tmp/fm-rb-work.8qNsge/s6/w.txt
+  | error: branch re-recording refused: drop words must name both branches, fm/s6-a and fm/s6-b
+  exit=1
+  => meta, brief and git state byte-identical
+  words file: drop 'fm/s6-a' and 'fm/s6-b'
+$ fm-control.sh s6 rerecord-branch --drop-file /Users/charlesabrooker/tmp/fm-rb-work.8qNsge/s6/w.txt
+  | error: branch re-recording refused: drop words must name both branches, fm/s6-a and fm/s6-b
+  exit=1
+  => meta, brief and git state byte-identical
+  words file: drop fm/s6-a, keep fm/s6-b.
+$ fm-control.sh s6 rerecord-branch --drop-file /Users/charlesabrooker/tmp/fm-rb-work.8qNsge/s6/w.txt
+  | error: branch re-recording refused: drop words must name both branches, fm/s6-a and fm/s6-b
+  exit=1
+  => meta, brief and git state byte-identical
+  words file: drop (fm/s6-a) for fm/s6-b
+$ fm-control.sh s6 rerecord-branch --drop-file /Users/charlesabrooker/tmp/fm-rb-work.8qNsge/s6/w.txt
+  | error: branch re-recording refused: drop words must name both branches, fm/s6-a and fm/s6-b
+  exit=1
+  => meta, brief and git state byte-identical
+  retained word files: 0
+
+================ S7 bad drop files refuse ================
+$ fm-control.sh s6 rerecord-branch --drop-file /Users/charlesabrooker/tmp/fm-rb-work.8qNsge/s6/w.txt
+  | error: branch re-recording refused: drop file must be a readable regular nonsymlink file with 1..8192 bytes of non-whitespace words and no NUL
+  exit=1
+  => meta, brief and git state byte-identical
+$ fm-control.sh s6 rerecord-branch --drop-file /Users/charlesabrooker/tmp/fm-rb-work.8qNsge/s6/w.txt
+  | error: branch re-recording refused: drop file must be a readable regular nonsymlink file with 1..8192 bytes of non-whitespace words and no NUL
+  exit=1
+  => meta, brief and git state byte-identical
+$ fm-control.sh s6 rerecord-branch --drop-file /Users/charlesabrooker/tmp/fm-rb-work.8qNsge/s6/w.txt
+  | error: branch re-recording refused: drop file must be a readable regular nonsymlink file with 1..8192 bytes of non-whitespace words and no NUL
+  exit=1
+  => meta, brief and git state byte-identical
+$ fm-control.sh s6 rerecord-branch --drop-file /Users/charlesabrooker/tmp/fm-rb-work.8qNsge/s6/w.txt
+  | error: branch re-recording refused: drop file must be a readable regular nonsymlink file with 1..8192 bytes of non-whitespace words and no NUL
+  exit=1
+  => meta, brief and git state byte-identical
+$ fm-control.sh s6 rerecord-branch --drop-file /Users/charlesabrooker/tmp/fm-rb-work.8qNsge/s6/w.txt
+  | error: branch re-recording refused: drop file must be a readable regular nonsymlink file with 1..8192 bytes of non-whitespace words and no NUL
+  exit=1
+  => meta, brief and git state byte-identical
+$ fm-control.sh s6 rerecord-branch --drop-file /Users/charlesabrooker/tmp/fm-rb-work.8qNsge/s6/w.txt
+  | error: branch re-recording refused: drop file must be a readable regular nonsymlink file with 1..8192 bytes of non-whitespace words and no NUL
+  exit=1
+  => meta, brief and git state byte-identical
+
+================ S8 absent old ref refuses even with drop words; recreate it and retry ================
+$ fm-control.sh s8 rerecord-branch --drop-file /Users/charlesabrooker/tmp/fm-rb-work.8qNsge/s8/words.txt
+  | error: branch re-recording refused: the tip of the old branch fm/s8-a is missing or unreadable
+  exit=1
+  => meta, brief and git state byte-identical
+  retained word files: 0
+$ git branch fm/s8-a aea65d7ef9edaa8194e080c73377e881d52352fe
+$ fm-control.sh s8 rerecord-branch 
+  | rerecord-branch s8: fm/s8-a -> fm/s8-b
+  exit=0
+  --- meta diff (prior -> now)
+  9c9
+  < branch=fm/s8-a
+  ---
+  > branch=fm/s8-b
+  --- brief diff (prior -> now)
+  7c7
+  < Ship branch: fm/s8-a
+  ---
+  > Ship branch: fm/s8-b
+  9a10,14
+  > 
+  > ## Branch re-record (2026-11-30T14:25:38Z)
+  > 
+  > This task's branch is now fm/s8-b. Work, commit and report only on branch fm/s8-b.
+  > This dated note supersedes every earlier branch named in this brief, including earlier notes.
+
+================ S9 dirty copy refuses (tracked, staged, untracked), drop words do not waive ================
+$ fm-control.sh s9 rerecord-branch 
+  | error: branch re-recording refused: the recorded worktree is not clean:  M work.txt
+  exit=1
+  => meta, brief and git state byte-identical
+$ fm-control.sh s9 rerecord-branch --drop-file /Users/charlesabrooker/tmp/fm-rb-work.8qNsge/s9/words.txt
+  | error: branch re-recording refused: the recorded worktree is not clean:  M work.txt
+  exit=1
+  => meta, brief and git state byte-identical
+$ fm-control.sh s9 rerecord-branch 
+  | error: branch re-recording refused: the recorded worktree is not clean: M  work.txt
+  exit=1
+  => meta, brief and git state byte-identical
+$ fm-control.sh s9 rerecord-branch 
+  | error: branch re-recording refused: the recorded worktree is not clean: ?? untracked.txt
+  exit=1
+  => meta, brief and git state byte-identical
+
+================ S10 ignored file is not dirt: succeeds ================
+$ fm-control.sh s9 rerecord-branch 
+  | rerecord-branch s9: fm/s9-a -> fm/s9-b
+  exit=0
+  --- meta diff (prior -> now)
+  9c9
+  < branch=fm/s9-a
+  ---
+  > branch=fm/s9-b
+  --- brief diff (prior -> now)
+  7c7
+  < Ship branch: fm/s9-a
+  ---
+  > Ship branch: fm/s9-b
+  9a10,14
+  > 
+  > ## Branch re-record (2026-11-30T14:25:49Z)
+  > 
+  > This task's branch is now fm/s9-b. Work, commit and report only on branch fm/s9-b.
+  > This dated note supersedes every earlier branch named in this brief, including earlier notes.
+
+================ S11 foreign copies refuse: primary checkout, another task's worktree ================
+$ fm-control.sh s11 rerecord-branch 
+  | error: branch re-recording refused: the recorded copy is not task s11's own worktree: it is the project checkout itself
+  exit=1
+  => meta, brief and git state byte-identical
+$ fm-control.sh s11 rerecord-branch 
+  | error: branch re-recording refused: the recorded copy is not proved to be task s11's own worktree: task peer's record names this copy as its worktree
+  exit=1
+  => meta, brief and git state byte-identical
+$ fm-control.sh s11 rerecord-branch --drop-file /Users/charlesabrooker/tmp/fm-rb-work.8qNsge/s11/words.txt
+  | error: branch re-recording refused: the recorded copy is not proved to be task s11's own worktree: task peer's record names this copy as its worktree
+  exit=1
+  => meta, brief and git state byte-identical
+
+================ S12 detached HEAD and scout record refuse ================
+$ fm-control.sh s12 rerecord-branch 
+  | error: branch re-recording refused: the recorded worktree has a detached HEAD; check out its branch first
+  exit=1
+  => meta, brief and git state byte-identical
+$ fm-control.sh s12b rerecord-branch 
+  | error: branch re-recording refused: branch re-recording requires a ship task
+  exit=1
+  => meta, brief and git state byte-identical
+
+================ S13 callers without authority refuse ================
+$ FM_TASK_ID=s13 fm-control.sh s13 rerecord-branch   (worker)
+error: workers cannot re-record a task's branch
+  exit=1
+  => meta, brief and git state byte-identical
+  (session lock now names pid 1, not this session)
+$ fm-control.sh s13 rerecord-branch 
+  | error: branch re-recording requires the actual lock-owning main Firstmate
+  exit=1
+  => meta, brief and git state byte-identical
+$ fm-control.sh s13 relaunch --drop-file x   (flag on another verb)
+error: --drop-file applies to 'rerecord-branch' only
+  exit=1
+  => meta, brief and git state byte-identical
+
+================ S14 tracked file mode change counts as dirt ================
+$ fm-control.sh s14 rerecord-branch 
+  | error: branch re-recording refused: the recorded worktree is not clean:  M work.txt
+  exit=1
+  => meta, brief and git state byte-identical
+
+================ S15 index flags that can hide changes refuse (assume-unchanged, skip-worktree) ================
+$ fm-control.sh s14 rerecord-branch 
+  | error: branch re-recording refused: the index can hide changes (assume-unchanged or skip-worktree); prove a clean worktree without those flags first
+  exit=1
+  => meta, brief and git state byte-identical
+$ fm-control.sh s14 rerecord-branch 
+  | error: branch re-recording refused: the index can hide changes (assume-unchanged or skip-worktree); prove a clean worktree without those flags first
+  exit=1
+  => meta, brief and git state byte-identical
+
+================ S16 second re-record B -> C leaves two notes; newest names only C ================
+$ fm-control.sh s14 rerecord-branch 
+  | rerecord-branch s14: fm/s14-a -> fm/s14-b
+  exit=0
+  --- meta diff (prior -> now)
+  9c9
+  < branch=fm/s14-a
+  ---
+  > branch=fm/s14-b
+  --- brief diff (prior -> now)
+  7c7
+  < Ship branch: fm/s14-a
+  ---
+  > Ship branch: fm/s14-b
+  9a10,14
+  > 
+  > ## Branch re-record (2026-11-30T14:26:11Z)
+  > 
+  > This task's branch is now fm/s14-b. Work, commit and report only on branch fm/s14-b.
+  > This dated note supersedes every earlier branch named in this brief, including earlier notes.
+$ fm-control.sh s14 rerecord-branch 
+  | rerecord-branch s14: fm/s14-b -> fm/s14-c
+  exit=0
+  --- meta diff (prior -> now)
+  9c9
+  < branch=fm/s14-b
+  ---
+  > branch=fm/s14-c
+  --- brief diff (prior -> now)
+  7c7
+  < Ship branch: fm/s14-b
+  ---
+  > Ship branch: fm/s14-c
+  14a15,19
+  > 
+  > ## Branch re-record (2026-11-30T14:26:13Z)
+  > 
+  > This task's branch is now fm/s14-c. Work, commit and report only on branch fm/s14-c.
+  > This dated note supersedes every earlier branch named in this brief, including earlier notes.
+  --- newest brief
+  > # Task
+  > ## Captain's intent
+  > Live drive for s14.
+  > 
+  > # Definition of done
+  > Delivery contract: mode=no-mistakes
+  > Ship branch: fm/s14-c
+  > 
+  > Commit on your branch `fm/s14-a` and append `done s14: ready in branch fm/s14-a`.
+  > 
+  > ## Branch re-record (2026-11-30T14:26:11Z)
+  > 
+  > This task's branch is now fm/s14-b. Work, commit and report only on branch fm/s14-b.
+  > This dated note supersedes every earlier branch named in this brief, including earlier notes.
+  > 
+  > ## Branch re-record (2026-11-30T14:26:13Z)
+  > 
+  > This task's branch is now fm/s14-c. Work, commit and report only on branch fm/s14-c.
+  > This dated note supersedes every earlier branch named in this brief, including earlier notes.
+  Ship branch lines: 1 -> Ship branch: fm/s14-c; notes: 2; last note line: This task's branch is now fm/s14-c. Work, commit and report only on branch fm/s14-c.
+
+================ teardown ================
+lab home and work dir removed

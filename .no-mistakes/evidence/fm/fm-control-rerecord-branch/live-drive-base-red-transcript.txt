@@ -1,0 +1,20 @@
+# control under test: base tree 3aad5d287 bin/fm-control.sh (git archive)
+# lab FM_HOME=/Users/charlesabrooker/tmp/fm-lab.e3dgBK  work=/Users/charlesabrooker/tmp/fm-rb-work.Gfvwgn  session-lock anchor pid=68808
+
+================ BASE (3aad5d287) same S1 fixture: verb must be unknown ================
+$ fm-control.sh s1 rerecord-branch 
+  | error: 'rerecord-branch' is not a control verb
+  | allowed verbs:
+  |   interrupt
+  |   exit
+  |   relaunch
+  |   authorize-continuation
+  |   reassociate
+  |   adopt
+  |   stay
+  |   rerecord-slot
+  exit=2
+  => meta, brief and git state byte-identical
+
+================ teardown ================
+lab home and work dir removed
