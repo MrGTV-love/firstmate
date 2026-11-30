@@ -28,12 +28,4 @@ ok - an out-of-band close is recordable with the captain's word and nothing else
 ok - ended visual review follows the same captain-hold completion owner
 ok - resolved findings and decision-like prose do not create captain-held tasks
 ok - terminal single-owner stale status decisions do not block empty inventory
-ok - main-home and secondmate-home captain calls remain correctly routed
-ok - a secondmate home publishes each hold occurrence and its answer on the parent channel
-ok - secondmate resolutions publish before retiring durable retry triggers
-ok - a captain-hold resolution records its UTC time and the answering home's role, and a replay changes neither
-ok - answered_by comes from two exact source prefixes or this home's role, and is unknown otherwise
-ok - ledger on: a recorded answer appends one task.answered, a replay none, and an unwritable ledger costs one stderr line
-ok - ledger on: a created call, a direct answer, and a reconciliation each write one record; an existing item or a replay writes none
-ok - captain-hold lifecycle leaves no runner or watchdog processes
-bash tests/$t.test.sh  549.81s user 415.21s system 53% cpu 30:17.41 total
+Terminated: 15

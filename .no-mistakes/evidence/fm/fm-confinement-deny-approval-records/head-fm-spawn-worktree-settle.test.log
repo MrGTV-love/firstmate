@@ -167,4 +167,3 @@ ok - a pane stuck on the primary checkout fails loudly at the deadline
 ok - a get with changing output keeps waiting beyond ten minutes of scaled total time
 ok - output activity cannot keep an acquisition alive beyond the absolute extreme
 # all fm-spawn-worktree-settle tests passed
-bash tests/$t.test.sh  52.18s user 80.94s system 42% cpu 5:15.56 total

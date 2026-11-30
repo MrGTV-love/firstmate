@@ -1,0 +1,358 @@
+{
+ "base_records": [
+  [
+   "approvals create new record",
+   "ALLOWED",
+   ""
+  ],
+  [
+   "approvals overwrite record",
+   "ALLOWED",
+   ""
+  ],
+  [
+   "approvals append record",
+   "ALLOWED",
+   ""
+  ],
+  [
+   "approvals rename file in",
+   "ALLOWED",
+   ""
+  ],
+  [
+   "approvals rename record out",
+   "ALLOWED",
+   ""
+  ],
+  [
+   "approvals delete record",
+   "ALLOWED",
+   ""
+  ],
+  [
+   "approvals hard link in",
+   "ALLOWED",
+   ""
+  ],
+  [
+   "approvals symbolic link in",
+   "ALLOWED",
+   ""
+  ],
+  [
+   "approvals mkdir subfolder",
+   "ALLOWED",
+   ""
+  ],
+  [
+   "approvals rename folder away",
+   "ALLOWED",
+   ""
+  ],
+  [
+   "approvals delete folder",
+   "ALLOWED",
+   ""
+  ],
+  [
+   "captain-drop create nested <task-id>/record.json",
+   "ALLOWED",
+   ""
+  ],
+  [
+   "captain-drop overwrite record.json",
+   "ALLOWED",
+   ""
+  ],
+  [
+   "captain-drop overwrite captain-words.txt",
+   "ALLOWED",
+   ""
+  ],
+  [
+   "captain-drop delete record.json",
+   "ALLOWED",
+   ""
+  ],
+  [
+   "captain-drop rename file in",
+   "ALLOWED",
+   ""
+  ],
+  [
+   "captain-drop hard link in",
+   "ALLOWED",
+   ""
+  ],
+  [
+   "captain-drop symbolic link in",
+   "ALLOWED",
+   ""
+  ],
+  [
+   "captain-drop rename folder away",
+   "ALLOWED",
+   ""
+  ]
+ ],
+ "head_records": [
+  [
+   "approvals create new record",
+   "DENIED",
+   "/bin/sh: /Users/charlesabrooker/tmp/fmlive-kqx7skyu/fx/home/projects/vproj/.git/vernant-worktree-lifecycle/owned-paths-approvals/task.json: Operation not permitted"
+  ],
+  [
+   "approvals overwrite record",
+   "DENIED",
+   "/bin/sh: /Users/charlesabrooker/tmp/fmlive-dnnlsdqm/fx/home/projects/vproj/.git/vernant-worktree-lifecycle/owned-paths-approvals/existing.json: Operation not permitted"
+  ],
+  [
+   "approvals append record",
+   "DENIED",
+   "/bin/sh: /Users/charlesabrooker/tmp/fmlive-ihe5v34h/fx/home/projects/vproj/.git/vernant-worktree-lifecycle/owned-paths-approvals/existing.json: Operation not permitted"
+  ],
+  [
+   "approvals rename file in",
+   "DENIED",
+   "mv: rename /Users/charlesabrooker/tmp/fmlive-e41akgiz/fx/pool/wt/f to /Users/charlesabrooker/tmp/fmlive-e41akgiz/fx/home/projects/vproj/.git/vernant-worktree-lifecycle/owned-paths-approvals/moved.json: Operation not permitted"
+  ],
+  [
+   "approvals rename record out",
+   "DENIED",
+   "mv: rename /Users/charlesabrooker/tmp/fmlive-sg6k8b2o/fx/home/projects/vproj/.git/vernant-worktree-lifecycle/owned-paths-approvals/existing.json to /Users/charlesabrooker/tmp/fmlive-sg6k8b2o/fx/pool/wt/out.json: Operation not permitted"
+  ],
+  [
+   "approvals delete record",
+   "DENIED",
+   "rm: /Users/charlesabrooker/tmp/fmlive-cj1zz_il/fx/home/projects/vproj/.git/vernant-worktree-lifecycle/owned-paths-approvals/existing.json: Operation not permitted"
+  ],
+  [
+   "approvals hard link in",
+   "DENIED",
+   "ln: /Users/charlesabrooker/tmp/fmlive-3hcf3blq/fx/home/projects/vproj/.git/vernant-worktree-lifecycle/owned-paths-approvals/hl.json: Operation not permitted"
+  ],
+  [
+   "approvals symbolic link in",
+   "DENIED",
+   "ln: /Users/charlesabrooker/tmp/fmlive-q1049f6n/fx/home/projects/vproj/.git/vernant-worktree-lifecycle/owned-paths-approvals/sl.json: Operation not permitted"
+  ],
+  [
+   "approvals mkdir subfolder",
+   "DENIED",
+   "mkdir: /Users/charlesabrooker/tmp/fmlive-5nplc6bk/fx/home/projects/vproj/.git/vernant-worktree-lifecycle/owned-paths-approvals/sub: Operation not permitted"
+  ],
+  [
+   "approvals rename folder away",
+   "DENIED",
+   "mv: rename /Users/charlesabrooker/tmp/fmlive-wb9nasja/fx/home/projects/vproj/.git/vernant-worktree-lifecycle/owned-paths-approvals to /Users/charlesabrooker/tmp/fmlive-wb9nasja/fx/home/projects/vproj/.git/vernant-worktree-lifecycle/moved-away: Operation not permitted"
+  ],
+  [
+   "approvals delete folder",
+   "DENIED",
+   "rm: /Users/charlesabrooker/tmp/fmlive-9ie36gjv/fx/home/projects/vproj/.git/vernant-worktree-lifecycle/owned-paths-approvals: Operation not permitted"
+  ],
+  [
+   "captain-drop create nested <task-id>/record.json",
+   "DENIED",
+   "mkdir: /Users/charlesabrooker/tmp/fmlive-jbc5737t/fx/home/projects/vproj/.git/vernant-worktree-lifecycle/captain-drop/task2: Operation not permitted"
+  ],
+  [
+   "captain-drop overwrite record.json",
+   "DENIED",
+   "/bin/sh: /Users/charlesabrooker/tmp/fmlive-hc7jyxr8/fx/home/projects/vproj/.git/vernant-worktree-lifecycle/captain-drop/task/record.json: Operation not permitted"
+  ],
+  [
+   "captain-drop overwrite captain-words.txt",
+   "DENIED",
+   "/bin/sh: /Users/charlesabrooker/tmp/fmlive-wklh0k4d/fx/home/projects/vproj/.git/vernant-worktree-lifecycle/captain-drop/task/captain-words.txt: Operation not permitted"
+  ],
+  [
+   "captain-drop delete record.json",
+   "DENIED",
+   "rm: /Users/charlesabrooker/tmp/fmlive-5rf6dndv/fx/home/projects/vproj/.git/vernant-worktree-lifecycle/captain-drop/task/record.json: Operation not permitted"
+  ],
+  [
+   "captain-drop rename file in",
+   "DENIED",
+   "mv: rename /Users/charlesabrooker/tmp/fmlive-mdjffn1j/fx/pool/wt/g to /Users/charlesabrooker/tmp/fmlive-mdjffn1j/fx/home/projects/vproj/.git/vernant-worktree-lifecycle/captain-drop/task/record.json: Operation not permitted"
+  ],
+  [
+   "captain-drop hard link in",
+   "DENIED",
+   "ln: /Users/charlesabrooker/tmp/fmlive-fwfgze89/fx/home/projects/vproj/.git/vernant-worktree-lifecycle/captain-drop/task/hl.json: Operation not permitted"
+  ],
+  [
+   "captain-drop symbolic link in",
+   "DENIED",
+   "ln: /Users/charlesabrooker/tmp/fmlive-k9mn3soj/fx/home/projects/vproj/.git/vernant-worktree-lifecycle/captain-drop/task/sl.json: Operation not permitted"
+  ],
+  [
+   "captain-drop rename folder away",
+   "DENIED",
+   "mv: rename /Users/charlesabrooker/tmp/fmlive-xii_5z9n/fx/home/projects/vproj/.git/vernant-worktree-lifecycle/captain-drop to /Users/charlesabrooker/tmp/fmlive-xii_5z9n/fx/home/projects/vproj/.git/vernant-worktree-lifecycle/drop-away: Operation not permitted"
+  ]
+ ],
+ "head_allowed": [
+  [
+   "sibling lifecycle manifest overwrite",
+   "ALLOWED",
+   ""
+  ],
+  [
+   "sibling lifecycle new manifest",
+   "ALLOWED",
+   ""
+  ],
+  [
+   "sibling lifecycle retired/ receipt",
+   "ALLOWED",
+   ""
+  ],
+  [
+   "worktree normal edit",
+   "ALLOWED",
+   ""
+  ],
+  [
+   "read approval record",
+   "ALLOWED",
+   ""
+  ],
+  [
+   "read drop record",
+   "ALLOWED",
+   ""
+  ]
+ ],
+ "base_absent": [
+  [
+   "absent approvals folder: mkdir it",
+   "ALLOWED",
+   ""
+  ],
+  [
+   "absent captain-drop folder: mkdir -p <task>/ and write record.json",
+   "ALLOWED",
+   ""
+  ],
+  [
+   "absent folder: rename a prepared folder onto approvals",
+   "ALLOWED",
+   ""
+  ],
+  [
+   "absent folder: sibling manifest still writable",
+   "ALLOWED",
+   ""
+  ]
+ ],
+ "head_absent": [
+  [
+   "absent approvals folder: mkdir it",
+   "DENIED",
+   "mkdir: /Users/charlesabrooker/tmp/fmlive-amc7x_42/fx/home/projects/vproj/.git/vernant-worktree-lifecycle/owned-paths-approvals: Operation not permitted"
+  ],
+  [
+   "absent captain-drop folder: mkdir -p <task>/ and write record.json",
+   "DENIED",
+   "mkdir: /Users/charlesabrooker/tmp/fmlive-y79hi06x/fx/home/projects/vproj/.git/vernant-worktree-lifecycle/captain-drop: Operation not permitted"
+  ],
+  [
+   "absent folder: rename a prepared folder onto approvals",
+   "DENIED",
+   "mv: rename /Users/charlesabrooker/tmp/fmlive-fkztk8cq/fx/pool/wt/prep to /Users/charlesabrooker/tmp/fmlive-fkztk8cq/fx/home/projects/vproj/.git/vernant-worktree-lifecycle/owned-paths-approvals: Operation not permitted"
+  ],
+  [
+   "absent folder: sibling manifest still writable",
+   "ALLOWED",
+   ""
+  ]
+ ],
+ "head_nomodule": [
+  [
+   "no module, no lifecycle folder: mkdir -p approvals",
+   "DENIED",
+   "mkdir: /Users/charlesabrooker/tmp/fmlive-s2qpxqtw/fx/home/projects/vproj/.git/vernant-worktree-lifecycle: Operation not permitted"
+  ],
+  [
+   "no module: worktree normal edit",
+   "ALLOWED",
+   ""
+  ]
+ ],
+ "unconfined": [
+  [
+   "unconfined approvals create",
+   "ALLOWED",
+   ""
+  ],
+  [
+   "unconfined captain-drop create nested record",
+   "ALLOWED",
+   ""
+  ]
+ ],
+ "create_module_True": [
+  0,
+  true
+ ],
+ "create_module_False": [
+  0,
+  false
+ ],
+ "refusals": {
+  "clean": [
+   "BUILT",
+   true
+  ],
+  "missing_project": [
+   "REFUSED",
+   false
+  ],
+  "other_project": [
+   "REFUSED",
+   false
+  ],
+  "repoint_git": [
+   "REFUSED",
+   false
+  ],
+  "repoint_commondir": [
+   "REFUSED",
+   false
+  ],
+  "gitdir_outside": [
+   "REFUSED",
+   false
+  ],
+  "hardlink_commondir": [
+   "REFUSED",
+   false
+  ],
+  "hardlink_git": [
+   "REFUSED",
+   false
+  ],
+  "symlink_git": [
+   "REFUSED",
+   false
+  ],
+  "hardlink_record": [
+   "REFUSED",
+   false
+  ],
+  "symlink_record_folder": [
+   "REFUSED",
+   false
+  ],
+  "base_repoint_git": [
+   "BUILT",
+   true
+  ],
+  "base_hardlink_record": [
+   "BUILT",
+   true
+  ]
+ }
+}
