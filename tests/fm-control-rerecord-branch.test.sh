@@ -278,6 +278,10 @@ if [ ! -e "$RB_DIR/fault-ran" ]; then
       printf 'unrelated words\n' > "$RB_DROP"
       : > "$RB_DIR/fault-ran"
       ;;
+    brief-changed-before-publish:"${RB_BRIEF%/*}"/branch-rerecord-drop.*)
+      printf '\nConcurrent brief edit.\n' >> "$RB_BRIEF"
+      : > "$RB_DIR/fault-ran"
+      ;;
     retain-fails:"${RB_BRIEF%/*}"/branch-rerecord-drop.*)
       : > "$RB_DIR/fault-ran"
       exit 1
@@ -794,7 +798,89 @@ test_drop_ref_tokens() {
   rb_refuse 'name both' --drop-file "$RB_DROP"
 }
 
+rb_checkout_invalid_branch() {
+  git -C "$1" update-ref refs/heads/-x HEAD
+  git -C "$1" symbolic-ref HEAD refs/heads/-x
+  if git -C "$1" check-ref-format --branch -x >/dev/null 2>&1; then
+    fail 'fixture branch unexpectedly satisfies the Git branch-name rule'
+  fi
+}
+
+test_invalid_checked_out_branch() {
+  rb_fixture invalid-checked-out-branch
+  rb_checkout_invalid_branch "$RB_COPY"
+  rb_refuse 'not a valid branch name'
+}
+
+test_invalid_recorded_branch() {
+  rb_fixture invalid-recorded-branch
+  git -C "$RB_COPY" update-ref refs/heads/-x "refs/heads/$RB_OLD"
+  local current=$RB_NEW
+  RB_NEW=-x
+  rb_mark_record_current
+  RB_NEW=$current
+  rb_refuse 'not a valid branch name'
+}
+
+test_reassociate_invalid_branch() {
+  rb_fixture reassociate-invalid-branch
+  RB_EXTRA_REPO=$RB_DIR/replacement
+  git -C "$RB_PROJECT" worktree add -q --detach "$RB_EXTRA_REPO" "$RB_NEW"
+  rb_checkout_invalid_branch "$RB_EXTRA_REPO"
+  rb_snapshot
+  RB_RC=0
+  RB_OUT=$(run_control "$RB_DIR" ship reassociate --worktree "$RB_EXTRA_REPO" --note 'fixture replacement') || RB_RC=$?
+  [ "$RB_RC" = 1 ] || fail "expected reassociation refusal, got exit $RB_RC: $RB_OUT"
+  assert_contains "$RB_OUT" 'not a valid branch name' 'reassociation still enforces the Git branch-name rule'
+  rb_pair_unchanged
+  rb_git_state > "$RB_DIR/after.git"
+  diff -u "$RB_DIR/prior.git" "$RB_DIR/after.git" || fail 'reassociation refusal changed Git state'
+  [ ! -s "$RB_DIR/fake/endpoint-calls" ] || fail 'reassociation contacted the endpoint'
+}
+
+test_brief_changed_before_publish() (
+  rb_fixture brief-changed-before-publish
+  rb_diverge
+  rb_valid_drop
+  rb_mv_fault brief-changed-before-publish
+  rb_snapshot
+  rb_run --drop-file "$RB_DROP"
+  [ "$RB_RC" = 1 ] || fail "expected refusal, got exit $RB_RC: $RB_OUT"
+  assert_contains "$RB_OUT" 'brief changed' 'refusal must name the concurrent brief edit'
+  rb_fault_ran
+  cmp -s "$RB_DIR/prior.meta" "$RB_META" || fail 'refusal changed the task record'
+  { cat "$RB_DIR/prior.brief"; printf '\nConcurrent brief edit.\n'; } > "$RB_DIR/edited.brief"
+  cmp -s "$RB_DIR/edited.brief" "$RB_BRIEF" || fail 'the concurrent brief edit was lost'
+  rb_no_external_effect
+  rb_drop_check
+)
+
+test_foreign_alias() {
+  rb_fixture foreign-alias
+  rb_foreign
+  ln -s "$RB_COPY" "$RB_DIR/alias"
+  rb_replace_copy "$RB_DIR/alias"
+  rb_refuse 'own worktree'
+}
+
+test_project_lock_busy() {
+  rb_fixture project-lock-busy
+  local lock
+  lock=$(
+    FM_HOME=$RB_DIR/home
+    # shellcheck source=bin/fm-wake-lib.sh
+    . "$ROOT/bin/fm-wake-lib.sh"
+    fm_treehouse_project_lock_path "$RB_PROJECT"
+  ) || fail 'could not resolve the fixture project lock'
+  mkdir "$lock"
+  printf '%s\n' "$$" > "$lock/pid"
+  rb_refuse 'refusing to race'
+  [ "$(cat "$lock/pid")" = "$$" ] || fail 'other action lost its project lock'
+}
+
 cases=(
+  test_invalid_checked_out_branch test_invalid_recorded_branch test_reassociate_invalid_branch
+  test_brief_changed_before_publish test_foreign_alias test_project_lock_busy
   test_descendant test_no_op test_exact_record_bytes test_index_stat_unchanged test_matching_brief_mismatch
   test_unregistered_copy test_registered_wrong_pointer test_brief_foreign_parent test_drop_ref_tokens test_lock_busy test_drop_accepted
   test_behind test_tag_collision test_noncommit_old_ref test_replace_history test_graft_history

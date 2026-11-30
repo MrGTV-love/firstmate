@@ -1162,6 +1162,7 @@ reassociate_check() {  # <record-index>
     case "$branch_rc" in
       0) ;;
       1) die "replacement copy $new_wt has a detached HEAD; a ship's record names the branch it delivers, so check that branch out there first" ;;
+      3) die "replacement copy $new_wt is on '$new_branch', which is not a valid branch name" ;;
       *) die "replacement copy $new_wt does not have a readable, valid current branch" ;;
     esac
     branch_count=$(grep -c '^branch=' "$META" 2>/dev/null || true)
@@ -1669,8 +1670,8 @@ rerecord_branch_tip() {  # <copy> <branch>; only a local branch ref to a commit
 }
 
 rerecord_branch_recheck_tips() {  # <copy> <old-branch> <old-tip> <new-branch> <new-tip>
-  local copy=$1 old=$2 old_tip=$3 new=$4 new_tip=$5
-  [ "$(fm_control_copy_branch "$copy")" = "$new" ] \
+  local copy=$1 old=$2 old_tip=$3 new=$4 new_tip=$5 current
+  current=$(fm_control_copy_branch "$copy") && [ "$current" = "$new" ] \
     || rerecord_branch_error "the checked-out branch changed during re-recording"
   [ "$(rerecord_branch_tip "$copy" "$new")" = "$new_tip" ] \
     || rerecord_branch_error "the checked-out branch head changed during re-recording"
@@ -1735,11 +1736,12 @@ do_rerecord_branch() {
   case "$rc" in
     0) ;;
     1) rerecord_branch_error "the recorded worktree has a detached HEAD; check out its branch first" ;;
+    3) rerecord_branch_error "the recorded worktree is on '$new', which is not a valid branch name" ;;
     *) rerecord_branch_error "the recorded worktree's current branch could not be read" ;;
   esac
   recorded=$(fm_backend_meta_exact_value "$META" branch) || rerecord_branch_error "task $ID needs one recorded branch"
   old=${recorded%$'\r'}
-  git check-ref-format "refs/heads/$old" || rerecord_branch_error "task $ID has no valid recorded branch"
+  fm_control_branch_name_valid "$copy" "$old" || rerecord_branch_error "task $ID records '$old', which is not a valid branch name"
   [ ! -L "$DATA/$ID" ] || rerecord_branch_error "the task brief directory must not be a symbolic link"
   BRANCH_BRIEF="$DATA/$ID/brief.md"
   fm_backlog_record_present "$BRANCH_BRIEF" "task brief" "$DATA" || rerecord_branch_error "$FM_BACKLOG_TRANSITION_ERROR"
@@ -1774,6 +1776,7 @@ do_rerecord_branch() {
     || rerecord_branch_error "the brief needs one Ship branch line agreeing with $old"
   [ "$rc" = 0 ] || rerecord_branch_keep_drop "$old" "$new"
 
+  cmp -s "$BRANCH_BRIEF_PRIOR" "$BRANCH_BRIEF" || rerecord_branch_error "the task brief changed during re-recording"
   fm_backlog_atomic_transition publish "$BRANCH_BRIEF_TMP" "$BRANCH_BRIEF" "task brief" "$DATA" \
     || rerecord_branch_error "$FM_BACKLOG_TRANSITION_ERROR"
   rerecord_branch_check_copy "$copy" "$project"

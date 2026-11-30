@@ -65,14 +65,22 @@ fm_control_verb_allowed() {  # <verb>
   return 1
 }
 
+fm_control_branch_name_valid() {  # <copy> <literal-name>
+  # Require a literal ref first: --branch alone can expand checkout shorthand.
+  git check-ref-format "refs/heads/$2" && git -C "$1" check-ref-format --branch "$2" >/dev/null 2>&1
+}
+
 # Resolve HEAD's branch from the full ref so a same-named tag cannot make a
-# branch read return an ambiguous short name. Return 1 for detached HEAD.
+# branch read return an ambiguous short name. Return 1 for detached HEAD, 2
+# for an unreadable/non-local ref, or 3 with the name for an invalid branch.
 fm_control_copy_branch() {  # <copy>
-  local ref
-  ref=$(git -C "$1" symbolic-ref --quiet HEAD 2>/dev/null) || return $?
+  local ref branch rc=0
+  ref=$(git -C "$1" symbolic-ref --quiet HEAD 2>/dev/null) || rc=$?
+  case "$rc" in 0) ;; 1) return 1 ;; *) return 2 ;; esac
   case "$ref" in refs/heads/?*) ;; *) return 2 ;; esac
-  git check-ref-format "$ref" || return 2
-  printf '%s\n' "${ref#refs/heads/}"
+  branch=${ref#refs/heads/}
+  printf '%s\n' "$branch"
+  fm_control_branch_name_valid "$1" "$branch" || return 3
 }
 
 fm_control_copy_has_ancestor() {  # <copy> <ancestor> <descendant>

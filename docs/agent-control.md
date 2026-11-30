@@ -576,15 +576,16 @@ An ignored file is not dirt; a tracked index flag that can conceal changes is no
 The old recorded local branch tip must be an ancestor of the branch checked out in the copy.
 A missing or unreadable tip refuses, even with an exception file.
 For a known non-ancestor only, `--drop-file <path>` takes the captain's own words under the [words-file contract](../bin/fm-tasks-axi.sh), naming both branches literally as standalone names, bare or quoted.
+Quote branch names when separating them from an adjacent comma, semicolon or exclamation mark; Git permits those characters in a name.
 The verb retains those exact bytes under `data/<task-id>/branch-rerecord-drop.*` before publishing the record, and never uses or retains the file when ancestry already proves the move.
 Retained words are evidence, not a replay token, and do not waive copy ownership or cleanliness.
 
 The verb holds the task's control, shared project and record locks and stages both changes before publishing the brief and then the metadata.
-A reported write failure restores the prior files, or names a preserved original if it cannot restore that file.
+A reported write failure restores the prior brief and task record, or names a preserved original if it cannot restore that file. Drop words already retained stay on disk.
 A matching branch is a no-op only when relaunch can read both agreeing declarations.
 It rechecks the copy and branch proofs during publication, but the locks do not serialize unrelated Git commands or make the two files crash-atomic.
 It neither changes a Git ref, worktree file, backlog row, slot claim or manifest nor starts, stops or messages an agent.
-The usual adoption and teardown checks are unchanged.
+The usual adoption and teardown checks are unchanged. For a governed ship, a slot manifest that still names the old branch can still prevent adoption after re-recording.
 
 ### Re-recording a renewed slot identity
 
