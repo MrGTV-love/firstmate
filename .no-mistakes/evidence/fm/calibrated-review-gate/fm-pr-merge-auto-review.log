@@ -1,0 +1,5 @@
+ok - calibrated no-mistakes gate merges routine PASS, holds protected_class=yes and same-tree carried protected rows with 0 runner calls, and dispatches 1 reader on same-family
+ok - a green uncovered PR gets one read with its pack, a recorded PASS and one merge through fm-pr-merge.sh
+ok - every exact-head recorded review counts: any yes or missing protected-class answer holds, and all-no evidence merges
+ok - through the real pass and fm-pr-merge.sh, a clean base update merges on the carried PASS, directly or through a merge queue, a carry note names only the basis the merge call or the lane's queueing used and never follows a head that left the queue to Main, while an update hiding an unread line is read again
+bash tests/fm-pr-merge.test.sh test_auto_review_calibrated_no_mistakes_gate    32.80s user 51.95s system 60% cpu 2:20.36 total
