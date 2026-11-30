@@ -1,2 +1,1 @@
 ok - calibrated no-mistakes gate merges routine PASS, holds protected_class=yes and same-tree carried protected rows with 0 runner calls, and dispatches 1 reader on same-family
-ok - a green uncovered PR gets one read with its pack, a recorded PASS and one merge through fm-pr-merge.sh

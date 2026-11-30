@@ -1,0 +1,19 @@
+ok - canonical external and inline contracts retain tiers, groups, source and grading
+ok - canonical malformed items, duplicate ids and ambiguous tiers are refused
+ok - conflicting, malformed or unreadable contract references require resolution
+ok - legacy supporting prose remains valid while mixed mandatory formats are refused
+ok - relative brief inputs yield an absolute, independently resolvable source
+ok - mandatory items require unique ids, every --shape field nonempty, and a known Authority; fences and empty sections are refused
+ok - fm-brief.sh: --review-of records the reviewed record's absolute path or none, and is refused where it cannot
+ok - worker role sends a reviewer to the official record and leaves an unrecorded outcome ungraded
+ok - verification plan names the record that governs over the snapshot
+ok - a Reviewed task record line is refused unless it opens or says none
+calibration: "0 of 5 samples for c6.env on Mac-Studio.local"
+fallback: "no destructive deadline; collect samples"
+progress: "c6.env elapsed=0.0s output_bytes=53 tree_cpu=0.01s"
+calibration: "0 of 5 samples for c6.merge on Mac-Studio.local"
+fallback: "no destructive deadline; collect samples"
+progress: "c6.merge elapsed=0.0s output_bytes=37 tree_cpu=0.01s"
+warning: You appear to have cloned an empty repository.
+ok - calibrated verification plan renders rubric fields and wrappers forward NM_AUTHOR_MODELS
+all fm-dod-contract tests passed

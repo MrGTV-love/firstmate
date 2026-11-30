@@ -1,0 +1,19 @@
+== 1. covered in-gate cross-family PASS (anthropic ship, openai served), green CI
+  RESULT covered PASS                                 runner_calls=0 review_rows=0 forge_merges=1 state=[merged https://github.com/example/repo/pull/9]
+    forge call: pr merge 9 --repo example/repo --match-head-commit bae62f8f818eaee0f84bfe43c8712d16dcfeffd9 --squash
+== 2. protected_class=yes certification
+  RESULT protected_class=yes (two steps)              runner_calls=0 review_rows=0 forge_merges=0 state=[held: protected class is yes in no-mistakes run run-cal at ffc0ab1ba0522df8f00d4820a4f8cf3843560459; Main/captain merge authority required]
+    wakes for Main: 1
+== 3. adversarial: same-family in-gate reader (anthropic served for anthropic ship)
+  RESULT same family: after dispatch                  runner_calls=1 review_rows=0 forge_merges=0 state=[reading 26f98e4eab5c by openai-codex/gpt-6.1-terra]
+  RESULT same family: after external PASS             runner_calls=1 review_rows=1 forge_merges=1 state=[merged https://github.com/example/repo/pull/9]
+== 4. adversarial: certification for an OLD head, PR pushed a new head
+  RESULT stale cert: new head h2                      runner_calls=1 review_rows=0 forge_merges=0 state=[reading 21f635a3ad6e by openai-codex/gpt-6.1-terra]
+== 5. real installed no-mistakes schema (no certification columns) with a completed run
+  RESULT real schema: after first step                runner_calls=1 review_rows=0 forge_merges=0 state=[reading 39f6835779ba by openai-codex/gpt-6.1-terra]
+== 6. adversarial: unreadable state.sqlite (chmod 000) under auto-review
+    step exit=0 stderr=
+  RESULT unreadable DB                                runner_calls=0 review_rows=0 forge_merges=0 state=[held: review record unavailable: cannot read no-mistakes database: unable to open database file]
+== 7. adversarial: symlinked state.sqlite under auto-review
+    step exit=0
+  RESULT symlinked DB                                 runner_calls=1 review_rows=0 forge_merges=0 state=[reading 13d64b578ee3 by openai-codex/gpt-6.1-terra]
