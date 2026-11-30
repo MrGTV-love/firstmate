@@ -661,6 +661,128 @@ finally:
         with contextlib.suppress(OSError):
             sock.close()
 
+# 3q. Competing pipe writer filling sink between poll_fd_writable and os.write never loses in-flight chunk or cleanup marker.
+comp_wrapper = tmp / 'competing-writer-wrapper.py'
+comp_wrapper.write_text(
+    'import importlib.util, os, sys\n'
+    'spec = importlib.util.spec_from_file_location("fm_duration", sys.argv[1])\n'
+    'module = importlib.util.module_from_spec(spec)\n'
+    'sys.modules["fm_duration"] = module\n'
+    'spec.loader.exec_module(module)\n'
+    'orig_poll = module.poll_fd_writable\n'
+    'out_fd = sys.stdout.fileno()\n'
+    'filled = [False]\n'
+    'def competing_poll(fd, wait_secs):\n'
+    '    res = orig_poll(fd, wait_secs)\n'
+    '    if fd == out_fd and res == "ready" and not filled[0]:\n'
+    '        filled[0] = True\n'
+    '        dup_out = os.dup(fd)\n'
+    '        os.set_blocking(dup_out, False)\n'
+    '        try:\n'
+    '            while True:\n'
+    '                os.write(dup_out, b"P" * 4096)\n'
+    '        except BlockingIOError:\n'
+    '            pass\n'
+    '        finally:\n'
+    '            os.close(dup_out)\n'
+    '    return res\n'
+    'module.poll_fd_writable = competing_poll\n'
+    'sys.argv = sys.argv[1:]\n'
+    'sys.exit(module.main())\n'
+)
+cw_r, cw_w = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+cw_ready = tmp / 'competing.ready'
+try:
+    cw_r.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+    cw_w.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)
+    cw_child = (
+        'import os, pathlib, signal, time\n'
+        'def on_term(_s, _f):\n'
+        '    os.write(1, b"CLEANUP_DONE\\n")\n'
+        '    os._exit(0)\n'
+        'signal.signal(signal.SIGTERM, on_term)\n'
+        'os.write(1, b"FIRST_CHUNK_DATA\\n")\n'
+        f'pathlib.Path({str(cw_ready)!r}).touch()\n'
+        'time.sleep(30)\n'
+    )
+    cw_proc = subprocess.Popen(
+        [sys.executable, str(comp_wrapper), str(helper), 'run', '--max-silent-seconds', '5.0', 'competing.pipe.out', '--',
+         sys.executable, '-c', cw_child],
+        env=dict(env, FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_ABSOLUTE_SECS='60'),
+        cwd=workrepo, stdout=cw_w, stderr=subprocess.PIPE,
+    )
+    cw_w.close()
+    deadline_cw = time.monotonic() + 8
+    while not cw_ready.exists() and time.monotonic() < deadline_cw:
+        time.sleep(0.05)
+    assert cw_ready.exists(), 'competing-writer child did not start'
+    time.sleep(0.2)
+    cw_proc.send_signal(signal.SIGTERM)
+    cw_code = cw_proc.wait(timeout=5)
+    assert cw_code == 143, cw_code
+    time.sleep(0.5)
+    cw_r.settimeout(5)
+    cw_bytes = bytearray()
+    while True:
+        chunk = cw_r.recv(65536)
+        if not chunk:
+            break
+        cw_bytes.extend(chunk)
+    stripped = bytes(cw_bytes).lstrip(b'P')
+    assert stripped == b'FIRST_CHUNK_DATA\nCLEANUP_DONE\n', (len(cw_bytes), stripped)
+finally:
+    for sock in (cw_r, cw_w):
+        with contextlib.suppress(OSError):
+            sock.close()
+
+# 3r. Stalled regular-file stdout sink + forwarded SIGTERM + child cleanup output exits promptly without hanging on fallback drain.
+stall_reg_out_wrapper = tmp / 'stall-reg-out-wrapper.py'
+stall_reg_out_wrapper.write_text(
+    'import importlib.util, os, sys, time\n'
+    'orig_write = os.write\n'
+    'out_fd = sys.stdout.fileno()\n'
+    'def slow_out_write(fd, data):\n'
+    '    if fd == out_fd:\n'
+    '        time.sleep(30)\n'
+    '    return orig_write(fd, data)\n'
+    'os.write = slow_out_write\n'
+    'spec = importlib.util.spec_from_file_location("fm_duration", sys.argv[1])\n'
+    'module = importlib.util.module_from_spec(spec)\n'
+    'sys.modules["fm_duration"] = module\n'
+    'spec.loader.exec_module(module)\n'
+    'sys.argv = sys.argv[1:]\n'
+    'sys.exit(module.main())\n'
+)
+stall_out_file = tmp / 'stall-reg.out.log'
+sr_ready = tmp / 'stall-reg.ready'
+sr_child = (
+    'import os, pathlib, signal, time\n'
+    'def on_term(_s, _f):\n'
+    '    os.write(1, b"CLEANUP_AFTER_TERM\\n")\n'
+    '    os._exit(0)\n'
+    'signal.signal(signal.SIGTERM, on_term)\n'
+    'os.write(1, b"INITIAL_DATA\\n")\n'
+    f'pathlib.Path({str(sr_ready)!r}).touch()\n'
+    'time.sleep(30)\n'
+)
+with open(stall_out_file, 'wb') as sr_fh:
+    sr_proc = subprocess.Popen(
+        [sys.executable, str(stall_reg_out_wrapper), str(helper), 'run', '--max-silent-seconds', '5.0', 'regfile.stalled.out', '--',
+         sys.executable, '-c', sr_child],
+        env=dict(env, FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_ABSOLUTE_SECS='60'),
+        cwd=workrepo, stdout=sr_fh, stderr=subprocess.PIPE,
+    )
+    deadline_sr = time.monotonic() + 8
+    while not sr_ready.exists() and time.monotonic() < deadline_sr:
+        time.sleep(0.05)
+    assert sr_ready.exists(), 'stalled regular-file child did not start'
+    time.sleep(0.15)
+    begun = time.monotonic()
+    sr_proc.send_signal(signal.SIGTERM)
+    sr_code = sr_proc.wait(timeout=5)
+    sr_elapsed = time.monotonic() - begun
+    assert sr_code == 143 and sr_elapsed < 2.5, (sr_code, sr_elapsed)
+
 # Complete the >15s delayed stderr drain started in 3d: proves detached writer has no 15s abandonment cutoff.
 try:
     rem_delay = 15.6 - (time.monotonic() - delayed_exited_at)

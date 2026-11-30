@@ -549,17 +549,16 @@ for mode_tag, rule_name, extra_env in (
     snap_pids = {ln.split()[0] for ln in Path(pre_snap.group(1)).read_text().splitlines() if ln[:1].isdigit()}
     assert leader_p in snap_pids and sub_p in snap_pids, (mode_tag, leader_p, sub_p, snap_pids)
 
-# 2l. Valid 0.6s sampler under 1.0s max_silent AND rejected first ucomm ps attempt + valid fallback ps still capture live pre-signal snapshot.
+# 2l. Valid 3.0s sampler (> max_silent/2) under 5.0s max_silent AND rejected first ucomm ps attempt + valid fallback ps still capture live pre-signal snapshot.
 fb_ps_bin = tmp / 'fallback-ps-bin'
 fb_ps_bin.mkdir()
 fb_ps = fb_ps_bin / 'ps'
 fb_ps.write_text(
     '#!/bin/sh\n'
     'case " $* " in\n'
-    '  *" -S "*) sleep 0.6; exec /bin/ps "$@" ;;\n'
-    '  *ucomm*) sleep 0.02; exit 1 ;;\n'
+    '  *" -S "*) sleep 3.0; exec /bin/ps "$@" ;;\n'
+    '  *ucomm*) exit 1 ;;\n'
     'esac\n'
-    'sleep 0.02\n'
     'if [ "$1" = "-p" ]; then\n'
     '  leader=${2%%,*}\n'
     '  OLD_IFS=$IFS; IFS=,\n'
@@ -577,11 +576,11 @@ fb_ps.write_text(
 fb_ps.chmod(0o755)
 fb_pids_file = tmp / 'presig-fallback.pids'
 fb_res = subprocess.run(
-    [sys.executable, str(helper), 'run', '--max-silent-seconds', '1.0', 'presig.fallback', '--',
+    [sys.executable, str(helper), 'run', '--max-silent-seconds', '5.0', 'presig.fallback', '--',
      sys.executable, '-c', tree_child, str(fb_pids_file), 'silent'],
     env=dict(env, PATH=f'{fb_ps_bin}:{env["PATH"]}', FM_PROC_ROOT_OVERRIDE=str(tmp / 'no-proc'),
              FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_ABSOLUTE_SECS='60'),
-    cwd=workrepo, capture_output=True, text=True, timeout=20,
+    cwd=workrepo, capture_output=True, text=True, timeout=30,
 )
 assert fb_res.returncode == 124 and fb_pids_file.exists(), (fb_res.returncode, fb_res.stderr)
 fb_leader, fb_sub = fb_pids_file.read_text().split()
@@ -619,6 +618,46 @@ assert stall_snap_res.returncode == 124 and not stall_snap_done.exists() and sta
     stall_snap_res.returncode, stall_snap_done.exists(), stall_snap_elapsed, stall_snap_res.stderr
 )
 assert 'snapshot=unavailable (snapshot timed out before stop signal)' in stall_snap_res.stderr, stall_snap_res.stderr
+
+# 2n. Stalled regular-file stderr diagnostic write + late resumed child output never cancels or delays an already-triggered stop.
+stall_reg_err_wrapper = tmp / 'stall-reg-err-wrapper.py'
+stall_reg_err_wrapper.write_text(
+    'import importlib.util, os, sys, time\n'
+    'orig_write = os.write\n'
+    'err_fd = sys.stderr.fileno()\n'
+    'def slow_err_write(fd, data):\n'
+    '    if fd == err_fd and b"max_silent:" in bytes(data):\n'
+    '        time.sleep(30)\n'
+    '    return orig_write(fd, data)\n'
+    'os.write = slow_err_write\n'
+    'spec = importlib.util.spec_from_file_location("fm_duration", sys.argv[1])\n'
+    'module = importlib.util.module_from_spec(spec)\n'
+    'sys.modules["fm_duration"] = module\n'
+    'spec.loader.exec_module(module)\n'
+    'sys.argv = sys.argv[1:]\n'
+    'sys.exit(module.main())\n'
+)
+stall_err_log = tmp / 'stall-reg.err.log'
+stall_err_done = tmp / 'stall-reg-err.done'
+resumed_child = (
+    'import pathlib, sys, time\n'
+    'time.sleep(1.1)\n'
+    'print("resumed-after-trip", flush=True)\n'
+    'time.sleep(1.2)\n'
+    'pathlib.Path(sys.argv[1]).touch()\n'
+)
+begun = time.monotonic()
+with open(stall_err_log, 'wb') as err_fh:
+    stall_err_res = subprocess.run(
+        [sys.executable, str(stall_reg_err_wrapper), str(helper), 'run', '--max-silent-seconds', '1.0', 'stderr.reg.stalled', '--',
+         sys.executable, '-c', resumed_child, str(stall_err_done)],
+        env=dict(env, FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_ABSOLUTE_SECS='60'),
+        cwd=workrepo, stdout=subprocess.PIPE, stderr=err_fh, timeout=10,
+    )
+stall_err_elapsed = time.monotonic() - begun
+assert stall_err_res.returncode == 124 and not stall_err_done.exists() and stall_err_elapsed < 2.2, (
+    stall_err_res.returncode, stall_err_done.exists(), stall_err_elapsed
+)
 
 # 4. Child emitting periodic output completes 0 under --max-silent-seconds 2 (stdout and stderr).
 out_done = tmp / 'periodic.done'

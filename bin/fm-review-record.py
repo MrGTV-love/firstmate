@@ -358,7 +358,6 @@ RETURN_HINT_OVERRIDE_VARS = (
     "FM_WAKE_QUEUE_LOCK",
 )
 RETURN_HINT_SCRUB_ALWAYS = (
-    "SHELLOPTS",
     "BASHOPTS",
     "CDPATH",
     "FM_SUPERVISION_ACTOR",
@@ -383,11 +382,16 @@ def return_hint(state):
     raw_home = os.environ.get("FM_HOME")
     home = raw_home if raw_home else str(state.parent)
     need_cwd = not os.path.isabs(home)
+    physical_at_refusal = "physical" in os.environ.get("SHELLOPTS", "").split(":")
+    if not physical_at_refusal:
+        parts.extend(["-u", "SHELLOPTS"])
     for var in RETURN_HINT_SCRUB_ALWAYS:
         parts.extend(["-u", var])
     for var in RETURN_HINT_OVERRIDE_VARS:
         if not os.environ.get(var):
             parts.extend(["-u", var])
+    if physical_at_refusal:
+        parts.append("SHELLOPTS=physical")
     parts.append(f"FM_HOME={shlex.quote(home)}")
     for var in (
         "FM_STATE_OVERRIDE",

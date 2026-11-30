@@ -746,6 +746,19 @@ SH
       assert_no_grep 'physical-held' "$case_dir/return-setp-real" "real fm-afk-return.sh excludes physical ../target-data backlog under exported SHELLOPTS physical mode"
       assert_grep 'foreign queue row' "$case_dir/polluted-state/foreign.queue" "ambient FM_WAKE_QUEUE untouched under exported SHELLOPTS physical mode"
       FM_HOME="$case_dir/home" FM_STATE_OVERRIDE="$case_dir/home/state" "$ROOT/bin/fm-afk-contract.sh" enter --words 'merge PR 9 when green' >/dev/null
+      py_bin=$(python3 -c 'import sys; print(sys.executable)')
+      rc=0
+      (set -P; export SHELLOPTS; cd "$case_dir" && env -u FM_STATE_OVERRIDE -u FM_ROOT_OVERRIDE -u FM_PROJECTS_OVERRIDE -u FM_WAKE_QUEUE -u FM_WAKE_QUEUE_LOCK -u FM_SUPERVISION_ACTOR -u FM_WAKE_ACK_AWAY_DAEMON FM_HOME="$case_dir/home" FM_DATA_OVERRIDE="link/../target-data" FM_CONFIG_OVERRIDE="link/../target-config" "$py_bin" "$ROOT/bin/fm-review-record.py" captain-word --pr "$url" --head "$head" --words 'merge PR 9 when green') \
+        > "$case_dir/out-refusal-phys" 2>&1 || rc=$?
+      expect_code 2 "$rc" "away refusal under exported SHELLOPTS physical mode must refuse"
+      assert_grep "SHELLOPTS=physical " "$case_dir/out-refusal-phys" "hint preserves refusal-time SHELLOPTS=physical"
+      hint_cmd=$(sed -n 's/.*if already back on deck, run \(.*\) first$/\1/p' "$case_dir/out-refusal-phys")
+      touch "$case_dir/home/state/.last-watcher-beat"
+      (set +P; unset SHELLOPTS FM_SUPERVISION_ACTOR FM_WAKE_ACK_AWAY_DAEMON; cd / && eval "$hint_cmd") \
+        > "$case_dir/return-refusal-phys" 2>&1 || fail "real fm-afk-return.sh for refusal-time physical mode failed: $(cat "$case_dir/return-refusal-phys")"
+      assert_grep 'physical-held' "$case_dir/return-refusal-phys" "real fm-afk-return.sh preserves refusal-time physical link/../target-data backlog"
+      assert_no_grep 'logical-held' "$case_dir/return-refusal-phys" "real fm-afk-return.sh excludes logical target-data when refusal ran in physical mode"
+      FM_HOME="$case_dir/home" FM_STATE_OVERRIDE="$case_dir/home/state" "$ROOT/bin/fm-afk-contract.sh" enter --words 'merge PR 9 when green' >/dev/null
       for rel_case in invalid-parent symlink-both symlink-physical; do
         [ "$rel_case" != symlink-physical ] || rm -rf "$case_dir/target-data"
         if [ "$rel_case" = invalid-parent ]; then
