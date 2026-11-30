@@ -587,7 +587,7 @@ guard_open_dependents() {  # <id> <advice>
 # without the owner's words. Runs with the item's row already probed (found).
 # Nothing is written until every check has passed.
 guard_closing_proof() {
-  local id=$TASK_ID kept=$TASK_DUP_OF home_id=$TASK_MOVED_HOME item=$TASK_MOVED_ITEM shown title body home_data= probe_status dest_state
+  local id=$TASK_ID kept=$TASK_DUP_OF home_id=$TASK_MOVED_HOME item=$TASK_MOVED_ITEM shown title body home_data='' probe_status dest_state
   [ -z "$TASK_PR$TASK_REPORT$TASK_DROP" ] && [ "$TASK_NOTE" = 0 ] \
     || fail "a duplicate or moved item closes on its own proof; do not combine --duplicate-of or --moved-to with --pr, --report, --drop-file, or --note"
   { [ -z "$kept" ] || [ -z "$home_id$item" ]; } \
