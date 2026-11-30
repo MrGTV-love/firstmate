@@ -324,6 +324,7 @@ import argparse
 import collections
 import contextlib
 import datetime
+import errno
 import functools
 try:
     import fcntl
@@ -337,6 +338,7 @@ import os
 from pathlib import Path
 import platform
 import re
+import select
 import signal
 import shlex
 import selectors
@@ -384,7 +386,55 @@ _STDERR_WRITE_BUDGET = None
 _DEFERRED_STDERR_BYTES = None
 
 
-def spawn_detached_stderr_writer(fd, payload, duration):
+def is_regular_fd(fd):
+    try:
+        return stat.S_ISREG(os.fstat(fd).st_mode)
+    except OSError:
+        return False
+
+
+def poll_fd_writable(fd, wait_secs):
+    """Wait up to wait_secs for fd writability or hangup without epoll.
+
+    Returns 'ready', 'closed', or 'wait'. Descriptors that reject poll/select
+    with EPERM or EINVAL (such as regular or special files) retry immediately.
+    """
+    if wait_secs < 0:
+        return 'wait'
+    if hasattr(select, 'poll'):
+        try:
+            poller = select.poll()
+            poller.register(fd, select.POLLOUT | select.POLLERR | select.POLLHUP)
+            events = poller.poll(0 if wait_secs == 0 else max(1, math.ceil(wait_secs * 1000)))
+        except PermissionError:
+            return 'ready'
+        except OSError as error:
+            if error.errno in (errno.EPERM, errno.EINVAL, errno.EINTR):
+                return 'ready'
+            return 'closed'
+        if not events:
+            return 'wait'
+        revents = events[0][1]
+        if revents & select.POLLNVAL:
+            return 'closed'
+        if revents & select.POLLOUT:
+            return 'ready'
+        if revents & (select.POLLERR | select.POLLHUP):
+            return 'closed'
+        return 'wait'
+    try:
+        with selectors.SelectSelector() as sel:
+            sel.register(fd, selectors.EVENT_WRITE)
+            return 'ready' if sel.select(wait_secs) else 'wait'
+    except PermissionError:
+        return 'ready'
+    except OSError as error:
+        if error.errno in (errno.EPERM, errno.EINVAL, errno.EINTR):
+            return 'ready'
+        return 'closed'
+
+
+def spawn_detached_stderr_writer(fd, payload):
     try:
         dup_fd = os.dup(fd)
     except OSError:
@@ -418,23 +468,40 @@ def spawn_detached_stderr_writer(fd, payload, duration):
             if open_fd > 2 and open_fd != dup_fd:
                 with contextlib.suppress(OSError):
                     os.close(open_fd)
-        deadline = time.monotonic() + duration
+        end_at = time.monotonic() + ABSOLUTE_LIMIT
         data = memoryview(payload)
-        with selectors.DefaultSelector() as sel:
-            sel.register(dup_fd, selectors.EVENT_WRITE)
-            while data:
-                rem = deadline - time.monotonic()
-                if rem <= 0 or not sel.select(rem):
-                    break
+        direct_first = is_regular_fd(dup_fd)
+        if not direct_first:
+            with contextlib.suppress(OSError):
+                direct_first = not os.get_blocking(dup_fd)
+        while data:
+            rem = end_at - time.monotonic()
+            if rem <= 0:
+                break
+            if direct_first:
                 try:
                     written = os.write(dup_fd, data[:512])
                 except BlockingIOError:
+                    if poll_fd_writable(dup_fd, rem) != 'ready':
+                        break
                     continue
                 except (BrokenPipeError, OSError):
                     break
                 if written <= 0:
                     break
                 data = data[written:]
+                continue
+            if poll_fd_writable(dup_fd, rem) != 'ready':
+                break
+            try:
+                written = os.write(dup_fd, data[:512])
+            except BlockingIOError:
+                continue
+            except (BrokenPipeError, OSError):
+                break
+            if written <= 0:
+                break
+            data = data[written:]
     except BaseException:
         pass
     finally:
@@ -470,26 +537,65 @@ def write_stderr_text(text, budget=None):
         _DEFERRED_STDERR_BYTES.append(raw)
         return
 
+    regular = is_regular_fd(fd)
+    nonblocking = False
+    if not regular:
+        with contextlib.suppress(OSError):
+            nonblocking = not os.get_blocking(fd)
+
+    if regular or nonblocking:
+        mv = memoryview(raw)
+        pos = 0
+        end_at = time.monotonic() + budget
+        try:
+            while pos < len(mv):
+                chunk = mv[pos:] if regular else mv[pos:pos + 512]
+                try:
+                    written = os.write(fd, chunk)
+                except BlockingIOError:
+                    rem = end_at - time.monotonic()
+                    if rem <= 0:
+                        break
+                    state = poll_fd_writable(fd, rem)
+                    if state == 'closed':
+                        return
+                    if state == 'wait':
+                        break
+                    continue
+                if written <= 0:
+                    return
+                pos += written
+        except (BrokenPipeError, OSError, ValueError):
+            return
+        if pos < len(raw) and _DEFERRED_STDERR_BYTES is not None:
+            _DEFERRED_STDERR_BYTES.append(bytes(raw[pos:]))
+        return
+
     pos = [0]
     closed_or_done = [False]
 
     def fd_writer():
         try:
             mv = memoryview(raw)
-            with selectors.DefaultSelector() as sel:
-                sel.register(fd, selectors.EVENT_WRITE)
-                deadline = time.monotonic() + budget
-                while pos[0] < len(mv):
-                    rem = deadline - time.monotonic()
-                    if rem <= 0 or not sel.select(rem):
-                        return
-                    try:
-                        n = os.write(fd, mv[pos[0]:pos[0] + 512])
-                    except BlockingIOError:
-                        continue
-                    if n <= 0:
-                        return
-                    pos[0] += n
+            end_at = time.monotonic() + budget
+            while pos[0] < len(mv):
+                rem = end_at - time.monotonic()
+                if rem <= 0:
+                    return
+                state = poll_fd_writable(fd, rem)
+                if state == 'wait':
+                    return
+                if state == 'closed':
+                    closed_or_done[0] = True
+                    return
+                try:
+                    n = os.write(fd, mv[pos[0]:pos[0] + 512])
+                except BlockingIOError:
+                    continue
+                if n <= 0:
+                    closed_or_done[0] = True
+                    return
+                pos[0] += n
             closed_or_done[0] = True
         except (BrokenPipeError, OSError, ValueError):
             closed_or_done[0] = True
@@ -844,14 +950,7 @@ def import_nm(database, run_id):
                                           cpus=None, recorded_at=now_iso()))
 
 
-def proc_table(pid):
-    """{pid: (ppid, cpu_seconds, identity, runnable)} from /proc, or None.
-
-    Git Bash/MSYS exposes /proc/<pid>/stat but its Cygwin ps rejects the -o
-    fields below, so the source is chosen by capability, never by platform name
-    (the same rule as fm_pid_identity in fm-wake-lib.sh).
-    """
-    root = Path(os.environ.get('FM_PROC_ROOT_OVERRIDE') or '/proc')
+def proc_table_from_root(root, pid):
     if not os.access(root / str(pid) / 'stat', os.R_OK):
         return None
     try:
@@ -876,6 +975,16 @@ def proc_table(pid):
         except (OSError, ValueError, IndexError):
             continue  # The process exited between the listing and the read.
     return table
+
+
+def proc_table(pid):
+    """{pid: (ppid, cpu_seconds, identity, runnable)} from /proc, or None.
+
+    Git Bash/MSYS exposes /proc/<pid>/stat but its Cygwin ps rejects the -o
+    fields below, so the source is chosen by capability, never by platform name
+    (the same rule as fm_pid_identity in fm-wake-lib.sh).
+    """
+    return proc_table_from_root(Path(os.environ.get('FM_PROC_ROOT_OVERRIDE') or '/proc'), pid)
 
 
 def run_bounded_pgid(command, timeout, env=None, on_proc=None):
@@ -1008,6 +1117,33 @@ def tree_cpu_from_table(pid, table, observed, native_cpu):
             observed[(child, identity)] = max(observed.get((child, identity), 0), seconds)
         todo.extend(children[child])
     return sum(observed.values()), runnable
+
+
+def kernel_tree_cpu(pid, observed):
+    """Direct kernel (CPU high-water sum, runnable) bypassing PATH ps, or (None, False)."""
+    table = proc_table(pid)
+    if table is None and sys.platform != 'darwin':
+        table = proc_table_from_root(Path('/proc'), pid)
+    if table is not None:
+        if pid not in table:
+            return None, False
+        return tree_cpu_from_table(pid, table, observed, None)
+    if sys.platform == 'darwin' and PROC_INFO.is_file():
+        try:
+            native_cpu = darwin_cpu_reader()
+            result = run_bounded_pgid(
+                [sys.executable, str(PROC_INFO), 'table', 'pid,ppid,stat,lstart'],
+                PROGRESS_REPORT_AFTER / 60,
+                env=dict(os.environ, LC_ALL='C'),
+            )
+            if result.returncode:
+                return None, False
+            table = parse_ps_table(result.stdout, False)
+        except (AttributeError, ImportError, OSError, ValueError, subprocess.TimeoutExpired):
+            return None, False
+        if table is not None and pid in table:
+            return tree_cpu_from_table(pid, table, observed, native_cpu)
+    return None, False
 
 
 def tree_cpu(pid, observed, on_proc=None):
@@ -2203,19 +2339,23 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
             sink.flush()
             return
         data = memoryview(chunk)
-        with selectors.DefaultSelector() as write_sel:
-            write_sel.register(fd, selectors.EVENT_WRITE)
-            while data:
-                try:
-                    written = os.write(fd, data)
-                except BlockingIOError:
-                    if done_event.is_set() and (expired or interrupted or killed):
-                        return
-                    write_sel.select(min(PROGRESS_REPORT_AFTER / 600, cadence))
-                    continue
-                if written <= 0:
-                    raise BrokenPipeError('short write on relay sink')
-                data = data[written:]
+        while data:
+            try:
+                written = os.write(fd, data)
+            except BlockingIOError:
+                if done_event.is_set() and (expired or interrupted or killed):
+                    return
+                state = poll_fd_writable(fd, min(PROGRESS_REPORT_AFTER / 600, cadence))
+                if state == 'closed':
+                    raise BrokenPipeError('relay sink closed')
+                if state == 'ready':
+                    with contextlib.suppress(OSError):
+                        if is_regular_fd(fd):
+                            time.sleep(PROGRESS_REPORT_AFTER / 60000)
+                continue
+            if written <= 0:
+                raise BrokenPipeError('short write on relay sink')
+            data = data[written:]
 
     def stream_relay_worker(stream, sink):
         nonlocal bytes_seen, last_output_at, last_progress_paused_until, active_sink_writes
@@ -2258,8 +2398,13 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
             notify_wake()
 
     def watchdog_worker():
-        nonlocal expired, stop_rule, stop_facts, killed
+        nonlocal expired, stop_rule, stop_facts, killed, last_progress_snap
         watch_interval = min(PROGRESS_REPORT_AFTER / 1200, max_silent / 10)
+        cleanup_observed = {}
+        cleanup_window = collections.deque()
+        cleanup_sighted_since = None
+        cleanup_prev_cpu = -1.0
+        next_kernel_probe = 0.0
         while not done_event.wait(watch_interval):
             if child.poll() is not None:
                 kill_active_ps()
@@ -2267,6 +2412,7 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
                 break
             now_w = time.monotonic()
             need_wake = False
+            probe_stop_at = None
             with stop_state_lock:
                 if stopping_pending:
                     continue
@@ -2285,17 +2431,57 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
                         stopping_since.append(now_w)
                         signal_group(child, signal.SIGTERM)
                         need_wake = True
+                        probe_stop_at = now_w
                 elif not killed:
-                    with active_ps_lock:
-                        ps_since = ps_call_started_at[0]
-                    np_anchor = max(stop_at, last_progress_snap, out_at)
-                    if ps_since > 0.0:
-                        np_anchor = max(np_anchor, ps_since)
-                    if now_w - stop_at >= absolute or (ps_since > 0.0 and now_w - np_anchor >= no_progress):
+                    if now_w - stop_at >= absolute:
                         killed = True
                         signal_group(child, signal.SIGKILL)
                         kill_active_ps()
                         need_wake = True
+                    else:
+                        with active_ps_lock:
+                            ps_since = ps_call_started_at[0]
+                        if cleanup_sighted_since is None or (ps_since > 0.0 and now_w >= next_kernel_probe):
+                            probe_stop_at = stop_at
+            if probe_stop_at is not None and child.poll() is None:
+                k_sample, k_runnable = kernel_tree_cpu(child.pid, cleanup_observed)
+                probe_at = time.monotonic()
+                next_kernel_probe = probe_at + cadence
+                if k_sample is None:
+                    cleanup_window.clear()
+                    cleanup_sighted_since = None
+                    cleanup_prev_cpu = -1.0
+                else:
+                    is_baseline = cleanup_sighted_since is None
+                    if is_baseline:
+                        cleanup_sighted_since = probe_at
+                    cleanup_window.append((probe_at, k_sample))
+                    while cleanup_window[0][0] < probe_at - IDLE_CPU_WINDOW_SECS:
+                        cleanup_window.popleft()
+                    k_gain = k_sample - cleanup_window[0][1]
+                    if cleanup_prev_cpu < 0:
+                        cleanup_prev_cpu = k_sample
+                        k_progress = False
+                    else:
+                        k_progress = k_sample > cleanup_prev_cpu if inactivity is not None else k_gain > IDLE_CPU_FLOOR_SECS
+                    active_now = (not is_baseline and k_runnable) or k_progress
+                    if active_now:
+                        cleanup_prev_cpu = max(cleanup_prev_cpu, k_sample)
+                    with stop_state_lock:
+                        if active_now:
+                            last_progress_snap = max(last_progress_snap, probe_at)
+                        elif not killed and not is_baseline:
+                            with active_ps_lock:
+                                ps_since = ps_call_started_at[0]
+                            with relay_lock:
+                                out_at = last_output_at
+                            if (ps_since > 0.0
+                                    and probe_at - cleanup_sighted_since >= no_progress
+                                    and probe_at - max(probe_stop_at, last_progress_snap, out_at) >= no_progress):
+                                killed = True
+                                signal_group(child, signal.SIGKILL)
+                                kill_active_ps()
+                                need_wake = True
             if need_wake:
                 notify_wake()
 
@@ -2382,7 +2568,8 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
                     last_progress = paused_until_now
             if max_silent > 0:
                 with stop_state_lock:
-                    last_progress_snap = max(last_progress_snap, last_progress)
+                    last_progress = max(last_progress, last_progress_snap)
+                    last_progress_snap = last_progress
             if child.poll() is None and stop_at is not None:
                 if max_silent <= 0:
                     if not killed and (now - stop_at >= absolute or now - max(last_progress, stop_at) >= no_progress):
@@ -2471,7 +2658,7 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
             _DEFERRED_STDERR_BYTES.clear()
             err_fd = sink_fd_by_id.get(id(sys.stderr.buffer))
             if err_fd is not None and payload:
-                spawn_detached_stderr_writer(err_fd, payload, PROGRESS_REPORT_AFTER / 4)
+                spawn_detached_stderr_writer(err_fd, payload)
         return code
     finally:
         done_event.set()

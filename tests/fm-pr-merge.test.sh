@@ -694,13 +694,42 @@ test_captain_word_refused_while_away() {
         > "$case_dir/out-rel-override" 2>&1 || rc=$?
       expect_code 2 "$rc" "captain-word with relative FM_DATA_OVERRIDE must refuse under an away record"
       assert_grep "FM_DATA_OVERRIDE=$case_dir/rel-data " "$case_dir/out-rel-override" "away refusal resolves relative transient overrides against caller cwd"
-      mkdir -p "$case_dir/sub/work"
+      mkdir -p "$case_dir/sub/work" "$case_dir/target-data" "$case_dir/sub/target-data"
       ln -s sub/work "$case_dir/link"
-      rc=0
-      (cd "$case_dir" && env -u FM_STATE_OVERRIDE -u FM_CONFIG_OVERRIDE -u FM_ROOT_OVERRIDE FM_HOME="$case_dir/home" FM_DATA_OVERRIDE="link/../target-data" "$ROOT/bin/fm-review-record.py" captain-word --pr "$url" --head "$head" --words 'merge PR 9 when green') \
-        > "$case_dir/out-symlink-override" 2>&1 || rc=$?
-      expect_code 2 "$rc" "captain-word with symlinked relative FM_DATA_OVERRIDE must refuse under an away record"
-      assert_grep "FM_DATA_OVERRIDE=$case_dir/sub/target-data " "$case_dir/out-symlink-override" "away refusal resolves symlink traversal against real OS target"
+      fm_test_tasks_toml "$case_dir/.tasks.toml"
+      fm_test_tasks_toml "$case_dir/sub/.tasks.toml"
+      printf '%s\n' '## In flight' '' '## Queued' '' '## Done' > "$case_dir/target-data/backlog.md"
+      printf '%s\n' '## In flight' '' '## Queued' '' '## Done' > "$case_dir/sub/target-data/backlog.md"
+      (cd "$case_dir" && tasks-axi add logical-held 'Logical target row' --file target-data/backlog.md >/dev/null \
+        && tasks-axi hold logical-held --reason 'logical-target-reason' --kind external --file target-data/backlog.md >/dev/null) \
+        || fail "could not seed logical target backlog"
+      (cd "$case_dir/sub" && tasks-axi add physical-held 'Physical target row' --file target-data/backlog.md >/dev/null \
+        && tasks-axi hold physical-held --reason 'physical-target-reason' --kind external --file target-data/backlog.md >/dev/null) \
+        || fail "could not seed physical target backlog"
+      for target_mode in both physical-only; do
+        [ "$target_mode" = both ] || rm -rf "$case_dir/target-data"
+        rc=0
+        (cd "$case_dir" && env -u FM_STATE_OVERRIDE -u FM_CONFIG_OVERRIDE -u FM_ROOT_OVERRIDE FM_HOME="$case_dir/home" FM_DATA_OVERRIDE="link/../target-data" "$ROOT/bin/fm-review-record.py" captain-word --pr "$url" --head "$head" --words 'merge PR 9 when green') \
+          > "$case_dir/out-symlink-$target_mode" 2>&1 || rc=$?
+        expect_code 2 "$rc" "symlinked relative FM_DATA_OVERRIDE ($target_mode) must refuse under an away record"
+        if [ "$target_mode" = both ]; then
+          expected_data="$case_dir/target-data"
+          expected_item="logical-held"
+          unexpected_item="physical-held"
+        else
+          expected_data="$case_dir/sub/target-data"
+          expected_item="physical-held"
+          unexpected_item="logical-held"
+        fi
+        assert_grep "FM_DATA_OVERRIDE=$expected_data " "$case_dir/out-symlink-$target_mode" "away refusal matches consumer resolution ($target_mode)"
+        (cd "$case_dir" && bash -c '. "$1/bin/fm-tasks-axi-lib.sh" && . "$1/bin/fm-backlog-transition-lib.sh" && fm_backlog_file "$2" && fm_backlog_row_list "$2" --state held --fields hold_kind,hold_reason' _ "$ROOT" "link/../target-data") \
+          > "$case_dir/consumer-direct-$target_mode" 2>&1 || fail "direct consumer failed ($target_mode): $(cat "$case_dir/consumer-direct-$target_mode")"
+        (cd / && bash -c '. "$1/bin/fm-tasks-axi-lib.sh" && . "$1/bin/fm-backlog-transition-lib.sh" && fm_backlog_file "$2" && fm_backlog_row_list "$2" --state held --fields hold_kind,hold_reason' _ "$ROOT" "$expected_data") \
+          > "$case_dir/consumer-hint-$target_mode" 2>&1 || fail "hinted consumer from / failed ($target_mode): $(cat "$case_dir/consumer-hint-$target_mode")"
+        assert_equals "$(cat "$case_dir/consumer-direct-$target_mode")" "$(cat "$case_dir/consumer-hint-$target_mode")" "hinted FM_DATA_OVERRIDE from / selects exact same backlog ($target_mode)"
+        assert_grep "$expected_item" "$case_dir/consumer-hint-$target_mode" "hinted consumer selects expected held item ($target_mode)"
+        assert_no_grep "$unexpected_item" "$case_dir/consumer-hint-$target_mode" "hinted consumer excludes wrong candidate backlog ($target_mode)"
+      done
       [ ! -e "$case_dir/state/review-records.jsonl" ] || fail "an away refusal must not append a captain-word"
     else
       expect_code 0 "$rc" "captain-word must record under posture $posture: $(cat "$case_dir/out")"

@@ -351,9 +351,27 @@ def state_dir(home):
 def resolve_hint_dir(raw):
     if os.path.isabs(raw):
         return raw
-    base, leaf = os.path.split(raw)
+    probe = subprocess.run(
+        [
+            "bash",
+            "-c",
+            '. "$1/fm-backlog-transition-lib.sh" || exit 2; fm_backlog_data_absolute "$2"',
+            "fm-review-record",
+            str(BIN),
+            raw,
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if probe.returncode == 0:
+        resolved = probe.stdout.rstrip("\n")
+        if resolved:
+            return resolved
+    trimmed = raw.rstrip("/") or raw
+    base, leaf = os.path.split(trimmed)
     if leaf in ("", ".", ".."):
-        return os.path.realpath(raw)
+        return os.path.realpath(trimmed)
     return os.path.join(os.path.realpath(base or "."), leaf)
 
 

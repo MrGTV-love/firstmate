@@ -15,6 +15,7 @@ import json
 import os
 from pathlib import Path
 import re
+import select
 import shutil
 import signal
 import socket
@@ -145,7 +146,7 @@ assert cleanup_res.returncode == 124, (cleanup_res.returncode, cleanup_res.stder
 assert 'fm-duration: command produced no output for ' in cleanup_res.stderr, cleanup_res.stderr
 assert cleanup_done.exists(), 'productive silent CPU cleanup was killed before finishing'
 
-# 1d. Hung SIGTERM-ignoring ps + SIGTERM-ignoring child together still trigger cleanup SIGKILL and reap ps.
+# 1d. Hung SIGTERM-ignoring ps + SIGTERM-ignoring sleeping child still trigger cleanup SIGKILL via kernel probe and reap ps.
 hang_ps_ign_bin = tmp / 'hang-ps-ign-bin'
 hang_ps_ign_bin.mkdir()
 hang_ps_pid_file = tmp / 'hang-ps-ign.pid'
@@ -158,11 +159,17 @@ hang_ps_ign.write_text(
     'time.sleep(30)\n'
 )
 hang_ps_ign.chmod(0o755)
+ignore_term_sleep = (
+    'import os, pathlib, signal, sys, time\n'
+    'signal.signal(signal.SIGTERM, signal.SIG_IGN)\n'
+    'pathlib.Path(sys.argv[1]).write_text(str(os.getpid()))\n'
+    'time.sleep(60)\n'
+)
 ign_hang_child_pid = tmp / 'ign-hang-child.pid'
 begun = time.monotonic()
 ign_hang_res = subprocess.run(
     [sys.executable, str(helper), 'run', '--max-silent-seconds', '1', 'ps.hang.ign-child', '--',
-     sys.executable, '-c', ignore_term_spin, str(ign_hang_child_pid)],
+     sys.executable, '-c', ignore_term_sleep, str(ign_hang_child_pid)],
     env=dict(
         env,
         PATH=f'{hang_ps_ign_bin}:{env["PATH"]}',
@@ -178,20 +185,36 @@ assert ign_hang_res.returncode == 124 and ign_hang_elapsed < 10, (
 assert 'fm-duration: command produced no output for ' in ign_hang_res.stderr, ign_hang_res.stderr
 with contextlib.suppress(ProcessLookupError):
     os.kill(int(ign_hang_child_pid.read_text()), 0)
-    raise AssertionError('SIGTERM-ignoring child survived cleanup SIGKILL under hung ps')
+    raise AssertionError('SIGTERM-ignoring sleeping child survived cleanup SIGKILL under hung ps')
 if hang_ps_pid_file.exists():
     with contextlib.suppress(ProcessLookupError):
         os.kill(int(hang_ps_pid_file.read_text()), 0)
         raise AssertionError('hung SIGTERM-ignoring ps survived kill_active_ps SIGKILL')
 
-# 2a. Slow ps (3s) does NOT trigger blind telemetry when max_silent == 0 (timeout=None) or max_silent > 0 (budget >= 10s),
-# while a genuinely hung ps (30s) is still bounded so max_silent + trip snapshot complete promptly.
+# 1e. Slow ps (3.0s > FM_DURATION_NO_PROGRESS_SECS=2) does NOT SIGKILL a 4.5s CPU-active cleanup after SIGTERM.
 slow_ps_bin = tmp / 'slow-ps-bin'
 slow_ps_bin.mkdir()
 slow_ps = slow_ps_bin / 'ps'
 slow_ps.write_text(f'#!{sys.executable}\nimport os, sys, time\ntime.sleep(3.0)\nos.execv("/bin/ps", ["/bin/ps", *sys.argv[1:]])\n')
 slow_ps.chmod(0o755)
 slow_ps_env = dict(env, PATH=f'{slow_ps_bin}:{env["PATH"]}', FM_PROC_ROOT_OVERRIDE=str(tmp / 'no-proc'))
+
+slow_np2_clean_done = tmp / 'slow-ps-np2-cleanup.done'
+slow_np2_clean_script = cleanup_script.replace('time.monotonic() + 2.2', 'time.monotonic() + 4.5')
+slow_np2_clean_res = subprocess.run(
+    [sys.executable, str(helper), 'run', '--max-silent-seconds', '1', 'ps.slow.np2.cleanup', '--',
+     sys.executable, '-c', slow_np2_clean_script, str(slow_np2_clean_done)],
+    env=dict(slow_ps_env, FM_DURATION_NO_PROGRESS_SECS='2', FM_DURATION_ABSOLUTE_SECS='20'),
+    cwd=workrepo, capture_output=True, text=True, timeout=30,
+)
+assert slow_np2_clean_res.returncode == 124 and slow_np2_clean_done.exists(), (
+    slow_np2_clean_res.returncode, slow_np2_clean_res.stderr,
+)
+assert 'fm-duration: command produced no output for ' in slow_np2_clean_res.stderr, slow_np2_clean_res.stderr
+assert 'cpu_telemetry_unavailable' not in slow_np2_clean_res.stderr, slow_np2_clean_res.stderr
+
+# 2a. Slow ps (3s) does NOT trigger blind telemetry when max_silent == 0 (timeout=None) or max_silent > 0 (budget >= 10s),
+# while a genuinely hung ps (30s) is still bounded so max_silent + trip snapshot complete promptly.
 
 # With max_silent=0 and 3s ps, a sleeping child is still stopped by no_progress once the slow ps sample finishes (not blinded!).
 slow_ps_stall = subprocess.run(
@@ -518,6 +541,44 @@ finally:
         with contextlib.suppress(OSError):
             sock.close()
 
+# Start a second full-stderr timeout whose reader stays delayed >15s while remaining cases run concurrently,
+# plus one whose reader closes immediately without draining (proving detached writer neither abandons at 15s nor leaks).
+delayed_s1, delayed_s2 = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+delayed_s1.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+delayed_s2.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)
+delayed_s2.setblocking(False)
+with contextlib.suppress(BlockingIOError):
+    while True:
+        delayed_s2.send(b'q' * 4096)
+delayed_s2.setblocking(True)
+delayed_err_proc = subprocess.Popen(
+    [sys.executable, str(fake_repo / 'bin/fm-duration.py'), 'run', '--max-silent-seconds', '1.0', 'bp.stderr.delayed15s', '--',
+     sys.executable, '-c', 'import time; time.sleep(30)'],
+    env=local_env, cwd=fake_repo, stdout=subprocess.DEVNULL, stderr=delayed_s2,
+)
+delayed_s2.close()
+assert delayed_err_proc.wait(timeout=8) == 124
+delayed_exited_at = time.monotonic()
+
+closed_s1, closed_s2 = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+try:
+    closed_s1.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+    closed_s2.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)
+    closed_s2.setblocking(False)
+    with contextlib.suppress(BlockingIOError):
+        while True:
+            closed_s2.send(b'z' * 4096)
+    closed_s2.setblocking(True)
+    closed_err_proc = subprocess.Popen(
+        [sys.executable, str(fake_repo / 'bin/fm-duration.py'), 'run', '--max-silent-seconds', '1.0', 'bp.stderr.readerclosed', '--',
+         sys.executable, '-c', 'import time; time.sleep(30)'],
+        env=local_env, cwd=fake_repo, stdout=subprocess.DEVNULL, stderr=closed_s2,
+    )
+    closed_s2.close()
+    assert closed_err_proc.wait(timeout=8) == 124
+finally:
+    closed_s1.close()
+
 # 3e (C3). Blocked downstream backpressure does NOT pause no_progress cleanup after SIGTERM when child ignores SIGTERM.
 c3_r, c3_w = os.pipe()
 c3_err_r, c3_err_w = os.pipe()
@@ -601,18 +662,53 @@ f3_out, f3_err = f3_proc.communicate(timeout=20)
 assert f3_proc.returncode == 0 and f3_done.exists(), (f3_proc.returncode, f3_err.decode('utf-8', 'replace'))
 assert f3_out == expected_payload, len(f3_out)
 
-# 3i (F4). Full stderr sink does NOT block stdout delivery or normal exit when consumer awaits stdout marker before reading stderr.
-f4_proc = subprocess.Popen(
-    [sys.executable, str(helper), 'run', '--max-silent-seconds', '5.0', 'f4.independent.streams', '--',
-     sys.executable, '-c', 'import sys; sys.stderr.write("E" * 70000); sys.stderr.flush(); print("READY", flush=True)'],
-    env=dict(env, FM_DURATION_NO_PROGRESS_SECS='10', FM_DURATION_ABSOLUTE_SECS='60'),
-    cwd=workrepo, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-)
-ready_line = f4_proc.stdout.readline()
-assert ready_line == b'READY\n', ready_line
-f4_out_rest, f4_err_rest = f4_proc.communicate(timeout=15)
-assert f4_proc.returncode == 0, (f4_proc.returncode, f4_err_rest[-200:])
-assert f4_err_rest.count(b'E') == 70000, len(f4_err_rest)
+# 3i (F4). Full small-buffer (4 KiB) stderr sink does NOT block stdout delivery or normal exit when consumer awaits stdout marker first.
+f4_err_r, f4_err_w = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+try:
+    f4_err_r.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+    f4_err_w.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)
+    f4_child = (
+        'import os, threading, time\n'
+        'started = threading.Event()\n'
+        'def fill_stderr():\n'
+        '    started.set()\n'
+        '    payload = b"E" * 70000\n'
+        '    pos = 0\n'
+        '    while pos < len(payload):\n'
+        '        pos += os.write(2, payload[pos:pos + 4096])\n'
+        'worker = threading.Thread(target=fill_stderr)\n'
+        'worker.start()\n'
+        'started.wait()\n'
+        'time.sleep(0.2)\n'
+        'print("READY", flush=True)\n'
+        'worker.join()\n'
+    )
+    f4_proc = subprocess.Popen(
+        [sys.executable, str(helper), 'run', '--max-silent-seconds', '5.0', 'f4.independent.streams', '--',
+         sys.executable, '-c', f4_child],
+        env=dict(env, FM_DURATION_NO_PROGRESS_SECS='10', FM_DURATION_ABSOLUTE_SECS='60'),
+        cwd=workrepo, stdout=subprocess.PIPE, stderr=f4_err_w,
+    )
+    f4_err_w.close()
+    readable, _, _ = select.select([f4_proc.stdout], [], [], 10)
+    assert readable, 'stdout READY marker blocked behind full 4 KiB stderr sink'
+    ready_line = f4_proc.stdout.readline()
+    assert ready_line == b'READY\n', ready_line
+    f4_err_r.settimeout(15)
+    f4_err_chunks = bytearray()
+    while True:
+        chunk = f4_err_r.recv(65536)
+        if not chunk:
+            break
+        f4_err_chunks.extend(chunk)
+    assert f4_proc.wait(timeout=15) == 0
+    assert f4_proc.stdout.read() == b''
+    f4_proc.stdout.close()
+    assert f4_err_chunks.count(b'E') == 70000, len(f4_err_chunks)
+finally:
+    for sock in (f4_err_r, f4_err_w):
+        with contextlib.suppress(OSError):
+            sock.close()
 
 # 3j (F5a). Inherited non-blocking stdout sink hitting EAGAIN retries via EVENT_WRITE without dropping chunks.
 f5_r, f5_w = os.pipe()
@@ -755,12 +851,122 @@ c1_res = subprocess.run(
 )
 assert c1_res.returncode == 0 and c1_done.exists(), (c1_res.returncode, c1_res.stderr)
 
+# 3l. Regular-file stdout/stderr redirections (> out.log 2> err.log) preserve all output and timeout diagnostics,
+# including when selector/poll registration raises EPERM on regular files (as Linux epoll does) or non-blocking fds.
+eperm_sel_wrapper = tmp / 'eperm-sel-wrapper.py'
+eperm_sel_wrapper.write_text(
+    'import errno, importlib.util, os, select, selectors, stat, sys\n'
+    'force_all = os.environ.get("FM_TEST_EPERM_ALL_WRITE_POLL") == "1"\n'
+    'def check_eperm(fileobj, events=None):\n'
+    '    fd = fileobj if isinstance(fileobj, int) else fileobj.fileno()\n'
+    '    if force_all or stat.S_ISREG(os.fstat(fd).st_mode):\n'
+    '        raise PermissionError(errno.EPERM, "Operation not permitted")\n'
+    'for cls_name in ("DefaultSelector", "SelectSelector", "PollSelector", "EpollSelector", "KqueueSelector"):\n'
+    '    cls = getattr(selectors, cls_name, None)\n'
+    '    if cls is not None and "register" in cls.__dict__:\n'
+    '        orig_reg = cls.register\n'
+    '        def make_reg(orig):\n'
+    '            def wrapped(self, fileobj, events, data=None):\n'
+    '                if events & selectors.EVENT_WRITE:\n'
+    '                    check_eperm(fileobj, events)\n'
+    '                return orig(self, fileobj, events, data)\n'
+    '            return wrapped\n'
+    '        cls.register = make_reg(orig_reg)\n'
+    'if hasattr(select, "poll"):\n'
+    '    orig_poll = select.poll\n'
+    '    class EpermPoll:\n'
+    '        def __init__(self):\n'
+    '            self._inner = orig_poll()\n'
+    '        def register(self, fd, eventmask=select.POLLIN | select.POLLPRI | select.POLLOUT):\n'
+    '            if eventmask & select.POLLOUT:\n'
+    '                check_eperm(fd, eventmask)\n'
+    '            return self._inner.register(fd, eventmask)\n'
+    '        def poll(self, *args):\n'
+    '            return self._inner.poll(*args)\n'
+    '    select.poll = EpermPoll\n'
+    'spec = importlib.util.spec_from_file_location("fm_duration", sys.argv[1])\n'
+    'module = importlib.util.module_from_spec(spec)\n'
+    'sys.modules["fm_duration"] = module\n'
+    'spec.loader.exec_module(module)\n'
+    'sys.argv = sys.argv[1:]\n'
+    'sys.exit(module.main())\n'
+)
+reg_out_ok = tmp / 'reg-ok.out.log'
+reg_err_ok = tmp / 'reg-ok.err.log'
+with open(reg_out_ok, 'wb') as out_fh, open(reg_err_ok, 'wb') as err_fh:
+    reg_ok = subprocess.run(
+        [sys.executable, str(eperm_sel_wrapper), str(helper), 'run', '--max-silent-seconds', '2.0', 'regfile.ok', '--',
+         sys.executable, '-c', 'import sys; sys.stdout.write("0123456789abcdef" * 10240); sys.stdout.flush(); sys.stderr.write("reg-stderr-line\\n"); sys.stderr.flush()'],
+        env=dict(env, FM_DURATION_NO_PROGRESS_SECS='10', FM_DURATION_ABSOLUTE_SECS='60'),
+        cwd=workrepo, stdout=out_fh, stderr=err_fh, timeout=20,
+    )
+assert reg_ok.returncode == 0, (reg_ok.returncode, reg_err_ok.read_text())
+assert reg_out_ok.read_bytes() == expected_payload, len(reg_out_ok.read_bytes())
+assert 'reg-stderr-line\n' in reg_err_ok.read_text(), reg_err_ok.read_text()
+
+reg_out_to = tmp / 'reg-timeout.out.log'
+reg_err_to = tmp / 'reg-timeout.err.log'
+with open(reg_out_to, 'wb') as out_fh, open(reg_err_to, 'wb') as err_fh:
+    reg_to = subprocess.run(
+        [sys.executable, str(eperm_sel_wrapper), str(helper), 'run', '--max-silent-seconds', '1.0', 'regfile.timeout', '--',
+         sys.executable, '-c', 'import sys, time; print("before-silence", flush=True); time.sleep(30)'],
+        env=dict(env, FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_ABSOLUTE_SECS='60'),
+        cwd=workrepo, stdout=out_fh, stderr=err_fh, timeout=20,
+    )
+assert reg_to.returncode == 124, (reg_to.returncode, reg_err_to.read_text())
+assert reg_out_to.read_text() == 'before-silence\n', reg_out_to.read_text()
+assert 'max_silent:' in reg_err_to.read_text() and '(--max-silent-seconds=1)' in reg_err_to.read_text(), reg_err_to.read_text()
+
+# Also prove EAGAIN + EPERM on write-poller registration retries os.write without dropping data.
+ep_r, ep_w = os.pipe()
+try:
+    os.set_blocking(ep_w, False)
+    ep_proc = subprocess.Popen(
+        [sys.executable, str(eperm_sel_wrapper), str(helper), 'run', '--max-silent-seconds', '2.0', 'eperm.nonblock.sink', '--',
+         sys.executable, '-c', 'import sys; sys.stdout.write("0123456789abcdef" * 10240); sys.stdout.flush()'],
+        env=dict(env, FM_TEST_EPERM_ALL_WRITE_POLL='1', FM_DURATION_NO_PROGRESS_SECS='10', FM_DURATION_ABSOLUTE_SECS='60'),
+        cwd=workrepo, stdout=ep_w, stderr=subprocess.PIPE,
+    )
+    os.close(ep_w)
+    ep_chunks = bytearray()
+    while True:
+        time.sleep(0.01)
+        try:
+            chunk = os.read(ep_r, 16384)
+        except BlockingIOError:
+            continue
+        if not chunk:
+            break
+        ep_chunks.extend(chunk)
+    _, ep_err = ep_proc.communicate(timeout=20)
+    assert ep_proc.returncode == 0 and bytes(ep_chunks) == expected_payload, (ep_proc.returncode, len(ep_chunks), ep_err)
+finally:
+    for fd in (ep_r, ep_w):
+        with contextlib.suppress(OSError):
+            os.close(fd)
+
 # 6. Negative --max-silent-seconds is rejected with exit 2.
 bad = subprocess.run(
     [sys.executable, str(helper), 'run', '--max-silent-seconds', '-1', 'bad.silent', '--', 'true'],
     env=env, cwd=workrepo, capture_output=True, text=True, timeout=15,
 )
 assert bad.returncode == 2, (bad.returncode, bad.stderr)
+
+# Complete the >15s delayed stderr drain started in section 3: proves detached writer has no 15s abandonment cutoff.
+try:
+    rem_delay = 15.6 - (time.monotonic() - delayed_exited_at)
+    if rem_delay > 0:
+        time.sleep(rem_delay)
+    delayed_s1.settimeout(5)
+    delayed_drained = bytearray()
+    while True:
+        chunk = delayed_s1.recv(65536)
+        if not chunk:
+            break
+        delayed_drained.extend(chunk)
+    assert b'max_silent:' in delayed_drained and b'bp.stderr.delayed15s' in delayed_drained, delayed_drained[-400:]
+finally:
+    delayed_s1.close()
 PY
 
 pass "fm-duration run --max-silent-seconds handles silence, cleanup, bounded ps, and backpressure without touching keep-going"
