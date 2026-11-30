@@ -434,80 +434,110 @@ def poll_fd_writable(fd, wait_secs):
         return 'closed'
 
 
+_DETACHED_STDERR_SCRIPT = """
+import contextlib, errno, math, os, select, selectors, stat, sys, time
+dup_fd, limit_secs = int(sys.argv[1]), float(sys.argv[2])
+payload = sys.stdin.buffer.read()
+with contextlib.suppress(OSError):
+    sys.stdin.close()
+if not payload:
+    with contextlib.suppress(OSError):
+        os.close(dup_fd)
+    os._exit(0)
+if os.fork() > 0:
+    with contextlib.suppress(OSError):
+        os.close(dup_fd)
+    os._exit(0)
+try:
+    os.setsid()
+    with contextlib.suppress(OSError):
+        devnull = os.open(os.devnull, os.O_RDWR)
+        for target in (0, 1, 2):
+            if target != dup_fd:
+                os.dup2(devnull, target)
+        if devnull not in (0, 1, 2, dup_fd):
+            os.close(devnull)
+    def poll_ok(wait_s):
+        if wait_s < 0:
+            return False
+        if hasattr(select, 'poll'):
+            try:
+                p = select.poll()
+                p.register(dup_fd, select.POLLOUT | select.POLLERR | select.POLLHUP)
+                ev = p.poll(0 if wait_s == 0 else max(1, math.ceil(wait_s * 1000)))
+            except PermissionError:
+                return True
+            except OSError as exc:
+                return exc.errno in (errno.EPERM, errno.EINVAL, errno.EINTR)
+            if not ev:
+                return False
+            rev = ev[0][1]
+            return bool(rev & select.POLLOUT) and not bool(rev & select.POLLNVAL)
+        try:
+            with selectors.SelectSelector() as s:
+                s.register(dup_fd, selectors.EVENT_WRITE)
+                return bool(s.select(wait_s))
+        except PermissionError:
+            return True
+        except OSError as exc:
+            return exc.errno in (errno.EPERM, errno.EINVAL, errno.EINTR)
+    direct = False
+    with contextlib.suppress(OSError):
+        direct = stat.S_ISREG(os.fstat(dup_fd).st_mode) or not os.get_blocking(dup_fd)
+    end_at = time.monotonic() + limit_secs
+    data = memoryview(payload)
+    while data:
+        rem = end_at - time.monotonic()
+        if rem <= 0:
+            break
+        if direct:
+            try:
+                n = os.write(dup_fd, data[:512])
+            except BlockingIOError:
+                if not poll_ok(rem):
+                    break
+                continue
+            except (BrokenPipeError, OSError):
+                break
+            if n <= 0:
+                break
+            data = data[n:]
+            continue
+        if not poll_ok(rem):
+            break
+        try:
+            n = os.write(dup_fd, data[:512])
+        except BlockingIOError:
+            continue
+        except (BrokenPipeError, OSError):
+            break
+        if n <= 0:
+            break
+        data = data[n:]
+finally:
+    with contextlib.suppress(OSError):
+        os.close(dup_fd)
+    os._exit(0)
+"""
+
+
 def spawn_detached_stderr_writer(fd, payload):
     try:
         dup_fd = os.dup(fd)
     except OSError:
         return
-    pid = os.fork()
-    if pid > 0:
-        os.close(dup_fd)
-        with contextlib.suppress(OSError):
-            os.waitpid(pid, 0)
-        return
     try:
-        pid2 = os.fork()
-        if pid2 > 0:
-            os._exit(0)
-        os.setsid()
-        try:
-            devnull = os.open(os.devnull, os.O_RDWR)
-            for target in (0, 1, 2):
-                if target != dup_fd:
-                    os.dup2(devnull, target)
-            if devnull not in (0, 1, 2, dup_fd):
-                os.close(devnull)
-        except OSError:
-            pass
-        fd_dir = '/dev/fd' if os.path.isdir('/dev/fd') else '/proc/self/fd'
-        try:
-            open_fds = [int(name) for name in os.listdir(fd_dir) if name.isdigit()]
-        except OSError:
-            open_fds = list(range(3, 256))
-        for open_fd in open_fds:
-            if open_fd > 2 and open_fd != dup_fd:
-                with contextlib.suppress(OSError):
-                    os.close(open_fd)
-        end_at = time.monotonic() + ABSOLUTE_LIMIT
-        data = memoryview(payload)
-        direct_first = is_regular_fd(dup_fd)
-        if not direct_first:
-            with contextlib.suppress(OSError):
-                direct_first = not os.get_blocking(dup_fd)
-        while data:
-            rem = end_at - time.monotonic()
-            if rem <= 0:
-                break
-            if direct_first:
-                try:
-                    written = os.write(dup_fd, data[:512])
-                except BlockingIOError:
-                    if poll_fd_writable(dup_fd, rem) != 'ready':
-                        break
-                    continue
-                except (BrokenPipeError, OSError):
-                    break
-                if written <= 0:
-                    break
-                data = data[written:]
-                continue
-            if poll_fd_writable(dup_fd, rem) != 'ready':
-                break
-            try:
-                written = os.write(dup_fd, data[:512])
-            except BlockingIOError:
-                continue
-            except (BrokenPipeError, OSError):
-                break
-            if written <= 0:
-                break
-            data = data[written:]
-    except BaseException:
+        proc = subprocess.Popen(
+            [sys.executable, '-c', _DETACHED_STDERR_SCRIPT, str(dup_fd), str(ABSOLUTE_LIMIT)],
+            stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            pass_fds=(dup_fd,), close_fds=True, start_new_session=True,
+        )
+        proc.communicate(input=payload)
+    except (OSError, ValueError, subprocess.SubprocessError):
         pass
     finally:
         with contextlib.suppress(OSError):
             os.close(dup_fd)
-        os._exit(0)
 
 
 def write_stderr_text(text, budget=None):
@@ -2191,6 +2221,14 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
     wake_sel = None
     relay_threads = []
     watchdog_thread = None
+    sampler_thread = None
+    cleanup_probe_thread = None
+    sampler_lock = threading.Lock()
+    sampler_in_flight = False
+    sampler_started_at = 0.0
+    sampler_ready = []
+    sampler_req_event = threading.Event()
+    probe_wake_event = threading.Event()
 
     def close_child_stream(stream):
         with stream_close_lock:
@@ -2397,14 +2435,106 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
         finally:
             notify_wake()
 
-    def watchdog_worker():
-        nonlocal expired, stop_rule, stop_facts, killed, last_progress_snap
-        watch_interval = min(PROGRESS_REPORT_AFTER / 1200, max_silent / 10)
+    def cpu_sampler_worker():
+        nonlocal sampler_in_flight, sampler_started_at
+        while not done_event.is_set():
+            if not sampler_req_event.wait(cadence):
+                continue
+            sampler_req_event.clear()
+            if done_event.is_set() or child.poll() is not None:
+                with sampler_lock:
+                    sampler_in_flight = False
+                    sampler_started_at = 0.0
+                break
+            with sampler_lock:
+                sampler_started_at = time.monotonic()
+            try:
+                sample, runnable = tree_cpu(child.pid, observed_cpu, on_proc=set_active_ps)
+            except TypeError:
+                sample, runnable = tree_cpu(child.pid, observed_cpu)
+            sampled_at = time.monotonic()
+            aborted = ps_aborted.is_set()
+            with sampler_lock:
+                sampler_ready.append((sample, runnable, sampled_at, aborted))
+                sampler_in_flight = False
+                sampler_started_at = 0.0
+            notify_wake()
+
+    def cleanup_probe_worker():
+        nonlocal killed, last_progress_snap
         cleanup_observed = {}
         cleanup_window = collections.deque()
         cleanup_sighted_since = None
         cleanup_prev_cpu = -1.0
         next_kernel_probe = 0.0
+        while not done_event.is_set():
+            probe_wake_event.wait(cadence)
+            probe_wake_event.clear()
+            if done_event.is_set() or child.poll() is not None:
+                break
+            now_p = time.monotonic()
+            with stop_state_lock:
+                if killed:
+                    break
+                stop_at = stopping_since[0] if stopping_since else (interrupted_since[0] if interrupted_since else None)
+            if stop_at is None:
+                continue
+            with active_ps_lock:
+                ps_since = ps_call_started_at[0]
+            with sampler_lock:
+                samp_since = sampler_started_at
+            need_probe = cleanup_sighted_since is None or ((ps_since > 0.0 or samp_since > 0.0) and now_p >= next_kernel_probe)
+            if not need_probe or child.poll() is not None:
+                continue
+            k_sample, k_runnable = kernel_tree_cpu(child.pid, cleanup_observed)
+            probe_at = time.monotonic()
+            next_kernel_probe = probe_at + cadence
+            if done_event.is_set() or child.poll() is not None:
+                break
+            if k_sample is None:
+                cleanup_window.clear()
+                cleanup_sighted_since = None
+                cleanup_prev_cpu = -1.0
+                continue
+            is_baseline = cleanup_sighted_since is None
+            if is_baseline:
+                cleanup_sighted_since = probe_at
+            cleanup_window.append((probe_at, k_sample))
+            while cleanup_window[0][0] < probe_at - IDLE_CPU_WINDOW_SECS:
+                cleanup_window.popleft()
+            k_gain = k_sample - cleanup_window[0][1]
+            if cleanup_prev_cpu < 0:
+                cleanup_prev_cpu = k_sample
+                k_progress = False
+            else:
+                k_progress = k_sample > cleanup_prev_cpu if inactivity is not None else k_gain > IDLE_CPU_FLOOR_SECS
+            active_now = (not is_baseline and k_runnable) or k_progress
+            if active_now:
+                cleanup_prev_cpu = max(cleanup_prev_cpu, k_sample)
+            need_wake_p = False
+            with stop_state_lock:
+                if active_now:
+                    last_progress_snap = max(last_progress_snap, probe_at)
+                elif not killed and not is_baseline:
+                    with active_ps_lock:
+                        ps_since = ps_call_started_at[0]
+                    with sampler_lock:
+                        samp_since = sampler_started_at
+                    with relay_lock:
+                        out_at = last_output_at
+                    if ((ps_since > 0.0 or samp_since > 0.0)
+                            and probe_at - cleanup_sighted_since >= no_progress
+                            and probe_at - max(stop_at, last_progress_snap, out_at) >= no_progress):
+                        killed = True
+                        signal_group(child, signal.SIGKILL)
+                        kill_active_ps()
+                        need_wake_p = True
+            if need_wake_p:
+                notify_wake()
+
+    def watchdog_worker():
+        nonlocal expired, stop_rule, stop_facts, killed, cleanup_probe_thread
+        watch_interval = min(PROGRESS_REPORT_AFTER / 1200, max_silent / 10)
         while not done_event.wait(watch_interval):
             if child.poll() is not None:
                 kill_active_ps()
@@ -2412,7 +2542,7 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
                 break
             now_w = time.monotonic()
             need_wake = False
-            probe_stop_at = None
+            start_probe = False
             with stop_state_lock:
                 if stopping_pending:
                     continue
@@ -2431,7 +2561,7 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
                         stopping_since.append(now_w)
                         signal_group(child, signal.SIGTERM)
                         need_wake = True
-                        probe_stop_at = now_w
+                        start_probe = True
                 elif not killed:
                     if now_w - stop_at >= absolute:
                         killed = True
@@ -2439,49 +2569,12 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
                         kill_active_ps()
                         need_wake = True
                     else:
-                        with active_ps_lock:
-                            ps_since = ps_call_started_at[0]
-                        if cleanup_sighted_since is None or (ps_since > 0.0 and now_w >= next_kernel_probe):
-                            probe_stop_at = stop_at
-            if probe_stop_at is not None and child.poll() is None:
-                k_sample, k_runnable = kernel_tree_cpu(child.pid, cleanup_observed)
-                probe_at = time.monotonic()
-                next_kernel_probe = probe_at + cadence
-                if k_sample is None:
-                    cleanup_window.clear()
-                    cleanup_sighted_since = None
-                    cleanup_prev_cpu = -1.0
-                else:
-                    is_baseline = cleanup_sighted_since is None
-                    if is_baseline:
-                        cleanup_sighted_since = probe_at
-                    cleanup_window.append((probe_at, k_sample))
-                    while cleanup_window[0][0] < probe_at - IDLE_CPU_WINDOW_SECS:
-                        cleanup_window.popleft()
-                    k_gain = k_sample - cleanup_window[0][1]
-                    if cleanup_prev_cpu < 0:
-                        cleanup_prev_cpu = k_sample
-                        k_progress = False
-                    else:
-                        k_progress = k_sample > cleanup_prev_cpu if inactivity is not None else k_gain > IDLE_CPU_FLOOR_SECS
-                    active_now = (not is_baseline and k_runnable) or k_progress
-                    if active_now:
-                        cleanup_prev_cpu = max(cleanup_prev_cpu, k_sample)
-                    with stop_state_lock:
-                        if active_now:
-                            last_progress_snap = max(last_progress_snap, probe_at)
-                        elif not killed and not is_baseline:
-                            with active_ps_lock:
-                                ps_since = ps_call_started_at[0]
-                            with relay_lock:
-                                out_at = last_output_at
-                            if (ps_since > 0.0
-                                    and probe_at - cleanup_sighted_since >= no_progress
-                                    and probe_at - max(probe_stop_at, last_progress_snap, out_at) >= no_progress):
-                                killed = True
-                                signal_group(child, signal.SIGKILL)
-                                kill_active_ps()
-                                need_wake = True
+                        start_probe = True
+            if start_probe and not done_event.is_set():
+                if cleanup_probe_thread is None:
+                    cleanup_probe_thread = threading.Thread(target=cleanup_probe_worker, daemon=True)
+                    cleanup_probe_thread.start()
+                probe_wake_event.set()
             if need_wake:
                 notify_wake()
 
@@ -2494,6 +2587,8 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
         relay_threads = [threading.Thread(target=stream_relay_worker, args=(stream, sink), daemon=True) for stream, sink in stream_sinks]
         for rt in relay_threads:
             rt.start()
+        sampler_thread = threading.Thread(target=cpu_sampler_worker, daemon=True)
+        sampler_thread.start()
         watchdog_thread = threading.Thread(target=watchdog_worker, daemon=True)
         watchdog_thread.start()
 
@@ -2507,6 +2602,10 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
                     if not relay(ready.fileobj, ready.data, 65536):
                         streams.unregister(ready.fileobj)
             else:
+                with sampler_lock:
+                    if not sampler_in_flight and not sampler_ready and child.poll() is None and time.monotonic() >= next_cpu_sample:
+                        sampler_in_flight = True
+                        sampler_req_event.set()
                 for item, _ in wake_sel.select(cadence):
                     while True:
                         try:
@@ -2520,33 +2619,57 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
             elapsed = time.monotonic() - started
             cpu = max(0, previous_cpu)
             runnable = cpu_progress = False
-            if child.poll() is None and time.monotonic() >= next_cpu_sample:
-                if max_silent <= 0:
+            sample_busy = False
+            if max_silent <= 0:
+                if child.poll() is None and time.monotonic() >= next_cpu_sample:
                     sample, runnable = tree_cpu(child.pid, observed_cpu)
-                else:
-                    try:
-                        sample, runnable = tree_cpu(child.pid, observed_cpu, on_proc=set_active_ps)
-                    except TypeError:
-                        sample, runnable = tree_cpu(child.pid, observed_cpu)
-                cpu = cpu if sample is None else sample
-                blind = sample is None  # Missing evidence cannot prove a stall.
-                if blind and not warned_blind and (max_silent <= 0 or (child.poll() is None and not ps_aborted.is_set())):
-                    warned_blind = True
-                    warn_blind_telemetry()
-                sampled_at = time.monotonic()
-                if blind and inactivity is None:
-                    if not stopping_since and not interrupted_since:
-                        last_progress = min(sampled_at, last_progress + (sampled_at - last_sampled))  # pause the clock
-                    cpu_window.clear()
-                last_sampled = sampled_at
-                if sample is not None:
-                    cpu_window.append((sampled_at, sample))
-                    while cpu_window[0][0] < sampled_at - IDLE_CPU_WINDOW_SECS:
-                        cpu_window.popleft()
-                    window_gain = sample - cpu_window[0][1]
-                    # keep-going keeps any growth as progress; run requires CPU above the idle floor.
-                    cpu_progress = sample > previous_cpu if inactivity is not None else window_gain > IDLE_CPU_FLOOR_SECS
-                next_cpu_sample = time.monotonic() + cadence  # Observation, not a deadline.
+                    cpu = cpu if sample is None else sample
+                    blind = sample is None  # Missing evidence cannot prove a stall.
+                    if blind and not warned_blind:
+                        warned_blind = True
+                        warn_blind_telemetry()
+                    sampled_at = time.monotonic()
+                    if blind and inactivity is None:
+                        if not stopping_since and not interrupted_since:
+                            last_progress = min(sampled_at, last_progress + (sampled_at - last_sampled))  # pause the clock
+                        cpu_window.clear()
+                    last_sampled = sampled_at
+                    if sample is not None:
+                        cpu_window.append((sampled_at, sample))
+                        while cpu_window[0][0] < sampled_at - IDLE_CPU_WINDOW_SECS:
+                            cpu_window.popleft()
+                        window_gain = sample - cpu_window[0][1]
+                        # keep-going keeps any growth as progress; run requires CPU above the idle floor.
+                        cpu_progress = sample > previous_cpu if inactivity is not None else window_gain > IDLE_CPU_FLOOR_SECS
+                    next_cpu_sample = time.monotonic() + cadence  # Observation, not a deadline.
+            else:
+                completed_sample = None
+                with sampler_lock:
+                    if sampler_ready:
+                        completed_sample = sampler_ready.pop(0)
+                    elif not sampler_in_flight and child.poll() is None and time.monotonic() >= next_cpu_sample:
+                        sampler_in_flight = True
+                        sampler_req_event.set()
+                    sample_busy = sampler_in_flight or bool(sampler_ready)
+                if completed_sample is not None:
+                    sample, runnable, sampled_at, aborted = completed_sample
+                    cpu = cpu if sample is None else sample
+                    blind = sample is None
+                    if blind and not warned_blind and child.poll() is None and not aborted and not ps_aborted.is_set():
+                        warned_blind = True
+                        warn_blind_telemetry()
+                    if blind and inactivity is None:
+                        if not stopping_since and not interrupted_since:
+                            last_progress = min(sampled_at, last_progress + (sampled_at - last_sampled))
+                        cpu_window.clear()
+                    last_sampled = sampled_at
+                    if sample is not None:
+                        cpu_window.append((sampled_at, sample))
+                        while cpu_window[0][0] < sampled_at - IDLE_CPU_WINDOW_SECS:
+                            cpu_window.popleft()
+                        window_gain = sample - cpu_window[0][1]
+                        cpu_progress = sample > previous_cpu if inactivity is not None else window_gain > IDLE_CPU_FLOOR_SECS
+                    next_cpu_sample = sampled_at + cadence
             if max_silent > 0:
                 report_stop_if_needed()
                 with relay_lock:
@@ -2577,7 +2700,7 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
                         signal_group(child, signal.SIGKILL)  # the cleanup stalled or outlived the absolute limit
                 else:
                     with stop_state_lock:
-                        should_kill = not killed and (now - stop_at >= absolute or now - max(last_progress, stop_at) >= no_progress)
+                        should_kill = not killed and (now - stop_at >= absolute or (not sample_busy and now - max(last_progress, stop_at) >= no_progress))
                         if should_kill:
                             killed = True
                             signal_group(child, signal.SIGKILL)
@@ -2587,7 +2710,7 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
                 if inactivity is not None and os.getppid() != owner:
                     interrupted.append(signal.SIGTERM)
                     begin_stop()
-                elif now - started >= absolute or (idle >= no_progress and not key.startswith(QUIET_WAIT_PREFIX) and not blind):
+                elif now - started >= absolute or (not sample_busy and idle >= no_progress and not key.startswith(QUIET_WAIT_PREFIX) and not blind):
                     if max_silent <= 0:
                         expired = True
                         rule = 'absolute_limit' if now - started >= absolute else 'no_progress'
@@ -2614,8 +2737,11 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
                     scalar('slower_than_usual', f'{key} elapsed={elapsed:.1f}s measured_ceiling={advisory}s; still making progress, so this is reported and not stopped', sys.stderr)
         report_stop_if_needed()
         done_event.set()
-        if watchdog_thread is not None:
-            watchdog_thread.join(timeout=exit_stderr_flush_budget)
+        sampler_req_event.set()
+        probe_wake_event.set()
+        for worker_thread in (watchdog_thread, sampler_thread, cleanup_probe_thread):
+            if worker_thread is not None:
+                worker_thread.join(timeout=exit_stderr_flush_budget)
         for rt in relay_threads:
             if expired or interrupted or killed:
                 rt.join(timeout=exit_stderr_flush_budget)
@@ -2662,9 +2788,12 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
         return code
     finally:
         done_event.set()
+        sampler_req_event.set()
+        probe_wake_event.set()
         kill_active_ps()
-        if watchdog_thread is not None:
-            watchdog_thread.join(timeout=exit_stderr_flush_budget)
+        for worker_thread in (watchdog_thread, sampler_thread, cleanup_probe_thread):
+            if worker_thread is not None:
+                worker_thread.join(timeout=exit_stderr_flush_budget)
         for rt in relay_threads:
             if not rt.is_alive():
                 rt.join(timeout=exit_stderr_flush_budget)

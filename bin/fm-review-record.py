@@ -348,26 +348,9 @@ def state_dir(home):
     return state
 
 
-def resolve_hint_dir(raw):
+def resolve_fs_dir(raw):
     if os.path.isabs(raw):
         return raw
-    probe = subprocess.run(
-        [
-            "bash",
-            "-c",
-            '. "$1/fm-backlog-transition-lib.sh" || exit 2; fm_backlog_data_absolute "$2"',
-            "fm-review-record",
-            str(BIN),
-            raw,
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if probe.returncode == 0:
-        resolved = probe.stdout.rstrip("\n")
-        if resolved:
-            return resolved
     trimmed = raw.rstrip("/") or raw
     base, leaf = os.path.split(trimmed)
     if leaf in ("", ".", ".."):
@@ -375,10 +358,34 @@ def resolve_hint_dir(raw):
     return os.path.join(os.path.realpath(base or "."), leaf)
 
 
+def resolve_hint_dir(var, raw):
+    if os.path.isabs(raw):
+        return raw
+    if var == "FM_DATA_OVERRIDE":
+        probe = subprocess.run(
+            [
+                "bash",
+                "-c",
+                '. "$1/fm-backlog-transition-lib.sh" || exit 2; fm_backlog_data_absolute "$2"',
+                "fm-review-record",
+                str(BIN),
+                raw,
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if probe.returncode == 0:
+            resolved = probe.stdout.rstrip("\n")
+            if resolved:
+                return resolved
+    return resolve_fs_dir(raw)
+
+
 def return_hint(state):
     parts = ["env"]
     raw_home = os.environ.get("FM_HOME")
-    home = resolve_hint_dir(raw_home) if raw_home else str(state.parent)
+    home = resolve_hint_dir("FM_HOME", raw_home) if raw_home else str(state.parent)
     for var in ("FM_ROOT_OVERRIDE", "FM_STATE_OVERRIDE", "FM_DATA_OVERRIDE", "FM_CONFIG_OVERRIDE"):
         if not os.environ.get(var):
             parts.extend(["-u", var])
@@ -386,7 +393,7 @@ def return_hint(state):
     for var in ("FM_STATE_OVERRIDE", "FM_DATA_OVERRIDE", "FM_CONFIG_OVERRIDE", "FM_ROOT_OVERRIDE"):
         value = os.environ.get(var)
         if value:
-            parts.append(f"{var}={shlex.quote(resolve_hint_dir(value))}")
+            parts.append(f"{var}={shlex.quote(resolve_hint_dir(var, value))}")
     parts.append(shlex.quote(str(BIN / "fm-afk-return.sh")))
     return " ".join(parts)
 

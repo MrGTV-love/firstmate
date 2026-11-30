@@ -694,8 +694,10 @@ test_captain_word_refused_while_away() {
         > "$case_dir/out-rel-override" 2>&1 || rc=$?
       expect_code 2 "$rc" "captain-word with relative FM_DATA_OVERRIDE must refuse under an away record"
       assert_grep "FM_DATA_OVERRIDE=$case_dir/rel-data " "$case_dir/out-rel-override" "away refusal resolves relative transient overrides against caller cwd"
-      mkdir -p "$case_dir/sub/work" "$case_dir/target-data" "$case_dir/sub/target-data"
+      mkdir -p "$case_dir/sub/work" "$case_dir/target-data" "$case_dir/sub/target-data" "$case_dir/target-config" "$case_dir/sub/target-config"
       ln -s sub/work "$case_dir/link"
+      : > "$case_dir/target-config/supervision-host-off"
+      : > "$case_dir/sub/target-config/supervision-host"
       fm_test_tasks_toml "$case_dir/.tasks.toml"
       fm_test_tasks_toml "$case_dir/sub/.tasks.toml"
       printf '%s\n' '## In flight' '' '## Queued' '' '## Done' > "$case_dir/target-data/backlog.md"
@@ -709,9 +711,9 @@ test_captain_word_refused_while_away() {
       for target_mode in both physical-only; do
         [ "$target_mode" = both ] || rm -rf "$case_dir/target-data"
         rc=0
-        (cd "$case_dir" && env -u FM_STATE_OVERRIDE -u FM_CONFIG_OVERRIDE -u FM_ROOT_OVERRIDE FM_HOME="$case_dir/home" FM_DATA_OVERRIDE="link/../target-data" "$ROOT/bin/fm-review-record.py" captain-word --pr "$url" --head "$head" --words 'merge PR 9 when green') \
+        (cd "$case_dir" && env -u FM_STATE_OVERRIDE -u FM_ROOT_OVERRIDE FM_HOME="$case_dir/home" FM_DATA_OVERRIDE="link/../target-data" FM_CONFIG_OVERRIDE="link/../target-config" "$ROOT/bin/fm-review-record.py" captain-word --pr "$url" --head "$head" --words 'merge PR 9 when green') \
           > "$case_dir/out-symlink-$target_mode" 2>&1 || rc=$?
-        expect_code 2 "$rc" "symlinked relative FM_DATA_OVERRIDE ($target_mode) must refuse under an away record"
+        expect_code 2 "$rc" "symlinked relative overrides ($target_mode) must refuse under an away record"
         if [ "$target_mode" = both ]; then
           expected_data="$case_dir/target-data"
           expected_item="logical-held"
@@ -721,7 +723,14 @@ test_captain_word_refused_while_away() {
           expected_item="physical-held"
           unexpected_item="logical-held"
         fi
-        assert_grep "FM_DATA_OVERRIDE=$expected_data " "$case_dir/out-symlink-$target_mode" "away refusal matches consumer resolution ($target_mode)"
+        assert_grep "FM_DATA_OVERRIDE=$expected_data " "$case_dir/out-symlink-$target_mode" "away refusal matches backlog consumer resolution ($target_mode)"
+        assert_grep "FM_CONFIG_OVERRIDE=$case_dir/sub/target-config " "$case_dir/out-symlink-$target_mode" "away refusal matches direct OS config resolution ($target_mode)"
+        (cd "$case_dir" && FM_TEST_HARNESS=claude bash -c '. "$1/bin/fm-supervision-engine-lib.sh" && fm_supervision_host_outcomes_drained "$2"' _ "$ROOT" "link/../target-config") \
+          || fail "direct relative FM_CONFIG_OVERRIDE should enable outcome drain"
+        (cd / && FM_TEST_HARNESS=claude bash -c '. "$1/bin/fm-supervision-engine-lib.sh" && fm_supervision_host_outcomes_drained "$2"' _ "$ROOT" "$case_dir/sub/target-config") \
+          || fail "hinted FM_CONFIG_OVERRIDE from / should enable outcome drain"
+        ! (cd / && FM_TEST_HARNESS=claude bash -c '. "$1/bin/fm-supervision-engine-lib.sh" && fm_supervision_host_outcomes_drained "$2"' _ "$ROOT" "$case_dir/target-config") \
+          || fail "logical target-config with supervision-host-off must stay distinct from physical target-config"
         (cd "$case_dir" && bash -c '. "$1/bin/fm-tasks-axi-lib.sh" && . "$1/bin/fm-backlog-transition-lib.sh" && fm_backlog_file "$2" && fm_backlog_row_list "$2" --state held --fields hold_kind,hold_reason' _ "$ROOT" "link/../target-data") \
           > "$case_dir/consumer-direct-$target_mode" 2>&1 || fail "direct consumer failed ($target_mode): $(cat "$case_dir/consumer-direct-$target_mode")"
         (cd / && bash -c '. "$1/bin/fm-tasks-axi-lib.sh" && . "$1/bin/fm-backlog-transition-lib.sh" && fm_backlog_file "$2" && fm_backlog_row_list "$2" --state held --fields hold_kind,hold_reason' _ "$ROOT" "$expected_data") \

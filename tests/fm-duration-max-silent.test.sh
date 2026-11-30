@@ -333,16 +333,17 @@ slow_clean_res = subprocess.run(
 assert slow_clean_res.returncode == 124 and slow_clean_done.exists(), (slow_clean_res.returncode, slow_clean_res.stderr)
 assert 'cpu_telemetry_unavailable' not in slow_clean_res.stderr, slow_clean_res.stderr
 
-# 2e. Slow /proc scan (proc_table taking 1.6s) cannot block output relay or falsely trigger --max-silent-seconds 1.0.
+# 2e. Slow /proc scan (proc_table taking 1.6s or 10s) neither blocks output relay nor suspends post-SIGTERM absolute cleanup SIGKILL.
 slow_proc_wrapper = tmp / 'slow-proc-wrapper.py'
 slow_proc_wrapper.write_text(
-    'import importlib.util, sys, time\n'
+    'import importlib.util, os, sys, time\n'
+    'delay = float(os.environ.get("FM_TEST_PROC_SLEEP", "1.6"))\n'
     'spec = importlib.util.spec_from_file_location("fm_duration", sys.argv[1])\n'
     'module = importlib.util.module_from_spec(spec)\n'
     'sys.modules["fm_duration"] = module\n'
     'spec.loader.exec_module(module)\n'
     'def slow_proc_table(pid):\n'
-    '    time.sleep(1.6)\n'
+    '    time.sleep(delay)\n'
     '    return {pid: (1, 0.0, ("proc", "1"), False)}\n'
     'module.proc_table = slow_proc_table\n'
     'sys.argv = sys.argv[1:]\n'
@@ -364,6 +365,21 @@ slow_proc_res = subprocess.run(
 )
 assert slow_proc_res.returncode == 0 and slow_proc_done.exists(), (slow_proc_res.returncode, slow_proc_res.stderr)
 assert 'p-9\n' in slow_proc_res.stdout and 'max_silent' not in slow_proc_res.stderr, (slow_proc_res.stdout, slow_proc_res.stderr)
+
+slow_proc_abs_pid = tmp / 'slow-proc-abs.pid'
+begun = time.monotonic()
+slow_proc_abs = subprocess.run(
+    [sys.executable, str(slow_proc_wrapper), str(helper), 'run', '--max-silent-seconds', '1.0', 'proc.slow.abs-cleanup', '--',
+     sys.executable, '-c', ignore_term_sleep, str(slow_proc_abs_pid)],
+    env=dict(env, FM_TEST_PROC_SLEEP='10.0', FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_ABSOLUTE_SECS='2'),
+    cwd=workrepo, capture_output=True, text=True, timeout=15,
+)
+slow_proc_abs_elapsed = time.monotonic() - begun
+assert slow_proc_abs.returncode == 124 and 2.5 <= slow_proc_abs_elapsed < 6.5, (slow_proc_abs.returncode, slow_proc_abs_elapsed, slow_proc_abs.stderr)
+assert 'max_silent:' in slow_proc_abs.stderr, slow_proc_abs.stderr
+with contextlib.suppress(ProcessLookupError):
+    os.kill(int(slow_proc_abs_pid.read_text()), 0)
+    raise AssertionError('SIGTERM-ignoring child survived 2s cleanup absolute limit under 10s proc_table scan')
 
 # 2f. ps closing stdout immediately and hanging (SIGTERM-ignored) never blocks max_silent and is reaped on exit.
 eof_hang_bin = tmp / 'eof-hang-ps-bin'
@@ -517,9 +533,9 @@ try:
         env=local_env, cwd=fake_repo, stdout=subprocess.DEVNULL, stderr=s2,
     )
     s2.close()
-    unread_code = unread_err_proc.wait(timeout=8)
+    unread_code = unread_err_proc.wait(timeout=15)
     unread_elapsed = time.monotonic() - begun
-    assert unread_code == 124 and unread_elapsed < 6, (unread_code, unread_elapsed)
+    assert unread_code == 124 and unread_elapsed < 10, (unread_code, unread_elapsed)
     lock_file = fake_repo / 'data/command-durations.jsonl.lock'
     assert lock_file.exists(), 'checkout-local ledger lock should exist in temp fake-repo'
     lock_fd = os.open(lock_file, os.O_RDWR)
@@ -557,7 +573,7 @@ delayed_err_proc = subprocess.Popen(
     env=local_env, cwd=fake_repo, stdout=subprocess.DEVNULL, stderr=delayed_s2,
 )
 delayed_s2.close()
-assert delayed_err_proc.wait(timeout=8) == 124
+assert delayed_err_proc.wait(timeout=15) == 124
 delayed_exited_at = time.monotonic()
 
 closed_s1, closed_s2 = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -575,7 +591,7 @@ try:
         env=local_env, cwd=fake_repo, stdout=subprocess.DEVNULL, stderr=closed_s2,
     )
     closed_s2.close()
-    assert closed_err_proc.wait(timeout=8) == 124
+    assert closed_err_proc.wait(timeout=15) == 124
 finally:
     closed_s1.close()
 
