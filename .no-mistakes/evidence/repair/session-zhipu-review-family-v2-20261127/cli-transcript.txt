@@ -1,0 +1,66 @@
+### glm-covers-claude: ship author=claude-opus-5-5, reader=zai/glm-5.4
+  review rc=0
+  verify rc=0
+  {"ok": true, "reader_family": "zhipu", "author_families": {"ship": ["anthropic"]}, "error_kind": null, "error_first_clause": null}
+
+### glm-upper-covers-claude: ship author=claude-opus-5-5, reader=ZAI/GLM-5.4
+  review rc=0
+  verify rc=0
+  {"ok": true, "reader_family": "zhipu", "author_families": {"ship": ["anthropic"]}, "error_kind": null, "error_first_clause": null}
+
+### glm-self-review: ship author=openrouter/z-ai/glm-5.4, reader=zai/glm-5.4
+  review rc=0
+  verify rc=1
+  {"ok": false, "reader_family": null, "author_families": {}, "error_kind": "not-qualified", "error_first_clause": "uncovered commit group ship, family zhipu"}
+
+### malformed-glm: ship author=claude-opus-5-5, reader=glm!!!
+  review rc=0
+  verify rc=1
+  {"ok": false, "reader_family": null, "author_families": {}, "error_kind": "not-qualified", "error_first_clause": "model family unknown for newest reader glm!!!"}
+
+### long-s-lookalike: ship author=claude-opus-5-5, reader=zai/glm-5.4ſ
+  review rc=0
+  verify rc=1
+  {"ok": false, "reader_family": null, "author_families": {}, "error_kind": "not-qualified", "error_first_clause": "model family unknown for newest reader zai/glm-5.4\u017f"}
+
+### plan with seeded no-mistakes pipeline rows (model, provider)
+  row model='glm!!!' provider='openai'
+  row model='zai/' provider='openai'
+  row model='zai/mystery-1' provider='anthropic'
+  row model='glm-5.4' provider='zai'
+  row model='' provider='z-ai'
+  review rc=0
+  groups: {
+   "ship": [
+    {
+     "model": "claude-opus-5-5",
+     "family": "anthropic"
+    }
+   ],
+   "no-mistakes:unknown": [
+    {
+     "model": "glm!!!",
+     "family": "unknown"
+    },
+    {
+     "model": "zai/",
+     "family": "unknown"
+    },
+    {
+     "model": "zai/mystery-1",
+     "family": "unknown"
+    }
+   ],
+   "no-mistakes:zhipu": [
+    {
+     "model": "glm-5.4",
+     "family": "zhipu"
+    },
+    {
+     "model": "unknown",
+     "family": "zhipu"
+    }
+   ]
+  }
+  uncovered: [{"group": "no-mistakes:unknown", "families": ["unknown"]}, {"group": "no-mistakes:zhipu", "families": ["zhipu"]}]
+  plan rc=0

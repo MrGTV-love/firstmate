@@ -1,2 +1,2 @@
 ok - zhipu/glm family covers other families, refuses same-family self-review, and keeps unknown ids and non-Zhipu provider aliases closed
-bash tests/fm-review-record-zhipu.test.sh  3.39s user 6.32s system 47% cpu 20.616 total
+bash tests/fm-review-record-zhipu.test.sh  3.48s user 5.86s system 42% cpu 21.745 total

@@ -1,0 +1,17 @@
+$ git merge-base --is-ancestor e09adb975 518ac2a6c
+base e09adb975 is ancestor of target: yes
+$ git diff --stat 794522cdd 518ac2a6c -- bin/fm-review-record.py tests/fm-review-record-zhipu.test.sh
+(empty = identical to reviewed 794522cdd)
+$ git diff --stat e09adb975 518ac2a6c
+ bin/fm-review-record.py              |  62 +++++++--
+ bin/fm-test-run.sh                   |   3 +-
+ docs/fm-test-isolation-proof.md      |   2 +-
+ tests/fm-review-record-zhipu.test.sh | 250 +++++++++++++++++++++++++++++++++++
+ 4 files changed, 303 insertions(+), 14 deletions(-)
+$ git rev-list --parents -1 518ac2a6c
+518ac2a6cb9a5d79fd3dc972f0c2989f5ebe03b0 794522cdd6ace5992a8702c4fbc786fe9714bf14 e09adb975a32776f9c77341fac3d45e5325f2598
+$ git show --remerge-diff --format=%H 518ac2a6c
+518ac2a6cb9a5d79fd3dc972f0c2989f5ebe03b0
+(no diff lines after hash = pure merge)
+$ git diff 794522cdd 518ac2a6c -- bin/fm-test-run.sh docs/fm-test-isolation-proof.md
+(empty = identical to reviewed 794522cdd)
