@@ -1,0 +1,11 @@
+ok - a several-segment registered prefix is restored under refs and logs, and only that prefix
+ok - an unregistered project resolves to the default fm/ prefix
+ok - an empty prefix, one with no folder (fm-), and one with a dot, dot-dot, empty, absolute or invalid-ref component restore nothing
+ok - an unreadable project lookup restores nothing and prints nothing
+ok - a prefix such as team/fm- restores only the folder team, never a folder named fm-
+ok - a link, a dangling link or a file at any component is never followed or replaced
+ok - a link at refs/heads itself is never followed
+ok - an existing folder keeps its content, and losing a mkdir race neither fails nor leaves the folder absent
+ok - called from a linked worktree, the helper restores the shared clone's folders
+ok - an exported CDPATH never prevents folder restoration on a relative git-common-dir
+bash tests/fm-branch-ref-dirs.test.sh  1.56s user 3.48s system 71% cpu 7.099 total

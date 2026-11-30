@@ -1,0 +1,37 @@
+=== S1 root cause: git auto maintenance deletes refs/heads/fm (keyless) vs keeps it (key set by fleet-sync <name>) ===
+- [keyed] (keyed registered default prefix fm/)
+key before: keyed=[]
+$ FM_HOME=/tmp/fm-lab-live.jdcKpC/home bin/fm-fleet-sync.sh keyed
+  | keyed: already current
+key after:  keyed=[false ]  keyless=[]
+[keyless] after a worker commit from a linked worktree: refs/heads/fm ABSENT, loose fm refs=0
+[keyed] after a worker commit from a linked worktree: refs/heads/fm present, loose fm refs=21
+  [keyless, refs/heads not writable] fatal: cannot lock ref 'refs/heads/fm/next': unable to create directory for .git/refs/heads/fm/next
+
+=== S2 whole-fleet sync: pre-pass writes every clone + home key before a hanging fetch ===
+keys before: home=[] aaa-slow=[] bbb=[] ccc=[]
+$ timeout 6 bin/fm-fleet-sync.sh   (whole fleet; aaa-slow's fetch hangs 20s)
+  exit=124 after 6s
+keys after:  home=[false ] aaa-slow=[false ] bbb=[false ] ccc=[false ]
+
+=== S3 existing values are normalized; an already-false key is not rewritten ===
+[true] before: [true ] effective=true
+[true] after:  [false ] effective=false
+[multi] before: [false true ] effective=true
+[multi] after:  [false ] effective=false
+[bare] before: [ ] effective=true
+[bare] after:  [false ] effective=false
+[already false] .git/config mtime/inode/bytes unchanged
+other maintenance keys switched off? maintenance.auto=[] gc.auto=[]
+
+=== S4 key write failure prints one warning and the sync continues ===
+$ FM_HOME=/tmp/fm-lab-live.jdcKpC/home bin/fm-fleet-sync.sh ccc
+  | ccc: warning: could not set maintenance.pack-refs.enabled=false: error: could not lock config file .git/config: Permission denied
+  | ccc: skipped: fetch failed: error: cannot open '.git/FETCH_HEAD': Permission denied
+(whole fleet)
+$ FM_HOME=/tmp/fm-lab-live.jdcKpC/home bin/fm-fleet-sync.sh 
+  | firstmate: warning: could not set maintenance.pack-refs.enabled=false: error: could not lock config file .git/config: Permission denied
+  | ccc: warning: could not set maintenance.pack-refs.enabled=false: error: could not lock config file .git/config: Permission denied
+  | bbb: already current
+  | ccc: skipped: fetch failed: error: cannot open '.git/FETCH_HEAD': Permission denied
+warning lines relayed by bootstrap's filter:

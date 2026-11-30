@@ -1,0 +1,20 @@
+$ bin/fm-project-mode.sh --branch-prefix proj  -> [fix/]
+=== control: same deletes done by plain git (no helper) ===
+before: refs/heads/fix=present refs/heads/fm=present logs/refs/heads/fix=present logs/refs/heads/fm=present
+after plain git branch -D: refs/heads/fix=ABSENT refs/heads/fm=ABSENT logs/refs/heads/fix=ABSENT logs/refs/heads/fm=ABSENT
+=== product: bin/fm-fleet-sync.sh proj prunes the gone branches ===
+before: refs/heads/fix=present refs/heads/fm=present logs/refs/heads/fix=present logs/refs/heads/fm=present
+$ FM_HOME=/tmp/fm-lab-live.NyNy2F/home bin/fm-fleet-sync.sh proj
+  | proj: pruned fix/one
+  | proj: pruned fm/two
+  | proj: already current
+branches left: main 
+after fleet-sync prune: refs/heads/fix=present refs/heads/fm=present logs/refs/heads/fix=present logs/refs/heads/fm=present
+=== a symlink planted at refs/heads/fm is never followed or replaced ===
+  | proj: pruned fix/four
+  | proj: already current
+refs/heads/fm is still the planted link; outside dir entries: []
+after: refs/heads/fix=present refs/heads/fm=present logs/refs/heads/fix=present logs/refs/heads/fm=ABSENT
+=== outranking GIT_CONFIG_PARAMETERS value: still exactly one warning-free run ===
+  | proj: already current
+local key: [false]

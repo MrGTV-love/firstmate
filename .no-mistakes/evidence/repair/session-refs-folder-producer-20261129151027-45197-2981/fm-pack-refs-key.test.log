@@ -1,0 +1,7 @@
+note: git version 2.54.0 (Apple Git-157)
+ok - without the key each of commit, amend, fetch, merge --ff-only and rebase starts git pack-refs and removes refs/heads/fm (control)
+ok - with the key written by fleet-sync, every trigger run from a linked worktree leaves refs/heads/fm and its loose refs
+ok - the key check rejects a global-only key, a per-worktree-only key and maintenance.auto=false
+ok - object garbage collection still runs with the key set (loose objects 602 -> 0)
+ok - the default detached maintenance run packs without the key and leaves the folder with it
+bash tests/fm-pack-refs-key.test.sh  7.78s user 11.88s system 67% cpu 29.179 total

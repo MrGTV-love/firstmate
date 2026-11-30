@@ -1,0 +1,3 @@
+$ FM_HOME=/tmp/fm-lab-live.eNq4Kj/home FM_ROOT_OVERRIDE=/Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8NKJABBA9JVSER4N56NYKH2 bin/fm-bootstrap.sh | grep FLEET_SYNC
+  | FLEET_SYNC: firstmate: warning: could not set maintenance.pack-refs.enabled=false: error: could not lock config file .git/config: File exists
+  | FLEET_SYNC: klock: warning: could not set maintenance.pack-refs.enabled=false: error: could not lock config file .git/config: File exists

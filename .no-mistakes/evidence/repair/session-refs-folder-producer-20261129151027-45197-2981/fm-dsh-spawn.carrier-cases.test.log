@@ -1,0 +1,12 @@
+### test_scrub_emulation_matches_the_installed_dsh
+ok - dsh's installed scrub drops GIT_CONFIG_KEY_n and keeps GIT_CONFIG_COUNT, GIT_CONFIG_VALUE_n and GIT_CONFIG_PARAMETERS, as the emulation does
+FM_TEST_ONLY=$t timeout 280 bash tests/fm-dsh-spawn.test.sh  0.87s user 1.71s system 76% cpu 3.363 total
+### test_a_raw_launch_naming_dsh_only_in_an_argument_keeps_its_carrier
+ok - a raw codex launch whose argument merely contains dsh keeps its numbered carrier
+FM_TEST_ONLY=$t timeout 280 bash tests/fm-dsh-spawn.test.sh  2.45s user 5.17s system 43% cpu 17.391 total
+### test_a_raw_dsh_launch_carries_no_numbered_entry
+ok - a raw dsh-tui launch carries the hook rows and the maintenance key as parameter rows, with no numbered entry
+FM_TEST_ONLY=$t timeout 280 bash tests/fm-dsh-spawn.test.sh  2.48s user 5.29s system 44% cpu 17.510 total
+### test_dsh_launch_survives_the_dsh_credential_scrub
+ok - a dsh worker and a dsh scout keep a consistent git config environment through dsh's credential scrub, carrying the maintenance key, the task hooks and a pane entry as parameter rows
+FM_TEST_ONLY=$t timeout 280 bash tests/fm-dsh-spawn.test.sh  8.46s user 15.65s system 39% cpu 1:00.60 total

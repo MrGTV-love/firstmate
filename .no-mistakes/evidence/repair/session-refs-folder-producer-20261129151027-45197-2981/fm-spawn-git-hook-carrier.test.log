@@ -1,0 +1,22 @@
+note: ps inside the worker: no (confinement seatbelt-v1)
+ok - a listed harness runs the config carrier from sh, bash, zsh and ksh panes with every frozen G3-G6, G9 case and control
+ok - a pane git that ignores the rows gets the verified legacy carrier with every protection
+ok - an unlisted harness stays on the legacy carrier even when the pane git honours the rows
+ok - control: a probe that passes on a git hiding the rows lets the credential and trailer land, so the probe is load-bearing
+ok - a pane with no git, malformed GIT_CONFIG_PARAMETERS or a malformed GIT_CONFIG_COUNT refuses the launch; a healthy pane runs it
+ok - relaunches in one pane switch carriers both ways and always leave exactly one, keeping operator parameters first
+ok - an allowlisted GIT_CONFIG_PARAMETERS keeps exactly one row set and the operator's own rows
+ok - keep-ai-trailers keeps the trailer and still refuses a credential on the config carrier
+ok - a real endpoint whose git honours neither carrier fails the spawn, names the reason, starts no harness and leaves no endpoint, hooks dir or status line; without the verdict wait it is falsely reported spawned
+ok - once teardown removes the hooks dir, a process still carrying the rows runs no fm hooks, as the legacy carrier's dangling hooksPath does
+ok - a refused relaunch keeps the task's pane, hooks dir and record and writes the refusal to its status
+ok - herdr: a refused fresh spawn closes its pane through the herdr adapter and leaves no hooks dir, status line or record
+ok - the verdict bound is a test-only seam: unset FM_TEST_SEAM or a non-numeric value keeps the production bound, so a slow refusal is still reported
+ok - the default env -i route carries one maintenance.pack-refs.enabled=false entry beside core.hooksPath, and its commit leaves refs/heads/fm (control: it vanishes without)
+ok - the allowlist route carries one maintenance.pack-refs.enabled=false entry (including when GIT_CONFIG_COUNT and slot 0 are allowlisted), and its commit leaves refs/heads/fm
+pending: the confined commit of the seatbelt-v1 routes (no sandbox here): the supervisor runs it (evidence/c5-command.txt)
+ok - the seatbelt-v1 claude and omp launch texts carry one maintenance.pack-refs.enabled=false entry beside fetch.prune=false and the task hooks (the confined commit is pending)
+ok - a pane that already holds the key leaves exactly one false entry after the outer and the inner selection
+ok - the shared check fails each of KEY_0 dropped, VALUE_0 dropped, COUNT one too high, COUNT one too low, and the dsh-shaped environment, each for its own reason
+# all fm-spawn-git-hook-carrier tests passed
+bash tests/fm-spawn-git-hook-carrier.test.sh  99.18s user 246.03s system 45% cpu 12:39.72 total
