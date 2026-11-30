@@ -1,0 +1,30 @@
+# Modeled weight the real runner assigns (bin/fm-test-run.sh --modeled-lane-ms <script>)
+tests/fm-teardown-by-path.test.sh	120000 ms
+tests/fm-teardown-by-path-edge.test.sh	120000 ms
+tests/fm-teardown-by-path-audit.test.sh	120000 ms
+tests/fm-teardown-copy-closeout.test.sh	60000 ms
+tests/fm-test-run-moved-treehouse.test.sh	45000 ms
+
+# Lane membership: bin/fm-test-run.sh --lane portable-family-parallel --list-scheduled (position in longest-first order)
+    51	tests/fm-teardown-by-path-audit.test.sh
+    52	tests/fm-teardown-by-path-edge.test.sh
+    53	tests/fm-teardown-by-path.test.sh
+    78	tests/fm-teardown-copy-closeout.test.sh
+    92	tests/fm-test-run-moved-treehouse.test.sh
+
+# moved-treehouse in portable-serial or portable-parallel-{1,2} lanes? (empty = no)
+portable-serial: 0
+portable-parallel-1: 0
+portable-parallel-2: 0
+
+# PORTABLE_SERIAL_DEFAULT_WEIGHT_MS and which hint table holds each row (awk over bin/fm-test-run.sh)
+389:PORTABLE_SERIAL_DEFAULT_WEIGHT_MS=45000
+805: portable_parallel_weight_hints(): tests/fm-test-run-moved-treehouse.test.sh 15000
+1321: portable_serial_weight_hints(): tests/fm-teardown-copy-closeout.test.sh 60000
+1322: portable_serial_weight_hints(): tests/fm-teardown-by-path.test.sh 120000
+1323: portable_serial_weight_hints(): tests/fm-teardown-by-path-edge.test.sh 120000
+1324: portable_serial_weight_hints(): tests/fm-teardown-by-path-audit.test.sh 120000
+
+# Corrected doc text (docs/fm-test-portable-shards.md:89-90)
+Four [family-parallel](#portable-family-parallel-lane) scripts have no `portable_family_parallel_weight_hints` row, so they pack at `portable_serial_weight_hints` estimates with no recorded measurement: `tests/fm-teardown-by-path.test.sh`, `tests/fm-teardown-by-path-edge.test.sh`, and `tests/fm-teardown-by-path-audit.test.sh` at 120000 ms each, and `tests/fm-teardown-copy-closeout.test.sh` at 60000 ms.
+`tests/fm-test-run-moved-treehouse.test.sh` also has no `portable_family_parallel_weight_hints` or `portable_serial_weight_hints` row, so it packs in family-parallel at the 45000 ms default while carrying an unmeasured 15000 ms estimate in `portable_parallel_weight_hints`; replace all five from the first completed healthy CI measurements.
