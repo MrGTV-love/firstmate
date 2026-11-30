@@ -1,8 +1,11 @@
 ok - remote provisioning publishes durable parent state before its completion marker
+/Users/charlesabrooker/tmp/fm-remote-parent-binding.cDy2Yj/remote-root/bin/fm-remote-job-worker.sh: child setpgid (73617 to 73617): Operation not permitted
+/Users/charlesabrooker/tmp/fm-remote-parent-binding.cDy2Yj/remote-root/bin/fm-remote-job-worker.sh: child setpgid (6117 to 6117): Operation not permitted
+/Users/charlesabrooker/tmp/fm-remote-parent-binding.cDy2Yj/remote-root/bin/fm-remote-job-worker.sh: child setpgid (96055 to 96055): Operation not permitted
 ok - a remote secondmate's finished worker cleans up when the remote code root's own .env looked relay-active
 ok - a remote secondmate's finished worker cleans up when only an ambient exported token looked relay-active
 ok - a remote secondmate's finished worker cleans up with no relay signal anywhere
 ok - a remote secondmate's own committed relay token still refuses cleanup
 ok - remote secondmate publication refuses targets outside its home
 ALL TESTS PASSED
-bash tests/fm-remote-secondmate-parent-binding.test.sh  26.82s user 50.37s system 36% cpu 3:33.82 total
+bash tests/fm-remote-secondmate-parent-binding.test.sh  27.26s user 57.78s system 27% cpu 5:08.42 total

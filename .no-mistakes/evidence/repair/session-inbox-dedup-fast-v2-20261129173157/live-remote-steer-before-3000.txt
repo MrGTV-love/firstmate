@@ -1,0 +1,6 @@
+code root: /Users/charlesabrooker/tmp/fm-live.iTJx95/basecode  handled records: 3000  default FM_SEND_REMOTE_BUDGET (30s)
+marked-steer   rc=1   elapsed= 31.75s  stderr: fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-live.iTJx95/before/home ●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+faf-first      rc=3   elapsed= 31.32s  stderr: fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-live.iTJx95/before/home WARNING: watcher still down (same sta
+faf-resend     rc=3   elapsed= 31.30s  stderr: fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-live.iTJx95/before/home WARNING: watcher still down (same sta
+unhandled records now in inbox root:
+leftover temp/lock files: 6

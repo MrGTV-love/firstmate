@@ -1,0 +1,8 @@
+code root: /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8NPP67T7TAB7BWGCR6FA6TQ  handled records: 3000  default FM_SEND_REMOTE_BUDGET (30s)
+marked-steer   rc=0   elapsed=  4.75s  stderr: fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-live.iTJx95/after/home ●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+faf-first      rc=0   elapsed=  2.44s  stderr: fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-live.iTJx95/after/home WARNING: watcher still down (same stal
+faf-resend     rc=0   elapsed=  2.46s  stderr: fm-gate-refuse: gate agent lifecycle permitted only against lab home /Users/charlesabrooker/tmp/fm-live.iTJx95/after/home WARNING: watcher still down (same stal
+unhandled records now in inbox root:
+  3001.msg: [fm-from-firstmate]⁣corr=ea2e2fd992820f5e please rename the metric
+  3002.msg: [fm-from-firstmate]⁣delivery=aaaabbbbccccdddd status ping|line two
+leftover temp/lock files: 0

@@ -1,0 +1,9 @@
+faf send 1 rc=0
+faf send 2 rc=0
+faf send 3 rc=0
+faf send 4 rc=0
+faf send 5 rc=0
+  faf record: handled/3003.msg
+fire-and-forget records for id 1111222233334444 across root+handled: 1 (want 1)
+highest seq: 3003.msg
+leftover temp/lock files: 0
