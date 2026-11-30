@@ -1,0 +1,3 @@
+warning: You appear to have cloned an empty repository.
+error: merge failed for https://github.com/example/repo/pull/201: Not committing merge; use 'git commit' to complete the merge.
+ok - train command proves cumulative conflict-free batch, reports every excluded requested PR, protects existing branches (including concurrent creation races), builds under merge.ff=only, restores the worktree and registered prefix folder after a failed build or post-checkout hook, and emits canonical Train-member closes block

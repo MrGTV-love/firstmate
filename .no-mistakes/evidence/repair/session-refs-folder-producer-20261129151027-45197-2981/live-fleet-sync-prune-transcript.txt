@@ -1,0 +1,18 @@
+
+### S5 prune of a gone fm/<id> branch in a [no-mistakes branch=fix/] project restores refs/heads/fix and refs/heads/fm
+fm/gone is the only loose ref under refs/heads/fm: refs/heads/fm/gone
+refs/heads/fix: ABSENT
+refs/heads/fm: present
+pfx: pruned fm/gone
+pfx: already current
+fleet-sync rc=0
+branch fm/gone still exists? no
+refs/heads/fix: present
+refs/heads/fm: present
+logs/refs/heads/fix: present
+logs/refs/heads/fm: present
+control: plain git branch -D of a last loose ref removes its folder:
+refs/heads/fm: ABSENT
+
+### teardown
+removed lab

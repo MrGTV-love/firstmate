@@ -1,0 +1,53 @@
+
+### S1 control: keyless clone, 20 loose refs/heads/fm/*, worker commit from a linked worktree
+refs/heads/fm: present
+loose fm refs: 21
+refs/heads/fm: ABSENT
+
+### S2 single-project fleet-sync writes the key, then the same commit keeps the folder
+key before: ''
+keyed: skipped: local-only project
+fleet-sync rc=0
+key after: 'false'
+refs/heads/fm: present
+loose fm refs: 21
+
+### S3 trailing bare boolean 'enabled' (means true) is replaced by false
+values before: false false true 
+values after: false 
+
+### S4 key-write failure prints exactly one warning line and the sync continues
+error: could not lock config file .git/config: Permission denied
+keyed: warning: could not set maintenance.pack-refs.enabled=false: error: could not lock config file .git/config: Permission denied
+keyed: skipped: local-only project
+rc=0 warning-lines=1
+
+### S5 prune of a gone fm/<id> branch in a branch=fix/ project restores refs/heads/fix and refs/heads/fm
+Deleted branch fix/x (was 55b2869).
+Deleted branch fm/gone (was 55b2869).
+refs/heads/fix: ABSENT
+refs/heads/fm: present
+pfx: skipped: local-only project
+fleet-sync rc=0
+branch fm/gone still exists? yes
+refs/heads/fix: ABSENT
+refs/heads/fm: present
+logs/refs/heads/fm: present
+
+### S6 whole-fleet: home repo gets the key; pre-pass keys the later clone zzz while the earlier clone aaa's fetch still hangs
+before /: ''
+before /projects/aaa/: ''
+before /projects/zzz/: ''
+at t=3s: fleet-sync still running? yes; output so far: []
+at t=3s /: 'false'
+at t=3s /projects/aaa/: 'false'
+at t=3s /projects/zzz/: 'false'
+whole-fleet rc=0
+  aaa: skipped: fetch failed: fatal: Could not read from remote repository.
+  ctrl: already current
+  keyed: skipped: local-only project
+  pfx: skipped: local-only project
+  zzz: already current
+
+### teardown
+removed lab
