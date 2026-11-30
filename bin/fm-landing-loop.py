@@ -835,7 +835,6 @@ def update_worker(run_dir_str, fd_str, req_fd_str):
                     worker_env.pop("FM_TASK_ID", None)
                 author_models = load_duration_module().merged_author_models_value(
                     task_id=req.get("task"),
-                    worktree=worktree,
                     environ=worker_env,
                 )
                 if author_models is not None:

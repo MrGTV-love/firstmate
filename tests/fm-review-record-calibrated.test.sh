@@ -249,6 +249,12 @@ PY
     || fail "C8 --review-only with all no triggers must pass: $out"
   "$JQ_BIN" -e '.ok == true and .source == "no-mistakes"' <<<"$out" >/dev/null \
     || fail "C8 --review-only failed to emit source=no-mistakes: $out"
+  record_review "$case_dir" "$HEAD1" PASS gemini-3-pro '{"ship":["claude-opus-4-6"]}' --widens-guard yes >/dev/null \
+    || fail "C8 older yes-trigger PASS record failed"
+  record_review "$case_dir" "$HEAD1" PASS gemini-3-pro '{"ship":["claude-opus-4-6"]}' >/dev/null \
+    || fail "C8 newer no-trigger PASS record failed"
+  out=$(NM_HOME="$nm" FM_HOME="$case_dir/home" "$RECORD" verify --pr "$URL" --head "$HEAD1" --task task-x1 --base "$BASE" --review-only --json) \
+    || fail "C8 --review-only must judge only the newest external review's triggers: $out"
 
   # 2. Clean base-merge carry-over from certified no-mistakes run.
   case_dir=$(make_carry_case c8-carry)
@@ -339,6 +345,24 @@ PY
   "$JQ_BIN" -e '.ok == true and .basis == "captain-word"' <<<"$out" >/dev/null \
     || fail "C9(ii) expected captain-word basis: $out"
 
+  make_nm_case protected-older gpt-5.4 openai no no no no
+  python3 - "$nm/state.sqlite" "$HEAD1" "$tree" <<'PY'
+import sqlite3, sys
+with sqlite3.connect(sys.argv[1]) as db:
+    db.execute(
+        "INSERT INTO runs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        ("run-older-yes", "r1", "fm/fixture", "https://github.com/example/repo/pull/9",
+         "failed", 50, sys.argv[2], sys.argv[2], sys.argv[3], "gpt-5.4", "openai",
+         "no", "no", "no", "yes", 1700000100),
+    )
+    db.commit()
+PY
+  rc=0
+  out=$(NM_HOME="$nm" FM_HOME="$case_dir/home" "$RECORD" verify --pr "$URL" --head "$HEAD1" --task task-x1 --base "$BASE" --json) || rc=$?
+  expect_code 1 "$rc" "C9(ii) older certified protected_class=yes must still hold"
+  "$JQ_BIN" -e '.ok == false and .error.code == "protected_class" and (.error.message | contains("run-older-yes"))' <<<"$out" >/dev/null \
+    || fail "C9(ii) a later no must never clear an earlier yes for the same tree: $out"
+
   # (iii) widens_guard=yes and invalid rubric value refuse routine pass; external PASS covers it.
   make_nm_case widens gpt-5.4 openai no yes no no
   rc=0
@@ -355,7 +379,7 @@ PY
   expect_code 1 "$rc" "C9(iii) invalid rubric value must fail"
   expect_not_qualified "$out" "invalid rubric" "C9(iii) invalid rubric"
 
-  # (iv) empty served_model, unknown served_model, and conflicting provider fail closed; alias+matching provider passes.
+  # (iv) empty served_model, unknown served_model (even with a matching provider), and conflicting provider fail closed.
   make_nm_case empty-served '' openai no no no no
   rc=0
   out=$(NM_HOME="$nm" FM_HOME="$case_dir/home" "$RECORD" verify --pr "$URL" --head "$HEAD1" --task task-x1 --base "$BASE" --json) || rc=$?
@@ -375,24 +399,12 @@ PY
   expect_not_qualified "$out" "unknown reader family" "C9(iv) conflicting provider"
 
   make_nm_case alias-provider internal-oai openai no no no no
-  out=$(NM_HOME="$nm" FM_HOME="$case_dir/home" "$RECORD" verify --pr "$URL" --head "$HEAD1" --task task-x1 --base "$BASE" --json) \
-    || fail "C9(iv) alias+matching provider must pass: $out"
-  "$JQ_BIN" -e '.ok == true and .reader_family == "openai"' <<<"$out" >/dev/null \
-    || fail "C9(iv) alias+provider wrong family: $out"
-
-  make_nm_case conflict-hyphen-provider claude-opus-4-6 openai-codex no no no no
   rc=0
   out=$(NM_HOME="$nm" FM_HOME="$case_dir/home" "$RECORD" verify --pr "$URL" --head "$HEAD1" --task task-x1 --base "$BASE" --json) || rc=$?
-  expect_code 1 "$rc" "C9(iv) hyphenated conflicting served_model_provider must fail"
-  expect_not_qualified "$out" "unknown reader family" "C9(iv) conflicting hyphenated provider"
+  expect_code 1 "$rc" "C9(iv) unknown served_model with matching provider must fail"
+  expect_not_qualified "$out" "unknown reader family" "C9(iv) unknown served_model with provider"
 
-  make_nm_case alias-hyphen-provider internal-oai openai-codex no no no no
-  out=$(NM_HOME="$nm" FM_HOME="$case_dir/home" "$RECORD" verify --pr "$URL" --head "$HEAD1" --task task-x1 --base "$BASE" --json) \
-    || fail "C9(iv) alias+hyphenated provider must pass: $out"
-  "$JQ_BIN" -e '.ok == true and .reader_family == "openai"' <<<"$out" >/dev/null \
-    || fail "C9(iv) alias+hyphenated provider wrong family: $out"
-
-  # (v) missing -> not-qualified; corrupt, symlinked, and multi-hardlink state.sqlite -> unavailable.
+  # (v) missing, symlinked, and multi-hardlink state.sqlite earn no credit (not-qualified); corrupt -> unavailable.
   make_nm_case db-faults gpt-5.4 openai no no no no
   mv "$nm/state.sqlite" "$nm/real.sqlite"
   rc=0
@@ -404,16 +416,14 @@ PY
   rc=0
   out=$(NM_HOME="$nm" FM_HOME="$case_dir/home" "$RECORD" verify --pr "$URL" --head "$HEAD1" --task task-x1 --base "$BASE" --json) || rc=$?
   expect_code 1 "$rc" "C9(v) symlinked state.sqlite must fail"
-  "$JQ_BIN" -e '.ok == false and .error.kind == "unavailable"' <<<"$out" >/dev/null \
-    || fail "C9(v) symlinked state.sqlite must report unavailable: $out"
+  expect_not_qualified "$out" "review record is missing" "C9(v) symlinked state.sqlite earns no credit"
   rm "$nm/state.sqlite"
 
   ln "$nm/real.sqlite" "$nm/state.sqlite"
   rc=0
   out=$(NM_HOME="$nm" FM_HOME="$case_dir/home" "$RECORD" verify --pr "$URL" --head "$HEAD1" --task task-x1 --base "$BASE" --json) || rc=$?
   expect_code 1 "$rc" "C9(v) multi-hardlink state.sqlite must fail"
-  "$JQ_BIN" -e '.ok == false and .error.kind == "unavailable"' <<<"$out" >/dev/null \
-    || fail "C9(v) multi-hardlink state.sqlite must report unavailable: $out"
+  expect_not_qualified "$out" "review record is missing" "C9(v) multi-hardlink state.sqlite earns no credit"
   rm "$nm/real.sqlite"
 
   printf 'not a sqlite db\n' > "$nm/state.sqlite"
@@ -490,6 +500,39 @@ PY
   out=$(NM_HOME="$nm" FM_HOME="$case_dir/home" "$RECORD" verify --pr "$URL" --head "$HEAD1" --task task-x1 --base "$BASE" --json) || rc=$?
   expect_code 1 "$rc" "C9(vi) zero step_results review rows must fail"
   expect_not_qualified "$out" "review record is missing" "C9(vi) zero step_results review rows"
+
+  make_nm_case newer-override gpt-5.4 openai no no no no
+  python3 - "$nm/state.sqlite" "$HEAD1" "$tree" <<'PY'
+import sqlite3, sys
+with sqlite3.connect(sys.argv[1]) as db:
+    db.execute(
+        "INSERT INTO runs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        ("run-newer-ovr", "r1", "fm/fixture", "https://github.com/example/repo/pull/9",
+         "completed", 200, sys.argv[2], sys.argv[2], sys.argv[3], "gpt-5.4", "openai",
+         "no", "no", "no", "no", 1700000900),
+    )
+    db.execute("INSERT INTO step_results VALUES ('run-newer-ovr', 'review', 'completed', 'operator override')")
+    db.commit()
+PY
+  rc=0
+  out=$(NM_HOME="$nm" FM_HOME="$case_dir/home" "$RECORD" verify --pr "$URL" --head "$HEAD1" --task task-x1 --base "$BASE" --json) || rc=$?
+  expect_code 1 "$rc" "C9(vi) newer overridden run at head must block older certified run"
+  expect_not_qualified "$out" "review record is missing" "C9(vi) newer overridden run"
+
+  make_nm_case no-override-column gpt-5.4 openai no no no no
+  python3 - "$nm/state.sqlite" <<'PY'
+import sqlite3, sys
+with sqlite3.connect(sys.argv[1]) as db:
+    db.executescript("""
+        DROP TABLE step_results;
+        CREATE TABLE step_results (run_id TEXT, step_name TEXT, status TEXT);
+        INSERT INTO step_results VALUES ('run-c9', 'review', 'completed');
+    """)
+PY
+  rc=0
+  out=$(NM_HOME="$nm" FM_HOME="$case_dir/home" "$RECORD" verify --pr "$URL" --head "$HEAD1" --task task-x1 --base "$BASE" --json) || rc=$?
+  expect_code 1 "$rc" "C9(vi) schema without override_reason must earn no credit"
+  expect_not_qualified "$out" "review record is missing" "C9(vi) missing override_reason column"
 
   # (vii) Standing external FAIL blocks no-mistakes PASS until cleared by a later external PASS or captain-word.
   make_nm_case ext-fail gpt-5.4 openai no no no no
@@ -587,6 +630,47 @@ db.execute("INSERT INTO step_results VALUES (?, ?, ?, ?)",
   out=$(NM_HOME="$nm" FM_HOME="$case_dir/home" "$RECORD" verify --pr "$URL" --head "$mixed_head" --task task-x1 --base "$BASE" --json) || rc=$?
   expect_code 1 "$rc" "C9 mixed coverage must refuse unknown newest external reader when nm_pass alone does not cover all groups"
   expect_not_qualified "$out" "model family unknown" "C9 mixed unknown reader"
+
+  # A same-family certification at R does not stop an external PASS at R from carrying across a clean base merge.
+  case_dir=$(make_carry_case c9-carry-same-family)
+  carry_refs "$case_dir"
+  nm="$case_dir/nm"
+  fm_write_meta "$case_dir/home/state/task-x1.meta" \
+    "worktree=$case_dir/wt" "kind=ship" "model=claude-opus-4-6" "branch=fm/fixture" "mode=direct-PR"
+  tree=$(cgit "$case_dir" rev-parse "${REVIEWED}^{tree}")
+  live=$(merge_trunk_into_pr "$case_dir")
+  write_calibrated_nm_db "$nm/state.sqlite" "$case_dir/wt" fm/fixture "$URL" '
+db.execute("INSERT INTO repos VALUES (?, ?)", ("r1", wt))
+db.execute("""INSERT INTO runs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+           ("run-same", "r1", branch, pr_url, "completed", 100,
+            params[0], params[0], params[1], "claude-sonnet-4-5", "anthropic",
+            "no", "no", "no", "no", 1700000600))
+db.execute("INSERT INTO agent_invocations VALUES (?, ?, ?, ?, ?, ?, ?)",
+           ("run-same", "review", "claude", "claude-sonnet-4-5", "anthropic", "completed", "reader"))
+db.execute("INSERT INTO step_results VALUES (?, ?, ?, ?)", ("run-same", "review", "completed", None))
+' "$REVIEWED" "$tree"
+  record_review "$case_dir" "$REVIEWED" PASS gpt-5.4 '{"ship":["claude-opus-4-6"]}' >/dev/null || fail "C9 carry external PASS record failed"
+  out=$(NM_HOME="$nm" FM_HOME="$case_dir/home" "$RECORD" verify --pr "$URL" --head "$live" --task task-x1 --base "$TRUNK" --json) \
+    || fail "C9 external PASS must still carry over a same-family certification: $out"
+  # shellcheck disable=SC2016
+  "$JQ_BIN" -e --arg reviewed "$REVIEWED" '.ok == true and (has("source") | not) and .carried_from == $reviewed and .reader_model == "gpt-5.4"' <<<"$out" >/dev/null \
+    || fail "C9 same-family carry must credit the external PASS: $out"
+
+  # A symlinked state.sqlite blocks no direct-PR external review that never needs pipeline credit.
+  case_dir=$(make_case c9-symlink-direct claude-opus-4-6)
+  nm="$case_dir/nm"
+  mkdir -p "$nm"
+  printf 'not a sqlite db\n' > "$nm/real.sqlite"
+  ln -s "$nm/real.sqlite" "$nm/state.sqlite"
+  out=$(NM_HOME="$nm" FM_HOME="$case_dir/home" "$RECORD" plan --pr "$URL" --head "$HEAD1" --task task-x1 --base "$BASE") \
+    || fail "C9 symlinked state.sqlite must not block a direct-PR plan: $out"
+  "$JQ_BIN" -e '(.groups | keys) == ["ship"]' <<<"$out" >/dev/null \
+    || fail "C9 symlinked state.sqlite must add no pipeline group to a direct-PR plan: $out"
+  record_review "$case_dir" "$HEAD1" PASS gpt-5.4 '{"ship":["claude-opus-4-6"]}' >/dev/null || fail "C9 symlink external PASS record failed"
+  out=$(NM_HOME="$nm" FM_HOME="$case_dir/home" "$RECORD" verify --pr "$URL" --head "$HEAD1" --task task-x1 --base "$BASE" --json) \
+    || fail "C9 symlinked state.sqlite must not block a direct-PR external PASS: $out"
+  "$JQ_BIN" -e '.ok == true and .reader_model == "gpt-5.4" and (.author_groups | keys) == ["ship"]' <<<"$out" >/dev/null \
+    || fail "C9 symlinked state.sqlite direct-PR envelope mismatch: $out"
 
   pass "C9: calibrated gate fails closed across same-family, protected_class, widens_guard, served_model, DB integrity, lifecycle, and standing external FAIL"
 }

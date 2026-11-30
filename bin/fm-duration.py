@@ -422,17 +422,17 @@ TASK_ID_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]*$')
 
 
 def parse_author_models_env(raw):
-    """Parse an existing NM_AUTHOR_MODELS env string (JSON array or comma list) into non-empty model strings."""
+    """Parse an existing NM_AUTHOR_MODELS JSON string array into non-empty model strings."""
     text = (raw or '').strip()
     if not text:
         return []
     try:
         parsed = json.loads(text)
     except ValueError:
-        parsed = None
-    if isinstance(parsed, list):
-        return [item.strip() for item in parsed if isinstance(item, str) and item.strip()]
-    return [part.strip() for part in text.split(',') if part.strip()]
+        return []
+    if not isinstance(parsed, list):
+        return []
+    return [item.strip() for item in parsed if isinstance(item, str) and item.strip()]
 
 
 def _read_regular_text(path):
@@ -461,7 +461,7 @@ def _parse_kv_text(text):
     return dict(line.rstrip('\r\n').split('=', 1) for line in text.splitlines() if '=' in line)
 
 
-def resolve_ship_author_models(home=None, state_dir=None, task_id=None, worktree=None, environ=None):
+def resolve_ship_author_models(home=None, state_dir=None, task_id=None, environ=None):
     """Collect all non-empty ship models from task meta, launch-models history, and relaunch prior."""
     env = environ if environ is not None else os.environ
     state_raw = str(state_dir) if state_dir is not None else (env.get('FM_STATE_OVERRIDE') or '').strip()
@@ -479,51 +479,12 @@ def resolve_ship_author_models(home=None, state_dir=None, task_id=None, worktree
         return []
     state = Path(state_raw)
     tid = (task_id if task_id is not None else (env.get('FM_TASK_ID') or '')).strip()
-    meta = None
-    if tid:
-        if not TASK_ID_RE.fullmatch(tid):
-            return []
-        text = _read_regular_text(state / f'{tid}.meta')
-        if text is None:
-            return []
-        meta = _parse_kv_text(text)
-    else:
-        base_dir = Path(os.path.realpath(worktree or os.getcwd()))
-        targets = {str(base_dir)}
-        wt_top = work_tree_root(base_dir)
-        if wt_top is not None:
-            targets.add(os.path.realpath(wt_top))
-        matches = []
-        try:
-            candidates = sorted(state.glob('*.meta'))
-        except OSError:
-            return []
-        for path in candidates:
-            stem = path.stem
-            if not TASK_ID_RE.fullmatch(stem):
-                continue
-            text = _read_regular_text(path)
-            if text is None:
-                continue
-            fields = _parse_kv_text(text)
-            wt = (fields.get('worktree') or '').strip()
-            if not wt:
-                continue
-            try:
-                wt_real = os.path.realpath(wt)
-            except OSError:
-                continue
-            if wt_real in targets:
-                try:
-                    mtime = path.lstat().st_mtime_ns
-                except OSError:
-                    mtime = 0
-                is_ship = 1 if fields.get('kind', '') in ('', 'ship') else 0
-                matches.append((is_ship, mtime, stem, fields))
-        if not matches:
-            return []
-        matches.sort(key=lambda item: (-item[0], -item[1], item[2]))
-        tid, meta = matches[0][2], matches[0][3]
+    if not tid or not TASK_ID_RE.fullmatch(tid):
+        return []
+    text = _read_regular_text(state / f'{tid}.meta')
+    if text is None:
+        return []
+    meta = _parse_kv_text(text)
     models = []
     current = (meta.get('model') or '').strip()
     if current:
@@ -551,11 +512,11 @@ def resolve_ship_author_models(home=None, state_dir=None, task_id=None, worktree
     return list(dict.fromkeys(models))
 
 
-def merged_author_models_value(home=None, state_dir=None, task_id=None, worktree=None, environ=None):
+def merged_author_models_value(home=None, state_dir=None, task_id=None, environ=None):
     """Return a JSON-array string merging existing NM_AUTHOR_MODELS with resolved ship models, or None when empty."""
     env = environ if environ is not None else os.environ
     existing = parse_author_models_env(env.get('NM_AUTHOR_MODELS', ''))
-    resolved = resolve_ship_author_models(home=home, state_dir=state_dir, task_id=task_id, worktree=worktree, environ=env)
+    resolved = resolve_ship_author_models(home=home, state_dir=state_dir, task_id=task_id, environ=env)
     merged = list(dict.fromkeys([*existing, *resolved]))
     if not merged:
         return None

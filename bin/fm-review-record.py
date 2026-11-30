@@ -44,41 +44,51 @@ role='reader' and role='observer' invocations are excluded from
 no-mistakes:<family> author groups while role='writer' and legacy NULL rows are
 attributed as pipeline authors. A database that exists but cannot be opened or
 queried, or a relative NM_HOME, adds an unreadable family unknown in author
-derivation (and raises unavailable when inspecting in-gate certification) and
-never clears evidence already read. A proven-absent database adds an absent
+derivation and never clears evidence already read; a symlinked or multi-link
+state.sqlite adds it only when a subject starts no-mistakes( or the recorded
+mode is no-mistakes. Any such fault earns no in-gate certification credit; a
+symlinked or multi-link state.sqlite leaves verify to the review rows, and any
+other fault makes verify unavailable when no review row exists. A proven-absent database adds an absent
 family unknown when any subject starts exactly no-mistakes( or the task's
 recorded delivery mode is no-mistakes (an unrecorded mode counts as
 no-mistakes); a direct-PR or local-only task without either has no pipeline
 group. When a subject starts no-mistakes( but no matching run recorded any
 invocation, the pipeline group is absent unknown.
 In-gate no-mistakes review certification (see docs/configuration.md 'In-gate
-no-mistakes review certification' for the guard harm-model reassessment): when
-runs exposes the certification columns (reviewed_head, reviewed_tree,
-served_model, loosens_deny_allow_list, widens_guard, customer_data_billing_spend,
-protected_class, review_certified_at), verify and plan read the newest matching
-certified run for the PR/branch ordered newest-first whose status (when present)
+no-mistakes review certification' for the guard harm-model reassessment): only
+when runs exposes status, review_approved_head_sha and the certification columns
+(reviewed_head, reviewed_tree, served_model, loosens_deny_allow_list,
+widens_guard, customer_data_billing_spend, protected_class, review_certified_at)
+and step_results exposes run_id, step_name, status and override_reason, verify
+and plan read the newest matching
+certified run for the PR/branch ordered newest-first whose status
 is running, completed, or ci_monitor_interrupted, whose review_certified_at is a
-nonnegative epoch integer, whose reviewed_head matches review_approved_head_sha (when present), whose
-review step in step_results (when present) has at least one row and every
+nonnegative epoch integer, whose reviewed_head matches review_approved_head_sha, whose
+review step in step_results has at least one row and every
 row is completed with no override_reason, and whose reviewed_head matches live
 head H (with reviewed_tree == H's tree and every other recorded review head in
 rows an ancestor of reviewed_head) or carries across a clean same-tree rewrite or
-base merge via carry_over_refusal when no external review names H. If that newest
-matching certified run has protected_class='yes' and no valid captain-word at H
-applies, verify fails with error.kind='not-qualified' and
-error.code='protected_class' so callers hold without dispatching external reads.
-If widens_guard='yes', served_model is empty/unknown or conflicts with
-served_model_provider (after normalizing hyphenated provider prefixes such as
-openai-codex), or any rubric field is outside yes/no, the run earns no routine
-credit. Otherwise it folds in as an independent PASS covering all derived groups
+base merge via carry_over_refusal when no external review names H. A newer run
+whose review step was overridden is never skipped past: no older run at its
+reviewed_head is credited, and one at H stops the search. If any certified run for the PR/branch answered protected_class='yes'
+for H's tree or the selected run's reviewed_tree (a later no never clears an
+earlier yes) and no valid captain-word at H applies, verify fails with
+error.kind='not-qualified' and error.code='protected_class' so callers hold
+without dispatching external reads.
+If widens_guard='yes', served_model is empty or of unknown family or conflicts
+with an exact-family served_model_provider, or any rubric field is outside
+yes/no, the run earns no routine credit. When no review row names H and the run
+is not credited or alone does not cover every derived group, verify still tries
+the review carry-over below for the newest review. Otherwise it folds in as an independent PASS covering all derived groups
 while standing external FAILs in review-records.jsonl at H, carried reviewed_head,
 or any non-ancestor head in others still block until cleared by a later external
 PASS or captain-word. verify --json emits source='no-mistakes',
 report='no-mistakes:<run-id>', protected_class='no', and carried_from when
 carried (including same-tree rewrites). Under --review-only, any yes trigger on
-the contributing no-mistakes run or any exact-head external PASS still refuses.
-A recorded provider can resolve an otherwise unknown model alias; conflicting
-provider/model families are unreadable unknown. An invocation that records no
+the newest review at the read head or on the contributing no-mistakes run still
+refuses.
+A recorded provider that exactly names a family can resolve an otherwise unknown
+author model alias; conflicting provider/model families are unreadable unknown. An invocation that records no
 model and no provider is absent unknown unless its agent is exactly claude. Every invocation counts, including
 cancelled and errored ones. An invocation with an empty model takes a family
 from its agent only when the agent is exactly claude (anthropic); any other
@@ -466,6 +476,7 @@ CERT_COLS = {
     "loosens_deny_allow_list", "widens_guard",
     "customer_data_billing_spend", "protected_class", "review_certified_at",
 }
+STEP_COLS = {"run_id", "step_name", "status", "override_reason"}
 
 
 def nm_db_path():
@@ -513,13 +524,7 @@ def repo_working_paths(worktree, meta):
 
 
 def provider_family(provider):
-    if not isinstance(provider, str) or not re.fullmatch(r"[^\s\x00]+", provider):
-        return ""
-    lead = re.match(r"([a-z]*)", provider.casefold()).group(1)
-    if lead in RECORDED_FAMILIES - {"unknown"}:
-        return lead
-    prov = model(provider, "provider")
-    return prov if prov in RECORDED_FAMILIES - {"unknown"} else ""
+    return provider if provider in RECORDED_FAMILIES - {"unknown"} else ""
 
 
 def resolve_served_reader(served_model, provider):
@@ -527,11 +532,8 @@ def resolve_served_reader(served_model, provider):
         return None, "unknown"
     fam = model(served_model, "served_model")
     pf = provider_family(provider)
-    if pf:
-        if fam == "unknown":
-            fam = pf
-        elif fam != pf:
-            fam = "unknown"
+    if pf and fam != pf:
+        fam = "unknown"
     return served_model, fam
 
 
@@ -631,6 +633,9 @@ def derived_authors(home, pr, head, task, base):
                             elif item["family"] != pf:
                                 item["family"] = "unknown"
                         models.append(item)
+    except DatabaseIntegrityError:
+        if prefixed or (meta.get("mode") or "no-mistakes") == "no-mistakes":
+            models.append(unknown)
     except (UnavailableError, sqlite3.Error, OSError):
         models.append(unknown)
     if prefixed and not models:
@@ -789,40 +794,51 @@ def inspect_nm_reviews(home, pr, head, task, base, rows):
             ai_cols = table_columns(db, "agent_invocations")
             if not run_cols or not ai_cols:
                 raise sqlite3.OperationalError("no-mistakes database lacks runs or agent_invocations")
-            if not (CERT_COLS <= run_cols):
+            if not (CERT_COLS | {"status", "review_approved_head_sha"} <= run_cols
+                    and STEP_COLS <= table_columns(db, "step_results")):
                 return "absent", None
             live_tree = git_rev_parse_tree(worktree, head)
             if live_tree is None:
                 return "absent", None
-            has_status = "status" in run_cols
-            has_approved = "review_approved_head_sha" in run_cols
-            has_provider = "served_model_provider" in run_cols
             select_cols = [
                 "id", "reviewed_head", "reviewed_tree", "served_model",
                 "loosens_deny_allow_list", "widens_guard",
                 "customer_data_billing_spend", "protected_class", "review_certified_at",
+                "status", "review_approved_head_sha",
             ]
-            if has_status:
-                select_cols.append("status")
-            if has_approved:
-                select_cols.append("review_approved_head_sha")
-            if has_provider:
+            if "served_model_provider" in run_cols:
                 select_cols.append("served_model_provider")
             order_clause = "created_at DESC, rowid DESC" if "created_at" in run_cols else "rowid DESC"
             wp_list = repo_working_paths(worktree, meta)
             placeholders = ", ".join("?" for _ in wp_list)
-            candidates = db.execute(
+            candidates = [dict(zip(select_cols, row)) for row in db.execute(
                 f"SELECT {', '.join(select_cols)} FROM runs "
                 f"WHERE pr_url = ? OR (branch = ? AND repo_id IN (SELECT id FROM repos WHERE working_path IN ({placeholders}))) "
                 f"ORDER BY {order_clause}",
                 (pr, meta.get("branch", ""), *wp_list),
-            ).fetchall()
-            step_cols = table_columns(db, "step_results")
-            check_step_results = {"run_id", "step_name", "status"} <= step_cols
-            has_override_reason = "override_reason" in step_cols
-            for row in candidates:
-                rec = dict(zip(select_cols, row))
-                if has_status and rec["status"] not in ("running", "completed", "ci_monitor_interrupted"):
+            ).fetchall()]
+            protected = {}
+            for rec in candidates:
+                cert_at = rec["review_certified_at"]
+                if rec["protected_class"] == "yes" and type(cert_at) is int and cert_at >= 0:
+                    protected.setdefault(rec["reviewed_tree"], {"run_id": rec["id"], "reviewed_head": rec["reviewed_head"]})
+            if live_tree in protected:
+                return "protected", protected[live_tree]
+            overridden_heads = set()
+            for rec in candidates:
+                run_id = rec["id"]
+                sr_rows = db.execute(
+                    "SELECT status, override_reason FROM step_results WHERE run_id = ? AND step_name = 'review'",
+                    (run_id,),
+                ).fetchall()
+                overridden = any(sr[1] not in (None, "") for sr in sr_rows)
+                if overridden and rec["reviewed_head"] == head:
+                    return "absent", None
+                if rec["reviewed_head"] in overridden_heads:
+                    continue
+                if overridden:
+                    overridden_heads.add(rec["reviewed_head"])
+                if rec["status"] not in ("running", "completed", "ci_monitor_interrupted"):
                     continue
                 cert_at = rec["review_certified_at"]
                 if type(cert_at) is not int or cert_at < 0:
@@ -831,19 +847,12 @@ def inspect_nm_reviews(home, pr, head, task, base, rows):
                 r_tree = rec["reviewed_tree"]
                 if not isinstance(r_head, str) or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", r_head):
                     continue
-                if has_approved and r_head != rec["review_approved_head_sha"]:
+                if r_head != rec["review_approved_head_sha"]:
                     continue
                 if not isinstance(r_tree, str) or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", r_tree):
                     continue
-                run_id = rec["id"]
-                if check_step_results:
-                    sr_sql = (
-                        "SELECT status" + (", override_reason" if has_override_reason else "")
-                        + " FROM step_results WHERE run_id = ? AND step_name = 'review'"
-                    )
-                    sr_rows = db.execute(sr_sql, (run_id,)).fetchall()
-                    if not sr_rows or any(sr[0] != "completed" or (has_override_reason and sr[1] not in (None, "")) for sr in sr_rows):
-                        continue
+                if not sr_rows or overridden or any(sr[0] != "completed" for sr in sr_rows):
+                    continue
                 has_rhead = git_run(worktree, "cat-file", "-e", f"{r_head}^{{commit}}").returncode == 0
                 rhead_tree = git_rev_parse_tree(worktree, r_head) if has_rhead else None
                 others = {r["head"] for r in rows if r["kind"] == "review" and r["head"] != r_head}
@@ -863,6 +872,8 @@ def inspect_nm_reviews(home, pr, head, task, base, rows):
                     if carry_over_refusal(home, task, head, r_head, base, others) is not None:
                         continue
                     carried_from = r_head
+                if r_tree in protected:
+                    return "protected", protected[r_tree]
                 rubric = (
                     rec["loosens_deny_allow_list"],
                     rec["widens_guard"],
@@ -871,8 +882,6 @@ def inspect_nm_reviews(home, pr, head, task, base, rows):
                 )
                 if any(val not in ("yes", "no") for val in rubric):
                     return "rejected", f"invalid rubric field value in no-mistakes run {run_id} at {r_head}; all four rubric fields must be yes or no"
-                if rec["protected_class"] == "yes":
-                    return "protected", {"run_id": run_id, "reviewed_head": r_head}
                 if rec["widens_guard"] == "yes":
                     return "rejected", f"widens_guard is yes in no-mistakes run {run_id} at {r_head}; requires independent review of a cited harm-model reassessment or captain-word"
                 s_model, r_family = resolve_served_reader(rec["served_model"], rec.get("served_model_provider"))
@@ -893,9 +902,9 @@ def inspect_nm_reviews(home, pr, head, task, base, rows):
                 }
             return "absent", None
     except DatabaseIntegrityError:
-        raise
+        return "absent", None
     except (UnavailableError, sqlite3.Error, OSError) as exc:
-        if has_external_at_head:
+        if any(row["kind"] == "review" for row in rows):
             return "absent", None
         raise UnavailableError(f"cannot read no-mistakes database: {exc}") from exc
 
@@ -920,27 +929,34 @@ def verify(records, rows, head, home, pr, task, base, review_only=False, plan=Fa
         if nm_carried else []
     )
     has_ext_at_read_head = review is not None and review["head"] == read_head
+    # A read of the live head always speaks for it, so carry-over never overrides one.
+    can_carry = (not at_word and not plan and not reviewed and review is not None and review["head"] != head
+                 and not any(row["kind"] == "review" and row["head"] == head for row in rows))
+    mismatch = (f"head mismatch: review names {review['head']}, live head is {head}; review the live head and record its PASS with fm-review-record.py review, then retry the merge"
+                if review is not None else "")
+
+    def carry():
+        others = {row["head"] for row in rows if row["kind"] == "review" and row["head"] != review["head"]}
+        refusal = carry_over_refusal(home, task, head, review["head"], base, others)
+        if refusal:
+            raise VerificationError(f"{mismatch} (no carry-over: {refusal})")
+        try:
+            basis, evidence = verify({**records, "captain-word": None}, rows, head, home, pr, task, base,
+                                     review_only, reviewed=review["head"])
+        except VerificationError as exc:
+            raise VerificationError(f"{mismatch} (no carry-over: the reads at {review['head']} do not qualify: {exc})") from exc
+        return basis, {**evidence, "carried_from": review["head"],
+                       "facts": [*evidence.get("facts", []), CARRIED_FACT.format(head=review["head"])]}
+
     if not at_word and not plan and nm_status == "absent":
         if review is None and review_only:
             raise VerificationError(f"no independent review record at live head {head}; --review-only requires a PASS recorded with fm-review-record.py review, and a captain-word is not a substitute")
         if review is None:
             raise VerificationError("review record is missing; relay the review with fm-review-record.py review --pr URL, or record explicit captain merge words at the live head with fm-review-record.py captain-word (see --help), then retry the merge")
         if review["head"] != read_head:
-            mismatch = f"head mismatch: review names {review['head']}, live head is {head}; review the live head and record its PASS with fm-review-record.py review, then retry the merge"
-            # A read of the live head always speaks for it, so carry-over never overrides one.
-            if reviewed or any(row["kind"] == "review" and row["head"] == head for row in rows):
+            if not can_carry:
                 raise VerificationError(mismatch)
-            others = {row["head"] for row in rows if row["kind"] == "review" and row["head"] != review["head"]}
-            refusal = carry_over_refusal(home, task, head, review["head"], base, others)
-            if refusal:
-                raise VerificationError(f"{mismatch} (no carry-over: {refusal})")
-            try:
-                basis, evidence = verify({**records, "captain-word": None}, rows, head, home, pr, task, base,
-                                         review_only, reviewed=review["head"])
-            except VerificationError as exc:
-                raise VerificationError(f"{mismatch} (no carry-over: the reads at {review['head']} do not qualify: {exc})") from exc
-            return basis, {**evidence, "carried_from": review["head"],
-                           "facts": [*evidence.get("facts", []), CARRIED_FACT.format(head=review["head"])]}
+            return carry()
     _, derived = derived_authors(home, pr, head, task, base)
     groups = {group: list(authors) for group, authors in derived.items()}
     derived_families = {a["family"] for authors in derived.values() for a in authors}
@@ -1041,28 +1057,6 @@ def verify(records, rows, head, home, pr, task, base, review_only=False, plan=Fa
             unknown_outside[group] = readers or (ship_families if group == "no-mistakes:unknown" and pipeline_relief else set())
         return missing
 
-    # A FAIL stands until later exact-head PASS reads cover every group it read.
-    for index in ([] if plan else fails + extra_fails):
-        failed = rows[index]
-        failed_head = failed["head"]
-        named = failed.get("covered_groups", list(failed["author_groups"]))
-        for group in sorted(groups) if "all" in named else named:
-            authors = groups.get(group) or declared(group, failed["author_groups"].get(group, []))
-            missing = uncovered(group, authors, passes_at(rows[index + 1:], failed_head))
-            if not missing:
-                continue
-            reason = (f"verdict is FAIL at {'live head ' + head if failed_head == head else failed_head} (reader {failed['reader_model']}, report {failed['report']}); "
-                      f"no later exact-head PASS covers group {group}, family {','.join(missing)}, that this FAIL read; ")
-            if "unknown" in missing:
-                raise VerificationError(f"{reason}{unknown_need(group, 'later ')}, set each read's actual trigger answers and local report, then record each with: {env} {review_command(unknown_reader_placeholder(group), [group], {**groups, group: authors})}; or {captain_help}")
-            raise VerificationError(f"{reason}record later exact-head PASS reads of that group from readers outside each of its families with: {env} {review_command('OUTSIDE_FAMILY_MODEL', [group], {**groups, group: authors})}; or {captain_help}")
-    if at_word:
-        return "captain-word", with_facts(word)
-    if not plan and nm_status == "protected":
-        raise VerificationError(
-            f"protected class is yes in no-mistakes run {nm_data['run_id']} at {nm_data['reviewed_head']}; Main/captain merge authority required",
-            code="protected_class",
-        )
     nm_pass = None
     if nm_status == "qualified":
         nm_pass = {
@@ -1085,7 +1079,6 @@ def verify(records, rows, head, home, pr, task, base, review_only=False, plan=Fa
             "report": f"no-mistakes:{nm_data['run_id']}",
             "carried_from": nm_data["carried_from"],
         }
-    saved_relief = list(relief_used)
     ext_covered = False
     if has_ext_at_read_head and not plan and model(review["reader_model"], "reader_model") != "unknown":
         ext_covered = all(
@@ -1094,14 +1087,39 @@ def verify(records, rows, head, home, pr, task, base, review_only=False, plan=Fa
         )
     nm_only_covered = False
     if nm_pass is not None and not ext_covered:
-        relief_used[:] = saved_relief
+        relief_used.clear()
         unknown_outside.clear()
         nm_only_covered = all(
             not uncovered(group, authors, [nm_pass])
             for group, authors in sorted(groups.items(), key=lambda item: ("unknown" not in {a["family"] for a in item[1]}, item[0]))
         )
-    relief_used[:] = saved_relief
+    relief_used.clear()
     unknown_outside.clear()
+    if can_carry and nm_status != "protected" and not nm_only_covered:
+        return carry()
+
+    # A FAIL stands until later exact-head PASS reads cover every group it read.
+    for index in ([] if plan else fails + extra_fails):
+        failed = rows[index]
+        failed_head = failed["head"]
+        named = failed.get("covered_groups", list(failed["author_groups"]))
+        for group in sorted(groups) if "all" in named else named:
+            authors = groups.get(group) or declared(group, failed["author_groups"].get(group, []))
+            missing = uncovered(group, authors, passes_at(rows[index + 1:], failed_head))
+            if not missing:
+                continue
+            reason = (f"verdict is FAIL at {'live head ' + head if failed_head == head else failed_head} (reader {failed['reader_model']}, report {failed['report']}); "
+                      f"no later exact-head PASS covers group {group}, family {','.join(missing)}, that this FAIL read; ")
+            if "unknown" in missing:
+                raise VerificationError(f"{reason}{unknown_need(group, 'later ')}, set each read's actual trigger answers and local report, then record each with: {env} {review_command(unknown_reader_placeholder(group), [group], {**groups, group: authors})}; or {captain_help}")
+            raise VerificationError(f"{reason}record later exact-head PASS reads of that group from readers outside each of its families with: {env} {review_command('OUTSIDE_FAMILY_MODEL', [group], {**groups, group: authors})}; or {captain_help}")
+    if at_word:
+        return "captain-word", with_facts(word)
+    if not plan and nm_status == "protected":
+        raise VerificationError(
+            f"protected class is yes in no-mistakes run {nm_data['run_id']} at {nm_data['reviewed_head']}; Main/captain merge authority required",
+            code="protected_class",
+        )
     effective_passes = passes if ext_covered else (passes + ([nm_pass] if nm_pass else []))
     if plan:
         owed = []
@@ -1130,10 +1148,9 @@ def verify(records, rows, head, home, pr, task, base, review_only=False, plan=Fa
     if (ext_covered or nm_pass is None or not nm_only_covered) and unknown_reader:
         raise VerificationError(f"model family unknown for newest reader {review['reader_model']}; every group is covered by known-family reads, but the newest review must name a known reader family; obtain a reread from a known-family reader, set its actual trigger answers and local report, then record it with: {env} {review_command('KNOWN_FAMILY_MODEL', sorted(groups), groups)}")
     if review_only:
-        trigger_rows = [nm_pass] if primary is nm_pass else []
-        trigger_rows.extend(passes)
-        if has_ext_at_read_head and review not in trigger_rows:
-            trigger_rows.append(review)
+        trigger_rows = [review] if has_ext_at_read_head else []
+        if nm_pass is not None and not ext_covered:
+            trigger_rows.append(nm_pass)
         yes = [trigger for trigger in TRIGGERS if any(row.get(trigger) == "yes" for row in trigger_rows)]
         if yes:
             raise VerificationError(f"{', '.join(yes)} is yes at live head {head}; --review-only requires an independent PASS with no escalation trigger, and a captain-word is not a substitute")

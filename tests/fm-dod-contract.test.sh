@@ -832,7 +832,7 @@ EOF
   assert_contains "$plan" 'irreversible' 'C6: plan missing irreversible protected class'
   assert_contains "$plan" 'security-sensitive' 'C6: plan missing security-sensitive protected class'
   assert_contains "$plan" 'widens_guard: yes' 'C6: plan missing widens_guard FAIL rule'
-  assert_contains "$plan" 'docs/configuration.md' 'C6: plan missing cited reassessment source'
+  assert_contains "$plan" 'guard-widening outcome' 'C6: plan missing guard-widening outcome pointer'
   assert_contains "$plan" 'protected_class: yes' 'C6: plan missing protected_class owner hold rule'
 
   out=$(FM_HOME="$home" fm_dod_block no-mistakes c6-task fm/c6-task none '' '' "$brief") \
@@ -861,16 +861,15 @@ models = json.loads(sys.argv[1])
 assert models == ["claude-opus-4-6", "gpt-5.2-codex", "gemini-2.5-pro"], models
 PY
 
-  # 2. fm-duration.py merges with inherited NM_AUTHOR_MODELS and respects FM_STATE_OVERRIDE + symlinked worktree= lookup.
+  # 2. fm-duration.py merges with inherited NM_AUTHOR_MODELS and respects FM_STATE_OVERRIDE.
   printf 'kind=ship\nworktree=%s\nmodel=kimi-k2.5\nspawn_gen=gen-alt\n' "$wt" > "$alt_state/c6-alt.meta"
   printf 'gen-alt\t\tdeepseek-v3\n' > "$alt_state/c6-alt.launch-models"
-  ln -s "$wt" "$c6/wt-link"
-  got=$(cd "$c6/wt-link" && env -u FM_TASK_ID -u FM_DURATION_HOME \
+  got=$(env -u FM_DURATION_HOME FM_TASK_ID=c6-alt \
     FM_HOME="$home" FM_STATE_OVERRIDE="$alt_state" FM_DURATION_FILE=off \
     NM_AUTHOR_MODELS='["grok-4","deepseek-v3"]' \
     python3 "$ROOT/bin/fm-duration.py" run c6.merge -- \
     python3 -c 'import os; print(os.environ.get("NM_AUTHOR_MODELS", ""))') \
-    || fail 'C6: fm-duration.py symlinked worktree + merge failed'
+    || fail 'C6: fm-duration.py FM_STATE_OVERRIDE merge failed'
   python3 - "$got" <<'PY' || fail "C6: unexpected merged NM_AUTHOR_MODELS: $got"
 import json, sys
 models = json.loads(sys.argv[1])

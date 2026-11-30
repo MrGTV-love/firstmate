@@ -67,7 +67,7 @@ Every independent review reports four standing-merge rubric fields as explicit `
 - `loosens_deny_allow_list`: whether the change loosens an existing deny list, allow list, or permission rule (`yes` or `no`).
   `loosens_deny_allow_list` is recorded as a factual disclosure without blocking routine merge when the change is within the stated intent.
 - `widens_guard`: whether the change lets any automated guard permit more than before (`yes` or `no`).
-  `widens_guard: yes` blocks with verdict `FAIL` unless the PR cites a recorded reassessment of that guard's harm model in `docs/configuration.md`, `data/<id>/report.md`, or an explicit reassessment section in the PR body and the change follows that reassessment.
+  The guard-widening outcome in [Review outcomes](#review-outcomes) above owns when `widens_guard: yes` blocks.
 - `customer_data_billing_spend`: whether the change touches customer data handling, billing, or monetary spend controls (`yes` or `no`).
   `customer_data_billing_spend` is recorded as a factual disclosure without blocking routine merge when the change is within the stated intent.
 - `protected_class`: whether the change falls into any protected class covering `destructive`, `irreversible`, or `security-sensitive` changes (`yes` or `no`).

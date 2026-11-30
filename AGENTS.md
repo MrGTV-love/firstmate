@@ -162,7 +162,8 @@ Load `crew-brief-authoring` before classifying work or resolving its delivery mo
 
 Resolve every ship task's concrete delivery mode and `yolo` merge posture at intake, matched to blast radius under `task-delivery`.
 A current explicit captain instruction wins; otherwise the project's registry entry is the captain's standing posture, and dropping below its rigor needs a reason you can state.
-Within that authority, use `no-mistakes` for high-stakes changes, a pre-code different-family check on `case-plan.json` and `design.md` plus one `no-mistakes` run for multi-caller, state-machine, or guard designs, and `direct-PR` with `yolo` for low-stakes reversible changes.
+Within that authority, use `no-mistakes` for high-stakes changes, a pre-code different-family check on `case-plan.json` and `design.md` plus one `no-mistakes` run for multi-caller, state-machine, or guard designs, and `direct-PR` for low-stakes reversible changes.
+Firstmate never selects or grants `yolo` on its own: a `direct-PR` PR merges autonomously only when a current explicit captain instruction or the project's registry entry already authorizes `yolo`, and otherwise waits for the standing merge rule or captain approval.
 An unregistered project or absent registry still resolves to `no-mistakes` with `yolo` off, and the registration gap goes to the captain.
 
 Treat file or subsystem overlap as a risk signal rather than an automatic reason to wait, and dispatch isolated work immediately with no concurrency cap when each change can be independently implemented and validated and the selected delivery path can reconcile ordinary rebases or conflicts.
