@@ -1,0 +1,18 @@
+$ FM_HOME=<lab> FM_TASK_ID=lab-task NM_AUTHOR_MODELS='["grok-4"]' fm-duration.py run lab.env -- print NM_AUTHOR_MODELS
+calibration: "0 of 5 samples for lab.env on Mac-Studio.local"
+fallback: "no destructive deadline; collect samples"
+child NM_AUTHOR_MODELS= ["grok-4","claude-opus-4-6","gpt-5.2-codex"]
+progress: "lab.env elapsed=0.0s output_bytes=69 tree_cpu=0.02s"
+exit=0
+$ (no task id) -> must not invent models
+calibration: "0 of 5 samples for lab.env on Mac-Studio.local"
+fallback: "no destructive deadline; collect samples"
+child NM_AUTHOR_MODELS= None
+progress: "lab.env elapsed=0.0s output_bytes=29 tree_cpu=0.01s"
+exit=0
+$ (task id with path traversal ../x) -> rejected
+calibration: "0 of 5 samples for lab.env on Mac-Studio.local"
+fallback: "no destructive deadline; collect samples"
+child NM_AUTHOR_MODELS= None
+progress: "lab.env elapsed=0.0s output_bytes=29 tree_cpu=0.01s"
+exit=0

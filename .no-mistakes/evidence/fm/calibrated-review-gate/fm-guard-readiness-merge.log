@@ -1,1 +1,2 @@
 ok - R1/R2/R3/R11/R17(b,c)/R13(f) auto-review readiness gate, exemptions, closure preservation, fail-closed and TOCTOU hold
+bash tests/$t.test.sh  30.69s user 48.28s system 49% cpu 2:39.67 total
