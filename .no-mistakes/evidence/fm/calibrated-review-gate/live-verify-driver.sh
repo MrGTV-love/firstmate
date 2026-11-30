@@ -1,98 +1,112 @@
 #!/usr/bin/env bash
-# Hand driver: real bin/fm-review-record.py + bin/fm-dod-lib.sh against throwaway git repos and NM_HOME state DBs.
+# Live driver: runs the real bin/fm-review-record.py verify/plan CLI against a
+# disposable FM_HOME, a disposable git worktree, and a state.sqlite that the
+# real installed no-mistakes binary created in a disposable NM_HOME.
+# Usage: live-verify-driver.sh <repo-root> <real-nm-db-copy>
 set -u
-ROOT=$1; T=$2
+set -o pipefail
+ROOT=$1
+REAL_DB=$2
 RECORD="$ROOT/bin/fm-review-record.py"
+T=$(mktemp -d /tmp/fm-live-verify.XXXX)
+trap 'rm -rf "$T"' EXIT
 URL=https://github.com/example/repo/pull/9
-g() { git -C "$1" -c user.name=lab -c user.email=lab@example.invalid "${@:2}"; }
-mkdb() { # db wt prot widens served status reviewed_head tree [extra-python]
-  rm -f "$1"; mkdir -p "$(dirname "$1")"
-  python3 - "$@" <<'PY'
+G() { git -C "$T/wt" -c user.name=t -c user.email=t@example.invalid "$@"; }
+mkdir -p "$T/wt" "$T/home/state" "$T/nm"
+git -C "$T/wt" init -q -b main
+echo base > "$T/wt/README.md"; G add README.md; G commit -qm base
+BASE=$(G rev-parse HEAD)
+G checkout -q -b fm/fixture
+echo change > "$T/wt/app.txt"; G add app.txt; G commit -qm 'ship change'
+HEAD1=$(G rev-parse HEAD)
+TREE=$(G rev-parse "HEAD^{tree}")
+WT=$(python3 -c 'import os,sys;print(os.path.realpath(sys.argv[1]))' "$T/wt")
+printf '%s\n' "worktree=$T/wt" kind=ship model=claude-opus-4-6 branch=fm/fixture mode=no-mistakes > "$T/home/state/task-x1.meta"
+cp "$REAL_DB" "$T/nm/state.sqlite"
+
+sql() { python3 - "$T/nm/state.sqlite" "$@"; }
+run_verify() {  # <label> [extra flags]
+  local label=$1; shift
+  echo "### $label"
+  echo "\$ NM_HOME=<disposable> FM_HOME=<disposable> fm-review-record.py verify --json $*"
+  NM_HOME="$T/nm" FM_HOME="$T/home" "$RECORD" verify --pr "$URL" --head "$HEAD1" --task task-x1 --base "$BASE" --json "$@"
+  echo "exit=$?"
+  echo
+}
+
+echo "== Real no-mistakes schema (binary $(no-mistakes --version 2>&1 | awk '{print $3}')): insert a completed run with a completed review step =="
+sql "$WT" "$URL" "$HEAD1" <<'PY'
 import sqlite3, sys
-db_path, wt, prot, widens, served, status, rh, tree, *extra = sys.argv[1:]
-fam = {"gpt": "openai", "claude": "anthropic"}.get(served.split("-")[0], "")
-with sqlite3.connect(db_path) as db:
-    db.executescript('''CREATE TABLE repos (id TEXT PRIMARY KEY, working_path TEXT);
-    CREATE TABLE runs (id TEXT PRIMARY KEY, repo_id TEXT, branch TEXT, pr_url TEXT, status TEXT, created_at INTEGER,
-      reviewed_head TEXT, review_approved_head_sha TEXT, reviewed_tree TEXT, served_model TEXT, served_model_provider TEXT,
-      loosens_deny_allow_list TEXT, widens_guard TEXT, customer_data_billing_spend TEXT, protected_class TEXT, review_certified_at INTEGER);
-    CREATE TABLE agent_invocations (run_id TEXT, step_name TEXT, agent TEXT, model TEXT, model_provider TEXT, status TEXT, role TEXT);
-    CREATE TABLE step_results (run_id TEXT, step_name TEXT, status TEXT, override_reason TEXT);''')
-    db.execute("INSERT INTO repos VALUES ('r1', ?)", (wt,))
-    db.execute("INSERT INTO runs VALUES ('run-live',  'r1', 'fm/fixture', 'https://github.com/example/repo/pull/9', ?, 100, ?, ?, ?, ?, ?, 'no', ?, 'no', ?, 1700000100)",
-               (status, rh, rh, tree, served, fam, widens, prot))
-    db.execute("INSERT INTO agent_invocations VALUES ('run-live','review','codex',?,?,'completed','reader')", (served, fam))
-    db.execute("INSERT INTO step_results VALUES ('run-live','review','completed',NULL)")
+db_path, wt, url, head = sys.argv[1:]
+db = sqlite3.connect(db_path)
+db.execute("INSERT INTO repos (id, working_path, upstream_url, default_branch, created_at) VALUES ('r1', ?, 'x', 'main', 1)", (wt,))
+db.execute("INSERT INTO runs (id, repo_id, branch, head_sha, base_sha, status, pr_url, review_approved_head_sha, created_at, updated_at) VALUES ('run1','r1','fm/fixture',?, 'b','completed',?,?,100,100)", (head, url, head))
+db.execute("INSERT INTO agent_invocations (id, run_id, step_name, round, purpose, agent, model, model_provider, session_mode, started_at, completed_at, duration_ms, exit_status) VALUES ('a1','run1','review',1,'review','codex','gpt-5.4','openai','fresh',1,2,1,'ok')")
+db.execute("INSERT INTO step_results (id, run_id, step_name, step_order, status) VALUES ('s1','run1','review',1,'completed')")
+db.commit()
+PY
+run_verify "S-A: current real schema has no certification columns -> no credit, falls back to external review"
+echo "### S-A plan"
+NM_HOME="$T/nm" FM_HOME="$T/home" "$RECORD" plan --pr "$URL" --head "$HEAD1" --task task-x1 --base "$BASE"; echo "exit=$?"; echo
+
+echo "== Simulate the upgraded no-mistakes schema: add certification columns and agent_invocations.role =="
+sql "$HEAD1" "$TREE" <<'PY'
+import sqlite3, sys
+db_path, head, tree = sys.argv[1:]
+db = sqlite3.connect(db_path)
+for col, typ in [("reviewed_head","TEXT"),("reviewed_tree","TEXT"),("served_model","TEXT"),("served_model_provider","TEXT"),
+                 ("loosens_deny_allow_list","TEXT"),("widens_guard","TEXT"),("customer_data_billing_spend","TEXT"),
+                 ("protected_class","TEXT"),("review_certified_at","INTEGER")]:
+    db.execute(f"ALTER TABLE runs ADD COLUMN {col} {typ}")
+db.execute("ALTER TABLE agent_invocations ADD COLUMN role TEXT")
+db.execute("UPDATE agent_invocations SET role='reader'")
+db.execute("""UPDATE runs SET reviewed_head=?, reviewed_tree=?, served_model='gpt-5.4', served_model_provider='openai',
+              loosens_deny_allow_list='no', widens_guard='no', customer_data_billing_spend='no', protected_class='no',
+              review_certified_at=1700000100 WHERE id='run1'""", (head, tree))
+db.commit()
+PY
+run_verify "S-B: certified cross-family run (gpt reader, claude author), protected_class=no, widens_guard=no -> PASS"
+echo "### S-B plan"
+NM_HOME="$T/nm" FM_HOME="$T/home" "$RECORD" plan --pr "$URL" --head "$HEAD1" --task task-x1 --base "$BASE"; echo "exit=$?"; echo
+echo "### S-B text verify"
+NM_HOME="$T/nm" FM_HOME="$T/home" "$RECORD" verify --pr "$URL" --head "$HEAD1" --task task-x1 --base "$BASE"; echo "exit=$?"; echo
+
+set_run() { sql "$1" <<'PY'
+import sqlite3, sys
+db = sqlite3.connect(sys.argv[1]); db.execute(sys.argv[2] if len(sys.argv) > 2 else "SELECT 1"); db.commit()
 PY
 }
-newcase() { # name author -> sets C, H, BASE, TRUNK(after merge)
-  C="$T/$1"; mkdir -p "$C/home/state" "$C/wt"
-  g "$C/wt" init -q -b main; echo base > "$C/wt/a.txt"; g "$C/wt" add a.txt; g "$C/wt" commit -qm base
-  BASE=$(g "$C/wt" rev-parse HEAD)
-  g "$C/wt" checkout -qb pr; echo change > "$C/wt/app.txt"; g "$C/wt" add app.txt; g "$C/wt" commit -qm 'ship change'
-  H=$(g "$C/wt" rev-parse HEAD)
-  printf '%s\n' "worktree=$C/wt" kind=ship "model=$2" branch=fm/fixture "mode=${3:-no-mistakes}" > "$C/home/state/task-x1.meta"
-}
-tree_of() { g "$C/wt" rev-parse "$1^{tree}"; }
-run() { # label cmd...
-  printf '\n### %s\n$ %s\n' "$1" "${*:2}" | sed "s#$T#\$LAB#g"
-  out=$("${@:2}" 2>&1); rc=$?
-  printf '%s\n[exit %s]\n' "$out" "$rc" | sed "s#$T#\$LAB#g"
-}
-verify() { NM_HOME="$C/nm" FM_HOME="$C/home" "$RECORD" verify --pr "$URL" --head "$1" --task task-x1 --base "${2:-$BASE}" --json; }
-plan()   { NM_HOME="$C/nm" FM_HOME="$C/home" "$RECORD" plan --pr "$URL" --head "$1" --task task-x1 --base "$BASE"; }
+upd() { python3 -c 'import sqlite3,sys; d=sqlite3.connect(sys.argv[1]); d.executescript(sys.argv[2]); d.commit()' "$T/nm/state.sqlite" "$1"; }
 
-echo "# Live CLI transcript: calibrated no-mistakes review gate (bin/fm-review-record.py)"
-echo "# Author (ship) model = claude-opus-4-6 (anthropic) unless noted. No external review rows unless noted."
+upd "UPDATE runs SET protected_class='yes'"
+run_verify "S-C: protected_class=yes -> not-qualified/protected_class"
+upd "UPDATE runs SET protected_class='no', widens_guard='yes'"
+run_verify "S-D: widens_guard=yes -> refused"
+upd "UPDATE runs SET widens_guard='no', served_model='mystery-model-9', served_model_provider=NULL"
+run_verify "S-E: unknown served_model -> refused"
+upd "UPDATE runs SET served_model='claude-sonnet-4-5', served_model_provider='anthropic'"
+run_verify "S-F: same-family reader (claude reviews claude author) -> refused"
+upd "UPDATE runs SET served_model='gpt-5.4', served_model_provider='openai'; INSERT INTO agent_invocations (id, run_id, step_name, round, purpose, agent, model, model_provider, session_mode, started_at, completed_at, duration_ms, exit_status, role) VALUES ('a2','run1','document',1,'fix','codex','gpt-5.4','openai','fresh',1,2,1,'ok','writer')"
+run_verify "S-G: pipeline writer in same family as reader (no-mistakes:openai writer) -> uncovered, refused"
+upd "UPDATE agent_invocations SET role='observer' WHERE id='a2'"
+run_verify "S-H: same invocation as role=observer is not an author -> PASS again"
+upd "UPDATE step_results SET override_reason='captain override' WHERE step_name='review'"
+run_verify "S-I: overridden review step -> no credit"
+upd "UPDATE step_results SET override_reason=NULL"
 
-newcase s1-routine claude-opus-4-6; mkdb "$C/nm/state.sqlite" "$C/wt" no no gpt-5.4 running "$H" "$(tree_of "$H")"
-run "S1 routine cross-family cert (reader gpt-5.4, protected=no, widens=no): verify credits no-mistakes" verify "$H"
-run "S1 plan reports zero uncovered families" plan "$H"
+mv "$T/nm/state.sqlite" "$T/real.sqlite"; ln -s "$T/real.sqlite" "$T/nm/state.sqlite"
+run_verify "S-J: symlinked state.sqlite -> refused"
+rm "$T/nm/state.sqlite"; ln "$T/real.sqlite" "$T/nm/state.sqlite"
+run_verify "S-K: hard-linked (multi-link) state.sqlite -> refused"
+rm "$T/real.sqlite"
+run_verify "S-L: back to single link -> PASS"
+chmod 000 "$T/nm/state.sqlite"
+run_verify "S-M: unreadable state.sqlite -> refused"
+chmod 600 "$T/nm/state.sqlite"
 
-newcase s2-protected claude-opus-4-6; mkdb "$C/nm/state.sqlite" "$C/wt" yes no gpt-5.4 completed "$H" "$(tree_of "$H")"
-run "S2 protected_class=yes at exact head: hold with not-qualified/protected_class" verify "$H"
-
-newcase s3-widens claude-opus-4-6; mkdb "$C/nm/state.sqlite" "$C/wt" no yes gpt-5.4 completed "$H" "$(tree_of "$H")"
-run "S3 widens_guard=yes: refuse credit" verify "$H"
-
-newcase s4-samefam claude-opus-4-6; mkdb "$C/nm/state.sqlite" "$C/wt" no no claude-sonnet-4-5 completed "$H" "$(tree_of "$H")"
-run "S4 same-family reader (claude reviewing claude): writer family not covered, refuse" verify "$H"
-
-newcase s5-unknown claude-opus-4-6; mkdb "$C/nm/state.sqlite" "$C/wt" no no mystery-model-1 completed "$H" "$(tree_of "$H")"
-run "S5 unknown served_model family: refuse" verify "$H"
-
-newcase s6-symlink claude-opus-4-6; mkdb "$C/real/state.sqlite" "$C/wt" no no gpt-5.4 completed "$H" "$(tree_of "$H")"
-mkdir -p "$C/nm"; ln -s "$C/real/state.sqlite" "$C/nm/state.sqlite"
-run "S6 symlinked state.sqlite: fail closed" verify "$H"
-
-newcase s7-absent claude-opus-4-6
-run "S7 absent state.sqlite: no credit" verify "$H"
-
-newcase s8-hardlink claude-opus-4-6; mkdb "$C/nm/state.sqlite" "$C/wt" no no gpt-5.4 completed "$H" "$(tree_of "$H")"
-ln "$C/nm/state.sqlite" "$C/hardlink.sqlite"
-run "S8 multi-link (hard-linked) state.sqlite: fail closed" verify "$H"
-
-newcase s9-basemerge claude-opus-4-6; R=$H; mkdb "$C/nm/state.sqlite" "$C/wt" no no gpt-5.4 completed "$R" "$(tree_of "$R")"
-g "$C/wt" checkout -qb trunk "$BASE"; echo other > "$C/wt/other.txt"; g "$C/wt" add other.txt; g "$C/wt" commit -qm 'base moves'
-TRUNK=$(g "$C/wt" rev-parse HEAD); g "$C/wt" checkout -q pr; g "$C/wt" merge -q --no-edit trunk; LIVE=$(g "$C/wt" rev-parse HEAD)
-run "S9 routine cert at R, clean base merge to live head: credit carries" verify "$LIVE" "$TRUNK"
-
-newcase s10-r2 claude-opus-4-6 direct-PR; R=$H; mkdb "$C/nm/state.sqlite" "$C/wt" yes no gpt-5.4 failed "$R" "$(tree_of "$R")"
-g "$C/wt" checkout -qb trunk "$BASE"; echo other > "$C/wt/other.txt"; g "$C/wt" add other.txt; g "$C/wt" commit -qm 'base moves'
-TRUNK=$(g "$C/wt" rev-parse HEAD)
-run "S10a failed protected_class=yes run at R, live head R: hold" verify "$R" "$TRUNK"
-g "$C/wt" checkout -q pr; g "$C/wt" merge -q --no-edit trunk; LIVE=$(g "$C/wt" rev-parse HEAD)
-run "S10b (round-4 R2) same run, clean base merge, ZERO review rows: still hold" verify "$LIVE" "$TRUNK"
-
-newcase s11-r1 claude-opus-4-6 direct-PR; R=$H; mkdb "$C/nm/state.sqlite" "$C/wt" yes no gpt-5.4 failed "$R" "$(tree_of "$R")"
-g "$C/wt" checkout -qb trunk "$BASE"; echo other > "$C/wt/other.txt"; g "$C/wt" add other.txt; g "$C/wt" commit -qm 'base moves'
-TRUNK=$(g "$C/wt" rev-parse HEAD)
-printf 'VERDICT: PASS head=%s\nIndependent reader evidence.\n' "$R" > "$C/report.md"
-run "S11 record external PASS at R answering Protected class: no" env FM_HOME="$C/home" "$RECORD" review --pr "$URL" --head "$R" --verdict PASS --reader-model gpt-5.4 --author-groups '{"ship":["claude-opus-4-6"]}' --loosens-deny-allow-list no --widens-guard no --customer-data-billing-spend no --report "$C/report.md"
-g "$C/wt" checkout -q pr; g "$C/wt" merge -q --no-edit trunk; LIVE=$(g "$C/wt" rev-parse HEAD)
-run "S11 (round-2 R1) carried external 'no' at R after clean base merge: earlier yes still holds" verify "$LIVE" "$TRUNK"
-
-newcase s12-fail claude-opus-4-6; mkdb "$C/nm/state.sqlite" "$C/wt" no no gpt-5.4 completed "$H" "$(tree_of "$H")"
-printf 'VERDICT: FAIL head=%s\nBlocking defect.\n' "$H" > "$C/report.md"
-FM_HOME="$C/home" "$RECORD" review --pr "$URL" --head "$H" --verdict FAIL --reader-model gpt-5.4 --author-groups '{"ship":["claude-opus-4-6"]}' --loosens-deny-allow-list no --widens-guard no --customer-data-billing-spend no --report "$C/report.md" >/dev/null 2>&1 || echo "(FAIL record rc=$?)"
-run "S12 standing external FAIL at H beside a routine cert: refuse" verify "$H"
+echo "### S-N: standing external FAIL at head blocks the in-gate credit"
+printf 'VERDICT: FAIL head=%s\nIndependent reader found a bug.\n' "$HEAD1" > "$T/report.md"
+FM_HOME="$T/home" "$RECORD" review --pr "$URL" --head "$HEAD1" --verdict FAIL --reader-model gpt-5.4 \
+  --author-groups '{"ship":["claude-opus-4-6"]}' --loosens-deny-allow-list no --widens-guard no \
+  --customer-data-billing-spend no --report "$T/report.md"; echo "exit=$?"
+run_verify "S-N verify after external FAIL"

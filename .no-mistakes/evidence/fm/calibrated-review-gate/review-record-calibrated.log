@@ -1,0 +1,4 @@
+ok - C7: agent_invocations.role excludes reader/observer while preserving writer, legacy NULL, minimal schema, and canonical worktree lookup
+ok - C8: in-gate no-mistakes certification passes verify, plan, and clean base-merge carry-over
+ok - C9: calibrated gate fails closed across same-family, protected_class, widens_guard, served_model, DB integrity, lifecycle, and standing external FAIL
+bash tests/fm-review-record-calibrated.test.sh  7.80s user 9.80s system 52% cpu 33.722 total

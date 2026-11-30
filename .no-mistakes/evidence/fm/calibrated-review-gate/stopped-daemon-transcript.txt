@@ -1,0 +1,17 @@
+sidecars present: state.sqlite 
+mode=ro open: unable to open database file
+### task mode=direct-PR, external gpt-5.4 PASS recorded, base fm-review-record.py verify --json
+{"schema":"fm-review-verification.v1","ok":false,"error":{"kind":"not-qualified","message":"uncovered commit group no-mistakes:unknown, family unknown; model family unknown needs exact-head PASS reads of this group from two different known reader families; obtain reads until both families count, set each read's actual trigger answers and local report, then record each with: FM_HOME=/tmp/fm-stopped
+exit=1
+### task mode=direct-PR, external gpt-5.4 PASS recorded, branch fm-review-record.py verify --json
+{"schema":"fm-review-verification.v1","ok":false,"error":{"kind":"not-qualified","message":"uncovered commit group no-mistakes:unknown, family unknown; model family unknown needs exact-head PASS reads of this group from two different known reader families; obtain reads until both families count, set each read's actual trigger answers and local report, then record each with: FM_HOME=/tmp/fm-stopped
+exit=1
+### task mode=no-mistakes, external gpt-5.4 PASS recorded, base fm-review-record.py verify --json
+{"schema":"fm-review-verification.v1","ok":false,"error":{"kind":"not-qualified","message":"uncovered commit group no-mistakes:unknown, family unknown; model family unknown needs exact-head PASS reads of this group from two different known reader families; obtain reads until both families count, set each read's actual trigger answers and local report, then record each with: FM_HOME=/tmp/fm-stopped
+exit=1
+### task mode=no-mistakes, external gpt-5.4 PASS recorded, branch fm-review-record.py verify --json
+{"schema":"fm-review-verification.v1","ok":false,"error":{"kind":"not-qualified","message":"uncovered commit group no-mistakes:unknown, family unknown; model family unknown needs exact-head PASS reads of this group from two different known reader families; obtain reads until both families count, set each read's actual trigger answers and local report, then record each with: FM_HOME=/tmp/fm-stopped
+exit=1
+### No NM_HOME database at all (branch), mode=no-mistakes
+{"schema":"fm-review-verification.v1","ok":false,"error":{"kind":"not-qualified","message":"uncovered commit group no-mistakes:unknown, family unknown; model family unknown needs one exact-head PASS of this group from a known reader family outside every ship family (anthropic), or exact-head PASS reads of this group from two different known reader families; obtain the reads one of those rules need
+exit=1

@@ -1,0 +1,6 @@
+$ FM_HOME=<disposable> FM_TASK_ID=t1 NM_AUTHOR_MODELS='["grok-4"]' fm-duration.py run live.env -- python3 -c "print(NM_AUTHOR_MODELS)"
+child NM_AUTHOR_MODELS=["grok-4","claude-opus-4-6","gpt-5.4"]
+exit=0
+$ (no task id) fm-duration.py run live.env -- ...
+child NM_AUTHOR_MODELS=None
+exit=0

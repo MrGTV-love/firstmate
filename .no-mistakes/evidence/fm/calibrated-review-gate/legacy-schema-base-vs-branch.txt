@@ -1,0 +1,26 @@
+real schema columns: role in agent_invocations? False
+sidecars: state.sqlite state.sqlite-shm state.sqlite-wal 
+### no external review | base plan
+{"schema":"fm-review-plan.v1","ok":true,"pr":"https://github.com/example/repo/pull/9","head":"c093cef7f6aa62234ba792fe686979d9d2682059","groups":{"ship":[{"model":"claude-opus-4-6","family":"anthropic"}],"no-mistakes:openai":[{"model":"gpt-5.4","family":"openai"}]},"uncovered":[{"group":"no-mistakes:openai","families":["openai"]},{"group":"ship","families":["anthropic"]}]}
+exit=0
+### no external review | base verify --json
+{"schema":"fm-review-verification.v1","ok":false,"error":{"kind":"not-qualified","message":"review record is missing; relay the review with fm-review-record.py review --pr URL, or record explicit captain merge words at the live head with fm-review-record.py captain-word (see --help), then retry the merge"}}
+exit=1
+### no external review | branch plan
+{"schema":"fm-review-plan.v1","ok":true,"pr":"https://github.com/example/repo/pull/9","head":"c093cef7f6aa62234ba792fe686979d9d2682059","groups":{"ship":[{"model":"claude-opus-4-6","family":"anthropic"}],"no-mistakes:openai":[{"model":"gpt-5.4","family":"openai"}]},"uncovered":[{"group":"no-mistakes:openai","families":["openai"]},{"group":"ship","families":["anthropic"]}]}
+exit=0
+### no external review | branch verify --json
+{"schema":"fm-review-verification.v1","ok":false,"error":{"kind":"not-qualified","message":"review record is missing; relay the review with fm-review-record.py review --pr URL, or record explicit captain merge words at the live head with fm-review-record.py captain-word (see --help), then retry the merge"}}
+exit=1
+### external gemini-3-pro PASS covering ship + no-mistakes:openai | base plan
+{"schema":"fm-review-plan.v1","ok":true,"pr":"https://github.com/example/repo/pull/9","head":"c093cef7f6aa62234ba792fe686979d9d2682059","groups":{"ship":[{"model":"claude-opus-4-6","family":"anthropic"}],"no-mistakes:openai":[{"model":"gpt-5.4","family":"openai"}]},"uncovered":[]}
+exit=0
+### external gemini-3-pro PASS covering ship + no-mistakes:openai | base verify --json
+{"schema":"fm-review-verification.v1","ok":true,"basis":"independent-review","pr":"https://github.com/example/repo/pull/9","head":"c093cef7f6aa62234ba792fe686979d9d2682059","at":1796019126,"reader_model":"gemini-3-pro","reader_family":"google","author_groups":{"ship":[{"model":"claude-opus-4-6","family":"anthropic"}],"no-mistakes:openai":[{"model":"gpt-5.4","family":"openai"}]},"report":"/tmp/fm-legacy.ZsFD/report.md","report_sha256":"41273baaf682d66877037a7a9755adb1f02aa622e36053306eba323cd01b6
+exit=0
+### external gemini-3-pro PASS covering ship + no-mistakes:openai | branch plan
+{"schema":"fm-review-plan.v1","ok":true,"pr":"https://github.com/example/repo/pull/9","head":"c093cef7f6aa62234ba792fe686979d9d2682059","groups":{"ship":[{"model":"claude-opus-4-6","family":"anthropic"}],"no-mistakes:openai":[{"model":"gpt-5.4","family":"openai"}]},"uncovered":[]}
+exit=0
+### external gemini-3-pro PASS covering ship + no-mistakes:openai | branch verify --json
+{"schema":"fm-review-verification.v1","ok":true,"basis":"independent-review","pr":"https://github.com/example/repo/pull/9","head":"c093cef7f6aa62234ba792fe686979d9d2682059","at":1796019126,"reader_model":"gemini-3-pro","reader_family":"google","author_groups":{"ship":[{"model":"claude-opus-4-6","family":"anthropic"}],"no-mistakes:openai":[{"model":"gpt-5.4","family":"openai"}]},"report":"/tmp/fm-legacy.ZsFD/report.md","report_sha256":"41273baaf682d66877037a7a9755adb1f02aa622e36053306eba323cd01b6
+exit=0
