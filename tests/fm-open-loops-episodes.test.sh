@@ -51,9 +51,10 @@ snapshot.rename(code / 'fixture-fleet-snapshot.sh')
 script(snapshot, '''#!/usr/bin/env bash
 set -e
 out=$(bash "${BASH_SOURCE[0]%/*}/fixture-fleet-snapshot.sh" "$@")
-if [ "${REMOVE_AFTER_LISTING:-}" = 1 ]; then
-  test -f "$FM_HOME/state/closed.status"
-  rm -- "$FM_HOME/state/closed.status"
+if [ -n "${REMOVE_AFTER_LISTING:-}" ] && [ "$1" = --home-input ]; then
+  case "$REMOVE_AFTER_LISTING" in closed|closing|live) ;; *) exit 2 ;; esac
+  test -f "$FM_HOME/state/$REMOVE_AFTER_LISTING.status"
+  rm -- "$FM_HOME/state/$REMOVE_AFTER_LISTING.status"
 fi
 if [ "${FINISH_CLOSE_AFTER_SNAPSHOT:-}" = 1 ] && [ "$1" = --home-input ]; then
   rm -- "$FM_HOME/state/closing.meta"
@@ -82,16 +83,17 @@ backlog.write_text('## In flight\n- [ ] live - Active (repo: fixture) (kind: shi
 observe('closed status absent before listing', True)
 closed = state / 'closed.status'
 closed.write_text(log)
-observe('closed status removed after listing', True, REMOVE_AFTER_LISTING='1')
+observe('closed status removed after listing', True, REMOVE_AFTER_LISTING='closed')
 assert not closed.exists()
 live = state / 'live.status'
 live.write_text(log)
 observe('regular live status supplies its open question', True, questions=['live:choice'])
 live.unlink()
-observe('removed live status cannot supply a decision', True)
+observe('live status absent before listing supplies no decision', True)
 for task, path in (('closed', closed), ('live', live)):
     path.write_text(log)
-    observe(f'{task} status removed at open', True, STATUS_READ_FAULT='remove')
+    observe(f'{task} status removed at open', task == 'closed',
+            evidence='questions live.status' if task == 'live' else '', STATUS_READ_FAULT='remove')
     assert not path.exists()
     path.write_text(log)
     observe(f'{task} status read fails after validation', False,
@@ -158,14 +160,45 @@ for task in ('closing', 'live'):
     (state / f'{task}.meta').write_text(f'kind=ship\nharness=claude\nmode=local-only\n'
                                      f'window=fixture:fm-{task}\nworktree={home / "worktree"}\nspawn_gen=s-new\n')
     gen = run(code / 'fm-busy-event.sh', 'arm', state, task)
-    run(code / 'fm-busy-event.sh', 'apply', state, task, 'idle', '--gen', gen,
-        '--source', 'claude-hook', '--event', 'stop')
+    if task == 'live':
+        live_gen = gen
+        run(code / 'fm-busy-event.sh', 'apply', state, task, 'busy', '--gen', gen,
+            '--source', 'claude-hook', '--event', 'user-prompt-submit')
+    else:
+        run(code / 'fm-busy-event.sh', 'apply', state, task, 'idle', '--gen', gen,
+            '--source', 'claude-hook', '--event', 'stop')
+(state / 'closing.meta').rename(state / 'closing.meta.parked')
+live.write_text(log)
+view = next(t for t in json.loads(run(snapshot, '--home-input'))['tasks'] if t['id'] == 'live')
+assert view['current_state']['state'] == 'working' and view['endpoint']['agent_alive'] == 'alive', view
+print(f'Fixture snapshot before listed-status removal: {view["current_state"]}, {view["endpoint"]}', flush=True)
+observe('busy live worker status removed after listing', False,
+        evidence='questions live.status', REMOVE_AFTER_LISTING='live')
+assert not live.exists()
+run(code / 'fm-busy-event.sh', 'apply', state, 'live', 'idle', '--gen', live_gen,
+    '--source', 'claude-hook', '--event', 'stop')
+(state / 'closing.meta.parked').rename(state / 'closing.meta')
 marker = state / 'closing.backlog-close'
 run('bash', '-c', '. "$1"; shift; fm_backlog_close_marker_stage "$@"', '_',
     code / 'fm-backlog-transition-lib.sh', marker, 'closing', home / 'data', 's-new', state, '0')
 closing = state / 'closing.status'
+live.unlink(missing_ok=True)
+(state / 'live.meta').rename(state / 'live.meta.parked')
 closing.write_text(log)
-closing.unlink()
+observe('in-flight closing status removed after listing with matching marker', True,
+        REMOVE_AFTER_LISTING='closing')
+assert not closing.exists()
+closing.write_text(log)
+observe('in-flight closing status removed at open with matching marker', True, STATUS_READ_FAULT='remove')
+assert not closing.exists()
+matching_marker = marker.read_text()
+marker.write_text(matching_marker.replace('spawn_gen=s-new', 'spawn_gen=s-old'))
+closing.write_text(log)
+observe('in-flight status removed with stale marker', False,
+        evidence='questions closing.status', REMOVE_AFTER_LISTING='closing')
+assert not closing.exists()
+marker.write_text(matching_marker)
+(state / 'live.meta.parked').rename(state / 'live.meta')
 views = {t['id']: t for t in json.loads(run(snapshot, '--home-input'))['tasks']}
 for task in ('closing', 'live'):
     view = views[task]
@@ -448,10 +481,14 @@ for mode in ('combined', 'before', 'whole', 'over-cap', 'unchanged', 'after'):
     change = json.loads(trigger.read_text())
     if mode in ('before', 'combined', 'whole'):
         home.present(True)
-        # A removed path cannot prove live provenance, but the new opening was
-        # already read from a real stream and must still invalidate the prior receipt.
-        assert report['complete'], report
-        assert bool(observed.get('source')) == (mode != 'combined'), observed
+        # A live source lost after reading still degrades, without hiding the
+        # new opening or allowing the prior receipt to cover it.
+        if mode == 'combined':
+            assert not report['complete'] and observed.get('source') is None, report
+            assert any('question provenance job.status' in row['evidence'] for row in report['rows']), report
+            home.route_coverage()
+        else:
+            assert report['complete'] and observed.get('source'), report
         home.check(True)
         assert observed['opening']['stream'] == change['input_stream']
         assert observed['opening']['stream'] != original['stream']
@@ -464,9 +501,14 @@ for mode in ('combined', 'before', 'whole', 'over-cap', 'unchanged', 'after'):
         print('ok - actual opened whole-file cap is enforced without claiming a clipped prefix complete', flush=True)
     else:
         assert observed['opening'] == original
-        assert report['complete'], report
-        assert bool(observed.get('source')) == (mode != 'after'), observed
+        if mode == 'after':
+            assert not report['complete'] and observed.get('source') is None, report
+            assert any('question provenance job.status' in row['evidence'] for row in report['rows']), report
+        else:
+            assert report['complete'] and observed.get('source'), report
         home.present(False)
+        if mode == 'after':
+            home.route_coverage()
         home.check(False)
         print('ok - ' + mode + '-reader control preserves the confirmed opening', flush=True)
 
