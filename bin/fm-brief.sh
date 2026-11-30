@@ -925,7 +925,11 @@ case "$MODE" in
     ;;
   *)  # no-mistakes
     SETUP2="
-2. Run \`no-mistakes doctor\`; if it reports the repo is not initialized here, run \`no-mistakes init\`."
+2. From this worktree, check the gate remote with \`gate_url=\$(git config --get remote.no-mistakes.url 2>/dev/null) && [ -n \"\$gate_url\" ]\`. Do not print the URL.
+   If the check fails, append \`blocked [at=<epoch>]: no-mistakes gate remote missing or unreadable\` and stop for Firstmate to provision or repair it.
+   Never run the Doctor or Init commands of no-mistakes during setup.
+   A configured remote is not proof of gate registration or daemon health.
+   If the authorized pipeline later reports an uninitialized gate, report that diagnostic to Firstmate instead of initializing it yourself."
     ;;
 esac
 RULE1=$(fm_ship_rule_one "$MODE" "$ID" "$BRANCH" "$FORGE" "$BASE_BRANCH") || exit 1
