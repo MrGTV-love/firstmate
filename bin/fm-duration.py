@@ -1828,6 +1828,7 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None):
     streams.register(child.stdout, selectors.EVENT_READ, sys.stdout.buffer)
     streams.register(child.stderr, selectors.EVENT_READ, sys.stderr.buffer)
     output_bytes = 0
+    stderr_partial = False
     interrupted = []
     stopping_since = []
     def begin_stop():
@@ -1843,9 +1844,11 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None):
     for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         signal.signal(sig, forward)
     def relay(stream, sink, size):
-        nonlocal output_bytes
+        nonlocal output_bytes, stderr_partial
         chunk = os.read(stream.fileno(), size)
         if chunk:
+            if stream is child.stderr:
+                stderr_partial = not chunk.endswith(b"\n")
             sink.write(chunk)
             sink.flush()
             output_bytes += len(chunk)
@@ -1903,6 +1906,10 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None):
             if runnable or cpu_progress or output_bytes > previous_bytes:
                 last_progress = now
                 if now >= next_progress_report and inactivity is None:
+                    # A progress record must remain readable when child stderr has no final newline.
+                    if stderr_partial:
+                        sys.stderr.write("\n")
+                        stderr_partial = False
                     scalar('progress', f'{key} elapsed={elapsed:.1f}s output_bytes={output_bytes} tree_cpu={cpu:.2f}s', sys.stderr)
                     next_progress_report = now + PROGRESS_REPORT_AFTER
                 previous_cpu, previous_bytes = max(previous_cpu, cpu), output_bytes

@@ -300,6 +300,15 @@ sys.argv = sys.argv[1:]
 sys.exit(module.main())
 """)
 
+# Partial child stderr must not swallow a progress record on the same stream.
+partial = subprocess.run([sys.executable, str(scaled_clock), str(helper), "run", "partial.stderr", "--", sys.executable, "-c",
+                          "import sys, time\nfor _ in range(25):\n print('tick', end='', file=sys.stderr, flush=True)\n time.sleep(.2)"],
+                         env=dict(env, FM_DURATION_NO_PROGRESS_SECS="180", FM_DURATION_ABSOLUTE_SECS="900"),
+                         cwd=workrepo, capture_output=True, text=True, timeout=20, check=True)
+partial_lines = partial.stderr.splitlines()
+assert any(re.fullmatch(r"(?:tick)+", before) and after.startswith('progress: "partial.stderr elapsed=')
+           for before, after in zip(partial_lines, partial_lines[1:])), partial.stderr
+
 # The C5 shape: a real CPU burst, then creep. The burst is progress while it is
 # inside the trailing window; once the window slides past it the creep alone
 # is idle. Under a 10x clock the 60 s window is 6 real seconds, about six CPU

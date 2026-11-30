@@ -805,12 +805,12 @@ PY
   esac
   case "$mode" in
     wait|stdout|stderr)
-      # Format independently transcribed from pipeline-start's recorded stderr.
-      # Numeric decision telemetry varies with host load and is not part of the signal.
-      local format
+      # The reference is the recorded admission stderr from fm-spawn-successor-marker (2026-11-28).
+      # Ignore host-specific numbers, not changes to the stream or wire format.
+      local format expected_format
+      expected_format=$(sed -E 's/=[0-9]+/=N/g' "$ROOT/tests/assets/fm-landing-loop-admission.stderr")
       format=$(grep '^fm-cpu-pass: pipeline-start admitted: ' "$log" | sed -E 's/=[0-9]+/=N/g')
-      assert_equals 'fm-cpu-pass: pipeline-start admitted: counted=N need=N budget=N reservation=N slack=N runs_measured=N priority=merge-train' \
-        "$format" "fixture must emit the real admission format" ;;
+      assert_equals "$expected_format" "$format" "fixture must emit the captured admission format" ;;
   esac
   case "$mode" in
     stdout|stderr)
