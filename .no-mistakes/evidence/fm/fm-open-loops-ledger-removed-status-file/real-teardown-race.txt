@@ -1,0 +1,40 @@
+=== teardown injected after the ledger's inner fleet snapshot (always after state listing) ===
+manual-backlog teardown: teardown log tail: Backlog: lab-manual just finished (config/backlog-backend selects manual editing). Update /Users/charlesabrooker/tmp/fm-lab-retire.Hlf7ut/manual-after/home/data/backlog.md - move lab-manual to Done, keep Done to the 10 most recent, then re-scan Queued and dispatch only work whose blockers are gone and date is due.
+   status present after=no; meta present after=no; status-retired=spawn_gen=s-lab-lab-manual-86444; spawned gen=s-lab-lab-manual-86444
+  RESULT manual-backlog teardown: complete=True questions=[] degraded_naming_task=[] all_degraded=[]
+secondmate teardown: teardown log tail: teardown lab-mate complete (window firstmate:fm-lab-mate, worktree /Users/charlesabrooker/tmp/fm-lab-retire.Hlf7ut/mate-after/mate-home)
+   status present after=no; meta present after=no; status-retired=spawn_gen=s1796060812.32749.19830; spawned gen=s1796060812.32749.19830
+  RESULT secondmate teardown: complete=True questions=[] degraded_naming_task=[] all_degraded=[]
+no-markdown-backlog teardown: teardown log tail: Backlog: lab-nobl just finished (this home keeps no markdown backlog at /Users/charlesabrooker/tmp/fm-lab-retire.Hlf7ut/nobacklog-after/home/data/backlog.md). Update /Users/charlesabrooker/tmp/fm-lab-retire.Hlf7ut/nobacklog-after/home/data/backlog.md - move lab-nobl to Done, keep Done to the 10 most recent, then re-scan Queued and dispatch only work whose blockers are gone and date is due.
+   status present after=no; meta present after=no; status-retired=spawn_gen=s-lab-lab-nobl-86444; spawned gen=s-lab-lab-nobl-86444
+  RESULT no-markdown-backlog teardown: complete=False questions=[] degraded_naming_task=[] all_degraded=['fleet snapshot: backlog is unavailable']
+captain-held retain teardown: teardown log tail: Backlog: lab-retain stays open in /Users/charlesabrooker/tmp/fm-lab-retire.Hlf7ut/retain-after/home/data/backlog.md, still held for the captain with its deliverable recorded. Relay the question and close it only with bin/fm-captain-hold.sh answer.
+   status present after=no; meta present after=no; status-retired=spawn_gen=s-lab-lab-retain-86444; spawned gen=s-lab-lab-retain-86444
+  RESULT captain-held retain teardown: complete=True questions=['lab-retain:captain-hold'] degraded_naming_task=[] all_degraded=[]
+  retain backlog row: 5:- [ ] lab-retain - item (kind: ship) (since 2026-11-30) (hold: captain decision pending) (hold-kind: captain) (Queued header line 4)
+  retain teardown log mentions retain/Queued: yes
+markdown-backlog close teardown: teardown log tail: Backlog: lab-close is closed in /Users/charlesabrooker/tmp/fm-lab-retire.Hlf7ut/close-after/home/data/backlog.md. Run bin/fm-tasks-axi.sh ready for dependency-cleared candidates, check date gates, and dispatch only work whose blockers are gone and date is due.
+   status present after=no; meta present after=no; status-retired=spawn_gen=s-lab-lab-close-86444; spawned gen=s-lab-lab-close-86444
+  RESULT markdown-backlog close teardown: complete=True questions=[] degraded_naming_task=[] all_degraded=[]
+live control (status rm after listing, no teardown): meta present=yes status-retired=<none>
+  RESULT live control: complete=False questions=[] degraded_naming_task=['questions lab-live.status: decision status disappeared without a recorded retirement'] all_degraded=['questions lab-live.status: decision status disappeared without a recorded retirement']
+=== teardown injected before the ledger's inner fleet snapshot (always after state listing) ===
+manual-backlog teardown: teardown log tail: Backlog: lab-manual just finished (config/backlog-backend selects manual editing). Update /Users/charlesabrooker/tmp/fm-lab-retire.Hlf7ut/manual-before/home/data/backlog.md - move lab-manual to Done, keep Done to the 10 most recent, then re-scan Queued and dispatch only work whose blockers are gone and date is due.
+   status present after=no; meta present after=no; status-retired=spawn_gen=s-lab-lab-manual-86444; spawned gen=s-lab-lab-manual-86444
+  RESULT manual-backlog teardown: complete=False questions=[] degraded_naming_task=['questions lab-manual.status: decision status disappeared without a recorded retirement'] all_degraded=['questions lab-manual.status: decision status disappeared without a recorded retirement']
+secondmate teardown: teardown log tail: teardown lab-mate complete (window firstmate:fm-lab-mate, worktree /Users/charlesabrooker/tmp/fm-lab-retire.Hlf7ut/mate-before/mate-home)
+   status present after=no; meta present after=no; status-retired=spawn_gen=s1796060933.21622.24729; spawned gen=s1796060933.21622.24729
+  RESULT secondmate teardown: complete=False questions=[] degraded_naming_task=['questions lab-mate.status: decision status disappeared without a recorded retirement'] all_degraded=['questions lab-mate.status: decision status disappeared without a recorded retirement']
+no-markdown-backlog teardown: teardown log tail: Backlog: lab-nobl just finished (this home keeps no markdown backlog at /Users/charlesabrooker/tmp/fm-lab-retire.Hlf7ut/nobacklog-before/home/data/backlog.md). Update /Users/charlesabrooker/tmp/fm-lab-retire.Hlf7ut/nobacklog-before/home/data/backlog.md - move lab-nobl to Done, keep Done to the 10 most recent, then re-scan Queued and dispatch only work whose blockers are gone and date is due.
+   status present after=no; meta present after=no; status-retired=spawn_gen=s-lab-lab-nobl-86444; spawned gen=s-lab-lab-nobl-86444
+  RESULT no-markdown-backlog teardown: complete=False questions=[] degraded_naming_task=['fleet snapshot: backlog is unavailable; questions lab-nobl.status: decision status disappeared without a recorded retirement'] all_degraded=['fleet snapshot: backlog is unavailable; questions lab-nobl.status: decision status disappeared without a recorded retirement']
+captain-held retain teardown: teardown log tail: Backlog: lab-retain stays open in /Users/charlesabrooker/tmp/fm-lab-retire.Hlf7ut/retain-before/home/data/backlog.md, still held for the captain with its deliverable recorded. Relay the question and close it only with bin/fm-captain-hold.sh answer.
+   status present after=no; meta present after=no; status-retired=spawn_gen=s-lab-lab-retain-86444; spawned gen=s-lab-lab-retain-86444
+  RESULT captain-held retain teardown: complete=False questions=['lab-retain:captain-hold'] degraded_naming_task=['questions lab-retain.status: decision status disappeared without a recorded retirement'] all_degraded=['questions lab-retain.status: decision status disappeared without a recorded retirement']
+  retain backlog row: 5:- [ ] lab-retain - item (kind: ship) (since 2026-11-30) (hold: captain decision pending) (hold-kind: captain) (Queued header line 4)
+  retain teardown log mentions retain/Queued: yes
+markdown-backlog close teardown: teardown log tail: Backlog: lab-close is closed in /Users/charlesabrooker/tmp/fm-lab-retire.Hlf7ut/close-before/home/data/backlog.md. Run bin/fm-tasks-axi.sh ready for dependency-cleared candidates, check date gates, and dispatch only work whose blockers are gone and date is due.
+   status present after=no; meta present after=no; status-retired=spawn_gen=s-lab-lab-close-86444; spawned gen=s-lab-lab-close-86444
+  RESULT markdown-backlog close teardown: complete=True questions=[] degraded_naming_task=[] all_degraded=[]
+live control (status rm after listing, no teardown): meta present=yes status-retired=<none>
+  RESULT live control: complete=False questions=[] degraded_naming_task=['questions lab-live.status: decision status disappeared without a recorded retirement'] all_degraded=['questions lab-live.status: decision status disappeared without a recorded retirement']

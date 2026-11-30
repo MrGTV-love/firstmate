@@ -1,0 +1,5 @@
+manual real teardown: status-retired record published, then status removed 0.079s later, then meta removed 0.135s after the status
+markdown real teardown: status-retired record published, then status removed 0.098s later, then meta removed 0.137s after the status
+fleet snapshot --home-input wall: real 0.27
+fleet snapshot --home-input wall: real 1.36
+fleet snapshot --home-input wall: real 0.65

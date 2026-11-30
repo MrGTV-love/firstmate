@@ -1,0 +1,26 @@
+head=c502770e03eb2d6e831280a4526ae74eb5713bc9 parent=8e4d4e665 2026-11-30T18:29:24Z
+== unrelated task record shape: unreadable (plus a live task with an open decision)
+  parent rc=0 stderr=
+  parent: complete=False questions=['live:choice'] degraded=['fleet snapshot: cp: /Users/charlesabrooker/tmp/fm-lab-meta.jIA6hW/unreadable-parent/home/state/other.meta: Permission denied\nfm-fleet-snapshot: task observation failed']
+  head rc=0 stderr=
+  head: complete=False questions=['live:choice'] degraded=['fleet snapshot: cp: /Users/charlesabrooker/tmp/fm-lab-meta.jIA6hW/unreadable-head/home/state/other.meta: Permission denied\nfm-fleet-snapshot: task observation failed']
+== unrelated task record shape: directory (plus a live task with an open decision)
+  parent rc=0 stderr=
+  parent: complete=False questions=['live:choice'] degraded=['fleet snapshot: cp: /Users/charlesabrooker/tmp/fm-lab-meta.jIA6hW/directory-parent/home/state/other.meta is a directory (not copied).\nfm-fleet-snapshot: task observation failed']
+  head rc=0 stderr=
+  head: complete=False questions=['live:choice'] degraded=['fleet snapshot: cp: /Users/charlesabrooker/tmp/fm-lab-meta.jIA6hW/directory-head/home/state/other.meta is a directory (not copied).\nfm-fleet-snapshot: task observation failed']
+== unrelated task record shape: dangling-link (plus a live task with an open decision)
+  parent rc=0 stderr=
+  parent: complete=False questions=['live:choice'] degraded=['unlanded work live: default branch is unknown']
+  head rc=0 stderr=
+  head: complete=False questions=['live:choice'] degraded=['unlanded work live: default branch is unknown']
+== unrelated task record shape: non-utf8 (plus a live task with an open decision)
+  parent rc=0 stderr=
+  parent: complete=False questions=['live:choice'] degraded=['unlanded work live: default branch is unknown; worker liveness other: worker liveness is inconclusive: not_checked; worker current state other: worktree gone (torn down?)']
+  head rc=0 stderr=
+  head: complete=False questions=['live:choice'] degraded=['unlanded work live: default branch is unknown; worker liveness other: worker liveness is inconclusive: not_checked; worker current state other: worktree gone (torn down?)']
+== unrelated task record shape: no-gen (plus a live task with an open decision)
+  parent rc=0 stderr=
+  parent: complete=False questions=['live:choice'] degraded=['unlanded work live: default branch is unknown; worker current state other: worktree gone (torn down?)']
+  head rc=0 stderr=
+  head: complete=False questions=['live:choice'] degraded=['unlanded work live: default branch is unknown; worker current state other: worktree gone (torn down?)']

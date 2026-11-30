@@ -1,0 +1,7 @@
+head=c502770e03eb2d6e831280a4526ae74eb5713bc9 2026-11-30T18:25:07Z
+live task, status+meta vanish, no record (must degrade): status after=gone meta after=gone record=none
+  RESULT live task, status+meta vanish, no record (must degrade): complete=False degraded=['questions lab-live.status: decision status disappeared without a recorded retirement'] names_task=True
+live task, status+meta vanish, record for older generation (must degrade): status after=gone meta after=gone record=spawn_gen=s-old
+  RESULT live task, status+meta vanish, record for older generation (must degrade): complete=False degraded=['questions lab-live.status: decision status disappeared without a recorded retirement'] names_task=True
+control: status+meta vanish, record for listed generation (must not degrade): status after=gone meta after=gone record=spawn_gen=s-cur
+  RESULT control: status+meta vanish, record for listed generation (must not degrade): complete=True degraded=[] names_task=False

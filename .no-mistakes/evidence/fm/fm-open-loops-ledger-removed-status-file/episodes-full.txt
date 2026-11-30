@@ -1,0 +1,88 @@
+PASS: closed status absent before listing: complete=True, questions=[], degraded=[]
+PASS: closed status removed after listing: complete=True, questions=[], degraded=[]
+PASS: regular live status supplies its open question: complete=True, questions=['live:choice'], degraded=[]
+PASS: live status absent before listing supplies no decision: complete=True, questions=[], degraded=[]
+PASS: closed status removed at open: complete=True, questions=[], degraded=[]
+PASS: closed status read fails after validation: complete=False, questions=[], degraded=['questions closed.status: injected status read error']
+PASS: closed unreadable regular status: complete=False, questions=[], degraded=['questions closed.status: command failed']
+PASS: closed linked status: complete=True, questions=[], degraded=[]
+PASS: closed dangling linked status: complete=True, questions=[], degraded=[]
+PASS: closed directory status: complete=False, questions=[], degraded=['questions closed.status: decision status must be a regular file']
+PASS: closed FIFO status: complete=False, questions=[], degraded=['questions closed.status: decision status must be a regular file']
+Device fixture uses injected stat mode: Operation not permitted
+PASS: closed device status: complete=False, questions=[], degraded=['questions closed.status: decision status must be a regular file']
+PASS: live status removed at open: complete=False, questions=[], degraded=['questions live.status: decision status disappeared without a recorded retirement']
+PASS: live status read fails after validation: complete=False, questions=[], degraded=['questions live.status: injected status read error']
+PASS: live unreadable regular status: complete=False, questions=[], degraded=['questions live.status: command failed']
+PASS: live linked status: complete=False, questions=[], degraded=['questions live.status: decision status must be a regular file']
+PASS: live dangling linked status: complete=False, questions=[], degraded=['questions live.status: decision status must be a regular file']
+PASS: live directory status: complete=False, questions=[], degraded=['questions live.status: decision status must be a regular file']
+PASS: live FIFO status: complete=False, questions=[], degraded=['questions live.status: decision status must be a regular file']
+Device fixture uses injected stat mode: Operation not permitted
+PASS: live device status: complete=False, questions=[], degraded=['questions live.status: decision status must be a regular file']
+Fixture snapshot before listed-status removal: {'state': 'working', 'source': 'pane', 'detail': 'harness busy (claude-hook)', 'raw': 'state: working · source: pane · harness busy (claude-hook)', 'observed_at': '2026-11-30T17:23:43Z', 'freshness': 'fresh'}, {'target': 'fixture:fm-live', 'exists': True, 'agent_alive': 'alive', 'status': 'alive', 'observed_at': '2026-11-30T17:23:43Z', 'freshness': 'fresh'}
+PASS: busy live worker status removed after listing: complete=False, questions=[], degraded=['questions live.status: decision status disappeared without a recorded retirement']
+PASS: in-flight closing status removed after listing with matching marker: complete=True, questions=[], degraded=[]
+PASS: in-flight closing status removed at open with matching marker: complete=True, questions=[], degraded=[]
+PASS: in-flight status removed with stale marker: complete=False, questions=[], degraded=['questions closing.status: decision status disappeared without a recorded retirement']
+Fixture snapshot: closing: {'state': 'unknown', 'source': 'none', 'detail': 'no current-state source available', 'raw': 'state: unknown · source: none · no current-state source available', 'observed_at': '2026-11-30T17:24:08Z', 'freshness': 'fresh'}, {'target': 'fixture:fm-closing', 'exists': False, 'agent_alive': 'missing', 'status': 'absent', 'observed_at': '2026-11-30T17:24:08Z', 'freshness': 'fresh'}
+Fixture snapshot: live: {'state': 'unknown', 'source': 'none', 'detail': 'no current-state source available', 'raw': 'state: unknown · source: none · no current-state source available', 'observed_at': '2026-11-30T17:24:08Z', 'freshness': 'fresh'}, {'target': 'fixture:fm-live', 'exists': True, 'agent_alive': 'alive', 'status': 'alive', 'observed_at': '2026-11-30T17:24:08Z', 'freshness': 'fresh'}
+PASS: live worker without current-state source stays degraded: complete=False, questions=[], degraded=['worker current state live: no current-state source available']
+PASS: closing generation without status or endpoint is complete: complete=True, questions=[], degraded=[]
+PASS: stale close marker does not hide an unknown worker: complete=False, questions=[], degraded=['worker current state closing: no current-state source available']
+PASS: closed backlog task without status or endpoint is complete: complete=True, questions=[], degraded=[]
+PASS: close finished after snapshot is not unknown coverage: complete=True, questions=[], degraded=[]
+PASS: secondmate status retired, then its record removed, between listing and read: complete=True, degraded=[]
+PASS: manual-backlog status retired between listing and read: complete=True, degraded=[]
+PASS: no-markdown-backlog status retired, then its record removed, between listing and read: complete=False, degraded=['fleet snapshot: backlog is unavailable']
+PASS: captain-held status retired, then retained to Queued, between listing and read: complete=True, degraded=[]
+PASS: vanished status of a newer generation than its retirement record degrades: complete=False, degraded=['questions retiring.status: decision status disappeared without a recorded retirement']
+ok - combined-reader stream replacement rejects predecessor receipt using actual input identity
+ok - before-reader stream replacement rejects predecessor receipt using actual input identity
+ok - whole-reader stream replacement rejects predecessor receipt using actual input identity
+ok - actual opened whole-file cap is enforced without claiming a clipped prefix complete
+ok - unchanged-reader control preserves the confirmed opening
+ok - after-reader control preserves the confirmed opening
+ok - raw malformed resolution cannot erase a confirmed question or replay its unchanged receipt
+ok - degraded steered preserves unchanged work, rejects recurrence and survives source recovery
+ok - degraded escalated preserves unchanged work, rejects recurrence and survives source recovery
+ok - degraded deferred preserves unchanged work, rejects recurrence and survives source recovery
+ok - degraded bound preserves unchanged work, rejects recurrence and survives source recovery
+ok - metadata-only recovery does not replay an unchanged degraded question
+ok - new stamped/unstamped question rejects predecessor steered
+ok - new unstamped/unstamped question rejects predecessor steered
+ok - new stamped/stamped question rejects predecessor steered
+ok - new stamped/malformed question rejects predecessor steered
+ok - new stamped/unstamped question rejects predecessor escalated
+ok - new unstamped/unstamped question rejects predecessor escalated
+ok - new stamped/stamped question rejects predecessor escalated
+ok - new stamped/malformed question rejects predecessor escalated
+ok - new stamped/unstamped question rejects predecessor deferred
+ok - new unstamped/unstamped question rejects predecessor deferred
+ok - new stamped/stamped question rejects predecessor deferred
+ok - new stamped/malformed question rejects predecessor deferred
+ok - new stamped/unstamped question rejects predecessor bound
+ok - new unstamped/unstamped question rejects predecessor bound
+ok - new stamped/stamped question rejects predecessor bound
+ok - new stamped/malformed question rejects predecessor bound
+ok - new stamped/unstamped question rejects predecessor waiting
+ok - new unstamped/unstamped question rejects predecessor waiting
+ok - new stamped/stamped question rejects predecessor waiting
+ok - new stamped/malformed question rejects predecessor waiting
+ok - new stamped/unstamped question rejects predecessor task-wait
+ok - new unstamped/unstamped question rejects predecessor task-wait
+ok - new stamped/stamped question rejects predecessor task-wait
+ok - new stamped/malformed question rejects predecessor task-wait
+ok - current unstamped steered survives restart, no-op and unrelated progress
+ok - current unstamped escalated survives restart, no-op and unrelated progress
+ok - current unstamped deferred survives restart, no-op and unrelated progress
+ok - current unstamped bound survives restart, no-op and unrelated progress
+ok - current unstamped waiting survives restart, no-op and unrelated progress
+ok - current unstamped task-wait survives restart, no-op and unrelated progress
+ok - expired steering requires result follow-up; delivery input-age and explicit wait/deferral controls remain intact
+ok - resolved prerequisite reopens follow-up before recollection
+ok - failed prerequisite reopens follow-up before recollection
+ok - ended authority hold restores the existing reconciliation path
+ok - a legacy status receipt needs one safe refresh without losing its question
+ok - unchanged captain_hold survives provenance addition without releasing the hold
+ok - a merge receipt cannot be fabricated for a status question

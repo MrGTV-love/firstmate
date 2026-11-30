@@ -1,0 +1,39 @@
+base=2581cf7ee tests=HEAD(8e4d4e665) at 2026-11-30T17:38:53Z
+PASS: closed status absent before listing: complete=True, questions=[], degraded=[]
+FAIL: closed status removed after listing: complete=False, questions=[], degraded=['questions closed.status: decision status must be a regular file']
+PASS: regular live status supplies its open question: complete=True, questions=['live:choice'], degraded=[]
+PASS: live status absent before listing supplies no decision: complete=True, questions=[], degraded=[]
+FAIL: closed status removed at open: complete=False, questions=[], degraded=['questions closed.status: command failed']
+PASS: closed status read fails after validation: complete=False, questions=[], degraded=['questions closed.status: injected status read error']
+PASS: closed unreadable regular status: complete=False, questions=[], degraded=['questions closed.status: command failed']
+PASS: closed linked status: complete=True, questions=[], degraded=[]
+PASS: closed dangling linked status: complete=True, questions=[], degraded=[]
+PASS: closed directory status: complete=False, questions=[], degraded=['questions closed.status: decision status must be a regular file']
+PASS: closed FIFO status: complete=False, questions=[], degraded=['questions closed.status: decision status must be a regular file']
+Device fixture uses injected stat mode: Operation not permitted
+FAIL: closed device status: complete=True, questions=[], degraded=[]
+PASS: live status removed at open: complete=False, questions=[], degraded=['questions live.status: command failed']
+PASS: live status read fails after validation: complete=False, questions=[], degraded=['questions live.status: injected status read error']
+PASS: live unreadable regular status: complete=False, questions=[], degraded=['questions live.status: command failed']
+FAIL: live linked status: complete=True, questions=[], degraded=[]
+FAIL: live dangling linked status: complete=True, questions=[], degraded=[]
+PASS: live directory status: complete=False, questions=[], degraded=['questions live.status: decision status must be a regular file']
+PASS: live FIFO status: complete=False, questions=[], degraded=['questions live.status: decision status must be a regular file']
+Device fixture uses injected stat mode: Operation not permitted
+FAIL: live device status: complete=True, questions=[], degraded=[]
+Fixture snapshot before listed-status removal: {'state': 'working', 'source': 'pane', 'detail': 'harness busy (claude-hook)', 'raw': 'state: working · source: pane · harness busy (claude-hook)', 'observed_at': '2026-11-30T17:39:22Z', 'freshness': 'fresh'}, {'target': 'fixture:fm-live', 'exists': True, 'agent_alive': 'alive', 'status': 'alive', 'observed_at': '2026-11-30T17:39:22Z', 'freshness': 'fresh'}
+PASS: busy live worker status removed after listing: complete=False, questions=[], degraded=['questions live.status: decision status must be a regular file']
+FAIL: in-flight closing status removed after listing with matching marker: complete=False, questions=[], degraded=['questions closing.status: decision status must be a regular file']
+FAIL: in-flight closing status removed at open with matching marker: complete=False, questions=[], degraded=['questions closing.status: command failed']
+PASS: in-flight status removed with stale marker: complete=False, questions=[], degraded=['questions closing.status: decision status must be a regular file']
+Fixture snapshot: closing: {'state': 'unknown', 'source': 'none', 'detail': 'no current-state source available', 'raw': 'state: unknown · source: none · no current-state source available', 'observed_at': '2026-11-30T17:39:32Z', 'freshness': 'fresh'}, {'target': 'fixture:fm-closing', 'exists': False, 'agent_alive': 'missing', 'status': 'absent', 'observed_at': '2026-11-30T17:39:32Z', 'freshness': 'fresh'}
+Fixture snapshot: live: {'state': 'unknown', 'source': 'none', 'detail': 'no current-state source available', 'raw': 'state: unknown · source: none · no current-state source available', 'observed_at': '2026-11-30T17:39:32Z', 'freshness': 'fresh'}, {'target': 'fixture:fm-live', 'exists': True, 'agent_alive': 'alive', 'status': 'alive', 'observed_at': '2026-11-30T17:39:32Z', 'freshness': 'fresh'}
+PASS: live worker without current-state source stays degraded: complete=False, questions=[], degraded=['worker current state closing: no current-state source available; worker current state live: no current-state source available']
+FAIL: closing generation without status or endpoint is complete: complete=False, questions=[], degraded=['worker current state closing: no current-state source available']
+PASS: stale close marker does not hide an unknown worker: complete=False, questions=[], degraded=['worker current state closing: no current-state source available']
+FAIL: closed backlog task without status or endpoint is complete: complete=False, questions=[], degraded=['worker current state closing: no current-state source available']
+FAIL: close finished after snapshot is not unknown coverage: complete=False, questions=[], degraded=['worker current state closing: no current-state source available']
+Traceback (most recent call last):
+  File "<stdin>", line 219, in <module>
+AssertionError: ['closed status removed after listing', 'closed status removed at open', 'closed device status', 'live linked status', 'live dangling linked status', 'live device status', 'in-flight closing status removed after listing with matching marker', 'in-flight closing status removed at open with matching marker', 'closing generation without status or endpoint is complete', 'closed backlog task without status or endpoint is complete', 'close finished after snapshot is not unknown coverage']
+exit=1

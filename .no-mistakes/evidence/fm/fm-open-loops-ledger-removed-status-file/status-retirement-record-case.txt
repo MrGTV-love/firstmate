@@ -1,0 +1,5 @@
+PASS: secondmate status retired, then its record removed, between listing and read: complete=True, degraded=[]
+PASS: manual-backlog status retired between listing and read: complete=True, degraded=[]
+PASS: no-markdown-backlog status retired, then its record removed, between listing and read: complete=False, degraded=['fleet snapshot: backlog is unavailable']
+PASS: captain-held status retired, then retained to Queued, between listing and read: complete=True, degraded=[]
+PASS: vanished status of a newer generation than its retirement record degrades: complete=False, degraded=['questions retiring.status: decision status disappeared without a recorded retirement']

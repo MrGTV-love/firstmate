@@ -1,0 +1,14 @@
+== markdown backlog: closed (Done) by real teardown ==
+  real teardown lab-md: ok; status-retired=spawn_gen=s-lab-lab-md; meta=gone
+  RESULT closed (Done row): linked status: complete=True questions=[] degraded=[]
+  RESULT closed (Done row): dangling linked status: complete=True questions=[] degraded=[]
+== manual backlog: retired by real teardown (status-retired record, meta gone) ==
+  real teardown lab-man: ok; status-retired=spawn_gen=s-lab-lab-man; meta=gone
+  RESULT manual retired, status gone: complete=True questions=[] degraded=[]
+  RESULT manual retired (record only): linked status: complete=False questions=[] degraded=['questions lab-man.status: decision status must be a regular file']
+  RESULT manual retired (record only): dangling linked status: complete=False questions=[] degraded=['questions lab-man.status: decision status must be a regular file']
+== live in-flight task (meta present, no retirement) ==
+  RESULT live: linked status: complete=False questions=[] degraded=['questions lab-live.status: decision status must be a regular file']
+  RESULT live: dangling linked status: complete=False questions=[] degraded=['questions lab-live.status: decision status must be a regular file']
+== no-markdown-backlog control: no status, no teardown ==
+  RESULT no backlog file, no status: complete=False questions=[] degraded=['fleet snapshot: backlog is unavailable']

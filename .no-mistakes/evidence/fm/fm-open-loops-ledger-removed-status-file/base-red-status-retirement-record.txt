@@ -1,0 +1,10 @@
+base=2581cf7ee tests=HEAD(8e4d4e665) at 2026-11-30T17:39:50Z
+FAIL: secondmate status retired, then its record removed, between listing and read: complete=False, degraded=['questions retiring.status: decision status must be a regular file']
+FAIL: manual-backlog status retired between listing and read: complete=False, degraded=['questions retiring.status: decision status must be a regular file']
+FAIL: no-markdown-backlog status retired, then its record removed, between listing and read: complete=False, degraded=['fleet snapshot: backlog is unavailable; questions retiring.status: decision status must be a regular file']
+FAIL: captain-held status retired, then retained to Queued, between listing and read: complete=False, degraded=['questions retiring.status: decision status must be a regular file']
+PASS: vanished status of a newer generation than its retirement record degrades: complete=False, degraded=['questions retiring.status: decision status must be a regular file']
+Traceback (most recent call last):
+  File "<stdin>", line 116, in <module>
+AssertionError: ['secondmate status retired, then its record removed, between listing and read', 'manual-backlog status retired between listing and read', 'no-markdown-backlog status retired, then its record removed, between listing and read', 'captain-held status retired, then retained to Queued, between listing and read']
+exit=1

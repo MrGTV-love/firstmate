@@ -1,0 +1,49 @@
+head=c502770e03eb2d6e831280a4526ae74eb5713bc9 2026-11-30T18:20:09Z
+== FM_TEST_ONLY=test_status_retirement
+PASS: closed status absent before listing: complete=True, questions=[], degraded=[]
+PASS: closed status removed after listing: complete=True, questions=[], degraded=[]
+PASS: regular live status supplies its open question: complete=True, questions=['live:choice'], degraded=[]
+PASS: live status absent before listing supplies no decision: complete=True, questions=[], degraded=[]
+PASS: closed status removed at open: complete=True, questions=[], degraded=[]
+PASS: closed status read fails after validation: complete=False, questions=[], degraded=['questions closed.status: injected status read error']
+PASS: closed unreadable regular status: complete=False, questions=[], degraded=['questions closed.status: command failed']
+PASS: closed linked status: complete=True, questions=[], degraded=[]
+PASS: closed dangling linked status: complete=True, questions=[], degraded=[]
+PASS: closed directory status: complete=False, questions=[], degraded=['questions closed.status: decision status must be a regular file']
+PASS: closed FIFO status: complete=False, questions=[], degraded=['questions closed.status: decision status must be a regular file']
+Device fixture uses injected stat mode: Operation not permitted
+PASS: closed device status: complete=False, questions=[], degraded=['questions closed.status: decision status must be a regular file']
+PASS: live status removed at open: complete=False, questions=[], degraded=['questions live.status: decision status disappeared without a recorded retirement']
+PASS: live status read fails after validation: complete=False, questions=[], degraded=['questions live.status: injected status read error']
+PASS: live unreadable regular status: complete=False, questions=[], degraded=['questions live.status: command failed']
+PASS: live linked status: complete=False, questions=[], degraded=['questions live.status: decision status must be a regular file']
+PASS: live dangling linked status: complete=False, questions=[], degraded=['questions live.status: decision status must be a regular file']
+PASS: live directory status: complete=False, questions=[], degraded=['questions live.status: decision status must be a regular file']
+PASS: live FIFO status: complete=False, questions=[], degraded=['questions live.status: decision status must be a regular file']
+Device fixture uses injected stat mode: Operation not permitted
+PASS: live device status: complete=False, questions=[], degraded=['questions live.status: decision status must be a regular file']
+Fixture snapshot before listed-status removal: {'state': 'working', 'source': 'pane', 'detail': 'harness busy (claude-hook)', 'raw': 'state: working · source: pane · harness busy (claude-hook)', 'observed_at': '2026-11-30T18:20:24Z', 'freshness': 'fresh'}, {'target': 'fixture:fm-live', 'exists': True, 'agent_alive': 'alive', 'status': 'alive', 'observed_at': '2026-11-30T18:20:24Z', 'freshness': 'fresh'}
+PASS: busy live worker status removed after listing: complete=False, questions=[], degraded=['questions live.status: decision status disappeared without a recorded retirement']
+PASS: in-flight closing status removed after listing with matching marker: complete=True, questions=[], degraded=[]
+PASS: in-flight closing status removed at open with matching marker: complete=True, questions=[], degraded=[]
+PASS: in-flight status removed with stale marker: complete=False, questions=[], degraded=['questions closing.status: decision status disappeared without a recorded retirement']
+Fixture snapshot: closing: {'state': 'unknown', 'source': 'none', 'detail': 'no current-state source available', 'raw': 'state: unknown · source: none · no current-state source available', 'observed_at': '2026-11-30T18:20:41Z', 'freshness': 'fresh'}, {'target': 'fixture:fm-closing', 'exists': False, 'agent_alive': 'missing', 'status': 'absent', 'observed_at': '2026-11-30T18:20:41Z', 'freshness': 'fresh'}
+Fixture snapshot: live: {'state': 'unknown', 'source': 'none', 'detail': 'no current-state source available', 'raw': 'state: unknown · source: none · no current-state source available', 'observed_at': '2026-11-30T18:20:41Z', 'freshness': 'fresh'}, {'target': 'fixture:fm-live', 'exists': True, 'agent_alive': 'alive', 'status': 'alive', 'observed_at': '2026-11-30T18:20:41Z', 'freshness': 'fresh'}
+PASS: live worker without current-state source stays degraded: complete=False, questions=[], degraded=['worker current state live: no current-state source available']
+PASS: closing generation without status or endpoint is complete: complete=True, questions=[], degraded=[]
+PASS: stale close marker does not hide an unknown worker: complete=False, questions=[], degraded=['worker current state closing: no current-state source available']
+PASS: closed backlog task without status or endpoint is complete: complete=True, questions=[], degraded=[]
+PASS: close finished after snapshot is not unknown coverage: complete=True, questions=[], degraded=[]
+rc=0
+== FM_TEST_ONLY=test_status_retirement_record
+PASS: secondmate status retired, then its record removed, between listing and read: complete=True, degraded=[]
+PASS: manual-backlog status retired between listing and read: complete=True, degraded=[]
+PASS: no-markdown-backlog status retired, then its record removed, between listing and read: complete=False, degraded=['fleet snapshot: backlog is unavailable']
+PASS: captain-held status retired, then retained to Queued, between listing and read: complete=True, degraded=[]
+PASS: vanished status of a newer generation than its retirement record degrades: complete=False, degraded=['questions retiring.status: decision status disappeared without a recorded retirement']
+PASS: secondmate teardown finished before the snapshot: complete=True, degraded=[]
+PASS: manual teardown finished before the snapshot: complete=True, degraded=[]
+PASS: no-backlog teardown finished before the snapshot: complete=False, degraded=['fleet snapshot: backlog is unavailable']
+PASS: captain-held retain teardown finished before the snapshot: complete=True, degraded=[]
+PASS: newer generation status and task record vanished before the snapshot degrades: complete=False, degraded=['questions retiring.status: decision status disappeared without a recorded retirement']
+rc=0
