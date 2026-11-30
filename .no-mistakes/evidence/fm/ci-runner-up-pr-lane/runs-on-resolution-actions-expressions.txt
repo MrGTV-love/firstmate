@@ -1,0 +1,224 @@
+node:1: command not found: _nvm_lazy_load
+
+== push, both vars unset [event=push head=null PR_RUNNER=null FULL_RUNNER=null]
+ok   pr-plan                          -> ubuntu-latest
+ok   lint-pr                          -> ubuntu-latest
+ok   tests-pr-changed                 -> ubuntu-latest
+ok   lint                             -> ubuntu-latest
+ok   test-coverage                    -> ubuntu-latest
+ok   cpu-pass-concurrency             -> ubuntu-latest
+ok   tests-portable-parallel-1        -> ubuntu-latest
+ok   tests-portable-parallel-2        -> ubuntu-latest
+ok   tests-portable-family-parallel   -> ubuntu-latest
+ok   tests-portable-serial            -> ubuntu-latest
+ok   tests-herdr                      -> ubuntu-latest
+ok   tests-timing-aggregate           -> ubuntu-latest
+ok   macos-stock-bash                 -> macos-latest
+ok   ci-gate                          -> ubuntu-latest
+ok   invariants                       -> ubuntu-latest
+
+== push, PR var only [event=push head=null PR_RUNNER=fm-pr FULL_RUNNER=null]
+ok   pr-plan                          -> ubuntu-latest
+ok   lint-pr                          -> ubuntu-latest
+ok   tests-pr-changed                 -> ubuntu-latest
+ok   lint                             -> ubuntu-latest
+ok   test-coverage                    -> ubuntu-latest
+ok   cpu-pass-concurrency             -> ubuntu-latest
+ok   tests-portable-parallel-1        -> ubuntu-latest
+ok   tests-portable-parallel-2        -> ubuntu-latest
+ok   tests-portable-family-parallel   -> ubuntu-latest
+ok   tests-portable-serial            -> ubuntu-latest
+ok   tests-herdr                      -> ubuntu-latest
+ok   tests-timing-aggregate           -> ubuntu-latest
+ok   macos-stock-bash                 -> macos-latest
+ok   ci-gate                          -> ubuntu-latest
+ok   invariants                       -> ubuntu-latest
+
+== push, both vars set [event=push head=null PR_RUNNER=fm-pr FULL_RUNNER=fm-full]
+ok   pr-plan                          -> ubuntu-latest
+ok   lint-pr                          -> ubuntu-latest
+ok   tests-pr-changed                 -> ubuntu-latest
+ok   lint                             -> fm-full
+ok   test-coverage                    -> ubuntu-latest
+ok   cpu-pass-concurrency             -> ubuntu-latest
+ok   tests-portable-parallel-1        -> fm-full
+ok   tests-portable-parallel-2        -> fm-full
+ok   tests-portable-family-parallel   -> fm-full
+ok   tests-portable-serial            -> fm-full
+ok   tests-herdr                      -> fm-full
+ok   tests-timing-aggregate           -> ubuntu-latest
+ok   macos-stock-bash                 -> macos-latest
+ok   ci-gate                          -> ubuntu-latest
+ok   invariants                       -> ubuntu-latest
+
+== workflow_dispatch, FULL var only [event=workflow_dispatch head=null PR_RUNNER=null FULL_RUNNER=fm-full]
+ok   pr-plan                          -> ubuntu-latest
+ok   lint-pr                          -> ubuntu-latest
+ok   tests-pr-changed                 -> ubuntu-latest
+ok   lint                             -> fm-full
+ok   test-coverage                    -> ubuntu-latest
+ok   cpu-pass-concurrency             -> ubuntu-latest
+ok   tests-portable-parallel-1        -> fm-full
+ok   tests-portable-parallel-2        -> fm-full
+ok   tests-portable-family-parallel   -> fm-full
+ok   tests-portable-serial            -> fm-full
+ok   tests-herdr                      -> fm-full
+ok   tests-timing-aggregate           -> ubuntu-latest
+ok   macos-stock-bash                 -> macos-latest
+ok   ci-gate                          -> ubuntu-latest
+ok   invariants                       -> ubuntu-latest
+
+== workflow_dispatch, both vars set [event=workflow_dispatch head=null PR_RUNNER=fm-pr FULL_RUNNER=fm-full]
+ok   pr-plan                          -> ubuntu-latest
+ok   lint-pr                          -> ubuntu-latest
+ok   tests-pr-changed                 -> ubuntu-latest
+ok   lint                             -> fm-full
+ok   test-coverage                    -> ubuntu-latest
+ok   cpu-pass-concurrency             -> ubuntu-latest
+ok   tests-portable-parallel-1        -> fm-full
+ok   tests-portable-parallel-2        -> fm-full
+ok   tests-portable-family-parallel   -> fm-full
+ok   tests-portable-serial            -> fm-full
+ok   tests-herdr                      -> fm-full
+ok   tests-timing-aggregate           -> ubuntu-latest
+ok   macos-stock-bash                 -> macos-latest
+ok   ci-gate                          -> ubuntu-latest
+ok   invariants                       -> ubuntu-latest
+
+== same-repo PR, both unset [event=pull_request head=MrGTV-love/firstmate PR_RUNNER=null FULL_RUNNER=null]
+ok   pr-plan                          -> ubuntu-latest
+ok   lint-pr                          -> ubuntu-latest
+ok   tests-pr-changed                 -> ubuntu-latest
+ok   lint                             -> ubuntu-latest
+ok   test-coverage                    -> ubuntu-latest
+ok   cpu-pass-concurrency             -> ubuntu-latest
+ok   tests-portable-parallel-1        -> ubuntu-latest
+ok   tests-portable-parallel-2        -> ubuntu-latest
+ok   tests-portable-family-parallel   -> ubuntu-latest
+ok   tests-portable-serial            -> ubuntu-latest
+ok   tests-herdr                      -> ubuntu-latest
+ok   tests-timing-aggregate           -> ubuntu-latest
+ok   macos-stock-bash                 -> macos-latest
+ok   ci-gate                          -> ubuntu-latest
+ok   invariants                       -> ubuntu-latest
+
+== same-repo PR, vars empty string [event=pull_request head=MrGTV-love/firstmate PR_RUNNER= FULL_RUNNER=]
+ok   pr-plan                          -> ubuntu-latest
+ok   lint-pr                          -> ubuntu-latest
+ok   tests-pr-changed                 -> ubuntu-latest
+ok   lint                             -> ubuntu-latest
+ok   test-coverage                    -> ubuntu-latest
+ok   cpu-pass-concurrency             -> ubuntu-latest
+ok   tests-portable-parallel-1        -> ubuntu-latest
+ok   tests-portable-parallel-2        -> ubuntu-latest
+ok   tests-portable-family-parallel   -> ubuntu-latest
+ok   tests-portable-serial            -> ubuntu-latest
+ok   tests-herdr                      -> ubuntu-latest
+ok   tests-timing-aggregate           -> ubuntu-latest
+ok   macos-stock-bash                 -> macos-latest
+ok   ci-gate                          -> ubuntu-latest
+ok   invariants                       -> ubuntu-latest
+
+== same-repo PR, PR var only (household default) [event=pull_request head=MrGTV-love/firstmate PR_RUNNER=fm-pr FULL_RUNNER=null]
+ok   pr-plan                          -> ubuntu-latest
+ok   lint-pr                          -> fm-pr
+ok   tests-pr-changed                 -> fm-pr
+ok   lint                             -> ubuntu-latest
+ok   test-coverage                    -> ubuntu-latest
+ok   cpu-pass-concurrency             -> ubuntu-latest
+ok   tests-portable-parallel-1        -> ubuntu-latest
+ok   tests-portable-parallel-2        -> ubuntu-latest
+ok   tests-portable-family-parallel   -> ubuntu-latest
+ok   tests-portable-serial            -> ubuntu-latest
+ok   tests-herdr                      -> ubuntu-latest
+ok   tests-timing-aggregate           -> ubuntu-latest
+ok   macos-stock-bash                 -> macos-latest
+ok   ci-gate                          -> ubuntu-latest
+ok   invariants                       -> ubuntu-latest
+
+== same-repo PR, FULL var only [event=pull_request head=MrGTV-love/firstmate PR_RUNNER=null FULL_RUNNER=fm-full]
+ok   pr-plan                          -> ubuntu-latest
+ok   lint-pr                          -> ubuntu-latest
+ok   tests-pr-changed                 -> ubuntu-latest
+ok   lint                             -> fm-full
+ok   test-coverage                    -> ubuntu-latest
+ok   cpu-pass-concurrency             -> ubuntu-latest
+ok   tests-portable-parallel-1        -> fm-full
+ok   tests-portable-parallel-2        -> fm-full
+ok   tests-portable-family-parallel   -> fm-full
+ok   tests-portable-serial            -> fm-full
+ok   tests-herdr                      -> fm-full
+ok   tests-timing-aggregate           -> ubuntu-latest
+ok   macos-stock-bash                 -> macos-latest
+ok   ci-gate                          -> ubuntu-latest
+ok   invariants                       -> ubuntu-latest
+
+== same-repo PR, both set [event=pull_request head=MrGTV-love/firstmate PR_RUNNER=fm-pr FULL_RUNNER=fm-full]
+ok   pr-plan                          -> ubuntu-latest
+ok   lint-pr                          -> fm-pr
+ok   tests-pr-changed                 -> fm-pr
+ok   lint                             -> fm-full
+ok   test-coverage                    -> ubuntu-latest
+ok   cpu-pass-concurrency             -> ubuntu-latest
+ok   tests-portable-parallel-1        -> fm-full
+ok   tests-portable-parallel-2        -> fm-full
+ok   tests-portable-family-parallel   -> fm-full
+ok   tests-portable-serial            -> fm-full
+ok   tests-herdr                      -> fm-full
+ok   tests-timing-aggregate           -> ubuntu-latest
+ok   macos-stock-bash                 -> macos-latest
+ok   ci-gate                          -> ubuntu-latest
+ok   invariants                       -> ubuntu-latest
+
+== fork PR, both set [event=pull_request head=outsider/firstmate PR_RUNNER=fm-pr FULL_RUNNER=fm-full]
+ok   pr-plan                          -> ubuntu-latest
+ok   lint-pr                          -> ubuntu-latest
+ok   tests-pr-changed                 -> ubuntu-latest
+ok   lint                             -> ubuntu-latest
+ok   test-coverage                    -> ubuntu-latest
+ok   cpu-pass-concurrency             -> ubuntu-latest
+ok   tests-portable-parallel-1        -> ubuntu-latest
+ok   tests-portable-parallel-2        -> ubuntu-latest
+ok   tests-portable-family-parallel   -> ubuntu-latest
+ok   tests-portable-serial            -> ubuntu-latest
+ok   tests-herdr                      -> ubuntu-latest
+ok   tests-timing-aggregate           -> ubuntu-latest
+ok   macos-stock-bash                 -> macos-latest
+ok   ci-gate                          -> ubuntu-latest
+ok   invariants                       -> ubuntu-latest
+
+== fork PR, case-variant owner name [event=pull_request head=mrgtv-love/firstmate-fork PR_RUNNER=fm-pr FULL_RUNNER=fm-full]
+ok   pr-plan                          -> ubuntu-latest
+ok   lint-pr                          -> ubuntu-latest
+ok   tests-pr-changed                 -> ubuntu-latest
+ok   lint                             -> ubuntu-latest
+ok   test-coverage                    -> ubuntu-latest
+ok   cpu-pass-concurrency             -> ubuntu-latest
+ok   tests-portable-parallel-1        -> ubuntu-latest
+ok   tests-portable-parallel-2        -> ubuntu-latest
+ok   tests-portable-family-parallel   -> ubuntu-latest
+ok   tests-portable-serial            -> ubuntu-latest
+ok   tests-herdr                      -> ubuntu-latest
+ok   tests-timing-aggregate           -> ubuntu-latest
+ok   macos-stock-bash                 -> macos-latest
+ok   ci-gate                          -> ubuntu-latest
+ok   invariants                       -> ubuntu-latest
+
+== deleted-fork PR (head.repo null), both set [event=pull_request head=null PR_RUNNER=fm-pr FULL_RUNNER=fm-full]
+ok   pr-plan                          -> ubuntu-latest
+ok   lint-pr                          -> ubuntu-latest
+ok   tests-pr-changed                 -> ubuntu-latest
+ok   lint                             -> ubuntu-latest
+ok   test-coverage                    -> ubuntu-latest
+ok   cpu-pass-concurrency             -> ubuntu-latest
+ok   tests-portable-parallel-1        -> ubuntu-latest
+ok   tests-portable-parallel-2        -> ubuntu-latest
+ok   tests-portable-family-parallel   -> ubuntu-latest
+ok   tests-portable-serial            -> ubuntu-latest
+ok   tests-herdr                      -> ubuntu-latest
+ok   tests-timing-aggregate           -> ubuntu-latest
+ok   macos-stock-bash                 -> macos-latest
+ok   ci-gate                          -> ubuntu-latest
+ok   invariants                       -> ubuntu-latest
+
+TOTAL FAILURES: 0

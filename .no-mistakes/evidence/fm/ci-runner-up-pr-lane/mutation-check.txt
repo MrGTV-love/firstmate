@@ -1,0 +1,21 @@
+m1_pr_lane_no_fork_guard.yml: TEST FAILED (caught): ci.yml runs-on runner routing contract
+TEST PASSED (missed!): fast PR and full-matrix Linux CI lanes honor FM_LINUX_PR_RUNNER and FM_LINUX_FULL_RUNNER while fork PRs, gates, and cpu-pass stay on ubuntu-latest
+m2_full_lane_no_fork_guard.yml: TEST FAILED (caught): ci.yml runs-on runner routing contract
+TEST PASSED (missed!): fast PR and full-matrix Linux CI lanes honor FM_LINUX_PR_RUNNER and FM_LINUX_FULL_RUNNER while fork PRs, gates, and cpu-pass stay on ubuntu-latest
+m3_herdr_uses_pr_var.yml: TEST FAILED (caught): ci.yml runs-on runner routing contract
+TEST PASSED (missed!): fast PR and full-matrix Linux CI lanes honor FM_LINUX_PR_RUNNER and FM_LINUX_FULL_RUNNER while fork PRs, gates, and cpu-pass stay on ubuntu-latest
+m4_cpu_pass_on_full_runner.yml: TEST FAILED (caught): ci.yml runs-on runner routing contract
+TEST PASSED (missed!): fast PR and full-matrix Linux CI lanes honor FM_LINUX_PR_RUNNER and FM_LINUX_FULL_RUNNER while fork PRs, gates, and cpu-pass stay on ubuntu-latest
+m5_lint_pr_back_to_ubuntu.yml: TEST FAILED (caught): ci.yml runs-on runner routing contract
+TEST PASSED (missed!): fast PR and full-matrix Linux CI lanes honor FM_LINUX_PR_RUNNER and FM_LINUX_FULL_RUNNER while fork PRs, gates, and cpu-pass stay on ubuntu-latest
+PASSED: fast PR and full-matrix Linux CI lanes honor FM_LINUX_PR_RUNNER and FM_LINUX_FULL_RUNNER while fork PRs, gates, and cpu-pass stay on ubuntu-latest
+== m1_pr_lane_no_fork_guard.yml
+in `block (2 levels) in <main>': PR runner set on push: lint-pr resolved runs-on="fm-linux", expected "ubuntu-latest" (RuntimeError)
+== m2_full_lane_no_fork_guard.yml
+in `block (2 levels) in <main>': Both set on fork PR: lint resolved runs-on="fm-full", expected "ubuntu-latest" (RuntimeError)
+== m3_herdr_uses_pr_var.yml
+in `block (2 levels) in <main>': PR runner set only (default household split): tests-herdr resolved runs-on="fm-linux", expected "ubuntu-latest" (RuntimeError)
+== m4_cpu_pass_on_full_runner.yml
+in `block (2 levels) in <main>': Full runner set on push: cpu-pass-concurrency resolved runs-on="fm-full", expected "ubuntu-latest" (RuntimeError)
+== m5_lint_pr_back_to_ubuntu.yml
+in `block (2 levels) in <main>': PR runner set only (default household split): lint-pr resolved runs-on="ubuntu-latest", expected "fm-linux" (RuntimeError)
