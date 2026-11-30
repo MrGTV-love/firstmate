@@ -1,0 +1,50 @@
+### S1 control: keyless clone, a worker commit starts auto maintenance
+  before: loose fm refs=20 folder=present
+  key in .git/config: <unset>
+  after worker commit: folder=ABSENT packed-refs fm lines=20
+  confined commit rc=128 output: fatal: cannot lock ref 'HEAD': unable to create directory for /private/tmp/fm-live-packrefs.GUOZoG/home1/projects/proj/.git/refs/heads/fm/task
+
+### S2 fix: real bin/fm-fleet-sync.sh proj writes the key, then every trigger keeps the folder
+  fleet-sync output:
+    proj2: already current
+  key in clone .git/config: false
+  worktree-scoped config file present: no
+  after commit: folder=present
+  after amend: folder=present
+  after fetch: folder=present
+  after rebase: folder=present
+  after merge --ff-only: folder=present
+  loose fm refs now: 21
+  confined commit rc=0 
+
+### S3 whole-fleet: home repo + every clone keyed before the first fetch, even when an early fetch hangs
+  before: home=<unset> aa-slow=<unset> zz-later=<unset>
+  fleet-sync still running after 6s (hung fetch): yes - killing it like a bootstrap timeout
+  output before kill: 
+  after: home=false aa-slow=false zz-later=false
+
+### S4 key-write failure warns once and sync continues; an already-false key is not rewritten
+  whole-fleet fleet-sync output:
+    ro: warning: could not set maintenance.pack-refs.enabled=false: error: could not lock config file .git/config: Permission denied
+    ok: already current
+    ro: skipped: fetch failed: error: cannot open '.git/FETCH_HEAD': Permission denied
+  ok clone config untouched (mtime+inode same): yes
+  ro clone key: <unset>
+
+### S5 a trailing bare boolean 'enabled' (means true) is caught and replaced
+  before: effective=true all=[false,,]
+  after fleet-sync: effective=false all=[false,]
+
+### S6 prune of the last loose fm/ ref restores the folder (registered prefix and the branch's own folder)
+  before: refs/heads/fm=present refs/heads/team/fm=present
+  fleet-sync output:
+    pr: pruned fm/gone
+    pr: pruned team/fm/gone2
+    pr: already current
+  after: branches=[main,]
+  refs/heads/fm: present
+  refs/heads/team/fm: present
+  logs/refs/heads/fm: present
+  logs/refs/heads/team/fm: present
+  control (plain git branch -D of the last fm/ ref, no helper):
+    refs/heads/fm after plain delete: ABSENT

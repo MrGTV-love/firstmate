@@ -1,0 +1,3 @@
+$ FM_HOME=<lab> FM_BOOTSTRAP_NETWORK=only bin/fm-bootstrap.sh   (projects/klock has a stale .git/config.lock)
+FLEET_SYNC: klock: warning: could not set maintenance.pack-refs.enabled=false: error: could not lock config file .git/config: File exists
+--- key in klock .git/config: <unset>

@@ -1,0 +1,46 @@
+### C1 non-dsh config carrier, pane holds a numbered entry and an operator parameter row; launched twice (relaunch)
+  first launch mode=config
+  second launch mode=config
+    env GIT_CONFIG_COUNT=2
+    env GIT_CONFIG_KEY_0=core.pane
+    env GIT_CONFIG_KEY_1=maintenance.pack-refs.enabled
+    env GIT_CONFIG_VALUE_0=x
+    env GIT_CONFIG_VALUE_1=false
+    GIT_CONFIG_PARAMETERS has maintenance row: no
+    git resolves maintenance.pack-refs.enabled=false user.name=Operator
+    numbered maintenance entries=2 total, 1 maintenance
+    worker commit ok; hooks listed: fm-strip fm-scan-commit 
+
+### C2 non-dsh legacy carrier (unlisted harness)
+  mode=legacy
+    env GIT_CONFIG_COUNT=3
+    env GIT_CONFIG_KEY_0=core.pane
+    env GIT_CONFIG_KEY_1=maintenance.pack-refs.enabled
+    env GIT_CONFIG_KEY_2=core.hooksPath
+    env GIT_CONFIG_VALUE_0=x
+    env GIT_CONFIG_VALUE_1=false
+    env GIT_CONFIG_VALUE_2=/tmp/fm-live-carrier.LQWTZX/hooks
+    GIT_CONFIG_PARAMETERS has maintenance row: no
+    git resolves maintenance.pack-refs.enabled=false user.name=
+    numbered maintenance entries=3 total, 1 maintenance
+    core.hooksPath=/tmp/fm-live-carrier.LQWTZX/hooks
+
+### C3 dsh: outer then inner selection, then the dsh subprocess scrub (drops every *KEY*|*PASSWORD*|*SECRET*|*TOKEN*|DSH_* name)
+  before launch, git resolves user.name=Operator (parameter row outranks the numbered entry)
+  after launch mode=config
+    GIT_CONFIG_PARAMETERS has maintenance row: yes
+    git resolves maintenance.pack-refs.enabled=false user.name=Operator
+    numbered maintenance entries=0 total, 0 maintenance
+    core.pane via parameters=it's
+  after the dsh scrub:
+    GIT_CONFIG_PARAMETERS has maintenance row: yes
+    git resolves maintenance.pack-refs.enabled=false user.name=Operator
+    numbered maintenance entries=0 total, 0 maintenance
+    worker commit ok under the scrub; commit-msg hooks: fm-strip fm-scan-commit 
+
+### C4 adversarial: the same scrub applied to a non-dsh numbered carrier breaks git (why dsh must not use numbered entries)
+    git status rc=128 output: error: missing config key GIT_CONFIG_KEY_0
+fatal: unable to parse command-line config
+
+### C5 dsh with a pane git lacking config hooks refuses (no legacy fallback)
+    refused: fm-spawn: this pane's git has no config-based hooks, and dsh drops every numbered GIT_CONFIG_KEY_n entry from its tools (its credential-name scrub), so the legacy carrier cannot reach a dsh worker; refusing to launch a worker without the task Git hooks
