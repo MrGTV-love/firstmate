@@ -1,0 +1,31 @@
+== 1. delivery-mode guard ==
+  faf=001.msg ordinary=002.msg faf-again=001.msg ordinary-again=002.msg
+PASS ordinary steer does not collapse onto fire-and-forget record
+PASS fire-and-forget resend dedups onto its own record
+PASS ordinary resend dedups onto ordinary record
+== 2. exact bytes, not first line ==
+  e=003.msg f=004.msg g=005.msg h=003.msg
+PASS same first line, different tail or trailing newline => new record; exact repeat => same
+  empty=006.msg empty-again=006.msg leading-newline=007.msg
+PASS empty text (fallback path) dedups exactly
+== 3. acknowledged record in handled/ still dedups ==
+  -> handled/003.msg
+PASS dedup returns handled/ path after ack
+== 4. NUL-byte body ==
+  0000000    a   b  \0   c   d                                            
+  0000005
+PASS external fm_task_inbox_body keeps NUL bytes via cat fallback
+PASS idempotent dedup skips NUL record (no false match on 'ab')
+== 5. is_fire_and_forget handled/ twin ==
+PASS moved record read through handled/ twin (rc 0)
+FAIL missing rc=1
+PASS ordinary record => rc 1
+== 6. next_seq stem parsing ==
+  next_seq=101
+PASS leading zeros read as base 10 (0008, 0099), non-numeric skipped, max across handled/
+== 7. live ack race: worker moves records to handled/ while resends run ==
+awk: can't open file /tmp/fm-live-dedup/e-base/state/race.inbox/022.msg
+ source line number 5
+  records=42 (expect 42: 1 faf + 40 filler + 1 ordinary + 0 dup) mismatches=0
+PASS no duplicate or collapsed record under 120 racing resends
+FAILS=1

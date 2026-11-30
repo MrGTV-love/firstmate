@@ -1,0 +1,13 @@
+code-root=/tmp/fm-live-dedup/base handled-records=1600 budget=30s
+ordinary-steer               rc=1   secs=41.46
+    stderr: WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+    stderr: error: steer to remote secondmate rsm is unconfirmed (the remote transport did not complete within its 30s budget; remote completion unknown). Only the correlation-reusing resend below is idempotent and lands on the same remote inbox record:
+    stderr: FM_HOME=/tmp/fm-live-dedup/w-base/home FM_PENDING_REPLY_EXISTING_CORR=7edf04855b0e9c57 /tmp/fm-live-dedup/base/bin/fm-send.sh rsm --answers-none -- please\ rename\ the\ metric
+faf-first-send               rc=3   secs=35.02
+    stderr: WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+    stderr: error: fire-and-forget steer to remote secondmate rsm is unconfirmed (delivery-id=ddddeeeeffff0000); retry only with the same delivery id
+faf-same-id-resend           rc=3   secs=35.81
+    stderr: WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+    stderr: error: fire-and-forget steer to remote secondmate rsm is unconfirmed (delivery-id=ddddeeeeffff0000); retry only with the same delivery id
+unhandled records now in inbox root:
+leftover temp/lock files: 8

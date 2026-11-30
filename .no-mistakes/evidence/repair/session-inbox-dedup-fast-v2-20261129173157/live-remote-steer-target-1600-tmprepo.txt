@@ -1,0 +1,8 @@
+code-root=/tmp/fm-live-dedup/target handled-records=1600 budget=30s
+ordinary-steer               rc=0   secs=5.17
+faf-first-send               rc=0   secs=6.85
+faf-same-id-resend           rc=0   secs=4.55
+unhandled records now in inbox root:
+  1601.msg
+  1602.msg
+leftover temp/lock files: 0

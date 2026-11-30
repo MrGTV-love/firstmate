@@ -1,0 +1,8 @@
+code-root=/Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8PNY26NSM6JS9FDBN89MTP2 handled-records=1600 budget=30s
+ordinary-steer               rc=0   secs=9.91
+faf-first-send               rc=0   secs=6.53
+faf-same-id-resend           rc=0   secs=7.35
+unhandled records now in inbox root:
+  1601.msg
+  1602.msg
+leftover temp/lock files: 0

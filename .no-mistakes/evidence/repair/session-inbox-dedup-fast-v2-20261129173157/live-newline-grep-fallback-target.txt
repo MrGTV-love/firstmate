@@ -1,0 +1,4 @@
+newline-path: first=001.msg again=001.msg after-ack=handled/001.msg
+PASS newline-containing state path dedups (root and handled/)
+grep-error fallback: resend=handled/001.msg new=002.msg
+PASS grep exit 2 falls back to full scan: resend still dedups, new text gets next seq

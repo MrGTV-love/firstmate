@@ -1,0 +1,8 @@
+ok - inbox dedup: external launches stay bounded at 50 vs 1600 handled records (18 vs 21) and find deep handled matches
+ok - inbox dedup: external launches stay bounded on 1600 shared-first-line collisions, empty text, and NUL records
+ok - inbox dedup: exact byte-and-mode outcomes hold across special first lines, odd byte shapes, twins, and symlinks
+ok - inbox dedup: concurrent ack moves, nested directories, and newline state paths preserve exact dedup
+ok - inbox dedup: next_seq and plain write launch constant processes across 50 vs 1600 records
+ok - fm-send remote: steer and same-id resend land within default budget behind 1600 handled records sharing its first line
+all fm-task-inbox-dedup tests passed
+bash tests/fm-task-inbox-dedup.test.sh  8.32s user 18.40s system 51% cpu 51.984 total
