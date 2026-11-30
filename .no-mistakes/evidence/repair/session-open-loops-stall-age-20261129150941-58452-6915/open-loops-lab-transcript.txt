@@ -1,0 +1,63 @@
+== S1 regression: run-step ship, 2h-old paused declaration, executing run with fresh activity
+  store sidecars: -wal size=1458512 -shm exists=True
+  [target] complete=True degraded=[] stalled_worker(ship-a)=none
+  [base] complete=True degraded=[] stalled_worker(ship-a)=none
+  => PASS: S1 target clears false stall (got (True, False), want (True, False))
+
+  => PASS: S1 base (same-path registration) also clears (got (True, False), want (True, False))
+
+== S1p real fleet shape: task project is the primary checkout; run registered at the pool base the worktree belongs to
+  [target] complete=True degraded=[] stalled_worker(ship-a)=none
+  [base] complete=True degraded=[] stalled_worker(ship-a)={"evidence": "paused [at=1796054248]: waiting on no-mistakes review fix round; last progress at 1796054248; declaration at 1796054248", "age_seconds": 7206}
+  => PASS: S1p target clears false stall (got (True, False), want (True, False))
+
+  => PASS: S1p base reproduces false stall (got (True, True), want (True, True))
+
+== S2 genuine stall: same task, executing run but activity 2h old
+  [target] complete=True degraded=[] stalled_worker(ship-a)={"evidence": "pipeline step review; step started at 1796054258; last progress at 1796056058; declaration at 1796054258", "age_seconds": 5400}
+  => PASS: S2 genuine stall still flagged (got (True, True), want (True, True))
+
+== S3 terminal run cannot suppress: run status=failed with fresh activity
+  [target] complete=True degraded=[] stalled_worker(ship-a)={"evidence": "paused [at=1796054258]: waiting on no-mistakes review fix round; last progress at 1796050635; declaration at 1796054258", "age_seconds": 10827}
+  => PASS: S3 terminal run keeps stall (got (True, True), want (True, True))
+
+  [base] complete=True degraded=[] stalled_worker(ship-a)=none
+  => PASS: S3 base: terminal run masks stall (old bug) (got (True, False), want (True, False))
+
+== S3b two executing runs on the branch (ambiguous owner) cannot suppress
+  [target] complete=True degraded=[] stalled_worker(ship-a)={"evidence": "paused [at=1796054258]: waiting on no-mistakes review fix round; last progress at 1796050635; declaration at 1796054258", "age_seconds": 10840}
+  => PASS: S3b ambiguous executing runs keep stall (got (True, True), want (True, True))
+
+== S4 scout on same worktree/branch never borrows a fresh ship run
+  [target] complete=True degraded=[] stalled_worker(scout-a)={"evidence": "paused [at=1796054281]: waiting on no-mistakes review fix round; last progress at 1796054281; declaration at 1796054281", "age_seconds": 7200}
+  => PASS: S4 scout keeps stall (got (True, True), want (True, True))
+
+  [base] complete=True degraded=[] stalled_worker(scout-a)=none
+  => PASS: S4 base: scout borrows ship run (old bug) (got (True, False), want (True, False))
+
+   (control) scout with FRESH status mtime returns early, no stall
+  [target] complete=True degraded=[] stalled_worker(scout-a)=none
+  => PASS: S4b fresh scout status not stalled (got (True, False), want (True, False))
+
+== S5 pane-source ship: compatible head clears, incompatible head keeps
+  [target] complete=True degraded=[] stalled_worker(ship-p)=none
+  => PASS: S5a pane ship with matching head cleared (got (True, False), want (True, False))
+
+  [target] complete=True degraded=[] stalled_worker(ship-p)={"evidence": "paused [at=1796054291]: waiting on no-mistakes review fix round; last progress at 1796054291; declaration at 1796054291", "age_seconds": 7207}
+  => PASS: S5b pane ship with non-descendant head keeps stall (got (True, True), want (True, True))
+
+== S6 detached-HEAD worktree attributes no run even with branch= metadata
+  [target] complete=True degraded=[] stalled_worker(ship-p)={"evidence": "paused [at=1796054291]: waiting on no-mistakes review fix round; last progress at 1796054291; declaration at 1796054291", "age_seconds": 7211}
+  => PASS: S6 detached worktree keeps stall (got (True, True), want (True, True))
+
+  [base] complete=True degraded=[] stalled_worker(ship-p)=none
+  => PASS: S6 base: detached worktree borrows run (old bug) (got (True, False), want (True, False))
+
+  [target] complete=True degraded=[] stalled_worker(ship-p)=none
+  => PASS: S6b re-attached worktree cleared again (got (True, False), want (True, False))
+
+== S7 no local state.sqlite: bounded real `no-mistakes axi status` fallback, no active run
+  [target] complete=True degraded=[] stalled_worker(ship-a)={"evidence": "paused [at=1796054315]: waiting on no-mistakes review fix round; last progress at 1796050708; declaration at 1796054315", "age_seconds": 10807}
+  => PASS: S7 no store and no active run keeps stall, report complete (got (True, True), want (True, True))
+
+SUMMARY: {"S1 target clears false stall": true, "S1 base (same-path registration) also clears": true, "S1p target clears false stall": true, "S1p base reproduces false stall": true, "S2 genuine stall still flagged": true, "S3 terminal run keeps stall": true, "S3 base: terminal run masks stall (old bug)": true, "S3b ambiguous executing runs keep stall": true, "S4 scout keeps stall": true, "S4 base: scout borrows ship run (old bug)": true, "S4b fresh scout status not stalled": true, "S5a pane ship with matching head cleared": true, "S5b pane ship with non-descendant head keeps stall": true, "S6 detached worktree keeps stall": true, "S6 base: detached worktree borrows run (old bug)": true, "S6b re-attached worktree cleared again": true, "S7 no store and no active run keeps stall, report complete": true}
