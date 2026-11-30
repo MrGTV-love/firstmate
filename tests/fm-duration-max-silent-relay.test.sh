@@ -588,42 +588,64 @@ emfile_res = subprocess.run(
 assert emfile_res.returncode != 0, (emfile_res.returncode, emfile_res.stdout, emfile_res.stderr)
 assert not any(r.get('key') == 'relay.emfile' and r.get('exit') == 0 for r in rows()), rows()
 
-# Failed SinkPump second-fork handshake fails closed immediately without losing output or falling back to blocking writes.
-fork_fail_wrapper = tmp / 'fork-fail-wrapper.py'
-fork_fail_wrapper.write_text(
-    'import errno, importlib.util, os, sys\n'
-    'orig_fork = os.fork\n'
-    'depth = [0]\n'
-    'def fail_second_fork():\n'
-    '    depth[0] += 1\n'
-    '    if depth[0] == 2:\n'
-    '        raise OSError(errno.EAGAIN, "Resource temporarily unavailable")\n'
-    '    pid = orig_fork()\n'
-    '    if pid == 0:\n'
-    '        depth[0] = 1\n'
-    '    return pid\n'
-    'os.fork = fail_second_fork\n'
-    'spec = importlib.util.spec_from_file_location("fm_duration", sys.argv[1])\n'
-    'module = importlib.util.module_from_spec(spec)\n'
-    'sys.modules["fm_duration"] = module\n'
-    'spec.loader.exec_module(module)\n'
-    'sys.argv = sys.argv[1:]\n'
-    'sys.exit(module.main())\n'
+# Failed SinkPump second-fork handshake through real __main__ CLI fails closed promptly even on stalled regular-file stdout or full unread socketpairs.
+site_dir = tmp / 'site-hooks'
+site_dir.mkdir()
+(site_dir / 'sitecustomize.py').write_text(
+    'import errno, os, time\n'
+    'if os.environ.pop("FM_TEST_SITE_ACTIVE", None) == "1":\n'
+    '    if os.environ.get("FM_TEST_FAIL_SECOND_FORK") == "1":\n'
+    '        orig_fork = os.fork\n'
+    '        depth = [0]\n'
+    '        def fail_second_fork():\n'
+    '            depth[0] += 1\n'
+    '            if depth[0] == 2:\n'
+    '                raise OSError(errno.EAGAIN, "Resource temporarily unavailable")\n'
+    '            pid = orig_fork()\n'
+    '            if pid == 0:\n'
+    '                depth[0] = 1\n'
+    '            return pid\n'
+    '        os.fork = fail_second_fork\n'
+    '    if os.environ.get("FM_TEST_STALL_STDOUT_WRITE") == "1":\n'
+    '        orig_write = os.write\n'
+    '        def stall_stdout(fd, data):\n'
+    '            if fd == 1:\n'
+    '                time.sleep(30)\n'
+    '            return orig_write(fd, data)\n'
+    '        os.write = stall_stdout\n'
 )
-ff_r, ff_w = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
-try:
-    ff_r.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
-    ff_w.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)
-    ff_res = subprocess.run(
-        [sys.executable, str(fork_fail_wrapper), str(helper), 'run', '--max-silent-seconds', '1.0', 'pump.handshake.fail', '--',
-         sys.executable, '-c', 'import os; os.write(1, b"X" * 32768)'],
-        env=dict(env, FM_DURATION_NO_PROGRESS_SECS='10', FM_DURATION_ABSOLUTE_SECS='60'),
-        cwd=workrepo, stdout=ff_w, stderr=subprocess.PIPE, timeout=8,
+hook_py_path = f'{site_dir}{os.pathsep}{env["PYTHONPATH"]}' if env.get('PYTHONPATH') else str(site_dir)
+with open(tmp / 'cli-stall.out', 'wb') as cli_out_fh:
+    begun = time.monotonic()
+    ff_reg = subprocess.run(
+        [sys.executable, str(helper), 'run', '--max-silent-seconds', '1.0', 'pump.handshake.reg.stall', '--', 'true'],
+        env=dict(env, PYTHONPATH=hook_py_path, FM_TEST_SITE_ACTIVE='1', FM_TEST_FAIL_SECOND_FORK='1', FM_TEST_STALL_STDOUT_WRITE='1'),
+        cwd=workrepo, stdout=cli_out_fh, stderr=subprocess.PIPE, timeout=6,
     )
-    assert ff_res.returncode != 0, (ff_res.returncode, ff_res.stderr)
-    assert not any(r.get('key') == 'pump.handshake.fail' and r.get('exit') == 0 for r in rows()), rows()
+    assert ff_reg.returncode != 0 and (time.monotonic() - begun) < 2.5 and b'error:' in ff_reg.stderr, (ff_reg.returncode, ff_reg.stderr)
+
+ff_r, ff_w = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+fe_r, fe_w = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+try:
+    for s_a, s_b in ((ff_r, ff_w), (fe_r, fe_w)):
+        s_a.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+        s_b.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)
+        s_b.setblocking(False)
+        with contextlib.suppress(BlockingIOError):
+            while True:
+                s_b.send(b'f' * 4096)
+        s_b.setblocking(True)
+    begun = time.monotonic()
+    ff_res = subprocess.run(
+        [sys.executable, str(helper), 'run', '--max-silent-seconds', '1.0', 'pump.handshake.fail', '--',
+         sys.executable, '-c', 'import os; os.write(1, b"X" * 32768)'],
+        env=dict(env, PYTHONPATH=hook_py_path, FM_TEST_SITE_ACTIVE='1', FM_TEST_FAIL_SECOND_FORK='1'),
+        cwd=workrepo, stdout=ff_w, stderr=fe_w, timeout=6,
+    )
+    assert ff_res.returncode != 0 and (time.monotonic() - begun) < 2.5, ff_res.returncode
+    assert not any(r.get('key') in ('pump.handshake.fail', 'pump.handshake.reg.stall') and r.get('exit') == 0 for r in rows()), rows()
 finally:
-    for sock in (ff_r, ff_w):
+    for sock in (ff_r, ff_w, fe_r, fe_w):
         with contextlib.suppress(OSError):
             sock.close()
 

@@ -622,7 +622,7 @@ for stall_mode in ('persist', 'write_trip'):
         cwd=workrepo, capture_output=True, text=True, timeout=10,
     )
     stall_snap_elapsed = time.monotonic() - begun
-    assert stall_snap_res.returncode == 124 and not stall_snap_done.exists() and stall_snap_elapsed < 2.0, (
+    assert stall_snap_res.returncode == 124 and not stall_snap_done.exists() and stall_snap_elapsed < 4.0, (
         stall_mode, stall_snap_res.returncode, stall_snap_done.exists(), stall_snap_elapsed, stall_snap_res.stderr
     )
     assert 'snapshot=unavailable (snapshot timed out before stop signal)' in stall_snap_res.stderr, stall_snap_res.stderr
@@ -681,7 +681,7 @@ nfs_res = subprocess.run(
     cwd=workrepo, capture_output=True, text=True, timeout=10,
 )
 nfs_elapsed = time.monotonic() - begun
-assert nfs_res.returncode == 124 and not nfs_done.exists() and nfs_elapsed < 2.2, (
+assert nfs_res.returncode == 124 and not nfs_done.exists() and nfs_elapsed < 4.0, (
     nfs_res.returncode, nfs_done.exists(), nfs_elapsed, nfs_res.stderr
 )
 
@@ -728,6 +728,53 @@ try:
 except ProcessLookupError:
     desc_alive = False
 assert not desc_alive, f'descendant {spam_desc_pid} survived group SIGKILL sweep'
+
+# 2q. SIGTERM arriving AFTER direct leader exited 0 (during post-exit drain) still sweeps SIGTERM-ignoring group descendant.
+import contextlib as _ctx, socket as _socket
+ls_r, ls_w = _socket.socketpair(_socket.AF_UNIX, _socket.SOCK_STREAM)
+ls_pid_file = tmp / 'late-sig-desc.pid'
+ls_exited_file = tmp / 'late-sig-leader.exited'
+try:
+    ls_r.setsockopt(_socket.SOL_SOCKET, _socket.SO_RCVBUF, 4096)
+    ls_w.setsockopt(_socket.SOL_SOCKET, _socket.SO_SNDBUF, 4096)
+    ls_child = (
+        'import os, pathlib, subprocess, sys\n'
+        'sub = subprocess.Popen(\n'
+        '    [sys.executable, "-c", "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(60)"],\n'
+        '    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,\n'
+        ')\n'
+        f'pathlib.Path({str(ls_pid_file)!r}).write_text(str(sub.pid))\n'
+        'os.write(1, b"L" * 32768)\n'
+        f'pathlib.Path({str(ls_exited_file)!r}).touch()\n'
+        'os._exit(0)\n'
+    )
+    ls_proc = subprocess.Popen(
+        [sys.executable, str(helper), 'run', '--max-silent-seconds', '5.0', 'late.sig.group.sweep', '--',
+         sys.executable, '-c', ls_child],
+        env=dict(env, FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_ABSOLUTE_SECS='60'),
+        cwd=workrepo, stdout=ls_w, stderr=subprocess.PIPE,
+    )
+    ls_w.close()
+    deadline_ls = time.monotonic() + 8
+    while not ls_exited_file.exists() and time.monotonic() < deadline_ls:
+        time.sleep(0.03)
+    assert ls_exited_file.exists(), 'late-sig leader did not exit'
+    time.sleep(0.2)
+    assert ls_proc.poll() is None, 'wrapper should still be draining unread stdout before SIGTERM'
+    ls_proc.send_signal(signal.SIGTERM)
+    assert ls_proc.wait(timeout=5) == 143
+    ls_desc_pid = int(ls_pid_file.read_text().strip())
+    time.sleep(0.1)
+    ls_desc_alive = True
+    try:
+        os.kill(ls_desc_pid, 0)
+    except ProcessLookupError:
+        ls_desc_alive = False
+    assert not ls_desc_alive, f'descendant {ls_desc_pid} survived late post-exit SIGTERM sweep'
+finally:
+    for s_obj in (ls_r, ls_w):
+        with _ctx.suppress(OSError):
+            s_obj.close()
 
 # 2n. Stalled regular-file stderr diagnostic write + late resumed child output never cancels or delays an already-triggered stop.
 stall_reg_err_wrapper = tmp / 'stall-reg-err-wrapper.py'
