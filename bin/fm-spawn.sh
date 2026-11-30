@@ -987,7 +987,9 @@
 # reach the worker by default; an allowlist file instead governs which reach
 # it, and bin/fm-worker-env.py keeps GIT_CONFIG_PARAMETERS and FM_GIT_HOOK_ROWS
 # together or not at all. The launch refuses to start the worker when git does
-# not resolve on the pane PATH, GIT_CONFIG_COUNT is not a number,
+# not resolve on the pane PATH, GIT_CONFIG_COUNT is not a number, a numbered
+# GIT_CONFIG_KEY_n/GIT_CONFIG_VALUE_n pair below it is incomplete (the filtered
+# launch shell instead skips a slot whose key and value env -i both dropped),
 # GIT_CONFIG_PARAMETERS is malformed, or the git honours neither carrier; the
 # refusing shell records its reason in the task temp root and fm-spawn fails
 # the spawn on it before typing anything more into the endpoint. A harness
@@ -9329,6 +9331,8 @@ esac
 # tools fails. Its launch therefore carries the hook rows, the maintenance key
 # and every numbered pane entry in GIT_CONFIG_PARAMETERS and leaves no numbered
 # entry (see fm_launch_git_hooks); a pane git without config hooks refuses.
+# The moved entries go ahead of the pane's existing rows, because git reads
+# numbered entries before GIT_CONFIG_PARAMETERS and the later value wins.
 # A raw launch is named by the basename of its executable, so a raw dsh or dsh-tui command gets the
 # same carrier; a path or argument that merely contains dsh does not.
 GIT_HOOKS_DSH=
