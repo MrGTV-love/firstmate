@@ -921,6 +921,68 @@ bad = subprocess.run(
     env=env, cwd=workrepo, capture_output=True, text=True, timeout=15,
 )
 assert bad.returncode == 2, (bad.returncode, bad.stderr)
+
+# 7. signal_group() and default-mode blocked downstream writes never reap an exited leader early via child.poll().
+import importlib.util  # noqa: E402
+spec_mod = importlib.util.spec_from_file_location('fm_dur_unit', helper)
+dur_mod = importlib.util.module_from_spec(spec_mod)
+spec_mod.loader.exec_module(dur_mod)
+z_child = subprocess.Popen([sys.executable, '-c', 'import sys; sys.exit(7)'], start_new_session=True)
+end_z = time.monotonic() + 5
+while dur_mod._waitid_exited_info(z_child.pid) is None and time.monotonic() < end_z:
+    time.sleep(0.02)
+assert z_child.returncode is None
+dur_mod.signal_group(z_child, signal.SIGTERM)
+dur_mod.signal_group(z_child, signal.SIGKILL)
+assert z_child.returncode is None, 'signal_group reaped exited child early'
+assert dur_mod.child_exit_code_unreaped(z_child) == 7 and z_child.returncode is None
+assert z_child.wait() == 7
+
+def_r, def_w = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+def_exited = tmp / 'def-leader.exited'
+reap_early = tmp / 'def-leader.early-reap'
+def_wrap = tmp / 'def-noreap-wrap.py'
+def_wrap.write_text(
+    'import importlib.util, pathlib, subprocess, sys\n'
+    'orig_poll = subprocess.Popen.poll\n'
+    f'bad_p = pathlib.Path({str(reap_early)!r})\n'
+    'def bad_poll(self, *a, **kw):\n'
+    '    if list(getattr(self, "args", ()))[:1] == [sys.executable]:\n'
+    '        bad_p.touch()\n'
+    '    return orig_poll(self, *a, **kw)\n'
+    'subprocess.Popen.poll = bad_poll\n'
+    'spec = importlib.util.spec_from_file_location("fm_duration", sys.argv[1])\n'
+    'mod = importlib.util.module_from_spec(spec)\n'
+    'sys.modules["fm_duration"] = mod\n'
+    'spec.loader.exec_module(mod)\n'
+    'sys.argv = sys.argv[1:]\n'
+    'sys.exit(mod.main())\n'
+)
+try:
+    def_r.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+    def_w.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)
+    def_proc = subprocess.Popen(
+        [sys.executable, str(def_wrap), str(helper), 'run', 'def.blocked.noreap', '--',
+         sys.executable, '-c', f'import os, pathlib; os.write(1, b"D" * 49152); pathlib.Path({str(def_exited)!r}).touch()'],
+        env=dict(env, FM_DURATION_NO_PROGRESS_SECS='30', FM_DURATION_ABSOLUTE_SECS='60'),
+        cwd=workrepo, stdout=def_w, stderr=subprocess.PIPE,
+    )
+    def_w.close()
+    end_d = time.monotonic() + 8
+    while not def_exited.exists() and time.monotonic() < end_d:
+        time.sleep(0.03)
+    assert def_exited.exists()
+    time.sleep(0.15)
+    def_proc.send_signal(signal.SIGTERM)
+    def_r.settimeout(5)
+    while def_r.recv(65536):
+        pass
+    assert def_proc.wait(timeout=8) == 143
+    assert not reap_early.exists(), 'default-mode run called Popen.poll() and reaped child early'
+finally:
+    for s in (def_r, def_w):
+        with contextlib.suppress(OSError):
+            s.close()
 PY
 
 pass "fm-duration run --max-silent-seconds handles silence, cleanup, pre-signal snapshots, and slow samplers without touching keep-going"

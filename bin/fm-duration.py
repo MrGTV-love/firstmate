@@ -999,13 +999,22 @@ class SinkPump:
         with self.lock:
             return self._feeder_thread is not None and not self.feeder_closed and self.error is None and not self.stat_eof
 
-    def close_parent_handles(self):
+    def has_queued_feeder_bytes(self):
+        with self.lock:
+            return (bool(self.in_q) or self.feeder_writing) and self.error is None and not self.stat_eof
+
+    def close_parent_handles(self, feeder_timeout=None):
         with self.lock:
             self.parent_closing_stat = True
             self.feeder_done = True
             self.cond.notify_all()
         if self._feeder_thread is not None:
-            self._feeder_thread.join()
+            self._feeder_thread.join(timeout=feeder_timeout)
+            if self._feeder_thread.is_alive():
+                with self.lock:
+                    self.abandon_feeder = True
+                    self.cond.notify_all()
+                self._feeder_thread.join(timeout=PROGRESS_REPORT_AFTER / 240)
         self._close_data_w()
         with self.lock:
             s_r = self.stat_r
@@ -1130,36 +1139,60 @@ def write_cli_error_bounded(stream, text, budget):
             return False
         if not regular:
             end_at = time.monotonic() + budget
-            nonblocking = False
+            was_blocking = None
+            currently_nonblocking = False
             with contextlib.suppress(OSError):
-                nonblocking = not os.get_blocking(fd)
-            mv = memoryview(raw)
-            while mv:
-                rem = end_at - time.monotonic()
-                if rem <= 0:
-                    return False
-                if not nonblocking and poll_fd_writable(fd, rem) != 'ready':
-                    return False
+                was_blocking = os.get_blocking(fd)
+                if was_blocking:
+                    os.set_blocking(fd, False)
+                currently_nonblocking = not os.get_blocking(fd)
+            try:
+                mv = memoryview(raw)
+                while mv:
+                    rem = end_at - time.monotonic()
+                    if rem <= 0:
+                        return False
+                    if not currently_nonblocking and poll_fd_writable(fd, rem) != 'ready':
+                        return False
+                    try:
+                        n = os.write(fd, mv[:512])
+                    except InterruptedError:
+                        continue
+                    except BlockingIOError:
+                        rem2 = end_at - time.monotonic()
+                        if rem2 <= 0:
+                            return False
+                        st = poll_fd_writable(fd, rem2)
+                        if st == 'closed':
+                            return False
+                        if st == 'ready':
+                            time.sleep(min(PROGRESS_REPORT_AFTER / 60000, rem2))
+                        continue
+                    except (BrokenPipeError, OSError, ValueError):
+                        return False
+                    if n <= 0:
+                        return False
+                    mv = mv[n:]
+                return True
+            finally:
+                if was_blocking:
+                    with contextlib.suppress(OSError):
+                        os.set_blocking(fd, True)
+
+        def write_regular_direct():
+            mv_fb = memoryview(raw)
+            while mv_fb:
                 try:
-                    n = os.write(fd, mv[:512])
+                    n = os.write(fd, mv_fb[:65536])
                 except InterruptedError:
                     continue
-                except BlockingIOError:
-                    rem2 = end_at - time.monotonic()
-                    if rem2 <= 0:
-                        return False
-                    st = poll_fd_writable(fd, rem2)
-                    if st == 'closed':
-                        return False
-                    if st == 'ready':
-                        time.sleep(min(PROGRESS_REPORT_AFTER / 60000, rem2))
-                    continue
-                except (BrokenPipeError, OSError, ValueError):
+                except OSError:
                     return False
                 if n <= 0:
                     return False
-                mv = mv[n:]
+                mv_fb = mv_fb[n:]
             return True
+
         ack_r = ack_w = None
         try:
             ack_r, ack_w = os.pipe()
@@ -1170,13 +1203,16 @@ def write_cli_error_bounded(stream, text, budget):
                 if c_fd is not None:
                     with contextlib.suppress(OSError):
                         os.close(c_fd)
-            return False
+            return write_regular_direct()
         if pid1 == 0:
             try:
                 with contextlib.suppress(OSError):
                     os.close(ack_r)
                 os.setsid()
-                pid2 = os.fork()
+                try:
+                    pid2 = os.fork()
+                except OSError:
+                    os._exit(2)
                 if pid2 > 0:
                     for c_fd in (ack_w, fd):
                         with contextlib.suppress(OSError):
@@ -1222,6 +1258,8 @@ def write_cli_error_bounded(stream, text, budget):
                     break
                 except InterruptedError:
                     continue
+            if os.WIFEXITED(st_code) and os.WEXITSTATUS(st_code) == 2:
+                return write_regular_direct()
             if not (os.WIFEXITED(st_code) and os.WEXITSTATUS(st_code) == 0):
                 return False
             if not poll_fd_readable(ack_r, budget):
@@ -1430,9 +1468,14 @@ def observation(key, milliseconds, code, sample_id=None, calibration=True, load_
                 cpus=os.cpu_count() or 1, sample_id=sample_id, calibration=calibration, timed_out=timed_out)
 
 
-def record_many(entries):
+def record_many(entries, resolve_outcome=None):
     entries = [e for e in entries if os.environ.get('FM_DURATION_MANAGED_KEY') != e['key']]
     with ledger() as (handle, rows):
+        if resolve_outcome is not None:
+            resolved_code, resolved_timed_out = resolve_outcome()
+            for entry in entries:
+                entry['code'] = resolved_code
+                entry['timed_out'] = resolved_timed_out
         for entry in entries:
             sample_id = entry.get('sample_id')
             if not sample_id or not any(r.get('host') == HOST and r.get('sample_id') == sample_id for r in rows):
@@ -1442,9 +1485,12 @@ def record_many(entries):
             own_timeout(entry['key'], entry['milliseconds'], entry.get('sample_id'))
 
 
-def record(key, milliseconds, code, sample_id=None, calibration=True, load_start=None, timed_out=False):
-    record_many([dict(key=key, milliseconds=milliseconds, code=code, sample_id=sample_id,
-                      calibration=calibration, load_start=load_start, load_end=load_now(), timed_out=timed_out)])
+def record(key, milliseconds, code, sample_id=None, calibration=True, load_start=None, timed_out=False, resolve_outcome=None):
+    record_many(
+        [dict(key=key, milliseconds=milliseconds, code=code, sample_id=sample_id,
+              calibration=calibration, load_start=load_start, load_end=load_now(), timed_out=timed_out)],
+        resolve_outcome=resolve_outcome,
+    )
 
 
 def optional_load(value):
@@ -2414,19 +2460,96 @@ def progress_check(path, pid, inactivity, paths, while_alive=False):
     return 0
 
 
+def _waitid_exited_info(pid, nohang=True):
+    if not (hasattr(os, 'waitid') and hasattr(os, 'WNOWAIT')):
+        return None
+    flags = os.WEXITED | os.WNOWAIT | (os.WNOHANG if nohang else 0)
+    while True:
+        try:
+            return os.waitid(os.P_PID, pid, flags)
+        except InterruptedError:
+            continue
+
+
+def _child_exited_unreaped(child):
+    if child.returncode is not None:
+        return True
+    if hasattr(os, 'waitid') and hasattr(os, 'WNOWAIT'):
+        try:
+            return _waitid_exited_info(child.pid, nohang=True) is not None
+        except (ChildProcessError, OSError):
+            return child.poll() is not None
+    return child.poll() is not None
+
+
+def child_exit_code_unreaped(child):
+    if child.returncode is not None:
+        return 128 - child.returncode if child.returncode < 0 else child.returncode
+    if hasattr(os, 'waitid') and hasattr(os, 'WNOWAIT'):
+        try:
+            info = _waitid_exited_info(child.pid, nohang=False)
+        except (ChildProcessError, OSError):
+            info = None
+        if info is not None:
+            if info.si_code == os.CLD_EXITED:
+                return info.si_status
+            return 128 + info.si_status
+    rc = child.wait()
+    return 128 - rc if rc < 0 else rc
+
+
+def _darwin_pgid_all_exited(pgid):
+    if sys.platform != 'darwin':
+        return None
+    try:
+        import ctypes
+        if ctypes.sizeof(ctypes.c_void_p) != 8:
+            return None
+        libc = ctypes.CDLL(None, use_errno=True)
+        mib = (ctypes.c_int * 4)(1, 14, 2, int(pgid))  # CTL_KERN, KERN_PROC, KERN_PROC_PGRP, pgid
+        size = ctypes.c_size_t(0)
+        if libc.sysctl(mib, 4, None, ctypes.byref(size), None, 0):
+            return None
+        size.value = size.value * 2 + 648
+        buf = ctypes.create_string_buffer(size.value)
+        if libc.sysctl(mib, 4, buf, ctypes.byref(size), None, 0):
+            return None
+        raw = buf.raw[:size.value]
+        if len(raw) % 648 != 0:
+            return None
+        for off in range(0, len(raw), 648):
+            cpid = struct.unpack_from('i', raw, off + 40)[0]
+            if cpid <= 0:
+                continue
+            p_flag = struct.unpack_from('i', raw, off + 32)[0]
+            p_stat = raw[off + 36]
+            if p_stat != 5 and not (p_flag & 0x2000):  # SZOMB=5, P_WEXIT=0x2000
+                return False
+        return True
+    except Exception:
+        return None
+
+
 def signal_group(child, sig):
-    child.poll()  # Reap a completed leader before signalling its remaining group.
+    # Never reap child here: keeping an exited leader as an unreaped zombie via
+    # WNOWAIT until finally:'s child.wait() reserves child.pid against OS PID/PGID reuse.
     try:
         os.killpg(child.pid, sig)
     except ProcessLookupError:
         pass  # The owned group has already gone.
     except PermissionError:
         # Darwin answers a signal to a group whose members are all exiting
-        # with EPERM. Accept completion only after the leader is reaped AND
+        # with EPERM. Accept completion only after the leader has exited AND
         # the kernel inventory proves that every remaining group member is a
         # zombie or is exiting (flag E); neither can run again.
-        if child.poll() is None:
+        if not _child_exited_unreaped(child):
             raise
+        if getattr(subprocess.run, '__module__', None) == 'subprocess':
+            kernel_done = _darwin_pgid_all_exited(child.pid)
+            if kernel_done is True:
+                return
+            if kernel_done is False:
+                raise
         inventory, _ = proc_read(['ps', '-axo', 'pgid=,stat='], ['table', 'pgid,stat'])
         if inventory.returncode:
             raise
@@ -3216,8 +3339,8 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
 
     clean_pump_handoff = False
     group_swept_after_exit = False
-    child_group_retired = False
-    post_record_interrupted = []
+    handlers_restored = False
+    outcome_resolved = False
     child = None
     stream_sinks = ()
     streams = None
@@ -3239,6 +3362,13 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
     stop_state_lock = threading.Lock()
     guarded_signals = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
     saved_handlers = {}
+
+    def restore_signal_handlers():
+        nonlocal handlers_restored
+        if not handlers_restored:
+            for sig, prev_handler in saved_handlers.items():
+                signal.signal(sig, prev_handler)
+            handlers_restored = True
 
     def kill_active_ps():
         ps_aborted.set()
@@ -3296,10 +3426,6 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
                     p.raise_cap_for_stopping()
 
         def forward(sig, _frame):
-            if child_group_retired:
-                post_record_interrupted.append(sig)
-                notify_wake()
-                return
             interrupted.append(sig)
             if child is None:
                 notify_wake()
@@ -3354,6 +3480,8 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
             admission.close_guard_write()
         if interrupted:
             if len(interrupted) > 1:
+                if not stopping_since and not interrupted_since:
+                    interrupted_since.append(time.monotonic())
                 signal_group(child, signal.SIGKILL)
             elif not stopping_since and not interrupted_since:
                 interrupted_since.append(time.monotonic())
@@ -4008,7 +4136,7 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
                 else:
                     p.flush_feeder(PROGRESS_REPORT_AFTER / 60)
             flush_stop_at = (time.monotonic() + exit_stderr_flush_budget) if (expired or interrupted or killed) else None
-            while any(p.is_relay_busy() for p in pumps_by_fd.values()):
+            while any(p.is_relay_busy() or p.has_queued_feeder_bytes() for p in pumps_by_fd.values()):
                 if len(interrupted) > 1 or killed:
                     break
                 if first_sink_error() is not None and not expired and not interrupted:
@@ -4026,33 +4154,38 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
                         break
             sink_failure = first_sink_error()
             if sink_failure is not None and not expired and not interrupted:
-                if (stopping_since or interrupted_since) and not group_swept_after_exit:
-                    signal_group(child, signal.SIGKILL)
-                    group_swept_after_exit = True
-                child_group_retired = True
-                child.wait()
                 raise sink_failure
         if (stopping_since or interrupted_since) and not group_swept_after_exit:
             signal_group(child, signal.SIGKILL)
             group_swept_after_exit = True
-        child_group_retired = True
-        child.wait()
-        code = 124 if expired else child.returncode
-        if code < 0:
-            code = 128 - code
-        if interrupted:
-            code = 128 + interrupted[-1]
+        base_code = 124 if expired else child_exit_code_unreaped(child)
+        code = (128 + interrupted[-1]) if interrupted else base_code
+        timed_out = expired and not interrupted
+
+        def resolve_outcome():
+            nonlocal outcome_resolved, group_swept_after_exit, code, timed_out
+            if not outcome_resolved:
+                restore_signal_handlers()
+                if (stopping_since or interrupted_since) and not group_swept_after_exit:
+                    signal_group(child, signal.SIGKILL)
+                    group_swept_after_exit = True
+                code = (128 + interrupted[-1]) if interrupted else base_code
+                timed_out = expired and not interrupted
+                outcome_resolved = True
+            return code, timed_out
+
         if inactivity is not None:
             for p in pumps_by_fd.values():
                 p.finish_input(PROGRESS_REPORT_AFTER / 60)
-            clean_pump_handoff = len(interrupted) + len(post_record_interrupted) <= 1
+            code, _ = resolve_outcome()
+            clean_pump_handoff = len(interrupted) <= 1
             return code  # Read-only operational mode never writes timing/backlog records.
         duration_ms = round((time.monotonic() - started) * 1000)
         calibration = calibration_file is None or not calibration_file.exists() or calibration_file.read_text().strip() == '1'
-        timed_out = expired and not interrupted
         try:
-            record(key, duration_ms, code, occurrence_id, calibration, load_start, timed_out)
+            record(key, duration_ms, code, occurrence_id, calibration, load_start, timed_out, resolve_outcome=resolve_outcome)
         except (OSError, ValueError, RuntimeError) as error:
+            code, timed_out = resolve_outcome()
             scalar('recording_error', str(error), sys.stderr)
             # Absolute paths: the replay must derive this command's repo() from any directory.
             scalar('help', f'cd {shlex.quote(os.getcwd())} && python3 {shlex.quote(str(Path(__file__).resolve()))} record {shlex.quote(key)} {duration_ms} {code} --sample-id {occurrence_id}{"" if calibration else " --uncalibrated"}{"" if load_start is None else f" --load-start {load_start}"}{" --timed-out" if timed_out else ""}; command result preserved', sys.stderr)
@@ -4062,7 +4195,6 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
             err_end_at = time.monotonic() + exit_stderr_flush_budget
             while (
                 any(p.has_unflushed_bytes() for p in pumps_by_fd.values())
-                and not post_record_interrupted
                 and len(interrupted) <= 1
                 and time.monotonic() < err_end_at
             ):
@@ -4076,7 +4208,7 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
                             break
                     except (BlockingIOError, OSError):
                         break
-            clean_pump_handoff = len(interrupted) + len(post_record_interrupted) <= 1
+            clean_pump_handoff = len(interrupted) <= 1
         return code
     finally:
         done_event.set()
@@ -4091,13 +4223,14 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
         for rt in relay_threads:
             if rt.is_alive():
                 rt.join(timeout=exit_stderr_flush_budget)
-        for sig, prev_handler in saved_handlers.items():
-            signal.signal(sig, prev_handler)
+        restore_signal_handlers()
         _STDERR_WRITE_BUDGET = saved_stderr_budget
         _ACTIVE_STDERR_PUMP = saved_active_stderr_pump
+        stopped_run = bool(expired or interrupted or killed)
+        feeder_drain_cap = max(PROGRESS_REPORT_AFTER / 60, exit_stderr_flush_budget) if stopped_run else None
         for p in pumps_by_fd.values():
-            if clean_pump_handoff and len(interrupted) + len(post_record_interrupted) <= 1:
-                p.close_parent_handles()
+            if clean_pump_handoff and len(interrupted) <= 1:
+                p.close_parent_handles(feeder_timeout=feeder_drain_cap)
             else:
                 p.kill()
         for fd in (wake_r, wake_w):
@@ -4109,10 +4242,10 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
         for idx, (stream, _sink) in enumerate(stream_sinks):
             if not relay_threads or not relay_threads[idx].is_alive():
                 close_child_stream(stream)
-        if child is not None and not child_group_retired:
+        if child is not None:
             if child_running() or ((stopping_since or interrupted_since) and not group_swept_after_exit):
                 signal_group(child, signal.SIGKILL)
-            child_group_retired = True
+                group_swept_after_exit = True
             child.wait()
 
 
