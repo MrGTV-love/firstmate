@@ -408,11 +408,11 @@ pool_candidates() {
       "$ROOT/bin/fm-test-run.sh" --list-scheduled --proven-isolated
       ;;
     *:1)
-      "$ROOT/bin/fm-test-run.sh" --list --family "$POOL" \
+      "$ROOT/bin/fm-test-run.sh" --list --family "$POOL" --no-inherited \
         || die "--pool $POOL is not a known family (see bin/fm-test-run.sh --list-families)"
       ;;
     *)
-      "$ROOT/bin/fm-test-run.sh" --list-scheduled --family "$POOL" \
+      "$ROOT/bin/fm-test-run.sh" --list-scheduled --family "$POOL" --no-inherited \
         || die "--pool $POOL is not a known family (see bin/fm-test-run.sh --list-families)"
       ;;
   esac
