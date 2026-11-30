@@ -29,6 +29,18 @@ concurrency:
 # Timeout policy: docs/fm-test-portable-shards.md "Timeouts" owns the three
 # tiers and their rationale; tests/fm-ci-workflow.test.sh guards this workflow.
 # Each job comment identifies the tier implemented by its executable value.
+#
+# Owned Linux runner routing:
+# - Fast PR changed-file lanes (lint-pr, tests-pr-changed; 2 jobs) read
+#   vars.FM_LINUX_PR_RUNNER on same-repository pull requests so compact owned
+#   runner pools run ordinary PRs at zero queue depth, while fork PRs and unset
+#   variables fall back to ubuntu-latest.
+# - Sharded full-matrix Linux lanes (lint, tests-portable-*, tests-herdr) read
+#   vars.FM_LINUX_FULL_RUNNER on trusted events and default to 20-wide hosted
+#   ubuntu-latest when unset or on fork PRs.
+# - Fast control-plane/gate jobs and cpu-pass-concurrency (whose 10 ms sampler
+#   requires unthrottled VM vCPUs rather than Docker CFS --cpus quota windows)
+#   remain on ubuntu-latest.
 
 jobs:
   # Fast PR gate planner: records the exact tested merge tree once per PR run
@@ -137,7 +149,7 @@ jobs:
 
   lint-pr:
     name: Lint (PR changed)
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event.pull_request.head.repo.full_name == github.repository && vars.FM_LINUX_PR_RUNNER || 'ubuntu-latest' }}
     needs: [pr-plan]
     if: github.event_name == 'pull_request' && needs.pr-plan.outputs.run_full != 'true'
     # Normal tier (see the timeout policy above).
@@ -186,7 +198,7 @@ jobs:
 
   tests-pr-changed:
     name: Behavior tests (PR changed)
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event.pull_request.head.repo.full_name == github.repository && vars.FM_LINUX_PR_RUNNER || 'ubuntu-latest' }}
     needs: [pr-plan]
     if: github.event_name == 'pull_request' && needs.pr-plan.outputs.run_full != 'true'
     # Normal tier (see the timeout policy above).
@@ -242,7 +254,7 @@ jobs:
 
   lint:
     name: Lint ${{ matrix.partition }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.FM_LINUX_FULL_RUNNER || 'ubuntu-latest' }}
     needs: [pr-plan]
     if: >-
       !cancelled() && (
@@ -382,7 +394,7 @@ jobs:
   # set only. Composition owner: bin/fm-test-run.sh (docs/fm-test-portable-shards.md).
   tests-portable-parallel-1:
     name: Behavior portable parallel 1
-    runs-on: ubuntu-latest
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.FM_LINUX_FULL_RUNNER || 'ubuntu-latest' }}
     needs: [pr-plan]
     if: >-
       !cancelled() && (
@@ -440,7 +452,7 @@ jobs:
 
   tests-portable-parallel-2:
     name: Behavior portable parallel 2
-    runs-on: ubuntu-latest
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.FM_LINUX_FULL_RUNNER || 'ubuntu-latest' }}
     needs: [pr-plan]
     if: >-
       !cancelled() && (
@@ -488,7 +500,7 @@ jobs:
   # separate concurrent phases automatically.
   tests-portable-family-parallel:
     name: Behavior portable family-parallel ${{ matrix.shard }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.FM_LINUX_FULL_RUNNER || 'ubuntu-latest' }}
     needs: [pr-plan]
     if: >-
       !cancelled() && (
@@ -557,7 +569,7 @@ jobs:
   # machine: each shard is strictly serial in itself.
   tests-portable-serial:
     name: Behavior portable serial ${{ matrix.shard }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.FM_LINUX_FULL_RUNNER || 'ubuntu-latest' }}
     needs: [pr-plan]
     if: >-
       !cancelled() && (
@@ -632,12 +644,12 @@ jobs:
           if-no-files-found: warn
 
   # Required real-Herdr lane: pinned install, real-herdr-gated family in serial shards,
-  # hard-fail on missing Herdr or tasks-axi. Starts on Linux x86_64; if a genuine
+  # hard-fail on missing Herdr or tasks-axi. Starts on Linux (x86_64 or arm64); if a genuine
   # platform invariant fails (focus, cleanup, default-session tripwire), keep
   # the failure evidence and move the job to macOS rather than skip assertions.
   tests-herdr:
     name: Behavior tests (Herdr ${{ matrix.shard }})
-    runs-on: ubuntu-latest
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.FM_LINUX_FULL_RUNNER || 'ubuntu-latest' }}
     needs: [pr-plan]
     if: >-
       !cancelled() && (
