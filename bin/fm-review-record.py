@@ -84,7 +84,9 @@ is not credited or alone does not cover every derived group, verify still tries
 the review carry-over below for the newest review. Otherwise it folds in as an independent PASS covering all derived groups
 while standing external FAILs in review-records.jsonl at H, carried reviewed_head,
 or any non-ancestor head in others still block until cleared by a later external
-PASS or captain-word. verify --json emits source='no-mistakes',
+PASS or captain-word. The run's reader never earns the single-reader
+no-mistakes:unknown relief below: an unrecorded writer of its own pipeline may
+share its family, so that group needs an external read too. verify --json emits source='no-mistakes',
 report='no-mistakes:<run-id>', protected_class='no', and carried_from when
 carried (including same-tree rewrites). Under --review-only, any yes trigger on
 the newest review at the read head or on the contributing no-mistakes run still
@@ -1188,6 +1190,7 @@ def verify(records, rows, head, home, pr, task, base, review_only=False, plan=Fa
     def uncovered(group, authors, reads):
         families = {a["family"] for a in authors}
         readers = set()
+        external_readers = set()
         for row in reads:
             named = row.get("covered_groups", list(row["author_groups"]))
             key = group if group in row["author_groups"] else "all"
@@ -1202,11 +1205,13 @@ def verify(records, rows, head, home, pr, task, base, review_only=False, plan=Fa
             required = derived_families if "all" in row["author_groups"] else families
             if (group in named or "all" in named) and required <= declared_families and reader != "unknown":
                 readers.add(reader)
+                if row.get("source") != "no-mistakes":
+                    external_readers.add(reader)
         # Known authors retain different-family coverage. Unknown builders and
         # other unknown groups retain the two-reader guarantee; only a derived
         # unknown pipeline group whose ship families are all known may use
         # builder-independent single coverage.
-        pipeline_read = group == "no-mistakes:unknown" and pipeline_relief and readers - ship_families
+        pipeline_read = group == "no-mistakes:unknown" and pipeline_relief and external_readers - ship_families
         if "unknown" in families and pipeline_read and len(readers) < 2:
             relief_used.append(group)
         missing = sorted(f for f in families if (len(readers) < 2 and not pipeline_read

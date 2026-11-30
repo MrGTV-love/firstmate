@@ -780,7 +780,43 @@ JSON
   pass "C9: calibrated gate fails closed across same-family, protected_class, widens_guard, served_model, DB integrity, lifecycle, and standing external FAIL"
 }
 
+test_nm_unknown_pipeline_writer_needs_external_read() {
+  local case_dir nm head tree out rc=0
+  # An unrecorded pipeline writer (no-mistakes:unknown) gets no single-reader relief from the in-gate reader itself.
+  case_dir=$(make_case c7-unknown-writer claude-opus-4-6)
+  nm="$case_dir/nm"
+  fm_write_meta "$case_dir/home/state/task-x1.meta" \
+    "worktree=$case_dir/wt" "kind=ship" "model=claude-opus-4-6" "branch=fm/fixture" "mode=no-mistakes"
+  cgit "$case_dir" commit -q --amend --allow-empty -m 'no-mistakes(lint): formatting pass'
+  head=$(cgit "$case_dir" rev-parse HEAD)
+  tree=$(cgit "$case_dir" rev-parse "${head}^{tree}")
+  write_calibrated_nm_db "$nm/state.sqlite" "$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$case_dir/wt")" fm/fixture "$URL" '
+db.execute("INSERT INTO repos VALUES (?, ?)", ("r1", wt))
+db.execute("""INSERT INTO runs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+           ("run-uw", "r1", branch, pr_url, "running", 100, params[0], params[0], params[1],
+            "gpt-5.4", "openai", "no", "no", "no", "no", 1700000100))
+db.execute("INSERT INTO agent_invocations VALUES (?, ?, ?, ?, ?, ?, ?)", ("run-uw", "fix", "codex", "", "", "completed", "writer"))
+db.execute("INSERT INTO agent_invocations VALUES (?, ?, ?, ?, ?, ?, ?)", ("run-uw", "review", "codex", "gpt-5.4", "openai", "completed", "reader"))
+db.execute("INSERT INTO step_results VALUES (?, ?, ?, ?)", ("run-uw", "review", "completed", None))
+' "$head" "$tree"
+  out=$(NM_HOME="$nm" FM_HOME="$case_dir/home" "$RECORD" verify --pr "$URL" --head "$head" --task task-x1 --base "$BASE" --json) || rc=$?
+  expect_code 1 "$rc" "C7 in-gate reader alone must not cover an unrecorded pipeline writer"
+  expect_not_qualified "$out" "uncovered commit group no-mistakes:unknown" "C7 unknown pipeline writer"
+  out=$(NM_HOME="$nm" FM_HOME="$case_dir/home" "$RECORD" plan --pr "$URL" --head "$head" --task task-x1 --base "$BASE") \
+    || fail "C7 unknown pipeline writer plan failed: $out"
+  "$JQ_BIN" -e '.uncovered == [{"group":"no-mistakes:unknown","families":["unknown"],"reader_outside":["openai"]}]' <<<"$out" >/dev/null \
+    || fail "C7: plan must owe no-mistakes:unknown a reader outside openai: $out"
+  record_review "$case_dir" "$head" PASS claude-sonnet-4-5 '{"ship":["claude-opus-4-6"],"no-mistakes:unknown":["unknown"]}' >/dev/null \
+    || fail "C7 second-family external read record failed"
+  out=$(NM_HOME="$nm" FM_HOME="$case_dir/home" "$RECORD" verify --pr "$URL" --head "$head" --task task-x1 --base "$BASE" --json) \
+    || fail "C7 in-gate openai plus external anthropic read must cover the unknown pipeline writer: $out"
+  "$JQ_BIN" -e '.ok == true and .source == "no-mistakes" and .report == "no-mistakes:run-uw" and (has("facts") | not)' <<<"$out" >/dev/null \
+    || fail "C7 two-family unknown pipeline coverage envelope mismatch: $out"
+  pass "C7: in-gate reader alone never earns unknown pipeline-writer relief; a second known-family external read covers it"
+}
+
 fm_test_run_cases \
   test_nm_reader_writer_role_separation \
+  test_nm_unknown_pipeline_writer_needs_external_read \
   test_nm_calibrated_review_certification_and_carryover \
   test_nm_calibrated_review_fails_closed -- "$@"

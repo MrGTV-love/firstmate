@@ -204,6 +204,7 @@ System configuration and system attributes are removed but not exercised, becaus
 The guard prevents unreviewed or single-family-blind-spot changes and helper-phase production drift from merging autonomously.
 Matching `reviewed_tree` against the exact PR head tree (or an isolated `git merge-tree` merge with base-branch content), relying on `no-mistakes` phase write-boundaries, and requiring an unoverridden `review_certified_at` preserve cross-family review independence without spending a duplicate post-PR read.
 Because `<NM_HOME>/state.sqlite` is shared with the local `no-mistakes` CLI and daemon that confined workers execute, `bin/fm-review-record.py` enforces an absolute `NM_HOME`, a regular non-symlink single-link `lstat`, and SQLite `mode=ro`, while hostile same-UID SQLite tampering remains outside this cooperative pipeline store's local trust boundary.
+The in-gate reader never earns the single-reader relief for an unrecorded pipeline writer family (`no-mistakes:unknown`): that writer belongs to the same pipeline as the reader and may share its family, so the group still needs an external read outside every ship family or two different known reader families, one of which may be the in-gate reader.
 
 ### Friction ledger
 
