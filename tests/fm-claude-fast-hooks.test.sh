@@ -128,6 +128,12 @@ exec "\$REAL_PY" "\$@"
 SH
   chmod +x "$delaybin/python3"
 
+  cat > "$work/run-3hop.sh" <<'SH'
+#!/usr/bin/env bash
+if [ "$1" -gt 0 ]; then "$0" $(($1 - 1)) "$2" "$3"; :; else printf '%s' "$3" | FM_HOME="$2" FM_ROOT_OVERRIDE="$2" FM_STATE_OVERRIDE="$2/state" FM_CONFIG_OVERRIDE="$2/config" "$2/bin/fm-host-mirror.sh" hook claude; fi
+SH
+  chmod +x "$work/run-3hop.sh"
+
   # C1: Candidate clears inside 10s deadline with <=2 fm-proc-chain.py calls under DSH_PROFILE=web + 0.40s delay.
   cand_home=$(make_home c1-cand attended)
   : > "$cand_home/py.log"
@@ -135,10 +141,8 @@ SH
   DSH_PROFILE=web FM_PY_LOG="$cand_home/py.log" PATH="$delaybin:$PATH" \
     run_with_pgrp_deadline 10 "$FAKE_CLAUDE" -c '
       printf "%s\n" "$$" > "$1/state/.lock"
-      printf "{\"hook_event_name\":\"UserPromptSubmit\",\"prompt_id\":\"c1\",\"prompt\":\"hello mirror\"}" \
-        | FM_HOME="$1" FM_ROOT_OVERRIDE="$1" FM_STATE_OVERRIDE="$1/state" FM_CONFIG_OVERRIDE="$1/config" \
-          "$1/bin/fm-host-mirror.sh" hook claude
-    ' _ "$cand_home" || rc=$?
+      "$2" 3 "$1" "{\"hook_event_name\":\"UserPromptSubmit\",\"prompt_id\":\"c1\",\"prompt\":\"hello mirror\"}"
+    ' _ "$cand_home" "$work/run-3hop.sh" || rc=$?
   expect_code 0 "$rc" "C1: candidate UserPromptSubmit must finish inside 10s Seatbelt + 0.40s delay"
   assert_present "$cand_home/state/.host-mirror.jsonl" "C1: candidate mirror file must be created"
   assert_grep "\"tag\":\"$PROMPT_TAG\",\"text\":\"hello mirror\"" "$cand_home/state/.host-mirror.jsonl" "C1: submitted prompt must land in mirror"
@@ -175,10 +179,8 @@ SH
   DSH_PROFILE=web FM_PY_LOG="$base_home/py.log" PATH="$delaybin:$ps126:$PATH" \
     run_with_pgrp_deadline 10 "$FAKE_CLAUDE" -c '
       printf "%s\n" "$$" > "$1/state/.lock"
-      printf "{\"hook_event_name\":\"UserPromptSubmit\",\"prompt_id\":\"b1\",\"prompt\":\"baseline slow\"}" \
-        | FM_HOME="$1" FM_ROOT_OVERRIDE="$1" FM_STATE_OVERRIDE="$1/state" FM_CONFIG_OVERRIDE="$1/config" \
-          "$1/bin/fm-host-mirror.sh" hook claude
-    ' _ "$base_home" || rc=$?
+      "$2" 3 "$1" "{\"hook_event_name\":\"UserPromptSubmit\",\"prompt_id\":\"b1\",\"prompt\":\"baseline slow\"}"
+    ' _ "$base_home" "$work/run-3hop.sh" || rc=$?
   expect_code 124 "$rc" "C1 sensitivity control: unmodified baseline must time out at 10s"
   assert_absent "$base_home/state/.host-mirror.jsonl" "C1 sensitivity control: timed-out baseline writes 0 mirror rows"
 
