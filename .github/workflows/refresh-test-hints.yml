@@ -1,0 +1,58 @@
+name: Refresh test weight hints
+
+on:
+  schedule:
+    - cron: '15 7 * * *'
+  workflow_dispatch:
+    inputs:
+      runs:
+        description: 'Number of recent green main CI runs to aggregate'
+        required: false
+        default: '3'
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: refresh-test-hints-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  refresh-hints:
+    name: Refresh test weight hints
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 1
+      - name: Refresh weight hints from recent green main CI runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HINT_RUNS: ${{ inputs.runs || '3' }}
+        run: |
+          set -eu
+          bash bin/fm-refresh-test-hints.sh \
+            --from-github \
+            --repo "${{ github.repository }}" \
+            --branch main \
+            --runs "$HINT_RUNS"
+      - name: Report weight-hint diff
+        run: |
+          set -eu
+          if git diff --quiet -- tests/manifests/weight-hints.tsv; then
+            echo "weight-hints.tsv is already up to date"
+            exit 0
+          fi
+          mkdir -p "$RUNNER_TEMP/fm-hints"
+          git diff -- tests/manifests/weight-hints.tsv > "$RUNNER_TEMP/fm-hints/weight-hints.patch"
+          cp tests/manifests/weight-hints.tsv "$RUNNER_TEMP/fm-hints/weight-hints.tsv"
+          git diff --stat -- tests/manifests/weight-hints.tsv
+      - name: Upload refreshed weight-hints artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: fm-refreshed-weight-hints
+          path: ${{ runner.temp }}/fm-hints
+          if-no-files-found: ignore

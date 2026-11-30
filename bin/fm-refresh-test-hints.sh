@@ -1,0 +1,286 @@
+#!/usr/bin/env bash
+# fm-refresh-test-hints.sh - Regenerate tests/manifests/weight-hints.tsv from green CI timing JSON artifacts.
+#
+# Usage:
+#   bin/fm-refresh-test-hints.sh --input-dir <dir> [--hints-file <path>] [--no-check-coverage] [--no-prune] [--dry-run]
+#   bin/fm-refresh-test-hints.sh --from-github [--repo <owner/repo>] [--branch main] [--runs 3] [--hints-file <path>] [--no-check-coverage] [--dry-run]
+#
+# Behavior:
+#   - Scans timing JSON artifacts (individual lane files or aggregate files) emitted by bin/fm-test-run.sh --json.
+#   - Maps each script record to its hint lane (portable-parallel, portable-serial, portable-family-parallel, real-herdr)
+#     from the artifact's selection/lane_selection field or filename.
+#   - Retains only successful (exit == 0) records with positive integer duration_ms, taking the slowest (max) sample
+#     per (lane, script) across all input artifacts.
+#   - Merges into the existing hints file: measured scripts update to their new max; unmeasured scripts retain their
+#     existing hint; scripts deleted from tests/ are pruned unless --no-prune is set.
+#   - Writes the hints file atomically in deterministic sorted order (lane, script), then verifies bin/fm-test-run.sh
+#     --check-coverage unless --no-check-coverage or --dry-run is set.
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+
+usage() {
+  sed -n '2,18p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+}
+
+die() {
+  echo "fm-refresh-test-hints: $*" >&2
+  exit 2
+}
+
+INPUT_DIR=""
+FROM_GITHUB=0
+GH_REPO=""
+GH_BRANCH="main"
+GH_RUNS=3
+HINTS_FILE="$ROOT/tests/manifests/weight-hints.tsv"
+CHECK_COVERAGE=1
+PRUNE=1
+DRY_RUN=0
+
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --input-dir)
+      [ "$#" -ge 2 ] || die "--input-dir requires a path"
+      INPUT_DIR=$2
+      shift 2
+      ;;
+    --from-github)
+      FROM_GITHUB=1
+      shift
+      ;;
+    --repo)
+      [ "$#" -ge 2 ] || die "--repo requires owner/repo"
+      GH_REPO=$2
+      shift 2
+      ;;
+    --branch)
+      [ "$#" -ge 2 ] || die "--branch requires a branch name"
+      GH_BRANCH=$2
+      shift 2
+      ;;
+    --runs)
+      [ "$#" -ge 2 ] || die "--runs requires a positive integer"
+      GH_RUNS=$2
+      shift 2
+      ;;
+    --hints-file)
+      [ "$#" -ge 2 ] || die "--hints-file requires a path"
+      HINTS_FILE=$2
+      shift 2
+      ;;
+    --no-check-coverage)
+      CHECK_COVERAGE=0
+      shift
+      ;;
+    --no-prune)
+      PRUNE=0
+      shift
+      ;;
+    --dry-run)
+      DRY_RUN=1
+      shift
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    *)
+      die "unknown argument: $1"
+      ;;
+  esac
+done
+
+if [ "$FROM_GITHUB" -eq 1 ] && [ -n "$INPUT_DIR" ]; then
+  die "pass either --input-dir or --from-github, not both"
+fi
+if [ "$FROM_GITHUB" -eq 0 ] && [ -z "$INPUT_DIR" ]; then
+  die "missing --input-dir <dir> or --from-github"
+fi
+case "$GH_RUNS" in
+  ''|*[!0-9]*|0) die "--runs must be a positive integer" ;;
+esac
+command -v python3 >/dev/null 2>&1 || die "python3 is required"
+
+TMP_DL=""
+cleanup() {
+  if [ -n "$TMP_DL" ] && [ -d "$TMP_DL" ]; then
+    rm -rf "$TMP_DL"
+  fi
+}
+trap cleanup EXIT
+
+if [ "$FROM_GITHUB" -eq 1 ]; then
+  command -v gh >/dev/null 2>&1 || die "--from-github requires gh CLI"
+  TMP_DL=$(mktemp -d "${TMPDIR:-/tmp}/fm-refresh-hints.XXXXXX")
+  repo_args=()
+  if [ -n "$GH_REPO" ]; then
+    repo_args=(--repo "$GH_REPO")
+  fi
+  run_ids=$(gh run list "${repo_args[@]}" \
+    --workflow ci.yml \
+    --branch "$GH_BRANCH" \
+    --event push \
+    --status success \
+    --limit "$GH_RUNS" \
+    --json databaseId \
+    --jq '.[].databaseId')
+  [ -n "$run_ids" ] || die "no green push CI runs found on branch $GH_BRANCH"
+  while IFS= read -r rid; do
+    [ -n "$rid" ] || continue
+    mkdir -p "$TMP_DL/$rid"
+    gh run download "$rid" "${repo_args[@]}" \
+      --pattern 'fm-test-timing-*' \
+      --dir "$TMP_DL/$rid" >/dev/null 2>&1 || true
+  done <<<"$run_ids"
+  INPUT_DIR="$TMP_DL"
+fi
+
+[ -d "$INPUT_DIR" ] || die "input directory not found: $INPUT_DIR"
+
+python3 - "$ROOT" "$INPUT_DIR" "$HINTS_FILE" "$PRUNE" "$DRY_RUN" <<'PY'
+import json
+import os
+import sys
+import tempfile
+from pathlib import Path
+
+root = Path(sys.argv[1])
+input_dir = Path(sys.argv[2])
+hints_file = Path(sys.argv[3])
+prune = sys.argv[4] == "1"
+dry_run = sys.argv[5] == "1"
+
+VALID_LANES = (
+    "portable-parallel",
+    "portable-serial",
+    "portable-family-parallel",
+    "real-herdr",
+)
+
+
+def lane_from_hint(selection: str, filename: str):
+    sel = (selection or "").strip()
+    if sel.startswith("lane:"):
+        sel = sel[5:]
+    for text in (sel, filename):
+        if not text:
+            continue
+        if "portable-family-parallel" in text:
+            return "portable-family-parallel"
+        if "portable-parallel" in text:
+            return "portable-parallel"
+        if "portable-serial" in text:
+            return "portable-serial"
+        if "real-herdr" in text or "timing-herdr" in text:
+            return "real-herdr"
+    return None
+
+
+existing = {}
+if hints_file.is_file():
+    for raw in hints_file.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        parts = line.split("\t")
+        if len(parts) < 3:
+            raise SystemExit(f"fm-refresh-test-hints: malformed row in {hints_file}: {raw!r}")
+        lane, script, ms_s = parts[0], parts[1], parts[2]
+        if lane not in VALID_LANES or not ms_s.isdigit():
+            raise SystemExit(f"fm-refresh-test-hints: invalid row in {hints_file}: {raw!r}")
+        existing[(lane, script)] = int(ms_s)
+
+measured = {}
+files_seen = 0
+records_used = 0
+records_skipped = 0
+
+for path in sorted(input_dir.rglob("*.json")):
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        continue
+    if not isinstance(doc, dict) or not isinstance(doc.get("scripts"), list):
+        continue
+    files_seen += 1
+    doc_sel = doc.get("selection") or ""
+    for rec in doc["scripts"]:
+        if not isinstance(rec, dict):
+            continue
+        if rec.get("exit") != 0:
+            records_skipped += 1
+            continue
+        dur = rec.get("duration_ms")
+        script = rec.get("path")
+        if not isinstance(dur, int) or dur <= 0 or not isinstance(script, str) or not script.startswith("tests/"):
+            records_skipped += 1
+            continue
+        lane = lane_from_hint(rec.get("lane_selection") or doc_sel, path.name)
+        if lane is None:
+            records_skipped += 1
+            continue
+        key = (lane, script)
+        prev = measured.get(key)
+        if prev is None or dur > prev:
+            measured[key] = dur
+        records_used += 1
+
+if files_seen == 0 or records_used == 0:
+    raise SystemExit(
+        f"fm-refresh-test-hints: no usable successful timing records found under {input_dir} "
+        f"(files={files_seen}, used={records_used}, skipped={records_skipped})"
+    )
+
+merged = dict(existing)
+updated = 0
+added = 0
+for key, ms in measured.items():
+    if key not in merged:
+        added += 1
+    elif merged[key] != ms:
+        updated += 1
+    merged[key] = ms
+
+pruned = 0
+if prune:
+    for key in list(merged.keys()):
+        if not (root / key[1]).is_file():
+            del merged[key]
+            pruned += 1
+
+lane_order = {lane: i for i, lane in enumerate(VALID_LANES)}
+rows = sorted(merged.items(), key=lambda kv: (lane_order[kv[0][0]], kv[0][1]))
+out_lines = [
+    "# Managed test weight hints (lane<TAB>script<TAB>duration_ms).",
+    "# Generated and refreshed by bin/fm-refresh-test-hints.sh from green main CI timing artifacts.",
+    "# Feature PRs should not hand-edit this file; new tests inherit the default weight until the nightly refresh.",
+]
+for (lane, script), ms in rows:
+    out_lines.append(f"{lane}\t{script}\t{ms}")
+payload = "\n".join(out_lines) + "\n"
+
+print(
+    f"fm-refresh-test-hints: files={files_seen} used={records_used} skipped={records_skipped} "
+    f"total={len(rows)} added={added} updated={updated} pruned={pruned} dry_run={int(dry_run)}"
+)
+
+if not dry_run:
+    hints_file.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_path = tempfile.mkstemp(prefix=".weight-hints.", dir=str(hints_file.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(payload)
+        os.replace(tmp_path, hints_file)
+    except Exception:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
+PY
+
+if [ "$DRY_RUN" -eq 0 ] && [ "$CHECK_COVERAGE" -eq 1 ]; then
+  bash "$ROOT/bin/fm-test-run.sh" --check-coverage
+fi
