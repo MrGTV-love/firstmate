@@ -277,9 +277,6 @@ ensure_pack_refs_key() {
 # ensure_fleet_pack_refs_keys: the whole-fleet form writes every clone root's key in one
 # quick local pass before any fetch, so a slow fetch or a bootstrap timeout cannot leave
 # a later clone without it. sync_project then finds each key already in place.
-# Every clone root needs the key whatever its own fetch does, and the per-clone write in
-# sync_project alone would miss each clone that a slow fetch or the bootstrap time limit
-# stops fleet-sync before.
 ensure_fleet_pack_refs_keys() {
   local candidate top abs
   for candidate in "$PROJECTS"/*; do
