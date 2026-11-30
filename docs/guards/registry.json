@@ -2683,7 +2683,7 @@
       "owner": "bin/fm-teardown.sh",
       "invariant": "Copy allocation, return, reassociation and branch re-recording share the same project serialization lock.",
       "layer": "runtime-block",
-      "source": "the project identity and its shared Treehouse lock path before copy allocation, return, reassociation or branch re-recording; existing decision points: site:bin/fm-control.sh:512745bdae, site:bin/fm-spawn.sh:c04b3f041c, site:bin/fm-teardown.sh:1742691fb0",
+      "source": "the project identity and its shared Treehouse lock path before copy allocation, return, reassociation or branch re-recording; existing decision points: site:bin/fm-control.sh:cc68ca3f83, site:bin/fm-spawn.sh:c04b3f041c, site:bin/fm-teardown.sh:1742691fb0",
       "trigger": "reassociate or rerecord-branch while another copy allocation, return or record update holds the shared Treehouse project lock / creating/relocating a task copy while the shared Treehouse project lock is held or cannot be taken (split from spawn-lock-no-race) / refuses teardown (or forced child teardown) when the shared Treehouse project lock cannot be resolved or acquired, or another slot allocation/return is in progress",
       "decision": "deny",
       "fail_direction": "closed",
