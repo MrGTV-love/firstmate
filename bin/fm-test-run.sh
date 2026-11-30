@@ -520,7 +520,7 @@ family_for_basename() {
     fm-watch-triage.test.sh|fm-watch-triage-waits.test.sh|\
     fm-watch-triage-waits-declared.test.sh|fm-watch-triage-waits-wedge.test.sh|fm-watch-triage-waits-pauses.test.sh|\
     fm-watch-triage-waits-away.test.sh|\
-    fm-watch-open-loops.test.sh|fm-watch-idle-reap.test.sh|fm-watch-typesafe-health.test.sh|fm-watch-github-accounting.test.sh|fm-task-inbox.test.sh|\
+    fm-watch-open-loops.test.sh|fm-watch-idle-reap.test.sh|fm-watch-typesafe-health.test.sh|fm-watch-github-accounting.test.sh|fm-task-inbox.test.sh|fm-task-inbox-dedup.test.sh|\
     fm-watcher-lock.test.sh|fm-inactive-reconcile.test.sh|fm-watchdog-check.test.sh|fm-landing-loop.test.sh|fm-landing-loop-train.test.sh|fm-work-progress.test.sh|\
     fm-status-runaway-guard.test.sh)
       printf '%s\n' watcher-wake-lock
@@ -1328,6 +1328,7 @@ tests/fm-supervision-host.test.sh 503482
 tests/fm-tangle-guard.test.sh 11259
 tests/fm-task-delivery.test.sh 136427
 tests/fm-task-docker-live-e2e.test.sh 5875
+tests/fm-task-inbox-dedup.test.sh 15000
 tests/fm-task-inbox.test.sh 94266
 tests/fm-tasks-axi.test.sh 115439
 tests/fm-teamclaude-launch-live-e2e.test.sh 842
@@ -1494,7 +1495,8 @@ portable_serial_weight_for() {
 }
 
 # Measured portable-family-parallel three-abreast script durations (ms) from
-# green run 46192544400 fm-test-timing-aggregate.json. Used to balance and
+# green run 46192544400 fm-test-timing-aggregate.json, with the unmeasured
+# exceptions documented in docs/fm-test-portable-shards.md. Used to balance and
 # schedule portable-family-parallel-<k>of<n> shards at --jobs 3.
 portable_family_parallel_weight_hints() {
   cat <<'EOF'
@@ -1612,6 +1614,7 @@ tests/fm-stow-cascade.test.sh 5025
 tests/fm-supervision-events.test.sh 23344
 tests/fm-tangle-guard.test.sh 11885
 tests/fm-task-delivery.test.sh 162129
+tests/fm-task-inbox-dedup.test.sh 15000
 tests/fm-task-inbox.test.sh 132214
 tests/fm-teardown-bundle-sweep.test.sh 210000
 tests/fm-teardown-bundle.test.sh 275000

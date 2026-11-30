@@ -98,13 +98,8 @@ PATH="$PUBLISH_FAKEBIN:$PATH" FM_HOME="$PUBLISH_HOME" FM_ROOT_OVERRIDE="$ROOT" \
 # The background PID is consumed within this test.
 # shellcheck disable=SC2031
 PUBLISH_PID=$!
-publish_wait=0
-while [ ! -f "$PUBLISH_ENTERED" ]; do
-  kill -0 "$PUBLISH_PID" 2>/dev/null || fail "remote provisioning exited before its completion marker"
-  publish_wait=$((publish_wait + 1))
-  [ "$publish_wait" -le 250 ] || fail "remote provisioning never reached its completion marker"
-  sleep 0.02
-done
+fm_test_wait_until --while-alive "$PUBLISH_PID" -- test -f "$PUBLISH_ENTERED" \
+  || fail "remote provisioning never reached its completion marker"
 cmp -s "$PUBLISH_HOME/.fm-secondmate-parent" <(
   printf 'schema=fm-secondmate-parent.v1\nroute=remote\nparent_host=publish-host\n'
 ) || fail "remote provisioning exposed completion before publishing the durable parent record"
