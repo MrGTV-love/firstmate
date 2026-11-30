@@ -358,9 +358,13 @@ RETURN_HINT_OVERRIDE_VARS = (
     "FM_WAKE_QUEUE_LOCK",
 )
 RETURN_HINT_SCRUB_ALWAYS = (
+    "SHELLOPTS",
+    "BASHOPTS",
+    "CDPATH",
     "FM_SUPERVISION_ACTOR",
     "FM_WAKE_ACK_AWAY_DAEMON",
 )
+RETURN_HINT_MAIN_GUARD = '[ "${FM_SUPERVISION_ACTOR:-main}" = main ] && [ -z "${FM_WAKE_ACK_AWAY_DAEMON:-}" ]'
 
 
 def logical_cwd():
@@ -379,11 +383,11 @@ def return_hint(state):
     raw_home = os.environ.get("FM_HOME")
     home = raw_home if raw_home else str(state.parent)
     need_cwd = not os.path.isabs(home)
+    for var in RETURN_HINT_SCRUB_ALWAYS:
+        parts.extend(["-u", var])
     for var in RETURN_HINT_OVERRIDE_VARS:
         if not os.environ.get(var):
             parts.extend(["-u", var])
-    for var in RETURN_HINT_SCRUB_ALWAYS:
-        parts.extend(["-u", var])
     parts.append(f"FM_HOME={shlex.quote(home)}")
     for var in (
         "FM_STATE_OVERRIDE",
@@ -402,8 +406,8 @@ def return_hint(state):
     parts.append(shlex.quote(str(BIN / "fm-afk-return.sh")))
     cmd = " ".join(parts)
     if need_cwd:
-        return f"(cd -L -- {shlex.quote(logical_cwd())} && {cmd})"
-    return cmd
+        return f"{RETURN_HINT_MAIN_GUARD} && (cd -L -- {shlex.quote(logical_cwd())} && {cmd})"
+    return f"{RETURN_HINT_MAIN_GUARD} && {cmd}"
 
 
 def refuse_away(state):

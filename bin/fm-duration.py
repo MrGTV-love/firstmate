@@ -341,6 +341,7 @@ import re
 import select
 import signal
 import shlex
+import shutil
 import selectors
 import stat
 import struct
@@ -551,7 +552,9 @@ finally:
 """
 
 
-def spawn_detached_stderr_writer(fd, payload):
+def spawn_detached_fd_writer(fd, payload):
+    if not payload:
+        return
     try:
         dup_fd = os.dup(fd)
     except OSError:
@@ -568,6 +571,9 @@ def spawn_detached_stderr_writer(fd, payload):
     finally:
         with contextlib.suppress(OSError):
             os.close(dup_fd)
+
+
+spawn_detached_stderr_writer = spawn_detached_fd_writer
 
 
 def write_stderr_text(text, budget=None):
@@ -1233,7 +1239,207 @@ def warn_blind_telemetry():
            'for inactivity while CPU cannot be sampled', sys.stderr)
 
 
-def snapshot_rows(pid, timeout=None):
+def fast_tree_member_pids(pid):
+    """Return PID's live descendants and group members via /proc or Darwin sysctl, or None."""
+    proc_root = Path(os.environ.get('FM_PROC_ROOT_OVERRIDE') or '/proc')
+    if os.access(proc_root / str(pid) / 'stat', os.R_OK):
+        try:
+            children = collections.defaultdict(list)
+            pg_members = []
+            seen = set()
+            for name in os.listdir(proc_root):
+                if not name.isdigit():
+                    continue
+                try:
+                    line = (proc_root / name / 'stat').read_text()
+                    fields = line[line.rindex(')') + 1:].split()
+                    cpid, ppid, pgid = int(name), int(fields[1]), int(fields[2])
+                except (OSError, ValueError, IndexError):
+                    continue
+                seen.add(cpid)
+                children[ppid].append(cpid)
+                if pgid == pid:
+                    pg_members.append(cpid)
+            if pid in seen or pg_members:
+                members, todo = [], [pid] if pid in seen else []
+                while todo:
+                    cur = todo.pop()
+                    if cur not in members:
+                        members.append(cur)
+                        todo.extend(children.get(cur, ()))
+                for cur in sorted(pg_members):
+                    if cur not in members:
+                        members.append(cur)
+                if members:
+                    return members
+        except OSError:
+            pass
+    if sys.platform == 'darwin':
+        try:
+            import ctypes
+            import struct as _struct
+            if ctypes.sizeof(ctypes.c_void_p) == 8:
+                libc = ctypes.CDLL(None, use_errno=True)
+                mib = (ctypes.c_int * 3)(1, 14, 0)  # CTL_KERN, KERN_PROC, KERN_PROC_ALL
+                size = ctypes.c_size_t(0)
+                if not libc.sysctl(mib, 3, None, ctypes.byref(size), None, 0) and size.value > 0:
+                    size.value = size.value * 2 + 648
+                    buf = ctypes.create_string_buffer(size.value)
+                    if not libc.sysctl(mib, 3, buf, ctypes.byref(size), None, 0) and size.value >= 648:
+                        raw = buf.raw[:size.value]
+                        children = collections.defaultdict(list)
+                        pg_members = []
+                        seen = set()
+                        for off in range(0, len(raw) - 648 + 1, 648):
+                            cpid = _struct.unpack_from('i', raw, off + 40)[0]
+                            ppid, pgid = _struct.unpack_from('ii', raw, off + 560)
+                            if cpid <= 0:
+                                continue
+                            seen.add(cpid)
+                            children[ppid].append(cpid)
+                            if pgid == pid:
+                                pg_members.append(cpid)
+                        if pid in seen or pg_members:
+                            members, todo = [], [pid] if pid in seen else []
+                            while todo:
+                                cur = todo.pop()
+                                if cur not in members:
+                                    members.append(cur)
+                                    todo.extend(children.get(cur, ()))
+                            for cur in sorted(pg_members):
+                                if cur not in members:
+                                    members.append(cur)
+                            if members:
+                                return members
+        except Exception:
+            pass
+    return None
+
+
+def format_clock_secs(total_secs, hundredths=False):
+    total_secs = max(0.0, float(total_secs))
+    whole = int(total_secs)
+    days, rem = divmod(whole, 86400)
+    hours, rem = divmod(rem, 3600)
+    minutes, secs = divmod(rem, 60)
+    if hundredths:
+        frac = int(round((total_secs - whole) * 100)) % 100
+        tail = f'{hours}:{minutes:02d}:{secs:02d}.{frac:02d}' if hours or days else f'{minutes}:{secs:02d}.{frac:02d}'
+    else:
+        tail = f'{hours:02d}:{minutes:02d}:{secs:02d}' if hours or days else f'{minutes:02d}:{secs:02d}'
+    return f'{days}-{tail}' if days else tail
+
+
+def native_snapshot_rows(pid):
+    """In-process kernel snapshot rows when system ps is not overridden, or None."""
+    if os.environ.get('FM_PROC_ROOT_OVERRIDE'):
+        return None
+    ps_bin = shutil.which('ps')
+    default_bins = {os.path.realpath(p) for p in ('/bin/ps', '/usr/bin/ps') if os.path.exists(p)}
+    if ps_bin is None or not default_bins or os.path.realpath(ps_bin) not in default_bins:
+        return None
+    proc_root = Path('/proc')
+    if os.access(proc_root / str(pid) / 'stat', os.R_OK) and os.access(proc_root / 'uptime', os.R_OK):
+        try:
+            ticks = os.sysconf('SC_CLK_TCK')
+            uptime = float((proc_root / 'uptime').read_text().split()[0])
+            table = {}
+            children = collections.defaultdict(list)
+            for name in os.listdir(proc_root):
+                if not name.isdigit():
+                    continue
+                try:
+                    line = (proc_root / name / 'stat').read_text()
+                    lpar, rpar = line.index('('), line.rindex(')')
+                    comm = line[lpar + 1:rpar] or '-'
+                    fields = line[rpar + 1:].split()
+                    cpid, ppid, pgid = int(name), int(fields[1]), int(fields[2])
+                    cpu_s = (int(fields[11]) + int(fields[12])) / ticks
+                    elap_s = max(0.0, uptime - int(fields[19]) / ticks)
+                    table[cpid] = (ppid, str(pgid), fields[0], format_clock_secs(cpu_s, True), format_clock_secs(elap_s), comm)
+                    children[ppid].append(cpid)
+                except (OSError, ValueError, IndexError):
+                    continue
+            if pid in table:
+                members, todo = [], [pid]
+                while todo:
+                    cur = todo.pop()
+                    if cur in table and cur not in members:
+                        members.append(cur)
+                        todo.extend(children[cur])
+                members += sorted(c for c, row in table.items() if row[1] == str(pid) and c not in members)
+                return [(c, table[c][0], *table[c][2:]) for c in members]
+        except Exception:
+            pass
+    if sys.platform == 'darwin':
+        try:
+            import ctypes
+            import struct as _struct
+            if ctypes.sizeof(ctypes.c_void_p) == 8:
+                libc = ctypes.CDLL(None, use_errno=True)
+                mib = (ctypes.c_int * 3)(1, 14, 0)
+                size = ctypes.c_size_t(0)
+                if not libc.sysctl(mib, 3, None, ctypes.byref(size), None, 0) and size.value > 0:
+                    size.value = size.value * 2 + 648
+                    buf = ctypes.create_string_buffer(size.value)
+                    if not libc.sysctl(mib, 3, buf, ctypes.byref(size), None, 0) and size.value >= 648:
+                        raw = buf.raw[:size.value]
+                        records = {}
+                        children = collections.defaultdict(list)
+                        pg_members = []
+                        for off in range(0, len(raw) - 648 + 1, 648):
+                            rec = raw[off:off + 648]
+                            cpid = _struct.unpack_from('i', rec, 40)[0]
+                            ppid, pgid = _struct.unpack_from('ii', rec, 560)
+                            if cpid <= 0:
+                                continue
+                            records[cpid] = (ppid, pgid, rec)
+                            children[ppid].append(cpid)
+                            if pgid == pid:
+                                pg_members.append(cpid)
+                        if pid in records or pg_members:
+                            members, todo = [], [pid] if pid in records else []
+                            while todo:
+                                cur = todo.pop()
+                                if cur in records and cur not in members:
+                                    members.append(cur)
+                                    todo.extend(children[cur])
+                            for cur in sorted(pg_members):
+                                if cur in records and cur not in members:
+                                    members.append(cur)
+                            if members:
+                                now_wall = time.time()
+                                cpu_fn = None
+                                with contextlib.suppress(Exception):
+                                    cpu_fn = darwin_cpu_reader()
+                                info_buf = ctypes.create_string_buffer(96)
+                                out_rows = []
+                                for cur in members:
+                                    ppid, _pgid, rec = records[cur]
+                                    p_stat = rec[36]
+                                    if p_stat == 5:
+                                        st = 'Z'
+                                    else:
+                                        running = (
+                                            libc.proc_pidinfo(cur, 4, ctypes.c_uint64(0), info_buf, 96) == 96
+                                            and _struct.unpack_from('i', info_buf.raw, 88)[0] > 0
+                                        )
+                                        st = 'T' if p_stat == 4 else ('R' if running else 'S')
+                                        if _struct.unpack_from('i', rec, 32)[0] & 0x2000:
+                                            st += 'E'
+                                    start_s = _struct.unpack_from('q', rec, 0)[0]
+                                    elap = format_clock_secs(max(0.0, now_wall - start_s)) if start_s > 0 else '-'
+                                    cpu_v = None if cpu_fn is None else cpu_fn(cur)
+                                    cpu_str = '-' if cpu_v is None else format_clock_secs(cpu_v, True)
+                                    comm = rec[243:260].split(b'\0', 1)[0].decode('utf-8', 'replace') or '-'
+                                    out_rows.append((cur, ppid, st, cpu_str, elap, comm))
+                                return out_rows
+        except Exception:
+            pass
+    return None
+
+
+def snapshot_rows(pid, timeout=None, on_proc=None):
     """Rows (pid, ppid, stat, cpu, elapsed, comm) for PID's group and descendants.
 
     comm is the kernel's executable name (ps ucomm; macOS ps comm would be
@@ -1242,26 +1448,36 @@ def snapshot_rows(pid, timeout=None):
     a confinement that refuses ps, fm-proc-info.py supplies pid, ppid and state
     only (its command field is argv, so it is not read).
     """
+    native = native_snapshot_rows(pid)
+    if native is not None:
+        return native
     # ucomm is the kernel name on Darwin and procps; a ps that rejects it (busybox) falls back to
     # comm off Darwin, where comm is that same kernel name, and to no name column on Darwin,
     # where comm would be argv[0].
     stop_by = None if timeout is None else time.monotonic() + timeout
     names = ['ucomm', 'comm'] if sys.platform != 'darwin' else ['ucomm', None]
+    member_pids = fast_tree_member_pids(pid)
+    ps_prefixes = ([['ps', '-p', ','.join(map(str, member_pids)), '-o']] if member_pids else []) + [['ps', '-axo']]
     result = None
     timed = False
-    for name in names:
-        call_timeout = None
-        if stop_by is not None:
-            call_timeout = stop_by - time.monotonic()
-            if call_timeout <= 0:
+    done_attempts = False
+    for prefix in ps_prefixes:
+        for name in names:
+            call_timeout = None
+            if stop_by is not None:
+                call_timeout = stop_by - time.monotonic()
+                if call_timeout <= 0:
+                    return None
+            columns = 'pid=,ppid=,pgid=,stat=,time=,etime=' + (f',{name}=' if name else '')
+            try:
+                result, timed = proc_read([*prefix, columns], ['table', 'pid,ppid,pgid,stat'],
+                                          env=dict(os.environ, LC_ALL='C'), timeout=call_timeout, on_proc=on_proc)
+            except (OSError, ValueError, subprocess.TimeoutExpired):
                 return None
-        columns = 'pid=,ppid=,pgid=,stat=,time=,etime=' + (f',{name}=' if name else '')
-        try:
-            result, timed = proc_read(['ps', '-axo', columns], ['table', 'pid,ppid,pgid,stat'],
-                                      env=dict(os.environ, LC_ALL='C'), timeout=call_timeout)
-        except (OSError, ValueError, subprocess.TimeoutExpired):
-            return None
-        if not result.returncode or not timed:
+            if not result.returncode or not timed:
+                done_attempts = True
+                break
+        if done_attempts:
             break
     if result is None or result.returncode:
         return None
@@ -1287,13 +1503,13 @@ def snapshot_rows(pid, timeout=None):
     return [(child, *table[child][:1], *table[child][2:]) for child in members]
 
 
-def write_trip_snapshot(key, rule, pid, facts, ps_timeout=None):
+def write_trip_snapshot(key, rule, pid, facts, ps_timeout=None, on_proc=None):
     """One bounded, read-only process snapshot beside the duration table.
 
     Returns the path, or a short reason when no file can be written; then the
     rows go to stderr so the evidence still reaches the caller's log.
     """
-    rows = snapshot_rows(pid, timeout=ps_timeout)
+    rows = snapshot_rows(pid, timeout=ps_timeout, on_proc=on_proc)
     lines = [f'key: {key}', f'rule: {rule}', *(f'{name}: {value}' for name, value in facts),
              f'leader_pid: {pid}', 'columns: pid ppid stat cpu elapsed comm']
     if rows is None:
@@ -1325,6 +1541,51 @@ def write_trip_snapshot(key, rule, pid, facts, ps_timeout=None):
             return str(path)
     write_stderr_text(text, _STDERR_WRITE_BUDGET)
     return f'unavailable ({reason}; rows on stderr)'
+
+
+def run_bounded_trip_snapshot(key, rule, pid, facts, budget):
+    """Run write_trip_snapshot inside a wall-clock budget covering ps and file I/O."""
+    if budget is None:
+        return write_trip_snapshot(key, rule, pid, facts)
+    if budget <= 0:
+        return 'unavailable (snapshot timed out before stop signal)'
+    result_box = []
+    error_box = []
+    snap_proc_lock = threading.Lock()
+    snap_proc = [None]
+    snap_aborted = threading.Event()
+
+    def on_snap_proc(proc):
+        with snap_proc_lock:
+            snap_proc[0] = proc
+        if proc is not None and snap_aborted.is_set():
+            with contextlib.suppress(ProcessLookupError, PermissionError, OSError):
+                os.killpg(proc.pid, signal.SIGKILL)
+
+    def snap_worker():
+        try:
+            try:
+                val = write_trip_snapshot(key, rule, pid, facts, ps_timeout=budget, on_proc=on_snap_proc)
+            except TypeError:
+                val = write_trip_snapshot(key, rule, pid, facts, ps_timeout=budget)
+            result_box.append(val)
+        except Exception as exc:
+            error_box.append(exc)
+
+    worker = threading.Thread(target=snap_worker, daemon=True)
+    worker.start()
+    worker.join(timeout=budget)
+    if worker.is_alive():
+        snap_aborted.set()
+        with snap_proc_lock:
+            proc = snap_proc[0]
+        if proc is not None:
+            with contextlib.suppress(ProcessLookupError, PermissionError, OSError):
+                os.killpg(proc.pid, signal.SIGKILL)
+        return 'unavailable (snapshot timed out before stop signal)'
+    if error_box:
+        raise error_box[0]
+    return result_box[0] if result_box else 'unavailable (snapshot failed)'
 
 
 def communicate_progress(child, inactivity):
@@ -2241,8 +2502,10 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
     relay_lock = threading.Lock()
     relay_errors = []
     relay_drained = set()
+    deferred_relay_by_fd = collections.defaultdict(list)
+    deferring_relay_fds = set()
     post_exit_flush_deadline = [None]
-    reporting_stop_in_progress = [False]
+    pre_signal_cap = min(snapshot_ps_budget, max(PROGRESS_REPORT_AFTER / 500, min(max_silent, absolute) / 12)) if max_silent > 0 else None
     stream_close_lock = threading.Lock()
     closed_child_streams = set()
     active_ps_lock = threading.Lock()
@@ -2378,8 +2641,8 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
                 ])
                 if max_silent > 0:
                     facts.append(('max_silent_secs', f'{max_silent:g}'))
-                effective_ps_budget = snapshot_ps_budget if ps_budget is None else ps_budget
-                snapshot = write_trip_snapshot(key, rule, child.pid, tuple(facts), ps_timeout=effective_ps_budget)
+                effective_ps_budget = pre_signal_cap if ps_budget is None else ps_budget
+                snapshot = run_bounded_trip_snapshot(key, rule, child.pid, tuple(facts), effective_ps_budget)
             except Exception as error:
                 snapshot = f'unavailable (snapshot failed: {type(error).__name__})'
         if rule == 'max_silent':
@@ -2404,15 +2667,13 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
             rule = stop_rule
             facts = stop_facts
             stop_reported = True
-            reporting_stop_in_progress[0] = True
         try:
             now_at, bytes_val, silent = facts
             idle = max(0.0, now_at - last_progress)
-            emit_stop_diagnostic(rule, now_at, idle, silent, bytes_val, max(0, previous_cpu), window_gain, ps_budget=snapshot_ps_budget)
+            emit_stop_diagnostic(rule, now_at, idle, silent, bytes_val, max(0, previous_cpu), window_gain, ps_budget=pre_signal_cap)
         finally:
             start_probe_now = False
             with stop_state_lock:
-                reporting_stop_in_progress[0] = False
                 if not stopping_since and not interrupted_since:
                     stopping_since.append(time.monotonic())
                     signal_group(child, signal.SIGTERM)
@@ -2447,6 +2708,10 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
             sink.write(chunk)
             sink.flush()
             return
+        with relay_lock:
+            if fd in deferring_relay_fds:
+                deferred_relay_by_fd[fd].append(bytes(chunk))
+                return
         direct = sink_direct_by_id.get(id(sink), False)
         data = memoryview(chunk)
         while data:
@@ -2462,6 +2727,9 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
                     if flush_until is not None:
                         rem_flush = flush_until - time.monotonic()
                         if rem_flush <= 0:
+                            with relay_lock:
+                                deferring_relay_fds.add(fd)
+                                deferred_relay_by_fd[fd].append(bytes(data))
                             return
                         poll_wait = min(rem_flush, PROGRESS_REPORT_AFTER / 1200)
                     else:
@@ -2486,6 +2754,9 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
             if flush_until is not None:
                 rem_flush = flush_until - time.monotonic()
                 if rem_flush <= 0:
+                    with relay_lock:
+                        deferring_relay_fds.add(fd)
+                        deferred_relay_by_fd[fd].append(bytes(data))
                     return
                 poll_wait = min(rem_flush, PROGRESS_REPORT_AFTER / 1200)
             else:
@@ -2547,9 +2818,6 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
                     if relay_errors:
                         return
                 if len(interrupted) > 1 or killed:
-                    return
-                flush_until = post_exit_flush_deadline[0]
-                if flush_until is not None and time.monotonic() >= flush_until:
                     return
                 try:
                     remaining = struct.unpack('i', fcntl.ioctl(stream_fd, termios.FIONREAD, bytes(4)))[0]
@@ -2674,7 +2942,7 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
     def watchdog_worker():
         nonlocal expired, stop_rule, stop_facts, killed, stopping_pending, cleanup_probe_thread
         watch_interval = min(PROGRESS_REPORT_AFTER / 3000, max_silent / 25)
-        ps_cap = snapshot_ps_budget
+        ps_cap = pre_signal_cap
         while not done_event.wait(watch_interval):
             if child.poll() is not None:
                 kill_active_ps()
@@ -2699,7 +2967,7 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
                         stopping_pending = True
                         need_wake = True
                     elif stopping_pending and (abs_hit or silent_hit):
-                        if stop_facts is None or (not reporting_stop_in_progress[0] and now_w - stop_facts[0] >= ps_cap + PROGRESS_REPORT_AFTER / 60):
+                        if stop_facts is None or now_w - stop_facts[0] >= ps_cap + exit_stderr_flush_budget + PROGRESS_REPORT_AFTER / 600:
                             expired = True
                             if stop_rule is None and not stop_reported:
                                 stop_rule = 'absolute_limit' if abs_hit else 'max_silent'
@@ -2941,8 +3209,6 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
             except OSError:
                 remaining = 0
             while remaining > 0:
-                if max_silent > 0 and post_exit_flush_deadline[0] is not None and time.monotonic() >= post_exit_flush_deadline[0]:
-                    break
                 try:
                     copied = relay(stream, sink, min(remaining, 65536))
                 except (BrokenPipeError, OSError, ValueError) as exc:
@@ -2975,12 +3241,25 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
             scalar('recording_error', str(error), sys.stderr)
             # Absolute paths: the replay must derive this command's repo() from any directory.
             scalar('help', f'cd {shlex.quote(os.getcwd())} && python3 {shlex.quote(str(Path(__file__).resolve()))} record {shlex.quote(key)} {duration_ms} {code} --sample-id {occurrence_id}{"" if calibration else " --uncalibrated"}{"" if load_start is None else f" --load-start {load_start}"}{" --timed-out" if timed_out else ""}; command result preserved', sys.stderr)
-        if _DEFERRED_STDERR_BYTES:
-            payload = b''.join(_DEFERRED_STDERR_BYTES)
-            _DEFERRED_STDERR_BYTES.clear()
+        if max_silent > 0:
+            out_fd = sink_fd_by_id.get(id(sys.stdout.buffer))
             err_fd = sink_fd_by_id.get(id(sys.stderr.buffer))
-            if err_fd is not None and payload:
-                spawn_detached_stderr_writer(err_fd, payload)
+            with relay_lock:
+                out_deferred = b''.join(deferred_relay_by_fd.get(out_fd, ())) if out_fd is not None else b''
+                err_relay_deferred = b''.join(deferred_relay_by_fd.get(err_fd, ())) if err_fd is not None and err_fd != out_fd else b''
+                deferred_relay_by_fd.clear()
+            diag_deferred = b''.join(_DEFERRED_STDERR_BYTES)
+            _DEFERRED_STDERR_BYTES.clear()
+            if out_fd is not None and out_fd == err_fd:
+                combined = out_deferred + diag_deferred
+                if combined:
+                    spawn_detached_fd_writer(out_fd, combined)
+            else:
+                if out_fd is not None and out_deferred:
+                    spawn_detached_fd_writer(out_fd, out_deferred)
+                combined_err = err_relay_deferred + diag_deferred
+                if err_fd is not None and combined_err:
+                    spawn_detached_fd_writer(err_fd, combined_err)
         return code
     finally:
         done_event.set()

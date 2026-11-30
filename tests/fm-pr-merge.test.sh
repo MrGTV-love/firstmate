@@ -680,15 +680,15 @@ test_captain_word_refused_while_away() {
       expect_code 2 "$rc" "captain-word must refuse under an away record"
       assert_grep "away-posture record $case_dir/state/.afk-contract exists" "$case_dir/out" "away refusal names the record"
       assert_grep 'the captain must give the merge word after return' "$case_dir/out" "away refusal names the return"
-      expected_hint="env -u FM_ROOT_OVERRIDE -u FM_DATA_OVERRIDE -u FM_CONFIG_OVERRIDE -u FM_PROJECTS_OVERRIDE -u FM_WAKE_QUEUE -u FM_WAKE_QUEUE_LOCK -u FM_SUPERVISION_ACTOR -u FM_WAKE_ACK_AWAY_DAEMON FM_HOME=$case_dir/home FM_STATE_OVERRIDE=$case_dir/state $return_bin"
-      assert_grep "$expected_hint" "$case_dir/out" "away refusal binds exact env scrubs, FM_HOME, FM_STATE_OVERRIDE, and resolved return script"
+      expected_hint="[ \"\${FM_SUPERVISION_ACTOR:-main}\" = main ] && [ -z \"\${FM_WAKE_ACK_AWAY_DAEMON:-}\" ] && env -u SHELLOPTS -u BASHOPTS -u CDPATH -u FM_SUPERVISION_ACTOR -u FM_WAKE_ACK_AWAY_DAEMON -u FM_ROOT_OVERRIDE -u FM_DATA_OVERRIDE -u FM_CONFIG_OVERRIDE -u FM_PROJECTS_OVERRIDE -u FM_WAKE_QUEUE -u FM_WAKE_QUEUE_LOCK FM_HOME=$case_dir/home FM_STATE_OVERRIDE=$case_dir/state $return_bin"
+      assert_grep "$expected_hint" "$case_dir/out" "away refusal binds main caller guard, exact env scrubs, FM_HOME, FM_STATE_OVERRIDE, and resolved return script"
       mkdir -p "$case_dir/home/state"
       FM_HOME="$case_dir/home" FM_STATE_OVERRIDE="$case_dir/home/state" "$ROOT/bin/fm-afk-contract.sh" enter --words 'merge PR 9 when green' >/dev/null
       rc=0
       (cd "$case_dir" && env -u FM_STATE_OVERRIDE -u FM_DATA_OVERRIDE -u FM_CONFIG_OVERRIDE -u FM_ROOT_OVERRIDE -u FM_PROJECTS_OVERRIDE -u FM_WAKE_QUEUE -u FM_WAKE_QUEUE_LOCK -u FM_SUPERVISION_ACTOR -u FM_WAKE_ACK_AWAY_DAEMON FM_HOME="$case_dir/home" "$ROOT/bin/fm-review-record.py" captain-word --pr "$url" --head "$head" --words 'merge PR 9 when green') \
         > "$case_dir/out-no-override" 2>&1 || rc=$?
       expect_code 2 "$rc" "captain-word without overrides must refuse under an away record"
-      assert_grep "env -u FM_ROOT_OVERRIDE -u FM_STATE_OVERRIDE -u FM_DATA_OVERRIDE -u FM_CONFIG_OVERRIDE -u FM_PROJECTS_OVERRIDE -u FM_WAKE_QUEUE -u FM_WAKE_QUEUE_LOCK -u FM_SUPERVISION_ACTOR -u FM_WAKE_ACK_AWAY_DAEMON FM_HOME=$case_dir/home $return_bin" "$case_dir/out-no-override" "away refusal without override scrubs all overrides and binds FM_HOME"
+      assert_grep "[ \"\${FM_SUPERVISION_ACTOR:-main}\" = main ] && [ -z \"\${FM_WAKE_ACK_AWAY_DAEMON:-}\" ] && env -u SHELLOPTS -u BASHOPTS -u CDPATH -u FM_SUPERVISION_ACTOR -u FM_WAKE_ACK_AWAY_DAEMON -u FM_ROOT_OVERRIDE -u FM_STATE_OVERRIDE -u FM_DATA_OVERRIDE -u FM_CONFIG_OVERRIDE -u FM_PROJECTS_OVERRIDE -u FM_WAKE_QUEUE -u FM_WAKE_QUEUE_LOCK FM_HOME=$case_dir/home $return_bin" "$case_dir/out-no-override" "away refusal without override guards main caller, scrubs all overrides, and binds FM_HOME"
       mkdir -p "$case_dir/data" "$case_dir/polluted-state"
       fm_test_tasks_toml "$case_dir/.tasks.toml"
       printf '%s\n' '## In flight' '' '## Queued' '' '## Done' > "$case_dir/data/backlog.md"
@@ -724,18 +724,28 @@ SH
       (cd -L "$case_dir/link" && env -u FM_STATE_OVERRIDE -u FM_ROOT_OVERRIDE -u FM_PROJECTS_OVERRIDE -u FM_WAKE_QUEUE -u FM_WAKE_QUEUE_LOCK FM_SUPERVISION_ACTOR=branch FM_WAKE_ACK_AWAY_DAEMON=1 FM_HOME="$case_dir/home" FM_DATA_OVERRIDE="../target-data" FM_CONFIG_OVERRIDE="../target-config" "$ROOT/bin/fm-review-record.py" captain-word --pr "$url" --head "$head" --words 'merge PR 9 when green') \
         > "$case_dir/out-branch-setp" 2>&1 || rc=$?
       expect_code 2 "$rc" "away refusal from symlink cwd with branch actor must refuse"
-      assert_grep "-u FM_SUPERVISION_ACTOR -u FM_WAKE_ACK_AWAY_DAEMON" "$case_dir/out-branch-setp" "hint always scrubs FM_SUPERVISION_ACTOR and FM_WAKE_ACK_AWAY_DAEMON even when set at refusal"
+      assert_grep "-u SHELLOPTS -u BASHOPTS -u CDPATH -u FM_SUPERVISION_ACTOR -u FM_WAKE_ACK_AWAY_DAEMON" "$case_dir/out-branch-setp" "hint scrubs SHELLOPTS, BASHOPTS, CDPATH, FM_SUPERVISION_ACTOR, and FM_WAKE_ACK_AWAY_DAEMON"
       assert_no_grep "FM_SUPERVISION_ACTOR=" "$case_dir/out-branch-setp" "hint never embeds FM_SUPERVISION_ACTOR=branch"
       assert_no_grep "FM_WAKE_ACK_AWAY_DAEMON=" "$case_dir/out-branch-setp" "hint never embeds FM_WAKE_ACK_AWAY_DAEMON"
       assert_grep "cd -L -- $case_dir/link && env " "$case_dir/out-branch-setp" "hint uses cd -L -- on logical symlink cwd"
       hint_cmd=$(sed -n 's/.*if already back on deck, run \(.*\) first$/\1/p' "$case_dir/out-branch-setp")
-      probe_cmd=${hint_cmd%"$return_bin)"}"$case_dir/probe-consumers.sh $ROOT)"
-      (set -P; cd / && FM_SUPERVISION_ACTOR=branch FM_WAKE_ACK_AWAY_DAEMON=1 FM_WAKE_QUEUE="$case_dir/polluted-state/foreign.queue" eval "$probe_cmd") \
-        > "$case_dir/probe-setp" 2>&1 || fail "hint probe under set -P failed: $(cat "$case_dir/probe-setp")"
-      assert_grep 'actor=<unset>' "$case_dir/probe-setp" "hint scrubs FM_SUPERVISION_ACTOR under set -P"
-      assert_grep 'wake_queue=<unset>' "$case_dir/probe-setp" "hint scrubs FM_WAKE_QUEUE under set -P"
-      assert_grep 'logical-held' "$case_dir/probe-setp" "cd -L -- preserves logical ../target-data backlog under set -P"
-      assert_no_grep 'physical-held' "$case_dir/probe-setp" "cd -L -- avoids physical ../target-data backlog under set -P"
+      rc=0
+      (readonly FM_SUPERVISION_ACTOR=branch; export FM_SUPERVISION_ACTOR; cd / && eval "$hint_cmd") \
+        > "$case_dir/branch-caller-refused" 2>&1 || rc=$?
+      expect_code 1 "$rc" "branch caller with readonly FM_SUPERVISION_ACTOR=branch must fail closed before env/return"
+      [ -f "$case_dir/home/state/.afk-contract" ] || fail "branch caller must not retire the away record"
+      rc=0
+      (FM_WAKE_ACK_AWAY_DAEMON=1; export FM_WAKE_ACK_AWAY_DAEMON; cd / && eval "$hint_cmd") \
+        > "$case_dir/daemon-caller-refused" 2>&1 || rc=$?
+      expect_code 1 "$rc" "away-daemon caller must fail closed before env/return"
+      [ -f "$case_dir/home/state/.afk-contract" ] || fail "away-daemon caller must not retire the away record"
+      touch "$case_dir/home/state/.last-watcher-beat"
+      (unset FM_SUPERVISION_ACTOR FM_WAKE_ACK_AWAY_DAEMON; set -P; export SHELLOPTS; cd / && FM_WAKE_QUEUE="$case_dir/polluted-state/foreign.queue" eval "$hint_cmd") \
+        > "$case_dir/return-setp-real" 2>&1 || fail "real fm-afk-return.sh under exported SHELLOPTS physical mode failed: $(cat "$case_dir/return-setp-real")"
+      assert_grep 'logical-held' "$case_dir/return-setp-real" "real fm-afk-return.sh reads logical ../target-data backlog under exported SHELLOPTS physical mode"
+      assert_no_grep 'physical-held' "$case_dir/return-setp-real" "real fm-afk-return.sh excludes physical ../target-data backlog under exported SHELLOPTS physical mode"
+      assert_grep 'foreign queue row' "$case_dir/polluted-state/foreign.queue" "ambient FM_WAKE_QUEUE untouched under exported SHELLOPTS physical mode"
+      FM_HOME="$case_dir/home" FM_STATE_OVERRIDE="$case_dir/home/state" "$ROOT/bin/fm-afk-contract.sh" enter --words 'merge PR 9 when green' >/dev/null
       for rel_case in invalid-parent symlink-both symlink-physical; do
         [ "$rel_case" != symlink-physical ] || rm -rf "$case_dir/target-data"
         if [ "$rel_case" = invalid-parent ]; then
@@ -765,7 +775,7 @@ SH
           probe_cmd=${hint_cmd%"$return_bin)"}"$case_dir/probe-consumers.sh $ROOT)"
           (cd "$case_dir" && env -u FM_STATE_OVERRIDE -u FM_ROOT_OVERRIDE -u FM_PROJECTS_OVERRIDE -u FM_WAKE_QUEUE -u FM_WAKE_QUEUE_LOCK -u FM_SUPERVISION_ACTOR -u FM_WAKE_ACK_AWAY_DAEMON FM_HOME="$case_dir/home" FM_DATA_OVERRIDE="$rel_data" FM_CONFIG_OVERRIDE="link/../target-config" "$case_dir/probe-consumers.sh" "$ROOT") \
             > "$case_dir/probe-direct-$rel_case" 2>&1 || fail "direct consumer probe failed ($rel_case): $(cat "$case_dir/probe-direct-$rel_case")"
-          (cd / && FM_WAKE_QUEUE="$case_dir/polluted-state/foreign.queue" FM_WAKE_QUEUE_LOCK="$case_dir/polluted-state/foreign.lock" FM_SUPERVISION_ACTOR=branch FM_WAKE_ACK_AWAY_DAEMON=1 eval "$probe_cmd") \
+          (unset FM_SUPERVISION_ACTOR FM_WAKE_ACK_AWAY_DAEMON; cd / && FM_WAKE_QUEUE="$case_dir/polluted-state/foreign.queue" FM_WAKE_QUEUE_LOCK="$case_dir/polluted-state/foreign.lock" eval "$probe_cmd") \
             > "$case_dir/probe-hint-$rel_case" 2>&1 || fail "hint consumer probe from / failed ($rel_case): $(cat "$case_dir/probe-hint-$rel_case")"
           assert_equals "$(cat "$case_dir/probe-direct-$rel_case")" "$(cat "$case_dir/probe-hint-$rel_case")" "hint from / matches direct backlog, open-loops, config, and queue state ($rel_case)"
           assert_grep 'wake_queue=<unset>' "$case_dir/probe-hint-$rel_case" "hint scrubs ambient FM_WAKE_QUEUE ($rel_case)"

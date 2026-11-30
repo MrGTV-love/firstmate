@@ -566,26 +566,100 @@ finally:
     with contextlib.suppress(OSError):
         os.close(err_pipe_w)
 
-# 3p. Buffered cleanup output written in a SIGTERM handler is delivered on writable sinks after max_silent stop.
-cleanup_out_child = (
-    'import signal, sys, time\n'
-    'def on_term(_s, _f):\n'
-    '    sys.stdout.write("CLEANUP_DONE\\n")\n'
-    '    sys.stdout.flush()\n'
-    '    sys.exit(0)\n'
-    'signal.signal(signal.SIGTERM, on_term)\n'
-    'sys.stdout.write("EARLY_CHUNK\\n")\n'
-    'sys.stdout.flush()\n'
-    'time.sleep(30)\n'
-)
-cleanup_out_res = subprocess.run(
-    [sys.executable, str(helper), 'run', '--max-silent-seconds', '1.0', 'cleanup.buffered.out', '--',
-     sys.executable, '-c', cleanup_out_child],
-    env=dict(env, FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_ABSOLUTE_SECS='60'),
-    cwd=workrepo, capture_output=True, text=True, timeout=15,
-)
-assert cleanup_out_res.returncode == 124, (cleanup_out_res.returncode, cleanup_out_res.stderr)
-assert 'EARLY_CHUNK\n' in cleanup_out_res.stdout and 'CLEANUP_DONE\n' in cleanup_out_res.stdout, cleanup_out_res.stdout
+# 3p. Backpressured earlier chunk + buffered SIGTERM cleanup marker are BOTH preserved when reader drains >0.8s after exit.
+cb_out_r, cb_out_w = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+cb_err_r, cb_err_w = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+cb_ready = tmp / 'cleanup-bp.ready'
+try:
+    for s_r, s_w in ((cb_out_r, cb_out_w), (cb_err_r, cb_err_w)):
+        s_r.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+        s_w.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)
+    bp_cleanup_child = (
+        'import os, pathlib, signal, time\n'
+        'def on_term(_s, _f):\n'
+        '    os.write(1, b"CLEANUP_DONE\\n")\n'
+        '    os._exit(0)\n'
+        'signal.signal(signal.SIGTERM, on_term)\n'
+        'os.write(1, b"E" * 20480)\n'
+        f'pathlib.Path({str(cb_ready)!r}).touch()\n'
+        'time.sleep(30)\n'
+    )
+    cb_proc = subprocess.Popen(
+        [sys.executable, str(helper), 'run', '--max-silent-seconds', '5.0', 'cleanup.bp.term', '--',
+         sys.executable, '-c', bp_cleanup_child],
+        env=dict(env, FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_ABSOLUTE_SECS='60'),
+        cwd=workrepo, stdout=cb_out_w, stderr=cb_err_w,
+    )
+    cb_out_w.close()
+    cb_err_w.close()
+    deadline_cb = time.monotonic() + 8
+    while not cb_ready.exists() and time.monotonic() < deadline_cb:
+        time.sleep(0.05)
+    assert cb_ready.exists(), 'child did not reach backpressured ready marker'
+    time.sleep(0.2)
+    cb_proc.send_signal(signal.SIGTERM)
+    cb_code = cb_proc.wait(timeout=5)
+    assert cb_code == 143, cb_code
+    time.sleep(0.8)  # Exceed 0.25s post-exit flush deadline before draining!
+    cb_out_r.settimeout(5)
+    cb_drained = bytearray()
+    while True:
+        chunk = cb_out_r.recv(65536)
+        if not chunk:
+            break
+        cb_drained.extend(chunk)
+    assert bytes(cb_drained) == (b'E' * 20480 + b'CLEANUP_DONE\n'), (len(cb_drained), cb_drained[-64:])
+finally:
+    for sock in (cb_out_r, cb_out_w, cb_err_r, cb_err_w):
+        with contextlib.suppress(OSError):
+            sock.close()
+
+to_out_r, to_out_w = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+to_err_r, to_err_w = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+try:
+    for s_r, s_w in ((to_out_r, to_out_w), (to_err_r, to_err_w)):
+        s_r.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+        s_w.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)
+    to_cleanup_child = (
+        'import os, signal, time\n'
+        'def on_term(_s, _f):\n'
+        '    os.write(1, b"M" * 20480 + b"CLEANUP_DONE\\n")\n'
+        '    os.write(2, b"CLEANUP_ERR_DONE\\n")\n'
+        '    os._exit(0)\n'
+        'signal.signal(signal.SIGTERM, on_term)\n'
+        'time.sleep(30)\n'
+    )
+    to_proc = subprocess.Popen(
+        [sys.executable, str(helper), 'run', '--max-silent-seconds', '1.0', 'cleanup.buffered.out', '--',
+         sys.executable, '-c', to_cleanup_child],
+        env=dict(env, FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_ABSOLUTE_SECS='60'),
+        cwd=workrepo, stdout=to_out_w, stderr=to_err_w,
+    )
+    to_out_w.close()
+    to_err_w.close()
+    to_code = to_proc.wait(timeout=6)
+    assert to_code == 124, to_code
+    time.sleep(0.8)  # Exceed 0.25s post-exit flush deadline before draining!
+    to_out_r.settimeout(5)
+    to_err_r.settimeout(5)
+    to_out_bytes = bytearray()
+    while True:
+        chunk = to_out_r.recv(65536)
+        if not chunk:
+            break
+        to_out_bytes.extend(chunk)
+    to_err_bytes = bytearray()
+    while True:
+        chunk = to_err_r.recv(65536)
+        if not chunk:
+            break
+        to_err_bytes.extend(chunk)
+    assert bytes(to_out_bytes) == (b'M' * 20480 + b'CLEANUP_DONE\n'), (len(to_out_bytes), to_out_bytes[-64:])
+    assert b'max_silent:' in to_err_bytes and b'CLEANUP_ERR_DONE\n' in to_err_bytes, bytes(to_err_bytes[-200:])
+finally:
+    for sock in (to_out_r, to_out_w, to_err_r, to_err_w):
+        with contextlib.suppress(OSError):
+            sock.close()
 
 # Complete the >15s delayed stderr drain started in 3d: proves detached writer has no 15s abandonment cutoff.
 try:

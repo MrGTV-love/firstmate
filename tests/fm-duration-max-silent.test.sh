@@ -283,7 +283,6 @@ gap_child = (
     'print("a", flush=True)\n'
     'time.sleep(1.7)\n'
     'print("b", flush=True)\n'
-    'time.sleep(1.6)\n'
     'pathlib.Path(sys.argv[1]).touch()\n'
 )
 gap_res = subprocess.run(
@@ -293,15 +292,15 @@ gap_res = subprocess.run(
     cwd=workrepo, capture_output=True, text=True, timeout=20,
 )
 assert gap_res.returncode == 124 and not gap_done.exists(), (gap_res.returncode, gap_res.stdout, gap_res.stderr)
-assert 'a\n' in gap_res.stdout, (gap_res.stdout, gap_res.stderr)
+assert 'a\n' in gap_res.stdout and 'b' not in gap_res.stdout, (gap_res.stdout, gap_res.stderr)
 assert 'fm-duration: command produced no output for ' in gap_res.stderr, gap_res.stderr
 
-# 2c. Slow ps (3s) cannot hide a silence interval before a late print under --max-silent-seconds 1.5.
+# 2c. Slow ps (3s) cannot hide a 2.2s silence interval before a late print under --max-silent-seconds 1.5.
 late_done = tmp / 'late-print.done'
 begun = time.monotonic()
 late_res = subprocess.run(
     [sys.executable, str(helper), 'run', '--max-silent-seconds', '1.5', 'ps.slow.hide', '--',
-     sys.executable, '-c', 'import pathlib, sys, time; time.sleep(3.6); print("late", flush=True); pathlib.Path(sys.argv[1]).touch()', str(late_done)],
+     sys.executable, '-c', 'import pathlib, sys, time; time.sleep(2.2); print("late", flush=True); pathlib.Path(sys.argv[1]).touch()', str(late_done)],
     env=dict(slow_ps_env, FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_ABSOLUTE_SECS='60'),
     cwd=workrepo, capture_output=True, text=True, timeout=20,
 )
@@ -555,17 +554,25 @@ fb_ps_bin = tmp / 'fallback-ps-bin'
 fb_ps_bin.mkdir()
 fb_ps = fb_ps_bin / 'ps'
 fb_ps.write_text(
-    f'#!{sys.executable}\n'
-    'import os, sys, time\n'
-    'args = " ".join(sys.argv[1:])\n'
-    'if "-S" in sys.argv[1:]:\n'
-    '    time.sleep(0.6)\n'
-    'elif "ucomm" in args:\n'
-    '    time.sleep(0.2)\n'
-    '    sys.exit(1)\n'
-    'else:\n'
-    '    time.sleep(0.2)\n'
-    'os.execv("/bin/ps", ["/bin/ps", *sys.argv[1:]])\n'
+    '#!/bin/sh\n'
+    'case " $* " in\n'
+    '  *" -S "*) sleep 0.6; exec /bin/ps "$@" ;;\n'
+    '  *ucomm*) sleep 0.02; exit 1 ;;\n'
+    'esac\n'
+    'sleep 0.02\n'
+    'if [ "$1" = "-p" ]; then\n'
+    '  leader=${2%%,*}\n'
+    '  OLD_IFS=$IFS; IFS=,\n'
+    '  for p in $2; do\n'
+    '    if kill -0 "$p" 2>/dev/null; then\n'
+    '      pp=$leader; [ "$p" = "$leader" ] && pp=1\n'
+    '      printf "%s %s %s S 0:00.01 00:01 python3\\n" "$p" "$pp" "$leader"\n'
+    '    fi\n'
+    '  done\n'
+    '  IFS=$OLD_IFS\n'
+    '  exit 0\n'
+    'fi\n'
+    'exec /bin/ps "$@"\n'
 )
 fb_ps.chmod(0o755)
 fb_pids_file = tmp / 'presig-fallback.pids'
@@ -583,6 +590,35 @@ assert fb_snap and Path(fb_snap.group(1)).is_file(), fb_res.stderr
 fb_snap_text = Path(fb_snap.group(1)).read_text()
 fb_snap_pids = {ln.split()[0] for ln in fb_snap_text.splitlines() if ln[:1].isdigit()}
 assert fb_leader in fb_snap_pids and fb_sub in fb_snap_pids, (fb_leader, fb_sub, fb_snap_text)
+
+# 2m. Stalled snapshot file I/O inside write_trip_snapshot never delays or prevents SIGTERM.
+stall_snap_wrapper = tmp / 'stall-snap-wrapper.py'
+stall_snap_wrapper.write_text(
+    'import importlib.util, sys, time\n'
+    'spec = importlib.util.spec_from_file_location("fm_duration", sys.argv[1])\n'
+    'module = importlib.util.module_from_spec(spec)\n'
+    'sys.modules["fm_duration"] = module\n'
+    'spec.loader.exec_module(module)\n'
+    'def stalled_snapshot(*_args, **_kwargs):\n'
+    '    time.sleep(30)\n'
+    '    return "never"\n'
+    'module.write_trip_snapshot = stalled_snapshot\n'
+    'sys.argv = sys.argv[1:]\n'
+    'sys.exit(module.main())\n'
+)
+stall_snap_done = tmp / 'stall-snap.done'
+begun = time.monotonic()
+stall_snap_res = subprocess.run(
+    [sys.executable, str(stall_snap_wrapper), str(helper), 'run', '--max-silent-seconds', '1.0', 'snap.io.stalled', '--',
+     sys.executable, '-c', 'import pathlib, sys, time; time.sleep(2.2); pathlib.Path(sys.argv[1]).touch()', str(stall_snap_done)],
+    env=dict(env, FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_ABSOLUTE_SECS='60'),
+    cwd=workrepo, capture_output=True, text=True, timeout=10,
+)
+stall_snap_elapsed = time.monotonic() - begun
+assert stall_snap_res.returncode == 124 and not stall_snap_done.exists() and stall_snap_elapsed < 2.2, (
+    stall_snap_res.returncode, stall_snap_done.exists(), stall_snap_elapsed, stall_snap_res.stderr
+)
+assert 'snapshot=unavailable (snapshot timed out before stop signal)' in stall_snap_res.stderr, stall_snap_res.stderr
 
 # 4. Child emitting periodic output completes 0 under --max-silent-seconds 2 (stdout and stderr).
 out_done = tmp / 'periodic.done'
