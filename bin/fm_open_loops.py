@@ -764,6 +764,9 @@ class Collector:
                 return (fields, step, has_log_path, has_step_status,
                         has_run_status, has_head_sha, has_submitted_head, grouped)
 
+        # mode=ro sees concurrent WAL commits but can fail on a WAL store that lacks a -shm it may not create.
+        # immutable=1 ignores other writers, so it serves only a sidecar-less store whose header and stat
+        # are unchanged across the read; any sidecar or change re-reads through mode=ro.
         ro_uri = database.as_uri() + "?mode=ro"
         try:
             loaded = query_store(ro_uri)
