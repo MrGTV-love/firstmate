@@ -209,6 +209,133 @@ try:
     assert b"state directory is unavailable" in error, f"unexpected refresh error: {error!r}"
     assert not os.path.lexists(path / "state"), "a refresh re-created a removed state directory"
     print("ok - a refresh never re-creates a removed state directory", flush=True)
+
+    wake_lib = root / "bin/fm-wake-lib.sh"
+    bash_bin = shutil.which("bash")
+    assert bash_bin, "bash not found"
+    def source_wake_lib(state_dir, require_existing=None, extra_env=None):
+        env = dict(os.environ, FM_ROOT_OVERRIDE=str(root), FM_HOME=str(state_dir.parent),
+                   FM_STATE_OVERRIDE=str(state_dir))
+        if require_existing is None:
+            env.pop("FM_WAKE_REQUIRE_EXISTING_STATE", None)
+        else:
+            env["FM_WAKE_REQUIRE_EXISTING_STATE"] = require_existing
+        if extra_env:
+            env.update(extra_env)
+        return subprocess.run(
+            [bash_bin, "-c", '. "$1" && declare -F fm_lock_try_acquire >/dev/null', "_", str(wake_lib)],
+            env=env, capture_output=True, timeout=20,
+        )
+
+    guarded_missing_root = tmp / "wake-lib-guarded-missing"
+    guarded_missing_state = guarded_missing_root / "state"
+    res = source_wake_lib(guarded_missing_state, require_existing="1")
+    assert res.returncode != 0, "guarded fm-wake-lib.sh succeeded on a missing state directory"
+    assert b"state directory is unavailable" in res.stderr, f"unexpected guard stderr: {res.stderr!r}"
+    assert not os.path.lexists(guarded_missing_state), "guarded fm-wake-lib.sh created missing state"
+    assert not os.path.lexists(guarded_missing_root), "guarded fm-wake-lib.sh created missing parent"
+
+    file_state = tmp / "wake-lib-file-state"
+    file_state.write_text("not a directory\n")
+    res = source_wake_lib(file_state, require_existing="1")
+    assert res.returncode != 0, "guarded fm-wake-lib.sh accepted a regular file as state"
+    assert b"state directory is unavailable" in res.stderr, f"unexpected file-state stderr: {res.stderr!r}"
+    assert file_state.is_file(), "guarded fm-wake-lib.sh clobbered a non-directory state path"
+
+    for unguarded_value in (None, "0"):
+        label = "unset" if unguarded_value is None else unguarded_value
+        baseline_state = tmp / f"wake-lib-unguarded-{label}" / "state"
+        res = source_wake_lib(baseline_state, require_existing=unguarded_value)
+        assert res.returncode == 0, f"unguarded baseline ({label}) failed: {res.stderr!r}"
+        assert baseline_state.is_dir(), f"unguarded baseline ({label}) did not create missing state"
+
+    existing_state = home("wake-lib-existing") / "state"
+    res = source_wake_lib(existing_state, require_existing="1")
+    assert res.returncode == 0, f"guarded fm-wake-lib.sh rejected an existing state dir: {res.stderr!r}"
+    print("ok - fm-wake-lib.sh FM_WAKE_REQUIRE_EXISTING_STATE=1 prevents state resurrection and preserves existing-state callers", flush=True)
+
+    real_uname = shutil.which("uname")
+    assert real_uname, "uname not found"
+    racebin = tmp / "racebin"
+    racebin.mkdir()
+    (racebin / "uname").write_text(
+        "#!/usr/bin/env bash\n"
+        'if [ -n "${FM_TEST_DELETE_ROOT:-}" ] && [ -e "$FM_TEST_DELETE_ROOT" ]; then\n'
+        '  rm -rf -- "$FM_TEST_DELETE_ROOT"\n'
+        '  printf "deleted\\n" > "$FM_TEST_RACE_FIRED"\n'
+        "fi\n"
+        'exec "$FM_TEST_REAL_UNAME" "$@"\n'
+    )
+    (racebin / "uname").chmod(0o755)
+
+    race_home = home("mid-startup-vanish")
+    race_fired = tmp / "mid-startup-vanish.fired"
+    raced = launch(
+        race_home, stderr=subprocess.PIPE,
+        PATH=f"{racebin}:{fakebin}:{os.environ['PATH']}",
+        FM_TEST_REAL_UNAME=real_uname,
+        FM_TEST_DELETE_ROOT=str(race_home),
+        FM_TEST_RACE_FIRED=str(race_fired),
+    )
+    _, race_err = raced.communicate(timeout=20)
+    assert race_fired.exists(), "mid-startup uname race shim did not fire"
+    assert raced.returncode != 0, "mid-startup vanish refresh reported success"
+    assert b"state directory is unavailable" in race_err, f"unexpected mid-startup error: {race_err!r}"
+    assert not os.path.lexists(race_home), "mid-startup vanish refresh resurrected removed home/state"
+
+    unguarded_race_home = home("mid-startup-vanish-unguarded")
+    unguarded_race_fired = tmp / "mid-startup-vanish-unguarded.fired"
+    unguarded_res = source_wake_lib(
+        unguarded_race_home / "state",
+        require_existing=None,
+        extra_env={
+            "PATH": f"{racebin}:{os.environ['PATH']}",
+            "FM_TEST_REAL_UNAME": real_uname,
+            "FM_TEST_DELETE_ROOT": str(unguarded_race_home),
+            "FM_TEST_RACE_FIRED": str(unguarded_race_fired),
+        },
+    )
+    assert unguarded_race_fired.exists(), "unguarded mid-startup race shim did not fire"
+    assert unguarded_res.returncode == 0, f"unguarded mid-startup baseline failed: {unguarded_res.stderr!r}"
+    assert (unguarded_race_home / "state").is_dir(), "unguarded mid-startup baseline did not resurrect state"
+    print("ok - mid-startup state disappearance cannot resurrect a removed home or state directory", flush=True)
+
+    real_nohup = shutil.which("nohup")
+    assert real_nohup, "nohup not found"
+    detachbin = tmp / "detachbin"
+    detachbin.mkdir()
+    (detachbin / "nohup").write_text(
+        "#!/usr/bin/env bash\n"
+        'printf "%s\\n" "$$" > "$FM_TEST_DETACH_PID"\n'
+        '"$FM_TEST_REAL_NOHUP" "$@"\n'
+        "rc=$?\n"
+        'printf "%s\\n" "$rc" > "$FM_TEST_DETACH_DONE"\n'
+        'exit "$rc"\n'
+    )
+    (detachbin / "nohup").chmod(0o755)
+    detach_home = home("detached-removed-state")
+    shutil.rmtree(detach_home / "state")
+    detach_pid_file = tmp / "detach.pid"
+    detach_done_file = tmp / "detach.done"
+    finish(launch(
+        detach_home, ("--detach",),
+        PATH=f"{detachbin}:{fakebin}:{os.environ['PATH']}",
+        FM_TEST_REAL_NOHUP=real_nohup,
+        FM_TEST_DETACH_PID=str(detach_pid_file),
+        FM_TEST_DETACH_DONE=str(detach_done_file),
+    ))
+    deadline = time.monotonic() + 20
+    while not detach_done_file.exists():
+        if detach_pid_file.exists():
+            try:
+                groups.add(os.getpgid(int(detach_pid_file.read_text().strip())))
+            except (ValueError, ProcessLookupError, OSError):
+                pass
+        assert time.monotonic() < deadline, "detached refresh worker did not finish"
+        time.sleep(0.05)
+    assert detach_done_file.read_text().strip() == "0", f"detached best-effort worker exited {detach_done_file.read_text()!r}"
+    assert not os.path.lexists(detach_home / "state"), "detached refresh re-created a removed state directory"
+    print("ok - detached refresh never re-creates a removed state directory", flush=True)
 finally:
     for gate in gates:
         gate.unlink(missing_ok=True)
