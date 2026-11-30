@@ -254,16 +254,16 @@ script(fake / 'tmux', '#!/bin/sh\ncase "$1" in list-windows|capture-pane) : ;; *
 snapshot = code / 'fm-fleet-snapshot.sh'
 snapshot.rename(code / 'fixture-fleet-snapshot.sh')
 # Teardown's own status retirement (and, for a path that has one, its later record and
-# backlog steps) runs between the ledger's state listing and its status read.
+# backlog steps) runs between the ledger's state listing and its status read: after the
+# fleet snapshot records the task, or, with RETIRE_BEFORE_SNAPSHOT, entirely before it.
 script(snapshot, '''#!/usr/bin/env bash
 set -e
 lib=${BASH_SOURCE[0]%/*}
-out=$(bash "$lib/fixture-fleet-snapshot.sh" "$@")
-if [ -n "${RETIRE_AFTER_LISTING:-}" ] && [ "$1" = --home-input ]; then
+retire() {
   id=$RETIRE_AFTER_LISTING state=$FM_HOME/state
   test -f "$state/$id.status"
   case "${RETIREMENT:-}" in
-    unrecorded) rm -- "$state/$id.status" ;;
+    unrecorded|vanish) rm -- "$state/$id.status" ;;
     *) bash -c '. "$1/fm-wake-lib.sh"; . "$1/fm-classify-lib.sh"; status_retire_presentation_task "$2" "$3"' \\
          _ "$lib" "$state" "$id" ;;
   esac
@@ -274,9 +274,15 @@ if [ -n "${RETIRE_AFTER_LISTING:-}" ] && [ "$1" = --home-input ]; then
     retain) bash -c '. "$1/fm-tasks-axi-lib.sh"; . "$1/fm-backlog-transition-lib.sh"
       fm_backlog_atomic_transition retain "$2/$4.meta" "$2/$4.backlog-close" "$3" "$4" "$2"' \\
         _ "$lib" "$state" "$FM_HOME/data" "$id" ;;
+    vanish) rm -- "$state/$id.meta" ;;
     *) exit 2 ;;
   esac
-fi
+}
+retiring=
+[ -z "${RETIRE_AFTER_LISTING:-}" ] || [ "$1" != --home-input ] || retiring=1
+[ -z "$retiring" ] || [ -z "${RETIRE_BEFORE_SNAPSHOT:-}" ] || retire
+out=$(bash "$lib/fixture-fleet-snapshot.sh" "$@")
+[ -z "$retiring" ] || [ -n "${RETIRE_BEFORE_SNAPSHOT:-}" ] || retire
 printf '%s\\n' "$out"
 ''')
 
@@ -349,6 +355,22 @@ home = fixture_home('stale')
 (home / 'state/retiring.status-retired').write_text('spawn_gen=s-old\n')
 observe('vanished status of a newer generation than its retirement record degrades', home, False,
         RETIREMENT='unrecorded')
+# The whole teardown, record and task record removal included, finishes before the snapshot.
+for name, kind, backlog, backend in (('secondmate', 'secondmate', True, None), ('manual', 'ship', True, 'manual'),
+                                     ('no-backlog', 'ship', False, None)):
+    home = fixture_home(name + '-early', kind=kind, backlog=backlog, backend=backend)
+    observe(f'{name} teardown finished before the snapshot', home, True, RETIREMENT='record',
+            RETIRE_BEFORE_SNAPSHOT='1')
+home = fixture_home('retain-early')
+call(home, 'bash', '-c', '. "$1"; shift; fm_backlog_close_marker_stage "$@"', '_',
+     code / 'fm-backlog-transition-lib.sh', home / 'state/retiring.backlog-close', 'retiring',
+     home / 'data', 's-cur', home / 'state', '0', '--retain')
+observe('captain-held retain teardown finished before the snapshot', home, True, complete=True,
+        RETIREMENT='retain', RETIRE_BEFORE_SNAPSHOT='1')
+home = fixture_home('stale-early')
+(home / 'state/retiring.status-retired').write_text('spawn_gen=s-old\n')
+observe('newer generation status and task record vanished before the snapshot degrades', home, False,
+        RETIREMENT='vanish', RETIRE_BEFORE_SNAPSHOT='1')
 assert not failures, failures
 PY
 }

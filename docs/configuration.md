@@ -999,6 +999,7 @@ A source that cannot be read adds the single `coverage` row named `ledger degrad
 The shared task/status state directory is explicitly enumerated before reading either source; an unreadable inventory remains degraded even when shell globs would otherwise yield no task or question rows.
 A status absent before the inventory is not selected and cannot supply a decision; the ledger does not audit statuses it never saw.
 A listed status that vanishes degrades coverage by filename unless a recorded retirement proves it: a structured Done backlog row, or a validated `<id>.backlog-close` or `<id>.status-retired` record for the same launch generation.
+That generation is the fleet snapshot's, or, when the snapshot no longer sees the task, the one its task record named just before the inventory; teardown removes a status before its task record.
 Teardown publishes the pending backlog transition before retiring the status and clears it after applying the transition.
 On every teardown path, including secondmates, homes without a backlog transition and captain-held retention, retiring the status first publishes `<id>.status-retired` (the line `spawn_gen=<generation>`), which teardown leaves in place.
 A symbolic-link status, dangling or not, is read as absent for a task with a recorded retirement and degrades coverage by filename otherwise.

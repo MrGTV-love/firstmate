@@ -141,6 +141,7 @@ class Collector:
         self.prs = {}
         self.missing_heads = {}
         self.state_files = []
+        self.listed_generations = {}
         self.owned_urls = set()
         self.owned_branches = set()
         self.lane = self.is_secondmate_home()
@@ -331,6 +332,15 @@ class Collector:
     # -- sources ---------------------------------------------------------------------------------
 
     def read_state_inventory(self):
+        # Teardown removes a status before its task record, so a status the listing below
+        # still sees belonged to the generation read here, even if the whole teardown
+        # finishes before the fleet snapshot records the task.
+        for meta in self.state.glob("*.meta"):
+            try:
+                if not meta.is_symlink() and meta.is_file():
+                    self.listed_generations[meta.stem] = self.spawn_gen(meta)
+            except (OSError, ValueError):
+                pass  # no generation binds a later vanished status; it degrades
         self.state_files = sorted(self.state.iterdir())
 
     def read_snapshot(self):
@@ -1154,10 +1164,11 @@ class Collector:
         return source
 
     def status_retired(self, task):
-        """The observed generation's retirement is durably recorded, so its status may be gone."""
+        """The snapshot's (else the pre-inventory) generation's retirement is recorded, so its status may be gone."""
         observed = next((report for report in self.direct_reports if report["id"] == task), {})
         return (observed.get("current_state", {}).get("detail") != "task generation changed during snapshot"
-                and self.retirement_recorded(task, observed.get("spawn_gen")))
+                and self.retirement_recorded(task, observed.get("spawn_gen")
+                                             or self.listed_generations.get(task)))
 
     def require_status_retirement(self, task):
         """A formerly listed status may disappear only with durable retirement evidence."""
