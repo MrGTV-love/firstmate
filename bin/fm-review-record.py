@@ -71,8 +71,10 @@ rows an ancestor of reviewed_head) or carries across a clean same-tree rewrite o
 base merge via carry_over_refusal when no external review names H. A newer run
 whose review step was overridden is never skipped past: no older run at its
 reviewed_head is credited, and one at H stops the search. If any certified run for the PR/branch answered protected_class='yes'
-for H's tree, the selected run's reviewed_tree, or the tree of a carried review's
-head (a later no never clears an earlier yes) and no valid captain-word at H applies, verify fails with
+for H's tree, for a reviewed_head whose clean base-branch merge is H's tree
+(whatever that run's status, review step or the review rows), for the selected
+run's reviewed_tree, or for the tree of a carried external review's head (a
+later no never clears an earlier yes) and no valid captain-word at H applies, verify fails with
 error.kind='not-qualified' and error.code='protected_class' so callers hold
 without dispatching external reads.
 If widens_guard='yes', served_model is empty or of unknown family or conflicts
@@ -814,16 +816,23 @@ def inspect_nm_reviews(home, pr, head, task, base, rows):
                 f"ORDER BY {order_clause}",
                 (pr, meta.get("branch", ""), *wp_list),
             ).fetchall()]
-            protected = {}
+            protected, protected_runs = {}, []
             for rec in candidates:
                 cert_at = rec["review_certified_at"]
                 if rec["protected_class"] == "yes" and type(cert_at) is int and cert_at >= 0:
-                    protected.setdefault(rec["reviewed_tree"], {"run_id": rec["id"], "reviewed_head": rec["reviewed_head"]})
+                    held = {"run_id": rec["id"], "reviewed_head": rec["reviewed_head"]}
+                    protected.setdefault(rec["reviewed_tree"], held)
+                    protected_runs.append(held)
             live_tree = git_rev_parse_tree(worktree, head)
             if live_tree is None:
                 return "absent", None, protected
             if live_tree in protected:
                 return "protected", protected[live_tree], protected
+            for held in protected_runs:
+                r_head = held["reviewed_head"]
+                if (isinstance(r_head, str) and re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", r_head)
+                        and carry_over_refusal(home, task, head, r_head, base, set()) is None):
+                    return "protected", held, protected
             overridden_heads = set()
             for rec in candidates:
                 run_id = rec["id"]
