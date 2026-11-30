@@ -4,3 +4,4 @@ ok - with the key written by fleet-sync, every trigger run from a linked worktre
 ok - the key check rejects a global-only key, a per-worktree-only key and maintenance.auto=false
 ok - object garbage collection still runs with the key set (loose objects 602 -> 0)
 ok - the default detached maintenance run packs without the key and leaves the folder with it
+bash tests/$t.test.sh  8.04s user 12.15s system 66% cpu 30.146 total

@@ -28,3 +28,4 @@ ok - fm-spawn: a dsh screen proves the composer only while this launch's own dsh
 ok - fm-spawn: a failed dsh start-state poll refuses with its own cause
 ok - fm-spawn: exhausted omp replaces its declared DeepSeek stand-in with dsh-tui under the session policy
 ok - live guards: an opted-in run with a missing lab input or no DeepSeek model preference fails before any lab action; the opt-out still skips
+bash tests/$t.test.sh  108.39s user 164.66s system 29% cpu 15:27.74 total

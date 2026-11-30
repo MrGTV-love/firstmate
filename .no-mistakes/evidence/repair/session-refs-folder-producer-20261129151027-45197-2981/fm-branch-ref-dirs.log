@@ -8,3 +8,4 @@ ok - a link at refs/heads itself is never followed
 ok - an existing folder keeps its content, and losing a mkdir race neither fails nor leaves the folder absent
 ok - called from a linked worktree, the helper restores the shared clone's folders
 ok - an exported CDPATH never prevents folder restoration on a relative git-common-dir
+bash tests/$t.test.sh  1.69s user 3.65s system 56% cpu 9.435 total

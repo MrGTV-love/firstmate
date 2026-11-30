@@ -19,3 +19,4 @@ ok - the seatbelt-v1 claude and omp launch texts carry one maintenance.pack-refs
 ok - a pane that already holds the key leaves exactly one false entry after the outer and the inner selection
 ok - the shared check fails each of KEY_0 dropped, VALUE_0 dropped, COUNT one too high, COUNT one too low, and the dsh-shaped environment, each for its own reason
 # all fm-spawn-git-hook-carrier tests passed
+bash tests/fm-spawn-git-hook-carrier.test.sh  99.16s user 228.32s system 36% cpu 14:55.02 total

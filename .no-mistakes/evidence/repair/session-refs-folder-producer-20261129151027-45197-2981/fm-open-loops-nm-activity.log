@@ -1,0 +1,11 @@
+PASS: live step_results.last_activity_at written during collection clears stall while future skew still trips
+PASS: pooled Git common-dir root binds exclusively to the owning run without primary-repo or competing-run bleed
+PASS: terminal and head-incompatible runs cannot suppress a genuine pane-worker stall
+PASS: branchless task metadata derives the worktree branch and rejects other-branch runs
+PASS: worktree-registered repository wins over the main worktree root and parked runs do not compete
+PASS: sibling-clone isolation, absorbed-submodule core.worktree lookup, and live worktree branch precedence hold
+PASS: head compatibility, detached-worktree isolation, headless legacy branch fallback, and missing-worktree isolation hold
+PASS: scouts never borrow ship pipeline activity while pane-sourced owning ships retain attribution
+PASS: bounded axi status fallback and concurrent WAL sidecar transitions hold
+PASS: pending/corrupt-store pause non-masking and FM_*_OVERRIDE env isolation hold
+bash tests/fm-open-loops-nm-activity.test.sh  13.74s user 18.30s system 46% cpu 1:08.71 total

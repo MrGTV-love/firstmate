@@ -47,3 +47,4 @@ ok - a packed-only branch's prune leaves refs/heads/fm in place
 ok - the restore follows the registered prefix (fix/) and never the hard-coded fm
 ok - the prune restores the deleted branch's own folder (fm) beside the registered prefix folder (fix)
 ok - a link at the folder path is never followed or replaced by the restore
+bash tests/$t.test.sh  19.42s user 35.63s system 47% cpu 1:54.88 total

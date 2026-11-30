@@ -1,0 +1,2 @@
+ok - fm-teardown.sh backend=orca: the task-branch delete restores the registered and the deleted branch's branch-ref folders, and never follows a link
+bash tests/fm-backend-orca.test.sh   11.60s user 17.26s system 43% cpu 1:06.01 total

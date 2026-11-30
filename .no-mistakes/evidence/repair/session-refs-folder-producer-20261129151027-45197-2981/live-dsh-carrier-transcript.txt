@@ -1,0 +1,17 @@
+baseline: pane git sees user.name=pane-param
+=== HARNESS=dsh carrier (outer then inner guard), real dsh scrub, real git
+carrier outer stage: admitted (config)
+carrier inner stage: admitted (config)
+pre-scrub GIT_CONFIG_COUNT=<unset>
+after dsh scrub, GIT_CONFIG_* names: GIT_CONFIG_GLOBAL GIT_CONFIG_NOSYSTEM GIT_CONFIG_PARAMETERS 
+git config maintenance.pack-refs.enabled -> false
+git config user.name (pane param must still win) -> pane-param
+git hook list commit-msg -> fm-strip fm-scan-commit 
+=== control: non-dsh config carrier (outer then inner) through the same dsh scrub
+carrier outer stage: admitted (config)
+carrier inner stage: admitted (config)
+pre-scrub GIT_CONFIG_COUNT=2
+after dsh scrub, GIT_CONFIG_* names: GIT_CONFIG_COUNT GIT_CONFIG_GLOBAL GIT_CONFIG_NOSYSTEM GIT_CONFIG_PARAMETERS GIT_CONFIG_VALUE_0 GIT_CONFIG_VALUE_1 
+git config maintenance.pack-refs.enabled -> error: missing config key GIT_CONFIG_KEY_0
+git config user.name (pane param must still win) -> error: missing config key GIT_CONFIG_KEY_0
+git hook list commit-msg -> error: missing config key GIT_CONFIG_KEY_0 fatal: unable to parse command-line config 
