@@ -1354,7 +1354,8 @@ def cmd_train(home, repo_filter=None, prs_csv=None, max_members=5,
                 run(["git", "-C", worktree, "update-ref", "-d", f"refs/heads/{branch}", expected_oid], timeout=GIT_TIMEOUT)
             elif run(["git", "-C", worktree, "show-ref", "--verify", "--quiet", f"refs/heads/{branch}"], timeout=GIT_TIMEOUT).returncode == 0:
                 run(["git", "-C", worktree, "branch", "-D", branch], timeout=GIT_TIMEOUT)
-            project_name = first_meta.get("project") or ""
+            raw_project = first_meta.get("project") or ""
+            project_name = Path(raw_project).name if raw_project else ""
             if not project_name:
                 common = run(["git", "-C", worktree, "rev-parse", "--git-common-dir"], timeout=GIT_TIMEOUT)
                 common_path = (Path(worktree) / common.stdout.strip()).resolve() if common.returncode == 0 and common.stdout.strip() else None

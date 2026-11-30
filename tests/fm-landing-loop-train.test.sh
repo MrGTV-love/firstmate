@@ -502,7 +502,24 @@ assert kept == other, f"raced branch must stay at {other}, got {kept}"
 assert subprocess.check_output(["git", "-C", wt, "symbolic-ref", "--short", "HEAD"], text=True).strip() == "main"
 subprocess.run(["git", "-C", wt, "branch", "-D", branch], check=True, stdout=subprocess.DEVNULL)
 PY
-  pass "train command proves cumulative conflict-free batch, reports every excluded requested PR, protects existing branches (including concurrent creation races), builds under merge.ff=only, restores the worktree after a failed build or post-checkout hook, and emits canonical Train-member closes block"
+  # A meta-driven rollback names the project by its recorded path's basename, so it restores the registered fix/ folder.
+  printf -- '- proj [no-mistakes branch=fix/] - registered prefix\n' > "$home/data/projects.md"
+  [ ! -e "$wt_common/refs/heads/fix" ] || fail "fixture must start without refs/heads/fix"
+  git -C "$wt" config core.hooksPath "$dir/hooks"
+  PATH="$shim:$PATH" FM_HOME="$home" python3 - "$LOOP" "$wt" "$h201" "$tip" "$home/projects/proj" <<'PY' || fail "meta-driven train rollback check failed"
+import importlib.util, sys
+loop_path, wt, head, tip, project = sys.argv[1:]
+spec = importlib.util.spec_from_file_location("fm_landing_loop", loop_path)
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+mod.assess_candidates = lambda home, **kw: [{"action": "update", "base_name": "main", "task": "t201", "number": 201, "head": head,
+                                             "pr": "https://github.com/example/repo/pull/201", "reason": "", "meta": {"project": project}}]
+mod.gh_compare = lambda *args: {"base_tip": tip}
+assert mod.cmd_train(mod.Home(), worktree=wt, branch="fm/train-meta", build=True, as_json=True) == 1
+PY
+  git -C "$wt" config --unset core.hooksPath
+  [ -d "$wt_common/refs/heads/fix" ] || fail "meta-driven train rollback must restore the registered branch=fix/ folder"
+  pass "train command proves cumulative conflict-free batch, reports every excluded requested PR, protects existing branches (including concurrent creation races), builds under merge.ff=only, restores the worktree and registered prefix folder after a failed build or post-checkout hook, and emits canonical Train-member closes block"
 }
 
 test_train_without_prs_stays_in_one_repository() {
