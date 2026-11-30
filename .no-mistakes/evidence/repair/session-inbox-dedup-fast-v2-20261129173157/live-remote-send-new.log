@@ -1,0 +1,10 @@
+== NEW code (HEAD 2cd46754c) ==
+probe                  rc=0   elapsed=  2.40s  stderr: fm-gate-refuse: gate agent lifecycle permitted only against lab home /private/tmp/fm-dedup-live.1OKCqz/new-run/home ●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+seeded 1600 handled records sharing first line: [fm-from-firstmate]⁣delivery=ddddeeeeffff0000 shared first line
+plain-steer            rc=0   elapsed=  4.67s  stderr: fm-gate-refuse: gate agent lifecycle permitted only against lab home /private/tmp/fm-dedup-live.1OKCqz/new-run/home WARNING: watcher still down (same stale epis
+faf-first              rc=0   elapsed=  3.65s  stderr: fm-gate-refuse: gate agent lifecycle permitted only against lab home /private/tmp/fm-dedup-live.1OKCqz/new-run/home WARNING: watcher still down (same stale epis
+faf-resend             rc=0   elapsed=  1.96s  stderr: fm-gate-refuse: gate agent lifecycle permitted only against lab home /private/tmp/fm-dedup-live.1OKCqz/new-run/home WARNING: watcher still down (same stale epis
+unhandled records in inbox root after 3 sends:
+  1601.msg
+  1602.msg
+leftover temp/lock files: 0

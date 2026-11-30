@@ -1,0 +1,15 @@
+PASS  newline state path: resend returns same record
+PASS  newline state path: one record only
+PASS  empty first line: resend returns same record
+PASS  empty text: resend returns same record
+PASS  empty text: distinct from blank-first-line record
+PASS  first-line collision: different tail gets new record
+PASS  trailing newline is a different byte string
+PASS  NUL record not matched by its pre-NUL prefix
+PASS  fm_task_inbox_body keeps NUL bytes for external callers
+PASS  body returns 3 on NUL inside idempotent dedup
+PASS  fire-and-forget root record -> 0
+PASS  moved to handled/ -> twin read -> 0
+PASS  ordinary record -> 1
+PASS  neither path opens -> 2
+PASS  next_seq = max(handled 0099) + 1

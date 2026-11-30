@@ -1,0 +1,5 @@
+== NEW code race (150 iterations, 400 handled history) ==
+A fire-and-forget dedup under concurrent ack: ok=150 dropped=0
+B ordinary-vs-fire-and-forget under concurrent ack: ok=150 collapsed=0
+errors=0 leftover_tmp=0
+bash $E/live-ack-race.sh "$PWD" $S/race-new 150 400  53.58s user 80.92s system 76% cpu 2:56.53 total

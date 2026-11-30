@@ -1,0 +1,13 @@
+== BASE code (6adf2475a, before fix; disposable git index so fm-on.sh tracks bin/) ==
+probe                  rc=0   elapsed=  3.08s  stderr: fm-gate-refuse: gate agent lifecycle permitted only against lab home /private/tmp/fm-dedup-live.1OKCqz/base-run/home ●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+seeded 1600 handled records sharing first line: [fm-from-firstmate]⁣delivery=ddddeeeeffff0000 shared first line
+plain-steer            rc=0   elapsed= 13.76s  stderr: fm-gate-refuse: gate agent lifecycle permitted only against lab home /private/tmp/fm-dedup-live.1OKCqz/base-run/home WARNING: watcher still down (same stale epi
+faf-first              rc=3   elapsed= 31.35s  stderr: fm-gate-refuse: gate agent lifecycle permitted only against lab home /private/tmp/fm-dedup-live.1OKCqz/base-run/home WARNING: watcher still down (same stale epi
+faf-resend             rc=3   elapsed= 32.18s  stderr: fm-gate-refuse: gate agent lifecycle permitted only against lab home /private/tmp/fm-dedup-live.1OKCqz/base-run/home WARNING: watcher still down (same stale epi
+unhandled records in inbox root after 3 sends:
+  1601.msg
+leftover temp/lock files: 6
+--- base faf-first stderr tail ---
+error: fire-and-forget steer to remote secondmate rsm is unconfirmed (delivery-id=ddddeeeeffff0000); retry only with the same delivery id
+--- new faf-resend stderr tail ---
+notice: doorbell did not reach fm-remote:p1; the steer is durably recorded at /private/tmp/fm-dedup-live.1OKCqz/new-run/rhome/state/parent-route/rsm.inbox/1602.msg

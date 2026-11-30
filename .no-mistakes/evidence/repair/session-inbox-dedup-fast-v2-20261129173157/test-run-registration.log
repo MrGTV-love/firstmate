@@ -1,0 +1,8 @@
+$ bin/fm-test-run.sh --list --family watcher-wake-lock | grep task-inbox
+tests/fm-task-inbox-dedup.test.sh
+tests/fm-task-inbox.test.sh
+$ bin/fm-test-run.sh --check-coverage
+FM_TEST_COVERAGE ok total=459 parallel=31 parallel_max_ms=3088788 parallel_imbalance_ms=26570 parallel_unhinted=0 parallel_jobs=3 parallel_effective_jobs=3 parallel_makespan_ms=1030514 parallel_budget_ms=1200000 family_parallel=178 family_parallel_shards=8 family_parallel_jobs=3 serial=231 serial_shards=14 serial_unhinted=4 serial_max_ms=1084969 serial_budget_ms=1200000 serial_indivisible_ms=1060488 herdr=19 herdr_shards=3
+rc=0
+$ for l in $(bin/fm-test-run.sh --list-lanes | grep family-parallel); do ...
+scheduled in portable-family-parallel-4of8
