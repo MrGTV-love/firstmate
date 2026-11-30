@@ -348,54 +348,60 @@ def state_dir(home):
     return state
 
 
-def resolve_fs_dir(raw):
-    if os.path.isabs(raw):
-        return raw
-    trimmed = raw.rstrip("/") or raw
-    base, leaf = os.path.split(trimmed)
-    if leaf in ("", ".", ".."):
-        return os.path.realpath(trimmed)
-    return os.path.join(os.path.realpath(base or "."), leaf)
+RETURN_HINT_VARS = (
+    "FM_ROOT_OVERRIDE",
+    "FM_STATE_OVERRIDE",
+    "FM_DATA_OVERRIDE",
+    "FM_CONFIG_OVERRIDE",
+    "FM_PROJECTS_OVERRIDE",
+    "FM_WAKE_QUEUE",
+    "FM_WAKE_QUEUE_LOCK",
+    "FM_SUPERVISION_ACTOR",
+    "FM_WAKE_ACK_AWAY_DAEMON",
+)
 
 
-def resolve_hint_dir(var, raw):
-    if os.path.isabs(raw):
-        return raw
-    if var == "FM_DATA_OVERRIDE":
-        probe = subprocess.run(
-            [
-                "bash",
-                "-c",
-                '. "$1/fm-backlog-transition-lib.sh" || exit 2; fm_backlog_data_absolute "$2"',
-                "fm-review-record",
-                str(BIN),
-                raw,
-            ],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if probe.returncode == 0:
-            resolved = probe.stdout.rstrip("\n")
-            if resolved:
-                return resolved
-    return resolve_fs_dir(raw)
+def logical_cwd():
+    pwd_env = os.environ.get("PWD", "")
+    if os.path.isabs(pwd_env):
+        with contextlib.suppress(OSError):
+            if os.path.samefile(pwd_env, "."):
+                return pwd_env
+    with contextlib.suppress(OSError):
+        return os.getcwd()
+    return pwd_env or "."
 
 
 def return_hint(state):
     parts = ["env"]
     raw_home = os.environ.get("FM_HOME")
-    home = resolve_hint_dir("FM_HOME", raw_home) if raw_home else str(state.parent)
-    for var in ("FM_ROOT_OVERRIDE", "FM_STATE_OVERRIDE", "FM_DATA_OVERRIDE", "FM_CONFIG_OVERRIDE"):
+    home = raw_home if raw_home else str(state.parent)
+    need_cwd = not os.path.isabs(home)
+    for var in RETURN_HINT_VARS:
         if not os.environ.get(var):
             parts.extend(["-u", var])
     parts.append(f"FM_HOME={shlex.quote(home)}")
-    for var in ("FM_STATE_OVERRIDE", "FM_DATA_OVERRIDE", "FM_CONFIG_OVERRIDE", "FM_ROOT_OVERRIDE"):
+    for var in (
+        "FM_STATE_OVERRIDE",
+        "FM_DATA_OVERRIDE",
+        "FM_CONFIG_OVERRIDE",
+        "FM_ROOT_OVERRIDE",
+        "FM_PROJECTS_OVERRIDE",
+        "FM_WAKE_QUEUE",
+        "FM_WAKE_QUEUE_LOCK",
+        "FM_SUPERVISION_ACTOR",
+        "FM_WAKE_ACK_AWAY_DAEMON",
+    ):
         value = os.environ.get(var)
         if value:
-            parts.append(f"{var}={shlex.quote(resolve_hint_dir(var, value))}")
+            if var not in ("FM_SUPERVISION_ACTOR", "FM_WAKE_ACK_AWAY_DAEMON") and not os.path.isabs(value):
+                need_cwd = True
+            parts.append(f"{var}={shlex.quote(value)}")
     parts.append(shlex.quote(str(BIN / "fm-afk-return.sh")))
-    return " ".join(parts)
+    cmd = " ".join(parts)
+    if need_cwd:
+        return f"(cd -- {shlex.quote(logical_cwd())} && {cmd})"
+    return cmd
 
 
 def refuse_away(state):

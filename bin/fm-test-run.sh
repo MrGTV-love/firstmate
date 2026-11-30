@@ -2989,6 +2989,7 @@ families_for_changed_path() {
       printf '%s\n' __script__:fm-cpu-pass.test.sh
       printf '%s\n' __script__:fm-duration.test.sh
       printf '%s\n' __script__:fm-duration-max-silent.test.sh
+      printf '%s\n' __script__:fm-duration-max-silent-relay.test.sh
       printf '%s\n' __script__:fm-test-wait-until.test.sh
       printf '%s\n' __script__:fm-timeout-lib.test.sh
       printf '%s\n' __script__:fm-lint.test.sh

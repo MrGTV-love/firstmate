@@ -1255,7 +1255,7 @@ def write_trip_snapshot(key, rule, pid, facts, ps_timeout=None):
     Returns the path, or a short reason when no file can be written; then the
     rows go to stderr so the evidence still reaches the caller's log.
     """
-    rows = snapshot_rows(pid, timeout=ps_timeout)
+    rows = None if (ps_timeout is not None and ps_timeout <= 0) else snapshot_rows(pid, timeout=ps_timeout)
     lines = [f'key: {key}', f'rule: {rule}', *(f'{name}: {value}' for name, value in facts),
              f'leader_pid: {pid}', 'columns: pid ppid stat cpu elapsed comm']
     if rows is None:
@@ -2201,11 +2201,13 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
     stopping_since = []
     stop_state_lock = threading.Lock()
     relay_lock = threading.Lock()
+    relay_errors = []
     stream_close_lock = threading.Lock()
     closed_child_streams = set()
     active_ps_lock = threading.Lock()
     active_ps_proc = [None]
     ps_call_started_at = [0.0]
+    ps_last_duration = [0.0]
     ps_aborted = threading.Event()
     done_event = threading.Event()
     bytes_seen = 0
@@ -2238,9 +2240,12 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
                     stream.close()
 
     def set_active_ps(proc):
+        now_ps = time.monotonic()
         with active_ps_lock:
+            if proc is None and ps_call_started_at[0] > 0.0:
+                ps_last_duration[0] = now_ps - ps_call_started_at[0]
             active_ps_proc[0] = proc
-            ps_call_started_at[0] = time.monotonic() if proc is not None else 0.0
+            ps_call_started_at[0] = now_ps if proc is not None else 0.0
         if proc is not None and (done_event.is_set() or ps_aborted.is_set()):
             with contextlib.suppress(ProcessLookupError, PermissionError, OSError):
                 os.killpg(proc.pid, signal.SIGKILL)
@@ -2260,12 +2265,12 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
 
     def begin_stop():
         if max_silent <= 0:
-            if not stopping_since:
+            if not stopping_since and not interrupted_since:
                 stopping_since.append(time.monotonic())
                 signal_group(child, signal.SIGTERM)
             return
         with stop_state_lock:
-            if not stopping_since:
+            if not stopping_since and not interrupted_since:
                 stopping_since.append(time.monotonic())
                 signal_group(child, signal.SIGTERM)
 
@@ -2276,7 +2281,7 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
         elif max_silent <= 0:
             begin_stop()
         else:
-            if not interrupted_since:
+            if not stopping_since and not interrupted_since:
                 interrupted_since.append(time.monotonic())
                 signal_group(child, signal.SIGTERM)
             notify_wake()
@@ -2314,7 +2319,7 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
     blind = warned_blind = False
     cadence = min(1, no_progress / 4)
 
-    def emit_stop_diagnostic(rule, now_at, idle, silent, bytes_val, cpu_val, window_gain_val):
+    def emit_stop_diagnostic(rule, now_at, idle, silent, bytes_val, cpu_val, window_gain_val, ps_budget=None):
         snapshot = ''
         if inactivity is None:
             # Capture the tree before the stop signals change it; keep-going is record-free and writes none.
@@ -2332,7 +2337,8 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
                 ])
                 if max_silent > 0:
                     facts.append(('max_silent_secs', f'{max_silent:g}'))
-                snapshot = write_trip_snapshot(key, rule, child.pid, tuple(facts), ps_timeout=snapshot_ps_budget)
+                effective_ps_budget = snapshot_ps_budget if ps_budget is None else ps_budget
+                snapshot = write_trip_snapshot(key, rule, child.pid, tuple(facts), ps_timeout=effective_ps_budget)
             except Exception as error:
                 snapshot = f'unavailable (snapshot failed: {type(error).__name__})'
         if rule == 'max_silent':
@@ -2348,18 +2354,40 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
                    f'({IDLE_CPU_FLOOR_SECS}s per {IDLE_CPU_WINDOW_SECS}s) for {idle:.0f}s; stopping; snapshot={snapshot}', sys.stderr)
 
     def report_stop_if_needed():
-        nonlocal stop_reported
-        if max_silent <= 0 or stop_reported:
+        nonlocal stop_reported, stopping_pending, cleanup_probe_thread
+        if max_silent <= 0:
             return
         with stop_state_lock:
+            if stop_reported or stop_rule is None or stop_facts is None:
+                return
             rule = stop_rule
             facts = stop_facts
-        if rule is None or facts is None:
-            return
-        stop_reported = True
-        now_at, bytes_val, silent = facts
-        idle = max(0.0, now_at - last_progress)
-        emit_stop_diagnostic(rule, now_at, idle, silent, bytes_val, max(0, previous_cpu), window_gain)
+            stop_reported = True
+        try:
+            now_at, bytes_val, silent = facts
+            idle = max(0.0, now_at - last_progress)
+            with active_ps_lock:
+                ps_since = ps_call_started_at[0]
+                ps_prev = ps_last_duration[0]
+            ps_stalled = (
+                (ps_since > 0.0 and time.monotonic() - ps_since >= PROGRESS_REPORT_AFTER / 150)
+                or ps_prev >= max(PROGRESS_REPORT_AFTER / 120, min(max_silent, absolute) / 2)
+            )
+            ps_cap = 0.0 if ps_stalled else snapshot_ps_budget
+            emit_stop_diagnostic(rule, now_at, idle, silent, bytes_val, max(0, previous_cpu), window_gain, ps_budget=ps_cap)
+        finally:
+            start_probe_now = False
+            with stop_state_lock:
+                if not stopping_since and not interrupted_since:
+                    stopping_since.append(time.monotonic())
+                    signal_group(child, signal.SIGTERM)
+                    start_probe_now = True
+                stopping_pending = False
+            if start_probe_now and not done_event.is_set():
+                if cleanup_probe_thread is None:
+                    cleanup_probe_thread = threading.Thread(target=cleanup_probe_worker, daemon=True)
+                    cleanup_probe_thread.start()
+                probe_wake_event.set()
 
     sink_fd_by_id = {}
     if max_silent > 0:
@@ -2416,22 +2444,40 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
                         last_output_at = now_out
                         last_progress_paused_until = max(last_progress_paused_until, now_out)
                         active_sink_writes += 1
-                    broken = False
+                    sink_err = None
                     try:
                         write_relay_sink(sink, chunk)
-                    except BrokenPipeError:
-                        broken = True
-                    except (OSError, ValueError):
-                        broken = True
+                    except (BrokenPipeError, OSError, ValueError) as exc:
+                        sink_err = exc
                     finally:
                         finished_at = time.monotonic()
                         with relay_lock:
                             last_output_at = finished_at
                             last_progress_paused_until = max(last_progress_paused_until, finished_at)
                             active_sink_writes -= 1
-                    if broken:
+                            if sink_err is not None:
+                                relay_errors.append(sink_err)
+                    if sink_err is not None:
                         close_child_stream(stream)
+                        notify_wake()
                         break
+                if not (expired or interrupted or killed) and id(stream) not in closed_child_streams:
+                    with contextlib.suppress(OSError):
+                        remaining = struct.unpack('i', fcntl.ioctl(stream_fd, termios.FIONREAD, bytes(4)))[0]
+                        while remaining > 0 and not (expired or interrupted or killed):
+                            chunk = os.read(stream_fd, min(remaining, 65536))
+                            if not chunk:
+                                break
+                            remaining -= len(chunk)
+                            with relay_lock:
+                                bytes_seen += len(chunk)
+                            try:
+                                write_relay_sink(sink, chunk)
+                            except (BrokenPipeError, OSError, ValueError) as exc:
+                                with relay_lock:
+                                    relay_errors.append(exc)
+                                close_child_stream(stream)
+                                break
         finally:
             notify_wake()
 
@@ -2533,8 +2579,9 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
                 notify_wake()
 
     def watchdog_worker():
-        nonlocal expired, stop_rule, stop_facts, killed, cleanup_probe_thread
-        watch_interval = min(PROGRESS_REPORT_AFTER / 1200, max_silent / 10)
+        nonlocal expired, stop_rule, stop_facts, killed, stopping_pending, cleanup_probe_thread
+        watch_interval = min(PROGRESS_REPORT_AFTER / 3000, max_silent / 25)
+        ps_cap = snapshot_ps_budget
         while not done_event.wait(watch_interval):
             if child.poll() is not None:
                 kill_active_ps()
@@ -2544,8 +2591,6 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
             need_wake = False
             start_probe = False
             with stop_state_lock:
-                if stopping_pending:
-                    continue
                 stop_at = stopping_since[0] if stopping_since else (interrupted_since[0] if interrupted_since else None)
                 with relay_lock:
                     bytes_now = bytes_seen
@@ -2554,14 +2599,24 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
                 if stop_at is None:
                     abs_hit = now_w - started >= absolute
                     silent_hit = sink_busy == 0 and (now_w - out_at) >= max_silent
-                    if abs_hit or silent_hit:
+                    if not stopping_pending and (abs_hit or silent_hit):
                         expired = True
                         stop_rule = 'absolute_limit' if abs_hit else 'max_silent'
                         stop_facts = (now_w, bytes_now, now_w - out_at)
-                        stopping_since.append(now_w)
-                        signal_group(child, signal.SIGTERM)
+                        stopping_pending = True
                         need_wake = True
-                        start_probe = True
+                    elif stopping_pending and (abs_hit or silent_hit):
+                        if stop_facts is None or now_w - stop_facts[0] >= ps_cap + exit_stderr_flush_budget:
+                            expired = True
+                            if stop_rule is None and not stop_reported:
+                                stop_rule = 'absolute_limit' if abs_hit else 'max_silent'
+                                stop_facts = (now_w, bytes_now, now_w - out_at)
+                            if not stopping_since and not interrupted_since:
+                                stopping_since.append(now_w)
+                                signal_group(child, signal.SIGTERM)
+                            stopping_pending = False
+                            need_wake = True
+                            start_probe = True
                 elif not killed:
                     if now_w - stop_at >= absolute:
                         killed = True
@@ -2616,6 +2671,9 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
                 report_stop_if_needed()
                 with relay_lock:
                     output_bytes = bytes_seen
+                    sink_failure = relay_errors[0] if relay_errors else None
+                if sink_failure is not None and not expired and not interrupted:
+                    raise sink_failure
             elapsed = time.monotonic() - started
             cpu = max(0, previous_cpu)
             runnable = cpu_progress = False
@@ -2676,6 +2734,9 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
                     output_bytes = bytes_seen
                     sink_busy_now = active_sink_writes
                     paused_until_now = last_progress_paused_until
+                    sink_failure = relay_errors[0] if relay_errors else None
+                if sink_failure is not None and not expired and not interrupted:
+                    raise sink_failure
             now = time.monotonic()
             if runnable or cpu_progress or output_bytes > previous_bytes:
                 last_progress = now
@@ -2727,11 +2788,27 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
                             with stop_state_lock:
                                 expired = True
                                 stop_reported = True
-                            emit_stop_diagnostic(rule, now, idle, max(0.0, now - last_output_at), output_bytes, cpu, window_gain)
-                            with stop_state_lock:
-                                stopping_since.append(time.monotonic())
-                                signal_group(child, signal.SIGTERM)
-                                stopping_pending = False
+                            with relay_lock:
+                                out_at_np = last_output_at
+                                busy_np = active_sink_writes
+                            rem_silent = math.inf if busy_np > 0 else max(0.0, max_silent - (now - out_at_np))
+                            rem_abs = max(0.0, absolute - (now - started))
+                            np_ps_budget = min(snapshot_ps_budget, max(PROGRESS_REPORT_AFTER / 3000, min(rem_silent, rem_abs) / 2))
+                            try:
+                                emit_stop_diagnostic(rule, now, idle, max(0.0, now - out_at_np), output_bytes, cpu, window_gain, ps_budget=np_ps_budget)
+                            finally:
+                                start_probe_np = False
+                                with stop_state_lock:
+                                    if not stopping_since and not interrupted_since:
+                                        stopping_since.append(time.monotonic())
+                                        signal_group(child, signal.SIGTERM)
+                                        start_probe_np = True
+                                    stopping_pending = False
+                                if start_probe_np and not done_event.is_set():
+                                    if cleanup_probe_thread is None:
+                                        cleanup_probe_thread = threading.Thread(target=cleanup_probe_worker, daemon=True)
+                                        cleanup_probe_thread.start()
+                                    probe_wake_event.set()
                 elif advisory and elapsed >= advisory and not slower_reported:
                     slower_reported = True
                     scalar('slower_than_usual', f'{key} elapsed={elapsed:.1f}s measured_ceiling={advisory}s; still making progress, so this is reported and not stopped', sys.stderr)
@@ -2743,17 +2820,18 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
             if worker_thread is not None:
                 worker_thread.join(timeout=exit_stderr_flush_budget)
         for rt in relay_threads:
-            if expired or interrupted or killed:
-                rt.join(timeout=exit_stderr_flush_budget)
-            else:
-                rt.join()
+            while rt.is_alive():
+                if expired or interrupted or killed:
+                    rt.join(timeout=exit_stderr_flush_budget)
+                    break
+                rt.join(timeout=PROGRESS_REPORT_AFTER / 1200)
         if stopping_since or interrupted_since:
             signal_group(child, signal.SIGKILL)  # the leader is gone; sweep any remaining group members
         # The leader's exit is the result. Relay the output buffered by then,
         # but do not wait for descendants that outlive the leader and still
         # hold its streams; they are not live work under the progress rule.
         for idx, (stream, sink) in enumerate(stream_sinks):
-            if relay_threads and relay_threads[idx].is_alive():
+            if relay_threads:
                 continue
             if id(stream) in closed_child_streams:
                 continue
@@ -2763,6 +2841,11 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
                 if not copied:
                     break
                 remaining -= copied
+        if max_silent > 0:
+            with relay_lock:
+                sink_failure = relay_errors[0] if relay_errors else None
+            if sink_failure is not None and not expired and not interrupted:
+                raise sink_failure
         code = 124 if expired else child.returncode
         if code < 0:
             code = 128 - code

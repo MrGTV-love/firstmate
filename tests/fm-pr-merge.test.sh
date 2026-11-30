@@ -680,25 +680,23 @@ test_captain_word_refused_while_away() {
       expect_code 2 "$rc" "captain-word must refuse under an away record"
       assert_grep "away-posture record $case_dir/state/.afk-contract exists" "$case_dir/out" "away refusal names the record"
       assert_grep 'the captain must give the merge word after return' "$case_dir/out" "away refusal names the return"
-      expected_hint="env -u FM_ROOT_OVERRIDE -u FM_DATA_OVERRIDE -u FM_CONFIG_OVERRIDE FM_HOME=$case_dir/home FM_STATE_OVERRIDE=$case_dir/state $return_bin"
+      expected_hint="env -u FM_ROOT_OVERRIDE -u FM_DATA_OVERRIDE -u FM_CONFIG_OVERRIDE -u FM_PROJECTS_OVERRIDE -u FM_WAKE_QUEUE -u FM_WAKE_QUEUE_LOCK -u FM_SUPERVISION_ACTOR -u FM_WAKE_ACK_AWAY_DAEMON FM_HOME=$case_dir/home FM_STATE_OVERRIDE=$case_dir/state $return_bin"
       assert_grep "$expected_hint" "$case_dir/out" "away refusal binds exact env scrubs, FM_HOME, FM_STATE_OVERRIDE, and resolved return script"
       mkdir -p "$case_dir/home/state"
       FM_HOME="$case_dir/home" FM_STATE_OVERRIDE="$case_dir/home/state" "$ROOT/bin/fm-afk-contract.sh" enter --words 'merge PR 9 when green' >/dev/null
       rc=0
-      (cd "$case_dir" && env -u FM_STATE_OVERRIDE -u FM_DATA_OVERRIDE -u FM_CONFIG_OVERRIDE -u FM_ROOT_OVERRIDE FM_HOME="$case_dir/home" "$ROOT/bin/fm-review-record.py" captain-word --pr "$url" --head "$head" --words 'merge PR 9 when green') \
+      (cd "$case_dir" && env -u FM_STATE_OVERRIDE -u FM_DATA_OVERRIDE -u FM_CONFIG_OVERRIDE -u FM_ROOT_OVERRIDE -u FM_PROJECTS_OVERRIDE -u FM_WAKE_QUEUE -u FM_WAKE_QUEUE_LOCK -u FM_SUPERVISION_ACTOR -u FM_WAKE_ACK_AWAY_DAEMON FM_HOME="$case_dir/home" "$ROOT/bin/fm-review-record.py" captain-word --pr "$url" --head "$head" --words 'merge PR 9 when green') \
         > "$case_dir/out-no-override" 2>&1 || rc=$?
       expect_code 2 "$rc" "captain-word without overrides must refuse under an away record"
-      assert_grep "env -u FM_ROOT_OVERRIDE -u FM_STATE_OVERRIDE -u FM_DATA_OVERRIDE -u FM_CONFIG_OVERRIDE FM_HOME=$case_dir/home $return_bin" "$case_dir/out-no-override" "away refusal without override scrubs all overrides and binds FM_HOME"
-      rc=0
-      (cd "$case_dir" && env -u FM_STATE_OVERRIDE -u FM_CONFIG_OVERRIDE -u FM_ROOT_OVERRIDE FM_HOME="$case_dir/home" FM_DATA_OVERRIDE="rel-data" "$ROOT/bin/fm-review-record.py" captain-word --pr "$url" --head "$head" --words 'merge PR 9 when green') \
-        > "$case_dir/out-rel-override" 2>&1 || rc=$?
-      expect_code 2 "$rc" "captain-word with relative FM_DATA_OVERRIDE must refuse under an away record"
-      assert_grep "FM_DATA_OVERRIDE=$case_dir/rel-data " "$case_dir/out-rel-override" "away refusal resolves relative transient overrides against caller cwd"
+      assert_grep "env -u FM_ROOT_OVERRIDE -u FM_STATE_OVERRIDE -u FM_DATA_OVERRIDE -u FM_CONFIG_OVERRIDE -u FM_PROJECTS_OVERRIDE -u FM_WAKE_QUEUE -u FM_WAKE_QUEUE_LOCK -u FM_SUPERVISION_ACTOR -u FM_WAKE_ACK_AWAY_DAEMON FM_HOME=$case_dir/home $return_bin" "$case_dir/out-no-override" "away refusal without override scrubs all overrides and binds FM_HOME"
+      mkdir -p "$case_dir/data" "$case_dir/polluted-state"
+      fm_test_tasks_toml "$case_dir/.tasks.toml"
+      printf '%s\n' '## In flight' '' '## Queued' '' '## Done' > "$case_dir/data/backlog.md"
+      printf '1784074271\t1\tcheck\tother\tcheck: foreign queue row\n' > "$case_dir/polluted-state/foreign.queue"
       mkdir -p "$case_dir/sub/work" "$case_dir/target-data" "$case_dir/sub/target-data" "$case_dir/target-config" "$case_dir/sub/target-config"
       ln -s sub/work "$case_dir/link"
       : > "$case_dir/target-config/supervision-host-off"
       : > "$case_dir/sub/target-config/supervision-host"
-      fm_test_tasks_toml "$case_dir/.tasks.toml"
       fm_test_tasks_toml "$case_dir/sub/.tasks.toml"
       printf '%s\n' '## In flight' '' '## Queued' '' '## Done' > "$case_dir/target-data/backlog.md"
       printf '%s\n' '## In flight' '' '## Queued' '' '## Done' > "$case_dir/sub/target-data/backlog.md"
@@ -708,36 +706,62 @@ test_captain_word_refused_while_away() {
       (cd "$case_dir/sub" && tasks-axi add physical-held 'Physical target row' --file target-data/backlog.md >/dev/null \
         && tasks-axi hold physical-held --reason 'physical-target-reason' --kind external --file target-data/backlog.md >/dev/null) \
         || fail "could not seed physical target backlog"
-      for target_mode in both physical-only; do
-        [ "$target_mode" = both ] || rm -rf "$case_dir/target-data"
-        rc=0
-        (cd "$case_dir" && env -u FM_STATE_OVERRIDE -u FM_ROOT_OVERRIDE FM_HOME="$case_dir/home" FM_DATA_OVERRIDE="link/../target-data" FM_CONFIG_OVERRIDE="link/../target-config" "$ROOT/bin/fm-review-record.py" captain-word --pr "$url" --head "$head" --words 'merge PR 9 when green') \
-          > "$case_dir/out-symlink-$target_mode" 2>&1 || rc=$?
-        expect_code 2 "$rc" "symlinked relative overrides ($target_mode) must refuse under an away record"
-        if [ "$target_mode" = both ]; then
-          expected_data="$case_dir/target-data"
-          expected_item="logical-held"
-          unexpected_item="physical-held"
+      cat > "$case_dir/probe-consumers.sh" <<'SH'
+#!/usr/bin/env bash
+set -eu
+ROOT=$1
+printf 'wake_queue=%s\nwake_lock=%s\nactor=%s\n' "${FM_WAKE_QUEUE-<unset>}" "${FM_WAKE_QUEUE_LOCK-<unset>}" "${FM_SUPERVISION_ACTOR-<unset>}"
+. "$ROOT/bin/fm-tasks-axi-lib.sh"
+. "$ROOT/bin/fm-backlog-transition-lib.sh"
+. "$ROOT/bin/fm-supervision-engine-lib.sh"
+fm_backlog_file "$FM_DATA_OVERRIDE"
+fm_backlog_row_list "$FM_DATA_OVERRIDE" --state held --fields hold_kind,hold_reason
+FM_TEST_HARNESS=claude fm_supervision_host_outcomes_drained "$FM_CONFIG_OVERRIDE" && echo drained=1 || echo drained=0
+python3 -c 'import importlib.util, os, pathlib, sys; spec = importlib.util.spec_from_file_location("ol", sys.argv[1]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m); c = m.Collector(os.environ["FM_HOME"], 0); print("open_loops_data=" + str(c.data.resolve())); print("open_loops_cfg=" + str(c.config.resolve()))' "$ROOT/bin/fm_open_loops.py"
+SH
+      chmod +x "$case_dir/probe-consumers.sh"
+      for rel_case in invalid-parent symlink-both symlink-physical; do
+        [ "$rel_case" != symlink-physical ] || rm -rf "$case_dir/target-data"
+        if [ "$rel_case" = invalid-parent ]; then
+          rel_data="missing/../data"
         else
-          expected_data="$case_dir/sub/target-data"
-          expected_item="physical-held"
-          unexpected_item="logical-held"
+          rel_data="link/../target-data"
         fi
-        assert_grep "FM_DATA_OVERRIDE=$expected_data " "$case_dir/out-symlink-$target_mode" "away refusal matches backlog consumer resolution ($target_mode)"
-        assert_grep "FM_CONFIG_OVERRIDE=$case_dir/sub/target-config " "$case_dir/out-symlink-$target_mode" "away refusal matches direct OS config resolution ($target_mode)"
-        (cd "$case_dir" && FM_TEST_HARNESS=claude bash -c '. "$1/bin/fm-supervision-engine-lib.sh" && fm_supervision_host_outcomes_drained "$2"' _ "$ROOT" "link/../target-config") \
-          || fail "direct relative FM_CONFIG_OVERRIDE should enable outcome drain"
-        (cd / && FM_TEST_HARNESS=claude bash -c '. "$1/bin/fm-supervision-engine-lib.sh" && fm_supervision_host_outcomes_drained "$2"' _ "$ROOT" "$case_dir/sub/target-config") \
-          || fail "hinted FM_CONFIG_OVERRIDE from / should enable outcome drain"
-        ! (cd / && FM_TEST_HARNESS=claude bash -c '. "$1/bin/fm-supervision-engine-lib.sh" && fm_supervision_host_outcomes_drained "$2"' _ "$ROOT" "$case_dir/target-config") \
-          || fail "logical target-config with supervision-host-off must stay distinct from physical target-config"
-        (cd "$case_dir" && bash -c '. "$1/bin/fm-tasks-axi-lib.sh" && . "$1/bin/fm-backlog-transition-lib.sh" && fm_backlog_file "$2" && fm_backlog_row_list "$2" --state held --fields hold_kind,hold_reason' _ "$ROOT" "link/../target-data") \
-          > "$case_dir/consumer-direct-$target_mode" 2>&1 || fail "direct consumer failed ($target_mode): $(cat "$case_dir/consumer-direct-$target_mode")"
-        (cd / && bash -c '. "$1/bin/fm-tasks-axi-lib.sh" && . "$1/bin/fm-backlog-transition-lib.sh" && fm_backlog_file "$2" && fm_backlog_row_list "$2" --state held --fields hold_kind,hold_reason' _ "$ROOT" "$expected_data") \
-          > "$case_dir/consumer-hint-$target_mode" 2>&1 || fail "hinted consumer from / failed ($target_mode): $(cat "$case_dir/consumer-hint-$target_mode")"
-        assert_equals "$(cat "$case_dir/consumer-direct-$target_mode")" "$(cat "$case_dir/consumer-hint-$target_mode")" "hinted FM_DATA_OVERRIDE from / selects exact same backlog ($target_mode)"
-        assert_grep "$expected_item" "$case_dir/consumer-hint-$target_mode" "hinted consumer selects expected held item ($target_mode)"
-        assert_no_grep "$unexpected_item" "$case_dir/consumer-hint-$target_mode" "hinted consumer excludes wrong candidate backlog ($target_mode)"
+        rc=0
+        (cd "$case_dir" && env -u FM_STATE_OVERRIDE -u FM_ROOT_OVERRIDE -u FM_PROJECTS_OVERRIDE -u FM_WAKE_QUEUE -u FM_WAKE_QUEUE_LOCK -u FM_SUPERVISION_ACTOR -u FM_WAKE_ACK_AWAY_DAEMON FM_HOME="$case_dir/home" FM_DATA_OVERRIDE="$rel_data" FM_CONFIG_OVERRIDE="link/../target-config" "$ROOT/bin/fm-review-record.py" captain-word --pr "$url" --head "$head" --words 'merge PR 9 when green') \
+          > "$case_dir/out-$rel_case" 2>&1 || rc=$?
+        expect_code 2 "$rc" "relative override ($rel_case) must refuse under an away record"
+        hint_cmd=$(sed -n 's/.*if already back on deck, run \(.*\) first$/\1/p' "$case_dir/out-$rel_case")
+        [ -n "$hint_cmd" ] || fail "missing recovery hint for $rel_case: $(cat "$case_dir/out-$rel_case")"
+        assert_grep "cd -- $case_dir && env " "$case_dir/out-$rel_case" "relative override hint binds caller logical directory ($rel_case)"
+        assert_grep "FM_DATA_OVERRIDE=$rel_data " "$case_dir/out-$rel_case" "relative override hint preserves raw FM_DATA_OVERRIDE ($rel_case)"
+        if [ "$rel_case" = invalid-parent ]; then
+          touch "$case_dir/home/state/.last-watcher-beat"
+          rc=0
+          (cd / && FM_WAKE_QUEUE="$case_dir/polluted-state/foreign.queue" FM_WAKE_QUEUE_LOCK="$case_dir/polluted-state/foreign.lock" eval "$hint_cmd") \
+            > "$case_dir/return-invalid" 2>&1 || rc=$?
+          expect_code 3 "$rc" "invalid missing/../data override must keep return catch-up gated: $(cat "$case_dir/return-invalid")"
+          assert_grep 'held listing unavailable: missing/../data/backlog.md' "$case_dir/return-invalid" "return brief discloses unreadable missing/../data instead of switching to ./data"
+          assert_grep 'foreign queue row' "$case_dir/polluted-state/foreign.queue" "ambient FM_WAKE_QUEUE in caller shell must stay untouched"
+          rm -f "$case_dir/home/state/.afk-return-catchup"
+          FM_HOME="$case_dir/home" FM_STATE_OVERRIDE="$case_dir/home/state" "$ROOT/bin/fm-afk-contract.sh" enter --words 'merge PR 9 when green' >/dev/null
+        else
+          probe_cmd=${hint_cmd%"$return_bin)"}"$case_dir/probe-consumers.sh $ROOT)"
+          (cd "$case_dir" && env -u FM_STATE_OVERRIDE -u FM_ROOT_OVERRIDE -u FM_PROJECTS_OVERRIDE -u FM_WAKE_QUEUE -u FM_WAKE_QUEUE_LOCK -u FM_SUPERVISION_ACTOR -u FM_WAKE_ACK_AWAY_DAEMON FM_HOME="$case_dir/home" FM_DATA_OVERRIDE="$rel_data" FM_CONFIG_OVERRIDE="link/../target-config" "$case_dir/probe-consumers.sh" "$ROOT") \
+            > "$case_dir/probe-direct-$rel_case" 2>&1 || fail "direct consumer probe failed ($rel_case): $(cat "$case_dir/probe-direct-$rel_case")"
+          (cd / && FM_WAKE_QUEUE="$case_dir/polluted-state/foreign.queue" FM_WAKE_QUEUE_LOCK="$case_dir/polluted-state/foreign.lock" FM_SUPERVISION_ACTOR=branch FM_WAKE_ACK_AWAY_DAEMON=1 eval "$probe_cmd") \
+            > "$case_dir/probe-hint-$rel_case" 2>&1 || fail "hint consumer probe from / failed ($rel_case): $(cat "$case_dir/probe-hint-$rel_case")"
+          assert_equals "$(cat "$case_dir/probe-direct-$rel_case")" "$(cat "$case_dir/probe-hint-$rel_case")" "hint from / matches direct backlog, open-loops, config, and queue state ($rel_case)"
+          assert_grep 'wake_queue=<unset>' "$case_dir/probe-hint-$rel_case" "hint scrubs ambient FM_WAKE_QUEUE ($rel_case)"
+          assert_grep 'drained=1' "$case_dir/probe-hint-$rel_case" "hint selects physical target-config ($rel_case)"
+          assert_grep "open_loops_data=$case_dir/sub/target-data" "$case_dir/probe-hint-$rel_case" "open-loops consumer preserves physical symlink target ($rel_case)"
+          if [ "$rel_case" = symlink-both ]; then
+            assert_grep 'logical-held' "$case_dir/probe-hint-$rel_case" "backlog consumer preserves logical target ($rel_case)"
+            assert_no_grep 'physical-held' "$case_dir/probe-hint-$rel_case" "backlog consumer excludes physical target when logical exists ($rel_case)"
+          else
+            assert_grep 'physical-held' "$case_dir/probe-hint-$rel_case" "backlog consumer falls back to physical target ($rel_case)"
+          fi
+        fi
       done
       [ ! -e "$case_dir/state/review-records.jsonl" ] || fail "an away refusal must not append a captain-word"
     else
