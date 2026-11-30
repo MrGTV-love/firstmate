@@ -33,7 +33,7 @@
 # for isolated tests; every fixture reading is explicitly marked in the log.
 # Off macOS, run takes no memory reading and hands COMMAND straight to
 # pipeline-start --only-fresh; its legacy diagnostic remains available.
-# An explicit class requires python3; without it, a classless run execs COMMAND directly.
+# Without python3, off macOS run execs COMMAND directly, with or without a class.
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 if [ "${1:-}" = --help ] || [ "${2:-}" = --help ]; then
@@ -54,9 +54,11 @@ if [ "$mode" = run ]; then
     [ "$#" -ge 4 ] && [ "$3" = -- ] || run_usage
     # The engine validates its own choices before --help exits without running admission.
     # Map its parser error to this wrapper's usage status, not a pipeline admission refusal.
-    priority_rc=0
-    python3 "$SCRIPT_DIR/fm-cpu-pass.py" pipeline-start "--priority=$2" --help >/dev/null || priority_rc=$?
-    case "$priority_rc" in 0) ;; 125) exit 2 ;; *) exit "$priority_rc" ;; esac
+    if command -v python3 >/dev/null 2>&1; then
+      priority_rc=0
+      python3 "$SCRIPT_DIR/fm-cpu-pass.py" pipeline-start "--priority=$2" --help >/dev/null || priority_rc=$?
+      case "$priority_rc" in 0) ;; 125) exit 2 ;; *) exit "$priority_rc" ;; esac
+    fi
     pipeline_start+=(--priority "$2")
     shift 2
   fi

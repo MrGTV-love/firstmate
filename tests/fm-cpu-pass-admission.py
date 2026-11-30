@@ -163,8 +163,6 @@ if sys.argv[1:4] == ['axi', 'run', '--intent']:
 
 try:
     mem_guard_priority_cases()
-    if sys.argv[4:] == ['--mem-guard-priority']:
-        sys.exit(0)
     # Native core scaling: 18 cores admit six counted runs and 10 cores three.
     # One below the limit admits at once; at the limit the next start queues
     # without running until a counted run is released.
@@ -2319,6 +2317,10 @@ while not (folder / ('release-' + intent)).exists(): time.sleep(0.05)
         out = run_to_exit([str(tools / 'bash'), str(repo / 'bin/fm-mem-guard.sh'), 'run', '--', 'touch', str(folder / 'ran')],
                           'the lean fm-mem-guard.sh run to exit', env=lean, capture_output=True, text=True)
         assert out.returncode == 0 and (folder / 'ran').exists(), (out.returncode, out.stderr)
+        classed = [str(tools / 'bash'), str(repo / 'bin/fm-mem-guard.sh'), 'run', '--pipeline-priority', 'machinery', '--',
+                   'sh', '-c', 'touch "$1"; exit 7', 'sh', str(folder / 'classed')]
+        out = run_to_exit(classed, 'the lean classed fm-mem-guard.sh run to exit', env=lean, capture_output=True, text=True)
+        assert out.returncode == 7 and (folder / 'classed').exists(), (out.returncode, out.stderr)
 
     def one_run_covers_branch():
         # Main 3852 (replaces "Main 1683 a row never releases another start"): starts A and B, both admitted, live and
