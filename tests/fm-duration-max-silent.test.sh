@@ -14,6 +14,7 @@ import json
 import os
 from pathlib import Path
 import re
+import socket
 import subprocess
 import sys
 import time
@@ -68,11 +69,14 @@ res = subprocess.run(
 )
 elapsed = time.monotonic() - begun
 assert res.returncode == 124, (res.returncode, res.stderr)
-assert 1.3 <= elapsed < 2.8, f'initial silence window drifted (expected ~1.5s): {elapsed:.2f}s'
+assert 1.3 <= elapsed < 6.0, f'initial silence window drifted (expected ~1.5s + snapshot): {elapsed:.2f}s'
 assert 'fm-duration: command produced no output for ' in res.stderr and '(--max-silent-seconds=1.5)' in res.stderr, res.stderr
 snap_match = re.search(r'^max_silent: .*snapshot=([^"]+)"$', res.stderr, re.M)
 assert snap_match and Path(snap_match.group(1)).is_file(), res.stderr
-assert 'rule: max_silent' in Path(snap_match.group(1)).read_text(), Path(snap_match.group(1)).read_text()
+snap_text = Path(snap_match.group(1)).read_text()
+assert 'rule: max_silent' in snap_text, snap_text
+silent_match = re.search(r'^silent_secs: ([0-9.]+)$', snap_text, re.M)
+assert silent_match and 1.4 <= float(silent_match.group(1)) <= 2.3, snap_text
 assert any(r.get('event') == 'timeout' and r.get('key') == 'spin.silent' for r in rows()), rows()
 child_pid = int(pid_file.read_text())
 with contextlib.suppress(ProcessLookupError):
@@ -138,6 +142,46 @@ assert cleanup_res.returncode == 124, (cleanup_res.returncode, cleanup_res.stder
 assert 'fm-duration: command produced no output for ' in cleanup_res.stderr, cleanup_res.stderr
 assert cleanup_done.exists(), 'productive silent CPU cleanup was killed before finishing'
 
+# 1d. Hung SIGTERM-ignoring ps + SIGTERM-ignoring child together still trigger cleanup SIGKILL and reap ps.
+hang_ps_ign_bin = tmp / 'hang-ps-ign-bin'
+hang_ps_ign_bin.mkdir()
+hang_ps_pid_file = tmp / 'hang-ps-ign.pid'
+hang_ps_ign = hang_ps_ign_bin / 'ps'
+hang_ps_ign.write_text(
+    f'#!{sys.executable}\n'
+    'import os, pathlib, signal, time\n'
+    'signal.signal(signal.SIGTERM, signal.SIG_IGN)\n'
+    f'pathlib.Path({str(hang_ps_pid_file)!r}).write_text(str(os.getpid()))\n'
+    'time.sleep(30)\n'
+)
+hang_ps_ign.chmod(0o755)
+ign_hang_child_pid = tmp / 'ign-hang-child.pid'
+begun = time.monotonic()
+ign_hang_res = subprocess.run(
+    [sys.executable, str(helper), 'run', '--max-silent-seconds', '1', 'ps.hang.ign-child', '--',
+     sys.executable, '-c', ignore_term_spin, str(ign_hang_child_pid)],
+    env=dict(
+        env,
+        PATH=f'{hang_ps_ign_bin}:{env["PATH"]}',
+        FM_PROC_ROOT_OVERRIDE=str(tmp / 'no-proc'),
+        FM_DURATION_NO_PROGRESS_SECS='2',
+        FM_DURATION_ABSOLUTE_SECS='3',
+    ),
+    cwd=workrepo, capture_output=True, text=True, timeout=20,
+)
+ign_hang_elapsed = time.monotonic() - begun
+assert ign_hang_res.returncode == 124 and ign_hang_elapsed < 8, (
+    ign_hang_res.returncode, ign_hang_elapsed, ign_hang_res.stderr,
+)
+assert 'fm-duration: command produced no output for ' in ign_hang_res.stderr, ign_hang_res.stderr
+with contextlib.suppress(ProcessLookupError):
+    os.kill(int(ign_hang_child_pid.read_text()), 0)
+    raise AssertionError('SIGTERM-ignoring child survived cleanup SIGKILL under hung ps')
+if hang_ps_pid_file.exists():
+    with contextlib.suppress(ProcessLookupError):
+        os.kill(int(hang_ps_pid_file.read_text()), 0)
+        raise AssertionError('hung SIGTERM-ignoring ps survived stop_ps_proc SIGKILL')
+
 # 2a. Slow ps (3s) does NOT trigger blind telemetry when max_silent == 0 (timeout=None) or max_silent > 0 (budget >= 10s),
 # while a genuinely hung ps (30s) is still bounded so max_silent + trip snapshot complete promptly.
 slow_ps_bin = tmp / 'slow-ps-bin'
@@ -175,25 +219,14 @@ ps_hang_elapsed = time.monotonic() - begun
 assert ps_hang_res.returncode == 124 and ps_hang_elapsed < 22, (ps_hang_res.returncode, ps_hang_elapsed, ps_hang_res.stderr)
 assert 'fm-duration: command produced no output for ' in ps_hang_res.stderr, ps_hang_res.stderr
 
-# 2b. Slow CPU sampling never causes a false max_silent trip when output arrived while sampling ran.
-slow_sampler_wrapper = tmp / 'slow-sampler-wrapper.py'
-slow_sampler_wrapper.write_text(
-    'import importlib.util, sys, time\n'
-    'spec = importlib.util.spec_from_file_location("fm_duration", sys.argv[1])\n'
-    'module = importlib.util.module_from_spec(spec)\n'
-    'sys.modules["fm_duration"] = module\n'
-    'spec.loader.exec_module(module)\n'
-    'real_tree_cpu = module.tree_cpu\n'
-    'calls = [0]\n'
-    'def slow_tree_cpu(pid, observed):\n'
-    '    calls[0] += 1\n'
-    '    if calls[0] == 1:\n'
-    '        time.sleep(2.2)\n'
-    '    return real_tree_cpu(pid, observed)\n'
-    'module.tree_cpu = slow_tree_cpu\n'
-    'sys.argv = sys.argv[1:]\n'
-    'sys.exit(module.main())\n'
-)
+# 2b. Slow ps (2.2s) neither causes false max_silent trips during heartbeats nor hides an intervening silent gap.
+slow_ps_mid_bin = tmp / 'slow-ps-mid-bin'
+slow_ps_mid_bin.mkdir()
+slow_ps_mid = slow_ps_mid_bin / 'ps'
+slow_ps_mid.write_text(f'#!{sys.executable}\nimport os, sys, time\ntime.sleep(2.2)\nos.execv("/bin/ps", ["/bin/ps", *sys.argv[1:]])\n')
+slow_ps_mid.chmod(0o755)
+slow_ps_mid_env = dict(env, PATH=f'{slow_ps_mid_bin}:{env["PATH"]}', FM_PROC_ROOT_OVERRIDE=str(tmp / 'no-proc'))
+
 slow_sampler_done = tmp / 'slow-sampler.done'
 slow_sampler_child = (
     'import pathlib, sys, time\n'
@@ -203,13 +236,39 @@ slow_sampler_child = (
     'pathlib.Path(sys.argv[1]).touch()\n'
 )
 slow_sampler_res = subprocess.run(
-    [sys.executable, str(slow_sampler_wrapper), str(helper), 'run', '--max-silent-seconds', '1.5', 'slow.sampler', '--',
+    [sys.executable, str(helper), 'run', '--max-silent-seconds', '1.5', 'slow.sampler', '--',
      sys.executable, '-c', slow_sampler_child, str(slow_sampler_done)],
-    env=dict(env, FM_DURATION_NO_PROGRESS_SECS='10', FM_DURATION_ABSOLUTE_SECS='60'),
+    env=dict(slow_ps_mid_env, FM_DURATION_NO_PROGRESS_SECS='10', FM_DURATION_ABSOLUTE_SECS='60'),
     cwd=workrepo, capture_output=True, text=True, timeout=30,
 )
 assert slow_sampler_res.returncode == 0 and slow_sampler_done.exists(), (slow_sampler_res.returncode, slow_sampler_res.stderr)
 assert 'hb-0\n' in slow_sampler_res.stdout and 'max_silent' not in slow_sampler_res.stderr, (slow_sampler_res.stdout, slow_sampler_res.stderr)
+
+slow_ps_gap_bin = tmp / 'slow-ps-gap-bin'
+slow_ps_gap_bin.mkdir()
+slow_ps_gap = slow_ps_gap_bin / 'ps'
+slow_ps_gap.write_text(f'#!{sys.executable}\nimport os, sys, time\ntime.sleep(1.1)\nos.execv("/bin/ps", ["/bin/ps", *sys.argv[1:]])\n')
+slow_ps_gap.chmod(0o755)
+slow_ps_gap_env = dict(env, PATH=f'{slow_ps_gap_bin}:{env["PATH"]}', FM_PROC_ROOT_OVERRIDE=str(tmp / 'no-proc'))
+
+gap_done = tmp / 'slow-ps-gap.done'
+gap_child = (
+    'import pathlib, sys, time\n'
+    'time.sleep(0.4)\n'
+    'print("a", flush=True)\n'
+    'time.sleep(1.7)\n'
+    'print("b", flush=True)\n'
+    'pathlib.Path(sys.argv[1]).touch()\n'
+)
+gap_res = subprocess.run(
+    [sys.executable, str(helper), 'run', '--max-silent-seconds', '1.5', 'slow.ps.gap', '--',
+     sys.executable, '-c', gap_child, str(gap_done)],
+    env=dict(slow_ps_gap_env, FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_ABSOLUTE_SECS='60'),
+    cwd=workrepo, capture_output=True, text=True, timeout=20,
+)
+assert gap_res.returncode == 124 and not gap_done.exists(), (gap_res.returncode, gap_res.stdout, gap_res.stderr)
+assert 'a\n' in gap_res.stdout and 'b' not in gap_res.stdout, (gap_res.stdout, gap_res.stderr)
+assert 'fm-duration: command produced no output for ' in gap_res.stderr, gap_res.stderr
 
 # 2c. Slow ps (3s) cannot hide a 2.2s silence interval before a late print under --max-silent-seconds 1.5.
 late_done = tmp / 'late-print.done'
@@ -263,7 +322,7 @@ finally:
         with contextlib.suppress(OSError):
             os.close(fd)
 
-# 3c. Full stderr buffer on timeout still delivers max_silent diagnostic before exit 124.
+# 3c. Full stderr buffer on timeout still delivers max_silent diagnostic when reader drains after pause.
 err_bp_proc = subprocess.Popen(
     [sys.executable, str(helper), 'run', '--max-silent-seconds', '1.5', 'bp.stderr', '--',
      sys.executable, '-c', 'import sys, time; sys.stderr.write("e" * 70000); sys.stderr.flush(); time.sleep(30)'],
@@ -275,6 +334,27 @@ _, err_bp_stderr = err_bp_proc.communicate(timeout=20)
 err_bp_text = err_bp_stderr.decode('utf-8', 'replace')
 assert err_bp_proc.returncode == 124, (err_bp_proc.returncode, err_bp_text[-500:])
 assert 'fm-duration: command produced no output for ' in err_bp_text, err_bp_text[-500:]
+
+# 3d. Completely unread full downstream stderr (<64KiB buffer so reads stay unpaused) still exits 124 promptly without deadlock.
+s1, s2 = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+try:
+    s1.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+    s2.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)
+    begun = time.monotonic()
+    unread_err_proc = subprocess.Popen(
+        [sys.executable, str(helper), 'run', '--max-silent-seconds', '1.0', 'bp.stderr.unread', '--',
+         sys.executable, '-c', 'import sys, time; sys.stderr.write("e" * 24000); sys.stderr.flush(); time.sleep(30)'],
+        env=dict(env, FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_ABSOLUTE_SECS='60'),
+        cwd=workrepo, stdout=subprocess.DEVNULL, stderr=s2,
+    )
+    s2.close()
+    unread_code = unread_err_proc.wait(timeout=6)
+    unread_elapsed = time.monotonic() - begun
+    assert unread_code == 124 and unread_elapsed < 5, (unread_code, unread_elapsed)
+finally:
+    for sock in (s1, s2):
+        with contextlib.suppress(OSError):
+            sock.close()
 
 # 4. Child emitting periodic output completes 0 under --max-silent-seconds 2 (stdout and stderr).
 out_done = tmp / 'periodic.done'
