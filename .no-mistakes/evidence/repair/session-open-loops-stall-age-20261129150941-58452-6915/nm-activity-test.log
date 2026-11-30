@@ -8,3 +8,4 @@ PASS: head compatibility, detached-worktree isolation, headless legacy branch fa
 PASS: scouts never borrow ship pipeline activity while pane-sourced owning ships retain attribution
 PASS: bounded axi status fallback and concurrent WAL sidecar transitions hold
 PASS: pending/corrupt-store pause non-masking and FM_*_OVERRIDE env isolation hold
+bash tests/fm-open-loops-nm-activity.test.sh  14.21s user 20.17s system 19% cpu 2:52.49 total

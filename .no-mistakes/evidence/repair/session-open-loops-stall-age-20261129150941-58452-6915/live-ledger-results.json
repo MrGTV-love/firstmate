@@ -1,0 +1,82 @@
+[
+  {
+    "scenario": "S1 live pooled ship run with old paused declaration is NOT flagged stalled (new code)",
+    "result": "pass",
+    "detail": "new: complete=True no stalled_worker row | old(base 526dd6b97): complete=True stalled_worker overdue=True age=7203 evidence='waiting on pipeline run; last progress at 1796056639; declaration at 1796056639'"
+  },
+  {
+    "scenario": "S1b base code reproduces the false stall on the same fixture",
+    "result": "pass",
+    "detail": "stalled_worker overdue=True age=7203 evidence='waiting on pipeline run; last progress at 1796056639; declaration at 1796056639'"
+  },
+  {
+    "scenario": "S2 WAL store with a live writer connection: fresh committed activity clears the stall",
+    "result": "pass",
+    "detail": "sidecars during read=['state.sqlite-shm', 'state.sqlite-wal']; complete=True no stalled_worker row"
+  },
+  {
+    "scenario": "S3 genuine stall (run activity 2h old) is still flagged with the pipeline step named",
+    "result": "pass",
+    "detail": "stalled_worker overdue=True age=5406 evidence='pipeline step review; step started at 1796056639; last progress at 1796058439; declaration at 1796056639'"
+  },
+  {
+    "scenario": "S4 scout with a fresh same-branch run is still flagged stalled",
+    "result": "pass",
+    "detail": "stalled_worker overdue=True age=7208 evidence='waiting on pipeline run; last progress at 1796056639; declaration at 1796056639'"
+  },
+  {
+    "scenario": "S5 detached-HEAD worktree cannot borrow the branch's fresh run",
+    "result": "pass",
+    "detail": "stalled_worker overdue=True age=7209 evidence='waiting on pipeline run; last progress at 1796056639; declaration at 1796056639'"
+  },
+  {
+    "scenario": "S6 completed run with fresh timestamps does not suppress the stall",
+    "result": "pass",
+    "detail": "stalled_worker overdue=True age=7211 evidence='waiting on pipeline run; last progress at 1796056639; declaration at 1796056639'"
+  },
+  {
+    "scenario": "S7 two executing runs on one branch do not suppress the stall",
+    "result": "pass",
+    "detail": "stalled_worker overdue=True age=7212 evidence='waiting on pipeline run; last progress at 1796056639; declaration at 1796056639'"
+  },
+  {
+    "scenario": "S8 fresh run on the primary checkout (not the task's repo) does not suppress the stall",
+    "result": "pass",
+    "detail": "stalled_worker overdue=True age=7215 evidence='waiting on pipeline run; last progress at 1796056639; declaration at 1796056639'"
+  },
+  {
+    "scenario": "S9 pane-source ship: run whose head is not the worktree HEAD does not suppress the stall",
+    "result": "pass",
+    "detail": "stalled_worker overdue=True age=7219 evidence='waiting on pipeline run; last progress at 1796056639; declaration at 1796056639'"
+  },
+  {
+    "scenario": "S10 no state.sqlite: real no-mistakes axi status fallback ('repo not initialized') keeps ledger complete and the stall visible",
+    "result": "pass",
+    "detail": "complete=True coverage_rows=0 stalled_worker overdue=True age=7221 evidence='waiting on pipeline run; last progress at 1796056639; declaration at 1796056639'"
+  },
+  {
+    "scenario": "S11 run-step ship with a fresh standing pause and a stale run is still flagged (pause mtime is not progress)",
+    "result": "pass",
+    "detail": "new: stalled_worker overdue=True age=5426 evidence='pipeline step review; step started at 1796056639; last progress at 1796058439; declaration at 1796063719' | old: no stalled_worker row"
+  },
+  {
+    "scenario": "S12 run-step ship with a fresh non-paused status line is not flagged",
+    "result": "pass",
+    "detail": "no stalled_worker row"
+  },
+  {
+    "scenario": "S13 pane-source ship with a fresh status mtime is not flagged",
+    "result": "pass",
+    "detail": "no stalled_worker row"
+  },
+  {
+    "scenario": "S14 scout with a fresh status mtime is not flagged",
+    "result": "pass",
+    "detail": "no stalled_worker row"
+  },
+  {
+    "scenario": "S15 pane-source ship with a head-matching fresh executing run is not flagged (control for S4/S9)",
+    "result": "pass",
+    "detail": "no stalled_worker row"
+  }
+]
