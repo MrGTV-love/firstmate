@@ -271,8 +271,9 @@ _fm_task_inbox_grep_dir() {  # <dir> <first-line> <out-file>
 # files before the exact in-process byte check runs. Reading inbox root before
 # handled/ in two separate passes, together with handled/ fallback in the mode
 # and body readers, preserves visibility when a worker moves a record into
-# handled/ without .seq.lock during the scan. Any grep failure or an empty
-# first line falls back to all direct .msg records in both directories.
+# handled/ without .seq.lock during the scan. Any grep or scratch-file failure,
+# or an empty first line, falls back to all direct .msg records in both
+# directories.
 # Paths travel as array elements and NUL-delimited records so state paths
 # containing newlines stay intact.
 _fm_task_inbox_dedup_candidates() {  # <inbox-dir> <text> <scratch-file>
