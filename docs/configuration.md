@@ -1006,9 +1006,15 @@ Only exact `github.com` hosts are admitted or projected, and an unsupported orig
 A project whose origin is a local filesystem path (an absolute or relative path or a `file://` URL) has no forge pull requests to collect, so it adds an informational `coverage` row named `no forge coverage: <project>` and does not degrade the ledger.
 An existing worker endpoint with reconciled `working` state counts as live when its backend's recovery verdict is `unverified`; other inconclusive liveness adds degraded coverage unless the worker recorded a stop.
 Unknown current task state adds degraded coverage independently of liveness, except when a recorded stop or a confirmed dead or missing agent with `backend target gone:` detail explains it.
-Only nonfuture progress timestamps count as work evidence.
-Pipeline progress uses each task's worktree to resolve a relative `NM_HOME`; unset or empty values select `$HOME/.no-mistakes`.
-Progress remains scoped to that resolved store and the task's project and branch.
+Progress timestamps written after collection started but at or before the source read count at the collection timestamp, while timestamps beyond the read clock remain ignored.
+For ship tasks, pipeline progress uses each task's worktree to resolve a relative `NM_HOME`; unset or empty values select `$HOME/.no-mistakes`, and scouts and secondmates skip pipeline attribution.
+Progress reads one run in that store: the newest run on the task's branch, taken from the worktree symbolic `HEAD` when the worktree is present (so a detached `HEAD` attributes no run) or from task metadata `branch=` when the worktree directory is absent.
+For head-aware stores, `run-step` tasks, and tasks without `branch=` metadata, that run comes from the repository registered first at the worktree root, then its main worktree root (including an absorbed submodule's `core.worktree`).
+For legacy stores without `runs.head_sha`, outside `run-step`, a task whose metadata records `branch=` matches only the configured project root.
+That run counts only while it is executing (`pending`, `running`, `fixing`, or `ci`), no other run on the branch is executing, and, outside `run-step`, its recorded head is the worktree `HEAD` or descends from it.
+Its run and step timestamps count, and a live step without `last_activity_at` also counts its step log mtime.
+When no local `state.sqlite` store exists, other progress is already older than the `stalled_worker` limit, and the ship task's current state comes from a `run-step`, the ledger also reads bounded `no-mistakes axi status` `active_steps` `last_activity` for the task's branch.
+When a ship task's `current_state.source` is `run-step` and the worker holds a standing pause declaration, run and commit activity govern `stalled_worker` rather than the pause declaration's mtime.
 The ledger covers this home's current backlog, direct-report task records, status questions, unhandled captured board answers, interrupted teardown records, and discovered GitHub PRs; each secondmate home runs its own watcher and reports through its own parent channel.
 A recorded PR head that is not a local object in the task's copy cannot be compared, so PR coverage is skipped for that task alone: its unlanded-commit row names the absent head and counts every commit not on the default branch, and the ledger stays complete.
 Commit inspection is limited to recorded ship copies; archive bundles, stashes, recovery refs, canonical-PR landing in another repository, captured-answer routing proofs, and cross-home aggregation are not covered.
