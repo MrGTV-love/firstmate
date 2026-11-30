@@ -590,34 +590,100 @@ fb_snap_text = Path(fb_snap.group(1)).read_text()
 fb_snap_pids = {ln.split()[0] for ln in fb_snap_text.splitlines() if ln[:1].isdigit()}
 assert fb_leader in fb_snap_pids and fb_sub in fb_snap_pids, (fb_leader, fb_sub, fb_snap_text)
 
-# 2m. Stalled snapshot file I/O inside write_trip_snapshot never delays or prevents SIGTERM.
-stall_snap_wrapper = tmp / 'stall-snap-wrapper.py'
-stall_snap_wrapper.write_text(
-    'import importlib.util, sys, time\n'
+# 2m. Stalled snapshot storage (persist_trip_snapshot_text or write_trip_snapshot) never lets a child waking <0.3s after trip finish unsignalled,
+# including on a no_progress trip when child output resumes right after the stall triggers.
+stall_persist_wrapper = tmp / 'stall-persist-wrapper.py'
+stall_persist_wrapper.write_text(
+    'import importlib.util, os, pathlib, sys, time\n'
     'spec = importlib.util.spec_from_file_location("fm_duration", sys.argv[1])\n'
     'module = importlib.util.module_from_spec(spec)\n'
     'sys.modules["fm_duration"] = module\n'
     'spec.loader.exec_module(module)\n'
-    'def stalled_snapshot(*_args, **_kwargs):\n'
+    'def stalled_persist(*_args, **_kwargs):\n'
+    '    entered = os.environ.get("FM_TEST_SNAP_ENTERED_FILE")\n'
+    '    if entered:\n'
+    '        pathlib.Path(entered).write_text(f"{time.monotonic():.6f}")\n'
     '    time.sleep(30)\n'
     '    return "never"\n'
-    'module.write_trip_snapshot = stalled_snapshot\n'
+    'if os.environ.get("FM_TEST_STALL_MODE") == "write_trip":\n'
+    '    module.write_trip_snapshot = stalled_persist\n'
+    'else:\n'
+    '    module.persist_trip_snapshot_text = stalled_persist\n'
     'sys.argv = sys.argv[1:]\n'
     'sys.exit(module.main())\n'
 )
-stall_snap_done = tmp / 'stall-snap.done'
+for stall_mode in ('persist', 'write_trip'):
+    stall_snap_done = tmp / f'stall-snap-{stall_mode}.done'
+    begun = time.monotonic()
+    stall_snap_res = subprocess.run(
+        [sys.executable, str(stall_persist_wrapper), str(helper), 'run', '--max-silent-seconds', '1.0', f'snap.io.{stall_mode}', '--',
+         sys.executable, '-c', 'import pathlib, sys, time; time.sleep(1.25); pathlib.Path(sys.argv[1]).touch()', str(stall_snap_done)],
+        env=dict(env, FM_TEST_STALL_MODE=stall_mode, FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_ABSOLUTE_SECS='60'),
+        cwd=workrepo, capture_output=True, text=True, timeout=10,
+    )
+    stall_snap_elapsed = time.monotonic() - begun
+    assert stall_snap_res.returncode == 124 and not stall_snap_done.exists() and stall_snap_elapsed < 2.0, (
+        stall_mode, stall_snap_res.returncode, stall_snap_done.exists(), stall_snap_elapsed, stall_snap_res.stderr
+    )
+    assert 'snapshot=unavailable (snapshot timed out before stop signal)' in stall_snap_res.stderr, stall_snap_res.stderr
+
+stall_np_entered = tmp / 'stall-np.entered'
+stall_np_done = tmp / 'stall-np.done'
+stall_np_child = (
+    'import pathlib, sys, time\n'
+    'entered = pathlib.Path(sys.argv[1])\n'
+    'deadline = time.monotonic() + 8\n'
+    'while not entered.exists() and time.monotonic() < deadline:\n'
+    '    time.sleep(0.02)\n'
+    'print("resumed-after-np", flush=True)\n'
+    'time.sleep(0.35)\n'
+    'pathlib.Path(sys.argv[2]).touch()\n'
+)
 begun = time.monotonic()
-stall_snap_res = subprocess.run(
-    [sys.executable, str(stall_snap_wrapper), str(helper), 'run', '--max-silent-seconds', '1.0', 'snap.io.stalled', '--',
-     sys.executable, '-c', 'import pathlib, sys, time; time.sleep(2.2); pathlib.Path(sys.argv[1]).touch()', str(stall_snap_done)],
+stall_np_res = subprocess.run(
+    [sys.executable, str(stall_persist_wrapper), str(helper), 'run', '--max-silent-seconds', '5.0', 'snap.np.stalled', '--',
+     sys.executable, '-c', stall_np_child, str(stall_np_entered), str(stall_np_done)],
+    env=dict(env, FM_TEST_STALL_MODE='write_trip', FM_TEST_SNAP_ENTERED_FILE=str(stall_np_entered),
+             FM_DURATION_NO_PROGRESS_SECS='1', FM_DURATION_ABSOLUTE_SECS='60'),
+    cwd=workrepo, capture_output=True, text=True, timeout=10,
+)
+stall_np_done_at = time.monotonic()
+stall_np_elapsed = stall_np_done_at - begun
+assert stall_np_res.returncode == 124 and stall_np_entered.exists() and not stall_np_done.exists(), (
+    stall_np_res.returncode, stall_np_entered.exists(), stall_np_done.exists(), stall_np_elapsed, stall_np_res.stderr
+)
+stall_np_post_trip = stall_np_done_at - float(stall_np_entered.read_text())
+assert stall_np_post_trip < 1.2 and stall_np_elapsed < 6.0, (stall_np_post_trip, stall_np_elapsed, stall_np_res.stderr)
+
+# 2o. Unresponsive network-mounted PATH entry blocking shutil.which('ps') never delays monitoring startup or SIGTERM.
+stall_path_wrapper = tmp / 'stall-path-wrapper.py'
+stall_path_wrapper.write_text(
+    'import importlib.util, shutil, sys, time\n'
+    'orig_which = shutil.which\n'
+    'def stalled_which(cmd, *args, **kwargs):\n'
+    '    if cmd == "ps":\n'
+    '        time.sleep(30)\n'
+    '    return orig_which(cmd, *args, **kwargs)\n'
+    'shutil.which = stalled_which\n'
+    'spec = importlib.util.spec_from_file_location("fm_duration", sys.argv[1])\n'
+    'module = importlib.util.module_from_spec(spec)\n'
+    'sys.modules["fm_duration"] = module\n'
+    'spec.loader.exec_module(module)\n'
+    'sys.argv = sys.argv[1:]\n'
+    'sys.exit(module.main())\n'
+)
+nfs_done = tmp / 'nfs-path.done'
+begun = time.monotonic()
+nfs_res = subprocess.run(
+    [sys.executable, str(stall_path_wrapper), str(helper), 'run', '--max-silent-seconds', '1.0', 'path.nfs.stalled', '--',
+     sys.executable, '-c', 'import pathlib, sys, time; time.sleep(1.3); pathlib.Path(sys.argv[1]).touch()', str(nfs_done)],
     env=dict(env, FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_ABSOLUTE_SECS='60'),
     cwd=workrepo, capture_output=True, text=True, timeout=10,
 )
-stall_snap_elapsed = time.monotonic() - begun
-assert stall_snap_res.returncode == 124 and not stall_snap_done.exists() and stall_snap_elapsed < 2.2, (
-    stall_snap_res.returncode, stall_snap_done.exists(), stall_snap_elapsed, stall_snap_res.stderr
+nfs_elapsed = time.monotonic() - begun
+assert nfs_res.returncode == 124 and not nfs_done.exists() and nfs_elapsed < 2.2, (
+    nfs_res.returncode, nfs_done.exists(), nfs_elapsed, nfs_res.stderr
 )
-assert 'snapshot=unavailable (snapshot timed out before stop signal)' in stall_snap_res.stderr, stall_snap_res.stderr
 
 # 2n. Stalled regular-file stderr diagnostic write + late resumed child output never cancels or delays an already-triggered stop.
 stall_reg_err_wrapper = tmp / 'stall-reg-err-wrapper.py'

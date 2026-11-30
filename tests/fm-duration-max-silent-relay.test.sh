@@ -661,7 +661,7 @@ finally:
         with contextlib.suppress(OSError):
             sock.close()
 
-# 3q. Competing pipe writer filling sink between poll_fd_writable and os.write never loses in-flight chunk or cleanup marker.
+# 3q. Competing pipe writer filling sink between poll_fd_writable and blocking os.write never loses or replays chunks.
 comp_wrapper = tmp / 'competing-writer-wrapper.py'
 comp_wrapper.write_text(
     'import importlib.util, os, sys\n'
@@ -677,6 +677,7 @@ comp_wrapper.write_text(
     '    if fd == out_fd and res == "ready" and not filled[0]:\n'
     '        filled[0] = True\n'
     '        dup_out = os.dup(fd)\n'
+    '        was_blocking = os.get_blocking(dup_out)\n'
     '        os.set_blocking(dup_out, False)\n'
     '        try:\n'
     '            while True:\n'
@@ -684,7 +685,9 @@ comp_wrapper.write_text(
     '        except BlockingIOError:\n'
     '            pass\n'
     '        finally:\n'
+    '            os.set_blocking(dup_out, was_blocking)\n'
     '            os.close(dup_out)\n'
+    '        assert os.get_blocking(fd) is True\n'
     '    return res\n'
     'module.poll_fd_writable = competing_poll\n'
     'sys.argv = sys.argv[1:]\n'
@@ -782,6 +785,62 @@ with open(stall_out_file, 'wb') as sr_fh:
     sr_code = sr_proc.wait(timeout=5)
     sr_elapsed = time.monotonic() - begun
     assert sr_code == 143 and sr_elapsed < 2.5, (sr_code, sr_elapsed)
+
+# 3s. Failed stderr sink (EPIPE) after a forwarded SIGTERM never discards buffered or cleanup stdout bytes.
+ep_out_r, ep_out_w = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+ep_err_r, ep_err_w = os.pipe()
+ep_sig_ready = tmp / 'stderr-epipe-sig.ready'
+try:
+    ep_out_r.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+    ep_out_w.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)
+    ep_sig_child = (
+        'import os, pathlib, signal, time\n'
+        'def on_term(_s, _f):\n'
+        '    time.sleep(0.08)\n'
+        '    os.write(2, b"err-after-term\\n")\n'
+        '    os.write(1, b"CLEANUP_DONE\\n")\n'
+        '    os._exit(0)\n'
+        'signal.signal(signal.SIGTERM, on_term)\n'
+        'os.write(1, b"K" * 20480)\n'
+        f'pathlib.Path({str(ep_sig_ready)!r}).touch()\n'
+        'time.sleep(30)\n'
+    )
+    ep_sig_proc = subprocess.Popen(
+        [sys.executable, str(helper), 'run', '--max-silent-seconds', '5.0', 'stderr.epipe.stdout.preserved', '--',
+         sys.executable, '-c', ep_sig_child],
+        env=dict(env, FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_ABSOLUTE_SECS='60'),
+        cwd=workrepo, stdout=ep_out_w, stderr=ep_err_w,
+    )
+    ep_out_w.close()
+    os.close(ep_err_w)
+    ep_err_w = -1
+    deadline_ep = time.monotonic() + 8
+    while not ep_sig_ready.exists() and time.monotonic() < deadline_ep:
+        time.sleep(0.05)
+    assert ep_sig_ready.exists(), 'stderr-epipe-sig child did not reach ready marker'
+    time.sleep(0.2)
+    ep_sig_proc.send_signal(signal.SIGTERM)
+    os.close(ep_err_r)
+    ep_err_r = -1
+    ep_sig_code = ep_sig_proc.wait(timeout=5)
+    assert ep_sig_code == 143, ep_sig_code
+    time.sleep(0.5)
+    ep_out_r.settimeout(5)
+    ep_out_bytes = bytearray()
+    while True:
+        chunk = ep_out_r.recv(65536)
+        if not chunk:
+            break
+        ep_out_bytes.extend(chunk)
+    assert bytes(ep_out_bytes) == (b'K' * 20480 + b'CLEANUP_DONE\n'), (len(ep_out_bytes), ep_out_bytes[-64:])
+finally:
+    for sock in (ep_out_r, ep_out_w):
+        with contextlib.suppress(OSError):
+            sock.close()
+    for fd_val in (ep_err_r, ep_err_w):
+        if fd_val >= 0:
+            with contextlib.suppress(OSError):
+                os.close(fd_val)
 
 # Complete the >15s delayed stderr drain started in 3d: proves detached writer has no 15s abandonment cutoff.
 try:
