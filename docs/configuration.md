@@ -2631,7 +2631,8 @@ Every fresh spawn, including a new secondmate, reads host memory once and defers
 The generated worker brief names two routes for a new no-mistakes run.
 A start through `bin/fm-mem-guard.sh run [--pipeline-priority CLASS] -- no-mistakes axi run` takes the same reading and can defer with the same exit 75, and the worker then writes the `paused:` status described below.
 The [CPU pass pool](cpu-pass-pool.md#fresh-pipeline-starts) owns class ordering for both the guard and `bin/fm-duration.py run --pipeline-priority CLASS`.
-When the guard wraps the measured runner, state the class on the guard as well as on `fm-duration.py`; the guard does not look inside its command for a class and defaults to `other`.
+When the guard wraps the measured runner, state the same class on both; the guard does not look inside its command for a class and defaults to `other`.
+If only the inner measured runner specifies a non-default class, the nested admission diagnostic names the requested and actual classes without queueing again.
 When the measured runner wraps `fm-mem-guard.sh run -- no-mistakes axi run`, state the class only on the measured runner; the inner guard uses the same admission.
 A relaunch, or a respawn of a secondmate whose task record the home still holds, is recovery of existing work and is never refused.
 An unexpected native pressure level below 1 is an unreadable measurement, not a healthy one.
