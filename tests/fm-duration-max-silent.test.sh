@@ -10,10 +10,12 @@ export FM_DURATION_TEST_ROOT="$ROOT" FM_DURATION_TEST_TMP="$TMP_ROOT"
 
 "$ROOT/bin/fm-proc-budget.sh" -- python3 - <<'PY'
 import contextlib
+import fcntl
 import json
 import os
 from pathlib import Path
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -368,7 +370,52 @@ assert 'fm-duration: command produced no output for ' in eof_hang_res.stderr, eo
 if eof_hang_pid.exists():
     with contextlib.suppress(ProcessLookupError):
         os.kill(int(eof_hang_pid.read_text()), 0)
-        raise AssertionError('EOF-then-hang ps survived stop_sampler SIGKILL')
+        raise AssertionError('EOF-then-hang ps survived kill_active_ps SIGKILL')
+
+# 2g (S1). Valid 11s ps (>10s) with --max-silent-seconds 120 is NOT cut off and still stops idle child via no_progress.
+ps11_bin = tmp / 'ps11-bin'
+ps11_bin.mkdir()
+ps11 = ps11_bin / 'ps'
+ps11.write_text(f'#!{sys.executable}\nimport os, sys, time\ntime.sleep(11.0)\nos.execv("/bin/ps", ["/bin/ps", *sys.argv[1:]])\n')
+ps11.chmod(0o755)
+ps11_env = dict(env, PATH=f'{ps11_bin}:{env["PATH"]}', FM_PROC_ROOT_OVERRIDE=str(tmp / 'no-proc'))
+begun = time.monotonic()
+ps11_res = subprocess.run(
+    [sys.executable, str(helper), 'run', '--max-silent-seconds', '120', 'ps.11s.noprogress', '--',
+     sys.executable, '-c', 'import time; time.sleep(90)'],
+    env=dict(ps11_env, FM_DURATION_NO_PROGRESS_SECS='13', FM_DURATION_ABSOLUTE_SECS='120'),
+    cwd=workrepo, capture_output=True, text=True, timeout=70,
+)
+ps11_elapsed = time.monotonic() - begun
+assert ps11_res.returncode == 124 and ps11_elapsed < 60, (ps11_res.returncode, ps11_elapsed, ps11_res.stderr)
+assert 'no_progress:' in ps11_res.stderr and 'max_silent:' not in ps11_res.stderr, ps11_res.stderr
+assert 'cpu_telemetry_unavailable' not in ps11_res.stderr, ps11_res.stderr
+
+# 2h (C2). --max-silent-seconds 10, no_progress=2, 2.5s slow ps: CPU-burning child after initial print completes 0.
+ps25_bin = tmp / 'ps25-bin'
+ps25_bin.mkdir()
+ps25 = ps25_bin / 'ps'
+ps25.write_text(f'#!{sys.executable}\nimport os, sys, time\ntime.sleep(2.5)\nos.execv("/bin/ps", ["/bin/ps", *sys.argv[1:]])\n')
+ps25.chmod(0o755)
+ps25_env = dict(env, PATH=f'{ps25_bin}:{env["PATH"]}', FM_PROC_ROOT_OVERRIDE=str(tmp / 'no-proc'))
+c2_done = tmp / 'c2-cpu.done'
+c2_child = (
+    'import pathlib, sys, time\n'
+    'time.sleep(0.1)\n'
+    'print("c2-start", flush=True)\n'
+    'end = time.monotonic() + 3.5\n'
+    'while time.monotonic() < end:\n'
+    '    pass\n'
+    'pathlib.Path(sys.argv[1]).touch()\n'
+)
+c2_res = subprocess.run(
+    [sys.executable, str(helper), 'run', '--max-silent-seconds', '10', 'c2.slowps.cpu', '--',
+     sys.executable, '-c', c2_child, str(c2_done)],
+    env=dict(ps25_env, FM_DURATION_NO_PROGRESS_SECS='2', FM_DURATION_ABSOLUTE_SECS='30'),
+    cwd=workrepo, capture_output=True, text=True, timeout=30,
+)
+assert c2_res.returncode == 0 and c2_done.exists(), (c2_res.returncode, c2_res.stderr)
+assert 'no_progress:' not in c2_res.stderr, c2_res.stderr
 
 # 3a. Temporary downstream backpressure (>150KB across a slow reader paused 2.2s > max_silent=1.5 and > no_progress=1)
 # neither false-trips max_silent/no_progress while paused nor truncates output after exit 0.
@@ -421,26 +468,107 @@ err_bp_text = err_bp_stderr.decode('utf-8', 'replace')
 assert err_bp_proc.returncode == 124, (err_bp_proc.returncode, err_bp_text[-500:])
 assert 'fm-duration: command produced no output for ' in err_bp_text, err_bp_text[-500:]
 
-# 3d. Completely unread full downstream stderr (<64KiB buffer so reads stay unpaused) still exits 124 promptly without deadlock.
+# 3d (C4). Unread full stderr with checkout-local defaults (note_local runs) exits 124 without hanging or holding ledger lock.
 s1, s2 = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+local_env = dict(env, FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_ABSOLUTE_SECS='60')
+for k in ('FM_DURATION_FILE', 'FM_DURATION_HOME', 'FM_HOME', 'FM_DATA_OVERRIDE'):
+    local_env.pop(k, None)
+root_data = root / 'data'
+had_root_data = root_data.exists()
 try:
     s1.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
     s2.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)
+    s2.setblocking(False)
+    with contextlib.suppress(BlockingIOError):
+        while True:
+            s2.send(b'p' * 4096)
+    s2.setblocking(True)
     begun = time.monotonic()
     unread_err_proc = subprocess.Popen(
         [sys.executable, str(helper), 'run', '--max-silent-seconds', '1.0', 'bp.stderr.unread', '--',
-         sys.executable, '-c', 'import sys, time; sys.stderr.write("e" * 24000); sys.stderr.flush(); time.sleep(30)'],
-        env=dict(env, FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_ABSOLUTE_SECS='60'),
-        cwd=workrepo, stdout=subprocess.DEVNULL, stderr=s2,
+         sys.executable, '-c', 'import time; time.sleep(30)'],
+        env=local_env, cwd=root, stdout=subprocess.DEVNULL, stderr=s2,
     )
     s2.close()
-    unread_code = unread_err_proc.wait(timeout=6)
+    unread_code = unread_err_proc.wait(timeout=8)
     unread_elapsed = time.monotonic() - begun
-    assert unread_code == 124 and unread_elapsed < 5, (unread_code, unread_elapsed)
+    assert unread_code == 124 and unread_elapsed < 6, (unread_code, unread_elapsed)
+    lock_file = root_data / 'command-durations.jsonl.lock'
+    assert lock_file.exists(), 'checkout-local ledger lock should exist after timeout record'
+    lock_fd = os.open(lock_file, os.O_RDWR)
+    try:
+        fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        fcntl.flock(lock_fd, fcntl.LOCK_UN)
+    finally:
+        os.close(lock_fd)
 finally:
     for sock in (s1, s2):
         with contextlib.suppress(OSError):
             sock.close()
+    if not had_root_data and root_data.exists():
+        shutil.rmtree(root_data, ignore_errors=True)
+
+# 3e (C3). Blocked downstream backpressure does NOT pause no_progress cleanup when SIGTERM-ignored child stops writing.
+c3_r, c3_w = os.pipe()
+c3_err_r, c3_err_w = os.pipe()
+try:
+    begun = time.monotonic()
+    c3_proc = subprocess.Popen(
+        [sys.executable, str(helper), 'run', '--max-silent-seconds', '1.0', 'bp.cleanup.noprogress', '--',
+         sys.executable, '-c', 'import signal, sys; signal.signal(signal.SIGTERM, signal.SIG_IGN); sys.stdout.write("x" * 200000); sys.stdout.flush()'],
+        env=dict(env, FM_DURATION_NO_PROGRESS_SECS='2', FM_DURATION_ABSOLUTE_SECS='60'),
+        cwd=workrepo, stdout=c3_w, stderr=c3_err_w,
+    )
+    os.close(c3_w)
+    os.close(c3_err_w)
+    c3_code = c3_proc.wait(timeout=12)
+    c3_elapsed = time.monotonic() - begun
+    assert c3_code == 124 and c3_elapsed < 10, (c3_code, c3_elapsed)
+finally:
+    for fd in (c3_r, c3_err_r):
+        with contextlib.suppress(OSError):
+            os.close(fd)
+
+# 3f (C5). Concurrent --max-silent-seconds runners never mutate shared stdout/stderr O_NONBLOCK flags.
+c5_r, c5_w = os.pipe()
+try:
+    c5_proc = subprocess.Popen(
+        [sys.executable, str(helper), 'run', '--max-silent-seconds', '1.0', 'c5.blocking', '--',
+         sys.executable, '-c', 'import sys, time; [print(f"line-{i}", flush=True) or time.sleep(0.1) for i in range(15)]'],
+        env=dict(env, FM_DURATION_NO_PROGRESS_SECS='10', FM_DURATION_ABSOLUTE_SECS='30'),
+        cwd=workrepo, stdout=c5_w, stderr=subprocess.DEVNULL,
+    )
+    os.close(c5_w)
+    while c5_proc.poll() is None:
+        assert os.get_blocking(c5_r) is True, 'shared pipe read fd changed to nonblocking'
+        with contextlib.suppress(BlockingIOError):
+            pass
+        time.sleep(0.05)
+    assert c5_proc.wait(timeout=10) == 0
+finally:
+    with contextlib.suppress(OSError):
+        os.close(c5_r)
+
+# 3g (C8). After 2.2s downstream backpressure clears, child still gets the full 1.5s silence window before exit.
+c8_done = tmp / 'c8-after-bp.done'
+c8_child = (
+    'import pathlib, sys, time\n'
+    'sys.stdout.write("0123456789abcdef" * 10240)\n'
+    'sys.stdout.flush()\n'
+    'time.sleep(0.8)\n'
+    'print("after-bp", flush=True)\n'
+    'pathlib.Path(sys.argv[1]).touch()\n'
+)
+c8_proc = subprocess.Popen(
+    [sys.executable, str(helper), 'run', '--max-silent-seconds', '1.5', 'c8.bp.window', '--',
+     sys.executable, '-c', c8_child, str(c8_done)],
+    env=dict(env, FM_DURATION_NO_PROGRESS_SECS='10', FM_DURATION_ABSOLUTE_SECS='60'),
+    cwd=workrepo, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+)
+time.sleep(2.2)
+c8_out, c8_err = c8_proc.communicate(timeout=20)
+assert c8_proc.returncode == 0 and c8_done.exists(), (c8_proc.returncode, c8_err.decode('utf-8', 'replace'))
+assert b'after-bp\n' in c8_out, len(c8_out)
 
 # 4. Child emitting periodic output completes 0 under --max-silent-seconds 2 (stdout and stderr).
 out_done = tmp / 'periodic.done'
@@ -496,6 +624,50 @@ kg_bad = subprocess.run(
     env=env, cwd=workrepo, capture_output=True, text=True, timeout=15,
 )
 assert kg_bad.returncode == 2, (kg_bad.returncode, kg_bad.stderr)
+
+# 5d (S2). keep-going recovering from initial blind telemetry does not treat 0.0 CPU as growth from -1.
+blind_rec_wrapper = tmp / 'blind-rec-wrapper.py'
+blind_rec_wrapper.write_text(
+    'import importlib.util, sys\n'
+    'spec = importlib.util.spec_from_file_location("fm_duration", sys.argv[1])\n'
+    'module = importlib.util.module_from_spec(spec)\n'
+    'sys.modules["fm_duration"] = module\n'
+    'spec.loader.exec_module(module)\n'
+    'calls = [0]\n'
+    'def flaky_tree_cpu(pid, observed):\n'
+    '    calls[0] += 1\n'
+    '    if calls[0] <= 2:\n'
+    '        return None, False\n'
+    '    return 0.0, False\n'
+    'module.tree_cpu = flaky_tree_cpu\n'
+    'sys.argv = sys.argv[1:]\n'
+    'sys.exit(module.main())\n'
+)
+begun = time.monotonic()
+kg_rec = subprocess.run(
+    [sys.executable, str(blind_rec_wrapper), str(helper), 'keep-going', '2', '--',
+     sys.executable, '-c', 'import time; time.sleep(30)'],
+    env=env, cwd=workrepo, capture_output=True, text=True, timeout=15,
+)
+kg_rec_elapsed = time.monotonic() - begun
+assert kg_rec.returncode == 124 and kg_rec_elapsed < 6, (kg_rec.returncode, kg_rec_elapsed, kg_rec.stderr)
+
+# 5e (C1). Default run (max_silent=0) with 2.5s first ps while sleeping child prints 0.2s heartbeats completes 0.
+c1_done = tmp / 'c1-heartbeats.done'
+c1_child = (
+    'import pathlib, sys, time\n'
+    'for i in range(18):\n'
+    '    time.sleep(0.2)\n'
+    '    print(f"c1-{i}", flush=True)\n'
+    'pathlib.Path(sys.argv[1]).touch()\n'
+)
+c1_res = subprocess.run(
+    [sys.executable, str(helper), 'run', 'c1.default.heartbeats', '--',
+     sys.executable, '-c', c1_child, str(c1_done)],
+    env=dict(ps25_env, FM_DURATION_NO_PROGRESS_SECS='1', FM_DURATION_ABSOLUTE_SECS='30'),
+    cwd=workrepo, capture_output=True, text=True, timeout=25,
+)
+assert c1_res.returncode == 0 and c1_done.exists(), (c1_res.returncode, c1_res.stderr)
 
 # 6. Negative --max-silent-seconds is rejected with exit 2.
 bad = subprocess.run(

@@ -689,6 +689,11 @@ test_captain_word_refused_while_away() {
         > "$case_dir/out-no-override" 2>&1 || rc=$?
       expect_code 2 "$rc" "captain-word without overrides must refuse under an away record"
       assert_grep "env -u FM_ROOT_OVERRIDE -u FM_STATE_OVERRIDE -u FM_DATA_OVERRIDE -u FM_CONFIG_OVERRIDE FM_HOME=$case_dir/home $return_bin" "$case_dir/out-no-override" "away refusal without override scrubs all overrides and binds FM_HOME"
+      rc=0
+      (cd "$case_dir" && env -u FM_STATE_OVERRIDE -u FM_CONFIG_OVERRIDE -u FM_ROOT_OVERRIDE FM_HOME="$case_dir/home" FM_DATA_OVERRIDE="rel-data" "$ROOT/bin/fm-review-record.py" captain-word --pr "$url" --head "$head" --words 'merge PR 9 when green') \
+        > "$case_dir/out-rel-override" 2>&1 || rc=$?
+      expect_code 2 "$rc" "captain-word with relative FM_DATA_OVERRIDE must refuse under an away record"
+      assert_grep "FM_DATA_OVERRIDE=$case_dir/rel-data " "$case_dir/out-rel-override" "away refusal resolves relative transient overrides against caller cwd"
       [ ! -e "$case_dir/state/review-records.jsonl" ] || fail "an away refusal must not append a captain-word"
     else
       expect_code 0 "$rc" "captain-word must record under posture $posture: $(cat "$case_dir/out")"
