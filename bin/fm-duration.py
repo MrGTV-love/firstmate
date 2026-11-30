@@ -9,7 +9,7 @@ Usage: fm-duration.py record KEY MILLISECONDS EXIT [--sample-id ID] [--uncalibra
        fm-duration.py import-nm DATABASE RUN_ID
        fm-duration.py timeout KEY MILLISECONDS [--event-id ID]
        fm-duration.py path
-       fm-duration.py keep-going [--max-silent-seconds SECONDS] INACTIVITY_SECONDS -- COMMAND [ARGS...]
+       fm-duration.py keep-going INACTIVITY_SECONDS -- COMMAND [ARGS...]
        fm-duration.py progress-check RECORD PID INACTIVITY_SECONDS|default [PATH...] [--while-alive]
        fm-duration.py check-literals [--base REF | --report]
 
@@ -26,16 +26,13 @@ client and its descendants receive no exemption. Reattachments without fresh
 inputs and responses are unchanged. A missing admission source never reads as an empty host.
 
 keep-going is the record-free operational command runner: its only automatic
-stop is INACTIVITY_SECONDS without output or cumulative process-tree CPU growth
-(plus opt-in --max-silent-seconds when positive).
+stop is INACTIVITY_SECONDS without output or cumulative process-tree CPU growth.
 It has no absolute wall-clock bound and writes no timing or backlog records.
-With --max-silent-seconds N (or FM_DURATION_MAX_SILENT_SECS > 0; default 0, off),
-run and keep-going also initiate SIGTERM (begin_stop) when COMMAND emits no
-stdout or stderr bytes for N seconds, even if CPU ticks or telemetry is blind;
-once stopping begins, both modes use the existing cleanup contract (SIGKILL on
-cleanup no_progress, or at FM_DURATION_ABSOLUTE_SECS / 6h cleanup_absolute), so
-productive CPU-making cleanup is preserved up to that bound and a SIGTERM-
-ignoring spinner cannot survive indefinitely.
+For run, opt-in --max-silent-seconds N (or FM_DURATION_MAX_SILENT_SECS > 0;
+default 0, off) initiates SIGTERM (begin_stop) when COMMAND emits no stdout
+or stderr bytes for N seconds (unless paused on downstream output backpressure),
+even if CPU ticks or telemetry is blind; once stopping begins, run's existing
+cleanup contract (no_progress or FM_DURATION_ABSOLUTE_SECS / 6h) governs SIGKILL.
 Each nested runner keeps its own bound, so a hung inner read is stopped by its
 own owner and an outer owner sees an inner sampler's CPU only until then.
 Process-tree CPU comes from a readable FM_PROC_ROOT_OVERRIDE or /proc
@@ -1837,13 +1834,10 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
         except (OSError, ValueError) as error:
             scalar('calibration_error', f'{error}; running {key} with no measured advisory', sys.stderr)
     no_progress = positive_override('FM_DURATION_NO_PROGRESS_SECS', NO_PROGRESS_LIMIT) if inactivity is None else inactivity
-    # Operational reads have no pre-stop wall-clock cutoff: this mode owns only a
-    # no-output/no-CPU bound before a stop, while any cleanup after SIGTERM is
-    # bounded by cleanup_absolute (FM_DURATION_ABSOLUTE_SECS / 6h) so a
-    # SIGTERM-ignoring spinner cannot survive indefinitely.
-    cleanup_absolute = positive_override('FM_DURATION_ABSOLUTE_SECS', ABSOLUTE_LIMIT)
-    absolute = cleanup_absolute if inactivity is None else math.inf
-    ps_budget = max(0.5, min(PROGRESS_REPORT_AFTER / 30, max_silent / 2 if max_silent > 0 else PROGRESS_REPORT_AFTER / 30))
+    # Operational reads have no wall-clock cutoff: this mode owns only a
+    # no-output/no-CPU bound, to recover a genuinely stalled command.
+    absolute = positive_override('FM_DURATION_ABSOLUTE_SECS', ABSOLUTE_LIMIT) if inactivity is None else math.inf
+    snapshot_ps_budget = (PROGRESS_REPORT_AFTER / 12) if max_silent > 0 else None
     pass_fds = admission.start_guard(2, key) if admission is not None else ()
     started = time.monotonic()
     load_start = load_now()
@@ -2017,7 +2011,10 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
             runnable = cpu_progress = False
             if child.poll() is None and time.monotonic() >= next_cpu_sample:
                 previous_budget = _PS_READ_BUDGET
-                _PS_READ_BUDGET = ps_budget
+                _PS_READ_BUDGET = (
+                    max(PROGRESS_REPORT_AFTER / 6, (last_output + max_silent) - time.monotonic())
+                    if max_silent > 0 else None
+                )
                 try:
                     sample, runnable = tree_cpu(child.pid, observed_cpu)
                 finally:
@@ -2047,7 +2044,7 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
             # Drain bytes emitted during CPU sampling before reading `now` and evaluating silence.
             drain_pipes()
             now = time.monotonic()
-            if output_bytes > previous_bytes:
+            if output_bytes > previous_bytes or paused_streams:
                 last_output = now
             if runnable or cpu_progress or output_bytes > previous_bytes:
                 last_progress = now
@@ -2056,7 +2053,7 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
                     next_progress_report = now + PROGRESS_REPORT_AFTER
                 previous_cpu, previous_bytes = max(previous_cpu, cpu), output_bytes
             if child.poll() is None and stopping_since:
-                if not killed and (now - stopping_since[0] >= cleanup_absolute or now - max(last_progress, stopping_since[0]) >= no_progress):
+                if not killed and (now - stopping_since[0] >= absolute or now - max(last_progress, stopping_since[0]) >= no_progress):
                     killed = True  # once: a repeat on a group that is still exiting is EPERM on Darwin
                     signal_group(child, signal.SIGKILL)  # the cleanup stalled or outlived the absolute limit
             elif child.poll() is None:
@@ -2091,7 +2088,7 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
                                 facts.append(('max_silent_secs', f'{max_silent:g}'))
                             capture = io.StringIO()
                             with contextlib.redirect_stderr(capture):
-                                snapshot = write_trip_snapshot(key, rule, child.pid, tuple(facts), ps_timeout=ps_budget)
+                                snapshot = write_trip_snapshot(key, rule, child.pid, tuple(facts), ps_timeout=snapshot_ps_budget)
                             if capture.getvalue():
                                 write_sink(sys.stderr.buffer, capture.getvalue().encode('utf-8', 'replace'))
                         except Exception as error:
@@ -2116,13 +2113,26 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
         # The leader's exit is the result. Relay the output buffered by then,
         # but do not wait for descendants that outlive the leader and still
         # hold its streams; they are not live work under the progress rule.
+        def flush_blocking_for_sink(sink):
+            fd = sink_fd_by_id.get(id(sink))
+            if fd is not None and pending_by_fd.get(fd):
+                sink.write(bytes(pending_by_fd[fd]))
+                sink.flush()
+                pending_by_fd[fd].clear()
+
         for stream, sink in stream_sinks:
+            if not expired and stream in paused_streams:
+                flush_blocking_for_sink(sink)
+                paused_streams.discard(stream)
             remaining = struct.unpack('i', fcntl.ioctl(stream.fileno(), termios.FIONREAD, bytes(4)))[0]
-            while remaining > 0 and stream not in paused_streams:
+            while remaining > 0 and (not expired or stream not in paused_streams):
                 copied = relay(stream, sink, min(remaining, 65536))
                 if not copied:
                     break
                 remaining -= copied
+                if not expired and stream in paused_streams:
+                    flush_blocking_for_sink(sink)
+                    paused_streams.discard(stream)
         for fd, buf in pending_by_fd.items():
             if not buf:
                 continue
@@ -2354,8 +2364,6 @@ def main():
                         help='stop with exit 124 after N seconds with zero stdout/stderr bytes (default 0, off)')
     runner.add_argument('key'); runner.add_argument('command', nargs=argparse.REMAINDER)
     progress = commands.add_parser('keep-going')
-    progress.add_argument('--max-silent-seconds', type=nonnegative_float, default=None,
-                          help='stop with exit 124 after N seconds with zero stdout/stderr bytes (default 0, off)')
     progress.add_argument('inactivity', type=float)
     progress.add_argument('command', nargs=argparse.REMAINDER)
     observer = commands.add_parser('progress-check')
@@ -2404,8 +2412,7 @@ def main():
         command = args.command[1:] if args.command[:1] == ['--'] else args.command
         if not command:
             parser.error('keep-going requires -- COMMAND')
-        max_silent = positive_float_override('FM_DURATION_MAX_SILENT_SECS', 0) if args.max_silent_seconds is None else args.max_silent_seconds
-        return run('operational-read', command, None, inactivity=args.inactivity, max_silent=max_silent)
+        return run('operational-read', command, None, inactivity=args.inactivity)
     elif args.action == 'run':
         command = args.command[1:] if args.command[:1] == ['--'] else args.command
         if not command:

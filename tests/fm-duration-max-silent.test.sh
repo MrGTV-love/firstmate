@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Behavior tests for --max-silent-seconds and FM_DURATION_MAX_SILENT_SECS in bin/fm-duration.py.
+# Behavior tests for --max-silent-seconds and FM_DURATION_MAX_SILENT_SECS in bin/fm-duration.py run.
 set -eu
 
 # shellcheck source=tests/lib.sh
@@ -79,8 +79,8 @@ with contextlib.suppress(ProcessLookupError):
     os.kill(child_pid, 0)
     raise AssertionError(f'silent CPU-spinning child {child_pid} survived --max-silent-seconds stop')
 
-# 1b. SIGTERM-ignoring CPU-spinning child after max_silent stop is bounded by cleanup_absolute (no infinite hang).
-kg_pid_file = tmp / 'spin-kg.pid'
+# 1b. FM_DURATION_MAX_SILENT_SECS=1 on run: a SIGTERM-ignoring CPU spinner is bounded by run's absolute cleanup.
+ign_pid_file = tmp / 'spin-ign.pid'
 ignore_term_spin = (
     'import os, pathlib, signal, sys, time\n'
     'signal.signal(signal.SIGTERM, signal.SIG_IGN)\n'
@@ -93,23 +93,23 @@ ignore_term_spin = (
     '    time.sleep(0.05)\n'
 )
 begun = time.monotonic()
-kg_res = subprocess.run(
-    [sys.executable, str(helper), 'keep-going', '10', '--',
-     sys.executable, '-c', ignore_term_spin, str(kg_pid_file)],
-    env=dict(env, FM_DURATION_MAX_SILENT_SECS='1', FM_DURATION_ABSOLUTE_SECS='3'),
+ign_res = subprocess.run(
+    [sys.executable, str(helper), 'run', 'spin.ignore-term', '--',
+     sys.executable, '-c', ignore_term_spin, str(ign_pid_file)],
+    env=dict(env, FM_DURATION_MAX_SILENT_SECS='1', FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_ABSOLUTE_SECS='4'),
     cwd=workrepo, capture_output=True, text=True, timeout=30,
 )
-kg_elapsed = time.monotonic() - begun
-assert kg_res.returncode == 124, (kg_res.returncode, kg_res.stderr)
-assert 'started\n' == kg_res.stdout, kg_res.stdout
-assert kg_elapsed < 10, f'SIGTERM-ignoring silent spinner survived cleanup_absolute: {kg_elapsed:.1f}s'
-assert 'fm-duration: command produced no output for ' in kg_res.stderr and '(--max-silent-seconds=1)' in kg_res.stderr, kg_res.stderr
-kg_pid = int(kg_pid_file.read_text())
+ign_elapsed = time.monotonic() - begun
+assert ign_res.returncode == 124, (ign_res.returncode, ign_res.stderr)
+assert 'started\n' == ign_res.stdout, ign_res.stdout
+assert ign_elapsed < 10, f'SIGTERM-ignoring silent spinner survived absolute cleanup: {ign_elapsed:.1f}s'
+assert 'fm-duration: command produced no output for ' in ign_res.stderr and '(--max-silent-seconds=1)' in ign_res.stderr, ign_res.stderr
+ign_pid = int(ign_pid_file.read_text())
 with contextlib.suppress(ProcessLookupError):
-    os.kill(kg_pid, 0)
-    raise AssertionError(f'keep-going SIGTERM-ignoring spinner {kg_pid} survived stop')
+    os.kill(ign_pid, 0)
+    raise AssertionError(f'SIGTERM-ignoring spinner {ign_pid} survived stop')
 
-# 1c. Productive CPU-making silent cleanup after max_silent SIGTERM finishes when under cleanup_absolute.
+# 1c. Productive CPU-making silent cleanup after max_silent SIGTERM finishes when under run's absolute limit.
 cleanup_done = tmp / 'cleanup.done'
 cleanup_script = (
     'import pathlib, signal, sys, time\n'
@@ -129,45 +129,50 @@ cleanup_script = (
     'pathlib.Path(sys.argv[1]).touch()\n'
 )
 cleanup_res = subprocess.run(
-    [sys.executable, str(helper), 'keep-going', '--max-silent-seconds', '1', '10', '--',
+    [sys.executable, str(helper), 'run', '--max-silent-seconds', '1', 'spin.cleanup', '--',
      sys.executable, '-c', cleanup_script, str(cleanup_done)],
-    env=dict(env, FM_DURATION_ABSOLUTE_SECS='10'), cwd=workrepo, capture_output=True, text=True, timeout=30,
+    env=dict(env, FM_DURATION_NO_PROGRESS_SECS='10', FM_DURATION_ABSOLUTE_SECS='10'),
+    cwd=workrepo, capture_output=True, text=True, timeout=30,
 )
 assert cleanup_res.returncode == 124, (cleanup_res.returncode, cleanup_res.stderr)
 assert 'fm-duration: command produced no output for ' in cleanup_res.stderr, cleanup_res.stderr
 assert cleanup_done.exists(), 'productive silent CPU cleanup was killed before finishing'
 
-# 2a. Bounded ps timeout: a hanging ps makes CPU telemetry blind (protecting productive work
-# from premature inactivity stops) while still allowing max_silent + trip snapshot to stop silent work.
-fake_ps_bin = tmp / 'fake-ps-bin'
-fake_ps_bin.mkdir()
-fake_ps = fake_ps_bin / 'ps'
-fake_ps.write_text(f'#!{sys.executable}\nimport time\ntime.sleep(30)\n')
-fake_ps.chmod(0o755)
-ps_env = dict(env, PATH=f'{fake_ps_bin}:{env["PATH"]}', FM_PROC_ROOT_OVERRIDE=str(tmp / 'no-proc'))
+# 2a. Slow ps (3s) does NOT trigger blind telemetry when max_silent == 0 (timeout=None) or max_silent > 0 (budget >= 10s),
+# while a genuinely hung ps (30s) is still bounded so max_silent + trip snapshot complete promptly.
+slow_ps_bin = tmp / 'slow-ps-bin'
+slow_ps_bin.mkdir()
+slow_ps = slow_ps_bin / 'ps'
+slow_ps.write_text(f'#!{sys.executable}\nimport os, sys, time\ntime.sleep(3.0)\nos.execv("/bin/ps", ["/bin/ps", *sys.argv[1:]])\n')
+slow_ps.chmod(0o755)
+slow_ps_env = dict(env, PATH=f'{slow_ps_bin}:{env["PATH"]}', FM_PROC_ROOT_OVERRIDE=str(tmp / 'no-proc'))
 
-# Silent child under run with inactivity=1 < max_silent=3 must NOT trip inactivity when ps times out (blind=True),
-# and instead completes 0 when it finishes at 2s.
-blind_ok_done = tmp / 'blind-ps-ok.done'
-blind_ok = subprocess.run(
-    [sys.executable, str(helper), 'run', '--max-silent-seconds', '4', 'ps.blind.ok', '--',
-     sys.executable, '-c', 'import pathlib, sys, time; time.sleep(2.0); pathlib.Path(sys.argv[1]).touch()', str(blind_ok_done)],
-    env=dict(ps_env, FM_DURATION_NO_PROGRESS_SECS='1', FM_DURATION_ABSOLUTE_SECS='30'),
+# With max_silent=0 and 3s ps, a sleeping child is still stopped by no_progress once the slow ps sample finishes (not blinded!).
+slow_ps_stall = subprocess.run(
+    [sys.executable, str(helper), 'run', 'ps.slow.default', '--',
+     sys.executable, '-c', 'import time; time.sleep(30)'],
+    env=dict(slow_ps_env, FM_DURATION_NO_PROGRESS_SECS='1', FM_DURATION_ABSOLUTE_SECS='30'),
     cwd=workrepo, capture_output=True, text=True, timeout=20,
 )
-assert blind_ok.returncode == 0 and blind_ok_done.exists(), (blind_ok.returncode, blind_ok.stderr)
-assert 'cpu_telemetry_unavailable' in blind_ok.stderr and 'no_progress' not in blind_ok.stderr, blind_ok.stderr
+assert slow_ps_stall.returncode == 124 and 'no_progress' in slow_ps_stall.stderr, (slow_ps_stall.returncode, slow_ps_stall.stderr)
+assert 'cpu_telemetry_unavailable' not in slow_ps_stall.stderr, slow_ps_stall.stderr
 
-# Silent child under run --max-silent-seconds 1.5 with hanging ps (including trip snapshot) still stops promptly.
+# With max_silent=1.5 and a genuinely hung ps (30s), ps_budget bounds ps and stops the silent child cleanly.
+hang_ps_bin = tmp / 'hang-ps-bin'
+hang_ps_bin.mkdir()
+hang_ps = hang_ps_bin / 'ps'
+hang_ps.write_text(f'#!{sys.executable}\nimport time\ntime.sleep(30)\n')
+hang_ps.chmod(0o755)
+hang_ps_env = dict(env, PATH=f'{hang_ps_bin}:{env["PATH"]}', FM_PROC_ROOT_OVERRIDE=str(tmp / 'no-proc'))
 begun = time.monotonic()
 ps_hang_res = subprocess.run(
     [sys.executable, str(helper), 'run', '--max-silent-seconds', '1.5', 'ps.hang.stop', '--',
      sys.executable, '-c', 'import time; time.sleep(30)'],
-    env=dict(ps_env, FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_ABSOLUTE_SECS='60'),
-    cwd=workrepo, capture_output=True, text=True, timeout=20,
+    env=dict(hang_ps_env, FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_ABSOLUTE_SECS='60'),
+    cwd=workrepo, capture_output=True, text=True, timeout=30,
 )
 ps_hang_elapsed = time.monotonic() - begun
-assert ps_hang_res.returncode == 124 and ps_hang_elapsed < 6, (ps_hang_res.returncode, ps_hang_elapsed, ps_hang_res.stderr)
+assert ps_hang_res.returncode == 124 and ps_hang_elapsed < 22, (ps_hang_res.returncode, ps_hang_elapsed, ps_hang_res.stderr)
 assert 'fm-duration: command produced no output for ' in ps_hang_res.stderr, ps_hang_res.stderr
 
 # 2b. Slow CPU sampling never causes a false max_silent trip when output arrived while sampling ran.
@@ -198,22 +203,39 @@ slow_sampler_child = (
     'pathlib.Path(sys.argv[1]).touch()\n'
 )
 slow_sampler_res = subprocess.run(
-    [sys.executable, str(slow_sampler_wrapper), str(helper), 'keep-going', '--max-silent-seconds', '1.5', '10', '--',
+    [sys.executable, str(slow_sampler_wrapper), str(helper), 'run', '--max-silent-seconds', '1.5', 'slow.sampler', '--',
      sys.executable, '-c', slow_sampler_child, str(slow_sampler_done)],
-    env=env, cwd=workrepo, capture_output=True, text=True, timeout=30,
+    env=dict(env, FM_DURATION_NO_PROGRESS_SECS='10', FM_DURATION_ABSOLUTE_SECS='60'),
+    cwd=workrepo, capture_output=True, text=True, timeout=30,
 )
 assert slow_sampler_res.returncode == 0 and slow_sampler_done.exists(), (slow_sampler_res.returncode, slow_sampler_res.stderr)
 assert 'hb-0\n' in slow_sampler_res.stdout and 'max_silent' not in slow_sampler_res.stderr, (slow_sampler_res.stdout, slow_sampler_res.stderr)
 
-# 3. Output backpressure (unread downstream stdout pipe filled past 64KB) never freezes max_silent.
+# 3a. Temporary downstream backpressure (>150KB across a slow reader paused 2.2s > max_silent=1.5)
+# neither false-trips max_silent while paused nor truncates output after exit 0.
+expected_payload = ('0123456789abcdef' * 10240).encode('ascii')  # 160 KiB (> 64 KiB pipe + 64 KiB buffer)
+slow_bp_proc = subprocess.Popen(
+    [sys.executable, str(helper), 'run', '--max-silent-seconds', '1.5', 'bp.complete', '--',
+     sys.executable, '-c', 'import sys; sys.stdout.write("0123456789abcdef" * 10240); sys.stdout.flush()'],
+    env=dict(env, FM_DURATION_NO_PROGRESS_SECS='30', FM_DURATION_ABSOLUTE_SECS='60'),
+    cwd=workrepo, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+)
+time.sleep(2.2)
+got_stdout, got_stderr = slow_bp_proc.communicate(timeout=20)
+assert slow_bp_proc.returncode == 0, (slow_bp_proc.returncode, got_stderr.decode('utf-8', 'replace'))
+assert 'max_silent' not in got_stderr.decode('utf-8', 'replace'), got_stderr
+assert got_stdout == expected_payload, f'truncated output under slow reader: got {len(got_stdout)} expected {len(expected_payload)}'
+
+# 3b. Unread downstream pipe below pause threshold (80 KiB) + silent child still fires max_silent without freezing.
 bp_r, bp_w = os.pipe()
 bp_err_r, bp_err_w = os.pipe()
 try:
     begun = time.monotonic()
     bp_proc = subprocess.Popen(
-        [sys.executable, str(helper), 'keep-going', '--max-silent-seconds', '1.5', '60', '--',
-         sys.executable, '-c', 'import sys, time; sys.stdout.write("x" * 90000); sys.stdout.flush(); time.sleep(30)'],
-        env=env, cwd=workrepo, stdout=bp_w, stderr=bp_err_w,
+        [sys.executable, str(helper), 'run', '--max-silent-seconds', '1.5', 'bp.silent', '--',
+         sys.executable, '-c', 'import sys, time; sys.stdout.write("x" * 80000); sys.stdout.flush(); time.sleep(30)'],
+        env=dict(env, FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_ABSOLUTE_SECS='60'),
+        cwd=workrepo, stdout=bp_w, stderr=bp_err_w,
     )
     os.close(bp_w)
     os.close(bp_err_w)
@@ -260,12 +282,27 @@ assert silent_ok.returncode == 0 and silent_done.exists(), (silent_ok.returncode
 # 5b. Explicit --max-silent-seconds 0 disables FM_DURATION_MAX_SILENT_SECS=1.
 override_done = tmp / 'silent-override-zero.done'
 override_ok = subprocess.run(
-    [sys.executable, str(helper), 'keep-going', '--max-silent-seconds', '0', '10', '--',
+    [sys.executable, str(helper), 'run', '--max-silent-seconds', '0', 'silent.zero', '--',
      sys.executable, '-c', 'import pathlib, sys, time; time.sleep(2); pathlib.Path(sys.argv[1]).touch()', str(override_done)],
-    env=dict(env, FM_DURATION_MAX_SILENT_SECS='1'),
+    env=dict(env, FM_DURATION_MAX_SILENT_SECS='1', FM_DURATION_NO_PROGRESS_SECS='10', FM_DURATION_ABSOLUTE_SECS='60'),
     cwd=workrepo, capture_output=True, text=True, timeout=30,
 )
 assert override_ok.returncode == 0 and override_done.exists(), (override_ok.returncode, override_ok.stderr)
+
+# 5c. keep-going ignores FM_DURATION_MAX_SILENT_SECS and rejects --max-silent-seconds.
+kg_done = tmp / 'kg-unchanged.done'
+kg_ok = subprocess.run(
+    [sys.executable, str(helper), 'keep-going', '10', '--',
+     sys.executable, '-c', 'import pathlib, sys, time; time.sleep(2); pathlib.Path(sys.argv[1]).touch()', str(kg_done)],
+    env=dict(env, FM_DURATION_MAX_SILENT_SECS='1'),
+    cwd=workrepo, capture_output=True, text=True, timeout=30,
+)
+assert kg_ok.returncode == 0 and kg_done.exists(), (kg_ok.returncode, kg_ok.stderr)
+kg_bad = subprocess.run(
+    [sys.executable, str(helper), 'keep-going', '--max-silent-seconds', '1', '10', '--', 'true'],
+    env=env, cwd=workrepo, capture_output=True, text=True, timeout=15,
+)
+assert kg_bad.returncode == 2, (kg_bad.returncode, kg_bad.stderr)
 
 # 6. Negative --max-silent-seconds is rejected with exit 2.
 bad = subprocess.run(
@@ -275,4 +312,4 @@ bad = subprocess.run(
 assert bad.returncode == 2, (bad.returncode, bad.stderr)
 PY
 
-pass "fm-duration --max-silent-seconds handles silence, cleanup bounds, bounded ps, and backpressure"
+pass "fm-duration run --max-silent-seconds handles silence, cleanup, bounded ps, and backpressure without touching keep-going"
