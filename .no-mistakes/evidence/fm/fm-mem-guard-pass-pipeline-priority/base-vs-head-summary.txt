@@ -1,0 +1,76 @@
+# Same head test cases, real fm-mem-guard.sh; recorder python3 for argv cases, real fm-cpu-pass.py engine on fixture pool/DB for chain cases
+fixture-default
+  BASE 3aad5d2: exit=0 engine_argv=no --priority ran=True disk_read=True mem_read=True
+  HEAD 81381af: exit=0 engine_argv=no --priority ran=True disk_read=True mem_read=True
+fixture-machinery
+  BASE 3aad5d2: exit=2 engine_argv=none ran=False disk_read=False mem_read=False
+  HEAD 81381af: exit=0 engine_argv=--priority machinery ran=True disk_read=True mem_read=True
+fixture-merge-train
+  BASE 3aad5d2: exit=2 engine_argv=none ran=False disk_read=False mem_read=False
+  HEAD 81381af: exit=0 engine_argv=--priority merge-train ran=True disk_read=True mem_read=True
+fixture-vernant-build
+  BASE 3aad5d2: exit=2 engine_argv=none ran=False disk_read=False mem_read=False
+  HEAD 81381af: exit=0 engine_argv=--priority vernant-build ran=True disk_read=True mem_read=True
+fixture-other
+  BASE 3aad5d2: exit=2 engine_argv=none ran=False disk_read=False mem_read=False
+  HEAD 81381af: exit=0 engine_argv=--priority other ran=True disk_read=True mem_read=True
+off-macOS-default
+  BASE 3aad5d2: exit=0 engine_argv=no --priority ran=True disk_read=True mem_read=False
+  HEAD 81381af: exit=0 engine_argv=no --priority ran=True disk_read=True mem_read=False
+off-macOS-machinery
+  BASE 3aad5d2: exit=2 engine_argv=none ran=False disk_read=False mem_read=False
+  HEAD 81381af: exit=0 engine_argv=--priority machinery ran=True disk_read=True mem_read=False
+off-macOS-merge-train
+  BASE 3aad5d2: exit=2 engine_argv=none ran=False disk_read=False mem_read=False
+  HEAD 81381af: exit=0 engine_argv=--priority merge-train ran=True disk_read=True mem_read=False
+off-macOS-vernant-build
+  BASE 3aad5d2: exit=2 engine_argv=none ran=False disk_read=False mem_read=False
+  HEAD 81381af: exit=0 engine_argv=--priority vernant-build ran=True disk_read=True mem_read=False
+off-macOS-other
+  BASE 3aad5d2: exit=2 engine_argv=none ran=False disk_read=False mem_read=False
+  HEAD 81381af: exit=0 engine_argv=--priority other ran=True disk_read=True mem_read=False
+disk-refusal-machinery
+  BASE 3aad5d2: exit=2 engine_argv=none ran=False disk_read=False mem_read=False
+  HEAD 81381af: exit=75 engine_argv=none ran=False disk_read=True mem_read=False
+memory-refusal-machinery
+  BASE 3aad5d2: exit=2 engine_argv=none ran=False disk_read=False mem_read=False
+  HEAD 81381af: exit=75 engine_argv=none ran=False disk_read=True mem_read=True
+disk-refusal-merge-train
+  BASE 3aad5d2: exit=2 engine_argv=none ran=False disk_read=False mem_read=False
+  HEAD 81381af: exit=75 engine_argv=none ran=False disk_read=True mem_read=False
+memory-refusal-merge-train
+  BASE 3aad5d2: exit=2 engine_argv=none ran=False disk_read=False mem_read=False
+  HEAD 81381af: exit=75 engine_argv=none ran=False disk_read=True mem_read=True
+disk-refusal-vernant-build
+  BASE 3aad5d2: exit=2 engine_argv=none ran=False disk_read=False mem_read=False
+  HEAD 81381af: exit=75 engine_argv=none ran=False disk_read=True mem_read=False
+memory-refusal-vernant-build
+  BASE 3aad5d2: exit=2 engine_argv=none ran=False disk_read=False mem_read=False
+  HEAD 81381af: exit=75 engine_argv=none ran=False disk_read=True mem_read=True
+disk-refusal-other
+  BASE 3aad5d2: exit=2 engine_argv=none ran=False disk_read=False mem_read=False
+  HEAD 81381af: exit=75 engine_argv=none ran=False disk_read=True mem_read=False
+memory-refusal-other
+  BASE 3aad5d2: exit=2 engine_argv=none ran=False disk_read=False mem_read=False
+  HEAD 81381af: exit=75 engine_argv=none ran=False disk_read=True mem_read=True
+unknown
+  BASE 3aad5d2: exit=2 engine_argv=none ran=False disk_read=False mem_read=False
+  HEAD 81381af: exit=2 engine_argv=none ran=False disk_read=False mem_read=False
+missing-separator
+  BASE 3aad5d2: exit=2 engine_argv=none ran=False disk_read=False mem_read=False
+  HEAD 81381af: exit=2 engine_argv=none ran=False disk_read=False mem_read=False
+missing-command
+  BASE 3aad5d2: exit=2 engine_argv=none ran=False disk_read=False mem_read=False
+  HEAD 81381af: exit=2 engine_argv=none ran=False disk_read=False mem_read=False
+chain-a-classless
+  BASE 3aad5d2: queued_classes=['other', 'other'] admitted_order=['first', 'second'] mismatch_note=none
+  HEAD 81381af: queued_classes=['other', 'other'] admitted_order=['first', 'second'] mismatch_note=enclosing start already admitted with admitted_priority=other; requested_priority=machinery did not requeue
+chain-a-explicit
+  BASE 3aad5d2: waiters=['other'] error=pid 25229 exited with 2 after 0.0 s before waiter registration for second; last  stderr=usage: fm-mem-guard.sh run -- <new-run command...>
+  HEAD 81381af: queued_classes=['other', 'machinery'] admitted_order=['second', 'first'] mismatch_note=none
+chain-b
+  BASE 3aad5d2: queued_classes=['other', 'machinery'] admitted_order=['second', 'first'] mismatch_note=none
+  HEAD 81381af: queued_classes=['other', 'machinery'] admitted_order=['second', 'first'] mismatch_note=none
+non-start
+  BASE 3aad5d2: exit=2 stdout='' stderr='usage: fm-mem-guard.sh run -- <new-run command...>'
+  HEAD 81381af: exit=0 stdout='not a start' stderr='warning: free space low for no-mistakes run start: 20 GiB free on the volume hol'

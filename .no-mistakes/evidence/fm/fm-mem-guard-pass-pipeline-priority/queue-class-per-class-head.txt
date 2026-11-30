@@ -1,0 +1,18 @@
+# head 81381af8348007677a12bb5c7710c4a908aa976e at 2026-11-30T12:07:20Z
+$ fm-mem-guard.sh run -- no-mistakes axi run --intent q-none
+  exit=0 fake_client_ran=True engine_lines=1 expected_class=other -> OK
+  fm-cpu-pass: pipeline-start admitted: counted=0 limit=6 basis=fallback launched=0 pending=0 starts=0 priority=other ...
+$ fm-mem-guard.sh run --pipeline-priority machinery -- no-mistakes axi run --intent q-machinery
+  exit=0 fake_client_ran=True engine_lines=1 expected_class=machinery -> OK
+  fm-cpu-pass: pipeline-start admitted: counted=0 limit=6 basis=fallback launched=0 pending=0 starts=0 priority=machinery ...
+$ fm-mem-guard.sh run --pipeline-priority merge-train -- no-mistakes axi run --intent q-merge-train
+  exit=0 fake_client_ran=True engine_lines=1 expected_class=merge-train -> OK
+  fm-cpu-pass: pipeline-start admitted: counted=0 limit=6 basis=fallback launched=0 pending=0 starts=0 priority=merge-train ...
+$ fm-mem-guard.sh run --pipeline-priority vernant-build -- no-mistakes axi run --intent q-vernant-build
+  exit=0 fake_client_ran=True engine_lines=1 expected_class=vernant-build -> OK
+  fm-cpu-pass: pipeline-start admitted: counted=0 limit=6 basis=fallback launched=0 pending=0 starts=0 priority=vernant-build ...
+$ fm-mem-guard.sh run --pipeline-priority other -- no-mistakes axi run --intent q-other
+  exit=0 fake_client_ran=True engine_lines=1 expected_class=other -> OK
+  fm-cpu-pass: pipeline-start admitted: counted=0 limit=6 basis=fallback launched=0 pending=0 starts=0 priority=other ...
+DRIVER RESULT: every class queued as stated; no class queued as other
+exit=0

@@ -1,0 +1,17 @@
+# head 81381af8348007677a12bb5c7710c4a908aa976e: off-macOS host (uname=Linux shim) with NO python3 on PATH; lean PATH=/tmp/fm-guard-lean.pcpU/tools
+# python3 on lean PATH? -> none
+$ fm-mem-guard.sh run -- sh -c 'touch "$1"; exit 7' sh /tmp/fm-guard-lean.pcpU/classless
+warning: disk free floor not enforced for no-mistakes run start: cannot read the free space of /private/tmp/fm-guard-lean.pcpU; admitted
+exit=7
+$ fm-mem-guard.sh run --pipeline-priority machinery -- sh -c 'touch "$1"; exit 7' sh /tmp/fm-guard-lean.pcpU/classed
+warning: disk free floor not enforced for no-mistakes run start: cannot read the free space of /private/tmp/fm-guard-lean.pcpU; admitted
+exit=7
+$ fm-mem-guard.sh run --pipeline-priority not-a-priority -- sh -c 'touch "$1"; exit 7' sh /tmp/fm-guard-lean.pcpU/unknown
+warning: disk free floor not enforced for no-mistakes run start: cannot read the free space of /private/tmp/fm-guard-lean.pcpU; admitted
+exit=7
+# files created by the commands:
+classed
+classless
+fmhome
+tools
+unknown
