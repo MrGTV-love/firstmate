@@ -1,0 +1,54 @@
+### mode=log-3-days-old; base merge-prune.log:
+2026-11-27T13:55:18Z armed for https://github.com/acme/widget/pull/7
+2026-11-27T13:55:18Z retained /Users/charlesabrooker/tmp/fm-merge-prune.BdK2i5/w1/th/pool1/1/repo: REFUSED: worktree /Users/charlesabrooker/tmp/fm-merge-prune.BdK2i5/w1/th/pool1/1/repo has uncommitted changes.
+### base left this legacy record (attempts=12, retained, wake_sent=1):
+version=fm-merge-prune-v1
+pr=https://github.com/acme/widget/pull/7
+attempts=12
+next_at=1796068515
+state=retained
+reason=REFUSED: worktree /Users/charlesabrooker/tmp/fm-merge-prune.BdK2i5/w1/th/pool1/1/repo has uncommitted changes.
+wake_sent=1
+copy=/Users/charlesabrooker/tmp/fm-merge-prune.BdK2i5/w1/th/pool1/1/repo
+armed_at=1796046871
+project=/Users/charlesabrooker/tmp/fm-merge-prune.BdK2i5/w1/project
+returned=0
+branch=
+retention records before upgrade: 0
+next_at-now=21597s (not due)
+
+### first HEAD watcher sweep, retry not due: rc=0 teardown-calls 12 -> 12 root-escalations=1
+1796046918	1	check	reap-retention:merge-prune:t1:f17ee4232b230dddb6bc8a6c0d0008994defdcc3a5a508339af5fa806e31a7ef:.episode.J988bp	check: pool health owner=Main home=/Users/charlesabrooker/tmp/fm-merge-prune.BdK2i5/w1/main task=t1 copy=/Users/charlesabrooker/tmp/fm-merge-prune.BdK2i5/w1/th/pool1/1/repo attempts=12 first_refused_at=1795787718 age_unknown=0 attempts_unknown=0 custody=recorded proof=REFUSED: worktree /Users/charlesabrooker/tmp/fm-merge-prune.BdK2i5/w1/th/pool1/1/repo has uncommitted changes. clears=Investigate and resolve the exact reported refusal through the task or copy owner's supported closeout workflow; rerun the same reaper with every proof intact. Remove /Users/charlesabrooker/tmp/fm-merge-prune.BdK2i5/w1/home/state/reap-retention/merge-prune/f17ee4232b230dddb6bc8a6c0d0008994defdcc3a5a508339af5fa806e31a7ef to request a fresh proof attempt.
+
+### HEAD retention record:
+signature=
+attempts=12
+sent=1
+episode=.episode.J988bp
+first_refused_at=1795787718
+age_unknown=0
+identity=16777233:2514456715:1796046870
+task=t1
+copy=/Users/charlesabrooker/tmp/fm-merge-prune.BdK2i5/w1/th/pool1/1/repo
+attempts_unknown=0
+custody_reason=recorded
+observation_failed=0
+reason=REFUSED: worktree /Users/charlesabrooker/tmp/fm-merge-prune.BdK2i5/w1/th/pool1/1/repo has uncommitted changes.
+
+### prune record now:
+version=fm-merge-prune-v1
+pr=https://github.com/acme/widget/pull/7
+attempts=12
+next_at=1796050518
+state=escalated
+reason=REFUSED: worktree /Users/charlesabrooker/tmp/fm-merge-prune.BdK2i5/w1/th/pool1/1/repo has uncommitted changes.
+wake_sent=1
+copy=/Users/charlesabrooker/tmp/fm-merge-prune.BdK2i5/w1/th/pool1/1/repo
+armed_at=1796046871
+project=/Users/charlesabrooker/tmp/fm-merge-prune.BdK2i5/w1/project
+returned=0
+branch=
+retention_clock=1
+
+### three more not-due sweeps: teardown-calls=12 root-escalations=1 copy on disk=yes
+### one due sweep on unchanged inputs: teardown-calls=12 root-escalations=1 copy on disk=yes

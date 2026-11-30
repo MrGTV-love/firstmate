@@ -1,0 +1,14 @@
+ok - merge retention stops by 24 hours, preserves its first clock across input changes, and retries before expiry
+ok - legacy first-refusal evidence or missing history escalates without replaying a spent attempt
+ok - separate attempt-56 and stale-sent retained-12 cases escalate once without replaying cleanup
+ok - ordinary changes and owner --now preserve age; replacement and explicit clear start a new clock
+ok - simultaneous expiry covers both copies and task owners exactly once
+legacy clock: armed_at=1795178743 first_refused_at=1796035543; spent 5->6 without escalation, 23->24 with one escalation
+ok - known actual refusal time and spent attempts survive legacy migration
+git-only unblock: index first_refused_at=1796042751 healthy removal=1
+ok - index-only clearing unblocks exhaustion without treating cache refresh as a change
+git-only unblock: stash first_refused_at=1796042765 healthy removal=1
+ok - owned-stash clearing unblocks exhaustion while another branch's stash does not
+confinement default: guarded refusal=3 outside-write-attempts=0; unguarded denial=67 rejected, sentinel unchanged
+confinement real-teardown: guarded refusal=3 outside-write-attempts=0; unguarded denial=67 rejected, sentinel unchanged
+ok - default, real-teardown and direct helper routes refuse traversal and symlink escapes before writes

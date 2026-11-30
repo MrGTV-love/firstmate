@@ -1,0 +1,11 @@
+### copy-sweep test_apply_removes_only_the_reapable_copy
+ok - apply removes only the REAPABLE-PROVEN copy; dirty, unpushed, live, orphan, locked and in-use copies stay byte-identical; a rerun is idempotent
+### copy-sweep test_check_never_removes
+ok - check is report-only
+### merge-prune
+ok - end to end: a verified merge arms the prune, the detached run reaps the copy through the real teardown, the copy is gone, and the log says reaped with no wake
+ok - end to end: a changed file, an unpushed commit and an unpushed NESTED commit each keep the copy, force nothing, and raise exactly one wake
+ok - end to end: a refused removal of the returned copy keeps the copy and the prune record with one wake, and the retry removes it and logs reaped with no further wake
+ok - mutation proof (unsafe direction): breaking any safety proof makes its keep case fail
+mutation target found 0 times: "$R_PROJECT")" "$R_RETURNED" "$(clean_detail "$R_BRANCH")" > "$tmp"
+not ok - mutation intent-branch-not-saved-in-the-prune-record could not be applied

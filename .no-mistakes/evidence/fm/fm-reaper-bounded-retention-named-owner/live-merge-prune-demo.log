@@ -1,0 +1,65 @@
+== Scenario A: same parked/paused refusal, scheduled retries until the bound
+arm rc=0 record_state=pending
+run  1 rc=0 state=pending attempts=1 teardown_calls=1 root_escalations=0
+run  2 rc=0 state=pending attempts=2 teardown_calls=2 root_escalations=0
+run  3 rc=0 state=pending attempts=3 teardown_calls=3 root_escalations=0
+run  4 rc=0 state=pending attempts=4 teardown_calls=4 root_escalations=0
+run  5 rc=0 state=pending attempts=5 teardown_calls=5 root_escalations=0
+run  6 rc=0 state=pending attempts=6 teardown_calls=6 root_escalations=0
+run  7 rc=0 state=pending attempts=7 teardown_calls=7 root_escalations=0
+run  8 rc=0 state=pending attempts=8 teardown_calls=8 root_escalations=0
+run  9 rc=0 state=pending attempts=9 teardown_calls=9 root_escalations=0
+run 10 rc=0 state=pending attempts=10 teardown_calls=10 root_escalations=0
+run 11 rc=0 state=pending attempts=11 teardown_calls=11 root_escalations=0
+run 12 rc=0 state=pending attempts=12 teardown_calls=12 root_escalations=0
+run 13 rc=0 state=pending attempts=13 teardown_calls=13 root_escalations=0
+run 14 rc=0 state=pending attempts=14 teardown_calls=14 root_escalations=0
+run 15 rc=0 state=pending attempts=15 teardown_calls=15 root_escalations=0
+run 16 rc=0 state=pending attempts=16 teardown_calls=16 root_escalations=0
+run 17 rc=0 state=pending attempts=17 teardown_calls=17 root_escalations=0
+run 18 rc=0 state=pending attempts=18 teardown_calls=18 root_escalations=0
+run 19 rc=0 state=pending attempts=19 teardown_calls=19 root_escalations=0
+run 20 rc=0 state=pending attempts=20 teardown_calls=20 root_escalations=0
+run 21 rc=0 state=pending attempts=21 teardown_calls=21 root_escalations=0
+run 22 rc=0 state=pending attempts=22 teardown_calls=22 root_escalations=0
+run 23 rc=0 state=pending attempts=23 teardown_calls=23 root_escalations=0
+run 24 rc=0 state=escalated attempts=24 teardown_calls=24 root_escalations=1
+run 25 rc=0 state=escalated attempts=24 teardown_calls=24 root_escalations=1
+run 26 rc=0 state=escalated attempts=24 teardown_calls=24 root_escalations=1
+run 27 rc=0 state=escalated attempts=24 teardown_calls=24 root_escalations=1
+-- root Main wake-queue escalation entry:
+   reap-retention:merge-prune:t1:fdbae5ac80ce7dfe4a66178db278c9e352a8329cba6fd08ea16af4305e21b46b:.episode.cO94GP	check: pool health owner=Main home=/Users/charlesabrooker/tmp/fm-mp-live.rfzqrV/main task=t1 copy=/Users/charlesabrooker/tmp/fm-mp-live.rfzqrV/th/pool1/1/repo attempts=24 first_refused_at=1796044231 age_unknown=0 attempts_unknown=0 custody=recorded proof=REFUSED: automatic reap ineligible: parked: paused: owner paused the task clears=Finish or explicitly close the owning task/process named by the proof; a held task must be reconciled by its owner; rerun the same reaper with every proof intact. Remove /Users/charlesabrooker/tmp/fm-mp-live.rfzqrV/home/state/reap-retention/merge-prune/fdbae5ac80ce7dfe4a66178db278c9e352a8329cba6fd08ea16af4305e21b46b to request a fresh proof attempt.
+-- copy still present: yes
+-- inert backend calls (should be none): 24
+== Scenario B: a changed input restarts the count
+after change: rc=0 state=pending attempts=1 teardown_calls 24->25 root_escalations=1 copy_present=yes
+== Scenario C (real incident, first refusal 3 days ago): legacy incident record state=retained attempts=12 wake_sent=1, no retention clock
+-- merge-prune.log first line: 2026-11-27T13:11:18Z retained REFUSED: automatic reap ineligible: parked: paused (attempt 1)
+-- record before:
+   attempts=12
+   state=retained
+   reason=REFUSED: automatic reap ineligible: parked: paused
+   wake_sent=1
+   retention_clock=0
+sweep tick 1 rc=0 state=escalated root_escalations=1 teardown_calls_added=0
+sweep tick 2 rc=0 state=escalated root_escalations=1 teardown_calls_added=0
+sweep tick 3 rc=0 state=escalated root_escalations=1 teardown_calls_added=0
+-- root Main wake-queue escalation entry:
+   reap-retention:merge-prune:t1:fdbae5ac80ce7dfe4a66178db278c9e352a8329cba6fd08ea16af4305e21b46b:.episode.p1W9oE	check: pool health owner=Main home=/Users/charlesabrooker/tmp/fm-mp-live.rfzqrV/main task=t1 copy=/Users/charlesabrooker/tmp/fm-mp-live.rfzqrV/th/pool1/1/repo attempts=12 first_refused_at=1795785078 age_unknown=0 attempts_unknown=0 custody=recorded proof=REFUSED: automatic reap ineligible: parked: paused clears=Finish or explicitly close the owning task/process named by the proof; a held task must be reconciled by its owner; rerun the same reaper with every proof intact. Remove /Users/charlesabrooker/tmp/fm-mp-live.rfzqrV/home/state/reap-retention/merge-prune/fdbae5ac80ce7dfe4a66178db278c9e352a8329cba6fd08ea16af4305e21b46b to request a fresh proof attempt.
+-- copy still present: yes
+== Scenario C (missing refusal history): legacy incident record state=retained attempts=12 wake_sent=1, no retention clock
+-- merge-prune.log: absent (no refusal history)
+-- record before:
+   attempts=12
+   state=retained
+   reason=REFUSED: automatic reap ineligible: parked: paused
+   wake_sent=1
+   retention_clock=0
+sweep tick 1 rc=0 state=escalated root_escalations=1 teardown_calls_added=0
+sweep tick 2 rc=0 state=escalated root_escalations=1 teardown_calls_added=0
+sweep tick 3 rc=0 state=escalated root_escalations=1 teardown_calls_added=0
+-- root Main wake-queue escalation entry:
+   reap-retention:merge-prune:t1:fdbae5ac80ce7dfe4a66178db278c9e352a8329cba6fd08ea16af4305e21b46b:.episode.NPhrNZ	check: pool health owner=Main home=/Users/charlesabrooker/tmp/fm-mp-live.rfzqrV/main task=t1 copy=/Users/charlesabrooker/tmp/fm-mp-live.rfzqrV/th/pool1/1/repo attempts=12 first_refused_at=0 age_unknown=1 attempts_unknown=0 custody=recorded proof=REFUSED: automatic reap ineligible: parked: paused clears=Finish or explicitly close the owning task/process named by the proof; a held task must be reconciled by its owner; rerun the same reaper with every proof intact. Remove /Users/charlesabrooker/tmp/fm-mp-live.rfzqrV/home/state/reap-retention/merge-prune/fdbae5ac80ce7dfe4a66178db278c9e352a8329cba6fd08ea16af4305e21b46b to request a fresh proof attempt.
+-- copy still present: yes
+-- inert backend calls logged by the stubs (none reached a real backend):
+     25 tmux display-message -p -t w:t1 #{pane_pid}

@@ -1,0 +1,6 @@
+ok - a retention record that can be read but not written keeps the base backoff and ends each run nonzero
+ok - a failed retention write inside a count ends the run nonzero, stores no escalation, and the bound holds once the record can be written
+ok - a legacy record escalates on its first tick without a scan, and its first due scan is the baseline a changed input reopens from
+ok - no process probe or input walk runs before a legacy record is due, with a read-only retention directory or a full disk
+ok - separate attempt-56 and stale-sent retained-12 cases escalate once without replaying cleanup
+ok - a retention episode ends with its task; with failed accounting the proofs still govern, a proven copy is pruned, a refused copy is held with backoff, and the run and the scheduled sweep exit nonzero

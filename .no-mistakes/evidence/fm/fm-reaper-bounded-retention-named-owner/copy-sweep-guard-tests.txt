@@ -1,0 +1,14 @@
+ok - a scan that did not read every pool and clone, or cannot look up a copy path, keeps each stopped record, enrollment and delivery receipt
+test_an_incomplete_scan_forgets_no_stopped_record rc=0
+ok - a readable folder under projects that is not a repository still lets a whole scan forget a gone copy's record
+test_a_plain_folder_under_projects_does_not_block_forgetting rc=0
+ok - a run with unread custody keeps every stopped retention record, so the copy does not escalate again
+test_unread_custody_forgets_no_stopped_record rc=0
+ok - an unreadable registered home leaves a retained copy uncounted, names the home to root Main once, and leaves the exit zero
+test_an_unreadable_registered_home_holds_every_copy_uncounted_with_a_zero_exit rc=0
+ok - with failed retention accounting the proofs still govern: a proven copy is reaped, a dirty copy is held with a true label, and the run exits nonzero
+test_failed_sweep_accounting_leaves_the_proofs_in_charge rc=0
+ok - a copy its live owner holds is listed held-live without count, episode wake or removal; a copy whose owner is gone counts and escalates once, on a clock that starts when the owner is gone
+test_a_live_owner_hold_is_not_counted_and_a_gone_owner_is rc=0
+ok - bounded sweep retention escalates to root Main, stops proofs and resets on input change
+test_bounded_retention_escalates_and_resets rc=0

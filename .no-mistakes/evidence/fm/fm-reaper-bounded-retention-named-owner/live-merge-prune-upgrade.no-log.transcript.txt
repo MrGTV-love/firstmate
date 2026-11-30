@@ -1,0 +1,53 @@
+### mode=no-log; base merge-prune.log:
+(no log)
+### base left this legacy record (attempts=12, retained, wake_sent=1):
+version=fm-merge-prune-v1
+pr=https://github.com/acme/widget/pull/7
+attempts=12
+next_at=1796068569
+state=retained
+reason=REFUSED: worktree /Users/charlesabrooker/tmp/fm-merge-prune.BiMAYo/w1/th/pool1/1/repo has uncommitted changes.
+wake_sent=1
+copy=/Users/charlesabrooker/tmp/fm-merge-prune.BiMAYo/w1/th/pool1/1/repo
+armed_at=1796046926
+project=/Users/charlesabrooker/tmp/fm-merge-prune.BiMAYo/w1/project
+returned=0
+branch=
+retention records before upgrade: 0
+next_at-now=21597s (not due)
+
+### first HEAD watcher sweep, retry not due: rc=0 teardown-calls 12 -> 12 root-escalations=1
+1796046972	1	check	reap-retention:merge-prune:t1:03c5b1803beefa0d5c714323310a1d70e7b887b7c1382579568536bcc5e7b3f5:.episode.4ZT7ds	check: pool health owner=Main home=/Users/charlesabrooker/tmp/fm-merge-prune.BiMAYo/w1/main task=t1 copy=/Users/charlesabrooker/tmp/fm-merge-prune.BiMAYo/w1/th/pool1/1/repo attempts=12 first_refused_at=0 age_unknown=1 attempts_unknown=0 custody=recorded proof=REFUSED: worktree /Users/charlesabrooker/tmp/fm-merge-prune.BiMAYo/w1/th/pool1/1/repo has uncommitted changes. clears=Investigate and resolve the exact reported refusal through the task or copy owner's supported closeout workflow; rerun the same reaper with every proof intact. Remove /Users/charlesabrooker/tmp/fm-merge-prune.BiMAYo/w1/home/state/reap-retention/merge-prune/03c5b1803beefa0d5c714323310a1d70e7b887b7c1382579568536bcc5e7b3f5 to request a fresh proof attempt.
+
+### HEAD retention record:
+signature=
+attempts=12
+sent=1
+episode=.episode.4ZT7ds
+first_refused_at=0
+age_unknown=1
+identity=16777233:2514502632:1796046925
+task=t1
+copy=/Users/charlesabrooker/tmp/fm-merge-prune.BiMAYo/w1/th/pool1/1/repo
+attempts_unknown=0
+custody_reason=recorded
+observation_failed=0
+reason=REFUSED: worktree /Users/charlesabrooker/tmp/fm-merge-prune.BiMAYo/w1/th/pool1/1/repo has uncommitted changes.
+
+### prune record now:
+version=fm-merge-prune-v1
+pr=https://github.com/acme/widget/pull/7
+attempts=12
+next_at=1796050572
+state=escalated
+reason=REFUSED: worktree /Users/charlesabrooker/tmp/fm-merge-prune.BiMAYo/w1/th/pool1/1/repo has uncommitted changes.
+wake_sent=1
+copy=/Users/charlesabrooker/tmp/fm-merge-prune.BiMAYo/w1/th/pool1/1/repo
+armed_at=1796046926
+project=/Users/charlesabrooker/tmp/fm-merge-prune.BiMAYo/w1/project
+returned=0
+branch=
+retention_clock=1
+
+### three more not-due sweeps: teardown-calls=12 root-escalations=1 copy on disk=yes
+### one due sweep on unchanged inputs: teardown-calls=12 root-escalations=1 copy on disk=yes

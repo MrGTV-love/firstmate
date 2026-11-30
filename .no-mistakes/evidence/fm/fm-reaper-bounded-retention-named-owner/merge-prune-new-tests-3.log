@@ -1,0 +1,9 @@
+automatic arm exit=0 calls_before=2 calls_after=2
+ok - scheduled and automatic detached callers remain stopped while an explicit owner retry is available
+ok - an exhausted merge retries failed root notification only, never teardown
+ok - bounded merge retention escalates to root Main, stops retrying and resets on input change
+ok - a retention episode ends with its task; with failed accounting the proofs still govern, a proven copy is pruned, a refused copy is held with backoff, and the run and the scheduled sweep exit nonzero
+ok - a retention record that can be read but not written keeps the base backoff and ends each run nonzero
+ok - a legacy record escalates on its first tick without a scan, and its first due scan is the baseline a changed input reopens from
+ok - no process probe or input walk runs before a legacy record is due, with a read-only retention directory or a full disk
+ok - a failed retention write inside a count ends the run nonzero, stores no escalation, and the bound holds once the record can be written

@@ -1,0 +1,62 @@
+code under test: /Users/charlesabrooker/tmp/fm-base-src.2lXDzj (HEAD 3aad5d287)
+
+### 1. merge verified: arm, first attempt; the real teardown refuses the dirty copy
+rc=0 state=retained attempts=1 next_at-now=21596s teardown-calls=1 lane-wakes=1 root-escalations=0
+reason: REFUSED: worktree /Users/charlesabrooker/tmp/fm-merge-prune.5i3ejL/w1/th/pool1/1/repo has uncommitted changes.
+
+### 2. watcher sweeps each time the retry is due (next_at forced to 0 = due)
+tick  2: rc=0 state=retained prune-attempts=2 retention-attempts= teardown-calls=2 root-escalations=0
+tick  3: rc=0 state=retained prune-attempts=3 retention-attempts= teardown-calls=3 root-escalations=0
+tick  4: rc=0 state=retained prune-attempts=4 retention-attempts= teardown-calls=4 root-escalations=0
+tick  5: rc=0 state=retained prune-attempts=5 retention-attempts= teardown-calls=5 root-escalations=0
+tick  6: rc=0 state=retained prune-attempts=6 retention-attempts= teardown-calls=6 root-escalations=0
+tick  7: rc=0 state=retained prune-attempts=7 retention-attempts= teardown-calls=7 root-escalations=0
+tick  8: rc=0 state=retained prune-attempts=8 retention-attempts= teardown-calls=8 root-escalations=0
+tick  9: rc=0 state=retained prune-attempts=9 retention-attempts= teardown-calls=9 root-escalations=0
+tick 10: rc=0 state=retained prune-attempts=10 retention-attempts= teardown-calls=10 root-escalations=0
+tick 11: rc=0 state=retained prune-attempts=11 retention-attempts= teardown-calls=11 root-escalations=0
+tick 12: rc=0 state=retained prune-attempts=12 retention-attempts= teardown-calls=12 root-escalations=0
+tick 13: rc=0 state=retained prune-attempts=13 retention-attempts= teardown-calls=13 root-escalations=0
+tick 14: rc=0 state=retained prune-attempts=14 retention-attempts= teardown-calls=14 root-escalations=0
+tick 15: rc=0 state=retained prune-attempts=15 retention-attempts= teardown-calls=15 root-escalations=0
+tick 16: rc=0 state=retained prune-attempts=16 retention-attempts= teardown-calls=16 root-escalations=0
+tick 17: rc=0 state=retained prune-attempts=17 retention-attempts= teardown-calls=17 root-escalations=0
+tick 18: rc=0 state=retained prune-attempts=18 retention-attempts= teardown-calls=18 root-escalations=0
+tick 19: rc=0 state=retained prune-attempts=19 retention-attempts= teardown-calls=19 root-escalations=0
+tick 20: rc=0 state=retained prune-attempts=20 retention-attempts= teardown-calls=20 root-escalations=0
+tick 21: rc=0 state=retained prune-attempts=21 retention-attempts= teardown-calls=21 root-escalations=0
+tick 22: rc=0 state=retained prune-attempts=22 retention-attempts= teardown-calls=22 root-escalations=0
+tick 23: rc=0 state=retained prune-attempts=23 retention-attempts= teardown-calls=23 root-escalations=0
+tick 24: rc=0 state=retained prune-attempts=24 retention-attempts= teardown-calls=24 root-escalations=0
+tick 25: rc=0 state=retained prune-attempts=25 retention-attempts= teardown-calls=25 root-escalations=0
+tick 26: rc=0 state=retained prune-attempts=26 retention-attempts= teardown-calls=26 root-escalations=0
+tick 27: rc=0 state=retained prune-attempts=27 retention-attempts= teardown-calls=27 root-escalations=0
+tick 28: rc=0 state=retained prune-attempts=28 retention-attempts= teardown-calls=28 root-escalations=0
+tick 29: rc=0 state=retained prune-attempts=29 retention-attempts= teardown-calls=29 root-escalations=0
+tick 30: rc=0 state=retained prune-attempts=30 retention-attempts= teardown-calls=30 root-escalations=0
+
+### root Main wake-queue after the bound:
+(none)
+
+### 3. five more due sweeps on unchanged inputs: no teardown retry, no second escalation
+teardown-calls 30 -> 35, root-escalations=0, copy on disk=yes
+
+### 4. a changed input (another local edit) restarts the count
+rc=0 retention-attempts= teardown-calls=36 root-escalations=0 copy on disk=yes
+
+### 5. age bound: the episode's first refusal is now 24 h old (record rewound by 86400 s)
+
+### 6. the owner clears the failed proof and asks for a retry: the proven copy is reaped by the real teardown
+rc=0 copy on disk=no prune record=no task record=no
+
+### treehouse calls (no force flags):
+pool-dir
+status --json
+return --force /Users/charlesabrooker/tmp/fm-merge-prune.5i3ejL/w1/th/pool1/1/repo
+destroy /Users/charlesabrooker/tmp/fm-merge-prune.5i3ejL/w1/th/pool1/1/repo --include-leased --yes
+
+### merge-prune.log
+2026-11-30T13:50:26Z armed for https://github.com/acme/widget/pull/7
+2026-11-30T13:50:30Z retained /Users/charlesabrooker/tmp/fm-merge-prune.5i3ejL/w1/th/pool1/1/repo: REFUSED: worktree /Users/charlesabrooker/tmp/fm-merge-prune.5i3ejL/w1/th/pool1/1/repo has uncommitted changes.
+2026-11-30T13:52:52Z removed the returned copy /Users/charlesabrooker/tmp/fm-merge-prune.5i3ejL/w1/th/pool1/1/repo (head 12bbd69); preserved records, if any, are in /Users/charlesabrooker/tmp/fm-merge-prune.5i3ejL/w1/home/data/t1/merge-prune-preserved/1796046761
+2026-11-30T13:52:52Z reaped: teardown completed; removed the returned copy

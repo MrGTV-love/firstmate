@@ -1,0 +1,33 @@
+home mode: root (escalations expected in /Users/charlesabrooker/tmp/fm-live-copy-sweep.ZuVsub/lane/state/.wake-queue)
+code under test: /Users/charlesabrooker/.no-mistakes/worktrees/32d18ed9638d/01M8P0Y9KTS8P35TPA3CD8ETZK (3ca4ffc0c)
+
+### 1. first --apply: the clean landed copy is reaped, the dirty copy is held and its episode starts
+rc=0 reap-class= dirty-class=HELD-DIRTY
+sweep line for the reap copy: REMOVED	/Users/charlesabrooker/tmp/fm-live-copy-sweep.ZuVsub/th/pool1/1/repo/.claude/worktrees/reap	branch fm/reap at 36583e1b6634, copy 0.00 GiB, preserved 0.00 GiB, net freed 0.00 GiB (clean, no process, no record, HEAD contained in a remote branch) 
+reap copy on disk: no
+dirty episode: attempts=1 first_refused_at=1796048380 reason=HELD-DIRTY: 1 uncommitted or untracked path(s), first:  M README.md
+
+### 2. hourly retries on the same failed proof: count grows, no escalation yet
+tick 2 (+1h): rc=0 attempts=2 escalations=0 class=HELD-DIRTY
+tick 3 (+2h): rc=0 attempts=3 escalations=0 class=HELD-DIRTY
+tick 4 (+3h): rc=0 attempts=4 escalations=0 class=HELD-DIRTY
+tick 5 (+4h): rc=0 attempts=5 escalations=0 class=HELD-DIRTY
+
+### 3. hourly retries until the bound (24 attempts or 24 h after the first refusal)
+stopped at +23h: rc=0 attempts=24 escalations=1 class=HELD-DIRTY
+
+### root Main wake-queue (the one escalation):
+1796048436	1	check	reap-retention:copy-sweep:unrecorded:158f1c0482c9d81d68fc4d205ed3e57990d63b00b75a5942780a5432ab6ec0b8:.episode.1oaafI	check: pool health owner=Main home=/Users/charlesabrooker/tmp/fm-live-copy-sweep.ZuVsub/lane task=unrecorded copy=/Users/charlesabrooker/tmp/fm-live-copy-sweep.ZuVsub/th/pool1/1/repo/.claude/worktrees/dirty attempts=24 first_refused_at=1796048380 age_unknown=0 attempts_unknown=0 custody=absent: no eligible task custody records in /Users/charlesabrooker/tmp/fm-live-copy-sweep.ZuVsub/lane/state;  proof=HELD-DIRTY: 1 uncommitted or untracked path(s), first:  M README.md clears=Preserve or commit the named local work and clear the reported dirty/unique-payload proof without discarding it; rerun the same reaper with every proof intact. Remove /Users/charlesabrooker/tmp/fm-live-copy-sweep.ZuVsub/lane/state/reap-retention/copy-sweep/158f1c0482c9d81d68fc4d205ed3e57990d63b00b75a5942780a5432ab6ec0b8 to request a fresh proof attempt.
+
+### lane wake-queue lines naming reap-retention (0 expected in lane mode):
+(root mode: lane is root Main)
+
+### 4. ten more hourly --apply runs on unchanged inputs: no retry, no second escalation
+after 10 more ticks: attempts=24 (was 24) escalations=1 class=RETRY-STOPPED dirty on disk=yes
+line for the copy: RETRY-STOPPED	0.00 GiB	/Users/charlesabrooker/tmp/fm-live-copy-sweep.ZuVsub/th/pool1/1/repo/.claude/worktrees/dirty	HELD-DIRTY: 1 uncommitted or untracked path(s), first:  M README.md; retries stopped; owner Main; record=/Users/charlesabrooker/tmp/fm-live-copy-sweep.ZuVsub/lane/state/reap-retention/copy-sweep/158f1c0482c9d81d68fc4d205ed3e57990d63b00b75a5942780a5432ab6ec0b8
+
+### 5. a changed input restarts the count (copy still dirty, so still held)
+rc=0 attempts=1 escalations=1 class=HELD-DIRTY dirty on disk=yes
+
+### 6. the owner clears the failed proof: the copy is now proven and reaped
+rc=0 class= dirty on disk=no

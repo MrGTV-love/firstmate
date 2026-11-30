@@ -1,0 +1,50 @@
+### base left this legacy record (attempts=12, retained, wake_sent=1):
+version=fm-merge-prune-v1
+pr=https://github.com/acme/widget/pull/7
+attempts=12
+next_at=1796068435
+state=retained
+reason=REFUSED: worktree /Users/charlesabrooker/tmp/fm-merge-prune.fR89la/w1/th/pool1/1/repo has uncommitted changes.
+wake_sent=1
+copy=/Users/charlesabrooker/tmp/fm-merge-prune.fR89la/w1/th/pool1/1/repo
+armed_at=1796046797
+project=/Users/charlesabrooker/tmp/fm-merge-prune.fR89la/w1/project
+returned=0
+branch=
+retention records before upgrade: 0
+next_at-now=21597s (not due)
+
+### first HEAD watcher sweep, retry not due: rc=0 teardown-calls 12 -> 12 root-escalations=0
+
+### HEAD retention record:
+signature=
+attempts=12
+sent=0
+episode=.episode.nzBsOC
+first_refused_at=1796046800
+age_unknown=0
+identity=16777233:2514272971:1796046796
+task=t1
+copy=/Users/charlesabrooker/tmp/fm-merge-prune.fR89la/w1/th/pool1/1/repo
+attempts_unknown=0
+custody_reason=recorded
+observation_failed=0
+reason=REFUSED: worktree /Users/charlesabrooker/tmp/fm-merge-prune.fR89la/w1/th/pool1/1/repo has uncommitted changes.
+
+### prune record now:
+version=fm-merge-prune-v1
+pr=https://github.com/acme/widget/pull/7
+attempts=12
+next_at=1796068435
+state=retained
+reason=REFUSED: worktree /Users/charlesabrooker/tmp/fm-merge-prune.fR89la/w1/th/pool1/1/repo has uncommitted changes.
+wake_sent=1
+copy=/Users/charlesabrooker/tmp/fm-merge-prune.fR89la/w1/th/pool1/1/repo
+armed_at=1796046797
+project=/Users/charlesabrooker/tmp/fm-merge-prune.fR89la/w1/project
+returned=0
+branch=
+retention_clock=1
+
+### three more not-due sweeps: teardown-calls=12 root-escalations=0 copy on disk=yes
+### one due sweep on unchanged inputs: teardown-calls=13 root-escalations=0 copy on disk=yes

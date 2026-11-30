@@ -1,0 +1,30 @@
+
+### 1. first --apply: the clean landed copy is reaped, the dirty copy is held and its episode starts
+rc=0 reap-class= dirty-class=HELD-DIRTY
+reap copy on disk: no
+dirty episode: attempts=1 first_refused_at=1796046217 reason=HELD-DIRTY: 1 uncommitted or untracked path(s), first:  M README.md
+
+### 2. hourly retries on the same failed proof: count grows, no escalation yet
+tick 2 (+1h): rc=0 attempts=2 escalations=0 class=HELD-DIRTY
+tick 3 (+2h): rc=0 attempts=3 escalations=0 class=HELD-DIRTY
+tick 4 (+3h): rc=0 attempts=4 escalations=0 class=HELD-DIRTY
+tick 5 (+4h): rc=0 attempts=5 escalations=0 class=HELD-DIRTY
+
+### 3. hourly retries until the bound (24 attempts or 24 h after the first refusal)
+stopped at +23h: rc=0 attempts=24 escalations=1 class=HELD-DIRTY
+
+### root Main wake-queue (the one escalation):
+1796046266	1	check	reap-retention:copy-sweep:unrecorded:f44ee71416f5c03cb33f7f1b4ac935c6049978244c83dbf7fe3783626aa7cb60:.episode.xa1Zpr	check: pool health owner=Main home=/Users/charlesabrooker/tmp/fm-live-copy-sweep.inRkfi/main task=unrecorded copy=/Users/charlesabrooker/tmp/fm-live-copy-sweep.inRkfi/th/pool1/1/repo/.claude/worktrees/dirty attempts=24 first_refused_at=1796046217 age_unknown=0 attempts_unknown=0 custody=absent: no eligible task custody records in /Users/charlesabrooker/tmp/fm-live-copy-sweep.inRkfi/lane/state; /Users/charlesabrooker/tmp/fm-live-copy-sweep.inRkfi/main/state;  proof=HELD-DIRTY: 1 uncommitted or untracked path(s), first:  M README.md clears=Preserve or commit the named local work and clear the reported dirty/unique-payload proof without discarding it; rerun the same reaper with every proof intact. Remove /Users/charlesabrooker/tmp/fm-live-copy-sweep.inRkfi/lane/state/reap-retention/copy-sweep/f44ee71416f5c03cb33f7f1b4ac935c6049978244c83dbf7fe3783626aa7cb60 to request a fresh proof attempt.
+
+### lane wake-queue lines naming reap-retention (expect none):
+0
+
+### 4. ten more hourly --apply runs on unchanged inputs: no retry, no second escalation
+after 10 more ticks: attempts=24 (was 24) escalations=1 class=RETRY-STOPPED dirty on disk=yes
+line for the copy: RETRY-STOPPED	0.00 GiB	/Users/charlesabrooker/tmp/fm-live-copy-sweep.inRkfi/th/pool1/1/repo/.claude/worktrees/dirty	HELD-DIRTY: 1 uncommitted or untracked path(s), first:  M README.md; retries stopped; owner Main; record=/Users/charlesabrooker/tmp/fm-live-copy-sweep.inRkfi/lane/state/reap-retention/copy-sweep/f44ee71416f5c03cb33f7f1b4ac935c6049978244c83dbf7fe3783626aa7cb60
+
+### 5. a changed input restarts the count (copy still dirty, so still held)
+rc=0 attempts=1 escalations=1 class=HELD-DIRTY dirty on disk=yes
+
+### 6. the owner clears the failed proof: the copy is now proven and reaped
+rc=0 class= dirty on disk=no

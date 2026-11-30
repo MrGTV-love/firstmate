@@ -1,0 +1,31 @@
+code under test: /Users/charlesabrooker/tmp/fm-base-src.2lXDzj (3aad5d287)
+
+### 1. first --apply: the clean landed copy is reaped, the dirty copy is held and its episode starts
+rc=0 reap-class= dirty-class=HELD-DIRTY
+reap copy on disk: no
+dirty episode: attempts= first_refused_at= reason=
+
+### 2. hourly retries on the same failed proof: count grows, no escalation yet
+tick 2 (+1h): rc=0 attempts= escalations=0 class=HELD-DIRTY
+tick 3 (+2h): rc=0 attempts= escalations=0 class=HELD-DIRTY
+tick 4 (+3h): rc=0 attempts= escalations=0 class=HELD-DIRTY
+tick 5 (+4h): rc=0 attempts= escalations=0 class=HELD-DIRTY
+
+### 3. hourly retries until the bound (24 attempts or 24 h after the first refusal)
+stopped at +40h: rc=0 attempts= escalations=0 class=HELD-DIRTY
+
+### root Main wake-queue (the one escalation):
+cat: /Users/charlesabrooker/tmp/fm-live-copy-sweep.e8uHDi/main/state/.wake-queue: No such file or directory
+
+### lane wake-queue lines naming reap-retention (expect none):
+0
+
+### 4. ten more hourly --apply runs on unchanged inputs: no retry, no second escalation
+after 10 more ticks: attempts= (was ) escalations=0 class=HELD-DIRTY dirty on disk=yes
+line for the copy: HELD-DIRTY	0.00 GiB	/Users/charlesabrooker/tmp/fm-live-copy-sweep.e8uHDi/th/pool1/1/repo/.claude/worktrees/dirty	1 uncommitted or untracked path(s), first:  M README.md
+
+### 5. a changed input restarts the count (copy still dirty, so still held)
+rc=0 attempts= escalations=0 class=HELD-DIRTY dirty on disk=yes
+
+### 6. the owner clears the failed proof: the copy is now proven and reaped
+rc=0 class= dirty on disk=no

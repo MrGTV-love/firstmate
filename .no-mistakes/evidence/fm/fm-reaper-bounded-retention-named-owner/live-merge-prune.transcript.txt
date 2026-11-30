@@ -1,0 +1,59 @@
+code under test: /Users/charlesabrooker/.no-mistakes/worktrees/32d18ed9638d/01M8P0Y9KTS8P35TPA3CD8ETZK (HEAD 3ca4ffc0c)
+
+### 1. merge verified: arm, first attempt; the real teardown refuses the dirty copy
+rc=0 state=retained attempts=1 next_at-now=21596s teardown-calls=1 lane-wakes=1 root-escalations=0
+reason: REFUSED: worktree /Users/charlesabrooker/tmp/fm-merge-prune.Y5vEuB/w1/th/pool1/1/repo has uncommitted changes.
+
+### 2. watcher sweeps each time the retry is due (next_at forced to 0 = due)
+tick  2: rc=0 state=retained prune-attempts=2 retention-attempts=2 teardown-calls=2 root-escalations=0
+tick  3: rc=0 state=retained prune-attempts=3 retention-attempts=3 teardown-calls=3 root-escalations=0
+tick  4: rc=0 state=retained prune-attempts=4 retention-attempts=4 teardown-calls=4 root-escalations=0
+tick  5: rc=0 state=retained prune-attempts=5 retention-attempts=5 teardown-calls=5 root-escalations=0
+tick  6: rc=0 state=retained prune-attempts=6 retention-attempts=6 teardown-calls=6 root-escalations=0
+tick  7: rc=0 state=retained prune-attempts=7 retention-attempts=7 teardown-calls=7 root-escalations=0
+tick  8: rc=0 state=retained prune-attempts=8 retention-attempts=8 teardown-calls=8 root-escalations=0
+tick  9: rc=0 state=retained prune-attempts=9 retention-attempts=9 teardown-calls=9 root-escalations=0
+tick 10: rc=0 state=retained prune-attempts=10 retention-attempts=10 teardown-calls=10 root-escalations=0
+tick 11: rc=0 state=retained prune-attempts=11 retention-attempts=11 teardown-calls=11 root-escalations=0
+tick 12: rc=0 state=retained prune-attempts=12 retention-attempts=12 teardown-calls=12 root-escalations=0
+tick 13: rc=0 state=retained prune-attempts=13 retention-attempts=13 teardown-calls=13 root-escalations=0
+tick 14: rc=0 state=retained prune-attempts=14 retention-attempts=14 teardown-calls=14 root-escalations=0
+tick 15: rc=0 state=retained prune-attempts=15 retention-attempts=15 teardown-calls=15 root-escalations=0
+tick 16: rc=0 state=retained prune-attempts=16 retention-attempts=16 teardown-calls=16 root-escalations=0
+tick 17: rc=0 state=retained prune-attempts=17 retention-attempts=17 teardown-calls=17 root-escalations=0
+tick 18: rc=0 state=retained prune-attempts=18 retention-attempts=18 teardown-calls=18 root-escalations=0
+tick 19: rc=0 state=retained prune-attempts=19 retention-attempts=19 teardown-calls=19 root-escalations=0
+tick 20: rc=0 state=retained prune-attempts=20 retention-attempts=20 teardown-calls=20 root-escalations=0
+tick 21: rc=0 state=retained prune-attempts=21 retention-attempts=21 teardown-calls=21 root-escalations=0
+tick 22: rc=0 state=retained prune-attempts=22 retention-attempts=22 teardown-calls=22 root-escalations=0
+tick 23: rc=0 state=retained prune-attempts=23 retention-attempts=23 teardown-calls=23 root-escalations=0
+tick 24: rc=0 state=escalated prune-attempts=24 retention-attempts=24 teardown-calls=24 root-escalations=1
+
+### root Main wake-queue after the bound:
+1796046490	1	check	reap-retention:merge-prune:t1:8615193aa14323c39d569d4a4524e354fbc50d6319721563174ed681299f495e:.episode.je8Iwx	check: pool health owner=Main home=/Users/charlesabrooker/tmp/fm-merge-prune.Y5vEuB/w1/main task=t1 copy=/Users/charlesabrooker/tmp/fm-merge-prune.Y5vEuB/w1/th/pool1/1/repo attempts=24 first_refused_at=1796046376 age_unknown=0 attempts_unknown=0 custody=recorded proof=REFUSED: worktree /Users/charlesabrooker/tmp/fm-merge-prune.Y5vEuB/w1/th/pool1/1/repo has uncommitted changes. clears=Investigate and resolve the exact reported refusal through the task or copy owner's supported closeout workflow; rerun the same reaper with every proof intact. Remove /Users/charlesabrooker/tmp/fm-merge-prune.Y5vEuB/w1/home/state/reap-retention/merge-prune/8615193aa14323c39d569d4a4524e354fbc50d6319721563174ed681299f495e to request a fresh proof attempt.
+
+### 3. five more due sweeps on unchanged inputs: no teardown retry, no second escalation
+teardown-calls 24 -> 24, root-escalations=1, copy on disk=yes
+
+### 4. a changed input (another local edit) restarts the count
+rc=0 retention-attempts=1 teardown-calls=25 root-escalations=1 copy on disk=yes
+
+### 5. age bound: the episode's first refusal is now 24 h old (record rewound by 86400 s)
+rc=0 retention-attempts=1 root-escalations=2
+1796046505	2	check	reap-retention:merge-prune:t1:8615193aa14323c39d569d4a4524e354fbc50d6319721563174ed681299f495e:.episode.Dg3DtI	check: pool health owner=Main home=/Users/charlesabrooker/tmp/fm-merge-prune.Y5vEuB/w1/main task=t1 copy=/Users/charlesabrooker/tmp/fm-merge-prune.Y5vEuB/w1/th/pool1/1/repo attempts=1 first_refused_at=1795959976 age_unknown=0 attempts_unknown=0 custody=recorded proof=REFUSED: worktree /Users/charlesabrooker/tmp/fm-merge-prune.Y5vEuB/w1/th/pool1/1/repo has uncommitted changes. clears=Investigate and resolve the exact reported refusal through the task or copy owner's supported closeout workflow; rerun the same reaper with every proof intact. Remove /Users/charlesabrooker/tmp/fm-merge-prune.Y5vEuB/w1/home/state/reap-retention/merge-prune/8615193aa14323c39d569d4a4524e354fbc50d6319721563174ed681299f495e to request a fresh proof attempt.
+
+### 6. the owner clears the failed proof and asks for a retry: the proven copy is reaped by the real teardown
+rc=0 copy on disk=no prune record=no task record=no
+
+### treehouse calls (no force flags):
+pool-dir
+status --json
+return --force /Users/charlesabrooker/tmp/fm-merge-prune.Y5vEuB/w1/th/pool1/1/repo
+destroy /Users/charlesabrooker/tmp/fm-merge-prune.Y5vEuB/w1/th/pool1/1/repo --include-leased --yes
+
+### merge-prune.log
+2026-11-30T13:46:11Z armed for https://github.com/acme/widget/pull/7
+2026-11-30T13:46:16Z retained /Users/charlesabrooker/tmp/fm-merge-prune.Y5vEuB/w1/th/pool1/1/repo: REFUSED: worktree /Users/charlesabrooker/tmp/fm-merge-prune.Y5vEuB/w1/th/pool1/1/repo has uncommitted changes.
+2026-11-30T13:48:23Z retained /Users/charlesabrooker/tmp/fm-merge-prune.Y5vEuB/w1/th/pool1/1/repo: REFUSED: worktree /Users/charlesabrooker/tmp/fm-merge-prune.Y5vEuB/w1/th/pool1/1/repo has uncommitted changes.
+2026-11-30T13:48:39Z removed the returned copy /Users/charlesabrooker/tmp/fm-merge-prune.Y5vEuB/w1/th/pool1/1/repo (head 47c63fe); preserved records, if any, are in /Users/charlesabrooker/tmp/fm-merge-prune.Y5vEuB/w1/home/data/t1/merge-prune-preserved/1796046506
+2026-11-30T13:48:39Z reaped: teardown completed; removed the returned copy
