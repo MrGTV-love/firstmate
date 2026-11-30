@@ -655,6 +655,104 @@ SH
   pass "bin/fm-lint.sh --changed-base scopes CI PR runs while preserving default CI full inventory"
 }
 
+test_linux_runner_variable_and_fork_fallback() {
+  ruby -ryaml - "$CI_WORKFLOW" <<'RUBY' || fail "ci.yml runs-on runner routing contract"
+jobs = YAML.load_file(ARGV[0]).fetch("jobs")
+heavy_linux = %w[
+  lint-pr tests-pr-changed lint cpu-pass-concurrency
+  tests-portable-parallel-1 tests-portable-parallel-2
+  tests-portable-family-parallel tests-portable-serial tests-herdr
+]
+fast_ubuntu = %w[pr-plan test-coverage invariants tests-timing-aggregate ci-gate]
+expected_all = (heavy_linux + fast_ubuntu + ["macos-stock-bash"]).sort
+raise "unaccounted jobs in runs-on check: #{(jobs.keys.sort - expected_all).inspect}" unless jobs.keys.sort == expected_all
+
+eval_runs_on = lambda do |raw, ctx|
+  s = raw.to_s.strip
+  return s unless s.start_with?("${{") && s.end_with?("}}")
+  expr = s[3..-3].strip
+  # Parse exact expression AST: ((event != 'pull_request' || head_repo == repo) && vars.FM_LINUX_RUNNER || 'ubuntu-latest')
+  token_val = lambda do |tok|
+    tok = tok.strip
+    return tok[1..-2] if (tok.start_with?("'") && tok.end_with?("'")) || (tok.start_with?('"') && tok.end_with?('"'))
+    raise "unexpected runs-on context ref: #{tok}" unless ctx.key?(tok)
+    ctx[tok]
+  end
+  truthy = lambda { |v| !(v.nil? || v == false || v == "") }
+  # Evaluate || at lowest precedence, && next, parentheses and == / != inside.
+  eval_cmp = lambda do |part|
+    part = part.strip
+    if part.include?("!=")
+      l, r = part.split("!=", 2)
+      token_val.call(l).to_s != token_val.call(r).to_s
+    elsif part.include?("==")
+      l, r = part.split("==", 2)
+      !token_val.call(l).nil? && token_val.call(l).to_s == token_val.call(r).to_s
+    else
+      token_val.call(part)
+    end
+  end
+  # Replace single-level parenthesized group first (GitHub Actions grouping).
+  while expr.match?(/\([^()]+\)/)
+    expr = expr.sub(/\(([^()]+)\)/) do
+      inner = Regexp.last_match(1)
+      res = inner.split("||").reduce(false) do |acc, branch|
+        truthy.call(acc) ? acc : eval_cmp.call(branch)
+      end
+      key = "__grp_#{ctx.length}"
+      ctx[key] = res
+      key
+    end
+  end
+  or_parts = expr.split("||")
+  result = nil
+  or_parts.each do |and_chain|
+    val = nil
+    and_chain.split("&&").each_with_index do |atom, idx|
+      cur = eval_cmp.call(atom)
+      if idx == 0
+        val = cur
+      else
+        val = truthy.call(val) ? cur : val
+      end
+    end
+    if truthy.call(val)
+      result = val
+      break
+    end
+    result = val
+  end
+  result.to_s
+end
+
+scenarios = [
+  ["push unset", {"github.event_name" => "push", "github.repository" => "MrGTV-love/firstmate", "github.event.pull_request.head.repo.full_name" => nil, "vars.FM_LINUX_RUNNER" => ""}, "ubuntu-latest"],
+  ["push fm-linux", {"github.event_name" => "push", "github.repository" => "MrGTV-love/firstmate", "github.event.pull_request.head.repo.full_name" => nil, "vars.FM_LINUX_RUNNER" => "fm-linux"}, "fm-linux"],
+  ["workflow_dispatch fm-linux", {"github.event_name" => "workflow_dispatch", "github.repository" => "MrGTV-love/firstmate", "github.event.pull_request.head.repo.full_name" => nil, "vars.FM_LINUX_RUNNER" => "fm-linux"}, "fm-linux"],
+  ["same-repo PR fm-linux", {"github.event_name" => "pull_request", "github.repository" => "MrGTV-love/firstmate", "github.event.pull_request.head.repo.full_name" => "MrGTV-love/firstmate", "vars.FM_LINUX_RUNNER" => "fm-linux"}, "fm-linux"],
+  ["same-repo PR unset", {"github.event_name" => "pull_request", "github.repository" => "MrGTV-love/firstmate", "github.event.pull_request.head.repo.full_name" => "MrGTV-love/firstmate", "vars.FM_LINUX_RUNNER" => ""}, "ubuntu-latest"],
+  ["fork PR fm-linux", {"github.event_name" => "pull_request", "github.repository" => "MrGTV-love/firstmate", "github.event.pull_request.head.repo.full_name" => "outsider/firstmate", "vars.FM_LINUX_RUNNER" => "fm-linux"}, "ubuntu-latest"],
+  ["deleted-fork PR fm-linux", {"github.event_name" => "pull_request", "github.repository" => "MrGTV-love/firstmate", "github.event.pull_request.head.repo.full_name" => nil, "vars.FM_LINUX_RUNNER" => "fm-linux"}, "ubuntu-latest"],
+]
+
+scenarios.each do |name, base_ctx, want_heavy|
+  jobs.each do |job_name, job|
+    actual = eval_runs_on.call(job.fetch("runs-on"), base_ctx.dup)
+    want =
+      if job_name == "macos-stock-bash"
+        "macos-latest"
+      elsif fast_ubuntu.include?(job_name)
+        "ubuntu-latest"
+      else
+        want_heavy
+      end
+    raise "#{name}: #{job_name} resolved runs-on=#{actual.inspect}, expected #{want.inspect}" unless actual == want
+  end
+end
+RUBY
+  pass "heavy Linux CI lanes honor vars.FM_LINUX_RUNNER on trusted events while fork PRs and fast gates stay on ubuntu-latest"
+}
+
 test_pull_request_uploads_actual_tested_tree
 test_ci_matrices_match_executable_partitions
 test_pr_scope_job_predicates_and_ci_gate
@@ -670,3 +768,4 @@ test_fast_tier_shares_one_short_tripwire
 test_normal_tier_shares_one_budget
 test_heavy_tier_keeps_a_step_tripwire_under_a_job_backstop
 test_parallel_lanes_pass_the_modeled_job_count
+test_linux_runner_variable_and_fork_fallback
