@@ -529,6 +529,147 @@ print("PASS: worktree-registered repository wins over the main worktree root and
 
 
 # ---------------------------------------------------------------------------
+# 2e. Finding A, B, and C regressions:
+#     - (A) A branchless (or branched) pane worker in a sibling clone ignores
+#       same-branch, same-head runs in an independent project clone while
+#       honoring runs owned by its own clone.
+#     - (B) A linked worktree of an absorbed Git submodule resolves its main
+#       worktree through core.worktree without accepting unrelated repos.
+#     - (C) Live worktree HEAD branch overrides stale task metadata branch=
+#       while keeping pause-mtime suppression when the live-branch run hangs.
+# ---------------------------------------------------------------------------
+sib_home = make_home("sibling-clone-pane")
+sib_origin = make_repo(sib_home / "origin-src", "fm/sib-worker", now - 7200)
+sib_project = sib_home / "projects/demo"
+sib_wt = sib_home / "pool-clone/demo"
+git(sib_home, "clone", "-q", "-b", "fm/sib-worker", str(sib_origin), str(sib_project))
+git(sib_home, "clone", "-q", "-b", "fm/sib-worker", str(sib_origin), str(sib_wt))
+for repo_copy in (sib_project, sib_wt):
+    os.utime(Path(git(repo_copy, "rev-parse", "--absolute-git-dir")) / "logs/HEAD", (now - 7200, now - 7200))
+sib_head = git(sib_wt, "rev-parse", "HEAD")
+
+write_task_fixture(
+    sib_home,
+    "sib-worker",
+    sib_project,
+    sib_wt,
+    None,
+    f"working [at={now - 7200}]: working in sibling clone\n",
+    now - 7200,
+    source="pane",
+    state="working",
+)
+init_nm_db(sib_home / "nm/state.sqlite")
+with sqlite3.connect(sib_home / "nm/state.sqlite") as db:
+    db.execute("INSERT INTO repos VALUES ('r-proj', ?)", (str(sib_project),))
+    db.execute(
+        "INSERT INTO runs VALUES ('run-proj-same', 'r-proj', 'fm/sib-worker', ?, ?, ?, 'running', NULL)",
+        (sib_head, sib_head, iso(now - 20)),
+    )
+    db.execute(
+        "INSERT INTO step_results VALUES ('ssib1', 'run-proj-same', 'review', 'running', ?, ?, NULL, ?, NULL)",
+        (iso(now - 20), iso(now - 20), iso(now - 20)),
+    )
+# Foreign sibling clone (`sib_project`) must NOT clear `sib_wt`'s stall!
+sib_foreign = run_ledger(sib_home, now_epoch=now)
+assert sib_foreign["complete"], sib_foreign
+assert rows_by_cat(sib_foreign, "stalled_worker")["sib-worker"]["age_seconds"] == 7200, sib_foreign
+
+# Registering an actual owning run on `sib_wt` itself clears the stall; aging that owner restores it.
+with sqlite3.connect(sib_home / "nm/state.sqlite") as db:
+    db.execute("INSERT INTO repos VALUES ('r-wt-own', ?)", (str(sib_wt),))
+    db.execute(
+        "INSERT INTO runs VALUES ('run-wt-own', 'r-wt-own', 'fm/sib-worker', ?, ?, ?, 'running', NULL)",
+        (sib_head, sib_head, iso(now - 15)),
+    )
+    db.execute(
+        "INSERT INTO step_results VALUES ('ssib2', 'run-wt-own', 'review', 'running', ?, ?, NULL, ?, NULL)",
+        (iso(now - 15), iso(now - 15), iso(now - 15)),
+    )
+sib_owned = run_ledger(sib_home, now_epoch=now)
+assert "sib-worker" not in rows_by_cat(sib_owned, "stalled_worker"), sib_owned
+
+with sqlite3.connect(sib_home / "nm/state.sqlite") as db:
+    db.execute("UPDATE runs SET created_at = ? WHERE id = 'run-wt-own'", (iso(now - 7200),))
+    db.execute(
+        "UPDATE step_results SET started_at = ?, round_started_at = ?, last_activity_at = ? WHERE id = 'ssib2'",
+        (iso(now - 7200), iso(now - 7200), iso(now - 7200)),
+    )
+sib_aged = run_ledger(sib_home, now_epoch=now)
+assert rows_by_cat(sib_aged, "stalled_worker")["sib-worker"]["age_seconds"] == 7200, sib_aged
+
+# (B) Absorbed submodule linked worktree (`common` is `.git/modules/deps/sub`, `core.worktree` points at `deps/sub`).
+sub_home = make_home("absorbed-submodule")
+sub_src = make_repo(sub_home / "sub-src", "main", now - 9000)
+super_repo = make_repo(sub_home / "super", "main", now - 9000)
+git(
+    super_repo,
+    "-c", "protocol.file.allow=always",
+    "submodule", "add", "-q", str(sub_src), "deps/sub",
+    env={
+        "GIT_AUTHOR_NAME": "Test",
+        "GIT_AUTHOR_EMAIL": "test@example.com",
+        "GIT_COMMITTER_NAME": "Test",
+        "GIT_COMMITTER_EMAIL": "test@example.com",
+        "GIT_AUTHOR_DATE": f"@{now - 9000} +0000",
+        "GIT_COMMITTER_DATE": f"@{now - 9000} +0000",
+    },
+)
+absorbed_sub = (super_repo / "deps/sub").resolve()
+sub_linked_wt = sub_home / "pool-sub/wt"
+sub_linked_wt.parent.mkdir(parents=True, exist_ok=True)
+git(absorbed_sub, "worktree", "add", "-q", "-b", "fm/sub-task", str(sub_linked_wt), "HEAD")
+os.utime(Path(git(sub_linked_wt, "rev-parse", "--absolute-git-dir")) / "logs/HEAD", (now - 7200, now - 7200))
+sub_head = git(sub_linked_wt, "rev-parse", "HEAD")
+
+# Also test (C) on the same fixture: metadata records stale branch `fm/stale-branch`
+# with a 5s-old pause touch while worktree HEAD is on `fm/sub-task`.
+write_task_fixture(
+    sub_home,
+    "sub-worker",
+    super_repo,
+    sub_linked_wt,
+    "fm/stale-branch",
+    f"paused [at={now - 5}]: waiting on absorbed submodule run\n",
+    now - 5,
+    source="run-step",
+    state="working",
+)
+init_nm_db(sub_home / "nm/state.sqlite")
+with sqlite3.connect(sub_home / "nm/state.sqlite") as db:
+    db.execute("INSERT INTO repos VALUES ('r-sub', ?)", (str(absorbed_sub),))
+    db.execute("INSERT INTO repos VALUES ('r-unrelated-sub', ?)", (str(super_repo),))
+    db.execute(
+        "INSERT INTO runs VALUES ('run-sub', 'r-sub', 'fm/sub-task', ?, ?, ?, 'fixing', NULL)",
+        (sub_head, sub_head, iso(now - 7200)),
+    )
+    db.execute(
+        "INSERT INTO step_results VALUES ('ssub1', 'run-sub', 'review', 'fixing', ?, ?, NULL, ?, NULL)",
+        (iso(now - 7200), iso(now - 7200), iso(now - 20)),
+    )
+sub_fresh = run_ledger(sub_home, now_epoch=now)
+assert sub_fresh["complete"], sub_fresh
+assert "sub-worker" not in rows_by_cat(sub_fresh, "stalled_worker"), sub_fresh
+
+# Aging `run-sub` while adding a fresh run on `super_repo` (unrelated repo) AND keeping
+# the 5s-old standing pause must trip the 7200s stall!
+with sqlite3.connect(sub_home / "nm/state.sqlite") as db:
+    db.execute("UPDATE step_results SET last_activity_at = ? WHERE id = 'ssub1'", (iso(now - 7200),))
+    db.execute(
+        "INSERT INTO runs VALUES ('run-super-foreign', 'r-unrelated-sub', 'fm/sub-task', ?, ?, ?, 'fixing', NULL)",
+        (sub_head, sub_head, iso(now - 10)),
+    )
+    db.execute(
+        "INSERT INTO step_results VALUES ('ssub2', 'run-super-foreign', 'review', 'fixing', ?, ?, NULL, ?, NULL)",
+        (iso(now - 10), iso(now - 10), iso(now - 5)),
+    )
+sub_hung = run_ledger(sub_home, now_epoch=now)
+assert sub_hung["complete"], sub_hung
+assert rows_by_cat(sub_hung, "stalled_worker")["sub-worker"]["age_seconds"] == 7200, sub_hung
+print("PASS: sibling-clone isolation, absorbed-submodule core.worktree lookup, and live worktree branch precedence hold", flush=True)
+
+
+# ---------------------------------------------------------------------------
 # 3. Bounded `no-mistakes axi status` `active_steps` `last_activity` fallback
 #    when current_state.source == "run-step" and local SQLite has no store
 #    (including branchless task records).

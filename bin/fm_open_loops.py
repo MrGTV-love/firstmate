@@ -660,20 +660,30 @@ class Collector:
         return min(stamp, self.now)
 
     def task_branch(self, task, worktree):
-        if task.get("branch"):
-            return task["branch"]
         if worktree:
-            return self.run(["git", "-C", worktree, "symbolic-ref", "--quiet", "--short", "HEAD"],
-                            missing_ok=True).strip()
-        return ""
+            branch = self.run(["git", "-C", worktree, "symbolic-ref", "--quiet", "--short", "HEAD"],
+                              missing_ok=True).strip()
+            if branch:
+                return branch
+        return task.get("branch") or ""
 
-    def task_repo_roots(self, task, worktree, run_step):
-        if run_step and worktree:
-            common = Path(self.git(worktree, "rev-parse", "--path-format=absolute", "--git-common-dir")).resolve()
-            return [str(Path(worktree).resolve())] + ([str(common.parent)] if common.name == ".git" else [])
-        if task.get("project"):
-            return [str(Path(task["project"]).resolve())]
-        return []
+    def worktree_repo_roots(self, worktree):
+        top = Path(self.git(worktree, "rev-parse", "--show-toplevel")).resolve()
+        common = Path(self.git(worktree, "rev-parse", "--path-format=absolute", "--git-common-dir")).resolve()
+        if common.name == ".git":
+            main_root = common.parent.resolve()
+        else:
+            cfg = self.run(["git", "--git-dir", str(common), "config", "--get", "core.worktree"],
+                           missing_ok=True).strip()
+            if cfg:
+                wt_cfg = Path(cfg)
+                main_root = (wt_cfg if wt_cfg.is_absolute() else common / wt_cfg).resolve()
+            else:
+                main_root = top
+        roots = [str(top)]
+        if main_root != top:
+            roots.append(str(main_root))
+        return roots
 
     def head_matches_worktree(self, worktree, *candidates):
         local_head = self.run(["git", "-C", worktree, "rev-parse", "HEAD"], missing_ok=True).strip()
@@ -694,7 +704,7 @@ class Collector:
                 return True
         return False
 
-    def pipeline_progress(self, raw_worktree, worktree, branch, repo_roots, run_step):
+    def pipeline_progress(self, raw_worktree, worktree, branch, project_root, has_meta_branch, run_step):
         """Latest recorded activity and active step for the task's attributed pipeline run; no store is not a failure."""
         nm_root = Path(os.environ.get("NM_HOME") or Path.home() / ".no-mistakes")
         if not nm_root.is_absolute():
@@ -716,15 +726,20 @@ class Collector:
             has_step_status = "status" in step_cols
             selected = (fields + ([step] if step else []) + (["log_path"] if has_log_path else [])
                         + (["status AS step_status"] if has_step_status else []))
+            run_cols = {c[1] for c in db.execute("PRAGMA table_info(runs)")}
+            has_run_status = "status" in run_cols
+            has_head_sha = "head_sha" in run_cols
+            has_submitted_head = "submitted_head_sha" in run_cols
+            if has_head_sha or run_step or not has_meta_branch:
+                repo_roots = self.worktree_repo_roots(worktree) if worktree else (
+                    [project_root] if project_root and not run_step and has_meta_branch else [])
+            else:
+                repo_roots = [project_root] if project_root else []
             registered = {str(Path(path).resolve()) for (path,) in db.execute("SELECT working_path FROM repos")
                           if isinstance(path, str) and path}
             target_repo = next((root for root in repo_roots if root in registered), None)
             if target_repo is None:
                 return True, None, None
-            run_cols = {c[1] for c in db.execute("PRAGMA table_info(runs)")}
-            has_run_status = "status" in run_cols
-            has_head_sha = "head_sha" in run_cols
-            has_submitted_head = "submitted_head_sha" in run_cols
             query = ("SELECT repos.working_path, runs.created_at, runs.id AS run_id, "
                      + ("runs.status AS run_status, " if has_run_status else "")
                      + ("runs.head_sha AS run_head_sha, " if has_head_sha else "")
@@ -833,10 +848,11 @@ class Collector:
         raw_worktree = task["paths"]["worktree"].get("path")
         run_step = task["current_state"].get("source") == "run-step"
         branch = self.task_branch(task, worktree)
-        repo_roots = self.task_repo_roots(task, worktree, run_step)
-        if repo_roots and branch:
+        project_root = str(Path(task["project"]).resolve()) if task.get("project") else ""
+        has_meta_branch = bool(task.get("branch"))
+        if (worktree or project_root) and branch:
             progress = self.source("no-mistakes run store " + task["id"], self.pipeline_progress,
-                                   raw_worktree, worktree, branch, repo_roots, run_step)
+                                   raw_worktree, worktree, branch, project_root, has_meta_branch, run_step)
             if progress is None:
                 store_checked = True
             else:
