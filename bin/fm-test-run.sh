@@ -518,7 +518,7 @@ family_for_basename() {
     fm-turnend-foreign-owner-arm-fix.test.sh|\
     fm-wake-queue.test.sh|fm-watch-arm.test.sh|fm-watch-checkpoint.test.sh|fm-watch-recovery-loop.test.sh|\
     fm-watch-triage.test.sh|fm-watch-triage-waits.test.sh|\
-    fm-watch-triage-waits-declared.test.sh|fm-watch-triage-waits-pauses.test.sh|\
+    fm-watch-triage-waits-declared.test.sh|fm-watch-triage-waits-wedge.test.sh|fm-watch-triage-waits-pauses.test.sh|\
     fm-watch-triage-waits-away.test.sh|\
     fm-watch-open-loops.test.sh|fm-watch-idle-reap.test.sh|fm-watch-typesafe-health.test.sh|fm-watch-github-accounting.test.sh|fm-task-inbox.test.sh|\
     fm-watcher-lock.test.sh|fm-inactive-reconcile.test.sh|fm-watchdog-check.test.sh|fm-landing-loop.test.sh|fm-landing-loop-train.test.sh|fm-work-progress.test.sh|\
@@ -625,9 +625,15 @@ family_for_basename() {
     fm-check-unregister.test.sh|fm-pipeline-spend.test.sh|fm-pr-check-security.test.sh|fm-pr-ready-reconcile.test.sh|\
     fm-pr-merge.test.sh|fm-pr-merge-forges.test.sh|fm-pr-merge-checks.test.sh|\
     fm-pr-reviewers.test.sh|fm-pr-state.test.sh|\
-    fm-review-diff.test.sh|fm-review-record.test.sh|fm-teardown.test.sh|fm-teardown-pool.test.sh|fm-teardown-pool-nested.test.sh|\
-    fm-teardown-cleanup.test.sh|fm-teardown-docker.test.sh|fm-teardown-retained.test.sh|fm-teardown-closeout.test.sh|fm-teardown-copy-closeout.test.sh|fm-teardown-by-path.test.sh|fm-teardown-by-path-edge.test.sh|fm-teardown-by-path-audit.test.sh|\
+    fm-review-diff.test.sh|fm-review-record.test.sh|fm-teardown.test.sh|fm-teardown-pipeline.test.sh|fm-teardown-locks.test.sh|\
+    fm-teardown-bundle.test.sh|fm-teardown-bundle-sweep.test.sh|\
+    fm-teardown-pool.test.sh|fm-teardown-pool-pending.test.sh|fm-teardown-pool-rerun.test.sh|fm-teardown-pool-nested.test.sh|\
+    fm-teardown-cleanup.test.sh|fm-teardown-docker.test.sh|fm-teardown-retained.test.sh|\
+    fm-teardown-closeout.test.sh|fm-teardown-kept-helper.test.sh|fm-teardown-kept-e2e.test.sh|\
+    fm-teardown-copy-closeout.test.sh|fm-teardown-by-path.test.sh|fm-teardown-by-path-edge.test.sh|fm-teardown-by-path-audit.test.sh|\
     fm-teardown-real-treehouse.test.sh|fm-idle-session-reap.test.sh|fm-open-loops.test.sh|\
+    fm-open-loops-silence.test.sh|fm-open-loops-inbox.test.sh|fm-open-loops-drain.test.sh|\
+    fm-open-loops-batch.test.sh|fm-open-loops-delivery.test.sh|\
     fm-open-loops-episodes.test.sh|fm-open-loops-steer-result.test.sh|fm-x-mode.test.sh)
       printf '%s\n' pr-forge
       ;;
@@ -1131,6 +1137,8 @@ tests/fm-jev-guard-omp-live-e2e.test.sh 876
 tests/fm-jev-guard.test.sh 331361
 tests/fm-keep-ai-trailers-home-local.test.sh 31198
 tests/fm-kimi-harness.test.sh 73812
+tests/fm-landing-loop-train.test.sh 5000
+tests/fm-landing-loop.test.sh 5000
 tests/fm-launch-prompt-signals-live-e2e.test.sh 489
 tests/fm-launch-proof.test.sh 10218
 tests/fm-lint-workflows.test.sh 2282
@@ -1167,7 +1175,12 @@ tests/fm-omp-task-session-live-e2e.test.sh 1042
 tests/fm-omp-wake-restore-live-e2e.test.sh 1141
 tests/fm-omp-wake-turns.test.sh 213
 tests/fm-on.test.sh 31676
-tests/fm-open-loops.test.sh 700272
+tests/fm-open-loops-batch.test.sh 64000
+tests/fm-open-loops-delivery.test.sh 99000
+tests/fm-open-loops-drain.test.sh 117000
+tests/fm-open-loops-inbox.test.sh 105000
+tests/fm-open-loops-silence.test.sh 42000
+tests/fm-open-loops.test.sh 280000
 tests/fm-opencode-primary-live-e2e.test.sh 781
 tests/fm-operational-input.test.sh 2999
 tests/fm-orphan-safety.test.sh 5006
@@ -1316,20 +1329,28 @@ tests/fm-task-inbox.test.sh 94266
 tests/fm-tasks-axi.test.sh 115439
 tests/fm-teamclaude-launch-live-e2e.test.sh 842
 tests/fm-teamclaude-launch.test.sh 13467
+tests/fm-teardown-bundle-sweep.test.sh 47000
+tests/fm-teardown-bundle.test.sh 61000
 tests/fm-teardown-cleanup.test.sh 255000
-tests/fm-teardown-closeout.test.sh 250000
+tests/fm-teardown-closeout.test.sh 75000
 tests/fm-teardown-copy-closeout.test.sh 60000
 tests/fm-teardown-by-path.test.sh 120000
 tests/fm-teardown-by-path-edge.test.sh 120000
 tests/fm-teardown-by-path-audit.test.sh 120000
 tests/fm-teardown-docker.test.sh 255000
 tests/fm-teardown-endpoint-safety.test.sh 73620
+tests/fm-teardown-kept-e2e.test.sh 86000
+tests/fm-teardown-kept-helper.test.sh 90000
+tests/fm-teardown-locks.test.sh 75000
+tests/fm-teardown-pipeline.test.sh 76000
 tests/fm-teardown-pool-real-treehouse.test.sh 3000
 tests/fm-teardown-pool-nested.test.sh 260000
-tests/fm-teardown-pool.test.sh 260000
+tests/fm-teardown-pool-pending.test.sh 76000
+tests/fm-teardown-pool-rerun.test.sh 73000
+tests/fm-teardown-pool.test.sh 112000
 tests/fm-teardown-retained.test.sh 250000
 tests/fm-teardown-scan-bounds.test.sh 229251
-tests/fm-teardown.test.sh 321463
+tests/fm-teardown.test.sh 65000
 tests/fm-test-fixture-cleanup.test.sh 4736
 tests/fm-test-fixtures.test.sh 18329
 tests/fm-test-isolation-proof.test.sh 4963
@@ -1361,14 +1382,13 @@ tests/fm-watch-idle-reap.test.sh 148077
 tests/fm-watch-open-loops.test.sh 340590
 tests/fm-watch-recovery-loop.test.sh 59522
 tests/fm-watch-triage-waits-away.test.sh 77766
-tests/fm-watch-triage-waits-declared.test.sh 829105
+tests/fm-watch-triage-waits-declared.test.sh 390000
 tests/fm-watch-triage-waits-pauses.test.sh 158917
+tests/fm-watch-triage-waits-wedge.test.sh 439000
 tests/fm-watch-triage-waits.test.sh 419114
 tests/fm-watch-triage.test.sh 657468
 tests/fm-watch-typesafe-health.test.sh 22535
 tests/fm-watchdog-check.test.sh 50170
-tests/fm-landing-loop.test.sh 5000
-tests/fm-landing-loop-train.test.sh 5000
 tests/fm-watcher-lock.test.sh 209816
 tests/fm-work-progress.test.sh 177361
 tests/fm-worker-account-live-e2e.test.sh 3501
@@ -1525,9 +1545,14 @@ tests/fm-omp-harness-extensions.test.sh 346322
 tests/fm-omp-harness-watch.test.sh 253395
 tests/fm-omp-harness.test.sh 306143
 tests/fm-on.test.sh 33305
+tests/fm-open-loops-batch.test.sh 138000
+tests/fm-open-loops-delivery.test.sh 213000
+tests/fm-open-loops-drain.test.sh 252000
 tests/fm-open-loops-episodes.test.sh 52743
+tests/fm-open-loops-inbox.test.sh 226000
+tests/fm-open-loops-silence.test.sh 90000
 tests/fm-open-loops-steer-result.test.sh 53980
-tests/fm-open-loops.test.sh 765503
+tests/fm-open-loops.test.sh 605000
 tests/fm-operational-input.test.sh 4959
 tests/fm-parent-channel-scan-exclusion.test.sh 3639
 tests/fm-peek-remote.test.sh 1402
@@ -1585,14 +1610,22 @@ tests/fm-supervision-events.test.sh 23344
 tests/fm-tangle-guard.test.sh 11885
 tests/fm-task-delivery.test.sh 162129
 tests/fm-task-inbox.test.sh 132214
+tests/fm-teardown-bundle-sweep.test.sh 210000
+tests/fm-teardown-bundle.test.sh 275000
 tests/fm-teardown-cleanup.test.sh 218993
-tests/fm-teardown-closeout.test.sh 1207434
+tests/fm-teardown-closeout.test.sh 410000
 tests/fm-teardown-docker.test.sh 300597
+tests/fm-teardown-kept-e2e.test.sh 481000
+tests/fm-teardown-kept-helper.test.sh 497000
+tests/fm-teardown-locks.test.sh 336000
+tests/fm-teardown-pipeline.test.sh 341000
 tests/fm-teardown-pool-nested.test.sh 566910
-tests/fm-teardown-pool.test.sh 536711
+tests/fm-teardown-pool-pending.test.sh 245000
+tests/fm-teardown-pool-rerun.test.sh 236000
+tests/fm-teardown-pool.test.sh 358000
 tests/fm-teardown-real-treehouse.test.sh 708
 tests/fm-teardown-retained.test.sh 394731
-tests/fm-teardown.test.sh 878857
+tests/fm-teardown.test.sh 291000
 tests/fm-test-fixture-cleanup.test.sh 9492
 tests/fm-test-fixtures.test.sh 33117
 tests/fm-test-isolation-proof.test.sh 5234
@@ -1621,8 +1654,9 @@ tests/fm-watch-idle-reap.test.sh 205827
 tests/fm-watch-open-loops.test.sh 1022987
 tests/fm-watch-recovery-loop.test.sh 60440
 tests/fm-watch-triage-waits-away.test.sh 106147
-tests/fm-watch-triage-waits-declared.test.sh 908589
+tests/fm-watch-triage-waits-declared.test.sh 581000
 tests/fm-watch-triage-waits-pauses.test.sh 158943
+tests/fm-watch-triage-waits-wedge.test.sh 654000
 tests/fm-watch-triage-waits.test.sh 377990
 tests/fm-watch-triage.test.sh 663463
 tests/fm-watch-typesafe-health.test.sh 33015
@@ -2732,6 +2766,11 @@ families_for_changed_path() {
       printf '%s\n' "__script__:fm-open-loops-steer-result.test.sh"
       printf '%s\n' "__script__:fm-open-loops-episodes.test.sh"
       printf '%s\n' "__script__:fm-open-loops.test.sh"
+      printf '%s\n' "__script__:fm-open-loops-silence.test.sh"
+      printf '%s\n' "__script__:fm-open-loops-inbox.test.sh"
+      printf '%s\n' "__script__:fm-open-loops-drain.test.sh"
+      printf '%s\n' "__script__:fm-open-loops-batch.test.sh"
+      printf '%s\n' "__script__:fm-open-loops-delivery.test.sh"
       printf '%s\n' "__script__:fm-watch-open-loops.test.sh"
       ;;
     bin/fm-gh-rest.sh)
@@ -3060,6 +3099,11 @@ families_for_changed_path() {
       printf '%s\n' snapshot-bearings
       if [ "$path" = bin/fm-fleet-snapshot.sh ]; then
         printf '%s\n' __script__:fm-open-loops.test.sh
+        printf '%s\n' __script__:fm-open-loops-silence.test.sh
+        printf '%s\n' __script__:fm-open-loops-inbox.test.sh
+        printf '%s\n' __script__:fm-open-loops-drain.test.sh
+        printf '%s\n' __script__:fm-open-loops-batch.test.sh
+        printf '%s\n' __script__:fm-open-loops-delivery.test.sh
       fi
       ;;
     bin/fm-install-herdr.sh|bin/fm-install-treehouse.sh|bin/fm-herdr-ci-cleanup.sh)
