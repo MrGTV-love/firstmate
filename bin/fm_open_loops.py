@@ -731,8 +731,7 @@ class Collector:
             has_head_sha = "head_sha" in run_cols
             has_submitted_head = "submitted_head_sha" in run_cols
             if has_head_sha or run_step or not has_meta_branch:
-                repo_roots = self.worktree_repo_roots(worktree) if worktree else (
-                    [project_root] if project_root and not run_step and has_meta_branch else [])
+                repo_roots = self.worktree_repo_roots(worktree) if worktree else []
             else:
                 repo_roots = [project_root] if project_root else []
             registered = {str(Path(path).resolve()) for (path,) in db.execute("SELECT working_path FROM repos")

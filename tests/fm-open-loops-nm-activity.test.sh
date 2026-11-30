@@ -670,6 +670,48 @@ print("PASS: sibling-clone isolation, absorbed-submodule core.worktree lookup, a
 
 
 # ---------------------------------------------------------------------------
+# 2f. Worktree head compatibility outside run-step, detached-HEAD metadata
+#     branch= fallback, and no project-root attribution for a missing worktree
+#     on a store with runs.head_sha.
+# ---------------------------------------------------------------------------
+hc_home = make_home("head-compat")
+hc_wt = make_repo(hc_home / "wt", "fm/hc-task", now - 7200)
+hc_head = git(hc_wt, "rev-parse", "HEAD")
+hc_parent = git(hc_wt, "rev-parse", "HEAD^")
+hc_child = git(hc_wt, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "child", env=git_env_old)
+init_nm_db(hc_home / "nm/state.sqlite")
+with sqlite3.connect(hc_home / "nm/state.sqlite") as db:
+    db.execute("INSERT INTO repos VALUES ('r-hc', ?)", (str(hc_wt),))
+
+
+def hc_stalled(head, submitted, source="pane", worktree=hc_wt, run_branch="fm/hc-task"):
+    write_task_fixture(hc_home, "hc-worker", hc_wt, worktree, "fm/hc-task",
+                       f"working [at={now - 7200}]: editing\n", now - 7200, source=source)
+    with sqlite3.connect(hc_home / "nm/state.sqlite") as db:
+        db.execute("DELETE FROM runs")
+        db.execute("DELETE FROM step_results")
+        db.execute("INSERT INTO runs VALUES ('run-hc', 'r-hc', ?, ?, ?, ?, 'running', NULL)",
+                   (run_branch, head, submitted, iso(now - 7200)))
+        db.execute("INSERT INTO step_results VALUES ('shc', 'run-hc', 'review', 'running', ?, ?, NULL, ?, NULL)",
+                   (iso(now - 7200), iso(now - 7200), iso(now - 20)))
+    rep = run_ledger(hc_home, now_epoch=now)
+    assert rep["complete"] or worktree != hc_wt, rep
+    return "hc-worker" in rows_by_cat(rep, "stalled_worker")
+
+
+assert hc_stalled(hc_parent, hc_parent)
+assert not hc_stalled(hc_child, None)
+assert not hc_stalled("e" * 40, hc_head)
+assert not hc_stalled(hc_parent, hc_parent, source="run-step")
+git(hc_wt, "checkout", "-q", "--detach")
+os.utime(Path(git(hc_wt, "rev-parse", "--absolute-git-dir")) / "logs/HEAD", (now - 7200, now - 7200))
+assert not hc_stalled(hc_head, hc_head)
+assert hc_stalled(hc_head, hc_head, run_branch="fm/other-branch")
+assert hc_stalled(hc_head, hc_head, worktree=hc_home / "gone")
+print("PASS: head compatibility, detached-HEAD metadata branch, and missing-worktree project-root isolation hold", flush=True)
+
+
+# ---------------------------------------------------------------------------
 # 3. Bounded `no-mistakes axi status` `active_steps` `last_activity` fallback
 #    when current_state.source == "run-step" and local SQLite has no store
 #    (including branchless task records).
