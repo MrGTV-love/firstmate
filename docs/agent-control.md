@@ -580,7 +580,8 @@ The verb retains those exact bytes under `data/<task-id>/branch-rerecord-drop.*`
 Retained words are evidence, not a replay token, and do not waive copy ownership or cleanliness.
 
 The verb holds the task's control, shared project and record locks and stages both changes before publishing the brief and then the metadata.
-A reported write failure restores the prior files, or names a preserved original if it cannot restore that file; a matching branch is a no-op only with an agreeing brief.
+A reported write failure restores the prior files, or names a preserved original if it cannot restore that file.
+A matching branch is a no-op only when relaunch can read both agreeing declarations.
 It rechecks the copy and branch proofs during publication, but the locks do not serialize unrelated Git commands or make the two files crash-atomic.
 It neither changes a Git ref, worktree file, backlog row, slot claim or manifest nor starts, stops or messages an agent.
 The usual adoption and teardown checks are unchanged.

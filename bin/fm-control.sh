@@ -851,11 +851,21 @@ control_record_backup() {  # <record> <mktemp-template>
   printf '%s\n' "$backup"
 }
 
-control_record_restore() {  # <staged> <backup> <target> <label> <authorized-root>
-  local staged=$1 backup=$2 target=$3 label=$4 root=$5
+# Reassociation historically uses a plain rename for its brief, including a
+# configured brief outside DATA. Restore with the same writer as publication.
+control_record_publish() {  # <staged> <target> <label> [authorized-root]
+  if [ -n "${4:-}" ]; then
+    fm_backlog_atomic_transition publish "$@"
+  else
+    mv -f -- "$1" "$2"
+  fi
+}
+
+control_record_restore() {  # <staged> <backup> <target> <label> [authorized-root]
+  local staged=$1 backup=$2 target=$3 label=$4 root=${5:-}
   if [ -n "$backup" ]; then
     if [ -z "$staged" ] || [ ! -e "$staged" ]; then
-      if ! fm_backlog_atomic_transition publish "$backup" "$target" "$label" "$root" && [ -e "$backup" ]; then
+      if ! control_record_publish "$backup" "$target" "$label" "$root" && [ -e "$backup" ]; then
         printf 'error: %s %s could not be restored; the prior bytes are at %s\n' "$label" "$target" "$backup" >&2
       fi
     else
@@ -922,7 +932,7 @@ reassociate_rollback() {
         || echo "error: task ${RA_IDS[i]}'s relaunch journal could not be restored; its archive is at ${RA_JOURNAL_ARCHIVES[i]}" >&2
     fi
     control_record_restore "${RA_META_TMPS[i]:-}" "${RA_META_BACKUPS[i]:-}" "${RA_METAS[i]}" "task record" "$STATE"
-    control_record_restore "${RA_BRIEF_TMPS[i]:-}" "${RA_BRIEF_BACKUPS[i]:-}" "${RA_BRIEFS[i]:-}" "task instructions" "$DATA"
+    control_record_restore "${RA_BRIEF_TMPS[i]:-}" "${RA_BRIEF_BACKUPS[i]:-}" "${RA_BRIEFS[i]:-}" "task instructions"
   done
   for ((i=${#REASSOCIATE_OWNER_PATHS[@]} - 1; i >= 0; i--)); do
     marker=${REASSOCIATE_OWNER_PATHS[i]}
@@ -1567,7 +1577,7 @@ do_reassociate() {
     reassociate_select "$m"
     RA_BRIEF_BACKUPS[m]=$(control_record_backup "${RA_BRIEFS[m]}" "$DATA/$ID/.brief.prior.XXXXXX") \
       || die "could not preserve task $ID's instructions"
-    mv -f -- "${RA_BRIEF_TMPS[m]}" "${RA_BRIEFS[m]}" \
+    control_record_publish "${RA_BRIEF_TMPS[m]}" "${RA_BRIEFS[m]}" "task instructions" \
       || die "could not publish task $ID's instructions"
     RA_BRIEF_TMPS[m]=
   done
@@ -1699,7 +1709,7 @@ rerecord_branch_keep_drop() {  # <old-branch> <new-branch>
 }
 
 do_rerecord_branch() {
-  local project copy kind old new old_tip new_tip rc=0 git_vars name
+  local project copy kind recorded old new old_tip new_tip rc=0 git_vars name
   control_require_main "re-record a task's branch" "branch re-recording"
   # A hook's repository selectors could point at a clean index or another Git
   # store. Prove the recorded worktree, never the caller's current repository.
@@ -1727,13 +1737,14 @@ do_rerecord_branch() {
     1) rerecord_branch_error "the recorded worktree has a detached HEAD; check out its branch first" ;;
     *) rerecord_branch_error "the recorded worktree's current branch could not be read" ;;
   esac
-  old=$(fm_backend_meta_exact_value "$META" branch) || rerecord_branch_error "task $ID needs one recorded branch"
-  old=${old%$'\r'}
+  recorded=$(fm_backend_meta_exact_value "$META" branch) || rerecord_branch_error "task $ID needs one recorded branch"
+  old=${recorded%$'\r'}
   git check-ref-format "refs/heads/$old" || rerecord_branch_error "task $ID has no valid recorded branch"
   [ ! -L "$DATA/$ID" ] || rerecord_branch_error "the task brief directory must not be a symbolic link"
   BRANCH_BRIEF="$DATA/$ID/brief.md"
   fm_backlog_record_present "$BRANCH_BRIEF" "task brief" "$DATA" || rerecord_branch_error "$FM_BACKLOG_TRANSITION_ERROR"
   if [ "$old" = "$new" ]; then
+    [ "$recorded" = "$old" ] || rerecord_branch_error "task $ID needs a relaunch-readable recorded branch without a carriage return"
     fm_control_rewrite_branch_line "$BRANCH_BRIEF" 'Ship branch: ' "$old" "$new" strict >/dev/null \
       || rerecord_branch_error "the brief needs one Ship branch line agreeing with $old"
     printf 'rerecord-branch %s: already recorded (%s)\n' "$ID" "$new"
@@ -1770,6 +1781,7 @@ do_rerecord_branch() {
   cmp -s "$BRANCH_META_PRIOR" "$META" || rerecord_branch_error "the task record changed during re-recording"
   fm_backlog_atomic_transition publish "$BRANCH_META_TMP" "$META" "task record" "$STATE" \
     || rerecord_branch_error "$FM_BACKLOG_TRANSITION_ERROR"
+  rerecord_branch_check_copy "$copy" "$project"
   rerecord_branch_recheck_tips "$copy" "$old" "$old_tip" "$new" "$new_tip"
   BRANCH_RERECORD_ACTIVE=0
   rm -f -- "$BRANCH_META_PRIOR" "$BRANCH_BRIEF_PRIOR"

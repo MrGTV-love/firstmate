@@ -92,7 +92,10 @@ fm_control_rewrite_branch_line() {  # <path> <prefix> <old> <new> <strict|reasso
     if ($mode eq "strict") {
       defined($text) or exit 1;
       my $count = () = $text =~ /^\Q$prefix\E/mg;
-      $count == 1 && $text =~ s/^\Q$prefix$old\E(?=\r?$)/$prefix$new/m or exit 1;
+      # New branch declarations must be readable by the existing relaunch
+      # consumers, which do not strip CR. Only the replaced line is normalized.
+      my $ending = $old eq $new ? qr/$/m : qr/\r?$/m;
+      $count == 1 && $text =~ s/^\Q$prefix$old\E$ending/$prefix$new/m or exit 1;
     } else {
       exit 0 unless defined $text;
       $text =~ s/^\Q$prefix$old\E$/$prefix$new/mg;

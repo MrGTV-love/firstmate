@@ -132,7 +132,7 @@ import re, sys
 root, meta, brief, old, new = sys.argv[1:]
 for target, before, prefix in [(meta, 'prior.meta', b'branch='), (brief, 'prior.brief', b'Ship branch: ')]:
     prior = (Path(root) / before).read_bytes()
-    old_line = re.compile(b'^' + re.escape(prefix + old.encode()) + rb'(?=\r?$)', re.M)
+    old_line = re.compile(b'^' + re.escape(prefix + old.encode()) + rb'\r?$', re.M)
     expected, matches = old_line.subn(lambda _: prefix + new.encode(), prior)
     assert matches == 1, prior
     assert Path(target).read_bytes() == expected, target
@@ -246,14 +246,14 @@ if [ ! -e "$RB_DIR/fault-ran" ]; then
       : > "$RB_DIR/fault-ran"
       exit 0
       ;;
-    late-dirt:"$RB_BRIEF")
+    late-dirt:"$RB_BRIEF"|final-dirt:"$RB_META")
       /bin/mv "$@"
       printf 'late dirt\n' > "$RB_COPY/late.txt"
       rb_git_state > "$RB_DIR/injected.git"
       : > "$RB_DIR/fault-ran"
       exit 0
       ;;
-    late-owner:"$RB_BRIEF")
+    late-owner:"$RB_BRIEF"|final-owner:"$RB_META")
       /bin/mv "$@"
       printf 'kind=ship\nworktree=%s\n' "$RB_COPY" > "$RB_DIR/home/state/peer.meta"
       rb_git_state > "$RB_DIR/injected.git"
@@ -606,8 +606,8 @@ rb_late_refusal() (
   rb_no_external_effect "$RB_DIR/injected.git"
   rb_no_words
   case "$1" in
-    late-dirt) [ "$(cat "$RB_COPY/late.txt")" = 'late dirt' ] ;;
-    late-owner) grep -Fxq "worktree=$RB_COPY" "$RB_DIR/home/state/peer.meta" ;;
+    late-dirt|final-dirt) [ "$(cat "$RB_COPY/late.txt")" = 'late dirt' ] ;;
+    late-owner|final-owner) grep -Fxq "worktree=$RB_COPY" "$RB_DIR/home/state/peer.meta" ;;
     late-head) [ "$(git -C "$RB_COPY" log -1 --format=%s)" = 'Late commit' ] ;;
     late-branch) [ "$(git -C "$RB_COPY" branch --show-current)" = fm/drift ] ;;
   esac || fail 'the external change was overwritten'
@@ -615,6 +615,8 @@ rb_late_refusal() (
 )
 test_late_dirt() { rb_late_refusal late-dirt 'late.txt'; }
 test_late_owner() { rb_late_refusal late-owner 'own worktree'; }
+test_final_dirt() { rb_late_refusal final-dirt 'late.txt'; }
+test_final_owner() { rb_late_refusal final-owner 'own worktree'; }
 test_late_head() { rb_late_refusal late-head 'head changed'; }
 test_late_branch() { rb_late_refusal late-branch 'branch changed'; }
 
@@ -728,7 +730,17 @@ brief.write_bytes(brief.read_bytes().replace(b'Ship branch: ' + old + b'\n', b'S
 PY
   rb_success
   rb_no_words
-  pass 'literal ref names and CRLF, prefix fields, prose, and missing final newline survived'
+  (
+    # Relaunch reads these exact values from the published record and brief.
+    # shellcheck source=bin/fm-backend.sh
+    . "$ROOT/bin/fm-backend.sh"
+    local recorded_branch brief_branch
+    recorded_branch=$(fm_meta_get "$RB_META" branch)
+    brief_branch=$(sed -n 's/^Ship branch: //p' "$RB_BRIEF" | head -n 1)
+    git check-ref-format --branch "$recorded_branch" >/dev/null || fail 'relaunch cannot read the recorded branch'
+    [ "$recorded_branch" = "$brief_branch" ] || fail 'relaunch sees different branch declarations'
+  )
+  pass 'literal branch names are relaunch-readable and unrelated CRLF, prose and prefix fields survived'
 }
 
 test_index_stat_unchanged() {
@@ -779,7 +791,7 @@ cases=(
   test_unregistered_copy test_registered_wrong_pointer test_brief_foreign_parent test_drop_ref_tokens test_lock_busy test_drop_accepted
   test_behind test_tag_collision test_noncommit_old_ref test_replace_history test_graft_history
   test_brief_publish_failure test_brief_post_publish_failure test_rollback_failure
-  test_late_dirt test_late_owner test_late_head test_late_branch
+  test_late_dirt test_late_owner test_final_dirt test_final_owner test_late_head test_late_branch
   test_skip_worktree test_hidden_untracked_config test_inherited_repository test_inherited_objects test_primary_alias
   test_drop_fifo test_drop_directory test_drop_device test_words_source_changed test_retained_after_failure
   test_missing_record_branch test_duplicate_record_branch test_missing_brief_branch test_duplicate_brief_branch
