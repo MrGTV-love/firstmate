@@ -520,7 +520,7 @@ family_for_basename() {
     fm-watch-triage.test.sh|fm-watch-triage-waits.test.sh|\
     fm-watch-triage-waits-declared.test.sh|fm-watch-triage-waits-wedge.test.sh|fm-watch-triage-waits-pauses.test.sh|\
     fm-watch-triage-waits-away.test.sh|\
-    fm-watch-open-loops.test.sh|fm-watch-idle-reap.test.sh|fm-watch-typesafe-health.test.sh|fm-watch-github-accounting.test.sh|fm-task-inbox.test.sh|\
+    fm-watch-open-loops.test.sh|fm-watch-idle-reap.test.sh|fm-watch-typesafe-health.test.sh|fm-watch-github-accounting.test.sh|fm-task-inbox.test.sh|fm-task-inbox-dedup.test.sh|\
     fm-watcher-lock.test.sh|fm-inactive-reconcile.test.sh|fm-watchdog-check.test.sh|fm-landing-loop.test.sh|fm-landing-loop-train.test.sh|fm-work-progress.test.sh|\
     fm-status-runaway-guard.test.sh)
       printf '%s\n' watcher-wake-lock
@@ -622,7 +622,7 @@ family_for_basename() {
     fm-teardown-endpoint-safety.test.sh)
       printf '%s\n' backend-dispatch
       ;;
-    fm-check-unregister.test.sh|fm-pipeline-spend.test.sh|fm-pr-check-security.test.sh|fm-pr-ready-reconcile.test.sh|\
+    fm-check-unregister.test.sh|fm-guard-readiness.test.sh|fm-guard-readiness-merge.test.sh|fm-guard-readiness-review.test.sh|fm-pipeline-spend.test.sh|fm-pr-check-security.test.sh|fm-pr-ready-reconcile.test.sh|\
     fm-pr-merge.test.sh|fm-pr-merge-forges.test.sh|fm-pr-merge-checks.test.sh|\
     fm-pr-reviewers.test.sh|fm-pr-state.test.sh|\
     fm-review-diff.test.sh|fm-review-record.test.sh|fm-teardown.test.sh|fm-teardown-pipeline.test.sh|fm-teardown-locks.test.sh|\
@@ -634,7 +634,7 @@ family_for_basename() {
     fm-teardown-real-treehouse.test.sh|fm-idle-session-reap.test.sh|fm-open-loops.test.sh|\
     fm-open-loops-silence.test.sh|fm-open-loops-inbox.test.sh|fm-open-loops-drain.test.sh|\
     fm-open-loops-batch.test.sh|fm-open-loops-delivery.test.sh|\
-    fm-open-loops-episodes.test.sh|fm-open-loops-steer-result.test.sh|fm-x-mode.test.sh)
+    fm-open-loops-episodes.test.sh|fm-open-loops-nm-activity.test.sh|fm-open-loops-steer-result.test.sh|fm-x-mode.test.sh)
       printf '%s\n' pr-forge
       ;;
     fm-afk-contract.test.sh|fm-afk-inject-e2e.test.sh|fm-afk-return.test.sh|\
@@ -1111,6 +1111,9 @@ tests/fm-grok-continuity-live-e2e.test.sh 566
 tests/fm-grok-stop-live-e2e.test.sh 786
 tests/fm-guard-audit-closure.test.sh 74693
 tests/fm-guard-lint.test.sh 26769
+tests/fm-guard-readiness.test.sh 10000
+tests/fm-guard-readiness-merge.test.sh 15000
+tests/fm-guard-readiness-review.test.sh 10000
 tests/fm-guard-refcheck.test.sh 1195
 tests/fm-guard-stale-banner.test.sh 26224
 tests/fm-guard-telemetry.test.sh 7825
@@ -1325,6 +1328,7 @@ tests/fm-supervision-host.test.sh 503482
 tests/fm-tangle-guard.test.sh 11259
 tests/fm-task-delivery.test.sh 136427
 tests/fm-task-docker-live-e2e.test.sh 5875
+tests/fm-task-inbox-dedup.test.sh 15000
 tests/fm-task-inbox.test.sh 94266
 tests/fm-tasks-axi.test.sh 115439
 tests/fm-teamclaude-launch-live-e2e.test.sh 842
@@ -1491,7 +1495,8 @@ portable_serial_weight_for() {
 }
 
 # Measured portable-family-parallel three-abreast script durations (ms) from
-# green run 46192544400 fm-test-timing-aggregate.json. Used to balance and
+# green run 46192544400 fm-test-timing-aggregate.json, with the unmeasured
+# exceptions documented in docs/fm-test-portable-shards.md. Used to balance and
 # schedule portable-family-parallel-<k>of<n> shards at --jobs 3.
 portable_family_parallel_weight_hints() {
   cat <<'EOF'
@@ -1550,6 +1555,7 @@ tests/fm-open-loops-delivery.test.sh 213000
 tests/fm-open-loops-drain.test.sh 252000
 tests/fm-open-loops-episodes.test.sh 52743
 tests/fm-open-loops-inbox.test.sh 226000
+tests/fm-open-loops-nm-activity.test.sh 15000
 tests/fm-open-loops-silence.test.sh 90000
 tests/fm-open-loops-steer-result.test.sh 53980
 tests/fm-open-loops.test.sh 605000
@@ -1609,6 +1615,7 @@ tests/fm-stow-cascade.test.sh 5025
 tests/fm-supervision-events.test.sh 23344
 tests/fm-tangle-guard.test.sh 11885
 tests/fm-task-delivery.test.sh 162129
+tests/fm-task-inbox-dedup.test.sh 15000
 tests/fm-task-inbox.test.sh 132214
 tests/fm-teardown-bundle-sweep.test.sh 210000
 tests/fm-teardown-bundle.test.sh 275000
@@ -2766,6 +2773,7 @@ families_for_changed_path() {
       fi
       ;;
     bin/fm-open-loops.sh|bin/fm_open_loops.py)
+      printf '%s\n' "__script__:fm-open-loops-nm-activity.test.sh"
       printf '%s\n' "__script__:fm-open-loops-steer-result.test.sh"
       printf '%s\n' "__script__:fm-open-loops-episodes.test.sh"
       printf '%s\n' "__script__:fm-open-loops.test.sh"
@@ -3012,7 +3020,7 @@ families_for_changed_path() {
       # The pool-copy prune after a merge, proven against a fake pool.
       printf '%s\n' "__script__:fm-merge-prune.test.sh"
       ;;
-    bin/fm-pr-*|bin/fm-merge-local.sh|bin/fm-teardown.sh|bin/fm-teardown-nested-lib.sh|bin/fm-idle-session-reap.sh|bin/fm-review-diff.sh|\
+    bin/fm-pr-*|bin/fm-guard-readiness.py|bin/fm-merge-local.sh|bin/fm-teardown.sh|bin/fm-teardown-nested-lib.sh|bin/fm-idle-session-reap.sh|bin/fm-review-diff.sh|\
     bin/fm-x-*|bin/fm-check*|bin/fm-pipeline-spend.sh)
       printf '%s\n' pr-forge
       printf '%s\n' real-treehouse
