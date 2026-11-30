@@ -1,0 +1,9 @@
+[A live run, old pause] complete=True stalled_worker=none
+[B hung run, old pause] complete=True stalled_worker=overdue=True age=7200 evidence='pipeline step review; step started at 1795993704; last progress at 1795993704; declaration at 1795993704'
+[C terminal run fresh activity] complete=True stalled_worker=overdue=True age=7200 evidence='waiting on pipeline run; last progress at 1795993704; declaration at 1795993704'
+[D foreign repo same branch] complete=True stalled_worker=overdue=True age=7200 evidence='waiting on pipeline run; last progress at 1795993704; declaration at 1795993704'
+[E other branch same repo] complete=True stalled_worker=overdue=True age=7200 evidence='waiting on pipeline run; last progress at 1795993704; declaration at 1795993704'
+[F parked awaiting_approval older run] complete=True stalled_worker=none
+[G competing live run] complete=True stalled_worker=overdue=True age=7200 evidence='waiting on pipeline run; last progress at 1795993704; declaration at 1795993704'
+[H fresh pause touch, hung run] complete=True stalled_worker=overdue=True age=7200 evidence='pipeline step review; step started at 1795993704; last progress at 1795993704; declaration at 1795993704'
+RESULTS {"A": true, "B": true, "C": true, "D": true, "E": true, "F": true, "G": true, "H": true}

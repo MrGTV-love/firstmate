@@ -1,5 +1,8 @@
 PASS: live step_results.last_activity_at written during collection clears stall while future skew still trips
-PASS: pooled Git common-dir roots, step-log mtime fallback, and strict repo+branch scoping hold
-PASS: runs.worktree_dir alone scopes run progress to the task worktree
+PASS: pooled Git common-dir root binds exclusively to the owning run without primary-repo or competing-run bleed
+PASS: terminal and head-incompatible runs cannot suppress a genuine pane-worker stall
+PASS: branchless task metadata derives the worktree branch and rejects other-branch runs
+PASS: worktree-registered repository wins over the main worktree root and parked runs do not compete
 PASS: bounded axi status active_steps fallback clears live runs, preserves hung evidence stability, and fails safe on errors
-PASS: hung owning runs cannot be masked by fresh paused lines and corrupt stores fail safe
+PASS: pending/corrupt-store pause non-masking and FM_*_OVERRIDE env isolation hold
+bash tests/fm-open-loops-nm-activity.test.sh  7.42s user 10.69s system 42% cpu 42.442 total

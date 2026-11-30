@@ -1,0 +1,14 @@
+[A live run, old pause] complete=True stalled_worker=none
+[B hung run, old pause] complete=True stalled_worker=overdue=True age=7200 evidence='pipeline step review; step started at 1795993722; last progress at 1795993722; declaration at 1795993722'
+[C terminal run fresh activity] complete=True stalled_worker=none
+[D foreign repo same branch] complete=True stalled_worker=overdue=True age=7200 evidence='waiting on pipeline run; last progress at 1795993722; declaration at 1795993722'
+[E other branch same repo] complete=True stalled_worker=overdue=True age=7200 evidence='waiting on pipeline run; last progress at 1795993722; declaration at 1795993722'
+[F parked awaiting_approval older run] complete=True stalled_worker=none
+[G competing live run] complete=True stalled_worker=none
+[H fresh pause touch, hung run] complete=True stalled_worker=none
+RESULTS {"A": true, "B": true, "C": false, "D": true, "E": true, "F": true, "G": false, "H": false}
+Traceback (most recent call last):
+  File "/tmp/fm-drive-3Jkd/drive.py", line 76, in <module>
+    assert all(results.values()), results
+           ~~~^^^^^^^^^^^^^^^^^^
+AssertionError: {'A': True, 'B': True, 'C': False, 'D': True, 'E': True, 'F': True, 'G': False, 'H': False}
