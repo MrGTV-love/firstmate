@@ -1622,7 +1622,13 @@ if [ "${GIT_NO_REPLACE_OBJECTS:-}" = 1 ] && [ "${1:-}" = -C ]; then
     'rev-parse --verify')
       case "${5:-}" in *'^{commit}') printf '%040d\n' 0; exit 0 ;; esac ;;
     'merge-base '*)
-      if [ "${5:-}" = 0000000000000000000000000000000000000000 ]; then printf '%040d\n' 0; exit 0; fi ;;
+      if [ "${5:-}" = 0000000000000000000000000000000000000000 ] || \
+         ! "$REAL_GIT" -C "$2" cat-file -e "${4:-}^{commit}" 2>/dev/null || \
+         ! "$REAL_GIT" -C "$2" cat-file -e "${5:-}^{commit}" 2>/dev/null; then
+        printf '%040d\n' 0; exit 0
+      fi ;;
+    'diff --name-only')
+      if [ "${7:-}" = 0000000000000000000000000000000000000000 ]; then exit 0; fi ;;
     'log --format=%H%x00%s') printf '%s\000ship fixture implementation\n' "${5##*..}"; exit 0 ;;
   esac
 fi

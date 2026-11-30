@@ -184,7 +184,9 @@
     "spawn-reconciled-source",
     "backpass-core-role-inputs",
     "main-checkout-commit",
-    "disk-free-floor"
+    "disk-free-floor",
+    "tier1-reap-active-records",
+    "guard-readiness-gate"
   ],
   "guards": [
     {
@@ -2424,7 +2426,7 @@
       "budget": 1,
       "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
       "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
-      "test": "tests/fm-teardown.test.sh",
+      "test": "tests/fm-teardown-locks.test.sh",
       "tier": "C",
       "harm": "irreversible",
       "proxy": false,
@@ -3385,7 +3387,7 @@
       "budget": 1,
       "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
       "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
-      "test": "tests/fm-teardown-pool.test.sh",
+      "test": "tests/fm-teardown-pool-pending.test.sh, tests/fm-teardown-pool-rerun.test.sh",
       "tier": "B",
       "harm": "reversible",
       "proxy": false,
@@ -7000,6 +7002,34 @@
       "remedy_verified": "fixture"
     },
     {
+      "id": "tier1-reap-active-records",
+      "version": "1",
+      "owner": "bin/fm-tier1-reap.sh",
+      "sites": [
+        {"file": "bin/fm-tier1-reap.sh", "match": "refusing so active tasks stay protected"},
+        {"file": "bin/fm-tier1-reap.sh", "match": "refuse_records \"", "count": 6}
+      ],
+      "invariant": "the Tier 1 reaper removes nothing unless the active task records of every local Firstmate home were loaded",
+      "layer": "runtime-block",
+      "source": "the effective home's state/ dir, its .git entry, .fm-secondmate-home and .fm-secondmate-parent markers, every local home fm_local_firstmate_state_dirs resolves, and each state/*.meta and state/*.omp-session.json record in them",
+      "trigger": "bin/fm-tier1-reap.sh starts with FM_HOME unset and a default home that is a linked git worktree, a missing state dir, a secondmate home without its parent binding, an unreadable state/*.meta record, an unparseable state/*.omp-session.json record, or a local home set that cannot be resolved",
+      "decision": "deny",
+      "fail_direction": "closed",
+      "remedy": "FM_HOME=<firstmate-home> bin/fm-tier1-reap.sh (dry-run) from the primary Firstmate home, after fixing the record or binding the refusal names; add --apply only once the dry-run lists what you expect",
+      "budget": 1,
+      "budget_reason": "One refused invocation before the operator fixes the named home or record; no cross-invocation counter is implemented, so a repeat invocation refuses again. Do not turn that into an automatic retry loop.",
+      "telemetry": "Not instrumented under this family id; the refusal prints on stderr and the run exits 2 before any removal. This registration adds no event emitter to state/guard-events.jsonl.",
+      "test": "tests/fm-tier1-reap.test.sh",
+      "tier": "C",
+      "harm": "irreversible",
+      "proxy": false,
+      "proxy_reason": "",
+      "precheck_gap": "",
+      "exemptions": [],
+      "instrumented": false,
+      "status": "active"
+    },
+    {
       "decision": "deny",
       "fail_direction": "closed",
       "proxy": false,
@@ -7448,7 +7478,7 @@
       "remedy": "record a real action: bin/fm-open-loops.sh action <row-id> steered --evidence <NNN.msg>, merged --evidence <PR-URL>, for an open_pr or red_check row waiting --prerequisite-task <task-id> --evidence <reason> --recheck <UTC-time>, or escalated --evidence <escalation>",
       "budget": 1,
       "telemetry": "state/guard-events.jsonl",
-      "test": "tests/fm-open-loops.test.sh",
+      "test": "tests/fm-open-loops-inbox.test.sh, tests/fm-open-loops-delivery.test.sh, tests/fm-open-loops-drain.test.sh, tests/fm-open-loops-batch.test.sh",
       "tier": "C",
       "harm": "reversible",
       "proxy": false,
@@ -8381,6 +8411,48 @@
         {
           "file": "bin/fm-main-checkout-hook.sh",
           "match": "fm-guard-event.sh\" main-checkout-commit"
+        }
+      ]
+    },
+    {
+      "id": "guard-readiness-gate",
+      "version": "1",
+      "owner": "bin/fm-guard-readiness.py",
+      "emitters": [
+        "bin/fm-guard-readiness.py",
+        "bin/fm-pr-auto-review.py",
+        "bin/fm-review-record.py"
+      ],
+      "invariant": "In-scope Strict-tier guard PRs never dispatch an independent first review or pass independent review verification without valid pre-review readiness proof.",
+      "layer": "runtime-block",
+      "source": "Task metadata guard_design_scope, docs/guards/registry.json diff for irreversible or tier-A guards, hashed case-plan.json, pre-code-check.md, readiness.json, and git merge-base..head",
+      "trigger": "A Strict-scoped or Strict-registry-touching non-P12 task enters first review dispatch in bin/fm-pr-auto-review.py or independent review verification in bin/fm-review-record.py without matching exact-head readiness proof",
+      "decision": "deny",
+      "fail_direction": "closed",
+      "remedy": "Produce and verify data/<task>/readiness.json with python3 bin/fm-guard-readiness.py check --record-dir data/<task> --repo-dir <worktree> --base <base> --head <head>, or use a captain merge word for explicit human override.",
+      "budget": 1,
+      "budget_reason": "One refusal per unready Strict-tier PR head until matching readiness artifacts exist or the captain overrides.",
+      "telemetry": "state/.pr-auto-review/<task>.json hold event and check wake, plus bin/fm-review-record.py typed not-qualified JSON envelope.",
+      "test": "tests/fm-guard-readiness.test.sh",
+      "tier": "B",
+      "harm": "irreversible",
+      "proxy": false,
+      "proxy_reason": "",
+      "precheck_gap": "",
+      "exemptions": [
+        {
+          "case": "exempt-p12 tasks",
+          "derivation": "Captain standing rule forbids delaying P12 work.",
+          "demotion": "Remove once P12 is no longer time-critical."
+        }
+      ],
+      "instrumented": false,
+      "status": "active",
+      "sites": [
+        {
+          "file": "bin/fm-guard-readiness.py",
+          "match": "REFUSED: guard=guard-readiness-gate rule=strict-pre-review-readiness missing=",
+          "count": 1
         }
       ]
     }

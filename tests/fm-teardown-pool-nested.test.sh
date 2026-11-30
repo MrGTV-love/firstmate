@@ -3,9 +3,8 @@
 # tests/fm-teardown-pool.test.sh: skipped copies that stay leased or are
 # released, return-pending records and their retries, the nested re-run matrix,
 # project-custody waits, and subordinate cleanup custody.
-# The landed-work proof matrix and refusal diagnostics live in
-# tests/fm-teardown.test.sh; post-close cleanup lives in
-# tests/fm-teardown-cleanup.test.sh. Shared fixtures: tests/fm-teardown-helpers.sh.
+# docs/fm-test-portable-shards.md#teardown-groups maps the other teardown groups.
+# Shared fixtures: tests/fm-teardown-helpers.sh.
 # Usage: bash tests/fm-teardown-pool-nested.test.sh [test_function_name ...]
 
 set -u

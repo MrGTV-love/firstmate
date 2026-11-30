@@ -847,9 +847,8 @@ test_partition_checks_judge_loss_and_duplication() {
 # defines is registered by that file, and no case is registered by two groups.
 test_teardown_groups_register_each_case_once() {
   assert_partition_exact teardown array teardown_test_cases '' \
-    fm-teardown fm-teardown-pool fm-teardown-pool-nested \
-    fm-teardown-cleanup fm-teardown-docker fm-teardown-retained fm-teardown-closeout fm-teardown-copy-closeout fm-teardown-by-path fm-teardown-by-path-edge fm-teardown-by-path-audit \
-    fm-teardown-real-treehouse fm-teardown-pool-real-treehouse
+    fm-teardown fm-teardown-pipeline fm-teardown-locks fm-teardown-bundle fm-teardown-bundle-sweep fm-teardown-pool fm-teardown-pool-pending fm-teardown-pool-rerun fm-teardown-pool-nested \
+    fm-teardown-cleanup fm-teardown-docker fm-teardown-retained fm-teardown-closeout fm-teardown-copy-closeout fm-teardown-by-path fm-teardown-by-path-edge fm-teardown-by-path-audit fm-teardown-kept-helper fm-teardown-kept-e2e fm-teardown-real-treehouse fm-teardown-pool-real-treehouse
   pass "the teardown groups are a duplicate-free cover, each case registered by the file that defines it"
 }
 
@@ -858,7 +857,7 @@ test_teardown_groups_register_each_case_once() {
 # landing and cleanup paths the former single file carried.
 test_teardown_groups_share_helper_and_stay_selectable() {
   local tmp repo listed listed_alone family script group helper lock_helper
-  local -a groups=(fm-teardown fm-teardown-pool fm-teardown-pool-nested fm-teardown-cleanup fm-teardown-docker fm-teardown-retained fm-teardown-closeout fm-teardown-copy-closeout fm-teardown-by-path fm-teardown-by-path-edge fm-teardown-by-path-audit fm-teardown-real-treehouse)
+  local -a groups=(fm-teardown fm-teardown-pipeline fm-teardown-locks fm-teardown-bundle fm-teardown-bundle-sweep fm-teardown-pool fm-teardown-pool-pending fm-teardown-pool-rerun fm-teardown-pool-nested fm-teardown-cleanup fm-teardown-docker fm-teardown-retained fm-teardown-closeout fm-teardown-copy-closeout fm-teardown-by-path fm-teardown-by-path-edge fm-teardown-by-path-audit fm-teardown-kept-helper fm-teardown-kept-e2e fm-teardown-real-treehouse)
   helper=fm-teardown-helpers
   helper=$helper.sh
   lock_helper=git-lock-helpers
@@ -1172,10 +1171,11 @@ test_changed_dependency_selection_and_unmapped_failure() {
 
 test_changed_fleet_snapshot_selects_only_its_exact_ledger_consumer() {
   local tmp repo owner script listed expected family
+  local consumers=(fm-open-loops.test.sh fm-open-loops-silence.test.sh fm-open-loops-inbox.test.sh fm-open-loops-drain.test.sh fm-open-loops-batch.test.sh fm-open-loops-delivery.test.sh)
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-test-run-fleet-snapshot.XXXXXX")
   repo="$tmp/repo"
   init_changed_fixture_repo "$repo"
-  for script in fm-open-loops.test.sh fm-fleet-snapshot-view.test.sh; do
+  for script in "${consumers[@]}" fm-fleet-snapshot-view.test.sh; do
     printf '#!/usr/bin/env bash\n' >"$repo/tests/$script"
     chmod +x "$repo/tests/$script"
   done
@@ -1190,10 +1190,9 @@ test_changed_fleet_snapshot_selects_only_its_exact_ledger_consumer() {
     printf '\n' >>"$repo/bin/$owner"
     listed=$(cd "$repo" && bin/fm-test-run.sh --list --changed --base HEAD) \
       || fail "$owner changed selection failed"
+    expected=$(printf '%s\n' "$family" | LC_ALL=C sort)
     if [ "$owner" = fm-fleet-snapshot.sh ]; then
-      expected=$(printf '%s\n%s\n' "$family" tests/fm-open-loops.test.sh | LC_ALL=C sort)
-    else
-      expected=$(printf '%s\n' "$family" | LC_ALL=C sort)
+      expected=$(printf '%s\n' "$family" "${consumers[@]/#/tests/}" | LC_ALL=C sort)
     fi
     [ "$(printf '%s\n' "$listed" | LC_ALL=C sort)" = "$expected" ] \
       || fail "$owner selected unrelated suites, omitted a consumer, or duplicated a suite: $listed"
@@ -1202,7 +1201,7 @@ test_changed_fleet_snapshot_selects_only_its_exact_ledger_consumer() {
     git -C "$repo" -c user.name=test -c user.email=test@example.invalid commit -qm "$owner-change"
   done
   rm -rf "$tmp"
-  pass "fleet snapshot selects its exact ledger consumer without widening snapshot siblings"
+  pass "fleet snapshot selects its exact ledger consumers without widening snapshot siblings"
 }
 
 test_changed_watch_helpers_select_runnable_consumers() {
@@ -3502,7 +3501,7 @@ test_control_relaunch_groups_partition_one_inventory() {
 # call must name a defined case, so a case moved between them is fine and a case
 # called by none (or twice) is not.
 test_watch_triage_waits_groups_partition_one_inventory() {
-  assert_partition_exact watch-triage calls '' fm-watch-triage-helpers.sh fm-watch-triage fm-watch-triage-waits fm-watch-triage-waits-declared fm-watch-triage-waits-pauses fm-watch-triage-waits-away
+  assert_partition_exact watch-triage calls '' fm-watch-triage-helpers.sh fm-watch-triage fm-watch-triage-waits fm-watch-triage-waits-declared fm-watch-triage-waits-wedge fm-watch-triage-waits-pauses fm-watch-triage-waits-away
   pass "the watch-triage scripts call each helper-defined case exactly once"
 }
 
@@ -3510,7 +3509,7 @@ test_watch_triage_waits_groups_partition_one_inventory() {
 test_split_suites_stay_selectable_in_their_families() {
   local watcher backend group script listed
   local -a control_groups=(fm-control-relaunch fm-control-relaunch-recovery fm-control-relaunch-backends)
-  local -a waits_groups=(fm-watch-triage-waits fm-watch-triage-waits-declared fm-watch-triage-waits-pauses fm-watch-triage-waits-away)
+  local -a waits_groups=(fm-watch-triage-waits fm-watch-triage-waits-declared fm-watch-triage-waits-wedge fm-watch-triage-waits-pauses fm-watch-triage-waits-away)
   watcher=$("$RUNNER" --list --family watcher-wake-lock)
   backend=$("$RUNNER" --list --family backend-dispatch)
   for group in "${waits_groups[@]}"; do
@@ -3532,11 +3531,11 @@ test_control_relaunch_groups_partition_one_inventory
 test_watch_triage_waits_groups_partition_one_inventory
 test_split_suites_stay_selectable_in_their_families
 
-# The three fm-pr-merge groups partition one former suite: every case a group
+# The fm-pr-merge groups partition one former suite: every case a group
 # file defines is registered by that file, and no case is registered by two
 # groups.
 test_pr_merge_groups_partition_one_inventory() {
-  assert_partition_exact fm-pr-merge array pr_merge_test_cases '' fm-pr-merge fm-pr-merge-forges fm-pr-merge-checks
+  assert_partition_exact fm-pr-merge array pr_merge_test_cases '' fm-pr-merge fm-pr-merge-forges fm-pr-merge-checks fm-guard-readiness-merge
   pass "the fm-pr-merge groups are a duplicate-free cover, each case registered by the file that defines it"
 }
 
