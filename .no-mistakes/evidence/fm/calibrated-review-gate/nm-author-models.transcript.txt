@@ -1,0 +1,15 @@
+$ FM_HOME=<tmp> FM_TASK_ID=t1 NM_AUTHOR_MODELS='["grok-4"]' fm-duration.py run demo -- printenv NM_AUTHOR_MODELS
+calibration: "0 of 5 samples for demo on Mac-Studio.local"
+fallback: "no destructive deadline; collect samples"
+["grok-4","claude-opus-4-6","gpt-5.2-codex"]
+progress: "demo elapsed=0.0s output_bytes=45 tree_cpu=0.00s"
+$ same, FM_TASK_ID unset (no cwd scan; inherited value only)
+calibration: "0 of 5 samples for demo on Mac-Studio.local"
+fallback: "no destructive deadline; collect samples"
+["grok-4"]
+progress: "demo elapsed=0.0s output_bytes=11 tree_cpu=0.00s"
+$ comma form is ignored (JSON only)
+calibration: "0 of 5 samples for demo on Mac-Studio.local"
+fallback: "no destructive deadline; collect samples"
+["claude-opus-4-6","gpt-5.2-codex"]
+progress: "demo elapsed=0.0s output_bytes=36 tree_cpu=0.00s"
