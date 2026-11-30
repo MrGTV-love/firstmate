@@ -654,10 +654,12 @@ class Collector:
         stamp = epoch(value)
         if stamp is None:
             return None
-        upper = self.now if self.fixed_now else max(self.now, int(time.time()))
-        if stamp > upper:
+        if stamp > self.read_clock():
             return None
         return min(stamp, self.now)
+
+    def read_clock(self):
+        return self.now if self.fixed_now else max(self.now, int(time.time()))
 
     def task_branch(self, task, worktree):
         if worktree:
@@ -816,7 +818,7 @@ class Collector:
             raise RuntimeError(out.split("\t", 1)[1].splitlines()[0][:200])
         if not out.strip():
             return None, None
-        obs_now = self.now if self.fixed_now else max(self.now, int(time.time()))
+        obs_now = self.read_clock()
         best_fresh = None
         step_name = None
         for name, _status, age in parse_axi_active_steps(out):
@@ -867,6 +869,9 @@ class Collector:
                     other_stamps.append(axi_stamp)
                     other_since = max((s for s in other_stamps if s is not None), default=None)
         if other_since is not None and self.now - other_since < self.ages["stalled_worker"]:
+            return
+        if not (is_ship and run_step) and status_stamp is not None \
+                and self.now - status_stamp < self.ages["stalled_worker"]:
             return
         status_out = self.bash(
             '. "$1"; last=$(last_status_line "$2" || :); '
