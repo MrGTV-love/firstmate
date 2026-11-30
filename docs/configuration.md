@@ -2593,6 +2593,12 @@ An absent file means 20.
 A malformed file refuses the start with exit 2 and an `error:` line naming the file, and never defers, because retrying cannot repair it.
 Secondmate homes inherit the file from the primary like other inheritable config.
 
+The optional local, gitignored `config/disk-warn-floor` sets an early-warning floor above the hard floor (default 50 GiB, using the same positive whole-number syntax and exit-2 malformed refusal).
+Secondmate homes do not inherit `config/disk-warn-floor`, so they use the default unless their own home sets it.
+When free space is at or above the hard floor but below the early-warning floor, `bin/fm-disk-floor-lib.sh admit` still admits the step (exit 0), prints one `warning:` line pointing to `bin/fm-tier1-reap.sh`, and records one `disk-free-floor` `warn` event in place of the `allow` event.
+`bin/fm-tier1-reap.sh` provides dry-run-by-default bounded retention for aged Tier 1 agent-state and cache buckets (`/private/tmp/claude-<uid>`, `~/.claude/jobs`, `~/.claude/logs/harness-telemetry`, `~/.omp/agent/sessions/<project>/*`, `~/.cache/graft/projects`, and `~/Library/Caches/go-build` hex buckets, plus advisory-only reporting for `~/.cache/uv`) while enforcing age floors, exact-path-boundary `ps` and `lsof` checks re-verified before deletion, active-task protection from `state/*.meta` and `state/*.omp-session.json` records in every local Firstmate home on the machine (the local root home and every local secondmate below it, even when run from a secondmate home), and protection for sockets, FIFOs, symlinks, daemons, live WAL SQLite databases, `.git`/slot markers, enclosing protected roots, and operational records.
+It refuses with exit 2, before inspecting any bucket, when it cannot load those records: a run from a linked git worktree (such as a task worktree) without `FM_HOME`, even when that worktree has a `state` directory, a missing `state` directory, a secondmate home without its parent binding, an unresolvable home tree, an unreadable `.meta`, or an unparseable `.omp-session.json`.
+
 The meter is `df -Pk` on the nearest existing ancestor of the path the step writes to, so a copy that does not exist yet is measured on the volume it will be created on.
 The available kilobytes are divided by 1048576 in integer arithmetic, which is the 1,024-based whole-GiB figure `df -g` prints on macOS, rounded down.
 Exactly the floor admits, and one kilobyte below it refuses.
@@ -2616,7 +2622,7 @@ Reattaching to an existing no-mistakes run starts nothing new and is never refus
 The floor refuses new starts only; it never kills or slows running work.
 
 When `df` fails or prints nothing usable, the step is admitted with one `warning:` line, so an unreadable meter cannot stop recovery.
-Each decision is recorded as the `disk-free-floor` guard in `state/guard-events.jsonl`: `deny` below the floor, `warn` for an unreadable meter, and `allow` otherwise.
+Each decision is recorded as the `disk-free-floor` guard in `state/guard-events.jsonl`: `deny` below the floor, `warn` for an unreadable meter or free space below the early-warning floor, and `allow` otherwise.
 `bin/fm-disk-floor-lib.sh free <path>` prints the whole GiB the guard reads for a path.
 
 `tests/fm-disk-floor.test.sh` (including the stack start), `tests/fm-disk-floor-relaunch.test.sh` and the disk-floor cases of `tests/fm-cpu-pass-admission.py` cover these behaviors with a fake `df` first on `PATH`.

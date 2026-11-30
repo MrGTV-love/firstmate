@@ -3,9 +3,8 @@
 # reap, parked no-mistakes runs, forced teardowns, Herdr projection journals,
 # and secondmate delivery and retirement. Closeout, Docker, and held-copy cases
 # live in the closeout, docker, and retained tests/fm-teardown-*.test.sh groups.
-# The landed-work proof matrix lives in tests/fm-teardown.test.sh; pool slots
-# and returns live in tests/fm-teardown-pool.test.sh. Shared fixtures:
-# tests/fm-teardown-helpers.sh.
+# docs/fm-test-portable-shards.md#teardown-groups maps the other teardown groups.
+# Shared fixtures: tests/fm-teardown-helpers.sh.
 # Usage: bash tests/fm-teardown-cleanup.test.sh [test_function_name ...]
 
 set -u
