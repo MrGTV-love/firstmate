@@ -15,6 +15,14 @@ import subprocess
 import sys
 import time
 
+OVERRIDE_KEYS = (
+    "FM_ROOT_OVERRIDE",
+    "FM_STATE_OVERRIDE",
+    "FM_DATA_OVERRIDE",
+    "FM_CONFIG_OVERRIDE",
+    "FM_PROJECTS_OVERRIDE",
+)
+
 root, world = map(Path, sys.argv[1:])
 code, fake = world / "code", world / "fakebin"
 shutil.copytree(root / "bin", code / "bin")
@@ -49,6 +57,8 @@ def iso(stamp):
 
 def git(repo, *args, env=None):
     merged = dict(os.environ)
+    for key in OVERRIDE_KEYS:
+        merged.pop(key, None)
     if env:
         merged.update(env)
     return subprocess.run(
@@ -98,8 +108,9 @@ def write_task_fixture(home, task_id, project, worktree, branch, status_text, st
     status.write_text(status_text)
     os.utime(status, (status_epoch, status_epoch))
     meta = home / f"state/{task_id}.meta"
+    branch_line = f"branch={branch}\n" if branch is not None else ""
     meta.write_text(
-        f"kind=ship\nproject={project}\nworktree={worktree}\nbranch={branch}\n"
+        f"kind=ship\nproject={project}\nworktree={worktree}\n{branch_line}"
         "mode=no-mistakes\nbackend=tmux\nspawn_gen=gen-1\n"
     )
     os.utime(meta, (status_epoch, status_epoch))
@@ -131,19 +142,21 @@ def init_nm_db(db_path):
         db.executescript(
             "CREATE TABLE IF NOT EXISTS repos (id TEXT PRIMARY KEY, working_path TEXT);"
             "CREATE TABLE IF NOT EXISTS runs ("
-            "  id TEXT PRIMARY KEY, repo_id TEXT, branch TEXT, created_at TEXT,"
-            "  status TEXT, worktree_dir TEXT"
+            "  id TEXT PRIMARY KEY, repo_id TEXT, branch TEXT, head_sha TEXT,"
+            "  submitted_head_sha TEXT, created_at TEXT, status TEXT, worktree_dir TEXT"
             ");"
             "CREATE TABLE IF NOT EXISTS step_results ("
-            "  id TEXT PRIMARY KEY, run_id TEXT, step TEXT, started_at TEXT,"
+            "  id TEXT PRIMARY KEY, run_id TEXT, step_name TEXT, status TEXT, started_at TEXT,"
             "  round_started_at TEXT, completed_at TEXT, last_activity_at TEXT, log_path TEXT"
             ");"
         )
 
 
 def run_ledger(home, *args, now_epoch=None, extra_env=None):
-    env = dict(
-        os.environ,
+    env = dict(os.environ)
+    for key in OVERRIDE_KEYS:
+        env.pop(key, None)
+    env.update(
         PATH=f"{fake}:{os.environ['PATH']}",
         FM_HOME=str(home),
         NM_HOME=str(home / "nm"),
@@ -168,6 +181,14 @@ def rows_by_cat(report, category):
     return {row["subject"]: row for row in report["rows"] if row["category"] == category}
 
 
+# Poison caller environment with FM_*_OVERRIDE directories to prove complete isolation (Finding 4).
+poison_overrides = world / "poison-overrides"
+for key in OVERRIDE_KEYS:
+    sub = poison_overrides / key.lower()
+    sub.mkdir(parents=True, exist_ok=True)
+    os.environ[key] = str(sub)
+
+
 # ---------------------------------------------------------------------------
 # 1. Production wall-clock collection lag: last_activity_at written AFTER
 #    Collector.now (during slow snapshot/forge reads) counts as live progress,
@@ -176,6 +197,7 @@ def rows_by_cat(report, category):
 lag_home = make_home("wallclock-lag")
 t0 = int(time.time())
 lag_wt = make_repo(lag_home / "wt", "fm/lag-fix", t0 - 7200)
+lag_head = git(lag_wt, "rev-parse", "HEAD")
 write_task_fixture(
     lag_home,
     "lag-worker",
@@ -189,16 +211,14 @@ init_nm_db(lag_home / "nm/state.sqlite")
 with sqlite3.connect(lag_home / "nm/state.sqlite") as db:
     db.execute("INSERT INTO repos VALUES ('r1', ?)", (str(lag_wt),))
     db.execute(
-        "INSERT INTO runs VALUES ('run-lag', 'r1', 'fm/lag-fix', ?, 'fixing', ?)",
-        (iso(t0 - 7200), str(lag_wt)),
+        "INSERT INTO runs VALUES ('run-lag', 'r1', 'fm/lag-fix', ?, ?, ?, 'fixing', NULL)",
+        (lag_head, lag_head, iso(t0 - 7200)),
     )
     db.execute(
-        "INSERT INTO step_results VALUES ('s1', 'run-lag', 'review', ?, ?, NULL, ?, NULL)",
+        "INSERT INTO step_results VALUES ('s1', 'run-lag', 'review', 'fixing', ?, ?, NULL, ?, NULL)",
         (iso(t0 - 7200), iso(t0 - 5400), iso(t0 - 7200)),
     )
 
-# Simulate a multi-second collection pass during which no-mistakes flushes fresh
-# claude output into step_results.last_activity_at (> collector.now, <= read time).
 (lag_home / "snapshot_hook.py").write_text(
     "time.sleep(2.1)\n"
     "now_live = int(time.time())\n"
@@ -210,8 +230,6 @@ lag_report = run_ledger(lag_home, now_epoch=None)
 assert lag_report["complete"], lag_report
 assert "lag-worker" not in rows_by_cat(lag_report, "stalled_worker"), lag_report
 
-# Sensitivity control on the same wall-clock path: a genuinely future timestamp
-# (+7200s beyond read clock) must still be ignored so the 2h-old step trips stall.
 (lag_home / "snapshot_hook.py").unlink()
 with sqlite3.connect(lag_home / "nm/state.sqlite") as db:
     db.execute(
@@ -226,7 +244,8 @@ print("PASS: live step_results.last_activity_at written during collection clears
 
 # ---------------------------------------------------------------------------
 # 2. Pinned clock: step_results.last_activity_at, uncompleted step-log mtime
-#    fallback, and pooled linked-worktree shared Git common-dir matching.
+#    fallback (both <NM_HOME>/logs and step_results.log_path), and pooled
+#    linked-worktree shared Git common-dir matching without cross-root widening.
 # ---------------------------------------------------------------------------
 now = 1_800_000_000
 pool_home = make_home("pooled-store")
@@ -235,13 +254,9 @@ pool_base = make_repo(pool_home / "pool/demo-base", "main", now - 10_000)
 linked_wt = pool_home / "pool/slot-1/demo"
 linked_wt.parent.mkdir(parents=True, exist_ok=True)
 git(pool_base, "worktree", "add", "-q", "-b", "fm/pooled-task", str(linked_wt), "main")
-for path in (
-    Path(git(linked_wt, "rev-parse", "--absolute-git-dir")) / "logs/HEAD",
-):
-    os.utime(path, (now - 7200, now - 7200))
+os.utime(Path(git(linked_wt, "rev-parse", "--absolute-git-dir")) / "logs/HEAD", (now - 7200, now - 7200))
+pooled_head = git(linked_wt, "rev-parse", "HEAD")
 
-# Task metadata names primary_checkout as project, while no-mistakes registered
-# pool_base (the linked worktree's shared Git root) in repos.working_path.
 write_task_fixture(
     pool_home,
     "pooled-worker",
@@ -254,13 +269,14 @@ write_task_fixture(
 init_nm_db(pool_home / "nm/state.sqlite")
 with sqlite3.connect(pool_home / "nm/state.sqlite") as db:
     db.execute("INSERT INTO repos VALUES ('pool-repo', ?)", (str(pool_base),))
+    db.execute("INSERT INTO repos VALUES ('primary-repo', ?)", (str(primary_checkout),))
     db.execute("INSERT INTO repos VALUES ('other-repo', ?)", (str(make_repo(pool_home / "other", "fm/pooled-task", now - 9000)),))
     db.execute(
-        "INSERT INTO runs VALUES ('run-pool', 'pool-repo', 'fm/pooled-task', ?, 'fixing', NULL)",
-        (iso(now - 7200),),
+        "INSERT INTO runs VALUES ('run-pool', 'pool-repo', 'fm/pooled-task', ?, ?, ?, 'fixing', NULL)",
+        (pooled_head, pooled_head, iso(now - 7200)),
     )
     db.execute(
-        "INSERT INTO step_results VALUES ('sp1', 'run-pool', 'review', ?, ?, NULL, ?, NULL)",
+        "INSERT INTO step_results VALUES ('sp1', 'run-pool', 'review', 'fixing', ?, ?, NULL, ?, NULL)",
         (iso(now - 7200), iso(now - 5000), iso(now - 25)),
     )
 
@@ -268,7 +284,7 @@ pooled_fresh = run_ledger(pool_home, now_epoch=now)
 assert pooled_fresh["complete"], pooled_fresh
 assert "pooled-worker" not in rows_by_cat(pooled_fresh, "stalled_worker"), pooled_fresh
 
-# Uncompleted step with NULL last_activity_at falls back to <NM_HOME>/logs/<run_id>/<step>.log mtime.
+# Uncompleted live step with NULL last_activity_at falls back to <NM_HOME>/logs/<run_id>/<step>.log mtime.
 step_log = pool_home / "nm/logs/run-pool/review.log"
 step_log.parent.mkdir(parents=True, exist_ok=True)
 step_log.write_text("streaming agent output\n")
@@ -279,32 +295,41 @@ log_fresh = run_ledger(pool_home, now_epoch=now)
 assert log_fresh["complete"], log_fresh
 assert "pooled-worker" not in rows_by_cat(log_fresh, "stalled_worker"), log_fresh
 
-# Aging the step log past the stall limit AND adding fresh runs on another branch
-# or another repo must NOT mask the stall (strict repo+branch scoping).
+# Aging the pooled step log past the stall limit AND adding a fresh same-branch run
+# in primary_checkout (Counterexample 1A!), wrong branch, or wrong repo MUST NOT mask the stall!
 os.utime(step_log, (now - 7200, now - 7200))
 with sqlite3.connect(pool_home / "nm/state.sqlite") as db:
     db.execute(
-        "INSERT INTO runs VALUES ('run-wrong-branch', 'pool-repo', 'fm/other-branch', ?, 'fixing', NULL)",
-        (iso(now - 10),),
+        "INSERT INTO runs VALUES ('run-primary-same-branch', 'primary-repo', 'fm/pooled-task', ?, ?, ?, 'fixing', NULL)",
+        (pooled_head, pooled_head, iso(now - 20)),
     )
     db.execute(
-        "INSERT INTO step_results VALUES ('sp2', 'run-wrong-branch', 'review', ?, ?, NULL, ?, NULL)",
+        "INSERT INTO step_results VALUES ('sp-prim', 'run-primary-same-branch', 'review', 'fixing', ?, ?, NULL, ?, NULL)",
+        (iso(now - 20), iso(now - 20), iso(now - 20)),
+    )
+    db.execute(
+        "INSERT INTO runs VALUES ('run-wrong-branch', 'pool-repo', 'fm/other-branch', ?, ?, ?, 'fixing', NULL)",
+        (pooled_head, pooled_head, iso(now - 10)),
+    )
+    db.execute(
+        "INSERT INTO step_results VALUES ('sp2', 'run-wrong-branch', 'review', 'fixing', ?, ?, NULL, ?, NULL)",
         (iso(now - 10), iso(now - 10), iso(now - 5)),
     )
     db.execute(
-        "INSERT INTO runs VALUES ('run-wrong-repo', 'other-repo', 'fm/pooled-task', ?, 'fixing', NULL)",
-        (iso(now - 10),),
+        "INSERT INTO runs VALUES ('run-wrong-repo', 'other-repo', 'fm/pooled-task', ?, ?, ?, 'fixing', NULL)",
+        (pooled_head, pooled_head, iso(now - 10)),
     )
     db.execute(
-        "INSERT INTO step_results VALUES ('sp3', 'run-wrong-repo', 'review', ?, ?, NULL, ?, NULL)",
+        "INSERT INTO step_results VALUES ('sp3', 'run-wrong-repo', 'review', 'fixing', ?, ?, NULL, ?, NULL)",
         (iso(now - 10), iso(now - 10), iso(now - 5)),
     )
 scoped_stall = run_ledger(pool_home, now_epoch=now)
 assert scoped_stall["complete"], scoped_stall
 stall_row = rows_by_cat(scoped_stall, "stalled_worker")["pooled-worker"]
-assert stall_row["overdue"] and f"pipeline step review; step started at {now - 7200}" in stall_row["evidence"], stall_row
-# Uncompleted step with NULL last_activity_at also falls back to step_results.log_path mtime,
-# both as an absolute path and relative to NM_HOME.
+assert stall_row["overdue"] and stall_row["age_seconds"] == 5000, stall_row
+assert f"pipeline step review; step started at {now - 7200}" in stall_row["evidence"], stall_row
+
+# Uncompleted step with NULL last_activity_at also falls back to absolute and relative step_results.log_path.
 abs_log = pool_home / "elsewhere/review-abs.log"
 abs_log.parent.mkdir(parents=True, exist_ok=True)
 abs_log.write_text("streaming agent output\n")
@@ -321,51 +346,136 @@ for log_value in (str(abs_log), "custom/review-rel.log"):
     assert "pooled-worker" not in rows_by_cat(log_path_rep, "stalled_worker"), (log_value, log_path_rep)
 with sqlite3.connect(pool_home / "nm/state.sqlite") as db:
     db.execute("UPDATE step_results SET log_path = NULL WHERE id = 'sp1'")
-print("PASS: pooled Git common-dir roots, step-log mtime fallback, and strict repo+branch scoping hold", flush=True)
+
+# Competing live runs on the same (pool_base, branch) deny exclusive authority and cannot clear stall.
+with sqlite3.connect(pool_home / "nm/state.sqlite") as db:
+    db.execute(
+        "INSERT INTO runs VALUES ('run-pool-competing', 'pool-repo', 'fm/pooled-task', ?, ?, ?, 'running', NULL)",
+        (pooled_head, pooled_head, iso(now - 15)),
+    )
+    db.execute(
+        "INSERT INTO step_results VALUES ('sp-comp', 'run-pool-competing', 'test', 'running', ?, ?, NULL, ?, NULL)",
+        (iso(now - 15), iso(now - 15), iso(now - 5)),
+    )
+competing_rep = run_ledger(pool_home, now_epoch=now)
+assert "pooled-worker" in rows_by_cat(competing_rep, "stalled_worker"), competing_rep
+print("PASS: pooled Git common-dir root binds exclusively to the owning run without primary-repo or competing-run bleed", flush=True)
 
 
 # ---------------------------------------------------------------------------
-# 2b. runs.worktree_dir alone matches the task worktree when repos.working_path
-#     names an unrelated root.
+# 2b. Terminal and head-incompatible runs never suppress a genuine stall
+#     when current_state.source != "run-step" (Counterexample 1B).
 # ---------------------------------------------------------------------------
-wtdir_home = make_home("worktree-dir-match")
-wtdir_wt = make_repo(wtdir_home / "wt", "fm/wtdir-task", now - 7200)
-unrelated_root = make_repo(wtdir_home / "unrelated", "main", now - 7200)
+pane_home = make_home("pane-worker-terminal-run")
+pane_primary = make_repo(pane_home / "projects/demo", "main", now - 10_000)
+pane_pool = make_repo(pane_home / "pool/demo-base", "main", now - 10_000)
+pane_wt = pane_home / "pool/slot-2/demo"
+pane_wt.parent.mkdir(parents=True, exist_ok=True)
+git(pane_pool, "worktree", "add", "-q", "-b", "fm/pane-task", str(pane_wt), "main")
+git_env_old = {
+    "GIT_AUTHOR_NAME": "Test",
+    "GIT_AUTHOR_EMAIL": "test@example.com",
+    "GIT_COMMITTER_NAME": "Test",
+    "GIT_COMMITTER_EMAIL": "test@example.com",
+    "GIT_AUTHOR_DATE": f"@{now - 7200} +0000",
+    "GIT_COMMITTER_DATE": f"@{now - 7200} +0000",
+}
+(pane_wt / "local.txt").write_text("worker commit\n")
+git(pane_wt, "add", "local.txt", env=git_env_old)
+git(pane_wt, "commit", "-q", "-m", "worker commit", env=git_env_old)
+os.utime(Path(git(pane_wt, "rev-parse", "--absolute-git-dir")) / "logs/HEAD", (now - 7200, now - 7200))
+foreign_sha = "f" * 40
+
 write_task_fixture(
-    wtdir_home,
-    "wtdir-worker",
-    wtdir_wt,
-    wtdir_wt,
-    "fm/wtdir-task",
+    pane_home,
+    "pane-worker",
+    pane_primary,
+    pane_wt,
+    "fm/pane-task",
+    f"working [at={now - 7200}]: editing locally\n",
+    now - 7200,
+    source="pane",
+    state="working",
+)
+init_nm_db(pane_home / "nm/state.sqlite")
+with sqlite3.connect(pane_home / "nm/state.sqlite") as db:
+    db.execute("INSERT INTO repos VALUES ('r-pool', ?)", (str(pane_pool),))
+    db.execute("INSERT INTO repos VALUES ('r-prim', ?)", (str(pane_primary),))
+    # Recently completed head-incompatible run under pooled Git root AND primary root,
+    # plus a head-incompatible running row under primary root while source == 'pane'.
+    db.execute(
+        "INSERT INTO runs VALUES ('run-done-pool', 'r-pool', 'fm/pane-task', ?, ?, ?, 'completed', NULL)",
+        (foreign_sha, foreign_sha, iso(now - 20)),
+    )
+    db.execute(
+        "INSERT INTO step_results VALUES ('sd1', 'run-done-pool', 'ci', 'completed', ?, ?, ?, ?, NULL)",
+        (iso(now - 20), iso(now - 20), iso(now - 10), iso(now - 10)),
+    )
+    db.execute(
+        "INSERT INTO runs VALUES ('run-incompat-prim', 'r-prim', 'fm/pane-task', ?, ?, ?, 'running', NULL)",
+        (foreign_sha, foreign_sha, iso(now - 15)),
+    )
+    db.execute(
+        "INSERT INTO step_results VALUES ('sd2', 'run-incompat-prim', 'review', 'running', ?, ?, NULL, ?, NULL)",
+        (iso(now - 15), iso(now - 15), iso(now - 5)),
+    )
+pane_rep = run_ledger(pane_home, now_epoch=now)
+assert pane_rep["complete"], pane_rep
+assert rows_by_cat(pane_rep, "stalled_worker")["pane-worker"]["overdue"], pane_rep
+print("PASS: terminal and head-incompatible runs cannot suppress a genuine pane-worker stall", flush=True)
+
+
+# ---------------------------------------------------------------------------
+# 2c. Supported branchless task metadata (`branch: null` in snapshot, branch
+#     derived from worktree HEAD `fm/<task-id>`) clears live run false stalls
+#     while rejecting other branches (Finding 2).
+# ---------------------------------------------------------------------------
+branchless_home = make_home("branchless-task")
+branchless_wt = make_repo(branchless_home / "wt", "fm/branchless-worker", now - 7200)
+branchless_head = git(branchless_wt, "rev-parse", "HEAD")
+write_task_fixture(
+    branchless_home,
+    "branchless-worker",
+    branchless_wt,
+    branchless_wt,
+    None,
     f"paused [at={now - 7200}]: waiting on fix round\n",
     now - 7200,
 )
-init_nm_db(wtdir_home / "nm/state.sqlite")
-with sqlite3.connect(wtdir_home / "nm/state.sqlite") as db:
-    db.execute("INSERT INTO repos VALUES ('r-unrelated', ?)", (str(unrelated_root),))
+init_nm_db(branchless_home / "nm/state.sqlite")
+with sqlite3.connect(branchless_home / "nm/state.sqlite") as db:
+    db.execute("INSERT INTO repos VALUES ('rb', ?)", (str(branchless_wt),))
     db.execute(
-        "INSERT INTO runs VALUES ('run-wtdir', 'r-unrelated', 'fm/wtdir-task', ?, 'fixing', ?)",
-        (iso(now - 7200), str(wtdir_wt)),
+        "INSERT INTO runs VALUES ('run-bl', 'rb', 'fm/branchless-worker', ?, ?, ?, 'fixing', NULL)",
+        (branchless_head, branchless_head, iso(now - 7200)),
     )
     db.execute(
-        "INSERT INTO step_results VALUES ('sw1', 'run-wtdir', 'review', ?, ?, NULL, ?, NULL)",
-        (iso(now - 7200), iso(now - 5000), iso(now - 25)),
+        "INSERT INTO step_results VALUES ('sbl1', 'run-bl', 'review', 'fixing', ?, ?, NULL, ?, NULL)",
+        (iso(now - 7200), iso(now - 3600), iso(now - 20)),
     )
-wtdir_fresh = run_ledger(wtdir_home, now_epoch=now)
-assert wtdir_fresh["complete"], wtdir_fresh
-assert "wtdir-worker" not in rows_by_cat(wtdir_fresh, "stalled_worker"), wtdir_fresh
+bl_fresh = run_ledger(branchless_home, now_epoch=now)
+assert bl_fresh["complete"], bl_fresh
+assert "branchless-worker" not in rows_by_cat(bl_fresh, "stalled_worker"), bl_fresh
 
-with sqlite3.connect(wtdir_home / "nm/state.sqlite") as db:
-    db.execute("UPDATE runs SET worktree_dir = ? WHERE id = 'run-wtdir'", (str(unrelated_root),))
-wtdir_unmatched = run_ledger(wtdir_home, now_epoch=now)
-assert wtdir_unmatched["complete"], wtdir_unmatched
-assert "wtdir-worker" in rows_by_cat(wtdir_unmatched, "stalled_worker"), wtdir_unmatched
-print("PASS: runs.worktree_dir alone scopes run progress to the task worktree", flush=True)
+with sqlite3.connect(branchless_home / "nm/state.sqlite") as db:
+    db.execute("UPDATE step_results SET last_activity_at = ? WHERE id = 'sbl1'", (iso(now - 7200),))
+    db.execute(
+        "INSERT INTO runs VALUES ('run-bl-other', 'rb', 'fm/other-branch', ?, ?, ?, 'fixing', NULL)",
+        (branchless_head, branchless_head, iso(now - 10)),
+    )
+    db.execute(
+        "INSERT INTO step_results VALUES ('sbl2', 'run-bl-other', 'review', 'fixing', ?, ?, NULL, ?, NULL)",
+        (iso(now - 10), iso(now - 10), iso(now - 5)),
+    )
+bl_stale = run_ledger(branchless_home, now_epoch=now)
+assert "branchless-worker" in rows_by_cat(bl_stale, "stalled_worker"), bl_stale
+print("PASS: branchless task metadata derives the worktree branch and rejects other-branch runs", flush=True)
 
 
 # ---------------------------------------------------------------------------
 # 3. Bounded `no-mistakes axi status` `active_steps` `last_activity` fallback
-#    when current_state.source == "run-step" and local SQLite has no store.
+#    when current_state.source == "run-step" and local SQLite has no store
+#    (including branchless task records).
 # ---------------------------------------------------------------------------
 axi_home = make_home("axi-fallback")
 axi_wt = make_repo(axi_home / "wt", "fm/axi-task", now - 7200)
@@ -374,7 +484,7 @@ write_task_fixture(
     "axi-worker",
     axi_wt,
     axi_wt,
-    "fm/axi-task",
+    None,
     f"paused [at={now - 7200}]: waiting on daemon run\n",
     now - 7200,
 )
@@ -383,7 +493,6 @@ nm_shim = fake / "no-mistakes"
 nm_shim.write_text(
     "#!/usr/bin/env python3\n"
     "import os, sys\n"
-    "from pathlib import Path\n"
     "mode = os.environ.get('FAKE_NM_MODE', 'fresh')\n"
     "if sys.argv[1:3] != ['axi', 'status']:\n"
     "    sys.exit(2)\n"
@@ -431,15 +540,12 @@ print("PASS: bounded axi status active_steps fallback clears live runs, preserve
 
 
 # ---------------------------------------------------------------------------
-# 4. Genuine stall cases & pause-declaration non-masking when a run owns task:
-#    a fresh `paused` line cannot hide a 2h-hung owning run, whereas real
-#    `working` resumption or fresh run activity clears it, and corrupt SQLite
-#    still trips stall while degrading coverage.
+# 4. Pause-declaration non-masking for active, pending/no-step, and corrupt-store
+#    run-step tasks (Finding 3), plus FM_*_OVERRIDE isolation proof (Finding 4).
 # ---------------------------------------------------------------------------
 hung_home = make_home("hung-run-fresh-pause")
 hung_wt = make_repo(hung_home / "wt", "fm/hung-task", now - 7200)
-# Worker was steered and posted a fresh `paused` line 10s ago, while the owning
-# no-mistakes run step has been hung with no activity for 2 hours!
+hung_head = git(hung_wt, "rev-parse", "HEAD")
 write_task_fixture(
     hung_home,
     "hung-worker",
@@ -455,11 +561,11 @@ init_nm_db(hung_home / "nm/state.sqlite")
 with sqlite3.connect(hung_home / "nm/state.sqlite") as db:
     db.execute("INSERT INTO repos VALUES ('r-hung', ?)", (str(hung_wt),))
     db.execute(
-        "INSERT INTO runs VALUES ('run-hung', 'r-hung', 'fm/hung-task', ?, 'fixing', ?)",
-        (iso(now - 7200), str(hung_wt)),
+        "INSERT INTO runs VALUES ('run-hung', 'r-hung', 'fm/hung-task', ?, ?, ?, 'fixing', NULL)",
+        (hung_head, hung_head, iso(now - 7200)),
     )
     db.execute(
-        "INSERT INTO step_results VALUES ('sh1', 'run-hung', 'review', ?, ?, NULL, ?, NULL)",
+        "INSERT INTO step_results VALUES ('sh1', 'run-hung', 'review', 'fixing', ?, ?, NULL, ?, NULL)",
         (iso(now - 7200), iso(now - 7200), iso(now - 7200)),
     )
 
@@ -468,20 +574,42 @@ assert hung_pause_rep["complete"], hung_pause_rep
 hung_pause_row = rows_by_cat(hung_pause_rep, "stalled_worker")["hung-worker"]
 assert hung_pause_row["overdue"] and hung_pause_row["age_seconds"] == 7200, hung_pause_row
 
-# When the worker actually resumes active work (`working`, not `paused`), worker activity counts.
+# Finding 3a: 2h-old `pending` run with NO step_results rows yet + standing pause +
+# unrelated recent `resolved` event touching .status (mtime = now - 5) MUST STILL TRIP!
 status_file = hung_home / "state/hung-worker.status"
+status_file.write_text(
+    f"paused [at={now - 7200}]: waiting on setup\n"
+    f"resolved [at={now - 5}] [key=other-question]: answered unrelated question\n"
+)
+os.utime(status_file, (now - 5, now - 5))
+with sqlite3.connect(hung_home / "nm/state.sqlite") as db:
+    db.execute("DELETE FROM step_results WHERE run_id = 'run-hung'")
+    db.execute("UPDATE runs SET status = 'pending' WHERE id = 'run-hung'")
+pending_rep = run_ledger(hung_home, now_epoch=now)
+assert pending_rep["complete"], pending_rep
+pending_row = rows_by_cat(pending_rep, "stalled_worker")["hung-worker"]
+assert pending_row["overdue"] and pending_row["age_seconds"] == 7200, pending_row
+
+# When the worker actually resumes active work (`working`, not `paused`), worker activity counts.
 status_file.write_text(f"paused [at={now - 7200}]: waiting\nworking [at={now - 10}]: inspecting stuck step\n")
 os.utime(status_file, (now - 10, now - 10))
 resumed_rep = run_ledger(hung_home, now_epoch=now)
 assert "hung-worker" not in rows_by_cat(resumed_rep, "stalled_worker"), resumed_rep
 
-# Corrupt SQLite store with aged worker fails safe: degrades coverage AND still trips stalled_worker.
-status_file.write_text(f"paused [at={now - 7200}]: waiting\n")
-os.utime(status_file, (now - 7200, now - 7200))
+# Finding 3b: Corrupt SQLite store with a RECENT standing pause (mtime = now - 5)
+# degrades coverage AND still trips stalled_worker from 2h-old commit progress!
+status_file.write_text(f"paused [at={now - 5}]: waiting on run\n")
+os.utime(status_file, (now - 5, now - 5))
 (hung_home / "nm/state.sqlite").write_text("corrupt sqlite bytes\n")
 corrupt_rep = run_ledger(hung_home, now_epoch=now)
 assert not corrupt_rep["complete"], corrupt_rep
 assert "no-mistakes run store hung-worker" in rows_by_cat(corrupt_rep, "coverage")["ledger degraded"]["evidence"], corrupt_rep
-assert "hung-worker" in rows_by_cat(corrupt_rep, "stalled_worker"), corrupt_rep
-print("PASS: hung owning runs cannot be masked by fresh paused lines and corrupt stores fail safe", flush=True)
+corrupt_stall = rows_by_cat(corrupt_rep, "stalled_worker")["hung-worker"]
+assert corrupt_stall["overdue"] and corrupt_stall["age_seconds"] == 7200, corrupt_stall
+
+# Finding 4: Verify zero files leaked into any poisoned FM_*_OVERRIDE directory.
+for key in OVERRIDE_KEYS:
+    leaked = list((poison_overrides / key.lower()).iterdir())
+    assert leaked == [], (key, leaked)
+print("PASS: pending/corrupt-store pause non-masking and FM_*_OVERRIDE env isolation hold", flush=True)
 PY
