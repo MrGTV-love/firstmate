@@ -625,7 +625,7 @@ family_for_basename() {
     fm-check-unregister.test.sh|fm-pipeline-spend.test.sh|fm-pr-check-security.test.sh|fm-pr-ready-reconcile.test.sh|\
     fm-pr-merge.test.sh|fm-pr-merge-forges.test.sh|fm-pr-merge-checks.test.sh|\
     fm-pr-reviewers.test.sh|fm-pr-state.test.sh|\
-    fm-review-diff.test.sh|fm-review-record.test.sh|fm-teardown.test.sh|fm-teardown-pool.test.sh|fm-teardown-pool-nested.test.sh|\
+    fm-review-diff.test.sh|fm-review-record.test.sh|fm-review-record-zhipu.test.sh|fm-teardown.test.sh|fm-teardown-pool.test.sh|fm-teardown-pool-nested.test.sh|\
     fm-teardown-cleanup.test.sh|fm-teardown-docker.test.sh|fm-teardown-retained.test.sh|fm-teardown-closeout.test.sh|fm-teardown-copy-closeout.test.sh|fm-teardown-by-path.test.sh|fm-teardown-by-path-edge.test.sh|fm-teardown-by-path-audit.test.sh|\
     fm-teardown-real-treehouse.test.sh|fm-idle-session-reap.test.sh|fm-open-loops.test.sh|\
     fm-open-loops-episodes.test.sh|fm-open-loops-steer-result.test.sh|fm-x-mode.test.sh)
@@ -1242,6 +1242,7 @@ tests/fm-retired-persistent-cd-guard.test.sh 3705
 tests/fm-retired-spawn-brief-out-of-scope.test.sh 10690
 tests/fm-review-agent-select.test.sh 7599
 tests/fm-review-record.test.sh 7000
+tests/fm-review-record-zhipu.test.sh 3000
 tests/fm-rovo-harness.test.sh 22027
 tests/fm-rovo-signals-live-e2e.test.sh 1068
 tests/fm-scratch-leaks.test.sh 17953
