@@ -715,48 +715,77 @@ class Collector:
         database = resolved_root / "state.sqlite"
         if not database.exists():
             return False, None, None
-        # A read-only open cannot create a WAL store's -shm, so a store with neither side file
-        # (all committed pages in the main file) is read as immutable.
-        no_side_files = not any(Path(str(database) + side).exists() for side in ("-wal", "-shm"))
-        uri = database.as_uri() + ("?mode=ro&immutable=1" if no_side_files else "?mode=ro")
-        # measured: value=2 date=2026-11-30 host=Mac-Studio.local margin=42.6x (10 live state.sqlite mode=ro schema and repos reads: p50 0.426 ms, slowest 47.0 ms)
-        with sqlite3.connect(uri, uri=True, timeout=2) as db:
-            db.row_factory = sqlite3.Row
-            step_cols = {c[1] for c in db.execute("PRAGMA table_info(step_results)")}
-            fields = [k for k in ("started_at", "round_started_at", "completed_at", "last_activity_at") if k in step_cols]
-            if not fields:
-                raise ValueError("pipeline step progress fields unavailable")
-            step = next((name for name in ("step", "step_name", "name") if name in step_cols), None)
-            has_log_path = "log_path" in step_cols
-            has_step_status = "status" in step_cols
-            selected = (fields + ([step] if step else []) + (["log_path"] if has_log_path else [])
-                        + (["status AS step_status"] if has_step_status else []))
-            run_cols = {c[1] for c in db.execute("PRAGMA table_info(runs)")}
-            has_run_status = "status" in run_cols
-            has_head_sha = "head_sha" in run_cols
-            has_submitted_head = "submitted_head_sha" in run_cols
-            if has_head_sha or run_step or not has_meta_branch:
-                repo_roots = self.worktree_repo_roots(worktree) if worktree else []
+        worktree_roots = self.worktree_repo_roots(worktree) if worktree else []
+        sidecars = tuple(Path(str(database) + side) for side in ("-wal", "-shm", "-journal"))
+
+        def store_sig():
+            st = database.stat()
+            with database.open("rb") as fh:
+                hdr = fh.read(100)
+            return (st.st_ino, st.st_mtime_ns, st.st_size, hdr)
+
+        def query_store(uri):
+            # measured: value=2 date=2026-11-30 host=Mac-Studio.local margin=42.6x (10 live state.sqlite mode=ro schema and repos reads: p50 0.426 ms, slowest 47.0 ms)
+            with sqlite3.connect(uri, uri=True, timeout=2) as db:
+                db.row_factory = sqlite3.Row
+                step_cols = {c[1] for c in db.execute("PRAGMA table_info(step_results)")}
+                fields = [k for k in ("started_at", "round_started_at", "completed_at", "last_activity_at") if k in step_cols]
+                if not fields:
+                    raise ValueError("pipeline step progress fields unavailable")
+                step = next((name for name in ("step", "step_name", "name") if name in step_cols), None)
+                has_log_path = "log_path" in step_cols
+                has_step_status = "status" in step_cols
+                selected = (fields + ([step] if step else []) + (["log_path"] if has_log_path else [])
+                            + (["status AS step_status"] if has_step_status else []))
+                run_cols = {c[1] for c in db.execute("PRAGMA table_info(runs)")}
+                has_run_status = "status" in run_cols
+                has_head_sha = "head_sha" in run_cols
+                has_submitted_head = "submitted_head_sha" in run_cols
+                repo_roots = worktree_roots if (has_head_sha or run_step or not has_meta_branch) else (
+                    [project_root] if project_root else [])
+                registered = {str(Path(path).resolve()) for (path,) in db.execute("SELECT working_path FROM repos")
+                              if isinstance(path, str) and path}
+                target_repo = next((root for root in repo_roots if root in registered), None)
+                if target_repo is None:
+                    return None
+                query = ("SELECT repos.working_path, runs.created_at, runs.id AS run_id, "
+                         + ("runs.status AS run_status, " if has_run_status else "")
+                         + ("runs.head_sha AS run_head_sha, " if has_head_sha else "")
+                         + ("runs.submitted_head_sha AS run_submitted_head_sha, " if has_submitted_head else "")
+                         + ", ".join("step_results." + f for f in selected)
+                         + " FROM runs JOIN repos ON runs.repo_id = repos.id"
+                         " LEFT JOIN step_results ON step_results.run_id = runs.id"
+                         " WHERE runs.branch = ?")
+                grouped = {}
+                for row in db.execute(query, (branch,)):
+                    if not row["working_path"] or str(Path(row["working_path"]).resolve()) != target_repo:
+                        continue
+                    grouped.setdefault(row["run_id"], []).append(row)
+                return (fields, step, has_log_path, has_step_status,
+                        has_run_status, has_head_sha, has_submitted_head, grouped)
+
+        ro_uri = database.as_uri() + "?mode=ro"
+        try:
+            loaded = query_store(ro_uri)
+        except sqlite3.OperationalError as exc:
+            msg = str(exc).lower()
+            if "unable to open database file" not in msg and "readonly database" not in msg:
+                raise
+            before_sig = store_sig()
+            if any(p.exists() for p in sidecars):
+                loaded = query_store(ro_uri)
             else:
-                repo_roots = [project_root] if project_root else []
-            registered = {str(Path(path).resolve()) for (path,) in db.execute("SELECT working_path FROM repos")
-                          if isinstance(path, str) and path}
-            target_repo = next((root for root in repo_roots if root in registered), None)
-            if target_repo is None:
-                return True, None, None
-            query = ("SELECT repos.working_path, runs.created_at, runs.id AS run_id, "
-                     + ("runs.status AS run_status, " if has_run_status else "")
-                     + ("runs.head_sha AS run_head_sha, " if has_head_sha else "")
-                     + ("runs.submitted_head_sha AS run_submitted_head_sha, " if has_submitted_head else "")
-                     + ", ".join("step_results." + f for f in selected)
-                     + " FROM runs JOIN repos ON runs.repo_id = repos.id"
-                     " LEFT JOIN step_results ON step_results.run_id = runs.id"
-                     " WHERE runs.branch = ?")
-            grouped = {}
-            for row in db.execute(query, (branch,)):
-                if not row["working_path"] or str(Path(row["working_path"]).resolve()) != target_repo:
-                    continue
-                grouped.setdefault(row["run_id"], []).append(row)
+                loaded = query_store(database.as_uri() + "?mode=ro&immutable=1")
+                if any(p.exists() for p in sidecars) or store_sig() != before_sig:
+                    try:
+                        loaded = query_store(ro_uri)
+                    except sqlite3.OperationalError as retry_exc:
+                        raise sqlite3.OperationalError(
+                            "pipeline store changed during sidecar-less read") from retry_exc
+        if loaded is None:
+            return True, None, None
+        (fields, step, has_log_path, has_step_status,
+         has_run_status, has_head_sha, has_submitted_head, grouped) = loaded
         if not grouped:
             return True, None, None
 

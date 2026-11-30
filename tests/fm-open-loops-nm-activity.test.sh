@@ -190,64 +190,37 @@ for key in OVERRIDE_KEYS:
     os.environ[key] = str(sub)
 
 
-# ---------------------------------------------------------------------------
-# 1. Production wall-clock collection lag: last_activity_at written AFTER
-#    Collector.now (during slow snapshot/forge reads) counts as live progress,
-#    while genuinely future clock-skew timestamps still reject and trip stall.
-# ---------------------------------------------------------------------------
+# 1. Production wall-clock collection lag: last_activity_at written after Collector.now counts, future skew rejects.
 lag_home = make_home("wallclock-lag")
 t0 = int(time.time())
 lag_wt = make_repo(lag_home / "wt", "fm/lag-fix", t0 - 7200)
 lag_head = git(lag_wt, "rev-parse", "HEAD")
-write_task_fixture(
-    lag_home,
-    "lag-worker",
-    lag_wt,
-    lag_wt,
-    "fm/lag-fix",
-    f"paused [at={t0 - 7200}]: waiting on no-mistakes review fix round\n",
-    t0 - 7200,
-)
+write_task_fixture(lag_home, "lag-worker", lag_wt, lag_wt, "fm/lag-fix",
+                   f"paused [at={t0 - 7200}]: waiting on no-mistakes review fix round\n", t0 - 7200)
 init_nm_db(lag_home / "nm/state.sqlite")
 with sqlite3.connect(lag_home / "nm/state.sqlite") as db:
     db.execute("INSERT INTO repos VALUES ('r1', ?)", (str(lag_wt),))
-    db.execute(
-        "INSERT INTO runs VALUES ('run-lag', 'r1', 'fm/lag-fix', ?, ?, ?, 'fixing', NULL)",
-        (lag_head, lag_head, iso(t0 - 7200)),
-    )
-    db.execute(
-        "INSERT INTO step_results VALUES ('s1', 'run-lag', 'review', 'fixing', ?, ?, NULL, ?, NULL)",
-        (iso(t0 - 7200), iso(t0 - 5400), iso(t0 - 7200)),
-    )
+    db.execute("INSERT INTO runs VALUES ('run-lag', 'r1', 'fm/lag-fix', ?, ?, ?, 'fixing', NULL)",
+               (lag_head, lag_head, iso(t0 - 7200)))
+    db.execute("INSERT INTO step_results VALUES ('s1', 'run-lag', 'review', 'fixing', ?, ?, NULL, ?, NULL)",
+               (iso(t0 - 7200), iso(t0 - 5400), iso(t0 - 7200)))
 
 (lag_home / "snapshot_hook.py").write_text(
-    "time.sleep(2.1)\n"
-    "now_live = int(time.time())\n"
+    "time.sleep(2.1)\nnow_live = int(time.time())\n"
     "with sqlite3.connect(home / 'nm/state.sqlite') as db:\n"
     "    db.execute('UPDATE step_results SET last_activity_at = ? WHERE id = ?',\n"
     "               (dt.datetime.fromtimestamp(now_live, dt.timezone.utc).isoformat(), 's1'))\n"
 )
 lag_report = run_ledger(lag_home, now_epoch=None)
-assert lag_report["complete"], lag_report
-assert "lag-worker" not in rows_by_cat(lag_report, "stalled_worker"), lag_report
-
+assert lag_report["complete"] and "lag-worker" not in rows_by_cat(lag_report, "stalled_worker"), lag_report
 (lag_home / "snapshot_hook.py").unlink()
 with sqlite3.connect(lag_home / "nm/state.sqlite") as db:
-    db.execute(
-        "UPDATE step_results SET last_activity_at = ? WHERE id = 's1'",
-        (iso(int(time.time()) + 7200),),
-    )
+    db.execute("UPDATE step_results SET last_activity_at = ? WHERE id = 's1'", (iso(int(time.time()) + 7200),))
 skew_report = run_ledger(lag_home, now_epoch=None)
-assert skew_report["complete"], skew_report
-assert "lag-worker" in rows_by_cat(skew_report, "stalled_worker"), skew_report
+assert skew_report["complete"] and "lag-worker" in rows_by_cat(skew_report, "stalled_worker"), skew_report
 print("PASS: live step_results.last_activity_at written during collection clears stall while future skew still trips", flush=True)
 
-
-# ---------------------------------------------------------------------------
-# 2. Pinned clock: step_results.last_activity_at, uncompleted step-log mtime
-#    fallback (both <NM_HOME>/logs and step_results.log_path), and pooled
-#    linked-worktree shared Git common-dir matching without cross-root widening.
-# ---------------------------------------------------------------------------
+# 2. Pinned clock: step_results.last_activity_at, step-log mtime fallback, and shared Git common-dir matching.
 now = 1_800_000_000
 pool_home = make_home("pooled-store")
 primary_checkout = make_repo(pool_home / "projects/demo", "main", now - 10_000)
@@ -837,25 +810,94 @@ assert not err_rep["complete"], err_rep
 assert "no-mistakes axi status axi-worker" in rows_by_cat(err_rep, "coverage")["ledger degraded"]["evidence"], err_rep
 assert "axi-worker" in rows_by_cat(err_rep, "stalled_worker"), err_rep
 nm_shim.unlink()
-# A WAL-mode store left with no -wal/-shm side files (as `no-mistakes axi status` creates it) stays readable.
+# 3b. WAL sidecar transitions: (c) quiescent read-only sidecar-less store, (d) pre-existing -wal writer,
+#     (a) writer starting -wal with fresh activity during git lookup, and (b) writer starting -wal to mark
+#     a pane-sourced ship's run completed during git lookup.
 axi_db = axi_home / "nm/state.sqlite"
 init_nm_db(axi_db)
 axi_head = git(axi_wt, "rev-parse", "HEAD")
-with sqlite3.connect(axi_db) as db:
-    db.execute("PRAGMA journal_mode=WAL")
-    db.execute("INSERT INTO repos VALUES ('r-axi', ?)", (str(axi_wt),))
-    db.execute("INSERT INTO runs VALUES ('run-axi', 'r-axi', 'fm/axi-task', ?, ?, ?, 'fixing', NULL)",
-               (axi_head, axi_head, iso(now - 7200)))
-    db.execute("INSERT INTO step_results VALUES ('sa1', 'run-axi', 'review', 'fixing', ?, ?, NULL, ?, NULL)",
-               (iso(now - 7200), iso(now - 7200), iso(now - 15)))
-db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-db.close()
-for side in ("-wal", "-shm"):
-    Path(str(axi_db) + side).unlink(missing_ok=True)
-wal_rep = run_ledger(axi_home, now_epoch=now)
-assert wal_rep["complete"], wal_rep
-assert "axi-worker" not in rows_by_cat(wal_rep, "stalled_worker"), wal_rep
-print("PASS: bounded axi status active_steps fallback clears live runs, preserves hung evidence stability, and fails safe on errors", flush=True)
+
+
+def reset_sidecarless_wal(run_status, act_epoch):
+    with sqlite3.connect(axi_db) as db:
+        db.execute("PRAGMA journal_mode=WAL")
+        db.execute("DELETE FROM step_results")
+        db.execute("DELETE FROM runs")
+        db.execute("DELETE FROM repos")
+        db.execute("INSERT INTO repos VALUES ('r-axi', ?)", (str(axi_wt),))
+        db.execute("INSERT INTO runs VALUES ('run-axi', 'r-axi', 'fm/axi-task', ?, ?, ?, ?, NULL)",
+                   (axi_head, axi_head, iso(now - 7200), run_status))
+        db.execute("INSERT INTO step_results VALUES ('sa1', 'run-axi', 'review', 'fixing', ?, ?, NULL, ?, NULL)",
+                   (iso(now - 7200), iso(now - 7200), iso(act_epoch)))
+    db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    db.close()
+    for side in ("-wal", "-shm"):
+        Path(str(axi_db) + side).unlink(missing_ok=True)
+
+
+# (c) Quiescent sidecar-less WAL store in a read-only directory.
+reset_sidecarless_wal("fixing", now - 15)
+axi_db.chmod(0o444)
+axi_db.parent.chmod(0o555)
+try:
+    wal_ro = run_ledger(axi_home, now_epoch=now)
+finally:
+    axi_db.parent.chmod(0o755)
+    axi_db.chmod(0o644)
+assert wal_ro["complete"] and "axi-worker" not in rows_by_cat(wal_ro, "stalled_worker"), wal_ro
+
+# (d) Writer whose -wal already exists with fresh activity only in -wal.
+reset_sidecarless_wal("fixing", now - 7200)
+writer_conn = sqlite3.connect(axi_db, isolation_level=None)
+writer_conn.execute("PRAGMA wal_autocheckpoint=0")
+writer_conn.execute("UPDATE step_results SET last_activity_at = ? WHERE id = 'sa1'", (iso(now - 5),))
+assert Path(str(axi_db) + "-wal").exists()
+wal_existing = run_ledger(axi_home, now_epoch=now)
+writer_conn.close()
+assert wal_existing["complete"] and "axi-worker" not in rows_by_cat(wal_existing, "stalled_worker"), wal_existing
+
+# (a) & (b) Concurrent writer starting -wal during the ledger's worktree git lookup.
+real_git = shutil.which("git")
+git_shim = fake / "git"
+git_shim.write_text(
+    "#!/usr/bin/env python3\n"
+    "import os, subprocess, sys, time\n"
+    "sql = os.environ.get('WAL_TRIGGER_SQL')\n"
+    "marker = os.environ.get('WAL_TRIGGER_ONCE', '')\n"
+    "if sql and '--show-toplevel' in sys.argv and marker and not os.path.exists(marker):\n"
+    "    open(marker, 'w').close()\n"
+    "    subprocess.Popen([sys.executable, '-c',\n"
+    "        'import os, sqlite3, time; c = sqlite3.connect(os.environ[\"WAL_DB\"], isolation_level=None); '\n"
+    "        'c.execute(\"PRAGMA wal_autocheckpoint=0\"); c.execute(os.environ[\"WAL_TRIGGER_SQL\"]); '\n"
+    "        'open(os.environ[\"WAL_READY\"], \"w\").close(); time.sleep(0.8); c.close()'],\n"
+    "        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n"
+    "    while not os.path.exists(os.environ['WAL_READY']):\n"
+    "        time.sleep(0.005)\n"
+    f"os.execv({real_git!r}, [{real_git!r}, *sys.argv[1:]])\n"
+)
+git_shim.chmod(0o755)
+
+reset_sidecarless_wal("fixing", now - 7200)
+once_a, ready_a = axi_home / "once-a", axi_home / "ready-a"
+race_a = run_ledger(axi_home, now_epoch=now, extra_env={
+    "WAL_DB": str(axi_db), "WAL_TRIGGER_ONCE": str(once_a), "WAL_READY": str(ready_a),
+    "WAL_TRIGGER_SQL": f"UPDATE step_results SET last_activity_at = '{iso(now - 5)}' WHERE id = 'sa1'",
+})
+assert race_a["complete"] and "axi-worker" not in rows_by_cat(race_a, "stalled_worker"), race_a
+time.sleep(1.6)
+
+write_task_fixture(axi_home, "axi-worker", axi_wt, axi_wt, None,
+                   f"working [at={now - 7200}]: pane ship\n", now - 7200, source="pane")
+reset_sidecarless_wal("fixing", now - 10)
+once_b, ready_b = axi_home / "once-b", axi_home / "ready-b"
+race_b = run_ledger(axi_home, now_epoch=now, extra_env={
+    "WAL_DB": str(axi_db), "WAL_TRIGGER_ONCE": str(once_b), "WAL_READY": str(ready_b),
+    "WAL_TRIGGER_SQL": "UPDATE runs SET status = 'completed' WHERE id = 'run-axi'",
+})
+assert race_b["complete"] and rows_by_cat(race_b, "stalled_worker")["axi-worker"]["age_seconds"] == 7200, race_b
+git_shim.unlink()
+time.sleep(1.6)
+print("PASS: bounded axi status fallback and concurrent WAL sidecar transitions hold", flush=True)
 
 
 # ---------------------------------------------------------------------------
