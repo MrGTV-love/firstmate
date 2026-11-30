@@ -680,16 +680,15 @@ test_captain_word_refused_while_away() {
       expect_code 2 "$rc" "captain-word must refuse under an away record"
       assert_grep "away-posture record $case_dir/state/.afk-contract exists" "$case_dir/out" "away refusal names the record"
       assert_grep 'the captain must give the merge word after return' "$case_dir/out" "away refusal names the return"
-      expected_hint="FM_HOME=$case_dir/home FM_STATE_OVERRIDE=$case_dir/state $return_bin"
-      assert_grep "$expected_hint" "$case_dir/out" "away refusal binds exact FM_HOME, FM_STATE_OVERRIDE, and resolved return script"
+      expected_hint="env -u FM_ROOT_OVERRIDE -u FM_DATA_OVERRIDE -u FM_CONFIG_OVERRIDE FM_HOME=$case_dir/home FM_STATE_OVERRIDE=$case_dir/state $return_bin"
+      assert_grep "$expected_hint" "$case_dir/out" "away refusal binds exact env scrubs, FM_HOME, FM_STATE_OVERRIDE, and resolved return script"
       mkdir -p "$case_dir/home/state"
       FM_HOME="$case_dir/home" FM_STATE_OVERRIDE="$case_dir/home/state" "$ROOT/bin/fm-afk-contract.sh" enter --words 'merge PR 9 when green' >/dev/null
       rc=0
-      (cd "$case_dir" && env -u FM_STATE_OVERRIDE FM_HOME="$case_dir/home" "$ROOT/bin/fm-review-record.py" captain-word --pr "$url" --head "$head" --words 'merge PR 9 when green') \
+      (cd "$case_dir" && env -u FM_STATE_OVERRIDE -u FM_DATA_OVERRIDE -u FM_CONFIG_OVERRIDE -u FM_ROOT_OVERRIDE FM_HOME="$case_dir/home" "$ROOT/bin/fm-review-record.py" captain-word --pr "$url" --head "$head" --words 'merge PR 9 when green') \
         > "$case_dir/out-no-override" 2>&1 || rc=$?
-      expect_code 2 "$rc" "captain-word without FM_STATE_OVERRIDE must refuse under an away record"
-      assert_grep "FM_HOME=$case_dir/home $return_bin" "$case_dir/out-no-override" "away refusal without override binds FM_HOME and resolved return script"
-      ! grep -q 'FM_STATE_OVERRIDE=' "$case_dir/out-no-override" || fail "away refusal without override must not invent FM_STATE_OVERRIDE"
+      expect_code 2 "$rc" "captain-word without overrides must refuse under an away record"
+      assert_grep "env -u FM_ROOT_OVERRIDE -u FM_STATE_OVERRIDE -u FM_DATA_OVERRIDE -u FM_CONFIG_OVERRIDE FM_HOME=$case_dir/home $return_bin" "$case_dir/out-no-override" "away refusal without override scrubs all overrides and binds FM_HOME"
       [ ! -e "$case_dir/state/review-records.jsonl" ] || fail "an away refusal must not append a captain-word"
     else
       expect_code 0 "$rc" "captain-word must record under posture $posture: $(cat "$case_dir/out")"
