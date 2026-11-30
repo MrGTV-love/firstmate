@@ -663,9 +663,10 @@ test_gitlab_and_forgejo_missing_review_record_refuse() {
 }
 
 test_captain_word_refused_while_away() {
-  local case_dir head url rc posture
+  local case_dir head url rc posture return_bin expected_hint
   head=1111111111111111111111111111111111111111
   url=https://github.com/example/repo/pull/9
+  return_bin="$(cd "$ROOT/bin" && pwd -P)/fm-afk-return.sh"
   for posture in away quiet none; do
     case_dir=$(make_case "captain-word-$posture")
     case "$posture" in
@@ -679,7 +680,16 @@ test_captain_word_refused_while_away() {
       expect_code 2 "$rc" "captain-word must refuse under an away record"
       assert_grep "away-posture record $case_dir/state/.afk-contract exists" "$case_dir/out" "away refusal names the record"
       assert_grep 'the captain must give the merge word after return' "$case_dir/out" "away refusal names the return"
-      assert_grep 'bin/fm-afk-return.sh' "$case_dir/out" "away refusal names the recovery command"
+      expected_hint="FM_HOME=$case_dir/home FM_STATE_OVERRIDE=$case_dir/state $return_bin"
+      assert_grep "$expected_hint" "$case_dir/out" "away refusal binds exact FM_HOME, FM_STATE_OVERRIDE, and resolved return script"
+      mkdir -p "$case_dir/home/state"
+      FM_HOME="$case_dir/home" FM_STATE_OVERRIDE="$case_dir/home/state" "$ROOT/bin/fm-afk-contract.sh" enter --words 'merge PR 9 when green' >/dev/null
+      rc=0
+      (cd "$case_dir" && env -u FM_STATE_OVERRIDE FM_HOME="$case_dir/home" "$ROOT/bin/fm-review-record.py" captain-word --pr "$url" --head "$head" --words 'merge PR 9 when green') \
+        > "$case_dir/out-no-override" 2>&1 || rc=$?
+      expect_code 2 "$rc" "captain-word without FM_STATE_OVERRIDE must refuse under an away record"
+      assert_grep "FM_HOME=$case_dir/home $return_bin" "$case_dir/out-no-override" "away refusal without override binds FM_HOME and resolved return script"
+      ! grep -q 'FM_STATE_OVERRIDE=' "$case_dir/out-no-override" || fail "away refusal without override must not invent FM_STATE_OVERRIDE"
       [ ! -e "$case_dir/state/review-records.jsonl" ] || fail "an away refusal must not append a captain-word"
     else
       expect_code 0 "$rc" "captain-word must record under posture $posture: $(cat "$case_dir/out")"

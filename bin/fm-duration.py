@@ -30,9 +30,10 @@ stop is INACTIVITY_SECONDS without output or cumulative process-tree CPU growth
 (plus opt-in --max-silent-seconds when positive).
 It has no absolute wall-clock bound and writes no timing or backlog records.
 With --max-silent-seconds N (or FM_DURATION_MAX_SILENT_SECS > 0; default 0, off),
-run and keep-going also stop the process group with exit 124 when COMMAND emits
-no stdout or stderr bytes for N seconds, even if CPU ticks or telemetry is
-blind.
+run and keep-going also initiate SIGTERM (begin_stop) when COMMAND emits no
+stdout or stderr bytes for N seconds, even if CPU ticks or telemetry is blind;
+once stopping begins, the existing no_progress/absolute cleanup contract alone
+governs SIGKILL so productive cleanup is never killed early.
 Each nested runner keeps its own bound, so a hung inner read is stopped by its
 own owner and an outer owner sees an inner sampler's CPU only until then.
 Process-tree CPU comes from a readable FM_PROC_ROOT_OVERRIDE or /proc
@@ -344,6 +345,7 @@ import stat
 import struct
 import subprocess
 import sys
+import threading
 import time
 import tempfile
 import uuid
@@ -1867,9 +1869,23 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
             sink.flush()
             output_bytes += len(chunk)
         return len(chunk)
+
+    def drain_pipes():
+        for _ in range(64):
+            if not streams.get_map():
+                break
+            ready = streams.select(0)
+            if not ready:
+                break
+            for item, _ in ready:
+                if not relay(item.fileobj, item.data, 65536):
+                    streams.unregister(item.fileobj)
+
     previous_cpu, previous_bytes = -1, -1
     next_cpu_sample = started
     observed_cpu = {}
+    sampler_thread = None
+    sampler_state = None
     cpu_window = collections.deque()  # (time, tree CPU) samples inside the idle-floor window
     window_gain = 0.0
     # A blind sample is neither idle time nor progress (run only, before a stop): the interval it ends does not
@@ -1889,36 +1905,68 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
         cadence = min(cadence, max_silent / 4)
     try:
         while child.poll() is None:
+            wait_slice = cadence
+            if max_silent > 0 and not stopping_since:
+                wait_slice = max(0.01, min(cadence, max(0.0, last_output + max_silent - time.monotonic())))
             if not streams.get_map():
                 with contextlib.suppress(subprocess.TimeoutExpired):
-                    child.wait(cadence)  # observation cadence, not a deadline
-            for ready, _ in streams.select(cadence) if streams.get_map() else ():
+                    child.wait(wait_slice)  # observation cadence, not a deadline
+            for ready, _ in streams.select(wait_slice) if streams.get_map() else ():
                 if not relay(ready.fileobj, ready.data, 65536):
                     streams.unregister(ready.fileobj)
             elapsed = time.monotonic() - started
             cpu = max(0, previous_cpu)
             runnable = cpu_progress = False
             if child.poll() is None and time.monotonic() >= next_cpu_sample:
-                sample, runnable = tree_cpu(child.pid, observed_cpu)
-                cpu = cpu if sample is None else sample
-                blind = sample is None  # Missing evidence cannot prove a stall.
-                if blind and not warned_blind:
-                    warned_blind = True
-                    warn_blind_telemetry()
-                sampled_at = time.monotonic()
-                if blind and inactivity is None:
-                    if not stopping_since:
-                        last_progress = min(sampled_at, last_progress + (sampled_at - last_sampled))  # pause the clock
-                    cpu_window.clear()
-                last_sampled = sampled_at
-                if sample is not None:
-                    cpu_window.append((sampled_at, sample))
-                    while cpu_window[0][0] < sampled_at - IDLE_CPU_WINDOW_SECS:
-                        cpu_window.popleft()
-                    window_gain = sample - cpu_window[0][1]
-                    # keep-going keeps any growth as progress; run requires CPU above the idle floor.
-                    cpu_progress = sample > previous_cpu if inactivity is not None else window_gain > IDLE_CPU_FLOOR_SECS
+                sample = None
+                sampled_ok = False
+                if max_silent <= 0:
+                    sample, runnable = tree_cpu(child.pid, observed_cpu)
+                    sampled_ok = True
+                else:
+                    if sampler_thread is None:
+                        state = {'observed': dict(observed_cpu), 'result': None, 'error': None}
+                        def sample_worker(target_pid=child.pid, target_state=state):
+                            try:
+                                target_state['result'] = tree_cpu(target_pid, target_state['observed'])
+                            except Exception as exc:
+                                target_state['error'] = exc
+                        sampler_state = state
+                        sampler_thread = threading.Thread(target=sample_worker, daemon=True)
+                        sampler_thread.start()
+                    wait_budget = max(0.01, min(cadence, max(0.0, last_output + max_silent - time.monotonic())))
+                    sampler_thread.join(timeout=wait_budget)
+                    if not sampler_thread.is_alive():
+                        done_state = sampler_state
+                        sampler_thread = None
+                        sampler_state = None
+                        if done_state['error'] is not None:
+                            raise done_state['error']
+                        observed_cpu = done_state['observed']
+                        sample, runnable = done_state['result']
+                        sampled_ok = True
+                if sampled_ok:
+                    cpu = cpu if sample is None else sample
+                    blind = sample is None  # Missing evidence cannot prove a stall.
+                    if blind and not warned_blind:
+                        warned_blind = True
+                        warn_blind_telemetry()
+                    sampled_at = time.monotonic()
+                    if blind and inactivity is None:
+                        if not stopping_since:
+                            last_progress = min(sampled_at, last_progress + (sampled_at - last_sampled))  # pause the clock
+                        cpu_window.clear()
+                    last_sampled = sampled_at
+                    if sample is not None:
+                        cpu_window.append((sampled_at, sample))
+                        while cpu_window[0][0] < sampled_at - IDLE_CPU_WINDOW_SECS:
+                            cpu_window.popleft()
+                        window_gain = sample - cpu_window[0][1]
+                        # keep-going keeps any growth as progress; run requires CPU above the idle floor.
+                        cpu_progress = sample > previous_cpu if inactivity is not None else window_gain > IDLE_CPU_FLOOR_SECS
                 next_cpu_sample = time.monotonic() + cadence  # Observation, not a deadline.
+            # Drain bytes emitted during CPU sampling before reading `now` and evaluating silence.
+            drain_pipes()
             now = time.monotonic()
             if output_bytes > previous_bytes:
                 last_output = now
@@ -1929,11 +1977,7 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
                     next_progress_report = now + PROGRESS_REPORT_AFTER
                 previous_cpu, previous_bytes = max(previous_cpu, cpu), output_bytes
             if child.poll() is None and stopping_since:
-                if not killed and (
-                    now - stopping_since[0] >= absolute
-                    or now - max(last_progress, stopping_since[0]) >= no_progress
-                    or (max_silent > 0 and now - max(last_output, stopping_since[0]) >= max_silent)
-                ):
+                if not killed and (now - stopping_since[0] >= absolute or now - max(last_progress, stopping_since[0]) >= no_progress):
                     killed = True  # once: a repeat on a group that is still exiting is EPERM on Darwin
                     signal_group(child, signal.SIGKILL)  # the cleanup stalled or outlived the absolute limit
             elif child.poll() is None:

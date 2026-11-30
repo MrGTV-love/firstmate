@@ -348,11 +348,20 @@ def state_dir(home):
     return state
 
 
+def return_hint(state):
+    parts = [f"FM_HOME={shlex.quote(os.environ.get('FM_HOME', '') or str(state.parent))}"]
+    override = os.environ.get("FM_STATE_OVERRIDE")
+    if override:
+        parts.append(f"FM_STATE_OVERRIDE={shlex.quote(override)}")
+    parts.append(shlex.quote(str(BIN / "fm-afk-return.sh")))
+    return " ".join(parts)
+
+
 def refuse_away(state):
     result = subprocess.run(["bash", "-c", '. "$1/fm-afk-contract.sh" || exit 2; fm_afk_contract_away_present "$2" || exit 1',
                              "fm-review-record", str(BIN), str(state)], capture_output=True, text=True, check=False)
     if result.returncode == 0:
-        raise RecordError(f"captain-word refused: the away-posture record {state / '.afk-contract'} exists, so the captain is away and away words are never captain words; the captain must give the merge word after return; if already back on deck, run bin/fm-afk-return.sh first")
+        raise RecordError(f"captain-word refused: the away-posture record {state / '.afk-contract'} exists, so the captain is away and away words are never captain words; the captain must give the merge word after return; if already back on deck, run {return_hint(state)} first")
     if result.returncode != 1:
         raise RecordError(f"captain-word refused: the away-posture record under {state} could not be read")
 
