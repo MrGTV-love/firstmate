@@ -71,8 +71,8 @@ rows an ancestor of reviewed_head) or carries across a clean same-tree rewrite o
 base merge via carry_over_refusal when no external review names H. A newer run
 whose review step was overridden is never skipped past: no older run at its
 reviewed_head is credited, and one at H stops the search. If any certified run for the PR/branch answered protected_class='yes'
-for H's tree or the selected run's reviewed_tree (a later no never clears an
-earlier yes) and no valid captain-word at H applies, verify fails with
+for H's tree, the selected run's reviewed_tree, or the tree of a carried review's
+head (a later no never clears an earlier yes) and no valid captain-word at H applies, verify fails with
 error.kind='not-qualified' and error.code='protected_class' so callers hold
 without dispatching external reads.
 If widens_guard='yes', served_model is empty or of unknown family or conflicts
@@ -788,7 +788,7 @@ def inspect_nm_reviews(home, pr, head, task, base, rows):
     try:
         db_path = nm_db_path()
         if db_path is None:
-            return "absent", None
+            return "absent", None, {}
         with contextlib.closing(sqlite3.connect(nm_sqlite_uri(db_path), uri=True)) as db:
             run_cols = table_columns(db, "runs")
             ai_cols = table_columns(db, "agent_invocations")
@@ -796,10 +796,7 @@ def inspect_nm_reviews(home, pr, head, task, base, rows):
                 raise sqlite3.OperationalError("no-mistakes database lacks runs or agent_invocations")
             if not (CERT_COLS | {"status", "review_approved_head_sha"} <= run_cols
                     and STEP_COLS <= table_columns(db, "step_results")):
-                return "absent", None
-            live_tree = git_rev_parse_tree(worktree, head)
-            if live_tree is None:
-                return "absent", None
+                return "absent", None, {}
             select_cols = [
                 "id", "reviewed_head", "reviewed_tree", "served_model",
                 "loosens_deny_allow_list", "widens_guard",
@@ -822,8 +819,11 @@ def inspect_nm_reviews(home, pr, head, task, base, rows):
                 cert_at = rec["review_certified_at"]
                 if rec["protected_class"] == "yes" and type(cert_at) is int and cert_at >= 0:
                     protected.setdefault(rec["reviewed_tree"], {"run_id": rec["id"], "reviewed_head": rec["reviewed_head"]})
+            live_tree = git_rev_parse_tree(worktree, head)
+            if live_tree is None:
+                return "absent", None, protected
             if live_tree in protected:
-                return "protected", protected[live_tree]
+                return "protected", protected[live_tree], protected
             overridden_heads = set()
             for rec in candidates:
                 run_id = rec["id"]
@@ -833,7 +833,7 @@ def inspect_nm_reviews(home, pr, head, task, base, rows):
                 ).fetchall()
                 overridden = any(sr[1] not in (None, "") for sr in sr_rows)
                 if overridden and rec["reviewed_head"] == head:
-                    return "absent", None
+                    return "absent", None, protected
                 if rec["reviewed_head"] in overridden_heads:
                     continue
                 if overridden:
@@ -873,7 +873,7 @@ def inspect_nm_reviews(home, pr, head, task, base, rows):
                         continue
                     carried_from = r_head
                 if r_tree in protected:
-                    return "protected", protected[r_tree]
+                    return "protected", protected[r_tree], protected
                 rubric = (
                     rec["loosens_deny_allow_list"],
                     rec["widens_guard"],
@@ -881,12 +881,12 @@ def inspect_nm_reviews(home, pr, head, task, base, rows):
                     rec["protected_class"],
                 )
                 if any(val not in ("yes", "no") for val in rubric):
-                    return "rejected", f"invalid rubric field value in no-mistakes run {run_id} at {r_head}; all four rubric fields must be yes or no"
+                    return "rejected", f"invalid rubric field value in no-mistakes run {run_id} at {r_head}; all four rubric fields must be yes or no", protected
                 if rec["widens_guard"] == "yes":
-                    return "rejected", f"widens_guard is yes in no-mistakes run {run_id} at {r_head}; requires independent review of a cited harm-model reassessment or captain-word"
+                    return "rejected", f"widens_guard is yes in no-mistakes run {run_id} at {r_head}; requires independent review of a cited harm-model reassessment or captain-word", protected
                 s_model, r_family = resolve_served_reader(rec["served_model"], rec.get("served_model_provider"))
                 if not s_model or r_family == "unknown":
-                    return "rejected", f"served model {rec['served_model'] or '(empty)'} has unknown reader family in no-mistakes run {run_id} at {r_head}; obtain an independent known-family review"
+                    return "rejected", f"served model {rec['served_model'] or '(empty)'} has unknown reader family in no-mistakes run {run_id} at {r_head}; obtain an independent known-family review", protected
                 return "qualified", {
                     "run_id": run_id,
                     "reviewed_head": r_head,
@@ -899,13 +899,13 @@ def inspect_nm_reviews(home, pr, head, task, base, rows):
                     "protected_class": rec["protected_class"],
                     "review_certified_at": cert_at,
                     "carried_from": carried_from,
-                }
-            return "absent", None
+                }, protected
+            return "absent", None, protected
     except DatabaseIntegrityError:
-        return "absent", None
+        return "absent", None, {}
     except (UnavailableError, sqlite3.Error, OSError) as exc:
         if any(row["kind"] == "review" for row in rows):
-            return "absent", None
+            return "absent", None, {}
         raise UnavailableError(f"cannot read no-mistakes database: {exc}") from exc
 
 
@@ -921,7 +921,8 @@ def verify(records, rows, head, home, pr, task, base, review_only=False, plan=Fa
              and rows[i]["head"] == read_head and rows[i]["verdict"] == "FAIL"]
     if at_word and not fails:
         return "captain-word", word
-    nm_status, nm_data = ("absent", None) if reviewed is not None else inspect_nm_reviews(home, pr, head, task, base, rows)
+    nm_status, nm_data, nm_protected = (("absent", None, {}) if reviewed is not None
+                                        else inspect_nm_reviews(home, pr, head, task, base, rows))
     nm_carried = nm_data["carried_from"] if nm_status == "qualified" else None
     extra_fails = (
         [i for i in range(start, len(rows)) if rows[i]["kind"] == "review"
@@ -936,6 +937,13 @@ def verify(records, rows, head, home, pr, task, base, review_only=False, plan=Fa
                 if review is not None else "")
 
     def carry():
+        _, meta = task_metadata(home, task)
+        held = nm_protected.get(git_rev_parse_tree(Path(nonempty(meta.get("worktree"), "task worktree")), review["head"]))
+        if held:
+            raise VerificationError(
+                f"protected class is yes in no-mistakes run {held['run_id']} at {held['reviewed_head']}, the tree of carried review head {review['head']}; Main/captain merge authority required",
+                code="protected_class",
+            )
         others = {row["head"] for row in rows if row["kind"] == "review" and row["head"] != review["head"]}
         refusal = carry_over_refusal(home, task, head, review["head"], base, others)
         if refusal:

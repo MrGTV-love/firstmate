@@ -656,6 +656,34 @@ db.execute("INSERT INTO step_results VALUES (?, ?, ?, ?)", ("run-same", "review"
   "$JQ_BIN" -e --arg reviewed "$REVIEWED" '.ok == true and (has("source") | not) and .carried_from == $reviewed and .reader_model == "gpt-5.4"' <<<"$out" >/dev/null \
     || fail "C9 same-family carry must credit the external PASS: $out"
 
+  # A protected_class=yes certification at R still holds after an external PASS at R carries across a clean base merge.
+  case_dir=$(make_carry_case c9-carry-protected)
+  carry_refs "$case_dir"
+  nm="$case_dir/nm"
+  fm_write_meta "$case_dir/home/state/task-x1.meta" \
+    "worktree=$case_dir/wt" "kind=ship" "model=claude-opus-4-6" "branch=fm/fixture" "mode=direct-PR"
+  tree=$(cgit "$case_dir" rev-parse "${REVIEWED}^{tree}")
+  write_calibrated_nm_db "$nm/state.sqlite" "$case_dir/wt" fm/fixture "$URL" '
+db.execute("INSERT INTO repos VALUES (?, ?)", ("r1", wt))
+db.execute("""INSERT INTO runs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+           ("run-prot-r", "r1", branch, pr_url, "failed", 100,
+            params[0], params[0], params[1], "gpt-5.4", "openai",
+            "no", "no", "no", "yes", 1700000700))
+db.execute("INSERT INTO step_results VALUES (?, ?, ?, ?)", ("run-prot-r", "review", "completed", None))
+' "$REVIEWED" "$tree"
+  rc=0
+  out=$(NM_HOME="$nm" FM_HOME="$case_dir/home" "$RECORD" verify --pr "$URL" --head "$REVIEWED" --task task-x1 --base "$TRUNK" --json) || rc=$?
+  expect_code 1 "$rc" "C9 protected run at R must hold at R"
+  "$JQ_BIN" -e '.ok == false and .error.code == "protected_class"' <<<"$out" >/dev/null \
+    || fail "C9 protected run at R must hold at R with code=protected_class: $out"
+  record_review "$case_dir" "$REVIEWED" PASS gpt-5.4 '{"ship":["claude-opus-4-6"]}' >/dev/null || fail "C9 protected carry external PASS record failed"
+  live=$(merge_trunk_into_pr "$case_dir")
+  rc=0
+  out=$(NM_HOME="$nm" FM_HOME="$case_dir/home" "$RECORD" verify --pr "$URL" --head "$live" --task task-x1 --base "$TRUNK" --json) || rc=$?
+  expect_code 1 "$rc" "C9 carried external PASS must not clear a protected yes at R"
+  "$JQ_BIN" -e '.ok == false and .error.kind == "not-qualified" and .error.code == "protected_class" and (.error.message | contains("run-prot-r"))' <<<"$out" >/dev/null \
+    || fail "C9 carried external PASS must hold with code=protected_class naming the protected run: $out"
+
   # A symlinked state.sqlite blocks no direct-PR external review that never needs pipeline credit.
   case_dir=$(make_case c9-symlink-direct claude-opus-4-6)
   nm="$case_dir/nm"
