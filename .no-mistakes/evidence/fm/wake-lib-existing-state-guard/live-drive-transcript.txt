@@ -1,0 +1,54 @@
+== S1 guard=1, sourced, missing home+state ==
+fm-wake-lib: state directory is unavailable: /Users/charlesabrooker/tmp/fm-wake-guard-lab.6QFSlp/gone/state
+  rc=1
+  -> path ABSENT: /Users/charlesabrooker/tmp/fm-wake-guard-lab.6QFSlp/gone/state
+  -> path ABSENT: /Users/charlesabrooker/tmp/fm-wake-guard-lab.6QFSlp/gone
+== S2 guard=1, executed directly, missing state ==
+fm-wake-lib: state directory is unavailable: /Users/charlesabrooker/tmp/fm-wake-guard-lab.6QFSlp/gone2/state
+  rc=1
+  -> path ABSENT: /Users/charlesabrooker/tmp/fm-wake-guard-lab.6QFSlp/gone2/state
+== S3 guard=1, state path is a regular file ==
+fm-wake-lib: state directory is unavailable: /Users/charlesabrooker/tmp/fm-wake-guard-lab.6QFSlp/filestate
+  rc=1
+  -> path EXISTS: /Users/charlesabrooker/tmp/fm-wake-guard-lab.6QFSlp/filestate (non-dir)
+  content: file
+== S4 guard unset (default), missing state ==
+  sourced OK
+  rc=0
+  -> path EXISTS: /Users/charlesabrooker/tmp/fm-wake-guard-lab.6QFSlp/u/state (dir)
+== S5 guard=0, missing state ==
+  sourced OK
+  rc=0
+  -> path EXISTS: /Users/charlesabrooker/tmp/fm-wake-guard-lab.6QFSlp/z/state (dir)
+== S6 guard=1, existing state (legit caller) ==
+  sourced OK
+  rc=0
+== S7 transitive child inherits exported guard ==
+fm-wake-lib: state directory is unavailable: /Users/charlesabrooker/tmp/fm-wake-guard-lab.6QFSlp/tgone/state
+  grandchild rc=1
+  -> path ABSENT: /Users/charlesabrooker/tmp/fm-wake-guard-lab.6QFSlp/tgone/state
+== S8 refresh --_worker on removed home ==
+fm-wake-lib: state directory is unavailable: /Users/charlesabrooker/tmp/fm-wake-guard-lab.6QFSlp/wgone/state
+  rc=1
+  -> path ABSENT: /Users/charlesabrooker/tmp/fm-wake-guard-lab.6QFSlp/wgone/state
+  -> path ABSENT: /Users/charlesabrooker/tmp/fm-wake-guard-lab.6QFSlp/wgone
+== S9 refresh --_release-lock / --_log-failure / --_note-failure on removed state ==
+fm-wake-lib: state directory is unavailable: /Users/charlesabrooker/tmp/fm-wake-guard-lab.6QFSlp/mgone/state
+  --_release-lock rc=1
+  -> path ABSENT: /Users/charlesabrooker/tmp/fm-wake-guard-lab.6QFSlp/mgone/state
+fm-wake-lib: state directory is unavailable: /Users/charlesabrooker/tmp/fm-wake-guard-lab.6QFSlp/mgone/state
+  --_log-failure rc=1
+  -> path ABSENT: /Users/charlesabrooker/tmp/fm-wake-guard-lab.6QFSlp/mgone/state
+fm-wake-lib: state directory is unavailable: /Users/charlesabrooker/tmp/fm-wake-guard-lab.6QFSlp/mgone/state
+  --_note-failure rc=1
+  -> path ABSENT: /Users/charlesabrooker/tmp/fm-wake-guard-lab.6QFSlp/mgone/state
+== S10 refresh --detach on removed state (wait for detached worker) ==
+  foreground rc=0
+  -> path ABSENT: /Users/charlesabrooker/tmp/fm-wake-guard-lab.6QFSlp/dgone/state
+== S11 refresh foreground (default) on live home still publishes ==
+  rc=0
+  state: home-summary.json
+  ledger: {"generated":"2026-11-30T05:24:13Z","keys":18}
+== S12 refresh --detach on live home publishes ==
+  foreground rc=0
+  detached worker published ledger

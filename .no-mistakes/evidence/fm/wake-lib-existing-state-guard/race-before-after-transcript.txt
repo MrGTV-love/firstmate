@@ -1,0 +1,8 @@
+== 6adf2475a: refresh --_worker, home deleted mid-startup ==
+  rc=1  shim fired: yes
+  stderr: fm-home-summary-refresh: 
+  RESULT: removed state dir was RESURRECTED: 
+== 2ade19dd3: refresh --_worker, home deleted mid-startup ==
+  rc=1  shim fired: yes
+  stderr: fm-wake-lib: state directory is unavailable: /Users/charlesabrooker/tmp/fm-race-lab.Z742PY/home-2ade19dd3/state
+  RESULT: removed home stays removed

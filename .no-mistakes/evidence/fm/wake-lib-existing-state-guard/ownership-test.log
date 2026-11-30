@@ -1,0 +1,7 @@
+ok - parent cancellation fences both acquisition paths after validation
+ok - reclaim waits for publication, accounting, and release critical sections
+ok - three acquired failures escalate and release despite blocked logging
+ok - a refresh never re-creates a removed state directory
+ok - fm-wake-lib.sh FM_WAKE_REQUIRE_EXISTING_STATE=1 prevents state resurrection and preserves existing-state callers
+ok - mid-startup state disappearance cannot resurrect a removed home or state directory
+ok - detached refresh never re-creates a removed state directory
