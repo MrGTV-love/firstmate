@@ -709,23 +709,21 @@ JS
 
   # C4 (1 & 2): Real OS kernel two-walk tests (no --proc-root!).
   [ -n "$node_bin" ] || fail "node executable required for C4 real OS tests"
-  local c4live="$work/c4-live" c4_dsh_js c4_mode c4_home c4_sync c4_state c4_lib c4_p_pid c4_rc c4_walks c4_one c4_wi s_pid rep_ppid c4_row c4_ppid
+  local c4live="$work/c4-live" c4_dsh_js c4_mode c4_home c4_sync c4_state c4_lib c4_p_pid c4_rc c4_walks c4_one c4_ps_args c4_wi m_pid s_pid s_ppid_before s_ppid_after c4_ps_ppid c4_p_ps
   mkdir -p "$c4live/web/node_modules/@deepseek-ai/dsh/lib"
   c4_dsh_js="$c4live/web/node_modules/@deepseek-ai/dsh/lib/bin.js"
   cat > "$c4_dsh_js" <<'JS'
 const fs = require("fs"), { spawn } = require("child_process");
 if (process.env.FM_C4_ORPHAN_MODE === "1") {
-  const s = process.env.C4_STATE, sync = process.env.FM_C4_SYNC_DIR;
+  const s = process.env.C4_STATE;
   fs.writeFileSync(s + "/.lock", String(process.pid) + "\n");
   fs.writeFileSync(s + "/.lock-session", "dsh-web:sess-reparent\n", { mode: 0o600 });
-  const ch = spawn("/bin/bash", ["-c", 'printf "%s\\n" "$$" > "$FM_C4_SYNC_DIR/s.pid"; . "$C4_LIB"; fm_claude_fast_owned_by_self "$C4_STATE"; printf "%s\\n" "$?" > "$FM_C4_SYNC_DIR/s.rc"'], {
-    detached: true, stdio: "ignore",
-    env: Object.assign({}, process.env, { DSH_PROFILE: "web", DSH_SHELL: "1", DSH_SESSION_ID: "sess-reparent" })
-  });
-  ch.unref();
-  let ticks = 0;
-  const poll = () => (fs.existsSync(sync + "/walk1.done") || ++ticks >= 800) ? process.exit(0) : setTimeout(poll, 10);
-  setTimeout(poll, 10);
+  const sCmd = 'p=$(/bin/ps -o ppid= -p "$$" 2>/dev/null | tr -d " \\t\\n\\r"); printf "%s\\n" "$p" > "$FM_C4_SYNC_DIR/s.ppid.before"; ' +
+    'printf "%s\\n" "$$" > "$FM_C4_SYNC_DIR/s.pid"; . "$C4_LIB"; fm_claude_fast_owned_by_self "$C4_STATE"; printf "%s\\n" "$?" > "$FM_C4_SYNC_DIR/s.rc"';
+  const mCmd = 'printf "%s\\n" "$$" > "$FM_C4_SYNC_DIR/m.pid"; { export DSH_PROFILE=web DSH_SHELL=1 DSH_SESSION_ID=sess-reparent; exec /bin/bash -c "$FM_S_CMD"; } </dev/null >/dev/null 2>&1 & ' +
+    'i=0; while [ ! -e "$FM_C4_SYNC_DIR/walk1.done" ] && [ "$i" -lt 800 ]; do sleep 0.01; i=$((i + 1)); done; [ -e "$FM_C4_SYNC_DIR/walk1.done" ] || exit 1; printf "1\\n" > "$FM_C4_SYNC_DIR/m.exited"; exit 0';
+  spawn("/bin/bash", ["-c", mCmd], { stdio: "ignore", env: Object.assign({}, process.env, { FM_S_CMD: sCmd }) });
+  setTimeout(() => {}, 15000);
 } else {
   if (process.env.DSH_READY_FILE) {
     const tmp = process.env.DSH_READY_FILE + ".tmp";
@@ -789,6 +787,8 @@ PY
     assert_equals "$c4_p_pid" "$(cat "$c4_sync/dsh.ready")" "C4 exec ($c4_mode): exec must preserve PID $c4_p_pid"
     c4_one=$("$PY_REAL" -E -s "$PROC_CHAIN" one "$c4_p_pid") || fail "C4 exec ($c4_mode): live one failed"
     assert_contains "$c4_one" "@deepseek-ai/dsh/lib/bin.js" "C4 exec ($c4_mode): kernel one must show node dsh"
+    c4_ps_args=$(/bin/ps -o args= -p "$c4_p_pid") || fail "C4 exec ($c4_mode): ps args failed"
+    assert_contains "$c4_ps_args" "@deepseek-ai/dsh/lib/bin.js" "C4 exec ($c4_mode): /bin/ps args must show node dsh"
     kill "$c4_p_pid" 2>/dev/null || true; wait "$c4_p_pid" 2>/dev/null || true
     c4_rc=$(cat "$c4_sync/s.rc"); c4_walks=$(cat "$c4_sync/walk.count" 2>/dev/null || echo 0)
     if [ "$c4_mode" = prod ]; then
@@ -800,13 +800,12 @@ PY
     fi
   done
 
-  # C4 (2): Real OS kernel orphan reparenting (PPID -> 1) + early-stop mutant on live Darwin kernel.
-  for c4_mode in prod early_stop_mutant; do
+  # C4 (2): 3-process live-owner Darwin kernel reparenting (P -> M -> S, PPID -> 1) + single-fault cached_walk_mutant.
+  for c4_mode in prod cached_walk_mutant; do
     _setup_c4_home "$c4live/orphan-$c4_mode"
-    if [ "$c4_mode" = early_stop_mutant ]; then
+    if [ "$c4_mode" = cached_walk_mutant ]; then
       rm -f "$c4_lib"
-      patch_copy "$LIB_FAST" "$c4_lib" 'raw2=$("$_FM_PY_BIN" -E -s "$_FM_CLAUDE_FAST_PROC_CHAIN" chain "$$" 2>/dev/null) || rc2=$?' 'i=0; while [ ! -s "${FM_C4_WAIT_FOR_FILE:-/dev/null}" ] && [ "$i" -lt 800 ]; do sleep 0.01; i=$((i + 1)); done; raw2=$raw1; rc2=0'
-      patch_copy "$c4_lib" "$c4_lib" $'    [ "$lock_pid" = "$nearest1" ] || return 1\n    fm_claude_fast_pid_alive "$lock_pid"' $'    [ "$lock_pid" = "$nearest1" ] || return 1\n    true'
+      patch_copy "$LIB_FAST" "$c4_lib" 'raw2=$("$_FM_PY_BIN" -E -s "$_FM_CLAUDE_FAST_PROC_CHAIN" chain "$$" 2>/dev/null) || rc2=$?' '_c4_wi=0; while [ ! -s "${FM_C4_WAIT_FOR_FILE:-/dev/null}" ] && [ "$_c4_wi" -lt 800 ]; do sleep 0.01; _c4_wi=$((_c4_wi + 1)); done; raw2=$raw1; rc2=0'
     else
       : > "$c4_sync/hold.walk2"
     fi
@@ -814,29 +813,32 @@ PY
       FM_C4_WAIT_FOR_FILE="$c4_sync/orphan.ready" C4_STATE="$c4_state" C4_LIB="$c4_lib" \
       "$node_bin" "$c4_dsh_js" </dev/null >/dev/null 2>&1 &
     c4_p_pid=$!; c4_wi=0
-    while [ ! -s "$c4_sync/s.pid" ] && [ "$c4_wi" -lt 400 ]; do sleep 0.02; c4_wi=$((c4_wi + 1)); done
-    [ -s "$c4_sync/s.pid" ] || fail "C4 orphan ($c4_mode): child S never recorded PID"
-    s_pid=$(cat "$c4_sync/s.pid")
-    wait "$c4_p_pid" 2>/dev/null || true
-    rep_ppid=
-    for c4_wi in $(seq 1 400); do
-      c4_one=$("$PY_REAL" -E -s "$PROC_CHAIN" one "$s_pid" 2>/dev/null || true)
-      c4_row=${c4_one#*$'\n'}; c4_ppid=
-      [ "$c4_one" != "$c4_row" ] && [ -n "$c4_row" ] && IFS=$'\t' read -r _ c4_ppid _ <<< "$c4_row"
-      if [ "$c4_ppid" = 1 ]; then rep_ppid=1; break; fi
-      sleep 0.01
+    while { [ ! -s "$c4_sync/m.pid" ] || [ ! -s "$c4_sync/s.pid" ] || [ ! -s "$c4_sync/s.ppid.before" ] || [ ! -s "$c4_sync/m.exited" ]; } && [ "$c4_wi" -lt 600 ]; do sleep 0.02; c4_wi=$((c4_wi + 1)); done
+    [ -s "$c4_sync/m.pid" ] && [ -s "$c4_sync/s.pid" ] && [ -s "$c4_sync/s.ppid.before" ] && [ -s "$c4_sync/m.exited" ] || fail "C4 orphan ($c4_mode): incomplete M/S sync"
+    m_pid=$(cat "$c4_sync/m.pid"); s_pid=$(cat "$c4_sync/s.pid"); s_ppid_before=$(cat "$c4_sync/s.ppid.before")
+    assert_equals "$m_pid" "$s_ppid_before" "C4 orphan ($c4_mode): S initial PPID must equal M ($m_pid)"
+    s_ppid_after=; c4_wi=0
+    while [ "$c4_wi" -lt 400 ]; do
+      c4_ps_ppid=$(/bin/ps -o ppid= -p "$s_pid" 2>/dev/null | tr -d ' \t\n\r' || true)
+      [ "$c4_ps_ppid" = 1 ] && { s_ppid_after=1; break; }
+      sleep 0.01; c4_wi=$((c4_wi + 1))
     done
-    assert_equals "1" "$rep_ppid" "C4 orphan ($c4_mode): fm-proc-chain.py one $s_pid must observe real kernel ppid=1"
+    assert_equals "1" "$s_ppid_after" "C4 orphan ($c4_mode): /bin/ps -o ppid= -p $s_pid must observe kernel ppid=1"
+    kill -0 "$c4_p_pid" 2>/dev/null || fail "C4 orphan ($c4_mode): lock-owner P ($c4_p_pid) must stay alive"
+    c4_p_ps=$(/bin/ps -o pid=,args= -p "$c4_p_pid" 2>/dev/null || true)
+    assert_contains "$c4_p_ps" "$c4_p_pid" "C4 orphan ($c4_mode): /bin/ps must show live P pid"
+    assert_contains "$c4_p_ps" "@deepseek-ai/dsh/lib/bin.js" "C4 orphan ($c4_mode): /bin/ps must show live node dsh owner"
     printf '1\n' > "$c4_sync/orphan.ready.tmp" && mv -f "$c4_sync/orphan.ready.tmp" "$c4_sync/orphan.ready"
     c4_wi=0; while [ ! -s "$c4_sync/s.rc" ] && [ "$c4_wi" -lt 500 ]; do sleep 0.02; c4_wi=$((c4_wi + 1)); done
+    kill "$c4_p_pid" 2>/dev/null || true; wait "$c4_p_pid" 2>/dev/null || true
     [ -s "$c4_sync/s.rc" ] || fail "C4 orphan ($c4_mode): child S never finished"
     c4_rc=$(cat "$c4_sync/s.rc"); c4_walks=$(cat "$c4_sync/walk.count" 2>/dev/null || echo 0)
     if [ "$c4_mode" = prod ]; then
       assert_equals "2" "$c4_walks" "C4 orphan prod: must execute 2 independent kernel walks"
-      expect_code 1 "$c4_rc" "C4 orphan prod: real PPID->1 reparent must deny"
+      expect_code 1 "$c4_rc" "C4 orphan prod: live-owner reparenting (PPID->1) must deny"
     else
-      assert_equals "1" "$c4_walks" "C4 orphan early-stop mutant: runs only 1 kernel walk"
-      expect_code 0 "$c4_rc" "C4 orphan early-stop mutant: same PPID->1 race flips to false allow"
+      assert_equals "1" "$c4_walks" "C4 orphan cached_walk_mutant: runs only 1 kernel walk"
+      expect_code 0 "$c4_rc" "C4 orphan cached_walk_mutant: single-fault cached walk flips to false allow"
     fi
   done
 

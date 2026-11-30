@@ -290,8 +290,9 @@ fm_claude_fast_owned_by_self() {  # <state>
       if fm_session_lock_is_native_web; then
         native_needed=0
       fi
-    elif _fm_claude_fast_match_raw "$raw2" \
-      && [ "$_FM_FAST_NEAREST_ARGS_OK" -eq 1 ] \
+    elif ! _fm_claude_fast_match_raw "$raw2"; then
+      return 1
+    elif [ "$_FM_FAST_NEAREST_ARGS_OK" -eq 1 ] \
       && fm_dsh_args_are_dsh "$_FM_FAST_NEAREST_ARGS"; then
       native_needed=0
     fi
