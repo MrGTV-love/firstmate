@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Open-work reconciler. bin/fm-open-loops.sh owns the CLI; docs/configuration.md owns the schemas.
 
-The CLI owner's configuration reference describes collection sources, quota refusal, and degraded coverage.
+The CLI owner's configuration reference describes coverage, including status retirement during collection.
 """
 import argparse
 import fcntl
@@ -530,6 +530,49 @@ class Collector:
             raise ValueError("worker liveness is inconclusive: " + str(alive))
         return alive
 
+    @staticmethod
+    def backlog_task_done(records, task_id):
+        done = False
+        for record in records:
+            if record.get("structured") and record["id"] == task_id:
+                if record["state"] != "done":
+                    return False
+                done = True
+        return done
+
+    def retired_current_state(self, task):
+        """A retiring generation with both sources gone does not have unknown coverage."""
+        state = task["current_state"]
+        if (state.get("source") != "none" or state.get("detail") not in
+                ("no current-state source available", "worktree gone (torn down?)")
+                or task["endpoint"].get("exists") is not False):
+            return False
+        ident = task["id"]
+        try:
+            (self.state / (ident + ".status")).lstat()
+        except FileNotFoundError:
+            pass
+        else:
+            return False
+        if self.backlog_task_done(self.backlog, ident):
+            return True
+        generation = task.get("spawn_gen")
+        if generation and self.bash(
+                '. "$1/fm-backlog-transition-lib.sh"; '
+                'marker=$(fm_backlog_close_marker_path "$2" "$4"); '
+                'if fm_backlog_close_marker_validate "$marker" "$3" "$4" "$2"; then '
+                'printf "%s" "$FM_BACKLOG_CLOSE_VALIDATED_SPAWN_GEN"; fi',
+                BIN, self.state, self.data, ident) == generation:
+            return True
+        try:
+            (self.state / (ident + ".meta")).lstat()
+        except FileNotFoundError:
+            # Teardown clears the marker after closing the backlog, which the earlier
+            # fleet snapshot may not have seen. Refresh only that durable evidence.
+            backlog = json.loads(self.run([BIN / "fm-fleet-snapshot.sh", "--contribution-input"]))["backlog"]
+            return bool(backlog.get("present") and self.backlog_task_done(backlog["records"], ident))
+        return False
+
     def worker_rows(self):
         for task in self.tasks:
             stopped = self.source("worker stop " + task["id"], self.recorded_stop, task)
@@ -544,7 +587,8 @@ class Collector:
             task["endpoint"]["agent_alive"] = alive
             if (task["current_state"].get("state") == "unknown" and not stopped
                     and not (alive in ("dead", "missing")
-                             and task["current_state"].get("detail", "").startswith("backend target gone:"))):
+                             and task["current_state"].get("detail", "").startswith("backend target gone:"))
+                    and not self.source("worker retirement " + task["id"], self.retired_current_state, task)):
                 self.degraded.append("worker current state " + task["id"] + ": "
                                      + (task["current_state"].get("detail") or "observation unavailable"))
             if not stopped and (task["endpoint"].get("exists") is False or alive in ("dead", "missing")):
@@ -1028,11 +1072,15 @@ class Collector:
     def task_source(self, task):
         source = dict(self.source_context(), task=task)
         meta = self.state / (task + ".meta")
-        if meta.is_symlink():
-            raise ValueError(f"task metadata {meta.name} must not be a symbolic link")
-        if meta.exists() and not meta.is_file():
-            raise ValueError(f"task metadata {meta.name} must be a regular file")
-        source["generation"] = fingerprint(meta.read_text()) if meta.is_file() else None
+        try:
+            mode = meta.lstat().st_mode
+            if stat.S_ISLNK(mode):
+                raise ValueError(f"task metadata {meta.name} must not be a symbolic link")
+            if not stat.S_ISREG(mode):
+                raise ValueError(f"task metadata {meta.name} must be a regular file")
+            source["generation"] = fingerprint(meta.read_text())
+        except FileNotFoundError:
+            source["generation"] = None
         return source
 
     @staticmethod
@@ -1040,12 +1088,28 @@ class Collector:
         """The canonical opening's identity, independent of optional task provenance."""
         return dict(stream=stream, key=key, decision=fingerprint(decision))
 
+    @staticmethod
+    def status_present(path):
+        """A missing status is absent, but a present non-regular or unreadable status degrades coverage.
+
+        Missing current-state sources are expected only for a proven retirement (see retired_current_state).
+        """
+        try:
+            mode = path.lstat().st_mode
+        except FileNotFoundError:
+            return False
+        if not stat.S_ISREG(mode):
+            raise ValueError("decision status must be a regular file")
+        return True
+
     def status_decisions(self, task):
         path = self.state / (task + ".status")
-        if path.is_symlink() or not path.is_file():
-            raise ValueError("decision status must be a regular file")
-        out = self.bash('[ -r "$2" ] || exit 1; . "$1/fm-status-decision-lib.sh"; '
-                        'status_open_decisions_dated "$2" "" --with-identity', BIN, path)
+        if not self.status_present(path):
+            return []
+        # Only the actual open's ENOENT maps to absence, not a failed read or a parser error.
+        out = self.bash('. "$1/fm-status-decision-lib.sh"; rc=0; '
+                        'status_open_decisions_dated "$2" "" --with-identity || rc=$?; '
+                        '[ "$rc" -ne 4 ] || exit 0; exit "$rc"', BIN, path)
         decisions = []
         for line in out.splitlines():
             key, verb, opened, opening, stream, summary = line.split("\t", 5)
@@ -1059,8 +1123,12 @@ class Collector:
 
     def decision_source(self, task, identity, observed_pr=None):
         path = self.state / (task + ".status")
-        if path.is_symlink() or not path.is_file():
-            raise ValueError("decision status must be a regular file")
+        if not self.status_present(path):
+            return None
+        if not os.access(path, os.R_OK):
+            if not self.status_present(path):
+                return None
+            raise PermissionError("decision status is unreadable")
         source = dict(self.task_source(task), kind="status", **identity)
         if observed_pr is None:
             assigned = next((t for t in self.tasks if t["id"] == task), {})
@@ -1087,8 +1155,6 @@ class Collector:
                          evidence=record.get("hold_reason") or record.get("title") or "",
                          source=self.hold_source(record))
         for status in (p for p in self.state_files if p.name.endswith(".status")):
-            if status.is_symlink():
-                continue
             try:
                 decisions = self.status_decisions(status.stem)
             except SOURCE_ERRORS as error:
@@ -1702,7 +1768,10 @@ class WaitVerifier:
                 raise ValueError("prerequisite decision is no longer open")
             # PR identity is the collector's latest forge observation; full source
             # comparisons invalidate a changed head on publication, while this read rechecks the live local key.
-            return c.decision_source(task, decision["identity"], source.get("pr"))
+            current = c.decision_source(task, decision["identity"], source.get("pr"))
+            if current is None:
+                raise ValueError("prerequisite decision is no longer open")
+            return current
         if kind in ("pr", "commits"):
             current = dict(source, **c.task_source(task))
             if kind == "commits":

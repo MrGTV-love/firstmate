@@ -227,7 +227,8 @@ _fm_status_read_span() {  # <status-file> <start-offset> <byte-length> [<max-lin
 # checkpoint and rereads from byte 0: a line limit would refuse a healthy log far below
 # the cap on every call, and the harm a runaway does is its size in bytes.
 # --with-identity gets the whole endpoint, cap check and device:inode prefix
-# from the same opened handle, including empty files; default output stays raw.
+# from the same opened handle, including empty files, and propagates 4 for
+# ENOENT at open; default output stays raw.
 fm_status_cat() {  # <status-file> [--with-identity]
   local f=$1 __fm_wc_size identity=${2:-}
   case "$identity" in ''|--with-identity) ;; *) return 1 ;; esac

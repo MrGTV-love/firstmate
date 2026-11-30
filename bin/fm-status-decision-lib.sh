@@ -550,7 +550,8 @@ EOF
 # zero-based transition ordinal before the summary. Together with the status
 # stream identity it distinguishes equal-clock or unstamped reopenings without
 # changing on a no-op read or a later unrelated append. --with-identity also
-# inserts the actual read handle's device:inode after that ordinal, before the summary.
+# inserts the actual read handle's device:inode after that ordinal, before the summary,
+# and propagates the whole-file reader's 4 for ENOENT at open.
 # Regression coverage: tests/fm-classify-decision-key.test.sh.
 status_open_decisions_dated() {  # <status-file> [<kind>] [--with-opening|--with-identity]
   local f=$1 open='' key verb summary line kind resolve held index=0 epoch tab=$'\t' text rc opening=${3:-}
@@ -560,7 +561,9 @@ status_open_decisions_dated() {  # <status-file> [<kind>] [--with-opening|--with
     ''|--with-opening|--with-identity) ;;
     *) printf 'fm-status: unknown dated-decision option: %s\n' "$opening" >&2; return 2 ;;
   esac
-  [ -f "$f" ] && [ -r "$f" ] && [ ! -L "$f" ] || { [ "$opening" != --with-identity ] || return 1; return 0; }
+  if [ "$opening" != --with-identity ]; then
+    [ -f "$f" ] && [ -r "$f" ] && [ ! -L "$f" ] || return 0
+  fi
   _fm_status_kind "$f" "${2:-}" kind
   resolve=${FM_CLASSIFY_RESOLVE_VERB:-$FM_CLASSIFY_RESOLVE_VERB_DEFAULT}
   held=${FM_CLASSIFY_CAPTAIN_HELD_VERB:-$FM_CLASSIFY_CAPTAIN_HELD_VERB_DEFAULT}

@@ -60,7 +60,8 @@
 # unhandled captured Lavish board answers, interrupted teardown records, the no-mistakes run store, and
 # discovered GitHub pull requests.
 # docs/configuration.md owns config/open-loops.json, row fields, age limits, quota
-# refusal, coverage degradation, and supported proof limits. Use --json for each row's limit_seconds.
+# refusal, status retirement and coverage degradation, and supported proof limits.
+# Use --json for each row's limit_seconds.
 # Examples: fm-open-loops.sh; fm-open-loops.sh --json; fm-open-loops.sh --heartbeat
 set -eu
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

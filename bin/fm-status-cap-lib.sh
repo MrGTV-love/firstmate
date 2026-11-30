@@ -137,7 +137,8 @@ fm_status_read_allowed() {  # <status-file> <bytes>
 # successful bytes with a device:inode line from the same opened regular handle;
 # this mode buffers the bounded span so failures publish neither identity nor bytes.
 # --whole-with-identity also takes the whole-file endpoint and checks the byte cap
-# from that handle, ignoring the requested span; ordinary exact spans are unchanged.
+# from that handle, ignoring the requested span, and returns 4 on ENOENT at open.
+# Ordinary exact spans are unchanged.
 fm_status_read_exact() {  # <status-file> <start-offset> <byte-length> [<max-lines>] [--with-identity|--whole-with-identity]
   local f=$1 start=$2 length=$3 lines rc=0 identity=${5:-} read_limit=0
   case "$identity" in ''|--with-identity|--whole-with-identity) ;; *) return 1 ;; esac
@@ -153,7 +154,10 @@ fm_status_read_exact() {  # <status-file> <start-offset> <byte-length> [<max-lin
   esac
   perl -MFcntl=:DEFAULT -e '
     my ($path, $start, $length, $max_lines, $identity, $read_limit) = @ARGV;
-    sysopen(my $file, $path, O_RDONLY | O_NOFOLLOW) or exit 1;
+    my $flags = O_RDONLY | O_NOFOLLOW;
+    $flags |= O_NONBLOCK if $identity eq "--whole-with-identity";
+    sysopen(my $file, $path, $flags)
+        or exit(($identity eq "--whole-with-identity" && $!{ENOENT}) ? 4 : 1);
     -f $file or exit 1;
     my @opened = stat($file);
     @opened or exit 1;
