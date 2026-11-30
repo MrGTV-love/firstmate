@@ -1,0 +1,4 @@
+base sweep1: rc=0 store_before=False store_after=False complete=True stalled_worker_age=[7200] coverage=[]
+base sweep2: rc=0 store_before=False store_after=False complete=True stalled_worker_age=[7200] coverage=[]
+target sweep1: rc=0 store_before=False store_after=True complete=True stalled_worker_age=[7200] coverage=[]
+target sweep2: rc=0 store_before=True store_after=True complete=False stalled_worker_age=[7200] coverage=['no-mistakes run store axi-task: unable to open database file']

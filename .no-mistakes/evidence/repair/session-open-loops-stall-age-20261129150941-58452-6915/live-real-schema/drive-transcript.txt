@@ -1,0 +1,17 @@
+REPRO-BASE pinned=True base stalled_worker rows: 1
+PASS | S1 live fixing run owns ship task -> no false stall | target | complete=True | stalled_worker=no | expected=no stall
+REPRO-BASE pinned=False base stalled_worker rows: 1
+PASS | S1 live fixing run owns ship task -> no false stall | target (wall clock) | complete=True | stalled_worker=no | expected=no stall
+PASS | S1b live run registered at main worktree root -> no false stall | target | complete=True | stalled_worker=no | expected=no stall
+PASS | S2 hung run + fresh pause declaration -> stall still raised | target | complete=True | stalled_worker=YES age=7200 evidence='pipeline step review; step started at 1796011192; last progress at 1796011192; declaration at 1796018387' | expected=stall
+PASS | S3 scout never borrows ship run activity -> stall raised | target | complete=True | stalled_worker=YES age=7200 evidence='waiting on pipeline run; last progress at 1796011192; declaration at 1796011192' | expected=stall
+PASS | S4 detached worktree HEAD -> no run credited, stall raised | target | complete=True | stalled_worker=YES age=7200 evidence='waiting on pipeline run; last progress at 1796011192; declaration at 1796011192' | expected=stall
+PASS | S5 completed run cannot clear stall | target | complete=True | stalled_worker=YES age=7200 evidence='waiting on pipeline run; last progress at 1796011192; declaration at 1796011192' | expected=stall
+PASS | S6 two executing runs deny authority -> stall raised | target | complete=True | stalled_worker=YES age=7200 evidence='waiting on pipeline run; last progress at 1796011192; declaration at 1796011192' | expected=stall
+PASS | S7 head-incompatible run outside run-step -> stall raised | target | complete=True | stalled_worker=YES age=7200 evidence='waiting on pipeline run; last progress at 1796011192; declaration at 1796011192' | expected=stall
+PASS | S7b head-compatible run outside run-step -> no false stall | target | complete=True | stalled_worker=no | expected=no stall
+PASS | S8 fresh-status scout skips status-lib bash | lib sourcings fresh=2 stale=4 | fresh stall=False stale stall=True
+PASS | S9 run status ci -> no false stall | target | complete=True | stalled_worker=no | expected=no stall
+PASS | S9 run status pending -> no false stall | target | complete=True | stalled_worker=no | expected=no stall
+PASS | S9 run status awaiting_approval -> stall raised | target | complete=True | stalled_worker=YES age=7200 evidence='waiting on pipeline run; last progress at 1796011192; declaration at 1796011192' | expected=stall
+PASS | S9 run status fix_review -> stall raised | target | complete=True | stalled_worker=YES age=7200 evidence='waiting on pipeline run; last progress at 1796011192; declaration at 1796011192' | expected=stall

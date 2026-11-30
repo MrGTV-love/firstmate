@@ -1,0 +1,7 @@
+bin: /Users/charlesabrooker/tmp/fm-nmlive.7rgo5L/target/bin/fm-open-loops.sh
+description: Reconcile assigned work against live delivery evidence
+complete: true
+generated_epoch: 1796018392
+rows[1]{category,subject,owner,next_action,age_seconds,overdue,evidence}:
+  "silent_report","demo-task","firstmate","check in: progress, blockers, cross-workstream dependencies",5,false,"last heard: status=1796018387; inbox acknowledgement=None; resolved reply=None"
+help: Run bin/fm-open-loops.sh --json for age limits and structured rows

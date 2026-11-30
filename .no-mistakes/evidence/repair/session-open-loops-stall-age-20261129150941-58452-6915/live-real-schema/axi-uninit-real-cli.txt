@@ -1,0 +1,9 @@
+no-mistakes on PATH: /Users/charlesabrooker/.local/bin/no-mistakes
+state.sqlite before: False
+rc 0 
+state.sqlite after: True
+complete: True
+stalled_worker axi-task 7200 waiting on pipeline run; last progress at 1796011221; declaration at 1796011221
+second pass rc 0 complete: False
+second pass coverage ledger degraded None no-mistakes run store axi-task: unable to open database file
+second pass stalled_worker axi-task 7200 waiting on pipeline run; last progress at 1796011221; declaration at 1796011221

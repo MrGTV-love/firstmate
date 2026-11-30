@@ -1,0 +1,72 @@
+{
+ "schema": "fm-open-loops.v1",
+ "generated_epoch": 1796020388,
+ "home": "/private/tmp/fmlab-r2/worlds/w5a-target/home",
+ "complete": true,
+ "rows": [
+  {
+   "id": "5d27ddedf68843b8b80422b1",
+   "category": "silent_report",
+   "subject": "w5a-target-task",
+   "owner": "firstmate",
+   "next_action": "check in: progress, blockers, cross-workstream dependencies",
+   "age_seconds": 7200,
+   "limit_seconds": 14400,
+   "overdue": false,
+   "evidence": "last heard: status=1796013188; inbox acknowledgement=None; resolved reply=None; declared wait uses long cadence: waiting on daemon run",
+   "source": {
+    "home": "/private/tmp/fmlab-r2/worlds/w5a-target/home",
+    "state": "/private/tmp/fmlab-r2/worlds/w5a-target/home/state",
+    "data": "/private/tmp/fmlab-r2/worlds/w5a-target/home/data",
+    "config": "/private/tmp/fmlab-r2/worlds/w5a-target/home/config",
+    "task": "w5a-target-task",
+    "generation": "200fb6a7e910c8b8ed4553413ecc5b1e0cd10aa350941b06f792c42d590efcb1"
+   },
+   "consumer": {
+    "source": {
+     "home": "/private/tmp/fmlab-r2/worlds/w5a-target/home",
+     "state": "/private/tmp/fmlab-r2/worlds/w5a-target/home/state",
+     "data": "/private/tmp/fmlab-r2/worlds/w5a-target/home/data",
+     "config": "/private/tmp/fmlab-r2/worlds/w5a-target/home/config",
+     "task": "w5a-target-task",
+     "generation": "200fb6a7e910c8b8ed4553413ecc5b1e0cd10aa350941b06f792c42d590efcb1"
+    },
+    "spawn_gen": "gen-1",
+    "available": true
+   },
+   "current_identity": "4b7f48a4d5a2f370ea97e5ca"
+  },
+  {
+   "id": "1d76ffff0dddf5f7c1346388",
+   "category": "stalled_worker",
+   "subject": "w5a-target-task",
+   "owner": "worker:w5a-target-task",
+   "next_action": "follow up on the recorded wait and recover the worker",
+   "age_seconds": 7200,
+   "limit_seconds": 3600,
+   "overdue": true,
+   "evidence": "waiting on pipeline run; last progress at 1796013188; declaration at 1796013188",
+   "source": {
+    "home": "/private/tmp/fmlab-r2/worlds/w5a-target/home",
+    "state": "/private/tmp/fmlab-r2/worlds/w5a-target/home/state",
+    "data": "/private/tmp/fmlab-r2/worlds/w5a-target/home/data",
+    "config": "/private/tmp/fmlab-r2/worlds/w5a-target/home/config",
+    "task": "w5a-target-task",
+    "generation": "200fb6a7e910c8b8ed4553413ecc5b1e0cd10aa350941b06f792c42d590efcb1"
+   },
+   "consumer": {
+    "source": {
+     "home": "/private/tmp/fmlab-r2/worlds/w5a-target/home",
+     "state": "/private/tmp/fmlab-r2/worlds/w5a-target/home/state",
+     "data": "/private/tmp/fmlab-r2/worlds/w5a-target/home/data",
+     "config": "/private/tmp/fmlab-r2/worlds/w5a-target/home/config",
+     "task": "w5a-target-task",
+     "generation": "200fb6a7e910c8b8ed4553413ecc5b1e0cd10aa350941b06f792c42d590efcb1"
+    },
+    "spawn_gen": "gen-1",
+    "available": true
+   },
+   "current_identity": "06344e1660bd2ea7a35600d3"
+  }
+ ]
+}

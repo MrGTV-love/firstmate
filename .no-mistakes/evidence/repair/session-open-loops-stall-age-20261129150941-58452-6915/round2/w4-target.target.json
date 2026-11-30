@@ -1,0 +1,40 @@
+{
+ "schema": "fm-open-loops.v1",
+ "generated_epoch": 1796020388,
+ "home": "/private/tmp/fmlab-r2/worlds/w4-target/home",
+ "complete": true,
+ "rows": [
+  {
+   "id": "c7ffa2f848ed63caf88e92f2",
+   "category": "silent_report",
+   "subject": "w4-target-task",
+   "owner": "firstmate",
+   "next_action": "check in: progress, blockers, cross-workstream dependencies",
+   "age_seconds": 7200,
+   "limit_seconds": 14400,
+   "overdue": false,
+   "evidence": "last heard: status=1796013188; inbox acknowledgement=None; resolved reply=None; declared wait uses long cadence: waiting on daemon run",
+   "source": {
+    "home": "/private/tmp/fmlab-r2/worlds/w4-target/home",
+    "state": "/private/tmp/fmlab-r2/worlds/w4-target/home/state",
+    "data": "/private/tmp/fmlab-r2/worlds/w4-target/home/data",
+    "config": "/private/tmp/fmlab-r2/worlds/w4-target/home/config",
+    "task": "w4-target-task",
+    "generation": "ba2595f247108244dd38e705fbc4da9d275ba9aa3b160190dc71a0ad4115b3ea"
+   },
+   "consumer": {
+    "source": {
+     "home": "/private/tmp/fmlab-r2/worlds/w4-target/home",
+     "state": "/private/tmp/fmlab-r2/worlds/w4-target/home/state",
+     "data": "/private/tmp/fmlab-r2/worlds/w4-target/home/data",
+     "config": "/private/tmp/fmlab-r2/worlds/w4-target/home/config",
+     "task": "w4-target-task",
+     "generation": "ba2595f247108244dd38e705fbc4da9d275ba9aa3b160190dc71a0ad4115b3ea"
+    },
+    "spawn_gen": "gen-1",
+    "available": true
+   },
+   "current_identity": "797e8dda5d4aa42b3c953086"
+  }
+ ]
+}

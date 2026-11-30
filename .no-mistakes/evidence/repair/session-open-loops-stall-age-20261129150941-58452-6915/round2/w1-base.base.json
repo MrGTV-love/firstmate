@@ -1,0 +1,72 @@
+{
+ "schema": "fm-open-loops.v1",
+ "generated_epoch": 1796020388,
+ "home": "/private/tmp/fmlab-r2/worlds/w1-base/home",
+ "complete": true,
+ "rows": [
+  {
+   "id": "0dd462d93584d64f51332143",
+   "category": "silent_report",
+   "subject": "w1-base-task",
+   "owner": "firstmate",
+   "next_action": "check in: progress, blockers, cross-workstream dependencies",
+   "age_seconds": 7200,
+   "limit_seconds": 14400,
+   "overdue": false,
+   "evidence": "last heard: status=1796013188; inbox acknowledgement=None; resolved reply=None; declared wait uses long cadence: waiting on daemon run",
+   "source": {
+    "home": "/private/tmp/fmlab-r2/worlds/w1-base/home",
+    "state": "/private/tmp/fmlab-r2/worlds/w1-base/home/state",
+    "data": "/private/tmp/fmlab-r2/worlds/w1-base/home/data",
+    "config": "/private/tmp/fmlab-r2/worlds/w1-base/home/config",
+    "task": "w1-base-task",
+    "generation": "6b18e3e521c9f7a5e4266c9226d4acd56c88073ef66abb54161c3cd291182c60"
+   },
+   "consumer": {
+    "source": {
+     "home": "/private/tmp/fmlab-r2/worlds/w1-base/home",
+     "state": "/private/tmp/fmlab-r2/worlds/w1-base/home/state",
+     "data": "/private/tmp/fmlab-r2/worlds/w1-base/home/data",
+     "config": "/private/tmp/fmlab-r2/worlds/w1-base/home/config",
+     "task": "w1-base-task",
+     "generation": "6b18e3e521c9f7a5e4266c9226d4acd56c88073ef66abb54161c3cd291182c60"
+    },
+    "spawn_gen": "gen-1",
+    "available": true
+   },
+   "current_identity": "56dd1ddfd57ba82ebb4230e2"
+  },
+  {
+   "id": "58e71e15bfa4857b3c76ca0d",
+   "category": "stalled_worker",
+   "subject": "w1-base-task",
+   "owner": "worker:w1-base-task",
+   "next_action": "follow up on the recorded wait and recover the worker",
+   "age_seconds": 7200,
+   "limit_seconds": 3600,
+   "overdue": true,
+   "evidence": "waiting on pipeline run; last progress at 1796013188; declaration at 1796013188",
+   "source": {
+    "home": "/private/tmp/fmlab-r2/worlds/w1-base/home",
+    "state": "/private/tmp/fmlab-r2/worlds/w1-base/home/state",
+    "data": "/private/tmp/fmlab-r2/worlds/w1-base/home/data",
+    "config": "/private/tmp/fmlab-r2/worlds/w1-base/home/config",
+    "task": "w1-base-task",
+    "generation": "6b18e3e521c9f7a5e4266c9226d4acd56c88073ef66abb54161c3cd291182c60"
+   },
+   "consumer": {
+    "source": {
+     "home": "/private/tmp/fmlab-r2/worlds/w1-base/home",
+     "state": "/private/tmp/fmlab-r2/worlds/w1-base/home/state",
+     "data": "/private/tmp/fmlab-r2/worlds/w1-base/home/data",
+     "config": "/private/tmp/fmlab-r2/worlds/w1-base/home/config",
+     "task": "w1-base-task",
+     "generation": "6b18e3e521c9f7a5e4266c9226d4acd56c88073ef66abb54161c3cd291182c60"
+    },
+    "spawn_gen": "gen-1",
+    "available": true
+   },
+   "current_identity": "e49f0b6c5cb0e6045f64f216"
+  }
+ ]
+}

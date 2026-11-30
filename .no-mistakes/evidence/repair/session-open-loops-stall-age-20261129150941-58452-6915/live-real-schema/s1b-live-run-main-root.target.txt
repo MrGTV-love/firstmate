@@ -1,0 +1,8 @@
+bin: /Users/charlesabrooker/tmp/fm-nmlive.7rgo5L/target/bin/fm-open-loops.sh
+description: Reconcile assigned work against live delivery evidence
+complete: true
+generated_epoch: 1796018392
+rows[2]{category,subject,owner,next_action,age_seconds,overdue,evidence}:
+  "silent_report","demo-task","firstmate","check in: progress, blockers, cross-workstream dependencies",7200,false,"last heard: status=1796011192; inbox acknowledgement=None; resolved reply=None; declared wait uses long cadence: waiting on no-mistakes review fix round"
+  "unlanded_commit","demo-task","firstmate","land this work through its PR, or obtain the captain's drop",7200,false,"1 commit(s) not on refs/heads/main; newest: work"
+help: Run bin/fm-open-loops.sh --json for age limits and structured rows

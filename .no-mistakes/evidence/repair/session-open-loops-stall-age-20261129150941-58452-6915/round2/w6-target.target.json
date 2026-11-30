@@ -1,0 +1,40 @@
+{
+ "schema": "fm-open-loops.v1",
+ "generated_epoch": 1796020388,
+ "home": "/private/tmp/fmlab-r2/worlds/w6-target/home",
+ "complete": true,
+ "rows": [
+  {
+   "id": "3ebf6129d57e01d85b47973a",
+   "category": "silent_report",
+   "subject": "w6-target-task",
+   "owner": "firstmate",
+   "next_action": "check in: progress, blockers, cross-workstream dependencies",
+   "age_seconds": 7200,
+   "limit_seconds": 14400,
+   "overdue": false,
+   "evidence": "last heard: status=1796013188; inbox acknowledgement=None; resolved reply=None; declared wait uses long cadence: waiting on daemon run",
+   "source": {
+    "home": "/private/tmp/fmlab-r2/worlds/w6-target/home",
+    "state": "/private/tmp/fmlab-r2/worlds/w6-target/home/state",
+    "data": "/private/tmp/fmlab-r2/worlds/w6-target/home/data",
+    "config": "/private/tmp/fmlab-r2/worlds/w6-target/home/config",
+    "task": "w6-target-task",
+    "generation": "7346089334c4dc5629f8633c3bf93e2c2bdd630651a5aa7b1752a5a3efdf6cf6"
+   },
+   "consumer": {
+    "source": {
+     "home": "/private/tmp/fmlab-r2/worlds/w6-target/home",
+     "state": "/private/tmp/fmlab-r2/worlds/w6-target/home/state",
+     "data": "/private/tmp/fmlab-r2/worlds/w6-target/home/data",
+     "config": "/private/tmp/fmlab-r2/worlds/w6-target/home/config",
+     "task": "w6-target-task",
+     "generation": "7346089334c4dc5629f8633c3bf93e2c2bdd630651a5aa7b1752a5a3efdf6cf6"
+    },
+    "spawn_gen": "gen-1",
+    "available": true
+   },
+   "current_identity": "448ae081427dcbd08dad5305"
+  }
+ ]
+}

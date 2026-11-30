@@ -1,0 +1,17 @@
+$ bin/fm-test-run.sh --list --changed --base 6adf2475abb3467f0646bee9da40c956b11ef498 | grep open-loops
+tests/fm-open-loops-nm-activity.test.sh
+tests/fm-open-loops-steer-result.test.sh
+tests/fm-open-loops-episodes.test.sh
+tests/fm-open-loops.test.sh
+tests/fm-open-loops-silence.test.sh
+tests/fm-open-loops-inbox.test.sh
+tests/fm-open-loops-drain.test.sh
+tests/fm-open-loops-batch.test.sh
+tests/fm-open-loops-delivery.test.sh
+tests/fm-watch-open-loops.test.sh
+
+$ bin/fm-test-run.sh --list --family pr-forge | grep nm-activity
+tests/fm-open-loops-nm-activity.test.sh
+
+$ bin/fm-test-run.sh --list --all | grep -c nm-activity
+1
