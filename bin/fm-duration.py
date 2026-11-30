@@ -751,12 +751,14 @@ def proc_table(pid):
     return table
 
 
-def run_bounded_pgid(command, timeout, env=None):
+def run_bounded_pgid(command, timeout, env=None, on_proc=None):
     """Run COMMAND in its own session, killing its entire process group on timeout."""
     proc = subprocess.Popen(
         command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         text=True, close_fds=True, start_new_session=True, env=env,
     )
+    if on_proc is not None:
+        on_proc(proc)
     try:
         out, err = proc.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
@@ -766,9 +768,12 @@ def run_bounded_pgid(command, timeout, env=None):
             if pipe is not None:
                 with contextlib.suppress(OSError):
                     pipe.close()
-        with contextlib.suppress(OSError):
-            proc.wait()
+        with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+            proc.wait(timeout=PROGRESS_REPORT_AFTER / 120)
         raise
+    finally:
+        if on_proc is not None:
+            on_proc(None)
     return subprocess.CompletedProcess(command, proc.returncode, out, err)
 
 
@@ -777,14 +782,15 @@ def proc_read(command, info, **kwargs):
     sandbox refuses to execute setuid ps; the flag is True when ps ran."""
     timeout = kwargs.get('timeout')
     env = kwargs.get('env')
+    on_proc = kwargs.pop('on_proc', None)
     try:
         if timeout is not None:
-            return run_bounded_pgid(command, timeout, env=env), True
+            return run_bounded_pgid(command, timeout, env=env, on_proc=on_proc), True
         return subprocess.run(command, capture_output=True, text=True, **kwargs), True
     except PermissionError:
         fallback = [sys.executable, str(PROC_INFO), *info]
         if timeout is not None:
-            return run_bounded_pgid(fallback, timeout, env=env), False
+            return run_bounded_pgid(fallback, timeout, env=env, on_proc=on_proc), False
         return subprocess.run(fallback, capture_output=True, text=True, **kwargs), False
 
 
@@ -807,12 +813,12 @@ def parse_ps_table(stdout_text, timed):
     return table
 
 
-def ps_table(timeout=None):
+def ps_table(timeout=None, on_proc=None):
     # The helper prints no CPU column; Darwin's libproc reader supplies the CPU
     # (tree_cpu), and a zero here never exceeds a retained high-water value.
     try:
         result, timed = proc_read(['ps', '-S', '-axo', 'pid=,ppid=,time=,stat=,lstart='], ['table', 'pid,ppid,stat,lstart'],
-                                  env=dict(os.environ, LC_ALL='C'), timeout=timeout)
+                                  env=dict(os.environ, LC_ALL='C'), timeout=timeout, on_proc=on_proc)
         if result.returncode:
             return None
         return parse_ps_table(result.stdout, timed)
@@ -1857,7 +1863,9 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
     if os.name != 'posix':
         raise RuntimeError('progress runner requires the Firstmate POSIX shell and POSIX Python process groups')
     import io
+    import queue
     import termios
+    import threading
     advisory = 0
     if inactivity is None:
         try:
@@ -1868,8 +1876,8 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
     # Operational reads have no wall-clock cutoff: this mode owns only a
     # no-output/no-CPU bound, to recover a genuinely stalled command.
     absolute = positive_override('FM_DURATION_ABSOLUTE_SECS', ABSOLUTE_LIMIT) if inactivity is None else math.inf
+    ps_read_budget = PROGRESS_REPORT_AFTER / 6
     snapshot_ps_budget = (PROGRESS_REPORT_AFTER / 30) if max_silent > 0 else None
-    ps_sample_limit = PROGRESS_REPORT_AFTER / 30
     exit_stderr_flush_budget = PROGRESS_REPORT_AFTER / 240
     pass_fds = admission.start_guard(2, key) if admission is not None else ()
     started = time.monotonic()
@@ -1989,25 +1997,20 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
             write_sink(sink, chunk)
         return len(chunk)
 
-    ps_proc = None
-    ps_buf = bytearray()
-    ps_started = 0.0
-    ps_timed = True
+    req_q = res_q = None
+    wake_r = wake_w = None
+    sampler_thread = None
+    sampler_stop = threading.Event()
+    active_ps_lock = threading.Lock()
+    active_ps_proc = [None]
+    sample_in_flight = False
 
-    def stop_ps_proc():
-        nonlocal ps_proc
-        if ps_proc is None:
-            return
-        with contextlib.suppress(KeyError, ValueError, OSError):
-            streams.unregister(ps_proc.stdout)
-        with contextlib.suppress(OSError):
-            ps_proc.stdout.close()
-        with contextlib.suppress(ProcessLookupError, PermissionError, OSError):
-            os.killpg(ps_proc.pid, signal.SIGKILL)
-        with contextlib.suppress(OSError):
-            ps_proc.wait()
-        ps_proc = None
-        ps_buf.clear()
+    def set_active_ps(proc):
+        with active_ps_lock:
+            active_ps_proc[0] = proc
+        if proc is not None and sampler_stop.is_set():
+            with contextlib.suppress(ProcessLookupError, PermissionError, OSError):
+                os.killpg(proc.pid, signal.SIGKILL)
 
     def apply_cpu_sample(sample, runnable_flag, sampled_at):
         nonlocal cpu, blind, warned_blind, last_progress, last_sampled, window_gain, cpu_progress, previous_cpu, next_progress_report
@@ -2044,81 +2047,86 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
             cpu_progress = False
         return runnable_flag, cpu_progress
 
-    def start_async_ps(now_at):
-        nonlocal ps_proc, ps_started, ps_timed, next_cpu_sample
-        table = proc_table(child.pid)
-        if table is not None:
-            sample, runnable_flag = tree_cpu_from_table(child.pid, table, observed_cpu, None)
-            sampled_now = time.monotonic()
-            apply_cpu_sample(sample, runnable_flag, sampled_now)
-            next_cpu_sample = sampled_now + cadence
-            return
-        ps_env = dict(os.environ, LC_ALL='C')
-        try:
-            ps_proc = subprocess.Popen(
-                ['ps', '-S', '-axo', 'pid=,ppid=,time=,stat=,lstart='],
-                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                close_fds=True, start_new_session=True, env=ps_env,
-            )
-            ps_timed = True
-        except PermissionError:
-            ps_proc = subprocess.Popen(
-                [sys.executable, str(PROC_INFO), 'table', 'pid,ppid,stat,lstart'],
-                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                close_fds=True, start_new_session=True, env=ps_env,
-            )
-            ps_timed = False
-        except OSError:
-            ps_proc = None
-            sampled_now = time.monotonic()
-            apply_cpu_sample(None, False, sampled_now)
-            next_cpu_sample = sampled_now + cadence
-            return
-        os.set_blocking(ps_proc.stdout.fileno(), False)
-        ps_buf.clear()
-        ps_started = now_at
-        streams.register(ps_proc.stdout, selectors.EVENT_READ, ('ps', ps_proc))
+    def sample_worker():
+        sampler_observed = {}
+        while not sampler_stop.is_set():
+            pid = req_q.get()
+            if pid is None or sampler_stop.is_set():
+                break
+            try:
+                table = proc_table(pid)
+                native_cpu = None
+                if table is None and not sampler_stop.is_set():
+                    table = ps_table(timeout=ps_read_budget, on_proc=set_active_ps)
+                    if sys.platform == 'darwin' and table is not None:
+                        native_cpu = darwin_cpu_reader()
+                sample, runnable_flag = (
+                    tree_cpu_from_table(pid, table, sampler_observed, native_cpu)
+                    if table is not None else (None, False)
+                )
+            except (AttributeError, ImportError, OSError, ValueError, subprocess.TimeoutExpired):
+                sample, runnable_flag = None, False
+            if sampler_stop.is_set():
+                break
+            res_q.put((sample, runnable_flag, time.monotonic()))
+            with contextlib.suppress(BlockingIOError, OSError):
+                os.write(wake_w, b'\x00')
 
-    def handle_ps_read(stream):
-        nonlocal ps_proc, next_cpu_sample
+    def stop_sampler():
+        nonlocal wake_r, wake_w, sampler_thread
+        if max_silent <= 0:
+            return
+        sampler_stop.set()
+        with active_ps_lock:
+            proc = active_ps_proc[0]
+        if proc is not None:
+            with contextlib.suppress(ProcessLookupError, PermissionError, OSError):
+                os.killpg(proc.pid, signal.SIGKILL)
+        if req_q is not None:
+            req_q.put(None)
+        if sampler_thread is not None:
+            sampler_thread.join(timeout=PROGRESS_REPORT_AFTER / 120)
+            sampler_thread = None
+        if wake_r is not None:
+            with contextlib.suppress(KeyError, ValueError, OSError):
+                streams.unregister(wake_r)
+            with contextlib.suppress(OSError):
+                os.close(wake_r)
+            wake_r = None
+        if wake_w is not None:
+            with contextlib.suppress(OSError):
+                os.close(wake_w)
+            wake_w = None
+
+    def drain_cpu_wake():
+        nonlocal sample_in_flight, next_cpu_sample
+        if wake_r is None:
+            return
         while True:
             try:
-                chunk = os.read(stream.fileno(), 65536)
-            except BlockingIOError:
-                return False
-            except OSError:
-                stop_ps_proc()
-                sampled_now = time.monotonic()
-                apply_cpu_sample(None, False, sampled_now)
-                next_cpu_sample = sampled_now + cadence
-                return True
+                chunk = os.read(wake_r, 4096)
+            except (BlockingIOError, OSError):
+                break
             if not chunk:
                 break
-            ps_buf.extend(chunk)
-        with contextlib.suppress(KeyError, ValueError, OSError):
-            streams.unregister(stream)
-        with contextlib.suppress(OSError):
-            stream.close()
-        rc = ps_proc.wait()
-        text = ps_buf.decode('utf-8', 'replace')
-        timed = ps_timed
-        ps_proc = None
-        ps_buf.clear()
-        if rc == 0:
-            table = parse_ps_table(text, timed)
-            native_cpu = None
-            if table is not None and sys.platform == 'darwin':
-                try:
-                    native_cpu = darwin_cpu_reader()
-                except (AttributeError, ImportError, OSError, ValueError):
-                    table = None
-            sample, runnable_flag = tree_cpu_from_table(child.pid, table, observed_cpu, native_cpu) if table is not None else (None, False)
-        else:
-            sample, runnable_flag = None, False
-        sampled_now = time.monotonic()
-        apply_cpu_sample(sample, runnable_flag, sampled_now)
-        next_cpu_sample = sampled_now + cadence
-        return True
+        while True:
+            try:
+                sample, runnable_flag, sampled_at = res_q.get_nowait()
+            except queue.Empty:
+                break
+            sample_in_flight = False
+            apply_cpu_sample(sample, runnable_flag, sampled_at)
+            next_cpu_sample = sampled_at + cadence
+
+    if max_silent > 0:
+        req_q = queue.SimpleQueue()
+        res_q = queue.SimpleQueue()
+        wake_r, wake_w = os.pipe()
+        os.set_blocking(wake_r, False)
+        os.set_blocking(wake_w, False)
+        streams.register(wake_r, selectors.EVENT_READ, ('cpu_wake', wake_r))
+        sampler_thread = threading.Thread(target=sample_worker, daemon=True)
+        sampler_thread.start()
 
     def drain_pipes():
         for _ in range(64):
@@ -2132,9 +2140,9 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
                     flush_fd(tag[1])
                     if len(pending_by_fd[tag[1]]) < before:
                         progressed = True
-                elif isinstance(tag, tuple) and tag[0] == 'ps':
-                    if handle_ps_read(item.fileobj):
-                        progressed = True
+                elif isinstance(tag, tuple) and tag[0] == 'cpu_wake':
+                    drain_cpu_wake()
+                    progressed = True
                 else:
                     progressed = True
                     if not relay(item.fileobj, tag, 65536):
@@ -2221,8 +2229,6 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
                         deadlines.append(max(0.01, last_output + max_silent - now_wait))
                     if math.isfinite(absolute):
                         deadlines.append(max(0.01, started + absolute - now_wait))
-                if ps_proc is not None:
-                    deadlines.append(max(0.01, ps_started + ps_sample_limit - now_wait))
                 wait_slice = min(deadlines)
             if not streams.get_map():
                 with contextlib.suppress(subprocess.TimeoutExpired):
@@ -2232,8 +2238,8 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
                     tag = item.data
                     if isinstance(tag, tuple) and tag[0] == 'sink':
                         flush_fd(tag[1])
-                    elif isinstance(tag, tuple) and tag[0] == 'ps':
-                        handle_ps_read(item.fileobj)
+                    elif isinstance(tag, tuple) and tag[0] == 'cpu_wake':
+                        drain_cpu_wake()
                     else:
                         if not relay(item.fileobj, tag, 65536):
                             streams.unregister(item.fileobj)
@@ -2248,11 +2254,6 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
                     next_cpu_sample = time.monotonic() + cadence  # Observation, not a deadline.
             else:
                 drain_pipes()
-                if ps_proc is not None and time.monotonic() - ps_started >= ps_sample_limit:
-                    stop_ps_proc()
-                    sampled_now = time.monotonic()
-                    apply_cpu_sample(None, False, sampled_now)
-                    next_cpu_sample = sampled_now + cadence
                 now_pre = time.monotonic()
                 if output_bytes > previous_bytes or paused_streams:
                     last_output = now_pre
@@ -2264,8 +2265,9 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
                 if not stopping_since and not paused_streams and (last_output + max_silent - now_pre) <= 0 and child.poll() is None:
                     trigger_stop('max_silent', now_pre, now_pre - last_progress, now_pre - last_output, cpu, window_gain)
                     continue
-                if child.poll() is None and ps_proc is None and time.monotonic() >= next_cpu_sample:
-                    start_async_ps(time.monotonic())
+                if child.poll() is None and not sample_in_flight and time.monotonic() >= next_cpu_sample:
+                    sample_in_flight = True
+                    req_q.put(child.pid)
             now = time.monotonic()
             if max_silent <= 0 and output_bytes > previous_bytes:
                 last_output = now
@@ -2287,7 +2289,7 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
                 elif (
                     now - started >= absolute
                     or (max_silent > 0 and silent >= max_silent and not paused_streams)
-                    or (idle >= no_progress and not key.startswith(QUIET_WAIT_PREFIX) and not blind)
+                    or (idle >= no_progress and not key.startswith(QUIET_WAIT_PREFIX) and not blind and (max_silent <= 0 or previous_cpu >= 0))
                 ):
                     if now - started >= absolute:
                         rule = 'absolute_limit'
@@ -2299,7 +2301,7 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
                 elif advisory and elapsed >= advisory and not slower_reported:
                     slower_reported = True
                     emit_stderr_scalar('slower_than_usual', f'{key} elapsed={elapsed:.1f}s measured_ceiling={advisory}s; still making progress, so this is reported and not stopped')
-        stop_ps_proc()
+        stop_sampler()
         if stopping_since:
             signal_group(child, signal.SIGKILL)  # the leader is gone; sweep any remaining group members
         # The leader's exit is the result. Relay the output buffered by then,
@@ -2371,7 +2373,7 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
             scalar('help', f'cd {shlex.quote(os.getcwd())} && python3 {shlex.quote(str(Path(__file__).resolve()))} record {shlex.quote(key)} {duration_ms} {code} --sample-id {occurrence_id}{"" if calibration else " --uncalibrated"}{"" if load_start is None else f" --load-start {load_start}"}{" --timed-out" if timed_out else ""}; command result preserved', sys.stderr)
         return code
     finally:
-        stop_ps_proc()
+        stop_sampler()
         streams.close()
         child.stdout.close()
         child.stderr.close()

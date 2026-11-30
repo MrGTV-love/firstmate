@@ -180,7 +180,7 @@ with contextlib.suppress(ProcessLookupError):
 if hang_ps_pid_file.exists():
     with contextlib.suppress(ProcessLookupError):
         os.kill(int(hang_ps_pid_file.read_text()), 0)
-        raise AssertionError('hung SIGTERM-ignoring ps survived stop_ps_proc SIGKILL')
+        raise AssertionError('hung SIGTERM-ignoring ps survived stop_sampler SIGKILL')
 
 # 2a. Slow ps (3s) does NOT trigger blind telemetry when max_silent == 0 (timeout=None) or max_silent > 0 (budget >= 10s),
 # while a genuinely hung ps (30s) is still bounded so max_silent + trip snapshot complete promptly.
@@ -283,6 +283,92 @@ late_elapsed = time.monotonic() - begun
 assert late_res.returncode == 124 and not late_done.exists(), (late_res.returncode, late_res.stdout, late_res.stderr)
 assert 'late' not in late_res.stdout and late_elapsed < 10, (late_elapsed, late_res.stdout, late_res.stderr)
 assert 'fm-duration: command produced no output for ' in late_res.stderr, late_res.stderr
+
+# 2d. Slow valid ps (3s) with --max-silent-seconds 120 neither blinds no_progress nor stops CPU-active cleanup.
+begun = time.monotonic()
+slow_np_res = subprocess.run(
+    [sys.executable, str(helper), 'run', '--max-silent-seconds', '120', 'ps.slow.noprogress', '--',
+     sys.executable, '-c', 'import time; time.sleep(30)'],
+    env=dict(slow_ps_env, FM_DURATION_NO_PROGRESS_SECS='4', FM_DURATION_ABSOLUTE_SECS='60'),
+    cwd=workrepo, capture_output=True, text=True, timeout=25,
+)
+slow_np_elapsed = time.monotonic() - begun
+assert slow_np_res.returncode == 124 and slow_np_elapsed < 14, (slow_np_res.returncode, slow_np_elapsed, slow_np_res.stderr)
+assert 'no_progress:' in slow_np_res.stderr and 'max_silent:' not in slow_np_res.stderr, slow_np_res.stderr
+assert 'cpu_telemetry_unavailable' not in slow_np_res.stderr, slow_np_res.stderr
+
+slow_clean_done = tmp / 'slow-ps-cleanup.done'
+slow_clean_script = cleanup_script.replace('time.monotonic() + 2.2', 'time.monotonic() + 5.0')
+slow_clean_res = subprocess.run(
+    [sys.executable, str(helper), 'run', '--max-silent-seconds', '1', 'ps.slow.cleanup', '--',
+     sys.executable, '-c', slow_clean_script, str(slow_clean_done)],
+    env=dict(slow_ps_env, FM_DURATION_NO_PROGRESS_SECS='4', FM_DURATION_ABSOLUTE_SECS='15'),
+    cwd=workrepo, capture_output=True, text=True, timeout=30,
+)
+assert slow_clean_res.returncode == 124 and slow_clean_done.exists(), (slow_clean_res.returncode, slow_clean_res.stderr)
+assert 'cpu_telemetry_unavailable' not in slow_clean_res.stderr, slow_clean_res.stderr
+
+# 2e. Slow /proc scan (proc_table taking 1.6s) cannot block output relay or falsely trigger --max-silent-seconds 1.0.
+slow_proc_wrapper = tmp / 'slow-proc-wrapper.py'
+slow_proc_wrapper.write_text(
+    'import importlib.util, sys, time\n'
+    'spec = importlib.util.spec_from_file_location("fm_duration", sys.argv[1])\n'
+    'module = importlib.util.module_from_spec(spec)\n'
+    'sys.modules["fm_duration"] = module\n'
+    'spec.loader.exec_module(module)\n'
+    'def slow_proc_table(pid):\n'
+    '    time.sleep(1.6)\n'
+    '    return {pid: (1, 0.0, ("proc", "1"), False)}\n'
+    'module.proc_table = slow_proc_table\n'
+    'sys.argv = sys.argv[1:]\n'
+    'sys.exit(module.main())\n'
+)
+slow_proc_done = tmp / 'slow-proc.done'
+slow_proc_child = (
+    'import pathlib, sys, time\n'
+    'for i in range(10):\n'
+    '    time.sleep(0.2)\n'
+    '    print(f"p-{i}", flush=True)\n'
+    'pathlib.Path(sys.argv[1]).touch()\n'
+)
+slow_proc_res = subprocess.run(
+    [sys.executable, str(slow_proc_wrapper), str(helper), 'run', '--max-silent-seconds', '1.0', 'proc.slow.ok', '--',
+     sys.executable, '-c', slow_proc_child, str(slow_proc_done)],
+    env=dict(env, FM_DURATION_NO_PROGRESS_SECS='10', FM_DURATION_ABSOLUTE_SECS='60'),
+    cwd=workrepo, capture_output=True, text=True, timeout=20,
+)
+assert slow_proc_res.returncode == 0 and slow_proc_done.exists(), (slow_proc_res.returncode, slow_proc_res.stderr)
+assert 'p-9\n' in slow_proc_res.stdout and 'max_silent' not in slow_proc_res.stderr, (slow_proc_res.stdout, slow_proc_res.stderr)
+
+# 2f. ps closing stdout immediately and hanging (SIGTERM-ignored) never blocks max_silent and is reaped on exit.
+eof_hang_bin = tmp / 'eof-hang-ps-bin'
+eof_hang_bin.mkdir()
+eof_hang_pid = tmp / 'eof-hang-ps.pid'
+eof_hang_ps = eof_hang_bin / 'ps'
+eof_hang_ps.write_text(
+    f'#!{sys.executable}\n'
+    'import os, pathlib, signal, sys, time\n'
+    'signal.signal(signal.SIGTERM, signal.SIG_IGN)\n'
+    f'pathlib.Path({str(eof_hang_pid)!r}).write_text(str(os.getpid()))\n'
+    'os.close(1)\n'
+    'time.sleep(30)\n'
+)
+eof_hang_ps.chmod(0o755)
+begun = time.monotonic()
+eof_hang_res = subprocess.run(
+    [sys.executable, str(helper), 'run', '--max-silent-seconds', '1.0', 'ps.eof.hang', '--',
+     sys.executable, '-c', 'import time; time.sleep(30)'],
+    env=dict(env, PATH=f'{eof_hang_bin}:{env["PATH"]}', FM_PROC_ROOT_OVERRIDE=str(tmp / 'no-proc'),
+             FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_ABSOLUTE_SECS='60'),
+    cwd=workrepo, capture_output=True, text=True, timeout=15,
+)
+eof_hang_elapsed = time.monotonic() - begun
+assert eof_hang_res.returncode == 124 and eof_hang_elapsed < 8, (eof_hang_res.returncode, eof_hang_elapsed, eof_hang_res.stderr)
+assert 'fm-duration: command produced no output for ' in eof_hang_res.stderr, eof_hang_res.stderr
+if eof_hang_pid.exists():
+    with contextlib.suppress(ProcessLookupError):
+        os.kill(int(eof_hang_pid.read_text()), 0)
+        raise AssertionError('EOF-then-hang ps survived stop_sampler SIGKILL')
 
 # 3a. Temporary downstream backpressure (>150KB across a slow reader paused 2.2s > max_silent=1.5 and > no_progress=1)
 # neither false-trips max_silent/no_progress while paused nor truncates output after exit 0.
