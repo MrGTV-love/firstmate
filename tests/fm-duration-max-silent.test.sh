@@ -685,6 +685,50 @@ assert nfs_res.returncode == 124 and not nfs_done.exists() and nfs_elapsed < 2.2
     nfs_res.returncode, nfs_done.exists(), nfs_elapsed, nfs_res.stderr
 )
 
+# 2p. SIGTERM-ignoring descendant spamming stdout after leader exit cannot block relay join or group SIGKILL sweep.
+spam_pid_file = tmp / 'spam-desc.pid'
+spam_go_file = tmp / 'spam-desc.go'
+spam_child = (
+    'import os, pathlib, signal, subprocess, sys, time\n'
+    'desc_code = (\n'
+    '    "import os, pathlib, signal, time\\n"\n'
+    '    "signal.signal(signal.SIGTERM, signal.SIG_IGN)\\n"\n'
+    f'    "go = pathlib.Path({str(spam_go_file)!r})\\n"\n'
+    '    "while not go.exists(): time.sleep(0.01)\\n"\n'
+    '    "while True:\\n"\n'
+    '    "    try: os.write(1, b\\"Z\\" * 16384)\\n"\n'
+    '    "    except OSError: break\\n"\n'
+    ')\n'
+    'sub = subprocess.Popen([sys.executable, "-c", desc_code])\n'
+    f'pathlib.Path({str(spam_pid_file)!r}).write_text(str(sub.pid))\n'
+    'def on_term(_s, _f):\n'
+    '    os.write(1, b"LEADER_CLEANUP_OK\\n")\n'
+    f'    pathlib.Path({str(spam_go_file)!r}).touch()\n'
+    '    time.sleep(0.05)\n'
+    '    os._exit(0)\n'
+    'signal.signal(signal.SIGTERM, on_term)\n'
+    'time.sleep(30)\n'
+)
+begun = time.monotonic()
+spam_res = subprocess.run(
+    [sys.executable, str(helper), 'run', '--max-silent-seconds', '1.0', 'desc.spam.sweep', '--',
+     sys.executable, '-c', spam_child],
+    env=dict(env, FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_ABSOLUTE_SECS='60'),
+    cwd=workrepo, capture_output=True, text=True, timeout=10,
+)
+spam_elapsed = time.monotonic() - begun
+assert spam_res.returncode == 124 and spam_elapsed < 2.5 and 'LEADER_CLEANUP_OK\n' in spam_res.stdout, (
+    spam_res.returncode, spam_elapsed, spam_res.stderr
+)
+spam_desc_pid = int(spam_pid_file.read_text().strip())
+time.sleep(0.1)
+desc_alive = True
+try:
+    os.kill(spam_desc_pid, 0)
+except ProcessLookupError:
+    desc_alive = False
+assert not desc_alive, f'descendant {spam_desc_pid} survived group SIGKILL sweep'
+
 # 2n. Stalled regular-file stderr diagnostic write + late resumed child output never cancels or delays an already-triggered stop.
 stall_reg_err_wrapper = tmp / 'stall-reg-err-wrapper.py'
 stall_reg_err_wrapper.write_text(

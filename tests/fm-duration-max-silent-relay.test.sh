@@ -260,6 +260,52 @@ c8_out, c8_err = c8_proc.communicate(timeout=20)
 assert c8_proc.returncode == 0 and c8_done.exists(), (c8_proc.returncode, c8_err.decode('utf-8', 'replace'))
 assert b'after-bp\n' in c8_out, len(c8_out)
 
+# Pump-only drain (> max_silent) after child already finished writing first burst still grants full fresh silence window.
+seq_r, seq_w = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+seq_ready = tmp / 'seq-bp.ready'
+seq_done = tmp / 'seq-bp.done'
+try:
+    seq_r.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+    seq_w.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)
+    seq_child = (
+        'import os, pathlib, time\n'
+        'os.write(1, b"Q" * 24576)\n'
+        f'pathlib.Path({str(seq_ready)!r}).touch()\n'
+        'time.sleep(2.8)\n'
+        'os.write(1, b"AFTER_DRAIN_OK\\n")\n'
+        f'pathlib.Path({str(seq_done)!r}).touch()\n'
+    )
+    seq_proc = subprocess.Popen(
+        [sys.executable, str(helper), 'run', '--max-silent-seconds', '1.5', 'seq.bp.fresh.window', '--',
+         sys.executable, '-c', seq_child],
+        env=dict(env, FM_DURATION_NO_PROGRESS_SECS='10', FM_DURATION_ABSOLUTE_SECS='60'),
+        cwd=workrepo, stdout=seq_w, stderr=subprocess.PIPE,
+    )
+    seq_w.close()
+    deadline_sq = time.monotonic() + 8
+    while not seq_ready.exists() and time.monotonic() < deadline_sq:
+        time.sleep(0.03)
+    assert seq_ready.exists(), 'seq_child did not finish initial 24 KiB write'
+    time.sleep(2.0)  # Exceed 1.5s max_silent while bytes sit strictly in SinkPump!
+    seq_r.settimeout(5)
+    seq_buf = bytearray()
+    while len(seq_buf) < 24576:
+        part = seq_r.recv(65536)
+        assert part, len(seq_buf)
+        seq_buf.extend(part)
+    while True:
+        part = seq_r.recv(65536)
+        if not part:
+            break
+        seq_buf.extend(part)
+    _, seq_err = seq_proc.communicate(timeout=10)
+    assert seq_proc.returncode == 0 and seq_done.exists(), (seq_proc.returncode, seq_err)
+    assert bytes(seq_buf) == (b'Q' * 24576 + b'AFTER_DRAIN_OK\n'), len(seq_buf)
+finally:
+    for sock in (seq_r, seq_w):
+        with contextlib.suppress(OSError):
+            sock.close()
+
 # 3h (F3). Prolonged downstream backpressure (3.5s > no_progress=1 and > max_silent=1.5) pauses BOTH clocks cleanly.
 f3_done = tmp / 'f3-bp.done'
 f3_proc = subprocess.Popen(
@@ -541,6 +587,73 @@ emfile_res = subprocess.run(
 )
 assert emfile_res.returncode != 0, (emfile_res.returncode, emfile_res.stdout, emfile_res.stderr)
 assert not any(r.get('key') == 'relay.emfile' and r.get('exit') == 0 for r in rows()), rows()
+
+# Failed SinkPump second-fork handshake fails closed immediately without losing output or falling back to blocking writes.
+fork_fail_wrapper = tmp / 'fork-fail-wrapper.py'
+fork_fail_wrapper.write_text(
+    'import errno, importlib.util, os, sys\n'
+    'orig_fork = os.fork\n'
+    'depth = [0]\n'
+    'def fail_second_fork():\n'
+    '    depth[0] += 1\n'
+    '    if depth[0] == 2:\n'
+    '        raise OSError(errno.EAGAIN, "Resource temporarily unavailable")\n'
+    '    pid = orig_fork()\n'
+    '    if pid == 0:\n'
+    '        depth[0] = 1\n'
+    '    return pid\n'
+    'os.fork = fail_second_fork\n'
+    'spec = importlib.util.spec_from_file_location("fm_duration", sys.argv[1])\n'
+    'module = importlib.util.module_from_spec(spec)\n'
+    'sys.modules["fm_duration"] = module\n'
+    'spec.loader.exec_module(module)\n'
+    'sys.argv = sys.argv[1:]\n'
+    'sys.exit(module.main())\n'
+)
+ff_r, ff_w = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+try:
+    ff_r.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+    ff_w.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)
+    ff_res = subprocess.run(
+        [sys.executable, str(fork_fail_wrapper), str(helper), 'run', '--max-silent-seconds', '1.0', 'pump.handshake.fail', '--',
+         sys.executable, '-c', 'import os; os.write(1, b"X" * 32768)'],
+        env=dict(env, FM_DURATION_NO_PROGRESS_SECS='10', FM_DURATION_ABSOLUTE_SECS='60'),
+        cwd=workrepo, stdout=ff_w, stderr=subprocess.PIPE, timeout=8,
+    )
+    assert ff_res.returncode != 0, (ff_res.returncode, ff_res.stderr)
+    assert not any(r.get('key') == 'pump.handshake.fail' and r.get('exit') == 0 for r in rows()), rows()
+finally:
+    for sock in (ff_r, ff_w):
+        with contextlib.suppress(OSError):
+            sock.close()
+
+pump_die_wrapper = tmp / 'pump-die-wrapper.py'
+pump_die_wrapper.write_text(
+    'import importlib.util, os, signal, sys\n'
+    'spec = importlib.util.spec_from_file_location("fm_duration", sys.argv[1])\n'
+    'module = importlib.util.module_from_spec(spec)\n'
+    'sys.modules["fm_duration"] = module\n'
+    'spec.loader.exec_module(module)\n'
+    'orig_start = module.start_sink_pump\n'
+    'killed_one = [False]\n'
+    'def kill_first_pump(*args, **kwargs):\n'
+    '    pump = orig_start(*args, **kwargs)\n'
+    '    if not killed_one[0]:\n'
+    '        killed_one[0] = True\n'
+    '        os.kill(pump.pid, signal.SIGKILL)\n'
+    '    return pump\n'
+    'module.start_sink_pump = kill_first_pump\n'
+    'sys.argv = sys.argv[1:]\n'
+    'sys.exit(module.main())\n'
+)
+pd_res = subprocess.run(
+    [sys.executable, str(pump_die_wrapper), str(helper), 'run', '--max-silent-seconds', '5.0', 'pump.unexpected.exit', '--',
+     sys.executable, '-c', 'print("must-not-vanish")'],
+    env=dict(env, FM_DURATION_NO_PROGRESS_SECS='10', FM_DURATION_ABSOLUTE_SECS='60'),
+    cwd=workrepo, capture_output=True, text=True, timeout=10,
+)
+assert pd_res.returncode != 0, (pd_res.returncode, pd_res.stdout, pd_res.stderr)
+assert not any(r.get('key') == 'pump.unexpected.exit' and r.get('exit') == 0 for r in rows()), rows()
 
 # 3o. Full unread stdout sink never hides stderr EPIPE sink failure after leader exit.
 blk_r, blk_w = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
