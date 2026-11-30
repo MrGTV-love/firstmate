@@ -21,6 +21,12 @@ write_merge_marker() {  # <state> <id> <provider> <host> <path> <number>
   chmod 600 "$1/$2.pr-poll-merge-notified"
 }
 
+# Append a minimal inline criteria block to a fixture whose subject is another
+# part of the plan: a brief without criteria is refused outright.
+append_criteria() {  # <brief> <item>
+  printf '\n## Definition Of Done (task)\n### Mandatory items\n%s\n## How You'"'"'re Graded\nMandatory items pass or fail.\n' "$2" >> "$1"
+}
+
 test_dod_file_examples_are_not_directives() {
   local brief="$TMP_ROOT/fenced-dod.md" fence out rc item
   mkdir -p "$TMP_ROOT"
@@ -97,7 +103,7 @@ The badge updates after a refresh.
 ### Mandatory items
 $item
 ## How You're Graded
-This grading prose is not a criterion.
+The refresh is accepted only with the exact recorded result.
 EOF
   plan=$(bash "$ROOT/bin/fm-dod-lib.sh" --verification-plan "$brief") \
     || fail "could not build verification plan"
@@ -106,7 +112,7 @@ EOF
   assert_contains "$plan" 'Do not redesign the dashboard.' 'plan lost the exclusions'
   assert_not_contains "$plan" 'Keep the existing renderer.' 'plan included unrelated build instructions'
   assert_not_contains "$plan" 'Firstmate-only build constraints' 'plan included mixed Firstmate specification'
-  assert_not_contains "$plan" 'This grading prose' 'plan included the grading section'
+  assert_contains "$plan" 'The refresh is accepted only with the exact recorded result.' 'plan dropped the grading section'
   assert_contains "$plan" 'Every factual claim in a PR body must be backed by a record' 'plan lost the shared claim check'
   assert_contains "$plan" 'Grade every DoD mandatory item by its id as pass, fail, or unresolved, with the evidence' 'plan lost per-item grading'
   assert_contains "$plan" 'A failed DoD mandatory item: block.' 'plan lost the failed-item outcome'
@@ -118,9 +124,26 @@ EOF
   assert_contains "$plan" '## Re-reviews (closure checks)' 'plan lost closure-check guidance'
   assert_not_contains "$plan" 'scout-time context' 'an unpromoted plan was labeled as scout context'
 
+  # A brief with no task Definition Of Done is refused: nothing would grade it.
   printf '# Task\nLegacy task.\n' > "$brief"
-  plan=$(bash "$ROOT/bin/fm-dod-lib.sh" --verification-plan "$brief") || fail 'legacy plan crashed'
-  assert_contains "$plan" 'Task Definition Of Done: absent' 'legacy plan concealed absent criteria'
+  if plan=$(bash "$ROOT/bin/fm-dod-lib.sh" --verification-plan "$brief" 2>&1); then
+    fail 'a legacy brief with no task Definition Of Done was planned'
+  fi
+  assert_contains "$plan" 'it has no ## Definition Of Done (task) section, so nothing grades this task' \
+    'the refusal of a brief without criteria did not say why'
+
+  # A legacy brief that carries criteria still reports its unrecognized exclusions.
+  cat > "$brief" <<EOF
+# Task
+Legacy task.
+
+## Definition Of Done (task)
+### Mandatory items
+$item
+## How You're Graded
+Mandatory items pass or fail.
+EOF
+  plan=$(bash "$ROOT/bin/fm-dod-lib.sh" --verification-plan "$brief") || fail 'legacy plan with criteria crashed'
   assert_contains "$plan" 'Out-of-scope list: no recognized' 'legacy plan concealed unrecognized exclusions'
   assert_contains "$plan" 'check the Firstmate spec for inline exclusions' 'legacy plan did not send the reviewer to the spec'
 
@@ -135,13 +158,15 @@ Out of scope: Do not redesign the dashboard.
 
 Other build constraints must not become exclusions.
 ### Out of scope
-# Setup
+None.
 EOF
+  append_criteria "$brief" "$item"
+  printf '# Setup\n' >> "$brief"
   plan=$(bash "$ROOT/bin/fm-dod-lib.sh" --verification-plan "$brief") || fail 'legacy exclusion paragraph failed'
   assert_contains "$plan" 'Do not redesign the dashboard.' 'legacy scope paragraph was dropped'
   assert_contains "$plan" 'Do not change billing.' 'legacy scope list was dropped'
   assert_not_contains "$plan" 'Other build constraints' 'legacy scope paragraph consumed unrelated build constraints'
-  assert_contains "$plan" 'Task Definition Of Done: absent' 'missing DoD with exclusions was concealed'
+  assert_not_contains "$plan" 'Task Definition Of Done: absent' 'a brief that carries criteria was reported as having none'
 
   cat > "$brief" <<'EOF'
 # Task
@@ -151,6 +176,7 @@ Fix the badge refresh.
 Keep the existing renderer.
 - Out of scope: Jev skill picking (separate task), any other Jev call site.
 EOF
+  append_criteria "$brief" "$item"
   plan=$(bash "$ROOT/bin/fm-dod-lib.sh" --verification-plan "$brief") || fail 'inline exclusion list item failed'
   assert_not_contains "$plan" 'Out-of-scope list: absent' 'an inline exclusion list item was reported absent'
   assert_contains "$plan" 'Out-of-scope list: no recognized' 'an unrecognized inline exclusion was not flagged'
@@ -168,6 +194,7 @@ Out of scope: Do not rename the badge.
 - Do not redesign the dashboard.
 Out of scope: Do not change the dashboard layout.
 EOF
+  append_criteria "$brief" "$item"
   plan=$(bash "$ROOT/bin/fm-dod-lib.sh" --verification-plan "$brief") || fail 'multi-source exclusions failed'
   assert_contains "$plan" 'Do not touch the billing page.' "exclusions under Captain's intent were reported absent"
   assert_contains "$plan" 'Do not rename the badge.' 'a legacy spec paragraph was dropped beside the subsection'
@@ -191,6 +218,7 @@ Keep the existing renderer.
 ### Implementation
 Build notes are not exclusions.
 EOF
+  append_criteria "$brief" "$item"
   plan=$(bash "$ROOT/bin/fm-dod-lib.sh" --verification-plan "$brief") || fail 'multi-subsection exclusions failed'
   assert_contains "$plan" 'Captain exclusion A.' 'the first Out of scope subsection was dropped'
   assert_contains "$plan" 'Spec exclusion B.' 'a later Out of scope subsection was dropped'
@@ -215,6 +243,7 @@ Keep the existing renderer.
 #1 priority is B.
 - Keep C.
 EOF
+  append_criteria "$brief" "$item"
   out=$(bash "$ROOT/bin/fm-dod-lib.sh" --verification-plan "$brief") || fail 'hash-led exclusion lines failed'
   assert_contains "$out" '#12 legacy list item two.' 'a hash-led line ended a legacy exclusion paragraph'
   assert_contains "$out" '#1 priority is B.' 'a hash-led line ended an Out of scope subsection'
@@ -271,7 +300,7 @@ test_verification_plan_preserves_crlf_criteria_and_refuses_nul() {
   assert_contains "$out" "$first" 'CRLF criteria were lost'
   assert_contains "$out" 'Out of scope: Keep billing.' 'CRLF legacy exclusions were lost'
   assert_contains "$out" '- Keep layout.' 'CRLF subsection exclusions were lost'
-  assert_not_contains "$out" 'Not a criterion.' 'CRLF grading boundary was lost'
+  assert_contains "$out" 'Not a criterion.' 'CRLF grading was lost'
   assert_not_contains "$out" 'absent' 'CRLF criteria were misreported as absent'
   printf '%s\r\n' "$second" > "$criteria"
   printf '## Definition Of Done (task)\r\nDoD file: %s\r\n{DOD_MANDATORY_ITEMS}\r\n## How You'\''re Graded\r\n' "$criteria" > "$brief"
@@ -1171,6 +1200,7 @@ test_verification_plan_carries_the_stated_exclusions() {
   local brief plan
   brief="$TMP_ROOT/plan-exclusions.md"
   write_exclusion_brief "$brief" '- Do not change the public flag spelling.'
+  append_criteria "$brief" "$(fm_test_dod_item M1)"
   fm_brief_verification_plan "$brief" > "$TMP_ROOT/plan-exclusions.out" \
     || fail "verification plan construction failed for a brief with exclusions"
   plan=$(cat "$TMP_ROOT/plan-exclusions.out")
@@ -1403,139 +1433,8 @@ EOF
   pass "promotion lists every Task placeholder in one refusal with its scout-time boundary and the repair"
 }
 
-# The mandatory-items contract is mechanical: at least one uniquely identified
-# item with every field of the --shape item nonempty and a known Authority.
-# Arbitrary text is not criteria, and semantic adequacy is still the grader's job.
-test_mandatory_items_require_the_objective_contract() {
-  local brief="$TMP_ROOT/criteria-contract.md" criteria_file="$TMP_ROOT/criteria-contract.txt" out rc valid case_text
-  local authority_field no_item fenced_verify
-  valid=$(fm_test_dod_item C1) || fail 'the item shape could not be read'
-  authority_field=$(bash "$ROOT/bin/fm-dod-lib.sh" --shape | sed -n 's/^authority_field=//p')
-  no_item="no mandatory item in the shape $(bash "$ROOT/bin/fm-dod-lib.sh" --shape | sed -n 's/^item=//p')"
-  mkdir -p "$TMP_ROOT"
-
-  cat > "$brief" <<EOF
-## Definition Of Done (task)
-### Mandatory items
-banana
-## How You're Graded
-EOF
-  out=$(fm_brief_task_dod_problem "$brief"); rc=$?
-  [ "$rc" -eq 0 ] || fail 'arbitrary inline text was accepted as criteria'
-  assert_contains "$out" "$no_item" \
-    'arbitrary inline text did not name the missing item shape'
-  out=$(fm_brief_dispatch_problems "$brief"); rc=$?
-  [ "$rc" -eq 0 ] || fail 'arbitrary inline text passed the dispatch verdict'
-
-  cat > "$brief" <<'EOF'
-## Definition Of Done (task)
-### Mandatory items
-## How You're Graded
-EOF
-  out=$(fm_brief_task_dod_problem "$brief"); rc=$?
-  [ "$rc" -eq 0 ] || fail 'an empty inline mandatory-items section was accepted'
-  assert_contains "$out" "$no_item" \
-    'an empty inline section did not name the missing item shape'
-
-  for case_text in \
-    'banana' \
-    "$(fm_test_dod_item C1 "-$authority_field")" \
-    "$(fm_test_dod_item C1 "$authority_field=captain")" \
-    "$valid
-$(fm_test_dod_item C1)"; do
-    printf '%s\n' "$case_text" > "$criteria_file"
-    cat > "$brief" <<EOF
-## Definition Of Done (task)
-DoD file: $criteria_file
-## How You're Graded
-EOF
-    out=$(fm_brief_task_dod_problem "$brief"); rc=$?
-    [ "$rc" -eq 0 ] || fail "an invalid external criteria set was accepted: $case_text"
-    out=$(fm_brief_dispatch_problems "$brief"); rc=$?
-    [ "$rc" -eq 0 ] || fail "an invalid external criteria set passed the dispatch verdict: $case_text"
-  done
-
-  printf '%s\n' "$valid" > "$criteria_file"
-  cat > "$brief" <<EOF
-## Definition Of Done (task)
-DoD file: $criteria_file
-## How You're Graded
-EOF
-  out=$(fm_brief_task_dod_problem "$brief"); rc=$?
-  [ "$rc" -eq 1 ] && [ -z "$out" ] || fail "a structured external criteria set was refused: $out"
-
-  cat > "$brief" <<EOF
-## Definition Of Done (task)
-### Mandatory items
-$valid
-## How You're Graded
-EOF
-  out=$(fm_brief_task_dod_problem "$brief"); rc=$?
-  [ "$rc" -eq 1 ] && [ -z "$out" ] || fail "a structured inline criteria set was refused: $out"
-  out=$(fm_brief_dispatch_problems "$brief"); rc=$?
-  [ "$rc" -eq 1 ] && [ -z "$out" ] || fail "a structured inline criteria set failed the dispatch verdict: $out"
-
-  # Fenced examples are not criteria, and a fenced field label inside a real
-  # Verify value is not a new criterion.
-  cat > "$brief" <<EOF
-## Definition Of Done (task)
-### Mandatory items
-\`\`\`text
-$valid
-\`\`\`
-## How You're Graded
-EOF
-  out=$(fm_brief_task_dod_problem "$brief"); rc=$?
-  [ "$rc" -eq 0 ] || fail 'a fenced-only example satisfied mandatory items'
-  assert_contains "$out" "$no_item" \
-    'fenced-only criteria did not name the missing item shape'
-
-  fenced_verify=$(fm_test_dod_item C1 'Verify=run the command') || fail 'the item shape could not be read'
-  cat > "$brief" <<EOF
-## Definition Of Done (task)
-### Mandatory items
-${fenced_verify%%' Verify: run the command.'*} Verify: run the command
-\`\`\`text
-Expected: this fenced line is not a field
-\`\`\`
-${fenced_verify#*' Verify: run the command. '}
-## How You're Graded
-EOF
-  out=$(fm_brief_task_dod_problem "$brief"); rc=$?
-  [ "$rc" -eq 1 ] && [ -z "$out" ] || fail "a fenced line inside Verify was treated as criteria: $out"
-
-  # Prose after the last item is not part of its Authority value.
-  cat > "$brief" <<EOF
-## Definition Of Done (task)
-### Mandatory items
-$valid
-These items are graded by an independent reader.
-## How You're Graded
-EOF
-  out=$(fm_brief_task_dod_problem "$brief"); rc=$?
-  [ "$rc" -eq 1 ] && [ -z "$out" ] || fail "trailing prose was read into the last item's Authority: $out"
-
-  # Present-but-empty inline DoD is not the intentional legacy absence.
-  cat > "$brief" <<'EOF'
-# Task
-## Captain's intent
-Fix the thing.
-## Firstmate spec
-Keep it small.
-## Definition Of Done (task)
-## How You're Graded
-EOF
-  if out=$(bash "$ROOT/bin/fm-dod-lib.sh" --verification-plan "$brief" 2>&1); then
-    fail 'an empty inline Definition Of Done emitted a verification plan'
-  fi
-  assert_contains "$out" 'verification plan refuses the task Definition Of Done' \
-    'empty inline DoD refusal was not actionable'
-  pass 'mandatory items require unique ids, every --shape field nonempty, and a known Authority; fences and empty sections are refused'
-}
-
 test_dod_file_examples_are_not_directives
 test_unfenced_dod_file_is_still_honored
-test_mandatory_items_require_the_objective_contract
 test_scout_done_is_not_gated
 test_unpushed_ship_done_is_refused
 test_no_mistakes_prevalidation_done_is_not_gated

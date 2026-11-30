@@ -117,16 +117,20 @@ consume verify: bin/fm-pr-merge.sh, bin/fm-pr-auto-review.py and
 bin/fm_open_loops.py. plan still answers for the exact head only; the
 auto-review lane asks verify first, so plan runs only when carry-over refused.
 A merge or rebase of the base into a reviewed PR therefore needs no new read,
-and neither does a rewrite that keeps the reviewed tree (an amended message,
-a squash, an empty commit) unless a review row names the head it replaced,
-which is then not an ancestor of R and refuses; a merge of a branch that is
-not on the base is unread content and refuses. The proof trusts
---base to be a commit on the PR's base branch (every caller passes the live
-forge's base SHA; GitLab's is its stored merge base) and trusts the task
+and neither does a rewrite of R that keeps its tree (an amended message, a
+squash, an empty commit): it carries from R. Once such a rewrite is itself
+read, an update of either one refuses carry-over: the rewrite and the head it
+replaced both have review rows and neither builds on the other, so whichever
+of the two is the newest reviewed head, the other fails the ancestry rule. A
+later reviewed head that builds on both carries again while it is the newest
+reviewed head. A merge
+of a branch that is not on the base is unread content and refuses. The proof
+trusts --base to be a commit on the PR's base branch (every caller passes the
+live forge's base SHA; GitLab's is its stored merge base) and trusts the task
 worktree's object store, but runs the merge in an empty scratch repository
-so no worktree config, attribute or merge driver shapes it;
-see docs/configuration.md 'Review carry-over across a
-base update' for the harm-model reassessment.
+under the state directory, beside the review records, so no worktree config,
+attribute or merge driver shapes it; see docs/configuration.md 'Review
+carry-over across a base update' for the harm-model reassessment.
 Model families are rederived from ids into anthropic, openai, google, deepseek,
 xai, moonshot, meta (aliases claude, gpt, chatgpt, codex, oN, gemini, gemma, grok,
 kimi, llama, and the exact native Claude names opus, sonnet, haiku, which are
@@ -206,6 +210,7 @@ import os
 from pathlib import Path
 import re
 import shlex
+import shutil
 import sqlite3
 import stat
 import subprocess
@@ -499,6 +504,47 @@ def derived_authors(home, pr, head, task, base):
 
 
 CARRIED_FACT = "review carried from {head}: the live head is that reviewed change merged cleanly with its base"
+CARRY_SCRATCH_PREFIX = ".review-carry-"
+CARRY_SCRATCH_PID_RE = re.compile(r"^\.review-carry-([1-9][0-9]*)-")
+CARRY_SCRATCH_MAX_AGE = 3600
+
+
+def sweep_stale_carry_scratch(state):
+    """Best-effort cleanup of leftover carry-over scratch directories after a killed run.
+
+    Directories named `.review-carry-<pid>-*` are removed only when `<pid>` is
+    proven dead (ESRCH). Legacy directories without a PID segment are removed
+    only when older than CARRY_SCRATCH_MAX_AGE seconds.
+    Symlinks, non-directories, and live PIDs are never touched.
+    """
+    now = time.time()
+    try:
+        entries = list(Path(state).iterdir())
+    except OSError:
+        return
+    for entry in entries:
+        name = entry.name
+        if not name.startswith(CARRY_SCRATCH_PREFIX):
+            continue
+        try:
+            info = entry.lstat()
+        except OSError:
+            continue
+        if not stat.S_ISDIR(info.st_mode) or stat.S_ISLNK(info.st_mode):
+            continue
+        match = CARRY_SCRATCH_PID_RE.match(name)
+        pid = int(match.group(1)) if match else None
+        if pid is not None and pid <= 0x7FFFFFFF:
+            try:
+                os.kill(pid, 0)
+                continue
+            except ProcessLookupError:
+                pass
+            except OSError:
+                continue
+        elif (now - info.st_mtime) < CARRY_SCRATCH_MAX_AGE:
+            continue
+        shutil.rmtree(entry, ignore_errors=True)
 
 
 def isolated_merge_tree(scratch, objects, object_format, point, reviewed):
@@ -542,9 +588,9 @@ def carry_over_refusal(home, task, head, reviewed, base, others):
     # Replace refs and grafts can both rewrite ancestry, so the proof reads neither.
     env = {**os.environ, "GIT_NO_REPLACE_OBJECTS": "1", "GIT_GRAFT_FILE": os.devnull}
 
-    def run(*args, extra=None):
+    def run(*args):
         return subprocess.run(["git", "-C", str(worktree), *args], capture_output=True, text=True,
-                              check=False, env={**env, **(extra or {})})
+                              check=False, env=env)
 
     for ref in (head, reviewed, base):
         if run("cat-file", "-e", f"{ref}^{{commit}}").returncode:
@@ -566,7 +612,15 @@ def carry_over_refusal(home, task, head, reviewed, base, others):
     object_format = run("rev-parse", "--show-object-format")
     if object_format.returncode or not object_format.stdout.strip():
         return "cannot read the task worktree's object format"
-    with tempfile.TemporaryDirectory(prefix="fm-review-carry-") as scratch:
+    # The scratch repository lives beside the review records, so only a writer
+    # that could already forge a review row can reach it while the merge runs.
+    state = state_dir(home)
+    sweep_stale_carry_scratch(state)
+    try:
+        holder = tempfile.TemporaryDirectory(prefix=f"{CARRY_SCRATCH_PREFIX}{os.getpid()}-", dir=state)
+    except OSError as exc:
+        return f"cannot make the proof's scratch repository in the state directory: {exc.strerror or exc}"
+    with holder as scratch:
         merged = isolated_merge_tree(scratch, objects.stdout.strip(), object_format.stdout.strip(), point.stdout.strip(), reviewed)
     if merged.returncode == 1:
         return "the reviewed head does not merge cleanly with the base content the live head contains"
@@ -582,6 +636,147 @@ def carry_over_refusal(home, task, head, reviewed, base, others):
     if lines[0] != live.stdout.strip():
         return "the live head's tree differs from the reviewed head merged with its base, so it holds changes no PASS read"
     return None
+
+
+def check_readiness_for_verify(home, task, base, head, derived_families, pr=""):
+    """Enforce Strict-tier pre-review readiness on every independent-review verification."""
+    _, meta = task_metadata(home, task)
+    worktree = Path(nonempty(meta.get("worktree"), "task worktree"))
+    kind = meta.get("kind") or "ship"
+    explicit_dir = meta.get("readiness_dir", "").strip()
+    meta_path = state_dir(home) / f"{task}.meta"
+    try:
+        local_scopes = [line for line in meta_path.read_text().splitlines() if line.startswith("guard_design_scope=")]
+    except (OSError, UnicodeError) as exc:
+        raise VerificationError(f"guard readiness gate failed: cannot read task metadata {meta_path}") from exc
+    if len(local_scopes) > 1:
+        raise VerificationError(f"guard readiness gate failed: task metadata {meta_path} has duplicate or conflicting guard_design_scope entries")
+    scope_meta = meta.get("guard_design_scope", "").strip()
+    require_scope = kind != "ship"
+    if explicit_dir:
+        rdir = Path(explicit_dir)
+        if not rdir.is_absolute() or ".." in rdir.parts or rdir.is_symlink() or not rdir.is_dir():
+            raise VerificationError(
+                f"guard readiness gate failed: readiness_dir {explicit_dir!r} must be a clean absolute non-symlink directory without '..' segments"
+            )
+        # Resolve intermediate symlinks up to the immediate parent (preserving a symlinked
+        # `data` parent directory so `<origin>/state/<task>.meta` is always found) AND check
+        # the fully resolved physical layout. Because `..` segments are forbidden above, both
+        # layouts denote the exact same real directory with no invented lexical candidates.
+        try:
+            rdir_real = rdir.resolve(strict=True)
+        except OSError as exc:
+            raise VerificationError(f"guard readiness gate failed: readiness_dir {explicit_dir!r} cannot be resolved ({exc})") from exc
+        parts = [c for c in rdir.parts[1:] if c and c != "."]
+        cur = Path(rdir.anchor)
+        for i, comp in enumerate(parts):
+            if i < len(parts) - 1 and cur != Path(rdir.anchor) and cur.is_symlink():
+                cur = cur.resolve(strict=True)
+            cur = cur / comp
+        origin_candidates = []
+        seen_candidates = set()
+        for cand_rdir in (cur, rdir_real):
+            if cand_rdir.parent.name == "data":
+                om = cand_rdir.parent.parent / "state" / f"{cand_rdir.name}.meta"
+                om_key = os.path.normpath(str(om))
+                if om_key not in seen_candidates:
+                    seen_candidates.add(om_key)
+                    origin_candidates.append(om)
+        inherited_non_strict = None
+        non_strict_disqualified = False
+        for origin_meta in origin_candidates:
+            try:
+                om_st = os.lstat(str(origin_meta))
+            except FileNotFoundError:
+                continue
+            except OSError as exc:
+                raise VerificationError(f"guard readiness gate failed: originating task metadata {origin_meta} is unreadable ({exc})") from exc
+            if stat.S_ISLNK(om_st.st_mode) or not stat.S_ISREG(om_st.st_mode):
+                raise VerificationError(f"guard readiness gate failed: originating task metadata {origin_meta} is not a regular non-symlink file")
+            try:
+                origin_lines = origin_meta.read_text(encoding="utf-8").splitlines()
+            except (OSError, UnicodeError) as exc:
+                raise VerificationError(f"guard readiness gate failed: originating task metadata {origin_meta} is unreadable ({exc})") from exc
+            origin_scopes = []
+            origin_prs = []
+            for raw_line in origin_lines:
+                if "=" not in raw_line:
+                    continue
+                k, v = raw_line.split("=", 1)
+                if k == "guard_design_scope":
+                    origin_scopes.append(v.strip().lower())
+                elif k == "pr":
+                    origin_prs.append(v.strip())
+            if len(origin_prs) > 1:
+                raise VerificationError(f"guard readiness gate failed: originating task metadata {origin_meta} has duplicate pr entries")
+            # Reconcile PR provenance for EVERY existing candidate (even unscoped or blank-scope
+            # metadata) before skipping, so an earlier or later candidate with mismatched/missing
+            # PR provenance permanently disqualifies inheriting a non-Strict exemption while still
+            # preserving unconditional Strict propagation and explicit landing scopes.
+            if not (pr and len(origin_prs) == 1 and origin_prs[0] == pr):
+                non_strict_disqualified = True
+                inherited_non_strict = None
+            if not origin_scopes:
+                continue
+            if len(set(origin_scopes)) > 1:
+                raise VerificationError(f"guard readiness gate failed: originating task metadata {origin_meta} has conflicting guard_design_scope entries")
+            origin_scope = origin_scopes[0]
+            if not origin_scope:
+                continue
+            if origin_scope not in ("strict", "standard", "exempt-p12"):
+                raise VerificationError(f"guard readiness gate failed: originating guard_design_scope has unrecognized value {origin_scope!r}")
+            if scope_meta:
+                landing_scope = scope_meta.lower()
+                if landing_scope != origin_scope:
+                    raise VerificationError(
+                        f"guard readiness gate failed: conflicting guard_design_scope between originating task ({origin_scope!r}) and landing record ({landing_scope!r})"
+                    )
+            elif origin_scope == "strict":
+                # Originating Strict classification always propagates.
+                scope_meta = "strict"
+                inherited_non_strict = None
+            elif not non_strict_disqualified:
+                if inherited_non_strict is not None and inherited_non_strict != origin_scope:
+                    raise VerificationError(
+                        f"guard readiness gate failed: conflicting originating guard_design_scope ({inherited_non_strict!r} vs {origin_scope!r})"
+                    )
+                inherited_non_strict = origin_scope
+        if not scope_meta and inherited_non_strict and not non_strict_disqualified:
+            scope_meta = inherited_non_strict
+    elif kind == "ship":
+        data_root = Path(os.environ.get("FM_DATA_OVERRIDE") or home / "data")
+        rdir = data_root / task
+    else:
+        # Cross-home landing records never fall back to a landing-local readiness directory.
+        rdir = Path(os.devnull) / "nonexistent-cross-home-readiness-dir"
+    cmd = [
+        sys.executable, str(BIN / "fm-guard-readiness.py"), "check",
+        "--auto", "--json",
+        "--record-dir", str(rdir),
+        "--repo-dir", str(worktree),
+        "--base", base,
+        "--head", head,
+    ]
+    if scope_meta:
+        cmd.extend(["--scope", scope_meta])
+    if require_scope:
+        cmd.append("--require-scope")
+    if derived_families:
+        cmd.extend(["--derived-author-families", ",".join(sorted(derived_families))])
+    cfg_override = os.environ.get("FM_GUARD_READINESS_CONFIG")
+    if cfg_override:
+        cmd.extend(["--config-file", cfg_override])
+    result = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    try:
+        parsed = json.loads(result.stdout)
+    except ValueError as exc:
+        detail = (result.stderr.strip() or result.stdout.strip() or f"exit {result.returncode}")[:200]
+        raise VerificationError(f"guard readiness gate failed: unparseable output ({detail})") from exc
+    if not isinstance(parsed, dict) or parsed.get("schema") != "fm-guard-readiness-result.v1":
+        raise VerificationError("guard readiness gate failed: invalid result schema")
+    if result.returncode != 0 or parsed.get("ok") is not True:
+        reasons = parsed.get("reasons") or [f"exit {result.returncode}"]
+        raise VerificationError(f"guard readiness gate failed: {'; '.join(str(r) for r in reasons)}")
 
 
 def verify(records, rows, head, home, pr, task, base, review_only=False, plan=False, reviewed=None):
@@ -747,6 +942,8 @@ def verify(records, rows, head, home, pr, task, base, review_only=False, plan=Fa
     yes = [trigger for trigger in TRIGGERS if review[trigger] == "yes"]
     if yes and review_only:
         raise VerificationError(f"{', '.join(yes)} is yes at live head {head}; --review-only requires an independent PASS with no escalation trigger, and a captain-word is not a substitute")
+    # Readiness binds to the live head even on carry-over; the worker refreshes it per head.
+    check_readiness_for_verify(home, task, base, head, {a["family"] for a in derived.get("ship", [])}, pr=pr)
     return "independent-review", with_facts(review)
 
 

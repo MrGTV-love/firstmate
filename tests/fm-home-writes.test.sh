@@ -110,12 +110,17 @@ fm_test_fake_no_mistakes "$fakebin"
 fm_test_fake_gh "$fakebin"
 fm_test_fake_gh_axi "$fakebin"
 fm_fake_docker "$fakebin"
+# While the window lives it holds one pane, whose shell is this test's own
+# shell: a live pid teardown's endpoint proof can read.
 export FM_HOME_WRITE_COPY="$copy" FM_HOME_WRITE_PROCESS="$TMP_ROOT/foreground" \
-  FM_HOME_WRITE_WINDOW="$TMP_ROOT/window"
+  FM_HOME_WRITE_WINDOW="$TMP_ROOT/window" FM_HOME_WRITE_PANE_PID=$$
 printf 'claude\n' > "$FM_HOME_WRITE_PROCESS"
 cat > "$fakebin/tmux" <<'SH'
 #!/usr/bin/env bash
 case "$*" in
+  *$'#{window_name}\t#{pane_id}\t#{pane_pid}'*)
+    [ ! -e "$FM_HOME_WRITE_WINDOW" ] || printf 'fm-cwd-task\t%%1\t%s\n' "$FM_HOME_WRITE_PANE_PID"
+    exit 0 ;;
   *cursor_y*) printf '1\n'; exit 0 ;;
   *'#{pane_current_path}'*) printf '%s\n' "$FM_HOME_WRITE_COPY"; exit 0 ;;
   *'#{pane_current_command}'*) cat "$FM_HOME_WRITE_PROCESS"; exit 0 ;;

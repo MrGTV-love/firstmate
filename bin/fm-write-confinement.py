@@ -13,7 +13,8 @@ sandboxed and the kernel denies writes to the existing regular STATE/TASK.meta.
 It inspects policy without attempting a write; missing proof exits 1.
 
 Writes are allowed by default; the profile denies writes to named protected
-assets: project primary checkouts, other task worktrees, other tasks' state
+assets: project primary checkouts, other task worktrees, nested
+<worktree>/.claude/worktrees directories inside the task's own worktree, other tasks' state
 records, every task's metadata and relaunch records, the home data root apart
 from this task's directory and the duration ledger, other tasks' branches, loose
 or packed (this task keeps its declared branch and its
@@ -21,7 +22,8 @@ archive/<task>-{submitted,pipeline}-<hex8> recovery branches), the Vernant
 lifecycle record folders vernant-worktree-lifecycle/owned-paths-approvals and
 vernant-worktree-lifecycle/captain-drop in this repository's shared Git
 directory, even before they exist (reads stay open), temp roots, Main-owned
-records of this task, the shared legacy Jev audit, this home's config and .env,
+records of this task, the shared legacy Jev audit, the review ledger and its
+carry-over proof scratch directories, this home's config and .env,
 harness config homes apart from
 the running harness's measured runtime state, other Firstmate homes (--protect)
 and other projects' no-mistakes gate repositories. Each protected folder and
@@ -40,8 +42,9 @@ repointed .git file or commondir cannot move the protected records to a
 repository the worker made; a missing --project refuses too. The build refuses while a protected ref
 path in this repository's shared Git directory (packed-refs, HEAD, index,
 commondir, other tasks' branch refs and reflogs, replace refs, other
-worktrees' HEAD, index and commondir) has a second hard link or is a symbolic
-link, or a folder above one is a symbolic link, naming the path and the link
+worktrees' HEAD, index and commondir) or the home's review ledger
+state/review-records.jsonl has a second hard link or is a symbolic link, or a
+folder above a protected ref path is a symbolic link, naming the path and the link
 count or target, because a write through such an alias would be judged by the
 alias's path; it also stops while a lifecycle record, the worker's own .git
 file or its <gitdir>/commondir has a second hard link or is a symbolic link,
@@ -162,8 +165,8 @@ def child_dirs(root, keep):
     return [canonical(path) for path in Path(root).iterdir() if path.is_dir() and canonical(path) not in keep] if Path(root).is_dir() else []
 
 
-def extra_links(common, gitdir, own_branch):
-    """Protected shared ref paths that another name reaches.
+def extra_links(common, gitdir, own_branch, state=None):
+    """Protected shared ref and review-ledger paths that another name reaches.
 
     The profile denies these paths by their own name, but a write opened
     through another name for the same file is judged by that other name: a
@@ -180,6 +183,8 @@ def extra_links(common, gitdir, own_branch):
     own = {root / "refs/heads" / own_branch, root / "logs/refs/heads" / own_branch} if own_branch else set()
     heads = {root / "HEAD"}
     paths = [root / name for name in ("packed-refs", "HEAD", "index", "commondir", "refs", "logs", "logs/refs", "worktrees")]
+    if state:
+        paths.append(Path(state) / "review-records.jsonl")
     for folder in ("refs/heads", "logs/refs/heads", "refs/replace"):
         paths.append(root / folder)
         if os.path.realpath(root / folder) == str(root / folder):
@@ -299,15 +304,15 @@ def build(args):
         # Reftable keeps every branch in files this profile cannot tell apart
         # from the task's own, so a launch over it would confine nothing.
         raise ValueError("a repository with reftable ref storage cannot be confined")
-    linked = extra_links(common, gitdir, args.branch) + lifecycle_links(common, worktree, gitdir)
+    state = canonical(args.state)
+    linked = extra_links(common, gitdir, args.branch, state=state) + lifecycle_links(common, worktree, gitdir)
     if linked:
         shown = ", ".join(f"{path} ({why})" for path, why in linked[:5])
         raise ValueError(
-            f"protected Git path has another hard link or is a symbolic link, so a confined write through that other name would bypass the profile: {shown}"
+            f"protected path has another hard link or is a symbolic link, so a confined write through that other name would bypass the profile: {shown}"
             + (f" and {len(linked) - 5} more" if len(linked) > 5 else "") + "; remove the extra link or symbolic link and launch again")
     data = canonical(args.data)
     data_root = str(Path(data).parent)
-    state = canonical(args.state)
     protect = [canonical(path) for path in args.protect]
     deny = [canonical(Path(home) / name) for name in HARNESS_HOMES]
     deny += [canonical(args.home), canonical(args.config), data_root] + protect
@@ -391,6 +396,11 @@ def build(args):
     lines.append("(deny file-write* " + under(state, r"[^/]+\.(meta|control-relaunch)(\.[^/]*)?(/.*)?") + ")")
     lines.append("(deny file-write* " + under(state, re.escape(args.task) + r"\..*") + ")")
     lines.append(f"(deny file-write* (literal {quoted(state + '/jev-guard.jsonl')}))")
+    # The standalone landing loop stores its durable state and per-run update
+    # artifacts under state/.landing-loop/; confined workers must never write there.
+    lines.append(f"(deny file-write* (subpath {quoted(state + '/.landing-loop')}))")
+    lines.append(f"(deny file-write* (literal {quoted(state + '/review-records.jsonl')}))")
+    lines.append("(deny file-write* " + under(state, r"\.review-carry-[^/]*(/.*)?") + ")")
     # No task operation writes a replace ref, and one changes what a commit
     # holds for every Git command in the primary checkout.
     git_shared = [str(Path(common) / name) for name in ("worktrees", "refs/heads", "logs/refs/heads", "refs/replace")]
@@ -442,6 +452,25 @@ def build(args):
     lines += [rule for task, rule in home_tmp.items() if task not in args.task]
     for root in (worktree, gitdir, data, *sorted(own_slugs)):
         lines.append(f"(allow file-write* (subpath {quoted(root)}))")
+    # Never allow a confined worker to create nested Claude worktrees inside
+    # its assigned worktree/slot (which duplicates .venv/graft and leaves
+    # locked nested copies). Ensure <worktree>/.claude exists as a real
+    # directory at build time (an empty directory is invisible to git status)
+    # and anchor it against rename, deletion, and replacement, while keeping
+    # other files under <worktree>/.claude/ writable.
+    nested_worktrees = [worktree + "/.claude/worktrees"]
+    wt_claude = Path(worktree) / ".claude"
+    if wt_claude.is_symlink():
+        nested_worktrees.append(canonical(wt_claude) + "/worktrees")
+    elif not wt_claude.exists():
+        wt_claude.mkdir(exist_ok=True)
+    wt_nested = Path(worktree) / ".claude/worktrees"
+    if wt_nested.is_symlink():
+        nested_worktrees.append(canonical(wt_nested))
+    for path in dict.fromkeys(nested_worktrees):
+        lines.append(f"(deny file-write* (subpath {quoted(path)}))")
+    lines.append("(deny file-write* " + under(
+        worktree, r"\.[Cc][Ll][Aa][Uu][Dd][Ee]/[Ww][Oo][Rr][Kk][Tt][Rr][Ee][Ee][Ss](/.*)?") + ")")
     # The home duration ledger, its lock and its compaction scratch file.
     for name in ("", ".lock", ".compact"):
         lines.append(f"(allow file-write* (literal {quoted(data_root + '/command-durations.jsonl' + name)}))")
@@ -480,6 +509,8 @@ def build(args):
     # A protected folder, a folder holding protected entries, and every folder
     # above them refuse rename and deletion; creating children stays allowed.
     anchors = deny + git_shared + claude_children + [state, common, str(gates), home + "/tmp", claude_tmp, worktree, gitdir]
+    if wt_claude.is_dir() and not wt_claude.is_symlink():
+        anchors.append(str(wt_claude))
     fixed = []
     for anchor in anchors:
         path = Path(anchor)
@@ -492,6 +523,7 @@ def build(args):
     # worktree is added, moved or repaired.
     for path in (Path(worktree) / ".git", Path(gitdir) / "commondir"):
         lines.append(f"(deny file-write* (literal {quoted(path)}))")
+    lines.append(f"(deny file-write* (literal {quoted(str(wt_claude))}))")
     lines += startup_read_rules(home)
     Path(args.profile).write_text("\n".join(lines) + "\n")
 
