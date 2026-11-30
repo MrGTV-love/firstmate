@@ -1,0 +1,326 @@
+
+=================== S4 done --duplicate-of ===================
+
+$ fm-tasks-axi.sh add k-kept Normalize the archive header spacing --objective O7 --kind ship
+ok: added k-kept (ship) -> Queued
+task:
+  id: k-kept
+  title: Normalize the archive header spacing
+  state: queued
+  blocked: no
+  blocked_by: none
+  held: no
+  hold_reason: "-"
+  hold_kind: "-"
+  hold_until: "-"
+  kind: ship
+  repo: "-"
+  priority: "-"
+  created: 2026-11-30
+  closed: "-"
+  deps: none
+  links: none
+  body: ""
+help[2]:
+  - Run `tasks-axi start k-kept` to move it to in flight
+  - Run `tasks-axi block k-kept --by <other>` to record a dependency
+[exit 0]
+
+$ fm-tasks-axi.sh add k-dup Align heading gaps inside done ledger --objective O7 --kind ship --body DUP-BODY line
+ok: added k-dup (ship) -> Queued
+task:
+  id: k-dup
+  title: Align heading gaps inside done ledger
+  state: queued
+  blocked: no
+  blocked_by: none
+  held: no
+  hold_reason: "-"
+  hold_kind: "-"
+  hold_until: "-"
+  kind: ship
+  repo: "-"
+  priority: "-"
+  created: 2026-11-30
+  closed: "-"
+  deps: none
+  links: none
+  body: "DUP-BODY line"
+help[2]:
+  - Run `tasks-axi start k-dup` to move it to in flight
+  - Run `tasks-axi block k-dup --by <other>` to record a dependency
+[exit 0]
+
+$ fm-tasks-axi.sh done k-dup --duplicate-of k-kept
+ok: done k-dup -> Done
+help[1]:
+  - Run `tasks-axi ready` to dispatch work unblocked by this
+[exit 0]
+--- k-dup: - [x]
+--- backlog row k-dup:
+- [x] k-dup - Align heading gaps inside done ledger (kind: ship) (done 2026-11-30)
+  DUP-BODY line
+  <!-- fm-add:24076a539981c3231edcd6be -->
+  duplicate of k-kept
+
+$ fm-tasks-axi.sh show k-kept --full
+task:
+  id: k-kept
+  title: Normalize the archive header spacing
+  state: queued
+  blocked: no
+  blocked_by: none
+  held: no
+  hold_reason: "-"
+  hold_kind: "-"
+  hold_until: "-"
+  kind: ship
+  repo: "-"
+  priority: "-"
+  created: 2026-11-30
+  closed: "-"
+  deps: none
+  links: none
+  body: "<!-- fm-add:9eb6cbc83293acb94ff5a421 -->\n\n---\nMerged from duplicate k-dup: Align heading gaps inside done ledger\nDUP-BODY line"
+[exit 0]
+--- fm-add tokens left in kept item block (count lines with token in whole file): 2
+## Queued
+- [ ] k-kept - Normalize the archive header spacing (kind: ship) (since 2026-11-30)
+  <!-- fm-add:9eb6cbc83293acb94ff5a421 -->
+
+  ---
+  Merged from duplicate k-dup: Align heading gaps inside done ledger
+  DUP-BODY line
+
+--- ledger task.closed:
+{"v":1,"ts":1796037785,"at":"2026-11-30T11:23:05Z","event":"task.closed","task":"k-dup","evidence":"none","pr":null}
+
+=================== S5 done --duplicate-of refusals ===================
+
+$ fm-tasks-axi.sh add r-own Mend the porch lantern wiring --objective O7 --kind docs --body Captain 2027-01-06 asked to keep this
+ok: added r-own (docs) -> Queued
+task:
+  id: r-own
+  title: Mend the porch lantern wiring
+  state: queued
+  blocked: no
+  blocked_by: none
+  held: no
+  hold_reason: "-"
+  hold_kind: "-"
+  hold_until: "-"
+  kind: docs
+  repo: "-"
+  priority: "-"
+  created: 2026-11-30
+  closed: "-"
+  deps: none
+  links: none
+  body: "Captain 2027-01-06 asked to keep this"
+help[2]:
+  - Run `tasks-axi start r-own` to move it to in flight
+  - Run `tasks-axi block r-own --by <other>` to record a dependency
+[exit 0]
+
+$ fm-tasks-axi.sh done r-own --duplicate-of k-kept
+REFUSED: guard=backlog-close-item-eligible rule=owner-filed missing=the owner's words
+human-only-exit: does the owner close r-own, and in what words?
+fm-tasks-axi: r-own quotes the owner or captain, so it is the owner's own item; only the owner's words close it: get them, then record them with bin/fm-tasks-axi.sh done r-own --note "<the owner's words>"
+[exit 2]
+
+$ fm-tasks-axi.sh add r-own2 Survey pending release notes --objective O7 --kind docs --body Owner 2026-11-01: this stays mine
+ok: added r-own2 (docs) -> Queued
+task:
+  id: r-own2
+  title: Survey pending release notes
+  state: queued
+  blocked: no
+  blocked_by: none
+  held: no
+  hold_reason: "-"
+  hold_kind: "-"
+  hold_until: "-"
+  kind: docs
+  repo: "-"
+  priority: "-"
+  created: 2026-11-30
+  closed: "-"
+  deps: none
+  links: none
+  body: "Owner 2026-11-01: this stays mine"
+help[2]:
+  - Run `tasks-axi start r-own2` to move it to in flight
+  - Run `tasks-axi block r-own2 --by <other>` to record a dependency
+[exit 0]
+
+$ fm-tasks-axi.sh done r-own2 --duplicate-of k-kept
+REFUSED: guard=backlog-close-item-eligible rule=owner-filed missing=the owner's words
+human-only-exit: does the owner close r-own2, and in what words?
+fm-tasks-axi: r-own2 quotes the owner or captain, so it is the owner's own item; only the owner's words close it: get them, then record them with bin/fm-tasks-axi.sh done r-own2 --note "<the owner's words>"
+[exit 2]
+
+$ fm-tasks-axi.sh add r-hold Retire the spent fixture cache --objective O7 --kind ship
+ok: added r-hold (ship) -> Queued
+task:
+  id: r-hold
+  title: Retire the spent fixture cache
+  state: queued
+  blocked: no
+  blocked_by: none
+  held: no
+  hold_reason: "-"
+  hold_kind: "-"
+  hold_until: "-"
+  kind: ship
+  repo: "-"
+  priority: "-"
+  created: 2026-11-30
+  closed: "-"
+  deps: none
+  links: none
+  body: ""
+help[2]:
+  - Run `tasks-axi start r-hold` to move it to in flight
+  - Run `tasks-axi block r-hold --by <other>` to record a dependency
+[exit 0]
+$ fm-captain-hold.sh hold r-hold ...
+r-hold
+[exit 0]
+
+$ fm-tasks-axi.sh done r-hold --duplicate-of k-kept
+REFUSED: guard=backlog-close-item-eligible rule=open-owner-call missing=the owner's answer to this call
+human-only-exit: what is the owner's answer to the call r-hold?
+fm-tasks-axi: r-hold is an open owner call; answer it with bin/fm-captain-hold.sh answer r-hold --decision-file <the owner's words>, or reconcile it with bin/fm-captain-hold.sh reconcile close r-hold
+[exit 2]
+
+$ fm-tasks-axi.sh add r-live Compact the notes folder layout --objective O7 --kind docs
+ok: added r-live (docs) -> Queued
+task:
+  id: r-live
+  title: Compact the notes folder layout
+  state: queued
+  blocked: no
+  blocked_by: none
+  held: no
+  hold_reason: "-"
+  hold_kind: "-"
+  hold_until: "-"
+  kind: docs
+  repo: "-"
+  priority: "-"
+  created: 2026-11-30
+  closed: "-"
+  deps: none
+  links: none
+  body: ""
+help[2]:
+  - Run `tasks-axi start r-live` to move it to in flight
+  - Run `tasks-axi block r-live --by <other>` to record a dependency
+[exit 0]
+
+$ fm-tasks-axi.sh done r-live --duplicate-of k-kept
+REFUSED: guard=backlog-close-item-eligible rule=live-task missing=an item with no live task record
+completing-command: FM_FRICTION_OPERATION_ID=a1eea2ea-bd85-47b1-9725-cda3661625dd FM_FRICTION_EPISODE_ID=a1eea2ea-bd85-47b1-9725-cda3661625dd bin/fm-teardown.sh r-live
+fm-tasks-axi: r-live has a live task record; complete it with bin/fm-teardown.sh r-live, which owns the landing proof
+[exit 2]
+
+$ fm-tasks-axi.sh add r-x Sweep orphaned lab sockets --objective O7 --kind docs
+ok: added r-x (docs) -> Queued
+task:
+  id: r-x
+  title: Sweep orphaned lab sockets
+  state: queued
+  blocked: no
+  blocked_by: none
+  held: no
+  hold_reason: "-"
+  hold_kind: "-"
+  hold_until: "-"
+  kind: docs
+  repo: "-"
+  priority: "-"
+  created: 2026-11-30
+  closed: "-"
+  deps: none
+  links: none
+  body: ""
+help[2]:
+  - Run `tasks-axi start r-x` to move it to in flight
+  - Run `tasks-axi block r-x --by <other>` to record a dependency
+[exit 0]
+
+$ fm-tasks-axi.sh add k-closed Tidy the gauge calibration table --objective O7 --kind docs
+ok: added k-closed (docs) -> Queued
+task:
+  id: k-closed
+  title: Tidy the gauge calibration table
+  state: queued
+  blocked: no
+  blocked_by: none
+  held: no
+  hold_reason: "-"
+  hold_kind: "-"
+  hold_until: "-"
+  kind: docs
+  repo: "-"
+  priority: "-"
+  created: 2026-11-30
+  closed: "-"
+  deps: none
+  links: none
+  body: ""
+help[2]:
+  - Run `tasks-axi start k-closed` to move it to in flight
+  - Run `tasks-axi block k-closed --by <other>` to record a dependency
+[exit 0]
+--- k-closed: - [x]
+
+$ fm-tasks-axi.sh done r-x --duplicate-of k-closed
+REFUSED: guard=backlog-close-duplicate-of rule=kept-not-open missing=a Queued or In flight kept item
+completing-command: FM_FRICTION_OPERATION_ID=4dd83d9e-578a-402a-a0bf-b711a76ed7ae FM_FRICTION_EPISODE_ID=4dd83d9e-578a-402a-a0bf-b711a76ed7ae bin/fm-tasks-axi.sh done r-x --duplicate-of <kept-id>
+fm-tasks-axi: the kept item k-closed is not Queued or In flight; a duplicate closes into open work only
+[exit 2]
+
+$ fm-tasks-axi.sh done r-x --duplicate-of k-missing
+REFUSED: guard=backlog-close-duplicate-of rule=kept-missing missing=a kept item in this backlog
+completing-command: FM_FRICTION_OPERATION_ID=b4d09458-dd19-4b97-9883-89e6e1569d3e FM_FRICTION_EPISODE_ID=b4d09458-dd19-4b97-9883-89e6e1569d3e bin/fm-tasks-axi.sh done r-x --duplicate-of <kept-id>
+fm-tasks-axi: the kept item k-missing does not exist in this backlog
+[exit 2]
+
+$ fm-tasks-axi.sh done r-x --duplicate-of r-x
+REFUSED: guard=backlog-close-duplicate-of rule=kept-is-self missing=a kept item other than this one
+completing-command: FM_FRICTION_OPERATION_ID=6078507a-6e1c-4d55-a35d-5add36da4a0f FM_FRICTION_EPISODE_ID=6078507a-6e1c-4d55-a35d-5add36da4a0f bin/fm-tasks-axi.sh done r-x --duplicate-of <kept-id>
+fm-tasks-axi: an item cannot be a duplicate of itself
+[exit 2]
+
+$ fm-tasks-axi.sh add r-dep Rewire the anchor winch relay --objective O7 --kind docs --blocked-by r-x
+ok: added r-dep (docs) -> Queued
+task:
+  id: r-dep
+  title: Rewire the anchor winch relay
+  state: queued
+  blocked: yes
+  blocked_by: r-x
+  held: no
+  hold_reason: "-"
+  hold_kind: "-"
+  hold_until: "-"
+  kind: docs
+  repo: "-"
+  priority: "-"
+  created: 2026-11-30
+  closed: "-"
+  deps: "blocked-by:r-x"
+  links: none
+  body: ""
+help[2]:
+  - Run `tasks-axi start r-dep` to move it to in flight
+  - Run `tasks-axi block r-dep --by <other>` to record a dependency
+[exit 0]
+
+$ fm-tasks-axi.sh done r-x --duplicate-of k-kept
+REFUSED: guard=backlog-close-item-eligible rule=open-dependents missing=no open item blocked by this one
+completing-command: FM_FRICTION_OPERATION_ID=b7a51379-c67d-491a-a76f-5dfe12f7367c FM_FRICTION_EPISODE_ID=b7a51379-c67d-491a-a76f-5dfe12f7367c bin/fm-tasks-axi.sh unblock <dependent> --by r-x
+fm-tasks-axi: r-x still blocks open items: r-dep. Closing it would release them while its work is still open, so nothing was closed. Re-point every one first, held or not: bin/fm-tasks-axi.sh block <dependent> --by k-kept, then bin/fm-tasks-axi.sh unblock <dependent> --by r-x (the kept item k-kept itself needs only the unblock step).
+[exit 2]
+--- states: r-own=- [ ] r-own2=- [ ] r-hold=- [ ] r-live=- [ ] r-x=- [ ]

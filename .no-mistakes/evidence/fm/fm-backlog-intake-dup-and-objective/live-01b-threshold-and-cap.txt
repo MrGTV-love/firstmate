@@ -1,0 +1,79 @@
+
+=================== S2b the 0.25 threshold and the three-neighbour cap ===================
+
+$ fm-tasks-axi.sh add b-base Lock holder crash --objective O7
+ok: added b-base -> Queued
+task:
+  id: b-base
+  title: Lock holder crash
+  state: queued
+  blocked: no
+  blocked_by: none
+  held: no
+  hold_reason: "-"
+  hold_kind: "-"
+  hold_until: "-"
+  kind: task
+  repo: "-"
+  priority: "-"
+  created: 2026-11-30
+  closed: "-"
+  deps: none
+  links: none
+  body: ""
+help[2]:
+  - Run `tasks-axi start b-base` to move it to in flight
+  - Run `tasks-axi block b-base --by <other>` to record a dependency
+[exit 0]
+
+$ fm-tasks-axi.sh add b-at Lock timeout --objective O7
+REFUSED: guard=backlog-intake-duplicate rule=title-overlap missing=a judgment of the listed neighbours
+human-only-exit: is this add the same work as b-base?
+fm-tasks-axi: this title overlaps open or recently closed items, so nothing was filed:
+  b-base (Queued, overlap 0.25) Lock holder crash
+Judge them, then run the add again with one of these two overrides (each still needs --objective):
+  the work is the same - append this title and body to b-base and file nothing:
+    /Users/charlesabrooker/.no-mistakes/worktrees/32d18ed9638d/01M8P0T6P8VQMCP9MQXDNW55JR/bin/fm-tasks-axi.sh add b-at Lock\ timeout --objective O7 --dup-of b-base
+  the work is different from b-base - file it:
+    /Users/charlesabrooker/.no-mistakes/worktrees/32d18ed9638d/01M8P0T6P8VQMCP9MQXDNW55JR/bin/fm-tasks-axi.sh add b-at Lock\ timeout --objective O7 --not-dup b-base
+[exit 2]
+
+$ fm-tasks-axi.sh add b-below Lock timeout retry loop --objective O7
+ok: added b-below -> Queued
+task:
+  id: b-below
+  title: Lock timeout retry loop
+  state: queued
+  blocked: no
+  blocked_by: none
+  held: no
+  hold_reason: "-"
+  hold_kind: "-"
+  hold_until: "-"
+  kind: task
+  repo: "-"
+  priority: "-"
+  created: 2026-11-30
+  closed: "-"
+  deps: none
+  links: none
+  body: ""
+help[2]:
+  - Run `tasks-axi start b-below` to move it to in flight
+  - Run `tasks-axi block b-below --by <other>` to record a dependency
+[exit 0]
+--- b-at filed? 0   b-below filed? 1
+
+$ fm-tasks-axi.sh add c-new Harbour crane brake inspection weekly --objective O7
+REFUSED: guard=backlog-intake-duplicate rule=title-overlap missing=a judgment of the listed neighbours
+human-only-exit: is this add the same work as c-1?
+fm-tasks-axi: this title overlaps open or recently closed items, so nothing was filed:
+  c-1 (Queued, overlap 0.83) Harbour crane brake inspection weekly schedule
+  c-2 (Queued, overlap 0.80) Harbour crane brake inspection
+  c-3 (Queued, overlap 0.60) Harbour crane brake
+Judge them, then run the add again with one of these two overrides (each still needs --objective):
+  the work is the same - append this title and body to c-1 and file nothing:
+    /Users/charlesabrooker/.no-mistakes/worktrees/32d18ed9638d/01M8P0T6P8VQMCP9MQXDNW55JR/bin/fm-tasks-axi.sh add c-new Harbour\ crane\ brake\ inspection\ weekly --objective O7 --dup-of c-1
+  the work is different from c-1 - file it:
+    /Users/charlesabrooker/.no-mistakes/worktrees/32d18ed9638d/01M8P0T6P8VQMCP9MQXDNW55JR/bin/fm-tasks-axi.sh add c-new Harbour\ crane\ brake\ inspection\ weekly --objective O7 --not-dup c-1
+[exit 2]

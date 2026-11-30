@@ -1,0 +1,36 @@
+bash: 5.3.9(1)-release   tasks-axi: 0.2.6   code root: /opt/fm/new (snap)
+transport: real OpenSSH to alias far-box -> localhost sshd -> fm-remote-entrypoint.sh -> remote job worker
+filed: 3 items
+
+$ fm-tasks-axi.sh done rm-a --moved-to sm-far far-absent
+REFUSED: guard=backlog-close-moved-to rule=item-missing missing=the item in the new home
+completing-command: FM_FRICTION_OPERATION_ID=276da4aa-a09b-4f0d-8491-f130bba72e1e FM_FRICTION_EPISODE_ID=276da4aa-a09b-4f0d-8491-f130bba72e1e bin/fm-tasks-axi.sh done rm-a --moved-to sm-far <item-id>
+fm-tasks-axi: sm-far's backlog has no item far-absent
+[exit 2]
+
+$ fm-tasks-axi.sh done rm-a --moved-to sm-far far-gone
+REFUSED: guard=backlog-close-moved-to rule=item-not-open missing=an open item in the new home
+completing-command: FM_FRICTION_OPERATION_ID=e306e548-22a7-4ee7-a1d5-8400d797a556 FM_FRICTION_EPISODE_ID=e306e548-22a7-4ee7-a1d5-8400d797a556 bin/fm-tasks-axi.sh done rm-a --moved-to sm-far <item-id>
+fm-tasks-axi: sm-far's item far-gone is not open (Queued or In flight); moved work must be open in the new home
+[exit 2]
+
+$ fm-tasks-axi.sh done rm-a --moved-to sm-loop rm-b
+REFUSED: guard=backlog-close-moved-to rule=same-backlog missing=a different backlog
+completing-command: FM_FRICTION_OPERATION_ID=d4cca4d0-8f90-4199-9d94-9602fbcc98b4 FM_FRICTION_EPISODE_ID=d4cca4d0-8f90-4199-9d94-9602fbcc98b4 bin/fm-tasks-axi.sh done rm-a --moved-to <home> <item-id>
+fm-tasks-axi: sm-loop reaches this backlog itself (the same machine, data directory and inode); a moved item must live in a different backlog
+[exit 2]
+
+$ fm-tasks-axi.sh done rm-a --moved-to sm-dead far-open
+fm-tasks-axi: cannot prove sm-dead is a different backlog, so nothing was closed: cannot read sm-dead's backlog identity: ssh: connect to host localhost port 2: Connection refused
+[exit 2]
+--- rm-a after refusals: - [ ]
+
+$ fm-tasks-axi.sh done rm-a --moved-to sm-far far-open
+ok: done rm-a -> Done
+[exit 0]
+--- rm-a: - [x]
+- [x] rm-a - aaaa abbb accc (kind: ship) (done 2026-11-30)
+  <!-- fm-add:ef814e12d3049adcbf165761 -->
+  moved to sm-far as far-open
+--- far backlog unchanged: yes
+--- guard events for the accepted close: (this line is empty because the driver's glob state/*guard* matched no file; it does not mean no event was written)

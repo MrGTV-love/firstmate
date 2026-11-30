@@ -1,0 +1,48 @@
+
+=================== S8 fm-captain-hold.sh hold creating a new row ===================
+
+$ fm-tasks-axi.sh add h-work Choose the first route --objective O7
+ok: added h-work -> Queued
+task:
+  id: h-work
+  title: Choose the first route
+  state: queued
+  blocked: no
+  blocked_by: none
+  held: no
+  hold_reason: "-"
+  hold_kind: "-"
+  hold_until: "-"
+  kind: task
+  repo: "-"
+  priority: "-"
+  created: 2026-11-30
+  closed: "-"
+  deps: none
+  links: none
+  body: ""
+help[2]:
+  - Run `tasks-axi start h-work` to move it to in flight
+  - Run `tasks-axi block h-work --by <other>` to record a dependency
+[exit 0]
+
+$ fm-captain-hold.sh hold h-new --title Decide the harbour pilot roster --reason which pilot? --boundary owner-rule-change --if-no Keep the roster
+h-new
+[exit 0]
+--- review row:
+h-new^I^Inone^Icaptain hold record: tracks a captain decision, not a work item
+
+$ fm-captain-hold.sh hold h-new2 --title Choose the second route --reason which? --boundary owner-rule-change --if-no Keep it
+REFUSED: guard=backlog-intake-duplicate rule=title-overlap missing=a judgment of the listed neighbours
+human-only-exit: is this add the same work as h-work?
+fm-tasks-axi: this title overlaps open or recently closed items, so nothing was filed:
+  h-work (Queued, overlap 0.50) Choose the first route
+Judge them, then run the add again with one of these two overrides (each still needs --objective):
+  the work is the same - append this title and body to h-work and file nothing:
+    /Users/charlesabrooker/.no-mistakes/worktrees/32d18ed9638d/01M8P0T6P8VQMCP9MQXDNW55JR/bin/fm-tasks-axi.sh add h-new2 Choose\ the\ second\ route --kind captain --repo firstmate --objective none --objective-reason captain\ hold\ record:\ tracks\ a\ captain\ decision\,\ not\ a\ work\ item --dup-of h-work
+  the work is different from h-work - file it:
+    /Users/charlesabrooker/.no-mistakes/worktrees/32d18ed9638d/01M8P0T6P8VQMCP9MQXDNW55JR/bin/fm-tasks-axi.sh add h-new2 Choose\ the\ second\ route --kind captain --repo firstmate --objective none --objective-reason captain\ hold\ record:\ tracks\ a\ captain\ decision\,\ not\ a\ work\ item --not-dup h-work
+fm-captain-hold: the duplicate check stopped task h-new2, so nothing was held. Do not run the --dup-of command above: it would append this captain call to a work item, file nothing, and record no hold. To file it anyway, run the --not-dup command above naming the neighbour you checked, prefixed with BD_DUE_REQUIRED=false (a captain call has no due date), then run this same hold command again.
+fm-captain-hold: could not create task h-new2
+[exit 1]
+--- h-new2 filed? 0

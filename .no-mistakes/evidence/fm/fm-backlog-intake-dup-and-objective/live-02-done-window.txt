@@ -1,0 +1,53 @@
+
+=================== S3 Done window (50 newest, archived included) ===================
+
+$ fm-tasks-axi.sh prune --keep 10
+ok: prune done -> archived 45 (kept 10)
+help[1]:
+  - Run `tasks-axi list --state done` to see retained Done items
+[exit 0]
+--- archived rows of interest:
+/Users/charlesabrooker/tmp/fm-live-v4qyYi/home/data/done-archive.md:- [x] done-50 - Pager rotation handoff gap (done 2026-11-01)
+/Users/charlesabrooker/tmp/fm-live-v4qyYi/home/data/done-archive.md:- [x] done-52 - Pager rotation handoff gap (done 2026-11-01)
+/Users/charlesabrooker/tmp/fm-live-v4qyYi/home/data/backlog.md:- [x] done-3 - Pager rotation handoff gap (done 2026-11-01)
+
+$ fm-tasks-axi.sh add w-new Pager rotation handoff gap review --objective O7
+REFUSED: guard=backlog-intake-duplicate rule=title-overlap missing=a judgment of the listed neighbours
+human-only-exit: is this add the same work as done-3?
+fm-tasks-axi: this title overlaps open or recently closed items, so nothing was filed:
+  done-3 (Done, overlap 0.80) Pager rotation handoff gap
+  done-50 (Done, archived, overlap 0.80) Pager rotation handoff gap
+Judge them, then run the add again with one of these two overrides (each still needs --objective):
+  the work is the same - append this title and body to done-3 and file nothing:
+    /Users/charlesabrooker/.no-mistakes/worktrees/32d18ed9638d/01M8P0T6P8VQMCP9MQXDNW55JR/bin/fm-tasks-axi.sh add w-new Pager\ rotation\ handoff\ gap\ review --objective O7 --dup-of done-3
+  the work is different from done-3 - file it:
+    /Users/charlesabrooker/.no-mistakes/worktrees/32d18ed9638d/01M8P0T6P8VQMCP9MQXDNW55JR/bin/fm-tasks-axi.sh add w-new Pager\ rotation\ handoff\ gap\ review --objective O7 --not-dup done-3
+[exit 2]
+/Users/charlesabrooker/tmp/fm-live-v4qyYi/home/data/done-archive.md:- [x] done-50 - Unrelated renamed zz (done 2026-11-01)
+/Users/charlesabrooker/tmp/fm-live-v4qyYi/home/data/done-archive.md:- [x] done-52 - Pager rotation handoff gap (done 2026-11-01)
+/Users/charlesabrooker/tmp/fm-live-v4qyYi/home/data/backlog.md:- [x] done-3 - Unrelated renamed zz (done 2026-11-01)
+
+$ fm-tasks-axi.sh add w-new Pager rotation handoff gap review --objective O7
+ok: added w-new -> Queued
+task:
+  id: w-new
+  title: Pager rotation handoff gap review
+  state: queued
+  blocked: no
+  blocked_by: none
+  held: no
+  hold_reason: "-"
+  hold_kind: "-"
+  hold_until: "-"
+  kind: task
+  repo: "-"
+  priority: "-"
+  created: 2026-11-30
+  closed: "-"
+  deps: none
+  links: none
+  body: ""
+help[2]:
+  - Run `tasks-axi start w-new` to move it to in flight
+  - Run `tasks-axi block w-new --by <other>` to record a dependency
+[exit 0]

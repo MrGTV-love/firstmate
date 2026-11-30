@@ -1,0 +1,120 @@
+
+=================== S7 existing proofs --report, --drop-file, --pr ===================
+
+$ fm-tasks-axi.sh add e-scout Scout the tide table feed --objective O7 --kind scout
+ok: added e-scout (scout) -> Queued
+task:
+  id: e-scout
+  title: Scout the tide table feed
+  state: queued
+  blocked: no
+  blocked_by: none
+  held: no
+  hold_reason: "-"
+  hold_kind: "-"
+  hold_until: "-"
+  kind: scout
+  repo: "-"
+  priority: "-"
+  created: 2026-11-30
+  closed: "-"
+  deps: none
+  links: none
+  body: ""
+help[2]:
+  - Run `tasks-axi start e-scout` to move it to in flight
+  - Run `tasks-axi block e-scout --by <other>` to record a dependency
+[exit 0]
+
+$ fm-tasks-axi.sh done e-scout
+fm-tasks-axi: completion needs proof of the deliverable: --report (scout), a merged --pr (ship), or --drop-file with the captain's words
+[exit 2]
+
+$ fm-tasks-axi.sh done e-scout --report rep/report.md
+fm-tasks-axi: the report has not been written: /Users/charlesabrooker/tmp/fm-live-Ggq14M/home/rep/report.md
+[exit 2]
+
+$ fm-tasks-axi.sh done e-scout --report data/e-scout/report.md
+ok: done e-scout -> Done (report data/e-scout/report.md)
+help[1]:
+  - Run `tasks-axi ready` to dispatch work unblocked by this
+[exit 0]
+--- e-scout: - [x]
+
+$ fm-tasks-axi.sh add e-ship Ship the buoy telemetry fix --objective O7 --kind ship
+ok: added e-ship (ship) -> Queued
+task:
+  id: e-ship
+  title: Ship the buoy telemetry fix
+  state: queued
+  blocked: no
+  blocked_by: none
+  held: no
+  hold_reason: "-"
+  hold_kind: "-"
+  hold_until: "-"
+  kind: ship
+  repo: "-"
+  priority: "-"
+  created: 2026-11-30
+  closed: "-"
+  deps: none
+  links: none
+  body: ""
+help[2]:
+  - Run `tasks-axi start e-ship` to move it to in flight
+  - Run `tasks-axi block e-ship --by <other>` to record a dependency
+[exit 0]
+
+$ fm-tasks-axi.sh done e-ship
+fm-tasks-axi: completion needs proof of the deliverable: --report (scout), a merged --pr (ship), or --drop-file with the captain's words
+[exit 2]
+
+$ fm-tasks-axi.sh done e-ship --drop-file words.txt
+ok: done e-ship -> Done
+help[1]:
+  - Run `tasks-axi ready` to dispatch work unblocked by this
+[exit 0]
+--- e-ship: - [x]
+captain-drop.md
+Captain 2026-11-30: drop it
+
+$ fm-tasks-axi.sh add e-ship2 Ship the hull sensor patch --objective O7 --kind ship
+ok: added e-ship2 (ship) -> Queued
+task:
+  id: e-ship2
+  title: Ship the hull sensor patch
+  state: queued
+  blocked: no
+  blocked_by: none
+  held: no
+  hold_reason: "-"
+  hold_kind: "-"
+  hold_until: "-"
+  kind: ship
+  repo: "-"
+  priority: "-"
+  created: 2026-11-30
+  closed: "-"
+  deps: none
+  links: none
+  body: ""
+help[2]:
+  - Run `tasks-axi start e-ship2` to move it to in flight
+  - Run `tasks-axi block e-ship2 --by <other>` to record a dependency
+[exit 0]
+fm-tasks-axi: the pull request has not merged: https://github.com/example/none/pull/1
+[exit 2 : --pr with no gh on PATH]
+--- e-ship2: - [ ]
+
+$ fm-tasks-axi.sh done e-ship2 --pr https://github.com/MrGTV-love/firstmate/pull/487
+ok: done e-ship2 -> Done (pr https://github.com/MrGTV-love/firstmate/pull/487)
+help[1]:
+  - Run `tasks-axi ready` to dispatch work unblocked by this
+[exit 0]
+--- e-ship2: - [x]
+--- backlog row e-ship2:
+- [x] e-ship2 - Ship the hull sensor patch https://github.com/MrGTV-love/firstmate/pull/487 (kind: ship) (merged 2026-11-30)
+  <!-- fm-add:9dd82bb8d9928e661d3700c8 -->
+- [x] e-ship - Ship the buoy telemetry fix (kind: ship) (done 2026-11-30)
+  <!-- fm-add:40b1c11a1ff5de8e88f0983f -->

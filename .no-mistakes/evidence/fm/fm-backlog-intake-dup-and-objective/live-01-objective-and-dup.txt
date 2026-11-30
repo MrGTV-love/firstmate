@@ -1,0 +1,255 @@
+
+=================== S1 objective rule ===================
+
+$ fm-tasks-axi.sh add o-a Drain the wake queue before peeking
+REFUSED: guard=backlog-intake-objective rule=objective-missing missing=an objective
+completing-command: FM_FRICTION_OPERATION_ID=fb049875-fd75-4439-b28e-04746ca955c0 FM_FRICTION_EPISODE_ID=fb049875-fd75-4439-b28e-04746ca955c0 bin/fm-tasks-axi.sh add <id> <title> --objective <objective-id>
+fm-tasks-axi: add needs the objective the item serves: --objective <id> with one of O1 O2 O3 O4 O5 O6 O7 (docs/objectives.md), or --objective none --objective-reason "<why no objective applies>"
+[exit 2]
+
+$ fm-tasks-axi.sh add o-a Drain the wake queue before peeking --objective O9
+REFUSED: guard=backlog-intake-objective rule=objective-unknown missing=an objective docs/objectives.md lists
+completing-command: FM_FRICTION_OPERATION_ID=3082c32f-158c-40f2-b0d4-7bab1d7bf629 FM_FRICTION_EPISODE_ID=3082c32f-158c-40f2-b0d4-7bab1d7bf629 bin/fm-tasks-axi.sh add <id> <title> --objective <objective-id>
+fm-tasks-axi: unknown objective 'O9'; use one of O1 O2 O3 O4 O5 O6 O7 (docs/objectives.md), or --objective none --objective-reason "<why>"
+[exit 2]
+
+$ fm-tasks-axi.sh add o-a Drain the wake queue before peeking --objective none
+REFUSED: guard=backlog-intake-objective rule=reason-missing missing=a reason for no objective
+completing-command: FM_FRICTION_OPERATION_ID=dddfc6df-08b6-4e8b-a5c7-38a26c35ae92 FM_FRICTION_EPISODE_ID=dddfc6df-08b6-4e8b-a5c7-38a26c35ae92 bin/fm-tasks-axi.sh add <id> <title> --objective none --objective-reason <why>
+fm-tasks-axi: --objective none needs --objective-reason "<why no objective applies>"
+[exit 2]
+
+$ fm-tasks-axi.sh create o-a Drain the wake queue before peeking --json
+REFUSED: guard=backlog-intake-objective rule=objective-missing missing=an objective
+completing-command: FM_FRICTION_OPERATION_ID=d56f8d1e-82a9-4308-aa4a-f8fb665b1366 FM_FRICTION_EPISODE_ID=d56f8d1e-82a9-4308-aa4a-f8fb665b1366 bin/fm-tasks-axi.sh add <id> <title> --objective <objective-id>
+fm-tasks-axi: add needs the objective the item serves: --objective <id> with one of O1 O2 O3 O4 O5 O6 O7 (docs/objectives.md), or --objective none --objective-reason "<why no objective applies>"
+[exit 2]
+
+$ fm-tasks-axi.sh add o-a Drain the wake queue before peeking --objective O7
+ok: added o-a -> Queued
+task:
+  id: o-a
+  title: Drain the wake queue before peeking
+  state: queued
+  blocked: no
+  blocked_by: none
+  held: no
+  hold_reason: "-"
+  hold_kind: "-"
+  hold_until: "-"
+  kind: task
+  repo: "-"
+  priority: "-"
+  created: 2026-11-30
+  closed: "-"
+  deps: none
+  links: none
+  body: ""
+help[2]:
+  - Run `tasks-axi start o-a` to move it to in flight
+  - Run `tasks-axi block o-a --by <other>` to record a dependency
+[exit 0]
+
+$ fm-tasks-axi.sh add o-b Repaint the harbour signal mast --objective none --objective-reason fixture: no objective covers it
+ok: added o-b -> Queued
+task:
+  id: o-b
+  title: Repaint the harbour signal mast
+  state: queued
+  blocked: no
+  blocked_by: none
+  held: no
+  hold_reason: "-"
+  hold_kind: "-"
+  hold_until: "-"
+  kind: task
+  repo: "-"
+  priority: "-"
+  created: 2026-11-30
+  closed: "-"
+  deps: none
+  links: none
+  body: ""
+help[2]:
+  - Run `tasks-axi start o-b` to move it to in flight
+  - Run `tasks-axi block o-b --by <other>` to record a dependency
+[exit 0]
+--- data/backlog-review.tsv:
+o-a^I^IO7^I
+o-b^I^Inone^Ifixture: no objective covers it
+
+=================== S2 duplicate check against open items ===================
+
+$ fm-tasks-axi.sh add d-base Lock holder crash --objective O7 --kind ship
+ok: added d-base (ship) -> Queued
+task:
+  id: d-base
+  title: Lock holder crash
+  state: queued
+  blocked: no
+  blocked_by: none
+  held: no
+  hold_reason: "-"
+  hold_kind: "-"
+  hold_until: "-"
+  kind: ship
+  repo: "-"
+  priority: "-"
+  created: 2026-11-30
+  closed: "-"
+  deps: none
+  links: none
+  body: ""
+help[2]:
+  - Run `tasks-axi start d-base` to move it to in flight
+  - Run `tasks-axi block d-base --by <other>` to record a dependency
+[exit 0]
+
+$ fm-tasks-axi.sh add d-fly Rotate mirror credentials weekly --objective O7 --kind ship
+ok: added d-fly (ship) -> Queued
+task:
+  id: d-fly
+  title: Rotate mirror credentials weekly
+  state: queued
+  blocked: no
+  blocked_by: none
+  held: no
+  hold_reason: "-"
+  hold_kind: "-"
+  hold_until: "-"
+  kind: ship
+  repo: "-"
+  priority: "-"
+  created: 2026-11-30
+  closed: "-"
+  deps: none
+  links: none
+  body: ""
+help[2]:
+  - Run `tasks-axi start d-fly` to move it to in flight
+  - Run `tasks-axi block d-fly --by <other>` to record a dependency
+[exit 0]
+
+$ fm-tasks-axi.sh add d-unrel Paint the porch lantern green --objective O7
+ok: added d-unrel -> Queued
+task:
+  id: d-unrel
+  title: Paint the porch lantern green
+  state: queued
+  blocked: no
+  blocked_by: none
+  held: no
+  hold_reason: "-"
+  hold_kind: "-"
+  hold_until: "-"
+  kind: task
+  repo: "-"
+  priority: "-"
+  created: 2026-11-30
+  closed: "-"
+  deps: none
+  links: none
+  body: ""
+help[2]:
+  - Run `tasks-axi start d-unrel` to move it to in flight
+  - Run `tasks-axi block d-unrel --by <other>` to record a dependency
+[exit 0]
+
+$ fm-tasks-axi.sh add d-new Lock holder crash recovery --objective O7
+REFUSED: guard=backlog-intake-duplicate rule=title-overlap missing=a judgment of the listed neighbours
+human-only-exit: is this add the same work as d-base?
+fm-tasks-axi: this title overlaps open or recently closed items, so nothing was filed:
+  d-base (Queued, overlap 0.75) Lock holder crash
+Judge them, then run the add again with one of these two overrides (each still needs --objective):
+  the work is the same - append this title and body to d-base and file nothing:
+    /Users/charlesabrooker/.no-mistakes/worktrees/32d18ed9638d/01M8P0T6P8VQMCP9MQXDNW55JR/bin/fm-tasks-axi.sh add d-new Lock\ holder\ crash\ recovery --objective O7 --dup-of d-base
+  the work is different from d-base - file it:
+    /Users/charlesabrooker/.no-mistakes/worktrees/32d18ed9638d/01M8P0T6P8VQMCP9MQXDNW55JR/bin/fm-tasks-axi.sh add d-new Lock\ holder\ crash\ recovery --objective O7 --not-dup d-base
+[exit 2]
+
+$ fm-tasks-axi.sh add d-new2 Rotate stale mirror credentials --objective O7
+REFUSED: guard=backlog-intake-duplicate rule=title-overlap missing=a judgment of the listed neighbours
+human-only-exit: is this add the same work as d-fly?
+fm-tasks-axi: this title overlaps open or recently closed items, so nothing was filed:
+  d-fly (In flight, overlap 0.60) Rotate mirror credentials weekly
+Judge them, then run the add again with one of these two overrides (each still needs --objective):
+  the work is the same - append this title and body to d-fly and file nothing:
+    /Users/charlesabrooker/.no-mistakes/worktrees/32d18ed9638d/01M8P0T6P8VQMCP9MQXDNW55JR/bin/fm-tasks-axi.sh add d-new2 Rotate\ stale\ mirror\ credentials --objective O7 --dup-of d-fly
+  the work is different from d-fly - file it:
+    /Users/charlesabrooker/.no-mistakes/worktrees/32d18ed9638d/01M8P0T6P8VQMCP9MQXDNW55JR/bin/fm-tasks-axi.sh add d-new2 Rotate\ stale\ mirror\ credentials --objective O7 --not-dup d-fly
+[exit 2]
+--- d-new present? 0
+
+$ fm-tasks-axi.sh add d-new Lock holder crash recovery --objective O7 --body extra detail --dup-of d-base
+ok: merged into d-base (nothing filed)
+[exit 0]
+
+$ fm-tasks-axi.sh show d-base --full
+task:
+  id: d-base
+  title: Lock holder crash
+  state: queued
+  blocked: no
+  blocked_by: none
+  held: no
+  hold_reason: "-"
+  hold_kind: "-"
+  hold_until: "-"
+  kind: ship
+  repo: "-"
+  priority: "-"
+  created: 2026-11-30
+  closed: "-"
+  deps: none
+  links: none
+  body: "<!-- fm-add:af4295c054e6a171e285c602 -->\n\n---\nMerged from a duplicate filing: Lock holder crash recovery\nextra detail"
+[exit 0]
+--- d-new filed? 0
+
+$ fm-tasks-axi.sh add d-new3 Lock holder crash recovery --objective O7 --not-dup d-unrel
+REFUSED: guard=backlog-intake-not-dup rule=not-a-neighbour missing=a neighbour of this title
+completing-command: FM_FRICTION_OPERATION_ID=3578a579-c560-45de-ac37-8ab04fbc605e FM_FRICTION_EPISODE_ID=3578a579-c560-45de-ac37-8ab04fbc605e bin/fm-tasks-axi.sh add <id> <title> --objective <objective-id> --not-dup <neighbour-id>
+fm-tasks-axi: --not-dup d-unrel names an item whose title does not overlap this one enough to be a neighbour; nothing was filed
+[exit 2]
+
+$ fm-tasks-axi.sh add d-new3 Lock holder crash recovery --objective O7 --not-dup d-base
+ok: added d-new3 -> Queued
+task:
+  id: d-new3
+  title: Lock holder crash recovery
+  state: queued
+  blocked: no
+  blocked_by: none
+  held: no
+  hold_reason: "-"
+  hold_kind: "-"
+  hold_until: "-"
+  kind: task
+  repo: "-"
+  priority: "-"
+  created: 2026-11-30
+  closed: "-"
+  deps: none
+  links: none
+  body: ""
+help[2]:
+  - Run `tasks-axi start d-new3` to move it to in flight
+  - Run `tasks-axi block d-new3 --by <other>` to record a dependency
+[exit 0]
+--- d-new3 state: - [ ]
+
+$ fm-tasks-axi.sh add d-env Lock holder crash recovery path --objective O7 --override
+REFUSED: guard=backlog-intake-duplicate rule=title-overlap missing=a judgment of the listed neighbours
+human-only-exit: is this add the same work as d-new3?
+fm-tasks-axi: this title overlaps open or recently closed items, so nothing was filed:
+  d-new3 (Queued, overlap 0.80) Lock holder crash recovery
+  d-base (Queued, overlap 0.60) Lock holder crash
+Judge them, then run the add again with one of these two overrides (each still needs --objective):
+  the work is the same - append this title and body to d-new3 and file nothing:
+    /Users/charlesabrooker/.no-mistakes/worktrees/32d18ed9638d/01M8P0T6P8VQMCP9MQXDNW55JR/bin/fm-tasks-axi.sh add d-env Lock\ holder\ crash\ recovery\ path --objective O7 --override --dup-of d-new3
+  the work is different from d-new3 - file it:
+    /Users/charlesabrooker/.no-mistakes/worktrees/32d18ed9638d/01M8P0T6P8VQMCP9MQXDNW55JR/bin/fm-tasks-axi.sh add d-env Lock\ holder\ crash\ recovery\ path --objective O7 --override --not-dup d-new3
+[exit 2]
+  the work is different from d-new3 - file it:
+    /Users/charlesabrooker/.no-mistakes/worktrees/32d18ed9638d/01M8P0T6P8VQMCP9MQXDNW55JR/bin/fm-tasks-axi.sh add d-env Lock\ holder\ crash\ recovery\ path --objective O7 --not-dup d-new3
+[exit 2 with junk bypass env vars]

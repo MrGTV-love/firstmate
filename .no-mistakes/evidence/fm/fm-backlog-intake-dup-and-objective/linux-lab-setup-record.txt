@@ -1,0 +1,24 @@
+Record of the disposable Linux lab used for live-05 and live-06 (real OpenSSH, bash 5.3).
+All of it ran inside one throwaway container, removed afterwards with `docker rm -f fm-live-ssh-lab`.
+
+1. Pre-fix tree export (outside the worktree, removed afterwards):
+   git archive 4c04ecb37 | tar -x -C ~/tmp/fm-old-XXXX
+2. Container (image fm-ubuntu2604-wp4-full: bash 5.3.9, tasks-axi 0.2.6, jq, python3):
+   docker run -d --name fm-live-ssh-lab --user root -v <worktree>:/src:ro -v <pre-fix tree>:/src-old:ro -v <evidence dir>:/ev --entrypoint sleep fm-ubuntu2604-wp4-full:latest 3000
+3. As root inside it:
+   apt-get update && apt-get install -y openssh-server openssh-client
+   ssh-keygen -A; mkdir -p /run/sshd; /usr/sbin/sshd -o PasswordAuthentication=no
+   for each of /src (-> /opt/fm/new) and /src-old (-> /opt/fm/old): copy, drop the .git pointer, git init + add + commit
+     (fm-on.sh runs only git-tracked bin/fm-*.sh commands, so each tree needs a real checkout)
+   chown -R ubuntu /opt/fm
+   ln -sf /opt/fm/new/bin/fm-remote-entrypoint.sh /usr/local/bin/fm-remote-entrypoint.sh   (on the non-interactive SSH PATH)
+4. As user ubuntu: ed25519 key, authorized_keys, ssh-keyscan localhost > known_hosts,
+   ~/.ssh/config: Host far-box -> HostName localhost; Host dead-box -> HostName localhost, Port 2 (closed port)
+   ssh -o BatchMode=yes far-box echo ssh-ok   -> ssh-ok
+5. Remote job worker: FM_HOME=<home> /opt/fm/new/bin/fm-on.sh sm-far fm-remote-doctor.sh --fix
+   It exited 1 because herdr, treehouse and a harness are not installed (not needed for a backlog read),
+   but it started the Linux remote job worker; fm-on.sh sm-far fm-backlog-identity.sh then answered
+   machine=/data=/dev_ino= through real ssh.
+6. Scenarios: su ubuntu -c "bash /ev/linux-remote-scenarios.sh /opt/fm/new"  -> live-05
+              su ubuntu -c "bash /ev/linux-remote-scenarios.sh /opt/fm/old"  -> live-06 (pre-fix tree)
+7. Supporting test: su ubuntu -c "cd /opt/fm/new && bin/fm-proc-budget.sh --own-procs 512 -- bash tests/fm-tasks-axi.test.sh <4 moved-to cases>" -> test-01

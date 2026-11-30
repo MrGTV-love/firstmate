@@ -1,0 +1,36 @@
+PRE-FIX TREE (commit 4c04ecb37, before aea2315bc). The "home_data: unbound variable" crash below is the EXPECTED old failure that this change fixes; it is not current behaviour. Compare live-05 (current tree, same driver).
+
+bash: 5.3.9(1)-release   tasks-axi: 0.2.6   code root: /opt/fm/old (snap)
+transport: real OpenSSH to alias far-box -> localhost sshd -> fm-remote-entrypoint.sh -> remote job worker
+filed: 3 items
+
+$ fm-tasks-axi.sh done rm-a --moved-to sm-far far-absent
+fm-tasks-axi: cannot prove sm-far is a different backlog, so nothing was closed: cannot read sm-far's backlog identity: error: stale remote job worker did not stop safely
+[exit 2]
+
+$ fm-tasks-axi.sh done rm-a --moved-to sm-far far-gone
+REFUSED: guard=backlog-close-moved-to rule=item-not-open missing=an open item in the new home
+completing-command: FM_FRICTION_OPERATION_ID=1e21902b-5713-4ea3-a7d2-7483be31ce6c FM_FRICTION_EPISODE_ID=1e21902b-5713-4ea3-a7d2-7483be31ce6c bin/fm-tasks-axi.sh done rm-a --moved-to sm-far <item-id>
+fm-tasks-axi: sm-far's item far-gone is not open (Queued or In flight); moved work must be open in the new home
+[exit 2]
+
+$ fm-tasks-axi.sh done rm-a --moved-to sm-loop rm-b
+REFUSED: guard=backlog-close-moved-to rule=same-backlog missing=a different backlog
+completing-command: FM_FRICTION_OPERATION_ID=1a3a573f-35e1-4c4f-8996-4f7e7fa45693 FM_FRICTION_EPISODE_ID=1a3a573f-35e1-4c4f-8996-4f7e7fa45693 bin/fm-tasks-axi.sh done rm-a --moved-to <home> <item-id>
+fm-tasks-axi: sm-loop reaches this backlog itself (the same machine, data directory and inode); a moved item must live in a different backlog
+[exit 2]
+
+$ fm-tasks-axi.sh done rm-a --moved-to sm-dead far-open
+fm-tasks-axi: cannot prove sm-dead is a different backlog, so nothing was closed: cannot read sm-dead's backlog identity: ssh: connect to host localhost port 2: Connection refused
+[exit 2]
+--- rm-a after refusals: - [ ]
+
+$ fm-tasks-axi.sh done rm-a --moved-to sm-far far-open
+/opt/fm/old/bin/fm-tasks-axi.sh: line 673: home_data: unbound variable
+[exit 1]
+--- rm-a: - [ ]
+- [ ] rm-a - aaaa abbb accc (kind: ship) (since 2026-11-30)
+  <!-- fm-add:d291f7a90fe09f68d76ab413 -->
+
+--- far backlog unchanged: yes
+--- guard events for the accepted close: (this line is empty because the driver's glob state/*guard* matched no file; it does not mean no event was written)

@@ -1,0 +1,70 @@
+=== D4 an open fm-timeout- item with the exact same title: occurrence appended to it, nothing filed
+ok: added fm-timeout-00000000deadbeef (ship) -> Queued
+
+$ fm-duration.py timeout k.three 200000 --event-id t1
+[exit 0]
+
+$ fm-duration.py timeout k.three 210000 --event-id t2
+timeout_work: "fm-timeout-00000000deadbeef"
+[exit 0]
+--- backlog items:
+- [ ] fm-timeout-00000000deadbeef - Measure and repair repeated timeout: demo-repo k.three (kind: ship) (since 2026-11-30)
+--- backlog-review.tsv:
+fm-timeout-00000000deadbeef^I^IO7^I
+  body: "filed on another host\n<!-- fm-add:d08b46bad383f882135ca80f -->\n\n---\nMerged from a duplicate filing: Measure and repair repeated timeout: demo-repo k.three\nRepeated timeout for command key k.three in repository demo-repo on host Mac-Studio.local. Observed lower bounds (ms): 200000, 2100
+
+=== D5 a hand-filed neighbour: the filing stops and names it for the operator
+ok: added hand-made (ship) -> Queued
+
+$ fm-duration.py timeout k.two 300000 --event-id h1
+[exit 0]
+
+$ fm-duration.py timeout k.two 310000 --event-id h2
+error: "timeout work could not be filed: hand-made may be the same work filed by hand; REFUSED: guard=backlog-intake-duplicate rule=title-overlap missing=a judgment of the listed neighbours\nhuman-only-exit: is this add the same work as fm-timeout-00000000deadbeef?\nfm-tasks-axi: this title overlaps open or recently closed items, so nothing was filed:\n  fm-timeout-00000000deadbeef (Queued, overlap 0.86) Measure and repair repeated timeout: demo-repo k.three\n  hand-made (Queued, overlap 0.86) Measure and repair repeated timeout: demo-repo k.two flake\nJudge them, then run the add again with one of these two overrides (each still needs --objective):\n  the work is the same - append this title and body to fm-timeout-00000000deadbeef and file nothing:\n    /Users/charlesabrooker/tmp/fm-dur-i4F4pE/home/bin/fm-tasks-axi.sh add fm-timeout-4eeb676ea482bfce Measure\\ and\\ repair\\ repeated\\ timeout:\\ demo-repo\\ k.two --kind ship --repo firstmate --body Repeated\\ timeout\\ for\\ command\\ key\\ k.two\\ in\\ repository\\ demo-repo\\ on\\ host\\ Mac-Studio.local.\\ Observed\\ lower\\ bounds\\ \\(ms\\):\\ 300000\\,\\ 310000.\\ Measure\\ completion\\ latency\\ across\\ host\\ load\\,\\ then\\ repair\\ the\\ limit\\ with\\ an\\ explicit\\ margin.\\ A\\ read\\ wait\\ ending\\ is\\ not\\ command\\ failure. --objective O7 --dup-of fm-timeout-00000000deadbeef\n  the work is different from fm-timeout-00000000deadbeef - file it:\n    /Users/charlesabrooker/tmp/fm-dur-i4F4pE/home/bin/fm-tasks-axi.sh add fm-timeout-4eeb676ea482bfce Measure\\ and\\ repair\\ repeated\\ timeout:\\ demo-repo\\ k.two --kind ship --repo firstmate --body Repeated\\ timeout\\ for\\ command\\ key\\ k.two\\ in\\ repository\\ demo-repo\\ on\\ host\\ Mac-Studio.local.\\ Observed\\ lower\\ bounds\\ \\(ms\\):\\ 300000\\,\\ 310000.\\ Measure\\ completion\\ latency\\ across\\ host\\ load\\,\\ then\\ repair\\ the\\ limit\\ with\\ an\\ explicit\\ margin.\\ A\\ read\\ wait\\ ending\\ is\\ not\\ command\\ failure. --objective O7 --not-dup fm-timeout-00000000deadbeef"
+[exit 1]
+--- backlog items:
+- [ ] fm-timeout-00000000deadbeef - Measure and repair repeated timeout: demo-repo k.three (kind: ship) (since 2026-11-30)
+- [ ] hand-made - Measure and repair repeated timeout: demo-repo k.two flake (kind: ship) (since 2026-11-30)
+--- backlog-review.tsv:
+fm-timeout-00000000deadbeef^I^IO7^I
+hand-made^I^IO7^I
+
+=== (fresh backlog and ledger for D1-D3)
+=== D1 two timeouts of one key file one item naming O7
+
+$ fm-duration.py timeout k.one 120000 --event-id e1
+[exit 0]
+
+$ fm-duration.py timeout k.one 130000 --event-id e2
+timeout_work: "fm-timeout-daf3d2d9471ac8aa"
+[exit 0]
+--- backlog items:
+- [ ] fm-timeout-daf3d2d9471ac8aa - Measure and repair repeated timeout: demo-repo k.one (repo: firstmate) (kind: ship) (since 2026-11-30)
+--- backlog-review.tsv:
+fm-timeout-daf3d2d9471ac8aa^I^IO7^I
+
+=== D2 a third timeout files nothing new
+
+$ fm-duration.py timeout k.one 140000 --event-id e3
+[exit 0]
+--- backlog items:
+- [ ] fm-timeout-daf3d2d9471ac8aa - Measure and repair repeated timeout: demo-repo k.one (repo: firstmate) (kind: ship) (since 2026-11-30)
+--- backlog-review.tsv:
+fm-timeout-daf3d2d9471ac8aa^I^IO7^I
+
+=== D3 close fm-timeout-daf3d2d9471ac8aa, timeout recurs: a new item naming the old one (overlaps its own previous item)
+
+$ fm-duration.py timeout k.one 150000 --event-id e4
+timeout_work: "fm-timeout-daf3d2d9471ac8aa-2"
+[exit 0]
+
+$ fm-duration.py timeout k.one 150000 --event-id e5
+[exit 0]
+--- backlog items:
+- [ ] fm-timeout-daf3d2d9471ac8aa-2 - Measure and repair repeated timeout: demo-repo k.one (repo: firstmate) (kind: ship) (since 2026-11-30)
+- [x] fm-timeout-daf3d2d9471ac8aa - Measure and repair repeated timeout: demo-repo k.one (repo: firstmate) (kind: ship) (done 2026-11-30)
+--- backlog-review.tsv:
+fm-timeout-daf3d2d9471ac8aa^I^IO7^I
+fm-timeout-daf3d2d9471ac8aa-2^I^IO7^I
+  state: queued
+  body: "Repeated timeout for command key k.one in repository demo-repo on host Mac-Studio.local. Observed lower bounds (ms): 120000, 130000, 140000, 150000. The timeout recurred after fm-timeout-daf3
