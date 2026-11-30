@@ -1,0 +1,8 @@
+# New dedup-suite test functions run against the OLD lib (e09adb975 bin/fm-task-inbox-lib.sh swapped into a copy of the 01ee20f2d tree).
+# Regression reproduction = rows 1 and 2 only (167 -> 4817 tool launches as handled records grow 50 -> 1600).
+# Rows 4 and 5 fail because their shims/fixtures assume the new code path; they are NOT proof of a product difference.
+[test_idempotent_scan_launches_do_not_grow_with_handled_records] not ok - dedup launches grew with handled records: 167 at 50 records, 4817 at 1600
+[test_idempotent_scan_launches_do_not_grow_on_first_line_collision_empty_or_nul] not ok - launches grew when records share the first line: 167 at 50, 4817 at 1600
+[test_idempotent_dedup_exact_outcomes_and_links] ok - inbox dedup: exact byte-and-mode outcomes hold across special first lines, odd byte shapes, twins, and symlinks
+[test_idempotent_write_survives_ack_nested_dirs_and_newline_paths] not ok - scan point 0: shim did not move 0020.msg
+[test_next_seq_and_plain_write_do_not_fork_per_record] not ok - next_seq after 120 records should be 121, got 001

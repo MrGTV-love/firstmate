@@ -50,4 +50,4 @@ ok - watcher: multi-record skipped rings recover individually in acknowledgement
 ok - watcher: a spent ring budget emits exactly one ordinary stale wake for recovery
 ok - watcher: a positively dead pane is never typed into and surfaces exactly one stale wake
 ok - watcher: dead-pane recovery overrides stale busy state
-bash ./tests/fm-task-inbox.test.sh  51.29s user 81.03s system 48% cpu 4:35.41 total
+bash tests/fm-task-inbox.test.sh  49.66s user 81.81s system 37% cpu 5:47.86 total

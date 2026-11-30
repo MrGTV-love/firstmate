@@ -5,4 +5,4 @@ ok - inbox dedup: concurrent ack moves, nested directories, and newline state pa
 ok - inbox dedup: next_seq and plain write launch constant processes across 50 vs 1600 records
 ok - fm-send remote: steer and same-id resend land within default budget behind 1600 handled records sharing its first line
 all fm-task-inbox-dedup tests passed
-bash ./tests/fm-task-inbox-dedup.test.sh  7.39s user 16.77s system 29% cpu 1:21.33 total
+bash tests/fm-task-inbox-dedup.test.sh  8.20s user 18.84s system 30% cpu 1:29.27 total

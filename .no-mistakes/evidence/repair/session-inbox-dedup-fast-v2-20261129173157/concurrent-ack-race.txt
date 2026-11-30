@@ -1,0 +1,1 @@
+rounds=150 ok=150 duplicate_records=0 ordinary_collapsed_onto_faf=0 total_records=600 expected_total=600

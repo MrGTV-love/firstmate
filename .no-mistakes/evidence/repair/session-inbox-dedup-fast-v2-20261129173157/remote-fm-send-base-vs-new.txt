@@ -1,0 +1,9 @@
+# Remote fm-send via the FM_SSH_BIN local-entrypoint fixture (not real SSH); FM_SEND_REMOTE_BUDGET unset (default).
+# 'base' = copy of the 01ee20f2d tree with only bin/fm-task-inbox-lib.sh swapped to e09adb975.
+# On this host the old lib ALSO stayed under the budget (55s total vs 15s); the timeout itself did not reproduce here.
+[base lib] remote fm-send via FM_SSH_BIN fixture, 1600 handled records, default FM_SEND_REMOTE_BUDGET
+ok - fm-send remote: steer and same-id resend land within default budget behind 1600 handled records sharing its first line
+exit=0 elapsed=55s
+[new lib] remote fm-send via FM_SSH_BIN fixture, 1600 handled records, default FM_SEND_REMOTE_BUDGET
+ok - fm-send remote: steer and same-id resend land within default budget behind 1600 handled records sharing its first line
+exit=0 elapsed=15s

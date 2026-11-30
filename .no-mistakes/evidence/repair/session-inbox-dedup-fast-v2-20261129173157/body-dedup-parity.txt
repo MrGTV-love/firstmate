@@ -1,0 +1,35 @@
+# fm_task_inbox_body / is_fire_and_forget / write_idempotent outcomes on odd records
+# base=e09adb975 vs new=01ee20f2d
+RESULT: base and new outputs IDENTICAL
+--- new output ---
+0001.msg body rc=0 [ p l a i n ]
+0001.msg faf rc=1
+0002.msg body rc=0 [ t r a i l i n g n l \n ]
+0002.msg faf rc=1
+0003.msg body rc=0 [ c r l f \r \n l i n e \r \n ]
+0003.msg faf rc=1
+0004.msg body rc=0 []
+0004.msg faf rc=1
+0005.msg body rc=0 [ \n \n b l a n k l e a d ]
+0005.msg faf rc=1
+0006.msg body rc=0 [ f a f b o d y ]
+0006.msg faf rc=0
+0007.msg body rc=0 [ - - \n d o u b l e s e p ]
+0007.msg faf rc=1
+0008.msg body rc=0 [ n u l \0 i n s i d e ]
+0008.msg faf rc=1
+0009.msg body rc=1 []
+0009.msg faf rc=1
+0010.msg body rc=0 [ g l o b * [ x ] $ H O M E ` i d ` ]
+0010.msg faf rc=1
+dedup [plain] -> t1.inbox/handled/0001.msg
+dedup [trailing] -> t1.inbox/handled/0002.msg
+dedup [crlf] -> t1.inbox/handled/0003.msg
+dedup [empty] -> t1.inbox/handled/0004.msg
+dedup [blanklead] -> t1.inbox/handled/0005.msg
+dedup [faf-match] -> t1.inbox/handled/0006.msg
+dedup [faf-as-ordinary] -> t1.inbox/011.msg
+dedup [ordinary-as-faf] -> t1.inbox/012.msg
+dedup [doublesep] -> t1.inbox/handled/0007.msg
+dedup [glob] -> t1.inbox/handled/0010.msg
+dedup [nul-prefix] -> t1.inbox/013.msg

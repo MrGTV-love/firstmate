@@ -1,0 +1,8 @@
+# grep forced to exit 2 via PATH shim; fm_task_inbox_write_idempotent must fall back to scanning all .msg files
+grep resolves to: /var/folders/z8/7g01lsx95d77m5k2z1qzsngr0000gn/T/tmp.2Q085qcWQO/shim/grep
+grep shim: forced error
+grep exit: 2
+ordinary dup of handled/0001 -> t1.inbox/handled/0001.msg
+faf dup of handled/0002 -> t1.inbox/handled/0002.msg
+new text -> t1.inbox/003.msg
+records: 003.msg handled/0001.msg handled/0002.msg 

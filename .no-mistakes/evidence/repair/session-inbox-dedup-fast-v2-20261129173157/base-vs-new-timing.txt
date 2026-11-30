@@ -1,0 +1,5 @@
+# 1600 handled records, one idempotent write each (base=e09adb975, new=01ee20f2d)
+[basebin]
+lib=/var/folders/z8/7g01lsx95d77m5k2z1qzsngr0000gn/T/tmp.ia3GevS60w/basebin/fm-task-inbox-lib.sh new_write=9s rec=1601.msg resend=0s rec2=1601.msg ordinary_dup_of_handled=23s rec3=t1.inbox/1602.msg
+[newbin]
+lib=/var/folders/z8/7g01lsx95d77m5k2z1qzsngr0000gn/T/tmp.ia3GevS60w/newbin/fm-task-inbox-lib.sh new_write=0s rec=1601.msg resend=1s rec2=1601.msg ordinary_dup_of_handled=1s rec3=t1.inbox/1602.msg
