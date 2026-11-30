@@ -3797,7 +3797,7 @@
         },
         {
           "file": "bin/fm-review-record.py",
-          "match": "raise RecordError(f\"captain-word refused: the away-posture record {state / '.afk-contract'} exists, so the captain is away and away words are never captain words; the captain must give the merge word after return\")"
+          "match": "raise RecordError(f\"captain-word refused: the away-posture record {state / '.afk-contract'} exists, so the captain is away and away words are never captain words; the captain must give the merge word after return; if already back on deck, run bin/fm-afk-return.sh first\")"
         },
         {
           "file": "bin/fm-review-record.py",

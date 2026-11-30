@@ -679,6 +679,7 @@ test_captain_word_refused_while_away() {
       expect_code 2 "$rc" "captain-word must refuse under an away record"
       assert_grep "away-posture record $case_dir/state/.afk-contract exists" "$case_dir/out" "away refusal names the record"
       assert_grep 'the captain must give the merge word after return' "$case_dir/out" "away refusal names the return"
+      assert_grep 'bin/fm-afk-return.sh' "$case_dir/out" "away refusal names the recovery command"
       [ ! -e "$case_dir/state/review-records.jsonl" ] || fail "an away refusal must not append a captain-word"
     else
       expect_code 0 "$rc" "captain-word must record under posture $posture: $(cat "$case_dir/out")"

@@ -4,12 +4,12 @@
 Usage: fm-duration.py record KEY MILLISECONDS EXIT [--sample-id ID] [--uncalibrated] [--timed-out] [--load-start LOAD]
        fm-duration.py record-batch < KEY<TAB>MS<TAB>EXIT<TAB>CALIBRATION<TAB>LOAD_START<TAB>LOAD_END<TAB>TIMED_OUT lines
        fm-duration.py limit KEY [--percentile 95|99] [--margin N] [--fallback SECONDS]
-       fm-duration.py run [--pipeline-priority CLASS] KEY -- COMMAND [ARGS...]
+       fm-duration.py run [--pipeline-priority CLASS] [--max-silent-seconds SECONDS] KEY -- COMMAND [ARGS...]
        fm-duration.py gate [--log-fd N] [--wait-file PATH] [--pass-wait-file PATH] [--cpu-file PATH] [--cpu-pass LABEL] [--passes N] KEY -- COMMAND [ARGS...]
        fm-duration.py import-nm DATABASE RUN_ID
        fm-duration.py timeout KEY MILLISECONDS [--event-id ID]
        fm-duration.py path
-       fm-duration.py keep-going INACTIVITY_SECONDS -- COMMAND [ARGS...]
+       fm-duration.py keep-going [--max-silent-seconds SECONDS] INACTIVITY_SECONDS -- COMMAND [ARGS...]
        fm-duration.py progress-check RECORD PID INACTIVITY_SECONDS|default [PATH...] [--while-alive]
        fm-duration.py check-literals [--base REF | --report]
 
@@ -26,8 +26,13 @@ client and its descendants receive no exemption. Reattachments without fresh
 inputs and responses are unchanged. A missing admission source never reads as an empty host.
 
 keep-going is the record-free operational command runner: its only automatic
-stop is INACTIVITY_SECONDS without output or cumulative process-tree CPU growth.
+stop is INACTIVITY_SECONDS without output or cumulative process-tree CPU growth
+(plus opt-in --max-silent-seconds when positive).
 It has no absolute wall-clock bound and writes no timing or backlog records.
+With --max-silent-seconds N (or FM_DURATION_MAX_SILENT_SECS > 0; default 0, off),
+run and keep-going also stop the process group with exit 124 when COMMAND emits
+no stdout or stderr bytes for N seconds, even if CPU ticks or telemetry is
+blind.
 Each nested runner keeps its own bound, so a hung inner read is stopped by its
 own owner and an outer owner sees an inner sampler's CPU only until then.
 Process-tree CPU comes from a readable FM_PROC_ROOT_OVERRIDE or /proc
@@ -575,6 +580,18 @@ def positive_override(name, default):
     except (TypeError, ValueError):
         return default
     return value if value > 0 else default
+
+
+def positive_float_override(name, default):
+    """An environment override that must be a finite positive number, else <default>."""
+    raw = os.environ.get(name, '')
+    if not raw:
+        return default
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return default
+    return value if math.isfinite(value) and value > 0 else default
 
 
 def record_batch(lines):
@@ -1799,7 +1816,7 @@ def gate(key, command, log_fd, wait_file=None, cpu_file=None, pass_label=None, p
         admission.release()
 
 
-def run(key, command, calibration_file, *, inactivity=None, admission=None):
+def run(key, command, calibration_file, *, inactivity=None, admission=None, max_silent=0):
     if os.name != 'posix':
         raise RuntimeError('progress runner requires the Firstmate POSIX shell and POSIX Python process groups')
     import termios
@@ -1862,11 +1879,14 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None):
     occurrence_id = str(uuid.uuid4())
     expired = False
     last_progress = started
+    last_output = started
     next_progress_report = started
     slower_reported = False
     killed = False
     blind = warned_blind = False
     cadence = min(1, no_progress / 4)
+    if max_silent > 0:
+        cadence = min(cadence, max_silent / 4)
     try:
         while child.poll() is None:
             if not streams.get_map():
@@ -1900,6 +1920,8 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None):
                     cpu_progress = sample > previous_cpu if inactivity is not None else window_gain > IDLE_CPU_FLOOR_SECS
                 next_cpu_sample = time.monotonic() + cadence  # Observation, not a deadline.
             now = time.monotonic()
+            if output_bytes > previous_bytes:
+                last_output = now
             if runnable or cpu_progress or output_bytes > previous_bytes:
                 last_progress = now
                 if now >= next_progress_report and inactivity is None:
@@ -1907,27 +1929,51 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None):
                     next_progress_report = now + PROGRESS_REPORT_AFTER
                 previous_cpu, previous_bytes = max(previous_cpu, cpu), output_bytes
             if child.poll() is None and stopping_since:
-                if not killed and (now - stopping_since[0] >= absolute or now - max(last_progress, stopping_since[0]) >= no_progress):
+                if not killed and (
+                    now - stopping_since[0] >= absolute
+                    or now - max(last_progress, stopping_since[0]) >= no_progress
+                    or (max_silent > 0 and now - max(last_output, stopping_since[0]) >= max_silent)
+                ):
                     killed = True  # once: a repeat on a group that is still exiting is EPERM on Darwin
                     signal_group(child, signal.SIGKILL)  # the cleanup stalled or outlived the absolute limit
             elif child.poll() is None:
                 idle = now - last_progress
+                silent = now - last_output
                 if inactivity is not None and os.getppid() != owner:
                     interrupted.append(signal.SIGTERM)
                     begin_stop()
-                elif now - started >= absolute or (idle >= no_progress and not key.startswith(QUIET_WAIT_PREFIX) and not blind):
+                elif (
+                    now - started >= absolute
+                    or (max_silent > 0 and silent >= max_silent)
+                    or (idle >= no_progress and not key.startswith(QUIET_WAIT_PREFIX) and not blind)
+                ):
                     expired = True
-                    rule = 'absolute_limit' if now - started >= absolute else 'no_progress'
+                    if now - started >= absolute:
+                        rule = 'absolute_limit'
+                    elif max_silent > 0 and silent >= max_silent:
+                        rule = 'max_silent'
+                    else:
+                        rule = 'no_progress'
                     if inactivity is None:
                         # Capture the tree before the stop signals change it; keep-going is record-free and writes none.
                         try:
-                            snapshot = write_trip_snapshot(key, rule, child.pid, (
-                                ('elapsed_secs', f'{now - started:.1f}'), ('idle_secs', f'{idle:.1f}'), ('output_bytes', output_bytes),
+                            facts = [
+                                ('elapsed_secs', f'{now - started:.1f}'), ('idle_secs', f'{idle:.1f}'),
+                                ('silent_secs', f'{silent:.1f}'), ('output_bytes', output_bytes),
                                 ('tree_cpu_secs', f'{cpu:.2f}'), ('cpu_gain_in_window_secs', f'{window_gain:.2f}'),
-                                ('idle_cpu_floor', f'{IDLE_CPU_FLOOR_SECS}s per {IDLE_CPU_WINDOW_SECS}s'), ('telemetry', 'blind' if blind else 'sampled')))
+                                ('idle_cpu_floor', f'{IDLE_CPU_FLOOR_SECS}s per {IDLE_CPU_WINDOW_SECS}s'),
+                                ('telemetry', 'blind' if blind else 'sampled'),
+                            ]
+                            if max_silent > 0:
+                                facts.append(('max_silent_secs', f'{max_silent:g}'))
+                            snapshot = write_trip_snapshot(key, rule, child.pid, tuple(facts))
                         except Exception as error:
                             snapshot = f'unavailable (snapshot failed: {type(error).__name__})'
-                    if inactivity is not None:
+                    if rule == 'max_silent':
+                        suffix = f'; snapshot={snapshot}' if inactivity is None else ''
+                        scalar('max_silent', f'fm-duration: command produced no output for {silent:.0f}s '
+                               f'(--max-silent-seconds={max_silent:g}) for {key}; stopping{suffix}', sys.stderr)
+                    elif inactivity is not None:
                         scalar('no_progress', f'{key} made no output or CPU progress for {idle:.0f}s; stopping', sys.stderr)
                     elif rule == 'absolute_limit':
                         scalar('absolute_limit', f'{key} reached the {absolute}s absolute limit; stopping; snapshot={snapshot}', sys.stderr)
@@ -2098,6 +2144,13 @@ def nonnegative(value):
     return number
 
 
+def nonnegative_float(value):
+    number = float(value)
+    if not math.isfinite(number) or number < 0:
+        raise argparse.ArgumentTypeError('must be finite and nonnegative')
+    return number
+
+
 class Parser(argparse.ArgumentParser):
     def error(self, message):
         scalar('error', message)
@@ -2159,8 +2212,12 @@ def main():
     runner = commands.add_parser('run')
     runner.add_argument('--pipeline-priority', default='other')
     runner.add_argument('--pipeline-admitted', action='store_true', help=argparse.SUPPRESS)
+    runner.add_argument('--max-silent-seconds', type=nonnegative_float, default=None,
+                        help='stop with exit 124 after N seconds with zero stdout/stderr bytes (default 0, off)')
     runner.add_argument('key'); runner.add_argument('command', nargs=argparse.REMAINDER)
     progress = commands.add_parser('keep-going')
+    progress.add_argument('--max-silent-seconds', type=nonnegative_float, default=None,
+                          help='stop with exit 124 after N seconds with zero stdout/stderr bytes (default 0, off)')
     progress.add_argument('inactivity', type=float)
     progress.add_argument('command', nargs=argparse.REMAINDER)
     observer = commands.add_parser('progress-check')
@@ -2209,11 +2266,13 @@ def main():
         command = args.command[1:] if args.command[:1] == ['--'] else args.command
         if not command:
             parser.error('keep-going requires -- COMMAND')
-        return run('operational-read', command, None, inactivity=args.inactivity)
+        max_silent = positive_float_override('FM_DURATION_MAX_SILENT_SECS', 0) if args.max_silent_seconds is None else args.max_silent_seconds
+        return run('operational-read', command, None, inactivity=args.inactivity, max_silent=max_silent)
     elif args.action == 'run':
         command = args.command[1:] if args.command[:1] == ['--'] else args.command
         if not command:
             parser.error('run requires -- COMMAND')
+        max_silent = positive_float_override('FM_DURATION_MAX_SILENT_SECS', 0) if args.max_silent_seconds is None else args.max_silent_seconds
         fresh_pipeline = False
         # Every measured command meets the admission owner's test (Main 4938): a fresh start reached through PATH
         # (a script, xargs, a variable) under any key is admitted by the exec interception. A copy of this tool with
@@ -2224,10 +2283,11 @@ def main():
             # Admission precedes run(), its absolute/progress clocks and samples.
             # The existing pool owns priority, native observations and the short
             # start lock with its pending reservations; reattachments never requeue.
+            extra = ['--max-silent-seconds', f'{args.max_silent_seconds:g}'] if args.max_silent_seconds is not None else []
             os.execv(sys.executable, [sys.executable, str(ROOT / 'bin/fm-cpu-pass.py'),
                 'pipeline-start', '--priority', args.pipeline_priority, '--',
                 sys.executable, str(Path(__file__).resolve()), 'run', '--pipeline-admitted',
-                '--pipeline-priority', args.pipeline_priority, args.key, '--'] + command)
+                '--pipeline-priority', args.pipeline_priority, *extra, args.key, '--'] + command)
         try:
             admission = admit(args.key, 2, None, f'fm-duration run {args.key}', share=True, kind='run')
         except ValueError as error:
@@ -2237,7 +2297,7 @@ def main():
             return 130
         try:
             with calibration_scratch() as calibration_file:
-                return run(args.key, command, calibration_file, admission=admission)
+                return run(args.key, command, calibration_file, admission=admission, max_silent=max_silent)
         finally:
             admission.release()
     elif args.action == 'gate':

@@ -352,7 +352,7 @@ def refuse_away(state):
     result = subprocess.run(["bash", "-c", '. "$1/fm-afk-contract.sh" || exit 2; fm_afk_contract_away_present "$2" || exit 1',
                              "fm-review-record", str(BIN), str(state)], capture_output=True, text=True, check=False)
     if result.returncode == 0:
-        raise RecordError(f"captain-word refused: the away-posture record {state / '.afk-contract'} exists, so the captain is away and away words are never captain words; the captain must give the merge word after return")
+        raise RecordError(f"captain-word refused: the away-posture record {state / '.afk-contract'} exists, so the captain is away and away words are never captain words; the captain must give the merge word after return; if already back on deck, run bin/fm-afk-return.sh first")
     if result.returncode != 1:
         raise RecordError(f"captain-word refused: the away-posture record under {state} could not be read")
 
