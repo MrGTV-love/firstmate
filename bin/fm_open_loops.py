@@ -549,28 +549,29 @@ class Collector:
             return False
         ident = task["id"]
         try:
-            (self.state / (ident + ".status")).lstat()
+            if not stat.S_ISLNK((self.state / (ident + ".status")).lstat().st_mode):
+                return False
         except FileNotFoundError:
             pass
-        else:
-            return False
-        return self.retirement_recorded(ident, task.get("spawn_gen"))
+        return self.status_retired(ident)
 
-    def retirement_recorded(self, task, generation=None):
-        """Prove retirement from Done or teardown's generation-bound backlog-close record."""
+    def retirement_recorded(self, task, generation):
+        """Prove retirement from Done or a generation-bound backlog-close or status retirement record."""
         if self.backlog_task_done(self.backlog, task):
             return True
-        if self.bash('. "$1/fm-backlog-transition-lib.sh"; '
+        if self.bash('. "$1/fm-backlog-transition-lib.sh"; . "$1/fm-classify-lib.sh"; gens=; '
                      'marker=$(fm_backlog_close_marker_path "$2" "$4"); '
-                     'if [ ! -e "$marker" ] && [ ! -L "$marker" ]; then exit 0; fi; '
-                     'fm_backlog_close_marker_validate "$marker" "$3" "$4" "$2" || exit 0; '
-                     'closing=$FM_BACKLOG_CLOSE_VALIDATED_SPAWN_GEN; '
-                     'meta="$2/$4.meta"; '
+                     'if { [ -e "$marker" ] || [ -L "$marker" ]; } '
+                     '&& fm_backlog_close_marker_validate "$marker" "$3" "$4" "$2"; then '
+                     'gens=$FM_BACKLOG_CLOSE_VALIDATED_SPAWN_GEN; fi; '
+                     'if status_retirement_spawn_gen "$(status_retirement_record_path "$2" "$4")"; then '
+                     'gens="$gens $STATUS_RETIREMENT_SPAWN_GEN"; fi; '
+                     'current=$5; meta="$2/$4.meta"; '
                      'if [ -e "$meta" ] || [ -L "$meta" ]; then '
                      'fm_backlog_meta_spawn_gen "$meta" "$2" || exit 0; '
-                     '[ "$FM_BACKLOG_META_SPAWN_GEN" = "$closing" ] || exit 0; '
-                     'elif [ -z "$5" ]; then exit 0; fi; '
-                     'if [ -z "$5" ] || [ "$5" = "$closing" ]; then printf retired; fi',
+                     '[ -z "$5" ] || [ "$5" = "$FM_BACKLOG_META_SPAWN_GEN" ] || exit 0; '
+                     'current=$FM_BACKLOG_META_SPAWN_GEN; fi; '
+                     'for gen in $gens; do [ "$gen" != "$current" ] || { printf retired; exit 0; }; done',
                      BIN, self.state, self.data, task, generation or "") == "retired":
             return True
         try:
@@ -1097,12 +1098,16 @@ class Collector:
         """The canonical opening's identity, independent of optional task provenance."""
         return dict(stream=stream, key=key, decision=fingerprint(decision))
 
-    @staticmethod
-    def status_present(path):
-        """Check shape without following a link or treating a failed stat as absence."""
+    def status_present(self, path):
+        """Check shape without following a link or treating a failed stat as absence.
+
+        A link, dangling or not, is absent only for a generation with a recorded retirement.
+        """
         try:
             mode = path.lstat().st_mode
         except FileNotFoundError:
+            return False
+        if stat.S_ISLNK(mode) and self.status_retired(path.stem):
             return False
         if not stat.S_ISREG(mode):
             raise ValueError("decision status must be a regular file")
@@ -1148,11 +1153,15 @@ class Collector:
             source["pr"] = observed_pr
         return source
 
+    def status_retired(self, task):
+        """The observed generation's retirement is durably recorded, so its status may be gone."""
+        observed = next((report for report in self.direct_reports if report["id"] == task), {})
+        return (observed.get("current_state", {}).get("detail") != "task generation changed during snapshot"
+                and self.retirement_recorded(task, observed.get("spawn_gen")))
+
     def require_status_retirement(self, task):
         """A formerly listed status may disappear only with durable retirement evidence."""
-        observed = next((report for report in self.direct_reports if report["id"] == task), {})
-        if (observed.get("current_state", {}).get("detail") == "task generation changed during snapshot"
-                or not self.retirement_recorded(task, observed.get("spawn_gen"))):
+        if not self.status_retired(task):
             raise ValueError("decision status disappeared without a recorded retirement")
 
     def question_source(self, task, identity):

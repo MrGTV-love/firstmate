@@ -3324,7 +3324,7 @@ test_environment_selected_adapter_is_not_forced_to_markdown() {
 }
 
 test_manual_backend_home_dispatches_and_completes_without_touching_the_backlog() {
-  local case_dir id data data_resolved out
+  local case_dir id data data_resolved out gen
   id=atomic-manual-b12
   case_dir=$(make_home manual-backend "$id")
   printf '%s\n' manual > "$(home_of "$case_dir")/config/backlog-backend"
@@ -3338,9 +3338,12 @@ test_manual_backend_home_dispatches_and_completes_without_touching_the_backlog()
   out=$(FM_DATA_OVERRIDE="$data" run_ship_spawn "$case_dir" "$id") \
     || fail "manual-backend spawn failed: $out"
   assert_contains "$out" "spawned $id" "manual-backend spawn did not report success"
+  gen=$(sed -n 's/^spawn_gen=//p' "$(home_of "$case_dir")/state/$id.meta")
 
   out=$(FM_DATA_OVERRIDE="$data" run_teardown "$case_dir" "$id") \
     || fail "manual-backend teardown failed: $out"
+  [ -n "$gen" ] && [ "$(cat "$(home_of "$case_dir")/state/$id.status-retired")" = "spawn_gen=$gen" ] \
+    || fail "manual-backend teardown left no status retirement record for generation $gen"
   assert_contains "$out" "Update $data_resolved/backlog.md" \
     "manual-backend teardown did not name its configured backlog path"
   assert_absent "$(home_of "$case_dir")/state/$id.backlog-close" \

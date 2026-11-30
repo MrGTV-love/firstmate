@@ -104,9 +104,11 @@ for task, path in (('closed', closed), ('live', live)):
     target = home / 'symlink-target'
     target.write_text(log)
     path.symlink_to(target)
-    observe(f'{task} linked status', False, evidence=f'questions {path.name}')
+    # A link is absent only for a task whose retirement is recorded.
+    observe(f'{task} linked status', task == 'closed', evidence=f'questions {path.name}' if task == 'live' else '')
     target.unlink()
-    observe(f'{task} dangling linked status', False, evidence=f'questions {path.name}')
+    observe(f'{task} dangling linked status', task == 'closed',
+            evidence=f'questions {path.name}' if task == 'live' else '')
     path.unlink()
     path.mkdir()
     observe(f'{task} directory status', False, evidence=f'questions {path.name}')
@@ -117,7 +119,7 @@ for task, path in (('closed', closed), ('live', live)):
     try:
         os.mknod(path, stat.S_IFCHR | 0o600, os.stat('/dev/null').st_rdev)
     except OSError as error:
-        # A nonprivileged runner cannot create a device. Substitute only its stat mode
+        # A nonprivileged runner cannot create a device. Substitute only its lstat mode
         # for this one path; still observe the real ledger CLI's coverage output.
         print(f'Device fixture uses injected stat mode: {error.strerror}', flush=True)
         path.touch()
@@ -125,11 +127,11 @@ for task, path in (('closed', closed), ('live', live)):
 from pathlib import Path
 import os, runpy, stat, sys
 entry, target = sys.argv[1:]
-real_stat = Path.stat
-def device_stat(path, *args, **kwargs):
-    info = real_stat(path, *args, **kwargs)
+real_lstat = Path.lstat
+def device_lstat(path):
+    info = real_lstat(path)
     return os.stat_result((stat.S_IFCHR | 0o600, *info[1:])) if str(path) == target else info
-Path.stat = device_stat
+Path.lstat = device_lstat
 sys.argv = [entry, '--json']
 runpy.run_path(entry, run_name='__main__')
 '''
@@ -228,8 +230,130 @@ assert not (state / 'closing.meta').exists() and not marker.exists() and backlog
 assert not failures, failures
 PY
 }
+test_status_retirement_record() {
+  local tmp
+  tmp=$(fm_test_tmproot fm-open-loops-status-retirement-record)
+  python3 - "$ROOT" "$tmp" <<'PY'
+import json, os, shutil, subprocess, sys
+from pathlib import Path
+
+root, world = map(Path, sys.argv[1:])
+code, fake = world / 'code', world / 'fakebin'
+shutil.copytree(root / 'bin', code)
+fake.mkdir()
+log = 'needs-decision [at=1783814400] [key=choice]: choose rollout order\n'
+failures = []
+
+def script(path, body):
+    path.write_text(body)
+    path.chmod(0o755)
+
+script(fake / 'no-mistakes', '#!/bin/sh\nexit 1\n')
+script(fake / 'gh', '#!/bin/sh\nexit 1\n')
+script(fake / 'tmux', '#!/bin/sh\ncase "$1" in list-windows|capture-pane) : ;; *) exit 2 ;; esac\n')
+snapshot = code / 'fm-fleet-snapshot.sh'
+snapshot.rename(code / 'fixture-fleet-snapshot.sh')
+# Teardown's own status retirement (and, for a path that has one, its later record and
+# backlog steps) runs between the ledger's state listing and its status read.
+script(snapshot, '''#!/usr/bin/env bash
+set -e
+lib=${BASH_SOURCE[0]%/*}
+out=$(bash "$lib/fixture-fleet-snapshot.sh" "$@")
+if [ -n "${RETIRE_AFTER_LISTING:-}" ] && [ "$1" = --home-input ]; then
+  id=$RETIRE_AFTER_LISTING state=$FM_HOME/state
+  test -f "$state/$id.status"
+  case "${RETIREMENT:-}" in
+    unrecorded) rm -- "$state/$id.status" ;;
+    *) bash -c '. "$1/fm-wake-lib.sh"; . "$1/fm-classify-lib.sh"; status_retire_presentation_task "$2" "$3"' \\
+         _ "$lib" "$state" "$id" ;;
+  esac
+  test ! -e "$state/$id.status"
+  case "${RETIREMENT:-}" in
+    ''|unrecorded) ;;
+    record) rm -- "$state/$id.meta" ;;
+    retain) bash -c '. "$1/fm-tasks-axi-lib.sh"; . "$1/fm-backlog-transition-lib.sh"
+      fm_backlog_atomic_transition retain "$2/$4.meta" "$2/$4.backlog-close" "$3" "$4" "$2"' \\
+        _ "$lib" "$state" "$FM_HOME/data" "$id" ;;
+    *) exit 2 ;;
+  esac
+fi
+printf '%s\\n' "$out"
+''')
+
+def call(home, *args, check=True, **options):
+    env = {'PATH': f'{fake}:{os.environ["PATH"]}', 'FM_HOME': str(home), 'FM_ROOT_OVERRIDE': str(home),
+           'HOME': str(home / 'user'), 'NM_HOME': str(home / 'nm'), 'FM_DURATION_FILE': 'off',
+           'FM_CREW_STATE_NO_FORGE': '1', 'FM_OPEN_LOOPS_NOW': '1783821600',
+           'GIT_CONFIG_NOSYSTEM': '1', 'GIT_CONFIG_GLOBAL': '/dev/null', **options}
+    return subprocess.run(args, env=env, cwd=home, timeout=120, check=check, text=True, capture_output=True)
+
+def fixture_home(name, kind='ship', backlog=True, backend=None):
+    home = world / name
+    for sub in ('state', 'config', 'data', 'user', 'worktree'):
+        (home / sub).mkdir(parents=True)
+    if backend:
+        (home / 'config/backlog-backend').write_text(backend + '\n')
+    if backlog:
+        row = '' if kind == 'secondmate' else '- [ ] retiring - Retiring (repo: fixture) (kind: ship)\n'
+        (home / 'data/backlog.md').write_text(f'## In flight\n{row}\n## Queued\n\n## Done\n')
+    (home / 'state/retiring.meta').write_text(
+        f'kind={kind}\nharness=claude\nmode=local-only\nwindow=fixture:fm-retiring\n'
+        f'worktree={home / "worktree"}\nhome={home / "worktree"}\nspawn_gen=s-cur\n')
+    (home / 'state/retiring.status').write_text(log)
+    call(home, 'git', 'init', '-q', '-b', 'main', home / 'worktree')
+    call(home, 'git', '-C', home / 'worktree', '-c', 'user.name=fixture', '-c', 'user.email=fixture@example.invalid',
+         'commit', '-qm', 'landed baseline', '--allow-empty')
+    return home
+
+def gate(home):
+    return call(home, 'bash', '-c', '. "$1/fm-tasks-axi-lib.sh"; . "$1/fm-backlog-transition-lib.sh"; '
+                'fm_backlog_transition_applies "$2" "$3" "$(sed -n "s/^kind=//p" "$4")"', '_', code,
+                home / 'config', home / 'data', home / 'state/retiring.meta', check=False).returncode
+
+def observe(label, home, retained, complete=None, **options):
+    report = json.loads(call(home, code / 'fm-open-loops.sh', '--json',
+                             RETIRE_AFTER_LISTING='retiring', **options).stdout)
+    coverage = [r['evidence'] for r in report['rows'] if r['subject'] == 'ledger degraded']
+    named = [e for e in coverage if 'retiring' in e]
+    record = home / 'state/retiring.status-retired'
+    if retained:
+        ok = not named and record.read_text() == 'spawn_gen=s-cur\n' if record.is_file() else False
+    else:
+        ok = bool(named) and 'questions retiring.status' in named[0]
+    ok = ok and complete in (None, report['complete'])
+    print(f'{"PASS" if ok else "FAIL"}: {label}: complete={report["complete"]}, degraded={coverage}', flush=True)
+    if not ok:
+        failures.append(label)
+
+home = fixture_home('secondmate', kind='secondmate')
+assert gate(home) == 1
+observe('secondmate status retired, then its record removed, between listing and read', home, True,
+        RETIREMENT='record')
+home = fixture_home('manual', backend='manual')
+assert gate(home) == 1
+observe('manual-backlog status retired between listing and read', home, True, complete=True)
+home = fixture_home('no-backlog', backlog=False)
+assert gate(home) == 1
+observe('no-markdown-backlog status retired, then its record removed, between listing and read', home, True,
+        RETIREMENT='record')
+home = fixture_home('retain')
+assert gate(home) == 0
+call(home, 'bash', '-c', '. "$1"; shift; fm_backlog_close_marker_stage "$@"', '_',
+     code / 'fm-backlog-transition-lib.sh', home / 'state/retiring.backlog-close', 'retiring',
+     home / 'data', 's-cur', home / 'state', '0', '--retain')
+observe('captain-held status retired, then retained to Queued, between listing and read', home, True,
+        complete=True, RETIREMENT='retain')
+assert not (home / 'state/retiring.meta').exists() and not (home / 'state/retiring.backlog-close').exists()
+assert '- [ ] retiring' in (home / 'data/backlog.md').read_text().split('## Queued')[1].split('## Done')[0]
+home = fixture_home('stale')
+(home / 'state/retiring.status-retired').write_text('spawn_gen=s-old\n')
+observe('vanished status of a newer generation than its retirement record degrades', home, False,
+        RETIREMENT='unrecorded')
+assert not failures, failures
+PY
+}
 fm_test_only
-fm_test_run_cases test_status_retirement --
+fm_test_run_cases test_status_retirement test_status_retirement_record --
 TMP_ROOT=$(fm_test_tmproot fm-open-loops-episodes)
 python3 - "$ROOT" "$TMP_ROOT" <<'PY'
 import datetime as dt

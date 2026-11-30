@@ -547,6 +547,39 @@ status_daemon_seen_marker_path() {  # <state> <task-id>
   printf '%s/.subsuper-seen-status-%s' "$1" "$(printf '%s' "$2" | tr ':/.' '___')"
 }
 
+# The status retirement record, state/<id>.status-retired, is the one line
+# spawn_gen=<generation> copied from the task record. status_retire_presentation_task
+# publishes it before it removes anything, on every teardown path, so a status the
+# open-work ledger listed and then finds gone is that generation's recorded
+# retirement (bin/fm_open_loops.py). Nothing removes it: a later spawn's new
+# generation never matches it. A task record without exactly one valid spawn_gen=
+# has no generation to record, and its retirement publishes no record.
+status_retirement_record_path() {  # <state> <task-id>
+  printf '%s/%s.status-retired\n' "$1" "$2"
+}
+
+# Reads the single valid spawn_gen= of a regular, unlinked task or retirement record.
+status_retirement_spawn_gen() {  # <record>
+  local value
+  STATUS_RETIREMENT_SPAWN_GEN=
+  [ -f "$1" ] && [ ! -L "$1" ] || return 1
+  value=$(LC_ALL=C awk -F= '$1 == "spawn_gen" { n++; sub(/^[^=]*=/, ""); v = $0 }
+    END { if (n != 1) exit 1; print v }' "$1" 2>/dev/null) || return 1
+  case "$value" in ''|.*|*[!A-Za-z0-9._-]*) return 1 ;; esac
+  STATUS_RETIREMENT_SPAWN_GEN=$value
+}
+
+status_retirement_record_publish() {  # <state> <task-id>
+  local record tmp
+  status_retirement_spawn_gen "$1/$2.meta" || return 0
+  record=$(status_retirement_record_path "$1" "$2")
+  if [ -L "$record" ] || { [ -e "$record" ] && [ ! -f "$record" ]; }; then return 1; fi
+  tmp="$1/.$2.status-retired.${BASHPID:-$$}"
+  printf 'spawn_gen=%s\n' "$STATUS_RETIREMENT_SPAWN_GEN" > "$tmp" && mv -f -- "$tmp" "$record" && return 0
+  rm -f -- "$tmp"
+  return 1
+}
+
 # Whether status_retire_presentation_task below would accept the shared status
 # manifest now, read without its lock and without writing, so a caller can
 # refuse before its own first mutation: absent, or a readable regular file that
@@ -555,7 +588,9 @@ status_daemon_seen_marker_path() {  # <state> <task-id>
 # directory must also be writable, and, unless the caller passes the private
 # directory the retirement will use instead, the temporary file the retirement
 # writes beside the manifest (named for this shell's pid, as there) must be
-# absent or a writable regular file that is not a link. Sets
+# absent or a writable regular file that is not a link. When the task record
+# names a generation, its retirement record must be absent or a regular file
+# that is not a link, in a writable state directory. Sets
 # STATUS_RETIRE_REWRITES to 1 when the manifest itself will be replaced, so the
 # caller can check that it can be.
 # shellcheck disable=SC2034 # STATUS_RETIRE_REWRITES is read by callers.
@@ -565,6 +600,11 @@ status_retire_presentation_task_ready() {  # <state> <task-id> [private-dir]
   local state=$1 task=$2 private=${3:-} manifest data row_task ident offset backstop extra found=0 path
   manifest="$state/.status-presentation-cursor"
   STATUS_RETIRE_REWRITES=0
+  if status_retirement_spawn_gen "$state/$task.meta"; then
+    path=$(status_retirement_record_path "$state" "$task")
+    if [ -L "$path" ] || { [ -e "$path" ] && [ ! -f "$path" ]; }; then return 1; fi
+    [ -d "$state" ] && [ -w "$state" ] && [ -x "$state" ] || return 1
+  fi
   for path in "$state/$task.status" "$state/.$task.open-decisions-cursor" "$state/.$task.home-appends" \
       "$state/.$task.home-appends.lock" "$(status_signal_seen_marker_path "$state" "$task")" \
       "$(status_heartbeat_seen_marker_path "$state" "$task")" "$(status_daemon_seen_marker_path "$state" "$task")"; do
@@ -607,6 +647,7 @@ status_retire_presentation_task() {  # <state> <task-id> [private-dir]
   daemon_marker=$(status_daemon_seen_marker_path "$state" "$task")
   home_appends="$state/.$task.home-appends"
   home_appends_lock="$home_appends.lock"
+  status_retirement_record_publish "$state" "$task" || return 1
 
   # A remote-home teardown can legitimately retire an endpoint ID that has no
   # status log in that home. Do not contend with that home's unrelated status

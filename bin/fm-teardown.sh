@@ -222,7 +222,8 @@
 # - or a version 1 attempt whose workspace is still present or unreadable - may
 # name a live quarantined space and is retained for that sweep.
 # data/<id>/ is deliberately left in place: a successor spawn reads brief.md
-# from it.
+# from it. So is state/<id>.status-retired, which status_retire_presentation_task
+# publishes before the status goes (bin/fm-classify-lib.sh).
 # Worktree-slot ownership (teardown-slot-collision): a treehouse pool slot is
 # reused across tasks, so a stale, duplicated, or drifted worktree= record can
 # name a slot a DIFFERENT live task now holds. Cleanup reaps task-owned processes
@@ -2887,7 +2888,7 @@ teardown_entry_checks() {
     teardown_preflight_removable "$path" "runtime record" || return 1
   done
   if ! status_retire_presentation_task_ready "$STATE" "$ID" "$TEARDOWN_RUN_DIR"; then
-    TEARDOWN_PREFLIGHT_ERROR="the shared status manifest $STATE/.status-presentation-cursor cannot be retired for task $ID (not a readable regular file, a row that does not parse, or a state directory that cannot be written)"
+    TEARDOWN_PREFLIGHT_ERROR="the shared status manifest $STATE/.status-presentation-cursor cannot be retired for task $ID (not a readable regular file, a row that does not parse, a status retirement record that is not a regular file, or a state directory that cannot be written)"
     return 1
   fi
   if [ "$STATUS_RETIRE_REWRITES" = 1 ]; then

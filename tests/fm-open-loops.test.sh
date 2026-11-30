@@ -1211,7 +1211,7 @@ assert rows(origins, 'open_pr'), 'healthy GitHub peers still reconcile'
 for path in (broken_repo, broken_config):
     shutil.rmtree(path)
 
-# A status with no metadata must be readable and must not be a symbolic link.
+# A status with no metadata must be readable; a symbolic link is absent only for a retired task.
 unreadable = home / 'state/unreadable.status'
 unreadable.write_text(f'needs-decision [at={hours(1)}] [key=bad]: unreadable\n')
 unreadable.chmod(0)
@@ -1226,6 +1226,14 @@ cut_report = ledger()
 assert cut_report['complete'] and not rows(cut_report, 'coverage'), cut_report
 assert 'cut:cut' in rows(cut_report, 'unanswered_question'), cut_report
 cut.unlink()
+(home / 'state/symlink.status').symlink_to(home / 'state/asker.status')
+fixture(tasks, backlog + [dict(id='symlink', structured=True, state='done', links=[], pr_url=None)])
+assert ledger()['complete'], 'symlink status of a retired task is not coverage failure'
+fixture(tasks, backlog)
+linked = ledger()
+assert not linked['complete'] and len(rows(linked, 'coverage')) == 1, linked
+assert 'questions symlink.status' in rows(linked, 'coverage')['ledger degraded']['evidence'], linked
+(home / 'state/symlink.status').unlink()
 state_mode = (home / 'state').stat().st_mode & 0o777
 (home / 'state').chmod(0o300)
 try:
