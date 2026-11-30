@@ -434,6 +434,36 @@ def poll_fd_writable(fd, wait_secs):
         return 'closed'
 
 
+def poll_fd_readable(fd, wait_secs):
+    """Wait up to wait_secs for fd readability or hangup without allocating fds."""
+    if wait_secs < 0:
+        return False
+    if hasattr(select, 'poll'):
+        poller = select.poll()
+        mask = select.POLLIN | getattr(select, 'POLLPRI', 0) | select.POLLERR | select.POLLHUP
+        poller.register(fd, mask)
+        try:
+            events = poller.poll(0 if wait_secs == 0 else max(1, math.ceil(wait_secs * 1000)))
+        except OSError as error:
+            if error.errno == errno.EINTR:
+                return False
+            raise
+        if not events:
+            return False
+        revents = events[0][1]
+        if revents & select.POLLNVAL:
+            raise OSError(errno.EBADF, 'invalid stream descriptor')
+        return bool(revents & mask)
+    try:
+        with selectors.SelectSelector() as sel:
+            sel.register(fd, selectors.EVENT_READ)
+            return bool(sel.select(wait_secs))
+    except OSError as error:
+        if error.errno == errno.EINTR:
+            return False
+        raise
+
+
 _DETACHED_STDERR_SCRIPT = """
 import contextlib, errno, math, os, select, selectors, stat, sys, time
 dup_fd, limit_secs = int(sys.argv[1]), float(sys.argv[2])
@@ -1215,17 +1245,25 @@ def snapshot_rows(pid, timeout=None):
     # ucomm is the kernel name on Darwin and procps; a ps that rejects it (busybox) falls back to
     # comm off Darwin, where comm is that same kernel name, and to no name column on Darwin,
     # where comm would be argv[0].
+    stop_by = None if timeout is None else time.monotonic() + timeout
     names = ['ucomm', 'comm'] if sys.platform != 'darwin' else ['ucomm', None]
+    result = None
+    timed = False
     for name in names:
+        call_timeout = None
+        if stop_by is not None:
+            call_timeout = stop_by - time.monotonic()
+            if call_timeout <= 0:
+                return None
         columns = 'pid=,ppid=,pgid=,stat=,time=,etime=' + (f',{name}=' if name else '')
         try:
             result, timed = proc_read(['ps', '-axo', columns], ['table', 'pid,ppid,pgid,stat'],
-                                      env=dict(os.environ, LC_ALL='C'), timeout=timeout)
+                                      env=dict(os.environ, LC_ALL='C'), timeout=call_timeout)
         except (OSError, ValueError, subprocess.TimeoutExpired):
             return None
         if not result.returncode or not timed:
             break
-    if result.returncode:
+    if result is None or result.returncode:
         return None
     table = {}
     for line in result.stdout.splitlines():
@@ -1255,7 +1293,7 @@ def write_trip_snapshot(key, rule, pid, facts, ps_timeout=None):
     Returns the path, or a short reason when no file can be written; then the
     rows go to stderr so the evidence still reaches the caller's log.
     """
-    rows = None if (ps_timeout is not None and ps_timeout <= 0) else snapshot_rows(pid, timeout=ps_timeout)
+    rows = snapshot_rows(pid, timeout=ps_timeout)
     lines = [f'key: {key}', f'rule: {rule}', *(f'{name}: {value}' for name, value in facts),
              f'leader_pid: {pid}', 'columns: pid ppid stat cpu elapsed comm']
     if rows is None:
@@ -2202,6 +2240,9 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
     stop_state_lock = threading.Lock()
     relay_lock = threading.Lock()
     relay_errors = []
+    relay_drained = set()
+    post_exit_flush_deadline = [None]
+    reporting_stop_in_progress = [False]
     stream_close_lock = threading.Lock()
     closed_child_streams = set()
     active_ps_lock = threading.Lock()
@@ -2363,21 +2404,15 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
             rule = stop_rule
             facts = stop_facts
             stop_reported = True
+            reporting_stop_in_progress[0] = True
         try:
             now_at, bytes_val, silent = facts
             idle = max(0.0, now_at - last_progress)
-            with active_ps_lock:
-                ps_since = ps_call_started_at[0]
-                ps_prev = ps_last_duration[0]
-            ps_stalled = (
-                (ps_since > 0.0 and time.monotonic() - ps_since >= PROGRESS_REPORT_AFTER / 150)
-                or ps_prev >= max(PROGRESS_REPORT_AFTER / 120, min(max_silent, absolute) / 2)
-            )
-            ps_cap = 0.0 if ps_stalled else snapshot_ps_budget
-            emit_stop_diagnostic(rule, now_at, idle, silent, bytes_val, max(0, previous_cpu), window_gain, ps_budget=ps_cap)
+            emit_stop_diagnostic(rule, now_at, idle, silent, bytes_val, max(0, previous_cpu), window_gain, ps_budget=snapshot_ps_budget)
         finally:
             start_probe_now = False
             with stop_state_lock:
+                reporting_stop_in_progress[0] = False
                 if not stopping_since and not interrupted_since:
                     stopping_since.append(time.monotonic())
                     signal_group(child, signal.SIGTERM)
@@ -2390,13 +2425,21 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
                 probe_wake_event.set()
 
     sink_fd_by_id = {}
+    sink_direct_by_id = {}
     if max_silent > 0:
         for sink in (sys.stdout.buffer, sys.stderr.buffer):
             try:
                 sink.flush()
-                sink_fd_by_id[id(sink)] = sink.fileno()
+                s_fd = sink.fileno()
+                sink_fd_by_id[id(sink)] = s_fd
+                s_direct = is_regular_fd(s_fd)
+                if not s_direct:
+                    with contextlib.suppress(OSError):
+                        s_direct = not os.get_blocking(s_fd)
+                sink_direct_by_id[id(sink)] = s_direct
             except (AttributeError, OSError, ValueError):
                 sink_fd_by_id[id(sink)] = None
+                sink_direct_by_id[id(sink)] = True
 
     def write_relay_sink(sink, chunk):
         fd = sink_fd_by_id.get(id(sink))
@@ -2404,20 +2447,57 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
             sink.write(chunk)
             sink.flush()
             return
+        direct = sink_direct_by_id.get(id(sink), False)
         data = memoryview(chunk)
         while data:
-            try:
-                written = os.write(fd, data)
-            except BlockingIOError:
-                if done_event.is_set() and (expired or interrupted or killed):
+            if direct:
+                try:
+                    written = os.write(fd, data)
+                except BlockingIOError:
+                    with relay_lock:
+                        has_relay_err = bool(relay_errors)
+                    if has_relay_err or len(interrupted) > 1 or killed:
+                        return
+                    flush_until = post_exit_flush_deadline[0]
+                    if flush_until is not None:
+                        rem_flush = flush_until - time.monotonic()
+                        if rem_flush <= 0:
+                            return
+                        poll_wait = min(rem_flush, PROGRESS_REPORT_AFTER / 1200)
+                    else:
+                        poll_wait = min(PROGRESS_REPORT_AFTER / 1200, cadence)
+                    state = poll_fd_writable(fd, poll_wait)
+                    if state == 'closed':
+                        raise BrokenPipeError('relay sink closed')
+                    if state == 'ready':
+                        with contextlib.suppress(OSError):
+                            if is_regular_fd(fd):
+                                time.sleep(PROGRESS_REPORT_AFTER / 60000)
+                    continue
+                if written <= 0:
+                    raise BrokenPipeError('short write on relay sink')
+                data = data[written:]
+                continue
+            with relay_lock:
+                has_relay_err = bool(relay_errors)
+            if has_relay_err or len(interrupted) > 1 or killed:
+                return
+            flush_until = post_exit_flush_deadline[0]
+            if flush_until is not None:
+                rem_flush = flush_until - time.monotonic()
+                if rem_flush <= 0:
                     return
-                state = poll_fd_writable(fd, min(PROGRESS_REPORT_AFTER / 600, cadence))
-                if state == 'closed':
-                    raise BrokenPipeError('relay sink closed')
-                if state == 'ready':
-                    with contextlib.suppress(OSError):
-                        if is_regular_fd(fd):
-                            time.sleep(PROGRESS_REPORT_AFTER / 60000)
+                poll_wait = min(rem_flush, PROGRESS_REPORT_AFTER / 1200)
+            else:
+                poll_wait = min(PROGRESS_REPORT_AFTER / 1200, cadence)
+            state = poll_fd_writable(fd, poll_wait)
+            if state == 'closed':
+                raise BrokenPipeError('relay sink closed')
+            if state == 'wait':
+                continue
+            try:
+                written = os.write(fd, data[:512])
+            except BlockingIOError:
                 continue
             if written <= 0:
                 raise BrokenPipeError('short write on relay sink')
@@ -2427,57 +2507,70 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
         nonlocal bytes_seen, last_output_at, last_progress_paused_until, active_sink_writes
         try:
             stream_fd = stream.fileno()
-            with selectors.DefaultSelector() as read_sel:
-                read_sel.register(stream_fd, selectors.EVENT_READ)
-                while not done_event.is_set():
-                    if not read_sel.select(PROGRESS_REPORT_AFTER / 600):
+            while not done_event.is_set():
+                if not poll_fd_readable(stream_fd, PROGRESS_REPORT_AFTER / 1200):
+                    continue
+                try:
+                    chunk = os.read(stream_fd, 65536)
+                except OSError as exc:
+                    if exc.errno in (errno.EINTR, errno.EAGAIN, errno.EWOULDBLOCK):
                         continue
-                    try:
-                        chunk = os.read(stream_fd, 65536)
-                    except OSError:
-                        break
-                    if not chunk:
-                        break
+                    raise
+                if not chunk:
                     with relay_lock:
-                        bytes_seen += len(chunk)
-                        now_out = time.monotonic()
-                        last_output_at = now_out
-                        last_progress_paused_until = max(last_progress_paused_until, now_out)
-                        active_sink_writes += 1
-                    sink_err = None
-                    try:
-                        write_relay_sink(sink, chunk)
-                    except (BrokenPipeError, OSError, ValueError) as exc:
-                        sink_err = exc
-                    finally:
-                        finished_at = time.monotonic()
-                        with relay_lock:
-                            last_output_at = finished_at
-                            last_progress_paused_until = max(last_progress_paused_until, finished_at)
-                            active_sink_writes -= 1
-                            if sink_err is not None:
-                                relay_errors.append(sink_err)
-                    if sink_err is not None:
-                        close_child_stream(stream)
-                        notify_wake()
-                        break
-                if not (expired or interrupted or killed) and id(stream) not in closed_child_streams:
-                    with contextlib.suppress(OSError):
-                        remaining = struct.unpack('i', fcntl.ioctl(stream_fd, termios.FIONREAD, bytes(4)))[0]
-                        while remaining > 0 and not (expired or interrupted or killed):
-                            chunk = os.read(stream_fd, min(remaining, 65536))
-                            if not chunk:
-                                break
-                            remaining -= len(chunk)
-                            with relay_lock:
-                                bytes_seen += len(chunk)
-                            try:
-                                write_relay_sink(sink, chunk)
-                            except (BrokenPipeError, OSError, ValueError) as exc:
-                                with relay_lock:
-                                    relay_errors.append(exc)
-                                close_child_stream(stream)
-                                break
+                        relay_drained.add(id(stream))
+                    return
+                with relay_lock:
+                    bytes_seen += len(chunk)
+                    now_out = time.monotonic()
+                    last_output_at = now_out
+                    last_progress_paused_until = max(last_progress_paused_until, now_out)
+                    active_sink_writes += 1
+                sink_err = None
+                try:
+                    write_relay_sink(sink, chunk)
+                except (BrokenPipeError, OSError, ValueError) as exc:
+                    sink_err = exc
+                finally:
+                    finished_at = time.monotonic()
+                    with relay_lock:
+                        last_output_at = finished_at
+                        last_progress_paused_until = max(last_progress_paused_until, finished_at)
+                        active_sink_writes -= 1
+                        if sink_err is not None:
+                            relay_errors.append(sink_err)
+                if sink_err is not None:
+                    close_child_stream(stream)
+                    return
+            while id(stream) not in closed_child_streams:
+                with relay_lock:
+                    if relay_errors:
+                        return
+                if len(interrupted) > 1 or killed:
+                    return
+                flush_until = post_exit_flush_deadline[0]
+                if flush_until is not None and time.monotonic() >= flush_until:
+                    return
+                try:
+                    remaining = struct.unpack('i', fcntl.ioctl(stream_fd, termios.FIONREAD, bytes(4)))[0]
+                except OSError:
+                    remaining = 0
+                if remaining <= 0:
+                    with relay_lock:
+                        relay_drained.add(id(stream))
+                    return
+                chunk = os.read(stream_fd, min(remaining, 65536))
+                if not chunk:
+                    with relay_lock:
+                        relay_drained.add(id(stream))
+                    return
+                with relay_lock:
+                    bytes_seen += len(chunk)
+                write_relay_sink(sink, chunk)
+        except Exception as exc:
+            with relay_lock:
+                relay_errors.append(exc)
+            close_child_stream(stream)
         finally:
             notify_wake()
 
@@ -2606,7 +2699,7 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
                         stopping_pending = True
                         need_wake = True
                     elif stopping_pending and (abs_hit or silent_hit):
-                        if stop_facts is None or now_w - stop_facts[0] >= ps_cap + exit_stderr_flush_budget:
+                        if stop_facts is None or (not reporting_stop_in_progress[0] and now_w - stop_facts[0] >= ps_cap + PROGRESS_REPORT_AFTER / 60):
                             expired = True
                             if stop_rule is None and not stop_reported:
                                 stop_rule = 'absolute_limit' if abs_hit else 'max_silent'
@@ -2637,8 +2730,6 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
         wake_r, wake_w = os.pipe()
         os.set_blocking(wake_r, False)
         os.set_blocking(wake_w, False)
-        wake_sel = selectors.DefaultSelector()
-        wake_sel.register(wake_r, selectors.EVENT_READ)
         relay_threads = [threading.Thread(target=stream_relay_worker, args=(stream, sink), daemon=True) for stream, sink in stream_sinks]
         for rt in relay_threads:
             rt.start()
@@ -2661,10 +2752,10 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
                     if not sampler_in_flight and not sampler_ready and child.poll() is None and time.monotonic() >= next_cpu_sample:
                         sampler_in_flight = True
                         sampler_req_event.set()
-                for item, _ in wake_sel.select(cadence):
+                if poll_fd_readable(wake_r, cadence):
                     while True:
                         try:
-                            if not os.read(item.fileobj, 4096):
+                            if not os.read(wake_r, 4096):
                                 break
                         except (BlockingIOError, OSError):
                             break
@@ -2813,31 +2904,53 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
                     slower_reported = True
                     scalar('slower_than_usual', f'{key} elapsed={elapsed:.1f}s measured_ceiling={advisory}s; still making progress, so this is reported and not stopped', sys.stderr)
         report_stop_if_needed()
+        if max_silent > 0 and (expired or interrupted or killed):
+            post_exit_flush_deadline[0] = time.monotonic() + exit_stderr_flush_budget
         done_event.set()
         sampler_req_event.set()
         probe_wake_event.set()
         for worker_thread in (watchdog_thread, sampler_thread, cleanup_probe_thread):
             if worker_thread is not None:
                 worker_thread.join(timeout=exit_stderr_flush_budget)
-        for rt in relay_threads:
-            while rt.is_alive():
-                if expired or interrupted or killed:
+        while any(rt.is_alive() for rt in relay_threads):
+            with relay_lock:
+                has_err_now = bool(relay_errors)
+            if has_err_now:
+                for rt in relay_threads:
                     rt.join(timeout=exit_stderr_flush_budget)
-                    break
-                rt.join(timeout=PROGRESS_REPORT_AFTER / 1200)
+                break
+            if (expired or interrupted or killed) and post_exit_flush_deadline[0] is None:
+                post_exit_flush_deadline[0] = time.monotonic() + exit_stderr_flush_budget
+            if post_exit_flush_deadline[0] is not None and time.monotonic() >= post_exit_flush_deadline[0] + PROGRESS_REPORT_AFTER / 600:
+                break
+            for rt in relay_threads:
+                if rt.is_alive():
+                    rt.join(timeout=PROGRESS_REPORT_AFTER / 3000)
         if stopping_since or interrupted_since:
             signal_group(child, signal.SIGKILL)  # the leader is gone; sweep any remaining group members
         # The leader's exit is the result. Relay the output buffered by then,
         # but do not wait for descendants that outlive the leader and still
         # hold its streams; they are not live work under the progress rule.
         for idx, (stream, sink) in enumerate(stream_sinks):
-            if relay_threads:
+            with relay_lock:
+                already_drained = id(stream) in relay_drained or bool(relay_errors)
+            if already_drained or id(stream) in closed_child_streams:
                 continue
-            if id(stream) in closed_child_streams:
-                continue
-            remaining = struct.unpack('i', fcntl.ioctl(stream.fileno(), termios.FIONREAD, bytes(4)))[0]
+            try:
+                remaining = struct.unpack('i', fcntl.ioctl(stream.fileno(), termios.FIONREAD, bytes(4)))[0]
+            except OSError:
+                remaining = 0
             while remaining > 0:
-                copied = relay(stream, sink, min(remaining, 65536))
+                if max_silent > 0 and post_exit_flush_deadline[0] is not None and time.monotonic() >= post_exit_flush_deadline[0]:
+                    break
+                try:
+                    copied = relay(stream, sink, min(remaining, 65536))
+                except (BrokenPipeError, OSError, ValueError) as exc:
+                    if max_silent > 0:
+                        with relay_lock:
+                            relay_errors.append(exc)
+                        break
+                    raise
                 if not copied:
                     break
                 remaining -= copied
@@ -3185,5 +3298,16 @@ if __name__ == '__main__':
     try:
         sys.exit(main())
     except (OSError, ValueError, RuntimeError, ImportError, subprocess.CalledProcessError) as error:
-        scalar('error', str(error))
+        wrote_stdout = False
+        try:
+            out_fd = sys.stdout.fileno()
+            if is_regular_fd(out_fd) or poll_fd_writable(out_fd, PROGRESS_REPORT_AFTER / 240) == 'ready':
+                scalar('error', str(error))
+                sys.stdout.flush()
+                wrote_stdout = True
+        except (AttributeError, BrokenPipeError, OSError, ValueError):
+            with contextlib.suppress(Exception):
+                sys.stdout.buffer.raw.close()
+        if not wrote_stdout:
+            write_stderr_text(f'error: {json.dumps(str(error), ensure_ascii=False)}\n', PROGRESS_REPORT_AFTER / 240)
         sys.exit(1)

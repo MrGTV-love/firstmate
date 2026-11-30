@@ -348,7 +348,7 @@ def state_dir(home):
     return state
 
 
-RETURN_HINT_VARS = (
+RETURN_HINT_OVERRIDE_VARS = (
     "FM_ROOT_OVERRIDE",
     "FM_STATE_OVERRIDE",
     "FM_DATA_OVERRIDE",
@@ -356,6 +356,8 @@ RETURN_HINT_VARS = (
     "FM_PROJECTS_OVERRIDE",
     "FM_WAKE_QUEUE",
     "FM_WAKE_QUEUE_LOCK",
+)
+RETURN_HINT_SCRUB_ALWAYS = (
     "FM_SUPERVISION_ACTOR",
     "FM_WAKE_ACK_AWAY_DAEMON",
 )
@@ -377,9 +379,11 @@ def return_hint(state):
     raw_home = os.environ.get("FM_HOME")
     home = raw_home if raw_home else str(state.parent)
     need_cwd = not os.path.isabs(home)
-    for var in RETURN_HINT_VARS:
+    for var in RETURN_HINT_OVERRIDE_VARS:
         if not os.environ.get(var):
             parts.extend(["-u", var])
+    for var in RETURN_HINT_SCRUB_ALWAYS:
+        parts.extend(["-u", var])
     parts.append(f"FM_HOME={shlex.quote(home)}")
     for var in (
         "FM_STATE_OVERRIDE",
@@ -389,18 +393,16 @@ def return_hint(state):
         "FM_PROJECTS_OVERRIDE",
         "FM_WAKE_QUEUE",
         "FM_WAKE_QUEUE_LOCK",
-        "FM_SUPERVISION_ACTOR",
-        "FM_WAKE_ACK_AWAY_DAEMON",
     ):
         value = os.environ.get(var)
         if value:
-            if var not in ("FM_SUPERVISION_ACTOR", "FM_WAKE_ACK_AWAY_DAEMON") and not os.path.isabs(value):
+            if not os.path.isabs(value):
                 need_cwd = True
             parts.append(f"{var}={shlex.quote(value)}")
     parts.append(shlex.quote(str(BIN / "fm-afk-return.sh")))
     cmd = " ".join(parts)
     if need_cwd:
-        return f"(cd -- {shlex.quote(logical_cwd())} && {cmd})"
+        return f"(cd -L -- {shlex.quote(logical_cwd())} && {cmd})"
     return cmd
 
 

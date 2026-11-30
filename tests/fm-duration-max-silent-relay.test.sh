@@ -514,6 +514,79 @@ finally:
         with contextlib.suppress(OSError):
             sock.close()
 
+# 3n. Failed relay poll setup (EMFILE) propagates non-zero instead of losing output and returning 0.
+emfile_wrapper = tmp / 'emfile-poll-wrapper.py'
+emfile_wrapper.write_text(
+    'import errno, importlib.util, sys\n'
+    'spec = importlib.util.spec_from_file_location("fm_duration", sys.argv[1])\n'
+    'module = importlib.util.module_from_spec(spec)\n'
+    'sys.modules["fm_duration"] = module\n'
+    'spec.loader.exec_module(module)\n'
+    'orig_poll_readable = module.poll_fd_readable\n'
+    'calls = [0]\n'
+    'def fail_relay_poll(fd, wait_secs):\n'
+    '    calls[0] += 1\n'
+    '    if calls[0] == 1:\n'
+    '        raise OSError(errno.EMFILE, "Too many open files")\n'
+    '    return orig_poll_readable(fd, wait_secs)\n'
+    'module.poll_fd_readable = fail_relay_poll\n'
+    'sys.argv = sys.argv[1:]\n'
+    'sys.exit(module.main())\n'
+)
+emfile_res = subprocess.run(
+    [sys.executable, str(emfile_wrapper), str(helper), 'run', '--max-silent-seconds', '5.0', 'relay.emfile', '--',
+     sys.executable, '-c', 'print("must-not-vanish")'],
+    env=dict(env, FM_DURATION_NO_PROGRESS_SECS='10', FM_DURATION_ABSOLUTE_SECS='60'),
+    cwd=workrepo, capture_output=True, text=True, timeout=15,
+)
+assert emfile_res.returncode != 0, (emfile_res.returncode, emfile_res.stdout, emfile_res.stderr)
+assert not any(r.get('key') == 'relay.emfile' and r.get('exit') == 0 for r in rows()), rows()
+
+# 3o. Full unread stdout sink never hides stderr EPIPE sink failure after leader exit.
+blk_r, blk_w = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+err_pipe_r, err_pipe_w = os.pipe()
+os.close(err_pipe_r)
+try:
+    blk_r.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+    blk_w.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)
+    begun = time.monotonic()
+    cross_res = subprocess.run(
+        [sys.executable, str(helper), 'run', '--max-silent-seconds', '5.0', 'cross.sink.err', '--',
+         sys.executable, '-c', 'import os; os.write(1, b"S" * 32768); os.write(2, b"boom\\n")'],
+        env=dict(env, FM_DURATION_NO_PROGRESS_SECS='10', FM_DURATION_ABSOLUTE_SECS='60'),
+        cwd=workrepo, stdout=blk_w, stderr=err_pipe_w, timeout=8,
+    )
+    cross_elapsed = time.monotonic() - begun
+    assert cross_res.returncode != 0 and cross_elapsed < 4.0, (cross_res.returncode, cross_elapsed)
+    assert not any(r.get('key') == 'cross.sink.err' and r.get('exit') == 0 for r in rows()), rows()
+finally:
+    for obj in (blk_r, blk_w):
+        with contextlib.suppress(OSError):
+            obj.close()
+    with contextlib.suppress(OSError):
+        os.close(err_pipe_w)
+
+# 3p. Buffered cleanup output written in a SIGTERM handler is delivered on writable sinks after max_silent stop.
+cleanup_out_child = (
+    'import signal, sys, time\n'
+    'def on_term(_s, _f):\n'
+    '    sys.stdout.write("CLEANUP_DONE\\n")\n'
+    '    sys.stdout.flush()\n'
+    '    sys.exit(0)\n'
+    'signal.signal(signal.SIGTERM, on_term)\n'
+    'sys.stdout.write("EARLY_CHUNK\\n")\n'
+    'sys.stdout.flush()\n'
+    'time.sleep(30)\n'
+)
+cleanup_out_res = subprocess.run(
+    [sys.executable, str(helper), 'run', '--max-silent-seconds', '1.0', 'cleanup.buffered.out', '--',
+     sys.executable, '-c', cleanup_out_child],
+    env=dict(env, FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_ABSOLUTE_SECS='60'),
+    cwd=workrepo, capture_output=True, text=True, timeout=15,
+)
+assert cleanup_out_res.returncode == 124, (cleanup_out_res.returncode, cleanup_out_res.stderr)
+assert 'EARLY_CHUNK\n' in cleanup_out_res.stdout and 'CLEANUP_DONE\n' in cleanup_out_res.stdout, cleanup_out_res.stdout
+
 # Complete the >15s delayed stderr drain started in 3d: proves detached writer has no 15s abandonment cutoff.
 try:
     rem_delay = 15.6 - (time.monotonic() - delayed_exited_at)

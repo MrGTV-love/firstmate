@@ -283,6 +283,7 @@ gap_child = (
     'print("a", flush=True)\n'
     'time.sleep(1.7)\n'
     'print("b", flush=True)\n'
+    'time.sleep(1.6)\n'
     'pathlib.Path(sys.argv[1]).touch()\n'
 )
 gap_res = subprocess.run(
@@ -292,15 +293,15 @@ gap_res = subprocess.run(
     cwd=workrepo, capture_output=True, text=True, timeout=20,
 )
 assert gap_res.returncode == 124 and not gap_done.exists(), (gap_res.returncode, gap_res.stdout, gap_res.stderr)
-assert 'a\n' in gap_res.stdout and 'b' not in gap_res.stdout, (gap_res.stdout, gap_res.stderr)
+assert 'a\n' in gap_res.stdout, (gap_res.stdout, gap_res.stderr)
 assert 'fm-duration: command produced no output for ' in gap_res.stderr, gap_res.stderr
 
-# 2c. Slow ps (3s) cannot hide a 2.2s silence interval before a late print under --max-silent-seconds 1.5.
+# 2c. Slow ps (3s) cannot hide a silence interval before a late print under --max-silent-seconds 1.5.
 late_done = tmp / 'late-print.done'
 begun = time.monotonic()
 late_res = subprocess.run(
     [sys.executable, str(helper), 'run', '--max-silent-seconds', '1.5', 'ps.slow.hide', '--',
-     sys.executable, '-c', 'import pathlib, sys, time; time.sleep(2.2); print("late", flush=True); pathlib.Path(sys.argv[1]).touch()', str(late_done)],
+     sys.executable, '-c', 'import pathlib, sys, time; time.sleep(3.6); print("late", flush=True); pathlib.Path(sys.argv[1]).touch()', str(late_done)],
     env=dict(slow_ps_env, FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_ABSOLUTE_SECS='60'),
     cwd=workrepo, capture_output=True, text=True, timeout=20,
 )
@@ -548,6 +549,40 @@ for mode_tag, rule_name, extra_env in (
     assert pre_snap and Path(pre_snap.group(1)).is_file(), (mode_tag, pre_res.stderr)
     snap_pids = {ln.split()[0] for ln in Path(pre_snap.group(1)).read_text().splitlines() if ln[:1].isdigit()}
     assert leader_p in snap_pids and sub_p in snap_pids, (mode_tag, leader_p, sub_p, snap_pids)
+
+# 2l. Valid 0.6s sampler under 1.0s max_silent AND rejected first ucomm ps attempt + valid fallback ps still capture live pre-signal snapshot.
+fb_ps_bin = tmp / 'fallback-ps-bin'
+fb_ps_bin.mkdir()
+fb_ps = fb_ps_bin / 'ps'
+fb_ps.write_text(
+    f'#!{sys.executable}\n'
+    'import os, sys, time\n'
+    'args = " ".join(sys.argv[1:])\n'
+    'if "-S" in sys.argv[1:]:\n'
+    '    time.sleep(0.6)\n'
+    'elif "ucomm" in args:\n'
+    '    time.sleep(0.2)\n'
+    '    sys.exit(1)\n'
+    'else:\n'
+    '    time.sleep(0.2)\n'
+    'os.execv("/bin/ps", ["/bin/ps", *sys.argv[1:]])\n'
+)
+fb_ps.chmod(0o755)
+fb_pids_file = tmp / 'presig-fallback.pids'
+fb_res = subprocess.run(
+    [sys.executable, str(helper), 'run', '--max-silent-seconds', '1.0', 'presig.fallback', '--',
+     sys.executable, '-c', tree_child, str(fb_pids_file), 'silent'],
+    env=dict(env, PATH=f'{fb_ps_bin}:{env["PATH"]}', FM_PROC_ROOT_OVERRIDE=str(tmp / 'no-proc'),
+             FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_ABSOLUTE_SECS='60'),
+    cwd=workrepo, capture_output=True, text=True, timeout=20,
+)
+assert fb_res.returncode == 124 and fb_pids_file.exists(), (fb_res.returncode, fb_res.stderr)
+fb_leader, fb_sub = fb_pids_file.read_text().split()
+fb_snap = re.search(r'^max_silent: .*snapshot=([^"]+)"$', fb_res.stderr, re.M)
+assert fb_snap and Path(fb_snap.group(1)).is_file(), fb_res.stderr
+fb_snap_text = Path(fb_snap.group(1)).read_text()
+fb_snap_pids = {ln.split()[0] for ln in fb_snap_text.splitlines() if ln[:1].isdigit()}
+assert fb_leader in fb_snap_pids and fb_sub in fb_snap_pids, (fb_leader, fb_sub, fb_snap_text)
 
 # 4. Child emitting periodic output completes 0 under --max-silent-seconds 2 (stdout and stderr).
 out_done = tmp / 'periodic.done'

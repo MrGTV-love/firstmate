@@ -720,6 +720,22 @@ FM_TEST_HARNESS=claude fm_supervision_host_outcomes_drained "$FM_CONFIG_OVERRIDE
 python3 -c 'import importlib.util, os, pathlib, sys; spec = importlib.util.spec_from_file_location("ol", sys.argv[1]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m); c = m.Collector(os.environ["FM_HOME"], 0); print("open_loops_data=" + str(c.data.resolve())); print("open_loops_cfg=" + str(c.config.resolve()))' "$ROOT/bin/fm_open_loops.py"
 SH
       chmod +x "$case_dir/probe-consumers.sh"
+      rc=0
+      (cd -L "$case_dir/link" && env -u FM_STATE_OVERRIDE -u FM_ROOT_OVERRIDE -u FM_PROJECTS_OVERRIDE -u FM_WAKE_QUEUE -u FM_WAKE_QUEUE_LOCK FM_SUPERVISION_ACTOR=branch FM_WAKE_ACK_AWAY_DAEMON=1 FM_HOME="$case_dir/home" FM_DATA_OVERRIDE="../target-data" FM_CONFIG_OVERRIDE="../target-config" "$ROOT/bin/fm-review-record.py" captain-word --pr "$url" --head "$head" --words 'merge PR 9 when green') \
+        > "$case_dir/out-branch-setp" 2>&1 || rc=$?
+      expect_code 2 "$rc" "away refusal from symlink cwd with branch actor must refuse"
+      assert_grep "-u FM_SUPERVISION_ACTOR -u FM_WAKE_ACK_AWAY_DAEMON" "$case_dir/out-branch-setp" "hint always scrubs FM_SUPERVISION_ACTOR and FM_WAKE_ACK_AWAY_DAEMON even when set at refusal"
+      assert_no_grep "FM_SUPERVISION_ACTOR=" "$case_dir/out-branch-setp" "hint never embeds FM_SUPERVISION_ACTOR=branch"
+      assert_no_grep "FM_WAKE_ACK_AWAY_DAEMON=" "$case_dir/out-branch-setp" "hint never embeds FM_WAKE_ACK_AWAY_DAEMON"
+      assert_grep "cd -L -- $case_dir/link && env " "$case_dir/out-branch-setp" "hint uses cd -L -- on logical symlink cwd"
+      hint_cmd=$(sed -n 's/.*if already back on deck, run \(.*\) first$/\1/p' "$case_dir/out-branch-setp")
+      probe_cmd=${hint_cmd%"$return_bin)"}"$case_dir/probe-consumers.sh $ROOT)"
+      (set -P; cd / && FM_SUPERVISION_ACTOR=branch FM_WAKE_ACK_AWAY_DAEMON=1 FM_WAKE_QUEUE="$case_dir/polluted-state/foreign.queue" eval "$probe_cmd") \
+        > "$case_dir/probe-setp" 2>&1 || fail "hint probe under set -P failed: $(cat "$case_dir/probe-setp")"
+      assert_grep 'actor=<unset>' "$case_dir/probe-setp" "hint scrubs FM_SUPERVISION_ACTOR under set -P"
+      assert_grep 'wake_queue=<unset>' "$case_dir/probe-setp" "hint scrubs FM_WAKE_QUEUE under set -P"
+      assert_grep 'logical-held' "$case_dir/probe-setp" "cd -L -- preserves logical ../target-data backlog under set -P"
+      assert_no_grep 'physical-held' "$case_dir/probe-setp" "cd -L -- avoids physical ../target-data backlog under set -P"
       for rel_case in invalid-parent symlink-both symlink-physical; do
         [ "$rel_case" != symlink-physical ] || rm -rf "$case_dir/target-data"
         if [ "$rel_case" = invalid-parent ]; then
@@ -733,7 +749,7 @@ SH
         expect_code 2 "$rc" "relative override ($rel_case) must refuse under an away record"
         hint_cmd=$(sed -n 's/.*if already back on deck, run \(.*\) first$/\1/p' "$case_dir/out-$rel_case")
         [ -n "$hint_cmd" ] || fail "missing recovery hint for $rel_case: $(cat "$case_dir/out-$rel_case")"
-        assert_grep "cd -- $case_dir && env " "$case_dir/out-$rel_case" "relative override hint binds caller logical directory ($rel_case)"
+        assert_grep "cd -L -- $case_dir && env " "$case_dir/out-$rel_case" "relative override hint binds caller logical directory ($rel_case)"
         assert_grep "FM_DATA_OVERRIDE=$rel_data " "$case_dir/out-$rel_case" "relative override hint preserves raw FM_DATA_OVERRIDE ($rel_case)"
         if [ "$rel_case" = invalid-parent ]; then
           touch "$case_dir/home/state/.last-watcher-beat"
