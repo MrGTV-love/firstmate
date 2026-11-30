@@ -997,8 +997,10 @@ A snapshot invalidated with `current_state.detail` equal to `task generation cha
 
 A source that cannot be read adds the single `coverage` row named `ledger degraded` and sets `complete: false`; it is never read as an empty fleet, and the other sources still report.
 The shared task/status state directory is explicitly enumerated before reading either source; an unreadable inventory remains degraded even when shell globs would otherwise yield no task or question rows.
-A status path that is absent, including one removed by teardown during collection, contributes no new decisions and does not degrade coverage.
-An existing non-regular or unreadable status path, including a dangling symbolic link, still degrades coverage by filename even for a closed task.
+A status absent before the inventory is not selected and cannot supply a decision; the ledger does not audit statuses it never saw.
+A listed status that vanishes degrades coverage by filename unless a structured Done backlog row or a validated `<id>.backlog-close` record for the same launch generation proves retirement.
+Teardown publishes that pending backlog transition before retiring the status and clears it after applying the transition.
+An existing non-regular or unreadable status path, including a dangling symbolic link, degrades coverage by filename even for a closed task.
 A decision already read keeps its opening identity if the status disappears before provenance is recorded, but cannot prove a current wait binding.
 Status questions age from their stamped opening.
 Captain-held backlog questions use subject `<id>:captain-hold`, owner `captain`, the existing hold reason, and the hold-set timestamp (falling back to `since`); they remain visible without status or task metadata.
@@ -1009,7 +1011,7 @@ Only exact `github.com` hosts are admitted or projected, and an unsupported orig
 A project whose origin is a local filesystem path (an absolute or relative path or a `file://` URL) has no forge pull requests to collect, so it adds an informational `coverage` row named `no forge coverage: <project>` and does not degrade the ledger.
 An existing worker endpoint with reconciled `working` state counts as live when its backend's recovery verdict is `unverified`; other inconclusive liveness adds degraded coverage unless the worker recorded a stop.
 Unknown current task state adds degraded coverage independently of liveness, except when a recorded stop or a confirmed dead or missing agent with `backend target gone:` detail explains it.
-Missing current-state sources are also expected when both the endpoint and status are gone and either the backlog is Done or teardown has recorded a pending backlog transition for that launch generation.
+Missing current-state sources are also expected when both the endpoint and status are gone and the same retirement evidence is present.
 Only nonfuture progress timestamps count as work evidence.
 Pipeline progress uses each task's worktree to resolve a relative `NM_HOME`; unset or empty values select `$HOME/.no-mistakes`.
 Progress remains scoped to that resolved store and the task's project and branch.

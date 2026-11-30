@@ -554,23 +554,32 @@ class Collector:
             pass
         else:
             return False
-        if self.backlog_task_done(self.backlog, ident):
+        return self.retirement_recorded(ident, task.get("spawn_gen"))
+
+    def retirement_recorded(self, task, generation=None):
+        """Prove retirement from Done or teardown's generation-bound backlog-close record."""
+        if self.backlog_task_done(self.backlog, task):
             return True
-        generation = task.get("spawn_gen")
-        if generation and self.bash(
-                '. "$1/fm-backlog-transition-lib.sh"; '
-                'marker=$(fm_backlog_close_marker_path "$2" "$4"); '
-                'if fm_backlog_close_marker_validate "$marker" "$3" "$4" "$2"; then '
-                'printf "%s" "$FM_BACKLOG_CLOSE_VALIDATED_SPAWN_GEN"; fi',
-                BIN, self.state, self.data, ident) == generation:
+        if self.bash('. "$1/fm-backlog-transition-lib.sh"; '
+                     'marker=$(fm_backlog_close_marker_path "$2" "$4"); '
+                     'if [ ! -e "$marker" ] && [ ! -L "$marker" ]; then exit 0; fi; '
+                     'fm_backlog_close_marker_validate "$marker" "$3" "$4" "$2" || exit 0; '
+                     'closing=$FM_BACKLOG_CLOSE_VALIDATED_SPAWN_GEN; '
+                     'meta="$2/$4.meta"; '
+                     'if [ -e "$meta" ] || [ -L "$meta" ]; then '
+                     'fm_backlog_meta_spawn_gen "$meta" "$2" || exit 0; '
+                     '[ "$FM_BACKLOG_META_SPAWN_GEN" = "$closing" ] || exit 0; '
+                     'elif [ -z "$5" ]; then exit 0; fi; '
+                     'if [ -z "$5" ] || [ "$5" = "$closing" ]; then printf retired; fi',
+                     BIN, self.state, self.data, task, generation or "") == "retired":
             return True
         try:
-            (self.state / (ident + ".meta")).lstat()
+            (self.state / (task + ".meta")).lstat()
         except FileNotFoundError:
             # Teardown clears the marker after closing the backlog, which the earlier
             # fleet snapshot may not have seen. Refresh only that durable evidence.
             backlog = json.loads(self.run([BIN / "fm-fleet-snapshot.sh", "--contribution-input"]))["backlog"]
-            return bool(backlog.get("present") and self.backlog_task_done(backlog["records"], ident))
+            return bool(backlog.get("present") and self.backlog_task_done(backlog["records"], task))
         return False
 
     def worker_rows(self):
@@ -1090,10 +1099,7 @@ class Collector:
 
     @staticmethod
     def status_present(path):
-        """A missing status is absent, but a present non-regular or unreadable status degrades coverage.
-
-        Missing current-state sources are expected only for a proven retirement (see retired_current_state).
-        """
+        """Check shape without following a link or treating a failed stat as absence."""
         try:
             mode = path.lstat().st_mode
         except FileNotFoundError:
@@ -1105,11 +1111,14 @@ class Collector:
     def status_decisions(self, task):
         path = self.state / (task + ".status")
         if not self.status_present(path):
-            return []
-        # Only the actual open's ENOENT maps to absence, not a failed read or a parser error.
+            return None
+        # Only the actual open's ENOENT maps to a missing source, not a failed read or a parser error.
+        # The marker cannot be confused with a tab-separated decision record.
         out = self.bash('. "$1/fm-status-decision-lib.sh"; rc=0; '
                         'status_open_decisions_dated "$2" "" --with-identity || rc=$?; '
-                        '[ "$rc" -ne 4 ] || exit 0; exit "$rc"', BIN, path)
+                        'if [ "$rc" -eq 4 ]; then printf "absent\\n"; else exit "$rc"; fi', BIN, path)
+        if out == "absent\n":
+            return None
         decisions = []
         for line in out.splitlines():
             key, verb, opened, opening, stream, summary = line.split("\t", 5)
@@ -1139,6 +1148,19 @@ class Collector:
             source["pr"] = observed_pr
         return source
 
+    def require_status_retirement(self, task):
+        """A formerly listed status may disappear only with durable retirement evidence."""
+        observed = next((report for report in self.direct_reports if report["id"] == task), {})
+        if (observed.get("current_state", {}).get("detail") == "task generation changed during snapshot"
+                or not self.retirement_recorded(task, observed.get("spawn_gen"))):
+            raise ValueError("decision status disappeared without a recorded retirement")
+
+    def question_source(self, task, identity):
+        source = self.decision_source(task, identity)
+        if source is None:
+            self.require_status_retirement(task)
+        return source
+
     def hold_source(self, record):
         # The canonical backlog projection, not hold-reason prose, owns eligibility.
         return dict(self.source_context(), kind="captain_hold", task=record["id"],
@@ -1157,6 +1179,9 @@ class Collector:
         for status in (p for p in self.state_files if p.name.endswith(".status")):
             try:
                 decisions = self.status_decisions(status.stem)
+                if decisions is None:
+                    self.require_status_retirement(status.stem)
+                    continue
             except SOURCE_ERRORS as error:
                 self.degraded.append(f"questions {status.name}: {str(error)[:120]}")
                 continue
@@ -1167,7 +1192,7 @@ class Collector:
                          int(opened) if opened.isdigit() else None,
                          evidence=f"{decision['verb']}: {decision['summary']}", opening=decision["identity"],
                          source=self.source("question provenance " + status.name,
-                                            self.decision_source, status.stem, decision["identity"]))
+                                            self.question_source, status.stem, decision["identity"]))
 
     def board_answer_rows(self):
         inbox = self.state / "procevent-inbox"
@@ -1761,7 +1786,7 @@ class WaitVerifier:
             raise ValueError("waiting source has no task identity; recollect before binding it")
         if kind == "status":
             if task not in self.decisions:
-                self.decisions[task] = c.status_decisions(task)
+                self.decisions[task] = c.status_decisions(task) or ()
             decision = next((record for record in self.decisions[task]
                              if record["key"] == source.get("key")), None)
             if decision is None:
