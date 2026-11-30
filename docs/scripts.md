@@ -76,6 +76,7 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-home-write.py`       | The engine behind `fm-home-write.sh`                                                 |
 | `fm-guard-metrics.sh`    | Compute per-guard and per-rule opportunities, fires, override rate, refusal-to-bypass ratio, clear cost, and the retirement verdict |
 | `fm-guard-workarounds.py` | Report read-only evidence of tree-equal merges and base-merge-only head changes ([spec](guard-spec.md#instrumentation)) |
+| `fm-guard-readiness.py`  | Validate Strict-tier pre-review guard readiness records (hashed case plan, pre-code different-family check, contract-criteria trace, and decision-point fault coverage) before first review dispatch and independent review verification |
 | `fm-supervision-liveness-lib.sh` | Shared supervision-liveness predicate and reason vocabulary for the turn-end guards and the fleet guard |
 | `fm-primary-scope-lib.sh` | Shared marker-or-plain-checkout primary-home predicate for tracked hooks             |
 | `fm-session-lock-lib.sh` | Shared session-lock ownership from harness ancestry, a trusted Claude session id, or a tagged native DSH Web session id for fm-lock.sh and the Claude Stop auto-arm, plus the read-only lock inspection behind `fm-lock.sh status` and `fm-inbox.sh ready` |

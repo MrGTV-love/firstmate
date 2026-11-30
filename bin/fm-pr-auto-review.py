@@ -113,8 +113,10 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.parse
 
@@ -180,6 +182,17 @@ def read_meta(home, task):
     except (OSError, UnicodeError):
         return None
     return dict(line.split("=", 1) for line in lines if "=" in line)
+
+
+def read_meta_scope(home, task):
+    try:
+        lines = (home.state / f"{task}.meta").read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeError):
+        return None, "task metadata unavailable"
+    scopes = [line.split("=", 1)[1].strip().lower() for line in lines if line.startswith("guard_design_scope=")]
+    if len(scopes) > 1:
+        return None, "task metadata has duplicate or conflicting guard_design_scope entries"
+    return (scopes[0] if scopes else ""), None
 
 
 def write_atomic(path, text):
@@ -687,24 +700,114 @@ def brief_dod(brief):
     return True, span, pointer.strip()
 
 
-def contract_text(home, task):
-    """(text, absent): the brief, its Definition Of Done and every steering message, which is what the reader judges against.
+def _snapshot_digest(path, include_mtime=False):
+    """Return sha256 (plus ':mtime_ns' when include_mtime) of a regular non-symlink file, 'absent', or 'unreadable'."""
+    p = Path(path)
+    if not os.path.lexists(str(p)):
+        return "absent"
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    try:
+        fd = os.open(str(p), flags)
+    except OSError:
+        return "unreadable"
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            return "unreadable"
+        with os.fdopen(fd, "rb", closefd=True) as fh:
+            fd = -1
+            data = fh.read()
+        digest = hashlib.sha256(data).hexdigest()
+        return f"{digest}:{st.st_mtime_ns}" if include_mtime else digest
+    except OSError:
+        return "unreadable"
+    finally:
+        if fd >= 0:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
 
-    absent names each required source that is missing or empty: the brief, at least one Definition Of
-    Done and the file a DoD pointer names. A Definition Of Done is the brief's own section, or the file
-    its unfenced in-section `DoD file: <absolute path>` line names (which then replaces the section, as
-    bin/fm-dod-lib.sh reads it), or data/dod/<task>.md. A pointer outside data/ is never read.
-    Steering messages are optional.
-    """
+
+def _verify_live_readiness_digests(home, task, record_dir, readiness_result, expected_scope):
+    """Verify watched live readiness inputs (and timing mtime_ns) and task scope still match validated state."""
+    expected = readiness_result.get("input_digests")
+    config_path = readiness_result.get("config_path")
+    if not isinstance(expected, dict) or not config_path:
+        return "guard readiness gate failed: missing input_digests or config_path"
+    live_scope, scope_err = read_meta_scope(home, task)
+    if scope_err:
+        return f"guard readiness gate failed: {scope_err} before dispatch"
+    if live_scope != expected_scope:
+        return "guard readiness inputs changed before dispatch: guard_design_scope"
+    all_paths = {
+        "case_plan": (record_dir / "case-plan.json", False),
+        "case_plan_md": (record_dir / "case-plan.md", False),
+        "case_plan_sha": (record_dir / "case-plan.sha256", True),
+        "design": (record_dir / "design.md", False),
+        "pre_code_check": (record_dir / "pre-code-check.md", True),
+        "readiness": (record_dir / "readiness.json", False),
+        "config": (Path(config_path), False),
+    }
+    changed = [
+        name for name, exp_val in expected.items()
+        if name in all_paths and _snapshot_digest(all_paths[name][0], all_paths[name][1]) != exp_val
+    ]
+    if changed:
+        return f"guard readiness inputs changed before dispatch: {', '.join(sorted(changed))}"
+    return None
+
+
+def contract_text_with_brief(home, task):
+    """(text, absent, brief_sha): same as contract_text plus exact sha256 of the packed brief.md bytes."""
     brief = home.data / task / "brief.md"
     data_root = Path(os.path.realpath(home.data))
-    text = brief.read_text(encoding="utf-8", errors="replace") if brief.is_file() else ""
+    brief_real = Path(os.path.realpath(brief)) if os.path.lexists(str(brief)) else None
+    brief_dev_ino = None
+    brief_sha = "absent"
+    raw = b""
+    text = ""
+    if os.path.lexists(str(brief)):
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+        fd = -1
+        try:
+            fd = os.open(str(brief), flags)
+            st = os.fstat(fd)
+            if stat.S_ISREG(st.st_mode):
+                brief_dev_ino = (st.st_dev, st.st_ino)
+                with os.fdopen(fd, "rb", closefd=True) as fh:
+                    fd = -1
+                    raw = fh.read()
+                brief_sha = hashlib.sha256(raw).hexdigest()
+                text = raw.decode("utf-8", errors="replace")
+            else:
+                brief_sha = "unreadable"
+        except OSError:
+            brief_sha = "unreadable"
+        finally:
+            if fd >= 0:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
     parts, absent, dod, pointer, seen = [], [], False, "", set()
     sources = [(f"dod/{task}.md", home.data / "dod" / f"{task}.md")]
     if text.strip():
         parts.append(f"<!-- brief.md -->\n{text}")
         seen.add(text)
-        section = brief_dod(brief)
+        # Parse DoD from the exact snapshotted brief bytes (never rereading live brief.md).
+        tmp_path = None
+        try:
+            with tempfile.NamedTemporaryFile(prefix="fm-brief-snap-", suffix=".md", delete=False) as tf:
+                tf.write(raw)
+                tmp_path = tf.name
+            section = brief_dod(tmp_path)
+        finally:
+            if tmp_path:
+                try:
+                    os.unlink(tmp_path)
+                except OSError:
+                    pass
         if isinstance(section, str):
             absent.append(section)
         else:
@@ -716,7 +819,55 @@ def contract_text(home, task):
     else:
         absent.append("brief.md")
     for name, path in sources:
-        body = path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
+        try:
+            os.lstat(str(path))
+        except (FileNotFoundError, NotADirectoryError):
+            if name.startswith("DoD file "):
+                absent.append(name)
+            continue
+        except OSError:
+            # Never treat a permission/traversal error on a DoD parent directory as absent.
+            absent.append(f"{name} is unreadable")
+            continue
+        try:
+            if brief_real is not None and Path(os.path.realpath(path)) == brief_real:
+                absent.append(f"{name} cannot alias brief.md")
+                continue
+        except OSError:
+            pass
+        # Open each DoD source ONCE and verify fstat(fd) identity against the captured brief
+        # before accepting any bytes, eliminating any check-then-open alias swap window.
+        sfd = -1
+        body = ""
+        try:
+            sfd = os.open(str(path), os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
+            st = os.fstat(sfd)
+            if not stat.S_ISREG(st.st_mode):
+                if name.startswith("DoD file "):
+                    absent.append(name)
+                elif not stat.S_ISDIR(st.st_mode):
+                    absent.append(f"{name} is not a regular file")
+                continue
+            if brief_dev_ino is not None and (st.st_dev, st.st_ino) == brief_dev_ino:
+                absent.append(f"{name} cannot alias brief.md")
+                continue
+            with os.fdopen(sfd, "rb", closefd=True) as fh:
+                sfd = -1
+                body = fh.read().decode("utf-8", errors="replace")
+        except FileNotFoundError:
+            if name.startswith("DoD file "):
+                absent.append(name)
+            continue
+        except OSError:
+            # Never silently omit an existing DoD source (explicit or implicit) when it cannot be read.
+            absent.append(f"{name} is unreadable")
+            continue
+        finally:
+            if sfd >= 0:
+                try:
+                    os.close(sfd)
+                except OSError:
+                    pass
         if not body.strip():
             if name.startswith("DoD file "):
                 absent.append(name)
@@ -731,7 +882,21 @@ def contract_text(home, task):
         for message in sorted(folder.glob("*.msg")) if folder.is_dir() else []:
             body = message.read_text(encoding="utf-8", errors="replace").split("\n--\n", 1)[-1]
             parts.append(f"## Main ruling {message.name}\n{body}")
-    return "\n\n".join(parts), absent
+    return "\n\n".join(parts), absent, brief_sha
+
+
+def contract_text(home, task):
+    """(text, absent): the brief, its Definition Of Done and every steering message, which is what the reader judges against.
+
+    absent names each required source that is missing or empty: the brief, at least one Definition Of
+    Done and the file a DoD pointer names. A Definition Of Done is the brief's own section, or the file
+    its unfenced in-section `DoD file: <absolute path>` line names (which then replaces the section, as
+    bin/fm-dod-lib.sh reads it), or data/dod/<task>.md. A pointer outside data/ is never read.
+    An existing DoD source that cannot be read, or that is brief.md itself (by path or hard link),
+    is also named in absent. Steering messages are optional.
+    """
+    text, absent, _ = contract_text_with_brief(home, task)
+    return text, absent
 
 
 def ci_text(sha, view):
@@ -832,16 +997,61 @@ def closure_pack_section(worktree, sha, review_dir, prior_fail):
     ])
 
 
+def check_guard_readiness(home, task, worktree, base, sha, author_families):
+    """Run bin/fm-guard-readiness.py --auto --json fail-closed; returns (result_dict, scope_str, error_string)."""
+    scope_meta, scope_err = read_meta_scope(home, task)
+    if scope_err:
+        return None, "", f"guard readiness gate failed: {scope_err}"
+    record_dir = home.data / task
+    cmd = [
+        sys.executable, str(BIN / "fm-guard-readiness.py"), "check",
+        "--auto", "--json",
+        "--record-dir", str(record_dir),
+        "--repo-dir", str(worktree),
+        "--base", base,
+        "--head", sha,
+    ]
+    if scope_meta:
+        cmd.extend(["--scope", scope_meta])
+    if author_families:
+        cmd.extend(["--derived-author-families", ",".join(sorted(author_families))])
+    cfg_override = os.environ.get("FM_GUARD_READINESS_CONFIG")
+    if cfg_override:
+        cmd.extend(["--config-file", cfg_override])
+    result = run(cmd, home)
+    try:
+        parsed = json.loads(result.stdout)
+    except ValueError:
+        detail = (result.stderr.strip() or result.stdout.strip() or f"exit {result.returncode}")[:200]
+        return None, scope_meta, f"guard readiness gate failed: unparseable output ({detail})"
+    if not isinstance(parsed, dict) or parsed.get("schema") != "fm-guard-readiness-result.v1":
+        return None, scope_meta, "guard readiness gate failed: invalid result schema"
+    if result.returncode != 0 or parsed.get("ok") is not True:
+        reasons = parsed.get("reasons") or [f"exit {result.returncode}"]
+        return parsed, scope_meta, f"guard readiness gate failed: {'; '.join(str(r) for r in reasons)[:300]}"
+    if not isinstance(parsed.get("inputs_sha256"), str) or not parsed["inputs_sha256"]:
+        return None, scope_meta, "guard readiness gate failed: missing inputs_sha256 digest"
+    return parsed, scope_meta, None
+
+
 def request_read(home, task, url, sha, base, side, meta, view, plan, model_id, covers, prior_fail=None):
-    contract, absent = contract_text(home, task)
-    if absent:
-        return f"contract source missing: {', '.join(absent)}"
-    runner, _ = runner_path(home)
-    review_dir = home.root / f"{task}.d" / f"{sha[:12]}-{slug(model_id)}"
-    review_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     worktree, number = meta.get("worktree", ""), PR_URL.fullmatch(url).group(3)
     if not os.path.isabs(worktree):
         return "diff unavailable: the task records no absolute worktree"
+    author_families = {a["family"] for a in (plan.get("groups") or {}).get("ship", []) if isinstance(a, dict) and a.get("family")}
+    readiness_first = None
+    scope_first = ""
+    if prior_fail is None:
+        readiness_first, scope_first, problem = check_guard_readiness(home, task, worktree, base, sha, author_families)
+        if problem:
+            return problem
+    contract, absent, packed_brief_sha = contract_text_with_brief(home, task)
+    if absent:
+        return f"contract source missing: {', '.join(absent)}"
+    contract_base = contract
+    runner, _ = runner_path(home)
+    review_dir = home.root / f"{task}.d" / f"{sha[:12]}-{slug(model_id)}"
+    review_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     pulled = f"refs/fm-review/pull/{number}/head"
     run(["git", "-C", worktree, "update-ref", "-d", pulled])
     diff = run([str(BIN / "fm-review-diff.sh"), task], home)
@@ -859,6 +1069,22 @@ def request_read(home, task, url, sha, base, side, meta, view, plan, model_id, c
     again = gh_view(url)
     if not again or again["headRefOid"] != sha:
         return "the head moved while the review pack was built"
+    # Cooperative-writer pre-dispatch freshness check (no blocking lock so exempt-p12
+    # and read-only task dirs are never delayed or broken; unsynchronized external OS
+    # writers racing Popen are outside userspace scope).
+    if prior_fail is None:
+        record_dir = home.data / task
+        readiness_second, scope_second, problem = check_guard_readiness(home, task, worktree, base, sha, author_families)
+        if problem:
+            return problem
+        if scope_second != scope_first or readiness_second["inputs_sha256"] != readiness_first["inputs_sha256"]:
+            return "guard readiness inputs changed while the review pack was built"
+        contract_after, absent_after, brief_sha_after = contract_text_with_brief(home, task)
+        if absent_after or contract_after != contract_base or brief_sha_after != packed_brief_sha:
+            return "contract sources changed while the review pack was built"
+        live_err = _verify_live_readiness_digests(home, task, record_dir, readiness_second, scope_second)
+        if live_err:
+            return live_err
     run_dir = review_dir.parent / (review_dir.name + ".run")
     run_dir.mkdir(mode=0o700, exist_ok=True)
     request = {"at": int(time.time()), "model": model_id, "dir": str(review_dir), "head": sha, "covers": covers,
@@ -1017,6 +1243,13 @@ def advance(home, task, url, meta, side):
              f"author family unknown in {','.join(stuck)} at {sha[:12]}; no known reader can count toward it, repair the author evidence or give the merge word")
         return
     if not needs:
+        err_msg = str(error.get("message", ""))
+        if err_msg.startswith("guard readiness gate failed:"):
+            reason = f"review pack not built: {err_msg[:200]}"
+            phase(side, sha, "held", reason)
+            emit(home, task, side, sha, f"pack:{err_msg[:120]}", f"held: {reason}",
+                 f"{reason} at {sha[:12]}")
+            return
         reason = "review record leaves nothing to read"
         phase(side, sha, "held", reason)
         emit(home, task, side, sha, "nothing-to-read", f"held: {reason} at {sha[:12]}",

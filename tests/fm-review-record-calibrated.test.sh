@@ -722,6 +722,61 @@ db.execute("INSERT INTO step_results VALUES (?, ?, ?, ?)", ("run-prot-merge", "r
   "$JQ_BIN" -e '.ok == true and .reader_model == "gpt-5.4" and (.author_groups | keys) == ["ship"]' <<<"$out" >/dev/null \
     || fail "C9 symlinked state.sqlite direct-PR envelope mismatch: $out"
 
+  # Strict-tier guard readiness gate cannot be bypassed by a certified cross-family no-mistakes run.
+  case_dir=$(make_case c9-strict-readiness claude-opus-4-6)
+  mkdir -p "$case_dir/wt/bin"
+  printf 'guard_token\n' > "$case_dir/wt/guard_check.txt"
+  cgit "$case_dir" add guard_check.txt
+  cgit "$case_dir" commit -qm 'strict guard change'
+  local strict_head strict_tree strict_cfg strict_rec plan_sha design_sha cfg_sha
+  strict_head=$(cgit "$case_dir" rev-parse HEAD)
+  strict_tree=$(cgit "$case_dir" rev-parse 'HEAD^{tree}')
+  strict_cfg="$case_dir/guard-cfg.md"
+  printf '# cfg\n' > "$strict_cfg"
+  printf 'guard_design_scope=strict\n' >> "$case_dir/home/state/task-x1.meta"
+  mkdir -p "$case_dir/home/data/task-x1"
+  nm="$case_dir/nm"
+  write_calibrated_nm_db "$nm/state.sqlite" "$case_dir/wt" fm/fixture "$URL" "
+db.execute('INSERT INTO repos VALUES (?, ?)', ('repo', wt))
+db.execute(
+    'INSERT INTO runs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    ('run-strict-nm', 'repo', branch, pr_url, 'running', 1700000100,
+     params[0], params[0], params[1], 'gpt-5.4', 'openai', 'no', 'no', 'no', 'no', 1700000100),
+)
+db.execute('INSERT INTO agent_invocations VALUES (?, ?, ?, ?, ?, ?, ?)',
+           ('run-strict-nm', 'review', 'codex', 'gpt-5.4', 'openai', 'completed', 'reader'))
+db.execute('INSERT INTO step_results VALUES (?, ?, ?, ?)', ('run-strict-nm', 'review', 'completed', None))
+db.commit()
+" "$strict_head" "$strict_tree"
+  rc=0
+  out=$(NM_HOME="$nm" FM_HOME="$case_dir/home" FM_GUARD_READINESS_CONFIG="$strict_cfg" "$RECORD" verify \
+    --pr "$URL" --head "$strict_head" --task task-x1 --base "$BASE" --json) || rc=$?
+  expect_code 1 "$rc" "C9 strict readiness must block certified in-gate no-mistakes PASS when readiness.json is absent"
+  expect_not_qualified "$out" "guard readiness gate failed" "C9 strict readiness"
+  strict_rec="$case_dir/home/data/task-x1"
+  printf '# Design\nHarm: irreversible.\n' > "$strict_rec/design.md"
+  cat > "$strict_rec/case-plan.json" <<JSON
+{"schema":"fm-case-plan.v1","callers":["bin/x.py"],"routes":["x"],"states":["absent"],"contract_criteria":[{"id":"C1","description":"Guard"}],"required_cases":[{"id":"R1","source":"C1","description":"Case"}],"decision_points":[{"id":"D1","location":"guard_check.txt::guard_token","branch":"check"}]}
+JSON
+  plan_sha=$(python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$strict_rec/case-plan.json")
+  design_sha=$(python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$strict_rec/design.md")
+  cfg_sha=$(python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$strict_cfg")
+  printf '%s  case-plan.json\n' "$plan_sha" > "$strict_rec/case-plan.sha256"
+  printf 'Model: gpt-5.4\nVerdict: PASS\nPlan-SHA256: %s\nDesign-SHA256: %s\n' "$plan_sha" "$design_sha" > "$strict_rec/pre-code-check.md"
+  python3 - "$strict_rec/case-plan.json" "$strict_rec/case-plan.sha256" "$strict_rec/design.md" "$strict_rec/pre-code-check.md" <<'PY'
+import os, sys
+for p in sys.argv[1:]:
+    os.utime(p, (1600000000, 1600000000))
+PY
+  cat > "$strict_rec/readiness.json" <<JSON
+{"schema":"fm-guard-readiness.v1","tier":"strict","base_sha":"$BASE","head_sha":"$strict_head","plan_sha256":"$plan_sha","config_sha256":"$cfg_sha","harm_record":"design.md:2","author_models":["claude-opus-4-6"],"late_plan":false,"late_reason":"","pre_code_probe":{"command":"true","observed":"ok"},"criteria_trace":[{"id":"C1","plan_row":"R1","test_command":"bash t.sh","observed":"ok","result":"pass"}],"decision_point_faults":[{"decision_id":"D1","location":"guard_check.txt::guard_token","branch":"check","fault_kind":"malformed","test_command":"bash t.sh","observed":"ok","result":"pass","control_command":"bash c.sh","control_observed":"fail"}]}
+JSON
+  out=$(NM_HOME="$nm" FM_HOME="$case_dir/home" FM_GUARD_READINESS_CONFIG="$strict_cfg" "$RECORD" verify \
+    --pr "$URL" --head "$strict_head" --task task-x1 --base "$BASE" --json) \
+    || fail "C9 strict readiness valid must pass certified in-gate no-mistakes run: $out"
+  "$JQ_BIN" -e '.ok == true and .source == "no-mistakes" and .report == "no-mistakes:run-strict-nm"' <<<"$out" >/dev/null \
+    || fail "C9 strict readiness calibrated envelope mismatch: $out"
+
   pass "C9: calibrated gate fails closed across same-family, protected_class, widens_guard, served_model, DB integrity, lifecycle, and standing external FAIL"
 }
 
