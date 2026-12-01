@@ -2240,12 +2240,12 @@ test_portable_shard_union_and_coverage_guard() {
   # No duplicates across the partitions.
   [ "$(printf '%s\n' "$s1" "$s2" "$family_parallel" "$serial" "$herdr" | LC_ALL=C sort | uniq -d | wc -l | tr -d ' ')" = "0" ] \
     || fail "lanes must not duplicate scripts"
-  # LPT execution order, asserted against the runner's own measured schedule
-  # rather than against a script name: naming the current longest script here is
-  # what let the recorded lane duration go stale unnoticed in the first place.
+  # The engine stores lane membership only. Hints refresh outside the engine, so
+  # the scheduled order may change with them while membership does not; the
+  # dispatch-order test below asserts execution follows --list-scheduled.
   for lane in portable-parallel-1 portable-parallel-2; do
-    [ "$("$RUNNER" --list --lane "$lane")" = "$("$RUNNER" --list-scheduled --lane "$lane")" ] \
-      || fail "$lane membership must be stored longest-measured-first"
+    [ "$("$RUNNER" --list --lane "$lane" | LC_ALL=C sort)" = "$("$RUNNER" --list-scheduled --lane "$lane" | LC_ALL=C sort)" ] \
+      || fail "$lane --list-scheduled must reorder, not change, its stored membership"
   done
   pass "portable shard union, disjointness, and coverage guard hold"
 }

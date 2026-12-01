@@ -40,7 +40,6 @@ jobs:
           bash bin/fm-refresh-test-hints.sh \
             --from-github \
             --repo "${{ github.repository }}" \
-            --branch main \
             --runs "$HINT_RUNS" 2>&1 | tee "$RUNNER_TEMP/fm-hints/refresh-provenance.txt" || refresh_rc=$?
           echo "refresh_exit=$refresh_rc" >> "$RUNNER_TEMP/fm-hints/refresh-provenance.txt"
           exit "$refresh_rc"

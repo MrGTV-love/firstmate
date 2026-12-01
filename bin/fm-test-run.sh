@@ -658,7 +658,7 @@ portable_parallel_lane_weight() {
 }
 
 # Portable parallel shard 1: LPT balance of the proven-isolated set over the
-# hints above. Stored order agrees with this lane's --list-scheduled output.
+# hints above. Only membership is stored here; --list-scheduled orders it.
 # tests/fm-pi-primary-types.test.sh belongs to this lane because
 # this is the parallel job that installs the Pi package and the TypeScript
 # compiler it typechecks with; moving it needs that workflow step moved with it.
@@ -1268,10 +1268,14 @@ validate_test_manifests() {
       bad=1
     fi
   done
-  if [ "${#test_files[@]}" -eq 0 ]; then
-    log "coverage guard: no family .tests manifests under $fam_dir"
-    return 1
-  fi
+  while IFS= read -r fam; do
+    [ "$fam" = unclassified ] && continue
+    if [ ! -f "$fam_dir/$fam.tests" ]; then
+      log "coverage guard: missing family manifest: $fam_dir/$fam.tests"
+      bad=1
+    fi
+  done <<<"$known"
+  [ "${#test_files[@]}" -gt 0 ] || return 1
   dups=$(awk '!/^[[:space:]]*#/ && NF { print $1 }' "${test_files[@]}" | LC_ALL=C sort | uniq -d)
   if [ -n "$dups" ]; then
     log "coverage guard: duplicate test entries across family manifests:"
@@ -1286,6 +1290,7 @@ validate_test_manifests() {
     }
     $2 !~ /^tests\/.+\.test\.sh$/ { print "invalid script " $2 " on line " NR > "/dev/stderr"; exit 1 }
     $3 !~ /^[1-9][0-9]*$/ { print "invalid duration " $3 " on line " NR > "/dev/stderr"; exit 1 }
+    seen[$1 FS $2]++ { print "duplicate " $1 " row for " $2 " on line " NR > "/dev/stderr"; exit 1 }
   ' "$hints_file"; then
     log "coverage guard: malformed weight hints manifest: $hints_file"
     bad=1
@@ -1916,6 +1921,13 @@ families_for_manifest_paths() {
       # shellcheck disable=SC2254
       case "$path" in
         $pattern)
+          case "$target" in
+            __script__:*) [ -f "$ROOT/tests/${target#__script__:}" ] ;;
+            *) list_known_families | grep -Fxq "$target" ;;
+          esac || {
+            log "unresolved path rule target '$target' in $f"
+            target="__unmapped__:$path"
+          }
           printf '%s\n' "$target"
           matched=1
           ;;

@@ -2,28 +2,29 @@
 # fm-refresh-test-hints.sh - Regenerate tests/manifests/weight-hints.tsv from green CI timing JSON artifacts.
 #
 # Usage:
-#   bin/fm-refresh-test-hints.sh --input-dir <dir> [--dry-run]
-#   bin/fm-refresh-test-hints.sh --from-github [--repo <owner/repo>] [--branch main] [--runs 3] [--dry-run]
+#   bin/fm-refresh-test-hints.sh --input-dir <dir>
+#   bin/fm-refresh-test-hints.sh --from-github [--repo <owner/repo>] [--runs 3]
 #
 # Behavior:
 #   - Scans timing JSON artifacts (individual lane files or aggregate files) emitted by bin/fm-test-run.sh --json.
 #   - Maps each script record to its hint lane (portable-parallel, portable-serial, portable-family-parallel, real-herdr)
 #     from the lane named by the artifact's selection/lane_selection field (selection "lane=<lane>[;...]").
+#     Parallel-table samples count only when recorded at the modeled jobs=3; other lanes only when serial.
 #   - Retains only successful (exit == 0), non-gate-skipped records with positive integer duration_ms, taking the
 #     slowest (max) sample per (lane, script) across all input artifacts.
-#   - --from-github fails when any selected run's download fails or yields no usable record, and prints the
-#     repository, branch, and run IDs it aggregated.
+#   - --from-github reads green push CI runs on main, fails when any selected run's download fails or yields no
+#     usable record, and prints the repository, branch, and run IDs it aggregated.
 #   - Merges into tests/manifests/weight-hints.tsv: measured scripts update to their new max; unmeasured scripts
 #     retain their existing hint; scripts deleted from tests/ are pruned.
 #   - Writes the hints file atomically in deterministic sorted order (lane, script), then verifies bin/fm-test-run.sh
-#     --check-coverage unless --dry-run is set.
+#     --check-coverage.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 usage() {
-  sed -n '2,19p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  sed -n '2,20p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
 }
 
 die() {
@@ -34,10 +35,8 @@ die() {
 INPUT_DIR=""
 FROM_GITHUB=0
 GH_REPO=""
-GH_BRANCH="main"
 GH_RUNS=3
 HINTS_FILE="$ROOT/tests/manifests/weight-hints.tsv"
-DRY_RUN=0
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -55,19 +54,10 @@ while [ "$#" -gt 0 ]; do
       GH_REPO=$2
       shift 2
       ;;
-    --branch)
-      [ "$#" -ge 2 ] || die "--branch requires a branch name"
-      GH_BRANCH=$2
-      shift 2
-      ;;
     --runs)
       [ "$#" -ge 2 ] || die "--runs requires a positive integer"
       GH_RUNS=$2
       shift 2
-      ;;
-    --dry-run)
-      DRY_RUN=1
-      shift
       ;;
     -h|--help)
       usage
@@ -107,13 +97,13 @@ if [ "$FROM_GITHUB" -eq 1 ]; then
   fi
   run_ids=$(gh run list ${repo_args[@]+"${repo_args[@]}"} \
     --workflow ci.yml \
-    --branch "$GH_BRANCH" \
+    --branch main \
     --event push \
     --status success \
     --limit "$GH_RUNS" \
     --json databaseId \
     --jq '.[].databaseId')
-  [ -n "$run_ids" ] || die "no green push CI runs found on branch $GH_BRANCH"
+  [ -n "$run_ids" ] || die "no green push CI runs found on branch main"
   while IFS= read -r rid; do
     [ -n "$rid" ] || continue
     mkdir -p "$TMP_DL/$rid"
@@ -122,13 +112,13 @@ if [ "$FROM_GITHUB" -eq 1 ]; then
       --dir "$TMP_DL/$rid" >/dev/null \
       || die "failed to download timing artifacts for run $rid"
   done <<<"$run_ids"
-  echo "fm-refresh-test-hints: source repo=${GH_REPO:-<gh default>} branch=$GH_BRANCH runs=$(printf '%s' "$run_ids" | tr '\n' ' ')"
+  echo "fm-refresh-test-hints: source repo=${GH_REPO:-<gh default>} branch=main runs=$(printf '%s' "$run_ids" | tr '\n' ' ')"
   INPUT_DIR="$TMP_DL"
 fi
 
 [ -d "$INPUT_DIR" ] || die "input directory not found: $INPUT_DIR"
 
-python3 - "$ROOT" "$INPUT_DIR" "$HINTS_FILE" "$FROM_GITHUB" "$DRY_RUN" <<'PY'
+python3 - "$ROOT" "$INPUT_DIR" "$HINTS_FILE" "$FROM_GITHUB" <<'PY'
 import json
 import os
 import re
@@ -140,7 +130,6 @@ root = Path(sys.argv[1])
 input_dir = Path(sys.argv[2])
 hints_file = Path(sys.argv[3])
 require_each_run = sys.argv[4] == "1"
-dry_run = sys.argv[5] == "1"
 
 VALID_LANES = (
     "portable-parallel",
@@ -153,15 +142,27 @@ VALID_LANES = (
 LANE_SELECTION = re.compile(
     r"lane=(portable-parallel|portable-family-parallel|portable-serial|real-herdr-gated)(?:-[0-9]+(?:of[0-9]+)?)?"
 )
+LANE_JOBS = {
+    "portable-parallel": "3",
+    "portable-family-parallel": "3",
+    "portable-serial": "1",
+    "real-herdr": "1",
+}
 
 
 def lane_from_selection(selection):
     if not isinstance(selection, str):
         return None
-    match = LANE_SELECTION.fullmatch(selection.split(";", 1)[0])
+    segments = selection.split(";")
+    match = LANE_SELECTION.fullmatch(segments[0])
     if match is None:
         return None
-    return "real-herdr" if match.group(1) == "real-herdr-gated" else match.group(1)
+    lane = "real-herdr" if match.group(1) == "real-herdr-gated" else match.group(1)
+    jobs = "1"
+    for segment in segments[1:]:
+        if segment.startswith("jobs="):
+            jobs = segment[len("jobs="):]
+    return lane if jobs == LANE_JOBS[lane] else None
 
 
 existing = {}
@@ -176,6 +177,8 @@ if hints_file.is_file():
         lane, script, ms_s = parts[0], parts[1], parts[2]
         if lane not in VALID_LANES or not ms_s.isdigit():
             raise SystemExit(f"fm-refresh-test-hints: invalid row in {hints_file}: {raw!r}")
+        if (lane, script) in existing:
+            raise SystemExit(f"fm-refresh-test-hints: duplicate lane/script row in {hints_file}: {raw!r}")
         existing[(lane, script)] = int(ms_s)
 
 measured = {}
@@ -257,24 +260,21 @@ payload = "\n".join(out_lines) + "\n"
 
 print(
     f"fm-refresh-test-hints: files={files_seen} used={records_used} skipped={records_skipped} "
-    f"total={len(rows)} added={added} updated={updated} pruned={pruned} dry_run={int(dry_run)}"
+    f"total={len(rows)} added={added} updated={updated} pruned={pruned}"
 )
 
-if not dry_run:
-    hints_file.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_path = tempfile.mkstemp(prefix=".weight-hints.", dir=str(hints_file.parent))
+hints_file.parent.mkdir(parents=True, exist_ok=True)
+fd, tmp_path = tempfile.mkstemp(prefix=".weight-hints.", dir=str(hints_file.parent))
+try:
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(payload)
+    os.replace(tmp_path, hints_file)
+except Exception:
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write(payload)
-        os.replace(tmp_path, hints_file)
-    except Exception:
-        try:
-            os.unlink(tmp_path)
-        except OSError:
-            pass
-        raise
+        os.unlink(tmp_path)
+    except OSError:
+        pass
+    raise
 PY
 
-if [ "$DRY_RUN" -eq 0 ]; then
-  bash "$ROOT/bin/fm-test-run.sh" --check-coverage
-fi
+bash "$ROOT/bin/fm-test-run.sh" --check-coverage

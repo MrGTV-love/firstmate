@@ -41,6 +41,24 @@ test_manifest_validation_fails_closed() {
   assert_contains "$out" "unknown family manifest" "unknown family refusal must explain why"
   rm -f "$repo/tests/manifests/families/bogus-family.tests"
 
+  # A missing primary family manifest fails closed.
+  rm -f "$repo/tests/manifests/families/orca.tests"
+  if out=$(FM_CPU_PASS_HELD=0 bash "$repo/bin/fm-test-run.sh" --check-coverage 2>&1); then
+    fail "a missing family manifest must fail --check-coverage"
+  fi
+  assert_contains "$out" "missing family manifest: $repo/tests/manifests/families/orca.tests" "missing family refusal must name the file"
+  cp "$ROOT/tests/manifests/families/orca.tests" "$repo/tests/manifests/families/orca.tests"
+
+  # A duplicate lane/script hint row fails closed even when its duration differs.
+  awk -F '\t' '!/^#/ && NF == 3 { print $1 "\t" $2 "\t1"; exit }' "$ROOT/tests/manifests/weight-hints.tsv" \
+    >>"$repo/tests/manifests/weight-hints.tsv"
+  if out=$(FM_CPU_PASS_HELD=0 bash "$repo/bin/fm-test-run.sh" --check-coverage 2>&1); then
+    fail "a duplicate lane/script hint row must fail --check-coverage"
+  fi
+  assert_contains "$out" "malformed weight hints manifest" "duplicate hint refusal must explain why"
+  assert_contains "$out" "duplicate" "duplicate hint refusal must name the duplicate"
+  cp "$ROOT/tests/manifests/weight-hints.tsv" "$repo/tests/manifests/weight-hints.tsv"
+
   # Malformed weight-hints.tsv fails closed.
   printf 'bad-lane\ttests/fm-brief.test.sh\t100\n' >>"$repo/tests/manifests/weight-hints.tsv"
   if out=$(FM_CPU_PASS_HELD=0 bash "$repo/bin/fm-test-run.sh" --check-coverage 2>&1); then
@@ -55,11 +73,11 @@ test_manifest_validation_fails_closed() {
   fi
   assert_contains "$out" "missing weight hints manifest" "missing hints refusal must explain why"
 
-  pass "external manifests fail closed on missing, malformed, duplicate, and unknown-family entries"
+  pass "external manifests fail closed on missing, malformed, duplicate, missing-family, and unknown-family entries"
 }
 
 test_manifest_paths_and_changed_selection() {
-  local tmp repo out
+  local tmp repo out script
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-manifest-paths.XXXXXX")
   # shellcheck disable=SC2064
   trap "rm -rf '$tmp'" RETURN
@@ -76,9 +94,15 @@ test_manifest_paths_and_changed_selection() {
   git -C "$repo" init -q
   git -C "$repo" config user.name test
   git -C "$repo" config user.email test@example.invalid
-  printf 'bin/fm-custom-manifest.sh\t__script__:fm-brief.test.sh\nbin/fm-tier1-reap.sh\t__script__:fm-brief.test.sh\n' \
+  printf '%s\t%s\n' \
+    bin/fm-custom-manifest.sh __script__:fm-brief.test.sh \
+    bin/fm-tier1-reap.sh __script__:fm-brief.test.sh \
+    bin/fm-misspelled-family.sh pure-contract-unt \
+    bin/fm-missing-script.sh __script__:fm-absent.test.sh \
     >"$repo/tests/manifests/families/pure-contract-unit.paths"
   printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/bin/fm-custom-manifest.sh"
+  printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/bin/fm-misspelled-family.sh"
+  printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/bin/fm-missing-script.sh"
   printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/bin/fm-tier1-reap.sh"
   printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/tests/fm-tier1-reap.test.sh"
   git -C "$repo" add -A
@@ -96,6 +120,16 @@ test_manifest_paths_and_changed_selection() {
     || fail "curated mapping selection with a .paths rule failed"
   assert_contains "$out" "tests/fm-tier1-reap.test.sh" "a .paths rule must not suppress the curated mapping"
 
+  for script in fm-misspelled-family fm-missing-script; do
+    printf '# tweak\n' >>"$repo/bin/$script.sh"
+    git -C "$repo" commit -q -am "touch $script"
+    if out=$(FM_CPU_PASS_HELD=0 bash "$repo/bin/fm-test-run.sh" --changed --base HEAD~1 --list 2>&1); then
+      fail "a .paths rule with an unresolved target must refuse $script.sh: $out"
+    fi
+    assert_contains "$out" "unresolved path rule target" "$script.sh refusal must name the unresolved rule"
+    assert_contains "$out" "no changed-test mapping for source path: bin/$script.sh" "$script.sh refusal must name the source path"
+  done
+
   printf '# touch\n' >>"$repo/tests/manifests/weight-hints.tsv"
   git -C "$repo" commit -q -am "touch hints"
   out=$(FM_CPU_PASS_HELD=0 bash "$repo/bin/fm-test-run.sh" --changed --base HEAD~1 --list) \
@@ -103,14 +137,18 @@ test_manifest_paths_and_changed_selection() {
   assert_contains "$out" "tests/fm-test-manifests.test.sh" "weight-hints change must select manifest suite"
   assert_contains "$out" "tests/fm-ci-workflow.test.sh" "weight-hints change must select CI workflow suite"
 
-  pass "per-family .paths and weight-hints.tsv drive --changed selection without touching bin/fm-test-run.sh"
+  pass "per-family .paths and weight-hints.tsv drive --changed selection, and unresolved rule targets fail closed"
 }
 
 make_refresh_fixture() {
   local repo=$1 name
   mkdir -p "$repo/bin" "$repo/tests/manifests"
-  cp "$REFRESHER" "$RUNNER" "$ROOT/bin/fm-duration.py" "$ROOT/bin/fm-cpu-pass.sh" "$ROOT/bin/fm-cpu-pass.py" "$repo/bin/"
-  cp -R "$ROOT/tests/manifests/families" "$repo/tests/manifests/"
+  cp "$REFRESHER" "$repo/bin/"
+  cat >"$repo/bin/fm-test-run.sh" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"${0%/bin/*}/coverage-calls"
+exit "${FAKE_COVERAGE_RC:-0}"
+EOF
   for name in fm-brief fm-lint fm-gated; do
     printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/tests/$name.test.sh"
   done
@@ -159,35 +197,61 @@ EOF
   ]
 }
 EOF
+  cat >"$art/run1/fm-test-timing-portable-parallel-1.json" <<'EOF'
+{
+  "selection": "lane=portable-parallel-1;jobs=3",
+  "scripts": [
+    {"path": "tests/fm-brief.test.sh", "duration_ms": 4000, "exit": 0, "gate_skip": false}
+  ]
+}
+EOF
+  cat >"$art/run3/fm-test-timing-portable-parallel-2.json" <<'EOF'
+{
+  "selection": "lane=portable-parallel-2",
+  "scripts": [
+    {"path": "tests/fm-lint.test.sh", "duration_ms": 88888, "exit": 0, "gate_skip": false}
+  ]
+}
+EOF
 
-  out=$(bash "$repo/bin/fm-refresh-test-hints.sh" --input-dir "$art" --dry-run) \
-    || fail "dry-run refresh failed"
-  assert_contains "$out" "dry_run=1" "dry-run must report dry_run=1"
-  assert_contains "$(cat "$hints")" "tests/fm-brief.test.sh	1000" "dry-run must not mutate hints file"
-
-  for flag in "--hints-file $hints" --no-check-coverage --no-prune; do
+  for flag in "--hints-file $hints" --no-check-coverage --no-prune --dry-run "--branch main"; do
     # shellcheck disable=SC2086
-    if out=$(bash "$repo/bin/fm-refresh-test-hints.sh" --input-dir "$art" --dry-run $flag 2>&1); then
-      fail "refresher must refuse the removed $flag bypass"
+    if out=$(bash "$repo/bin/fm-refresh-test-hints.sh" --input-dir "$art" $flag 2>&1); then
+      fail "refresher must refuse the removed $flag option"
     fi
-    assert_contains "$out" "unknown argument" "removed $flag bypass must be refused as unknown"
+    assert_contains "$out" "unknown argument" "removed $flag option must be refused as unknown"
   done
+  assert_contains "$(cat "$hints")" "tests/fm-brief.test.sh	1000" "a refused option must not mutate hints file"
 
-  rc=0
-  out=$(FM_CPU_PASS_HELD=0 bash "$repo/bin/fm-refresh-test-hints.sh" --input-dir "$art" 2>&1) || rc=$?
-  [ "$rc" -ne 0 ] || fail "refresh must fail when the refreshed hints do not pass --check-coverage: $out"
+  out=$(bash "$repo/bin/fm-refresh-test-hints.sh" --input-dir "$art" 2>&1) \
+    || fail "refresh with passing coverage failed: $out"
+  assert_equals "--check-coverage" "$(cat "$repo/coverage-calls")" "refresh must check coverage once"
   content=$(cat "$hints")
   assert_contains "$content" "portable-serial	tests/fm-brief.test.sh	2400" "must take max successful duration"
   assert_contains "$content" "portable-serial	tests/fm-lint.test.sh	2000" "must exclude failed exit!=0 sample and keep prior hint"
   assert_contains "$content" "portable-serial	tests/fm-gated.test.sh	5000" "must exclude gate-skipped sample and keep prior hint"
+  assert_contains "$content" "portable-parallel	tests/fm-brief.test.sh	4000" "must take a parallel sample recorded at jobs=3"
   if printf '%s\n' "$content" | grep -Fq '77777'; then
     fail "a non-lane selection excluding real-herdr-gated must not be read as a lane sample"
+  fi
+  if printf '%s\n' "$content" | grep -Fq '88888'; then
+    fail "a parallel-lane sample recorded without jobs=3 must not be read as a parallel hint"
   fi
   if printf '%s\n' "$content" | grep -Fq 'fm-deleted-nonexistent.test.sh'; then
     fail "must prune hints for deleted tests"
   fi
 
-  pass "bin/fm-refresh-test-hints.sh takes max green samples, excludes failures and gate skips, reads only lane selections, prunes deleted tests, and checks coverage"
+  rc=0
+  out=$(FAKE_COVERAGE_RC=1 bash "$repo/bin/fm-refresh-test-hints.sh" --input-dir "$art" 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "refresh must fail when the refreshed hints fail --check-coverage: $out"
+
+  printf 'portable-serial\ttests/fm-brief.test.sh\t1\n' >>"$hints"
+  rc=0
+  out=$(bash "$repo/bin/fm-refresh-test-hints.sh" --input-dir "$art" 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "refresh must refuse a duplicate lane/script hint row: $out"
+  assert_contains "$out" "duplicate lane/script row" "duplicate hint refusal must explain why"
+
+  pass "bin/fm-refresh-test-hints.sh takes max green samples at the modeled concurrency, excludes failures and gate skips, reads only lane selections, prunes deleted tests, and fails with coverage"
 }
 
 test_refresh_test_hints_from_github() {
@@ -223,18 +287,20 @@ esac
 EOF
   chmod +x "$stub/gh"
 
-  out=$(PATH="$stub:$PATH" bash "$repo/bin/fm-refresh-test-hints.sh" --from-github --dry-run 2>&1) \
+  out=$(PATH="$stub:$PATH" bash "$repo/bin/fm-refresh-test-hints.sh" --from-github 2>&1) \
     || fail "--from-github without --repo failed: $out"
   assert_contains "$out" "branch=main runs=101 102" "--from-github must report the aggregated run IDs"
   assert_contains "$out" "used=2" "--from-github must aggregate every selected run"
+  assert_contains "$(cat "$repo/tests/manifests/weight-hints.tsv")" "portable-serial	tests/fm-brief.test.sh	1020" \
+    "--from-github must write the slowest sample across the selected runs"
 
   rc=0
-  out=$(GH_STUB_FAIL_RUN=102 PATH="$stub:$PATH" bash "$repo/bin/fm-refresh-test-hints.sh" --from-github --dry-run 2>&1) || rc=$?
+  out=$(GH_STUB_FAIL_RUN=102 PATH="$stub:$PATH" bash "$repo/bin/fm-refresh-test-hints.sh" --from-github 2>&1) || rc=$?
   [ "$rc" -ne 0 ] || fail "a failed run download must fail the refresh: $out"
   assert_contains "$out" "failed to download timing artifacts for run 102" "download refusal must name the run"
 
   rc=0
-  out=$(GH_STUB_SKIP_RUN=101 PATH="$stub:$PATH" bash "$repo/bin/fm-refresh-test-hints.sh" --from-github --dry-run 2>&1) || rc=$?
+  out=$(GH_STUB_SKIP_RUN=101 PATH="$stub:$PATH" bash "$repo/bin/fm-refresh-test-hints.sh" --from-github 2>&1) || rc=$?
   [ "$rc" -ne 0 ] || fail "a selected run with no usable timing record must fail the refresh: $out"
   assert_contains "$out" "no usable successful timing records for run(s): 101" "unusable-run refusal must name the run"
 
