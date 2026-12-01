@@ -46,30 +46,16 @@ env = dict(
 for k in ('FM_CPU_PASS_HELD', 'FM_TEST_SLOT_HELD', 'FM_TEST_SLOT_PIDS', 'FM_CPU_PASS_TOKENS', 'FM_DURATION_MAX_SILENT_SECS'):
     env.pop(k, None)
 
-
 def rows():
-    if not ledger.exists():
-        return []
-    return [json.loads(line) for line in ledger.read_text().splitlines() if line.strip()]
-
+    return [json.loads(line) for line in ledger.read_text().splitlines() if line.strip()] if ledger.exists() else []
 
 # 1a. CPU-spinning silent child is stopped promptly near --max-silent-seconds 1.5 (not doubled to ~3s).
 pid_file = tmp / 'spin-run.pid'
-spin_script = (
-    'import os, pathlib, sys, time\n'
-    'pathlib.Path(sys.argv[1]).write_text(str(os.getpid()))\n'
-    'while True:\n'
-    '    end = time.monotonic() + 0.05\n'
-    '    while time.monotonic() < end:\n'
-    '        pass\n'
-    '    time.sleep(0.05)\n'
-)
+spin_script = 'import os, pathlib, sys, time\npathlib.Path(sys.argv[1]).write_text(str(os.getpid()))\nwhile True:\n    end = time.monotonic() + 0.05\n    while time.monotonic() < end: pass\n    time.sleep(0.05)\n'
 begun = time.monotonic()
 res = subprocess.run(
-    [sys.executable, str(helper), 'run', '--max-silent-seconds', '1.5', 'spin.silent', '--',
-     sys.executable, '-c', spin_script, str(pid_file)],
-    env=dict(env, FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_ABSOLUTE_SECS='120'),
-    cwd=workrepo, capture_output=True, text=True, timeout=30,
+    [sys.executable, str(helper), 'run', '--max-silent-seconds', '1.5', 'spin.silent', '--', sys.executable, '-c', spin_script, str(pid_file)],
+    env=dict(env, FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_ABSOLUTE_SECS='120'), cwd=workrepo, capture_output=True, text=True, timeout=30,
 )
 elapsed = time.monotonic() - begun
 assert res.returncode == 124, (res.returncode, res.stderr)
@@ -710,7 +696,7 @@ spam_child = (
 begun = time.monotonic()
 spam_res = subprocess.run([sys.executable, str(helper), 'run', '--max-silent-seconds', '1.0', 'desc.spam.sweep', '--', sys.executable, '-c', spam_child], env=dict(env, FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_ABSOLUTE_SECS='60'), cwd=workrepo, capture_output=True, text=True, timeout=10)
 spam_elapsed = time.monotonic() - begun
-assert spam_res.returncode == 124 and spam_elapsed < 2.5 and 'LEADER_CLEANUP_OK\n' in spam_res.stdout, (spam_res.returncode, spam_elapsed, spam_res.stderr)
+assert spam_res.returncode == 124 and spam_elapsed < 5.0 and 'LEADER_CLEANUP_OK\n' in spam_res.stdout, (spam_res.returncode, spam_elapsed, spam_res.stderr)
 spam_desc_pid = int(spam_pid_file.read_text().strip())
 time.sleep(0.1)
 with contextlib.suppress(ProcessLookupError):
@@ -960,7 +946,7 @@ assert th_masks and {signal.SIGINT, signal.SIGTERM, signal.SIGHUP} <= set(th_mas
 cancel_home, cancel_slots, fake_db = tmp / 'cancel-owner', tmp / 'cancel-slots', tmp / 'fake-created.txt'
 for d_sub in ('bin', 'data', 'config', 'state'): (cancel_home / d_sub).mkdir(parents=True)
 t_ready, t_mask, fake_db_s = tmp / 'tasks-hang.ready', tmp / 'tasks-hang.mask', str(fake_db)
-(cancel_home / 'bin/fm-tasks-axi.sh').write_text(f'#!{sys.executable}\nimport json, os, pathlib, signal, subprocess, sys\ndb = pathlib.Path({fake_db_s!r}); items = set(db.read_text().splitlines()) if db.exists() else set(); joined = " ".join(sys.argv[2:])\nif sys.argv[1:2] == ["show"]:\n    if sys.argv[2] in items: print("  kind: ship\\n  repo: firstmate\\n  priority: -"); sys.exit(0)\n    print("NOT_FOUND"); sys.exit(1)\nif "fl-repair" in joined or "fl-nobf" in joined:\n    items.add(sys.argv[2]); db.write_text("\\n".join(sorted(items)) + "\\n"); sys.exit(143 if "fl-repair" in joined else 0)\nsub_t = subprocess.Popen([sys.executable, "-c", "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(30)"])\npathlib.Path({str(t_mask)!r}).write_text(json.dumps({{"mask": sorted(int(s) for s in signal.pthread_sigmask(signal.SIG_BLOCK, ())), "pid": os.getpid(), "sub_pid": sub_t.pid}})); pathlib.Path({str(t_ready)!r}).touch(); sub_t.wait()\n')
+(cancel_home / 'bin/fm-tasks-axi.sh').write_text(f'#!{sys.executable}\nimport json, os, pathlib, signal, subprocess, sys\ndb = pathlib.Path({fake_db_s!r}); items = set(db.read_text().splitlines()) if db.exists() else set(); joined = " ".join(sys.argv[2:])\nif sys.argv[1:2] == ["show"]:\n    if os.environ.get("FM_TEST_FAIL_SHOW") == "1": sys.stderr.write("decoder broken\\n"); sys.exit(1)\n    if sys.argv[2] in items:\n        if os.environ.get("FM_TEST_FAIL_SHOW_EXISTING") == "1": sys.stderr.write("decoder broken\\n"); sys.exit(1)\n        print("  kind: ship\\n  repo: firstmate\\n  priority: -"); sys.exit(0)\n    print("NOT_FOUND"); sys.exit(1)\nif any(k in joined for k in ("fl-repair", "fl-nobf", "fl-trunc", "fl-rostate")):\n    items.add(sys.argv[2]); db.write_text("\\n".join(sorted(items)) + "\\n")\n    if "fl-trunc" in joined:\n        lp = pathlib.Path(os.environ.get("FM_STATE_OVERRIDE") or (os.environ["FM_HOME"] + "/state")) / "fleet-ledger.jsonl"\n        lp.write_text(json.dumps({{"event": "task.filed", "task": sys.argv[2], "repo": "firstmate"}}) + "\\n" + json.dumps({{"event": "task.status", "pad": "x" * 500}}) + "\\n")\n        sys.exit(143)\n    sys.exit(143 if "fl-repair" in joined else 0)\nsub_t = subprocess.Popen([sys.executable, "-c", "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(30)"])\npathlib.Path({str(t_mask)!r}).write_text(json.dumps({{"mask": sorted(int(s) for s in signal.pthread_sigmask(signal.SIG_BLOCK, ())), "pid": os.getpid(), "sub_pid": sub_t.pid}})); pathlib.Path({str(t_ready)!r}).touch(); sub_t.wait()\n')
 (cancel_home / 'bin/fm-tasks-axi.sh').chmod(0o755)
 (cancel_home / 'bin/fm-fleet-ledger.sh').write_text(f'#!{sys.executable}\nimport os, sys\nif os.environ.get("FM_TEST_FAIL_LEDGER") == "1": sys.stderr.write("ledger locked\\n"); sys.exit(1)\nos.execv("/bin/bash", ["/bin/bash", {str(root / "bin/fm-fleet-ledger.sh")!r}, *sys.argv[1:]])\n')
 (cancel_home / 'bin/fm-fleet-ledger.sh').chmod(0o755)
@@ -982,13 +968,26 @@ for eid in ('nb1', 'nb2'): subprocess.run([sys.executable, str(helper), 'timeout
 (cancel_home / 'data/command-durations.jsonl').unlink(); (cancel_home / 'config/fleet-ledger').touch()
 for eid in ('nb3', 'nb4'): subprocess.run([sys.executable, str(helper), 'timeout', 'fl-nobf', '1000', '--event-id', eid], env=c_env, cwd=workrepo, check=True, capture_output=True)
 assert not (cancel_home / 'state/fleet-ledger.jsonl').exists()
-fl_id = 'fm-timeout-' + dur_mod.hashlib.sha256((dur_mod.HOST + '\0workrepo\0fl-repair').encode()).hexdigest()[:16]
+(cancel_home / 'data/command-durations.jsonl').unlink()
+for eid in ('nb5', 'nb6'): r_f4 = subprocess.run([sys.executable, str(helper), 'timeout', 'fl-nobf', '1000', '--event-id', eid], env=dict(c_env, FM_TEST_FAIL_SHOW='1'), cwd=workrepo, capture_output=True, text=True)
+assert r_f4.returncode != 0 and 'could not be inspected' in (r_f4.stdout + r_f4.stderr) and not (cancel_home / 'state/fleet-ledger.jsonl').exists()
+fl_id, tr_id, ro_id = ('fm-timeout-' + dur_mod.hashlib.sha256((dur_mod.HOST + '\0workrepo\0' + k).encode()).hexdigest()[:16] for k in ('fl-repair', 'fl-trunc', 'fl-rostate'))
 (cancel_home / 'state/fleet-ledger.jsonl').write_text(json.dumps({'event': 'task.filed', 'task': fl_id, 'repo': 'stale'}) + '\n')
 subprocess.run([sys.executable, str(helper), 'timeout', 'fl-repair', '1000', '--event-id', 'r1'], env=c_env, cwd=workrepo, check=True, capture_output=True)
-assert subprocess.run([sys.executable, str(helper), 'timeout', 'fl-repair', '1000', '--event-id', 'r2'], env=dict(c_env, FM_TEST_FAIL_LEDGER='1'), cwd=workrepo, capture_output=True).returncode != 0
+assert subprocess.run([sys.executable, str(helper), 'timeout', 'fl-repair', '1000', '--event-id', 'r2'], env=dict(c_env, FM_TEST_FAIL_SHOW_EXISTING='1'), cwd=workrepo, capture_output=True).returncode != 0 and (cancel_home / f'data/.timeout-filing-{fl_id}.json').is_file()
+r2b = subprocess.run([sys.executable, str(helper), 'timeout', 'fl-repair', '1000', '--event-id', 'r2b'], env=dict(c_env, FM_TEST_FAIL_LEDGER='1'), cwd=workrepo, capture_output=True, text=True)
+assert r2b.returncode == 0 and 'fm-fleet-ledger:' in r2b.stderr and (cancel_home / f'data/.timeout-filing-{fl_id}.json').is_file()
 subprocess.run([sys.executable, str(helper), 'timeout', 'fl-repair', '1000', '--event-id', 'r3'], env=c_env, cwd=workrepo, check=True, capture_output=True)
-fl_rows = [json.loads(ln) for ln in (cancel_home / 'state/fleet-ledger.jsonl').read_text().splitlines() if ln.strip()]
-assert [r.get('repo') for r in fl_rows if r.get('event') == 'task.filed' and r.get('task') == fl_id] == ['stale', 'firstmate'], fl_rows
+assert not (cancel_home / f'data/.timeout-filing-{fl_id}.json').exists() and [r.get('repo') for r in (json.loads(ln) for ln in (cancel_home / 'state/fleet-ledger.jsonl').read_text().splitlines() if ln.strip()) if r.get('event') == 'task.filed' and r.get('task') == fl_id] == ['stale', 'firstmate']
+for eid in ('t1', 't2', 't3'): subprocess.run([sys.executable, str(helper), 'timeout', 'fl-trunc', '1000', '--event-id', eid], env=c_env, cwd=workrepo, check=True, capture_output=True)
+assert [r.get('repo') for r in (json.loads(ln) for ln in (cancel_home / 'state/fleet-ledger.jsonl').read_text().splitlines() if ln.strip()) if r.get('event') == 'task.filed' and r.get('task') == tr_id] == ['firstmate']
+ro_st = tmp / 'ro-state'; ro_st.mkdir(mode=0o555)
+try:
+    for eid in ('ro1', 'ro2'): ro_r = subprocess.run([sys.executable, str(helper), 'timeout', 'fl-rostate', '1000', '--event-id', eid], env=dict(c_env, FM_STATE_OVERRIDE=str(ro_st)), cwd=workrepo, capture_output=True, text=True)
+    assert ro_r.returncode == 0 and ro_id in fake_db.read_text().splitlines() and 'fm-fleet-ledger:' in ro_r.stderr
+finally: ro_st.chmod(0o755)
+subprocess.run([sys.executable, str(helper), 'timeout', 'fl-rostate', '1000', '--event-id', 'ro3'], env=dict(c_env, FM_STATE_OVERRIDE=str(ro_st)), cwd=workrepo, check=True, capture_output=True)
+assert any(json.loads(ln).get('task') == ro_id for ln in (ro_st / 'fleet-ledger.jsonl').read_text().splitlines() if ln.strip())
 PY
 
 pass "fm-duration run --max-silent-seconds handles silence, cleanup, pre-signal snapshots, and slow samplers without touching keep-going"

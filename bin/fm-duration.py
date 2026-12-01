@@ -2066,20 +2066,105 @@ class _BookkeepingCancelled(BaseException):
 
 
 _BK_WATCH_SRC = (
-    'import contextlib, os, select, signal, subprocess, sys\n'
+    'import contextlib, errno, os, selectors, signal, subprocess, sys, threading\n'
     'own_r = int(sys.argv[1])\n'
-    'for _s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP): signal.signal(_s, signal.SIG_IGN)\n'
+    'for _s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):\n'
+    '    signal.signal(_s, signal.SIG_IGN)\n'
+    'def _read_cmd():\n'
+    '    while True:\n'
+    '        try:\n'
+    '            return os.read(own_r, 1)\n'
+    '        except InterruptedError:\n'
+    '            continue\n'
+    '        except OSError as _e:\n'
+    '            if _e.errno == errno.EINTR:\n'
+    '                continue\n'
+    '            return b""\n'
+    'def _kill_group():\n'
+    '    with contextlib.suppress(OSError):\n'
+    '        os.killpg(os.getpid(), signal.SIGKILL)\n'
+    '    os._exit(137)\n'
+    'done_ev = threading.Event()\n'
+    'def _watch():\n'
+    '    if _read_cmd() != b"D":\n'
+    '        _kill_group()\n'
+    '    done_ev.set()\n'
     'def _rst():\n'
-    '    for _s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP): signal.signal(_s, signal.SIG_DFL)\n'
+    '    for _s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):\n'
+    '        signal.signal(_s, signal.SIG_DFL)\n'
     'sub = subprocess.Popen(sys.argv[2:], close_fds=True, preexec_fn=_rst)\n'
-    'while sub.poll() is None:\n'
-    '    r, _, _ = select.select([own_r], [], [], 1 / 50)\n'
-    '    if r and not os.read(own_r, 1):\n'
-    '        with contextlib.suppress(OSError): os.killpg(os.getpid(), signal.SIGKILL)\n'
-    '        os._exit(137)\n'
-    'rc = sub.wait()\n'
+    'started_thread = False\n'
+    'try:\n'
+    '    threading.Thread(target=_watch, daemon=True).start()\n'
+    '    started_thread = True\n'
+    'except RuntimeError:\n'
+    '    pass\n'
+    'if started_thread:\n'
+    '    rc = sub.wait()\n'
+    '    for _fd in (1, 2):\n'
+    '        with contextlib.suppress(OSError):\n'
+    '            os.close(_fd)\n'
+    '    done_ev.wait()\n'
+    'else:\n'
+    '    sel_cls = (\n'
+    '        getattr(selectors, "KqueueSelector", None)\n'
+    '        or getattr(selectors, "EpollSelector", None)\n'
+    '        or getattr(selectors, "PollSelector", None)\n'
+    '        or selectors.DefaultSelector\n'
+    '    )\n'
+    '    sel = sel_cls()\n'
+    '    sel.register(own_r, selectors.EVENT_READ)\n'
+    '    got_done = False\n'
+    '    while sub.poll() is None:\n'
+    '        if sel.select(1 / 50):\n'
+    '            if _read_cmd() != b"D":\n'
+    '                _kill_group()\n'
+    '            got_done = True\n'
+    '            break\n'
+    '    rc = sub.wait()\n'
+    '    sel.close()\n'
+    '    for _fd in (1, 2):\n'
+    '        with contextlib.suppress(OSError):\n'
+    '            os.close(_fd)\n'
+    '    if not got_done and _read_cmd() != b"D":\n'
+    '        _kill_group()\n'
     'sys.exit(rc if rc >= 0 else 128 - rc)\n'
 )
+
+
+def _pipe_above_stdio():
+    r_fd, w_fd = os.pipe()
+    spares = []
+    try:
+        if fcntl is not None:
+            if r_fd < 3:
+                new_r = fcntl.fcntl(r_fd, fcntl.F_DUPFD, 3)
+                os.close(r_fd)
+                r_fd = new_r
+            if w_fd < 3:
+                new_w = fcntl.fcntl(w_fd, fcntl.F_DUPFD, 3)
+                os.close(w_fd)
+                w_fd = new_w
+        else:
+            while r_fd < 3:
+                spares.append(r_fd)
+                r_fd = os.dup(r_fd)
+            while w_fd < 3:
+                spares.append(w_fd)
+                w_fd = os.dup(w_fd)
+        os.set_inheritable(r_fd, False)
+        os.set_inheritable(w_fd, False)
+        return r_fd, w_fd
+    except BaseException:
+        for fd_c in (r_fd, w_fd):
+            if fd_c not in spares:
+                with contextlib.suppress(OSError):
+                    os.close(fd_c)
+        raise
+    finally:
+        for fd_s in spares:
+            with contextlib.suppress(OSError):
+                os.close(fd_s)
 
 
 def _run_bookkeeping_subproc(command, env):
@@ -2108,8 +2193,7 @@ def _run_bookkeeping_subproc(command, env):
     signal.pthread_sigmask(signal.SIG_BLOCK, guarded)
     try:
         try:
-            own_r, own_w = os.pipe()
-            os.set_inheritable(own_w, False)
+            own_r, own_w = _pipe_above_stdio()
         except OSError:
             own_r = own_w = None
         launch_cmd = (
@@ -2152,11 +2236,13 @@ def _run_bookkeeping_subproc(command, env):
         signal.pthread_sigmask(signal.SIG_BLOCK, guarded)
         for sig, prev_h in prev_handlers.items():
             signal.signal(sig, prev_h)
-        rc = proc.wait()
         if own_w is not None:
+            with contextlib.suppress(OSError):
+                os.write(own_w, b'D')
             with contextlib.suppress(OSError):
                 os.close(own_w)
             own_w = None
+        rc = proc.wait()
         if sel is not None:
             sel.close()
             sel = None
@@ -2187,8 +2273,17 @@ def _run_bookkeeping_subproc(command, env):
                 cancel_sig = exc.sig if isinstance(exc, _BookkeepingCancelled) else (
                     signal.SIGINT if isinstance(exc, KeyboardInterrupt) else signal.SIGTERM
                 )
-                signal_group(proc, cancel_sig)
-                if _has_unreaped_waitid():
+                if own_w is not None:
+                    signal_group(proc, cancel_sig)
+                    time.sleep(PROGRESS_REPORT_AFTER / 600)
+                    signal_group(proc, signal.SIGKILL)
+                    with contextlib.suppress(OSError):
+                        os.close(own_w)
+                    own_w = None
+                    with contextlib.suppress(OSError):
+                        proc.wait()
+                elif _has_unreaped_waitid():
+                    signal_group(proc, cancel_sig)
                     term_end = time.monotonic() + (PROGRESS_REPORT_AFTER / 600)
                     while not _child_exited_unreaped(proc) and time.monotonic() < term_end:
                         time.sleep(PROGRESS_REPORT_AFTER / 6000)
@@ -2196,12 +2291,9 @@ def _run_bookkeeping_subproc(command, env):
                     with contextlib.suppress(OSError):
                         proc.wait()
                 else:
-                    try:
-                        proc.wait(timeout=PROGRESS_REPORT_AFTER / 600)
-                    except subprocess.TimeoutExpired:
-                        signal_group(proc, signal.SIGKILL)
-                        with contextlib.suppress(OSError):
-                            proc.wait()
+                    signal_group(proc, signal.SIGKILL)
+                    with contextlib.suppress(OSError):
+                        proc.wait()
             for pipe_obj in (proc.stdout, proc.stderr):
                 if pipe_obj is not None:
                     with contextlib.suppress(OSError):
@@ -2321,43 +2413,103 @@ def _resolve_fleet_ledger_paths(env):
     return eff_env, fm_home, cfg_dir, state_dir
 
 
-def _reconcile_pending_fleet_ledger_filed(cmd, env, task, pending_marker, shown_stdout=''):
-    if not pending_marker.is_file():
-        return
-    eff_env, fm_home, cfg_dir, state_dir = _resolve_fleet_ledger_paths(env)
-    if not (cfg_dir / 'fleet-ledger').exists():
+def _note_fleet_ledger_failure(task, raw_stderr=''):
+    line = next((ln for ln in raw_stderr.splitlines() if ln.startswith('fm-fleet-ledger:')), '')
+    if not line:
+        line = f'fm-fleet-ledger: could not record filed for {task}; the ledger may be missing records'
+    msg = line + '\n'
+    if _STDERR_WRITE_BUDGET is not None:
+        write_stderr_text(msg, _STDERR_WRITE_BUDGET)
+    else:
         with contextlib.suppress(OSError):
-            pending_marker.unlink(missing_ok=True)
-        return
+            sys.stderr.write(msg)
+            sys.stderr.flush()
+
+
+def _reconcile_pending_fleet_ledger_filed(cmd, env, task, pending_marker, shown_stdout='', force_check=False):
+    has_marker = False
+    if pending_marker is not None:
+        with contextlib.suppress(OSError):
+            has_marker = pending_marker.is_file()
+    if not has_marker and not force_check:
+        return True
+    eff_env, fm_home, cfg_dir, state_dir = _resolve_fleet_ledger_paths(env)
+    try:
+        ledger_enabled = (cfg_dir / 'fleet-ledger').exists()
+    except OSError:
+        ledger_enabled = False
+    if not ledger_enabled:
+        if pending_marker is not None:
+            with contextlib.suppress(OSError):
+                pending_marker.unlink(missing_ok=True)
+        return True
     start_offset = 0
-    with contextlib.suppress(OSError, ValueError, TypeError):
-        meta = json.loads(pending_marker.read_text(encoding='utf-8', errors='replace'))
-        if isinstance(meta, dict) and isinstance(meta.get('offset'), int) and meta['offset'] >= 0:
-            start_offset = meta['offset']
+    anchor_len = 0
+    anchor_sha256 = ''
+    if has_marker and pending_marker is not None:
+        with contextlib.suppress(OSError, ValueError, TypeError):
+            meta = json.loads(pending_marker.read_text(encoding='utf-8', errors='replace'))
+            if isinstance(meta, dict):
+                if isinstance(meta.get('offset'), int) and meta['offset'] >= 0:
+                    start_offset = meta['offset']
+                if isinstance(meta.get('anchor_len'), int) and meta['anchor_len'] >= 0:
+                    anchor_len = meta['anchor_len']
+                if isinstance(meta.get('anchor_sha256'), str):
+                    anchor_sha256 = meta['anchor_sha256']
     ledger_path = state_dir / 'fleet-ledger.jsonl'
-    if ledger_path.is_file():
-        try:
-            file_sz = ledger_path.stat().st_size
-            seek_pos = start_offset if start_offset <= file_sz else 0
-            with ledger_path.open('rb') as lf:
-                lf.seek(seek_pos)
-                tail_text = lf.read().decode('utf-8', errors='replace')
-            for raw_line in tail_text.splitlines():
-                if not raw_line.strip():
-                    continue
-                with contextlib.suppress(ValueError):
-                    obj = json.loads(raw_line)
-                    if isinstance(obj, dict) and obj.get('event') == 'task.filed' and obj.get('task') == task:
+    try:
+        with ledger_path.open('rb') as lf:
+            lf.seek(0, os.SEEK_END)
+            file_sz = lf.tell()
+            seek_pos = 0
+            if (
+                start_offset > 0
+                and 0 < anchor_len <= start_offset <= file_sz
+                and anchor_sha256
+            ):
+                lf.seek(start_offset - anchor_len)
+                check_bytes = lf.read(anchor_len)
+                if len(check_bytes) == anchor_len and hashlib.sha256(check_bytes).hexdigest() == anchor_sha256:
+                    seek_pos = start_offset
+            lf.seek(seek_pos)
+            tail_text = lf.read().decode('utf-8', errors='replace')
+        for raw_line in tail_text.splitlines():
+            if not raw_line.strip():
+                continue
+            with contextlib.suppress(ValueError):
+                obj = json.loads(raw_line)
+                if isinstance(obj, dict) and obj.get('event') == 'task.filed' and obj.get('task') == task:
+                    if pending_marker is not None:
                         with contextlib.suppress(OSError):
                             pending_marker.unlink(missing_ok=True)
-                        return
-        except OSError:
-            pass
+                    return True
+    except FileNotFoundError:
+        pass
+    except OSError:
+        _note_fleet_ledger_failure(task)
+        return False
+    try:
+        if state_dir.is_symlink():
+            _note_fleet_ledger_failure(task)
+            return False
+        if not state_dir.exists():
+            state_dir.mkdir(parents=True, exist_ok=True)
+        if not state_dir.is_dir() or not os.access(state_dir, os.W_OK | os.X_OK):
+            _note_fleet_ledger_failure(task)
+            return False
+        lock_entry = state_dir / '.fleet-ledger.lock'
+        if lock_entry.is_symlink() or (lock_entry.exists() and not lock_entry.is_dir()):
+            _note_fleet_ledger_failure(task)
+            return False
+    except OSError:
+        _note_fleet_ledger_failure(task)
+        return False
     ledger_script = Path(cmd[0]).resolve().parent / 'fm-fleet-ledger.sh'
     if not ledger_script.is_file():
         ledger_script = ROOT / 'bin/fm-fleet-ledger.sh'
     if not ledger_script.is_file():
-        raise RuntimeError(f'timeout work fleet-ledger writer missing for {task}')
+        _note_fleet_ledger_failure(task)
+        return False
     repo_val, kind_val, prio_val = filing_project(), 'ship', ''
     if shown_stdout:
         with contextlib.suppress(ValueError):
@@ -2383,12 +2535,12 @@ def _reconcile_pending_fleet_ledger_filed(cmd, env, task, pending_marker, shown_
     ledger_env = dict(eff_env, FM_HOME=str(fm_home), FM_STATE_OVERRIDE=str(state_dir), FM_CONFIG_OVERRIDE=str(cfg_dir))
     rep = _run_bookkeeping_subproc([str(ledger_script), 'filed', task, repo_val, kind_val, prio_val], ledger_env)
     if rep.returncode != 0:
-        raise RuntimeError(
-            'timeout work fleet-ledger event could not be recorded: '
-            + rep.stderr.strip() + rep.stdout.strip()
-        )
-    with contextlib.suppress(OSError):
-        pending_marker.unlink(missing_ok=True)
+        _note_fleet_ledger_failure(task, rep.stderr)
+        return False
+    if pending_marker is not None:
+        with contextlib.suppress(OSError):
+            pending_marker.unlink(missing_ok=True)
+    return True
 
 
 def task_closed(cmd, env, task):
@@ -2411,15 +2563,79 @@ def note_timeout(key, milliseconds, event_id):
         return [r for r in rows if mine(r, key) and r.get('event') in EVENTS]
 
 
+def _write_pending_filing_marker(pending_marker, state_dir, task):
+    if pending_marker is None:
+        return False
+    cur_offset = 0
+    anchor_len = 0
+    anchor_sha256 = ''
+    fl_file = state_dir / 'fleet-ledger.jsonl'
+    with contextlib.suppress(OSError):
+        with fl_file.open('rb') as fl_in:
+            fl_in.seek(0, os.SEEK_END)
+            cur_offset = fl_in.tell()
+            if cur_offset > 0:
+                anchor_len = min(cur_offset, 256)
+                fl_in.seek(cur_offset - anchor_len)
+                anchor_bytes = fl_in.read(anchor_len)
+                anchor_len = len(anchor_bytes)
+                anchor_sha256 = hashlib.sha256(anchor_bytes).hexdigest()
+    try:
+        pending_marker.parent.mkdir(parents=True, exist_ok=True)
+        tmp_marker = pending_marker.with_name(f'{pending_marker.name}.{os.getpid()}.tmp')
+        tmp_marker.write_text(
+            json.dumps({
+                'task': task,
+                'offset': cur_offset,
+                'anchor_len': anchor_len,
+                'anchor_sha256': anchor_sha256,
+            }) + '\n',
+            encoding='utf-8',
+        )
+        os.replace(tmp_marker, pending_marker)
+        return True
+    except OSError:
+        return False
+
+
 def own_timeout(key, milliseconds, event_id=None):
     history = note_timeout(key, milliseconds, event_id)
     if history is None:
         return
     timeouts = [i for i, r in enumerate(history) if r['event'] == 'timeout']
     filed = [i for i, r in enumerate(history) if r['event'] == 'filed']
+    home_data = data_dir()
+    l_path = ledger_path()
+    marker_dir = (
+        home_data
+        if may_write(home_data / '.timeout-filing.lock', home_data)
+        else (l_path.parent if l_path is not None else None)
+    )
+    filing_lock_path = (
+        (home_data / '.timeout-filing.lock')
+        if may_write(home_data / '.timeout-filing.lock', home_data)
+        else (l_path.with_name(l_path.name + '.filing.lock') if l_path is not None else None)
+    )
+    cmd, env = backlog()
+    if marker_dir is not None and filed:
+        pending_existing = []
+        for idx_f in filed:
+            t_prev = history[idx_f].get('task')
+            if t_prev:
+                m_prev = marker_dir / f'.timeout-filing-{t_prev}.json'
+                with contextlib.suppress(OSError):
+                    if m_prev.is_file():
+                        pending_existing.append((t_prev, m_prev))
+        if pending_existing:
+            with _interruptible_filing_lock(filing_lock_path):
+                for t_prev, m_prev in pending_existing:
+                    shown_p = _run_bookkeeping_subproc(cmd + ['show', t_prev], env)
+                    _reconcile_pending_fleet_ledger_filed(
+                        cmd, env, t_prev, m_prev,
+                        shown_p.stdout if shown_p.returncode == 0 else '',
+                    )
     if len(timeouts) < 2 or (filed and timeouts[-1] < filed[-1]):
         return
-    cmd, env = backlog()
     base = 'fm-timeout-' + hashlib.sha256((HOST + '\0' + repo() + '\0' + key).encode()).hexdigest()[:16]
     previous = history[filed[-1]]['task'] if filed else None
     if previous and not task_closed(cmd, env, previous):
@@ -2429,39 +2645,41 @@ def own_timeout(key, milliseconds, event_id=None):
     if previous:
         body += f'. The timeout recurred after {previous} was closed'
     body += '. Measure completion latency across host load, then repair the limit with an explicit margin. A read wait ending is not command failure.'
-    home_data = data_dir()
-    l_path = ledger_path()
-    filing_lock_path = (
-        (home_data / '.timeout-filing.lock')
-        if may_write(home_data / '.timeout-filing.lock', home_data)
-        else (l_path.with_name(l_path.name + '.filing.lock') if l_path is not None else None)
-    )
     _, _, cfg_dir, state_dir = _resolve_fleet_ledger_paths(env)
-    pending_marker = state_dir / f'.timeout-filing-{task}.json'
+    pending_marker = (marker_dir / f'.timeout-filing-{task}.json') if marker_dir is not None else None
     with _interruptible_filing_lock(filing_lock_path):
         # Inspect before retrying an interrupted publication, using the deterministic id.
         shown_initial = _run_bookkeeping_subproc(cmd + ['show', task], env)
         shown_text = shown_initial.stdout if shown_initial.returncode == 0 else ''
+        force_ledger_check = False
         if shown_initial.returncode:
-            if (cfg_dir / 'fleet-ledger').exists():
-                state_dir.mkdir(parents=True, exist_ok=True)
-                fl_file = state_dir / 'fleet-ledger.jsonl'
-                cur_offset = fl_file.stat().st_size if fl_file.is_file() else 0
-                tmp_marker = state_dir / f'.timeout-filing-{task}.{os.getpid()}.tmp'
-                tmp_marker.write_text(json.dumps({'task': task, 'offset': cur_offset}) + '\n', encoding='utf-8')
-                os.replace(tmp_marker, pending_marker)
-            else:
+            if 'NOT_FOUND' not in shown_initial.stdout + shown_initial.stderr:
+                raise RuntimeError(
+                    f'timeout work {task} could not be inspected: '
+                    + shown_initial.stderr.strip() + shown_initial.stdout.strip()
+                )
+            try:
+                ledger_on = (cfg_dir / 'fleet-ledger').exists()
+            except OSError:
+                ledger_on = False
+            if ledger_on:
+                if not _write_pending_filing_marker(pending_marker, state_dir, task):
+                    force_ledger_check = True
+            elif pending_marker is not None:
                 with contextlib.suppress(OSError):
                     pending_marker.unlink(missing_ok=True)
             result = _run_bookkeeping_subproc(cmd + ['add', task, f'Measure and repair repeated timeout: {repo()} {key}', '--kind', 'ship', '--repo', filing_project(), '--body', body], env)
             if result.returncode:
                 shown_retry = _run_bookkeeping_subproc(cmd + ['show', task], env)
                 if shown_retry.returncode:
-                    with contextlib.suppress(OSError):
-                        pending_marker.unlink(missing_ok=True)
+                    if pending_marker is not None and 'NOT_FOUND' in shown_retry.stdout + shown_retry.stderr:
+                        with contextlib.suppress(OSError):
+                            pending_marker.unlink(missing_ok=True)
                     raise RuntimeError('timeout work could not be filed: ' + result.stderr.strip() + result.stdout.strip())
                 shown_text = shown_retry.stdout
-        _reconcile_pending_fleet_ledger_filed(cmd, env, task, pending_marker, shown_text)
+        _reconcile_pending_fleet_ledger_filed(
+            cmd, env, task, pending_marker, shown_text, force_check=force_ledger_check
+        )
         with ledger() as (handle, rows):
             if not any(mine(r, key) and r.get('event') == 'filed' and r.get('task') == task for r in rows):
                 append(handle, rows, dict(host=HOST, repo=repo(), key=key, event='filed', task=task, previous=previous, recorded_at=now_iso()))

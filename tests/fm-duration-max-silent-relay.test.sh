@@ -45,15 +45,12 @@ env = dict(
 for k in ('FM_CPU_PASS_HELD', 'FM_TEST_SLOT_HELD', 'FM_TEST_SLOT_PIDS', 'FM_CPU_PASS_TOKENS', 'FM_DURATION_MAX_SILENT_SECS'):
     env.pop(k, None)
 
-
 def rows():
     if not ledger.exists():
         return []
     return [json.loads(line) for line in ledger.read_text().splitlines() if line.strip()]
 
-
 expected_payload = ('0123456789abcdef' * 10240).encode('ascii')  # 160 KiB (> 64 KiB pipe + 64 KiB buffer)
-
 
 def make_4k_pair(fill=None):
     r_sock, w_sock = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -984,6 +981,18 @@ class _SlowLk:
     def __exit__(self, *a): return self._lk.__exit__(*a)
 _p._stat_fd_lock = _SlowLk(_p._stat_fd_lock); _wt = _th.Thread(target=_p._drain_stat_nonblocking); _wt.start(); assert _ent.wait(2)
 _p.kill(); _nr, _nw = os.pipe(); os.write(_nw, b'state: done\n'); _go.set(); _wt.join(2); assert _nr == _sr and os.read(_nr, 32) == b'state: done\n'; os.close(_sw); os.close(_nr); os.close(_nw)
+subprocess.run([sys.executable, '-c', f'import importlib.util as iu, os; os.close(0); s = iu.spec_from_file_location("m", {str(helper)!r}); m = iu.module_from_spec(s); s.loader.exec_module(m); r = m._run_bookkeeping_subproc([{sys.executable!r}, "-c", "print(42)"], os.environ); assert r.returncode == 0 and r.stdout.strip() == "42", r'], check=True)
+import resource as _res; _sl, _hl = _res.getrlimit(_res.RLIMIT_NOFILE); _res.setrlimit(_res.RLIMIT_NOFILE, (max(_sl, 1100), _hl))
+_orig_pa = _m._pipe_above_stdio; _m._pipe_above_stdio = lambda: (lambda r, w: (fcntl.fcntl(r, fcntl.F_DUPFD, 1050), os.close(r), w)[::2])(*_orig_pa()); _hr = _m._run_bookkeeping_subproc([sys.executable, '-c', 'print("hi_ok")'], os.environ); _m._pipe_above_stdio = _orig_pa; assert _hr.returncode == 0 and _hr.stdout.strip() == 'hi_ok', _hr
+_nw_rdy, _nw_pid = tmp / 'nw.rdy', tmp / 'nw.pid'
+_nw_p = subprocess.Popen([sys.executable, '-c', f'import importlib.util as iu, os, pathlib, sys; s = iu.spec_from_file_location("m", {str(helper)!r}); m = iu.module_from_spec(s); s.loader.exec_module(m); m._has_unreaped_waitid = lambda: False; m._run_bookkeeping_subproc([sys.executable, "-c", "import pathlib, signal, subprocess, sys; g = subprocess.Popen([sys.executable, \\"-c\\", \\"import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(30)\\"]); pathlib.Path({str(_nw_pid)!r}).write_text(str(g.pid)); pathlib.Path({str(_nw_rdy)!r}).touch(); signal.pause()"], os.environ)'], start_new_session=True)
+_nw_dl = time.monotonic() + 5
+while not _nw_rdy.exists() and time.monotonic() < _nw_dl: time.sleep(0.02)
+assert _nw_rdy.exists(); _g_pid = int(_nw_pid.read_text()); _nw_p.send_signal(signal.SIGTERM); _nw_p.wait(timeout=5)
+for _ in range(25):
+    try: os.kill(_g_pid, 0); time.sleep(0.02)
+    except ProcessLookupError: break
+else: raise AssertionError('no-WNOWAIT bookkeeping grandchild survived')
 PY
 
 pass "fm-duration run --max-silent-seconds relay handles backpressure, regular-file sinks, sink errors, and post-exit SIGTERM"
