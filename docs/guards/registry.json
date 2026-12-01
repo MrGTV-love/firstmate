@@ -3746,7 +3746,7 @@
         },
         {
           "file": "bin/fm-review-record.py",
-          "match": "raise RecordError(f\"captain-word refused: the away-posture record {state / '.afk-contract'} exists, so the captain is away and away words are never captain words; the captain must give the merge word after return\")"
+          "match": "raise RecordError(f\"captain-word refused: the away-posture record {state / '.afk-contract'} exists, so the captain is away and away words are never captain words; the captain must give the merge word after return; if already back on deck, run {return_hint(state)} first\")"
         },
         {
           "file": "bin/fm-review-record.py",
@@ -7618,10 +7618,10 @@
     {
       "id": "pipeline-start-unreadable-source",
       "version": "1",
-      "owner": "bin/fm-cpu-pass.py",
+      "owner": "bin/fm_pipeline_admission.py",
       "sites": [
         {
-          "file": "bin/fm-cpu-pass.py",
+          "file": "bin/fm_pipeline_admission.py",
           "match": "pipeline-start refused: %s"
         },
         {
@@ -7631,7 +7631,7 @@
       ],
       "invariant": "a Firstmate-driven fresh no-mistakes start never launches without a readable run database and CPU count",
       "layer": "runtime-block",
-      "source": "the pool directory's pipeline-start.lock and waiter files, the runs rows of ~/.no-mistakes/state.sqlite opened read-only, and the native CPU count, read by cmd_pipeline_start in bin/fm-cpu-pass.py",
+      "source": "the pool directory's pipeline-start.lock and waiter files, the runs rows of ~/.no-mistakes/state.sqlite opened read-only, and the native CPU count, read by cmd_pipeline_start in bin/fm_pipeline_admission.py",
       "trigger": "bin/fm-cpu-pass.sh pipeline-start, directly or through bin/fm-duration.py run or bin/fm-mem-guard.sh run on a fresh no-mistakes start, cannot use its pool directory or waiter files, cannot open the state database at all (missing, unreadable or not SQLite), or cannot read a positive CPU count before it launches the command; a failed read of a state database that opens, such as a locked one, waits with a named reason and is not this refusal",
       "decision": "deny",
       "fail_direction": "closed",
@@ -7652,24 +7652,24 @@
     {
       "id": "launch-gate-capacity-before-agent",
       "version": "1",
-      "owner": "bin/fm-cpu-pass.py",
+      "owner": "bin/fm_pipeline_admission.py",
       "sites": [
         {
-          "file": "bin/fm-cpu-pass.py",
+          "file": "bin/fm_pipeline_admission.py",
           "match": "launch-gate refused: %s: %s; %s; next action: %s"
         },
         {
-          "file": "bin/fm-cpu-pass.py",
+          "file": "bin/fm_pipeline_admission.py",
           "match": "launch-gate refused: gate error: %s; %s; next action:"
         },
         {
-          "file": "bin/fm-cpu-pass.py",
+          "file": "bin/fm_pipeline_admission.py",
           "match": "refuse_visibly(text, \"launch-gate-\""
         }
       ],
       "invariant": "a no-mistakes CI fix agent launched through the gate starts only after the pipeline-start rule admits one more active run for its run",
       "layer": "runtime-block",
-      "source": "the launch's working directory mapped to runs.worktree_dir and its open step in ~/.no-mistakes/state.sqlite opened read-only, the pipeline-start rule's memory and process reading, agent_timeout in ~/.no-mistakes/config.yaml and completed step ci agent_invocations durations, read by cmd_launch_gate in bin/fm-cpu-pass.py",
+      "source": "the launch's working directory mapped to runs.worktree_dir and its open step in ~/.no-mistakes/state.sqlite opened read-only, the pipeline-start rule's memory and process reading, agent_timeout in ~/.no-mistakes/config.yaml and completed step ci agent_invocations durations, read by cmd_launch_gate in bin/fm_pipeline_admission.py",
       "trigger": "bin/fm-cpu-pass.sh launch-gate, the agent launcher's final exec, cannot map its directory to exactly one run, cannot read the run database, cannot establish the run's open step (step not established), cannot record the attempt before its agent runs (process facts unreadable), cannot write a first hold's wake (hold line not recorded), or finds no fit within its hold bound for a ci launch or any launch of a run that is not counted",
       "decision": "deny",
       "fail_direction": "closed",
@@ -7685,21 +7685,21 @@
       "exemptions": [],
       "instrumented": false,
       "status": "active",
-      "layer_note": "deny without a guard event: the refusal exits 75 with one line naming the cause and the next action and never starts the agent; for a counted run at its ci step the daemon logs it as warning: CI fix failed, spends one auto_fix.ci attempt and parks the CI findings as an ask-user decision after the last one, while a run that is not counted fails with its launch; each refusal, first hold and admission after a hold appends a launch-gate check wake to the root home's queue; a launch that waits for capacity inside its bound is a hold, not this refusal; the rule it asks charges one R beside its demand for each run created after activation whose launch history is not shown complete, where activation is the pool's gate-activation.json (written once by bin/fm-cpu-pass.sh activate), and charges a run created before activation max(demand, R) until it leaves the census; tests/fm-cpu-pass-gate.py proves the three mapping refusals, the bound refusal and the absence of the daemon's retry phrases; the gate protects nothing until the captain approves the one launcher line and the activation step follows it"
+      "layer_note": "deny without a guard event: the refusal exits 75 with one line naming the cause and the next action and never starts the agent; for a counted run at its ci step the daemon logs it as warning: CI fix failed, spends one auto_fix.ci attempt and parks the CI findings as an ask-user decision after the last one, while a run that is not counted fails with its launch; each refusal, first hold and admission after a hold appends a launch-gate check wake to the root home's queue; a launch that waits for capacity inside its bound is a hold, not this refusal; the rule it asks charges one R beside its demand for each run created after activation whose launch history is not shown complete, where activation is the pool's gate-activation.json (written once by bin/fm-cpu-pass.sh activate), and charges a run created before activation max(demand, R) until it leaves the census; tests/fm-cpu-pass-gate.py proves the three mapping refusals, the bound refusal and the absence of the daemon's retry phrases; the gate protects nothing until the one launcher line is applied and the activation step follows it"
     },
     {
       "id": "gate-activation-once",
       "version": "1",
-      "owner": "bin/fm-cpu-pass.py",
+      "owner": "bin/fm_pipeline_admission.py",
       "sites": [
         {
-          "file": "bin/fm-cpu-pass.py",
+          "file": "bin/fm_pipeline_admission.py",
           "match": "activate refused: %s; no record written"
         }
       ],
       "invariant": "the pool's gate activation record is written once, never replaced or moved later, from a readable gate file, and never while a waiter of the earlier engine is queued",
       "layer": "runtime-block",
-      "source": "the pool directory's gate-activation.json and pipeline-waiter entries and the gate file named by --gate, read by cmd_activate in bin/fm-cpu-pass.py",
+      "source": "the pool directory's gate-activation.json and pipeline-waiter entries and the gate file named by --gate, read by cmd_activate in bin/fm_pipeline_admission.py",
       "trigger": "bin/fm-cpu-pass.sh activate finds the activation record already present, cannot read the gate file, cannot read the pool's waiters, or finds a live waiter with no pid (one the earlier engine wrote)",
       "decision": "deny",
       "fail_direction": "closed",

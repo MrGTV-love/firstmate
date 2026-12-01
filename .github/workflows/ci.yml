@@ -99,9 +99,9 @@ jobs:
             esac
             case "$path" in
               .github/workflows/ci.yml|.no-mistakes.yaml|\
-              bin/fm-test-run.sh|bin/fm-test-isolation-proof.sh|\
+              bin/fm-test-run.sh|bin/fm_test_scheduler.py|bin/fm-test-isolation-proof.sh|\
               bin/fm-lint.sh|bin/fm-lint-cache.pl|bin/fm-lint-workflows.sh|\
-              bin/fm-cpu-pass.sh|bin/fm-cpu-pass.py|bin/fm-duration.py|\
+              bin/fm-cpu-pass.sh|bin/fm-cpu-pass.py|bin/fm_cpu_semaphore.py|bin/fm_pipeline_admission.py|bin/fm-duration.py|\
               bin/fm-proc-budget.sh|bin/fm-proc-budget-memory.py|bin/fm-proc-budget-tree.py|\
               tests/lib.sh|tests/fixtures.sh|tests/fm-cpu-pass-concurrency.py)
                 run_full=true
