@@ -1109,12 +1109,11 @@ tests/fm-gitignore-config.test.sh 340
 tests/fm-gotmp.test.sh 3241
 tests/fm-grok-continuity-live-e2e.test.sh 566
 tests/fm-grok-stop-live-e2e.test.sh 786
-tests/fm-guard-audit-closure.test.sh 74693
-tests/fm-guard-lint.test.sh 26769
+tests/fm-guard-audit.test.sh 2000
+tests/fm-guard-audit-closure.test.sh 3000
 tests/fm-guard-readiness.test.sh 10000
 tests/fm-guard-readiness-merge.test.sh 15000
 tests/fm-guard-readiness-review.test.sh 10000
-tests/fm-guard-refcheck.test.sh 1195
 tests/fm-guard-stale-banner.test.sh 26224
 tests/fm-guard-telemetry.test.sh 7825
 tests/fm-harness-adapter-instructions-live-e2e.test.sh 699
@@ -2561,7 +2560,7 @@ scripts_for_test_reference() {
 
 # Retirement tests listed in docs/guards/retired.json that name <needle>,
 # selected per script. Reading the changelog keeps retired guard ids out of
-# this file, where bin/fm-guard-refcheck.sh would count them as resurrected.
+# this file, where bin/fm_guard_audit.py would count them as resurrected.
 retirement_tests_for_reference() {
   local needle=$1 t
   local found=0
@@ -3199,14 +3198,34 @@ families_for_changed_path() {
       families_for_test_reference git-lock-helpers.sh fm-teardown-helpers.sh \
         || printf '%s\n' "__unmapped__:$path"
       ;;
+    bin/fm_guard_audit.py|docs/guards/registry.json|docs/guards/lint-allowlist.json|docs/guards/retired.json)
+      printf '%s\n' "__script__:fm-guard-audit.test.sh"
+      printf '%s\n' "__script__:fm-guard-audit-closure.test.sh"
+      if [ "$path" = docs/guards/registry.json ]; then
+        printf '%s\n' "__script__:fm-guard-readiness.test.sh"
+        printf '%s\n' "__script__:fm-guard-telemetry.test.sh"
+        printf '%s\n' "__script__:fm-jev-guard-audit.test.sh"
+        printf '%s\n' "__script__:fm-send-strict.test.sh"
+      fi
+      ;;
+    bin/fm_refuse.py|bin/fm_refuse.mjs|bin/fm_refuse.d.ts)
+      printf '%s\n' "__script__:fm-guard-audit.test.sh"
+      if [ -e "$path" ]; then
+        families_for_unmapped_bin "$path" || true
+      fi
+      ;;
     tests/lib.sh|tests/*-helpers.sh|tests/fixtures.sh|tests/*-fixture.sh)
       # Shared top-level test files, selected by the suites that name them.
       # Must stay below the tests/fixtures/*/* arm: a case glob's * spans /, so
       # tests/*-fixture.sh would otherwise swallow a nested
       # tests/fixtures/<dir>/<name>-fixture.sh and scan for its basename
       # instead of the fixture directory its readers actually name.
-      families_for_test_reference "$(basename "$path")" \
-        || printf '%s\n' "__unmapped__:$path"
+      if [ -e "$path" ]; then
+        families_for_test_reference "$(basename "$path")" \
+          || printf '%s\n' "__unmapped__:$path"
+      else
+        families_for_test_reference "$(basename "$path")" || true
+      fi
       ;;
     bin/*)
       # A deleted script has no consuming suite left to select, the same rule
