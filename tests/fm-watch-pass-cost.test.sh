@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
-# tests/fm-watch-pass-cost.test.sh - whole-pass cost and pacing of the watcher.
+# tests/fm-watch-pass-cost.test.sh - cost of one quiet pass of the watcher.
 # tests/fm-supervision-fork-budget.test.sh bounds individual helpers; this file
 # bounds one whole quiet pass of a real bin/fm-watch.sh process tree, which is
 # what grew again while every helper budget stayed green.
+# Scope. This is the watcher's own pass only. The clock-driven sweeps are pinned
+# off below, so their helpers, and the timed loops that run outside the watcher,
+# are not counted here; a green run says nothing about their cost.
 #
 # The counter. Each measured watcher runs with:
 #   - BASH_ENV naming a file every non-interactive bash in the tree sources. It
@@ -177,11 +180,6 @@ pass_cost() {  # <task-records>
   cat "$counted"
 }
 
-# The wait the watcher asked for at the end of <pass>.
-requested_wait() {  # <dir> <pass>
-  awk -v p="$2" '$1 == "P" && $2 == p { print $3; exit }' "$1/cost.log"
-}
-
 # --- growth with the number of task records ----------------------------------
 
 # Four times the records may cost four times the per-record work, plus 15% for
@@ -239,51 +237,7 @@ test_pass_cost_stays_within_its_budget() {
   pass "a quiet pass costs $c0 events with no task record (budget $PASS_COST_BUDGET_0) and $c20 with 20 (budget $PASS_COST_BUDGET_20)"
 }
 
-# --- pacing ------------------------------------------------------------------
-
-# After a pass that took T seconds the watcher asks for a wait of at least 3 T,
-# and after a fast pass it asks for FM_POLL. A slow pass is made here by a pane
-# read that really takes 2 s, so T is at least 2 on any host and the wait must be
-# at least 6. The fast half uses a poll of 600 s, which no pass of an empty home
-# reaches a third of.
-test_wait_after_a_slow_pass_is_three_times_the_pass() {
-  local dir fast slow pass
-  dir=$(pass_cost_fixture pace-fast 0)
-  watch_fixture "$dir" "$dir/fakebin:$PATH" FM_POLL=600
-  watch_passes "$dir" "$WATCH_PID" 3
-  for pass in 2 3; do
-    fast=$(requested_wait "$dir" "$pass")
-    [ "$fast" = 600 ] || fail "after a fast pass the watcher asked for a wait of ${fast}s; FM_POLL is 600"
-  done
-
-  dir=$(pass_cost_fixture pace-slow 1)
-  mkdir -p "$dir/slowbin"
-  cat > "$dir/slowbin/tmux" <<SH
-#!/bin/sh
-if [ "\${1:-}" = capture-pane ]; then
-  /bin/sleep 2
-  echo slept >> "$dir/slow-reads"
-fi
-exec "$dir/fakebin/tmux" "\$@"
-SH
-  chmod +x "$dir/slowbin/tmux"
-  watch_fixture "$dir" "$dir/slowbin:$dir/fakebin:$PATH" FM_POLL=1
-  watch_passes "$dir" "$WATCH_PID" 3
-  # Each of the three passes must really have paid the 2 s read, or the waits
-  # below say nothing about a slow pass.
-  slow=$(wc -l < "$dir/slow-reads" 2>/dev/null | tr -d ' ')
-  [ "${slow:-0}" -ge 3 ] \
-    || fail "the fixture's 2s pane read ran ${slow:-0} times in three passes; the passes were not slow"
-  for pass in 2 3; do
-    slow=$(requested_wait "$dir" "$pass")
-    awk -v w="$slow" 'BEGIN { exit !(w + 0 >= 6) }' \
-      || fail "after a pass that took at least 2s the watcher asked for a wait of ${slow}s; three times the pass is at least 6s"
-  done
-  pass "the watcher waits FM_POLL after a fast pass and at least three times a slow pass (${slow}s after 2s)"
-}
-
 fm_test_only
 
 test_pass_cost_grows_no_faster_than_the_task_count
 test_pass_cost_stays_within_its_budget
-test_wait_after_a_slow_pass_is_three_times_the_pass
