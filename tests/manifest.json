@@ -1,0 +1,6306 @@
+{
+  "schema_version": 1,
+  "lanes": {
+    "portable_parallel": {
+      "shards": 2,
+      "jobs": 3,
+      "effective_jobs": 3,
+      "max_makespan_ms": 1200000
+    },
+    "portable_serial": {
+      "shards": 14,
+      "default_weight_ms": 45000,
+      "max_weight_ms": 1200000,
+      "max_unhinted_percent": 15
+    },
+    "portable_family_parallel": {
+      "shards": 8,
+      "jobs": 3,
+      "default_weight_ms": 15000
+    },
+    "real_herdr": {
+      "shards": 3,
+      "default_weight_ms": 30000
+    },
+    "lint": {
+      "default_weight_ms": 1000
+    }
+  },
+  "families": {
+    "pure-contract-unit": {
+      "concurrent_safe": true,
+      "jobs_max": 4,
+      "phase": 2,
+      "expected_gate_skip": "none",
+      "default_lane": "portable_family_parallel"
+    },
+    "watcher-wake-lock": {
+      "concurrent_safe": true,
+      "jobs_max": 4,
+      "phase": 1,
+      "expected_gate_skip": "none",
+      "default_lane": "portable_family_parallel"
+    },
+    "real-herdr-gated": {
+      "concurrent_safe": false,
+      "jobs_max": 1,
+      "phase": 100,
+      "expected_gate_skip": "herdr",
+      "default_lane": "real_herdr"
+    },
+    "secondmate": {
+      "concurrent_safe": true,
+      "jobs_max": 4,
+      "phase": 4,
+      "expected_gate_skip": "none",
+      "default_lane": "portable_family_parallel"
+    },
+    "session-bootstrap": {
+      "concurrent_safe": true,
+      "jobs_max": 4,
+      "phase": 5,
+      "expected_gate_skip": "none",
+      "default_lane": "portable_family_parallel"
+    },
+    "live-harness-optin": {
+      "concurrent_safe": false,
+      "jobs_max": 1,
+      "phase": 100,
+      "expected_gate_skip": "live-capability",
+      "default_lane": "portable_serial"
+    },
+    "backend-dispatch": {
+      "concurrent_safe": false,
+      "jobs_max": 1,
+      "phase": 100,
+      "expected_gate_skip": "none",
+      "default_lane": "portable_serial"
+    },
+    "pr-forge": {
+      "concurrent_safe": true,
+      "jobs_max": 4,
+      "phase": 3,
+      "expected_gate_skip": "none",
+      "default_lane": "portable_family_parallel"
+    },
+    "afk": {
+      "concurrent_safe": false,
+      "jobs_max": 1,
+      "phase": 100,
+      "expected_gate_skip": "none",
+      "default_lane": "portable_serial"
+    },
+    "snapshot-bearings": {
+      "concurrent_safe": false,
+      "jobs_max": 1,
+      "phase": 100,
+      "expected_gate_skip": "optional-binary",
+      "default_lane": "portable_serial"
+    },
+    "cmux": {
+      "concurrent_safe": false,
+      "jobs_max": 1,
+      "phase": 100,
+      "expected_gate_skip": "optional-binary",
+      "default_lane": "portable_serial"
+    },
+    "zellij": {
+      "concurrent_safe": false,
+      "jobs_max": 1,
+      "phase": 100,
+      "expected_gate_skip": "optional-binary",
+      "default_lane": "portable_serial"
+    },
+    "orca": {
+      "concurrent_safe": false,
+      "jobs_max": 1,
+      "phase": 100,
+      "expected_gate_skip": "optional-binary",
+      "default_lane": "portable_serial"
+    },
+    "real-treehouse": {
+      "concurrent_safe": false,
+      "jobs_max": 1,
+      "phase": 100,
+      "expected_gate_skip": "optional-binary",
+      "default_lane": "portable_serial"
+    },
+    "standalone": {
+      "concurrent_safe": true,
+      "jobs_max": 4,
+      "phase": 6,
+      "expected_gate_skip": "none",
+      "default_lane": "portable_family_parallel"
+    },
+    "unclassified": {
+      "concurrent_safe": false,
+      "jobs_max": 1,
+      "phase": 100,
+      "expected_gate_skip": "none",
+      "default_lane": "portable_serial"
+    }
+  },
+  "moved_treehouse_cases": [
+    "send",
+    "stale-sweep",
+    "teardown"
+  ],
+  "moved_treehouse_scripts": {
+    "fm-spawn-pool-base-freshen.test.sh": "fm-spawn-real-treehouse.test.sh",
+    "fm-spawn-acquisition-cleanup.test.sh": "fm-spawn-acquisition-real-treehouse.test.sh",
+    "fm-control-relaunch-backends.test.sh": "fm-control-relaunch-real-treehouse.test.sh",
+    "fm-teardown-pool.test.sh": "fm-teardown-pool-real-treehouse.test.sh"
+  },
+  "tests": {
+    "tests/fm-afk-contract.test.sh": {
+      "family": "afk",
+      "weight_ms": 12493,
+      "lint_weight_ms": 1370,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-afk-inject-e2e.test.sh": {
+      "family": "afk",
+      "weight_ms": 40902,
+      "lint_weight_ms": 265,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-afk-inject-herdr-e2e.test.sh": {
+      "family": "real-herdr-gated",
+      "weight_ms": 59295,
+      "lint_weight_ms": 415,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-afk-launch.test.sh": {
+      "family": "real-herdr-gated",
+      "weight_ms": 52033,
+      "lint_weight_ms": 19156,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm-utc-lib.sh"
+      ]
+    },
+    "tests/fm-afk-pi-herdr-return-e2e.test.sh": {
+      "family": "live-harness-optin",
+      "weight_ms": 1027,
+      "lint_weight_ms": 1017,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm-status-record-lib.sh",
+        "bin/fm-status-decision-lib.sh",
+        "bin/fm-status-event-lib.sh",
+        "bin/fm-status-wake-lib.sh",
+        "bin/fm-status-io-lib.sh",
+        "bin/fm-file-identity-lib.sh",
+        "bin/fm-utc-lib.sh",
+        "bin/fm-status-cap-lib.sh",
+        "bin/fm-status-cap-guard.sh",
+        "bin/fm-status-append.sh"
+      ]
+    },
+    "tests/fm-afk-return.test.sh": {
+      "family": "afk",
+      "weight_ms": 65752,
+      "lint_weight_ms": 4326,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-agy-composer-live-e2e.test.sh": {
+      "family": "live-harness-optin",
+      "weight_ms": 1036,
+      "lint_weight_ms": 916,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-agy-harness.test.sh": {
+      "family": "pure-contract-unit",
+      "weight_ms": 90016,
+      "lint_weight_ms": 1621,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-agy-signals-live-e2e.test.sh": {
+      "family": "live-harness-optin",
+      "weight_ms": 911,
+      "lint_weight_ms": 866,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-api-key-guard-lib.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 2938,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-arm-pretool-check.test.sh": {
+      "family": "pure-contract-unit",
+      "weight_ms": 88033,
+      "lint_weight_ms": 1170,
+      "proven_isolated": true,
+      "portable_parallel_sublane": 1,
+      "extra_triggers": []
+    },
+    "tests/fm-ask-user-authority.test.sh": {
+      "family": "pure-contract-unit",
+      "weight_ms": 1083,
+      "lint_weight_ms": 718,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-backend-autodetect-smoke.test.sh": {
+      "family": "real-herdr-gated",
+      "weight_ms": 12463,
+      "lint_weight_ms": 267,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-backend-cmux-smoke.test.sh": {
+      "family": "cmux",
+      "weight_ms": 317,
+      "lint_weight_ms": 266,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-backend-cmux.test.sh": {
+      "family": "cmux",
+      "weight_ms": 5199,
+      "lint_weight_ms": 9639,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-backend-herdr-agent-exit-shell-e2e.test.sh": {
+      "family": "real-herdr-gated",
+      "weight_ms": 387,
+      "lint_weight_ms": 917,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-backend-herdr-eventwait-smoke.test.sh": {
+      "family": "real-herdr-gated",
+      "weight_ms": 1912,
+      "lint_weight_ms": 216,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-backend-herdr-focus-flash-e2e.test.sh": {
+      "family": "real-herdr-gated",
+      "weight_ms": 2876,
+      "lint_weight_ms": 417,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-backend-herdr-launcher-workspace-e2e.test.sh": {
+      "family": "real-herdr-gated",
+      "weight_ms": 54153,
+      "lint_weight_ms": 568,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-backend-herdr-presentation-e2e.test.sh": {
+      "family": "real-herdr-gated",
+      "weight_ms": 518579,
+      "lint_weight_ms": 3674,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-backend-herdr-prune-safety-e2e.test.sh": {
+      "family": "real-herdr-gated",
+      "weight_ms": 6581,
+      "lint_weight_ms": 264,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-backend-herdr-recovery-lock-e2e.test.sh": {
+      "family": "real-herdr-gated",
+      "weight_ms": 131486,
+      "lint_weight_ms": 14550,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-backend-herdr-respawn-idem-e2e.test.sh": {
+      "family": "real-herdr-gated",
+      "weight_ms": 2482,
+      "lint_weight_ms": 217,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-backend-herdr-smoke.test.sh": {
+      "family": "real-herdr-gated",
+      "weight_ms": 4803,
+      "lint_weight_ms": 468,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-backend-herdr-stale-active-tab-e2e.test.sh": {
+      "family": "real-herdr-gated",
+      "weight_ms": 1275,
+      "lint_weight_ms": 165,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-backend-herdr-workspace-per-home-e2e.test.sh": {
+      "family": "real-herdr-gated",
+      "weight_ms": 25512,
+      "lint_weight_ms": 365,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-backend-herdr.test.sh": {
+      "family": "backend-dispatch",
+      "weight_ms": 106404,
+      "lint_weight_ms": 52691,
+      "proven_isolated": true,
+      "portable_parallel_sublane": 1,
+      "extra_triggers": []
+    },
+    "tests/fm-backend-orca.test.sh": {
+      "family": "orca",
+      "weight_ms": 39712,
+      "lint_weight_ms": 2270,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm-status-record-lib.sh",
+        "bin/fm-status-decision-lib.sh",
+        "bin/fm-status-event-lib.sh",
+        "bin/fm-status-wake-lib.sh",
+        "bin/fm-status-io-lib.sh",
+        "bin/fm-file-identity-lib.sh",
+        "bin/fm-utc-lib.sh",
+        "bin/fm-status-cap-lib.sh",
+        "bin/fm-status-cap-guard.sh",
+        "bin/fm-status-append.sh"
+      ]
+    },
+    "tests/fm-backend-tmux-smoke.test.sh": {
+      "family": "backend-dispatch",
+      "weight_ms": 746,
+      "lint_weight_ms": 216,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-backend-zellij-smoke.test.sh": {
+      "family": "zellij",
+      "weight_ms": 308,
+      "lint_weight_ms": 266,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-backend-zellij.test.sh": {
+      "family": "zellij",
+      "weight_ms": 13403,
+      "lint_weight_ms": 10140,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm-status-record-lib.sh",
+        "bin/fm-status-decision-lib.sh",
+        "bin/fm-status-event-lib.sh",
+        "bin/fm-status-wake-lib.sh",
+        "bin/fm-status-io-lib.sh",
+        "bin/fm-file-identity-lib.sh",
+        "bin/fm-utc-lib.sh",
+        "bin/fm-status-cap-lib.sh",
+        "bin/fm-status-cap-guard.sh",
+        "bin/fm-status-append.sh"
+      ]
+    },
+    "tests/fm-backend.test.sh": {
+      "family": "backend-dispatch",
+      "weight_ms": 36169,
+      "lint_weight_ms": 1768,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-backlog-atomicity.test.sh": {
+      "family": "session-bootstrap",
+      "weight_ms": 346382,
+      "lint_weight_ms": 40860,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-backlog-handoff.test.sh": {
+      "family": "secondmate",
+      "weight_ms": 71664,
+      "lint_weight_ms": 1869,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-backlog-read-bound.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 80858,
+      "lint_weight_ms": 1067,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-bearings-board-lavish-live-e2e.test.sh": {
+      "family": "live-harness-optin",
+      "weight_ms": 921,
+      "lint_weight_ms": 817,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-bearings-board-render.test.sh": {
+      "family": "snapshot-bearings",
+      "weight_ms": 27153,
+      "lint_weight_ms": 868,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-bearings-board.test.sh": {
+      "family": "pure-contract-unit",
+      "weight_ms": 68682,
+      "lint_weight_ms": 1570,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-bearings-snapshot.test.sh": {
+      "family": "snapshot-bearings",
+      "weight_ms": 237181,
+      "lint_weight_ms": 3926,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-bootstrap-network-parallel.test.sh": {
+      "family": "session-bootstrap",
+      "weight_ms": 39816,
+      "lint_weight_ms": 918,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-bootstrap.test.sh": {
+      "family": "session-bootstrap",
+      "weight_ms": 174609,
+      "lint_weight_ms": 2319,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm-dispatch-project.py"
+      ]
+    },
+    "tests/fm-branch-ref-dirs.test.sh": {
+      "family": "session-bootstrap",
+      "weight_ms": null,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-branch-supervision.test.sh": {
+      "family": "standalone",
+      "weight_ms": 32770,
+      "lint_weight_ms": 2472,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-brief.test.sh": {
+      "family": "pure-contract-unit",
+      "weight_ms": 37895,
+      "lint_weight_ms": 14800,
+      "proven_isolated": true,
+      "portable_parallel_sublane": 1,
+      "extra_triggers": [
+        "bin/fm-bootstrap.sh",
+        "bin/fm-dispatch-project.py"
+      ]
+    },
+    "tests/fm-busy-adapter-wiring.test.sh": {
+      "family": "standalone",
+      "weight_ms": 139605,
+      "lint_weight_ms": 1519,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-busy-state.test.sh": {
+      "family": "standalone",
+      "weight_ms": 6050,
+      "lint_weight_ms": 1317,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-calm-claude-mod-live-e2e.test.sh": {
+      "family": "live-harness-optin",
+      "weight_ms": 917,
+      "lint_weight_ms": 1117,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-calm-claude-mod-plugin.test.sh": {
+      "family": "live-harness-optin",
+      "weight_ms": 784,
+      "lint_weight_ms": 716,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-calm-claude-mod.test.sh": {
+      "family": "pure-contract-unit",
+      "weight_ms": 4193,
+      "lint_weight_ms": 969,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        ".claude/mods/firstmate-calm/**",
+        ".pi/extensions/lib/fm-calm-working-ship.ts",
+        ".pi/extensions/lib/fm-calm-working-ship-sprite.ts"
+      ]
+    },
+    "tests/fm-calm-pi-extension.test.sh": {
+      "family": "pure-contract-unit",
+      "weight_ms": 52043,
+      "lint_weight_ms": 3072,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        ".pi/extensions/fm-branch-supervision.ts",
+        ".pi/extensions/lib/fm-async-exec.ts",
+        ".pi/extensions/lib/fm-branch-dispatch.ts",
+        ".pi/extensions/lib/fm-native-contract.ts",
+        ".pi/extensions/lib/fm-watch-lifecycle.ts",
+        ".pi/extensions/lib/fm-operational-input.ts",
+        ".claude/mods/firstmate-calm/**",
+        ".pi/extensions/lib/fm-calm-working-ship.ts",
+        ".pi/extensions/lib/fm-calm-working-ship-sprite.ts"
+      ]
+    },
+    "tests/fm-calm-pi-queue-retention-live-e2e.test.sh": {
+      "family": "live-harness-optin",
+      "weight_ms": 1328,
+      "lint_weight_ms": 718,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-captain-hold-archive.test.sh": {
+      "family": "pure-contract-unit",
+      "weight_ms": 316856,
+      "lint_weight_ms": 1324,
+      "proven_isolated": true,
+      "portable_parallel_sublane": 1,
+      "extra_triggers": []
+    },
+    "tests/fm-captain-hold-boundary.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 59426,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-captain-hold-cleanup.test.sh": {
+      "family": "pure-contract-unit",
+      "weight_ms": 496311,
+      "lint_weight_ms": 2765,
+      "proven_isolated": true,
+      "portable_parallel_sublane": 2,
+      "extra_triggers": []
+    },
+    "tests/fm-captain-hold-delay.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 32024,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-captain-hold-keyed-answers.test.sh": {
+      "family": "pure-contract-unit",
+      "weight_ms": 350046,
+      "lint_weight_ms": 1806,
+      "proven_isolated": true,
+      "portable_parallel_sublane": 2,
+      "extra_triggers": []
+    },
+    "tests/fm-captain-hold-lifecycle.test.sh": {
+      "family": "pure-contract-unit",
+      "weight_ms": 509030,
+      "lint_weight_ms": 2388,
+      "proven_isolated": true,
+      "portable_parallel_sublane": 1,
+      "extra_triggers": []
+    },
+    "tests/fm-captain-hold-owner.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 149394,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-captain-hold-reconcile.test.sh": {
+      "family": "pure-contract-unit",
+      "weight_ms": 446667,
+      "lint_weight_ms": 2543,
+      "proven_isolated": true,
+      "portable_parallel_sublane": 2,
+      "extra_triggers": []
+    },
+    "tests/fm-captain-hold-sweep.test.sh": {
+      "family": "pure-contract-unit",
+      "weight_ms": 494535,
+      "lint_weight_ms": 1481,
+      "proven_isolated": true,
+      "portable_parallel_sublane": 2,
+      "extra_triggers": []
+    },
+    "tests/fm-check-unregister.test.sh": {
+      "family": "pr-forge",
+      "weight_ms": 1304,
+      "lint_weight_ms": 868,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-ci-workflow.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 22533,
+      "lint_weight_ms": 867,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        ".github/workflows/**"
+      ]
+    },
+    "tests/fm-classify-corr-token.test.sh": {
+      "family": "standalone",
+      "weight_ms": 24126,
+      "lint_weight_ms": 10038,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-classify-decision-key.test.sh": {
+      "family": "pure-contract-unit",
+      "weight_ms": 12171,
+      "lint_weight_ms": 9639,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-claude-fast-hooks.test.sh": {
+      "family": "unclassified",
+      "weight_ms": null,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-claude-fast-lock.test.sh": {
+      "family": "unclassified",
+      "weight_ms": null,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-claude-nested-home-live-e2e.test.sh": {
+      "family": "live-harness-optin",
+      "weight_ms": 621,
+      "lint_weight_ms": 1670,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-claude-stop-autoarm-live-e2e.test.sh": {
+      "family": "live-harness-optin",
+      "weight_ms": 908,
+      "lint_weight_ms": 967,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-claude-stop-autoarm.test.sh": {
+      "family": "standalone",
+      "weight_ms": 133526,
+      "lint_weight_ms": 3021,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm-supervision-host.sh",
+        "bin/fm-supervision-engine-lib.sh",
+        "bin/fm-branch-report.sh",
+        "bin/fm-branch-dispatch.mjs"
+      ]
+    },
+    "tests/fm-claude-titled-composer-live-e2e.test.sh": {
+      "family": "live-harness-optin",
+      "weight_ms": 1138,
+      "lint_weight_ms": 1268,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-claude-trust.test.sh": {
+      "family": "backend-dispatch",
+      "weight_ms": 19878,
+      "lint_weight_ms": 1718,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-close-at-merge-helpers.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 1636,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-cmux-claude-composer-live-e2e.test.sh": {
+      "family": "live-harness-optin",
+      "weight_ms": 1044,
+      "lint_weight_ms": 1671,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-codex-continuity-live-e2e.test.sh": {
+      "family": "live-harness-optin",
+      "weight_ms": 914,
+      "lint_weight_ms": 718,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-codex-hook-layer-live-e2e.test.sh": {
+      "family": "live-harness-optin",
+      "weight_ms": 1027,
+      "lint_weight_ms": 919,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-composer-codex-idle-live-e2e.test.sh": {
+      "family": "live-harness-optin",
+      "weight_ms": 781,
+      "lint_weight_ms": 818,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-composer-ghost.test.sh": {
+      "family": "pure-contract-unit",
+      "weight_ms": 5046,
+      "lint_weight_ms": 1220,
+      "proven_isolated": true,
+      "portable_parallel_sublane": 2,
+      "extra_triggers": []
+    },
+    "tests/fm-composer-lib.test.sh": {
+      "family": "pure-contract-unit",
+      "weight_ms": 373103,
+      "lint_weight_ms": 3625,
+      "proven_isolated": true,
+      "portable_parallel_sublane": 2,
+      "extra_triggers": [
+        "tests/fixtures/omp-bordered-empty.ansi",
+        "tests/fixtures/omp-bordered-pending.ansi"
+      ]
+    },
+    "tests/fm-composer-matrix-live-e2e.test.sh": {
+      "family": "live-harness-optin",
+      "weight_ms": 1111,
+      "lint_weight_ms": 967,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-composer-native-band.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 57054,
+      "lint_weight_ms": 1370,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm-composer-lib.sh",
+        "tests/fixtures/omp-native-band-empty.ansi",
+        "tests/fixtures/omp-native-band-pending.ansi",
+        "tests/fixtures/omp-native-band-18.8.1-empty.ansi",
+        "tests/fixtures/omp-native-band-18.8.1-worktree-empty.ansi"
+      ]
+    },
+    "tests/fm-composer-native-continuation.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 95220,
+      "lint_weight_ms": 1067,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm-composer-lib.sh"
+      ]
+    },
+    "tests/fm-composer-native-idle-hint.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 1393,
+      "lint_weight_ms": 4024,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm-composer-lib.sh"
+      ]
+    },
+    "tests/fm-contributions-read-saved.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 1863,
+      "lint_weight_ms": 768,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-contributions.test.sh": {
+      "family": "snapshot-bearings",
+      "weight_ms": 316444,
+      "lint_weight_ms": 2221,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-control-herdr-smoke.test.sh": {
+      "family": "real-herdr-gated",
+      "weight_ms": 15078,
+      "lint_weight_ms": 1069,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-control-reassociate.test.sh": {
+      "family": "backend-dispatch",
+      "weight_ms": 350297,
+      "lint_weight_ms": 3073,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-control-relaunch-adopt.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 133944,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-control-relaunch-backends.test.sh": {
+      "family": "backend-dispatch",
+      "weight_ms": 579552,
+      "lint_weight_ms": 2997,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm-dispatch-capacity*",
+        "bin/fm-model-index.sh"
+      ]
+    },
+    "tests/fm-control-relaunch-provision.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 28323,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-control-relaunch-real-treehouse.test.sh": {
+      "family": "real-treehouse",
+      "weight_ms": 5000,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm-dispatch-capacity*",
+        "bin/fm-model-index.sh"
+      ]
+    },
+    "tests/fm-control-relaunch-recovery.test.sh": {
+      "family": "backend-dispatch",
+      "weight_ms": 621091,
+      "lint_weight_ms": 2724,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm-dispatch-capacity*",
+        "bin/fm-model-index.sh"
+      ]
+    },
+    "tests/fm-control-relaunch.test.sh": {
+      "family": "backend-dispatch",
+      "weight_ms": 402879,
+      "lint_weight_ms": 2922,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm-dispatch-capacity*",
+        "bin/fm-model-index.sh"
+      ]
+    },
+    "tests/fm-control-rerecord-slot-controls.test.sh": {
+      "family": "backend-dispatch",
+      "weight_ms": 60000,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-control-rerecord-slot-hardening.test.sh": {
+      "family": "backend-dispatch",
+      "weight_ms": 60000,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-control-rerecord-slot.test.sh": {
+      "family": "backend-dispatch",
+      "weight_ms": 60000,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-control.test.sh": {
+      "family": "backend-dispatch",
+      "weight_ms": 141375,
+      "lint_weight_ms": 9788,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-copy-sweep-orphan.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 55522,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-copy-sweep.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 495537,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-cpu-pass.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 158109,
+      "lint_weight_ms": 1370,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm-duration.py",
+        "bin/fm-duration-lib.sh",
+        "bin/fm-duration-existing-limits.tsv",
+        "bin/fm_cpu_semaphore.py",
+        "bin/fm_pipeline_admission.py"
+      ]
+    },
+    "tests/fm-crew-state.test.sh": {
+      "family": "pure-contract-unit",
+      "weight_ms": 251251,
+      "lint_weight_ms": 6482,
+      "proven_isolated": true,
+      "portable_parallel_sublane": 2,
+      "extra_triggers": []
+    },
+    "tests/fm-cursor-harness.test.sh": {
+      "family": "standalone",
+      "weight_ms": 1920,
+      "lint_weight_ms": 7933,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-cursor-primary-live-e2e.test.sh": {
+      "family": "live-harness-optin",
+      "weight_ms": 890,
+      "lint_weight_ms": 866,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-cursor-primary.test.sh": {
+      "family": "watcher-wake-lock",
+      "weight_ms": 89819,
+      "lint_weight_ms": 1518,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-daemon.test.sh": {
+      "family": "watcher-wake-lock",
+      "weight_ms": 68687,
+      "lint_weight_ms": 41764,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-devin-harness.test.sh": {
+      "family": "pure-contract-unit",
+      "weight_ms": 6412,
+      "lint_weight_ms": 6330,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-devin-signals-live-e2e.test.sh": {
+      "family": "live-harness-optin",
+      "weight_ms": 1059,
+      "lint_weight_ms": 7082,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-disk-floor-relaunch.test.sh": {
+      "family": "backend-dispatch",
+      "weight_ms": 9953,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-disk-floor.test.sh": {
+      "family": "backend-dispatch",
+      "weight_ms": 48403,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-dispatch-capacity.test.sh": {
+      "family": "pure-contract-unit",
+      "weight_ms": 5353,
+      "lint_weight_ms": 4427,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm-dispatch-capacity*"
+      ]
+    },
+    "tests/fm-dispatch-resolve.test.sh": {
+      "family": "standalone",
+      "weight_ms": 182569,
+      "lint_weight_ms": 2923,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm-dispatch-capacity*",
+        "bin/fm-quota-axi-lib.sh",
+        "bin/fm-dispatch-project.py",
+        "bin/fm-dispatch-resolve.sh",
+        "bin/fm-dispatch-level5.ts",
+        "bin/fm-typesafe-lib.sh",
+        "bin/fm-model-index.sh",
+        "bin/fm-env-lib.sh"
+      ]
+    },
+    "tests/fm-documentation-audiences.test.sh": {
+      "family": "pure-contract-unit",
+      "weight_ms": 7271,
+      "lint_weight_ms": 767,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-dod-contract.test.sh": {
+      "family": "pure-contract-unit",
+      "weight_ms": null,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm-duration.py",
+        "bin/fm-duration-lib.sh",
+        "bin/fm-duration-existing-limits.tsv"
+      ]
+    },
+    "tests/fm-dod-lib.test.sh": {
+      "family": "pure-contract-unit",
+      "weight_ms": 29661,
+      "lint_weight_ms": 13247,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-drift-check.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 1029,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-dsh-harness.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 34298,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        ".dsh/fm-primary.mjs",
+        "bin/fm-dsh-primary.sh",
+        "bin/fm-dsh.py",
+        "bin/fm-dsh-lib.sh"
+      ]
+    },
+    "tests/fm-dsh-live-e2e.test.sh": {
+      "family": "live-harness-optin",
+      "weight_ms": 619,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        ".dsh/fm-primary.mjs",
+        "bin/fm-dsh-primary.sh",
+        "bin/fm-dsh.py",
+        "bin/fm-dsh-lib.sh"
+      ]
+    },
+    "tests/fm-dsh-primary-live-e2e.test.sh": {
+      "family": "live-harness-optin",
+      "weight_ms": 696,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        ".dsh/fm-primary.mjs",
+        "bin/fm-dsh-primary.sh",
+        "bin/fm-dsh.py",
+        "bin/fm-dsh-lib.sh"
+      ]
+    },
+    "tests/fm-dsh-primary.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 18380,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        ".dsh/fm-primary.mjs",
+        "bin/fm-dsh-primary.sh",
+        "bin/fm-dsh.py",
+        "bin/fm-dsh-lib.sh"
+      ]
+    },
+    "tests/fm-dsh-spawn.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 152186,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        ".dsh/fm-primary.mjs",
+        "bin/fm-dsh-primary.sh",
+        "bin/fm-dsh.py",
+        "bin/fm-dsh-lib.sh"
+      ]
+    },
+    "tests/fm-duration-max-silent-relay.test.sh": {
+      "family": "unclassified",
+      "weight_ms": null,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm-duration.py",
+        "bin/fm-duration-lib.sh",
+        "bin/fm-duration-existing-limits.tsv"
+      ]
+    },
+    "tests/fm-duration-max-silent.test.sh": {
+      "family": "unclassified",
+      "weight_ms": null,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm-duration.py",
+        "bin/fm-duration-lib.sh",
+        "bin/fm-duration-existing-limits.tsv"
+      ]
+    },
+    "tests/fm-duration.test.sh": {
+      "family": "pure-contract-unit",
+      "weight_ms": 345804,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm-duration.py",
+        "bin/fm-duration-lib.sh",
+        "bin/fm-duration-existing-limits.tsv",
+        "bin/fm_cpu_semaphore.py",
+        "bin/fm_pipeline_admission.py"
+      ]
+    },
+    "tests/fm-ensure-agents-md.test.sh": {
+      "family": "pure-contract-unit",
+      "weight_ms": 2689,
+      "lint_weight_ms": 1069,
+      "proven_isolated": true,
+      "portable_parallel_sublane": 2,
+      "extra_triggers": []
+    },
+    "tests/fm-extension-binding.test.sh": {
+      "family": "standalone",
+      "weight_ms": 18329,
+      "lint_weight_ms": 6682,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm-extension.mjs",
+        "bin/fm-extension.sh",
+        "docs/examples/process-event-extension/**",
+        "bin/fm-procevent.sh",
+        "bin/fm-procevent-lib.sh",
+        "bin/fm-procevent-extension-capture.pl"
+      ]
+    },
+    "tests/fm-fleet-ledger.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 39493,
+      "lint_weight_ms": 13697,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-fleet-snapshot-contribution-cleanup.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 1182,
+      "lint_weight_ms": 767,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-fleet-snapshot-fleet-cost.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 29897,
+      "lint_weight_ms": 769,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-fleet-snapshot-rolling-window.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 7262,
+      "lint_weight_ms": 766,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-fleet-snapshot-tmp-leak.test.sh": {
+      "family": "snapshot-bearings",
+      "weight_ms": 1845,
+      "lint_weight_ms": 766,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-fleet-snapshot-view.test.sh": {
+      "family": "snapshot-bearings",
+      "weight_ms": 43724,
+      "lint_weight_ms": 9835,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-fleet-sync.test.sh": {
+      "family": "session-bootstrap",
+      "weight_ms": 90411,
+      "lint_weight_ms": 1318,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-forge-detect.test.sh": {
+      "family": "pure-contract-unit",
+      "weight_ms": 703,
+      "lint_weight_ms": 768,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-fork-free-helpers.test.sh": {
+      "family": "pure-contract-unit",
+      "weight_ms": 1702,
+      "lint_weight_ms": 817,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-friction-ledger.test.sh": {
+      "family": "pure-contract-unit",
+      "weight_ms": 2657,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-gate-refuse.test.sh": {
+      "family": "session-bootstrap",
+      "weight_ms": 133644,
+      "lint_weight_ms": 1419,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-gemini-harness.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 2296,
+      "lint_weight_ms": 1119,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-gh-rest.test.sh": {
+      "family": "snapshot-bearings",
+      "weight_ms": 20329,
+      "lint_weight_ms": 1267,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm-gh-rest.sh"
+      ]
+    },
+    "tests/fm-git-hook-carrier-live-e2e.test.sh": {
+      "family": "live-harness-optin",
+      "weight_ms": 824,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "tests/fm-git-hook-carrier-live-provider.py"
+      ]
+    },
+    "tests/fm-git-secrets.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 12138,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-git-strip-ai-trailers.test.sh": {
+      "family": "backend-dispatch",
+      "weight_ms": 21157,
+      "lint_weight_ms": 3174,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-github-accounting.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 48875,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm-github-accounting.py",
+        "tests/fm-github-accounting.behavior.test.py"
+      ]
+    },
+    "tests/fm-gitignore-config.test.sh": {
+      "family": "standalone",
+      "weight_ms": 606,
+      "lint_weight_ms": 167,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-gotmp.test.sh": {
+      "family": "session-bootstrap",
+      "weight_ms": 3999,
+      "lint_weight_ms": 217,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-grok-continuity-live-e2e.test.sh": {
+      "family": "live-harness-optin",
+      "weight_ms": 566,
+      "lint_weight_ms": 816,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-grok-harness.test.sh": {
+      "family": "pure-contract-unit",
+      "weight_ms": 12280,
+      "lint_weight_ms": 968,
+      "proven_isolated": true,
+      "portable_parallel_sublane": 1,
+      "extra_triggers": []
+    },
+    "tests/fm-grok-stop-live-e2e.test.sh": {
+      "family": "live-harness-optin",
+      "weight_ms": 786,
+      "lint_weight_ms": 967,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-guard-audit-closure.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 3000,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm_guard_audit.py",
+        "docs/guards/registry.json",
+        "docs/guards/lint-allowlist.json",
+        "docs/guards/retired.json"
+      ]
+    },
+    "tests/fm-guard-audit.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 2000,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm_guard_audit.py",
+        "docs/guards/registry.json",
+        "docs/guards/lint-allowlist.json",
+        "docs/guards/retired.json",
+        "bin/fm_refuse.py",
+        "bin/fm_refuse.mjs",
+        "bin/fm_refuse.d.ts",
+        "bin/fm_refuse.d.mts"
+      ]
+    },
+    "tests/fm-guard-readiness-merge.test.sh": {
+      "family": "pr-forge",
+      "weight_ms": 15000,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-guard-readiness-review.test.sh": {
+      "family": "pr-forge",
+      "weight_ms": 10000,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-guard-readiness.test.sh": {
+      "family": "pr-forge",
+      "weight_ms": 10000,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "docs/guards/registry.json"
+      ]
+    },
+    "tests/fm-guard-stale-banner.test.sh": {
+      "family": "watcher-wake-lock",
+      "weight_ms": 41641,
+      "lint_weight_ms": 1568,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-guard-telemetry.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 7825,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "docs/guards/registry.json"
+      ]
+    },
+    "tests/fm-harness-adapter-instructions-live-e2e.test.sh": {
+      "family": "live-harness-optin",
+      "weight_ms": 699,
+      "lint_weight_ms": 917,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-harness-adapter-references.test.sh": {
+      "family": "pure-contract-unit",
+      "weight_ms": 609,
+      "lint_weight_ms": 668,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-harness-liveness-drift-live-e2e.test.sh": {
+      "family": "live-harness-optin",
+      "weight_ms": 1436,
+      "lint_weight_ms": 868,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-harness-precedence.test.sh": {
+      "family": "pure-contract-unit",
+      "weight_ms": 5315,
+      "lint_weight_ms": 1270,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-herdr-attached-viewer-live-e2e.test.sh": {
+      "family": "real-herdr-gated",
+      "weight_ms": 3114,
+      "lint_weight_ms": 917,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-herdr-lab.test.sh": {
+      "family": "pure-contract-unit",
+      "weight_ms": 33927,
+      "lint_weight_ms": 1418,
+      "proven_isolated": true,
+      "portable_parallel_sublane": 2,
+      "extra_triggers": []
+    },
+    "tests/fm-herdr-pi-stale-registration-live-e2e.test.sh": {
+      "family": "live-harness-optin",
+      "weight_ms": 560,
+      "lint_weight_ms": 869,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-herdr-session-cleanup-e2e.test.sh": {
+      "family": "real-herdr-gated",
+      "weight_ms": 2704,
+      "lint_weight_ms": 215,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-herdr-session-cleanup.test.sh": {
+      "family": "backend-dispatch",
+      "weight_ms": 8028,
+      "lint_weight_ms": 1068,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-herdr-submit-confirm-live-e2e.test.sh": {
+      "family": "live-harness-optin",
+      "weight_ms": 1090,
+      "lint_weight_ms": 1470,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-herdr-version-floor-live-e2e.test.sh": {
+      "family": "live-harness-optin",
+      "weight_ms": 963,
+      "lint_weight_ms": 819,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-home-summary-refresh-ownership.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 26814,
+      "lint_weight_ms": 668,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-home-summary-refresh.test.sh": {
+      "family": "snapshot-bearings",
+      "weight_ms": 217690,
+      "lint_weight_ms": 2672,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-home-write.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 3476,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-home-writes.test.sh": {
+      "family": "backend-dispatch",
+      "weight_ms": 37893,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-host-mirror-live-e2e.test.sh": {
+      "family": "live-harness-optin",
+      "weight_ms": 923,
+      "lint_weight_ms": 5979,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-host-mirror.test.sh": {
+      "family": "afk",
+      "weight_ms": 10398,
+      "lint_weight_ms": 1069,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-idle-session-reap.test.sh": {
+      "family": "pr-forge",
+      "weight_ms": 152797,
+      "lint_weight_ms": 34944,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-inactive-reconcile.test.sh": {
+      "family": "watcher-wake-lock",
+      "weight_ms": 96568,
+      "lint_weight_ms": 1771,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-inbox.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 50103,
+      "lint_weight_ms": 1420,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-jev-guard-audit.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 50374,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "docs/guards/registry.json"
+      ]
+    },
+    "tests/fm-jev-guard-claude-live-e2e.test.sh": {
+      "family": "live-harness-optin",
+      "weight_ms": 1075,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "tests/fm-jev-guard-native-assert.py",
+        "tests/fm-jev-guard-native-fixture.py"
+      ]
+    },
+    "tests/fm-jev-guard-omp-live-e2e.test.sh": {
+      "family": "live-harness-optin",
+      "weight_ms": 876,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "tests/fm-jev-guard-native-assert.py",
+        "tests/fm-jev-guard-native-fixture.py"
+      ]
+    },
+    "tests/fm-jev-guard.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 331361,
+      "lint_weight_ms": 1018,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-keep-ai-trailers-home-local.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 31198,
+      "lint_weight_ms": 1620,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-kimi-harness.test.sh": {
+      "family": "pure-contract-unit",
+      "weight_ms": 89163,
+      "lint_weight_ms": 1819,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-landing-loop-train.test.sh": {
+      "family": "watcher-wake-lock",
+      "weight_ms": 5000,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-landing-loop.test.sh": {
+      "family": "watcher-wake-lock",
+      "weight_ms": 5000,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-launch-prompt-signals-live-e2e.test.sh": {
+      "family": "live-harness-optin",
+      "weight_ms": 489,
+      "lint_weight_ms": 56051,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-launch-proof.test.sh": {
+      "family": "backend-dispatch",
+      "weight_ms": 10218,
+      "lint_weight_ms": 15948,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-lint-policy.test.sh": {
+      "family": "pure-contract-unit",
+      "weight_ms": 26825,
+      "lint_weight_ms": 452,
+      "proven_isolated": true,
+      "portable_parallel_sublane": 2,
+      "extra_triggers": [
+        "bin/fm-duration.py",
+        "bin/fm-duration-lib.sh",
+        "bin/fm-duration-existing-limits.tsv",
+        "bin/fm_cpu_semaphore.py",
+        "bin/fm_pipeline_admission.py"
+      ]
+    },
+    "tests/fm-lint-report.test.sh": {
+      "family": "pure-contract-unit",
+      "weight_ms": 264177,
+      "lint_weight_ms": 600,
+      "proven_isolated": true,
+      "portable_parallel_sublane": 2,
+      "extra_triggers": [
+        "bin/fm-duration.py",
+        "bin/fm-duration-lib.sh",
+        "bin/fm-duration-existing-limits.tsv",
+        "bin/fm_cpu_semaphore.py",
+        "bin/fm_pipeline_admission.py"
+      ]
+    },
+    "tests/fm-lint-slots.test.sh": {
+      "family": "pure-contract-unit",
+      "weight_ms": 203319,
+      "lint_weight_ms": 1437,
+      "proven_isolated": true,
+      "portable_parallel_sublane": 2,
+      "extra_triggers": [
+        "bin/fm-duration.py",
+        "bin/fm-duration-lib.sh",
+        "bin/fm-duration-existing-limits.tsv",
+        "bin/fm_cpu_semaphore.py",
+        "bin/fm_pipeline_admission.py"
+      ]
+    },
+    "tests/fm-lint-workflows.test.sh": {
+      "family": "pure-contract-unit",
+      "weight_ms": 1707,
+      "lint_weight_ms": 1069,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-lint.test.sh": {
+      "family": "pure-contract-unit",
+      "weight_ms": 673504,
+      "lint_weight_ms": 1083,
+      "proven_isolated": true,
+      "portable_parallel_sublane": 1,
+      "extra_triggers": [
+        "bin/fm-duration.py",
+        "bin/fm-duration-lib.sh",
+        "bin/fm-duration-existing-limits.tsv",
+        "bin/fm_cpu_semaphore.py",
+        "bin/fm_pipeline_admission.py"
+      ]
+    },
+    "tests/fm-live-gate.test.sh": {
+      "family": "standalone",
+      "weight_ms": 43016,
+      "lint_weight_ms": 1119,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-live-lab-up-mate.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 18604,
+      "lint_weight_ms": 967,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-live-lab.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 90806,
+      "lint_weight_ms": 2070,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-load-report.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 5621,
+      "lint_weight_ms": 968,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-mail-check.test.sh": {
+      "family": "watcher-wake-lock",
+      "weight_ms": 64159,
+      "lint_weight_ms": 1118,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-mail.test.sh": {
+      "family": "watcher-wake-lock",
+      "weight_ms": 14846,
+      "lint_weight_ms": 2473,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-main-checkout-hook.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 1688,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-mem-guard.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 6058,
+      "lint_weight_ms": 117,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-merge-prune.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 684697,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm-merge-prune.sh",
+        "bin/fm-merge-prune-lib.sh"
+      ]
+    },
+    "tests/fm-model-freshness.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 46745,
+      "lint_weight_ms": 1318,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-model-index-live-e2e.test.sh": {
+      "family": "live-harness-optin",
+      "weight_ms": 1409,
+      "lint_weight_ms": 1217,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm-model-index.sh"
+      ]
+    },
+    "tests/fm-model-index.test.sh": {
+      "family": "standalone",
+      "weight_ms": 114524,
+      "lint_weight_ms": 5728,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm-config-inherit-lib.sh",
+        "bin/fm-remote-inherit-push.sh",
+        "bin/fm-config-push.sh",
+        "bin/fm-model-index.sh"
+      ]
+    },
+    "tests/fm-model-picker-registry.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 451,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-model-picker-shadow-spawn.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 32533,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-model-picker-shadow.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 8995,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-model-picker.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 9913,
+      "lint_weight_ms": 900,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-muse-harness.test.sh": {
+      "family": "pure-contract-unit",
+      "weight_ms": 57731,
+      "lint_weight_ms": 4074,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-muse-signals-live-e2e.test.sh": {
+      "family": "live-harness-optin",
+      "weight_ms": 1144,
+      "lint_weight_ms": 6831,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-nm-read-cache.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 42455,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-nm-test-contract.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 985,
+      "lint_weight_ms": 667,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-no-mistakes-required.test.sh": {
+      "family": "standalone",
+      "weight_ms": 951,
+      "lint_weight_ms": 719,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-omp-composer-box-live-e2e.test.sh": {
+      "family": "live-harness-optin",
+      "weight_ms": 491,
+      "lint_weight_ms": 2019,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm-launch-proof-lib.sh",
+        "bin/fm-reboot-recover.sh"
+      ]
+    },
+    "tests/fm-omp-fallback-chain-live-e2e.test.sh": {
+      "family": "live-harness-optin",
+      "weight_ms": 885,
+      "lint_weight_ms": 1067,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-omp-harness-extensions.test.sh": {
+      "family": "pure-contract-unit",
+      "weight_ms": 346322,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        ".omp/**"
+      ]
+    },
+    "tests/fm-omp-harness-watch.test.sh": {
+      "family": "pure-contract-unit",
+      "weight_ms": 253395,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "tests/watch-lifecycle-expiry.mjs",
+        ".omp/**",
+        ".pi/extensions/lib/fm-watch-lifecycle.ts"
+      ]
+    },
+    "tests/fm-omp-harness.test.sh": {
+      "family": "pure-contract-unit",
+      "weight_ms": 306143,
+      "lint_weight_ms": 11440,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "tests/watch-lifecycle-expiry.mjs",
+        ".omp/**",
+        "bin/fm-dispatch-capacity*",
+        ".pi/extensions/lib/fm-watch-lifecycle.ts"
+      ]
+    },
+    "tests/fm-omp-primary-live-e2e.test.sh": {
+      "family": "live-harness-optin",
+      "weight_ms": 953,
+      "lint_weight_ms": 969,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-omp-reboot-live-e2e.test.sh": {
+      "family": "live-harness-optin",
+      "weight_ms": 777,
+      "lint_weight_ms": 2924,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm-launch-proof-lib.sh",
+        "bin/fm-reboot-recover.sh"
+      ]
+    },
+    "tests/fm-omp-stale-wake-live-e2e.test.sh": {
+      "family": "live-harness-optin",
+      "weight_ms": 1061,
+      "lint_weight_ms": 766,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "tests/omp_wake_turns.py"
+      ]
+    },
+    "tests/fm-omp-task-session-live-e2e.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 1042,
+      "lint_weight_ms": 668,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-omp-wake-restore-live-e2e.test.sh": {
+      "family": "live-harness-optin",
+      "weight_ms": 1141,
+      "lint_weight_ms": 2671,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-omp-wake-turns.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 213,
+      "lint_weight_ms": 114,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "tests/omp_wake_turns.py"
+      ]
+    },
+    "tests/fm-on.test.sh": {
+      "family": "secondmate",
+      "weight_ms": 33305,
+      "lint_weight_ms": 3322,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-open-loops-batch.test.sh": {
+      "family": "pr-forge",
+      "weight_ms": 138000,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm-open-loops.sh",
+        "bin/fm_open_loops.py",
+        "bin/fm-fleet-snapshot.sh"
+      ]
+    },
+    "tests/fm-open-loops-calibrated.test.sh": {
+      "family": "pr-forge",
+      "weight_ms": 25212,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm-open-loops.sh",
+        "bin/fm_open_loops.py"
+      ]
+    },
+    "tests/fm-open-loops-delivery.test.sh": {
+      "family": "pr-forge",
+      "weight_ms": 213000,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm-open-loops.sh",
+        "bin/fm_open_loops.py",
+        "bin/fm-fleet-snapshot.sh"
+      ]
+    },
+    "tests/fm-open-loops-drain.test.sh": {
+      "family": "pr-forge",
+      "weight_ms": 252000,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm-open-loops.sh",
+        "bin/fm_open_loops.py",
+        "bin/fm-fleet-snapshot.sh"
+      ]
+    },
+    "tests/fm-open-loops-episodes.test.sh": {
+      "family": "pr-forge",
+      "weight_ms": 52743,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm-open-loops.sh",
+        "bin/fm_open_loops.py"
+      ]
+    },
+    "tests/fm-open-loops-inbox.test.sh": {
+      "family": "pr-forge",
+      "weight_ms": 226000,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm-open-loops.sh",
+        "bin/fm_open_loops.py",
+        "bin/fm-fleet-snapshot.sh"
+      ]
+    },
+    "tests/fm-open-loops-nm-activity.test.sh": {
+      "family": "pr-forge",
+      "weight_ms": 15000,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm-open-loops.sh",
+        "bin/fm_open_loops.py"
+      ]
+    },
+    "tests/fm-open-loops-silence.test.sh": {
+      "family": "pr-forge",
+      "weight_ms": 90000,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm-open-loops.sh",
+        "bin/fm_open_loops.py",
+        "bin/fm-fleet-snapshot.sh"
+      ]
+    },
+    "tests/fm-open-loops-steer-result.test.sh": {
+      "family": "pr-forge",
+      "weight_ms": 53980,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm-open-loops.sh",
+        "bin/fm_open_loops.py"
+      ]
+    },
+    "tests/fm-open-loops.test.sh": {
+      "family": "pr-forge",
+      "weight_ms": 605000,
+      "lint_weight_ms": 818,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm-open-loops.sh",
+        "bin/fm_open_loops.py",
+        "bin/fm-gh-rest.sh",
+        "bin/fm-fleet-snapshot.sh"
+      ]
+    },
+    "tests/fm-opencode-primary-live-e2e.test.sh": {
+      "family": "live-harness-optin",
+      "weight_ms": 781,
+      "lint_weight_ms": 1019,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-operational-input.test.sh": {
+      "family": "pure-contract-unit",
+      "weight_ms": 4959,
+      "lint_weight_ms": 916,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-orphan-safety.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 5006,
+      "lint_weight_ms": 868,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-pack-refs-key.test.sh": {
+      "family": "session-bootstrap",
+      "weight_ms": null,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-parent-channel-scan-exclusion.test.sh": {
+      "family": "watcher-wake-lock",
+      "weight_ms": 3639,
+      "lint_weight_ms": 968,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-peek-remote.test.sh": {
+      "family": "standalone",
+      "weight_ms": 1402,
+      "lint_weight_ms": 719,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-pending-reply.test.sh": {
+      "family": "standalone",
+      "weight_ms": 107639,
+      "lint_weight_ms": 43161,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-pi-branch-extension.test.sh": {
+      "family": "standalone",
+      "weight_ms": 88669,
+      "lint_weight_ms": 1921,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        ".pi/extensions/fm-branch-supervision.ts",
+        ".pi/extensions/lib/fm-async-exec.ts",
+        ".pi/extensions/lib/fm-branch-dispatch.ts",
+        ".pi/extensions/lib/fm-native-contract.ts",
+        ".pi/extensions/lib/fm-operational-input.ts"
+      ]
+    },
+    "tests/fm-pi-branch-live-e2e.test.sh": {
+      "family": "live-harness-optin",
+      "weight_ms": 1157,
+      "lint_weight_ms": 867,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-pi-branch-responsiveness-live-e2e.test.sh": {
+      "family": "live-harness-optin",
+      "weight_ms": 11779,
+      "lint_weight_ms": 867,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-pi-codex-native.test.sh": {
+      "family": "live-harness-optin",
+      "weight_ms": 838,
+      "lint_weight_ms": 716,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-pi-primary-live-e2e.test.sh": {
+      "family": "live-harness-optin",
+      "weight_ms": 949,
+      "lint_weight_ms": 1069,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-pi-primary-types.test.sh": {
+      "family": "pure-contract-unit",
+      "weight_ms": 4512,
+      "lint_weight_ms": 165,
+      "proven_isolated": true,
+      "portable_parallel_sublane": 1,
+      "extra_triggers": [
+        ".pi/extensions/fm-branch-supervision.ts",
+        ".pi/extensions/lib/fm-async-exec.ts",
+        ".pi/extensions/lib/fm-branch-dispatch.ts",
+        ".pi/extensions/lib/fm-native-contract.ts",
+        ".pi/extensions/lib/fm-watch-lifecycle.ts",
+        ".pi/extensions/lib/fm-operational-input.ts",
+        ".claude/mods/firstmate-calm/**",
+        ".pi/extensions/lib/fm-calm-working-ship.ts",
+        ".pi/extensions/lib/fm-calm-working-ship-sprite.ts"
+      ]
+    },
+    "tests/fm-pi-seeded-home-trust-live-e2e.test.sh": {
+      "family": "live-harness-optin",
+      "weight_ms": 2112,
+      "lint_weight_ms": 818,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-pi-watch-extension.test.sh": {
+      "family": "watcher-wake-lock",
+      "weight_ms": 126793,
+      "lint_weight_ms": 2420,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "tests/watch-lifecycle-expiry.mjs",
+        ".pi/extensions/fm-branch-supervision.ts",
+        ".pi/extensions/lib/fm-async-exec.ts",
+        ".pi/extensions/lib/fm-branch-dispatch.ts",
+        ".pi/extensions/lib/fm-native-contract.ts",
+        ".pi/extensions/lib/fm-watch-lifecycle.ts",
+        ".pi/extensions/lib/fm-operational-input.ts"
+      ]
+    },
+    "tests/fm-pi-watch-loader-live.test.sh": {
+      "family": "live-harness-optin",
+      "weight_ms": 1032,
+      "lint_weight_ms": 717,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "tests/fm-pi-watch-loader-live.test.mjs"
+      ]
+    },
+    "tests/fm-pi-windows-shell-invocation.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 5121,
+      "lint_weight_ms": 716,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        ".pi/extensions/lib/fm-operational-input.ts",
+        "bin/fm-sessionstart-run.sh",
+        ".claude/settings.json",
+        ".codex/hooks.json",
+        ".pi/extensions/fm-primary-turnend-guard.ts"
+      ]
+    },
+    "tests/fm-pipeline-spend.test.sh": {
+      "family": "pr-forge",
+      "weight_ms": 2366,
+      "lint_weight_ms": 968,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-pr-check-security.test.sh": {
+      "family": "pr-forge",
+      "weight_ms": 681933,
+      "lint_weight_ms": 13798,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-pr-close-items.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 712024,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-pr-merge-checks.test.sh": {
+      "family": "pr-forge",
+      "weight_ms": 647030,
+      "lint_weight_ms": 1280,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-pr-merge-forges.test.sh": {
+      "family": "pr-forge",
+      "weight_ms": 288740,
+      "lint_weight_ms": 1250,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-pr-merge.test.sh": {
+      "family": "pr-forge",
+      "weight_ms": 401410,
+      "lint_weight_ms": 1250,
+      "proven_isolated": true,
+      "portable_parallel_sublane": 1,
+      "extra_triggers": []
+    },
+    "tests/fm-pr-ready-reconcile.test.sh": {
+      "family": "pr-forge",
+      "weight_ms": 81778,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-pr-reviewers.test.sh": {
+      "family": "pr-forge",
+      "weight_ms": 510,
+      "lint_weight_ms": 767,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-pr-state-live-e2e.test.sh": {
+      "family": "live-harness-optin",
+      "weight_ms": 926,
+      "lint_weight_ms": 716,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-pr-state.test.sh": {
+      "family": "pr-forge",
+      "weight_ms": 876,
+      "lint_weight_ms": 869,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-proc-budget.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 44937,
+      "lint_weight_ms": 1067,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-proc-guard.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 17724,
+      "lint_weight_ms": 1018,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm-proc-guard.*",
+        "bin/fm-procevent-proc.sh",
+        "tests/fm-proc-guard.behavior.test.py"
+      ]
+    },
+    "tests/fm-procevent-proc.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 22170,
+      "lint_weight_ms": 969,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm-proc-guard.*",
+        "bin/fm-procevent-proc.sh",
+        "tests/fm-proc-guard.behavior.test.py"
+      ]
+    },
+    "tests/fm-procevent-quota.test.sh": {
+      "family": "standalone",
+      "weight_ms": 20014,
+      "lint_weight_ms": 416,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm-quota-axi-lib.sh",
+        "bin/fm-procevent-quota.sh",
+        "bin/fm-timeout-lib.sh"
+      ]
+    },
+    "tests/fm-procevent-runner-backlog.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 36824,
+      "lint_weight_ms": 1067,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-procevent-runner-custody.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 44857,
+      "lint_weight_ms": 969,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-procevent-when.test.sh": {
+      "family": "standalone",
+      "weight_ms": 28444,
+      "lint_weight_ms": 3472,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm-procevent.sh",
+        "bin/fm-procevent-lib.sh",
+        "bin/fm-procevent-extension-capture.pl"
+      ]
+    },
+    "tests/fm-procevent.test.sh": {
+      "family": "standalone",
+      "weight_ms": 839212,
+      "lint_weight_ms": 58841,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm-procevent.sh",
+        "bin/fm-procevent-lib.sh",
+        "bin/fm-procevent-extension-capture.pl"
+      ]
+    },
+    "tests/fm-project-capacity.test.sh": {
+      "family": "backend-dispatch",
+      "weight_ms": 311981,
+      "lint_weight_ms": 1318,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-project-mode.test.sh": {
+      "family": "pure-contract-unit",
+      "weight_ms": 693,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-project-origin.test.sh": {
+      "family": "standalone",
+      "weight_ms": 738,
+      "lint_weight_ms": 816,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-public-followup.test.sh": {
+      "family": "standalone",
+      "weight_ms": 556222,
+      "lint_weight_ms": 22319,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-quota-array-dispatch-live-e2e.test.sh": {
+      "family": "live-harness-optin",
+      "weight_ms": 645,
+      "lint_weight_ms": 768,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-quota-choose.test.sh": {
+      "family": "standalone",
+      "weight_ms": 4042,
+      "lint_weight_ms": 515,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm-dispatch-capacity*",
+        "bin/fm-quota-axi-lib.sh",
+        "bin/fm-quota-choose.sh",
+        "bin/fm-control-lib.sh"
+      ]
+    },
+    "tests/fm-record-paths-scan.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 57896,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-remote-backlog-handoff.test.sh": {
+      "family": "secondmate",
+      "weight_ms": 143271,
+      "lint_weight_ms": 1518,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-remote-delta-read.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 6310,
+      "lint_weight_ms": 916,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-remote-doctor.test.sh": {
+      "family": "secondmate",
+      "weight_ms": 45850,
+      "lint_weight_ms": 1819,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-remote-entrypoint.test.sh": {
+      "family": "standalone",
+      "weight_ms": 659,
+      "lint_weight_ms": 767,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-remote-herdr-guard.test.sh": {
+      "family": "secondmate",
+      "weight_ms": 37888,
+      "lint_weight_ms": 1370,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-remote-job-claim-reap.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 3991,
+      "lint_weight_ms": 4826,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-remote-job-claim-retention.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 512,
+      "lint_weight_ms": 2620,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-remote-job-launchagent.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 64228,
+      "lint_weight_ms": 3123,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-remote-job-orphan-reap.test.sh": {
+      "family": "secondmate",
+      "weight_ms": 3600,
+      "lint_weight_ms": 869,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-remote-job.test.sh": {
+      "family": "secondmate",
+      "weight_ms": 131883,
+      "lint_weight_ms": 11845,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-remote-reply.test.sh": {
+      "family": "secondmate",
+      "weight_ms": 271950,
+      "lint_weight_ms": 36703,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm-procevent.sh",
+        "bin/fm-procevent-lib.sh",
+        "bin/fm-procevent-extension-capture.pl"
+      ]
+    },
+    "tests/fm-remote-secondmate-lifecycle-e2e.test.sh": {
+      "family": "secondmate",
+      "weight_ms": 420850,
+      "lint_weight_ms": 5327,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-remote-secondmate-parent-binding.test.sh": {
+      "family": "standalone",
+      "weight_ms": 102319,
+      "lint_weight_ms": 3073,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-remote-secondmate-relaunch.test.sh": {
+      "family": "secondmate",
+      "weight_ms": 141750,
+      "lint_weight_ms": 3673,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-remote-secondmate-stay-live-e2e.test.sh": {
+      "family": "live-harness-optin",
+      "weight_ms": 386,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-remote-secondmate-trace-context.test.sh": {
+      "family": "secondmate",
+      "weight_ms": 639048,
+      "lint_weight_ms": 968,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-remote-transport-lanes.test.sh": {
+      "family": "secondmate",
+      "weight_ms": 74609,
+      "lint_weight_ms": 3472,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-retired-jev-belay-stop.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 5359,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-retired-jev-channel-consistency.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 676,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-retired-jev-omp-result-screen.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 642,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-retired-jev-posttool-advisory.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 891,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-retired-jev-producer-field-exclusion.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 509,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-retired-jev-result-size-refusal.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 524,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-retired-jev-shell-model-gate.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 1139,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-retired-jev-shell-outage-admissions.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 1962,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-retired-jev-shell-outage-deny.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 2474,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-retired-jev-trusted-read.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 509,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-retired-jev-write-credential-noul.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 1558,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-retired-jev-write-judgment-unavailable.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 1233,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-retired-jev-write-remainder-shapes.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 1443,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-retired-jev-write-secrets-kind.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 1108,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-retired-persistent-cd-guard.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 3705,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-retired-spawn-brief-out-of-scope.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 10690,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-review-agent-select.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 7599,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm-dispatch-capacity*",
+        "bin/fm-quota-axi-lib.sh",
+        "bin/fm-review-agent-select.sh",
+        "bin/fm-model-index.sh"
+      ]
+    },
+    "tests/fm-review-diff.test.sh": {
+      "family": "pr-forge",
+      "weight_ms": 14668,
+      "lint_weight_ms": 869,
+      "proven_isolated": true,
+      "portable_parallel_sublane": 2,
+      "extra_triggers": []
+    },
+    "tests/fm-review-record-calibrated.test.sh": {
+      "family": "pr-forge",
+      "weight_ms": 46338,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-review-record.test.sh": {
+      "family": "pr-forge",
+      "weight_ms": 28169,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-rovo-harness.test.sh": {
+      "family": "pure-contract-unit",
+      "weight_ms": 28888,
+      "lint_weight_ms": 9038,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-rovo-signals-live-e2e.test.sh": {
+      "family": "live-harness-optin",
+      "weight_ms": 1068,
+      "lint_weight_ms": 1520,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-scratch-leaks.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 17953,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-scratch-legacy-reap.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 1289,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-secondmate-busy-contract-live-e2e.test.sh": {
+      "family": "live-harness-optin",
+      "weight_ms": 6919,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-secondmate-harness.test.sh": {
+      "family": "secondmate",
+      "weight_ms": 208690,
+      "lint_weight_ms": 3473,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-secondmate-lifecycle-e2e.test.sh": {
+      "family": "secondmate",
+      "weight_ms": 13970,
+      "lint_weight_ms": 1068,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-secondmate-liveness.test.sh": {
+      "family": "secondmate",
+      "weight_ms": 71132,
+      "lint_weight_ms": 1568,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-secondmate-reconcile.test.sh": {
+      "family": "secondmate",
+      "weight_ms": 55215,
+      "lint_weight_ms": 1819,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-secondmate-restart.test.sh": {
+      "family": "secondmate",
+      "weight_ms": 90141,
+      "lint_weight_ms": 2420,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-secondmate-safety.test.sh": {
+      "family": "secondmate",
+      "weight_ms": 107791,
+      "lint_weight_ms": 13245,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-secondmate-sync.test.sh": {
+      "family": "secondmate",
+      "weight_ms": 77241,
+      "lint_weight_ms": 3024,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-self-repo-role.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 22708,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-send-agy-confirm.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 6395,
+      "lint_weight_ms": 768,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-send-inbox-doorbell-live-e2e.test.sh": {
+      "family": "live-harness-optin",
+      "weight_ms": 1029,
+      "lint_weight_ms": 917,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-send-inbox.test.sh": {
+      "family": "backend-dispatch",
+      "weight_ms": 55020,
+      "lint_weight_ms": 1217,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-send-popup-settle.test.sh": {
+      "family": "pure-contract-unit",
+      "weight_ms": 16150,
+      "lint_weight_ms": 766,
+      "proven_isolated": true,
+      "portable_parallel_sublane": 2,
+      "extra_triggers": []
+    },
+    "tests/fm-send-remote-delivery.test.sh": {
+      "family": "standalone",
+      "weight_ms": 47679,
+      "lint_weight_ms": 24769,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-send-resolve-key.test.sh": {
+      "family": "backend-dispatch",
+      "weight_ms": 76360,
+      "lint_weight_ms": 1670,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-send-secondmate-marker-herdr-e2e.test.sh": {
+      "family": "live-harness-optin",
+      "weight_ms": 1116,
+      "lint_weight_ms": 818,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-send-secondmate-marker.test.sh": {
+      "family": "secondmate",
+      "weight_ms": 9717,
+      "lint_weight_ms": 919,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-send-settle.test.sh": {
+      "family": "pure-contract-unit",
+      "weight_ms": 4688,
+      "lint_weight_ms": 817,
+      "proven_isolated": true,
+      "portable_parallel_sublane": 2,
+      "extra_triggers": []
+    },
+    "tests/fm-send-strict.test.sh": {
+      "family": "backend-dispatch",
+      "weight_ms": 10759,
+      "lint_weight_ms": 917,
+      "proven_isolated": true,
+      "portable_parallel_sublane": 1,
+      "extra_triggers": [
+        "docs/guards/registry.json"
+      ]
+    },
+    "tests/fm-session-end-relaunch.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 27616,
+      "lint_weight_ms": 2070,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm-dispatch-capacity*"
+      ]
+    },
+    "tests/fm-session-launch-policy-inherit.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 22146,
+      "lint_weight_ms": 3073,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-session-launch-policy-receipt.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 3629,
+      "lint_weight_ms": 11692,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-session-launch-policy.test.sh": {
+      "family": "backend-dispatch",
+      "weight_ms": 375424,
+      "lint_weight_ms": 2471,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-session-lock-ancestry.test.sh": {
+      "family": "watcher-wake-lock",
+      "weight_ms": 26189,
+      "lint_weight_ms": 1468,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-session-start.test.sh": {
+      "family": "session-bootstrap",
+      "weight_ms": 418507,
+      "lint_weight_ms": 4278,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-sessionstart-hook-live-e2e.test.sh": {
+      "family": "live-harness-optin",
+      "weight_ms": 941,
+      "lint_weight_ms": 1119,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-sessionstart-instruction-refresh-live-e2e.test.sh": {
+      "family": "live-harness-optin",
+      "weight_ms": 954,
+      "lint_weight_ms": 869,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-sessionstart-nudge.test.sh": {
+      "family": "session-bootstrap",
+      "weight_ms": 89989,
+      "lint_weight_ms": 1270,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        ".pi/extensions/lib/fm-operational-input.ts"
+      ]
+    },
+    "tests/fm-shared-captain-inheritance.test.sh": {
+      "family": "secondmate",
+      "weight_ms": 12478,
+      "lint_weight_ms": 1269,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-skill-pick.test.sh": {
+      "family": "standalone",
+      "weight_ms": 151292,
+      "lint_weight_ms": 2724,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm-typesafe-lib.sh",
+        "bin/fm-skill-pick.sh",
+        "bin/fm-skill-pick.mjs",
+        ".agents/skills/hyper-jev/templates/starter/src/core/*.ts",
+        "bin/fm-env-lib.sh",
+        "bin/fm-spawn.sh"
+      ]
+    },
+    "tests/fm-slack-deadline.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 106312,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm-slack*",
+        "bin/fm_slack*.py"
+      ]
+    },
+    "tests/fm-slack-intake-unchanged.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 3747,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm-slack*",
+        "bin/fm_slack*.py"
+      ]
+    },
+    "tests/fm-slack-reply.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 280550,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm-slack*",
+        "bin/fm_slack*.py"
+      ]
+    },
+    "tests/fm-slack-secret-scan.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 26383,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm-slack*",
+        "bin/fm_slack*.py"
+      ]
+    },
+    "tests/fm-slack-watch-edge.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 275310,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm-slack*",
+        "bin/fm_slack*.py"
+      ]
+    },
+    "tests/fm-slack-watch-intake.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 38992,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm-slack*",
+        "bin/fm_slack*.py"
+      ]
+    },
+    "tests/fm-slack-watch.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 508580,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm-slack*",
+        "bin/fm_slack*.py"
+      ]
+    },
+    "tests/fm-slot-adopt.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 6973,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-spawn-acquisition-cleanup.test.sh": {
+      "family": "backend-dispatch",
+      "weight_ms": 663681,
+      "lint_weight_ms": 71683,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-spawn-acquisition-herdr-e2e.test.sh": {
+      "family": "real-herdr-gated",
+      "weight_ms": 632425,
+      "lint_weight_ms": 114,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-spawn-acquisition-herdr-on-e2e.test.sh": {
+      "family": "real-herdr-gated",
+      "weight_ms": 655671,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-spawn-acquisition-real-treehouse.test.sh": {
+      "family": "real-treehouse",
+      "weight_ms": 15000,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-spawn-batch.test.sh": {
+      "family": "backend-dispatch",
+      "weight_ms": 8416,
+      "lint_weight_ms": 818,
+      "proven_isolated": true,
+      "portable_parallel_sublane": 2,
+      "extra_triggers": []
+    },
+    "tests/fm-spawn-claude-api-key-guard.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 113354,
+      "lint_weight_ms": 1370,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-spawn-claude-start-confirm.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 71371,
+      "lint_weight_ms": 1067,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-spawn-compact-adviser-disable-remote.test.sh": {
+      "family": "backend-dispatch",
+      "weight_ms": 482668,
+      "lint_weight_ms": 917,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-spawn-compact-adviser-disable.test.sh": {
+      "family": "backend-dispatch",
+      "weight_ms": 254301,
+      "lint_weight_ms": 1571,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-spawn-dispatch-profile.test.sh": {
+      "family": "backend-dispatch",
+      "weight_ms": 549466,
+      "lint_weight_ms": 3923,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm-model-index.sh"
+      ]
+    },
+    "tests/fm-spawn-git-hook-carrier.test.sh": {
+      "family": "backend-dispatch",
+      "weight_ms": 155192,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-spawn-herdr-launch-shell.test.sh": {
+      "family": "backend-dispatch",
+      "weight_ms": 24047,
+      "lint_weight_ms": 1068,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-spawn-model-pin.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 67970,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-spawn-orca-worktree.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 9086,
+      "lint_weight_ms": 969,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-spawn-pool-base-freshen.test.sh": {
+      "family": "standalone",
+      "weight_ms": 546702,
+      "lint_weight_ms": 1818,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-spawn-real-treehouse.test.sh": {
+      "family": "real-treehouse",
+      "weight_ms": 57000,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-spawn-retained-copy.test.sh": {
+      "family": "backend-dispatch",
+      "weight_ms": 41760,
+      "lint_weight_ms": 17409,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-spawn-slot-move.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 76098,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-spawn-worktree-settle.test.sh": {
+      "family": "backend-dispatch",
+      "weight_ms": 40626,
+      "lint_weight_ms": 1017,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-startup-growth-check.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 5890,
+      "lint_weight_ms": 3375,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-startup-memory-budget.test.sh": {
+      "family": "secondmate",
+      "weight_ms": 14271,
+      "lint_weight_ms": 969,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-startup-network.test.sh": {
+      "family": "session-bootstrap",
+      "weight_ms": 214743,
+      "lint_weight_ms": 1720,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-stat-shadowing.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 645,
+      "lint_weight_ms": 68234,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm-status-record-lib.sh",
+        "bin/fm-status-decision-lib.sh",
+        "bin/fm-status-event-lib.sh",
+        "bin/fm-status-wake-lib.sh",
+        "bin/fm-status-io-lib.sh",
+        "bin/fm-file-identity-lib.sh",
+        "bin/fm-utc-lib.sh",
+        "bin/fm-status-cap-lib.sh",
+        "bin/fm-status-cap-guard.sh",
+        "bin/fm-status-append.sh"
+      ]
+    },
+    "tests/fm-status-runaway-guard.test.sh": {
+      "family": "watcher-wake-lock",
+      "weight_ms": 297974,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-stow-cascade.test.sh": {
+      "family": "secondmate",
+      "weight_ms": 5025,
+      "lint_weight_ms": 1019,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-supervision-events.test.sh": {
+      "family": "watcher-wake-lock",
+      "weight_ms": 23344,
+      "lint_weight_ms": 1217,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm-launch-proof-lib.sh",
+        "bin/fm-reboot-recover.sh"
+      ]
+    },
+    "tests/fm-supervision-fork-budget.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 15202,
+      "lint_weight_ms": 867,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-supervision-host-attended-live-e2e.test.sh": {
+      "family": "live-harness-optin",
+      "weight_ms": 1054,
+      "lint_weight_ms": 6430,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-supervision-host-hook.test.sh": {
+      "family": "afk",
+      "weight_ms": 150358,
+      "lint_weight_ms": 1720,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        ".pi/extensions/fm-branch-supervision.ts",
+        ".pi/extensions/lib/fm-async-exec.ts",
+        ".pi/extensions/lib/fm-branch-dispatch.ts",
+        ".pi/extensions/lib/fm-native-contract.ts"
+      ]
+    },
+    "tests/fm-supervision-host-live-e2e.test.sh": {
+      "family": "live-harness-optin",
+      "weight_ms": 657,
+      "lint_weight_ms": 867,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-supervision-host.test.sh": {
+      "family": "afk",
+      "weight_ms": 503482,
+      "lint_weight_ms": 3825,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        ".pi/extensions/fm-branch-supervision.ts",
+        ".pi/extensions/lib/fm-async-exec.ts",
+        ".pi/extensions/lib/fm-branch-dispatch.ts",
+        ".pi/extensions/lib/fm-native-contract.ts"
+      ]
+    },
+    "tests/fm-supervision-instructions.test.sh": {
+      "family": "pure-contract-unit",
+      "weight_ms": 2911,
+      "lint_weight_ms": 1067,
+      "proven_isolated": true,
+      "portable_parallel_sublane": 1,
+      "extra_triggers": []
+    },
+    "tests/fm-tangle-guard.test.sh": {
+      "family": "session-bootstrap",
+      "weight_ms": 11885,
+      "lint_weight_ms": 1118,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-task-delivery-dod.test.sh": {
+      "family": "pure-contract-unit",
+      "weight_ms": null,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-task-delivery.test.sh": {
+      "family": "pure-contract-unit",
+      "weight_ms": 162129,
+      "lint_weight_ms": 2372,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-task-docker-live-e2e.test.sh": {
+      "family": "live-harness-optin",
+      "weight_ms": 5875,
+      "lint_weight_ms": 1570,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-task-inbox-dedup.test.sh": {
+      "family": "watcher-wake-lock",
+      "weight_ms": 15000,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-task-inbox.test.sh": {
+      "family": "watcher-wake-lock",
+      "weight_ms": 132214,
+      "lint_weight_ms": 2322,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm-composer-lib.sh"
+      ]
+    },
+    "tests/fm-tasks-axi.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 115439,
+      "lint_weight_ms": 2121,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-teamclaude-launch-live-e2e.test.sh": {
+      "family": "live-harness-optin",
+      "weight_ms": 842,
+      "lint_weight_ms": 718,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-teamclaude-launch.test.sh": {
+      "family": "backend-dispatch",
+      "weight_ms": 13467,
+      "lint_weight_ms": 1119,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-teardown-bundle-sweep.test.sh": {
+      "family": "pr-forge",
+      "weight_ms": 210000,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-teardown-bundle.test.sh": {
+      "family": "pr-forge",
+      "weight_ms": 275000,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-teardown-by-path-audit.test.sh": {
+      "family": "pr-forge",
+      "weight_ms": 120000,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-teardown-by-path-edge.test.sh": {
+      "family": "pr-forge",
+      "weight_ms": 120000,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-teardown-by-path.test.sh": {
+      "family": "pr-forge",
+      "weight_ms": 120000,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-teardown-cleanup.test.sh": {
+      "family": "pr-forge",
+      "weight_ms": 218993,
+      "lint_weight_ms": 4219,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-teardown-closeout.test.sh": {
+      "family": "pr-forge",
+      "weight_ms": 410000,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-teardown-copy-closeout.test.sh": {
+      "family": "pr-forge",
+      "weight_ms": 60000,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-teardown-docker.test.sh": {
+      "family": "pr-forge",
+      "weight_ms": 300597,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-teardown-endpoint-safety.test.sh": {
+      "family": "backend-dispatch",
+      "weight_ms": 73620,
+      "lint_weight_ms": 2321,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-teardown-kept-e2e.test.sh": {
+      "family": "pr-forge",
+      "weight_ms": 481000,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-teardown-kept-helper.test.sh": {
+      "family": "pr-forge",
+      "weight_ms": 497000,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-teardown-locks.test.sh": {
+      "family": "pr-forge",
+      "weight_ms": 336000,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-teardown-pipeline.test.sh": {
+      "family": "pr-forge",
+      "weight_ms": 341000,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-teardown-pool-nested.test.sh": {
+      "family": "pr-forge",
+      "weight_ms": 566910,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-teardown-pool-ownership.test.sh": {
+      "family": "unclassified",
+      "weight_ms": null,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-teardown-pool-pending.test.sh": {
+      "family": "pr-forge",
+      "weight_ms": 245000,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-teardown-pool-real-treehouse.test.sh": {
+      "family": "real-treehouse",
+      "weight_ms": 3000,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-teardown-pool-rerun.test.sh": {
+      "family": "pr-forge",
+      "weight_ms": 236000,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-teardown-pool.test.sh": {
+      "family": "pr-forge",
+      "weight_ms": 358000,
+      "lint_weight_ms": 2043,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-teardown-real-treehouse.test.sh": {
+      "family": "pr-forge",
+      "weight_ms": 708,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-teardown-reaper-ownership.test.sh": {
+      "family": "unclassified",
+      "weight_ms": null,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-teardown-reaper-refusals.test.sh": {
+      "family": "unclassified",
+      "weight_ms": null,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-teardown-retained.test.sh": {
+      "family": "pr-forge",
+      "weight_ms": 394731,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-teardown-scan-bounds.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 229251,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-teardown.test.sh": {
+      "family": "pr-forge",
+      "weight_ms": 291000,
+      "lint_weight_ms": 1830,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-test-fixture-cleanup.test.sh": {
+      "family": "standalone",
+      "weight_ms": 9492,
+      "lint_weight_ms": 819,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-test-fixtures.test.sh": {
+      "family": "standalone",
+      "weight_ms": 33117,
+      "lint_weight_ms": 1270,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm-test-run.sh",
+        "bin/fm_test_scheduler.py"
+      ]
+    },
+    "tests/fm-test-isolation-proof.test.sh": {
+      "family": "pure-contract-unit",
+      "weight_ms": 5234,
+      "lint_weight_ms": 917,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-test-reap-orphans.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 21473,
+      "lint_weight_ms": 1569,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-test-run-moved-treehouse.test.sh": {
+      "family": "pure-contract-unit",
+      "weight_ms": 15000,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm-duration.py",
+        "bin/fm-duration-lib.sh",
+        "bin/fm-duration-existing-limits.tsv",
+        "bin/fm_cpu_semaphore.py",
+        "bin/fm_pipeline_admission.py"
+      ]
+    },
+    "tests/fm-test-run.test.sh": {
+      "family": "pure-contract-unit",
+      "weight_ms": 925194,
+      "lint_weight_ms": 3424,
+      "proven_isolated": true,
+      "portable_parallel_sublane": 1,
+      "extra_triggers": [
+        "bin/fm-duration.py",
+        "bin/fm-duration-lib.sh",
+        "bin/fm-duration-existing-limits.tsv",
+        "bin/fm_cpu_semaphore.py",
+        "bin/fm_pipeline_admission.py"
+      ]
+    },
+    "tests/fm-test-size-guard.test.sh": {
+      "family": "pure-contract-unit",
+      "weight_ms": 718,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm-test-size-guard.sh",
+        "docs/guards/test-file-line-budget.tsv"
+      ]
+    },
+    "tests/fm-test-sweep.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 16384,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-test-wait-until.test.sh": {
+      "family": "pure-contract-unit",
+      "weight_ms": 28019,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm-duration.py",
+        "bin/fm-duration-lib.sh",
+        "bin/fm-duration-existing-limits.tsv",
+        "bin/fm_cpu_semaphore.py",
+        "bin/fm_pipeline_admission.py"
+      ]
+    },
+    "tests/fm-tier1-reap.test.sh": {
+      "family": "unclassified",
+      "weight_ms": null,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm-tier1-reap.sh"
+      ]
+    },
+    "tests/fm-timeout-lib.test.sh": {
+      "family": "pure-contract-unit",
+      "weight_ms": 33223,
+      "lint_weight_ms": 4425,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm-duration.py",
+        "bin/fm-duration-lib.sh",
+        "bin/fm-duration-existing-limits.tsv",
+        "bin/fm_cpu_semaphore.py",
+        "bin/fm_pipeline_admission.py"
+      ]
+    },
+    "tests/fm-tmux-agent-liveness.test.sh": {
+      "family": "backend-dispatch",
+      "weight_ms": 3587,
+      "lint_weight_ms": 6178,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-tmux-submit-busy.test.sh": {
+      "family": "pure-contract-unit",
+      "weight_ms": 14620,
+      "lint_weight_ms": 9088,
+      "proven_isolated": true,
+      "portable_parallel_sublane": 2,
+      "extra_triggers": []
+    },
+    "tests/fm-tool-update-check.test.sh": {
+      "family": "watcher-wake-lock",
+      "weight_ms": 34509,
+      "lint_weight_ms": 1669,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-trace-context-lib.test.sh": {
+      "family": "pure-contract-unit",
+      "weight_ms": 1123,
+      "lint_weight_ms": 916,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-trace-context-spawn.test.sh": {
+      "family": "backend-dispatch",
+      "weight_ms": 125678,
+      "lint_weight_ms": 1270,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-transition-lib.test.sh": {
+      "family": "pure-contract-unit",
+      "weight_ms": 1172,
+      "lint_weight_ms": 716,
+      "proven_isolated": true,
+      "portable_parallel_sublane": 2,
+      "extra_triggers": []
+    },
+    "tests/fm-turnend-ask.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 8500,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-turnend-foreign-owner-arm-fix.test.sh": {
+      "family": "watcher-wake-lock",
+      "weight_ms": 8070,
+      "lint_weight_ms": 116,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-turnend-guard.test.sh": {
+      "family": "watcher-wake-lock",
+      "weight_ms": 96183,
+      "lint_weight_ms": 3224,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        ".pi/extensions/lib/fm-operational-input.ts"
+      ]
+    },
+    "tests/fm-typesafe-health.test.sh": {
+      "family": "standalone",
+      "weight_ms": 7272,
+      "lint_weight_ms": 1500,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm-typesafe-lib.sh",
+        "bin/fm-typesafe-health.sh"
+      ]
+    },
+    "tests/fm-typesafe-key-source.test.sh": {
+      "family": "standalone",
+      "weight_ms": 2189,
+      "lint_weight_ms": 1068,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm-typesafe-lib.sh"
+      ]
+    },
+    "tests/fm-update.test.sh": {
+      "family": "session-bootstrap",
+      "weight_ms": 13942,
+      "lint_weight_ms": 1119,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-vendor-auth-probe.test.sh": {
+      "family": "pure-contract-unit",
+      "weight_ms": 45036,
+      "lint_weight_ms": 967,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-voice-relay.test.sh": {
+      "family": "standalone",
+      "weight_ms": 29850,
+      "lint_weight_ms": 1820,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-wake-daemon-lifecycle-e2e.test.sh": {
+      "family": "watcher-wake-lock",
+      "weight_ms": 10354,
+      "lint_weight_ms": 1019,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-wake-drain-open-decisions-cursor.test.sh": {
+      "family": "standalone",
+      "weight_ms": 127683,
+      "lint_weight_ms": 1620,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-wake-drain-open-decisions.test.sh": {
+      "family": "standalone",
+      "weight_ms": 7157,
+      "lint_weight_ms": 1019,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-wake-drain-outcome-backstop.test.sh": {
+      "family": "standalone",
+      "weight_ms": 27444,
+      "lint_weight_ms": 1369,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-wake-drain-unread-status.test.sh": {
+      "family": "watcher-wake-lock",
+      "weight_ms": 62916,
+      "lint_weight_ms": 19612,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-wake-queue.test.sh": {
+      "family": "watcher-wake-lock",
+      "weight_ms": 360070,
+      "lint_weight_ms": 5478,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm-slack*",
+        "bin/fm_slack*.py",
+        ".pi/extensions/fm-branch-supervision.ts",
+        ".pi/extensions/lib/fm-async-exec.ts",
+        ".pi/extensions/lib/fm-branch-dispatch.ts",
+        ".pi/extensions/lib/fm-native-contract.ts",
+        "bin/fm-composer-lib.sh"
+      ]
+    },
+    "tests/fm-watch-arm.test.sh": {
+      "family": "watcher-wake-lock",
+      "weight_ms": 203266,
+      "lint_weight_ms": 2822,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-watch-checkpoint.test.sh": {
+      "family": "watcher-wake-lock",
+      "weight_ms": 48569,
+      "lint_weight_ms": 1017,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-watch-github-accounting.test.sh": {
+      "family": "watcher-wake-lock",
+      "weight_ms": 56944,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm-github-accounting.py",
+        "tests/fm-github-accounting.behavior.test.py"
+      ]
+    },
+    "tests/fm-watch-idle-reap.test.sh": {
+      "family": "watcher-wake-lock",
+      "weight_ms": 205827,
+      "lint_weight_ms": 1269,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-watch-open-loops.test.sh": {
+      "family": "watcher-wake-lock",
+      "weight_ms": 1022987,
+      "lint_weight_ms": 1969,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm-open-loops.sh",
+        "bin/fm_open_loops.py"
+      ]
+    },
+    "tests/fm-watch-recovery-loop.test.sh": {
+      "family": "watcher-wake-lock",
+      "weight_ms": 60440,
+      "lint_weight_ms": 1067,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        ".pi/extensions/fm-branch-supervision.ts",
+        ".pi/extensions/lib/fm-async-exec.ts",
+        ".pi/extensions/lib/fm-branch-dispatch.ts",
+        ".pi/extensions/lib/fm-native-contract.ts",
+        ".pi/extensions/lib/fm-watch-lifecycle.ts",
+        ".pi/extensions/lib/fm-operational-input.ts"
+      ]
+    },
+    "tests/fm-watch-triage-waits-away.test.sh": {
+      "family": "watcher-wake-lock",
+      "weight_ms": 106147,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-watch-triage-waits-declared.test.sh": {
+      "family": "watcher-wake-lock",
+      "weight_ms": 581000,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-watch-triage-waits-pauses.test.sh": {
+      "family": "watcher-wake-lock",
+      "weight_ms": 158943,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-watch-triage-waits-wedge.test.sh": {
+      "family": "watcher-wake-lock",
+      "weight_ms": 654000,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-watch-triage-waits.test.sh": {
+      "family": "watcher-wake-lock",
+      "weight_ms": 377990,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-watch-triage.test.sh": {
+      "family": "watcher-wake-lock",
+      "weight_ms": 663463,
+      "lint_weight_ms": 11895,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-watch-typesafe-health.test.sh": {
+      "family": "watcher-wake-lock",
+      "weight_ms": 33015,
+      "lint_weight_ms": 1200,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm-typesafe-health.sh"
+      ]
+    },
+    "tests/fm-watchdog-check.test.sh": {
+      "family": "watcher-wake-lock",
+      "weight_ms": 50335,
+      "lint_weight_ms": 1217,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-watcher-lock.test.sh": {
+      "family": "watcher-wake-lock",
+      "weight_ms": 261153,
+      "lint_weight_ms": 2773,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-work-progress.test.sh": {
+      "family": "watcher-wake-lock",
+      "weight_ms": 178899,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-worker-account-live-e2e.test.sh": {
+      "family": "live-harness-optin",
+      "weight_ms": 3501,
+      "lint_weight_ms": 1220,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-worker-account.test.sh": {
+      "family": "backend-dispatch",
+      "weight_ms": 231490,
+      "lint_weight_ms": 1668,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm-model-index.sh"
+      ]
+    },
+    "tests/fm-write-confinement.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 970,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-x-mode.test.sh": {
+      "family": "pr-forge",
+      "weight_ms": 54608,
+      "lint_weight_ms": 4825,
+      "proven_isolated": true,
+      "portable_parallel_sublane": 2,
+      "extra_triggers": []
+    }
+  },
+  "lint_weights": {
+    "bin/backends/cmux.sh": 3524,
+    "bin/backends/herdr.sh": 15753,
+    "bin/backends/orca.sh": 3322,
+    "bin/backends/tmux.sh": 5429,
+    "bin/backends/zellij.sh": 3623,
+    "bin/fm-afk-contract.sh": 583,
+    "bin/fm-afk-launch.sh": 11442,
+    "bin/fm-afk-return.sh": 22823,
+    "bin/fm-afk-start.sh": 7882,
+    "bin/fm-agent-process-lib.sh": 565,
+    "bin/fm-agy-trust.sh": 216,
+    "bin/fm-api-key-guard-lib.sh": 165,
+    "bin/fm-arm-pretool-check.sh": 217,
+    "bin/fm-backend-hometag-lib.sh": 167,
+    "bin/fm-backend.sh": 767,
+    "bin/fm-backlog-handoff.sh": 54793,
+    "bin/fm-backlog-receive.sh": 7935,
+    "bin/fm-backlog-transition-lib.sh": 3425,
+    "bin/fm-bearings-board.sh": 365,
+    "bin/fm-bearings-snapshot.sh": 618,
+    "bin/fm-bootstrap.sh": 34845,
+    "bin/fm-branch-outcome.sh": 16653,
+    "bin/fm-branch-prompt.sh": 114,
+    "bin/fm-branch-report.sh": 8034,
+    "bin/fm-brief-heading-lib.sh": 117,
+    "bin/fm-brief.sh": 21315,
+    "bin/fm-busy-event.sh": 918,
+    "bin/fm-busy-lib.sh": 668,
+    "bin/fm-captain-hold.sh": 24125,
+    "bin/fm-check-lib.sh": 217,
+    "bin/fm-check-register.sh": 2121,
+    "bin/fm-check-unregister.sh": 2020,
+    "bin/fm-classify-lib.sh": 7084,
+    "bin/fm-claude-launcher-lib.sh": 165,
+    "bin/fm-claude-memory-lib.sh": 167,
+    "bin/fm-claude-stop-autoarm.sh": 8586,
+    "bin/fm-claude-trust.sh": 467,
+    "bin/fm-compact-adviser-lib.sh": 115,
+    "bin/fm-composer-lib.sh": 2823,
+    "bin/fm-config-inherit-lib.sh": 1820,
+    "bin/fm-config-push.sh": 12094,
+    "bin/fm-contributions.sh": 11089,
+    "bin/fm-control-lib.sh": 365,
+    "bin/fm-control-worktree-lib.sh": 417,
+    "bin/fm-control.sh": 39808,
+    "bin/fm-cpu-pass.sh": 167,
+    "bin/fm-crew-state.sh": 30829,
+    "bin/fm-cursor-lib.sh": 215,
+    "bin/fm-decision-hold.sh": 315,
+    "bin/fm-devin-config.sh": 165,
+    "bin/fm-dispatch-capacity-lib.sh": 2874,
+    "bin/fm-dispatch-capacity.sh": 3073,
+    "bin/fm-dispatch-resolve.sh": 4828,
+    "bin/fm-doc-audience-check.sh": 114,
+    "bin/fm-dod-lib.sh": 10742,
+    "bin/fm-ensure-agents-md.sh": 214,
+    "bin/fm-env-lib.sh": 116,
+    "bin/fm-exclude-tools-lib.sh": 165,
+    "bin/fm-extension.sh": 117,
+    "bin/fm-ff-lib.sh": 867,
+    "bin/fm-fleet-ledger.sh": 16052,
+    "bin/fm-fleet-snapshot.sh": 15453,
+    "bin/fm-fleet-sync.sh": 568,
+    "bin/fm-fleet-view.sh": 115,
+    "bin/fm-forge-detect.sh": 116,
+    "bin/fm-gate-refuse-lib.sh": 167,
+    "bin/fm-gemini-lib.sh": 165,
+    "bin/fm-gh-rest.sh": 7983,
+    "bin/fm-git-strip-ai-trailers.sh": 217,
+    "bin/fm-guard.sh": 7732,
+    "bin/fm-harness.sh": 616,
+    "bin/fm-herdr-ci-cleanup.sh": 168,
+    "bin/fm-herdr-lab.sh": 570,
+    "bin/fm-herdr-session-cleanup.sh": 11494,
+    "bin/fm-hold-reason-lib.sh": 116,
+    "bin/fm-home-seed.sh": 11088,
+    "bin/fm-home-summary-refresh.sh": 7933,
+    "bin/fm-hook-host-lib.sh": 116,
+    "bin/fm-host-mirror.sh": 7982,
+    "bin/fm-idle-reap-lib.sh": 20114,
+    "bin/fm-idle-session-reap.sh": 23416,
+    "bin/fm-inactive-reconcile.sh": 31391,
+    "bin/fm-inbox.sh": 9488,
+    "bin/fm-install-actionlint.sh": 167,
+    "bin/fm-install-herdr.sh": 166,
+    "bin/fm-install-shellcheck.sh": 166,
+    "bin/fm-install-treehouse.sh": 166,
+    "bin/fm-jev-guard-hook.sh": 116,
+    "bin/fm-kimi-turnend-hook.sh": 165,
+    "bin/fm-lab-home.sh": 8234,
+    "bin/fm-landed-lib.sh": 120,
+    "bin/fm-launch-proof-lib.sh": 867,
+    "bin/fm-lease-lib.sh": 518,
+    "bin/fm-lease.sh": 8133,
+    "bin/fm-line-cap-lib.sh": 117,
+    "bin/fm-lint-workflows.sh": 167,
+    "bin/fm-lint.sh": 1418,
+    "bin/fm-live-lab.sh": 8934,
+    "bin/fm-load-report.sh": 114,
+    "bin/fm-lock-lib.sh": 167,
+    "bin/fm-lock.sh": 8184,
+    "bin/fm-mail-check.sh": 2623,
+    "bin/fm-mail.sh": 18559,
+    "bin/fm-marker-lib.sh": 417,
+    "bin/fm-mem-guard.sh": 115,
+    "bin/fm-merge-authority-lib.sh": 2823,
+    "bin/fm-merge-local.sh": 15548,
+    "bin/fm-merge-outcome-lib.sh": 10238,
+    "bin/fm-model-catalog-lib.sh": 467,
+    "bin/fm-model-freshness.sh": 617,
+    "bin/fm-model-index.sh": 717,
+    "bin/fm-nm-run-lib.sh": 566,
+    "bin/fm-on.sh": 468,
+    "bin/fm-open-loops.sh": 114,
+    "bin/fm-operational-input.sh": 368,
+    "bin/fm-parent-channel-lib.sh": 316,
+    "bin/fm-path-lib.sh": 115,
+    "bin/fm-peek.sh": 868,
+    "bin/fm-pending-reply-lib.sh": 20007,
+    "bin/fm-pipeline-spend.sh": 2720,
+    "bin/fm-pr-check.sh": 23619,
+    "bin/fm-pr-lib.sh": 1718,
+    "bin/fm-pr-merge.sh": 32592,
+    "bin/fm-pr-poll.sh": 216,
+    "bin/fm-pr-reviewers.sh": 1919,
+    "bin/fm-pr-state.sh": 1969,
+    "bin/fm-primary-scope-lib.sh": 166,
+    "bin/fm-proc-budget.sh": 166,
+    "bin/fm-proc-guard.sh": 116,
+    "bin/fm-procevent-lavish.sh": 12645,
+    "bin/fm-procevent-lib.sh": 1369,
+    "bin/fm-procevent-posttool-check.sh": 1969,
+    "bin/fm-procevent-proc.sh": 1670,
+    "bin/fm-procevent-quota.sh": 11944,
+    "bin/fm-procevent-remote-reply.sh": 33344,
+    "bin/fm-procevent-when.sh": 12845,
+    "bin/fm-procevent.sh": 17508,
+    "bin/fm-project-capacity-lib.sh": 214,
+    "bin/fm-project-mode.sh": 165,
+    "bin/fm-project-origin-lib.sh": 166,
+    "bin/fm-promote.sh": 47477,
+    "bin/fm-public-followup-collect.sh": 15951,
+    "bin/fm-public-followup-emit.sh": 16455,
+    "bin/fm-public-followup-lib.sh": 14448,
+    "bin/fm-public-followup.sh": 19310,
+    "bin/fm-push-transition-lib.sh": 17257,
+    "bin/fm-quota-axi-lib.sh": 167,
+    "bin/fm-quota-choose.sh": 3773,
+    "bin/fm-reboot-recover.sh": 1920,
+    "bin/fm-remote-delta-read.sh": 315,
+    "bin/fm-remote-doctor.sh": 4025,
+    "bin/fm-remote-entrypoint.sh": 2019,
+    "bin/fm-remote-file.sh": 7735,
+    "bin/fm-remote-herdr-guard.sh": 265,
+    "bin/fm-remote-herdr-owner-lib.sh": 218,
+    "bin/fm-remote-home-provision.sh": 7933,
+    "bin/fm-remote-home-seed.sh": 8386,
+    "bin/fm-remote-inherit-push.sh": 2320,
+    "bin/fm-remote-inherit.sh": 10190,
+    "bin/fm-remote-job-lib.sh": 1620,
+    "bin/fm-remote-job-reap-orphans.sh": 1920,
+    "bin/fm-remote-job-worker.sh": 3425,
+    "bin/fm-remote-readiness-lib.sh": 114,
+    "bin/fm-remote-secondmate-control.sh": 27027,
+    "bin/fm-remote-secondmate-relaunch.sh": 11495,
+    "bin/fm-review-diff.sh": 265,
+    "bin/fm-secondmate-charter-lib.sh": 115,
+    "bin/fm-secondmate-liveness-lib.sh": 12245,
+    "bin/fm-secondmate-nudge-lib.sh": 164,
+    "bin/fm-secondmate-parent-lib.sh": 167,
+    "bin/fm-secondmate-reconcile.sh": 8034,
+    "bin/fm-secondmate-registry-lib.sh": 317,
+    "bin/fm-secondmate-report.sh": 21417,
+    "bin/fm-secondmate-restart-lib.sh": 1218,
+    "bin/fm-secondmate-restart.sh": 21063,
+    "bin/fm-send.sh": 44872,
+    "bin/fm-session-end-relaunch-lib.sh": 22518,
+    "bin/fm-session-launch-policy-lib.sh": 2171,
+    "bin/fm-session-lock-lib.sh": 415,
+    "bin/fm-session-start.sh": 26077,
+    "bin/fm-sessionstart-cursor.sh": 115,
+    "bin/fm-sessionstart-nudge.sh": 566,
+    "bin/fm-sessionstart-run.sh": 668,
+    "bin/fm-skill-pick.sh": 517,
+    "bin/fm-spawn.sh": 59208,
+    "bin/fm-startup-growth-check.sh": 2623,
+    "bin/fm-startup-memory-budget-lib.sh": 215,
+    "bin/fm-startup-memory-budget.sh": 268,
+    "bin/fm-startup-network.sh": 8736,
+    "bin/fm-status-decision-lib.sh": 1117,
+    "bin/fm-status-event-lib.sh": 1571,
+    "bin/fm-status-io-lib.sh": 566,
+    "bin/fm-status-record-lib.sh": 165,
+    "bin/fm-status-wake-lib.sh": 3074,
+    "bin/fm-stow-cascade.sh": 2119,
+    "bin/fm-supervise-daemon.sh": 26627,
+    "bin/fm-supervision-engine-lib.sh": 367,
+    "bin/fm-supervision-host.sh": 10989,
+    "bin/fm-supervision-instructions.sh": 568,
+    "bin/fm-supervision-lib.sh": 165,
+    "bin/fm-supervisor-target-lib.sh": 116,
+    "bin/fm-tangle-lib.sh": 165,
+    "bin/fm-task-copy-lib.sh": 867,
+    "bin/fm-task-docker-lib.sh": 616,
+    "bin/fm-task-inbox-lib.sh": 467,
+    "bin/fm-tasks-axi-lib.sh": 215,
+    "bin/fm-tasks-axi.sh": 13147,
+    "bin/fm-teamclaude-launch.sh": 317,
+    "bin/fm-teardown.sh": 85068,
+    "bin/fm-test-isolation-proof.sh": 415,
+    "bin/fm-test-reap-orphans.sh": 7735,
+    "bin/fm-test-run.sh": 1871,
+    "bin/fm-timeout-lib.sh": 265,
+    "bin/fm-timing-lib.sh": 171,
+    "bin/fm-tmux-lib.sh": 3575,
+    "bin/fm-tool-update-check.sh": 3074,
+    "bin/fm-trace-context-lib.sh": 217,
+    "bin/fm-transition-lib.sh": 165,
+    "bin/fm-turnend-guard-cursor.sh": 9138,
+    "bin/fm-turnend-guard-grok.sh": 465,
+    "bin/fm-turnend-guard.sh": 8136,
+    "bin/fm-typesafe-health.sh": 1500,
+    "bin/fm-typesafe-lib.sh": 417,
+    "bin/fm-update.sh": 2520,
+    "bin/fm-utc-lib.sh": 116,
+    "bin/fm-vendor-auth-probe.sh": 317,
+    "bin/fm-wake-drain.sh": 19360,
+    "bin/fm-wake-grant.sh": 7082,
+    "bin/fm-wake-lib.sh": 6933,
+    "bin/fm-watch-arm.sh": 7986,
+    "bin/fm-watch-checkpoint.sh": 517,
+    "bin/fm-watch.sh": 53828,
+    "bin/fm-watchdog-check.sh": 43468,
+    "bin/fm-watchdog-install.sh": 216,
+    "bin/fm-worker-account-lib.sh": 417,
+    "bin/fm-x-dismiss.sh": 5580,
+    "bin/fm-x-followup.sh": 13198,
+    "bin/fm-x-lib.sh": 5079,
+    "bin/fm-x-link.sh": 16304,
+    "bin/fm-x-poll.sh": 15852,
+    "bin/fm-x-reply.sh": 6178,
+    "tests/cmux-test-safety.sh": 166,
+    "tests/fixtures.sh": 768,
+    "tests/fm-captain-hold-lifecycle-helpers.sh": 438,
+    "tests/fm-control-relaunch-helpers.sh": 1839,
+    "tests/fm-lint-helpers.sh": 552,
+    "tests/fm-pr-merge-helpers.sh": 240,
+    "tests/fm-supervision-host-helpers.sh": 1068,
+    "tests/fm-teardown-helpers.sh": 2194,
+    "tests/git-config-helpers.sh": 117,
+    "tests/herdr-client-pair-fixture.sh": 114,
+    "tests/herdr-test-safety.sh": 116,
+    "tests/lib.sh": 618,
+    "tests/remote-herdr-fixture.sh": 114,
+    "tests/secondmate-helpers.sh": 716,
+    "tests/wake-helpers.sh": 817,
+    "tests/zellij-test-safety.sh": 113
+  },
+  "path_rules": [
+    {
+      "glob": "tests/fm-backend-herdr-eventwait.test.py",
+      "action": "families",
+      "targets": [
+        "real-herdr-gated",
+        "backend-dispatch",
+        "real-treehouse"
+      ]
+    },
+    {
+      "glob": "tests/omp_wake_turns.py",
+      "action": "tests",
+      "targets": [
+        "fm-omp-wake-turns.test.sh",
+        "fm-omp-stale-wake-live-e2e.test.sh"
+      ]
+    },
+    {
+      "glob": "tests/fm-jev-guard-native-*.py",
+      "action": "tests",
+      "targets": [
+        "fm-jev-guard-omp-live-e2e.test.sh",
+        "fm-jev-guard-claude-live-e2e.test.sh"
+      ]
+    },
+    {
+      "glob": "tests/fm-git-hook-carrier-live-provider.py",
+      "action": "tests",
+      "targets": [
+        "fm-git-hook-carrier-live-e2e.test.sh"
+      ]
+    },
+    {
+      "glob": "bin/fm-tier1-reap.sh",
+      "action": "tests",
+      "targets": [
+        "fm-tier1-reap.test.sh"
+      ]
+    },
+    {
+      "glob": "bin/ten-levels/src/core/**",
+      "action": "tests",
+      "targets": [
+        "fm-jev-guard.test.sh",
+        "fm-dispatch-resolve.test.sh"
+      ]
+    },
+    {
+      "glob": "bin/ten-levels/src/levels/level05/**",
+      "action": "tests",
+      "targets": [
+        "fm-jev-guard.test.sh",
+        "fm-dispatch-resolve.test.sh"
+      ]
+    },
+    {
+      "glob": "bin/ten-levels/tests/level05.test.ts",
+      "action": "tests",
+      "targets": [
+        "fm-jev-guard.test.sh",
+        "fm-dispatch-resolve.test.sh"
+      ]
+    },
+    {
+      "glob": "bin/ten-levels/**",
+      "action": "tests",
+      "targets": [
+        "fm-jev-guard.test.sh",
+        "fm-jev-guard-audit.test.sh"
+      ]
+    },
+    {
+      "glob": "tests/fm-pi-watch-loader-live.test.mjs",
+      "action": "tests",
+      "targets": [
+        "fm-pi-watch-loader-live.test.sh"
+      ]
+    },
+    {
+      "glob": "tests/watch-lifecycle-expiry.mjs",
+      "action": "tests",
+      "targets": [
+        "fm-pi-watch-extension.test.sh",
+        "fm-omp-harness.test.sh",
+        "fm-omp-harness-watch.test.sh"
+      ]
+    },
+    {
+      "glob": "bin/fm-open-loops-validate-lib.sh",
+      "action": "families",
+      "targets": [
+        "watcher-wake-lock"
+      ]
+    },
+    {
+      "glob": "bin/fm-test-size-guard.sh",
+      "action": "tests",
+      "targets": [
+        "fm-test-size-guard.test.sh"
+      ]
+    },
+    {
+      "glob": "docs/guards/test-file-line-budget.tsv",
+      "action": "tests",
+      "targets": [
+        "fm-test-size-guard.test.sh"
+      ]
+    },
+    {
+      "glob": "tests/assets/gh-http-shim.sh",
+      "action": "families",
+      "targets": [
+        "snapshot-bearings"
+      ]
+    },
+    {
+      "glob": "bin/fm-test-run.sh",
+      "action": "families",
+      "targets": [
+        "pure-contract-unit"
+      ]
+    },
+    {
+      "glob": "bin/fm_test_scheduler.py",
+      "action": "families",
+      "targets": [
+        "pure-contract-unit"
+      ]
+    },
+    {
+      "glob": "bin/fm-test-isolation-proof.sh",
+      "action": "families",
+      "targets": [
+        "pure-contract-unit"
+      ]
+    },
+    {
+      "glob": "bin/backends/herdr*",
+      "action": "families",
+      "targets": [
+        "real-herdr-gated",
+        "backend-dispatch",
+        "real-treehouse",
+        "pure-contract-unit"
+      ]
+    },
+    {
+      "glob": "bin/fm-herdr-lab.sh",
+      "action": "families",
+      "targets": [
+        "real-herdr-gated",
+        "backend-dispatch",
+        "real-treehouse",
+        "pure-contract-unit"
+      ]
+    },
+    {
+      "glob": "tests/herdr-test-safety.sh",
+      "action": "families",
+      "targets": [
+        "real-herdr-gated",
+        "backend-dispatch",
+        "real-treehouse",
+        "pure-contract-unit"
+      ]
+    },
+    {
+      "glob": "tests/herdr-client-pair-fixture.sh",
+      "action": "families",
+      "targets": [
+        "real-herdr-gated",
+        "backend-dispatch",
+        "real-treehouse",
+        "pure-contract-unit"
+      ]
+    },
+    {
+      "glob": "bin/fm-herdr-session-cleanup.sh",
+      "action": "families",
+      "targets": [
+        "session-bootstrap",
+        "real-herdr-gated",
+        "backend-dispatch",
+        "real-treehouse"
+      ]
+    },
+    {
+      "glob": "bin/backends/zellij*",
+      "action": "families",
+      "targets": [
+        "zellij",
+        "backend-dispatch",
+        "real-treehouse"
+      ]
+    },
+    {
+      "glob": "tests/zellij-test-safety.sh",
+      "action": "families",
+      "targets": [
+        "zellij",
+        "backend-dispatch",
+        "real-treehouse"
+      ]
+    },
+    {
+      "glob": "bin/backends/cmux*",
+      "action": "families",
+      "targets": [
+        "cmux",
+        "backend-dispatch",
+        "real-treehouse"
+      ]
+    },
+    {
+      "glob": "tests/cmux-test-safety.sh",
+      "action": "families",
+      "targets": [
+        "cmux",
+        "backend-dispatch",
+        "real-treehouse"
+      ]
+    },
+    {
+      "glob": "bin/backends/orca*",
+      "action": "families",
+      "targets": [
+        "backend-dispatch",
+        "real-treehouse",
+        "orca"
+      ]
+    },
+    {
+      "glob": "bin/backends/tmux.sh",
+      "action": "families",
+      "targets": [
+        "backend-dispatch",
+        "real-treehouse",
+        "orca"
+      ]
+    },
+    {
+      "glob": "bin/fm-backend.sh",
+      "action": "families",
+      "targets": [
+        "backend-dispatch",
+        "real-treehouse",
+        "real-herdr-gated"
+      ]
+    },
+    {
+      "glob": "bin/fm-backend-hometag-lib.sh",
+      "action": "families",
+      "targets": [
+        "backend-dispatch",
+        "real-treehouse",
+        "real-herdr-gated"
+      ]
+    },
+    {
+      "glob": "bin/fm-agent-process-lib.sh",
+      "action": "families",
+      "targets": [
+        "backend-dispatch",
+        "real-treehouse",
+        "real-herdr-gated",
+        "pure-contract-unit"
+      ]
+    },
+    {
+      "glob": "bin/fm-status-*.sh",
+      "action": "families",
+      "targets": [
+        "pure-contract-unit",
+        "standalone",
+        "secondmate",
+        "session-bootstrap",
+        "afk",
+        "watcher-wake-lock",
+        "backend-dispatch",
+        "real-treehouse",
+        "pr-forge",
+        "snapshot-bearings"
+      ]
+    },
+    {
+      "glob": "bin/fm-file-identity-lib.sh",
+      "action": "families",
+      "targets": [
+        "pure-contract-unit",
+        "standalone",
+        "secondmate",
+        "session-bootstrap",
+        "afk",
+        "watcher-wake-lock",
+        "backend-dispatch",
+        "real-treehouse",
+        "pr-forge",
+        "snapshot-bearings"
+      ]
+    },
+    {
+      "glob": "bin/fm-utc-lib.sh",
+      "action": "families",
+      "targets": [
+        "pure-contract-unit",
+        "standalone",
+        "secondmate",
+        "session-bootstrap",
+        "afk",
+        "watcher-wake-lock",
+        "backend-dispatch",
+        "real-treehouse",
+        "pr-forge",
+        "snapshot-bearings"
+      ]
+    },
+    {
+      "glob": "bin/fm-open-loops.sh",
+      "action": "tests",
+      "targets": [
+        "fm-open-loops.test.sh"
+      ]
+    },
+    {
+      "glob": "bin/fm_open_loops.py",
+      "action": "tests",
+      "targets": [
+        "fm-open-loops.test.sh"
+      ]
+    },
+    {
+      "glob": "bin/fm-gh-rest.sh",
+      "action": "families",
+      "targets": [
+        "snapshot-bearings"
+      ]
+    },
+    {
+      "glob": "bin/fm-watch*",
+      "action": "families",
+      "targets": [
+        "watcher-wake-lock"
+      ]
+    },
+    {
+      "glob": "bin/fm-wake*",
+      "action": "families",
+      "targets": [
+        "watcher-wake-lock"
+      ]
+    },
+    {
+      "glob": "bin/fm-inactive-reconcile.sh",
+      "action": "families",
+      "targets": [
+        "watcher-wake-lock"
+      ]
+    },
+    {
+      "glob": "bin/fm-classify-lib.sh",
+      "action": "families",
+      "targets": [
+        "watcher-wake-lock"
+      ]
+    },
+    {
+      "glob": "bin/fm-daemon*",
+      "action": "families",
+      "targets": [
+        "watcher-wake-lock"
+      ]
+    },
+    {
+      "glob": "bin/fm-turnend-guard*",
+      "action": "families",
+      "targets": [
+        "watcher-wake-lock"
+      ]
+    },
+    {
+      "glob": "bin/fm-guard.sh",
+      "action": "families",
+      "targets": [
+        "watcher-wake-lock"
+      ]
+    },
+    {
+      "glob": "bin/fm-supervision-lib.sh",
+      "action": "families",
+      "targets": [
+        "watcher-wake-lock"
+      ]
+    },
+    {
+      "glob": "bin/fm-afk*",
+      "action": "families",
+      "targets": [
+        "afk",
+        "real-herdr-gated"
+      ]
+    },
+    {
+      "glob": "bin/fm-supervision-host.sh",
+      "action": "families",
+      "targets": [
+        "afk",
+        "live-harness-optin"
+      ]
+    },
+    {
+      "glob": "bin/fm-supervision-engine-lib.sh",
+      "action": "families",
+      "targets": [
+        "afk",
+        "live-harness-optin"
+      ]
+    },
+    {
+      "glob": "bin/fm-branch-report.sh",
+      "action": "families",
+      "targets": [
+        "afk",
+        "live-harness-optin"
+      ]
+    },
+    {
+      "glob": "bin/fm-branch-dispatch.mjs",
+      "action": "families",
+      "targets": [
+        "afk",
+        "live-harness-optin"
+      ]
+    },
+    {
+      "glob": "bin/fm-supervisor-target-lib.sh",
+      "action": "families",
+      "targets": [
+        "watcher-wake-lock",
+        "real-herdr-gated",
+        "live-harness-optin",
+        "afk"
+      ]
+    },
+    {
+      "glob": "bin/fm-startup-memory-budget*.sh",
+      "action": "families",
+      "targets": [
+        "secondmate",
+        "session-bootstrap"
+      ]
+    },
+    {
+      "glob": "bin/fm-config-inherit-lib.sh",
+      "action": "families",
+      "targets": [
+        "secondmate"
+      ]
+    },
+    {
+      "glob": "bin/fm-remote-inherit-push.sh",
+      "action": "families",
+      "targets": [
+        "secondmate"
+      ]
+    },
+    {
+      "glob": "bin/fm-config-push.sh",
+      "action": "families",
+      "targets": [
+        "secondmate"
+      ]
+    },
+    {
+      "glob": "bin/fm-secondmate*",
+      "action": "families",
+      "targets": [
+        "secondmate"
+      ]
+    },
+    {
+      "glob": "bin/fm-remote*",
+      "action": "families",
+      "targets": [
+        "secondmate"
+      ]
+    },
+    {
+      "glob": "bin/fm-on.sh",
+      "action": "families",
+      "targets": [
+        "secondmate"
+      ]
+    },
+    {
+      "glob": "bin/fm-home-seed.sh",
+      "action": "families",
+      "targets": [
+        "secondmate"
+      ]
+    },
+    {
+      "glob": "bin/fm-backlog-handoff.sh",
+      "action": "families",
+      "targets": [
+        "secondmate"
+      ]
+    },
+    {
+      "glob": "bin/fm-backlog-receive.sh",
+      "action": "families",
+      "targets": [
+        "secondmate"
+      ]
+    },
+    {
+      "glob": "bin/fm-procevent-remote-reply.sh",
+      "action": "families",
+      "targets": [
+        "secondmate"
+      ]
+    },
+    {
+      "glob": "bin/fm-shared*",
+      "action": "families",
+      "targets": [
+        "secondmate"
+      ]
+    },
+    {
+      "glob": "bin/fm-stow-cascade.sh",
+      "action": "families",
+      "targets": [
+        "secondmate"
+      ]
+    },
+    {
+      "glob": "bin/fm-session-start.sh",
+      "action": "families",
+      "targets": [
+        "session-bootstrap"
+      ]
+    },
+    {
+      "glob": "bin/fm-fleet-sync.sh",
+      "action": "families",
+      "targets": [
+        "session-bootstrap"
+      ]
+    },
+    {
+      "glob": "bin/fm-sessionstart-nudge.sh",
+      "action": "families",
+      "targets": [
+        "session-bootstrap"
+      ]
+    },
+    {
+      "glob": "bin/fm-startup-network.sh",
+      "action": "families",
+      "targets": [
+        "session-bootstrap"
+      ]
+    },
+    {
+      "glob": "bin/fm-tangle*",
+      "action": "families",
+      "targets": [
+        "session-bootstrap"
+      ]
+    },
+    {
+      "glob": "bin/fm-update.sh",
+      "action": "families",
+      "targets": [
+        "session-bootstrap"
+      ]
+    },
+    {
+      "glob": "bin/fm-gate-refuse*",
+      "action": "families",
+      "targets": [
+        "session-bootstrap"
+      ]
+    },
+    {
+      "glob": "bin/fm-lock*",
+      "action": "families",
+      "targets": [
+        "session-bootstrap"
+      ]
+    },
+    {
+      "glob": "bin/fm-bootstrap.sh",
+      "action": "families",
+      "targets": [
+        "session-bootstrap"
+      ]
+    },
+    {
+      "glob": "bin/fm-dispatch-capacity*",
+      "action": "tests",
+      "targets": [
+        "fm-dispatch-capacity.test.sh"
+      ]
+    },
+    {
+      "glob": "bin/fm-quota-axi-lib.sh",
+      "action": "families",
+      "targets": [
+        "session-bootstrap"
+      ]
+    },
+    {
+      "glob": "bin/fm-procevent-quota.sh",
+      "action": "tests",
+      "targets": [
+        "fm-procevent-quota.test.sh"
+      ]
+    },
+    {
+      "glob": "bin/fm-github-accounting.py",
+      "action": "tests",
+      "targets": [
+        "fm-github-accounting.test.sh",
+        "fm-watch-github-accounting.test.sh"
+      ]
+    },
+    {
+      "glob": "tests/fm-github-accounting.behavior.test.py",
+      "action": "tests",
+      "targets": [
+        "fm-github-accounting.test.sh",
+        "fm-watch-github-accounting.test.sh"
+      ]
+    },
+    {
+      "glob": "bin/fm-proc-guard.*",
+      "action": "tests",
+      "targets": [
+        "fm-proc-guard.test.sh",
+        "fm-procevent-proc.test.sh"
+      ]
+    },
+    {
+      "glob": "bin/fm-procevent-proc.sh",
+      "action": "tests",
+      "targets": [
+        "fm-proc-guard.test.sh",
+        "fm-procevent-proc.test.sh"
+      ]
+    },
+    {
+      "glob": "tests/fm-proc-guard.behavior.test.py",
+      "action": "tests",
+      "targets": [
+        "fm-proc-guard.test.sh",
+        "fm-procevent-proc.test.sh"
+      ]
+    },
+    {
+      "glob": "bin/fm-quota-choose.sh",
+      "action": "tests",
+      "targets": [
+        "fm-quota-choose.test.sh"
+      ]
+    },
+    {
+      "glob": "bin/fm-review-agent-select.sh",
+      "action": "tests",
+      "targets": [
+        "fm-review-agent-select.test.sh"
+      ]
+    },
+    {
+      "glob": "bin/fm-dispatch-project.py",
+      "action": "tests",
+      "targets": [
+        "fm-dispatch-resolve.test.sh",
+        "fm-brief.test.sh",
+        "fm-bootstrap.test.sh"
+      ]
+    },
+    {
+      "glob": "bin/fm-dispatch-resolve.sh",
+      "action": "tests",
+      "targets": [
+        "fm-dispatch-resolve.test.sh"
+      ]
+    },
+    {
+      "glob": "bin/fm-dispatch-level5.ts",
+      "action": "tests",
+      "targets": [
+        "fm-dispatch-resolve.test.sh"
+      ]
+    },
+    {
+      "glob": "bin/fm-typesafe-lib.sh",
+      "action": "tests",
+      "targets": [
+        "fm-dispatch-resolve.test.sh",
+        "fm-skill-pick.test.sh",
+        "fm-typesafe-key-source.test.sh",
+        "fm-typesafe-health.test.sh"
+      ]
+    },
+    {
+      "glob": "bin/fm-typesafe-health.sh",
+      "action": "tests",
+      "targets": [
+        "fm-typesafe-health.test.sh",
+        "fm-watch-typesafe-health.test.sh"
+      ]
+    },
+    {
+      "glob": "bin/fm-skill-pick.sh",
+      "action": "tests",
+      "targets": [
+        "fm-skill-pick.test.sh"
+      ]
+    },
+    {
+      "glob": "bin/fm-skill-pick.mjs",
+      "action": "tests",
+      "targets": [
+        "fm-skill-pick.test.sh"
+      ]
+    },
+    {
+      "glob": ".agents/skills/hyper-jev/templates/starter/src/core/*.ts",
+      "action": "tests",
+      "targets": [
+        "fm-skill-pick.test.sh"
+      ]
+    },
+    {
+      "glob": "bin/fm-model-index.sh",
+      "action": "families",
+      "targets": [
+        "session-bootstrap"
+      ]
+    },
+    {
+      "glob": ".dsh/fm-primary.mjs",
+      "action": "tests",
+      "targets": [
+        "fm-dsh-primary.test.sh",
+        "fm-dsh-harness.test.sh",
+        "fm-dsh-spawn.test.sh",
+        "fm-dsh-primary-live-e2e.test.sh",
+        "fm-dsh-live-e2e.test.sh"
+      ]
+    },
+    {
+      "glob": "bin/fm-dsh-primary.sh",
+      "action": "tests",
+      "targets": [
+        "fm-dsh-primary.test.sh",
+        "fm-dsh-harness.test.sh",
+        "fm-dsh-spawn.test.sh",
+        "fm-dsh-primary-live-e2e.test.sh",
+        "fm-dsh-live-e2e.test.sh"
+      ]
+    },
+    {
+      "glob": "bin/fm-dsh.py",
+      "action": "tests",
+      "targets": [
+        "fm-dsh-primary.test.sh",
+        "fm-dsh-harness.test.sh",
+        "fm-dsh-spawn.test.sh",
+        "fm-dsh-primary-live-e2e.test.sh",
+        "fm-dsh-live-e2e.test.sh"
+      ]
+    },
+    {
+      "glob": "bin/fm-dsh-lib.sh",
+      "action": "tests",
+      "targets": [
+        "fm-dsh-primary.test.sh",
+        "fm-dsh-harness.test.sh",
+        "fm-dsh-spawn.test.sh",
+        "fm-dsh-primary-live-e2e.test.sh",
+        "fm-dsh-live-e2e.test.sh"
+      ]
+    },
+    {
+      "glob": "bin/fm-env-lib.sh",
+      "action": "families",
+      "targets": [
+        "pr-forge",
+        "real-treehouse"
+      ]
+    },
+    {
+      "glob": ".pi/extensions/fm-branch-supervision.ts",
+      "action": "families",
+      "targets": [
+        "live-harness-optin"
+      ]
+    },
+    {
+      "glob": ".pi/extensions/lib/fm-async-exec.ts",
+      "action": "families",
+      "targets": [
+        "live-harness-optin"
+      ]
+    },
+    {
+      "glob": ".pi/extensions/lib/fm-branch-dispatch.ts",
+      "action": "families",
+      "targets": [
+        "live-harness-optin"
+      ]
+    },
+    {
+      "glob": ".pi/extensions/lib/fm-native-contract.ts",
+      "action": "families",
+      "targets": [
+        "live-harness-optin"
+      ]
+    },
+    {
+      "glob": ".pi/extensions/lib/fm-watch-lifecycle.ts",
+      "action": "families",
+      "targets": [
+        "live-harness-optin"
+      ]
+    },
+    {
+      "glob": ".pi/extensions/lib/fm-operational-input.ts",
+      "action": "families",
+      "targets": [
+        "live-harness-optin"
+      ]
+    },
+    {
+      "glob": ".claude/mods/firstmate-calm/**",
+      "action": "families",
+      "targets": [
+        "live-harness-optin"
+      ]
+    },
+    {
+      "glob": ".pi/extensions/lib/fm-calm-working-ship.ts",
+      "action": "families",
+      "targets": [
+        "live-harness-optin"
+      ]
+    },
+    {
+      "glob": ".pi/extensions/lib/fm-calm-working-ship-sprite.ts",
+      "action": "families",
+      "targets": [
+        "live-harness-optin"
+      ]
+    },
+    {
+      "glob": "bin/fm-sessionstart-run.sh",
+      "action": "families",
+      "targets": [
+        "session-bootstrap",
+        "live-harness-optin"
+      ]
+    },
+    {
+      "glob": ".claude/settings.json",
+      "action": "families",
+      "targets": [
+        "session-bootstrap",
+        "live-harness-optin"
+      ]
+    },
+    {
+      "glob": ".codex/hooks.json",
+      "action": "families",
+      "targets": [
+        "session-bootstrap",
+        "live-harness-optin"
+      ]
+    },
+    {
+      "glob": ".pi/extensions/fm-primary-turnend-guard.ts",
+      "action": "families",
+      "targets": [
+        "session-bootstrap",
+        "live-harness-optin"
+      ]
+    },
+    {
+      "glob": "bin/fm-extension.mjs",
+      "action": "tests",
+      "targets": [
+        "fm-extension-binding.test.sh"
+      ]
+    },
+    {
+      "glob": "bin/fm-extension.sh",
+      "action": "tests",
+      "targets": [
+        "fm-extension-binding.test.sh"
+      ]
+    },
+    {
+      "glob": "docs/examples/process-event-extension/**",
+      "action": "tests",
+      "targets": [
+        "fm-extension-binding.test.sh"
+      ]
+    },
+    {
+      "glob": "bin/fm-procevent.sh",
+      "action": "tests",
+      "targets": [
+        "fm-extension-binding.test.sh",
+        "fm-procevent.test.sh",
+        "fm-procevent-when.test.sh",
+        "fm-remote-reply.test.sh"
+      ]
+    },
+    {
+      "glob": "bin/fm-procevent-lib.sh",
+      "action": "tests",
+      "targets": [
+        "fm-extension-binding.test.sh",
+        "fm-procevent.test.sh",
+        "fm-procevent-when.test.sh",
+        "fm-remote-reply.test.sh"
+      ]
+    },
+    {
+      "glob": "bin/fm-procevent-extension-capture.pl",
+      "action": "tests",
+      "targets": [
+        "fm-extension-binding.test.sh",
+        "fm-procevent.test.sh",
+        "fm-procevent-when.test.sh",
+        "fm-remote-reply.test.sh"
+      ]
+    },
+    {
+      "glob": "bin/fm-duration.py",
+      "action": "tests",
+      "targets": [
+        "fm-duration.test.sh"
+      ]
+    },
+    {
+      "glob": "bin/fm-duration-lib.sh",
+      "action": "tests",
+      "targets": [
+        "fm-duration.test.sh"
+      ]
+    },
+    {
+      "glob": "bin/fm-duration-existing-limits.tsv",
+      "action": "tests",
+      "targets": [
+        "fm-duration.test.sh"
+      ]
+    },
+    {
+      "glob": "bin/fm_cpu_semaphore.py",
+      "action": "tests",
+      "targets": [
+        "fm-cpu-pass.test.sh"
+      ]
+    },
+    {
+      "glob": "bin/fm_pipeline_admission.py",
+      "action": "tests",
+      "targets": [
+        "fm-cpu-pass.test.sh"
+      ]
+    },
+    {
+      "glob": "bin/fm-timeout-lib.sh",
+      "action": "families",
+      "targets": [
+        "session-bootstrap",
+        "snapshot-bearings",
+        "pure-contract-unit",
+        "secondmate",
+        "watcher-wake-lock"
+      ]
+    },
+    {
+      "glob": "bin/fm-merge-prune.sh",
+      "action": "tests",
+      "targets": [
+        "fm-merge-prune.test.sh"
+      ]
+    },
+    {
+      "glob": "bin/fm-merge-prune-lib.sh",
+      "action": "tests",
+      "targets": [
+        "fm-merge-prune.test.sh"
+      ]
+    },
+    {
+      "glob": "bin/fm-pr-*",
+      "action": "families",
+      "targets": [
+        "pr-forge",
+        "real-treehouse"
+      ]
+    },
+    {
+      "glob": "bin/fm-guard-readiness.py",
+      "action": "families",
+      "targets": [
+        "pr-forge",
+        "real-treehouse"
+      ]
+    },
+    {
+      "glob": "bin/fm-merge-local.sh",
+      "action": "families",
+      "targets": [
+        "pr-forge",
+        "real-treehouse"
+      ]
+    },
+    {
+      "glob": "bin/fm-teardown.sh",
+      "action": "families",
+      "targets": [
+        "pr-forge",
+        "real-treehouse"
+      ]
+    },
+    {
+      "glob": "bin/fm-teardown-nested-lib.sh",
+      "action": "families",
+      "targets": [
+        "pr-forge",
+        "real-treehouse"
+      ]
+    },
+    {
+      "glob": "bin/fm-idle-session-reap.sh",
+      "action": "families",
+      "targets": [
+        "pr-forge",
+        "real-treehouse"
+      ]
+    },
+    {
+      "glob": "bin/fm-review-diff.sh",
+      "action": "families",
+      "targets": [
+        "pr-forge",
+        "real-treehouse"
+      ]
+    },
+    {
+      "glob": "bin/fm-x-*",
+      "action": "families",
+      "targets": [
+        "pr-forge",
+        "real-treehouse"
+      ]
+    },
+    {
+      "glob": "bin/fm-check*",
+      "action": "families",
+      "targets": [
+        "pr-forge",
+        "real-treehouse"
+      ]
+    },
+    {
+      "glob": "bin/fm-pipeline-spend.sh",
+      "action": "families",
+      "targets": [
+        "pr-forge",
+        "real-treehouse"
+      ]
+    },
+    {
+      "glob": "bin/fm-task-docker-lib.sh",
+      "action": "families",
+      "targets": [
+        "pr-forge",
+        "real-treehouse",
+        "live-harness-optin"
+      ]
+    },
+    {
+      "glob": "bin/fm-nm-run-lib.sh",
+      "action": "families",
+      "targets": [
+        "pure-contract-unit",
+        "pr-forge",
+        "real-treehouse"
+      ]
+    },
+    {
+      "glob": "bin/fm-task-copy-lib.sh",
+      "action": "families",
+      "targets": [
+        "backend-dispatch",
+        "pr-forge",
+        "session-bootstrap",
+        "secondmate",
+        "real-treehouse"
+      ]
+    },
+    {
+      "glob": "bin/fm-control-lib.sh",
+      "action": "families",
+      "targets": [
+        "backend-dispatch",
+        "real-treehouse",
+        "session-bootstrap"
+      ]
+    },
+    {
+      "glob": "bin/fm-launch-proof-lib.sh",
+      "action": "families",
+      "targets": [
+        "backend-dispatch",
+        "real-treehouse",
+        "session-bootstrap"
+      ]
+    },
+    {
+      "glob": "bin/fm-reboot-recover.sh",
+      "action": "families",
+      "targets": [
+        "backend-dispatch",
+        "real-treehouse",
+        "session-bootstrap"
+      ]
+    },
+    {
+      "glob": "bin/fm-composer-lib.sh",
+      "action": "families",
+      "targets": [
+        "backend-dispatch",
+        "real-treehouse",
+        "pure-contract-unit",
+        "live-harness-optin"
+      ]
+    },
+    {
+      "glob": "bin/fm-spawn.sh",
+      "action": "families",
+      "targets": [
+        "backend-dispatch",
+        "pure-contract-unit",
+        "real-treehouse"
+      ]
+    },
+    {
+      "glob": "bin/fm-send.sh",
+      "action": "families",
+      "targets": [
+        "backend-dispatch",
+        "real-treehouse",
+        "pure-contract-unit"
+      ]
+    },
+    {
+      "glob": "bin/fm-harness.sh",
+      "action": "families",
+      "targets": [
+        "backend-dispatch",
+        "real-treehouse",
+        "pure-contract-unit"
+      ]
+    },
+    {
+      "glob": "bin/fm-peek.sh",
+      "action": "families",
+      "targets": [
+        "backend-dispatch",
+        "real-treehouse",
+        "pure-contract-unit"
+      ]
+    },
+    {
+      "glob": "bin/fm-composer*",
+      "action": "families",
+      "targets": [
+        "backend-dispatch",
+        "real-treehouse",
+        "pure-contract-unit"
+      ]
+    },
+    {
+      "glob": "bin/fm-teamclaude-launch.sh",
+      "action": "families",
+      "targets": [
+        "backend-dispatch",
+        "real-treehouse",
+        "live-harness-optin"
+      ]
+    },
+    {
+      "glob": "bin/fm-task-inbox-lib.sh",
+      "action": "families",
+      "targets": [
+        "backend-dispatch",
+        "real-treehouse",
+        "watcher-wake-lock",
+        "live-harness-optin"
+      ]
+    },
+    {
+      "glob": "bin/fm-bearings-snapshot.sh",
+      "action": "families",
+      "targets": [
+        "snapshot-bearings"
+      ]
+    },
+    {
+      "glob": "bin/fm-fleet-snapshot.sh",
+      "action": "families",
+      "targets": [
+        "snapshot-bearings"
+      ]
+    },
+    {
+      "glob": "bin/fm-fleet-view.sh",
+      "action": "families",
+      "targets": [
+        "snapshot-bearings"
+      ]
+    },
+    {
+      "glob": "bin/fm-contributions.sh",
+      "action": "families",
+      "targets": [
+        "snapshot-bearings"
+      ]
+    },
+    {
+      "glob": "bin/fm-contributions.jq",
+      "action": "families",
+      "targets": [
+        "snapshot-bearings"
+      ]
+    },
+    {
+      "glob": "bin/fm-home-summary-refresh.sh",
+      "action": "families",
+      "targets": [
+        "snapshot-bearings"
+      ]
+    },
+    {
+      "glob": "bin/fm-install-herdr.sh",
+      "action": "families",
+      "targets": [
+        "pure-contract-unit",
+        "real-herdr-gated"
+      ]
+    },
+    {
+      "glob": "bin/fm-install-treehouse.sh",
+      "action": "families",
+      "targets": [
+        "pure-contract-unit",
+        "real-herdr-gated"
+      ]
+    },
+    {
+      "glob": "bin/fm-herdr-ci-cleanup.sh",
+      "action": "families",
+      "targets": [
+        "pure-contract-unit",
+        "real-herdr-gated"
+      ]
+    },
+    {
+      "glob": "bin/fm-lint.sh",
+      "action": "families",
+      "targets": [
+        "pure-contract-unit"
+      ]
+    },
+    {
+      "glob": "bin/fm-lint-workflows.sh",
+      "action": "families",
+      "targets": [
+        "pure-contract-unit"
+      ]
+    },
+    {
+      "glob": "bin/fm-install-shellcheck.sh",
+      "action": "families",
+      "targets": [
+        "pure-contract-unit"
+      ]
+    },
+    {
+      "glob": "bin/fm-install-actionlint.sh",
+      "action": "families",
+      "targets": [
+        "pure-contract-unit"
+      ]
+    },
+    {
+      "glob": "bin/fm-brief.sh",
+      "action": "families",
+      "targets": [
+        "pure-contract-unit"
+      ]
+    },
+    {
+      "glob": "bin/fm-ensure-agents-md.sh",
+      "action": "families",
+      "targets": [
+        "pure-contract-unit"
+      ]
+    },
+    {
+      "glob": "bin/fm-crew-state.sh",
+      "action": "families",
+      "targets": [
+        "pure-contract-unit"
+      ]
+    },
+    {
+      "glob": "bin/fm-captain-hold.sh",
+      "action": "families",
+      "targets": [
+        "pure-contract-unit"
+      ]
+    },
+    {
+      "glob": "bin/fm-hold-reason-lib.sh",
+      "action": "families",
+      "targets": [
+        "pure-contract-unit"
+      ]
+    },
+    {
+      "glob": "bin/fm-decision-hold.sh",
+      "action": "families",
+      "targets": [
+        "pure-contract-unit"
+      ]
+    },
+    {
+      "glob": "bin/fm-supervision*",
+      "action": "families",
+      "targets": [
+        "pure-contract-unit"
+      ]
+    },
+    {
+      "glob": "bin/fm-transition-lib.sh",
+      "action": "families",
+      "targets": [
+        "pure-contract-unit"
+      ]
+    },
+    {
+      "glob": "bin/fm-tmux-lib.sh",
+      "action": "families",
+      "targets": [
+        "pure-contract-unit"
+      ]
+    },
+    {
+      "glob": "bin/fm-marker-lib.sh",
+      "action": "families",
+      "targets": [
+        "pure-contract-unit"
+      ]
+    },
+    {
+      "glob": "bin/fm-operational-input.sh",
+      "action": "families",
+      "targets": [
+        "pure-contract-unit"
+      ]
+    },
+    {
+      "glob": "bin/fm-tasks-axi-lib.sh",
+      "action": "families",
+      "targets": [
+        "pure-contract-unit"
+      ]
+    },
+    {
+      "glob": "bin/fm-vendor-auth-probe.sh",
+      "action": "families",
+      "targets": [
+        "pure-contract-unit"
+      ]
+    },
+    {
+      "glob": "bin/fm-primary-scope-lib.sh",
+      "action": "families",
+      "targets": [
+        "pure-contract-unit"
+      ]
+    },
+    {
+      "glob": "bin/fm-project-mode.sh",
+      "action": "families",
+      "targets": [
+        "pure-contract-unit"
+      ]
+    },
+    {
+      "glob": "bin/fm-forge-detect.sh",
+      "action": "families",
+      "targets": [
+        "pure-contract-unit"
+      ]
+    },
+    {
+      "glob": "bin/fm-promote.sh",
+      "action": "families",
+      "targets": [
+        "pure-contract-unit"
+      ]
+    },
+    {
+      "glob": "bin/fm-ff-lib.sh",
+      "action": "families",
+      "targets": [
+        "pure-contract-unit"
+      ]
+    },
+    {
+      "glob": "bin/fm-gotmp*",
+      "action": "families",
+      "targets": [
+        "pure-contract-unit"
+      ]
+    },
+    {
+      "glob": "bin/*pretool*",
+      "action": "families",
+      "targets": [
+        "pure-contract-unit"
+      ]
+    },
+    {
+      "glob": ".agents/skills/quota-array-dispatch/SKILL.md",
+      "action": "families",
+      "targets": [
+        "pure-contract-unit",
+        "live-harness-optin"
+      ]
+    },
+    {
+      "glob": ".agents/skills/harness-adapters/SKILL.md",
+      "action": "families",
+      "targets": [
+        "pure-contract-unit",
+        "live-harness-optin"
+      ]
+    },
+    {
+      "glob": ".agents/skills/harness-adapters/references/**",
+      "action": "families",
+      "targets": [
+        "pure-contract-unit",
+        "live-harness-optin"
+      ]
+    },
+    {
+      "glob": ".agents/skills/*/SKILL.md",
+      "action": "families",
+      "targets": [
+        "pure-contract-unit"
+      ]
+    },
+    {
+      "glob": ".agents/skills/hyper-jev/**",
+      "action": "ignore",
+      "targets": []
+    },
+    {
+      "glob": "skills/**/SKILL.md",
+      "action": "families",
+      "targets": [
+        "pure-contract-unit"
+      ]
+    },
+    {
+      "glob": ".github/workflows/ci.yml",
+      "action": "families",
+      "targets": [
+        "pure-contract-unit",
+        "real-herdr-gated"
+      ]
+    },
+    {
+      "glob": ".no-mistakes.yaml",
+      "action": "families",
+      "targets": [
+        "pure-contract-unit",
+        "real-herdr-gated"
+      ]
+    },
+    {
+      "glob": "docs/fm-test-portable-shards.md",
+      "action": "families",
+      "targets": [
+        "pure-contract-unit"
+      ]
+    },
+    {
+      "glob": "docs/fm-test-isolation-proof.md",
+      "action": "families",
+      "targets": [
+        "pure-contract-unit"
+      ]
+    },
+    {
+      "glob": "docs/fm-test-isolation-proof.json",
+      "action": "families",
+      "targets": [
+        "pure-contract-unit"
+      ]
+    },
+    {
+      "glob": ".github/**",
+      "action": "families",
+      "targets": [
+        "pure-contract-unit"
+      ]
+    },
+    {
+      "glob": ".gitattributes",
+      "action": "families",
+      "targets": [
+        "pure-contract-unit"
+      ]
+    },
+    {
+      "glob": ".tasks.toml",
+      "action": "families",
+      "targets": [
+        "pure-contract-unit"
+      ]
+    },
+    {
+      "glob": "AGENTS.md",
+      "action": "families",
+      "targets": [
+        "pure-contract-unit"
+      ]
+    },
+    {
+      "glob": "CLAUDE.md",
+      "action": "families",
+      "targets": [
+        "pure-contract-unit"
+      ]
+    },
+    {
+      "glob": "CONTRIBUTING.md",
+      "action": "families",
+      "targets": [
+        "pure-contract-unit"
+      ]
+    },
+    {
+      "glob": "docs/configuration.md",
+      "action": "families",
+      "targets": [
+        "pure-contract-unit"
+      ]
+    },
+    {
+      "glob": "docs/supervision-protocols/**",
+      "action": "families",
+      "targets": [
+        "pure-contract-unit"
+      ]
+    },
+    {
+      "glob": "config/**",
+      "action": "families",
+      "targets": [
+        "pure-contract-unit",
+        "session-bootstrap"
+      ]
+    },
+    {
+      "glob": "tests/fixtures/omp-bordered-*.ansi",
+      "action": "tests",
+      "targets": [
+        "fm-composer-lib.test.sh"
+      ]
+    },
+    {
+      "glob": "tests/fixtures/omp-native-band-*.ansi",
+      "action": "tests",
+      "targets": [
+        "fm-composer-native-band.test.sh"
+      ]
+    },
+    {
+      "glob": "bin/fm_guard_audit.py",
+      "action": "tests",
+      "targets": [
+        "fm-guard-audit.test.sh",
+        "fm-guard-audit-closure.test.sh"
+      ]
+    },
+    {
+      "glob": "docs/guards/registry.json",
+      "action": "tests",
+      "targets": [
+        "fm-guard-audit.test.sh",
+        "fm-guard-audit-closure.test.sh"
+      ]
+    },
+    {
+      "glob": "docs/guards/lint-allowlist.json",
+      "action": "tests",
+      "targets": [
+        "fm-guard-audit.test.sh",
+        "fm-guard-audit-closure.test.sh"
+      ]
+    },
+    {
+      "glob": "docs/guards/retired.json",
+      "action": "tests",
+      "targets": [
+        "fm-guard-audit.test.sh",
+        "fm-guard-audit-closure.test.sh"
+      ]
+    },
+    {
+      "glob": "README.md",
+      "action": "ignore",
+      "targets": []
+    },
+    {
+      "glob": "LICENSE",
+      "action": "ignore",
+      "targets": []
+    },
+    {
+      "glob": "assets/**",
+      "action": "ignore",
+      "targets": []
+    },
+    {
+      "glob": "docs/**",
+      "action": "ignore",
+      "targets": []
+    },
+    {
+      "glob": ".gitignore",
+      "action": "ignore",
+      "targets": []
+    }
+  ]
+}

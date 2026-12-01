@@ -51,12 +51,15 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-install-herdr.sh`    | Install CI's exact-version Herdr pin with official asset URL, SHA-256, and protocol checks |
 | `fm-install-treehouse.sh`| Install CI's exact-version Treehouse pin for real-Herdr E2E that needs spawn worktrees |
 | `fm-herdr-ci-cleanup.sh` | Snapshot and tear down only job-owned `fm-lab-*` sessions in the Herdr CI lane       |
-| `fm-test-run.sh`         | Behavior-test runner: selection, portable lanes, bounded concurrency, budgets, coverage guard, timing/JSON; refuses to execute in the repository primary checkout when `FM_TASK_ID` marks a task worker |
+| `fm-test-run.sh`         | Behavior-test runner: bounded concurrent execution, budgets, and timing markers over the plan `fm_test_scheduler.py` computes; refuses to execute in the repository primary checkout when `FM_TASK_ID` marks a task worker |
+| `fm_test_scheduler.py`   | Selection, portable lanes, changed-file dependency scan, coverage guard, lint partitioning, and timing/JSON reports computed from `tests/manifest.json`, behind `fm-test-run.sh` and `fm-lint.sh` |
 | [`fm-test-reap-orphans.sh`](../bin/fm-test-reap-orphans.sh) | Reap processes provably owned by an ended lab or test run; its header owns the safety contract |
 | [`fm-scratch-legacy-reap.sh`](../bin/fm-scratch-legacy-reap.sh) | One-time removal of old unowned scratch entries from before `fm-scratch-lib.sh` in the directory named by the required `--tmpdir`; dry run unless `--apply` |
-| `fm-test-isolation-proof.sh` | Concurrent isolation harness and portable candidate set owner |
+| `fm-test-isolation-proof.sh` | Concurrent isolation harness over the proven-isolated set that `tests/manifest.json` declares |
 | `fm-cpu-pass.sh`         | Host-wide CPU-worker reservations and fresh pipeline-start admission ([protocol and policy](cpu-pass-pool.md)) |
-| `fm-cpu-pass.py`         | The engine behind `fm-cpu-pass.sh`                                                   |
+| `fm-cpu-pass.py`         | Subcommand dispatcher behind `fm-cpu-pass.sh` for the two modules below              |
+| `fm_cpu_semaphore.py`    | The host-wide CPU pass pool (`run`, `status`, `size`), with no SQLite or pipeline dependency |
+| `fm_pipeline_admission.py` | Memory-calibrated fresh pipeline-start admission, exec interception, launch gate, and activation |
 | [`fm-proc-budget.sh`](../bin/fm-proc-budget.sh) | Bound a command tree's process growth (`--own-procs` counts only the tree's own processes) and, with `--memory-kib`, its memory; its header owns the budget contract |
 | [`fm-copy-sweep.sh`](../bin/fm-copy-sweep.sh) | Find, size and remove provably stale nested task copies, and wake once when their bytes pass a budget or a nested copy sits inside a live task's copy ([configuration](configuration.md#nested-task-copy-sweep-configcopy-budget)); its header owns the classes and proofs |
 | `fm-load-report.sh`      | Record host load and judge it with pipeline agent durations ([recipe](cpu-pass-pool.md#judging-the-pool)) |
@@ -68,9 +71,10 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-guard.sh`            | Warn on primary-checkout tangles, main-session pending wakes, and unhealthy supervision |
 | [`fm-drift-check.sh`](../bin/fm-drift-check.sh) | Read-only repository drift audit for primary-checkout state, local branches too far ahead or stale without an origin ref, and stray or prunable worktrees; its header owns the flags |
 | [`fm-main-checkout-hook.sh`](../bin/fm-main-checkout-hook.sh) | Opt-in Git `pre-commit` and `pre-merge-commit` guard blocking direct commits or merges in the primary checkout while permitting linked worktrees; its header owns `install`, `remove`, `status`, and the override |
-| `fm-guard-lint.sh`       | Validate the guard registry against the nine spec rules, require every refusal site to map to a guard, and enforce the shrink-only allowlist ([spec](guard-spec.md)) |
-| `fm-guard-sites.py`      | Enumerate every refusal site in the runtime code and map each to a registry entry for `fm-guard-lint.sh` ([signatures](guard-spec.md#refusal-sites)) |
-| `fm-guard-refcheck.sh`   | Prove every wired hook path resolves, every registry path exists, and no retired guard is referenced live |
+| [`fm_guard_audit.py`](../bin/fm_guard_audit.py) | Unified in-process validator for `docs/guards/registry.json` rules R1-R9, semantic and legacy live emission sites (`E1`/`E2`), harness hook wiring (`W1`), retired-guard non-resurrection (`X1`), and the shrink-only allowlist ratchet ([spec](guard-spec.md)) |
+| [`fm-refuse-lib.sh`](../bin/fm-refuse-lib.sh) | Zero-fork lightweight semantic guard refusal formatter (`fm_refuse <id> <msg> [remedy]`) and `fm-friction.v1` envelope publisher for Bash |
+| [`fm_refuse.py`](../bin/fm_refuse.py) | Semantic guard refusal formatting helper for Python runtime modules |
+| [`fm_refuse.mjs`](../bin/fm_refuse.mjs) | Semantic guard refusal formatting helper for Node ESM runtime modules |
 | `fm-guard-event.sh`      | Append one guard decision event per call, never influencing the decision it records |
 | `fm-home-write.sh`       | Write one untracked, gitignored record under `$FM_HOME/data/` when a background session's worktree guard refuses Write and Edit there; refuses every other target unchanged |
 | `fm-home-write.py`       | The engine behind `fm-home-write.sh`                                                 |

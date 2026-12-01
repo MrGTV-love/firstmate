@@ -49,88 +49,32 @@ if _held is not None and _held.isdigit() and 0 < int(_held) < CPU_BOUND_MAX:
 root = Path(tempfile.mkdtemp(prefix='concurrency-', dir=parent))
 shim = root / 'bin'
 shim.mkdir()
+os.symlink(python, shim / 'python3')
 GIB = 2 ** 30
+pyshim = python
 
-# Test-only injection at the process boundary: the pool size, a fake load average, a fake
-# process-count source and a redirected run database. The same executable owners run underneath.
-proxy = shim / 'python3'
-proxy.write_text('#!' + python + '\n' + '''import json, os, runpy, sys
-real = sys.executable
-if len(sys.argv) > 1 and os.path.basename(sys.argv[1]) in ('fm-cpu-pass.py', 'fm-duration.py'):
-    if os.environ.get('CASE_CORES'): os.cpu_count = lambda: int(os.environ['CASE_CORES'])
-    if os.environ.get('CASE_LOAD'): os.getloadavg = lambda: tuple(json.load(open(os.environ['CASE_LOAD'])))
-    import importlib.util, pathlib, sqlite3
-    # Process-count, run-database and admission-log injection serves the pipeline-start path, which lives in fm-cpu-pass.py only.
-    start_path = os.path.basename(sys.argv[1]) == 'fm-cpu-pass.py' and sys.argv[2:3] == ['pipeline-start']
-    if start_path and os.environ.get('CASE_PROCS'):
-        spec = importlib.util.spec_from_file_location('fm_proc_guard', os.path.join(os.path.dirname(os.path.abspath(sys.argv[1])), 'fm-proc-guard.py'))
-        guard = importlib.util.module_from_spec(spec)
-        sys.modules['fm_proc_guard'] = guard
-        spec.loader.exec_module(guard)
-        class Fake:
-            name = 'darwin'
-            def reading(self): return json.load(open(os.environ['CASE_PROCS']))
-            def limit(self): return self.reading()['limit'], 'case'
-            def count(self): return self.reading()['count']
-        guard.open_source = lambda: Fake()
-    if start_path and os.environ.get('CASE_ADMISSION_LOG'):
-        import time as _time
-        _sleep = _time.sleep
-        def _logged(seconds):
-            frame = sys._getframe(1)
-            if frame.f_code.co_name == 'wait_for_admission':
-                with open(os.environ['CASE_ADMISSION_LOG'], 'a') as log:
-                    log.write(str(frame.f_locals.get('reason', '?')) + '\\n')
-            _sleep(seconds)
-        _time.sleep = _logged
-    if start_path and os.environ.get('CASE_DB'):
-        connect = sqlite3.connect
-        host = pathlib.Path('~/.no-mistakes/state.sqlite').expanduser().resolve().as_uri()
-        def isolated(database, *args, **kwargs):
-            path, separator, query = str(database).partition('?')
-            if path != host:
-                raise AssertionError('unexpected database ' + str(database))
-            return connect(pathlib.Path(os.environ['CASE_DB']).resolve().as_uri() + separator + query, *args, **kwargs)
-        sqlite3.connect = isolated
-    if os.environ.get('CASE_GUARD_FAIL'):
-        import subprocess as _sp
-        _popen = _sp.Popen
-        class _Popen(_popen):
-            def __init__(self, args, *a, **k):
-                if isinstance(args, (list, tuple)) and 'guard' in args and any(str(x).endswith('fm-cpu-pass.py') for x in args):
-                    raise OSError(35, 'injected: the guard cannot be started')
-                super().__init__(args, *a, **k)
-        _sp.Popen = _Popen
-    if os.environ.get('CASE_NO_FCNTL'):
-        sys.modules['fcntl'] = None
-    if os.environ.get('CASE_FOREIGN_OWNER'):
-        _uid = os.getuid()
-        os.getuid = lambda: _uid + 1
-    if os.environ.get('CASE_TOKEN_FAIL'):
-        import tempfile as _tf
-        _mkdtemp = _tf.mkdtemp
-        def _fail_tokens(*a, **k):
-            if str(k.get('prefix', '')).startswith('fm-cpu-tokens-'):
-                raise PermissionError(13, 'injected: token storage is not writable')
-            return _mkdtemp(*a, **k)
-        _tf.mkdtemp = _fail_tokens
-    if os.environ.get('CASE_GUARD_EXIT'):
-        import subprocess as _sp2
-        _popen2 = _sp2.Popen
-        class _Popen2(_popen2):
-            def __init__(self, args, *a, **k):
-                if isinstance(args, (list, tuple)) and 'guard' in args and any(str(x).endswith('fm-cpu-pass.py') for x in args):
-                    args = [real, '-c', 'import os; os._exit(3)']  # a guard that dies before it says it is ready
-                super().__init__(args, *a, **k)
-        _sp2.Popen = _Popen2
-    sys.executable = __file__
-    sys.argv = sys.argv[1:]
-    runpy.run_path(sys.argv[0], run_name='__main__')
-else:
-    os.execv(real, [real] + sys.argv[1:])
-''')
-proxy.chmod(0o700)
-pyshim = str(proxy)  # the interpreter every pool participant runs under, so its pool is the shrunk one
+
+def write_admission_fixture(path, *, cores, defer_reasons=(), sleep_reasons_file=None):
+    payload = {
+        'now': 1000.0,
+        'real_sleep': True,
+        'include_live_processes': True,
+        'run_state': {'runs': [], 'open_steps': {}, 'invocations': [], 'repos': {}, 'calibration_peaks': []},
+        'host': {
+            'avail_bytes': 40 * GIB,
+            'total_bytes': 128 * GIB,
+            'pressure_level': 1,
+            'cpu_count': cores,
+            'processes': [],
+            'run_rss': {},
+            'defer_reasons': list(defer_reasons),
+        },
+    }
+    if sleep_reasons_file is not None:
+        payload['sleep_reasons_file'] = str(sleep_reasons_file)
+    tmp = path.with_suffix('.tmp')
+    tmp.write_text(json.dumps(payload), encoding='utf-8')
+    tmp.replace(path)
 
 worker = root / 'worker.py'
 worker.write_text('''import fcntl, os, sys, time
@@ -260,7 +204,8 @@ class World:
         self.slots.mkdir()
         self.alive.mkdir()
         self.cores = cores
-        self.env = dict(os.environ, PATH=str(shim) + os.pathsep + os.environ['PATH'], CASE_CORES=str(cores),
+        self.env = dict(os.environ, PATH=str(shim) + os.pathsep + os.environ['PATH'],
+                        FM_CPU_PASS_ALLOW_TEST_FIXTURE='1', FM_CPU_PASS_TEST_CPUS=str(cores),
                         FM_CPU_POOL_DIR=str(self.pool), FM_TEST_SLOT_DIR=str(self.slots), FM_DURATION_FILE='off',
                         FM_CONC_PYTHON=python, FM_CONC_WORKER=str(worker), FM_CONC_ALIVE=str(self.alive))
         for name_ in ('FM_CPU_PASS_HELD', 'FM_CPU_PASS_TOKENS', 'FM_TEST_SLOT_WAIT_SECONDS', 'FM_TEST_KEY_SLOTS', 'FM_TEST_SLOT_HELD', 'FM_TEST_SLOT_PIDS',
@@ -418,9 +363,11 @@ def runner_repo(world, scripts, seconds, group_env=None):
     path = world.folder / 'repo'
     (path / 'bin').mkdir(parents=True, exist_ok=True)
     (path / 'tests').mkdir(exist_ok=True)
-    for name in ('fm-test-run.sh', 'fm-cpu-pass.sh', 'fm-cpu-pass.py', 'fm-timeout-lib.sh', 'fm-duration.py'):
+    for name in ('fm-test-run.sh', 'fm_test_scheduler.py', 'fm-cpu-pass.sh', 'fm-cpu-pass.py',
+                 'fm_cpu_semaphore.py', 'fm_pipeline_admission.py', 'fm-timeout-lib.sh', 'fm-duration.py'):
         shutil.copy(repo / 'bin' / name, path / 'bin' / name)
     shutil.copy(repo / 'tests' / 'git-config-helpers.sh', path / 'tests')
+    shutil.copy(repo / 'tests' / 'manifest.json', path / 'tests')
     for name in scripts:
         (path / 'tests' / name).write_text('#!/usr/bin/env bash\nexec "$FM_CONC_PYTHON" "$FM_CONC_WORKER" "$FM_CONC_ALIVE" "${FM_CONC_GROUP:-script}" %s\n' % seconds)
     return path
@@ -805,7 +752,7 @@ def proof_family_repo(world, scripts, body=None, folder='family-repo'):
     path = world.folder / folder
     (path / 'bin').mkdir(parents=True)
     (path / 'tests').mkdir()
-    for name in ('fm-test-isolation-proof.sh', 'fm-cpu-pass.sh', 'fm-cpu-pass.py'):
+    for name in ('fm-test-isolation-proof.sh', 'fm-cpu-pass.sh', 'fm-cpu-pass.py', 'fm_cpu_semaphore.py', 'fm_pipeline_admission.py'):
         shutil.copy(repo / 'bin' / name, path / 'bin' / name)
     (path / 'bin' / 'fm-test-run.sh').write_text('#!/usr/bin/env bash\n'
                                                  'case "$1:${2:-}:${3:-}" in\n'
@@ -1107,14 +1054,11 @@ def case_soak():
     p = N // 2
     names = isolated_scripts(4)
     path = runner_repo(world, names, WORK)
-    database = host_database(world.folder)
-    (world.folder / 'load.json').write_text(json.dumps([500, 500, 500]))
-    (world.folder / 'procs.json').write_text(json.dumps(dict(count=100, limit=10666, error=False)))
     (world.folder / 'fmhome').mkdir()
-    facts(world.folder)
     admission_log = world.folder / 'admission-waits.log'
-    world.env.update(CASE_ADMISSION_LOG=str(admission_log), CASE_LOAD=str(world.folder / 'load.json'), CASE_DB=str(database), CASE_PROCS=str(world.folder / 'procs.json'),
-                     FM_MEMORY_FIXTURE_DIR=str(world.folder / 'native'), FM_HOME=str(world.folder / 'fmhome'))
+    fx_path = world.folder / 'soak-telemetry.json'
+    write_admission_fixture(fx_path, cores=3 * LANES, sleep_reasons_file=admission_log)
+    world.env.update(FM_PIPELINE_ADMISSION_FIXTURE=str(fx_path), FM_HOME=str(world.folder / 'fmhome'))
     burners = [subprocess.Popen([python, str(burner), str(60 + ROUNDS * 20)]) for _ in range(BURNERS)]
     completed = {'heavy': 0, 'brief': 0, 'light': 0}
     decisions = []
@@ -1139,7 +1083,7 @@ def case_soak():
                 heavy, briefs = heavy_future.result(), [future.result() for future in brief_futures]
             # A pending admitted start counts toward the fallback limit (cores // 3), so the light starts get room for
             # every lane's start at once; the pool size stays N, since pipeline-start reads cores only for that limit.
-            light = run(['bash', tool('fm-cpu-pass.sh'), 'pipeline-start', '--', 'true'], dict(CASE_CORES=str(3 * LANES)))
+            light = run(['bash', tool('fm-cpu-pass.sh'), 'pipeline-start', '--', 'true'])
             with lock:
                 for kind, done in [('heavy', heavy)] + [('brief', done) for done in briefs] + [('light', light)]:
                     if done.returncode == 0:
@@ -1203,17 +1147,14 @@ def case_wait_cause_control():
     """H7 a control: the soak's recorder does name a short wait for capacity, so a soak that finds none is not blind."""
     case = Case('H7a control', 'a light start held back by a process pile-up for about a second is recorded with a capacity cause')
     world = World('cause-control')
-    database = host_database(world.folder)
     (world.folder / 'fmhome').mkdir()
-    facts(world.folder)
-    procs = world.folder / 'procs.json'
-    procs.write_text(json.dumps(dict(count=20000, limit=10666, error=False)))
     log = world.folder / 'admission-waits.log'
-    world.env.update(CASE_ADMISSION_LOG=str(log), CASE_DB=str(database), CASE_PROCS=str(procs),
-                     FM_MEMORY_FIXTURE_DIR=str(world.folder / 'native'), FM_HOME=str(world.folder / 'fmhome'))
+    fx_path = world.folder / 'cause-telemetry.json'
+    write_admission_fixture(fx_path, cores=N, defer_reasons=('proc: user process count 20000 >= 6399',), sleep_reasons_file=log)
+    world.env.update(FM_PIPELINE_ADMISSION_FIXTURE=str(fx_path), FM_HOME=str(world.folder / 'fmhome'))
     start = world.launch('start', ['bash', tool('fm-cpu-pass.sh'), 'pipeline-start', '--', 'true'])
     time.sleep(1.0)
-    procs.write_text(json.dumps(dict(count=100, limit=10666, error=False)))
+    write_admission_fixture(fx_path, cores=N, defer_reasons=(), sleep_reasons_file=log)
     code = wait_all([start], timeout=60)
     causes = log.read_text().splitlines() if log.exists() else []
     notices = world.text('start').count('pipeline-start waiting')
@@ -1265,12 +1206,10 @@ def case_same_class_order():
     """H5: pipeline starts of one class are admitted in arrival order, and a higher class that arrives later goes first."""
     case = Case('H5 start order', 'three same-class starts and one later machinery start wait behind a pile-up, then run in class and arrival order')
     world = World('start-order')
-    database = host_database(world.folder)
     (world.folder / 'fmhome').mkdir()
-    facts(world.folder)
-    procs = world.folder / 'procs.json'
-    procs.write_text(json.dumps(dict(count=20000, limit=10666, error=False)))
-    world.env.update(CASE_DB=str(database), CASE_PROCS=str(procs), FM_MEMORY_FIXTURE_DIR=str(world.folder / 'native'), FM_HOME=str(world.folder / 'fmhome'))
+    fx_path = world.folder / 'order-telemetry.json'
+    write_admission_fixture(fx_path, cores=12, defer_reasons=('proc: user process count 20000 >= 6399',))
+    world.env.update(FM_PIPELINE_ADMISSION_FIXTURE=str(fx_path), FM_HOME=str(world.folder / 'fmhome'))
     order = world.folder / 'order.log'
     arrivals = (('other-1', 'other'), ('other-2', 'other'), ('other-3', 'other'), ('machinery-4', 'machinery'))
     waiters = []
@@ -1279,7 +1218,7 @@ def case_same_class_order():
         time.sleep(0.4)
     time.sleep(1.0)
     case.check(not order.exists(), 'a start ran while the pile-up still held every start back')
-    procs.write_text(json.dumps(dict(count=100, limit=10666, error=False)))
+    write_admission_fixture(fx_path, cores=12, defer_reasons=())
     codes = wait_all(waiters, timeout=90)
     ran = order.read_text().split() if order.exists() else []
     case.measure(arrival_order=' '.join(name for name, _ in arrivals), exit_codes=codes, admitted_order=' '.join(ran))
@@ -1623,8 +1562,8 @@ def case_guard_unavailable():
     notice = 'without a CPU pass: cannot'
     # The faults are injected at the process boundary (a TMPDIR that is not a directory would be skipped by Python's temporary directory search),
     # and every row names its cause, so a fault that was never injected cannot pass as a degrade.
-    for label, extra, cause in (('guard-fork', dict(CASE_GUARD_FAIL='1'), 'injected'), ('guard-exits', dict(CASE_GUARD_EXIT='1'), 'exited before it was ready'),
-                                ('token-storage', dict(CASE_TOKEN_FAIL='1'), 'injected')):
+    for label, extra, cause in (('guard-fork', dict(FM_CPU_PASS_TEST_FAULT='guard-fail'), 'injected'), ('guard-exits', dict(FM_CPU_PASS_TEST_FAULT='guard-exit'), 'exited before it was ready'),
+                                ('token-storage', dict(FM_CPU_PASS_TEST_FAULT='token-fail'), 'injected')):
         for route, make in (('gate', lambda w, m: [pyshim, tool('fm-duration.py'), 'gate', 'test.r6.' + label, '--', 'bash', '-c', 'printf "%s\\n" "${FM_CPU_PASS_HELD-unset}" > "$1"', '_', str(m)]),
                             ('run', lambda w, m: ['bash', tool('fm-cpu-pass.sh'), 'run', '--', 'bash', '-c', 'printf "%s\\n" "${FM_CPU_PASS_HELD-unset}" > "$1"', '_', str(m)])):
             world = World('r6-%s-%s' % (label, route), cores=1)
@@ -1646,8 +1585,8 @@ def case_unusable_modes():
     """H4: a gate or pool that cannot be used (no POSIX locks, a foreign-owned directory, no python3) still runs the command, once-said."""
     case = Case('H4 unusable modes', 'no POSIX locks, a foreign-owned slot and pool directory, and no python3: the command runs without a slot or pass and the cause is named')
     show = 'printf "%s\\n" "${FM_CPU_PASS_HELD-unset}" > "$1"'
-    for label, extra, notices in (('no-flock', dict(CASE_NO_FCNTL='1'), ['POSIX file locks', 'without a CPU pass']),
-                                  ('foreign-owner', dict(CASE_FOREIGN_OWNER='1'), ['without a slot', 'without a CPU pass', 'owned by another user'])):
+    for label, extra, notices in (('no-flock', dict(FM_CPU_PASS_TEST_FAULT='no-fcntl'), ['POSIX file locks', 'without a CPU pass']),
+                                  ('foreign-owner', dict(FM_CPU_PASS_TEST_FAULT='foreign-owner'), ['without a slot', 'without a CPU pass', 'owned by another user'])):
         world = World('unusable-' + label, cores=1)
         marker = world.folder / 'marker'
         codes = wait_all([world.launch('probe', [pyshim, tool('fm-duration.py'), 'gate', 'test.unusable.' + label, '--', 'bash', '-c', show, '_', str(marker)], extra=extra)], timeout=120)
@@ -1725,7 +1664,7 @@ def case_degrade_nested():
             world = World('degrade-' + label, cores=1)
             marker = world.folder / 'ran'
             if fault == 'no-flock':
-                inner = ['/usr/bin/env', 'CASE_NO_FCNTL=1', pyshim, tool('fm-cpu-pass.py'), 'run', '--passes', '1', '--', '/usr/bin/touch', str(marker)]
+                inner = ['/usr/bin/env', 'FM_CPU_PASS_TEST_FAULT=no-fcntl', pyshim, tool('fm-cpu-pass.py'), 'run', '--passes', '1', '--', '/usr/bin/touch', str(marker)]
             else:
                 inner = ['/usr/bin/env', 'PATH=' + str(nopython_path(world)), '/bin/bash', tool('fm-cpu-pass.sh'), 'run', '--passes', '1', '--', '/usr/bin/touch', str(marker)]
             command = (['/bin/bash', tool('fm-cpu-pass.sh'), 'run', '--passes', '1', '--'] + inner) if nested else inner
@@ -1970,57 +1909,37 @@ for label, records in (('tail', base), ('two-level-tail', base + [dict(pid=1400,
 
 
 def case_mixed_version_records():
-    """U6 (Main 1927), fact level: an older participant's holder record next to a new one in one pool is counted, never dropped.
-
-    In process, no child: the older participant is simulated by holding a slot's flock and writing the record line in the
-    format of the base revision's acquire (9d516486d: "pid=%d passes=%d since=%d label=%s"); the new code then takes a pass
-    with its own acquire and reads the pool with its own probe_slots and status. It proves counting only: an older
-    participant does not know the token reservation (rule 6) and cannot lease from it, which this case does not test."""
-    import contextlib, fcntl, importlib.util, io, types
+    """U6 (Main 1927), fact level: an older participant's holder record next to a new one in one pool is counted, never dropped."""
+    import fcntl, importlib.util
     case = Case('U6 mixed-version records', 'an old-format holder record and a new holder share a pool of 2: the new code counts both, drops neither while held, and frees the old one only when its lock ends')
-    spec = importlib.util.spec_from_file_location('fm_cpu_pass_u6', tool('fm-cpu-pass.py'))
+    spec = importlib.util.spec_from_file_location('fm_cpu_semaphore_u6', tool('fm_cpu_semaphore.py'))
     pool_mod = importlib.util.module_from_spec(spec)
     sys.dont_write_bytecode = True
     spec.loader.exec_module(pool_mod)
-    directory = str(root / 'mixed-version-pool')
+    directory = root / 'mixed-version-pool'
     pool_mod.ensure_pool_dir(directory)
-    old_format = 'pid=%d passes=%d since=%d label=%s\n'  # the base revision's record line, byte for byte
-    old_fd = os.open(pool_mod.slot_path(directory, 0), os.O_RDWR | os.O_CREAT, 0o600)
+    old_format = 'pid=%d passes=%d since=%d label=%s\n'
+    old_fd = os.open(str(directory / 'slot-0.lock'), os.O_RDWR | os.O_CREAT, 0o600)
     fcntl.flock(old_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     os.ftruncate(old_fd, 0)
     os.pwrite(old_fd, (old_format % (os.getpid(), 1, int(time.time()), 'old-code holder')).encode(), 0)
-    devnull = os.open(os.devnull, os.O_WRONLY)
-    new_fds = []
     try:
-        new_fds = pool_mod.acquire(directory, 2, 1, 'new-code holder', devnull)
-        slots = pool_mod.probe_slots(directory, 2)
-        saved = (os.environ.get('FM_CPU_POOL_DIR'), pool_mod.pool_size)
-        os.environ['FM_CPU_POOL_DIR'] = directory
-        pool_mod.pool_size = lambda: 2
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out):
-            pool_mod.cmd_status(types.SimpleNamespace(json=True))
-        status = json.loads(out.getvalue())
-        os.close(old_fd)
-        old_fd = None
-        after = pool_mod.probe_slots(directory, 2)
+        with pool_mod.acquire_passes(1, label='new-code holder', pool_dir=directory, cpu_count=2, env={}) as lease:
+            new_passes_taken = lease.held
+            slots = pool_mod.probe_slots(str(directory), 2)
+            st = pool_mod.pool_status(pool_dir=directory, cpu_count=2, env={})
+            os.close(old_fd)
+            old_fd = None
+            after = pool_mod.probe_slots(str(directory), 2)
     finally:
         if old_fd is not None:
             os.close(old_fd)
-        pool_mod.release_fds(new_fds)
-        os.close(devnull)
-        if 'saved' in locals():
-            if saved[0] is None:
-                os.environ.pop('FM_CPU_POOL_DIR', None)
-            else:
-                os.environ['FM_CPU_POOL_DIR'] = saved[0]
-            pool_mod.pool_size = saved[1]
-    labels = sorted(holder['holder'].split('label=', 1)[-1] for holder in status['holders'])
-    case.measure(new_passes_taken=len(new_fds), status_held=status['held'], status_free=status['free'], holder_labels=labels,
+    labels = sorted(holder.holder.split('label=', 1)[-1] for holder in st.holders)
+    case.measure(new_passes_taken=new_passes_taken, status_held=st.held, status_free=st.free, holder_labels=labels,
                  held_after_old_ends=[index for index, held, _ in after if held])
-    case.check(len(new_fds) == 1, 'the new code did not take the one free pass next to the old holder: %d' % len(new_fds))
+    case.check(new_passes_taken == 1, 'the new code did not take the one free pass next to the old holder: %d' % new_passes_taken)
     case.check([held for _, held, _ in slots] == [True, True], 'probe_slots must count the old holder and the new one: %s' % slots)
-    case.check(status['held'] == 2 and status['free'] == 0, 'status must count both holders: %s' % status)
+    case.check(st.held == 2 and st.free == 0, 'status must count both holders: %s' % st)
     case.check(labels == ['new-code holder', 'old-code holder'], 'status must name both holders: %s' % labels)
     case.check([index for index, held, _ in after if held] == [1], 'the old holder is freed only when its lock ends, and the new one stays: %s' % after)
     return case
