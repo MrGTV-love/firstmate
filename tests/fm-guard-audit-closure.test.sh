@@ -91,49 +91,61 @@ pass "G-31 every registered guard resolves to >=1 live emission site including r
 CLOSURE_TMP=$(fm_test_tmproot fm-guard-audit-closure)
 trap 'fm_test_cleanup' EXIT
 python3 - "$ROOT" "$CLOSURE_TMP" <<'PY' || fail "G-32 overlay fault checks did not fail E1 as required"
-import os, subprocess, sys
+import ast, os, shutil, subprocess, sys
 from pathlib import Path
 
 root, tmp = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
 sys.path.insert(0, str(root / "bin"))
 import fm_guard_audit as audit
 
-baseline = audit.audit_guards(root, mode="enforce")
-assert baseline.ok, baseline.findings
+git_env = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR")}
+tracked = subprocess.run(["git", "-C", str(root), "ls-files", "-z"], capture_output=True, text=True, check=True, env=git_env).stdout.split("\0")
+ov = tmp / "overlay"
+for rel in tracked:
+    if rel and (root / rel).is_file():
+        (ov / rel).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(root / rel, ov / rel)
 
-def make_overlay(name: str, target_rel: str, drop_lines: set[int]) -> Path:
-    ov = tmp / name
-    ov.mkdir(parents=True)
-    for entry in root.iterdir():
-        if entry.name in (".git", "bin"):
-            continue
-        os.symlink(entry, ov / entry.name)
-    (ov / "bin").mkdir()
-    for b in (root / "bin").iterdir():
-        if f"bin/{b.name}" == target_rel:
-            src_lines = b.read_text(encoding="utf-8").splitlines()
-            kept = [("true" if idx in drop_lines and b.suffix == ".sh" else ("    pass" if idx in drop_lines else ln))
-                    for idx, ln in enumerate(src_lines, 1)]
-            (ov / "bin" / b.name).write_text("\n".join(kept) + "\n", encoding="utf-8")
-        else:
-            os.symlink(b, ov / "bin" / b.name)
-    return ov
 
-ctrl_lines = {s.line for s in baseline.emissions_by_guard["claude-api-billing"] if s.file == "bin/fm-control.sh"}
-assert ctrl_lines, "expected claude-api-billing site in bin/fm-control.sh"
-ov_relaunch = make_overlay("no-relaunch-refusal", "bin/fm-control.sh", ctrl_lines)
-rep_relaunch = audit.audit_guards(ov_relaunch, mode="enforce")
-assert not rep_relaunch.ok and rep_relaunch.exit_code == 1
-assert any(f.rule == "E1" and f.subject_id == "claude-api-billing" for f in rep_relaunch.findings), rep_relaunch.findings
-assert subprocess.run([sys.executable, str(root / "bin/fm_guard_audit.py"), "--root", str(ov_relaunch), "--mode", "enforce"], capture_output=True).returncode == 1
+def cli_exit() -> int:
+    return subprocess.run([sys.executable, str(root / "bin/fm_guard_audit.py"), "--root", str(ov), "--mode", "enforce"], capture_output=True).returncode
 
-slack_lines = {s.line for s in baseline.emissions_by_guard["slack-dm-retarget-pending-work"] if s.file == "bin/fm_slack_watch.py"}
-assert slack_lines and (root / "bin/fm-slack-check.sh").is_file()
-ov_slack = make_overlay("help-only-slack", "bin/fm_slack_watch.py", slack_lines)
-rep_slack = audit.audit_guards(ov_slack, mode="enforce")
-assert not rep_slack.ok and rep_slack.exit_code == 1
-assert any(f.rule == "E1" and f.subject_id == "slack-dm-retarget-pending-work" for f in rep_slack.findings), rep_slack.findings
-assert subprocess.run([sys.executable, str(root / "bin/fm_guard_audit.py"), "--root", str(ov_slack), "--mode", "enforce"], capture_output=True).returncode == 1
+
+def inject(rel: str, drop_lines: set[int]) -> str:
+    path = ov / rel
+    original = path.read_text(encoding="utf-8")
+    src = original.split("\n")
+    if rel.endswith(".py"):
+        stmts = [n for n in ast.walk(ast.parse(original)) if isinstance(n, ast.stmt)]
+        for ln in drop_lines:
+            stmt = min((n for n in stmts if n.lineno <= ln <= n.end_lineno), key=lambda n: n.end_lineno - n.lineno)
+            src[stmt.lineno - 1 : stmt.end_lineno] = [src[stmt.lineno - 1][: stmt.col_offset] + "pass"] + [""] * (stmt.end_lineno - stmt.lineno)
+        path.write_text("\n".join(src), encoding="utf-8")
+        ast.parse(path.read_text(encoding="utf-8"))
+    else:
+        for ln in drop_lines:
+            body = src[ln - 1].lstrip()
+            lead = body[:2] + " " if body[:2] in ("||", "&&") else ""
+            src[ln - 1] = src[ln - 1][: len(src[ln - 1]) - len(body)] + lead + "true" + (" \\" if body.rstrip().endswith("\\") else "")
+        path.write_text("\n".join(src), encoding="utf-8")
+        assert subprocess.run(["/bin/bash", "-n", str(path)], capture_output=True).returncode == 0, f"fault left {rel} unparseable"
+    return original
+
+
+clean = audit.audit_guards(ov, mode="enforce")
+assert clean.ok, clean.findings
+assert cli_exit() == 0, "the unchanged overlay must pass before a fault is injected"
+
+for rel, gid in (("bin/fm-control.sh", "claude-api-billing"), ("bin/fm_slack_watch.py", "slack-dm-retarget-pending-work")):
+    site_lines = {s.line for s in clean.emissions_by_guard[gid] if s.file == rel}
+    assert site_lines, f"expected a {gid} site in {rel}"
+    original = inject(rel, site_lines)
+    faulted = audit.audit_guards(ov, mode="enforce")
+    assert not faulted.ok and faulted.exit_code == 1
+    assert {(f.rule, f.subject_id) for f in faulted.findings} == {("E1", gid)}, faulted.findings
+    assert cli_exit() == 1
+    (ov / rel).write_text(original, encoding="utf-8")
+assert (root / "bin/fm-slack-check.sh").is_file()
 PY
 pass "G-32 omitting the relaunch credential refusal or leaving only Slack --help text fails enforce audit with E1"
 

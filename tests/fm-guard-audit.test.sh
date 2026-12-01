@@ -260,7 +260,7 @@ for mut_bad, mut_good, expected_rule in [
     rep_mut = audit.audit_guards(d)
     assert not rep_mut.ok and rep_mut.exit_code == 1 and expected_rule in rules_of(rep_mut), f"expected {expected_rule} to fail"
     if expected_rule == "R8":
-        (d / "bin/gguard.sh").write_text('"$DIR/fm-guard-event.sh" gguard deny\n', encoding="utf-8")
+        (d / "bin/gguard.sh").write_text('fm_refuse gguard denied\n"$DIR/fm-guard-event.sh" gguard deny\n', encoding="utf-8")
     edit_reg(d, lambda r, mg=mut_good: mg(r["guards"][0]))
     assert audit.audit_guards(d).ok, f"expected {expected_rule} fix to pass"
 
@@ -298,6 +298,8 @@ for sh_noncall in (
     "#!/usr/bin/env bash\n# fm-guard-event.sh gguard deny\nfm_refuse gguard 'denied'\n",
     "#!/usr/bin/env bash\necho 'see fm-guard-event.sh for details'\nfm_refuse gguard 'denied'\n",
     "#!/usr/bin/env bash\n[ -x \"$DIR/fm-guard-event.sh\" ] || true\nfm_refuse gguard 'denied'\n",
+    "#!/usr/bin/env bash\ncat \"$DIR/fm-guard-event.sh\" >/dev/null\nfm_refuse gguard 'denied'\n",
+    "#!/usr/bin/env bash\ngrep -q gguard \"$DIR/fm-guard-event.sh\" && fm_refuse gguard 'denied'\n",
 ):
     (r8c / "bin/gguard.sh").write_text(sh_noncall, encoding="utf-8")
     rep_r8_sh = audit.audit_guards(r8c)
@@ -306,12 +308,16 @@ for sh_noncall in (
 (r8c / "bin/gguard.py").write_text('"""fm-guard-event.sh"""\n# fm_guard_event("gguard", "deny")\nW = "fm-guard-event.sh"\nfrom fm_refuse import fm_refuse\nfm_refuse("gguard", "denied")\n', encoding="utf-8")
 edit_reg(r8c, lambda r: r["guards"][0].update({"owner": "bin/gguard.py", "remedy": "bin/gguard.py"}))
 assert "R8" in rules_of(audit.audit_guards(r8c))
-(r8c / "bin/gguard.py").write_text('import subprocess\nW = "bin/fm-guard-event.sh"\nsubprocess.run([W, "gguard", "deny"])\n', encoding="utf-8")
+(r8c / "bin/gguard.py").write_text('import subprocess\nfrom fm_refuse import fm_refuse\nW = "bin/fm-guard-event.sh"\nsubprocess.run([W, "gguard", "deny"])\nfm_refuse("gguard", "denied")\n', encoding="utf-8")
 assert audit.audit_guards(r8c).ok
 
 (r8c / "bin/gguard.ts").write_text('// fm-guard-event.sh\n/* fm_guard_event("gguard", "deny") */\nconst W = "fm-guard-event.sh";\nexport const m = "REFUSED [gguard]: denied";\n', encoding="utf-8")
 edit_reg(r8c, lambda r: r["guards"][0].update({"owner": "bin/gguard.ts", "remedy": "bin/gguard.ts"}))
 assert "R8" in rules_of(audit.audit_guards(r8c))
+(r8c / "bin/gguard.ts").write_text('import { execFile } from "node:child_process";\nimport { promisify } from "node:util";\nconst W = resolve(here, "fm-guard-event.sh");\nconst run = promisify(execFile);\nrun("python3", [resolve(here, "other.py")]);\nexport const m = "REFUSED [gguard]: denied";\n', encoding="utf-8")
+assert "R8" in rules_of(audit.audit_guards(r8c)), "a writer constant plus an unrelated process call satisfied R8"
+(r8c / "bin/gguard.ts").write_text('import { execFile } from "node:child_process";\nimport { promisify } from "node:util";\nconst W = resolve(here, "fm-guard-event.sh");\nconst run = promisify(execFile);\nrun("bash", [W, "gguard", "deny"]);\nexport const m = "REFUSED [gguard]: denied";\n', encoding="utf-8")
+assert audit.audit_guards(r8c).ok
 (r8c / "bin/gguard.ts").write_text('import { execFile } from "node:child_process";\nconst W = "fm-guard-event.sh";\nexecFile(W, ["gguard", "deny"]);\nexport const m = "REFUSED [gguard]: denied";\n', encoding="utf-8")
 assert audit.audit_guards(r8c).ok
 
@@ -391,6 +397,65 @@ assert rep_e1_ml.ok and len(rep_e1_ml.emissions_by_guard["gguard"]) == 1 and rep
 rep_e2_sh_ml = audit.audit_guards(sem)
 assert not rep_e2_sh_ml.ok and any(f.rule == "E2" and f.subject_id == "unknown-sh-multiline" for f in rep_e2_sh_ml.findings)
 
+# Telemetry never satisfies E1: writer calls, event helpers, GUARDS maps, and legacy selectors on them are not refusal sites.
+tel = make_repo()
+edit_reg(tel, lambda r: r["guards"][0].update({"owner": "bin/gguard.sh, bin/gguard.py, bin/gguard.ts"}))
+(tel / "bin/gguard.py").write_text("", encoding="utf-8")
+(tel / "bin/gguard.ts").write_text("", encoding="utf-8")
+for tel_file, tel_src in (
+    ("bin/gguard.sh", '#!/usr/bin/env bash\n"$DIR/fm-guard-event.sh" gguard deny --task "$ID" || true\n'),
+    ("bin/gguard.sh", "#!/usr/bin/env bash\ncase \"$1\" in\n  bad) fm_guard_event gguard deny ;;\nesac\n"),
+    ("bin/gguard.py", 'import subprocess\nGUARDS = {"pre": "gguard"}\nW = "bin/fm-guard-event.sh"\nsubprocess.run([W, "gguard", "deny"])\nfm_guard_event("gguard", "deny")\n'),
+    ("bin/gguard.ts", 'import { execFile } from "node:child_process";\nconst W = "fm-guard-event.sh";\nexecFile("bash", [W, "gguard", "deny"]);\nfm_guard_event("gguard", "deny");\n'),
+):
+    (tel / "bin/gguard.sh").write_text("#!/usr/bin/env bash\n", encoding="utf-8")
+    (tel / tel_file).write_text(tel_src, encoding="utf-8")
+    rep_tel = audit.audit_guards(tel)
+    assert not rep_tel.ok and any(f.rule == "E1" and f.subject_id == "gguard" for f in rep_tel.findings), f"telemetry alone satisfied E1 in {tel_file}"
+    assert not rep_tel.emissions_by_guard["gguard"], "telemetry was reported as an emission site"
+    (tel / tel_file).write_text("" if tel_file != "bin/gguard.sh" else "#!/usr/bin/env bash\n", encoding="utf-8")
+(tel / "bin/gguard.sh").write_text('#!/usr/bin/env bash\n"$DIR/fm-guard-event.sh" gguard deny \\\n  --rule only-telemetry || true\n', encoding="utf-8")
+for tel_match in ("gguard deny", "--rule only-telemetry"):
+    edit_reg(tel, lambda r, tm=tel_match: r["guards"][0].update({"sites": [{"file": "bin/gguard.sh", "match": tm}]}))
+    assert "E1" in rules_of(audit.audit_guards(tel)), "a legacy selector on a telemetry call satisfied E1"
+    assert audit.tag_legacy_sites(tel, dry_run=True)["guards_migrated"] == 0, "the codemod would tag a telemetry call"
+edit_reg(tel, lambda r: r["guards"][0].pop("sites"))
+(tel / "bin/gguard.sh").write_text('#!/usr/bin/env bash\nfm_refuse gguard denied\n"$DIR/fm-guard-event.sh" unknown-telemetry deny || true\n', encoding="utf-8")
+rep_tel_e2 = audit.audit_guards(tel)
+assert not rep_tel_e2.ok and any(f.rule == "E2" and f.subject_id == "unknown-telemetry" for f in rep_tel_e2.findings)
+
+# Every supported refusal-call form reports its real ID (E2); data heredocs and their look-alike text do not.
+forms = make_repo()
+for form_src, form_id in (
+    ('from fm_refuse import fm_refuse\nfm_refuse(guard_id="unknown-kw", message="blocked")\n', "unknown-kw"),
+    ('from fm_refuse import fm_refuse\nfm_refuse(message="blocked", guard_id="unknown-kw-last")\n', "unknown-kw-last"),
+):
+    (forms / "bin/form.py").write_text(form_src, encoding="utf-8")
+    assert any(f.rule == "E2" and f.subject_id == form_id for f in audit.audit_guards(forms).findings), f"missed {form_id}"
+(forms / "bin/form.py").unlink()
+for form_src, form_id in (
+    ('case "$1" in\n  bad) fm_refuse unknown-arm blocked ;;\nesac\n', "unknown-arm"),
+    ("FM_QUIET=1 OTHER='a b' fm_refuse unknown-env blocked\n", "unknown-env"),
+    ("fm_refuse unknown-\\\nsplit 'msg'\n", "unknown-split"),
+    ('msg="$(fm_refuse_format unknown-subst blocked)"\n', "unknown-subst"),
+    ("python3 - \"$1\" <<'PY'\nfrom fm_refuse import fm_refuse\nfm_refuse(guard_id=\"unknown-heredoc-py\", message=\"blocked\")\nPY\n", "unknown-heredoc-py"),
+    ("node --input-type=module - <<'JS'\nfmRefuse(\n  'unknown-heredoc-js',\n  'blocked');\nJS\n", "unknown-heredoc-js"),
+    ("python3 - \"$(dirname \"$0\")\" <<'PY'\nfm_refuse(\"unknown-heredoc-arg\", \"blocked\")\nPY\n", "unknown-heredoc-arg"),
+    ("out=\"$(cd \"$(dirname \"$0\")\" && python3 - <<'PY'\nfm_refuse(\"unknown-heredoc-nested\", \"blocked\")\nPY\n)\"\n", "unknown-heredoc-nested"),
+    ("echo \"$(node - <<'JS'\nfmRefuse('unknown-heredoc-echo', 'blocked');\nJS\n)\"\n", "unknown-heredoc-echo"),
+):
+    (forms / "bin/form.sh").write_text("#!/usr/bin/env bash\n" + form_src, encoding="utf-8")
+    rep_form = audit.audit_guards(forms)
+    assert not rep_form.ok and any(f.rule == "E2" and f.subject_id == form_id for f in rep_form.findings), f"missed {form_id}"
+(forms / "bin/form.sh").unlink()
+(forms / "bin/gguard.sh").write_text(
+    "#!/usr/bin/env bash\ncat <<'DOC'\nfm_refuse gguard example\nfm_refuse unknown-data example\n# fm-guard: gguard\nDOC\n", encoding="utf-8"
+)
+rep_data = audit.audit_guards(forms)
+assert {(f.rule, f.subject_id) for f in rep_data.findings} == {("E1", "gguard")}, rep_data.findings
+(forms / "bin/gguard.sh").write_text("#!/usr/bin/env bash\ncat >&2 <<EOF\nREFUSED [gguard]: $1\nEOF\n", encoding="utf-8")
+assert audit.audit_guards(forms).ok, "a heredoc that prints the canonical refusal line is a live site"
+
 # Help-only text (--help case arm, usage() function, argparse help) never satisfies E1.
 hlp = make_repo()
 (hlp / "bin/gguard.sh").write_text(
@@ -411,7 +476,7 @@ edit_reg(hlp, lambda r: r["guards"][0].pop("sites", None))
 rep_hlp_sem = audit.audit_guards(hlp)
 assert not rep_hlp_sem.ok and rep_hlp_sem.exit_code == 1 and "E1" in rules_of(rep_hlp_sem), "usage() REFUSED example must not satisfy E1"
 
-# --- (3) Phased legacy sites fallback across scanned runtime files & tag_legacy_sites codemod ---
+# --- (3) Phased legacy sites fallback across the guard's owner and emitters & tag_legacy_sites codemod ---
 leg = make_repo()
 (leg / "bin/gguard.sh").write_text("if [ -n \"$bad\" ]; then\n  echo 'legacy exact prose refusal' >&2\nfi\n", encoding="utf-8")
 edit_reg(leg, lambda r: r["guards"][0].update({"sites": [{"file": "bin/gguard.sh", "match": "legacy exact prose refusal", "within": "if [ -n"}]}))
@@ -419,8 +484,9 @@ assert audit.audit_guards(leg).ok
 
 (leg / "bin/gguard.sh").write_text("#!/usr/bin/env bash\n. bin/gguard-split.sh\n", encoding="utf-8")
 (leg / "bin/gguard-split.sh").write_text("if [ -n \"$bad\" ]; then\n  echo 'legacy exact prose refusal' >&2\nfi\n", encoding="utf-8")
+edit_reg(leg, lambda r: r["guards"][0].update({"emitters": ["bin/gguard-split.sh"]}))
 rep_fb = audit.audit_guards(leg)
-assert rep_fb.ok and rep_fb.emissions_by_guard["gguard"][0].file == "bin/gguard-split.sh", "phased fallback covers all scanned runtime files"
+assert rep_fb.ok and rep_fb.emissions_by_guard["gguard"][0].file == "bin/gguard-split.sh", "phased fallback covers the guard's emitters"
 
 (leg / "bin/gguard-split.sh").unlink()
 (leg / "tests/gguard.test.sh").write_text("if [ -n \"$bad\" ]; then\n  echo 'legacy exact prose refusal' >&2\nfi\n", encoding="utf-8")
@@ -440,6 +506,48 @@ rep_stale_marker = audit.audit_guards(stale)
 assert not rep_stale_marker.ok and any(
     f.rule == "E1" and "site marker 'deleted refusal prose' in bin/gguard.sh matches no site" in f.message for f in rep_stale_marker.findings
 ), "a stale marker must fail E1 even when the guard emits semantically"
+
+# The fallback stays inside the guard's owner and emitters: an unrelated runtime file is not evidence, and is never tagged.
+scope = make_repo()
+unrelated_src = "#!/usr/bin/env bash\necho 'legacy exact prose refusal' >&2\n"
+(scope / "bin/gguard.sh").write_text("#!/usr/bin/env bash\n", encoding="utf-8")
+(scope / "bin/unrelated.sh").write_text(unrelated_src, encoding="utf-8")
+edit_reg(scope, lambda r: r["guards"][0].update({"sites": [{"file": "bin/gguard.sh", "match": "legacy exact prose refusal"}]}))
+rep_scope = audit.audit_guards(scope)
+assert not rep_scope.ok and any(f.rule == "E1" and "matches no site" in f.message for f in rep_scope.findings), "an unrelated runtime file satisfied the selector"
+assert audit.tag_legacy_sites(scope)["tags_inserted"] == 0 and (scope / "bin/unrelated.sh").read_text() == unrelated_src
+
+# A selector matches executable text only: trailing comments, docstrings, and block comments are not sites.
+cmt = make_repo()
+edit_reg(cmt, lambda r: r["guards"][0].update({"owner": "bin/gguard.sh, bin/gguard.py, bin/gguard.mjs", "sites": [{"file": "bin/gguard.sh", "match": "legacy exact prose refusal"}]}))
+for cmt_file, cmt_src in (
+    ("bin/gguard.sh", "#!/usr/bin/env bash\ntrue # echo 'legacy exact prose refusal' >&2\n"),
+    ("bin/gguard.py", 'def check():\n    """Explain.\n\n    legacy exact prose refusal\n    """\n    return 0  # legacy exact prose refusal\n'),
+    ("bin/gguard.mjs", "/*\n * legacy exact prose refusal\n */\nexport const ok = 1; // legacy exact prose refusal\n"),
+):
+    for other in ("bin/gguard.sh", "bin/gguard.py", "bin/gguard.mjs"):
+        (cmt / other).write_text("", encoding="utf-8")
+    (cmt / cmt_file).write_text(cmt_src, encoding="utf-8")
+    edit_reg(cmt, lambda r, cf=cmt_file: r["guards"][0]["sites"][0].update({"file": cf}))
+    assert "E1" in rules_of(audit.audit_guards(cmt)), f"comment or documentation text satisfied E1 in {cmt_file}"
+    assert audit.tag_legacy_sites(cmt, dry_run=True)["guards_migrated"] == 0, f"the codemod would tag comment text in {cmt_file}"
+(cmt / "bin/gguard.py").write_text('def check():\n    raise SystemExit("legacy exact prose refusal")\n', encoding="utf-8")
+edit_reg(cmt, lambda r: r["guards"][0]["sites"][0].update({"file": "bin/gguard.py"}))
+assert audit.audit_guards(cmt).ok
+
+# The codemod never writes into shell payload: a backslash-joined heredoc line or an ANSI-C string keeps its bytes.
+for ctx_name, ctx_src in (
+    ("joined", "#!/usr/bin/env bash\ncat <<EOF\nfirst \\\nEOF\n  legacy shell payload refusal\nEOF\n"),
+    ("ansi", "#!/usr/bin/env bash\nmsg=$'it\\'s\n  legacy shell payload refusal\nend'\nprintf '%s\\n' \"$msg\"\n"),
+):
+    ctxr = make_repo()
+    (ctxr / "bin/gguard.sh").write_text(ctx_src, encoding="utf-8")
+    edit_reg(ctxr, lambda r: r["guards"][0].update({"sites": [{"file": "bin/gguard.sh", "match": "legacy shell payload refusal"}]}))
+    before_run = subprocess.run(["/bin/bash", str(ctxr / "bin/gguard.sh")], capture_output=True, text=True)
+    assert before_run.returncode == 0 and "legacy shell payload refusal" in before_run.stdout, before_run
+    assert audit.tag_legacy_sites(ctxr) == {"guards_migrated": 0, "tags_inserted": 0, "files_modified": 0}, f"{ctx_name} payload was tagged"
+    after_run = subprocess.run(["/bin/bash", str(ctxr / "bin/gguard.sh")], capture_output=True, text=True)
+    assert after_run.stdout == before_run.stdout and "sites" in json.loads((ctxr / "docs/guards/registry.json").read_text())["guards"][0]
 
 emb = make_repo()
 node_host = (

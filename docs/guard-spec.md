@@ -143,21 +143,23 @@ A rule that cannot be checked mechanically belongs in the reviewer's checklist, 
 ## Refusal sites
 
 Runtime modules bind guard refusals to `docs/guards/registry.json` by stable semantic `<guard_id>` tokens rather than exact prose substrings or per-file occurrence counts.
-`bin/fm_guard_audit.py` scans tracked runtime files (`bin/`, `scripts/`, `.claude/`, `.codex/`, `.cursor/`, `.dsh/`, `.grok/`, `.omp/`, `.opencode/`, `.pi/`, `.kimi/`, plus registry `owner` and `emitters` files) in a single pass and recognizes four canonical semantic token forms:
+`bin/fm_guard_audit.py` scans tracked runtime files (`bin/`, `scripts/`, `.claude/`, `.codex/`, `.cursor/`, `.dsh/`, `.grok/`, `.omp/`, `.opencode/`, `.pi/`, `.kimi/`, plus registry `owner` and `emitters` files) in a single pass and recognizes three canonical refusal token forms:
 
 - Helper calls: `fm_refuse <guard_id> <message> [remedy]` and `fm_refuse_format` in `bin/fm-refuse-lib.sh` (alongside the 7/8-argument friction-ledger overload), `fm_refuse(guard_id, message, *, remedy=None, file=sys.stderr)` in `bin/fm_refuse.py`, and `fmRefuse(guardId, message, options?)` in `bin/fm_refuse.mjs`.
 - Literal refusal markers: `REFUSED [<guard_id>]:` and `REFUSED: guard=<guard_id>` outside comments and docstrings.
-- Guard telemetry calls: `bin/fm-guard-event.sh <guard_id> <decision>`, `fm_guard_event`, and module-level `GUARDS` telemetry maps in Python.
 - Source-level semantic tags: `# fm-guard: <guard_id>[, <guard_id>...]` or `// fm-guard: <guard_id>[, <guard_id>...]` for exact-stderr-pinned legacy lines and declarative YAML configurations.
 
+Guard telemetry (`bin/fm-guard-event.sh <guard_id> <decision>`, `fm_guard_event`, and module-level `GUARDS` telemetry maps in Python) is not a refusal site and never satisfies E1; its `<guard_id>` is still checked by E2.
+Inside a shell file, a heredoc fed to `python`, `node`, `bun`, or `deno` is scanned as that language, a heredoc fed to `bash`, `sh`, or `zsh` is scanned as shell, and any other heredoc body is data in which only the literal `REFUSED` markers count.
+
 Uppercase pilot friction-ledger family identifiers (`FM-[A-Z0-9-]+`) remain excluded from lowercase-kebab registry ID checks (`^[a-z0-9][a-z0-9-]*$`).
-During phased migration, a guard without a semantic token may still carry `sites` selectors (`{file, match, within?}`) in `docs/guards/registry.json`, with no per-file `count` or hash `key` pins; `bin/fm_guard_audit.py` checks `file` first and falls back across scanned runtime files when a monolith is split, while a selector that matches nothing in any scanned runtime file (or matches only `--help` or `usage` text) fails E1 as stale.
+During phased migration, a guard without a semantic token may still carry `sites` selectors (`{file, match, within?}`) in `docs/guards/registry.json`, with no per-file `count` or hash `key` pins; `bin/fm_guard_audit.py` checks `file` first and falls back only to the guard's own `owner` and `emitters` files when a monolith is split, while a selector that matches nothing there (or matches only comment, docstring, `--help`, `usage`, or telemetry-call text) fails E1 as stale.
 `bin/fm_guard_audit.py --auto-tag-sites` deterministically inserts inline semantic tags at legacy sites and removes migrated `sites` blocks; a guard keeps its `sites` when any target line sits inside a heredoc body, a multi-line string or command substitution, or a block comment, where a comment line would change or break the host code, or in a Perl, jq, YAML, TOML, JSON, or unrecognized file, where the codemod cannot prove a comment line safe (hand-written tags there are still recognized).
 
 Rules E1, E2, W1, X1, and S5 are mechanically checked alongside R1 through R9:
 
-- **E1** Every active non-prose guard in `docs/guards/registry.json` resolves to at least one live emission site via semantic `<guard_id>` discovery or phased legacy `sites` fallback.
-- **E2** Every explicit lowercase-kebab semantic `<guard_id>` emitted in runtime code belongs to `docs/guards/registry.json`.
+- **E1** Every active non-prose guard in `docs/guards/registry.json` resolves to at least one live refusal site via semantic `<guard_id>` discovery or phased legacy `sites` fallback; telemetry calls do not count.
+- **E2** Every explicit lowercase-kebab semantic `<guard_id>` emitted in runtime code, by a refusal or by telemetry, belongs to `docs/guards/registry.json`.
 - **W1** Every script path referenced by tracked harness hook registrations resolves under the repository root.
 - **X1** Every retired guard ID in `docs/guards/retired.json` has zero live references outside `retired.json` and its own `retirement_test` after masking literal occurrences of `retirement_test`.
 - **S5** In `new-or-touched` mode, `docs/guards/lint-allowlist.json` at `schema_version` 2 may only shrink against `--base`.

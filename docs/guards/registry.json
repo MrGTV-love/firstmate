@@ -210,10 +210,6 @@
       "sites": [
         {
           "file": "bin/fm-turnend-guard.sh",
-          "match": "fm-guard-event.sh\" turnend-ask-gate"
-        },
-        {
-          "file": "bin/fm-turnend-guard.sh",
           "match": "exit 2",
           "within": "if printf '%s' \"$ASK_RESULT\" | jq -e '.line != null'"
         }
@@ -241,13 +237,7 @@
       "budget": 1,
       "tier": "C",
       "harm": "reversible",
-      "layer_note": "Existing optional behavior, registered for bypass visibility only; no new refusal or allowance. Ordinary decision coverage remains uninstrumented.",
-      "sites": [
-        {
-          "file": "bin/fm-backlog-transition-lib.sh",
-          "match": "backlog-transition bypass"
-        }
-      ]
+      "layer_note": "Existing optional behavior, registered for bypass visibility only; no new refusal or allowance. Ordinary decision coverage remains uninstrumented."
     },
     {
       "id": "compact-adviser",
@@ -271,13 +261,7 @@
       "budget": 1,
       "tier": "C",
       "harm": "reversible",
-      "layer_note": "Existing optional behavior, registered for bypass visibility only; no new refusal or allowance. Ordinary decision coverage remains uninstrumented.",
-      "sites": [
-        {
-          "file": "bin/fm-compact-adviser-lib.sh",
-          "match": "compact-adviser bypass"
-        }
-      ]
+      "layer_note": "Existing optional behavior, registered for bypass visibility only; no new refusal or allowance. Ordinary decision coverage remains uninstrumented."
     },
     {
       "id": "secondmate-inherit",
@@ -301,13 +285,7 @@
       "budget": 1,
       "tier": "C",
       "harm": "reversible",
-      "layer_note": "Existing optional behavior, registered for bypass visibility only; no new refusal or allowance. Ordinary decision coverage remains uninstrumented.",
-      "sites": [
-        {
-          "file": "bin/fm-spawn.sh",
-          "match": "secondmate-inherit bypass"
-        }
-      ]
+      "layer_note": "Existing optional behavior, registered for bypass visibility only; no new refusal or allowance. Ordinary decision coverage remains uninstrumented."
     },
     {
       "id": "spawn-git-hook-carrier",
@@ -361,13 +339,7 @@
       "budget": 1,
       "tier": "C",
       "harm": "reversible",
-      "layer_note": "Existing optional behavior, registered for bypass visibility only; no new refusal or allowance. Ordinary decision coverage remains uninstrumented.",
-      "sites": [
-        {
-          "file": "bin/fm-spawn.sh",
-          "match": "secondmate-sync bypass"
-        }
-      ]
+      "layer_note": "Existing optional behavior, registered for bypass visibility only; no new refusal or allowance. Ordinary decision coverage remains uninstrumented."
     },
     {
       "id": "live-lab-processes-stopped-before-remove",
@@ -5878,13 +5850,7 @@
       "precheck_gap": "",
       "exemptions": [],
       "instrumented": true,
-      "status": "active",
-      "sites": [
-        {
-          "file": "bin/fm-spawn.sh",
-          "match": "\"$SCRIPT_DIR/fm-guard-event.sh\" spawn-confinement-coverage \"$confinement_coverage_decision\" --source-ok true \\"
-        }
-      ]
+      "status": "active"
     },
     {
       "id": "spawn-shell-startup-confinement",
@@ -5914,10 +5880,6 @@
       "instrumented": true,
       "status": "active",
       "sites": [
-        {
-          "file": "bin/fm-spawn.sh",
-          "match": "spawn-shell-startup-confinement deny"
-        },
         {
           "file": "bin/fm-worker-env.py",
           "match": "worker startup confinement refused:"
@@ -5951,10 +5913,6 @@
       "instrumented": true,
       "status": "active",
       "sites": [
-        {
-          "file": "bin/fm-spawn.sh",
-          "match": "spawn-write-confinement deny"
-        },
         {
           "file": "bin/fm-raw-launch.py",
           "match": "refuse(\"--session-id in the raw claude command; the confinement profile grants only the session id Firstmate injects\")"
@@ -6036,28 +5994,12 @@
       "sites": [
         {
           "file": "bin/fm-turnend-guard.sh",
-          "match": "fm-guard-event.sh\" turnend-supervision-block"
-        },
-        {
-          "file": "bin/fm-turnend-guard.sh",
-          "match": "guard_event deny --source-ok \"$source_ok\""
-        },
-        {
-          "file": "bin/fm-turnend-guard.sh",
           "match": "block_stop"
         },
         {
           "file": "bin/fm-turnend-guard.sh",
           "match": "exit 2",
           "within": "block_stop"
-        },
-        {
-          "file": "bin/fm-turnend-guard.sh",
-          "match": "--cleared-by budget-unavailable"
-        },
-        {
-          "file": "bin/fm-turnend-guard.sh",
-          "match": "--cleared-by budget-exhausted"
         },
         {
           "file": "bin/fm-turnend-guard.sh",
@@ -6097,13 +6039,7 @@
       "tier": "B",
       "harm": "irreversible",
       "layer_note": "shares the liveness predicate with turnend-supervision-block through bin/fm-supervision-liveness-lib.sh",
-      "remedy_verified": "fixture",
-      "sites": [
-        {
-          "file": "bin/fm-spawn.sh",
-          "match": "guard-watcher-down-warning bypass"
-        }
-      ]
+      "remedy_verified": "fixture"
     },
     {
       "decision": "deny",
@@ -6221,10 +6157,6 @@
       "sites": [
         {
           "file": "bin/fm-spawn.sh",
-          "match": "spawn-worktree-isolation deny"
-        },
-        {
-          "file": "bin/fm-spawn.sh",
           "match": "echo \"error: $source did not yield an isolated worktree (resolved '$WT'; worktree root '${FM_TASK_COPY_TOP:-none}'; spawning project '$PROJ_ABS'); refusing to launch to avoid tangling the primary checkout. Inspect target $inspect_target\" >&2"
         }
       ]
@@ -6285,12 +6217,6 @@
       "remedy_verified": "fixture",
       "emitters": [
         "bin/fm-spawn.sh"
-      ],
-      "sites": [
-        {
-          "file": "bin/fm-spawn.sh",
-          "match": "spawn-brief-dod-placeholders deny"
-        }
       ]
     },
     {
@@ -6318,12 +6244,6 @@
       "remedy_verified": "fixture",
       "emitters": [
         "bin/fm-spawn.sh"
-      ],
-      "sites": [
-        {
-          "file": "bin/fm-spawn.sh",
-          "match": "spawn-brief-review-record deny"
-        }
       ]
     },
     {
@@ -6416,10 +6336,6 @@
         {
           "file": "bin/fm-dod-lib.sh",
           "match": "verification plan refuses %s\\n"
-        },
-        {
-          "file": "bin/fm-spawn.sh",
-          "match": "dod-file-directive-conflict deny"
         }
       ]
     },
@@ -6449,10 +6365,6 @@
       "sites": [
         {
           "file": "bin/fm-gate-refuse-lib.sh",
-          "match": "gate-agent-containment \"${1:-deny}\""
-        },
-        {
-          "file": "bin/fm-gate-refuse-lib.sh",
           "match": "refusing fleet lifecycle from inside a no-mistakes gate worktree"
         },
         {
@@ -6478,14 +6390,6 @@
         {
           "file": "bin/fm-teardown-nested-lib.sh",
           "match": "fm_refuse_if_gate_agent"
-        },
-        {
-          "file": "bin/fm-gate-refuse-lib.sh",
-          "match": "fm_gate_refuse_event"
-        },
-        {
-          "file": "bin/fm-watch-arm.sh",
-          "match": "fm_gate_refuse_event"
         },
         {
           "file": "bin/fm-watch-arm.sh",
@@ -6517,10 +6421,6 @@
       "harm": "irreversible",
       "remedy_verified": "fixture",
       "sites": [
-        {
-          "file": "bin/fm-role-lib.sh",
-          "match": "upstream-publish-role \"${1:-deny}\""
-        },
         {
           "file": "bin/fm-promote.sh",
           "match": "echo \"error: promotion refused for $ID: $FM_ROLE_PUB_DENIAL\" >&2"
@@ -6557,17 +6457,7 @@
       "test": "tests/fm-pr-merge-checks.test.sh",
       "tier": "C",
       "harm": "reversible",
-      "remedy_verified": "fixture",
-      "sites": [
-        {
-          "file": "bin/fm-pr-merge.sh",
-          "match": "merge-checks-green bypass"
-        },
-        {
-          "file": "bin/fm-pr-merge.sh",
-          "match": "merge-checks-green deny"
-        }
-      ]
+      "remedy_verified": "fixture"
     },
     {
       "decision": "deny",
@@ -6591,17 +6481,7 @@
       "test": "tests/fm-pr-merge-checks.test.sh",
       "tier": "C",
       "harm": "reversible",
-      "remedy_verified": "fixture",
-      "sites": [
-        {
-          "file": "bin/fm-pr-merge.sh",
-          "match": "merge-required-reported bypass"
-        },
-        {
-          "file": "bin/fm-pr-merge.sh",
-          "match": "merge-required-reported deny"
-        }
-      ]
+      "remedy_verified": "fixture"
     },
     {
       "decision": "deny",
@@ -6627,10 +6507,6 @@
       "harm": "reversible",
       "remedy_verified": "fixture",
       "sites": [
-        {
-          "file": "bin/fm-pr-merge.sh",
-          "match": "merge-landing-tree-tested deny"
-        },
         {
           "file": "bin/fm-pr-merge.sh",
           "match": "could not be re-read immediately before the merge"
@@ -6671,10 +6547,6 @@
       "sites": [
         {
           "file": "bin/fm-pr-merge.sh",
-          "match": "merge-auto-not-armed deny"
-        },
-        {
-          "file": "bin/fm-pr-merge.sh",
           "match": "where GitHub merges at once"
         }
       ]
@@ -6703,10 +6575,6 @@
       "harm": "irreversible",
       "remedy_verified": "fixture",
       "sites": [
-        {
-          "file": "bin/fm-pr-merge.sh",
-          "match": "merge-away-waiver bypass"
-        },
         {
           "file": "bin/fm-pr-merge.sh",
           "match": "echo \"error: GitHub merge refused while away because the base branch's merge-queue state does not prove an immediate merge; nothing was handed to the forge\" >&2"
@@ -6750,10 +6618,6 @@
       "remedy_verified": "fixture",
       "sites": [
         {
-          "file": "bin/fm-pr-merge.sh",
-          "match": "merge-held-task deny"
-        },
-        {
           "file": "bin/fm-merge-local.sh",
           "match": "echo \"error: could not determine whether task $ID is still held for the captain; refusing to merge\" >&2"
         },
@@ -6787,10 +6651,6 @@
       "harm": "reversible",
       "remedy_verified": "fixture",
       "sites": [
-        {
-          "file": "bin/fm-pr-merge.sh",
-          "match": "merge-single-owner deny"
-        },
         {
           "file": "bin/fm-pr-merge.sh",
           "match": "refusing a firstmate landing outside its Main home"
@@ -6828,10 +6688,6 @@
         {
           "file": "bin/fm-send.sh",
           "match": "FM_HOME is not set; fm-send refuses"
-        },
-        {
-          "file": "bin/fm-send.sh",
-          "match": "send-home-fail-closed deny"
         }
       ]
     },
@@ -6865,14 +6721,6 @@
       "harm": "irreversible",
       "remedy_verified": "fixture",
       "sites": [
-        {
-          "file": "bin/fm-teardown.sh",
-          "match": "teardown-unlanded bypass"
-        },
-        {
-          "file": "bin/fm-teardown.sh",
-          "match": "teardown-unlanded deny"
-        },
         {
           "file": "bin/fm-teardown-nested-lib.sh",
           "match": "teardown_bundle_refuse "
@@ -6998,10 +6846,6 @@
       "harm": "irreversible",
       "remedy_verified": "fixture",
       "sites": [
-        {
-          "file": "bin/fm-api-key-guard-lib.sh",
-          "match": "claude-api-billing \"$1\""
-        },
         {
           "file": "bin/fm-control.sh",
           "match": "|| die \"refused before stopping $ID: an Anthropic credential would reach the replacement worker\""
@@ -7217,10 +7061,6 @@
         {
           "file": "bin/fm-disk-floor-lib.sh",
           "match": "error: disk free floor refused"
-        },
-        {
-          "file": "bin/fm-disk-floor-lib.sh",
-          "match": "fm-guard-event.sh\" disk-free-floor"
         }
       ]
     },
@@ -7573,10 +7413,6 @@
         {
           "file": "bin/fm-spawn.sh",
           "match": "egress policy returned no"
-        },
-        {
-          "file": "bin/fm-spawn.sh",
-          "match": "\"$SCRIPT_DIR/fm-guard-event.sh\" jev-egress-grant deny"
         }
       ]
     },
@@ -7686,10 +7522,6 @@
         {
           "file": "bin/fm-git-secrets.py",
           "match": "print(f\"escalate: this check refused {count} times in a row, past its budget of {BUDGET}; \""
-        },
-        {
-          "file": "bin/fm-git-secrets.py",
-          "match": "record(guard, \"deny\" if denied else \"allow\", source_ok, started, count)"
         }
       ]
     },
@@ -8385,10 +8217,6 @@
         {
           "file": "bin/fm-home-write.sh",
           "match": "fm-home-write: refused: FM_HOME is unset"
-        },
-        {
-          "file": "bin/fm-home-write.sh",
-          "match": "fm-guard-event.sh\" home-state-write"
         }
       ]
     },
@@ -8495,10 +8323,6 @@
         {
           "file": "bin/fm-main-checkout-hook.sh",
           "match": "fm-main-checkout-hook: refused:"
-        },
-        {
-          "file": "bin/fm-main-checkout-hook.sh",
-          "match": "fm-guard-event.sh\" main-checkout-commit"
         }
       ]
     },

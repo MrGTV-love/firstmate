@@ -23,7 +23,7 @@ from typing import Any, Literal, NamedTuple, Sequence
 
 Mode = Literal["enforce", "report", "new-or-touched"]
 FindingKind = Literal["violation", "stale", "missing", "resurrected"]
-SourceKind = Literal["semantic", "legacy_site"]
+SourceKind = Literal["semantic", "legacy_site", "telemetry"]
 
 
 class Finding(NamedTuple):
@@ -90,13 +90,17 @@ _REMEDY_PATH_PREFIX_RE = re.compile(r"^(?:bin|scripts|tests|docs|config|state|\.
 
 _REFUSED_BRACKET_RE = re.compile(r"REFUSED \[([a-z0-9][a-z0-9-]*)\]:")
 _REFUSED_KV_RE = re.compile(r"REFUSED: guard=([a-z0-9][a-z0-9-]*)(?![A-Za-z0-9_%${-])")
-_SH_REFUSE_CALL_RE = re.compile(r"(?:^\s*|[;&|({`]\s*|\$\(\s*|\b(?:then|do|else|elif|if|while|until)\s+|!\s*)(?:fm_refuse|fm_refuse_format)\s+")
-_SH_EVENT_CALL_RE = re.compile(r'(?:^|[\s"/(;&|{`])(?P<cmd>fm-guard-event\.sh|fm_guard_event)"?\s+')
-_SH_NON_WRITER_HEAD_RE = re.compile(r"^\s*(?:grep|egrep|fgrep|sed|awk|echo|printf|test|\[|\[\[)\b")
+_SH_PREFIX_WORDS = frozenset({"then", "do", "else", "elif", "if", "while", "until", "!", "{", "exec", "command", "env", "time"})
+_SH_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(?:\[[^\]]*\])?\+?=")
+_SH_REFUSE_COMMANDS = frozenset({"fm_refuse", "fm_refuse_format"})
+_HEREDOC_INTERPRETER_RE = re.compile(r"^(?:(python)[0-9.]*|(node|bun|deno)|(bash|sh|zsh))\Z")
+_TELEMETRY_TEXT_RE = re.compile(r"fm-guard-event\.sh|\bfm_guard_event\b|\bguardEvent\s*\(|\bGUARD_EVENT_WRITER\b")
 _JS_REFUSE_CALL_RE = re.compile(r"(?:(\bfunction)\s+)?\b(?:fmRefuse|fm_refuse|fmRefuseFormat|fm_refuse_format)(?:\s*<[^>()]*>)?\s*\(\s*(['\"`])([a-z0-9][a-z0-9-]*)\2")
 _JS_EVENT_CALL_RE = re.compile(r"(?:(\bfunction)\s+)?\b(?:fm_guard_event|guardEvent)\s*\(\s*(['\"`])([a-z0-9][a-z0-9-]*)\2")
 _JS_WRITER_ARR_RE = re.compile(r"\[(?:[^\]]*?(?:fm-guard-event\.sh|GUARD_EVENT_WRITER))\s*,\s*(['\"`])([a-z0-9][a-z0-9-]*)\1")
-_JS_WRITER_EXEC_RE = re.compile(r"(?:(\bfunction)\s+)?\b(?:guardEvent|runWriter|execFile|execFileSync|spawn|spawnSync|exec|execSync)\s*\(")
+_JS_EXEC_NAMES = ("execFile", "execFileSync", "spawn", "spawnSync", "exec", "execSync")
+_JS_PROMISIFY_RE = re.compile(r"\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*promisify\(\s*(?:execFile|exec|spawn)\s*\)")
+_JS_WRITER_BINDING_RE = re.compile(r"\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=(?:(?!\b(?:const|let|var)\b)[^;]){0,400}?fm-guard-event\.sh")
 _JS_REGEX_PREV_KEYWORDS = frozenset({"return", "case", "throw", "typeof", "void", "delete", "in", "of", "instanceof", "new", "yield", "await", "else", "do"})
 _JS_REGEX_PREV_PUNCT = frozenset({"", "(", ",", "=", ":", "[", "!", "&", "|", "?", "{", "}", ";", "~", "^", "+", "-", "*", "%", "<", ">"})
 _HASH_TAG_RE = re.compile(r"^fm-guard:\s*([a-z0-9][a-z0-9-]*(?:\s*,\s*[a-z0-9][a-z0-9-]*)*)")
@@ -142,6 +146,8 @@ class _RepoCache:
         self._lines: dict[str, list[str]] = {}
         self._js_lex: dict[str, tuple[str, list[tuple[str, int]], list[bool]]] = {}
         self._help_lines: dict[str, frozenset[int]] = {}
+        self._exec_lines: dict[str, list[str]] = {}
+        self._sh_structure: dict[str, tuple[list[bool], list[tuple[int, int, str]]]] = {}
 
     def _discover_files(self) -> tuple[list[str], list[str]]:
         try:
@@ -195,6 +201,16 @@ class _RepoCache:
         if rel not in self._js_lex:
             self._js_lex[rel] = _lex_js_source(self.text(rel) or "")
         return self._js_lex[rel]
+
+    def sh_structure(self, rel: str) -> tuple[list[bool], list[tuple[int, int, str]]]:
+        if rel not in self._sh_structure:
+            self._sh_structure[rel] = _sh_structure(self.lines(rel))
+        return self._sh_structure[rel]
+
+    def exec_lines(self, rel: str) -> list[str]:
+        if rel not in self._exec_lines:
+            self._exec_lines[rel] = _executable_lines(self, rel)
+        return self._exec_lines[rel]
 
     def help_lines(self, rel: str) -> frozenset[int]:
         if rel not in self._help_lines:
@@ -688,12 +704,12 @@ def _scan_python_semantic(rel: str, lines: list[str], source: str, help_lines: f
     if not any(tok in source for tok in _PY_FAST_TOKENS):
         return []
     sites: list[EmissionSite] = []
-    seen: set[tuple[str, int]] = set()
+    seen: set[tuple[str, int, str]] = set()
 
-    def add(gid: str, lineno: int) -> None:
-        if _SEMANTIC_ID_RE.match(gid) and (gid, lineno) not in seen:
-            seen.add((gid, lineno))
-            sites.append(EmissionSite(gid, rel, lineno, "semantic", lines[lineno - 1].strip()[:200] if 1 <= lineno <= len(lines) else ""))
+    def add(gid: str, lineno: int, kind: SourceKind = "semantic") -> None:
+        if _SEMANTIC_ID_RE.match(gid) and (gid, lineno, kind) not in seen:
+            seen.add((gid, lineno, kind))
+            sites.append(EmissionSite(gid, rel, lineno, kind, lines[lineno - 1].strip()[:200] if 1 <= lineno <= len(lines) else ""))
 
     try:
         tree = ast.parse(source)
@@ -722,7 +738,7 @@ def _scan_python_semantic(rel: str, lines: list[str], source: str, help_lines: f
         nl_offsets = [i for i, ch in enumerate(source) if ch == "\n"]
         code_lines = [("" if raw.lstrip().startswith("#") else _split_shell_code_and_comment(raw)[0]) for raw in lines]
         code_src = "\n".join(code_lines)
-        for m in re.finditer(r"(?<!def\s)\bfm_refuse(?:_format)?\s*\(\s*(['\"])([a-z0-9][a-z0-9-]*)\1", code_src):
+        for m in re.finditer(r"(?<!def\s)\bfm_refuse(?:_format)?\s*\(\s*(?:[^()]*?\bguard_id\s*=\s*)?(['\"])([a-z0-9][a-z0-9-]*)\1", code_src):
             add(m.group(2), bisect_right(nl_offsets, m.start()) + 1)
         for rx in (_REFUSED_BRACKET_RE, _REFUSED_KV_RE):
             for m in rx.finditer(code_src):
@@ -736,7 +752,7 @@ def _scan_python_semantic(rel: str, lines: list[str], source: str, help_lines: f
     if "GUARDS" in bindings and isinstance(bindings["GUARDS"], ast.Dict):
         for val_node in bindings["GUARDS"].values:
             if isinstance(val_node, ast.Constant) and isinstance(val_node.value, str):
-                add(val_node.value, val_node.lineno)
+                add(val_node.value, val_node.lineno, "telemetry")
 
     def walk_scope(scope_node: ast.AST, svars: dict[str, ast.AST]) -> None:
         for child in ast.iter_child_nodes(scope_node):
@@ -745,9 +761,10 @@ def _scan_python_semantic(rel: str, lines: list[str], source: str, help_lines: f
                 continue
             if isinstance(child, ast.Call):
                 callee = child.func.id if isinstance(child.func, ast.Name) else (child.func.attr if isinstance(child.func, ast.Attribute) else None)
-                if callee in ("fm_refuse", "fm_refuse_format", "fm_guard_event") and child.args:
-                    if isinstance(child.args[0], ast.Constant) and isinstance(child.args[0].value, str):
-                        add(child.args[0].value, child.lineno)
+                if callee in ("fm_refuse", "fm_refuse_format", "fm_guard_event"):
+                    id_node = child.args[0] if child.args else next((kw.value for kw in child.keywords if kw.arg == "guard_id"), None)
+                    if isinstance(id_node, ast.Constant) and isinstance(id_node.value, str):
+                        add(id_node.value, child.lineno, "telemetry" if callee == "fm_guard_event" else "semantic")
                 elif (
                     isinstance(child.func, ast.Attribute) and isinstance(child.func.value, ast.Name)
                     and child.func.value.id == "subprocess" and child.func.attr in ("run", "Popen", "call", "check_call", "check_output")
@@ -757,7 +774,7 @@ def _scan_python_semantic(rel: str, lines: list[str], source: str, help_lines: f
                     if isinstance(arg0, (ast.List, ast.Tuple)) and len(arg0.elts) >= 2:
                         elts = arg0.elts
                         if _py_is_writer_expr(elts[0], svars, bindings) and isinstance(elts[1], ast.Constant) and isinstance(elts[1].value, str):
-                            add(elts[1].value, child.lineno)
+                            add(elts[1].value, child.lineno, "telemetry")
             elif isinstance(child, ast.JoinedStr) and id(child) not in doc_ids and child.lineno not in help_lines:
                 for idx_p, part in enumerate(child.values):
                     if isinstance(part, ast.Constant) and isinstance(part.value, str) and "REFUSED" in part.value:
@@ -776,24 +793,139 @@ def _scan_python_semantic(rel: str, lines: list[str], source: str, help_lines: f
     return sites
 
 
-def _sh_logical_code_lines(lines: list[str]) -> list[tuple[int, str]]:
-    logical: list[tuple[int, str]] = []
+def _sh_logical_code_lines(lines: list[str], skip: frozenset[int] = frozenset()) -> list[tuple[int, int, str]]:
+    logical: list[tuple[int, int, str]] = []
     idx, n = 0, len(lines)
     while idx < n:
         start_ln = idx + 1
-        code, _ = _split_shell_code_and_comment(lines[idx])
+        code = "" if start_ln in skip else _split_shell_code_and_comment(lines[idx])[0]
         if not code.strip():
             idx += 1
             continue
         parts = [code]
-        while _ends_with_unescaped_backslash(parts[-1]) and idx + 1 < n:
-            parts[-1] = parts[-1].rstrip("\r")[:-1] + " "
+        while _ends_with_unescaped_backslash(parts[-1]) and idx + 1 < n and idx + 2 not in skip:
+            parts[-1] = parts[-1].rstrip("\r")[:-1]
             idx += 1
-            nxt_code, _ = _split_shell_code_and_comment(lines[idx])
-            parts.append(nxt_code)
-        logical.append((start_ln, "".join(parts)))
+            parts.append(_split_shell_code_and_comment(lines[idx])[0])
+        logical.append((start_ln, idx + 1, "".join(parts)))
         idx += 1
     return logical
+
+
+def _sh_span_end(text: str, idx: int, inner: list[str]) -> int:
+    n = len(text)
+    ch = text[idx]
+    if ch == "'":
+        end_q = text.find("'", idx + 1)
+        return n if end_q < 0 else end_q + 1
+    if ch == "`":
+        pos = idx + 1
+        while pos < n and text[pos] != "`":
+            pos += 2 if text[pos] == "\\" else 1
+        inner.append(text[idx + 1 : pos])
+        return min(pos + 1, n)
+    if ch == '"':
+        pos = idx + 1
+        while pos < n and text[pos] != '"':
+            if text[pos] == "\\":
+                pos += 2
+            elif text[pos] == "`" or text.startswith(("$(", "${"), pos):
+                pos = _sh_span_end(text, pos, inner)
+            else:
+                pos += 1
+        return min(pos + 1, n)
+    closer = ")" if text[idx + 1] == "(" else "}"
+    pos = idx + 2
+    depth = 1
+    while pos < n:
+        cur = text[pos]
+        if cur == "\\":
+            pos += 2
+        elif cur in "'\"`" or text.startswith(("$(", "${"), pos):
+            pos = _sh_span_end(text, pos, inner)
+        elif closer == ")" and cur == "(":
+            depth += 1
+            pos += 1
+        elif cur == closer:
+            depth -= 1
+            pos += 1
+            if depth == 0:
+                break
+        else:
+            pos += 1
+    if closer == ")":
+        inner.append(text[idx + 2 : pos - 1 if depth == 0 else pos])
+    return min(pos, n)
+
+
+def _sh_simple_commands(text: str) -> list[list[str]]:
+    cmds: list[list[str]] = []
+    words: list[str] = []
+    buf: list[str] = []
+    inner: list[str] = []
+    idx, n = 0, len(text)
+    while idx <= n:
+        ch = text[idx] if idx < n else "\n"
+        if ch == "\\" and idx + 1 < n:
+            buf.append(text[idx : idx + 2])
+            idx += 2
+        elif ch in "'\"`" or text.startswith(("$(", "${"), idx):
+            end = _sh_span_end(text, idx, inner)
+            buf.append(text[idx:end])
+            idx = end
+        elif ch in " \t\r\n;|&()":
+            if buf:
+                words.append("".join(buf))
+                buf = []
+            if ch not in " \t\r" and words:
+                cmds.append(words)
+                words = []
+            idx += 1
+        else:
+            buf.append(ch)
+            idx += 1
+    stripped: list[list[str]] = [cmd for sub in inner for cmd in _sh_simple_commands(sub)]
+    for cmd in cmds:
+        pos = 0
+        while pos < len(cmd) and (cmd[pos] in _SH_PREFIX_WORDS or _SH_ASSIGN_RE.match(cmd[pos])):
+            pos += 1
+        if pos < len(cmd):
+            stripped.append(cmd[pos:])
+    return stripped
+
+
+def _sh_is_writer_word(word: str) -> bool:
+    bare = word.replace('"', "").replace("'", "")
+    return bare in ("fm_guard_event", "fm-guard-event.sh") or bare.endswith("/fm-guard-event.sh")
+
+
+def _sh_literal_arg(word: str) -> str | None:
+    cooked = _shell_words(word)
+    return cooked[0][0] if len(cooked) == 1 and not cooked[0][1] else None
+
+
+def _scan_js_semantic(code_src: str, tags: list[tuple[str, int]], help_lines: frozenset[int], add: Any) -> None:
+    for gid, lineno in tags:
+        if lineno not in help_lines:
+            add(gid, lineno)
+    if not any(t in code_src for t in ("fmRefuse", "fm_refuse", "fm_guard_event", "guardEvent", "REFUSED", "fm-guard-event.sh", "GUARD_EVENT_WRITER")):
+        return
+    nl_offsets = [i for i, ch in enumerate(code_src) if ch == "\n"]
+    has_writer = "fm-guard-event.sh" in code_src
+    for m in _JS_REFUSE_CALL_RE.finditer(code_src):
+        if not m.group(1):
+            add(m.group(3), bisect_right(nl_offsets, m.start()) + 1)
+    for m in _JS_EVENT_CALL_RE.finditer(code_src):
+        if not m.group(1) and (m.group(0).lstrip().startswith("fm_guard_event") or has_writer):
+            add(m.group(3), bisect_right(nl_offsets, m.start()) + 1, "telemetry")
+    for m in _JS_WRITER_ARR_RE.finditer(code_src):
+        add(m.group(2), bisect_right(nl_offsets, m.start()) + 1, "telemetry")
+    if "REFUSED" in code_src:
+        for rx in (_REFUSED_BRACKET_RE, _REFUSED_KV_RE):
+            for m in rx.finditer(code_src):
+                ln = bisect_right(nl_offsets, m.start()) + 1
+                if ln not in help_lines:
+                    add(m.group(1), ln)
 
 
 def _scan_semantic_file(cache: _RepoCache, rel: str, lines: list[str], source: str) -> list[EmissionSite]:
@@ -804,42 +936,40 @@ def _scan_semantic_file(cache: _RepoCache, rel: str, lines: list[str], source: s
     if not any(tok in source for tok in _OTHER_FAST_TOKENS):
         return []
     sites: list[EmissionSite] = []
-    seen: set[tuple[str, int]] = set()
+    seen: set[tuple[str, int, str]] = set()
 
-    def add(gid: str, lineno: int) -> None:
-        if _SEMANTIC_ID_RE.match(gid) and (gid, lineno) not in seen:
-            seen.add((gid, lineno))
-            sites.append(EmissionSite(gid, rel, lineno, "semantic", lines[lineno - 1].strip()[:200] if 1 <= lineno <= len(lines) else ""))
+    def add(gid: str, lineno: int, kind: SourceKind = "semantic") -> None:
+        if _SEMANTIC_ID_RE.match(gid) and (gid, lineno, kind) not in seen:
+            seen.add((gid, lineno, kind))
+            sites.append(EmissionSite(gid, rel, lineno, kind, lines[lineno - 1].strip()[:200] if 1 <= lineno <= len(lines) else ""))
 
     if kind == "js":
         code_src, tags, _ = cache.js_lex(rel)
-        for gid, lineno in tags:
-            if lineno not in help_lines:
-                add(gid, lineno)
-        if not any(t in code_src for t in ("fmRefuse", "fm_refuse", "fm_guard_event", "guardEvent", "REFUSED", "fm-guard-event.sh", "GUARD_EVENT_WRITER")):
-            return sites
-        nl_offsets = [i for i, ch in enumerate(code_src) if ch == "\n"]
-        has_writer = "fm-guard-event.sh" in code_src
-        for m in _JS_REFUSE_CALL_RE.finditer(code_src):
-            if not m.group(1):
-                add(m.group(3), bisect_right(nl_offsets, m.start()) + 1)
-        for m in _JS_EVENT_CALL_RE.finditer(code_src):
-            if not m.group(1) and (m.group(0).lstrip().startswith("fm_guard_event") or has_writer):
-                add(m.group(3), bisect_right(nl_offsets, m.start()) + 1)
-        for m in _JS_WRITER_ARR_RE.finditer(code_src):
-            add(m.group(2), bisect_right(nl_offsets, m.start()) + 1)
-        if "REFUSED" in code_src:
-            for rx in (_REFUSED_BRACKET_RE, _REFUSED_KV_RE):
-                for m in rx.finditer(code_src):
-                    ln = bisect_right(nl_offsets, m.start()) + 1
-                    if ln not in help_lines:
-                        add(m.group(1), ln)
+        _scan_js_semantic(code_src, tags, help_lines, add)
         return sites
 
-    for lineno, raw in enumerate(lines, 1):
-        if not raw:
+    data_lines: set[int] = set()
+    foreign_lines: set[int] = set()
+    for start_ln, end_ln, body_kind in cache.sh_structure(rel)[1] if kind == "sh" else ():
+        if body_kind == "sh":
             continue
-        if kind != "json" and "fm-guard:" in raw and lineno not in help_lines:
+        body = lines[start_ln - 1 : end_ln - 1]
+        if body_kind == "data":
+            data_lines.update(range(start_ln, end_ln))
+            continue
+        foreign_lines.update(range(start_ln, end_ln))
+        if body_kind == "py":
+            for s in _scan_python_semantic(rel, body, "\n".join(body), frozenset()):
+                add(s.guard_id, s.line + start_ln - 1, s.source_kind)
+        else:
+            code_src, tags, _ = _lex_js_source("\n".join(body))
+            _scan_js_semantic(code_src, tags, frozenset(), lambda gid, ln, k="semantic", off=start_ln - 1: add(gid, ln + off, k))
+
+    for lineno, raw in enumerate(lines, 1):
+        if not raw or lineno in foreign_lines:
+            continue
+        in_data = lineno in data_lines
+        if kind != "json" and not in_data and "fm-guard:" in raw and lineno not in help_lines:
             comment = _extract_hash_comment_tail(raw)
             m = _HASH_TAG_RE.match(comment) if comment else None
             if m:
@@ -848,27 +978,50 @@ def _scan_semantic_file(cache: _RepoCache, rel: str, lines: list[str], source: s
         if "REFUSED" not in raw or lineno in help_lines:
             continue
         stripped = raw.strip()
-        if not stripped or _is_comment_line(stripped, kind):
+        if not stripped or (not in_data and _is_comment_line(stripped, kind)):
             continue
-        code_part = _split_shell_code_and_comment(raw)[0] if kind != "json" else raw
+        code_part = raw if kind == "json" or in_data else _split_shell_code_and_comment(raw)[0]
         for rx in (_REFUSED_BRACKET_RE, _REFUSED_KV_RE):
             for m in rx.finditer(code_part):
                 add(m.group(1), lineno)
 
     if kind in ("sh", "pljq") and any(t in source for t in ("fm_refuse", "fm-guard-event.sh", "fm_guard_event")):
-        for start_ln, logical in _sh_logical_code_lines(lines):
-            if "fm_refuse" in logical:
-                for m in _SH_REFUSE_CALL_RE.finditer(logical):
-                    words = _shell_words(logical[m.end() :])
-                    if words and not words[0][1]:
-                        add(words[0][0], start_ln)
-            if "fm-guard-event.sh" in logical or "fm_guard_event" in logical:
-                for m in _SH_EVENT_CALL_RE.finditer(logical):
-                    if not re.search(r"\b(?:grep|egrep|fgrep|sed|awk)\b", logical[: m.start()]):
-                        words = _shell_words(logical[m.end() :])
-                        if len(words) >= 2 and not words[0][1] and (words[1][1] or words[1][0] in _EVENT_DECISIONS):
-                            add(words[0][0], start_ln)
+        for start_ln, _, logical in _sh_logical_code_lines(lines, frozenset(data_lines | foreign_lines)):
+            if "fm_refuse" not in logical and "fm-guard-event.sh" not in logical and "fm_guard_event" not in logical:
+                continue
+            for cmd in _sh_simple_commands(logical):
+                gid = _sh_literal_arg(cmd[1]) if len(cmd) >= 2 else None
+                if gid is None:
+                    continue
+                if cmd[0] in _SH_REFUSE_COMMANDS:
+                    add(gid, start_ln)
+                elif _sh_is_writer_word(cmd[0]) and len(cmd) >= 3:
+                    decision = _shell_words(cmd[2])
+                    if decision and (decision[0][1] or decision[0][0] in _EVENT_DECISIONS):
+                        add(gid, start_ln, "telemetry")
     return sites
+
+
+def _js_call_args(code_src: str, open_idx: int) -> str:
+    depth, pos, n = 0, open_idx, len(code_src)
+    quote: str | None = None
+    while pos < n:
+        ch = code_src[pos]
+        if quote is not None:
+            if ch == "\\":
+                pos += 1
+            elif ch == quote:
+                quote = None
+        elif ch in "'\"`":
+            quote = ch
+        elif ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                break
+        pos += 1
+    return code_src[open_idx + 1 : pos]
 
 
 def _file_calls_event_writer(cache: _RepoCache, rel: str) -> bool:
@@ -919,32 +1072,21 @@ def _file_calls_event_writer(cache: _RepoCache, rel: str) -> bool:
         for m in re.finditer(r"(?:(\bfunction)\s+)?\bfm_guard_event\s*\(", code_src):
             if not m.group(1):
                 return True
-        if "fm-guard-event.sh" in code_src:
-            for m in _JS_WRITER_EXEC_RE.finditer(code_src):
-                if not m.group(1):
-                    return True
-        return False
+        writer_names = ["fm-guard-event\\.sh", *(rf"\b{re.escape(name)}\b" for name in _JS_WRITER_BINDING_RE.findall(code_src))]
+        writer_re = re.compile("|".join(writer_names))
+        exec_names = [*_JS_EXEC_NAMES, *_JS_PROMISIFY_RE.findall(code_src)]
+        exec_re = re.compile(r"(?:(\bfunction)\s+)?(?<![\w$])(?:" + "|".join(re.escape(name) for name in exec_names) + r")\s*\(")
+        return any(not m.group(1) and writer_re.search(_js_call_args(code_src, m.end() - 1)) for m in exec_re.finditer(code_src))
 
     if kind in ("sh", "pljq"):
-        safe_lns = _sh_comment_safe_lines(lines) if kind == "sh" else [True] * len(lines)
-        for start_ln, logical in _sh_logical_code_lines(lines):
+        safe_lns = cache.sh_structure(rel)[0] if kind == "sh" else [True] * len(lines)
+        for start_ln, _, logical in _sh_logical_code_lines(lines):
             if start_ln in help_lines or (1 <= start_ln <= len(safe_lns) and not safe_lns[start_ln - 1]):
                 continue
             if "fm-guard-event.sh" not in logical and "fm_guard_event" not in logical:
                 continue
-            for m in _SH_EVENT_CALL_RE.finditer(logical):
-                words = _shell_words(logical[m.end() :])
-                if not words or words[0][0] in ("]", "]]"):
-                    continue
-                # Find start of the simple command containing this writer token (outside quotes/$(...)).
-                seg = logical[: m.start()]
-                last_sep = max(seg.rfind(";"), seg.rfind("|"), seg.rfind("&"))
-                cmd_head = seg[last_sep + 1 :].lstrip()
-                for kw in ("then ", "else ", "elif ", "do ", "if ", "while ", "until ", "! "):
-                    if cmd_head.startswith(kw):
-                        cmd_head = cmd_head[len(kw) :].lstrip()
-                if not _SH_NON_WRITER_HEAD_RE.match(cmd_head):
-                    return True
+            if any(_sh_is_writer_word(cmd[0]) and len(cmd) >= 2 for cmd in _sh_simple_commands(logical)):
+                return True
         return False
 
     return False
@@ -974,6 +1116,38 @@ def _normalize_wired_token(raw: str) -> str | None:
     return raw
 
 
+def _executable_lines(cache: _RepoCache, rel: str) -> list[str]:
+    lines = cache.lines(rel)
+    kind = _file_kind(rel, lines[0] if lines else "")
+    if kind == "js":
+        code = cache.js_lex(rel)[0].split("\n")
+    elif kind == "json":
+        code = list(lines)
+    else:
+        code = [_split_shell_code_and_comment(raw)[0] for raw in lines]
+        if kind == "py":
+            try:
+                source = cache.text(rel) or ""
+                tree = ast.parse(source)
+                code = list(lines)
+                for tok in tokenize.generate_tokens(io.StringIO(source).readline):
+                    if tok.type == tokenize.COMMENT and 1 <= tok.start[0] <= len(code):
+                        code[tok.start[0] - 1] = code[tok.start[0] - 1][: tok.start[1]]
+                doc_ids = _docstring_node_ids(tree)
+                for node in ast.walk(tree):
+                    if id(node) in doc_ids:
+                        for ln in range(node.lineno, (node.end_lineno or node.lineno) + 1):
+                            code[ln - 1] = ""
+            except (SyntaxError, tokenize.TokenError):
+                pass
+    if kind in ("sh", "pljq"):
+        for start_ln, end_ln, logical in _sh_logical_code_lines(lines):
+            if _TELEMETRY_TEXT_RE.search(logical):
+                for ln in range(start_ln, end_ln + 1):
+                    code[ln - 1] = ""
+    return ["" if _TELEMETRY_TEXT_RE.search(text) else text for text in code]
+
+
 def _match_legacy_marker(cache: _RepoCache, rel: str, match_sub: str, within_sub: str | None) -> list[EmissionSite]:
     txt = cache.text(rel)
     if txt is None or match_sub not in txt:
@@ -982,13 +1156,11 @@ def _match_legacy_marker(cache: _RepoCache, rel: str, match_sub: str, within_sub
     kind = _file_kind(rel, lines[0] if lines else "")
     help_lines = cache.help_lines(rel)
     hits: list[EmissionSite] = []
-    for lineno, raw in enumerate(lines, 1):
-        if lineno in help_lines or match_sub not in raw:
+    for lineno, code in enumerate(cache.exec_lines(rel), 1):
+        if lineno in help_lines or match_sub not in code:
             continue
-        stripped = raw.strip()
-        if stripped and not _is_comment_line(stripped, kind):
-            if within_sub is None or within_sub in _block_opener(lines, lineno, kind):
-                hits.append(EmissionSite("", rel, lineno, "legacy_site", stripped[:200]))
+        if within_sub is None or within_sub in _block_opener(lines, lineno, kind):
+            hits.append(EmissionSite("", rel, lineno, "legacy_site", lines[lineno - 1].strip()[:200]))
     return hits
 
 
@@ -998,19 +1170,20 @@ def _guard_module_files(entry: dict[str, Any]) -> list[str]:
     return list(dict.fromkeys(owners + emitters))
 
 
-def _resolve_legacy_marker(cache: _RepoCache, marker: dict[str, Any], fallback_files: Sequence[str]) -> list[EmissionSite]:
+def _resolve_legacy_marker(cache: _RepoCache, marker: dict[str, Any], module_files: Sequence[str]) -> list[EmissionSite]:
     hits = _match_legacy_marker(cache, marker["file"], marker["match"], marker.get("within"))
     if not hits:
-        for rel in fallback_files:
+        for rel in module_files:
             if rel != marker["file"]:
                 hits.extend(_match_legacy_marker(cache, rel, marker["match"], marker.get("within")))
     return hits
 
 
-def _parse_sh_heredoc_delim(raw: str, idx: int) -> tuple[str, bool, int] | None:
+def _parse_sh_heredoc_delim(raw: str, idx: int) -> tuple[str, bool, int, bool] | None:
     n = len(raw)
     pos = idx + 2
     strip_tabs = False
+    quoted = False
     if pos < n and raw[pos] == "-":
         strip_tabs = True
         pos += 1
@@ -1025,9 +1198,11 @@ def _parse_sh_heredoc_delim(raw: str, idx: int) -> tuple[str, bool, int] | None:
             end_q = raw.find("'", pos + 1)
             if end_q < 0:
                 return None
+            quoted = True
             buf.append(raw[pos + 1 : end_q])
             pos = end_q + 1
         elif ch == '"':
+            quoted = True
             pos += 1
             closed = False
             while pos < n:
@@ -1051,28 +1226,46 @@ def _parse_sh_heredoc_delim(raw: str, idx: int) -> tuple[str, bool, int] | None:
         elif ch == "\\":
             if pos + 1 >= n:
                 return None
+            quoted = True
             buf.append(raw[pos + 1])
             pos += 2
         else:
             buf.append(ch)
             pos += 1
     delim = "".join(buf)
-    return (delim, strip_tabs, pos) if delim else None
+    return (delim, strip_tabs, pos, quoted) if delim else None
 
 
-def _sh_comment_safe_lines(lines: list[str]) -> list[bool]:
+def _sh_heredoc_body_kind(opener_head: str) -> str:
+    cmds = _sh_simple_commands(opener_head)
+    if cmds:
+        m = _HEREDOC_INTERPRETER_RE.match(os.path.basename(cmds[-1][0].replace('"', "").replace("'", "")))
+        if m:
+            return "py" if m.group(1) else ("js" if m.group(2) else "sh")
+    return "data"
+
+
+def _sh_structure(lines: list[str]) -> tuple[list[bool], list[tuple[int, int, str]]]:
     safe: list[bool] = []
+    regions: list[tuple[int, int, str]] = []
     ctx: list[str] = []
-    pending: list[tuple[str, bool]] = []
-    body: tuple[str, bool] | None = None
+    pending: list[tuple[str, bool, bool, str]] = []
+    body: tuple[str, bool, bool, str] | None = None
+    body_start = 0
+    joined = False
 
-    for raw in lines:
+    for lineno, raw in enumerate(lines, 1):
         if body is not None:
             safe.append(False)
-            if (raw.lstrip("\t") if body[1] else raw) == body[0]:
+            if not joined and (raw.lstrip("\t") if body[1] else raw) == body[0]:
+                regions.append((body_start, lineno, body[3]))
                 body = pending.pop(0) if pending else None
+                body_start = lineno + 1
+            else:
+                joined = not body[2] and _ends_with_unescaped_backslash(raw)
             continue
         safe.append(not ctx and not pending)
+        subs: list[tuple[int, int]] = []
         idx, n = 0, len(raw)
         while idx < n:
             top = ctx[-1] if ctx else None
@@ -1083,6 +1276,14 @@ def _sh_comment_safe_lines(lines: list[str]) -> list[bool]:
                     break
                 ctx.pop()
                 idx = end_q + 1
+                continue
+            if top == "$'":
+                if ch == "\\":
+                    idx += 2
+                    continue
+                if ch == "'":
+                    ctx.pop()
+                idx += 1
                 continue
             if top == '"':
                 if ch == "\\":
@@ -1097,12 +1298,14 @@ def _sh_comment_safe_lines(lines: list[str]) -> list[bool]:
                 elif raw.startswith("$(", idx):
                     ctx.append("$(")
                     idx += 2
+                    subs = [e for e in subs if e[0] < len(ctx)] + [(len(ctx), idx)]
                 elif raw.startswith("${", idx):
                     ctx.append("${")
                     idx += 2
                 elif ch == "`":
                     ctx.append("`")
                     idx += 1
+                    subs = [e for e in subs if e[0] < len(ctx)] + [(len(ctx), idx)]
                 else:
                     idx += 1
                 continue
@@ -1155,14 +1358,20 @@ def _sh_comment_safe_lines(lines: list[str]) -> list[bool]:
             if raw.startswith("$(", idx):
                 ctx.append("$(")
                 idx += 2
+                subs = [e for e in subs if e[0] < len(ctx)] + [(len(ctx), idx)]
                 continue
             if raw.startswith("${", idx):
                 ctx.append("${")
                 idx += 2
                 continue
+            if raw.startswith("$'", idx):
+                ctx.append("$'")
+                idx += 2
+                continue
             if ch == "`":
                 ctx.append("`")
                 idx += 1
+                subs = [e for e in subs if e[0] < len(ctx)] + [(len(ctx), idx)]
                 continue
             if ch in ("'", '"'):
                 ctx.append(ch)
@@ -1176,14 +1385,20 @@ def _sh_comment_safe_lines(lines: list[str]) -> list[bool]:
             if raw.startswith("<<", idx):
                 parsed = _parse_sh_heredoc_delim(raw, idx)
                 if parsed is None:
-                    return [False] * len(lines)
-                pending.append((parsed[0], parsed[1]))
+                    return [False] * len(lines), []
+                while subs and (subs[-1][0] > len(ctx) or ctx[subs[-1][0] - 1] not in ("$(", "`")):
+                    subs.pop()
+                pending.append((parsed[0], parsed[1], parsed[3], _sh_heredoc_body_kind(raw[subs[-1][1] if subs else 0 : idx])))
                 idx = parsed[2]
                 continue
             idx += 1
         if pending and not _ends_with_unescaped_backslash(raw):
             body = pending.pop(0)
-    return safe
+            body_start = lineno + 1
+            joined = False
+    if body is not None:
+        regions.append((body_start, len(lines) + 1, body[3]))
+    return safe, regions
 
 
 def _comment_safe_lines(cache: _RepoCache, rel: str, lines: list[str], kind: str) -> list[bool]:
@@ -1199,7 +1414,7 @@ def _comment_safe_lines(cache: _RepoCache, rel: str, lines: list[str], kind: str
     if kind == "js":
         return cache.js_lex(rel)[2]
     if kind == "sh":
-        return _sh_comment_safe_lines(lines)
+        return cache.sh_structure(rel)[0]
     return [False] * len(lines)
 
 
@@ -1286,8 +1501,9 @@ def audit_guards(
         txt = cache.text(rel)
         if txt is not None:
             for s in _scan_semantic_file(cache, rel, cache.lines(rel), txt):
-                semantic_by_guard.setdefault(s.guard_id, []).append(s)
                 all_semantic_sites.append(s)
+                if s.source_kind == "semantic":
+                    semantic_by_guard.setdefault(s.guard_id, []).append(s)
 
     id_counts: dict[str, int] = {}
     inv_groups: dict[str, list[str]] = {}
@@ -1455,7 +1671,7 @@ def audit_guards(
                 violations.append(Finding("E1", gid, "sites must be a list of {file, match, within?} objects with non-empty strings"))
             else:
                 for marker in markers:
-                    hits = _resolve_legacy_marker(cache, marker, runtime_rels)
+                    hits = _resolve_legacy_marker(cache, marker, _guard_module_files(entry))
                     if not hits:
                         violations.append(Finding("E1", gid, f"site marker '{marker['match']}' in {marker['file']} matches no site"))
                     for h in hits:
@@ -1692,6 +1908,7 @@ def audit_guards(
     if not cmp_ok:
         scoped.append(Finding("R1", "guard-lint-touched-registry", f"touched-registry comparison against '{base_ref}' failed; no touched guard is cleared"))
     for f in unallowlisted:
+        # fm-guard: guard-lint-touched-registry
         if f.rule == "E2" or f.subject_id in touched_ids or (f.rule == "E1" and (runtime_changed or bool(guard_refs.get(f.subject_id, set()) & changed_files))):
             scoped.append(f)
 
@@ -1738,7 +1955,8 @@ def tag_legacy_sites(root: Path, *, registry_path: Path | None = None, dry_run: 
         txt = cache.text(rel)
         if txt is not None:
             for s in _scan_semantic_file(cache, rel, cache.lines(rel), txt):
-                existing_sem.setdefault(s.guard_id, []).append(s)
+                if s.source_kind == "semantic":
+                    existing_sem.setdefault(s.guard_id, []).append(s)
 
     pending: dict[str, dict[int, list[str]]] = {}
     safe_by_file: dict[str, list[bool]] = {}
@@ -1760,7 +1978,7 @@ def tag_legacy_sites(root: Path, *, registry_path: Path | None = None, dry_run: 
             if not isinstance(m, dict) or not isinstance(m.get("file"), str) or not m["file"] or not isinstance(m.get("match"), str) or not m["match"]:
                 can_migrate = False
                 break
-            hits = _resolve_legacy_marker(cache, m, runtime_rels)
+            hits = _resolve_legacy_marker(cache, m, _guard_module_files(entry))
             if not hits:
                 can_migrate = False
                 break
