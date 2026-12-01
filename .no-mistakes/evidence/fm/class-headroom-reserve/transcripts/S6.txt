@@ -1,0 +1,6 @@
+$ other
+fm-cpu-pass: pipeline-start waiting: counted=1 limit=1 basis=fallback launched=0 pending=0 starts=1 priority=other class_reserve=1 checkout=/Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8RVNSY3DFY9D3024MFDQ9DC pool=/Users/charlesabrooker/tmp/cls-reserve.5HfCYO/admission-eqgd4x5y/s6/pool start_repo=unknown start_branch=unknown
+$ hi
+fm-cpu-pass: pipeline-start admitted: counted=1 limit=2 basis=fallback launched=0 pending=0 starts=1 priority=machinery checkout=/Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8RVNSY3DFY9D3024MFDQ9DC pool=/Users/charlesabrooker/tmp/cls-reserve.5HfCYO/admission-eqgd4x5y/s6/pool start_repo=unknown start_branch=unknown
+$ other
+fm-cpu-pass: pipeline-start admitted: counted=0 limit=1 basis=fallback launched=0 pending=0 starts=0 priority=other checkout=/Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8RVNSY3DFY9D3024MFDQ9DC pool=/Users/charlesabrooker/tmp/cls-reserve.5HfCYO/admission-eqgd4x5y/s6-limit1/pool start_repo=unknown start_branch=unknown

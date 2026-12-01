@@ -1,0 +1,11 @@
+{
+  "S1-slack-holds-fresh-other-then-admits-at-exact-boundary": "pass",
+  "S2-higher-priority-classes-use-full-budget-in-same-state": "pass",
+  "S3-absent-or-zero-config-keeps-old-behaviour": "pass",
+  "S4-gib-value-reserves-that-many-gib-and-idle-host-minimum-exempt": "pass",
+  "S5-launch-gate-resumption-exempt-and-sorted-ahead-of-held-other": "pass",
+  "S6-count-fallback-reserves-one-slot-from-other-only": "pass",
+  "S7-malformed-or-unreadable-config-fails-closed-naming-file": "pass",
+  "S8-interim-base-rule-cannot-bypass-reserve": "pass",
+  "S9-secondmate-home-uses-root-reserve-and-failed-walk-fails-closed": "pass"
+}
