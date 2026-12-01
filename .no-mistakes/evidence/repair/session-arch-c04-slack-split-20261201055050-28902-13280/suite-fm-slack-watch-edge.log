@@ -1,0 +1,7 @@
+ok - X3
+ok - X8
+ok - X16
+ok - X17
+ok - X26
+ok - Slack watch edge checks
+bash tests/fm-slack-watch-$s.test.sh  68.22s user 40.20s system 88% cpu 2:02.78 total

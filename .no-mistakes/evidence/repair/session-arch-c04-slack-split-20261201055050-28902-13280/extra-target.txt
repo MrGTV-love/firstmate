@@ -1,0 +1,141 @@
+# 1. which checked-in fixture reaches the after-notice-post crash point on a manual poll
+fixture contradiction-typed: rc=75
+## rerun after after-notice-post [contradiction-typed]
+rc=0
+--stdout--
+check: slack 900.000001 - conflicting signals: Abort vs Wait. Please reply once.
+--stderr--
+
+## third poll is quiet [contradiction-typed]
+rc=0
+--stdout--
+
+--stderr--
+
+## posts [contradiction-typed]
+rc=0
+--stdout--
+Conflicting signals: Abort vs Wait. No answer was recorded. Please reply once.
+--stderr--
+
+fixture contradiction: rc=75
+## rerun after after-notice-post [contradiction]
+rc=0
+--stdout--
+check: slack 900.000001 - conflicting signals: Abort vs Wait. Remove the :two: reaction and reply again, or type 2.
+--stderr--
+
+## third poll is quiet [contradiction]
+rc=0
+--stdout--
+
+--stderr--
+
+## posts [contradiction]
+rc=0
+--stdout--
+Conflicting signals: Abort vs Wait. No answer was recorded. Remove the :two: reaction and reply again, or type 2.
+--stderr--
+
+skip partial-failure (no home)
+skip reaction-skipped (no home)
+skip second-person (no home)
+skip unmatched-retry (no home)
+fixture unmatched-two: rc=75
+## rerun after after-notice-post [unmatched-two]
+rc=0
+--stdout--
+check: slack 900.000001 - unmatched reply 900.000002
+check: slack 900.000001 - unmatched reply 900.000003
+--stderr--
+
+## third poll is quiet [unmatched-two]
+rc=0
+--stdout--
+
+--stderr--
+
+## posts [unmatched-two]
+rc=0
+--stdout--
+No open decision matches this reply. Firstmate has been notified. | No open decision matches this reply. Firstmate has been notified. | Resolved: missing-call
+The decision is no longer open. Full resolution remains in the local backlog.
+--stderr--
+
+fixture unmatched: rc=75
+## rerun after after-notice-post [unmatched]
+rc=0
+--stdout--
+check: slack 900.000001 - unmatched reply 900.000002
+--stderr--
+
+## third poll is quiet [unmatched]
+rc=0
+--stdout--
+
+--stderr--
+
+## posts [unmatched]
+rc=0
+--stdout--
+No open decision matches this reply. Firstmate has been notified. | Resolved: missing-call
+The decision is no longer open. Full resolution remains in the local backlog.
+--stderr--
+
+(end of fixture scan)
+# 2. reaction answer: card signals resolve a held call
+## poll reaction-answer
+rc=0
+--stdout--
+closed: reaction-call
+--stderr--
+
+## poll again
+rc=0
+--stdout--
+
+--stderr--
+
+## state threads
+rc=0
+--stdout--
+[{"key":"reaction-call","closed":null}]
+--stderr--
+
+# 3. owner resolve with the second person ENABLED and second.json a symlink
+## pending before
+rc=0
+--stdout--
+[{"kind":"request","thread":"2000.000100","state":"failed"}]
+--stderr--
+
+## resolve owner request
+rc=0
+--stdout--
+resolved: slack request 2000.000100
+--stderr--
+
+## pending after
+rc=0
+--stdout--
+[]
+--stderr--
+
+## symlink target untouched
+rc=0
+--stdout--
+{}
+--stderr--
+
+## resolve of a second-person key reads the linked journal and is refused
+rc=1
+--stdout--
+
+--stderr--
+slack: refused: unsafe_state_path
+## symlink target still untouched
+rc=0
+--stdout--
+{}
+--stderr--
+

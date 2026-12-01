@@ -1,0 +1,5 @@
+diff -r <BASE>/snap/armed/second.json <TARGET>/snap/armed/second.json
+5c5
+<     "last_run": "1796165296.227998",
+---
+>     "last_run": "1796165485.202035",

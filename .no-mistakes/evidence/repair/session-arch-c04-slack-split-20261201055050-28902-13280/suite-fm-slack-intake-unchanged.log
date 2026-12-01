@@ -1,0 +1,2 @@
+ok - intake refusals hold
+bash tests/$s.test.sh  4.48s user 3.63s system 95% cpu 8.521 total

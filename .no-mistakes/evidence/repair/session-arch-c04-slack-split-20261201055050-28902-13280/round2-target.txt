@@ -1,0 +1,277 @@
+# 1. plane off (no bot token) with a 5000-digit number setting still lists the failed request
+## pending before
+rc=0
+--stdout--
+[{"kind":"request","thread":"2000.000100","state":"failed"}]
+--stderr--
+
+## off poll, plain settings
+rc=0
+--stdout--
+slack: request 2000.000100 not acknowledged (failed, owner Main)
+--stderr--
+
+## off poll, 5000-digit cap
+rc=0
+--stdout--
+slack: request 2000.000100 not acknowledged (failed, owner Main)
+--stderr--
+
+## off poll, 5000-digit interval
+rc=0
+--stdout--
+slack: request 2000.000100 not acknowledged (failed, owner Main)
+--stderr--
+
+## off check, 5000-digit cap
+rc=0
+--stdout--
+
+--stderr--
+slack: request 2000.000100 not acknowledged (failed, owner Main)
+# 2. plane on: number settings in other spellings
+## poll typed-reply with cap [３]
+rc=0
+--stdout--
+closed: typed-call
+--stderr--
+
+## call open after cap [３] (rc 1 = closed)
+rc=1
+--stdout--
+
+--stderr--
+
+## poll typed-reply with cap [5000 digits]
+rc=0
+--stdout--
+slack: refused: invalid_FM_SLACK_POLL_MAX_ANSWERS_1_to_200
+--stderr--
+
+## call open after cap [5000 digits] (rc 1 = closed)
+rc=0
+--stdout--
+
+--stderr--
+
+## poll typed-reply with cap [²]
+rc=0
+--stdout--
+slack: refused: invalid_FM_SLACK_POLL_MAX_ANSWERS_1_to_200
+--stderr--
+
+## call open after cap [²] (rc 1 = closed)
+rc=0
+--stdout--
+
+--stderr--
+
+## poll typed-reply with cap [0]
+rc=0
+--stdout--
+slack: refused: invalid_FM_SLACK_POLL_MAX_ANSWERS_1_to_200
+--stderr--
+
+## call open after cap [0] (rc 1 = closed)
+rc=0
+--stdout--
+
+--stderr--
+
+## poll typed-reply with cap [-1]
+rc=0
+--stdout--
+slack: refused: invalid_FM_SLACK_POLL_MAX_ANSWERS_1_to_200
+--stderr--
+
+## call open after cap [-1] (rc 1 = closed)
+rc=0
+--stdout--
+
+--stderr--
+
+## poll typed-reply with cap [2.5]
+rc=0
+--stdout--
+slack: refused: invalid_FM_SLACK_POLL_MAX_ANSWERS_1_to_200
+--stderr--
+
+## call open after cap [2.5] (rc 1 = closed)
+rc=0
+--stdout--
+
+--stderr--
+
+# 3. disarm with a bad poll interval still removes both standing checks
+## check files after arm
+rc=0
+--stdout--
+4
+--stderr--
+
+## disarm with interval [²]
+rc=0
+--stdout--
+disarmed: state/slack.check.sh
+--stderr--
+
+## check files after disarm [²]
+rc=1
+--stdout--
+0
+--stderr--
+
+## check files after arm
+rc=0
+--stdout--
+4
+--stderr--
+
+## disarm with interval [5000 digits]
+rc=0
+--stdout--
+disarmed: state/slack.check.sh
+--stderr--
+
+## check files after disarm [5000 digits]
+rc=1
+--stdout--
+0
+--stderr--
+
+## check files after arm
+rc=0
+--stdout--
+4
+--stderr--
+
+## disarm with interval [abc]
+rc=0
+--stdout--
+disarmed: state/slack.check.sh
+--stderr--
+
+## check files after disarm [abc]
+rc=1
+--stdout--
+0
+--stderr--
+
+# 4. owner resolve with the second person DISABLED and second.json a symlink
+## pending before
+rc=0
+--stdout--
+[{"kind":"request","thread":"2000.000100","state":"failed"}]
+--stderr--
+
+## resolve owner request
+rc=0
+--stdout--
+resolved: slack request 2000.000100
+--stderr--
+
+## pending after
+rc=0
+--stdout--
+[]
+--stderr--
+
+## second.json is still a symlink
+rc=0
+--stdout--
+
+--stderr--
+
+## symlink target untouched
+rc=0
+--stdout--
+{}
+--stderr--
+
+# 5. owner resolve with second.json holding broken JSON
+## resolve owner request
+rc=0
+--stdout--
+resolved: slack request 2000.000100
+--stderr--
+
+## pending after
+rc=0
+--stdout--
+[]
+--stderr--
+
+## broken file untouched
+rc=0
+--stdout--
+{not json
+--stderr--
+
+# 6. FM_HOME is a symlink and FM_STATE_OVERRIDE is unset
+## arm through link
+rc=0
+--stdout--
+armed: state/slack.check.sh
+--stderr--
+
+## poll through link
+rc=0
+--stdout--
+closed: typed-call
+--stderr--
+
+## held call now closed (open rc 1)
+rc=1
+--stdout--
+
+--stderr--
+
+## journal sits in the real home
+rc=0
+--stdout--
+1
+--stderr--
+
+## home paths named by the standing checks
+rc=0
+--stdout--
+4 <W>/link-home
+--stderr--
+
+## disarm through link
+rc=0
+--stdout--
+disarmed: state/slack.check.sh
+--stderr--
+
+# 7. mirror with FM_SLACK_FAULT=after-post set: that point is on the request path, so mirror is not stopped and posts one card per call
+## mirror with fault after-post
+rc=0
+--stdout--
+
+--stderr--
+
+## mirror rerun
+rc=0
+--stdout--
+
+--stderr--
+
+## mirror third run
+rc=0
+--stdout--
+
+--stderr--
+
+## threads in journal
+rc=0
+--stdout--
+4
+--stderr--
+
+## card posts sent
+rc=0
+--stdout--
+4
+--stderr--
+

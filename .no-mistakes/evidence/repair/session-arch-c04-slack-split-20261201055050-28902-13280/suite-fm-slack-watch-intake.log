@@ -1,0 +1,6 @@
+ok - INTAKE-1
+ok - INTAKE-3
+ok - INTAKE-6
+ok - INTAKE-11
+ok - all Slack watch checks
+bash tests/fm-slack-watch-$s.test.sh  5.85s user 6.88s system 62% cpu 20.476 total

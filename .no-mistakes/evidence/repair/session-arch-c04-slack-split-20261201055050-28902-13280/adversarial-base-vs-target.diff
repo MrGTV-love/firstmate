@@ -1,0 +1,13 @@
+124c124
+< rc=1
+---
+> rc=0
+126c126,127
+< 
+---
+> slack: refused: invalid_FM_SLACK_POLL_MAX_ANSWERS_1_to_200
+> slack: request 2000.000100 not acknowledged (failed, owner Main)
+128c129
+< slack: local_runtime_error
+---
+> 
