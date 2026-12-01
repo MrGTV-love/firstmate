@@ -1,0 +1,13 @@
+[t+   0.0s] case=wait repo=/private/tmp/fm-ll-base.TzfEcC FM_LANDING_LOOP_UPDATE_TIMEOUT=5 held_queue=True
+[t+   0.8s] first step: fm-landing-loop.py step --no-reconcile -> exit 0 
+[t+   0.8s] in-flight run_dir=live-a-d5f84cc183-1796152308
+[t+   5.9s] queue is held; sleeping 15 s (three times the 5 s limit) with the start still unadmitted
+[t+  20.9s] after 15 s in queue: result.json exists=True, client started=False, admitted line=False, waiting lines=1
+[t+  20.9s] released the held queue slot (baseline run marked completed in the fixture DB)
+[t+  20.9s] result.json: {"rc": 124, "detail": "no-mistakes rerun timed out after 5s", "at": 1796152313}
+[t+  20.9s] output.log: 2 lines; waiting=1 admitted=0 claimed=0 progress=0
+----- output.log (real fm-cpu-pass.py / fm-duration.py / client output as the loop logged it) -----
+warning: free space low for no-mistakes run start: 20 GiB free on the volume holding /private/tmp/fm-ll-live/tmp/admission-rvfc3uac/live-wait/repo/wt, below the early-warning floor of 50 GiB (hard floor 20 GiB, /tmp/fm-ll-live/tmp/admission-rvfc3uac/live-wait/fmhome/config/disk-warn-floor); run bin/fm-tier1-reap.sh to reclaim space
+fm-cpu-pass: pipeline-start waiting: counted=1 limit=1 basis=fallback launched=0 pending=0 starts=1 priority=merge-train checkout=/private/tmp/fm-ll-base.TzfEcC pool=/tmp/fm-ll-live/tmp/admission-rvfc3uac/live-wait/pool start_repo=unknown start_branch=unknown
+----- end output.log -----
+[t+  20.9s] VERDICT wait: FAIL

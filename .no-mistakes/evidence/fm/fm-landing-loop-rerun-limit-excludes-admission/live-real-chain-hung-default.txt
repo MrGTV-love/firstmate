@@ -1,0 +1,17 @@
+[t+   0.0s] case=hung repo=/Users/charlesabrooker/.no-mistakes/worktrees/32d18ed9638d/01M8SCQY1CSFBHQ7P37M6H3ZMQ FM_LANDING_LOOP_UPDATE_TIMEOUT=unset (default) held_queue=False
+[t+   1.1s] first step: fm-landing-loop.py step --no-reconcile -> exit 0 
+[t+   1.1s] in-flight run_dir=live-a-314b7ffec6-1796152577
+[t+ 243.6s] result.json: {"rc": 124, "detail": "no-mistakes rerun timed out after 240s without progress post-admission", "at": 1796152820}
+[t+ 243.6s] client (post-admission) started at t+2.4s; result written 241.0 s after client start
+[t+ 243.6s] output.log: 5 lines; waiting=0 admitted=1 claimed=0 progress=1
+----- output.log (real fm-cpu-pass.py / fm-duration.py / client output as the loop logged it) -----
+warning: free space low for no-mistakes run start: 20 GiB free on the volume holding /private/tmp/fm-ll-live/tmp/admission-x76f25_7/live-hung/repo/wt, below the early-warning floor of 50 GiB (hard floor 20 GiB, /tmp/fm-ll-live/tmp/admission-x76f25_7/live-hung/fmhome/config/disk-warn-floor); run bin/fm-tier1-reap.sh to reclaim space
+fm-cpu-pass: pipeline-start admitted: counted=0 limit=1 basis=fallback launched=0 pending=0 starts=0 priority=merge-train checkout=/Users/charlesabrooker/.no-mistakes/worktrees/32d18ed9638d/01M8SCQY1CSFBHQ7P37M6H3ZMQ pool=/tmp/fm-ll-live/tmp/admission-x76f25_7/live-hung/pool start_repo=unknown start_branch=unknown
+calibration: "0 of 5 samples for fm-landing-update-live-a on Mac-Studio.local"
+fallback: "no destructive deadline; collect samples"
+progress: "fm-landing-update-live-a elapsed=1.0s output_bytes=0 tree_cpu=0.03s"
+----- end output.log -----
+[t+ 244.6s] client pid 21438 alive after stop: False
+[t+ 245.1s] reaping step: fm-landing-loop.py step --no-reconcile -> exit 0 
+[t+ 245.1s] after reap: inflight={} backoff keys=['live-a']
+[t+ 245.1s] VERDICT hung: PASS

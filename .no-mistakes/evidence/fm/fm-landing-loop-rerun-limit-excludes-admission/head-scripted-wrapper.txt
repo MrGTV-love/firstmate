@@ -1,0 +1,69 @@
+head=8455020d0e78b60ef2ae971942ebc26f67e0c498 date=2026-12-01T19:08:00Z
+warning: You appear to have cloned an empty repository.
+hung: {"rc": 124, "detail": "no-mistakes rerun timed out after 3s without progress post-admission", "at": 1796152088}
+ok - landing rerun deadline: hung
+warning: You appear to have cloned an empty repository.
+wait: {"rc": 0, "detail": "no-mistakes rerun launched", "at": 1796152094, "run_id": "01ADMISSION0001"}
+ok - landing rerun deadline: wait
+warning: You appear to have cloned an empty repository.
+wait-hung: {"rc": 124, "detail": "no-mistakes rerun timed out after 3s without progress post-admission", "at": 1796152099}
+ok - landing rerun deadline: wait-hung
+warning: You appear to have cloned an empty repository.
+pending: {"rc": 0, "detail": "no-mistakes rerun launched", "at": 1796152106, "run_id": "01ADMISSION0001"}
+ok - landing rerun deadline: pending
+warning: You appear to have cloned an empty repository.
+default-wait: {"rc": 0, "detail": "no-mistakes rerun launched", "at": 1796152107, "run_id": "01ADMISSION0001"}
+ok - landing rerun deadline: default-wait
+warning: You appear to have cloned an empty repository.
+default-hung: {"rc": 124, "detail": "no-mistakes rerun timed out after 240s without progress post-admission", "at": 1796152110}
+ok - landing rerun deadline: default-hung
+warning: You appear to have cloned an empty repository.
+slow: {"rc": 0, "detail": "no-mistakes rerun launched", "at": 1796152111, "run_id": "01ADMISSION0001"}
+ok - landing rerun deadline: slow
+warning: You appear to have cloned an empty repository.
+stdout: {"rc": 0, "detail": "no-mistakes rerun launched", "at": 1796152113, "run_id": "01ADMISSION0001"}
+ok - landing rerun deadline: stdout
+warning: You appear to have cloned an empty repository.
+stderr: {"rc": 0, "detail": "no-mistakes rerun launched", "at": 1796152115, "run_id": "01ADMISSION0001"}
+ok - landing rerun deadline: stderr
+warning: You appear to have cloned an empty repository.
+refused: {"rc": 125, "detail": "no-mistakes rerun exited 125", "at": 1796152116}
+ok - landing rerun deadline: refused
+warning: You appear to have cloned an empty repository.
+closed: {"rc": 124, "detail": "no-mistakes rerun timed out after 3s without progress post-admission", "at": 1796152118}
+ok - landing rerun deadline: closed
+warning: You appear to have cloned an empty repository.
+claimed: {"rc": 124, "detail": "no-mistakes rerun timed out after 3s without progress post-admission", "at": 1796152122}
+ok - landing rerun deadline: claimed
+warning: You appear to have cloned an empty repository.
+orphan-natural: {"rc": 0, "detail": "no-mistakes rerun launched", "at": 1796152124, "run_id": "01ADMISSION0001"}
+ok - landing rerun deadline: orphan-natural
+warning: You appear to have cloned an empty repository.
+orphan-term: {"rc": 124, "detail": "no-mistakes rerun timed out after 3s without progress post-admission", "at": 1796152128}
+ok - landing rerun deadline: orphan-term
+warning: You appear to have cloned an empty repository.
+zero: {"rc": 124, "detail": "no-mistakes rerun timed out after 0s without progress post-admission", "at": 1796152130}
+ok - landing rerun deadline: zero
+warning: You appear to have cloned an empty repository.
+negative: {"rc": 124, "detail": "no-mistakes rerun timed out after -1s without progress post-admission", "at": 1796152132}
+ok - landing rerun deadline: negative
+warning: You appear to have cloned an empty repository.
+ok - landing rerun deadline: invalid
+warning: You appear to have cloned an empty repository.
+open-fail: {"rc": 1, "detail": "PermissionError: fixture log open refused", "at": 1796152135}
+ok - landing rerun deadline: open-fail
+warning: You appear to have cloned an empty repository.
+write-fail: {"rc": 124, "detail": "no-mistakes rerun timed out after 3s without progress post-admission", "at": 1796152139, "log_error": "[Errno 28] fixture disk full"}
+ok - landing rerun deadline: write-fail
+bash tests/fm-landing-loop.test.sh  test_wait_does_not_spend_rerun_deadline    11.40s user 12.92s system 40% cpu 1:00.80 total
+exit=0
+head=8455020d0e78b60ef2ae971942ebc26f67e0c498 date=2026-12-01T19:33:44Z (other rerun callers through capture_rerun)
+warning: You appear to have cloned an empty repository.
+warning: You appear to have cloned an empty repository.
+ok - landing loop admits one clean stale-base PR at a time in PR-number order and reaps completion
+warning: You appear to have cloned an empty repository.
+ok - checked-out branch mismatch fails closed both before and after admission wait and never runs no-mistakes rerun against another branch
+warning: You appear to have cloned an empty repository.
+ok - failed update records backoff and wakes Main once
+ok - step runs the reconcile helper under the stall rule, records its status, stops a silent pass with its tree, and refuses --no-reconcile outside the test seam
+exit=0

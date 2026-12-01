@@ -1,0 +1,20 @@
+[t+   0.0s] sha=8455020d0e78b60ef2ae971942ebc26f67e0c498
+[t+   0.0s] case=ticks repo=/Users/charlesabrooker/.no-mistakes/worktrees/32d18ed9638d/01M8SCQY1CSFBHQ7P37M6H3ZMQ FM_LANDING_LOOP_UPDATE_TIMEOUT=70 held_queue=False
+[t+   0.7s] first step: fm-landing-loop.py step --no-reconcile -> exit 0 
+[t+   0.7s] in-flight run_dir=live-a-7fbe63f97c-1796153409
+[t+ 101.7s] result.json: {"rc": 0, "detail": "no-mistakes rerun launched", "at": 1796153510, "run_id": "01LIVECHAIN0001"}
+[t+ 101.7s] client (post-admission) started at t+1.3s; result written 99.7 s after client start
+[t+ 101.7s] output.log: 9 lines; waiting=0 admitted=1 claimed=0 progress=2
+----- output.log (real fm-cpu-pass.py / fm-duration.py / client output as the loop logged it) -----
+warning: free space low for no-mistakes run start: 20 GiB free on the volume holding /private/tmp/fm-ll-live/tmp/admission-azkmbdw4/live-ticks/repo/wt, below the early-warning floor of 50 GiB (hard floor 20 GiB, /tmp/fm-ll-live/tmp/admission-azkmbdw4/live-ticks/fmhome/config/disk-warn-floor); run bin/fm-tier1-reap.sh to reclaim space
+fm-cpu-pass: pipeline-start admitted: counted=0 limit=1 basis=fallback launched=0 pending=0 starts=0 priority=merge-train checkout=/Users/charlesabrooker/.no-mistakes/worktrees/32d18ed9638d/01M8SCQY1CSFBHQ7P37M6H3ZMQ pool=/tmp/fm-ll-live/tmp/admission-azkmbdw4/live-ticks/pool start_repo=unknown start_branch=unknown
+calibration: "0 of 5 samples for fm-landing-update-live-a on Mac-Studio.local"
+fallback: "no destructive deadline; collect samples"
+tick
+progress: "fm-landing-update-live-a elapsed=0.1s output_bytes=4 tree_cpu=0.03s"
+ticktickticktickticktickticktickticktickticktickticktickticktickticktickticktickticktickticktickticktickticktickticktickticktickticktickticktickticktickticktickticktickticktickticktickticktickticktickticktickticktickticktickticktickticktick
+progress: "fm-landing-update-live-a elapsed=60.3s output_bytes=244 tree_cpu=0.03s"
+tickticktickticktickticktickticktickticktickticktickticktickticktickticktickticktickticktickticktickticktickticktickticktickticktickticktickticktickticktickRerun started for fm/live-a 01LIVECHAIN0001
+----- end output.log -----
+[t+ 101.7s] standalone progress after unterminated ticks=True; glued tickprogress=False; FM_DURATION_MAX_SILENT_SECS=unset
+[t+ 101.7s] VERDICT ticks: PASS

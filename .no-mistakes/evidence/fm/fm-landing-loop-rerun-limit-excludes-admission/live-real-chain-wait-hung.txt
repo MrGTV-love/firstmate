@@ -1,0 +1,22 @@
+[t+   0.0s] sha=8455020d0e78b60ef2ae971942ebc26f67e0c498
+[t+   0.0s] case=wait-hung repo=/Users/charlesabrooker/.no-mistakes/worktrees/32d18ed9638d/01M8SCQY1CSFBHQ7P37M6H3ZMQ FM_LANDING_LOOP_UPDATE_TIMEOUT=5 held_queue=True
+[t+   0.8s] first step: fm-landing-loop.py step --no-reconcile -> exit 0 
+[t+   0.8s] in-flight run_dir=live-a-fbf312f552-1796153379
+[t+   3.7s] queue is held; sleeping 15 s (three times the 5 s limit) with the start still unadmitted
+[t+  18.7s] after 15 s in queue: result.json exists=False, client started=False, admitted line=False, waiting lines=1
+[t+  18.7s] released the held queue slot (baseline run marked completed in the fixture DB)
+[t+  25.2s] result.json: {"rc": 124, "detail": "no-mistakes rerun timed out after 5s without progress post-admission", "at": 1796153403}
+[t+  25.2s] client (post-admission) started at t+19.0s; result written 5.8 s after client start
+[t+  25.2s] output.log: 6 lines; waiting=1 admitted=1 claimed=0 progress=1
+----- output.log (real fm-cpu-pass.py / fm-duration.py / client output as the loop logged it) -----
+warning: free space low for no-mistakes run start: 20 GiB free on the volume holding /private/tmp/fm-ll-live/tmp/admission-k7epo0mg/live-wait-hung/repo/wt, below the early-warning floor of 50 GiB (hard floor 20 GiB, /tmp/fm-ll-live/tmp/admission-k7epo0mg/live-wait-hung/fmhome/config/disk-warn-floor); run bin/fm-tier1-reap.sh to reclaim space
+fm-cpu-pass: pipeline-start waiting: counted=1 limit=1 basis=fallback launched=0 pending=0 starts=1 priority=merge-train checkout=/Users/charlesabrooker/.no-mistakes/worktrees/32d18ed9638d/01M8SCQY1CSFBHQ7P37M6H3ZMQ pool=/tmp/fm-ll-live/tmp/admission-k7epo0mg/live-wait-hung/pool start_repo=unknown start_branch=unknown
+fm-cpu-pass: pipeline-start admitted: counted=0 limit=1 basis=fallback launched=0 pending=0 starts=0 priority=merge-train checkout=/Users/charlesabrooker/.no-mistakes/worktrees/32d18ed9638d/01M8SCQY1CSFBHQ7P37M6H3ZMQ pool=/tmp/fm-ll-live/tmp/admission-k7epo0mg/live-wait-hung/pool start_repo=unknown start_branch=unknown
+calibration: "0 of 5 samples for fm-landing-update-live-a on Mac-Studio.local"
+fallback: "no destructive deadline; collect samples"
+progress: "fm-landing-update-live-a elapsed=1.0s output_bytes=0 tree_cpu=0.03s"
+----- end output.log -----
+[t+  26.2s] client pid 68705 alive after stop: False
+[t+  26.6s] reaping step: fm-landing-loop.py step --no-reconcile -> exit 0 
+[t+  26.6s] after reap: inflight={} backoff keys=['live-a']
+[t+  26.6s] VERDICT wait-hung: PASS

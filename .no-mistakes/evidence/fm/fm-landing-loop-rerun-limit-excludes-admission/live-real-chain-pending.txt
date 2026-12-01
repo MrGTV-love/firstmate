@@ -1,0 +1,21 @@
+[t+   0.0s] case=pending repo=/Users/charlesabrooker/.no-mistakes/worktrees/32d18ed9638d/01M8SCQY1CSFBHQ7P37M6H3ZMQ FM_LANDING_LOOP_UPDATE_TIMEOUT=5 held_queue=True
+[t+   0.7s] first step: fm-landing-loop.py step --no-reconcile -> exit 0 
+[t+   0.7s] in-flight run_dir=live-a-7bb77ae618-1796152334
+[t+   3.5s] queue is held; sleeping 15 s (three times the 5 s limit) with the start still unadmitted
+[t+  18.5s] after 15 s in queue: result.json exists=False, client started=False, admitted line=False, waiting lines=1
+[t+  18.6s] second step while queued: fm-landing-loop.py step --no-reconcile -> exit 0 
+[t+  18.6s] in-flight record kept=True action=inflight backoff={} run dirs=1
+[t+  18.6s] released the held queue slot (baseline run marked completed in the fixture DB)
+[t+  19.4s] result.json: {"rc": 0, "detail": "no-mistakes rerun launched", "at": 1796152353, "run_id": "01LIVECHAIN0001"}
+[t+  19.4s] client (post-admission) started at t+19.3s; result written 0.1 s after client start
+[t+  19.4s] output.log: 7 lines; waiting=1 admitted=1 claimed=0 progress=1
+----- output.log (real fm-cpu-pass.py / fm-duration.py / client output as the loop logged it) -----
+warning: free space low for no-mistakes run start: 20 GiB free on the volume holding /private/tmp/fm-ll-live/tmp/admission-jt4vlwf2/live-pending/repo/wt, below the early-warning floor of 50 GiB (hard floor 20 GiB, /tmp/fm-ll-live/tmp/admission-jt4vlwf2/live-pending/fmhome/config/disk-warn-floor); run bin/fm-tier1-reap.sh to reclaim space
+fm-cpu-pass: pipeline-start waiting: counted=1 limit=1 basis=fallback launched=0 pending=0 starts=1 priority=merge-train checkout=/Users/charlesabrooker/.no-mistakes/worktrees/32d18ed9638d/01M8SCQY1CSFBHQ7P37M6H3ZMQ pool=/tmp/fm-ll-live/tmp/admission-jt4vlwf2/live-pending/pool start_repo=unknown start_branch=unknown
+fm-cpu-pass: pipeline-start admitted: counted=0 limit=1 basis=fallback launched=0 pending=0 starts=0 priority=merge-train checkout=/Users/charlesabrooker/.no-mistakes/worktrees/32d18ed9638d/01M8SCQY1CSFBHQ7P37M6H3ZMQ pool=/tmp/fm-ll-live/tmp/admission-jt4vlwf2/live-pending/pool start_repo=unknown start_branch=unknown
+calibration: "0 of 5 samples for fm-landing-update-live-a on Mac-Studio.local"
+fallback: "no destructive deadline; collect samples"
+Rerun started for fm/live-a 01LIVECHAIN0001
+progress: "fm-landing-update-live-a elapsed=0.1s output_bytes=44 tree_cpu=0.04s"
+----- end output.log -----
+[t+  19.4s] VERDICT pending: PASS

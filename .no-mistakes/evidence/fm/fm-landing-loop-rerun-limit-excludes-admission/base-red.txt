@@ -1,0 +1,17 @@
+base=6b981106aaeb158a45439905556e3716c5923cac (git archive) + head tests/fm-landing-loop.test.sh from 8455020d0e78b60ef2ae971942ebc26f67e0c498; date=2026-12-01T19:09:56Z
+warning: You appear to have cloned an empty repository.
+wait: {"rc": 124, "detail": "no-mistakes rerun timed out after 3s", "at": 1796152203}
+not ok - wait wrapper terminated in the admission queue
+case=test_wait_does_not_spend_rerun_deadline exit=1
+warning: You appear to have cloned an empty repository.
+wait-hung: {"rc": 124, "detail": "no-mistakes rerun timed out after 3s", "at": 1796152213}
+not ok - wait-hung wrapper terminated in the admission queue
+case=test_wait_then_hang_uses_post_admission_deadline exit=1
+warning: You appear to have cloned an empty repository.
+pending: {"rc": 124, "detail": "no-mistakes rerun timed out after 3s", "at": 1796152222}
+not ok - pending wrapper terminated in the admission queue
+case=test_waiting_update_keeps_slot exit=1
+warning: You appear to have cloned an empty repository.
+hung: {"rc": 124, "detail": "no-mistakes rerun timed out after 3s", "at": 1796152231}
+ok - landing rerun deadline: hung
+case=test_detached_update_timeout_terminates_nested_child exit=0
