@@ -2,26 +2,28 @@
 # fm-refresh-test-hints.sh - Regenerate tests/manifests/weight-hints.tsv from green CI timing JSON artifacts.
 #
 # Usage:
-#   bin/fm-refresh-test-hints.sh --input-dir <dir> [--hints-file <path>] [--no-check-coverage] [--no-prune] [--dry-run]
-#   bin/fm-refresh-test-hints.sh --from-github [--repo <owner/repo>] [--branch main] [--runs 3] [--hints-file <path>] [--no-check-coverage] [--dry-run]
+#   bin/fm-refresh-test-hints.sh --input-dir <dir> [--dry-run]
+#   bin/fm-refresh-test-hints.sh --from-github [--repo <owner/repo>] [--branch main] [--runs 3] [--dry-run]
 #
 # Behavior:
 #   - Scans timing JSON artifacts (individual lane files or aggregate files) emitted by bin/fm-test-run.sh --json.
 #   - Maps each script record to its hint lane (portable-parallel, portable-serial, portable-family-parallel, real-herdr)
-#     from the artifact's selection/lane_selection field or filename.
-#   - Retains only successful (exit == 0) records with positive integer duration_ms, taking the slowest (max) sample
-#     per (lane, script) across all input artifacts.
-#   - Merges into the existing hints file: measured scripts update to their new max; unmeasured scripts retain their
-#     existing hint; scripts deleted from tests/ are pruned unless --no-prune is set.
+#     from the lane named by the artifact's selection/lane_selection field (selection "lane=<lane>[;...]").
+#   - Retains only successful (exit == 0), non-gate-skipped records with positive integer duration_ms, taking the
+#     slowest (max) sample per (lane, script) across all input artifacts.
+#   - --from-github fails when any selected run's download fails or yields no usable record, and prints the
+#     repository, branch, and run IDs it aggregated.
+#   - Merges into tests/manifests/weight-hints.tsv: measured scripts update to their new max; unmeasured scripts
+#     retain their existing hint; scripts deleted from tests/ are pruned.
 #   - Writes the hints file atomically in deterministic sorted order (lane, script), then verifies bin/fm-test-run.sh
-#     --check-coverage unless --no-check-coverage or --dry-run is set.
+#     --check-coverage unless --dry-run is set.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 usage() {
-  sed -n '2,18p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  sed -n '2,19p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
 }
 
 die() {
@@ -35,8 +37,6 @@ GH_REPO=""
 GH_BRANCH="main"
 GH_RUNS=3
 HINTS_FILE="$ROOT/tests/manifests/weight-hints.tsv"
-CHECK_COVERAGE=1
-PRUNE=1
 DRY_RUN=0
 
 while [ "$#" -gt 0 ]; do
@@ -64,19 +64,6 @@ while [ "$#" -gt 0 ]; do
       [ "$#" -ge 2 ] || die "--runs requires a positive integer"
       GH_RUNS=$2
       shift 2
-      ;;
-    --hints-file)
-      [ "$#" -ge 2 ] || die "--hints-file requires a path"
-      HINTS_FILE=$2
-      shift 2
-      ;;
-    --no-check-coverage)
-      CHECK_COVERAGE=0
-      shift
-      ;;
-    --no-prune)
-      PRUNE=0
-      shift
       ;;
     --dry-run)
       DRY_RUN=1
@@ -118,7 +105,7 @@ if [ "$FROM_GITHUB" -eq 1 ]; then
   if [ -n "$GH_REPO" ]; then
     repo_args=(--repo "$GH_REPO")
   fi
-  run_ids=$(gh run list "${repo_args[@]}" \
+  run_ids=$(gh run list ${repo_args[@]+"${repo_args[@]}"} \
     --workflow ci.yml \
     --branch "$GH_BRANCH" \
     --event push \
@@ -130,18 +117,21 @@ if [ "$FROM_GITHUB" -eq 1 ]; then
   while IFS= read -r rid; do
     [ -n "$rid" ] || continue
     mkdir -p "$TMP_DL/$rid"
-    gh run download "$rid" "${repo_args[@]}" \
+    gh run download "$rid" ${repo_args[@]+"${repo_args[@]}"} \
       --pattern 'fm-test-timing-*' \
-      --dir "$TMP_DL/$rid" >/dev/null 2>&1 || true
+      --dir "$TMP_DL/$rid" >/dev/null \
+      || die "failed to download timing artifacts for run $rid"
   done <<<"$run_ids"
+  echo "fm-refresh-test-hints: source repo=${GH_REPO:-<gh default>} branch=$GH_BRANCH runs=$(printf '%s' "$run_ids" | tr '\n' ' ')"
   INPUT_DIR="$TMP_DL"
 fi
 
 [ -d "$INPUT_DIR" ] || die "input directory not found: $INPUT_DIR"
 
-python3 - "$ROOT" "$INPUT_DIR" "$HINTS_FILE" "$PRUNE" "$DRY_RUN" <<'PY'
+python3 - "$ROOT" "$INPUT_DIR" "$HINTS_FILE" "$FROM_GITHUB" "$DRY_RUN" <<'PY'
 import json
 import os
+import re
 import sys
 import tempfile
 from pathlib import Path
@@ -149,7 +139,7 @@ from pathlib import Path
 root = Path(sys.argv[1])
 input_dir = Path(sys.argv[2])
 hints_file = Path(sys.argv[3])
-prune = sys.argv[4] == "1"
+require_each_run = sys.argv[4] == "1"
 dry_run = sys.argv[5] == "1"
 
 VALID_LANES = (
@@ -160,22 +150,18 @@ VALID_LANES = (
 )
 
 
-def lane_from_hint(selection: str, filename: str):
-    sel = (selection or "").strip()
-    if sel.startswith("lane:"):
-        sel = sel[5:]
-    for text in (sel, filename):
-        if not text:
-            continue
-        if "portable-family-parallel" in text:
-            return "portable-family-parallel"
-        if "portable-parallel" in text:
-            return "portable-parallel"
-        if "portable-serial" in text:
-            return "portable-serial"
-        if "real-herdr" in text or "timing-herdr" in text:
-            return "real-herdr"
-    return None
+LANE_SELECTION = re.compile(
+    r"lane=(portable-parallel|portable-family-parallel|portable-serial|real-herdr-gated)(?:-[0-9]+(?:of[0-9]+)?)?"
+)
+
+
+def lane_from_selection(selection):
+    if not isinstance(selection, str):
+        return None
+    match = LANE_SELECTION.fullmatch(selection.split(";", 1)[0])
+    if match is None:
+        return None
+    return "real-herdr" if match.group(1) == "real-herdr-gated" else match.group(1)
 
 
 existing = {}
@@ -196,6 +182,7 @@ measured = {}
 files_seen = 0
 records_used = 0
 records_skipped = 0
+runs_used = set()
 
 for path in sorted(input_dir.rglob("*.json")):
     try:
@@ -209,7 +196,7 @@ for path in sorted(input_dir.rglob("*.json")):
     for rec in doc["scripts"]:
         if not isinstance(rec, dict):
             continue
-        if rec.get("exit") != 0:
+        if rec.get("exit") != 0 or rec.get("gate_skip") is not False:
             records_skipped += 1
             continue
         dur = rec.get("duration_ms")
@@ -217,7 +204,7 @@ for path in sorted(input_dir.rglob("*.json")):
         if not isinstance(dur, int) or dur <= 0 or not isinstance(script, str) or not script.startswith("tests/"):
             records_skipped += 1
             continue
-        lane = lane_from_hint(rec.get("lane_selection") or doc_sel, path.name)
+        lane = lane_from_selection(rec.get("lane_selection") or doc_sel)
         if lane is None:
             records_skipped += 1
             continue
@@ -226,12 +213,20 @@ for path in sorted(input_dir.rglob("*.json")):
         if prev is None or dur > prev:
             measured[key] = dur
         records_used += 1
+        runs_used.add(path.relative_to(input_dir).parts[0])
 
 if files_seen == 0 or records_used == 0:
     raise SystemExit(
         f"fm-refresh-test-hints: no usable successful timing records found under {input_dir} "
         f"(files={files_seen}, used={records_used}, skipped={records_skipped})"
     )
+
+if require_each_run:
+    missing_runs = sorted(d.name for d in input_dir.iterdir() if d.is_dir() and d.name not in runs_used)
+    if missing_runs:
+        raise SystemExit(
+            "fm-refresh-test-hints: no usable successful timing records for run(s): " + " ".join(missing_runs)
+        )
 
 merged = dict(existing)
 updated = 0
@@ -244,11 +239,10 @@ for key, ms in measured.items():
     merged[key] = ms
 
 pruned = 0
-if prune:
-    for key in list(merged.keys()):
-        if not (root / key[1]).is_file():
-            del merged[key]
-            pruned += 1
+for key in list(merged.keys()):
+    if not (root / key[1]).is_file():
+        del merged[key]
+        pruned += 1
 
 lane_order = {lane: i for i, lane in enumerate(VALID_LANES)}
 rows = sorted(merged.items(), key=lambda kv: (lane_order[kv[0][0]], kv[0][1]))
@@ -281,6 +275,6 @@ if not dry_run:
         raise
 PY
 
-if [ "$DRY_RUN" -eq 0 ] && [ "$CHECK_COVERAGE" -eq 1 ]; then
+if [ "$DRY_RUN" -eq 0 ]; then
   bash "$ROOT/bin/fm-test-run.sh" --check-coverage
 fi

@@ -480,11 +480,22 @@ cpu_count() {
 # lands in `unclassified` and stays serial until someone proves it.
 MANIFEST_DIR_REL="tests/manifests"
 FAMILY_INDEX_LOADED=0
+FAMILY_KEY=""
+
+family_index_key() {
+  local s=${1//_/_5f}
+  s=${s//-/_2d}
+  s=${s//./_2e}
+  case "$s" in
+    ''|*[!A-Za-z0-9_]*) FAMILY_KEY=""; return 1 ;;
+  esac
+  FAMILY_KEY="FM_FAM_$s"
+}
 
 load_family_index() {
   [ "$FAMILY_INDEX_LOADED" -eq 1 ] && return 0
   FAMILY_INDEX_LOADED=1
-  local fam_dir="$ROOT/$MANIFEST_DIR_REL/families" f base fam key
+  local fam_dir="$ROOT/$MANIFEST_DIR_REL/families" f base fam
   local -a files=()
   if [ -d "$fam_dir" ]; then
     for f in "$fam_dir"/*.tests; do
@@ -495,8 +506,8 @@ load_family_index() {
   if [ "${#files[@]}" -gt 0 ]; then
     while IFS=$'\t' read -r base fam; do
       [ -n "$base" ] && [ -n "$fam" ] || continue
-      key="FM_FAM_${base//[^A-Za-z0-9_]/_}"
-      printf -v "$key" '%s' "$fam"
+      family_index_key "$base" || continue
+      printf -v "$FAMILY_KEY" '%s' "$fam"
     done < <(awk '
       !/^[[:space:]]*#/ && NF {
         f = FILENAME
@@ -510,8 +521,11 @@ load_family_index() {
 
 family_for_basename() {
   load_family_index
-  local key="FM_FAM_${1//[^A-Za-z0-9_]/_}"
-  printf '%s\n' "${!key:-unclassified}"
+  if family_index_key "$1"; then
+    printf '%s\n' "${!FAMILY_KEY:-unclassified}"
+  else
+    printf '%s\n' unclassified
+  fi
 }
 
 # Preload once in the parent shell so every $(family_for_basename ...) subshell
@@ -1929,9 +1943,6 @@ families_for_changed_path() {
       return 0
       ;;
   esac
-  if families_for_manifest_paths "$path"; then
-    return 0
-  fi
   case "$path" in
     tests/fm-backend-herdr-eventwait.test.py)
       printf '%s\n' real-herdr-gated
@@ -2500,7 +2511,9 @@ families_for_changed_path() {
       # A removed fixture directory has no consuming suite left to select.
       fixture_ref=${path#tests/fixtures/}
       fixture_ref=${fixture_ref%%/*}
-      if [ -d "tests/fixtures/$fixture_ref" ]; then
+      if families_for_manifest_paths "$path"; then
+        :
+      elif [ -d "tests/fixtures/$fixture_ref" ]; then
         families_for_test_reference "fixtures/$fixture_ref" \
           || printf '%s\n' "__unmapped__:$path"
       fi
@@ -2522,14 +2535,17 @@ families_for_changed_path() {
       # tests/*-fixture.sh would otherwise swallow a nested
       # tests/fixtures/<dir>/<name>-fixture.sh and scan for its basename
       # instead of the fixture directory its readers actually name.
-      families_for_test_reference "$(basename "$path")" \
+      families_for_manifest_paths "$path" \
+        || families_for_test_reference "$(basename "$path")" \
         || printf '%s\n' "__unmapped__:$path"
       ;;
     bin/*)
       # A deleted script has no consuming suite left to select, the same rule
       # the fixture case above applies. Refusing on its absent mapping would
       # make every retirement branch unable to select its changed tests.
-      if [ -e "$path" ]; then
+      if families_for_manifest_paths "$path"; then
+        :
+      elif [ -e "$path" ]; then
         families_for_unmapped_bin "$path" \
           || printf '%s\n' "__unmapped__:$path"
       fi
@@ -2537,7 +2553,9 @@ families_for_changed_path() {
     README.md|LICENSE|assets/*|docs/*|.gitignore)
       ;;
     *)
-      if [ -e "$path" ]; then
+      if families_for_manifest_paths "$path"; then
+        :
+      elif [ -e "$path" ]; then
         families_for_test_reference "$path" \
           || printf '%s\n' "__unmapped__:$path"
       else

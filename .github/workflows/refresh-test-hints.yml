@@ -33,12 +33,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           HINT_RUNS: ${{ inputs.runs || '3' }}
         run: |
-          set -eu
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/fm-hints"
           bash bin/fm-refresh-test-hints.sh \
             --from-github \
             --repo "${{ github.repository }}" \
             --branch main \
-            --runs "$HINT_RUNS"
+            --runs "$HINT_RUNS" | tee "$RUNNER_TEMP/fm-hints/refresh-provenance.txt"
       - name: Report weight-hint diff
         run: |
           set -eu
@@ -46,7 +47,6 @@ jobs:
             echo "weight-hints.tsv is already up to date"
             exit 0
           fi
-          mkdir -p "$RUNNER_TEMP/fm-hints"
           git diff -- tests/manifests/weight-hints.tsv > "$RUNNER_TEMP/fm-hints/weight-hints.patch"
           cp tests/manifests/weight-hints.tsv "$RUNNER_TEMP/fm-hints/weight-hints.tsv"
           git diff --stat -- tests/manifests/weight-hints.tsv
