@@ -3103,6 +3103,8 @@ On 2026-10-07, the captain authorized worker skill selection to send the same sa
 On 2026-12-01, the operator ruled the earlier restriction on sending non-firstmate project and customer text stale and removed it.
 Opted-in [zero-context per-turn skill selection](#zero-context-per-turn-skill-selection-configzero-context-skills) sends never-send-filtered user prompts, assistant summaries, and shortlisted skill descriptions to TypeSafe and its OpenRouter fallback in every opted-in workspace.
 Both filters apply before either transport: the marked-region rules above remove enabled marked regions from each prompt and assistant summary before any request or stored prior turn, and a literal match anywhere in the complete request, including prior turns and skill descriptions, stops the request.
+When a turn's prompt is a Firstmate doorbell, the prompt that is filtered and sent is the text of the record the doorbell names: the launch brief's task text on Claude, or the steering instruction on Claude and omp.
+Each provider's own request, with its model id, passes the literal check again before its transport, and a request stopped there is not sent through the other provider.
 A stopped per-turn request sends nothing and selects skills locally.
 These authorizations do not widen any other sending boundary, and the [Jev guard](#jev-guard) still withholds every project except `firstmate`.
 
@@ -3758,7 +3760,6 @@ A skill that stays selected is delivered in full once and then continued by name
 The picker asks TypeSafe directly first when its key is available, and sends the same request through OpenRouter when that key is absent or the direct request fails; [`bin/fm-typesafe-lib.sh`](../bin/fm-typesafe-lib.sh) resolves both keys.
 When no provider answers, or the never-send checks stop the request, the picker's local selection adds a degraded notice to the turn context.
 That notice names the mandatory skills it loaded and the mandatory skills the agent must still read itself.
-A never-send refusal for either provider's request stops selection for that turn without trying the other provider.
 A worker's picker state lives under `data/<task>/skill-picker/`, apart from the home's `state/` records.
 The [never-send list](#typed-dispatch-resolution-env-typesafe_api_key) owns what the per-turn request may send and when it stops.
 The optional `config/skill-picker.json` tunes selection with `profile` (`recall`, the default, or `precision`) and numeric `mandatory_threshold` and `optional_threshold` overrides.
