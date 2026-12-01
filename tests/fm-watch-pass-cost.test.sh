@@ -186,33 +186,44 @@ requested_wait() {  # <dir> <pass>
 
 # Four times the records may cost four times the per-record work, plus 15% for
 # the clock-paced events above. A lookup that rescans every record for every
-# window costs 16 times.
+# window costs 16 times once the rescans dominate.
+# The pair is 5 and 20 records, not 10 and 40, because one pass over 40 took more
+# than 200 s on the measuring host. It still tells the two shapes apart. Measured
+# 2026-12-01 on the host named below, events per pass with 0, 5 and 20 records:
+#   commit 93f53b082, each window lookup rescanning every record: 312, 887 to
+#     889, 3454 to 3459, so 20 records cost (3454 - 312) / (887 - 312) = 5.46
+#     times what 5 cost, above 4.6;
+#   with the per-pass window index: 312, 797 to 798, 2192, so
+#     (2192 - 312) / (798 - 312) = 3.87 times, below 4.6.
+# With the index the same host read 1272 to 1276 events with 10 records and 4033
+# with 40.
 test_pass_cost_grows_no_faster_than_the_task_count() {
-  local c0 c10 c40
+  local c0 c5 c20
   # A failure inside pass_cost ends only its own capture, so each one is checked.
   c0=$(pass_cost 0) || exit 1
-  c10=$(pass_cost 10) || exit 1
-  c40=$(pass_cost 40) || exit 1
-  [ "$c10" -gt "$c0" ] || fail "10 task records cost no more than none ($c10 against $c0): the fixture's windows were not walked"
-  [ "$(((c40 - c0) * 10))" -le "$(((c10 - c0) * 46))" ] \
-    || fail "a quiet pass costs $c0 events with no task record, $c10 with 10 and $c40 with 40: 40 records cost $((c40 - c0)) over the empty pass, more than 4.6 times the $((c10 - c0)) that 10 cost"
-  pass "a quiet pass grows no faster than its task records ($c0 events with none, $c10 with 10, $c40 with 40)"
+  c5=$(pass_cost 5) || exit 1
+  c20=$(pass_cost 20) || exit 1
+  [ "$c5" -gt "$c0" ] || fail "5 task records cost no more than none ($c5 against $c0): the fixture's windows were not walked"
+  [ "$(((c20 - c0) * 10))" -le "$(((c5 - c0) * 46))" ] \
+    || fail "a quiet pass costs $c0 events with no task record, $c5 with 5 and $c20 with 20: 20 records cost $((c20 - c0)) over the empty pass, more than 4.6 times the $((c5 - c0)) that 5 cost"
+  pass "a quiet pass grows no faster than its task records ($c0 events with none, $c5 with 5, $c20 with 20)"
 }
 
 # --- the absolute cost of one pass -------------------------------------------
 
 # Measured 2026-12-01 on host Mac-Studio (Darwin 27.2.0 arm64, /bin/bash 3.2.57,
-# load average above 50), commit 93f53b082: 312 to 314 events per pass with no
-# task record (14 passes over 5 runs) and 3453 to 3455 with 20 (6 passes over 3
-# runs). This file's own first run then read 319 and 3457; that log was not
-# kept, so the extra 5 are attributed to the clock-paced events above, not
-# observed. Each budget is 314 or 3455 plus 10%. Of the 3455, 1260
-# are fm_backend_meta_for_window rescanning the records for each window, so the
-# 20-record budget falls when that lookup is fixed and should be lowered then.
+# load average 40 to 50), with the per-pass window index: 312 to 321 events per
+# pass with no task record (24 passes over 4 runs; 20 of them read 312, two 313
+# and two 321) and 2192 with 20 (3 passes of one run). Before the index the same
+# host read 3453 to 3459 with 20, of which 1260 were fm_backend_meta_for_window
+# rescanning the records for each window.
+# The empty-pass budget is the largest reading, 321, plus 15%: its spread is the
+# clock-paced events above, which are a fixed number of events and so a larger
+# share of a small pass. The 20-record budget is 2192 plus 10%.
 # The unit depends on the bash and on the platform's tools, so the budgets hold
 # only where they were measured; elsewhere this case reports the counts.
-PASS_COST_BUDGET_0=345
-PASS_COST_BUDGET_20=3800
+PASS_COST_BUDGET_0=369
+PASS_COST_BUDGET_20=2411
 test_pass_cost_stays_within_its_budget() {
   local c0 c20
   c0=$(pass_cost 0) || exit 1

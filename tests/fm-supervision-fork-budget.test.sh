@@ -568,6 +568,243 @@ SH
   pass "listing 20 task windows enters $count subshells (bound 4)"
 }
 
+# --- the window index --------------------------------------------------------
+
+# The window lookups as they stood before the index (commit 93f53b082): each one
+# scans every task record. The cases below source this as their reference.
+WINDOW_REFERENCE="$TMP_ROOT/window-reference.sh"
+cat > "$WINDOW_REFERENCE" <<'SH'
+ref_meta_get() {
+  local line value=''
+  if [ -f "$1" ]; then
+    while IFS= read -r line || [ -n "$line" ]; do
+      case "$line" in
+        "$2="*) value=${line#*=} ;;
+      esac
+    done < "$1" 2>/dev/null || true
+  fi
+  printf '%s' "$value"
+}
+ref_meta_for_window() {
+  local target=$1 state=$2 meta window terminal
+  for meta in "$state"/*.meta; do
+    [ -e "$meta" ] || continue
+    window=$(ref_meta_get "$meta" window)
+    terminal=$(ref_meta_get "$meta" terminal)
+    { [ -n "$window" ] && [ "$window" = "$target" ]; } || { [ -n "$terminal" ] && [ "$terminal" = "$target" ]; } || continue
+    printf '%s' "$meta"
+    return 0
+  done
+  return 1
+}
+ref_window_to_task() {
+  local w=$1 state=$2 meta mw mt t line
+  if [ -n "$state" ]; then
+    for meta in "$state"/*.meta; do
+      [ -e "$meta" ] || continue
+      mw=
+      mt=
+      {
+        while IFS= read -r line || [ -n "$line" ]; do
+          case "$line" in
+            window=*) mw=${line#window=} ;;
+            terminal=*) mt=${line#terminal=} ;;
+          esac
+        done < "$meta"
+      } 2>/dev/null
+      [ "$mw" = "$w" ] || [ "$mt" = "$w" ] || continue
+      t=${meta##*/}
+      t=${t%.meta}
+      printf '%s' "$t"
+      return 0
+    done
+  fi
+  t="${w##*:}"; t="${t#fm-}"; printf '%s' "$t"
+}
+# window_kind, window_backend and window_harness of bin/fm-watch.sh, given the
+# record ref_meta_for_window found for the window (empty when it found none).
+ref_window_field() {  # <record> <key> <no-record-answer> <no-field-answer>
+  local value
+  [ -n "$1" ] || { [ -z "$3" ] || echo "$3"; return 0; }
+  value=$(grep "^$2=" "$1" | cut -d= -f2- || true)
+  [ -n "$value" ] || value=$4
+  [ -z "$value" ] || echo "$value"
+}
+SH
+
+# Task records whose windows are shared, missing, repeated, unterminated, or
+# spelled with characters no variable name can hold.
+write_window_fixture() {  # <state-dir>
+  local state=$1
+  mkdir -p "$state/o-dir.meta"
+  printf 'window=sess:fm-dup\nkind=secondmate\nbackend=herdr\nharness=codex\n' > "$state/a-dup.meta"
+  printf 'window=sess:fm-dup\nkind=ship\n' > "$state/b-dup.meta"
+  printf 'backend=orca\nwindow=fm-orca\nterminal=term_1\nharness=claude\n' > "$state/c-orca.meta"
+  printf 'terminal=sess:fm-dup\nwindow=sess:fm-other\n' > "$state/d-term.meta"
+  printf 'kind=ship\nharness=pi\n' > "$state/e-nowindow.meta"
+  : > "$state/f-empty.meta"
+  printf 'window=old\nwindow=sess:fm-two\nkind=scout\nkind=ship\nbackend=\n' > "$state/g-two.meta"
+  printf 'window=sess:fm-noeol' > "$state/h-noeol.meta"
+  printf 'window=a=b=c\nharness=omp\n' > "$state/i-equals.meta"
+  printf 'window=my session:fm odd\n' > "$state/j-space.meta"
+  printf 'window=*:fm-[x]?\nbackend=cmux\n' > "$state/k-glob.meta"
+  printf 'window=s\303\251ss:fm-\303\274n\303\257\nkind=secondmate\n' > "$state/l-utf.meta"
+  printf 'window=sess:fm-a.b\nbackend=herdr\n' > "$state/m-collide.meta"
+  printf 'window=sess:fm-a_b\nbackend=zellij\n' > "$state/n-collide.meta"
+  # shellcheck disable=SC2016 # The window is spelled with a literal dollar sign.
+  printf '%s\n' 'window=it'\''s "q" $HOME \ back' > "$state/p-quote.meta"
+  printf 'window=\nterminal=t9\n' > "$state/q-emptywin.meta"
+  printf 'window=___\n' > "$state/r-under.meta"
+  printf 'window=sess:fm-cr\r\n' > "$state/s-cr.meta"
+  printf 'window=-n\n' > "$state/t-dash.meta"
+  {
+    # shellcheck disable=SC2016 # The same literal dollar sign as the record above.
+    printf '%s\n' sess:fm-dup fm-orca term_1 sess:fm-other old sess:fm-two sess:fm-noeol \
+      a=b=c a 'my session:fm odd' '*:fm-[x]?' '*' sess:fm-a.b sess:fm-a_b sess:fm-a-b \
+      'it'\''s "q" $HOME \ back' t9 ___ _ sess:fm-cr -n sess:fm-none unknown o-dir \
+      sess:fm-new sess:fm-moved sess:fm-late
+    printf 's\303\251ss:fm-\303\274n\303\257\nsess:fm-cr\r\n'
+  } > "$state/targets"
+  # Enough to show a lookup with no index still scans; the scan itself is the
+  # code the reference copies.
+  printf '%s\n' sess:fm-dup term_1 'my session:fm odd' sess:fm-none > "$state/targets-few"
+}
+
+test_window_index_answers_as_the_record_scans_do() {
+  local script="$TMP_ROOT/window-index.sh" state mode
+  cat > "$script" <<'SH'
+root=$1 dir=$2 mode=$3
+export FM_STATE_OVERRIDE="$dir" FM_HOME="$dir/home" FM_ROOT_OVERRIDE="$dir/home"
+. "$root/bin/fm-watch.sh"
+. "$4"
+STATE=$dir
+compare() {  # <label> <targets-file>: every lookup against its reference, read as the watcher reads them
+  local label=$1 t got want record
+  while IFS= read -r t || [ -n "$t" ]; do
+    got=$(fm_backend_meta_for_window "$t" "$STATE"; printf ' rc=%s' "$?")
+    want=$(ref_meta_for_window "$t" "$STATE"; printf ' rc=%s' "$?")
+    record=${want% rc=*}
+    [ "$got" = "$want" ] || printf '%s: record of %q: %q, reference %q\n' "$label" "$t" "$got" "$want"
+    got=$(window_to_task "$t" "$STATE"; printf ' rc=%s' "$?")
+    want=$(ref_window_to_task "$t" "$STATE"; printf ' rc=%s' "$?")
+    [ "$got" = "$want" ] || printf '%s: task of %q: %q, reference %q\n' "$label" "$t" "$got" "$want"
+    got=$(window_kind "$t"; printf ' rc=%s' "$?")
+    want=$(ref_window_field "$record" kind unknown ship; printf ' rc=%s' "$?")
+    [ "$got" = "$want" ] || printf '%s: kind of %q: %q, reference %q\n' "$label" "$t" "$got" "$want"
+    got=$(window_backend "$t"; printf ' rc=%s' "$?")
+    want=$(ref_window_field "$record" backend tmux tmux; printf ' rc=%s' "$?")
+    [ "$got" = "$want" ] || printf '%s: backend of %q: %q, reference %q\n' "$label" "$t" "$got" "$want"
+    got=$(window_harness "$t"; printf ' rc=%s' "$?")
+    want=$(ref_window_field "$record" harness '' ''; printf ' rc=%s' "$?")
+    [ "$got" = "$want" ] || printf '%s: harness of %q: %q, reference %q\n' "$label" "$t" "$got" "$want"
+  done < "$2"
+  # An empty target: window_to_task answers with the first record that lacks a
+  # window or a terminal, which no index entry stands for.
+  got=$(window_to_task '' "$STATE")
+  want=$(ref_window_to_task '' "$STATE")
+  [ "$got" = "$want" ] || printf '%s: task of the empty target: %q, reference %q\n' "$label" "$got" "$want"
+  got=$(fm_backend_meta_for_window '' "$STATE"; printf ' rc=%s' "$?")
+  [ "$got" = ' rc=1' ] || printf '%s: record of the empty target: %q\n' "$label" "$got"
+}
+case "$mode" in
+  scan) ;;
+  index) fm_window_index_build "$STATE" ;;
+  elsewhere) fm_window_index_build "$dir/home" ;;
+  changed)
+    # Records removed, rewritten, and added after the build, as a spawn or a
+    # teardown does during a pass.
+    fm_window_index_build "$STATE"
+    rm -f "$STATE/a-dup.meta" "$STATE/c-orca.meta"
+    printf 'window=sess:fm-moved\n' > "$STATE/j-space.meta"
+    printf 'window=sess:fm-new\nkind=scout\n' > "$STATE/u-new.meta"
+    printf 'window=sess:fm-two\nkind=secondmate\n' > "$STATE/z-late.meta"
+    ;;
+  rebuilt)
+    fm_window_index_build "$STATE"
+    rm -f "$STATE/a-dup.meta"
+    printf 'window=sess:fm-late\n' > "$STATE/a-early.meta"
+    fm_window_index_build "$STATE"
+    ;;
+esac
+case "$mode" in
+  index|changed|rebuilt)
+    # The comparison is empty of meaning unless the index really answers.
+    fm_window_index_meta_to hit sess:fm-noeol "$STATE" && [ "$hit" = "$STATE/h-noeol.meta" ] \
+      || printf '%s: the index did not answer for a recorded window\n' "$mode"
+    compare "$mode" "$dir/targets"
+    fm_window_index_clear
+    ! fm_window_index_meta_to hit sess:fm-noeol "$STATE" || printf '%s: a cleared index still answered\n' "$mode"
+    [ "$mode" != index ] || compare "$mode cleared" "$dir/targets-few"
+    ;;
+  *)
+    ! fm_window_index_meta_to hit sess:fm-noeol "$STATE" \
+      || printf '%s: an index answered where none was built for this state\n' "$mode"
+    compare "$mode" "$dir/targets-few"
+    ;;
+esac
+SH
+  for mode in scan index elsewhere changed rebuilt; do
+    state="$TMP_ROOT/window-index-$mode"
+    mkdir -p "$state/home"
+    write_window_fixture "$state"
+    run_everywhere "window lookups ($mode)" "$script" "$state" "$mode" "$WINDOW_REFERENCE"
+  done
+  pass "the window lookups answer byte for byte as the record scans do, with no index, with one, and after records change under it"
+}
+
+# The lookups start no process when they read a record, so their cost is counted
+# here as commands run: one byte per command, written by an inherited DEBUG trap
+# so the count survives the $(...) each lookup runs in. Every window of N
+# records is looked up once. Rescanning the records for each window makes the
+# count grow with N squared, as the reference lookup still does.
+test_window_lookups_cost_grows_with_the_record_count() {
+  local script="$TMP_ROOT/window-work.sh" dir n i ref10 ref40 new10 new40
+  cat > "$script" <<'SH'
+root=$1 dir=$2 mode=$3
+export FM_STATE_OVERRIDE="$dir/state" FM_HOME="$dir/home" FM_ROOT_OVERRIDE="$dir/home"
+. "$root/bin/fm-watch.sh"
+. "$4"
+STATE="$dir/state"
+set -T
+trap 'printf x >> "$FMB_LOG"' DEBUG
+[ "$mode" != index ] || fm_window_index_build "$STATE"
+while IFS= read -r w; do
+  if [ "$mode" = index ]; then
+    task=$(window_to_task "$w" "$STATE")
+    meta=$(fm_backend_meta_for_window "$w" "$STATE")
+  else
+    task=$(ref_window_to_task "$w" "$STATE")
+    meta="$STATE/$task.meta"
+  fi
+  [ "$meta" = "$STATE/$task.meta" ] && [ -f "$meta" ] || { trap - DEBUG; echo "no record for $w"; exit 1; }
+done < "$dir/windows"
+trap - DEBUG
+SH
+  for n in 10 40; do
+    dir="$TMP_ROOT/window-work-$n"
+    mkdir -p "$dir/state" "$dir/home"
+    : > "$dir/windows"
+    i=0
+    while [ "$i" -lt "$n" ]; do
+      i=$((i + 1))
+      fm_write_meta "$dir/state/task-$i.meta" "window=firstmate:fm-task-$i" kind=ship harness=claude backend=tmux
+      printf 'firstmate:fm-task-%s\n' "$i" >> "$dir/windows"
+    done
+  done
+  ref10=$(subshells_of "$script" "$TMP_ROOT/window-work-10" reference "$WINDOW_REFERENCE") || exit 1
+  ref40=$(subshells_of "$script" "$TMP_ROOT/window-work-40" reference "$WINDOW_REFERENCE") || exit 1
+  new10=$(subshells_of "$script" "$TMP_ROOT/window-work-10" index "$WINDOW_REFERENCE") || exit 1
+  new40=$(subshells_of "$script" "$TMP_ROOT/window-work-40" index "$WINDOW_REFERENCE") || exit 1
+  # Four times the records may cost four times the commands; 4.6 leaves the room
+  # the whole-pass case leaves. The reference must exceed it, or this counter
+  # could not see a rescan at all.
+  [ "$((ref40 * 10))" -gt "$((ref10 * 46))" ] \
+    || fail "the counter does not see a rescan: the scanning reference ran $ref10 commands for 10 records and $ref40 for 40"
+  [ "$((new40 * 10))" -le "$((new10 * 46))" ] \
+    || fail "looking up every window ran $new10 commands for 10 records and $new40 for 40, more than 4.6 times as many (the scanning reference: $ref10 and $ref40)"
+  pass "looking up every window runs $new10 commands for 10 records and $new40 for 40 (the scanning reference: $ref10 and $ref40)"
+}
+
 # --- the process-event owner watchdog ----------------------------------------
 
 test_owner_watchdog_tick_subshell_budget() {
@@ -660,6 +897,8 @@ test_lagging_marker_scan_costs_no_signature_decode
 test_quiet_heartbeat_scan_starts_no_owned_capture
 test_heartbeat_marker_path_matches_the_tr_pipeline
 test_recorded_windows_reads_each_task_without_a_subshell
+test_window_index_answers_as_the_record_scans_do
+test_window_lookups_cost_grows_with_the_record_count
 test_owner_watchdog_tick_subshell_budget
 test_state_root_checks_do_not_depend_on_ifs
 test_pid_identity_trim_matches_sed_for_multiline_commands
