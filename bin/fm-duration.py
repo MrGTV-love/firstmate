@@ -2810,8 +2810,9 @@ def ps_table(timeout=None, on_proc=None):
     # The helper prints no CPU column; Darwin's libproc reader supplies the CPU
     # (tree_cpu), and a zero here never exceeds a retained high-water value.
     try:
+        extra_kw = {k: v for k, v in (('timeout', timeout), ('on_proc', on_proc)) if v is not None}
         result, timed = proc_read(['ps', '-S', '-axo', 'pid=,ppid=,time=,stat=,lstart='], ['table', 'pid,ppid,stat,lstart'],
-                                  env=dict(os.environ, LC_ALL='C'), timeout=timeout, on_proc=on_proc)
+                                  env=dict(os.environ, LC_ALL='C'), **extra_kw)
         if result.returncode:
             return None
         return parse_ps_table(result.stdout, timed)
@@ -2913,7 +2914,7 @@ def tree_cpu(pid, observed, on_proc=None):
     table = proc_table(pid)
     native_cpu = None
     if table is None:
-        table = ps_table(on_proc=on_proc)
+        table = ps_table() if on_proc is None else ps_table(on_proc=on_proc)
         if sys.platform == 'darwin':
             try:
                 native_cpu = darwin_cpu_reader()
@@ -3175,8 +3176,9 @@ def snapshot_rows(pid, timeout=None, on_proc=None):
                     return None
             columns = 'pid=,ppid=,pgid=,stat=,time=,etime=' + (f',{name}=' if name else '')
             try:
+                extra_kw = {k: v for k, v in (('timeout', call_timeout), ('on_proc', on_proc)) if v is not None}
                 result, timed = proc_read([*prefix, columns], ['table', 'pid,ppid,pgid,stat'],
-                                          env=dict(os.environ, LC_ALL='C'), timeout=call_timeout, on_proc=on_proc)
+                                          env=dict(os.environ, LC_ALL='C'), **extra_kw)
             except (OSError, ValueError, subprocess.TimeoutExpired):
                 return None
             if not result.returncode or not timed:
@@ -3251,7 +3253,8 @@ def write_trip_snapshot(key, rule, pid, facts, ps_timeout=None, on_proc=None):
     Returns the path, or a short reason when no file can be written; then the
     rows go to stderr so the evidence still reaches the caller's log.
     """
-    rows = snapshot_rows(pid, timeout=ps_timeout, on_proc=on_proc)
+    snap_kw = {k: v for k, v in (('timeout', ps_timeout), ('on_proc', on_proc)) if v is not None}
+    rows = snapshot_rows(pid, **snap_kw)
     text = format_trip_snapshot_text(key, rule, pid, facts, rows)
     return persist_trip_snapshot_text(key, pid, text)
 
