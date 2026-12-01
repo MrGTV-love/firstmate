@@ -4655,11 +4655,28 @@ TASK_EGRESS='[]'
 # declaration, what holds a place, and why this is race-safe). A fresh worker
 # for a project whose declared capacity is already held is deferred here, before
 # any brief render, endpoint, worktree, record, or backlog move exists, so the
-# deferral leaves the task exactly as queued as it was. A relaunch replaces a
-# worker that already holds a place, and a secondmate is not a worker.
+# deferral leaves the task exactly as queued as it was. A relaunch of an active
+# worker replaces a worker that already holds a place, while a relaunch of a
+# record that currently holds no place (pr= set, or an inactive status event for
+# its current spawn_gen) re-checks capacity before reclaiming a place; a
+# secondmate is not a worker.
 SPAWN_PROJECT_CAPACITY=
 SPAWN_PROJECT_CAPACITY_ANY=
-if [ "$RELAUNCH" -eq 0 ] && [ "$KIND" != secondmate ]; then
+SPAWN_RELAUNCH_NEEDS_CAPACITY=0
+if [ "$RELAUNCH" -eq 1 ] && [ "$KIND" != secondmate ] && [ -f "$STATE/$ID.meta" ] && [ ! -L "$STATE/$ID.meta" ]; then
+  if [ -n "$(fm_meta_get "$STATE/$ID.meta" pr)" ]; then
+    SPAWN_RELAUNCH_NEEDS_CAPACITY=1
+  else
+    relaunch_inact_rc=0
+    fm_project_capacity_record_inactive "$STATE/$ID.meta" "$STATE" || relaunch_inact_rc=$?
+    if [ "$relaunch_inact_rc" -eq 2 ]; then
+      echo "error: spawn refused: cannot inspect task $ID's status log for project capacity ($FM_PROJECT_CAPACITY_ERROR)" >&2
+      exit 1
+    fi
+    [ "$relaunch_inact_rc" -ne 0 ] || SPAWN_RELAUNCH_NEEDS_CAPACITY=1
+  fi
+fi
+if { [ "$RELAUNCH" -eq 0 ] || [ "$SPAWN_RELAUNCH_NEEDS_CAPACITY" -eq 1 ]; } && [ "$KIND" != secondmate ]; then
   SPAWN_CAPACITY_CONFIG=$(fm_project_capacity_config_dir "$FM_HOME" "$CONFIG") || {
     echo "error: could not resolve the root Firstmate home that declares project capacity for $PROJ_ABS" >&2
     exit 1
@@ -4959,15 +4976,19 @@ spawn_validate_local_base() {
     SLOT_SOURCE_SHA=$SPAWN_SELECTED_BASE_SHA
   fi
 }
-if [ "$RELAUNCH" -eq 0 ] && [ "$KIND" != secondmate ] &&
-  { [ "$BACKEND" != orca ] || [ -n "$SPAWN_PROJECT_CAPACITY_ANY" ]; }; then
+if [ "$KIND" != secondmate ] && {
+  { [ "$RELAUNCH" -eq 0 ] && { [ "$BACKEND" != orca ] || [ -n "$SPAWN_PROJECT_CAPACITY_ANY" ]; }; } ||
+  { [ "$SPAWN_RELAUNCH_NEEDS_CAPACITY" -eq 1 ] && [ -n "$SPAWN_PROJECT_CAPACITY_ANY" ]; }
+}; then
   SPAWN_TREEHOUSE_PROJECT_LOCK=$(fm_treehouse_project_lock_path "$PROJ_ABS") || {
     echo "error: could not resolve the shared Treehouse project lock for $PROJ_ABS" >&2
     exit 1
   }
-  [ "$BACKEND" = orca ] || spawn_fetch_base_evidence
+  if [ "$RELAUNCH" -eq 0 ] && [ "$BACKEND" != orca ]; then
+    spawn_fetch_base_evidence
+  fi
   if ! fm_project_lock_acquire "$SPAWN_TREEHOUSE_PROJECT_LOCK" "spawn $ID"; then
-    if [ "$BACKEND" = orca ]; then
+    if [ "$BACKEND" = orca ] || [ "$RELAUNCH" -eq 1 ]; then
       echo "error: another spawn or cleanup holds the shared project lock for $PROJ_ABS; refusing to race its capacity admission" >&2
     else
       echo "error: another Treehouse slot allocation or return is in progress for $PROJ_ABS; refusing to race it" >&2
@@ -4975,7 +4996,9 @@ if [ "$RELAUNCH" -eq 0 ] && [ "$KIND" != secondmate ] &&
     exit 1
   fi
   SPAWN_TREEHOUSE_PROJECT_LOCK_HELD=1
-  spawn_validate_local_base || exit 1
+  if [ "$RELAUNCH" -eq 0 ]; then
+    spawn_validate_local_base || exit 1
+  fi
 fi
 if [ "$RELAUNCH" -eq 0 ] && [ "$KIND" != secondmate ]; then
   spawn_take_task_set_lock
@@ -4986,7 +5009,11 @@ if [ -n "$SPAWN_PROJECT_CAPACITY" ]; then
     exit 1
   fi
   if [ "$FM_PROJECT_CAPACITY_OCCUPANTS" -ge "$SPAWN_PROJECT_CAPACITY" ]; then
-    echo "deferred: project $(basename "$PROJ_ABS") admits $SPAWN_PROJECT_CAPACITY worker(s) at once on this machine ($FM_PROJECT_CAPACITY_FILE) and $FM_PROJECT_CAPACITY_OCCUPANTS already hold a place ($FM_PROJECT_CAPACITY_OCCUPANT_IDS); task $ID was not launched and its backlog item stays queued - dispatch it again once one of them records its ready PR or is cleaned up" >&2
+    if [ "$RELAUNCH" -eq 1 ]; then
+      echo "deferred: project $(basename "$PROJ_ABS") admits $SPAWN_PROJECT_CAPACITY worker(s) at once on this machine ($FM_PROJECT_CAPACITY_FILE) and $FM_PROJECT_CAPACITY_OCCUPANTS already hold a place ($FM_PROJECT_CAPACITY_OCCUPANT_IDS); task $ID was not relaunched and its current record stays untouched - relaunch it again once one of them records its ready PR, pauses, finishes, or is cleaned up" >&2
+    else
+      echo "deferred: project $(basename "$PROJ_ABS") admits $SPAWN_PROJECT_CAPACITY worker(s) at once on this machine ($FM_PROJECT_CAPACITY_FILE) and $FM_PROJECT_CAPACITY_OCCUPANTS already hold a place ($FM_PROJECT_CAPACITY_OCCUPANT_IDS); task $ID was not launched and its backlog item stays queued - dispatch it again once one of them records its ready PR or is cleaned up" >&2
+    fi
     exit "$FM_PROJECT_CAPACITY_DEFER_EXIT"
   fi
 fi
@@ -5016,15 +5043,17 @@ if [ "$RELAUNCH" -eq 0 ] && { [ "$KIND" != secondmate ] || [ ! -e "$STATE/$ID.me
   [ "$disk_floor_rc" -eq 0 ] || exit "$disk_floor_rc"
 fi
 if [ "$RELAUNCH_RELOCATING" = 1 ]; then
-  SPAWN_TREEHOUSE_PROJECT_LOCK=$(fm_treehouse_project_lock_path "$PROJ_ABS") || {
-    echo "error: could not resolve the shared Treehouse project lock for $PROJ_ABS" >&2
-    exit 1
-  }
-  if ! fm_project_lock_try "$SPAWN_TREEHOUSE_PROJECT_LOCK" "relocating relaunch $ID"; then
-    echo "error: another spawn or cleanup holds the shared project lock for $PROJ_ABS; refusing to race relocation ownership" >&2
-    exit 1
+  if [ "$SPAWN_TREEHOUSE_PROJECT_LOCK_HELD" != 1 ]; then
+    SPAWN_TREEHOUSE_PROJECT_LOCK=$(fm_treehouse_project_lock_path "$PROJ_ABS") || {
+      echo "error: could not resolve the shared Treehouse project lock for $PROJ_ABS" >&2
+      exit 1
+    }
+    if ! fm_project_lock_try "$SPAWN_TREEHOUSE_PROJECT_LOCK" "relocating relaunch $ID"; then
+      echo "error: another spawn or cleanup holds the shared project lock for $PROJ_ABS; refusing to race relocation ownership" >&2
+      exit 1
+    fi
+    SPAWN_TREEHOUSE_PROJECT_LOCK_HELD=1
   fi
-  SPAWN_TREEHOUSE_PROJECT_LOCK_HELD=1
   fm_control_worktree_relocation "$RELAUNCH_META" "$ID" "$STATE" "$RELOCATE_TO" || exit 1
   WT=$RELAUNCH_WT
   if fm_treehouse_pool_slot "$PROJ_ABS" "$RELAUNCH_WT"; then

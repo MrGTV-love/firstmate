@@ -44,11 +44,21 @@
 #     are counted, and
 #   - has no recorded PR handoff: the pr= line bin/fm-pr-check.sh records when a
 #     worker's PR is ready, after which the worker waits on review or merge and
-#     no longer uses local resources.
-# A place therefore frees when a PR-based ship records its ready PR, or when any
-# task is cleaned up and its record removed. A local-only ship and a scout have
-# no recorded handoff and hold their place until cleanup. A worker that is
-# steered back into work after its PR handoff is not counted again.
+#     no longer uses local resources, and
+#   - is not currently inactive in its status log for the current spawn_gen
+#     incarnation: a latest status event of `done:`, `failed:`, `paused:`, or a
+#     pre-admission `blocked: slot provisioning|adoption refused before
+#     admission` recorded at or after the record's spawn_gen holds no active
+#     worker place while idle (the durable .meta record stays in place so
+#     assigned copies and recovery state are never orphaned).
+# A place therefore frees when a PR-based ship records its ready PR, when a
+# worker finishes (`done:`/`failed:`), pauses (`paused:`), or is refused slot
+# provisioning before admission, or when any task is cleaned up and its record
+# removed. Relaunching a task whose record currently holds no place (because it
+# recorded pr= or an inactive status event for that incarnation) re-checks
+# project capacity under the shared project lock before launching, and its new
+# spawn_gen immediately claims a place again upon publication; relaunching an
+# already-counted active worker replaces its own place without extra capacity.
 # The declaration is matched by the spawning clone's directory name, so clones
 # of one origin share the cap only when they use that same directory name. A
 # clone of that origin under a different directory name finds no declaration
@@ -161,6 +171,68 @@ fm_project_capacity_lookup() {  # <config-dir> <project-name>
   return 0
 }
 
+# Return 0 when <meta> in <state> holds no active worker place because its
+# status log records a terminal (`done:`, `failed:`), `paused:`, or
+# pre-admission slot-refusal event for the current spawn_gen incarnation.
+# Returns 1 when active (no status file, or latest event is working/blocked/etc
+# or older than a newer relaunch spawn_gen), and returns 2 with
+# FM_PROJECT_CAPACITY_ERROR when the status file exists as a symlink or cannot
+# be read (fail closed).
+fm_project_capacity_record_inactive() {  # <meta> <state>
+  local meta=$1 state=$2 id sfile spawn_gen spawn_ep=0 last='' line trimmed verb rest at_ep
+  id=$(basename "$meta" .meta)
+  sfile="$state/$id.status"
+  if [ ! -e "$sfile" ] && [ ! -L "$sfile" ]; then
+    return 1
+  fi
+  if [ -L "$sfile" ] || [ ! -f "$sfile" ] || [ ! -r "$sfile" ]; then
+    FM_PROJECT_CAPACITY_ERROR="task status log $sfile cannot be read"
+    return 2
+  fi
+  spawn_gen=$(fm_meta_get "$meta" spawn_gen)
+  case "$spawn_gen" in
+    s[0-9]*)
+      spawn_ep=${spawn_gen#s}
+      spawn_ep=${spawn_ep%%[!0-9]*}
+      ;;
+  esac
+  while IFS= read -r line || [ -n "$line" ]; do
+    trimmed=${line%$'\r'}
+    trimmed=${trimmed#"${trimmed%%[![:space:]]*}"}
+    [ -n "$trimmed" ] || continue
+    last=$trimmed
+  done < <(tail -n 50 "$sfile" 2>/dev/null)
+  [ -n "$last" ] || return 1
+  case "$last" in
+    *:* ) ;;
+    * ) return 1 ;;
+  esac
+  at_ep=
+  case "$last" in
+    *'[at='[0-9]*']'*)
+      rest=${last#*'[at='}
+      at_ep=${rest%%']'*}
+      case "$at_ep" in ''|*[!0-9]*) at_ep= ;; esac
+      ;;
+  esac
+  if [ -n "$at_ep" ] && [ "${spawn_ep:-0}" -gt 0 ] && [ "$spawn_ep" -gt "$at_ep" ]; then
+    return 1
+  fi
+  verb=${last%%[:[]*}
+  verb=${verb%"${verb##*[![:space:]]}"}
+  case "$verb" in
+    done | failed | paused) return 0 ;;
+    blocked)
+      case "$last" in
+        *'slot provisioning refused before admission'* | *'slot adoption refused before admission'*)
+          return 0
+          ;;
+      esac
+      ;;
+  esac
+  return 1
+}
+
 # Count the task records holding a place in one project's capacity.
 # <project-lock> is fm_treehouse_project_lock_path for the project being
 # admitted, and <project-dir> is that project's own directory, which matches
@@ -175,7 +247,7 @@ fm_project_capacity_lookup() {  # <config-dir> <project-name>
 # a state directory or task record in them cannot be read, since skipping it
 # could undercount the holders.
 fm_project_capacity_occupants() {  # <project-lock> <project-dir> <first-state> <own-id>
-  local want=$1 own=$2 first=$3 self=$4 state meta kind project lock id label i
+  local want=$1 own=$2 first=$3 self=$4 state meta kind project lock id label i inact_rc
   local -a cache_dirs cache_locks
   FM_PROJECT_CAPACITY_OCCUPANTS=0
   FM_PROJECT_CAPACITY_OCCUPANT_IDS=
@@ -203,6 +275,10 @@ fm_project_capacity_occupants() {  # <project-lock> <project-dir> <first-state> 
       [ -z "$(fm_meta_get "$meta" pr)" ] || continue
       project=$(fm_meta_get "$meta" project)
       [ -n "$project" ] || continue
+      inact_rc=0
+      fm_project_capacity_record_inactive "$meta" "$state" || inact_rc=$?
+      [ "$inact_rc" -ne 2 ] || return 1
+      [ "$inact_rc" -ne 0 ] || continue
       lock=
       i=0
       while [ "$i" -lt "${#cache_dirs[@]}" ]; do

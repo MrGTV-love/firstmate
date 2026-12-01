@@ -617,13 +617,13 @@ family_for_basename() {
     fm-spawn-compact-adviser-disable.test.sh|\
     fm-spawn-compact-adviser-disable-remote.test.sh|\
     fm-spawn-herdr-launch-shell.test.sh|\
-    fm-project-capacity.test.sh|\
+    fm-project-capacity.test.sh|fm-project-capacity-live-occupancy.test.sh|\
     fm-disk-floor.test.sh|fm-disk-floor-relaunch.test.sh|\
     fm-teardown-endpoint-safety.test.sh)
       printf '%s\n' backend-dispatch
       ;;
     fm-check-unregister.test.sh|fm-guard-readiness.test.sh|fm-guard-readiness-merge.test.sh|fm-guard-readiness-review.test.sh|fm-pipeline-spend.test.sh|fm-pr-check-security.test.sh|fm-pr-ready-reconcile.test.sh|\
-    fm-pr-merge.test.sh|fm-pr-merge-forges.test.sh|fm-pr-merge-checks.test.sh|\
+    fm-pr-merge.test.sh|fm-pr-merge-forges.test.sh|fm-pr-merge-checks.test.sh|fm-pr-merge-designated-owner.test.sh|\
     fm-pr-reviewers.test.sh|fm-pr-state.test.sh|\
     fm-review-diff.test.sh|fm-review-record.test.sh|fm-review-record-calibrated.test.sh|fm-teardown.test.sh|fm-teardown-pipeline.test.sh|fm-teardown-locks.test.sh|\
     fm-teardown-bundle.test.sh|fm-teardown-bundle-sweep.test.sh|\

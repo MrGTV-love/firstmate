@@ -371,6 +371,8 @@ DATA="${FM_DATA_OVERRIDE:-$FM_HOME/data}"
 . "$SCRIPT_DIR/fm-slot-provision-lib.sh"
 # shellcheck source=bin/fm-secondmate-registry-lib.sh
 . "$SCRIPT_DIR/fm-secondmate-registry-lib.sh"
+# shellcheck source=bin/fm-project-capacity-lib.sh
+. "$SCRIPT_DIR/fm-project-capacity-lib.sh"
 # shellcheck source=bin/fm-worker-account-lib.sh
 . "$SCRIPT_DIR/fm-worker-account-lib.sh"
 # shellcheck source=bin/fm-api-key-guard-lib.sh
@@ -3008,6 +3010,35 @@ do_relaunch() {
     secondmate_home=$(fm_meta_get "$META" home)
     [ -n "$secondmate_home" ] || secondmate_home=$WT
     fm_session_launch_policy_converge_child "${FM_CONFIG_OVERRIDE:-$FM_HOME/config}" "$secondmate_home" "$ID" "$TARGET_HARNESS" || return 1
+  else
+    ctrl_proj=$(fm_meta_get "$META" project)
+    if [ -n "$ctrl_proj" ] && [ -d "$ctrl_proj" ]; then
+      ctrl_needs_cap=0
+      if [ -n "$(fm_meta_get "$META" pr)" ]; then
+        ctrl_needs_cap=1
+      else
+        ctrl_inact_rc=0
+        fm_project_capacity_record_inactive "$META" "$STATE" || ctrl_inact_rc=$?
+        [ "$ctrl_inact_rc" -ne 2 ] || die "cannot inspect task $ID's status log before relaunching ($FM_PROJECT_CAPACITY_ERROR); the running agent was not stopped"
+        [ "$ctrl_inact_rc" -ne 0 ] || ctrl_needs_cap=1
+      fi
+      if [ "$ctrl_needs_cap" -eq 1 ]; then
+        ctrl_cap_cfg=$(fm_project_capacity_config_dir "$FM_HOME" "${FM_CONFIG_OVERRIDE:-$FM_HOME/config}") \
+          || die "could not resolve root project capacity config before relaunching $ID; the running agent was not stopped"
+        fm_project_capacity_lookup "$ctrl_cap_cfg" "$(basename "$ctrl_proj")" \
+          || die "project capacity declaration is unreadable ($FM_PROJECT_CAPACITY_ERROR); the running agent was not stopped"
+        if [ -n "$FM_PROJECT_CAPACITY" ]; then
+          ctrl_proj_lock=$(fm_treehouse_project_lock_path "$ctrl_proj") \
+            || die "could not resolve shared project lock before relaunching $ID; the running agent was not stopped"
+          fm_project_capacity_occupants "$ctrl_proj_lock" "$ctrl_proj" "$STATE" "$ID" \
+            || die "cannot count project capacity holders before relaunching $ID ($FM_PROJECT_CAPACITY_ERROR); the running agent was not stopped"
+          if [ "$FM_PROJECT_CAPACITY_OCCUPANTS" -ge "$FM_PROJECT_CAPACITY" ]; then
+            echo "deferred: project $(basename "$ctrl_proj") admits $FM_PROJECT_CAPACITY worker(s) at once on this machine ($FM_PROJECT_CAPACITY_FILE) and $FM_PROJECT_CAPACITY_OCCUPANTS already hold a place ($FM_PROJECT_CAPACITY_OCCUPANT_IDS); task $ID was not relaunched and its current state stays untouched" >&2
+            exit "$FM_PROJECT_CAPACITY_DEFER_EXIT"
+          fi
+        fi
+      fi
+    fi
   fi
   cp -p "$META" "$META_PRIOR" || die "could not preserve task $ID's durable record before relaunching"
   RELAUNCH_ACTIVE=1

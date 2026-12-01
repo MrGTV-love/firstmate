@@ -12,23 +12,32 @@
 #
 # A PR can be a Firstmate landing when its task copy shares Firstmate's Git
 # history or its repository is any remote of this code root. Such a landing runs
-# only in an unseeded primary Git worktree whose config/firstmate-role records
-# a local maintainer scope for the PR's repository (resolved by fm-role-lib.sh).
+# in the installation's single designated local maintainer owner: by default the
+# unseeded primary Git worktree whose config/firstmate-role records a local
+# maintainer scope for the PR's repository (resolved by fm-role-lib.sh), or,
+# when that primary home's optional config/firstmate-merge-owner names one local
+# registered secondmate (main or a secondmate id in data/secondmates.md whose
+# inherited config/firstmate-role receipt proves the same maintainer scope),
+# exclusively in that designated secondmate home.
 # Remotes identify candidate self-repository landings but never their owner.
 # Unknown task lineage without a matching code-root remote refuses before any
 # merge action; fetch full history with git fetch --unshallow in that task copy
 # before retrying. Only proven-unrelated copies keep the home-local merge path.
-# Other homes refuse before bookkeeping and hand the PR to Main: a landing-record
-# task spawned there lands it under its own task id and is torn down normally,
-# and its review names every source-home author model in --author-groups. The
-# refusal names a home only when that home's own role record proves the grant;
-# otherwise it names the grant to find, never a path or a remote. A remote or
-# unreadable parent uses the parent channel, and an unreadable primary-worktree
-# record names its repair. One-task --upstream-consent authorizes a contribution
-# (push and PR), not a landing; the repository's maintainer lands it.
-# Main's state/.firstmate-landing.lock serializes all such landings from
-# verification through the confirmed outcome and notification. Every other
-# project keeps its existing merge path, with no lock.
+# Every other home refuses before bookkeeping and hands the PR to the designated
+# landing owner (by default Main, where a landing-record task lands it under its
+# own task id and is torn down normally, naming every source-home author model in
+# --author-groups). The refusal names a home only when the primary role record
+# proves the grant; otherwise it names the grant to find, never a path or a
+# remote. A remote or unreadable parent uses the parent channel, and an
+# unreadable primary-worktree or merge-owner record names its repair. One-task
+# --upstream-consent authorizes a contribution (push and PR), not a landing; the
+# repository's maintainer lands it.
+# Main's root state/.firstmate-landing.lock serializes all such landings across
+# the installation from verification through the confirmed outcome and
+# notification, and when Main's optional data/landing-train.txt lists the PR
+# behind an earlier still-open PR URL, the merge defers with exit 75 until the
+# predecessor lands. Every other project keeps its existing merge path, with no
+# lock.
 # .agents/skills/ship-landing/SKILL.md owns the train planning procedure.
 # This is installation-local coordination, not a lock against external forge
 # users or independent installations with their own explicit maintainer grants;
@@ -515,7 +524,10 @@ fm_lease_forbid_branch "PR merge (fm-pr-merge)" --away-relocated
 # repair clone defaults to its upstream while its PRs land on its origin.
 # shellcheck source=bin/fm-role-lib.sh
 . "$SCRIPT_DIR/fm-role-lib.sh"
+# shellcheck source=bin/fm-secondmate-registry-lib.sh
+. "$SCRIPT_DIR/fm-secondmate-registry-lib.sh"
 LANDING_REPO=$(fm_role_scope_norm "$PR_HOST/$PR_PATH")
+FIRST_LANDING_LOCK_DIR=
 firstmate_landing_possible() {  # <task-worktree>
   local remote url lineage=1
   if [ -n "$1" ]; then
@@ -535,12 +547,132 @@ firstmate_landing_possible() {  # <task-worktree>
   return 1
 }
 
-# The landing home is an unseeded primary worktree whose local maintainer scope
-# records the PR's publication target. Remotes never select that authority.
-# Every merge gate below still applies; other homes hand the PR to Main.
+# Resolve Main's optional config/firstmate-merge-owner to the single local home
+# that owns Firstmate landings on this installation (Main itself when absent or
+# `main`, or one local registered secondmate with a receipt-verified inherited
+# maintainer grant for $LANDING_REPO). Sets DESIGNATED_LANDING_HOME,
+# DESIGNATED_LANDING_ID, and DESIGNATED_LANDING_ERR.
+firstmate_merge_owner_resolve() {  # <landing-home>
+  local lhome=$1 owner_file="$1/config/firstmate-merge-owner" line trimmed token='' owner_home
+  DESIGNATED_LANDING_HOME=$lhome
+  DESIGNATED_LANDING_ID=main
+  DESIGNATED_LANDING_ERR=
+  if [ ! -e "$owner_file" ] && [ ! -L "$owner_file" ]; then
+    return 0
+  fi
+  if [ -L "$owner_file" ] || [ ! -f "$owner_file" ] || [ ! -r "$owner_file" ]; then
+    DESIGNATED_LANDING_ERR="$owner_file is not a readable regular file"
+    return 1
+  fi
+  while IFS= read -r line || [ -n "$line" ]; do
+    trimmed=${line%$'\r'}
+    trimmed=${trimmed#"${trimmed%%[![:space:]]*}"}
+    trimmed=${trimmed%"${trimmed##*[![:space:]]}"}
+    case "$trimmed" in '' | '#'*) continue ;; esac
+    if [ -n "$token" ]; then
+      DESIGNATED_LANDING_ERR="$owner_file names more than one merge owner"
+      return 1
+    fi
+    token=$trimmed
+  done < "$owner_file"
+  if [ -z "$token" ] || [ "$token" = main ]; then
+    return 0
+  fi
+  case "$token" in
+    *[!A-Za-z0-9._-]*)
+      DESIGNATED_LANDING_ERR="$owner_file contains invalid secondmate id '$token'"
+      return 1
+      ;;
+  esac
+  if ! secondmate_registry_line_for_id "$lhome/data/secondmates.md" "$token"; then
+    DESIGNATED_LANDING_ERR="$owner_file names '$token', which is not a unique valid entry in $lhome/data/secondmates.md"
+    return 1
+  fi
+  if [ "$SECONDMATE_REGISTRY_REMOTE" -ne 0 ]; then
+    DESIGNATED_LANDING_ERR="$owner_file names remote secondmate '$token', which cannot hold $lhome/state/.firstmate-landing.lock"
+    return 1
+  fi
+  owner_home=$(CDPATH='' cd -- "$SECONDMATE_REGISTRY_HOME" 2>/dev/null && pwd -P) || {
+    DESIGNATED_LANDING_ERR="designated merge owner '$token' home $SECONDMATE_REGISTRY_HOME cannot be resolved"
+    return 1
+  }
+  fm_role_resolve "$owner_home" "$owner_home/config"
+  if [ "$FM_ROLE" != maintainer ] || [ "$FM_ROLE_SOURCE" != inherited ] || [ "$FM_ROLE_SCOPE" != "$LANDING_REPO" ]; then
+    DESIGNATED_LANDING_ERR="designated merge owner '$token' ($owner_home) lacks a receipt-verified inherited maintainer grant for $LANDING_REPO (run bin/fm-config-push.sh from $lhome)"
+    return 1
+  fi
+  DESIGNATED_LANDING_HOME=$owner_home
+  DESIGNATED_LANDING_ID=$token
+  return 0
+}
+
+# Enforce Main's optional data/landing-train.txt predecessor order (one
+# canonical PR URL per non-comment line). When $URL appears after an earlier
+# still-open GitHub PR URL, defer with exit 75 so train N lands before N+1;
+# unreadable or broken train records return 1 with DESIGNATED_LANDING_ERR.
+firstmate_landing_train_check() {  # <landing-home>
+  local train_file="$1/data/landing-train.txt" line trimmed found=0 pred pred_state p_host p_owner p_repo p_num
+  local -a preds=()
+  if [ ! -e "$train_file" ] && [ ! -L "$train_file" ]; then
+    return 0
+  fi
+  if [ -L "$train_file" ] || [ ! -f "$train_file" ] || [ ! -r "$train_file" ]; then
+    DESIGNATED_LANDING_ERR="train order file $train_file is not a readable regular file"
+    return 1
+  fi
+  while IFS= read -r line || [ -n "$line" ]; do
+    trimmed=${line%$'\r'}
+    trimmed=${trimmed#"${trimmed%%[![:space:]]*}"}
+    trimmed=${trimmed%"${trimmed##*[![:space:]]}"}
+    case "$trimmed" in '' | '#'*) continue ;; esac
+    if [ "$trimmed" = "$URL" ]; then
+      found=1
+      break
+    fi
+    preds+=("$trimmed")
+  done < "$train_file"
+  [ "$found" -eq 1 ] && [ "${#preds[@]}" -gt 0 ] || return 0
+  for pred in "${preds[@]}"; do
+    case "$pred" in
+      https://github.com/*/*/pull/[1-9]*)
+        p_host=${pred#https://github.com/}
+        p_owner=${p_host%%/*}
+        p_host=${p_host#*/}
+        p_repo=${p_host%%/*}
+        p_num=${pred##*/pull/}
+        p_num=${p_num%%[!0-9]*}
+        pred_state=$(gh pr view "$p_num" --repo "$p_owner/$p_repo" --json state --jq .state 2>/dev/null) || {
+          DESIGNATED_LANDING_ERR="could not read predecessor PR $pred from $train_file"
+          return 1
+        }
+        case "$pred_state" in
+          MERGED) ;;
+          OPEN)
+            printf 'deferred: %s waits behind open predecessor %s in %s; merge the earlier train item first\n' "$URL" "$pred" "$train_file" >&2
+            exit 75
+            ;;
+          *)
+            DESIGNATED_LANDING_ERR="predecessor PR $pred in $train_file is $pred_state (not MERGED); replan $train_file before landing $URL"
+            return 1
+            ;;
+        esac
+        ;;
+      *)
+        DESIGNATED_LANDING_ERR="malformed PR URL $pred in $train_file"
+        return 1
+        ;;
+    esac
+  done
+  return 0
+}
+
+# The landing home is the installation's single designated local maintainer
+# owner (by default the unseeded primary worktree, or the local secondmate named
+# in Main's config/firstmate-merge-owner), serialized under Main's root
+# state/.firstmate-landing.lock. Remotes never select that authority.
 firstmate_landing_route() {
   local landing_home='' landing_root=$FM_ROOT landing_parent=false landing_line caller_home
-  local landing_owner='(unreadable)'
+  local landing_owner='(unreadable)' owner_ok=1
   if [ -e "$FM_HOME/.fm-secondmate-parent" ] || [ -L "$FM_HOME/.fm-secondmate-parent" ]; then
     landing_parent=true
     landing_root=$(fm_firstmate_root_home "$FM_HOME") || landing_root=
@@ -566,15 +698,32 @@ firstmate_landing_route() {
     fm_role_resolve "$landing_home" "$landing_home/config"
     if [ "$FM_ROLE" = maintainer ] && [ "$FM_ROLE_SOURCE" = local ] \
       && [ "$FM_ROLE_SCOPE" = "$LANDING_REPO" ]; then
-      [ "$caller_home" != "$landing_home" ] || return 0
-      landing_owner=$(printf '%q' "$landing_home")
+      if firstmate_merge_owner_resolve "$landing_home"; then
+        if [ "$caller_home" = "$DESIGNATED_LANDING_HOME" ]; then
+          FIRST_LANDING_LOCK_DIR="$landing_home/state"
+          if firstmate_landing_train_check "$landing_home"; then
+            return 0
+          fi
+          owner_ok=2
+        fi
+        landing_owner=$(printf '%q' "$landing_home")
+      else
+        owner_ok=2
+        landing_owner=$(printf '%q' "$landing_home")
+      fi
     else
+      owner_ok=0
       landing_owner="the home whose config/firstmate-role grants maintainer $LANDING_REPO"
     fi
   fi
-  "$SCRIPT_DIR/fm-guard-event.sh" merge-single-owner deny --rule single-owner --task "$ID" --source-ok "$([ -n "$landing_home" ] && echo true || echo false)" --elapsed-ms 0 2>/dev/null || true
+  "$SCRIPT_DIR/fm-guard-event.sh" merge-single-owner deny --rule single-owner --task "$ID" --source-ok "$([ -n "$landing_home" ] && [ "$owner_ok" -ne 2 ] && echo true || echo false)" --elapsed-ms 0 2>/dev/null || true
   printf 'error: refusing a firstmate landing outside its Main home, %s; ' "$landing_owner" >&2
-  if [ -z "$landing_home" ] && [ "$landing_parent" = true ]; then
+  if [ "$owner_ok" -eq 2 ]; then
+    printf '%s\n' "$DESIGNATED_LANDING_ERR" >&2
+  elif [ -n "$landing_home" ] && [ "$owner_ok" -eq 1 ] && [ "${DESIGNATED_LANDING_ID:-main}" != main ]; then
+    printf 'designated merge owner is %s (%q); route %q to %s or update %q/config/firstmate-merge-owner\n' \
+      "$DESIGNATED_LANDING_ID" "$DESIGNATED_LANDING_HOME" "$URL" "$DESIGNATED_LANDING_ID" "$landing_home" >&2
+  elif [ -z "$landing_home" ] && [ "$landing_parent" = true ]; then
     printf 'hand the ready PR and review to Main through the existing secondmate parent channel; if that channel cannot resolve Main, repair .fm-secondmate-parent before retrying\n' >&2
   elif [ -z "$landing_home" ]; then
     printf 'restore the primary worktree registration, confirm it with git -C %q worktree list --porcelain, then re-run this merge\n' "$FM_ROOT" >&2
@@ -598,7 +747,7 @@ MERGE_EXPECTED_SPAWN_GEN=$FM_BACKLOG_META_SPAWN_GEN
 MERGE_LANDING_LOCK=
 if firstmate_landing_possible "$(grep '^worktree=' "$META" | tail -1 | cut -d= -f2- || true)"; then
   firstmate_landing_route
-  MERGE_LANDING_LOCK="$STATE/.firstmate-landing.lock"
+  MERGE_LANDING_LOCK="${FIRST_LANDING_LOCK_DIR:-$STATE}/.firstmate-landing.lock"
   "$SCRIPT_DIR/fm-guard-event.sh" merge-single-owner allow --rule single-owner --task "$ID" --cleared-by route-to-main 2>/dev/null || true
 fi
 
