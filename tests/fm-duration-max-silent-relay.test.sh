@@ -875,7 +875,7 @@ dr_child = (
     'signal.signal(signal.SIGTERM, on_term); pathlib.Path(os.environ["FM_DR_READY"]).touch(); time.sleep(30)\n'
 )
 stat_delay_wrap = tmp / 'stat-delay-wrap.py'
-write_mod_wrapper(stat_delay_wrap, post_src='orig_ds, slept = module.SinkPump._drain_stat_nonblocking, [False]\ndef slow_ds(self):\n    if threading.current_thread() is not threading.main_thread() and self.live_cap > 65536 and not slept[0]: slept[0] = True; time.sleep(1.6)\n    return orig_ds(self)\nmodule.SinkPump._drain_stat_nonblocking = slow_ds\n')
+write_mod_wrapper(stat_delay_wrap, pre_src='root_pid, orig_r, slept = os.getpid(), os.read, [False]\ndef slow_r(fd, n):\n    b = orig_r(fd, n)\n    if n == 5 and b and os.getpid() == root_pid and threading.current_thread() is not threading.main_thread() and not slept[0]: slept[0] = True; time.sleep(1.6)\n    return b\nos.read = slow_r\n')
 for mode_k, mode_v, cmd_prefix in (('pump.delayed.reader', '1', [str(helper)]), ('pump.throttled.reader', 'throttle', [str(helper)]), ('pump.delayed.stat.worker', 'throttle', [str(stat_delay_wrap), str(helper)])):
     m_ready, m_out = tmp / f'{mode_k}.ready', tmp / f'{mode_k}.out'
     with open(m_out, 'wb') as m_fh:
@@ -895,27 +895,18 @@ finally:
         with contextlib.suppress(OSError):
             s.close()
 
-se_ready, se_lock, se_pid_f, se_wrap = tmp / 'se.ready', tmp / 'se.lock', tmp / 'se.pid', tmp / 'se-wrap.py'
-write_mod_wrapper(
-    se_wrap,
-    pre_src=f'import fcntl as _fc\norig_fl = _fc.flock\nlk_p = pathlib.Path({str(se_lock)!r})\npumps = []\ndef fl(fd, op):\n    if op == _fc.LOCK_EX:\n        end = time.monotonic() + 2\n        while pumps and pumps[0].has_queued_feeder_bytes() and time.monotonic() < end: module.SinkPump._drain_stat_nonblocking(pumps[0]); time.sleep(0.01)\n        assert pumps and not pumps[0].has_queued_feeder_bytes()\n        lk_p.touch()\n    return orig_fl(fd, op)\n_fc.flock = fl\n',
-    post_src=f'orig_sp = module.start_sink_pump\ndef sp(*a, **kw):\n    p = orig_sp(*a, **kw)\n    if a[0] == 1: pumps.append(p); pathlib.Path({str(se_pid_f)!r}).write_text(str(p.pid))\n    return p\nmodule.start_sink_pump = sp\n',
-)
+se_ready, se_pid_f, se_wrap = tmp / 'se.ready', tmp / 'se.pid', tmp / 'se-wrap.py'
+write_mod_wrapper(se_wrap, post_src=f'orig_cdw, stopped_h = module.SinkPump._close_data_w, [False]\ndef cdw_hook(self):\n    orig_cdw(self)\n    if self.sink_fd == 1 and not stopped_h[0] and self.stat_r is not None:\n        stopped_h[0] = True; pathlib.Path({str(se_pid_f)!r}).write_text(str(self.pid)); self._drain_stat_nonblocking()\n        rdy, _, _ = select.select([self.stat_r], [], [], 2.0); assert rdy; os.kill(self.pid, signal.SIGSTOP)\nmodule.SinkPump._close_data_w = cdw_hook\n')
 se_r, se_w = make_4k_pair()
-se_lfd = os.open(str(ledger) + '.lock', os.O_RDWR | os.O_CREAT, 0o600)
 try:
-    fcntl.flock(se_lfd, fcntl.LOCK_SH)
     se_proc = subprocess.Popen([sys.executable, str(se_wrap), str(helper), 'run', '--max-silent-seconds', '5.0', 'pump.eof.then.sigstop', '--', sys.executable, '-c', f'import os, pathlib, signal, time\ndef on_t(_s, _f): os.write(1, b"B" * 20480); os._exit(0)\nsignal.signal(signal.SIGTERM, on_t); pathlib.Path({str(se_ready)!r}).touch(); time.sleep(30)'], env=dict(env, FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_ABSOLUTE_SECS='60'), cwd=workrepo, stdout=se_w, stderr=subprocess.PIPE)
-    se_w.close(); wait_file(se_ready); se_proc.send_signal(signal.SIGTERM); wait_file(se_lock)
-    os.kill(int(se_pid_f.read_text()), signal.SIGSTOP)
-    fcntl.flock(se_lfd, fcntl.LOCK_UN)
-    assert se_proc.wait(timeout=6) == 143
+    se_w.close(); wait_file(se_ready); se_proc.send_signal(signal.SIGTERM)
+    assert se_proc.wait(timeout=6) == 143 and se_pid_f.exists()
     eof_t0 = time.monotonic(); _ = drain_sock(se_r, timeout=2); assert (time.monotonic() - eof_t0) < 1.0
 finally:
     if se_pid_f.exists():
         with contextlib.suppress(OSError):
             os.kill(int(se_pid_f.read_text()), signal.SIGKILL)
-    os.close(se_lfd)
     for s in (se_r, se_w):
         with contextlib.suppress(OSError):
             s.close()

@@ -544,6 +544,7 @@ def _run_sink_pump_process(sink_fd, sink_direct, data_r, stat_w, limit_bound):
         detached_end = [None]
         sink_failed = [False]
         stat_closed = [False]
+        in_nonreg_write = [False]
         unreported_relay = [0]
         unreported_diag = [0]
 
@@ -654,7 +655,8 @@ def _run_sink_pump_process(sink_fd, sink_direct, data_r, stat_w, limit_bound):
                         detached_end[0] = time.monotonic() + limit_bound
                         q_cond.notify_all()
                     while not stat_closed[0] and not sink_failed[0]:
-                        send_stat_pkt(ord('H'), 1, retries=1)
+                        if in_nonreg_write[0]:
+                            send_stat_pkt(ord('H'), 1, retries=1)
                         if stat_closed[0] or sink_failed[0]:
                             break
                         time.sleep(poll_slice / 2)
@@ -708,7 +710,12 @@ def _run_sink_pump_process(sink_fd, sink_direct, data_r, stat_w, limit_bound):
             else:
                 piece = memoryview(head)[:65536]
             try:
-                written = os.write(sink_fd, piece)
+                if not direct:
+                    in_nonreg_write[0] = True
+                try:
+                    written = os.write(sink_fd, piece)
+                finally:
+                    in_nonreg_write[0] = False
             except BlockingIOError:
                 if end_at is not None:
                     rem2 = end_at - time.monotonic()
@@ -1127,29 +1134,36 @@ class SinkPump:
         self._close_data_w()
         self._drain_stat_nonblocking()
         if stall_timeout is not None:
-            eof_anchor = time.monotonic()
-            while True:
-                self._drain_stat_nonblocking()
-                with self.lock:
-                    done_ok = self.stat_eof or self.error is not None or self.post_close_eof_ack
-                    last_prog = self.last_progress_at
-                if done_ok:
-                    break
-                idle_eof = time.monotonic() - max(eof_anchor, last_prog)
-                rem_eof = stall_timeout - idle_eof
-                if rem_eof <= 0:
+            for confirm_round in (0, 1):
+                if confirm_round == 1:
+                    self._drain_stat_nonblocking()
+                    with self.lock:
+                        if self.stat_eof or self.error is not None:
+                            break
+                        self.post_close_eof_ack = False
+                eof_anchor = time.monotonic()
+                while True:
                     self._drain_stat_nonblocking()
                     with self.lock:
                         done_ok = self.stat_eof or self.error is not None or self.post_close_eof_ack
-                    if not done_ok:
-                        self.kill()
-                        return
-                    break
-                s_r_wait = self.stat_r
-                if s_r_wait is not None:
-                    _wait_stat_pipe(s_r_wait, min(poll_step, rem_eof))
-                else:
-                    break
+                        last_prog = self.last_progress_at
+                    if done_ok:
+                        break
+                    idle_eof = time.monotonic() - max(eof_anchor, last_prog)
+                    rem_eof = stall_timeout - idle_eof
+                    if rem_eof <= 0:
+                        self._drain_stat_nonblocking()
+                        with self.lock:
+                            done_ok = self.stat_eof or self.error is not None or self.post_close_eof_ack
+                        if not done_ok:
+                            self.kill()
+                            return
+                        break
+                    s_r_wait = self.stat_r
+                    if s_r_wait is not None:
+                        _wait_stat_pipe(s_r_wait, min(poll_step, rem_eof))
+                    else:
+                        break
         with self.lock:
             s_r = self.stat_r
             self.stat_r = None
@@ -1527,8 +1541,6 @@ def write_cli_error_bounded(stream, text, budget):
                 _BG_WRITER_ABANDONED = True
             return bool(reg_done[0])
 
-        if threading.active_count() > 1:
-            return write_regular_fallback()
         ack_r = ack_w = None
         try:
             ack_r, ack_w = os.pipe()
@@ -1919,8 +1931,183 @@ def filing_project():
     return name if name in registered else 'firstmate'
 
 
+class _BookkeepingCancelled(BaseException):
+    def __init__(self, sig):
+        super().__init__(sig)
+        self.sig = sig
+
+
+def _run_bookkeeping_subproc(command, env):
+    if (
+        os.name != 'posix'
+        or not hasattr(signal, 'pthread_sigmask')
+        or threading.current_thread() is not threading.main_thread()
+    ):
+        return subprocess.run(command, capture_output=True, text=True, env=env)
+    guarded = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+    prev_mask = signal.pthread_sigmask(signal.SIG_BLOCK, ())
+    prev_handlers = {sig: signal.getsignal(sig) for sig in guarded}
+
+    def raise_cancel(sig, _frame):
+        raise _BookkeepingCancelled(sig)
+
+    def restore_child_mask():
+        signal.pthread_sigmask(signal.SIG_SETMASK, prev_mask)
+
+    proc = None
+    sel = None
+    out_chunks = []
+    err_chunks = []
+    signal.pthread_sigmask(signal.SIG_BLOCK, guarded)
+    try:
+        proc = subprocess.Popen(
+            command,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env=env,
+            preexec_fn=restore_child_mask,
+        )
+        for sig, prev_h in prev_handlers.items():
+            if prev_h != signal.SIG_IGN:
+                signal.signal(sig, raise_cancel)
+        signal.pthread_sigmask(signal.SIG_SETMASK, prev_mask)
+        time.sleep(0)
+        sel = selectors.DefaultSelector()
+        for pipe_obj, sink_list in ((proc.stdout, out_chunks), (proc.stderr, err_chunks)):
+            if pipe_obj is not None:
+                sel.register(pipe_obj, selectors.EVENT_READ, sink_list)
+        while sel.get_map():
+            for key_sel, _ in sel.select():
+                try:
+                    data = os.read(key_sel.fileobj.fileno(), 65536)
+                except InterruptedError:
+                    continue
+                if data:
+                    key_sel.data.append(data)
+                else:
+                    sel.unregister(key_sel.fileobj)
+        signal.pthread_sigmask(signal.SIG_BLOCK, guarded)
+        for sig, prev_h in prev_handlers.items():
+            signal.signal(sig, prev_h)
+        rc = proc.wait()
+        if sel is not None:
+            sel.close()
+            sel = None
+        for pipe_obj in (proc.stdout, proc.stderr):
+            if pipe_obj is not None:
+                with contextlib.suppress(OSError):
+                    pipe_obj.close()
+        signal.pthread_sigmask(signal.SIG_SETMASK, prev_mask)
+        return subprocess.CompletedProcess(
+            command,
+            rc,
+            b''.join(out_chunks).decode('utf-8', 'replace'),
+            b''.join(err_chunks).decode('utf-8', 'replace'),
+        )
+    except BaseException as exc:
+        signal.pthread_sigmask(signal.SIG_BLOCK, guarded)
+        for sig, prev_h in prev_handlers.items():
+            signal.signal(sig, prev_h)
+        if sel is not None:
+            with contextlib.suppress(OSError):
+                sel.close()
+        if proc is not None:
+            if proc.returncode is None:
+                cancel_sig = exc.sig if isinstance(exc, _BookkeepingCancelled) else (
+                    signal.SIGINT if isinstance(exc, KeyboardInterrupt) else signal.SIGTERM
+                )
+                with contextlib.suppress(ProcessLookupError, PermissionError, OSError):
+                    proc.send_signal(cancel_sig)
+                try:
+                    proc.wait(timeout=PROGRESS_REPORT_AFTER / 60)
+                except subprocess.TimeoutExpired:
+                    with contextlib.suppress(ProcessLookupError, PermissionError, OSError):
+                        proc.kill()
+                    with contextlib.suppress(OSError):
+                        proc.wait()
+            for pipe_obj in (proc.stdout, proc.stderr):
+                if pipe_obj is not None:
+                    with contextlib.suppress(OSError):
+                        pipe_obj.close()
+        if isinstance(exc, _BookkeepingCancelled):
+            sig = exc.sig
+            prev_h = prev_handlers[sig]
+            if prev_h == signal.SIG_DFL:
+                signal.signal(sig, signal.SIG_DFL)
+                signal.pthread_sigmask(signal.SIG_SETMASK, prev_mask)
+                os.kill(os.getpid(), sig)
+            if prev_h == signal.default_int_handler:
+                signal.pthread_sigmask(signal.SIG_SETMASK, prev_mask)
+                raise KeyboardInterrupt() from None
+            if callable(prev_h):
+                signal.pthread_sigmask(signal.SIG_SETMASK, prev_mask)
+                prev_h(sig, None)
+                raise KeyboardInterrupt() from None
+        signal.pthread_sigmask(signal.SIG_SETMASK, prev_mask)
+        raise
+
+
+def _ensure_fleet_ledger_filed(cmd, env, task, shown_stdout=''):
+    eff_env = env if env is not None else os.environ
+    fm_home = Path(eff_env.get('FM_HOME') or eff_env.get('FM_ROOT_OVERRIDE') or ROOT)
+    if not fm_home.is_absolute():
+        fm_home = Path.cwd() / fm_home
+    cfg_raw = eff_env.get('FM_CONFIG_OVERRIDE')
+    cfg_dir = Path(cfg_raw) if cfg_raw else (fm_home / 'config')
+    if not cfg_dir.is_absolute():
+        cfg_dir = Path.cwd() / cfg_dir
+    if not (cfg_dir / 'fleet-ledger').exists():
+        return
+    st_raw = eff_env.get('FM_STATE_OVERRIDE')
+    state_dir = Path(st_raw) if st_raw else (fm_home / 'state')
+    if not state_dir.is_absolute():
+        state_dir = Path.cwd() / state_dir
+    ledger_path = state_dir / 'fleet-ledger.jsonl'
+    if ledger_path.is_file():
+        try:
+            for raw_line in ledger_path.read_text(encoding='utf-8', errors='replace').splitlines():
+                if not raw_line.strip():
+                    continue
+                with contextlib.suppress(ValueError):
+                    obj = json.loads(raw_line)
+                    if isinstance(obj, dict) and obj.get('event') == 'task.filed' and obj.get('task') == task:
+                        return
+        except OSError:
+            pass
+    ledger_script = Path(cmd[0]).resolve().parent / 'fm-fleet-ledger.sh'
+    if not ledger_script.is_file():
+        ledger_script = ROOT / 'bin/fm-fleet-ledger.sh'
+    if not ledger_script.is_file():
+        return
+    repo_val, kind_val, prio_val = filing_project(), 'ship', ''
+    if shown_stdout:
+        with contextlib.suppress(ValueError):
+            parsed = json.loads(shown_stdout)
+            if isinstance(parsed, dict) and isinstance(parsed.get('task'), dict):
+                t_obj = parsed['task']
+                repo_val = t_obj.get('repo') or repo_val
+                kind_val = t_obj.get('kind') or kind_val
+                prio_val = '' if t_obj.get('priority') is None else str(t_obj.get('priority'))
+                shown_stdout = ''
+        for raw_ln in shown_stdout.splitlines():
+            m_f = re.match(r'^\s*(repo|kind|priority):\s*(.*?)\s*$', raw_ln)
+            if m_f:
+                k_f, v_f = m_f.group(1), m_f.group(2).strip('"')
+                if v_f == '-':
+                    v_f = ''
+                if k_f == 'repo' and v_f:
+                    repo_val = v_f
+                elif k_f == 'kind' and v_f:
+                    kind_val = v_f
+                elif k_f == 'priority':
+                    prio_val = v_f
+    ledger_env = dict(eff_env, FM_HOME=str(fm_home), FM_STATE_OVERRIDE=str(state_dir), FM_CONFIG_OVERRIDE=str(cfg_dir))
+    _run_bookkeeping_subproc([str(ledger_script), 'filed', task, repo_val, kind_val, prio_val], ledger_env)
+
+
 def task_closed(cmd, env, task):
-    shown = subprocess.run(cmd + ['show', task], capture_output=True, text=True, env=env)
+    shown = _run_bookkeeping_subproc(cmd + ['show', task], env)
     if shown.returncode == 0:
         return any(line.strip() == 'state: done' for line in shown.stdout.splitlines())
     if 'NOT_FOUND' in shown.stdout + shown.stderr:
@@ -1958,10 +2145,16 @@ def own_timeout(key, milliseconds, event_id=None):
         body += f'. The timeout recurred after {previous} was closed'
     body += '. Measure completion latency across host load, then repair the limit with an explicit margin. A read wait ending is not command failure.'
     # Inspect before retrying an interrupted publication, using the deterministic id.
-    if subprocess.run(cmd + ['show', task], capture_output=True, text=True, env=env).returncode:
-        result = subprocess.run(cmd + ['add', task, f'Measure and repair repeated timeout: {repo()} {key}', '--kind', 'ship', '--repo', filing_project(), '--body', body], capture_output=True, text=True, env=env)
-        if result.returncode and subprocess.run(cmd + ['show', task], capture_output=True, text=True, env=env).returncode:
-            raise RuntimeError('timeout work could not be filed: ' + result.stderr.strip() + result.stdout.strip())
+    shown_initial = _run_bookkeeping_subproc(cmd + ['show', task], env)
+    shown_text = shown_initial.stdout if shown_initial.returncode == 0 else ''
+    if shown_initial.returncode:
+        result = _run_bookkeeping_subproc(cmd + ['add', task, f'Measure and repair repeated timeout: {repo()} {key}', '--kind', 'ship', '--repo', filing_project(), '--body', body], env)
+        if result.returncode:
+            shown_retry = _run_bookkeeping_subproc(cmd + ['show', task], env)
+            if shown_retry.returncode:
+                raise RuntimeError('timeout work could not be filed: ' + result.stderr.strip() + result.stdout.strip())
+            shown_text = shown_retry.stdout
+    _ensure_fleet_ledger_filed(cmd, env, task, shown_text)
     with ledger() as (handle, rows):
         if not any(mine(r, key) and r.get('event') == 'filed' and r.get('task') == task for r in rows):
             append(handle, rows, dict(host=HOST, repo=repo(), key=key, event='filed', task=task, previous=previous, recorded_at=now_iso()))
@@ -3766,12 +3959,19 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
     interrupted_since = []
     stopping_since = []
     stop_state_lock = threading.Lock()
+    child_reap_lock = threading.Lock()
     guarded_signals = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
     saved_handlers = {}
     orig_sigmask = signal.pthread_sigmask(signal.SIG_BLOCK, ()) if hasattr(signal, 'pthread_sigmask') else None
 
     def child_running():
-        return child is not None and not child_reaped and not _child_exited_unreaped(child)
+        with child_reap_lock:
+            return child is not None and not child_reaped and not _child_exited_unreaped(child)
+
+    def signal_child_group(sig):
+        with child_reap_lock:
+            if child is not None and not child_reaped:
+                signal_group(child, sig)
 
     def block_guarded_signals_and_drain():
         nonlocal signals_masked_for_exit
@@ -3800,16 +4000,17 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
 
     def retire_child(for_bookkeeping=False):
         nonlocal child_reaped, group_swept_after_exit
-        if child is not None and not child_reaped:
-            if (not run_completed and not for_bookkeeping) or child_running() or ((stopping_since or interrupted_since) and not group_swept_after_exit):
-                signal_group(child, signal.SIGKILL)
-                group_swept_after_exit = True
-            child_reaped = True
-            restore_signal_handlers(force_prev=for_bookkeeping)
-            child.wait()
-        else:
-            child_reaped = True
-            restore_signal_handlers(force_prev=for_bookkeeping)
+        with child_reap_lock:
+            if child is not None and not child_reaped:
+                if (not run_completed and not for_bookkeeping) or not _child_exited_unreaped(child) or ((stopping_since or interrupted_since) and not group_swept_after_exit):
+                    signal_group(child, signal.SIGKILL)
+                    group_swept_after_exit = True
+                child_reaped = True
+                restore_signal_handlers(force_prev=for_bookkeeping)
+                child.wait()
+            else:
+                child_reaped = True
+                restore_signal_handlers(force_prev=for_bookkeeping)
 
     def retire_pumps_and_child(for_bookkeeping=False):
         nonlocal pumps_retired
@@ -3861,13 +4062,13 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
             if max_silent <= 0:
                 if not stopping_since and not interrupted_since and child is not None:
                     stopping_since.append(time.monotonic())
-                    signal_group(child, signal.SIGTERM)
+                    signal_child_group(signal.SIGTERM)
                 return
             raised_now = False
             with stop_state_lock:
                 if not stopping_since and not interrupted_since and child is not None:
                     stopping_since.append(time.monotonic())
-                    signal_group(child, signal.SIGTERM)
+                    signal_child_group(signal.SIGTERM)
                     raised_now = True
             if raised_now:
                 for p in pumps_by_fd.values():
@@ -3922,10 +4123,10 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
             if len(interrupted) > 1:
                 if not stopping_since and not interrupted_since:
                     interrupted_since.append(time.monotonic())
-                signal_group(child, signal.SIGKILL)
+                signal_child_group(signal.SIGKILL)
             elif not stopping_since and not interrupted_since:
                 interrupted_since.append(time.monotonic())
-                signal_group(child, signal.SIGTERM)
+                signal_child_group(signal.SIGTERM)
                 for p in pumps_by_fd.values():
                     p.raise_cap_for_stopping()
         if max_silent <= 0:
@@ -4067,7 +4268,7 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
             with stop_state_lock:
                 if not stopping_since and not interrupted_since:
                     stopping_since.append(time.monotonic())
-                    signal_group(child, signal.SIGTERM)
+                    signal_child_group(signal.SIGTERM)
                     start_probe_now = True
                 stopping_pending = False
             if start_probe_now:
@@ -4272,7 +4473,7 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
                                 and probe_at - cleanup_sighted_since >= no_progress
                                 and probe_at - max(stop_at, last_progress_snap, out_at) >= no_progress):
                             killed = True
-                            signal_group(child, signal.SIGKILL)
+                            signal_child_group(signal.SIGKILL)
                             kill_active_ps()
                             need_wake_p = True
                 if need_wake_p:
@@ -4318,7 +4519,7 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
                                     stop_facts = (now_w, bytes_now, now_w - out_at)
                                 if not stopping_since and not interrupted_since:
                                     stopping_since.append(now_w)
-                                    signal_group(child, signal.SIGTERM)
+                                    signal_child_group(signal.SIGTERM)
                                     raised_cap = True
                                 stopping_pending = False
                                 need_wake = True
@@ -4326,7 +4527,7 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
                     elif not killed:
                         if now_w - stop_at >= absolute:
                             killed = True
-                            signal_group(child, signal.SIGKILL)
+                            signal_child_group(signal.SIGKILL)
                             kill_active_ps()
                             need_wake = True
                         else:
@@ -4473,13 +4674,13 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
                 if max_silent <= 0:
                     if not killed and (now - stop_at >= absolute or now - max(last_progress, stop_at) >= no_progress):
                         killed = True  # once: a repeat on a group that is still exiting is EPERM on Darwin
-                        signal_group(child, signal.SIGKILL)  # the cleanup stalled or outlived the absolute limit
+                        signal_child_group(signal.SIGKILL)  # the cleanup stalled or outlived the absolute limit
                 else:
                     with stop_state_lock:
                         should_kill = not killed and (now - stop_at >= absolute or (not sample_busy and now - max(last_progress, stop_at) >= no_progress))
                         if should_kill:
                             killed = True
-                            signal_group(child, signal.SIGKILL)
+                            signal_child_group(signal.SIGKILL)
                             kill_active_ps()
             elif child_running():
                 idle = now - last_progress
@@ -4517,7 +4718,7 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
                     scalar('slower_than_usual', f'{key} elapsed={elapsed:.1f}s measured_ceiling={advisory}s; still making progress, so this is reported and not stopped', sys.stderr)
         report_stop_if_needed()
         if stopping_since or interrupted_since:
-            signal_group(child, signal.SIGKILL)  # the leader is gone; sweep any remaining group members
+            signal_child_group(signal.SIGKILL)  # the leader is gone; sweep any remaining group members
             group_swept_after_exit = True
         for p in pumps_by_fd.values():
             p.set_closing()
@@ -4530,7 +4731,7 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
         for rt in relay_threads:
             rt.join()
         if (stopping_since or interrupted_since) and not group_swept_after_exit:
-            signal_group(child, signal.SIGKILL)
+            signal_child_group(signal.SIGKILL)
             group_swept_after_exit = True
         # The leader's exit is the result. Relay the output buffered by then,
         # but do not wait for descendants that outlive the leader and still
@@ -4583,7 +4784,7 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
             if sink_failure is not None and not expired and not interrupted:
                 raise sink_failure
         if (stopping_since or interrupted_since) and not group_swept_after_exit:
-            signal_group(child, signal.SIGKILL)
+            signal_child_group(signal.SIGKILL)
             group_swept_after_exit = True
         base_code = 124 if expired else child_exit_code_unreaped(child)
         code = (128 + interrupted[-1]) if interrupted else base_code
@@ -4594,7 +4795,7 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
             if not outcome_resolved:
                 block_guarded_signals_and_drain()
                 if (stopping_since or interrupted_since) and not group_swept_after_exit:
-                    signal_group(child, signal.SIGKILL)
+                    signal_child_group(signal.SIGKILL)
                     group_swept_after_exit = True
                 code = (128 + interrupted[-1]) if interrupted else base_code
                 timed_out = expired and not interrupted
@@ -4602,8 +4803,24 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
             return code, timed_out
 
         def before_timeout_bookkeeping():
-            nonlocal signals_masked_for_exit
-            retire_child(for_bookkeeping=True)
+            nonlocal signals_masked_for_exit, clean_pump_handoff, wake_r, wake_w, streams
+            if max_silent > 0 and not pumps_retired:
+                for p in pumps_by_fd.values():
+                    p.finish_input(None)
+                clean_pump_handoff = len(interrupted) <= 1
+            retire_pumps_and_child(for_bookkeeping=True)
+            for fd_box in (wake_r, wake_w):
+                if fd_box is not None:
+                    with contextlib.suppress(OSError):
+                        os.close(fd_box)
+            wake_r = wake_w = None
+            if streams is not None:
+                with contextlib.suppress(OSError):
+                    streams.close()
+                streams = None
+            for idx, (stream, _sink) in enumerate(stream_sinks):
+                if not relay_threads or not relay_threads[idx].is_alive():
+                    close_child_stream(stream)
             if admission is not None:
                 admission.release()
             if signals_masked_for_exit and orig_sigmask is not None:
