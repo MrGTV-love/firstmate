@@ -497,6 +497,52 @@ if not swapped[0]:
 if not any("cannot alias brief.md" in item for item in absent):
     raise SystemExit(f"expected alias refusal, got absent={absent}")
 PY
+
+  # Calibrated in-gate no-mistakes certification under guard_design_scope=strict must STILL hold on missing readiness (0 readers, 0 merges),
+  # then auto-merge with 0 external readers once valid readiness.json is written.
+  case_dir=$(auto_case gr-nm-cert-strict claude-opus-4-6)
+  cfg="$case_dir/guard-cfg.md"; printf '# cfg\n' > "$cfg"
+  printf 'guard_design_scope=strict\n' >> "$case_dir/state/task-x1.meta"
+  base=$(cat "$case_dir/github-base"); h1=$(auto_sha "$case_dir" h1)
+  local h1_tree
+  h1_tree=$(git -C "$case_dir/wt" rev-parse "${h1}^{tree}")
+  python3 - "$case_dir/user-home/.no-mistakes/state.sqlite" "$case_dir/wt" "$AUTO_URL" "$h1" "$h1_tree" <<'PY'
+import sqlite3, sys
+db_path, wt, url, head_sha, tree_sha = sys.argv[1:]
+with sqlite3.connect(db_path) as db:
+    db.executescript('''
+        DROP TABLE IF EXISTS agent_invocations;
+        DROP TABLE IF EXISTS runs;
+        CREATE TABLE IF NOT EXISTS repos (id TEXT PRIMARY KEY, working_path TEXT);
+        CREATE TABLE runs (
+            id TEXT PRIMARY KEY, repo_id TEXT, branch TEXT, pr_url TEXT, status TEXT, created_at INTEGER,
+            reviewed_head TEXT, review_approved_head_sha TEXT, reviewed_tree TEXT,
+            served_model TEXT, served_model_provider TEXT, loosens_deny_allow_list TEXT, widens_guard TEXT,
+            customer_data_billing_spend TEXT, protected_class TEXT, review_certified_at INTEGER
+        );
+        CREATE TABLE agent_invocations (
+            run_id TEXT, step_name TEXT, agent TEXT, model TEXT, model_provider TEXT, status TEXT, role TEXT
+        );
+        CREATE TABLE step_results (run_id TEXT, step_name TEXT, status TEXT, override_reason TEXT);
+    ''')
+    db.execute('INSERT INTO repos VALUES (?, ?)', ('repo', wt))
+    db.execute('INSERT INTO runs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+               ('run-nm-strict', 'repo', 'fm/fixture', url, 'running', 1700000100,
+                head_sha, head_sha, tree_sha, 'gpt-5.4', 'openai', 'no', 'no', 'no', 'no', 1700000100))
+    db.execute('INSERT INTO agent_invocations VALUES (?, ?, ?, ?, ?, ?, ?)',
+               ('run-nm-strict', 'review', 'codex', 'gpt-5.4', 'openai', 'completed', 'reader'))
+    db.execute('INSERT INTO step_results VALUES (?, ?, ?, ?)', ('run-nm-strict', 'review', 'completed', None))
+PY
+  FM_GUARD_READINESS_CONFIG="$cfg" auto_step "$case_dir"
+  expect_code 0 "$(auto_calls "$case_dir")" "calibrated strict hold without readiness must dispatch 0 readers"
+  case $(auto_state "$case_dir") in "held: review pack not built: guard readiness gate failed:"*) ;;
+    *) fail "calibrated strict hold expected readiness hold, got: $(auto_state "$case_dir")" ;; esac
+  auto_write_strict_readiness "$case_dir" "$cfg" "$base" "$h1" "claude-opus-4-6" "gpt-5.4"
+  FM_GUARD_READINESS_CONFIG="$cfg" auto_step "$case_dir"
+  expect_code 0 "$(auto_calls "$case_dir")" "calibrated strict merge after readiness must still dispatch 0 external readers"
+  [ "$(auto_state "$case_dir")" = "merged $AUTO_URL" ] \
+    || fail "calibrated strict merge after readiness expected merged, got: $(auto_state "$case_dir")"
+
   pass "R1/R2/R3/R11/R17(b,c)/R13(f) auto-review readiness gate, exemptions, closure preservation, fail-closed and TOCTOU hold"
 }
 
