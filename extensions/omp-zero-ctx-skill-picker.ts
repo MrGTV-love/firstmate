@@ -6,6 +6,12 @@
 // session entry count, the last entry id, and the prompt hash, so a retry of one event
 // repeats its id and a later or different prompt does not.
 //
+// The picker session is omp's own conversation (its session file, else its session id), so a
+// continued conversation keeps its delivery history and a fresh one starts clean.
+// A prompt of Firstmate task-inbox doorbell lines is selected on the bodies of the
+// "$FM_TASK_INBOX" records they name; the records are only read.
+// The picker CLI runs as an awaited child process, so omp stays responsive while it waits.
+//
 // Hooks:
 //   - before_agent_start: calls bin/fm-skill-turn.mjs select (--harness omp) and injects
 //     delivered <active-skill> blocks + any <mandatory-skill-candidate> notices as a hidden
@@ -14,7 +20,7 @@
 //   - session_compact: calls bin/fm-skill-turn.mjs compact to clear inline dedup state while
 //     preserving active_skills so the next turn re-inlines full SKILL.md bodies.
 
-import { execFileSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -28,12 +34,46 @@ const TURN_CLI = path.join(FM_ROOT, "bin", "fm-skill-turn.mjs");
 const NODE_BIN = process.env.FM_NODE_BIN || "node";
 
 function resolveSessionId(ctx: any, workspace: string): string {
-  if (process.env.FM_SKILL_SESSION_ID) return process.env.FM_SKILL_SESSION_ID;
-  try {
-    const sid = ctx?.sessionManager?.getSessionId?.();
-    if (typeof sid === "string" && sid.trim()) return sid.trim();
-  } catch {}
+  for (const read of ["getSessionFile", "getSessionId"]) {
+    try {
+      const sid = ctx?.sessionManager?.[read]?.();
+      if (typeof sid === "string" && sid.trim()) return sid.trim();
+    } catch {}
+  }
+  if (process.env.FM_SKILL_PICKER_SESSION_ID) {
+    return [process.env.FM_SKILL_PICKER_SESSION_ID, process.env.FM_SPAWN_GEN].filter(Boolean).join("-");
+  }
   return "omp-" + createHash("sha256").update(path.resolve(workspace)).digest("hex").slice(0, 12);
+}
+
+function runTurnCli(args: string[], input: string): Promise<{ status: number | null; stdout: string }> {
+  return new Promise((resolve) => {
+    const child = spawn(NODE_BIN, [TURN_CLI, ...args], { stdio: ["pipe", "pipe", "ignore"] });
+    const chunks: Buffer[] = [];
+    child.stdout.on("data", (chunk: Buffer) => chunks.push(chunk));
+    child.on("error", () => resolve({ status: null, stdout: "" }));
+    child.on("close", (status) => resolve({ status, stdout: Buffer.concat(chunks).toString("utf8") }));
+    child.stdin.on("error", () => {});
+    child.stdin.end(input);
+  });
+}
+
+const TASK_INBOX_DOORBELL = /^: Firstmate instruction waiting: '[^']*\/([0-9A-Za-z._-]+\.msg)' in "\$FM_TASK_INBOX"/;
+
+function steeredInstructionText(prompt: string): string {
+  const inbox = process.env.FM_TASK_INBOX;
+  if (!inbox) return prompt;
+  const bodies: string[] = [];
+  for (const line of prompt.split("\n")) {
+    const m = TASK_INBOX_DOORBELL.exec(line);
+    if (!m) continue;
+    try {
+      const record = fs.readFileSync(path.join(inbox, m[1]), "utf8");
+      const sep = record.indexOf("\n--\n");
+      if (record.startsWith("schema=fm-task-inbox.v1\n") && sep >= 0) bodies.push(record.slice(sep + 4));
+    } catch {}
+  }
+  return bodies.length ? bodies.join("\n") : prompt;
 }
 
 function resolveStateDir(): string {
@@ -74,18 +114,15 @@ export default function ompZeroCtxSkillPicker(pi: any): void {
     const workspace = process.env.FM_SKILL_WORKSPACE || ctx?.cwd || process.cwd();
     const sessionId = resolveSessionId(ctx, workspace);
     const stateDir = resolveStateDir();
+    const ran = await runTurnCli(["compact", "--session-id", sessionId, "--state-dir", stateDir], "");
     try {
-      const raw = execFileSync(
-        NODE_BIN,
-        [TURN_CLI, "compact", "--session-id", sessionId, "--state-dir", stateDir],
-        { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }
-      );
-      appendReceipt({ event: "compact", session_id: sessionId, result: JSON.parse(raw) });
+      if (ran.status === 0) appendReceipt({ event: "compact", session_id: sessionId, result: JSON.parse(ran.stdout) });
     } catch {}
   });
 
   pi.on("before_agent_start", async (event: any, ctx: any) => {
-    const prompt = typeof event?.prompt === "string" ? event.prompt : "";
+    const eventPrompt = typeof event?.prompt === "string" ? event.prompt : "";
+    const prompt = steeredInstructionText(eventPrompt);
     if (!prompt.trim()) return undefined;
     // A native /skill:<name> command is omp's to expand, and omp expands it before this event:
     // the prompt then opens with omp's own skill header and already carries the body.
@@ -104,11 +141,10 @@ export default function ompZeroCtxSkillPicker(pi: any): void {
         entries = ctx?.sessionManager?.getEntries?.() || [];
       } catch {}
       const anchor = entries.length ? `${entries.length}-${entries[entries.length - 1]?.id || ""}` : "0";
-      turnId = `omp-${anchor}-${createHash("sha256").update(prompt).digest("hex").slice(0, 12)}`;
+      turnId = `omp-${anchor}-${createHash("sha256").update(eventPrompt).digest("hex").slice(0, 12)}`;
     }
 
     const args = [
-      TURN_CLI,
       "select",
       "--session-id", sessionId,
       "--turn-id", String(turnId),
@@ -128,16 +164,16 @@ export default function ompZeroCtxSkillPicker(pi: any): void {
       }
     }
 
+    const ran = await runTurnCli(args, JSON.stringify({ prompt, assistant_summary: assistantSummary }));
     let result: any;
-    try {
-      const raw = execFileSync(NODE_BIN, args, {
-        input: JSON.stringify({ prompt, assistant_summary: assistantSummary }),
-        encoding: "utf8",
-        stdio: ["pipe", "pipe", "ignore"],
-      });
-      result = JSON.parse(raw);
-    } catch (err: any) {
-      if (err?.status !== 2) return undefined;
+    if (ran.status === 0) {
+      try {
+        result = JSON.parse(ran.stdout);
+      } catch {
+        return undefined;
+      }
+    } else {
+      if (ran.status !== 2) return undefined;
       appendReceipt({ event: "before_agent_start", session_id: sessionId, turn_id: turnId, result: { status: "conflict" } });
       return {
         message: {

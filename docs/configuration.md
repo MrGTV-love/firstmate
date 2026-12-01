@@ -3744,6 +3744,7 @@ The cookbook's published rates are external design context, not validated perfor
 This opt-in is off by default.
 Create `config/zero-context-skills` (any content), or set `FM_ZERO_CONTEXT_SKILLS=1`, to turn it on for this home.
 It applies to ship and scout launches and relaunches on the Claude and omp harnesses that do not use a raw launch command; every other launch keeps the launch-time pick above.
+An omp worker launched with `--omp-no-helpers` is excluded too, so that posture makes no per-turn selection request.
 An opted-in launch does not run `bin/fm-skill-pick.sh` and adds no skill-selection section to the launch instructions.
 Instead, a picker runs before each turn, selects zero or more skills for that turn's prompt, and delivers each selected `SKILL.md` body as turn context, so the session carries no always-loaded skill catalog.
 A skill that stays selected is delivered in full once and then continued by name until a compaction, after which it is delivered in full again.
@@ -3757,6 +3758,8 @@ A skill that stays selected is delivered in full once and then continued by name
 The picker asks TypeSafe directly first when its key is available, and sends the same request through OpenRouter when that key is absent or the direct request fails; [`bin/fm-typesafe-lib.sh`](../bin/fm-typesafe-lib.sh) resolves both keys.
 When no provider answers, or the never-send checks stop the request, the picker's local selection adds a degraded notice to the turn context.
 That notice names the mandatory skills it loaded and the mandatory skills the agent must still read itself.
+A never-send refusal for either provider's request stops selection for that turn without trying the other provider.
+A worker's picker state lives under `data/<task>/skill-picker/`, apart from the home's `state/` records.
 The [never-send list](#typed-dispatch-resolution-env-typesafe_api_key) owns what the per-turn request may send and when it stops.
 The optional `config/skill-picker.json` tunes selection with `profile` (`recall`, the default, or `precision`) and numeric `mandatory_threshold` and `optional_threshold` overrides.
 

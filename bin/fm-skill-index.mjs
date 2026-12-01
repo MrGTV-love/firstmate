@@ -119,6 +119,31 @@ export function parseFrontmatter(text) {
 }
 
 /**
+ * The realpath of a skill root directory, or null when it is absent or broad. A root that
+ * resolves to the workspace, the home, the Firstmate root, or any directory above one of
+ * them (the filesystem root included) is not a skill directory and authorizes nothing.
+ */
+function narrowRootRealpath(rootPath, { workspace, fmRoot, homeDir }) {
+  let real;
+  try {
+    if (!fs.statSync(rootPath).isDirectory()) return null;
+    real = fs.realpathSync(rootPath);
+  } catch {
+    return null;
+  }
+  for (const dir of [workspace, fmRoot, homeDir]) {
+    let broad;
+    try {
+      broad = fs.realpathSync(dir);
+    } catch {
+      broad = path.resolve(dir);
+    }
+    if (broad === real || broad.startsWith(real.endsWith(path.sep) ? real : real + path.sep)) return null;
+  }
+  return real;
+}
+
+/**
  * Resolves the 7 default authorized local skill roots for a workspace.
  * Order determines first-seen priority on duplicate skill names.
  */
@@ -153,15 +178,7 @@ export function defaultSkillRoots({
     const norm = path.resolve(r.path);
     if (seen.has(norm)) continue;
     seen.add(norm);
-    let real = null;
-    try {
-      if (fs.existsSync(norm) && fs.statSync(norm).isDirectory()) {
-        real = fs.realpathSync(norm);
-      }
-    } catch {
-      real = null;
-    }
-    roots.push({ ...r, path: norm, realpath: real });
+    roots.push({ ...r, path: norm, realpath: narrowRootRealpath(norm, { workspace, fmRoot, homeDir }) });
   }
   return roots;
 }
@@ -270,11 +287,7 @@ export function buildSkillIndex({
   const roots = rootsOverride
     ? rootsOverride.map((r) => {
         const norm = path.resolve(r.path);
-        let real = null;
-        try {
-          if (fs.existsSync(norm) && fs.statSync(norm).isDirectory()) real = fs.realpathSync(norm);
-        } catch {}
-        return { label: r.label, scope: r.scope || 'custom', path: norm, realpath: real };
+        return { label: r.label, scope: r.scope || 'custom', path: norm, realpath: narrowRootRealpath(norm, { workspace, fmRoot, homeDir }) };
       })
     : defaultSkillRoots({ workspace, fmRoot, homeDir, extraRoots });
 

@@ -38,12 +38,20 @@ def detect_wire_leak(req, catalog_skills, delivered_bodies=None):
     tools_text = json.dumps(tools)
     has_skill_tool = any(isinstance(t, dict) and t.get("name") == "Skill" for t in tools)
 
+    def content_texts(c):
+        # A message or block content is a string, or blocks that carry text or nested content
+        # (an Anthropic tool_result block holds a string or a block array in "content").
+        if isinstance(c, str):
+            return [c]
+        if isinstance(c, list):
+            return [t for b in c for t in content_texts(b)]
+        if isinstance(c, dict):
+            return content_texts(c.get("text")) + content_texts(c.get("content"))
+        return []
+
     msg_texts = []
     for m in req.get("messages", []):
-        c = m.get("content")
-        blocks = [c] if isinstance(c, str) else (c if isinstance(c, list) else [])
-        for b in blocks:
-            txt = b if isinstance(b, str) else (b.get("text", "") if isinstance(b, dict) else "")
+        for txt in content_texts(m.get("content")):
             for body in delivered_bodies:
                 if body and body in txt:
                     txt = txt.replace(body, "")
@@ -109,11 +117,20 @@ assert detect_wire_leak(mut_d, cat, [tdd_body])["pass"] is False, "mutant D esca
 mut_e = {"system": [{"type": "text", "text": "Skills: tdd - test first; pr - write body; grilling - review plan"}], "tools": [], "messages": []}
 assert detect_wire_leak(mut_e, cat)["pass"] is False, "mutant E (R2-F2) escaped"
 
-print("LEAK_DETECTOR_ALL_5_MUTANTS_OK")
+# Mutants F and G: the catalog listed inside a tool_result block, as a string and as nested blocks
+listing = "- tdd: Test-driven development with red-green-refactor loops.\n- pr: Write a structured pull request body with test evidence."
+mut_f = {"system": [], "tools": [], "messages": [{"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": listing}]}]}
+assert detect_wire_leak(mut_f, cat)["pass"] is False, "mutant F (tool_result string) escaped"
+mut_g = {"system": [], "tools": [], "messages": [{"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": [{"type": "text", "text": listing}]}]}]}
+assert detect_wire_leak(mut_g, cat)["pass"] is False, "mutant G (tool_result blocks) escaped"
+clean_tool = {"system": [], "tools": [], "messages": [{"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": [{"type": "text", "text": "build passed"}]}]}]}
+assert detect_wire_leak(clean_tool, cat)["pass"] is True, "clean tool_result failed"
+
+print("LEAK_DETECTOR_ALL_MUTANTS_OK")
 PY
 
-if python3 "$LEAK_DETECTOR" | grep -q "LEAK_DETECTOR_ALL_5_MUTANTS_OK"; then
-  pass "C1 wire-leak detector passes clean delivery and rejects all 5 mutants (incl. R2-F2)"
+if python3 "$LEAK_DETECTOR" | grep -q "LEAK_DETECTOR_ALL_MUTANTS_OK"; then
+  pass "C1 wire-leak detector passes clean delivery and rejects all 7 mutants (incl. R2-F2 and tool_result content)"
 else
   fail "C1 wire-leak detector failed mutant checks"
 fi
@@ -198,7 +215,7 @@ done
 
 {
   printf '%s\n' '---' 'name: big-skill' 'description: Oversized reference procedure for drain checks.' '---' '# Big Skill'
-  awk 'BEGIN { for (i = 0; i < 4000; i++) print "filler line " i " pads the oversized skill body past one pipe buffer" }'
+  awk 'BEGIN { for (i = 0; i < 24000; i++) print "filler line " i " pads the oversized skill body past one pipe buffer" }'
   printf '%s\n' 'BIG_SKILL_TAIL_MARKER'
 } >"$AUTH_USER_SKILLS/big-skill/SKILL.md"
 
@@ -229,6 +246,11 @@ else
   fail "indexer expected 9 skills & 2 refused, got skills=$idx_count refused=$ref_count"
 fi
 CATALOG_FILE="$TMP_ROOT/catalog.json"
+
+# Picker state contract: <state-dir>/skill-picker-sessions/s_<base64url session id>.json
+session_file() {  # <state-dir> <session-id>
+  printf '%s/skill-picker-sessions/s_%s.json' "$1" "$(printf '%s' "$2" | base64 | tr '+/' '-_' | tr -d '=\n')"
+}
 printf '%s\n' "$idx_json" >"$CATALOG_FILE"
 
 # R2-F2 over real requests: <label> <rendered-context> <prompt> [delivered-skill-name...]
@@ -384,7 +406,11 @@ function capture(label, json) {
   }));
 }
 
-const scanLeftovers = () => fs.readdirSync(STATE_DIR).filter((n) => n.startsWith('never-send-scan'));
+// Picker state contract: <state-dir>/skill-picker-sessions/s_<base64url session id>.{json,lock.d}
+const SESSIONS_DIR = path.join(STATE_DIR, 'skill-picker-sessions');
+const sessionStem = (session) => `s_${Buffer.from(session, 'utf8').toString('base64url')}`;
+const sessionFile = (session) => path.join(SESSIONS_DIR, `${sessionStem(session)}.json`);
+const scanLeftovers = () => fs.readdirSync(SESSIONS_DIR).filter((n) => n.startsWith('never-send-scan'));
 
 try {
   // 1. Absent policy -> normal fresh TypeSafe 503 -> OpenRouter ordered fallback
@@ -456,7 +482,7 @@ try {
 
   hitOrder = [];
   const pPrompt = await runTurn(sel('s-priv', 'p1'), { prompt: 'stale: worker SECRET_CLIENT_X is stuck' }, {
-    PATH: `${wrapDir}:${process.env.PATH}`, SCAN_STATE: STATE_DIR, SCAN_LOG: scanLog,
+    PATH: `${wrapDir}:${process.env.PATH}`, SCAN_STATE: SESSIONS_DIR, SCAN_LOG: scanLog,
   });
   assert.equal(pPrompt.json.status, 'degraded_privacy');
   assert.ok(pPrompt.json.active_skills.includes('stuck-crewmate-recovery'));
@@ -530,7 +556,7 @@ try {
   assert.ok(sentBodies.length >= 6, `expected provider requests, got ${sentBodies.length}`);
   assert.ok(sentBodies.every((b) => !b.includes(MARK)), 'marked text reached a provider request');
   assert.ok(sentBodies.some((b) => b.includes('Create a Firstmate project')), 'unmarked text was not sent');
-  assert.ok(!fs.readFileSync(path.join(STATE_DIR, 's-mark.json'), 'utf8').includes(MARK), 'marked text was persisted');
+  assert.ok(!fs.readFileSync(sessionFile('s-mark'), 'utf8').includes(MARK), 'marked text was persisted');
 
   for (const [i, bad] of [
     `<!--dispatch-never-send:start-->\n${MARK}\n<!--dispatch-never-send:end-->`,
@@ -560,7 +586,7 @@ try {
 
   // Session state written before this filter existed: a marked region in a stored prior turn is
   // removed before the next request and from the rewritten state; a malformed one withholds
-  const legacyState = (session, userText) => fs.writeFileSync(path.join(STATE_DIR, `${session}.json`), JSON.stringify({
+  const legacyState = (session, userText) => fs.writeFileSync(sessionFile(session), JSON.stringify({
     schema_version: 1, active_skills: [], injected_skills: {}, turns_by_id: {}, compaction_epoch: 0,
     prior_turns: [{ user: userText, assistant_summary: `summary\n<!-- dispatch-never-send:start -->\n${MARK}_OLD_SUMMARY\n<!-- dispatch-never-send:end -->`, active_skills: [] }],
   }));
@@ -570,7 +596,7 @@ try {
   assert.equal(mLegacy.json.status, 'picked', JSON.stringify(mLegacy.json));
   assert.ok(sentBodies.length > 0 && sentBodies.every((body) => !body.includes(MARK)), 'a stored marked region was sent');
   assert.ok(sentBodies.some((body) => body.includes('LEGACY_KEPT_TEXT')), 'the unmarked part of the stored turn was not sent');
-  assert.ok(!fs.readFileSync(path.join(STATE_DIR, 's-legacy.json'), 'utf8').includes(MARK), 'a stored marked region stayed in state');
+  assert.ok(!fs.readFileSync(sessionFile('s-legacy'), 'utf8').includes(MARK), 'a stored marked region stayed in state');
 
   legacyState('s-legacy-bad', `<!-- dispatch-never-send:start -->${MARK}_OLD<!-- dispatch-never-send:end -->`);
   sentBodies = [];
@@ -579,7 +605,7 @@ try {
   assert.equal(mLegacyBad.json.status, 'degraded_privacy', JSON.stringify(mLegacyBad.json));
   assert.ok(mLegacyBad.json.active_skills.includes('project-management'));
   assert.equal(hitOrder.length, 0);
-  assert.ok(!fs.readFileSync(path.join(STATE_DIR, 's-legacy-bad.json'), 'utf8').includes(MARK), 'a malformed stored region stayed in state');
+  assert.ok(!fs.readFileSync(sessionFile('s-legacy-bad'), 'utf8').includes(MARK), 'a malformed stored region stayed in state');
   const mLegacyNext = await runTurn(sel('s-legacy-bad', 'lb2'), { prompt: 'Continue setting up that project' });
   assert.equal(mLegacyNext.json.status, 'picked');
   assert.ok(sentBodies.length > 0 && sentBodies.every((body) => !body.includes(MARK)), 'a malformed stored region was sent later');
@@ -658,7 +684,7 @@ try {
   // A contender that died at any stage (temp file, entering, or holding a ticket, with a whole,
   // empty, or partial record) is cleared at once: no hang, one provider call, the rest replay
   const plantDeadContender = (session) => {
-    const lockDir = path.join(STATE_DIR, `${session}.lock.d`);
+    const lockDir = path.join(SESSIONS_DIR, `${sessionStem(session)}.lock.d`);
     fs.mkdirSync(lockDir, { recursive: true });
     const dead = (n) => `999999-${String(n).repeat(16)}`;
     fs.writeFileSync(path.join(lockDir, `.tmp-${dead(1)}`), '{"pid":9');
@@ -679,15 +705,15 @@ try {
     execFileAsync(process.execPath, [TURN_BIN, 'compact', '--session-id', 's-conc-compact', '--state-dir', STATE_DIR])));
   assert.deepEqual([JSON.parse(compactA.stdout).compaction_epoch, JSON.parse(compactB.stdout).compaction_epoch].sort(), [1, 2]);
   assert.deepEqual(fs.readdirSync(compactLockDir), [], 'dead contender files were left in the lock directory');
-  for (const lockDir of fs.readdirSync(STATE_DIR).filter((n) => n.endsWith('.lock.d'))) {
-    assert.deepEqual(fs.readdirSync(path.join(STATE_DIR, lockDir)), [], `${lockDir} still holds lock files`);
+  for (const lockDir of fs.readdirSync(SESSIONS_DIR).filter((n) => n.endsWith('.lock.d'))) {
+    assert.deepEqual(fs.readdirSync(path.join(SESSIONS_DIR, lockDir)), [], `${lockDir} still holds lock files`);
   }
 
   // 8b. A turn needs the host event's identity: the picker does not invent one
   const noTurnId = await runTurn(sel('s-noid', null), { prompt: '/tdd' }, {}, true);
   assert.equal(noTurnId.code, 1);
   assert.equal(noTurnId.json, null);
-  assert.ok(!fs.existsSync(path.join(STATE_DIR, 's-noid.json')));
+  assert.ok(!fs.existsSync(sessionFile('s-noid')));
 
   // 9. Delivery-time SHA-256 tamper & narrow-root refusal INSIDE selectTurn(), against a real cache file
   const cacheFile = path.join(TMP, 'tamper-cache.json');
@@ -733,6 +759,133 @@ try {
   const rIndexArg = await runTurn([...sel('s-idx', 'i1'), '--index-json', cacheFile], { prompt: '/tdd' }, {}, true);
   assert.equal(rIndexArg.code, 1);
   assert.equal(rIndexArg.json, null);
+
+  // 10. Picker state never shares names with other records of the state directory, and two
+  //     session ids never share a file
+  const ledger = path.join(STATE_DIR, 'open-loops.json');
+  fs.writeFileSync(ledger, '{"operational":"ledger"}\n');
+  const rLedger = await runTurn(sel('open-loops', 'ol1'), { prompt: '/tdd' });
+  assert.equal(rLedger.json.status, 'explicit_slash');
+  await execFileAsync(process.execPath, [TURN_BIN, 'compact', '--session-id', 'open-loops', '--state-dir', STATE_DIR]);
+  assert.equal(fs.readFileSync(ledger, 'utf8'), '{"operational":"ledger"}\n', 'the picker wrote over an operational record');
+  assert.deepEqual(
+    fs.readdirSync(STATE_DIR).filter((n) => n !== 'open-loops.json' && n !== 'skill-picker-sessions'), [],
+    'picker files appeared outside skill-picker-sessions'
+  );
+  const rSlashId = await runTurn(sel('team/a', 'x1'), { prompt: '/tdd one' });
+  const rUnderscoreId = await runTurn(sel('team_a', 'x1'), { prompt: '/tdd two' }, {}, true);
+  assert.equal(rSlashId.json.status, 'explicit_slash');
+  assert.equal(rUnderscoreId.code, 0, 'two session ids shared one state file');
+  assert.ok(fs.existsSync(sessionFile('team/a')) && fs.existsSync(sessionFile('team_a')));
+
+  // 11. Any turn id is an ordinary key
+  for (const turnId of ['constructor', 'toString', '__proto__']) {
+    const first = await runTurn(sel('s-keys', turnId), { prompt: `/tdd ${turnId}` }, {}, true);
+    assert.equal(first.code, 0, `first turn ${turnId} was refused`);
+    assert.equal(first.json.status, 'explicit_slash');
+    assert.equal(first.json.idempotent_replay, false);
+    const again = await runTurn(sel('s-keys', turnId), { prompt: `/tdd ${turnId}` });
+    assert.equal(again.json.idempotent_replay, true, `turn ${turnId} was not replayed`);
+    const changed = await runTurn(sel('s-keys', turnId), { prompt: '/tdd changed' }, {}, true);
+    assert.equal(changed.code, 2, `turn ${turnId} conflict was not detected`);
+  }
+
+  // 12. The never-send check covers each provider's own request, model included, and a refusal
+  //     never falls back to the other provider
+  scoreOverride = { 'project-management': 0.91 };
+  const tsModelPolicy = path.join(TMP, 'cfg-ts-model');
+  const orModelPolicy = path.join(TMP, 'cfg-or-model');
+  fs.mkdirSync(tsModelPolicy, { recursive: true });
+  fs.mkdirSync(orModelPolicy, { recursive: true });
+  fs.writeFileSync(path.join(tsModelPolicy, 'dispatch-never-send'), 'jev-latest\n');
+  fs.writeFileSync(path.join(orModelPolicy, 'dispatch-never-send'), '~typesafe/\n');
+  hitOrder = [];
+  const rTsModel = await runTurn([...sel('s-model-ts', 'mt1'), '--config-dir', tsModelPolicy], { prompt: 'Create a Firstmate project' });
+  assert.equal(rTsModel.json.status, 'degraded_privacy', JSON.stringify(rTsModel.json));
+  assert.deepEqual(hitOrder, [], 'a request with a never-send model value was sent');
+  const rOrModel = await runTurn([...sel('s-model-or', 'mo1'), '--config-dir', orModelPolicy], { prompt: 'Create a Firstmate project' });
+  assert.equal(rOrModel.json.status, 'degraded_privacy', JSON.stringify(rOrModel.json));
+  assert.ok(hitOrder.length > 0 && hitOrder.every((h) => h === 'ts'), `the fallback request was sent: ${JSON.stringify(hitOrder)}`);
+
+  // 13. Without --config-dir the CLI reads the never-send list of FM_CONFIG_OVERRIDE
+  hitOrder = [];
+  const rEnvConfig = await runTurn(sel('s-env-config', 'ec1'), { prompt: 'Create a Firstmate project' }, { FM_CONFIG_OVERRIDE: tsModelPolicy });
+  assert.equal(rEnvConfig.json.status, 'degraded_privacy', JSON.stringify(rEnvConfig.json));
+  assert.deepEqual(hitOrder, []);
+
+  // 14. The summary that arrives with a follow-up is the answer to the preceding turn and is in
+  //     the request that classifies the follow-up
+  await runTurn(sel('s-sum', 'su1'), { prompt: 'Create a Firstmate project' });
+  sentBodies = [];
+  const rSum = await runTurn(sel('s-sum', 'su2'), { prompt: 'do that', assistant_summary: 'SUMMARY_OF_THE_PRECEDING_ANSWER' });
+  assert.equal(rSum.json.status, 'picked');
+  const sumRequest = JSON.parse(sentBodies.at(-1));
+  assert.deepEqual(
+    sumRequest.state.recent_conversation.map((t) => [t.user, t.assistant_summary]),
+    [['Create a Firstmate project', 'SUMMARY_OF_THE_PRECEDING_ANSWER']]
+  );
+  sentBodies = [];
+  await runTurn(sel('s-sum', 'su3'), { prompt: 'and again', assistant_summary: 'SECOND_ANSWER' });
+  assert.deepEqual(
+    JSON.parse(sentBodies.at(-1)).state.recent_conversation.map((t) => [t.user, t.assistant_summary]),
+    [['Create a Firstmate project', 'SUMMARY_OF_THE_PRECEDING_ANSWER'], ['do that', 'SECOND_ANSWER']]
+  );
+
+  // 15. The degraded notice reports what was delivered: a matched mandatory skill refused at
+  //     delivery is named as not loaded
+  const staleMandatory = JSON.parse(pristineCache);
+  staleMandatory.skills.find((s) => s.name === 'stuck-crewmate-recovery').content_sha256 = '0'.repeat(64);
+  fs.writeFileSync(cacheFile, JSON.stringify(staleMandatory));
+  orMode = '503';
+  const rNotice = await runTurn(sel('s-notice', 'nt1'), { prompt: 'stale: add and initialize a Firstmate project repository' }, {}, false, cacheFile);
+  orMode = 'ok';
+  assert.deepEqual(rNotice.json.refused.map((r) => r.name), ['stuck-crewmate-recovery']);
+  assert.deepEqual(rNotice.json.active_skills, ['project-management']);
+  assert.match(rNotice.json.rendered_context, /loaded locally: project-management\./);
+  assert.match(rNotice.json.rendered_context, /were not loaded\.[^\n]*stuck-crewmate-recovery/);
+
+  // 16. A skill root that resolves to the workspace itself authorizes nothing
+  const broadWs = path.join(TMP, 'broad-ws');
+  const emptyDir = path.join(TMP, 'broad-empty');
+  fs.mkdirSync(path.join(broadWs, '.claude'), { recursive: true });
+  fs.mkdirSync(path.join(broadWs, 'docs'), { recursive: true });
+  fs.mkdirSync(emptyDir, { recursive: true });
+  fs.writeFileSync(path.join(broadWs, 'docs', 'SKILL.md'), '---\nname: docs\ndescription: Broad root docs.\n---\nBROAD_ROOT_DOCS_BODY\n');
+  fs.symlinkSync('../..', path.join(broadWs, '.claude', 'skills'));
+  const broadIndex = JSON.parse((await execFileAsync(process.execPath, [
+    path.join(ROOT, 'bin/fm-skill-index.mjs'), 'build', '--workspace', broadWs, '--home', emptyDir, '--fm-root', emptyDir,
+    '--no-cache', '--json',
+  ])).stdout);
+  assert.deepEqual(broadIndex.skills.map((s) => s.name), [], 'a broad symlinked root was indexed');
+  assert.deepEqual(broadIndex.authorized_skill_roots, []);
+  const rBroad = await new Promise((resolve, reject) => {
+    const child = execFile(process.execPath, [
+      TURN_BIN, 'select', '--session-id', 's-broad', '--turn-id', 'br1', '--workspace', broadWs, '--harness', 'claude',
+      '--home', emptyDir, '--fm-root', emptyDir, '--fm-home', HOME_DIR, '--state-dir', STATE_DIR,
+      '--no-cache',
+    ], { env: seamEnv() }, (err, stdout, stderr) => (err ? reject(new Error(stderr)) : resolve(JSON.parse(stdout))));
+    child.stdin.end(JSON.stringify({ prompt: '/docs' }));
+  });
+  assert.deepEqual(rBroad.active_skills, []);
+  assert.ok(!rBroad.rendered_context.includes('BROAD_ROOT_DOCS_BODY'));
+
+  // 17. Alias expansion does not depend on what was tokenized before: "ci/cd" in the last catalog
+  //     description does not hide the pipeline skill from the next "ci/cd" query
+  const aliasRoot = path.join(TMP, 'alias-skills');
+  for (const [name, description] of [['pipeline-ops', 'Pipeline release steps.'], ['zz-runner-notes', 'Notes about ci/cd runners.']]) {
+    fs.mkdirSync(path.join(aliasRoot, name), { recursive: true });
+    fs.writeFileSync(path.join(aliasRoot, name, 'SKILL.md'), `---\nname: ${name}\ndescription: ${description}\n---\n# ${name}\n`);
+  }
+  sentBodies = [];
+  await new Promise((resolve, reject) => {
+    const child = execFile(process.execPath, [
+      TURN_BIN, 'select', '--session-id', 's-alias', '--turn-id', 'al1', '--workspace', REPO, '--harness', 'claude',
+      '--fm-home', HOME_DIR, '--state-dir', STATE_DIR, '--root', `alias=${aliasRoot}`, '--only-roots', '--no-cache',
+    ], { env: seamEnv() }, (err, stdout, stderr) => (err ? reject(new Error(stderr)) : resolve(stdout)));
+    child.stdin.end(JSON.stringify({ prompt: 'fix ci/cd' }));
+  });
+  assert.ok(sentBodies.length > 0, 'the alias query reached no provider');
+  assert.ok('fits::pipeline-ops' in JSON.parse(sentBodies.at(-1)).questions, 'the ci/cd alias was not expanded');
 
   assert.deepEqual(scanLeftovers(), []);
   console.log('RESILIENCE_V4_ALL_OK');
@@ -841,7 +994,7 @@ doorbell=$(printf '%s\n' 'Create, seed, recover, or retire a persistent secondma
   FM_STATE_OVERRIDE="$DOORBELL_STATE" bash "$ROOT/bin/fm-operational-input.sh" record launch-brief)
 run_doorbell_hook() {  # <session-id> <prompt>
   jq -cn --arg sid "$1" --arg cwd "$REPO_DIR" --arg prompt "$2" '{session_id: $sid, cwd: $cwd, prompt: $prompt}' |
-    env -u OPENROUTER_API_KEY FM_HOME="$HOME_DIR" FM_SKILL_STATE_DIR="$DOORBELL_STATE" FM_SKILL_ONLY_ROOTS=1 \
+    env -u OPENROUTER_API_KEY FM_HOME="$HOME_DIR" FM_STATE_OVERRIDE="$DOORBELL_STATE" FM_SKILL_STATE_DIR="$DOORBELL_STATE/picker" FM_SKILL_ONLY_ROOTS=1 \
       FM_SKILL_EXTRA_ROOTS="repo_agents=$AUTH_REPO_SKILLS:user_skills=$AUTH_USER_SKILLS" \
       FM_TEST_SEAM=1 FM_TYPESAFE_TEST_ENDPOINT=http://127.0.0.1:1/ts FM_OPENROUTER_TEST_ENDPOINT=http://127.0.0.1:1/or \
       bash "$ROOT/bin/fm-claude-skill-hook.sh" --event submit
@@ -868,7 +1021,7 @@ fi
 
 hook_compact_out=$(FM_HOME="$HOME_DIR" FM_SKILL_STATE_DIR="$STATE_DIR" \
   bash "$ROOT/bin/fm-claude-skill-hook.sh" --event compact <<<"{\"hook_event_name\":\"SessionStart\",\"source\":\"compact\",\"session_id\":\"hook-s1\",\"cwd\":\"$REPO_DIR\"}")
-if [ "$hook_compact_out" = "{}" ] && [ "$(jq -r '.compaction_epoch' "$STATE_DIR/hook-s1.json")" -eq 1 ]; then
+if [ "$hook_compact_out" = "{}" ] && [ "$(jq -r '.compaction_epoch' "$(session_file "$STATE_DIR" hook-s1)")" -eq 1 ]; then
   pass "bin/fm-claude-skill-hook.sh handles SessionStart compact and increments compaction_epoch"
 else
   fail "bin/fm-claude-skill-hook.sh failed compact reset: $hook_compact_out"
@@ -922,12 +1075,130 @@ await handlers.session_compact({}, ctx);
 console.log("OMP_EXT_BOUNDARY_OK");
 console.log(JSON.stringify({ content: slashRes.message.content }));
 ')
-if printf '%s\n' "$omp_ext_out" | grep -q "OMP_EXT_BOUNDARY_OK" && [ "$(jq -r '.compaction_epoch' "$STATE_DIR/omp-ext-s1.json")" -eq 1 ]; then
+if printf '%s\n' "$omp_ext_out" | grep -q "OMP_EXT_BOUNDARY_OK" && [ "$(jq -r '.compaction_epoch' "$(session_file "$STATE_DIR" omp-ext-s1)")" -eq 1 ]; then
   pass "extensions/omp-zero-ctx-skill-picker.ts handles before_agent_start, /skill: passthrough, retry-stable turn ids, conflict notice, and session_compact"
 else
   fail "extensions/omp-zero-ctx-skill-picker.ts boundary check failed: $omp_ext_out"
 fi
 leak_check_context "omp extension /tdd" "$(printf '%s\n' "$omp_ext_out" | tail -n 1 | jq -r '.content')" "/tdd write tests" tdd
+
+# ---------------------------------------------------------------------------
+# 4a. Adapter inputs: conversation session ids, steering records, worker kind, large payloads
+# ---------------------------------------------------------------------------
+ADAPT_STATE="$TMP_ROOT/adapt-state"
+ADAPT_PICKER="$TMP_ROOT/adapt-picker"
+mkdir -p "$ADAPT_STATE" "$ADAPT_PICKER"
+run_adapt_hook() {  # reads the hook event on stdin; extra env as arguments
+  env -u OPENROUTER_API_KEY FM_HOME="$HOME_DIR" FM_STATE_OVERRIDE="$ADAPT_STATE" FM_SKILL_STATE_DIR="$ADAPT_PICKER" \
+    FM_SKILL_ONLY_ROOTS=1 FM_SKILL_EXTRA_ROOTS="repo_agents=$AUTH_REPO_SKILLS:user_skills=$AUTH_USER_SKILLS" \
+    FM_TEST_SEAM=1 FM_TYPESAFE_TEST_ENDPOINT=http://127.0.0.1:1/ts FM_OPENROUTER_TEST_ENDPOINT=http://127.0.0.1:1/or \
+    "$@" bash "$ROOT/bin/fm-claude-skill-hook.sh" --event submit
+}
+delivery_mode() {  # <hook-output> <skill-name>
+  jq -r --arg name "$2" '.hookSpecificOutput.additionalContext // "" | capture("<active-skill name=\"" + $name + "\" mode=\"(?<mode>[a-z]+)\">").mode' <<<"$1" 2>/dev/null || true
+}
+
+# The picker session is Claude's conversation, not the task: a fresh conversation of the same
+# task gets the full body again, and the task id is used only when the event names no session.
+conv_event() { jq -cn --arg sid "$1" --arg cwd "$REPO_DIR" --arg prompt "$2" '{session_id: $sid, cwd: $cwd, prompt: $prompt}'; }
+conv_a1=$(conv_event conv-a "/tdd first" | run_adapt_hook FM_SKILL_PICKER_SESSION_ID=task-conv)
+conv_a2=$(conv_event conv-a "/tdd second" | run_adapt_hook FM_SKILL_PICKER_SESSION_ID=task-conv)
+conv_b1=$(conv_event conv-b "/tdd first" | run_adapt_hook FM_SKILL_PICKER_SESSION_ID=task-conv)
+jq -cn --arg cwd "$REPO_DIR" '{cwd: $cwd, prompt: "/tdd no session"}' | run_adapt_hook FM_SKILL_PICKER_SESSION_ID=task-conv >/dev/null
+if [ "$(delivery_mode "$conv_a1" tdd)" = inline ] && [ "$(delivery_mode "$conv_a2" tdd)" = continue ] &&
+  [ "$(delivery_mode "$conv_b1" tdd)" = inline ] &&
+  [ -f "$(session_file "$ADAPT_PICKER" conv-a)" ] && [ -f "$(session_file "$ADAPT_PICKER" conv-b)" ] &&
+  [ "$(jq -r '.turns_by_id | length' "$(session_file "$ADAPT_PICKER" task-conv)")" -eq 1 ]; then
+  pass "bin/fm-claude-skill-hook.sh keeps delivery history per Claude conversation and falls back to the task id"
+else
+  fail "hook session scoping is wrong: a1=$(delivery_mode "$conv_a1" tdd) a2=$(delivery_mode "$conv_a2" tdd) b1=$(delivery_mode "$conv_b1" tdd)"
+fi
+
+# A steer arrives as a task-inbox doorbell; selection reads the record it names and leaves it in place.
+# Record contract (bin/fm-task-inbox-lib.sh): schema line, headers, "--", then the message text.
+ADAPT_INBOX="$ADAPT_STATE/task-steer.inbox"
+mkdir -p "$ADAPT_INBOX"
+printf '%s\n' 'schema=fm-task-inbox.v1' 'at=2026-01-01T00:00:00Z' '--' '/tdd cover the retry helper' >"$ADAPT_INBOX/0001.msg"
+steer_doorbell=": Firstmate instruction waiting: 'task-steer.inbox/0001.msg' in \"\$FM_TASK_INBOX\" - after earlier acks read only it, omp :raw - act, mv handled/."
+steer_out=$(conv_event conv-steer "$steer_doorbell" | run_adapt_hook FM_TASK_INBOX="$ADAPT_INBOX")
+if [ "$(delivery_mode "$steer_out" tdd)" = inline ] && [ -f "$ADAPT_INBOX/0001.msg" ] && [ ! -e "$ADAPT_INBOX/handled" ]; then
+  pass "bin/fm-claude-skill-hook.sh selects on the steering record a task-inbox doorbell names and leaves the record"
+else
+  fail "hook did not select on the steering record: $steer_out"
+fi
+
+# A promoted scout's brief is read as a ship brief: the current ship spec is selected on, not the
+# retired scout spec. The kind is the one the task record holds now.
+printf '%s\n' 'kind=ship' >"$ADAPT_STATE/task-promoted.meta"
+promoted_doorbell=$(printf '%s\n' '# Task' '' "## Captain's intent" 'Look into worker handling.' '' '## Firstmate spec' 'Report how a stale: wake is handled.' '' \
+  '# Current ship Firstmate spec' 'Create, seed, recover, or retire a persistent secondmate home.' |
+  FM_STATE_OVERRIDE="$ADAPT_STATE" bash "$ROOT/bin/fm-operational-input.sh" record launch-brief)
+promoted_out=$(conv_event conv-promoted "$promoted_doorbell" | run_adapt_hook FM_SKILL_PICKER_SESSION_ID=task-promoted FM_SKILL_PICKER_WORKER_KIND=scout)
+if [ "$(delivery_mode "$promoted_out" secondmate-provisioning)" = inline ] && [ -z "$(delivery_mode "$promoted_out" stuck-crewmate-recovery)" ]; then
+  pass "bin/fm-claude-skill-hook.sh reads a promoted worker's launch brief with its current kind"
+else
+  fail "hook selected on the retired scout spec: $promoted_out"
+fi
+
+# A prompt and a delivered body larger than one process argument pass through whole.
+BIG_EVENT="$TMP_ROOT/big-event.json"
+{
+  printf '%s' '/big-skill '
+  awk 'BEGIN { for (i = 0; i < 40000; i++) printf "%s", "a long prompt needs no place in any process argument list. " }'
+} >"$TMP_ROOT/big-prompt.txt"
+jq -cn --arg cwd "$REPO_DIR" --rawfile prompt "$TMP_ROOT/big-prompt.txt" '{session_id: "conv-big", cwd: $cwd, prompt: $prompt}' >"$BIG_EVENT"
+big_out=$(run_adapt_hook FM_SKILL_RECEIPT_LOG="$TMP_ROOT/big-receipts.jsonl" <"$BIG_EVENT")
+if jq -e '.hookSpecificOutput.additionalContext | contains("BIG_SKILL_TAIL_MARKER")' <<<"$big_out" >/dev/null &&
+  [ "$(wc -c <"$TMP_ROOT/big-prompt.txt")" -gt 2000000 ] && jq -e '.result.status == "explicit_slash"' "$TMP_ROOT/big-receipts.jsonl" >/dev/null; then
+  pass "bin/fm-claude-skill-hook.sh carries a 2 MB prompt and a 1 MB skill body without process arguments"
+else
+  fail "hook lost a large prompt or skill body: $(printf '%s' "$big_out" | cut -c1-200)"
+fi
+
+omp_adapt_out=$(env -u OPENROUTER_API_KEY FM_HOME="$HOME_DIR" FM_SKILL_STATE_DIR="$ADAPT_PICKER" FM_SKILL_ONLY_ROOTS=1 \
+  FM_SKILL_EXTRA_ROOTS="repo_agents=$AUTH_REPO_SKILLS:user_skills=$AUTH_USER_SKILLS" FM_TASK_INBOX="$ADAPT_INBOX" \
+  FM_SKILL_RECEIPT_LOG="$TMP_ROOT/omp-adapt-receipts.jsonl" TEST_REPO="$REPO_DIR" STEER_DOORBELL="$steer_doorbell" \
+  node --experimental-strip-types -e '
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import ext from "./extensions/omp-zero-ctx-skill-picker.ts";
+const handlers = {};
+ext({ on: (ev, fn) => { handlers[ev] = fn; } });
+const receipts = () => fs.readFileSync(process.env.FM_SKILL_RECEIPT_LOG, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+const conversation = (file, id) => ({ cwd: process.env.TEST_REPO, sessionManager: { getSessionFile: () => file, getSessionId: () => id, getEntries: () => [] } });
+const body = "# Test-Driven Development";
+// The session is the conversation file: the same file continues, another file starts clean
+const a1 = await handlers.before_agent_start({ prompt: "/tdd first" }, conversation("/sessions/a.jsonl", "shared-id"));
+const a2 = await handlers.before_agent_start({ prompt: "/tdd second" }, conversation("/sessions/a.jsonl", "shared-id"));
+const b1 = await handlers.before_agent_start({ prompt: "/tdd first" }, conversation("/sessions/b.jsonl", "shared-id"));
+assert.ok(a1.message.content.includes(body));
+assert.ok(a2.message.content.includes("mode=\"continue\""));
+assert.ok(b1.message.content.includes(body));
+assert.deepEqual(receipts().map((r) => r.session_id), ["/sessions/a.jsonl", "/sessions/a.jsonl", "/sessions/b.jsonl"]);
+// Without a conversation identity the task id and the launch generation name the session
+process.env.FM_SKILL_PICKER_SESSION_ID = "task-omp";
+process.env.FM_SPAWN_GEN = "gen-1";
+await handlers.before_agent_start({ prompt: "/tdd first" }, { cwd: process.env.TEST_REPO });
+assert.equal(receipts().at(-1).session_id, "task-omp-gen-1");
+// A task-inbox doorbell is selected on the record it names
+const steer = await handlers.before_agent_start({ prompt: process.env.STEER_DOORBELL }, conversation("/sessions/steer.jsonl", "steer"));
+assert.ok(steer.message.content.includes(body));
+// A body larger than the default child output buffer arrives whole, and the event loop keeps
+// running while the picker child works
+let ticks = 0;
+const timer = setInterval(() => { ticks += 1; }, 5);
+const big = await handlers.before_agent_start({ prompt: "/big-skill" }, conversation("/sessions/big.jsonl", "big"));
+clearInterval(timer);
+assert.ok(big.message.content.length > 1100000, "big body truncated: " + big.message.content.length);
+assert.ok(big.message.content.includes("BIG_SKILL_TAIL_MARKER"));
+assert.ok(ticks > 0, "the picker child blocked the event loop");
+console.log("OMP_ADAPT_OK");
+')
+if [ "$omp_adapt_out" = OMP_ADAPT_OK ] && [ -f "$ADAPT_INBOX/0001.msg" ]; then
+  pass "extensions/omp-zero-ctx-skill-picker.ts scopes sessions to the conversation, reads steering records, and awaits a large result without blocking"
+else
+  fail "omp extension adapter inputs failed: $omp_adapt_out"
+fi
 
 # ---------------------------------------------------------------------------
 # 4b. Interactive launch: opted-in sessions get the picker wiring, others run unchanged
@@ -977,6 +1248,14 @@ else
   fail "opted-in interactive claude launch is not wired: $exec_on_claude"
 fi
 
+# Arguments after the child's own "--" are the caller's prompt, even when one reads like an option
+exec_literal=$(run_exec claude -- --print -- --settings)
+if jq -e '.[0] == "--disable-slash-commands" and .[1] == "--settings" and (.[2] | fromjson | .hooks.UserPromptSubmit | length) == 1 and .[3:] == ["--print", "--", "--settings"]' <<<"$exec_literal" >/dev/null; then
+  pass "opted-in interactive claude launch passes arguments after the child's -- untouched"
+else
+  fail "opted-in interactive claude launch read a prompt after -- as its own option: $exec_literal"
+fi
+
 # The registered commands work: the submit hook restores /<skill>, the compact hook resets the session
 exec_submit_cmd=$(jq -r '.hooks.UserPromptSubmit[1].hooks[0].command' <<<"$exec_settings")
 exec_compact_cmd=$(jq -r '.hooks.SessionStart[0].hooks[0].command' <<<"$exec_settings")
@@ -985,7 +1264,7 @@ exec_hook_out=$(jq -cn --arg cwd "$REPO_DIR" '{session_id: "exec-s1", cwd: $cwd,
 jq -cn --arg cwd "$REPO_DIR" '{hook_event_name: "SessionStart", source: "compact", session_id: "exec-s1", cwd: $cwd}' |
   bash -c "$exec_compact_cmd" >/dev/null
 if jq -e '.hookSpecificOutput.additionalContext | contains("# Test-Driven Development")' <<<"$exec_hook_out" >/dev/null &&
-  [ "$(jq -r '.compaction_epoch' "$EXEC_STATE/exec-s1.json")" -eq 1 ]; then
+  [ "$(jq -r '.compaction_epoch' "$(session_file "$EXEC_STATE" exec-s1)")" -eq 1 ]; then
   pass "the interactive session's registered hooks deliver /tdd and reset on compact"
 else
   fail "the interactive session's registered hooks did not work: $exec_hook_out"
@@ -1165,7 +1444,8 @@ trap fm_test_cleanup EXIT
 # 5. C5 Real disposable bin/fm-spawn.sh toggle off vs on (Claude Code & omp)
 # ---------------------------------------------------------------------------
 spawn_toggle_case() {
-  local name=$1 harness=$2 toggle=$3
+  local name=$1 harness=$2 toggle=$3 expect=${4:-$3}
+  local -a spawn_flags=("${@:5}")
   local dir="$TMP_ROOT/spawn-$name"
   local shome="$dir/home" sproj="$dir/project" spool="$dir/pool" sfake
   local launch_log="$dir/launch.log"
@@ -1193,13 +1473,13 @@ SH
 
   local spawn_out
   spawn_out=$(FM_FAKE_LAUNCH_LOG="$launch_log" \
-    fm_test_run_spawn "$shome" "$spool" "$sfake" "$name" "$sproj" --mode no-mistakes --yolo off 2>&1) || fail "fm-spawn ($name) failed: $spawn_out"
+    fm_test_run_spawn "$shome" "$spool" "$sfake" "$name" "$sproj" --mode no-mistakes --yolo off ${spawn_flags[@]+"${spawn_flags[@]}"} 2>&1) || fail "fm-spawn ($name) failed: $spawn_out"
 
   if [ "$harness" = "claude" ]; then
     local lcmd settings_file
     lcmd=$(cat "$launch_log")
     settings_file="$spool/.claude/settings.local.json"
-    if [ "$toggle" = "on" ]; then
+    if [ "$expect" = "on" ]; then
       assert_contains "$lcmd" "--disable-slash-commands" "opted-in claude spawn passes --disable-slash-commands"
       jq -e '[.hooks.UserPromptSubmit[].hooks[] | select(.type == "command" and (.command | endswith("fm-claude-skill-hook.sh'"'"' --event submit")))] | length == 1' "$settings_file" >/dev/null ||
         fail "opted-in claude spawn registers one UserPromptSubmit skill hook command"
@@ -1211,6 +1491,10 @@ SH
       spawn_hook_out=$(jq -cn '{prompt: "/tdd write unit tests"}' | HOME="$shome/user-home" FM_SKILL_CACHE_PATH="$dir/index.json" bash -c "$spawn_hook_cmd")
       jq -e '.hookSpecificOutput.additionalContext | contains("# Test-Driven Development")' <<<"$spawn_hook_out" >/dev/null ||
         fail "opted-in claude spawn's registered skill hook delivers /tdd: $spawn_hook_out"
+      [ -n "$(find "$shome/data/$name/skill-picker/skill-picker-sessions" -name 's_*.json' 2>/dev/null)" ] ||
+        fail "opted-in claude spawn keeps picker state under data/<task>/skill-picker"
+      [ -z "$(find "$shome/state" -name '*.lock.d' -o -name 'skill-picker-sessions' -o -name 'never-send-scan.*')" ] ||
+        fail "opted-in claude spawn's picker wrote into the home state directory"
       leak_check_context "spawned claude worker hook /tdd" "$(jq -r '.hookSpecificOutput.additionalContext' <<<"$spawn_hook_out")" "$lcmd" tdd
     else
       assert_not_contains "$lcmd" "--disable-slash-commands" "default claude spawn omits --disable-slash-commands"
@@ -1221,7 +1505,7 @@ SH
     local lcmd omp_yml
     lcmd=$(cat "$launch_log")
     omp_yml="$shome/state/$name.omp-fallback.yml"
-    if [ "$toggle" = "on" ]; then
+    if [ "$expect" = "on" ]; then
       assert_contains "$lcmd" "omp-zero-ctx-skill-picker.ts" "opted-in omp spawn loads omp-zero-ctx-skill-picker.ts"
       jq -e '.skills.manualSkills == ["*"] and .skills.enableSkillCommands == true' "$omp_yml" >/dev/null || fail "opted-in omp spawn sets skills.manualSkills in fallback yml"
     else
@@ -1235,6 +1519,8 @@ spawn_toggle_case claude-off claude off
 spawn_toggle_case claude-on claude on
 spawn_toggle_case omp-off omp off
 spawn_toggle_case omp-on omp on
+# The --omp-no-helpers posture makes no secondary-model request, so it is not opted in
+spawn_toggle_case omp-no-helpers omp on off --omp-no-helpers
 pass "C5 disposable bin/fm-spawn.sh verifies config/zero-context-skills toggle off vs on for both Claude Code and omp"
 
 # ---------------------------------------------------------------------------

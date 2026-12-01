@@ -7561,7 +7561,7 @@ spawn_assert_agent_worktree
 # Judge only after entering the task copy so skill paths target the worker's
 # actual files. Raw commands without supported brief transport stay untouched.
 ZERO_CONTEXT_SKILLS=0
-if { [ "$KIND" = ship ] || [ "$KIND" = scout ]; } && [ "$RAW_LAUNCH" = 0 ] && { [ "$HARNESS" = claude ] || [ "$HARNESS" = omp ]; } &&
+if { [ "$KIND" = ship ] || [ "$KIND" = scout ]; } && [ "$RAW_LAUNCH" = 0 ] && [ "$OMP_NO_HELPERS" = 0 ] && { [ "$HARNESS" = claude ] || [ "$HARNESS" = omp ]; } &&
   { [ -f "$CONFIG/zero-context-skills" ] || [ "${FM_ZERO_CONTEXT_SKILLS:-0}" = 1 ]; }; then
   ZERO_CONTEXT_SKILLS=1
 fi
@@ -7787,17 +7787,21 @@ except (OSError, ValueError) as exc:
     print("the kept settings %s do not parse (%s): they stay byte for byte at that path; the hook and permission entries of %s stay effective beside the fresh wiring, and protections that exist only in the unparseable bytes are NOT effective" % (kept, exc, source), file=sys.stderr)
 with open(active, encoding="utf-8") as handle:
     fresh = json.load(handle)
-ours = ("fm-busy-event.sh", "fm-jev-guard-hook.sh")
+ours = ("fm-busy-event.sh", "fm-jev-guard-hook.sh", "fm-claude-skill-hook.sh")
 def foreign(entry):
     hooks = entry.get("hooks") if isinstance(entry, dict) else None
     if not isinstance(hooks, list):
         return True
     return not all(isinstance(h, dict) and any(m in str(h.get("command", "")) for m in ours) and task in str(h.get("command", "")) for h in hooks)
 merged = dict(fresh)
-merged_hooks = dict(old.get("hooks") if isinstance(old.get("hooks"), dict) else {})
+merged_hooks = {}
+for event, entries in (old.get("hooks") if isinstance(old.get("hooks"), dict) else {}).items():
+    if not isinstance(entries, list):
+        merged_hooks[event] = entries
+    elif [e for e in entries if foreign(e)]:
+        merged_hooks[event] = [e for e in entries if foreign(e)]
 for event, entries in (fresh.get("hooks") or {}).items():
-    kept_entries = [e for e in merged_hooks.get(event, []) if foreign(e)] if isinstance(merged_hooks.get(event, []), list) else []
-    merged_hooks[event] = kept_entries + entries
+    merged_hooks[event] = (merged_hooks[event] if isinstance(merged_hooks.get(event), list) else []) + entries
 merged["hooks"] = merged_hooks
 rules = old.get("permissions") if isinstance(old.get("permissions"), dict) else {}
 rules = {k: rules[k] for k in ("allow", "deny", "ask") if k in rules}
@@ -8144,7 +8148,8 @@ BUSY_GEN=
     submit_entries="{\"type\":\"command\",\"command\":\"$j_submit\"}"
     skill_session_start_entry=
     if [ "${ZERO_CONTEXT_SKILLS:-0}" = 1 ]; then
-      skill_hook_prefix="FM_HOME=$(shell_quote "$FM_HOME") FM_CONFIG_OVERRIDE=$(shell_quote "$CONFIG") FM_SKILL_STATE_DIR=$(shell_quote "$STATE_REAL") FM_SKILL_SESSION_ID=$(shell_quote "$ID") FM_SKILL_WORKSPACE=$(shell_quote "$WT") $(shell_quote "$FM_ROOT/bin/fm-claude-skill-hook.sh")"
+      mkdir -p "$DATA/$ID/skill-picker" || exit 1
+      skill_hook_prefix="FM_HOME=$(shell_quote "$FM_HOME") FM_CONFIG_OVERRIDE=$(shell_quote "$CONFIG") FM_STATE_OVERRIDE=$(shell_quote "$STATE_REAL") FM_SKILL_STATE_DIR=$(shell_quote "$DATA/$ID/skill-picker") FM_SKILL_PICKER_SESSION_ID=$(shell_quote "$ID") FM_SKILL_PICKER_WORKER_KIND=$(shell_quote "$KIND") FM_SKILL_WORKSPACE=$(shell_quote "$WT") $(shell_quote "$FM_ROOT/bin/fm-claude-skill-hook.sh")"
       j_skill_submit=$(json_escape "$skill_hook_prefix --event submit")
       j_skill_compact=$(json_escape "$skill_hook_prefix --event compact")
       submit_entries="${submit_entries},{\"type\":\"command\",\"command\":\"$j_skill_submit\"}"
@@ -8981,12 +8986,11 @@ case "$LAUNCH" in
   if [ "$KIND" = secondmate ]; then
     LAUNCH=${LAUNCH//__CLAUDESETTINGS__/$(shell_quote "$STATE_REAL/$ID.claude-settings.json")}
   else
-    claude_zero_flag=''
     if [ "${ZERO_CONTEXT_SKILLS:-0}" = 1 ]; then
-      claude_zero_flag='--disable-slash-commands '
+      LAUNCH=${LAUNCH//--settings __CLAUDESETTINGS__/--disable-slash-commands --settings __CLAUDESETTINGS__}
     fi
     claude_settings="'{\"feedbackDrafts\":\"off\"__CLAUDEATTRIBUTION____CLAUDEMDEXCLUDES__}'"
-    LAUNCH=${LAUNCH//--settings __CLAUDESETTINGS__/${claude_zero_flag}--settings $claude_settings}
+    LAUNCH=${LAUNCH//__CLAUDESETTINGS__/$claude_settings}
   fi
   ;;
 esac
@@ -9083,7 +9087,8 @@ omp)
     if [ "${ZERO_CONTEXT_SKILLS:-0}" = 1 ]; then
       sq_omp_skill_ext=$(shell_quote "$FM_ROOT/extensions/omp-zero-ctx-skill-picker.ts")
       LAUNCH=${LAUNCH//-e $sq_ompext/-e $sq_ompext -e $sq_omp_skill_ext}
-      LAUNCH="FM_HOME=$(shell_quote "$FM_HOME") FM_CONFIG_OVERRIDE=$(shell_quote "$CONFIG") FM_SKILL_STATE_DIR=$(shell_quote "$STATE_REAL") FM_SKILL_SESSION_ID=$(shell_quote "$ID") FM_SKILL_WORKSPACE=$(shell_quote "$WT") $LAUNCH"
+      mkdir -p "$DATA/$ID/skill-picker" || exit 1
+      LAUNCH="FM_HOME=$(shell_quote "$FM_HOME") FM_CONFIG_OVERRIDE=$(shell_quote "$CONFIG") FM_SKILL_STATE_DIR=$(shell_quote "$DATA/$ID/skill-picker") FM_SKILL_PICKER_SESSION_ID=$(shell_quote "$ID") FM_SKILL_WORKSPACE=$(shell_quote "$WT") $LAUNCH"
     fi
     if [ "${FM_OMP_CODEX_ATTEMPT_CAPTURE:-0}" = 1 ] && [ "$KIND" != secondmate ]; then
       LAUNCH="FM_OMP_CODEX_ATTEMPT_JOURNAL=$(shell_quote "$TASK_TMP/omp-codex-attempts.$SPAWN_GEN.jsonl") $LAUNCH"

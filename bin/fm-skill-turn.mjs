@@ -19,7 +19,8 @@
 //   Stage 0B: Explicit leading /<skill> or /skill:<skill> fast-path (0 API calls).
 //   Stage 0C: Deterministic wake hints + prior active + workspace-scoped BM25 shortlist (cap 18).
 //   Stage 1:  Fail-closed full-payload privacy check via bin/fm-typesafe-lib.sh over prompt,
-//             prior turns, AND candidate descriptions (and unreadable policy -> 0 outbound bytes).
+//             prior turns, AND candidate descriptions (and unreadable policy -> 0 outbound bytes),
+//             then again over each provider's own request, model included, before its transport.
 //   Stage 2:  Single-call TypeSafe Jev multi-label noul verification -> OpenRouter fallback on
 //             5xx/429/timeout -> observable <mandatory-skill-candidate> near-miss notices.
 //   Stage 3:  Mandatory-preserving local degraded fallback on privacy withholding or dual outage.
@@ -68,10 +69,10 @@ const STOPWORDS = new Set([
 ]);
 
 const ALIAS_EXPANSIONS = [
-  [/\bpull request\b/gi, ' pr '],
-  [/\bpr\b/gi, ' pull request '],
-  [/\bci\/cd\b/gi, ' ci cd pipeline '],
-  [/\bkv\b/gi, ' cloudflare kv '],
+  [/\bpull request\b/i, ' pr '],
+  [/\bpr\b/i, ' pull request '],
+  [/\bci\/cd\b/i, ' ci cd pipeline '],
+  [/\bkv\b/i, ' cloudflare kv '],
 ];
 
 const MANDATORY_WAKE_PATTERNS = [
@@ -227,8 +228,23 @@ export async function acquireSessionLock(lockDir) {
   };
 }
 
-function safeSessionFileName(sessionId) {
-  return String(sessionId || 'default').replace(/[^A-Za-z0-9._-]/g, '_');
+/**
+ * Picker state lives only under <stateDir>/skill-picker-sessions, never beside other records
+ * of the state directory, and each session id maps to its own file stem.
+ */
+function resolveSessionPaths(stateDir, sessionId) {
+  const sessionsDir = path.join(stateDir, 'skill-picker-sessions');
+  const encoded = `s_${Buffer.from(String(sessionId), 'utf8').toString('base64url')}`;
+  const stem = Buffer.byteLength(encoded) > 180 ? `h_${sha256(String(sessionId))}` : encoded;
+  return {
+    sessionsDir,
+    sessionFile: path.join(sessionsDir, `${stem}.json`),
+    lockDir: path.join(sessionsDir, `${stem}.lock.d`),
+  };
+}
+
+function ownKeyMap(value) {
+  return Object.assign(Object.create(null), value && typeof value === 'object' ? value : {});
 }
 
 function readSessionState(sessionFile) {
@@ -236,9 +252,9 @@ function readSessionState(sessionFile) {
     return {
       schema_version: 1,
       active_skills: [],
-      injected_skills: {},
+      injected_skills: ownKeyMap(),
       prior_turns: [],
-      turns_by_id: {},
+      turns_by_id: ownKeyMap(),
       compaction_epoch: 0,
     };
   }
@@ -246,9 +262,9 @@ function readSessionState(sessionFile) {
   return {
     schema_version: 1,
     active_skills: Array.isArray(parsed.active_skills) ? parsed.active_skills : [],
-    injected_skills: parsed.injected_skills && typeof parsed.injected_skills === 'object' ? parsed.injected_skills : {},
+    injected_skills: ownKeyMap(parsed.injected_skills),
     prior_turns: Array.isArray(parsed.prior_turns) ? parsed.prior_turns : [],
-    turns_by_id: parsed.turns_by_id && typeof parsed.turns_by_id === 'object' ? parsed.turns_by_id : {},
+    turns_by_id: ownKeyMap(parsed.turns_by_id),
     compaction_epoch: Number.isInteger(parsed.compaction_epoch) ? parsed.compaction_epoch : 0,
   };
 }
@@ -258,17 +274,6 @@ function writeSessionStateAtomic(sessionFile, session) {
   const tmpPath = `${sessionFile}.tmp.${process.pid}.${randomBytes(4).toString('hex')}`;
   fs.writeFileSync(tmpPath, JSON.stringify(session, null, 2) + '\n', { mode: 0o600 });
   fs.renameSync(tmpPath, sessionFile);
-}
-
-function privateScratchFile(scratchDir, name, content = '') {
-  const file = path.join(scratchDir, name);
-  const fd = fs.openSync(file, 'wx', 0o600);
-  try {
-    fs.writeSync(fd, content);
-  } finally {
-    fs.closeSync(fd);
-  }
-  return file;
 }
 
 function runTypesafeLib(script, args, input) {
@@ -342,10 +347,12 @@ function sanitizeTurnTexts(req, priorTurns, policyPath) {
 
 /**
  * Full-payload fail-closed never-send literal check over ALL strings and keys in payloadObj
- * (prompt, prior turns, AND candidate skill descriptions) using bin/fm-typesafe-lib.sh.
+ * (model, prompt, prior turns, AND candidate skill descriptions) using bin/fm-typesafe-lib.sh.
+ * The scanner's copy of the request text is an owner-only file in an owner-only directory.
  */
 function checkFullPayloadNeverSend(payloadObj, policyPath, scratchDir) {
-  const scratchPath = privateScratchFile(scratchDir, 'request-strings.txt');
+  const scratchPath = path.join(scratchDir, `request-strings.${randomBytes(4).toString('hex')}.txt`);
+  fs.closeSync(fs.openSync(scratchPath, 'wx', 0o600));
   return runTypesafeLib(
     'request=$(jq \'{body: ., keys: [.. | objects | keys[]]}\') || exit 1; fm_typesafe_permitted "$request" "$2" "$3"',
     [policyPath, scratchPath],
@@ -432,16 +439,15 @@ function renderDeliveries(deliveries, nearMissMandatory, degradedBanner, deactiv
 }
 
 export async function handleCompaction({ sessionId, stateDir }) {
-  const safeId = safeSessionFileName(sessionId);
-  const sessionFile = path.join(stateDir, `${safeId}.json`);
-  const release = await acquireSessionLock(path.join(stateDir, `${safeId}.lock.d`));
+  const { sessionFile, lockDir } = resolveSessionPaths(stateDir, sessionId);
+  const release = await acquireSessionLock(lockDir);
   try {
     if (!fs.existsSync(sessionFile)) {
       return { reset: false, cleared_injected_count: 0, compaction_epoch: 0, active_skills: [] };
     }
     const session = readSessionState(sessionFile);
     const prevCount = Object.keys(session.injected_skills).length;
-    session.injected_skills = {};
+    session.injected_skills = ownKeyMap();
     session.compaction_epoch += 1;
     writeSessionStateAtomic(sessionFile, session);
     return {
@@ -460,17 +466,16 @@ export async function selectTurn(req, opts = {}) {
   const stateDir = opts.stateDir || path.join(os.homedir(), '.cache', 'fm-skills', 'sessions');
   const fmHome = opts.fmHome || process.env.FM_HOME || DEFAULT_FM_ROOT;
   const configDir = opts.configDir || process.env.FM_CONFIG_OVERRIDE || path.join(fmHome, 'config');
-  const safeId = safeSessionFileName(req.session_id);
-  const sessionFile = path.join(stateDir, `${safeId}.json`);
+  const { sessionsDir, sessionFile, lockDir } = resolveSessionPaths(stateDir, req.session_id);
 
-  const release = await acquireSessionLock(path.join(stateDir, `${safeId}.lock.d`));
+  const release = await acquireSessionLock(lockDir);
   let scratchDir = null;
   try {
     const session = readSessionState(sessionFile);
 
     // STAGE 0A: Canonical idempotency & conflict check BEFORE slash, privacy, or provider calls
     const reqHash = canonicalBaseRequestHash(req);
-    const priorRecord = session.turns_by_id[req.turn_id];
+    const priorRecord = Object.hasOwn(session.turns_by_id, req.turn_id) ? session.turns_by_id[req.turn_id] : null;
     if (priorRecord && priorRecord.request_sha256 !== reqHash) {
       return {
         status: 'conflict',
@@ -560,7 +565,11 @@ export async function selectTurn(req, opts = {}) {
     const sanitized = sanitizeTurnTexts(req, session.prior_turns, policyPath);
     session.prior_turns = sanitized.priorTurns;
     const prompt = sanitized.ok ? sanitized.prompt : String(req.prompt || '');
-    const priorTurnText = { user: sanitized.prompt, assistant_summary: sanitized.assistantSummary };
+    // The incoming summary is the assistant's answer to the preceding turn, so it joins that turn
+    if (sanitized.assistantSummary) {
+      const preceding = session.prior_turns.at(-1) || { user: '', active_skills: [] };
+      session.prior_turns = [...session.prior_turns.slice(0, -1), { ...preceding, assistant_summary: sanitized.assistantSummary }];
+    }
 
     const deliverAndCommit = (baseStatus, selectedNames, extra = {}) => {
       const delivered = deliverSkills(selectedNames.map((n) => byName.get(n)));
@@ -569,12 +578,15 @@ export async function selectTurn(req, opts = {}) {
         base_status: baseStatus,
         deactivated_skills: session.active_skills.filter((n) => !deliveredNames.includes(n)),
         near_miss_mandatory: extra.near_miss_mandatory || [],
-        degraded_banner: extra.degraded_banner || null,
+        degraded_banner: extra.degradedBanner ? extra.degradedBanner(deliveredNames) : null,
         ...extra.meta,
       });
 
       session.active_skills = deliveredNames;
-      session.prior_turns = [...session.prior_turns.slice(-1), { ...priorTurnText, active_skills: deliveredNames }];
+      session.prior_turns = [
+        ...session.prior_turns.slice(-1),
+        { user: sanitized.prompt, assistant_summary: '', active_skills: deliveredNames },
+      ];
       session.turns_by_id[req.turn_id] = { request_sha256: reqHash, result };
       writeSessionStateAtomic(sessionFile, session);
       return { ...result, idempotent_replay: false };
@@ -619,15 +631,18 @@ export async function selectTurn(req, opts = {}) {
       if (!matched.length && priorActive.length && prompt.trim().split(/\s+/).length <= 8) {
         for (const p of priorActive) if (!matched.includes(p)) matched.push(p);
       }
-      const unloadedMandatory = index.skills.filter((s) => s.is_agent_only && !matched.includes(s.name)).map((s) => s.name);
-      let banner = matched.length
-        ? `Local degraded skill selection (${status}: ${reason}). Mandatory candidates loaded locally: ${matched.join(', ')}.`
-        : `Local degraded skill selection (${status}: ${reason}). Remote classifier unavailable; check applicable skills if needed.`;
-      if (unloadedMandatory.length) {
-        banner += `\nThese mandatory agent-only procedures were not loaded. Before you act, read each one that applies to this turn: ${unloadedMandatory.join(', ')}.`;
-      }
+      const degradedBanner = (loaded) => {
+        const unloadedMandatory = index.skills.filter((s) => s.is_agent_only && !loaded.includes(s.name)).map((s) => s.name);
+        let banner = loaded.length
+          ? `Local degraded skill selection (${status}: ${reason}). Mandatory candidates loaded locally: ${loaded.join(', ')}.`
+          : `Local degraded skill selection (${status}: ${reason}). Remote classifier unavailable; check applicable skills if needed.`;
+        if (unloadedMandatory.length) {
+          banner += `\nThese mandatory agent-only procedures were not loaded. Before you act, read each one that applies to this turn: ${unloadedMandatory.join(', ')}.`;
+        }
+        return banner;
+      };
       return deliverAndCommit(status, matched, {
-        degraded_banner: banner,
+        degradedBanner,
         meta: { provider: 'local_degraded', reason, input_tokens: 0, output_tokens: 0 },
       });
     };
@@ -675,7 +690,7 @@ export async function selectTurn(req, opts = {}) {
     }
 
     // STAGE 1: Full-payload fail-closed privacy withholding check, before any early return
-    scratchDir = fs.mkdtempSync(path.join(stateDir, 'never-send-scan.'));
+    scratchDir = fs.mkdtempSync(path.join(sessionsDir, 'never-send-scan.'));
     const perm = checkFullPayloadNeverSend({ state, questions }, policyPath, scratchDir);
     if (!perm.permitted) {
       return runLocalDegraded('degraded_privacy', perm.reason);
@@ -703,36 +718,38 @@ export async function selectTurn(req, opts = {}) {
     let res = null;
     let usedProvider = 'none';
     let lastErr = 'no_provider_key_configured';
+    let withheldReason = null;
 
-    if (tsKey) {
+    // Each provider's own request, with the model the client really puts in it, passes the
+    // never-send check before its transport; a refusal ends selection with no fallback.
+    for (const [provider, apiKey, baseUrl] of [['typesafe', tsKey, tsTestUrl], ['openrouter', orKey, orTestUrl]]) {
+      if (!apiKey) continue;
       try {
-        const tsClient = new JevClient({
-          provider: 'typesafe',
-          apiKey: tsKey,
-          ...(tsTestUrl ? { baseUrl: tsTestUrl } : {}),
+        const client = new JevClient({
+          provider,
+          apiKey,
+          ...(baseUrl ? { baseUrl } : {}),
           timeoutMs: callTimeoutMs,
           retryDelayMs: testSeam ? 5 : 200,
         });
-        res = await tsClient.systemOne(state, questions);
-        usedProvider = 'typesafe';
-      } catch (err) {
-        lastErr = `typesafe_failed: ${err.message}`;
-      }
-    }
-
-    if (!res && orKey) {
-      try {
-        const orClient = new JevClient({
-          provider: 'openrouter',
-          apiKey: orKey,
-          ...(orTestUrl ? { baseUrl: orTestUrl } : {}),
-          timeoutMs: callTimeoutMs,
-          retryDelayMs: testSeam ? 5 : 200,
+        client.on((event) => {
+          if (event.kind !== 'request') return;
+          const sendable = checkFullPayloadNeverSend(
+            { model: event.model, state: event.state, questions: event.questions },
+            policyPath,
+            scratchDir
+          );
+          if (!sendable.permitted) {
+            withheldReason = sendable.reason;
+            throw new Error('withheld_by_never_send');
+          }
         });
-        res = await orClient.systemOne(state, questions);
-        usedProvider = 'openrouter';
+        res = await client.systemOne(state, questions);
+        usedProvider = provider;
+        break;
       } catch (err) {
-        lastErr = `${lastErr}; openrouter_failed: ${err.message}`;
+        if (withheldReason !== null) return runLocalDegraded('degraded_privacy', withheldReason);
+        lastErr = provider === 'typesafe' ? `typesafe_failed: ${err.message}` : `${lastErr}; openrouter_failed: ${err.message}`;
       }
     }
 
@@ -887,7 +904,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
           fmHome: opts.fmHome,
           fmRoot: opts.fmRoot,
           homeDir: opts.homeDir,
-          configDir: opts.configDir || path.join(opts.fmHome, 'config'),
+          configDir: opts.configDir,
           stateDir,
           cachePath: opts.cachePath,
           useCache: opts.useCache,

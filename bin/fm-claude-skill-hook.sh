@@ -14,9 +14,13 @@
 #     skills.enableSkillCommands) plus -e extensions/omp-zero-ctx-skill-picker.ts.
 #     Otherwise the tool is exec'd with the caller's arguments unchanged.
 #     CLAUDE_LAUNCH_BIN and OMP_BIN name the executables (default claude, omp).
+#     Arguments after the child's own "--" are passed on untouched.
 #   - A UserPromptSubmit prompt that is a Firstmate doorbell naming a record in
-#     FM_SKILL_STATE_DIR/operational-inbox is replaced by that record's task text
-#     (the launch brief, through fm_typesafe_brief_task) before selection.
+#     this home's state/operational-inbox (FM_STATE_OVERRIDE, else FM_HOME/state) is
+#     replaced by that record's task text (the launch brief, through
+#     fm_typesafe_brief_task with the worker's current kind) before selection.
+#   - A prompt carrying Firstmate task-inbox doorbell lines is replaced by the bodies
+#     of the "$FM_TASK_INBOX" records they name. The records are only read here.
 #   - The turn id is the event's .turn_id or .message_id. Without one it is
 #     cc-tx-<transcript line count>-<prompt hash> when .transcript_path is readable,
 #     else cc-ev-<prompt hash>, so a retry of one event repeats its id.
@@ -31,8 +35,11 @@
 # Environment overrides (all optional):
 #   FM_HOME                  Firstmate home for .env key lookup and default config dir.
 #   FM_CONFIG_OVERRIDE       Explicit config dir (overrides FM_HOME/config).
-#   FM_SKILL_STATE_DIR       Directory holding per-session skill state and lockfiles.
-#   FM_SKILL_SESSION_ID      Override session_id (defaults to hook JSON .session_id).
+#   FM_STATE_OVERRIDE        This home's state dir, for operational-inbox and <task>.meta.
+#   FM_TASK_INBOX            This task's steering inbox, named by task-inbox doorbells.
+#   FM_SKILL_STATE_DIR       Directory holding the skill-picker-sessions state.
+#   FM_SKILL_PICKER_SESSION_ID   Task id; the session id only when hook JSON has no .session_id.
+#   FM_SKILL_PICKER_WORKER_KIND  Worker kind (ship|scout) when <task>.meta does not record one.
 #   FM_SKILL_WORKSPACE       Override workspace path (defaults to hook JSON .cwd or PWD).
 #   FM_SKILL_CACHE_PATH      Override compiled index cache path.
 #   FM_SKILL_EXTRA_ROOTS     Colon-separated label=path entries passed to --root.
@@ -69,6 +76,10 @@ exec_interactive() {  # <claude|omp> [--] [args...]
   fi
   while [ "$#" -gt 0 ]; do
     case "$1" in
+      --)
+        args+=("$@")
+        break
+        ;;
       --settings)
         [ "$#" -ge 2 ] || { echo "error: --settings requires a value" >&2; exit 1; }
         base=$2
@@ -117,7 +128,7 @@ while [ "$#" -gt 0 ]; do
       shift 2
       ;;
     --help | -h)
-      sed -n '2,43p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+      sed -n '2,49p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     *)
@@ -135,7 +146,8 @@ fi
 
 hook_event=$(jq -r '.hook_event_name // ""' <<<"$payload" 2>/dev/null || true)
 session_source=$(jq -r '.source // ""' <<<"$payload" 2>/dev/null || true)
-session_id=${FM_SKILL_SESSION_ID:-$(jq -r '.session_id // "default"' <<<"$payload" 2>/dev/null || printf 'default')}
+session_id=$(jq -r '.session_id // ""' <<<"$payload" 2>/dev/null || true)
+[ -n "$session_id" ] || session_id=${FM_SKILL_PICKER_SESSION_ID:-default}
 workspace=${FM_SKILL_WORKSPACE:-$(jq -r '.cwd // ""' <<<"$payload" 2>/dev/null || true)}
 [ -n "$workspace" ] || workspace=$PWD
 
@@ -188,13 +200,15 @@ fi
 # Call it only in a command substitution: it sources the TypeSafe library, which clears
 # provider key variables in the shell that sources it.
 brief_task_text() {  # <brief-body>
-  local scratch rc=0
+  local scratch rc=0 kind=''
+  kind=$(sed -n 's/^kind=//p' "$(fm_operational_home_state)/${FM_SKILL_PICKER_SESSION_ID:-}.meta" 2>/dev/null | head -n 1) || kind=''
+  [ -n "$kind" ] || kind=${FM_SKILL_PICKER_WORKER_KIND:-}
   umask 077
   mkdir -p "$state_dir" && scratch=$(mktemp -d "$state_dir/brief-task.XXXXXX") || return 1
   printf '%s' "$1" >"$scratch/brief"
   # shellcheck source=bin/fm-typesafe-lib.sh
   . "$SCRIPT_DIR/fm-typesafe-lib.sh"
-  if fm_typesafe_brief_task "$scratch/brief" "$config_dir/dispatch-never-send" "$scratch/task" 2>/dev/null; then
+  if fm_typesafe_brief_task "$scratch/brief" "$config_dir/dispatch-never-send" "$scratch/task" "$kind" 2>/dev/null; then
     cat "$scratch/task"
   else
     rc=1
@@ -204,13 +218,21 @@ brief_task_text() {  # <brief-body>
 }
 
 record_path=''
+steered=''
+inbox_doorbell="^: Firstmate instruction waiting: '[^']*/([0-9A-Za-z._-]+\\.msg)' in \"\\\$FM_TASK_INBOX\""
 while IFS= read -r prompt_line; do
   if fm_operational_doorbell_path "$prompt_line" record_path &&
-    record_body=$(FM_STATE_OVERRIDE="$state_dir" fm_operational_main open "$record_path" && printf x); then
+    record_body=$(fm_operational_main open "$record_path" && printf x); then
     prompt=$(brief_task_text "${record_body%x}") || prompt=${record_body%x}
+    steered=''
     break
   fi
+  if [[ "$prompt_line" =~ $inbox_doorbell ]] && [ -r "${FM_TASK_INBOX:-}/${BASH_REMATCH[1]}" ] &&
+    [ "$(head -n 1 "$FM_TASK_INBOX/${BASH_REMATCH[1]}")" = 'schema=fm-task-inbox.v1' ]; then
+    steered+=$(awk 'body { print } !body && $0 == "--" { body = 1 }' "$FM_TASK_INBOX/${BASH_REMATCH[1]}")$'\n'
+  fi
 done <<<"$prompt"
+[ -z "$steered" ] || prompt=$steered
 
 assistant_summary=$(jq -r '.assistant_summary // ""' <<<"$payload" 2>/dev/null || true)
 
@@ -243,7 +265,7 @@ if [ -n "${FM_SKILL_EXTRA_ROOTS:-}" ]; then
   done
 fi
 
-turn_input=$(jq -cn --arg prompt "$prompt" --arg summary "$assistant_summary" \
+turn_input=$(jq -cn --rawfile prompt <(printf '%s' "$prompt") --rawfile summary <(printf '%s' "$assistant_summary") \
   '{prompt: $prompt, assistant_summary: $summary}')
 
 turn_rc=0
@@ -257,15 +279,9 @@ elif [ "$turn_rc" -ne 0 ]; then
 fi
 
 if [ -n "${FM_SKILL_RECEIPT_LOG:-}" ]; then
-  jq -cn --arg event "submit" --arg session "$session_id" --argjson result "$result_json" \
-    '{event: $event, session_id: $session, turn_id: $result.turn_id, result: $result}' >>"$FM_SKILL_RECEIPT_LOG" 2>/dev/null || true
+  jq -c --arg session "$session_id" \
+    '{event: "submit", session_id: $session, turn_id: .turn_id, result: .}' <<<"$result_json" >>"$FM_SKILL_RECEIPT_LOG" 2>/dev/null || true
 fi
 
-rendered=$(jq -r '.rendered_context // ""' <<<"$result_json" 2>/dev/null || true)
-if [ -z "$rendered" ]; then
-  printf '{}\n'
-  exit 0
-fi
-
-jq -cn --arg ctx "$rendered" \
-  '{hookSpecificOutput: {hookEventName: "UserPromptSubmit", additionalContext: $ctx}}'
+jq -c 'if (.rendered_context // "") == "" then {}
+  else {hookSpecificOutput: {hookEventName: "UserPromptSubmit", additionalContext: .rendered_context}} end' <<<"$result_json"
