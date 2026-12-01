@@ -21,6 +21,7 @@ import sys
 
 from fm_slack import (
     SAFE_ERRORS,
+    SCRUB_MARK as SCRUB_MARK,  # re-exported for tests/fm_slack_watch_test.py
     SecretCollision,
     SlackError,
     plane_secrets,
