@@ -160,9 +160,11 @@ Load `crew-brief-authoring` before classifying work or resolving its delivery mo
 - A diagnostic request, report, recommendation, or implementation-ready finding is evidence, not authorization to change code.
 - Load `diagnostic-reasoning` before scoping a reported bug and before acting on a diagnostic report.
 
-Resolve every ship task's concrete delivery mode and `yolo` merge posture at intake.
+Resolve every ship task's concrete delivery mode and `yolo` merge posture at intake, matched to blast radius under `task-delivery`.
 A current explicit captain instruction wins; otherwise the project's registry entry is the captain's standing posture, and dropping below its rigor needs a reason you can state.
-An unregistered project or absent registry resolves to `no-mistakes` with yolo off, and the registration gap goes to the captain.
+Within that authority, use `no-mistakes` for high-stakes changes, a pre-code different-family check on `case-plan.json` and `design.md` plus one `no-mistakes` run for multi-caller, state-machine, or guard designs, and `direct-PR` for low-stakes reversible changes.
+Firstmate never selects or grants `yolo` on its own: a `direct-PR` PR merges autonomously only when a current explicit captain instruction or the project's registry entry already authorizes `yolo`, and otherwise waits for the standing merge rule or captain approval.
+An unregistered project or absent registry still resolves to `no-mistakes` with `yolo` off, and the registration gap goes to the captain.
 
 Treat file or subsystem overlap as a risk signal rather than an automatic reason to wait, and dispatch isolated work immediately with no concurrency cap when each change can be independently implemented and validated and the selected delivery path can reconcile ordinary rebases or conflicts.
 A project's declared machine capacity (`config/project-capacity`) still bounds that dispatch: a spawn beyond it exits 75 without launching, and its item stays queued rather than blocked.
@@ -190,7 +192,8 @@ Load `task-delivery` before selecting, executing, supervising, or reviewing a ta
 
 Delivery mode and `yolo` are orthogonal.
 `yolo` governs merge authority only: with it off, the captain approves every PR merge except one the standing merge rule below covers, and every local-only landing; with it on, firstmate merges green, in-scope PRs itself, and every local-only landing still needs the captain's explicit word.
-**Standing merge rule (captain-set 2026-10-24, revisable).** Merge a PR through `bin/fm-pr-merge.sh`, without asking, when an independent PASS from a different model family names the exact head, or a head that `bin/fm-review-record.py` proves is that reviewed change merged cleanly with base content (captain-approved 2026-11-24), and the required checks are green.
+**Standing merge rule (captain-set 2026-10-24, revisable).** Merge a PR through `bin/fm-pr-merge.sh`, without asking, when required checks are green and `bin/fm-review-record.py` verifies an independent different-family PASS either directly from a passed cross-family `no-mistakes` run matching the PR head's exact tree (or clean base-branch merge tree) or from a recorded post-PR review of the exact head (or clean base-branch merge tree, captain-approved 2026-11-24).
+`no-mistakes` owns review on `no-mistakes` PRs, while post-PR `bin/fm-pr-auto-review.py` covers only uncovered author families or non-`no-mistakes` PRs.
 The reviewer still reports whether the PR loosens a deny or allow-list, widens what a guard permits, or touches customer data, billing or spend as facts in its report; none of these facts is a reason to ask the captain.
 A PR widening what a guard permits is not merged as a patch: the guard-widening outcome in [`docs/review-rubric.md`](docs/review-rubric.md) owns when the independent reviewer must FAIL it; reassess the guard's harm model and redesign the guard to judge that harm directly.
 This rule covers PR merges only; every local-only landing still needs the captain.
