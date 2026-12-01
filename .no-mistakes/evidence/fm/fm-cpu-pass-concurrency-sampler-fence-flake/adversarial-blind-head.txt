@@ -1,0 +1,65 @@
+### file: /Users/charlesabrooker/tmp/fmconc-7Q9PCh/head-inject.py
+### commit: f5e7e0e81e10d62f5bae3f687f4dec7fc8503311
+### cases: case_sibling_runners case_nested case_soak
+### load at start: 13:03  up 6 days,  3:13, 1 user, load averages: 58.81 59.95 49.95
+CASE H3abc: nested runners: K outer runners x p passes, inner --jobs 6 over 8 scripts, pool size 2
+  outer_runners = 3
+  passes_each = 1
+  pool_size = 2
+  inner_jobs_requested = 6
+  scripts_each = 8
+  sampled_max_workers_total = 0
+  sampled_max_per_outer = {}
+  sampled_max_passes_held = 2
+  samples = 637
+  sampler_gap_p99_ms = 26
+  sampler_gap_max_ms = 35.76300002168864
+  logged_max_workers_total = 2
+  logged_max_per_outer = {'outer1': 1, 'outer0': 1, 'outer2': 1}
+  sampler_gap_p99_max_ms[nested] = 26/35.763
+  workers_started/seen_by_sampler[nested] = 24/0
+  VIOLATION: nested: the sampler never saw 24 of 24 workers while they lived: it missed a short-lived worker: outer0.78328 outer0.80067 outer0.82037 outer0.83664 outer0.85316 outer0.86565 outer0.88007 outer0.89616 outer1.78231 outer1.79967 outer1.82015 outer1.83668 outer1.85306 outer1.86567 outer1.88093 outer1.89924 outer2.2141 outer2.3692 outer2.91732 outer2.93501 outer2.94933 outer2.96528 outer2.98050 outer2.99850
+  VIOLATION: a sampler that saw no worker of some outer runner proves nothing: {'peak_total': 0, 'peak_group': {}, 'peak_held': 2, 'samples': 637, 'gap_p99_ms': 26, 'gap_max_ms': 35.76300002168864, 'labels': ['outer0', 'outer1', 'outer2'], 'workers_seen': [], 'blind_window': None, 'stopped_at': 1796151835.356202}
+  RESULT: FAIL
+CASE F2 siblings: an outer suite under p passes starts several nested fm-test-run.sh at once; workers alive together never exceed p
+  sampler_gap_p99_max_ms[one-pass-two-siblings] = 26/26.189
+  shortest_worker_lifetime_ms[one-pass-two-siblings] = 818.529
+  sampled/logged_max_workers[one-pass-two-siblings] = 0/1
+  sampler_gap_p99_max_ms[two-passes-three-siblings] = 29/39.099
+  shortest_worker_lifetime_ms[two-passes-three-siblings] = 880.207
+  sampled/logged_max_workers[two-passes-three-siblings] = 0/2
+  one-pass-two-siblings = {'passes': 1, 'sibling_runners': 2, 'workers_started': 2, 'sampled_max_workers_total': 0, 'sampled_max_passes_held': 1}
+  two-passes-three-siblings = {'passes': 2, 'sibling_runners': 3, 'workers_started': 3, 'sampled_max_workers_total': 0, 'sampled_max_passes_held': 2}
+  VIOLATION: one-pass-two-siblings: the sampler never saw a worker, so a cap that held proves nothing
+  VIOLATION: two-passes-three-siblings: the sampler never saw a worker, so a cap that held proves nothing
+  RESULT: FAIL
+CASE H7a: sandbox soak: 4 lanes x 5 rounds, pool size 2, 1 pass-less burners, forced load 500
+  lanes = 4
+  rounds_per_lane = 5
+  pool_size = 2
+  background_burners_without_passes = 1
+  forced_load_average = 500
+  window_seconds = 41.1
+  sampled_max_workers_total = 0
+  sampled_max_passes_held = 2
+  samples = 1766
+  sampler_gap_p99_ms = 28
+  sampler_gap_max_ms = 32.78812498319894
+  logged_max_workers_total = 2
+  heavy_completed = 20 of 20
+  brief_route_completed = 40 of 40
+  light_starts_completed = 20 of 20
+  light_starts_admitted_at_once_counted_0 = 20
+  light_starts_with_a_wait_line = 0
+  admission_sleeps_waiting_for_another_start = 1
+  admission_sleeps_waiting_for_capacity_or_load = 0
+  sample_light_start_record = fm-cpu-pass: pipeline-start admitted: counted=0 limit=4 basis=fallback launched=0 pending=0 starts=0 priority=other checkout=/Users/charlesabrooker/.no-mistakes/worktrees/32d18ed9638d/01M8SC6M39N7ZK0GE041WXPXQR pool=/Users/charlesabrooker/tmp/fmconc-7Q9PCh/run/concurrency-jibhwdt_/soak/pool start_repo=unknown start_branch=unknown
+  final_status = held=0 free=2
+  final_queue_entries = []
+  sampler_gap_p99_max_ms[soak] = 28/32.788
+  workers_started/seen_by_sampler[soak] = 120/0
+  VIOLATION: soak: the sampler never saw 120 of 120 workers while they lived: it missed a short-lived worker: brief0.15230 brief0.26112 brief0.31489 brief0.34831 brief0.46156 brief0.60483 brief0.66110 brief0.66633 brief0.72074 brief0.72679 brief1.20325 brief1.25323 brief1.27279 brief1.28715 brief1.33779 brief1.34231 brief1.46710 brief1.48276 brief1.54928 brief1.59972 brief2.24715 brief2.26102 brief2.27760 brief2.47314 brief2.54484 brief2.54680 brief2.59811 brief2.60589 brief2.67269 brief2.67839 brief3.20748 brief3.26691 brief3.28266 brief3.36771 brief3.48180 brief3.55143 brief3.73406 brief3.73411 brief3.74353 brief3.74995 heavy0.15922 heavy0.16883 heavy0.17830 heavy0.18844 heavy0.29925 heavy0.30934 heavy0.32005 heavy0.32946 heavy0.38302 heavy0.39257 heavy0.40582 heavy0.41768 heavy0.62659 heavy0.63621 heavy0.64725 heavy0.66101 heavy0.69094 heavy0.70255 heavy0.71085 heavy0.71906 heavy1.21903 heavy1.22690 heavy1.23735 heavy1.24755 heavy1.27483 heavy1.28270 heavy1.29159 heavy1.30025 heavy1.32902 heavy1.33857 heavy1.34812 heavy1.35727 heavy1.41926 heavy1.43024 heavy1.44107 heavy1.44964 heavy1.56172 heavy1.57020 heavy1.57794 heavy1.58952 heavy2.20640 heavy2.21611 heavy2.22471 heavy2.23409 heavy2.44210 heavy2.45047 heavy2.45960 heavy2.47077 heavy2.49846 heavy2.51096 heavy2.52273 heavy2.53229 heavy2.56376 heavy2.57171 heavy2.57931 heavy2.59096 heavy2.67946 heavy2.68998 heavy2.70240 heavy2.71088 heavy3.16525 heavy3.17556 heavy3.18474 heavy3.19458 heavy3.36131 heavy3.37280 heavy3.38423 heavy3.39420 heavy3.49444 heavy3.50980 heavy3.52154 heavy3.53152 heavy3.62216 heavy3.63307 heavy3.64155 heavy3.65262 heavy3.74999 heavy3.76266 heavy3.77408 heavy3.78502
+  RESULT: FAIL
+SUMMARY: 3 cases, 3 failed: H3abc, F2 siblings, H7a
+### exit code: 1
+### load at end: 13:04  up 6 days,  3:14, 1 user, load averages: 59.81 59.95 50.68

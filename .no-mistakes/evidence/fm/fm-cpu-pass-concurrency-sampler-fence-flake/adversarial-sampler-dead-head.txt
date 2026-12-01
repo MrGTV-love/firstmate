@@ -1,0 +1,10 @@
+### file: /Users/charlesabrooker/tmp/fmconc-7Q9PCh/head-inject.py
+### commit: f5e7e0e81e10d62f5bae3f687f4dec7fc8503311
+### cases: case_sibling_runners
+### load at start: 13:04  up 6 days,  3:14, 1 user, load averages: 59.81 59.95 50.68
+CASE case_sibling_runners: raised
+  VIOLATION: RuntimeError: the sampler was not ready to watch before the workers launch
+  RESULT: FAIL
+SUMMARY: 1 cases, 1 failed: case_sibling_runners
+### exit code: 1
+### load at end: 13:04  up 6 days,  3:14, 1 user, load averages: 59.81 59.95 50.68

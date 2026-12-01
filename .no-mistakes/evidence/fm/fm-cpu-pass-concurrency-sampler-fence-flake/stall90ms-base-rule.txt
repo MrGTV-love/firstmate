@@ -1,0 +1,31 @@
+### file: /Users/charlesabrooker/tmp/fmconc-7Q9PCh/base-inject.py
+### commit: f5e7e0e81e10d62f5bae3f687f4dec7fc8503311
+### cases: case_sibling_runners case_proof_contention
+### load at start: 13:02  up 6 days,  3:11, 1 user, load averages: 61.56 60.81 49.31
+CASE F2 siblings: an outer suite under p passes starts several nested fm-test-run.sh at once; workers alive together never exceed p
+  sampler_gap_p99_max_ms[one-pass-two-siblings] = 116/117
+  sampler_gap_p99_max_ms[two-passes-three-siblings] = 119/122
+  one-pass-two-siblings = {'passes': 1, 'sibling_runners': 2, 'workers_started': 2, 'sampled_max_workers_total': 1, 'sampled_max_passes_held': 1}
+  two-passes-three-siblings = {'passes': 2, 'sibling_runners': 3, 'workers_started': 3, 'sampled_max_workers_total': 2, 'sampled_max_passes_held': 2}
+  VIOLATION: one-pass-two-siblings: the sampler skipped too long (p99 gap 116 ms, max gap 117 ms): it may have missed a short-lived worker
+  VIOLATION: two-passes-three-siblings: the sampler skipped too long (p99 gap 119 ms, max gap 122 ms): it may have missed a short-lived worker
+  RESULT: FAIL
+CASE F3 proof contention: two candidates, --jobs 2, one of two tokens held by a sibling until the proof ends: concurrency is 1 and jobs stay disabled; uncontended it is 2 and enabled
+  sampler_gap_p99_max_ms[uncontended-control] = 117/120
+  uncontended-control_exit = [0]
+  uncontended-control_sampled_peak = 2
+  uncontended-control_markers = ['FM_ISOLATION_BEGIN planned=2', 'FM_ISOLATION_SUMMARY concurrency=2']
+  uncontended-control_recorded = 2
+  uncontended-control_jobs_enabled = True
+  sampler_gap_p99_max_ms[contention] = 117/125
+  contention_exit = [0]
+  contention_sampled_peak = 1
+  contention_markers = ['FM_ISOLATION_BEGIN planned=2', 'FM_ISOLATION_SUMMARY concurrency=1']
+  contention_recorded = 1
+  contention_jobs_enabled = False
+  VIOLATION: uncontended-control: the sampler skipped too long (p99 gap 117 ms, max gap 120 ms): it may have missed a short-lived worker
+  VIOLATION: contention: the sampler skipped too long (p99 gap 117 ms, max gap 125 ms): it may have missed a short-lived worker
+  RESULT: FAIL
+SUMMARY: 2 cases, 2 failed: F2 siblings, F3 proof contention
+### exit code: 1
+### load at end: 13:02  up 6 days,  3:12, 1 user, load averages: 59.08 60.29 49.33

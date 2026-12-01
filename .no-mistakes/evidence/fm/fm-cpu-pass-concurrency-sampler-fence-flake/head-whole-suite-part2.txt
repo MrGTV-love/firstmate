@@ -1,0 +1,238 @@
+### file: tests/fm-cpu-pass-concurrency.py
+### commit: f5e7e0e81e10d62f5bae3f687f4dec7fc8503311
+### cases: case_cycle_tail case_mixed_version_records case_shell_between_waits case_one_reservation case_jobs_clamp case_duration_sample case_padded_marker case_key_guard case_cross_key case_malformed case_brief_route case_runner_holder case_lint case_isolation_proof case_waiting case_burst_drain case_drain case_wait_cause_control case_same_class_order case_sampler_control case_soak
+### load at start: 13:08  up 6 days,  3:18, 1 user, load averages: 63.28 64.42 55.26
+CASE A-4 cycle tail: election over registered records: W3 holds test.C and waits for test.A while gates of test.A and test.B wait on each other; W3 (and a second tail behind it) queued first: only the A/B member is elected
+  exit = 0
+  elected = {'tail': '[1100]', 'two-level-tail': '[1100]', 'cycle-only': '[1100]'}
+  RESULT: PASS
+CASE U6 mixed-version records: an old-format holder record and a new holder share a pool of 2: the new code counts both, drops neither while held, and frees the old one only when its lock ends
+  new_passes_taken = 1
+  status_held = 2
+  status_free = 0
+  holder_labels = ['new-code holder', 'old-code holder']
+  held_after_old_ends = [1]
+  RESULT: PASS
+CASE case_shell_between_waits: SKIPPED - CI-only: it sends kill signals or injects faults, which no host runs (set CI, GITHUB_ACTIONS or FM_CONC_RUN_CI_ONLY to run it)
+CASE R2 one reservation: same-key sibling runners, sibling isolation proofs and an oversized gate request under one held pass
+  sampler_gap_p99_max_ms[same-key] = 27/28.301
+  shortest_worker_lifetime_ms[same-key] = 1267.302
+  sampled/logged_max_workers[same-key] = 1/1
+  same-key_exit = [0]
+  same-key_workers_started = 2
+  same-key_peak_workers = 1
+  same-key_peak_passes = 1
+  sampler_gap_p99_max_ms[different-key-control] = 26/29.788
+  shortest_worker_lifetime_ms[different-key-control] = 1295.654
+  sampled/logged_max_workers[different-key-control] = 1/1
+  different-key-control_exit = [0]
+  different-key-control_workers_started = 2
+  different-key-control_peak_workers = 1
+  different-key-control_peak_passes = 1
+  sampler_gap_p99_max_ms[sibling proofs] = 26/28.361
+  shortest_worker_lifetime_ms[sibling proofs] = 1263.68
+  sampled/logged_max_workers[sibling proofs] = 1/1
+  proofs_exit = [0]
+  proofs_workers_started = 2
+  proofs_peak_workers = 1
+  proofs_peak_passes = 1
+  gate_passes_1_exit = [0]
+  gate_passes_1_command_started = True
+  gate_passes_2_exit = [125]
+  gate_passes_2_command_started = False
+  single_nesting_exit = [0]
+  RESULT: PASS
+CASE R3 jobs clamp: bin/fm-test-isolation-proof.sh --jobs of any length over one candidate, and over two candidates inside one held pass
+  jobs_0_markers = ['FM_ISOLATION_BEGIN planned=1', 'FM_ISOLATION_SUMMARY concurrency=1']
+  jobs_0_recorded = 1
+  jobs_1_markers = ['FM_ISOLATION_BEGIN planned=1', 'FM_ISOLATION_SUMMARY concurrency=1']
+  jobs_1_recorded = 1
+  jobs_2_markers = ['FM_ISOLATION_BEGIN planned=1', 'FM_ISOLATION_SUMMARY concurrency=1']
+  jobs_2_recorded = 1
+  jobs_3_markers = ['FM_ISOLATION_BEGIN planned=1', 'FM_ISOLATION_SUMMARY concurrency=1']
+  jobs_3_recorded = 1
+  sampler_gap_p99_max_ms[proof inside one held pass] = 26/26.146
+  shortest_worker_lifetime_ms[proof inside one held pass] = 208.717
+  sampled/logged_max_workers[proof inside one held pass] = 1/1
+  held_markers = ['FM_ISOLATION_BEGIN planned=1', 'FM_ISOLATION_SUMMARY concurrency=1']
+  held_recorded = 1
+  held_peak_workers = 1
+  RESULT: PASS
+CASE R5 duration sample: a script that waited about 4 s for the one pass records a sample near its own time (FM_TEST_KEY_SLOTS 1 and 0); FM_TEST_END still counts the wait
+  slots1_exit_codes = [0, 0]
+  slots1_ledger_samples_ms = [559]
+  slots1_fm_test_end_ms = [4344]
+  slots1_run_time_ms = 5003
+  slots0_exit_codes = [0, 0]
+  slots0_ledger_samples_ms = [647]
+  slots0_fm_test_end_ms = [4425]
+  slots0_run_time_ms = 5026
+  RESULT: PASS
+CASE H3 padded marker: FM_CPU_PASS_HELD=001 inside one genuinely held pass limits every participant to one worker
+  proof_markers = ['FM_ISOLATION_BEGIN planned=1', 'FM_ISOLATION_SUMMARY concurrency=1']
+  proof_sampled_max_workers = 1
+  lint_sampled_max_shellchecks = 1
+  runner_sampled_max_workers = 1
+  RESULT: PASS
+CASE H8 key guard: an unverified FM_CPU_PASS_HELD, or an isolation proof that holds no pass, still waits for a held key slot
+  gate_waiter_ran_after_holder_end_s = 1.31
+  run_waiter_ran_after_holder_end_s = 1.34
+  gate-padded_waiter_ran_after_holder_end_s = 1.35
+  degraded-proof_candidate_marker = 0
+  degraded-proof_ran_after_holder_end_s = 1.86
+  genuine-proof_candidate_marker = 1
+  genuine-proof_ran_after_holder_end_s = 0.89
+  RESULT: PASS
+CASE H4/H5 cross-key: gate A nests gate B while gate B nests gate A, one slot per key: neither waits for the other forever
+  no-pass-marker_exit_codes = [0, 0]
+  no-pass-marker_seconds = 0.9
+  degraded-marker-0_exit_codes = [0, 0]
+  degraded-marker-0_seconds = 0.5
+  genuine-marker-1_exit_codes = [0, 0]
+  genuine-marker-1_seconds = 1.5
+  RESULT: PASS
+CASE H3d: a malformed FM_CPU_PASS_HELD fails the participant that finds it
+  exit_codes = {'fm-cpu-pass.sh run [many]': 125, 'fm-cpu-pass.sh run [empty]': 125, 'fm-test-run.sh [many]': 125, 'fm-test-run.sh [empty]': 125, 'fm-duration.py gate [many]': 125, 'fm-duration.py gate [empty]': 125, 'fm-duration.py run [many]': 125, 'fm-duration.py run [empty]': 125, 'fm-lint.sh [many]': 125, 'fm-lint.sh [empty]': 125, 'fm-test-run.sh --check-coverage [many]': 125, 'fm-test-run.sh --check-coverage [empty]': 125}
+  RESULT: PASS
+CASE H2/H3 brief route: 3 x pool size different suites started as fm-duration.py run test.<suite> -- <command>, pool size 2
+  requests = 6
+  pool_size = 2
+  sampled_max_workers_total = 2
+  sampled_max_passes_held = 2
+  holder_labels = ['fm-duration run test.suite0', 'fm-duration run test.suite1', 'fm-duration run test.suite2', 'fm-duration run test.suite3', 'fm-duration run test.suite4', 'fm-duration run test.suite5']
+  RESULT: PASS
+CASE H2 runner: an unnested fm-test-run.sh script takes a pass named in the holder list
+  sampled_max_workers_total = 2
+  sampled_max_passes_held = 2
+  holder_labels = ['fm-test-run tests/fm-arm-pretool-check.test.sh', 'fm-test-run tests/fm-backend-herdr.test.sh']
+  per_key_slot_directories_created = 2
+  RESULT: PASS
+CASE H2 lint: two lint runs (--jobs 2) of 4 cold roots each, ShellCheck stub is a busy loop, pool size 2
+  lint_runs = 2
+  jobs_each = 2
+  pool_size = 2
+  sampled_max_workers_total = 2
+  sampled_max_passes_held = 2
+  holder_labels = ['fm-lint /Users/charlesabrooker/tmp/fmconc-7Q9PCh/run/concurrency-a7te1sgu/lint/root0-0.sh', 'fm-lint /Users/charlesabrooker/tmp/fmconc-7Q9PCh/run/concurrency-a7te1sgu/lint/root0-1.sh', 'fm-lint /Users/charlesabrooker/tmp/fmconc-7Q9PCh/run/concurrency-a7te1sgu/lint/root0-2.sh', 'fm-lint /Users/charlesabrooker/tmp/fmconc-7Q9PCh/run/concurrency-a7te1sgu/lint/root0-3.sh', 'fm-lint /Users/charlesabrooker/tmp/fmconc-7Q9PCh/run/concurrency-a7te1sgu/lint/root1-0.sh', 'fm-lint /Users/charlesabrooker/tmp/fmconc-7Q9PCh/run/concurrency-a7te1sgu/lint/root1-1.sh', 'fm-lint /Users/charlesabrooker/tmp/fmconc-7Q9PCh/run/concurrency-a7te1sgu/lint/root1-2.sh', 'fm-lint /Users/charlesabrooker/tmp/fmconc-7Q9PCh/run/concurrency-a7te1sgu/lint/root1-3.sh']
+  nested_lint_inside_one_pass_max_workers = 1
+  RESULT: PASS
+CASE H2 proof: bin/fm-test-isolation-proof.sh --jobs 4 over its candidate set, pool size 2
+  proof_jobs_requested = 4
+  pool_size = 2
+  candidates = 31
+  sampled_max_workers_total = 2
+  sampled_max_passes_held = 2
+  holder_labels = ['fm-test-isolation-proof --pool portable']
+  family_jobs_4_markers = ['FM_ISOLATION_BEGIN planned=2', 'FM_ISOLATION_SUMMARY concurrency=2']
+  family_jobs_4_jobs_enabled = False
+  family_jobs_2_markers = ['FM_ISOLATION_BEGIN planned=2', 'FM_ISOLATION_SUMMARY concurrency=2']
+  family_jobs_2_jobs_enabled = True
+  three_candidates_default_jobs_markers = ['FM_ISOLATION_BEGIN planned=3', 'FM_ISOLATION_SUMMARY concurrency=3']
+  three_candidates_default_jobs_enabled = True
+  RESULT: PASS
+CASE H4: a waiter starts when a holder ends, not when time passes; an unusable pool runs the command and says so
+  wait_variable_seconds = 1
+  holder_seconds = 6
+  waiter_ran_after_start_s = 7.37
+  waiter_ran_after_holder_end_s = 1.34
+  fake_clock_default_setting = admitted=True sleeps=60 fake_hours=10.0
+  unusable_pool = {'fm-cpu-pass.sh run': (0, 'held=0', 1), 'fm-duration.py run': (0, 'held=0', 1), 'fm-duration.py gate --cpu-pass': (0, 'held=0', 1)}
+  off_switch_copies_alive_together = 3
+  one_slot_copies_alive_together = 1
+  slot_pass_cycle_exit_codes = [0, 0]
+  slot_pass_cycle_seconds = 0.5
+  RESULT: PASS
+CASE H5 burst: burst of 3 x pool size + 2 one-pass requests submitted at one barrier drains; the pool that ran it ends with nothing held or queued
+  sampler_gap_p99_max_ms[burst] = 26/26.280
+  shortest_worker_lifetime_ms[burst] = 308.79
+  sampled/logged_max_workers[burst] = 2/2
+  requests = 8
+  pool_size = 2
+  sampled_max_workers_total = 2
+  sampled_max_passes_held = 2
+  start_order = q07 q03 q00 q02 q01 q06 q04 q05
+  completed = 8
+  final_status = /charlesabrooker/tmp/fmconc-7Q9PCh/run/concurrency-a7te1sgu/burst/pool", "free": 2, "held": 0, "holders": [], "size": 2}
+  RESULT: PASS
+CASE case_drain: SKIPPED - CI-only: it sends kill signals or injects faults, which no host runs (set CI, GITHUB_ACTIONS or FM_CONC_RUN_CI_ONLY to run it)
+CASE H7a control: a light start held back by a process pile-up for about a second is recorded with a capacity cause
+  exit_code = [0]
+  recorded_causes = ['overload: process pile-up: 20000 of 10666 user processes counted=0 priority=other']
+  sleeps = 7
+  first_notice_lines_printed_on_this_host = 0
+  RESULT: PASS
+CASE H5 start order: three same-class starts and one later machinery start wait behind a pile-up, then run in class and arrival order
+  arrival_order = other-1 other-2 other-3 machinery-4
+  exit_codes = [0, 0, 0, 0]
+  admitted_order = machinery-4 other-1 other-2 other-3
+  RESULT: PASS
+CASE validator controls: sampling_valid checks sightings and worker lifetimes; H3abc checks missed workers and logged overlaps
+  sampler_gap_p99_max_ms[blind] = 20/30.000
+  shortest_worker_lifetime_ms[blind] = 350.0
+  sampled/logged_max_workers[blind] = 0/1
+  blind = ['blind: the sampler never saw a worker, so a cap that held proves nothing']
+  sampler_gap_p99_max_ms[slow] = 400/2500.000
+  shortest_worker_lifetime_ms[slow] = 350.0
+  sampled/logged_max_workers[slow] = 1/1
+  slow = ['slow: the sampler skipped too long (p99 gap 400 ms, max gap 2500.000 ms, shortest worker lifetime 350.000 ms): it may have missed a short-lived worker']
+  sampler_gap_p99_max_ms[short-worker] = 80/120.000
+  shortest_worker_lifetime_ms[short-worker] = 90.0
+  sampled/logged_max_workers[short-worker] = 1/2
+  short-worker = ['short-worker: the sampler skipped too long (p99 gap 80 ms, max gap 120.000 ms, shortest worker lifetime 90.000 ms): it may have missed a short-lived worker']
+  sampler_gap_p99_max_ms[sound] = 31/44.000
+  shortest_worker_lifetime_ms[sound] = 350.0
+  sampled/logged_max_workers[sound] = 1/1
+  sound = accepted
+  sampler_gap_p99_max_ms[slow-but-valid] = 30/80.000
+  shortest_worker_lifetime_ms[slow-but-valid] = 350.0
+  sampled/logged_max_workers[slow-but-valid] = 2/2
+  slow-but-valid = accepted
+  sampler_gap_p99_max_ms[unfinished-at-bound] = 30/500.000
+  shortest_worker_lifetime_ms[unfinished-at-bound] = 500.0
+  sampled/logged_max_workers[unfinished-at-bound] = 1/1
+  unfinished-at-bound = accepted
+  sampler_gap_p99_max_ms[unfinished-past-bound] = 30/501.000
+  shortest_worker_lifetime_ms[unfinished-past-bound] = 500.0
+  sampled/logged_max_workers[unfinished-past-bound] = 1/1
+  unfinished-past-bound = ['unfinished-past-bound: the sampler skipped too long (p99 gap 30 ms, max gap 501.000 ms, shortest worker lifetime 500.000 ms): it may have missed a short-lived worker']
+  sampler_gap_p99_max_ms[no-lifetime-record] = 20/30.000
+  shortest_worker_lifetime_ms[no-lifetime-record] = None
+  sampled/logged_max_workers[no-lifetime-record] = 1/0
+  no-lifetime-record = ['no-lifetime-record: no worker recorded its start, so the sampler gap cannot be validated']
+  sampler_gap_p99_max_ms[overlap-in-gap] = 30/200.000
+  shortest_worker_lifetime_ms[overlap-in-gap] = 1200.0
+  sampled/logged_max_workers[overlap-in-gap] = 1/2
+  overlap-in-gap = accepted
+  ci_55ms_record_violations = 0
+  missed_worker_violations = ['missed: the sampler never saw 1 of 24 workers while they lived: it missed a short-lived worker: outer2.207']
+  logged_peaks_overlap_back_to_back_unended = [(3, {'a': 2, 'b': 1}), (1, {'a': 1}), (2, {'a': 2})]
+  RESULT: PASS
+CASE H7a: sandbox soak: 4 lanes x 5 rounds, pool size 2, 1 pass-less burners, forced load 500
+  lanes = 4
+  rounds_per_lane = 5
+  pool_size = 2
+  background_burners_without_passes = 1
+  forced_load_average = 500
+  window_seconds = 40.6
+  sampled_max_workers_total = 2
+  sampled_max_passes_held = 2
+  samples = 1755
+  sampler_gap_p99_ms = 26
+  sampler_gap_max_ms = 34.61487509775907
+  logged_max_workers_total = 2
+  heavy_completed = 20 of 20
+  brief_route_completed = 40 of 40
+  light_starts_completed = 20 of 20
+  light_starts_admitted_at_once_counted_0 = 20
+  light_starts_with_a_wait_line = 0
+  admission_sleeps_waiting_for_another_start = 0
+  admission_sleeps_waiting_for_capacity_or_load = 0
+  sample_light_start_record = fm-cpu-pass: pipeline-start admitted: counted=0 limit=4 basis=fallback launched=0 pending=0 starts=0 priority=other checkout=/Users/charlesabrooker/.no-mistakes/worktrees/32d18ed9638d/01M8SC6M39N7ZK0GE041WXPXQR pool=/Users/charlesabrooker/tmp/fmconc-7Q9PCh/run/concurrency-a7te1sgu/soak/pool start_repo=unknown start_branch=unknown
+  final_status = held=0 free=2
+  final_queue_entries = []
+  sampler_gap_p99_max_ms[soak] = 26/34.615
+  workers_started/seen_by_sampler[soak] = 120/120
+  RESULT: PASS
+SUMMARY: 19 cases, 0 failed, 2 CI-only skipped (case_shell_between_waits, case_drain)
+### exit code: 0
+### load at end: 13:11  up 6 days,  3:21, 1 user, load averages: 54.88 60.02 55.27

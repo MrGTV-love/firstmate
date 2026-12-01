@@ -1,0 +1,118 @@
+### file: tests/fm-cpu-pass-concurrency.py
+### commit: f5e7e0e81e10d62f5bae3f687f4dec7fc8503311
+### cases: case_one_reservation case_jobs_clamp case_pass_count_bounds case_proof_contention case_soak
+### load at start: 12:57  up 6 days,  3:07, 1 user, load averages: 66.63 57.73 44.29
+CASE F2 pass counts: nested gate --passes 0 and -1, fresh --passes above the pool: exit 125, no command; the compliant controls run
+  sampler_gap_p99_max_ms[nested --passes 1] = 28/30.906
+  shortest_worker_lifetime_ms[nested --passes 1] = 1468.302
+  sampled/logged_max_workers[nested --passes 1] = 1/1
+  nested_1_outer = [0]
+  nested_1_child_exits = 0 0
+  nested_1_workers_started = 2
+  nested_1_peak = 1
+  nested_0_outer = [0]
+  nested_0_child_exits = 125 125
+  nested_0_workers_started = 0
+  nested_0_peak = 0
+  nested_-1_outer = [0]
+  nested_-1_child_exits = 125 125
+  nested_-1_workers_started = 0
+  nested_-1_peak = 0
+  fresh_2_in_1_exit = [125]
+  fresh_2_in_1_peak_held = 0
+  fresh_1_in_1_exit = [0]
+  fresh_1_in_1_peak_held = 1
+  fresh_2_in_2_exit = [0]
+  fresh_2_in_2_peak_held = 2
+  RESULT: PASS
+CASE F3 proof contention: two candidates, --jobs 2, one of two tokens held by a sibling until the proof ends: concurrency is 1 and jobs stay disabled; uncontended it is 2 and enabled
+  sampler_gap_p99_max_ms[uncontended-control] = 29/29.862
+  shortest_worker_lifetime_ms[uncontended-control] = 1475.77
+  sampled/logged_max_workers[uncontended-control] = 2/2
+  uncontended-control_exit = [0]
+  uncontended-control_sampled_peak = 2
+  uncontended-control_markers = ['FM_ISOLATION_BEGIN planned=2', 'FM_ISOLATION_SUMMARY concurrency=2']
+  uncontended-control_recorded = 2
+  uncontended-control_jobs_enabled = True
+  sampler_gap_p99_max_ms[contention] = 28/29.029
+  shortest_worker_lifetime_ms[contention] = 1479.54
+  sampled/logged_max_workers[contention] = 1/1
+  contention_exit = [0]
+  contention_sampled_peak = 1
+  contention_markers = ['FM_ISOLATION_BEGIN planned=2', 'FM_ISOLATION_SUMMARY concurrency=1']
+  contention_recorded = 1
+  contention_jobs_enabled = False
+  RESULT: PASS
+CASE R2 one reservation: same-key sibling runners, sibling isolation proofs and an oversized gate request under one held pass
+  sampler_gap_p99_max_ms[same-key] = 32/33.947
+  shortest_worker_lifetime_ms[same-key] = 2497.075
+  sampled/logged_max_workers[same-key] = 1/1
+  same-key_exit = [0]
+  same-key_workers_started = 2
+  same-key_peak_workers = 1
+  same-key_peak_passes = 1
+  sampler_gap_p99_max_ms[different-key-control] = 30/36.104
+  shortest_worker_lifetime_ms[different-key-control] = 1453.229
+  sampled/logged_max_workers[different-key-control] = 1/1
+  different-key-control_exit = [0]
+  different-key-control_workers_started = 2
+  different-key-control_peak_workers = 1
+  different-key-control_peak_passes = 1
+  sampler_gap_p99_max_ms[sibling proofs] = 31/37.176
+  shortest_worker_lifetime_ms[sibling proofs] = 1575.049
+  sampled/logged_max_workers[sibling proofs] = 1/1
+  proofs_exit = [0]
+  proofs_workers_started = 2
+  proofs_peak_workers = 1
+  proofs_peak_passes = 1
+  gate_passes_1_exit = [0]
+  gate_passes_1_command_started = True
+  gate_passes_2_exit = [125]
+  gate_passes_2_command_started = False
+  single_nesting_exit = [0]
+  RESULT: PASS
+CASE R3 jobs clamp: bin/fm-test-isolation-proof.sh --jobs of any length over one candidate, and over two candidates inside one held pass
+  jobs_0_markers = ['FM_ISOLATION_BEGIN planned=1', 'FM_ISOLATION_SUMMARY concurrency=1']
+  jobs_0_recorded = 1
+  jobs_1_markers = ['FM_ISOLATION_BEGIN planned=1', 'FM_ISOLATION_SUMMARY concurrency=1']
+  jobs_1_recorded = 1
+  jobs_2_markers = ['FM_ISOLATION_BEGIN planned=1', 'FM_ISOLATION_SUMMARY concurrency=1']
+  jobs_2_recorded = 1
+  jobs_3_markers = ['FM_ISOLATION_BEGIN planned=1', 'FM_ISOLATION_SUMMARY concurrency=1']
+  jobs_3_recorded = 1
+  sampler_gap_p99_max_ms[proof inside one held pass] = 32/34.141
+  shortest_worker_lifetime_ms[proof inside one held pass] = 277.726
+  sampled/logged_max_workers[proof inside one held pass] = 1/1
+  held_markers = ['FM_ISOLATION_BEGIN planned=1', 'FM_ISOLATION_SUMMARY concurrency=1']
+  held_recorded = 1
+  held_peak_workers = 1
+  RESULT: PASS
+CASE H7a: sandbox soak: 4 lanes x 5 rounds, pool size 2, 1 pass-less burners, forced load 500
+  lanes = 4
+  rounds_per_lane = 5
+  pool_size = 2
+  background_burners_without_passes = 1
+  forced_load_average = 500
+  window_seconds = 40.4
+  sampled_max_workers_total = 2
+  sampled_max_passes_held = 2
+  samples = 1715
+  sampler_gap_p99_ms = 29
+  sampler_gap_max_ms = 33.34216703660786
+  logged_max_workers_total = 2
+  heavy_completed = 20 of 20
+  brief_route_completed = 40 of 40
+  light_starts_completed = 20 of 20
+  light_starts_admitted_at_once_counted_0 = 20
+  light_starts_with_a_wait_line = 0
+  admission_sleeps_waiting_for_another_start = 0
+  admission_sleeps_waiting_for_capacity_or_load = 0
+  sample_light_start_record = fm-cpu-pass: pipeline-start admitted: counted=0 limit=4 basis=fallback launched=0 pending=0 starts=0 priority=other checkout=/Users/charlesabrooker/.no-mistakes/worktrees/32d18ed9638d/01M8SC6M39N7ZK0GE041WXPXQR pool=/Users/charlesabrooker/tmp/fmconc-7Q9PCh/run/concurrency-4rnslaf5/soak/pool start_repo=unknown start_branch=unknown
+  final_status = held=0 free=2
+  final_queue_entries = []
+  sampler_gap_p99_max_ms[soak] = 29/33.342
+  workers_started/seen_by_sampler[soak] = 120/120
+  RESULT: PASS
+SUMMARY: 5 cases, 0 failed
+### exit code: 0
+### load at end: 12:59  up 6 days,  3:08, 1 user, load averages: 58.75 58.39 45.95

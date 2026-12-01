@@ -1,0 +1,19 @@
+### file: /Users/charlesabrooker/tmp/fmconc-AZoua3/head-hang.py
+### commit: f5e7e0e81e10d62f5bae3f687f4dec7fc8503311
+### cases: case_sibling_runners
+### load at start: 13:14  up 6 days,  3:23, 1 user, load averages: 48.56 55.50 54.15
+CASE F2 siblings: an outer suite under p passes starts several nested fm-test-run.sh at once; workers alive together never exceed p
+  sampler_gap_p99_max_ms[one-pass-two-siblings] = 30/42.076
+  shortest_worker_lifetime_ms[one-pass-two-siblings] = 918.398
+  sampled/logged_max_workers[one-pass-two-siblings] = 1/1
+  sampler_gap_p99_max_ms[two-passes-three-siblings] = 31/44.995
+  shortest_worker_lifetime_ms[two-passes-three-siblings] = 1142.058
+  sampled/logged_max_workers[two-passes-three-siblings] = 2/2
+  one-pass-two-siblings = {'passes': 1, 'sibling_runners': 2, 'workers_started': 2, 'sampled_max_workers_total': 1, 'sampled_max_passes_held': 1}
+  two-passes-three-siblings = {'passes': 2, 'sibling_runners': 3, 'workers_started': 3, 'sampled_max_workers_total': 2, 'sampled_max_passes_held': 2}
+  VIOLATION: one-pass-two-siblings: the outer suite failed: 
+  VIOLATION: two-passes-three-siblings: the outer suite failed: 
+  RESULT: FAIL
+SUMMARY: 1 cases, 1 failed: F2 siblings
+### exit code: 1
+### load at end: 13:20  up 6 days,  3:29, 1 user, load averages: 88.59 64.02 57.55

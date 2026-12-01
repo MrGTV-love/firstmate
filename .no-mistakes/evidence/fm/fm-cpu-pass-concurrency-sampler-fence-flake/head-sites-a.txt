@@ -1,0 +1,63 @@
+### file: tests/fm-cpu-pass-concurrency.py
+### commit: f5e7e0e81e10d62f5bae3f687f4dec7fc8503311
+### cases: case_nested case_nested_miss_control case_nested_two_level case_sibling_runners case_burst_drain
+### load at start: 12:56  up 6 days,  3:06, 1 user, load averages: 65.04 54.26 41.90
+CASE H3abc: nested runners: K outer runners x p passes, inner --jobs 6 over 8 scripts, pool size 2
+  outer_runners = 3
+  passes_each = 1
+  pool_size = 2
+  inner_jobs_requested = 6
+  scripts_each = 8
+  sampled_max_workers_total = 2
+  sampled_max_per_outer = {'outer1': 1, 'outer0': 1, 'outer2': 1}
+  sampled_max_passes_held = 2
+  samples = 858
+  sampler_gap_p99_ms = 29
+  sampler_gap_max_ms = 31.38441708870232
+  logged_max_workers_total = 2
+  logged_max_per_outer = {'outer0': 1, 'outer1': 1, 'outer2': 1}
+  sampler_gap_p99_max_ms[nested] = 29/31.384
+  workers_started/seen_by_sampler[nested] = 24/24
+  RESULT: PASS
+CASE H3abc miss control: the nested run with its sampler blinded from its first sighting until 0.25 s after a worker that started 0.25 s later has ended: H3abc must name every worker that lived wholly unseen and name no worker the sampler could see
+  blind_window_s = 1.776
+  workers = 24
+  lived_wholly_unseen = ['outer1.10349']
+  named_missed = ['outer0.10422', 'outer1.10349']
+  verdict = ['blinded: the sampler never saw 2 of 24 workers while they lived: it missed a short-lived worker: outer0.10422 outer1.10349']
+  RESULT: PASS
+CASE H3 two-level: outer runner inside p passes -> suites that each run an inner runner --jobs 2 -> workers
+  sampler_gap_p99_max_ms[pool2-one-outer-2-passes] = 29/30.471
+  shortest_worker_lifetime_ms[pool2-one-outer-2-passes] = 646.287
+  sampled/logged_max_workers[pool2-one-outer-2-passes] = 2/2
+  sampler_gap_p99_max_ms[pool2-two-outers-1-passes] = 29/29.860
+  shortest_worker_lifetime_ms[pool2-two-outers-1-passes] = 567.72
+  sampled/logged_max_workers[pool2-two-outers-1-passes] = 2/2
+  pool2-one-outer-2-passes = {'outer_runners': 1, 'passes_each': 2, 'pool_size': 2, 'workers_started': 4, 'sampled_max_workers_total': 2, 'sampled_max_per_outer': {'outer0': 2}, 'sampled_max_passes_held': 2, 'samples': 193}
+  pool2-two-outers-1-passes = {'outer_runners': 2, 'passes_each': 1, 'pool_size': 2, 'workers_started': 8, 'sampled_max_workers_total': 2, 'sampled_max_per_outer': {'outer1': 1, 'outer0': 1}, 'sampled_max_passes_held': 2, 'samples': 363}
+  RESULT: PASS
+CASE F2 siblings: an outer suite under p passes starts several nested fm-test-run.sh at once; workers alive together never exceed p
+  sampler_gap_p99_max_ms[one-pass-two-siblings] = 29/33.230
+  shortest_worker_lifetime_ms[one-pass-two-siblings] = 978.303
+  sampled/logged_max_workers[one-pass-two-siblings] = 1/1
+  sampler_gap_p99_max_ms[two-passes-three-siblings] = 30/33.252
+  shortest_worker_lifetime_ms[two-passes-three-siblings] = 1024.591
+  sampled/logged_max_workers[two-passes-three-siblings] = 2/2
+  one-pass-two-siblings = {'passes': 1, 'sibling_runners': 2, 'workers_started': 2, 'sampled_max_workers_total': 1, 'sampled_max_passes_held': 1}
+  two-passes-three-siblings = {'passes': 2, 'sibling_runners': 3, 'workers_started': 3, 'sampled_max_workers_total': 2, 'sampled_max_passes_held': 2}
+  RESULT: PASS
+CASE H5 burst: burst of 3 x pool size + 2 one-pass requests submitted at one barrier drains; the pool that ran it ends with nothing held or queued
+  sampler_gap_p99_max_ms[burst] = 29/33.139
+  shortest_worker_lifetime_ms[burst] = 342.869
+  sampled/logged_max_workers[burst] = 2/2
+  requests = 8
+  pool_size = 2
+  sampled_max_workers_total = 2
+  sampled_max_passes_held = 2
+  start_order = q04 q07 q00 q05 q03 q02 q01 q06
+  completed = 8
+  final_status = /charlesabrooker/tmp/fmconc-7Q9PCh/run/concurrency-uln8s3c6/burst/pool", "free": 2, "held": 0, "holders": [], "size": 2}
+  RESULT: PASS
+SUMMARY: 5 cases, 0 failed
+### exit code: 0
+### load at end: 12:57  up 6 days,  3:07, 1 user, load averages: 68.25 57.89 44.27

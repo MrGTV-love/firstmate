@@ -1,0 +1,19 @@
+### file: /Users/charlesabrooker/tmp/fmconc-7Q9PCh/head-inject.py
+### commit: f5e7e0e81e10d62f5bae3f687f4dec7fc8503311
+### cases: case_sibling_runners
+### load at start: 13:03  up 6 days,  3:12, 1 user, load averages: 57.48 59.72 49.80
+CASE F2 siblings: an outer suite under p passes starts several nested fm-test-run.sh at once; workers alive together never exceed p
+  sampler_gap_p99_max_ms[one-pass-two-siblings] = 26/2527.826
+  shortest_worker_lifetime_ms[one-pass-two-siblings] = 843.959
+  sampled/logged_max_workers[one-pass-two-siblings] = 1/1
+  sampler_gap_p99_max_ms[two-passes-three-siblings] = 25/2420.940
+  shortest_worker_lifetime_ms[two-passes-three-siblings] = 843.586
+  sampled/logged_max_workers[two-passes-three-siblings] = 2/2
+  one-pass-two-siblings = {'passes': 1, 'sibling_runners': 2, 'workers_started': 2, 'sampled_max_workers_total': 1, 'sampled_max_passes_held': 1}
+  two-passes-three-siblings = {'passes': 2, 'sibling_runners': 3, 'workers_started': 3, 'sampled_max_workers_total': 2, 'sampled_max_passes_held': 2}
+  VIOLATION: one-pass-two-siblings: the sampler skipped too long (p99 gap 26 ms, max gap 2527.826 ms, shortest worker lifetime 843.959 ms): it may have missed a short-lived worker
+  VIOLATION: two-passes-three-siblings: the sampler skipped too long (p99 gap 25 ms, max gap 2420.940 ms, shortest worker lifetime 843.586 ms): it may have missed a short-lived worker
+  RESULT: FAIL
+SUMMARY: 1 cases, 1 failed: F2 siblings
+### exit code: 1
+### load at end: 13:03  up 6 days,  3:13, 1 user, load averages: 58.81 59.95 49.95

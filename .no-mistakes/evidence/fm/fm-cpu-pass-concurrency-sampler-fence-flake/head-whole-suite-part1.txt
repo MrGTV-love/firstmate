@@ -1,0 +1,198 @@
+### file: tests/fm-cpu-pass-concurrency.py
+### commit: f5e7e0e81e10d62f5bae3f687f4dec7fc8503311
+### cases: case_terminal_sampler_gap case_nested case_nested_miss_control case_nested_two_level case_nested_other_key case_sibling_runners case_mixed_cycle case_lease_slot_cycle case_holder_killed case_one_candidate_proof case_unusable_modes case_guard_unavailable case_guard_pipe_window case_degrade_nested case_pass_count_bounds case_missing_helper_counts case_proof_contention case_proof_own_interval case_async_cycle case_gate_chain_cycle case_multiholder_cycle
+### load at start: 13:06  up 6 days,  3:15, 1 user, load averages: 77.66 66.08 54.07
+CASE terminal sampler gap: a worker living wholly in the final gap invalidates the cap proof
+  workers_seen = ['visible.1']
+  gap_to_stop_ms = 2000.0
+  reported_max_gap_ms = 2000.0
+  RESULT: PASS
+CASE H3abc: nested runners: K outer runners x p passes, inner --jobs 6 over 8 scripts, pool size 2
+  outer_runners = 3
+  passes_each = 1
+  pool_size = 2
+  inner_jobs_requested = 6
+  scripts_each = 8
+  sampled_max_workers_total = 2
+  sampled_max_per_outer = {'outer1': 1, 'outer0': 1, 'outer2': 1}
+  sampled_max_passes_held = 2
+  samples = 643
+  sampler_gap_p99_ms = 27
+  sampler_gap_max_ms = 30.763500020839274
+  logged_max_workers_total = 2
+  logged_max_per_outer = {'outer1': 1, 'outer0': 1, 'outer2': 1}
+  sampler_gap_p99_max_ms[nested] = 27/30.764
+  workers_started/seen_by_sampler[nested] = 24/24
+  RESULT: PASS
+CASE H3abc miss control: the nested run with its sampler blinded from its first sighting until 0.25 s after a worker that started 0.25 s later has ended: H3abc must name every worker that lived wholly unseen and name no worker the sampler could see
+  blind_window_s = 1.483
+  workers = 24
+  lived_wholly_unseen = ['outer1.75634']
+  named_missed = ['outer0.74067', 'outer0.75811', 'outer1.75634']
+  verdict = ['blinded: the sampler never saw 3 of 24 workers while they lived: it missed a short-lived worker: outer0.74067 outer0.75811 outer1.75634']
+  RESULT: PASS
+CASE H3 two-level: outer runner inside p passes -> suites that each run an inner runner --jobs 2 -> workers
+  sampler_gap_p99_max_ms[pool2-one-outer-2-passes] = 26/25.873
+  shortest_worker_lifetime_ms[pool2-one-outer-2-passes] = 515.614
+  sampled/logged_max_workers[pool2-one-outer-2-passes] = 2/2
+  sampler_gap_p99_max_ms[pool2-two-outers-1-passes] = 27/27.629
+  shortest_worker_lifetime_ms[pool2-two-outers-1-passes] = 521.407
+  sampled/logged_max_workers[pool2-two-outers-1-passes] = 2/2
+  pool2-one-outer-2-passes = {'outer_runners': 1, 'passes_each': 2, 'pool_size': 2, 'workers_started': 4, 'sampled_max_workers_total': 2, 'sampled_max_per_outer': {'outer0': 2}, 'sampled_max_passes_held': 2, 'samples': 137}
+  pool2-two-outers-1-passes = {'outer_runners': 2, 'passes_each': 1, 'pool_size': 2, 'workers_started': 8, 'sampled_max_workers_total': 2, 'sampled_max_per_outer': {'outer1': 1, 'outer0': 1}, 'sampled_max_passes_held': 2, 'samples': 263}
+  RESULT: PASS
+CASE F1 nested key: gate test.K under fm-duration.py run test.other waits for an unnested test.K holder; under its own holder it runs at once
+  probe_exit = [0]
+  nested_ran_after_holder_end_s = 1.51
+  own_ancestry_exit = [0]
+  own_ancestry_seconds = 0.5
+  RESULT: PASS
+CASE F2 siblings: an outer suite under p passes starts several nested fm-test-run.sh at once; workers alive together never exceed p
+  sampler_gap_p99_max_ms[one-pass-two-siblings] = 29/49.114
+  shortest_worker_lifetime_ms[one-pass-two-siblings] = 922.158
+  sampled/logged_max_workers[one-pass-two-siblings] = 1/1
+  sampler_gap_p99_max_ms[two-passes-three-siblings] = 28/28.262
+  shortest_worker_lifetime_ms[two-passes-three-siblings] = 846.75
+  sampled/logged_max_workers[two-passes-three-siblings] = 2/2
+  one-pass-two-siblings = {'passes': 1, 'sibling_runners': 2, 'workers_started': 2, 'sampled_max_workers_total': 1, 'sampled_max_passes_held': 1}
+  two-passes-three-siblings = {'passes': 2, 'sibling_runners': 3, 'workers_started': 3, 'sampled_max_workers_total': 2, 'sampled_max_passes_held': 2}
+  RESULT: PASS
+CASE F3 mixed cycle: gate test.A (holder) -> run test.B, while a pass holder calls gate test.A, pool of 1
+  exit_codes = [0, 0]
+  seconds = 2.7
+  RESULT: PASS
+CASE F3 lease cycle: under one pass: gate test.A -> fm-cpu-pass.sh run, while a sibling leaseholder calls gate test.A, pool of 1
+  exit_codes = [0]
+  seconds = 3.0
+  RESULT: PASS
+CASE case_holder_killed: SKIPPED - CI-only: it sends kill signals or injects faults, which no host runs (set CI, GITHUB_ACTIONS or FM_CONC_RUN_CI_ONLY to run it)
+CASE F7 one candidate: bin/fm-test-isolation-proof.sh --pool fam --jobs 2 over a single candidate, pool of 2
+  markers = ['FM_ISOLATION_BEGIN planned=1', 'FM_ISOLATION_SUMMARY concurrency=1']
+  recorded_concurrency = 1
+  jobs_enabled = False
+  RESULT: PASS
+CASE H4 unusable modes: no POSIX locks, a foreign-owned slot and pool directory, and no python3: the command runs without a slot or pass and the cause is named
+  no-flock_exit = [0]
+  no-flock_marker = 0
+  foreign-owner_exit = [0]
+  foreign-owner_marker = 0
+  no_python_run_exit = [0]
+  no_python_run_marker = 0
+  no_python_runner_exit = [0]
+  no_python_runner_end = ['FM_TEST_END 2026-12-01T19:07:26Z tests/fm-arm-pretool-check.test.sh exit=0 duration_ms=1000 gate_skip=false']
+  RESULT: PASS
+CASE case_guard_unavailable: SKIPPED - CI-only: it sends kill signals or injects faults, which no host runs (set CI, GITHUB_ACTIONS or FM_CONC_RUN_CI_ONLY to run it)
+CASE case_guard_pipe_window: SKIPPED - CI-only: it sends kill signals or injects faults, which no host runs (set CI, GITHUB_ACTIONS or FM_CONC_RUN_CI_ONLY to run it)
+CASE F4 nested degrade: no POSIX locks and no python3, fresh and inside a held pass with tokens: the command runs and the notice is said once
+  no-flock-fresh_exit = [0]
+  no-flock-fresh_started = True
+  no-flock-fresh_notices = 1
+  no-flock-nested_exit = [0]
+  no-flock-nested_started = True
+  no-flock-nested_notices = 1
+  no-python-fresh_exit = [0]
+  no-python-fresh_started = True
+  no-python-fresh_notices = 1
+  no-python-nested_exit = [0]
+  no-python-nested_started = True
+  no-python-nested_notices = 1
+  RESULT: PASS
+CASE F2 pass counts: nested gate --passes 0 and -1, fresh --passes above the pool: exit 125, no command; the compliant controls run
+  sampler_gap_p99_max_ms[nested --passes 1] = 26/26.404
+  shortest_worker_lifetime_ms[nested --passes 1] = 1239.518
+  sampled/logged_max_workers[nested --passes 1] = 1/1
+  nested_1_outer = [0]
+  nested_1_child_exits = 0 0
+  nested_1_workers_started = 2
+  nested_1_peak = 1
+  nested_0_outer = [0]
+  nested_0_child_exits = 125 125
+  nested_0_workers_started = 0
+  nested_0_peak = 0
+  nested_-1_outer = [0]
+  nested_-1_child_exits = 125 125
+  nested_-1_workers_started = 0
+  nested_-1_peak = 0
+  fresh_2_in_1_exit = [125]
+  fresh_2_in_1_peak_held = 0
+  fresh_1_in_1_exit = [0]
+  fresh_1_in_1_peak_held = 1
+  fresh_2_in_2_exit = [0]
+  fresh_2_in_2_peak_held = 2
+  RESULT: PASS
+CASE R6-1 missing-helper counts: fm-duration.py alone (no fm-cpu-pass.py beside it): nested --passes 2 in a one-pass reservation and fresh --passes above the CPU count exit 125 and run nothing; --passes 1 runs
+  nested-over-inherited_exit = [125]
+  nested-over-inherited_ran = False
+  nested-valid_exit = [0]
+  nested-valid_ran = True
+  fresh-over-pool_exit = [125]
+  fresh-over-pool_ran = False
+  fresh-valid_exit = [0]
+  fresh-valid_ran = True
+  RESULT: PASS
+CASE F3 proof contention: two candidates, --jobs 2, one of two tokens held by a sibling until the proof ends: concurrency is 1 and jobs stay disabled; uncontended it is 2 and enabled
+  sampler_gap_p99_max_ms[uncontended-control] = 25/25.659
+  shortest_worker_lifetime_ms[uncontended-control] = 1234.863
+  sampled/logged_max_workers[uncontended-control] = 2/2
+  uncontended-control_exit = [0]
+  uncontended-control_sampled_peak = 2
+  uncontended-control_markers = ['FM_ISOLATION_BEGIN planned=2', 'FM_ISOLATION_SUMMARY concurrency=2']
+  uncontended-control_recorded = 2
+  uncontended-control_jobs_enabled = True
+  sampler_gap_p99_max_ms[contention] = 26/25.903
+  shortest_worker_lifetime_ms[contention] = 1246.135
+  sampled/logged_max_workers[contention] = 1/1
+  contention_exit = [0]
+  contention_sampled_peak = 1
+  contention_markers = ['FM_ISOLATION_BEGIN planned=2', 'FM_ISOLATION_SUMMARY concurrency=1']
+  contention_recorded = 1
+  contention_jobs_enabled = False
+  RESULT: PASS
+CASE R6-2/3/4 proof: serialized launch records 1 (concurrent control 2); a contended skip fails like an uncontended one; a nested proof without python3 says it cannot lease
+  concurrent_exit = [0]
+  concurrent_recorded = 2
+  concurrent_jobs_enabled = True
+  serial_exit = [0]
+  serial_recorded = 1
+  serial_jobs_enabled = False
+  shell_launcher_exit = [0]
+  shell_launcher_recorded = 1
+  shell_launcher_jobs_enabled = False
+  background_child_exit = [0]
+  background_child_recorded = 1
+  background_child_jobs_enabled = False
+  skip_uncontended_exit = [1]
+  skip_uncontended_jobs_enabled = False
+  skip_uncontended_lease_notice_relayed = False
+  skip_contended_exit = [1]
+  skip_contended_jobs_enabled = False
+  skip_contended_lease_notice_relayed = True
+  nopython_exit = [0]
+  nopython_notices = 1
+  RESULT: PASS
+CASE R1 async cycle: two outer gates each start the other key in the background and wait on a sleep or a builtin timer: no extra copy while either outer runs
+  both-async_outer_exit = [0, 0]
+  both-async_inner_started = {'A': 'after', 'B': 'after'}
+  both-async_cycle_notices = {'A': False, 'B': False}
+  one-sync-one-async_outer_exit = [0, 0]
+  one-sync-one-async_inner_started = {'A': 'after', 'B': 'after'}
+  one-sync-one-async_cycle_notices = {'A': False, 'B': False}
+  builtin-timer_outer_exit = [0, 0]
+  builtin-timer_inner_started = {'A': 'after', 'B': 'after'}
+  builtin-timer_cycle_notices = {'A': False, 'B': False}
+  RESULT: PASS
+CASE A-4 gate chain cycle: gate A -> (exec) gate mid.A -> gate B while gate B -> (exec) gate mid.B -> gate A: both finish, each link being a gate that waits only for its command
+  exit_codes = [0, 0]
+  seconds = 1.4
+  RESULT: PASS
+CASE A-4 multi-holder cycle: FM_TEST_KEY_SLOTS=2: gates A1, A2 each (exec) gate mid -> gate B while B1, B2 each (exec) gate mid -> gate A: all four finish and one waiter is admitted; control: A2 runs free, nobody is admitted until it ends
+  cycle_exit_codes = [0, 0, 0, 0]
+  cycle_seconds = 2.3
+  cycle_admitted_beside_limit = ['B2']
+  free-holder-control_exit_codes = [0, 0, 0, 0]
+  free-holder-control_seconds = 6.0
+  free-holder-control_admitted_beside_limit = []
+  RESULT: PASS
+SUMMARY: 18 cases, 0 failed, 3 CI-only skipped (case_holder_killed, case_guard_unavailable, case_guard_pipe_window)
+### exit code: 0
+### load at end: 13:08  up 6 days,  3:18, 1 user, load averages: 63.57 64.50 55.23

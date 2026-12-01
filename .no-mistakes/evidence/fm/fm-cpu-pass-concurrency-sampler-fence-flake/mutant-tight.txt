@@ -1,0 +1,56 @@
+### file: /Users/charlesabrooker/tmp/fmconc-7Q9PCh/mutant-tight.py
+### commit: f5e7e0e81e10d62f5bae3f687f4dec7fc8503311
+### cases: case_sampler_control case_terminal_sampler_gap
+### load at start: 13:05  up 6 days,  3:15, 1 user, load averages: 72.90 63.24 52.46
+CASE terminal sampler gap: a worker living wholly in the final gap invalidates the cap proof
+  workers_seen = ['visible.1']
+  gap_to_stop_ms = 2000.0
+  reported_max_gap_ms = 2000.0
+  RESULT: PASS
+CASE validator controls: sampling_valid checks sightings and worker lifetimes; H3abc checks missed workers and logged overlaps
+  sampler_gap_p99_max_ms[blind] = 20/30.000
+  shortest_worker_lifetime_ms[blind] = 50
+  sampled/logged_max_workers[blind] = 0/1
+  blind = ['blind: the sampler never saw a worker, so a cap that held proves nothing']
+  sampler_gap_p99_max_ms[slow] = 400/2500.000
+  shortest_worker_lifetime_ms[slow] = 50
+  sampled/logged_max_workers[slow] = 1/1
+  slow = ['slow: the sampler skipped too long (p99 gap 400 ms, max gap 2500.000 ms, shortest worker lifetime 50.000 ms): it may have missed a short-lived worker']
+  sampler_gap_p99_max_ms[short-worker] = 80/120.000
+  shortest_worker_lifetime_ms[short-worker] = 50
+  sampled/logged_max_workers[short-worker] = 1/2
+  short-worker = ['short-worker: the sampler skipped too long (p99 gap 80 ms, max gap 120.000 ms, shortest worker lifetime 50.000 ms): it may have missed a short-lived worker']
+  sampler_gap_p99_max_ms[sound] = 31/44.000
+  shortest_worker_lifetime_ms[sound] = 50
+  sampled/logged_max_workers[sound] = 1/1
+  sound = accepted
+  sampler_gap_p99_max_ms[slow-but-valid] = 30/80.000
+  shortest_worker_lifetime_ms[slow-but-valid] = 50
+  sampled/logged_max_workers[slow-but-valid] = 2/2
+  slow-but-valid = ['slow-but-valid: the sampler skipped too long (p99 gap 30 ms, max gap 80.000 ms, shortest worker lifetime 50.000 ms): it may have missed a short-lived worker']
+  sampler_gap_p99_max_ms[unfinished-at-bound] = 30/500.000
+  shortest_worker_lifetime_ms[unfinished-at-bound] = 50
+  sampled/logged_max_workers[unfinished-at-bound] = 1/1
+  unfinished-at-bound = ['unfinished-at-bound: the sampler skipped too long (p99 gap 30 ms, max gap 500.000 ms, shortest worker lifetime 50.000 ms): it may have missed a short-lived worker']
+  sampler_gap_p99_max_ms[unfinished-past-bound] = 30/501.000
+  shortest_worker_lifetime_ms[unfinished-past-bound] = 50
+  sampled/logged_max_workers[unfinished-past-bound] = 1/1
+  unfinished-past-bound = ['unfinished-past-bound: the sampler skipped too long (p99 gap 30 ms, max gap 501.000 ms, shortest worker lifetime 50.000 ms): it may have missed a short-lived worker']
+  sampler_gap_p99_max_ms[no-lifetime-record] = 20/30.000
+  shortest_worker_lifetime_ms[no-lifetime-record] = None
+  sampled/logged_max_workers[no-lifetime-record] = 1/0
+  no-lifetime-record = ['no-lifetime-record: no worker recorded its start, so the sampler gap cannot be validated']
+  sampler_gap_p99_max_ms[overlap-in-gap] = 30/200.000
+  shortest_worker_lifetime_ms[overlap-in-gap] = 50
+  sampled/logged_max_workers[overlap-in-gap] = 1/2
+  overlap-in-gap = ['overlap-in-gap: the sampler skipped too long (p99 gap 30 ms, max gap 200.000 ms, shortest worker lifetime 50.000 ms): it may have missed a short-lived worker']
+  ci_55ms_record_violations = 0
+  missed_worker_violations = ['missed: the sampler never saw 1 of 24 workers while they lived: it missed a short-lived worker: outer2.207']
+  logged_peaks_overlap_back_to_back_unended = [(3, {'a': 2, 'b': 1}), (1, {'a': 1}), (2, {'a': 2})]
+  VIOLATION: slow-but-valid: expected acceptance, got ['slow-but-valid: the sampler skipped too long (p99 gap 30 ms, max gap 80.000 ms, shortest worker lifetime 50.000 ms): it may have missed a short-lived worker']
+  VIOLATION: unfinished-at-bound: expected acceptance, got ['unfinished-at-bound: the sampler skipped too long (p99 gap 30 ms, max gap 500.000 ms, shortest worker lifetime 50.000 ms): it may have missed a short-lived worker']
+  VIOLATION: overlap-in-gap: expected acceptance, got ['overlap-in-gap: the sampler skipped too long (p99 gap 30 ms, max gap 200.000 ms, shortest worker lifetime 50.000 ms): it may have missed a short-lived worker']
+  RESULT: FAIL
+SUMMARY: 2 cases, 1 failed: validator controls
+### exit code: 1
+### load at end: 13:05  up 6 days,  3:15, 1 user, load averages: 72.90 63.24 52.46

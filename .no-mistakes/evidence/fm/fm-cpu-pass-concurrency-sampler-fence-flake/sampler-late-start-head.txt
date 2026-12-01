@@ -1,0 +1,29 @@
+### file: /Users/charlesabrooker/tmp/fmconc-7Q9PCh/head-inject.py
+### commit: f5e7e0e81e10d62f5bae3f687f4dec7fc8503311
+### cases: case_sibling_runners case_burst_drain
+### load at start: 13:04  up 6 days,  3:14, 1 user, load averages: 59.81 59.95 50.68
+CASE F2 siblings: an outer suite under p passes starts several nested fm-test-run.sh at once; workers alive together never exceed p
+  sampler_gap_p99_max_ms[one-pass-two-siblings] = 27/30.229
+  shortest_worker_lifetime_ms[one-pass-two-siblings] = 842.427
+  sampled/logged_max_workers[one-pass-two-siblings] = 1/1
+  sampler_gap_p99_max_ms[two-passes-three-siblings] = 26/26.095
+  shortest_worker_lifetime_ms[two-passes-three-siblings] = 838.423
+  sampled/logged_max_workers[two-passes-three-siblings] = 2/2
+  one-pass-two-siblings = {'passes': 1, 'sibling_runners': 2, 'workers_started': 2, 'sampled_max_workers_total': 1, 'sampled_max_passes_held': 1}
+  two-passes-three-siblings = {'passes': 2, 'sibling_runners': 3, 'workers_started': 3, 'sampled_max_workers_total': 2, 'sampled_max_passes_held': 2}
+  RESULT: PASS
+CASE H5 burst: burst of 3 x pool size + 2 one-pass requests submitted at one barrier drains; the pool that ran it ends with nothing held or queued
+  sampler_gap_p99_max_ms[burst] = 28/29.065
+  shortest_worker_lifetime_ms[burst] = 318.865
+  sampled/logged_max_workers[burst] = 2/2
+  requests = 8
+  pool_size = 2
+  sampled_max_workers_total = 2
+  sampled_max_passes_held = 2
+  start_order = q07 q02 q01 q06 q04 q05 q00 q03
+  completed = 8
+  final_status = /charlesabrooker/tmp/fmconc-7Q9PCh/run/concurrency-pbhnoxsn/burst/pool", "free": 2, "held": 0, "holders": [], "size": 2}
+  RESULT: PASS
+SUMMARY: 2 cases, 0 failed
+### exit code: 0
+### load at end: 13:05  up 6 days,  3:14, 1 user, load averages: 61.86 60.37 50.99

@@ -1,0 +1,35 @@
+### file: /Users/charlesabrooker/tmp/fmconc-AZoua3/head-inject.py
+### commit: f5e7e0e81e10d62f5bae3f687f4dec7fc8503311
+### cases: case_jobs_clamp case_burst_drain
+### load at start: 13:14  up 6 days,  3:23, 1 user, load averages: 47.66 55.79 54.22
+CASE R3 jobs clamp: bin/fm-test-isolation-proof.sh --jobs of any length over one candidate, and over two candidates inside one held pass
+  jobs_0_markers = ['FM_ISOLATION_BEGIN planned=1', 'FM_ISOLATION_SUMMARY concurrency=1']
+  jobs_0_recorded = 1
+  jobs_1_markers = ['FM_ISOLATION_BEGIN planned=1', 'FM_ISOLATION_SUMMARY concurrency=1']
+  jobs_1_recorded = 1
+  jobs_2_markers = ['FM_ISOLATION_BEGIN planned=1', 'FM_ISOLATION_SUMMARY concurrency=1']
+  jobs_2_recorded = 1
+  jobs_3_markers = ['FM_ISOLATION_BEGIN planned=1', 'FM_ISOLATION_SUMMARY concurrency=1']
+  jobs_3_recorded = 1
+  sampler_gap_p99_max_ms[proof inside one held pass] = 116/120.890
+  shortest_worker_lifetime_ms[proof inside one held pass] = 219.086
+  sampled/logged_max_workers[proof inside one held pass] = 1/1
+  held_markers = ['FM_ISOLATION_BEGIN planned=1', 'FM_ISOLATION_SUMMARY concurrency=1']
+  held_recorded = 1
+  held_peak_workers = 1
+  RESULT: PASS
+CASE H5 burst: burst of 3 x pool size + 2 one-pass requests submitted at one barrier drains; the pool that ran it ends with nothing held or queued
+  sampler_gap_p99_max_ms[burst] = 118/118.884
+  shortest_worker_lifetime_ms[burst] = 331.222
+  sampled/logged_max_workers[burst] = 2/2
+  requests = 8
+  pool_size = 2
+  sampled_max_workers_total = 2
+  sampled_max_passes_held = 2
+  start_order = q01 q06 q05 q07 q03 q04 q00 q02
+  completed = 8
+  final_status = /charlesabrooker/tmp/fmconc-AZoua3/run/concurrency-b_d1ozbc/burst/pool", "free": 2, "held": 0, "holders": [], "size": 2}
+  RESULT: PASS
+SUMMARY: 2 cases, 0 failed
+### exit code: 0
+### load at end: 13:14  up 6 days,  3:23, 1 user, load averages: 48.61 55.62 54.19
