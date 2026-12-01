@@ -2,7 +2,7 @@
 
 This record owns concurrent isolation evidence for the portable parallel candidate set and admitted runner families.
 `bin/fm-test-isolation-proof.sh` is the authoritative harness and `docs/fm-test-isolation-proof.json` is the portable pool's machine-readable result.
-`bin/fm-test-run.sh` owns production lane partitioning and family concurrency admission.
+`tests/manifest.json` declares the proven-isolated set and each family's concurrency admission, and `bin/fm_test_scheduler.py` computes production lane partitioning from it for `bin/fm-test-run.sh`.
 
 ## Verification
 
@@ -125,7 +125,7 @@ The portable parallel lanes are the confirmation for the three new paths, and a 
 ## Family concurrency proofs
 
 `bin/fm-test-isolation-proof.sh --pool <family>` runs the same concurrent proof over a whole `bin/fm-test-run.sh` family, for a stateful family that can earn bounded concurrency. An admitted family runs concurrently both locally and in the `tests-portable-family-parallel` CI lane, at `--jobs 3`.
-A family is admitted to `list_concurrent_safe_families` in `bin/fm-test-run.sh` only by a passing proof recorded here.
+A family is marked `concurrent_safe` in `tests/manifest.json`, which `bin/fm-test-run.sh --list-concurrent-safe-families` prints, only by a passing proof recorded here.
 Admission is by family rather than by script, so a script that joins an admitted family afterwards runs concurrently on that family's recorded result without appearing in it.
 
 ### watcher-wake-lock: admitted
@@ -194,7 +194,7 @@ Admitting them inside their own family is a different question and this proof an
 The teardown file named above has since split into `fm-teardown`, `fm-teardown-pool`, and `fm-teardown-cleanup` ([portable shards](fm-test-portable-shards.md#teardown-groups)); this proof measured the combined script, and the 2026-10-22 proof below covers the three group files running concurrently with the family.
 
 `tests/fm-pr-state.test.sh` and `tests/fm-pr-reviewers.test.sh` joined this family after the date above, so that result does not cover them.
-`script_allows_concurrency` in `bin/fm-test-run.sh` grants concurrency by family membership alone, so the family was re-proved at its then-current eight-member membership.
+The runner grants concurrency by family membership alone, so the family was re-proved at its then-current eight-member membership.
 
 - Date: 2026-09-12
 - Command: `bin/fm-test-isolation-proof.sh --pool pr-forge --jobs 4`
@@ -293,9 +293,9 @@ Both proof runs above were taken while the machine carried a five-minute load av
 | 2 | `FM_ISOLATION_SUMMARY total=28 failed=0 concurrency=4 duration_ms=250230` |
 
 This family is the residual set that used to sit in `unclassified`, and it exists because the catch-all itself must never be admitted.
-`unclassified` is the family map's `*)` arm, so admitting it would silently grant concurrency to every test added afterwards, which is exactly the population with no proof.
+`unclassified` is the scheduler's fallback family for a script with no manifest family, so admitting it would silently grant concurrency to every test added afterwards, which is exactly the population with no proof.
 `standalone` enumerates its 28 members instead, and `unclassified` stays the always-serial home for anything nobody has classified yet.
-`tests/fm-test-run.test.sh` covers that split behaviorally: two `standalone` members run concurrently while an unmapped basename is refused under `--jobs` and still runs serially.
+`tests/fm-test-run.test.sh` covers the refusal behaviorally: a script outside the proven-isolated set and every admitted family is refused under an explicit `--jobs`.
 
 Two scripts left the residual set rather than joining it.
 `tests/fm-backend-herdr-focus-flash-e2e.test.sh` is a real-Herdr lab regression and is now `real-herdr-gated`, which also moves it out of the portable serial lane and into the required Herdr lane; it had been gate-skipping on Linux CI, so that real-Herdr regression was not running anywhere.

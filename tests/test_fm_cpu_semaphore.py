@@ -111,23 +111,95 @@ class TestCpuSemaphore(unittest.TestCase):
                 self.assertEqual(list(slots), sorted(slots))
             self.assertEqual(pool_status(pool_dir=pool_dir, cpu_count=4, env={}).held, 0)
 
-    def test_nested_tokens_lease_without_host_slots_and_reject_over_request(self) -> None:
+    def test_nested_tokens_lease_without_host_slots_and_refuse_more_than_inherited(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             host_pool = Path(td) / "host-pool"
             other_pool = Path(td) / "other-pool"
 
             with acquire_passes(2, label="outer", pool_dir=host_pool, cpu_count=4, env={}) as outer:
                 nested_env = outer.child_env({"FM_CPU_POOL_DIR": str(other_pool)})
-                # Leasing <= parent_held uses nested tokens and touches 0 slots in other_pool
                 with acquire_passes(2, label="inner-fit", pool_dir=other_pool, cpu_count=4, env=nested_env) as inner:
                     self.assertEqual(inner.source, "nested")
                     self.assertEqual(inner.held, 2)
                     self.assertEqual(pool_status(pool_dir=other_pool, cpu_count=4, env={}).held, 0)
+                    self.assertEqual(
+                        sorted(p.name for p in Path(nested_env["FM_CPU_PASS_TOKENS"]).glob("*-[0-9]*.lock")),
+                        ["slot-0.lock", "slot-1.lock"],
+                    )
 
                 with self.assertRaisesRegex(ValueError, "FM_CPU_PASS_HELD"):
                     with acquire_passes(3, label="inner-over", pool_dir=other_pool, cpu_count=4, env=nested_env):
                         pass
+                with self.assertRaisesRegex(ValueError, "FM_CPU_PASS_HELD"):
+                    start_guard(3, label="guard-over", pool_dir=other_pool, cpu_count=4, env=nested_env)
                 self.assertEqual(pool_status(pool_dir=other_pool, cpu_count=4, env={}).held, 0)
+
+            over = subprocess.run(
+                [sys.executable, str(ROOT / "bin" / "fm_cpu_semaphore.py"), "run", "--passes", "2", "--", "true"],
+                env={
+                    "PATH": os.environ.get("PATH", ""),
+                    "FM_CPU_POOL_DIR": str(other_pool),
+                    "FM_CPU_PASS_ALLOW_TEST_FIXTURE": "1",
+                    "FM_CPU_PASS_TEST_CPUS": "4",
+                    "FM_CPU_PASS_HELD": "1",
+                },
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(over.returncode, 125, over.stderr)
+            self.assertIn("--passes must not exceed FM_CPU_PASS_HELD (1)", over.stderr)
+            dynamic = subprocess.run(
+                [sys.executable, str(ROOT / "bin" / "fm_cpu_semaphore.py"), "run", "--dynamic", "--", "true"],
+                env={"PATH": os.environ.get("PATH", ""), "FM_CPU_POOL_DIR": str(other_pool)},
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(dynamic.returncode, 125, dynamic.stderr)
+
+    def test_marker_only_guard_takes_no_host_slot(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            pool_dir = Path(td) / "pool"
+            marker_env = {"FM_CPU_PASS_HELD": "1"}
+            with acquire_passes(1, label="parent", pool_dir=pool_dir, cpu_count=1, env={}):
+                handle = start_guard(1, label="guarded-child", pool_dir=pool_dir, cpu_count=1, env=marker_env)
+                try:
+                    self.assertEqual(handle.source, "nested")
+                    self.assertEqual(handle.held, 1)
+                    self.assertEqual(pool_status(pool_dir=pool_dir, cpu_count=1, env={}).held, 1)
+                finally:
+                    handle.release()
+
+    def test_token_directory_failure_returns_the_locked_passes(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            pool_dir = Path(td) / "pool"
+            script = (
+                "import sys\n"
+                "from pathlib import Path\n"
+                f"sys.path.insert(0, {str(ROOT / 'bin')!r})\n"
+                "import fm_cpu_semaphore as sem\n"
+                f"pool = Path({str(pool_dir)!r})\n"
+                "for attempt in ('lease', 'guard'):\n"
+                "    try:\n"
+                "        if attempt == 'lease':\n"
+                "            with sem.acquire_passes(1, pool_dir=pool, cpu_count=2, env={}):\n"
+                "                pass\n"
+                "        else:\n"
+                "            sem.start_guard(1, pool_dir=pool, cpu_count=2, env={})\n"
+                "    except PermissionError:\n"
+                "        print(attempt, sem.pool_status(pool_dir=pool, cpu_count=2, env={}).held)\n"
+            )
+            proc = subprocess.run(
+                [sys.executable, "-c", script],
+                env={
+                    "PATH": os.environ.get("PATH", ""),
+                    "FM_CPU_PASS_ALLOW_TEST_FIXTURE": "1",
+                    "FM_CPU_PASS_TEST_FAULT": "token-fail",
+                },
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertEqual(proc.stdout.split(), ["lease", "0", "guard", "0"])
 
     def test_nested_lease_contends_with_older_checkout_token_lock(self) -> None:
         with tempfile.TemporaryDirectory() as td:

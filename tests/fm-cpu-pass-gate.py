@@ -234,7 +234,20 @@ def test_mapping_step_and_wake_spill_refusals() -> None:
     os.killpg(holder.pid, signal.SIGKILL)
     holder.wait()
 
-    # 4. Unestablished open step refuses with 75
+    # 4. Without kernel process facts a fitting mapped ci launch refuses and its agent never runs
+    f_nk, fx_nk, e_nk = make_gate_case("gate-no-kernel-facts")
+    update_fixture(
+        fx_nk,
+        lambda d: d["host"].__setitem__("proc_table_error", "no kernel process identity and coalition facts on this platform"),
+    )
+    c_nk, l_nk = run_gate(f_nk, e_nk, "x", mode="exit-0")
+    finish(c_nk, 75)
+    err_nk = Path(str(l_nk) + ".stderr").read_text(encoding="utf-8")
+    assert "launch-gate refused: process facts unreadable: run x" in err_nk and not (f_nk / "x.agent").exists(), err_nk
+    no_retry_phrase(err_nk)
+    assert "process facts unreadable" in wakes(f_nk), wakes(f_nk)
+
+    # 5. Unestablished open step refuses with 75
     f_step, _, e_step = make_gate_case("gate-unknown-step", runs=(("x", "frobnicate", "running"),))
     c_st, l_st = run_gate(f_step, e_step, "x", mode="exit-0")
     finish(c_st, 75)

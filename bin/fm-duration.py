@@ -5842,6 +5842,9 @@ def main():
         if (ROOT / 'bin/fm_pipeline_admission.py').exists() and ((ROOT / 'bin/fm-cpu-pass.py').exists() or args.pipeline_admitted or any('no-mistakes' in part for part in command)):
             fresh_pipeline = _classify_pipeline_command(args, command)
         if fresh_pipeline and not args.pipeline_admitted:
+            # Admission precedes run(), its absolute/progress clocks and samples.
+            # The existing pool owns priority, native observations and the short
+            # start lock with its pending reservations; reattachments never requeue.
             extra = ['--max-silent-seconds', f'{args.max_silent_seconds:g}'] if args.max_silent_seconds is not None else []
             os.execv(sys.executable, [sys.executable, str(ROOT / 'bin/fm_pipeline_admission.py'),
                 'pipeline-start', '--priority', args.pipeline_priority, '--',
