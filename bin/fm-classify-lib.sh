@@ -922,14 +922,6 @@ EOF
 window_to_task() {
   local w=$1 state=${2:-${STATE:-${FM_STATE_OVERRIDE:-}}} meta mw mt t line
   if [ -n "$state" ]; then
-    # A window index built for this state directory (bin/fm-backend.sh, which
-    # alone sets the variable) answers without the scan below; every case it
-    # does not answer falls through to that scan.
-    if [ -n "${_FM_WINDOW_INDEX_STATE-}" ] && fm_window_index_meta_to meta "$w" "$state"; then
-      t=${meta##*/}
-      printf '%s' "${t%.meta}"
-      return 0
-    fi
     for meta in "$state"/*.meta; do
       [ -e "$meta" ] || continue
       # The last window= and terminal= values, read in one pass without the

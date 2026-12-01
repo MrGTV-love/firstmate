@@ -1385,7 +1385,7 @@ tests/fm-watch-arm.test.sh 178107
 tests/fm-watch-checkpoint.test.sh 44982
 tests/fm-watch-idle-reap.test.sh 148077
 tests/fm-watch-open-loops.test.sh 340590
-tests/fm-watch-pass-cost.test.sh 120000
+tests/fm-watch-pass-cost.test.sh 300000
 tests/fm-watch-recovery-loop.test.sh 59522
 tests/fm-watch-triage-waits-away.test.sh 77766
 tests/fm-watch-triage-waits-declared.test.sh 390000
@@ -1661,7 +1661,7 @@ tests/fm-watch-checkpoint.test.sh 48569
 tests/fm-watch-github-accounting.test.sh 56944
 tests/fm-watch-idle-reap.test.sh 205827
 tests/fm-watch-open-loops.test.sh 1022987
-tests/fm-watch-pass-cost.test.sh 120000
+tests/fm-watch-pass-cost.test.sh 300000
 tests/fm-watch-recovery-loop.test.sh 60440
 tests/fm-watch-triage-waits-away.test.sh 106147
 tests/fm-watch-triage-waits-declared.test.sh 581000

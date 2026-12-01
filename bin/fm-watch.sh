@@ -2850,8 +2850,6 @@ event_wait_or_sleep() {
     fi
     windows+=("$w")
   done < <(recorded_windows)
-  # The pass is over: nothing after the wait may read this pass's window index.
-  fm_window_index_clear
 
   if [ "${#windows[@]}" -eq 0 ]; then
     sleep "$POLL"
@@ -4446,12 +4444,6 @@ while :; do
   if [ "$(cat "$WATCH_LOCK/pid" 2>/dev/null || true)" != "$WATCHER_PID" ]; then
     exit 0
   fi
-
-  # One scan of the task records for this pass, so each window lookup below does
-  # not rescan them all (bin/fm-backend.sh owns the index and what it may answer).
-  # Built here, in the watcher's own shell, because the lookups run in $(...)
-  # children that inherit it; event_wait_or_sleep drops it before the wait.
-  fm_window_index_build "$STATE"
 
   watcher_beat force
   # Start the bounded repair before a ready-status notification can exit this

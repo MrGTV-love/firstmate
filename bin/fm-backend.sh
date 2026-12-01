@@ -585,130 +585,16 @@ fm_backend_validate_task_endpoint() {  # <meta-file> <task-id>
   return 0
 }
 
-# The window index: one scan of <state-dir>/*.meta that lets a loop over every
-# recorded window resolve each window's record without rescanning every record
-# for it. fm_backend_meta_for_window and window_to_task (bin/fm-classify-lib.sh)
-# consult it when one was built for the same state directory, and scan exactly
-# as before when none was, so a caller that never builds one is unchanged.
-#
-# Bash 3.2 has no associative array, so each indexed value owns one variable
-# named by the value with every character outside _FM_WINDOW_INDEX_SAFE turned
-# into "_". The variable lists the entry numbers, in glob order, of the records
-# whose window= or terminal= maps to that name; the exact strings are kept per
-# entry and compared, so two values that share a name never answer for each
-# other. The safe set is spelled out because a-z style ranges depend on the
-# locale.
-#
-# The index is a hint, never the answer. A lookup returns an indexed record only
-# after reading that one record again and seeing that it still names the target,
-# and anything else - no index, another state directory, an empty target, no
-# entry, a record that changed or is gone - falls back to the full scan. The one
-# answer that can differ from a fresh scan is the order among records that claim
-# the same target: a record sorting earlier that starts to claim it after the
-# build is not preferred until the next build.
-#
-# The index lives in shell variables, so the builder must run in the shell whose
-# children do the lookups (a build inside a $(...) is lost with it).
-_FM_WINDOW_INDEX_SAFE=abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789
-# Sourcing this file again must not orphan the variables of a built index.
-if [ -z "${_FM_WINDOW_INDEX_STATE+set}" ]; then
-  _FM_WINDOW_INDEX_STATE=''
-  _FM_WINDOW_INDEX_NAMES=()
-  _FM_WINDOW_INDEX_META=()
-  _FM_WINDOW_INDEX_WINDOW=()
-  _FM_WINDOW_INDEX_TERMINAL=()
-fi
-
-# The last window= and terminal= values of one record, as fm_meta_get reads them.
-_fm_window_index_read() {  # <meta-file>: sets _FM_WINDOW_INDEX_W and _FM_WINDOW_INDEX_T
-  local _fm_wix_line
-  _FM_WINDOW_INDEX_W=''
-  _FM_WINDOW_INDEX_T=''
-  [ -f "$1" ] || return 0
-  while IFS= read -r _fm_wix_line || [ -n "$_fm_wix_line" ]; do
-    case "$_fm_wix_line" in
-      window=*) _FM_WINDOW_INDEX_W=${_fm_wix_line#window=} ;;
-      terminal=*) _FM_WINDOW_INDEX_T=${_fm_wix_line#terminal=} ;;
-    esac
-  done < "$1" 2>/dev/null || true
-}
-
-# Sets _FM_WINDOW_INDEX_NAME to the variable that indexes <value>; returns 1 for
-# a value no variable can be named for, which is then never indexed.
-_fm_window_index_name() {  # <value>
-  local _fm_wix_name=${1//[^$_FM_WINDOW_INDEX_SAFE]/_}
-  case "$_fm_wix_name" in
-    ''|*[^${_FM_WINDOW_INDEX_SAFE}_]*) return 1 ;;
-  esac
-  _FM_WINDOW_INDEX_NAME=_FM_WINDOW_INDEX_AT_$_fm_wix_name
-}
-
-fm_window_index_clear() {
-  local _fm_wix_name
-  for _fm_wix_name in ${_FM_WINDOW_INDEX_NAMES[@]+"${_FM_WINDOW_INDEX_NAMES[@]}"}; do
-    unset "$_fm_wix_name"
-  done
-  _FM_WINDOW_INDEX_STATE=''
-  _FM_WINDOW_INDEX_NAMES=()
-  _FM_WINDOW_INDEX_META=()
-  _FM_WINDOW_INDEX_WINDOW=()
-  _FM_WINDOW_INDEX_TERMINAL=()
-}
-
-fm_window_index_build() {  # <state-dir>
-  local _fm_wix_meta _fm_wix_value _fm_wix_seen _fm_wix_n=0
-  fm_window_index_clear
-  [ -n "$1" ] || return 0
-  for _fm_wix_meta in "$1"/*.meta; do
-    [ -e "$_fm_wix_meta" ] || continue
-    _fm_window_index_read "$_fm_wix_meta"
-    _fm_wix_seen=''
-    for _fm_wix_value in "$_FM_WINDOW_INDEX_W" "$_FM_WINDOW_INDEX_T"; do
-      [ -n "$_fm_wix_value" ] || continue
-      _fm_window_index_name "$_fm_wix_value" || continue
-      [ "$_FM_WINDOW_INDEX_NAME" != "$_fm_wix_seen" ] || continue
-      _fm_wix_seen=$_FM_WINDOW_INDEX_NAME
-      [ -n "${!_FM_WINDOW_INDEX_NAME-}" ] \
-        || _FM_WINDOW_INDEX_NAMES[${#_FM_WINDOW_INDEX_NAMES[@]}]=$_FM_WINDOW_INDEX_NAME
-      printf -v "$_FM_WINDOW_INDEX_NAME" '%s %s' "${!_FM_WINDOW_INDEX_NAME-}" "$_fm_wix_n"
-    done
-    [ -n "$_fm_wix_seen" ] || continue
-    _FM_WINDOW_INDEX_META[_fm_wix_n]=$_fm_wix_meta
-    _FM_WINDOW_INDEX_WINDOW[_fm_wix_n]=$_FM_WINDOW_INDEX_W
-    _FM_WINDOW_INDEX_TERMINAL[_fm_wix_n]=$_FM_WINDOW_INDEX_T
-    _fm_wix_n=$((_fm_wix_n + 1))
-  done
-  _FM_WINDOW_INDEX_STATE=$1
-  return 0
-}
-
-# Assigns the record path and returns 0 when the index answers for <target>;
-# returns 1, assigning nothing, when the caller must scan.
-fm_window_index_meta_to() {  # <out-var> <target> <state-dir>
-  local _fm_wix_i IFS=' '
-  [ -n "$2" ] && [ -n "${_FM_WINDOW_INDEX_STATE-}" ] && [ "$3" = "$_FM_WINDOW_INDEX_STATE" ] || return 1
-  _fm_window_index_name "$2" || return 1
-  for _fm_wix_i in ${!_FM_WINDOW_INDEX_NAME-}; do
-    [ "${_FM_WINDOW_INDEX_WINDOW[_fm_wix_i]-}" = "$2" ] \
-      || [ "${_FM_WINDOW_INDEX_TERMINAL[_fm_wix_i]-}" = "$2" ] || continue
-    _fm_window_index_read "${_FM_WINDOW_INDEX_META[_fm_wix_i]-}"
-    [ "$_FM_WINDOW_INDEX_W" = "$2" ] || [ "$_FM_WINDOW_INDEX_T" = "$2" ] || return 1
-    printf -v "$1" '%s' "${_FM_WINDOW_INDEX_META[_fm_wix_i]}"
-    return 0
-  done
-  return 1
-}
-
+# The scan reads each record with fm_meta_get_to, so it starts no process per
+# record: the watcher resolves every recorded window on every pass, and two
+# command substitutions per scanned record made that cost grow with the square
+# of the record count.
 fm_backend_meta_for_window() {  # <target> <state-dir>
   local target=$1 state=$2 meta window terminal
-  if fm_window_index_meta_to meta "$target" "$state"; then
-    printf '%s' "$meta"
-    return 0
-  fi
   for meta in "$state"/*.meta; do
     [ -e "$meta" ] || continue
-    window=$(fm_meta_get "$meta" window)
-    terminal=$(fm_meta_get "$meta" terminal)
+    fm_meta_get_to window "$meta" window
+    fm_meta_get_to terminal "$meta" terminal
     { [ -n "$window" ] && [ "$window" = "$target" ]; } || { [ -n "$terminal" ] && [ "$terminal" = "$target" ]; } || continue
     printf '%s' "$meta"
     return 0

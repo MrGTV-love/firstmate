@@ -14,10 +14,12 @@
 #     command at a deeper BASH_SUBSHELL than the shell it was forked from;
 #   - a directory first on PATH holding one link per command name that already
 #     resolves on PATH. The link logs "X <name>" and then runs the real command.
-# The watcher's terminal wait (the exported sleep below) logs "P <pass> <wait>",
-# so the records between two P lines are exactly one pass. The cost of a pass is
-# its S and B records plus its X records other than "X bash" (that bash is
-# already a B record).
+# The watcher's terminal wait (the exported sleep below) logs "P <pass> <wait>".
+# Before it logs, it waits for the detached PR-ready pass that the watcher
+# started to end, so the work of that pass is counted in the pass that started
+# it and never in the next one. The records between two P lines are then exactly
+# one pass and everything it started. The cost of a pass is its S and B records
+# plus its X records other than "X bash" (that bash is already a B record).
 #
 # The unit is counted events, not forks. Checked under /bin/bash 3.2.57 on
 # 2026-12-01: $(function), $(external), $(a | b), ( ... ), a background job and
@@ -39,6 +41,17 @@
 # harness=claude, backend=tmux) with a status log already seen and an idle pane
 # already absorbed as provably working, so every pass walks every window and
 # wakes nobody.
+#
+# The control. control/tmux stands in front of the fixture's tmux, which the
+# watcher runs for each window in a pass. While <home>/control-on exists it
+# first runs one counted command for each task record that sorts before the
+# window's own: at least N * (N - 1) / 2 events over N records, the smallest
+# rescan a lookup can add. It is a /bin/sh script, which the counter does not
+# count, and it ends by becoming the fixture's tmux, so with the file absent it
+# adds no event.
+# The terminal wait creates that file after the measured pass, so the next pass
+# of the same watcher is the control pass, and the growth case requires its own
+# check to fail on it.
 set -u
 
 # shellcheck source=tests/wake-helpers.sh
@@ -53,9 +66,14 @@ TMP_ROOT=$(fm_test_tmproot fm-watch-pass-cost)
 sleep() {
   if [ "${FUNCNAME[1]:-}" = event_wait_or_sleep ] && [ "$BASH_SUBSHELL" -eq 0 ] \
     && [ "${BASHPID:-$$}" = "${WATCHER_PID:-}" ]; then
+    # /bin/sleep by its path: the counter does not see it.
+    while [ -n "${PR_READY_RECONCILE_PID:-}" ] && kill -0 "$PR_READY_RECONCILE_PID" 2>/dev/null; do
+      /bin/sleep 0.05
+    done
     _FMPC_PASS=$((${_FMPC_PASS:-0} + 1))
     printf 'P %s %s\n' "$_FMPC_PASS" "$1" >> "$FMPC_LOG" || exit 1
     printf '%s\n' "$_FMPC_PASS" > "$FMPC_LOG.passes" || exit 1
+    [ "$_FMPC_PASS" != "${FMPC_CONTROL_AFTER:-}" ] || : > "$FM_HOME/control-on" || exit 1
     command sleep "${FMPC_WAIT:-$1}"
     return
   fi
@@ -107,7 +125,26 @@ PY
 pass_cost_fixture() {  # <name> <task-records>: prints the case directory
   local dir state n=$2 i=0 id key h
   dir=$(make_case "$1"); state="$dir/state"
-  mkdir -p "$dir/config"
+  mkdir -p "$dir/config" "$dir/control"
+  cat > "$dir/control/tmux" <<'SH'
+#!/bin/sh
+if [ -e "$FM_HOME/control-on" ]; then
+  for a in "$@"; do
+    case "$a" in
+      *fm-task-*)
+        for m in "$FM_STATE_OVERRIDE"/*.meta; do
+          m=${m##*/}
+          [ "${m%.meta}" \< "task-${a##*fm-task-}" ] || break
+          cat /dev/null
+        done
+        break
+        ;;
+    esac
+  done
+fi
+exec "$FM_HOME/fakebin/tmux" "$@"
+SH
+  chmod +x "$dir/control/tmux"
   printf 'idle pane\n' > "$dir/pane.txt"
   h=$(hash_text 'idle pane')
   : > "$state/home-summary.json"
@@ -162,79 +199,95 @@ watch_passes() {  # <dir> <pid> <pass>
   [ ! -s "$dir/state/.wake-queue" ] || fail "the pass was not quiet, a wake was queued"
 }
 
-# Counted events of one steady pass over <task-records>: the second pass, between
-# the first and the second terminal wait. The fixture starts in its steady state.
-pass_cost() {  # <task-records>
-  local n=$1 dir base counted="$TMP_ROOT/counted-$1"
+# Counted events of two passes over <task-records>, one per line: the second pass
+# (steady; the fixture starts in its steady state) and the third, the control
+# pass. With no task record there is no control pass and the second line is 0.
+pass_costs() {  # <task-records>
+  local n=$1 dir base passes=3 counted="$TMP_ROOT/counted-$1"
   if [ ! -s "$counted" ]; then
+    [ "$n" -gt 0 ] || passes=2
     dir=$(pass_cost_fixture "cost-$n" "$n")
-    base="$dir/fakebin:$PATH"
+    base="$dir/control:$dir/fakebin:$PATH"
     pass_cost_shims "$dir/shim" "$base"
-    watch_fixture "$dir" "$dir/shim:$base" BASH_ENV="$TMP_ROOT/counter.env" FM_POLL=3600
-    watch_passes "$dir" "$WATCH_PID" 2
+    watch_fixture "$dir" "$dir/shim:$base" BASH_ENV="$TMP_ROOT/counter.env" FM_POLL=3600 FMPC_CONTROL_AFTER=2
+    watch_passes "$dir" "$WATCH_PID" "$passes"
     awk '
-      $1 == "P" { on = ($2 == 1); next }
-      on && !($1 == "X" && $2 == "bash") { n++ }
-      END { print n + 0 }' "$dir/cost.log" > "$counted"
+      $1 == "P" { pass = $2; next }
+      $1 == "X" && $2 == "bash" { next }
+      pass == 1 { steady++ }
+      pass == 2 { control++ }
+      END { print steady + 0; print control + 0 }' "$dir/cost.log" > "$counted"
   fi
   cat "$counted"
 }
+pass_cost() { pass_costs "$1" | sed -n 1p; }          # <task-records>
+control_pass_cost() { pass_costs "$1" | sed -n 2p; }  # <task-records>
 
 # --- growth with the number of task records ----------------------------------
 
-# Four times the records may cost four times the per-record work, plus 15% for
-# the clock-paced events above. A lookup that rescans every record for every
-# window costs 16 times once the rescans dominate.
-# The pair is 5 and 20 records, not 10 and 40, because one pass over 40 took more
-# than 200 s on the measuring host. It still tells the two shapes apart. Measured
-# 2026-12-01 on the host named below, events per pass with 0, 5 and 20 records:
-#   commit 93f53b082, each window lookup rescanning every record: 312, 887 to
-#     889, 3454 to 3459, so 20 records cost (3454 - 312) / (887 - 312) = 5.46
-#     times what 5 cost, above 4.6;
-#   with the per-pass window index: 312, 797 to 798, 2192, so
-#     (2192 - 312) / (798 - 312) = 3.87 times, below 4.6.
-# With the index the same host read 1272 to 1276 events with 10 records and 4033
-# with 40.
+# Over three evenly spaced record counts a cost that grows in step with the
+# records has no bend: c40 - 2 * c25 + c10 is 0. One more event for each record
+# sorting before each window, N * (N - 1) / 2, bends it by 15 * 15 = 225.
+# PASS_COST_BEND is the most a pass may bend. It sits between the two: the clock-
+# paced events above move one pass by at most 22, so three passes move the bend
+# by at most 88.
+# The counts start at 10 because the detached PR-ready pass admits at most 8
+# records in one pass, so each record under that count costs a little more.
+# Measured 2026-12-01 on the host named below, events per pass with 10, 25 and
+# 40 records over 3 runs: 1272 to 1278, 2655 to 2660 and 4034 to 4039, a bend of
+# -9 to 6; the control pass of the same runs bent 214 to 227. At commit 93f53b082, where the scan started two
+# processes for each record it read, 10, 20 and 40 records cost 1604, 3454 and
+# 8956: 185 events for each record from 10 to 20, and 275 from 20 to 40.
+PASS_COST_BEND=110
+pass_cost_bend() { printf '%s\n' "$(($3 - 2 * $2 + $1))"; }  # <c10> <c25> <c40>
 test_pass_cost_grows_no_faster_than_the_task_count() {
-  local c0 c5 c20
+  local c10 c25 c40 k10 k25 k40 bend control
   # A failure inside pass_cost ends only its own capture, so each one is checked.
-  c0=$(pass_cost 0) || exit 1
-  c5=$(pass_cost 5) || exit 1
-  c20=$(pass_cost 20) || exit 1
-  [ "$c5" -gt "$c0" ] || fail "5 task records cost no more than none ($c5 against $c0): the fixture's windows were not walked"
-  [ "$(((c20 - c0) * 10))" -le "$(((c5 - c0) * 46))" ] \
-    || fail "a quiet pass costs $c0 events with no task record, $c5 with 5 and $c20 with 20: 20 records cost $((c20 - c0)) over the empty pass, more than 4.6 times the $((c5 - c0)) that 5 cost"
-  pass "a quiet pass grows no faster than its task records ($c0 events with none, $c5 with 5, $c20 with 20)"
+  c10=$(pass_cost 10) || exit 1
+  c25=$(pass_cost 25) || exit 1
+  c40=$(pass_cost 40) || exit 1
+  k10=$(control_pass_cost 10) || exit 1
+  k25=$(control_pass_cost 25) || exit 1
+  k40=$(control_pass_cost 40) || exit 1
+  [ "$c10" -lt "$c25" ] && [ "$c25" -lt "$c40" ] \
+    || fail "more task records did not cost more ($c10 events with 10, $c25 with 25, $c40 with 40): the fixture's windows were not walked"
+  bend=$(pass_cost_bend "$c10" "$c25" "$c40")
+  control=$(pass_cost_bend "$k10" "$k25" "$k40")
+  # The control pass adds exactly the rescan, so the check below must reject it;
+  # if it does not, the check could not see a rescan in the watcher either.
+  [ "$((k40 - c40))" -ge 780 ] && [ "$control" -gt "$PASS_COST_BEND" ] \
+    || fail "the growth check does not see a rescan: with one event added for each earlier record the passes cost $k10, $k25 and $k40 events (bend $control, limit $PASS_COST_BEND) against $c10, $c25 and $c40 without"
+  [ "$bend" -le "$PASS_COST_BEND" ] \
+    || fail "a quiet pass costs $c10 events with 10 task records, $c25 with 25 and $c40 with 40: the cost bends upward by $bend, more than $PASS_COST_BEND, so some work is repeated for each record of each window"
+  pass "a quiet pass grows in step with its task records ($c10 events with 10, $c25 with 25, $c40 with 40; bend $bend, limit $PASS_COST_BEND; the control pass bends $control)"
 }
 
 # --- the absolute cost of one pass -------------------------------------------
 
 # Measured 2026-12-01 on host Mac-Studio (Darwin 27.2.0 arm64, /bin/bash 3.2.57,
-# load average 40 to 50), with the per-pass window index: 312 to 321 events per
-# pass with no task record (24 passes over 4 runs; 20 of them read 312, two 313
-# and two 321) and 2192 with 20 (3 passes of one run). Before the index the same
-# host read 3453 to 3459 with 20, of which 1260 were fm_backend_meta_for_window
-# rescanning the records for each window.
+# load average 40 to 50), with the record scan that starts no process: 312 to
+# 321 events per pass with no task record (24 passes over 4 runs; 20 of them
+# read 312, two 313 and two 321) and 2655 to 2660 with 25 (3 runs).
 # The empty-pass budget is the largest reading, 321, plus 15%: its spread is the
 # clock-paced events above, which are a fixed number of events and so a larger
-# share of a small pass. The 20-record budget is 2192 plus 10%.
+# share of a small pass. The 25-record budget is 2660 plus 10%, rounded down.
 # The unit depends on the bash and on the platform's tools, so the budgets hold
 # only where they were measured; elsewhere this case reports the counts.
 PASS_COST_BUDGET_0=369
-PASS_COST_BUDGET_20=2411
+PASS_COST_BUDGET_25=2920
 test_pass_cost_stays_within_its_budget() {
-  local c0 c20
+  local c0 c25
   c0=$(pass_cost 0) || exit 1
-  c20=$(pass_cost 20) || exit 1
+  c25=$(pass_cost 25) || exit 1
   if [ "$(uname -s)" != Darwin ] || [ "${BASH_VERSINFO[0]}" != 3 ]; then
-    pass "skipped the pass budgets, recorded only for Darwin with bash 3 ($c0 events with no task record, $c20 with 20)"
+    pass "skipped the pass budgets, recorded only for Darwin with bash 3 ($c0 events with no task record, $c25 with 25)"
     return 0
   fi
   [ "$c0" -le "$PASS_COST_BUDGET_0" ] \
     || fail "a quiet pass over no task record costs $c0 events; the budget is $PASS_COST_BUDGET_0"
-  [ "$c20" -le "$PASS_COST_BUDGET_20" ] \
-    || fail "a quiet pass over 20 task records costs $c20 events; the budget is $PASS_COST_BUDGET_20"
-  pass "a quiet pass costs $c0 events with no task record (budget $PASS_COST_BUDGET_0) and $c20 with 20 (budget $PASS_COST_BUDGET_20)"
+  [ "$c25" -le "$PASS_COST_BUDGET_25" ] \
+    || fail "a quiet pass over 25 task records costs $c25 events; the budget is $PASS_COST_BUDGET_25"
+  pass "a quiet pass costs $c0 events with no task record (budget $PASS_COST_BUDGET_0) and $c25 with 25 (budget $PASS_COST_BUDGET_25)"
 }
 
 fm_test_only
