@@ -2293,52 +2293,34 @@ test_recovery_backfills_a_recorded_link_on_an_already_done_item() {
   pass "recovery backfills recorded links onto already Done items"
 }
 
-# fm_backlog_retained_close_args reads back the deliverable line that
-# fm_backlog_retain wrote, so a captain close can name the evidence the retained
-# teardown used; every kind of deliverable must come back as the arguments it
-# was retained with.
+# fm_backlog_retain records structured RetainedDeliverable in hold-ledger.json
+# so a later answer closes with that deliverable without scraping body prose.
 test_retained_deliverable_line_names_the_close_arguments() {
-  local case_dir home id spec flag value got n=0
+  local case_dir home id spec flag value kind_val got_kind got_val n=0
   case_dir=$(make_home retained-close-args)
   home=$(home_of "$case_dir")
-  for spec in "--report|data/ID/report.md" "--pr|https://github.com/example/repo/pull/21" \
-      "--pr|https://gerrit.example.com/c/project/+/12345" "--note|local main" "--note|dropped"; do
+  for spec in "--report|data/ID/report.md|report" "--pr|https://github.com/example/repo/pull/21|pr" \
+      "--pr|https://gerrit.example.com/c/project/+/12345|gerrit" "--note|local main|note" "--note|dropped|dropped"; do
     n=$((n + 1))
     id=atomic-retained-args-$n
     flag=${spec%%|*}
     value=${spec#*|}
+    kind_val=${value#*|}
+    value=${value%%|*}
     value=${value//ID/$id}
     add_item "$case_dir" "$id"
     start_item "$case_dir" "$id"
-    got=$(bash -c '
+    FM_HOME="$home" FM_DATA_OVERRIDE="$home/data" bash -c '
       . "$1/bin/fm-tasks-axi-lib.sh"
       . "$1/bin/fm-backlog-transition-lib.sh"
-      fm_backlog_retain "$2" "$3" "$4" "$5" || exit 1
-      raw=$(fm_backlog_row_show "$2" "$3" --full | sed -n "s/^  body: //p" | head -1)
-      case "$raw" in \"*) body=$(printf "%s" "$raw" | jq -r .) ;; *) body=$raw ;; esac
-      fm_backlog_retained_close_args "$body"
-      printf "%s\n" "${FM_BACKLOG_RETAINED_CLOSE_ARGS[@]}"
-    ' _ "$ROOT" "$home/data" "$id" "$flag" "$value") || fail "could not retain $flag $value"
-    assert_equals "$(printf '%s\n' "$flag" "$value")" "$got" "close arguments read back for the retained $flag"
+      fm_backlog_retain "$2" "$3" "$4" "$5"
+    ' _ "$ROOT" "$home/data" "$id" "$flag" "$value" || fail "could not retain $flag $value"
+    got_kind=$(jq -r --arg id "$id" '.entries[$id].retained_deliverable.kind // ""' "$home/data/hold-ledger.json")
+    got_val=$(jq -r --arg id "$id" '.entries[$id].retained_deliverable.value // ""' "$home/data/hold-ledger.json")
+    assert_equals "$kind_val" "$got_kind" "retained deliverable kind for $flag"
+    assert_equals "$value" "$got_val" "retained deliverable value for $flag"
   done
-  got=$(bash -c '
-    . "$1/bin/fm-tasks-axi-lib.sh"
-    . "$1/bin/fm-backlog-transition-lib.sh"
-    fm_backlog_retained_close_args "Captain decision: go
-Historical deliverable of the finished work: report data/x/report.md"
-    printf "%s" "${#FM_BACKLOG_RETAINED_CLOSE_ARGS[@]}"
-  ' _ "$ROOT") || fail "could not read a body with no deliverable"
-  assert_equals 0 "$got" "close arguments read from a body whose deliverable is only historical"
-  got=$(bash -c '
-    . "$1/bin/fm-tasks-axi-lib.sh"
-    . "$1/bin/fm-backlog-transition-lib.sh"
-    fm_backlog_retained_close_args "Deliverable of the finished work: PR https://github.com/example/repo/pull/21
-Deliverable of the finished work: PR https://github.com/example/repo/pull/22"
-    printf "%s\n" "${FM_BACKLOG_RETAINED_CLOSE_ARGS[@]}"
-  ' _ "$ROOT") || fail "could not read a body with two active deliverables"
-  assert_equals "$(printf '%s\n' --pr https://github.com/example/repo/pull/22)" "$got" \
-    "close arguments read from a body whose latest active deliverable replaced an earlier one"
-  pass "a retained deliverable line reads back as the close arguments it was retained with"
+  pass "a retained deliverable records typed deliverable metadata without body prose scraping"
 }
 
 # New work (a start, a reopen, a dispatch) retires every earlier deliverable

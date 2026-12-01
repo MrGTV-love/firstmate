@@ -14,9 +14,8 @@
 # stores it verbatim as a link, which lifecycle transitions record relative to
 # that same root.
 #
-# `show` (including `view`) and `list` decode stored captain-hold reasons
-# through bin/fm-hold-reason-lib.sh, which owns the field-only decoding contract.
-# Decoded reasons use quoted strings so embedded line breaks remain intact.
+# `show` (including `view`) and `list` emit tasks-axi output directly;
+# full hold details live in `<data>/hold-ledger.json`.
 #
 # Supported completion grammar: an optional `task` noun, `done` or `close`,
 # exactly one ID, and --pr, --report, --note, --drop-file, --keep, --no-prune,
@@ -101,8 +100,6 @@ DATA="${FM_DATA_OVERRIDE:-$FM_HOME/data}"
 . "$SCRIPT_DIR/fm-tasks-axi-lib.sh"
 # shellcheck source=bin/fm-backlog-transition-lib.sh disable=SC1091
 . "$SCRIPT_DIR/fm-backlog-transition-lib.sh"
-# shellcheck source=bin/fm-hold-reason-lib.sh disable=SC1091
-. "$SCRIPT_DIR/fm-hold-reason-lib.sh"
 
 usage() {
   awk '
@@ -360,8 +357,7 @@ fi
 cd "$FM_BACKLOG_AXI_ROOT" || fail "cannot enter the backlog root $FM_BACKLOG_AXI_ROOT"
 case "${1:-}" in
   show|view|list)
-    set -o pipefail
-    tasks-axi ${ARGS[@]+"${ARGS[@]}"} | fm_hold_reason_decode_stream
+    tasks-axi ${ARGS[@]+"${ARGS[@]}"}
     exit $?
     ;;
 esac

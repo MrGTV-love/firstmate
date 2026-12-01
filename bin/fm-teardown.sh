@@ -980,7 +980,6 @@ for _teardown_source in \
   fm-path-lib.sh \
   fm-refuse-lib.sh \
   fm-teardown-nested-lib.sh \
-  fm-hold-reason-lib.sh \
   fm-lease-lib.sh \
   fm-busy-lib.sh
 do
@@ -1094,8 +1093,6 @@ fm_backlog_directory_present "$STATE" "state directory" || {
 . "$SCRIPT_DIR/fm-refuse-lib.sh"
 # shellcheck source=bin/fm-teardown-nested-lib.sh
 . "$SCRIPT_DIR/fm-teardown-nested-lib.sh"
-# shellcheck source=bin/fm-hold-reason-lib.sh
-. "$SCRIPT_DIR/fm-hold-reason-lib.sh"
 # shellcheck source=bin/fm-busy-lib.sh
 . "$SCRIPT_DIR/fm-busy-lib.sh"
 # Supervision lease guard: post-landing cleanup is overlap territory between

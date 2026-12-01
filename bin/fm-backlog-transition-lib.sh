@@ -649,84 +649,44 @@ fm_backlog_mutate() {  # <data-dir> <verb> <id> [flag...]
 }
 
 fm_backlog_new_work_transition() {
-  local data=$1 id=$2 target_state=$3 out status tmp saved_error prior_row prior_state
+  local data=$1 id=$2 target_state=$3 status snap saved_error rc=0 home_dir compat_hint=""
   shift 3
   FM_BACKLOG_TRANSITION_ERROR=
-  out=$(fm_backlog_row_show "$data" "$id" --full)
-  status=$?
-  [ "$status" -ne 124 ] || FM_BACKLOG_ROW_SHOW_WEDGED=1
-  if [ "$status" -ne 0 ]; then
-    FM_BACKLOG_TRANSITION_ERROR=${out%%$'\n'*}
-    return "$status"
+  fm_backlog_source_present "$data" "$data" || return $?
+  home_dir=$(fm_backlog_root "$data") || return 1
+  if fm_tasks_axi_compatible 2>/dev/null; then
+    compat_hint=1
   fi
-  prior_row=$(printf '%s\n' "$out" | awk '
-    /^  state: / { state=$2 }
-    /^  held: / { held=$2 }
-    /^  blocked: / { blocked=$2 }
-    /^  hold_kind: / { kind=$2 }
-    END {
-      if (kind == "-" || kind == "\"-\"") kind=""
-      printf "%s %s %s %s", state, held ? held : "no", blocked ? blocked : "no", kind
-    }
-  ')
-  prior_state=${prior_row%% *}
-  tmp=$(umask 077; mktemp -d "${TMPDIR:-/tmp}/fm-backlog-new-work.XXXXXX") || {
+  snap=$(umask 077; mktemp "${TMPDIR:-/tmp}/fm-backlog-new-work.XXXXXX") || {
     FM_BACKLOG_TRANSITION_ERROR="cannot stage the task body of $id"
     return 1
   }
-  if ! printf '%s\n' "$out" | LC_ALL=C perl -MJSON::PP -e '
-    local $/;
-    my $shown = <STDIN>;
-    my $value = $shown =~ /^  body: (.*)$/m ? $1 : "";
-    $value = $value =~ /\A"/
-      ? JSON::PP->new->utf8->allow_nonref->decode($value) : $value;
-    $value = "" if $value eq "-";
-    my $prior_value = $value;
-    utf8::encode($prior_value) if utf8::is_utf8($prior_value);
-    open my $prior, ">:raw", "$ARGV[0]/prior" or die $!;
-    print {$prior} $prior_value;
-    close $prior or die $!;
-    $value =~ s/^([^\S\n]*)dropped([^\S\n]*)$/${1}Historical captain disposition: dropped${2}/mg;
-    $value =~ s/^([^\S\n]*)Deliverable of the finished work:/${1}Historical deliverable of the finished work:/mg;
-    $value =~ s/^([^\S\n]*)(preserved in bundle \/[^\n]*, not landed)([^\S\n]*)$/${1}Historical $2$3/mg;
-    utf8::encode($value) if utf8::is_utf8($value);
-    open my $next, ">:raw", "$ARGV[0]/next" or die $!;
-    print {$next} $value;
-    close $next or die $!;
-  ' "$tmp"; then
-    rm -rf -- "$tmp"
-    FM_BACKLOG_TRANSITION_ERROR="could not decode the task body of $id"
-    return 1
-  fi
-  if cmp -s "$tmp/prior" "$tmp/next"; then
-    rm -rf -- "$tmp"
-    "$@"
-    return $?
-  fi
-  if ! fm_backlog_mutate "$data" update "$id" --body-file "$tmp/next"; then
-    rm -rf -- "$tmp"
-    return 1
+  FM_HOME="${FM_HOME:-$home_dir}" FM_DATA_OVERRIDE="$data" FM_TASKS_AXI_COMPATIBLE="$compat_hint" \
+    python3 -I "$_FM_BACKLOG_TRANSITION_LIB_DIR/fm_hold_ledger.py" \
+    prepare-new-work "$id" --target-state "$target_state" --snapshot-out "$snap" >/dev/null 2>"$snap.err" || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    [ "$rc" -ne 124 ] || FM_BACKLOG_ROW_SHOW_WEDGED=1
+    FM_BACKLOG_TRANSITION_ERROR=$(sed -n '1p' "$snap.err" 2>/dev/null)
+    FM_BACKLOG_TRANSITION_ERROR=${FM_BACKLOG_TRANSITION_ERROR#fm-captain-hold: }
+    [ -n "$FM_BACKLOG_TRANSITION_ERROR" ] || FM_BACKLOG_TRANSITION_ERROR="prepare-new-work $id failed"
+    rm -f -- "$snap" "$snap.err"
+    return "$rc"
   fi
   "$@"
   status=$?
-  if [ "$status" -ne 0 ]; then
+  if [ "$status" -ne 0 ] && [ -s "$snap" ]; then
     saved_error=$FM_BACKLOG_TRANSITION_ERROR
-    if fm_backlog_row_probe "$data" "$id"; then
-      if [ -n "$prior_state" ] && [ "$prior_state" != "$target_state" ] \
-        && [ "$FM_BACKLOG_ROW_STATE $FM_BACKLOG_ROW_HOLD_KIND" = "$prior_row" ]; then
-        if fm_backlog_mutate "$data" update "$id" --body-file "$tmp/prior"; then
-          FM_BACKLOG_TRANSITION_ERROR=$saved_error
-        else
-          FM_BACKLOG_TRANSITION_ERROR="${saved_error:+$saved_error; }could not restore prior drop provenance: $FM_BACKLOG_TRANSITION_ERROR"
-        fi
-      else
-        FM_BACKLOG_TRANSITION_ERROR="${saved_error:+$saved_error; }prior drop provenance was not restored: new work applied or the row changed"
-      fi
+    if ! FM_HOME="${FM_HOME:-$home_dir}" FM_DATA_OVERRIDE="$data" FM_TASKS_AXI_COMPATIBLE="$compat_hint" \
+        python3 -I "$_FM_BACKLOG_TRANSITION_LIB_DIR/fm_hold_ledger.py" \
+        prepare-new-work "$id" --target-state "$target_state" --restore "$snap" >/dev/null 2>"$snap.err"; then
+      rc=$(sed -n '1p' "$snap.err" 2>/dev/null)
+      rc=${rc#fm-captain-hold: }
+      FM_BACKLOG_TRANSITION_ERROR="${saved_error:+$saved_error; }${rc:-could not restore prior drop provenance}"
     else
-      FM_BACKLOG_TRANSITION_ERROR="${saved_error:+$saved_error; }prior drop provenance was not restored: restart outcome could not be verified (${FM_BACKLOG_ROW_ERROR:-$FM_BACKLOG_ROW_RESULT})"
+      FM_BACKLOG_TRANSITION_ERROR=$saved_error
     fi
   fi
-  rm -rf -- "$tmp"
+  rm -f -- "$snap" "$snap.err"
   return "$status"
 }
 
@@ -827,119 +787,33 @@ fm_backlog_row_artifact_supported() {
 }
 
 # Keep a captain-held row open across the removal of the work record that
-# discovered it: record the finished work's deliverable as one line at the end
-# of the task body (a line already present is left alone), preserve supported
-# artifacts on the row, and return it to Queued, the conventional post-cleanup
-# shape for an open captain call.
-# bin/fm-fleet-snapshot.sh classifies that retained hold from its structured
-# fields; only bin/fm-captain-hold.sh answer resolves the call.
+# discovered it: delegate structured retention and one-way body projection to
+# bin/fm_hold_ledger.py while the caller retains .control-<id>.lock.
 fm_backlog_retain() {  # <data-dir> <id> [flag...]
-  local data authorized_data=$1 id=$2 out command_status previous_arg=''
-  local arg deliverable='' line body new_body tmp
-  local -a row_args=()
+  local data err_tmp rc=0 home_dir id=$2
   if ! data=$(fm_backlog_data_absolute "$1"); then
     FM_BACKLOG_TRANSITION_ERROR="data directory cannot be resolved: $1"
     return 1
   fi
+  fm_backlog_source_present "$data" "$1" || return $?
   shift 2
   FM_BACKLOG_TRANSITION_ERROR=
-  for arg in "$@"; do
-    case "$previous_arg" in
-      --report)
-        deliverable="${deliverable:+$deliverable; }report $arg"
-        if fm_backlog_row_artifact_supported "$id" --report "$arg"; then
-          row_args=(--report "$arg")
-        fi
-        ;;
-      --pr)
-        if fm_backlog_row_artifact_supported "$id" --pr "$arg"; then
-          deliverable="${deliverable:+$deliverable; }PR $arg"
-          row_args=(--pr "$arg")
-        else
-          deliverable="${deliverable:+$deliverable; }Gerrit change $arg"
-        fi
-        ;;
-      --note) deliverable="${deliverable:+$deliverable; }$arg" ;;
-    esac
-    previous_arg=$arg
-  done
-  if [ -n "$deliverable" ]; then
-    out=$(fm_backlog_row_show "$data" "$id" --full)
-    command_status=$?
-    [ "$command_status" -ne 124 ] || FM_BACKLOG_ROW_SHOW_WEDGED=1
-    if [ "$command_status" -ne 0 ]; then
-      FM_BACKLOG_TRANSITION_ERROR=$(printf '%s\n' "$out" | sed -n '1p')
-      [ -n "$FM_BACKLOG_TRANSITION_ERROR" ] \
-        || FM_BACKLOG_TRANSITION_ERROR="tasks-axi show $id failed with no output"
-      return "$command_status"
-    fi
-    # The leading quote selects a JSON-encoded bare string, which is exactly the
-    # value an older JSON::PP rejects unless allow_nonref is asked for, so the
-    # decoder below requests it rather than inheriting the local default. It then
-    # writes bytes, because printing the decoded characters to a stream with no
-    # :raw layer emits a codepoint at or below U+00FF as one latin-1 byte and
-    # silently corrupts the body this rewrites.
-    body=$(printf '%s\n' "$out" | sed -n 's/^  body: //p' | head -1 \
-      | LC_ALL=C perl -MJSON::PP -e '
-        local $/;
-        my $shown = <STDIN>;
-        $shown =~ s/\s+\z//;
-        exit 0 if $shown eq "" || $shown eq "-";
-        my $value = $shown =~ /\A"/
-          ? JSON::PP->new->utf8->allow_nonref->decode($shown) : $shown;
-        binmode STDOUT, ":raw";
-        utf8::encode($value) if utf8::is_utf8($value);
-        print $value unless $value eq "-";
-      ') || {
-      FM_BACKLOG_TRANSITION_ERROR="could not decode the task body of $id"
-      return 1
-    }
-    line="Deliverable of the finished work: $deliverable"
-    case $'\n'"$body"$'\n' in
-      *$'\n'"$line"$'\n'*) ;;
-      *)
-        new_body=$line
-        [ -z "$body" ] || new_body=$(printf '%s\n\n%s' "$body" "$line")
-        tmp=$(umask 077; mktemp "${TMPDIR:-/tmp}/fm-backlog-retain-body.XXXXXX") || {
-          FM_BACKLOG_TRANSITION_ERROR="cannot stage the deliverable for $id"
-          return 1
-        }
-        if ! printf '%s\n' "$new_body" > "$tmp"; then
-          rm -f -- "$tmp"
-          FM_BACKLOG_TRANSITION_ERROR="cannot stage the deliverable for $id"
-          return 1
-        fi
-        if ! fm_backlog_mutate "$authorized_data" update "$id" --body-file "$tmp"; then
-          rm -f -- "$tmp"
-          return 1
-        fi
-        rm -f -- "$tmp"
-        ;;
-    esac
+  home_dir=$(fm_backlog_root "$data") || return 1
+  err_tmp=$(umask 077; mktemp "${TMPDIR:-/tmp}/fm-backlog-retain.XXXXXX") || {
+    FM_BACKLOG_TRANSITION_ERROR="cannot stage retain diagnostics"
+    return 1
+  }
+  FM_HOME="${FM_HOME:-$home_dir}" FM_DATA_OVERRIDE="$data" \
+    python3 -I "$_FM_BACKLOG_TRANSITION_LIB_DIR/fm_hold_ledger.py" \
+    retain-deliverable "$id" "$@" >/dev/null 2>"$err_tmp" || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    [ "$rc" -ne 124 ] || FM_BACKLOG_ROW_SHOW_WEDGED=1
+    FM_BACKLOG_TRANSITION_ERROR=$(sed -n '1p' "$err_tmp" 2>/dev/null)
+    FM_BACKLOG_TRANSITION_ERROR=${FM_BACKLOG_TRANSITION_ERROR#fm-captain-hold: }
+    [ -n "$FM_BACKLOG_TRANSITION_ERROR" ] || FM_BACKLOG_TRANSITION_ERROR="retain-deliverable $id failed"
   fi
-  if [ "${#row_args[@]}" -gt 0 ]; then
-    fm_backlog_mutate "$authorized_data" update "$id" "${row_args[@]}" || return 1
-  fi
-  fm_backlog_mutate "$authorized_data" reopen "$id"
-}
-
-# The inverse of the deliverable line fm_backlog_retain records: the arguments the
-# retained close handed to `tasks-axi done`, read from the first deliverable on
-# the latest active "Deliverable of the finished work:" line of <decoded-body>. Sets
-# FM_BACKLOG_RETAINED_CLOSE_ARGS, empty when the body names none.
-fm_backlog_retained_close_args() {  # <decoded-body>
-  local line item
-  # shellcheck disable=SC2034 # Output global, read by the sourcing caller.
-  FM_BACKLOG_RETAINED_CLOSE_ARGS=()
-  line=$(printf '%s\n' "$1" | sed -n 's/^Deliverable of the finished work: //p' | tail -1)
-  item=${line%%; *}
-  case "$item" in
-    '') ;;
-    'report '*) FM_BACKLOG_RETAINED_CLOSE_ARGS=(--report "${item#report }") ;;
-    'PR '*) FM_BACKLOG_RETAINED_CLOSE_ARGS=(--pr "${item#PR }") ;;
-    'Gerrit change '*) FM_BACKLOG_RETAINED_CLOSE_ARGS=(--pr "${item#Gerrit change }") ;;
-    *) FM_BACKLOG_RETAINED_CLOSE_ARGS=(--note "$item") ;;
-  esac
+  rm -f -- "$err_tmp"
+  return "$rc"
 }
 
 # The canonical path of an existing path. Bootstrap and every lifecycle script

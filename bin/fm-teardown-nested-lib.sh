@@ -838,35 +838,14 @@ teardown_bundle_hold_reason() {  # <bundle> <unlanded-tips> <recorded-tips>
 # <bundle> and every <tip>. Returns 1 when none does, and 2 when the held rows
 # cannot be read completely.
 teardown_bundle_captain_call() {  # <bundle> <tip>...
-  local listed
-  listed=$(fm_backlog_row_list "$DATA" --state held --fields hold_kind,hold_reason 2>/dev/null) || return 2
-  printf '%s\n' "$listed" | fm_hold_reason_decode_stream toon | perl -MJSON::PP -e '
-    use strict;
-    use warnings;
-    my ($bundle, @tips) = @ARGV;
-    my $json = JSON::PP->new->allow_nonref;
-    my (@names, $count, $declared, $match);
-    my $parsed = 0;
-    while (my $line = <STDIN>) {
-      chomp $line;
-      if ($line =~ /^count: (\d+)$/) { $count = $1; next; }
-      if ($line =~ /^tasks\[(\d+)\]\{([^}]*)\}:$/) { $declared = $1; @names = split /,/, $2; next; }
-      if ($line !~ /^  (.*)$/) { @names = (); next; }
-      next unless @names;
-      my @fields = $1 =~ /("(?:[^"\\]|\\.)*"|[^,]+)/g;
-      exit 2 unless @fields == @names;
-      $parsed++;
-      my %row;
-      @row{@names} = map { /^"/ ? $json->decode($_) : $_ } @fields;
-      next if ($row{state} // "") eq "done" || ($row{hold_kind} // "") ne "captain";
-      my $reason = $row{hold_reason} // "";
-      next if index($reason, $bundle) < 0 || grep { index($reason, $_) < 0 } @tips;
-      $match //= $row{id};
-    }
-    exit 2 unless defined $count && $parsed == $count && (!defined $declared || $declared == $parsed);
-    exit 1 unless defined $match;
-    print "$match\n";
-  ' "$@"
+  local bundle=${1:-} json_out match rc=0
+  shift || true
+  json_out=$(FM_HOME="${FM_HOME:-}" FM_DATA_OVERRIDE="${DATA:-}" FM_STATE_OVERRIDE="${STATE:-}" FM_CONFIG_OVERRIDE="${CONFIG:-}" \
+    "$SCRIPT_DIR/fm-captain-hold.sh" query --view bundle-call --bundle "$bundle" --tips "$*" 2>/dev/null) || rc=$?
+  [ "$rc" -eq 0 ] || return 2
+  match=$(printf '%s' "$json_out" | python3 -I -c 'import json,sys; d=json.load(sys.stdin); sys.stdout.write(d.get("task_id") or "")' 2>/dev/null) || return 2
+  [ -n "$match" ] || return 1
+  printf '%s\n' "$match"
 }
 
 # The bundle route requires the captain's land-or-drop call to be filed: this

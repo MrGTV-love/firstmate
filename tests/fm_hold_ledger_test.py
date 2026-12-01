@@ -1,0 +1,600 @@
+"""Behavioral unit and contract tests for bin/fm_hold_ledger.py."""
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import stat
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+
+ROOT = Path(__file__).resolve().parent.parent
+BIN = ROOT / "bin"
+if str(BIN) not in sys.path:
+    sys.path.insert(0, str(BIN))
+
+import fm_hold_ledger as hl  # noqa: E402
+
+
+def _make_home(base: Path, name: str = "home", *, mate_id: str | None = None, parent: Path | None = None) -> hl.HomeContext:
+    home = base / name
+    data = home / "data"
+    state = home / "state"
+    config = home / "config"
+    for d in (home, data, state, config):
+        d.mkdir(parents=True, exist_ok=True)
+    if mate_id is not None:
+        (home / ".fm-secondmate-home").write_text(f"{mate_id}\n", encoding="utf-8")
+    if parent is not None:
+        (home / ".fm-secondmate-parent").write_text(f"schema=fm-secondmate-parent.v1\nroute=local\nparent_home={parent}\n", encoding="utf-8")
+    return hl.HomeContext(fm_home=home, data_dir=data, state_dir=state, config_dir=config)
+
+
+def _row(
+    task_id: str,
+    *,
+    title: str = "Task title",
+    state: str = "queued",
+    kind: str = "captain",
+    held: bool = False,
+    hold_kind: str | None = None,
+    hold_until: str | None = None,
+    blocked_by: tuple[str, ...] = (),
+) -> hl.BacklogRow:
+    return hl.BacklogRow(
+        id=task_id,
+        title=title,
+        state=state,  # type: ignore[arg-type]
+        kind=kind,
+        repo="firstmate",
+        held=held,
+        hold_kind=hold_kind,
+        hold_until=hold_until,
+        blocked_by=blocked_by,
+        pr_url=None,
+        report_path=None,
+    )
+
+
+class TestHoldAndFreeze(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.base = Path(self._tmp.name)
+        self.ctx = _make_home(self.base)
+        self.adapter = hl.InMemoryBacklogAdapter()
+        self.now_seq = iter([f"2026-12-01T00:0{i}:00Z" for i in range(1, 30)])
+        self.ledger = hl.HoldLedger(self.ctx, backlog=self.adapter, clock=lambda: next(self.now_seq))
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def test_authority_validation_and_mode_0600_storage(self) -> None:
+        with self.assertRaises(hl.HoldLedgerError):
+            self.ledger.hold(
+                hl.HoldRequest(
+                    task_id="bad-cat",
+                    title="Needs category",
+                    reason="Should fail",
+                    category="bogus",  # type: ignore[arg-type]
+                    category_given=True,
+                    if_no="wait",
+                    if_no_given=True,
+                )
+            )
+        with self.assertRaises(hl.HoldLedgerError):
+            self.ledger.hold(
+                hl.HoldRequest(
+                    task_id="blank-if-no",
+                    title="Needs if-no",
+                    reason="Should fail",
+                    category="spend",
+                    category_given=True,
+                    if_no="   ",
+                    if_no_given=True,
+                )
+            )
+
+        entry = self.ledger.hold(
+            hl.HoldRequest(
+                task_id="valid-spend",
+                title="Approve budget",
+                reason="Line one (with parens)\nLine two",
+                category="spend",
+                category_given=True,
+                if_no="Abort rollout",
+                if_no_given=True,
+                recommendation="approve",
+                recommendation_given=True,
+                owner="captain",
+                owner_given=True,
+            )
+        )
+        self.assertTrue(entry.active)
+        self.assertEqual(entry.hold_set, "2026-12-01T00:01:00Z")
+        self.assertEqual(entry.reason, "Line one (with parens)\nLine two")
+        mode = stat.S_IMODE(os.stat(self.ledger.ledger_path).st_mode)
+        self.assertEqual(mode, 0o600)
+        # Projected 1-line summary in tasks-axi has no parens or fm-hold-v1 prefix
+        last_kind, _, payload = self.adapter.mutations[-1]
+        self.assertEqual(last_kind, "apply_hold")
+        self.assertNotIn("(", payload[0])
+        self.assertNotIn("fm-hold-v1:", payload[0])
+
+    def test_secondmate_owner_enforcement_and_parent_channel(self) -> None:
+        parent = _make_home(self.base, "main")
+        mate = _make_home(self.base, "mate", mate_id="mate-a", parent=parent.fm_home)
+        mate_adapter = hl.InMemoryBacklogAdapter()
+        mate_ledger = hl.HoldLedger(mate, backlog=mate_adapter, clock=lambda: "2026-12-01T00:05:00Z")
+
+        with self.assertRaises(hl.HoldLedgerError):
+            mate_ledger.hold(
+                hl.HoldRequest(
+                    task_id="mate-missing-owner",
+                    title="Missing owner",
+                    reason="Need permission",
+                    category="credential",
+                    category_given=True,
+                    if_no="Keep local copy",
+                    if_no_given=True,
+                )
+            )
+
+        entry = mate_ledger.hold(
+            hl.HoldRequest(
+                task_id="mate-owned",
+                title="Owned call",
+                reason="Approve API token",
+                category="credential",
+                category_given=True,
+                if_no="Stay offline",
+                if_no_given=True,
+                owner="captain",
+                owner_given=True,
+            )
+        )
+        self.assertEqual(entry.owner, "captain")
+        parent_status = parent.state_dir / "mate-a.status"
+        self.assertTrue(parent_status.is_file())
+        status_text = parent_status.read_text(encoding="utf-8")
+        self.assertIn("needs-decision [key=captain-hold-mate-owned-1]", status_text)
+
+    def test_rehold_preserves_active_stamp_and_resets_after_release(self) -> None:
+        first = self.ledger.hold(
+            hl.HoldRequest(
+                task_id="rehold-task",
+                title="Choice",
+                reason="Initial question",
+                category="irreversible",
+                category_given=True,
+                if_no="Hold",
+                if_no_given=True,
+            )
+        )
+        # Re-holding active hold preserves hold_set without requiring category again
+        refreshed = self.ledger.hold(hl.HoldRequest(task_id="rehold-task", reason="Clarified question"))
+        self.assertEqual(refreshed.hold_set, first.hold_set)
+        self.assertEqual(refreshed.reason, "Clarified question")
+
+        # Release work item then re-hold with same FM_CAPTAIN_HOLD_NOW -> refuses collision
+        self.adapter.rows["rehold-task"] = _row("rehold-task", title="Choice", state="in_flight", kind="ship", held=True, hold_kind="captain")
+        self.ledger.resolve(hl.ResolveRequest(mode="answer", task_id="rehold-task", text="proceed", release=True))
+
+        old_env = os.environ.get("FM_CAPTAIN_HOLD_NOW")
+        try:
+            # First resolved hold set was 2026-12-01T00:01:00Z
+            os.environ["FM_CAPTAIN_HOLD_NOW"] = first.hold_set  # type: ignore[assignment]
+            colliding = hl.HoldLedger(self.ctx, backlog=self.adapter)
+            with self.assertRaises(hl.HoldLedgerError):
+                colliding.hold(
+                    hl.HoldRequest(
+                        task_id="rehold-task",
+                        reason="Second hold",
+                        category="irreversible",
+                        category_given=True,
+                        if_no="Hold",
+                        if_no_given=True,
+                    )
+                )
+        finally:
+            if old_env is None:
+                os.environ.pop("FM_CAPTAIN_HOLD_NOW", None)
+            else:
+                os.environ["FM_CAPTAIN_HOLD_NOW"] = old_env
+
+    def test_freeze_walks_local_parent_chain_and_refuses_broken_link(self) -> None:
+        root = _make_home(self.base, "root-home")
+        mid = _make_home(self.base, "mid-home", mate_id="mid", parent=root.fm_home)
+        leaf = _make_home(self.base, "leaf-home", mate_id="leaf", parent=mid.fm_home)
+
+        root_adapter = hl.InMemoryBacklogAdapter()
+        root_ledger = hl.HoldLedger(root, backlog=root_adapter, clock=lambda: "2026-12-01T01:00:00Z")
+        root_ledger.hold(
+            hl.HoldRequest(
+                task_id="freeze-1",
+                title="Stop deploys",
+                reason="Pause app-x",
+                category="destructive",
+                category_given=True,
+                if_no="Keep frozen",
+                if_no_given=True,
+            )
+        )
+        root_ledger.hold(hl.HoldRequest(task_id="freeze-1", freeze_project="app-x"))
+
+        # Check CLI frozen invocation from leaf home walking local chain
+        (leaf.state_dir / "task-app.meta").write_text("project=/tmp/app-x\n", encoding="utf-8")
+        proc = subprocess.run(
+            ["python3", "-I", str(BIN / "fm_hold_ledger.py"), "frozen", "task-app"],
+            env={**os.environ, "FM_HOME": str(leaf.fm_home), "FM_DATA_OVERRIDE": str(leaf.data_dir), "FM_STATE_OVERRIDE": str(leaf.state_dir), "FM_CONFIG_OVERRIDE": str(leaf.config_dir)},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        # Note: TasksAxiBacklogAdapter on root has no markdown file unless touched; seed root backlog.md too
+        (root.data_dir / "backlog.md").write_text("## In flight\n\n## Queued\n- [ ] freeze-1 - Stop deploys (kind: captain) (hold: Pause app-x) (hold-kind: captain)\n\n## Done\n", encoding="utf-8")
+        proc = subprocess.run(
+            ["python3", "-I", str(BIN / "fm_hold_ledger.py"), "frozen", "task-app"],
+            env={**os.environ, "FM_HOME": str(leaf.fm_home), "FM_DATA_OVERRIDE": str(leaf.data_dir), "FM_STATE_OVERRIDE": str(leaf.state_dir), "FM_CONFIG_OVERRIDE": str(leaf.config_dir)},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(proc.stdout.strip(), "freeze-1")
+
+        # Broken parent binding returns exit 2
+        (mid.fm_home / ".fm-secondmate-parent").unlink()
+        proc_bad = subprocess.run(
+            ["python3", "-I", str(BIN / "fm_hold_ledger.py"), "frozen", "task-app"],
+            env={**os.environ, "FM_HOME": str(leaf.fm_home), "FM_DATA_OVERRIDE": str(leaf.data_dir), "FM_STATE_OVERRIDE": str(leaf.state_dir), "FM_CONFIG_OVERRIDE": str(leaf.config_dir)},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(proc_bad.returncode, 2)
+
+
+class TestResolveEngine(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.base = Path(self._tmp.name)
+        self.ctx = _make_home(self.base)
+        self.adapter = hl.InMemoryBacklogAdapter()
+        self.tick = 1
+        self.ledger = hl.HoldLedger(self.ctx, backlog=self.adapter, clock=self._clock)
+
+    def _clock(self) -> str:
+        t = self.tick
+        self.tick += 1
+        return f"2026-12-01T00:{t:02d}:00Z"
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def _create_hold(self, tid: str, *, recommendation: str | None = None, kind: str = "captain") -> hl.HoldEntry:
+        entry = self.ledger.hold(
+            hl.HoldRequest(
+                task_id=tid,
+                title=f"Decision for {tid}",
+                reason=f"Should we proceed with {tid}?",
+                category="owner-rule-change",
+                category_given=True,
+                if_no="Wait",
+                if_no_given=True,
+                recommendation=recommendation,
+                recommendation_given=(recommendation is not None),
+            )
+        )
+        if kind != "captain":
+            self.adapter.rows[tid] = hl.BacklogRow(
+                id=tid,
+                title=entry.title,
+                state="in_flight",
+                kind=kind,
+                repo="firstmate",
+                held=True,
+                hold_kind="captain",
+                hold_until=None,
+                blocked_by=(),
+                pr_url=None,
+                report_path=None,
+            )
+        return entry
+
+    def test_answer_replay_repair_and_delay_accounting(self) -> None:
+        self._create_hold("ans-1", recommendation="yes")
+        res = self.ledger.resolve(hl.ResolveRequest(mode="answer", task_id="ans-1", text="yes\n"))
+        self.assertEqual(res.outcome, "answered")
+        self.assertEqual(self.adapter.rows["ans-1"].state, "done")
+        # Exact replay is idempotent
+        replay = self.ledger.resolve(hl.ResolveRequest(mode="answer", task_id="ans-1", text="yes\n"))
+        self.assertTrue(replay.ok)
+        # Drift refuses
+        with self.assertRaises(hl.HoldLedgerError):
+            self.ledger.resolve(hl.ResolveRequest(mode="answer", task_id="ans-1", text="no"))
+        # Delay row recorded in error-log.jsonl with mode 0600
+        err_log = self.ctx.data_dir / "error-log.jsonl"
+        self.assertTrue(err_log.is_file())
+        self.assertEqual(stat.S_IMODE(os.stat(err_log).st_mode), 0o600)
+        delay = json.loads(err_log.read_text(encoding="utf-8").splitlines()[-1])
+        self.assertEqual(delay["kind"], "delay")
+        self.assertEqual(delay["hold_id"], "ans-1")
+
+        # External close without answer repairs on answer()
+        self._create_hold("ext-1")
+        self.adapter.rows["ext-1"] = hl.BacklogRow(
+            id="ext-1", title="External", state="done", kind="captain", repo="firstmate",
+            held=False, hold_kind="captain", hold_until=None, blocked_by=(), pr_url=None, report_path=None,
+        )
+        rep = self.ledger.resolve(hl.ResolveRequest(mode="answer", task_id="ext-1", text="confirmed"))
+        self.assertEqual(rep.outcome, "repaired")
+
+    def test_withdraw_ruling_four_guard_sites_and_outcomes(self) -> None:
+        # Prepare a closed ruling task mentioning "moot-target" (not "moot-target-2")
+        self._create_hold("ruling-early")
+        self.ledger.resolve(hl.ResolveRequest(mode="answer", task_id="ruling-early", text="Stop moot-target immediately"))
+        self._create_hold("open-ruling")
+
+        # 1. Missing/open ruling refused
+        self._create_hold("moot-target")
+        with self.assertRaises(hl.HoldLedgerError) as cm1:
+            self.ledger.resolve(hl.ResolveRequest(mode="withdraw", task_id="moot-target", ruling_id="open-ruling", text="moot"))
+        self.assertIn("refusing to withdraw", str(cm1.exception))
+
+        # 2. Pre-hold ruling refused (non-postdating)
+        with self.assertRaises(hl.HoldLedgerError) as cm2:
+            self.ledger.resolve(hl.ResolveRequest(mode="withdraw", task_id="moot-target", ruling_id="ruling-early", text="moot"))
+        self.assertIn("refusing to withdraw", str(cm2.exception))
+
+        # Post-hold ruling mentioning "moot-target" only (not "moot-target-2")
+        self._create_hold("ruling-after")
+        self.ledger.resolve(hl.ResolveRequest(mode="answer", task_id="ruling-after", text="Skip moot-target"))
+
+        # 3. Whole-id boundary check refuses partial prefix match
+        self._create_hold("moot-target-2")
+        with self.assertRaises(hl.HoldLedgerError) as cm3:
+            self.ledger.resolve(hl.ResolveRequest(mode="withdraw", task_id="moot-target-2", ruling_id="ruling-after", text="moot"))
+        self.assertIn("refusing to withdraw", str(cm3.exception))
+
+        # 4. Missing hold_set stamp refused
+        self.adapter.rows["unstamped"] = _row("unstamped", held=True, hold_kind="captain")
+        with self.ledger._ledger_tx() as entries:
+            entries["unstamped"] = hl.HoldEntry(
+                task_id="unstamped", title="No stamp", repo="firstmate", kind="captain", active=True,
+                hold_set=None, until=None, reason="legacy", owner="captain", origin=None, category=None,
+                if_no=None, recommendation=None, frozen_project=None, resolutions=(), reconcile_notes=(),
+                retained_deliverable=None, historical_deliverables=(),
+            )
+        with self.assertRaises(hl.HoldLedgerError) as cm4:
+            self.ledger.resolve(hl.ResolveRequest(mode="withdraw", task_id="unstamped", ruling_id="ruling-after", text="moot"))
+        self.assertIn("refusing to withdraw", str(cm4.exception))
+
+        # Valid withdrawal closes question-shaped row
+        res = self.ledger.resolve(hl.ResolveRequest(mode="withdraw", task_id="moot-target", ruling_id="ruling-after", text="Superseded"))
+        self.assertEqual(res.outcome, "withdrawn")
+        self.assertEqual(self.adapter.rows["moot-target"].state, "done")
+
+    def test_answers_batch_reconcile_refusal_and_wedged_backend(self) -> None:
+        self._create_hold("card-a")
+        batch = self.ledger.resolve(
+            hl.ResolveRequest(
+                mode="answers_batch",
+                source="slack-dm",
+                key_answers=(("card-a", "reconcile", "", ""),),
+            )
+        )
+        self.assertFalse(batch.ok)
+        self.assertEqual(batch.skipped, 1)
+        self.assertEqual(batch.entries[0]["status"], "refused")
+        self.assertIn("bound captured source", batch.entries[0]["reason"])
+        self.assertTrue(self.ledger.inspect(hl.LedgerQuery(view="open", task_id="card-a")).exit_code == 0)
+
+        # Wedged backend raises BacklogWedgedError (exit 124)
+        self.adapter.wedge_ids.add("card-a")
+        with self.assertRaises(hl.BacklogWedgedError):
+            self.ledger.inspect(hl.LedgerQuery(view="open", task_id="card-a"))
+
+    def test_reconcile_close_note_and_close_key(self) -> None:
+        self._create_hold("rec-close")
+        self.ledger.manage_source_binding("bind", "board-src")
+        batch = self.ledger.intake_reconcile_requests("board-src", "board run 1", (("rec-close", "verify please"),))
+        self.assertTrue(batch.ok)
+        self.assertEqual(batch.created, 1)
+
+        note_res = self.ledger.resolve(hl.ResolveRequest(mode="reconcile_note", task_id="rec-close", text="Still needed"))
+        self.assertEqual(note_res.outcome, "still-open")
+        self.assertEqual(self.adapter.rows["rec-close"].hold_kind, "captain")
+
+        close_res = self.ledger.resolve(
+            hl.ResolveRequest(mode="reconcile_close", task_id="rec-close", text="No longer relevant", verified_outcome="moot")
+        )
+        self.assertEqual(close_res.outcome, "reconciled")
+        self.assertEqual(self.adapter.rows["rec-close"].state, "done")
+
+        # reconcile close-key with reserved key refusal and evidence binding
+        owner_status = self.ctx.state_dir / "worker-1.status"
+        owner_status.write_text(
+            "needs-decision [key=pending-reply-1]: pending-reply-missed: check\n"
+            "needs-decision [key=custom-q]: pick strategy\n",
+            encoding="utf-8",
+        )
+        with self.assertRaises(hl.HoldLedgerError):
+            self.ledger.resolve(
+                hl.ResolveRequest(
+                    mode="reconcile_close_key",
+                    owner_id="worker-1",
+                    key="pending-reply-1",
+                    text="done",
+                    verified_outcome="answered",
+                )
+            )
+        ck = self.ledger.resolve(
+            hl.ResolveRequest(
+                mode="reconcile_close_key",
+                owner_id="worker-1",
+                key="custom-q",
+                text="Confirmed settled",
+                verified_outcome="answered",
+            )
+        )
+        self.assertEqual(ck.outcome, "reconciled-key")
+        self.assertIsNotNone(ck.evidence_path)
+        self.assertTrue(Path(ck.evidence_path).is_file())  # type: ignore[arg-type]
+        ck_replay = self.ledger.resolve(
+            hl.ResolveRequest(
+                mode="reconcile_close_key",
+                owner_id="worker-1",
+                key="custom-q",
+                text="Confirmed settled",
+                verified_outcome="answered",
+            )
+        )
+        self.assertEqual(ck_replay.outcome, "reconciled-key-replay")
+
+
+class TestOriginBindingsRetentionAndLegacy(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.base = Path(self._tmp.name)
+        self.ctx = _make_home(self.base)
+        self.adapter = hl.InMemoryBacklogAdapter()
+        self.ledger = hl.HoldLedger(self.ctx, backlog=self.adapter, clock=lambda: "2026-12-01T02:00:00Z")
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def test_attest_origin_preserves_pr_footer_and_refuses_self_inventory(self) -> None:
+        meta = self.ctx.state_dir / "scout-1.meta"
+        meta.write_text("kind=scout\nproject=/tmp/app\npr_url=https://github.com/org/repo/pull/99\npr_head=deadbeef\n", encoding="utf-8")
+        (self.ctx.state_dir / "scout-1.status").write_text("needs-decision [key=call-1]: choose\n", encoding="utf-8")
+        self.ledger.hold(
+            hl.HoldRequest(
+                task_id="call-1",
+                title="Choice",
+                reason="Pick A or B",
+                category="spend",
+                category_given=True,
+                if_no="Hold",
+                if_no_given=True,
+                origin="scout-1",
+            )
+        )
+
+        # Self-inventory must be refused
+        with self.assertRaises(hl.HoldLedgerError):
+            self.ledger.attest_origin("scout-1", ["scout-1"])
+
+        att = self.ledger.attest_origin("scout-1", ["call-1"])
+        self.assertEqual(att.keys, ("call-1",))
+        meta_lines = meta.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(meta_lines[0], "decisions_reviewed=1")
+        self.assertEqual(meta_lines[1], "decision_keys=call-1")
+        self.assertEqual(meta_lines[-2:], ["pr_url=https://github.com/org/repo/pull/99", "pr_head=deadbeef"])
+        self.assertTrue(self.ledger.attest_origin("scout-1", verify_only=True).ok)
+
+    def test_binding_flock_contention_and_unreadable_dir_refusal(self) -> None:
+        import fcntl
+
+        self.ledger.manage_source_binding("bind", "slack-dm")
+        self.assertEqual(self.ledger.manage_source_binding("get", "slack-dm"), "(any)")
+
+        bdir = self.ctx.state_dir / "decision-bindings"
+        fd = os.open(bdir, os.O_RDONLY)
+        fcntl.flock(fd, fcntl.LOCK_SH)
+        released = threading.Event()
+        err_holder: list[BaseException] = []
+
+        def _release_soon() -> None:
+            time.sleep(0.25)
+            fcntl.flock(fd, fcntl.LOCK_UN)
+            os.close(fd)
+            released.set()
+
+        def _run_unbind() -> None:
+            try:
+                self.ledger.manage_source_binding("unbind", "slack-dm")
+            except BaseException as exc:  # pragma: no cover
+                err_holder.append(exc)
+
+        t1 = threading.Thread(target=_release_soon)
+        t2 = threading.Thread(target=_run_unbind)
+        t1.start()
+        t2.start()
+        t1.join(timeout=5)
+        t2.join(timeout=5)
+        self.assertTrue(released.is_set())
+        self.assertFalse(err_holder)
+        self.assertIsNone(self.ledger.manage_source_binding("get", "slack-dm"))
+
+        # Unreadable/unsafe binding dir (file instead of directory) refuses
+        bdir.rmdir()
+        bdir.write_text("not a dir\n", encoding="utf-8")
+        with self.assertRaises(hl.HoldLedgerError):
+            self.ledger.manage_source_binding("unbind", "slack-dm")
+
+    def test_symlink_rejection_and_deliverable_retention_lifecycle(self) -> None:
+        # Symlink hold-ledger.json is rejected on read and write
+        target = self.base / "outside.json"
+        target.write_text("{}", encoding="utf-8")
+        self.ledger.ledger_path.symlink_to(target)
+        with self.assertRaises(hl.HoldLedgerError):
+            self.ledger.inspect(hl.LedgerQuery(view="holds"))
+        self.ledger.ledger_path.unlink()
+
+        self.ledger.hold(
+            hl.HoldRequest(
+                task_id="ret-1",
+                title="Retain test",
+                reason="Approve merge",
+                category="irreversible",
+                category_given=True,
+                if_no="Keep open",
+                if_no_given=True,
+            )
+        )
+        deliv = hl.RetainedDeliverable("report", "data/ret-1/report.md", "2026-12-01T02:00:00Z")
+        saved = self.ledger.record_deliverable_retention("ret-1", deliv)
+        self.assertIsNotNone(saved)
+        self.assertEqual(saved.retained_deliverable, deliv)  # type: ignore[union-attr]
+
+        cleared = self.ledger.record_deliverable_retention("ret-1", None, clear_for_new_work=True)
+        self.assertIsNotNone(cleared)
+        self.assertIsNone(cleared.retained_deliverable)  # type: ignore[union-attr]
+        self.assertEqual(cleared.historical_deliverables, (deliv,))  # type: ignore[union-attr]
+
+    def test_legacy_hydrator_markdown_archive_and_beads(self) -> None:
+        import base64
+
+        encoded = "fm-hold-v1:" + base64.b64encode(b"Legacy (multiline)\nreason").decode("ascii")
+        (self.ctx.fm_home / ".tasks.toml").write_text('backend = "markdown"\n', encoding="utf-8")
+        archive = self.ctx.data_dir / "done-archive.md"
+        digest = hl._sha256_text("Go ahead.")
+        archive.write_text(
+            "## Archived 2026-11-01\n"
+            f"- [x] arch-1 - Old hold (repo: firstmate) (hold: {encoded}) (hold-kind: captain)\n"
+            "  Captain hold set: 2026-10-30T00:00:00Z\n"
+            "  Decision owner: captain\n\n"
+            "  Resolution recorded by fm-captain-hold.\n"
+            f"  Decision digest: {digest}\n"
+            "  Resolution mode: answered\n"
+            "  Resolves hold set: 2026-10-30T00:00:00Z\n"
+            "  Resolved at: 2026-10-31T00:00:00Z\n\n"
+            "  Captain decision:\n"
+            "  Go ahead.\n",
+            encoding="utf-8",
+        )
+        adapter = hl.TasksAxiBacklogAdapter(self.ctx)
+        hydrated = adapter._hydrate_markdown_archive(self.ctx.fm_home, "arch-1")
+        self.assertIsNotNone(hydrated)
+        entry, how = hydrated  # type: ignore[misc]
+        self.assertEqual(how, "archive")
+        self.assertEqual(entry.reason, "Legacy (multiline)\nreason")
+        self.assertEqual(entry.resolutions[-1].text, "Go ahead.")
+
+
+if __name__ == "__main__":
+    unittest.main()

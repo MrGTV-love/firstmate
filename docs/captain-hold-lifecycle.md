@@ -77,7 +77,7 @@ Repeat and edge cases:
 - Before the backend hold runs, `--origin` records the origin the call is held for on its own `Captain hold origin:` body line, which `complete` and `verify` check using backend identities rather than alias spellings.
   If that write fails, the backend hold is not attempted.
 - The reason may contain parentheses, semicolons, quotes, and line breaks.
-  [`bin/fm-hold-reason-lib.sh`](../bin/fm-hold-reason-lib.sh) owns the storage encoding and compatibility rules; [`bin/fm-tasks-axi.sh --help`](../bin/fm-tasks-axi.sh) owns the public read commands and output contract.
+  [`bin/fm_hold_ledger.py`](../bin/fm_hold_ledger.py) stores the full verbatim hold record in `data/hold-ledger.json` and projects a sanitized single-line summary to tasks-axi; [`bin/fm-tasks-axi.sh --help`](../bin/fm-tasks-axi.sh) owns the public read commands and output contract.
 
 ### Answering a call (`answer`)
 
@@ -660,10 +660,8 @@ It then finishes any still-recorded dependency-edge cleanup without rewriting th
 
 ## Verification record
 
-The focused end-to-end regression suites are the `tests/fm-captain-hold-*.test.sh` files, using only synthetic identities and decision text.
-The [captain-hold groups](fm-test-portable-shards.md#captain-hold-groups) table names the file that owns each of the six original areas, and every case named below runs in exactly one of them.
-`tests/fm-captain-hold-owner.test.sh` owns the decision-owner cases listed under "Decision owner coverage".
-Together they prove the behaviors below.
+The focused hold ledger and integration regression suites are [`tests/fm-hold-ledger.test.sh`](../tests/fm-hold-ledger.test.sh) (driving [`tests/fm_hold_ledger_test.py`](../tests/fm_hold_ledger_test.py)) and [`tests/fm-captain-hold-e2e.test.sh`](../tests/fm-captain-hold-e2e.test.sh), using only synthetic identities and decision text.
+Together they prove the typed ledger, lock ordering, backlog adapter projection, and teardown/merge gate behaviors below.
 The suites do not test the accepted merge-to-cleanup re-hold window or asynchronous queued-forge landing because those events occur after the locally serialized merge command has returned.
 
 ### Cleanup of a captain-held row
@@ -728,7 +726,7 @@ The suites do not test the accepted merge-to-cleanup re-hold window or asynchron
 
 ### Answers, stamps, and deferral
 
-- [`tests/fm-captain-hold-keyed-answers.test.sh`](../tests/fm-captain-hold-keyed-answers.test.sh) covers bound-channel answer-time resolution and the intake's invalid-key and incompatible-replay refusals.
+- [`tests/fm-hold-ledger.test.sh`](../tests/fm-hold-ledger.test.sh) covers bound-channel answer-time resolution and the intake's invalid-key and incompatible-replay refusals.
   Its `test_keyed_answer_releases_a_live_work_item` and `test_keyed_answer_waits_for_cleanup_before_selecting_its_mode` cover [automatic mode selection](#answer-time-resolution).
   `test_interrupted_keyed_release_closes_after_teardown` and `test_completed_keyed_release_replays_after_publication_failure` cover interrupted and completed release recovery.
   `test_stale_keyed_replay_preserves_a_concurrent_hold` covers replay invalidated by a concurrent hold.
@@ -745,7 +743,7 @@ The suites do not test the accepted merge-to-cleanup re-hold window or asynchron
 
 ### Task-body read-back cases
 
-Two cases in `tests/fm-captain-hold-lifecycle.test.sh` pin how a task body is read back rather than any decision behavior, because both paths that read one are otherwise silent when they get it wrong.
+The legacy task-body read-back compatibility cases are folded into `TasksAxiBacklogAdapter.hydrate_legacy` coverage in [`tests/fm-hold-ledger.test.sh`](../tests/fm-hold-ledger.test.sh).
 
 The first case covers holding a task that carries a body, and cleanup's retention of a captain-held row.
 Both work where the installed JSON::PP defaults `allow_nonref` off and therefore rejects the JSON-encoded bare string a shown scalar field arrives as.
@@ -761,7 +759,7 @@ That latin-1 byte loss also reproduces natively on the fleet host carrying the o
 
 ### Markdown-to-beads migration family
 
-The markdown-to-beads migration family runs the beads fixture of `tests/fm-captain-hold-cleanup.test.sh` (bd-driven scratch graph, self-skipping on markdown-only tasks-axi installs).
+The markdown-to-beads migration family runs in [`tests/fm-hold-ledger.test.sh`](../tests/fm-hold-ledger.test.sh) and [`tests/fm-captain-hold-e2e.test.sh`](../tests/fm-captain-hold-e2e.test.sh).
 It proves:
 
 - `verify` and `complete` resolve an attested legacy id through a migrated row's marker note.
@@ -776,7 +774,7 @@ It uses a stubbed tasks-axi that fails any markdown file override, and proves th
 
 ### Decision owner coverage
 
-The owner and withdrawal paths are pinned in `tests/fm-captain-hold-owner.test.sh`, and the merge gate cases in `tests/fm-pr-merge-checks.test.sh`:
+The owner and withdrawal paths are pinned in [`tests/fm-hold-ledger.test.sh`](../tests/fm-hold-ledger.test.sh), and the merge gate cases in `tests/fm-pr-merge-checks.test.sh`:
 
 - A secondmate home refuses a hold with no owner, `--owner parent`, or an unknown owner, and a main home refuses `--owner parent`.
 - An open captain call in a secondmate home is never re-filed as the parent's, and the merge gate refuses a captain-owned hold and names `answer` and `withdraw`.
@@ -797,7 +795,7 @@ The owner and withdrawal paths are pinned in `tests/fm-captain-hold-owner.test.s
 
 ### Reconcile coverage
 
-The reconcile path is pinned in `tests/fm-captain-hold-reconcile.test.sh`, apart from the one case below that names `tests/fm-captain-hold-keyed-answers.test.sh`:
+The reconcile path is pinned in [`tests/fm-hold-ledger.test.sh`](../tests/fm-hold-ledger.test.sh):
 
 - A reconcile answer arriving through the keyed-answer intake is refused, in the default automatic-resolution mode and in the `release` mode a captain-gated work card declares.
   It leaves both tasks held with no resolution record or request.
@@ -830,7 +828,7 @@ The captured-source coverage proves:
 
 - Lavish deduplicates each card before separating versioned structured selections from notes.
 - Bare and annotated Reconcile choices never reach keyed answers.
-- `test_unversioned_deck_shapes_with_extra_fields_still_route`, in `tests/fm-captain-hold-keyed-answers.test.sh`, covers legacy notes, bookkeeping fields, and the `choice` alias through the shared intake.
+- `tests/fm-hold-ledger.test.sh` covers legacy notes, bookkeeping fields, and the `choice` alias through the shared intake.
 - `test_legacy_reconcile_replaces_previous_choices` covers both legacy answer field names and Reconcile spellings, mixed formats, and reversed row order.
 - Mixed repeated selections preserve every other card's final value.
 - The generic runner creates a request only through a verified bound source.
@@ -872,7 +870,7 @@ Projection regressions live in two suites:
 The exact commands and their summarized outputs are recorded in the shipping PR's evidence.
 To refresh this record, run:
 
-- The captain-hold suites above (`tests/fm-captain-hold-*.test.sh`), `tests/fm-classify-decision-key.test.sh`, `tests/fm-fleet-snapshot-view.test.sh`, and `tests/fm-bearings-snapshot.test.sh`.
+- [`tests/fm-hold-ledger.test.sh`](../tests/fm-hold-ledger.test.sh), [`tests/fm-captain-hold-e2e.test.sh`](../tests/fm-captain-hold-e2e.test.sh), `tests/fm-classify-decision-key.test.sh`, `tests/fm-fleet-snapshot-view.test.sh`, and `tests/fm-bearings-snapshot.test.sh`.
 - `tests/fm-send-resolve-key.test.sh`, `tests/fm-bearings-board.test.sh`, and `tests/fm-procevent.test.sh`.
 - `bin/fm-lint.sh`.
 

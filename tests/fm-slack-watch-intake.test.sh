@@ -683,11 +683,12 @@ assert_contains "$(cat "$TMP/unbind.out")" 'unbound: slack-dm' "INTAKE-6 [unbind
 # it is printed at 60 virtual seconds, exactly once, and the wait goes on past ten virtual minutes while the delivery really holds the binding
 # for a few seconds. The delivery is a real process.
 REAL_PERL=$(command -v perl)
+REAL_PYTHON=$(command -v python3)
 unbind_under_the_clock() {  # <captain script>: sets slow_alarm_lines, slow_alarm_vt, slow_end_vt, slow_mid, slow_rc
   intake_home
   holder 4
   rm -f "$TMP/clock.log"
-  PATH="$FIX/fake-clock:$PATH" FM_REAL_PERL="$REAL_PERL" FM_FAKE_CLOCK_LOG="$TMP/clock.log" "$1" unbind slack-dm > "$TMP/unbind.out" 2> "$TMP/unbind.err" &
+  PATH="$FIX/fake-clock:$PATH" FM_REAL_PERL="$REAL_PERL" FM_REAL_PYTHON="$REAL_PYTHON" FM_FAKE_CLOCK_LOG="$TMP/clock.log" "$1" unbind slack-dm > "$TMP/unbind.out" 2> "$TMP/unbind.err" &
   unbind_pid=$!
   sleep 1.5
   slow_mid=gone
@@ -717,18 +718,15 @@ assert_contains "$(cat "$TMP/unbind.out")" 'unbound: slack-dm' "INTAKE-6 [unbind
 MUTANT_BIN="$TMP/bin-mutant"
 mutant_captain() {  # <label> <sed expression>: a copy of the script with one change; prints its path
   rm -rf "$MUTANT_BIN"; cp -R "$ROOT/bin" "$MUTANT_BIN"
-  sed -e "$2" "$ROOT/bin/fm-captain-hold.sh" > "$MUTANT_BIN/fm-captain-hold.sh"
-  cmp -s "$ROOT/bin/fm-captain-hold.sh" "$MUTANT_BIN/fm-captain-hold.sh" && fail "INTAKE-6 [unbind calibration] the change of the mutant '$1' did not apply"
+  sed -e "$2" "$ROOT/bin/fm_hold_ledger.py" > "$MUTANT_BIN/fm_hold_ledger.py"
+  cmp -s "$ROOT/bin/fm_hold_ledger.py" "$MUTANT_BIN/fm_hold_ledger.py" && fail "INTAKE-6 [unbind calibration] the change of the mutant '$1' did not apply"
   printf '%s\n' "$MUTANT_BIN/fm-captain-hold.sh"
 }
-# shellcheck disable=SC2016 # the sed expressions are literal: the dollar signs belong to the perl source that is changed
-unbind_under_the_clock "$(mutant_captain 'alarm after 6 seconds' 's/my \$alarm_after = 60;/my $alarm_after = 6;/')"
+unbind_under_the_clock "$(mutant_captain 'alarm after 6 seconds' 's/_UNBIND_SLOW_ALARM_SECS = 60/_UNBIND_SLOW_ALARM_SECS = 6/')"
 within "$slow_alarm_vt" 59.9 60.1 && fail "INTAKE-6 [unbind calibration] an alarm after 6 seconds was not exposed (alarm at ${slow_alarm_vt} virtual seconds)"
-# shellcheck disable=SC2016 # the sed expressions are literal: the dollar signs belong to the perl source that is changed
-unbind_under_the_clock "$(mutant_captain 'alarm after 600 seconds' 's/my \$alarm_after = 60;/my $alarm_after = 600;/')"
+unbind_under_the_clock "$(mutant_captain 'alarm after 600 seconds' 's/_UNBIND_SLOW_ALARM_SECS = 60/_UNBIND_SLOW_ALARM_SECS = 600/')"
 within "$slow_alarm_vt" 59.9 60.1 && fail "INTAKE-6 [unbind calibration] an alarm after 600 seconds was not exposed (alarm at ${slow_alarm_vt} virtual seconds)"
-# shellcheck disable=SC2016 # the sed expressions are literal: the dollar signs belong to the perl source that is changed
-unbind_under_the_clock "$(mutant_captain 'gives up after 6000 tries' 's/\$tries++;/$tries++; last if $tries >= 6000;/')"
+unbind_under_the_clock "$(mutant_captain 'gives up after 6000 tries' '/def manage_source_binding/,/unlink/ s/while True:/for _attempt in range(6000):/')"
 [ "$slow_mid" = gone ] || fail "INTAKE-6 [unbind calibration] an unbind that gives up after ten virtual minutes was not exposed (the binding stayed while the delivery held it)"
 rm -rf "$MUTANT_BIN"
 # A state folder that cannot be examined is a refusal, not a success; the base refused it too.

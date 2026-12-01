@@ -16,11 +16,6 @@ tests/fm-bootstrap.test.sh	2015
 tests/fm-branch-supervision.test.sh	1632
 tests/fm-brief.test.sh	2116
 tests/fm-calm-pi-extension.test.sh	5023
-tests/fm-captain-hold-cleanup.test.sh	2144
-tests/fm-captain-hold-keyed-answers.test.sh	1032
-tests/fm-captain-hold-lifecycle.test.sh	2037
-tests/fm-captain-hold-reconcile.test.sh	1635
-tests/fm-captain-hold-sweep.test.sh	1123
 tests/fm-claude-stop-autoarm.test.sh	2459
 tests/fm-composer-lib.test.sh	2658
 tests/fm-contributions.test.sh	1605

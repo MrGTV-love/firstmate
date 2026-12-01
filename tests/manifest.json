@@ -606,76 +606,12 @@
       "portable_parallel_sublane": null,
       "extra_triggers": []
     },
-    "tests/fm-captain-hold-archive.test.sh": {
+    "tests/fm-captain-hold-e2e.test.sh": {
       "family": "pure-contract-unit",
-      "weight_ms": 316856,
-      "lint_weight_ms": 1324,
+      "weight_ms": 15000,
+      "lint_weight_ms": 500,
       "proven_isolated": true,
       "portable_parallel_sublane": 1,
-      "extra_triggers": []
-    },
-    "tests/fm-captain-hold-boundary.test.sh": {
-      "family": "unclassified",
-      "weight_ms": 59426,
-      "lint_weight_ms": null,
-      "proven_isolated": false,
-      "portable_parallel_sublane": null,
-      "extra_triggers": []
-    },
-    "tests/fm-captain-hold-cleanup.test.sh": {
-      "family": "pure-contract-unit",
-      "weight_ms": 496311,
-      "lint_weight_ms": 2765,
-      "proven_isolated": true,
-      "portable_parallel_sublane": 2,
-      "extra_triggers": []
-    },
-    "tests/fm-captain-hold-delay.test.sh": {
-      "family": "unclassified",
-      "weight_ms": 32024,
-      "lint_weight_ms": null,
-      "proven_isolated": false,
-      "portable_parallel_sublane": null,
-      "extra_triggers": []
-    },
-    "tests/fm-captain-hold-keyed-answers.test.sh": {
-      "family": "pure-contract-unit",
-      "weight_ms": 350046,
-      "lint_weight_ms": 1806,
-      "proven_isolated": true,
-      "portable_parallel_sublane": 2,
-      "extra_triggers": []
-    },
-    "tests/fm-captain-hold-lifecycle.test.sh": {
-      "family": "pure-contract-unit",
-      "weight_ms": 509030,
-      "lint_weight_ms": 2388,
-      "proven_isolated": true,
-      "portable_parallel_sublane": 1,
-      "extra_triggers": []
-    },
-    "tests/fm-captain-hold-owner.test.sh": {
-      "family": "unclassified",
-      "weight_ms": 149394,
-      "lint_weight_ms": null,
-      "proven_isolated": false,
-      "portable_parallel_sublane": null,
-      "extra_triggers": []
-    },
-    "tests/fm-captain-hold-reconcile.test.sh": {
-      "family": "pure-contract-unit",
-      "weight_ms": 446667,
-      "lint_weight_ms": 2543,
-      "proven_isolated": true,
-      "portable_parallel_sublane": 2,
-      "extra_triggers": []
-    },
-    "tests/fm-captain-hold-sweep.test.sh": {
-      "family": "pure-contract-unit",
-      "weight_ms": 494535,
-      "lint_weight_ms": 1481,
-      "proven_isolated": true,
-      "portable_parallel_sublane": 2,
       "extra_triggers": []
     },
     "tests/fm-check-unregister.test.sh": {
@@ -1589,6 +1525,16 @@
       "proven_isolated": false,
       "portable_parallel_sublane": null,
       "extra_triggers": []
+    },
+    "tests/fm-hold-ledger.test.sh": {
+      "family": "pure-contract-unit",
+      "weight_ms": 3000,
+      "lint_weight_ms": 200,
+      "proven_isolated": true,
+      "portable_parallel_sublane": 1,
+      "extra_triggers": [
+        "tests/fm_hold_ledger_test.py"
+      ]
     },
     "tests/fm-home-summary-refresh-ownership.test.sh": {
       "family": "unclassified",
@@ -4379,7 +4325,6 @@
     "bin/fm-herdr-ci-cleanup.sh": 168,
     "bin/fm-herdr-lab.sh": 570,
     "bin/fm-herdr-session-cleanup.sh": 11494,
-    "bin/fm-hold-reason-lib.sh": 116,
     "bin/fm-home-seed.sh": 11088,
     "bin/fm-home-summary-refresh.sh": 7933,
     "bin/fm-hook-host-lib.sh": 116,
@@ -4548,7 +4493,6 @@
     "bin/fm-x-reply.sh": 6178,
     "tests/cmux-test-safety.sh": 166,
     "tests/fixtures.sh": 768,
-    "tests/fm-captain-hold-lifecycle-helpers.sh": 438,
     "tests/fm-control-relaunch-helpers.sh": 1839,
     "tests/fm-lint-helpers.sh": 552,
     "tests/fm-pr-merge-helpers.sh": 240,
@@ -5897,7 +5841,7 @@
       ]
     },
     {
-      "glob": "bin/fm-hold-reason-lib.sh",
+      "glob": "bin/fm_hold_ledger.py",
       "action": "families",
       "targets": [
         "pure-contract-unit"

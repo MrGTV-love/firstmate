@@ -1648,7 +1648,7 @@
       "budget": 1,
       "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
       "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
-      "test": "tests/fm-captain-hold-lifecycle.test.sh",
+      "test": "tests/fm-captain-hold-e2e.test.sh",
       "tier": "C",
       "harm": "reversible",
       "proxy": false,
@@ -4925,10 +4925,10 @@
     {
       "id": "hold-origin-not-own-inventory",
       "version": "1",
-      "owner": "bin/fm-captain-hold.sh",
+      "owner": "bin/fm_hold_ledger.py",
       "invariant": "An investigation's origin task cannot stand in for its separate captain-call inventory.",
       "layer": "runtime-block",
-      "source": "the origin binding and resolved inventory ids, or the captured-source binding of reconciliation requests; existing decision points: site:bin/fm-captain-hold.sh:4a361588e5",
+      "source": "the origin binding and resolved inventory ids in bin/fm_hold_ledger.py, or the captured-source binding of reconciliation requests",
       "trigger": "refuses completing an origin task that lists itself (by key or resolved id) as its own captain-call inventory entry",
       "decision": "deny",
       "fail_direction": "closed",
@@ -4936,7 +4936,7 @@
       "budget": 1,
       "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
       "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
-      "test": "tests/fm-captain-hold-lifecycle.test.sh",
+      "test": "tests/fm-hold-ledger.test.sh",
       "tier": "C",
       "harm": "irreversible",
       "proxy": false,
@@ -4947,22 +4947,18 @@
       "status": "active",
       "sites": [
         {
-          "file": "bin/fm-captain-hold.sh",
-          "match": "[ \"$id\" != \"$origin_id\" ] || refuse_self_inventory \"$origin\" \"$entry\""
-        },
-        {
-          "file": "bin/fm-captain-hold.sh",
-          "match": "refuse_self_inventory \"$origin\" \"$entry\""
+          "file": "bin/fm_hold_ledger.py",
+          "match": "self._refuse_self_inventory(origin, entry_key, meta_txt=meta_txt)"
         }
       ]
     },
     {
       "id": "hold-reconcile-needs-bound-source",
       "version": "1",
-      "owner": "bin/fm-captain-hold.sh",
+      "owner": "bin/fm_hold_ledger.py",
       "invariant": "A reconciliation request derives from a bound captured source rather than an answer token.",
       "layer": "runtime-block",
-      "source": "the origin binding and resolved inventory ids, or the captured-source binding of reconciliation requests; existing decision points: site:bin/fm-captain-hold.sh:7fed66983f",
+      "source": "the origin binding and resolved inventory ids in bin/fm_hold_ledger.py, or the captured-source binding of reconciliation requests",
       "trigger": "refuses an answers row whose answer is the literal \"reconcile\"; reconcile requests must come through reconcile-requests with a bound captured source",
       "decision": "deny",
       "fail_direction": "closed",
@@ -4970,7 +4966,7 @@
       "budget": 1,
       "budget_reason": "One refused invocation before owner reconciliation; no per-family cross-invocation counter is currently implemented, so repeated invocations can refuse again. Do not turn that into an automatic retry loop.",
       "telemetry": "Not instrumented under this family id; existing refusal diagnostics remain in the caller output. This registration adds no event emitter to state/guard-events.jsonl.",
-      "test": "tests/fm-captain-hold-reconcile.test.sh",
+      "test": "tests/fm-hold-ledger.test.sh",
       "tier": "B",
       "harm": "reversible",
       "proxy": false,
@@ -4981,8 +4977,8 @@
       "status": "active",
       "sites": [
         {
-          "file": "bin/fm-captain-hold.sh",
-          "match": "printf 'refused: %s (reconcile requests require a bound captured source)\\n' \"$key\""
+          "file": "bin/fm_hold_ledger.py",
+          "match": "results.append({\"status\": \"refused\", \"key\": key, \"reason\": \"reconcile requests require a bound captured source\"})"
         }
       ]
     },
@@ -7302,20 +7298,21 @@
       "telemetry": "state/guard-events.jsonl",
       "version": "1",
       "id": "captain-hold-withdraw-ruling",
-      "owner": "bin/fm-captain-hold.sh",
+      "owner": "bin/fm_hold_ledger.py",
       "sites": [
         {
-          "file": "bin/fm-captain-hold.sh",
-          "match": "refusing to withdraw $id"
+          "file": "bin/fm_hold_ledger.py",
+          "match": "refusing to withdraw {task_id}",
+          "count": 4
         }
       ],
       "invariant": "a captain hold is withdrawn as moot only under a recorded captain ruling that names it and was recorded after the hold was set",
       "layer": "runtime-block",
-      "source": "the ruling task's closed captain answer record, its title, hold reason and answer text, its Resolved at stamp, and the withdrawn task's Captain hold set stamp",
+      "source": "the ruling task's closed captain answer record in data/hold-ledger.json (or legacy fallback), its title, hold reason and answer text, its resolved_at stamp, and the withdrawn task's hold_set stamp",
       "trigger": "bin/fm-captain-hold.sh withdraw names a ruling that is not a closed captain call carrying the captain's words, does not name the task, or was recorded before the hold was set, or the task carries no hold-set stamp",
       "remedy": "bin/fm-captain-hold.sh withdraw <task> --evidence-file <file> --ruling <captain-ruling-task> naming a captain ruling that names the task and postdates the hold, or bin/fm-captain-hold.sh answer <task> --decision-file <captain-answer-file> --release with the captain's own words",
       "budget": 1,
-      "test": "tests/fm-captain-hold-owner.test.sh",
+      "test": "tests/fm-hold-ledger.test.sh",
       "tier": "C",
       "harm": "reversible",
       "remedy_verified": "fixture",
@@ -7563,16 +7560,16 @@
       "telemetry": "state/guard-events.jsonl",
       "version": "1",
       "id": "slack-dm-unbind-refuses-an-unreadable-folder",
-      "owner": "bin/fm-captain-hold.sh",
+      "owner": "bin/fm_hold_ledger.py",
       "sites": [
         {
-          "file": "bin/fm-captain-hold.sh",
+          "file": "bin/fm_hold_ledger.py",
           "match": "cannot examine the decision binding folder:"
         }
       ],
       "invariant": "fm-captain-hold.sh unbind exits 0 only when the binding is gone: on a binding folder that exists and cannot be examined or opened it exits non-zero and removes nothing; a Slack delivery under way is waited for with no time limit",
       "layer": "runtime-block",
-      "source": "the exclusive lock on state/decision-bindings and the binding record, read by command_unbind in bin/fm-captain-hold.sh",
+      "source": "the exclusive lock on state/decision-bindings and the binding record, read by HoldLedger.manage_source_binding in bin/fm_hold_ledger.py",
       "trigger": "bin/fm-captain-hold.sh unbind <source> runs while state/decision-bindings exists and cannot be examined or opened",
       "remedy": "restore access to the state/decision-bindings folder and run the unbind again",
       "budget": 1,

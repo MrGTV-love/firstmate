@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Fixture only: runs the real python3 (FM_REAL_PYTHON) with fake_clock loaded.
+self_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+real_py=${FM_REAL_PYTHON:?FM_REAL_PYTHON names the real python3}
+filtered=()
+for arg in "$@"; do
+  [ "$arg" = -I ] && continue
+  filtered+=("$arg")
+done
+set -- "${filtered[@]}"
+exec "$real_py" -c '
+import os, runpy, sys
+sys.path.insert(0, sys.argv[1])
+import fake_clock  # noqa: F401
+target = sys.argv[2]
+sys.argv = sys.argv[2:]
+sys.path[0] = os.path.dirname(os.path.abspath(target))
+runpy.run_path(target, run_name="__main__")
+' "$self_dir" "$@"

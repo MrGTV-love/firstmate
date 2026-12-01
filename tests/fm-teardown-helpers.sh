@@ -3862,11 +3862,12 @@ run_captain_hold() {  # <case> <arg>...
     FM_CONFIG_OVERRIDE="$case_dir/config" PATH="$case_dir/fakebin:$PATH" "$ROOT/bin/fm-captain-hold.sh" "$@"
 }
 
-# The held backlog with every hold reason decoded, for assertions on what the
-# captain is asked.
+# The held backlog with typed ledger hold details followed by raw markdown backlog,
+# for assertions on what the captain is asked.
 decoded_backlog() {  # <case>
-  # shellcheck disable=SC2016 # Inner bash expands $1.
-  bash -c '. "$1"; fm_hold_reason_decode_stream markdown' _ "$ROOT/bin/fm-hold-reason-lib.sh" < "$1/data/backlog.md"
+  FM_HOME="$1/home" FM_STATE_OVERRIDE="$1/state" FM_DATA_OVERRIDE="$1/data" \
+    FM_CONFIG_OVERRIDE="$1/config" "$ROOT/bin/fm-captain-hold.sh" query --view holds 2>/dev/null || true
+  cat "$1/data/backlog.md"
 }
 
 # kept_assert_lacks <text> <file> <message>: <file> is a readable regular file that does not

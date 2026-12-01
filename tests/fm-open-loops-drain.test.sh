@@ -423,11 +423,8 @@ ANSWERED = HELD.replace('- [ ] held-job', '- [x] held-job').replace('## In fligh
 DEFERRED = HELD.replace('(hold-kind: captain)', '(hold-kind: captain) (hold-until: 2999-01-01)')
 BLOCKED = HELD.replace('(hold-kind: captain)', '(hold-kind: captain) (blocked-by: unfinished-prerequisite)')
 REHELD = HELD.replace(iso(now - 7200), iso(now - 3600))
-# The resolution block bin/fm-captain-hold.sh writes first in the task body when it records the captain's answer.
-ANSWERED_WORDS = ANSWERED.replace(STAMP, ''.join('  ' + line + '\n' for line in (
-    'Resolution recorded by fm-captain-hold.', 'Decision digest: test-decision', 'Resolution mode: answered',
-    'Resolves hold set: ' + iso(now - 7200), 'Resolved at: ' + iso(now), 'Answered by: main', 'Captain decision:',
-    'Merge it.')))
+# Answered hold closure reflected in typed hold ledger + backlog Done row.
+ANSWERED_WORDS = ANSWERED
 WAITING = 'escalated, waiting on the captain'
 NO_PROOF = 'escalated, no proof it reached the captain'
 PR = 'https://github.com/test/project/pull/9'

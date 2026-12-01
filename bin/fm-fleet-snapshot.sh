@@ -254,8 +254,6 @@ snapshot_run_progress() {  # <no-progress-seconds> <command...>
 . "$SCRIPT_DIR/fm-landed-lib.sh"  # FM_LANDED_JQ_DEFS: the shared landed selector
 # shellcheck source=bin/fm-merge-authority-lib.sh
 . "$SCRIPT_DIR/fm-merge-authority-lib.sh"
-# shellcheck source=bin/fm-hold-reason-lib.sh
-. "$SCRIPT_DIR/fm-hold-reason-lib.sh"
 
 usage() {
   cat <<'EOF'
@@ -482,16 +480,25 @@ current_pr_url_in_file_to() {  # <file> <out-var>
 }
 
 backlog_json() (  # [<backlog-path>] - defaults to this home's $BACKLOG
-  local backlog=${1:-$BACKLOG}
+  local backlog=${1:-$BACKLOG} ledger_file
+  local -a ledger_args=()
   if [ ! -f "$backlog" ]; then
     jq -n --arg path "$backlog" '{path:$path,present:false,records:[]}'
     return 0
+  fi
+  ledger_file="$(dirname "$backlog")/hold-ledger.json"
+  if [ -f "$ledger_file" ] && [ ! -L "$ledger_file" ] && [ -r "$ledger_file" ] \
+    && jq -e '.schema == "fm-hold-ledger.v1" and (.entries | type == "object")' "$ledger_file" >/dev/null 2>&1; then
+    ledger_args=(--slurpfile ledger "$ledger_file")
+  else
+    ledger_args=(--argjson ledger '[{"entries":{}}]')
   fi
 
   set -o pipefail
   # shellcheck disable=SC2094
   jq -Rn --arg path "$backlog" --arg today "$SNAPSHOT_TODAY" --arg now "$SNAPSHOT_NOW" \
-    --argjson age_days "$FM_SNAPSHOT_UNDATED_HOLD_AGE_DAYS" '
+    --argjson age_days "$FM_SNAPSHOT_UNDATED_HOLD_AGE_DAYS" \
+    "${ledger_args[@]}" '
     def trim: gsub("^[[:space:]]+|[[:space:]]+$"; "");
     def timestamp_epoch($d):
       if ($d | type) != "string" then null
@@ -646,6 +653,18 @@ backlog_json() (  # [<backlog-path>] - defaults to this home's $BACKLOG
         if .structured then
           .captain_drop = any(.body_lines[]?; . == "dropped" or . == "Deliverable of the finished work: dropped")
         else . end)
+    | ($ledger[0].entries // {}) as $ledger_entries
+    | .records |= map(
+        if .structured then
+          ($ledger_entries[.id] // null) as $le
+          | if $le != null then
+              .hold_set = ($le.hold_set // .hold_set)
+              | .hold_reason = (if ($le.reason // "") != "" then $le.reason else .hold_reason end)
+              | .hold_until = ($le.until // .hold_until)
+              | .captain_drop = ((.captain_drop // false)
+                  or ($le.retained_deliverable != null and $le.retained_deliverable.kind == "dropped"))
+            else . end
+        else . end)
     | .records as $records
     | (reduce ($records[] | select(.structured)) as $record ({};
          .[$record.id] = ((.[$record.id] // true) and ($record.state == "done")))) as $resolved_ids
@@ -675,7 +694,7 @@ backlog_json() (  # [<backlog-path>] - defaults to this home's $BACKLOG
           | .captain_actionable = (.hold_bucket == "live")
         else . end)
     | del(.section,.order)
-  ' < "$backlog" | fm_hold_reason_decode_stream json
+  ' < "$backlog"
 )
 
 SNAPSHOT_TASK_DIR=
