@@ -128,7 +128,7 @@ def source():
       23:(0,"fixture-noncaller",["/fixture/other","gh-axi"]),
       10:(9,"fixture-parent",["python3","/fixture/parent.py","fixture-secret"]),
       9:(10,"fixture-grandparent",["/bin/sh","/fixture/root.sh"])}
-owner["run"](owner["private_root"](),duration=0.8,process_source=source)
+owner["run"](owner["private_root"](),duration=4*owner["PROCESS_INTERVAL"],process_source=source)
 ''')
         reply = subprocess.run([sys.executable, str(launcher), str(OWNER)], env=self.env, capture_output=True, text=True)
         self.assertEqual(reply.returncode, 0, reply.stderr)
@@ -627,7 +627,8 @@ printf 'api_response:\\n  body: used=23 reset=1794000000 limit=5000 remaining=49
 
     def test_malformed_quota_is_unavailable_not_zero(self):
         self.tool("gh-axi", "printf 'api_response:\\n  body: used=null reset=null limit=5000 remaining=0\\n'\n")
-        self.cli("run", "--duration", "0.8")
+        # The owner reads a finished request at its next scan tick, so the window spans two.
+        self.cli("run", "--duration", "2.5")
         row = self.records("quota")[0]
         self.assertEqual(row["status"], "unavailable")
         self.assertEqual(row["graphql"], {})

@@ -41,7 +41,7 @@ Limit: a SIGKILL of the owner while a gh-axi quota child hangs can leave that ch
 The owner inherits PATH: a gh-axi it cannot launch records unavailable with
 reason=command_unavailable on each tick, which fails neither start nor the owner.
 
-Process source: one LC_ALL=C ps table every 0.2 seconds in the root home's
+Process source: one LC_ALL=C ps table every second in the root home's
 watcher context, not a confined worker. Each scan runs off the owner's loop and scans
 never overlap, so a slow or hung ps delays neither the quota stream nor stop. A ps
 with no output or CPU progress for the same interval is killed and counts as a
@@ -118,7 +118,13 @@ import time
 import uuid
 
 QUOTA_INTERVAL = 15.0
-PROCESS_INTERVAL = 0.2
+# Pace of the process-table scan; it stops no work. One scan of a 1148-process
+# table cost 0.066 s of CPU (user 0.022, sys 0.044; mean of 10), so five a second
+# held a third of a core for each owner on the host. One a second holds about 7%.
+# The price is capture: a gh or gh-axi caller that lives for less than the pace
+# and falls between two scans leaves no process row.
+# measured: value=1.0 date=2026-12-01 host=Mac-Studio.local margin=15
+PROCESS_INTERVAL = 1.0
 RETENTION = 48 * 60 * 60
 APPLICATION_ID = 0x464D4748
 LOG_LIMIT = 64 * 1024
