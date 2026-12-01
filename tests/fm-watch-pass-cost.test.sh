@@ -158,8 +158,12 @@ fi
 exec "$FM_HOME/fakebin/tmux" "$@"
 SH
   chmod +x "$dir/control/tmux"
-  # The held owner lock. The holder ends when the case directory is removed or
-  # when the test process ($$, also inside a command substitution) is gone.
+  # The held owner lock. The holder gives it up only when the lock file is gone,
+  # which is when the case directory is removed, and for no other reason: while
+  # the file exists a watcher of this fixture may still run, and a watcher that
+  # found the lock free would start a real accounting owner. A test killed
+  # before its cleanup therefore leaves this one sleeping process behind until
+  # its temporary directory is removed.
   mkdir -m 700 "$state/github-accounting"
   (umask 077; printf '{"state": "running"}\n' > "$state/github-accounting/owner.lock")
   python3 -c '
@@ -167,17 +171,9 @@ import fcntl, os, sys, time
 lock = open(sys.argv[1], "r+")
 fcntl.flock(lock, fcntl.LOCK_EX)
 open(sys.argv[1] + ".held", "w").close()
-def owner_alive():
-    try:
-        os.kill(int(sys.argv[2]), 0)
-    except ProcessLookupError:
-        return False
-    except OSError:
-        return True
-    return True
-while os.path.exists(sys.argv[1]) and owner_alive():
+while os.path.exists(sys.argv[1]):
     time.sleep(0.5)
-' "$state/github-accounting/owner.lock" "$$" </dev/null >/dev/null 2>&1 &
+' "$state/github-accounting/owner.lock" </dev/null >/dev/null 2>&1 &
   while [ ! -e "$state/github-accounting/owner.lock.held" ]; do
     i=$((i + 1))
     [ "$i" -le 3000 ] || fail "the fixture could not hold the accounting owner lock"
