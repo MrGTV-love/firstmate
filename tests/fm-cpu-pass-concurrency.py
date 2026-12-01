@@ -191,6 +191,7 @@ def locked(path):
         os.close(fd)
 peak_total, peak_group, peak_held, samples, gaps, labels, sighted = 0, {}, 0, 0, [], set(), set()
 started = time.monotonic()
+open(os.path.splitext(stop)[0] + '.ready', 'w').close()
 observations = []
 while not os.path.exists(stop):
     last = time.monotonic()
@@ -300,10 +301,18 @@ class World:
 
     def sample_start(self, blind=0.0):
         stop = self.folder / 'sampler.stop'
+        ready = stop.with_suffix('.ready')
         stop.unlink(missing_ok=True)
+        ready.unlink(missing_ok=True)
         self.sampling = subprocess.Popen([python, str(sampler), str(self.alive), str(stop), str(self.folder / 'sampler.json'),
                                           str(self.pool), str(self.cores), str(blind)])
-        time.sleep(0.15)
+        deadline = time.monotonic() + 30
+        while not ready.exists():
+            if self.sampling.poll() is not None or time.monotonic() > deadline:
+                self.sampling.kill()
+                self.sampling.wait()
+                raise RuntimeError('the sampler was not ready to watch before the workers launch')
+            time.sleep(0.01)
 
     def sample_stop(self):
         stop = self.folder / 'sampler.stop'
@@ -349,12 +358,21 @@ def shortest_worker_lifetime_ms(world, stopped_at):
 
 
 def sampling_valid(case, seen, world, label):
-    """A sampler gap longer than the shortest recorded worker lifetime could hide a whole worker."""
+    """A sampler gap longer than the shortest recorded worker lifetime could hide a whole worker.
+
+    A shorter gap can still hide an overlap of two long workers, so SEEN's peaks are raised to the overlap the workers'
+    own records prove (logged_peaks): the caller's cap checks then judge the larger of the two counts.
+    """
     p99_ms, max_ms = seen['gap_p99_ms'], seen['gap_max_ms']
     shortest_ms = shortest_worker_lifetime_ms(world, seen['stopped_at'])
+    logged_total, logged_group = logged_peaks(starts(world), ends(world))
     case.measure(**{'sampler_gap_p99_max_ms[%s]' % label: '%d/%.3f' % (p99_ms, max_ms),
-                    'shortest_worker_lifetime_ms[%s]' % label: None if shortest_ms is None else round(shortest_ms, 3)})
+                    'shortest_worker_lifetime_ms[%s]' % label: None if shortest_ms is None else round(shortest_ms, 3),
+                    'sampled/logged_max_workers[%s]' % label: '%d/%d' % (seen['peak_total'], logged_total)})
     case.check(seen['peak_total'] > 0, '%s: the sampler never saw a worker, so a cap that held proves nothing' % label)
+    seen['peak_total'] = max(seen['peak_total'], logged_total)
+    for group, peak in logged_group.items():
+        seen['peak_group'][group] = max(seen['peak_group'].get(group, 0), peak)
     if shortest_ms is None:
         case.check(False, '%s: no worker recorded its start, so the sampler gap cannot be validated' % label)
     else:
@@ -1248,22 +1266,25 @@ def case_sampler_control():
     case = Case('validator controls', 'sampling_valid checks sightings and worker lifetimes; H3abc checks missed workers and logged overlaps')
     # Each (start, end) pair defines a worker lifetime in wall-clock seconds. None means no end record by stopped_at.
     fixtures = (
-        # Label, worker records, peak, p99 gap (ms), max gap (ms), expected rejection
-        ('blind', [(0, .350)], 0, 20, 30, 'the sampler never saw a worker'),
-        ('slow', [(0, .350)], 1, 400, 2500, 'the sampler skipped too long'),
-        ('short-worker', [(0, .350), (0, .090)], 1, 80, 120, 'the sampler skipped too long'),
-        ('sound', [(0, .350)], 1, 31, 44, None),
-        ('slow-but-valid', [(0, .350), (0, 1.0)], 2, 30, 80, None),
-        ('unfinished-at-bound', [(0, 1.5), (1.5, None)], 1, 30, 500, None),
-        ('unfinished-past-bound', [(0, 1.5), (1.5, None)], 1, 30, 501, 'the sampler skipped too long'),
-        ('no-lifetime-record', [], 1, 20, 30, 'no worker recorded its start'),
+        # Label, worker records, sampled peak, p99 gap (ms), max gap (ms), expected rejection, expected proven peak
+        ('blind', [(0, .350)], 0, 20, 30, 'the sampler never saw a worker', 1),
+        ('slow', [(0, .350)], 1, 400, 2500, 'the sampler skipped too long', 1),
+        ('short-worker', [(0, .350), (0, .090)], 1, 80, 120, 'the sampler skipped too long', 2),
+        ('sound', [(0, .350)], 1, 31, 44, None, 1),
+        ('slow-but-valid', [(0, .350), (0, 1.0)], 2, 30, 80, None, 2),
+        ('unfinished-at-bound', [(0, 1.5), (1.5, None)], 1, 30, 500, None, 1),
+        ('unfinished-past-bound', [(0, 1.5), (1.5, None)], 1, 30, 501, 'the sampler skipped too long', 1),
+        ('no-lifetime-record', [], 1, 20, 30, 'no worker recorded its start', 1),
+        ('overlap-in-gap', [(0, 1.2), (1.1, 2.3)], 1, 30, 200, None, 2),
     )
-    for label, records, peak, p99_ms, max_ms, rejection in fixtures:
+    for label, records, peak, p99_ms, max_ms, rejection, proven in fixtures:
         world = World('sampler-control-' + label)
         (world.alive / 'starts.log').write_text(''.join('worker %d %f\n' % (pid, start) for pid, (start, _) in enumerate(records, 1)))
         (world.alive / 'ends.log').write_text(''.join('worker %d %f\n' % (pid, end) for pid, (_, end) in enumerate(records, 1) if end is not None))
         verdict = Case('x', 'x')
-        sampling_valid(verdict, dict(peak_total=peak, gap_p99_ms=p99_ms, gap_max_ms=max_ms, stopped_at=2.0), world, label)
+        seen = dict(peak_total=peak, peak_group={}, gap_p99_ms=p99_ms, gap_max_ms=max_ms, stopped_at=2.0)
+        sampling_valid(verdict, seen, world, label)
+        case.check(seen['peak_total'] == proven, '%s: the proven worker peak was %d, expected %d' % (label, seen['peak_total'], proven))
         case.measure(**verdict.measures, **{label: verdict.violations or 'accepted'})
         expected = [] if rejection is None else [label + ': ' + rejection]
         case.check(len(verdict.violations) == len(expected) and all(actual.startswith(prefix) for actual, prefix in zip(verdict.violations, expected)),
