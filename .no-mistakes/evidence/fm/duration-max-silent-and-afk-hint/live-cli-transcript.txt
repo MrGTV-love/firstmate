@@ -1,0 +1,87 @@
+===== S1: --max-silent-seconds 2 on a silent CPU-trickling child
+calibration: "0 of 5 samples for live.silent on Mac-Studio.local"
+fallback: "no destructive deadline; collect samples"
+progress: "live.silent elapsed=0.0s output_bytes=0 tree_cpu=0.00s"
+max_silent: "fm-duration: command produced no output for 2s (--max-silent-seconds=2) for live.silent; stopping; snapshot=/private/tmp/fm-ms-live.FAlY/command-duration-trips/live.silent.20261201T082201.25453.txt"
+rc=124 elapsed=2.26
+child 25453 gone
+snapshot=/private/tmp/fm-ms-live.FAlY/command-duration-trips/live.silent.20261201T082201.25453.txt
+--- snapshot head
+key: live.silent
+rule: max_silent
+elapsed_secs: 2.0
+idle_secs: 1.9
+silent_secs: 2.0
+output_bytes: 0
+tree_cpu_secs: 0.04
+cpu_gain_in_window_secs: 0.28
+idle_cpu_floor: 0.5s per 60s
+telemetry: sampled
+max_silent_secs: 2
+leader_pid: 25453
+columns: pid ppid stat cpu elapsed comm
+25453 25198 S 0:00.57 00:02 python3.13
+--- ledger rows for live.silent
+{"host":"Mac-Studio.local","repo":"work","key":"live.silent","duration_ms":2071,"exit":124,"recorded_at":"2026-12-01T14:22:01.450249+00:00","load_start":41.4814453125,"load_end":43.76513671875,"cpus":18,"sample_id":"eb3ea134-5d73-4fc6-b6b9-3a0dcbc5d66d","calibration":true,"timed_out":true}
+{"host":"Mac-Studio.local","repo":"work","key":"live.silent","event":"timeout","duration_ms":2071,"event_id":"eb3ea134-5d73-4fc6-b6b9-3a0dcbc5d66d","recorded_at":"2026-12-01T14:22:01.462169+00:00"}
+===== S2: FM_DURATION_MAX_SILENT_SECS=1.5 env fallback
+calibration: "0 of 5 samples for live.envsilent on Mac-Studio.local"
+fallback: "no destructive deadline; collect samples"
+progress: "live.envsilent elapsed=0.0s output_bytes=0 tree_cpu=0.00s"
+max_silent: "fm-duration: command produced no output for 2s (--max-silent-seconds=1.5) for live.envsilent; stopping; snapshot=/private/tmp/fm-ms-live.FAlY/command-duration-trips/live.envsilent.20261201T082203.31544.txt"
+rc=124 elapsed=1.75
+child 31544 gone
+===== S3: default (no flag, no env): silent 4s CPU-trickle child finishes normally
+calibration: "0 of 5 samples for live.default on Mac-Studio.local"
+fallback: "no destructive deadline; collect samples"
+progress: "live.default elapsed=1.0s output_bytes=0 tree_cpu=0.31s"
+done-default
+rc=0 elapsed=4.21
+===== S4: FM_DURATION_MAX_SILENT_SECS=0 means off: silent sleep 3 finishes
+calibration: "0 of 5 samples for live.envzero on Mac-Studio.local"
+fallback: "no destructive deadline; collect samples"
+progress: "live.envzero elapsed=1.0s output_bytes=0 tree_cpu=0.00s"
+done-zero
+rc=0
+===== S5: chatty child (stdout line every 0.5s for 5s) with --max-silent-seconds 1.5 is NOT stopped
+calibration: "0 of 5 samples for live.chatty on Mac-Studio.local"
+fallback: "no destructive deadline; collect samples"
+progress: "live.chatty elapsed=0.0s output_bytes=0 tree_cpu=0.00s"
+tick0
+tick1
+tick2
+tick3
+tick4
+tick5
+tick6
+tick7
+tick8
+tick9
+rc=0
+===== S6: keep-going ignores FM_DURATION_MAX_SILENT_SECS=1 (silent sleep 3 finishes)
+done-keep-going
+rc=0
+===== S7: stderr-only output resets silence (stderr line every 0.5s, max-silent 1.5)
+calibration: "0 of 5 samples for live.stderr on Mac-Studio.local"
+fallback: "no destructive deadline; collect samples"
+progress: "live.stderr elapsed=0.0s output_bytes=0 tree_cpu=0.00s"
+err0
+err1
+err2
+err3
+err4
+err5
+err6
+err7
+rc=0
+===== S8: downstream backpressure: child floods 800KB stdout into a reader that stalls 4s, max-silent 1
+calibration: "0 of 5 samples for live.backpressure on Mac-Studio.local"
+fallback: "no destructive deadline; collect samples"
+progress: "live.backpressure elapsed=0.0s output_bytes=0 tree_cpu=0.00s"
+flood-done
+reader-bytes=804000
+pipestatus=
+===== S9: bad flag value rejected
+error: "argument --max-silent-seconds: must be finite and nonnegative"
+help: "python3 bin/fm-duration.py --help"
+rc=2

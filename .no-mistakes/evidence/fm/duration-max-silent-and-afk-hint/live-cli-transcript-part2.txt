@@ -1,0 +1,22 @@
+===== S8 (bash): child floods 800KB stdout into a reader that stalls 4s, --max-silent-seconds 1
+calibration: "1 of 5 samples for live.backpressure on Mac-Studio.local"
+fallback: "no destructive deadline; collect samples"
+progress: "live.backpressure elapsed=0.0s output_bytes=0 tree_cpu=0.00s"
+flood-done
+reader-bytes=804000
+pipestatus=0 0 elapsed=4.07
+===== S10: SIGTERM-ignoring silent spinner, --max-silent-seconds 1, FM_DURATION_ABSOLUTE_SECS=6 bounds SIGKILL
+calibration: "0 of 5 samples for live.ignterm on Mac-Studio.local"
+fallback: "no destructive deadline; collect samples"
+progress: "live.ignterm elapsed=0.0s output_bytes=0 tree_cpu=0.00s"
+max_silent: "fm-duration: command produced no output for 1s (--max-silent-seconds=1) for live.ignterm; stopping; snapshot=/private/tmp/fm-ms-live.FAlY/command-duration-trips/live.ignterm.20261201T082251.66292.txt"
+rc=124 elapsed=7.25
+child 66292 gone
+===== S11: sink isolation: silent child whose grandchild (sleep 30) holds stdout; downstream cat must get EOF soon after stop
+start
+pipestatus=124 0 elapsed=1.25
+calibration: "0 of 5 samples for live.sink on Mac-Studio.local"
+fallback: "no destructive deadline; collect samples"
+progress: "live.sink elapsed=0.0s output_bytes=0 tree_cpu=0.00s"
+max_silent: "fm-duration: command produced no output for 1s (--max-silent-seconds=1) for live.sink; stopping; snapshot=/private/tmp/fm-ms-live.FAlY/command-duration-trips/live.sink.20261201T082259.86526.txt"
+child 86546 gone

@@ -1,0 +1,1 @@
+ok - fm-duration run --max-silent-seconds relay handles backpressure, regular-file sinks, sink errors, and post-exit SIGTERM

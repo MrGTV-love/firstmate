@@ -1,0 +1,14 @@
+key: live.silent
+rule: max_silent
+elapsed_secs: 2.0
+idle_secs: 1.9
+silent_secs: 2.0
+output_bytes: 0
+tree_cpu_secs: 0.04
+cpu_gain_in_window_secs: 0.28
+idle_cpu_floor: 0.5s per 60s
+telemetry: sampled
+max_silent_secs: 2
+leader_pid: 25453
+columns: pid ppid stat cpu elapsed comm
+25453 25198 S 0:00.57 00:02 python3.13
