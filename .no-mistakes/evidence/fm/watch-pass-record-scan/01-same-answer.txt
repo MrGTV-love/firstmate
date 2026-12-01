@@ -1,0 +1,44 @@
+== locale C, /bin/bash 3.2.57(1)-release
+old rc=0
+new rc=0
+IDENTICAL old vs new
+-- new scan answers:
+[sess:fm-a] -> a.meta rc=0
+[term-b] -> b.meta rc=0
+[sess:fm-two] -> c1.meta rc=0
+[old] ->  rc=1
+[sess:fm-dup] -> d.meta rc=0
+[sess:fm-nonl] -> e.meta rc=0
+[a=b c*[x]%s\n] -> f.meta rc=0
+[sess:fm-prefix] ->  rc=1
+[] ->  rc=1
+[sess:fm-space] ->  rc=1
+[  sess:fm-space ] ->  rc=1
+[sess:fm-none] ->  rc=1
+[*] ->  rc=1
+[sess:fm-*] ->  rc=1
+-- empty state dir:
+[sess:fm-a] ->  rc=1
+[] ->  rc=1
+== locale en_US.UTF-8, /bin/bash 3.2.57(1)-release
+old rc=0
+new rc=0
+IDENTICAL old vs new
+-- new scan answers:
+[sess:fm-a] -> a.meta rc=0
+[term-b] -> b.meta rc=0
+[sess:fm-two] -> c1.meta rc=0
+[old] ->  rc=1
+[sess:fm-dup] -> d.meta rc=0
+[sess:fm-nonl] -> e.meta rc=0
+[a=b c*[x]%s\n] -> f.meta rc=0
+[sess:fm-prefix] ->  rc=1
+[] ->  rc=1
+[sess:fm-space] ->  rc=1
+[  sess:fm-space ] ->  rc=1
+[sess:fm-none] ->  rc=1
+[*] ->  rc=1
+[sess:fm-*] ->  rc=1
+-- empty state dir:
+[sess:fm-a] ->  rc=1
+[] ->  rc=1

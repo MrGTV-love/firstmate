@@ -1,0 +1,14 @@
+### copy of the target tree with the OLD bin/fm-backend.sh: growth case
+588,591d587
+< # The scan reads each record with fm_meta_get_to, so it starts no process per
+< # record: the watcher resolves every recorded window on every pass, and two
+< # command substitutions per scanned record made that cost grow with the square
+< # of the record count.
+596,597c592,593
+<     fm_meta_get_to window "$meta" window
+<     fm_meta_get_to terminal "$meta" terminal
+---
+>     window=$(fm_meta_get "$meta" window)
+>     terminal=$(fm_meta_get "$meta" terminal)
+not ok - a quiet pass costs 1606 events with 10 task records, 4606 with 25 and 8957 with 40: the cost bends upward by 1351, more than 110, so some work is repeated for each record of each window
+exit=1

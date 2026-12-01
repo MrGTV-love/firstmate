@@ -1,0 +1,4 @@
+### target tree: growth case, Tue Dec  1 14:57:31 CST 2026
+ok - a quiet pass grows in step with its task records (1276 events with 10, 2656 with 25, 4037 with 40; bend 1, limit 110; the control pass bends 226)
+exit=0
+( FM_TEST_ONLY=test_pass_cost_grows_no_faster_than_the_task_count bash  2>&1;)  67.69s user 92.73s system 101% cpu 2:37.74 total

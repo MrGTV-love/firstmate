@@ -1,0 +1,21 @@
+### target tree: tests/fm-supervision-fork-budget.test.sh (whole file)
+ok - a 201-row run ledger is read in 4 subshells (bound 20)
+ok - the TOON field, sync-state and parked readers match the sed, grep and trim pipelines they replaced
+ok - the reported-state signature is byte-identical to the od pipeline for every file kind
+ok - a quiet scan of 12 status logs enters 17 subshells (bound 40)
+ok - lagging heartbeat markers add commands strong=1032 weak=60 shifted=1044 (bound 1800 each) and keep the scan at 17 subshells (bound 40)
+ok - a quiet heartbeat scan of 12 status logs starts no owned capture; one unread log starts one
+ok - the heartbeat marker path is byte-identical to the tr pipeline for every task id shape
+ok - listing 20 task windows enters 0 subshells (bound 4)
+ok - the window record scan answers byte for byte as the substitution scan did
+ok - looking up 20 windows enters 20 subshells (bound 24; the substitution scan entered 440)
+ok - five owner-watchdog ticks enter 55 subshells (bound 80)
+ok - the state-root checks work under a tab-and-newline IFS
+ok - a multi-line ps command column is trimmed line by line, exactly as sed did
+exit=0
+### copy with the OLD bin/fm-backend.sh: test_window_record_scan_answers_as_the_substitution_scan_did
+ok - the window record scan answers byte for byte as the substitution scan did
+exit=0
+### copy with the OLD bin/fm-backend.sh: test_window_record_scan_starts_no_process_per_record
+not ok - looking up 20 windows entered 440 subshells; the bound is 24, one per lookup (the substitution scan entered 440)
+exit=1

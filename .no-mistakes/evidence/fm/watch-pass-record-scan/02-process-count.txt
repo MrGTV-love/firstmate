@@ -1,0 +1,10 @@
+Subshell entries for one lookup per recorded window (records | old scan | new scan)
+10 | 130 | 20
+25 | 700 | 50
+40 | 1720 | 80
+
+How to read the table. The unit is subshell entries, not forks.
+Each column holds 2 entries per lookup that belong to the driver: one for its own w=$(printf ...) and one for the caller's meta=$(...) capture.
+Old scan adds 2 entries per scanned record: 2 x 55 = 110, 2 x 325 = 650, 2 x 820 = 1640.
+New scan adds 0 entries per scanned record.
+Old file: bin/fm-backend.sh at base 6b981106. New file: bin/fm-backend.sh at target 280371eab. Both run under /bin/bash 3.2.57.
