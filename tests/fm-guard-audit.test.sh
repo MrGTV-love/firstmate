@@ -266,6 +266,11 @@ assert audit.audit_guards(leg).ok
 
 (leg / "bin/gguard.sh").write_text("#!/usr/bin/env bash\n. bin/gguard-split.sh\n", encoding="utf-8")
 (leg / "bin/gguard-split.sh").write_text("if [ -n \"$bad\" ]; then\n  echo 'legacy exact prose refusal' >&2\nfi\n", encoding="utf-8")
+rep_unscoped = audit.audit_guards(leg)
+assert not rep_unscoped.ok and any(
+    f.rule == "E1" and f.subject_id == "gguard" and "matches no site" in f.message for f in rep_unscoped.findings
+), "a marker must not fall back into a file outside the guard's owner and emitters"
+edit_reg(leg, lambda r: r["guards"][0].update({"emitters": ["bin/gguard-split.sh"]}))
 rep_fb = audit.audit_guards(leg)
 assert rep_fb.ok and rep_fb.emissions_by_guard["gguard"][0].file == "bin/gguard-split.sh"
 
@@ -274,6 +279,66 @@ assert dry["guards_migrated"] == 1 and "sites" in json.loads((leg / "docs/guards
 applied = audit.tag_legacy_sites(leg, dry_run=False)
 assert applied == dry and "sites" not in json.loads((leg / "docs/guards/registry.json").read_text())["guards"][0]
 assert "# fm-guard: gguard" in (leg / "bin/gguard-split.sh").read_text() and audit.audit_guards(leg).ok
+
+stale = make_repo()
+edit_reg(stale, lambda r: r["guards"][0].update({"sites": [{"file": "bin/gguard.sh", "match": "deleted refusal prose"}]}))
+rep_stale_marker = audit.audit_guards(stale)
+assert not rep_stale_marker.ok and any(
+    f.rule == "E1" and "site marker 'deleted refusal prose' in bin/gguard.sh matches no site" in f.message for f in rep_stale_marker.findings
+), "a stale marker must fail E1 even when the guard emits semantically"
+
+emb = make_repo()
+node_host = (
+    "#!/usr/bin/env bash\n"
+    "node - \"$1\" <<'NODE'\n"
+    "const v = process.argv[2];\n"
+    "if (v === 'bad') {\n"
+    "  throw new Error(\n"
+    "    `legacy node refusal ${v}`);\n"
+    "}\n"
+    "NODE\n"
+)
+(emb / "bin/gguard.sh").write_text(node_host, encoding="utf-8")
+quoted_host = (
+    "#!/usr/bin/env bash\n"
+    "out=\"$(node - \"$1\" <<'NODE'\n"
+    "const q = `say \"hi`;\n"
+    "if (process.argv[2] === 'bad') {\n"
+    "  throw new Error(\n"
+    "    `legacy quoted refusal ${q}`);\n"
+    "}\n"
+    "NODE\n"
+    ")\"\n"
+    "printf '%s' \"$out\"\n"
+)
+(emb / "bin/gquoted.sh").write_text(quoted_host, encoding="utf-8")
+(emb / "tests/gquoted.test.sh").write_text("", encoding="utf-8")
+(emb / "bin/gjs.mjs").write_text(
+    "export const note = `first line\nlegacy template refusal\n`;\n", encoding="utf-8"
+)
+(emb / "bin/gtop.sh").write_text("#!/usr/bin/env bash\necho 'legacy top refusal' >&2\n", encoding="utf-8")
+(emb / "tests/gjs.test.sh").write_text("", encoding="utf-8")
+(emb / "tests/gtop.test.sh").write_text("", encoding="utf-8")
+gjs, gtop = base_guard("gjs"), base_guard("gtop")
+gjs["owner"] = "bin/gjs.mjs"
+gjs["remedy"] = "bin/gjs.mjs"
+for g, f, m in ((None, "bin/gguard.sh", "legacy node refusal"), (gjs, "bin/gjs.mjs", "legacy template refusal"), (gtop, "bin/gtop.sh", "legacy top refusal"), (base_guard("gquoted"), "bin/gquoted.sh", "legacy quoted refusal")):
+    if g is None:
+        edit_reg(emb, lambda r, f=f, m=m: r["guards"][0].update({"sites": [{"file": f, "match": m}]}))
+    else:
+        g["sites"] = [{"file": f, "match": m}]
+        edit_reg(emb, lambda r, g=g: r["guards"].append(g))
+assert audit.audit_guards(emb).ok
+embedded_mjs = (emb / "bin/gjs.mjs").read_text()
+assert audit.tag_legacy_sites(emb) == {"guards_migrated": 1, "tags_inserted": 1, "files_modified": 1}
+kept = {g["id"]: g for g in json.loads((emb / "docs/guards/registry.json").read_text())["guards"]}
+assert "sites" in kept["gguard"] and "sites" in kept["gjs"] and "sites" in kept["gquoted"] and "sites" not in kept["gtop"]
+assert (emb / "bin/gguard.sh").read_text() == node_host and (emb / "bin/gjs.mjs").read_text() == embedded_mjs
+assert (emb / "bin/gquoted.sh").read_text() == quoted_host
+for host in ("bin/gguard.sh", "bin/gquoted.sh"):
+    node_run = subprocess.run(["bash", str(emb / host), "ok"], capture_output=True, text=True)
+    assert node_run.returncode == 0, node_run.stderr
+assert audit.audit_guards(emb).ok
 
 # --- (4) W1 harness hook wiring & JSON-vs-JS boundary ---
 w1 = make_repo()
@@ -286,6 +351,14 @@ assert audit.audit_guards(w1).ok
 rep_w1 = audit.audit_guards(w1)
 assert not rep_w1.ok and rep_w1.wiring_missing_count == 1
 assert any(f.rule == "W1" and f.subject_id == "bin/wired.sh" and "registration=.claude/settings.json" in f.message for f in rep_w1.findings)
+
+w1_json = make_repo()
+(w1_json / ".claude/settings.json").write_text(
+    '{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"test -f \\"$CLAUDE_PROJECT_DIR\\"/bin/absent-config.json"}]}]}}',
+    encoding="utf-8",
+)
+rep_w1_json = audit.audit_guards(w1_json)
+assert rep_w1_json.ok and rep_w1_json.wiring_missing_count == 0 and rep_w1_json.wired_paths_count == 0
 
 # --- (5) X1 retired-guard resurrection and retirement_test path masking ---
 x1 = make_repo(git_init=True)
@@ -355,7 +428,53 @@ assert [(e["guard"], e["decision"], e["source_ok"], e["actor"]) for e in events]
     ("guard-lint-touched-registry", "deny", True, "gate"),
     ("guard-lint-touched-registry", "error", False, "gate"),
 ]
+
+unavailable = tmp / "not-a-directory"
+unavailable.write_text("", encoding="utf-8")
+os.environ["FM_GUARD_EVENT_LOG"] = str(unavailable / "events.jsonl")
+edit_reg(rat, lambda r: r["guards"][0].update({"fail_direction": "unspecified"}))
+(rat / "docs/guards/lint-allowlist.json").write_text('{"schema_version":2,"allowed":[]}\n', encoding="utf-8")
+assert audit.main(["--root", str(rat), "--mode", "new-or-touched", "--base", "HEAD"]) == 1, "an unavailable event log changed the touched refusal"
+edit_reg(rat, lambda r: r["guards"][0].update({"fail_direction": "closed"}))
+assert audit.main(["--root", str(rat), "--mode", "new-or-touched", "--base", "HEAD"]) == 0, "an unavailable event log changed the clean verdict"
+os.environ.pop("FM_GUARD_EVENT_LOG")
+os.environ.pop("FM_GUARD_LINT_EVENT_ACTOR")
 assert not Path(os.environ["FM_HOME"]).exists(), "missing FM_HOME must never be created"
+
+# --- (7) Registry load failures, sealed schema, touched duplicates/invariants, and usage errors ---
+no_reg = make_repo()
+(no_reg / "docs/guards/registry.json").unlink()
+assert audit.main(["--root", str(no_reg)]) == 1 and audit.audit_guards(no_reg).exit_code == 1
+(no_reg / "docs/guards/registry.json").write_text("{not json\n", encoding="utf-8")
+assert audit.main(["--root", str(no_reg)]) == 1 and audit.audit_guards(no_reg).exit_code == 1
+(no_reg / "docs/guards/registry.json").write_text('{"guards": {}}\n', encoding="utf-8")
+assert audit.main(["--root", str(no_reg)]) == 1
+
+sealed = make_repo(git_init=True)
+(sealed / "docs/guards/lint-allowlist.json").write_text('{"schema_version":1,"allowed":[]}\n', encoding="utf-8")
+rep_unseal = audit.audit_guards(sealed, mode="new-or-touched", base_ref="HEAD", emit_touched_telemetry=False)
+assert not rep_unseal.ok and any(f.rule == "S5" and f.subject_id == "allowlist" for f in rep_unseal.findings)
+
+touched_dup = make_repo(git_init=True)
+edit_reg(touched_dup, lambda r: r["guards"].append(copy.deepcopy(r["guards"][0])))
+rep_tdup = audit.audit_guards(touched_dup, mode="new-or-touched", base_ref="HEAD", emit_touched_telemetry=False)
+assert not rep_tdup.ok and any(f.rule == "R1" and f.subject_id == "gguard" and f.message == "duplicate guard id" for f in rep_tdup.findings)
+
+touched_inv = make_repo(git_init=True)
+(touched_inv / "bin/g2.sh").write_text("fm_refuse g2 'no'\n", encoding="utf-8")
+(touched_inv / "tests/g2.test.sh").write_text("", encoding="utf-8")
+g2_shared = base_guard("g2")
+g2_shared["invariant"] = "invariant for gguard"
+edit_reg(touched_inv, lambda r: r["guards"].append(g2_shared))
+rep_tinv = audit.audit_guards(touched_inv, mode="new-or-touched", base_ref="HEAD", emit_touched_telemetry=False)
+assert not rep_tinv.ok
+assert {(f.rule, f.subject_id, f.message) for f in rep_tinv.findings} == {("R1", "g2", "invariant shared with: gguard")}
+
+assert audit.audit_guards(clean, mode="bogus").exit_code == 2
+assert audit.main(["--root", str(clean), "--mode", "bogus"]) == 2
+assert audit.main(["--root", str(clean), "--no-such-flag"]) == 2
+assert audit.main(["--root", str(clean), "--dry-run"]) == 2
+assert audit.main(["--root", str(tmp / "no-such-root")]) == 2
 PY
 pass "In-process Python fm_refuse.py and fm_guard_audit.py R1-R9, E1/E2, W1, X1, S5, and telemetry contracts"
 

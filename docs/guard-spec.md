@@ -151,8 +151,8 @@ Runtime modules bind guard refusals to `docs/guards/registry.json` by stable sem
 - Source-level semantic tags: `# fm-guard: <guard_id>[, <guard_id>...]` or `// fm-guard: <guard_id>[, <guard_id>...]` for exact-stderr-pinned legacy lines and declarative YAML configurations.
 
 Uppercase pilot friction-ledger family identifiers (`FM-[A-Z0-9-]+`) remain excluded from lowercase-kebab registry ID checks (`^[a-z0-9][a-z0-9-]*$`).
-During phased migration, a guard without a semantic token may still carry `sites` selectors (`{file, match, within?}`) in `docs/guards/registry.json`, with no per-file `count` or hash `key` pins; `bin/fm_guard_audit.py` checks `file` first and falls back across scanned runtime files when a monolith is split.
-`bin/fm_guard_audit.py --auto-tag-sites` deterministically inserts inline semantic tags at legacy sites and removes migrated `sites` blocks.
+During phased migration, a guard without a semantic token may still carry `sites` selectors (`{file, match, within?}`) in `docs/guards/registry.json`, with no per-file `count` or hash `key` pins; `bin/fm_guard_audit.py` checks `file` first and falls back only to the guard's `owner` and `emitters` files when a monolith is split; a selector that matches nothing in either place fails E1 as stale.
+`bin/fm_guard_audit.py --auto-tag-sites` deterministically inserts inline semantic tags at legacy sites and removes migrated `sites` blocks; a guard keeps its `sites` when any target line sits inside a heredoc body, a multi-line string, or a block comment, where a comment line would change or break the host code.
 
 Rules E1, E2, W1, X1, and S5 are mechanically checked alongside R1 through R9:
 

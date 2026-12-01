@@ -10,12 +10,14 @@ from __future__ import annotations
 import argparse
 import ast
 from dataclasses import dataclass
+import io
 import json
 import os
 from pathlib import Path
 import re
 import subprocess
 import sys
+import tokenize
 from typing import Any, Literal, NamedTuple, Sequence
 
 Mode = Literal["enforce", "report", "new-or-touched"]
@@ -93,6 +95,7 @@ _SH_EVENT_CALL_RE = re.compile(r'(?:^|[\s"/(])(?P<cmd>fm-guard-event\.sh|fm_guar
 _JS_REFUSE_CALL_RE = re.compile(r"(?<!function\s)\b(?:fmRefuse|fm_refuse)\s*\(\s*(['\"`])([a-z0-9][a-z0-9-]*)\1")
 _JS_EVENT_CALL_RE = re.compile(r"(?<!function\s)\b(?:fm_guard_event|guardEvent)\s*\(\s*(['\"`])([a-z0-9][a-z0-9-]*)\1")
 _JS_WRITER_ARR_RE = re.compile(r"\[(?:[^\]]*?(?:fm-guard-event\.sh|GUARD_EVENT_WRITER))\s*,\s*(['\"`])([a-z0-9][a-z0-9-]*)\1")
+_HEREDOC_RE = re.compile(r"<<(-?)[ \t]*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\2")
 _HASH_TAG_RE = re.compile(r"^fm-guard:\s*([a-z0-9][a-z0-9-]*(?:\s*,\s*[a-z0-9][a-z0-9-]*)*)")
 
 
@@ -571,6 +574,91 @@ def _match_legacy_marker(cache: _RepoCache, rel: str, match_sub: str, within_sub
     return hits
 
 
+def _guard_module_files(entry: dict[str, Any]) -> list[str]:
+    owners = [it for ok_c, it in _parse_path_items(entry.get("owner", ""), split_plus=True) if ok_c]
+    emitters = [e for e in entry["emitters"] if isinstance(e, str) and e] if isinstance(entry.get("emitters"), list) else []
+    return list(dict.fromkeys(owners + emitters))
+
+
+def _resolve_legacy_marker(cache: _RepoCache, marker: dict[str, Any], module_files: Sequence[str]) -> list[EmissionSite]:
+    hits = _match_legacy_marker(cache, marker["file"], marker["match"], marker.get("within"))
+    if not hits:
+        for rel in module_files:
+            if rel != marker["file"]:
+                hits.extend(_match_legacy_marker(cache, rel, marker["match"], marker.get("within")))
+    return hits
+
+
+def _comment_safe_lines(lines: list[str], kind: str) -> list[bool]:
+    if kind == "cfg":
+        return [True] * len(lines)
+    if kind == "py":
+        inside: set[int] = set()
+        try:
+            for tok in tokenize.generate_tokens(io.StringIO("\n".join(lines) + "\n").readline):
+                if tok.end[0] > tok.start[0]:
+                    inside.update(range(tok.start[0] + 1, tok.end[0] + 1))
+        except (tokenize.TokenError, SyntaxError):
+            return [False] * len(lines)
+        return [ln not in inside for ln in range(1, len(lines) + 1)]
+    if kind not in ("sh", "js"):
+        return [False] * len(lines)
+    safe: list[bool] = []
+    quote: str | None = None
+    in_block = False
+    pending: list[tuple[str, bool]] = []
+    body: tuple[str, bool] | None = None
+    for raw in lines:
+        if body is not None:
+            safe.append(False)
+            if (raw.lstrip("\t") if body[1] else raw) == body[0]:
+                body = pending.pop(0) if pending else None
+            continue
+        safe.append(quote is None and not in_block)
+        idx, n = 0, len(raw)
+        while idx < n:
+            ch = raw[idx]
+            if in_block:
+                end = raw.find("*/", idx)
+                if end < 0:
+                    break
+                in_block, idx = False, end + 2
+                continue
+            if kind == "sh" and quote != "'" and raw.startswith("<<", idx):
+                if raw.startswith("<<<", idx):
+                    idx += 3
+                    continue
+                m = _HEREDOC_RE.match(raw, idx)
+                if m:
+                    pending.append((m.group(3), bool(m.group(1))))
+                    idx = m.end()
+                    continue
+            if quote is not None:
+                if ch == "\\" and (quote != "'" or kind == "js"):
+                    idx += 2
+                    continue
+                if ch == quote:
+                    quote = None
+            elif ch == "\\":
+                idx += 2
+                continue
+            elif ch in ("'", '"') or (ch == "`" and kind == "js"):
+                quote = ch
+            elif kind == "js" and raw.startswith("/*", idx):
+                in_block, idx = True, idx + 2
+                continue
+            elif kind == "js" and raw.startswith("//", idx):
+                break
+            elif kind == "sh" and ch == "#" and (idx == 0 or raw[idx - 1] in " \t;"):
+                break
+            idx += 1
+        if kind == "js" and quote in ("'", '"'):
+            quote = None
+        if pending:
+            body = pending.pop(0)
+    return safe
+
+
 def _emit_touched_event(decision: str, source_ok: bool, base_ref: str) -> None:
     writer = Path(__file__).resolve().parent / "fm-guard-event.sh"
     if not writer.is_file():
@@ -806,13 +894,11 @@ def audit_guards(
                 markers_ok = False
                 violations.append(Finding("E1", gid, "sites must be a list of {file, match, within?} objects with non-empty strings"))
             else:
+                module_files = _guard_module_files(entry)
                 for marker in markers:
-                    mf, mm, mw = marker["file"], marker["match"], marker.get("within")
-                    hits = _match_legacy_marker(cache, mf, mm, mw)
+                    hits = _resolve_legacy_marker(cache, marker, module_files)
                     if not hits:
-                        for cr in runtime_rels:
-                            if cr != mf:
-                                hits.extend(_match_legacy_marker(cache, cr, mm, mw))
+                        violations.append(Finding("E1", gid, f"site marker '{marker['match']}' in {marker['file']} matches no site"))
                     for h in hits:
                         site_map.setdefault((h.file, h.line), EmissionSite(gid, h.file, h.line, "legacy_site", h.text))
 
@@ -1005,7 +1091,7 @@ def audit_guards(
     for entry in guards:
         gid = entry.get("id")
         if isinstance(gid, str) and gid:
-            refs = {it for ok_c, it in _parse_path_items(entry.get("owner", ""), split_plus=True) if ok_c}
+            refs = set(_guard_module_files(entry))
             refs.update(m["file"] for m in (entry.get("sites") or []) if isinstance(m, dict) and isinstance(m.get("file"), str))
             guard_refs[gid] = refs
 
@@ -1053,6 +1139,7 @@ def tag_legacy_sites(root: Path, *, registry_path: Path | None = None, dry_run: 
                 existing_sem.setdefault(s.guard_id, []).append(s)
 
     pending: dict[str, dict[int, list[str]]] = {}
+    safe_by_file: dict[str, list[bool]] = {}
     guards_migrated = tags_inserted = 0
     for entry in registry_obj.get("guards", []):
         if not isinstance(entry, dict) or "sites" not in entry:
@@ -1066,27 +1153,32 @@ def tag_legacy_sites(root: Path, *, registry_path: Path | None = None, dry_run: 
                     del entry["sites"]
                 guards_migrated += 1
             continue
+        module_files = _guard_module_files(entry)
         can_migrate, targets = True, []
         for m in markers:
-            if not isinstance(m, dict) or not isinstance(m.get("file"), str) or not isinstance(m.get("match"), str) or m["file"].endswith(".json"):
+            if not isinstance(m, dict) or not isinstance(m.get("file"), str) or not m["file"] or not isinstance(m.get("match"), str) or not m["match"]:
                 can_migrate = False
                 break
-            hits = _match_legacy_marker(cache, m["file"], m["match"], m.get("within"))
-            if not hits:
-                for cr in runtime_rels:
-                    if cr != m["file"]:
-                        hits.extend(_match_legacy_marker(cache, cr, m["match"], m.get("within")))
+            hits = _resolve_legacy_marker(cache, m, module_files)
             if not hits and not existing_sem.get(gid):
                 can_migrate = False
                 break
-            targets.extend((h.file, h.line) for h in hits)
+            for h in hits:
+                flines = cache.lines(h.file)
+                ins = h.line
+                while ins > 1 and flines[ins - 2].rstrip().endswith("\\"):
+                    ins -= 1
+                if h.file not in safe_by_file:
+                    safe_by_file[h.file] = _comment_safe_lines(flines, _file_kind(h.file, flines[0] if flines else ""))
+                if not safe_by_file[h.file][ins - 1]:
+                    can_migrate = False
+                    break
+                targets.append((h.file, ins))
+            if not can_migrate:
+                break
         if not can_migrate:
             continue
-        for tfile, tline in targets:
-            flines = cache.lines(tfile)
-            ins = tline
-            while ins > 1 and flines[ins - 2].rstrip().endswith("\\"):
-                ins -= 1
+        for tfile, ins in targets:
             bucket = pending.setdefault(tfile, {}).setdefault(ins, [])
             if gid not in bucket:
                 bucket.append(gid)
