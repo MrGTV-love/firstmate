@@ -7,7 +7,7 @@ and fm_slack/fm_slack_replay transport behind SlackPlane and run_plane().
 """
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 import contextlib
 import hashlib
 import inspect
@@ -41,7 +41,6 @@ from fm_slack_intake import (
 from fm_slack_journal import (
     AckLane,
     AckUnknown,
-    ActorJournal,
     Clock,
     LookupFailed,
     PlaneCustody,
@@ -56,22 +55,19 @@ from fm_slack_protocol import (
     ANSWER_LIMIT,
     ARM_CLOCK_PAUSE,
     ARM_CLOCK_TRIES,
-    CARD_LIMIT,
     CHECK_ID,
     CHILD_END,
     COMMAND_FIXED_TEXT,
     DM_CHANNEL,
-    FOLLOWUP_LABEL,
     ID_RECORD_WAIT,
     OWNER_PREFIXES,
-    OWNER_WAKE_WAIT_BOUND,
+    OWNER_WAKE_WAIT_BOUND as OWNER_WAKE_WAIT_BOUND,  # re-exported for tests/fm_slack_deadline_test.py
     REACTIONS,
     READ_USAGE,
     REPLY_REFUSAL,
     REPLY_USAGE,
     REQUEST_ACK,
     REQUEST_KEY,
-    REQUEST_LABEL,
     REQUEST_PAGE,
     REQUEST_TRIES,
     REQUEST_UNACKNOWLEDGED,
@@ -80,7 +76,6 @@ from fm_slack_protocol import (
     SECOND_CALL_BOUND,
     SECOND_CHECK_ID,
     SECOND_FIXED_TEXT,
-    SECOND_POST_SPACING,
     SECOND_SETTING,
     SECOND_WAKE,
     SHARE_READ_LAG,
@@ -96,15 +91,14 @@ from fm_slack_protocol import (
     classify_dm_message,
     classify_thread_reply,
     definite_refusal,
+    extract_card_replies,
     extract_card_signals,
     failed,
     flat,
     followup_wake_line,
     format_read_output,
-    fresh,
     human,
     id_hash,
-    is_second_label,
     is_second_line,
     just_before,
     list_failed_requests,
@@ -121,6 +115,7 @@ from fm_slack_protocol import (
     second_followup_label,
     second_label,
     second_labels_in,
+    second_user,
     slack_escape,
     slack_ts,
     top_level,
@@ -233,7 +228,7 @@ class SlackPlane:
         self.sweep_id = config.sweep_id or uuid.uuid4().hex
         self.authors = {a for a in config.allowed_authors if not self.without_authority(a)}
 
-        if hasattr(self.api, 'scopes') and not getattr(self.api, 'scopes', None) and self.owner.state.get('scopes'):
+        if isinstance(self.api, Slack) and not self.api.scopes and self.owner.state.get('scopes'):
             self.api.scopes = set(self.owner.state['scopes'])
         if hasattr(self.api, 'on_date'):
             ref = weakref.ref(self)
@@ -824,6 +819,20 @@ class SlackPlane:
         channel = self.owner.state.get('channel', '')
         thread_msgs = self.messages(record['ts'])
         self.read_threads.add(record['ts'])
+        new_replies, reply_rejections = extract_card_replies(
+            record,
+            thread_msgs,
+            seen=self.owner.state['seen'],
+            team=team,
+            channel=channel,
+            allowed_authors=self.authors,
+            without_authority=self.without_authority,
+        )
+        for rej in reply_rejections:
+            try:
+                self.bookkeeping.refuse_second_attempt(rej.reason, record, rej.item, author=rej.author, second_id=self.second)
+            except (SecretCollision, SlackError, OSError, ValueError):
+                pass
         reactions = self.reactions_for(record['ts']) if record.get('reactions') and record.get('options') else []
         new_replies, taps, signature, clear_blocked, rejections = extract_card_signals(
             record,
@@ -835,12 +844,8 @@ class SlackPlane:
             allowed_authors=self.authors,
             is_human_reactor=self._is_human_reactor,
             without_authority=self.without_authority,
+            preextracted_replies=(new_replies, reply_rejections),
         )
-        for rej in rejections:
-            try:
-                self.bookkeeping.refuse_second_attempt(rej.reason, record, rej.item, author=rej.author, second_id=self.second)
-            except (SecretCollision, SlackError, OSError, ValueError):
-                pass
         if clear_blocked:
             record['blocked'] = None
             self.owner.commit()
@@ -1151,7 +1156,7 @@ class SlackPlane:
             channel=channel,
             second=second,
             second_user=self.second,
-            window_user=self.second_journal.second_window().get('user', ''),
+            window_user=self.second_journal.second_window().get('user', '') if second else '',
             owner_user=self.owner.state.get('user', ''),
             allowed_authors=self.authors,
             allowlisted=allowlisted,
@@ -2052,7 +2057,7 @@ class SlackPlane:
             second=bool(person),
             second_user=self.second,
             owner_user=self.config.dm_user,
-            window_user=self.second_journal.second_window().get('user', ''),
+            window_user=self.second_journal.second_window().get('user', '') if person else '',
             allowed_authors=self.authors,
             read_mark=self.read_mark,
             include_context=include_context,
@@ -2125,7 +2130,10 @@ class SlackPlane:
 
     def emit_owner_first(self, command: str) -> None:
         self.fault('before-emit')
-        is_owner = lambda line: not is_second_line(line)
+
+        def is_owner(line: str) -> bool:
+            return not is_second_line(line)
+
         plan: tuple[list[str], list[str], bool] = ([], [], False)
         for attempt in range(2):
             if self._has_request_line():
@@ -2336,7 +2344,7 @@ def _secret_env_overlay(env: Mapping[str, str] | None) -> Any:
 def _resolve_request(
     key: str,
     *,
-    config: PlaneConfig,
+    second_id: str,
     state_root: Path,
     home: Path,
     clock: Clock,
@@ -2344,10 +2352,10 @@ def _resolve_request(
     custody_factory: Callable[..., Any] | None = None,
 ) -> int:
     try:
-        SecondBookkeeping.record_setting_id_prelock(config.second_user, state_root, ID_RECORD_WAIT)
+        SecondBookkeeping.record_setting_id_prelock(second_id, state_root, ID_RECORD_WAIT)
         open_custody = custody_factory or PlaneCustody.open
         with open_custody(state_root, home=home, clock=clock) as custody:
-            custody.bookkeeping.record_second_id(config.second_user)
+            custody.bookkeeping.record_second_id(second_id)
             if '@' in key:
                 custody.second.close_failed_request(key)
             else:
@@ -2457,13 +2465,13 @@ def run_plane(
             body = stdin if stdin is not None else sys.stdin.read()
             out.diagnostic('out', body.rstrip('\n'))
             return 0
-        config = parse_plane_config(eff_env)
         home = _home_dir(eff_env).resolve()
         state_dir = _state_home(eff_env)
         state_root = state_dir / STATE_KEY
-        intake = hold_intake or CaptainHoldIntake(home=home, state_dir=state_dir, script_dir=ROOT, clock=clk, env=eff_env)
         reg = registrar or SubprocessCheckRegistrar(script_dir=ROOT, env=eff_env)
         if argv[0] in ('reply', 'read'):
+            config = parse_plane_config(eff_env)
+            intake = hold_intake or CaptainHoldIntake(home=home, state_dir=state_dir, script_dir=ROOT, clock=clk, env=eff_env)
             return _reply_or_read(
                 argv[0],  # type: ignore[arg-type]
                 argv[1:],
@@ -2495,13 +2503,15 @@ def run_plane(
             assert request_ts is not None
             return _resolve_request(
                 request_ts,
-                config=config,
+                second_id=second_user(eff_env)[0],
                 state_root=state_root,
                 home=home,
                 clock=clk,
                 out=out,
                 custody_factory=custody_factory,
             )
+        config = parse_plane_config(eff_env)
+        intake = hold_intake or CaptainHoldIntake(home=home, state_dir=state_dir, script_dir=ROOT, clock=clk, env=eff_env)
         if config.state != 'on':
             if action in ('arm', 'retarget'):
                 out.diagnostic('err', 'slack: refused: ' + config.reason)
@@ -2510,25 +2520,30 @@ def run_plane(
                 out.diagnostic('out', 'slack: refused: ' + config.reason)
             list_failed_requests(command, read_open_failed_requests(state_root), out)
             return 0
-        plane: SlackPlane | None = None
-        code = 0
-        try:
-            run_origin = clk.monotonic()
-            SecondBookkeeping.record_setting_id_prelock(config.second_user, state_root, ID_RECORD_WAIT)
-            transport = _build_transport(config, replay_path, state_root, eff_env, transport_factory)
-            transcript = getattr(transport, 'transcript', None)
-            seed = transcript.get('seed_state') if isinstance(transcript, dict) else None
-            skip_mirror = bool(isinstance(transcript, dict) and transcript.get('skip_mirror'))
-            lock_wait = (SECOND_BUDGET if second_budget is None else second_budget) if action == 'check-second' else None
-            early_starter = (
-                (lambda started: EarlyProof(transport, config.second_user, started, intake.holding_binding, clk))
-                if lock_wait is not None and config.second_user and intake.is_bound()
-                else None
-            )
-            open_custody = custody_factory or PlaneCustody.open
-            make_plane = plane_factory or SlackPlane
+        with contextlib.ExitStack() as stack:
+            plane: SlackPlane | None = None
+            code = 0
             try:
-                custody_cm = open_custody(
+                run_origin = clk.monotonic()
+                SecondBookkeeping.record_setting_id_prelock(config.second_user, state_root, ID_RECORD_WAIT)
+                transport = _build_transport(config, replay_path, state_root, eff_env, transport_factory)
+                transcript = getattr(transport, 'transcript', None)
+                seed = transcript.get('seed_state') if isinstance(transcript, dict) else None
+                skip_mirror = bool(isinstance(transcript, dict) and transcript.get('skip_mirror'))
+                lock_wait = (SECOND_BUDGET if second_budget is None else second_budget) if action == 'check-second' else None
+                first_deadline = (
+                    run_origin + lock_wait + CUTOFF_JOIN - CHILD_END
+                    if lock_wait is not None and config.second_user
+                    else None
+                )
+                early_starter = (
+                    (lambda started: EarlyProof(transport, config.second_user, started, intake.holding_binding, clk))
+                    if first_deadline is not None and intake.is_bound(first_deadline)
+                    else None
+                )
+                open_custody = custody_factory or PlaneCustody.open
+                make_plane = plane_factory or SlackPlane
+                custody = stack.enter_context(open_custody(
                     state_root,
                     home=home,
                     clock=clk,
@@ -2540,87 +2555,80 @@ def run_plane(
                     second_budget=second_budget,
                     second_io_wait=second_io_wait,
                     second_io_hook=second_io_hook,
-                )
-            except SecondBudgetSpent:
-                return 0
-            try:
-                with custody_cm as custody:
-                    plane = make_plane(config, custody, transport, intake, clk, out, env=eff_env, skip_mirror=skip_mirror)
-                    if action in ('check', 'check-second'):
-                        transport.on_reply = lambda: _note_progress(out)
-                    refuse_a_value_that_the_marker_holds(COMMAND_FIXED_TEXT.get(action, WAKE_FIXED_TEXT))
-                    plane.block_second_on_collision()
+                ))
+                plane = make_plane(config, custody, transport, intake, clk, out, env=eff_env, skip_mirror=skip_mirror)
+                if action in ('check', 'check-second'):
+                    transport.on_reply = lambda: _note_progress(out)
+                refuse_a_value_that_the_marker_holds(COMMAND_FIXED_TEXT.get(action, WAKE_FIXED_TEXT))
+                plane.block_second_on_collision()
+                plane.remember_safely()
+                if action == 'arm':
+                    plane.verify_target()
+                if command == 'mirror':
+                    if not plane.bound():
+                        return 0
+                    plane.verify_target()
                     plane.remember_safely()
-                    if action == 'arm':
-                        plane.verify_target()
-                    if command == 'mirror':
-                        if not plane.bound():
-                            return 0
-                        plane.verify_target()
-                        plane.remember_safely()
-                        try:
-                            plane.mirror()
-                        except SourceUnbound:
-                            return 0
+                    try:
+                        plane.mirror()
+                    except SourceUnbound:
+                        return 0
+                    plane.clear_failure()
+                elif command == 'poll':
+                    plane.before_second = lambda: plane.emit_owner_first(command)
+                    plane.poll()
+                    if not plane.ran_unbound:
                         plane.clear_failure()
-                    elif command == 'poll':
-                        plane.before_second = lambda: plane.emit_owner_first(command)
-                        plane.poll()
-                        if not plane.ran_unbound:
-                            plane.clear_failure()
-                    else:
-                        if action == 'retarget':
-                            if plane.retarget():
-                                out.diagnostic('out', 'retargeted: the old DM is no longer tracked; the DM of FM_SLACK_DM_USER is open and its starting point is recorded; the next poll takes in the requests sent after it')
-                            else:
-                                out.diagnostic('out', 'unchanged: FM_SLACK_DM_USER matches the DM already in use; nothing to retarget')
-                        elif action == 'arm':
-                            try:
-                                plane.prepare(arm_second=True)
-                            except SlackError as error:
-                                out.diagnostic('err', 'slack: refused: ' + str(redacted_error(error)))
-                                return 1
-                            code = _arm(state_dir, home, reg, out)
+                else:
+                    if action == 'retarget':
+                        if plane.retarget():
+                            out.diagnostic('out', 'retargeted: the old DM is no longer tracked; the DM of FM_SLACK_DM_USER is open and its starting point is recorded; the next poll takes in the requests sent after it')
                         else:
-                            check_id = SECOND_CHECK_ID if action == 'check-second' else CHECK_ID
-                            if (state_dir / (check_id + '.check.sh')).is_file() and (state_dir / (check_id + '.check-trust')).is_file():
-                                try:
-                                    plane.poll('second' if action == 'check-second' else 'owner')
-                                    if not plane.ran_unbound and action != 'check-second':
-                                        plane.clear_failure()
-                                except SecondBudgetSpent:
-                                    pass
-                                except SlackError as error:
-                                    plane.report_failure(error)
-                                    if str(error) == 'dm_user_changed':
-                                        code = 1
-                    if action not in ('arm', 'retarget'):
+                            out.diagnostic('out', 'unchanged: FM_SLACK_DM_USER matches the DM already in use; nothing to retarget')
+                    elif action == 'arm':
                         try:
-                            plane.emit(command)
-                        except SecondBudgetSpent:
-                            return 0
-                    return code
+                            plane.prepare(arm_second=True)
+                        except SlackError as error:
+                            out.diagnostic('err', 'slack: refused: ' + str(redacted_error(error)))
+                            return 1
+                        code = _arm(state_dir, home, reg, out)
+                    else:
+                        check_id = SECOND_CHECK_ID if action == 'check-second' else CHECK_ID
+                        if (state_dir / (check_id + '.check.sh')).is_file() and (state_dir / (check_id + '.check-trust')).is_file():
+                            try:
+                                plane.poll('second' if action == 'check-second' else 'owner')
+                                if not plane.ran_unbound and action != 'check-second':
+                                    plane.clear_failure()
+                            except SecondBudgetSpent:
+                                pass
+                            except SlackError as error:
+                                plane.report_failure(error)
+                                if str(error) == 'dm_user_changed':
+                                    code = 1
+                if action not in ('arm', 'retarget'):
+                    plane.emit(command)
+                return code
             except SecondBudgetSpent:
                 return 0
-        except (SlackError, OSError, ValueError, KeyError, TypeError) as error:
-            error = redacted_error(error)
-            name = str(error) if isinstance(error, SlackError) else 'local_state_or_response_error'
-            if action in ('arm', 'retarget'):
-                out.diagnostic('err', 'slack: refused: ' + name)
-            elif plane is not None:
-                plane.report_failure(error)
-                try:
-                    plane.emit(command)
-                except SecretCollision:
-                    pass
-            else:
-                out.diagnostic('out', 'slack: transport failure: ' + name)
-            return 1
-        except RuntimeError as error:
-            if str(error).startswith('FM_SLACK_FAULT='):
-                return 75
-            out.diagnostic(refusals, 'slack: refused: local_runtime_error' if action == 'arm' else 'slack: local_runtime_error')
-            return 1
+            except (SlackError, OSError, ValueError, KeyError, TypeError) as error:
+                error = redacted_error(error)
+                name = str(error) if isinstance(error, SlackError) else 'local_state_or_response_error'
+                if action in ('arm', 'retarget'):
+                    out.diagnostic('err', 'slack: refused: ' + name)
+                elif plane is not None:
+                    plane.report_failure(error)
+                    try:
+                        plane.emit(command)
+                    except (SecretCollision, SecondBudgetSpent):
+                        pass
+                else:
+                    out.diagnostic('out', 'slack: transport failure: ' + name)
+                return 1
+            except RuntimeError as error:
+                if str(error).startswith('FM_SLACK_FAULT='):
+                    return 75
+                out.diagnostic(refusals, 'slack: refused: local_runtime_error' if action == 'arm' else 'slack: local_runtime_error')
+                return 1
 
 
 def main(argv: Sequence[str], out: Out | None = None) -> int:

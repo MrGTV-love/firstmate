@@ -232,6 +232,51 @@ class JournalAndCustodyTest(unittest.TestCase):
                         api.call('chat.postMessage', channel='D2', text='three')
                     self.assertFalse(ctx.exception.sent)
 
+    def test_second_journal_load_is_deferred_on_owner_path_and_routed_through_second_io(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            state_root = home / 'state' / 'slack-watch'
+            state_root.mkdir(parents=True)
+            (state_root / 'state.json').write_text(json.dumps({
+                'schema': 'fm-slack-watch.v1',
+                'threads': {},
+                'seen': {},
+                'pending': [{
+                    'event': 'T1/D1/900.1/request',
+                    'key': '900.1',
+                    'thread': '900.1',
+                    'author': 'U0TESTOWNER',
+                    'text': 'hello',
+                    'shown': 'hello',
+                    'replaced': False,
+                    'kind': 'request',
+                    'stage': 'request',
+                    'state': 'failed',
+                }],
+                'failure': '',
+                'outbox': [],
+            }))
+            (state_root / SECOND_FILE).write_text('{malformed')
+            clock = FakeClock()
+
+            def stalled(step, in_their_pass):
+                if in_their_pass:
+                    return step()
+                raise OSError('second_bookkeeping_stalled')
+
+            with PlaneCustody.open(state_root, home=home, clock=clock, second_io_hook=stalled) as custody:
+                self.assertIsNone(custody.bookkeeping.recorded)
+                self.assertTrue(custody.bookkeeping.without_authority('U0SYNTHSEC1', dm_user='U0TESTOWNER', second_id=''))
+                custody.owner.close_failed_request('900.1')
+                self.assertEqual(custody.owner.failed_requests(), [])
+                with self.assertRaises(OSError):
+                    _ = custody.second.state
+
+            with PlaneCustody.open(state_root, home=home, clock=clock) as custody:
+                self.assertIsNone(custody.bookkeeping.recorded)
+                with self.assertRaises(ValueError):
+                    _ = custody.second.state
+
 
 if __name__ == '__main__':
     unittest.main()

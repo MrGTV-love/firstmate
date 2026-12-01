@@ -20,12 +20,9 @@ import uuid
 import sys
 
 from fm_slack import (
-    CUTOFF_JOIN,
     SAFE_ERRORS,
-    SCRUB_MARK,
     SecretCollision,
     SlackError,
-    outbound_texts,
     plane_secrets,
     value_hits,
 )
@@ -121,14 +118,10 @@ SECOND_FIXED_TEXT = (SECOND_LABEL_HEAD, SECOND_FOLLOWUP_HEAD, SECOND_LABEL_TAIL)
 COMMAND_FIXED_TEXT = {
     'reply': (REPLY_REFUSAL, 'replied: thread ', 'already replied, nothing posted: thread ', SINK_WORD),
     'read': (REPLY_REFUSAL, READ_HEADER, READ_EARLIER, READ_TEXT_RULE, REQUEST_LABEL, FOLLOWUP_LABEL, ANSWER_LABEL, SINK_WORD),
-    'arm': (
-        'slack: refused: ', 'slack: refused: unsafe_state_path', 'slack: refused: unsafe_check_shim',
-        'slack: refused: check_registration_failed', 'armed: state/slack.check.sh', SINK_WORD,
-    ),
+    'arm': ('slack: refused: ', 'slack: refused: unsafe_state_path', 'slack: refused: unsafe_check_shim', 'slack: refused: check_registration_failed', 'armed: state/slack.check.sh', SINK_WORD),
     'disarm': ('slack: refused: check_unregistration_failed', 'disarmed: state/slack.check.sh', SINK_WORD),
     'resolve': ('slack: refused: ', 'resolved: slack request ', SINK_WORD),
-    'retarget': (
-        'slack: refused: ',
+    'retarget': ('slack: refused: ',
         'retargeted: the old DM is no longer tracked; the DM of FM_SLACK_DM_USER is open and its starting point is recorded; the next poll takes in the requests sent after it',
         'unchanged: FM_SLACK_DM_USER matches the DM already in use; nothing to retarget',
         SINK_WORD,
@@ -217,7 +210,7 @@ class Out:
 class PlaneConfig:
     """Resolved, immutable Slack plane configuration parsed from process environment."""
 
-    state: Literal['on', 'off', 'refused']
+    state: str
     reason: str
     token: str
     dm_user: str
@@ -328,15 +321,15 @@ def watcher_sweep(env: Mapping[str, str] | None = None) -> str:
 
 def poll_interval(env: Mapping[str, str] | None = None) -> float:
     value = _env_get(env, 'FM_CHECK_INTERVAL').strip()
-    return float(value) if value.isdigit() and int(value) > 0 else 300.0
+    return float(value) if re.fullmatch('[0-9]+', value) and int(value) > 0 else 300.0
 
 
 def answer_cap(env: Mapping[str, str] | None = None) -> int | None:
     raw = _env_get(env, 'FM_SLACK_POLL_MAX_ANSWERS').strip() or '20'
-    return int(raw) if raw.isdecimal() and 1 <= int(raw) <= 200 else None
+    return int(raw) if re.fullmatch('[0-9]+', raw) and 1 <= int(raw) <= 200 else None
 
 
-def mode(env: Mapping[str, str] | None = None) -> tuple[Literal['on', 'off', 'refused'], str]:
+def mode(env: Mapping[str, str] | None = None) -> tuple[str, str]:
     token, authors, dm_user, valid = settings(env)
     if not token or not authors:
         return 'off', 'unconfigured'
@@ -1082,19 +1075,17 @@ def post_fields(event: str, text: str, thread: str | None, channel: str) -> dict
     return args
 
 
-def extract_card_signals(
+def extract_card_replies(
     record: Mapping[str, Any],
     messages: Sequence[Mapping[str, Any]],
-    reactions: Sequence[Mapping[str, Any]],
     *,
     seen: Container[str],
     team: str,
     channel: str,
     allowed_authors: Container[str],
-    is_human_reactor: Callable[[str], bool],
     without_authority: Callable[[str], bool],
-) -> tuple[list[dict[str, str]], list[dict[str, str]], str, bool, list[SecondRejection]]:
-    """Extract unseen typed replies, unseen reaction taps, signature, block-clear flag, and second-person rejections."""
+) -> tuple[list[dict[str, str]], list[SecondRejection]]:
+    """Extract unseen typed replies and unauthorized second-person reply rejections from thread messages."""
     replies: list[dict[str, str]] = []
     rejections: list[SecondRejection] = []
     for message in messages:
@@ -1124,7 +1115,35 @@ def extract_card_signals(
             'user': author,
             'ts': message.get('ts', ''),
         })
-    new_replies = [r for r in replies if r['event'] not in seen]
+    return [r for r in replies if r['event'] not in seen], rejections
+
+
+def extract_card_signals(
+    record: Mapping[str, Any],
+    messages: Sequence[Mapping[str, Any]],
+    reactions: Sequence[Mapping[str, Any]],
+    *,
+    seen: Container[str],
+    team: str,
+    channel: str,
+    allowed_authors: Container[str],
+    is_human_reactor: Callable[[str], bool],
+    without_authority: Callable[[str], bool],
+    preextracted_replies: tuple[list[dict[str, str]], list[SecondRejection]] | None = None,
+) -> tuple[list[dict[str, str]], list[dict[str, str]], str, bool, list[SecondRejection]]:
+    """Extract unseen typed replies, unseen reaction taps, signature, block-clear flag, and second-person rejections."""
+    if preextracted_replies is None:
+        new_replies, rejections = extract_card_replies(
+            record,
+            messages,
+            seen=seen,
+            team=team,
+            channel=channel,
+            allowed_authors=allowed_authors,
+            without_authority=without_authority,
+        )
+    else:
+        new_replies, rejections = preextracted_replies
 
     raw_taps: list[dict[str, str]] = []
     if record.get('reactions') and record.get('options'):

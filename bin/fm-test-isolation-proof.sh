@@ -191,6 +191,44 @@ exclusion_reason() {
   esac
 }
 
+# Exact candidate set from the archived concurrent proof. Adding or removing a
+# path requires a new audit and proof archive.
+list_parallel_candidates() {
+  cat <<'EOF'
+tests/fm-arm-pretool-check.test.sh
+tests/fm-backend-herdr.test.sh
+tests/fm-brief.test.sh
+tests/fm-captain-hold-archive.test.sh
+tests/fm-captain-hold-cleanup.test.sh
+tests/fm-captain-hold-keyed-answers.test.sh
+tests/fm-captain-hold-lifecycle.test.sh
+tests/fm-captain-hold-reconcile.test.sh
+tests/fm-captain-hold-sweep.test.sh
+tests/fm-composer-ghost.test.sh
+tests/fm-composer-lib.test.sh
+tests/fm-crew-state.test.sh
+tests/fm-ensure-agents-md.test.sh
+tests/fm-grok-harness.test.sh
+tests/fm-herdr-lab.test.sh
+tests/fm-lint-policy.test.sh
+tests/fm-lint-report.test.sh
+tests/fm-lint-slots.test.sh
+tests/fm-lint.test.sh
+tests/fm-pi-primary-types.test.sh
+tests/fm-pr-merge.test.sh
+tests/fm-review-diff.test.sh
+tests/fm-send-popup-settle.test.sh
+tests/fm-send-settle.test.sh
+tests/fm-send-strict.test.sh
+tests/fm-spawn-batch.test.sh
+tests/fm-supervision-instructions.test.sh
+tests/fm-test-run.test.sh
+tests/fm-tmux-submit-busy.test.sh
+tests/fm-transition-lib.test.sh
+tests/fm-x-mode.test.sh
+EOF
+}
+
 list_exclusions_for_report() {
   local base reason
   # Stable report of known serial reasons for the scout-proposed pool classes.
@@ -364,7 +402,7 @@ fi
 pool_candidates() {
   case "$POOL:$LIST_ONLY" in
     portable:1)
-      "$ROOT/bin/fm-test-run.sh" --list-proven-isolated
+      list_parallel_candidates
       ;;
     portable:0)
       "$ROOT/bin/fm-test-run.sh" --list-scheduled --proven-isolated

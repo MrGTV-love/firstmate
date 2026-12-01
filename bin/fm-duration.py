@@ -338,6 +338,7 @@ except ImportError:
     fcntl = None  # Native Windows Python cannot use the POSIX timing runner.
 import hashlib
 import io
+import importlib.util
 import json
 import math
 import os
@@ -359,10 +360,7 @@ import tempfile
 import uuid
 import warnings
 
-sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parent.parent
-if str(ROOT / 'bin') not in sys.path:
-    sys.path.insert(0, str(ROOT / 'bin'))
 PROC_INFO = ROOT / 'bin' / 'fm-proc-info.py'
 HOST = platform.node()
 MIN_SAMPLES = 5  # sample-count policy: eligible samples before a measured limit applies
@@ -3888,20 +3886,6 @@ def slot_root():
     raise OSError('HOME and FM_TEST_SLOT_DIR are both unset')
 
 
-def _test_fault():
-    if os.environ.get('FM_CPU_PASS_ALLOW_TEST_FIXTURE') == '1':
-        return os.environ.get('FM_CPU_PASS_TEST_FAULT', '').strip()
-    return ''
-
-
-def _fallback_cpu_count():
-    if os.environ.get('FM_CPU_PASS_ALLOW_TEST_FIXTURE') == '1':
-        raw = os.environ.get('FM_CPU_PASS_TEST_CPUS', '').strip()
-        if raw and raw.isascii() and raw.isdecimal() and int(raw) >= 1:
-            return int(raw)
-    return max(1, os.cpu_count() or 1)
-
-
 def slot_directory(key):
     """The per-key slot directory; created private and checked owned by the caller."""
     root = slot_root()
@@ -3911,7 +3895,7 @@ def slot_directory(key):
     info = directory.lstat()
     if not stat.S_ISDIR(info.st_mode):
         raise OSError(f'{directory} is not a directory')
-    if _test_fault() == 'foreign-owner' or (hasattr(os, 'getuid') and info.st_uid != os.getuid()):
+    if hasattr(os, 'getuid') and info.st_uid != os.getuid():
         raise OSError(f'{directory} is owned by another user')
     return directory
 
@@ -3996,12 +3980,12 @@ class Admission:
         if not (self.passes and self.pool is not None):
             return ()
         try:
-            self.guard = self.pool.start_guard_for_fds(self.passes, token_dir=self.tokens, source='host')
+            self.guard = self.pool.start_guard(self.passes, self.tokens)
         except OSError as error:
             slot_log(log_fd, f'running {key} without a CPU pass: cannot start the guard that keeps it: {error}')
             self.give_up_pass()
             return ()
-        return self.guard.inherit_fds() if self.guard is not None else ()
+        return self.guard.inherit() if self.guard is not None else ()
 
     def register_command(self, pid):
         """Register the command's pid in the holder's slot record, for the wait-cycle proof."""
@@ -4010,12 +3994,12 @@ class Admission:
     def announce_guard(self):
         """Runs in the command's own process before its exec: the guard learns the command's pid from the command itself."""
         if self.guard is not None:
-            self.guard.announce_in_child()
+            self.guard.announce()
 
     def close_guard_write(self):
         """The command holds the guard's pipe now; the starter drops its copy."""
         if self.guard is not None:
-            self.guard.close_parent_pipe()
+            self.guard.close_write()
 
     def give_up_pass(self):
         """Return the pass and its tokens and give the command the environment of work that holds none."""
@@ -4023,7 +4007,7 @@ class Admission:
             os.close(fd)
         self.passes = []
         if self.pool is not None:
-            self.pool.drop_tokens_dir(self.tokens)
+            self.pool.drop_tokens(self.tokens)
         self.tokens = ''
         for name, value in self.fallback.items():
             if value is None:
@@ -4032,15 +4016,15 @@ class Admission:
                 os.environ[name] = value
 
     def release(self):
-        if self.guard is not None:
-            self.guard.release()
-            self.guard = None
-        if self.pool is not None and self.tokens:
-            self.pool.drop_tokens_dir(self.tokens)
-            self.tokens = ''
+        if self.pool is not None:
+            if self.guard is not None:
+                self.pool.stop_guard(self.guard)
+                self.guard = None
+            if self.tokens:
+                self.pool.drop_tokens(self.tokens)
+                self.tokens = ''
         for fd in self.passes:
-            with contextlib.suppress(OSError):
-                os.close(fd)
+            os.close(fd)
         self.passes = []
         release_slot(self.slot)
         self.slot = None
@@ -4071,12 +4055,15 @@ def admit(key, log_fd=2, queued=None, pass_label=None, passes=1, share=False, ki
 
     tokens = os.environ.get(TOKENS_ENV, '')
     held_key = key in os.environ.get(SLOT_HELD_ENV, '').split('\t')
-    tool = pass_label is not None and (ROOT / 'bin' / 'fm_cpu_semaphore.py').is_file()
+    tool = pass_label is not None and (ROOT / 'bin' / 'fm-cpu-pass.py').is_file()
     if pass_label is not None:
+        # The count is a usage error before any work runs, fresh, nested or degraded alike (rule 5), so
+        # it does not depend on the pool helper: a missing or unloadable helper still refuses an invalid
+        # count, and only then is said once and runs the valid work without a pass.
         if inherited and passes > inherited:
             raise ValueError(f'--passes {passes} must not exceed {CPU_HELD_ENV} ({inherited})')
-        pool = _import_cpu_semaphore(state, key, log_fd) if tool else None
-        size = pool.resolve_pool_size() if pool is not None else _fallback_cpu_count()
+        pool = load_pool(state, key, log_fd) if tool else None
+        size = pool.pool_size() if pool is not None else max(1, os.cpu_count() or 1)
         if passes > size:
             raise ValueError(f'--passes {passes} must not exceed the pool size ({size})')
     wanted = tool and inherited is None
@@ -4088,7 +4075,7 @@ def admit(key, log_fd=2, queued=None, pass_label=None, passes=1, share=False, ki
 
     if limit == 0 or held_key:
         pass
-    elif fcntl is None or os.name != 'posix' or _test_fault() == 'no-fcntl':
+    elif fcntl is None or os.name != 'posix':
         slot_log(log_fd, f'running {key} without a slot: this Python has no POSIX file locks')
     else:
         try:
@@ -4108,7 +4095,7 @@ def admit(key, log_fd=2, queued=None, pass_label=None, passes=1, share=False, ki
             os.environ[CPU_HELD_ENV] = str(count)
         if admission.passes and admission.pool is not None:
             try:
-                admission.tokens = admission.pool.make_tokens_dir()
+                admission.tokens = admission.pool.make_tokens()
             except OSError as error:
                 slot_log(log_fd, f'running {key} without a CPU pass: cannot create the token directory of its reservation: {error}')
                 admission.give_up_pass()
@@ -4399,17 +4386,23 @@ def release_slot(fd):
         os.close(fd)
 
 
-def _import_cpu_semaphore(state, key, log_fd):
-    """Import fm_cpu_semaphore once into STATE; degrade once when unavailable."""
+def load_pool(state, key, log_fd):
+    """The pool module (bin/fm-cpu-pass.py), loaded once into STATE; None, said once, when it cannot be used."""
     if state['degraded']:
         return None
     if state['module'] is None:
         try:
-            import fm_cpu_semaphore
-            state['module'] = fm_cpu_semaphore
+            spec = importlib.util.spec_from_file_location('fm_cpu_pass', ROOT / 'bin' / 'fm-cpu-pass.py')
+            state['module'] = importlib.util.module_from_spec(spec)
+            # Load it without leaving a bytecode file in the checkout's bin/ (a stray file there is a source path no test maps).
+            previous, sys.dont_write_bytecode = sys.dont_write_bytecode, True
+            try:
+                spec.loader.exec_module(state['module'])
+            finally:
+                sys.dont_write_bytecode = previous
         except KeyboardInterrupt:
             raise
-        except Exception as error:
+        except Exception as error:  # a helper that cannot load
             state['module'] = None
             slot_log(log_fd, f'running {key} without a CPU pass: {error}')
             state['degraded'] = True
@@ -4418,23 +4411,27 @@ def _import_cpu_semaphore(state, key, log_fd):
 
 
 def take_cpu_pass(key, label, log_fd, state, lease=None, passes=1):
-    """The descriptors holding PASSES CPU passes of the host-wide pool, waiting for them holding nothing else; empty when the work runs without one."""
+    """The descriptors holding PASSES CPU passes of the host-wide pool, waiting for them holding nothing else; empty when the work runs without one.
+
+    docs/cpu-pass-pool.md rule 7: whatever the pool does, the command runs. An unusable pool, or a pool
+    helper that cannot load, says so once (STATE remembers it) and returns no pass. With LEASE, a tuple
+    (token directory, passes held, passes wanted), it leases tokens of the reservation it runs inside instead.
+    """
     if state['degraded']:
         return []
     began = time.monotonic()
     try:
-        pool = _import_cpu_semaphore(state, key, log_fd)
+        pool = load_pool(state, key, log_fd)
         if pool is None:
             return []
         if lease is not None:
-            fds, _ = pool.acquire_raw_fds(lease[0], lease[1], lease[2], label, log_fd=log_fd, prefix='token')
-            return fds
-        directory = str(pool.ensure_pool_dir(pool.resolve_pool_dir()))
-        fds, _ = pool.acquire_raw_fds(directory, pool.resolve_pool_size(), passes, label, log_fd=log_fd, prefix='slot')
-        return fds
+            return pool.acquire(lease[0], lease[1], lease[2], label, log_fd)
+        directory = pool.pool_dir()
+        pool.ensure_pool_dir(directory)
+        return pool.acquire(directory, pool.pool_size(), passes, label, log_fd)
     except KeyboardInterrupt:
         raise
-    except Exception as error:
+    except Exception as error:  # pool unusable: PoolUnavailable, OSError, or a helper that cannot load
         slot_log(log_fd, f'running {key} without {"leasing from its reservation" if lease is not None else "a CPU pass"}: {error}')
         state['degraded'] = True
         return []
@@ -5726,19 +5723,25 @@ class Parser(argparse.ArgumentParser):
         self.exit(2)
 
 
-def _classify_pipeline_command(args, command):
-    """Classify COMMAND via fm_pipeline_admission.inspect_route and install exec interception when needed."""
-    import fm_pipeline_admission
-    decision = fm_pipeline_admission.inspect_route(command)
-    fresh_pipeline = decision.is_fresh_start
+def pipeline_route(args, command):
+    """Whether COMMAND is a fresh pipeline start to admit first; places the exec interception otherwise."""
+    # The admission owner decides what begins a new run, so every route shares one test.
+    engine = importlib.util.spec_from_file_location('fm_cpu_pass', ROOT / 'bin/fm-cpu-pass.py')
+    cpu_pass = importlib.util.module_from_spec(engine)
+    engine.loader.exec_module(cpu_pass)
+    fresh_pipeline = cpu_pass.fresh_pipeline_start(command)
     if args.pipeline_admitted:
+        # Admitted once already: the admitting pipeline-start chose this command's PATH (with the exec
+        # interception unless the command runs the client directly); its client claims that admission.
         pass
     elif not fresh_pipeline:
-        intercepted = fm_pipeline_admission.with_intercept(dict(os.environ), args.pipeline_priority)
+        # A command the parser finds no start in (xargs, a script, a variable), whatever its key: a fresh
+        # no-mistakes it reaches through PATH is admitted by the exec interception, in this class.
+        intercepted = cpu_pass.with_intercept(dict(os.environ), args.pipeline_priority)
         if intercepted is not None:
-            os.environ.clear()
-            os.environ.update(intercepted)
-        elif not fm_pipeline_admission.intercept_unavailable_passes(command):
+            os.environ.clear(); os.environ.update(intercepted)
+        elif not cpu_pass.intercept_unavailable_passes(command):
+            # The interception cannot be placed: a command naming no-mistakes is held as a fresh start.
             fresh_pipeline = True
     return fresh_pipeline
 
@@ -5839,11 +5842,14 @@ def main():
         # Every measured command meets the admission owner's test (Main 4938): a fresh start reached through PATH
         # (a script, xargs, a variable) under any key is admitted by the exec interception. A copy of this tool with
         # no admission owner beside it (a bare bin/fm-duration.py) runs its command as the base did.
-        if (ROOT / 'bin/fm_pipeline_admission.py').exists() and ((ROOT / 'bin/fm-cpu-pass.py').exists() or args.pipeline_admitted or any('no-mistakes' in part for part in command)):
-            fresh_pipeline = _classify_pipeline_command(args, command)
+        if (ROOT / 'bin/fm-cpu-pass.py').exists() or args.pipeline_admitted or any('no-mistakes' in part for part in command):
+            fresh_pipeline = pipeline_route(args, command)
         if fresh_pipeline and not args.pipeline_admitted:
+            # Admission precedes run(), its absolute/progress clocks and samples.
+            # The existing pool owns priority, native observations and the short
+            # start lock with its pending reservations; reattachments never requeue.
             extra = ['--max-silent-seconds', f'{args.max_silent_seconds:g}'] if args.max_silent_seconds is not None else []
-            os.execv(sys.executable, [sys.executable, str(ROOT / 'bin/fm_pipeline_admission.py'),
+            os.execv(sys.executable, [sys.executable, str(ROOT / 'bin/fm-cpu-pass.py'),
                 'pipeline-start', '--priority', args.pipeline_priority, '--',
                 sys.executable, str(Path(__file__).resolve()), 'run', '--pipeline-admitted',
                 '--pipeline-priority', args.pipeline_priority, *extra, args.key, '--'] + command)

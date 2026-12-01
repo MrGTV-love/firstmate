@@ -35,7 +35,6 @@ from fm_slack_protocol import (
     REQUEST_ACK,
     REQUEST_PREFIX,
     REQUEST_SEGMENT,
-    REQUEST_TRIES,
     REQUEST_UNACKNOWLEDGED,
     REQUEST_UNKNOWN,
     SECOND_BUDGET,
@@ -49,16 +48,13 @@ from fm_slack_protocol import (
     SECOND_POST_SPACING,
     SECOND_RECORD_FILE,
     SECOND_SCHEMA,
-    SECRET_MARKER,
     SLACK_TS,
-    STATE_KEY,
     THREAD_ERRORS,
     collision_outcome,
     escape_place,
     failed,
     flat,
     id_hash,
-    is_second_label,
     post_fields,
     request_key,
     request_line,
@@ -66,7 +62,6 @@ from fm_slack_protocol import (
     safe_author,
     safe_item,
     second_label,
-    segment_label,
     serialize_with_spans,
     settle_request_row,
     shown_text,
@@ -285,19 +280,48 @@ class ActorJournal:
         self.changed = False
         self.settled: set[str] = set()
         self._owner_context: Mapping[str, Any] = {}
-        self.state: dict[str, Any] = self._load()
-        self.output: list[str] = list(self.state['outbox'])
+        self._state: dict[str, Any] | None = None
+        self._output: list[str] | None = None
+        if self.role == 'owner':
+            self.restore()
+
+    @property
+    def state(self) -> dict[str, Any]:
+        if self._state is None:
+            self.restore()
+        assert self._state is not None
+        return self._state
+
+    @state.setter
+    def state(self, value: dict[str, Any]) -> None:
+        self._state = value
+
+    @property
+    def output(self) -> list[str]:
+        if self._output is None:
+            self.restore()
+        assert self._output is not None
+        return self._output
+
+    @output.setter
+    def output(self, value: list[str]) -> None:
+        self._output = value
+
+    def invalidate(self) -> None:
+        if self.role == 'second':
+            self._state = None
+            self._output = None
 
     def exists_on_disk(self) -> bool:
         return self.state_path.exists()
 
     def reload(self) -> None:
-        self.state = self._load()
+        self._state = self._load()
 
     def _load(self) -> dict[str, Any]:
-        if self.state_path.is_symlink():
-            raise SlackError('unsafe_state_path')
         if self.role == 'owner':
+            if self.state_path.is_symlink():
+                raise SlackError('unsafe_state_path')
             if self.state_path.exists():
                 state = json.loads(self.state_path.read_text())
                 if state.get('schema') != self.schema:
@@ -328,8 +352,16 @@ class ActorJournal:
                     state['seen'].setdefault(event, copy.deepcopy(seen))
             return state
 
-        if self.state_path.exists():
-            state = json.loads(self.state_path.read_text())
+        path = self.state_path
+
+        def _read_second() -> str | None:
+            if path.is_symlink():
+                raise SlackError('unsafe_state_path')
+            return path.read_text() if path.exists() else None
+
+        raw = self.io_runner(_read_second)
+        if raw is not None:
+            state = json.loads(raw)
             if not isinstance(state, dict) or state.get('schema') != self.schema:
                 raise SlackError('invalid_second_state')
         else:
@@ -345,16 +377,17 @@ class ActorJournal:
 
     def sync_owner_context(self, owner_state: Mapping[str, Any]) -> None:
         self._owner_context = owner_state
-        if self.role == 'second':
+        if self.role == 'second' and self._state is not None:
             for key in ('team', 'channel', 'user', 'scopes'):
                 if key in owner_state:
-                    self.state[key] = owner_state[key]
+                    self._state[key] = owner_state[key]
                 else:
-                    self.state.pop(key, None)
+                    self._state.pop(key, None)
 
     def restore(self) -> None:
-        self.state = self._load()
-        self.output = list(self.state['outbox'])
+        loaded = self._load()
+        self._state = loaded
+        self._output = list(loaded['outbox'])
 
     def commit(self, *, synchronous: bool = False) -> None:
         try:
@@ -813,14 +846,24 @@ class SecondBookkeeping:
         try:
             for name in (SECOND_ID_FILE, SECOND_ID_ALT, SECOND_FILE):
                 path = self.root / name
-                if path.is_symlink():
-                    return None
-                if not path.exists():
-                    continue
                 if name in (SECOND_ID_FILE, SECOND_ID_ALT):
+                    if path.is_symlink():
+                        return None
+                    if not path.exists():
+                        continue
                     found |= {line for line in path.read_text().split('\n') if SECOND_ID_HASH.fullmatch(line)}
                 else:
-                    data = json.loads(path.read_text())
+                    def _read_second_file(p: Path = path) -> str | None:
+                        if p.is_symlink():
+                            raise OSError('unsafe_state_path')
+                        return p.read_text() if p.exists() else None
+
+                    raw = self.io_runner(_read_second_file)
+                    if raw is None:
+                        continue
+                    data = json.loads(raw)
+                    if not isinstance(data, dict):
+                        return None
                     found |= {h for h in data.get('id_hashes') or [] if isinstance(h, str) and SECOND_ID_HASH.fullmatch(h)}
                     found |= {id_hash(i) for i in data.get('ids') or [] if isinstance(i, str)}
         except (OSError, ValueError, AttributeError, TypeError):
@@ -1661,7 +1704,7 @@ class PlaneCustody:
         self.take_lock(None, pace=True, held=True)
         self.owner.restore()
         self.second.sync_owner_context(self.owner.state)
-        self.second.restore()
+        self.second.invalidate()
 
     def close(self) -> None:
         with contextlib.suppress(OSError):

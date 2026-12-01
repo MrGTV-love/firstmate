@@ -10939,6 +10939,222 @@ class RegisteredGateTest(unittest.TestCase):
         self.assertEqual((result.returncode, ran, result.stdout), (0, True, ''), result.stderr)
 
 
+class Round12ReviewFindingsTest(InvariantScenario):
+    """Behavioral regression tests for Round 1 review findings slack-1 through slack-7."""
+
+    @staticmethod
+    def _mem_out():
+        return Out(stdout=io.StringIO(), stderr=io.StringIO())
+
+    def test_slack_1_failure_reporting_and_emit_keep_custody_lock_held(self):
+        with self.home() as home:
+            probes = []
+
+            def probe_lock(name):
+                with open(home.state_dir / 'lock', 'a') as fd:
+                    try:
+                        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    except BlockingIOError:
+                        probes.append((name, True))
+                    else:
+                        fcntl.flock(fd, fcntl.LOCK_UN)
+                        probes.append((name, False))
+
+            class LockProbingPlane(SlackPlane):
+                def report_failure(self, error):
+                    probe_lock('report_failure')
+                    return super().report_failure(error)
+
+                def emit(self, command):
+                    probe_lock('emit')
+                    return super().emit(command)
+
+            home.say('200.000100', 'owner request', user=INV_OWNER, dm=INV_OWNER_DM)
+            home.edit_replay(lambda d: d['failures'].update({'conversations.history': {'status': 500, 'times': 5}}))
+            out = self._mem_out()
+            rc = run_plane(
+                ['poll', '--replay', str(home.transcript)],
+                hold_intake=home.intake,
+                registrar=home.registrar,
+                clock=home.clock,
+                out=out,
+                plane_factory=LockProbingPlane,
+            )
+            self.assertEqual(rc, 1)
+            self.assertEqual(probes, [('report_failure', True), ('emit', True)])
+
+    def test_slack_2_malformed_second_journal_and_stalled_read_allow_owner_resolve_and_poll(self):
+        for resolve_env in (
+            {'FM_SLACK_CHECK_ACTION': 'resolve'},
+            {'FM_SLACK_CHECK_ACTION': 'resolve', 'FM_SLACK_SECOND_USER': INV_SECOND},
+        ):
+            with self.home(scott=None) as home:
+                home.say('200.000100', 'owner req', user=INV_OWNER, dm=INV_OWNER_DM)
+                home.edit_replay(lambda d: d['failures'].update({'chat.postMessage:200.000100': {'status': 400, 'times': 10}}))
+                self.assertEqual([home.cli('poll').rc for _ in range(3)], [1, 1, 0])
+                (home.state_dir / SECOND_FILE).write_text('{malformed')
+
+                out = self._mem_out()
+                rc = run_plane(
+                    ['check', '--replay', str(home.transcript), '200.000100'],
+                    env={**os.environ, **resolve_env},
+                    hold_intake=home.intake,
+                    registrar=home.registrar,
+                    clock=home.clock,
+                    out=out,
+                )
+                self.assertEqual((rc, out.sent['out']), (0, 'resolved: slack request 200.000100\n'))
+                self.assertEqual(home.state()['pending'], [])
+
+        with self.home() as home:
+            home.say('200.000100', 'owner req', user=INV_OWNER, dm=INV_OWNER_DM)
+            self.assertEqual(home.cli('poll').rc, 0)
+            home.say('200.000105', 'owner follow-up', user=INV_OWNER, dm=INV_OWNER_DM, thread_ts='200.000100')
+
+            def stalled(step, in_their_pass):
+                if in_their_pass:
+                    return step()
+                raise OSError('second_bookkeeping_stalled')
+
+            out = self._mem_out()
+            rc = run_plane(
+                ['poll', '--replay', str(home.transcript)],
+                hold_intake=home.intake,
+                registrar=home.registrar,
+                clock=home.clock,
+                out=out,
+                second_io_hook=stalled,
+            )
+            self.assertEqual(rc, 0)
+            self.assertIn('follow-up 200.000105', out.sent['out'])
+
+    def test_slack_3_second_check_passes_absolute_deadline_to_initial_is_bound(self):
+        with self.home() as home:
+            home.trust_check()
+            origin = home.clock.monotonic()
+            deadlines = []
+
+            def stalled_binding(intake, deadline):
+                deadlines.append(deadline)
+                if deadline is not None:
+                    intake.clock.advance(deadline - intake.clock.monotonic())
+                raise SecondBudgetSpent(sent=False)
+
+            home.intake.on_binding = stalled_binding
+            out = self._mem_out()
+            rc = run_plane(
+                ['check', '--replay', str(home.transcript)],
+                env={**os.environ, 'FM_SLACK_CHECK_ACTION': 'check-second'},
+                hold_intake=home.intake,
+                registrar=home.registrar,
+                clock=home.clock,
+                out=out,
+                second_budget=5.0,
+            )
+            self.assertEqual((rc, out.sent['out']), (0, ''))
+            self.assertEqual(len(deadlines), 1)
+            self.assertIsNotNone(deadlines[0])
+            self.assertAlmostEqual(deadlines[0], origin + 5.0 + CUTOFF_JOIN - proto.CHILD_END, places=6)
+
+    def test_slack_4_typed_second_refusal_is_recorded_before_reactions_get_failure(self):
+        with self.home(authors=INV_OWNER) as home, self.held_cards(home, ('card-a',)):
+            self.assertEqual(home.cli('poll').rc, 0)
+            card_ts = next(iter(home.state()['threads'].values()))['ts']
+            home.say('200.000500', '1', user=INV_SECOND, dm=INV_OWNER_DM, thread_ts=card_ts)
+            home.edit_replay(lambda d: d['failures'].update({'reactions.get:' + card_ts: {'status': 500, 'times': 1}}))
+            poll = home.cli('poll')
+            self.assertEqual(poll.rc, 1)
+            refusals = [r for r in home.refusals() if r.get('reason') == 'decision_held_for_captain_reply']
+            self.assertEqual([r.get('item') for r in refusals], ['200.000500'])
+
+    def test_slack_5_empty_scopes_in_enforcing_replay_fail_with_missing_scope(self):
+        with self.home() as home:
+            self.assertTrue(home.state().get('scopes'))
+            data = json.loads(home.transcript.read_text())
+            data['scopes'] = []
+            data['enforce_scopes'] = True
+            home.transcript.write_text(json.dumps(data))
+            home.say('200.000100', 'owner request', user=INV_OWNER, dm=INV_OWNER_DM)
+            res = home.cli('poll')
+            self.assertEqual(res.rc, 1)
+            self.assertIn('missing_scope', res.out)
+
+            with PlaneCustody.open(home.state_dir, home=home.dir, clock=home.clock) as custody:
+                cfg = parse_plane_config(os.environ)
+                live = Slack(INV_TOKEN)
+                self.assertEqual(live.scopes, set())
+                sp = SlackPlane(cfg, custody, live, home.intake, home.clock, self._mem_out())
+                self.assertEqual(sp.api.scopes, set(home.state()['scopes']))
+
+    def test_slack_6_disarm_and_resolve_succeed_when_poll_env_settings_are_invalid(self):
+        self.assertEqual(proto.poll_interval({'FM_CHECK_INTERVAL': '²'}), 300.0)
+        self.assertIsNone(proto.answer_cap({'FM_SLACK_POLL_MAX_ANSWERS': '²'}))
+        with self.home(scott=None) as home:
+            home.registrar.register(CHECK_ID)
+            home.registrar.register(SECOND_CHECK_ID)
+            out = self._mem_out()
+            rc = run_plane(
+                ['check', '--replay', str(home.transcript)],
+                env={
+                    **os.environ,
+                    'FM_SLACK_CHECK_ACTION': 'disarm',
+                    'FM_CHECK_INTERVAL': '²',
+                    'FM_SLACK_POLL_MAX_ANSWERS': '²',
+                    'SLACK_BOT_TOKEN': '',
+                    'FM_SLACK_DM_USER': '',
+                },
+                registrar=home.registrar,
+                clock=home.clock,
+                out=out,
+            )
+            self.assertEqual((rc, out.sent['out']), (0, 'disarmed: state/slack.check.sh\n'))
+            self.assertNotIn(CHECK_ID, home.registrar.registered)
+            self.assertNotIn(SECOND_CHECK_ID, home.registrar.registered)
+
+            home.say('200.000100', 'owner req', user=INV_OWNER, dm=INV_OWNER_DM)
+            home.edit_replay(lambda d: d['failures'].update({'chat.postMessage:200.000100': {'status': 400, 'times': 10}}))
+            self.assertEqual([home.cli('poll').rc for _ in range(3)], [1, 1, 0])
+            res_out = self._mem_out()
+            res_rc = run_plane(
+                ['check', '--replay', str(home.transcript), '200.000100'],
+                env={**os.environ, 'FM_SLACK_CHECK_ACTION': 'resolve', 'FM_CHECK_INTERVAL': '²', 'FM_SLACK_POLL_MAX_ANSWERS': '²'},
+                hold_intake=home.intake,
+                registrar=home.registrar,
+                clock=home.clock,
+                out=res_out,
+            )
+            self.assertEqual((res_rc, res_out.sent['out']), (0, 'resolved: slack request 200.000100\n'))
+
+    def test_slack_7_in_memory_intake_replays_exact_retry_after_delivery_fault(self):
+        intake = InMemoryHoldIntake(holds=[{'id': 'card-a', 'title': 'Card A'}])
+        rec = intake.submit_answer('card-a', 'reconcile', 'reconcile')
+        self.assertFalse(rec.accepted)
+        self.assertEqual(rec.lines, ['refused: card-a (reconcile requests require a bound captured source)'])
+
+        first = intake.submit_answer('card-a', 'ship', 'Ship', mode='done')
+        self.assertEqual((first.accepted, first.lines), (True, ['closed: card-a']))
+        retry = intake.submit_answer('card-a', 'ship', 'Ship', mode='done')
+        self.assertEqual((retry.accepted, retry.lines), (True, ['closed: card-a']))
+        self.assertEqual(len(intake.holds['card-a'].resolutions), 1)
+        diff = intake.submit_answer('card-a', 'wait', 'Wait', mode='done')
+        self.assertFalse(diff.accepted)
+        self.assertEqual(diff.lines, ['skipped: card-a not held'])
+
+        with self.home() as home, self.held_cards(home, ('card-a',), closes=True):
+            self.assertEqual(home.cli('poll').rc, 0)
+            card_ts = next(iter(home.state()['threads'].values()))['ts']
+            home.say('200.000500', 'ship', user=INV_OWNER, dm=INV_OWNER_DM, thread_ts=card_ts)
+            crashed = home.cli('poll', extra={'FM_SLACK_FAULT': 'after-delivery'})
+            self.assertEqual(crashed.rc, 75)
+            self.assertEqual(len(home.intake.holds['card-a'].resolutions), 1)
+            resumed = home.cli('poll')
+            self.assertEqual(resumed.rc, 0)
+            self.assertEqual(len(home.intake.holds['card-a'].resolutions), 1)
+            posted = [t for _, ts, t in home.texts() if ts == card_ts]
+            self.assertTrue(any('Answer recorded.' in t for t in posted), posted)
+            self.assertFalse(any('Answer not applied' in t for t in posted), posted)
+
+
 def history_attempts(path):
     """Every conversations.history call that reached the replay, whether it succeeded or failed."""
     if not Path(path).is_file():

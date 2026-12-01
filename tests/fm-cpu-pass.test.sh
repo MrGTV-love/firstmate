@@ -23,8 +23,21 @@ TMP_ROOT=$(fm_test_tmproot fm-cpu-pass)
 unset FM_CPU_PASS_HELD FM_CPU_PASS_TOKENS FM_CPU_POOL_DIR FM_TEST_SLOT_HELD FM_TEST_SLOT_PIDS
 
 REAL_PYTHON=$(python3 -c 'import sys; print(sys.executable)')
-export FM_CPU_PASS_ALLOW_TEST_FIXTURE=1
-export FM_CPU_PASS_TEST_CPUS=1
+mkdir -p "$TMP_ROOT/test-bin"
+printf '#!%s\n' "$REAL_PYTHON" >"$TMP_ROOT/test-bin/python3"
+cat >>"$TMP_ROOT/test-bin/python3" <<'PY'
+import os, runpy, sys
+if len(sys.argv) > 1 and os.path.basename(sys.argv[1]) == "fm-cpu-pass.py":
+    if os.environ.get("FM_TEST_CPU_COUNT"):
+        os.cpu_count = lambda: int(os.environ["FM_TEST_CPU_COUNT"])
+    sys.argv = sys.argv[1:]
+    runpy.run_path(sys.argv[0], run_name="__main__")
+else:
+    os.execv(sys.executable, [sys.executable] + sys.argv[1:])
+PY
+chmod +x "$TMP_ROOT/test-bin/python3"
+export PATH="$TMP_ROOT/test-bin:$PATH"
+export FM_TEST_CPU_COUNT=1
 
 start_bg() {
   exec python3 -c 'import os,sys; os.setsid(); os.execvpe(sys.argv[1], sys.argv[1:], os.environ)' "$@"
@@ -58,7 +71,7 @@ new_pool() {  # <name> -> pool directory path (not created)
 }
 
 held_count() {  # <pool> <size>
-  FM_CPU_POOL_DIR=$1 FM_CPU_PASS_TEST_CPUS=$2 "$PASS_TOOL" status --json \
+  FM_CPU_POOL_DIR=$1 FM_TEST_CPU_COUNT=$2 "$PASS_TOOL" status --json \
     | python3 -c 'import json,sys; print(json.load(sys.stdin)["held"])'
 }
 
@@ -90,7 +103,7 @@ wait_gone() {  # <pid> <what>
 test_size_follows_host() {
   local host got
   host=$(python3 -c 'import os; print(max(1, os.cpu_count() or 1))')
-  got=$(FM_CPU_PASS_TEST_CPUS='' "$PASS_TOOL" size)
+  got=$(FM_TEST_CPU_COUNT='' "$PASS_TOOL" size)
   assert_equals "$host" "$got" "default pool size must equal the host's logical CPU count"
   pass "pool size follows the host CPU count"
 }
@@ -100,7 +113,7 @@ test_run_passes_status_and_marks_child() {
   pool=$(new_pool run-status)
   out="$TMP_ROOT/run-status.out"
   rc=0
-  FM_CPU_POOL_DIR=$pool FM_CPU_PASS_TEST_CPUS=2 "$PASS_TOOL" run --passes 2 -- \
+  FM_CPU_POOL_DIR=$pool FM_TEST_CPU_COUNT=2 "$PASS_TOOL" run --passes 2 -- \
     bash -c 'echo "held=$FM_CPU_PASS_HELD"; echo err >&2; exit 7' >"$out" 2>&1 || rc=$?
   assert_equals 7 "$rc" "run must exit with the command's own status"
   assert_equals "$(printf 'held=2\nerr')" "$(cat "$out")" \
@@ -123,12 +136,12 @@ test_invalid_pass_counts_never_run_work() {
     for form in split equals; do
       if [ "$form" = split ]; then options=(--passes "$count"); else options=("--passes=$count"); fi
       rc=0
-      FM_CPU_POOL_DIR=$pool FM_CPU_PASS_TEST_CPUS=2 "$PASS_TOOL" run "${options[@]}" -- \
+      FM_CPU_POOL_DIR=$pool FM_TEST_CPU_COUNT=2 "$PASS_TOOL" run "${options[@]}" -- \
         touch "$marker" >/dev/null 2>&1 || rc=$?
       assert_equals 125 "$rc" "an invalid pass count must be a usage error"
       [ ! -e "$marker" ] || fail "an invalid pass count started work"
       rc=0
-      FM_CPU_PASS_HELD=1 FM_CPU_POOL_DIR=$pool FM_CPU_PASS_TEST_CPUS=2 "$PASS_TOOL" run "${options[@]}" -- \
+      FM_CPU_PASS_HELD=1 FM_CPU_POOL_DIR=$pool FM_TEST_CPU_COUNT=2 "$PASS_TOOL" run "${options[@]}" -- \
         touch "$marker" >/dev/null 2>&1 || rc=$?
       assert_equals 125 "$rc" "nested work must also reject an invalid count"
       [ ! -e "$marker" ] || fail "invalid nested work started"
@@ -142,18 +155,18 @@ test_passes_are_exclusive_and_waiters_queue() {
   dir="$TMP_ROOT/exclusive"
   mkdir -p "$dir"
   pool=$(new_pool exclusive)
-  FM_CPU_POOL_DIR=$pool FM_CPU_PASS_TEST_CPUS=1 start_bg "$PASS_TOOL" run --label first-holder -- \
+  FM_CPU_POOL_DIR=$pool FM_TEST_CPU_COUNT=1 start_bg "$PASS_TOOL" run --label first-holder -- \
     bash -c 'touch "$1/first-started"; while [ ! -e "$1/release" ]; do sleep 0.05; done; touch "$1/first-done"' _ "$dir" &
   holder=$!
   BG_PIDS+=("$holder")
   wait_file "$dir/first-started" "first holder"
-  FM_CPU_POOL_DIR=$pool FM_CPU_PASS_TEST_CPUS=1 "$PASS_TOOL" status >"$dir/status"
+  FM_CPU_POOL_DIR=$pool FM_TEST_CPU_COUNT=1 "$PASS_TOOL" status >"$dir/status"
   assert_grep "pool=1 held=1 free=0" "$dir/status" "status must report the held pass"
   assert_grep "label=first-holder" "$dir/status" "status must name the holder"
 
   log="$dir/notices"
   out="$dir/second.out"
-  FM_CPU_POOL_DIR=$pool FM_CPU_PASS_TEST_CPUS=1 start_bg "$PASS_TOOL" run --label second --log-fd 3 -- \
+  FM_CPU_POOL_DIR=$pool FM_TEST_CPU_COUNT=1 start_bg "$PASS_TOOL" run --label second --log-fd 3 -- \
     bash -c '[ -e "$1/first-done" ] && echo second-after-first' _ "$dir" \
     >"$out" 2>&1 3>"$log" &
   waiter=$!
@@ -182,23 +195,23 @@ test_multi_pass_request_collects_all() {
   dir="$TMP_ROOT/multi"
   mkdir -p "$dir"
   pool=$(new_pool multi)
-  FM_CPU_POOL_DIR=$pool FM_CPU_PASS_TEST_CPUS=2 start_bg "$PASS_TOOL" run --label active-holder -- \
+  FM_CPU_POOL_DIR=$pool FM_TEST_CPU_COUNT=2 start_bg "$PASS_TOOL" run --label active-holder -- \
     bash -c 'touch "$1/one"; while [ ! -e "$1/release" ]; do sleep 0.05; done' _ "$dir" &
   holder=$!
   BG_PIDS+=("$holder")
   wait_file "$dir/one" "single holder"
-  FM_CPU_POOL_DIR=$pool FM_CPU_PASS_TEST_CPUS=2 "$PASS_TOOL" run --label finished-earlier -- true \
+  FM_CPU_POOL_DIR=$pool FM_TEST_CPU_COUNT=2 "$PASS_TOOL" run --label finished-earlier -- true \
     || fail "earlier reservation failed"
-  FM_CPU_POOL_DIR=$pool FM_CPU_PASS_TEST_CPUS=2 start_bg "$PASS_TOOL" run --passes 2 --label current-collector --log-fd 3 -- \
+  FM_CPU_POOL_DIR=$pool FM_TEST_CPU_COUNT=2 start_bg "$PASS_TOOL" run --passes 2 --label current-collector --log-fd 3 -- \
     bash -c 'echo "big=$FM_CPU_PASS_HELD"' >"$dir/big.out" 2>&1 3>"$dir/collector.log" &
   big=$!
   BG_PIDS+=("$big")
   wait_held "$pool" 2 2 "multi-pass collector holding its first slot"
   [ ! -s "$dir/big.out" ] || fail "a two-pass request ran with one pass"
-  FM_CPU_POOL_DIR=$pool FM_CPU_PASS_TEST_CPUS=2 "$PASS_TOOL" status >"$dir/status"
+  FM_CPU_POOL_DIR=$pool FM_TEST_CPU_COUNT=2 "$PASS_TOOL" status >"$dir/status"
   assert_grep "label=current-collector" "$dir/status" "partial status must name the current collector"
   assert_no_grep "label=finished-earlier" "$dir/status" "partial status must not name the finished earlier run"
-  FM_CPU_POOL_DIR=$pool FM_CPU_PASS_TEST_CPUS=2 "$PASS_TOOL" status --json >"$dir/status.json"
+  FM_CPU_POOL_DIR=$pool FM_TEST_CPU_COUNT=2 "$PASS_TOOL" status --json >"$dir/status.json"
   python3 - "$dir/status.json" <<'PY' || fail "partial JSON status must identify the current reservations"
 import json, sys
 with open(sys.argv[1]) as handle:
@@ -208,7 +221,7 @@ assert {item["holder"].split("label=", 1)[1] for item in status["holders"]} == {
     "active-holder", "current-collector"
 }, status
 PY
-  FM_CPU_POOL_DIR=$pool FM_CPU_PASS_TEST_CPUS=2 start_bg "$PASS_TOOL" run --label queued-behind-collector --log-fd 3 -- \
+  FM_CPU_POOL_DIR=$pool FM_TEST_CPU_COUNT=2 start_bg "$PASS_TOOL" run --label queued-behind-collector --log-fd 3 -- \
     bash -c 'echo "small=$FM_CPU_PASS_HELD"' >"$dir/small.out" 2>&1 3>"$dir/waiter.log" &
   waiter=$!
   BG_PIDS+=("$waiter")
@@ -240,7 +253,7 @@ test_killed_owner_keeps_reservation_until_its_command_ends() {
   dir="$TMP_ROOT/crash"
   mkdir -p "$dir"
   pool=$(new_pool crash)
-  FM_CPU_POOL_DIR=$pool FM_CPU_PASS_TEST_CPUS=1 start_bg "$PASS_TOOL" run -- \
+  FM_CPU_POOL_DIR=$pool FM_TEST_CPU_COUNT=1 start_bg "$PASS_TOOL" run -- \
     bash -c 'echo $$ >"$1/child.pid"; exec sleep 60' _ "$dir" &
   holder=$!
   BG_PIDS+=("$holder")
@@ -281,7 +294,7 @@ test_term_to_holder_keeps_pass_with_running_work() {
   dir="$TMP_ROOT/term"
   mkdir -p "$dir"
   pool=$(new_pool term)
-  FM_CPU_POOL_DIR=$pool FM_CPU_PASS_TEST_CPUS=1 start_bg "$PASS_TOOL" run -- \
+  FM_CPU_POOL_DIR=$pool FM_TEST_CPU_COUNT=1 start_bg "$PASS_TOOL" run -- \
     bash -c 'touch "$1/started"; while [ ! -e "$1/release" ]; do sleep 0.05; done; exit 4' _ "$dir" &
   holder=$!
   BG_PIDS+=("$holder")
@@ -303,12 +316,12 @@ test_term_to_waiter_never_runs_command() {
   dir="$TMP_ROOT/term-waiter"
   mkdir -p "$dir"
   pool=$(new_pool term-waiter)
-  FM_CPU_POOL_DIR=$pool FM_CPU_PASS_TEST_CPUS=1 start_bg "$PASS_TOOL" run -- \
+  FM_CPU_POOL_DIR=$pool FM_TEST_CPU_COUNT=1 start_bg "$PASS_TOOL" run -- \
     bash -c 'touch "$1/started"; while [ ! -e "$1/release" ]; do sleep 0.05; done' _ "$dir" &
   holder=$!
   BG_PIDS+=("$holder")
   wait_file "$dir/started" "holder"
-  FM_CPU_POOL_DIR=$pool FM_CPU_PASS_TEST_CPUS=1 start_bg "$PASS_TOOL" run --log-fd 3 -- \
+  FM_CPU_POOL_DIR=$pool FM_TEST_CPU_COUNT=1 start_bg "$PASS_TOOL" run --log-fd 3 -- \
     touch "$dir/waiter-ran" 3>/dev/null &
   waiter=$!
   BG_PIDS+=("$waiter")
@@ -329,7 +342,7 @@ test_nested_runs_directly() {
   dir="$TMP_ROOT/nested"
   mkdir -p "$dir"
   pool=$(new_pool nested)
-  FM_CPU_POOL_DIR=$pool FM_CPU_PASS_TEST_CPUS=1 start_bg "$PASS_TOOL" run -- \
+  FM_CPU_POOL_DIR=$pool FM_TEST_CPU_COUNT=1 start_bg "$PASS_TOOL" run -- \
     bash -c '"$2" run -- bash -c "echo inner=\$FM_CPU_PASS_HELD" >"$1/inner.out"' _ "$dir" "$PASS_TOOL" &
   holder=$!
   BG_PIDS+=("$holder")
@@ -343,12 +356,12 @@ test_nested_runs_directly() {
     "a nested run inside a full pool must run directly under the outer pass, not deadlock"
 
   rc=0
-  FM_CPU_PASS_HELD=1 FM_CPU_POOL_DIR=$pool FM_CPU_PASS_TEST_CPUS=2 \
+  FM_CPU_PASS_HELD=1 FM_CPU_POOL_DIR=$pool FM_TEST_CPU_COUNT=2 \
     "$PASS_TOOL" run --passes 2 -- touch "$dir/over-request-ran" \
     >"$dir/over-request.out" 2>&1 || rc=$?
   assert_equals 125 "$rc" "a nested request must not exceed its inherited reservation"
   [ ! -e "$dir/over-request-ran" ] || fail "nested over-request started work"
-  FM_CPU_PASS_HELD=2 FM_CPU_POOL_DIR=$pool FM_CPU_PASS_TEST_CPUS=2 \
+  FM_CPU_PASS_HELD=2 FM_CPU_POOL_DIR=$pool FM_TEST_CPU_COUNT=2 \
     "$PASS_TOOL" run --passes 1 -- bash -c 'echo "inner=$FM_CPU_PASS_HELD"' \
     >"$dir/subset.out" || fail "nested work within its reservation failed"
   assert_equals inner=2 "$(cat "$dir/subset.out")" \
@@ -472,11 +485,9 @@ test_no_python_validates_pass_counts() {
 make_runner_repo() {  # <repo>
   local repo=$1
   mkdir -p "$repo/bin" "$repo/tests"
-  cp "$ROOT/bin/fm-test-run.sh" "$ROOT/bin/fm_test_scheduler.py" \
-    "$ROOT/bin/fm-cpu-pass.sh" "$ROOT/bin/fm-cpu-pass.py" \
-    "$ROOT/bin/fm_cpu_semaphore.py" "$ROOT/bin/fm_pipeline_admission.py" \
+  cp "$ROOT/bin/fm-test-run.sh" "$ROOT/bin/fm-cpu-pass.sh" "$ROOT/bin/fm-cpu-pass.py" \
     "$ROOT/bin/fm-timeout-lib.sh" "$repo/bin/"
-  cp "$ROOT/tests/git-config-helpers.sh" "$ROOT/tests/manifest.json" "$repo/tests/"
+  cp "$ROOT/tests/git-config-helpers.sh" "$repo/tests/"
   chmod +x "$repo/bin/fm-test-run.sh" "$repo/bin/fm-cpu-pass.sh"
 }
 
@@ -514,7 +525,7 @@ test_inherited_marker_validation() {
       no-python) command=("$(command -v env)" "PATH=$TMP_ROOT/no-python-unknown" \
         "$PASS_TOOL" run --passes 2) ;;
     esac
-    out=$(FM_CPU_PASS_HELD=0 FM_CPU_PASS_TEST_CPUS=2 "${command[@]}" -- \
+    out=$(FM_CPU_PASS_HELD=0 FM_TEST_CPU_COUNT=2 "${command[@]}" -- \
       bash -c 'echo "held=$FM_CPU_PASS_HELD"') || fail "$mode blocked nested degraded work"
     assert_equals held=0 "$out" "$mode must preserve the degraded marker"
   done
@@ -533,12 +544,12 @@ echo "skip: probe capability absent (held=$FM_CPU_PASS_HELD)"
 sleep 1
 SH
   pool=$(new_pool runner)
-  FM_CPU_POOL_DIR=$pool FM_CPU_PASS_TEST_CPUS=1 start_bg "$PASS_TOOL" run --label outside-burst -- \
+  FM_CPU_POOL_DIR=$pool FM_TEST_CPU_COUNT=1 start_bg "$PASS_TOOL" run --label outside-burst -- \
     bash -c 'touch "$1/hold"; while [ ! -e "$1/release" ]; do sleep 0.05; done' _ "$dir" &
   holder=$!
   BG_PIDS+=("$holder")
   wait_file "$dir/hold" "outside burst"
-  FM_CPU_POOL_DIR=$pool FM_CPU_PASS_TEST_CPUS=1 start_bg bash -c \
+  FM_CPU_POOL_DIR=$pool FM_TEST_CPU_COUNT=1 start_bg bash -c \
     'cd "$1" && exec bin/fm-test-run.sh --per-script-timeout-secs 3 tests/probe.test.sh' _ "$repo" \
     >"$dir/out" 2>"$dir/err" &
   runner=$!
@@ -570,7 +581,7 @@ SH
 #!/usr/bin/env bash
 sleep 30
 SH
-  (cd "$repo" && FM_CPU_POOL_DIR=$pool FM_CPU_PASS_TEST_CPUS=1 \
+  (cd "$repo" && FM_CPU_POOL_DIR=$pool FM_TEST_CPU_COUNT=1 \
     bin/fm-test-run.sh --per-script-timeout-secs 1 tests/hang.test.sh) \
     >"$dir/hang.out" 2>"$dir/hang.err" || rc=$?
   assert_equals 1 "$rc" "a hung script must still fail the run"
@@ -605,7 +616,7 @@ SH
     (
       cd "$repo" || exit
       if [ "$jobs" = explicit ]; then set -- --jobs 2; else set --; fi
-      FM_CPU_POOL_DIR=$pool FM_CPU_PASS_TEST_CPUS=1 NESTED_EVIDENCE=$dir \
+      FM_CPU_POOL_DIR=$pool FM_TEST_CPU_COUNT=1 NESTED_EVIDENCE=$dir \
         "$PASS_TOOL" run -- bin/fm-test-run.sh "$@" \
         tests/fm-brief.test.sh tests/fm-composer-lib.test.sh --json "$dir/timing.json"
     ) >"$dir/out" 2>"$dir/err" || rc=$?
@@ -625,23 +636,28 @@ PY
   pass "nested runners take no new pass and limit scripts to the inherited reservation"
 }
 
-python3 -m unittest discover -s "$ROOT/tests" -p "test_fm_cpu_semaphore.py" \
-  || fail "test_fm_cpu_semaphore.py failed"
-python3 -m unittest discover -s "$ROOT/tests" -p "test_fm_pipeline_admission.py" \
-  || fail "test_fm_pipeline_admission.py failed"
-pass "fm_cpu_semaphore and fm_pipeline_admission unit suites pass"
-
 python3 "$ROOT/tests/fm-cpu-pass-admission.py" "$ROOT" "$TMP_ROOT" "$REAL_PYTHON" \
   || fail "pipeline admission and child-descriptor regression failed"
 pass "pipeline admission follows measured reservations, the fallback count, the pause-only backstop, priority, start registration, timing and descriptor ownership"
 
-python3 "$ROOT/tests/fm-cpu-pass-attribution.py" "$ROOT" "$TMP_ROOT" \
-  || fail "attempt attribution decision cases failed"
-pass "attempt attribution holds on every unreadable fact, keeps every owner, and keeps an unproven launch counted while a later one waits"
+# Attempt attribution and the launch gate read macOS kernel process facts (bin/fm-cpu-pass.py kernel_snapshot).
+# Elsewhere the gate refuses every admitted ci launch with exit 75; the gate driver then proves only that refusal.
+if [ "$(uname -s)" = Darwin ]; then
+  python3 "$ROOT/tests/fm-cpu-pass-attribution.py" "$ROOT" "$TMP_ROOT" \
+    || fail "attempt attribution decision cases failed"
+  pass "attempt attribution holds on every unreadable fact, keeps every owner, and keeps an unproven launch counted while a later one waits"
+else
+  pass "SKIP: attempt attribution reads macOS kernel process facts; this host is $(uname -s)"
+fi
 
 python3 "$ROOT/tests/fm-cpu-pass-gate.py" "$ROOT" "$TMP_ROOT" "$REAL_PYTHON" \
   || fail "launch-gate regression failed"
-pass "the launch gate maps its run, scopes by step, holds inside its bound, records its holds and refusals, and passes its agent's streams, signals and exit through"
+if [ "$(uname -s)" = Darwin ]; then
+  pass "the launch gate maps its run, scopes by step, holds inside its bound, records its holds and refusals, and passes its agent's streams, signals and exit through"
+else
+  pass "the launch gate without kernel process facts refuses an admitted ci launch with exit 75 and never starts its agent"
+  pass "SKIP: every other launch-gate case needs macOS kernel process facts; this host is $(uname -s)"
+fi
 
 # The concurrency proofs (tests/fm-cpu-pass-concurrency.py) run up to three CPU-bound processes at once, more
 # than the one pass this script holds, so they are not launched here: CI runs them as their own job under

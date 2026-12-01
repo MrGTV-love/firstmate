@@ -9,7 +9,7 @@ Fresh Firstmate-driven pipeline starts additionally queue through this same pool
 Interactive agents, lanes, sessions and existing-run reattachments do not request start admission.
 
 This page owns the cross-repository protocol.
-`bin/fm-cpu-pass.sh` and `bin/fm-cpu-pass.py` are its CLI entry points: [`bin/fm_cpu_semaphore.py`](../bin/fm_cpu_semaphore.py) owns the host K-token `flock` semaphore (`run`, `status`, `size`, and `guard`) with zero SQLite or pipeline dependencies, while [`bin/fm_pipeline_admission.py`](../bin/fm_pipeline_admission.py) owns memory-calibrated no-mistakes admission (`pipeline-start`, `exec-intercept`, `launch-gate`, and `activate`) behind its `AdmissionTelemetry` seam (`LiveHostTelemetry` and `FixtureTelemetry`).
+`bin/fm-cpu-pass.sh` is its reference implementation; the [`bin/fm-cpu-pass.py` header](../bin/fm-cpu-pass.py) owns command behavior, while `bin/fm-cpu-pass.sh --help` lists subcommands and each subcommand's `--help` lists its options.
 
 ## Why file locks
 
@@ -166,7 +166,7 @@ It only delays a start; a run database that cannot be opened at all, or an unrea
 
 A run waiting on remote CI reserves only what it holds, beside its history charge, so its capacity is secured when its fix round resumes, before the fix agent starts.
 `bin/fm-cpu-pass.sh launch-gate -- AGENT [ARGS...]` is the agent launcher's final exec: the daemon starts the launcher named by `agent_path_override` in `~/.no-mistakes/config.yaml` in the run worktree, and the launcher's last line `exec <firstmate>/bin/fm-cpu-pass.sh launch-gate -- <agent> "$@"` keeps the gate as the agent's parent.
-The [admission module header](../bin/fm_pipeline_admission.py) owns its exact sequence, refusal text, hold bound and process hygiene; in short:
+The [engine header](../bin/fm-cpu-pass.py) owns its exact sequence, refusal text, hold bound and process hygiene; in short:
 
 1. It maps its working directory to exactly one `runs.worktree_dir`; an unmapped or ambiguous directory or an unreadable database refuses, visibly.
    A directory that is no run's worktree but a registered repository's checkout (`repos.working_path`, the attach wizard) is no run's work, and its agent runs unchanged.
@@ -218,7 +218,7 @@ A start with no binding (a directory that is no registered repository's, a detac
 A stale `running` row that an earlier daemon left, which no cancel reaches, also covers its branch's starts; it is charged as any counted run is (a CI waiter at what it holds), and a replacing start on its branch still makes the branch carry at least `R`.
 A pending start ends when its command returns, or when the client that claimed it through the exec interception has exited.
 A start nested inside an admitted command does not count that command's own pending start while it is unclaimed and no process in the command runs the admitted client (the client, called by its absolute path past the interception, ended without a run), so it never waits on capacity only its own command's end would free; and a pending start is not claimed when a run created since its admission covers no other start (it may be the first client's run), so that later client is decided as another start.
-The [admission module header](../bin/fm_pipeline_admission.py) owns the coverage rule, failure behavior and the limit of read-only coordination with starts that bypass it.
+The [engine header](../bin/fm-cpu-pass.py) owns the coverage rule, failure behavior and the limit of read-only coordination with starts that bypass it.
 Unusable run-database, CPU-count, memory or process observations do not imply an empty host.
 
 A route that begins a new run in a form the parser below recognizes, or through the exec interception after it, joins this one queue, judged by the facts the no-mistakes CLI itself uses: `no-mistakes rerun` always creates a run, and `no-mistakes axi run` creates one only with an intent input (`--intent TEXT`, `--intent -`, `--intent-file PATH` or their `=` forms); without one it reattaches an active run or exits 2.
@@ -226,7 +226,7 @@ Only the executable position counts: leading `VAR=value` words, the wrappers `en
 `env -S STRING` and `--split-string` read STRING's words, split as a shell splits a quoted line, in its place; `command -v` and `-V` only print a path, so they begin nothing.
 A start through `env -C DIR` or `--chdir` is bound to the repository and branch of DIR, joined onto the admitting directory, not of the admitting directory.
 A command the parser finds no start in still meets the exec interception: `bin/fm-mem-guard.sh run`, and `bin/fm-duration.py run` under any key, put a private directory first on the command's `PATH` holding one symlink named `no-mistakes` to `bin/fm-cpu-pass.sh`.
-A `no-mistakes` the command reaches through `PATH`, however it is wrapped (`xargs`, `timeout`, an `env -S` string whose escapes or `${VAR}` hide the program name, a program name in a shell variable, a script), runs `fm_pipeline_admission.py exec-intercept` (via `fm-cpu-pass.py exec-intercept`), which judges the client's own arguments by the facts above, admits a new run once in the route's class, then runs the real client with that directory removed from `PATH`; reattachment and every other command pass straight through.
+A `no-mistakes` the command reaches through `PATH`, however it is wrapped (`xargs`, `timeout`, an `env -S` string whose escapes or `${VAR}` hide the program name, a program name in a shell variable, a script), runs `fm-cpu-pass.py exec-intercept`, which judges the client's own arguments by the facts above, admits a new run once in the route's class, then runs the real client with that directory removed from `PATH`; reattachment and every other command pass straight through.
 The directory is `fm-exec-intercept-<uid>-<checkout digest>` in the user's temporary directory, created 0700 and used only when this user owns it; when it cannot be made the route says why and holds the command as a fresh start in its class only when a word of the command names `no-mistakes` and the command is not the `no-mistakes` client itself judged no new run (a reattachment, response or status read); every other command runs at once.
 An admitted command keeps the directory unless it runs the client directly (through `VAR=value` words, the transparent wrappers and the admission routes only), so each further fresh client inside it, in a shell line, a script or a background job, is admitted on its own; the admitted client itself claims its own pending start, matched by its arguments (a word the shell still expands, such as `"$X"`, matches what it becomes) and by the admitting process among its ancestors, and is not admitted twice.
 Limit: a fresh start that no wrapper in this repository can see, the real client called by its absolute path past the interception, a wrapper that resets `PATH` (`sudo`, `env -i`), or a start made outside every route (a bare typed `no-mistakes axi run --intent ...`), is admitted only by admission at run creation inside the no-mistakes fork, backlog task `nm-run-creation-admission`.

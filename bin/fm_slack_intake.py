@@ -454,11 +454,25 @@ class InMemoryHoldIntake:
             raise error
         note = self.answer_notes.get(key, '')
         if answer == 'reconcile':
-            return AnswerOutcome(accepted=False, lines=[f'refused: {key} reserved answer'], stderr_note=note)
+            return AnswerOutcome(accepted=False, lines=[f'refused: {key} (reconcile requests require a bound captured source)'], stderr_note=note)
         if not answer or any(ord(ch) < 32 or ord(ch) == 127 for ch in answer):
             return AnswerOutcome(accepted=False, lines=[], stderr_note=note)
+        if mode not in ('', 'done', 'release'):
+            return AnswerOutcome(accepted=False, lines=[f'skipped: {key} (unknown close mode {mode})'], stderr_note=note)
         rec = self.holds.get(key)
-        if rec is None or not rec.open or rec.hold_kind != 'captain':
+        if rec is None:
+            return AnswerOutcome(accepted=False, lines=[f'skipped: {key} not held'], stderr_note=note)
+        norm_answer, norm_label = flat(answer), flat(label)
+        if not rec.open and rec.resolutions:
+            last = rec.resolutions[-1]
+            exact = last.get('answer') == norm_answer and last.get('label') == norm_label
+            compatible = (
+                (mode in ('', 'done') and rec.state == 'done')
+                or (rec.state != 'done' and rec.hold_kind != 'captain' and last.get('mode') == 'release')
+            )
+            if exact and compatible:
+                return AnswerOutcome(accepted=True, lines=[f'closed: {key}'], stderr_note=note)
+        if not rec.open or rec.hold_kind != 'captain':
             return AnswerOutcome(accepted=False, lines=[f'skipped: {key} not held'], stderr_note=note)
         rec.open = False
         if mode == 'release':
@@ -466,7 +480,7 @@ class InMemoryHoldIntake:
             rec.hold_kind = ''
         else:
             rec.state = 'done'
-        rec.resolutions.append({'answer': answer, 'label': label, 'mode': mode})
+        rec.resolutions.append({'answer': norm_answer, 'label': norm_label, 'mode': 'release' if mode == 'release' else 'done'})
         return AnswerOutcome(accepted=True, lines=[f'closed: {key}'], stderr_note=note)
 
 

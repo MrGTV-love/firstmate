@@ -36,6 +36,7 @@ from fm_slack_protocol import (  # noqa: E402
     classify_dm_message,
     classify_thread_reply,
     decode_card_signals,
+    followup_wake_line,
     format_read_output,
     list_failed_requests,
     parse_plane_config,
@@ -501,7 +502,9 @@ class ProtocolCoreTest(unittest.TestCase):
             read_mark=None,
             include_context=True,
         ))
-        self.assertIn(second_label('U0SYNTHSEC1'), second_label('U0SYNTHSEC1'))
+        self.assertIn(second_followup_label('U0SYNTHSEC1'), followup_wake_line(fu))
+        wake_req, _, _ = request_line_parts('2000.000100', 'U0SYNTHSEC1', req['shown'], label=second_label('U0SYNTHSEC1'))
+        self.assertIn(second_label('U0SYNTHSEC1'), wake_req)
 
     def test_plan_wake_emission_and_failed_listing(self):
         lines = ['check: slack 1.1 - first', 'check: slack 1.2 - second']

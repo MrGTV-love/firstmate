@@ -1050,19 +1050,25 @@ test_canonical_partitions_balance_measured_cost() {
   mkdir -p "$tmp/repo/bin/backends" "$tmp/repo/tests"
   printf '#!/usr/bin/env bash\nexit 0\n' > "$tmp/repo/bin/backends/noop.sh"
   cp "$LINT" "$tmp/repo/bin/fm-lint.sh"
-  cp "$ROOT/bin/fm-lint-cache.pl" "$ROOT/bin/fm_test_scheduler.py" "$tmp/repo/bin/"
+  cp "$ROOT/bin/fm-lint-cache.pl" "$tmp/repo/bin/"
   # Equal-sized roots deliberately make direct bytes a misleading cost proxy.
-  # Seed independent duration evidence in tests/manifest.json; assert only the executable selection.
+  # Seed independent duration evidence; assert only the executable selection.
   python3 - "$tmp/repo" <<'PY'
-import json, pathlib, sys
+import pathlib
+import sys
+
 root = pathlib.Path(sys.argv[1])
-tests_map = {}
+hints = []
 for name, weight in zip("abcdef", [600, 500, 400, 300, 200, 100]):
     path = f"tests/{name}.test.sh"
     (root / path).write_text("#!/usr/bin/env bash\nexit 0\n")
-    tests_map[path] = {"family": "pure-contract-unit", "weight_ms": 1000, "lint_weight_ms": weight, "proven_isolated": False, "portable_parallel_sublane": None, "extra_triggers": []}
-manifest = {"schema_version": 1, "lanes": {"lint": {"default_weight_ms": 1000}}, "families": {}, "tests": tests_map, "lint_weights": {"bin/fm-lint.sh": 1, "bin/backends/noop.sh": 1}, "path_rules": []}
-(root / "tests" / "manifest.json").write_text(json.dumps(manifest) + "\n")
+    hints.append(f"{path}\t{weight}")
+runner = root / "bin/fm-lint.sh"
+text = runner.read_text()
+start = text.index("  cat <<'EOF'\n", text.index("fm_lint_partition_weight_hints() {")) + len("  cat <<'EOF'\n")
+end = text.index("\nEOF", start)
+# Include the runner and backend roots in the fixture's cost model.
+runner.write_text(text[:start] + "\n".join(hints + ["bin/fm-lint.sh\t1", "bin/backends/noop.sh\t1"]) + text[end:])
 PY
   : > "$tmp/union"
   for part in 1of3 2of3 3of3; do

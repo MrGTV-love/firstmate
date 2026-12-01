@@ -68,10 +68,9 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-guard.sh`            | Warn on primary-checkout tangles, main-session pending wakes, and unhealthy supervision |
 | [`fm-drift-check.sh`](../bin/fm-drift-check.sh) | Read-only repository drift audit for primary-checkout state, local branches too far ahead or stale without an origin ref, and stray or prunable worktrees; its header owns the flags |
 | [`fm-main-checkout-hook.sh`](../bin/fm-main-checkout-hook.sh) | Opt-in Git `pre-commit` and `pre-merge-commit` guard blocking direct commits or merges in the primary checkout while permitting linked worktrees; its header owns `install`, `remove`, `status`, and the override |
-| [`fm_guard_audit.py`](../bin/fm_guard_audit.py) | Unified in-process validator for `docs/guards/registry.json` rules R1-R9, semantic and legacy live emission sites (`E1`/`E2`), harness hook wiring (`W1`), retired-guard non-resurrection (`X1`), and the shrink-only allowlist ratchet ([spec](guard-spec.md)) |
-| [`fm-refuse-lib.sh`](../bin/fm-refuse-lib.sh) | Zero-fork lightweight semantic guard refusal formatter (`fm_refuse <id> <msg> [remedy]`) and `fm-friction.v1` envelope publisher for Bash |
-| [`fm_refuse.py`](../bin/fm_refuse.py) | Semantic guard refusal formatting helper for Python runtime modules |
-| [`fm_refuse.mjs`](../bin/fm_refuse.mjs) | Semantic guard refusal formatting helper for Node ESM runtime modules |
+| `fm-guard-lint.sh`       | Validate the guard registry against the nine spec rules, require every refusal site to map to a guard, and enforce the shrink-only allowlist ([spec](guard-spec.md)) |
+| `fm-guard-sites.py`      | Enumerate every refusal site in the runtime code and map each to a registry entry for `fm-guard-lint.sh` ([signatures](guard-spec.md#refusal-sites)) |
+| `fm-guard-refcheck.sh`   | Prove every wired hook path resolves, every registry path exists, and no retired guard is referenced live |
 | `fm-guard-event.sh`      | Append one guard decision event per call, never influencing the decision it records |
 | `fm-home-write.sh`       | Write one untracked, gitignored record under `$FM_HOME/data/` when a background session's worktree guard refuses Write and Edit there; refuses every other target unchanged |
 | `fm-home-write.py`       | The engine behind `fm-home-write.sh`                                                 |
