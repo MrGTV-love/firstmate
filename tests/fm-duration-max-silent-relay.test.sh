@@ -519,6 +519,10 @@ site_dir.mkdir()
     '        def deny_fork(): raise OSError(errno.EAGAIN, "Resource temporarily unavailable")\n'
     '        def deny_thread(_self): raise RuntimeError("can\'t start new thread")\n'
     '        os.fork, threading.Thread.start = deny_fork, deny_thread\n'
+    '    if os.environ.get("FM_TEST_DENY_PIPE_EXHAUST") == "1":\n'
+    '        def deny_pipe(): raise OSError(errno.EMFILE, "Too many open files")\n'
+    '        def deny_th2(_self): raise RuntimeError("can\'t start new thread")\n'
+    '        os.pipe, threading.Thread.start = deny_pipe, deny_th2\n'
     '    if os.environ.get("FM_TEST_STALL_STDOUT_WRITE") == "1" or os.environ.get("FM_TEST_SIM_NOWAIT") in ("1", "lock", "cow"):\n'
     '        nw_mode = os.environ.get("FM_TEST_SIM_NOWAIT", "")\n'
     '        if hasattr(os, "pwritev") or nw_mode:\n'
@@ -581,6 +585,7 @@ for rk, fk_env in (
     ('pump.exhaust.buf.stall', dict(FM_TEST_EXHAUST_TASKS='1')),
     ('pump.exhaust.nowait.eagain', dict(FM_TEST_EXHAUST_TASKS='1', FM_TEST_SIM_NOWAIT='1')),
     ('pump.exhaust.nowait.lock', dict(FM_TEST_EXHAUST_TASKS='1', FM_TEST_SIM_NOWAIT='lock')),
+    ('pump.pipe.emfile.fork.isolate', dict(FM_TEST_DENY_PIPE_EXHAUST='1')),
 ):
     with open(tmp / f'{rk}.out', 'wb') as cli_out_fh:
         begun = time.monotonic()
@@ -637,7 +642,7 @@ try:
     finally:
         signal.pthread_sigmask(signal.SIG_SETMASK, prev_m)
     assert al_res.returncode == 1 and (time.monotonic() - begun) < 2.0 and b'error:' in al_res.stderr, al_res.stderr
-    bad_keys = {'pump.handshake.fail', 'pump.handshake.reg.stall', 'pump.forkfail.osync.stall', 'pump.exhaust.buf.stall', 'pump.exhaust.nowait.eagain', 'pump.exhaust.nowait.lock', 'pump.exhaust.osync.stall', 'pump.handshake.reg.ok', 'pump.exhaust.pipe', 'pump.exhaust.reg', 'pump.exhaust.btrfs.cow.ok', 'pump.exhaust.osync.ok', 'pump.exhaust.full', 'pump.err.competing', 'pump.exhaust.alrm.masked'}
+    bad_keys = {'pump.handshake.fail', 'pump.handshake.reg.stall', 'pump.forkfail.osync.stall', 'pump.exhaust.buf.stall', 'pump.exhaust.nowait.eagain', 'pump.exhaust.nowait.lock', 'pump.pipe.emfile.fork.isolate', 'pump.exhaust.osync.stall', 'pump.handshake.reg.ok', 'pump.exhaust.pipe', 'pump.exhaust.reg', 'pump.exhaust.btrfs.cow.ok', 'pump.exhaust.osync.ok', 'pump.exhaust.full', 'pump.err.competing', 'pump.exhaust.alrm.masked'}
     assert not any(r.get('key') in bad_keys and r.get('exit') == 0 for r in rows()), rows()
 finally:
     for sock in (ff_r, ff_w, fe_r, fe_w, ex_r, ex_w, ex2_r, ex2_w, ex3_r, ex3_w, ex4_r, ex4_w, ex5_r, ex5_w, ce_r, ce_w):
@@ -896,7 +901,7 @@ finally:
             s.close()
 
 se_ready, se_pid_f, se_wrap = tmp / 'se.ready', tmp / 'se.pid', tmp / 'se-wrap.py'
-write_mod_wrapper(se_wrap, post_src=f'orig_cdw, stopped_h = module.SinkPump._close_data_w, [False]\ndef cdw_hook(self):\n    orig_cdw(self)\n    if self.sink_fd == 1 and not stopped_h[0] and self.stat_r is not None:\n        stopped_h[0] = True; pathlib.Path({str(se_pid_f)!r}).write_text(str(self.pid)); self._drain_stat_nonblocking()\n        rdy, _, _ = select.select([self.stat_r], [], [], 2.0); assert rdy; os.kill(self.pid, signal.SIGSTOP)\nmodule.SinkPump._close_data_w = cdw_hook\n')
+write_mod_wrapper(se_wrap, post_src=f'orig_ds2, seen_r0, stopped_r1 = module.SinkPump._drain_stat_nonblocking, [False], [False]\ndef ds_hook(self):\n    if self.sink_fd == 1 and self.data_w is None and seen_r0[0] and not self.post_close_eof_ack and not stopped_r1[0] and self.stat_r is not None:\n        stopped_r1[0] = True; pathlib.Path({str(se_pid_f)!r}).write_text(str(self.pid)); rdy, _, _ = select.select([self.stat_r], [], [], 2.0); assert rdy; os.kill(self.pid, signal.SIGSTOP); time.sleep(0.03)\n    orig_ds2(self)\n    if self.sink_fd == 1 and self.data_w is None and self.post_close_eof_ack: seen_r0[0] = True\nmodule.SinkPump._drain_stat_nonblocking = ds_hook\n')
 se_r, se_w = make_4k_pair()
 try:
     se_proc = subprocess.Popen([sys.executable, str(se_wrap), str(helper), 'run', '--max-silent-seconds', '5.0', 'pump.eof.then.sigstop', '--', sys.executable, '-c', f'import os, pathlib, signal, time\ndef on_t(_s, _f): os.write(1, b"B" * 20480); os._exit(0)\nsignal.signal(signal.SIGTERM, on_t); pathlib.Path({str(se_ready)!r}).touch(); time.sleep(30)'], env=dict(env, FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_ABSOLUTE_SECS='60'), cwd=workrepo, stdout=se_w, stderr=subprocess.PIPE)
@@ -941,31 +946,13 @@ write_mod_wrapper(
         '_fc.flock, subprocess.Popen.wait, os.killpg = rec_flock, rec_wait, rec_killpg\n'
     ),
 )
-lr_child = (
-    'import os, pathlib, signal, time\n'
-    'pid = os.fork()\n'
-    'if pid == 0:\n'
-    '    signal.signal(signal.SIGTERM, signal.SIG_IGN)\n'
-    '    for fd in (0, 1, 2):\n'
-    '        os.close(fd)\n'
-    f'    pathlib.Path({str(lr_desc_pid)!r}).write_text(str(os.getpid()))\n'
-    '    time.sleep(30)\n'
-)
+lr_child = f'import os, pathlib, signal, time\npid = os.fork()\nif pid == 0:\n    signal.signal(signal.SIGTERM, signal.SIG_IGN)\n    for fd in (0, 1, 2): os.close(fd)\n    pathlib.Path({str(lr_desc_pid)!r}).write_text(str(os.getpid())); time.sleep(30)\n'
 held_lock_fd = os.open(str(ledger) + '.lock', os.O_RDWR | os.O_CREAT, 0o600)
 try:
     fcntl.flock(held_lock_fd, fcntl.LOCK_SH)
-    lr_proc = subprocess.Popen(
-        [sys.executable, str(late_rec_wrap), str(helper), 'run', '--max-silent-seconds', '5.0', 'late.record.sig', '--',
-         sys.executable, '-c', lr_child],
-        env=dict(env, FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_ABSOLUTE_SECS='60'),
-        cwd=workrepo, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-    )
-    wait_file(lock_wait_mark)
-    wait_file(lr_desc_pid)
-    desc_pid_val = int(lr_desc_pid.read_text().strip())
-    lr_proc.send_signal(signal.SIGTERM)
-    time.sleep(0.1)
-    fcntl.flock(held_lock_fd, fcntl.LOCK_UN)
+    lr_proc = subprocess.Popen([sys.executable, str(late_rec_wrap), str(helper), 'run', '--max-silent-seconds', '5.0', 'late.record.sig', '--', sys.executable, '-c', lr_child], env=dict(env, FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_ABSOLUTE_SECS='60'), cwd=workrepo, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    wait_file(lock_wait_mark); wait_file(lr_desc_pid); desc_pid_val = int(lr_desc_pid.read_text().strip())
+    lr_proc.send_signal(signal.SIGTERM); time.sleep(0.1); fcntl.flock(held_lock_fd, fcntl.LOCK_UN)
 finally:
     os.close(held_lock_fd)
 assert lr_proc.wait(timeout=8) == 143
@@ -985,6 +972,18 @@ try:
     assert b'max_silent:' in delayed_drained and b'bp.stderr.delayed15s' in delayed_drained, delayed_drained[-400:]
 finally:
     delayed_s1.close()
+import importlib.util as _iu, threading as _th
+_sp = _iu.spec_from_file_location('fmd', str(helper)); _m = _iu.module_from_spec(_sp); _sp.loader.exec_module(_m)
+_c = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(10)']); assert not _m._is_pid_stopped(_c.pid); os.kill(_c.pid, signal.SIGSTOP); time.sleep(0.05); assert _m._is_pid_stopped(_c.pid); _c.kill(); _c.wait()
+_sr, _sw = os.pipe(); os.set_blocking(_sr, False); _p = _m.SinkPump(1, -1, None, _sr, None, None); _ent, _go = _th.Event(), _th.Event()
+class _SlowLk:
+    def __init__(self, lk): self._lk = lk
+    def __enter__(self):
+        if _th.current_thread() is not _th.main_thread(): _ent.set(); _go.wait(2)
+        return self._lk.__enter__()
+    def __exit__(self, *a): return self._lk.__exit__(*a)
+_p._stat_fd_lock = _SlowLk(_p._stat_fd_lock); _wt = _th.Thread(target=_p._drain_stat_nonblocking); _wt.start(); assert _ent.wait(2)
+_p.kill(); _nr, _nw = os.pipe(); os.write(_nw, b'state: done\n'); _go.set(); _wt.join(2); assert _nr == _sr and os.read(_nr, 32) == b'state: done\n'; os.close(_sw); os.close(_nr); os.close(_nw)
 PY
 
 pass "fm-duration run --max-silent-seconds relay handles backpressure, regular-file sinks, sink errors, and post-exit SIGTERM"

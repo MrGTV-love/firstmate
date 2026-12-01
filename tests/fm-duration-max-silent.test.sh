@@ -525,13 +525,13 @@ tree_child = (
     'import os, pathlib, sys, time\n'
     'sub_pid = os.fork()\n'
     'if sub_pid == 0: time.sleep(60); os._exit(0)\n'
-    'pathlib.Path(sys.argv[1]).write_text(f"{os.getpid()} {sub_pid}")\n'
+    'pathlib.Path(sys.argv[1]).write_text(f"{os.getpid()} {sub_pid}"); print("ready", flush=True)\n'
     'while sys.argv[2] == "loud": print("tick", flush=True); time.sleep(0.2)\n'
     'time.sleep(60)\n'
 )
 for mode_tag, rule_name, extra_env in (
     ('silent', 'max_silent', dict(FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_ABSOLUTE_SECS='60')),
-    ('loud', 'absolute_limit', dict(FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_ABSOLUTE_SECS='2')),
+    ('loud', 'absolute_limit', dict(FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_ABSOLUTE_SECS='3')),
 ):
     pids_file = tmp / f'presig-{mode_tag}.pids'
     pre_res = subprocess.run(
@@ -939,16 +939,7 @@ finally:
             s.close()
 
 sel_pid_file, sel_fail_wrap = tmp / 'sel-fail-child.pid', tmp / 'sel-fail-wrap.py'
-sel_fail_wrap.write_text(
-    'import errno, importlib.util, selectors, sys\n'
-    'class FailSel:\n'
-    '    def register(self, *_a, **_kw): raise OSError(errno.ENOSPC, "epoll limit")\n'
-    '    def close(self): pass\n'
-    'selectors.DefaultSelector = FailSel\n'
-    'spec = importlib.util.spec_from_file_location("fm_duration", sys.argv[1])\n'
-    'mod = importlib.util.module_from_spec(spec); sys.modules["fm_duration"] = mod; spec.loader.exec_module(mod)\n'
-    'sys.argv = sys.argv[1:]; sys.exit(mod.main())\n'
-)
+sel_fail_wrap.write_text('import errno, importlib.util, selectors, sys\nclass FailSel:\n    def register(self, *_a, **_kw): raise OSError(errno.ENOSPC, "epoll limit")\n    def close(self): pass\nselectors.DefaultSelector = FailSel\nspec = importlib.util.spec_from_file_location("fm_duration", sys.argv[1]); mod = importlib.util.module_from_spec(spec); sys.modules["fm_duration"] = mod; spec.loader.exec_module(mod); sys.argv = sys.argv[1:]; sys.exit(mod.main())\n')
 sf_res = subprocess.run([sys.executable, str(sel_fail_wrap), str(helper), 'run', 'sel.fail.reap', '--', sys.executable, '-c', f'import os, pathlib, signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); pathlib.Path({str(sel_pid_file)!r}).write_text(str(os.getpid())); time.sleep(30)'], env=env, cwd=workrepo, capture_output=True, text=True, timeout=6)
 assert sf_res.returncode != 0 and 'epoll limit' in sf_res.stdout + sf_res.stderr, (sf_res.returncode, sf_res.stdout, sf_res.stderr)
 if sel_pid_file.exists():
@@ -957,44 +948,47 @@ if sel_pid_file.exists():
         raise AssertionError('child survived selector.register failure')
 
 fsync_mark, fsync_wrap = tmp / 'ledger-fsync.reached', tmp / 'ledger-fsync-wrap.py'
-fsync_wrap.write_text(
-    'import importlib.util, os, pathlib, sys, time\n'
-    f'orig_fsync, fs_p = os.fsync, pathlib.Path({str(fsync_mark)!r})\n'
-    'def slow_fsync(fd): fs_p.touch(); time.sleep(0.25); return orig_fsync(fd)\n'
-    'os.fsync = slow_fsync\n'
-    'spec = importlib.util.spec_from_file_location("fm_duration", sys.argv[1])\n'
-    'mod = importlib.util.module_from_spec(spec); sys.modules["fm_duration"] = mod; spec.loader.exec_module(mod)\n'
-    'sys.argv = sys.argv[1:]; sys.exit(mod.main())\n'
-)
+fsync_wrap.write_text(f'import importlib.util, os, pathlib, sys, time\norig_fsync, fs_p = os.fsync, pathlib.Path({str(fsync_mark)!r})\ndef slow_fsync(fd): fs_p.touch(); time.sleep(0.25); return orig_fsync(fd)\nos.fsync = slow_fsync\nspec = importlib.util.spec_from_file_location("fm_duration", sys.argv[1]); mod = importlib.util.module_from_spec(spec); sys.modules["fm_duration"] = mod; spec.loader.exec_module(mod); sys.argv = sys.argv[1:]; sys.exit(mod.main())\n')
 fs_proc = subprocess.Popen([sys.executable, str(fsync_wrap), str(helper), 'run', 'fsync.sig.parity', '--', 'true'], env=env, cwd=workrepo, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-wait_file(fsync_mark, timeout=6)
-fs_proc.send_signal(signal.SIGTERM)
+wait_file(fsync_mark, timeout=6); fs_proc.send_signal(signal.SIGTERM)
 assert fs_proc.wait(timeout=6) == 0 and [r['exit'] for r in rows() if r.get('key') == 'fsync.sig.parity'] == [0]
 
 th_masks = []
 dur_mod._start_masked_daemon_thread(lambda: th_masks.append(signal.pthread_sigmask(signal.SIG_BLOCK, ()))).join(timeout=2)
 assert th_masks and {signal.SIGINT, signal.SIGTERM, signal.SIGHUP} <= set(th_masks[0])
 
-cancel_home, cancel_slots = tmp / 'cancel-owner', tmp / 'cancel-slots'
+cancel_home, cancel_slots, fake_db = tmp / 'cancel-owner', tmp / 'cancel-slots', tmp / 'fake-created.txt'
 for d_sub in ('bin', 'data', 'config', 'state'): (cancel_home / d_sub).mkdir(parents=True)
-t_ready, t_mask = tmp / 'tasks-hang.ready', tmp / 'tasks-hang.mask'
-(cancel_home / 'bin/fm-tasks-axi.sh').write_text(f'#!{sys.executable}\nimport json, os, pathlib, signal, sys, time\nif sys.argv[1:2] == ["show"] and "fl-repair" in "".join(sys.argv):\n    print("  kind: ship\\n  repo: firstmate\\n  priority: -"); sys.exit(0)\npathlib.Path({str(t_mask)!r}).write_text(json.dumps({{"mask": sorted(int(s) for s in signal.pthread_sigmask(signal.SIG_BLOCK, ())), "pid": os.getpid(), "pgrp": os.getpgrp()}})); pathlib.Path({str(t_ready)!r}).touch(); time.sleep(30)\n')
+t_ready, t_mask, fake_db_s = tmp / 'tasks-hang.ready', tmp / 'tasks-hang.mask', str(fake_db)
+(cancel_home / 'bin/fm-tasks-axi.sh').write_text(f'#!{sys.executable}\nimport json, os, pathlib, signal, subprocess, sys\ndb = pathlib.Path({fake_db_s!r}); items = set(db.read_text().splitlines()) if db.exists() else set(); joined = " ".join(sys.argv[2:])\nif sys.argv[1:2] == ["show"]:\n    if sys.argv[2] in items: print("  kind: ship\\n  repo: firstmate\\n  priority: -"); sys.exit(0)\n    print("NOT_FOUND"); sys.exit(1)\nif "fl-repair" in joined or "fl-nobf" in joined:\n    items.add(sys.argv[2]); db.write_text("\\n".join(sorted(items)) + "\\n"); sys.exit(143 if "fl-repair" in joined else 0)\nsub_t = subprocess.Popen([sys.executable, "-c", "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(30)"])\npathlib.Path({str(t_mask)!r}).write_text(json.dumps({{"mask": sorted(int(s) for s in signal.pthread_sigmask(signal.SIG_BLOCK, ())), "pid": os.getpid(), "sub_pid": sub_t.pid}})); pathlib.Path({str(t_ready)!r}).touch(); sub_t.wait()\n')
 (cancel_home / 'bin/fm-tasks-axi.sh').chmod(0o755)
+(cancel_home / 'bin/fm-fleet-ledger.sh').write_text(f'#!{sys.executable}\nimport os, sys\nif os.environ.get("FM_TEST_FAIL_LEDGER") == "1": sys.stderr.write("ledger locked\\n"); sys.exit(1)\nos.execv("/bin/bash", ["/bin/bash", {str(root / "bin/fm-fleet-ledger.sh")!r}, *sys.argv[1:]])\n')
+(cancel_home / 'bin/fm-fleet-ledger.sh').chmod(0o755)
 c_env = {k: v for k, v in env.items() if k not in ('FM_CONFIG_OVERRIDE', 'FM_STATE_OVERRIDE')}
 c_env.update(FM_DURATION_HOME=str(cancel_home), FM_DURATION_FILE=str(cancel_home / 'data/command-durations.jsonl'), FM_TEST_SLOT_DIR=str(cancel_slots), FM_TEST_KEY_SLOTS='1', FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_ABSOLUTE_SECS='60')
 subprocess.run([sys.executable, str(helper), 'timeout', 'test.own.cancel', '1000', '--event-id', 'pre1'], env=c_env, cwd=workrepo, check=True, capture_output=True)
 oc_proc = subprocess.Popen([sys.executable, str(helper), 'run', '--max-silent-seconds', '0.6', 'test.own.cancel', '--', sys.executable, '-c', 'import time; time.sleep(30)'], env=c_env, cwd=workrepo, start_new_session=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-wait_file(t_ready, timeout=8)
-t_info = json.loads(t_mask.read_text())
-assert not ({int(signal.SIGINT), int(signal.SIGTERM), int(signal.SIGHUP)} & set(t_info['mask'])) and t_info['pgrp'] == oc_proc.pid
+wait_file(t_ready, timeout=8); t_info = json.loads(t_mask.read_text())
+assert not ({int(signal.SIGINT), int(signal.SIGTERM), int(signal.SIGHUP)} & set(t_info['mask']))
 assert subprocess.run([sys.executable, str(helper), 'gate', 'test.own.cancel', '--', 'true'], env=c_env, cwd=workrepo, timeout=3).returncode == 0
-begun_oc = time.monotonic()
-oc_proc.send_signal(signal.SIGTERM)
+begun_oc = time.monotonic(); oc_proc.send_signal(signal.SIGTERM)
 assert oc_proc.wait(timeout=5) in (-int(signal.SIGTERM), 128 + int(signal.SIGTERM)) and (time.monotonic() - begun_oc) < 2.0
-with contextlib.suppress(ProcessLookupError): os.kill(t_info['pid'], 0); raise AssertionError('bookkeeping helper survived PID-directed SIGTERM')
-(cancel_home / 'config/fleet-ledger').touch()
-for eid in ('r1', 'r2'): subprocess.run([sys.executable, str(helper), 'timeout', 'fl-repair', '1000', '--event-id', eid], env=dict(c_env, FM_DURATION_HOME=str(cancel_home)), cwd=workrepo, check=True, capture_output=True)
-assert any(json.loads(ln).get('event') == 'task.filed' and json.loads(ln).get('repo') == 'firstmate' for ln in (cancel_home / 'state/fleet-ledger.jsonl').read_text().splitlines() if ln.strip())
+for dead_pid in (t_info['pid'], t_info['sub_pid']):
+    for _ in range(25):
+        try: os.kill(dead_pid, 0); time.sleep(0.02)
+        except ProcessLookupError: break
+    else: raise AssertionError(f'bookkeeping pid {dead_pid} survived PID SIGTERM')
+for eid in ('nb1', 'nb2'): subprocess.run([sys.executable, str(helper), 'timeout', 'fl-nobf', '1000', '--event-id', eid], env=c_env, cwd=workrepo, check=True, capture_output=True)
+(cancel_home / 'data/command-durations.jsonl').unlink(); (cancel_home / 'config/fleet-ledger').touch()
+for eid in ('nb3', 'nb4'): subprocess.run([sys.executable, str(helper), 'timeout', 'fl-nobf', '1000', '--event-id', eid], env=c_env, cwd=workrepo, check=True, capture_output=True)
+assert not (cancel_home / 'state/fleet-ledger.jsonl').exists()
+fl_id = 'fm-timeout-' + dur_mod.hashlib.sha256((dur_mod.HOST + '\0workrepo\0fl-repair').encode()).hexdigest()[:16]
+(cancel_home / 'state/fleet-ledger.jsonl').write_text(json.dumps({'event': 'task.filed', 'task': fl_id, 'repo': 'stale'}) + '\n')
+subprocess.run([sys.executable, str(helper), 'timeout', 'fl-repair', '1000', '--event-id', 'r1'], env=c_env, cwd=workrepo, check=True, capture_output=True)
+assert subprocess.run([sys.executable, str(helper), 'timeout', 'fl-repair', '1000', '--event-id', 'r2'], env=dict(c_env, FM_TEST_FAIL_LEDGER='1'), cwd=workrepo, capture_output=True).returncode != 0
+subprocess.run([sys.executable, str(helper), 'timeout', 'fl-repair', '1000', '--event-id', 'r3'], env=c_env, cwd=workrepo, check=True, capture_output=True)
+fl_rows = [json.loads(ln) for ln in (cancel_home / 'state/fleet-ledger.jsonl').read_text().splitlines() if ln.strip()]
+assert [r.get('repo') for r in fl_rows if r.get('event') == 'task.filed' and r.get('task') == fl_id] == ['stale', 'firstmate'], fl_rows
 PY
 
 pass "fm-duration run --max-silent-seconds handles silence, cleanup, pre-signal snapshots, and slow samplers without touching keep-going"
