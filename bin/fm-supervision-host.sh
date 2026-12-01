@@ -538,10 +538,20 @@ stream_ready_line() {
 
 # Wait for the current arm to close. Returns 0 with ARM_TEXT set,
 # or 1 when the park boundary arrives first.
+#
+# The arm's recorded identity is refreshed (refresh_process: a ps and an awk)
+# only until it is settled. Its first identity may have been read between its
+# fork and its exec; a refresh made once the arm's status line is out, or on a
+# later cycle whose arm was refreshed when it started, reads the arm itself,
+# and the arm never becomes another program. A refresh on every pass after that
+# rewrote nothing and cost each parked home a ps and an awk each second.
 await_close() {
-  local i
+  local i settled=0
   while kill -0 "$ARM_PID" 2>/dev/null; do
-    refresh_process "$ARM_PID"
+    if [ "$settled" -eq 0 ]; then
+      [ "$READY_PENDING" -ne 0 ] || settled=1
+      refresh_process "$ARM_PID"
+    fi
     [ "$READY_PENDING" -eq 0 ] || stream_ready_line
     boundary_reached && return 1
     # Probe the arm's exit twice a second between POLL-cadence checks, without
