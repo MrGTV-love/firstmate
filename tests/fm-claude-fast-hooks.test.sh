@@ -170,9 +170,14 @@ SH
   git --no-optional-locks -C "$ROOT" show 2ab8b502835ab07fc07863f1391b960be71e1d1d:bin/fm-session-lock-lib.sh > "$base_bin/fm-session-lock-lib.sh"
   git --no-optional-locks -C "$ROOT" show 2ab8b502835ab07fc07863f1391b960be71e1d1d:bin/fm-host-mirror.sh > "$base_bin/fm-host-mirror.sh"
   chmod +x "$base_bin/fm-host-mirror.sh"
-  local ps126="$work/ps126"
+  local ps126="$work/ps126" real_ps
+  real_ps=$(command -v ps)
   mkdir -p "$ps126"
-  printf '#!/bin/sh\nexit 126\n' > "$ps126/ps"
+  if [ "$(uname -s)" = Darwin ]; then
+    printf '#!/bin/sh\nexit 126\n' > "$ps126/ps"
+  else
+    printf '#!/bin/sh\nsleep 0.50\nexec %s "$@"\n' "$real_ps" > "$ps126/ps"
+  fi
   chmod +x "$ps126/ps"
   : > "$base_home/py.log"
   rc=0

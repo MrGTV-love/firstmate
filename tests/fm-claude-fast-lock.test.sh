@@ -498,15 +498,15 @@ SH
   chmod +x "$work/posix-ps/ps"
 
   # Direct call vs $(...) under /bin/bash -e -o posix -u: both baseline and fast must agree.
-  local base_posix_rc=0 fast_posix_rc=0
-  PATH="$work/posix-ps:$PATH" /bin/bash -e -o posix -u -c '. "$1"; pids=$(fm_harness_ancestry_pids)' _ "$LIB_BASE" 2>/dev/null || base_posix_rc=$?
+  local anc_base_posix_rc=0 base_posix_rc=0 fast_posix_rc=0
+  PATH="$work/posix-ps:$PATH" /bin/bash -e -o posix -u -c '. "$1"; pids=$(fm_harness_ancestry_pids)' _ "$LIB_BASE" 2>/dev/null || anc_base_posix_rc=$?
   PATH="$pywrap:$PATH" PROOT="$proot" LIB_FAST="$LIB_FAST" /bin/bash -e -o posix -u -c '
     pdir="$PROOT/$$"; mkdir -p "$pdir"; printf "%s (claude) S 1 1 1 0\n" "$$" > "$pdir/stat"
     printf "claude\n" > "$pdir/comm"; : > "$pdir/cmdline"; chmod 000 "$pdir/cmdline"
     . "$LIB_FAST"
     pids=$(fm_claude_fast_ancestry_pids)
   ' 2>/dev/null || fast_posix_rc=$?
-  expect_code "$base_posix_rc" "$fast_posix_rc" 'POSIX+errexit ancestry $(...) parity when args_ok=0'
+  expect_code "$anc_base_posix_rc" "$fast_posix_rc" 'POSIX+errexit ancestry $(...) parity when args_ok=0'
 
   printf '1\n' > "$work/posix-state-check"
   local sdir="$work/posix-state"
@@ -544,16 +544,16 @@ SH
   ' _ "$work" "$work/sens-c6/bin/fm-claude-fast-lock-lib.sh" || rc=$?
   expect_code 0 "$rc" "C6 sensitivity control: falling back after 0-row FM_PROC_CHAIN_V1 must trip canary"
 
-  # (c) Removing args_ok != 1 POSIX+errexit guard causes divergence (returns 0 instead of 1).
+  # (c) Removing args_ok != 1 POSIX+errexit guard causes ancestry $(...) divergence (returns 0 instead of 1).
   rm -f "$work/sens-c6/bin/fm-claude-fast-lock-lib.sh"
-  patch_copy "$LIB_FAST" "$work/sens-c6/bin/fm-claude-fast-lock-lib.sh" '_chk=$(false; printf ok) || return 1' '_chk=ok'
+  patch_copy "$LIB_FAST" "$work/sens-c6/bin/fm-claude-fast-lock-lib.sh" 'if [ "$_mode" = anc ]; then args=$(false)' 'if [ "$_mode" = anc ]; then args=""'
   rc=0
   PATH="$pywrap:$PATH" PROOT="$proot" /bin/bash -e -o posix -u -c '
     pdir="$PROOT/$$"; mkdir -p "$pdir"; printf "%s (claude) S 1 1 1 0\n" "$$" > "$pdir/stat"
     printf "claude\n" > "$pdir/comm"; : > "$pdir/cmdline"; chmod 000 "$pdir/cmdline"
-    printf "%s\n" "$$" > "$2/.lock"; . "$1"; fm_claude_fast_owned_by_self "$2"
-  ' _ "$work/sens-c6/bin/fm-claude-fast-lock-lib.sh" "$sdir" 2>/dev/null || rc=$?
-  [ "$rc" -ne "$base_posix_rc" ] || fail "C6 sensitivity control: removing args_ok POSIX guard failed to diverge"
+    . "$1"; pids=$(fm_claude_fast_ancestry_pids)
+  ' _ "$work/sens-c6/bin/fm-claude-fast-lock-lib.sh" 2>/dev/null || rc=$?
+  [ "$rc" -ne "$anc_base_posix_rc" ] || fail "C6 sensitivity control: removing args_ok POSIX guard failed to diverge"
 
   pass "fast-lock: pre-handshake fallbacks, 0-row refusal, and POSIX+errexit parity pass"
 }

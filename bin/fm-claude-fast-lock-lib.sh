@@ -86,7 +86,7 @@ _fm_claude_fast_parse_row() {  # <line> <pid-v> <ppid-v> <comm-ok-v> <comm-enc-v
 }
 
 fm_claude_fast_ancestry_pids() {
-  local raw rc=0
+  local raw rc=0 match_rc=0
   if ! _fm_claude_fast_use_py; then
     fm_harness_ancestry_pids
     return
@@ -96,7 +96,10 @@ fm_claude_fast_ancestry_pids() {
     fm_harness_ancestry_pids
     return
   fi
-  _fm_claude_fast_match_raw "$raw" || return 1
+  # Direct if/|| would suppress Bash 5 inherit_errexit inside $(...).
+  _fm_claude_fast_match_raw "$raw" anc
+  match_rc=$?
+  [ "$match_rc" -eq 0 ] || return 1
   printf '%s\n' "$_FM_FAST_PIDS"
 }
 
@@ -132,8 +135,8 @@ fm_claude_fast_pid_alive() {  # <pid>
   fm_harness_process_matches "$comm" "$args"
 }
 
-_fm_claude_fast_match_raw() {  # <raw>; sets _FM_FAST_PIDS, _FM_FAST_NEAREST*
-  local raw=$1 body='' line pid ppid comm_ok comm_enc args_ok args_enc comm args extending=0 printed=0 _chk
+_fm_claude_fast_match_raw() {  # <raw> [owned|anc]; sets _FM_FAST_PIDS, _FM_FAST_NEAREST*
+  local raw=$1 _mode=${2:-owned} body='' line pid ppid comm_ok comm_enc args_ok args_enc comm args extending=0 printed=0 _chk
   _FM_FAST_PIDS=''
   _FM_FAST_NEAREST=''
   _FM_FAST_NEAREST_PPID=''
@@ -153,9 +156,8 @@ _fm_claude_fast_match_raw() {  # <raw>; sets _FM_FAST_PIDS, _FM_FAST_NEAREST*
     if [ "$args_ok" -eq 1 ]; then
       _fm_claude_fast_decode args "$args_enc"
     else
-      # Match fm_harness_ancestry_pids inside $(...) under POSIX+errexit / inherit_errexit.
-      _chk=$(false; printf ok) || return 1
-      args=''
+      # Match fm_harness_ancestry_pids inside $(...) vs pids=$(...) || return 1 across Bash 3.2 and 5.x.
+      if [ "$_mode" = anc ]; then args=$(false); else _chk=$(args=$(false); printf ok) || return 1; args=''; fi
     fi
     if fm_harness_process_matches "$comm" "$args"; then
       if [ -z "$_FM_FAST_NEAREST" ]; then
@@ -222,7 +224,7 @@ _fm_claude_fast_same_session() {  # <state> <raw> <pids> <nearest> <nearest_args
       [ "$pid" = "$claude_pid" ] || continue
       _fm_claude_fast_row_for_pid "$raw" "$pid" comm args args_ok || return 1
       if [ "$args_ok" -ne 1 ]; then
-        _chk=$(false; printf ok) || return 1
+        _chk=$(args=$(false); printf ok) || return 1
         args=''
       fi
       fm_harness_process_matches "$comm" "$args" || return 1
