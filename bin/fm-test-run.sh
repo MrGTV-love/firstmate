@@ -215,7 +215,8 @@
 # parallel_imbalance_ms (the absolute difference between the sums), and
 # parallel_unhinted (the number of members missing a parallel hint).
 # These sums exclude unhinted members and are estimates, not measured job wall
-# times. Missing parallel hints are reported without failing this guard.
+# times. The guard refuses any member missing a parallel hint and any
+# imbalance above 5% of parallel_max_ms.
 # It also reports parallel_jobs (PORTABLE_PARALLEL_JOBS, the count CI passes as
 # --jobs), parallel_effective_jobs (the bins the model packs: the smaller of
 # parallel_jobs and PORTABLE_PARALLEL_EFFECTIVE_JOBS), parallel_makespan_ms (the
@@ -478,208 +479,59 @@ cpu_count() {
 # also swallows every test nobody has classified yet. Keeping the two separate
 # is what lets `standalone` carry a concurrent proof while a brand-new test
 # lands in `unclassified` and stays serial until someone proves it.
-family_for_basename() {
-  case "$1" in
-    fm-arm-pretool-check.test.sh|fm-ask-user-authority.test.sh|\
-    fm-bearings-board.test.sh|\
-    fm-brief.test.sh|fm-dod-lib.test.sh|fm-dod-contract.test.sh|fm-vendor-auth-probe.test.sh|\
-    fm-calm-pi-extension.test.sh|\
-    fm-classify-decision-key.test.sh|\
-    fm-composer-ghost.test.sh|fm-composer-lib.test.sh|\
-    fm-crew-state.test.sh|fm-captain-hold-archive.test.sh|fm-captain-hold-cleanup.test.sh|\
-    fm-captain-hold-keyed-answers.test.sh|fm-captain-hold-lifecycle.test.sh|\
-    fm-captain-hold-reconcile.test.sh|fm-captain-hold-sweep.test.sh|\
-    fm-documentation-audiences.test.sh|fm-ensure-agents-md.test.sh|fm-forge-detect.test.sh|fm-grok-harness.test.sh|\
-    fm-fork-free-helpers.test.sh|fm-friction-ledger.test.sh|\
-    fm-harness-precedence.test.sh|\
-    fm-kimi-harness.test.sh|fm-devin-harness.test.sh|fm-muse-harness.test.sh|fm-rovo-harness.test.sh|fm-agy-harness.test.sh|\
-    fm-omp-harness.test.sh|fm-omp-harness-extensions.test.sh|fm-omp-harness-watch.test.sh|\
-    fm-herdr-lab.test.sh|fm-lint.test.sh|fm-lint-policy.test.sh|fm-lint-slots.test.sh|fm-lint-report.test.sh|\
-    fm-lint-workflows.test.sh|fm-test-size-guard.test.sh|\
-    fm-operational-input.test.sh|fm-pi-primary-types.test.sh|\
-    fm-calm-claude-mod.test.sh|\
-    fm-harness-adapter-references.test.sh|fm-project-mode.test.sh|\
-    fm-send-popup-settle.test.sh|fm-send-settle.test.sh|\
-    fm-dispatch-capacity.test.sh|\
-    fm-supervision-instructions.test.sh|fm-task-delivery.test.sh|fm-task-delivery-dod.test.sh|\
-    fm-timeout-lib.test.sh|fm-duration.test.sh|fm-test-wait-until.test.sh|\
-    fm-tmux-submit-busy.test.sh|fm-trace-context-lib.test.sh|\
-    fm-transition-lib.test.sh|\
-    fm-test-run.test.sh|fm-test-run-moved-treehouse.test.sh|fm-test-isolation-proof.test.sh)
-      printf '%s\n' pure-contract-unit
-      ;;
-    fm-daemon.test.sh|fm-guard-stale-banner.test.sh|fm-pi-watch-extension.test.sh|\
-    fm-session-lock-ancestry.test.sh|fm-cursor-primary.test.sh|\
-    fm-parent-channel-scan-exclusion.test.sh|\
-    fm-supervision-events.test.sh|fm-turnend-guard.test.sh|fm-wake-daemon-lifecycle-e2e.test.sh|\
-    fm-wake-drain-unread-status.test.sh|\
-    fm-tool-update-check.test.sh|\
-    fm-mail.test.sh|fm-mail-check.test.sh|\
-    fm-turnend-foreign-owner-arm-fix.test.sh|\
-    fm-wake-queue.test.sh|fm-watch-arm.test.sh|fm-watch-checkpoint.test.sh|fm-watch-recovery-loop.test.sh|\
-    fm-watch-triage.test.sh|fm-watch-triage-waits.test.sh|\
-    fm-watch-triage-waits-declared.test.sh|fm-watch-triage-waits-wedge.test.sh|fm-watch-triage-waits-pauses.test.sh|\
-    fm-watch-triage-waits-away.test.sh|\
-    fm-watch-open-loops.test.sh|fm-watch-idle-reap.test.sh|fm-watch-typesafe-health.test.sh|fm-watch-github-accounting.test.sh|fm-task-inbox.test.sh|fm-task-inbox-dedup.test.sh|\
-    fm-watcher-lock.test.sh|fm-inactive-reconcile.test.sh|fm-watchdog-check.test.sh|fm-landing-loop.test.sh|fm-landing-loop-train.test.sh|fm-work-progress.test.sh|\
-    fm-status-runaway-guard.test.sh)
-      printf '%s\n' watcher-wake-lock
-      ;;
-    fm-afk-inject-herdr-e2e.test.sh|fm-afk-launch.test.sh|fm-backend-autodetect-smoke.test.sh|\
-    fm-backend-herdr-eventwait-smoke.test.sh|fm-backend-herdr-presentation-e2e.test.sh|\
-    fm-backend-herdr-recovery-lock-e2e.test.sh|\
-    fm-backend-herdr-launcher-workspace-e2e.test.sh|\
-    fm-backend-herdr-prune-safety-e2e.test.sh|fm-backend-herdr-respawn-idem-e2e.test.sh|\
-    fm-backend-herdr-focus-flash-e2e.test.sh|\
-    fm-backend-herdr-stale-active-tab-e2e.test.sh|\
-    fm-backend-herdr-agent-exit-shell-e2e.test.sh|\
-    fm-herdr-attached-viewer-live-e2e.test.sh|fm-herdr-session-cleanup-e2e.test.sh|\
-    fm-backend-herdr-smoke.test.sh|fm-backend-herdr-workspace-per-home-e2e.test.sh|\
-    fm-spawn-acquisition-herdr-e2e.test.sh|fm-spawn-acquisition-herdr-on-e2e.test.sh|\
-    fm-control-herdr-smoke.test.sh)
-      printf '%s\n' real-herdr-gated
-      ;;
-    fm-backlog-handoff.test.sh|fm-on.test.sh|fm-remote-backlog-handoff.test.sh|\
-    fm-remote-doctor.test.sh|fm-remote-herdr-guard.test.sh|fm-remote-job.test.sh|fm-remote-job-orphan-reap.test.sh|\
-    fm-remote-transport-lanes.test.sh|\
-    fm-remote-reply.test.sh|fm-remote-secondmate-lifecycle-e2e.test.sh|\
-    fm-remote-secondmate-trace-context.test.sh|\
-    fm-secondmate-harness.test.sh|fm-secondmate-lifecycle-e2e.test.sh|\
-    fm-secondmate-liveness.test.sh|fm-secondmate-reconcile.test.sh|\
-    fm-secondmate-restart.test.sh|fm-remote-secondmate-relaunch.test.sh|\
-    fm-secondmate-safety.test.sh|fm-secondmate-sync.test.sh|\
-    fm-startup-memory-budget.test.sh|fm-stow-cascade.test.sh|\
-    fm-send-secondmate-marker.test.sh|fm-shared-captain-inheritance.test.sh)
-      printf '%s\n' secondmate
-      ;;
-    fm-backlog-atomicity.test.sh|\
-    fm-bootstrap.test.sh|fm-bootstrap-network-parallel.test.sh|fm-fleet-sync.test.sh|fm-gate-refuse.test.sh|fm-gotmp.test.sh|\
-    fm-session-start.test.sh|fm-sessionstart-nudge.test.sh|fm-startup-network.test.sh|\
-    fm-tangle-guard.test.sh|fm-update.test.sh)
-      printf '%s\n' session-bootstrap
-      ;;
-    fm-afk-pi-herdr-return-e2e.test.sh|\
-    fm-bearings-board-lavish-live-e2e.test.sh|\
-    fm-claude-stop-autoarm-live-e2e.test.sh|\
-    fm-cmux-claude-composer-live-e2e.test.sh|\
-    fm-composer-matrix-live-e2e.test.sh|\
-    fm-composer-codex-idle-live-e2e.test.sh|\
-    fm-codex-continuity-live-e2e.test.sh|fm-codex-hook-layer-live-e2e.test.sh|\
-    fm-grok-continuity-live-e2e.test.sh|\
-    fm-cursor-primary-live-e2e.test.sh|\
-    fm-dsh-live-e2e.test.sh|fm-dsh-primary-live-e2e.test.sh|\
-    fm-grok-stop-live-e2e.test.sh|fm-harness-adapter-instructions-live-e2e.test.sh|\
-    fm-harness-liveness-drift-live-e2e.test.sh|\
-    fm-devin-signals-live-e2e.test.sh|fm-muse-signals-live-e2e.test.sh|fm-rovo-signals-live-e2e.test.sh|fm-agy-signals-live-e2e.test.sh|\
-    fm-agy-composer-live-e2e.test.sh|\
-    fm-launch-prompt-signals-live-e2e.test.sh|fm-claude-nested-home-live-e2e.test.sh|\
-    fm-pi-seeded-home-trust-live-e2e.test.sh|\
-    fm-herdr-version-floor-live-e2e.test.sh|\
-    fm-herdr-pi-stale-registration-live-e2e.test.sh|\
-    fm-worker-account-live-e2e.test.sh|fm-teamclaude-launch-live-e2e.test.sh|\
-    fm-opencode-primary-live-e2e.test.sh|fm-pi-branch-live-e2e.test.sh|\
-    fm-pi-branch-responsiveness-live-e2e.test.sh|\
-    fm-pi-watch-loader-live.test.sh|\
-    fm-pi-primary-live-e2e.test.sh|fm-pi-codex-native.test.sh|fm-omp-primary-live-e2e.test.sh|fm-omp-reboot-live-e2e.test.sh|\
-    fm-omp-composer-box-live-e2e.test.sh|fm-omp-wake-restore-live-e2e.test.sh|fm-omp-fallback-chain-live-e2e.test.sh|\
-    fm-omp-stale-wake-live-e2e.test.sh|\
-    fm-jev-guard-omp-live-e2e.test.sh|fm-jev-guard-claude-live-e2e.test.sh|\
-    fm-git-hook-carrier-live-e2e.test.sh|\
-    fm-claude-titled-composer-live-e2e.test.sh|\
-    fm-pr-state-live-e2e.test.sh|\
-    fm-sessionstart-hook-live-e2e.test.sh|fm-sessionstart-instruction-refresh-live-e2e.test.sh|\
-    fm-supervision-host-live-e2e.test.sh|fm-supervision-host-attended-live-e2e.test.sh|\
-    fm-host-mirror-live-e2e.test.sh|\
-    fm-quota-array-dispatch-live-e2e.test.sh|fm-model-index-live-e2e.test.sh|fm-send-secondmate-marker-herdr-e2e.test.sh|\
-    fm-send-inbox-doorbell-live-e2e.test.sh|\
-    fm-secondmate-busy-contract-live-e2e.test.sh|\
-    fm-calm-claude-mod-plugin.test.sh|fm-calm-claude-mod-live-e2e.test.sh|\
-    fm-calm-pi-queue-retention-live-e2e.test.sh|\
-    fm-herdr-submit-confirm-live-e2e.test.sh|fm-remote-secondmate-stay-live-e2e.test.sh|\
-    fm-task-docker-live-e2e.test.sh)
-      printf '%s\n' live-harness-optin
-      ;;
-    fm-backend-herdr.test.sh|fm-backend-tmux-smoke.test.sh|fm-backend.test.sh|\
-    fm-tmux-agent-liveness.test.sh|\
-    fm-control.test.sh|fm-control-relaunch.test.sh|\
-    fm-control-relaunch-recovery.test.sh|fm-control-relaunch-backends.test.sh|\
-    fm-control-reassociate.test.sh|fm-control-rerecord-slot.test.sh|fm-control-rerecord-slot-hardening.test.sh|fm-control-rerecord-slot-controls.test.sh|\
-    fm-launch-proof.test.sh|\
-    fm-session-launch-policy.test.sh|\
-    fm-herdr-session-cleanup.test.sh|fm-send-resolve-key.test.sh|fm-send-strict.test.sh|\
-    fm-send-inbox.test.sh|fm-spawn-batch.test.sh|\
-    fm-spawn-dispatch-profile.test.sh|fm-claude-trust.test.sh|\
-    fm-worker-account.test.sh|fm-teamclaude-launch.test.sh|\
-    fm-git-strip-ai-trailers.test.sh|fm-spawn-git-hook-carrier.test.sh|\
-    fm-home-writes.test.sh|fm-trace-context-spawn.test.sh|fm-spawn-worktree-settle.test.sh|\
-    fm-spawn-acquisition-cleanup.test.sh|\
-    fm-spawn-retained-copy.test.sh|\
-    fm-spawn-compact-adviser-disable.test.sh|\
-    fm-spawn-compact-adviser-disable-remote.test.sh|\
-    fm-spawn-herdr-launch-shell.test.sh|\
-    fm-project-capacity.test.sh|\
-    fm-disk-floor.test.sh|fm-disk-floor-relaunch.test.sh|\
-    fm-teardown-endpoint-safety.test.sh)
-      printf '%s\n' backend-dispatch
-      ;;
-    fm-check-unregister.test.sh|fm-guard-readiness.test.sh|fm-guard-readiness-merge.test.sh|fm-guard-readiness-review.test.sh|fm-pipeline-spend.test.sh|fm-pr-check-security.test.sh|fm-pr-ready-reconcile.test.sh|\
-    fm-pr-merge.test.sh|fm-pr-merge-forges.test.sh|fm-pr-merge-checks.test.sh|\
-    fm-pr-reviewers.test.sh|fm-pr-state.test.sh|\
-    fm-review-diff.test.sh|fm-review-record.test.sh|fm-teardown.test.sh|fm-teardown-pipeline.test.sh|fm-teardown-locks.test.sh|\
-    fm-teardown-bundle.test.sh|fm-teardown-bundle-sweep.test.sh|\
-    fm-teardown-pool.test.sh|fm-teardown-pool-pending.test.sh|fm-teardown-pool-rerun.test.sh|fm-teardown-pool-nested.test.sh|\
-    fm-teardown-cleanup.test.sh|fm-teardown-docker.test.sh|fm-teardown-retained.test.sh|\
-    fm-teardown-closeout.test.sh|fm-teardown-kept-helper.test.sh|fm-teardown-kept-e2e.test.sh|\
-    fm-teardown-copy-closeout.test.sh|fm-teardown-by-path.test.sh|fm-teardown-by-path-edge.test.sh|fm-teardown-by-path-audit.test.sh|\
-    fm-teardown-real-treehouse.test.sh|fm-idle-session-reap.test.sh|fm-open-loops.test.sh|\
-    fm-open-loops-silence.test.sh|fm-open-loops-inbox.test.sh|fm-open-loops-drain.test.sh|\
-    fm-open-loops-batch.test.sh|fm-open-loops-delivery.test.sh|\
-    fm-open-loops-episodes.test.sh|fm-open-loops-nm-activity.test.sh|fm-open-loops-steer-result.test.sh|fm-x-mode.test.sh)
-      printf '%s\n' pr-forge
-      ;;
-    fm-afk-contract.test.sh|fm-afk-inject-e2e.test.sh|fm-afk-return.test.sh|\
-    fm-supervision-host.test.sh|fm-supervision-host-hook.test.sh|fm-host-mirror.test.sh)
-      printf '%s\n' afk
-      ;;
-    fm-bearings-board-render.test.sh|fm-bearings-snapshot.test.sh|fm-contributions.test.sh|\
-    fm-fleet-snapshot-view.test.sh|fm-fleet-snapshot-tmp-leak.test.sh|fm-home-summary-refresh.test.sh|fm-gh-rest.test.sh)
-      printf '%s\n' snapshot-bearings
-      ;;
-    fm-backend-cmux.test.sh|fm-backend-cmux-smoke.test.sh)
-      printf '%s\n' cmux
-      ;;
-    fm-backend-zellij.test.sh|fm-backend-zellij-smoke.test.sh)
-      printf '%s\n' zellij
-      ;;
-    fm-backend-orca.test.sh)
-      printf '%s\n' orca
-      ;;
-    fm-spawn-real-treehouse.test.sh|fm-spawn-acquisition-real-treehouse.test.sh|\
-    fm-control-relaunch-real-treehouse.test.sh|fm-teardown-pool-real-treehouse.test.sh)
-      printf '%s\n' real-treehouse
-      ;;
-    fm-branch-supervision.test.sh|fm-busy-adapter-wiring.test.sh|\
-    fm-busy-state.test.sh|fm-classify-corr-token.test.sh|\
-    fm-claude-stop-autoarm.test.sh|fm-cursor-harness.test.sh|\
-    fm-dispatch-resolve.test.sh|fm-model-index.test.sh|fm-skill-pick.test.sh|fm-typesafe-key-source.test.sh|fm-typesafe-health.test.sh|\
-    fm-extension-binding.test.sh|fm-gitignore-config.test.sh|\
-    fm-no-mistakes-required.test.sh|fm-peek-remote.test.sh|\
-    fm-pending-reply.test.sh|fm-pi-branch-extension.test.sh|\
-    fm-procevent-quota.test.sh|fm-procevent-when.test.sh|fm-procevent.test.sh|\
-    fm-live-gate.test.sh|\
-    fm-project-origin.test.sh|fm-public-followup.test.sh|fm-quota-choose.test.sh|\
-    fm-remote-entrypoint.test.sh|fm-remote-secondmate-parent-binding.test.sh|\
-    fm-send-remote-delivery.test.sh|fm-spawn-pool-base-freshen.test.sh|\
-    fm-test-fixture-cleanup.test.sh|fm-test-fixtures.test.sh|\
-    fm-voice-relay.test.sh|fm-wake-drain-open-decisions-cursor.test.sh|\
-    fm-wake-drain-open-decisions.test.sh|fm-wake-drain-outcome-backstop.test.sh)
-      printf '%s\n' standalone
-      ;;
-    *)
-      printf '%s\n' unclassified
-      ;;
+MANIFEST_DIR_REL="tests/manifests"
+FAMILY_INDEX_LOADED=0
+FAMILY_KEY=""
+
+family_index_key() {
+  local s=${1//_/_5f}
+  s=${s//-/_2d}
+  s=${s//./_2e}
+  case "$s" in
+    ''|*[!A-Za-z0-9_]*) FAMILY_KEY=""; return 1 ;;
   esac
+  FAMILY_KEY="FM_FAM_$s"
 }
+
+load_family_index() {
+  [ "$FAMILY_INDEX_LOADED" -eq 1 ] && return 0
+  FAMILY_INDEX_LOADED=1
+  local fam_dir="$ROOT/$MANIFEST_DIR_REL/families" f base fam
+  local -a files=()
+  if [ -d "$fam_dir" ]; then
+    for f in "$fam_dir"/*.tests; do
+      [ -f "$f" ] || continue
+      files+=("$f")
+    done
+  fi
+  if [ "${#files[@]}" -gt 0 ]; then
+    while IFS=$'\t' read -r base fam; do
+      [ -n "$base" ] && [ -n "$fam" ] || continue
+      family_index_key "$base" || continue
+      printf -v "$FAMILY_KEY" '%s' "$fam"
+    done < <(awk '
+      !/^[[:space:]]*#/ && NF {
+        f = FILENAME
+        sub(/^.*\//, "", f)
+        sub(/\.tests$/, "", f)
+        print $1 "\t" f
+      }
+    ' "${files[@]}")
+  fi
+}
+
+family_for_basename() {
+  load_family_index
+  if family_index_key "$1"; then
+    printf '%s\n' "${!FAMILY_KEY:-unclassified}"
+  else
+    printf '%s\n' unclassified
+  fi
+}
+
+# Preload once in the parent shell so every $(family_for_basename ...) subshell
+# inherits the populated index with zero forks.
+load_family_index
 
 expected_gate_skip_for_family() {
   case "$1" in
@@ -779,57 +631,35 @@ EOF
 # Per-script three-abreast wall hints, one "<path> <ms>" per line, used to
 # pack only the two portable parallel lanes. Measurement provenance and the
 # refresh procedure are owned by docs/fm-test-portable-shards.md.
+weight_hints_file() {
+  printf '%s/%s/weight-hints.tsv\n' "$ROOT" "$MANIFEST_DIR_REL"
+}
+
+read_weight_hints() {
+  local lane=$1 f
+  f=$(weight_hints_file)
+  [ -f "$f" ] || return 0
+  awk -F '\t' -v lane="$lane" '!/^[[:space:]]*#/ && NF >= 3 && $1 == lane { print $2, $3 }' "$f"
+}
+
 portable_parallel_weight_hints() {
-  cat <<'EOF'
-tests/fm-arm-pretool-check.test.sh 88033
-tests/fm-backend-herdr.test.sh 106404
-tests/fm-brief.test.sh 37895
-tests/fm-captain-hold-archive.test.sh 316856
-tests/fm-captain-hold-cleanup.test.sh 496311
-tests/fm-captain-hold-keyed-answers.test.sh 350046
-tests/fm-captain-hold-lifecycle.test.sh 509030
-tests/fm-captain-hold-reconcile.test.sh 446667
-tests/fm-captain-hold-sweep.test.sh 494535
-tests/fm-composer-ghost.test.sh 5046
-tests/fm-composer-lib.test.sh 373103
-tests/fm-crew-state.test.sh 251251
-tests/fm-ensure-agents-md.test.sh 2689
-tests/fm-grok-harness.test.sh 12280
-tests/fm-herdr-lab.test.sh 33927
-tests/fm-lint-policy.test.sh 26825
-tests/fm-lint-report.test.sh 264177
-tests/fm-lint-slots.test.sh 203319
-tests/fm-lint.test.sh 673504
-tests/fm-pi-primary-types.test.sh 4512
-tests/fm-pr-merge.test.sh 401410
-tests/fm-review-diff.test.sh 14668
-tests/fm-send-popup-settle.test.sh 16150
-tests/fm-send-settle.test.sh 4688
-tests/fm-send-strict.test.sh 10759
-tests/fm-spawn-batch.test.sh 8416
-tests/fm-supervision-instructions.test.sh 2911
-tests/fm-test-run-moved-treehouse.test.sh 15000
-tests/fm-test-run.test.sh 925194
-tests/fm-tmux-submit-busy.test.sh 14620
-tests/fm-transition-lib.test.sh 1172
-tests/fm-x-mode.test.sh 54608
-EOF
+  read_weight_hints portable-parallel
 }
 
 # Sum the hints above for the scripts read on stdin, and report how many of
 # them had no hint at all, as "<summed_ms> <unhinted_count>".
 portable_parallel_lane_weight() {
   awk '
-    NR == FNR { if (NF) { hint[$1] = $2 } ; next }
+    !members { if (NF) { hint[$1] = $2 } ; next }
     NF {
       if ($1 in hint) { total += hint[$1] } else { unhinted++ }
     }
     END { printf "%d %d\n", total + 0, unhinted + 0 }
-  ' <(portable_parallel_weight_hints) -
+  ' <(portable_parallel_weight_hints) members=1 -
 }
 
 # Portable parallel shard 1: LPT balance of the proven-isolated set over the
-# hints above. Stored order agrees with this lane's --list-scheduled output.
+# hints above. Only membership is stored here; --list-scheduled orders it.
 # tests/fm-pi-primary-types.test.sh belongs to this lane because
 # this is the parallel job that installs the Pi package and the TypeScript
 # compiler it typechecks with; moving it needs that workflow step moved with it.
@@ -997,407 +827,7 @@ list_portable_serial() {
 # partition stays complete and disjoint whatever they say, so a stale hint costs
 # balance rather than coverage. That doc owns the refresh procedure.
 portable_serial_weight_hints() {
-  cat <<'EOF'
-tests/fm-afk-contract.test.sh 12493
-tests/fm-afk-inject-e2e.test.sh 40902
-tests/fm-afk-pi-herdr-return-e2e.test.sh 1027
-tests/fm-afk-return.test.sh 65752
-tests/fm-agy-composer-live-e2e.test.sh 1036
-tests/fm-agy-harness.test.sh 82503
-tests/fm-agy-signals-live-e2e.test.sh 911
-tests/fm-api-key-guard-lib.test.sh 2938
-tests/fm-ask-user-authority.test.sh 1093
-tests/fm-backend-cmux-smoke.test.sh 317
-tests/fm-backend-cmux.test.sh 5199
-tests/fm-backend-orca.test.sh 39712
-tests/fm-backend-tmux-smoke.test.sh 746
-tests/fm-backend-zellij-smoke.test.sh 308
-tests/fm-backend-zellij.test.sh 13403
-tests/fm-backend.test.sh 36169
-tests/fm-backlog-atomicity.test.sh 348075
-tests/fm-backlog-handoff.test.sh 81727
-tests/fm-backlog-read-bound.test.sh 80858
-tests/fm-bearings-board-lavish-live-e2e.test.sh 921
-tests/fm-bearings-board-render.test.sh 27153
-tests/fm-bearings-board.test.sh 82828
-tests/fm-bearings-snapshot.test.sh 237181
-tests/fm-bootstrap-network-parallel.test.sh 39245
-tests/fm-bootstrap.test.sh 213430
-tests/fm-branch-supervision.test.sh 33731
-tests/fm-busy-adapter-wiring.test.sh 120773
-tests/fm-busy-state.test.sh 5791
-tests/fm-calm-claude-mod-live-e2e.test.sh 917
-tests/fm-calm-claude-mod-plugin.test.sh 784
-tests/fm-calm-claude-mod.test.sh 5079
-tests/fm-calm-pi-extension.test.sh 56965
-tests/fm-calm-pi-queue-retention-live-e2e.test.sh 1328
-tests/fm-captain-hold-boundary.test.sh 59426
-tests/fm-captain-hold-delay.test.sh 32024
-tests/fm-captain-hold-owner.test.sh 149394
-tests/fm-check-unregister.test.sh 1442
-tests/fm-ci-workflow.test.sh 22533
-tests/fm-classify-corr-token.test.sh 19063
-tests/fm-classify-decision-key.test.sh 13936
-tests/fm-claude-nested-home-live-e2e.test.sh 621
-tests/fm-claude-stop-autoarm-live-e2e.test.sh 908
-tests/fm-claude-stop-autoarm.test.sh 185429
-tests/fm-claude-titled-composer-live-e2e.test.sh 1138
-tests/fm-claude-trust.test.sh 19878
-tests/fm-close-at-merge-helpers.test.sh 1636
-tests/fm-cmux-claude-composer-live-e2e.test.sh 1044
-tests/fm-codex-continuity-live-e2e.test.sh 914
-tests/fm-codex-hook-layer-live-e2e.test.sh 1027
-tests/fm-composer-codex-idle-live-e2e.test.sh 781
-tests/fm-composer-matrix-live-e2e.test.sh 1111
-tests/fm-composer-native-band.test.sh 57054
-tests/fm-composer-native-continuation.test.sh 95220
-tests/fm-composer-native-idle-hint.test.sh 1393
-tests/fm-contributions-read-saved.test.sh 1863
-tests/fm-contributions.test.sh 316444
-tests/fm-control-reassociate.test.sh 350297
-tests/fm-control-relaunch-adopt.test.sh 133944
-tests/fm-control-relaunch-backends.test.sh 579552
-tests/fm-control-relaunch-provision.test.sh 28323
-tests/fm-control-relaunch-real-treehouse.test.sh 5000
-tests/fm-control-relaunch-recovery.test.sh 621091
-tests/fm-control-relaunch.test.sh 402879
-tests/fm-control-rerecord-slot-controls.test.sh 60000
-tests/fm-control-rerecord-slot-hardening.test.sh 60000
-tests/fm-control-rerecord-slot.test.sh 60000
-tests/fm-control.test.sh 141375
-tests/fm-copy-sweep-orphan.test.sh 55522
-tests/fm-copy-sweep.test.sh 495537
-tests/fm-cpu-pass.test.sh 158109
-tests/fm-cursor-harness.test.sh 30553
-tests/fm-cursor-primary-live-e2e.test.sh 890
-tests/fm-cursor-primary.test.sh 81994
-tests/fm-daemon.test.sh 56162
-tests/fm-devin-harness.test.sh 5494
-tests/fm-devin-signals-live-e2e.test.sh 1059
-tests/fm-disk-floor-relaunch.test.sh 9953
-tests/fm-disk-floor.test.sh 48403
-tests/fm-dispatch-capacity.test.sh 5387
-tests/fm-dispatch-resolve.test.sh 243463
-tests/fm-documentation-audiences.test.sh 4471
-tests/fm-dod-lib.test.sh 7700
-tests/fm-drift-check.test.sh 1029
-tests/fm-dsh-harness.test.sh 34298
-tests/fm-dsh-live-e2e.test.sh 619
-tests/fm-dsh-primary-live-e2e.test.sh 696
-tests/fm-dsh-primary.test.sh 18380
-tests/fm-dsh-spawn.test.sh 152186
-tests/fm-duration.test.sh 118983
-tests/fm-extension-binding.test.sh 18217
-tests/fm-fleet-ledger.test.sh 39493
-tests/fm-fleet-snapshot-contribution-cleanup.test.sh 1182
-tests/fm-fleet-snapshot-fleet-cost.test.sh 29897
-tests/fm-fleet-snapshot-rolling-window.test.sh 7262
-tests/fm-fleet-snapshot-tmp-leak.test.sh 1845
-tests/fm-fleet-snapshot-view.test.sh 43724
-tests/fm-fleet-sync.test.sh 92809
-tests/fm-forge-detect.test.sh 1167
-tests/fm-fork-free-helpers.test.sh 2044
-tests/fm-friction-ledger.test.sh 2620
-tests/fm-gate-refuse.test.sh 16047
-tests/fm-gemini-harness.test.sh 2296
-tests/fm-gh-rest.test.sh 20329
-tests/fm-git-hook-carrier-live-e2e.test.sh 824
-tests/fm-git-secrets.test.sh 12138
-tests/fm-git-strip-ai-trailers.test.sh 21157
-tests/fm-github-accounting.test.sh 48875
-tests/fm-gitignore-config.test.sh 340
-tests/fm-gotmp.test.sh 3241
-tests/fm-grok-continuity-live-e2e.test.sh 566
-tests/fm-grok-stop-live-e2e.test.sh 786
-tests/fm-guard-audit.test.sh 2000
-tests/fm-guard-audit-closure.test.sh 3000
-tests/fm-guard-readiness.test.sh 10000
-tests/fm-guard-readiness-merge.test.sh 15000
-tests/fm-guard-readiness-review.test.sh 10000
-tests/fm-guard-stale-banner.test.sh 26224
-tests/fm-guard-telemetry.test.sh 7825
-tests/fm-harness-adapter-instructions-live-e2e.test.sh 699
-tests/fm-harness-adapter-references.test.sh 1197
-tests/fm-harness-liveness-drift-live-e2e.test.sh 1436
-tests/fm-harness-precedence.test.sh 8797
-tests/fm-herdr-pi-stale-registration-live-e2e.test.sh 560
-tests/fm-herdr-session-cleanup.test.sh 8028
-tests/fm-herdr-submit-confirm-live-e2e.test.sh 1090
-tests/fm-herdr-version-floor-live-e2e.test.sh 963
-tests/fm-home-summary-refresh-ownership.test.sh 26814
-tests/fm-home-summary-refresh.test.sh 217690
-tests/fm-home-write.test.sh 3476
-tests/fm-home-writes.test.sh 37893
-tests/fm-host-mirror-live-e2e.test.sh 923
-tests/fm-host-mirror.test.sh 10398
-tests/fm-idle-session-reap.test.sh 39711
-tests/fm-inactive-reconcile.test.sh 78920
-tests/fm-inbox.test.sh 50103
-tests/fm-jev-guard-audit.test.sh 50374
-tests/fm-jev-guard-claude-live-e2e.test.sh 1075
-tests/fm-jev-guard-omp-live-e2e.test.sh 876
-tests/fm-jev-guard.test.sh 331361
-tests/fm-keep-ai-trailers-home-local.test.sh 31198
-tests/fm-kimi-harness.test.sh 73812
-tests/fm-landing-loop-train.test.sh 5000
-tests/fm-landing-loop.test.sh 5000
-tests/fm-launch-prompt-signals-live-e2e.test.sh 489
-tests/fm-launch-proof.test.sh 10218
-tests/fm-lint-workflows.test.sh 2282
-tests/fm-live-gate.test.sh 26785
-tests/fm-live-lab-up-mate.test.sh 18604
-tests/fm-live-lab.test.sh 90806
-tests/fm-load-report.test.sh 5621
-tests/fm-mail-check.test.sh 9947
-tests/fm-mail.test.sh 14319
-tests/fm-main-checkout-hook.test.sh 1688
-tests/fm-mem-guard.test.sh 6058
-tests/fm-merge-prune.test.sh 684697
-tests/fm-model-freshness.test.sh 46745
-tests/fm-model-index-live-e2e.test.sh 1409
-tests/fm-model-index.test.sh 154579
-tests/fm-model-picker-registry.test.sh 451
-tests/fm-model-picker-shadow-spawn.test.sh 32533
-tests/fm-model-picker-shadow.test.sh 8995
-tests/fm-model-picker.test.sh 9913
-tests/fm-muse-harness.test.sh 60385
-tests/fm-muse-signals-live-e2e.test.sh 1144
-tests/fm-nm-read-cache.test.sh 42455
-tests/fm-nm-test-contract.test.sh 985
-tests/fm-no-mistakes-required.test.sh 769
-tests/fm-omp-composer-box-live-e2e.test.sh 491
-tests/fm-omp-fallback-chain-live-e2e.test.sh 885
-tests/fm-omp-harness-extensions.test.sh 270000
-tests/fm-omp-harness-watch.test.sh 275000
-tests/fm-omp-harness.test.sh 270000
-tests/fm-omp-primary-live-e2e.test.sh 953
-tests/fm-omp-reboot-live-e2e.test.sh 777
-tests/fm-omp-stale-wake-live-e2e.test.sh 1061
-tests/fm-omp-task-session-live-e2e.test.sh 1042
-tests/fm-omp-wake-restore-live-e2e.test.sh 1141
-tests/fm-omp-wake-turns.test.sh 213
-tests/fm-on.test.sh 31676
-tests/fm-open-loops-batch.test.sh 64000
-tests/fm-open-loops-delivery.test.sh 99000
-tests/fm-open-loops-drain.test.sh 117000
-tests/fm-open-loops-inbox.test.sh 105000
-tests/fm-open-loops-silence.test.sh 42000
-tests/fm-open-loops.test.sh 280000
-tests/fm-opencode-primary-live-e2e.test.sh 781
-tests/fm-operational-input.test.sh 2999
-tests/fm-orphan-safety.test.sh 5006
-tests/fm-parent-channel-scan-exclusion.test.sh 4392
-tests/fm-peek-remote.test.sh 2399
-tests/fm-pending-reply.test.sh 87630
-tests/fm-pi-branch-extension.test.sh 127607
-tests/fm-pi-branch-live-e2e.test.sh 1157
-tests/fm-pi-branch-responsiveness-live-e2e.test.sh 11779
-tests/fm-pi-codex-native.test.sh 838
-tests/fm-pi-primary-live-e2e.test.sh 949
-tests/fm-pi-seeded-home-trust-live-e2e.test.sh 2112
-tests/fm-pi-watch-extension.test.sh 118002
-tests/fm-pi-watch-loader-live.test.sh 1032
-tests/fm-pi-windows-shell-invocation.test.sh 5121
-tests/fm-pipeline-spend.test.sh 3091
-tests/fm-pr-check-security.test.sh 436331
-tests/fm-pr-close-items.test.sh 712024
-tests/fm-pr-merge-checks.test.sh 287224
-tests/fm-pr-merge-forges.test.sh 211087
-tests/fm-pr-ready-reconcile.test.sh 72839
-tests/fm-pr-reviewers.test.sh 1625
-tests/fm-pr-state-live-e2e.test.sh 926
-tests/fm-pr-state.test.sh 1324
-tests/fm-proc-budget.test.sh 44937
-tests/fm-proc-guard.test.sh 17724
-tests/fm-procevent-proc.test.sh 22170
-tests/fm-procevent-quota.test.sh 20282
-tests/fm-procevent-runner-backlog.test.sh 36824
-tests/fm-procevent-runner-custody.test.sh 44857
-tests/fm-procevent-when.test.sh 37581
-tests/fm-procevent.test.sh 840300
-tests/fm-project-capacity.test.sh 311981
-tests/fm-project-mode.test.sh 835
-tests/fm-project-origin.test.sh 690
-tests/fm-public-followup.test.sh 531543
-tests/fm-quota-array-dispatch-live-e2e.test.sh 645
-tests/fm-quota-choose.test.sh 4494
-tests/fm-record-paths-scan.test.sh 57896
-tests/fm-remote-backlog-handoff.test.sh 158878
-tests/fm-remote-delta-read.test.sh 6310
-tests/fm-remote-doctor.test.sh 52399
-tests/fm-remote-entrypoint.test.sh 670
-tests/fm-remote-herdr-guard.test.sh 34177
-tests/fm-remote-job-claim-reap.test.sh 3991
-tests/fm-remote-job-claim-retention.test.sh 512
-tests/fm-remote-job-launchagent.test.sh 64228
-tests/fm-remote-job-orphan-reap.test.sh 4164
-tests/fm-remote-job.test.sh 131018
-tests/fm-remote-reply.test.sh 291166
-tests/fm-remote-secondmate-lifecycle-e2e.test.sh 544475
-tests/fm-remote-secondmate-parent-binding.test.sh 129105
-tests/fm-remote-secondmate-relaunch.test.sh 73777
-tests/fm-remote-secondmate-stay-live-e2e.test.sh 386
-tests/fm-remote-secondmate-trace-context.test.sh 969822
-tests/fm-remote-transport-lanes.test.sh 84946
-tests/fm-retired-jev-belay-stop.test.sh 5359
-tests/fm-retired-jev-channel-consistency.test.sh 676
-tests/fm-retired-jev-omp-result-screen.test.sh 642
-tests/fm-retired-jev-posttool-advisory.test.sh 891
-tests/fm-retired-jev-producer-field-exclusion.test.sh 509
-tests/fm-retired-jev-result-size-refusal.test.sh 524
-tests/fm-retired-jev-shell-model-gate.test.sh 1139
-tests/fm-retired-jev-shell-outage-admissions.test.sh 1962
-tests/fm-retired-jev-shell-outage-deny.test.sh 2474
-tests/fm-retired-jev-trusted-read.test.sh 509
-tests/fm-retired-jev-write-credential-noul.test.sh 1558
-tests/fm-retired-jev-write-judgment-unavailable.test.sh 1233
-tests/fm-retired-jev-write-remainder-shapes.test.sh 1443
-tests/fm-retired-jev-write-secrets-kind.test.sh 1108
-tests/fm-retired-persistent-cd-guard.test.sh 3705
-tests/fm-retired-spawn-brief-out-of-scope.test.sh 10690
-tests/fm-review-agent-select.test.sh 7599
-tests/fm-review-record.test.sh 7000
-tests/fm-rovo-harness.test.sh 22027
-tests/fm-rovo-signals-live-e2e.test.sh 1068
-tests/fm-scratch-leaks.test.sh 17953
-tests/fm-scratch-legacy-reap.test.sh 1289
-tests/fm-secondmate-busy-contract-live-e2e.test.sh 6919
-tests/fm-secondmate-harness.test.sh 267135
-tests/fm-secondmate-lifecycle-e2e.test.sh 17267
-tests/fm-secondmate-liveness.test.sh 52002
-tests/fm-secondmate-reconcile.test.sh 62362
-tests/fm-secondmate-restart.test.sh 118598
-tests/fm-secondmate-safety.test.sh 134325
-tests/fm-secondmate-sync.test.sh 43407
-tests/fm-self-repo-role.test.sh 22708
-tests/fm-send-agy-confirm.test.sh 6395
-tests/fm-send-inbox-doorbell-live-e2e.test.sh 1029
-tests/fm-send-inbox.test.sh 55020
-tests/fm-send-remote-delivery.test.sh 43086
-tests/fm-send-resolve-key.test.sh 76360
-tests/fm-send-secondmate-marker-herdr-e2e.test.sh 1116
-tests/fm-send-secondmate-marker.test.sh 11061
-tests/fm-session-end-relaunch.test.sh 27616
-tests/fm-session-launch-policy-inherit.test.sh 22146
-tests/fm-session-launch-policy-receipt.test.sh 3629
-tests/fm-session-launch-policy.test.sh 375424
-tests/fm-session-lock-ancestry.test.sh 25381
-tests/fm-session-start.test.sh 600184
-tests/fm-sessionstart-hook-live-e2e.test.sh 941
-tests/fm-sessionstart-instruction-refresh-live-e2e.test.sh 954
-tests/fm-sessionstart-nudge.test.sh 87368
-tests/fm-shared-captain-inheritance.test.sh 14855
-tests/fm-skill-pick.test.sh 142156
-tests/fm-slack-deadline.test.sh 106312
-tests/fm-slack-intake-unchanged.test.sh 3747
-tests/fm-slack-reply.test.sh 261246
-tests/fm-slack-secret-scan.test.sh 26383
-tests/fm-slack-watch-edge.test.sh 1060488
-tests/fm-slack-watch-intake.test.sh 277964
-tests/fm-slack-watch.test.sh 255647
-tests/fm-slot-adopt.test.sh 6973
-tests/fm-spawn-acquisition-cleanup.test.sh 663681
-tests/fm-spawn-acquisition-real-treehouse.test.sh 15000
-tests/fm-spawn-claude-api-key-guard.test.sh 113354
-tests/fm-spawn-claude-start-confirm.test.sh 71371
-tests/fm-spawn-compact-adviser-disable-remote.test.sh 482668
-tests/fm-spawn-compact-adviser-disable.test.sh 254301
-tests/fm-spawn-dispatch-profile.test.sh 549466
-tests/fm-spawn-git-hook-carrier.test.sh 155192
-tests/fm-spawn-herdr-launch-shell.test.sh 24047
-tests/fm-spawn-model-pin.test.sh 67970
-tests/fm-spawn-orca-worktree.test.sh 9086
-tests/fm-spawn-pool-base-freshen.test.sh 57254
-tests/fm-spawn-real-treehouse.test.sh 57000
-tests/fm-spawn-retained-copy.test.sh 41760
-tests/fm-spawn-slot-move.test.sh 76098
-tests/fm-spawn-worktree-settle.test.sh 40626
-tests/fm-startup-growth-check.test.sh 5890
-tests/fm-startup-memory-budget.test.sh 13411
-tests/fm-startup-network.test.sh 105223
-tests/fm-stat-shadowing.test.sh 645
-tests/fm-status-runaway-guard.test.sh 411458
-tests/fm-stow-cascade.test.sh 4153
-tests/fm-supervision-events.test.sh 24334
-tests/fm-supervision-fork-budget.test.sh 15202
-tests/fm-supervision-host-attended-live-e2e.test.sh 1054
-tests/fm-supervision-host-hook.test.sh 150358
-tests/fm-supervision-host-live-e2e.test.sh 657
-tests/fm-supervision-host.test.sh 503482
-tests/fm-tangle-guard.test.sh 11259
-tests/fm-task-delivery.test.sh 136427
-tests/fm-task-docker-live-e2e.test.sh 5875
-tests/fm-task-inbox-dedup.test.sh 15000
-tests/fm-task-inbox.test.sh 94266
-tests/fm-tasks-axi.test.sh 115439
-tests/fm-teamclaude-launch-live-e2e.test.sh 842
-tests/fm-teamclaude-launch.test.sh 13467
-tests/fm-teardown-bundle-sweep.test.sh 47000
-tests/fm-teardown-bundle.test.sh 61000
-tests/fm-teardown-cleanup.test.sh 255000
-tests/fm-teardown-closeout.test.sh 75000
-tests/fm-teardown-copy-closeout.test.sh 60000
-tests/fm-teardown-by-path.test.sh 120000
-tests/fm-teardown-by-path-edge.test.sh 120000
-tests/fm-teardown-by-path-audit.test.sh 120000
-tests/fm-teardown-docker.test.sh 255000
-tests/fm-teardown-endpoint-safety.test.sh 73620
-tests/fm-teardown-kept-e2e.test.sh 86000
-tests/fm-teardown-kept-helper.test.sh 90000
-tests/fm-teardown-locks.test.sh 75000
-tests/fm-teardown-pipeline.test.sh 76000
-tests/fm-teardown-pool-real-treehouse.test.sh 3000
-tests/fm-teardown-pool-nested.test.sh 260000
-tests/fm-teardown-pool-pending.test.sh 76000
-tests/fm-teardown-pool-rerun.test.sh 73000
-tests/fm-teardown-pool.test.sh 112000
-tests/fm-teardown-retained.test.sh 250000
-tests/fm-teardown-scan-bounds.test.sh 229251
-tests/fm-teardown.test.sh 65000
-tests/fm-test-fixture-cleanup.test.sh 4736
-tests/fm-test-fixtures.test.sh 18329
-tests/fm-test-isolation-proof.test.sh 4963
-tests/fm-test-reap-orphans.test.sh 21473
-tests/fm-test-size-guard.test.sh 3000
-tests/fm-test-sweep.test.sh 16384
-tests/fm-timeout-lib.test.sh 35202
-tests/fm-tmux-agent-liveness.test.sh 3587
-tests/fm-tool-update-check.test.sh 20060
-tests/fm-trace-context-lib.test.sh 1147
-tests/fm-trace-context-spawn.test.sh 125678
-tests/fm-turnend-ask.test.sh 8500
-tests/fm-turnend-foreign-owner-arm-fix.test.sh 6851
-tests/fm-turnend-guard.test.sh 61599
-tests/fm-typesafe-health.test.sh 6669
-tests/fm-typesafe-key-source.test.sh 13381
-tests/fm-update.test.sh 17611
-tests/fm-vendor-auth-probe.test.sh 44798
-tests/fm-voice-relay.test.sh 30282
-tests/fm-wake-daemon-lifecycle-e2e.test.sh 10810
-tests/fm-wake-drain-open-decisions-cursor.test.sh 160891
-tests/fm-wake-drain-open-decisions.test.sh 9973
-tests/fm-wake-drain-outcome-backstop.test.sh 50352
-tests/fm-wake-drain-unread-status.test.sh 56930
-tests/fm-wake-queue.test.sh 309414
-tests/fm-watch-arm.test.sh 178107
-tests/fm-watch-checkpoint.test.sh 44982
-tests/fm-watch-idle-reap.test.sh 148077
-tests/fm-watch-open-loops.test.sh 340590
-tests/fm-watch-recovery-loop.test.sh 59522
-tests/fm-watch-triage-waits-away.test.sh 77766
-tests/fm-watch-triage-waits-declared.test.sh 390000
-tests/fm-watch-triage-waits-pauses.test.sh 158917
-tests/fm-watch-triage-waits-wedge.test.sh 439000
-tests/fm-watch-triage-waits.test.sh 419114
-tests/fm-watch-triage.test.sh 657468
-tests/fm-watch-typesafe-health.test.sh 22535
-tests/fm-watchdog-check.test.sh 50170
-tests/fm-watcher-lock.test.sh 209816
-tests/fm-work-progress.test.sh 177361
-tests/fm-worker-account-live-e2e.test.sh 3501
-tests/fm-worker-account.test.sh 231490
-tests/fm-write-confinement.test.sh 970
-EOF
+  read_weight_hints portable-serial
 }
 
 # The portable-serial scripts with no measured hint, one per line. These fall
@@ -1416,10 +846,10 @@ portable_serial_unhinted() {
 # printing "<sum_ms> <largest_script_ms>".
 portable_serial_lane_weight() {
   awk -v fallback="$PORTABLE_SERIAL_DEFAULT_WEIGHT_MS" '
-    NR == FNR { if (NF) { hint[$1] = $2 }; next }
+    !members { if (NF) { hint[$1] = $2 }; next }
     NF { ms = ($1 in hint) ? hint[$1] : fallback; total += ms; if (ms > max) max = ms }
     END { printf "%d %d\n", total + 0, max + 0 }
-  ' <(portable_serial_weight_hints) -
+  ' <(portable_serial_weight_hints) members=1 -
 }
 
 # Bins the portable-parallel makespan model packs for <jobs> concurrent
@@ -1442,7 +872,7 @@ portable_parallel_effective_jobs() {  # <jobs>
 portable_parallel_lane_makespan() {  # <bins>
   local jobs=$1
   awk -v jobs="$jobs" -v def="$PORTABLE_SERIAL_DEFAULT_WEIGHT_MS" '
-    NR == FNR { if (NF) { hint[$1] = $2 }; next }
+    !members { if (NF) { hint[$1] = $2 }; next }
     NF { v[++n] = ($1 in hint) ? hint[$1] : def }
     END {
       if (jobs < 1) jobs = 1
@@ -1460,7 +890,7 @@ portable_parallel_lane_makespan() {  # <bins>
       for (b = 1; b <= jobs; b++) if (bin[b] > makespan) makespan = bin[b]
       printf "%d %d\n", makespan, n
     }
-  ' <(portable_parallel_weight_hints) -
+  ' <(portable_parallel_weight_hints) members=1 -
 }
 
 # The weight a selected script is started by, longest first. One owner for
@@ -1498,178 +928,7 @@ portable_serial_weight_for() {
 # exceptions documented in docs/fm-test-portable-shards.md. Used to balance and
 # schedule portable-family-parallel-<k>of<n> shards at --jobs 3.
 portable_family_parallel_weight_hints() {
-  cat <<'EOF'
-tests/fm-agy-harness.test.sh 90016
-tests/fm-ask-user-authority.test.sh 1083
-tests/fm-backlog-atomicity.test.sh 346382
-tests/fm-backlog-handoff.test.sh 71664
-tests/fm-bearings-board.test.sh 68682
-tests/fm-bootstrap-network-parallel.test.sh 39816
-tests/fm-bootstrap.test.sh 174609
-tests/fm-branch-supervision.test.sh 32770
-tests/fm-busy-adapter-wiring.test.sh 139605
-tests/fm-busy-state.test.sh 6050
-tests/fm-calm-claude-mod.test.sh 4193
-tests/fm-calm-pi-extension.test.sh 52043
-tests/fm-check-unregister.test.sh 1304
-tests/fm-classify-corr-token.test.sh 24126
-tests/fm-classify-decision-key.test.sh 12171
-tests/fm-claude-stop-autoarm.test.sh 133526
-tests/fm-cursor-harness.test.sh 1920
-tests/fm-cursor-primary.test.sh 89819
-tests/fm-daemon.test.sh 68687
-tests/fm-devin-harness.test.sh 6412
-tests/fm-dispatch-capacity.test.sh 5353
-tests/fm-dispatch-resolve.test.sh 182569
-tests/fm-documentation-audiences.test.sh 7271
-tests/fm-dod-lib.test.sh 29661
-tests/fm-duration.test.sh 345804
-tests/fm-extension-binding.test.sh 18329
-tests/fm-fleet-sync.test.sh 90411
-tests/fm-forge-detect.test.sh 703
-tests/fm-fork-free-helpers.test.sh 1702
-tests/fm-friction-ledger.test.sh 2657
-tests/fm-gate-refuse.test.sh 133644
-tests/fm-gitignore-config.test.sh 606
-tests/fm-gotmp.test.sh 3999
-tests/fm-guard-stale-banner.test.sh 41641
-tests/fm-harness-adapter-references.test.sh 609
-tests/fm-harness-precedence.test.sh 5315
-tests/fm-idle-session-reap.test.sh 152797
-tests/fm-inactive-reconcile.test.sh 96568
-tests/fm-kimi-harness.test.sh 89163
-tests/fm-lint-workflows.test.sh 1707
-tests/fm-live-gate.test.sh 43016
-tests/fm-mail-check.test.sh 64159
-tests/fm-mail.test.sh 14846
-tests/fm-model-index.test.sh 114524
-tests/fm-muse-harness.test.sh 57731
-tests/fm-no-mistakes-required.test.sh 951
-tests/fm-omp-harness-extensions.test.sh 346322
-tests/fm-omp-harness-watch.test.sh 253395
-tests/fm-omp-harness.test.sh 306143
-tests/fm-on.test.sh 33305
-tests/fm-open-loops-batch.test.sh 138000
-tests/fm-open-loops-delivery.test.sh 213000
-tests/fm-open-loops-drain.test.sh 252000
-tests/fm-open-loops-episodes.test.sh 52743
-tests/fm-open-loops-inbox.test.sh 226000
-tests/fm-open-loops-nm-activity.test.sh 15000
-tests/fm-open-loops-silence.test.sh 90000
-tests/fm-open-loops-steer-result.test.sh 53980
-tests/fm-open-loops.test.sh 605000
-tests/fm-operational-input.test.sh 4959
-tests/fm-parent-channel-scan-exclusion.test.sh 3639
-tests/fm-peek-remote.test.sh 1402
-tests/fm-pending-reply.test.sh 107639
-tests/fm-pi-branch-extension.test.sh 88669
-tests/fm-pi-watch-extension.test.sh 126793
-tests/fm-pipeline-spend.test.sh 2366
-tests/fm-pr-check-security.test.sh 681933
-tests/fm-pr-merge-checks.test.sh 647030
-tests/fm-pr-merge-forges.test.sh 288740
-tests/fm-pr-ready-reconcile.test.sh 81778
-tests/fm-pr-reviewers.test.sh 510
-tests/fm-pr-state.test.sh 876
-tests/fm-procevent-quota.test.sh 20014
-tests/fm-procevent-when.test.sh 28444
-tests/fm-procevent.test.sh 839212
-tests/fm-project-mode.test.sh 693
-tests/fm-project-origin.test.sh 738
-tests/fm-public-followup.test.sh 556222
-tests/fm-quota-choose.test.sh 4042
-tests/fm-remote-backlog-handoff.test.sh 143271
-tests/fm-remote-doctor.test.sh 45850
-tests/fm-remote-entrypoint.test.sh 659
-tests/fm-remote-herdr-guard.test.sh 37888
-tests/fm-remote-job-orphan-reap.test.sh 3600
-tests/fm-remote-job.test.sh 131883
-tests/fm-remote-reply.test.sh 271950
-tests/fm-remote-secondmate-lifecycle-e2e.test.sh 420850
-tests/fm-remote-secondmate-parent-binding.test.sh 102319
-tests/fm-remote-secondmate-relaunch.test.sh 141750
-tests/fm-remote-secondmate-trace-context.test.sh 639048
-tests/fm-remote-transport-lanes.test.sh 74609
-tests/fm-review-record.test.sh 28169
-tests/fm-rovo-harness.test.sh 28888
-tests/fm-secondmate-harness.test.sh 208690
-tests/fm-secondmate-lifecycle-e2e.test.sh 13970
-tests/fm-secondmate-liveness.test.sh 71132
-tests/fm-secondmate-reconcile.test.sh 55215
-tests/fm-secondmate-restart.test.sh 90141
-tests/fm-secondmate-safety.test.sh 107791
-tests/fm-secondmate-sync.test.sh 77241
-tests/fm-send-remote-delivery.test.sh 47679
-tests/fm-send-secondmate-marker.test.sh 9717
-tests/fm-session-lock-ancestry.test.sh 26189
-tests/fm-session-start.test.sh 418507
-tests/fm-sessionstart-nudge.test.sh 89989
-tests/fm-shared-captain-inheritance.test.sh 12478
-tests/fm-skill-pick.test.sh 151292
-tests/fm-spawn-pool-base-freshen.test.sh 546702
-tests/fm-startup-memory-budget.test.sh 14271
-tests/fm-startup-network.test.sh 214743
-tests/fm-status-runaway-guard.test.sh 297974
-tests/fm-stow-cascade.test.sh 5025
-tests/fm-supervision-events.test.sh 23344
-tests/fm-tangle-guard.test.sh 11885
-tests/fm-task-delivery.test.sh 162129
-tests/fm-task-inbox-dedup.test.sh 15000
-tests/fm-task-inbox.test.sh 132214
-tests/fm-teardown-bundle-sweep.test.sh 210000
-tests/fm-teardown-bundle.test.sh 275000
-tests/fm-teardown-cleanup.test.sh 218993
-tests/fm-teardown-closeout.test.sh 410000
-tests/fm-teardown-docker.test.sh 300597
-tests/fm-teardown-kept-e2e.test.sh 481000
-tests/fm-teardown-kept-helper.test.sh 497000
-tests/fm-teardown-locks.test.sh 336000
-tests/fm-teardown-pipeline.test.sh 341000
-tests/fm-teardown-pool-nested.test.sh 566910
-tests/fm-teardown-pool-pending.test.sh 245000
-tests/fm-teardown-pool-rerun.test.sh 236000
-tests/fm-teardown-pool.test.sh 358000
-tests/fm-teardown-real-treehouse.test.sh 708
-tests/fm-teardown-retained.test.sh 394731
-tests/fm-teardown.test.sh 291000
-tests/fm-test-fixture-cleanup.test.sh 9492
-tests/fm-test-fixtures.test.sh 33117
-tests/fm-test-isolation-proof.test.sh 5234
-tests/fm-test-size-guard.test.sh 718
-tests/fm-test-wait-until.test.sh 28019
-tests/fm-timeout-lib.test.sh 33223
-tests/fm-tool-update-check.test.sh 34509
-tests/fm-trace-context-lib.test.sh 1123
-tests/fm-turnend-foreign-owner-arm-fix.test.sh 8070
-tests/fm-turnend-guard.test.sh 96183
-tests/fm-typesafe-health.test.sh 7272
-tests/fm-typesafe-key-source.test.sh 2189
-tests/fm-update.test.sh 13942
-tests/fm-vendor-auth-probe.test.sh 45036
-tests/fm-voice-relay.test.sh 29850
-tests/fm-wake-daemon-lifecycle-e2e.test.sh 10354
-tests/fm-wake-drain-open-decisions-cursor.test.sh 127683
-tests/fm-wake-drain-open-decisions.test.sh 7157
-tests/fm-wake-drain-outcome-backstop.test.sh 27444
-tests/fm-wake-drain-unread-status.test.sh 62916
-tests/fm-wake-queue.test.sh 360070
-tests/fm-watch-arm.test.sh 203266
-tests/fm-watch-checkpoint.test.sh 48569
-tests/fm-watch-github-accounting.test.sh 56944
-tests/fm-watch-idle-reap.test.sh 205827
-tests/fm-watch-open-loops.test.sh 1022987
-tests/fm-watch-recovery-loop.test.sh 60440
-tests/fm-watch-triage-waits-away.test.sh 106147
-tests/fm-watch-triage-waits-declared.test.sh 581000
-tests/fm-watch-triage-waits-pauses.test.sh 158943
-tests/fm-watch-triage-waits-wedge.test.sh 654000
-tests/fm-watch-triage-waits.test.sh 377990
-tests/fm-watch-triage.test.sh 663463
-tests/fm-watch-typesafe-health.test.sh 33015
-tests/fm-watchdog-check.test.sh 50335
-tests/fm-watcher-lock.test.sh 261153
-tests/fm-work-progress.test.sh 178899
-EOF
+  read_weight_hints portable-family-parallel
 }
 
 portable_family_parallel_weight_for() {
@@ -1685,27 +944,7 @@ portable_family_parallel_weight_for() {
 # Measured real-Herdr suite durations (ms) from green run 46192544400
 # fm-test-timing-herdr-{1,2,3}.json.
 real_herdr_weight_hints() {
-  cat <<'EOF'
-tests/fm-spawn-acquisition-herdr-on-e2e.test.sh 655671
-tests/fm-spawn-acquisition-herdr-e2e.test.sh 632425
-tests/fm-backend-herdr-presentation-e2e.test.sh 518579
-tests/fm-backend-herdr-recovery-lock-e2e.test.sh 131486
-tests/fm-afk-inject-herdr-e2e.test.sh 59295
-tests/fm-backend-herdr-launcher-workspace-e2e.test.sh 54153
-tests/fm-afk-launch.test.sh 52033
-tests/fm-backend-herdr-workspace-per-home-e2e.test.sh 25512
-tests/fm-control-herdr-smoke.test.sh 15078
-tests/fm-backend-autodetect-smoke.test.sh 12463
-tests/fm-backend-herdr-prune-safety-e2e.test.sh 6581
-tests/fm-backend-herdr-smoke.test.sh 4803
-tests/fm-herdr-attached-viewer-live-e2e.test.sh 3114
-tests/fm-backend-herdr-focus-flash-e2e.test.sh 2876
-tests/fm-herdr-session-cleanup-e2e.test.sh 2704
-tests/fm-backend-herdr-respawn-idem-e2e.test.sh 2482
-tests/fm-backend-herdr-eventwait-smoke.test.sh 1912
-tests/fm-backend-herdr-stale-active-tab-e2e.test.sh 1275
-tests/fm-backend-herdr-agent-exit-shell-e2e.test.sh 387
-EOF
+  read_weight_hints real-herdr
 }
 
 # Family-pure slice allocation for portable-family-parallel shards. Because
@@ -2007,7 +1246,91 @@ select_lane() {
   [ "$found" -eq 1 ] || die "lane '$want' selected no tests"
 }
 
+validate_test_manifests() {
+  local fam_dir="$ROOT/$MANIFEST_DIR_REL/families" hints_file
+  local f fam known bad=0 dups row
+  hints_file=$(weight_hints_file)
+  if [ ! -f "$hints_file" ]; then
+    log "coverage guard: missing weight hints manifest: $hints_file"
+    return 1
+  fi
+  if [ ! -d "$fam_dir" ]; then
+    log "coverage guard: missing family manifest directory: $fam_dir"
+    return 1
+  fi
+  known=$(list_known_families)
+  local -a test_files=()
+  for f in "$fam_dir"/*.tests; do
+    [ -f "$f" ] || continue
+    test_files+=("$f")
+    fam=$(basename "$f" .tests)
+    if ! printf '%s\n' "$known" | grep -Fxq "$fam"; then
+      log "coverage guard: unknown family manifest: $f"
+      bad=1
+    fi
+  done
+  while IFS= read -r fam; do
+    [ "$fam" = unclassified ] && continue
+    if [ ! -f "$fam_dir/$fam.tests" ]; then
+      log "coverage guard: missing family manifest: $fam_dir/$fam.tests"
+      bad=1
+    fi
+  done <<<"$known"
+  [ "${#test_files[@]}" -gt 0 ] || return 1
+  if ! awk '
+    /^[[:space:]]*#/ || /^[[:space:]]*$/ { next }
+    $0 !~ /^[A-Za-z0-9._-]+\.test\.sh$/ { print FILENAME ": " $0 > "/dev/stderr"; bad = 1 }
+    END { exit bad }
+  ' "${test_files[@]}"; then
+    log "coverage guard: family manifest rows must each be exactly one test basename"
+    bad=1
+  fi
+  while IFS= read -r row; do
+    if [ ! -f "$ROOT/tests/$row" ]; then
+      log "coverage guard: family manifest names a missing test: $row"
+      bad=1
+    fi
+  done < <(awk '!/^[[:space:]]*#/ && NF { print $1 }' "${test_files[@]}")
+  dups=$(awk '!/^[[:space:]]*#/ && NF { print $1 }' "${test_files[@]}" | LC_ALL=C sort | uniq -d)
+  if [ -n "$dups" ]; then
+    log "coverage guard: duplicate test entries across family manifests:"
+    printf '%s\n' "$dups" >&2
+    bad=1
+  fi
+  for f in "$fam_dir"/*.paths; do
+    [ -f "$f" ] || continue
+    if ! printf '%s\n' "$known" | grep -Fxq "$(basename "$f" .paths)"; then
+      log "coverage guard: unknown family path-rule manifest: $f"
+      bad=1
+    fi
+    while IFS= read -r row || [ -n "$row" ]; do
+      case "$row" in
+        ''|'#'*) continue ;;
+      esac
+      if ! path_rule_is_valid "$row"; then
+        log "coverage guard: invalid path rule in $f: $row"
+        bad=1
+      fi
+    done <"$f"
+  done
+  if ! awk -F '\t' '
+    /^[[:space:]]*#/ || /^[[:space:]]*$/ { next }
+    NF != 3 { print "bad column count on line " NR > "/dev/stderr"; exit 1 }
+    $1 != "portable-parallel" && $1 != "portable-serial" && $1 != "portable-family-parallel" && $1 != "real-herdr" {
+      print "unknown lane " $1 " on line " NR > "/dev/stderr"; exit 1
+    }
+    $2 !~ /^tests\/[A-Za-z0-9._-]+\.test\.sh$/ { print "invalid script " $2 " on line " NR > "/dev/stderr"; exit 1 }
+    $3 !~ /^[1-9][0-9]*$/ { print "invalid duration " $3 " on line " NR > "/dev/stderr"; exit 1 }
+    seen[$1 FS $2]++ { print "duplicate " $1 " row for " $2 " on line " NR > "/dev/stderr"; exit 1 }
+  ' "$hints_file"; then
+    log "coverage guard: malformed weight hints manifest: $hints_file"
+    bad=1
+  fi
+  [ "$bad" -eq 0 ]
+}
+
 run_coverage_guard() {
+  validate_test_manifests || return 1
   local tmp missing extra a b shard unhinted serial_total serial_ms serial_max_ms=0
   local serial_largest_ms serial_indivisible_ms=0 serial_over=
   local p1_ms p1_unhinted p2_ms p2_unhinted parallel_max_ms parallel_imbalance_ms
@@ -2229,6 +1552,17 @@ run_coverage_guard() {
   [ "$p2_ms" -le "$parallel_max_ms" ] || parallel_max_ms=$p2_ms
   parallel_imbalance_ms=$((p1_ms - p2_ms))
   [ "$parallel_imbalance_ms" -ge 0 ] || parallel_imbalance_ms=$((-parallel_imbalance_ms))
+  if [ "$((p1_unhinted + p2_unhinted))" -gt 0 ]; then
+    log "coverage guard: $((p1_unhinted + p2_unhinted)) portable parallel members have no portable-parallel hint, so the lanes are packed on a guess"
+    rm -rf "$tmp"
+    return 1
+  fi
+  if [ "$((parallel_imbalance_ms * 20))" -gt "$parallel_max_ms" ]; then
+    log "coverage guard: portable parallel lanes differ by ${parallel_imbalance_ms}ms against a ${parallel_max_ms}ms worst lane, more than 5%"
+    log "rebalance the two portable parallel lanes over the current hints: docs/fm-test-portable-shards.md"
+    rm -rf "$tmp"
+    return 1
+  fi
 
   # The serial target bounds a shard's hinted work. A parallel job runs several
   # scripts beside each other, so its bound is a modeled makespan at the job
@@ -2614,8 +1948,61 @@ families_for_unmapped_bin() {
 
 # Conservative path → family map. Over-selects rather than under-selects.
 # Never expands to the complete suite.
+path_rule_is_valid() {
+  local pattern=${1%%$'\t'*} target=${1#*$'\t'}
+  [ -n "$pattern" ] && [ "$pattern" != "$1" ] || return 1
+  case "$target" in
+    ''|*$'\t'*) return 1 ;;
+    __script__:*) all_repo_tests | grep -Fxq "tests/${target#__script__:}" ;;
+    *) list_known_families | grep -Fxq "$target" ;;
+  esac
+}
+
+families_for_manifest_paths() {
+  local path=$1 fam_dir="$ROOT/$MANIFEST_DIR_REL/families" f line pattern target matched=0
+  [ -d "$fam_dir" ] || return 1
+  for f in "$fam_dir"/*.paths; do
+    [ -f "$f" ] || continue
+    while IFS= read -r line || [ -n "$line" ]; do
+      case "$line" in
+        ''|'#'*) continue ;;
+      esac
+      pattern=${line%%$'\t'*}
+      target=${line#*$'\t'}
+      # shellcheck disable=SC2254
+      case "$path" in
+        $pattern)
+          path_rule_is_valid "$line" || {
+            log "invalid path rule in $f: $line"
+            target="__invalid_rule__:$path"
+          }
+          printf '%s\n' "$target"
+          matched=1
+          ;;
+      esac
+    done <"$f"
+  done
+  [ "$matched" -eq 1 ]
+}
+
 families_for_changed_path() {
   local path=$1 fixture_ref
+  case "$path" in
+    tests/manifests/weight-hints.tsv)
+      printf '%s\n' "__script__:fm-test-manifests.test.sh"
+      printf '%s\n' "__script__:fm-ci-workflow.test.sh"
+      return 0
+      ;;
+    tests/manifests/families/*.tests|tests/manifests/families/*.paths)
+      printf '%s\n' "__script__:fm-test-manifests.test.sh"
+      printf '%s\n' "__script__:fm-ci-workflow.test.sh"
+      return 0
+      ;;
+    bin/fm-refresh-test-hints.sh|.github/workflows/refresh-test-hints.yml)
+      printf '%s\n' "__script__:fm-test-manifests.test.sh"
+      return 0
+      ;;
+  esac
   case "$path" in
     tests/fm-backend-herdr-eventwait.test.py)
       printf '%s\n' real-herdr-gated
@@ -2772,6 +2159,7 @@ families_for_changed_path() {
       fi
       ;;
     bin/fm-open-loops.sh|bin/fm_open_loops.py)
+      printf '%s\n' "__script__:fm-open-loops-calibrated.test.sh"
       printf '%s\n' "__script__:fm-open-loops-nm-activity.test.sh"
       printf '%s\n' "__script__:fm-open-loops-steer-result.test.sh"
       printf '%s\n' "__script__:fm-open-loops-episodes.test.sh"
@@ -2994,7 +2382,10 @@ families_for_changed_path() {
       ;;
     bin/fm-duration.py|bin/fm-duration-lib.sh|bin/fm-duration-existing-limits.tsv)
       printf '%s\n' __script__:fm-cpu-pass.test.sh
+      printf '%s\n' __script__:fm-dod-contract.test.sh
       printf '%s\n' __script__:fm-duration.test.sh
+      printf '%s\n' __script__:fm-duration-max-silent.test.sh
+      printf '%s\n' __script__:fm-duration-max-silent-relay.test.sh
       printf '%s\n' __script__:fm-test-wait-until.test.sh
       printf '%s\n' __script__:fm-timeout-lib.test.sh
       printf '%s\n' __script__:fm-lint.test.sh
@@ -3182,7 +2573,9 @@ families_for_changed_path() {
       # A removed fixture directory has no consuming suite left to select.
       fixture_ref=${path#tests/fixtures/}
       fixture_ref=${fixture_ref%%/*}
-      if [ -d "tests/fixtures/$fixture_ref" ]; then
+      if families_for_manifest_paths "$path"; then
+        :
+      elif [ -d "tests/fixtures/$fixture_ref" ]; then
         families_for_test_reference "fixtures/$fixture_ref" \
           || printf '%s\n' "__unmapped__:$path"
       fi
@@ -3220,7 +2613,9 @@ families_for_changed_path() {
       # tests/*-fixture.sh would otherwise swallow a nested
       # tests/fixtures/<dir>/<name>-fixture.sh and scan for its basename
       # instead of the fixture directory its readers actually name.
-      if [ -e "$path" ]; then
+      if families_for_manifest_paths "$path"; then
+        :
+      elif [ -e "$path" ]; then
         families_for_test_reference "$(basename "$path")" \
           || printf '%s\n' "__unmapped__:$path"
       else
@@ -3231,7 +2626,9 @@ families_for_changed_path() {
       # A deleted script has no consuming suite left to select, the same rule
       # the fixture case above applies. Refusing on its absent mapping would
       # make every retirement branch unable to select its changed tests.
-      if [ -e "$path" ]; then
+      if families_for_manifest_paths "$path"; then
+        :
+      elif [ -e "$path" ]; then
         families_for_unmapped_bin "$path" \
           || printf '%s\n' "__unmapped__:$path"
       fi
@@ -3239,7 +2636,9 @@ families_for_changed_path() {
     README.md|LICENSE|assets/*|docs/*|.gitignore)
       ;;
     *)
-      if [ -e "$path" ]; then
+      if families_for_manifest_paths "$path"; then
+        :
+      elif [ -e "$path" ]; then
         families_for_test_reference "$path" \
           || printf '%s\n' "__unmapped__:$path"
       else
@@ -3272,6 +2671,9 @@ select_changed() {
           ;;
         __unmapped__:*)
           die "no changed-test mapping for source path: ${entry#__unmapped__:}"
+          ;;
+        __invalid_rule__:*)
+          die "invalid path rule matched source path: ${entry#__invalid_rule__:}"
           ;;
         *)
           wanted_families+=("$entry")
