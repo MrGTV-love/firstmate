@@ -596,5 +596,154 @@ class TestOriginBindingsRetentionAndLegacy(unittest.TestCase):
         self.assertEqual(entry.resolutions[-1].text, "Go ahead.")
 
 
+
+class TestReviewRegressions(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.base = Path(self._tmp.name)
+        self.ctx = _make_home(self.base)
+        self.adapter = hl.InMemoryBacklogAdapter()
+        self.now_seq = iter([f"2026-12-01T01:{i:02d}:00Z" for i in range(1, 60)])
+        self.ledger = hl.HoldLedger(self.ctx, backlog=self.adapter, clock=lambda: next(self.now_seq))
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def _hold(self, task_id: str, **extra: object) -> hl.HoldEntry:
+        return self.ledger.hold(
+            hl.HoldRequest(
+                task_id=task_id,
+                title=f"Call {task_id}",
+                reason="Approve the charge?",
+                category="spend",
+                category_given=True,
+                if_no="Do not charge",
+                if_no_given=True,
+                **extra,  # type: ignore[arg-type]
+            )
+        )
+
+    def test_unreadable_ledger_is_unknown_for_every_predicate(self) -> None:
+        self._hold("live-call")
+        self.ledger.hold(hl.HoldRequest(task_id="live-call", freeze_project="demo"))
+        (self.ctx.state_dir / "worker.meta").write_text("project=/x/demo\n", encoding="utf-8")
+        self.ledger.manage_source_binding("bind", "board-src")
+        self.ledger.ledger_path.write_text("{not json", encoding="utf-8")
+
+        self.assertEqual(self.ledger.inspect(hl.LedgerQuery(view="open", task_id="live-call")).exit_code, 2)
+        with self.assertRaises(hl.HoldLedgerError) as frozen:
+            self.ledger.inspect(hl.LedgerQuery(view="frozen", task_id="worker"))
+        self.assertEqual(frozen.exception.exit_code, 2)
+        bound = hl.LedgerQuery(view="open_bound", source_id="board-src", card_key="live-call")
+        self.assertEqual(self.ledger.inspect(bound).exit_code, 2)
+        absent = hl.LedgerQuery(view="open_bound", source_id="board-src", card_key="no-such-call")
+        self.assertEqual(self.ledger.inspect(absent).exit_code, 2)
+
+    def test_interrupted_answer_is_durable_and_only_its_exact_retry_finishes_it(self) -> None:
+        self._hold("charge-call")
+        self.adapter.fail_mutations.add("complete")
+        with self.assertRaises(hl.HoldLedgerError):
+            self.ledger.resolve(hl.ResolveRequest(mode="answer", task_id="charge-call", text="Approve"))
+        durable = hl.HoldLedger(self.ctx, backlog=self.adapter)._read_entries_readonly()["charge-call"]
+        self.assertEqual([r.text for r in durable.resolutions], ["Approve"])
+        self.assertEqual(self.adapter.rows["charge-call"].hold_kind, "captain")
+
+        self.adapter.fail_mutations.clear()
+        with self.assertRaises(hl.HoldLedgerError):
+            self.ledger.resolve(hl.ResolveRequest(mode="answer", task_id="charge-call", text="Decline"))
+        result = self.ledger.resolve(hl.ResolveRequest(mode="answer", task_id="charge-call", text="Approve"))
+        self.assertEqual((result.outcome, result.occurrence), ("answered", 1))
+        self.assertEqual(self.adapter.rows["charge-call"].state, "done")
+        final = self.ledger._read_entries_readonly()["charge-call"]
+        self.assertEqual(len(final.resolutions), 1)
+
+    def test_main_home_hold_without_owner_records_captain(self) -> None:
+        self.assertEqual(self._hold("owned-call").owner, "captain")
+        self.assertEqual(self.ledger.inspect(hl.LedgerQuery(view="holds")).payload["holds"][0]["owner"], "captain")
+
+    def test_verify_reads_a_legacy_inventory_without_writing_the_ledger(self) -> None:
+        legacy = hl._entry_from_legacy_fields(
+            task_id="legacy-call",
+            title="Legacy call",
+            repo="firstmate",
+            kind="captain",
+            active=True,
+            until=None,
+            raw_reason="Old question",
+            raw_body="",
+        )
+        self.adapter.rows["legacy-call"] = _row("legacy-call", held=True, hold_kind="captain")
+        self.adapter.legacy_rows["legacy-call"] = (legacy, "legacy")
+        (self.ctx.state_dir / "scout-1.meta").write_text("decisions_reviewed=1\ndecision_keys=legacy-call\n", encoding="utf-8")
+        self.assertTrue(self.ledger.attest_origin("scout-1", verify_only=True).ok)
+        self.assertFalse(os.path.lexists(self.ledger.ledger_path))
+        self.assertFalse(os.path.lexists(self.ctx.data_dir / ".hold-ledger.lock"))
+
+    def test_legacy_reason_filter_decodes_toon_markdown_and_json(self) -> None:
+        import base64
+
+        reason = "Pick (A or B)\nsecond line"
+        enc = "fm-hold-v1:" + base64.b64encode(reason.encode()).decode()
+
+        def run(fmt: str, text: str) -> str:
+            proc = subprocess.run(
+                [sys.executable, "-I", str(BIN / "fm_hold_ledger.py"), "legacy-reasons", fmt],
+                input=text, capture_output=True, text=True, check=True,
+            )
+            return proc.stdout
+
+        toon = run("toon", f"tasks[1]{{id,hold_reason}}:\n  t1,{enc}\ntask:\n  hold_reason: {enc}\n")
+        self.assertEqual(toon, f"tasks[1]{{id,hold_reason}}:\n  t1,{json.dumps(reason)}\ntask:\n  hold_reason: {json.dumps(reason)}\n")
+        md = run("markdown", f"- [ ] t1 - T (hold: {enc}) (hold-kind: captain)\n")
+        self.assertEqual(md, f"- [ ] t1 - T (hold: {json.dumps(reason)}) (hold-kind: captain)\n")
+        snap = json.loads(run("json", json.dumps({"records": [{"id": "t1", "hold_reason": enc}, {"id": "t2", "hold_reason": "fm-hold-v1:%%"}]})))
+        self.assertEqual([r["hold_reason"] for r in snap["records"]], [reason, "fm-hold-v1:%%"])
+
+
+class TestControlLockCustody(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.base = Path(self._tmp.name)
+        self.ctx = _make_home(self.base)
+        self.lock = self.ctx.state_dir / ".control-kept.lock"
+        self.script = (
+            "import sys; sys.path.insert(0, sys.argv[1]); import fm_hold_ledger as hl; from pathlib import Path; "
+            "h = Path(sys.argv[2]); ctx = hl.HomeContext(h, h / 'data', h / 'state', h / 'config'); "
+            "row = hl.BacklogRow('kept', 'Kept', 'queued', 'ship', 'firstmate', False, None, None, (), None, None); "
+            "hl.HoldLedger(ctx, backlog=hl.InMemoryBacklogAdapter({'kept': row})).record_deliverable_retention("
+            "'kept', hl.RetainedDeliverable('note', 'kept notes', '2026-12-01T00:00:00Z')); print('retained')"
+        )
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def _shell(self, body: str, *, stdout: int | None = subprocess.PIPE) -> subprocess.Popen[str]:
+        return subprocess.Popen(
+            ["bash", "-c", f'set -u; . "$1/fm-wake-lib.sh"; fm_lock_acquire_wait "$2" || exit 9; {body}',
+             "_", str(BIN), str(self.lock), sys.executable, self.script, str(self.ctx.fm_home)],
+            stdout=stdout, stderr=subprocess.PIPE, stdin=subprocess.PIPE, text=True,
+        )
+
+    def test_retention_runs_inside_a_calling_process_custody(self) -> None:
+        proc = self._shell('"$3" -I -c "$4" "$1" "$5"; rc=$?; fm_lock_release "$2"; exit "$rc"')
+        out, err = proc.communicate(timeout=60)
+        self.assertEqual(proc.returncode, 0, err)
+        self.assertIn("retained", out)
+
+    def test_retention_waits_for_an_unrelated_holder(self) -> None:
+        holder = self._shell('echo held; read -r _; fm_lock_release "$2"')
+        assert holder.stdout is not None and holder.stdin is not None
+        self.assertEqual(holder.stdout.readline().strip(), "held")
+        worker = subprocess.Popen([sys.executable, "-I", "-c", self.script, str(BIN), str(self.ctx.fm_home)],
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        try:
+            with self.assertRaises(subprocess.TimeoutExpired):
+                worker.communicate(timeout=2)
+        finally:
+            holder.communicate(input="go\n", timeout=30)
+        out, err = worker.communicate(timeout=60)
+        self.assertEqual(worker.returncode, 0, err)
+        self.assertIn("retained", out)
+
 if __name__ == "__main__":
     unittest.main()

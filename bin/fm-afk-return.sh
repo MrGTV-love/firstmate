@@ -590,6 +590,9 @@ render_return_brief() {  # <evidence-file> <blockers-file> <since-epoch> <drain-
     elif [ -n "$rows" ]; then
       count=$((count + 1))
       printf '  held in the backlog:\n'
+      case "$rows" in
+        *fm-hold-v1:*) rows=$(printf '%s\n' "$rows" | python3 -I "$SCRIPT_DIR/fm_hold_ledger.py" legacy-reasons) || true ;;
+      esac
       printf '%s\n' "$rows" | sed 's/^/    /'
     fi
   else

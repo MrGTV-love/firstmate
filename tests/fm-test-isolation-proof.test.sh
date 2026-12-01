@@ -306,7 +306,51 @@ test_family_pool_candidates_exclude_inherited_other_family_scripts() {
   pass "family isolation proof pools stay within the named family and exclude inherited moved-case scripts"
 }
 
+test_without_python_candidates_come_from_the_manifest() {
+  local tmp nopy repo tool rc
+  if ! command -v jq >/dev/null 2>&1; then
+    printf 'ok - no-python isolation proof fallback # SKIP jq not found\n'
+    return 0
+  fi
+  tmp=$(fm_test_tmproot fm-isolation-proof-nopython) || fail "could not create a fixture root"
+  nopy="$tmp/no-python"
+  repo="$tmp/repo"
+  mkdir -p "$nopy" "$repo/bin" "$repo/tests"
+  for tool in bash dirname jq sort awk grep seq mktemp chmod rm mkdir cat date env sleep tr wc stat git tail; do
+    ln -sf "$(type -P "$tool")" "$nopy/$tool"
+  done
+
+  [ "$(PATH="$nopy" "$PROOF" --list)" = "$("$PROOF" --list)" ] \
+    || fail "without python3 --list must match the scheduler's proven-isolated set"
+  [ "$(PATH="$nopy" "$PROOF" --pool pr-forge --list | LC_ALL=C sort)" = "$("$PROOF" --pool pr-forge --list | LC_ALL=C sort)" ] \
+    || fail "without python3 a family pool must list the scheduler's family members"
+  rc=0
+  PATH="$nopy" "$PROOF" --pool unknown-family --list >"$tmp/unknown.out" 2>/dev/null || rc=$?
+  [ "$rc" -eq 2 ] && [ ! -s "$tmp/unknown.out" ] || fail "without python3 an unknown --pool must still be refused, got $rc"
+
+  cp "$PROOF" "$repo/bin/fm-test-isolation-proof.sh"
+  cp "$RUNNER" "$repo/bin/fm-test-run.sh"
+  cp "$ROOT/bin/fm_test_scheduler.py" "$repo/bin/fm_test_scheduler.py"
+  for tool in a b serial; do
+    printf '#!/usr/bin/env bash\necho "ok - %s"\n' "$tool" >"$repo/tests/fm-np-$tool.test.sh"
+  done
+  cat >"$repo/tests/manifest.json" <<'JSON'
+{"schema_version": 1, "tests": {
+  "tests/fm-np-a.test.sh": {"family": "np-fam", "proven_isolated": true},
+  "tests/fm-np-b.test.sh": {"family": "np-fam", "proven_isolated": true},
+  "tests/fm-np-serial.test.sh": {"family": "np-fam", "proven_isolated": false}}}
+JSON
+  rc=0
+  PATH="$nopy" bash "$repo/bin/fm-test-isolation-proof.sh" --jobs 2 >"$tmp/run.out" 2>"$tmp/run.err" || rc=$?
+  [ "$rc" -eq 0 ] || fail "without python3 the proof must run its candidates, got $rc: $(cat "$tmp/run.err")"
+  assert_grep 'FM_ISOLATION_SUMMARY total=2 failed=0 concurrency=1 ' "$tmp/run.out" \
+    "without python3 the proof must run both proven candidates and claim no concurrency above one"
+  grep -Fq 'tests/fm-np-serial.test.sh' "$tmp/run.out" && fail "without python3 the proof ran an unproven script"
+  pass "without python3 the isolation proof lists candidates from tests/manifest.json and runs them"
+}
+
 test_unknown_pool_is_refused
+test_without_python_candidates_come_from_the_manifest
 test_family_pool_json_identifies_admission
 test_list_candidates_nonempty_and_stable
 test_candidates_exclude_serial_classes

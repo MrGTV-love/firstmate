@@ -69,7 +69,6 @@ make_exec_fixture() {
     "tests/fm-iso-a.test.sh": {
       "family": "safe-fam",
       "weight_ms": 10000,
-      "parallel_weight_ms": 10000,
       "lint_weight_ms": 500,
       "proven_isolated": true,
       "portable_parallel_sublane": 1,
@@ -78,7 +77,6 @@ make_exec_fixture() {
     "tests/fm-iso-b.test.sh": {
       "family": "safe-fam",
       "weight_ms": 10000,
-      "parallel_weight_ms": 10000,
       "lint_weight_ms": 500,
       "proven_isolated": true,
       "portable_parallel_sublane": 2,

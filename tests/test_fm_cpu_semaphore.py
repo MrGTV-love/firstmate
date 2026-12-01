@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import concurrent.futures
+import fcntl
 import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -108,10 +111,10 @@ class TestCpuSemaphore(unittest.TestCase):
                 self.assertEqual(list(slots), sorted(slots))
             self.assertEqual(pool_status(pool_dir=pool_dir, cpu_count=4, env={}).held, 0)
 
-    def test_nested_tokens_lease_without_host_slots_and_dynamic_escalation(self) -> None:
+    def test_nested_tokens_lease_without_host_slots_and_reject_over_request(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             host_pool = Path(td) / "host-pool"
-            other_pool = Path(td) / "escalated-pool"
+            other_pool = Path(td) / "other-pool"
 
             with acquire_passes(2, label="outer", pool_dir=host_pool, cpu_count=4, env={}) as outer:
                 nested_env = outer.child_env({"FM_CPU_POOL_DIR": str(other_pool)})
@@ -121,20 +124,41 @@ class TestCpuSemaphore(unittest.TestCase):
                     self.assertEqual(inner.held, 2)
                     self.assertEqual(pool_status(pool_dir=other_pool, cpu_count=4, env={}).held, 0)
 
-                # dynamic=False rejects passes > parent_held
                 with self.assertRaisesRegex(ValueError, "FM_CPU_PASS_HELD"):
-                    with acquire_passes(
-                        3, label="inner-over", pool_dir=other_pool, cpu_count=4, env=nested_env, dynamic=False
-                    ):
+                    with acquire_passes(3, label="inner-over", pool_dir=other_pool, cpu_count=4, env=nested_env):
                         pass
+                self.assertEqual(pool_status(pool_dir=other_pool, cpu_count=4, env={}).held, 0)
 
-                # dynamic=True escalates cleanly to host slots
-                with acquire_passes(
-                    3, label="inner-escalated", pool_dir=other_pool, cpu_count=4, env=nested_env, dynamic=True
-                ) as esc:
-                    self.assertEqual(esc.source, "host")
-                    self.assertEqual(esc.held, 3)
-                    self.assertEqual(pool_status(pool_dir=other_pool, cpu_count=4, env={}).held, 3)
+    def test_nested_lease_contends_with_older_checkout_token_lock(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tokens = Path(td) / "tokens"
+            tokens.mkdir()
+            old_fd = os.open(tokens / "slot-0.lock", os.O_RDWR | os.O_CREAT, 0o600)
+            fcntl.flock(old_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            entered = threading.Event()
+            errors: list[BaseException] = []
+            env = {"FM_CPU_PASS_HELD": "1", "FM_CPU_PASS_TOKENS": str(tokens)}
+
+            def lease() -> None:
+                try:
+                    with acquire_passes(
+                        1, label="new-child", pool_dir=Path(td) / "pool", cpu_count=2, env=env,
+                        notice_stream=io.StringIO(),
+                    ) as inner:
+                        self.assertEqual(inner.source, "nested")
+                        entered.set()
+                except BaseException as exc:
+                    errors.append(exc)
+
+            worker = threading.Thread(target=lease, daemon=True)
+            try:
+                worker.start()
+                self.assertFalse(entered.wait(0.5), "leased a token an older child already holds")
+            finally:
+                os.close(old_fd)
+            worker.join(10)
+            self.assertTrue(entered.is_set(), errors)
+            self.assertEqual(errors, [])
 
     def test_start_guard_handoff_keeps_pass_until_target_pid_exits(self) -> None:
         with tempfile.TemporaryDirectory() as td:

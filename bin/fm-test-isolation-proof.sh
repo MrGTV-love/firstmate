@@ -36,6 +36,8 @@
 #                relative to the scout-proposed parallel pool, then exit 0
 #   -h, --help   print this header
 #
+# Without python3 a pool's members are read from tests/manifest.json with jq.
+#
 # Before it starts, the proof takes min(--jobs, candidates, pool size) passes of the host-wide CPU
 # pool (docs/cpu-pass-pool.md) for its whole run and runs that many workers; a proof
 # already inside a pass takes none and runs at most that many. The concurrency it
@@ -361,7 +363,25 @@ fi
 # concurrency; bin/fm-test-run.sh's list_concurrent_safe_families records which
 # families passed. Membership stays empirical: a family that fails here is not
 # admitted, and this harness never retries a failure into green.
+manifest_candidates() {
+  local s found=0
+  command -v jq >/dev/null 2>&1 || die "listing candidates without python3 requires jq"
+  while IFS= read -r s; do
+    [ -f "$ROOT/$s" ] || continue
+    printf '%s\n' "$s"
+    found=1
+  done < <(jq -r --arg pool "$POOL" '.tests | to_entries[]
+      | select(if $pool == "portable" then .value.proven_isolated == true else .value.family == $pool end)
+      | "tests/" + (.key | sub("^tests/"; ""))' "$ROOT/tests/manifest.json" | LC_ALL=C sort)
+  [ "$found" -eq 1 ] || [ "$POOL" = portable ] \
+    || die "--pool $POOL is not a known family (see bin/fm-test-run.sh --list-families)"
+}
+
 pool_candidates() {
+  if ! command -v python3 >/dev/null 2>&1; then
+    manifest_candidates
+    return
+  fi
   case "$POOL:$LIST_ONLY" in
     portable:1)
       "$ROOT/bin/fm-test-run.sh" --list-proven-isolated

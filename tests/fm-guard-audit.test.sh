@@ -300,6 +300,21 @@ assert audit.audit_guards(sem).ok
 rep_e2 = audit.audit_guards(sem)
 assert not rep_e2.ok and any(f.rule == "E2" and f.subject_id == "unknown-js-guard" for f in rep_e2.findings)
 
+for lang, rel, allow_src, deny_src in [
+    ("sh", "bin/gguard.sh", '"$DIR/fm-guard-event.sh" gguard allow --rule r || true\n', '"$DIR/fm-guard-event.sh" gguard deny --rule r || true\n'),
+    ("py", "bin/gevent.py", 'import subprocess\nsubprocess.run(["fm-guard-event.sh", "gguard", "allow"])\n', 'import subprocess\nsubprocess.run(["fm-guard-event.sh", "gguard", "deny"])\n'),
+    ("js", "bin/gevent.mjs", 'const W = "fm-guard-event.sh";\nguardEvent("gguard", subject, "allow", t0);\n', 'const W = "fm-guard-event.sh";\nguardEvent("gguard", subject, ok ? "allow" : "deny", t0);\n'),
+]:
+    ev = make_repo()
+    (ev / "bin/gguard.sh").write_text("#!/usr/bin/env bash\n", encoding="utf-8")
+    (ev / rel).write_text(allow_src, encoding="utf-8")
+    rep_allow = audit.audit_guards(ev)
+    assert "E1" in rules_of(rep_allow) and "E2" not in rules_of(rep_allow), f"{lang}: an allow-only event must not satisfy E1"
+    (ev / rel).write_text(deny_src, encoding="utf-8")
+    assert audit.audit_guards(ev).ok, f"{lang}: a refusing event must satisfy E1"
+    (ev / rel).write_text(allow_src.replace("gguard", "unknown-allow-guard"), encoding="utf-8")
+    assert any(f.rule == "E2" and f.subject_id == "unknown-allow-guard" for f in audit.audit_guards(ev).findings), f"{lang}: E2 must still see allow events"
+
 # --- (3) Phased legacy sites fallback across split files & tag_legacy_sites codemod ---
 leg = make_repo()
 (leg / "bin/gguard.sh").write_text("if [ -n \"$bad\" ]; then\n  echo 'legacy exact prose refusal' >&2\nfi\n", encoding="utf-8")
@@ -407,6 +422,18 @@ w1_json = make_repo()
 )
 rep_w1_json = audit.audit_guards(w1_json)
 assert rep_w1_json.ok and rep_w1_json.wiring_missing_count == 0 and rep_w1_json.wired_paths_count == 0
+
+w1_git = make_repo(git_init=True)
+(w1_git / ".claude/local-hooks.json").write_text(
+    '{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"\\"$CLAUDE_PROJECT_DIR\\"/bin/local-only.sh"}]}]}}',
+    encoding="utf-8",
+)
+assert audit.audit_guards(w1_git).ok, "an untracked local registration must not fail W1"
+rep_w1_extra = audit.audit_guards(w1_git, extra_registrations=[".claude/local-hooks.json"])
+assert any(f.rule == "W1" and f.subject_id == "bin/local-only.sh" for f in rep_w1_extra.findings), "an explicit registration must still be checked"
+git(w1_git, "add", "-A")
+rep_w1_tracked = audit.audit_guards(w1_git)
+assert any(f.rule == "W1" and f.subject_id == "bin/local-only.sh" for f in rep_w1_tracked.findings), "a tracked registration must fail W1"
 
 # --- (5) X1 retired-guard resurrection and retirement_test path masking ---
 x1 = make_repo(git_init=True)

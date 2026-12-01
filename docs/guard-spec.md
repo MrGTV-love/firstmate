@@ -156,7 +156,7 @@ During phased migration, a guard without a semantic token may still carry `sites
 
 Rules E1, E2, W1, X1, and S5 are mechanically checked alongside R1 through R9:
 
-- **E1** Every active non-prose guard in `docs/guards/registry.json` resolves to at least one live emission site via semantic `<guard_id>` discovery or phased legacy `sites` fallback.
+- **E1** Every active non-prose guard in `docs/guards/registry.json` resolves to at least one live emission site via semantic `<guard_id>` discovery or phased legacy `sites` fallback; a guard event whose literal decision is `allow` is not an emission site.
 - **E2** Every explicit lowercase-kebab semantic `<guard_id>` emitted in runtime code belongs to `docs/guards/registry.json`.
 - **W1** Every script path referenced by tracked harness hook registrations resolves under the repository root.
 - **X1** Every retired guard ID in `docs/guards/retired.json` has zero live references outside `retired.json` and its own `retirement_test` after masking literal occurrences of `retirement_test`.

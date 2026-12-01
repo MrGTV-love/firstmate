@@ -18,7 +18,7 @@ import re
 import subprocess
 import sys
 import tokenize
-from typing import Any, Literal, NamedTuple, Sequence
+from typing import Any, Callable, Literal, NamedTuple, Sequence
 
 Mode = Literal["enforce", "report", "new-or-touched"]
 FindingKind = Literal["violation", "stale", "missing", "resurrected"]
@@ -38,6 +38,7 @@ class EmissionSite(NamedTuple):
     line: int
     source_kind: SourceKind
     text: str
+    allow_only: bool = False
 
 
 @dataclass(frozen=True)
@@ -113,6 +114,7 @@ class _RepoCache:
     def __init__(self, root: Path) -> None:
         self.root = root
         self.is_git_root = False
+        self.tracked_files: set[str] | None = None
         self.all_files: list[str] = self._discover_files()
         self.all_files_set: set[str] = set(self.all_files)
         self._texts: dict[str, str | None] = {}
@@ -123,8 +125,10 @@ class _RepoCache:
             top = _git(self.root, "rev-parse", "--show-toplevel")
             if top.returncode == 0 and os.path.realpath(top.stdout.strip()) == os.path.realpath(self.root):
                 listed = _git(self.root, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
-                if listed.returncode == 0:
+                tracked = _git(self.root, "ls-files", "-z", "--cached")
+                if listed.returncode == 0 and tracked.returncode == 0:
                     self.is_git_root = True
+                    self.tracked_files = set(tracked.stdout.split("\0"))
                     return sorted({rel for rel in listed.stdout.split("\0") if rel and os.path.isfile(self.root / rel)})
         except OSError:
             pass
@@ -343,16 +347,70 @@ def _docstring_node_ids(tree: ast.AST) -> set[int]:
     return ids
 
 
+def _allow_only_event(decision_args: Sequence[str | None]) -> bool:
+    decision = decision_args[0] if decision_args and decision_args[0] in _EVENT_DECISIONS else (decision_args[1] if len(decision_args) > 1 else None)
+    return decision == "allow"
+
+
+def _site_collector(rel: str, lines: list[str]) -> tuple[list[EmissionSite], Callable[..., None]]:
+    sites: list[EmissionSite] = []
+    index: dict[tuple[str, int], int] = {}
+
+    def add(gid: str, lineno: int, decision_args: Sequence[str | None] | None = None) -> None:
+        if not _SEMANTIC_ID_RE.match(gid):
+            return
+        allow_only = decision_args is not None and _allow_only_event(decision_args)
+        at = index.get((gid, lineno))
+        if at is None:
+            index[(gid, lineno)] = len(sites)
+            sites.append(EmissionSite(gid, rel, lineno, "semantic", lines[lineno - 1].strip()[:200] if 1 <= lineno <= len(lines) else "", allow_only))
+        elif sites[at].allow_only and not allow_only:
+            sites[at] = sites[at]._replace(allow_only=False)
+
+    return sites, add
+
+
+def _py_str(node: ast.AST) -> str | None:
+    return node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else None
+
+
+def _js_literal_args(code: str, pos: int, limit: int = 2) -> list[str | None]:
+    args: list[str | None] = []
+    idx, n = pos, len(code)
+    while idx < n and code[idx] in " \t":
+        idx += 1
+    if idx >= n or code[idx] != ",":
+        return args
+    idx += 1
+    start, depth = idx, 0
+    quote: str | None = None
+    while idx < n and len(args) < limit:
+        ch = code[idx]
+        if quote is not None:
+            if ch == "\\":
+                idx += 1
+            elif ch == quote:
+                quote = None
+        elif ch in ("'", '"', "`"):
+            quote = ch
+        elif ch in "([{":
+            depth += 1
+        elif ch in ")]}" and depth:
+            depth -= 1
+        elif ch == "," or ch in ")]}":
+            m = re.fullmatch(r"\s*(['\"`])([a-z]+)\1\s*", code[start:idx])
+            args.append(m.group(2) if m else None)
+            if ch != ",":
+                break
+            start = idx + 1
+        idx += 1
+    return args
+
+
 def _scan_python_semantic(rel: str, lines: list[str], source: str) -> list[EmissionSite]:
     if not any(tok in source for tok in _PY_FAST_TOKENS):
         return []
-    sites: list[EmissionSite] = []
-    seen: set[tuple[str, int]] = set()
-
-    def add(gid: str, lineno: int) -> None:
-        if _SEMANTIC_ID_RE.match(gid) and (gid, lineno) not in seen:
-            seen.add((gid, lineno))
-            sites.append(EmissionSite(gid, rel, lineno, "semantic", lines[lineno - 1].strip()[:200] if 1 <= lineno <= len(lines) else ""))
+    sites, add = _site_collector(rel, lines)
 
     try:
         tree = ast.parse(source)
@@ -439,7 +497,7 @@ def _scan_python_semantic(rel: str, lines: list[str], source: str) -> list[Emiss
                 callee = child.func.id if isinstance(child.func, ast.Name) else (child.func.attr if isinstance(child.func, ast.Attribute) else None)
                 if callee in ("fm_refuse", "fm_refuse_format", "fm_guard_event") and child.args:
                     if isinstance(child.args[0], ast.Constant) and isinstance(child.args[0].value, str):
-                        add(child.args[0].value, child.lineno)
+                        add(child.args[0].value, child.lineno, [_py_str(a) for a in child.args[1:3]] if callee == "fm_guard_event" else None)
                 elif (
                     isinstance(child.func, ast.Attribute) and isinstance(child.func.value, ast.Name)
                     and child.func.value.id == "subprocess" and child.func.attr in ("run", "Popen", "call", "check_call", "check_output")
@@ -449,7 +507,7 @@ def _scan_python_semantic(rel: str, lines: list[str], source: str) -> list[Emiss
                     if isinstance(arg0, (ast.List, ast.Tuple)) and len(arg0.elts) >= 2:
                         elts = arg0.elts
                         if is_writer(elts[0], svars) and isinstance(elts[1], ast.Constant) and isinstance(elts[1].value, str):
-                            add(elts[1].value, child.lineno)
+                            add(elts[1].value, child.lineno, [_py_str(e) for e in elts[2:4]])
             elif isinstance(child, ast.JoinedStr):
                 for idx_p, part in enumerate(child.values):
                     if isinstance(part, ast.Constant) and isinstance(part.value, str) and "REFUSED" in part.value:
@@ -474,13 +532,7 @@ def _scan_semantic_file(rel: str, lines: list[str], source: str) -> list[Emissio
         return _scan_python_semantic(rel, lines, source)
     if not any(tok in source for tok in _OTHER_FAST_TOKENS):
         return []
-    sites: list[EmissionSite] = []
-    seen: set[tuple[str, int]] = set()
-
-    def add(gid: str, lineno: int) -> None:
-        if _SEMANTIC_ID_RE.match(gid) and (gid, lineno) not in seen:
-            seen.add((gid, lineno))
-            sites.append(EmissionSite(gid, rel, lineno, "semantic", lines[lineno - 1].strip()[:200] if 1 <= lineno <= len(lines) else ""))
+    sites, add = _site_collector(rel, lines)
 
     if kind == "js":
         code_lines, tags = _strip_js_comments_and_extract_tags(lines)
@@ -494,9 +546,9 @@ def _scan_semantic_file(rel: str, lines: list[str], source: str) -> list[Emissio
                 add(m.group(2), lineno)
             for m in _JS_EVENT_CALL_RE.finditer(code):
                 if m.group(0).lstrip().startswith("fm_guard_event") or has_writer:
-                    add(m.group(2), lineno)
+                    add(m.group(2), lineno, _js_literal_args(code, m.end()))
             for m in _JS_WRITER_ARR_RE.finditer(code):
-                add(m.group(2), lineno)
+                add(m.group(2), lineno, _js_literal_args(code, m.end()))
             if "REFUSED" in code:
                 for rx in (_REFUSED_BRACKET_RE, _REFUSED_KV_RE):
                     for m in rx.finditer(code):
@@ -532,7 +584,7 @@ def _scan_semantic_file(rel: str, lines: list[str], source: str) -> list[Emissio
                     if not re.search(r"\b(?:grep|egrep|fgrep|sed|awk)\b", raw[: m.start()]):
                         words = _shell_words(raw[m.end() :])
                         if len(words) >= 2 and not words[0][1] and (words[1][1] or words[1][0] in _EVENT_DECISIONS):
-                            add(words[0][0], lineno)
+                            add(words[0][0], lineno, [None if expanded else word for word, expanded in words[1:3]])
     return sites
 
 
@@ -742,7 +794,8 @@ def audit_guards(
         txt = cache.text(rel)
         if txt is not None:
             for s in _scan_semantic_file(rel, cache.lines(rel), txt):
-                semantic_by_guard.setdefault(s.guard_id, []).append(s)
+                if not s.allow_only:
+                    semantic_by_guard.setdefault(s.guard_id, []).append(s)
                 all_semantic_sites.append(s)
 
     id_counts: dict[str, int] = {}
@@ -909,7 +962,11 @@ def audit_guards(
         if sem_site.guard_id not in registered_ids:
             violations.append(Finding("E2", sem_site.guard_id, f"{sem_site.file}:{sem_site.line} emits unregistered semantic guard id '{sem_site.guard_id}'"))
 
-    reg_cands = [r for r in cache.all_files if r.startswith(_REG_PREFIXES) and not _REG_SKIP_RE.search(r) and _REG_EXT_RE.search(r)]
+    reg_cands = [
+        r for r in cache.all_files
+        if r.startswith(_REG_PREFIXES) and not _REG_SKIP_RE.search(r) and _REG_EXT_RE.search(r)
+        and (cache.tracked_files is None or r in cache.tracked_files)
+    ]
     for extra in extra_registrations:
         if extra and extra not in reg_cands:
             reg_cands.append(extra)
@@ -1134,7 +1191,8 @@ def tag_legacy_sites(root: Path, *, registry_path: Path | None = None, dry_run: 
         txt = cache.text(rel)
         if txt is not None:
             for s in _scan_semantic_file(rel, cache.lines(rel), txt):
-                existing_sem.setdefault(s.guard_id, []).append(s)
+                if not s.allow_only:
+                    existing_sem.setdefault(s.guard_id, []).append(s)
 
     pending: dict[str, dict[int, list[str]]] = {}
     safe_by_file: dict[str, list[bool]] = {}

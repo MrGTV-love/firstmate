@@ -444,6 +444,17 @@ print_backlog_pointer() {
 # because awk's -v applies escape processing before the regex is ever compiled.
 MANUAL_KEEP_RE='[(]hold|blocked-by:'
 
+# Pre-ledger holds stored their reason as `fm-hold-v1:` base64; decode it for
+# display through bin/fm_hold_ledger.py, and pass every other listing through.
+legacy_hold_reasons() {  # [toon|markdown]
+  local text=''
+  IFS= read -r -d '' text || true
+  case "$text" in
+    *fm-hold-v1:*) printf '%s' "$text" | python3 -I "$SCRIPT_DIR/fm_hold_ledger.py" legacy-reasons "${1:-toon}" ;;
+    *) printf '%s' "$text" ;;
+  esac
+}
+
 print_backlog_manual_compact() {
   local path=$1 reason=$2
   printf 'compact backlog listing (%s; done rows omitted; every in-flight, held, and blocked title line kept; other queued bounded to %s; indented task bodies omitted)\n' \
@@ -484,7 +495,7 @@ print_backlog_manual_compact() {
         }
       }
     }
-  ' "$path"
+  ' "$path" | legacy_hold_reasons markdown
 }
 
 # tasks-axi closes every listing with its own help block. This section composes
@@ -536,11 +547,11 @@ print_backlog_tasks_axi_compact() {
     printf 'compact backlog listing (tasks-axi; done rows omitted; every in-flight, held, and blocked row shown in full; ready queued bounded to %s; task bodies omitted)\n' \
       "$QUEUED_LIMIT"
     printf '\nin flight:\n'
-    printf '%s\n' "$in_flight" | strip_axi_help
+    printf '%s\n' "$in_flight" | legacy_hold_reasons | strip_axi_help
     printf '\nheld (captain- or time-gated; an in-flight item that is also held appears in both groups):\n'
-    printf '%s\n' "$held" | strip_axi_help
+    printf '%s\n' "$held" | legacy_hold_reasons | strip_axi_help
     printf '\nblocked queued:\n'
-    printf '%s\n' "$blocked" | strip_axi_help
+    printf '%s\n' "$blocked" | legacy_hold_reasons | strip_axi_help
     printf '\nready queued (dispatchable now):\n'
     print_ready_queued_bounded "$ready"
     return 0

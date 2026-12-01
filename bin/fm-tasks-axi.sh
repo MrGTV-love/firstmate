@@ -14,8 +14,10 @@
 # stores it verbatim as a link, which lifecycle transitions record relative to
 # that same root.
 #
-# `show` (including `view`) and `list` emit tasks-axi output directly;
-# full hold details live in `<data>/hold-ledger.json`.
+# `show` (including `view`) and `list` emit tasks-axi output; a pre-ledger
+# `fm-hold-v1:` hold reason is decoded for display through
+# `bin/fm_hold_ledger.py legacy-reasons`. Full hold details live in
+# `<data>/hold-ledger.json`.
 #
 # Supported completion grammar: an optional `task` noun, `done` or `close`,
 # exactly one ID, and --pr, --report, --note, --drop-file, --keep, --no-prune,
@@ -357,8 +359,14 @@ fi
 cd "$FM_BACKLOG_AXI_ROOT" || fail "cannot enter the backlog root $FM_BACKLOG_AXI_ROOT"
 case "${1:-}" in
   show|view|list)
-    tasks-axi ${ARGS[@]+"${ARGS[@]}"}
-    exit $?
+    status=0
+    listing=$(tasks-axi ${ARGS[@]+"${ARGS[@]}"}) || status=$?
+    case "$listing" in
+      '') ;;
+      *fm-hold-v1:*) printf '%s\n' "$listing" | python3 -I "$SCRIPT_DIR/fm_hold_ledger.py" legacy-reasons || status=$? ;;
+      *) printf '%s\n' "$listing" ;;
+    esac
+    exit "$status"
     ;;
 esac
 case "$TASK_COMMAND" in

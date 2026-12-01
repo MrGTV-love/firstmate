@@ -481,7 +481,7 @@ current_pr_url_in_file_to() {  # <file> <out-var>
 
 backlog_json() (  # [<backlog-path>] - defaults to this home's $BACKLOG
   local backlog=${1:-$BACKLOG} ledger_file
-  local -a ledger_args=()
+  local -a ledger_args=() legacy_reasons=(cat)
   if [ ! -f "$backlog" ]; then
     jq -n --arg path "$backlog" '{path:$path,present:false,records:[]}'
     return 0
@@ -493,6 +493,8 @@ backlog_json() (  # [<backlog-path>] - defaults to this home's $BACKLOG
   else
     ledger_args=(--argjson ledger '[{"entries":{}}]')
   fi
+  ! grep -qF 'fm-hold-v1:' "$backlog" \
+    || legacy_reasons=(python3 -I "$SCRIPT_DIR/fm_hold_ledger.py" legacy-reasons json)
 
   set -o pipefail
   # shellcheck disable=SC2094
@@ -694,7 +696,7 @@ backlog_json() (  # [<backlog-path>] - defaults to this home's $BACKLOG
           | .captain_actionable = (.hold_bucket == "live")
         else . end)
     | del(.section,.order)
-  ' < "$backlog"
+  ' < "$backlog" | "${legacy_reasons[@]}"
 )
 
 SNAPSHOT_TASK_DIR=

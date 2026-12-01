@@ -1977,9 +1977,7 @@ class Watch:
     def card_payload(self, row, card, text_only=False, reactions=True):
         lines = row.get('body_lines', []) if isinstance(row.get('body_lines'), list) else []
         card_fields = row.get('card_fields') if isinstance(row.get('card_fields'), dict) else {}
-        ledger_opts = [{'key': o.get('key', ''), 'value': o.get('label', ''), 'label': o.get('label', ''), 'hint': ''}
-                       for o in (card_fields.get('options') or []) if isinstance(o, dict) and o.get('label')]
-        options = [] if text_only else (option_from_board(card) or ledger_opts or parse_options(lines))
+        options = [] if text_only else (option_from_board(card) or parse_options(lines))
         body = parse_fields(lines)
         reason_lines = (row.get('hold_reason') or '').splitlines()
         loose = []

@@ -133,7 +133,7 @@ The session-start hint retains its pre-optimization maximum until CI measures th
 ## Parallel lanes
 
 The two parallel lanes use longest-processing-time assignment over those hints, with the Pi typecheck assigned to the job that explicitly installs its npm prerequisites and records their resolved versions rather than relying on image-global tools.
-[`tests/manifest.json`](../tests/manifest.json) holds the duration values in each entry's `parallel_weight_ms` field and the lane memberships in `portable_parallel_sublane`, while [`bin/fm_test_scheduler.py`](../bin/fm_test_scheduler.py) packs and validates them for [`bin/fm-test-run.sh`](../bin/fm-test-run.sh).
+[`tests/manifest.json`](../tests/manifest.json) holds the duration values in each entry's `weight_ms` field and the lane memberships in `portable_parallel_sublane`, while [`bin/fm_test_scheduler.py`](../bin/fm_test_scheduler.py) packs and validates them for [`bin/fm-test-run.sh`](../bin/fm-test-run.sh).
 Read the derived packing estimates with that runner's `--check-coverage`; its header and `--help` own the output fields and the selection-specific `--list-scheduled` weight rules.
 The largest individual hint sets a lower bound on the estimated duration of any split, regardless of how evenly the remaining work is assigned.
 The CI cap follows the three-tier timeout policy in [Timeouts](#timeouts) below.
@@ -141,7 +141,7 @@ The CI cap follows the three-tier timeout policy in [Timeouts](#timeouts) below.
 [`tests/test_fm_test_scheduler.py`](../tests/test_fm_test_scheduler.py) and `bin/fm-test-run.sh --check-coverage` require every parallel member to have a hint and the lane sums and three-bin makespans to fit within the configured parallel budget.
 Its scheduling regressions also check stored parallel lane order and preserve serial-weight scheduling for other selections.
 These checks do not detect a script outgrowing an existing hint or establish measured job headroom.
-Refresh `parallel_weight_ms` in `tests/manifest.json` with the slowest completed `duration_ms` per script from several green CI runs' `fm-test-timing-portable-parallel-*` artifacts whenever the parallel set gains scripts or a member grows materially.
+Refresh each parallel member's `weight_ms` in `tests/manifest.json` with the slowest completed `duration_ms` per script from several green CI runs' `fm-test-timing-portable-parallel-*` artifacts whenever the parallel set gains scripts or a member grows materially.
 These lanes run three abreast, so a concurrent artifact records each script's wall time under contention rather than its own cost.
 From 2026-10-24 the table stores that measured wall directly and `PORTABLE_PARALLEL_EFFECTIVE_JOBS` equals the job count, so the model packs three effective bins and applies no second contention factor.
 The earlier serial-era samples with two effective bins were retired because they under-predicted a real lane by 24 percent (run 40121241146); the 2026-10-22 refresh below is history.

@@ -189,7 +189,6 @@ class TestSyntheticCoverageValidation(unittest.TestCase):
             "tests/fm-p1.test.sh": {
                 "family": "pure-contract-unit",
                 "weight_ms": 100_000,
-                "parallel_weight_ms": 120_000,
                 "lint_weight_ms": 2_000,
                 "proven_isolated": True,
                 "portable_parallel_sublane": 1,
@@ -198,7 +197,6 @@ class TestSyntheticCoverageValidation(unittest.TestCase):
             "tests/fm-p2.test.sh": {
                 "family": "pure-contract-unit",
                 "weight_ms": 100_000,
-                "parallel_weight_ms": 120_000,
                 "lint_weight_ms": 2_000,
                 "proven_isolated": True,
                 "portable_parallel_sublane": 2,
@@ -262,7 +260,16 @@ class TestSyntheticCoverageValidation(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             manifest = self._create_valid_repo(root)
-            self.assertTrue(validate_coverage(repo_root=root).ok)
+            valid = validate_coverage(repo_root=root)
+            self.assertTrue(valid.ok)
+            self.assertEqual(valid.parallel_makespan_ms, 100_000)
+
+            manifest["tests"]["tests/fm-p1.test.sh"]["weight_ms"] = 1_300_000  # type: ignore[index]
+            (root / "tests" / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+            rep_parallel = validate_coverage(repo_root=root)
+            self.assertFalse(rep_parallel.ok)
+            self.assertRegex("\n".join(rep_parallel.errors), "portable parallel shard models a 1300000ms makespan")
+            manifest["tests"]["tests/fm-p1.test.sh"]["weight_ms"] = 100_000  # type: ignore[index]
 
             # Extra disk script not in manifest fails
             _write_exec(root / "tests" / "fm-extra.test.sh")

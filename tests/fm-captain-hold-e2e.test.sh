@@ -146,6 +146,49 @@ printf 'proceed\n' > "$TMP/decision.txt"
 "$ROOT/bin/fm-captain-hold.sh" answer e2e-ship --decision-file "$TMP/decision.txt" >/dev/null
 "$ROOT/bin/fm-captain-hold.sh" open e2e-ship && fail "answered hold stayed open"
 
+# 7. User-authored body lines survive every ledger projection: freeze, reconcile note, repaired answer, new work
+B="$HOME_DIR/data/backlog.md"
+user_note="User note: keep me verbatim."
+body_of() { tasks-axi show "$1" --full --file "$B"; }
+tasks-axi add keep-notes "Keep the notes" --kind captain --repo firstmate --body "$user_note" --file "$B" >/dev/null
+"$ROOT/bin/fm-captain-hold.sh" hold keep-notes --reason "Pick a vendor" --boundary spend --if-no "Wait" >/dev/null
+"$ROOT/bin/fm-captain-hold.sh" freeze keep-notes --project demo >/dev/null
+assert_contains "$(body_of keep-notes)" "$user_note" "freeze replaced the user-authored body"
+"$ROOT/bin/fm-captain-hold.sh" bind e2e-src >/dev/null
+printf 'keep-notes\n' | "$ROOT/bin/fm-captain-hold.sh" reconcile-requests --source-id e2e-src --source "e2e board" >/dev/null
+printf 'Checked: the vendor call is still open.\n' > "$TMP/note.txt"
+"$ROOT/bin/fm-captain-hold.sh" reconcile note keep-notes --note-file "$TMP/note.txt" >/dev/null
+assert_contains "$(body_of keep-notes)" "$user_note" "reconcile note replaced the user-authored body"
+tasks-axi done keep-notes --file "$B" >/dev/null
+assert_contains "$("$ROOT/bin/fm-captain-hold.sh" answer keep-notes --decision-file "$TMP/decision.txt")" "repaired: keep-notes" \
+  "an answer on a task closed outside the ledger must record a repaired resolution"
+assert_contains "$(body_of keep-notes)" "$user_note" "repaired answer replaced the user-authored body"
+
+tasks-axi add keep-work "Keep the work notes" --kind ship --repo firstmate --body "$user_note" --file "$B" >/dev/null
+"$ROOT/bin/fm-captain-hold.sh" hold keep-work --reason "Ship it?" --boundary irreversible --if-no "Hold" >/dev/null
+"$ROOT/bin/fm-captain-hold.sh" retain-deliverable keep-work --note "preserved notes"
+"$ROOT/bin/fm-captain-hold.sh" prepare-new-work keep-work --snapshot-out "$TMP/keep-work.snap"
+kept_body=$(body_of keep-work)
+assert_contains "$kept_body" "$user_note" "new-work preparation replaced the user-authored body"
+assert_contains "$kept_body" "Historical deliverable of the finished work: preserved notes" "new-work preparation must retire the deliverable"
+
+# 8. A pre-ledger hold reason encoded as fm-hold-v1: is decoded by every reader
+legacy_reason=$'Legacy question (pick A or B)\nsecond line'
+legacy_enc="fm-hold-v1:$(python3 -c 'import base64, sys; print(base64.b64encode(sys.argv[1].encode()).decode())' "$legacy_reason")"
+python3 - "$B" "$legacy_enc" <<'PY'
+import sys
+path, enc = sys.argv[1], sys.argv[2]
+text = open(path, encoding="utf-8").read()
+row = f"- [ ] legacy-q - Legacy call (kind: captain) (since 2026-01-01) (hold: {enc}) (hold-kind: captain)\n"
+open(path, "w", encoding="utf-8").write(text.replace("## Queued\n", "## Queued\n" + row, 1))
+PY
+legacy_show=$("$ROOT/bin/fm-tasks-axi.sh" show legacy-q)
+assert_contains "$legacy_show" "Legacy question (pick A or B)" "fm-tasks-axi.sh show must decode a pre-ledger hold reason"
+assert_not_contains "$legacy_show" "fm-hold-v1:" "fm-tasks-axi.sh show leaked the encoded reason"
+legacy_snap=$("$ROOT/bin/fm-fleet-snapshot.sh" --contribution-input)
+assert_equals "$legacy_reason" "$(printf '%s' "$legacy_snap" | jq -r '.backlog.records[] | select(.id == "legacy-q") | .hold_reason')" \
+  "fleet snapshot must decode a pre-ledger hold reason"
+
 # 6. Darwin Seatbelt confinement denies worker writes to hold-ledger.json and state/<origin>.meta
 if [ "$(uname)" = Darwin ] && command -v /usr/bin/sandbox-exec >/dev/null 2>&1; then
   wt="$HOME_DIR/wt-ship"
