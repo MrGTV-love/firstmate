@@ -15,8 +15,10 @@ start detaches one owner, run stays foreground, status reports its lock ownershi
 and stop requests that owner's shutdown and awaits release. No launchd agent or
 shared service is installed. Repeating start is idempotent. run refuses a second
 owner. --duration is an optional observation window, not a request timeout.
-A primary home's watcher runs start each cycle (github_accounting_tick in
-bin/fm-watch.sh), so a reboot, a crash or a plain stop recovers at its next cycle.
+A primary home's watcher runs start on each cycle in which the process this owner
+published in owner.lock is not alive, and once a minute whatever that probe says
+(github_accounting_tick in bin/fm-watch.sh), so a reboot, a crash or a plain stop
+recovers at its next cycle.
 A detached owner's stderr appends to owner.log, which start trims to its newest
 bytes before a launch once it passes LOG_LIMIT.
 Only run holds owner.lock exclusively, so an exclusive holder is a live owner;
@@ -390,12 +392,16 @@ class Scan(threading.Thread):
         super().__init__(daemon=True)
         self.source = source
         self.rows = self.error = None
+        self.read_at = None
 
     def run(self):
         try:
             self.rows = self.source()
         except Exception as error:
             self.error = error
+        # Stamped here, not when the loop next wakes and folds the result, so a
+        # record's time is the time of the read whatever the scan pace is.
+        self.read_at = time.time()
 
 
 def stop_without_progress(child, expired):
@@ -465,7 +471,8 @@ def run(root, duration=None, ready=None, *, process_source=None):
                 raise finished.error
             else:
                 found, current = process_records(finished.rows, seen)
-                observed = time.time()
+                # A scan folded at shutdown can have its rows before its stamp.
+                observed = finished.read_at or time.time()
                 for pid, start in sorted(seen.keys() - current):
                     _stamp, item = seen.pop((pid, start))
                     record(db, "process_end", {field: item[field] for field in CALLER_FIELDS}, observed)
