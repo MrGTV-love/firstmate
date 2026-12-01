@@ -75,7 +75,7 @@ install_scripts() {
            fm-primary-scope-lib.sh fm-supervision-lib.sh fm-supervision-liveness-lib.sh \
            fm-wake-lib.sh fm-path-lib.sh fm-secondmate-parent-lib.sh \
            fm-guard-event.sh \
-           fm-session-lock-lib.sh fm-cursor-lib.sh fm-dsh-lib.sh fm-operational-input.sh \
+           fm-session-lock-lib.sh fm-claude-fast-lock-lib.sh fm-proc-chain.py fm-cursor-lib.sh fm-dsh-lib.sh fm-operational-input.sh \
            fm-supervision-instructions.sh fm-harness.sh fm-lock.sh \
            fm-gate-refuse-lib.sh fm-afk-contract.sh fm-classify-lib.sh fm-timeout-lib.sh \
            fm-supervision-engine-lib.sh; do
@@ -83,7 +83,7 @@ install_scripts() {
   done
   cp "$ROOT/bin/fm-arm-command-policy.mjs" "$dir/bin/fm-arm-command-policy.mjs"
   cp -R "$ROOT/docs/supervision-protocols" "$dir/docs/supervision-protocols"
-  chmod +x "$dir"/bin/*.sh
+  chmod +x "$dir"/bin/*.sh "$dir/bin/fm-proc-chain.py"
 }
 
 make_primary_dir() {

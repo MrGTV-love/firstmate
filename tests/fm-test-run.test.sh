@@ -256,10 +256,49 @@ SH
     || fail "concurrent --proven-isolated --jobs 2 failed: $out"
   assert_contains "$out" "FM_TEST_SUMMARY total=2 failed=0" "concurrent summary wrong"
 
-  # Clamping to FM_CPU_PASS_HELD=1
-  out=$(cd "$repo" && FM_CPU_PASS_HELD=1 bin/fm-test-run.sh --proven-isolated --jobs 2 2>&1) \
-    || fail "clamped run failed: $out"
+  # Automatic concurrency never exceeds a family's proven worker cap.
+  python3 - "$repo/tests/manifest.json" <<'PY' || fail "could not extend the fixture manifest"
+import json, sys
+path = sys.argv[1]
+data = json.load(open(path, encoding="utf-8"))
+data["families"]["safe-fam"]["jobs_max"] = 1
+for name in ("fm-fam-d.test.sh", "fm-fam-e.test.sh"):
+    data["tests"]["tests/" + name] = dict(data["tests"]["tests/fm-fam-c.test.sh"])
+json.dump(data, open(path, "w", encoding="utf-8"))
+PY
+  for s in fm-fam-c fm-fam-d fm-fam-e; do
+    cat >"$repo/tests/$s.test.sh" <<'SH'
+#!/usr/bin/env bash
+mkdir "$RUN_PROBE_DIR/lock" 2>/dev/null || : >"$RUN_PROBE_DIR/overlap"
+sleep 0.5
+rmdir "$RUN_PROBE_DIR/lock" 2>/dev/null
+echo "ok - family member"
+SH
+    chmod +x "$repo/tests/$s.test.sh"
+  done
+  mkdir -p "$tmp/probe"
+  out=$(cd "$repo" && RUN_PROBE_DIR="$tmp/probe" bin/fm-test-run.sh \
+    tests/fm-fam-c.test.sh tests/fm-fam-d.test.sh tests/fm-fam-e.test.sh 2>&1) \
+    || fail "automatic family run failed: $out"
+  assert_contains "$out" "FM_TEST_SUMMARY total=3 failed=0" "automatic family summary wrong"
+  [ ! -e "$tmp/probe/overlap" ] || fail "family proven for one worker ran members together"
+
+  # Clamping to FM_CPU_PASS_HELD=1 takes the serial path, which leases the one inherited token.
+  for s in fm-iso-a fm-iso-b; do
+    cat >"$repo/tests/$s.test.sh" <<'SH'
+#!/usr/bin/env bash
+echo "ok - held=$FM_CPU_PASS_HELD tokens=$FM_CPU_PASS_TOKENS;"
+SH
+  done
+  mkdir -p "$tmp/tokens"
+  out=$(cd "$repo" && FM_CPU_PASS_HELD=1 FM_CPU_PASS_TOKENS="$tmp/tokens" \
+    bin/fm-test-run.sh --proven-isolated --jobs 2 2>&1) || fail "clamped run failed: $out"
   assert_contains "$out" "reducing --jobs 2 to inherited FM_CPU_PASS_HELD=1" "missing clamping notice"
+  assert_contains "$out" "FM_TEST_SUMMARY total=2 failed=0" "clamped summary wrong"
+  assert_contains "$out" "ok - held=1 tokens=" "serial script lost its pass marker"
+  case "$out" in
+    *"tokens=$tmp/tokens;"*) fail "serial script ran on the reservation without leasing its token: $out" ;;
+  esac
 
   # Malformed FM_CPU_PASS_HELD exits 125
   rc=0
@@ -301,6 +340,20 @@ SH
     || fail "no-Python --jobs 1 explicit script fallback failed: $out"
   assert_contains "$out" "tests/fm-serial-only.test.sh exit=0" "no-Python fallback did not execute script"
   assert_contains "$out" "FM_TEST_SUMMARY total=1 failed=0" "no-Python fallback summary wrong"
+
+  rc=0
+  out=$(cd "$repo" && PATH="$nopy" bin/fm-test-run.sh --jobs 1 --exclude-family serial-fam \
+    tests/fm-serial-only.test.sh 2>&1) || rc=$?
+  [ "$rc" -eq 2 ] || fail "no-Python --exclude-family expected exit 2, got $rc: $out"
+  assert_contains "$out" "--exclude-family requires python3" "missing no-Python exclusion refusal"
+  case "$out" in *"exit=0"*) fail "no-Python fallback ran an excluded selection: $out" ;; esac
+
+  rm "$repo/bin/fm_test_scheduler.py"
+  cp "$repo/tests/fm-iso-a.test.sh" "$repo/tests/fm-test-run.test.sh"
+  rc=0
+  out=$(cd "$repo" && bin/fm-test-run.sh --jobs 2 tests/fm-test-run.test.sh 2>&1) || rc=$?
+  [ "$rc" -eq 2 ] || fail "--jobs 2 without the scheduler expected exit 2, got $rc: $out"
+  assert_contains "$out" "--jobs 2 requires bin/fm_test_scheduler.py" "missing scheduler requirement"
   pass "per-script timeout terminates hung scripts with 124 and no-Python --jobs 1 explicit fallback works"
 }
 

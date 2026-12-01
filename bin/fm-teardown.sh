@@ -130,6 +130,8 @@ unset _teardown_source
 . "$SCRIPT_DIR/fm-refuse-lib.sh"
 # shellcheck source=bin/fm-hold-reason-lib.sh
 . "$SCRIPT_DIR/fm-hold-reason-lib.sh"
+# shellcheck source=bin/fm-branch-ref-dirs-lib.sh
+. "$SCRIPT_DIR/fm-branch-ref-dirs-lib.sh"
 # shellcheck source=bin/fm-busy-lib.sh
 . "$SCRIPT_DIR/fm-busy-lib.sh"
 # shellcheck source=bin/fm-lease-lib.sh
@@ -3756,10 +3758,27 @@ if [ "$TEARDOWN_BACKLOG_APPLIES" = 1 ]; then
   teardown_legacy_stamp_apply_and_publish || exit 1
 fi
 
+# The custody finalize deletes the task branch (the checked-out one and the recorded one).
+# Deleting the last loose ref under the ship-branch prefix makes git remove
+# the empty folder a confined worker's next commit cannot create, so note the
+# names before finalize and restore the folders right after it, whatever it returned.
+TEARDOWN_REF_BRANCH_RECORDED=$(meta_value "$META" branch)
+[ -n "$TEARDOWN_REF_BRANCH_RECORDED" ] || [ "$KIND" != ship ] || TEARDOWN_REF_BRANCH_RECORDED="fm/$ID"
+TEARDOWN_REF_BRANCH_CHECKED=
+[ ! -d "$WT" ] || TEARDOWN_REF_BRANCH_CHECKED=$(git -C "$WT" rev-parse --abbrev-ref HEAD 2>/dev/null) || TEARDOWN_REF_BRANCH_CHECKED=
+[ "$TEARDOWN_REF_BRANCH_CHECKED" != HEAD ] || TEARDOWN_REF_BRANCH_CHECKED=
+teardown_restore_branch_ref_dirs() {
+  [ -n "$PROJ" ] && [ -d "$PROJ" ] || return 0
+  fm_restore_branch_ref_dirs "$PROJ" "$(basename "$PROJ")" "$TEARDOWN_REF_BRANCH_RECORDED" >/dev/null 2>&1 || true
+  [ -z "$TEARDOWN_REF_BRANCH_CHECKED" ] || [ "$TEARDOWN_REF_BRANCH_CHECKED" = "$TEARDOWN_REF_BRANCH_RECORDED" ] \
+    || fm_restore_branch_ref_dirs "$PROJ" "$(basename "$PROJ")" "$TEARDOWN_REF_BRANCH_CHECKED" >/dev/null 2>&1 || true
+}
+
 if [ "$BACKEND" = orca ]; then
   fin_args=("${custody_common_args[@]}" --stage finalize --skip-skipped-copies --json)
   fin_rc=0
   teardown_custody release-task "${fin_args[@]}" > "$TEARDOWN_FIN_JSON" || fin_rc=$?
+  teardown_restore_branch_ref_dirs
   [ "$fin_rc" -eq 0 ] || [ "$fin_rc" -eq "$TEARDOWN_LOST_SLOT_EXIT" ] || exit "$fin_rc"
   [ "$fin_rc" -ne "$TEARDOWN_LOST_SLOT_EXIT" ] || TEARDOWN_POOL_SLOT_LOST=1
   if [ -n "$T_ORCA" ]; then
@@ -3797,6 +3816,7 @@ if [ "$BACKEND" != orca ]; then
   [ "$TREEHOUSE_PROJECT_LOCK_HELD" != 1 ] || fin_args+=(--project-lock-held)
   fin_rc=0
   teardown_custody release-task "${fin_args[@]}" > "$TEARDOWN_FIN_JSON" || fin_rc=$?
+  teardown_restore_branch_ref_dirs
   if [ "$fin_rc" -eq "$TEARDOWN_LOST_SLOT_EXIT" ]; then
     TEARDOWN_POOL_SLOT_LOST=1
   elif [ "$fin_rc" -ne 0 ]; then

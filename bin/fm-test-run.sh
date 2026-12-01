@@ -504,28 +504,23 @@ meta_expected_for() {
 if [ "$MODE" = scripts ] && [ "$LIST_ONLY" -eq 0 ] && [ "$LIST_SCHEDULED" -eq 0 ] \
   && [ "$PRINT_MODELED_LANE" -eq 0 ] \
   && { ! command -v python3 >/dev/null 2>&1 || [ ! -r "$SCHEDULER" ]; }; then
-  if [ "$JOBS" -eq 1 ] || { [ ! -r "$SCHEDULER" ] && [ "${#SCRIPTS[@]}" -eq 1 ] && [ "${SCRIPTS[0]}" = "tests/fm-test-run.test.sh" ]; }; then
-    norm_list=()
-    for raw_s in "${SCRIPTS[@]+"${SCRIPTS[@]}"}"; do
-      ns=$(normalize_script_path "$raw_s")
-      seen_ns=0
-      for ex_ns in "${norm_list[@]+"${norm_list[@]}"}"; do
-        [ "$ex_ns" = "$ns" ] && { seen_ns=1; break; }
-      done
-      if [ "$seen_ns" -eq 0 ]; then
-        norm_list+=("$ns")
-        ITEM_PATHS+=("$ns")
-        ITEM_FAMILIES+=("unclassified")
-        ITEM_EXPECTED+=("none")
-      fi
+  [ "$JOBS" -eq 1 ] || require_scheduler "--jobs $JOBS"
+  [ "${#EXCLUDE_FAMILIES[@]}" -eq 0 ] || require_scheduler "--exclude-family"
+  norm_list=()
+  for raw_s in "${SCRIPTS[@]+"${SCRIPTS[@]}"}"; do
+    ns=$(normalize_script_path "$raw_s")
+    seen_ns=0
+    for ex_ns in "${norm_list[@]+"${norm_list[@]}"}"; do
+      [ "$ex_ns" = "$ns" ] && { seen_ns=1; break; }
     done
-    SCRIPTS=("${norm_list[@]+"${norm_list[@]}"}")
-    if [ "$JOBS" -gt 1 ]; then
-      CONCURRENT_SCRIPTS=("${SCRIPTS[@]+"${SCRIPTS[@]}"}")
+    if [ "$seen_ns" -eq 0 ]; then
+      norm_list+=("$ns")
+      ITEM_PATHS+=("$ns")
+      ITEM_FAMILIES+=("unclassified")
+      ITEM_EXPECTED+=("none")
     fi
-  else
-    require_scheduler "--jobs $JOBS"
-  fi
+  done
+  SCRIPTS=("${norm_list[@]+"${norm_list[@]}"}")
 else
   require_scheduler "test scheduling"
   PLAN_ARGS=(plan --repo-root "$ROOT" --cpu-count "$(cpu_count)")
@@ -566,8 +561,7 @@ else
 
   PLAN_OUT=$(python3 "$SCHEDULER" "${PLAN_ARGS[@]}") || exit $?
   SCRIPTS=()
-  prev_concurrent_phase=
-  while IFS=$'\t' read -r rec_kind f1 f2 _f3 f4 f5 f6 _f7; do
+  while IFS=$'\t' read -r rec_kind f1 f2 f3 f4 f5 f6 _f7; do
     case "$rec_kind" in
       STATUS)
         PLAN_STATUS=$f1
@@ -576,6 +570,9 @@ else
         ;;
       NOTE)
         log "$f1"
+        ;;
+      BATCH)
+        [ "$f1" = "100" ] || CONCURRENT_SCRIPTS+=("$CONCURRENT_PHASE_BREAK$f3")
         ;;
       ITEM)
         # f1=phase f2=path f3=basename f4=family f5=weight_ms f6=expected_gate_skip
@@ -586,11 +583,7 @@ else
         if [ "$f1" = "100" ]; then
           SERIAL_TAIL_SCRIPTS+=("$f2")
         else
-          if [ -n "$prev_concurrent_phase" ] && [ "$f1" != "$prev_concurrent_phase" ]; then
-            CONCURRENT_SCRIPTS+=("$CONCURRENT_PHASE_BREAK")
-          fi
           CONCURRENT_SCRIPTS+=("$f2")
-          prev_concurrent_phase=$f1
         fi
         ;;
     esac
@@ -693,6 +686,7 @@ if [ -n "${FM_CPU_PASS_HELD+x}" ]; then
     JOBS=$inherited_passes
   fi
   if [ -n "$inherited_passes" ]; then
+    RUN_PASS_SHARE=$inherited_passes
     CONCURRENT_PASS_SHARE=$inherited_passes
     if [ "${#inherited_passes}" -le 6 ] && [ "${#JOBS}" -le 6 ]; then
       CONCURRENT_PASS_SHARE=$((inherited_passes / JOBS))
@@ -1014,6 +1008,7 @@ if [ "$JOBS" -eq 1 ]; then
 else
   worker_n=0
   active_workers=0
+  batch_jobs=$JOBS
   if [ -z "${FM_DURATION_FILE:-}" ] && [ -r "$ROOT/bin/fm-duration.py" ] && command -v python3 >/dev/null 2>&1; then
     if FM_DURATION_FILE=$(python3 "$ROOT/bin/fm-duration.py" path); then
       export FM_DURATION_FILE
@@ -1086,13 +1081,17 @@ else
   }
 
   for script in "${CONCURRENT_SCRIPTS[@]+"${CONCURRENT_SCRIPTS[@]}"}"; do
-    if [ "$script" = "$CONCURRENT_PHASE_BREAK" ]; then
-      while [ "$active_workers" -gt 0 ]; do
-        wait_one_completed_job_worker
-      done
-      continue
-    fi
-    while [ "$active_workers" -ge "$JOBS" ]; do
+    case "$script" in
+      "$CONCURRENT_PHASE_BREAK"*)
+        while [ "$active_workers" -gt 0 ]; do
+          wait_one_completed_job_worker
+        done
+        batch_jobs=${script#"$CONCURRENT_PHASE_BREAK"}
+        [ "$batch_jobs" -le "$JOBS" ] || batch_jobs=$JOBS
+        continue
+        ;;
+    esac
+    while [ "$active_workers" -ge "$batch_jobs" ]; do
       wait_one_completed_job_worker
     done
     worker_n=$((worker_n + 1))

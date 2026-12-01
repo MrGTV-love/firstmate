@@ -160,8 +160,12 @@ class LintPartition:
         return self.selected_paths
 
 
+def _strip_dot_slash(path: str) -> str:
+    return path[2:] if path.startswith("./") else path
+
+
 def _compile_glob(pattern: str) -> re.Pattern[str]:
-    norm = pattern.strip().lstrip("./")
+    norm = _strip_dot_slash(pattern.strip())
     parts: list[str] = ["^"]
     i = 0
     n = len(norm)
@@ -189,7 +193,7 @@ def _compile_glob(pattern: str) -> re.Pattern[str]:
 
 
 def _match_glob(pattern: str, rel_path: str) -> bool:
-    return bool(_compile_glob(pattern).match(rel_path.lstrip("./")))
+    return bool(_compile_glob(pattern).match(_strip_dot_slash(rel_path)))
 
 
 def _default_manifest() -> dict[str, object]:
@@ -457,7 +461,7 @@ class _RepoDependencyScanner:
                     if sh_names:
                         self.test_source_edges.append((rel, f"tests/{sh_names[-1]}"))
                 for match in self._SHELLCHECK_SOURCE_RE.finditer(txt):
-                    target = match.group(1).lstrip("./")
+                    target = _strip_dot_slash(match.group(1))
                     if target.startswith("tests/") and target.endswith(".sh"):
                         self.test_source_edges.append((rel, target))
 
@@ -564,7 +568,7 @@ class _RepoDependencyScanner:
                             if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
                                 val = arg.value
                                 for cand in (
-                                    val.lstrip("./"),
+                                    _strip_dot_slash(val),
                                     f"bin/{Path(val).name}",
                                     f"tests/{Path(val).name}",
                                 ):
@@ -926,7 +930,7 @@ def _resolve_lane_selection(
     raise SchedulerError(f"unknown lane '{lane}' (see --list-lanes)")
 
 
-def _git_changed_paths(repo_root: Path, base_ref: str) -> list[str]:
+def _git_merge_base(repo_root: Path, base_ref: str) -> str:
     verify = subprocess.run(
         ["git", "-C", str(repo_root), "rev-parse", "--verify", base_ref],
         capture_output=True,
@@ -935,11 +939,23 @@ def _git_changed_paths(repo_root: Path, base_ref: str) -> list[str]:
     )
     if verify.returncode != 0:
         raise SchedulerError(f"changed-file base ref not found: {base_ref} (pass --base <ref>)")
+    merged = subprocess.run(
+        ["git", "-C", str(repo_root), "merge-base", base_ref, "HEAD"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    commit = merged.stdout.strip()
+    if merged.returncode != 0 or not commit:
+        raise SchedulerError(f"no merge base between {base_ref} and HEAD (pass --base <ref>)")
+    return commit
 
+
+def _git_changed_paths(repo_root: Path, merge_base: str) -> list[str]:
     paths: list[str] = []
     seen: set[str] = set()
     for cmd in (
-        ["git", "-C", str(repo_root), "diff", "--name-only", f"{base_ref}...HEAD"],
+        ["git", "-C", str(repo_root), "diff", "--name-only", merge_base, "HEAD"],
         ["git", "-C", str(repo_root), "diff", "--name-only", "HEAD"],
         ["git", "-C", str(repo_root), "ls-files", "--others", "--exclude-standard"],
     ):
@@ -1033,7 +1049,7 @@ def _resolve_changed_selection(
     path_rules = manifest.get("path_rules") if isinstance(manifest.get("path_rules"), list) else []
 
     def resolve_single_path(rel_path: str, depth: int = 0) -> bool:
-        p = rel_path.strip().lstrip("./")
+        p = _strip_dot_slash(rel_path.strip())
         if not p:
             return True
 
@@ -1284,14 +1300,21 @@ def build_plan(
         else {}
     )
 
-    if request.query_mode == "list-proven-isolated":
-        iso = sorted(
+    def proven_isolated_candidates() -> list[str]:
+        declared = sorted(
             f"tests/{base}"
             for base, entry in (manifest.get("tests") or {}).items()  # type: ignore[union-attr]
-            if isinstance(entry, dict)
-            and bool(entry.get("proven_isolated"))
-            and f"tests/{base}" in disk_set
+            if isinstance(entry, dict) and bool(entry.get("proven_isolated"))
         )
+        missing = [cand for cand in declared if cand not in disk_set]
+        if missing:
+            raise SchedulerError(
+                "manifest-declared proven-isolated candidates missing on disk: " + ", ".join(missing)
+            )
+        return declared
+
+    if request.query_mode == "list-proven-isolated":
+        iso = proven_isolated_candidates()
         return ExecutionPlan(
             status="ok" if iso else "empty",
             refusal_detail=None,
@@ -1338,11 +1361,8 @@ def build_plan(
         for s in lane_scripts:
             add_direct(s)
     elif request.proven_isolated_only:
-        for base, entry in sorted((manifest.get("tests") or {}).items()):  # type: ignore[union-attr]
-            if isinstance(entry, dict) and bool(entry.get("proven_isolated")):
-                cand = f"tests/{base}"
-                if cand in disk_set:
-                    add_direct(cand)
+        for cand in proven_isolated_candidates():
+            add_direct(cand)
     elif request.families:
         for want_fam in request.families:
             if not want_fam:
@@ -1355,15 +1375,17 @@ def build_plan(
             if not found:
                 raise SchedulerError(f"no tests mapped to family '{want_fam}'")
     elif request.changed or request.changed_paths is not None:
-        base_ref = request.changed_base or "origin/main"
-        c_paths = (
-            list(request.changed_paths)
-            if request.changed_paths is not None
-            else _git_changed_paths(repo_root, base_ref)
-        )
+        if request.changed_paths is not None:
+            c_paths = list(request.changed_paths)
+            manifest_base = (
+                _git_merge_base(repo_root, request.changed_base) if request.changed_base else None
+            )
+        else:
+            manifest_base = _git_merge_base(repo_root, request.changed_base or "origin/main")
+            c_paths = _git_changed_paths(repo_root, manifest_base)
         scanner = _RepoDependencyScanner(repo_root)
         wanted_fams, wanted_scrs = _resolve_changed_selection(
-            repo_root, manifest, scanner, c_paths, base_ref if request.changed_paths is None else request.changed_base
+            repo_root, manifest, scanner, c_paths, manifest_base
         )
         for fam in wanted_fams:
             for s in disk:
@@ -1864,7 +1886,6 @@ def partition_lint(
     shard: tuple[int, int] | None,
     repo_root: Path,
     manifest_path: Path | None = None,
-    shards_count: int | None = None,
 ) -> LintPartition:
     manifest = _load_manifest(repo_root, manifest_path)
     default_wt = _lane_default_weight(manifest, "lint", DEFAULT_LINT_WEIGHT)
@@ -1879,9 +1900,7 @@ def partition_lint(
             raise SchedulerError(f"invalid lint shard specification: {selected_idx}/{total_shards}")
     else:
         selected_idx = None
-        total_shards = shards_count if shards_count is not None else 3
-        if total_shards < 1:
-            raise SchedulerError(f"invalid lint shards count: {total_shards}")
+        total_shards = 3
 
     indexed_items: list[tuple[int, int, str]] = []
     for order_idx, raw in enumerate(paths):
@@ -2017,14 +2036,7 @@ def _cmd_lint_partition(args: argparse.Namespace) -> int:
         shard=shard,
         repo_root=repo_root,
         manifest_path=manifest_path,
-        shards_count=args.shards,
     )
-    if args.print_partition:
-        for idx, (load_ms, spaths) in enumerate(zip(part.shard_loads_ms, part.shard_paths), start=1):
-            print(f"SHARD\t{idx}of{part.shards}\tload_ms={load_ms}\tcount={len(spaths)}")
-            for p in spaths:
-                print(f"FILE\t{idx}of{part.shards}\t{p}")
-        return 0
     for p in part.selected_paths:
         print(p)
     return 0
@@ -2235,8 +2247,6 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     p_lint.add_argument("--repo-root", default=".")
     p_lint.add_argument("--manifest", default=None)
     p_lint.add_argument("--shard", default=None)
-    p_lint.add_argument("--shards", type=int, default=None)
-    p_lint.add_argument("--print-partition", action="store_true")
     p_lint.add_argument("paths", nargs="*")
 
     p_rep = sub.add_parser("format-report")
