@@ -1,7 +1,7 @@
 # Firstmate portable test shards
 
-`bin/fm-test-run.sh` owns portable lane composition and execution.
-`bin/fm-test-isolation-proof.sh` owns the proven-isolated candidate set.
+`tests/manifest.json` declares test family membership, lane budgets, execution and lint weight hints, proven-isolated status, and non-code path rules.
+`bin/fm_test_scheduler.py` owns dynamic reverse-dependency scanning, longest-processing-time shard packing, coverage validation, and report formatting, while `bin/fm-test-run.sh` owns bounded script execution and `bin/fm-test-isolation-proof.sh` queries the manifest's proven-isolated set through `bin/fm-test-run.sh --list-proven-isolated`.
 
 ## Verification inputs
 
@@ -133,15 +133,15 @@ The session-start hint retains its pre-optimization maximum until CI measures th
 ## Parallel lanes
 
 The two parallel lanes use longest-processing-time assignment over those hints, with the Pi typecheck assigned to the job that explicitly installs its npm prerequisites and records their resolved versions rather than relying on image-global tools.
-[`bin/fm-test-run.sh`](../bin/fm-test-run.sh) holds the duration values in `portable_parallel_weight_hints` and the ordered memberships and lane-specific prerequisite constraints beside `list_portable_parallel_1` and `list_portable_parallel_2`.
+[`tests/manifest.json`](../tests/manifest.json) holds the duration values in each entry's `parallel_weight_ms` field and the lane memberships in `portable_parallel_sublane`, while [`bin/fm_test_scheduler.py`](../bin/fm_test_scheduler.py) packs and validates them for [`bin/fm-test-run.sh`](../bin/fm-test-run.sh).
 Read the derived packing estimates with that runner's `--check-coverage`; its header and `--help` own the output fields and the selection-specific `--list-scheduled` weight rules.
 The largest individual hint sets a lower bound on the estimated duration of any split, regardless of how evenly the remaining work is assigned.
 The CI cap follows the three-tier timeout policy in [Timeouts](#timeouts) below.
 
-[`tests/fm-test-run.test.sh`](../tests/fm-test-run.test.sh), in `test_portable_parallel_lanes_stay_duration_balanced`, requires every parallel member to have a hint and the lane sums to differ by no more than five percent of the larger sum.
+[`tests/test_fm_test_scheduler.py`](../tests/test_fm_test_scheduler.py) and `bin/fm-test-run.sh --check-coverage` require every parallel member to have a hint and the lane sums and three-bin makespans to fit within the configured parallel budget.
 Its scheduling regressions also check stored parallel lane order and preserve serial-weight scheduling for other selections.
 These checks do not detect a script outgrowing an existing hint or establish measured job headroom.
-Refresh `portable_parallel_weight_hints` with the slowest completed `duration_ms` per script from several green CI runs' `fm-test-timing-portable-parallel-*` artifacts whenever the parallel set gains scripts or a member grows materially.
+Refresh `parallel_weight_ms` in `tests/manifest.json` with the slowest completed `duration_ms` per script from several green CI runs' `fm-test-timing-portable-parallel-*` artifacts whenever the parallel set gains scripts or a member grows materially.
 These lanes run three abreast, so a concurrent artifact records each script's wall time under contention rather than its own cost.
 From 2026-10-24 the table stores that measured wall directly and `PORTABLE_PARALLEL_EFFECTIVE_JOBS` equals the job count, so the model packs three effective bins and applies no second contention factor.
 The earlier serial-era samples with two effective bins were retired because they under-predicted a real lane by 24 percent (run 40121241146); the 2026-10-22 refresh below is history.
@@ -403,9 +403,9 @@ Refresh the hints whenever a serial member grows materially or the lane gains sc
 Choose the fewest shard count that passes and leaves lane slack of at least one shard target (`PORTABLE_SERIAL_MAX_WEIGHT_MS`): the shard count times the target, minus the serial hint sum, is at least the target.
 A count that passes with less slack is refused, because the next unhinted member or upward refresh pushes every packing of it over the target.
 
-`bin/fm-test-run.sh` owns the per-shard packing, so its `--check-coverage` output is the current account of lane size and coverage rather than a copied inventory.
+`bin/fm_test_scheduler.py` owns the per-shard packing behind `bin/fm-test-run.sh`, so `--check-coverage` output is the current account of lane size and coverage rather than a copied inventory.
 Its header and `--help` own the modeled-budget check and output fields; read the current estimates from `--check-coverage` instead of retaining copied lane sums here.
-[`tests/fm-test-run.test.sh`](../tests/fm-test-run.test.sh), in `test_portable_serial_packing_budget_boundary`, verifies through the executable runner that a lone script above the budget is accepted, that a multi-script shard summing to exactly the budget is accepted, and that the same shard one millisecond above it is refused as exceeding its own largest script.
+[`tests/test_fm_test_scheduler.py`](../tests/test_fm_test_scheduler.py) verifies that a lone script above the budget is accepted, that a multi-script shard summing to the budget is accepted, and that the same shard above it is rejected as exceeding its own largest script.
 The boundary, inventory-growth, generation-failure, and duplicate-refusal fixtures share tiny serial timing inputs independent of production hint growth; the boundary cases raise the seeded script, plus three more scripts to 700000 ms in the packed-shard refusal fixture, and every other member stays at its tiny fixture hint. The boundary cases also pin `PORTABLE_SERIAL_DEFAULT_WEIGHT_MS` to their filler weight, so a new unhinted suite cannot outweigh their seeded scripts. The separate real-repository coverage check continues to validate the actual timing table and packing budget.
 The family-admission regression executes fixture members through the real runner and checks execution, the proven worker cap and external-path refusal, rather than nesting watcher lifecycle suites and their independent startup deadlines. Those real suites retain their own complete lane membership.
 The former combined `tests/fm-watch-triage.test.sh` measured 1355995-1429810 ms in the latest three main runs, so no shard count could fit it within the unchanged 1200000 ms packing target.
@@ -440,7 +440,7 @@ Even so, maxima from five runs do not establish a P95 or guarantee future headro
 Job timeouts remain hang tripwires under the policy in [Timeouts](#timeouts) below; they are not the desired healthy duration.
 `tests/fm-ci-workflow.test.sh` compares the parsed CI matrix to the executable runner lanes, and the runner rejects parallel `--jobs` on a serial lane even when that shard has only one member.
 
-Refresh the CI-derived hints by downloading the per-shard timing artifacts from several green CI runs and replacing the `portable_serial_weight_hints` table in `bin/fm-test-run.sh` with the slowest measured `duration_ms` per `path`:
+Refresh the CI-derived hints by downloading the per-shard timing artifacts from several green CI runs and updating each entry's `weight_ms` field in `tests/manifest.json` with the slowest measured `duration_ms` per `path`:
 
 ```sh
 for run in <run-id> <run-id> <run-id>; do
@@ -488,8 +488,8 @@ The runner records no value when that wrapper did not run or when the per-script
 
 ## Lint partitions and end-to-end latency
 
-`bin/fm-lint.sh` owns three canonical CI partitions, each attempting full source-aware ShellCheck analysis and running workflow validation and backend-purity checks.
-Its `fm_lint_partition_weight_hints` table contains the slowest successful per-root duration from the two partitions' `partition-N.roots.tsv` sidecars in the three main runs of the 2026-10-13 serial refresh in [Verification inputs](#verification-inputs); the 2026-10-24 serial refresh did not remeasure it.
+`bin/fm-lint.sh` owns three canonical CI partitions, delegating longest-processing-time partition assignment to `bin/fm_test_scheduler.py lint-partition` over the `lint_weight_ms` and `lint_weights` hints in `tests/manifest.json`, with each partition attempting full source-aware ShellCheck analysis and running workflow validation and backend-purity checks.
+The `tests/manifest.json` lint weight hints contain the slowest successful per-root duration from the two partitions' `partition-N.roots.tsv` sidecars in the three main runs of the 2026-10-13 serial refresh in [Verification inputs](#verification-inputs); the 2026-10-24 serial refresh did not remeasure them.
 The seven captain-hold roots have no lint measurement of their own yet: their rows divide the former combined file's 12745 ms in proportion to each file's bytes, so refresh them from the next three main runs' sidecars.
 The four teardown rows (`tests/fm-teardown-cleanup.test.sh` 4219, `tests/fm-teardown-helpers.sh` 2194, `tests/fm-teardown-pool.test.sh` 2043, and `tests/fm-teardown.test.sh` 1830) divide the former combined file's measured 10286 ms by each file's line share; they are not measurements, so replace them from the lint sidecars of the next three Ubuntu main runs.
 The four control-relaunch rows (`tests/fm-control-relaunch.test.sh` 2922, `tests/fm-control-relaunch-recovery.test.sh` 2724, `tests/fm-control-relaunch-backends.test.sh` 2997, and `tests/fm-control-relaunch-helpers.sh` 1839) divide the former combined file's measured 9888 ms roughly by each file's line share, with the backends and helpers rows scaled by their growth to 2123 and 1325 lines for the omp `adopt` cases; they are not measurements, so replace them from the lint sidecars of the next three Ubuntu main runs.

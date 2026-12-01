@@ -1,20 +1,19 @@
 #!/usr/bin/env bash
-# fm-cpu-pass.sh - Host-wide CPU passes and pipeline-start admission; see engine --help.
+# fm-cpu-pass.sh - Host-wide CPU passes and pipeline-start admission; see --help.
 # docs/cpu-pass-pool.md owns the cross-repository contract.
-# The engine header owns command behavior, including the no-Python run path.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-# Run as no-mistakes through a route's exec interception (the engine header,
-# "Pipeline starts"): the symlink leads back to this checkout's engine.
 if [ "${BASH_SOURCE[0]##*/}" = no-mistakes ]; then
   link=$(readlink "${BASH_SOURCE[0]}") || exit 127
   SCRIPT_DIR="$(cd "$(dirname "$link")" && pwd)"
   if command -v python3 >/dev/null 2>&1; then
+    if [ -r "$SCRIPT_DIR/fm_pipeline_admission.py" ]; then
+      exec python3 "$SCRIPT_DIR/fm_pipeline_admission.py" exec-intercept -- "$@"
+    fi
     exec python3 "$SCRIPT_DIR/fm-cpu-pass.py" exec-intercept -- "$@"
   fi
-  # No Python: nothing can judge or admit this call, so it is refused, never run unchecked.
   echo "fm-cpu-pass: no-mistakes through the exec interception needs python3 to judge and admit a fresh start; refused (exit 75); retry from a shell with python3" >&2
   exit 75
 fi
@@ -41,6 +40,7 @@ if ! command -v python3 >/dev/null 2>&1 && [ "${1:-}" = run ]; then
       --label=*) ;;
       --log-fd=*) log_fd=${1#--log-fd=} ;;
       --wait-file=*) wait_file=${1#--wait-file=} ;;
+      --dynamic|--Dynamic) ;;
       --*) exit 125 ;;
       *) break ;;
     esac
@@ -85,9 +85,6 @@ if ! command -v python3 >/dev/null 2>&1 && [ "${1:-}" = run ]; then
       exit 125
     fi
     [ -z "$wait_file" ] || printf '0\n' >"$wait_file" 2>/dev/null || true
-    # Rule 7 for a nested request too: it cannot lease without Python, so it runs under the inherited marker.
-    # It says so once, and only when there was a reservation to lease from (a positive count and a token
-    # directory), the same shapes in which bin/fm-cpu-pass.py would lease; otherwise it runs silently as Python does.
     if [ -n "$held" ] && [ -n "${FM_CPU_PASS_TOKENS:-}" ] && [ -d "$FM_CPU_PASS_TOKENS" ] &&
       { : >&"$log_fd"; } 2>/dev/null; then
       printf '%s\n' "fm-cpu-pass: running $1 without leasing from its reservation: python3 not found" >&"$log_fd" || true
@@ -101,5 +98,18 @@ if ! command -v python3 >/dev/null 2>&1 && [ "${1:-}" = run ]; then
   export FM_CPU_PASS_HELD=0
   exec "$@"
 fi
+
+case "${1:-}" in
+  run|status|size|guard)
+    if [ -r "$SCRIPT_DIR/fm_cpu_semaphore.py" ]; then
+      exec python3 "$SCRIPT_DIR/fm_cpu_semaphore.py" "$@"
+    fi
+    ;;
+  pipeline-start|exec-intercept|launch-gate|activate)
+    if [ -r "$SCRIPT_DIR/fm_pipeline_admission.py" ]; then
+      exec python3 "$SCRIPT_DIR/fm_pipeline_admission.py" "$@"
+    fi
+    ;;
+esac
 
 exec python3 "$SCRIPT_DIR/fm-cpu-pass.py" "$@"

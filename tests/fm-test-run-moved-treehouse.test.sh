@@ -11,29 +11,17 @@ set -u
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 RUNNER="$ROOT/bin/fm-test-run.sh"
-
-POOL_TMP=$(fm_test_tmproot fm-test-run-pool)
-REAL_PYTHON=$(python3 -c 'import sys; print(sys.executable)')
-mkdir -p "$POOL_TMP/bin"
-printf '#!%s\n' "$REAL_PYTHON" >"$POOL_TMP/bin/python3"
-cat >>"$POOL_TMP/bin/python3" <<'PY'
-import os, runpy, sys
-if len(sys.argv) > 1 and os.path.basename(sys.argv[1]) == "fm-cpu-pass.py":
-    os.cpu_count = lambda: 4
-    sys.argv = sys.argv[1:]
-    runpy.run_path(sys.argv[0], run_name="__main__")
-else:
-    os.execv(sys.executable, [sys.executable] + sys.argv[1:])
-PY
-chmod +x "$POOL_TMP/bin/python3"
-export PATH="$POOL_TMP/bin:$PATH"
+export FM_CPU_PASS_ALLOW_TEST_FIXTURE=1
+export FM_CPU_PASS_TEST_CPUS=4
 
 init_changed_fixture_repo() {
   local repo=$1 script
   mkdir -p "$repo/bin" "$repo/tests"
   cp "$RUNNER" "$repo/bin/fm-test-run.sh"
-  cp "$ROOT/bin/fm-duration.py" "$ROOT/bin/fm-cpu-pass.sh" "$ROOT/bin/fm-cpu-pass.py" "$repo/bin/"
-  cp "$ROOT/tests/git-config-helpers.sh" "$repo/tests/"
+  cp "$ROOT/bin/fm_test_scheduler.py" "$ROOT/bin/fm-duration.py" \
+    "$ROOT/bin/fm-cpu-pass.sh" "$ROOT/bin/fm-cpu-pass.py" \
+    "$ROOT/bin/fm_cpu_semaphore.py" "$ROOT/bin/fm_pipeline_admission.py" "$repo/bin/"
+  cp "$ROOT/tests/git-config-helpers.sh" "$ROOT/tests/manifest.json" "$repo/tests/"
   chmod +x "$repo/bin/fm-test-run.sh"
   for script in \
     fm-brief.test.sh \
@@ -297,8 +285,9 @@ test_inherited_moved_script_runs_serially_under_explicit_jobs() {
   repo="$tmp/repo"
   mkdir -p "$repo/bin" "$repo/tests"
   cp "$RUNNER" "$repo/bin/fm-test-run.sh"
-  cp "$ROOT/bin/fm-cpu-pass.sh" "$ROOT/bin/fm-cpu-pass.py" "$ROOT/bin/fm-timeout-lib.sh" "$repo/bin/"
-  cp "$ROOT/tests/git-config-helpers.sh" "$repo/tests/"
+  cp "$ROOT/bin/fm_test_scheduler.py" "$ROOT/bin/fm-cpu-pass.sh" "$ROOT/bin/fm-cpu-pass.py" \
+    "$ROOT/bin/fm_cpu_semaphore.py" "$ROOT/bin/fm_pipeline_admission.py" "$ROOT/bin/fm-timeout-lib.sh" "$repo/bin/"
+  cp "$ROOT/tests/git-config-helpers.sh" "$ROOT/tests/manifest.json" "$repo/tests/"
   chmod +x "$repo/bin/fm-test-run.sh"
   for entry in 'standalone fm-spawn-pool-base-freshen fm-spawn-real-treehouse' \
     'pr-forge fm-teardown-pool fm-teardown-pool-real-treehouse'; do
