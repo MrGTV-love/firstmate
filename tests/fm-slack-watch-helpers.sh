@@ -14,7 +14,6 @@ FIX="$ROOT/tests/fixtures/slack"
 # shellcheck source=tests/fixtures/slack/registered-gate.sh
 . "$FIX/registered-gate.sh"
 CAPTAIN="$ROOT/bin/fm-captain-hold.sh"
-HELPER="$ROOT/tests/fm_slack_watch_test.py"
 
 assert_eq() { [ "$1" = "$2" ] || fail "$3: expected [$2], got [$1]"; }
 # grep reads its whole input (no -q, no early exit): under pipefail a grep that stopped at its first match left the writer with a broken pipe.
@@ -108,8 +107,57 @@ write_board() {  # <generated> <captains-call-json-array>
   printf '<html><script id="bearings-data" type="application/json">{"schema":"fm-bearings-board.v1","generated":"%s","captains_call":%s}</script></html>\n' \
     "$1" "$2" > "$FM_HOME/.lavish/bearings-board.html"
 }
-reply_to() {  # <thread-ts> <ts> <text>
-  python3 "$HELPER" reply "$(replay_file)" "$1" "$2" U0TESTOWNER "$3"
+reply_to() {  # <thread-ts> <ts> <text> [user] [extra-json]
+  python3 - "$(replay_file)" "$1" "$2" "${4:-U0TESTOWNER}" "$3" "${5:-}" <<'PY'
+import json, sys
+p, thread, ts, user, text, extra = sys.argv[1:7]
+d = json.load(open(p))
+msg = {"ts": ts, "thread_ts": thread, "user": user, "text": text}
+if extra:
+    msg.update(json.loads(extra))
+d.setdefault("messages", []).append(msg)
+open(p, "w").write(json.dumps(d))
+PY
+}
+owner_message() {  # <ts> <text> [user] [extra-json]
+  python3 - "$(replay_file)" "$1" "${3:-U0TESTOWNER}" "$2" "${4:-}" <<'PY'
+import json, sys
+p, ts, user, text, extra = sys.argv[1:6]
+d = json.load(open(p))
+msg = {"ts": ts, "user": user, "text": text}
+if extra:
+    msg.update(json.loads(extra))
+d.setdefault("messages", []).append(msg)
+open(p, "w").write(json.dumps(d))
+PY
+}
+pending_count() { jq -r '(.pending // []) | length' "$(state_file)"; }
+fail_call() {  # <method> <status>
+  python3 - "$(replay_file)" "$1" "$2" <<'PY'
+import json, sys
+p, method, status = sys.argv[1:4]
+d = json.load(open(p))
+d.setdefault("failures", {})[method] = {"status": int(status)}
+open(p, "w").write(json.dumps(d))
+PY
+}
+clear_fail() {  # <method>
+  python3 - "$(replay_file)" "$1" <<'PY'
+import json, sys
+p, method = sys.argv[1:3]
+d = json.load(open(p))
+d.get("failures", {}).pop(method, None)
+open(p, "w").write(json.dumps(d))
+PY
+}
+set_transcript() {  # <src> <dst> <key> <json-value>
+  jq --arg k "$3" --argjson v "$4" '.[$k] = $v' "$1" > "$2"
+}
+thread_posts() {  # <outbound.jsonl> <thread-ts>
+  jq -rs --arg t "$2" '[.[] | select(.method == "chat.postMessage" and .thread_ts == $t) | (.text // "")] | join("\n")' "$1"
+}
+outbound_targets() {  # <outbound.jsonl> <method>
+  jq -rs --arg m "$2" '[.[] | select(.method == $m) | "\(.owner // "")@\(.channel // "")"] | unique | join(" ")' "$1"
 }
 close_terminal() {  # <task-id>
   printf 'terminal fixture answer\n' > "$FM_HOME/decision.txt"
@@ -126,6 +174,7 @@ make_shim() {
   mkdir -p "$dir"
   cp "$ROOT/bin/fm-slack-lib.sh" "$ROOT/bin/fm-slack-poll.sh" "$ROOT/bin/fm-slack-mirror.sh" "$ROOT/bin/fm-slack-check.sh" \
     "$ROOT/bin/fm-env-lib.sh" "$ROOT/bin/fm_slack.py" "$ROOT/bin/fm_slack_replay.py" \
+    "$ROOT/bin/fm_slack_protocol.py" "$ROOT/bin/fm_slack_journal.py" "$ROOT/bin/fm_slack_intake.py" \
     "$ROOT/bin/fm_slack_watch.py" "$dir/"
   cat > "$dir/fm-fleet-snapshot.sh" <<SH
 #!/usr/bin/env bash
