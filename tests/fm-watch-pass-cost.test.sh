@@ -9,8 +9,10 @@
 #   - the timed loops that run outside the watcher;
 #   - the GitHub accounting owner's own loop. The launcher that a primary
 #     watcher runs for it on each pass is counted: the fixture turns accounting
-#     back on (tests/lib.sh exports FM_GITHUB_ACCOUNTING=0) with a stand-in owner,
-#     control/github-owner, that answers as an owner that already runs;
+#     back on (tests/lib.sh exports FM_GITHUB_ACCOUNTING=0) and the watcher runs
+#     the real "bin/fm-github-accounting.py start". A process of the fixture
+#     holds the owner lock of the case's own state directory, so each start
+#     finds an owner that already runs, reports it, and starts none;
 #   - bash work that starts no process, such as the record scan of each window
 #     lookup, which still reads up to every record for each window.
 # Where it is enforced. The growth case runs wherever the suite runs. The budget
@@ -156,8 +158,23 @@ fi
 exec "$FM_HOME/fakebin/tmux" "$@"
 SH
   chmod +x "$dir/control/tmux"
-  printf '#!/bin/sh\nexit 0\n' > "$dir/control/github-owner"
-  chmod +x "$dir/control/github-owner"
+  # The held owner lock. The holder ends when the case directory is removed.
+  mkdir -m 700 "$state/github-accounting"
+  (umask 077; printf '{"state": "running"}\n' > "$state/github-accounting/owner.lock")
+  python3 -c '
+import fcntl, os, sys, time
+lock = open(sys.argv[1], "r+")
+fcntl.flock(lock, fcntl.LOCK_EX)
+open(sys.argv[1] + ".held", "w").close()
+while os.path.exists(sys.argv[1]):
+    time.sleep(0.5)
+' "$state/github-accounting/owner.lock" </dev/null >/dev/null 2>&1 &
+  while [ ! -e "$state/github-accounting/owner.lock.held" ]; do
+    i=$((i + 1))
+    [ "$i" -le 3000 ] || fail "the fixture could not hold the accounting owner lock"
+    sleep 0.1
+  done
+  i=0
   printf 'idle pane\n' > "$dir/pane.txt"
   h=$(hash_text 'idle pane')
   : > "$state/home-summary.json"
@@ -188,7 +205,7 @@ watch_fixture() {  # <dir> <path> [extra env assignments...]
   env PATH="$path" FMPC_LOG="$dir/cost.log" FMPC_WAIT=0.2 \
     FM_HOME="$dir" FM_STATE_OVERRIDE="$dir/state" FM_CONFIG_OVERRIDE="$dir/config" \
     FM_CREW_STATE_BIN="$dir/fakebin/fm-crew-state.sh" \
-    FM_GITHUB_ACCOUNTING=1 FM_GITHUB_ACCOUNTING_BIN="$dir/control/github-owner" \
+    FM_GITHUB_ACCOUNTING=1 \
     FM_FAKE_CREW_STATE='state: working · source: run-step · running' \
     FM_FAKE_TMUX_CAPTURE="$dir/pane.txt" FM_SIGNAL_GRACE=1 FM_CHECK_INTERVAL=999999 \
     FM_HEARTBEAT=999999 FM_SECONDMATE_LIVENESS_SECS=99999999 FM_STALE_ESCALATE_SECS=99999999 \
@@ -302,8 +319,8 @@ test_pass_cost_grows_no_faster_than_the_task_count() {
 # share of a small pass. The 25-record budget is 2660 plus 10%, rounded down.
 # The unit depends on the bash and on the platform's tools, so the budgets hold
 # only where they were measured; elsewhere this case reports the counts.
-# With the accounting launcher counted (2 runs): 315 with no task record, 2658
-# to 2672 with 25; the budgets were left where they were.
+# With the real accounting launcher counted (1 run): 316 with no task record,
+# 2657 with 25; the budgets were left where they were.
 PASS_COST_BUDGET_0=369
 PASS_COST_BUDGET_25=2920
 test_pass_cost_stays_within_its_budget() {
