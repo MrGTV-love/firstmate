@@ -11,6 +11,8 @@ set -u
 
 # shellcheck source=tests/fm-teardown-helpers.sh
 . "$(dirname "${BASH_SOURCE[0]}")/fm-teardown-helpers.sh"
+# shellcheck source=tests/fm-teardown-branch-dirs-helpers.sh
+. "$(dirname "${BASH_SOURCE[0]}")/fm-teardown-branch-dirs-helpers.sh"
 
 test_local_only_force_overrides_unpushed() {
   local case_dir rc
@@ -776,6 +778,49 @@ PY
   ! git -C "$case_dir/project" show-ref --verify --quiet refs/heads/fm/task-x1 \
     || fail "pipeline-spend: teardown kept the task branch"
   pass "teardown records the task's pipeline spend before removing its branch and record"
+}
+
+# --- branch-ref folder restore after the task branch delete (C4) ------------
+
+test_teardown_restores_the_branch_ref_folder_after_the_last_ref() {
+  local case_dir other
+  case_dir=$(run_branch_dirs_teardown branchdirs-last)
+  assert_equals 0 "$(cat "$case_dir/rc")" "branchdirs-last: teardown failed: $(cat "$case_dir/stderr")"
+  ! git -C "$case_dir/project" show-ref --verify --quiet refs/heads/fm/task-x1 || fail "branchdirs-last: the task branch was kept"
+  [ -d "$case_dir/project/.git/refs/heads/fm" ] || fail "branchdirs-last: refs/heads/fm was not restored after the last loose ref was deleted"
+  [ -d "$case_dir/project/.git/logs/refs/heads/fm" ] || fail "branchdirs-last: logs/refs/heads/fm was not restored"
+  # The restore adds nothing to the delete's own result: a teardown that leaves another fm ref prints the same.
+  other=$(run_branch_dirs_teardown branchdirs-other "" other)
+  assert_equals 0 "$(cat "$other/rc")" "branchdirs-other: teardown failed"
+  assert_equals "other-task" "$(ls "$other/project/.git/refs/heads/fm")" "branchdirs-other: refs/heads/fm holds more or less than the surviving ref"
+  assert_equals "$(branch_dirs_clean_output "$other" stdout)" "$(branch_dirs_clean_output "$case_dir" stdout)" "the restore changed teardown's stdout"
+  assert_equals "$(branch_dirs_clean_output "$other" stderr)" "$(branch_dirs_clean_output "$case_dir" stderr)" "the restore changed teardown's stderr"
+  pass "teardown's pool route restores refs/heads/fm after the last loose ref and changes nothing when another remains"
+}
+
+test_teardown_restores_the_branch_ref_folder_after_a_packed_only_delete() {
+  local case_dir
+  case_dir=$(run_branch_dirs_teardown branchdirs-packed "" packed)
+  assert_equals 0 "$(cat "$case_dir/rc")" "branchdirs-packed: teardown failed: $(cat "$case_dir/stderr")"
+  ! git -C "$case_dir/project" show-ref --verify --quiet refs/heads/fm/task-x1 || fail "branchdirs-packed: the task branch was kept"
+  [ -d "$case_dir/project/.git/refs/heads/fm" ] || fail "branchdirs-packed: refs/heads/fm was not restored after a packed-only delete"
+  pass "teardown restores refs/heads/fm after deleting a packed-only task branch"
+}
+
+test_teardown_restores_the_registered_and_the_deleted_branch_folder_and_never_follows_a_link() {
+  local case_dir outside
+  case_dir=$(run_branch_dirs_teardown branchdirs-prefix "- project [no-mistakes branch=fix/] - prefix fixture")
+  assert_equals 0 "$(cat "$case_dir/rc")" "branchdirs-prefix: teardown failed: $(cat "$case_dir/stderr")"
+  [ -d "$case_dir/project/.git/refs/heads/fix" ] || fail "branchdirs-prefix: the registered folder fix was not restored"
+  [ -d "$case_dir/project/.git/refs/heads/fm" ] || fail "branchdirs-prefix: the deleted fm/task-x1 branch's folder fm was not restored beside the registered fix"
+  [ -d "$case_dir/project/.git/logs/refs/heads/fm" ] || fail "branchdirs-prefix: the deleted branch's reflog folder fm was not restored"
+  # A link at the first component of a two-segment prefix is never followed.
+  outside="$TMP_ROOT/branchdirs-link-outside"
+  case_dir=$(run_branch_dirs_link_teardown branchdirs-link "$outside")
+  assert_equals 0 "$(cat "$case_dir/rc")" "branchdirs-link: teardown failed: $(cat "$case_dir/stderr")"
+  assert_equals "" "$(ls -A "$outside")" "branchdirs-link: the restore made something behind the link at refs/heads/team"
+  [ -L "$case_dir/project/.git/refs/heads/team" ] || fail "branchdirs-link: the link was replaced"
+  pass "teardown restores the registered prefix folder and the deleted branch's own folder, and never follows a link at its folder path"
 }
 
 test_teardown_skips_pipeline_spend_when_disabled() {
@@ -2145,6 +2190,9 @@ test_teardown_retains_v1_journal_when_projected_workspace_present
 test_teardown_retains_v1_journal_when_workspace_query_ambiguous
 test_teardown_records_the_task_pipeline_spend
 test_teardown_skips_pipeline_spend_when_disabled
+test_teardown_restores_the_branch_ref_folder_after_the_last_ref
+test_teardown_restores_the_branch_ref_folder_after_a_packed_only_delete
+test_teardown_restores_the_registered_and_the_deleted_branch_folder_and_never_follows_a_link
 test_teardown_records_unavailable_spend_for_a_gone_worktree
 test_parked_own_run_is_aborted_before_teardown
 test_parked_own_run_concludes_on_passed_with_override_after_abort
