@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Slack Web API transport only. Shell entry points own environment resolution."""
+import contextlib
+import contextvars
 import datetime
 import email.utils
 import http.client
@@ -69,7 +71,7 @@ class _Fence:
                 if any(t.is_alive() for t in _LOOKUP_THREADS):
                     self.lookup_pending = True
                     raise DeadlineSpent(sent=False)
-                lookup = threading.Thread(target=lambda: found.append(self.resolve(host, port)), name='fm-slack-lookup', daemon=True)
+                lookup = PlaneThread(target=lambda: found.append(self.resolve(host, port)), name='fm-slack-lookup', daemon=True)
                 _LOOKUP_THREADS[:] = [lookup]
                 lookup.start()
         if not found:
@@ -175,11 +177,42 @@ class DeadlineSpent(Exception):
         self.sent = sent
 
 
+_PLANE_ENV = contextvars.ContextVar('fm_slack_plane_env', default=None)
+
+
+def plane_env():
+    """The environment of the run in progress: the mapping one in-process run was given, else the process environment."""
+    scoped = _PLANE_ENV.get()
+    return os.environ if scoped is None else scoped
+
+
+@contextlib.contextmanager
+def plane_env_scope(env):
+    """Bind one run's environment for this context and the PlaneThreads started in it; None leaves the process environment in effect."""
+    bound = _PLANE_ENV.set(env)
+    try:
+        yield
+    finally:
+        _PLANE_ENV.reset(bound)
+
+
+class PlaneThread(threading.Thread):
+    """A worker thread that runs in a copy of its creator's context, so it judges sinks by its own run's values."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._plane_context = contextvars.copy_context()
+
+    def run(self):
+        self._plane_context.run(super().run)
+
+
 def plane_secrets():
     """The plane's own secret values, longest first: the bot token as configured and as the plane sends it (stripped),
     and the signing secret exactly as configured; text that holds none of them exactly is never changed."""
-    token = os.environ.get('SLACK_BOT_TOKEN', '')
-    values = {token, token.strip(), os.environ.get('SLACK_SIGNING_SECRET', '')}
+    env = plane_env()
+    token = env.get('SLACK_BOT_TOKEN', '')
+    values = {token, token.strip(), env.get('SLACK_SIGNING_SECRET', '')}
     return sorted((value for value in values if value.strip()), key=len, reverse=True)
 
 
@@ -329,7 +362,7 @@ class Slack:
         if sending is not None:
             extra['sending'] = sending
         exchange = lambda: outcome.append(self._exchange(request, min(10, left), opener, **extra))
-        reader = threading.Thread(target=exchange, name='fm-slack-bounded', daemon=True)
+        reader = PlaneThread(target=exchange, name='fm-slack-bounded', daemon=True)
         reader.start()
         reader.join(max(0.0, time_left()))
         if outcome:

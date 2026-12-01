@@ -7,6 +7,7 @@ import io
 import os
 from pathlib import Path
 import sys
+import threading
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'bin'))
@@ -25,7 +26,7 @@ def temp_env(**updates: str):
             else:
                 os.environ[k] = v
 
-from fm_slack import SecretCollision  # noqa: E402
+from fm_slack import PlaneThread, SecretCollision, plane_env_scope, value_hits  # noqa: E402
 from fm_slack_protocol import (  # noqa: E402
     CARD_LIMIT,
     FIXED_WAKE_TEXT,
@@ -36,6 +37,7 @@ from fm_slack_protocol import (  # noqa: E402
     classify_dm_message,
     classify_thread_reply,
     decode_card_signals,
+    extract_card_replies,
     followup_wake_line,
     format_read_output,
     list_failed_requests,
@@ -535,6 +537,55 @@ class ProtocolCoreTest(unittest.TestCase):
                 with temp_env(SLACK_SIGNING_SECRET=fixed):
                     with self.assertRaises(SecretCollision):
                         refuse_a_value_that_the_marker_holds(FIXED_WAKE_TEXT)
+
+    def test_numeric_settings_take_any_decimal_spelling_and_never_raise(self):
+        on = {'SLACK_BOT_TOKEN': 'tok', 'FM_SLACK_ALLOWED_AUTHORS': 'U0TESTOWNER', 'FM_SLACK_DM_USER': 'U0TESTOWNER'}
+        overlong = '9' * 5000
+        cfg = parse_plane_config({'FM_SLACK_POLL_MAX_ANSWERS': overlong, 'FM_CHECK_INTERVAL': overlong})
+        self.assertEqual((cfg.state, cfg.reason, cfg.poll_interval), ('off', 'unconfigured', 300.0))
+        cfg = parse_plane_config(dict(on, FM_SLACK_POLL_MAX_ANSWERS='\uff13', FM_CHECK_INTERVAL='\uff13'))
+        self.assertEqual((cfg.state, cfg.answer_cap, cfg.poll_interval), ('on', 3, 3.0))
+        for env in ({}, on):
+            self.assertGreater(parse_plane_config(dict(env, FM_CHECK_INTERVAL='9' * 400)).poll_interval, 0)
+        cfg = parse_plane_config(dict(on, FM_SLACK_POLL_MAX_ANSWERS=overlong, FM_CHECK_INTERVAL='\u00b2'))
+        self.assertEqual((cfg.state, cfg.reason, cfg.poll_interval), ('refused', 'invalid_FM_SLACK_POLL_MAX_ANSWERS_1_to_200', 300.0))
+
+    def test_an_overlong_numeric_reply_is_plain_text_and_keeps_the_earlier_refusal(self):
+        record = {'ts': '900.1', 'options': [{'value': 'ship', 'label': 'Ship'}]}
+        overlong = '9' * 5000
+        messages = [
+            {'ts': '900.2', 'user': 'U0SYNTHSEC1', 'text': '1'},
+            {'ts': '900.3', 'user': 'U0TESTOWNER', 'text': overlong},
+            {'ts': '900.4', 'user': 'U0TESTOWNER', 'text': '\uff11'},
+        ]
+        replies, rejections = extract_card_replies(
+            record, messages, seen=(), team='T1', channel='D1', allowed_authors={'U0TESTOWNER'},
+            without_authority=lambda user: user == 'U0SYNTHSEC1',
+        )
+        self.assertEqual([(r.reason, r.item, r.author) for r in rejections], [('decision_held_for_captain_reply', '900.2', 'U0SYNTHSEC1')])
+        self.assertEqual([(r['ts'], r['answer'], r['label']) for r in replies], [('900.3', overlong, overlong), ('900.4', 'ship', 'Ship')])
+
+    def test_concurrent_runs_judge_sinks_by_their_own_values_on_worker_threads_too(self):
+        both = threading.Barrier(2, timeout=30)
+        seen: dict[str, list[bool]] = {}
+
+        def run(name: str, other: str) -> None:
+            with plane_env_scope({'SLACK_BOT_TOKEN': 'xoxb-' + name}):
+                both.wait()
+                found: list[bool] = []
+                worker = PlaneThread(target=lambda: found.extend([bool(value_hits('xoxb-' + name)), bool(value_hits('xoxb-' + other))]))
+                worker.start()
+                worker.join(30)
+                seen[name] = [bool(value_hits('xoxb-' + name)), bool(value_hits('xoxb-' + other)), *found]
+
+        with temp_env(SLACK_BOT_TOKEN='xoxb-process-wide'):
+            runs = [threading.Thread(target=run, args=pair) for pair in (('first-run', 'second-run'), ('second-run', 'first-run'))]
+            for thread in runs:
+                thread.start()
+            for thread in runs:
+                thread.join(30)
+            self.assertEqual(seen, {'first-run': [True, False, True, False], 'second-run': [True, False, True, False]})
+            self.assertTrue(value_hits('xoxb-process-wide'))
 
     def test_post_fields_clips_without_splitting_entity(self):
         fields = post_fields('ev:1', '&amp;' * 8000, '900.1', 'D1')

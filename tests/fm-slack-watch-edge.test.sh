@@ -47,16 +47,19 @@ new_home typed-reply
 bind
 SHIM_FIXTURE=typed-reply
 rm -f "$TMP/env.log" "$TMP/sec.log"
-shim_poll FM_SHIM_ENVLOG="$TMP/env.log" FM_SHIM_SECRETLOG="$TMP/sec.log" >/dev/null
+shim_poll FM_SHIM_ENVLOG="$TMP/env.log" FM_SHIM_SECRETLOG="$TMP/sec.log" SLACK_SIGNING_SECRET=fixture-signing-not-a-secret \
+  SLACK_APP_TOKEN=fixture-app-not-a-secret >/dev/null
 [ -s "$TMP/env.log" ] && [ -s "$TMP/sec.log" ] || fail "X17 no local child ran"
 assert_eq "$(sort -u "$TMP/env.log")" unset "X17 child inherited bot token"
 assert_eq "$(sort -u "$TMP/sec.log")" 'unset/unset' "X17 child inherited app/signing secret"
 new_home mirror
 bind
-rm -f "$TMP/env.log"
-env FM_SHIM_ENVLOG="$TMP/env.log" "$SHIM/fm-slack-mirror.sh" --replay "$FIX/mirror/transcript.json" >/dev/null
-[ -s "$TMP/env.log" ] || fail "X17 no mirror child ran"
+rm -f "$TMP/env.log" "$TMP/sec.log"
+env FM_SHIM_ENVLOG="$TMP/env.log" FM_SHIM_SECRETLOG="$TMP/sec.log" SLACK_SIGNING_SECRET=fixture-signing-not-a-secret \
+  SLACK_APP_TOKEN=fixture-app-not-a-secret "$SHIM/fm-slack-mirror.sh" --replay "$FIX/mirror/transcript.json" >/dev/null
+[ -s "$TMP/env.log" ] && [ -s "$TMP/sec.log" ] || fail "X17 no mirror child ran"
 assert_eq "$(sort -u "$TMP/env.log")" unset "X17 mirror child inherited bot token"
+assert_eq "$(sort -u "$TMP/sec.log")" 'unset/unset' "X17 mirror child inherited app/signing secret"
 printf 'ok - X17\n'
 
 # X26 (slack-dm-retarget-pending-work): explicit retarget moves clean DM and refuses pending work

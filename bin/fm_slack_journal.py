@@ -22,7 +22,7 @@ import threading
 import time
 from typing import Any, Literal, Protocol, TypeVar
 
-from fm_slack import CALL, CUTOFF_JOIN, DeadlineSpent, SecretCollision, SlackError, outbound_texts, value_hits
+from fm_slack import CALL, CUTOFF_JOIN, DeadlineSpent, PlaneThread, SecretCollision, SlackError, outbound_texts, value_hits
 from fm_slack_protocol import (
     AUTHOR_COLLISION_NOTICE,
     AUTHOR_WITHHELD,
@@ -807,7 +807,7 @@ def _bounded_append(root: Path, path: Path, digest: str, wait: float | None) -> 
     if wait is None:
         return _append_id(root, path, digest)
     done: list[bool] = []
-    worker = threading.Thread(target=lambda: done.append(_append_id(root, path, digest)), name='fm-slack-id-record', daemon=True)
+    worker = PlaneThread(target=lambda: done.append(_append_id(root, path, digest)), name='fm-slack-id-record', daemon=True)
     worker.start()
     worker.join(wait)
     return bool(done) and done[0] is True
@@ -1410,7 +1410,7 @@ class ThreadReader:
             return
         channel = self.channel_getter()
         cursors = [(thread, self.cursor_getter(thread)) for thread in self.picked]
-        self.lane = threading.Thread(
+        self.lane = PlaneThread(
             target=self.run,
             args=(cursors, channel, self.clock.monotonic()),
             name='fm-slack-thread-reads',
@@ -1631,7 +1631,7 @@ class PlaneCustody:
             except BaseException as error:
                 outcome.append((False, error))
 
-        worker = threading.Thread(target=run, name='fm-slack-second-io', daemon=True)
+        worker = PlaneThread(target=run, name='fm-slack-second-io', daemon=True)
         worker.start()
         worker.join(self.second_io_wait)
         if not outcome:
@@ -1731,9 +1731,8 @@ class PlaneCustody:
             raise SlackError('unsafe_state_path')
         state_root.mkdir(parents=True, exist_ok=True, mode=0o700)
         state_file = state_root / 'state.json'
-        second_file = state_root / SECOND_FILE
         lock_path = state_root / 'lock'
-        if state_file.is_symlink() or second_file.is_symlink() or lock_path.is_symlink():
+        if state_file.is_symlink() or lock_path.is_symlink():
             raise SlackError('unsafe_state_path')
         run_started = clock.monotonic() if run_origin is None else run_origin
         run_wall = clock.wall()

@@ -320,14 +320,24 @@ def watcher_sweep(env: Mapping[str, str] | None = None) -> str:
     return value if SWEEP_TOKEN.fullmatch(value) else ''
 
 
+def decimal_number(text: str) -> int | None:
+    """The number a run of decimal digits spells, or None for any other text and for a run too long to convert."""
+    if not text.isdecimal():
+        return None
+    try:
+        return int(text)
+    except ValueError:
+        return None
+
+
 def poll_interval(env: Mapping[str, str] | None = None) -> float:
     value = _env_get(env, 'FM_CHECK_INTERVAL').strip()
-    return float(value) if re.fullmatch('[0-9]+', value) and int(value) > 0 else 300.0
+    return float(value) if decimal_number(value) else 300.0
 
 
 def answer_cap(env: Mapping[str, str] | None = None) -> int | None:
-    raw = _env_get(env, 'FM_SLACK_POLL_MAX_ANSWERS').strip() or '20'
-    return int(raw) if re.fullmatch('[0-9]+', raw) and 1 <= int(raw) <= 200 else None
+    cap = decimal_number(_env_get(env, 'FM_SLACK_POLL_MAX_ANSWERS').strip() or '20')
+    return cap if cap is not None and 1 <= cap <= 200 else None
 
 
 def mode(env: Mapping[str, str] | None = None) -> tuple[str, str]:
@@ -1106,8 +1116,9 @@ def extract_card_replies(
         decoded = typed_text(raw_text)
         answer = label = decoded
         options = record.get('options', [])
-        if decoded.isdecimal() and 1 <= int(decoded) <= len(options):
-            option = options[int(decoded) - 1]
+        number = decimal_number(decoded)
+        if number is not None and 1 <= number <= len(options):
+            option = options[number - 1]
             answer, label = option['value'], option['label']
         replies.append({
             'event': '/'.join([team, channel, record['ts'], message.get('ts', '')]),

@@ -26,9 +26,11 @@ from fm_slack import (
     CALL,
     CUTOFF_JOIN,
     DeadlineSpent,
+    PlaneThread,
     SecretCollision,
     Slack,
     SlackError,
+    plane_env_scope,
     refuse_outbound,
     value_hits,
 )
@@ -161,7 +163,7 @@ class EarlyProof:
         self.ended_at: float | None = None
         self.abandoned = False
         self.turn = threading.Lock()
-        self.thread = threading.Thread(target=self.prove, name='fm-slack-early-proof', daemon=True)
+        self.thread = PlaneThread(target=self.prove, name='fm-slack-early-proof', daemon=True)
         self.thread.start()
 
     def prove(self) -> None:
@@ -1315,7 +1317,7 @@ class SlackPlane:
                     finished = False
                     break
                 skipped, gap = gap, []
-                thread = threading.Thread(
+                thread = PlaneThread(
                     target=lane.run,
                     args=(k, lambda skipped=skipped, msg=msg, row=row: self._lane_take_in(win, skipped, msg, row), self.clock.monotonic()),
                     name='fm-slack-ack-%d' % k,
@@ -2319,28 +2321,6 @@ def _note_progress(out: Out) -> None:
         out.diagnostic('err', 'slack: request finished')
 
 
-@contextlib.contextmanager
-def _secret_env_overlay(env: Mapping[str, str] | None) -> Any:
-    if env is None:
-        yield
-        return
-    keys = ('SLACK_BOT_TOKEN', 'SLACK_SIGNING_SECRET', 'FM_SLACK_DM_USER', 'FM_SLACK_SECOND_USER')
-    saved: dict[str, str | None] = {key: os.environ.get(key) for key in keys}
-    for key in keys:
-        if key in env:
-            os.environ[key] = env[key]
-        else:
-            os.environ.pop(key, None)
-    try:
-        yield
-    finally:
-        for key, prev in saved.items():
-            if prev is None:
-                os.environ.pop(key, None)
-            else:
-                os.environ[key] = prev
-
-
 def _resolve_request(
     key: str,
     *,
@@ -2457,7 +2437,7 @@ def run_plane(
     out = out or Out()
     eff_env = os.environ if env is None else env
     clk = clock or SystemClock()
-    with _secret_env_overlay(env):
+    with plane_env_scope(env):
         if not argv:
             out.diagnostic('out', 'error: missing command')
             return 2

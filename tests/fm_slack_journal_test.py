@@ -277,6 +277,32 @@ class JournalAndCustodyTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     _ = custody.second.state
 
+    def test_a_symlinked_second_journal_is_refused_on_its_own_access_and_never_blocks_the_owner(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            state_root = home / 'state' / 'slack-watch'
+            state_root.mkdir(parents=True)
+            (state_root / 'state.json').write_text(json.dumps({
+                'schema': 'fm-slack-watch.v1',
+                'threads': {},
+                'seen': {},
+                'pending': [{'event': 'T1/D1/900.1/request', 'key': '900.1', 'thread': '900.1', 'kind': 'request', 'state': 'failed'}],
+                'failure': '',
+                'outbox': [],
+            }))
+            target = home / 'elsewhere.json'
+            target.write_text('{}')
+            (state_root / SECOND_FILE).symlink_to(target)
+            with PlaneCustody.open(state_root, home=home, clock=FakeClock()) as custody:
+                custody.bookkeeping.record_second_id('U0SYNTHSEC1')
+                custody.owner.close_failed_request('900.1')
+                self.assertEqual(custody.owner.failed_requests(), [])
+                with self.assertRaisesRegex(SlackError, '^unsafe_state_path$'):
+                    _ = custody.second.state
+            self.assertEqual(json.loads((state_root / 'state.json').read_text())['pending'], [])
+            self.assertEqual(target.read_text(), '{}')
+            self.assertTrue((state_root / SECOND_FILE).is_symlink())
+
 
 if __name__ == '__main__':
     unittest.main()
