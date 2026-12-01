@@ -1,0 +1,31 @@
+FM_TEST_BEGIN 2026-12-01T21:39:31Z tests/fm-lint.test.sh family=pure-contract-unit expected_gate_skip=none
+ok - inert quoted programs, prose, comments, conditionals, and heredocs are not imports
+ok - child-shell imports select callers while staying outside ShellCheck cache inputs and unknown-source fan-out
+ok - executable stdin imports select callers while staying outside ShellCheck cache inputs and unknown-source fan-out
+ok - command-string, script-file, and non-stdin heredocs remain import data
+ok - production fixture stdin helper imports select static callers without unknown fan-out or cache loss
+ok - production nested source words reuse results and the real pending-reply closure invalidates on adapter sources
+ok - unresolved runtime sources select possible direct and transitive callers
+ok - unproved transitive runtime closures never reuse successful analysis
+ok - source spellings and command prefixes retain changed/cached dataflow findings
+ok - joint-source calls retain SC2119 in explicit, changed, cold, mutated-cache, and CI modes
+ok - private-source imports retain changed-library call diagnostics across selection and cache modes
+ok - declaration words permit reuse without hiding changed cross-file argument requirements
+ok - a fast-mode success cannot satisfy source-aware extended analysis
+ok - changed and deleted libraries recheck transitive callers with the full diagnostic rules
+ok - selection analyzes unchanged imports only through changed or explicit callers
+ok - each runtime backend change selects every direct and transitive dispatcher consumer
+ok - changes and deletions of every runtime backend invalidate dispatcher and caller caches
+ok - shared cache single-flights identical misses and invalidates sources, binaries and failures
+ok - fm-lint.sh --list-files reports the complete shell inventory
+ok - three canonical lint partitions preserve complete source-aware coverage and reject weakened modes
+ok - canonical partitions balance measured analysis cost rather than equal direct bytes
+ok - real ShellCheck confirms child-shell strings stay outside its read set while top-level and unquoted-heredoc parent sources invalidate
+ok - relative root canonicalizes and production child-shell test helpers stay cacheable without fan-out
+FM_TEST_END 2026-12-01T21:48:33Z tests/fm-lint.test.sh exit=0 duration_ms=542516 gate_skip=false
+ledger: "/Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8SKRNA8GKJ8Q8KE6YPESSJH/data/command-durations.jsonl is checkout-local and not durable: FM_DURATION_HOME is unset"
+FM_TEST_SUMMARY total=1 failed=0 skipped_gate=0 duration_ms=549032
+FM_TEST_SUMMARY_FAMILY family=pure-contract-unit count=1 duration_ms=542516 failed=0
+FM_TEST_SLOWEST rank=1 script=tests/fm-lint.test.sh duration_ms=542516
+fm-test-run: wrote timing artifact: /Users/charlesabrooker/.no-mistakes/evidence/01M8SKRNA8GKJ8Q8KE6YPESSJH/05c-run.json
+ledger: "/Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8SKRNA8GKJ8Q8KE6YPESSJH/data/command-durations.jsonl is checkout-local and not durable: FM_DURATION_HOME is unset"

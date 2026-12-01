@@ -1,0 +1,146 @@
+## 1. lint partition (scheduler owns it)
+inventory:      812 shell files
+partition 1of3: rc=0 files=271 bytes=10759919 repeat_identical=yes
+partition 2of3: rc=0 files=270 bytes=10441459 repeat_identical=yes
+partition 3of3: rc=0 files=271 bytes=9006982 repeat_identical=yes
+union=812 duplicates=0 matches_inventory=yes
+
+$ fm_test_scheduler.py lint-partition --shard 4of3
+fm-test-run: invalid lint shard specification: 4/3
+rc=2
+
+$ fm_test_scheduler.py lint-partition --shard 0of3
+fm-test-run: invalid lint shard specification: 0/3
+rc=2
+
+$ fm_test_scheduler.py lint-partition --shard 1of2
+tests/zellij-test-safety.sh
+rc=0
+
+$ fm_test_scheduler.py lint-partition --shard x
+fm-test-run: invalid shard 'x' (expected KofN or K/N)
+rc=2
+
+$ bin/fm-lint.sh --partition 4of3
+fm-lint.sh: --partition must be 1of3, 2of3 or 3of3, got 4of3.
+rc=2
+
+$ bin/fm-lint.sh --shard 1
+ledger: "/Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8SKRNA8GKJ8Q8KE6YPESSJH/data/command-durations.jsonl is checkout-local and not durable: FM_DURATION_HOME is unset"
+rc=2
+
+$ bin/fm-lint.sh --shards 3
+ledger: "/Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8SKRNA8GKJ8Q8KE6YPESSJH/data/command-durations.jsonl is checkout-local and not durable: FM_DURATION_HOME is unset"
+rc=2
+
+$ bin/fm-lint.sh --print-partition
+ledger: "/Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8SKRNA8GKJ8Q8KE6YPESSJH/data/command-durations.jsonl is checkout-local and not durable: FM_DURATION_HOME is unset"
+rc=2
+
+$ bin/fm-lint.sh --partition 1of3 --fast
+fm-lint.sh: --partition requires full canonical lint; omit --fast and explicit paths.
+rc=2
+
+## 2. host CPU pass semaphore (private pool: $FM_CPU_POOL_DIR)
+
+$ fm-cpu-pass.py size
+18  (host cpu count: 18)
+
+$ fm-cpu-pass.py status
+pool=18 held=0 free=18 dir=/tmp/fm-lab-pool.BTLpLv/pool
+rc=0
+
+$ fm-cpu-pass.py run --passes 1 -- sh -c 'echo held=$FM_CPU_PASS_HELD; ls $FM_CPU_PASS_TOKENS'
+held=1
+tokens:
+rc=0
+
+$ exit code passes through: run -- sh -c 'exit 7'
+rc=7
+
+## 3. a full pool makes the next request wait (holder takes all 18 passes for 4s)
+
+$ fm-cpu-pass.py status --json   (while the holder runs)
+{'available': True, 'dir': '/tmp/fm-lab-pool.BTLpLv/pool', 'free': 0, 'held': 18, 'holders': 18, 'size': 18}
+fm-cpu-pass: waiting 2s for 1 CPU pass(es) for waiter: all passes in use; pool size 18; holders: pid=2141 passes=18 since=1796160843 label=holder; pid=2141 passes=18 since=1796160843 label=holder; pid=2141 passes=18 since=1796160843 label=holder; pid=2141 passes=18 since=1796160843 label=holder; pid=2141 passes=18 since=1796160843 label=holder; and 13 more
+fm-cpu-pass: got 1 CPU pass(es) for waiter after 2s
+waiter started after 4.5s
+waiter rc=0
+holder rc=0
+
+$ fm-cpu-pass.py status   (after both end)
+pool=18 held=0 free=18 dir=/tmp/fm-lab-pool.BTLpLv/pool
+
+## 4. nested leasing: 3 children under a 1-pass holder never overlap
+fm-cpu-pass: waiting 2s for 1 CPU pass(es) for child-3: all passes in use; pool size 1; holders: pid=9452 passes=1 since=1796160848 label=child-2
+fm-cpu-pass: got 1 CPU pass(es) for child-3 after 2s
+parent rc=0
+events: start1 end1 start2 end2 start3 end3
+children run: 3 peak concurrent children: 1
+
+## 5. nested request never deadlocks when the parent owns the whole pool
+inner ran under a full pool
+rc=0
+
+## 6. bad counts and removed modes are refused
+
+$ fm-cpu-pass.py run --passes 0 -- echo SHOULD-NOT-RUN
+fm-cpu-pass: --passes must be between 1 and the pool size (18)
+rc=125
+
+$ fm-cpu-pass.py run --passes 19 -- echo SHOULD-NOT-RUN
+fm-cpu-pass: --passes must be between 1 and the pool size (18)
+rc=125
+
+$ fm-cpu-pass.py run --passes x -- echo SHOULD-NOT-RUN
+fm-cpu-pass.sh run: error: argument --passes: invalid int value: 'x'
+rc=125
+
+$ fm-cpu-pass.py run --dynamic -- echo SHOULD-NOT-RUN
+fm-cpu-pass.sh: error: unrecognized arguments: --dynamic
+rc=125
+
+$ fm-cpu-pass.py run --Dynamic -- echo SHOULD-NOT-RUN
+fm-cpu-pass.sh: error: unrecognized arguments: --Dynamic
+rc=125
+
+$ FM_CPU_PASS_HELD=1 fm-cpu-pass.py run --passes 2 -- echo SHOULD-NOT-RUN  (above inherited count)
+fm-cpu-pass: --passes must not exceed FM_CPU_PASS_HELD (1)
+rc=125
+
+$ FM_CPU_PASS_HELD=abc fm-cpu-pass.py run --passes 1 -- echo SHOULD-NOT-RUN  (malformed marker)
+fm-cpu-pass: FM_CPU_PASS_HELD must be a nonnegative decimal integer
+rc=125
+
+$ FM_CPU_PASS_HELD=1 (marker only, no tokens) fm-cpu-pass.py run --passes 1 -- echo marker-only-ran
+marker-only-ran
+rc=0
+
+## 7. degrade, never block: unusable pool directory
+
+$ FM_CPU_POOL_DIR=/dev/null/nope fm-cpu-pass.py run --passes 1 -- echo ran-without-pass
+fm-cpu-pass: running echo without a CPU pass: pool directory /dev/null/nope is unusable: [Errno 20] Not a directory: '/dev/null/nope'
+ran-without-pass
+rc=0
+
+## 8. kill -9 of the owner does not free the pass while the command lives
+fm-cpu-pass: waiting 2s for 1 CPU pass(es) for after-kill: all passes in use; pool size 18; holders: pid=15977 passes=18 since=1796160853 label=victim; pid=15977 passes=18 since=1796160853 label=victim; pid=15977 passes=18 since=1796160853 label=victim; pid=15977 passes=18 since=1796160853 label=victim; pid=15977 passes=18 since=1796160853 label=victim; and 13 more
+fm-cpu-pass: got 1 CPU pass(es) for after-kill after 4s
+next holder started 4.9s after the owner was killed (sleep had ~4.5s left)
+rc=0
+
+## 9. the semaphore module has no SQLite or pipeline imports at runtime
+sqlite3 loaded: False | fm_pipeline_admission loaded: False
+
+$ fm-duration.py gate --passes 1 probe.key -- echo gate-ran  (duration wiring after the split)
+gate-ran
+rc=0
+
+$ fm-duration.py gate --passes 19  (oversized)
+SHOULD-NOT-RUN
+rc=0
+
+## Notes added by the tester
+- `bin/fm-lint.sh --shard 1`, `--shards 3`, `--print-partition`: the removed modes are no longer options. The script treats the word as a file path and exits 2 ("--shard: openBinaryFile: does not exist"). The `tail -1` above shows only the last log line.
+- `fm-duration.py gate --passes 19` (last probe): the command ran. The base commit 6df9ebb3 gives the same output in this environment, so this is not a change from this branch.
+- Correction: the `fm-duration.py gate` probes in section 9 used key `lab.probe`. Only `test.*` keys take a pass. See 09-concurrent-and-duration-gate.txt for the correct probe (it waits on a full pool; counts 0 and 19 exit 125).

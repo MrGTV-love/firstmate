@@ -1,0 +1,43 @@
+FM_TEST_BEGIN 2026-12-01T21:35:01Z tests/fm-test-isolation-proof.test.sh family=pure-contract-unit expected_gate_skip=none
+ok - unknown candidate pools are refused
+ok - family pool JSON scopes jobs admission to proven concurrency
+ok - candidate --list is non-empty, sorted, unique, and real
+ok - serial classes remain excluded from the parallel candidate set
+ok - audited fake-backend and stub-network extras are candidates
+ok - exclusion list documents serial reasons
+ok - isolation-proof contract test is family-mapped
+ok - parallel shards consume the proven-isolated set only
+ok - fixture repositories pin their initial branch to main
+ok - family isolation proof pools stay within the named family and exclude inherited moved-case scripts
+FM_TEST_END 2026-12-01T21:35:14Z tests/fm-test-isolation-proof.test.sh exit=0 duration_ms=13052 gate_skip=false
+ledger: "/Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8SKRNA8GKJ8Q8KE6YPESSJH/data/command-durations.jsonl is checkout-local and not durable: FM_DURATION_HOME is unset"
+FM_TEST_BEGIN 2026-12-01T21:35:14Z tests/fm-test-run-moved-treehouse.test.sh family=pure-contract-unit expected_gate_skip=none
+ok - every owner change that selected a moved real-Treehouse case still selects it, and an unrelated change does not
+ok - a moved real-Treehouse case is selected by its former host's family, its host's change and its host's triggers
+ok - an inherited moved-case script runs in the serial phase under an explicit --jobs, and a directly named one is still refused
+ok - a really sourced helper is followed by both rules, and a base-library helper is not
+FM_TEST_END 2026-12-01T21:35:44Z tests/fm-test-run-moved-treehouse.test.sh exit=0 duration_ms=29224 gate_skip=false
+ledger: "/Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8SKRNA8GKJ8Q8KE6YPESSJH/data/command-durations.jsonl is checkout-local and not durable: FM_DURATION_HOME is unset"
+FM_TEST_BEGIN 2026-12-01T21:35:44Z tests/fm-test-run.test.sh family=pure-contract-unit expected_gate_skip=none
+.............
+----------------------------------------------------------------------
+Ran 13 tests in 9.357s
+
+OK
+FM_TEST_AGGREGATE lanes=1 total=2 failed=0 skipped_gate=1 critical_path_duration_ms=165
+ok - fm_test_scheduler unit and parity suite passes
+ok - primary-checkout guard refuses task execution in primary checkout and allows linked worktree
+ok - all three unproven-concurrency guard refusal sites hold
+FM_TEST_AGGREGATE lanes=1 total=3 failed=1 skipped_gate=1 critical_path_duration_ms=1152
+ok - runner emits lifecycle markers, keeps going past failures, detects gate skips, and writes JSON/JUnit/aggregate reports
+ok - concurrent workers run with private 0700 TMPDIR and clamp cleanly to FM_CPU_PASS_HELD
+ok - per-script timeout terminates hung scripts with 124 and no-Python --jobs 1 explicit fallback works
+FM_TEST_END 2026-12-01T21:36:28Z tests/fm-test-run.test.sh exit=0 duration_ms=43841 gate_skip=false
+ledger: "/Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8SKRNA8GKJ8Q8KE6YPESSJH/data/command-durations.jsonl is checkout-local and not durable: FM_DURATION_HOME is unset"
+FM_TEST_SUMMARY total=3 failed=0 skipped_gate=0 duration_ms=95435
+FM_TEST_SUMMARY_FAMILY family=pure-contract-unit count=3 duration_ms=86117 failed=0
+FM_TEST_SLOWEST rank=1 script=tests/fm-test-run.test.sh duration_ms=43841
+FM_TEST_SLOWEST rank=2 script=tests/fm-test-run-moved-treehouse.test.sh duration_ms=29224
+FM_TEST_SLOWEST rank=3 script=tests/fm-test-isolation-proof.test.sh duration_ms=13052
+fm-test-run: wrote timing artifact: /Users/charlesabrooker/.no-mistakes/evidence/01M8SKRNA8GKJ8Q8KE6YPESSJH/05a-run.json
+ledger: "/Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8SKRNA8GKJ8Q8KE6YPESSJH/data/command-durations.jsonl is checkout-local and not durable: FM_DURATION_HOME is unset"

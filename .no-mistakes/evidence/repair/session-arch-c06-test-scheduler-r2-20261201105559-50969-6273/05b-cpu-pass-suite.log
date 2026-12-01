@@ -1,0 +1,48 @@
+FM_TEST_BEGIN 2026-12-01T21:36:45Z tests/fm-cpu-pass.test.sh family=unclassified expected_gate_skip=none
+........
+----------------------------------------------------------------------
+Ran 8 tests in 2.084s
+
+OK
+.............
+----------------------------------------------------------------------
+Ran 13 tests in 7.339s
+
+OK
+ok - fm_cpu_semaphore and fm_pipeline_admission unit suites pass
+{"result": "pass", "artifacts": "/Users/charlesabrooker/tmp/fm-cpu-pass.jRjSNW/admission-fixture-b0bqeiu8"}
+ok - pipeline admission follows measured reservations, the fallback count, the pause-only backstop, priority, start registration, timing and descriptor ownership
+{
+ "unreadable and malformed records hold": "pass",
+ "orphan coalition and two-census ending": "pass",
+ "history completeness, passive attempts, and stopped runs": "pass",
+ "pending coverage and database errors": "pass",
+ "perturbation monotonicity": "pass",
+ "the activation record is written once, and never on a refusal": "pass"
+}
+ok - attempt attribution holds on every unreadable fact, keeps every owner, and keeps an unproven launch counted while a later one waits
+{"result": "pass", "artifacts": "/Users/charlesabrooker/tmp/fm-cpu-pass.jRjSNW/admission-fixture-d62wjrrg"}
+ok - the launch gate maps its run, scopes by step, holds inside its bound, records its holds and refusals, and passes its agent's streams, signals and exit through
+ok - pool size follows the host CPU count
+ok - run returns the command's status and marks the child with its exact count
+ok - invalid reservations refuse work in both option forms, including nested calls
+ok - passes are exclusive, waiters queue, and notices stay off the command's output
+ok - a multi-pass request keeps collected passes and runs once it holds all
+ok - a killed owner keeps its pass until its command ends, then frees it with no stale state
+ok - failure cleanup terminates and reaps wrappers and their workloads
+ok - a TERM to the holder keeps the pass until the running command ends
+ok - a waiter ended while queued exits without running its command
+ok - nested runs execute under the outer reservation
+ok - an unusable pool or missing python3 runs the command without a pass and says so
+ok - a nested run without python3 names the missing lease only when there was a reservation to lease from
+ok - no-Python execution rejects invalid counts and preserves valid degraded work
+ok - inherited markers are validated consistently while degraded work still runs
+ok - the runner takes each script's pass outside its bound and keeps notices off script output
+ok - nested runners take no new pass and limit scripts to the inherited reservation
+FM_TEST_END 2026-12-01T21:38:20Z tests/fm-cpu-pass.test.sh exit=0 duration_ms=95550 gate_skip=false
+ledger: "/Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8SKRNA8GKJ8Q8KE6YPESSJH/data/command-durations.jsonl is checkout-local and not durable: FM_DURATION_HOME is unset"
+FM_TEST_SUMMARY total=1 failed=0 skipped_gate=0 duration_ms=105701
+FM_TEST_SUMMARY_FAMILY family=unclassified count=1 duration_ms=95550 failed=0
+FM_TEST_SLOWEST rank=1 script=tests/fm-cpu-pass.test.sh duration_ms=95550
+fm-test-run: wrote timing artifact: /Users/charlesabrooker/.no-mistakes/evidence/01M8SKRNA8GKJ8Q8KE6YPESSJH/05b-run.json
+ledger: "/Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8SKRNA8GKJ8Q8KE6YPESSJH/data/command-durations.jsonl is checkout-local and not durable: FM_DURATION_HOME is unset"

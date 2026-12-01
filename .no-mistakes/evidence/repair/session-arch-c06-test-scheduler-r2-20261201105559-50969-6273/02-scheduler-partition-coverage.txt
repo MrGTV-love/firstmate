@@ -1,0 +1,270 @@
+## lane shards: union of portable-serial K/14 equals the whole lane
+whole lane count=     234
+union total=     234 unique=     234 duplicates=       0
+UNION == LANE (exact)
+--shard 3/14 == lane portable-serial-3of14
+portable-family-parallel: whole=     186 union=     186 dup=       0
+real-herdr-gated: whole=      19 union=      19 dup=       0
+portable-parallel: whole=       0 union=      31 dup=       0
+## bad shard specs are refused
+$ --list --lane portable-serial --shard 1/2
+fm-test-run: lane 'portable-serial' asks for 2 shards but this runner is configured for 14 (see --list-lanes)
+rc=2
+$ --list --lane portable-serial --shard 15/14
+fm-test-run: lane 'portable-serial' shard index is outside 1..14 (see --list-lanes)
+rc=2
+$ --list --lane portable-serial --shard 0/14
+fm-test-run: lane 'portable-serial' shard index is outside 1..14 (see --list-lanes)
+rc=2
+$ --list --lane portable-serial --shard x
+fm-test-run: invalid shard 'x' (expected KofN or K/N)
+rc=2
+## other queries
+$ --modeled-lane-ms --lane portable-parallel-1
+1030514
+rc=0
+$ --concurrent-safe-family-jobs-max pr-forge
+4
+rc=0
+$ --list --family orca
+tests/fm-backend-orca.test.sh
+rc=0
+$ --list --family nope
+fm-test-run: no tests mapped to family 'nope'
+rc=2
+$ --changed --base 6df9ebb3aa473d92e9bb75afeaa5f63af46626d9 --list
+rc=0 selected=     420 of 470
+tests/fm-lint.test.sh
+tests/fm-test-isolation-proof.test.sh
+tests/fm-test-run-moved-treehouse.test.sh
+tests/fm-test-run.test.sh
+tests/fm-cpu-pass.test.sh
+$ scheduler plan --changed-path docs/cpu-pass-pool.md --query-mode list
+rc=0
+$ scheduler plan --changed-path bin/fm-cpu-pass.py --query-mode list
+tests/fm-agy-harness.test.sh
+tests/fm-arm-pretool-check.test.sh
+tests/fm-ask-user-authority.test.sh
+tests/fm-bearings-board.test.sh
+tests/fm-brief.test.sh
+tests/fm-calm-claude-mod.test.sh
+tests/fm-calm-pi-extension.test.sh
+tests/fm-captain-hold-archive.test.sh
+tests/fm-captain-hold-cleanup.test.sh
+tests/fm-captain-hold-keyed-answers.test.sh
+tests/fm-captain-hold-lifecycle.test.sh
+tests/fm-captain-hold-reconcile.test.sh
+tests/fm-captain-hold-sweep.test.sh
+tests/fm-classify-decision-key.test.sh
+tests/fm-composer-ghost.test.sh
+tests/fm-composer-lib.test.sh
+tests/fm-crew-state.test.sh
+tests/fm-devin-harness.test.sh
+tests/fm-dispatch-capacity.test.sh
+tests/fm-documentation-audiences.test.sh
+tests/fm-dod-contract.test.sh
+tests/fm-dod-lib.test.sh
+tests/fm-duration.test.sh
+tests/fm-ensure-agents-md.test.sh
+tests/fm-forge-detect.test.sh
+tests/fm-fork-free-helpers.test.sh
+tests/fm-friction-ledger.test.sh
+tests/fm-grok-harness.test.sh
+tests/fm-harness-adapter-references.test.sh
+tests/fm-harness-precedence.test.sh
+tests/fm-herdr-lab.test.sh
+tests/fm-kimi-harness.test.sh
+tests/fm-lint-policy.test.sh
+tests/fm-lint-report.test.sh
+tests/fm-lint-slots.test.sh
+tests/fm-lint-workflows.test.sh
+tests/fm-lint.test.sh
+tests/fm-muse-harness.test.sh
+tests/fm-omp-harness-extensions.test.sh
+tests/fm-omp-harness-watch.test.sh
+tests/fm-omp-harness.test.sh
+tests/fm-operational-input.test.sh
+tests/fm-pi-primary-types.test.sh
+tests/fm-project-mode.test.sh
+tests/fm-rovo-harness.test.sh
+tests/fm-send-popup-settle.test.sh
+tests/fm-send-settle.test.sh
+tests/fm-supervision-instructions.test.sh
+tests/fm-task-delivery-dod.test.sh
+tests/fm-task-delivery.test.sh
+tests/fm-test-isolation-proof.test.sh
+tests/fm-test-run-moved-treehouse.test.sh
+tests/fm-test-run.test.sh
+tests/fm-test-size-guard.test.sh
+tests/fm-test-wait-until.test.sh
+tests/fm-timeout-lib.test.sh
+tests/fm-tmux-submit-busy.test.sh
+tests/fm-trace-context-lib.test.sh
+tests/fm-transition-lib.test.sh
+tests/fm-vendor-auth-probe.test.sh
+tests/fm-backend-herdr.test.sh
+tests/fm-backend-tmux-smoke.test.sh
+tests/fm-backend.test.sh
+tests/fm-claude-trust.test.sh
+tests/fm-control-reassociate.test.sh
+tests/fm-control-relaunch-backends.test.sh
+tests/fm-control-relaunch-real-treehouse.test.sh
+tests/fm-control-relaunch-recovery.test.sh
+tests/fm-control-relaunch.test.sh
+tests/fm-control-rerecord-slot-controls.test.sh
+tests/fm-control-rerecord-slot-hardening.test.sh
+tests/fm-control-rerecord-slot.test.sh
+tests/fm-control.test.sh
+tests/fm-disk-floor-relaunch.test.sh
+tests/fm-disk-floor.test.sh
+tests/fm-git-strip-ai-trailers.test.sh
+tests/fm-herdr-session-cleanup.test.sh
+tests/fm-home-writes.test.sh
+tests/fm-launch-proof.test.sh
+tests/fm-project-capacity.test.sh
+tests/fm-send-inbox.test.sh
+tests/fm-send-resolve-key.test.sh
+tests/fm-send-strict.test.sh
+tests/fm-session-launch-policy.test.sh
+tests/fm-spawn-acquisition-cleanup.test.sh
+tests/fm-spawn-acquisition-real-treehouse.test.sh
+tests/fm-spawn-batch.test.sh
+tests/fm-spawn-compact-adviser-disable-remote.test.sh
+tests/fm-spawn-compact-adviser-disable.test.sh
+tests/fm-spawn-dispatch-profile.test.sh
+tests/fm-spawn-git-hook-carrier.test.sh
+tests/fm-spawn-herdr-launch-shell.test.sh
+tests/fm-spawn-retained-copy.test.sh
+tests/fm-spawn-worktree-settle.test.sh
+tests/fm-teamclaude-launch.test.sh
+tests/fm-teardown-endpoint-safety.test.sh
+tests/fm-tmux-agent-liveness.test.sh
+tests/fm-trace-context-spawn.test.sh
+tests/fm-worker-account.test.sh
+tests/fm-spawn-real-treehouse.test.sh
+tests/fm-teardown-pool-real-treehouse.test.sh
+tests/fm-cursor-primary.test.sh
+tests/fm-daemon.test.sh
+tests/fm-guard-stale-banner.test.sh
+tests/fm-inactive-reconcile.test.sh
+tests/fm-landing-loop-train.test.sh
+tests/fm-landing-loop.test.sh
+tests/fm-mail-check.test.sh
+tests/fm-mail.test.sh
+tests/fm-parent-channel-scan-exclusion.test.sh
+tests/fm-pi-watch-extension.test.sh
+tests/fm-session-lock-ancestry.test.sh
+tests/fm-status-runaway-guard.test.sh
+tests/fm-supervision-events.test.sh
+tests/fm-task-inbox-dedup.test.sh
+tests/fm-task-inbox.test.sh
+tests/fm-tool-update-check.test.sh
+tests/fm-turnend-foreign-owner-arm-fix.test.sh
+tests/fm-turnend-guard.test.sh
+tests/fm-wake-daemon-lifecycle-e2e.test.sh
+tests/fm-wake-drain-unread-status.test.sh
+tests/fm-wake-queue.test.sh
+tests/fm-watch-arm.test.sh
+tests/fm-watch-checkpoint.test.sh
+tests/fm-watch-github-accounting.test.sh
+tests/fm-watch-idle-reap.test.sh
+tests/fm-watch-open-loops.test.sh
+tests/fm-watch-recovery-loop.test.sh
+tests/fm-watch-triage-waits-away.test.sh
+tests/fm-watch-triage-waits-declared.test.sh
+tests/fm-watch-triage-waits-pauses.test.sh
+tests/fm-watch-triage-waits-wedge.test.sh
+tests/fm-watch-triage-waits.test.sh
+tests/fm-watch-triage.test.sh
+tests/fm-watch-typesafe-health.test.sh
+tests/fm-watchdog-check.test.sh
+tests/fm-watcher-lock.test.sh
+tests/fm-work-progress.test.sh
+tests/fm-claude-fast-hooks.test.sh
+tests/fm-cpu-pass.test.sh
+tests/fm-control-relaunch-adopt.test.sh
+tests/fm-control-relaunch-provision.test.sh
+tests/fm-live-lab.test.sh
+tests/fm-pr-check-security.test.sh
+tests/fm-pr-close-items.test.sh
+tests/fm-self-repo-role.test.sh
+tests/fm-duration-max-silent-relay.test.sh
+tests/fm-duration-max-silent.test.sh
+tests/fm-load-report.test.sh
+tests/fm-test-fixtures.test.sh
+tests/fm-mem-guard.test.sh
+tests/fm-spawn-model-pin.test.sh
+tests/fm-skill-pick.test.sh
+tests/fm-claude-fast-lock.test.sh
+tests/fm-claude-stop-autoarm.test.sh
+tests/fm-copy-sweep.test.sh
+tests/fm-on.test.sh
+tests/fm-pending-reply.test.sh
+tests/fm-proc-budget.test.sh
+tests/fm-record-paths-scan.test.sh
+tests/fm-teardown-by-path-audit.test.sh
+tests/fm-teardown-by-path-edge.test.sh
+tests/fm-teardown-by-path.test.sh
+tests/fm-teardown-scan-bounds.test.sh
+tests/fm-write-confinement.test.sh
+tests/fm-ci-workflow.test.sh
+tests/fm-backlog-handoff.test.sh
+tests/fm-captain-hold-owner.test.sh
+tests/fm-classify-corr-token.test.sh
+tests/fm-gotmp.test.sh
+tests/fm-open-loops-silence.test.sh
+tests/fm-remote-backlog-handoff.test.sh
+tests/fm-remote-reply.test.sh
+tests/fm-remote-secondmate-lifecycle-e2e.test.sh
+tests/fm-remote-transport-lanes.test.sh
+tests/fm-secondmate-lifecycle-e2e.test.sh
+tests/fm-send-remote-delivery.test.sh
+tests/fm-send-secondmate-marker.test.sh
+tests/fm-wake-drain-open-decisions.test.sh
+tests/fm-jev-guard-audit.test.sh
+tests/fm-extension-binding.test.sh
+tests/fm-procevent-when.test.sh
+tests/fm-procevent.test.sh
+tests/fm-contributions.test.sh
+tests/fm-fleet-sync.test.sh
+tests/fm-teardown-bundle-sweep.test.sh
+tests/fm-teardown-bundle.test.sh
+tests/fm-teardown-cleanup.test.sh
+tests/fm-teardown-closeout.test.sh
+tests/fm-teardown-copy-closeout.test.sh
+tests/fm-teardown-docker.test.sh
+tests/fm-teardown-kept-e2e.test.sh
+tests/fm-teardown-kept-helper.test.sh
+tests/fm-teardown-locks.test.sh
+tests/fm-teardown-pipeline.test.sh
+tests/fm-teardown-pool-nested.test.sh
+tests/fm-teardown-pool-ownership.test.sh
+tests/fm-teardown-pool-pending.test.sh
+tests/fm-teardown-pool-rerun.test.sh
+tests/fm-teardown-pool.test.sh
+tests/fm-teardown-real-treehouse.test.sh
+tests/fm-teardown-reaper-ownership.test.sh
+tests/fm-teardown-reaper-refusals.test.sh
+tests/fm-teardown-retained.test.sh
+tests/fm-teardown.test.sh
+tests/fm-dsh-spawn.test.sh
+tests/fm-secondmate-harness.test.sh
+tests/fm-session-start.test.sh
+tests/fm-sessionstart-hook-live-e2e.test.sh
+tests/fm-orphan-safety.test.sh
+tests/fm-scratch-leaks.test.sh
+tests/fm-test-reap-orphans.test.sh
+rc=0
+## coverage
+$ --check-coverage
+FM_TEST_COVERAGE ok total=470 parallel=31 parallel_max_ms=3088788 parallel_imbalance_ms=26570 parallel_unhinted=0 parallel_jobs=3 parallel_effective_jobs=3 parallel_makespan_ms=1030514 parallel_budget_ms=1200000 family_parallel=186 family_parallel_shards=8 family_parallel_jobs=3 serial=234 serial_shards=14 serial_unhinted=8 serial_max_ms=1090835 serial_budget_ms=1200000 serial_indivisible_ms=1060488 herdr=19 herdr_shards=3
+rc=0
+## adversarial: add an unmapped test file, then check coverage
+fm-test-run: coverage guard: tests/*.test.sh missing from manifest.tests: zz-unmapped-probe.test.sh
+rc=2
+## after removal
+rc=0
+
+## Notes added by the tester
+- `portable-parallel: whole=0 union=31`: there is no lane named `portable-parallel` (`--list --lane portable-parallel` exits 2, "unknown lane"). The two sublanes are `portable-parallel-1` and `-2`. `--shard 1/2` and `2/2` select them; together they hold the 31 proven-isolated scripts with no duplicate.
+- A lane name that already carries a shard ignores `--shard`: `--list --lane portable-serial-3of14 --shard 5/14` returns shard 3, and `--list --lane portable-parallel-1 --shard 2/2` returns sublane 1. Both exit 0.

@@ -1,0 +1,5 @@
+<?xml version='1.0' encoding='utf-8'?>
+<testsuite name="scripts;jobs=1" tests="2" failures="0" skipped="0" time="66.384">
+  <testcase classname="pure-contract-unit" name="tests/fm-timeout-lib.test.sh" time="44.684" />
+  <testcase classname="session-bootstrap" name="tests/fm-gotmp.test.sh" time="15.175" />
+</testsuite>

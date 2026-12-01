@@ -1,0 +1,65 @@
+$ bin/fm-test-run.sh --list-families
+pure-contract-unit
+watcher-wake-lock
+real-herdr-gated
+secondmate
+session-bootstrap
+live-harness-optin
+backend-dispatch
+pr-forge
+afk
+snapshot-bearings
+cmux
+zellij
+orca
+real-treehouse
+standalone
+unclassified
+rc=0
+$ bin/fm-test-run.sh --list-lanes
+portable-parallel-1
+portable-parallel-2
+portable-family-parallel
+portable-family-parallel-1of8
+portable-family-parallel-2of8
+portable-family-parallel-3of8
+portable-family-parallel-4of8
+portable-family-parallel-5of8
+portable-family-parallel-6of8
+portable-family-parallel-7of8
+portable-family-parallel-8of8
+portable-serial
+portable-serial-1of14
+portable-serial-2of14
+portable-serial-3of14
+portable-serial-4of14
+portable-serial-5of14
+portable-serial-6of14
+portable-serial-7of14
+portable-serial-8of14
+portable-serial-9of14
+portable-serial-10of14
+portable-serial-11of14
+portable-serial-12of14
+portable-serial-13of14
+portable-serial-14of14
+real-herdr-gated
+real-herdr-gated-1of3
+real-herdr-gated-2of3
+real-herdr-gated-3of3
+rc=0
+$ bin/fm-test-run.sh --list-concurrent-safe-families
+watcher-wake-lock
+pure-contract-unit
+pr-forge
+secondmate
+session-bootstrap
+standalone
+rc=0
+$ bin/fm-test-run.sh --list --all | wc -l
+rc=0
+     470
+$ ls tests/*.test.sh | wc -l
+     470
+$ bin/fm-test-run.sh --list-proven-isolated | wc -l
+      31

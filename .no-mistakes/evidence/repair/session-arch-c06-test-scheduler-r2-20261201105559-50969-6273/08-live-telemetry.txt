@@ -1,0 +1,23 @@
+host pool size (cpu count): 18
+
+## 1. live telemetry, throwaway run store with zero runs: admitted
+$ fm-cpu-pass.sh pipeline-start -- touch <tmp>/empty/ran
+fm-cpu-pass: pipeline-start admitted: counted=0 limit=6 basis=fallback launched=0 pending=0 starts=0 priority=other checkout=/Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8SKRNA8GKJ8Q8KE6YPESSJH pool=<tmp>/empty/pool start_repo=unknown start_branch=unknown
+rc=0 command_ran=True store_bytes_unchanged=True
+
+## 2. live telemetry, 18 running runs in the store: the start waits; it goes when the runs end
+$ fm-cpu-pass.sh pipeline-start -- touch <tmp>/busy/ran
+after 8s: still_waiting=True command_ran=False
+-> every run marked completed in the store
+fm-cpu-pass: pipeline-start waiting: counted=18 limit=6 basis=fallback launched=0 pending=0 starts=18 priority=other checkout=/Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8SKRNA8GKJ8Q8KE6YPESSJH pool=<tmp>/busy/pool start_repo=unknown start_branch=unknown
+fm-cpu-pass: pipeline-start admitted: counted=0 limit=6 basis=fallback launched=0 pending=0 starts=0 priority=other checkout=/Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8SKRNA8GKJ8Q8KE6YPESSJH pool=<tmp>/busy/pool start_repo=unknown start_branch=unknown
+fm-cpu-pass: pipeline-start admitted: counted=0 limit=6 basis=fallback launched=0 pending=0 starts=0 priority=other checkout=/Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8SKRNA8GKJ8Q8KE6YPESSJH pool=<tmp>/busy/pool start_repo=unknown start_branch=unknown
+rc=0 command_ran=True
+
+## 3. live telemetry, garbage store file: refused, nothing runs
+$ fm-cpu-pass.sh pipeline-start -- touch <tmp>/garbage/ran
+fm-cpu-pass: pipeline-start refused: cannot open SQLite state database <tmp>/garbage/.no-mistakes/state.sqlite
+rc=125 command_ran=False
+
+ALL EXPECTATIONS MET
+(tester note: in case 2 the 'admitted' line prints twice because the driver prints the first two lines and the last line of a two-line log; the CLI wrote it once.)

@@ -1,0 +1,35 @@
+
+## 1. no counted runs: the start is admitted
+$ fm-cpu-pass.sh pipeline-start -- touch <tmp>/admit/ran
+fm-cpu-pass: pipeline-start admitted: counted=0 limit=6 basis=fallback launched=0 pending=0 starts=0 priority=other checkout=/Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8SKRNA8GKJ8Q8KE6YPESSJH pool=<tmp>/admit/pool start_repo=unknown start_branch=unknown
+rc=0 command_ran=True
+
+## 2. 9 cores, 3 counted runs (limit 3): the start waits, then goes when one run ends
+$ fm-cpu-pass.sh pipeline-start -- touch <tmp>/hold/ran
+after 6s: still_waiting=True command_ran=False waiter_files=1
+-> one counted run removed from the fixture
+fm-cpu-pass: pipeline-start waiting: counted=3 limit=3 basis=fallback launched=0 pending=0 starts=3 priority=other checkout=/Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8SKRNA8GKJ8Q8KE6YPESSJH pool=<tmp>/hold/pool start_repo=unknown start_branch=unknown
+fm-cpu-pass: pipeline-start admitted: counted=2 limit=3 basis=fallback launched=0 pending=0 starts=2 priority=other checkout=/Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8SKRNA8GKJ8Q8KE6YPESSJH pool=<tmp>/hold/pool start_repo=unknown start_branch=unknown
+rc=0 command_ran=True
+
+## 3. run source unreadable (fixture): refused, nothing runs
+$ fm-cpu-pass.sh pipeline-start -- touch <tmp>/unreadable/ran
+fm-cpu-pass: pipeline-start refused: state database is missing
+rc=125 command_ran=False
+
+## 4. live telemetry, throwaway HOME with no ~/.no-mistakes/state.sqlite: refused, nothing runs
+$ fm-cpu-pass.sh pipeline-start -- touch <tmp>/live-missing-db/ran
+fm-cpu-pass: pipeline-start refused: cannot open SQLite state database <tmp>/live-missing-db/.no-mistakes/state.sqlite
+rc=125 command_ran=False
+
+## 5. fixture named but FM_CPU_PASS_ALLOW_TEST_FIXTURE unset: live telemetry is used (refused, no DB)
+$ fm-cpu-pass.sh pipeline-start -- touch <tmp>/fixture-not-allowed/ran
+fm-cpu-pass: pipeline-start refused: cannot open SQLite state database <tmp>/fixture-not-allowed/.no-mistakes/state.sqlite
+rc=125 command_ran=False
+
+## 6. unknown priority class is a usage error
+$ fm-cpu-pass.sh pipeline-start --priority vip -- echo SHOULD-NOT-RUN
+fm-cpu-pass.sh pipeline-start: error: argument --priority: invalid choice: 'vip' (choose from merge-train, machinery, vernant-build, other)
+rc=125 stdout=''
+
+ALL EXPECTATIONS MET
