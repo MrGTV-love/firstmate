@@ -814,7 +814,7 @@ test_carry_over_never_overrides_a_read_of_the_live_head() {
   record_review "$case_dir" "$REVIEWED" PASS sonnet '{"ship":["gpt-5.1"]}' >/dev/null || fail "record a later PASS of the older head"
   out=$(verify_on "$case_dir" "$live" "$TRUNK" --json) || rc=$?
   expect_code 1 "$rc" "a read of the live head must not be bypassed by an older head's PASS: $out"
-  expect_not_qualified "$out" "head mismatch" "live head read"
+  expect_not_qualified "$out" "verdict is FAIL at live head $live" "live head read"
   case "$out" in *"no carry-over"*) fail "a read of the live head must stop carry-over before the proof: $out" ;; esac
   pass "any read of the live head turns carry-over off"
 }
