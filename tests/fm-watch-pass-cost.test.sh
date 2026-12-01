@@ -47,8 +47,9 @@
 # liveness beacon (one touch each 15 s of pass time), the progress monitor of the
 # detached PR-ready pass (one ps per poll of it), and the status size-cap look
 # (one each FM_POLL seconds of pass time, pinned here by a long FM_POLL). The
-# first two moved a pass by at most 22 events (1602 to 1624 over 10 records) in
-# the 2026-12-01 measurements, and a 50 ms delay added to every counted command
+# first two moved a pass by at most 22 events (1602 to 1624 over 10 records,
+# counted with the scan that started two processes per record) in the 2026-12-01
+# measurements, and a 50 ms delay added to every counted command
 # left the count where it was.
 #
 # The fixture. Each task record is state/<id>.meta (window, kind=ship,
@@ -119,7 +120,11 @@ SH
 chmod +x "$TMP_ROOT/shim-one"
 
 # One link to the shim for every command name that already resolves on <path>, so
-# no probe for an absent tool starts to succeed.
+# no probe for an absent tool starts to succeed. bash gets no link: the shim is a
+# /bin/sh script, and where /bin/sh is dash it drops the exported sleep function on
+# the way to the watcher's bash, so the watcher would wait for real and log no
+# pass. A bash start is counted by the BASH_ENV counter instead, and pass_costs
+# leaves "X bash" records out, so no count depends on that link.
 pass_cost_shims() {  # <shimdir> <path>
   mkdir -p "$1"
   python3 - "$1" "$TMP_ROOT/shim-one" "$2" <<'PY'
@@ -132,7 +137,7 @@ for d in path.split(':'):
         continue
     for n in names:
         p = os.path.join(d, n)
-        if os.path.isfile(p) and os.access(p, os.X_OK) and not os.path.lexists(os.path.join(shim_dir, n)):
+        if n != 'bash' and os.path.isfile(p) and os.access(p, os.X_OK) and not os.path.lexists(os.path.join(shim_dir, n)):
             os.symlink(shim, os.path.join(shim_dir, n))
 PY
 }
