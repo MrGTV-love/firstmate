@@ -2500,16 +2500,16 @@ test_portable_serial_packing_budget_boundary() {
   # Three shards: the 1500000 ms script fills one alone, two of the three
   # 700000 ms scripts must share another, and that 1400000 ms shard is packing.
   # The lane's larger single script elsewhere must not license it.
-  # Keep all other fixture members weightless in this case so inventory growth
-  # cannot shift the exact total. Earlier cases exercise nonzero filler weight.
-  shard_fixture_init "$repo" 1500000 0
+  # Other members weigh the 1 ms filler (a 0 ms hint is malformed); longest-first
+  # packing adds them to the other shards, so the packed shard stays exact.
+  shard_fixture_init "$repo" 1500000
   sed -i.bak \
     -e 's/^PORTABLE_SERIAL_SHARDS=.*/PORTABLE_SERIAL_SHARDS=3/' \
     -e 's/^PORTABLE_SERIAL_DEFAULT_WEIGHT_MS=.*/PORTABLE_SERIAL_DEFAULT_WEIGHT_MS=0/' \
-    -e 's/^tests\/fm-control\.test\.sh 0$/tests\/fm-control.test.sh 700000/' \
-    -e 's/^tests\/fm-supervision-host\.test\.sh 0$/tests\/fm-supervision-host.test.sh 700000/' \
-    -e 's/^tests\/fm-control-relaunch\.test\.sh 0$/tests\/fm-control-relaunch.test.sh 700000/' \
-    "$repo/bin/fm-test-run.sh"
+    -e 's/^\(portable-serial[[:space:]]tests\/fm-control\.test\.sh[[:space:]]\)1$/\1700000/' \
+    -e 's/^\(portable-serial[[:space:]]tests\/fm-supervision-host\.test\.sh[[:space:]]\)1$/\1700000/' \
+    -e 's/^\(portable-serial[[:space:]]tests\/fm-control-relaunch\.test\.sh[[:space:]]\)1$/\1700000/' \
+    "$repo/bin/fm-test-run.sh" "$repo/tests/manifests/weight-hints.tsv"
   out=$(bash "$repo/bin/fm-test-run.sh" --check-coverage 2>&1) && rc=0 || rc=$?
   expect_code 1 "$rc" "a multi-script shard above the target must be refused beside a larger lone script"
   assert_contains "$out" "packs 1400000ms above the 1200000ms target and beyond its own largest script (700000ms)" \
