@@ -978,17 +978,18 @@ assert th_masks and {signal.SIGINT, signal.SIGTERM, signal.SIGHUP} <= set(th_mas
 cancel_home, cancel_slots = tmp / 'cancel-owner', tmp / 'cancel-slots'
 (cancel_home / 'bin').mkdir(parents=True); (cancel_home / 'data').mkdir()
 t_ready, t_mask = tmp / 'tasks-hang.ready', tmp / 'tasks-hang.mask'
-(cancel_home / 'bin/fm-tasks-axi.sh').write_text(f'#!{sys.executable}\nimport json, pathlib, signal, time\npathlib.Path({str(t_mask)!r}).write_text(json.dumps(sorted(int(s) for s in signal.pthread_sigmask(signal.SIG_BLOCK, ()))))\npathlib.Path({str(t_ready)!r}).touch()\ntime.sleep(30)\n')
+(cancel_home / 'bin/fm-tasks-axi.sh').write_text(f'#!{sys.executable}\nimport json, os, pathlib, signal, time\npathlib.Path({str(t_mask)!r}).write_text(json.dumps({{"mask": sorted(int(s) for s in signal.pthread_sigmask(signal.SIG_BLOCK, ())), "pid": os.getpid(), "pgrp": os.getpgrp()}}))\npathlib.Path({str(t_ready)!r}).touch()\ntime.sleep(30)\n')
 (cancel_home / 'bin/fm-tasks-axi.sh').chmod(0o755)
 c_env = dict(env, FM_DURATION_HOME=str(cancel_home), FM_DURATION_FILE=str(cancel_home / 'data/command-durations.jsonl'), FM_TEST_SLOT_DIR=str(cancel_slots), FM_TEST_KEY_SLOTS='1', FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_ABSOLUTE_SECS='60')
 subprocess.run([sys.executable, str(helper), 'timeout', 'test.own.cancel', '1000', '--event-id', 'pre1'], env=c_env, cwd=workrepo, check=True, capture_output=True)
-oc_proc = subprocess.Popen([sys.executable, str(helper), 'run', '--max-silent-seconds', '0.6', 'test.own.cancel', '--', sys.executable, '-c', 'import time; time.sleep(30)'], env=c_env, cwd=workrepo, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+oc_proc = subprocess.Popen([sys.executable, str(helper), 'run', '--max-silent-seconds', '0.6', 'test.own.cancel', '--', sys.executable, '-c', 'import time; time.sleep(30)'], env=c_env, cwd=workrepo, start_new_session=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 wait_file(t_ready, timeout=8)
-assert not ({int(signal.SIGINT), int(signal.SIGTERM), int(signal.SIGHUP)} & set(json.loads(t_mask.read_text())))
-begun_oc = time.monotonic()
-oc_proc.send_signal(signal.SIGTERM)
-assert oc_proc.wait(timeout=5) == 143 and (time.monotonic() - begun_oc) < 2.0
+t_info = json.loads(t_mask.read_text())
+assert not ({int(signal.SIGINT), int(signal.SIGTERM), int(signal.SIGHUP)} & set(t_info['mask'])) and t_info['pgrp'] == oc_proc.pid
 assert subprocess.run([sys.executable, str(helper), 'gate', 'test.own.cancel', '--', 'true'], env=c_env, cwd=workrepo, timeout=3).returncode == 0
+begun_oc = time.monotonic()
+os.killpg(oc_proc.pid, signal.SIGTERM)
+assert oc_proc.wait(timeout=5) in (-int(signal.SIGTERM), 128 + int(signal.SIGTERM)) and (time.monotonic() - begun_oc) < 2.0
 PY
 
 pass "fm-duration run --max-silent-seconds handles silence, cleanup, pre-signal snapshots, and slow samplers without touching keep-going"

@@ -87,7 +87,7 @@ def wait_file(path, timeout=8):
 
 def write_mod_wrapper(path, pre_src='', post_src=''):
     path.write_text(
-        'import errno, importlib.util, os, pathlib, select, selectors, signal, stat, subprocess, sys, time\n'
+        'import errno, importlib.util, os, pathlib, select, selectors, signal, stat, subprocess, sys, threading, time\n'
         + pre_src
         + 'spec = importlib.util.spec_from_file_location("fm_duration", sys.argv[1])\n'
         'module = importlib.util.module_from_spec(spec)\n'
@@ -519,19 +519,23 @@ site_dir.mkdir()
     '        def deny_fork(): raise OSError(errno.EAGAIN, "Resource temporarily unavailable")\n'
     '        def deny_thread(_self): raise RuntimeError("can\'t start new thread")\n'
     '        os.fork, threading.Thread.start = deny_fork, deny_thread\n'
-    '    if os.environ.get("FM_TEST_STALL_STDOUT_WRITE") == "1":\n'
-    '        orig_write = os.write\n'
-    '        if hasattr(os, "pwritev") or os.environ.get("FM_TEST_SIM_NOWAIT") == "1":\n'
+    '    if os.environ.get("FM_TEST_STALL_STDOUT_WRITE") == "1" or os.environ.get("FM_TEST_SIM_NOWAIT") in ("1", "lock", "cow"):\n'
+    '        nw_mode = os.environ.get("FM_TEST_SIM_NOWAIT", "")\n'
+    '        if hasattr(os, "pwritev") or nw_mode:\n'
     '            orig_pwritev = getattr(os, "pwritev", None)\n'
-    '            if os.environ.get("FM_TEST_SIM_NOWAIT") == "1": os.RWF_NOWAIT = 8\n'
+    '            if nw_mode: os.RWF_NOWAIT = 8\n'
     '            def stall_pwritev(fd, bufs, off, flags=0):\n'
-    '                if fd == 1: raise BlockingIOError(errno.EAGAIN, "writeback busy")\n'
+    '                if fd == 1:\n'
+    '                    if nw_mode == "lock": time.sleep(4)\n'
+    '                    raise BlockingIOError(errno.EAGAIN, "writeback busy")\n'
     '                return orig_pwritev(fd, bufs, off, flags)\n'
     '            os.pwritev = stall_pwritev\n'
-    '        def stall_stdout(fd, data):\n'
-    '            if fd == 1: time.sleep(4)\n'
-    '            return orig_write(fd, data)\n'
-    '        os.write = stall_stdout\n'
+    '        if os.environ.get("FM_TEST_STALL_STDOUT_WRITE") == "1":\n'
+    '            orig_write = os.write\n'
+    '            def stall_stdout(fd, data):\n'
+    '                if fd == 1: time.sleep(4)\n'
+    '                return orig_write(fd, data)\n'
+    '            os.write = stall_stdout\n'
     '    if os.environ.get("FM_TEST_COMPETE_ERR_STDOUT") == "1":\n'
     '        orig_w2, raced = os.write, [False]\n'
     '        def race_stdout(fd, data):\n'
@@ -576,6 +580,7 @@ for rk, fk_env in (
     ('pump.forkfail.osync.stall', dict(FM_TEST_FAIL_FIRST_FORK='1')),
     ('pump.exhaust.buf.stall', dict(FM_TEST_EXHAUST_TASKS='1')),
     ('pump.exhaust.nowait.eagain', dict(FM_TEST_EXHAUST_TASKS='1', FM_TEST_SIM_NOWAIT='1')),
+    ('pump.exhaust.nowait.lock', dict(FM_TEST_EXHAUST_TASKS='1', FM_TEST_SIM_NOWAIT='lock')),
 ):
     with open(tmp / f'{rk}.out', 'wb') as cli_out_fh:
         begun = time.monotonic()
@@ -607,16 +612,17 @@ try:
     begun = time.monotonic()
     ex_pipe = subprocess.run([sys.executable, str(helper), 'run', '--max-silent-seconds', '1.0', 'pump.exhaust.pipe', '--', 'true'], env=dict(env, PYTHONPATH=hook_py_path, FM_TEST_SITE_ACTIVE='1', FM_TEST_EXHAUST_TASKS='1'), cwd=workrepo, stdout=subprocess.PIPE, stderr=ex_w, timeout=6)
     assert ex_pipe.returncode == 1 and (time.monotonic() - begun) < 2.0 and b'error:' in ex_pipe.stdout and b'Traceback' not in ex_pipe.stdout
-    with open(tmp / 'cli-exhaust-reg.out', 'wb') as ex_reg_fh:
-        begun = time.monotonic()
-        ex_reg = subprocess.run([sys.executable, str(helper), 'run', '--max-silent-seconds', '1.0', 'pump.exhaust.reg', '--', 'true'], env=dict(env, PYTHONPATH=hook_py_path, FM_TEST_SITE_ACTIVE='1', FM_TEST_EXHAUST_TASKS='1'), cwd=workrepo, stdout=ex_reg_fh, stderr=ex4_w, timeout=6)
-    assert ex_reg.returncode == 1 and (time.monotonic() - begun) < 2.0 and b'error:' in (tmp / 'cli-exhaust-reg.out').read_bytes()
-    osync_ok_path = tmp / 'cli-exhaust-osync.out'
+    for rk_ok, ok_extra, ok_err_w in (('pump.exhaust.reg', {}, ex4_w), ('pump.exhaust.btrfs.cow.ok', {'FM_TEST_SIM_NOWAIT': 'cow'}, ex5_w)):
+        with open(tmp / f'{rk_ok}.out', 'wb') as ex_reg_fh:
+            begun = time.monotonic()
+            ex_reg = subprocess.run([sys.executable, str(helper), 'run', '--max-silent-seconds', '1.0', rk_ok, '--', 'true'], env=dict(env, PYTHONPATH=hook_py_path, FM_TEST_SITE_ACTIVE='1', FM_TEST_EXHAUST_TASKS='1', **ok_extra), cwd=workrepo, stdout=ex_reg_fh, stderr=ok_err_w, timeout=6)
+        assert ex_reg.returncode == 1 and (time.monotonic() - begun) < 2.0 and b'error:' in (tmp / f'{rk_ok}.out').read_bytes()
+    osync_ok_path, (ex6_r, ex6_w) = tmp / 'cli-exhaust-osync.out', make_4k_pair(b'f')
     osync_ok_fd = os.open(osync_ok_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | osync_flag, 0o600)
     try:
-        ex_osync = subprocess.run([sys.executable, str(helper), 'run', '--max-silent-seconds', '1.0', 'pump.exhaust.osync.ok', '--', 'true'], env=dict(env, PYTHONPATH=hook_py_path, FM_TEST_SITE_ACTIVE='1', FM_TEST_EXHAUST_TASKS='1'), cwd=workrepo, stdout=osync_ok_fd, stderr=ex5_w, timeout=6)
+        ex_osync = subprocess.run([sys.executable, str(helper), 'run', '--max-silent-seconds', '1.0', 'pump.exhaust.osync.ok', '--', 'true'], env=dict(env, PYTHONPATH=hook_py_path, FM_TEST_SITE_ACTIVE='1', FM_TEST_EXHAUST_TASKS='1'), cwd=workrepo, stdout=osync_ok_fd, stderr=ex6_w, timeout=6)
     finally:
-        os.close(osync_ok_fd)
+        os.close(osync_ok_fd); ex6_r.close(); ex6_w.close()
     assert ex_osync.returncode == 1 and b'error:' in osync_ok_path.read_bytes(), osync_ok_path.read_bytes()
     begun = time.monotonic()
     ex_full = subprocess.run([sys.executable, str(helper), 'run', '--max-silent-seconds', '1.0', 'pump.exhaust.full', '--', 'true'], env=dict(env, PYTHONPATH=hook_py_path, FM_TEST_SITE_ACTIVE='1', FM_TEST_EXHAUST_TASKS='1'), cwd=workrepo, stdout=ex2_w, stderr=ex3_w, timeout=6)
@@ -631,7 +637,7 @@ try:
     finally:
         signal.pthread_sigmask(signal.SIG_SETMASK, prev_m)
     assert al_res.returncode == 1 and (time.monotonic() - begun) < 2.0 and b'error:' in al_res.stderr, al_res.stderr
-    bad_keys = {'pump.handshake.fail', 'pump.handshake.reg.stall', 'pump.forkfail.osync.stall', 'pump.exhaust.buf.stall', 'pump.exhaust.nowait.eagain', 'pump.exhaust.osync.stall', 'pump.handshake.reg.ok', 'pump.exhaust.pipe', 'pump.exhaust.reg', 'pump.exhaust.osync.ok', 'pump.exhaust.full', 'pump.err.competing', 'pump.exhaust.alrm.masked'}
+    bad_keys = {'pump.handshake.fail', 'pump.handshake.reg.stall', 'pump.forkfail.osync.stall', 'pump.exhaust.buf.stall', 'pump.exhaust.nowait.eagain', 'pump.exhaust.nowait.lock', 'pump.exhaust.osync.stall', 'pump.handshake.reg.ok', 'pump.exhaust.pipe', 'pump.exhaust.reg', 'pump.exhaust.btrfs.cow.ok', 'pump.exhaust.osync.ok', 'pump.exhaust.full', 'pump.err.competing', 'pump.exhaust.alrm.masked'}
     assert not any(r.get('key') in bad_keys and r.get('exit') == 0 for r in rows()), rows()
 finally:
     for sock in (ff_r, ff_w, fe_r, fe_w, ex_r, ex_w, ex2_r, ex2_w, ex3_r, ex3_w, ex4_r, ex4_w, ex5_r, ex5_w, ce_r, ce_w):
@@ -869,7 +875,7 @@ dr_child = (
     'signal.signal(signal.SIGTERM, on_term); pathlib.Path(os.environ["FM_DR_READY"]).touch(); time.sleep(30)\n'
 )
 stat_delay_wrap = tmp / 'stat-delay-wrap.py'
-write_mod_wrapper(stat_delay_wrap, post_src='orig_sw = module.SinkPump._stat_worker\ndef slow_sw(self): time.sleep(1.6); return orig_sw(self)\nmodule.SinkPump._stat_worker = slow_sw\n')
+write_mod_wrapper(stat_delay_wrap, post_src='orig_ds, slept = module.SinkPump._drain_stat_nonblocking, [False]\ndef slow_ds(self):\n    if threading.current_thread() is not threading.main_thread() and self.live_cap > 65536 and not slept[0]: slept[0] = True; time.sleep(1.6)\n    return orig_ds(self)\nmodule.SinkPump._drain_stat_nonblocking = slow_ds\n')
 for mode_k, mode_v, cmd_prefix in (('pump.delayed.reader', '1', [str(helper)]), ('pump.throttled.reader', 'throttle', [str(helper)]), ('pump.delayed.stat.worker', 'throttle', [str(stat_delay_wrap), str(helper)])):
     m_ready, m_out = tmp / f'{mode_k}.ready', tmp / f'{mode_k}.out'
     with open(m_out, 'wb') as m_fh:
@@ -892,7 +898,7 @@ finally:
 se_ready, se_lock, se_pid_f, se_wrap = tmp / 'se.ready', tmp / 'se.lock', tmp / 'se.pid', tmp / 'se-wrap.py'
 write_mod_wrapper(
     se_wrap,
-    pre_src=f'import fcntl as _fc\norig_fl = _fc.flock\nlk_p = pathlib.Path({str(se_lock)!r})\npumps = []\ndef fl(fd, op):\n    if op == _fc.LOCK_EX:\n        end = time.monotonic() + 2\n        while pumps and not pumps[0].pump_saw_eof and time.monotonic() < end: module.SinkPump._drain_stat_nonblocking(pumps[0]); time.sleep(0.01)\n        assert pumps and pumps[0].pump_saw_eof\n        lk_p.touch()\n    return orig_fl(fd, op)\n_fc.flock = fl\n',
+    pre_src=f'import fcntl as _fc\norig_fl = _fc.flock\nlk_p = pathlib.Path({str(se_lock)!r})\npumps = []\ndef fl(fd, op):\n    if op == _fc.LOCK_EX:\n        end = time.monotonic() + 2\n        while pumps and pumps[0].has_queued_feeder_bytes() and time.monotonic() < end: module.SinkPump._drain_stat_nonblocking(pumps[0]); time.sleep(0.01)\n        assert pumps and not pumps[0].has_queued_feeder_bytes()\n        lk_p.touch()\n    return orig_fl(fd, op)\n_fc.flock = fl\n',
     post_src=f'orig_sp = module.start_sink_pump\ndef sp(*a, **kw):\n    p = orig_sp(*a, **kw)\n    if a[0] == 1: pumps.append(p); pathlib.Path({str(se_pid_f)!r}).write_text(str(p.pid))\n    return p\nmodule.start_sink_pump = sp\n',
 )
 se_r, se_w = make_4k_pair()
