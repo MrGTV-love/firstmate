@@ -261,11 +261,17 @@ def build(args):
         # <sessionId>.draft.json, and never unlinks .lock files on exit.
         # Denying unlink on *.lock and on session-owners itself preserves
         # single-writer flock arbitration across concurrent sessions.
-        run_root = canonical(base_config / "run")
-        session_owners = canonical(base_config / "run/session-owners")
-        created.append(f"(require-all (literal {quoted(run_root)}) (vnode-type DIRECTORY))")
+        run_root = Path(canonical(base_config)) / "run"
+        session_owners = run_root / "session-owners"
+        for folder in (run_root, session_owners):
+            if folder.is_symlink():
+                raise ValueError(f"{folder} is a symbolic link to {os.readlink(folder)}, so a confined session lock would land "
+                                 "outside the protected folder; replace it with a real folder and launch again")
+            folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+        session_owners = str(session_owners)
         runtime += [under(agent, r"(agent|models)\.db(-wal|-shm|-journal)?"), f"(subpath {quoted(agent + '/sessions')})",
-                    f"(subpath {quoted(canonical(config / 'run/daemons' / key))})", f"(subpath {quoted(session_owners)})"]
+                    f"(subpath {quoted(canonical(config / 'run/daemons' / key))})",
+                    "(require-all " + under(session_owners, "[^/]+") + " (vnode-type REGULAR-FILE))"]
         runtime_unlink_denied = [under(session_owners, r"[^/]+\.[Ll][Oo][Cc][Kk]"), f"(literal {quoted(session_owners)})"]
         harness_protected = []
     else:
