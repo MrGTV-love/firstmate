@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import contextlib
+import fcntl
 import hashlib
 import io
 import json
 import os
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -287,6 +289,78 @@ class TestEvaluateAdmissionWithFixtureTelemetry(unittest.TestCase):
                     os.environ["FM_CPU_POOL_DIR"] = saved_pool
 
 
+class TestSharedCensusAndUnavailableIntercept(unittest.TestCase):
+    def test_locked_pending_start_counts_whenever_a_pool_is_supplied(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            pool = _activated_pool(Path(td))
+            sleeper = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+            record = pool / "pending-other-start.lock"
+            record.write_text(
+                json.dumps(
+                    {
+                        "holder": sleeper.pid,
+                        "args": ["axi", "run", "--intent", "x"],
+                        "shell": False,
+                        "before": [],
+                        "created_ns": 1,
+                        "binding": None,
+                        "priority": "other",
+                    }
+                ),
+                encoding="utf-8",
+            )
+            held = os.open(record, os.O_RDWR)
+            try:
+                fcntl.flock(held, fcntl.LOCK_EX)
+                cfg = {"run_state": {"runs": []}, "host": {"avail_bytes": 64 * GIB, "total_bytes": 128 * GIB, "cpu_count": 3}}
+                waiting = evaluate_admission(telemetry=FixtureTelemetry(cfg), pool_dir=pool)
+                self.assertEqual(waiting.outcome, "wait", waiting.reason)
+                self.assertIn("pending=1", waiting.reason)
+                os.close(held)
+                held = -1
+                admitted = evaluate_admission(telemetry=FixtureTelemetry(cfg), pool_dir=pool)
+                self.assertEqual(admitted.outcome, "admit", admitted.reason)
+            finally:
+                if held >= 0:
+                    os.close(held)
+                sleeper.terminate()
+                sleeper.wait()
+
+    def test_unreadable_invocation_history_waits(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            pool = _activated_pool(Path(td), activated_at=100)
+
+            def decide(invocations: object):
+                return evaluate_admission(
+                    telemetry=FixtureTelemetry(
+                        {
+                            "run_state": {
+                                "runs": [{"id": "r1", "repo_id": "r", "status": "running", "counted": True, "created_at": 500}],
+                                "open_steps": {"r1": {"step_name": "ci", "status": "running", "agent_pid": None}},
+                                "invocations": invocations,
+                                "calibration_peaks": PEAKS_13,
+                                "active_term_bytes": GIB,
+                            },
+                            "host": {"avail_bytes": 9 * GIB, "total_bytes": 128 * GIB, "cpu_count": 12},
+                        }
+                    ),
+                    pool_dir=pool,
+                )
+
+            self.assertEqual(decide([]).outcome, "admit")
+            unread = decide(None)
+            self.assertEqual(unread.outcome, "wait", unread.reason)
+            self.assertIn("invocation rows unreadable", unread.reason)
+
+    def test_unavailable_intercept_passes_only_a_direct_client_that_starts_no_run(self) -> None:
+        self.assertTrue(adm.intercept_unavailable_passes(["make", "test"]))
+        self.assertTrue(adm.intercept_unavailable_passes(["no-mistakes", "axi", "status"]))
+        self.assertTrue(adm.intercept_unavailable_passes(["/opt/bin/no-mistakes", "axi", "run", "--yes"]))
+        self.assertFalse(adm.intercept_unavailable_passes(["no-mistakes", "axi", "run", "--intent", "x"]))
+        self.assertFalse(adm.intercept_unavailable_passes(["env", "-S", "no-mistakes ${ARGS}"]))
+        self.assertFalse(adm.intercept_unavailable_passes(["xargs", "no-mistakes"]))
+
+
 class TestLiveHostTelemetrySQLiteContract(unittest.TestCase):
     def _create_state_db(self, db_path: Path, *, wal: bool = False) -> None:
         conn = sqlite3.connect(db_path)
@@ -339,6 +413,70 @@ class TestLiveHostTelemetrySQLiteContract(unittest.TestCase):
                 self.assertEqual(snap.agent_timeout_secs, 14400.0)
             finally:
                 writer.close()
+
+    def test_exclusive_writer_reads_as_unknown_census_not_unopenable(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            db_path = tmp / "state.sqlite"
+            self._create_state_db(db_path)
+            writer = sqlite3.connect(db_path, isolation_level=None)
+            try:
+                writer.execute("BEGIN EXCLUSIVE")
+                snap = LiveHostTelemetry(db_path=db_path, config_path=tmp / "config.yaml", fm_home=tmp / "fmhome").read_run_state()
+            finally:
+                writer.close()
+            self.assertIsNotNone(snap.census_error)
+            self.assertIn("locked", snap.census_error or "")
+
+    def test_unreadable_history_and_bindings_are_not_empty(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            nm_dir = tmp / "nm"
+            nm_dir.mkdir()
+            self._create_state_db(nm_dir / "state.sqlite")
+            fixture = FixtureTelemetry({"nm_dir": str(nm_dir), "fm_home": str(tmp / "fmhome"), "host": {"cpu_count": 4}})
+            whole = fixture.read_run_state()
+            self.assertEqual((whole.invocations, whole.repos), ((), {}))
+            conn = sqlite3.connect(nm_dir / "state.sqlite")
+            conn.execute("DROP TABLE agent_invocations")
+            conn.execute("DROP TABLE repos")
+            conn.commit()
+            conn.close()
+            partial = fixture.read_run_state()
+            self.assertEqual([r.id for r in partial.runs], ["run-1"])
+            self.assertIsNone(partial.invocations)
+            self.assertIsNone(partial.repos)
+
+    def test_calibration_record_of_this_host_reaches_the_run_state(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            nm_dir = tmp / "nm"
+            nm_dir.mkdir()
+            self._create_state_db(nm_dir / "state.sqlite")
+            state = tmp / "fmhome" / "state"
+            state.mkdir(parents=True)
+            (state / ".memory-calibration.json").write_text(
+                json.dumps(
+                    {
+                        "schema": "fm-memory-calibration.v1",
+                        "host": "fixture-host",
+                        "total_bytes": 128 * GIB,
+                        "runs": {
+                            "no-mistakes:r/a": {"peak_bytes": 3 * GIB, "samples": 4},
+                            "no-mistakes:r/b": {"peak_bytes": 8 * GIB, "samples": 2},
+                            "other:thing": {"peak_bytes": GIB, "samples": 9},
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            fixture = FixtureTelemetry(
+                {"nm_dir": str(nm_dir), "fm_home": str(tmp / "fmhome"), "host": {"total_bytes": 128 * GIB, "cpu_count": 4}}
+            )
+            self.assertEqual(
+                dict(fixture.read_run_state().calibration_peaks),
+                {"no-mistakes:r/a": (3 * GIB, 4), "no-mistakes:r/b": (8 * GIB, 2)},
+            )
 
     def test_immutable_fallback_in_readonly_parent_directory(self) -> None:
         with tempfile.TemporaryDirectory() as td:
