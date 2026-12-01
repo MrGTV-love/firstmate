@@ -1,0 +1,4 @@
+$ bin/fm-refresh-test-hints.sh --from-github --repo MrGTV-love/firstmate --branch main --runs 3 --dry-run
+fm-refresh-test-hints: source repo=MrGTV-love/firstmate branch=main runs=46650445240 46600433801 46576303563
+fm-refresh-test-hints: files=84 used=2376 skipped=369 total=645 added=20 updated=387 pruned=0 dry_run=1
+rc=0

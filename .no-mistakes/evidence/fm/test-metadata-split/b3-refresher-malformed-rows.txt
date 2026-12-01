@@ -1,0 +1,89 @@
+### four-column row
+appended/changed row (cat -vet): portable-serial^Itests/fm-lint.test.sh^I2000^Iextra$
+fm-refresh-test-hints: malformed row in <lab>/ref/tests/manifests/weight-hints.tsv: 'portable-serial\ttests/fm-lint.test.sh\t2000\textra'
+exit=1 hints_file_unchanged=yes candidate_written_line=no leftover_temp_files=0 -> AS-EXPECTED
+
+### trailing tab (empty fourth column, round 10)
+appended/changed row (cat -vet): portable-serial^Itests/fm-lint.test.sh^I2000^I$
+fm-refresh-test-hints: malformed row in <lab>/ref/tests/manifests/weight-hints.tsv: 'portable-serial\ttests/fm-lint.test.sh\t2000\t'
+exit=1 hints_file_unchanged=yes candidate_written_line=no leftover_temp_files=0 -> AS-EXPECTED
+
+### two-column row
+appended/changed row (cat -vet): portable-serial^Itests/fm-lint.test.sh$
+fm-refresh-test-hints: malformed row in <lab>/ref/tests/manifests/weight-hints.tsv: 'portable-serial\ttests/fm-lint.test.sh'
+exit=1 hints_file_unchanged=yes candidate_written_line=no leftover_temp_files=0 -> AS-EXPECTED
+
+### script field trailing space (round 11)
+appended/changed row (cat -vet): portable-serial^Itests/fm-lint.test.sh ^I2000$
+fm-refresh-test-hints: invalid row in <lab>/ref/tests/manifests/weight-hints.tsv: 'portable-serial\ttests/fm-lint.test.sh \t2000'
+exit=1 hints_file_unchanged=yes candidate_written_line=no leftover_temp_files=0 -> AS-EXPECTED
+
+### script field leading space (round 11)
+appended/changed row (cat -vet): portable-serial^I tests/fm-lint.test.sh^I2000$
+fm-refresh-test-hints: invalid row in <lab>/ref/tests/manifests/weight-hints.tsv: 'portable-serial\t tests/fm-lint.test.sh\t2000'
+exit=1 hints_file_unchanged=yes candidate_written_line=no leftover_temp_files=0 -> AS-EXPECTED
+
+### script field inner whitespace
+appended/changed row (cat -vet): portable-serial^Itests/fm-lint.test.sh other.test.sh^I2000$
+fm-refresh-test-hints: invalid row in <lab>/ref/tests/manifests/weight-hints.tsv: 'portable-serial\ttests/fm-lint.test.sh other.test.sh\t2000'
+exit=1 hints_file_unchanged=yes candidate_written_line=no leftover_temp_files=0 -> AS-EXPECTED
+
+### script field not under tests/
+appended/changed row (cat -vet): portable-serial^Ifm-lint.test.sh^I2000$
+fm-refresh-test-hints: invalid row in <lab>/ref/tests/manifests/weight-hints.tsv: 'portable-serial\tfm-lint.test.sh\t2000'
+exit=1 hints_file_unchanged=yes candidate_written_line=no leftover_temp_files=0 -> AS-EXPECTED
+
+### script field with subdirectory
+appended/changed row (cat -vet): portable-serial^Itests/sub/fm-lint.test.sh^I2000$
+fm-refresh-test-hints: invalid row in <lab>/ref/tests/manifests/weight-hints.tsv: 'portable-serial\ttests/sub/fm-lint.test.sh\t2000'
+exit=1 hints_file_unchanged=yes candidate_written_line=no leftover_temp_files=0 -> AS-EXPECTED
+
+### lane with trailing space
+appended/changed row (cat -vet): portable-serial ^Itests/fm-lint.test.sh^I2000$
+fm-refresh-test-hints: invalid row in <lab>/ref/tests/manifests/weight-hints.tsv: 'portable-serial \ttests/fm-lint.test.sh\t2000'
+exit=1 hints_file_unchanged=yes candidate_written_line=no leftover_temp_files=0 -> AS-EXPECTED
+
+### leading space on the line
+appended/changed row (cat -vet):  portable-serial^Itests/fm-lint.test.sh^I2000$
+fm-refresh-test-hints: invalid row in <lab>/ref/tests/manifests/weight-hints.tsv: ' portable-serial\ttests/fm-lint.test.sh\t2000'
+exit=1 hints_file_unchanged=yes candidate_written_line=no leftover_temp_files=0 -> AS-EXPECTED
+
+### unknown lane
+appended/changed row (cat -vet): portable-bogus^Itests/fm-lint.test.sh^I2000$
+fm-refresh-test-hints: invalid row in <lab>/ref/tests/manifests/weight-hints.tsv: 'portable-bogus\ttests/fm-lint.test.sh\t2000'
+exit=1 hints_file_unchanged=yes candidate_written_line=no leftover_temp_files=0 -> AS-EXPECTED
+
+### duration with trailing space
+appended/changed row (cat -vet): portable-serial^Itests/fm-lint.test.sh^I2000 $
+fm-refresh-test-hints: invalid row in <lab>/ref/tests/manifests/weight-hints.tsv: 'portable-serial\ttests/fm-lint.test.sh\t2000 '
+exit=1 hints_file_unchanged=yes candidate_written_line=no leftover_temp_files=0 -> AS-EXPECTED
+
+### duration non-numeric
+appended/changed row (cat -vet): portable-serial^Itests/fm-lint.test.sh^I20ms$
+fm-refresh-test-hints: invalid row in <lab>/ref/tests/manifests/weight-hints.tsv: 'portable-serial\ttests/fm-lint.test.sh\t20ms'
+exit=1 hints_file_unchanged=yes candidate_written_line=no leftover_temp_files=0 -> AS-EXPECTED
+
+### duration negative
+appended/changed row (cat -vet): portable-serial^Itests/fm-lint.test.sh^I-5$
+fm-refresh-test-hints: invalid row in <lab>/ref/tests/manifests/weight-hints.tsv: 'portable-serial\ttests/fm-lint.test.sh\t-5'
+exit=1 hints_file_unchanged=yes candidate_written_line=no leftover_temp_files=0 -> AS-EXPECTED
+
+### duplicate (lane, script) key
+appended/changed row (cat -vet): portable-parallel^Itests/fm-lint.test.sh^I1$
+fm-refresh-test-hints: duplicate lane/script row in <lab>/ref/tests/manifests/weight-hints.tsv: 'portable-parallel\ttests/fm-lint.test.sh\t1'
+exit=1 hints_file_unchanged=yes candidate_written_line=no leftover_temp_files=0 -> AS-EXPECTED
+
+### OBSERVATION ONLY: CRLF row ending. The recorded round 10/11 decision says to strip line endings with rstrip(CR LF), so the refresher reads this row and writes it back with LF. The runner guard refuses CRLF (see b3-runner-fail-closed.txt).
+fm-refresh-test-hints: files=1 used=1 skipped=0 total=626 added=0 updated=1 pruned=0
+fm-refresh-test-hints: candidate_written=true
+FM_TEST_COVERAGE ok total=470 parallel=31 parallel_max_ms=3088788 parallel_imbalance_ms=26570 parallel_unhinted=0 parall
+exit=0
+CR bytes left in rewritten file: 0
+
+### control: clean hints file, same input
+fm-refresh-test-hints: files=1 used=1 skipped=0 total=626 added=1 updated=0 pruned=0
+fm-refresh-test-hints: candidate_written=true
+FM_TEST_COVERAGE ok total=470 parallel=31 parallel_max_ms=3088788 parallel_imbalance_ms=26570 parallel_unhinted=0 parallel_jobs=3 parallel_effective_jobs=3 parallel_makespan_ms=1030514 parallel_budget
+exit=0
+portable-parallel^Itests/fm-lint.test.sh^I673504$
+portable-serial^Itests/fm-lint.test.sh^I4321$

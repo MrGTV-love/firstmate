@@ -1,0 +1,50 @@
+>>> test_changed_file_selection_is_conservative
+ok - changed-file selection stays conservative (never silent full suite)
+>>> test_captain_hold_groups_share_helper_changed_selection
+ok - every captain-hold group is independently selectable and the shared helper selects all of them
+>>> test_changed_bin_reference_selects_per_script_not_per_family
+ok - a bin reference selects the referencing scripts, and consumers still select their curated families
+>>> test_changed_dependency_selection_and_unmapped_failure
+fm-test-run: no tests selected for changes vs HEAD (map is conservative; use --all for the complete suite)
+fm-test-run: no tests selected for changes vs HEAD (map is conservative; use --all for the complete suite)
+ok - changed selection covers dependents, fails closed for live unmapped source, and accepts retired unconsumed source
+>>> test_changed_fleet_snapshot_selects_only_its_exact_ledger_consumer
+ok - fleet snapshot selects its exact ledger consumers without widening snapshot siblings
+>>> test_changed_omp_composer_captures_select_their_consumers
+ok - changed omp captures select their exact consumers without admitting unrelated fixtures
+>>> test_changed_parallel_guard_counts_low_cpu_script_output_as_progress
+ok - the concurrent changed progress guard treats a low-CPU script's output as progress
+>>> test_changed_progress_guard_keeps_delayed_gate_skip_and_calibration_hygiene
+ok - the changed progress guard keeps a delayed gate skip a gate skip and out of calibration
+>>> test_changed_runner_surfaces_select_their_family
+ok - runner and its documentation surfaces select their curated family, not just their contract owners
+>>> test_changed_runs_unguarded_on_native_windows_bash
+ok - plain --changed runs unguarded on native Windows bash and stays guarded on POSIX
+>>> test_changed_selection_reaches_suites_through_sourced_helper
+ok - a path named only by a sourced or nested helper selects every suite that sources it
+>>> test_changed_shared_fixture_selects_its_readers
+ok - a changed shared test fixture selects its readers while an unread tests/ path still refuses
+>>> test_changed_spawn_selects_picker_without_broadening_siblings
+ok - spawn changes select picker coverage without broadening sibling commands
+>>> test_changed_status_owners_select_all_consuming_tests
+ok - all status, identity, and UTC owner-only changes select consuming families and exact additional consumers
+>>> test_changed_task_copy_lib_selects_retained_and_secondmate
+ok - a task-copy change selects retained-spawn and secondmate safety; spawn and wake changes keep their own families
+>>> test_changed_wake_classifier_selects_both_consumers
+ok - wake classifier changes select both consuming suites without broadening coverage
+>>> test_changed_watch_helpers_select_runnable_consumers
+ok - watch JavaScript helpers select runnable consumers and the loader regression is gated
+>>> test_empty_selection_emits_summary
+ok - empty changed selection emits deterministic text and JSON summaries
+>>> test_script_list_uses_bounded_automatic_concurrency
+ok - a plain script list defaults to bounded automatic concurrency without an automatic timeout
+>>> test_shell_line_ending_policy_selects_runner_contract
+ok - shell line-ending policy selects runner coverage
+>>> test_supervision_groups_share_coverage_and_changed_selection
+ok - both supervision groups retain family coverage and direct/transitive changed selection
+ok - both triage groups retain watcher coverage and direct/transitive changed selection
+>>> test_teardown_groups_share_helper_and_stay_selectable
+ok - every teardown group stays independently selectable, the shared and git lock helpers select its pr-forge family, and pr-forge keeps them
+>>> test_windows_posix_mode_emulation_does_not_fail_parallel_runs
+ok - Windows emulation exempts only synthetic POSIX modes
+/bin/bash $LAB/runsel.sh $T test_changed_file_selection_is_conservative        110.06s user 297.38s system 74% cpu 9:10.26 total

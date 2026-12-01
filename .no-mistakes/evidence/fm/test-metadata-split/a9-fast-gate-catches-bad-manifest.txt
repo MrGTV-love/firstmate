@@ -1,0 +1,35 @@
+Does the test the fast gate selects catch a bad manifest in the PR's own checkout? (disposable clones)
+
+### PR: same test listed in two family files (orca + standalone)
+fast-gate selection: tests/fm-test-manifests.test.sh tests/fm-ci-workflow.test.sh 
+$ bash tests/fm-test-manifests.test.sh -> exit=1
+not ok - the checked-out manifests must pass --check-coverage: fm-test-run: coverage guard: duplicate test entries across family manifests:
+fm-backend-orca.test.sh
+ok lines: 0
+
+### PR: family file deleted (orca.tests)
+fast-gate selection: tests/fm-test-manifests.test.sh tests/fm-ci-workflow.test.sh 
+$ bash tests/fm-test-manifests.test.sh -> exit=1
+not ok - the checked-out manifests must pass --check-coverage: fm-test-run: coverage guard: missing family manifest: /tmp/fm-a9b-lab.Q0fiHp/g/tests/manifests/families/orca.tests
+ok lines: 0
+
+### PR: parallel hint inflated by 900000 ms (breaks the 5% balance contract)
+fast-gate selection: tests/fm-test-manifests.test.sh tests/fm-ci-workflow.test.sh 
+$ bash tests/fm-test-manifests.test.sh -> exit=1
+not ok - the checked-out manifests must pass --check-coverage: fm-test-run: coverage guard: portable parallel lanes differ by 926570ms against a 3988788ms worst lane, more than 5%
+fm-test-run: rebalance the two portable parallel lanes over the current hints: docs/fm-test-portable-shards.md
+ok lines: 0
+
+### PR: parallel hint row removed (breaks hint completeness)
+fast-gate selection: tests/fm-test-manifests.test.sh tests/fm-ci-workflow.test.sh 
+$ bash tests/fm-test-manifests.test.sh -> exit=1
+not ok - the checked-out manifests must pass --check-coverage: fm-test-run: coverage guard: 1 portable parallel members have no portable-parallel hint, so the lanes are packed on a guess
+ok lines: 0
+
+### PR: duplicate lane/script hint row with a smaller duration
+existing row: portable-serial tests/fm-afk-contract.test.sh 12493   appended row: portable-serial tests/fm-afk-contract.test.sh 1
+fast-gate selection: tests/fm-test-manifests.test.sh tests/fm-ci-workflow.test.sh 
+$ bash tests/fm-test-manifests.test.sh -> exit=1
+not ok - the checked-out manifests must pass --check-coverage: duplicate portable-serial row for tests/fm-afk-contract.test.sh on line 629
+fm-test-run: coverage guard: malformed weight hints manifest: /tmp/fm-a9b-lab.Q0fiHp/g/tests/manifests/weight-hints.tsv
+ok lines: 0

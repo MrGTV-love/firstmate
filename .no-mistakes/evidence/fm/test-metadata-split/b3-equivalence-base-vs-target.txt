@@ -1,0 +1,23 @@
+Base 2569510e vs target 23511849e. Each side ran its own real bin/fm-test-run.sh under /bin/bash 3.2.
+Compared outputs: --list-families, --list-lanes, --list-concurrent-safe-families, --list --all, and for every family and every lane both --list and --list-scheduled (longest-hint-first order, which shows the hint values in use).
+files compared per side: 96
+files identical: 89
+
+Every differing line across all compared files:
+--- all.txt
+> tests/fm-test-manifests.test.sh
+--- family-pure-contract-unit.txt
+> tests/fm-test-manifests.test.sh
+--- lane-portable-family-parallel-7of8.txt
+> tests/fm-test-manifests.test.sh
+--- lane-portable-family-parallel.txt
+> tests/fm-test-manifests.test.sh
+--- sched-family-pure-contract-unit.txt
+> tests/fm-test-manifests.test.sh
+--- sched-lane-portable-family-parallel-7of8.txt
+> tests/fm-test-manifests.test.sh
+--- sched-lane-portable-family-parallel.txt
+> tests/fm-test-manifests.test.sh
+
+Distinct differing lines: > tests/fm-test-manifests.test.sh 
+Result: the only difference is the new test file tests/fm-test-manifests.test.sh, added by this change. No test moved family, lane, shard, or scheduled position.

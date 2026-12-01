@@ -1,0 +1,81 @@
+### Offline refresher against the real runner (disposable clone, /bin/bash 3.2)
+inputs: X=tests/fm-afk-pi-herdr-return-e2e.test.sh hint=1027 samples: +10, +50, +20 (all exit 0), 7777771 (serial lane recorded at jobs=3), 7777772 (PR changed-gate selection)
+        Y=tests/fm-agy-composer-live-e2e.test.sh hint=1036 samples: 9999999 with exit 1, "8888888" as a string
+        Z=tests/fm-agy-signals-live-e2e.test.sh hint=911 samples: 12 with gate_skip true, 0 with exit 0
+        Q=tests/fm-ask-user-authority.test.sh hint=1093 sample: hint-7 with exit 0 (a faster green sample)
+        P=tests/fm-backend-herdr.test.sh hint=106404 samples: +5 at jobs=3, 7777773 with no jobs, 7777774 at jobs=2
+        H=tests/fm-afk-inject-herdr-e2e.test.sh hint=59295 sample: +3 (real-herdr-gated lane);  F=tests/fm-backlog-handoff.test.sh hint=71664 sample: +4 (family-parallel at jobs=3)
+        extra hint row for a test that does not exist: tests/fm-deleted-zz.test.sh; one broken JSON file
+
+$ bin/fm-refresh-test-hints.sh --input-dir <artifacts>
+fm-refresh-test-hints: files=10 used=7 skipped=8 total=625 added=0 updated=5 pruned=1
+fm-refresh-test-hints: candidate_written=true
+FM_TEST_COVERAGE ok total=470 parallel=31 parallel_max_ms=3088793 parallel_imbalance_ms=26575 parallel_unhinted=0 parallel_jobs=3 parallel_effective_jobs=3 parallel_makespan_ms=1030519 parallel_budget_ms=1200000 family_parallel=187 family_parallel_shards=8 fam
+exit=0
+
+--- every changed row (before -> after):
+5c5
+< portable-parallel	tests/fm-backend-herdr.test.sh	106404
+---
+> portable-parallel	tests/fm-backend-herdr.test.sh	106409
+38c38
+< portable-serial	tests/fm-afk-pi-herdr-return-e2e.test.sh	1027
+---
+> portable-serial	tests/fm-afk-pi-herdr-return-e2e.test.sh	1077
+44c44
+< portable-serial	tests/fm-ask-user-authority.test.sh	1093
+---
+> portable-serial	tests/fm-ask-user-authority.test.sh	1086
+441c441
+< portable-family-parallel	tests/fm-backlog-handoff.test.sh	71664
+---
+> portable-family-parallel	tests/fm-backlog-handoff.test.sh	71668
+610c610
+< real-herdr	tests/fm-afk-inject-herdr-e2e.test.sh	59295
+---
+> real-herdr	tests/fm-afk-inject-herdr-e2e.test.sh	59298
+629d628
+< portable-serial	tests/fm-deleted-zz.test.sh	3000
+
+--- checks:
+PASS slowest green sample wins: portable-serial tests/fm-afk-pi-herdr-return-e2e.test.sh 1077
+PASS failed sample and non-integer sample are excluded, old hint kept: portable-serial tests/fm-agy-composer-live-e2e.test.sh 1036
+PASS gate-skipped and zero samples are excluded, old hint kept: portable-serial tests/fm-agy-signals-live-e2e.test.sh 911
+PASS a faster green sample replaces the old hint: portable-serial tests/fm-ask-user-authority.test.sh 1086
+PASS parallel sample at jobs=3 used; no-jobs and jobs=2 samples rejected: portable-parallel tests/fm-backend-herdr.test.sh 106409
+PASS real-herdr-gated lane maps to real-herdr: real-herdr tests/fm-afk-inject-herdr-e2e.test.sh 59298
+PASS family-parallel sample at jobs=3 used: portable-family-parallel tests/fm-backlog-handoff.test.sh 71668
+PASS deleted test pruned; no rejected sample leaked into the file
+rows before=626 after=625 changed-lines=11 (expect 5 changed pairs + 1 pruned = 11)
+PASS rows sorted by script inside the lane
+
+--- determinism: second run on its own output, then a run with the artifact folders renamed
+run2 exit=0 identical=yes
+run3 (fresh start, folders renamed) exit=0 identical=yes
+sha256: c34ddd9f7aa35778fb86039d17161977446130cea9fd4073d4c3c9781a3ec1b3
+
+--- removed options and bad calls (file must stay untouched)
+$ ... --input-dir <art> --hints-file /tmp/x.tsv -> exit=2: fm-refresh-test-hints: unknown argument: --hints-file
+$ ... --input-dir <art> --no-check-coverage -> exit=2: fm-refresh-test-hints: unknown argument: --no-check-coverage
+$ ... --input-dir <art> --no-prune -> exit=2: fm-refresh-test-hints: unknown argument: --no-prune
+$ ... --input-dir <art> --dry-run -> exit=2: fm-refresh-test-hints: unknown argument: --dry-run
+$ ... --input-dir <art> --branch main -> exit=2: fm-refresh-test-hints: unknown argument: --branch
+$ ... --input-dir <art> --runs 0 -> exit=2: fm-refresh-test-hints: --runs must be a positive integer
+$ ... --input-dir <art> --from-github --input-dir /tmp/fm-a9-lab.FMGoAs/r7-art -> exit=2: fm-refresh-test-hints: pass either --input-dir or --from-github, not both
+$ ... --input-dir <art>  -> exit=2: fm-refresh-test-hints: missing --input-dir <dir> or --from-github
+$ empty input dir -> exit=1: fm-refresh-test-hints: no usable successful timing records found under /tmp/fm-a9-lab.FMGoAs/r7-empty (files=0, used=0, skipped=0)
+candidate_written lines: 0
+$ missing input dir -> exit=2: fm-refresh-test-hints: input directory not found: /tmp/fm-a9-lab.FMGoAs/nope
+file untouched after all refusals: yes
+
+--- candidate that breaks the shard budget: red exit, candidate still written
+fm-refresh-test-hints: files=10 used=7 skipped=8 total=625 added=0 updated=1 pruned=0
+fm-refresh-test-hints: candidate_written=true
+fm-test-run: coverage guard: portable parallel lanes differ by 926570ms against a 3988788ms worst lane, more than 5%
+fm-test-run: rebalance the two portable parallel lanes over the current hints: docs/fm-test-portable-shards.md
+exit=1
+portable-parallel tests/fm-backend-herdr.test.sh 1006404
+
+--- duplicate lane/script row already in the file: refused before any write
+fm-refresh-test-hints: duplicate lane/script row in /tmp/fm-a9-lab.FMGoAs/r7/tests/manifests/weight-hints.tsv: 'portable-serial\ttests/fm-afk-pi-herdr-return-e2e.test.sh\t1'
+exit=1 untouched=yes

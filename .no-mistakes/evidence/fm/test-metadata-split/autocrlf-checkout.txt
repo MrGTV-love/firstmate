@@ -1,0 +1,8 @@
+Turn off this advice by setting config variable advice.detachedHead to false
+
+core.autocrlf=true
+CR bytes in tests/manifests: 0
+git check-attr eol: tests/manifests/weight-hints.tsv: eol: lf tests/manifests/families/afk.tests: eol: lf 
+check-coverage exit=0
+FM_TEST_COVERAGE ok total=470 parallel=31 parallel_max_ms=3088788 parallel_imbal
+control: CR bytes in README.md (no eol attr) = 276

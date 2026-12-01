@@ -1,0 +1,15 @@
+permissions={"contents"=>"read", "actions"=>"read"}
+triggers=["schedule", "workflow_dispatch"] cron=[{"cron"=>"15 7 * * *"}]
+step0: actions/checkout@v6 if=nil
+step1: Refresh weight hints from recent green main CI runs if=nil
+step2: Report weight-hint diff if=nil
+step3: Upload refreshed weight-hints artifact if=nil
+upload: uses=actions/upload-artifact@v4 with={"name"=>"fm-refreshed-weight-hints", "path"=>"${{ runner.temp }}/fm-hints", "if-no-files-found"=>"ignore"}
+any step runs git commit/push: false
+--- step1 (refresh) run locally as the workflow does
+fm-refresh-test-hints: source repo=MrGTV-love/firstmate branch=main runs=46650445240 46600433801 46576303563
+fm-refresh-test-hints: files=84 used=2376 skipped=369 total=645 added=20 updated=387 pruned=0 dry_run=0
+fm-test-run: coverage guard: portable serial shard 1 of 14 packs 1308786ms above the 1200000ms target and beyond its own largest script (1003148ms), so the excess is packing
+fm-test-run: refresh CI hints and rebalance or add shards; do not raise the job timeout: docs/fm-test-portable-shards.md
+step1 exit=1
+refresh-provenance.txt

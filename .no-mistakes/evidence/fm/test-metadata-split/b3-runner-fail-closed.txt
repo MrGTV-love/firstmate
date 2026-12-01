@@ -1,0 +1,165 @@
+### control: untouched manifests
+mutation: true
+FM_TEST_COVERAGE ok total=470 parallel=31 parallel_max_ms=3088788 parallel_imbalance_ms=26570 parallel_unhinted=0 parallel_jobs=3 parallel_effective_jobs=3 parallel_makespan_ms=1030514 parallel_budget_ms=1200000 family_parallel=187 family_parallel_shards=8 family_parallel_jobs=3 serial=233 serial_shards=14 serial_unhinted=6 serial_max_ms=1091357 serial_budget_ms=1200000 serial_indivisible_ms=10604
+exit=0 expected=0 -> AS-EXPECTED
+
+### missing weight-hints.tsv
+mutation: rm tests/manifests/weight-hints.tsv
+fm-test-run: coverage guard: missing weight hints manifest: <lab>/tgt/tests/manifests/weight-hints.tsv
+exit=1 expected=nz -> AS-EXPECTED
+
+### empty weight-hints.tsv
+mutation: : > tests/manifests/weight-hints.tsv
+fm-test-run: coverage guard: 233 of 233 portable serial scripts have no measured duration hint (max 15%)
+fm-test-run: refresh the hints from a green run's timing artifacts: docs/fm-test-portable-shards.md
+tests/fm-afk-contract.test.sh
+tests/fm-afk-inject-e2e.test.sh
+tests/fm-afk-pi-herdr-return-e2e.test.sh
+tests/fm-afk-return.test.sh
+tests/fm-agy-composer-live-e2e.test.sh
+tests/fm-agy-signals-live-e2e.test.sh
+exit=1 expected=nz -> AS-EXPECTED
+
+### two-column hint row
+mutation: printf 'portable-serial\ttests/fm-brief.test.sh\n' >> tests/manifests/weight-hints.tsv
+bad column count on line 629
+fm-test-run: coverage guard: malformed weight hints manifest: <lab>/tgt/tests/manifests/weight-hints.tsv
+exit=1 expected=nz -> AS-EXPECTED
+
+### four-column hint row
+mutation: printf 'portable-serial\ttests/fm-zz.test.sh\t10\t\n' >> tests/manifests/weight-hints.tsv
+bad column count on line 629
+fm-test-run: coverage guard: malformed weight hints manifest: <lab>/tgt/tests/manifests/weight-hints.tsv
+exit=1 expected=nz -> AS-EXPECTED
+
+### unknown lane
+mutation: printf 'portable-bogus\ttests/fm-brief.test.sh\t10\n' >> tests/manifests/weight-hints.tsv
+unknown lane portable-bogus on line 629
+fm-test-run: coverage guard: malformed weight hints manifest: <lab>/tgt/tests/manifests/weight-hints.tsv
+exit=1 expected=nz -> AS-EXPECTED
+
+### non-numeric duration
+mutation: printf 'portable-serial\ttests/fm-zz.test.sh\t12ms\n' >> tests/manifests/weight-hints.tsv
+invalid duration 12ms on line 629
+fm-test-run: coverage guard: malformed weight hints manifest: <lab>/tgt/tests/manifests/weight-hints.tsv
+exit=1 expected=nz -> AS-EXPECTED
+
+### zero duration
+mutation: printf 'portable-serial\ttests/fm-zz.test.sh\t0\n' >> tests/manifests/weight-hints.tsv
+invalid duration 0 on line 629
+fm-test-run: coverage guard: malformed weight hints manifest: <lab>/tgt/tests/manifests/weight-hints.tsv
+exit=1 expected=nz -> AS-EXPECTED
+
+### hint key with inner whitespace (round 9)
+mutation: printf 'portable-serial\ttests/fm-brief.test.sh other.test.sh\t10\n' >> tests/manifests/weight-hints.tsv
+invalid script tests/fm-brief.test.sh other.test.sh on line 629
+fm-test-run: coverage guard: malformed weight hints manifest: <lab>/tgt/tests/manifests/weight-hints.tsv
+exit=1 expected=nz -> AS-EXPECTED
+
+### hint key with trailing space
+mutation: printf 'portable-serial\ttests/fm-zz.test.sh \t10\n' >> tests/manifests/weight-hints.tsv
+invalid script tests/fm-zz.test.sh  on line 629
+fm-test-run: coverage guard: malformed weight hints manifest: <lab>/tgt/tests/manifests/weight-hints.tsv
+exit=1 expected=nz -> AS-EXPECTED
+
+### hint key not under tests/
+mutation: printf 'portable-serial\tfm-zz.test.sh\t10\n' >> tests/manifests/weight-hints.tsv
+invalid script fm-zz.test.sh on line 629
+fm-test-run: coverage guard: malformed weight hints manifest: <lab>/tgt/tests/manifests/weight-hints.tsv
+exit=1 expected=nz -> AS-EXPECTED
+
+### duplicate lane/script key
+mutation: awk -F'\t' '$1=="portable-parallel"{print $1"\t"$2"\t1"; exit}' tests/manifests/weight-hints.tsv >> tests/manifests/weight-hints.tsv
+duplicate portable-parallel row for tests/fm-arm-pretool-check.test.sh on line 629
+fm-test-run: coverage guard: malformed weight hints manifest: <lab>/tgt/tests/manifests/weight-hints.tsv
+exit=1 expected=nz -> AS-EXPECTED
+
+### CRLF line endings
+mutation: perl -pi -e 's/\n/\r\n/' tests/manifests/weight-hints.tsv
+invalid duration 88033 on line 4
+fm-test-run: coverage guard: malformed weight hints manifest: <lab>/tgt/tests/manifests/weight-hints.tsv
+exit=1 expected=nz -> AS-EXPECTED
+
+### all portable-parallel rows removed (round 9)
+mutation: grep -v '^portable-parallel	' tests/manifests/weight-hints.tsv > tests/manifests/weight-hints.tsv.n; mv tests/manifests/weight-hints.tsv.n tests/manifests/weight-hints.tsv
+fm-test-run: coverage guard: 31 portable parallel members have no portable-parallel hint, so the lanes are packed on a guess
+exit=1 expected=nz -> AS-EXPECTED
+
+### one parallel member unhinted (round 6)
+mutation: grep -v '^portable-parallel	tests/fm-arm-pretool-check.test.sh	' tests/manifests/weight-hints.tsv > tests/manifests/weight-hints.tsv.n; mv tests/manifests/weight-hints.tsv.n tests/manifests/weight-hints.tsv
+fm-test-run: coverage guard: 1 portable parallel members have no portable-parallel hint, so the lanes are packed on a guess
+exit=1 expected=nz -> AS-EXPECTED
+
+### parallel imbalance over 5% (round 6)
+mutation: awk -F'\t' -v OFS='\t' -v s='tests/fm-arm-pretool-check.test.sh' '$1=="portable-parallel"&&$2==s{$3=$3*20}1' tests/manifests/weight-hints.tsv > tests/manifests/weight-hints.tsv.n; mv tests/manifests/weight-hints.tsv.n tests/manifests/weight-hints.tsv
+fm-test-run: coverage guard: portable parallel lanes differ by 1699197ms against a 4761415ms worst lane, more than 5%
+fm-test-run: rebalance the two portable parallel lanes over the current hints: docs/fm-test-portable-shards.md
+exit=1 expected=nz -> AS-EXPECTED
+
+### unknown family manifest name
+mutation: echo fm-zz-only.test.sh > tests/manifests/families/not-a-family.tests
+fm-test-run: coverage guard: unknown family manifest: <lab>/tgt/tests/manifests/families/not-a-family.tests
+fm-test-run: coverage guard: family manifest names a missing test: fm-zz-only.test.sh
+exit=1 expected=nz -> AS-EXPECTED
+
+### family manifest deleted
+mutation: rm tests/manifests/families/orca.tests
+fm-test-run: coverage guard: missing family manifest: <lab>/tgt/tests/manifests/families/orca.tests
+exit=1 expected=nz -> AS-EXPECTED
+
+### duplicate basename across families
+mutation: head -1 tests/manifests/families/orca.tests | grep -v '^#' >> tests/manifests/families/zellij.tests; grep -v '^#' tests/manifests/families/orca.tests | head -1 >> tests/manifests/families/zellij.tests
+fm-test-run: coverage guard: duplicate test entries across family manifests:
+fm-backend-orca.test.sh
+exit=1 expected=nz -> AS-EXPECTED
+
+### family row written as tests/<name> path (round 9)
+mutation: printf 'tests/fm-backend-orca.test.sh\n' > tests/manifests/families/orca.tests
+<lab>/tgt/tests/manifests/families/orca.tests: tests/fm-backend-orca.test.sh
+fm-test-run: coverage guard: family manifest rows must each be exactly one test basename
+fm-test-run: coverage guard: family manifest names a missing test: tests/fm-backend-orca.test.sh
+exit=1 expected=nz -> AS-EXPECTED
+
+### two basenames on one family row (round 9)
+mutation: printf 'fm-zz-a.test.sh fm-zz-b.test.sh\n' >> tests/manifests/families/orca.tests
+<lab>/tgt/tests/manifests/families/orca.tests: fm-zz-a.test.sh fm-zz-b.test.sh
+fm-test-run: coverage guard: family manifest rows must each be exactly one test basename
+fm-test-run: coverage guard: family manifest names a missing test: fm-zz-a.test.sh
+exit=1 expected=nz -> AS-EXPECTED
+
+### family row is not a *.test.sh name
+mutation: echo lib.sh >> tests/manifests/families/orca.tests
+<lab>/tgt/tests/manifests/families/orca.tests: lib.sh
+fm-test-run: coverage guard: family manifest rows must each be exactly one test basename
+exit=1 expected=nz -> AS-EXPECTED
+
+### .paths rule with no tab (round 9)
+mutation: printf 'bin/zz*.sh orca\n' > tests/manifests/families/orca.paths
+fm-test-run: coverage guard: invalid path rule in <lab>/tgt/tests/manifests/families/orca.paths: bin/zz*.sh orca
+exit=1 expected=nz -> AS-EXPECTED
+
+### .paths rule with unresolved family target (round 9)
+mutation: printf 'bin/zz*.sh\torcaa\n' > tests/manifests/families/orca.paths
+fm-test-run: coverage guard: invalid path rule in <lab>/tgt/tests/manifests/families/orca.paths: bin/zz*.sh	orcaa
+exit=1 expected=nz -> AS-EXPECTED
+
+### .paths rule with script target that does not exist
+mutation: printf 'bin/zz*.sh\t__script__:fm-nope-zz.test.sh\n' > tests/manifests/families/orca.paths
+fm-test-run: coverage guard: invalid path rule in <lab>/tgt/tests/manifests/families/orca.paths: bin/zz*.sh	__script__:fm-nope-zz.test.sh
+exit=1 expected=nz -> AS-EXPECTED
+
+### .paths rule with helper target lib.sh
+mutation: printf 'bin/zz*.sh\t__script__:lib.sh\n' > tests/manifests/families/orca.paths
+fm-test-run: coverage guard: invalid path rule in <lab>/tgt/tests/manifests/families/orca.paths: bin/zz*.sh	__script__:lib.sh
+exit=1 expected=nz -> AS-EXPECTED
+
+### valid .paths rule (control)
+mutation: printf 'bin/zz*.sh\torca\n' > tests/manifests/families/orca.paths
+FM_TEST_COVERAGE ok total=470 parallel=31 parallel_max_ms=3088788 parallel_imbalance_ms=26570 parallel_unhinted=0 parallel_jobs=3 parallel_effective_jobs=3 parallel_makespan_ms=1030514 parallel_budget_ms=1200000 family_parallel=187 family_parallel_shards=8 family_parallel_jobs=3 serial=233 serial_shards=14 serial_unhinted=6 serial_max_ms=1091357 serial_budget_ms=1200000 serial_indivisible_ms=10604
+exit=0 expected=0 -> AS-EXPECTED
+
+### comment and blank lines in manifests (control)
+mutation: printf '# note\n\n' >> tests/manifests/families/orca.tests; printf '# note\n' >> tests/manifests/weight-hints.tsv
+FM_TEST_COVERAGE ok total=470 parallel=31 parallel_max_ms=3088788 parallel_imbalance_ms=26570 parallel_unhinted=0 parallel_jobs=3 parallel_effective_jobs=3 parallel_makespan_ms=1030514 parallel_budget_ms=1200000 family_parallel=187 family_parallel_shards=8 family_parallel_jobs=3 serial=233 serial_shards=14 serial_unhinted=6 serial_max_ms=1091357 serial_budget_ms=1200000 serial_indivisible_ms=10604
+exit=0 expected=0 -> AS-EXPECTED
+

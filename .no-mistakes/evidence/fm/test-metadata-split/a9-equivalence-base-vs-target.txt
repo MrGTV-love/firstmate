@@ -1,0 +1,114 @@
+DIFF: --list --all
+421a422
+> tests/fm-test-manifests.test.sh
+DIFF: --list-scheduled --all
+213a214
+> tests/fm-test-manifests.test.sh
+SAME (17 lines): --list-families
+SAME (31 lines): --list-lanes
+SAME (7 lines): --list-concurrent-safe-families
+SAME (32 lines): --list --proven-isolated
+DIFF: --list --family pure-contract-unit
+51a52
+> tests/fm-test-manifests.test.sh
+DIFF: --list-scheduled --family pure-contract-unit
+34a35
+> tests/fm-test-manifests.test.sh
+SAME (38 lines): --list --family watcher-wake-lock
+SAME (38 lines): --list-scheduled --family watcher-wake-lock
+SAME (20 lines): --list --family real-herdr-gated
+SAME (20 lines): --list-scheduled --family real-herdr-gated
+SAME (24 lines): --list --family secondmate
+SAME (24 lines): --list-scheduled --family secondmate
+SAME (14 lines): --list --family session-bootstrap
+SAME (14 lines): --list-scheduled --family session-bootstrap
+SAME (61 lines): --list --family live-harness-optin
+SAME (61 lines): --list-scheduled --family live-harness-optin
+SAME (40 lines): --list --family backend-dispatch
+SAME (40 lines): --list-scheduled --family backend-dispatch
+SAME (49 lines): --list --family pr-forge
+SAME (49 lines): --list-scheduled --family pr-forge
+SAME (7 lines): --list --family afk
+SAME (7 lines): --list-scheduled --family afk
+SAME (8 lines): --list --family snapshot-bearings
+SAME (8 lines): --list-scheduled --family snapshot-bearings
+SAME (3 lines): --list --family cmux
+SAME (3 lines): --list-scheduled --family cmux
+SAME (3 lines): --list --family zellij
+SAME (3 lines): --list-scheduled --family zellij
+SAME (2 lines): --list --family orca
+SAME (2 lines): --list-scheduled --family orca
+SAME (5 lines): --list --family real-treehouse
+SAME (5 lines): --list-scheduled --family real-treehouse
+SAME (36 lines): --list --family standalone
+SAME (36 lines): --list-scheduled --family standalone
+SAME (118 lines): --list --family unclassified
+SAME (118 lines): --list-scheduled --family unclassified
+SAME (13 lines): --list --lane portable-parallel-1
+SAME (13 lines): --list-scheduled --lane portable-parallel-1
+SAME (20 lines): --list --lane portable-parallel-2
+SAME (20 lines): --list-scheduled --lane portable-parallel-2
+DIFF: --list --lane portable-family-parallel
+151a152
+> tests/fm-test-manifests.test.sh
+DIFF: --list-scheduled --lane portable-family-parallel
+108a109
+> tests/fm-test-manifests.test.sh
+SAME (25 lines): --list --lane portable-family-parallel-1of8
+SAME (25 lines): --list-scheduled --lane portable-family-parallel-1of8
+SAME (21 lines): --list --lane portable-family-parallel-2of8
+SAME (21 lines): --list-scheduled --lane portable-family-parallel-2of8
+SAME (19 lines): --list --lane portable-family-parallel-3of8
+SAME (19 lines): --list-scheduled --lane portable-family-parallel-3of8
+SAME (20 lines): --list --lane portable-family-parallel-4of8
+SAME (20 lines): --list-scheduled --lane portable-family-parallel-4of8
+SAME (35 lines): --list --lane portable-family-parallel-5of8
+SAME (35 lines): --list-scheduled --lane portable-family-parallel-5of8
+SAME (24 lines): --list --lane portable-family-parallel-6of8
+SAME (24 lines): --list-scheduled --lane portable-family-parallel-6of8
+DIFF: --list --lane portable-family-parallel-7of8
+13a14
+> tests/fm-test-manifests.test.sh
+DIFF: --list-scheduled --lane portable-family-parallel-7of8
+13a14
+> tests/fm-test-manifests.test.sh
+SAME (14 lines): --list --lane portable-family-parallel-8of8
+SAME (14 lines): --list-scheduled --lane portable-family-parallel-8of8
+SAME (234 lines): --list --lane portable-serial
+SAME (234 lines): --list-scheduled --lane portable-serial
+SAME (12 lines): --list --lane portable-serial-1of14
+SAME (12 lines): --list-scheduled --lane portable-serial-1of14
+SAME (17 lines): --list --lane portable-serial-2of14
+SAME (17 lines): --list-scheduled --lane portable-serial-2of14
+SAME (18 lines): --list --lane portable-serial-3of14
+SAME (18 lines): --list-scheduled --lane portable-serial-3of14
+SAME (18 lines): --list --lane portable-serial-4of14
+SAME (18 lines): --list-scheduled --lane portable-serial-4of14
+SAME (17 lines): --list --lane portable-serial-5of14
+SAME (17 lines): --list-scheduled --lane portable-serial-5of14
+SAME (18 lines): --list --lane portable-serial-6of14
+SAME (18 lines): --list-scheduled --lane portable-serial-6of14
+SAME (17 lines): --list --lane portable-serial-7of14
+SAME (17 lines): --list-scheduled --lane portable-serial-7of14
+SAME (18 lines): --list --lane portable-serial-8of14
+SAME (18 lines): --list-scheduled --lane portable-serial-8of14
+SAME (19 lines): --list --lane portable-serial-9of14
+SAME (19 lines): --list-scheduled --lane portable-serial-9of14
+SAME (19 lines): --list --lane portable-serial-10of14
+SAME (19 lines): --list-scheduled --lane portable-serial-10of14
+SAME (18 lines): --list --lane portable-serial-11of14
+SAME (18 lines): --list-scheduled --lane portable-serial-11of14
+SAME (18 lines): --list --lane portable-serial-12of14
+SAME (18 lines): --list-scheduled --lane portable-serial-12of14
+SAME (19 lines): --list --lane portable-serial-13of14
+SAME (19 lines): --list-scheduled --lane portable-serial-13of14
+SAME (19 lines): --list --lane portable-serial-14of14
+SAME (19 lines): --list-scheduled --lane portable-serial-14of14
+SAME (20 lines): --list --lane real-herdr-gated
+SAME (20 lines): --list-scheduled --lane real-herdr-gated
+SAME (7 lines): --list --lane real-herdr-gated-1of3
+SAME (7 lines): --list-scheduled --lane real-herdr-gated-1of3
+SAME (7 lines): --list --lane real-herdr-gated-2of3
+SAME (7 lines): --list-scheduled --lane real-herdr-gated-2of3
+SAME (8 lines): --list --lane real-herdr-gated-3of3
+SAME (8 lines): --list-scheduled --lane real-herdr-gated-3of3

@@ -1,0 +1,37 @@
+ok - the concurrent changed progress guard treats a low-CPU script's output as progress
+   [test_changed_parallel_guard_counts_low_cpu_script_output_as_progress took 12s]
+ok - the changed progress guard keeps a delayed gate skip a gate skip and out of calibration
+   [test_changed_progress_guard_keeps_delayed_gate_skip_and_calibration_hygiene took 6s]
+ok - runner and its documentation surfaces select their curated family, not just their contract owners
+   [test_changed_runner_surfaces_select_their_family took 1s]
+ok - plain --changed runs unguarded on native Windows bash and stays guarded on POSIX
+   [test_changed_runs_unguarded_on_native_windows_bash took 6s]
+ok - a path named only by a sourced or nested helper selects every suite that sources it
+   [test_changed_selection_reaches_suites_through_sourced_helper took 2s]
+ok - a changed shared test fixture selects its readers while an unread tests/ path still refuses
+   [test_changed_shared_fixture_selects_its_readers took 3s]
+ok - spawn changes select picker coverage without broadening sibling commands
+   [test_changed_spawn_selects_picker_without_broadening_siblings took 9s]
+ok - all status, identity, and UTC owner-only changes select consuming families and exact additional consumers
+   [test_changed_status_owners_select_all_consuming_tests took 372s]
+ok - a task-copy change selects retained-spawn and secondmate safety; spawn and wake changes keep their own families
+   [test_changed_task_copy_lib_selects_retained_and_secondmate took 5s]
+ok - wake classifier changes select both consuming suites without broadening coverage
+   [test_changed_wake_classifier_selects_both_consumers took 1s]
+ok - watch JavaScript helpers select runnable consumers and the loader regression is gated
+   [test_changed_watch_helpers_select_runnable_consumers took 8s]
+ok - empty changed selection emits deterministic text and JSON summaries
+   [test_empty_selection_emits_summary took 2s]
+ok - a plain script list defaults to bounded automatic concurrency without an automatic timeout
+   [test_script_list_uses_bounded_automatic_concurrency took 9s]
+ok - shell line-ending policy selects runner coverage
+   [test_shell_line_ending_policy_selects_runner_contract took 1s]
+ok - both supervision groups retain family coverage and direct/transitive changed selection
+ok - both triage groups retain watcher coverage and direct/transitive changed selection
+   [test_supervision_groups_share_coverage_and_changed_selection took 4s]
+ok - every teardown group stays independently selectable, the shared and git lock helpers select its pr-forge family, and pr-forge keeps them
+   [test_teardown_groups_share_helper_and_stay_selectable took 6s]
+ok - Windows emulation exempts only synthetic POSIX modes
+   [test_windows_posix_mode_emulation_does_not_fail_parallel_runs took 3s]
+subset done
+exit=0 elapsed=452s

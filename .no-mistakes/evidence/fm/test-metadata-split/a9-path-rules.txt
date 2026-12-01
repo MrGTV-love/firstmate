@@ -1,0 +1,108 @@
+### A1 baseline: new unmapped bin file, no rule
+changed file: bin/zz-newthing.sh
+orca.paths rule: (none)
+exit=2 selected=0
+fm-test-run: no changed-test mapping for source path: bin/zz-newthing.sh
+
+### A2 rule glob -> family
+changed file: bin/zz-newthing.sh
+orca.paths rule: bin/zz-new*.sh	orca 
+exit=0 selected=1
+tests/fm-backend-orca.test.sh
+
+### A3 rule glob -> one script
+changed file: bin/zz-newthing.sh
+orca.paths rule: bin/zz-new*.sh	__script__:fm-duration.test.sh 
+exit=0 selected=1
+tests/fm-duration.test.sh
+
+### A4 two rules for one path -> both targets
+changed file: bin/zz-newthing.sh
+orca.paths rule: bin/zz-new*.sh	zellij bin/zz-newthing.sh	__script__:fm-duration.test.sh 
+exit=0 selected=3
+tests/fm-backend-zellij-smoke.test.sh
+tests/fm-backend-zellij.test.sh
+tests/fm-duration.test.sh
+
+### A5 rule that does not match the path leaves the baseline
+changed file: bin/zz-newthing.sh
+orca.paths rule: bin/other*.sh	orca 
+exit=2 selected=0
+fm-test-run: no changed-test mapping for source path: bin/zz-newthing.sh
+
+### B1 baseline: bin/fm-brief.sh has a curated mapping inside the runner
+changed file: bin/fm-brief.sh
+orca.paths rule: (none)
+exit=0 selected=61
+tests/fm-agy-harness.test.sh
+tests/fm-arm-pretool-check.test.sh
+tests/fm-ask-user-authority.test.sh
+tests/fm-bearings-board.test.sh
+tests/fm-brief.test.sh
+tests/fm-calm-claude-mod.test.sh
+tests/fm-calm-pi-extension.test.sh
+tests/fm-captain-hold-archive.test.sh
+
+### B2 curated mapping stays in charge: a rule for a curated path changes nothing (rules sit before DYNAMIC fallbacks only)
+changed file: bin/fm-brief.sh
+orca.paths rule: bin/fm-brief.sh	__script__:fm-duration.test.sh 
+exit=0 selected=61
+tests/fm-agy-harness.test.sh
+tests/fm-arm-pretool-check.test.sh
+tests/fm-ask-user-authority.test.sh
+tests/fm-bearings-board.test.sh
+tests/fm-brief.test.sh
+tests/fm-calm-claude-mod.test.sh
+tests/fm-calm-pi-extension.test.sh
+tests/fm-captain-hold-archive.test.sh
+
+### C1 adversarial: misspelled family target
+changed file: bin/zz-newthing.sh
+orca.paths rule: bin/zz-new*.sh	orcaa 
+exit=2 selected=0
+fm-test-run: unresolved path rule target 'orcaa' in /tmp/fm-a9-lab.FMGoAs/p5/tests/manifests/families/orca.paths
+fm-test-run: no changed-test mapping for source path: bin/zz-newthing.sh
+
+### C2 adversarial: script target that does not exist
+changed file: bin/zz-newthing.sh
+orca.paths rule: bin/zz-new*.sh	__script__:fm-nope-zz.test.sh 
+exit=2 selected=0
+fm-test-run: unresolved path rule target '__script__:fm-nope-zz.test.sh' in /tmp/fm-a9-lab.FMGoAs/p5/tests/manifests/families/orca.paths
+fm-test-run: no changed-test mapping for source path: bin/zz-newthing.sh
+
+### C3 adversarial: script target is a helper, not a test (lib.sh)
+changed file: bin/zz-newthing.sh
+orca.paths rule: bin/zz-new*.sh	__script__:lib.sh 
+exit=2 selected=0
+fm-test-run: unresolved path rule target '__script__:lib.sh' in /tmp/fm-a9-lab.FMGoAs/p5/tests/manifests/families/orca.paths
+fm-test-run: no changed-test mapping for source path: bin/zz-newthing.sh
+
+### C4 a bad rule on a curated path is never read, so the curated selection stays
+changed file: bin/fm-brief.sh
+orca.paths rule: bin/fm-brief.sh	orcaa 
+exit=0 selected=61
+tests/fm-agy-harness.test.sh
+tests/fm-arm-pretool-check.test.sh
+tests/fm-ask-user-authority.test.sh
+tests/fm-bearings-board.test.sh
+tests/fm-brief.test.sh
+tests/fm-calm-claude-mod.test.sh
+tests/fm-calm-pi-extension.test.sh
+tests/fm-captain-hold-archive.test.sh
+
+### C5 adversarial: rule with no tab is ignored
+changed file: bin/zz-newthing.sh
+orca.paths rule: bin/zz-new*.sh orca 
+exit=2 selected=0
+fm-test-run: no changed-test mapping for source path: bin/zz-newthing.sh
+
+warning: in the working copy of 'tests/manifests/families/orca.paths', CRLF will be replaced by LF the next time Git touches it
+warning: in the working copy of 'tests/manifests/families/orca.paths', CRLF will be replaced by LF the next time Git touches it
+### C6 adversarial: CRLF rule written raw (bypasses checkout normalisation)
+changed file: bin/zz-newthing.sh
+orca.paths rule: bin/zz-new*.sh	orca^M 
+exit=2 selected=0
+fm-test-run: unresolved path rule target 'orca
+' in /tmp/fm-a9-lab.FMGoAs/p5/tests/manifests/families/orca.paths
+fm-test-run: no changed-test mapping for source path: bin/zz-newthing.sh
+

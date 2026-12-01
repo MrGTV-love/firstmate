@@ -1,0 +1,10 @@
+### Wall time, best of 3, /bin/bash 3.2, same machine (ms). base=2569510 (tables in the engine), target=a9fe3e6 (manifests loaded at start)
+command                                                        base   target
+--list --all                                                   1970     1426
+--list-families                                                  65       85
+--list --family pure-contract-unit                             2761     2819
+--list-scheduled --lane portable-serial                        2131     2315
+--list --lane portable-family-parallel-3of8                     956      885
+--changed --base HEAD^1 --list                                 2813     2813
+--modeled-lane-ms --changed --base HEAD^1                      3165     2534
+--check-coverage                                              25953    25078

@@ -1,0 +1,8 @@
+--- workflow step 1 with HINT_RUNS=1, run locally (exit captured without a pipe)
+fm-refresh-test-hints: source repo=MrGTV-love/firstmate branch=main runs=46650445240
+fm-refresh-test-hints: files=28 used=796 skipped=123 total=645 added=20 updated=387 pruned=0 dry_run=0
+fm-test-run: coverage guard: portable parallel shard models a 1406306ms makespan packed into 3 bins, above the 1200000ms budget
+fm-test-run: move the heaviest member to the lighter lane, split the lane, or refresh the hints from CI measurements; a higher --jobs does not change the model: docs/fm-test-portable-shards.md
+step1 exit=1
+GitHub skips steps 2-3 (no if: always()) after a failed step 1; files present in RUNNER_TEMP/fm-hints at that point:
+refresh-provenance.txt

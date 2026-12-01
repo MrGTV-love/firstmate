@@ -1,0 +1,8 @@
+ok - the concurrent changed progress guard treats a low-CPU script's output as progress
+ok - Windows emulation exempts only synthetic POSIX modes
+ok - plain --changed runs unguarded on native Windows bash and stays guarded on POSIX
+ok - a plain script list defaults to bounded automatic concurrency without an automatic timeout
+ok - family proofs run concurrently only within separate family phases
+ok - empty changed selection emits deterministic text and JSON summaries
+ok - family, all, changed, and script selections ignore parallel hints
+rc=0

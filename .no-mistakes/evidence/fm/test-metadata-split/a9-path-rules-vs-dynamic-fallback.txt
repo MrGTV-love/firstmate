@@ -1,0 +1,59 @@
+Setup in every case: bin/zz-newthing.sh is named by tests/zz-ref.test.sh; misc/zz-data.txt is named by tests/zz-data.test.sh. Neither path has a curated mapping, so both use the dynamic reference scan.
+
+### D1 baseline: dynamic fallback selects the test that names the bin file
+changed file: bin/zz-newthing.sh
+orca.paths rule: (none)
+exit=0 selected=1
+tests/zz-ref.test.sh
+
+### D2 rule -> script wins over the dynamic fallback (bin/ arm)
+changed file: bin/zz-newthing.sh
+orca.paths rule: bin/zz-new*.sh	__script__:fm-duration.test.sh 
+exit=0 selected=1
+tests/fm-duration.test.sh
+
+### D3 rule -> family wins over the dynamic fallback (bin/ arm)
+changed file: bin/zz-newthing.sh
+orca.paths rule: bin/zz-new*.sh	orca 
+exit=0 selected=1
+tests/fm-backend-orca.test.sh
+
+### D4 adversarial: bad family target on a path that has a dynamic fallback
+changed file: bin/zz-newthing.sh
+orca.paths rule: bin/zz-new*.sh	orcaa 
+exit=2 selected=0
+fm-test-run: unresolved path rule target 'orcaa' in /tmp/fm-a9-lab.FMGoAs/p5/tests/manifests/families/orca.paths
+fm-test-run: no changed-test mapping for source path: bin/zz-newthing.sh
+
+### D5 adversarial: helper target (lib.sh) on a path that has a dynamic fallback
+changed file: bin/zz-newthing.sh
+orca.paths rule: bin/zz-new*.sh	__script__:lib.sh 
+exit=2 selected=0
+fm-test-run: unresolved path rule target '__script__:lib.sh' in /tmp/fm-a9-lab.FMGoAs/p5/tests/manifests/families/orca.paths
+fm-test-run: no changed-test mapping for source path: bin/zz-newthing.sh
+
+### D6 baseline: non-bin path, dynamic fallback
+changed file: misc/zz-data.txt
+orca.paths rule: (none)
+exit=0 selected=119
+tests/fm-api-key-guard-lib.test.sh
+tests/fm-backlog-read-bound.test.sh
+tests/fm-captain-hold-boundary.test.sh
+tests/fm-captain-hold-delay.test.sh
+tests/fm-captain-hold-owner.test.sh
+tests/fm-ci-workflow.test.sh
+
+### D7 rule -> family wins over the dynamic fallback (generic arm)
+changed file: misc/zz-data.txt
+orca.paths rule: misc/*	zellij 
+exit=0 selected=2
+tests/fm-backend-zellij-smoke.test.sh
+tests/fm-backend-zellij.test.sh
+
+### D8 adversarial: missing script target on the generic arm
+changed file: misc/zz-data.txt
+orca.paths rule: misc/*	__script__:fm-nope-zz.test.sh 
+exit=2 selected=0
+fm-test-run: unresolved path rule target '__script__:fm-nope-zz.test.sh' in /tmp/fm-a9-lab.FMGoAs/p5/tests/manifests/families/orca.paths
+fm-test-run: no changed-test mapping for source path: misc/zz-data.txt
+

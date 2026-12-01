@@ -1,0 +1,92 @@
+Replay of the real step bodies of .github/workflows/refresh-test-hints.yml, parsed with a YAML parser. ${{ github.repository }} is replaced by MrGTV-love/firstmate. Steps run under /bin/bash 3.2 in a disposable git repo. GitHub access is read-only (gh run list, gh run download).
+workflow model:
+   0 actions/checkout@v6 | if: None | uses: actions/checkout@v6
+   1 Refresh weight hints from recent green main CI runs | if: None | uses: None
+   2 Report weight-hint diff | if: (success() || failure()) && steps.refresh.outcome != 'skipped' | uses: None
+   3 Upload refreshed weight-hints artifact | if: (success() || failure()) && steps.refresh.outcome != 'skipped' | uses: actions/upload-artifact@v4
+   permissions: {'contents': 'read', 'actions': 'read'}
+   triggers: ['schedule', 'workflow_dispatch']
+
+==================================================================
+### CASE: A1 failure before any candidate: HINT_RUNS=0
+--- step 'Refresh weight hints from recent green main CI runs' (HINT_RUNS=0)
+fm-refresh-test-hints: --runs must be a positive integer
+refresh step exit=2 -> outcome=failure (job is RED)
+--- step 'Report weight-hint diff' (if: (success() || failure()) && outcome != skipped -> runs)
+refresh failed before writing a candidate; uploading provenance only
+diff step exit=0
+--- folder the upload step would send:
+         72 refresh-provenance.txt
+--- refresh-provenance.txt tail:
+   fm-refresh-test-hints: --runs must be a positive integer
+   refresh_exit=2
+commits made by the steps: 0 (HEAD d12922e -> d12922e); files changed in tree: 
+
+==================================================================
+### CASE: A2 failure before any candidate: artifact download fails (gh replaced by a stand-in that lists one run and fails the download)
+--- step 'Refresh weight hints from recent green main CI runs' (HINT_RUNS=3)
+simulated: artifact download failed
+fm-refresh-test-hints: failed to download timing artifacts for run 111
+refresh step exit=2 -> outcome=failure (job is RED)
+--- step 'Report weight-hint diff' (if: (success() || failure()) && outcome != skipped -> runs)
+refresh failed before writing a candidate; uploading provenance only
+diff step exit=0
+--- folder the upload step would send:
+        122 refresh-provenance.txt
+--- refresh-provenance.txt tail:
+   simulated: artifact download failed
+   fm-refresh-test-hints: failed to download timing artifacts for run 111
+   refresh_exit=2
+commits made by the steps: 0 (HEAD d12922e -> d12922e); files changed in tree: 
+
+==================================================================
+### CASE: B real main data, 3 green runs
+--- step 'Refresh weight hints from recent green main CI runs' (HINT_RUNS=3)
+fm-refresh-test-hints: source repo=MrGTV-love/firstmate branch=main runs=46650445240 46600433801 46576303563
+fm-refresh-test-hints: files=84 used=2376 skipped=369 total=645 added=20 updated=387 pruned=0
+fm-refresh-test-hints: candidate_written=true
+fm-test-run: coverage guard: portable serial shard 1 of 14 packs 1308786ms above the 1200000ms target and beyond its own largest script (1003148ms), so the excess is packing
+fm-test-run: refresh CI hints and rebalance or add shards; do not raise the job timeout: docs/fm-test-portable-shards.md
+refresh step exit=1 -> outcome=failure (job is RED)
+--- step 'Report weight-hint diff' (if: (success() || failure()) && outcome != skipped -> runs)
+ tests/manifests/weight-hints.tsv | 794 ++++++++++++++++++++-------------------
+ 1 file changed, 407 insertions(+), 387 deletions(-)
+diff step exit=0
+--- folder the upload step would send:
+        559 refresh-provenance.txt
+      62743 weight-hints.patch
+      39450 weight-hints.tsv
+     102752 total
+--- refresh-provenance.txt tail:
+   fm-test-run: coverage guard: portable serial shard 1 of 14 packs 1308786ms above the 1200000ms target and beyond its own largest script (1003148ms), so the excess is packing
+   fm-test-run: refresh CI hints and rebalance or add shards; do not raise the job timeout: docs/fm-test-portable-shards.md
+   refresh_exit=1
+candidate tsv equals working-tree hints: yes
+patch lines: 1006
+commits made by the steps: 0 (HEAD d12922e -> d12922e); files changed in tree:  M tests/manifests/weight-hints.tsv 
+
+>>> now commit that candidate in the disposable repo, so the next refresh gives an identical file
+==================================================================
+### CASE: C candidate written and identical to the checked-out file (same real data again)
+--- step 'Refresh weight hints from recent green main CI runs' (HINT_RUNS=3)
+fm-refresh-test-hints: source repo=MrGTV-love/firstmate branch=main runs=46650445240 46600433801 46576303563
+fm-refresh-test-hints: files=84 used=2376 skipped=369 total=645 added=0 updated=0 pruned=0
+fm-refresh-test-hints: candidate_written=true
+fm-test-run: coverage guard: portable serial shard 1 of 14 packs 1308786ms above the 1200000ms target and beyond its own largest script (1003148ms), so the excess is packing
+fm-test-run: refresh CI hints and rebalance or add shards; do not raise the job timeout: docs/fm-test-portable-shards.md
+refresh step exit=1 -> outcome=failure (job is RED)
+--- step 'Report weight-hint diff' (if: (success() || failure()) && outcome != skipped -> runs)
+diff step exit=0
+--- folder the upload step would send:
+        556 refresh-provenance.txt
+          0 weight-hints.patch
+      39450 weight-hints.tsv
+      40006 total
+--- refresh-provenance.txt tail:
+   fm-test-run: coverage guard: portable serial shard 1 of 14 packs 1308786ms above the 1200000ms target and beyond its own largest script (1003148ms), so the excess is packing
+   fm-test-run: refresh CI hints and rebalance or add shards; do not raise the job timeout: docs/fm-test-portable-shards.md
+   refresh_exit=1
+candidate tsv equals working-tree hints: yes
+patch lines: 0
+commits made by the steps: 0 (HEAD 8ee4740 -> 8ee4740); files changed in tree: 
+

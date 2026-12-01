@@ -1,0 +1,7 @@
+ok - external manifests fail closed on missing, malformed, duplicate, and unknown-family entries
+ok - per-family .paths and weight-hints.tsv drive --changed selection without touching bin/fm-test-run.sh
+ok - bin/fm-refresh-test-hints.sh takes max green samples, excludes failures and gate skips, reads only lane selections, prunes deleted tests, and checks coverage
+ok - bin/fm-refresh-test-hints.sh --from-github reports provenance and requires usable timings from every selected run
+ok - family manifest lookup keeps distinct basenames distinct
+ok - test manifests are pinned to LF line endings
+rc=0

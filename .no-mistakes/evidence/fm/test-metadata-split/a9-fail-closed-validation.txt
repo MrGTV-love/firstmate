@@ -1,0 +1,108 @@
+### control: untouched copy
+mutation: true
+FM_TEST_COVERAGE ok total=470 parallel=31 parallel_max_ms=3088788 parallel_imbalance_ms=26570 parallel_unhinted=0 parallel_jobs=3 parallel_effective_jobs=3 parallel_makespan_ms=1030514 parallel_budget_ms=1200000 family_parallel=187 family_parallel_shards=8 family_parallel_jobs=3 serial=233 serial_shards=14 serial_unhinted=6 serial_max_ms=1091357 serial_budget_ms=1200000 serial_indivisible_ms=10604
+exit=0
+
+### missing weight-hints.tsv
+mutation: rm tests/manifests/weight-hints.tsv
+fm-test-run: coverage guard: missing weight hints manifest: /tmp/fm-a9-lab.FMGoAs/mut/tests/manifests/weight-hints.tsv
+exit=1
+
+### malformed row (two columns)
+mutation: printf 'portable-serial	fm-brief.test.sh
+' >> tests/manifests/weight-hints.tsv
+bad column count on line 629
+fm-test-run: coverage guard: malformed weight hints manifest: /tmp/fm-a9-lab.FMGoAs/mut/tests/manifests/weight-hints.tsv
+exit=1
+
+### unknown lane name in TSV
+mutation: printf 'portable-bogus	fm-brief.test.sh	10
+' >> tests/manifests/weight-hints.tsv
+unknown lane portable-bogus on line 629
+fm-test-run: coverage guard: malformed weight hints manifest: /tmp/fm-a9-lab.FMGoAs/mut/tests/manifests/weight-hints.tsv
+exit=1
+
+### CRLF line endings in TSV
+mutation: perl -pi -e 's/
+/
+/' tests/manifests/weight-hints.tsv
+invalid duration 88033
+ on line 4
+fm-test-run: coverage guard: malformed weight hints manifest: /tmp/fm-a9-lab.FMGoAs/mut/tests/manifests/weight-hints.tsv
+exit=1
+
+### duplicate lane/script key with smaller duration
+mutation: awk 'NR>1 && !/^#/ && NF==3{print $1"	"$2"	1"; exit}' tests/manifests/weight-hints.tsv >> tests/manifests/weight-hints.tsv
+duplicate portable-parallel row for tests/fm-arm-pretool-check.test.sh on line 629
+fm-test-run: coverage guard: malformed weight hints manifest: /tmp/fm-a9-lab.FMGoAs/mut/tests/manifests/weight-hints.tsv
+exit=1
+
+### unknown family manifest name
+mutation: echo fm-brief.test.sh > tests/manifests/families/not-a-family.tests
+fm-test-run: coverage guard: unknown family manifest: /tmp/fm-a9-lab.FMGoAs/mut/tests/manifests/families/not-a-family.tests
+fm-test-run: coverage guard: duplicate test entries across family manifests:
+fm-brief.test.sh
+exit=1
+
+### one of the 15 family files deleted (orca.tests)
+mutation: rm tests/manifests/families/orca.tests
+fm-test-run: coverage guard: missing family manifest: /tmp/fm-a9-lab.FMGoAs/mut/tests/manifests/families/orca.tests
+exit=1
+
+### family entry is not a *.test.sh basename  [OBSERVATION ONLY: not in the required refusal list; a bad .paths target is refused at --changed time, see a9-path-rules.txt]
+mutation: echo lib.sh >> tests/manifests/families/orca.tests
+FM_TEST_COVERAGE ok total=470 parallel=31 parallel_max_ms=3088788 parallel_imbalance_ms=26570 parallel_unhinted=0 parallel_jobs=3 parallel_effective_jobs=3 parallel_makespan_ms=1030514 parallel_budget_ms=1200000 family_parallel=187 family_parallel_shards=8 family_parallel_jobs=3 serial=233 serial_shards=14 serial_unhinted=6 serial_max_ms=1091357 serial_budget_ms=1200000 serial_indivisible_ms=10604
+exit=0
+
+### family entry names a test that does not exist  [OBSERVATION ONLY: not in the required refusal list; a bad .paths target is refused at --changed time, see a9-path-rules.txt]
+mutation: echo fm-nope-zz.test.sh >> tests/manifests/families/orca.tests
+FM_TEST_COVERAGE ok total=470 parallel=31 parallel_max_ms=3088788 parallel_imbalance_ms=26570 parallel_unhinted=0 parallel_jobs=3 parallel_effective_jobs=3 parallel_makespan_ms=1030514 parallel_budget_ms=1200000 family_parallel=187 family_parallel_shards=8 family_parallel_jobs=3 serial=233 serial_shards=14 serial_unhinted=6 serial_max_ms=1091357 serial_budget_ms=1200000 serial_indivisible_ms=10604
+exit=0
+
+### parallel hint removed (hint-completeness contract)
+mutation: awk -F'	' '$1=="portable-parallel" && !d {d=1; next} {print}' tests/manifests/weight-hints.tsv > w.tmp && mv w.tmp tests/manifests/weight-hints.tsv
+fm-test-run: coverage guard: 1 portable parallel members have no portable-parallel hint, so the lanes are packed on a guess
+exit=1
+
+### parallel hint inflated (5% balance contract)
+mutation: awk -F'	' 'BEGIN{OFS="	"} $1=="portable-parallel" && !d {d=1; $3=$3+900000} {print}' tests/manifests/weight-hints.tsv > w.tmp && mv w.tmp tests/manifests/weight-hints.tsv
+fm-test-run: coverage guard: portable parallel lanes differ by 926570ms against a 3988788ms worst lane, more than 5%
+fm-test-run: rebalance the two portable parallel lanes over the current hints: docs/fm-test-portable-shards.md
+exit=1
+
+### unknown .paths target family  [OBSERVATION ONLY: not in the required refusal list; a bad .paths target is refused at --changed time, see a9-path-rules.txt]
+mutation: printf 'bin/fm-brief.sh	not-a-family
+' > tests/manifests/families/orca.paths
+FM_TEST_COVERAGE ok total=470 parallel=31 parallel_max_ms=3088788 parallel_imbalance_ms=26570 parallel_unhinted=0 parallel_jobs=3 parallel_effective_jobs=3 parallel_makespan_ms=1030514 parallel_budget_ms=1200000 family_parallel=187 family_parallel_shards=8 family_parallel_jobs=3 serial=233 serial_shards=14 serial_unhinted=6 serial_max_ms=1091357 serial_budget_ms=1200000 serial_indivisible_ms=10604
+exit=0
+
+### duplicate basename across two family files
+mutation: echo fm-backend-orca.test.sh >> tests/manifests/families/standalone.tests
+fm-test-run: coverage guard: duplicate test entries across family manifests:
+fm-backend-orca.test.sh
+exit=1
+
+### malformed row (non-numeric duration on an existing row)
+mutation: awk -F'\t' 'BEGIN{OFS="\t"} $1=="portable-serial" && !d {d=1; $3="abc"} {print}' tests/manifests/weight-hints.tsv > w.tmp && mv w.tmp tests/manifests/weight-hints.tsv
+invalid duration abc on line 36
+fm-test-run: coverage guard: malformed weight hints manifest: /tmp/fm-a9b-lab.Q0fiHp/mut/tests/manifests/weight-hints.tsv
+exit=1
+
+### zero duration on an existing row
+mutation: awk -F'\t' 'BEGIN{OFS="\t"} $1=="portable-serial" && !d {d=1; $3=0} {print}' tests/manifests/weight-hints.tsv > w.tmp && mv w.tmp tests/manifests/weight-hints.tsv
+invalid duration 0 on line 36
+fm-test-run: coverage guard: malformed weight hints manifest: /tmp/fm-a9b-lab.Q0fiHp/mut/tests/manifests/weight-hints.tsv
+exit=1
+
+### script column without the tests/ prefix
+mutation: printf 'portable-serial\tfm-brief.test.sh\t10\n' >> tests/manifests/weight-hints.tsv
+invalid script fm-brief.test.sh on line 629
+fm-test-run: coverage guard: malformed weight hints manifest: /tmp/fm-a9b-lab.Q0fiHp/mut/tests/manifests/weight-hints.tsv
+exit=1
+
+### empty weight-hints.tsv (refused by the unhinted-share guard, not by the format validator)
+mutation: : > tests/manifests/weight-hints.tsv
+fm-test-run: coverage guard: 233 of 233 portable serial scripts have no measured duration hint (max 15%)
+fm-test-run: refresh the hints from a green run's timing artifacts: docs/fm-test-portable-shards.md
+exit=1
+

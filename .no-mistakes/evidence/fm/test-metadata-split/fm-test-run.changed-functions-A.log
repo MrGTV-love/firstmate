@@ -1,0 +1,39 @@
+>>> test_changed_progress_guard_gives_slow_watcher_suites_headroom
+ok - the automatic --changed progress guard lets a slow suite that keeps producing output finish
+>>> test_changed_uses_bounded_automatic_concurrency
+ok - changed defaults to bounded automatic scheduling with serial override
+>>> test_each_script_runs_under_a_process_budget
+ok - each script runs under a per-tree process budget
+>>> test_family_proofs_run_in_separate_concurrent_phases
+ok - family proofs run concurrently only within separate family phases
+>>> test_fm_lint_groups_partition_one_inventory
+ok - the fm-lint groups are a duplicate-free cover, each case registered by the file that defines it
+>>> test_jobs_admits_a_concurrent_safe_family
+ok - --jobs admits and schedules a family with a recorded concurrent proof
+>>> test_jobs_parallel_scheduler_and_failure_propagation
+ok - jobs scheduler runs proven scripts; failure propagates; non-proven refused
+>>> test_list_scheduled_non_lane_selections_use_serial_weights
+ok - family, all, changed, and script selections ignore parallel hints
+>>> test_max_wall_ms_is_a_result_not_advice
+ok - --max-wall-ms fails an over-budget run and refuses a malformed budget
+>>> test_per_script_timeout_bounds_a_hang
+ok - --per-script-timeout-secs turns a hung script into a bounded failure
+>>> test_portable_parallel_run_order_matches_list_scheduled
+ok - portable parallel lanes start their scripts in the order the makespan model packs
+>>> test_portable_serial_packing_budget_boundary
+ok - serial packing accepts a lone script above the target, accepts a packed shard at it, and refuses one a millisecond above
+>>> test_unmapped_new_test_never_inherits_family_concurrency
+ok - an unclassified new test stays serial while the proven residual family runs concurrently
+>>> test_task_marker_refuses_the_primary_checkout
+ok - a task marker refuses execution in the primary checkout and leaves worktrees and inspection alone
+>>> test_coverage_guard_passes_with_extra_scripts
+ok - coverage guard passes with five extra scripts and no script in two shards
+>>> test_coverage_guard_still_refuses_a_true_duplicate
+ok - coverage guard still refuses a script that sits in two shards
+>>> test_portable_parallel_lanes_run_bounded_and_concurrently
+ok - portable parallel lanes are bounded by a modeled makespan packed into the effective bin count
+>>> test_serial_shard_generation_failure_is_not_a_partial_success
+ok - serial shard generation failures refuse rather than publish partial coverage
+>>> test_serial_shard_guard_holds_at_every_lane_size
+ok - serial shards stay a disjoint cover of the serial lane with 5, 6, and 20 extra scripts
+/bin/bash $LAB/runsel.sh $T  test_changed_uses_bounded_automatic_concurrency   101.27s user 261.99s system 84% cpu 7:12.40 total

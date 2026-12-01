@@ -1,0 +1,8 @@
+$ bin/fm-test-size-guard.sh
+FM_TEST_SIZE_GUARD ok total=470 max_lines=1000 grandfathered=112
+wc -l tests/fm-test-run.test.sh: base=3551 target=3552
+$ bin/fm-doc-audience-check.sh
+fm-doc-audience-check: ok surfaces=159 local_links=1864
+size-guard exit=0
+doc-audience exit=0
+doc headings (anchors) identical base vs target

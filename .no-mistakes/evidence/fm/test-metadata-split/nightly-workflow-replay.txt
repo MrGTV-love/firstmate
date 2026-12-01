@@ -1,0 +1,20 @@
+## local replay of .github/workflows/refresh-test-hints.yml step 1 (Refresh) in a disposable checkout
+fm-refresh-test-hints: source repo=MrGTV-love/firstmate branch=main runs=46650445240 46600433801 46576303563
+fm-refresh-test-hints: files=84 used=2376 skipped=369 total=645 added=20 updated=387 pruned=0 dry_run=0
+fm-test-run: coverage guard: portable serial shard 1 of 14 packs 1308786ms above the 1200000ms target and beyond its own largest script (1003148ms), so the excess is packing
+fm-test-run: refresh CI hints and rebalance or add shards; do not raise the job timeout: docs/fm-test-portable-shards.md
+step1 exit=1
+## step 2 (Report diff) — on GitHub this step and the upload step are skipped when step 1 fails (no if: always()); replayed here anyway to show what it would produce
+ tests/manifests/weight-hints.tsv | 794 ++++++++++++++++++++-------------------
+ 1 file changed, 407 insertions(+), 387 deletions(-)
+step2 exit=0
+## files staged for upload in RUNNER_TEMP/fm-hints:
+refresh-provenance.txt
+weight-hints.patch
+weight-hints.tsv
+## provenance file:
+fm-refresh-test-hints: source repo=MrGTV-love/firstmate branch=main runs=46650445240 46600433801 46576303563
+fm-refresh-test-hints: files=84 used=2376 skipped=369 total=645 added=20 updated=387 pruned=0 dry_run=0
+## git state after replay (no commits made):
+       1
+ M tests/manifests/weight-hints.tsv

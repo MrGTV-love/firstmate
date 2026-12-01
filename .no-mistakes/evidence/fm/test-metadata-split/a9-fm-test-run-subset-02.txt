@@ -1,0 +1,28 @@
+ok - --jobs admits and schedules a family with a recorded concurrent proof
+   [test_jobs_admits_a_concurrent_safe_family took 1s]
+ok - an unclassified new test stays serial while the proven residual family runs concurrently
+   [test_unmapped_new_test_never_inherits_family_concurrency took 1s]
+ok - --per-script-timeout-secs turns a hung script into a bounded failure
+   [test_per_script_timeout_bounds_a_hang took 3s]
+ok - each script runs under a per-tree process budget
+   [test_each_script_runs_under_a_process_budget took 1s]
+ok - the automatic --changed progress guard lets a slow suite that keeps producing output finish
+   [test_changed_progress_guard_gives_slow_watcher_suites_headroom took 5s]
+ok - --max-wall-ms fails an over-budget run and refuses a malformed budget
+   [test_max_wall_ms_is_a_result_not_advice took 3s]
+ok - jobs scheduler runs proven scripts; failure propagates; non-proven refused
+   [test_jobs_parallel_scheduler_and_failure_propagation took 2s]
+ok - every captain-hold group is independently selectable and the shared helper selects all of them
+   [test_captain_hold_groups_share_helper_changed_selection took 2s]
+ok - a bin reference selects the referencing scripts, and consumers still select their curated families
+   [test_changed_bin_reference_selects_per_script_not_per_family took 0s]
+fm-test-run: no tests selected for changes vs HEAD (map is conservative; use --all for the complete suite)
+fm-test-run: no tests selected for changes vs HEAD (map is conservative; use --all for the complete suite)
+ok - changed selection covers dependents, fails closed for live unmapped source, and accepts retired unconsumed source
+   [test_changed_dependency_selection_and_unmapped_failure took 19s]
+ok - fleet snapshot selects its exact ledger consumers without widening snapshot siblings
+   [test_changed_fleet_snapshot_selects_only_its_exact_ledger_consumer took 4s]
+ok - changed omp captures select their exact consumers without admitting unrelated fixtures
+   [test_changed_omp_composer_captures_select_their_consumers took 1s]
+subset done
+exit=0 elapsed=45s

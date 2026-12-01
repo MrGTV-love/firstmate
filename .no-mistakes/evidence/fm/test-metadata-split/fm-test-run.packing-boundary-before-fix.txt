@@ -1,0 +1,5 @@
+not ok - packing refusal did not name the shard's own largest script (missing: 'packs 1400000ms above the 1200000ms target and beyond its own largest script (700000ms)')
+--- output ---
+invalid duration 0 on line 36
+fm-test-run: coverage guard: malformed weight hints manifest: /Users/charlesabrooker/tmp/fm-test-run-packing-boundary.kQoES2/repo/tests/manifests/weight-hints.tsv
+before-fix rc=1

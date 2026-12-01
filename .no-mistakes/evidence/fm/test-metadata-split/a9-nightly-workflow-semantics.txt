@@ -1,0 +1,11 @@
+### .github/workflows/refresh-test-hints.yml parsed with a YAML parser (semantic model, not a text search)
+triggers: {'schedule': [{'cron': '15 7 * * *'}], 'workflow_dispatch': {'inputs': {'runs': {'description': 'Number of recent green main CI runs to aggregate', 'required': False, 'default': '3', 'type': 'string'}}}}
+permissions: {'contents': 'read', 'actions': 'read'}
+job: refresh-hints | job permissions: None | timeout-minutes: 15
+  step: actions/checkout@v6 | uses: actions/checkout@v6 | if: None
+  step: Refresh weight hints from recent green main CI runs | uses: None | if: None
+     write commands in run body: none
+  step: Report weight-hint diff | uses: None | if: (success() || failure()) && steps.refresh.outcome != 'skipped'
+     write commands in run body: none
+  step: Upload refreshed weight-hints artifact | uses: actions/upload-artifact@v4 | if: (success() || failure()) && steps.refresh.outcome != 'skipped'
+write permissions granted: none

@@ -1,0 +1,65 @@
+Replay of the real 'Compute PR gate scope' step body from .github/workflows/ci.yml (parsed out with a YAML parser) in a disposable clone, under /bin/bash 3.2.
+
+### PR: edit one hint in weight-hints.tsv (+1 ms)
+files in PR: tests/manifests/weight-hints.tsv 
+pr-plan: run_full=false run_herdr=false run_macos=false changed_count=2 modeled_lane_ms=67533 reason=changed-gate
+step exit=0
+GITHUB_OUTPUT: run_full=false run_herdr=false run_macos=false 
+changed-gate selection: tests/fm-test-manifests.test.sh tests/fm-ci-workflow.test.sh 
+
+### PR: add a comment line to families/standalone.tests
+files in PR: tests/manifests/families/standalone.tests 
+pr-plan: run_full=false run_herdr=false run_macos=false changed_count=2 modeled_lane_ms=67533 reason=changed-gate
+step exit=0
+GITHUB_OUTPUT: run_full=false run_herdr=false run_macos=false 
+changed-gate selection: tests/fm-test-manifests.test.sh tests/fm-ci-workflow.test.sh 
+
+### PR: add families/orca.paths
+files in PR: tests/manifests/families/orca.paths 
+pr-plan: run_full=false run_herdr=false run_macos=false changed_count=2 modeled_lane_ms=67533 reason=changed-gate
+step exit=0
+GITHUB_OUTPUT: run_full=false run_herdr=false run_macos=false 
+changed-gate selection: tests/fm-test-manifests.test.sh tests/fm-ci-workflow.test.sh 
+
+### PR: new test + its family line (the normal new-test PR)
+files in PR: tests/manifests/families/pure-contract-unit.tests tests/zz-new.test.sh 
+pr-plan: run_full=false run_herdr=false run_macos=true changed_count=3 modeled_lane_ms=67533 reason=changed-gate
+step exit=0
+GITHUB_OUTPUT: run_full=false run_herdr=false run_macos=true 
+changed-gate selection: tests/fm-test-manifests.test.sh tests/fm-ci-workflow.test.sh tests/zz-new.test.sh 
+
+### PR: all three manifest kinds together
+files in PR: tests/manifests/families/orca.paths tests/manifests/families/orca.tests tests/manifests/weight-hints.tsv 
+pr-plan: run_full=false run_herdr=false run_macos=false changed_count=2 modeled_lane_ms=67533 reason=changed-gate
+step exit=0
+GITHUB_OUTPUT: run_full=false run_herdr=false run_macos=false 
+changed-gate selection: tests/fm-test-manifests.test.sh tests/fm-ci-workflow.test.sh 
+
+### PR: engine edit: bin/fm-test-run.sh (comment line)
+files in PR: bin/fm-test-run.sh 
+pr-plan: run_full=true run_herdr=false run_macos=true changed_count=62 modeled_lane_ms=0 reason=core-infra:bin/fm-test-run.sh
+step exit=0
+GITHUB_OUTPUT: run_full=true run_herdr=false run_macos=true 
+changed-gate selection: tests/fm-agy-harness.test.sh tests/fm-arm-pretool-check.test.sh tests/fm-ask-user-authority.test.sh tests/fm-bearings-board.test.sh tests/fm-brief.test.sh tests/fm-calm-claude-mod.test.sh 
+
+### PR: engine edit + hint edit together
+files in PR: bin/fm-test-run.sh tests/manifests/families/orca.tests 
+pr-plan: run_full=true run_herdr=false run_macos=true changed_count=63 modeled_lane_ms=0 reason=core-infra:bin/fm-test-run.sh
+step exit=0
+GITHUB_OUTPUT: run_full=true run_herdr=false run_macos=true 
+changed-gate selection: tests/fm-agy-harness.test.sh tests/fm-arm-pretool-check.test.sh tests/fm-ask-user-authority.test.sh tests/fm-bearings-board.test.sh tests/fm-brief.test.sh tests/fm-calm-claude-mod.test.sh 
+
+### PR: refresher edit: bin/fm-refresh-test-hints.sh (comment line)
+files in PR: bin/fm-refresh-test-hints.sh 
+pr-plan: run_full=false run_herdr=false run_macos=true changed_count=1 modeled_lane_ms=45000 reason=changed-gate
+step exit=0
+GITHUB_OUTPUT: run_full=false run_herdr=false run_macos=true 
+changed-gate selection: tests/fm-test-manifests.test.sh 
+
+### PR: nightly workflow edit: .github/workflows/refresh-test-hints.yml
+files in PR: .github/workflows/refresh-test-hints.yml 
+pr-plan: run_full=false run_herdr=false run_macos=false changed_count=1 modeled_lane_ms=45000 reason=changed-gate
+step exit=0
+GITHUB_OUTPUT: run_full=false run_herdr=false run_macos=false 
+changed-gate selection: tests/fm-test-manifests.test.sh 
+

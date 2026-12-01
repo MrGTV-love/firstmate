@@ -1,0 +1,18 @@
+## PR: new test + 1 line in pure-contract-unit.tests (family-parallel family)  (changed: tests/fm-lab-newpr.test.sh tests/manifests/families/pure-contract-unit.tests )
+   weight-hints.tsv touched: 0
+   --check-coverage exit=0 :: FM_TEST_COVERAGE ok total=471 parallel=31 parallel_max_ms=3088788 parallel_imbalance_ms=26570 parallel_unhinted=0 parallel_jobs=3 parallel_effective_j 
+   --list --changed: tests/fm-lab-newpr.test.sh tests/fm-test-manifests.test.sh tests/fm-ci-workflow.test.sh 
+   new test family: pure-contract-unit 
+   pr-plan: run_full=false run_herdr=false run_macos=true changed_count=3 modeled_lane_ms=67533 reason=changed-gate
+## PR: new test + 1 line in afk.tests (serial family)  (changed: tests/fm-lab-newpr.test.sh tests/manifests/families/afk.tests )
+   weight-hints.tsv touched: 0
+   --check-coverage exit=0 :: FM_TEST_COVERAGE ok total=471 parallel=31 parallel_max_ms=3088788 parallel_imbalance_ms=26570 parallel_unhinted=0 parallel_jobs=3 parallel_effective_j 
+   --list --changed: tests/fm-lab-newpr.test.sh tests/fm-test-manifests.test.sh tests/fm-ci-workflow.test.sh 
+   new test family: afk 
+   pr-plan: run_full=false run_herdr=false run_macos=true changed_count=3 modeled_lane_ms=112533 reason=changed-gate
+## PR: new test, no manifest line (unclassified)  (changed: tests/fm-lab-newpr.test.sh )
+   weight-hints.tsv touched: 0
+   --check-coverage exit=0 :: FM_TEST_COVERAGE ok total=471 parallel=31 parallel_max_ms=3088788 parallel_imbalance_ms=26570 parallel_unhinted=0 parallel_jobs=3 parallel_effective_j 
+   --list --changed: tests/fm-lab-newpr.test.sh 
+   new test family: unclassified 
+   pr-plan: run_full=false run_herdr=false run_macos=true changed_count=1 modeled_lane_ms=45000 reason=changed-gate

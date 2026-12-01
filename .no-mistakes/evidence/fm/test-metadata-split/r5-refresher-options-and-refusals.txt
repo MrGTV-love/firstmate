@@ -1,0 +1,25 @@
+$ bin/fm-refresh-test-hints.sh --input-dir /tmp/fm-r5-lab.ZXA6zS/timings --dry-run
+fm-refresh-test-hints: unknown argument: --dry-run
+exit=2
+$ bin/fm-refresh-test-hints.sh --from-github --branch feature
+fm-refresh-test-hints: unknown argument: --branch
+exit=2
+$ bin/fm-refresh-test-hints.sh --input-dir /tmp/fm-r5-lab.ZXA6zS/timings --hints-file /tmp/x.tsv
+fm-refresh-test-hints: unknown argument: --hints-file
+exit=2
+$ bin/fm-refresh-test-hints.sh --input-dir /tmp/fm-r5-lab.ZXA6zS/timings --no-check-coverage
+fm-refresh-test-hints: unknown argument: --no-check-coverage
+exit=2
+$ bin/fm-refresh-test-hints.sh --input-dir /tmp/fm-r5-lab.ZXA6zS/timings --no-prune
+fm-refresh-test-hints: unknown argument: --no-prune
+exit=2
+weight-hints.tsv unchanged after rejected options: yes; /tmp/x.tsv created: no
+
+### ADVERSARIAL: refresher on a hints file with a duplicate lane/script row
+fm-refresh-test-hints: duplicate lane/script row in /tmp/fm-r5-lab.ZXA6zS/repo/tests/manifests/weight-hints.tsv: 'portable-serial\ttests/fm-afk-contract.test.sh\t1'
+exit=1
+
+### ADVERSARIAL: only unusable records (failed + jobs-mismatch) -> refuses, file untouched
+fm-refresh-test-hints: no usable successful timing records found under /tmp/fm-r5-lab.ZXA6zS/bad (files=1, used=0, skipped=1)
+exit=1
+unchanged: yes

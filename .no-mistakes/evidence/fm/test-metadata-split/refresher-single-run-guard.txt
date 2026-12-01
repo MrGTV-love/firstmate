@@ -1,0 +1,12 @@
+## Refresher on ONE green run (46650445240) instead of three, without --dry-run, disposable copy
+fm-refresh-test-hints: files=28 used=796 skipped=123 total=645 added=20 updated=387 pruned=0 dry_run=0
+fm-test-run: coverage guard: portable parallel shard models a 1406306ms makespan packed into 3 bins, above the 1200000ms budget
+exit=1
+## Refresher on ONE green run (46600433801) instead of three, without --dry-run, disposable copy
+fm-refresh-test-hints: files=28 used=792 skipped=123 total=645 added=20 updated=385 pruned=0 dry_run=0
+fm-test-run: coverage guard: portable parallel shard models a 1570214ms makespan packed into 3 bins, above the 1200000ms budget
+exit=1
+## Refresher on ONE green run (46576303563) instead of three, without --dry-run, disposable copy
+fm-refresh-test-hints: files=28 used=788 skipped=123 total=643 added=18 updated=385 pruned=0 dry_run=0
+fm-test-run: coverage guard: portable parallel shard models a 1425441ms makespan packed into 3 bins, above the 1200000ms budget
+exit=1

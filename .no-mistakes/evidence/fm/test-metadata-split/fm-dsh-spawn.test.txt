@@ -1,0 +1,9 @@
+ok - fm-harness: dsh detects by anchored name or script argv, including nested native startup; its marker needs real dsh ancestry
+ok - modern CLI: finite 17-link chains work, cycles and observer-relative argv stay out
+ok - session lock: modern DSH is the nearest host and cannot own its outer Claude lock
+ok - session lock: a live TUI keeps its pre-recognition immediate launcher lock; sibling and non-immediate launchers stay foreign
+ok - session lock and process classification: dsh is anchored, decoys stay out
+ok - fm_backend_tmux_agent_state: dsh is alive by name and by script argv, an unrelated node is not
+ok - fm_busy_classify: dsh follows the launch's own durable session log
+tests/fm-dsh-spawn-helpers.sh: line 65: /Users/charlesabrooker/tmp/fm-dsh-spawn.pmQczb/fake-dsh.pids: No such file or directory
+tests/fm-dsh-spawn-helpers.sh: line 70: /Users/charlesabrooker/tmp/fm-dsh-spawn.pmQczb/fake-dsh.pids: No such file or directory

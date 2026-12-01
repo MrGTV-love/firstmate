@@ -1,0 +1,13 @@
+### fresh clone with core.autocrlf=true
+control, a file with no LF pin has CR after checkout: README.md CR lines=276
+manifest CR lines: weight-hints.tsv=0 orca.tests=0 orca.paths=0
+tests/manifests/weight-hints.tsv: eol: lf
+tests/manifests/families/orca.tests: eol: lf
+tests/manifests/families/orca.paths: eol: lf
+$ fm-test-run.sh --check-coverage
+FM_TEST_COVERAGE ok total=470 parallel=31 parallel_max_ms=3088788 parallel_imbalance_ms=26570 parallel_unhinted=0 parall
+exit=0
+warning: in the working copy of 'misc/a.txt', LF will be replaced by CRLF the next time Git touches it
+$ fm-test-run.sh --changed --base HEAD^1 --list   (misc/a.txt changed; rule misc/* -> orca)
+tests/fm-backend-orca.test.sh
+exit=0

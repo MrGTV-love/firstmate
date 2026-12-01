@@ -1,0 +1,89 @@
+Replay of the real step bodies of .github/workflows/refresh-test-hints.yml (parsed out with a YAML parser; ${{ github.repository }} replaced by MrGTV-love/firstmate) in a disposable clone. 'bash' on PATH is /bin/bash 3.2. GitHub access is read-only (gh run list, gh run download).
+==================================================================
+### CASE: A1 failure before any candidate: invalid runs input (HINT_RUNS=0)
+HEAD before: 975be61  dirty: 0
+--- step 'Refresh weight hints from recent green main CI runs' (HINT_RUNS=0, bash=GNU bash, version 3.2.57(1)-release (arm)
+fm-refresh-test-hints: --runs must be a positive integer
+refresh step exit=2 -> outcome=failure
+--- step 'Report weight-hint diff' (its if: is true for outcome success or failure)
+refresh failed before writing a candidate; uploading provenance only
+diff step exit=0
+--- folder the upload step would send (/tmp/fm-a9-lab.FMGoAs/rt-a1/fm-hints):
+         72 refresh-provenance.txt
+--- refresh-provenance.txt:
+   fm-refresh-test-hints: --runs must be a positive integer
+   refresh_exit=2
+commits made by the steps: 1 total in clone (HEAD=975be61); files changed in tree: 
+
+==================================================================
+### CASE: A2 failure before any candidate: gh CLI not on PATH
+HEAD before: 975be61  dirty: 0
+--- step 'Refresh weight hints from recent green main CI runs' (HINT_RUNS=3, bash=GNU bash, version 3.2.57(1)-release (arm)
+fm-refresh-test-hints: --from-github requires gh CLI
+refresh step exit=2 -> outcome=failure
+--- step 'Report weight-hint diff' (its if: is true for outcome success or failure)
+refresh failed before writing a candidate; uploading provenance only
+diff step exit=0
+--- folder the upload step would send (/tmp/fm-a9-lab.FMGoAs/rt-a2/fm-hints):
+         68 refresh-provenance.txt
+--- refresh-provenance.txt:
+   fm-refresh-test-hints: --from-github requires gh CLI
+   refresh_exit=2
+commits made by the steps: 1 total in clone (HEAD=975be61); files changed in tree: 
+
+==================================================================
+### CASE: B real main data, 3 green runs
+HEAD before: 975be61  dirty: 0
+--- step 'Refresh weight hints from recent green main CI runs' (HINT_RUNS=3, bash=GNU bash, version 3.2.57(1)-release (arm)
+fm-refresh-test-hints: source repo=MrGTV-love/firstmate branch=main runs=46650445240 46600433801 46576303563
+fm-refresh-test-hints: files=84 used=2376 skipped=369 total=645 added=20 updated=387 pruned=0
+fm-refresh-test-hints: candidate_written=true
+fm-test-run: coverage guard: portable serial shard 1 of 14 packs 1308786ms above the 1200000ms target and beyond its own largest script (1003148ms), so the excess is packing
+fm-test-run: refresh CI hints and rebalance or add shards; do not raise the job timeout: docs/fm-test-portable-shards.md
+refresh step exit=1 -> outcome=failure
+--- step 'Report weight-hint diff' (its if: is true for outcome success or failure)
+ tests/manifests/weight-hints.tsv | 794 ++++++++++++++++++++-------------------
+ 1 file changed, 407 insertions(+), 387 deletions(-)
+diff step exit=0
+--- folder the upload step would send (/tmp/fm-a9-lab.FMGoAs/rt-b/fm-hints):
+        559 refresh-provenance.txt
+      62743 weight-hints.patch
+      39450 weight-hints.tsv
+     102752 total
+--- refresh-provenance.txt:
+   fm-refresh-test-hints: source repo=MrGTV-love/firstmate branch=main runs=46650445240 46600433801 46576303563
+   fm-refresh-test-hints: files=84 used=2376 skipped=369 total=645 added=20 updated=387 pruned=0
+   fm-refresh-test-hints: candidate_written=true
+   fm-test-run: coverage guard: portable serial shard 1 of 14 packs 1308786ms above the 1200000ms target and beyond its own largest script (1003148ms), so the excess is packing
+   fm-test-run: refresh CI hints and rebalance or add shards; do not raise the job timeout: docs/fm-test-portable-shards.md
+   refresh_exit=1
+packaged tsv equals working-tree candidate: yes; patch lines: 1006; candidate differs from HEAD: yes
+commits made by the steps: 1 total in clone (HEAD=975be61); files changed in tree:  M tests/manifests/weight-hints.tsv 
+
+==================================================================
+### CASE: C candidate identical to the checked-out file (the candidate from B is now committed in the lab clone)
+HEAD before: 5e58b15  dirty: 0
+--- step 'Refresh weight hints from recent green main CI runs' (HINT_RUNS=3, bash=GNU bash, version 3.2.57(1)-release (arm)
+fm-refresh-test-hints: source repo=MrGTV-love/firstmate branch=main runs=46650445240 46600433801 46576303563
+fm-refresh-test-hints: files=84 used=2376 skipped=369 total=645 added=0 updated=0 pruned=0
+fm-refresh-test-hints: candidate_written=true
+fm-test-run: coverage guard: portable serial shard 1 of 14 packs 1308786ms above the 1200000ms target and beyond its own largest script (1003148ms), so the excess is packing
+fm-test-run: refresh CI hints and rebalance or add shards; do not raise the job timeout: docs/fm-test-portable-shards.md
+refresh step exit=1 -> outcome=failure
+--- step 'Report weight-hint diff' (its if: is true for outcome success or failure)
+diff step exit=0
+--- folder the upload step would send (/tmp/fm-a9-lab.FMGoAs/rt-c/fm-hints):
+        556 refresh-provenance.txt
+          0 weight-hints.patch
+      39450 weight-hints.tsv
+      40006 total
+--- refresh-provenance.txt:
+   fm-refresh-test-hints: source repo=MrGTV-love/firstmate branch=main runs=46650445240 46600433801 46576303563
+   fm-refresh-test-hints: files=84 used=2376 skipped=369 total=645 added=0 updated=0 pruned=0
+   fm-refresh-test-hints: candidate_written=true
+   fm-test-run: coverage guard: portable serial shard 1 of 14 packs 1308786ms above the 1200000ms target and beyond its own largest script (1003148ms), so the excess is packing
+   fm-test-run: refresh CI hints and rebalance or add shards; do not raise the job timeout: docs/fm-test-portable-shards.md
+   refresh_exit=1
+packaged tsv equals working-tree candidate: yes; patch lines: 0; candidate differs from HEAD: no
+commits made by the steps: 2 total in clone (HEAD=5e58b15); files changed in tree: 
+

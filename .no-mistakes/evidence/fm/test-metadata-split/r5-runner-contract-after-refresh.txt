@@ -1,0 +1,11 @@
+### Runner contract tests from tests/fm-test-run.test.sh, run against the REFRESHED hints (tmux-submit-busy 14700 now ahead of review-diff in portable-parallel-2)
+portable-parallel	tests/fm-review-diff.test.sh	14100
+portable-parallel	tests/fm-tmux-submit-busy.test.sh	14700
+ok - portable shard union, disjointness, and coverage guard hold
+ok - portable parallel lanes start their scripts in the order the makespan model packs
+ok - proven-isolated scheduling ignores parallel hints
+ok - family, all, changed, and script selections ignore parallel hints
+lab-subset done
+
+### Control: the PREVIOUS (pre-fix, commit 0f7d364f9) version of test_portable_shard_union_and_coverage_guard against the same refreshed hints
+not ok - portable-parallel-2 membership must be stored longest-measured-first

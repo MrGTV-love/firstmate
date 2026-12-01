@@ -1,0 +1,24 @@
+### $ bin/fm-doc-audience-check.sh
+fm-doc-audience-check: ok surfaces=159 local_links=1871
+exit=0
+
+### $ bin/fm-test-size-guard.sh
+FM_TEST_SIZE_GUARD ok total=470 max_lines=1000 grandfathered=112
+exit=0
+tests/fm-test-run.test.sh lines: base=3551 target=3552
+tests/fm-test-manifests.test.sh lines: 446
+
+### docs/fm-test-portable-shards.md headings, base vs target
+headings base=18 target=18
+headings removed from base (must be none): 
+headings added: 
+doc lines: base=568 target=574
+
+### data moved out of the engine
+bin/fm-test-run.sh lines: base=4510 target=3902
+family .tests files: 15   .paths files: 0
+hint rows per lane:  172 portable-family-parallel   32 portable-parallel  402 portable-serial   19 real-herdr 
+
+### startup cost, 5 runs each of: /bin/bash bin/fm-test-run.sh --list --all  (seconds, wall)
+base: 1.54 1.52 1.45 1.44 1.51
+tgt: 1.50 1.49 1.50 1.44 1.47

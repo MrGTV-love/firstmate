@@ -1,0 +1,8 @@
+Selected cases of the real tests/fm-test-run.test.sh at 23511849e, batch two. Same method as batch one.
+ok - coverage guard passes with five extra scripts and no script in two shards
+   [test_coverage_guard_passes_with_extra_scripts took 45s]
+ok - serial shards stay a disjoint cover of the serial lane with 5, 6, and 20 extra scripts
+   [test_serial_shard_guard_holds_at_every_lane_size took 108s]
+ok - changed-file selection stays conservative (never silent full suite)
+   [test_changed_file_selection_is_conservative took 8s]
+subset exit=0

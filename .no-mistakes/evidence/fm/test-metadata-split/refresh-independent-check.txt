@@ -1,0 +1,6 @@
+independent: lane files=81 measured keys=407 gate_skipped_records=186 failed_records=0
+measured keys where refreshed value != independent slowest green sample: 0 []
+unmeasured prior hints kept unchanged: 238 of 238; wrongly changed: []
+rows not explained by a measurement or prior hint: 0
+gate-skip only example: ('portable-serial', 'tests/fm-jev-guard-claude-live-e2e.test.sh') skip_ms=391 prior_hint=1075 refreshed=1075
+refreshed rows sorted (lane,script): True

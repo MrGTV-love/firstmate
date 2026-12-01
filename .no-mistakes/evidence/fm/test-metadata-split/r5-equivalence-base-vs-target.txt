@@ -1,0 +1,19 @@
+DIFF  --list --all
+421a422
+> tests/fm-test-manifests.test.sh
+DIFF  --list --family pure-contract-unit
+51a52
+> tests/fm-test-manifests.test.sh
+DIFF  --list --lane portable-family-parallel
+151a152
+> tests/fm-test-manifests.test.sh
+DIFF  --list-scheduled --lane portable-family-parallel
+108a109
+> tests/fm-test-manifests.test.sh
+DIFF  --list --lane portable-family-parallel-7of8
+13a14
+> tests/fm-test-manifests.test.sh
+DIFF  --list-scheduled --lane portable-family-parallel-7of8
+13a14
+> tests/fm-test-manifests.test.sh
+listings identical: 73  differing: 6

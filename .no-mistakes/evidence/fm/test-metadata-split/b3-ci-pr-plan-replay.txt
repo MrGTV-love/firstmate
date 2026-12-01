@@ -1,0 +1,82 @@
+Replay of the real 'Compute PR gate scope' step body from .github/workflows/ci.yml (parsed with a YAML parser), in a disposable git repo, under /bin/bash 3.2.
+
+### PR: edit one hint in weight-hints.tsv (+1 ms)
+files in PR: tests/manifests/weight-hints.tsv 
+pr-plan: run_full=false run_herdr=false run_macos=false changed_count=2 modeled_lane_ms=67533 reason=changed-gate
+step exit=0  GITHUB_OUTPUT: run_full=false run_herdr=false run_macos=false 
+changed-gate selection: tests/fm-test-manifests.test.sh tests/fm-ci-workflow.test.sh 
+expected run_full=false -> AS-EXPECTED
+
+### PR: add a comment line to families/standalone.tests
+files in PR: tests/manifests/families/standalone.tests 
+pr-plan: run_full=false run_herdr=false run_macos=false changed_count=2 modeled_lane_ms=67533 reason=changed-gate
+step exit=0  GITHUB_OUTPUT: run_full=false run_herdr=false run_macos=false 
+changed-gate selection: tests/fm-test-manifests.test.sh tests/fm-ci-workflow.test.sh 
+expected run_full=false -> AS-EXPECTED
+
+### PR: add families/orca.paths with one valid rule
+files in PR: tests/manifests/families/orca.paths 
+pr-plan: run_full=false run_herdr=false run_macos=false changed_count=2 modeled_lane_ms=67533 reason=changed-gate
+step exit=0  GITHUB_OUTPUT: run_full=false run_herdr=false run_macos=false 
+changed-gate selection: tests/fm-test-manifests.test.sh tests/fm-ci-workflow.test.sh 
+expected run_full=false -> AS-EXPECTED
+
+### PR: all three manifest kinds together
+files in PR: tests/manifests/families/orca.paths tests/manifests/families/orca.tests tests/manifests/weight-hints.tsv 
+pr-plan: run_full=false run_herdr=false run_macos=false changed_count=2 modeled_lane_ms=67533 reason=changed-gate
+step exit=0  GITHUB_OUTPUT: run_full=false run_herdr=false run_macos=false 
+changed-gate selection: tests/fm-test-manifests.test.sh tests/fm-ci-workflow.test.sh 
+expected run_full=false -> AS-EXPECTED
+
+### PR: new test plus its family line (normal new-test PR)
+files in PR: tests/manifests/families/pure-contract-unit.tests tests/zz-new.test.sh 
+pr-plan: run_full=false run_herdr=false run_macos=true changed_count=3 modeled_lane_ms=67533 reason=changed-gate
+step exit=0  GITHUB_OUTPUT: run_full=false run_herdr=false run_macos=true 
+changed-gate selection: tests/fm-test-manifests.test.sh tests/fm-ci-workflow.test.sh tests/zz-new.test.sh 
+expected run_full=false -> AS-EXPECTED
+
+### PR: engine edit: comment line in bin/fm-test-run.sh
+files in PR: bin/fm-test-run.sh 
+pr-plan: run_full=true run_herdr=false run_macos=true changed_count=62 modeled_lane_ms=0 reason=core-infra:bin/fm-test-run.sh
+step exit=0  GITHUB_OUTPUT: run_full=true run_herdr=false run_macos=true 
+expected run_full=true -> AS-EXPECTED
+
+### PR: engine edit together with a hint edit
+files in PR: bin/fm-test-run.sh tests/manifests/weight-hints.tsv 
+pr-plan: run_full=true run_herdr=false run_macos=true changed_count=63 modeled_lane_ms=0 reason=core-infra:bin/fm-test-run.sh
+step exit=0  GITHUB_OUTPUT: run_full=true run_herdr=false run_macos=true 
+expected run_full=true -> AS-EXPECTED
+
+### PR: refresher edit: bin/fm-refresh-test-hints.sh (not core-infra)
+files in PR: bin/fm-refresh-test-hints.sh 
+pr-plan: run_full=false run_herdr=false run_macos=true changed_count=1 modeled_lane_ms=45000 reason=changed-gate
+step exit=0  GITHUB_OUTPUT: run_full=false run_herdr=false run_macos=true 
+changed-gate selection: tests/fm-test-manifests.test.sh 
+expected run_full=false -> AS-EXPECTED
+
+### PR: nightly workflow edit: .github/workflows/refresh-test-hints.yml
+files in PR: .github/workflows/refresh-test-hints.yml 
+pr-plan: run_full=false run_herdr=false run_macos=false changed_count=1 modeled_lane_ms=45000 reason=changed-gate
+step exit=0  GITHUB_OUTPUT: run_full=false run_herdr=false run_macos=false 
+changed-gate selection: tests/fm-test-manifests.test.sh 
+expected run_full=false -> AS-EXPECTED
+
+=== Does the fast gate catch a bad manifest? The gate selects tests/fm-test-manifests.test.sh. Run that test's real-checkout case on the bad tree. ===
+### bad manifest PR: hint row removed for a parallel member
+selection: tests/fm-test-manifests.test.sh tests/fm-ci-workflow.test.sh 
+direct --check-coverage exit=1 : fm-test-run: coverage guard: 1 portable parallel members have no portable-parallel hint, so the lanes are packed on a guess
+not ok - the checked-out manifests must pass --check-coverage: fm-test-run: coverage guard: 1 portable parallel members have no portable-parallel hint, so the lanes are packed on a guess
+tests/fm-test-manifests.test.sh exit=1 -> AS-EXPECTED
+
+### bad manifest PR: .paths rule with unresolved target
+selection: tests/fm-test-manifests.test.sh tests/fm-ci-workflow.test.sh 
+direct --check-coverage exit=1 : fm-test-run: coverage guard: invalid path rule in <lab>/ci/tests/manifests/families/orca.paths: bin/zz*.sh	orcaa
+not ok - the checked-out manifests must pass --check-coverage: fm-test-run: coverage guard: invalid path rule in <lab>/ci/tests/manifests/families/orca.paths: bin/zz*.sh	orcaa
+tests/fm-test-manifests.test.sh exit=1 -> AS-EXPECTED
+
+### bad manifest PR: test moved to a second family (duplicate)
+selection: tests/fm-test-manifests.test.sh tests/fm-ci-workflow.test.sh 
+direct --check-coverage exit=1 : fm-test-run: coverage guard: duplicate test entries across family manifests:
+not ok - the checked-out manifests must pass --check-coverage: fm-test-run: coverage guard: duplicate test entries across family manifests:
+tests/fm-test-manifests.test.sh exit=1 -> AS-EXPECTED
+

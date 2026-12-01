@@ -1,0 +1,46 @@
+bash: GNU bash, version 3.2.57(1)-release (arm64-apple-darwin26)
+measured serial script X=tests/fm-agy-composer-live-e2e.test.sh old_hint=1036
+unmeasured serial script Y=tests/fm-agy-harness.test.sh old_hint=82503
+parallel script P=tests/fm-brief.test.sh old_hint=37895
+seeded hint for a deleted test: tests/fm-zz-deleted.test.sh 4242
+
+samples fed in:
+  X serial exit=0: +3, +7, +5   | X exit=1: +800000 | X gate_skip: +700000 | X in a non-lane 'changed' artifact: +600000
+  Y serial exit=1 only: +900000
+  P parallel jobs=3 exit=0: +11 | P parallel without jobs=3: +500000
+
+$ /bin/bash bin/fm-refresh-test-hints.sh --input-dir <in>
+fm-refresh-test-hints: files=6 used=4 skipped=5 total=625 added=0 updated=2 pruned=1
+fm-refresh-test-hints: candidate_written=true
+FM_TEST_COVERAGE ok total=470 parallel=31 parallel_max_ms=3088799 parallel_imbalance_ms=26581 parallel_unhinted=0 parallel_jobs=3 parallel_effective_jobs=3 parallel_makespan_ms=1030514 parallel_budget_ms=1200000 family_parallel=187 family_parallel_shards=8 fam
+exit=0
+
+PASS exit code 0: got 0
+PASS X takes slowest exit==0 sample (old+7); failure, gate-skip, non-lane samples excluded: got 1043
+PASS Y only had a failed sample, so the old hint is kept: got 82503
+PASS P takes the jobs=3 sample (old+11); the no-jobs sample is excluded: got 37906
+PASS deleted test rows left: got 0
+PASS rows changed against the checked-in file (X and P only): got 2
+PASS file is sorted by (lane order, script): got 0
+PASS second run exit: got 0
+PASS second run gives byte-identical file: got 20996b93f2a5d0c4599bea769ab35bcc40afe1c4e996ed85ccbf7db2a2dcafa2
+
+diff checked-in -> refreshed:
+6c6
+< portable-parallel	tests/fm-brief.test.sh	37895
+---
+> portable-parallel	tests/fm-brief.test.sh	37906
+40c40
+< portable-serial	tests/fm-agy-composer-live-e2e.test.sh	1036
+---
+> portable-serial	tests/fm-agy-composer-live-e2e.test.sh	1043
+
+### refusals that must not touch the file
+args: [--input-dir /tmp/fm-b3-lab.rCIlJi/in6 --from-github] -> exit=2 file=unchanged msg: fm-refresh-test-hints: pass either --input-dir or --from-github, not both
+args: [] -> exit=2 file=unchanged msg: fm-refresh-test-hints: missing --input-dir <dir> or --from-github
+args: [--input-dir /tmp/fm-b3-lab.rCIlJi/nope] -> exit=2 file=unchanged msg: fm-refresh-test-hints: input directory not found: <lab>/nope
+args: [--input-dir /tmp/fm-b3-lab.rCIlJi/in6 --no-check-coverage] -> exit=2 file=unchanged msg: fm-refresh-test-hints: unknown argument: --no-check-coverage
+args: [--input-dir /tmp/fm-b3-lab.rCIlJi/in6 --dry-run] -> exit=2 file=unchanged msg: fm-refresh-test-hints: unknown argument: --dry-run
+args: [--input-dir /tmp/fm-b3-lab.rCIlJi/in6 --hints-file /tmp/x] -> exit=2 file=unchanged msg: fm-refresh-test-hints: unknown argument: --hints-file
+args: [--from-github --runs 0] -> exit=2 file=unchanged msg: fm-refresh-test-hints: --runs must be a positive integer
+input with only failed records -> exit=1 file=unchanged msg: fm-refresh-test-hints: no usable successful timing records found under <lab>/in6empty (files=1, used=0, skipped=1)

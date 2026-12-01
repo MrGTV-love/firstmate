@@ -1,0 +1,2 @@
+ok - serial packing accepts a lone script above the target, accepts a packed shard at it, and refuses one a millisecond above
+rc=0

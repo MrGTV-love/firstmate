@@ -1,0 +1,5 @@
+## gh wrapper fails the download of run 46600433801 (2nd of 3 green runs)
+injected download failure
+fm-refresh-test-hints: failed to download timing artifacts for run 46600433801
+exit=2
+weight-hints.tsv unchanged

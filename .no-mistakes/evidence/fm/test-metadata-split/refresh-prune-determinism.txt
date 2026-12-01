@@ -1,0 +1,8 @@
+### prune: delete tests/fm-brief.test.sh, then refresh from the downloaded real artifacts (--input-dir, --dry-run)
+hint rows before: 1
+fm-refresh-test-hints: files=84 used=2376 skipped=369 total=644 added=20 updated=387 pruned=1 dry_run=1
+### same input, no deletion
+fm-refresh-test-hints: files=84 used=2376 skipped=369 total=645 added=20 updated=387 pruned=0 dry_run=1
+### determinism: two dry runs with write disabled produce identical output; two writes produce byte-identical files
+c8e69097c6344f837319ac4b544b3cc6a5eb451cc9d318d8c5403a5f6ec12183  tests/manifests/weight-hints.tsv
+c8e69097c6344f837319ac4b544b3cc6a5eb451cc9d318d8c5403a5f6ec12183  tests/manifests/weight-hints.tsv

@@ -1,0 +1,4 @@
+## Bash 3.2 (/bin/bash 3.2.57(1)-release), --from-github without --repo (gh resolves repo from cwd remote), --runs 1 --dry-run, run against disposable copy /tmp/fm-nm-lab.oSmVNt/refresh-off
+fm-refresh-test-hints: source repo=<gh default> branch=main runs=46650445240
+fm-refresh-test-hints: files=28 used=796 skipped=123 total=644 added=1 updated=204 pruned=1 dry_run=1
+exit=0

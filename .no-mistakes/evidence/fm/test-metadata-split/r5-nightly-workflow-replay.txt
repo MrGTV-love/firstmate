@@ -1,0 +1,20 @@
+### Local replay of .github/workflows/refresh-test-hints.yml steps against real MrGTV-love/firstmate green main CI runs (lab clone, RUNNER_TEMP=/tmp/fm-r5-lab.ZXA6zS/runner-temp)
+--- step: Refresh weight hints (HINT_RUNS=3, /bin/bash 3.2)
+fm-refresh-test-hints: source repo=MrGTV-love/firstmate branch=main runs=46650445240 46600433801 46576303563
+fm-refresh-test-hints: files=84 used=2376 skipped=369 total=645 added=20 updated=387 pruned=0
+fm-test-run: coverage guard: portable serial shard 1 of 14 packs 1308786ms above the 1200000ms target and beyond its own largest script (1003148ms), so the excess is packing
+refresh step exit=1  (outcome=failure)
+--- step: Report weight-hint diff (runs because outcome is success or failure, not skipped)
+ tests/manifests/weight-hints.tsv | 794 ++++++++++++++++++++-------------------
+ 1 file changed, 407 insertions(+), 387 deletions(-)
+diff step exit=0
+--- would-be artifact contents (/tmp/fm-r5-lab.ZXA6zS/runner-temp/fm-hints):
+drwxr-xr-x@ 5 charlesabrooker  wheel    160 Dec  1 10:29 .
+drwxr-xr-x@ 3 charlesabrooker  wheel     96 Dec  1 10:27 ..
+-rw-r--r--@ 1 charlesabrooker  wheel    513 Dec  1 10:29 refresh-provenance.txt
+-rw-r--r--@ 1 charlesabrooker  wheel  62747 Dec  1 10:29 weight-hints.patch
+-rw-------@ 1 charlesabrooker  wheel  39450 Dec  1 10:29 weight-hints.tsv
+--- provenance file:
+fm-refresh-test-hints: source repo=MrGTV-love/firstmate branch=main runs=46650445240 46600433801 46576303563
+refresh_exit=1
+--- git log shows no new commit (read-only): HEAD=333e439d0

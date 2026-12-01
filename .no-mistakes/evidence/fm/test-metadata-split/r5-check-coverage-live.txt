@@ -1,0 +1,40 @@
+### Clean manifests
+$ bin/fm-test-run.sh --check-coverage
+FM_TEST_COVERAGE ok total=470 parallel=31 parallel_max_ms=3088788 parallel_imbalance_ms=26570 parallel_unhinted=0 parallel_jobs=3 parallel_effective_jobs=3 parallel_makespan_ms=1030514 parallel_budget_ms=1200000 family_parallel=187 family_parallel_shards=8 family_parallel_jobs=3 serial=233 serial_shards=14 serial_unhinted=6 serial_max_ms=1091357 serial_budget_ms=1200000 serial_indivisible_ms=1060488 herdr=19 herdr_shards=3
+exit=0
+
+### ADVERSARIAL: delete tests/manifests/families/orca.tests
+$ bin/fm-test-run.sh --check-coverage
+fm-test-run: coverage guard: missing family manifest: /tmp/fm-r5-lab.ZXA6zS/repo/tests/manifests/families/orca.tests
+exit=1
+
+### ADVERSARIAL: append a smaller duplicate of the first portable-serial row
+original: portable-serial	tests/fm-afk-contract.test.sh	12493
+$ bin/fm-test-run.sh --check-coverage
+duplicate portable-serial row for tests/fm-afk-contract.test.sh on line 629
+fm-test-run: coverage guard: malformed weight hints manifest: /tmp/fm-r5-lab.ZXA6zS/repo/tests/manifests/weight-hints.tsv
+exit=1
+
+### ADVERSARIAL: zero duration on first hint row
+$ bin/fm-test-run.sh --check-coverage
+invalid duration 0 on line 4
+fm-test-run: coverage guard: malformed weight hints manifest: /tmp/fm-r5-lab.ZXA6zS/repo/tests/manifests/weight-hints.tsv
+exit=1
+
+### ADVERSARIAL: unknown family manifest bogus.tests
+$ bin/fm-test-run.sh --check-coverage
+fm-test-run: coverage guard: unknown family manifest: /tmp/fm-r5-lab.ZXA6zS/repo/tests/manifests/families/bogus.tests
+fm-test-run: coverage guard: duplicate test entries across family manifests:
+fm-brief.test.sh
+exit=1
+
+### ADVERSARIAL: same test listed in two families
+$ bin/fm-test-run.sh --check-coverage
+fm-test-run: coverage guard: duplicate test entries across family manifests:
+fm-brief.test.sh
+exit=1
+
+### ADVERSARIAL: weight-hints.tsv removed
+$ bin/fm-test-run.sh --check-coverage
+fm-test-run: coverage guard: missing weight hints manifest: /tmp/fm-r5-lab.ZXA6zS/repo/tests/manifests/weight-hints.tsv
+exit=1

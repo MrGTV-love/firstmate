@@ -1,0 +1,23 @@
+before: portable-serial fm-brief= real-herdr fm-brief=
+victim for failure/gate-skip injection: portable-serial tests/fm-afk-contract.test.sh before=12493
+deleting tests/fm-brief.test.sh to check pruning
+refresh exit=1 (coverage guard result on real data)
+fm-refresh-test-hints: files=86 used=2376 skipped=372 total=644 added=20 updated=387 pruned=1 dry_run=0
+after: victim tests/fm-afk-contract.test.sh=14953 (no 9999999 / 8888888)
+after: any row with 7777777: 0
+after: any fm-brief.test.sh row (deleted test): 0
+determinism: second run byte-identical
+## dry-run leaves file untouched
+fm-refresh-test-hints: files=28 used=796 skipped=123 total=644 added=1 updated=204 pruned=1 dry_run=1
+dry-run exit=0
+file unchanged after --dry-run
+## empty input dir fails
+fm-refresh-test-hints: no usable successful timing records found under /tmp/fm-nm-lab.oSmVNt/empty (files=0, used=0, skipped=0)
+exit=1
+## bad args
+fm-refresh-test-hints: --runs must be a positive integer
+exit=2
+fm-refresh-test-hints: unknown argument: --no-check-coverage
+exit=2
+fm-refresh-test-hints: unknown argument: --hints-file
+exit=2

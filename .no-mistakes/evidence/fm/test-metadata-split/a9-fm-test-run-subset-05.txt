@@ -1,0 +1,5 @@
+ok - portable parallel lanes are fully hinted and packed within 5% of each other
+ok - portable serial shards are a deterministic disjoint cover of the serial lane
+ok - coverage guard bounds the unmeasured share and bounds serial packing by the target or one script alone
+subset done
+exit=0 elapsed=168s

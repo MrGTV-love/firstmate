@@ -1,0 +1,8 @@
+## weight-hints.tsv edit  (changed: tests/manifests/weight-hints.tsv )
+pr-plan: run_full=false run_herdr=false run_macos=false changed_count=2 modeled_lane_ms=67533 reason=changed-gate
+## families/afk.tests edit  (changed: tests/manifests/families/afk.tests )
+pr-plan: run_full=false run_herdr=false run_macos=false changed_count=2 modeled_lane_ms=67533 reason=changed-gate
+## families/afk.paths added  (changed: tests/manifests/families/afk.paths )
+pr-plan: run_full=false run_herdr=false run_macos=false changed_count=2 modeled_lane_ms=67533 reason=changed-gate
+## bin/fm-test-run.sh engine edit  (changed: bin/fm-test-run.sh )
+pr-plan: run_full=true run_herdr=false run_macos=true changed_count=62 modeled_lane_ms=0 reason=core-infra:bin/fm-test-run.sh

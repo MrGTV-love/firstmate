@@ -1,0 +1,13 @@
+-e:10:in `write': Read-only file system @ rb_sysopen - /wfstep1.sh (Errno::EROFS)
+	from -e:10:in `block in <main>'
+	from -e:10:in `each'
+	from -e:10:in `each_with_index'
+	from -e:10:in `<main>'
+triggers: ["schedule", "workflow_dispatch"]  cron=["15 7 * * *"]
+permissions: {"contents"=>"read", "actions"=>"read"}
+step 0: actions/checkout@v6 uses="actions/checkout@v6" if=nil
+step 1: Refresh weight hints from recent green main CI runs uses=nil if=nil
+step 2: Report weight-hint diff uses=nil if=nil
+step 3: Upload refreshed weight-hints artifact uses="actions/upload-artifact@v4" if=nil
+any git commit/push/gh pr/api write in run scripts: false
+checkout persist-credentials: nil

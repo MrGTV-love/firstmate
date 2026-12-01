@@ -1,0 +1,66 @@
+## A. missing weight-hints.tsv
+$ bin/fm-test-run.sh --check-coverage
+fm-test-run: coverage guard: missing weight hints manifest: /tmp/fm-nm-lab.oSmVNt/v/tests/manifests/weight-hints.tsv
+exit=1
+## B. malformed row (2 columns)
+$ bin/fm-test-run.sh --check-coverage
+bad column count on line 629
+fm-test-run: coverage guard: malformed weight hints manifest: /tmp/fm-nm-lab.oSmVNt/v/tests/manifests/weight-hints.tsv
+exit=1
+## C. unknown lane
+$ bin/fm-test-run.sh --check-coverage
+unknown lane bogus-lane on line 629
+fm-test-run: coverage guard: malformed weight hints manifest: /tmp/fm-nm-lab.oSmVNt/v/tests/manifests/weight-hints.tsv
+exit=1
+## D. non-numeric duration
+$ bin/fm-test-run.sh --check-coverage
+invalid duration abc on line 629
+fm-test-run: coverage guard: malformed weight hints manifest: /tmp/fm-nm-lab.oSmVNt/v/tests/manifests/weight-hints.tsv
+exit=1
+## E. CRLF hint file (simulates autocrlf checkout without .gitattributes)
+$ bin/fm-test-run.sh --check-coverage
+invalid duration 88033 on line 4
+fm-test-run: coverage guard: malformed weight hints manifest: /tmp/fm-nm-lab.oSmVNt/v/tests/manifests/weight-hints.tsv
+exit=1
+## F. duplicate basename across two families (afk + pure-contract-unit)
+$ bin/fm-test-run.sh --check-coverage
+fm-test-run: coverage guard: duplicate test entries across family manifests:
+fm-brief.test.sh
+exit=1
+## G. unknown family manifest name
+$ bin/fm-test-run.sh --check-coverage
+fm-test-run: coverage guard: unknown family manifest: /tmp/fm-nm-lab.oSmVNt/v/tests/manifests/families/not-a-family.tests
+exit=1
+## H. no family .tests files
+$ bin/fm-test-run.sh --check-coverage
+fm-test-run: coverage guard: no family .tests manifests under /tmp/fm-nm-lab.oSmVNt/v/tests/manifests/families
+exit=1
+## I. fixture: runner copied without tests/manifests
+$ bin/fm-test-run.sh --list-families
+orca
+real-treehouse
+standalone
+unclassified
+exit=0
+$ bin/fm-test-run.sh --list --all
+tests/fm-worker-account-live-e2e.test.sh
+tests/fm-worker-account.test.sh
+tests/fm-write-confinement.test.sh
+tests/fm-x-mode.test.sh
+exit=0
+$ bin/fm-test-run.sh --list tests/fm-test-manifests.test.sh
+tests/fm-test-manifests.test.sh
+exit=0
+$ bin/fm-test-run.sh --list-scheduled --lane portable-parallel-1
+tests/fm-pr-merge.test.sh
+tests/fm-send-strict.test.sh
+tests/fm-supervision-instructions.test.sh
+tests/fm-test-run.test.sh
+exit=0
+$ bin/fm-test-run.sh --check-coverage
+fm-test-run: coverage guard: missing weight hints manifest: /tmp/fm-nm-lab.oSmVNt/v/tests/manifests/weight-hints.tsv
+exit=1
+## J. control: unmodified manifests
+$ bin/fm-test-run.sh --check-coverage
+FM_TEST_COVERAGE ok total=470 parallel=31 parallel_max_ms=3088788 parallel_imbalance_ms=26570 parallel_unhinted=0 parallel_jobs=3 parallel_effective_jobs=3 parallel_makespan_ms=1030514 parallel_budget_ms=1200000 family_parallel=187 family_parallel_shards=8 family_parallel_jobs=3 serial=233 serial_shards=14 serial_unhinted=6 serial_max_ms=1091357 serial_budget_ms=1200000 serial_indivisible_ms=1060488 herdr=19 herdr_shards=3
+exit=0

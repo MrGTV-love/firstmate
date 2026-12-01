@@ -1,0 +1,45 @@
+### Input artifacts
+./run-a/pp1.json selection=lane=portable-parallel-1;jobs=3
+./run-b/changed.json selection=changed;exclude-family=real-herdr-gated
+./run-b/pp1-serial.json selection=lane=portable-parallel-1
+./run-b/pp1.json selection=lane=portable-parallel-1;jobs=3
+./run-b/ser.json selection=lane=portable-serial-1of14
+
+### before: grep tmux-submit-busy|review-diff|tests/fm-afk-contract.test.sh|fm-deleted-lab|fm-brief (portable-parallel rows)
+portable-parallel	tests/fm-brief.test.sh	37895
+portable-parallel	tests/fm-review-diff.test.sh	14668
+portable-parallel	tests/fm-tmux-submit-busy.test.sh	14620
+portable-serial	tests/fm-afk-contract.test.sh	12493
+portable-serial	tests/fm-deleted-lab.test.sh	5000
+
+$ bin/fm-refresh-test-hints.sh --input-dir /tmp/fm-r5-lab.ZXA6zS/timings
+fm-refresh-test-hints: files=5 used=3 skipped=4 total=625 added=0 updated=2 pruned=1
+FM_TEST_COVERAGE ok total=470 parallel=31 parallel_max_ms=3088788 parallel_imbalance_ms=27058 parallel_unhinted=0 parallel_jobs=3 parallel_effective_jobs=3 parallel_makespan_ms=1030514 parallel_budget_ms=1200000 family_parallel=187 family_parallel_shards=8 family_parallel_jobs=3 serial=233 serial_shards=14 serial_unhinted=6 serial_max_ms=1091357 serial_budget_ms=1200000 serial_indivisible_ms=1060488 herdr=19 herdr_shards=3
+exit=0
+
+### after
+portable-parallel	tests/fm-brief.test.sh	37895
+portable-parallel	tests/fm-review-diff.test.sh	14100
+portable-parallel	tests/fm-tmux-submit-busy.test.sh	14700
+portable-serial	tests/fm-afk-contract.test.sh	12493
+
+### diff before -> after
+25c25
+< portable-parallel	tests/fm-review-diff.test.sh	14668
+---
+> portable-parallel	tests/fm-review-diff.test.sh	14100
+33c33
+< portable-parallel	tests/fm-tmux-submit-busy.test.sh	14620
+---
+> portable-parallel	tests/fm-tmux-submit-busy.test.sh	14700
+629d628
+< portable-serial	tests/fm-deleted-lab.test.sh	5000
+
+### scheduled order now (portable-parallel-1, membership vs scheduled order)
+portable-parallel-1 membership_equal=yes order=same
+portable-parallel-2 membership_equal=yes order=reordered
+13:tests/fm-tmux-submit-busy.test.sh
+14:tests/fm-review-diff.test.sh
+
+### idempotent re-run is byte-identical
+identical

@@ -1,0 +1,11 @@
+oracle: measured_keys=407 expected_rows=645 actual_rows=645
+mismatches vs independent oracle: 0
+unmeasured hints preserved unchanged: 238/238
+keys where a failed/gate-skipped sample was longer than the published hint (proves exclusion): 12
+   ('portable-serial', 'tests/fm-grok-continuity-live-e2e.test.sh') published 566 excluded samples [(0, True, 1290), (0, True, 1290), (0, True, 1157), (0, True, 1157), (0, True, 1710), (0, True, 1710)]
+   ('portable-serial', 'tests/fm-pi-watch-loader-live.test.sh') published 1032 excluded samples [(0, True, 1284), (0, True, 1284), (0, True, 1156), (0, True, 1156), (0, True, 1699), (0, True, 1699)]
+   ('portable-serial', 'tests/fm-bearings-board-lavish-live-e2e.test.sh') published 921 excluded samples [(0, True, 1246), (0, True, 1246), (0, True, 1163), (0, True, 1163), (0, True, 1709), (0, True, 1709)]
+   ('portable-serial', 'tests/fm-pi-codex-native.test.sh') published 838 excluded samples [(0, True, 1212), (0, True, 1212), (0, True, 1170), (0, True, 1170), (0, True, 1723), (0, True, 1723)]
+   ('portable-serial', 'tests/fm-quota-array-dispatch-live-e2e.test.sh') published 645 excluded samples [(0, True, 791), (0, True, 791), (0, True, 480), (0, True, 480), (0, True, 643), (0, True, 643)]
+keys with only failed/skipped samples, hint kept from before: 62/62
+sorted (lane order, script): True

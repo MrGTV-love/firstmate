@@ -1,0 +1,18 @@
+### copy of the runner with tests/manifests/ removed, plus one tiny new test (tests/zz-tiny.test.sh)
+ls: tests/manifests: No such file or directory
+$ fm-test-run.sh --list --all -> exit=0 lines=471 first: tests/fm-afk-contract.test.sh
+$ fm-test-run.sh --list-families -> exit=0 lines=16 first: pure-contract-unit
+$ fm-test-run.sh --list --family orca -> exit=2 lines=1 first: fm-test-run: no tests mapped to family 'orca'
+$ fm-test-run.sh --list --family pure-contract-unit -> exit=2 lines=1 first: fm-test-run: no tests mapped to family 'pure-contract-unit'
+$ fm-test-run.sh --list --lane portable-serial-1of14 -> exit=0 lines=32 first: tests/fm-afk-contract.test.sh
+$ fm-test-run.sh --list-scheduled --lane portable-parallel-1 -> exit=0 lines=12 first: tests/fm-arm-pretool-check.test.sh
+$ fm-test-run.sh --list tests/fm-brief.test.sh -> exit=0 lines=1 first: tests/fm-brief.test.sh
+$ fm-test-run.sh tests/zz-tiny.test.sh (real run, 120s cap)
+FM_TEST_SUMMARY total=1 failed=0 skipped_gate=0 duration_ms=5817
+FM_TEST_SUMMARY_FAMILY family=unclassified count=1 duration_ms=1904 failed=0
+FM_TEST_SLOWEST rank=1 script=tests/zz-tiny.test.sh duration_ms=1904
+ledger: "/private/tmp/fm-a9-lab.FMGoAs/mut/data/command-durations.jsonl is checkout-local and not durable: FM_DURATION_HOME is unset"
+exit=0
+$ fm-test-run.sh --check-coverage (must refuse)
+fm-test-run: coverage guard: missing weight hints manifest: /tmp/fm-a9-lab.FMGoAs/mut/tests/manifests/weight-hints.tsv
+exit=1

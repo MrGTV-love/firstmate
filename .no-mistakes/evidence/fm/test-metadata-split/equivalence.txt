@@ -1,0 +1,99 @@
+# Base 2569510e7 vs target 017e3193e, run with /bin/bash 3.2.57 on extracted trees.
+# All 5 DIFF lines are only the new tests/fm-test-manifests.test.sh entering pure-contract-unit; 73 other listings are byte-identical.
+SAME  rc=0 lines=16  --list-families
+SAME  rc=0 lines=6  --list-concurrent-safe-families
+SAME  rc=0 lines=30  --list-lanes
+DIFF  base_rc=0 target_rc=0  --list --all
+421a422
+> tests/fm-test-manifests.test.sh
+DIFF  base_rc=0 target_rc=0  --list --family pure-contract-unit
+51a52
+> tests/fm-test-manifests.test.sh
+DIFF  base_rc=0 target_rc=0  --list-scheduled --family pure-contract-unit
+34a35
+> tests/fm-test-manifests.test.sh
+SAME  rc=0 lines=37  --list --family watcher-wake-lock
+SAME  rc=0 lines=37  --list-scheduled --family watcher-wake-lock
+SAME  rc=0 lines=19  --list --family real-herdr-gated
+SAME  rc=0 lines=19  --list-scheduled --family real-herdr-gated
+SAME  rc=0 lines=23  --list --family secondmate
+SAME  rc=0 lines=23  --list-scheduled --family secondmate
+SAME  rc=0 lines=13  --list --family session-bootstrap
+SAME  rc=0 lines=13  --list-scheduled --family session-bootstrap
+SAME  rc=0 lines=60  --list --family live-harness-optin
+SAME  rc=0 lines=60  --list-scheduled --family live-harness-optin
+SAME  rc=0 lines=39  --list --family backend-dispatch
+SAME  rc=0 lines=39  --list-scheduled --family backend-dispatch
+SAME  rc=0 lines=48  --list --family pr-forge
+SAME  rc=0 lines=48  --list-scheduled --family pr-forge
+SAME  rc=0 lines=6  --list --family afk
+SAME  rc=0 lines=6  --list-scheduled --family afk
+SAME  rc=0 lines=7  --list --family snapshot-bearings
+SAME  rc=0 lines=7  --list-scheduled --family snapshot-bearings
+SAME  rc=0 lines=2  --list --family cmux
+SAME  rc=0 lines=2  --list-scheduled --family cmux
+SAME  rc=0 lines=2  --list --family zellij
+SAME  rc=0 lines=2  --list-scheduled --family zellij
+SAME  rc=0 lines=1  --list --family orca
+SAME  rc=0 lines=1  --list-scheduled --family orca
+SAME  rc=0 lines=4  --list --family real-treehouse
+SAME  rc=0 lines=4  --list-scheduled --family real-treehouse
+SAME  rc=0 lines=35  --list --family standalone
+SAME  rc=0 lines=35  --list-scheduled --family standalone
+SAME  rc=0 lines=117  --list --family unclassified
+SAME  rc=0 lines=117  --list-scheduled --family unclassified
+SAME  rc=0 lines=12  --list-scheduled --lane portable-parallel-1
+SAME  rc=0 lines=19  --list-scheduled --lane portable-parallel-2
+DIFF  base_rc=0 target_rc=0  --list-scheduled --lane portable-family-parallel
+108a109
+> tests/fm-test-manifests.test.sh
+SAME  rc=0 lines=24  --list-scheduled --lane portable-family-parallel-1of8
+SAME  rc=0 lines=20  --list-scheduled --lane portable-family-parallel-2of8
+SAME  rc=0 lines=18  --list-scheduled --lane portable-family-parallel-3of8
+SAME  rc=0 lines=19  --list-scheduled --lane portable-family-parallel-4of8
+SAME  rc=0 lines=34  --list-scheduled --lane portable-family-parallel-5of8
+SAME  rc=0 lines=23  --list-scheduled --lane portable-family-parallel-6of8
+DIFF  base_rc=0 target_rc=0  --list-scheduled --lane portable-family-parallel-7of8
+13a14
+> tests/fm-test-manifests.test.sh
+SAME  rc=0 lines=13  --list-scheduled --lane portable-family-parallel-8of8
+SAME  rc=0 lines=233  --list-scheduled --lane portable-serial
+SAME  rc=0 lines=11  --list-scheduled --lane portable-serial-1of14
+SAME  rc=0 lines=16  --list-scheduled --lane portable-serial-2of14
+SAME  rc=0 lines=17  --list-scheduled --lane portable-serial-3of14
+SAME  rc=0 lines=17  --list-scheduled --lane portable-serial-4of14
+SAME  rc=0 lines=16  --list-scheduled --lane portable-serial-5of14
+SAME  rc=0 lines=17  --list-scheduled --lane portable-serial-6of14
+SAME  rc=0 lines=16  --list-scheduled --lane portable-serial-7of14
+SAME  rc=0 lines=17  --list-scheduled --lane portable-serial-8of14
+SAME  rc=0 lines=18  --list-scheduled --lane portable-serial-9of14
+SAME  rc=0 lines=18  --list-scheduled --lane portable-serial-10of14
+SAME  rc=0 lines=17  --list-scheduled --lane portable-serial-11of14
+SAME  rc=0 lines=17  --list-scheduled --lane portable-serial-12of14
+SAME  rc=0 lines=18  --list-scheduled --lane portable-serial-13of14
+SAME  rc=0 lines=18  --list-scheduled --lane portable-serial-14of14
+SAME  rc=0 lines=19  --list-scheduled --lane real-herdr-gated
+SAME  rc=0 lines=6  --list-scheduled --lane real-herdr-gated-1of3
+SAME  rc=0 lines=6  --list-scheduled --lane real-herdr-gated-2of3
+SAME  rc=0 lines=7  --list-scheduled --lane real-herdr-gated-3of3
+SAME  rc=2 lines=1  --list-scheduled --lane portable-serial-1of6
+SAME  rc=2 lines=1  --list-scheduled --lane portable-serial-2of6
+SAME  rc=2 lines=1  --list-scheduled --lane portable-serial-3of6
+SAME  rc=2 lines=1  --list-scheduled --lane portable-serial-4of6
+SAME  rc=2 lines=1  --list-scheduled --lane portable-serial-5of6
+SAME  rc=2 lines=1  --list-scheduled --lane portable-serial-6of6
+SAME  rc=2 lines=1  --list-scheduled --lane portable-family-parallel-1of3
+SAME  rc=0 lines=6  --list-scheduled --lane real-herdr-gated-1of3
+SAME  rc=2 lines=1  --list-scheduled --lane portable-family-parallel-2of3
+SAME  rc=0 lines=6  --list-scheduled --lane real-herdr-gated-2of3
+SAME  rc=2 lines=1  --list-scheduled --lane portable-family-parallel-3of3
+SAME  rc=0 lines=7  --list-scheduled --lane real-herdr-gated-3of3
+--- check-coverage (target)
+FM_TEST_COVERAGE ok total=470 parallel=31 parallel_max_ms=3088788 parallel_imbalance_ms=26570 parallel_unhinted=0 parallel_jobs=3 parallel_effective_jobs=3 parallel_makespan_ms=1030514 parallel_budget_ms=1200000 family_parallel=187 family_parallel_shards=8 family_parallel_jobs=3 serial=233 serial_shards=14 serial_unhinted=6 serial_max_ms=1091357 serial_budget_ms=1200000 serial_indivisible_ms=1060488 herdr=19 herdr_shards=3
+rc=0
+--- check-coverage (base)
+FM_TEST_COVERAGE ok total=469 parallel=31 parallel_max_ms=3088788 parallel_imbalance_ms=26570 parallel_unhinted=0 parallel_jobs=3 parallel_effective_jobs=3 parallel_makespan_ms=1030514 parallel_budget_ms=1200000 family_parallel=186 family_parallel_shards=8 family_parallel_jobs=3 serial=233 serial_shards=14 serial_unhinted=6 serial_max_ms=1091357 serial_budget_ms=1200000 serial_indivisible_ms=1060488 herdr=19 herdr_shards=3
+rc=0
+--- timing: average of 5 runs of --list --all (bash 3.2)
+base avg_s=1.493
+target avg_s=1.562

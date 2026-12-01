@@ -1,0 +1,12 @@
+### PR edits tests/manifests/weight-hints.tsv
+outputs: run_full=false run_herdr=false run_macos=false 
+reason=changed-gate
+### PR edits tests/manifests/families/standalone.tests
+outputs: run_full=false run_herdr=false run_macos=false 
+reason=changed-gate
+### PR adds tests/manifests/families/pure-contract-unit.paths
+outputs: run_full=false run_herdr=false run_macos=false 
+reason=changed-gate
+### PR edits engine bin/fm-test-run.sh
+outputs: run_full=true run_herdr=false run_macos=true 
+reason=core-infra:bin/fm-test-run.sh

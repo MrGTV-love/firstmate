@@ -1,0 +1,32 @@
+Selected cases of the real tests/fm-test-run.test.sh at 23511849e. Case bodies are unchanged. Only the list of calls at the bottom is narrowed. Run in a disposable copy under /bin/bash 3.2.
+ok - family, all, changed, and script selections ignore parallel hints
+   [test_list_scheduled_non_lane_selections_use_serial_weights took 1s]
+ok - family proofs run concurrently only within separate family phases
+   [test_family_proofs_run_in_separate_concurrent_phases took 4s]
+ok - an unclassified new test stays serial while the proven residual family runs concurrently
+   [test_unmapped_new_test_never_inherits_family_concurrency took 2s]
+ok - the fm-lint groups are a duplicate-free cover, each case registered by the file that defines it
+   [test_fm_lint_groups_partition_one_inventory took 2s]
+ok - --jobs admits and schedules a family with a recorded concurrent proof
+   [test_jobs_admits_a_concurrent_safe_family took 2s]
+ok - jobs scheduler runs proven scripts; failure propagates; non-proven refused
+   [test_jobs_parallel_scheduler_and_failure_propagation took 6s]
+ok - --max-wall-ms fails an over-budget run and refuses a malformed budget
+   [test_max_wall_ms_is_a_result_not_advice took 3s]
+ok - --per-script-timeout-secs turns a hung script into a bounded failure
+   [test_per_script_timeout_bounds_a_hang took 4s]
+ok - each script runs under a per-tree process budget
+   [test_each_script_runs_under_a_process_budget took 2s]
+ok - the automatic --changed progress guard lets a slow suite that keeps producing output finish
+   [test_changed_progress_guard_gives_slow_watcher_suites_headroom took 5s]
+ok - coverage guard still refuses a script that sits in two shards
+   [test_coverage_guard_still_refuses_a_true_duplicate took 2s]
+ok - runner and its documentation surfaces select their curated family, not just their contract owners
+   [test_changed_runner_surfaces_select_their_family took 2s]
+ok - portable shard union, disjointness, and coverage guard hold
+   [test_portable_shard_union_and_coverage_guard took 63s]
+ok - portable parallel lanes start their scripts in the order the makespan model packs
+   [test_portable_parallel_run_order_matches_list_scheduled took 30s]
+ok - serial packing accepts a lone script above the target, accepts a packed shard at it, and refuses one a millisecond above
+   [test_portable_serial_packing_budget_boundary took 139s]
+subset exit=0

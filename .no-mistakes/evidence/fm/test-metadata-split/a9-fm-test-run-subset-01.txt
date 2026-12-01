@@ -1,0 +1,14 @@
+ok - changed defaults to bounded automatic scheduling with serial override
+   [test_changed_uses_bounded_automatic_concurrency took 10s]
+ok - family proofs run concurrently only within separate family phases
+   [test_family_proofs_run_in_separate_concurrent_phases took 3s]
+ok - family, all, changed, and script selections ignore parallel hints
+   [test_list_scheduled_non_lane_selections_use_serial_weights took 1s]
+ok - portable shard union, disjointness, and coverage guard hold
+   [test_portable_shard_union_and_coverage_guard took 33s]
+ok - portable parallel lanes start their scripts in the order the makespan model packs
+   [test_portable_parallel_run_order_matches_list_scheduled took 27s]
+ok - serial packing accepts a lone script above the target, accepts a packed shard at it, and refuses one a millisecond above
+   [test_portable_serial_packing_budget_boundary took 109s]
+subset done
+exit=0 elapsed=186s

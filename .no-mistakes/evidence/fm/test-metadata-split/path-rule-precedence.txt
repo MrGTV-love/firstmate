@@ -1,0 +1,8 @@
+base-tree exit=0 selected=68 fm-brief=1 slack-watch=1
+target-norule exit=0 selected=69 fm-brief=1 slack-watch=1
+target-rule exit=0 selected=69 fm-brief=1 slack-watch=1
+diff base-tree vs target-norule:
+51a52
+> tests/fm-test-manifests.test.sh
+diff target-norule vs target-rule:
+  identical

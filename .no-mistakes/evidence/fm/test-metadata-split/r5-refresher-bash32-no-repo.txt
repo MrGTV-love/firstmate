@@ -1,0 +1,4 @@
+$ /bin/bash bin/fm-refresh-test-hints.sh --from-github --runs 1   (bash 3.2.57(1)-release, no --repo; gh resolves origin)
+fm-refresh-test-hints: source repo=<gh default> branch=main runs=46650445240
+fm-refresh-test-hints: files=28 used=796 skipped=123 total=645 added=20 updated=387 pruned=0
+fm-test-run: coverage guard: portable parallel shard models a 1406306ms makespan packed into 3 bins, above the 1200000ms budget

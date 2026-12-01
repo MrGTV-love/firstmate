@@ -1,0 +1,25 @@
+Round 9 claim: the imbalance case in tests/fm-test-manifests.test.sh must not depend on today's hint values.
+The case picks the first member of lane portable-parallel-1: tests/fm-test-run.test.sh (hint today: 925194 ms).
+I change that hint in a disposable copy, then run only the real case test_parallel_hint_contracts_fail_closed.
+
+### hint for tests/fm-test-run.test.sh set to 70000 ms
+first member of lane 1 after the change: tests/fm-test-run.test.sh
+plain --check-coverage on this tree: fm-test-run: coverage guard: portable parallel lanes differ by 828624ms against a 3062218ms worst lane, more than 5%
+ok - the coverage guard refuses unhinted or unbalanced portable parallel lanes
+   [test_parallel_hint_contracts_fail_closed took 66s]
+subset exit=0
+
+### hint for tests/fm-test-run.test.sh set to 1 ms
+first member of lane 1 after the change: tests/fm-test-run.test.sh
+plain --check-coverage on this tree: fm-test-run: coverage guard: portable parallel lanes differ by 898623ms against a 3062218ms worst lane, more than 5%
+ok - the coverage guard refuses unhinted or unbalanced portable parallel lanes
+   [test_parallel_hint_contracts_fail_closed took 112s]
+subset exit=0
+
+### hint for tests/fm-test-run.test.sh set to 2775582 ms
+first member of lane 1 after the change: tests/fm-test-run.test.sh
+plain --check-coverage on this tree: fm-test-run: coverage guard: portable parallel lanes differ by 1876958ms against a 4939176ms worst lane, more than 5%
+ok - the coverage guard refuses unhinted or unbalanced portable parallel lanes
+   [test_parallel_hint_contracts_fail_closed took 80s]
+subset exit=0
+

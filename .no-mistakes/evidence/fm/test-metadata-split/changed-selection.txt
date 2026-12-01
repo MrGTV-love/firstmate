@@ -1,0 +1,71 @@
+# --changed selection in a git copy of the target tree (bin/fm-test-run.sh --list --changed --base HEAD~1).
+# C1 and C7 were re-run after a setup error in the first attempt; the re-runs are at the end.
+## C2. add a test to tests/manifests/families/afk.tests
+$ bin/fm-test-run.sh --list --changed --base HEAD~1   # after: new test + afk.tests edit
+    tests/fm-lab-new.test.sh
+    tests/fm-test-manifests.test.sh
+    tests/fm-ci-workflow.test.sh
+    lines=3 exit=0
+    family of new test: 1 match in --list --family afk
+## C3. edit bin/fm-refresh-test-hints.sh
+$ bin/fm-test-run.sh --list --changed --base HEAD~1   # after: refresher edit
+    tests/fm-test-manifests.test.sh
+    lines=1 exit=0
+## C4. new unreferenced bin script, no .paths rule
+$ bin/fm-test-run.sh --list --changed --base HEAD~1   # after: new bin/fm-lab-tool.sh without rule
+    fm-test-run: no changed-test mapping for source path: bin/fm-lab-tool.sh
+    lines=1 exit=2
+## C5. add afk.paths rule bin/fm-lab-tool.sh -> family afk, then edit tool
+$ bin/fm-test-run.sh --list --changed --base HEAD~1   # after: afk.paths added (manifest edit)
+    tests/fm-test-manifests.test.sh
+    tests/fm-ci-workflow.test.sh
+    lines=2 exit=0
+$ bin/fm-test-run.sh --list --changed --base HEAD~1   # after: bin/fm-lab-tool.sh edit with .paths rule
+    tests/fm-afk-contract.test.sh
+    tests/fm-afk-inject-e2e.test.sh
+    tests/fm-afk-return.test.sh
+    tests/fm-host-mirror.test.sh
+    tests/fm-lab-new.test.sh
+    tests/fm-supervision-host-hook.test.sh
+    tests/fm-supervision-host.test.sh
+    lines=7 exit=0
+## C6. glob rule docs-like path: 'tools/lab/*<TAB>__script__:fm-brief.test.sh'
+$ bin/fm-test-run.sh --list --changed --base HEAD~1   # after: tools/lab/a.txt added
+    tests/fm-brief.test.sh
+    lines=1 exit=0
+## C8. injective key: new unlisted tests/fm_brief.test.sh (collides with fm-brief.test.sh under naive _ encoding)
+    in --list --family unclassified: 1
+    in --list --family pure-contract-unit: 0
+    fm-brief.test.sh still in pure-contract-unit: 1
+## C1 (redo). edit tests/manifests/weight-hints.tsv (change first data row's duration)
+-portable-parallel	tests/fm-arm-pretool-check.test.sh	88033
++portable-parallel	tests/fm-arm-pretool-check.test.sh	88034
+$ bin/fm-test-run.sh --list --changed --base HEAD~1   # after: weight-hints edit
+    tests/fm-test-manifests.test.sh
+    tests/fm-ci-workflow.test.sh
+    lines=2 exit=0
+## C7 (redo). curated precedence: rule bin/fm_slack_watch.py -> __script__:fm-brief.test.sh, then edit bin/fm_slack_watch.py
+ bin/fm_slack_watch.py | 1 +
+ 1 file changed, 1 insertion(+)
+$ bin/fm-test-run.sh --list --changed --base HEAD~1   # after: bin/fm_slack_watch.py edit
+    tests/fm-agy-harness.test.sh
+    tests/fm-arm-pretool-check.test.sh
+    tests/fm-ask-user-authority.test.sh
+    tests/fm-bearings-board.test.sh
+    tests/fm-brief.test.sh
+    tests/fm-calm-claude-mod.test.sh
+    tests/fm-calm-pi-extension.test.sh
+    tests/fm-captain-hold-archive.test.sh
+    tests/fm-captain-hold-cleanup.test.sh
+    tests/fm-captain-hold-keyed-answers.test.sh
+    tests/fm-captain-hold-lifecycle.test.sh
+    tests/fm-captain-hold-reconcile.test.sh
+    tests/fm-captain-hold-sweep.test.sh
+    tests/fm-classify-decision-key.test.sh
+    tests/fm-composer-ghost.test.sh
+    tests/fm-composer-lib.test.sh
+    tests/fm-crew-state.test.sh
+    tests/fm-devin-harness.test.sh
+    tests/fm-dispatch-capacity.test.sh
+    tests/fm-documentation-audiences.test.sh
+    lines=69 exit=0

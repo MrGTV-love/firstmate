@@ -1,0 +1,11 @@
+### Targeted subset of tests/fm-test-run.test.sh: every function that runs --check-coverage or edits weight-hints.tsv / family manifests (lines 2213-2595), at 333e439d0
+ok - portable shard union, disjointness, and coverage guard hold
+ok - portable parallel lanes are fully hinted and packed within 5% of each other
+ok - portable parallel lanes are bounded by a modeled makespan packed into the effective bin count
+ok - portable parallel lanes start their scripts in the order the makespan model packs
+ok - portable serial shards are a deterministic disjoint cover of the serial lane
+ok - coverage guard bounds the unmeasured share and bounds serial packing by the target or one script alone
+ok - serial packing accepts a lone script above the target, accepts a packed shard at it, and refuses one a millisecond above
+ok - serial shards stay a disjoint cover of the serial lane with 5, 6, and 20 extra scripts
+lab-subset done
+elapsed=601s

@@ -1,0 +1,65 @@
+Real bin/fm-test-run.sh --changed --base HEAD^1 --list in a disposable git repo, /bin/bash 3.2.
+Setup commit: bin/zz-newthing.sh, tests/zz-ref.test.sh (it names that bin file), misc/zz-data.txt. The PR commit then edits one file.
+
+### D1 no rule: dynamic fallback picks the test that names the bin file
+changed file: bin/zz-newthing.sh
+orca.paths: (none)
+tests/zz-ref.test.sh
+exit=0 -> AS-EXPECTED
+
+### D2 rule -> script wins before the dynamic fallback
+changed file: bin/zz-newthing.sh
+orca.paths: bin/zz-new*.sh^I__script__:fm-duration.test.sh$ 
+tests/fm-duration.test.sh
+exit=0 -> AS-EXPECTED
+
+### D3 rule -> family wins before the dynamic fallback
+changed file: bin/zz-newthing.sh
+orca.paths: bin/zz-new*.sh^Iorca$ 
+tests/fm-backend-orca.test.sh
+exit=0 -> AS-EXPECTED
+
+### D4 rule maps a path with no other mapping
+changed file: misc/zz-data.txt
+orca.paths: misc/*.txt^I__script__:fm-duration.test.sh$ 
+tests/fm-duration.test.sh
+exit=0 -> AS-EXPECTED
+
+### D5 no rule and no mapping: fails closed
+changed file: misc/zz-data.txt
+orca.paths: (none)
+fm-test-run: no changed-test mapping for source path: misc/zz-data.txt
+exit=2 -> AS-EXPECTED
+
+### D6 rule that does not match the path: fallback still used
+changed file: bin/zz-newthing.sh
+orca.paths: bin/other*.sh^Iorca$ 
+tests/zz-ref.test.sh
+exit=0 -> AS-EXPECTED
+
+### D7 adversarial: unresolved family target fails closed, no partial selection
+changed file: bin/zz-newthing.sh
+orca.paths: bin/zz-new*.sh^Iorcaa$ 
+fm-test-run: invalid path rule in <lab>/ci/tests/manifests/families/orca.paths: bin/zz-new*.sh	orcaa
+fm-test-run: invalid path rule matched source path: bin/zz-newthing.sh
+exit=2 -> AS-EXPECTED
+
+### D8 OBSERVATION: a rule with a space, not a tab, is skipped by --changed (the fallback is used). The manifest gate refuses this file: see '.paths rule with no tab' in b3-runner-fail-closed.txt,
+changed file: bin/zz-newthing.sh
+orca.paths: bin/zz-new*.sh orca$ 
+tests/zz-ref.test.sh
+exit=0 -> AS-EXPECTED
+
+### D9 adversarial: script target that is a helper, not a test
+changed file: bin/zz-newthing.sh
+orca.paths: bin/zz-new*.sh^I__script__:lib.sh$ 
+fm-test-run: invalid path rule in <lab>/ci/tests/manifests/families/orca.paths: bin/zz-new*.sh	__script__:lib.sh
+fm-test-run: invalid path rule matched source path: bin/zz-newthing.sh
+exit=2 -> AS-EXPECTED
+
+### D10 comment and blank lines in .paths are ignored
+changed file: bin/zz-newthing.sh
+orca.paths: # note$ $ bin/zz-new*.sh^Iorca$ 
+tests/fm-backend-orca.test.sh
+exit=0 -> AS-EXPECTED
+

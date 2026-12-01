@@ -1,0 +1,39 @@
+Goal of the change: a PR that adds a test must not need an edit to bin/fm-test-run.sh or to weight-hints.tsv.
+Disposable git repo at 23511849e, /bin/bash 3.2.
+
+### coverage summary on the untouched tree, base 2569510e vs target (hint values feed these numbers)
+base   exit=0 FM_TEST_COVERAGE ok total=469 parallel=31 parallel_max_ms=3088788 parallel_imbalance_ms=26570 parallel_unhinted=0 parallel_jobs=3 parallel_effective_jobs=3 parallel_makespan_ms=1030514 parallel_budget_ms=1200000 family_parallel=186 family_parallel_shards=8 family_parallel_jobs=3 serial=233 serial_shards=14 serial_unhinted=6 serial_max_ms=1091357 serial_budget_ms=1200000 serial_indivisible_ms=1060488 herdr=19 herdr_shards=3
+target exit=0 FM_TEST_COVERAGE ok total=470 parallel=31 parallel_max_ms=3088788 parallel_imbalance_ms=26570 parallel_unhinted=0 parallel_jobs=3 parallel_effective_jobs=3 parallel_makespan_ms=1030514 parallel_budget_ms=1200000 family_parallel=187 family_parallel_shards=8 family_parallel_jobs=3 serial=233 serial_shards=14 serial_unhinted=6 serial_max_ms=1091357 serial_budget_ms=1200000 serial_indivisible_ms=1060488 herdr=19 herdr_shards=3
+fields that differ: < total=469 > total=470 < family_parallel=186 > family_parallel=187 
+
+### PR adds tests/zz-new.test.sh and one family line. No hint row. No engine edit.
+files in PR: tests/manifests/families/pure-contract-unit.tests tests/zz-new.test.sh 
+family of the new test: pure-contract-unit
+$ /bin/bash bin/fm-test-run.sh --check-coverage
+FM_TEST_COVERAGE ok total=471 parallel=31 parallel_max_ms=3088788 parallel_imbalance_ms=26570 parallel_unhinted=0 parallel_jobs=3 parallel_effective_jobs=3 parallel_makespan_ms=1030514 parallel_budget_ms=1200000 family_parallel=188 family_parallel_shards=8 family_parallel_jobs=3 serial=233 serial_shards=14 serial_unhinted=6 serial_max_ms=1091357 serial_budget_ms=1200000 serial_indivisible_ms=1060488 herdr=19 herdr_sh
+exit=0
+$ /bin/bash bin/fm-test-run.sh --changed --base HEAD^1 --list
+tests/fm-test-manifests.test.sh
+tests/fm-ci-workflow.test.sh
+tests/zz-new.test.sh
+exit=0
+$ /bin/bash bin/fm-test-run.sh tests/zz-new.test.sh
+FM_TEST_BEGIN 2026-12-01T20:12:24Z tests/zz-new.test.sh family=pure-contract-unit expected_gate_skip=none
+zz-new ran
+FM_TEST_END 2026-12-01T20:12:27Z tests/zz-new.test.sh exit=0 duration_ms=2463 gate_skip=false
+exit=141 (141 is SIGPIPE from my own "head -4" cut of the output; the FM_TEST_END line above shows the script exit=0)
+$ /bin/bash tests/fm-test-manifests.test.sh   (the test the fast gate selects for this PR)
+ok - the checked-out manifests pass the coverage guard
+ok - the coverage guard refuses unhinted or unbalanced portable parallel lanes
+ok - external manifests fail closed on missing, malformed, duplicate, missing-family, and unknown-family entries
+ok - per-family .paths and weight-hints.tsv drive --changed selection, and unresolved rule targets fail closed
+ok - bin/fm-refresh-test-hints.sh takes max green samples at the modeled concurrency, excludes failures and gate skips, reads only lane selections, prunes deleted tests, and fails with coverage
+ok - bin/fm-refresh-test-hints.sh --from-github reports provenance and requires usable timings from every selected run
+ok - family manifest lookup keeps distinct basenames distinct
+ok - test manifests are pinned to LF line endings
+exit=0
+
+### adversarial: same PR without the family line
+FM_TEST_COVERAGE ok total=471 parallel=31 parallel_max_ms=3088788 parallel_imbalance_ms=26570 parallel_unhinted=0 parallel_jobs=3 parallel_effective_jobs=3 parallel_makespan_ms=1030514 parallel_budget_ms=1200000 family_parallel=187 family_parallel_shards=8 family_parallel_jobs=3 serial=234 serial_sh
+exit=0
+family of the unlisted test: unclassified (118 tests are in it; tests/zz-new.test.sh is one). It runs in the serial lane with the default weight.

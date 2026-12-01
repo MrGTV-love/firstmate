@@ -1,0 +1,31 @@
+=== Curated mapping keeps precedence: bin/fm-duration.py has a curated mapping in families_for_changed_path. Rule is committed in the base; the PR diff edits only bin/fm-duration.py.
+### A. no .paths rule
+tests/fm-cpu-pass.test.sh
+tests/fm-dod-contract.test.sh
+tests/fm-duration.test.sh
+tests/fm-test-wait-until.test.sh
+tests/fm-timeout-lib.test.sh
+tests/fm-lint.test.sh
+tests/fm-lint-policy.test.sh
+tests/fm-lint-slots.test.sh
+tests/fm-lint-report.test.sh
+tests/fm-test-run.test.sh
+tests/fm-test-run-moved-treehouse.test.sh
+exit=0
+
+### B. standalone.paths has 'bin/fm-duration.py<TAB>__script__:fm-brief.test.sh'
+tests/fm-cpu-pass.test.sh
+tests/fm-dod-contract.test.sh
+tests/fm-duration.test.sh
+tests/fm-test-wait-until.test.sh
+tests/fm-timeout-lib.test.sh
+tests/fm-lint.test.sh
+tests/fm-lint-policy.test.sh
+tests/fm-lint-slots.test.sh
+tests/fm-lint-report.test.sh
+tests/fm-test-run.test.sh
+tests/fm-test-run-moved-treehouse.test.sh
+exit=0
+
+### A vs B identical (rule does not displace or add to the curated mapping): yes
+### fm-brief.test.sh selected in B: 0

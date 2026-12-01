@@ -1,0 +1,37 @@
+### baseline real tree
+exit=0
+### duplicate: fm-brief.test.sh added to standalone.tests
+exit=1
+fm-test-run: coverage guard: duplicate test entries across family manifests:
+fm-brief.test.sh
+### unknown family manifest bogus.tests
+exit=1
+fm-test-run: coverage guard: unknown family manifest: /tmp/fmnm.VoDt/gitrepo/tests/manifests/families/bogus.tests
+### malformed: non-integer duration
+exit=1
+invalid duration 12ms on line 629
+fm-test-run: coverage guard: malformed weight hints manifest: /tmp/fmnm.VoDt/gitrepo/tests/manifests/weight-hints.tsv
+### malformed: only two columns
+exit=1
+bad column count on line 629
+fm-test-run: coverage guard: malformed weight hints manifest: /tmp/fmnm.VoDt/gitrepo/tests/manifests/weight-hints.tsv
+### malformed: unknown lane
+exit=1
+unknown lane portable-turbo on line 629
+fm-test-run: coverage guard: malformed weight hints manifest: /tmp/fmnm.VoDt/gitrepo/tests/manifests/weight-hints.tsv
+### CRLF-converted weight-hints.tsv (as core.autocrlf would produce without .gitattributes)
+exit=1
+invalid duration 88033 on line 4
+fm-test-run: coverage guard: malformed weight hints manifest: /tmp/fmnm.VoDt/gitrepo/tests/manifests/weight-hints.tsv
+### missing weight-hints.tsv
+exit=1
+fm-test-run: coverage guard: missing weight hints manifest: /tmp/fmnm.VoDt/gitrepo/tests/manifests/weight-hints.tsv
+### missing families dir
+exit=1
+fm-test-run: coverage guard: missing family manifest directory: /tmp/fmnm.VoDt/gitrepo/tests/manifests/families
+### a test listed in no family manifest (new suite)
+exit=0
+### git check-attr in the real worktree (checkout line endings)
+tests/manifests/weight-hints.tsv: eol: lf
+tests/manifests/families/afk.tests: eol: lf
+tests/manifests/families/x.paths: eol: lf

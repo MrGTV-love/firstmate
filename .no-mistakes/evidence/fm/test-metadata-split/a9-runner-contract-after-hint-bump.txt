@@ -1,0 +1,13 @@
+### An accepted hint refresh must not break the runner's own contract tests (disposable clone)
+before: portable-parallel tests/fm-tmux-submit-busy.test.sh 14620;  portable-parallel tests/fm-review-diff.test.sh 14668;
+after:  portable-parallel tests/fm-tmux-submit-busy.test.sh 14700;
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+$ fm-test-run.sh --check-coverage
+FM_TEST_COVERAGE ok total=470 parallel=31 parallel_max_ms=3088788 parallel_imbalance_ms=26490 parallel_unhinte
+exit=0
+2272:  pass "portable parallel lanes are fully hinted and packed within 5% of each other"
+ok - portable shard union, disjointness, and coverage guard hold
+ok - portable parallel lanes start their scripts in the order the makespan model packs
+ok - family, all, changed, and script selections ignore parallel hints
+subset done
+exit=0

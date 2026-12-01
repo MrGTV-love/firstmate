@@ -1,0 +1,6 @@
+Batch three: the two remaining cases whose fixtures this change edited.
+ok - a task marker refuses execution in the primary checkout and leaves worktrees and inspection alone
+   [test_task_marker_refuses_the_primary_checkout took 1s]
+ok - changed defaults to bounded automatic scheduling with serial override
+   [test_changed_uses_bounded_automatic_concurrency took 11s]
+subset exit=0

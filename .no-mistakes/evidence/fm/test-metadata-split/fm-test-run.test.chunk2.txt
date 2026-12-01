@@ -1,0 +1,7 @@
+ok - portable parallel lanes are bounded by a modeled makespan packed into the effective bin count
+ok - portable parallel lanes start their scripts in the order the makespan model packs
+not ok - packing refusal did not name the shard's own largest script (missing: 'packs 1400000ms above the 1200000ms target and beyond its own largest script (700000ms)')
+--- output ---
+invalid duration 0 on line 36
+fm-test-run: coverage guard: malformed weight hints manifest: /Users/charlesabrooker/tmp/fm-test-run-packing-boundary.OQn0u1/repo/tests/manifests/weight-hints.tsv
+rc=1
