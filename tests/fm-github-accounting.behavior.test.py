@@ -142,6 +142,26 @@ owner["run"](owner["private_root"](),duration=4*owner["PROCESS_INTERVAL"],proces
             self.assertEqual(row["ancestor_end"], "cycle")
         self.assertNotIn("fixture-secret", json.dumps(rows))
 
+    def test_process_table_is_scanned_about_once_a_second(self):
+        # Each scan is a ps over the whole host table, so the pace is a cost the
+        # owner pays all day. Three seconds of the real clock hold a scan at 0, 1
+        # and 2 s, and one more if the last tick falls inside the window.
+        launcher = self.root / "scan-pace.py"
+        launcher.write_text('''import runpy,sys
+owner=runpy.run_path(sys.argv[1])
+def source():
+    with open(sys.argv[2],"a") as log:
+        log.write("scan\\n")
+    return {}
+owner["run"](owner["private_root"](),duration=3.0,process_source=source)
+''')
+        reply = subprocess.run([sys.executable, str(launcher), str(OWNER), str(self.root / "scans")], env=self.env,
+                               capture_output=True, text=True)
+        self.assertEqual(reply.returncode, 0, reply.stderr)
+        scans = len((self.root / "scans").read_text().splitlines())
+        self.assertGreaterEqual(scans, 2)
+        self.assertLessEqual(scans, 4, f"{scans} process-table scans in 3 s")
+
     def test_caller_outliving_quota_intervals_has_an_end_row_and_a_survivor_has_none(self):
         # Labeled table: 71 lives until the fourth quota request starts, one scan
         # then fails, and later scans omit 71. 70 is listed until the owner stops.
