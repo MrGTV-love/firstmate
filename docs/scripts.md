@@ -13,7 +13,7 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-operational-input.sh` | Construct and parse the canonical cross-language operational-input protocol |
 | `fm-bootstrap.sh`        | Detect toolchain and fleet problems, run the locked session-start sweeps, and install approved tools |
 | `fm-startup-network.sh`  | Run session start's network checks and inactive-outcome scan off its blocking path, retaining reports and durable findings |
-| `fm-fleet-sync.sh`       | Refresh project clones with safe fast-forwards, self-heals, `STUCK:` reports, branch pruning, and bounded recovery from an orphaned `.git/packed-refs.lock` |
+| `fm-fleet-sync.sh`       | Refresh project clones with safe fast-forwards, self-heals, `STUCK:` reports, branch pruning, bounded recovery from an orphaned `.git/packed-refs.lock`, and the one write of `maintenance.pack-refs.enabled=false` in every clone |
 | `fm-fleet-snapshot.sh`   | Print structured fleet snapshot JSON and write only observational caches (its header owns which; schema `fm-fleet-snapshot.v1`) |
 | `fm-home-summary-refresh.sh` | Atomically publish this home's structured summary ledger                         |
 | `fm-fleet-ledger.sh`     | Append the opt-in fleet activity ledger's records ([contract](fleet-ledger.md))      |
@@ -76,9 +76,12 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-home-write.py`       | The engine behind `fm-home-write.sh`                                                 |
 | `fm-guard-metrics.sh`    | Compute per-guard and per-rule opportunities, fires, override rate, refusal-to-bypass ratio, clear cost, and the retirement verdict |
 | `fm-guard-workarounds.py` | Report read-only evidence of tree-equal merges and base-merge-only head changes ([spec](guard-spec.md#instrumentation)) |
+| `fm-guard-readiness.py`  | Validate Strict-tier pre-review guard readiness records (hashed case plan, pre-code different-family check, contract-criteria trace, and decision-point fault coverage) before first review dispatch and independent review verification |
 | `fm-supervision-liveness-lib.sh` | Shared supervision-liveness predicate and reason vocabulary for the turn-end guards and the fleet guard |
 | `fm-primary-scope-lib.sh` | Shared marker-or-plain-checkout primary-home predicate for tracked hooks             |
 | `fm-session-lock-lib.sh` | Shared session-lock ownership from harness ancestry, a trusted Claude session id, or a tagged native DSH Web session id for fm-lock.sh and the Claude Stop auto-arm, plus the read-only lock inspection behind `fm-lock.sh status` and `fm-inbox.sh ready` |
+| `fm-claude-fast-lock-lib.sh` | Claude-hook-only fast path to the `fm-session-lock-lib.sh` ownership verdict, falling back to that library before any mutation |
+| `fm-proc-chain.py`       | The read-only bounded process-ancestry walk behind `fm-claude-fast-lock-lib.sh` |
 | `fm-claude-stop-autoarm.sh` | Claude Stop `asyncRewake` hook owning tokenless watcher continuity with single-flight exit-2 rewake (docs/watcher-continuity.md) |
 | `fm-claude-hold-release.sh` | Claude `UserPromptSubmit` and `StopFailure` hook releasing main's presentation hold when a turn ends without Stop (docs/watcher-continuity.md) |
 | `fm-turnend-guard.sh`    | Shared primary turn-end guard predicate so no turn ends blind (docs/turnend-guard.md) |
@@ -148,6 +151,7 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-supervision-lib.sh`  | Shared supervision-need and watcher-beacon freshness predicates |
 | `fm-ff-lib.sh`           | Shared guarded fast-forward/reconcile helper for origin pulls and secondmate syncs, with durable divergence markers |
 | `fm-lock-lib.sh`         | Shared "is this git lock provably abandoned?" proof used by teardown and fleet-sync   |
+| `fm-branch-ref-dirs-lib.sh` | Single owner of restoring a project clone's ship-branch folders (the registered prefix's and the deleted branch's) after a last-loose-ref delete (fleet-sync prune, teardown, landing-loop train rollback) |
 | `fm-config-inherit-lib.sh` | Shared primary-to-secondmate inherited local-material propagation and config-reread delivery |
 | `fm-tasks-axi.sh`        | Run `tasks-axi` against this home's backlog from any working directory               |
 | `fm-tasks-axi-lib.sh`    | Shared backlog-backend selector and `tasks-axi` compatibility probe                  |
@@ -183,14 +187,14 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-contributions.sh`    | Observe owned publications, retain exact-head judgments, measure required actors, and wake on maintainer signals |
 | `fm-pr-check.sh`         | Record validated task `pr=` and `pr_head=` values, then atomically arm a static merge poll; refuses GitHub drafts and persistent secondmate records (see [architecture.md](architecture.md)) |
 | `fm-pr-ready-reconcile.sh` | Run by the watcher and by `fm-landing-loop.py step`: register each ship's declared `PR <url>` ready signal, or its checks-green `fm-crew-state.sh` PR from a full ci log reading skipped for that pass as unknown when it goes silent, through `fm-pr-check.sh` so a missed supervisor step cannot hold a project-capacity place; a refusal raises a check wake and is retried after ten minutes; a registered PR is stepped through `fm-pr-auto-review.py` |
-| `fm-pr-auto-review.py` | Called by `fm-pr-ready-reconcile.sh`: request the missing different-family exact-head reads of a green registered PR, record each verdict, and merge through `fm-pr-merge.sh` on a covering PASS; its header and [Automatic review and merge](configuration.md#automatic-review-and-merge-configreview-runner) own the sequence and the runner setting |
+| `fm-pr-auto-review.py` | Called by `fm-pr-ready-reconcile.sh`: check `fm-review-record.py verify` on a green registered PR first, merge through `fm-pr-merge.sh` when it is already covered (including by an in-gate `no-mistakes` certification), and otherwise request the missing different-family exact-head reads, record each verdict, and merge on a covering PASS; its header and [Automatic review and merge](configuration.md#automatic-review-and-merge-configreview-runner) own the sequence and the runner setting |
 | `fm-landing-loop.py` | Standalone PR landing loop: runs `fm-pr-ready-reconcile.sh` independently of Main's watcher, proves clean base merges via isolated `git merge-tree`, updates stale-base PRs serially (`merge-train` priority for `no-mistakes`, GitHub's server-side `update-branch` bound to the proved head for `direct-PR`), wakes Main only on conflicts or failed updates, and with `train` plans or builds a cumulatively conflict-free `Train-member:` batch branch |
 | `fm-landing-loop-install.sh` | Install, inspect, or remove the macOS `launchd` user agent (`docs/examples/fm-landing-loop.plist`) that runs `fm-landing-loop.py step` on an interval |
 | `fm-pr-merge.sh`         | Record PR metadata, enforce the header's review and live-forge preconditions, verify the tested landing tree or conservative ancestry fallback on GitHub, and refuse an outcome it cannot prove landed or queued |
 | `fm-pr-close-items.sh`   | Close the backlog items a merged pull request names, run by `fm-pr-merge.sh` and by hand to retry; its header owns the reasons it reports |
 | `fm-pr-closes-lib.sh`    | Own the closes block, the one block of `Closes-backlog-item:` and `Train-member:` lines read from a pull request body |
 | `fm-tested-tree.py`      | The tested-landing-tree verifier behind `fm-pr-merge.sh`; its header owns the exit contract |
-| `fm-review-record.py`    | Record reviews and captain merge words, derive author evidence, verify named independent coverage and plan the reads still owed; its header and `--help` own the record and relay interface |
+| `fm-review-record.py`    | Record reviews and captain merge words, derive author evidence, verify named independent coverage (recorded reviews or in-gate `no-mistakes` certifications) and plan the reads still owed; its header and `--help` own the record and relay interface |
 | `fm-pr-state.sh`         | Read-only: print one line per GitHub pull-request blocker it can see, reporting on checks that have reported rather than verdicting merge-readiness |
 | `fm-pr-reviewers.sh`     | Read-only: suggest reviewers from GitHub's own author mapping of recent commits on a pull request's changed files, never requesting one |
 | `fm-merge-outcome-lib.sh` | Publish a confirmed merge's durable, role-routed supervision outcome                 |

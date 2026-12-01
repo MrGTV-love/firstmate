@@ -3489,7 +3489,113 @@ test_auto_review_scopes_closure_rereviews_and_caps_fail_loops() {
   pass "re-reviews after FAIL carry a scoped closure pack and incremental fix diff, PASS resets the streak, and 3 consecutive failed heads hold once for Main"
 }
 
+test_auto_review_calibrated_no_mistakes_gate() {
+  local case_dir h1 h2 tree
+  write_nm_db() {
+    local cdir=$1 head_sha=$2 tree_sha=$3 served=$4 provider=$5 protected=$6
+    rm -f "$cdir/user-home/.no-mistakes/state.sqlite"
+    python3 - "$cdir/user-home/.no-mistakes/state.sqlite" "$cdir/wt" "$AUTO_URL" "$head_sha" "$tree_sha" "$served" "$provider" "$protected" <<'PY'
+import sqlite3, sys
+db_path, wt, url, head_sha, tree_sha, served, provider, protected = sys.argv[1:]
+with sqlite3.connect(db_path) as db:
+    db.executescript('''
+        CREATE TABLE repos (id TEXT PRIMARY KEY, working_path TEXT);
+        CREATE TABLE runs (
+            id TEXT PRIMARY KEY, repo_id TEXT, branch TEXT, pr_url TEXT,
+            status TEXT, created_at INTEGER,
+            reviewed_head TEXT, review_approved_head_sha TEXT, reviewed_tree TEXT,
+            served_model TEXT, served_model_provider TEXT,
+            loosens_deny_allow_list TEXT, widens_guard TEXT,
+            customer_data_billing_spend TEXT, protected_class TEXT,
+            review_certified_at INTEGER
+        );
+        CREATE TABLE agent_invocations (
+            run_id TEXT, step_name TEXT, agent TEXT, model TEXT, model_provider TEXT, status TEXT, role TEXT
+        );
+        CREATE TABLE step_results (
+            run_id TEXT, step_name TEXT, status TEXT, override_reason TEXT
+        );
+    ''')
+    db.execute('INSERT INTO repos VALUES (?, ?)', ('repo', wt))
+    db.execute(
+        'INSERT INTO runs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        ('run-cal', 'repo', 'fm/fixture', url, 'running', 1700000100,
+         head_sha, head_sha, tree_sha, served, provider,
+         'yes', 'no', 'no', protected, 1700000100),
+    )
+    db.execute(
+        'INSERT INTO agent_invocations VALUES (?, ?, ?, ?, ?, ?, ?)',
+        ('run-cal', 'review', 'codex', served, provider, 'completed', 'reader'),
+    )
+    db.execute(
+        'INSERT INTO step_results VALUES (?, ?, ?, ?)',
+        ('run-cal', 'review', 'completed', None),
+    )
+PY
+  }
+
+  # 1. Cross-family in-gate certification with protected_class=no merges immediately with 0 runner calls.
+  case_dir=$(auto_case cal-pass "claude-sonnet-5-5")
+  h1=$(auto_sha "$case_dir" h1)
+  tree=$(git -C "$case_dir/wt" rev-parse "${h1}^{tree}")
+  write_nm_db "$case_dir" "$h1" "$tree" "$AUTO_TERRA" "openai" "no"
+  auto_step "$case_dir"
+  expect_code 0 "$(auto_calls "$case_dir")" "cal-pass: in-gate cross-family PASS must invoke 0 external runners"
+  expect_code 0 "$(auto_reviews "$case_dir")" "cal-pass: in-gate PASS must need 0 review-records.jsonl rows"
+  expect_code 1 "$(auto_merges "$case_dir")" "cal-pass: in-gate PASS must merge directly via fm-pr-merge.sh"
+  expect_code "merged $AUTO_URL" "$(auto_state "$case_dir")" "cal-pass: state must be merged"
+
+  # 2. protected_class=yes holds for Main immediately with 0 runner calls and wakes once.
+  case_dir=$(auto_case cal-protected "claude-sonnet-5-5")
+  h1=$(auto_sha "$case_dir" h1)
+  tree=$(git -C "$case_dir/wt" rev-parse "${h1}^{tree}")
+  write_nm_db "$case_dir" "$h1" "$tree" "$AUTO_TERRA" "openai" "yes"
+  auto_step "$case_dir"
+  auto_step "$case_dir"
+  expect_code 0 "$(auto_calls "$case_dir")" "cal-protected: protected_class=yes must invoke 0 external runners"
+  expect_code 0 "$(auto_merges "$case_dir")" "cal-protected: protected_class=yes must not merge"
+  case "$(auto_state "$case_dir")" in
+    "held: protected class is yes"*) ;;
+    *) fail "cal-protected: expected protected class hold, got: $(auto_state "$case_dir")" ;;
+  esac
+  expect_code 1 "$(auto_count "pr-review:task-x1:${h1:0:12}:protected:" "$case_dir/state/.wake-queue")" \
+    "cal-protected: must emit exactly one wake for Main"
+
+  # 3. Same-family in-gate review falls back to dispatching 1 external cross-family read and then merges.
+  case_dir=$(auto_case cal-same-family "claude-sonnet-5-5")
+  h1=$(auto_sha "$case_dir" h1)
+  tree=$(git -C "$case_dir/wt" rev-parse "${h1}^{tree}")
+  write_nm_db "$case_dir" "$h1" "$tree" "claude-opus-4-6" "anthropic" "no"
+  auto_step "$case_dir"
+  auto_wait "$case_dir"
+  expect_code 1 "$(auto_calls "$case_dir")" "cal-same-family: must dispatch 1 external cross-family reader"
+  expect_code "$AUTO_TERRA" "$(auto_runner_models "$case_dir")" "cal-same-family: reader must be outside anthropic"
+  auto_step "$case_dir"
+  expect_code 1 "$(auto_merges "$case_dir")" "cal-same-family: external cross-family PASS must merge"
+
+  # 4. Same-tree rewrite carries R and honors external Protected class: yes at R without merging.
+  case_dir=$(auto_case cal-rewrite-prot "claude-sonnet-5-5")
+  h1=$(auto_sha "$case_dir" h1)
+  tree=$(git -C "$case_dir/wt" rev-parse "${h1}^{tree}")
+  auto_report "$case_dir/ext-prot.md" "$h1" PASS "Protected class: yes - touches gate"
+  auto_record_external "$case_dir" "$case_dir/ext-prot.md" PASS claude-opus-4-6 '{"ship":["claude-sonnet-5-5"]}' '["ship"]'
+  write_nm_db "$case_dir" "$h1" "$tree" "$AUTO_TERRA" "openai" "no"
+  git -C "$case_dir/wt" -c user.name='Firstmate Tests' -c user.email='tests@example.invalid' commit -q --allow-empty -m 'same-tree rewrite'
+  auto_publish_head "$case_dir" h2
+  h2=$(auto_sha "$case_dir" h2)
+  auto_step "$case_dir"
+  expect_code 0 "$(auto_calls "$case_dir")" "cal-rewrite-prot: carried PASS must not invoke external runners"
+  expect_code 0 "$(auto_merges "$case_dir")" "cal-rewrite-prot: Protected class: yes at carried R must block merge"
+  case "$(auto_state "$case_dir")" in
+    "held: protected class yes - touches gate"*) ;;
+    *) fail "cal-rewrite-prot: expected Protected class: yes hold on carried R, got: $(auto_state "$case_dir")" ;;
+  esac
+  [ "$h1" != "$h2" ] || fail "cal-rewrite-prot: expected rewritten head distinct from h1"
+  pass "calibrated no-mistakes gate merges routine PASS, holds protected_class=yes and same-tree carried protected rows with 0 runner calls, and dispatches 1 reader on same-family"
+}
+
 pr_merge_test_cases=(
+test_auto_review_calibrated_no_mistakes_gate
 test_auto_review_green_uncovered_pr_is_read_recorded_and_merged
 test_auto_review_scopes_closure_rereviews_and_caps_fail_loops
 test_auto_review_makes_no_request_when_the_pr_is_not_ready

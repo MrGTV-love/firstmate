@@ -493,33 +493,33 @@ grep -F 'refresh made no output or CPU progress for 1 seconds' \
   || fail "the publication validation stall was not logged as an inactivity failure: $(cat "$HOME_DIR/state/.home-summary-refresh.log" 2>/dev/null)"
 pass "best-effort refresh bounds validation and publication"
 
-MKBIN="$TMP_ROOT/mkdir-hangbin"
-REAL_MKDIR=$(command -v mkdir)
+MKBIN="$TMP_ROOT/mktemp-hangbin"
+REAL_MKTEMP=$(command -v mktemp)
 mkdir -p "$MKBIN"
-cat > "$MKBIN/mkdir" <<'SH'
+cat > "$MKBIN/mktemp" <<'SH'
 #!/usr/bin/env bash
 for arg in "$@"; do
-  if [ "$arg" = "$FM_TEST_STALLED_STATE" ]; then
-    if [ -n "${FM_TEST_MKDIR_MARKER:-}" ] && [ ! -e "$FM_TEST_MKDIR_MARKER" ]; then
-      printf '%s\n' "$$" > "$FM_TEST_MKDIR_MARKER"
+  if [[ "$arg" == "$FM_TEST_STALLED_LOCK".owner.* ]]; then
+    if [ -n "${FM_TEST_MKTEMP_MARKER:-}" ] && [ ! -e "$FM_TEST_MKTEMP_MARKER" ]; then
+      printf '%s\n' "$$" > "$FM_TEST_MKTEMP_MARKER"
     fi
     sleep 30
-    [ -z "${FM_TEST_MKDIR_DONE_MARKER:-}" ] || : > "$FM_TEST_MKDIR_DONE_MARKER"
+    [ -z "${FM_TEST_MKTEMP_DONE_MARKER:-}" ] || : > "$FM_TEST_MKTEMP_DONE_MARKER"
   fi
 done
-exec "$FM_TEST_REAL_MKDIR" "$@"
+exec "$FM_TEST_REAL_MKTEMP" "$@"
 SH
-chmod +x "$MKBIN/mkdir"
-INIT_ENTERED="$TMP_ROOT/state-init-entered"
-INIT_DONE="$TMP_ROOT/state-init-done"
+chmod +x "$MKBIN/mktemp"
+INIT_ENTERED="$TMP_ROOT/lock-init-entered"
+INIT_DONE="$TMP_ROOT/lock-init-done"
 cp "$HOME_DIR/state/home-summary.json" "$TMP_ROOT/before-state-init-ledger.json"
-PATH="$MKBIN:$FAKEBIN:$PATH" FM_TEST_REAL_MKDIR="$REAL_MKDIR" \
-  FM_TEST_MKDIR_MARKER="$INIT_ENTERED" FM_TEST_MKDIR_DONE_MARKER="$INIT_DONE" \
-  FM_TEST_STALLED_STATE="$HOME_DIR/state" FM_ROOT_OVERRIDE="$ROOT" \
+PATH="$MKBIN:$FAKEBIN:$PATH" FM_TEST_REAL_MKTEMP="$REAL_MKTEMP" \
+  FM_TEST_MKTEMP_MARKER="$INIT_ENTERED" FM_TEST_MKTEMP_DONE_MARKER="$INIT_DONE" \
+  FM_TEST_STALLED_LOCK="$HOME_DIR/state/.home-summary-refresh.lock" FM_ROOT_OVERRIDE="$ROOT" \
   FM_HOME="$HOME_DIR" FM_HOME_SUMMARY_TIMEOUT=1 \
   "$WRITER" --best-effort >/dev/null 2>"$TMP_ROOT/stalled-state.err" \
-  || fail "state initialization timeout changed the best-effort caller result"
-[ -s "$INIT_ENTERED" ] || fail "the refresh never attempted state initialization"
+  || fail "lock initialization timeout changed the best-effort caller result"
+[ -s "$INIT_ENTERED" ] || fail "the refresh never attempted lock initialization"
 [ ! -e "$INIT_DONE" ] || fail "the stalled initializer completed instead of being interrupted"
 init_pid=$(cat "$INIT_ENTERED")
 fm_test_wait_until --while-alive "$init_pid" -- bash -c "! kill -0 \"\$1\" 2>/dev/null" _ "$init_pid" \
@@ -527,16 +527,16 @@ fm_test_wait_until --while-alive "$init_pid" -- bash -c "! kill -0 \"\$1\" 2>/de
 [ ! -e "$INIT_DONE" ] || fail "the refresh left its stalled initializer alive until it finished on its own"
 cmp -s "$TMP_ROOT/before-state-init-ledger.json" "$HOME_DIR/state/home-summary.json" \
   || fail "interrupted initialization changed the prior published ledger"
-pass "best-effort refresh bounds state initialization"
+pass "best-effort refresh bounds worker lock initialization"
 
 DETACH_INIT_MARKER="$TMP_ROOT/detach-init-entered"
 DETACH_INIT_DONE="$TMP_ROOT/detach-init-done"
-PATH="$MKBIN:$FAKEBIN:$PATH" FM_TEST_REAL_MKDIR="$REAL_MKDIR" \
-  FM_TEST_STALLED_STATE="$HOME_DIR/state" FM_TEST_MKDIR_MARKER="$DETACH_INIT_MARKER" \
-  FM_TEST_MKDIR_DONE_MARKER="$DETACH_INIT_DONE" \
+PATH="$MKBIN:$FAKEBIN:$PATH" FM_TEST_REAL_MKTEMP="$REAL_MKTEMP" \
+  FM_TEST_STALLED_LOCK="$HOME_DIR/state/.home-summary-refresh.lock" FM_TEST_MKTEMP_MARKER="$DETACH_INIT_MARKER" \
+  FM_TEST_MKTEMP_DONE_MARKER="$DETACH_INIT_DONE" \
   FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$HOME_DIR" FM_HOME_SUMMARY_TIMEOUT=1 \
   WRITER="$WRITER" python3 - <<'PY' \
-  || fail "detached state initialization blocked its foreground caller"
+  || fail "detached lock initialization blocked its foreground caller"
 import os
 import signal
 import subprocess

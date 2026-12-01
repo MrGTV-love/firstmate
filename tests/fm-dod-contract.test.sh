@@ -799,8 +799,200 @@ Reviewed task record: data/x/brief.md
   pass "a Reviewed task record line is refused unless it opens or says none"
 }
 
+test_calibrated_verification_plan_and_author_model_forwarding() {
+  local c6="$TMP_ROOT/c6-calibrated" home="$TMP_ROOT/c6-calibrated/home" wt="$TMP_ROOT/c6-calibrated/wt"
+  local alt_state="$TMP_ROOT/c6-calibrated/alt-state" fixture="$TMP_ROOT/c6-calibrated/mem-fixture"
+  local brief="$home/data/c6-task/brief.md" plan out got
+  mkdir -p "$home/data/c6-task" "$home/state" "$home/config" "$alt_state" "$fixture"
+  fm_git_init_commit "$wt"
+  cat > "$brief" <<EOF
+# Task
+## Captain's intent
+Keep the badge green without weakening guards.
+## Firstmate spec
+### Out of scope
+- Do not redesign billing.
+### Implementation
+Update badge check.
+# Definition of done
+## Definition Of Done (task)
+### Mandatory items
+$(fm_test_dod_item M1 'Expected=Badge check passes.')
+## How You're Graded
+Mandatory items pass or fail.
+EOF
+  plan=$(bash "$ROOT/bin/fm-dod-lib.sh" --verification-plan "$brief") \
+    || fail 'C6: verification plan construction failed'
+  assert_contains "$plan" '## Standing-merge rubric fields' 'C6: verification plan missing standing-merge rubric heading'
+  assert_contains "$plan" "\`loosens_deny_allow_list\`" 'C6: plan missing loosens_deny_allow_list'
+  assert_contains "$plan" "\`widens_guard\`" 'C6: plan missing widens_guard'
+  assert_contains "$plan" "\`customer_data_billing_spend\`" 'C6: plan missing customer_data_billing_spend'
+  assert_contains "$plan" "\`protected_class\`" 'C6: plan missing protected_class'
+  assert_contains "$plan" 'destructive' 'C6: plan missing destructive protected class'
+  assert_contains "$plan" 'irreversible' 'C6: plan missing irreversible protected class'
+  assert_contains "$plan" 'security-sensitive' 'C6: plan missing security-sensitive protected class'
+  assert_contains "$plan" 'widens_guard: yes' 'C6: plan missing widens_guard FAIL rule'
+  assert_contains "$plan" 'guard-widening outcome' 'C6: plan missing guard-widening outcome pointer'
+  assert_contains "$plan" 'protected_class: yes' 'C6: plan missing protected_class owner hold rule'
+
+  out=$(FM_HOME="$home" fm_dod_block no-mistakes c6-task fm/c6-task none '' '' "$brief") \
+    || fail 'C6: fm_dod_block no-mistakes failed'
+  assert_contains "$out" 'no-mistakes axi run --intent "<captain-intent>" --verification-plan ' \
+    'C6: worker launch instructions must pass both --intent and --verification-plan on no-mistakes axi run'
+  assert_contains "$out" 'no-mistakes axi run --intent "<captain-intent>" --verification-plan <output>' \
+    'C6: fm_nm_driving_block must pass both --intent and --verification-plan <output>'
+
+  # C6 wrapper forwarding: meta + reachable launch-models + control-relaunch.meta-prior.
+  printf 'kind=ship\nworktree=%s\nmodel=claude-opus-4-6\nspawn_gen=gen-cur\n' "$wt" \
+    > "$home/state/c6-task.meta"
+  printf 'gen-old\t\tmistral-old\ngen-prev\t\tgpt-5.2-codex\ngen-cur\tgen-prev\tclaude-opus-4-6\n' \
+    > "$home/state/c6-task.launch-models"
+  printf 'model=gemini-2.5-pro\n' > "$home/state/c6-task.control-relaunch.meta-prior"
+
+  # 1. fm-duration.py run resolves owning home from FM_DURATION_HOME (without FM_HOME) + FM_TASK_ID.
+  got=$(env -u FM_HOME -u FM_STATE_OVERRIDE -u NM_AUTHOR_MODELS \
+    FM_DURATION_HOME="$home" FM_TASK_ID=c6-task FM_DURATION_FILE=off \
+    python3 "$ROOT/bin/fm-duration.py" run c6.env -- \
+    python3 -c 'import os; print(os.environ.get("NM_AUTHOR_MODELS", ""))') \
+    || fail 'C6: fm-duration.py run under FM_DURATION_HOME failed'
+  python3 - "$got" <<'PY' || fail "C6: unexpected NM_AUTHOR_MODELS from fm-duration.py: $got"
+import json, sys
+models = json.loads(sys.argv[1])
+assert models == ["claude-opus-4-6", "gpt-5.2-codex", "gemini-2.5-pro"], models
+PY
+
+  # 2. fm-duration.py merges with inherited NM_AUTHOR_MODELS and respects FM_STATE_OVERRIDE.
+  printf 'kind=ship\nworktree=%s\nmodel=kimi-k2.5\nspawn_gen=gen-alt\n' "$wt" > "$alt_state/c6-alt.meta"
+  printf 'gen-alt\t\tdeepseek-v3\n' > "$alt_state/c6-alt.launch-models"
+  got=$(env -u FM_DURATION_HOME FM_TASK_ID=c6-alt \
+    FM_HOME="$home" FM_STATE_OVERRIDE="$alt_state" FM_DURATION_FILE=off \
+    NM_AUTHOR_MODELS='["grok-4","deepseek-v3"]' \
+    python3 "$ROOT/bin/fm-duration.py" run c6.merge -- \
+    python3 -c 'import os; print(os.environ.get("NM_AUTHOR_MODELS", ""))') \
+    || fail 'C6: fm-duration.py FM_STATE_OVERRIDE merge failed'
+  python3 - "$got" <<'PY' || fail "C6: unexpected merged NM_AUTHOR_MODELS: $got"
+import json, sys
+models = json.loads(sys.argv[1])
+assert models == ["grok-4", "deepseek-v3", "kimi-k2.5"], models
+PY
+  printf 'kind=ship\nworktree=%s\nmodel=kimi-k2.5\n' "$wt" > "$alt_state/_c6-inbox.meta"
+  got=$(env -u FM_HOME -u FM_STATE_OVERRIDE -u NM_AUTHOR_MODELS FM_DURATION_HOME="$home" FM_TASK_ID=_c6-inbox \
+    FM_TASK_INBOX="$alt_state/_c6-inbox.inbox" FM_DURATION_FILE=off python3 "$ROOT/bin/fm-duration.py" run c6.inbox -- \
+    python3 -c 'import os; print(os.environ.get("NM_AUTHOR_MODELS", ""))') || fail 'C6: FM_TASK_INBOX resolution run failed'
+  [ "$got" = '["kimi-k2.5"]' ] || fail "C6: worker state from FM_TASK_INBOX and a _-leading task id not resolved: $got"
+
+  # 3. fm-mem-guard.sh run exports NM_AUTHOR_MODELS under FM_DURATION_HOME + FM_TASK_ID (without FM_HOME).
+  local gib=$((1024 * 1024 * 1024))
+  printf '%s\n1\ntotal = 3072.00M used = 1565.88M free = 1506.12M\n' "$((32 * gib))" > "$fixture/sysctl"
+  printf 'Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free: 1000.\nPages speculative: 100.\nAnonymous pages: 1048576.\nFile-backed pages: %s.\nPages purgeable: 100.\nPages occupied by compressor: 32768.\n' \
+    "$((8 * gib / 16384 - 1100))" > "$fixture/vm_stat"
+  printf '[{"pid":101,"ppid":1,"comm":"init","started":"start-101","rss_bytes":1000000,"fleet":false,"run":null}]\n' > "$fixture/processes.json"
+  mkdir -p "$c6/guard-root/bin" "$c6/guard-root/state"
+  ln -s "$ROOT"/bin/* "$c6/guard-root/bin/"
+  got=$(env -u FM_HOME -u FM_STATE_OVERRIDE -u NM_AUTHOR_MODELS \
+    FM_DURATION_HOME="$home" FM_TASK_ID=c6-task FM_MEMORY_FIXTURE_DIR="$fixture" \
+    bash "$c6/guard-root/bin/fm-mem-guard.sh" run -- \
+    python3 -c 'import os; print(os.environ.get("NM_AUTHOR_MODELS", ""))') \
+    || fail 'C6: fm-mem-guard.sh run under FM_DURATION_HOME failed'
+  [ -s "$c6/guard-root/state/memory-readings.jsonl" ] || fail 'C6: memory reading must land in the fixture root, not the checkout'
+  python3 - "$got" <<'PY' || fail "C6: unexpected NM_AUTHOR_MODELS from fm-mem-guard.sh: $got"
+import json, sys
+models = json.loads(sys.argv[1])
+assert models == ["claude-opus-4-6", "gpt-5.2-codex", "gemini-2.5-pro"], models
+PY
+
+  # 4. fm-landing-loop.py forwards merged NM_AUTHOR_MODELS into no-mistakes rerun.
+  local repo_bare="$c6/origin.git" wt_loop="$c6/wt-loop" shim="$c6/shim"
+  mkdir -p "$shim"
+  git init -q --bare "$repo_bare"
+  git clone -q "$repo_bare" "$wt_loop"
+  git -C "$wt_loop" config user.name 'Firstmate Tests'
+  git -C "$wt_loop" config user.email 'tests@example.invalid'
+  git -C "$wt_loop" checkout -q -b main
+  printf 'base\n' > "$wt_loop/README.md"
+  git -C "$wt_loop" add README.md
+  git -C "$wt_loop" commit -q -m 'base initial'
+  git -C "$wt_loop" push -q -u origin main
+  git -C "$wt_loop" checkout -q -b fm/c6-loop
+  printf 'pr\n' > "$wt_loop/pr.txt"
+  git -C "$wt_loop" add pr.txt
+  git -C "$wt_loop" commit -q -m 'pr work'
+  git -C "$wt_loop" push -q -u origin fm/c6-loop
+  local pr_head base_tip
+  pr_head=$(git -C "$wt_loop" rev-parse HEAD)
+  git -C "$wt_loop" checkout -q main
+  printf 'advance\n' > "$wt_loop/adv.txt"
+  git -C "$wt_loop" add adv.txt
+  git -C "$wt_loop" commit -q -m 'base advance'
+  git -C "$wt_loop" push -q origin main
+  base_tip=$(git -C "$wt_loop" rev-parse HEAD)
+  git -C "$wt_loop" checkout -q fm/c6-loop
+  local url="https://github.com/example/repo/pull/66"
+  printf 'kind=ship\nmode=no-mistakes\nbranch=fm/c6-loop\nworktree=%s\npr=%s\nmodel=claude-opus-4-6\nspawn_gen=gen-cur\n' \
+    "$wt_loop" "$url" > "$home/state/c6-loop.meta"
+  printf 'gen-cur\t\tgpt-5.2-codex\n' > "$home/state/c6-loop.launch-models"
+  printf 'model=gemini-2.5-pro\n' > "$home/state/c6-loop.control-relaunch.meta-prior"
+  cat > "$c6/gh.json" <<JSON
+{
+  "prs": {
+    "$url": {"view": {"state": "OPEN", "isDraft": false, "mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN", "headRefOid": "$pr_head", "headRefName": "fm/c6-loop", "baseRefName": "main", "baseRefOid": "$base_tip", "statusCheckRollup": [{"__typename": "CheckRun", "name": "CI", "status": "COMPLETED", "conclusion": "SUCCESS", "startedAt": "2026-11-27T00:00:00Z"}]}}
+  },
+  "compares": {
+    "$pr_head": {"base_commit": {"sha": "$base_tip"}, "behind_by": 1}
+  }
+}
+JSON
+  cat > "$shim/gh" <<PY
+#!/usr/bin/env python3
+import json, sys
+data = json.load(open("$c6/gh.json"))
+args = sys.argv[1:]
+if len(args) >= 3 and args[0] == "pr" and args[1] == "view":
+    print(json.dumps(data["prs"][args[2]]["view"]))
+    sys.exit(0)
+if len(args) >= 2 and args[0] == "api" and "/compare/" in args[1]:
+    print(json.dumps(data["compares"]["$pr_head"]))
+    sys.exit(0)
+sys.exit(1)
+PY
+  cat > "$shim/fake-duration.py" <<'PY'
+#!/usr/bin/env python3
+import subprocess, sys
+args = sys.argv[1:]
+sys.exit(subprocess.run(args[args.index("--") + 1:]).returncode)
+PY
+  cat > "$shim/no-mistakes" <<SH
+#!/usr/bin/env bash
+if [ "\$1" = axi ] && [ "\$2" = status ]; then
+  printf 'status: completed\nbranch: %s\n' "\$(git rev-parse --abbrev-ref HEAD)"
+  exit 0
+fi
+printf '%s\n' "\${NM_AUTHOR_MODELS:-}" > "$c6/rerun-models"
+SH
+  printf 'kind=ship\nworktree=%s\nmodel=mistral-other\n' "$wt_loop" > "$home/state/c6-unrelated.meta"
+  chmod +x "$shim/gh" "$shim/fake-duration.py" "$shim/no-mistakes"
+  env -u FM_STATE_OVERRIDE -u NM_AUTHOR_MODELS FM_TASK_ID=c6-unrelated PATH="$shim:$PATH" \
+    FM_TEST_SEAM=1 FM_LANDING_LOOP_DURATION_BIN="$shim/fake-duration.py" FM_HOME="$home" \
+    python3 "$ROOT/bin/fm-landing-loop.py" step --no-reconcile >/dev/null \
+    || fail 'C6: fm-landing-loop step failed'
+  local i=0
+  while [ "$i" -lt 40 ] && [ ! -s "$c6/rerun-models" ]; do
+    sleep 0.1
+    i=$((i + 1))
+  done
+  [ -s "$c6/rerun-models" ] || fail 'C6: rerun worker did not invoke no-mistakes rerun'
+  got=$(cat "$c6/rerun-models")
+  python3 - "$got" <<'PY' || fail "C6: unexpected NM_AUTHOR_MODELS on rerun: $got"
+import json, sys
+models = json.loads(sys.argv[1])
+assert models == ["claude-opus-4-6", "gpt-5.2-codex", "gemini-2.5-pro"], models
+PY
+  pass "calibrated verification plan renders rubric fields and wrappers forward NM_AUTHOR_MODELS"
+}
+
 test_worker_role_sends_a_reviewer_to_the_official_record
 test_verification_plan_names_the_record_that_governs
 test_review_record_line_is_refused_unless_it_opens
+test_calibrated_verification_plan_and_author_model_forwarding
 
 echo "all fm-dod-contract tests passed"
