@@ -1922,7 +1922,7 @@ families_for_manifest_paths() {
       case "$path" in
         $pattern)
           case "$target" in
-            __script__:*) [ -f "$ROOT/tests/${target#__script__:}" ] ;;
+            __script__:*) all_repo_tests | grep -Fxq "tests/${target#__script__:}" ;;
             *) list_known_families | grep -Fxq "$target" ;;
           esac || {
             log "unresolved path rule target '$target' in $f"
