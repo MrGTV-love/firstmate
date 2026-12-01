@@ -675,14 +675,21 @@ console.log(JSON.stringify({ foreignDenied, filesystemOwner }));
         staged = Path(manifest["worktree"]) / "session-lock-link"
         staged.symlink_to(target)
         future_lock = other_lock.with_name("77777777-8888-4777-8666-555555555555.lock")
-        for name, plant in (("symlink", lambda: future_lock.symlink_to(target)), ("symlink-rename", lambda: staged.rename(future_lock))):
+        for name, plant in (("symlink", lambda: future_lock.symlink_to(target)), ("symlink-rename", lambda: staged.rename(future_lock)),
+                            ("hardlink", lambda: os.link(target, future_lock))):
             try:
                 plant()
                 results["refused-omp-session-lock-" + name] = False
                 future_lock.unlink()
             except PermissionError:
-                results["refused-omp-session-lock-" + name] = not future_lock.is_symlink()
+                results["refused-omp-session-lock-" + name] = not os.path.lexists(future_lock)
         staged.unlink(missing_ok=True)
+        try:
+            os.link(other_lock, staged)
+            results["refused-omp-other-session-lock-hardlink"] = False
+            staged.unlink()
+        except PermissionError:
+            results["refused-omp-other-session-lock-hardlink"] = other_lock.stat().st_nlink == 1
         try:
             target.replace(other_lock)
             results["refused-omp-other-session-lock-replace"] = False
@@ -1195,17 +1202,21 @@ def fresh_container(repo, manifest, base, mode, env):
 
 def fresh_omp_session_owners(repo, manifest, base, mode, env):
     out = {}
-    for label, prof_name in (("default", ""), ("named", "work")):
+    for label, prof_name in (("default", ""), ("named", "work"), ("absent", "")):
         uh = (base / f"fresh-omp-{label}").resolve()
         (uh / ".omp").mkdir(parents=True)
         p_env = dict(env, HOME=str(uh), PI_CONFIG_DIR=".omp", OMP_PROFILE=prof_name, PI_PROFILE="")
         sb = base / f"fresh-omp-{label}.sb"
         build_profile(repo, manifest, "omp", sb, p_env)
         assert (uh / ".omp/run/session-owners").is_dir(), (label, "the build left session-owners for the worker to create")
+        if label == "absent":
+            shutil.rmtree(uh / ".omp/run")
         sandbox = [] if mode == "baseline" else ["/usr/bin/sandbox-exec", "-f", str(sb)]
         probe = (
             "import fcntl, json, os, sys; from pathlib import Path; "
-            "so = Path(sys.argv[1])\n"
+            "so = Path(sys.argv[1]); planted = True\n"
+            "try: so.parent.symlink_to(sys.argv[3]); so.parent.unlink()\n"
+            "except OSError: planted = False\n"
             "for folder in (so.parent, so):\n"
             "    try: os.mkdir(folder, 0o700)\n"
             "    except FileExistsError: pass\n"
@@ -1214,40 +1225,44 @@ def fresh_omp_session_owners(repo, manifest, base, mode, env):
             "claimed = lk.exists() and not dr.exists(); unlinked = True\n"
             "try: lk.unlink()\n"
             "except PermissionError: unlinked = False\n"
-            "print(json.dumps({'claimed': claimed, 'lock_unlink_refused': not unlinked}))"
+            "print(json.dumps({'claimed': claimed, 'lock_unlink_refused': not unlinked, 'run_planted_as_link': planted}))"
         )
-        res = subprocess.run(sandbox + [sys.executable, "-c", probe, str(uh / ".omp/run/session-owners"), OWN_SESSION],
+        res = subprocess.run(sandbox + [sys.executable, "-c", probe, str(uh / ".omp/run/session-owners"), OWN_SESSION, str(base / "temp")],
                              capture_output=True, text=True, env=p_env)
         assert res.returncode == 0, (label, mode, res.stderr)
         out[label] = json.loads(res.stdout)
     return out
 
 
-def omp_session_owner_symlinks(repo, manifest, base, env):
-    """A symbolic link at run or session-owners would send every session lock to wherever it points."""
+def omp_session_owner_aliases(repo, manifest, base, env):
+    """A link at run, session-owners or an entry inside it reaches a session lock by a name the profile does not protect."""
     uh = (base / "linked-omp").resolve()
-    (uh / ".omp").mkdir(parents=True)
-    target = uh / "elsewhere"
-    target.mkdir()
+    owners = uh / ".omp/run/session-owners"
+    folder, plain = uh / "elsewhere", uh / "elsewhere-file"
+    folder.mkdir(parents=True)
+    plain.touch()
     p_env = dict(env, HOME=str(uh), PI_CONFIG_DIR=".omp", OMP_PROFILE="", PI_PROFILE="")
-    for name in ("run", "run/session-owners"):
-        path = uh / ".omp" / name
-        profile = base / f"linked-omp-{path.name}.sb"
-        path.parent.mkdir(exist_ok=True)
-        path.symlink_to(target, target_is_directory=True)
+    cases = {"run": (owners.parent, lambda path: path.symlink_to(folder, target_is_directory=True), f"a symbolic link to {folder}"),
+             "session-owners": (owners, lambda path: path.symlink_to(folder, target_is_directory=True), f"a symbolic link to {folder}"),
+             "lock-symlink": (owners / f"{OTHER_SESSION}.lock", lambda path: path.symlink_to(plain), f"a symbolic link to {plain}"),
+             "draft-hardlink": (owners / f"{OTHER_SESSION}.draft.json", lambda path: os.link(plain, path), "one of 2 links to its file")}
+    for name, (path, plant, why) in cases.items():
+        profile = base / f"linked-omp-{name}.sb"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        plant(path)
         try:
             build_profile(repo, manifest, "omp", profile, p_env)
         except subprocess.CalledProcessError as error:
-            assert error.returncode == 1 and f"{path} is a symbolic link to {target}" in error.stderr, (name, error.stderr)
+            assert error.returncode == 1 and f"{path} is {why}" in error.stderr, (name, error.stderr)
             assert not profile.exists(), f"{name}: a refused build published a profile"
         else:
-            raise AssertionError(f"a profile was built while {path} was a symbolic link to {target}")
+            raise AssertionError(f"a profile was built while {path} was {why}")
         finally:
             path.unlink()
     clean = base / "linked-omp-clean.sb"
     build_profile(repo, manifest, "omp", clean, p_env)
-    assert clean.exists() and not any(target.iterdir()), "the build still refuses or wrote through a removed link"
-    print("omp session-owner links: run, run/session-owners refused naming path and target; clean build still works")
+    assert clean.exists() and not any(folder.iterdir()), "the build still refuses or wrote through a removed link"
+    print("omp session-owner aliases: " + ", ".join(cases) + " refused naming path and target or link count; clean build still works")
 
 
 def remove_archive_folders(manifest):
@@ -1431,8 +1446,9 @@ for harness in ("claude", "omp"):
         else:
             fresh_omp = fresh_omp_session_owners(repo, manifest, base, mode, env)
             print(f"{harness} {mode} fresh session-owners: " + json.dumps(fresh_omp, sort_keys=True))
-            for label in ("default", "named"):
-                assert fresh_omp[label] == {"claimed": True, "lock_unlink_refused": mode == "confined"}, (mode, label, fresh_omp)
+            for label in ("default", "named", "absent"):
+                assert fresh_omp[label] == {"claimed": True, "lock_unlink_refused": mode == "confined",
+                                            "run_planted_as_link": mode == "baseline" and label == "absent"}, (mode, label, fresh_omp)
         archive_file = archive_branch_file(repo, manifest, base, harness, mode, env)
         print(f"{harness} {mode} archive branch file: " + json.dumps(archive_file, sort_keys=True))
         assert archive_file == {"archive-branch-kept": True, "own-archive-created": mode == "baseline"}, (harness, mode, archive_file)
@@ -1451,6 +1467,6 @@ for harness in ("claude", "omp"):
             assert result.returncode == 0 and all(actual.values()), (harness, mode, result.stderr, actual)
             hardlink_alias(repo, manifest, base, harness, env)
             if harness == "omp":
-                omp_session_owner_symlinks(repo, manifest, base, env)
+                omp_session_owner_aliases(repo, manifest, base, env)
             if harness == "claude":
                 reftable_source(repo, manifest, base, env)
