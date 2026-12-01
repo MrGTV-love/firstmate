@@ -37,9 +37,9 @@ cgit() {  # <case_dir> <git args...>
   git -C "$case_dir/wt" -c user.name='Firstmate Tests' -c user.email='tests@example.invalid' "$@"
 }
 
-make_carry_case() {  # <name>; prints the case dir
+make_carry_case() {  # <name> [ship author model]; prints the case dir
   local case_dir
-  case_dir=$(make_case "$1")
+  case_dir=$(make_case "$@")
   cgit "$case_dir" checkout -q -b pr "$BASE"
   printf 'one\ntwo\nthree\n' > "$case_dir/wt/app.txt"
   cgit "$case_dir" add app.txt
@@ -582,8 +582,8 @@ db.execute("INSERT INTO step_results VALUES (?, ?, ?, ?)",
   out=$(NM_HOME="$nm" FM_HOME="$case_dir/home" "$RECORD" verify --pr "$URL" --head "$rewrite" --task task-x1 --base "$BASE" --json) \
     || fail "C9(vii) same-tree rewrite must succeed once FAIL at R is cleared: $out"
   # shellcheck disable=SC2016
-  "$JQ_BIN" -e --arg rhead "$HEAD1" '.ok == true and .source == "no-mistakes" and .carried_from == $rhead' <<<"$out" >/dev/null \
-    || fail "C9(vii) same-tree rewrite must record carried_from=R: $out"
+  "$JQ_BIN" -e --arg rhead "$HEAD1" '.ok == true and .reader_model == "gemini-3-pro" and .carried_from == $rhead' <<<"$out" >/dev/null \
+    || fail "C9(vii) same-tree rewrite must credit the clearing PASS at R with carried_from=R: $out"
 
   # Non-ancestor FAIL in others when r_head == head blocks state.sqlite PASS until cleared by external PASS at head.
   make_nm_case non-ancestor-fail gpt-5.4 openai no no no no
@@ -810,13 +810,127 @@ db.execute("INSERT INTO step_results VALUES (?, ?, ?, ?)", ("run-uw", "review", 
     || fail "C7 second-family external read record failed"
   out=$(NM_HOME="$nm" FM_HOME="$case_dir/home" "$RECORD" verify --pr "$URL" --head "$head" --task task-x1 --base "$BASE" --json) \
     || fail "C7 in-gate openai plus external anthropic read must cover the unknown pipeline writer: $out"
-  "$JQ_BIN" -e '.ok == true and .source == "no-mistakes" and .report == "no-mistakes:run-uw" and (has("facts") | not)' <<<"$out" >/dev/null \
-    || fail "C7 two-family unknown pipeline coverage envelope mismatch: $out"
+  "$JQ_BIN" -e '.ok == true and .source == "no-mistakes" and .report == "no-mistakes:run-uw" and (has("facts") | not) and .at > 1700000100' <<<"$out" >/dev/null \
+    || fail "C7 two-family unknown pipeline coverage envelope mismatch (at must be when the combination completed): $out"
   pass "C7: in-gate reader alone never earns unknown pipeline-writer relief; a second known-family external read covers it"
+}
+
+# params: head tree run-id served provider protected [agent:model:provider writer rows...]; empty pr_url stores NULL.
+CERT_SQL='
+db.execute("INSERT INTO repos VALUES (?, ?)", ("r1", wt))
+db.execute("INSERT INTO runs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+           (params[2], "r1", branch, pr_url or None, "completed", 100, params[0], params[0], params[1],
+            params[3], params[4], "no", "no", "no", params[5], 1700000100))
+db.execute("INSERT INTO step_results VALUES (?, ?, ?, ?)", (params[2], "review", "completed", None))
+for spec in params[6:]:
+    db.execute("INSERT INTO agent_invocations VALUES (?, ?, ?, ?, ?, ?, ?)", (params[2], "fix", *spec.split(":"), "completed", "writer"))
+'
+
+verify_json() {  # <case_dir> <head> <base> [extra flags...]
+  local case_dir=$1 head=$2 base=$3
+  shift 3
+  NM_HOME="$case_dir/nm" FM_HOME="$case_dir/home" "$RECORD" verify --pr "$URL" --head "$head" --task task-x1 --base "$base" --json "$@"
+}
+
+test_nm_certification_scope_and_carry_regressions() {
+  local case_dir tree out rc live
+  # A run bound to a different PR on the same branch never certifies this PR; an unbound run on the branch still does.
+  case_dir=$(make_case c10-other-pr claude-opus-4-6)
+  tree=$(cgit "$case_dir" rev-parse "${HEAD1}^{tree}")
+  write_calibrated_nm_db "$case_dir/nm/state.sqlite" "$case_dir/wt" fm/fixture "${URL%/9}/10" "$CERT_SQL" "$HEAD1" "$tree" run-other gpt-5.4 openai no
+  rc=0; out=$(verify_json "$case_dir" "$HEAD1" "$BASE") || rc=$?
+  expect_code 1 "$rc" "C10 a run bound to another PR must not certify this PR"
+  expect_not_qualified "$out" "review record is missing" "C10 other-PR run"
+  write_calibrated_nm_db "$case_dir/nm/state.sqlite" "$case_dir/wt" fm/fixture "" "$CERT_SQL" "$HEAD1" "$tree" run-unbound gpt-5.4 openai no
+  out=$(verify_json "$case_dir" "$HEAD1" "$BASE") || fail "C10 an unbound run on this branch must still certify: $out"
+
+  # Author evidence that cannot be queried withdraws in-gate credit, so it cannot pair with an external read.
+  case_dir=$(make_case c10-no-provider claude-opus-4-6)
+  write_calibrated_nm_db "$case_dir/nm/state.sqlite" "$case_dir/wt" fm/fixture "$URL" "$CERT_SQL" "$HEAD1" "$tree" run-np gpt-5.4 openai no
+  python3 -c 'import sqlite3, sys; sqlite3.connect(sys.argv[1]).executescript("DROP TABLE agent_invocations; CREATE TABLE agent_invocations (run_id TEXT, agent TEXT, model TEXT);")' "$case_dir/nm/state.sqlite"
+  record_review "$case_dir" "$HEAD1" PASS gemini-3-pro '{"ship":["claude-opus-4-6"],"no-mistakes:unknown":["unknown"]}' >/dev/null || fail "C10 no-provider external PASS failed"
+  rc=0; out=$(verify_json "$case_dir" "$HEAD1" "$BASE") || rc=$?
+  expect_code 1 "$rc" "C10 unreadable author schema must withdraw in-gate credit"
+  expect_not_qualified "$out" "uncovered commit group no-mistakes:unknown" "C10 unreadable author schema"
+
+  # protected_class=yes holds with code=protected_class even when a standing external FAIL exists.
+  case_dir=$(make_case c10-protected-fail claude-opus-4-6)
+  write_calibrated_nm_db "$case_dir/nm/state.sqlite" "$case_dir/wt" fm/fixture "$URL" "$CERT_SQL" "$HEAD1" "$tree" run-pf gpt-5.4 openai yes
+  record_review "$case_dir" "$HEAD1" FAIL gemini-3-pro '{"ship":["claude-opus-4-6"]}' >/dev/null || fail "C10 protected FAIL record failed"
+  rc=0; out=$(verify_json "$case_dir" "$HEAD1" "$BASE") || rc=$?
+  expect_code 1 "$rc" "C10 protected run with a standing FAIL must hold"
+  "$JQ_BIN" -e '.ok == false and .error.code == "protected_class"' <<<"$out" >/dev/null \
+    || fail "C10 protected hold must win over a standing external FAIL: $out"
+
+  # A delayed ancestor review row does not hide the newest live-head review's yes trigger under --review-only.
+  case_dir=$(make_case c10-ancestor-row claude-opus-4-6)
+  write_calibrated_nm_db "$case_dir/nm/state.sqlite" "$case_dir/wt" fm/fixture "$URL" "$CERT_SQL" "$HEAD1" "$tree" run-ar gpt-5.4 openai no
+  record_review "$case_dir" "$HEAD1" PASS gemini-3-pro '{"ship":["claude-opus-4-6"]}' --widens-guard yes >/dev/null || fail "C10 yes-trigger PASS failed"
+  record_review "$case_dir" "$BASE" PASS gemini-3-pro '{"ship":["claude-opus-4-6"]}' >/dev/null || fail "C10 ancestor PASS failed"
+  rc=0; out=$(verify_json "$case_dir" "$HEAD1" "$BASE" --review-only) || rc=$?
+  expect_code 1 "$rc" "C10 --review-only must see the live-head yes trigger"
+  expect_not_qualified "$out" "widens_guard is yes" "C10 ancestor row trigger"
+
+  # A protected tree at R holds only after the carry proof succeeds; an unprovable H needs its own read.
+  case_dir=$(make_carry_case c10-protected-no-carry claude-opus-4-6)
+  carry_refs "$case_dir"
+  tree=$(cgit "$case_dir" rev-parse "${REVIEWED}^{tree}")
+  write_calibrated_nm_db "$case_dir/nm/state.sqlite" "$case_dir/wt" fm/fixture "$URL" "$CERT_SQL" "$REVIEWED" "$tree" run-pr gpt-5.4 openai yes
+  record_review "$case_dir" "$REVIEWED" PASS gpt-5.4 '{"ship":["claude-opus-4-6"]}' >/dev/null || fail "C10 protected-R PASS failed"
+  cgit "$case_dir" checkout -q pr
+  printf 'four\n' >> "$case_dir/wt/app.txt"
+  cgit "$case_dir" commit -qam 'unread change'
+  live=$(cgit "$case_dir" rev-parse HEAD)
+  rc=0; out=$(verify_json "$case_dir" "$live" "$TRUNK") || rc=$?
+  expect_code 1 "$rc" "C10 unprovable carry must fail"
+  "$JQ_BIN" -e '.ok == false and (.error | has("code") | not) and (.error.message | contains("no carry-over"))' <<<"$out" >/dev/null \
+    || fail "C10 an unprovable carry must ask for a fresh read, not hold protected: $out"
+
+  # A carried certification keeps the external author declarations recorded at R.
+  case_dir=$(make_carry_case c10-carry-declared claude-opus-4-6)
+  carry_refs "$case_dir"
+  tree=$(cgit "$case_dir" rev-parse "${REVIEWED}^{tree}")
+  write_calibrated_nm_db "$case_dir/nm/state.sqlite" "$case_dir/wt" fm/fixture "$URL" "$CERT_SQL" "$REVIEWED" "$tree" run-cd gpt-5.4 openai no
+  record_review "$case_dir" "$REVIEWED" PASS gpt-5.4 '{"ship":["claude-opus-4-6","gpt-5.4"]}' >/dev/null || fail "C10 declaring PASS failed"
+  live=$(merge_trunk_into_pr "$case_dir")
+  rc=0; out=$(verify_json "$case_dir" "$live" "$TRUNK") || rc=$?
+  expect_code 1 "$rc" "C10 carried certification must keep the openai author declared at R"
+  expect_not_qualified "$out" "uncovered commit group ship, family openai" "C10 carried declaration"
+
+  # A delayed ancestor row neither forces an external carry nor hides the carried head's newest trigger.
+  case_dir=$(make_carry_case c10-carry-ancestor-row claude-opus-4-6)
+  carry_refs "$case_dir"
+  tree=$(cgit "$case_dir" rev-parse "${REVIEWED}^{tree}")
+  write_calibrated_nm_db "$case_dir/nm/state.sqlite" "$case_dir/wt" fm/fixture "$URL" "$CERT_SQL" "$REVIEWED" "$tree" run-ca gpt-5.4 openai no
+  record_review "$case_dir" "$REVIEWED" PASS gemini-3-pro '{"ship":["claude-opus-4-6"]}' --widens-guard yes >/dev/null || fail "C10 carried yes-trigger PASS failed"
+  record_review "$case_dir" "$BASE" PASS gemini-3-pro '{"ship":["claude-opus-4-6"]}' >/dev/null || fail "C10 carried ancestor PASS failed"
+  live=$(merge_trunk_into_pr "$case_dir")
+  out=$(verify_json "$case_dir" "$live" "$TRUNK") || fail "C10 carried head with a delayed ancestor row must verify: $out"
+  # shellcheck disable=SC2016
+  "$JQ_BIN" -e --arg reviewed "$REVIEWED" '.ok == true and .carried_from == $reviewed and .reader_model == "gemini-3-pro"' <<<"$out" >/dev/null \
+    || fail "C10 carried ancestor-row envelope mismatch: $out"
+  rc=0; out=$(verify_json "$case_dir" "$live" "$TRUNK" --review-only) || rc=$?
+  expect_code 1 "$rc" "C10 --review-only must see the carried head's yes trigger"
+  expect_not_qualified "$out" "widens_guard is yes" "C10 carried ancestor-row trigger"
+
+  # Complementary external and in-gate reads at R together cover the carried live head.
+  case_dir=$(make_carry_case c10-carry-combined claude-opus-4-6)
+  carry_refs "$case_dir"
+  tree=$(cgit "$case_dir" rev-parse "${REVIEWED}^{tree}")
+  write_calibrated_nm_db "$case_dir/nm/state.sqlite" "$case_dir/wt" fm/fixture "$URL" "$CERT_SQL" "$REVIEWED" "$tree" run-cc gpt-5.4 openai no codex:gpt-5.4:openai
+  record_review "$case_dir" "$REVIEWED" PASS claude-sonnet-4-5 '{"ship":["claude-opus-4-6"],"no-mistakes:openai":["gpt-5.4"]}' \
+    --covered-groups '["no-mistakes:openai"]' >/dev/null || fail "C10 complementary PASS failed"
+  live=$(merge_trunk_into_pr "$case_dir")
+  out=$(verify_json "$case_dir" "$live" "$TRUNK") || fail "C10 complementary reads at R must cover the carried head: $out"
+  # shellcheck disable=SC2016
+  "$JQ_BIN" -e --arg reviewed "$REVIEWED" '.ok == true and .source == "no-mistakes" and .carried_from == $reviewed and .at > 1700000100' <<<"$out" >/dev/null \
+    || fail "C10 complementary carried envelope mismatch: $out"
+  pass "C10: PR-bound certification, unreadable author schema, protected precedence, newest live-head triggers, and carried R evidence"
 }
 
 fm_test_run_cases \
   test_nm_reader_writer_role_separation \
   test_nm_unknown_pipeline_writer_needs_external_read \
   test_nm_calibrated_review_certification_and_carryover \
-  test_nm_calibrated_review_fails_closed -- "$@"
+  test_nm_calibrated_review_fails_closed \
+  test_nm_certification_scope_and_carry_regressions -- "$@"

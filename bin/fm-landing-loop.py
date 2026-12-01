@@ -834,6 +834,7 @@ def update_worker(run_dir_str, fd_str, req_fd_str):
                 else:
                     worker_env.pop("FM_TASK_ID", None)
                 author_models = load_duration_module().merged_author_models_value(
+                    state_dir=os.environ.get("FM_STATE_OVERRIDE") or None,
                     task_id=req.get("task"),
                     environ=worker_env,
                 )

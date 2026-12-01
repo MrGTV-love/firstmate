@@ -875,6 +875,11 @@ import json, sys
 models = json.loads(sys.argv[1])
 assert models == ["grok-4", "deepseek-v3", "kimi-k2.5"], models
 PY
+  printf 'kind=ship\nworktree=%s\nmodel=kimi-k2.5\n' "$wt" > "$alt_state/_c6-inbox.meta"
+  got=$(env -u FM_HOME -u FM_STATE_OVERRIDE -u NM_AUTHOR_MODELS FM_DURATION_HOME="$home" FM_TASK_ID=_c6-inbox \
+    FM_TASK_INBOX="$alt_state/_c6-inbox.inbox" FM_DURATION_FILE=off python3 "$ROOT/bin/fm-duration.py" run c6.inbox -- \
+    python3 -c 'import os; print(os.environ.get("NM_AUTHOR_MODELS", ""))') || fail 'C6: FM_TASK_INBOX resolution run failed'
+  [ "$got" = '["kimi-k2.5"]' ] || fail "C6: worker state from FM_TASK_INBOX and a _-leading task id not resolved: $got"
 
   # 3. fm-mem-guard.sh run exports NM_AUTHOR_MODELS under FM_DURATION_HOME + FM_TASK_ID (without FM_HOME).
   local gib=$((1024 * 1024 * 1024))
@@ -882,11 +887,14 @@ PY
   printf 'Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free: 1000.\nPages speculative: 100.\nAnonymous pages: 1048576.\nFile-backed pages: %s.\nPages purgeable: 100.\nPages occupied by compressor: 32768.\n' \
     "$((8 * gib / 16384 - 1100))" > "$fixture/vm_stat"
   printf '[{"pid":101,"ppid":1,"comm":"init","started":"start-101","rss_bytes":1000000,"fleet":false,"run":null}]\n' > "$fixture/processes.json"
+  mkdir -p "$c6/guard-root/bin" "$c6/guard-root/state"
+  ln -s "$ROOT"/bin/* "$c6/guard-root/bin/"
   got=$(env -u FM_HOME -u FM_STATE_OVERRIDE -u NM_AUTHOR_MODELS \
     FM_DURATION_HOME="$home" FM_TASK_ID=c6-task FM_MEMORY_FIXTURE_DIR="$fixture" \
-    bash "$ROOT/bin/fm-mem-guard.sh" run -- \
+    bash "$c6/guard-root/bin/fm-mem-guard.sh" run -- \
     python3 -c 'import os; print(os.environ.get("NM_AUTHOR_MODELS", ""))') \
     || fail 'C6: fm-mem-guard.sh run under FM_DURATION_HOME failed'
+  [ -s "$c6/guard-root/state/memory-readings.jsonl" ] || fail 'C6: memory reading must land in the fixture root, not the checkout'
   python3 - "$got" <<'PY' || fail "C6: unexpected NM_AUTHOR_MODELS from fm-mem-guard.sh: $got"
 import json, sys
 models = json.loads(sys.argv[1])

@@ -26,7 +26,9 @@ client and its descendants receive no exemption. Reattachments without fresh
 inputs and responses are unchanged. A missing admission source never reads as an empty host.
 run and keep-going export NM_AUTHOR_MODELS to the command as a JSON array: any
 inherited value merged with the FM_TASK_ID task's ship models (current meta,
-launch-models history and relaunch prior), so no-mistakes selects a reviewer
+launch-models history and relaunch prior, read from FM_STATE_OVERRIDE, else the
+directory of an absolute FM_TASK_INBOX naming <task>.inbox, else the home's
+state), so no-mistakes selects a reviewer
 family independent of the ship author; with neither, it is left unchanged.
 
 keep-going is the record-free operational command runner: its only automatic
@@ -422,7 +424,7 @@ def may_write(path, home):
     return root is None or (contained(path, home) and (root / 'bin' / 'fm-duration.py').exists())
 
 
-TASK_ID_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]*$')
+TASK_ID_RE = re.compile(r'^(?!\.)[A-Za-z0-9._-]+$')
 
 
 def parse_author_models_env(raw):
@@ -468,7 +470,13 @@ def _parse_kv_text(text):
 def resolve_ship_author_models(home=None, state_dir=None, task_id=None, environ=None):
     """Collect all non-empty ship models from task meta, launch-models history, and relaunch prior."""
     env = environ if environ is not None else os.environ
+    tid = (task_id if task_id is not None else (env.get('FM_TASK_ID') or '')).strip()
+    if not tid or not TASK_ID_RE.fullmatch(tid):
+        return []
     state_raw = str(state_dir) if state_dir is not None else (env.get('FM_STATE_OVERRIDE') or '').strip()
+    inbox = (env.get('FM_TASK_INBOX') or '').strip()
+    if not state_raw and os.path.isabs(inbox) and os.path.basename(inbox) == f'{tid}.inbox':
+        state_raw = os.path.dirname(inbox)
     if not state_raw:
         home_raw = str(home) if home is not None else ((env.get('FM_HOME') or '').strip() or (env.get('FM_DURATION_HOME') or '').strip())
         if home_raw:
@@ -482,9 +490,6 @@ def resolve_ship_author_models(home=None, state_dir=None, task_id=None, environ=
     if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
         return []
     state = Path(state_raw)
-    tid = (task_id if task_id is not None else (env.get('FM_TASK_ID') or '')).strip()
-    if not tid or not TASK_ID_RE.fullmatch(tid):
-        return []
     text = _read_regular_text(state / f'{tid}.meta')
     if text is None:
         return []
