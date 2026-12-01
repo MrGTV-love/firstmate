@@ -1,0 +1,822 @@
+#!/usr/bin/env node
+// Per-turn zero-context skill picker CLI for Firstmate (Claude Code, omp, and future adapters).
+// Usage:
+//   node bin/fm-skill-turn.mjs select --session-id <id> --turn-id <id> --workspace <dir>
+//        --harness <claude|omp|dsh|agy> [--fm-home <dir>] [--config-dir <dir>]
+//        [--state-dir <dir>] [--cache <path>] [--root <label>=<dir>]... [--only-roots]
+//        [--index-json <path>] [--profile <recall|precision>] < turn.json
+//   node bin/fm-skill-turn.mjs compact --session-id <id> [--state-dir <dir>]
+//   node bin/fm-skill-turn.mjs --help
+//
+// Pipeline:
+//   Stage 0A: Race-free atomic O_EXCL session lock + canonical base request SHA-256 idempotency.
+//   Stage 0B: Explicit leading /<skill> or /skill:<skill> fast-path (0 API calls).
+//   Stage 0C: Deterministic wake hints + prior active + workspace-scoped BM25 shortlist (cap 18).
+//   Stage 1:  Fail-closed full-payload privacy check via bin/fm-typesafe-lib.sh over prompt,
+//             prior turns, AND candidate descriptions (and unreadable policy -> 0 outbound bytes).
+//   Stage 2:  Single-call TypeSafe Jev multi-label noul verification -> OpenRouter fallback on
+//             5xx/429/timeout -> observable <mandatory-skill-candidate> near-miss notices.
+//   Stage 3:  Mandatory-preserving local degraded fallback on privacy withholding or dual outage.
+//   Stage 4:  Delivery-time realpath + narrow-root + SHA-256 revalidation inside selectTurn(),
+//             compaction-aware inline deduplication, and atomic 0600 session-state commit.
+//
+// Exit codes: 0 on success/degraded/refused_source, 2 on turn_id conflict, 1 on usage/fatal error.
+
+import { execFileSync } from 'node:child_process';
+import { createHash, randomBytes } from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { performance } from 'node:perf_hooks';
+import { fileURLToPath } from 'node:url';
+import { authorizeSkillFile, buildSkillIndex, DEFAULT_FM_ROOT } from './fm-skill-index.mjs';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const TYPESAFE_LIB = path.join(__dirname, 'fm-typesafe-lib.sh');
+
+let JevClient, noul;
+try {
+  ({ JevClient } = await import('./ten-levels/src/core/client.ts'));
+  ({ noul } = await import('./ten-levels/src/core/helpers.ts'));
+} catch (err) {
+  process.stderr.write(`fm-skill-turn error: could not load vendored Jev client: ${err.message}\n`);
+  process.exit(1);
+}
+
+const DEFAULT_CALL_TIMEOUT_MS = 10_000;
+const TURN_RING_LIMIT = 50;
+const OPTIONAL_CAP = 3;
+const NEAR_MISS_MANDATORY_FLOOR = 0.25;
+
+const PROFILES = {
+  recall: { mandatoryThreshold: 0.40, optionalThreshold: 0.50 },
+  precision: { mandatoryThreshold: 0.50, optionalThreshold: 0.70 },
+};
+
+const STOPWORDS = new Set([
+  'a','an','the','and','or','but','if','then','else','when','for','to','of','in','on','at','by','with',
+  'from','as','is','are','was','were','be','been','being','it','its','this','that','these','those',
+  'do','does','did','can','could','should','would','will','may','might','must','have','has','had',
+  'use','using','used','any','all','not','no','only','also','about','into','over','before','after',
+  'your','our','my','their','you','we','they','i','me','us','what','which','how','why','where','who',
+  'now','just','very','more','most','some','each','other','than','so','up','out','make','run','get',
+]);
+
+const ALIAS_EXPANSIONS = [
+  [/\bpull request\b/gi, ' pr '],
+  [/\bpr\b/gi, ' pull request '],
+  [/\bci\/cd\b/gi, ' ci cd pipeline '],
+  [/\bkv\b/gi, ' cloudflare kv '],
+];
+
+const MANDATORY_WAKE_PATTERNS = [
+  { re: /\bstale:/i, skills: ['stuck-crewmate-recovery'] },
+  { re: /\bcheck:/i, skills: ['check-result-handling'] },
+  { re: /\bprocevent\b/i, skills: ['process-event-sources'] },
+  { re: /\bask-user\b/i, skills: ['ask-user-authority', 'validation-supervision'] },
+  { re: /\bsecondmate\b/i, skills: ['secondmate-provisioning'] },
+  { re: /\b(MISSING|MISSING_MANUAL|NEEDS_GH_AUTH|FLEET_SYNC|SECONDMATE_SYNC|STARTUP_MEMORY_BUDGET)\b/, skills: ['bootstrap-diagnostics'] },
+  { re: /\bno-mistakes\b/i, skills: ['no-mistakes'] },
+  { re: /\b(quota-axi|spendPriority)\b/i, skills: ['quota-axi', 'quota-array-dispatch'] },
+];
+
+function sha256(text) {
+  return createHash('sha256').update(String(text), 'utf8').digest('hex');
+}
+
+function tokenize(text) {
+  let raw = String(text || '').toLowerCase();
+  for (const [re, rep] of ALIAS_EXPANSIONS) {
+    if (re.test(raw)) raw += rep;
+  }
+  const words = raw.match(/[a-z0-9][a-z0-9_-]{1,}/g) || [];
+  const tokens = [];
+  for (const w of words) {
+    if (!STOPWORDS.has(w)) tokens.push(w);
+    if (w.includes('-') || w.includes('_')) {
+      for (const part of w.split(/[-_]+/)) {
+        if (part.length >= 2 && !STOPWORDS.has(part)) tokens.push(part);
+      }
+    }
+  }
+  return tokens;
+}
+
+class BM25Index {
+  constructor(skills) {
+    this.docs = [];
+    this.df = new Map();
+    let totalLen = 0;
+    for (const s of skills) {
+      const nameToks = tokenize(s.name);
+      const descToks = tokenize(s.description);
+      const docToks = [...nameToks, ...nameToks, ...nameToks, ...descToks];
+      const tf = new Map();
+      for (const t of docToks) tf.set(t, (tf.get(t) || 0) + 1);
+      for (const t of tf.keys()) this.df.set(t, (this.df.get(t) || 0) + 1);
+      this.docs.push({ skill: s, tf, len: docToks.length });
+      totalLen += docToks.length;
+    }
+    this.avgdl = totalLen / Math.max(1, this.docs.length);
+    this.N = this.docs.length;
+  }
+
+  search(query, topK = 15) {
+    const qToks = tokenize(query);
+    if (!qToks.length) return [];
+    const rawLower = String(query || '').toLowerCase();
+    const k1 = 1.5;
+    const b = 0.75;
+    const scored = [];
+    for (const doc of this.docs) {
+      let score = 0;
+      for (const qt of qToks) {
+        const f = doc.tf.get(qt) || 0;
+        if (!f) continue;
+        const df = this.df.get(qt) || 0;
+        const idf = Math.log(1 + (this.N - df + 0.5) / (df + 0.5));
+        score += idf * ((f * (k1 + 1)) / (f + k1 * (1 - b + b * (doc.len / this.avgdl))));
+      }
+      if (
+        doc.skill.name.length >= 2 &&
+        new RegExp(`\\b${doc.skill.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(rawLower)
+      ) {
+        score += 6.0;
+      }
+      if (score > 0) scored.push({ skill: doc.skill, score });
+    }
+    scored.sort((a, b) => b.score - a.score || a.skill.name.localeCompare(b.skill.name));
+    return scored.slice(0, topK);
+  }
+}
+
+export function canonicalBaseRequestHash(req) {
+  return sha256(
+    JSON.stringify({
+      turn_id: String(req.turn_id || ''),
+      prompt: String(req.prompt || ''),
+      assistant_summary: String(req.assistant_summary || ''),
+      workspace: path.resolve(String(req.workspace || process.cwd())),
+      harness: String(req.harness || ''),
+    })
+  );
+}
+
+/**
+ * Race-free atomic O_EXCL session lock with token-verified stale-PID reclaim
+ * and no artificial wall-clock timeout while the owning PID is still alive.
+ */
+export async function acquireSessionLock(lockPath) {
+  fs.mkdirSync(path.dirname(lockPath), { recursive: true, mode: 0o700 });
+  const myToken = `${process.pid}-${randomBytes(8).toString('hex')}`;
+  let backoffMs = 10;
+  for (;;) {
+    try {
+      const fd = fs.openSync(lockPath, 'wx', 0o600);
+      fs.writeSync(fd, JSON.stringify({ pid: process.pid, token: myToken, at: Date.now() }));
+      fs.closeSync(fd);
+      return () => {
+        try {
+          const cur = JSON.parse(fs.readFileSync(lockPath, 'utf8'));
+          if (cur && cur.token === myToken) fs.unlinkSync(lockPath);
+        } catch {}
+      };
+    } catch (err) {
+      if (err.code !== 'EEXIST') throw err;
+      try {
+        const meta = JSON.parse(fs.readFileSync(lockPath, 'utf8'));
+        let alive = true;
+        if (meta && Number.isInteger(meta.pid) && meta.pid > 0) {
+          try { process.kill(meta.pid, 0); } catch { alive = false; }
+        } else {
+          alive = false;
+        }
+        if (!alive) {
+          const claimPath = `${lockPath}.reclaim.${myToken}`;
+          try {
+            fs.renameSync(lockPath, claimPath);
+            const claimed = JSON.parse(fs.readFileSync(claimPath, 'utf8'));
+            if (claimed && claimed.token === meta.token) fs.unlinkSync(claimPath);
+          } catch {
+            try { fs.unlinkSync(claimPath); } catch {}
+          }
+          continue;
+        }
+      } catch {
+        // Owner mid-write or just released; wait and retry
+      }
+      await new Promise((r) => setTimeout(r, backoffMs));
+      backoffMs = Math.min(Math.round(backoffMs * 1.5), 100);
+    }
+  }
+}
+
+function safeSessionFileName(sessionId) {
+  return String(sessionId || 'default').replace(/[^A-Za-z0-9._-]/g, '_');
+}
+
+function readSessionState(sessionFile) {
+  if (!fs.existsSync(sessionFile)) {
+    return {
+      schema_version: 1,
+      active_skills: [],
+      injected_skills: {},
+      prior_turns: [],
+      turns_by_id: {},
+      turn_id_order: [],
+      compaction_epoch: 0,
+    };
+  }
+  const parsed = JSON.parse(fs.readFileSync(sessionFile, 'utf8'));
+  return {
+    schema_version: 1,
+    active_skills: Array.isArray(parsed.active_skills) ? parsed.active_skills : [],
+    injected_skills: parsed.injected_skills && typeof parsed.injected_skills === 'object' ? parsed.injected_skills : {},
+    prior_turns: Array.isArray(parsed.prior_turns) ? parsed.prior_turns : [],
+    turns_by_id: parsed.turns_by_id && typeof parsed.turns_by_id === 'object' ? parsed.turns_by_id : {},
+    turn_id_order: Array.isArray(parsed.turn_id_order) ? parsed.turn_id_order : Object.keys(parsed.turns_by_id || {}),
+    compaction_epoch: Number.isInteger(parsed.compaction_epoch) ? parsed.compaction_epoch : 0,
+  };
+}
+
+function writeSessionStateAtomic(sessionFile, session) {
+  fs.mkdirSync(path.dirname(sessionFile), { recursive: true, mode: 0o700 });
+  const tmpPath = `${sessionFile}.tmp.${process.pid}.${randomBytes(4).toString('hex')}`;
+  fs.writeFileSync(tmpPath, JSON.stringify(session, null, 2) + '\n', { mode: 0o600 });
+  fs.renameSync(tmpPath, sessionFile);
+}
+
+/**
+ * Full-payload fail-closed never-send policy check over ALL strings in payloadObj
+ * (prompt, prior turns, AND candidate skill descriptions) using bin/fm-typesafe-lib.sh.
+ */
+export function checkFullPayloadNeverSend(payloadObj, policyPath, scratchPath) {
+  if (!policyPath) return { permitted: true, reason: null };
+  let lstat;
+  try {
+    lstat = fs.lstatSync(policyPath);
+  } catch (err) {
+    if (err.code === 'ENOENT') return { permitted: true, reason: null };
+    return { permitted: false, reason: `never_send_policy_inspect_failed: ${err.code || err.message}` };
+  }
+  try {
+    const st = fs.statSync(policyPath);
+    if (!st.isFile()) return { permitted: false, reason: 'never_send_policy_not_a_file' };
+    fs.accessSync(policyPath, fs.constants.R_OK);
+  } catch (err) {
+    return { permitted: false, reason: `never_send_policy_unreadable: ${err.code || err.message}` };
+  }
+  if (!lstat) return { permitted: false, reason: 'never_send_policy_missing_lstat' };
+
+  try {
+    execFileSync(
+      'bash',
+      [
+        '-c',
+        '. "$1"; request=$(jq \'{body: ., keys: [.. | objects | keys[]]}\') || exit 1; fm_typesafe_permitted "$request" "$2" "$3" || { printf "%s\\n" "$FM_TYPESAFE_WITHHELD_REASON" >&2; exit 1; }',
+        'fm-skill-turn',
+        TYPESAFE_LIB,
+        policyPath,
+        scratchPath,
+      ],
+      { input: JSON.stringify(payloadObj), encoding: 'utf8', stdio: ['pipe', 'ignore', 'pipe'] }
+    );
+    return { permitted: true, reason: null };
+  } catch (err) {
+    return { permitted: false, reason: String(err.stderr || err.message || 'withheld_by_never_send').trim() };
+  }
+}
+
+/**
+ * Resolves TypeSafe and OpenRouter API keys privately via bin/fm-typesafe-lib.sh
+ * into process memory only (never exported, logged, copied, or passed on argv).
+ */
+function resolveProviderKeys(fmHome) {
+  try {
+    const out = execFileSync(
+      'bash',
+      [
+        '-c',
+        '. "$1"; ts=""; or=""; fm_typesafe_key "$2" && ts="$TYPESAFE_API_KEY_PRIVATE" || true; fm_openrouter_key "$2" && or="$OPENROUTER_API_KEY_PRIVATE" || true; printf "%s\\n%s\\n" "$ts" "$or"',
+        'fm-skill-turn-keys',
+        TYPESAFE_LIB,
+        fmHome,
+      ],
+      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }
+    );
+    const [tsKey = '', orKey = ''] = out.split(/\r?\n/);
+    return { tsKey: tsKey.trim(), orKey: orKey.trim() };
+  } catch {
+    return { tsKey: '', orKey: '' };
+  }
+}
+
+function loadPickerProfile(configDir, profileOverride) {
+  let profileName = profileOverride || 'recall';
+  let customMand = null;
+  let customOpt = null;
+  if (configDir) {
+    const cfgPath = path.join(configDir, 'skill-picker.json');
+    if (fs.existsSync(cfgPath)) {
+      try {
+        const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
+        if (!profileOverride && typeof cfg.profile === 'string' && PROFILES[cfg.profile]) {
+          profileName = cfg.profile;
+        }
+        if (typeof cfg.mandatory_threshold === 'number') customMand = cfg.mandatory_threshold;
+        if (typeof cfg.optional_threshold === 'number') customOpt = cfg.optional_threshold;
+      } catch {
+        // Ignore malformed optional picker tuning file and keep safe defaults
+      }
+    }
+  }
+  const base = PROFILES[profileName] || PROFILES.recall;
+  return {
+    profile: PROFILES[profileName] ? profileName : 'recall',
+    mandatoryThreshold: customMand ?? base.mandatoryThreshold,
+    optionalThreshold: customOpt ?? base.optionalThreshold,
+  };
+}
+
+function renderDeliveries(deliveries, nearMissMandatory, degradedBanner, deactivatedNames = []) {
+  const chunks = [];
+  if (degradedBanner) {
+    chunks.push(`<skill-picker-notice status="degraded">\n${degradedBanner}\n</skill-picker-notice>`);
+  }
+  if (deactivatedNames.length > 0) {
+    chunks.push(
+      `<deactivated-skills names="${deactivatedNames.join(',')}">The following previously active skill(s) no longer apply to this turn; stop following them: ${deactivatedNames.join(', ')}.</deactivated-skills>`
+    );
+  }
+  for (const d of deliveries) {
+    if (d.mode === 'inline') {
+      chunks.push(`<active-skill name="${d.name}" mode="inline">\n${d.body}\n</active-skill>`);
+    } else {
+      chunks.push(
+        `<active-skill name="${d.name}" mode="continue">Continue applying active skill '${d.name}' already loaded earlier in this session.</active-skill>`
+      );
+    }
+  }
+  for (const nm of nearMissMandatory) {
+    chunks.push(
+      `<mandatory-skill-candidate name="${nm.name}" score="${nm.score.toFixed(2)}" path="${nm.realpath}">Borderline mandatory procedure '${nm.name}' was shortlisted but below threshold; inspect if applicable before acting.</mandatory-skill-candidate>`
+    );
+  }
+  return chunks.join('\n\n');
+}
+
+export async function handleCompaction({ sessionId, stateDir }) {
+  const safeId = safeSessionFileName(sessionId);
+  const lockPath = path.join(stateDir, `${safeId}.lock`);
+  const sessionFile = path.join(stateDir, `${safeId}.json`);
+  const release = await acquireSessionLock(lockPath);
+  try {
+    if (!fs.existsSync(sessionFile)) {
+      return { reset: false, cleared_injected_count: 0, compaction_epoch: 0, active_skills: [] };
+    }
+    const session = readSessionState(sessionFile);
+    const prevCount = Object.keys(session.injected_skills).length;
+    session.injected_skills = {};
+    session.compaction_epoch += 1;
+    writeSessionStateAtomic(sessionFile, session);
+    return {
+      reset: true,
+      cleared_injected_count: prevCount,
+      compaction_epoch: session.compaction_epoch,
+      active_skills: session.active_skills,
+    };
+  } finally {
+    release();
+  }
+}
+
+export async function selectTurn(req, opts = {}) {
+  const t0 = performance.now();
+  const stateDir = opts.stateDir || path.join(os.homedir(), '.cache', 'fm-skills', 'sessions');
+  const fmHome = opts.fmHome || process.env.FM_HOME || DEFAULT_FM_ROOT;
+  const configDir = opts.configDir || process.env.FM_CONFIG_OVERRIDE || path.join(fmHome, 'config');
+  const safeId = safeSessionFileName(req.session_id);
+  const lockPath = path.join(stateDir, `${safeId}.lock`);
+  const sessionFile = path.join(stateDir, `${safeId}.json`);
+
+  const release = await acquireSessionLock(lockPath);
+  try {
+    const session = readSessionState(sessionFile);
+
+    // STAGE 0A: Canonical idempotency & conflict check BEFORE slash, reads, privacy, or provider calls
+    const reqHash = canonicalBaseRequestHash(req);
+    const priorRecord = session.turns_by_id[req.turn_id];
+    if (priorRecord) {
+      if (priorRecord.request_sha256 === reqHash) {
+        return { ...priorRecord.result, idempotent_replay: true };
+      }
+      return {
+        status: 'conflict',
+        reason: 'turn_id_reused_with_modified_base_request',
+        idempotent_replay: false,
+        active_skills: [],
+        deliveries: [],
+        refused: [],
+        near_miss_mandatory: [],
+        rendered_context: '',
+      };
+    }
+
+    // Load or build skill index
+    const index = opts.indexObj
+      ? opts.indexObj
+      : buildSkillIndex({
+          workspace: req.workspace,
+          fmRoot: opts.fmRoot || DEFAULT_FM_ROOT,
+          homeDir: opts.homeDir || os.homedir(),
+          rootsOverride: opts.onlyRoots ? opts.extraRoots || [] : null,
+          extraRoots: opts.onlyRoots ? [] : opts.extraRoots || [],
+          cachePath: opts.cachePath || null,
+          useCache: opts.useCache !== false,
+        });
+    const byName = new Map(index.skills.map((s) => [s.name, s]));
+    const authorizedRoots = index.authorized_skill_roots || [];
+
+    const deliverAndCommit = (baseStatus, selectedNames, extra = {}) => {
+      const deliveries = [];
+      const refused = [];
+      const deliveredNames = [];
+      for (const name of selectedNames) {
+        const sk = byName.get(name);
+        if (!sk) continue;
+        // Delivery-time realpath + narrow-root + content SHA-256 revalidation INSIDE selectTurn()
+        const auth = authorizeSkillFile(sk.entry_path, authorizedRoots, sk.realpath, sk.content_sha256);
+        if (!auth.ok) {
+          refused.push({ name, reason: auth.reason });
+          continue;
+        }
+        deliveredNames.push(name);
+        const already = session.injected_skills[name];
+        if (already && already.content_sha256 === auth.sha256) {
+          deliveries.push({ name, mode: 'continue', chars: 112, realpath: auth.realpath });
+        } else {
+          deliveries.push({ name, mode: 'inline', chars: auth.body.length, realpath: auth.realpath, body: auth.body });
+          session.injected_skills[name] = { content_sha256: auth.sha256, turn_id: req.turn_id };
+        }
+      }
+
+      const nearMissMandatory = extra.near_miss_mandatory || [];
+      const degradedBanner = extra.degraded_banner || null;
+      const deactivatedNames = session.active_skills.filter((n) => !deliveredNames.includes(n));
+      const renderedContext = renderDeliveries(deliveries, nearMissMandatory, degradedBanner, deactivatedNames);
+      const compactDeliveries = deliveries.map(({ body: _b, ...rest }) => rest);
+
+      const finalStatus = refused.length && !deliveredNames.length ? 'refused_source' : baseStatus;
+      const result = {
+        status: finalStatus,
+        active_skills: deliveredNames,
+        deactivated_skills: deactivatedNames,
+        deliveries: compactDeliveries,
+        refused,
+        near_miss_mandatory: nearMissMandatory,
+        rendered_context: renderedContext,
+        injected_bytes: Buffer.byteLength(renderedContext, 'utf8'),
+        latency_ms: Math.round(performance.now() - t0),
+        compaction_epoch: session.compaction_epoch,
+        ...extra.meta,
+      };
+
+      session.active_skills = deliveredNames;
+      session.prior_turns = [
+        ...session.prior_turns.slice(-1),
+        {
+          user: req.prompt,
+          assistant_summary: req.assistant_summary || '',
+          active_skills: deliveredNames,
+        },
+      ];
+      session.turns_by_id[req.turn_id] = { request_sha256: reqHash, result };
+      session.turn_id_order.push(req.turn_id);
+      while (session.turn_id_order.length > TURN_RING_LIMIT) {
+        const oldest = session.turn_id_order.shift();
+        if (oldest && oldest !== req.turn_id) delete session.turns_by_id[oldest];
+      }
+      writeSessionStateAtomic(sessionFile, session);
+      return { ...result, idempotent_replay: false };
+    };
+
+    // STAGE 0B: Explicit leading /<skill> or /skill:<skill> fast-path (0 API calls)
+    const slashM = String(req.prompt || '').trim().match(/^\/(?:skill:)?([a-z0-9][a-z0-9_-]*)\b/i);
+    if (slashM && byName.has(slashM[1])) {
+      return deliverAndCommit('explicit_slash', [slashM[1]], {
+        meta: { provider: 'none', input_tokens: 0, output_tokens: 0 },
+      });
+    }
+
+    // STAGE 0C: Bounded shortlist construction (wake hints + prior active + BM25 top-15 -> cap 18)
+    const bm25 = new BM25Index(index.skills);
+    const wakeHints = [];
+    for (const r of MANDATORY_WAKE_PATTERNS) {
+      if (r.re.test(req.prompt)) {
+        for (const skName of r.skills) {
+          if (byName.has(skName) && !wakeHints.includes(skName)) wakeHints.push(skName);
+        }
+      }
+    }
+    const priorActive = session.active_skills.filter((n) => byName.has(n));
+    const bm25Hits = bm25.search(req.prompt, 15);
+    const candList = [...new Set([...wakeHints, ...priorActive])];
+    for (const h of bm25Hits) {
+      if (!candList.includes(h.skill.name) && candList.length < 18) {
+        candList.push(h.skill.name);
+      }
+    }
+    const candidates = candList.map((n) => byName.get(n)).filter(Boolean);
+
+    const runLocalDegraded = (status, reason) => {
+      const matched = [...wakeHints];
+      const mandHits = bm25.search(req.prompt, 20);
+      for (const h of mandHits) {
+        if (h.skill.is_agent_only && h.score >= 3.5 && !matched.includes(h.skill.name)) {
+          matched.push(h.skill.name);
+        }
+      }
+      if (!matched.length && priorActive.length && String(req.prompt || '').trim().split(/\s+/).length <= 8) {
+        for (const p of priorActive) if (!matched.includes(p)) matched.push(p);
+      }
+      const banner = matched.length
+        ? `Local degraded skill selection (${status}: ${reason}). Mandatory candidates loaded locally: ${matched.join(', ')}.`
+        : `Local degraded skill selection (${status}: ${reason}). Remote classifier unavailable; check applicable skills if needed.`;
+      return deliverAndCommit(status, matched, {
+        degraded_banner: banner,
+        meta: { provider: 'local_degraded', reason, input_tokens: 0, output_tokens: 0 },
+      });
+    };
+
+    if (!candidates.length) {
+      return deliverAndCommit('picked', [], {
+        meta: { provider: 'none', input_tokens: 0, output_tokens: 0 },
+      });
+    }
+
+    // Build complete outbound Jev payload (human-readable skill names & descriptions, never opaque IDs)
+    const state = {
+      workspace: path.basename(path.resolve(req.workspace || process.cwd())),
+      current_user_turn: req.prompt,
+      recent_conversation: session.prior_turns.map((t, i) => ({
+        turn: i + 1,
+        user: t.user,
+        assistant_summary: t.assistant_summary,
+        active_skills: (t.active_skills || []).map((n) => ({
+          name: n,
+          description: byName.get(n)?.description || '',
+        })),
+      })),
+      prior_active_skills: priorActive.map((n) => ({
+        name: n,
+        description: byName.get(n)?.description || '',
+      })),
+    };
+    const questions = {};
+    if (priorActive.length > 0) {
+      questions['state::pivot_away'] = noul(
+        'Is the current_user_turn pivoting away from the prior_active_skills workflow to an unrelated topic, different workflow, or simple standalone side question?',
+        {
+          true: 'User switched to a new topic/skill or asked an unrelated side question',
+          false: 'User is continuing or following up on the prior active workflow',
+        }
+      );
+    }
+    for (const s of candidates) {
+      questions[`fits::${s.name}`] = noul(
+        `Should the assistant load and apply the skill '${s.name}' specifically for the current_user_turn? Description: ${String(s.description || '').slice(0, 320)}`,
+        {
+          true: `The current turn specifically needs '${s.name}' (or is a terse continuation of an active '${s.name}' workflow without pivoting away)`,
+          false: 'Not needed (simple lookup/edit/prose Q&A, wrong skill, or user pivoted away)',
+        }
+      );
+    }
+
+    // STAGE 1: Full-payload fail-closed privacy withholding check
+    const policyPath = opts.policyPath ?? path.join(configDir, 'dispatch-never-send');
+    const scratchPath = path.join(stateDir, `never-send-scan.${process.pid}.${randomBytes(4).toString('hex')}.txt`);
+    const perm = checkFullPayloadNeverSend({ state, questions }, policyPath, scratchPath);
+    try { fs.unlinkSync(scratchPath); } catch {}
+    if (!perm.permitted) {
+      return runLocalDegraded('degraded_privacy', perm.reason);
+    }
+
+    // STAGE 2: Direct TypeSafe first -> OpenRouter fallback -> Dual-outage degraded mode
+    const testSeam = process.env.FM_TEST_SEAM === '1';
+    const tsTestUrl = testSeam && process.env.FM_TYPESAFE_TEST_ENDPOINT ? process.env.FM_TYPESAFE_TEST_ENDPOINT : undefined;
+    const orTestUrl = testSeam && process.env.FM_OPENROUTER_TEST_ENDPOINT ? process.env.FM_OPENROUTER_TEST_ENDPOINT : undefined;
+    const callTimeoutMs =
+      testSeam && process.env.FM_SKILL_CALL_TIMEOUT_MS
+        ? Number(process.env.FM_SKILL_CALL_TIMEOUT_MS)
+        : DEFAULT_CALL_TIMEOUT_MS;
+
+    const keys = opts.keys || resolveProviderKeys(fmHome);
+    const tsKey = keys.tsKey || (tsTestUrl ? 'mock-typesafe-key' : '');
+    const orKey = keys.orKey || (orTestUrl ? 'mock-openrouter-key' : '');
+
+    let res = null;
+    let usedProvider = 'none';
+    let lastErr = 'no_provider_key_configured';
+
+    if (tsKey) {
+      try {
+        const tsClient = new JevClient({
+          provider: 'typesafe',
+          apiKey: tsKey,
+          ...(tsTestUrl ? { baseUrl: tsTestUrl } : {}),
+          timeoutMs: callTimeoutMs,
+          retryDelayMs: testSeam ? 5 : 200,
+        });
+        res = await tsClient.systemOne(state, questions);
+        usedProvider = 'typesafe';
+      } catch (err) {
+        lastErr = `typesafe_failed: ${err.message}`;
+      }
+    }
+
+    if (!res && orKey) {
+      try {
+        const orClient = new JevClient({
+          provider: 'openrouter',
+          apiKey: orKey,
+          ...(orTestUrl ? { baseUrl: orTestUrl } : {}),
+          timeoutMs: callTimeoutMs,
+          retryDelayMs: testSeam ? 5 : 200,
+        });
+        res = await orClient.systemOne(state, questions);
+        usedProvider = 'openrouter';
+      } catch (err) {
+        lastErr = `${lastErr}; openrouter_failed: ${err.message}`;
+      }
+    }
+
+    if (!res) {
+      return runLocalDegraded('degraded_outage', lastErr);
+    }
+
+    const { profile, mandatoryThreshold, optionalThreshold } = loadPickerProfile(configDir, opts.profile);
+    const pivotScore = priorActive.length > 0 ? (res.answers['state::pivot_away']?.noul ?? 0) : 0;
+
+    const mandatoryPicked = [];
+    const optionalPicked = [];
+    const nearMissMandatory = [];
+
+    for (const s of candidates) {
+      const p = res.answers[`fits::${s.name}`]?.noul ?? 0;
+      const isPrior = priorActive.includes(s.name);
+      if (isPrior && pivotScore >= 0.65) continue;
+      const thr = s.is_agent_only ? mandatoryThreshold : optionalThreshold;
+      const keep = (isPrior && pivotScore <= 0.35 && p >= 0.40) || p >= thr;
+      if (keep) {
+        if (s.is_agent_only) mandatoryPicked.push({ name: s.name, p });
+        else optionalPicked.push({ name: s.name, p });
+      } else if (s.is_agent_only && p >= NEAR_MISS_MANDATORY_FLOOR) {
+        nearMissMandatory.push({ name: s.name, score: Number(p.toFixed(4)), realpath: s.realpath });
+      }
+    }
+
+    mandatoryPicked.sort((a, b) => b.p - a.p);
+    optionalPicked.sort((a, b) => b.p - a.p);
+    nearMissMandatory.sort((a, b) => b.score - a.score);
+
+    const selected = [...mandatoryPicked.map((x) => x.name), ...optionalPicked.slice(0, OPTIONAL_CAP).map((x) => x.name)];
+    return deliverAndCommit('picked', selected, {
+      near_miss_mandatory: nearMissMandatory,
+      meta: {
+        provider: usedProvider,
+        profile,
+        pivot_score: Number(pivotScore.toFixed(4)),
+        shortlist_size: candidates.length,
+        input_tokens: res.usage?.input_tokens || 0,
+        output_tokens: res.usage?.output_tokens || 0,
+      },
+    });
+  } finally {
+    release();
+  }
+}
+
+function printHelp() {
+  process.stdout.write(
+    'Usage:\n' +
+    '  node bin/fm-skill-turn.mjs select --session-id <id> --turn-id <id> --workspace <dir>\n' +
+    '       --harness <claude|omp|dsh|agy> [--fm-home <dir>] [--config-dir <dir>]\n' +
+    '       [--state-dir <dir>] [--cache <path>] [--root <label>=<dir>]... [--only-roots]\n' +
+    '       [--index-json <path>] [--profile <recall|precision>] < turn.json\n' +
+    '  node bin/fm-skill-turn.mjs compact --session-id <id> [--state-dir <dir>]\n'
+  );
+}
+
+function parseCliArgs(argv) {
+  const cmd = argv[0];
+  if (!cmd || cmd === '--help' || cmd === '-h') return { help: true };
+  const opts = {
+    cmd,
+    sessionId: '',
+    turnId: '',
+    workspace: process.cwd(),
+    harness: 'claude',
+    fmHome: process.env.FM_HOME || DEFAULT_FM_ROOT,
+    fmRoot: DEFAULT_FM_ROOT,
+    homeDir: os.homedir(),
+    configDir: null,
+    stateDir: null,
+    cachePath: null,
+    indexJson: null,
+    profile: null,
+    extraRoots: [],
+    onlyRoots: false,
+    useCache: true,
+  };
+  for (let i = 1; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === '--session-id') opts.sessionId = argv[++i];
+    else if (a === '--turn-id') opts.turnId = argv[++i];
+    else if (a === '--workspace') opts.workspace = argv[++i];
+    else if (a === '--harness') opts.harness = argv[++i];
+    else if (a === '--fm-home') opts.fmHome = argv[++i];
+    else if (a === '--fm-root') opts.fmRoot = argv[++i];
+    else if (a === '--home') opts.homeDir = argv[++i];
+    else if (a === '--config-dir') opts.configDir = argv[++i];
+    else if (a === '--state-dir') opts.stateDir = argv[++i];
+    else if (a === '--cache') opts.cachePath = argv[++i];
+    else if (a === '--no-cache') opts.useCache = false;
+    else if (a === '--index-json') opts.indexJson = argv[++i];
+    else if (a === '--profile') opts.profile = argv[++i];
+    else if (a === '--only-roots') opts.onlyRoots = true;
+    else if (a === '--root') {
+      const spec = argv[++i] || '';
+      const eq = spec.indexOf('=');
+      if (eq > 0) opts.extraRoots.push({ label: spec.slice(0, eq), path: spec.slice(eq + 1) });
+      else opts.extraRoots.push({ label: `root_${opts.extraRoots.length}`, path: spec });
+    } else if (a === '--help' || a === '-h') {
+      return { help: true };
+    } else {
+      throw new Error(`Unknown argument: ${a}`);
+    }
+  }
+  return opts;
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
+  (async () => {
+    try {
+      const opts = parseCliArgs(process.argv.slice(2));
+      if (opts.help) {
+        printHelp();
+        process.exit(0);
+      }
+      if (!opts.sessionId) throw new Error('--session-id is required');
+      const stateDir = opts.stateDir || path.join(os.homedir(), '.cache', 'fm-skills', 'sessions');
+
+      if (opts.cmd === 'compact') {
+        const res = await handleCompaction({ sessionId: opts.sessionId, stateDir });
+        process.stdout.write(JSON.stringify(res) + '\n');
+        process.exit(0);
+      }
+
+      if (opts.cmd !== 'select') throw new Error(`Unknown subcommand: ${opts.cmd}`);
+      if (!opts.turnId) throw new Error('--turn-id is required');
+
+      const rawStdin = fs.readFileSync(0, 'utf8');
+      let inputObj;
+      try {
+        inputObj = JSON.parse(rawStdin);
+      } catch {
+        inputObj = { prompt: rawStdin, assistant_summary: '' };
+      }
+
+      const indexObj = opts.indexJson ? JSON.parse(fs.readFileSync(opts.indexJson, 'utf8')) : null;
+      const res = await selectTurn(
+        {
+          session_id: opts.sessionId,
+          turn_id: opts.turnId,
+          prompt: String(inputObj.prompt ?? ''),
+          assistant_summary: String(inputObj.assistant_summary ?? ''),
+          workspace: opts.workspace,
+          harness: opts.harness,
+        },
+        {
+          fmHome: opts.fmHome,
+          fmRoot: opts.fmRoot,
+          homeDir: opts.homeDir,
+          configDir: opts.configDir || path.join(opts.fmHome, 'config'),
+          stateDir,
+          cachePath: opts.cachePath,
+          useCache: opts.useCache,
+          extraRoots: opts.extraRoots,
+          onlyRoots: opts.onlyRoots,
+          indexObj,
+          profile: opts.profile,
+        }
+      );
+
+      process.stdout.write(JSON.stringify(res) + '\n');
+      process.exit(res.status === 'conflict' ? 2 : 0);
+    } catch (err) {
+      process.stderr.write(`fm-skill-turn error: ${err.message}\n`);
+      process.exit(1);
+    }
+  })();
+}

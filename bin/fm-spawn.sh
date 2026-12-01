@@ -7557,10 +7557,17 @@ spawn_assert_agent_worktree
 
 # Judge only after entering the task copy so skill paths target the worker's
 # actual files. Raw commands without supported brief transport stay untouched.
+ZERO_CONTEXT_SKILLS=0
+if [ -f "$CONFIG/zero-context-skills" ] || [ "${FM_ZERO_CONTEXT_SKILLS:-0}" = 1 ]; then
+  ZERO_CONTEXT_SKILLS=1
+fi
 SKILL_SELECTION_BOUND=30
 SKILL_SELECTION_STATUS='' SKILL_SELECTION_REASON='' SKILL_SELECTION_PICKED=''
 SKILL_SELECTION_GEN=''
-if { [ "$KIND" = ship ] || [ "$KIND" = scout ]; } && [ "$RAW_LAUNCH" = 1 ] && [[ "$LAUNCH" != *'__BRIEF__'* ]] && [[ "$LAUNCH" != *'__BRIEFDOORBELL__'* ]] && [ "$HARNESS" != kimi ] && [ "$HARNESS" != rovo ]; then
+if [ "$ZERO_CONTEXT_SKILLS" = 1 ] && { [[ "$HARNESS" == claude* ]] || [ "$HARNESS" = omp ]; }; then
+  SKILL_SELECTION_STATUS=zero-context-per-turn
+  SKILL_SELECTION_REASON="per-turn zero-context skill picker enabled via config/zero-context-skills"
+elif { [ "$KIND" = ship ] || [ "$KIND" = scout ]; } && [ "$RAW_LAUNCH" = 1 ] && [[ "$LAUNCH" != *'__BRIEF__'* ]] && [[ "$LAUNCH" != *'__BRIEFDOORBELL__'* ]] && [ "$HARNESS" != kimi ] && [ "$HARNESS" != rovo ]; then
   SKILL_SELECTION_STATUS=undelivered
   SKILL_SELECTION_REASON="raw launch command has no supported brief transport"
   echo "skill selection for $ID: $SKILL_SELECTION_STATUS - $SKILL_SELECTION_REASON" >&2
@@ -8131,6 +8138,14 @@ BUSY_GEN=
     busy_suffix="--gen $(shell_quote "$BUSY_GEN") --source claude-hook"
     j_submit=$(json_escape "$busy_cmd_prefix busy $busy_suffix --event user-prompt-submit 2>/dev/null || true")
     submit_entries="{\"type\":\"command\",\"command\":\"$j_submit\"}"
+    skill_session_start_entry=
+    if [ "${ZERO_CONTEXT_SKILLS:-0}" = 1 ]; then
+      skill_hook_prefix="FM_HOME=$(shell_quote "$FM_HOME") FM_CONFIG_OVERRIDE=$(shell_quote "$CONFIG") FM_SKILL_STATE_DIR=$(shell_quote "$STATE_REAL") FM_SKILL_SESSION_ID=$(shell_quote "$ID") FM_SKILL_WORKSPACE=$(shell_quote "$WT") $(shell_quote "$FM_ROOT/bin/fm-claude-skill-hook.sh")"
+      j_skill_submit=$(json_escape "$skill_hook_prefix --event submit")
+      j_skill_compact=$(json_escape "$skill_hook_prefix --event compact")
+      submit_entries="${submit_entries},{\"type\":\"command\",\"command\":\"$j_skill_submit\"}"
+      skill_session_start_entry="\"SessionStart\":[{\"matcher\":\"compact\",\"hooks\":[{\"type\":\"command\",\"command\":\"$j_skill_compact\"}]}],"
+    fi
     j_stopfail=$(json_escape "$busy_cmd_prefix idle $busy_suffix --event stop-failure 2>/dev/null || true")
     j_sessionend=$(json_escape "$busy_cmd_prefix idle $busy_suffix --event session-end 2>/dev/null || true")
     guard_entries=
@@ -8164,7 +8179,7 @@ BUSY_GEN=
       j_stop=$(json_escape "${stop_turnend}$busy_cmd_prefix idle $busy_suffix --event stop 2>/dev/null || true")
       stop_entry="\"Stop\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"$j_stop\"}]}],"
     fi
-    hooks_json="\"hooks\":{${guard_entries}\"UserPromptSubmit\":[{\"hooks\":[${submit_entries}]}],${stop_entry}\"StopFailure\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"$j_stopfail\"}]}],\"SessionEnd\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"$j_sessionend\"}]}]}"
+    hooks_json="\"hooks\":{${guard_entries}${skill_session_start_entry}\"UserPromptSubmit\":[{\"hooks\":[${submit_entries}]}],${stop_entry}\"StopFailure\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"$j_stopfail\"}]}],\"SessionEnd\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"$j_sessionend\"}]}]}"
     if [ "$KIND" = secondmate ]; then
       session_keys='"feedbackDrafts":"off"'
       if [ "$KEEP_AI_TRAILERS" != 1 ]; then
@@ -8379,10 +8394,14 @@ EOF
       case "$native_helper_role" in '' | default) native_helper_role=pi/default ;; esac
       native_helpers=$(jq -cn --arg role "$native_helper_role" '{modelRoles: {smol: $role, tiny: $role}}') || exit 1
     fi
-    jq -n --arg model "$MODEL" --arg effort "$EFFORT" --argjson fallback "$native_fallback" --arg find "$native_find" --argjson helpers "$native_helpers" '
+    omp_zero_skills='{}'
+    if [ "${ZERO_CONTEXT_SKILLS:-0}" = 1 ]; then
+      omp_zero_skills='{"skills":{"manualSkills":["*"],"enableSkillCommands":true}}'
+    fi
+    jq -n --arg model "$MODEL" --arg effort "$EFFORT" --argjson fallback "$native_fallback" --arg find "$native_find" --argjson helpers "$native_helpers" --argjson zero_skills "$omp_zero_skills" '
       def effort_key($m; $e): if $e == "" then $m else $m + ":" + $e end;
       ([$fallback[] | effort_key(.model; .effort)]) as $chain |
-      $helpers + {find: {enabled: $find}, retry: {modelFallback: ($model | contains("/")), fallbackChains:
+      $helpers + $zero_skills + {find: {enabled: $find}, retry: {modelFallback: ($model | contains("/")), fallbackChains:
         (reduce ([{model:$model, effort:$effort}] + $fallback)[] as $p
           ({default: []}; if ($p.model | contains("/")) then
             .[$p.model] = [] | .[effort_key($p.model; $p.effort)] = [] else . end)
@@ -8955,11 +8974,15 @@ LAUNCH=${LAUNCH//__CLAUDEBIN__/$CLAUDE_LAUNCH_BIN}
 LAUNCH=${LAUNCH//__CLAUDEATTEMPTENV__/$CLAUDE_ATTEMPT_ENV}
 case "$LAUNCH" in
 *__CLAUDESETTINGS__*)
+  claude_zero_flag=''
+  if [ "${ZERO_CONTEXT_SKILLS:-0}" = 1 ]; then
+    claude_zero_flag='--disable-slash-commands '
+  fi
   if [ "$KIND" = secondmate ]; then
-    LAUNCH=${LAUNCH//__CLAUDESETTINGS__/$(shell_quote "$STATE_REAL/$ID.claude-settings.json")}
+    LAUNCH=${LAUNCH//--settings __CLAUDESETTINGS__/${claude_zero_flag}--settings $(shell_quote "$STATE_REAL/$ID.claude-settings.json")}
   else
     claude_settings="'{\"feedbackDrafts\":\"off\"__CLAUDEATTRIBUTION____CLAUDEMDEXCLUDES__}'"
-    LAUNCH=${LAUNCH//__CLAUDESETTINGS__/$claude_settings}
+    LAUNCH=${LAUNCH//--settings __CLAUDESETTINGS__/${claude_zero_flag}--settings $claude_settings}
   fi
   ;;
 esac
@@ -9053,6 +9076,11 @@ gemini) LAUNCH=${LAUNCH//__GEMINISETTINGS__/"$(shell_quote "$STATE_REAL/$ID.gemi
 omp)
   LAUNCH=${LAUNCH//__OMPBIN__/"$(shell_quote "$OMP_BIN")"}
   if [ "$RAW_LAUNCH" = 0 ]; then
+    if [ "${ZERO_CONTEXT_SKILLS:-0}" = 1 ]; then
+      sq_omp_skill_ext=$(shell_quote "$FM_ROOT/extensions/omp-zero-ctx-skill-picker.ts")
+      LAUNCH=${LAUNCH//-e $sq_ompext/-e $sq_ompext -e $sq_omp_skill_ext}
+      LAUNCH="FM_HOME=$(shell_quote "$FM_HOME") FM_CONFIG_OVERRIDE=$(shell_quote "$CONFIG") FM_SKILL_STATE_DIR=$(shell_quote "$STATE_REAL") FM_SKILL_SESSION_ID=$(shell_quote "$ID") FM_SKILL_WORKSPACE=$(shell_quote "$WT") $LAUNCH"
+    fi
     if [ "${FM_OMP_CODEX_ATTEMPT_CAPTURE:-0}" = 1 ] && [ "$KIND" != secondmate ]; then
       LAUNCH="FM_OMP_CODEX_ATTEMPT_JOURNAL=$(shell_quote "$TASK_TMP/omp-codex-attempts.$SPAWN_GEN.jsonl") $LAUNCH"
     else

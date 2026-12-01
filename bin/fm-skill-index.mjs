@@ -1,0 +1,469 @@
+#!/usr/bin/env node
+// Compiled zero-context skill catalog indexer for Firstmate's per-turn skill picker.
+// Usage:
+//   node bin/fm-skill-index.mjs build [--workspace <dir>] [--fm-root <dir>] [--home <dir>]
+//        [--root <label>=<dir>]... [--cache <path>] [--no-cache] [--json]
+//   node bin/fm-skill-index.mjs roots [--workspace <dir>] [--fm-root <dir>] [--home <dir>]
+//        [--root <label>=<dir>]...
+//   node bin/fm-skill-index.mjs --help
+//
+// Discovers valid SKILL.md entries across authorized local skill roots (workspace, user,
+// Firstmate, Gemini, and omp managed skills), following symlinks ONLY when the resolved
+// realpath is a regular file named SKILL.md inside an authorized skill root.
+// Never trusts broad repository roots or external symlink targets.
+// Invalidates cached index automatically when any root directory or skill target mtime changes.
+
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+export const DEFAULT_FM_ROOT = path.resolve(__dirname, '..');
+
+export function sha256Text(text) {
+  return createHash('sha256').update(text, 'utf8').digest('hex');
+}
+
+function unquoteYamlScalar(raw) {
+  const s = String(raw ?? '').trim();
+  if (s.startsWith('"') && s.endsWith('"') && s.length >= 2) {
+    try { return JSON.parse(s); } catch { return s.slice(1, -1); }
+  }
+  if (s.startsWith("'") && s.endsWith("'") && s.length >= 2) {
+    return s.slice(1, -1).replaceAll("''", "'");
+  }
+  return s;
+}
+
+/**
+ * Parses YAML frontmatter fields used by the skill index:
+ * name, description (single-line or folded/literal block), user-invocable,
+ * disable-model-invocation, and metadata.internal.
+ */
+export function parseFrontmatter(text) {
+  const raw = String(text || '');
+  const m = raw.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/);
+  if (!m) {
+    return {
+      name: '',
+      description: '',
+      user_invocable: null,
+      disable_model_invocation: null,
+      internal: false,
+      body_no_frontmatter: raw,
+    };
+  }
+  const fm = m[1];
+  const bodyNoFm = raw.slice(m[0].length);
+  const lines = fm.split(/\r?\n/);
+  const data = {};
+  let inMetadata = false;
+  let internal = false;
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (/^\s*$/.test(line) || /^\s*#/.test(line)) continue;
+    if (inMetadata && /^\s+/.test(line)) {
+      const im = line.match(/^\s+internal\s*:\s*(.+)$/);
+      if (im) internal = unquoteYamlScalar(im[1]).toLowerCase() === 'true';
+      continue;
+    }
+    inMetadata = false;
+    const km = line.match(/^([A-Za-z0-9_-]+)\s*:\s*(.*)$/);
+    if (!km) continue;
+    const key = km[1];
+    const val = km[2].trim();
+    if (key === 'metadata' && val === '') {
+      inMetadata = true;
+      continue;
+    }
+    if (/^[>|][+-]?$/.test(val)) {
+      const blockLines = [];
+      let baseIndent = null;
+      while (i + 1 < lines.length) {
+        const nxt = lines[i + 1];
+        if (/^\s*$/.test(nxt)) {
+          blockLines.push('');
+          i++;
+          continue;
+        }
+        const indM = nxt.match(/^(\s+)/);
+        if (!indM) break;
+        if (baseIndent === null) baseIndent = indM[1].length;
+        if (indM[1].length < baseIndent) break;
+        blockLines.push(nxt.slice(baseIndent));
+        i++;
+      }
+      const joined = val.startsWith('>')
+        ? blockLines.join(' ').replace(/\s+/g, ' ').trim()
+        : blockLines.join('\n').trim();
+      data[key] = joined;
+    } else {
+      data[key] = unquoteYamlScalar(val);
+    }
+  }
+
+  const uiRaw = data['user-invocable'];
+  const dmiRaw = data['disable-model-invocation'];
+  return {
+    name: String(data.name || '').trim(),
+    description: String(data.description || '').trim(),
+    user_invocable: uiRaw === undefined ? null : String(uiRaw).toLowerCase() !== 'false',
+    disable_model_invocation: dmiRaw === undefined ? null : String(dmiRaw).toLowerCase() === 'true',
+    internal,
+    body_no_frontmatter: bodyNoFm,
+  };
+}
+
+/**
+ * Resolves the 7 default authorized local skill roots for a workspace.
+ * Order determines first-seen priority on duplicate skill names.
+ */
+export function defaultSkillRoots({
+  workspace = process.cwd(),
+  fmRoot = DEFAULT_FM_ROOT,
+  homeDir = os.homedir(),
+  extraRoots = [],
+} = {}) {
+  const ws = path.resolve(workspace);
+  const fm = path.resolve(fmRoot);
+  const home = path.resolve(homeDir);
+  const raw = [
+    { label: 'workspace_claude', scope: 'workspace', path: path.join(ws, '.claude', 'skills') },
+    { label: 'workspace_agents', scope: 'workspace', path: path.join(ws, '.agents', 'skills') },
+    { label: 'user_claude', scope: 'user', path: path.join(home, '.claude', 'skills') },
+    { label: 'user_agents', scope: 'user', path: path.join(home, '.agents', 'skills') },
+    { label: 'fm_agents', scope: 'firstmate', path: path.join(fm, '.agents', 'skills') },
+    { label: 'user_gemini', scope: 'user', path: path.join(home, '.gemini', 'skills') },
+    { label: 'omp_managed', scope: 'user', path: path.join(home, '.omp', 'agent', 'managed-skills') },
+    ...extraRoots.map((r) => ({
+      label: r.label,
+      scope: r.scope || 'custom',
+      path: path.resolve(r.path),
+    })),
+  ];
+
+  // Deduplicate exact normalized paths while preserving first-seen label/order
+  const seen = new Set();
+  const roots = [];
+  for (const r of raw) {
+    const norm = path.resolve(r.path);
+    if (seen.has(norm)) continue;
+    seen.add(norm);
+    let real = null;
+    try {
+      if (fs.existsSync(norm) && fs.statSync(norm).isDirectory()) {
+        real = fs.realpathSync(norm);
+      }
+    } catch {
+      real = null;
+    }
+    roots.push({ ...r, path: norm, realpath: real });
+  }
+  return roots;
+}
+
+/**
+ * Narrow authorized-skill-root check used at BOTH index build time and delivery time.
+ * Admits regular SKILL.md files and symlinks ONLY when the resolved canonical target:
+ *   1. is an existing regular file,
+ *   2. has exact basename "SKILL.md",
+ *   3. lies strictly inside one of the explicit authorized skill directories (never a bare repo root),
+ *   4. matches expectedRealpath and expectedSha256 when provided (delivery-time revalidation).
+ */
+export function authorizeSkillFile(entryPath, authorizedRealRoots, expectedRealpath = null, expectedSha256 = null) {
+  let real;
+  try {
+    real = fs.realpathSync(entryPath);
+  } catch (err) {
+    return { ok: false, reason: `unreadable_or_broken_path: ${err.code || err.message}` };
+  }
+  let st;
+  try {
+    st = fs.statSync(real);
+  } catch (err) {
+    return { ok: false, reason: `stat_failed: ${err.code || err.message}` };
+  }
+  if (!st.isFile()) {
+    return { ok: false, reason: `target_not_regular_file: ${real}` };
+  }
+  if (path.basename(real) !== 'SKILL.md') {
+    return { ok: false, reason: `target_not_SKILL_md: ${real}` };
+  }
+  const normalizedRoots = authorizedRealRoots
+    .filter(Boolean)
+    .map((r) => {
+      try { return fs.realpathSync(r); } catch { return null; }
+    })
+    .filter(Boolean);
+  const inAllowed = normalizedRoots.some((root) => real.startsWith(root + path.sep));
+  if (!inAllowed) {
+    return { ok: false, reason: `target_outside_authorized_skill_roots: ${real}` };
+  }
+  if (expectedRealpath && real !== expectedRealpath) {
+    return { ok: false, reason: `delivery_realpath_changed: expected=${expectedRealpath} got=${real}` };
+  }
+  let body;
+  try {
+    body = fs.readFileSync(real, 'utf8');
+  } catch (err) {
+    return { ok: false, reason: `read_failed: ${err.code || err.message}` };
+  }
+  const digest = sha256Text(body);
+  if (expectedSha256 && digest !== expectedSha256) {
+    return { ok: false, reason: 'delivery_content_sha256_changed' };
+  }
+  return { ok: true, realpath: real, sha256: digest, body, mtimeMs: st.mtimeMs, size: st.size };
+}
+
+function computeRootsSignature(roots) {
+  const parts = [];
+  for (const r of roots) {
+    if (!r.realpath) {
+      parts.push(`${r.label}:${r.path}:ABSENT`);
+      continue;
+    }
+    let dirMtime = 0;
+    try { dirMtime = Math.floor(fs.statSync(r.realpath).mtimeMs); } catch {}
+    const entrySigs = [];
+    try {
+      const entries = fs.readdirSync(r.realpath, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+      for (const e of entries) {
+        if (e.name.startsWith('.')) continue;
+        const skillMd = path.join(r.realpath, e.name, 'SKILL.md');
+        try {
+          const st = fs.statSync(skillMd);
+          if (st.isFile()) {
+            const rp = fs.realpathSync(skillMd);
+            entrySigs.push(`${e.name}:${rp}:${Math.floor(st.mtimeMs)}:${st.size}`);
+          }
+        } catch {
+          // Not a skill dir or broken symlink; still include entry name so broken links invalidate if fixed
+          entrySigs.push(`${e.name}:NONE`);
+        }
+      }
+    } catch {}
+    parts.push(`${r.label}:${r.realpath}:${dirMtime}:[${entrySigs.join('|')}]`);
+  }
+  return sha256Text(parts.join('\n'));
+}
+
+export function defaultCachePath(homeDir = os.homedir()) {
+  return path.join(homeDir, '.cache', 'fm-skills', 'index.v1.json');
+}
+
+/**
+ * Builds or loads a fresh compiled skill index for the resolved roots.
+ */
+export function buildSkillIndex({
+  workspace = process.cwd(),
+  fmRoot = DEFAULT_FM_ROOT,
+  homeDir = os.homedir(),
+  rootsOverride = null,
+  extraRoots = [],
+  cachePath = null,
+  useCache = true,
+} = {}) {
+  const roots = rootsOverride
+    ? rootsOverride.map((r) => {
+        const norm = path.resolve(r.path);
+        let real = null;
+        try {
+          if (fs.existsSync(norm) && fs.statSync(norm).isDirectory()) real = fs.realpathSync(norm);
+        } catch {}
+        return { label: r.label, scope: r.scope || 'custom', path: norm, realpath: real };
+      })
+    : defaultSkillRoots({ workspace, fmRoot, homeDir, extraRoots });
+
+  const authorizedRealRoots = [...new Set(roots.map((r) => r.realpath).filter(Boolean))];
+  const signature = computeRootsSignature(roots);
+  const resolvedCachePath = cachePath || defaultCachePath(homeDir);
+
+  if (useCache && resolvedCachePath && fs.existsSync(resolvedCachePath)) {
+    try {
+      const cached = JSON.parse(fs.readFileSync(resolvedCachePath, 'utf8'));
+      if (cached && cached.schema_version === 1 && cached.signature === signature) {
+        return { ...cached, cache_hit: true };
+      }
+    } catch {
+      // Rebuild cleanly on corrupt cache
+    }
+  }
+
+  const byName = new Map();
+  const refused = [];
+
+  for (const root of roots) {
+    if (!root.realpath) continue;
+    let entries = [];
+    try {
+      entries = fs.readdirSync(root.realpath, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      if (entry.name.startsWith('.')) continue;
+      const entryDir = path.join(root.realpath, entry.name);
+      const entryPath = path.join(entryDir, 'SKILL.md');
+      if (!fs.existsSync(entryPath)) {
+        // Also check dangling symlink so it is recorded cleanly as refused rather than silently crashing
+        try {
+          fs.lstatSync(entryPath);
+          refused.push({ root: root.label, entry: entry.name, entry_path: entryPath, reason: 'dangling_symlink' });
+        } catch {}
+        continue;
+      }
+
+      const auth = authorizeSkillFile(entryPath, authorizedRealRoots);
+      if (!auth.ok) {
+        refused.push({ root: root.label, entry: entry.name, entry_path: entryPath, reason: auth.reason });
+        continue;
+      }
+
+      const fm = parseFrontmatter(auth.body);
+      const skillName = fm.name || entry.name;
+      const isAgentOnly = fm.user_invocable === false || fm.internal === true;
+      const existing = byName.get(skillName);
+      if (existing) {
+        if (!existing.catalogs.includes(root.label)) existing.catalogs.push(root.label);
+        if (isAgentOnly) existing.is_agent_only = true;
+        if (fm.user_invocable === false) existing.user_invocable = false;
+        if (fm.disable_model_invocation === true) existing.disable_model_invocation = true;
+        continue;
+      }
+
+      byName.set(skillName, {
+        name: skillName,
+        dir_name: entry.name,
+        description: fm.description,
+        is_agent_only: isAgentOnly,
+        user_invocable: fm.user_invocable !== false,
+        disable_model_invocation: fm.disable_model_invocation === true,
+        entry_path: entryPath,
+        realpath: auth.realpath,
+        content_sha256: auth.sha256,
+        body_chars: auth.body.length,
+        mtime_ms: Math.floor(auth.mtimeMs),
+        first_catalog: root.label,
+        catalogs: [root.label],
+      });
+    }
+  }
+
+  const skills = [...byName.values()].sort((a, b) => a.name.localeCompare(b.name));
+  const index = {
+    schema_version: 1,
+    generated_at: new Date().toISOString(),
+    signature,
+    workspace: path.resolve(workspace),
+    authorized_skill_roots: authorizedRealRoots,
+    roots,
+    skill_count: skills.length,
+    refused_count: refused.length,
+    skills,
+    refused,
+    cache_hit: false,
+  };
+
+  if (useCache && resolvedCachePath) {
+    try {
+      fs.mkdirSync(path.dirname(resolvedCachePath), { recursive: true, mode: 0o700 });
+      const tmp = `${resolvedCachePath}.tmp.${process.pid}.${Date.now()}`;
+      fs.writeFileSync(tmp, JSON.stringify(index, null, 2) + '\n', { mode: 0o600 });
+      fs.renameSync(tmp, resolvedCachePath);
+    } catch {
+      // Non-fatal if cache dir is read-only; caller still gets fresh index
+    }
+  }
+
+  return index;
+}
+
+function printHelp() {
+  process.stdout.write(
+    'Usage:\n' +
+    '  node bin/fm-skill-index.mjs build [--workspace <dir>] [--fm-root <dir>] [--home <dir>]\n' +
+    '       [--root <label>=<dir>]... [--only-roots] [--cache <path>] [--no-cache] [--json]\n' +
+    '  node bin/fm-skill-index.mjs roots [--workspace <dir>] [--fm-root <dir>] [--home <dir>]\n' +
+    '       [--root <label>=<dir>]... [--only-roots]\n'
+  );
+}
+
+function parseCliArgs(argv) {
+  const cmd = argv[0];
+  if (!cmd || cmd === '--help' || cmd === '-h') return { help: true };
+  const opts = {
+    cmd,
+    workspace: process.cwd(),
+    fmRoot: DEFAULT_FM_ROOT,
+    homeDir: os.homedir(),
+    extraRoots: [],
+    onlyRoots: false,
+    cachePath: null,
+    useCache: true,
+    json: false,
+  };
+  for (let i = 1; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === '--workspace') opts.workspace = argv[++i];
+    else if (a === '--fm-root') opts.fmRoot = argv[++i];
+    else if (a === '--home') opts.homeDir = argv[++i];
+    else if (a === '--cache') opts.cachePath = argv[++i];
+    else if (a === '--no-cache') opts.useCache = false;
+    else if (a === '--only-roots') opts.onlyRoots = true;
+    else if (a === '--json') opts.json = true;
+    else if (a === '--root') {
+      const spec = argv[++i] || '';
+      const eq = spec.indexOf('=');
+      if (eq > 0) opts.extraRoots.push({ label: spec.slice(0, eq), path: spec.slice(eq + 1) });
+      else opts.extraRoots.push({ label: `root_${opts.extraRoots.length}`, path: spec });
+    } else if (a === '--help' || a === '-h') {
+      return { help: true };
+    } else {
+      throw new Error(`Unknown argument: ${a}`);
+    }
+  }
+  return opts;
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
+  try {
+    const opts = parseCliArgs(process.argv.slice(2));
+    if (opts.help) {
+      printHelp();
+      process.exit(0);
+    }
+    const buildOpts = {
+      workspace: opts.workspace,
+      fmRoot: opts.fmRoot,
+      homeDir: opts.homeDir,
+      rootsOverride: opts.onlyRoots ? opts.extraRoots : null,
+      extraRoots: opts.onlyRoots ? [] : opts.extraRoots,
+      cachePath: opts.cachePath,
+      useCache: opts.useCache,
+    };
+    if (opts.cmd === 'roots') {
+      const roots = opts.onlyRoots
+        ? buildOpts.rootsOverride
+        : defaultSkillRoots({ workspace: opts.workspace, fmRoot: opts.fmRoot, homeDir: opts.homeDir, extraRoots: opts.extraRoots });
+      process.stdout.write(JSON.stringify(roots, null, 2) + '\n');
+    } else if (opts.cmd === 'build') {
+      const idx = buildSkillIndex(buildOpts);
+      if (opts.json) {
+        process.stdout.write(JSON.stringify(idx, null, 2) + '\n');
+      } else {
+        process.stdout.write(
+          `indexed=${idx.skill_count} refused=${idx.refused_count} cache_hit=${idx.cache_hit} roots=${idx.authorized_skill_roots.length}\n`
+        );
+      }
+    } else {
+      throw new Error(`Unknown subcommand: ${opts.cmd}`);
+    }
+  } catch (err) {
+    process.stderr.write(`fm-skill-index error: ${err.message}\n`);
+    process.exit(1);
+  }
+}
