@@ -1,0 +1,7 @@
+### BASE 6b981106a renderer + head test file: FM_TEST_ONLY=test_ship_setup_checks_no_mistakes_prerequisite bash tests/fm-task-delivery.test.sh
+not ok - setup-default: runnable Doctor or Init in Setup
+not ok - setup-gerrit: runnable Doctor or Init in Setup
+not ok - setup-forgejo: runnable Doctor or Init in Setup
+ok - setup-direct: no gate setup prerequisite
+ok - setup-local: no gate setup prerequisite
+rc=1

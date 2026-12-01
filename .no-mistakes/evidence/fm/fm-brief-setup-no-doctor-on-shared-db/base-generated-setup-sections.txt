@@ -1,0 +1,83 @@
+================ setup-default (base) ================
+Delivery contract: mode=no-mistakes
+# Setup
+You are in a disposable git worktree of demo, at a detached HEAD on a clean default branch.
+
+**Verify isolation before anything else.** Run `pwd -P` and `git rev-parse --show-toplevel`; both must resolve to the disposable task worktree you were launched in, such as a treehouse pool path or an Orca-managed worktree, not the primary checkout firstmate operates from.
+The path check is authoritative: `git rev-parse --git-dir` and `git rev-parse --git-common-dir` can help inspect the repo, but they do not prove you are outside the primary checkout.
+If the top-level path is the primary checkout or not the worktree you were launched in, STOP - do not branch or commit here - append `blocked [at=<epoch>]: launched in primary checkout, not an isolated worktree` to the status file and stop.
+
+1. First action: create your branch: `git checkout -b fm/setup-default --`
+   You already sit in a pool slot, which is itself a worktree. Do not create a second tree with `scripts/git-stability/start_task_worktree.py` from inside this slot; that nested worktree has no owner.
+   If a Vernant rule or guard demands a lifecycle manifest, or reports `manifest_exists` on a reused slot, do not create a second tree and do not wait without a route. Append exactly one blocked line: `blocked [at=<epoch>] [key=slot-manifest]: firstmate, which route should this slot use - run the existing-slot provisioner, retire or replace the manifest, or accept the existing one?` and stop. Never run start_task_worktree.py from this slot.
+2. Run `no-mistakes doctor`; if it reports the repo is not initialized here, run `no-mistakes init`.
+
+--- whole-brief grep: doctor/init run text or gate remote key:
+31:2. Run `no-mistakes doctor`; if it reports the repo is not initialized here, run `no-mistakes init`.
+
+================ setup-gerrit (base) ================
+Delivery contract: mode=no-mistakes forge=gerrit shape=squash
+# Setup
+You are in a disposable git worktree of demo, at a detached HEAD on a clean default branch.
+
+**Verify isolation before anything else.** Run `pwd -P` and `git rev-parse --show-toplevel`; both must resolve to the disposable task worktree you were launched in, such as a treehouse pool path or an Orca-managed worktree, not the primary checkout firstmate operates from.
+The path check is authoritative: `git rev-parse --git-dir` and `git rev-parse --git-common-dir` can help inspect the repo, but they do not prove you are outside the primary checkout.
+If the top-level path is the primary checkout or not the worktree you were launched in, STOP - do not branch or commit here - append `blocked [at=<epoch>]: launched in primary checkout, not an isolated worktree` to the status file and stop.
+
+1. First action: create your branch: `git checkout -b fm/setup-gerrit --`
+   You already sit in a pool slot, which is itself a worktree. Do not create a second tree with `scripts/git-stability/start_task_worktree.py` from inside this slot; that nested worktree has no owner.
+   If a Vernant rule or guard demands a lifecycle manifest, or reports `manifest_exists` on a reused slot, do not create a second tree and do not wait without a route. Append exactly one blocked line: `blocked [at=<epoch>] [key=slot-manifest]: firstmate, which route should this slot use - run the existing-slot provisioner, retire or replace the manifest, or accept the existing one?` and stop. Never run start_task_worktree.py from this slot.
+2. Run `no-mistakes doctor`; if it reports the repo is not initialized here, run `no-mistakes init`.
+
+--- whole-brief grep: doctor/init run text or gate remote key:
+31:2. Run `no-mistakes doctor`; if it reports the repo is not initialized here, run `no-mistakes init`.
+
+================ setup-forgejo (base) ================
+Delivery contract: mode=no-mistakes forge=forgejo
+# Setup
+You are in a disposable git worktree of demo, at a detached HEAD on a clean default branch.
+
+**Verify isolation before anything else.** Run `pwd -P` and `git rev-parse --show-toplevel`; both must resolve to the disposable task worktree you were launched in, such as a treehouse pool path or an Orca-managed worktree, not the primary checkout firstmate operates from.
+The path check is authoritative: `git rev-parse --git-dir` and `git rev-parse --git-common-dir` can help inspect the repo, but they do not prove you are outside the primary checkout.
+If the top-level path is the primary checkout or not the worktree you were launched in, STOP - do not branch or commit here - append `blocked [at=<epoch>]: launched in primary checkout, not an isolated worktree` to the status file and stop.
+
+1. First action: create your branch: `git checkout -b fm/setup-forgejo --`
+   You already sit in a pool slot, which is itself a worktree. Do not create a second tree with `scripts/git-stability/start_task_worktree.py` from inside this slot; that nested worktree has no owner.
+   If a Vernant rule or guard demands a lifecycle manifest, or reports `manifest_exists` on a reused slot, do not create a second tree and do not wait without a route. Append exactly one blocked line: `blocked [at=<epoch>] [key=slot-manifest]: firstmate, which route should this slot use - run the existing-slot provisioner, retire or replace the manifest, or accept the existing one?` and stop. Never run start_task_worktree.py from this slot.
+2. Run `no-mistakes doctor`; if it reports the repo is not initialized here, run `no-mistakes init`.
+
+--- whole-brief grep: doctor/init run text or gate remote key:
+31:2. Run `no-mistakes doctor`; if it reports the repo is not initialized here, run `no-mistakes init`.
+
+================ setup-direct (base) ================
+Delivery contract: mode=direct-PR
+# Setup
+You are in a disposable git worktree of demo, at a detached HEAD on a clean default branch.
+
+**Verify isolation before anything else.** Run `pwd -P` and `git rev-parse --show-toplevel`; both must resolve to the disposable task worktree you were launched in, such as a treehouse pool path or an Orca-managed worktree, not the primary checkout firstmate operates from.
+The path check is authoritative: `git rev-parse --git-dir` and `git rev-parse --git-common-dir` can help inspect the repo, but they do not prove you are outside the primary checkout.
+If the top-level path is the primary checkout or not the worktree you were launched in, STOP - do not branch or commit here - append `blocked [at=<epoch>]: launched in primary checkout, not an isolated worktree` to the status file and stop.
+
+1. First action: create your branch: `git checkout -b fm/setup-direct --`
+   You already sit in a pool slot, which is itself a worktree. Do not create a second tree with `scripts/git-stability/start_task_worktree.py` from inside this slot; that nested worktree has no owner.
+   If a Vernant rule or guard demands a lifecycle manifest, or reports `manifest_exists` on a reused slot, do not create a second tree and do not wait without a route. Append exactly one blocked line: `blocked [at=<epoch>] [key=slot-manifest]: firstmate, which route should this slot use - run the existing-slot provisioner, retire or replace the manifest, or accept the existing one?` and stop. Never run start_task_worktree.py from this slot.
+
+--- whole-brief grep: doctor/init run text or gate remote key:
+(none)
+
+================ setup-local (base) ================
+Delivery contract: mode=local-only
+# Setup
+You are in a disposable git worktree of demo, at a detached HEAD on a clean default branch.
+
+**Verify isolation before anything else.** Run `pwd -P` and `git rev-parse --show-toplevel`; both must resolve to the disposable task worktree you were launched in, such as a treehouse pool path or an Orca-managed worktree, not the primary checkout firstmate operates from.
+The path check is authoritative: `git rev-parse --git-dir` and `git rev-parse --git-common-dir` can help inspect the repo, but they do not prove you are outside the primary checkout.
+If the top-level path is the primary checkout or not the worktree you were launched in, STOP - do not branch or commit here - append `blocked [at=<epoch>]: launched in primary checkout, not an isolated worktree` to the status file and stop.
+
+1. First action: create your branch: `git checkout -b fm/setup-local --`
+   You already sit in a pool slot, which is itself a worktree. Do not create a second tree with `scripts/git-stability/start_task_worktree.py` from inside this slot; that nested worktree has no owner.
+   If a Vernant rule or guard demands a lifecycle manifest, or reports `manifest_exists` on a reused slot, do not create a second tree and do not wait without a route. Append exactly one blocked line: `blocked [at=<epoch>] [key=slot-manifest]: firstmate, which route should this slot use - run the existing-slot provisioner, retire or replace the manifest, or accept the existing one?` and stop. Never run start_task_worktree.py from this slot.
+
+--- whole-brief grep: doctor/init run text or gate remote key:
+(none)
+

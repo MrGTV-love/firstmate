@@ -1,0 +1,22 @@
+### HEAD 9313f5fc3: FM_TEST_ONLY=test_ship_setup_checks_no_mistakes_prerequisite bash tests/fm-task-delivery.test.sh
+ok - setup-default: no runnable Doctor or Init
+ok - setup-default: URL privacy instruction
+ok - setup-default: readiness limitation
+ok - setup-default: a configured remote continues
+ok - setup-default: a empty remote stops for Firstmate
+ok - setup-default: a missing remote stops for Firstmate
+ok - setup-gerrit: no runnable Doctor or Init
+ok - setup-gerrit: URL privacy instruction
+ok - setup-gerrit: readiness limitation
+ok - setup-gerrit: a configured remote continues
+ok - setup-gerrit: a empty remote stops for Firstmate
+ok - setup-gerrit: a missing remote stops for Firstmate
+ok - setup-forgejo: no runnable Doctor or Init
+ok - setup-forgejo: URL privacy instruction
+ok - setup-forgejo: readiness limitation
+ok - setup-forgejo: a configured remote continues
+ok - setup-forgejo: a empty remote stops for Firstmate
+ok - setup-forgejo: a missing remote stops for Firstmate
+ok - setup-direct: no gate setup prerequisite
+ok - setup-local: no gate setup prerequisite
+rc=0
