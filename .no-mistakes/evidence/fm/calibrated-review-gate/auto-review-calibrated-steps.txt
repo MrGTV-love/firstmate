@@ -1,0 +1,7 @@
+  step -> state=[merged https://github.com/example/repo/pull/9] reads=0 reviews=0 merges=1
+  step -> state=[held: protected class is yes in no-mistakes run run-cal at 4f907f5645d3e8f8b4b7daf4d339f555f9deebdc; Main/captain merge authority required] reads=0 reviews=0 merges=0
+  step -> state=[held: protected class is yes in no-mistakes run run-cal at 4f907f5645d3e8f8b4b7daf4d339f555f9deebdc; Main/captain merge authority required] reads=0 reviews=0 merges=0
+  step -> state=[reading 29c307093ce1 by openai-codex/gpt-6.1-terra] reads=0 reviews=0 merges=0
+  step -> state=[merged https://github.com/example/repo/pull/9] reads=1 reviews=1 merges=1
+  step -> state=[held: protected class yes - touches gate] reads=0 reviews=1 merges=0
+ok - calibrated no-mistakes gate merges routine PASS, holds protected_class=yes and same-tree carried protected rows with 0 runner calls, and dispatches 1 reader on same-family

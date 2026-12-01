@@ -1,0 +1,6 @@
+$ FM_HOME=<home> FM_TASK_ID=t1 bin/fm-duration.py run demo -- <print NM_AUTHOR_MODELS>
+calibration: "0 of 5 samples for demo.env on Mac-Studio.local"
+fallback: "no destructive deadline; collect samples"
+NM_AUTHOR_MODELS= ["claude-opus-4-6","gpt-5.2-codex"]
+progress: "demo.env elapsed=0.0s output_bytes=54 tree_cpu=0.01s"
+exit=0

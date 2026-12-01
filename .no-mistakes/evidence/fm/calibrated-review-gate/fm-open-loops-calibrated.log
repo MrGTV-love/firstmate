@@ -1,3 +1,3 @@
 PASS: in-gate state.sqlite review certification and protected_class non-degraded handling
 ok - open-loops calibrated gate review certification
-bash tests/$t.test.sh  2.31s user 4.04s system 62% cpu 10.162 total
+bash tests/$t.test.sh  2.08s user 3.67s system 69% cpu 8.308 total
