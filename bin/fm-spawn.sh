@@ -82,7 +82,10 @@
 #   steering inbox. This never rewrites a project's instruction files or a
 #   secondmate's charter.
 #   Ship/scout launches and relaunches integrate bin/fm-skill-pick.sh through
-#   that overlay. docs/configuration.md "Worker skill selection" owns selection,
+#   that overlay, except a Claude or omp launch opted in through
+#   config/zero-context-skills or FM_ZERO_CONTEXT_SKILLS=1, which wires the
+#   per-turn picker instead and records skill_selection=zero-context-per-turn.
+#   docs/configuration.md "Worker skill selection" owns selection,
 #   supported brief transports, and recorded outcomes. The picker is bounded
 #   at 30 seconds and never stops a launch. Invocations retain numeric-only
 #   data/<id>/skill-selection-usage.<spawn_gen>.json, even before launch proof.

@@ -3101,7 +3101,7 @@ A brief without such text is sent as before.
 This option protects only the marked occurrences in the brief, not copies elsewhere or dispatch-rule text; use literals when those must also be withheld.
 On 2026-10-07, the captain authorized worker skill selection to send the same sanitized, never-send-filtered task text used by `bin/fm-dispatch-resolve.sh` to TypeSafe and its OpenRouter fallback, ruling “I asked for A already.”
 On 2026-12-01, the operator ruled the earlier restriction on sending non-firstmate project and customer text stale and removed it.
-Opted-in zero-context per-turn skill selection (`config/zero-context-skills`, or `FM_ZERO_CONTEXT_SKILLS=1`) sends never-send-filtered user prompts, assistant summaries, and shortlisted skill descriptions to TypeSafe and its OpenRouter fallback in every opted-in workspace.
+Opted-in [zero-context per-turn skill selection](#zero-context-per-turn-skill-selection-configzero-context-skills) sends never-send-filtered user prompts, assistant summaries, and shortlisted skill descriptions to TypeSafe and its OpenRouter fallback in every opted-in workspace.
 Both filters apply before either transport: the marked-region rules above remove enabled marked regions from each prompt and assistant summary before any request or stored prior turn, and a literal match anywhere in the complete request, including prior turns and skill descriptions, stops the request.
 A stopped per-turn request sends nothing and selects skills locally.
 These authorizations do not widen any other sending boundary, and the [Jev guard](#jev-guard) still withholds every project except `firstmate`.
@@ -3700,6 +3700,7 @@ The retirement regressions are [`tests/fm-retired-jev-belay-stop.test.sh`](../te
 ## Worker skill selection
 
 Every ship and scout launch and relaunch with brief delivery runs `bin/fm-skill-pick.sh` once its task copy exists, to select a project skill for the task.
+A launch opted in to [zero-context per-turn skill selection](#zero-context-per-turn-skill-selection-configzero-context-skills) skips this launch-time pick.
 Secondmate charters are not judged.
 The picker reads the task copy's `.agents/skills` and `.claude/skills`; a firstmate task's copy holds firstmate's own skills.
 It runs the [TypeSafe skill-suggestion cookbook](https://docs.typesafe.ai/cookbooks/skill_suggestion) recipe on the vendored [hyper-jev](../.agents/skills/hyper-jev/SOURCE.md) client; the [picker header](../bin/fm-skill-pick.mjs) owns recipe mechanics, large-roster chunking, and roster rules.
@@ -3715,7 +3716,7 @@ Links without `SKILL.md` are not skills: they reserve no name and produce no man
 No-fit outcomes apply only to judged skills; when every discovered skill is excluded, selection is unavailable with the exclusion reasons, not a finding that no skill fits.
 A genuinely empty catalog reports that there are no skills to judge.
 When the picker cannot run, the launch continues and the instructions say why.
-The task record carries `skill_selection=` (picked, none, unavailable, or undelivered), `skill_selection_reason=`, and `skill_selection_picked=` when a pick is delivered.
+The task record carries `skill_selection=` (picked, none, unavailable, undelivered, or `zero-context-per-turn` for an opted-in launch), `skill_selection_reason=`, and `skill_selection_picked=` when a pick is delivered.
 Raw commands receive the selection when they contain `__BRIEF__` or `__BRIEFDOORBELL__`, or when their detected harness is Kimi or Rovo, which receives a brief-file pointer.
 Without any supported brief transport, selection is recorded as undelivered with its reason, no pick is claimed, and the command is unchanged.
 Failure to publish the selection overlay also records undelivered and clears the pick.
@@ -3737,6 +3738,30 @@ The shared [key-handling contract](#typed-dispatch-resolution-env-typesafe_api_k
 
 [`tests/fm-skill-pick.test.sh`](../tests/fm-skill-pick.test.sh) exercises selection, both thresholds, the fallback, the never-send boundary, and chunking through the public tool.
 The cookbook's published rates are external design context, not validated performance evidence for this caller.
+
+### Zero-context per-turn skill selection (`config/zero-context-skills`)
+
+This opt-in is off by default.
+Create `config/zero-context-skills` (any content), or set `FM_ZERO_CONTEXT_SKILLS=1`, to turn it on for this home.
+It applies to ship and scout launches and relaunches on the Claude and omp harnesses that do not use a raw launch command; every other launch keeps the launch-time pick above.
+An opted-in launch does not run `bin/fm-skill-pick.sh` and adds no skill-selection section to the launch instructions.
+Instead, a picker runs before each turn, selects zero or more skills for that turn's prompt, and delivers each selected `SKILL.md` body as turn context, so the session carries no always-loaded skill catalog.
+A skill that stays selected is delivered in full once and then continued by name until a compaction, after which it is delivered in full again.
+
+- Claude workers launch with `--disable-slash-commands` and with `UserPromptSubmit` and compact `SessionStart` hooks that run [`bin/fm-claude-skill-hook.sh`](../bin/fm-claude-skill-hook.sh).
+  The accepted cost is that Claude's built-in slash commands, including `/compact` and `/clear`, are unavailable in the session; a prompt that starts with `/<skill>` still loads that skill through the hook.
+- omp workers launch with `skills.manualSkills: ["*"]`, `skills.enableSkillCommands: true`, and [`extensions/omp-zero-ctx-skill-picker.ts`](../extensions/omp-zero-ctx-skill-picker.ts).
+  omp's native `/skill:<name>` command keeps working and is not delivered a second time.
+- An interactive session opts in by starting through `bin/fm-claude-skill-hook.sh --exec-claude [claude args...]` or `--exec-omp [omp args...]`; with the opt-in absent, both run the tool with the arguments unchanged.
+
+The picker asks TypeSafe directly first when its key is available, and sends the same request through OpenRouter when that key is absent or the direct request fails; [`bin/fm-typesafe-lib.sh`](../bin/fm-typesafe-lib.sh) resolves both keys.
+When no provider answers, or the never-send checks stop the request, the picker's local selection adds a degraded notice to the turn context.
+That notice names the mandatory skills it loaded and the mandatory skills the agent must still read itself.
+The [never-send list](#typed-dispatch-resolution-env-typesafe_api_key) owns what the per-turn request may send and when it stops.
+The optional `config/skill-picker.json` tunes selection with `profile` (`recall`, the default, or `precision`) and numeric `mandatory_threshold` and `optional_threshold` overrides.
+
+The script headers own the mechanics: [`bin/fm-skill-turn.mjs`](../bin/fm-skill-turn.mjs) for the selection pipeline, session locking, replay of a repeated turn id, and exit codes; [`bin/fm-skill-index.mjs`](../bin/fm-skill-index.mjs) for the skill roots it reads and the files it refuses; and `bin/fm-claude-skill-hook.sh` for turn ids and the environment overrides.
+[`tests/fm-skill-turn.test.sh`](../tests/fm-skill-turn.test.sh) exercises the picker, both launch paths, and the unchanged default launch.
 
 
 ## Toolchain
