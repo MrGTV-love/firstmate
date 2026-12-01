@@ -44,21 +44,27 @@
 #     are counted, and
 #   - has no recorded PR handoff: the pr= line bin/fm-pr-check.sh records when a
 #     worker's PR is ready, after which the worker waits on review or merge and
-#     no longer uses local resources, and
-#   - is not currently inactive in its status log for the current spawn_gen
-#     incarnation: a latest status event of `done:`, `failed:`, `paused:`, or a
-#     pre-admission `blocked: slot provisioning|adoption refused before
-#     admission` recorded at or after the record's spawn_gen holds no active
-#     worker place while idle (the durable .meta record stays in place so
-#     assigned copies and recovery state are never orphaned).
+#     no longer uses local resources. A relaunch keeps pr= for teardown and adds
+#     pr_relaunched_gen=, so the relaunched worker holds a place again until
+#     bin/fm-pr-check.sh registers its PR anew and drops that marker, and
+#   - is not inactive in its status log for the current incarnation: the latest
+#     status event (read with the shared status-event reader, so continuation
+#     prose and `done corr=<token>:` are understood) written after the record's
+#     spawn_status_bytes offset is `done:`, `failed:`, a pre-admission
+#     `blocked: slot provisioning|adoption refused before admission`, or a
+#     `paused:` whose recorded endpoint is positively dead or missing. A live
+#     worker that declares a pause keeps its place. A record without
+#     spawn_status_bytes is inactive only when both the event's [at=<epoch>]
+#     and the spawn_gen epoch parse and the event is strictly newer; anything
+#     missing, malformed, or equal keeps the place. The durable .meta record
+#     stays in place, so assigned copies and recovery state are never orphaned.
 # A place therefore frees when a PR-based ship records its ready PR, when a
-# worker finishes (`done:`/`failed:`), pauses (`paused:`), or is refused slot
+# worker finishes (`done:`/`failed:`), exits while paused, or is refused slot
 # provisioning before admission, or when any task is cleaned up and its record
-# removed. Relaunching a task whose record currently holds no place (because it
-# recorded pr= or an inactive status event for that incarnation) re-checks
-# project capacity under the shared project lock before launching, and its new
-# spawn_gen immediately claims a place again upon publication; relaunching an
-# already-counted active worker replaces its own place without extra capacity.
+# removed. Relaunching a task whose record holds no place, or whose latest event
+# is `paused:`, re-checks project capacity under the shared project lock before
+# launching, and the new incarnation claims a place again upon publication;
+# relaunching an already-counted worker replaces its own place.
 # The declaration is matched by the spawning clone's directory name, so clones
 # of one origin share the cap only when they use that same directory name. A
 # clone of that origin under a different directory name finds no declaration
@@ -79,7 +85,12 @@
 #
 # Requires bin/fm-wake-lib.sh (root home, local homes, project lock path),
 # bin/fm-secondmate-registry-lib.sh (which the local-homes walk reads), and
-# bin/fm-backend.sh (fm_meta_get) to be sourced first. No side effects on source.
+# bin/fm-backend.sh (fm_meta_get, endpoint validation, agent state) to be
+# sourced first. No side effects on source.
+if ! command -v last_status_line >/dev/null 2>&1; then
+  # shellcheck source=bin/fm-status-event-lib.sh
+  . "$(d=${BASH_SOURCE[0]%/*}; [ "$d" != "${BASH_SOURCE[0]}" ] || d=.; cd "${d:-/}" && pwd)/fm-status-event-lib.sh"
+fi
 
 # Exit status of a spawn deferred because the project is at capacity: the
 # sysexits "temporary failure" code, so a caller can tell a deferral that leaves
@@ -171,15 +182,37 @@ fm_project_capacity_lookup() {  # <config-dir> <project-name>
   return 0
 }
 
-# Return 0 when <meta> in <state> holds no active worker place because its
-# status log records a terminal (`done:`, `failed:`), `paused:`, or
-# pre-admission slot-refusal event for the current spawn_gen incarnation.
-# Returns 1 when active (no status file, or latest event is working/blocked/etc
-# or older than a newer relaunch spawn_gen), and returns 2 with
+# Return 0 when <meta> records a PR handoff that still frees its place: pr= is
+# set and no relaunch has reactivated the record since.
+fm_project_capacity_record_pr_released() {  # <meta>
+  [ -n "$(fm_meta_get "$1" pr)" ] && [ -z "$(fm_meta_get "$1" pr_relaunched_gen)" ]
+}
+
+# Return 0 when <meta>'s recorded endpoint is positively dead or missing, or
+# the record names no endpoint at all. Every unreadable, unverified, or
+# invalid answer returns 1.
+fm_project_capacity_record_endpoint_gone() {  # <meta> <id>
+  local agent
+  [ -n "$(fm_meta_get "$1" window)" ] || return 0
+  agent=$(fm_backend_validate_task_endpoint "$1" "$2" 2>/dev/null \
+    && fm_backend_agent_state "$FM_BACKEND_VALIDATED_BACKEND" "$FM_BACKEND_VALIDATED_TARGET" 2>/dev/null) || return 1
+  case "$agent" in
+    dead | missing) return 0 ;;
+  esac
+  return 1
+}
+
+# Return 0 when <meta> in <state> holds no active worker place because the
+# latest status event of its current incarnation is terminal (`done:`,
+# `failed:`), a pre-admission slot refusal, or a `paused:` whose endpoint is
+# gone. With `relaunch`, the caller is about to replace that endpoint, so a
+# `paused:` event counts as inactive without the endpoint read. Returns 1 when
+# active (no status file, no event for this incarnation, any other event, or an
+# incarnation boundary that cannot be proved), and returns 2 with
 # FM_PROJECT_CAPACITY_ERROR when the status file exists as a symlink or cannot
 # be read (fail closed).
-fm_project_capacity_record_inactive() {  # <meta> <state>
-  local meta=$1 state=$2 id sfile spawn_gen spawn_ep=0 last='' line trimmed verb rest at_ep
+fm_project_capacity_record_inactive() {  # <meta> <state> [relaunch]
+  local meta=$1 state=$2 id sfile bytes size scan last='' head spawn_gen spawn_ep at_ep cap_verb
   id=$(basename "$meta" .meta)
   sfile="$state/$id.status"
   if [ ! -e "$sfile" ] && [ ! -L "$sfile" ]; then
@@ -189,45 +222,47 @@ fm_project_capacity_record_inactive() {  # <meta> <state>
     FM_PROJECT_CAPACITY_ERROR="task status log $sfile cannot be read"
     return 2
   fi
-  spawn_gen=$(fm_meta_get "$meta" spawn_gen)
-  case "$spawn_gen" in
-    s[0-9]*)
-      spawn_ep=${spawn_gen#s}
-      spawn_ep=${spawn_ep%%[!0-9]*}
-      ;;
-  esac
-  while IFS= read -r line || [ -n "$line" ]; do
-    trimmed=${line%$'\r'}
-    trimmed=${trimmed#"${trimmed%%[![:space:]]*}"}
-    [ -n "$trimmed" ] || continue
-    last=$trimmed
-  done < <(tail -n 50 "$sfile" 2>/dev/null)
-  [ -n "$last" ] || return 1
-  case "$last" in
-    *:* ) ;;
-    * ) return 1 ;;
-  esac
-  at_ep=
-  case "$last" in
-    *'[at='[0-9]*']'*)
-      rest=${last#*'[at='}
-      at_ep=${rest%%']'*}
-      case "$at_ep" in ''|*[!0-9]*) at_ep= ;; esac
-      ;;
-  esac
-  if [ -n "$at_ep" ] && [ "${spawn_ep:-0}" -gt 0 ] && [ "$spawn_ep" -gt "$at_ep" ]; then
-    return 1
+  bytes=$(fm_meta_get "$meta" spawn_status_bytes)
+  if [ -n "$bytes" ]; then
+    case "$bytes" in
+      *[!0-9]* | 0[0-9]* | ???????????????????*) return 1 ;;
+    esac
+    size=$(wc -c < "$sfile" 2>/dev/null) || return 1
+    size=${size//[[:space:]]/}
+    case "$size" in '' | *[!0-9]*) return 1 ;; esac
+    [ "$size" -gt "$bytes" ] || return 1
+    scan=$(tail -c "+$((bytes + 1))" "$sfile" 2>/dev/null | _fm_status_event_candidates | _fm_status_event_scan) || return 1
+    last=${scan##*$'\n'}
+  else
+    last=$(last_status_line "$sfile") || return 1
+    spawn_gen=$(fm_meta_get "$meta" spawn_gen)
+    case "$spawn_gen" in
+      s[0-9]*.*) spawn_ep=${spawn_gen#s}; spawn_ep=${spawn_ep%%.*} ;;
+      *) return 1 ;;
+    esac
+    head=${last%%:*}
+    case "$head" in
+      *'[at='[0-9]*']'*) at_ep=${head#*'[at='}; at_ep=${at_ep%%']'*} ;;
+      *) return 1 ;;
+    esac
+    case "$spawn_ep$at_ep" in *[!0-9]*) return 1 ;; esac
+    [ "${#spawn_ep}" -le 18 ] && [ "${#at_ep}" -le 18 ] || return 1
+    [ "$at_ep" -gt "$spawn_ep" ] || return 1
   fi
-  verb=${last%%[:[]*}
-  verb=${verb%"${verb##*[![:space:]]}"}
-  case "$verb" in
-    done | failed | paused) return 0 ;;
+  case "$last" in *:*) ;; *) return 1 ;; esac
+  status_line_verb "$last" cap_verb
+  case "$cap_verb" in
+    done | failed) return 0 ;;
     blocked)
       case "$last" in
         *'slot provisioning refused before admission'* | *'slot adoption refused before admission'*)
           return 0
           ;;
       esac
+      ;;
+    "${FM_CLASSIFY_PAUSED_VERB:-$FM_CLASSIFY_PAUSED_VERB_DEFAULT}")
+      [ "${3:-}" != relaunch ] || return 0
+      fm_project_capacity_record_endpoint_gone "$meta" "$id" && return 0
       ;;
   esac
   return 1
@@ -272,13 +307,9 @@ fm_project_capacity_occupants() {  # <project-lock> <project-dir> <first-state> 
       }
       kind=$(fm_meta_get "$meta" kind)
       [ "$kind" != secondmate ] || continue
-      [ -z "$(fm_meta_get "$meta" pr)" ] || continue
+      ! fm_project_capacity_record_pr_released "$meta" || continue
       project=$(fm_meta_get "$meta" project)
       [ -n "$project" ] || continue
-      inact_rc=0
-      fm_project_capacity_record_inactive "$meta" "$state" || inact_rc=$?
-      [ "$inact_rc" -ne 2 ] || return 1
-      [ "$inact_rc" -ne 0 ] || continue
       lock=
       i=0
       while [ "$i" -lt "${#cache_dirs[@]}" ]; do
@@ -294,6 +325,10 @@ fm_project_capacity_occupants() {  # <project-lock> <project-dir> <first-state> 
         cache_locks+=("$lock")
       fi
       [ -n "$lock" ] && [ "$lock" = "$want" ] || continue
+      inact_rc=0
+      fm_project_capacity_record_inactive "$meta" "$state" || inact_rc=$?
+      [ "$inact_rc" -ne 2 ] || return 1
+      [ "$inact_rc" -ne 0 ] || continue
       id=$(basename "$meta" .meta)
       label=$id
       [ "$state" = "$first" ] || label="$id in $(dirname "$state")"

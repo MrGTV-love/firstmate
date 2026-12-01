@@ -34,10 +34,11 @@
 # repository's maintainer lands it.
 # Main's root state/.firstmate-landing.lock serializes all such landings across
 # the installation from verification through the confirmed outcome and
-# notification, and when Main's optional data/landing-train.txt lists the PR
-# behind an earlier still-open PR URL, the merge defers with exit 75 until the
-# predecessor lands. Every other project keeps its existing merge path, with no
-# lock.
+# notification. Under that lock the designated owner and its receipt are
+# resolved again, and when Main's optional data/landing-train.txt lists the PR
+# behind an earlier still-open GitHub, GitLab, or Forgejo PR, the merge defers
+# with exit 75 until the predecessor lands. Every other project keeps its
+# existing merge path, with no lock.
 # .agents/skills/ship-landing/SKILL.md owns the train planning procedure.
 # This is installation-local coordination, not a lock against external forge
 # users or independent installations with their own explicit maintainer grants;
@@ -606,12 +607,15 @@ firstmate_merge_owner_resolve() {  # <landing-home>
   return 0
 }
 
-# Enforce Main's optional data/landing-train.txt predecessor order (one
-# canonical PR URL per non-comment line). When $URL appears after an earlier
-# still-open GitHub PR URL, defer with exit 75 so train N lands before N+1;
-# unreadable or broken train records return 1 with DESIGNATED_LANDING_ERR.
-firstmate_landing_train_check() {  # <landing-home>
-  local train_file="$1/data/landing-train.txt" line trimmed found=0 pred pred_state p_host p_owner p_repo p_num
+# Set LANDING_PR_IDENTITY to the forge identity of one canonical PR URL
+# (provider, host, lowercased project path, number). Overwrites FM_PR_*.
+firstmate_landing_pr_identity() {  # <url>
+  fm_pr_url_parse "$1" || return 1
+  LANDING_PR_IDENTITY="$FM_PR_PROVIDER $FM_PR_HOST $(printf '%s' "$FM_PR_PATH" | tr '[:upper:]' '[:lower:]') $FM_PR_NUMBER"
+}
+
+firstmate_landing_train_scan() {  # <landing-home>
+  local train_file="$1/data/landing-train.txt" line trimmed target found=0 pred
   local -a preds=()
   if [ ! -e "$train_file" ] && [ ! -L "$train_file" ]; then
     return 0
@@ -620,57 +624,70 @@ firstmate_landing_train_check() {  # <landing-home>
     DESIGNATED_LANDING_ERR="train order file $train_file is not a readable regular file"
     return 1
   fi
+  firstmate_landing_pr_identity "$URL" || {
+    DESIGNATED_LANDING_ERR="cannot identify $URL against $train_file"
+    return 1
+  }
+  target=$LANDING_PR_IDENTITY
   while IFS= read -r line || [ -n "$line" ]; do
     trimmed=${line%$'\r'}
     trimmed=${trimmed#"${trimmed%%[![:space:]]*}"}
     trimmed=${trimmed%"${trimmed##*[![:space:]]}"}
     case "$trimmed" in '' | '#'*) continue ;; esac
-    if [ "$trimmed" = "$URL" ]; then
+    firstmate_landing_pr_identity "$trimmed" || {
+      DESIGNATED_LANDING_ERR="malformed PR URL $trimmed in $train_file"
+      return 1
+    }
+    [ "$found" -eq 0 ] || continue
+    if [ "$LANDING_PR_IDENTITY" = "$target" ]; then
       found=1
-      break
+    else
+      preds+=("$trimmed")
     fi
-    preds+=("$trimmed")
   done < "$train_file"
   [ "$found" -eq 1 ] && [ "${#preds[@]}" -gt 0 ] || return 0
   for pred in "${preds[@]}"; do
-    case "$pred" in
-      https://github.com/*/*/pull/[1-9]*)
-        p_host=${pred#https://github.com/}
-        p_owner=${p_host%%/*}
-        p_host=${p_host#*/}
-        p_repo=${p_host%%/*}
-        p_num=${pred##*/pull/}
-        p_num=${p_num%%[!0-9]*}
-        pred_state=$(gh pr view "$p_num" --repo "$p_owner/$p_repo" --json state --jq .state 2>/dev/null) || {
-          DESIGNATED_LANDING_ERR="could not read predecessor PR $pred from $train_file"
-          return 1
-        }
-        case "$pred_state" in
-          MERGED) ;;
-          OPEN)
-            printf 'deferred: %s waits behind open predecessor %s in %s; merge the earlier train item first\n' "$URL" "$pred" "$train_file" >&2
-            exit 75
-            ;;
-          *)
-            DESIGNATED_LANDING_ERR="predecessor PR $pred in $train_file is $pred_state (not MERGED); replan $train_file before landing $URL"
-            return 1
-            ;;
-        esac
-        ;;
-      *)
-        DESIGNATED_LANDING_ERR="malformed PR URL $pred in $train_file"
-        return 1
+    fm_pr_url_parse "$pred" || return 1
+    case "$FM_PR_PROVIDER" in
+      github) fm_pr_github_read_record "$FM_PR_OWNER" "$FM_PR_REPO" "$FM_PR_NUMBER" ;;
+      gitlab | forgejo) "fm_pr_${FM_PR_PROVIDER}_read_record" "$FM_PR_HOST" "$FM_PR_PATH" "$FM_PR_NUMBER" ;;
+      *) false ;;
+    esac || {
+      DESIGNATED_LANDING_ERR="could not read predecessor PR $pred from $train_file"
+      return 1
+    }
+    [ "$FM_PR_RECORD_MERGED" != true ] || continue
+    case "$FM_PR_RECORD_STATE" in
+      OPEN | open | opened)
+        printf 'deferred: %s waits behind open predecessor %s in %s; merge the earlier train item first\n' "$URL" "$pred" "$train_file" >&2
+        exit 75
         ;;
     esac
+    DESIGNATED_LANDING_ERR="predecessor PR $pred in $train_file is $FM_PR_RECORD_STATE (not merged); replan $train_file before landing $URL"
+    return 1
   done
   return 0
+}
+
+# Enforce Main's optional data/landing-train.txt predecessor order (one
+# canonical PR URL per non-comment line, compared by forge identity). When $URL
+# appears after an earlier still-open PR, defer with exit 75 so train N lands
+# before N+1; an unreadable file, a malformed line anywhere in it, or a
+# predecessor that is unreadable or neither open nor merged returns 1 with
+# DESIGNATED_LANDING_ERR. FM_PR_* describes $URL again on return.
+firstmate_landing_train_check() {  # <landing-home>
+  local train_rc=0
+  firstmate_landing_train_scan "$1" || train_rc=$?
+  fm_pr_url_parse "$URL" || return 1
+  return "$train_rc"
 }
 
 # The landing home is the installation's single designated local maintainer
 # owner (by default the unseeded primary worktree, or the local secondmate named
 # in Main's config/firstmate-merge-owner), serialized under Main's root
-# state/.firstmate-landing.lock. Remotes never select that authority.
-firstmate_landing_route() {
+# state/.firstmate-landing.lock. Remotes never select that authority. With
+# `locked`, the caller holds that lock, and the train order is enforced too.
+firstmate_landing_route() {  # [locked]
   local landing_home='' landing_root=$FM_ROOT landing_parent=false landing_line caller_home
   local landing_owner='(unreadable)' owner_ok=1
   if [ -e "$FM_HOME/.fm-secondmate-parent" ] || [ -L "$FM_HOME/.fm-secondmate-parent" ]; then
@@ -701,7 +718,7 @@ firstmate_landing_route() {
       if firstmate_merge_owner_resolve "$landing_home"; then
         if [ "$caller_home" = "$DESIGNATED_LANDING_HOME" ]; then
           FIRST_LANDING_LOCK_DIR="$landing_home/state"
-          if firstmate_landing_train_check "$landing_home"; then
+          if [ "${1:-}" != locked ] || firstmate_landing_train_check "$landing_home"; then
             return 0
           fi
           owner_ok=2
@@ -747,8 +764,7 @@ MERGE_EXPECTED_SPAWN_GEN=$FM_BACKLOG_META_SPAWN_GEN
 MERGE_LANDING_LOCK=
 if firstmate_landing_possible "$(grep '^worktree=' "$META" | tail -1 | cut -d= -f2- || true)"; then
   firstmate_landing_route
-  MERGE_LANDING_LOCK="${FIRST_LANDING_LOCK_DIR:-$STATE}/.firstmate-landing.lock"
-  "$SCRIPT_DIR/fm-guard-event.sh" merge-single-owner allow --rule single-owner --task "$ID" --cleared-by route-to-main 2>/dev/null || true
+  MERGE_LANDING_LOCK="$FIRST_LANDING_LOCK_DIR/.firstmate-landing.lock"
 fi
 
 MERGE_CONTROL_LOCK=
@@ -766,7 +782,11 @@ merge_control_cleanup() {
 trap merge_control_cleanup EXIT
 # One Main-wide lock precedes the per-task lock and remains held through the
 # forge outcome read and its durable notification, not just the merge request.
-[ -z "$MERGE_LANDING_LOCK" ] || fm_lock_acquire_wait "$MERGE_LANDING_LOCK"
+if [ -n "$MERGE_LANDING_LOCK" ]; then
+  fm_lock_acquire_wait "$MERGE_LANDING_LOCK"
+  firstmate_landing_route locked
+  "$SCRIPT_DIR/fm-guard-event.sh" merge-single-owner allow --rule single-owner --task "$ID" --cleared-by route-to-main 2>/dev/null || true
+fi
 MERGE_CONTROL_LOCK="$STATE/.control-$ID.lock"
 fm_lock_acquire_wait "$MERGE_CONTROL_LOCK"
 if ! fm_backlog_meta_spawn_gen_optional "$META" "$STATE"; then

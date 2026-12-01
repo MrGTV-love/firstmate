@@ -60,7 +60,7 @@ test_designated_secondmate_owner_lands_under_main_lock_and_blocks_main() {
   fm_write_meta "$other/state/task-x1.meta" "window=fm-task-x1" "worktree=$main" "project=$main" \
     'kind=ship' 'model=gpt-5.1-codex' 'branch=fm/fixture' 'mode=no-mistakes'
   fm_write_meta "$sm/state/task-x1.meta" "window=fm-task-x1" "worktree=$main" "project=$main" \
-    'kind=ship' 'model=gpt-5.1-codex' 'branch=fm/fixture' 'mode=no-mistakes'
+    'kind=ship' 'model=gpt-5.1-codex' 'branch=fm/fixture' 'mode=no-mistakes' 'pr_relaunched_gen=s1700000100.1.1'
 
   # 1. Main itself is refused while fm-machinery holds designated single-owner custody.
   rc=0
@@ -92,6 +92,7 @@ SH
   assert_grep 'held' "$case_dir/root-lock-at-merge" 'designated secondmate holds Main root .firstmate-landing.lock during merge'
   assert_absent "$main/state/.firstmate-landing.lock" 'root landing lock is released after outcome'
   assert_grep "pr=$url" "$sm/state/task-x1.meta" 'designated secondmate records pr= on its own task metadata'
+  assert_no_grep 'pr_relaunched_gen=' "$sm/state/task-x1.meta" 'registering the PR again ends the relaunch marker that held a capacity place'
 
   # 4. Removing the inheritance receipt fails closed immediately.
   rm -f "$sm/config/.fm-inherit-firstmate-role.generation"
@@ -104,15 +105,72 @@ SH
   pass 'designated secondmate owner lands under Main root lock while blocking Main, siblings, and unverified receipts'
 }
 
-test_landing_train_order_defers_behind_open_predecessor() {
-  local case_dir main sm head url_pred url_succ rc
-  case_dir=$(make_case landing-train-order)
+test_owner_change_while_waiting_for_landing_lock_is_refused() {
+  local case_dir main main_real sm head url rc lock holder
+  case_dir=$(make_case designated-owner-stale)
   main="$case_dir/wt"
-  url_pred=https://github.com/example/repo/pull/8
-  url_succ=https://github.com/example/repo/pull/9
+  url=https://github.com/example/repo/pull/9
   git -C "$main" remote add origin https://github.com/Example/Repo.git
+  mkdir -p "$main/state" "$main/config" "$main/data"
+  fm_test_tasks_toml "$main/.tasks.toml"
+  printf '%s\n' '## In flight' '' '## Queued' '' '## Done' > "$main/data/backlog.md"
+  printf 'maintainer %s\n' github.com/example/repo > "$main/config/firstmate-role"
+  sm=$(setup_designated_secondmate "$case_dir" "$main" fm-machinery)
   head=$(git -C "$main" rev-parse HEAD)
   add_gh_mocks "$case_dir" "$head"
+  main_real=$(cd "$main" && pwd -P)
+  printf 'fm-machinery\n' > "$main/config/firstmate-merge-owner"
+  fm_write_meta "$sm/state/task-x1.meta" "window=fm-task-x1" "worktree=$main" "project=$main" \
+    'kind=ship' 'model=gpt-5.1-codex' 'branch=fm/fixture' 'mode=no-mistakes'
+
+  # Another landing holds Main's lock; Main moves custody back to itself while
+  # this merge waits, then the holder releases.
+  lock="$main_real/state/.firstmate-landing.lock"
+  bash -c '. "$1/bin/fm-wake-lib.sh"; fm_lock_try_acquire "$2" || exit 1; : > "$3"
+    while [ ! -e "$4" ]; do sleep 0.05; done; fm_lock_release "$2"' \
+    _ "$ROOT" "$lock" "$case_dir/lock-held" "$case_dir/lock-release" &
+  holder=$!
+  wait_for_file "$case_dir/lock-held" || fail 'fixture could not hold the landing lock'
+  cat > "$case_dir/lock-tick" <<SH
+#!/usr/bin/env bash
+case "\$1" in
+  */.firstmate-landing.lock)
+    printf 'main\n' > "$main/config/firstmate-merge-owner"
+    : > "$case_dir/lock-release"
+    ;;
+esac
+SH
+  chmod +x "$case_dir/lock-tick"
+
+  rc=0
+  FM_LOCK_WAIT_TICK="$case_dir/lock-tick" FM_TEST_CODE_ROOT="$sm" FM_TEST_HOME="$sm" FM_TEST_STATE="$sm/state" \
+    run_pr_merge "$case_dir" task-x1 "$url" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+  wait "$holder" || true
+  expect_code 1 "$rc" "a merge whose owner designation changed while it waited for the landing lock must be refused"
+  assert_grep 'refusing a firstmate landing' "$case_dir/stderr" 'stale owner refusal is explicit'
+  assert_no_grep 'pr merge ' "$case_dir/gh.log" 'a stale designated owner never calls gh pr merge'
+  assert_absent "$lock" 'the refused merge releases the landing lock'
+
+  pass 'owner designation is resolved again under the landing lock'
+}
+
+wait_for_file() {  # <path>
+  local i=0
+  while [ ! -e "$1" ]; do
+    i=$((i + 1))
+    [ "$i" -lt 200 ] || return 1
+    sleep 0.05
+  done
+}
+
+# A designated-owner case with a train file. The fake gh answers the
+# predecessor state read for GitHub PR 8 from $case_dir/pred-state.
+setup_train_case() {  # <name> <train-line>...
+  local case_dir main sm head
+  case_dir=$(make_case "$1")
+  shift
+  main="$case_dir/wt"
+  git -C "$main" remote add origin https://github.com/Example/Repo.git
   mkdir -p "$main/state" "$main/config" "$main/data"
   fm_test_tasks_toml "$main/.tasks.toml"
   printf '%s\n' '## In flight' '' '## Queued' '' '## Done' > "$main/data/backlog.md"
@@ -121,43 +179,115 @@ test_landing_train_order_defers_behind_open_predecessor() {
   head=$(git -C "$main" rev-parse HEAD)
   add_gh_mocks "$case_dir" "$head"
   printf 'fm-machinery\n' > "$main/config/firstmate-merge-owner"
-  printf '# train order\n%s\n%s\n' "$url_pred" "$url_succ" > "$main/data/landing-train.txt"
-
+  printf '%s\n' '# train order' "$@" > "$main/data/landing-train.txt"
   fm_write_meta "$sm/state/task-x1.meta" "window=fm-task-x1" "worktree=$main" "project=$main" \
     'kind=ship' 'model=gpt-5.1-codex' 'branch=fm/fixture' 'mode=no-mistakes'
 
-  # Wrap fake gh so pr view 8 --json state --jq .state returns OPEN first, then MERGED.
   mv "$case_dir/fakebin/gh" "$case_dir/fakebin/gh.orig"
   printf 'OPEN\n' > "$case_dir/pred-state"
   cat > "$case_dir/fakebin/gh" <<SH
 #!/usr/bin/env bash
-if [ "\${1:-}" = pr ] && [ "\${2:-}" = view ] && [ "\${3:-}" = 8 ]; then
-  cat "$case_dir/pred-state"
-  exit 0
-fi
+case " \$* " in
+  ' api graphql '*' number=8 '*)
+    state=\$(cat "$case_dir/pred-state")
+    merged=false
+    [ "\$state" != MERGED ] || merged=true
+    printf 'state=%s\nmerged=%s\n' "\$state" "\$merged"
+    exit 0
+    ;;
+esac
 exec "$case_dir/fakebin/gh.orig" "\$@"
 SH
   chmod +x "$case_dir/fakebin/gh"
+  printf '%s\n' "$case_dir"
+}
+
+run_train_merge() {  # <case-dir> <url>
+  local sm="$1/fm-machinery"
+  FM_TEST_CODE_ROOT="$sm" FM_TEST_HOME="$sm" FM_TEST_STATE="$sm/state" \
+    run_pr_merge "$1" task-x1 "$2" > "$1/stdout" 2> "$1/stderr"
+}
+
+test_landing_train_order_defers_behind_open_predecessor() {
+  local case_dir url_succ rc
+  url_succ=https://github.com/example/repo/pull/9
+  # The train spells the successor's repository in another letter case.
+  case_dir=$(setup_train_case landing-train-order \
+    https://github.com/example/repo/pull/8 https://github.com/Example/Repo/pull/9)
 
   rc=0
-  FM_TEST_CODE_ROOT="$sm" FM_TEST_HOME="$sm" FM_TEST_STATE="$sm/state" \
-    run_pr_merge "$case_dir" task-x1 "$url_succ" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
-  expect_code 75 "$rc" "successor PR must defer with exit 75 while predecessor PR 8 is OPEN"
+  run_train_merge "$case_dir" "$url_succ" || rc=$?
+  expect_code 75 "$rc" "successor PR must defer with exit 75 while predecessor PR 8 is OPEN: $(cat "$case_dir/stderr")"
   assert_grep 'waits behind open predecessor' "$case_dir/stderr" 'deferral names predecessor PR'
   assert_no_grep 'pr merge ' "$case_dir/gh.log" 'deferred train successor never merges early'
+  assert_absent "$case_dir/wt/state/.firstmate-landing.lock" 'a deferred merge releases the landing lock'
+
+  printf 'CLOSED\n' > "$case_dir/pred-state"
+  rc=0
+  run_train_merge "$case_dir" "$url_succ" || rc=$?
+  expect_code 1 "$rc" "a closed, unmerged predecessor must fail closed"
+  assert_grep 'is CLOSED (not merged)' "$case_dir/stderr" 'closed predecessor is named'
+  assert_no_grep 'pr merge ' "$case_dir/gh.log" 'a broken train never merges'
 
   printf 'MERGED\n' > "$case_dir/pred-state"
   rc=0
-  FM_TEST_CODE_ROOT="$sm" FM_TEST_HOME="$sm" FM_TEST_STATE="$sm/state" \
-    run_pr_merge "$case_dir" task-x1 "$url_succ" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+  run_train_merge "$case_dir" "$url_succ" || rc=$?
   expect_code 0 "$rc" "successor PR lands once predecessor PR 8 is MERGED: $(cat "$case_dir/stderr")"
   assert_logged_gh_merge "$case_dir" 9 example/repo --squash
 
-  pass 'landing-train.txt defers successor with exit 75 while predecessor is OPEN and lands once MERGED'
+  pass 'landing-train.txt matches by PR identity, defers behind an OPEN predecessor, refuses a CLOSED one, and lands once MERGED'
+}
+
+test_landing_train_refuses_malformed_entries_and_reads_other_forges() {
+  local case_dir url_succ rc
+  url_succ=https://github.com/example/repo/pull/9
+
+  # PR 12 is merged, but the entry is not a PR URL: no numeric prefix is accepted.
+  case_dir=$(setup_train_case landing-train-malformed \
+    https://github.com/example/repo/pull/12x "$url_succ")
+  rc=0
+  run_train_merge "$case_dir" "$url_succ" || rc=$?
+  expect_code 1 "$rc" "a malformed predecessor entry must fail closed"
+  assert_grep 'malformed PR URL https://github.com/example/repo/pull/12x' "$case_dir/stderr" 'malformed entry is named'
+  assert_no_grep 'pr merge ' "$case_dir/gh.log" 'a malformed train never merges'
+
+  # A malformed entry after the PR still breaks the train record.
+  case_dir=$(setup_train_case landing-train-malformed-tail "$url_succ" 'not a url')
+  rc=0
+  run_train_merge "$case_dir" "$url_succ" || rc=$?
+  expect_code 1 "$rc" "a malformed entry anywhere in the train must fail closed"
+  assert_no_grep 'pr merge ' "$case_dir/gh.log" 'a malformed train tail never merges'
+
+  # A GitLab predecessor is read through glab.
+  case_dir=$(setup_train_case landing-train-gitlab \
+    https://gitlab.example.com/group/tool/-/merge_requests/4 "$url_succ")
+  printf '{"state":"opened"}\n' > "$case_dir/mr-state.json"
+  cat > "$case_dir/fakebin/glab" <<SH
+#!/usr/bin/env bash
+printf '%s %s\n' "\${GITLAB_HOST-}" "\$*" >> "$case_dir/glab.log"
+cat "$case_dir/mr-state.json"
+SH
+  chmod +x "$case_dir/fakebin/glab"
+  rc=0
+  run_train_merge "$case_dir" "$url_succ" || rc=$?
+  expect_code 75 "$rc" "an open GitLab predecessor must defer the successor: $(cat "$case_dir/stderr")"
+  assert_grep 'gitlab.example.com mr view 4 -R https://gitlab.example.com/group/tool' "$case_dir/glab.log" \
+    'the GitLab predecessor is read from its own instance'
+  assert_no_grep 'pr merge ' "$case_dir/gh.log" 'a successor behind an open GitLab predecessor never merges'
+
+  printf '{"state":"merged"}\n' > "$case_dir/mr-state.json"
+  rc=0
+  run_train_merge "$case_dir" "$url_succ" || rc=$?
+  expect_code 0 "$rc" "the successor lands once the GitLab predecessor is merged: $(cat "$case_dir/stderr")"
+  assert_logged_gh_merge "$case_dir" 9 example/repo --squash
+
+  pass 'landing-train.txt fails closed on malformed entries and reads GitLab predecessors'
 }
 
 pr_merge_test_cases=(
 test_designated_secondmate_owner_lands_under_main_lock_and_blocks_main
+test_owner_change_while_waiting_for_landing_lock_is_refused
 test_landing_train_order_defers_behind_open_predecessor
+test_landing_train_refuses_malformed_entries_and_reads_other_forges
 )
 pr_merge_run "$@"

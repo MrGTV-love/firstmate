@@ -3013,24 +3013,28 @@ do_relaunch() {
   else
     ctrl_proj=$(fm_meta_get "$META" project)
     if [ -n "$ctrl_proj" ] && [ -d "$ctrl_proj" ]; then
-      ctrl_needs_cap=0
-      if [ -n "$(fm_meta_get "$META" pr)" ]; then
-        ctrl_needs_cap=1
-      else
-        ctrl_inact_rc=0
-        fm_project_capacity_record_inactive "$META" "$STATE" || ctrl_inact_rc=$?
-        [ "$ctrl_inact_rc" -ne 2 ] || die "cannot inspect task $ID's status log before relaunching ($FM_PROJECT_CAPACITY_ERROR); the running agent was not stopped"
-        [ "$ctrl_inact_rc" -ne 0 ] || ctrl_needs_cap=1
+      ctrl_inact_rc=0
+      ctrl_inact_error=
+      if ! fm_project_capacity_record_pr_released "$META"; then
+        fm_project_capacity_record_inactive "$META" "$STATE" relaunch || ctrl_inact_rc=$?
+        ctrl_inact_error=${FM_PROJECT_CAPACITY_ERROR:-}
       fi
-      if [ "$ctrl_needs_cap" -eq 1 ]; then
+      if [ "$ctrl_inact_rc" -ne 1 ]; then
         ctrl_cap_cfg=$(fm_project_capacity_config_dir "$FM_HOME" "${FM_CONFIG_OVERRIDE:-$FM_HOME/config}") \
           || die "could not resolve root project capacity config before relaunching $ID; the running agent was not stopped"
         fm_project_capacity_lookup "$ctrl_cap_cfg" "$(basename "$ctrl_proj")" \
           || die "project capacity declaration is unreadable ($FM_PROJECT_CAPACITY_ERROR); the running agent was not stopped"
-        if [ -n "$FM_PROJECT_CAPACITY" ]; then
-          ctrl_proj_lock=$(fm_treehouse_project_lock_path "$ctrl_proj") \
+        [ "$ctrl_inact_rc" -ne 2 ] || [ -z "$FM_PROJECT_CAPACITY" ] \
+          || die "cannot inspect task $ID's status log before relaunching ($ctrl_inact_error); the running agent was not stopped"
+        if [ -n "$FM_PROJECT_CAPACITY_ANY" ]; then
+          CONTROL_PROJECT_LOCK=$(fm_treehouse_project_lock_path "$ctrl_proj") \
             || die "could not resolve shared project lock before relaunching $ID; the running agent was not stopped"
-          fm_project_capacity_occupants "$ctrl_proj_lock" "$ctrl_proj" "$STATE" "$ID" \
+          fm_project_lock_try "$CONTROL_PROJECT_LOCK" "relaunch $ID" \
+            || die "another spawn or cleanup holds the shared project lock for $ctrl_proj; refusing to race its capacity admission; the running agent was not stopped"
+          CONTROL_PROJECT_LOCK_HELD=1
+        fi
+        if [ -n "$FM_PROJECT_CAPACITY" ]; then
+          fm_project_capacity_occupants "$CONTROL_PROJECT_LOCK" "$ctrl_proj" "$STATE" "$ID" \
             || die "cannot count project capacity holders before relaunching $ID ($FM_PROJECT_CAPACITY_ERROR); the running agent was not stopped"
           if [ "$FM_PROJECT_CAPACITY_OCCUPANTS" -ge "$FM_PROJECT_CAPACITY" ]; then
             echo "deferred: project $(basename "$ctrl_proj") admits $FM_PROJECT_CAPACITY worker(s) at once on this machine ($FM_PROJECT_CAPACITY_FILE) and $FM_PROJECT_CAPACITY_OCCUPANTS already hold a place ($FM_PROJECT_CAPACITY_OCCUPANT_IDS); task $ID was not relaunched and its current state stays untouched" >&2
@@ -3078,9 +3082,16 @@ do_relaunch() {
   if [ "$TARGET_API_KEY_ALLOW" = 1 ]; then
     spawn_args+=(--allow-api-key)
   fi
-  if FM_CONTROL_RELAUNCH_TX="$RELAUNCH_TX" \
-      FM_CONFIG_INHERIT_PAIR_DIR="${RELAUNCH_PAIR_DIR:-${FM_CONFIG_INHERIT_PAIR_DIR:-}}" \
-      "$SCRIPT_DIR/fm-spawn.sh" "${spawn_args[@]}" >/dev/null; then
+  spawn_rc=0
+  FM_CONTROL_RELAUNCH_TX="$RELAUNCH_TX" \
+    FM_SPAWN_PROJECT_LOCK_HELD="$CONTROL_PROJECT_LOCK_HELD" \
+    FM_CONFIG_INHERIT_PAIR_DIR="${RELAUNCH_PAIR_DIR:-${FM_CONFIG_INHERIT_PAIR_DIR:-}}" \
+    "$SCRIPT_DIR/fm-spawn.sh" "${spawn_args[@]}" >/dev/null || spawn_rc=$?
+  if [ "$CONTROL_PROJECT_LOCK_HELD" = 1 ]; then
+    CONTROL_PROJECT_LOCK_HELD=0
+    fm_project_lock_release "$CONTROL_PROJECT_LOCK" || true
+  fi
+  if [ "$spawn_rc" -eq 0 ]; then
     RELAUNCH_META_PUBLISHED=1
     # $T was resolved from the record before the launch. When the recorded
     # endpoint was gone, the launch owner created a fresh one and republished
