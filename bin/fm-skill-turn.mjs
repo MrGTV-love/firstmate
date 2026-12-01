@@ -1,21 +1,21 @@
 #!/usr/bin/env node
 // Per-turn zero-context skill picker CLI for Firstmate (Claude Code, omp, and future adapters).
 // Usage:
-//   node bin/fm-skill-turn.mjs select --session-id <id> [--turn-id <id>] --workspace <dir>
+//   node bin/fm-skill-turn.mjs select --session-id <id> --turn-id <id> --workspace <dir>
 //        --harness <claude|omp|dsh|agy> [--fm-home <dir>] [--config-dir <dir>]
 //        [--state-dir <dir>] [--cache <path>] [--root <label>=<dir>]... [--only-roots]
 //        [--profile <recall|precision>] < turn.json
 //   node bin/fm-skill-turn.mjs compact --session-id <id> [--state-dir <dir>]
 //   node bin/fm-skill-turn.mjs --help
 //
-// Without --turn-id the turn is auto-turn-<committed turn count>, read before the session
-// lock, so a duplicate of an uncommitted host event shares one turn id.
+// --turn-id is the host event's identity: the adapters pass the host's own id, or derive one
+// that a retry of the same event repeats and a different event does not.
 //
 // Pipeline:
 //   Stage 0A: Race-free atomic session lock + canonical base request SHA-256 idempotency; a
 //             replay revalidates its recorded skills and makes 0 provider calls.
-//   Stage 0S: Never-send marked regions leave the prompt and assistant summary through
-//             fm_typesafe_brief_task before any matching, request, or persisted prior turn.
+//   Stage 0S: Never-send marked regions leave the prompt, the assistant summary, and every
+//             stored prior turn before any matching, request, or persisted prior turn.
 //   Stage 0B: Explicit leading /<skill> or /skill:<skill> fast-path (0 API calls).
 //   Stage 0C: Deterministic wake hints + prior active + workspace-scoped BM25 shortlist (cap 18).
 //   Stage 1:  Fail-closed full-payload privacy check via bin/fm-typesafe-lib.sh over prompt,
@@ -167,78 +167,63 @@ export function canonicalBaseRequestHash(req) {
   );
 }
 
-function lockIsStale(lockPath) {
-  let raw;
+function lockEntryOwnerAlive(name) {
+  const m = /-(?<pid>[0-9]+)-[0-9a-f]{16}$/.exec(name);
+  if (!m) return false;
   try {
-    raw = fs.readFileSync(lockPath, 'utf8');
-  } catch {
-    return false;
-  }
-  let meta = null;
-  try { meta = JSON.parse(raw); } catch {}
-  if (!meta || !Number.isInteger(meta.pid) || meta.pid <= 0) return true;
-  try {
-    process.kill(meta.pid, 0);
-    return false;
+    process.kill(Number(m.groups.pid), 0);
+    return true;
   } catch (err) {
-    return err.code === 'ESRCH';
-  }
-}
-
-function reclaimStaleLock(lockPath) {
-  let ino;
-  try {
-    ino = fs.statSync(lockPath).ino;
-  } catch {
-    return;
-  }
-  if (!lockIsStale(lockPath)) return;
-  const reclaimDir = `${lockPath}.reclaim.d`;
-  try {
-    fs.mkdirSync(reclaimDir, { mode: 0o700 });
-  } catch {
-    return;
-  }
-  try {
-    if (fs.statSync(lockPath).ino === ino && lockIsStale(lockPath)) fs.unlinkSync(lockPath);
-  } catch {
-  } finally {
-    try { fs.rmdirSync(reclaimDir); } catch {}
+    return err.code !== 'ESRCH';
   }
 }
 
 /**
- * Race-free session lock with no wall-clock cutoff while the owning PID is alive.
- * The complete owner record is linked into place, so a lock is never empty or partial.
- * A dead-owner or unparseable lock is removed only by the one holder of <lock>.reclaim.d,
- * after it re-reads the lock there, so a live owner's lock is never unlinked.
+ * Race-free bakery session lock with no wall-clock cutoff while an owning PID is alive.
+ * Every contender owns only files named with its own <pid>-<random id> inside <lockDir>:
+ * an `entering-` file while it picks a number, then a `ticket-<seq>-` file. The lowest
+ * live ticket holds the lock. A file whose PID is dead is unlinked by anyone, at any stage,
+ * and no contender ever unlinks a file that carries a live contender's id.
  */
-export async function acquireSessionLock(lockPath) {
-  fs.mkdirSync(path.dirname(lockPath), { recursive: true, mode: 0o700 });
-  const myToken = `${process.pid}-${randomBytes(8).toString('hex')}`;
-  const tmpPath = `${lockPath}.${myToken}.tmp`;
-  fs.writeFileSync(tmpPath, JSON.stringify({ pid: process.pid, token: myToken, at: Date.now() }), { mode: 0o600, flag: 'wx' });
+export async function acquireSessionLock(lockDir) {
+  fs.mkdirSync(lockDir, { recursive: true, mode: 0o700 });
+  const myId = `${process.pid}-${randomBytes(8).toString('hex')}`;
+  const publish = (tmpName, finalName, record) => {
+    fs.writeFileSync(path.join(lockDir, tmpName), JSON.stringify({ pid: process.pid, id: myId, at: Date.now(), ...record }), {
+      mode: 0o600,
+      flag: 'wx',
+    });
+    fs.renameSync(path.join(lockDir, tmpName), path.join(lockDir, finalName));
+  };
+  const liveEntries = () =>
+    fs.readdirSync(lockDir).filter((name) => {
+      if (lockEntryOwnerAlive(name)) return true;
+      try { fs.unlinkSync(path.join(lockDir, name)); } catch {}
+      return false;
+    });
+
+  const entering = `entering-${myId}`;
+  publish(`.tmp-${myId}`, entering, {});
+  let maxSeq = 0;
+  for (const name of fs.readdirSync(lockDir)) {
+    const m = /^ticket-([0-9]{12})-/.exec(name);
+    if (m) maxSeq = Math.max(maxSeq, Number(m[1]));
+  }
+  const myTicket = `ticket-${String(maxSeq + 1).padStart(12, '0')}-${myId}`;
+  publish(`.tmp2-${myId}`, myTicket, { seq: maxSeq + 1 });
+  fs.unlinkSync(path.join(lockDir, entering));
+
+  const stillEntering = new Set(liveEntries().filter((name) => name.startsWith('entering-')));
   let backoffMs = 10;
-  try {
-    for (;;) {
-      try {
-        fs.linkSync(tmpPath, lockPath);
-        break;
-      } catch (err) {
-        if (err.code !== 'EEXIST') throw err;
-      }
-      reclaimStaleLock(lockPath);
-      await new Promise((r) => setTimeout(r, backoffMs));
-      backoffMs = Math.min(Math.round(backoffMs * 1.5), 100);
-    }
-  } finally {
-    try { fs.unlinkSync(tmpPath); } catch {}
+  for (;;) {
+    const live = liveEntries();
+    for (const name of stillEntering) if (!live.includes(name)) stillEntering.delete(name);
+    if (!stillEntering.size && live.filter((name) => name.startsWith('ticket-')).sort()[0] === myTicket) break;
+    await new Promise((r) => setTimeout(r, backoffMs));
+    backoffMs = Math.min(Math.round(backoffMs * 1.5), 100);
   }
   return () => {
-    try {
-      const cur = JSON.parse(fs.readFileSync(lockPath, 'utf8'));
-      if (cur && cur.token === myToken) fs.unlinkSync(lockPath);
-    } catch {}
+    try { fs.unlinkSync(path.join(lockDir, myTicket)); } catch {}
   };
 }
 
@@ -288,7 +273,7 @@ function privateScratchFile(scratchDir, name, content = '') {
 
 function runTypesafeLib(script, args, input) {
   try {
-    execFileSync(
+    const out = execFileSync(
       'bash',
       [
         '-c',
@@ -297,32 +282,62 @@ function runTypesafeLib(script, args, input) {
         TYPESAFE_LIB,
         ...args,
       ],
-      { input, encoding: 'utf8', stdio: ['pipe', 'ignore', 'pipe'] }
+      { input, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] }
     );
-    return { permitted: true, reason: null };
+    return { permitted: true, reason: null, out };
   } catch (err) {
-    return { permitted: false, reason: String(err.stderr || err.message || 'withheld_by_never_send').trim() };
+    return { permitted: false, reason: String(err.stderr || err.message || 'withheld_by_never_send').trim(), out: '' };
   }
 }
 
+const NEVER_SEND_MARKER = /<!--\s*dispatch-never-send/i;
+const NEVER_SEND_START = '<!-- dispatch-never-send:start -->';
+const NEVER_SEND_END = '<!-- dispatch-never-send:end -->';
+
 /**
- * Applies the shared never-send brief boundary (fm_typesafe_brief_task) to each text:
- * enabled marked regions are removed, and a marker problem or uninspectable policy withholds.
+ * The never-send marked-region rules of docs/configuration.md for one free text, with no
+ * brief-section extraction: every other line, headings included, is kept as written.
  */
-function sanitizeTurnTexts(texts, policyPath, scratchDir) {
-  const out = [];
-  for (const [i, text] of texts.entries()) {
-    if (!text) {
-      out.push('');
-      continue;
+function stripMarkedRegions(text, markedSections) {
+  if (!NEVER_SEND_MARKER.test(text)) return { ok: true, text };
+  if (!markedSections) return { ok: false, reason: 'never_send_markers_need_the_marked_sections_directive' };
+  const malformed = { ok: false, reason: 'malformed_never_send_markers' };
+  const kept = [];
+  let hidden = false;
+  for (const line of text.split('\n')) {
+    const marker = line.trim();
+    if (marker === NEVER_SEND_START) {
+      if (hidden) return malformed;
+      hidden = true;
+    } else if (marker === NEVER_SEND_END) {
+      if (!hidden) return malformed;
+      hidden = false;
+    } else if (NEVER_SEND_MARKER.test(line)) {
+      return malformed;
+    } else if (!hidden) {
+      kept.push(line);
     }
-    const inPath = privateScratchFile(scratchDir, `text-${i}.in`, text.endsWith('\n') ? text : `${text}\n`);
-    const outPath = privateScratchFile(scratchDir, `text-${i}.out`);
-    const res = runTypesafeLib('fm_typesafe_brief_task "$3" "$2" "$4"', [policyPath, inPath, outPath], '');
-    if (!res.permitted) return { ok: false, reason: res.reason, texts: [] };
-    out.push(fs.readFileSync(outPath, 'utf8').replace(/\n+$/, ''));
   }
-  return { ok: true, reason: null, texts: out };
+  return hidden ? malformed : { ok: true, text: kept.join('\n') };
+}
+
+/**
+ * Filters the current turn's texts and every stored prior turn. A text that cannot be
+ * filtered is blanked, never kept, and makes the whole turn withhold (ok: false).
+ */
+function sanitizeTurnTexts(req, priorTurns, policyPath) {
+  const policy = runTypesafeLib('fm_typesafe_policy_marked_sections "$2" && printf "%s" "$FM_TYPESAFE_MARKED_SECTIONS"', [policyPath], '');
+  let reason = policy.permitted ? null : policy.reason;
+  const clean = (text) => {
+    const res = stripMarkedRegions(String(text || ''), policy.out === '1');
+    if (res.ok) return res.text;
+    reason ??= res.reason;
+    return '';
+  };
+  const prompt = clean(req.prompt);
+  const assistantSummary = clean(req.assistant_summary);
+  const cleanPriorTurns = priorTurns.map((t) => ({ ...t, user: clean(t.user), assistant_summary: clean(t.assistant_summary) }));
+  return { ok: reason === null, reason, prompt, assistantSummary, priorTurns: cleanPriorTurns };
 }
 
 /**
@@ -418,9 +433,8 @@ function renderDeliveries(deliveries, nearMissMandatory, degradedBanner, deactiv
 
 export async function handleCompaction({ sessionId, stateDir }) {
   const safeId = safeSessionFileName(sessionId);
-  const lockPath = path.join(stateDir, `${safeId}.lock`);
   const sessionFile = path.join(stateDir, `${safeId}.json`);
-  const release = await acquireSessionLock(lockPath);
+  const release = await acquireSessionLock(path.join(stateDir, `${safeId}.lock.d`));
   try {
     if (!fs.existsSync(sessionFile)) {
       return { reset: false, cleared_injected_count: 0, compaction_epoch: 0, active_skills: [] };
@@ -447,14 +461,9 @@ export async function selectTurn(req, opts = {}) {
   const fmHome = opts.fmHome || process.env.FM_HOME || DEFAULT_FM_ROOT;
   const configDir = opts.configDir || process.env.FM_CONFIG_OVERRIDE || path.join(fmHome, 'config');
   const safeId = safeSessionFileName(req.session_id);
-  const lockPath = path.join(stateDir, `${safeId}.lock`);
   const sessionFile = path.join(stateDir, `${safeId}.json`);
 
-  if (!req.turn_id) {
-    req = { ...req, turn_id: `auto-turn-${Object.keys(readSessionState(sessionFile).turns_by_id).length}` };
-  }
-
-  const release = await acquireSessionLock(lockPath);
+  const release = await acquireSessionLock(path.join(stateDir, `${safeId}.lock.d`));
   let scratchDir = null;
   try {
     const session = readSessionState(sessionFile);
@@ -545,14 +554,13 @@ export async function selectTurn(req, opts = {}) {
       return { ...result, idempotent_replay: true };
     }
 
-    // STAGE 0S: never-send marked regions leave both texts before matching, sending, or persisting
+    // STAGE 0S: never-send marked regions leave the current texts and every stored prior turn
+    // before matching, sending, or persisting; local matching alone may read a withheld prompt
     const policyPath = path.join(configDir, 'dispatch-never-send');
-    scratchDir = fs.mkdtempSync(path.join(stateDir, 'never-send-scan.'));
-    const sanitized = sanitizeTurnTexts([String(req.prompt || ''), String(req.assistant_summary || '')], policyPath, scratchDir);
-    const prompt = sanitized.ok ? sanitized.texts[0] : String(req.prompt || '');
-    const priorTurnText = sanitized.ok
-      ? { user: sanitized.texts[0], assistant_summary: sanitized.texts[1] }
-      : { user: '', assistant_summary: '' };
+    const sanitized = sanitizeTurnTexts(req, session.prior_turns, policyPath);
+    session.prior_turns = sanitized.priorTurns;
+    const prompt = sanitized.ok ? sanitized.prompt : String(req.prompt || '');
+    const priorTurnText = { user: sanitized.prompt, assistant_summary: sanitized.assistantSummary };
 
     const deliverAndCommit = (baseStatus, selectedNames, extra = {}) => {
       const delivered = deliverSkills(selectedNames.map((n) => byName.get(n)));
@@ -667,6 +675,7 @@ export async function selectTurn(req, opts = {}) {
     }
 
     // STAGE 1: Full-payload fail-closed privacy withholding check, before any early return
+    scratchDir = fs.mkdtempSync(path.join(stateDir, 'never-send-scan.'));
     const perm = checkFullPayloadNeverSend({ state, questions }, policyPath, scratchDir);
     if (!perm.permitted) {
       return runLocalDegraded('degraded_privacy', perm.reason);
@@ -777,7 +786,7 @@ export async function selectTurn(req, opts = {}) {
 function printHelp() {
   process.stdout.write(
     'Usage:\n' +
-    '  node bin/fm-skill-turn.mjs select --session-id <id> [--turn-id <id>] --workspace <dir>\n' +
+    '  node bin/fm-skill-turn.mjs select --session-id <id> --turn-id <id> --workspace <dir>\n' +
     '       --harness <claude|omp|dsh|agy> [--fm-home <dir>] [--config-dir <dir>]\n' +
     '       [--state-dir <dir>] [--cache <path>] [--root <label>=<dir>]... [--only-roots]\n' +
     '       [--profile <recall|precision>] < turn.json\n' +
@@ -856,6 +865,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
       }
 
       if (opts.cmd !== 'select') throw new Error(`Unknown subcommand: ${opts.cmd}`);
+      if (!opts.turnId) throw new Error('--turn-id is required');
       const rawStdin = fs.readFileSync(0, 'utf8');
       let inputObj;
       try {

@@ -15,8 +15,13 @@
 #     Otherwise the tool is exec'd with the caller's arguments unchanged.
 #     CLAUDE_LAUNCH_BIN and OMP_BIN name the executables (default claude, omp).
 #   - A UserPromptSubmit prompt that is a Firstmate doorbell naming a record in
-#     FM_SKILL_STATE_DIR/operational-inbox is replaced by that record's body
-#     (the launch brief) before selection.
+#     FM_SKILL_STATE_DIR/operational-inbox is replaced by that record's task text
+#     (the launch brief, through fm_typesafe_brief_task) before selection.
+#   - The turn id is the event's .turn_id or .message_id. Without one it is
+#     cc-tx-<transcript line count>-<prompt hash> when .transcript_path is readable,
+#     else cc-ev-<prompt hash>, so a retry of one event repeats its id.
+#   - A turn id reused with a different request (picker exit 2) returns a
+#     <skill-picker-notice status="conflict"> instead of no context.
 #   - UserPromptSubmit (default / --event submit): runs bin/fm-skill-turn.mjs select
 #     and returns hookSpecificOutput.additionalContext carrying delivered <active-skill>
 #     blocks and any <mandatory-skill-candidate> near-miss notices.
@@ -112,7 +117,7 @@ while [ "$#" -gt 0 ]; do
       shift 2
       ;;
     --help | -h)
-      sed -n '2,38p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+      sed -n '2,43p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     *)
@@ -159,21 +164,60 @@ fi
 
 # shellcheck source=bin/fm-operational-input.sh
 . "$SCRIPT_DIR/fm-operational-input.sh"
+sha256_of() {  # <text>
+  if command -v shasum >/dev/null 2>&1; then
+    printf '%s' "$1" | shasum -a 256 | awk '{print $1}'
+  else
+    printf '%s' "$1" | sha256sum | awk '{print $1}'
+  fi
+}
+
+turn_id=$(jq -r '.turn_id // .message_id // ""' <<<"$payload" 2>/dev/null || true)
+if [ -z "$turn_id" ]; then
+  prompt_sha=$(sha256_of "$prompt")
+  transcript_path=$(jq -r '.transcript_path // ""' <<<"$payload" 2>/dev/null || true)
+  if [ -f "$transcript_path" ] && [ -r "$transcript_path" ]; then
+    turn_id="cc-tx-$(($(wc -l <"$transcript_path")))-${prompt_sha:0:12}"
+  else
+    turn_id="cc-ev-${prompt_sha:0:16}"
+  fi
+fi
+
+# The brief's own task sections, as the launch-time picker sends them. A brief the shared
+# boundary withholds is passed whole, and the picker's own filter then withholds the turn.
+# Call it only in a command substitution: it sources the TypeSafe library, which clears
+# provider key variables in the shell that sources it.
+brief_task_text() {  # <brief-body>
+  local scratch rc=0
+  umask 077
+  mkdir -p "$state_dir" && scratch=$(mktemp -d "$state_dir/brief-task.XXXXXX") || return 1
+  printf '%s' "$1" >"$scratch/brief"
+  # shellcheck source=bin/fm-typesafe-lib.sh
+  . "$SCRIPT_DIR/fm-typesafe-lib.sh"
+  if fm_typesafe_brief_task "$scratch/brief" "$config_dir/dispatch-never-send" "$scratch/task" 2>/dev/null; then
+    cat "$scratch/task"
+  else
+    rc=1
+  fi
+  rm -rf -- "$scratch"
+  return "$rc"
+}
+
 record_path=''
 while IFS= read -r prompt_line; do
   if fm_operational_doorbell_path "$prompt_line" record_path &&
     record_body=$(FM_STATE_OVERRIDE="$state_dir" fm_operational_main open "$record_path" && printf x); then
-    prompt=${record_body%x}
+    prompt=$(brief_task_text "${record_body%x}") || prompt=${record_body%x}
     break
   fi
 done <<<"$prompt"
 
 assistant_summary=$(jq -r '.assistant_summary // ""' <<<"$payload" 2>/dev/null || true)
-turn_id=$(jq -r '.turn_id // .message_id // ""' <<<"$payload" 2>/dev/null || true)
 
 turn_args=(
   select
   --session-id "$session_id"
+  --turn-id "$turn_id"
   --workspace "$workspace"
   --harness claude
   --fm-home "$fm_home"
@@ -182,9 +226,6 @@ turn_args=(
   --state-dir "$state_dir"
 )
 
-if [ -n "$turn_id" ]; then
-  turn_args+=(--turn-id "$turn_id")
-fi
 if [ -n "${FM_SKILL_CACHE_PATH:-}" ]; then
   turn_args+=(--cache "$FM_SKILL_CACHE_PATH")
 fi
@@ -205,10 +246,15 @@ fi
 turn_input=$(jq -cn --arg prompt "$prompt" --arg summary "$assistant_summary" \
   '{prompt: $prompt, assistant_summary: $summary}')
 
-result_json=$(node "$SCRIPT_DIR/fm-skill-turn.mjs" "${turn_args[@]}" <<<"$turn_input" 2>/dev/null) || {
+turn_rc=0
+result_json=$(node "$SCRIPT_DIR/fm-skill-turn.mjs" "${turn_args[@]}" <<<"$turn_input" 2>/dev/null) || turn_rc=$?
+if [ "$turn_rc" -eq 2 ]; then
+  jq -cn '{hookSpecificOutput: {hookEventName: "UserPromptSubmit", additionalContext: "<skill-picker-notice status=\"conflict\">\nSkill selection did not run for this turn: its turn id was already used for a different request. Check which skills apply before you act.\n</skill-picker-notice>"}}'
+  exit 0
+elif [ "$turn_rc" -ne 0 ]; then
   printf '{}\n'
   exit 0
-}
+fi
 
 if [ -n "${FM_SKILL_RECEIPT_LOG:-}" ]; then
   jq -cn --arg event "submit" --arg session "$session_id" --argjson result "$result_json" \

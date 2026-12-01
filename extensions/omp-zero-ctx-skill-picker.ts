@@ -2,8 +2,9 @@
 // Load with `-e extensions/omp-zero-ctx-skill-picker.ts` alongside `skills.manualSkills: ["*"]`
 // and `skills.enableSkillCommands: true`.
 //
-// The select call passes no --turn-id: omp exposes no per-prompt id, so the CLI derives a
-// retry-safe one from the session's committed turn count.
+// The turn id is the event's own id when omp supplies one. Otherwise it is built from the
+// session entry count, the last entry id, and the prompt hash, so a retry of one event
+// repeats its id and a later or different prompt does not.
 //
 // Hooks:
 //   - before_agent_start: calls bin/fm-skill-turn.mjs select (--harness omp) and injects
@@ -86,8 +87,9 @@ export default function ompZeroCtxSkillPicker(pi: any): void {
   pi.on("before_agent_start", async (event: any, ctx: any) => {
     const prompt = typeof event?.prompt === "string" ? event.prompt : "";
     if (!prompt.trim()) return undefined;
-    // Let omp expand native /skill:<name> commands directly without duplicating the skill body.
-    if (/^\/skill:[a-z0-9][a-z0-9_-]*\b/i.test(prompt.trim())) return undefined;
+    // A native /skill:<name> command is omp's to expand, and omp expands it before this event:
+    // the prompt then opens with omp's own skill header and already carries the body.
+    if (/^(\/skill:[a-z0-9][a-z0-9_-]*\b|\[IMPORTANT: User invoked the "[^"]+" skill;)/i.test(prompt.trim())) return undefined;
 
     const workspace = process.env.FM_SKILL_WORKSPACE || ctx?.cwd || process.cwd();
     const sessionId = resolveSessionId(ctx, workspace);
@@ -95,11 +97,21 @@ export default function ompZeroCtxSkillPicker(pi: any): void {
     const fmHome = process.env.FM_HOME || FM_ROOT;
     const configDir = process.env.FM_CONFIG_OVERRIDE || path.join(fmHome, "config");
     const assistantSummary = extractLastAssistantSummary(ctx);
+    let turnId = event?.turnId || event?.id;
+    if (!turnId) {
+      let entries: any[] = [];
+      try {
+        entries = ctx?.sessionManager?.getEntries?.() || [];
+      } catch {}
+      const anchor = entries.length ? `${entries.length}-${entries[entries.length - 1]?.id || ""}` : "0";
+      turnId = `omp-${anchor}-${createHash("sha256").update(prompt).digest("hex").slice(0, 12)}`;
+    }
 
     const args = [
       TURN_CLI,
       "select",
       "--session-id", sessionId,
+      "--turn-id", String(turnId),
       "--workspace", workspace,
       "--harness", "omp",
       "--fm-home", fmHome,
@@ -124,8 +136,17 @@ export default function ompZeroCtxSkillPicker(pi: any): void {
         stdio: ["pipe", "pipe", "ignore"],
       });
       result = JSON.parse(raw);
-    } catch {
-      return undefined;
+    } catch (err: any) {
+      if (err?.status !== 2) return undefined;
+      appendReceipt({ event: "before_agent_start", session_id: sessionId, turn_id: turnId, result: { status: "conflict" } });
+      return {
+        message: {
+          customType: "fm-skill-delivery",
+          content:
+            '<skill-picker-notice status="conflict">\nSkill selection did not run for this turn: its turn id was already used for a different request. Check which skills apply before you act.\n</skill-picker-notice>',
+          display: false,
+        },
+      };
     }
 
     appendReceipt({ event: "before_agent_start", session_id: sessionId, turn_id: result?.turn_id, result });

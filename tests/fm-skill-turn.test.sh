@@ -547,6 +547,42 @@ try {
     assert.equal(mNext.json.status, 'picked', `turn after malformed marker ${i} stayed withheld`);
     assert.ok(sentBodies.length > 0 && sentBodies.every((b) => !b.includes(MARK)), `malformed marker ${i} text was sent`);
   }
+
+  // A prompt is not a brief: text outside a `## Firstmate spec` section is kept and sent with it
+  sentBodies = [];
+  const mSections = await runTurn(sel('s-mark-sections', 'ms1'), {
+    prompt: 'OUTSIDE_BEFORE_SECTION create a Firstmate project\n\n## Firstmate spec\nINSIDE_SPEC_SECTION\n\n## Other notes\nOUTSIDE_AFTER_SECTION',
+  });
+  assert.equal(mSections.json.status, 'picked', JSON.stringify(mSections.json));
+  for (const part of ['OUTSIDE_BEFORE_SECTION', '## Firstmate spec', 'INSIDE_SPEC_SECTION', 'OUTSIDE_AFTER_SECTION']) {
+    assert.ok(sentBodies.some((body) => body.includes(part)), `the request lost prompt text: ${part}`);
+  }
+
+  // Session state written before this filter existed: a marked region in a stored prior turn is
+  // removed before the next request and from the rewritten state; a malformed one withholds
+  const legacyState = (session, userText) => fs.writeFileSync(path.join(STATE_DIR, `${session}.json`), JSON.stringify({
+    schema_version: 1, active_skills: [], injected_skills: {}, turns_by_id: {}, compaction_epoch: 0,
+    prior_turns: [{ user: userText, assistant_summary: `summary\n<!-- dispatch-never-send:start -->\n${MARK}_OLD_SUMMARY\n<!-- dispatch-never-send:end -->`, active_skills: [] }],
+  }));
+  legacyState('s-legacy', `LEGACY_KEPT_TEXT\n<!-- dispatch-never-send:start -->\n${MARK}_OLD\n<!-- dispatch-never-send:end -->`);
+  sentBodies = [];
+  const mLegacy = await runTurn(sel('s-legacy', 'lg1'), { prompt: 'Create a Firstmate project' });
+  assert.equal(mLegacy.json.status, 'picked', JSON.stringify(mLegacy.json));
+  assert.ok(sentBodies.length > 0 && sentBodies.every((body) => !body.includes(MARK)), 'a stored marked region was sent');
+  assert.ok(sentBodies.some((body) => body.includes('LEGACY_KEPT_TEXT')), 'the unmarked part of the stored turn was not sent');
+  assert.ok(!fs.readFileSync(path.join(STATE_DIR, 's-legacy.json'), 'utf8').includes(MARK), 'a stored marked region stayed in state');
+
+  legacyState('s-legacy-bad', `<!-- dispatch-never-send:start -->${MARK}_OLD<!-- dispatch-never-send:end -->`);
+  sentBodies = [];
+  hitOrder = [];
+  const mLegacyBad = await runTurn(sel('s-legacy-bad', 'lb1'), { prompt: 'Add and initialize a Firstmate project repository' });
+  assert.equal(mLegacyBad.json.status, 'degraded_privacy', JSON.stringify(mLegacyBad.json));
+  assert.ok(mLegacyBad.json.active_skills.includes('project-management'));
+  assert.equal(hitOrder.length, 0);
+  assert.ok(!fs.readFileSync(path.join(STATE_DIR, 's-legacy-bad.json'), 'utf8').includes(MARK), 'a malformed stored region stayed in state');
+  const mLegacyNext = await runTurn(sel('s-legacy-bad', 'lb2'), { prompt: 'Continue setting up that project' });
+  assert.equal(mLegacyNext.json.status, 'picked');
+  assert.ok(sentBodies.length > 0 && sentBodies.every((body) => !body.includes(MARK)), 'a malformed stored region was sent later');
   fs.unlinkSync(policyPath);
 
   // 6. Dual outage (mandatory wake + non-wake preserved) + post-advance replay during outage (0 HTTP)
@@ -619,22 +655,39 @@ try {
     assert.equal(results.filter((r) => r.json.idempotent_replay).length, count - 1, `${session}: expected ${count - 1} replays`);
     return results;
   };
+  // A contender that died at any stage (temp file, entering, or holding a ticket, with a whole,
+  // empty, or partial record) is cleared at once: no hang, one provider call, the rest replay
+  const plantDeadContender = (session) => {
+    const lockDir = path.join(STATE_DIR, `${session}.lock.d`);
+    fs.mkdirSync(lockDir, { recursive: true });
+    const dead = (n) => `999999-${String(n).repeat(16)}`;
+    fs.writeFileSync(path.join(lockDir, `.tmp-${dead(1)}`), '{"pid":9');
+    fs.writeFileSync(path.join(lockDir, `.tmp2-${dead(2)}`), '');
+    fs.writeFileSync(path.join(lockDir, `entering-${dead(3)}`), JSON.stringify({ pid: 999999, id: dead(3), at: 1 }));
+    fs.writeFileSync(path.join(lockDir, `ticket-000000000001-${dead(4)}`), JSON.stringify({ pid: 999999, id: dead(4), seq: 1, at: 1 }));
+    fs.writeFileSync(path.join(lockDir, `ticket-000000000002-${dead(5)}`), '');
+    return lockDir;
+  };
   orDelayMs = 1500;
-  fs.writeFileSync(path.join(STATE_DIR, 's-conc.lock'), JSON.stringify({ pid: 999999, token: 'dead-token', at: Date.now() - 60000 }));
+  plantDeadContender('s-conc');
   await contend('s-conc', 'c1', 5);
-  // A lock left empty by a crashed writer is reclaimed too
-  fs.writeFileSync(path.join(STATE_DIR, 's-empty.lock'), '');
-  await contend('s-empty', 'e1', 5);
-  assert.deepEqual(fs.readdirSync(STATE_DIR).filter((n) => /\.lock($|\.)/.test(n)), [], 'lock files were left behind');
-
-  // 8b. Without a host turn id, duplicates of one uncommitted event share one derived id,
-  //     and the next event after the commit gets the next id
-  const autoResults = await contend('s-auto', null, 3);
-  assert.ok(autoResults.every((r) => r.json.turn_id === 'auto-turn-0'), JSON.stringify(autoResults.map((r) => r.json.turn_id)));
   orDelayMs = 20;
-  const autoNext = await runTurn(sel('s-auto', null), { prompt: 'Continue setting up that project' });
-  assert.equal(autoNext.json.turn_id, 'auto-turn-1');
-  assert.equal(autoNext.json.idempotent_replay, false);
+  const compactLockDir = plantDeadContender('s-conc-compact');
+  await runTurn(sel('s-conc-compact', 'k1'), { prompt: '/tdd' });
+  plantDeadContender('s-conc-compact');
+  const [compactA, compactB] = await Promise.all([1, 2].map(() =>
+    execFileAsync(process.execPath, [TURN_BIN, 'compact', '--session-id', 's-conc-compact', '--state-dir', STATE_DIR])));
+  assert.deepEqual([JSON.parse(compactA.stdout).compaction_epoch, JSON.parse(compactB.stdout).compaction_epoch].sort(), [1, 2]);
+  assert.deepEqual(fs.readdirSync(compactLockDir), [], 'dead contender files were left in the lock directory');
+  for (const lockDir of fs.readdirSync(STATE_DIR).filter((n) => n.endsWith('.lock.d'))) {
+    assert.deepEqual(fs.readdirSync(path.join(STATE_DIR, lockDir)), [], `${lockDir} still holds lock files`);
+  }
+
+  // 8b. A turn needs the host event's identity: the picker does not invent one
+  const noTurnId = await runTurn(sel('s-noid', null), { prompt: '/tdd' }, {}, true);
+  assert.equal(noTurnId.code, 1);
+  assert.equal(noTurnId.json, null);
+  assert.ok(!fs.existsSync(path.join(STATE_DIR, 's-noid.json')));
 
   // 9. Delivery-time SHA-256 tamper & narrow-root refusal INSIDE selectTurn(), against a real cache file
   const cacheFile = path.join(TMP, 'tamper-cache.json');
@@ -690,7 +743,7 @@ try {
 JS
 
 if TEST_ROOT="$ROOT" TEST_TMP="$TMP_ROOT" TEST_REAL_JQ="$(command -v jq)" node "$RES_RUNNER" | grep -q "RESILIENCE_V4_ALL_OK"; then
-  pass "C4 full resilience suite passes (privacy incl. R2-F1a/b, marked regions, private scratch, 503 & R2-F1c timeout, dual outage, compaction, replay revalidation, cache tamper/narrow-root, conflicts, lock reclaim, derived turn ids, R2-F4 near-miss)"
+  pass "C4 full resilience suite passes (privacy incl. R2-F1a/b, marked regions, private scratch, 503 & R2-F1c timeout, dual outage, compaction, replay revalidation, cache tamper/narrow-root, conflicts, dead-contender lock recovery, required turn id, R2-F4 near-miss)"
 else
   fail "C4 resilience suite failed"
 fi
@@ -729,10 +782,55 @@ else
 fi
 
 leak_check_context "Claude hook /tdd" "$(jq -r '.hookSpecificOutput.additionalContext' <<<"$hook_slash_out")" "/tdd write unit tests" tdd
-if [ "$(jq -r '.turns_by_id | keys | join(",")' "$STATE_DIR/hook-s1.json")" = "auto-turn-0" ]; then
-  pass "bin/fm-claude-skill-hook.sh leaves the turn id to the picker when the host event has none"
+
+# Turn identity: <session-id> <event-json-fields>; prints the receipt the hook logged for the turn.
+HOOK_RECEIPTS="$TMP_ROOT/hook-receipts.jsonl"
+hook_turn() {
+  local sid=$1 fields=$2
+  jq -cn --arg sid "$sid" --arg cwd "$REPO_DIR" --argjson fields "$fields" '{session_id: $sid, cwd: $cwd} + $fields' |
+    FM_HOME="$HOME_DIR" FM_SKILL_STATE_DIR="$STATE_DIR" FM_SKILL_ONLY_ROOTS=1 FM_SKILL_RECEIPT_LOG="$HOOK_RECEIPTS" \
+      FM_SKILL_EXTRA_ROOTS="repo_agents=$AUTH_REPO_SKILLS:user_skills=$AUTH_USER_SKILLS" \
+      bash "$ROOT/bin/fm-claude-skill-hook.sh" --event submit
+}
+last_receipt() { tail -n 1 "$HOOK_RECEIPTS"; }
+TRANSCRIPT="$TMP_ROOT/transcript.jsonl"
+printf '%s\n' '{"type":"user"}' '{"type":"assistant"}' >"$TRANSCRIPT"
+tx_event=$(jq -cn --arg tx "$TRANSCRIPT" '{transcript_path: $tx, prompt: "/tdd write unit tests"}')
+hook_turn hook-ids "$tx_event" >/dev/null
+tx_first=$(last_receipt)
+hook_retry_out=$(hook_turn hook-ids "$tx_event")
+tx_retry=$(last_receipt)
+hook_turn hook-ids "$(jq -c '.prompt = "/tdd write other tests"' <<<"$tx_event")" >/dev/null
+tx_other_prompt=$(last_receipt)
+printf '%s\n' '{"type":"user"}' '{"type":"assistant"}' >>"$TRANSCRIPT"
+hook_turn hook-ids "$tx_event" >/dev/null
+tx_later=$(last_receipt)
+if jq -e -n --argjson a "$tx_first" --argjson b "$tx_retry" --argjson c "$tx_other_prompt" --argjson d "$tx_later" '
+    ($a.turn_id | test("^cc-tx-2-[0-9a-f]{12}$"))
+    and $a.result.idempotent_replay == false
+    and $b.turn_id == $a.turn_id and $b.result.idempotent_replay == true
+    and ($c.turn_id | test("^cc-tx-2-[0-9a-f]{12}$")) and $c.turn_id != $a.turn_id and $c.result.idempotent_replay == false
+    and ($d.turn_id | test("^cc-tx-4-[0-9a-f]{12}$")) and $d.result.idempotent_replay == false' >/dev/null &&
+  jq -e '.hookSpecificOutput.additionalContext | contains("# Test-Driven Development")' <<<"$hook_retry_out" >/dev/null; then
+  pass "bin/fm-claude-skill-hook.sh replays a retried event after its commit and separates another prompt and a later turn"
 else
-  fail "hook turn without a host id was not recorded as auto-turn-0: $(jq -c '.turns_by_id | keys' "$STATE_DIR/hook-s1.json")"
+  fail "hook turn ids are wrong: first=$tx_first retry=$tx_retry other=$tx_other_prompt later=$tx_later"
+fi
+
+hook_turn hook-ids '{"prompt": "/tdd with no transcript"}' >/dev/null
+ev_first=$(last_receipt)
+hook_turn hook-ids '{"prompt": "/tdd with no transcript"}' >/dev/null
+ev_retry=$(last_receipt)
+hook_turn hook-ids '{"turn_id": "host-turn-7", "prompt": "/tdd with a host id"}' >/dev/null
+host_first=$(last_receipt)
+hook_conflict_out=$(hook_turn hook-ids '{"turn_id": "host-turn-7", "prompt": "/tdd with a changed prompt"}')
+if jq -e -n --argjson a "$ev_first" --argjson b "$ev_retry" --argjson h "$host_first" '
+    ($a.turn_id | test("^cc-ev-[0-9a-f]{16}$")) and $b.turn_id == $a.turn_id and $b.result.idempotent_replay == true
+    and $h.turn_id == "host-turn-7"' >/dev/null &&
+  jq -e '.hookSpecificOutput.hookEventName == "UserPromptSubmit" and (.hookSpecificOutput.additionalContext | startswith("<skill-picker-notice status=\"conflict\">"))' <<<"$hook_conflict_out" >/dev/null; then
+  pass "bin/fm-claude-skill-hook.sh uses the host turn id, falls back to the prompt hash, and reports a turn id conflict"
+else
+  fail "hook host id, fallback id, or conflict notice is wrong: ev=$ev_first retry=$ev_retry host=$host_first conflict=$hook_conflict_out"
 fi
 
 # A Claude worker's first prompt is a doorbell naming the launch-brief record, not the brief.
@@ -776,39 +874,60 @@ else
   fail "bin/fm-claude-skill-hook.sh failed compact reset: $hook_compact_out"
 fi
 
-omp_ext_out=$(FM_HOME="$HOME_DIR" FM_SKILL_STATE_DIR="$STATE_DIR" FM_SKILL_ONLY_ROOTS=1 \
+omp_ext_out=$(FM_HOME="$HOME_DIR" FM_SKILL_STATE_DIR="$STATE_DIR" FM_SKILL_ONLY_ROOTS=1 FM_SKILL_RECEIPT_LOG="$TMP_ROOT/omp-receipts.jsonl" \
   FM_SKILL_EXTRA_ROOTS="repo_agents=$AUTH_REPO_SKILLS:user_skills=$AUTH_USER_SKILLS" \
   TEST_ROOT="$ROOT" TEST_REPO="$REPO_DIR" \
   node --experimental-strip-types -e '
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import ext from "./extensions/omp-zero-ctx-skill-picker.ts";
 const handlers = {};
 ext({ on: (ev, fn) => { handlers[ev] = fn; } });
-const ctx = { cwd: process.env.TEST_REPO, sessionManager: { getSessionId: () => "omp-ext-s1", getEntries: () => [] } };
+const entries = [];
+const ctx = { cwd: process.env.TEST_REPO, sessionManager: { getSessionId: () => "omp-ext-s1", getEntries: () => entries } };
+const receipts = () => fs.readFileSync(process.env.FM_SKILL_RECEIPT_LOG, "utf8").trim().split("\n").map((l) => JSON.parse(l));
 // Native /skill:tdd must pass through undefined so omp expands once without duplication
 const nativeRes = await handlers.before_agent_start({ prompt: "/skill:tdd write tests" }, ctx);
 assert.equal(nativeRes, undefined);
+const expandedRes = await handlers.before_agent_start({ prompt: "[IMPORTANT: User invoked the \"tdd\" skill; follow its instructions. Full skill below.]\n\n# Test-Driven Development" }, ctx);
+assert.equal(expandedRes, undefined);
 // Explicit /tdd (non-native slash) delivers hidden custom message
 const slashRes = await handlers.before_agent_start({ prompt: "/tdd write tests" }, ctx);
 assert.equal(slashRes.message.customType, "fm-skill-delivery");
 assert.equal(slashRes.message.display, false);
 assert.ok(slashRes.message.content.includes("# Test-Driven Development"));
+// A retry of the same event, even after its commit, replays; another prompt and a later turn do not
+const retryRes = await handlers.before_agent_start({ prompt: "/tdd write tests" }, ctx);
+assert.ok(retryRes.message.content.includes("# Test-Driven Development"));
+await handlers.before_agent_start({ prompt: "/tdd write other tests" }, ctx);
+entries.push({ id: "entry-a", message: { role: "assistant", content: "done" } });
+await handlers.before_agent_start({ prompt: "/tdd write tests" }, ctx);
+const [first, retry, other, later] = receipts();
+assert.match(first.turn_id, /^omp-0-[0-9a-f]{12}$/);
+assert.equal(first.result.idempotent_replay, false);
+assert.equal(retry.turn_id, first.turn_id);
+assert.equal(retry.result.idempotent_replay, true);
+assert.match(other.turn_id, /^omp-0-[0-9a-f]{12}$/);
+assert.notEqual(other.turn_id, first.turn_id);
+assert.equal(other.result.idempotent_replay, false);
+assert.match(later.turn_id, /^omp-1-entry-a-[0-9a-f]{12}$/);
+assert.equal(later.result.idempotent_replay, false);
+// A host event id is used as given; reusing it for a different request is reported, not hidden
+await handlers.before_agent_start({ id: "omp-host-9", prompt: "/tdd host id" }, ctx);
+assert.equal(receipts().at(-1).turn_id, "omp-host-9");
+const conflictRes = await handlers.before_agent_start({ id: "omp-host-9", prompt: "/tdd changed" }, ctx);
+assert.ok(conflictRes.message.content.startsWith("<skill-picker-notice status=\"conflict\">"));
 // session_compact resets injected_skills
 await handlers.session_compact({}, ctx);
 console.log("OMP_EXT_BOUNDARY_OK");
 console.log(JSON.stringify({ content: slashRes.message.content }));
 ')
 if printf '%s\n' "$omp_ext_out" | grep -q "OMP_EXT_BOUNDARY_OK" && [ "$(jq -r '.compaction_epoch' "$STATE_DIR/omp-ext-s1.json")" -eq 1 ]; then
-  pass "extensions/omp-zero-ctx-skill-picker.ts handles before_agent_start, /skill: passthrough, and session_compact"
+  pass "extensions/omp-zero-ctx-skill-picker.ts handles before_agent_start, /skill: passthrough, retry-stable turn ids, conflict notice, and session_compact"
 else
   fail "extensions/omp-zero-ctx-skill-picker.ts boundary check failed: $omp_ext_out"
 fi
 leak_check_context "omp extension /tdd" "$(printf '%s\n' "$omp_ext_out" | tail -n 1 | jq -r '.content')" "/tdd write tests" tdd
-if [ "$(jq -r '.turns_by_id | keys | join(",")' "$STATE_DIR/omp-ext-s1.json")" = "auto-turn-0" ]; then
-  pass "extensions/omp-zero-ctx-skill-picker.ts leaves the turn id to the picker"
-else
-  fail "omp turn was not recorded as auto-turn-0: $(jq -c '.turns_by_id | keys' "$STATE_DIR/omp-ext-s1.json")"
-fi
 
 # ---------------------------------------------------------------------------
 # 4b. Interactive launch: opted-in sessions get the picker wiring, others run unchanged
@@ -883,6 +1002,164 @@ if jq -e --arg ext "$ROOT/extensions/omp-zero-ctx-skill-picker.ts" \
 else
   fail "opted-in interactive omp launch is not wired: $exec_on_omp"
 fi
+
+# ---------------------------------------------------------------------------
+# 4c. R2-F2 on the wire: real claude and omp launches against a loopback Anthropic API.
+#     The detector reads the request body each tool really sent: system, tools, and messages.
+# ---------------------------------------------------------------------------
+WIRE_DIR="$TMP_ROOT/wire"
+WIRE_WS="$WIRE_DIR/ws"
+mkdir -p "$WIRE_DIR/cap" "$WIRE_DIR/home" "$WIRE_DIR/fm-home/config" "$WIRE_WS/.claude/skills"
+cp -R "$AUTH_USER_SKILLS/tdd" "$AUTH_USER_SKILLS/quokka-one" "$AUTH_USER_SKILLS/quokka-two" "$WIRE_WS/.claude/skills/"
+: >"$WIRE_DIR/fm-home/config/zero-context-skills"
+cat >"$WIRE_DIR/server.mjs" <<'JS'
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+
+const capDir = process.argv[2];
+let count = 0;
+const message = {
+  id: 'msg_loopback', type: 'message', role: 'assistant', model: 'loopback',
+  content: [{ type: 'text', text: 'ok' }], stop_reason: 'end_turn', stop_sequence: null,
+  usage: { input_tokens: 1, output_tokens: 1 },
+};
+const server = http.createServer((req, res) => {
+  let body = '';
+  req.on('data', (c) => (body += c));
+  req.on('end', () => {
+    let parsed = null;
+    try { parsed = JSON.parse(body); } catch {}
+    if (req.method !== 'POST' || !/^\/v1\/messages(\?|$)/.test(req.url) || !parsed) {
+      res.writeHead(404, { 'Content-Type': 'application/json' });
+      res.end('{"type":"error","error":{"type":"not_found_error","message":"loopback"}}');
+      return;
+    }
+    fs.writeFileSync(path.join(capDir, `req-${String(++count).padStart(3, '0')}.json`), body);
+    if (!parsed.stream) {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(message));
+      return;
+    }
+    res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    const ev = (type, data) => res.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`);
+    ev('message_start', { message: { ...message, content: [], stop_reason: null } });
+    ev('content_block_start', { index: 0, content_block: { type: 'text', text: '' } });
+    ev('content_block_delta', { index: 0, delta: { type: 'text_delta', text: 'ok' } });
+    ev('content_block_stop', { index: 0 });
+    ev('message_delta', { delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: 1 } });
+    ev('message_stop', {});
+    res.end();
+  });
+});
+server.listen(0, '127.0.0.1', () => fs.writeFileSync(path.join(capDir, 'port'), String(server.address().port)));
+JS
+
+# The picker's own catalog for this workspace: what must not appear on the wire.
+WIRE_CATALOG="$WIRE_DIR/catalog.json"
+node "$ROOT/bin/fm-skill-index.mjs" build --workspace "$WIRE_WS" --home "$WIRE_DIR/home" --no-cache --json >"$WIRE_CATALOG"
+
+# wire_capture <label> <command...>: runs one real launch in the wire workspace and moves the
+# request bodies it sent to cap/<label>/. Both skill-picker providers are unreachable.
+wire_capture() {
+  local label=$1
+  shift
+  (
+    cd "$WIRE_WS" || exit 1
+    env -u CLAUDECODE -u CLAUDE_CODE_ENTRYPOINT -u ANTHROPIC_AUTH_TOKEN -u CLAUDE_CODE_OAUTH_TOKEN \
+      -u CLAUDE_LAUNCH_BIN -u OMP_BIN -u OPENROUTER_API_KEY -u FM_ZERO_CONTEXT_SKILLS \
+      HOME="$WIRE_DIR/home" CLAUDE_CONFIG_DIR="$WIRE_DIR/claude-config" \
+      ANTHROPIC_BASE_URL="http://127.0.0.1:$wire_port" ANTHROPIC_API_KEY=sk-ant-loopback-key \
+      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 DISABLE_AUTOUPDATER=1 \
+      FM_HOME="$WIRE_DIR/fm-home" FM_SKILL_STATE_DIR="$WIRE_DIR/state" FM_SKILL_CACHE_PATH="$WIRE_DIR/index.json" \
+      FM_TEST_SEAM=1 FM_TYPESAFE_TEST_ENDPOINT=http://127.0.0.1:1/ts FM_OPENROUTER_TEST_ENDPOINT=http://127.0.0.1:1/or \
+      perl -e 'alarm shift; exec @ARGV' 240 "$@" </dev/null >"$WIRE_DIR/$label.out" 2>&1
+  ) || true
+  mkdir -p "$WIRE_DIR/cap/$label"
+  find "$WIRE_DIR/cap" -maxdepth 1 -name 'req-*.json' -exec mv {} "$WIRE_DIR/cap/$label/" \;
+  [ -n "$(find "$WIRE_DIR/cap/$label" -name 'req-*.json')" ] ||
+    fail "the real $label launch sent no request to the loopback API: $(tail -n 5 "$WIRE_DIR/$label.out")"
+}
+
+# wire_expect_leak <label>: an unstripped launch must be rejected by the detector.
+wire_expect_leak() {
+  local label=$1 req rejected=0
+  for req in "$WIRE_DIR/cap/$label"/req-*.json; do
+    python3 "$LEAK_DETECTOR" check "$WIRE_CATALOG" "$req" >/dev/null || rejected=1
+  done
+  if [ "$rejected" -eq 1 ]; then
+    pass "C1 wire-leak detector rejects the real unstripped $label request"
+  else
+    fail "C1 wire-leak detector passed every real unstripped $label request"
+  fi
+}
+
+# wire_expect_clean <label> [delivered-skill-name...]: every request of an opted-in launch passes.
+wire_expect_clean() {
+  local label=$1 req
+  shift
+  for req in "$WIRE_DIR/cap/$label"/req-*.json; do
+    python3 "$LEAK_DETECTOR" check "$WIRE_CATALOG" "$req" "$@" >/dev/null ||
+      fail "C1 wire-leak detector found a catalog leak in the real opted-in $label request: $(python3 "$LEAK_DETECTOR" check "$WIRE_CATALOG" "$req" "$@" || true)"
+  done
+  pass "C1 wire-leak detector passes every real opted-in $label request (system, tools, messages)"
+}
+
+# wire_expect_text <label> <text>: some request of the launch carries <text> in a message.
+wire_expect_text() {
+  local label=$1 text=$2
+  if cat "$WIRE_DIR/cap/$label"/req-*.json | jq -e -s --arg text "$text" \
+    '[.[].messages[] | .content | if type == "string" then . else (.[] | .text // "") end] | any(contains($text))' >/dev/null; then
+    pass "the real opted-in $label request delivers the skill text"
+  else
+    fail "the real opted-in $label request does not carry the skill text"
+  fi
+}
+
+node "$WIRE_DIR/server.mjs" "$WIRE_DIR/cap" &
+wire_server_pid=$!
+wire_stop_server() {
+  [ -z "$wire_server_pid" ] || kill "$wire_server_pid" 2>/dev/null || true
+  wire_server_pid=''
+}
+trap 'wire_stop_server; fm_test_cleanup' EXIT
+wire_port=''
+for _ in $(seq 1 50); do
+  if [ -s "$WIRE_DIR/cap/port" ]; then
+    wire_port=$(cat "$WIRE_DIR/cap/port")
+    break
+  fi
+  sleep 0.1
+done
+[ -n "$wire_port" ] || fail "the loopback API server did not start"
+
+if command -v claude >/dev/null 2>&1; then
+  claude_print=(--print --no-session-persistence --strict-mcp-config --mcp-config '{"mcpServers":{}}' --)
+  wire_capture claude-control claude "${claude_print[@]}" "say hi"
+  wire_expect_leak claude-control
+  wire_capture claude-plain bash "$ROOT/bin/fm-claude-skill-hook.sh" --exec-claude -- "${claude_print[@]}" "say hi"
+  wire_expect_clean claude-plain
+  wire_capture claude-tdd bash "$ROOT/bin/fm-claude-skill-hook.sh" --exec-claude -- "${claude_print[@]}" "/tdd write unit tests"
+  wire_expect_clean claude-tdd tdd
+  wire_expect_text claude-tdd "$(cat "$WIRE_WS/.claude/skills/tdd/SKILL.md")"
+else
+  printf '# skip: claude is not installed; real Claude Code wire requests were not captured\n'
+fi
+
+if command -v omp >/dev/null 2>&1; then
+  omp_print=(-p --no-session --no-title --no-lsp --provider anthropic)
+  wire_capture omp-control omp "${omp_print[@]}" "say hi"
+  wire_expect_leak omp-control
+  wire_capture omp-plain bash "$ROOT/bin/fm-claude-skill-hook.sh" --exec-omp "${omp_print[@]}" "say hi"
+  wire_expect_clean omp-plain
+  wire_capture omp-tdd bash "$ROOT/bin/fm-claude-skill-hook.sh" --exec-omp "${omp_print[@]}" "/skill:tdd write unit tests"
+  wire_expect_clean omp-tdd tdd
+  wire_expect_text omp-tdd "Write a failing test first, then make it pass."
+else
+  printf '# skip: omp is not installed; real omp wire requests were not captured\n'
+fi
+wire_stop_server
+trap fm_test_cleanup EXIT
 
 # ---------------------------------------------------------------------------
 # 5. C5 Real disposable bin/fm-spawn.sh toggle off vs on (Claude Code & omp)
