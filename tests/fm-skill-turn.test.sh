@@ -69,6 +69,15 @@ def detect_wire_leak(req, catalog_skills, delivered_bodies=None):
     s_sys, s_tools, s_msgs = scan(sys_text), scan(tools_text), scan(msg_all)
     return {"pass": not (has_skill_tool or s_sys["leaked"] or s_tools["leaked"] or s_msgs["leaked"]), "has_skill_tool": has_skill_tool, "sys": s_sys, "tools": s_tools, "msgs": s_msgs}
 
+if len(sys.argv) > 1 and sys.argv[1] == "check":
+    # check <index.json> <request.json> [delivered-skill-name...]
+    catalog = json.load(open(sys.argv[2]))["skills"]
+    request = json.load(open(sys.argv[3]))
+    bodies = [open(s["realpath"]).read() for s in catalog if s["name"] in sys.argv[4:]]
+    verdict = detect_wire_leak(request, catalog, bodies)
+    print(json.dumps(verdict))
+    sys.exit(0 if verdict["pass"] else 1)
+
 cat = [
     {"name": "tdd", "description": "Test-driven development with red-green-refactor loops."},
     {"name": "pr", "description": "Write a structured pull request body with test evidence."},
@@ -121,6 +130,10 @@ mkdir -p \
   "$AUTH_REPO_SKILLS/secondmate-provisioning" \
   "$AUTH_REPO_SKILLS/desc-secret-skill" \
   "$AUTH_USER_SKILLS/tdd" \
+  "$AUTH_USER_SKILLS/quokka-one" \
+  "$AUTH_USER_SKILLS/quokka-two" \
+  "$AUTH_USER_SKILLS/quokka-three" \
+  "$AUTH_USER_SKILLS/big-skill" \
   "$REPO_DIR/docs" \
   "$TMP_ROOT/outside_dir"
 
@@ -172,6 +185,23 @@ description: Test-driven development workflow with red-green-refactor cycles.
 Write a failing test first, then make it pass.
 MD
 
+for n in one two three; do
+  cat >"$AUTH_USER_SKILLS/quokka-$n/SKILL.md" <<MD
+---
+name: quokka-$n
+description: Quokka release routine part $n.
+---
+# Quokka $n
+Do quokka step $n.
+MD
+done
+
+{
+  printf '%s\n' '---' 'name: big-skill' 'description: Oversized reference procedure for drain checks.' '---' '# Big Skill'
+  awk 'BEGIN { for (i = 0; i < 4000; i++) print "filler line " i " pads the oversized skill body past one pipe buffer" }'
+  printf '%s\n' 'BIG_SKILL_TAIL_MARKER'
+} >"$AUTH_USER_SKILLS/big-skill/SKILL.md"
+
 # Legitimate symlink inside authorized user root -> authorized repo root
 mkdir -p "$AUTH_USER_SKILLS/pm-link"
 ln -s "$AUTH_REPO_SKILLS/project-management/SKILL.md" "$AUTH_USER_SKILLS/pm-link/SKILL.md"
@@ -193,11 +223,27 @@ idx_json=$(node "$ROOT/bin/fm-skill-index.mjs" build \
 
 idx_count=$(jq -r '.skill_count' <<<"$idx_json")
 ref_count=$(jq -r '.refused_count' <<<"$idx_json")
-if [ "$idx_count" -eq 5 ] && [ "$ref_count" -eq 2 ]; then
-  pass "C2/C4 indexer discovers all 5 authorized skills (incl. legit symlink) and refuses both out-of-root SKILL.md links"
+if [ "$idx_count" -eq 9 ] && [ "$ref_count" -eq 2 ]; then
+  pass "C2/C4 indexer discovers all 9 authorized skills (incl. legit symlink) and refuses both out-of-root SKILL.md links"
 else
-  fail "indexer expected 5 skills & 2 refused, got skills=$idx_count refused=$ref_count"
+  fail "indexer expected 9 skills & 2 refused, got skills=$idx_count refused=$ref_count"
 fi
+CATALOG_FILE="$TMP_ROOT/catalog.json"
+printf '%s\n' "$idx_json" >"$CATALOG_FILE"
+
+# R2-F2 over real requests: <label> <rendered-context> <prompt> [delivered-skill-name...]
+# The model request is the adapter's real injected context plus the user prompt.
+leak_check_context() {
+  local label=$1 ctx=$2 prompt=$3 req="$TMP_ROOT/leak-req.$RANDOM.json"
+  shift 3
+  jq -n --arg ctx "$ctx" --arg prompt "$prompt" \
+    '{system: [], tools: [], messages: [{role: "user", content: ($ctx + "\n" + $prompt)}]}' >"$req"
+  if python3 "$LEAK_DETECTOR" check "$CATALOG_FILE" "$req" "$@" >/dev/null; then
+    pass "C1 wire-leak detector passes the real $label request"
+  else
+    fail "C1 wire-leak detector found a catalog leak in the real $label request: $(python3 "$LEAK_DETECTOR" check "$CATALOG_FILE" "$req" "$@" || true)"
+  fi
+}
 
 # Cache hit & mtime invalidation check
 idx_hit=$(node "$ROOT/bin/fm-skill-index.mjs" build \
@@ -219,7 +265,8 @@ fi
 RES_RUNNER="$TMP_ROOT/run_resilience.mjs"
 cat >"$RES_RUNNER" <<'JS'
 import assert from 'node:assert/strict';
-import { execFile, execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -233,13 +280,16 @@ const AUTH_REPO = path.join(REPO, '.agents/skills');
 const AUTH_USER = path.join(TMP, 'user_skills');
 const HOME_DIR = path.join(TMP, 'home');
 const STATE_DIR = path.join(TMP, 'state');
+const CAP_DIR = path.join(TMP, 'captures');
 const TURN_BIN = path.join(ROOT, 'bin/fm-skill-turn.mjs');
+fs.mkdirSync(CAP_DIR, { recursive: true });
 
 let tsMode = '503';       // 'ok' | '503' | 'hang'
 let orMode = 'ok';        // 'ok' | '503'
 let orDelayMs = 20;
 let scoreOverride = {};   // skillName -> noul score
 let hitOrder = [];
+let sentBodies = [];
 const pendingSockets = new Set();
 
 const server = http.createServer((req, res) => {
@@ -248,6 +298,7 @@ const server = http.createServer((req, res) => {
   let body = '';
   req.on('data', (c) => (body += c));
   req.on('end', () => {
+    sentBodies.push(body);
     if (req.url === '/ts') {
       hitOrder.push('ts');
       if (tsMode === 'hang') return; // Deliberately never answer (timeout test R2-F1c!)
@@ -260,7 +311,7 @@ const server = http.createServer((req, res) => {
       const answers = {};
       for (const k of Object.keys(parsed.questions)) {
         const nm = k.replace(/^fits::/, '');
-        answers[k] = { type: 'noul', noul: scoreOverride[nm] ?? (k === 'state::pivot_away' ? 0.05 : 0.05) };
+        answers[k] = { type: 'noul', noul: scoreOverride[nm] ?? 0.05 };
       }
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ model: '~typesafe/jev-latest', answers, usage: { input_tokens: 250, output_tokens: 8 } }));
@@ -275,7 +326,7 @@ const server = http.createServer((req, res) => {
       const answers = {};
       for (const k of Object.keys(parsed.questions)) {
         const nm = k.replace(/^fits::/, '');
-        answers[k] = { type: 'noul', noul: scoreOverride[nm] ?? (k === 'state::pivot_away' ? 0.05 : 0.05) };
+        answers[k] = { type: 'noul', noul: scoreOverride[nm] ?? 0.05 };
       }
       setTimeout(() => {
         res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -288,17 +339,8 @@ const server = http.createServer((req, res) => {
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
 const port = server.address().port;
 
-async function runTurn(args, inputObj, extraEnv = {}, allowNonZero = false) {
-  const fullArgs = [
-    TURN_BIN, ...args,
-    '--fm-home', HOME_DIR,
-    '--state-dir', STATE_DIR,
-    '--root', `repo_agents=${AUTH_REPO}`,
-    '--root', `user_skills=${AUTH_USER}`,
-    '--only-roots',
-    '--no-cache',
-  ];
-  const env = {
+function seamEnv(extraEnv = {}) {
+  return {
     ...process.env,
     FM_TEST_SEAM: '1',
     FM_TYPESAFE_TEST_ENDPOINT: `http://127.0.0.1:${port}/ts`,
@@ -306,11 +348,23 @@ async function runTurn(args, inputObj, extraEnv = {}, allowNonZero = false) {
     FM_SKILL_CALL_TIMEOUT_MS: '350',
     ...extraEnv,
   };
+}
+
+async function runTurn(args, inputObj, extraEnv = {}, allowNonZero = false, cacheFile = null) {
+  const fullArgs = [
+    TURN_BIN, ...args,
+    '--fm-home', HOME_DIR,
+    '--state-dir', STATE_DIR,
+    '--root', `repo_agents=${AUTH_REPO}`,
+    '--root', `user_skills=${AUTH_USER}`,
+    '--only-roots',
+    ...(cacheFile ? ['--cache', cacheFile] : ['--no-cache']),
+  ];
   return await new Promise((resolve, reject) => {
-    const child = execFile(process.execPath, fullArgs, { env }, (err, stdout, stderr) => {
+    const child = execFile(process.execPath, fullArgs, { env: seamEnv(extraEnv), maxBuffer: 16 * 1024 * 1024 }, (err, stdout, stderr) => {
       if (err) {
         if (!allowNonZero) return reject(new Error(`runTurn failed (${err.code}): ${stderr || stdout}`));
-        return resolve({ code: err.code, json: JSON.parse(stdout) });
+        return resolve({ code: err.code, json: stdout ? JSON.parse(stdout) : null, stderr });
       }
       resolve({ code: 0, json: JSON.parse(stdout) });
     });
@@ -318,29 +372,45 @@ async function runTurn(args, inputObj, extraEnv = {}, allowNonZero = false) {
   });
 }
 
+const sel = (session, turn, ws = REPO, harness = 'claude') => [
+  'select', '--session-id', session, ...(turn ? ['--turn-id', turn] : []), '--workspace', ws, '--harness', harness,
+];
+
+// Saves the context a real turn delivered, for the shell-side R2-F2 wire-leak check.
+function capture(label, json) {
+  fs.writeFileSync(path.join(CAP_DIR, `${label}.json`), JSON.stringify({
+    rendered_context: json.rendered_context,
+    delivered: json.deliveries.filter((d) => d.mode === 'inline').map((d) => d.name),
+  }));
+}
+
+const scanLeftovers = () => fs.readdirSync(STATE_DIR).filter((n) => n.startsWith('never-send-scan'));
+
 try {
   // 1. Absent policy -> normal fresh TypeSafe 503 -> OpenRouter ordered fallback
   scoreOverride = { 'project-management': 0.91 };
   hitOrder = [];
-  const r1 = await runTurn(['select', '--session-id', 's1', '--turn-id', 't1', '--workspace', REPO, '--harness', 'claude'], { prompt: 'Create and initialize a new Firstmate project' });
+  const r1 = await runTurn(sel('s1', 't1'), { prompt: 'Create and initialize a new Firstmate project' });
   assert.equal(r1.json.status, 'picked', `r1 unexpected status: ${JSON.stringify(r1.json)}`);
   assert.equal(r1.json.provider, 'openrouter');
   assert.ok(hitOrder[0] === 'ts' && hitOrder.includes('or'), `expected ts then or, got ${JSON.stringify(hitOrder)}`);
   assert.equal(r1.json.deliveries[0].mode, 'inline');
+  capture('picked-inline', r1.json);
 
   // 2. Turn 2 continuation -> mode=continue; Compact -> Turn 3 re-inlines!
-  const r2 = await runTurn(['select', '--session-id', 's1', '--turn-id', 't2', '--workspace', REPO, '--harness', 'claude'], { prompt: 'Continue setting up that project' });
+  const r2 = await runTurn(sel('s1', 't2'), { prompt: 'Continue setting up that project' });
   assert.equal(r2.json.deliveries[0].mode, 'continue');
+  capture('picked-continue', r2.json);
   const compOut = JSON.parse((await execFileAsync(process.execPath, [TURN_BIN, 'compact', '--session-id', 's1', '--state-dir', STATE_DIR])).stdout);
   assert.equal(compOut.reset, true);
   assert.equal(compOut.compaction_epoch, 1);
-  const r3 = await runTurn(['select', '--session-id', 's1', '--turn-id', 't3', '--workspace', REPO, '--harness', 'claude'], { prompt: 'Finish initializing that project' });
+  const r3 = await runTurn(sel('s1', 't3'), { prompt: 'Finish initializing that project' });
   assert.equal(r3.json.deliveries[0].mode, 'inline');
 
   // 3. R2-F1c: Fresh TypeSafe non-responding TIMEOUT -> ordered OpenRouter fallback
   tsMode = 'hang';
   hitOrder = [];
-  const rTimeout = await runTurn(['select', '--session-id', 's-to', '--turn-id', 'to1', '--workspace', REPO, '--harness', 'claude'], { prompt: 'Create a Firstmate project' });
+  const rTimeout = await runTurn(sel('s-to', 'to1'), { prompt: 'Create a Firstmate project' });
   assert.equal(rTimeout.json.status, 'picked', `rTimeout unexpected: ${JSON.stringify(rTimeout.json)}`);
   assert.equal(rTimeout.json.provider, 'openrouter');
   assert.ok(hitOrder[0] === 'ts' && hitOrder.includes('or'), `expected ts then or, got ${JSON.stringify(hitOrder)}`);
@@ -348,39 +418,82 @@ try {
 
   // 4. R2-F4: Borderline mandatory near-miss emits observable <mandatory-skill-candidate> notice
   scoreOverride = { 'project-management': 0.32 };
-  const rNear = await runTurn(['select', '--session-id', 's-near', '--turn-id', 'n1', '--workspace', REPO, '--harness', 'claude'], { prompt: 'Create a Firstmate project' });
+  const rNear = await runTurn(sel('s-near', 'n1'), { prompt: 'Create a Firstmate project' });
   assert.equal(rNear.json.active_skills.length, 0);
   assert.equal(rNear.json.near_miss_mandatory.length, 1);
   assert.equal(rNear.json.near_miss_mandatory[0].name, 'project-management');
   assert.ok(rNear.json.rendered_context.includes('<mandatory-skill-candidate name="project-management"'));
+  capture('near-miss', rNear.json);
+
+  // 4b. Every skill at or above threshold is delivered: four optional skills, none dropped
+  scoreOverride = { tdd: 0.9, 'quokka-one': 0.9, 'quokka-two': 0.9, 'quokka-three': 0.9 };
+  const rMulti = await runTurn(sel('s-multi', 'm1'), { prompt: 'Run the quokka release routine with tdd' });
+  assert.deepEqual([...rMulti.json.active_skills].sort(), ['quokka-one', 'quokka-three', 'quokka-two', 'tdd']);
+  capture('four-optional', rMulti.json);
   scoreOverride = { 'project-management': 0.91 };
+
+  // 4c. A result larger than one pipe buffer arrives complete
+  const rBig = await runTurn(sel('s-big', 'b1'), { prompt: '/big-skill' });
+  assert.ok(rBig.json.injected_bytes > 150000, `big result too small: ${rBig.json.injected_bytes}`);
+  assert.ok(rBig.json.rendered_context.includes('BIG_SKILL_TAIL_MARKER'));
 
   // 5. Privacy gate: prompt match (mandatory wake), prior-turn match (mandatory wake),
   //    R2-F1a candidate-description-only match, R2-F1b mandatory non-wake preserved, AND unreadable policy
   const policyPath = path.join(HOME_DIR, 'config', 'dispatch-never-send');
-  fs.writeFileSync(policyPath, 'SECRET_CLIENT_X\nDESC_SECRET_TOKEN_9912\n');
+  fs.writeFileSync(policyPath, 'SECRET_CLIENT_X\nDESC_SECRET_TOKEN_9912\nZQPRIVATE9\n');
+
+  // The scratch copy of the request text is owner-only while the shared scanner reads it
+  const wrapDir = path.join(TMP, 'jq-observer');
+  const scanLog = path.join(TMP, 'scan-observed.log');
+  fs.mkdirSync(wrapDir, { recursive: true });
+  fs.writeFileSync(path.join(wrapDir, 'jq'), [
+    '#!/usr/bin/env bash',
+    'ls -ld "$SCAN_STATE"/never-send-scan.* "$SCAN_STATE"/never-send-scan.*/* >>"$SCAN_LOG" 2>/dev/null',
+    'exec "$TEST_REAL_JQ" "$@"',
+    '',
+  ].join('\n'), { mode: 0o755 });
+  fs.chmodSync(STATE_DIR, 0o755);
 
   hitOrder = [];
-  const pPrompt = await runTurn(['select', '--session-id', 's-priv', '--turn-id', 'p1', '--workspace', REPO, '--harness', 'claude'], { prompt: 'stale: worker SECRET_CLIENT_X is stuck' });
+  const pPrompt = await runTurn(sel('s-priv', 'p1'), { prompt: 'stale: worker SECRET_CLIENT_X is stuck' }, {
+    PATH: `${wrapDir}:${process.env.PATH}`, SCAN_STATE: STATE_DIR, SCAN_LOG: scanLog,
+  });
   assert.equal(pPrompt.json.status, 'degraded_privacy');
   assert.ok(pPrompt.json.active_skills.includes('stuck-crewmate-recovery'));
   assert.equal(hitOrder.length, 0);
+  const observed = fs.readFileSync(scanLog, 'utf8').trim().split('\n');
+  assert.ok(observed.some((l) => l.startsWith('-rw-------')), `no scratch file observed: ${observed.join(' | ')}`);
+  assert.ok(observed.every((l) => /^(drwx------|-rw-------)/.test(l)), `scratch not owner-only: ${observed.join(' | ')}`);
+  assert.deepEqual(scanLeftovers(), []);
+  // F14: the degraded banner names the mandatory procedures it did not load
+  assert.ok(pPrompt.json.rendered_context.includes('project-management'), pPrompt.json.rendered_context);
+  assert.ok(pPrompt.json.rendered_context.includes('secondmate-provisioning'));
+  capture('degraded-privacy', pPrompt.json);
 
   // Prior-turn-only secret (benign prompt on t2, secret only in prior_turns!)
-  const pPrior = await runTurn(['select', '--session-id', 's-priv', '--turn-id', 'p2', '--workspace', REPO, '--harness', 'claude'], { prompt: 'stale: inspect again' });
+  const pPrior = await runTurn(sel('s-priv', 'p2'), { prompt: 'stale: inspect again' });
   assert.equal(pPrior.json.status, 'degraded_privacy');
   assert.ok(pPrior.json.active_skills.includes('stuck-crewmate-recovery'));
   assert.equal(hitOrder.length, 0);
 
   // R2-F1a: Candidate-description-only secret (prompt & prior turns are 100% benign!)
-  const pDesc = await runTurn(['select', '--session-id', 's-priv-desc', '--turn-id', 'pd1', '--workspace', REPO, '--harness', 'claude'], { prompt: 'Run billing reconciliation workflow' });
+  const pDesc = await runTurn(sel('s-priv-desc', 'pd1'), { prompt: 'Run billing reconciliation workflow' });
   assert.equal(pDesc.json.status, 'degraded_privacy');
   assert.equal(hitOrder.length, 0);
 
   // R2-F1b: Privacy-path non-wake mandatory skill preserved
-  const pNonWake = await runTurn(['select', '--session-id', 's-priv-nw', '--turn-id', 'pnw1', '--workspace', REPO, '--harness', 'claude'], { prompt: 'Initialize a new Firstmate project SECRET_CLIENT_X' });
+  const pNonWake = await runTurn(sel('s-priv-nw', 'pnw1'), { prompt: 'Initialize a new Firstmate project SECRET_CLIENT_X' });
   assert.equal(pNonWake.json.status, 'degraded_privacy');
   assert.ok(pNonWake.json.active_skills.includes('project-management'));
+  assert.equal(hitOrder.length, 0);
+
+  // F14: a withheld turn with no lexical candidate still degrades and names every mandatory procedure
+  const pEmpty = await runTurn(sel('s-priv-empty', 'pe1'), { prompt: 'zzqx ZQPRIVATE9' });
+  assert.equal(pEmpty.json.status, 'degraded_privacy', JSON.stringify(pEmpty.json));
+  assert.equal(pEmpty.json.active_skills.length, 0);
+  for (const nm of ['project-management', 'secondmate-provisioning', 'stuck-crewmate-recovery']) {
+    assert.ok(pEmpty.json.rendered_context.includes(nm), `banner omits ${nm}`);
+  }
   assert.equal(hitOrder.length, 0);
 
   // Unreadable policy file -> fail-closed 0 outbound bytes + mandatory preserved
@@ -389,94 +502,186 @@ try {
   const unrPolicy = path.join(badCfgDir, 'dispatch-never-send');
   fs.writeFileSync(unrPolicy, 'ANY\n');
   fs.chmodSync(unrPolicy, 0o000);
-  const pUnr = await runTurn(['select', '--session-id', 's-priv-unr', '--turn-id', 'pu1', '--workspace', REPO, '--harness', 'claude', '--config-dir', badCfgDir], { prompt: 'stale: worker stuck' });
+  const pUnr = await runTurn([...sel('s-priv-unr', 'pu1'), '--config-dir', badCfgDir], { prompt: 'stale: worker stuck' });
   fs.chmodSync(unrPolicy, 0o600);
   assert.equal(pUnr.json.status, 'degraded_privacy');
   assert.ok(pUnr.json.active_skills.includes('stuck-crewmate-recovery'));
   assert.equal(hitOrder.length, 0);
   fs.unlinkSync(policyPath);
 
+  // 5b. Marked regions: markers without the directive withhold; with it the region is removed from
+  //     the current request, from later prior turns, and from persisted state; bad markers withhold.
+  const MARK = 'MARKED_PRIVATE_DETAIL_771';
+  const marked = (text) => `Create a Firstmate project\n<!-- dispatch-never-send:start -->\n${text}\n<!-- dispatch-never-send:end -->\nplease`;
+  hitOrder = [];
+  const mNoDirective = await runTurn(sel('s-mark-none', 'mn1'), { prompt: marked(MARK) });
+  assert.equal(mNoDirective.json.status, 'degraded_privacy');
+  assert.equal(hitOrder.length, 0);
+
+  fs.writeFileSync(policyPath, '# dispatch-never-send marked-sections\n');
+  sentBodies = [];
+  const m1 = await runTurn(sel('s-mark', 'mk1'), { prompt: marked(MARK) });
+  assert.equal(m1.json.status, 'picked', JSON.stringify(m1.json));
+  assert.ok(m1.json.active_skills.includes('project-management'));
+  const m2 = await runTurn(sel('s-mark', 'mk2'), { prompt: 'Continue setting up that project', assistant_summary: marked(`${MARK}_SUMMARY`) });
+  assert.equal(m2.json.status, 'picked');
+  const m3 = await runTurn(sel('s-mark', 'mk3'), { prompt: 'Finish setting up that project' });
+  assert.equal(m3.json.status, 'picked');
+  assert.ok(sentBodies.length >= 6, `expected provider requests, got ${sentBodies.length}`);
+  assert.ok(sentBodies.every((b) => !b.includes(MARK)), 'marked text reached a provider request');
+  assert.ok(sentBodies.some((b) => b.includes('Create a Firstmate project')), 'unmarked text was not sent');
+  assert.ok(!fs.readFileSync(path.join(STATE_DIR, 's-mark.json'), 'utf8').includes(MARK), 'marked text was persisted');
+
+  for (const [i, bad] of [
+    `<!--dispatch-never-send:start-->\n${MARK}\n<!--dispatch-never-send:end-->`,
+    `<!-- Dispatch-Never-Send:start -->\n${MARK}\n<!-- dispatch-never-send:end -->`,
+    `<!-- dispatch-never-send:start -->\n${MARK}`,
+    `<!-- dispatch-never-send:start -->\n<!-- dispatch-never-send:start -->\n${MARK}\n<!-- dispatch-never-send:end -->`,
+    `text <!-- dispatch-never-send:start --> ${MARK} <!-- dispatch-never-send:end -->`,
+  ].entries()) {
+    sentBodies = [];
+    const mBad = await runTurn(sel(`s-mark-bad${i}`, 'b1'), { prompt: `Add and initialize a Firstmate project repository\n${bad}` });
+    assert.equal(mBad.json.status, 'degraded_privacy', `malformed marker ${i} was not withheld`);
+    assert.ok(mBad.json.active_skills.includes('project-management'), `malformed marker ${i} lost the mandatory skill`);
+    const mNext = await runTurn(sel(`s-mark-bad${i}`, 'b2'), { prompt: 'Continue setting up that project' });
+    assert.equal(mNext.json.status, 'picked', `turn after malformed marker ${i} stayed withheld`);
+    assert.ok(sentBodies.length > 0 && sentBodies.every((b) => !b.includes(MARK)), `malformed marker ${i} text was sent`);
+  }
+  fs.unlinkSync(policyPath);
+
   // 6. Dual outage (mandatory wake + non-wake preserved) + post-advance replay during outage (0 HTTP)
   orMode = '503';
   hitOrder = [];
-  const replay = await runTurn(['select', '--session-id', 's1', '--turn-id', 't1', '--workspace', REPO, '--harness', 'claude'], { prompt: 'Create and initialize a new Firstmate project' });
+  const replay = await runTurn(sel('s1', 't1'), { prompt: 'Create and initialize a new Firstmate project' });
   assert.equal(replay.json.idempotent_replay, true);
   assert.equal(hitOrder.length, 0);
 
-  const dualWake = await runTurn(['select', '--session-id', 's-dual1', '--turn-id', 'dw1', '--workspace', REPO, '--harness', 'claude'], { prompt: 'stale: worker unresponsive' });
+  const dualWake = await runTurn(sel('s-dual1', 'dw1'), { prompt: 'stale: worker unresponsive' });
   assert.equal(dualWake.json.status, 'degraded_outage');
   assert.ok(dualWake.json.active_skills.includes('stuck-crewmate-recovery'));
+  assert.ok(dualWake.json.rendered_context.includes('project-management'), 'outage banner omits unloaded mandatory skill');
+  capture('degraded-outage', dualWake.json);
 
-  const dualNonWake = await runTurn(['select', '--session-id', 's-dual2', '--turn-id', 'dnw1', '--workspace', REPO, '--harness', 'claude'], { prompt: 'Add and initialize a Firstmate project repository' });
+  const dualNonWake = await runTurn(sel('s-dual2', 'dnw1'), { prompt: 'Add and initialize a Firstmate project repository' });
   assert.equal(dualNonWake.json.status, 'degraded_outage');
   assert.ok(dualNonWake.json.active_skills.includes('project-management'));
   orMode = 'ok';
 
   // 7. All 4 conflict fields under reused turn_id
-  const cPrompt = await runTurn(['select', '--session-id', 's1', '--turn-id', 't1', '--workspace', REPO, '--harness', 'claude'], { prompt: 'MUTATED' }, {}, true);
-  const cSummary = await runTurn(['select', '--session-id', 's1', '--turn-id', 't1', '--workspace', REPO, '--harness', 'claude'], { prompt: 'Create and initialize a new Firstmate project', assistant_summary: 'DIFF' }, {}, true);
-  const cWs = await runTurn(['select', '--session-id', 's1', '--turn-id', 't1', '--workspace', TMP, '--harness', 'claude'], { prompt: 'Create and initialize a new Firstmate project' }, {}, true);
-  const cHarn = await runTurn(['select', '--session-id', 's1', '--turn-id', 't1', '--workspace', REPO, '--harness', 'omp'], { prompt: 'Create and initialize a new Firstmate project' }, {}, true);
+  const cPrompt = await runTurn(sel('s1', 't1'), { prompt: 'MUTATED' }, {}, true);
+  const cSummary = await runTurn(sel('s1', 't1'), { prompt: 'Create and initialize a new Firstmate project', assistant_summary: 'DIFF' }, {}, true);
+  const cWs = await runTurn(sel('s1', 't1', TMP), { prompt: 'Create and initialize a new Firstmate project' }, {}, true);
+  const cHarn = await runTurn(sel('s1', 't1', REPO, 'omp'), { prompt: 'Create and initialize a new Firstmate project' }, {}, true);
   for (const cf of [cPrompt, cSummary, cWs, cHarn]) {
     assert.equal(cf.code, 2);
     assert.equal(cf.json.status, 'conflict');
   }
 
-  // 8. Concurrent duplicate turns + stale-PID lock reclaim + 1500ms slow provider (no artificial timeout!)
-  fs.writeFileSync(path.join(STATE_DIR, 's-conc.lock'), JSON.stringify({ pid: 999999, token: 'dead-token', at: Date.now() - 60000 }));
-  orDelayMs = 1500;
+  // 7b. Replay and conflict hold for the first turn after more than 50 later turns
+  await runTurn(sel('s-long', 'L0'), { prompt: '/tdd first' });
+  await Promise.all(Array.from({ length: 52 }, (_, i) => runTurn(sel('s-long', `L${i + 1}`), { prompt: `/tdd later ${i}` })));
   hitOrder = [];
-  const concArgs = [
-    TURN_BIN, 'select', '--session-id', 's-conc', '--turn-id', 'c1', '--workspace', REPO, '--harness', 'claude',
-    '--fm-home', HOME_DIR, '--state-dir', STATE_DIR,
-    '--root', `repo_agents=${AUTH_REPO}`, '--root', `user_skills=${AUTH_USER}`, '--only-roots', '--no-cache',
-  ];
-  const concEnv = {
-    ...process.env,
-    FM_TEST_SEAM: '1',
-    FM_TYPESAFE_TEST_ENDPOINT: `http://127.0.0.1:${port}/ts`,
-    FM_OPENROUTER_TEST_ENDPOINT: `http://127.0.0.1:${port}/or`,
-    FM_SKILL_CALL_TIMEOUT_MS: '5000',
-  };
-  const spawnOne = () => new Promise((resolve, reject) => {
-    const child = execFile(process.execPath, concArgs, { env: concEnv }, (err, stdout) => {
-      if (err) reject(err); else resolve(JSON.parse(stdout));
-    });
-    child.stdin.end(JSON.stringify({ prompt: 'Create a Firstmate project' }));
-  });
-  const [pA, pB] = await Promise.all([spawnOne(), spawnOne()]);
-  assert.equal(hitOrder.filter((h) => h === 'or').length, 1);
-  assert.equal([pA.idempotent_replay, pB.idempotent_replay].filter(Boolean).length, 1);
-  orDelayMs = 20;
+  const longReplay = await runTurn(sel('s-long', 'L0'), { prompt: '/tdd first' });
+  assert.equal(longReplay.json.idempotent_replay, true);
+  assert.equal(hitOrder.length, 0);
+  const longConflict = await runTurn(sel('s-long', 'L0'), { prompt: '/tdd changed' }, {}, true);
+  assert.equal(longConflict.code, 2);
 
-  // 9. Delivery-time SHA-256 tamper & narrow-root refusal INSIDE selectTurn()
-  const idxFile = path.join(TMP, 'tamper-idx.json');
-  const freshIdx = JSON.parse((await execFileAsync(process.execPath, [
-    path.join(ROOT, 'bin/fm-skill-index.mjs'), 'build', '--workspace', REPO,
-    '--root', `repo_agents=${AUTH_REPO}`, '--root', `user_skills=${AUTH_USER}`, '--only-roots', '--no-cache', '--json',
-  ])).stdout);
-  const pmFile = path.join(AUTH_REPO, 'project-management/SKILL.md');
-  const origPm = fs.readFileSync(pmFile, 'utf8');
-  fs.writeFileSync(idxFile, JSON.stringify(freshIdx));
-  fs.writeFileSync(pmFile, origPm + '\nTAMPERED_MID_FLIGHT\n');
-  const rTamper = await runTurn(['select', '--session-id', 's-tamp', '--turn-id', 'tm1', '--workspace', REPO, '--harness', 'claude', '--index-json', idxFile], { prompt: '/project-management' });
-  fs.writeFileSync(pmFile, origPm);
-  assert.equal(rTamper.json.status, 'refused_source');
+  // 7c. A replay revalidates its skills now: after compaction it re-inlines, after tampering it refuses
+  const tddFile = path.join(AUTH_USER, 'tdd/SKILL.md');
+  const origTdd = fs.readFileSync(tddFile, 'utf8');
+  const rp1 = await runTurn(sel('s-rep', 'rp1'), { prompt: '/tdd one' });
+  assert.equal(rp1.json.deliveries[0].mode, 'inline');
+  const rp2 = await runTurn(sel('s-rep', 'rp2'), { prompt: '/tdd two' });
+  assert.equal(rp2.json.deliveries[0].mode, 'continue');
+  await execFileAsync(process.execPath, [TURN_BIN, 'compact', '--session-id', 's-rep', '--state-dir', STATE_DIR]);
+  const rp2Replay = await runTurn(sel('s-rep', 'rp2'), { prompt: '/tdd two' });
+  assert.equal(rp2Replay.json.idempotent_replay, true);
+  assert.equal(rp2Replay.json.deliveries[0].mode, 'inline', 'replay after compaction kept a stale continue stub');
+  assert.ok(rp2Replay.json.rendered_context.includes('# Test-Driven Development'));
+  assert.equal(rp2Replay.json.compaction_epoch, 1);
+  const rp3 = await runTurn(sel('s-rep', 'rp3'), { prompt: '/tdd three' });
+  assert.equal(rp3.json.deliveries[0].mode, 'continue');
+  fs.writeFileSync(tddFile, origTdd + '\nTAMPERED_AFTER_SELECTION\n');
+  const rpTampered = await runTurn(sel('s-rep', 'rp1'), { prompt: '/tdd one' });
+  fs.writeFileSync(tddFile, origTdd);
+  assert.equal(rpTampered.json.idempotent_replay, true);
+  assert.equal(rpTampered.json.status, 'refused_source');
+  assert.equal(rpTampered.json.refused[0].reason, 'delivery_content_sha256_changed');
+  assert.ok(!rpTampered.json.rendered_context.includes('Test-Driven Development'), 'replay returned a stored body without revalidation');
+
+  // 8. Concurrent duplicate turns + stale-PID lock reclaim + 1500ms slow provider (no artificial timeout!)
+  const contend = async (session, turn, count) => {
+    hitOrder = [];
+    const results = await Promise.all(Array.from({ length: count }, () =>
+      runTurn(sel(session, turn), { prompt: 'Create a Firstmate project' }, { FM_SKILL_CALL_TIMEOUT_MS: '5000' })));
+    assert.equal(hitOrder.filter((h) => h === 'or').length, 1, `${session}: expected one provider call, got ${JSON.stringify(hitOrder)}`);
+    assert.equal(results.filter((r) => r.json.idempotent_replay).length, count - 1, `${session}: expected ${count - 1} replays`);
+    return results;
+  };
+  orDelayMs = 1500;
+  fs.writeFileSync(path.join(STATE_DIR, 's-conc.lock'), JSON.stringify({ pid: 999999, token: 'dead-token', at: Date.now() - 60000 }));
+  await contend('s-conc', 'c1', 5);
+  // A lock left empty by a crashed writer is reclaimed too
+  fs.writeFileSync(path.join(STATE_DIR, 's-empty.lock'), '');
+  await contend('s-empty', 'e1', 5);
+  assert.deepEqual(fs.readdirSync(STATE_DIR).filter((n) => /\.lock($|\.)/.test(n)), [], 'lock files were left behind');
+
+  // 8b. Without a host turn id, duplicates of one uncommitted event share one derived id,
+  //     and the next event after the commit gets the next id
+  const autoResults = await contend('s-auto', null, 3);
+  assert.ok(autoResults.every((r) => r.json.turn_id === 'auto-turn-0'), JSON.stringify(autoResults.map((r) => r.json.turn_id)));
+  orDelayMs = 20;
+  const autoNext = await runTurn(sel('s-auto', null), { prompt: 'Continue setting up that project' });
+  assert.equal(autoNext.json.turn_id, 'auto-turn-1');
+  assert.equal(autoNext.json.idempotent_replay, false);
+
+  // 9. Delivery-time SHA-256 tamper & narrow-root refusal INSIDE selectTurn(), against a real cache file
+  const cacheFile = path.join(TMP, 'tamper-cache.json');
+  const warm = await runTurn(sel('s-cache', 'w1'), { prompt: '/tdd' }, {}, false, cacheFile);
+  assert.equal(warm.json.status, 'explicit_slash');
+  const pristineCache = fs.readFileSync(cacheFile, 'utf8');
+
+  // A cached record whose hash does not match the file on disk is refused at delivery
+  const stale = JSON.parse(pristineCache);
+  stale.skills.find((s) => s.name === 'project-management').content_sha256 = '0'.repeat(64);
+  fs.writeFileSync(cacheFile, JSON.stringify(stale));
+  const rTamper = await runTurn(sel('s-tamp', 'tm1'), { prompt: '/project-management' }, {}, false, cacheFile);
+  assert.equal(rTamper.json.status, 'refused_source', JSON.stringify(rTamper.json));
   assert.equal(rTamper.json.refused[0].reason, 'delivery_content_sha256_changed');
 
-  freshIdx.skills.push({
+  // A cache that keeps its signature but names a broad root and a docs/SKILL.md target is not trusted
+  const docsSkill = fs.realpathSync(path.join(REPO, 'docs/SKILL.md'));
+  const broad = JSON.parse(pristineCache);
+  broad.authorized_skill_roots = [fs.realpathSync(REPO), fs.realpathSync(TMP)];
+  broad.skills.push({
     name: 'sneaky-docs',
     description: 'Points at repo/docs/SKILL.md',
     is_agent_only: false,
     entry_path: path.join(AUTH_USER, 'bad-in-repo/SKILL.md'),
-    realpath: fs.realpathSync(path.join(REPO, 'docs/SKILL.md')),
-    content_sha256: '0'.repeat(64),
+    realpath: docsSkill,
+    content_sha256: createHash('sha256').update(fs.readFileSync(docsSkill, 'utf8'), 'utf8').digest('hex'),
   });
-  fs.writeFileSync(idxFile, JSON.stringify(freshIdx));
-  const rSneaky = await runTurn(['select', '--session-id', 's-sneak', '--turn-id', 'sn1', '--workspace', REPO, '--harness', 'claude', '--index-json', idxFile], { prompt: '/sneaky-docs' });
-  assert.equal(rSneaky.json.status, 'refused_source');
+  fs.writeFileSync(cacheFile, JSON.stringify(broad));
+  const rSneaky = await runTurn(sel('s-sneak', 'sn1'), { prompt: '/sneaky-docs' }, {}, false, cacheFile);
+  assert.equal(rSneaky.json.status, 'refused_source', JSON.stringify(rSneaky.json));
   assert.ok(rSneaky.json.refused[0].reason.includes('target_outside_authorized_skill_roots'));
+  assert.ok(!rSneaky.json.rendered_context.includes('IN-REPO NON-SKILL-DIR SECRET'));
 
+  // A cached record without a content hash is never delivered
+  const hashless = JSON.parse(pristineCache);
+  delete hashless.skills.find((s) => s.name === 'tdd').content_sha256;
+  fs.writeFileSync(cacheFile, JSON.stringify(hashless));
+  const rHashless = await runTurn(sel('s-hashless', 'h1'), { prompt: '/tdd' }, {}, false, cacheFile);
+  assert.equal(rHashless.json.status, 'refused_source');
+  assert.equal(rHashless.json.refused[0].reason, 'missing_content_sha256');
+
+  // A caller cannot supply its own index
+  const rIndexArg = await runTurn([...sel('s-idx', 'i1'), '--index-json', cacheFile], { prompt: '/tdd' }, {}, true);
+  assert.equal(rIndexArg.code, 1);
+  assert.equal(rIndexArg.json, null);
+
+  assert.deepEqual(scanLeftovers(), []);
   console.log('RESILIENCE_V4_ALL_OK');
 } finally {
   for (const s of pendingSockets) try { s.destroy(); } catch {}
@@ -484,15 +689,36 @@ try {
 }
 JS
 
-if TEST_ROOT="$ROOT" TEST_TMP="$TMP_ROOT" node "$RES_RUNNER" | grep -q "RESILIENCE_V4_ALL_OK"; then
-  pass "C4 full resilience suite passes (privacy incl. R2-F1a/b, 503 & R2-F1c timeout, dual outage, compaction, tamper/narrow-root, conflicts, 1500ms concurrent lock, R2-F4 near-miss)"
+if TEST_ROOT="$ROOT" TEST_TMP="$TMP_ROOT" TEST_REAL_JQ="$(command -v jq)" node "$RES_RUNNER" | grep -q "RESILIENCE_V4_ALL_OK"; then
+  pass "C4 full resilience suite passes (privacy incl. R2-F1a/b, marked regions, private scratch, 503 & R2-F1c timeout, dual outage, compaction, replay revalidation, cache tamper/narrow-root, conflicts, lock reclaim, derived turn ids, R2-F4 near-miss)"
 else
   fail "C4 resilience suite failed"
+fi
+
+for capture_file in "$TMP_ROOT"/captures/*.json; do
+  capture_delivered=()
+  while IFS= read -r capture_name; do
+    [ -z "$capture_name" ] || capture_delivered+=("$capture_name")
+  done < <(jq -r '.delivered[]' "$capture_file")
+  leak_check_context "picker turn $(basename "$capture_file" .json)" "$(jq -r '.rendered_context' "$capture_file")" "user turn" \
+    ${capture_delivered[@]+"${capture_delivered[@]}"}
+done
+
+# The detector still rejects a real captured request once the catalog is listed in it
+LEAK_MUTANT="$TMP_ROOT/leak-real-mutant.json"
+jq -n --arg ctx "$(jq -r '.rendered_context' "$TMP_ROOT/captures/picked-inline.json")" \
+  --arg listing "$(jq -r '.skills[] | "- \(.name): \(.description)"' "$CATALOG_FILE")" \
+  '{system: [], tools: [], messages: [{role: "user", content: ($ctx + "\n" + $listing)}]}' >"$LEAK_MUTANT"
+if python3 "$LEAK_DETECTOR" check "$CATALOG_FILE" "$LEAK_MUTANT" project-management >/dev/null; then
+  fail "C1 wire-leak detector missed a catalog listing added to a real captured request"
+else
+  pass "C1 wire-leak detector rejects a real captured request once the catalog is listed in it"
 fi
 
 # ---------------------------------------------------------------------------
 # 4. Claude hook & omp extension boundary tests
 # ---------------------------------------------------------------------------
+export FM_SKILL_CACHE_PATH="$TMP_ROOT/hook-index.json"
 hook_slash_out=$(FM_HOME="$HOME_DIR" FM_SKILL_STATE_DIR="$STATE_DIR" FM_SKILL_ONLY_ROOTS=1 \
   FM_SKILL_EXTRA_ROOTS="repo_agents=$AUTH_REPO_SKILLS:user_skills=$AUTH_USER_SKILLS" \
   bash "$ROOT/bin/fm-claude-skill-hook.sh" --event submit <<<"{\"session_id\":\"hook-s1\",\"cwd\":\"$REPO_DIR\",\"prompt\":\"/tdd write unit tests\"}")
@@ -500,6 +726,46 @@ if jq -e '.hookSpecificOutput.hookEventName == "UserPromptSubmit" and (.hookSpec
   pass "bin/fm-claude-skill-hook.sh delivers exact tdd/SKILL.md body via UserPromptSubmit on /tdd"
 else
   fail "bin/fm-claude-skill-hook.sh failed /tdd delivery: $hook_slash_out"
+fi
+
+leak_check_context "Claude hook /tdd" "$(jq -r '.hookSpecificOutput.additionalContext' <<<"$hook_slash_out")" "/tdd write unit tests" tdd
+if [ "$(jq -r '.turns_by_id | keys | join(",")' "$STATE_DIR/hook-s1.json")" = "auto-turn-0" ]; then
+  pass "bin/fm-claude-skill-hook.sh leaves the turn id to the picker when the host event has none"
+else
+  fail "hook turn without a host id was not recorded as auto-turn-0: $(jq -c '.turns_by_id | keys' "$STATE_DIR/hook-s1.json")"
+fi
+
+# A Claude worker's first prompt is a doorbell naming the launch-brief record, not the brief.
+# Both providers are unreachable here, so the mandatory skill can only come from the brief text.
+DOORBELL_STATE="$TMP_ROOT/doorbell-state"
+mkdir -p "$DOORBELL_STATE"
+doorbell=$(printf '%s\n' 'Create, seed, recover, or retire a persistent secondmate home.' |
+  FM_STATE_OVERRIDE="$DOORBELL_STATE" bash "$ROOT/bin/fm-operational-input.sh" record launch-brief)
+run_doorbell_hook() {  # <session-id> <prompt>
+  jq -cn --arg sid "$1" --arg cwd "$REPO_DIR" --arg prompt "$2" '{session_id: $sid, cwd: $cwd, prompt: $prompt}' |
+    env -u OPENROUTER_API_KEY FM_HOME="$HOME_DIR" FM_SKILL_STATE_DIR="$DOORBELL_STATE" FM_SKILL_ONLY_ROOTS=1 \
+      FM_SKILL_EXTRA_ROOTS="repo_agents=$AUTH_REPO_SKILLS:user_skills=$AUTH_USER_SKILLS" \
+      FM_TEST_SEAM=1 FM_TYPESAFE_TEST_ENDPOINT=http://127.0.0.1:1/ts FM_OPENROUTER_TEST_ENDPOINT=http://127.0.0.1:1/or \
+      bash "$ROOT/bin/fm-claude-skill-hook.sh" --event submit
+}
+hook_doorbell_out=$(run_doorbell_hook hook-doorbell "$doorbell"$'\n'': another line')
+if jq -e '.hookSpecificOutput.additionalContext | contains("# Secondmate Provisioning")' <<<"$hook_doorbell_out" >/dev/null; then
+  pass "bin/fm-claude-skill-hook.sh selects from the launch-brief record a doorbell names"
+else
+  fail "bin/fm-claude-skill-hook.sh did not resolve the launch-brief doorbell: $hook_doorbell_out"
+fi
+leak_check_context "Claude hook launch-brief doorbell" "$(jq -r '.hookSpecificOutput.additionalContext' <<<"$hook_doorbell_out")" "$doorbell" secondmate-provisioning project-management
+
+# A doorbell naming a record outside this state's operational inbox is not opened
+OTHER_STATE="$TMP_ROOT/other-state"
+mkdir -p "$OTHER_STATE"
+foreign_doorbell=$(printf '%s\n' 'Create, seed, recover, or retire a persistent secondmate home.' |
+  FM_STATE_OVERRIDE="$OTHER_STATE" bash "$ROOT/bin/fm-operational-input.sh" record launch-brief)
+hook_foreign_out=$(run_doorbell_hook hook-doorbell-foreign "$foreign_doorbell")
+if jq -e '(.hookSpecificOutput.additionalContext // "") | contains("# Secondmate Provisioning") | not' <<<"$hook_foreign_out" >/dev/null; then
+  pass "bin/fm-claude-skill-hook.sh ignores a doorbell record outside its own operational inbox"
+else
+  fail "bin/fm-claude-skill-hook.sh opened a foreign doorbell record: $hook_foreign_out"
 fi
 
 hook_compact_out=$(FM_HOME="$HOME_DIR" FM_SKILL_STATE_DIR="$STATE_DIR" \
@@ -530,11 +796,92 @@ assert.ok(slashRes.message.content.includes("# Test-Driven Development"));
 // session_compact resets injected_skills
 await handlers.session_compact({}, ctx);
 console.log("OMP_EXT_BOUNDARY_OK");
+console.log(JSON.stringify({ content: slashRes.message.content }));
 ')
 if printf '%s\n' "$omp_ext_out" | grep -q "OMP_EXT_BOUNDARY_OK" && [ "$(jq -r '.compaction_epoch' "$STATE_DIR/omp-ext-s1.json")" -eq 1 ]; then
   pass "extensions/omp-zero-ctx-skill-picker.ts handles before_agent_start, /skill: passthrough, and session_compact"
 else
   fail "extensions/omp-zero-ctx-skill-picker.ts boundary check failed: $omp_ext_out"
+fi
+leak_check_context "omp extension /tdd" "$(printf '%s\n' "$omp_ext_out" | tail -n 1 | jq -r '.content')" "/tdd write tests" tdd
+if [ "$(jq -r '.turns_by_id | keys | join(",")' "$STATE_DIR/omp-ext-s1.json")" = "auto-turn-0" ]; then
+  pass "extensions/omp-zero-ctx-skill-picker.ts leaves the turn id to the picker"
+else
+  fail "omp turn was not recorded as auto-turn-0: $(jq -c '.turns_by_id | keys' "$STATE_DIR/omp-ext-s1.json")"
+fi
+
+# ---------------------------------------------------------------------------
+# 4b. Interactive launch: opted-in sessions get the picker wiring, others run unchanged
+# ---------------------------------------------------------------------------
+EXEC_BIN="$TMP_ROOT/exec-bin"
+EXEC_HOME="$TMP_ROOT/exec-home"
+EXEC_STATE="$TMP_ROOT/exec-state"
+mkdir -p "$EXEC_BIN" "$EXEC_HOME/config"
+for tool in claude omp; do
+  cat >"$EXEC_BIN/$tool" <<'SH'
+#!/usr/bin/env bash
+jq -cn '$ARGS.positional' --args -- "$@" >"$EXEC_ARGV_LOG"
+SH
+  chmod +x "$EXEC_BIN/$tool"
+done
+run_exec() {  # <tool> [args...]
+  local tool=$1
+  shift
+  EXEC_ARGV_LOG="$TMP_ROOT/exec-argv.json" CLAUDE_LAUNCH_BIN="$EXEC_BIN/claude" OMP_BIN="$EXEC_BIN/omp" \
+    FM_HOME="$EXEC_HOME" FM_SKILL_STATE_DIR="$EXEC_STATE" \
+    bash "$ROOT/bin/fm-claude-skill-hook.sh" "--exec-$tool" "$@"
+  cat "$TMP_ROOT/exec-argv.json"
+}
+
+exec_off_claude=$(run_exec claude -- --model example "first prompt")
+exec_off_omp=$(run_exec omp --cwd /tmp/example)
+if [ "$exec_off_claude" = '["--model","example","first prompt"]' ] && [ "$exec_off_omp" = '["--cwd","/tmp/example"]' ]; then
+  pass "interactive launch without the toggle runs claude and omp with the caller's arguments unchanged"
+else
+  fail "interactive launch without the toggle changed the arguments: claude=$exec_off_claude omp=$exec_off_omp"
+fi
+
+: >"$EXEC_HOME/config/zero-context-skills"
+printf '%s\n' '{"model":"example","hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"true"}]}]}}' >"$TMP_ROOT/user-settings.json"
+exec_on_claude=$(run_exec claude -- --settings "$TMP_ROOT/user-settings.json" --model example "first prompt")
+exec_settings=$(jq -r '.[2]' <<<"$exec_on_claude")
+if jq -e '.[0] == "--disable-slash-commands" and .[1] == "--settings" and .[3:] == ["--model","example","first prompt"]' <<<"$exec_on_claude" >/dev/null &&
+  jq -e '.model == "example"
+    and (.hooks.UserPromptSubmit | length) == 2
+    and .hooks.UserPromptSubmit[0].hooks[0].command == "true"
+    and (.hooks.UserPromptSubmit[1].hooks[0] | .type == "command" and (.command | endswith("fm-claude-skill-hook.sh --event submit")))
+    and (.hooks.SessionStart | length) == 1
+    and .hooks.SessionStart[0].matcher == "compact"
+    and (.hooks.SessionStart[0].hooks[0].command | endswith("fm-claude-skill-hook.sh --event compact"))' <<<"$exec_settings" >/dev/null; then
+  pass "opted-in interactive claude launch disables slash commands and merges the submit and compact hooks into --settings"
+else
+  fail "opted-in interactive claude launch is not wired: $exec_on_claude"
+fi
+
+# The registered commands work: the submit hook restores /<skill>, the compact hook resets the session
+exec_submit_cmd=$(jq -r '.hooks.UserPromptSubmit[1].hooks[0].command' <<<"$exec_settings")
+exec_compact_cmd=$(jq -r '.hooks.SessionStart[0].hooks[0].command' <<<"$exec_settings")
+exec_hook_out=$(jq -cn --arg cwd "$REPO_DIR" '{session_id: "exec-s1", cwd: $cwd, prompt: "/tdd write unit tests"}' |
+  FM_SKILL_ONLY_ROOTS=1 FM_SKILL_EXTRA_ROOTS="repo_agents=$AUTH_REPO_SKILLS:user_skills=$AUTH_USER_SKILLS" bash -c "$exec_submit_cmd")
+jq -cn --arg cwd "$REPO_DIR" '{hook_event_name: "SessionStart", source: "compact", session_id: "exec-s1", cwd: $cwd}' |
+  bash -c "$exec_compact_cmd" >/dev/null
+if jq -e '.hookSpecificOutput.additionalContext | contains("# Test-Driven Development")' <<<"$exec_hook_out" >/dev/null &&
+  [ "$(jq -r '.compaction_epoch' "$EXEC_STATE/exec-s1.json")" -eq 1 ]; then
+  pass "the interactive session's registered hooks deliver /tdd and reset on compact"
+else
+  fail "the interactive session's registered hooks did not work: $exec_hook_out"
+fi
+leak_check_context "interactive claude hook /tdd" "$(jq -r '.hookSpecificOutput.additionalContext' <<<"$exec_hook_out")" "/tdd write unit tests" tdd
+
+exec_on_omp=$(run_exec omp --cwd /tmp/example)
+exec_overlay=$(jq -r '.[1]' <<<"$exec_on_omp")
+if jq -e --arg ext "$ROOT/extensions/omp-zero-ctx-skill-picker.ts" \
+  '.[0] == "--config" and .[2] == "-e" and .[3] == $ext and .[4:] == ["--cwd","/tmp/example"]' <<<"$exec_on_omp" >/dev/null &&
+  jq -e '.skills.manualSkills == ["*"] and .skills.enableSkillCommands == true' "$exec_overlay" >/dev/null &&
+  [ -n "$(find "$exec_overlay" -type f -perm 600)" ]; then
+  pass "opted-in interactive omp launch adds a private manual-skills overlay and the picker extension"
+else
+  fail "opted-in interactive omp launch is not wired: $exec_on_omp"
 fi
 
 # ---------------------------------------------------------------------------
@@ -577,11 +924,21 @@ SH
     settings_file="$spool/.claude/settings.local.json"
     if [ "$toggle" = "on" ]; then
       assert_contains "$lcmd" "--disable-slash-commands" "opted-in claude spawn passes --disable-slash-commands"
-      assert_contains "$(cat "$settings_file")" "fm-claude-skill-hook.sh" "opted-in claude spawn wires fm-claude-skill-hook.sh"
-      assert_contains "$(cat "$settings_file")" '"SessionStart":[{"matcher":"compact"' "opted-in claude spawn registers SessionStart compact hook"
+      jq -e '[.hooks.UserPromptSubmit[].hooks[] | select(.type == "command" and (.command | endswith("fm-claude-skill-hook.sh'"'"' --event submit")))] | length == 1' "$settings_file" >/dev/null ||
+        fail "opted-in claude spawn registers one UserPromptSubmit skill hook command"
+      jq -e '[.hooks.SessionStart[] | select(.matcher == "compact") | .hooks[] | select(.type == "command" and (.command | endswith("fm-claude-skill-hook.sh'"'"' --event compact")))] | length == 1' "$settings_file" >/dev/null ||
+        fail "opted-in claude spawn registers one SessionStart compact skill hook command"
+      # The registered command runs as written and delivers this worktree's skill
+      local spawn_hook_cmd spawn_hook_out
+      spawn_hook_cmd=$(jq -r '.hooks.UserPromptSubmit[].hooks[].command | select(endswith("--event submit"))' "$settings_file")
+      spawn_hook_out=$(jq -cn '{prompt: "/tdd write unit tests"}' | HOME="$shome/user-home" FM_SKILL_CACHE_PATH="$dir/index.json" bash -c "$spawn_hook_cmd")
+      jq -e '.hookSpecificOutput.additionalContext | contains("# Test-Driven Development")' <<<"$spawn_hook_out" >/dev/null ||
+        fail "opted-in claude spawn's registered skill hook delivers /tdd: $spawn_hook_out"
+      leak_check_context "spawned claude worker hook /tdd" "$(jq -r '.hookSpecificOutput.additionalContext' <<<"$spawn_hook_out")" "$lcmd" tdd
     else
       assert_not_contains "$lcmd" "--disable-slash-commands" "default claude spawn omits --disable-slash-commands"
-      assert_not_contains "$(cat "$settings_file")" "fm-claude-skill-hook.sh" "default claude spawn omits fm-claude-skill-hook.sh"
+      jq -e '[.. | strings | select(contains("fm-claude-skill-hook.sh"))] | length == 0' "$settings_file" >/dev/null ||
+        fail "default claude spawn registers no skill hook"
     fi
   else
     local lcmd omp_yml

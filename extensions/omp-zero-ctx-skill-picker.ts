@@ -2,6 +2,9 @@
 // Load with `-e extensions/omp-zero-ctx-skill-picker.ts` alongside `skills.manualSkills: ["*"]`
 // and `skills.enableSkillCommands: true`.
 //
+// The select call passes no --turn-id: omp exposes no per-prompt id, so the CLI derives a
+// retry-safe one from the session's committed turn count.
+//
 // Hooks:
 //   - before_agent_start: calls bin/fm-skill-turn.mjs select (--harness omp) and injects
 //     delivered <active-skill> blocks + any <mandatory-skill-candidate> notices as a hidden
@@ -11,7 +14,7 @@
 //     preserving active_skills so the next turn re-inlines full SKILL.md bodies.
 
 import { execFileSync } from "node:child_process";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -91,14 +94,12 @@ export default function ompZeroCtxSkillPicker(pi: any): void {
     const stateDir = resolveStateDir();
     const fmHome = process.env.FM_HOME || FM_ROOT;
     const configDir = process.env.FM_CONFIG_OVERRIDE || path.join(fmHome, "config");
-    const turnId = `omp-${Date.now()}-${randomBytes(4).toString("hex")}`;
     const assistantSummary = extractLastAssistantSummary(ctx);
 
     const args = [
       TURN_CLI,
       "select",
       "--session-id", sessionId,
-      "--turn-id", turnId,
       "--workspace", workspace,
       "--harness", "omp",
       "--fm-home", fmHome,
@@ -127,7 +128,7 @@ export default function ompZeroCtxSkillPicker(pi: any): void {
       return undefined;
     }
 
-    appendReceipt({ event: "before_agent_start", session_id: sessionId, turn_id: turnId, result });
+    appendReceipt({ event: "before_agent_start", session_id: sessionId, turn_id: result?.turn_id, result });
 
     const rendered = typeof result?.rendered_context === "string" ? result.rendered_context : "";
     if (!rendered.trim()) return undefined;

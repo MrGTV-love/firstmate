@@ -7558,13 +7558,14 @@ spawn_assert_agent_worktree
 # Judge only after entering the task copy so skill paths target the worker's
 # actual files. Raw commands without supported brief transport stay untouched.
 ZERO_CONTEXT_SKILLS=0
-if [ -f "$CONFIG/zero-context-skills" ] || [ "${FM_ZERO_CONTEXT_SKILLS:-0}" = 1 ]; then
+if { [ "$KIND" = ship ] || [ "$KIND" = scout ]; } && [ "$RAW_LAUNCH" = 0 ] && { [ "$HARNESS" = claude ] || [ "$HARNESS" = omp ]; } &&
+  { [ -f "$CONFIG/zero-context-skills" ] || [ "${FM_ZERO_CONTEXT_SKILLS:-0}" = 1 ]; }; then
   ZERO_CONTEXT_SKILLS=1
 fi
 SKILL_SELECTION_BOUND=30
 SKILL_SELECTION_STATUS='' SKILL_SELECTION_REASON='' SKILL_SELECTION_PICKED=''
 SKILL_SELECTION_GEN=''
-if [ "$ZERO_CONTEXT_SKILLS" = 1 ] && { [[ "$HARNESS" == claude* ]] || [ "$HARNESS" = omp ]; }; then
+if [ "$ZERO_CONTEXT_SKILLS" = 1 ]; then
   SKILL_SELECTION_STATUS=zero-context-per-turn
   SKILL_SELECTION_REASON="per-turn zero-context skill picker enabled via config/zero-context-skills"
 elif { [ "$KIND" = ship ] || [ "$KIND" = scout ]; } && [ "$RAW_LAUNCH" = 1 ] && [[ "$LAUNCH" != *'__BRIEF__'* ]] && [[ "$LAUNCH" != *'__BRIEFDOORBELL__'* ]] && [ "$HARNESS" != kimi ] && [ "$HARNESS" != rovo ]; then
@@ -8974,13 +8975,13 @@ LAUNCH=${LAUNCH//__CLAUDEBIN__/$CLAUDE_LAUNCH_BIN}
 LAUNCH=${LAUNCH//__CLAUDEATTEMPTENV__/$CLAUDE_ATTEMPT_ENV}
 case "$LAUNCH" in
 *__CLAUDESETTINGS__*)
-  claude_zero_flag=''
-  if [ "${ZERO_CONTEXT_SKILLS:-0}" = 1 ]; then
-    claude_zero_flag='--disable-slash-commands '
-  fi
   if [ "$KIND" = secondmate ]; then
-    LAUNCH=${LAUNCH//--settings __CLAUDESETTINGS__/${claude_zero_flag}--settings $(shell_quote "$STATE_REAL/$ID.claude-settings.json")}
+    LAUNCH=${LAUNCH//__CLAUDESETTINGS__/$(shell_quote "$STATE_REAL/$ID.claude-settings.json")}
   else
+    claude_zero_flag=''
+    if [ "${ZERO_CONTEXT_SKILLS:-0}" = 1 ]; then
+      claude_zero_flag='--disable-slash-commands '
+    fi
     claude_settings="'{\"feedbackDrafts\":\"off\"__CLAUDEATTRIBUTION____CLAUDEMDEXCLUDES__}'"
     LAUNCH=${LAUNCH//--settings __CLAUDESETTINGS__/${claude_zero_flag}--settings $claude_settings}
   fi

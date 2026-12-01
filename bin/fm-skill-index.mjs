@@ -285,8 +285,8 @@ export function buildSkillIndex({
   if (useCache && resolvedCachePath && fs.existsSync(resolvedCachePath)) {
     try {
       const cached = JSON.parse(fs.readFileSync(resolvedCachePath, 'utf8'));
-      if (cached && cached.schema_version === 1 && cached.signature === signature) {
-        return { ...cached, cache_hit: true };
+      if (cached && cached.schema_version === 1 && cached.signature === signature && Array.isArray(cached.skills)) {
+        return { ...cached, authorized_skill_roots: authorizedRealRoots, roots, cache_hit: true };
       }
     } catch {
       // Rebuild cleanly on corrupt cache

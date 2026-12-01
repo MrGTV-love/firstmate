@@ -1,15 +1,21 @@
 #!/usr/bin/env node
 // Per-turn zero-context skill picker CLI for Firstmate (Claude Code, omp, and future adapters).
 // Usage:
-//   node bin/fm-skill-turn.mjs select --session-id <id> --turn-id <id> --workspace <dir>
+//   node bin/fm-skill-turn.mjs select --session-id <id> [--turn-id <id>] --workspace <dir>
 //        --harness <claude|omp|dsh|agy> [--fm-home <dir>] [--config-dir <dir>]
 //        [--state-dir <dir>] [--cache <path>] [--root <label>=<dir>]... [--only-roots]
-//        [--index-json <path>] [--profile <recall|precision>] < turn.json
+//        [--profile <recall|precision>] < turn.json
 //   node bin/fm-skill-turn.mjs compact --session-id <id> [--state-dir <dir>]
 //   node bin/fm-skill-turn.mjs --help
 //
+// Without --turn-id the turn is auto-turn-<committed turn count>, read before the session
+// lock, so a duplicate of an uncommitted host event shares one turn id.
+//
 // Pipeline:
-//   Stage 0A: Race-free atomic O_EXCL session lock + canonical base request SHA-256 idempotency.
+//   Stage 0A: Race-free atomic session lock + canonical base request SHA-256 idempotency; a
+//             replay revalidates its recorded skills and makes 0 provider calls.
+//   Stage 0S: Never-send marked regions leave the prompt and assistant summary through
+//             fm_typesafe_brief_task before any matching, request, or persisted prior turn.
 //   Stage 0B: Explicit leading /<skill> or /skill:<skill> fast-path (0 API calls).
 //   Stage 0C: Deterministic wake hints + prior active + workspace-scoped BM25 shortlist (cap 18).
 //   Stage 1:  Fail-closed full-payload privacy check via bin/fm-typesafe-lib.sh over prompt,
@@ -45,8 +51,6 @@ try {
 }
 
 const DEFAULT_CALL_TIMEOUT_MS = 10_000;
-const TURN_RING_LIMIT = 50;
-const OPTIONAL_CAP = 3;
 const NEAR_MISS_MANDATORY_FLOOR = 0.25;
 
 const PROFILES = {
@@ -163,53 +167,79 @@ export function canonicalBaseRequestHash(req) {
   );
 }
 
+function lockIsStale(lockPath) {
+  let raw;
+  try {
+    raw = fs.readFileSync(lockPath, 'utf8');
+  } catch {
+    return false;
+  }
+  let meta = null;
+  try { meta = JSON.parse(raw); } catch {}
+  if (!meta || !Number.isInteger(meta.pid) || meta.pid <= 0) return true;
+  try {
+    process.kill(meta.pid, 0);
+    return false;
+  } catch (err) {
+    return err.code === 'ESRCH';
+  }
+}
+
+function reclaimStaleLock(lockPath) {
+  let ino;
+  try {
+    ino = fs.statSync(lockPath).ino;
+  } catch {
+    return;
+  }
+  if (!lockIsStale(lockPath)) return;
+  const reclaimDir = `${lockPath}.reclaim.d`;
+  try {
+    fs.mkdirSync(reclaimDir, { mode: 0o700 });
+  } catch {
+    return;
+  }
+  try {
+    if (fs.statSync(lockPath).ino === ino && lockIsStale(lockPath)) fs.unlinkSync(lockPath);
+  } catch {
+  } finally {
+    try { fs.rmdirSync(reclaimDir); } catch {}
+  }
+}
+
 /**
- * Race-free atomic O_EXCL session lock with token-verified stale-PID reclaim
- * and no artificial wall-clock timeout while the owning PID is still alive.
+ * Race-free session lock with no wall-clock cutoff while the owning PID is alive.
+ * The complete owner record is linked into place, so a lock is never empty or partial.
+ * A dead-owner or unparseable lock is removed only by the one holder of <lock>.reclaim.d,
+ * after it re-reads the lock there, so a live owner's lock is never unlinked.
  */
 export async function acquireSessionLock(lockPath) {
   fs.mkdirSync(path.dirname(lockPath), { recursive: true, mode: 0o700 });
   const myToken = `${process.pid}-${randomBytes(8).toString('hex')}`;
+  const tmpPath = `${lockPath}.${myToken}.tmp`;
+  fs.writeFileSync(tmpPath, JSON.stringify({ pid: process.pid, token: myToken, at: Date.now() }), { mode: 0o600, flag: 'wx' });
   let backoffMs = 10;
-  for (;;) {
-    try {
-      const fd = fs.openSync(lockPath, 'wx', 0o600);
-      fs.writeSync(fd, JSON.stringify({ pid: process.pid, token: myToken, at: Date.now() }));
-      fs.closeSync(fd);
-      return () => {
-        try {
-          const cur = JSON.parse(fs.readFileSync(lockPath, 'utf8'));
-          if (cur && cur.token === myToken) fs.unlinkSync(lockPath);
-        } catch {}
-      };
-    } catch (err) {
-      if (err.code !== 'EEXIST') throw err;
+  try {
+    for (;;) {
       try {
-        const meta = JSON.parse(fs.readFileSync(lockPath, 'utf8'));
-        let alive = true;
-        if (meta && Number.isInteger(meta.pid) && meta.pid > 0) {
-          try { process.kill(meta.pid, 0); } catch { alive = false; }
-        } else {
-          alive = false;
-        }
-        if (!alive) {
-          const claimPath = `${lockPath}.reclaim.${myToken}`;
-          try {
-            fs.renameSync(lockPath, claimPath);
-            const claimed = JSON.parse(fs.readFileSync(claimPath, 'utf8'));
-            if (claimed && claimed.token === meta.token) fs.unlinkSync(claimPath);
-          } catch {
-            try { fs.unlinkSync(claimPath); } catch {}
-          }
-          continue;
-        }
-      } catch {
-        // Owner mid-write or just released; wait and retry
+        fs.linkSync(tmpPath, lockPath);
+        break;
+      } catch (err) {
+        if (err.code !== 'EEXIST') throw err;
       }
+      reclaimStaleLock(lockPath);
       await new Promise((r) => setTimeout(r, backoffMs));
       backoffMs = Math.min(Math.round(backoffMs * 1.5), 100);
     }
+  } finally {
+    try { fs.unlinkSync(tmpPath); } catch {}
   }
+  return () => {
+    try {
+      const cur = JSON.parse(fs.readFileSync(lockPath, 'utf8'));
+      if (cur && cur.token === myToken) fs.unlinkSync(lockPath);
+    } catch {}
+  };
 }
 
 function safeSessionFileName(sessionId) {
@@ -224,7 +254,6 @@ function readSessionState(sessionFile) {
       injected_skills: {},
       prior_turns: [],
       turns_by_id: {},
-      turn_id_order: [],
       compaction_epoch: 0,
     };
   }
@@ -235,7 +264,6 @@ function readSessionState(sessionFile) {
     injected_skills: parsed.injected_skills && typeof parsed.injected_skills === 'object' ? parsed.injected_skills : {},
     prior_turns: Array.isArray(parsed.prior_turns) ? parsed.prior_turns : [],
     turns_by_id: parsed.turns_by_id && typeof parsed.turns_by_id === 'object' ? parsed.turns_by_id : {},
-    turn_id_order: Array.isArray(parsed.turn_id_order) ? parsed.turn_id_order : Object.keys(parsed.turns_by_id || {}),
     compaction_epoch: Number.isInteger(parsed.compaction_epoch) ? parsed.compaction_epoch : 0,
   };
 }
@@ -247,45 +275,67 @@ function writeSessionStateAtomic(sessionFile, session) {
   fs.renameSync(tmpPath, sessionFile);
 }
 
-/**
- * Full-payload fail-closed never-send policy check over ALL strings in payloadObj
- * (prompt, prior turns, AND candidate skill descriptions) using bin/fm-typesafe-lib.sh.
- */
-export function checkFullPayloadNeverSend(payloadObj, policyPath, scratchPath) {
-  if (!policyPath) return { permitted: true, reason: null };
-  let lstat;
+function privateScratchFile(scratchDir, name, content = '') {
+  const file = path.join(scratchDir, name);
+  const fd = fs.openSync(file, 'wx', 0o600);
   try {
-    lstat = fs.lstatSync(policyPath);
-  } catch (err) {
-    if (err.code === 'ENOENT') return { permitted: true, reason: null };
-    return { permitted: false, reason: `never_send_policy_inspect_failed: ${err.code || err.message}` };
+    fs.writeSync(fd, content);
+  } finally {
+    fs.closeSync(fd);
   }
-  try {
-    const st = fs.statSync(policyPath);
-    if (!st.isFile()) return { permitted: false, reason: 'never_send_policy_not_a_file' };
-    fs.accessSync(policyPath, fs.constants.R_OK);
-  } catch (err) {
-    return { permitted: false, reason: `never_send_policy_unreadable: ${err.code || err.message}` };
-  }
-  if (!lstat) return { permitted: false, reason: 'never_send_policy_missing_lstat' };
+  return file;
+}
 
+function runTypesafeLib(script, args, input) {
   try {
     execFileSync(
       'bash',
       [
         '-c',
-        '. "$1"; request=$(jq \'{body: ., keys: [.. | objects | keys[]]}\') || exit 1; fm_typesafe_permitted "$request" "$2" "$3" || { printf "%s\\n" "$FM_TYPESAFE_WITHHELD_REASON" >&2; exit 1; }',
+        `. "$1"; ${script} || { printf "%s\\n" "\${FM_TYPESAFE_WITHHELD_REASON:-withheld}" >&2; exit 1; }`,
         'fm-skill-turn',
         TYPESAFE_LIB,
-        policyPath,
-        scratchPath,
+        ...args,
       ],
-      { input: JSON.stringify(payloadObj), encoding: 'utf8', stdio: ['pipe', 'ignore', 'pipe'] }
+      { input, encoding: 'utf8', stdio: ['pipe', 'ignore', 'pipe'] }
     );
     return { permitted: true, reason: null };
   } catch (err) {
     return { permitted: false, reason: String(err.stderr || err.message || 'withheld_by_never_send').trim() };
   }
+}
+
+/**
+ * Applies the shared never-send brief boundary (fm_typesafe_brief_task) to each text:
+ * enabled marked regions are removed, and a marker problem or uninspectable policy withholds.
+ */
+function sanitizeTurnTexts(texts, policyPath, scratchDir) {
+  const out = [];
+  for (const [i, text] of texts.entries()) {
+    if (!text) {
+      out.push('');
+      continue;
+    }
+    const inPath = privateScratchFile(scratchDir, `text-${i}.in`, text.endsWith('\n') ? text : `${text}\n`);
+    const outPath = privateScratchFile(scratchDir, `text-${i}.out`);
+    const res = runTypesafeLib('fm_typesafe_brief_task "$3" "$2" "$4"', [policyPath, inPath, outPath], '');
+    if (!res.permitted) return { ok: false, reason: res.reason, texts: [] };
+    out.push(fs.readFileSync(outPath, 'utf8').replace(/\n+$/, ''));
+  }
+  return { ok: true, reason: null, texts: out };
+}
+
+/**
+ * Full-payload fail-closed never-send literal check over ALL strings and keys in payloadObj
+ * (prompt, prior turns, AND candidate skill descriptions) using bin/fm-typesafe-lib.sh.
+ */
+function checkFullPayloadNeverSend(payloadObj, policyPath, scratchDir) {
+  const scratchPath = privateScratchFile(scratchDir, 'request-strings.txt');
+  return runTypesafeLib(
+    'request=$(jq \'{body: ., keys: [.. | objects | keys[]]}\') || exit 1; fm_typesafe_permitted "$request" "$2" "$3"',
+    [policyPath, scratchPath],
+    JSON.stringify(payloadObj)
+  );
 }
 
 /**
@@ -400,20 +450,23 @@ export async function selectTurn(req, opts = {}) {
   const lockPath = path.join(stateDir, `${safeId}.lock`);
   const sessionFile = path.join(stateDir, `${safeId}.json`);
 
+  if (!req.turn_id) {
+    req = { ...req, turn_id: `auto-turn-${Object.keys(readSessionState(sessionFile).turns_by_id).length}` };
+  }
+
   const release = await acquireSessionLock(lockPath);
+  let scratchDir = null;
   try {
     const session = readSessionState(sessionFile);
 
-    // STAGE 0A: Canonical idempotency & conflict check BEFORE slash, reads, privacy, or provider calls
+    // STAGE 0A: Canonical idempotency & conflict check BEFORE slash, privacy, or provider calls
     const reqHash = canonicalBaseRequestHash(req);
     const priorRecord = session.turns_by_id[req.turn_id];
-    if (priorRecord) {
-      if (priorRecord.request_sha256 === reqHash) {
-        return { ...priorRecord.result, idempotent_replay: true };
-      }
+    if (priorRecord && priorRecord.request_sha256 !== reqHash) {
       return {
         status: 'conflict',
         reason: 'turn_id_reused_with_modified_base_request',
+        turn_id: req.turn_id,
         idempotent_replay: false,
         active_skills: [],
         deliveries: [],
@@ -423,86 +476,104 @@ export async function selectTurn(req, opts = {}) {
       };
     }
 
-    // Load or build skill index
-    const index = opts.indexObj
-      ? opts.indexObj
-      : buildSkillIndex({
-          workspace: req.workspace,
-          fmRoot: opts.fmRoot || DEFAULT_FM_ROOT,
-          homeDir: opts.homeDir || os.homedir(),
-          rootsOverride: opts.onlyRoots ? opts.extraRoots || [] : null,
-          extraRoots: opts.onlyRoots ? [] : opts.extraRoots || [],
-          cachePath: opts.cachePath || null,
-          useCache: opts.useCache !== false,
-        });
+    // The cache supplies skill records only; authorized roots are always resolved here and now
+    const index = buildSkillIndex({
+      workspace: req.workspace,
+      fmRoot: opts.fmRoot || DEFAULT_FM_ROOT,
+      homeDir: opts.homeDir || os.homedir(),
+      rootsOverride: opts.onlyRoots ? opts.extraRoots || [] : null,
+      extraRoots: opts.onlyRoots ? [] : opts.extraRoots || [],
+      cachePath: opts.cachePath || null,
+      useCache: opts.useCache !== false,
+    });
     const byName = new Map(index.skills.map((s) => [s.name, s]));
-    const authorizedRoots = index.authorized_skill_roots || [];
+    const authorizedRoots = index.authorized_skill_roots;
 
-    const deliverAndCommit = (baseStatus, selectedNames, extra = {}) => {
+    // Delivery-time realpath + narrow-root + content SHA-256 revalidation INSIDE selectTurn().
+    // A body is inline unless an earlier, different turn already injected the same content.
+    const deliverSkills = (targets) => {
       const deliveries = [];
       const refused = [];
-      const deliveredNames = [];
-      for (const name of selectedNames) {
-        const sk = byName.get(name);
-        if (!sk) continue;
-        // Delivery-time realpath + narrow-root + content SHA-256 revalidation INSIDE selectTurn()
-        const auth = authorizeSkillFile(sk.entry_path, authorizedRoots, sk.realpath, sk.content_sha256);
-        if (!auth.ok) {
-          refused.push({ name, reason: auth.reason });
+      for (const t of targets) {
+        if (!/^[0-9a-f]{64}$/.test(String(t.content_sha256 || ''))) {
+          refused.push({ name: t.name, reason: 'missing_content_sha256' });
           continue;
         }
-        deliveredNames.push(name);
-        const already = session.injected_skills[name];
-        if (already && already.content_sha256 === auth.sha256) {
-          deliveries.push({ name, mode: 'continue', chars: 112, realpath: auth.realpath });
+        const auth = authorizeSkillFile(t.entry_path, authorizedRoots, t.realpath, t.content_sha256);
+        if (!auth.ok) {
+          refused.push({ name: t.name, reason: auth.reason });
+          continue;
+        }
+        const already = session.injected_skills[t.name];
+        const base = { name: t.name, realpath: auth.realpath, content_sha256: auth.sha256 };
+        if (already && already.content_sha256 === auth.sha256 && already.turn_id !== req.turn_id) {
+          deliveries.push({ ...base, mode: 'continue', chars: 112 });
         } else {
-          deliveries.push({ name, mode: 'inline', chars: auth.body.length, realpath: auth.realpath, body: auth.body });
-          session.injected_skills[name] = { content_sha256: auth.sha256, turn_id: req.turn_id };
+          deliveries.push({ ...base, mode: 'inline', chars: auth.body.length, body: auth.body });
+          session.injected_skills[t.name] = { content_sha256: auth.sha256, turn_id: req.turn_id };
         }
       }
+      return { deliveries, refused };
+    };
 
-      const nearMissMandatory = extra.near_miss_mandatory || [];
-      const degradedBanner = extra.degraded_banner || null;
-      const deactivatedNames = session.active_skills.filter((n) => !deliveredNames.includes(n));
-      const renderedContext = renderDeliveries(deliveries, nearMissMandatory, degradedBanner, deactivatedNames);
-      const compactDeliveries = deliveries.map(({ body: _b, ...rest }) => rest);
-
-      const finalStatus = refused.length && !deliveredNames.length ? 'refused_source' : baseStatus;
-      const result = {
-        status: finalStatus,
-        active_skills: deliveredNames,
-        deactivated_skills: deactivatedNames,
-        deliveries: compactDeliveries,
-        refused,
-        near_miss_mandatory: nearMissMandatory,
+    const buildResult = (baseStatus, delivered, fields) => {
+      const renderedContext = renderDeliveries(
+        delivered.deliveries,
+        fields.near_miss_mandatory,
+        fields.degraded_banner,
+        fields.deactivated_skills
+      );
+      return {
+        ...fields,
+        status: delivered.refused.length && !delivered.deliveries.length ? 'refused_source' : baseStatus,
+        turn_id: req.turn_id,
+        active_skills: delivered.deliveries.map((d) => d.name),
+        deliveries: delivered.deliveries.map(({ body: _b, ...rest }) => rest),
+        refused: delivered.refused,
         rendered_context: renderedContext,
         injected_bytes: Buffer.byteLength(renderedContext, 'utf8'),
         latency_ms: Math.round(performance.now() - t0),
         compaction_epoch: session.compaction_epoch,
-        ...extra.meta,
       };
+    };
+
+    if (priorRecord) {
+      const prior = priorRecord.result;
+      const delivered = deliverSkills(prior.deliveries.map((d) => ({ ...d, entry_path: d.realpath })));
+      const result = buildResult(prior.base_status, delivered, prior);
+      writeSessionStateAtomic(sessionFile, session);
+      return { ...result, idempotent_replay: true };
+    }
+
+    // STAGE 0S: never-send marked regions leave both texts before matching, sending, or persisting
+    const policyPath = path.join(configDir, 'dispatch-never-send');
+    scratchDir = fs.mkdtempSync(path.join(stateDir, 'never-send-scan.'));
+    const sanitized = sanitizeTurnTexts([String(req.prompt || ''), String(req.assistant_summary || '')], policyPath, scratchDir);
+    const prompt = sanitized.ok ? sanitized.texts[0] : String(req.prompt || '');
+    const priorTurnText = sanitized.ok
+      ? { user: sanitized.texts[0], assistant_summary: sanitized.texts[1] }
+      : { user: '', assistant_summary: '' };
+
+    const deliverAndCommit = (baseStatus, selectedNames, extra = {}) => {
+      const delivered = deliverSkills(selectedNames.map((n) => byName.get(n)));
+      const deliveredNames = delivered.deliveries.map((d) => d.name);
+      const result = buildResult(baseStatus, delivered, {
+        base_status: baseStatus,
+        deactivated_skills: session.active_skills.filter((n) => !deliveredNames.includes(n)),
+        near_miss_mandatory: extra.near_miss_mandatory || [],
+        degraded_banner: extra.degraded_banner || null,
+        ...extra.meta,
+      });
 
       session.active_skills = deliveredNames;
-      session.prior_turns = [
-        ...session.prior_turns.slice(-1),
-        {
-          user: req.prompt,
-          assistant_summary: req.assistant_summary || '',
-          active_skills: deliveredNames,
-        },
-      ];
+      session.prior_turns = [...session.prior_turns.slice(-1), { ...priorTurnText, active_skills: deliveredNames }];
       session.turns_by_id[req.turn_id] = { request_sha256: reqHash, result };
-      session.turn_id_order.push(req.turn_id);
-      while (session.turn_id_order.length > TURN_RING_LIMIT) {
-        const oldest = session.turn_id_order.shift();
-        if (oldest && oldest !== req.turn_id) delete session.turns_by_id[oldest];
-      }
       writeSessionStateAtomic(sessionFile, session);
       return { ...result, idempotent_replay: false };
     };
 
     // STAGE 0B: Explicit leading /<skill> or /skill:<skill> fast-path (0 API calls)
-    const slashM = String(req.prompt || '').trim().match(/^\/(?:skill:)?([a-z0-9][a-z0-9_-]*)\b/i);
+    const slashM = prompt.trim().match(/^\/(?:skill:)?([a-z0-9][a-z0-9_-]*)\b/i);
     if (slashM && byName.has(slashM[1])) {
       return deliverAndCommit('explicit_slash', [slashM[1]], {
         meta: { provider: 'none', input_tokens: 0, output_tokens: 0 },
@@ -513,52 +584,54 @@ export async function selectTurn(req, opts = {}) {
     const bm25 = new BM25Index(index.skills);
     const wakeHints = [];
     for (const r of MANDATORY_WAKE_PATTERNS) {
-      if (r.re.test(req.prompt)) {
+      if (r.re.test(prompt)) {
         for (const skName of r.skills) {
           if (byName.has(skName) && !wakeHints.includes(skName)) wakeHints.push(skName);
         }
       }
     }
     const priorActive = session.active_skills.filter((n) => byName.has(n));
-    const bm25Hits = bm25.search(req.prompt, 15);
+    const bm25Hits = bm25.search(prompt, 15);
     const candList = [...new Set([...wakeHints, ...priorActive])];
     for (const h of bm25Hits) {
       if (!candList.includes(h.skill.name) && candList.length < 18) {
         candList.push(h.skill.name);
       }
     }
-    const candidates = candList.map((n) => byName.get(n)).filter(Boolean);
+    const candidates = candList.map((n) => byName.get(n));
 
     const runLocalDegraded = (status, reason) => {
       const matched = [...wakeHints];
-      const mandHits = bm25.search(req.prompt, 20);
+      const mandHits = bm25.search(prompt, 20);
       for (const h of mandHits) {
         if (h.skill.is_agent_only && h.score >= 3.5 && !matched.includes(h.skill.name)) {
           matched.push(h.skill.name);
         }
       }
-      if (!matched.length && priorActive.length && String(req.prompt || '').trim().split(/\s+/).length <= 8) {
+      if (!matched.length && priorActive.length && prompt.trim().split(/\s+/).length <= 8) {
         for (const p of priorActive) if (!matched.includes(p)) matched.push(p);
       }
-      const banner = matched.length
+      const unloadedMandatory = index.skills.filter((s) => s.is_agent_only && !matched.includes(s.name)).map((s) => s.name);
+      let banner = matched.length
         ? `Local degraded skill selection (${status}: ${reason}). Mandatory candidates loaded locally: ${matched.join(', ')}.`
         : `Local degraded skill selection (${status}: ${reason}). Remote classifier unavailable; check applicable skills if needed.`;
+      if (unloadedMandatory.length) {
+        banner += `\nThese mandatory agent-only procedures were not loaded. Before you act, read each one that applies to this turn: ${unloadedMandatory.join(', ')}.`;
+      }
       return deliverAndCommit(status, matched, {
         degraded_banner: banner,
         meta: { provider: 'local_degraded', reason, input_tokens: 0, output_tokens: 0 },
       });
     };
 
-    if (!candidates.length) {
-      return deliverAndCommit('picked', [], {
-        meta: { provider: 'none', input_tokens: 0, output_tokens: 0 },
-      });
+    if (!sanitized.ok) {
+      return runLocalDegraded('degraded_privacy', sanitized.reason);
     }
 
     // Build complete outbound Jev payload (human-readable skill names & descriptions, never opaque IDs)
     const state = {
       workspace: path.basename(path.resolve(req.workspace || process.cwd())),
-      current_user_turn: req.prompt,
+      current_user_turn: prompt,
       recent_conversation: session.prior_turns.map((t, i) => ({
         turn: i + 1,
         user: t.user,
@@ -593,13 +666,16 @@ export async function selectTurn(req, opts = {}) {
       );
     }
 
-    // STAGE 1: Full-payload fail-closed privacy withholding check
-    const policyPath = opts.policyPath ?? path.join(configDir, 'dispatch-never-send');
-    const scratchPath = path.join(stateDir, `never-send-scan.${process.pid}.${randomBytes(4).toString('hex')}.txt`);
-    const perm = checkFullPayloadNeverSend({ state, questions }, policyPath, scratchPath);
-    try { fs.unlinkSync(scratchPath); } catch {}
+    // STAGE 1: Full-payload fail-closed privacy withholding check, before any early return
+    const perm = checkFullPayloadNeverSend({ state, questions }, policyPath, scratchDir);
     if (!perm.permitted) {
       return runLocalDegraded('degraded_privacy', perm.reason);
+    }
+
+    if (!candidates.length) {
+      return deliverAndCommit('picked', [], {
+        meta: { provider: 'none', input_tokens: 0, output_tokens: 0 },
+      });
     }
 
     // STAGE 2: Direct TypeSafe first -> OpenRouter fallback -> Dual-outage degraded mode
@@ -680,7 +756,7 @@ export async function selectTurn(req, opts = {}) {
     optionalPicked.sort((a, b) => b.p - a.p);
     nearMissMandatory.sort((a, b) => b.score - a.score);
 
-    const selected = [...mandatoryPicked.map((x) => x.name), ...optionalPicked.slice(0, OPTIONAL_CAP).map((x) => x.name)];
+    const selected = [...mandatoryPicked, ...optionalPicked].map((x) => x.name);
     return deliverAndCommit('picked', selected, {
       near_miss_mandatory: nearMissMandatory,
       meta: {
@@ -693,6 +769,7 @@ export async function selectTurn(req, opts = {}) {
       },
     });
   } finally {
+    if (scratchDir) fs.rmSync(scratchDir, { recursive: true, force: true });
     release();
   }
 }
@@ -700,12 +777,16 @@ export async function selectTurn(req, opts = {}) {
 function printHelp() {
   process.stdout.write(
     'Usage:\n' +
-    '  node bin/fm-skill-turn.mjs select --session-id <id> --turn-id <id> --workspace <dir>\n' +
+    '  node bin/fm-skill-turn.mjs select --session-id <id> [--turn-id <id>] --workspace <dir>\n' +
     '       --harness <claude|omp|dsh|agy> [--fm-home <dir>] [--config-dir <dir>]\n' +
     '       [--state-dir <dir>] [--cache <path>] [--root <label>=<dir>]... [--only-roots]\n' +
-    '       [--index-json <path>] [--profile <recall|precision>] < turn.json\n' +
+    '       [--profile <recall|precision>] < turn.json\n' +
     '  node bin/fm-skill-turn.mjs compact --session-id <id> [--state-dir <dir>]\n'
   );
+}
+
+function emitAndExit(result, code) {
+  process.stdout.write(JSON.stringify(result) + '\n', () => process.exit(code));
 }
 
 function parseCliArgs(argv) {
@@ -723,7 +804,6 @@ function parseCliArgs(argv) {
     configDir: null,
     stateDir: null,
     cachePath: null,
-    indexJson: null,
     profile: null,
     extraRoots: [],
     onlyRoots: false,
@@ -742,7 +822,6 @@ function parseCliArgs(argv) {
     else if (a === '--state-dir') opts.stateDir = argv[++i];
     else if (a === '--cache') opts.cachePath = argv[++i];
     else if (a === '--no-cache') opts.useCache = false;
-    else if (a === '--index-json') opts.indexJson = argv[++i];
     else if (a === '--profile') opts.profile = argv[++i];
     else if (a === '--only-roots') opts.onlyRoots = true;
     else if (a === '--root') {
@@ -765,20 +844,18 @@ if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
       const opts = parseCliArgs(process.argv.slice(2));
       if (opts.help) {
         printHelp();
-        process.exit(0);
+        return;
       }
       if (!opts.sessionId) throw new Error('--session-id is required');
       const stateDir = opts.stateDir || path.join(os.homedir(), '.cache', 'fm-skills', 'sessions');
 
       if (opts.cmd === 'compact') {
         const res = await handleCompaction({ sessionId: opts.sessionId, stateDir });
-        process.stdout.write(JSON.stringify(res) + '\n');
-        process.exit(0);
+        emitAndExit(res, 0);
+        return;
       }
 
       if (opts.cmd !== 'select') throw new Error(`Unknown subcommand: ${opts.cmd}`);
-      if (!opts.turnId) throw new Error('--turn-id is required');
-
       const rawStdin = fs.readFileSync(0, 'utf8');
       let inputObj;
       try {
@@ -787,7 +864,6 @@ if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
         inputObj = { prompt: rawStdin, assistant_summary: '' };
       }
 
-      const indexObj = opts.indexJson ? JSON.parse(fs.readFileSync(opts.indexJson, 'utf8')) : null;
       const res = await selectTurn(
         {
           session_id: opts.sessionId,
@@ -807,13 +883,11 @@ if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
           useCache: opts.useCache,
           extraRoots: opts.extraRoots,
           onlyRoots: opts.onlyRoots,
-          indexObj,
           profile: opts.profile,
         }
       );
 
-      process.stdout.write(JSON.stringify(res) + '\n');
-      process.exit(res.status === 'conflict' ? 2 : 0);
+      emitAndExit(res, res.status === 'conflict' ? 2 : 0);
     } catch (err) {
       process.stderr.write(`fm-skill-turn error: ${err.message}\n`);
       process.exit(1);
