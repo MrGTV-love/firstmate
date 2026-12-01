@@ -847,6 +847,7 @@ class SinkPump:
         self.in_q = collections.deque()
         self.relay_pending_bytes = 0
         self.total_pending_bytes = 0
+        self.relay_partial = False
         self.live_cap = 65536
         self.closing = False
         self.feeder_done = False
@@ -1056,6 +1057,7 @@ class SinkPump:
             if self.feeder_done:
                 return
             self.in_q.append((True, raw_chunk))
+            self.relay_partial = not raw_chunk.endswith(b'\n')
             self.relay_pending_bytes += len(raw_chunk)
             self.total_pending_bytes += len(raw_chunk)
             self.cond.notify_all()
@@ -1075,6 +1077,9 @@ class SinkPump:
         with self.lock:
             if self.error is not None or self.feeder_done:
                 return
+            if self.relay_partial:
+                raw_bytes = b'\n' + raw_bytes
+                self.relay_partial = False
             self.in_q.append((False, raw_bytes))
             self.total_pending_bytes += len(raw_bytes)
             self.cond.notify_all()
