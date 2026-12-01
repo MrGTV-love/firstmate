@@ -1,0 +1,39 @@
+Same 7/8-arg fm_refuse calls run against base (609f308) and new bin/fm-refuse-lib.sh, each with its own temp FM_HOME, under /bin/bash 3.2.
+--- stderr base:
+REFUSED: guard=my-guard rule=my-rule missing=thing
+completing-command: FM_FRICTION_OPERATION_ID=op-fixed FM_FRICTION_EPISODE_ID=op-fixed bin/fix.sh --go?evil
+rc=0
+REFUSED: guard=my-guard rule=my-rule missing=other
+human-only-exit: ask the captain?x
+rc=0
+REFUSED: guard=my-guard rule=my-rule missing=thing
+fm-friction: invalid refusal exit category; guarded result unchanged
+rc=0
+--- stderr new:
+REFUSED: guard=my-guard rule=my-rule missing=thing
+completing-command: FM_FRICTION_OPERATION_ID=op-fixed FM_FRICTION_EPISODE_ID=op-fixed bin/fix.sh --go?evil
+rc=0
+REFUSED: guard=my-guard rule=my-rule missing=other
+human-only-exit: ask the captain?x
+rc=0
+REFUSED: guard=my-guard rule=my-rule missing=thing
+fm-friction: invalid refusal exit category; guarded result unchanged
+rc=0
+--- stderr diff (empty = identical):
+IDENTICAL STDERR
+--- ledger rows base (ts/event_id/revision/session removed):
+{"actor": "unknown", "adjudication": "unknown", "at": "2026-12-01T01:16:40.773Z", "attempt_id": "2c39a0fa-8fd5-4142-b02a-d39739bab788", "episode_id": "op-fixed", "execution_kind": "live", "exit_kind": "machine", "exit_printed": true, "first_block_at": "2026-12-01T01:16:40.773Z", "guard_id": "my-guard", "guard_revision": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "new_information": "unknown", "operation_id": "op-fixed", "outcome": "blocked", "proof_digest": "unknown", "reason": "my-rule", "rule_id": "my-rule", "schema": "fm-friction.v1", "subject": {"head": "unknown", "identity": "sha256:2e56aa36f538b33b48f37ef51e54ddb5cb9c7935e65c296b7494a17e8dff2a12", "kind": "path"}, "task_id": "sha256:7afaa346b4bf92bf9dc21e9ae809887412a86beb766842e99df7fee6573a4781", "theater": "unknown"}
+{"actor": "unknown", "adjudication": "unknown", "at": "2026-12-01T01:16:40.823Z", "attempt_id": "9dcf5681-e202-4b22-8cf6-e91011d7aeaa", "episode_id": "op-fixed", "execution_kind": "live", "exit_kind": "human-only", "exit_printed": true, "first_block_at": "2026-12-01T01:16:40.823Z", "guard_id": "my-guard", "guard_revision": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "new_information": "unknown", "operation_id": "op-fixed", "outcome": "blocked", "proof_digest": "unknown", "reason": "my-rule", "rule_id": "my-rule", "schema": "fm-friction.v1", "subject": {"head": "unknown", "identity": "sha256:5318b0b5d9a3277529b1731a0f5fa2abdae8cf4b98b0c1217192e26b2f4c7751", "kind": "path"}, "task_id": "unknown", "theater": "unknown"}
+--- ledger rows new:
+{"actor": "unknown", "adjudication": "unknown", "at": "2026-12-01T01:16:40.888Z", "attempt_id": "e4bec836-bf29-4fb2-b550-92ac4494d092", "episode_id": "op-fixed", "execution_kind": "live", "exit_kind": "machine", "exit_printed": true, "first_block_at": "2026-12-01T01:16:40.888Z", "guard_id": "my-guard", "guard_revision": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "new_information": "unknown", "operation_id": "op-fixed", "outcome": "blocked", "proof_digest": "unknown", "reason": "my-rule", "rule_id": "my-rule", "schema": "fm-friction.v1", "subject": {"head": "unknown", "identity": "sha256:2e56aa36f538b33b48f37ef51e54ddb5cb9c7935e65c296b7494a17e8dff2a12", "kind": "path"}, "task_id": "sha256:7afaa346b4bf92bf9dc21e9ae809887412a86beb766842e99df7fee6573a4781", "theater": "unknown"}
+{"actor": "unknown", "adjudication": "unknown", "at": "2026-12-01T01:16:40.932Z", "attempt_id": "066e0b23-109b-4cc3-9b66-3770bb377665", "episode_id": "op-fixed", "execution_kind": "live", "exit_kind": "human-only", "exit_printed": true, "first_block_at": "2026-12-01T01:16:40.932Z", "guard_id": "my-guard", "guard_revision": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "new_information": "unknown", "operation_id": "op-fixed", "outcome": "blocked", "proof_digest": "unknown", "reason": "my-rule", "rule_id": "my-rule", "schema": "fm-friction.v1", "subject": {"head": "unknown", "identity": "sha256:5318b0b5d9a3277529b1731a0f5fa2abdae8cf4b98b0c1217192e26b2f4c7751", "kind": "path"}, "task_id": "unknown", "theater": "unknown"}
+--- ledger diff:
+1,2c1,2
+< {"actor": "unknown", "adjudication": "unknown", "at": "2026-12-01T01:16:40.773Z", "attempt_id": "2c39a0fa-8fd5-4142-b02a-d39739bab788", "episode_id": "op-fixed", "execution_kind": "live", "exit_kind": "machine", "exit_printed": true, "first_block_at": "2026-12-01T01:16:40.773Z", "guard_id": "my-guard", "guard_revision": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "new_information": "unknown", "operation_id": "op-fixed", "outcome": "blocked", "proof_digest": "unknown", "reason": "my-rule", "rule_id": "my-rule", "schema": "fm-friction.v1", "subject": {"head": "unknown", "identity": "sha256:2e56aa36f538b33b48f37ef51e54ddb5cb9c7935e65c296b7494a17e8dff2a12", "kind": "path"}, "task_id": "sha256:7afaa346b4bf92bf9dc21e9ae809887412a86beb766842e99df7fee6573a4781", "theater": "unknown"}
+< {"actor": "unknown", "adjudication": "unknown", "at": "2026-12-01T01:16:40.823Z", "attempt_id": "9dcf5681-e202-4b22-8cf6-e91011d7aeaa", "episode_id": "op-fixed", "execution_kind": "live", "exit_kind": "human-only", "exit_printed": true, "first_block_at": "2026-12-01T01:16:40.823Z", "guard_id": "my-guard", "guard_revision": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "new_information": "unknown", "operation_id": "op-fixed", "outcome": "blocked", "proof_digest": "unknown", "reason": "my-rule", "rule_id": "my-rule", "schema": "fm-friction.v1", "subject": {"head": "unknown", "identity": "sha256:5318b0b5d9a3277529b1731a0f5fa2abdae8cf4b98b0c1217192e26b2f4c7751", "kind": "path"}, "task_id": "unknown", "theater": "unknown"}
+---
+> {"actor": "unknown", "adjudication": "unknown", "at": "2026-12-01T01:16:40.888Z", "attempt_id": "e4bec836-bf29-4fb2-b550-92ac4494d092", "episode_id": "op-fixed", "execution_kind": "live", "exit_kind": "machine", "exit_printed": true, "first_block_at": "2026-12-01T01:16:40.888Z", "guard_id": "my-guard", "guard_revision": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "new_information": "unknown", "operation_id": "op-fixed", "outcome": "blocked", "proof_digest": "unknown", "reason": "my-rule", "rule_id": "my-rule", "schema": "fm-friction.v1", "subject": {"head": "unknown", "identity": "sha256:2e56aa36f538b33b48f37ef51e54ddb5cb9c7935e65c296b7494a17e8dff2a12", "kind": "path"}, "task_id": "sha256:7afaa346b4bf92bf9dc21e9ae809887412a86beb766842e99df7fee6573a4781", "theater": "unknown"}
+> {"actor": "unknown", "adjudication": "unknown", "at": "2026-12-01T01:16:40.932Z", "attempt_id": "066e0b23-109b-4cc3-9b66-3770bb377665", "episode_id": "op-fixed", "execution_kind": "live", "exit_kind": "human-only", "exit_printed": true, "first_block_at": "2026-12-01T01:16:40.932Z", "guard_id": "my-guard", "guard_revision": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "new_information": "unknown", "operation_id": "op-fixed", "outcome": "blocked", "proof_digest": "unknown", "reason": "my-rule", "rule_id": "my-rule", "schema": "fm-friction.v1", "subject": {"head": "unknown", "identity": "sha256:5318b0b5d9a3277529b1731a0f5fa2abdae8cf4b98b0c1217192e26b2f4c7751", "kind": "path"}, "task_id": "unknown", "theater": "unknown"}
+raw keys present: ['actor', 'adjudication', 'at', 'attempt_id', 'elapsed_ms', 'episode_id', 'event_id', 'execution_kind', 'exit_kind', 'exit_printed', 'first_block_at', 'guard_id', 'guard_revision', 'new_information', 'operation_id', 'outcome', 'proof_digest', 'reason', 'rule_id', 'schema', 'subject', 'task_id', 'theater']
+--- ledger diff with per-run time/uuid fields (at, attempt_id, first_block_at, event_id, elapsed_ms) also removed:
+IDENTICAL LEDGER ROWS (2 rows each)

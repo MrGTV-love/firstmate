@@ -1,0 +1,3 @@
+bash=3.2.57(1)-release
+2000 lightweight fm_refuse calls: 127 ms total, 63.4 us/call
+2000 one-subshell-fork baseline loops: 6633 ms total, 3316.3 us/call

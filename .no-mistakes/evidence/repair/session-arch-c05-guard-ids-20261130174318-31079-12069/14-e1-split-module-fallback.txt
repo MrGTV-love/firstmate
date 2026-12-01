@@ -1,0 +1,15 @@
+bin/fm-home-write.sh contains exit 2: False
+=================== CASE: split-module: marker file renamed to a split-out module that lacks the match; owner still holds it -> pass
+$ python3 bin/fm_guard_audit.py --mode enforce
+AUDIT_SUMMARY mode=enforce guards=202 violations=0 allowlisted=0 stale=0 shown=0 missing=0 resurrected=0
+exit=0
+=================== CASE: split-module: match in an emitters module only (owner + declared file lack it) -> pass
+$ python3 bin/fm_guard_audit.py --mode enforce
+AUDIT_SUMMARY mode=enforce guards=202 violations=0 allowlisted=0 stale=0 shown=0 missing=0 resurrected=0
+exit=0
+=================== CASE: split-module: match lives only in an unrelated runtime file (not declared, owner, or emitter) -> E1
+$ python3 bin/fm_guard_audit.py --mode enforce
+VIOLATION E1 jev-pretool-deny: site marker 'fx-split-unique-marker' in bin/fm-home-write.sh matches no site
+VIOLATION E1 jev-pretool-deny: guard 'jev-pretool-deny' has zero live emission sites in runtime code
+AUDIT_SUMMARY mode=enforce guards=202 violations=2 allowlisted=0 stale=0 shown=2 missing=0 resurrected=0
+exit=1

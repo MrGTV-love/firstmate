@@ -1,0 +1,19 @@
+== tsc on correct use of bin/fm_refuse.d.ts
+ok.ts(1,51): error TS7016: Could not find a declaration file for module './fm_refuse.mjs'. '/var/folders/z8/7g01lsx95d77m5k2z1qzsngr0000gn/T/tmp.Ouz1ns5EnC/ts/fm_refuse.mjs' implicitly has an 'any' type.
+exit=1
+== tsc on wrong use (must fail)
+bad.ts(1,26): error TS7016: Could not find a declaration file for module './fm_refuse.mjs'. '/var/folders/z8/7g01lsx95d77m5k2z1qzsngr0000gn/T/tmp.Ouz1ns5EnC/ts/fm_refuse.mjs' implicitly has an 'any' type.
+exit=1
+== same declarations renamed to fm_refuse.d.mts (control experiment)
+-- ok.ts:
+exit=0
+-- bad.ts (must fail):
+bad.ts(2,7): error TS2322: Type 'string' is not assignable to type 'number'.
+bad.ts(2,46): error TS2322: Type 'number' is not assignable to type 'string'.
+exit=1
+
+== repo's own Pi typecheck settings (tests/fm-pi-primary-types.test.sh tsconfig, minus types:[node]); shipped files bin/fm_refuse.d.ts + bin/fm_refuse.mjs; consumer: import from "./bin/fm_refuse.mjs"
+ok.ts(1,51): error TS7016: Could not find a declaration file for module './bin/fm_refuse.mjs'. '/var/folders/z8/7g01lsx95d77m5k2z1qzsngr0000gn/T/tmp.Ouz1ns5EnC/ts2/bin/fm_refuse.mjs' implicitly has an 'any' type.
+exit=1
+== same, but declarations also present as bin/fm_refuse.d.mts (control)
+exit=0

@@ -1,0 +1,21 @@
+=================== CASE: s5-schema-drop-new-or-touched
+mutation: lint-allowlist.json schema_version 2 -> 1
+$ python3 bin/fm_guard_audit.py --mode new-or-touched --base HEAD
+VIOLATION S5 allowlist: schema_version dropped below 2, which would unseal the burn-down list
+AUDIT_SUMMARY mode=new-or-touched guards=202 violations=1 allowlisted=0 stale=0 shown=1 missing=0 resurrected=0
+exit=1
+=================== CASE: touched-refusal-with-event-log=/var/folders/z8/7g01lsx95d77m5k2z1qzsngr0000gn/T/tmp.Ouz1ns5EnC/case-s5nt/.h/ok.jsonl (mutation: home-state-write layer -> bogus-layer)
+VIOLATION R4 home-state-write: unknown layer 'bogus-layer'
+AUDIT_SUMMARY mode=new-or-touched guards=202 violations=1 allowlisted=0 stale=0 shown=1 missing=0 resurrected=0
+exit=1
+=================== CASE: touched-refusal-with-event-log=/dev/null/cannot/write.jsonl (mutation: home-state-write layer -> bogus-layer)
+VIOLATION R4 home-state-write: unknown layer 'bogus-layer'
+AUDIT_SUMMARY mode=new-or-touched guards=202 violations=1 allowlisted=0 stale=0 shown=1 missing=0 resurrected=0
+exit=1
+--- event written to working log:
+{"ts":"2026-12-01T01:07:33Z","guard":"guard-lint-touched-registry","rule":"guard-lint-touched-registry","task":"","version":"1","system":"firstmate","session":"/var/folders/z8/7g01lsx95d77m5k2z1qzsngr0000gn/T/tmp.Ouz1ns5EnC/case-s5nt/.h:469cfc30-7d68-435c-b25a-43c1ec4a96b3","decision":"deny","source_ok":true,"elapsed_ms":0,"cleared_by":"","repeat":1,"override":false,"head":"","base":"HEAD","actor":"main","opportunity":true}
+=================== CASE: touched-base-ref-missing
+error: cannot resolve base ref 'no-such-ref' for new-or-touched mode
+exit=2
+--- event:
+cat: /var/folders/z8/7g01lsx95d77m5k2z1qzsngr0000gn/T/tmp.Ouz1ns5EnC/case-s5nt/.h/ok2.jsonl: No such file or directory

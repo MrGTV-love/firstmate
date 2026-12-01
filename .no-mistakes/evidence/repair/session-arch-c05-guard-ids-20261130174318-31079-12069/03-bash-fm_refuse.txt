@@ -1,0 +1,19 @@
+$ /bin/bash refuse-demo.sh (PATH emptied before calls, set -u)
+bash=3.2.57(1)-release
+REFUSED [demo-guard]: line1?INJECTED?line
+remedy: do?this
+caller exit preserved: 7
+REFUSED [demo-guard]: no remedy
+rc=0
+REFUSED [demo-guard]: 
+rc with 1 arg under set -u=0
+captured stdout: [REFUSED [demo-guard]: a?b
+remedy: fix it]
+format rc=0
+--- 7-arg envelope overload (temp FM_HOME):
+REFUSED: guard=my-guard rule=my-rule missing=thing
+completing-command: FM_FRICTION_OPERATION_ID=b7a81d0a-e000-45a5-9ff2-857ee3ad38e8 FM_FRICTION_EPISODE_ID=b7a81d0a-e000-45a5-9ff2-857ee3ad38e8 bin/fix.sh --go
+rc=0
+REFUSED: guard=my-guard rule=my-rule missing=thing
+fm-friction: invalid refusal exit category; guarded result unchanged
+rc=0

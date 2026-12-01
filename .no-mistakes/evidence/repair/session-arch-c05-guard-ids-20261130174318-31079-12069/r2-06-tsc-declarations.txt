@@ -1,0 +1,17 @@
+tsc Version 7.0.2; consumer imports the REAL worktree file /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8QGKK7SXJM2SGTRWSE051F0/bin/fm_refuse.mjs (no copies; real package.json scope)
+== moduleResolution=NodeNext file=ok.ts (bad must fail with TS2322)
+exit=0
+== moduleResolution=NodeNext file=bad.ts (bad must fail with TS2322)
+bad.ts(2,14): error TS2322: Type 'string' is not assignable to type 'number'.
+bad.ts(2,47): error TS2345: Argument of type 'number' is not assignable to parameter of type 'string'.
+exit=1
+== moduleResolution=bundler file=ok.ts (bad must fail with TS2322)
+exit=0
+== moduleResolution=bundler file=bad.ts (bad must fail with TS2322)
+bad.ts(2,14): error TS2322: Type 'string' is not assignable to type 'number'.
+bad.ts(2,47): error TS2345: Argument of type 'number' is not assignable to parameter of type 'string'.
+exit=1
+== runtime: node runs the same import
+node:1: command not found: _nvm_lazy_load
+"REFUSED [ts-guard]: blocked\nremedy: fix"
+exit=0

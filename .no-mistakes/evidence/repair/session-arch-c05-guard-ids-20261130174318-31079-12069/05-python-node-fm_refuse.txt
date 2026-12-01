@@ -1,0 +1,23 @@
+== Python bin/fm_refuse.py
+REFUSED [demo-guard]: bad?INJECT?[31m
+remedy: run?fix
+returned: 'REFUSED [demo-guard]: bad?INJECT?[31m\nremedy: run?fix'
+to buffer: 'REFUSED [FM-PILOT-1]: pilot\n'
+no write: 'REFUSED [demo-guard]: quiet'
+text: 'a?b?c'
+rejected: invalid guard_id 'Bad_ID': expected lowercase-kebab or FM-* identifier
+rejected: invalid guard_id '': expected lowercase-kebab or FM-* identifier
+rejected: invalid guard_id 'x y\n': expected lowercase-kebab or FM-* identifier
+rejected: invalid guard_id 5: expected lowercase-kebab or FM-* identifier
+== Node bin/fm_refuse.mjs (v26.13.1)
+node:1: command not found: _nvm_lazy_load
+REFUSED [demo-guard]: bad?INJECT?[31m
+remedy: run?fix
+returned: "REFUSED [demo-guard]: bad?INJECT?[31m\nremedy: run?fix"
+alias same fn: true
+no write: "REFUSED [FM-PILOT-1]: quiet"
+text: "a?b?c"
+rejected: RangeError invalid guardId "Bad_ID": expected lowercase-kebab or FM-* identifier
+rejected: RangeError invalid guardId "": expected lowercase-kebab or FM-* identifier
+rejected: RangeError invalid guardId "x y\n": expected lowercase-kebab or FM-* identifier
+rejected: RangeError invalid guardId 5: expected lowercase-kebab or FM-* identifier

@@ -1,0 +1,13 @@
+$ /bin/bash (3.2.57) -u: source bin/fm-refuse-lib.sh; (fm_refuse demo-guard "blocked $(printf "")x" "run fix"; exit 7)
+REFUSED [demo-guard]: blocked ?x
+remedy: run fix
+caller exit=7
+
+$ python3 -c fm_refuse(...)
+REFUSED [demo-guard]: blocked?x
+remedy: run fix
+'REFUSED [demo-guard]: blocked?x\nremedy: run fix'
+
+$ node -e fmRefuse(...)
+node:1: command not found: _nvm_lazy_load
+"REFUSED [demo-guard]: blocked?x\nremedy: run fix"

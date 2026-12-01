@@ -1,0 +1,119 @@
+1
+=================== CASE: e1-stale-scoped-marker
+mutation: sed -i "" "/^[[:space:]]*exit 2$/d" bin/fm-jev-guard-hook.sh; grep -c "exit 2" bin/fm-jev-guard-hook.sh
+$ python3 bin/fm_guard_audit.py --mode enforce
+VIOLATION E1 jev-pretool-deny: site marker 'exit 2' in bin/fm-jev-guard-hook.sh matches no site
+AUDIT_SUMMARY mode=enforce guards=202 violations=1 allowlisted=0 stale=0 shown=1 missing=0 resurrected=0
+exit=1
+=================== CASE: e1-siteless-guard-loses-emitter
+mutation: sed -i '' '/fm-guard-event.sh" home-state-write/d' bin/fm-home-write.sh
+$ python3 bin/fm_guard_audit.py --mode enforce
+VIOLATION E1 home-state-write: guard 'home-state-write' has zero live emission sites in runtime code
+AUDIT_SUMMARY mode=enforce guards=202 violations=1 allowlisted=0 stale=0 shown=1 missing=0 resurrected=0
+exit=1
+=================== CASE: e2-unregistered-semantic-id
+mutation: printf "%s\n" "fm_refuse brand-new-unregistered-guard \"nope\"" >> bin/fm-home-write.sh
+$ python3 bin/fm_guard_audit.py --mode enforce
+VIOLATION E2 brand-new-unregistered-guard: bin/fm-home-write.sh:58 emits unregistered semantic guard id 'brand-new-unregistered-guard'
+AUDIT_SUMMARY mode=enforce guards=202 violations=1 allowlisted=0 stale=0 shown=1 missing=0 resurrected=0
+exit=1
+=================== CASE: e2-uppercase-fm-pilot-ignored
+mutation: printf "%s\n" "fm_refuse FM-PILOT-ZZ \"pilot\"" "echo \"REFUSED [FM-OTHER-1]: x\"" >> bin/fm-home-write.sh
+$ python3 bin/fm_guard_audit.py --mode enforce
+AUDIT_SUMMARY mode=enforce guards=202 violations=0 allowlisted=0 stale=0 shown=0 missing=0 resurrected=0
+exit=0
+=================== CASE: e2-semantic-tag-comment
+mutation: printf "%s\n" "# fm-guard: totally-unknown-guard" "exit 1" >> bin/fm-home-write.sh
+$ python3 bin/fm_guard_audit.py --mode enforce
+VIOLATION E2 totally-unknown-guard: bin/fm-home-write.sh:58 emits unregistered semantic guard id 'totally-unknown-guard'
+AUDIT_SUMMARY mode=enforce guards=202 violations=1 allowlisted=0 stale=0 shown=1 missing=0 resurrected=0
+exit=1
+=================== CASE: x1-retired-guard-resurrected
+mutation: printf "%s\n" "fm_refuse jev-shell-model-gate \"back from the dead\"" >> bin/fm-home-write.sh
+$ python3 bin/fm_guard_audit.py --mode enforce
+VIOLATION E2 jev-shell-model-gate: bin/fm-home-write.sh:58 emits unregistered semantic guard id 'jev-shell-model-gate'
+RESURRECTED jev-shell-model-gate bin/fm-home-write.sh:58
+AUDIT_SUMMARY mode=enforce guards=202 violations=1 allowlisted=0 stale=0 shown=1 missing=0 resurrected=1
+exit=1
+=================== CASE: w1-registered-hook-missing
+mutation: git rm -q bin/fm-procevent-posttool-check.sh
+$ python3 bin/fm_guard_audit.py --mode enforce
+VIOLATION R7 lavish-reply-notice: nonexistent owner file bin/fm-procevent-posttool-check.sh
+VIOLATION E1 lavish-reply-notice: site marker 'A captured Lavish result is waiting:' in bin/fm-procevent-posttool-check.sh matches no site
+VIOLATION E1 lavish-reply-notice: guard 'lavish-reply-notice' has zero live emission sites in runtime code
+MISSING bin/fm-procevent-posttool-check.sh registration=.claude/settings.json
+AUDIT_SUMMARY mode=enforce guards=202 violations=3 allowlisted=0 stale=0 shown=3 missing=2 resurrected=0
+exit=1
+=================== CASE: s5-allowlist-grows-vs-base
+mutation: python3 -c 'import json;p="docs/guards/lint-allowlist.json";d=json.load(open(p));d["allowed"].append({"rule":"R1","id":"jev-pretool-deny","reason":"sneak"});json.dump(d,open(p,"w"),indent=2)'
+$ python3 bin/fm_guard_audit.py --mode new-or-touched --base HEAD
+VIOLATION S5 jev-pretool-deny: allowlist entry R1 is not in HEAD; the allowlist may only shrink
+AUDIT_SUMMARY mode=new-or-touched guards=202 violations=1 allowlisted=0 stale=0 shown=1 missing=0 resurrected=0
+exit=1
+=================== CASE: stale-allowlist-entry-enforce
+mutation: python3 -c 'import json;p="docs/guards/lint-allowlist.json";d=json.load(open(p));d["allowed"].append({"rule":"R1","id":"jev-pretool-deny","reason":"sneak"});json.dump(d,open(p,"w"),indent=2)'
+$ python3 bin/fm_guard_audit.py --mode enforce
+STALE R1 jev-pretool-deny: allowlisted violation no longer occurs; remove the entry
+AUDIT_SUMMARY mode=enforce guards=202 violations=0 allowlisted=0 stale=1 shown=0 missing=0 resurrected=0
+exit=1
+=================== CASE: s5-schema-drop
+mutation: python3 -c 'import json;p="docs/guards/lint-allowlist.json";d=json.load(open(p));d["schema_version"]=1;json.dump(d,open(p,"w"),indent=2)'
+$ python3 bin/fm_guard_audit.py --mode enforce
+AUDIT_SUMMARY mode=enforce guards=202 violations=0 allowlisted=0 stale=0 shown=0 missing=0 resurrected=0
+exit=0
+=================== CASE: r-ctrl-char-owner
+mutation: python3 -c 'import json;p="docs/guards/registry.json";d=json.load(open(p));[g.__setitem__("owner","bin/fm-home-write.sh\n") for g in d["guards"] if g["id"]=="home-state-write"];json.dump(d,open(p,"w"),indent=2)'
+$ python3 bin/fm_guard_audit.py --mode enforce
+VIOLATION R7 home-state-write: owner path "bin/fm-home-write.sh\n" holds a control character
+AUDIT_SUMMARY mode=enforce guards=202 violations=1 allowlisted=0 stale=0 shown=1 missing=1 resurrected=0
+exit=1
+=================== CASE: r-ctrl-char-test
+mutation: python3 -c 'import json;p="docs/guards/registry.json";d=json.load(open(p));[g.__setitem__("test","tests/x\u0007.test.sh") for g in d["guards"] if g["id"]=="home-state-write"];json.dump(d,open(p,"w"),indent=2)'
+$ python3 bin/fm_guard_audit.py --mode enforce
+VIOLATION R7 home-state-write: test path "tests/x\u0007.test.sh" holds a control character
+AUDIT_SUMMARY mode=enforce guards=202 violations=1 allowlisted=0 stale=0 shown=1 missing=1 resurrected=0
+exit=1
+=================== CASE: counts-population-imbalance
+mutation: python3 -c 'import json;p="docs/guards/registry.json";d=json.load(open(p));d["audited"]=d["audited"]+1 if isinstance(d["audited"],int) else d["audited"];json.dump(d,open(p,"w"),indent=2)'
+$ python3 bin/fm_guard_audit.py --mode enforce --counts
+VIOLATION R1 inventory: active(202, 176 beyond the audit) + retired(16, 13 beyond the audit) + excluded(1) = 30, audited=31
+AUDIT_SUMMARY mode=enforce guards=202 violations=1 allowlisted=0 stale=0 shown=1 missing=0 resurrected=0
+exit=1
+=================== CASE: count-pin-reintroduced
+mutation: python3 -c 'import json;p="docs/guards/registry.json";d=json.load(open(p));[s.__setitem__("count",3) for g in d["guards"] if g["id"]=="jev-pretool-deny" for s in g["sites"]];json.dump(d,open(p,"w"),indent=2)'
+$ python3 bin/fm_guard_audit.py --mode enforce
+AUDIT_SUMMARY mode=enforce guards=202 violations=0 allowlisted=0 stale=0 shown=0 missing=0 resurrected=0
+exit=0
+=================== CASE: touched-guard-broken-by-own-id
+mutation: python3 -c 'import json;p="docs/guards/registry.json";d=json.load(open(p));[g.__setitem__("layer","bogus-layer") for g in d["guards"] if g["id"]=="home-state-write"];json.dump(d,open(p,"w"),indent=2)'; git -c user.email=t@t -c user.name=t commit -qam touch
+$ python3 bin/fm_guard_audit.py --mode new-or-touched --base HEAD~1
+VIOLATION R4 home-state-write: unknown layer 'bogus-layer'
+AUDIT_SUMMARY mode=new-or-touched guards=202 violations=1 allowlisted=0 stale=0 shown=1 missing=0 resurrected=0
+exit=1
+=================== CASE: touched-duplicate-id-added
+mutation: python3 -c 'import json,copy;p="docs/guards/registry.json";d=json.load(open(p));g=[x for x in d["guards"] if x["id"]=="home-state-write"][0];d["guards"].append(copy.deepcopy(g));json.dump(d,open(p,"w"),indent=2)'
+$ python3 bin/fm_guard_audit.py --mode new-or-touched --base HEAD
+VIOLATION R1 home-state-write: duplicate guard id
+VIOLATION R1 home-state-write: invariant shared with: home-state-write
+VIOLATION R1 home-state-write: invariant shared with: home-state-write
+AUDIT_SUMMARY mode=new-or-touched guards=203 violations=3 allowlisted=0 stale=0 shown=3 missing=0 resurrected=0
+exit=1
+=================== CASE: registry-malformed
+mutation: echo "{not json" > docs/guards/registry.json
+$ python3 bin/fm_guard_audit.py --mode enforce
+error: registry is not valid JSON with a guards array: /private/var/folders/z8/7g01lsx95d77m5k2z1qzsngr0000gn/T/tmp.Ouz1ns5EnC/case-registry-malformed/docs/guards/registry.json
+exit=1
+=================== CASE: unknown-mode
+mutation: true
+$ python3 bin/fm_guard_audit.py --mode yolo
+error: unknown mode 'yolo'
+exit=2
+=================== CASE: unknown-arg
+mutation: true
+$ python3 bin/fm_guard_audit.py --frobnicate
+usage: fm_guard_audit.py [-h] [--mode MODE] [--base BASE] [--root ROOT]
+                         [--registry REGISTRY] [--allowlist ALLOWLIST]
+                         [--retired RETIRED] [--registrations REGISTRATIONS]
+                         [--counts] [--json] [--auto-tag-sites] [--dry-run]
+fm_guard_audit.py: error: unrecognized arguments: --frobnicate
+exit=2

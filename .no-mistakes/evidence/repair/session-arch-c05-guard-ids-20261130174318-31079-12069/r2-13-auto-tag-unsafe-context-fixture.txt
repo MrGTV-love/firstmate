@@ -1,0 +1,65 @@
+$ python3 bin/fm_guard_audit.py --auto-tag-sites   (disposable repo copy + 8 fixture guards)
+AUTO_TAG_SUMMARY guards_migrated=153 tags_inserted=665 files_modified=79
+exit=0
+--- per fixture guard: KEPT legacy sites (refused) or MIGRATED
+fx-node: KEPT sites (refused to migrate)
+fx-cat: KEPT sites (refused to migrate)
+fx-tpl: KEPT sites (refused to migrate)
+fx-pystr: KEPT sites (refused to migrate)
+fx-yml: KEPT sites (refused to migrate)
+fx-toml: KEPT sites (refused to migrate)
+fx-ok: MIGRATED
+fx-okjs: MIGRATED
+--- fixture file edits (git diff bin/fx-*):
+diff --git a/bin/fx-ok.sh b/bin/fx-ok.sh
+index 039c993..77cc8dc 100755
+--- a/bin/fx-ok.sh
++++ b/bin/fx-ok.sh
+@@ -1,3 +1,4 @@
+ #!/usr/bin/env bash
++# fm-guard: fx-ok
+ echo "fx-ok-marker refused" >&2
+ exit 0
+diff --git a/bin/fx-okjs.mjs b/bin/fx-okjs.mjs
+index e576670..074207f 100644
+--- a/bin/fx-okjs.mjs
++++ b/bin/fx-okjs.mjs
+@@ -1 +1,2 @@
++// fm-guard: fx-okjs
+ console.error("fx-okjs-marker refused");
+--- runtime output before vs after (diff; empty = identical):
+diff_exit=0
+--- runtime output (after):
+[bin/fx-node-heredoc.sh]
+fx-node-marker refusing
+[bin/fx-cat-heredoc.sh]
+fx-cat-marker text shown to user
+[bin/fx-ok.sh]
+fx-ok-marker refused
+[bin/fx-template.mjs]
+line1
+fx-tpl-marker inside template
+end
+[bin/fx-okjs.mjs]
+fx-okjs-marker refused
+[bin/fx-pystr.py]
+
+fx-py-marker inside string
+
+[bin/fx-yaml.yml]
+{"prompt"=>"first line\nfx-yml-marker text\n", "enabled"=>false}
+[bin/fx-toml.toml]
+{'prompt': 'first line\nfx-toml-marker text\n'}
+
+$ python3 bin/fm_guard_audit.py --mode enforce --counts   (after auto-tag)
+INFO teardown-unlanded: exemptions=1
+INFO guard-readiness-gate: exemptions=1
+INFO inventory: active=210 retired=16 beyond_audit=13 excluded=1 audited=30 beyond_audit_active=176
+VIOLATION R1 inventory: active(210, 176 beyond the audit) + retired(16, 13 beyond the audit) + excluded(1) = 38, audited=30
+AUDIT_SUMMARY mode=enforce guards=210 violations=1 allowlisted=0 stale=0 shown=1 missing=0 resurrected=0
+exit=
+
+$ python3 bin/fm_guard_audit.py --mode enforce   (after auto-tag; --counts R1 above only flags the 8 added fixture guards, which the audited inventory does not count)
+INFO guard-readiness-gate: exemptions=1
+AUDIT_SUMMARY mode=enforce guards=210 violations=0 allowlisted=0 stale=0 shown=0 missing=0 resurrected=0
+exit=

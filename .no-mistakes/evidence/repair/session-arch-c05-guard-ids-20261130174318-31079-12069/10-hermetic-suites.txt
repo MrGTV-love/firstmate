@@ -1,0 +1,30 @@
+=== bash tests/fm-guard-audit.test.sh
+ok - Bash 3.2 fm_refuse lightweight 2/3-arg, fm_refuse_format, sanitization, exit code, and 7/8-arg friction envelope
+ok - Node ESM fmRefuse / fm_refuse formatting, stderr toggle, sanitization, and guardId validation
+ok - In-process Python fm_refuse.py and fm_guard_audit.py R1-R9, E1/E2, W1, X1, S5, and telemetry contracts
+ok - fm-guard-audit
+exit=0
+=== bash tests/fm-guard-audit-closure.test.sh
+ok - G-10 enforce-mode audit validates the audit arithmetic as registered families grow
+ok - G-10b the spec and the registry are checked in and agree
+ok - G-11 guard audit rules and semantic refusal helpers are proven by a hermetic fixture suite
+ok - G-23 the ratchet is enforcing and the allowlist is empty
+ok - G-02 every wired hook path and registry path resolves
+ok - G-03 no retired guard is referenced from live code
+ok - G-28 every retired guard ships a retirement test
+ok - G-15/G-17 one event writer, one metrics reader, and a twenty-row replay
+ok - G-16 all 29 instrumented guards call the event writer
+ok - G-12 every registered remedy carries an executable token or path
+ok - G-22 gate containment names the one-command lab home it permits
+ok - G-01 supervision repair instruction renders a runnable command
+ok - G-31 every registered guard resolves to >=1 live emission site including pool-slot and shared-slot teardown
+ok - fm-guard-audit-closure
+exit=0
+=== bin/fm-test-run.sh --check-coverage
+FM_TEST_COVERAGE ok total=462 parallel=3
+exit=0
+=== bin/fm-test-run.sh --list --changed --base 609f3081783d (guard suites selected)
+tests/fm-guard-audit.test.sh
+tests/fm-guard-audit-closure.test.sh
+tests/fm-jev-guard-audit.test.sh
+exit=0

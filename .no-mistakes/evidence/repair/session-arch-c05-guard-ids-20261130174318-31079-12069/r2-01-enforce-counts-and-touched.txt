@@ -1,0 +1,19 @@
+$ python3 bin/fm_guard_audit.py --mode enforce --counts
+INFO wake-ack-unacked-inbox-note: exemptions=1
+INFO guard-watcher-down-warning: exemptions=1
+INFO teardown-unlanded: exemptions=1
+INFO guard-readiness-gate: exemptions=1
+INFO inventory: active=202 retired=16 beyond_audit=13 excluded=1 audited=30 beyond_audit_active=176
+AUDIT_SUMMARY mode=enforce guards=202 violations=0 allowlisted=0 stale=0 shown=0 missing=0 resurrected=0
+exit=0
+
+$ python3 bin/fm_guard_audit.py --mode new-or-touched --base 609f30817
+INFO wake-ack-unacked-inbox-note: exemptions=1
+INFO guard-watcher-down-warning: exemptions=1
+INFO teardown-unlanded: exemptions=1
+INFO guard-readiness-gate: exemptions=1
+AUDIT_SUMMARY mode=new-or-touched guards=202 violations=0 allowlisted=0 stale=0 shown=0 missing=0 resurrected=0
+exit=0
+
+$ python3 bin/fm_guard_audit.py --json | jq summary
+{'mode': 'enforce', 'ok': True, 'exit_code': 0, 'guards_count': 202, 'allowlisted_count': 0} findings= 0 guards_without_emission= []
