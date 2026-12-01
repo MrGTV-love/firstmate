@@ -10,9 +10,11 @@
 #   - the GitHub accounting owner's own loop. The launcher that a primary
 #     watcher runs for it on each pass is counted: the fixture turns accounting
 #     back on (tests/lib.sh exports FM_GITHUB_ACCOUNTING=0) and the watcher runs
-#     the real "bin/fm-github-accounting.py start". A process of the fixture
-#     holds the owner lock of the case's own state directory, so each start
-#     finds an owner that already runs, reports it, and starts none;
+#     the real "bin/fm-github-accounting.py start" through a gate of the
+#     fixture. A process of the fixture holds the owner lock of the case's own
+#     state directory, so each start finds an owner that already runs, reports
+#     it, and starts none; the gate runs the launcher only while that lock is
+#     held;
 #   - bash work that starts no process, such as the record scan of each window
 #     lookup, which still reads up to every record for each window.
 # Where it is enforced. The growth case runs wherever the suite runs. The budget
@@ -180,6 +182,17 @@ while os.path.exists(sys.argv[1]):
     sleep 0.1
   done
   i=0
+  # The watcher reaches the real launcher only through this gate, which runs it
+  # only while the holder's marker exists. Once the case directory is removed
+  # the gate is gone with it, so a watcher that outlived its fixture cannot run
+  # the launcher against a state directory with no held lock. /bin/sh by its
+  # path is not counted; the launcher's own python3 is.
+  cat > "$dir/control/github-accounting" <<SH
+#!/bin/sh
+[ -e "\$FM_STATE_OVERRIDE/github-accounting/owner.lock.held" ] || exit 0
+exec "$ROOT/bin/fm-github-accounting.py" "\$@"
+SH
+  chmod +x "$dir/control/github-accounting"
   printf 'idle pane\n' > "$dir/pane.txt"
   h=$(hash_text 'idle pane')
   : > "$state/home-summary.json"
@@ -210,7 +223,7 @@ watch_fixture() {  # <dir> <path> [extra env assignments...]
   env PATH="$path" FMPC_LOG="$dir/cost.log" FMPC_WAIT=0.2 \
     FM_HOME="$dir" FM_STATE_OVERRIDE="$dir/state" FM_CONFIG_OVERRIDE="$dir/config" \
     FM_CREW_STATE_BIN="$dir/fakebin/fm-crew-state.sh" \
-    FM_GITHUB_ACCOUNTING=1 FM_GITHUB_ACCOUNTING_BIN="$ROOT/bin/fm-github-accounting.py" \
+    FM_GITHUB_ACCOUNTING=1 FM_GITHUB_ACCOUNTING_BIN="$dir/control/github-accounting" \
     FM_FAKE_CREW_STATE='state: working · source: run-step · running' \
     FM_FAKE_TMUX_CAPTURE="$dir/pane.txt" FM_SIGNAL_GRACE=1 FM_CHECK_INTERVAL=999999 \
     FM_HEARTBEAT=999999 FM_SECONDMATE_LIVENESS_SECS=99999999 FM_STALE_ESCALATE_SECS=99999999 \
