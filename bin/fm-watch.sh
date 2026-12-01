@@ -3533,9 +3533,38 @@ lavish_auto_retire_tick() {
 # (exit 75, a held lock) changes nothing and the next cycle asks again. A failed
 # start wakes once; the marker holds later attempts to one per retry interval and
 # keeps them silent, across watcher restarts, until a start succeeds.
+# The start is a python3 launch, so a cycle skips it while the process the owner
+# published in its lock file is alive: that read and the signal-0 probe start no
+# process. A dead owner fails the probe, so its recovery still comes at the next
+# cycle. The probe cannot tell the owner from another process that took its pid
+# after a crash, so the start is asked anyway once each re-ask interval; the
+# owner's own lock, not the pid, stays the authority on whether one runs.
 GITHUB_ACCOUNTING_PID=
+GITHUB_ACCOUNTING_ASKED=-999999
+# Pace of that re-ask; it stops no work. It is the longest a pid taken over after
+# a crash can hold the owner down, set against the cost of one start: ten starts
+# that found nothing to do took 0.091 s each (median, load average 44), so one a
+# minute is under 0.2% of one core.
+# measured: value=60 date=2026-12-01 host=Mac-Studio.local margin=660
+GITHUB_ACCOUNTING_REASK_SECS=60
+case "${FM_GITHUB_ACCOUNTING_REASK_SECS:-}" in
+  ''|*[!0-9]*) ;;
+  *) GITHUB_ACCOUNTING_REASK_SECS=$FM_GITHUB_ACCOUNTING_REASK_SECS ;;
+esac
+# The pid in the owner's published record ({"state": "running", "pid": N, ...},
+# bin/fm-github-accounting.py run), or empty when there is none to read.
+github_accounting_owner_pid_to() {  # <out-var>
+  local _fm_ga_file="$STATE/github-accounting/owner.lock" _fm_ga_line='' _fm_ga_pid=''
+  if [ -f "$_fm_ga_file" ] && [ ! -L "$_fm_ga_file" ] && [ -r "$_fm_ga_file" ]; then
+    IFS= read -r _fm_ga_line < "$_fm_ga_file" 2>/dev/null || true
+    case "$_fm_ga_line" in
+      *'"pid": '[0-9]*) _fm_ga_pid=${_fm_ga_line#*\"pid\": }; _fm_ga_pid=${_fm_ga_pid%%[!0-9]*} ;;
+    esac
+  fi
+  printf -v "$1" '%s' "$_fm_ga_pid"
+}
 github_accounting_tick() {
-  local status=0 failed="$STATE/.github-accounting-start-failed" reason
+  local status=0 failed="$STATE/.github-accounting-start-failed" reason owner_pid=''
   [ "${FM_GITHUB_ACCOUNTING:-1}" != 0 ] || return 0
   [ ! -e "$FM_HOME/.fm-secondmate-home" ] && [ ! -e "$FM_HOME/.fm-lab-home" ] || return 0
   if [ -n "$GITHUB_ACCOUNTING_PID" ]; then
@@ -3555,7 +3584,15 @@ github_accounting_tick() {
       wake "$reason"
     fi
   fi
-  [ "$(age_of "$failed")" -ge "$GITHUB_ACCOUNTING_RETRY_SECS" ] || return 0
+  if [ ! -e "$failed" ]; then
+    if [ $((SECONDS - GITHUB_ACCOUNTING_ASKED)) -lt "$GITHUB_ACCOUNTING_REASK_SECS" ]; then
+      github_accounting_owner_pid_to owner_pid
+      [ -z "$owner_pid" ] || [ "$owner_pid" -le 1 ] || ! kill -0 "$owner_pid" 2>/dev/null || return 0
+    fi
+  else
+    [ "$(age_of "$failed")" -ge "$GITHUB_ACCOUNTING_RETRY_SECS" ] || return 0
+  fi
+  GITHUB_ACCOUNTING_ASKED=$SECONDS
   FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" "$GITHUB_ACCOUNTING_BIN" start </dev/null >/dev/null 2>&1 &
   GITHUB_ACCOUNTING_PID=$!
 }

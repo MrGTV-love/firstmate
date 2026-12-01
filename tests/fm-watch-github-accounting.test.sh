@@ -280,7 +280,73 @@ test_hung_start_is_never_doubled() {
   pass "a start still running is never doubled, and the poll keeps running"
 }
 
+# A launcher that records each call, then is the real one.
+install_counting_owner() {  # <dir>
+  cat > "$1/fakebin/counting-owner" <<SH
+#!/bin/sh
+echo x >> "\$FM_STATE_OVERRIDE/.owner-calls"
+exec "$OWNER" "\$@"
+SH
+  chmod +x "$1/fakebin/counting-owner"
+}
+
+test_live_owner_is_not_asked_to_start_again_each_cycle() {
+  local dir state pid base calls
+  dir=$(make_case live-owner-not-asked); state="$dir/state"
+  install_counting_owner "$dir"
+  start_watcher "$dir" FM_GITHUB_ACCOUNTING_BIN="$dir/fakebin/counting-owner"
+  pid=$!
+  fm_test_wait_until --while-alive "$pid" --cycles 5 "$(watch_polls_file "$state" "$pid")" -- owner_runs "$dir" "" \
+    || { stop_owned_watcher "$pid"; fail "the watcher never started an absent owner"; }
+  base=$(cat "$(watch_polls_file "$state" "$pid")" 2>/dev/null || printf 0)
+  calls=$(owner_calls "$state")
+  fm_test_wait_until --while-alive "$pid" --cycles 12 "$(watch_polls_file "$state" "$pid")" -- polled_at_least "$state" "$pid" "$((base + 6))" \
+    || { stop_owned_watcher "$pid"; owner "$dir" stop >/dev/null; fail "the watcher stopped polling"; }
+  # One start may still be in flight when the owner first reads as running.
+  [ "$(owner_calls "$state")" -le "$((calls + 1))" ] \
+    || { stop_owned_watcher "$pid"; owner "$dir" stop >/dev/null; fail "a live owner was asked to start $(($(owner_calls "$state") - calls)) times in 6 cycles"; }
+  stop_owned_watcher "$pid"
+  owner "$dir" stop >/dev/null || fail "the owner did not stop"
+  pass "a live owner is not asked to start again on each cycle"
+}
+
+test_a_live_pid_that_is_not_the_owner_cannot_hold_the_owner_down() {
+  local dir state pid other
+  dir=$(make_case foreign-pid); state="$dir/state"
+  install_counting_owner "$dir"
+  sleep 300 &
+  other=$!
+  mkdir -p "$state/github-accounting"
+  chmod 700 "$state/github-accounting"
+  printf '{"state": "running", "pid": %s, "run_id": "gone", "started_at": 1.0}' "$other" \
+    > "$state/github-accounting/owner.lock"
+  start_watcher "$dir" FM_GITHUB_ACCOUNTING_BIN="$dir/fakebin/counting-owner" FM_GITHUB_ACCOUNTING_REASK_SECS=3
+  pid=$!
+  fm_test_wait_until --while-alive "$pid" --cycles 5 "$(watch_polls_file "$state" "$pid")" -- owner_runs "$dir" gone \
+    || { kill "$other"; stop_owned_watcher "$pid"; fail "a record naming another live process kept the owner from starting"; }
+  kill "$other" 2>/dev/null
+  stop_owned_watcher "$pid"
+  owner "$dir" stop >/dev/null || fail "the owner did not stop"
+  # The same record with the first ask already spent: only the re-ask can start it.
+  dir=$(make_case foreign-pid-reask); state="$dir/state"
+  install_fake_owner "$dir" 'exit 0'
+  sleep 300 &
+  other=$!
+  mkdir -p "$state/github-accounting"
+  printf '{"state": "running", "pid": %s, "run_id": "gone", "started_at": 1.0}' "$other" \
+    > "$state/github-accounting/owner.lock"
+  start_watcher "$dir" FM_GITHUB_ACCOUNTING_BIN="$dir/fakebin/fake-owner" FM_GITHUB_ACCOUNTING_REASK_SECS=3
+  pid=$!
+  fm_test_wait_until --while-alive "$pid" --cycles 20 "$(watch_polls_file "$state" "$pid")" -- owner_called_at_least "$state" 3 \
+    || { kill "$other"; stop_owned_watcher "$pid"; fail "the start was not asked again at the re-ask interval: $(owner_calls "$state") calls"; }
+  kill "$other" 2>/dev/null
+  stop_owned_watcher "$pid"
+  pass "a live process that is not the owner cannot hold the owner down past the re-ask interval"
+}
+
 test_cycle_starts_absent_owner_leaves_running_one_and_recovers_a_crash
+test_live_owner_is_not_asked_to_start_again_each_cycle
+test_a_live_pid_that_is_not_the_owner_cannot_hold_the_owner_down
 test_failed_start_is_reported_once_not_looped
 test_busy_start_retries_next_cycle_with_no_wake_and_no_marker_change
 test_real_owner_lock_holder_is_busy_then_the_next_cycle_starts_the_owner
