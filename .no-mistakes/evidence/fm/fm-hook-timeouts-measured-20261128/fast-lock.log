@@ -1,0 +1,8 @@
+ok - fast-lock: fm-proc-chain.py CLI, --proc-root, encodings, PID 1, and 16-hop anchor contracts pass
+ok - fast-lock: Darwin live chain walk preserves comm spaces, strvis escapes, and %0A round-trip
+ok - fast-lock: _fm_claude_fast_use_py admission gates and Python -E -s hardening pass
+ok - fast-lock: fast vs shell parity across all harnesses and lookalike sensitivity control pass
+ok - fast-lock: pre-handshake fallbacks, 0-row refusal, and POSIX+errexit parity pass
+ok - fast-lock: DSH Web two-walk isolation, recycled session trust, foreign/dead refusal, and fm-lock compat pass
+ok - fast-lock: local Python versions (3 tested) and case-insensitive path safety pass
+bash tests/fm-claude-fast-lock.test.sh  8.95s user 20.00s system 54% cpu 53.373 total

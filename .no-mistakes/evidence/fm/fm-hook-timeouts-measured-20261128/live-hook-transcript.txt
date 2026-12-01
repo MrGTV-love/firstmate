@@ -1,0 +1,21 @@
+host: 18 cpus, load averages: 73.91 69.55 63.05
+ps inside sandbox (bash -> ps): bash: /bin/ps: Operation not permitted rc=126 
+
+[base] S1 mirror #1: rc=0 wall=3103ms prompt=recorded hook_lock_left=no
+[base] S1 row: {"seq":1,"epoch":1796084883,"key":"26833:2133911164:4294967295","id":"live-base-1","tag":"captain","text":"live mirror base 1"}
+[base] S2 hold-release #1: rc=0 wall=3186ms held=released
+[base] S1 mirror #2: rc=0 wall=3637ms prompt=recorded hook_lock_left=no
+[base] S2 hold-release #2: rc=0 wall=5476ms held=released
+[base] S1 mirror #3: rc=0 wall=2796ms prompt=recorded hook_lock_left=no
+[base] S2 hold-release #3: rc=0 wall=3009ms held=released
+[base] S3 foreign live owner (pid 65141, comm=claude): rc=0 wall=5848ms mirror=none held=kept
+
+[candidate] S1 mirror #1: rc=0 wall=902ms prompt=recorded hook_lock_left=no
+[candidate] S1 row: {"seq":1,"epoch":1796084908,"key":"75927:1197912680:4294967295","id":"live-candidate-1","tag":"captain","text":"live mirror candidate 1"}
+[candidate] S2 hold-release #1: rc=0 wall=758ms held=released
+[candidate] S1 mirror #2: rc=0 wall=893ms prompt=recorded hook_lock_left=no
+[candidate] S2 hold-release #2: rc=0 wall=735ms held=released
+[candidate] S1 mirror #3: rc=0 wall=1363ms prompt=recorded hook_lock_left=no
+[candidate] S2 hold-release #3: rc=0 wall=734ms held=released
+[candidate] S3 foreign live owner (pid 86531, comm=claude): rc=0 wall=1140ms mirror=none held=kept
+
