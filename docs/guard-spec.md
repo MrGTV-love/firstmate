@@ -152,7 +152,7 @@ Runtime modules bind guard refusals to `docs/guards/registry.json` by stable sem
 
 Uppercase pilot friction-ledger family identifiers (`FM-[A-Z0-9-]+`) remain excluded from lowercase-kebab registry ID checks (`^[a-z0-9][a-z0-9-]*$`).
 During phased migration, a guard without a semantic token may still carry `sites` selectors (`{file, match, within?}`) in `docs/guards/registry.json`, with no per-file `count` or hash `key` pins; `bin/fm_guard_audit.py` checks `file` first and falls back only to the guard's `owner` and `emitters` files when a monolith is split; a selector that matches nothing in either place fails E1 as stale.
-`bin/fm_guard_audit.py --auto-tag-sites` deterministically inserts inline semantic tags at legacy sites and removes migrated `sites` blocks; a guard keeps its `sites` when any target line sits inside a heredoc body, a multi-line string, or a block comment, where a comment line would change or break the host code.
+`bin/fm_guard_audit.py --auto-tag-sites` deterministically inserts inline semantic tags at legacy sites and removes migrated `sites` blocks; a guard keeps its `sites` when any target line sits inside a heredoc body, a multi-line string, or a block comment, where a comment line would change or break the host code, or in a YAML, TOML, JSON, or unrecognized file, where the codemod cannot prove a comment line safe (hand-written tags there are still recognized).
 
 Rules E1, E2, W1, X1, and S5 are mechanically checked alongside R1 through R9:
 
