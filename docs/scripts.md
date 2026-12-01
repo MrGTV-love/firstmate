@@ -51,12 +51,15 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-install-herdr.sh`    | Install CI's exact-version Herdr pin with official asset URL, SHA-256, and protocol checks |
 | `fm-install-treehouse.sh`| Install CI's exact-version Treehouse pin for real-Herdr E2E that needs spawn worktrees |
 | `fm-herdr-ci-cleanup.sh` | Snapshot and tear down only job-owned `fm-lab-*` sessions in the Herdr CI lane       |
-| `fm-test-run.sh`         | Behavior-test runner: selection, portable lanes, bounded concurrency, budgets, coverage guard, timing/JSON; refuses to execute in the repository primary checkout when `FM_TASK_ID` marks a task worker |
+| `fm-test-run.sh`         | Behavior-test runner: bounded concurrent execution, budgets, and timing markers over the plan `fm_test_scheduler.py` computes; refuses to execute in the repository primary checkout when `FM_TASK_ID` marks a task worker |
+| `fm_test_scheduler.py`   | Selection, portable lanes, changed-file dependency scan, coverage guard, lint partitioning, and timing/JSON reports computed from `tests/manifest.json`, behind `fm-test-run.sh` and `fm-lint.sh` |
 | [`fm-test-reap-orphans.sh`](../bin/fm-test-reap-orphans.sh) | Reap processes provably owned by an ended lab or test run; its header owns the safety contract |
 | [`fm-scratch-legacy-reap.sh`](../bin/fm-scratch-legacy-reap.sh) | One-time removal of old unowned scratch entries from before `fm-scratch-lib.sh` in the directory named by the required `--tmpdir`; dry run unless `--apply` |
-| `fm-test-isolation-proof.sh` | Concurrent isolation harness and portable candidate set owner |
+| `fm-test-isolation-proof.sh` | Concurrent isolation harness over the proven-isolated set that `tests/manifest.json` declares |
 | `fm-cpu-pass.sh`         | Host-wide CPU-worker reservations and fresh pipeline-start admission ([protocol and policy](cpu-pass-pool.md)) |
-| `fm-cpu-pass.py`         | The engine behind `fm-cpu-pass.sh`                                                   |
+| `fm-cpu-pass.py`         | Subcommand dispatcher behind `fm-cpu-pass.sh` for the two modules below              |
+| `fm_cpu_semaphore.py`    | The host-wide CPU pass pool (`run`, `status`, `size`), with no SQLite or pipeline dependency |
+| `fm_pipeline_admission.py` | Memory-calibrated fresh pipeline-start admission, exec interception, launch gate, and activation |
 | [`fm-proc-budget.sh`](../bin/fm-proc-budget.sh) | Bound a command tree's process growth (`--own-procs` counts only the tree's own processes) and, with `--memory-kib`, its memory; its header owns the budget contract |
 | [`fm-copy-sweep.sh`](../bin/fm-copy-sweep.sh) | Find, size and remove provably stale nested task copies, and wake once when their bytes pass a budget or a nested copy sits inside a live task's copy ([configuration](configuration.md#nested-task-copy-sweep-configcopy-budget)); its header owns the classes and proofs |
 | `fm-load-report.sh`      | Record host load and judge it with pipeline agent durations ([recipe](cpu-pass-pool.md#judging-the-pool)) |
