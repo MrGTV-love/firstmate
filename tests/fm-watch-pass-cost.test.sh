@@ -11,10 +11,9 @@
 #     watcher runs for it on each pass is counted: the fixture turns accounting
 #     back on (tests/lib.sh exports FM_GITHUB_ACCOUNTING=0) and the watcher runs
 #     the real "bin/fm-github-accounting.py start" through a gate of the
-#     fixture. A process of the fixture holds the owner lock of the case's own
-#     state directory, so each start finds an owner that already runs, reports
-#     it, and starts none; the gate runs the launcher only while that lock is
-#     held;
+#     fixture. The gate takes the owner lock of the case's own state directory
+#     and becomes the launcher with the lock held, so each start finds an
+#     owner that already runs, reports it, and can start none;
 #   - bash work that starts no process, such as the record scan of each window
 #     lookup, which still reads up to every record for each window.
 # Where it is enforced. The growth case runs wherever the suite runs. The budget
@@ -160,38 +159,26 @@ fi
 exec "$FM_HOME/fakebin/tmux" "$@"
 SH
   chmod +x "$dir/control/tmux"
-  # The held owner lock. The holder gives it up only when the lock file is gone,
-  # which is when the case directory is removed, and for no other reason: while
-  # the file exists a watcher of this fixture may still run, and a watcher that
-  # found the lock free would start a real accounting owner. A test killed
-  # before its cleanup therefore leaves this one sleeping process behind until
-  # its temporary directory is removed.
-  mkdir -m 700 "$state/github-accounting"
-  (umask 077; printf '{"state": "running"}\n' > "$state/github-accounting/owner.lock")
-  python3 -c '
-import fcntl, os, sys, time
-lock = open(sys.argv[1], "r+")
+  # The watcher reaches the real launcher only through this gate. The gate takes
+  # the owner lock of the case's own state directory itself and then becomes the
+  # launcher, which inherits the held lock. So the launcher finds a running
+  # owner every time it runs, by construction: it reports that owner and starts
+  # none. No other process holds the lock, so nothing can free it under a
+  # launcher, and a watcher that outlives its case directory finds no gate to
+  # run. The gate's python3 is the one counted start; it becomes the launcher
+  # without a second one, as the launcher's own "#!/usr/bin/env python3" would.
+  cat > "$dir/control/github-accounting" <<GATE
+#!/usr/bin/env python3
+import fcntl, os, sys
+root = os.path.join(os.environ["FM_STATE_OVERRIDE"], "github-accounting")
+os.makedirs(root, mode=0o700, exist_ok=True)
+lock = os.open(os.path.join(root, "owner.lock"), os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
 fcntl.flock(lock, fcntl.LOCK_EX)
-open(sys.argv[1] + ".held", "w").close()
-while os.path.exists(sys.argv[1]):
-    time.sleep(0.5)
-' "$state/github-accounting/owner.lock" </dev/null >/dev/null 2>&1 &
-  while [ ! -e "$state/github-accounting/owner.lock.held" ]; do
-    i=$((i + 1))
-    [ "$i" -le 3000 ] || fail "the fixture could not hold the accounting owner lock"
-    sleep 0.1
-  done
-  i=0
-  # The watcher reaches the real launcher only through this gate, which runs it
-  # only while the holder's marker exists. Once the case directory is removed
-  # the gate is gone with it, so a watcher that outlived its fixture cannot run
-  # the launcher against a state directory with no held lock. /bin/sh by its
-  # path is not counted; the launcher's own python3 is.
-  cat > "$dir/control/github-accounting" <<SH
-#!/bin/sh
-[ -e "\$FM_STATE_OVERRIDE/github-accounting/owner.lock.held" ] || exit 0
-exec "$ROOT/bin/fm-github-accounting.py" "\$@"
-SH
+if os.fstat(lock).st_size == 0:
+    os.write(lock, b'{"state": "running"}' + bytes([10]))
+os.set_inheritable(lock, True)
+os.execv(sys.executable, [sys.executable, "$ROOT/bin/fm-github-accounting.py"] + sys.argv[1:])
+GATE
   chmod +x "$dir/control/github-accounting"
   printf 'idle pane\n' > "$dir/pane.txt"
   h=$(hash_text 'idle pane')
