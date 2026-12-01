@@ -227,7 +227,7 @@ def build(args):
         deny += [canonical(gate) for gate in gates.iterdir() if gate.name.endswith(".git") and gate.name != own_gate]
     others = [task for task in dict.fromkeys(task_ids(state) + [t for h in protect for t in task_ids(Path(h) / "state")]) if task != args.task]
 
-    runtime, created, runtime_unlink_denied = [], [], []
+    runtime, created, runtime_denied = [], [], []
     if args.harness == "omp":
         # Match omp's macOS resolver: XDG applies only on Linux; a named
         # profile selects its own agent directory instead of the override.
@@ -268,11 +268,23 @@ def build(args):
                 raise ValueError(f"{folder} is a symbolic link to {os.readlink(folder)}, so a confined session lock would land "
                                  "outside the protected folder; replace it with a real folder and launch again")
             folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+            created.append(f"(require-all (literal {quoted(folder)}) (vnode-type DIRECTORY))")
+        for entry in sorted(session_owners.iterdir()):
+            try:
+                info = entry.lstat()
+            except FileNotFoundError:
+                continue
+            if stat.S_ISLNK(info.st_mode) or stat.S_ISREG(info.st_mode) and info.st_nlink > 1:
+                why = f"a symbolic link to {os.readlink(entry)}" if stat.S_ISLNK(info.st_mode) else f"one of {info.st_nlink} links to its file"
+                raise ValueError(f"{entry} is {why}, so a confined write through that other name would bypass the profile; "
+                                 "remove it and launch again")
         session_owners = str(session_owners)
         runtime += [under(agent, r"(agent|models)\.db(-wal|-shm|-journal)?"), f"(subpath {quoted(agent + '/sessions')})",
                     f"(subpath {quoted(canonical(config / 'run/daemons' / key))})",
                     "(require-all " + under(session_owners, "[^/]+") + " (vnode-type REGULAR-FILE))"]
-        runtime_unlink_denied = [under(session_owners, r"[^/]+\.[Ll][Oo][Cc][Kk]"), f"(literal {quoted(session_owners)})"]
+        runtime_denied = ["(deny file-write-unlink " + under(session_owners, r"[^/]+\.[Ll][Oo][Cc][Kk]") + ")",
+                          f"(deny file-write-unlink (literal {quoted(session_owners)}))",
+                          f"(deny file-link (subpath {quoted(session_owners)}))"]
         harness_protected = []
     else:
         claude = canonical(args.agent_dir or os.environ.get("CLAUDE_CONFIG_DIR") or "~/.claude")
@@ -417,7 +429,7 @@ def build(args):
             common, re.escape(parent) + "/" + re.escape(args.task) + "-(submitted|pipeline)-" + "[0-9a-f]" * 8 + r"(\.lock)?") + ")")
     lines += [f"(allow file-write* {item})" for item in runtime]
     lines += [f"(allow file-write-create {item})" for item in created]
-    lines += [f"(deny file-write-unlink {item})" for item in runtime_unlink_denied]
+    lines += runtime_denied
     lines += [f"(deny file-write* {item})" for item in harness_protected]
     # A protected folder, a folder holding protected entries, and every folder
     # above them refuse rename and deletion; creating children stays allowed.
