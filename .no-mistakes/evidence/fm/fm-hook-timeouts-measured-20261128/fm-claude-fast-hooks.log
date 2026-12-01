@@ -3,4 +3,3 @@ ok - fast-hooks: Cursor/hook isolation, foreign stand-downs, privacy, and C18 un
 ok - fast-hooks: mirror trim, mixed-caller lock race, catchable traps, and SIGKILL steal pass
 ok - fast-hooks: C8 10s containment, C9 tokens, and C11 contention/EACCES/matrix pass
 ok - fast-hooks: C10 park/timeout/queue, C16 turnend cooperation, DP12 posttool, and C17 duration check pass
-bash tests/$t.test.sh  16.54s user 45.16s system 27% cpu 3:47.58 total

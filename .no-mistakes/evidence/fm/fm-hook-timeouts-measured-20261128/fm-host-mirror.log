@@ -16,4 +16,3 @@ ok - mirror: the feed's bound includes the note naming how many earlier entries 
 ok - mirror: a later lock holder with a recycled pid is a new main session
 ok - mirror: the feed refuses a mirror with a zero, fractional, or non-rising sequence, or an unterminated final record
 ok - mirror: a recreated mirror continues past the committed and staged cursors, so a resumed conversation still gets new dialog
-bash tests/fm-host-mirror.test.sh  6.86s user 15.34s system 45% cpu 48.919 total

@@ -1,0 +1,27 @@
+== S1 UserPromptSubmit fm-host-mirror.sh hook claude (DSH_PROFILE=web, Seatbelt denies /bin/ps, python +0.60s)
+  base: rc=124 elapsed=10.57s proc_chain_py_runs=0 other_py_runs=15 mirror_rows=0
+  cand: rc=0 elapsed=2.44s proc_chain_py_runs=2 other_py_runs=1 mirror_rows=1
+== S2 fm-claude-hold-release.sh releases stranded .main-eligible-rows.held (same conditions)
+  base: rc=124 elapsed=10.58s proc_chain_py_runs=0 other_py_runs=15 held_after=present
+  cand: rc=0 elapsed=2.37s proc_chain_py_runs=2 other_py_runs=0 held_after=absent
+== S3 foreign live lock owner (another claude process) must be refused by candidate
+  mirror: rc=0 elapsed=1.69s proc_chain_py_runs=2 other_py_runs=0 mirror_rows=0
+  hold: rc=0 elapsed=1.81s proc_chain_py_runs=2 other_py_runs=0 held_after=present
+== S4 dead lock owner pid must be refused by candidate
+  mirror: rc=0 elapsed=1.82s proc_chain_py_runs=2 other_py_runs=0 mirror_rows=0
+  hold: rc=0 elapsed=1.81s proc_chain_py_runs=2 other_py_runs=0 held_after=present
+== S5 fast lib absent: candidate hooks fall back to untouched fm-session-lock-lib.sh (no sandbox, no delay)
+  mirror: rc=0 elapsed=0.84s proc_chain_py_runs=0 other_py_runs=0 mirror_rows=1
+  hold: rc=0 elapsed=0.76s proc_chain_py_runs=0 other_py_runs=0 held_after=absent
+== S6 posttool and Stop autoarm hooks: owner acts, foreign stands down (Seatbelt + delay)
+  posttool self: rc=0 elapsed=1.49s proc_chain_py_runs=2 other_py_runs=0 additionalContext_names_event=yes
+  posttool foreign: rc=0 elapsed=1.55s proc_chain_py_runs=2 other_py_runs=0 additionalContext_names_event=no
+  stop-autoarm self: rc=2 elapsed=4.40s proc_chain_py_runs=4 other_py_runs=1 (rc=2 means it re-woke main; 0 means stood down; 60s deadline, real hook timeout is 28800s)
+  stop-autoarm foreign: rc=0 elapsed=1.93s proc_chain_py_runs=3 other_py_runs=0 (rc=2 means it re-woke main; 0 means stood down; 60s deadline, real hook timeout is 28800s)
+  stop-autoarm foreign-base: rc=0 elapsed=10.93s proc_chain_py_runs=0 other_py_runs=21 (rc=2 means it re-woke main; 0 means stood down; 60s deadline, real hook timeout is 28800s)
+== S7 Stop event fm-host-mirror.sh hook claude records the assistant reply (Seatbelt + delay)
+  base: rc=124 elapsed=10.67s proc_chain_py_runs=0 other_py_runs=17 reply_rows=0
+  cand: rc=0 elapsed=2.25s proc_chain_py_runs=2 other_py_runs=1 reply_rows=1
+== S8 DSH Web guard: claude ancestor P execs into node @deepseek-ai/dsh between walk 1 and walk 2 of fm-claude-hold-release.sh
+  control: lock_owner_pid=9610 dsh_ready_pid=none owner_args_at_end='exited' proc_chain_walks=2 held_after=absent
+  attack: lock_owner_pid=15726 dsh_ready_pid=15726 owner_args_at_end='/opt/homebrew/bin/node /Users/charlesabrooker/tmp/fm-live-drive.d7U15B/nm/@deepseek-ai/dsh/lib/bin.js' proc_chain_walks=2 held_after=present

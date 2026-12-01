@@ -12,13 +12,13 @@ ok - without BASHPID a subshell cannot release or reclaim its parent lock and ow
 ok - bounded acquire hands ownership to the waiting caller after contention
 ok - bounded deadline preserves contention when the observed holder releases
 ok - a malformed steal mutex reports acquisition error instead of contention
-drain timing: queue held=1266ms control=2548ms
-drain timing: presentation held=3410ms control=2595ms
+drain timing: queue held=1203ms control=1951ms
+drain timing: presentation held=2664ms control=1959ms
 ok - presentation lock waits are bounded and retriable without weakening acknowledgement atomicity
 ok - malformed presentation locks report acquire failure instead of contention
-tests/wake-helpers.sh: line 327: 89282 Killed: 9               PATH="$dir/fakebin:$PATH" FM_FAKE_NOW_FILE="$dir/now" FM_HOME="$dir" FM_ROOT_OVERRIDE="$ROOT" FM_STATE_OVERRIDE="$dir/state" FM_FAKE_TMUX_WINDOW='firstmate:fm-mate' FM_SECONDMATE_WAKE_STALL_SECS=1 FM_SECONDMATE_LIVENESS_SECS=99999999 FM_POLL=1 FM_SIGNAL_GRACE=0 FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 "$WATCH" > "$dir/watch-$leg.out" 2> "$dir/watch-$leg.err"
-tests/wake-helpers.sh: line 327: 92678 Killed: 9               PATH="$dir/fakebin:$PATH" FM_FAKE_NOW_FILE="$dir/now" FM_HOME="$dir" FM_ROOT_OVERRIDE="$ROOT" FM_STATE_OVERRIDE="$dir/state" FM_FAKE_TMUX_WINDOW='firstmate:fm-mate' FM_SECONDMATE_WAKE_STALL_SECS=1 FM_SECONDMATE_LIVENESS_SECS=99999999 FM_POLL=1 FM_SIGNAL_GRACE=0 FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 "$WATCH" > "$dir/watch-$leg.out" 2> "$dir/watch-$leg.err"
-tests/wake-helpers.sh: line 327: 11803 Killed: 9               PATH="$dir/fakebin:$PATH" FM_FAKE_NOW_FILE="$dir/now" FM_HOME="$dir" FM_ROOT_OVERRIDE="$ROOT" FM_STATE_OVERRIDE="$dir/state" FM_FAKE_TMUX_WINDOW='firstmate:fm-mate' FM_SECONDMATE_WAKE_STALL_SECS=1 FM_SECONDMATE_LIVENESS_SECS=99999999 FM_POLL=1 FM_SIGNAL_GRACE=0 FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 "$WATCH" > "$dir/watch-$leg.out" 2> "$dir/watch-$leg.err"
+tests/wake-helpers.sh: line 327: 67071 Killed: 9               PATH="$dir/fakebin:$PATH" FM_FAKE_NOW_FILE="$dir/now" FM_HOME="$dir" FM_ROOT_OVERRIDE="$ROOT" FM_STATE_OVERRIDE="$dir/state" FM_FAKE_TMUX_WINDOW='firstmate:fm-mate' FM_SECONDMATE_WAKE_STALL_SECS=1 FM_SECONDMATE_LIVENESS_SECS=99999999 FM_POLL=1 FM_SIGNAL_GRACE=0 FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 "$WATCH" > "$dir/watch-$leg.out" 2> "$dir/watch-$leg.err"
+tests/wake-helpers.sh: line 327: 70654 Killed: 9               PATH="$dir/fakebin:$PATH" FM_FAKE_NOW_FILE="$dir/now" FM_HOME="$dir" FM_ROOT_OVERRIDE="$ROOT" FM_STATE_OVERRIDE="$dir/state" FM_FAKE_TMUX_WINDOW='firstmate:fm-mate' FM_SECONDMATE_WAKE_STALL_SECS=1 FM_SECONDMATE_LIVENESS_SECS=99999999 FM_POLL=1 FM_SIGNAL_GRACE=0 FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 "$WATCH" > "$dir/watch-$leg.out" 2> "$dir/watch-$leg.err"
+tests/wake-helpers.sh: line 327: 83335 Killed: 9               PATH="$dir/fakebin:$PATH" FM_FAKE_NOW_FILE="$dir/now" FM_HOME="$dir" FM_ROOT_OVERRIDE="$ROOT" FM_STATE_OVERRIDE="$dir/state" FM_FAKE_TMUX_WINDOW='firstmate:fm-mate' FM_SECONDMATE_WAKE_STALL_SECS=1 FM_SECONDMATE_LIVENESS_SECS=99999999 FM_POLL=1 FM_SIGNAL_GRACE=0 FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 "$WATCH" > "$dir/watch-$leg.out" 2> "$dir/watch-$leg.err"
 ok - foreign secondmate queue alerts once per no-progress episode without age-only or cascade noise
 ok - declared external-wait pause rows do not feed secondmate wake-loop escalation
 ok - a reprovisioned queue generation starts a fresh no-progress interval
@@ -40,237 +40,44 @@ ok - an unreadable status still reads as unreported, with or without owned growt
 ok - a worker resolved in fold lag still wakes after this home's close
 ok - owned growth suppresses the wake without hiding the turn-ended annotation
 ok - historical annotations replay nothing already announced and keep everything new
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65492 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65118 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65118 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65118 state=R since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=unknown state=unknown since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=unknown state=unknown since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=unknown state=unknown since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=unknown state=unknown since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65233 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65091 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65091 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65091 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65091 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=unknown state=unknown since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65091 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=unknown state=unknown since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65335 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65335 state=R since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65335 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65335 state=R since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65335 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65335 state=R since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=unknown state=unknown since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65417 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65417 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65417 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65417 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65417 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65417 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65417 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65417 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65417 state=R since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65366 state=U since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65366 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65366 state=U since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65091 state=R since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65091 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65116 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65116 state=U since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65116 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65116 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65116 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65116 state=R since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65116 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65116 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65116 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65116 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65116 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65116 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65116 state=unknown since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65116 state=unknown since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65492 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65492 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65492 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65492 state=R since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65492 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65492 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65492 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65335 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65335 state=R since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65335 state=U since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65335 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=unknown state=unknown since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65233 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65233 state=U since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65233 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65233 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65233 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65233 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65233 state=R since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65486 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65486 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=unknown state=unknown since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=unknown state=unknown since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=unknown state=unknown since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=unknown state=unknown since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65417 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65417 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=unknown state=unknown since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65251 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65251 state=U since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65251 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65251 state=R since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=unknown state=unknown since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65091 state=U since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65091 state=R since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65091 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65492 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65417 state=R since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65417 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65417 state=R since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65417 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65091 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65091 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65091 state=R since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65492 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65366 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=unknown state=unknown since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65366 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65366 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65366 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65366 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65366 state=U since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65366 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65366 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65366 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65366 state=R since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65366 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65465 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65465 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65465 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65465 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65465 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65465 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65465 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65465 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65465 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65465 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65417 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=unknown state=unknown since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=unknown state=unknown since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=unknown state=unknown since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65118 state=U since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65118 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65335 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65335 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65335 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65492 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65492 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65486 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65335 state=R since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65492 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65486 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65486 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65486 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65335 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65335 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65335 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65335 state=R since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65335 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65335 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65335 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65335 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65335 state=R since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65091 state=U since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65091 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65091 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=unknown state=unknown since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=unknown state=unknown since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65118 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65118 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65118 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65091 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=unknown state=unknown since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65486 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65486 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=unknown state=unknown since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65486 state=R since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65417 state=R since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65417 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65417 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65417 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65417 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65417 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65417 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65417 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65118 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65118 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65118 state=U since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65118 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65118 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65118 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65118 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65233 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=unknown state=unknown since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65486 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65233 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=unknown state=unknown since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65233 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=unknown state=unknown since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65233 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65233 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65233 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65233 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65233 state=unknown since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65075 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65251 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65075 state=U since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65075 state=U since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65075 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65075 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65200 state=R since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65200 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65200 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65200 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65200 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65486 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65486 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65486 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65091 state=U since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65091 state=S since=1796085322
-fm-lock: waiting lock=/Users/charlesabrooker/tmp/fm-wake-tests.jkAhrL/concurrent/state/.wake-queue.lock owner=65492 state=S since=1796085322
-ok - concurrent append plus drain preserves durable records through acknowledgement
-ok - signal written while no watcher runs is caught on next run
-WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 1 --recovery-generation 66023.1796085420.f6nQDB
+WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 1 --recovery-generation 32211.1796095538.hw8bR0
 ●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 ●  WATCHER DOWN - SUPERVISION IS OFF
-●  1 task(s) in flight, but no live watcher process holds this home lock (last beat: 6s ago).
+●  Unread wake(s) queued, but no watcher has a fresh beacon (last beat: never, grace 300s).
 ●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
 ●  This is a supervision warning only; the guarded operation WILL still run.
-●  After draining queued wakes, watcher supervision needs Stop-owned automatic recovery: the Stop hook runs /Users/charlesabrooker/tmp/fm-wake-tangle-root.7VVGhj/bin/fm-claude-stop-autoarm.sh, which owns continuity and re-arms the watcher at the next turn end, so a second manual cycle is wrong.
+●  After draining queued wakes, watcher supervision needs Stop-owned automatic recovery: the Stop hook runs /Users/charlesabrooker/tmp/fm-wake-tangle-root.LNeCwT/bin/fm-claude-stop-autoarm.sh, which owns continuity and re-arms the watcher at the next turn end, so a second manual cycle is wrong.
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.
+ok - concurrent append plus drain preserves durable records through acknowledgement
+ok - signal written while no watcher runs is caught on next run
+WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 1 --recovery-generation 6912.1796095604.PYdezy
+●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+●  WATCHER DOWN - SUPERVISION IS OFF
+●  1 task(s) in flight, but no live watcher process holds this home lock (last beat: 4s ago).
+●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
+●  This is a supervision warning only; the guarded operation WILL still run.
+●  After draining queued wakes, watcher supervision needs Stop-owned automatic recovery: the Stop hook runs /Users/charlesabrooker/tmp/fm-wake-tangle-root.LNeCwT/bin/fm-claude-stop-autoarm.sh, which owns continuity and re-arms the watcher at the next turn end, so a second manual cycle is wrong.
 ●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.
 ok - stale wake is queued before suppressor state is advanced
-WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 1 --recovery-generation 82897.1796085441.iNKUtG
+WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 1 --recovery-generation 19463.1796095610.aPLAEF
 ●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 ●  WATCHER DOWN - SUPERVISION IS OFF
-●  1 task(s) in flight, but no live watcher process holds this home lock (last beat: 19s ago).
+●  1 task(s) in flight, but no live watcher process holds this home lock (last beat: 3s ago).
 ●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
 ●  This is a supervision warning only; the guarded operation WILL still run.
-●  After draining queued wakes, watcher supervision needs Stop-owned automatic recovery: the Stop hook runs /Users/charlesabrooker/tmp/fm-wake-tangle-root.7VVGhj/bin/fm-claude-stop-autoarm.sh, which owns continuity and re-arms the watcher at the next turn end, so a second manual cycle is wrong.
+●  After draining queued wakes, watcher supervision needs Stop-owned automatic recovery: the Stop hook runs /Users/charlesabrooker/tmp/fm-wake-tangle-root.LNeCwT/bin/fm-claude-stop-autoarm.sh, which owns continuity and re-arms the watcher at the next turn end, so a second manual cycle is wrong.
 ●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.
 ok - a not-provably-working stale wake is queued before its suppressor is advanced
-WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 1 --recovery-generation 17407.1796085463.UmHYfk
+WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 1 --recovery-generation 33148.1796095617.stWGMu
 ●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 ●  WATCHER DOWN - SUPERVISION IS OFF
-●  1 registered custom check(s), but no live watcher process holds this home lock (last beat: 13s ago).
+●  1 registered custom check(s), but no live watcher process holds this home lock (last beat: 6s ago).
 ●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
 ●  This is a supervision warning only; the guarded operation WILL still run.
-●  After draining queued wakes, watcher supervision needs Stop-owned automatic recovery: the Stop hook runs /Users/charlesabrooker/tmp/fm-wake-tangle-root.7VVGhj/bin/fm-claude-stop-autoarm.sh, which owns continuity and re-arms the watcher at the next turn end, so a second manual cycle is wrong.
+●  After draining queued wakes, watcher supervision needs Stop-owned automatic recovery: the Stop hook runs /Users/charlesabrooker/tmp/fm-wake-tangle-root.LNeCwT/bin/fm-claude-stop-autoarm.sh, which owns continuity and re-arms the watcher at the next turn end, so a second manual cycle is wrong.
 ●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.
 ok - registered custom check output is queued before cadence suppression
@@ -278,47 +85,47 @@ ok - distinct events survive regrouping and acknowledgement while ordinary state
 ok - malformed event output keeps valid events, state, later checks and cadence
 ok - an unpresentable row cannot suppress a consumable pending event
 ok - concurrent drains replay until one post-handling acknowledgement consumes records
-WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 4 --recovery-generation 67460.1796085573.5uvIhL
+WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 4 --recovery-generation 31619.1796095657.qVJvO9
 ●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 ●  WATCHER DOWN - SUPERVISION IS OFF
 ●  Unread wake(s) queued, but no watcher has a fresh beacon (last beat: never, grace 300s).
 ●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
 ●  This is a supervision warning only; the guarded operation WILL still run.
-●  After draining queued wakes, watcher supervision needs Stop-owned automatic recovery: the Stop hook runs /Users/charlesabrooker/tmp/fm-wake-tangle-root.7VVGhj/bin/fm-claude-stop-autoarm.sh, which owns continuity and re-arms the watcher at the next turn end, so a second manual cycle is wrong.
+●  After draining queued wakes, watcher supervision needs Stop-owned automatic recovery: the Stop hook runs /Users/charlesabrooker/tmp/fm-wake-tangle-root.LNeCwT/bin/fm-claude-stop-autoarm.sh, which owns continuity and re-arms the watcher at the next turn end, so a second manual cycle is wrong.
 ●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.
 ok - drain collapses obvious duplicate heartbeat and signal records
 ok - drain asserts watcher liveness: warns on a lapse, stays silent for a live watcher with a fresh beacon
-WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 8 --recovery-generation 80738.1796085579.ECbPKN
+WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 8 --recovery-generation 43758.1796095663.z2buhf
 ●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 ●  WATCHER DOWN - SUPERVISION IS OFF
 ●  Unread wake(s) queued, but no watcher has a fresh beacon (last beat: never, grace 300s).
 ●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
 ●  This is a supervision warning only; the guarded operation WILL still run.
-●  After draining queued wakes, watcher supervision needs Stop-owned automatic recovery: the Stop hook runs /Users/charlesabrooker/tmp/fm-wake-tangle-root.7VVGhj/bin/fm-claude-stop-autoarm.sh, which owns continuity and re-arms the watcher at the next turn end, so a second manual cycle is wrong.
+●  After draining queued wakes, watcher supervision needs Stop-owned automatic recovery: the Stop hook runs /Users/charlesabrooker/tmp/fm-wake-tangle-root.LNeCwT/bin/fm-claude-stop-autoarm.sh, which owns continuity and re-arms the watcher at the next turn end, so a second manual cycle is wrong.
 ●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.
 ok - structural signal enrichment is separate, deduped, home-local, and tier-zero for other wakes
-WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 13 --recovery-generation 92696.1796085586.FDatuv
+WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 13 --recovery-generation 54512.1796095668.3KhA5l
 ●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 ●  WATCHER DOWN - SUPERVISION IS OFF
 ●  Unread wake(s) queued, but no watcher has a fresh beacon (last beat: never, grace 300s).
 ●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
 ●  This is a supervision warning only; the guarded operation WILL still run.
-●  After draining queued wakes, watcher supervision needs Stop-owned automatic recovery: the Stop hook runs /Users/charlesabrooker/tmp/fm-wake-tangle-root.7VVGhj/bin/fm-claude-stop-autoarm.sh, which owns continuity and re-arms the watcher at the next turn end, so a second manual cycle is wrong.
+●  After draining queued wakes, watcher supervision needs Stop-owned automatic recovery: the Stop hook runs /Users/charlesabrooker/tmp/fm-wake-tangle-root.LNeCwT/bin/fm-claude-stop-autoarm.sh, which owns continuity and re-arms the watcher at the next turn end, so a second manual cycle is wrong.
 ●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.
 ok - every readable unread status line is annotated in full while invalid status files preserve their raw wakes
-WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 1 --recovery-generation 8764.1796085594.leKauP
+WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 1 --recovery-generation 70791.1796095676.Ndja45
 ●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 ●  WATCHER DOWN - SUPERVISION IS OFF
 ●  Unread wake(s) queued, but no watcher has a fresh beacon (last beat: never, grace 300s).
 ●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
 ●  This is a supervision warning only; the guarded operation WILL still run.
-●  After draining queued wakes, watcher supervision needs Stop-owned automatic recovery: the Stop hook runs /Users/charlesabrooker/tmp/fm-wake-tangle-root.7VVGhj/bin/fm-claude-stop-autoarm.sh, which owns continuity and re-arms the watcher at the next turn end, so a second manual cycle is wrong.
+●  After draining queued wakes, watcher supervision needs Stop-owned automatic recovery: the Stop hook runs /Users/charlesabrooker/tmp/fm-wake-tangle-root.LNeCwT/bin/fm-claude-stop-autoarm.sh, which owns continuity and re-arms the watcher at the next turn end, so a second manual cycle is wrong.
 ●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.
-WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 2 --recovery-generation 8764.1796085594.leKauP
+WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 2 --recovery-generation 70791.1796095676.Ndja45
 WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
 WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.
 ok - slow annotation releases the append lock and a deleted status file fails open
@@ -339,7 +146,7 @@ WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-throu
 ●  Unread wake(s) queued, but no watcher has a fresh beacon (last beat: never, grace 300s).
 ●  Trust the emitted supervision protocol for this harness; do not use shell & for watcher repair.
 ●  This is a supervision warning only; the guarded operation WILL still run.
-●  After draining queued wakes, watcher supervision needs Stop-owned automatic recovery: the Stop hook runs /Users/charlesabrooker/tmp/fm-wake-tangle-root.7VVGhj/bin/fm-claude-stop-autoarm.sh, which owns continuity and re-arms the watcher at the next turn end, so a second manual cycle is wrong.
+●  After draining queued wakes, watcher supervision needs Stop-owned automatic recovery: the Stop hook runs /Users/charlesabrooker/tmp/fm-wake-tangle-root.LNeCwT/bin/fm-claude-stop-autoarm.sh, which owns continuity and re-arms the watcher at the next turn end, so a second manual cycle is wrong.
 ●━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.
 ok - wake append publishes atomic recovery evidence before durable rows
@@ -366,4 +173,3 @@ ok - watch liveness: a per-mate error keeps scanning, recovers later mates, and 
 ok - watch liveness: an outcome that could not be queued surfaces as an error, not a wake
 ok - watch liveness: a mate mid-episode under the shared liveness lock is skipped entirely
 ok - watch liveness: an unreachable remote secondmate is probed, preserved, and never failed over
-bash tests/fm-wake-queue.test.sh  148.61s user 407.59s system 55% cpu 16:36.73 total
