@@ -47,7 +47,10 @@ jobs:
         if: (success() || failure()) && steps.refresh.outcome != 'skipped'
         run: |
           set -eu
-          mkdir -p "$RUNNER_TEMP/fm-hints"
+          if ! grep -Fxq 'fm-refresh-test-hints: candidate_written=true' "$RUNNER_TEMP/fm-hints/refresh-provenance.txt"; then
+            echo "refresh failed before writing a candidate; uploading provenance only"
+            exit 0
+          fi
           git diff -- tests/manifests/weight-hints.tsv > "$RUNNER_TEMP/fm-hints/weight-hints.patch"
           cp tests/manifests/weight-hints.tsv "$RUNNER_TEMP/fm-hints/weight-hints.tsv"
           git diff --stat -- tests/manifests/weight-hints.tsv

@@ -16,8 +16,8 @@
 #     usable record, and prints the repository, branch, and run IDs it aggregated.
 #   - Merges into tests/manifests/weight-hints.tsv: measured scripts update to their new max; unmeasured scripts
 #     retain their existing hint; scripts deleted from tests/ are pruned.
-#   - Writes the hints file atomically in deterministic sorted order (lane, script), then verifies bin/fm-test-run.sh
-#     --check-coverage.
+#   - Writes the hints file atomically in deterministic sorted order (lane, script), prints
+#     "fm-refresh-test-hints: candidate_written=true", then verifies bin/fm-test-run.sh --check-coverage.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -277,4 +277,5 @@ except Exception:
     raise
 PY
 
+echo "fm-refresh-test-hints: candidate_written=true"
 bash "$ROOT/bin/fm-test-run.sh" --check-coverage

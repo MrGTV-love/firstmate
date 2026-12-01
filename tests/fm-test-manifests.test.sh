@@ -268,6 +268,7 @@ EOF
   out=$(bash "$repo/bin/fm-refresh-test-hints.sh" --input-dir "$art" 2>&1) \
     || fail "refresh with passing coverage failed: $out"
   assert_equals "--check-coverage" "$(cat "$repo/coverage-calls")" "refresh must check coverage once"
+  assert_contains "$out" "fm-refresh-test-hints: candidate_written=true" "refresh must report the written candidate"
   content=$(cat "$hints")
   assert_contains "$content" "portable-serial	tests/fm-brief.test.sh	2400" "must take max successful duration"
   assert_contains "$content" "portable-serial	tests/fm-lint.test.sh	2000" "must exclude failed exit!=0 sample and keep prior hint"
@@ -286,6 +287,7 @@ EOF
   rc=0
   out=$(FAKE_COVERAGE_RC=1 bash "$repo/bin/fm-refresh-test-hints.sh" --input-dir "$art" 2>&1) || rc=$?
   [ "$rc" -ne 0 ] || fail "refresh must fail when the refreshed hints fail --check-coverage: $out"
+  assert_contains "$out" "fm-refresh-test-hints: candidate_written=true" "a coverage failure must still report the written candidate"
 
   printf 'portable-serial\ttests/fm-brief.test.sh\t1\n' >>"$hints"
   rc=0
@@ -340,6 +342,9 @@ EOF
   out=$(GH_STUB_FAIL_RUN=102 PATH="$stub:$PATH" bash "$repo/bin/fm-refresh-test-hints.sh" --from-github 2>&1) || rc=$?
   [ "$rc" -ne 0 ] || fail "a failed run download must fail the refresh: $out"
   assert_contains "$out" "failed to download timing artifacts for run 102" "download refusal must name the run"
+  if printf '%s\n' "$out" | grep -Fq 'candidate_written=true'; then
+    fail "a refresh that fails before writing must not report a written candidate"
+  fi
 
   rc=0
   out=$(GH_STUB_SKIP_RUN=101 PATH="$stub:$PATH" bash "$repo/bin/fm-refresh-test-hints.sh" --from-github 2>&1) || rc=$?
