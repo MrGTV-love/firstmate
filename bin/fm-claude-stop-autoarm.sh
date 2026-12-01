@@ -11,7 +11,8 @@
 #     secondmate home) with AGENTS.md, bin/, and the effective state dir - the
 #     exact fm-turnend-guard.sh scope. Child crew/scout worktrees stay inert.
 #   - Identity: only when THIS session holds state/.lock, as
-#     bin/fm-session-lock-lib.sh decides it: the recorded pid is a harness
+#     bin/fm-claude-fast-lock-lib.sh decides it under the bin/fm-session-lock-lib.sh
+#     policy (and that library itself when the fast one is unreadable): the recorded pid is a harness
 #     ancestor, or a live lock was recorded under this same trusted Claude
 #     session id (which is what keeps a background session arming after its
 #     transient helper chain is recycled).
