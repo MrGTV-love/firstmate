@@ -67,8 +67,7 @@ FM_LANDED_JQ_DEFS='
   # they keep an explicit scout that recorded no report out of Recently Landed.
   # Without them such a row has none of the three artifacts, satisfies the
   # compatibility fallback and renders as shipped work with an empty artifact.
-  # Pinned by tests/fm-captain-hold-cleanup.test.sh on "released, retained, or
-  # rejected deliveries were misclassified".
+  # Keep report-less closed scouts out of Recently Landed and those fallbacks.
   def bundle_not_landed:
     .state == "done"
     and (((.body_lines // [])[-1] // "") | startswith("preserved in bundle /") and endswith(", not landed"))

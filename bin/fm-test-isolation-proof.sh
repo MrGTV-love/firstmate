@@ -36,7 +36,9 @@
 #                relative to the scout-proposed parallel pool, then exit 0
 #   -h, --help   print this header
 #
-# Without python3 a pool's members are read from tests/manifest.json with jq.
+# Without python3, candidate listing uses bin/fm-test-run.sh directly when it
+# needs no Python scheduler (e.g. stub runners) and otherwise reads
+# tests/manifest.json with jq.
 #
 # Before it starts, the proof takes min(--jobs, candidates, pool size) passes of the host-wide CPU
 # pool (docs/cpu-pass-pool.md) for its whole run and runs that many workers; a proof
@@ -252,7 +254,8 @@ detect_gate_skip() {
 
 write_json_artifact() {
   local out=$1 started=$2 finished=$3 run_id=$4 total=$5 failed=$6 concurrency=$7 duration=$8 records=$9 pool=${10} jobs_enabled=${11} planned=${12} requested=${13}
-  python3 - "$out" "$started" "$finished" "$run_id" "$total" "$failed" "$concurrency" "$duration" "$records" "$pool" "$jobs_enabled" "$planned" "$requested" <<'PY'
+  if command -v python3 >/dev/null 2>&1; then
+    python3 - "$out" "$started" "$finished" "$run_id" "$total" "$failed" "$concurrency" "$duration" "$records" "$pool" "$jobs_enabled" "$planned" "$requested" <<'PY'
 import json, sys
 out, started, finished, run_id, total, failed, concurrency, duration, records_path, pool, jobs_enabled, planned, requested = sys.argv[1:14]
 scripts = []
@@ -291,6 +294,72 @@ with open(out, "w", encoding="utf-8") as fh:
     json.dump(doc, fh, indent=2, sort_keys=True)
     fh.write("\n")
 PY
+    return
+  fi
+
+  awk -F'\t' \
+    -v started="$started" \
+    -v finished="$finished" \
+    -v run_id="$run_id" \
+    -v total="$total" \
+    -v failed="$failed" \
+    -v concurrency="$concurrency" \
+    -v duration="$duration" \
+    -v pool="$pool" \
+    -v jobs_enabled="$jobs_enabled" \
+    -v planned="$planned" \
+    -v requested="$requested" '
+    function jesc(s,    out, i, c) {
+      out = ""
+      for (i = 1; i <= length(s); i++) {
+        c = substr(s, i, 1)
+        if (c == "\\") out = out "\\\\"
+        else if (c == "\"") out = out "\\\""
+        else if (c == "\n") out = out "\\n"
+        else if (c == "\r") out = out "\\r"
+        else if (c == "\t") out = out "\\t"
+        else out = out c
+      }
+      return "\"" out "\""
+    }
+    BEGIN { count = 0 }
+    NF >= 4 {
+      count++
+      p[count] = $1
+      e[count] = $2 + 0
+      d[count] = $3 + 0
+      w[count] = $4 + 0
+    }
+    END {
+      print "{"
+      printf "  \"concurrency\": %d,\n", concurrency + 0
+      printf "  \"finished_at\": %s,\n", jesc(finished)
+      printf "  \"fm_test_run_jobs_enabled\": %s,\n", (jobs_enabled == "1" ? "true" : "false")
+      printf "  \"kind\": \"isolation-proof\",\n"
+      printf "  \"planned_concurrency\": %d,\n", planned + 0
+      printf "  \"pool\": %s,\n", jesc(pool)
+      printf "  \"production_sharding_enabled\": false,\n"
+      printf "  \"requested_jobs\": %s,\n", jesc(requested)
+      printf "  \"run_id\": %s,\n", jesc(run_id)
+      print "  \"scripts\": ["
+      for (i = 1; i <= count; i++) {
+        print "    {"
+        printf "      \"duration_ms\": %d,\n", d[i]
+        printf "      \"exit\": %d,\n", e[i]
+        printf "      \"path\": %s,\n", jesc(p[i])
+        printf "      \"worker\": %d\n", w[i]
+        printf "    }%s\n", (i < count ? "," : "")
+      }
+      print "  ],"
+      printf "  \"started_at\": %s,\n", jesc(started)
+      print "  \"summary\": {"
+      printf "    \"duration_ms\": %d,\n", duration + 0
+      printf "    \"failed\": %d,\n", failed + 0
+      printf "    \"total\": %d\n", total + 0
+      print "  }"
+      print "}"
+    }
+  ' "$records" > "$out"
 }
 
 while [ "$#" -gt 0 ]; do
@@ -377,8 +446,13 @@ manifest_candidates() {
     || die "--pool $POOL is not a known family (see bin/fm-test-run.sh --list-families)"
 }
 
+runner_requires_python3() {
+  [ -f "$ROOT/tests/manifest.json" ] && [ -r "$ROOT/bin/fm_test_scheduler.py" ] \
+    && grep -Fq 'fm_test_scheduler.py' "$ROOT/bin/fm-test-run.sh" 2>/dev/null
+}
+
 pool_candidates() {
-  if ! command -v python3 >/dev/null 2>&1; then
+  if ! command -v python3 >/dev/null 2>&1 && runner_requires_python3; then
     manifest_candidates
     return
   fi
@@ -867,8 +941,13 @@ if [ -n "$JSON_PATH" ]; then
   sort -t$'\t' -k1,1 "$RECORDS" -o "$RECORDS"
   jobs_enabled=0
   jobs_max=0
-  if "$ROOT/bin/fm-test-run.sh" --list-concurrent-safe-families | grep -Fxq "$POOL"; then
-    jobs_max=$("$ROOT/bin/fm-test-run.sh" --concurrent-safe-family-jobs-max "$POOL")
+  if command -v python3 >/dev/null 2>&1 || ! runner_requires_python3; then
+    if "$ROOT/bin/fm-test-run.sh" --list-concurrent-safe-families | grep -Fxq "$POOL"; then
+      jobs_max=$("$ROOT/bin/fm-test-run.sh" --concurrent-safe-family-jobs-max "$POOL")
+    fi
+  elif command -v jq >/dev/null 2>&1; then
+    jobs_max=$(jq -r --arg pool "$POOL" '.families[$pool] | select(.concurrent_safe == true) | .jobs_max // 0' "$ROOT/tests/manifest.json" 2>/dev/null || echo 0)
+    case "$jobs_max" in ''|*[!0-9]*) jobs_max=0 ;; esac
   fi
   if [ "$AGG_RC" -eq 0 ] && [ "$PEAK" -gt 1 ] && [ "$PEAK" = "$CANDIDATE_JOBS" ] \
     && [ "$PEAK" -le "$jobs_max" ]; then

@@ -93,8 +93,8 @@ The `answer` subcommand records the captain's exact words and resolves the call 
 It requires a non-empty captain decision file of at most 8192 bytes.
 It then works in this order:
 
-1. It durably writes a resolution record to the ledger entry, carrying the decision digest, the resolution mode, the UTC resolution time, the hold-set stamp it resolves, and the role of the home that ran the command (`bin/fm-answered-by-lib.sh` owns the role values).
-2. It keeps the entry's hold-set stamp, and runs the selected `tasks-axi done` or `tasks-axi unhold` transition with the projected summary body.
+1. It durably writes a resolution record to the ledger entry while keeping the entry active and preserving any freeze until the backend transition succeeds, carrying the decision digest, the resolution mode, the UTC resolution time, the hold-set stamp it resolves, and the role of the home that ran the command (`bin/fm-answered-by-lib.sh` owns the role values).
+2. It keeps the entry's hold-set stamp, runs the selected `tasks-axi done` or `tasks-axi unhold` transition with the projected summary body, and clears active/freeze state in the ledger only after that transition succeeds.
    The summary lists the hold fields, the reason, and each resolution's mode, time, and text; the previous body is archived through tasks-axi `--archive-body`.
 3. It appends any delay record planned in that resolution to the owning home's error log before publishing resolution; an exact answer replay can finish an interrupted append without creating a second record.
 
@@ -136,8 +136,7 @@ Before recording completion, `complete` verifies every listed task against tasks
 On the markdown backend, a closed call that backlog retention moved to the done archive named by the home's `.tasks.toml` (beside the backlog when it names none) still resolves, but only when the newest resolution record in its archived body is the captain's recorded answer: the full record the answer path writes, with a non-empty `Captain decision:` text, which may follow blank lines.
 A record written by the retired `fm-decision-hold.sh` counts too when it carries its full genuine shape: the decision digest, a non-empty `Routed identities:` line, an optional `Resolution mode:` of answered, repaired, routed, or declined (the oldest records have none), and a non-empty `Captain decision:` text.
 A call closed only by `reconcile close` evidence, or a body that merely quotes the record markers, is refused, and the operator resolves that case by hand.
-The archive lookup reads only those body-recorded shapes, which predate the ledger.
-A call that has a ledger entry is checked against its live backlog row instead, so the gate refuses it once retention archives that row.
+A call recorded in the ledger also resolves from the done archive on the markdown backend when its archived row carries `(hold-kind: captain)` and the ledger entry's newest resolution carries non-empty text (or falls back to the archived body shape when the ledger records no resolution yet), while `reconciled` closes are still refused.
 When the home's `.tasks.toml` names no archive but `~/.tasks-axi/config.toml` does, that path is not read and the gate refuses rather than falling back to the default archive file.
 The archive setting is parsed by python3's `tomllib`, and the gate accepts only the plain `[markdown]` or `[ markdown ]` header with a plain quoted `archive` value.
 A file that does not parse, a value that is not one non-empty string, an escape, a triple quote, an inline table, a quoted table name, or a dotted key (which tasks-axi does not read) is refused the same way.
@@ -363,9 +362,7 @@ Bearings and the divergence guard read only open captain-kind holds, so a withdr
 The investigation completion gate (`complete` and `verify`) accepts a newest `withdrawn` record, live or archived, as a durable state, because it is attributed and its mode marks it as not a captain answer.
 `complete` lists an archived one under its own label, never as an answered call.
 An archived withdrawal is never a ruling for `withdraw`.
-A retried `withdraw` whose record is already written for the current hold finishes the release without writing a second record.
-The retry keeps that record's evidence and ruling, even when it passes edited evidence or another ruling, and its `resolved` line closes the key the hold opened and names the recorded ruling.
-
+An interrupted `withdraw` retries only with the same evidence and recorded ruling for the current hold, finishing the release without writing a second record and refusing a changed digest or ruling.
 The one eligibility fact is `--ruling <id>`, a closed captain call in this home, live or archived, whose newest record carries the captain's recorded words.
 An evidence-only close, a release, and another withdrawal are not rulings.
 The ruling must also name the withdrawn task id in its title, its hold reason (its question), or the text of its recorded captain answer.
@@ -676,13 +673,15 @@ Each section below names only what those suites and the named neighbor suites as
   It also covers `query --view bundle-call` finding a call by its bundle path and tips when the projected reason is truncated.
 - `test_symlink_rejection_and_deliverable_retention_lifecycle` covers the refusal of a ledger file that is a symlink.
 - `test_unreadable_ledger_is_unknown_for_every_predicate` covers a ledger that does not parse: `open`, `frozen`, and `open-bound` (for a bound key and an absent key) all report exit 2.
-- The end-to-end suite covers a user-authored body line surviving `freeze`, `reconcile note`, a repaired `answer`, and new-work preparation.
+- The end-to-end suite covers a user-authored body line surviving `freeze`, `reconcile note`, a repaired `answer`, and new-work preparation, plus colliding user checklist lines equal to the hold reason or metadata surviving hold, re-hold, freeze, and answer.
+- `test_corrupt_null_entry_and_overcap_diverged_fail_closed` covers a `null` ledger entry failing `frozen` with exit 2 and `diverged` refusing an over-cap status log while keeping readable lanes.
 - On macOS, the end-to-end suite covers a confined worker's write profile denying writes to `hold-ledger.json` and to task metadata while allowing its own worktree.
 
 ### Cleanup of a captain-held row
 
 - The end-to-end suite covers `retain-deliverable` on a held row followed by `answer`, which closes the call.
 - `test_symlink_rejection_and_deliverable_retention_lifecycle` covers the ledger recording a retained deliverable and new-work preparation moving it to the historical list.
+  `test_failed_prepare_new_work_keeps_retained_deliverable` covers a failed backlog body update preserving `retained_deliverable` in the ledger.
   The end-to-end suite covers the matching `Historical deliverable of the finished work:` body line.
 - `test_retention_runs_inside_a_calling_process_custody` and `test_retention_waits_for_an_unrelated_holder` cover the task control lock around retention.
 - `tests/fm-tasks-axi.test.sh` (`test_completion_preserves_retained_captain_calls`) covers every completion spelling leaving a retained captain call open.
@@ -701,7 +700,7 @@ Each section below names only what those suites and the named neighbor suites as
 
 ### Completion and verification
 
-- The end-to-end suite covers non-forced scout teardown refusing at the captain-call completion gate, then passing after `complete --none` and `verify`.
+- The end-to-end suite covers non-forced scout teardown refusing at the captain-call completion gate, then passing after `complete --none` and `verify`, plus `complete` and `verify` accepting an answered ledger call after `tasks-axi prune --keep 0` while refusing a reconciled archived call.
 - `test_attest_origin_preserves_pr_footer_and_refuses_self_inventory` covers the refusal of an origin listed as its own inventory entry, the `decisions_reviewed=1` and `decision_keys=` lines, the managed PR poll footer staying last, and `verify` passing afterward.
 - `test_verify_reads_a_legacy_inventory_without_writing_the_ledger` covers `verify` on a hold made before the ledger existed creating neither the ledger file nor its lock.
 
@@ -710,6 +709,8 @@ Each section below names only what those suites and the named neighbor suites as
 - `test_answer_replay_repair_and_delay_accounting` covers an answer closing the call, an exact replay, the refusal of a changed decision, the delay row in a mode `0600` error log when the answer equals the recommendation, and the `repaired` outcome on a task closed outside the script.
   The end-to-end suite covers the `repaired:` line through the real command.
 - `test_interrupted_answer_is_durable_and_only_its_exact_retry_finishes_it` covers a failed backlog close leaving the resolution in the ledger and the row held, the refusal of a different decision, and the exact retry closing the call with one resolution.
+- `test_pending_resolution_preserves_freeze_on_failure_for_all_close_paths` covers answer, withdraw, and reconcile close keeping `frozen` active across a failed backlog transition until retry succeeds.
+- `test_interrupted_retries_enforce_matching_inputs_for_unstamped_and_withdraw` covers unstamped answer/reconcile mismatch refusal and withdraw evidence/ruling retry mismatch refusal.
 - `test_rehold_preserves_active_stamp_and_resets_after_release` covers a re-hold keeping the hold-set stamp, and a hold after a release refusing a forced timestamp equal to the resolved one.
 - `test_answers_batch_reconcile_refusal_and_wedged_backend` covers a wedged backlog backend surfacing as its own error on `open`.
 - `tests/fm-slack-intake-unchanged.test.sh` covers the real `answers` command refusing a `reconcile` value, with and without a bound source, and skipping an unheld task and an unknown key.

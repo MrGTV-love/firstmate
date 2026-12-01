@@ -313,8 +313,8 @@ test_hung_sweep_is_never_doubled() {
 }
 
 # --- the Lavish listener sweep ----------------------------------------------------
-# The same detached single-flight shape; the retirement rules are covered by
-# tests/fm-captain-hold-sweep.test.sh.
+# The same detached single-flight shape; the sweep implementation lives in
+# bin/fm-procevent-lavish.sh.
 test_lavish_sweep_runs_detached_on_its_interval_in_auto_mode() {
   local dir state fakebin out pid
   dir=$(make_case lavish-auto-runs); state="$dir/state"; fakebin="$dir/fakebin"; out="$dir/watch.out"

@@ -346,6 +346,33 @@ JSON
   assert_grep 'FM_ISOLATION_SUMMARY total=2 failed=0 concurrency=1 ' "$tmp/run.out" \
     "without python3 the proof must run both proven candidates and claim no concurrency above one"
   grep -Fq 'tests/fm-np-serial.test.sh' "$tmp/run.out" && fail "without python3 the proof ran an unproven script"
+
+  local nopy_nojq stub_repo stub_json
+  nopy_nojq="$tmp/no-python-no-jq"
+  stub_repo="$tmp/stub-repo"
+  stub_json="$tmp/stub-proof.json"
+  mkdir -p "$nopy_nojq" "$stub_repo/bin" "$stub_repo/tests"
+  for tool in bash dirname basename date awk grep sort mktemp chmod find stat cat seq sleep rm mkdir touch wc sed head tail cut id tr; do
+    ln -sf "$(type -P "$tool")" "$nopy_nojq/$tool"
+  done
+  cp "$PROOF" "$stub_repo/bin/fm-test-isolation-proof.sh"
+  cat >"$stub_repo/bin/fm-test-run.sh" <<'SH'
+#!/usr/bin/env bash
+set -eu
+case "${1:-}:${2:-}:${3:-}" in
+  --list-scheduled:--family:fam) printf 'tests/fm-stub-a.test.sh\n' ;;
+  --list-concurrent-safe-families::) printf 'fam\n' ;;
+  --concurrent-safe-family-jobs-max:fam:) printf '4\n' ;;
+  *) exit 2 ;;
+esac
+SH
+  printf '#!/usr/bin/env bash\necho "ok - stub"\n' >"$stub_repo/tests/fm-stub-a.test.sh"
+  chmod +x "$stub_repo/bin/fm-test-run.sh" "$stub_repo/tests/fm-stub-a.test.sh"
+  rc=0
+  PATH="$nopy_nojq" bash "$stub_repo/bin/fm-test-isolation-proof.sh" --pool fam --jobs 1 --json "$stub_json" >"$tmp/stub.out" 2>"$tmp/stub.err" || rc=$?
+  [ "$rc" -eq 0 ] || fail "without python3 or jq a stub runner proof must exit 0, got $rc: $(cat "$tmp/stub.err")"
+  jq -e '.kind == "isolation-proof" and .pool == "fam" and .summary.total == 1 and .summary.failed == 0 and .fm_test_run_jobs_enabled == false and ([.scripts[].path] == ["tests/fm-stub-a.test.sh"])' "$stub_json" >/dev/null \
+    || fail "no-python --json fallback emitted invalid artifact: $(cat "$stub_json" 2>/dev/null || true)"
   pass "without python3 the isolation proof lists candidates from tests/manifest.json and runs them"
 }
 

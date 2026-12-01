@@ -1,6 +1,8 @@
 """Behavioral unit and contract tests for bin/fm_hold_ledger.py."""
 from __future__ import annotations
 
+from dataclasses import replace
+import io
 import json
 import os
 from pathlib import Path
@@ -698,6 +700,152 @@ class TestReviewRegressions(unittest.TestCase):
         self.assertEqual(md, f"- [ ] t1 - T (hold: {json.dumps(reason)}) (hold-kind: captain)\n")
         snap = json.loads(run("json", json.dumps({"records": [{"id": "t1", "hold_reason": enc}, {"id": "t2", "hold_reason": "fm-hold-v1:%%"}]})))
         self.assertEqual([r["hold_reason"] for r in snap["records"]], [reason, "fm-hold-v1:%%"])
+
+    def test_pending_resolution_preserves_freeze_on_failure_for_all_close_paths(self) -> None:
+        (self.ctx.fm_home / "projects" / "demo").mkdir(parents=True)
+        for tid, fail_op, fn in (
+            ("frz-ans", "complete", lambda: self.ledger.resolve(hl.ResolveRequest(mode="answer", task_id="frz-ans", text="ok"))),
+            (
+                "frz-wd",
+                "complete",
+                lambda: self.ledger.resolve(hl.ResolveRequest(mode="withdraw", task_id="frz-wd", ruling_id="ruling-ok", text="ev")),
+            ),
+            (
+                "frz-rec",
+                "complete",
+                lambda: self.ledger.resolve(
+                    hl.ResolveRequest(mode="reconcile_close", task_id="frz-rec", text="ev", verified_outcome="moot")
+                ),
+            ),
+        ):
+            proj = f"proj-{tid}"
+            if tid == "frz-wd":
+                self._hold(tid)
+                self._hold("ruling-ok")
+                self.ledger.resolve(hl.ResolveRequest(mode="answer", task_id="ruling-ok", text=f"drop {tid}"))
+            else:
+                self._hold(tid)
+            self.ledger.hold(hl.HoldRequest(task_id=tid, freeze_project=proj))
+            self.adapter.fail_mutations.add(fail_op)
+            with self.assertRaises(hl.HoldLedgerError):
+                fn()
+            frozen_view = self.ledger.inspect(hl.LedgerQuery(view="frozen", project=proj))
+            self.assertEqual(frozen_view.exit_code, 0, f"{tid}: freeze dropped before backend transition")
+            self.adapter.fail_mutations.clear()
+            fn()
+            self.assertEqual(self.ledger.inspect(hl.LedgerQuery(view="frozen", project=proj)).exit_code, 1)
+
+    def test_failed_prepare_new_work_keeps_retained_deliverable(self) -> None:
+        self._hold("ret-fail")
+        deliv = hl.RetainedDeliverable("report", "data/ret-fail/report.md", "2026-12-01T02:00:00Z")
+        self.ledger.record_deliverable_retention("ret-fail", deliv)
+        self.adapter.fail_mutations.add("update_raw_body")
+        with self.assertRaises(hl.HoldLedgerError):
+            self.ledger.record_deliverable_retention("ret-fail", None, clear_for_new_work=True)
+        still = self.ledger._read_entries_readonly()["ret-fail"]
+        self.assertEqual(still.retained_deliverable, deliv)
+        self.assertEqual(still.historical_deliverables, ())
+        self.adapter.fail_mutations.clear()
+        cleared = self.ledger.record_deliverable_retention("ret-fail", None, clear_for_new_work=True)
+        self.assertIsNone(cleared.retained_deliverable)  # type: ignore[union-attr]
+        self.assertEqual(cleared.historical_deliverables, (deliv,))  # type: ignore[union-attr]
+
+    def test_interrupted_retries_enforce_matching_inputs_for_unstamped_and_withdraw(self) -> None:
+        # 1. Unstamped hold refuses changed answer after failed close
+        self.adapter.rows["unstamped-ans"] = _row("unstamped-ans", held=True, hold_kind="captain")
+        with self.ledger._ledger_tx() as entries:
+            entries["unstamped-ans"] = hl.HoldEntry(
+                task_id="unstamped-ans", title="U1", repo="firstmate", kind="captain", active=True,
+                hold_set=None, until=None, reason="q", owner="captain", origin=None, category="spend",
+                if_no="wait", recommendation=None, frozen_project=None, resolutions=(), reconcile_notes=(),
+                retained_deliverable=None, historical_deliverables=(),
+            )
+        self.adapter.fail_mutations.add("complete")
+        with self.assertRaises(hl.HoldLedgerError):
+            self.ledger.resolve(hl.ResolveRequest(mode="answer", task_id="unstamped-ans", text="Approve"))
+        self.adapter.fail_mutations.clear()
+        with self.assertRaises(hl.HoldLedgerError):
+            self.ledger.resolve(hl.ResolveRequest(mode="answer", task_id="unstamped-ans", text="Deny"))
+        res_a = self.ledger.resolve(hl.ResolveRequest(mode="answer", task_id="unstamped-ans", text="Approve"))
+        self.assertEqual((res_a.outcome, res_a.occurrence), ("answered", 1))
+
+        # 2. Unstamped hold refuses changed reconcile evidence after failed close
+        self.adapter.rows["unstamped-rec"] = _row("unstamped-rec", held=True, hold_kind="captain")
+        with self.ledger._ledger_tx() as entries:
+            entries["unstamped-rec"] = hl.HoldEntry(
+                task_id="unstamped-rec", title="U2", repo="firstmate", kind="captain", active=True,
+                hold_set=None, until=None, reason="q", owner="captain", origin=None, category="spend",
+                if_no="wait", recommendation=None, frozen_project=None, resolutions=(), reconcile_notes=(),
+                retained_deliverable=None, historical_deliverables=(),
+            )
+        self.adapter.fail_mutations.add("complete")
+        with self.assertRaises(hl.HoldLedgerError):
+            self.ledger.resolve(hl.ResolveRequest(mode="reconcile_close", task_id="unstamped-rec", text="ev-1", verified_outcome="moot"))
+        self.adapter.fail_mutations.clear()
+        with self.assertRaises(hl.HoldLedgerError):
+            self.ledger.resolve(hl.ResolveRequest(mode="reconcile_close", task_id="unstamped-rec", text="ev-2", verified_outcome="moot"))
+        res_r = self.ledger.resolve(hl.ResolveRequest(mode="reconcile_close", task_id="unstamped-rec", text="ev-1", verified_outcome="moot"))
+        self.assertEqual((res_r.outcome, res_r.occurrence), ("reconciled", 1))
+
+        # 3. Withdraw refuses edited evidence or different ruling on interrupted retry
+        self._hold("wd-target")
+        self._hold("wd-ruling-1")
+        self.ledger.resolve(hl.ResolveRequest(mode="answer", task_id="wd-ruling-1", text="cancel wd-target"))
+        self._hold("wd-ruling-2")
+        self.ledger.resolve(hl.ResolveRequest(mode="answer", task_id="wd-ruling-2", text="also wd-target"))
+        self.adapter.fail_mutations.add("complete")
+        with self.assertRaises(hl.HoldLedgerError):
+            self.ledger.resolve(hl.ResolveRequest(mode="withdraw", task_id="wd-target", ruling_id="wd-ruling-1", text="ev-one"))
+        self.adapter.fail_mutations.clear()
+        with self.assertRaises(hl.HoldLedgerError):
+            self.ledger.resolve(hl.ResolveRequest(mode="withdraw", task_id="wd-target", ruling_id="wd-ruling-1", text="ev-edited"))
+        with self.assertRaises(hl.HoldLedgerError):
+            self.ledger.resolve(hl.ResolveRequest(mode="withdraw", task_id="wd-target", ruling_id="wd-ruling-2", text="ev-one"))
+        res_w = self.ledger.resolve(hl.ResolveRequest(mode="withdraw", task_id="wd-target", ruling_id="wd-ruling-1", text="ev-one"))
+        self.assertEqual((res_w.outcome, res_w.occurrence), ("withdrawn", 1))
+
+    def test_corrupt_null_entry_and_overcap_diverged_fail_closed(self) -> None:
+        self._hold("ok-hold")
+        self.ledger.hold(hl.HoldRequest(task_id="ok-hold", freeze_project="demo"))
+        self.adapter.rows["ok-hold"] = replace(self.adapter.rows["ok-hold"], hold_kind="captain")  # type: ignore[misc]
+        # Inject null entry into hold-ledger.json -> frozen fails closed (exit 2)
+        doc = json.loads(self.ledger.ledger_path.read_text(encoding="utf-8"))
+        doc["entries"]["corrupt"] = None
+        self.ledger.ledger_path.write_text(json.dumps(doc), encoding="utf-8")
+        with self.assertRaises(hl.HoldLedgerError) as cm:
+            self.ledger.inspect(hl.LedgerQuery(view="frozen", project="demo"))
+        self.assertEqual(cm.exception.exit_code, 2)
+        # Restore valid ledger and verify diverged skips over-cap status log
+        doc["entries"].pop("corrupt")
+        self.ledger.ledger_path.write_text(json.dumps(doc), encoding="utf-8")
+        self._hold("other-hold")
+        (self.ctx.state_dir / "huge.status").write_text(
+            "needs-decision [key=ok-hold]: q\nresolved [key=ok-hold]: done\n" + ("x" * 256) + "\n", encoding="utf-8"
+        )
+        (self.ctx.state_dir / "small.status").write_text(
+            "needs-decision [key=other-hold]: q\nresolved [key=other-hold]: done\n", encoding="utf-8"
+        )
+        prev_cap = os.environ.get("FM_STATUS_CAP_BYTES")
+        prev_res = os.environ.get("FM_STATUS_CAP_RESERVE_BYTES")
+        os.environ["FM_STATUS_CAP_BYTES"] = "128"
+        os.environ["FM_STATUS_CAP_RESERVE_BYTES"] = "32"
+        stderr_buf = io.StringIO()
+        old_stderr = sys.stderr
+        sys.stderr = stderr_buf
+        try:
+            div = self.ledger.inspect(hl.LedgerQuery(view="diverged"))
+        finally:
+            sys.stderr = old_stderr
+            if prev_cap is None:
+                os.environ.pop("FM_STATUS_CAP_BYTES", None)
+            else:
+                os.environ["FM_STATUS_CAP_BYTES"] = prev_cap
+            if prev_res is None:
+                os.environ.pop("FM_STATUS_CAP_RESERVE_BYTES", None)
+            else:
+                os.environ["FM_STATUS_CAP_RESERVE_BYTES"] = prev_res
+        self.assertEqual([it["task_id"] for it in div.payload["items"]], ["other-hold"])
+        self.assertIn("refused to read huge.status", stderr_buf.getvalue())
 
 
 class TestControlLockCustody(unittest.TestCase):

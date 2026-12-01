@@ -344,6 +344,14 @@ assert not rep_stale_marker.ok and any(
     f.rule == "E1" and "site marker 'deleted refusal prose' in bin/gguard.sh matches no site" in f.message for f in rep_stale_marker.findings
 ), "a stale marker must fail E1 even when the guard emits semantically"
 
+allow_leg = make_repo()
+(allow_leg / "bin/gguard.sh").write_text('#!/usr/bin/env bash\n"$DIR/fm-guard-event.sh" gguard allow --rule r || true\n', encoding="utf-8")
+edit_reg(allow_leg, lambda r: r["guards"][0].update({"sites": [{"file": "bin/gguard.sh", "match": "fm-guard-event.sh"}]}))
+rep_allow_leg = audit.audit_guards(allow_leg)
+assert not rep_allow_leg.ok and "E1" in rules_of(rep_allow_leg), (
+    "a legacy site selector matching only an allow event must still fail E1"
+)
+
 emb = make_repo()
 node_host = (
     "#!/usr/bin/env bash\n"

@@ -17,6 +17,10 @@ HOME_DIR="$TMP/home"
 mkdir -p "$HOME_DIR/data" "$HOME_DIR/state" "$HOME_DIR/config" "$HOME_DIR/projects"
 cat > "$HOME_DIR/.tasks.toml" <<'TOML'
 backend = "markdown"
+
+[markdown]
+path = "data/backlog.md"
+archive = "data/done-archive.md"
 TOML
 cat > "$HOME_DIR/data/backlog.md" <<'MD'
 ## In flight
@@ -159,10 +163,65 @@ printf 'keep-notes\n' | "$ROOT/bin/fm-captain-hold.sh" reconcile-requests --sour
 printf 'Checked: the vendor call is still open.\n' > "$TMP/note.txt"
 "$ROOT/bin/fm-captain-hold.sh" reconcile note keep-notes --note-file "$TMP/note.txt" >/dev/null
 assert_contains "$(body_of keep-notes)" "$user_note" "reconcile note replaced the user-authored body"
-tasks-axi done keep-notes --file "$B" >/dev/null
+tasks-axi "done" keep-notes --file "$B" >/dev/null
 assert_contains "$("$ROOT/bin/fm-captain-hold.sh" answer keep-notes --decision-file "$TMP/decision.txt")" "repaired: keep-notes" \
   "an answer on a task closed outside the ledger must record a repaired resolution"
 assert_contains "$(body_of keep-notes)" "$user_note" "repaired answer replaced the user-authored body"
+
+# Checklist lines identical to hold reason or metadata also survive hold, re-hold, freeze, and answer
+collide_reason="Approve phase B vendor?"
+printf '%s\n%s\n%s\n' "Decision owner: captain" "$collide_reason" "- [ ] Manual note stays" > "$TMP/collide-body.txt"
+tasks-axi add collide-call "Collide check" --kind captain --repo demo --file "$B" >/dev/null
+tasks-axi update collide-call --body-file "$TMP/collide-body.txt" --file "$B" >/dev/null
+"$ROOT/bin/fm-captain-hold.sh" hold collide-call --reason "$collide_reason" --boundary spend --if-no "Pause" >/dev/null
+"$ROOT/bin/fm-captain-hold.sh" freeze collide-call --project demo >/dev/null
+"$ROOT/bin/fm-captain-hold.sh" hold collide-call --reason "Updated question?" >/dev/null
+"$ROOT/bin/fm-captain-hold.sh" answer collide-call --decision-file "$TMP/decision.txt" >/dev/null
+collide_after=$(body_of collide-call)
+assert_contains "$collide_after" "- [ ] Manual note stays" "re-hold dropped trailing checklist line"
+python3 - "$collide_after" "$collide_reason" <<'PY'
+import sys
+body, reason = sys.argv[1], sys.argv[2]
+tail = body.split("<!-- fm-hold-ledger:end -->", 1)[1]
+assert "Decision owner: captain" in tail, f"colliding metadata user line lost: {tail!r}"
+assert reason in tail, f"colliding reason user line lost: {tail!r}"
+assert "- [ ] Manual note stays" in tail, f"trailing checklist line lost: {tail!r}"
+PY
+
+# Ledger-answered hold pruned into done-archive.md still passes complete and verify;
+# reconciled archived call is still refused.
+cat > "$HOME_DIR/state/scout-arch.meta" <<META
+project=$HOME_DIR/projects/demo
+kind=scout
+META
+mkdir -p "$HOME_DIR/data/scout-arch"
+printf '# Report\nArchived gate.\n' > "$HOME_DIR/data/scout-arch/report.md"
+tasks-axi add scout-arch "Scout archive check" --kind scout --repo demo --file "$B" >/dev/null
+tasks-axi add arch-ans "Archived answered call" --kind captain --repo demo --file "$B" >/dev/null
+"$ROOT/bin/fm-captain-hold.sh" hold arch-ans --origin scout-arch --reason "Ship archived?" --boundary spend --if-no "Hold" >/dev/null
+"$ROOT/bin/fm-captain-hold.sh" answer arch-ans --decision-file "$TMP/decision.txt" >/dev/null
+tasks-axi add arch-rec "Archived reconciled call" --kind captain --repo demo --file "$B" >/dev/null
+"$ROOT/bin/fm-captain-hold.sh" hold arch-rec --origin scout-arch --reason "Moot?" --boundary spend --if-no "Hold" >/dev/null
+printf 'Verified moot.\n' > "$TMP/reconcile-ev.txt"
+printf '%s\n' "captain-held [key=captain-hold-arch-rec-1]: pending" > "$HOME_DIR/state/scout-arch.status"
+printf 'arch-rec\n' | "$ROOT/bin/fm-captain-hold.sh" reconcile-requests --source-id e2e-src --source "e2e board" >/dev/null
+"$ROOT/bin/fm-captain-hold.sh" reconcile close arch-rec --evidence-file "$TMP/reconcile-ev.txt" --verified-outcome moot >/dev/null
+"$ROOT/bin/fm-tasks-axi.sh" prune --keep 0 >/dev/null
+[ -f "$HOME_DIR/data/done-archive.md" ] || fail "prune did not write $HOME_DIR/data/done-archive.md"
+set +e
+tasks-axi show arch-ans --file "$B" >/dev/null 2>&1
+arch_show_rc=$?
+set -e
+[ "$arch_show_rc" -ne 0 ] || fail "arch-ans stayed in live backlog after prune --keep 0"
+comp_arch=$("$ROOT/bin/fm-captain-hold.sh" complete scout-arch arch-ans)
+assert_contains "$comp_arch" "[answered and archived: arch-ans]" "complete missed archived ledger answer: $comp_arch"
+"$ROOT/bin/fm-captain-hold.sh" verify scout-arch >/dev/null
+set +e
+"$ROOT/bin/fm-captain-hold.sh" complete scout-arch arch-rec >"$TMP/rec-arch.out" 2>"$TMP/rec-arch.err"
+rec_arch_rc=$?
+set -e
+[ "$rec_arch_rc" -ne 0 ] || fail "reconciled archived ledger call passed complete gate"
+assert_contains "$(cat "$TMP/rec-arch.err")" "reconciliation evidence" "reconciled archive refusal missed reason"
 
 tasks-axi add keep-work "Keep the work notes" --kind ship --repo firstmate --body "$user_note" --file "$B" >/dev/null
 "$ROOT/bin/fm-captain-hold.sh" hold keep-work --reason "Ship it?" --boundary irreversible --if-no "Hold" >/dev/null

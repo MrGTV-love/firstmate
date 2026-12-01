@@ -790,13 +790,19 @@ def audit_guards(
 
     semantic_by_guard: dict[str, list[EmissionSite]] = {}
     all_semantic_sites: list[EmissionSite] = []
+    allow_locs: set[tuple[str, int]] = set()
+    non_allow_locs: set[tuple[str, int]] = set()
     for rel in runtime_rels:
         txt = cache.text(rel)
         if txt is not None:
             for s in _scan_semantic_file(rel, cache.lines(rel), txt):
                 if not s.allow_only:
                     semantic_by_guard.setdefault(s.guard_id, []).append(s)
+                    non_allow_locs.add((s.file, s.line))
+                else:
+                    allow_locs.add((s.file, s.line))
                 all_semantic_sites.append(s)
+    allow_only_locs = allow_locs - non_allow_locs
 
     id_counts: dict[str, int] = {}
     inv_groups: dict[str, list[str]] = {}
@@ -947,7 +953,10 @@ def audit_guards(
             else:
                 module_files = _guard_module_files(entry)
                 for marker in markers:
-                    hits = _resolve_legacy_marker(cache, marker, module_files)
+                    hits = [
+                        h for h in _resolve_legacy_marker(cache, marker, module_files)
+                        if (h.file, h.line) not in allow_only_locs
+                    ]
                     if not hits:
                         violations.append(Finding("E1", gid, f"site marker '{marker['match']}' in {marker['file']} matches no site"))
                     for h in hits:
