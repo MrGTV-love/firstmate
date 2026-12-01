@@ -1,6 +1,9 @@
 # Firstmate portable test shards
 
 `bin/fm-test-run.sh` owns portable lane composition and execution.
+`tests/manifests/weight-hints.tsv` owns the managed duration hint tables (`portable-parallel`, `portable-serial`, `portable-family-parallel`, and `real-herdr`), and `tests/manifests/families/*.tests` (plus optional `*.paths`) own per-family test membership and declarative path triggers so concurrent PRs adding tests in different families edit separate files and stay on the fast PR changed-file gate.
+Feature PRs must not hand-edit `tests/manifests/weight-hints.tsv` or append chronological per-PR prose to this document: new suites pack at the default weight until `bin/fm-refresh-test-hints.sh` (scheduled nightly via `.github/workflows/refresh-test-hints.yml`) regenerates the hints file from green `main` CI timing artifacts, with refresh provenance kept in the refresh commit or artifact rather than appended prose.
+An exception is a script added to `list_portable_parallel_1` or `list_portable_parallel_2`, which needs its own `portable-parallel` row as [Parallel lanes](#parallel-lanes) describes.
 `bin/fm-test-isolation-proof.sh` owns the proven-isolated candidate set.
 
 ## Verification inputs
@@ -86,11 +89,10 @@ The five real-Treehouse hints are estimates, not CI measurements, set when the r
 The one local observation is that the change's test step measured `tests/fm-spawn-real-treehouse.test.sh` at about 958 s on a heavily loaded host; that is not a hint source.
 Replace all five from the first completed healthy CI measurements.
 The three `rerecord-slot` serial suites, `tests/fm-control-rerecord-slot.test.sh`, `tests/fm-control-rerecord-slot-hardening.test.sh`, and `tests/fm-control-rerecord-slot-controls.test.sh`, each carry a 60000 ms hint with no recorded measurement; replace all three from the first completed healthy CI measurements.
-These [family-parallel](#portable-family-parallel-lane) scripts have no `portable_family_parallel_weight_hints` row, so they pack at `portable_serial_weight_hints` estimates with no recorded measurement: `tests/fm-teardown-by-path.test.sh`, `tests/fm-teardown-by-path-edge.test.sh`, and `tests/fm-teardown-by-path-audit.test.sh` at 120000 ms each, `tests/fm-teardown-copy-closeout.test.sh` at 60000 ms, `tests/fm-guard-readiness.test.sh` and `tests/fm-guard-readiness-review.test.sh` at 10000 ms each, and `tests/fm-guard-readiness-merge.test.sh` at 15000 ms.
-`tests/fm-test-run-moved-treehouse.test.sh` also has no `portable_family_parallel_weight_hints` or `portable_serial_weight_hints` row, so it packs in family-parallel at the 45000 ms default while carrying an unmeasured 15000 ms estimate in `portable_parallel_weight_hints`; replace all of these from the first completed healthy CI measurements.
-`tests/fm-task-inbox-dedup.test.sh`, a `watcher-wake-lock` family member, carries a 15000 ms estimate with no recorded measurement in both `portable_serial_weight_hints` and `portable_family_parallel_weight_hints`; replace both from the first completed healthy CI measurements.
-`tests/fm-watch-pass-cost.test.sh`, a `watcher-wake-lock` family member, carries a 300000 ms estimate with no recorded measurement in both `portable_serial_weight_hints` and `portable_family_parallel_weight_hints` (it took 775 s on a host with a load average above 40 on 2026-12-01), and a 1000 ms estimate in the `bin/fm-lint.sh` partition hints; replace all three from the first completed healthy CI measurements.
-`tests/fm-open-loops-nm-activity.test.sh`, a `pr-forge` family member, carries a 15000 ms estimate with no recorded measurement in `portable_family_parallel_weight_hints`; replace it from the first completed healthy CI measurements.
+These [family-parallel](#portable-family-parallel-lane) scripts have no `portable-family-parallel` row in `tests/manifests/weight-hints.tsv`, so they pack at their `portable-serial` estimates with no recorded measurement: `tests/fm-teardown-by-path.test.sh`, `tests/fm-teardown-by-path-edge.test.sh`, and `tests/fm-teardown-by-path-audit.test.sh` at 120000 ms each, `tests/fm-teardown-copy-closeout.test.sh` at 60000 ms, `tests/fm-guard-readiness.test.sh` and `tests/fm-guard-readiness-review.test.sh` at 10000 ms each, and `tests/fm-guard-readiness-merge.test.sh` at 15000 ms.
+`tests/fm-test-run-moved-treehouse.test.sh` also has no `portable-family-parallel` or `portable-serial` row, so it packs in family-parallel at the 45000 ms default while carrying an unmeasured 15000 ms `portable-parallel` estimate; replace all of these from the first completed healthy CI measurements.
+`tests/fm-task-inbox-dedup.test.sh`, a `watcher-wake-lock` family member, carries a 15000 ms estimate with no recorded measurement in both its `portable-serial` and `portable-family-parallel` rows; replace both from the first completed healthy CI measurements.
+`tests/fm-open-loops-nm-activity.test.sh`, a `pr-forge` family member, carries a 15000 ms estimate with no recorded measurement in its `portable-family-parallel` row; replace it from the first completed healthy CI measurements.
 The new `tests/fm-omp-wake-restore-live-e2e.test.sh` hint is its successful 51 ms record from portable serial shard 3 of [run 37663635202](https://github.com/MrGTV-love/firstmate/actions/runs/37663635202) on 2026-10-07.
 That shard completed with zero failures; the live test took its opt-in capability skip, so this hint models ordinary portable CI gate evaluation, not live wake-recovery runtime.
 The Jev native guard hints come from successful portable gate evaluations in [run 38679288718](https://github.com/MrGTV-love/firstmate/actions/runs/38679288718), attempt 1: the `pull_request` event records head `2b6268384a91da03d02631250a4e3154f5d2ef4d` and base `3dac70173544419de0d828dbaab4e205008495b1`, and checkout tested merge `a278da0cd2732a7b130055510dfe4fcea8b579a2`.
@@ -134,15 +136,17 @@ The session-start hint retains its pre-optimization maximum until CI measures th
 ## Parallel lanes
 
 The two parallel lanes use longest-processing-time assignment over those hints, with the Pi typecheck assigned to the job that explicitly installs its npm prerequisites and records their resolved versions rather than relying on image-global tools.
-[`bin/fm-test-run.sh`](../bin/fm-test-run.sh) holds the duration values in `portable_parallel_weight_hints` and the ordered memberships and lane-specific prerequisite constraints beside `list_portable_parallel_1` and `list_portable_parallel_2`.
+The `portable-parallel` rows of [`tests/manifests/weight-hints.tsv`](../tests/manifests/weight-hints.tsv) hold the duration values, and [`bin/fm-test-run.sh`](../bin/fm-test-run.sh) holds the ordered memberships and lane-specific prerequisite constraints beside `list_portable_parallel_1` and `list_portable_parallel_2`.
 Read the derived packing estimates with that runner's `--check-coverage`; its header and `--help` own the output fields and the selection-specific `--list-scheduled` weight rules.
 The largest individual hint sets a lower bound on the estimated duration of any split, regardless of how evenly the remaining work is assigned.
 The CI cap follows the three-tier timeout policy in [Timeouts](#timeouts) below.
 
-[`tests/fm-test-run.test.sh`](../tests/fm-test-run.test.sh), in `test_portable_parallel_lanes_stay_duration_balanced`, requires every parallel member to have a hint and the lane sums to differ by no more than five percent of the larger sum.
-Its scheduling regressions also check stored parallel lane order and preserve serial-weight scheduling for other selections.
+`--check-coverage` refuses a parallel member that has no `portable-parallel` hint and lane sums that differ by more than five percent of the larger sum, so a refreshed hints file and a hints-only PR on the fast gate meet the same contract as full CI.
+When a refresh trips the balance refusal, move scripts between `list_portable_parallel_1` and `list_portable_parallel_2` in `bin/fm-test-run.sh`; that engine edit runs full CI.
+`test_parallel_hint_contracts_fail_closed` in [`tests/fm-test-manifests.test.sh`](../tests/fm-test-manifests.test.sh) and `test_portable_parallel_lanes_stay_duration_balanced` in [`tests/fm-test-run.test.sh`](../tests/fm-test-run.test.sh) are the regressions.
+The scheduling regressions in `tests/fm-test-run.test.sh` also check that `--list-scheduled` reorders but does not change stored parallel lane membership, that execution follows that schedule, and that other selections keep serial-weight scheduling.
 These checks do not detect a script outgrowing an existing hint or establish measured job headroom.
-Refresh `portable_parallel_weight_hints` with the slowest completed `duration_ms` per script from several green CI runs' `fm-test-timing-portable-parallel-*` artifacts whenever the parallel set gains scripts or a member grows materially.
+`bin/fm-refresh-test-hints.sh` refreshes these rows from `--jobs 3` samples only, by the procedure in [Portable serial CI shards](#portable-serial-ci-shards).
 These lanes run three abreast, so a concurrent artifact records each script's wall time under contention rather than its own cost.
 From 2026-10-24 the table stores that measured wall directly and `PORTABLE_PARALLEL_EFFECTIVE_JOBS` equals the job count, so the model packs three effective bins and applies no second contention factor.
 The earlier serial-era samples with two effective bins were retired because they under-predicted a real lane by 24 percent (run 40121241146); the 2026-10-22 refresh below is history.
@@ -368,11 +372,11 @@ Membership is derived rather than enumerated, so a newly added test lands here b
 
 `portable-family-parallel` holds the remaining scripts of the families in `list_concurrent_safe_families`, each admitted by a family proof in [fm-test-isolation-proof.md](fm-test-isolation-proof.md#family-concurrency-proofs).
 The CI job `tests-portable-family-parallel` splits that lane into `portable-family-parallel-<k>of<n>` shards and runs each shard with `--jobs 3`.
-`bin/fm-test-run.sh` stores the measured three-abreast durations for those scripts in `portable_family_parallel_weight_hints` (first populated on 2026-11-28 from green run [46192544400](https://github.com/MrGTV-love/firstmate/actions/runs/46192544400)).
+The `portable-family-parallel` rows of `tests/manifests/weight-hints.tsv` store the measured three-abreast durations for those scripts (first populated on 2026-11-28 from green run [46192544400](https://github.com/MrGTV-love/firstmate/actions/runs/46192544400)).
 Because `bin/fm-test-run.sh` executes distinct families in separate concurrent phases, `portable_family_parallel_assignments` uses family-pure slice allocation whenever the configured shard count is at least the number of non-empty concurrent-safe families: each family receives one or more dedicated shards proportional to its measured three-abreast weight, and its scripts are LPT-packed across only those shards so no runner pays cross-family serial barriers.
 On the run 46192544400 measurements across eight shards (`pr-forge`: 2, `watcher-wake-lock`: 2, `standalone`: 1, `secondmate`: 1, `pure-contract-unit`: 1, `session-bootstrap`: 1), family-pure allocation drops the slowest shard's modeled three-abreast makespan from 40.7 minutes (mixed families) to 20.1 minutes with zero additional runners.
-Refresh `portable_family_parallel_weight_hints` using the same `fm-test-timing-aggregate.json` extraction as `portable_serial_weight_hints`, filtering `lane_selection` on `portable-family-parallel-` and retaining the slowest successful (`exit == 0`) `duration_ms` per script across green runs.
-`real_herdr_weight_hints` was refreshed from the same green run's `fm-test-timing-herdr-1` through `fm-test-timing-herdr-3` artifacts (19 scripts across 3 shards at 11.9 to 12.3 minutes).
+`bin/fm-refresh-test-hints.sh` refreshes those rows from `--jobs 3` samples only, by the procedure in [Portable serial CI shards](#portable-serial-ci-shards).
+The `real-herdr` rows were refreshed from the same green run's `fm-test-timing-herdr-1` through `fm-test-timing-herdr-3` artifacts (19 scripts across 3 shards at 11.9 to 12.3 minutes).
 
 ## Portable serial CI shards
 
@@ -384,7 +388,7 @@ Each shard is still strictly serial in itself, and separate runners mean no two 
 `bin/fm-test-run.sh` owns `n` and refuses any lane whose `of<n>` disagrees with it.
 `.github/workflows/ci.yml` derives the same `n` from `strategy.job-total` rather than a literal, so changing the shard count in either file without the other fails the lane loudly instead of leaving part of the required suite unrun.
 
-Assignment is longest-processing-time bin packing over per-script duration hints embedded in `bin/fm-test-run.sh`.
+Assignment is longest-processing-time bin packing over the per-script `portable-serial` duration hints in `tests/manifests/weight-hints.tsv`.
 [Verification inputs](#verification-inputs) owns the measurement provenance and exceptions.
 Thirteen supplemental hints come from the complete green [run 37404365422](https://github.com/MrGTV-love/firstmate/actions/runs/37404365422), whose nine serial shard summaries all report `failed=0`: every then-unhinted serial script measured with `exit=0` and `gate_skip=false`.
 Fork-main supplemental maxima are retained where they exceed the shared baseline, including the former combined host's 877426 ms in [run 37774962436](https://github.com/MrGTV-love/firstmate/actions/runs/37774962436) (historical calibration only after the split) and skill-pick's 120549 ms in [run 37778222434](https://github.com/MrGTV-love/firstmate/actions/runs/37778222434).
@@ -441,17 +445,17 @@ Even so, maxima from five runs do not establish a P95 or guarantee future headro
 Job timeouts remain hang tripwires under the policy in [Timeouts](#timeouts) below; they are not the desired healthy duration.
 `tests/fm-ci-workflow.test.sh` compares the parsed CI matrix to the executable runner lanes, and the runner rejects parallel `--jobs` on a serial lane even when that shard has only one member.
 
-Refresh the CI-derived hints by downloading the per-shard timing artifacts from several green CI runs and replacing the `portable_serial_weight_hints` table in `bin/fm-test-run.sh` with the slowest measured `duration_ms` per `path`:
+Refresh the CI-derived hints with `bin/fm-refresh-test-hints.sh`; its header owns the sample rules and options.
+It merges the slowest successful `duration_ms` per lane and script into `tests/manifests/weight-hints.tsv` and then runs `bin/fm-test-run.sh --check-coverage`:
 
 ```sh
-for run in <run-id> <run-id> <run-id>; do
-  gh-axi run download "$run" -R kunchenguid/firstmate --dir "/tmp/fm-serial/$run"
-done
-jq -r '.scripts[] | select(.exit == 0) | [.path, .duration_ms] | @tsv' /tmp/fm-serial/*/fm-test-timing-portable-serial-*/*.json \
-  | awk -F'\t' '$2 > m[$1] { m[$1] = $2 } END { for (p in m) print p, m[p] }' \
-  | LC_ALL=C sort
-bin/fm-test-run.sh --check-coverage
+bin/fm-refresh-test-hints.sh --from-github --repo <owner/repo> --runs 3
+bin/fm-refresh-test-hints.sh --input-dir <downloaded-timing-artifacts>
 ```
+
+The refresher writes the candidate hints file before it runs the guard, so a guard refusal exits non-zero and leaves the candidate in place for inspection.
+The nightly workflow makes no commit and uploads its run provenance as an artifact even when the refresh fails.
+It adds the candidate hints file and its patch only when the refresher wrote a candidate, and a guard refusal still turns the run red.
 
 A timed-out shard may upload no artifact, so include a complete green run or the slowest scripts go unmeasured in exactly the shard that needs them most.
 Completed shards from a partial run can supplement that complete baseline, but never treat missing tail scripts or the timeout duration as successful samples.
@@ -459,10 +463,11 @@ Measure native-Windows-only scripts through the focused Git Bash runner and reta
 
 ## Coverage guard
 
-`bin/fm-test-run.sh --check-coverage` verifies that both parallel lanes partition the proven-isolated set.
+`bin/fm-test-run.sh --check-coverage` first validates `tests/manifests/` in `validate_test_manifests` and fails closed on a missing, malformed, duplicate, or unknown-family manifest entry; [`tests/fm-test-manifests.test.sh`](../tests/fm-test-manifests.test.sh) owns those refusal cases and also runs the guard on the checked-out manifests, so a manifest-only PR on the fast gate runs the guard on the real checkout.
+It then verifies that both parallel lanes partition the proven-isolated set.
 It also verifies that the parallel lanes, portable family-parallel lane, portable serial lane, and real-Herdr family are disjoint and cover every `tests/*.test.sh` script.
 It separately verifies that the portable family-parallel, portable serial, and real-Herdr CI shards are non-empty, disjoint, and together equal their lanes.
-Its hint-coverage and modeled-budget checks are described in [Portable serial CI shards](#portable-serial-ci-shards); neither replaces inspection of actual CI timing artifacts.
+Its hint-coverage and modeled-budget checks are described in [Parallel lanes](#parallel-lanes) and [Portable serial CI shards](#portable-serial-ci-shards); neither replaces inspection of actual CI timing artifacts.
 
 Merge-integration fixtures preserve teardown's completion and custody prerequisites: capacity releases an unfinished worker only through retained captain-authorized discard words, and a missing-copy spend case records its merged PR before ordinary completion. Neither fixture bypasses process auditing or local-slot ownership.
 Captain-hold cleanup fixtures initialize the synthetic project registry in their shared home builder, including for missing-copy scouts. Interrupted-return cases require teardown's actual worktree-return failure before checking the retained record and answer/replay behavior.
