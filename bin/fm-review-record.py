@@ -410,11 +410,61 @@ def state_dir(home):
     return state
 
 
+RETURN_HINT_SCALAR_VARS = frozenset({
+    "FM_SUPERVISION_ACTOR",
+    "FM_WAKE_ACK_AWAY_DAEMON",
+    "FM_GUARD_GRACE",
+    "FM_AFK_MODE",
+    "FM_OPEN_LOOPS_NOW",
+    "FM_TEST_HARNESS",
+})
+RETURN_HINT_SCRUB_FM = 'for _v in "${!FM_@}"; do unset "$_v"; done; exec "$@"'
+RETURN_HINT_MAIN_GUARD = '[ "${FM_SUPERVISION_ACTOR:-main}" = main ] && [ -z "${FM_WAKE_ACK_AWAY_DAEMON:-}" ]'
+
+
+def logical_cwd():
+    pwd_env = os.environ.get("PWD", "")
+    if os.path.isabs(pwd_env):
+        with contextlib.suppress(OSError):
+            if os.path.samefile(pwd_env, "."):
+                return pwd_env
+    with contextlib.suppress(OSError):
+        return os.getcwd()
+    return pwd_env or "."
+
+
+def return_hint(state):
+    raw_home = os.environ.get("FM_HOME")
+    home = raw_home if raw_home else str(state.parent)
+    need_cwd = not os.path.isabs(home)
+    parts = ["env", "-u", "SHELLOPTS", "-u", "BASHOPTS", "-u", "CDPATH", "bash", "-c",
+             shlex.quote(RETURN_HINT_SCRUB_FM), "fm-afk-return", "env"]
+    if "physical" in os.environ.get("SHELLOPTS", "").split(":"):
+        parts.append("SHELLOPTS=physical")
+    parts.append(f"FM_HOME={shlex.quote(home)}")
+    for var in sorted(os.environ):
+        if not var.startswith("FM_") or var == "FM_HOME":
+            continue
+        value = os.environ[var]
+        if var == "FM_SUPERVISION_ACTOR" and value not in ("", "main"):
+            continue
+        if var == "FM_WAKE_ACK_AWAY_DAEMON" and value != "":
+            continue
+        if var not in RETURN_HINT_SCALAR_VARS and value and not os.path.isabs(value):
+            need_cwd = True
+        parts.append(f"{var}={shlex.quote(value)}")
+    parts.append(shlex.quote(str(BIN / "fm-afk-return.sh")))
+    cmd = " ".join(parts)
+    if need_cwd:
+        return f"{RETURN_HINT_MAIN_GUARD} && (cd -L -- {shlex.quote(logical_cwd())} && {cmd})"
+    return f"{RETURN_HINT_MAIN_GUARD} && {cmd}"
+
+
 def refuse_away(state):
     result = subprocess.run(["bash", "-c", '. "$1/fm-afk-contract.sh" || exit 2; fm_afk_contract_away_present "$2" || exit 1',
                              "fm-review-record", str(BIN), str(state)], capture_output=True, text=True, check=False)
     if result.returncode == 0:
-        raise RecordError(f"captain-word refused: the away-posture record {state / '.afk-contract'} exists, so the captain is away and away words are never captain words; the captain must give the merge word after return")
+        raise RecordError(f"captain-word refused: the away-posture record {state / '.afk-contract'} exists, so the captain is away and away words are never captain words; the captain must give the merge word after return; if already back on deck, run {return_hint(state)} first")
     if result.returncode != 1:
         raise RecordError(f"captain-word refused: the away-posture record under {state} could not be read")
 
