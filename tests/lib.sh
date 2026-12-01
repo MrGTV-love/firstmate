@@ -998,7 +998,7 @@ fm_test_bash_only_dir() {
 # project's registered worktrees (a <pool>/<slot>/<repo> copy next to <pool>/treehouse-state.json), else an empty folder
 # inside <fakebin>, under which no copy of a fake world lies. bin/fm-spawn.sh spawn_classify_copy treats a copy that is not
 # a readable pool slot as an ordinary copy only when the named pool folder excludes it, so a fake that named none would
-# refuse every fake-world spawn; and the pool-currency rule (bin/fm-task-copy-lib.sh fm_task_copy_slot_in_current_pool)
+# refuse every fake-world spawn; and the pool-currency rule (bin/fm_copy_custody.py)
 # reads a slot outside the named folder as a superseded pool, so a fake that named another folder would hide a real pool.
 fm_fake_exit0() {
   local fakebin=$1 tool pool
@@ -1009,15 +1009,59 @@ fm_fake_exit0() {
       pool=$(CDPATH='' cd -- "$fakebin/.treehouse-pool" && pwd -P) || return 1
       cat > "$fakebin/$tool" <<SH
 #!/usr/bin/env bash
-if [ "\${1:-}" = pool-dir ]; then
-  while IFS= read -r line; do
-    case "\$line" in "worktree "*) wt=\${line#worktree } ;; *) continue ;; esac
-    [ -f "\${wt%/*/*}/treehouse-state.json" ] || continue
-    printf '%s\\n' "\${wt%/*/*}"
-    exit 0
-  done < <(git worktree list --porcelain 2>/dev/null)
-  printf '%s\\n' '$pool'
-fi
+if [ "\${1:-}" = --root ] && [ "\$#" -ge 2 ]; then shift 2; fi
+[ -z "\${FM_FAKE_TREEHOUSE_LOG:-}" ] || printf 'treehouse %s\\n' "\$*" >> "\$FM_FAKE_TREEHOUSE_LOG"
+case "\${1:-}" in
+  pool-dir)
+    while IFS= read -r line; do
+      case "\$line" in "worktree "*) wt=\${line#worktree } ;; *) continue ;; esac
+      [ -f "\${wt%/*/*}/treehouse-state.json" ] || continue
+      printf '%s\\n' "\${wt%/*/*}"
+      exit 0
+    done < <(git worktree list --porcelain 2>/dev/null)
+    printf '%s\\n' '$pool'
+    ;;
+  get)
+    if [ -n "\${FM_FAKE_PANE_PATH:-}" ]; then
+      holder=
+      want_json=0
+      prev=
+      for a in "\$@"; do
+        if [ "\$prev" = --lease-holder ]; then holder=\$a; prev=; continue; fi
+        case "\$a" in
+          --lease-holder) prev=\$a ;;
+          --json) want_json=1 ;;
+        esac
+      done
+      sf="\${FM_FAKE_PANE_PATH%/*/*}/treehouse-state.json"
+      if [ -f "\$sf" ] && [ ! -L "\$sf" ] && [ -n "\$holder" ]; then
+        python3 -I - "\$sf" "\$FM_FAKE_PANE_PATH" "\$holder" <<'PY' >/dev/null 2>&1 || true
+import json, os, sys
+sf, target, holder = sys.argv[1], os.path.realpath(sys.argv[2]), sys.argv[3]
+doc = json.loads(open(sf, encoding="utf-8").read())
+changed = False
+for row in doc.get("worktrees") or ():
+    p = row.get("path") or ""
+    if p and os.path.realpath(p) == target and not row.get("leased"):
+        row["leased"] = True
+        row["lease_holder"] = holder
+        row["lease_id"] = row.get("lease_id") or ("fake-" + str(row.get("name", "1")))
+        changed = True
+        break
+if changed:
+    tmp = sf + ".tmp." + str(os.getpid())
+    open(tmp, "w", encoding="utf-8").write(json.dumps(doc))
+    os.replace(tmp, sf)
+PY
+      fi
+      if [ "\$want_json" = 1 ]; then
+        python3 -I -c 'import json,sys; print(json.dumps({"path":sys.argv[1],"lease_holder":sys.argv[2],"lease_id":"fake-lease"}))' "\$FM_FAKE_PANE_PATH" "\$holder"
+      else
+        printf '%s\\n' "\$FM_FAKE_PANE_PATH"
+      fi
+    fi
+    ;;
+esac
 exit 0
 SH
     else

@@ -42,7 +42,7 @@
 # its value against the registry; bin/fm-project-mode.sh's header owns the
 # binding and bin/fm-dod-lib.sh owns what it changes for the worker, including
 # the refusal of a forge on local-only.
-# A governed assigned copy is attested by bin/fm-slot-provision-lib.sh before
+# A governed assigned copy is attested by bin/fm_copy_custody.py (`provision-slot`) before
 # ship instructions or kind=ship are published, using the spawn-recorded scope
 # or repeatable --owned-path <tracked-path> flags for a legacy scout with no recorded
 # scope; flags never override a recorded scope. The installed
@@ -52,7 +52,7 @@
 # A refused promotion does nothing to the copy: it runs no checkout, switches no
 # HEAD and deletes no branch. The copy stays where the refusal found it, which
 # can be the task branch the provisioning step set, and the refusal says where
-# that is (bin/fm-slot-provision-lib.sh fm_slot_provision). When the copy is
+# that is (bin/fm_copy_custody.py). When the copy is
 # left on the task branch, the task record names that branch (branch=), and the
 # refusal names the branch and the next step. A retry then finds the task
 # branch already checked out.
@@ -88,10 +88,6 @@ CONFIG="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
 . "$SCRIPT_DIR/fm-secondmate-parent-lib.sh"
 # shellcheck source=bin/fm-secondmate-registry-lib.sh
 . "$SCRIPT_DIR/fm-secondmate-registry-lib.sh"
-# shellcheck source=bin/fm-task-copy-lib.sh
-. "$SCRIPT_DIR/fm-task-copy-lib.sh"
-# shellcheck source=bin/fm-slot-provision-lib.sh
-. "$SCRIPT_DIR/fm-slot-provision-lib.sh"
 
 MODE=
 YOLO=
@@ -312,20 +308,33 @@ fi
 # scouts retain the same owner, branch, and explicit scope; any incompatible
 # declaration is the provisioner's refusal, not permission to replace a record.
 PROMOTE_WORKTREE=$(sed -n 's/^worktree=//p' "$META" | head -n 1)
+FM_SLOT_PROVISIONED=0
+FM_SLOT_MANIFEST=
+FM_SLOT_BASE_SHA=
 if [ "${#SLOT_OWNED_PATHS[@]}" -gt 0 ] && grep -q '^slot_owned_path=' "$META"; then
   echo "error: task $ID already records slot scope; --owned-path cannot override it" >&2
   exit 1
 fi
-if fm_slot_required "$PROMOTE_PROJECT" "$PROMOTE_WORKTREE" || grep -q '^slot_manifest=' "$META"; then
-  if [ "${#SLOT_OWNED_PATHS[@]}" -eq 0 ]; then
-    while IFS= read -r owned_path; do SLOT_OWNED_PATHS+=("$owned_path"); done < <(sed -n 's/^slot_owned_path=//p' "$META")
-  fi
-  fm_slot_require_scope ${SLOT_OWNED_PATHS[@]+"${SLOT_OWNED_PATHS[@]}"} || exit 1
-  PROMOTE_SLOT_REPORT="$DATA/$ID/slot-provision-promote.${BASHPID:-$$}.json"
-  fm_slot_provision fm_slot_run_local "$PROMOTE_PROJECT" "$PROMOTE_WORKTREE" "$ID" "$BRANCH" \
-    "$PROMOTE_SLOT_REPORT" '' '' "${SLOT_OWNED_PATHS[@]}" || {
-    # The refusal leaves the copy where it is, which can be the task branch the provisioning step set. The task record then
-    # names that branch, so later scout commits land on the branch the record names.
+if [ "${#SLOT_OWNED_PATHS[@]}" -eq 0 ]; then
+  while IFS= read -r owned_path; do
+    [ -z "$owned_path" ] || SLOT_OWNED_PATHS+=("$owned_path")
+  done < <(sed -n 's/^slot_owned_path=//p' "$META")
+fi
+PROMOTE_SLOT_ARGS=(python3 -I "$SCRIPT_DIR/fm_copy_custody.py" provision-slot
+  --project "$PROMOTE_PROJECT" --worktree "$PROMOTE_WORKTREE"
+  --task "$ID" --branch "$BRANCH" --json)
+for owned_path in ${SLOT_OWNED_PATHS[@]+"${SLOT_OWNED_PATHS[@]}"}; do
+  PROMOTE_SLOT_ARGS+=(--owned-path "$owned_path")
+done
+PROMOTE_SLOT_REPORT="$DATA/$ID/slot-provision-promote.${BASHPID:-$$}.json"
+PROMOTE_SLOT_ARGS+=(--report-path "$PROMOTE_SLOT_REPORT")
+if PROMOTE_ATT_JSON=$("${PROMOTE_SLOT_ARGS[@]}"); then
+  FM_SLOT_PROVISIONED=1
+  FM_SLOT_MANIFEST=$(printf '%s' "$PROMOTE_ATT_JSON" | python3 -I -c "import json,sys; print(json.load(sys.stdin).get('manifest_path') or '')")
+  FM_SLOT_BASE_SHA=$(printf '%s' "$PROMOTE_ATT_JSON" | python3 -I -c "import json,sys; print(json.load(sys.stdin).get('base_sha') or '')")
+else
+  prov_rc=$?
+  if [ "$prov_rc" -ne 2 ]; then
     PROMOTE_ON=$(git -C "$PROMOTE_WORKTREE" branch --show-current 2>/dev/null) || PROMOTE_ON=
     if [ "$PROMOTE_ON" = "$BRANCH" ] && [ "$(sed -n 's/^branch=//p' "$META" | tail -n 1)" != "$BRANCH" ]; then
       TMP="$STATE/.$ID.meta.promote-refused.${BASHPID:-$$}"
@@ -340,7 +349,7 @@ if fm_slot_required "$PROMOTE_PROJECT" "$PROMOTE_WORKTREE" || grep -q '^slot_man
     [ -z "$PROMOTE_ON" ] || PROMOTE_WHERE="branch $PROMOTE_ON"
     echo "error: promotion of $ID was not admitted; the copy $PROMOTE_WORKTREE is on $PROMOTE_WHERE; next: keep scout work on it, resolve the provisioner's refusal above, then rerun bin/fm-promote.sh $ID" >&2
     exit 1
-  }
+  fi
 fi
 
 # The promoted worker must receive the same delivery contract an ordinary ship

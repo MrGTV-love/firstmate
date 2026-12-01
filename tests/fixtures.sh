@@ -414,7 +414,7 @@ fm_test_spawn_script() {
 }
 
 # fm_test_late_dirt_shim <fakebin> <copy> <file> <content>: a git wrapper that writes <content> to <file> the
-# first time the governed preparation reads the status of <copy> (bin/fm-slot-provision-lib.sh fm_slot_check_copy: the
+# first time the governed preparation reads the status of <copy> (bin/fm_copy_custody.py: the
 # one status read without -z), which is AFTER the proof has read the copy's status. It models work that appears between
 # the two, the only way left to make a governed preparation refuse for dirt, since a copy that is dirty at the proof is
 # skipped.

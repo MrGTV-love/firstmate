@@ -488,12 +488,11 @@ test_teamclaude_reaches_fresh_herdr_spawns() {
   fm_test_spawn_brief "$dir/home" tc9
   mkdir -p "$dir/home/projects"
   printf '%s' "$dir/wt" > "$dir/fake/cwd"
-  printf '%s' "$dir/wt" > "$dir/fake/herdr-treehouse-worktree"
   printf '%s' '%9' > "$dir/fake/herdr-pane"
   enable_teamclaude "$dir"
   # shellcheck disable=SC2031 # Register in the parent; the collision fixture resets only its child copy.
   TASK_TMPS+=("/tmp/fm-tc9")
-  out=$(run_spawn "$dir" tc9 "$dir/proj" claude --backend herdr --mode no-mistakes --yolo off); rc=$?
+  out=$(FM_FAKE_PANE_PATH="$dir/wt" run_spawn "$dir" tc9 "$dir/proj" claude --backend herdr --mode no-mistakes --yolo off); rc=$?
   expect_code 0 "$rc" "a TeamClaude fresh herdr spawn should succeed"$'\n'"$out"
   assert_contains "$(cat "$dir/fake/herdr-log")" "tab create" "the fresh spawn should open its own herdr tab"
   fm_test_assert_teamclaude_launch "$dir/fakebin" "$(cat "$dir/fake/launched-command")" \

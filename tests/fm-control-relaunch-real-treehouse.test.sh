@@ -1,58 +1,110 @@
 #!/usr/bin/env bash
-# The real-Treehouse case of the Herdr spawn path behind bin/fm-control.sh relaunch: a Herdr pass-over abort (the spawn
-# passed over a copy it cannot take, then gave up) is never reported clean. Copy A is a real pool slot whose state shows
-# another holder's lease, made by the installed treehouse binary; Herdr is the stub of tests/fm-control-relaunch-helpers.sh.
-# The case needs only `get --lease` (and jq), as it did before it moved here; without them the first output line is the
-# runner's gate skip and the script exits 0. The other Herdr relaunch cases live in tests/fm-control-relaunch-backends.test.sh.
+# Real-Treehouse Herdr spawn custody cases: programmatic `treehouse get --lease`
+# resolves pool allocation BEFORE any Herdr tab/pane is opened, leaves foreign
+# leases untouched without creating panes or retired acquisition-pane.tsv files,
+# and skips dirty slots via skipped-copies.tsv into the next clean leased slot.
 # Shared fixtures: tests/fm-control-relaunch-helpers.sh.
 
 # shellcheck source=tests/fm-control-relaunch-helpers.sh
 . "$(dirname "${BASH_SOURCE[0]}")/fm-control-relaunch-helpers.sh"
-fm_test_require_real_treehouse get-lease
+fm_test_require_real_treehouse get-lease lease-path
 
-# A Herdr spawn that passes over a copy and then aborts must never report the abort as clean: Herdr pass-over settlement and
-# the Herdr projection branch are untested, so fm-spawn reads no Herdr foreground and the outcome is always unobservable.
-# The stub's pane enters copy A, a real pool slot whose state shows another holder's lease, on every `treehouse get`, so the
-# second get makes no progress and the no-progress limit (reached by tests/skip-clock.sh) ends the spawn.
-test_a_herdr_pass_over_abort_is_never_reported_clean() {
-  local dir out rc real a_copy state holder log
+# Install a PATH treehouse wrapper that pins TREEHOUSE_ROOT to <case>/th-root.
+install_pinned_real_treehouse() {  # <case-dir> <real-treehouse-bin>
+  local dir=$1 real=$2
+  cat > "$dir/fakebin/treehouse" <<SH
+#!/usr/bin/env bash
+export TREEHOUSE_ROOT='$dir/th-root'
+exec '$real' "\$@"
+SH
+  chmod +x "$dir/fakebin/treehouse"
+}
+
+test_herdr_foreign_leased_pool_refuses_before_opening_pane() {
+  local dir out rc real a_copy state holder
   real=$(command -v treehouse 2>/dev/null || true)
-  dir=$(new_case herdr-passover hp1)
+  dir=$(new_case herdr-foreign-leased hp1)
   make_herdr_stub "$dir"
-  fm_fake_exit0 "$dir/fakebin" treehouse
-  fm_git_worktree "$dir/proj" "$dir/wt" task-hp1
+  install_pinned_real_treehouse "$dir" "$real"
+  fm_git_init_commit "$dir/proj"
+  printf 'max_trees = 1\n' > "$dir/proj/treehouse.toml"
+  git -C "$dir/proj" add treehouse.toml
+  git -C "$dir/proj" commit -q -m "cap treehouse pool at 1 slot"
+  fm_git_add_origin "$dir/proj" "$dir/origin.git"
   a_copy=$(cd "$dir/proj" && TREEHOUSE_ROOT="$dir/th-root" "$real" get --lease --lease-holder other-holder 2>/dev/null </dev/null | tail -n 1)
-  a_copy=$(CDPATH='' cd -- "$a_copy" 2>/dev/null && pwd -P) || fail "herdr pass-over: the real treehouse made no pool slot"
+  a_copy=$(CDPATH='' cd -- "$a_copy" 2>/dev/null && pwd -P) || fail "herdr real-treehouse: could not create slot A"
   state="$(dirname "$(dirname "$a_copy")")/treehouse-state.json"
   cp "$state" "$dir/state.before"
   fm_test_spawn_brief "$dir/home" hp1
   mkdir -p "$dir/home/projects"
-  printf '%s' "$a_copy" > "$dir/fake/herdr-treehouse-worktree"
-  printf '%s' '%9' > "$dir/fake/herdr-pane"
-  # The stub's `pane process-info` then names a foreground process for the pane, so a Herdr foreground read, were there
-  # one, would see a pane resting in copy A with no get and could call the abort clean.
-  : > "$dir/fake/herdr-live-%9"
-  out=$(FM_TEST_TICK_SECONDS=60 BASH_ENV="$ROOT/tests/skip-clock.sh" \
-    run_spawn "$dir" hp1 "$dir/proj" claude --backend herdr --mode no-mistakes --yolo off); rc=$?
-  [ "$rc" -ne 0 ] || fail "herdr pass-over: the spawn launched although its only copy was passed over"$'\n'"$out"
-  assert_contains "$out" "skipped: copy $a_copy already carries another holder's lease" "herdr pass-over: copy A was not passed over"
-  assert_contains "$out" "aborting acquisition" "herdr pass-over: the spawn did not end with its acquisition refusal"
-  assert_contains "$out" "is not settled" "herdr pass-over: the abort was not reported as not settled"
-  assert_contains "$out" "this abort is not clean" "herdr pass-over: the abort was not called unclean"
-  assert_not_contains "$out" "notice: acquisition pane" "herdr pass-over: a Herdr abort was reported as settled"
-  grep -q $'\tunobservable\t' "$dir/home/data/hp1/acquisition-pane.tsv" 2>/dev/null \
-    || fail "herdr pass-over: the pane was not recorded as unobservable: $(cat "$dir/home/data/hp1/acquisition-pane.tsv" 2>&1)"
-  log=$(cat "$dir/fake/herdr-log")
-  assert_contains "$log" "pane send-keys %9 ctrl+c" "herdr pass-over: the pane was not interrupted"
-  assert_not_contains "$log" "close" "herdr pass-over: the spawn closed a pane, tab or workspace after the pass-over"
-  cmp -s "$state" "$dir/state.before" || fail "herdr pass-over: the pool state changed"
+  out=$(run_spawn "$dir" hp1 "$dir/proj" claude --backend herdr --mode no-mistakes --yolo off); rc=$?
+  [ "$rc" -ne 0 ] || fail "herdr real-treehouse: spawn unexpectedly succeeded with pool slots exhausted"$'\n'"$out"
+  [ ! -e "$dir/fake/herdr-log" ] || ! grep -qE '^(tab create|pane run|pane send)' "$dir/fake/herdr-log" \
+    || fail "herdr real-treehouse: spawn opened or typed into a Herdr tab/pane before pool acquisition"$'\n'"$(cat "$dir/fake/herdr-log")"
+  assert_absent "$dir/home/data/hp1/acquisition-pane.tsv" "herdr real-treehouse: wrote retired acquisition-pane.tsv"
+  cmp -s "$state" "$dir/state.before" || fail "herdr real-treehouse: pool state changed when all slots were held"
   holder=$(jq -r --arg p "$a_copy" '[.worktrees[] | select(.path == $p) | .lease_holder] | join(",")' "$state")
-  [ "$holder" = other-holder ] || fail "herdr pass-over: copy A lost the other holder's lease ($holder)"
-  pass "a herdr abort after a pass-over interrupts the pane, records it as unobservable and is never reported as clean"
+  [ "$holder" = other-holder ] || fail "herdr real-treehouse: slot A lost other-holder lease ($holder)"
+  pass "herdr spawn refuses before opening any pane when all real pool slots carry another holder's lease"
+}
+
+test_herdr_dirty_slot_skips_into_clean_leased_slot_without_pane_get() {
+  local dir out rc real slot_a slot_b state holder_a holder_b home_canon
+  real=$(command -v treehouse 2>/dev/null || true)
+  dir=$(new_case herdr-dirty-skip hp2)
+  make_herdr_stub "$dir"
+  install_pinned_real_treehouse "$dir" "$real"
+  fm_git_init_commit "$dir/proj"
+  printf 'max_trees = 2\n' > "$dir/proj/treehouse.toml"
+  git -C "$dir/proj" add treehouse.toml
+  git -C "$dir/proj" commit -q -m "cap treehouse pool at 2 slots"
+  fm_git_add_origin "$dir/proj" "$dir/origin.git"
+  slot_a=$(cd "$dir/proj" && TREEHOUSE_ROOT="$dir/th-root" "$real" get --lease --lease-holder prep-a 2>/dev/null </dev/null | tail -n 1)
+  slot_b=$(cd "$dir/proj" && TREEHOUSE_ROOT="$dir/th-root" "$real" get --lease --lease-holder prep-b 2>/dev/null </dev/null | tail -n 1)
+  slot_a=$(CDPATH='' cd -- "$slot_a" 2>/dev/null && pwd -P)
+  slot_b=$(CDPATH='' cd -- "$slot_b" 2>/dev/null && pwd -P)
+  (cd "$dir/proj" && TREEHOUSE_ROOT="$dir/th-root" "$real" return "$slot_a" </dev/null >/dev/null 2>&1) || fail "return slot A"
+  (cd "$dir/proj" && TREEHOUSE_ROOT="$dir/th-root" "$real" return "$slot_b" </dev/null >/dev/null 2>&1) || fail "return slot B"
+  # Lock slot A with git worktree lock so real `treehouse get --lease` returns it
+  # with hp2's lease and `fm_copy_custody` detects the worktree lock, records
+  # `skipped-copies.tsv`, keeps the durable lease, and rotates to clean slot B.
+  git -C "$dir/proj" worktree lock "$slot_a" --reason "held for real-treehouse skip test" \
+    || fail "could not lock slot A"
+  state="$(dirname "$(dirname "$slot_a")")/treehouse-state.json"
+  fm_test_spawn_brief "$dir/home" hp2
+  mkdir -p "$dir/home/projects"
+  printf '%s' '%9' > "$dir/fake/herdr-pane"
+  printf '%s' "$slot_b" > "$dir/fake/cwd"
+  out=$(run_spawn "$dir" hp2 "$dir/proj" claude --backend herdr --mode no-mistakes --yolo off); rc=$?
+  expect_code 0 "$rc" "herdr real-treehouse: dirty-slot skip should acquire clean slot B"$'\n'"$out"
+  home_canon=$(CDPATH='' cd -- "$dir/home" && pwd -P)
+  holder_a=$(jq -r --arg p "$slot_a" '[.worktrees[] | select(.path == $p) | .lease_holder // ""] | join(",")' "$state")
+  holder_b=$(jq -r --arg p "$slot_b" '[.worktrees[] | select(.path == $p) | .lease_holder // ""] | join(",")' "$state")
+  [ "$holder_a" = "$home_canon:hp2" ] || fail "slot A lost durable skipped lease ($holder_a)"
+  [ "$holder_b" = "$home_canon:hp2" ] || fail "slot B not leased to $home_canon:hp2 ($holder_b)"
+  [ ! -e "$dir/home/data/hp2/acquisition-pane.tsv" ] || fail "herdr real-treehouse: wrote retired acquisition-pane.tsv"
+  [ ! -e "$(dirname "$slot_b")/.fm-slot-owner" ] || fail "herdr real-treehouse: wrote retired .fm-slot-owner"
+  assert_grep "$slot_a" "$dir/home/data/hp2/skipped-copies.tsv" "slot A missing from skipped-copies.tsv"
+  PATH="$dir/fakebin:$PATH" FM_FAKE_DIR="$dir/fake" \
+    python3 -I "$ROOT/bin/fm_copy_custody.py" classify-pool --home "$dir/home" --pool-root "$dir/th-root/.treehouse" --json > "$dir/pool-class.json" \
+    || fail "classify-pool failed after skipped-slot spawn"
+  python3 -I - "$dir/pool-class.json" "$slot_a" "$slot_b" <<'PY' || fail "classify-pool did not classify skipped slot A as HELD/skipped-preservation and slot B as active"
+import json, os, sys
+doc = json.load(open(sys.argv[1], encoding="utf-8"))
+sa, sb = os.path.realpath(sys.argv[2]), os.path.realpath(sys.argv[3])
+by_path = {os.path.realpath(s["slot_path"]): s for s in doc["slots"]}
+assert by_path[sa]["slot_class"] == "HELD" and by_path[sa]["blocker"] == "skipped-preservation", by_path[sa]
+assert by_path[sb]["slot_class"] in ("LIVE", "QUIET", "HELD") and by_path[sb]["task_id"] == "hp2", by_path[sb]
+PY
+  if grep -q 'treehouse get' "$dir/fake/herdr-log" 2>/dev/null; then
+    fail "herdr real-treehouse: pane run typed 'treehouse get' into a Herdr pane"
+  fi
+  pass "herdr spawn programmatically skips a dirty real pool slot into a clean leased slot without pane-typed treehouse get"
 }
 
 control_relaunch_test_cases=(
-  test_a_herdr_pass_over_abort_is_never_reported_clean
+  test_herdr_foreign_leased_pool_refuses_before_opening_pane
+  test_herdr_dirty_slot_skips_into_clean_leased_slot_without_pane_get
 )
 
 control_relaunch_run "$@"

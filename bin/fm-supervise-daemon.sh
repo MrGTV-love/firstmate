@@ -1538,7 +1538,7 @@ should_force_self() {  # <reason>
 is_wake_reason() {  # <reason>
   local reason=$1
   case "$reason" in
-    signal:*|stale:*|check:*|heartbeat|heartbeat:*) return 0 ;;
+    signal:*|stale:*|check:*|heartbeat|heartbeat:*|heartbeat$'\n'*) return 0 ;;
   esac
   return 1
 }
@@ -1621,7 +1621,7 @@ handle_wake() {  # <reason> <state>
                    esac ;;
               esac ;;
     check:*)  decision=$(classify_check "$reason") ;;
-    heartbeat|heartbeat:*) decision=$(classify_heartbeat) ;;
+    heartbeat|heartbeat:*|heartbeat$'\n'*) decision=$(classify_heartbeat) ;;
     *)        decision=$(classify_unknown "$reason") ;;
   esac
   action=${decision%%|*}

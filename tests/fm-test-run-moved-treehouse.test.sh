@@ -120,7 +120,7 @@ init_changed_fixture_repo() {
 # them there must still select them; a change no moved case ever depended on must not.
 test_changed_owners_of_the_moved_real_treehouse_cases_select_them() {
   local tmp repo listed source script
-  local -a scripts=(fm-spawn-real-treehouse fm-spawn-acquisition-real-treehouse fm-control-relaunch-real-treehouse fm-teardown-pool-real-treehouse)
+  local -a scripts=(fm-spawn-real-treehouse fm-control-relaunch-real-treehouse fm-teardown-pool-real-treehouse)
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-test-run-real-treehouse-selection.XXXXXX")
   repo="$tmp/repo"
   init_changed_fixture_repo "$repo"
@@ -129,13 +129,13 @@ test_changed_owners_of_the_moved_real_treehouse_cases_select_them() {
     printf '#!/usr/bin/env bash\n' >"$repo/tests/$script.test.sh"
     chmod +x "$repo/tests/$script.test.sh"
   done
-  for source in backends/tmux.sh backends/herdr.sh fm-control-lib.sh fm-teardown-nested-lib.sh fm-teardown.sh fm-spawn.sh fm-model-index.sh fm-watch.sh; do
+  for source in backends/tmux.sh backends/herdr.sh fm-control-lib.sh fm_copy_custody.py fm-teardown.sh fm-spawn.sh fm-model-index.sh fm-watch.sh; do
     : >"$repo/bin/$source"
   done
   git -C "$repo" add bin tests
   git -C "$repo" -c user.name=test -c user.email=test@example.invalid commit -qm real-treehouse-selection-fixture
 
-  for source in backends/tmux.sh backends/herdr.sh fm-control-lib.sh fm-teardown-nested-lib.sh fm-teardown.sh fm-spawn.sh fm-model-index.sh fm-watch.sh; do
+  for source in backends/tmux.sh backends/herdr.sh fm-control-lib.sh fm_copy_custody.py fm-teardown.sh fm-spawn.sh fm-model-index.sh fm-watch.sh; do
     printf '\n' >"$repo/bin/$source"
     listed=$(cd "$repo" && bin/fm-test-run.sh --list --changed --base HEAD) \
       || fail "$source changed selection failed"
@@ -213,9 +213,8 @@ test_moved_real_treehouse_cases_follow_their_former_host() {
   mkdir -p "$repo/bin/backends"
   local -a pairs=(
     'fm-spawn-pool-base-freshen fm-spawn-real-treehouse standalone tests/skip-clock.sh'
-    'fm-spawn-acquisition-cleanup fm-spawn-acquisition-real-treehouse backend-dispatch bin/backends/tmux.sh'
     'fm-control-relaunch-backends fm-control-relaunch-real-treehouse backend-dispatch bin/fm-model-index.sh'
-    'fm-teardown-pool fm-teardown-pool-real-treehouse pr-forge bin/fm-teardown-nested-lib.sh'
+    'fm-teardown-pool fm-teardown-pool-real-treehouse pr-forge bin/fm_copy_custody.py'
   )
   for entry in "${pairs[@]}"; do
     read -r host moved family trigger <<<"$entry"
@@ -229,7 +228,7 @@ test_moved_real_treehouse_cases_follow_their_former_host() {
   # shellcheck disable=SC2016 # the fixture line is written literally, not expanded here
   printf '# shared pool helpers\nSKIP_CLOCK="$ROOT/tests/skip-clock.sh"\n' >"$repo/tests/fm-spawn-pool-helpers.sh"
   printf '# a clock\n' >"$repo/tests/skip-clock.sh"
-  for trigger in backends/tmux.sh fm-model-index.sh fm-teardown-nested-lib.sh fm-watch.sh; do : >"$repo/bin/$trigger"; done
+  for trigger in backends/tmux.sh fm-model-index.sh fm_copy_custody.py fm-watch.sh; do : >"$repo/bin/$trigger"; done
   git -C "$repo" add bin tests
   git -C "$repo" -c user.name=test -c user.email=test@example.invalid commit -qm moved-host-fixture
 
@@ -259,7 +258,7 @@ test_moved_real_treehouse_cases_follow_their_former_host() {
   # The base library is not followed: a script named only in tests/lib.sh's code, which every test sources, selects
   # the test that names it, not every test.
   # shellcheck disable=SC2016 # the fixture line is written literally, not expanded here
-  printf '. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"\n' | tee -a "$repo/tests/fm-teardown-pool.test.sh" >>"$repo/tests/fm-spawn-acquisition-cleanup.test.sh"
+  printf '. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"\n' >"$repo/tests/fm-teardown-pool.test.sh"
   # shellcheck disable=SC2016 # the fixture line is written literally, not expanded here
   printf 'BASE_TOOL="$ROOT/bin/fm-base-only.sh"\n' >"$repo/tests/lib.sh"
   # shellcheck disable=SC2016 # the fixture line is written literally, not expanded here

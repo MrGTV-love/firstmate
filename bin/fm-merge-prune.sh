@@ -66,7 +66,7 @@
 #
 # The fallback re-proves from the live copy, by the criteria of
 # treehouse-reap-clean, that the copy is a Treehouse pool slot of the task's
-# project (the repo's one test, fm_treehouse_pool_slot: the pool's
+# project (via `bin/fm_copy_custody.py pool-slot-check`: the pool's
 # treehouse-state.json beside it and the project's git directory shared), and
 # that it and every nested copy has no changed or untracked file (the untracked
 # directory of a nested copy is not counted in the status of the copy that holds
@@ -196,8 +196,6 @@ SWEEP_LOCK="$STATE/.merge-prune-sweep.lock"
 . "$SCRIPT_DIR/fm-lease-lib.sh"
 # shellcheck source=bin/fm-project-lock-lib.sh
 . "$SCRIPT_DIR/fm-project-lock-lib.sh"
-# shellcheck source=bin/fm-task-copy-lib.sh
-. "$SCRIPT_DIR/fm-task-copy-lib.sh"
 # shellcheck source=bin/fm-merge-prune-lib.sh
 . "$SCRIPT_DIR/fm-merge-prune-lib.sh"
 
@@ -318,8 +316,8 @@ transient_refusal() {  # <teardown-output>
 
 # The only refusals the fallback may settle are the two classes that really reach
 # it, in the words teardown prints them: the ship deliverable reported as not
-# landed (bin/fm-teardown.sh validate_worktree_teardown_safety) and a closeout
-# driver that did not release a nested copy (bin/fm-teardown-nested-lib.sh).
+# landed (bin/fm_copy_custody.py `prove_landed`) and a closeout
+# driver that did not release a nested copy (bin/fm_copy_custody.py).
 # Every refusal line of the output must be one of them. Any other text, unknown
 # text included, keeps the copy. A foreign nested copy refused for a HEAD that is
 # not proved landed does not reach it: teardown always prints a second refusal
@@ -445,7 +443,7 @@ fallback() {
     return 0
   fi
   project=$(fm_meta_get "$META" project)
-  if ! real=$(fm_mp_real "$wt") || ! fm_treehouse_pool_slot "$project" "$real"; then
+  if ! real=$(fm_mp_real "$wt") || ! python3 -I "$SCRIPT_DIR/fm_copy_custody.py" pool-slot-check --project "$project" --worktree "$real" >/dev/null 2>&1; then
     retain "$wt" "not a Treehouse pool slot of the project ${project:-<no project recorded>}"
     return 1
   fi
@@ -512,25 +510,26 @@ fallback_remove() {  # <real-copy> <pr-number>
     fm_lock_release "$LOCK_CONTROL" || true
     return 1
   fi
-  fm_treehouse_slot_owner_state "$real" "$ID"
-  # A claim that names this task id is this task's only when it also names this
-  # home: the same id can belong to a task of another home, and a claim with no
-  # home proves nothing.
-  if [ "$FM_TREEHOUSE_SLOT_OWNER" = mine ] && ! same_home "$FM_TREEHOUSE_SLOT_OWNER_HOME"; then
+  local slot_json slot_owner slot_home slot_id
+  slot_json=$(python3 -I "$SCRIPT_DIR/fm_copy_custody.py" pool-slot-check --project "$R_PROJECT" --worktree "$real" --home "$FM_HOME" --task "$ID" --json 2>/dev/null || true)
+  slot_owner=$(printf '%s' "$slot_json" | python3 -I -c "import json,sys; d=json.load(sys.stdin); print(d.get('ownership','unverified'))" 2>/dev/null || echo unverified)
+  slot_id=$(printf '%s' "$slot_json" | python3 -I -c "import json,sys; d=json.load(sys.stdin); print(d.get('owner_task') or '')" 2>/dev/null || echo "")
+  slot_home=$(printf '%s' "$slot_json" | python3 -I -c "import json,sys; d=json.load(sys.stdin); print(d.get('owner_home') or '')" 2>/dev/null || echo "")
+  if [ "$slot_owner" = "this-home" ] && [ -n "$slot_id" ] && [ "$slot_id" != "$ID" ]; then
     fm_lock_release "$LOCK_CONTROL" || true
-    retain "$real" "the pool slot is claimed for task $ID by ${FM_TREEHOUSE_SLOT_OWNER_HOME:-no home}, not by this home"
+    retain "$real" "the pool slot is claimed by task $slot_id, not by $ID"
     return 1
   fi
-  case "$FM_TREEHOUSE_SLOT_OWNER" in
-    mine|absent) ;;
-    other)
+  case "$slot_owner" in
+    this-home|none) ;;
+    other-home)
       fm_lock_release "$LOCK_CONTROL" || true
-      retain "$real" "the pool slot was reassigned to task $FM_TREEHOUSE_SLOT_OWNER_ID"
+      retain "$real" "the pool slot is owned by ${slot_home:-another home}:$slot_id"
       return 1
       ;;
     *)
       fm_lock_release "$LOCK_CONTROL" || true
-      retain "$real" "the pool slot's owner claim cannot be read"
+      retain "$real" "the pool slot's lease/owner cannot be verified"
       return 1
       ;;
   esac
@@ -592,12 +591,12 @@ preserve_all() {  # <real-copy> <dest>
 }
 
 # A copy that shares the project's git directory (a linked worktree, which is
-# what the repo's one test, fm_task_copy_same_repository, asks) shares its
+# what bin/fm_copy_custody.py same-repository checks) shares its
 # branches and stash list, so only its own work is read. Any other copy, an
 # independent clone or one whose git directory cannot be resolved, is proved in
 # full.
 proof_scope() {  # <copy> <project>
-  if fm_task_copy_same_repository "$1" "$2"; then
+  if python3 -I "$SCRIPT_DIR/fm_copy_custody.py" same-repository --worktree "$1" --project "$2" >/dev/null 2>&1; then
     printf 'own'
   else
     printf 'all'
@@ -695,20 +694,20 @@ returned_slot() {  # <copy> <project>
     RETURNED_WHY="$RETURNED_REAL is not a Treehouse pool slot: no $state beside it"
     return 1
   fi
-  if ! fm_treehouse_pool_slot "$2" "$RETURNED_REAL"; then
+  local slot_json slot_state slot_reason
+  slot_json=$(python3 -I "$SCRIPT_DIR/fm_copy_custody.py" pool-slot-check --project "$2" --worktree "$RETURNED_REAL" --home "$FM_HOME" --task "$ID" --json 2>/dev/null) || {
     RETURNED_WHY="$RETURNED_REAL cannot be proved a Treehouse pool slot of the project ${2:-<no project recorded>}"
     return 1
-  fi
-  FM_TASK_COPY_POOL_STATE_FILE=
-  FM_TASK_COPY_POOL_STATE_ENTRIES=
-  fm_task_copy_pool_slot_held "$RETURNED_REAL" || true
-  case "$FM_TASK_COPY_SLOT_STATE" in
+  }
+  slot_state=$(printf '%s' "$slot_json" | python3 -I -c "import json,sys; print(json.load(sys.stdin).get('state','corrupt'))" 2>/dev/null || echo corrupt)
+  slot_reason=$(printf '%s' "$slot_json" | python3 -I -c "import json,sys; print(json.load(sys.stdin).get('reason',''))" 2>/dev/null || echo "")
+  case "$slot_state" in
     unleased) return 0 ;;
-    held)
+    held|recovered)
       RETURNED_STATE=kept
-      RETURNED_WHY="the pool slot $RETURNED_REAL is still leased in Treehouse state"
+      RETURNED_WHY="the pool slot $RETURNED_REAL is still leased in Treehouse state ($slot_state)"
       ;;
-    *) RETURNED_WHY="the lease of the pool slot $RETURNED_REAL cannot be read ($FM_TASK_COPY_SLOT_STATE${FM_TASK_COPY_SLOT_REASON:+: $FM_TASK_COPY_SLOT_REASON})" ;;
+    *) RETURNED_WHY="the lease of the pool slot $RETURNED_REAL cannot be read ($slot_state${slot_reason:+: $slot_reason})" ;;
   esac
   return 1
 }
@@ -773,23 +772,25 @@ remove_returned() {  # <copy> <project> <detail>
 }
 
 remove_returned_locked() {  # <real-copy> <detail>
-  local real=$1 detail=$2 out rc=0 waited=0 head dest
-  fm_treehouse_slot_owner_state "$real" "$ID"
-  case "$FM_TREEHOUSE_SLOT_OWNER" in
-    mine)
-      if ! same_home "$FM_TREEHOUSE_SLOT_OWNER_HOME"; then
-        retain "$real" "the pool slot is claimed for task $ID by ${FM_TREEHOUSE_SLOT_OWNER_HOME:-no home}, not by this home"
-        return 1
+  local real=$1 detail=$2 out rc=0 waited=0 head dest slot_json slot_owner slot_id slot_home
+  slot_json=$(python3 -I "$SCRIPT_DIR/fm_copy_custody.py" pool-slot-check --project "$R_PROJECT" --worktree "$real" --home "$FM_HOME" --task "$ID" --json 2>/dev/null || true)
+  slot_owner=$(printf '%s' "$slot_json" | python3 -I -c "import json,sys; d=json.load(sys.stdin); print(d.get('ownership','unverified'))" 2>/dev/null || echo unverified)
+  slot_id=$(printf '%s' "$slot_json" | python3 -I -c "import json,sys; d=json.load(sys.stdin); print(d.get('owner_task') or '')" 2>/dev/null || echo "")
+  slot_home=$(printf '%s' "$slot_json" | python3 -I -c "import json,sys; d=json.load(sys.stdin); print(d.get('owner_home') or '')" 2>/dev/null || echo "")
+  case "$slot_owner" in
+    this-home)
+      if [ -n "$slot_id" ] && [ "$slot_id" != "$ID" ]; then
+        finish_reaped "$detail; the returned slot was taken by task $slot_id and was left alone"
+        return 0
       fi
       ;;
-    absent) ;;
-    other)
-      # The returned slot went to another task's launch: it is theirs, not ours to remove.
-      finish_reaped "$detail; the returned slot was taken by task $FM_TREEHOUSE_SLOT_OWNER_ID and was left alone"
+    none) ;;
+    other-home)
+      finish_reaped "$detail; the returned slot was taken by ${slot_home:-another home}:${slot_id:-unknown} and was left alone"
       return 0
       ;;
     *)
-      retain "$real" "the pool slot's owner claim cannot be read"
+      retain "$real" "the pool slot's lease/owner cannot be verified"
       return 1
       ;;
   esac

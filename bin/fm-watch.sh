@@ -3909,11 +3909,19 @@ watch_before_wake() {
   fm_active_check_stop || exit 1
   fm_check_output_cleanup
   watcher_status_span_cleanup
-  [ -n "$FM_WAKE_POST_OUTPUT_ACTION" ] || status_cap_tick
+  { [ -n "$FM_WAKE_POST_OUTPUT_ACTION" ] && [ "$FM_WAKE_POST_OUTPUT_ACTION" != watch_heartbeat_pool_post ]; } || status_cap_tick
   case "$1" in
     signal:*) ;;
     *) signal_phase_flush ;;
   esac
+}
+
+watch_heartbeat_pool_post() {
+  [ "$1" -eq 0 ] || return 0
+  local data_dir="${FM_DATA_OVERRIDE:-$FM_HOME/data}"
+  python3 -I "$SCRIPT_DIR/fm_copy_custody.py" classify-pool \
+    --home "$FM_HOME" --state-dir "$STATE" --data-dir "$data_dir" --config-dir "$CONFIG" \
+    --format heartbeat --only-if-pools 2>/dev/null || true
 }
 
 signal_phase_follow_up() {
@@ -4731,6 +4739,8 @@ while :; do
     if afk_present; then
       fm_wake_append heartbeat heartbeat heartbeat || exit 1
       touch "$STATE/.last-heartbeat"
+      # shellcheck disable=SC2034 # Consumed by wake() in the separately linted transition owner.
+      FM_WAKE_POST_OUTPUT_ACTION=watch_heartbeat_pool_post
       wake "heartbeat"
     elif heartbeat_scan_finds_actionable; then
       # Backstop: a captain-relevant event the per-wake path absorbed by mistake.
@@ -4740,11 +4750,15 @@ while :; do
       fm_wake_append heartbeat heartbeat heartbeat || exit 1
       touch "$STATE/.last-heartbeat"
       mark_all_captain_relevant_surfaced || true
+      # shellcheck disable=SC2034 # Consumed by wake() in the separately linted transition owner.
+      FM_WAKE_POST_OUTPUT_ACTION=watch_heartbeat_pool_post
       wake "heartbeat"
     else
       if ! mark_all_captain_relevant_surfaced; then
         fm_wake_append heartbeat heartbeat heartbeat || exit 1
         touch "$STATE/.last-heartbeat"
+        # shellcheck disable=SC2034 # Consumed by wake() in the separately linted transition owner.
+        FM_WAKE_POST_OUTPUT_ACTION=watch_heartbeat_pool_post
         wake "heartbeat"
       fi
       touch "$STATE/.last-heartbeat"

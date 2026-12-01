@@ -675,12 +675,20 @@ test_bundle_restore_memo_is_keyed_by_object_format() {
   digest=$(shasum -a 256 "$bundle" | awk '{print $1}')
   tips=$(git bundle list-heads "$bundle" | awk '{print $1}' | LC_ALL=C sort -u | paste -sd ' ' -)
   install_restore_fetch_counter "$case_dir"
-  PATH="$case_dir/fakebin:$PATH" bash -c '
-    . "$1/bin/fm-teardown-nested-lib.sh"
-    teardown_bundle_restorable "$2" "$3" "$4" "$5" || exit 11
-    teardown_bundle_restorable "$2" "$3" "$4" "$5" || exit 12
-    if teardown_bundle_restorable "$6" "$3" "$4" "$5"; then exit 13; fi
-  ' _ "$ROOT" "$sha1_copy" "$bundle" "$digest" "$tips" "$sha256_copy" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+  PATH="$case_dir/fakebin:$PATH" PYTHONPATH="$ROOT/bin" python3 - "$sha1_copy" "$bundle" "$digest" "$tips" "$sha256_copy" > "$case_dir/stdout" 2> "$case_dir/stderr" <<'PY' || rc=$?
+from pathlib import Path
+import sys
+import fm_copy_custody as cc
+
+sha1_copy, bundle, digest, tips_s, sha256_copy = sys.argv[1:6]
+tips = tips_s.split()
+if not cc.bundle_restorable(Path(sha1_copy), Path(bundle), digest, tips):
+    sys.exit(11)
+if not cc.bundle_restorable(Path(sha1_copy), Path(bundle), digest, tips):
+    sys.exit(12)
+if cc.bundle_restorable(Path(sha256_copy), Path(bundle), digest, tips):
+    sys.exit(13)
+PY
   expect_code 0 "$rc" "bundle-memo-format: restore memo harness failed: $(cat "$case_dir/stderr")"
   assert_equals 2 "$(wc -l < "$case_dir/restore-fetches" | tr -d ' ')" 'bundle-memo-format: the same bundle in another object format reused the remembered restore'
   pass 'the remembered restore is keyed by object format as well as bundle digest and tips'

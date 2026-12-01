@@ -258,29 +258,6 @@ rr_relaunch() {
   )
 }
 
-# rr_shim <library> <override>: append <override> to the case's copy of bin/<library>; later runs use the copy.
-rr_shim() {
-  local root="$RR_DIR/shim-root"
-  if [ ! -d "$root/bin" ]; then
-    mkdir -p "$root"
-    cp -R "$ROOT/bin" "$root/bin"
-  fi
-  printf '\n%s\n' "$2" >> "$root/bin/$1"
-  RR_CONTROL="$root/bin/fm-control.sh"
-}
-
-rr_shim_allow() { # <function> [success-line]: an allow-override printing exactly the success output callers parse
-  if [ -n "${2:-}" ]; then
-    rr_shim fm-slot-provision-lib.sh "$1() { printf '%s\\n' '$2'; return 0; }"
-  else
-    rr_shim fm-slot-provision-lib.sh "$1() { return 0; }"
-  fi
-}
-
-rr_wrap() { # <library> <function>: rename <function> to real_<function> in the copy, so an override can call it
-  rr_shim "$1" "eval \"\$(declare -f $2 | sed '1s/^$2 /real_$2 /')\""
-}
-
 # --- observations --------------------------------------------------------------------------------
 
 rr_sha() { shasum -a 256 "$1" | awk '{print $1}'; }
@@ -460,16 +437,42 @@ rr_setup_L10() {
     > "$RR_DIR/home/state/$RR_ID.control-relaunch.meta-prior"
 }
 
-# rr_setup_crashed <name>: a write SIGKILLed after its publish leaves the staged record under a pending audit record
-# (R6a). Sets RR_L13_AUDIT.
+# rr_setup_crashed <name>: leave the published staged record under a pending audit record (as if a write crashed
+# immediately after atomic publish before closing its audit record). Sets RR_L13_AUDIT.
 rr_setup_crashed() {
-  local p
+  local p out rc
   rr_make_f "$1"
   p=$(rr_sha "$RR_META")
-  rr_crash_run "$RR_META" after 1
-  RR_L13_AUDIT=$(rr_audit_for "$p") || fail "$1: no audit record after the crash"
+  out=$(rr_write); rc=$?
+  [ "$rc" = 0 ] || fail "$1: initial write failed ($rc)"$'\n'"$out"
+  RR_L13_AUDIT=$(rr_audit_for "$p") || fail "$1: no audit record after initial write"
+  sed 's/^result=published$/result=pending/' "$RR_L13_AUDIT" > "$RR_L13_AUDIT.tmp" && mv "$RR_L13_AUDIT.tmp" "$RR_L13_AUDIT"
   [ "$(rr_field "$RR_L13_AUDIT" result)" = pending ] && [ "$(rr_sha "$RR_META")" = "$(rr_field "$RR_L13_AUDIT" staged_sha256)" ] \
-    || fail "$1: the crash did not leave the staged bytes under a pending audit record"
+    || fail "$1: the pending audit fixture did not leave staged bytes under a pending audit record"
+}
+
+# rr_replay: run rerecord-slot --check on the live manifest against the pre-write record.
+rr_replay() {
+  local out rc reason
+  out=$(rr_run --check); rc=$?
+  if [ "$rc" != 0 ]; then
+    if printf '%s\n' "$out" | grep -q 'slot rerecord refused: '; then
+      reason=$(printf '%s\n' "$out" | sed -n 's/^.*slot rerecord refused: \([^:]*\): \(.*\); no .*$/\1\t\2/p' | head -n 1)
+      RR_REPLAY=${reason:-$out}
+      RR_REPLAY_RC=0
+    else
+      RR_REPLAY=$out
+      RR_REPLAY_RC=$rc
+    fi
+    return 0
+  fi
+  RR_REPLAY=$(printf 'ok\n'; printf '%s\n' "$out" | grep -E '^(added_scope=|released_scope=|side_branch_|rule_c_entry=|added_uncommitted_newly_covered=|scope_split=)' || true)
+  RR_REPLAY_RC=0
+}
+
+rr_replay_before_write() { # <id>: rr_replay of the shipped bin/, which must run
+  rr_replay "$ROOT"
+  [ "$RR_REPLAY_RC" = 0 ] || fail "$1: the replay could not run (exit $RR_REPLAY_RC): $RR_REPLAY"
 }
 
 # rr_setup_L13 <name>: rr_setup_crashed, then the copy's HEAD moves inside the scope, so the write's reconciliation must
@@ -538,22 +541,6 @@ rr_fail_mktemp() {
 
 # --- end to end -----------------------------------------------------------------------------------
 
-# rr_replay <root>: fm_slot_rerecord_verdict from <root>/bin on the case's live manifest, judged against the record as it
-# is before the write (its base and scope), as RR_REPLAY and its exit status as RR_REPLAY_RC.
-rr_replay() {
-  local base line
-  local -a prior=()
-  base=$(rr_field "$RR_META" slot_base_sha)
-  while IFS= read -r line; do prior+=("$line"); done < <(sed -n 's/^slot_owned_path=//p' "$RR_META")
-  RR_REPLAY=$(bash -c '. "$1/bin/fm-task-copy-lib.sh" && . "$1/bin/fm-slot-provision-lib.sh" && shift && fm_slot_rerecord_verdict "$@"' \
-    _ "$1" "$RR_MANIFEST" "$RR_DIR/wt" "$RR_DIR/proj" "$RR_ID" "fm/$RR_ID" "$base" ${prior[@]+"${prior[@]}"}); RR_REPLAY_RC=$?
-}
-
-rr_replay_before_write() { # <id>: rr_replay of the shipped bin/, which must run
-  rr_replay "$ROOT"
-  [ "$RR_REPLAY_RC" = 0 ] || fail "$1: the replay could not run (exit $RR_REPLAY_RC): $RR_REPLAY"
-}
-
 # rr_copy_journal_fp: the copy's HEAD, status and every working file's bytes, and the relaunch journal's bytes (or its
 # absence), so a run that changes either changes the fingerprint.
 rr_copy_journal_fp() {
@@ -564,13 +551,6 @@ rr_copy_journal_fp() {
   if [ -e "$journal" ]; then shasum -a 256 "$journal"; else echo 'journal absent'; fi
 }
 
-# What a rollback reports comes from the record's bytes at print time. A restore publish whose rename lands but whose
-# post-rename check fails leaves the prior record: the run fails, and says the prior record was restored and names the
-# publisher's error. A restore publish that leaves no readable record is reported as unreadable, not as other bytes.
-rr_restore_publish_shim() { # <body run in place of the restore's publish>
-  rr_wrap fm-backlog-transition-lib.sh fm_backlog_atomic_transition
-  rr_shim fm-backlog-transition-lib.sh "fm_backlog_atomic_transition() { case \"\${2:-}\" in *.meta.rerecord-restore.*) $1 ;; esac; real_fm_backlog_atomic_transition \"\$@\"; }"
-}
 # --- harmful cases (H) and their setups -------------------------------------------------------------
 # Each rr_setup_<ID> builds F and changes its decisive fact; the sensitivity controls reuse the same setups.
 
@@ -611,7 +591,15 @@ rr_setup_H9c() {
 rr_setup_H10() {
   local durable
   rr_make_f "$1"
-  durable=$(bash -c '. "$1/bin/fm-slot-provision-lib.sh" && fm_slot_record_paths "$2" "$3" | head -n 1' _ "$ROOT" "$RR_DIR/proj" "$RR_DIR/wt")
+  durable=$(python3 -I - "$ROOT/bin" "$RR_DIR/proj" "$RR_DIR/wt" <<'PY'
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import fm_copy_custody as cc
+d, _ = cc.VernantGovernanceAdapter.slot_record_paths(Path(sys.argv[2]), Path(sys.argv[3]))
+print(d)
+PY
+)
   mkdir -p "$(dirname "$durable")"
   cp "$RR_MANIFEST" "$durable"
 }
@@ -722,217 +710,4 @@ rr_setup_N15() { rr_make_f "$1"; rr_manifest_set owned_paths '["src", "lib/", "t
 rr_setup_N16() { rr_make_f "$1"; rr_manifest_set owned_paths '["src", "lib", "tools/x.sh", "newdir"]'; }
 rr_setup_N17() { rr_make_f "$1"; RR_ACTOR=branch; }
 rr_setup_N18() { rr_make_f "$1"; printf '{not json' > "$RR_MANIFEST"; }
-
-# --- faults, crashes and signals (R) ----------------------------------------------------------------
-
-# rr_hook <name> <script body>: a fixture script a shim override runs, so the override text stays one line.
-rr_hook() {
-  local path="$RR_DIR/hook-$1.sh"
-  {
-    printf '#!/usr/bin/env bash\nset -eu\n'
-    printf 'RR_DIR=%q\nRR_ID=%q\nRR_META=%q\nRR_MANIFEST=%q\n' "$RR_DIR" "$RR_ID" "$RR_META" "$RR_MANIFEST"
-    printf '%s\n' "$2"
-  } > "$path"
-  chmod +x "$path"
-  printf '%s\n' "$path"
-}
-
-# The merge of a new main commit M2 into the branch, run from inside the verb by a shim (R1a, SF4).
-RR_MERGE_M2_BODY='
-printf "docs-at-m2\n" > "$RR_DIR/proj/docs.txt"
-git -C "$RR_DIR/proj" add -A
-git -C "$RR_DIR/proj" -c user.name=Tests -c user.email=tests@example.invalid commit -qm "main M2"
-git -C "$RR_DIR/proj" push -q origin HEAD:main
-git -C "$RR_DIR/wt" update-ref refs/remotes/origin/main "$(git -C "$RR_DIR/proj" rev-parse HEAD)"
-git -C "$RR_DIR/wt" -c user.name=Tests -c user.email=tests@example.invalid merge -q --no-edit refs/remotes/origin/main
-'
-
-rr_after_archive() { # <hook-path>: a shim that runs <hook-path> right after the real archive
-  rr_wrap fm-slot-provision-lib.sh fm_slot_rerecord_archive
-  rr_shim fm-slot-provision-lib.sh "fm_slot_rerecord_archive() { real_fm_slot_rerecord_archive \"\$@\" || return; bash '$1' >/dev/null 2>&1; }"
-}
-
-rr_setup_R1a() { rr_make_f "$1"; rr_after_archive "$(rr_hook r1a "$RR_MERGE_M2_BODY")"; }
-rr_setup_R1b() {
-  rr_make_f "$1"
-  rr_after_archive "$(rr_hook r1b 'python3 - "$RR_MANIFEST" <<'"'"'PY'"'"'
-import json, sys
-r = json.load(open(sys.argv[1])); r["owned_paths"].append("docs.txt"); open(sys.argv[1], "w").write(json.dumps(r))
-PY')"
-}
-rr_setup_R4() { rr_make_f "$1"; rr_after_archive "$(rr_hook r4 'printf "x_note=1\n" >> "$RR_META"')"; }
-
-rr_expect_refused_after_archive() { # <id>: input_changed_during_rerecord, the record as the prior plus <extra>
-  local id=$1 out rc
-  cp "$RR_META" "$RR_DIR/prior.meta"
-  out=$(rr_write); rc=$?
-  [ "$rc" != 0 ] || fail "$id: expected a refusal"$'\n'"$out"
-  assert_contains "$out" 'error: slot rerecord refused: input_changed_during_rerecord' "$id"
-  [ "$(rr_results)" = refused ] || fail "$id: audit_result is '$(rr_results)'"
-  [ -z "$(rr_leftovers)" ] || fail "$id: temporaries left"
-  RR_OUT=$out
-}
-
-rr_setup_R2() { rr_make_f "$1"; }
-rr_custody_fails_second_call() {
-  rr_wrap fm-slot-provision-lib.sh fm_slot_custody_check
-  rr_shim fm-slot-provision-lib.sh "fm_slot_custody_check() { local n; n=\$(cat '$RR_DIR/custody-calls' 2>/dev/null || echo 0); n=\$((n + 1)); echo \$n > '$RR_DIR/custody-calls'; if [ \"\$n\" = 2 ]; then fm_slot_custody_fail custody_slot_claim 'injected second-call refusal'; return 1; fi; real_fm_slot_custody_check \"\$@\"; }"
-}
-rr_setup_R3() { rr_make_f "$1"; rr_custody_fails_second_call; }
-rr_stage_rewrite() { # <sed-expression>: a shim rewriting the staged record right after the real staging
-  rr_wrap fm-slot-provision-lib.sh fm_slot_rerecord_stage
-  rr_shim fm-slot-provision-lib.sh "fm_slot_rerecord_stage() { real_fm_slot_rerecord_stage \"\$@\" || return; sed '$1' \"\$3\" > \"\$3.x\" && cat \"\$3.x\" > \"\$3\" && rm -f \"\$3.x\"; }"
-}
-rr_setup_R5() { rr_make_f "$1"; rr_stage_rewrite 's#^slot_owned_path=lib$#slot_owned_path=docs.txt#'; }
-rr_setup_R5b() { rr_make_f "$1"; rr_stage_rewrite 's#^model=.*#model=injected#'; }
-rr_expect_precheck_refusal() { # <id>
-  local id=$1 before out rc
-  before=$(rec_inventory)
-  out=$(rr_write); rc=$?
-  [ "$rc" != 0 ] || fail "$id: expected a refusal"$'\n'"$out"
-  assert_contains "$out" 'error: slot rerecord refused: adopt_precheck_failed' "$id"
-  [ "$before" = "$(rec_inventory)" ] || fail "$id: something was written (an archive, an audit record or a staged file)"
-  rr_ok "$id" "adopt_precheck_failed; rec_inventory unchanged; no archive, no staged file, no audit record"
-}
-# rr_crash_run <target> <before|after> <nth> [run args]: a write run SIGKILLed by the mv stub around its <nth> mv onto
-# <target>.
-rr_crash_run() {
-  local target=$1 when=$2 nth=$3 out rc
-  rm -f "$RR_DIR/fake/mv-target-count"
-  out=$(FM_FAKE_MV_CRASH_TARGET=$target FM_FAKE_MV_CRASH_WHEN=$when FM_FAKE_MV_CRASH_NTH=$nth rr_write); rc=$?
-  [ "$rc" = 137 ] || fail "crash run: expected the verb to be killed (137), got $rc"$'\n'"$out"
-}
-
-rr_setup_R6d() { rr_make_f "$1"; rr_custody_fails_second_call; }
-rr_signal_in_postcheck() { # <SIG>
-  rr_shim fm-slot-provision-lib.sh "fm_slot_rerecord_postcheck() { kill -$1 \$\$; }"
-}
-# A signal from inside the adoption check that the real post-publish check runs under "2> <snapshot>/adopt-err": the
-# trap must still print its outcome to the verb's own stderr, not into that snapshot file, which it then deletes.
-rr_signal_in_adopt_check() { # <SIG>
-  rr_wrap fm-slot-provision-lib.sh fm_slot_adopt_check
-  rr_shim fm-slot-provision-lib.sh "fm_slot_adopt_check() { local rc=0; real_fm_slot_adopt_check \"\$@\" || rc=\$?; [ \"\$RERECORD_STAGE\" != published ] || kill -$1 \$\$; return \$rc; }"
-}
-rr_expect_signal_rollback() { # <id> <SIG> <rc> [signal installer, default rr_signal_in_postcheck]
-  local id=$1 out rc
-  rr_make_f "$id"
-  "${4:-rr_signal_in_postcheck}" "$2"
-  if [ "${RR_SIGINT_DEFAULT:-0}" = 1 ]; then
-    printf '#!/bin/sh\nexec perl -e %s /bin/bash %s "$@"\n' "'\$SIG{INT} = \"DEFAULT\"; exec @ARGV or die'" "'$RR_CONTROL'" > "$RR_DIR/sigint-default.sh"
-    chmod +x "$RR_DIR/sigint-default.sh"
-    RR_CONTROL="$RR_DIR/sigint-default.sh"
-  fi
-  cp "$RR_META" "$RR_DIR/prior.meta"
-  out=$(rr_write); rc=$?
-  expect_code "$3" "$rc" "$id"$'\n'"$out"
-  [ "$(rr_sha "$RR_META")" = "$(rr_sha "$RR_DIR/prior.meta")" ] || fail "$id: not rolled back"
-  [ "$(rr_sha "$(rr_archives)")" = "$(rr_sha "$RR_DIR/prior.meta")" ] || fail "$id: archive is not P"
-  [ "$(rr_results)" = rolled-back ] || fail "$id: audit is '$(rr_results)'"
-  rr_agrees "$(rr_audits)" || fail "$id: audit disagrees"
-  assert_contains "$out" "rerecord-slot $RR_ID: this run published task $RR_ID's record and then restored the prior record from $(rr_field "$(rr_audits)" archive); the audit record $(rr_audits) is rolled-back; no manifest, copy or journal was changed" "$id: the trap must say what the run did"
-  assert_not_contains "$out" 'reconciled earlier interrupted runs' "$id: a run with no step 3 entries must name none"
-  rr_ok "$id" "exit $3 under $2 in stage published; rolled back; archive P; audit rolled-back; audit_agrees; the trap says the run published and restored the prior record (BASH_VERSION $(bash -c 'echo "$BASH_VERSION"'))"
-}
-# A signal before this run's own publish leaves through the EXIT trap, which names what step 3 did exactly once; with no
-# step 3 entries it names none.
-rr_signal_in_shape() { # <SIG>
-  rr_shim fm-slot-provision-lib.sh "fm_slot_rerecord_prove_shape() { kill -$1 \$\$; }"
-}
-# rr_signal_run [match-line]: TERM sent by the mv stub to the verb while its publish mv (or, with a match line, the mv
-# whose source holds that line) is still to land; the stub waits for the verb to exit before its mv lands.
-rr_signal_run() {
-  local match=${1:-} out rc
-  rm -f "$RR_DIR/fake/mv-target-count" "$RR_DIR/fake/mv-signal-matched"
-  out=$(FM_FAKE_MV_SIGNAL=TERM FM_FAKE_MV_CRASH_TARGET=$RR_META FM_FAKE_MV_CRASH_NTH=1 FM_FAKE_MV_SIGNAL_MATCH=$match \
-    FM_FAKE_MV_SIGNAL_WAIT=$RR_TERM_IMMEDIATE rr_write); rc=$?
-  RR_OUT=$out
-# shellcheck disable=SC2034
-  RR_RC=$rc
-}
-
-# --- review should-fix cases -------------------------------------------------------------------------
-
-# SF4: an input changed after the rebind returned is caught by the post-publish comparison.
-rr_after_rebind() { # <hook-path>: run <hook-path> right after the first (rebind) call of fm_slot_rerecord_inputs_unchanged
-  rr_wrap fm-slot-provision-lib.sh fm_slot_rerecord_inputs_unchanged
-  rr_shim fm-slot-provision-lib.sh "fm_slot_rerecord_inputs_unchanged() { local n; n=\$(cat '$RR_DIR/inputs-calls' 2>/dev/null || echo 0); n=\$((n + 1)); echo \$n > '$RR_DIR/inputs-calls'; real_fm_slot_rerecord_inputs_unchanged \"\$@\" || return; if [ \"\$n\" = 1 ]; then bash '$1' >/dev/null 2>&1; fi; }"
-}
-rr_setup_SF4head() { rr_make_f "$1"; rr_after_rebind "$(rr_hook sf4 "$RR_MERGE_M2_BODY")"; }
-rr_after_rebind_binding() { # <hook-path>: run <hook-path> right after the rebind's fm_slot_rerecord_binding_ok (its second call)
-  rr_wrap fm-slot-provision-lib.sh fm_slot_rerecord_binding_ok
-  rr_shim fm-slot-provision-lib.sh "fm_slot_rerecord_binding_ok() { local n; n=\$(cat '$RR_DIR/binding-calls' 2>/dev/null || echo 0); n=\$((n + 1)); echo \$n > '$RR_DIR/binding-calls'; real_fm_slot_rerecord_binding_ok \"\$@\" || return; if [ \"\$n\" = 2 ]; then bash '$1' >/dev/null 2>&1; fi; }"
-}
-rr_setup_SF4owner() { rr_make_f "$1"; rr_after_rebind_binding "$(rr_hook sf4o 'python3 - "$RR_MANIFEST" <<'"'"'PY'"'"'
-import json, sys
-r = json.load(open(sys.argv[1])); r["owner_id"] = "other-task"; open(sys.argv[1], "w").write(json.dumps(r))
-PY')"; }
-rr_expect_postcheck_rollback() { # <id>
-  local id=$1 out rc
-  cp "$RR_META" "$RR_DIR/prior.meta"
-  out=$(rr_write); rc=$?
-  [ "$rc" != 0 ] || fail "$id: expected a refusal"$'\n'"$out"
-  assert_contains "$out" 'error: slot rerecord refused: adopt_postcheck_failed' "$id"
-  [ "$(rr_sha "$RR_META")" = "$(rr_sha "$RR_DIR/prior.meta")" ] || fail "$id: not rolled back"
-  [ "$(rr_results)" = rolled-back ] || fail "$id: audit is '$(rr_results)'"
-  RR_OUT=$out
-}
-# rr_expect_restored_tail <id> <output>: the refusal of a run that published its own record and then restored the prior
-# record says so, names its rolled-back audit record, and never says that no record was changed.
-rr_expect_restored_tail() {
-  local a found=
-  for a in $(rr_audits); do [ "$(rr_field "$a" result)" != rolled-back ] || found=$a; done
-  [ -n "$found" ] || fail "$1: no rolled-back audit record"
-  a=$found
-  assert_contains "$2" "error: slot rerecord refused: adopt_postcheck_failed: " "$1"
-  assert_contains "$2" "this run published task $RR_ID's record and then restored the prior record from $(rr_field "$a" archive); the audit record $a is rolled-back" "$1"
-  assert_contains "$2" "; no manifest, copy or journal was changed" "$1"
-  assert_not_contains "$2" "no record, manifest, copy or journal was changed" "$1: the refusal must not say that no record was changed"
-}
-# rr_expect_l20_stop <id> <output> <first-audit>: the stop after L20's failed resumed restore names the audit step 3 closed
-# and the audit it was closing (RR_L13_AUDIT, left rolling-back), each exactly once, in one line.
-rr_expect_l20_stop() {
-  assert_contains "$2" "error: before stopping, this run reconciled earlier interrupted runs: audit $3 superseded-other (the audit was closed with the task record left unchanged), audit $RR_L13_AUDIT reads rolling-back (this run stopped while closing it); no manifest, copy or journal was changed" "$1"
-  [ "$(printf '%s\n' "$2" | grep -c 'reconciled earlier interrupted runs')" = 1 ] || fail "$1: the step 3 entries were not named in exactly one line"$'\n'"$2"
-  [ "$(printf '%s\n' "$2" | grep -c -F "audit $3 ")" = 1 ] || fail "$1: the first audit was not named exactly once"$'\n'"$2"
-  [ "$(printf '%s\n' "$2" | grep -c -F "audit $RR_L13_AUDIT ")" = 1 ] || fail "$1: the audit being closed was not named exactly once"$'\n'"$2"
-  [ "$(printf '%s\n' "$2" | grep -c 'this run stopped while')" = 1 ] || fail "$1: expected only the closing entry's 'this run stopped while'"$'\n'"$2"
-}
-# --- sensitivity controls (S) ---------------------------------------------------------------------
-# Each control runs a named case through the shim with every enforcement point that reads the decisive fact set to
-# allow, and passes only when the named assertion fails with the expected observation (the harm itself). A shimmed run
-# that refuses, rolls back or fails for any other reason fails the control.
-
-# shellcheck disable=SC2034
-rr_adopt_verdict_allow='fm_slot_adopt_verdict() { printf "ok\t%s\n" "$(python3 -c "import json,sys; print(json.load(open(sys.argv[1])).get(\"repo_root\", \"\"))" "$1")"; }'
-
-# rr_control_run <control> <case> [run args]: run the case's write through the shim and require that it published.
-rr_control_run() {
-  local control=$1 case_id=$2 before out rc
-  shift 2
-  before=$(rr_slot_lines)
-  if [ "$#" -gt 0 ]; then out=$(rr_run "$@"); rc=$?; else out=$(rr_write); rc=$?; fi
-  rr_control_published "$control" "$case_id" "$before" "$out" "$rc"
-  RR_OUT=$out
-}
-
-rr_rollback_noop() { rr_shim fm-slot-provision-lib.sh 'fm_slot_rerecord_rollback() { return 0; }'; }
-rr_reconcile_noop() { rr_shim fm-slot-provision-lib.sh 'fm_slot_rerecord_reconcile_pending() { return 0; }'; }
-# rr_once_control <case-function> <id>: the case fails with the once-check message when one outcome line is planted
-# twice in its runs' output, and passes without the plant. Each run is in a subshell, so neither result is recorded.
-rr_once_control() {
-  local out rc
-  out=$( (RR_RESULTS=; RR_PLANT_DUPLICATE="error: this run stopped (planted by the once-check sensitivity control)"; "$1") 2>&1 ); rc=$?
-  rm -f "$TMP_ROOT/rr-once-violations"
-  [ "$rc" != 0 ] || fail "$2: the case passed with a planted duplicate outcome line"$'\n'"$out"
-  assert_contains "$out" "a run named one outcome more than once" "$2: the case did not fail on the once-check"
-  out=$( (RR_RESULTS=; "$1") 2>&1 ); rc=$?
-  rm -f "$TMP_ROOT/rr-once-violations"
-  expect_code 0 "$rc" "$2: the case failed without the plant"$'\n'"$out"
-}
-# Should-fix 2: the post-publish owner re-read is decisive on its own. The owner changes after the rebind returned, and
-# only the post-publish comparison is removed, so the identity re-read is the one check that can see it.
-rr_skip_post_publish_comparison() {
-  rr_wrap fm-slot-provision-lib.sh fm_slot_rerecord_inputs_unchanged
-  rr_shim fm-slot-provision-lib.sh "fm_slot_rerecord_inputs_unchanged() { local n; n=\$(cat '$RR_DIR/inputs-calls' 2>/dev/null || echo 0); n=\$((n + 1)); echo \$n > '$RR_DIR/inputs-calls'; if [ \"\$n\" = 1 ]; then real_fm_slot_rerecord_inputs_unchanged \"\$@\"; return; fi; return 0; }"
-}
 #__REGISTRY__

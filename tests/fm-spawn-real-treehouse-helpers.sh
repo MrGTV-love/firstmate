@@ -305,7 +305,7 @@ make_conflicting_state_clean() {
 }
 
 # R4-1 / R4-5 mechanism A: no row of a state file is read as a classification (passed over OR claimed) unless the WHOLE file
-# passes the strict proof (bin/fm-task-copy-lib.sh fm_task_copy_pool_state_strict), which reads it exactly as written.
+# passes the strict proof (bin/fm_copy_custody.py parse_treehouse_state_strict), which reads it exactly as written.
 #
 # state_case_text <base-state-file> <spec>: the base state's text with one change, written as raw text so a number keeps its
 # literal form and a key can appear twice (a JSON tool would normalize both away). <spec> is one of
@@ -379,7 +379,7 @@ PY
 
 # strict_verdict <state-file>: valid or refused, from the strict proof itself.
 strict_verdict() {
-  if (. "$ROOT/bin/fm-task-copy-lib.sh"; fm_task_copy_pool_state_strict "$1") >/dev/null 2>&1; then echo valid; else echo refused; fi
+  if python3 -I "$ROOT/bin/fm_copy_custody.py" validate-pool-state --state-file "$1" >/dev/null 2>&1; then echo valid; else echo refused; fi
 }
 
 # cli_verdict <state-file> <base-file>: kept or corrupt, from the real treehouse CLI, which reads the state in the case's

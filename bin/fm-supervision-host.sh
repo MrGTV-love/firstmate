@@ -969,6 +969,16 @@ handle_wake() {  # <reason-lines>
     [ "$rc" -ne 3 ] || HANDLE_WHY="the dialog mirror could not be read"
     return 1
   fi
+  case "$first" in
+    heartbeat*)
+      {
+        printf '\n'
+        python3 -I "$SCRIPT_DIR/fm_copy_custody.py" classify-pool \
+          --home "$FM_HOME" --state-dir "$STATE" --config-dir "$CONFIG" \
+          --format heartbeat 2>/dev/null || true
+      } >> "$WAKE_FILE"
+      ;;
+  esac
   [ -z "$readback" ] || rm -f "$readback"
   rm -f "$mirror"
   if turn_crosses_boundary; then

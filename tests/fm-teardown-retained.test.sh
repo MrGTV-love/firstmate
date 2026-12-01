@@ -265,15 +265,17 @@ test_git_protection_is_read_from_the_copy_state() {
     git -C "$base/deinitialized" submodule -q update --init
     git -C "$base/deinitialized" submodule -q deinit -f sub
   ) > "$base/setup.out" 2>&1 || fail "git-protects: fixture setup failed: $(cat "$base/setup.out")"
-  cat > "$base/harness.sh" <<'SH'
-set -u
-. "$FM_HARNESS_LIB"
-for name in clean uninitialized untracked initialized deinitialized missing; do
-  if teardown_copy_git_protects "$FM_HARNESS_BASE/$name"; then echo "$name=protected"; else echo "$name=removable"; fi
-done
-SH
-  out=$(FM_HARNESS_LIB="$ROOT/bin/fm-teardown-nested-lib.sh" FM_HARNESS_BASE=$base bash "$base/harness.sh" 2>&1) \
-    || fail "git-protects: the library could not be run: $out"
+  out=$(FM_HARNESS_BASE=$base PYTHONPATH="$ROOT/bin" python3 - <<'PY' 2>&1
+import os
+from pathlib import Path
+import fm_copy_custody as cc
+
+base = Path(os.environ["FM_HARNESS_BASE"])
+for name in ("clean", "uninitialized", "untracked", "initialized", "deinitialized", "missing"):
+    verdict = "protected" if cc.git_copy_protects(base / name) else "removable"
+    print(f"{name}={verdict}")
+PY
+) || fail "git-protects: the custody helper failed: $out"
   assert_equals 'clean=removable
 uninitialized=removable
 untracked=protected

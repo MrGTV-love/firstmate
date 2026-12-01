@@ -6,6 +6,8 @@ for tool in herdr jq python3 lsof tasks-axi; do
 done
 # shellcheck source=tests/herdr-test-safety.sh
 . "$ROOT/tests/herdr-test-safety.sh"
+# shellcheck source=bin/fm-wake-lib.sh
+. "$ROOT/bin/fm-wake-lib.sh"
 herdr_forget_inherited_pane
 HERDR_LAB_HELPER=${HERDR_LAB_HELPER:-$ROOT/bin/fm-herdr-lab.sh}
 LAB_HOME_HELPER=${LAB_HOME_HELPER:-$ROOT/bin/fm-lab-home.sh}
@@ -60,12 +62,7 @@ for lane in $LANES; do
   printf 'fixture\n' > "$TEST_DIR/project-$lane/README.md"
   git -C "$TEST_DIR/project-$lane" add README.md
   git -C "$TEST_DIR/project-$lane" -c user.name=Tests -c user.email=tests@example.invalid commit -qm fixture
-  if [ "$lane" = forced-child ]; then
-    git -C "$TEST_DIR/project-$lane" worktree add --quiet --detach "$TEST_DIR/copy-$lane" HEAD
-  else
-    git clone -q "$TEST_DIR/project-$lane" "$TEST_DIR/copy-$lane"
-    git -C "$TEST_DIR/copy-$lane" remote remove origin
-  fi
+  git -C "$TEST_DIR/project-$lane" worktree add --quiet --detach "$TEST_DIR/copy-$lane" HEAD
 done
 printf 'bravo\n' > "$TEST_DIR/home-bravo/.fm-secondmate-home"
 mkdir "$TEST_DIR/fakebin" "$TEST_DIR/launcher"
@@ -96,16 +93,27 @@ for arg in "$@"; do
   case "$arg" in --session*) exit 1 ;; esac
   treehouse_command='(^|[[:space:];/])treehouse([[:space:];]|$)'
   if [[ "$arg" =~ $treehouse_command ]]; then
-    # Recognize only the exact submitted/literal allocation forms. A miss
+    exit 1
+  fi
+  if [[ "$arg" == cd\ * ]]; then
+    # Recognize only the exact submitted/literal worktree-entry forms. A miss
     # refuses before any real command reaches a pane or the shared allocator.
-    [ "$#" = 4 ] && [ "$1" = pane ] && { [ "$2" = run ] || [ "$2" = send-text ]; } && [ "$4" = 'treehouse get' ] || exit 1
+    [ "$#" = 4 ] && [ "$1" = pane ] && { [ "$2" = run ] || [ "$2" = send-text ]; } || exit 1
+    cd_target=${4#cd -- }
+    case "$cd_target" in
+      \'*\') cd_target=${cd_target#\'}; cd_target=${cd_target%\'} ;;
+    esac
+    case "$4:$cd_target" in
+      'cd -- '*:"$TEST_DIR"/copy-*) lane=${cd_target#"$TEST_DIR"/copy-} ;;
+      *) exit 1 ;;
+    esac
     cwd=$(PATH="$HERDR_ORIGINAL_PATH" "$HERDR_LAB_HELPER" run "$HERDR_LAB_SESSION" pane get "$3" | jq -r '.result.pane.foreground_cwd')
     case "$cwd" in
-      "$TEST_DIR"/project-*) lane=${cwd#"$TEST_DIR"/project-} ;;
+      "$TEST_DIR"/project-"$lane"|"$TEST_DIR"/copy-"$lane") ;;
       *) exit 1 ;;
     esac
     case " $LANES " in *" $lane "*) ;; *) exit 1 ;; esac
-    [ -d "$TEST_DIR/copy-$lane/.git" ] || exit 1
+    [ -e "$TEST_DIR/copy-$lane/.git" ] || exit 1
     touch "$TEST_DIR/$lane-at-allocation"
     if [ -e "$TEST_DIR/hold-$lane" ]; then
       for ((i=0; i<600; i++)); do
@@ -115,8 +123,8 @@ for arg in "$@"; do
       [ -e "$TEST_DIR/release-$lane" ] || exit 1
     fi
     [ ! -e "$TEST_DIR/fail-$lane" ] || exit 1
-    # The real `treehouse get` is a native program that opens a child shell in the copy, so the idle proof can tell the
-    # shell this spawn opened from any other process there. The pane runs a renamed copy of bash that does the same.
+    # Open a child shell in the copy so the idle proof and assert_agent_worktree
+    # observe a live shell process running inside the copy.
     printf -v command '%q %q' "$TEST_DIR/launcher/get" "$TEST_DIR/copy-$lane"
     set -- pane "$2" "$3" "$command"
     break
@@ -140,6 +148,30 @@ set -euo pipefail
 # generated copies are plain folders, so the folder named here (empty) holds
 # none of them and a fresh spawn may use one as an ordinary copy.
 [ "$*" != pool-dir ] || { printf '%s\n' "$TEST_DIR/treehouse-pool"; exit 0; }
+if [ "${1:-}" = get ]; then
+  lease=0 json=0 holder=''
+  shift
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --lease) lease=1; shift ;;
+      --lease-holder) [ "$#" -ge 2 ] || exit 1; holder=$2; shift 2 ;;
+      --json) json=1; shift ;;
+      --base) [ "$#" -ge 2 ] || exit 1; shift 2 ;;
+      --no-fetch) shift ;;
+      *) exit 1 ;;
+    esac
+  done
+  [ "$lease" = 1 ] && [ "$json" = 1 ] && [ -n "$holder" ] || exit 1
+  cwd_p=$(pwd -P)
+  case "$cwd_p" in
+    "$TEST_DIR"/project-*) lane=${cwd_p#"$TEST_DIR"/project-} ;;
+    *) exit 1 ;;
+  esac
+  case " $LANES " in *" $lane "*) ;; *) exit 1 ;; esac
+  [ -e "$TEST_DIR/copy-$lane/.git" ] || exit 1
+  printf '{"path":"%s","lease_holder":"%s","lease_id":"fake-%s"}\n' "$TEST_DIR/copy-$lane" "$holder" "$lane"
+  exit 0
+fi
 # Accept only an exact generated-copy return from its generated project. Any
 # other form refuses; nothing here reaches the shared allocator.
 [ "$#" = 3 ] && [ "$1" = return ] && [ "$2" = --force ] || exit 1
@@ -222,7 +254,7 @@ export REAL_LSOF
 cat > "$TEST_DIR/fakebin/lsof" <<'WRAPPER'
 #!/usr/bin/env bash
 set -euo pipefail
-# The spawn's idle proof lists every process's working directory (bin/fm-slot-provision-lib.sh holders): a read-only
+# The spawn's idle proof lists every process's working directory (bin/fm_copy_custody.py): a read-only
 # listing, passed to the real lsof as is.
 [ "$*" != '-n -P -w -d cwd -F pcn' ] || exec "$REAL_LSOF" "$@"
 [ "$*" = '-a -d cwd -Fpn' ] || exit 1
@@ -262,17 +294,19 @@ chmod +x "$TEST_DIR/probe"
 FM_HOME="$TEST_DIR/home-primary"
 # shellcheck source=/dev/null
 . "$ROOT/bin/backends/herdr.sh"
-HERDR_LAB_HELPER="$TEST_DIR/probe" fm_backend_herdr_send_text_line "$HERDR_LAB_SESSION:primary" 'treehouse get'
-HERDR_LAB_HELPER="$TEST_DIR/probe" fm_backend_herdr_send_literal "$HERDR_LAB_SESSION:bravo" 'treehouse get'
+HERDR_LAB_HELPER="$TEST_DIR/probe" fm_backend_herdr_send_text_line "$HERDR_LAB_SESSION:primary" "cd -- '$TEST_DIR/copy-primary'"
+HERDR_LAB_HELPER="$TEST_DIR/probe" fm_backend_herdr_send_literal "$HERDR_LAB_SESSION:bravo" "cd -- $TEST_DIR/copy-bravo"
 for form in run send-text send send-keys; do
-  if HERDR_LAB_HELPER="$TEST_DIR/probe" herdr pane "$form" primary 'treehouse  get' --session "$HERDR_LAB_SESSION"; then fail "unmatched allocation form was forwarded"; fi
+  if HERDR_LAB_HELPER="$TEST_DIR/probe" herdr pane "$form" primary "cd  -- $TEST_DIR/copy-primary" --session "$HERDR_LAB_SESSION"; then fail "unmatched worktree-entry form was forwarded"; fi
 done
-if HERDR_LAB_HELPER="$TEST_DIR/probe" herdr pane run foreign 'treehouse get' --session "$HERDR_LAB_SESSION"; then fail "foreign cwd was accepted"; fi
-grep -F "pane run primary $TEST_DIR/launcher/get $TEST_DIR/copy-primary" "$TEST_DIR/probe-calls" >/dev/null || fail "submitted allocation was not intercepted"
-grep -F "pane send-text bravo $TEST_DIR/launcher/get $TEST_DIR/copy-bravo" "$TEST_DIR/probe-calls" >/dev/null || fail "literal allocation was not intercepted"
-if grep -E '(^|[[:space:];/])treehouse([[:space:];]|$)' "$TEST_DIR/probe-calls" >/dev/null; then fail "unmatched Treehouse command reached probe"; fi
+if HERDR_LAB_HELPER="$TEST_DIR/probe" herdr pane run foreign "cd -- $TEST_DIR/copy-primary" --session "$HERDR_LAB_SESSION"; then fail "foreign cwd was accepted"; fi
+if HERDR_LAB_HELPER="$TEST_DIR/probe" herdr pane run primary 'treehouse get' --session "$HERDR_LAB_SESSION"; then fail "legacy pane treehouse get was forwarded"; fi
+grep -F "pane run primary $TEST_DIR/launcher/get $TEST_DIR/copy-primary" "$TEST_DIR/probe-calls" >/dev/null || fail "submitted worktree-entry was not intercepted"
+grep -F "pane send-text bravo $TEST_DIR/launcher/get $TEST_DIR/copy-bravo" "$TEST_DIR/probe-calls" >/dev/null || fail "literal worktree-entry was not intercepted"
+if grep -E '(^|[[:space:];/])(treehouse([[:space:];]|$)|cd -- )' "$TEST_DIR/probe-calls" >/dev/null; then fail "unmatched command reached probe"; fi
 [ "$(command -v treehouse)" = "$TEST_DIR/fakebin/treehouse" ] || fail "generated return interception is not first on PATH"
 [ "$(PATH="$TEST_DIR/teardownbin:$PATH" command -v no-mistakes)" = "$TEST_DIR/teardownbin/no-mistakes" ] || fail "teardown run-query stub is not first on PATH"
+(cd "$TEST_DIR/project-fresh" && treehouse get --lease --lease-holder fixture:probe --json) | grep -F "$TEST_DIR/copy-fresh" >/dev/null || fail "exact programmatic get --lease was refused"
 (cd "$TEST_DIR/project-primary" && treehouse return --force "$TEST_DIR/copy-primary") || fail "exact generated-copy return was refused"
 if (cd "$TEST_DIR/project-primary" && treehouse get); then fail "unmatched Treehouse allocation was accepted"; fi
 if (cd "$TEST_DIR/project-primary" && treehouse return "$TEST_DIR/copy-primary"); then fail "unforced return was accepted"; fi
@@ -326,34 +360,45 @@ fixture_process "$TEST_DIR/offline-owned"
 OFFLINE_OWNED_PID=$FIXTURE_PID
 fixture_process "$TEST_DIR/offline-unrelated"
 UNRELATED_PID=$FIXTURE_PID
-python3 - "$ROOT/bin/fm-teardown.sh" "$ROOT/bin/fm-teardown-nested-lib.sh" "$TEST_DIR/runtime-cleanup.sh" <<'PY'
-import pathlib, sys
-source = pathlib.Path(sys.argv[1]).read_text()
-start = source.index("pids_with_cwd_under() {")
-end = source.index("\n}\n", source.index("reap_task_worktree_processes() {", start)) + 3
-nested = pathlib.Path(sys.argv[2]).read_text()
-decoder = nested.index("fm_lsof_name_to() {")
-decoder_end = nested.index("\n}\n", decoder) + 3
-pathlib.Path(sys.argv[3]).write_text(nested[decoder:decoder_end] + source[start:end])
+python3 -I - "$ROOT/bin" "$TEST_DIR/offline-owned" "$TEST_DIR/home-primary/state" "$TEST_DIR/project-primary" "$TEST_DIR/home-primary" "$OFFLINE_OWNED_PID" <<'PY' >"$TEST_DIR/offline.out" 2>"$TEST_DIR/offline.err" || fail "offline executable inventory/reaper failed: $(cat "$TEST_DIR/offline.err")"
+import os, sys
+from pathlib import Path
+
+bin_dir, owned_root_s, state_dir_s, project_s, home_s, expected_pid_s = sys.argv[1:7]
+sys.path.insert(0, bin_dir)
+import fm_copy_custody as cc
+
+root = Path(owned_root_s)
+anchor = cc.EndpointAnchor(state="proven", shell_pid=os.getppid(), birth_identity=None, note="test parent shell")
+owned, foreign = cc.prove_worktree_processes(
+    [root],
+    anchor,
+    task_id="offline-owned",
+    project=Path(project_s),
+    home=Path(home_s),
+    state_dir=Path(state_dir_s),
+)
+assert not foreign, f"unexpected foreign processes: {foreign}"
+assert [str(p.pid) for p in owned] == [expected_pid_s], f"offline inventory did not isolate owned pid: {owned}"
+reaped = cc.reap_worktree_processes(
+    [root],
+    anchor,
+    task_id="offline-owned",
+    state_dir=Path(state_dir_s),
+    project=Path(project_s),
+    home=Path(home_s),
+)
+assert [str(x) for x in reaped] == [expected_pid_s], f"offline reaper did not reap owned pid: {reaped}"
+owned_after, foreign_after = cc.prove_worktree_processes(
+    [root],
+    anchor,
+    task_id="offline-owned",
+    project=Path(project_s),
+    home=Path(home_s),
+    state_dir=Path(state_dir_s),
+)
+assert not owned_after and not foreign_after, f"offline owned process survived reaping: {owned_after} {foreign_after}"
 PY
-. "$ROOT/bin/fm-nm-run-lib.sh"
-. "$ROOT/bin/fm-backlog-transition-lib.sh"
-STATE="$TEST_DIR/home-primary/state"
-. "$ROOT/bin/fm-wake-lib.sh"
-(
-  export PROJ="$TEST_DIR/project-primary" STATE="$TEST_DIR/home-primary/state"
-  # shellcheck source=/dev/null
-  . "$TEST_DIR/runtime-cleanup.sh"
-  # The task pane's shell, the anchor of the reaper's ownership proof, is this
-  # test's shell: the generated processes are its children.
-  # shellcheck disable=SC2329 # Called by the sourced reaper's ownership proof.
-  task_endpoint_shell_pid() { printf 'proven %s\n' "$$"; }
-  task_pids_under_roots "$TEST_DIR/offline-owned" || fail "offline owned inventory failed"
-  [ "$TASK_PIDS" = "$OFFLINE_OWNED_PID" ] || fail "offline inventory did not isolate the owned process: $TASK_PIDS"
-  ID=offline-owned BACKEND=herdr reap_task_worktree_processes worktree "$TEST_DIR/offline-owned" || fail "offline owned reaper failed"
-  task_pids_under_roots "$TEST_DIR/offline-owned" || fail "offline post-reap inventory failed"
-  [ -z "$TASK_PIDS" ] || fail "offline owned process survived reaping"
-) >"$TEST_DIR/offline.out" 2>"$TEST_DIR/offline.err" || fail "offline executable inventory/reaper failed: $(cat "$TEST_DIR/offline.err")"
 wait "$OFFLINE_OWNED_PID" 2>/dev/null || true
 kill -0 "$UNRELATED_PID" || fail "offline reaper touched the unrelated process"
 echo 'ok - offline executable inventory and reaper remove only generated owned processes before Herdr provisioning'
@@ -843,7 +888,7 @@ for phase in conclude reap; do
   cmp -s "$TEST_DIR/$lane-backlog.before" "$TEST_DIR/home-primary/data/backlog.md" || fail "$phase startup applied a refused backlog transition"
   [ "$(fm_backend_herdr_pane_presence_state "$HERDR_LAB_SESSION" "$pane")" = present ] || fail "$phase wrong-identity startup lost the reconcilable endpoint"
   cmp -s "$TEST_DIR/$lane-before.journal" "$journal" || fail "$phase wrong-identity startup changed journal custody"
-  [ -d "$TEST_DIR/copy-$lane/.git" ] && [ "$(git -C "$TEST_DIR/copy-$lane" rev-parse HEAD)" = "$copy_head" ] || fail "$phase wrong-identity startup lost the isolated copy"
+  [ -e "$TEST_DIR/copy-$lane/.git" ] && [ "$(git -C "$TEST_DIR/copy-$lane" rev-parse HEAD)" = "$copy_head" ] || fail "$phase wrong-identity startup lost the isolated copy"
   if grep -Fx "$lane" "$TEST_DIR/returns" >/dev/null; then fail "$phase wrong-identity startup returned the isolated copy"; fi
   assert_siblings
   cp "$TEST_DIR/$lane-before.meta" "$meta"
@@ -871,7 +916,7 @@ for phase in conclude reap; do
   cmp -s "$TEST_DIR/$lane-backlog.before" "$TEST_DIR/home-primary/data/backlog.md" || fail "$phase startup applied a replaced-generation transition"
   [ "$(fm_backend_herdr_pane_presence_state "$HERDR_LAB_SESSION" "$pane")" = present ] || fail "$phase replaced-generation startup lost the reconcilable endpoint"
   cmp -s "$TEST_DIR/$lane-before.journal" "$journal" || fail "$phase replaced-generation startup changed journal custody"
-  [ -d "$TEST_DIR/copy-$lane/.git" ] && [ "$(git -C "$TEST_DIR/copy-$lane" rev-parse HEAD)" = "$copy_head" ] || fail "$phase replaced-generation startup lost the isolated copy"
+  [ -e "$TEST_DIR/copy-$lane/.git" ] && [ "$(git -C "$TEST_DIR/copy-$lane" rev-parse HEAD)" = "$copy_head" ] || fail "$phase replaced-generation startup lost the isolated copy"
   if grep -Fx "$lane" "$TEST_DIR/returns" >/dev/null; then fail "$phase replaced-generation startup returned the isolated copy"; fi
   assert_siblings
   echo "ok - owned $phase refuses exact replaced generation before endpoint, journal, worktree or record mutation"

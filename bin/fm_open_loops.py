@@ -21,6 +21,9 @@ import tempfile
 import time
 
 BIN = Path(__file__).resolve().parent
+if str(BIN) not in sys.path:
+    sys.path.insert(0, str(BIN))
+from fm_copy_custody import owes_slot_return  # noqa: E402
 PROGRESS_API = runpy.run_path(str(BIN / "fm-duration.py"))
 COMMUNICATE_PROGRESS = PROGRESS_API["communicate_progress"]
 GH_REST = BIN / "fm-gh-rest.sh"  # conditional REST reads and the shared quota floor
@@ -1422,7 +1425,7 @@ class Collector:
 
     @staticmethod
     def spawn_gen(path):
-        """The last spawn_gen= value, as bin/fm-wake-lib.sh's fm_teardown_return_pending reads it."""
+        """The last spawn_gen= value from a task record."""
         value = ""
         for line in path.read_text().splitlines():
             if line.startswith("spawn_gen="):
@@ -1466,7 +1469,8 @@ class Collector:
         return data.decode("utf-8", "replace")
 
     def interrupted_teardown_rows(self):
-        """A teardown that closed a pool task but has not returned its slot leaves a record naming that task."""
+        """A teardown that closed a pool task but has not returned its slot derives via owes_slot_return."""
+        seen_ids = set()
         for marker in self.state_files:
             if not marker.name.endswith(".teardown-return-pending"):
                 continue
@@ -1482,10 +1486,23 @@ class Collector:
             text = self.linked_record_text(marker, task_id) if linked else marker.read_text()
             fields = dict(line.split("=", 1) for line in text.splitlines() if "=" in line)
             child = f" for child {fields['child']}" if fields.get("child") else ""
+            seen_ids.add(task_id)
             self.add("interrupted_teardown", task_id,
                      f"re-run bin/fm-teardown.sh {task_id} to finish returning its pool slot{child}; "
                      "its processes and endpoint may already be closed",
                      mtime(marker), evidence=fields.get("slot", ""))
+        for meta in self.state_files:
+            if not meta.name.endswith(".meta") or meta.is_symlink() or not meta.is_file():
+                continue
+            task_id = meta.name[:-len(".meta")]
+            if task_id in seen_ids:
+                continue
+            owed = owes_slot_return(self.home, self.state, task_id)
+            if owed.owed:
+                self.add("interrupted_teardown", task_id,
+                         f"re-run bin/fm-teardown.sh {task_id} to finish returning its pool slot; "
+                         "its processes and endpoint may already be closed",
+                         mtime(meta), evidence=owed.slot_path or "")
 
     def owner_working(self, owner_task):
         """A board round held by a live, working owner task is the worker's to finish, not an overdue answer."""

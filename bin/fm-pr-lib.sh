@@ -1194,7 +1194,7 @@ FIELDS
   # Consumed by bin/fm-crew-state.sh passed_pr_detail and bin/fm-teardown.sh.
   # shellcheck disable=SC2034
   FM_PR_RECORD_MERGED=$merged
-  # Consumed by bin/fm-teardown.sh pr_is_merged.
+  # Consumed by bin/fm_copy_custody.py prove_landed.
   # shellcheck disable=SC2034
   FM_PR_RECORD_HEAD=$head
 }

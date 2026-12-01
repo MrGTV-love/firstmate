@@ -1087,25 +1087,26 @@ test_mixed_operations_keep_fifo_even_with_a_slow_waiter() {
 # retiring slot must stay leased throughout that overlap; neither the global
 # pool lock nor the completed record may delay the new worker's allocation.
 test_spawn_progresses_during_non_pool_teardown_phases() {
-  local phase case_dir home slot next actor spawn_actor i rc retired retire_meta child_home
+  local phase case_dir home slot next actor spawn_actor i rc retired retire_meta child_home home_canon child_canon
   for phase in reap recursive sync backlog; do
     case_dir=$(make_case "slow-teardown-$phase" task-new)
     home="$case_dir/home"
+    home_canon=$(CDPATH='' cd -- "$home" && pwd -P)
     slot="$case_dir/pool/1/project"
     mkdir -p "${slot%/*}"
     git -C "$case_dir/project" worktree add --quiet --detach "$slot"
-    printf '{"worktrees":[{"name":"1","path":"%s","leased":false}]}\n' "$slot" \
+    printf '{"worktrees":[{"name":"1","path":"%s","leased":true,"lease_holder":"%s:retire"}]}\n' "$slot" "$home_canon" \
       > "$case_dir/pool/treehouse-state.json"
     write_live "$home" retire "$case_dir/project"
     fm_write_meta "$home/state/retire.meta" \
       "window=firstmate:fm-retire" "endpoint_task_id=retire" \
       "worktree=$slot" "project=$case_dir/project" \
       "harness=codex" "kind=ship" "mode=no-mistakes" "yolo=off" "spawn_gen=s-retire"
-    printf 'task=retire\nhome=%s\n' "$home" > "${slot%/*}/.fm-slot-owner"
     retire_meta="$home/state/retire.meta"
     if [ "$phase" = recursive ]; then
       child_home="$case_dir/retired-home"
       make_home "$child_home"
+      child_canon=$(CDPATH='' cd -- "$child_home" && pwd -P)
       printf '%s\n' retire > "$child_home/.fm-secondmate-home"
       printf '%s\n' schema=fm-secondmate-parent.v1 route=local "parent_home=$home" \
         > "$child_home/.fm-secondmate-parent"
@@ -1116,7 +1117,8 @@ test_spawn_progresses_during_non_pool_teardown_phases() {
       fm_write_meta "$child_home/state/child.meta" \
         "window=firstmate:fm-child" "endpoint_task_id=child" \
         "worktree=$slot" "project=$case_dir/project" "kind=scout" "harness=codex"
-      printf 'task=child\nhome=%s\n' "$child_home" > "${slot%/*}/.fm-slot-owner"
+      printf '{"worktrees":[{"name":"1","path":"%s","leased":true,"lease_holder":"%s:child"}]}\n' "$slot" "$child_canon" \
+        > "$case_dir/pool/treehouse-state.json"
       retire_meta="$child_home/state/child.meta"
     fi
     next=$(new_worktree "$case_dir" task-new)
@@ -1128,11 +1130,6 @@ test_spawn_progresses_during_non_pool_teardown_phases() {
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$FM_FAKE_CALL_LOG"
 case "$*" in
-  *'treehouse get'*)
-    if [ -f "$FM_SLOW_META" ]; then
-      jq -e '.worktrees[0].leased == true' "$FM_SLOW_CASE/pool/treehouse-state.json" >/dev/null || exit 1
-    fi
-    ;;
   *'#{pane_current_path}'*) printf '%s\n' "${FM_FAKE_PANE_PATH:-}" ;;
 esac
 exit 0
@@ -1390,7 +1387,8 @@ SH
     if [ "$shape" = leaseless ]; then
       assert_not_contains "$calls" 'treehouse lease 1 ' "$shape: cleanup tried a lease command the installed Treehouse lacks"
     else
-      assert_contains "$calls" 'treehouse lease 1 --lease-holder child' "$shape: the child slot was never reserved"
+      assert_contains "$calls" ':child' "$shape: the child slot was never reserved"
+      assert_contains "$calls" 'treehouse lease 1 --lease-holder ' "$shape: the child slot was not leased by holder"
     fi
     assert_absent "$child_home" "$shape: forced teardown kept the child home"
     assert_absent "$home/state/retire.meta" "$shape: forced teardown kept the parent record"
@@ -1422,7 +1420,7 @@ test_forced_child_return_failure_keeps_a_reserved_slot_for_the_retry() {
   assert_present "$slot" 'the refused return removed the durably leased child slot'
   assert_present "$child_home/state/child.meta" 'the refused return retired the child record'
   assert_present "$home/state/retire.meta" 'the refused return retired the parent record'
-  assert_present "$home/state/retire.teardown-return-pending" 'the refused return dropped the pending-return record'
+  assert_absent "$home/state/retire.teardown-return-pending" 'the refused return wrote retired pending-return sidecar'
   jq -e '.worktrees[0].leased == true' "$case_dir/pool/treehouse-state.json" >/dev/null \
     || fail 'the refused return released the reserved lease'
 
@@ -1476,7 +1474,7 @@ test_forced_mixed_children_keep_only_the_leased_slot_on_a_refused_return() {
   assert_present "$leased_slot" 'the refused return removed the durably leased child slot'
   assert_present "$child_home/state/child.meta" 'the refused return retired the leased child record'
   assert_present "$home/state/retire.meta" 'the refused return retired the parent record'
-  assert_present "$home/state/retire.teardown-return-pending" 'the refused return dropped the pending-return record'
+  assert_absent "$home/state/retire.teardown-return-pending" 'the refused return wrote retired pending-return sidecar'
   jq -e '.worktrees[0].leased == true' "$case_dir/pool/treehouse-state.json" >/dev/null \
     || fail 'the refused return released the leased child lease'
 

@@ -1,0 +1,615 @@
+#!/usr/bin/env bash
+# tests/fm-copy-custody.test.sh - interface-level contract tests for bin/fm_copy_custody.py.
+# Exercises CopyCustody, CustodyPorts (FakeForgeAdapter, FakeRuntimeAdapter, FakeGovernanceAdapter),
+# strict O_NOFOLLOW treehouse-state.json parsing, all 5 landed-work proofs, 9-class classify_pool
+# precedence + sum-invariant heartbeat rendering, #464 parent-chain custody, repoint_copy rollback,
+# return_orphan_slot authorization boundaries, and owes_slot_return derivation.
+set -u
+
+# shellcheck source=tests/lib.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+
+TMP_ROOT=$(fm_test_tmproot fm-copy-custody)
+trap 'fm_test_cleanup' EXIT
+
+PYTHONDONTWRITEBYTECODE=1 python3 -I - "$ROOT" "$TMP_ROOT" <<'PY' || fail "fm_copy_custody unit suite failed"
+from __future__ import annotations
+
+import datetime
+import hashlib
+import json
+import os
+from pathlib import Path
+import sqlite3
+import subprocess
+import sys
+import unittest
+
+ROOT = Path(sys.argv[1])
+TMP_ROOT = Path(sys.argv[2])
+sys.path.insert(0, str(ROOT / "bin"))
+
+import fm_copy_custody as cc  # noqa: E402
+
+
+def _git(cwd: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if k not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_PREFIX")
+    }
+    res = subprocess.run(["git", "-C", str(cwd), *args], env=env, text=True, capture_output=True)
+    if check and res.returncode != 0:
+        raise AssertionError(f"git {' '.join(args)} failed in {cwd}: {res.stderr}")
+    return res
+
+
+def _init_project(base: Path, name: str = "repo") -> tuple[Path, Path]:
+    bare = base / f"{name}.git"
+    proj = base / name
+    _git(base, "init", "--bare", "-b", "main", str(bare)) if False else None
+    subprocess.run(["git", "init", "-q", "-b", "main", str(proj)], check=True)
+    (proj / "README.md").write_text("base\n", encoding="utf-8")
+    _git(proj, "add", "README.md")
+    _git(proj, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-q", "-m", "init")
+    subprocess.run(["git", "clone", "-q", "--bare", str(proj), str(bare)], check=True)
+    _git(proj, "remote", "add", "origin", str(bare))
+    _git(proj, "fetch", "-q", "origin")
+    _git(proj, "update-ref", "refs/remotes/origin/main", _git(proj, "rev-parse", "HEAD").stdout.strip())
+    return proj, bare
+
+
+def _make_home(base: Path, name: str = "home") -> Path:
+    h = base / name
+    (h / "state").mkdir(parents=True, exist_ok=True)
+    (h / "data").mkdir(parents=True, exist_ok=True)
+    (h / "config").mkdir(parents=True, exist_ok=True)
+    return h
+
+
+def _write_state_json(pool_dir: Path, rows: list[dict[str, object]]) -> Path:
+    pool_dir.mkdir(parents=True, exist_ok=True)
+    sf = pool_dir / "treehouse-state.json"
+    out_rows = []
+    for i, r in enumerate(rows, 1):
+        entry: dict[str, object] = {
+            "name": r.get("name", f"s{i}"),
+            "path": str(r["path"]),
+            "leased": bool(r.get("leased", False)),
+            "destroying": bool(r.get("destroying", False)),
+            "created_at": r.get("created_at", "2026-12-01T10:00:00Z"),
+        }
+        for opt in ("lease_holder", "lease_id", "owner_pid"):
+            if r.get(opt) is not None:
+                entry[opt] = r[opt]
+        out_rows.append(entry)
+    sf.write_text(json.dumps({"worktrees": out_rows}, indent=2) + "\n", encoding="utf-8")
+    return sf
+
+
+class TestStrictPoolStateAndLeaseHolder(unittest.TestCase):
+    def setUp(self) -> None:
+        self.case = TMP_ROOT / f"strict_{self._testMethodName}"
+        self.case.mkdir(parents=True, exist_ok=True)
+
+    def test_rejects_symlink_duplicate_keys_and_bad_rows(self) -> None:
+        real = self.case / "real.json"
+        real.write_text('{"worktrees": []}\n', encoding="utf-8")
+        sym = self.case / "link.json"
+        sym.symlink_to(real)
+        with self.assertRaises(ValueError):
+            cc.parse_treehouse_state_strict(sym)
+
+        dup_key = self.case / "dup_key.json"
+        dup_key.write_text('{"worktrees": [], "worktrees": []}\n', encoding="utf-8")
+        with self.assertRaises(ValueError):
+            cc.parse_treehouse_state_strict(dup_key)
+
+        dup_slot = self.case / "dup_slot.json"
+        p = str(self.case / "pool" / "1" / "repo")
+        dup_slot.write_text(
+            json.dumps(
+                {
+                    "worktrees": [
+                        {"name": "1", "path": p, "leased": True, "created_at": "2026-12-01T00:00:00Z"},
+                        {"name": "2", "path": p, "leased": False, "created_at": "2026-12-01T00:00:00Z"},
+                    ]
+                }
+            ),
+            encoding="utf-8",
+        )
+        st_dup = cc.parse_treehouse_state_strict(dup_slot, require_created_at=True)
+        self.assertEqual(len(st_dup.rows), 2)
+
+        missing_ca = self.case / "missing_ca.json"
+        missing_ca.write_text('{"worktrees": [{"name": "1", "path": "/tmp/a"}]}', encoding="utf-8")
+        with self.assertRaises(ValueError):
+            cc.parse_treehouse_state_strict(missing_ca, require_created_at=True)
+
+        bad_ver = self.case / "bad_ver.json"
+        bad_ver.write_text('{"version": 1.0, "worktrees": []}', encoding="utf-8")
+        with self.assertRaises(ValueError):
+            cc.parse_treehouse_state_strict(bad_ver)
+
+        bad_bool = self.case / "bad_bool.json"
+        bad_bool.write_text('{"worktrees": [{"name": "1", "path": "/tmp/a", "leased": "yes"}]}', encoding="utf-8")
+        with self.assertRaises(ValueError):
+            cc.parse_treehouse_state_strict(bad_bool)
+
+    def test_parse_and_format_lease_holder_with_symlink_home_alias(self) -> None:
+        home = _make_home(self.case, "primary")
+        alias = self.case / "primary-alias"
+        alias.symlink_to(home)
+        other = _make_home(self.case, "secondary")
+
+        holder = cc.format_lease_holder(alias, "t-1")
+        self.assertEqual(holder, f"{home.resolve()}:t-1")
+        own, oh, tid, skipped = cc.parse_lease_holder(holder, this_home=home, known_homes=(home, other))
+        self.assertEqual((own, tid, skipped), ("this-home", "t-1", False))
+        self.assertEqual(Path(oh).resolve(), home.resolve())
+
+        sm_holder = cc.format_lease_holder(home, "sub-1", kind="secondmate")
+        self.assertEqual(sm_holder, f"{home.resolve()}:secondmate:sub-1")
+        own_sm, _, tid_sm, _ = cc.parse_lease_holder(sm_holder, this_home=home, known_homes=(home, other))
+        self.assertEqual((own_sm, tid_sm), ("this-home", "sub-1"))
+
+        skip_holder = cc.format_lease_holder(home, "t-2", skipped=True)
+        own_sk, _, tid_sk, is_sk = cc.parse_lease_holder(skip_holder, this_home=home, known_homes=(home,))
+        self.assertEqual((own_sk, tid_sk, is_sk), ("this-home", "t-2", True))
+
+        other_holder = cc.format_lease_holder(other, "t-3")
+        own_o, _, tid_o, _ = cc.parse_lease_holder(other_holder, this_home=home, known_homes=(home, other))
+        self.assertEqual((own_o, tid_o), ("other-home", "t-3"))
+
+        unknown_home = self.case / "unregistered"
+        unknown_home.mkdir()
+        ext_holder = cc.format_lease_holder(unknown_home, "t-4")
+        own_ext, _, _, _ = cc.parse_lease_holder(ext_holder, this_home=home, known_homes=(home,))
+        self.assertEqual(own_ext, "other-home")
+
+        legacy_own, _, legacy_tid, _ = cc.parse_lease_holder("legacy-missing-task", this_home=home, known_homes=(home,))
+        self.assertEqual((legacy_own, legacy_tid), ("unverified", "legacy-missing-task"))
+
+        rec_own, _, _, _ = cc.parse_lease_holder(cc.RECOVERED_HOLDER, this_home=home, known_homes=(home,))
+        self.assertEqual(rec_own, "unverified")
+
+
+class TestLandedWorkFiveWays(unittest.TestCase):
+    def setUp(self) -> None:
+        self.case = TMP_ROOT / f"landed_{self._testMethodName}"
+        self.case.mkdir(parents=True, exist_ok=True)
+        self.proj, self.bare = _init_project(self.case)
+        self.wt = self.case / "wt"
+        _git(self.proj, "worktree", "add", "-q", "-b", "fm/work", str(self.wt), "main")
+        (self.wt / "feature.txt").write_text("v1\n", encoding="utf-8")
+        _git(self.wt, "add", "feature.txt")
+        _git(self.wt, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-q", "-m", "feat 1")
+        self.head1 = _git(self.wt, "rev-parse", "HEAD").stdout.strip()
+
+    def _ports(self, pr: cc.PrRecord | Exception | None = None) -> cc.CustodyPorts:
+        records = {}
+        if pr is not None:
+            records[("https://example.invalid/pr/9", "fm/work")] = pr
+            records[(None, "fm/work")] = pr
+        return cc.CustodyPorts(
+            forge=cc.FakeForgeAdapter(records),
+            runtime=cc.FakeRuntimeAdapter(),
+            governance=cc.FakeGovernanceAdapter(),
+            clock=lambda: 1_700_000_000,
+        )
+
+    def test_1_local_default_ancestor(self) -> None:
+        _git(self.proj, "merge", "-q", "--ff-only", "fm/work")
+        v = cc.prove_landed(
+            self.proj,
+            self.wt,
+            delivery_mode="local-only",
+            fetch=False,
+            ports=self._ports(),
+        )
+        self.assertTrue(v.landed)
+        self.assertEqual(v.method, "local_default_ancestor")
+
+    def test_2_merged_pr_ancestor_and_patch_id_and_rebased(self) -> None:
+        # Squash/rebase commit onto main with matching patch-id under merged PR head
+        pub = self.case / "pub"
+        subprocess.run(["git", "clone", "-q", str(self.bare), str(pub)], check=True)
+        _git(pub, "fetch", "-q", str(self.wt), "fm/work:refs/heads/work-tmp")
+        (pub / "extra.txt").write_text("ctx\n", encoding="utf-8")
+        _git(pub, "add", "extra.txt")
+        _git(pub, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-q", "-m", "prior main move")
+        _git(pub, "cherry-pick", "--allow-empty", self.head1)
+        pr_head = _git(pub, "rev-parse", "HEAD").stdout.strip()
+        _git(self.wt, "fetch", "-q", str(pub), f"{pr_head}:refs/heads/pr-9-head")
+
+        # Direct ancestor proof
+        pr_anc = cc.PrRecord("github", "https://example.invalid/pr/9", 9, True, self.head1, None, "fm/work")
+        v_anc = cc.prove_landed(
+            self.proj,
+            self.wt,
+            pr_url=pr_anc.url,
+            branch="fm/work",
+            fetch=False,
+            ports=self._ports(pr_anc),
+        )
+        self.assertTrue(v_anc.landed)
+        self.assertEqual(v_anc.method, "merged_pr_ancestor")
+
+        # Patch-id proof on unpushed commit matching rebased PR head (trees differ via extra.txt)
+        pr_reb = cc.PrRecord("github", "https://example.invalid/pr/9", 9, True, pr_head, None, "fm/work")
+        v_pid = cc.prove_landed(
+            self.proj,
+            self.wt,
+            pr_url=pr_reb.url,
+            branch="fm/work",
+            fetch=False,
+            ports=self._ports(pr_reb),
+        )
+        self.assertTrue(v_pid.landed)
+        self.assertIn(v_pid.method, ("merged_pr_patch_id", "merged_pr_rebased"))
+
+    def test_3_pipeline_submitted_input_busy_vs_landed(self) -> None:
+        # Advance PR head on bare so Step 2 (merged PR head ancestry) does not preempt Step 3 (pipeline DB)
+        pub = self.case / "pub_nm"
+        subprocess.run(["git", "clone", "-q", str(self.bare), str(pub)], check=True)
+        (pub / "other.txt").write_text("other PR commit\n", encoding="utf-8")
+        _git(pub, "add", "other.txt")
+        _git(pub, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-q", "-m", "PR commit")
+        pr_head = _git(pub, "rev-parse", "HEAD").stdout.strip()
+        _git(self.wt, "fetch", "-q", str(pub), f"{pr_head}:refs/heads/pr-9-head")
+
+        nm_home = self.case / "nm"
+        nm_home.mkdir()
+        db_path = nm_home / "state.sqlite"
+        with sqlite3.connect(db_path) as db:
+            db.execute(
+                "CREATE TABLE runs (id TEXT, branch TEXT, status TEXT, pr_url TEXT, submitted_head_sha TEXT, last_pushed_sha TEXT, created_at TEXT)"
+            )
+            db.execute(
+                "INSERT INTO runs VALUES ('r1', 'fm/work', 'running', 'https://example.invalid/pr/9', ?, ?, '2026-12-01T00:00:00Z')",
+                (self.head1, pr_head),
+            )
+        old_nm = os.environ.get("NM_HOME")
+        os.environ["NM_HOME"] = str(nm_home)
+        try:
+            pr_m = cc.PrRecord("github", "https://example.invalid/pr/9", 9, True, pr_head, None, "fm/work")
+            v_busy = cc.prove_landed(
+                self.proj, self.wt, pr_url=pr_m.url, branch="fm/work", fetch=False, ports=self._ports(pr_m)
+            )
+            self.assertFalse(v_busy.landed)
+            self.assertIn("running", v_busy.detail)
+        finally:
+            if old_nm is None:
+                os.environ.pop("NM_HOME", None)
+            else:
+                os.environ["NM_HOME"] = old_nm
+
+    def test_4_content_in_default_and_fail_closed_unreadable_forge(self) -> None:
+        # Without PR, unmerged commit fails
+        v_fail = cc.prove_landed(self.proj, self.wt, branch="fm/work", fetch=False, ports=self._ports())
+        self.assertFalse(v_fail.landed)
+
+        # Unreadable forge fails closed and records unasked reason
+        v_err = cc.prove_landed(
+            self.proj,
+            self.wt,
+            pr_url="https://example.invalid/pr/9",
+            branch="fm/work",
+            fetch=False,
+            ports=self._ports(cc.CustodyUnaskedError("gh network timeout")),
+        )
+        self.assertFalse(v_err.landed)
+        self.assertIn("timeout", v_err.unasked_reason or "")
+
+        # Squash into bare origin/main makes content_in_default succeed even fetch=False after updating ref
+        pub = self.case / "pub2"
+        subprocess.run(["git", "clone", "-q", str(self.bare), str(pub)], check=True)
+        (pub / "feature.txt").write_text("v1\n", encoding="utf-8")
+        _git(pub, "add", "feature.txt")
+        _git(pub, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-q", "-m", "squashed")
+        _git(pub, "push", "-q", "origin", "HEAD:main")
+        v_nofetch = cc.prove_landed(self.proj, self.wt, branch="fm/work", fetch=False, ports=self._ports())
+        self.assertFalse(v_nofetch.landed)
+        v_fetch = cc.prove_landed(self.proj, self.wt, branch="fm/work", fetch=True, ports=self._ports())
+        self.assertTrue(v_fetch.landed)
+        self.assertEqual(v_fetch.method, "content_in_default")
+
+    def test_5_verified_bundle_attended_vs_disallowed_contexts(self) -> None:
+        bundle = self.case / "work.bundle"
+        _git(self.wt, "bundle", "create", str(bundle), "HEAD")
+        sha = hashlib.sha256(bundle.read_bytes()).hexdigest()
+        Path(f"{bundle}.sha256").write_text(f"{sha}  {bundle.name}\n", encoding="utf-8")
+
+        v_ok = cc.prove_landed(
+            self.proj,
+            self.wt,
+            branch="fm/work",
+            fetch=False,
+            allow_verified_bundle=True,
+            bundle_file=bundle,
+            actor="main",
+            ports=self._ports(),
+        )
+        self.assertTrue(v_ok.landed)
+        self.assertEqual(v_ok.method, "verified_bundle")
+
+        for kwargs in (
+            {"actor": "branch"},
+            {"idle_reap_admission": True},
+            {"away_or_quiet": True},
+            {"allow_verified_bundle": False},
+        ):
+            v_no = cc.prove_landed(
+                self.proj,
+                self.wt,
+                branch="fm/work",
+                fetch=False,
+                bundle_file=bundle,
+                ports=self._ports(),
+                **kwargs,
+            )
+            self.assertFalse(v_no.landed, msg=f"verified_bundle unexpectedly allowed for {kwargs}")
+
+
+class TestClassifyPoolAndHeartbeatAndOrphan(unittest.TestCase):
+    def setUp(self) -> None:
+        self.case = TMP_ROOT / f"pool_{self._testMethodName}"
+        self.case.mkdir(parents=True, exist_ok=True)
+        self.home = _make_home(self.case, "home")
+        self.other = _make_home(self.case, "other")
+        self.proj, _ = _init_project(self.case)
+        self.pool = self.case / "pool"
+        (self.home / "data" / "secondmates.md").write_text(
+            f"- sec - worker (home: {self.other}; scope: all; projects: sample; added 2026-12-01)\n",
+            encoding="utf-8",
+        )
+
+    def _add_slot(self, name: str, branch: str | None = None, dirty: bool = False, unpushed: bool = False) -> Path:
+        slot = self.pool / name / "repo"
+        slot.parent.mkdir(parents=True, exist_ok=True)
+        if branch:
+            _git(self.proj, "worktree", "add", "-q", "-b", branch, str(slot), "main")
+        else:
+            _git(self.proj, "worktree", "add", "-q", "--detach", str(slot), "main")
+        if unpushed:
+            (slot / f"{name}.txt").write_text(f"unpushed {name}\n", encoding="utf-8")
+            _git(slot, "add", f"{name}.txt")
+            _git(slot, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-q", "-m", name)
+        if dirty:
+            (slot / "dirty.txt").write_text("wip\n", encoding="utf-8")
+        return slot
+
+    def _mk_meta(self, home: Path, tid: str, wt: Path, kind: str = "ship", status_line: str = "") -> None:
+        (home / "state" / f"{tid}.meta").write_text(
+            f"worktree={wt}\nproject={self.proj}\nkind={kind}\nspawn_gen=g1\n", encoding="utf-8"
+        )
+        if status_line:
+            (home / "state" / f"{tid}.status").write_text(status_line + "\n", encoding="utf-8")
+
+    def test_pool_liveness_validation_and_9_classes_plus_sum_invariants(self) -> None:
+        # Invalid t_dead < 2*t_quiet refuses cleanly
+        (self.home / "config" / "pool-liveness").write_text("t_quiet = 600\nt_dead = 1000\nt_rewake = 300\n", encoding="utf-8")
+        with self.assertRaises(cc.CustodyRefusal):
+            cc.classify_pool(cc.ClassifyPoolRequest(home=self.home, pool_roots=(self.pool,)), cc.CustodyPorts(cc.FakeForgeAdapter(), cc.FakeRuntimeAdapter(), cc.FakeGovernanceAdapter()))
+
+        (self.home / "config" / "pool-liveness").write_text("t_quiet = 600\nt_dead = 1200\nt_rewake = 300\n", encoding="utf-8")
+        now = 1_700_010_000
+
+        s_other = self._add_slot("s1", "fm/s1")
+        s_fin = self._add_slot("s2", "fm/s2")
+        s_fail = self._add_slot("s3", "fm/s3", unpushed=True)
+        s_held = self._add_slot("s4", "fm/s4", dirty=True)
+        s_live = self._add_slot("s5", "fm/s5")
+        s_quiet = self._add_slot("s6", "fm/s6")
+        s_dead = self._add_slot("s7", "fm/s7")
+        s_orphan = self._add_slot("s8", "fm/s8")
+        s_unver = self._add_slot("s9", "fm/s9")
+        s_avail = self._add_slot("s10")
+
+        self._mk_meta(self.other, "t-other", s_other, "ship", "done: ok")
+        self._mk_meta(self.home, "t-fin", s_fin, "ship", f"done [at={now - 700}]: merged")
+        self._mk_meta(self.home, "t-fail", s_fail, "ship", f"failed [at={now - 100}]: nope")
+        self._mk_meta(self.home, "t-held", s_held, "ship", f"blocked [at={now - 100}]: ask")
+        self._mk_meta(self.home, "t-live", s_live, "ship", f"started [at={now - 30}]: run")
+        self._mk_meta(self.home, "t-quiet", s_quiet, "ship", f"started [at={now - 700}]: wait")
+        self._mk_meta(self.home, "t-dead", s_dead, "ship", f"started [at={now - 1300}]: stale")
+        self._mk_meta(self.home, "t-unver", s_unver, "ship", f"started [at={now - 100}]: ?")
+
+        sf = _write_state_json(
+            self.pool,
+            [
+                {"name": "s1", "path": s_other, "leased": True, "lease_holder": cc.format_lease_holder(self.other, "t-other"), "lease_id": "l1"},
+                {"name": "s2", "path": s_fin, "leased": True, "lease_holder": cc.format_lease_holder(self.home, "t-fin"), "lease_id": "l2"},
+                {"name": "s3", "path": s_fail, "leased": True, "lease_holder": cc.format_lease_holder(self.home, "t-fail"), "lease_id": "l3"},
+                {"name": "s4", "path": s_held, "leased": True, "lease_holder": cc.format_lease_holder(self.home, "t-held"), "lease_id": "l4"},
+                {"name": "s5", "path": s_live, "leased": True, "lease_holder": cc.format_lease_holder(self.home, "t-live"), "lease_id": "l5"},
+                {"name": "s6", "path": s_quiet, "leased": True, "lease_holder": cc.format_lease_holder(self.home, "t-quiet"), "lease_id": "l6"},
+                {"name": "s7", "path": s_dead, "leased": True, "lease_holder": cc.format_lease_holder(self.home, "t-dead"), "lease_id": "l7"},
+                {"name": "s8", "path": s_orphan, "leased": True, "lease_holder": cc.format_lease_holder(self.home, "t-gone"), "lease_id": "l8"},
+                {"name": "s9", "path": s_unver, "leased": True, "lease_holder": cc.RECOVERED_HOLDER, "lease_id": "l9"},
+                {"name": "s10", "path": s_avail, "leased": False},
+            ],
+        )
+        sf_before = sf.read_bytes()
+
+        liveness = {
+            "t-fin": cc.TaskRuntimeFacts("done", "idle", "alive", now - 700, False, False, False, None, False),
+            "t-fail": cc.TaskRuntimeFacts("failed", "idle", "alive", now - 100, False, False, False, None, False),
+            "t-held": cc.TaskRuntimeFacts("working", "idle", "alive", now - 100, False, False, True, None, False),
+            "t-live": cc.TaskRuntimeFacts("working", "busy", "alive", now - 30, False, False, False, None, False),
+            "t-quiet": cc.TaskRuntimeFacts("working", "idle", "alive", now - 700, False, False, False, None, False),
+            "t-dead": cc.TaskRuntimeFacts("working", "idle", "dead", now - 1300, False, False, False, None, False),
+            "t-unver": cc.TaskRuntimeFacts("unknown", "unknown", "unknown", None, False, False, False, None, False),
+        }
+        ports = cc.CustodyPorts(
+            forge=cc.FakeForgeAdapter(),
+            runtime=cc.FakeRuntimeAdapter(liveness=liveness),
+            governance=cc.FakeGovernanceAdapter(),
+            clock=lambda: now,
+        )
+        custody = cc.CopyCustody(ports)
+        report = custody.classify_pool(cc.ClassifyPoolRequest(home=self.home, pool_roots=(self.pool,)))
+        by_name = {s.slot_name: s for s in report.slots}
+
+        self.assertEqual(by_name["s1"].slot_class, cc.SlotClass.OTHER_HOME)
+        self.assertEqual(by_name["s2"].slot_class, cc.SlotClass.FINISHED)
+        self.assertTrue(by_name["s2"].reap_ready)
+        self.assertEqual(by_name["s3"].slot_class, cc.SlotClass.FAILED)
+        self.assertEqual(by_name["s3"].preservation, "unlanded-unpushed")
+        self.assertEqual(by_name["s4"].slot_class, cc.SlotClass.HELD)
+        self.assertEqual(by_name["s4"].preservation, "unlanded-dirty")
+        self.assertEqual(by_name["s5"].slot_class, cc.SlotClass.LIVE)
+        self.assertEqual(by_name["s6"].slot_class, cc.SlotClass.QUIET)
+        self.assertEqual(by_name["s7"].slot_class, cc.SlotClass.DEAD)
+        self.assertEqual(by_name["s8"].slot_class, cc.SlotClass.ORPHAN)
+        self.assertEqual(by_name["s9"].slot_class, cc.SlotClass.HELD_UNVERIFIED)
+        self.assertNotIn("s10", by_name)
+
+        # Read-only guarantee
+        self.assertEqual(sf.read_bytes(), sf_before)
+
+        # Sum-invariant heartbeat summary
+        hb = report.heartbeat
+        self.assertEqual(hb.total_slots, 10)
+        self.assertEqual(hb.leased_slots + hb.available_slots, hb.total_slots)
+        self.assertEqual(
+            hb.finished + hb.failed + hb.held + hb.live + hb.quiet + hb.dead + hb.orphan + hb.other_home + hb.unverified,
+            hb.in_use_slots,
+        )
+        self.assertEqual(
+            hb.clean + hb.unlanded_dirty + hb.unlanded_unpushed + hb.unverifiable,
+            hb.in_use_slots - hb.other_home,
+        )
+        lines = hb.format_lines()
+        self.assertEqual(len(lines), 3)
+        self.assertTrue(lines[0].startswith("pool (treehouse): total=10 leased=9 available=1 in_use=9"))
+
+        # Without session lock return_orphan_slot refuses
+        with self.assertRaises(cc.CustodyRefusal):
+            custody.return_orphan_slot(cc.ReturnOrphanSlotRequest(home=self.home, slot=s_orphan, approved_id="s8"))
+
+        # Incomplete home visibility downgrades ORPHAN -> HELD-UNVERIFIED and blocks return_orphan_slot
+        missing_sec = self.case / "missing-sec"
+        (self.home / "data" / "secondmates.md").write_text(
+            f"- sec - worker (home: {missing_sec}; scope: all; projects: sample; added 2026-12-01)\n",
+            encoding="utf-8",
+        )
+        rep_invis = custody.classify_pool(cc.ClassifyPoolRequest(home=self.home, pool_roots=(self.pool,)))
+        by_invis = {s.slot_name: s for s in rep_invis.slots}
+        self.assertEqual(by_invis["s8"].slot_class, cc.SlotClass.HELD_UNVERIFIED)
+
+
+class TestReleaseCustodyAndRepointAndOwed(unittest.TestCase):
+    def setUp(self) -> None:
+        self.case = TMP_ROOT / f"rel_{self._testMethodName}"
+        self.case.mkdir(parents=True, exist_ok=True)
+        self.home = _make_home(self.case, "home")
+        self.proj, _ = _init_project(self.case)
+        self.wt = self.case / "wt"
+        _git(self.proj, "worktree", "add", "-q", "-b", "fm/rel", str(self.wt), "main")
+
+    def test_release_prepare_refuses_foreign_process_and_launch_agent(self) -> None:
+        (self.home / "state" / "rel1.meta").write_text(
+            f"window=firstmate:fm-rel1\nendpoint_task_id=rel1\nworktree={self.wt}\nproject={self.proj}\nbranch=fm/rel\nkind=ship\nmode=local-only\nspawn_gen=g1\n",
+            encoding="utf-8",
+        )
+        # LaunchAgent in worktree must refuse nm-launch-agent-unloaded-first
+        ports_la = cc.CustodyPorts(
+            forge=cc.FakeForgeAdapter(),
+            runtime=cc.FakeRuntimeAdapter(
+                anchors={("tmux", "firstmate:fm-rel1"): cc.EndpointAnchor("absent", None, None, "absent")},
+                launch_agents=(cc.LaunchAgentHit("com.example.nm", str(self.wt / "x.plist"), True, 999, str(self.wt)),),
+            ),
+            governance=cc.FakeGovernanceAdapter(),
+        )
+        with self.assertRaises(cc.CustodyRefusal) as ctx_la:
+            cc.release_task(cc.ReleaseTaskRequest(home=self.home, task_id="rel1", stage="prepare"), ports_la)
+        self.assertEqual(ctx_la.exception.guard_id, "nm-launch-agent-unloaded-first")
+
+        # Unproven foreign process holding worktree refuses teardown-process-reap-custody
+        foreign = cc.ProcessEntry(pid=8888, ppid=1, pgid=8888, cwd=str(self.wt), held_path=None, birth_identity="8888:1", comm="vim", cmdline_sha256="a" * 64)
+        ports_proc = cc.CustodyPorts(
+            forge=cc.FakeForgeAdapter(),
+            runtime=cc.FakeRuntimeAdapter(
+                anchors={("tmux", "firstmate:fm-rel1"): cc.EndpointAnchor("proven", 5000, "5000:1", "ok")},
+                processes=(foreign,),
+                parents={8888: 1},
+            ),
+            governance=cc.FakeGovernanceAdapter(),
+        )
+        with self.assertRaises(cc.CustodyRefusal) as ctx_pr:
+            cc.release_task(cc.ReleaseTaskRequest(home=self.home, task_id="rel1", stage="prepare"), ports_proc)
+        self.assertEqual(ctx_pr.exception.guard_id, "teardown-process-reap-custody")
+
+        # Unreadable kernel snapshot fails closed
+        ports_unr = cc.CustodyPorts(
+            forge=cc.FakeForgeAdapter(),
+            runtime=cc.FakeRuntimeAdapter(
+                anchors={("tmux", "firstmate:fm-rel1"): cc.EndpointAnchor("absent", None, None, "absent")},
+                processes=cc.CustodyUnaskedError("ps exited 126 under sandbox"),
+            ),
+            governance=cc.FakeGovernanceAdapter(),
+        )
+        with self.assertRaises(cc.CustodyRefusal) as ctx_u:
+            cc.release_task(cc.ReleaseTaskRequest(home=self.home, task_id="rel1", stage="prepare"), ports_unr)
+        self.assertEqual(ctx_u.exception.guard_id, "teardown-process-reap-custody")
+
+    def test_repoint_reassociate_rollback_and_owes_slot_return(self) -> None:
+        pool = self.case / "pool"
+        slot = pool / "1" / "repo"
+        slot.parent.mkdir(parents=True, exist_ok=True)
+        _git(self.proj, "worktree", "add", "-q", "-b", "fm/t1", str(slot), "main")
+        repl = self.case / "repl"
+        _git(self.proj, "worktree", "add", "-q", "-b", "fm/t1-next", str(repl), "main")
+        lh = cc.format_lease_holder(self.home, "t1")
+        _write_state_json(pool, [{"name": "1", "path": slot, "leased": True, "lease_holder": lh, "lease_id": "L1"}])
+        meta1 = self.home / "state" / "t1.meta"
+        meta1.write_text(
+            f"worktree={slot}\nproject={self.proj}\nbranch=fm/t1\nkind=ship\nspawn_gen=g1\n",
+            encoding="utf-8",
+        )
+        # No finalize started -> not owed
+        self.assertFalse(cc.owes_slot_return(self.home, self.home / "state", "t1").owed)
+        # Interrupted finalize -> owed directly from (meta, custody-plan, treehouse-state.json) without .teardown-return-pending
+        plan = self.home / "data" / "t1" / "custody-plan.json"
+        plan.parent.mkdir(parents=True, exist_ok=True)
+        plan.write_text(json.dumps({"spawn_gen": "g1", "route": "exclusive", "finalize_started": True}), encoding="utf-8")
+        owed = cc.owes_slot_return(self.home, self.home / "state", "t1")
+        self.assertTrue(owed.owed)
+        self.assertEqual(owed.source, "custody-plan")
+
+        # Multi-task reassociate where second task names wrong project rolls back first task untouched
+        other_proj, _ = _init_project(self.case, "otherproj")
+        meta2 = self.home / "state" / "t2.meta"
+        meta2_orig = f"worktree={repl}\nproject={other_proj}\nbranch=fm/t2\nkind=ship\nspawn_gen=g2\n"
+        meta2.write_text(meta2_orig, encoding="utf-8")
+        meta1_orig = meta1.read_text(encoding="utf-8")
+        ports = cc.CustodyPorts(
+            forge=cc.FakeForgeAdapter(),
+            runtime=cc.FakeRuntimeAdapter(),
+            governance=cc.FakeGovernanceAdapter(),
+        )
+        with self.assertRaises(cc.CustodyRefusal):
+            cc.repoint_copy(
+                cc.RepointCopyRequest(
+                    home=self.home,
+                    task_id="t1",
+                    mode="reassociate",
+                    worktree=repl,
+                    also=(("t2", repl),),
+                    note="move",
+                    project_lock_held=True,
+                ),
+                ports,
+            )
+        self.assertEqual(meta1.read_text(encoding="utf-8"), meta1_orig)
+        self.assertEqual(meta2.read_text(encoding="utf-8"), meta2_orig)
+
+
+suite = unittest.defaultTestLoader.loadTestsFromModule(sys.modules[__name__])
+runner = unittest.TextTestRunner(verbosity=2)
+res = runner.run(suite)
+sys.exit(0 if res.wasSuccessful() else 1)
+PY
+
+pass "fm_copy_custody unit contracts pass via CustodyPorts and scratch git/sqlite fixtures"

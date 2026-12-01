@@ -1042,6 +1042,11 @@ for status in "$STATE"/*.status; do
 done
 [ "$ORPHAN_STATUS_FOUND" -eq 1 ] || printf '(none)\n'
 
+subsection "Pool"
+python3 -I "$SCRIPT_DIR/fm_copy_custody.py" classify-pool \
+  --home "$FM_HOME" --state-dir "$STATE" --data-dir "$DATA" --config-dir "$CONFIG" \
+  --format heartbeat 2>/dev/null || printf 'pool (treehouse): unavailable\n'
+
 subsection "AFK"
 # The away posture is the record (bin/fm-afk-contract.sh); the legacy flag
 # still marks a running daemon on the harnesses that launch one.

@@ -2,8 +2,9 @@
 # fm-idle-session-reap.sh - clean up finished worker sessions whose work has landed.
 #
 # Usage:
-#   fm-idle-session-reap.sh scan   Print one row per task metadata record in this home; never run teardown or publish the report.
-#   fm-idle-session-reap.sh reap   Scan, then run bin/fm-teardown.sh on each reap-ready task.
+#   fm-idle-session-reap.sh scan                 Print one row per task metadata record in this home; never run teardown or publish the report.
+#   fm-idle-session-reap.sh reap [--only <id>...] Scan, then run bin/fm-teardown.sh on reap-ready tasks (all, or matching --only IDs), and reconcile pool wakes.
+#   fm-idle-session-reap.sh report               Print the stored reap report and read-only pool evidence without mutating state.
 #
 # A finished worker keeps its agent process until bin/fm-teardown.sh runs.
 # This sweep makes cleanup of the unambiguous cases independent of the
@@ -38,10 +39,10 @@
 #   - no refusal from a recent teardown attempt still stands (see below).
 # A ship that is done but has no merge marker is awaiting its pipeline or its
 # merge and is reported, not reaped.
-# An ordinary ship or scout whose earlier admitted teardown reserved its slot
-# and was then interrupted (state/<id>.teardown-return-pending, as
-# bin/fm-wake-lib.sh's fm_teardown_return_pending reads it) is reap-ready on
-# that record unless its worker reads busy again or a refusal still stands:
+# An ordinary ship or scout whose earlier admitted teardown began closing its
+# slot and was then interrupted (derived via `bin/fm_copy_custody.py owes-slot`:
+# `<meta, custody-plan/backlog-close, treehouse-state.json>`) is reap-ready on
+# that debt unless its worker reads busy again or a refusal still stands:
 # that teardown may already have retired the busy state and status the gates
 # above read.
 # Standing declared waits are PARKED with their reason before busy-state and
@@ -63,13 +64,12 @@
 # teardown's project-lock contention (FM_PROJECT_LOCK_BUSY_EXIT): before it
 # closes anything, the reaper's teardown never waits in the project-lock queue,
 # so that exit has closed nothing and the next sweep retries it. After closure
-# its short return stage, and every admission of a retry that carries the
-# task's state/<id>.teardown-return-pending record, waits in that queue with
-# the same measured stall bound as every other waiter. A stalled wait exits
-# FM_PROJECT_LOCK_BUSY_EXIT with that durable record kept, reported by the
-# open-work ledger, and the next sweep selects the task by that record and
-# retries it. So does a teardown that goes silent for the stall interval below
-# while that record still stands: the wait has no total bound of its own, the
+# its short return stage, and every admission of a retry that still owes a
+# pool slot return, waits in that queue with the same measured stall bound as
+# every other waiter. A stalled wait exits FM_PROJECT_LOCK_BUSY_EXIT with the
+# durable owed-slot state preserved, reported by the open-work ledger, and the
+# next sweep selects the task by that state and retries it. So does a teardown
+# that goes silent for the stall interval below while that slot remains owed: the wait has no total bound of its own, the
 # stall interval is what ends it, and the stop records no refusal memo for it.
 # A lock error is recorded as a refusal (bin/fm-teardown.sh's header owns the
 # mechanics).
@@ -102,6 +102,7 @@ SCRIPT_DIR="$(d=${BASH_SOURCE[0]%/*}; [ "$d" != "${BASH_SOURCE[0]}" ] || d=.; cd
 FM_HOME="${FM_HOME:-${FM_ROOT_OVERRIDE:-$(cd "$SCRIPT_DIR/.." && pwd)}}"
 STATE="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
 DATA="${FM_DATA_OVERRIDE:-$FM_HOME/data}"
+CONFIG="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
 REAP_DIR="$STATE/.idle-reap"
 REPORT="$STATE/idle-sessions.report"
 LOCK="$STATE/.idle-reap.lock"
@@ -129,7 +130,10 @@ die() {
 }
 
 NOW=0
-fm_epoch_seconds_to NOW
+case "${FM_CUSTODY_NOW_OVERRIDE:-}" in
+  ''|*[!0-9]*) fm_epoch_seconds_to NOW ;;
+  *) NOW=$((10#$FM_CUSTODY_NOW_OVERRIDE)) ;;
+esac
 
 # Tab and newline would break the row format; a detail is also capped so one
 # very long status line cannot flood the report.
@@ -244,6 +248,8 @@ $1
 EOF
 }
 
+REAP_FAILED_IDS=()
+
 reap_one() {  # <task-id> <status-line>
   local id=$1 last=$2 out rc=0 reason
   replace_reap_row "$id"
@@ -268,15 +274,119 @@ reap_one() {  # <task-id> <status-line>
   [ -n "$reason" ] || reason=${out##*$'\n'}
   [ -n "$reason" ] || reason="exit status $rc"
   if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
-    if fm_teardown_return_pending "$STATE" "$id"; then
+    if fm_idle_reap_owes_slot_return "$FM_HOME" "$STATE" "$id"; then
       add_row teardown-timeout "$id" - - "teardown made no output or CPU progress for ${TEARDOWN_STALL_SECS}s; its pool slot return is pending and the next sweep retries it"
+      REAP_FAILED_IDS+=("$id")
       return 0
     fi
     add_row teardown-timeout "$id" - - "teardown made no output or CPU progress for ${TEARDOWN_STALL_SECS}s"
   else
     add_row teardown-refused "$id" - - "$reason"
   fi
+  REAP_FAILED_IDS+=("$id")
   record_refusal "$id" "$last" "$reason"
+}
+
+emit_pool_wakes() {
+  local pool_json wakes_file emit_list failed_str='' key msg
+  local -a only_ids=("$@")
+  local only_str=''
+  wakes_file="$REAP_DIR/pool-wakes.json"
+  if [ "${#REAP_FAILED_IDS[@]}" -gt 0 ]; then
+    failed_str=$(printf '%s\n' "${REAP_FAILED_IDS[@]}")
+  fi
+  if [ "${#only_ids[@]}" -gt 0 ]; then
+    only_str=$(printf '%s\n' "${only_ids[@]}")
+  fi
+  pool_json=$(python3 -I "$SCRIPT_DIR/fm_copy_custody.py" classify-pool \
+      --home "$FM_HOME" --state-dir "$STATE" --data-dir "$DATA" --config-dir "$CONFIG" \
+      --format json 2>/dev/null) || return 0
+  emit_list=$(POOL_JSON="$pool_json" WAKES_FILE="$wakes_file" REAP_DIR="$REAP_DIR" \
+    NOW_EPOCH="$NOW" FAILED_IDS="$failed_str" ONLY_IDS="$only_str" \
+    python3 -I - <<'PY'
+import json, os, pathlib, re
+
+data = json.loads(os.environ.get("POOL_JSON") or "{}")
+slots = data.get("slots") or []
+wakes_path = pathlib.Path(os.environ["WAKES_FILE"])
+reap_dir = pathlib.Path(os.environ["REAP_DIR"])
+now = int(os.environ["NOW_EPOCH"])
+t_rewake = int(data.get("t_rewake") or 1800)
+failed_ids = {x.strip() for x in os.environ.get("FAILED_IDS", "").splitlines() if x.strip()}
+only_ids = {x.strip() for x in os.environ.get("ONLY_IDS", "").splitlines() if x.strip()}
+
+prior = {}
+if wakes_path.is_file() and not wakes_path.is_symlink():
+    try:
+        raw = json.loads(wakes_path.read_text(encoding="utf-8"))
+        if isinstance(raw, dict):
+            prior = raw
+    except Exception:
+        prior = {}
+
+if not slots and not failed_ids and not prior:
+    raise SystemExit(0)
+
+incidents = []
+for sr in slots:
+    cls = str(sr.get("slot_class") or "")
+    tid = sr.get("task_id") or f"slot:{sr.get('slot_name') or 'unknown'}"
+    blocker = str(sr.get("blocker") or "none")
+    detail = str(sr.get("detail") or "")
+    emit = False
+    if cls in ("FAILED", "HELD", "HELD-UNVERIFIED", "ORPHAN", "DEAD"):
+        emit = True
+    elif cls == "FINISHED":
+        refused_file = reap_dir / f"{tid}.refused"
+        if tid in failed_ids or refused_file.is_file():
+            blocker = "return-declined"
+            emit = True
+        elif only_ids and tid in only_ids and not sr.get("reap_ready"):
+            blocker = "not-eligible"
+            emit = True
+    elif cls in ("LIVE", "QUIET") and only_ids and tid in only_ids:
+        blocker = "not-eligible"
+        emit = True
+    if not emit:
+        continue
+    incidents.append((tid, cls, blocker, detail))
+
+# Dedupe keyed strictly by (id, class, blocker), persisting across queue acks and re-raising at T_rewake.
+next_map = {}
+to_emit = []
+for tid, cls, blocker, detail in incidents:
+    k_str = f"{tid}\t{cls}\t{blocker}"
+    prev = prior.get(k_str)
+    last_at = int(prev.get("last_wake_epoch", 0)) if isinstance(prev, dict) else 0
+    if not prev or (now - last_at >= t_rewake):
+        next_map[k_str] = {"id": tid, "class": cls, "blocker": blocker, "last_wake_epoch": now}
+        safe_id = re.sub(r"[^A-Za-z0-9._:-]+", "_", tid)
+        safe_cls = re.sub(r"[^A-Za-z0-9._:-]+", "_", cls)
+        safe_blk = re.sub(r"[^A-Za-z0-9._:-]+", "_", blocker)
+        wkey = f"pool:{safe_id}:{safe_cls}:{safe_blk}"
+        msg = f"check: {wkey} - {detail}".replace("\t", " ").replace("\n", " ")[:220]
+        to_emit.append(f"{wkey}\t{msg}")
+    else:
+        next_map[k_str] = prev
+
+if next_map or wakes_path.exists():
+    reap_dir.mkdir(parents=True, exist_ok=True)
+    tmp = reap_dir / f".pool-wakes.{os.getpid()}.json"
+    tmp.write_text(json.dumps(next_map, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, wakes_path)
+
+for row in to_emit:
+    print(row)
+PY
+  ) || return 0
+  [ -n "$emit_list" ] || return 0
+  while IFS=$'\t' read -r key msg; do
+    [ -n "$key" ] || continue
+    fm_wake_append check "$key" "$msg" >/dev/null 2>&1 || true
+  done <<EOF
+$emit_list
+EOF
 }
 
 cmd_scan() {
@@ -285,27 +395,67 @@ cmd_scan() {
   print_rows
 }
 
+cmd_report() {
+  [ -d "$STATE" ] || die "state directory not found: $STATE"
+  if [ -r "$REPORT" ] && [ ! -L "$REPORT" ]; then
+    cat "$REPORT"
+  fi
+  python3 -I "$SCRIPT_DIR/fm_copy_custody.py" classify-pool \
+    --home "$FM_HOME" --state-dir "$STATE" --data-dir "$DATA" --config-dir "$CONFIG" --format table 2>/dev/null || true
+  python3 -I "$SCRIPT_DIR/fm_copy_custody.py" classify-pool \
+    --home "$FM_HOME" --state-dir "$STATE" --data-dir "$DATA" --config-dir "$CONFIG" --format heartbeat 2>/dev/null || true
+}
+
 cmd_reap() {
-  local i started=0
+  local i started=0 tid match oid
+  local -a only_ids=()
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --only)
+        shift
+        [ "$#" -gt 0 ] || die "--only requires at least one task id"
+        while [ "$#" -gt 0 ]; do
+          case "$1" in
+            --only) break ;;
+            -*) die "unexpected option in reap: $1" ;;
+            *) only_ids+=("$1"); shift ;;
+          esac
+        done
+        ;;
+      *) die "usage: fm-idle-session-reap.sh reap [--only <id>...]" ;;
+    esac
+  done
   [ -d "$STATE" ] || die "state directory not found: $STATE"
   fm_lock_try_acquire "$LOCK" || exit 0
   trap 'fm_lock_release "$LOCK"' EXIT
+  REAP_FAILED_IDS=()
   prune_refusals
   scan_all
   if [ "${#REAP_READY[@]}" -gt 0 ]; then
     for i in "${!REAP_READY[@]}"; do
-      [ "$started" -lt 3 ] || break
+      tid="${REAP_READY[$i]}"
+      if [ "${#only_ids[@]}" -gt 0 ]; then
+        match=0
+        for oid in "${only_ids[@]}"; do
+          [ "$oid" = "$tid" ] && { match=1; break; }
+        done
+        [ "$match" -eq 1 ] || continue
+      else
+        [ "$started" -lt 3 ] || break
+      fi
       started=$((started + 1))
-      reap_one "${REAP_READY[$i]}" "${REAP_READY_LINES[$i]}"
+      reap_one "$tid" "${REAP_READY_LINES[$i]}"
     done
   fi
+  emit_pool_wakes ${only_ids[@]+"${only_ids[@]}"}
   publish_report
   print_rows
 }
 
 case "${1:-}" in
-  scan) [ "$#" -eq 1 ] || die "usage: fm-idle-session-reap.sh scan|reap"; cmd_scan ;;
-  reap) [ "$#" -eq 1 ] || die "usage: fm-idle-session-reap.sh scan|reap"; cmd_reap ;;
+  scan) [ "$#" -eq 1 ] || die "usage: fm-idle-session-reap.sh scan|reap [--only <id>...]|report"; cmd_scan ;;
+  reap) shift; cmd_reap "$@" ;;
+  report) [ "$#" -eq 1 ] || die "usage: fm-idle-session-reap.sh scan|reap [--only <id>...]|report"; cmd_report ;;
   -h|--help) usage ;;
-  *) die "usage: fm-idle-session-reap.sh scan|reap" ;;
+  *) die "usage: fm-idle-session-reap.sh scan|reap [--only <id>...]|report" ;;
 esac

@@ -211,7 +211,7 @@ case "$mode" in
   pipeline) echo "REFUSED: no-mistakes run for $1 is still parked after axi abort" >&2; exit 1 ;;
   false-positive|ship-not-landed|closeout-own)
     # The two refusal classes that reach the fallback, in the words of
-    # bin/fm-teardown.sh and bin/fm-teardown-nested-lib.sh; they stop once the
+    # bin/fm-teardown.sh and bin/fm_copy_custody.py; they stop once the
     # copy is gone.
     if [ -e "$copy" ]; then
       case "$mode" in
@@ -227,8 +227,8 @@ case "$mode" in
     done_ok "$1"
     ;;
   # An orphan nested copy refused for a HEAD that is not proved landed: teardown
-  # (bin/fm-teardown-nested-lib.sh teardown_foreign_copies_prove, then bin/
-  # fm-teardown.sh require_registered_slot_copies) always prints both lines.
+  # (bin/fm_copy_custody.py and bin/fm-teardown.sh)
+  # always prints both lines.
   foreign-head)
     echo "REFUSED: foreign copy $copy/.claude/worktrees/n1 stays in pool slot $copy: its HEAD 0123456789ab is not proved landed." >&2
     echo "REFUSED: pool slot $copy contains registered copy $copy/.claude/worktrees/n1 that is not one of task $1's proven copies; its record and lease must stay in place, even with --force." >&2
@@ -781,9 +781,9 @@ scn_unignored_nested_clone_with_unpushed_work_is_kept() {
   return 0
 }
 
-# The prune must judge an ignored entry the way bin/fm-teardown-nested-lib.sh
+# The prune must judge an ignored entry the way bin/fm_copy_custody.py
 # does: for each entry below, the prune's classifier (fm_mp_prove_ignored) and
-# teardown's own (teardown_preservable_ignored) must agree on whether it blocks
+# custody's own (preservable_ignored_entries) must agree on whether it blocks
 # removal, so a name that one list learns and the other lacks fails here. Each
 # entry is the only ignored thing of its own throwaway repo; a trailing slash is
 # a directory holding one file. Other entries under .claude and .opencode are
@@ -836,7 +836,7 @@ make_ignored_entry_repo() {  # <dir> <entry>
 
 teardown_ignored_verdict() {  # <real-copy>: passes | blocks
   local out
-  out=$(bash -c 'set -u; . "$1/fm-teardown-nested-lib.sh" && teardown_preservable_ignored "$2"' _ "$ROOT/bin" "$1" 2>/dev/null) || { printf 'error'; return 0; }
+  out=$(python3 -I "$ROOT/bin/fm_copy_custody.py" preservable-ignored --worktree "$1" --mode default 2>/dev/null) || { printf 'error'; return 0; }
   if [ -z "$out" ]; then printf 'passes'; else printf 'blocks'; fi
 }
 
@@ -1111,7 +1111,7 @@ scn_unreadable_data_directory_keeps_the_copy() {
 # prune_git_verdict <copy> <pr-number-or-empty> <own|all>: runs the git proof
 # alone, as `verdict|reason`.
 prune_git_verdict() {
-  bash -c 'set -u; . "$1/fm-timeout-lib.sh"; . "$1/fm-backend.sh"; . "$1/fm-task-copy-lib.sh"; . "$1/fm-merge-prune-lib.sh"; fm_mp_prove_git "$2" "$3" nofetch "$4" >/dev/null 2>&1; printf "%s|%s" "$FM_MP_VERDICT" "$FM_MP_REASON"' _ "$BIN_DIR" "$1" "$2" "$3" 2>/dev/null
+  bash -c 'set -u; . "$1/fm-timeout-lib.sh"; . "$1/fm-backend.sh"; . "$1/fm-merge-prune-lib.sh"; fm_mp_prove_git "$2" "$3" nofetch "$4" >/dev/null 2>&1; printf "%s|%s" "$FM_MP_VERDICT" "$FM_MP_REASON"' _ "$BIN_DIR" "$1" "$2" "$3" 2>/dev/null
 }
 
 # An empty nested `git init` has no commit to compare and so carries nothing.
@@ -3097,7 +3097,7 @@ test_fallback_removes_an_unignored_clean_nested_clone_with_the_slot() { assert_s
 test_fallback_removes_an_unignored_clean_nested_worktree_with_the_slot() { assert_scenario scn_unignored_nested_worktree_goes_with_the_slot "a clean linked worktree of the project nested in the copy, which the project's .gitignore does not cover, is removed before the destroy so treehouse does not refuse the slot as dirty"; }
 test_fallback_keeps_an_untracked_file_beside_an_unignored_nested_clone() { assert_scenario scn_unignored_nested_clone_does_not_hide_an_untracked_file "an untracked file beside a nested clone still keeps the copy with one wake naming that file"; }
 test_fallback_keeps_an_unignored_nested_clone_with_unpushed_work() { assert_scenario scn_unignored_nested_clone_with_unpushed_work_is_kept "a nested clone that the project's .gitignore does not cover, with an unpushed commit, keeps the slot with one wake naming the clone"; }
-test_fallback_judges_ignored_entries_like_teardown() { assert_scenario scn_ignored_entries_get_teardowns_verdict "the prune and bin/fm-teardown-nested-lib.sh agree on whether each ignored entry blocks removal"; }
+test_fallback_judges_ignored_entries_like_teardown() { assert_scenario scn_ignored_entries_get_teardowns_verdict "the prune and bin/fm_copy_custody.py agree on whether each ignored entry blocks removal"; }
 test_fallback_counts_the_caches_of_a_wholly_ignored_tac_as_scratch() { assert_scenario scn_wholly_ignored_tac_caches_are_the_named_exception "the one named difference from teardown: a wholly ignored .tac/ holding .venv and node_modules passes the prune and blocks teardown, and state.json beside them still blocks both"; }
 test_fallback_counts_the_tooling_files_under_data_and_state_as_scratch() { assert_scenario scn_tooling_paths_under_data_and_state_are_the_second_named_exception "the second named difference from teardown: the exact tooling paths under an ignored data/ and state/ pass the prune and block teardown, and data/report.md or state/other.log beside them still blocks both"; }
 test_fallback_removes_a_copy_holding_only_tooling_files() { assert_scenario scn_copy_with_only_tooling_files_is_removed "a pool copy whose only ignored files are the exact tooling files under data/ and state/ is removed with no wake"; }

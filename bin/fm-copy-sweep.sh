@@ -72,7 +72,7 @@
 #                      per-run locked release cap is reached, eligible next run.
 #   REAPABLE-PROVEN    clean, HEAD contained in a remote branch (the whole-slot
 #                      reaper's rule) or its content already in the default
-#                      branch (bin/fm-task-copy-lib.sh's landed rule, the one
+#                      branch (bin/fm_copy_custody.py's landed rule, the one
 #                      bin/fm-teardown.sh uses), no process inside, no record.
 #   REAPABLE-DRIVER    a clean worktree root, no active record, no process
 #                      inside, HEAD contained in a remote branch or its tree
@@ -193,7 +193,7 @@
 # classification ignores it, report mode leaves it, and --apply removes it and
 # lists RECEIPT-CLEARED. bin/fm-teardown.sh writes the same receipt, in a complete
 # form with more lines after the first four, as soon as the driver keeps an own
-# nested copy of a task (bin/fm-teardown-nested-lib.sh owns the fields); the sweep
+# nested copy of a task (bin/fm_copy_custody.py owns the fields); the sweep
 # holds that copy by the same rules and shows only the fourth line as its reason. A
 # receipt that is not a regular readable file holds its copy as well.
 # Exit 3 with cleanup_ignored_payload_archived_tree_retained is KEPT, not FAILED:
@@ -249,7 +249,7 @@
 # no file of its own;
 # `check` writes only the size cache and the record (budgets and live copies).
 # Report, check and --apply prove content by the same merge-tree rule
-# (fm_task_copy_content_in_default), so on the same refs a report line predicts
+# (`fm_copy_custody.py content-in-default`), so on the same refs a report line predicts
 # what --apply decides. That rule can add Git objects to the object store; it moves
 # no ref and touches no worktree.
 # Only the landed proof in --apply mode fetches the default branch (as the
@@ -338,18 +338,16 @@ REGISTER_BIN="$SCRIPT_DIR/fm-check-register.sh"
 PROC_BUDGET_BIN="$SCRIPT_DIR/fm-proc-budget.sh"
 MAX_LINE=1600
 
+# shellcheck source=bin/fm-secondmate-registry-lib.sh
+. "$SCRIPT_DIR/fm-secondmate-registry-lib.sh"
 # shellcheck source=bin/fm-wake-lib.sh
 . "$SCRIPT_DIR/fm-wake-lib.sh"
 # shellcheck source=bin/fm-backend.sh
 . "$SCRIPT_DIR/fm-backend.sh"
 # shellcheck source=bin/fm-lock-lib.sh
 . "$SCRIPT_DIR/fm-lock-lib.sh"
-# shellcheck source=bin/fm-task-copy-lib.sh
-. "$SCRIPT_DIR/fm-task-copy-lib.sh"
 # shellcheck source=bin/fm-refuse-lib.sh
 . "$SCRIPT_DIR/fm-refuse-lib.sh"
-# shellcheck source=bin/fm-teardown-nested-lib.sh
-. "$SCRIPT_DIR/fm-teardown-nested-lib.sh"
 # shellcheck source=bin/fm-pr-lib.sh
 . "$SCRIPT_DIR/fm-pr-lib.sh"
 # shellcheck source=bin/fm-timeout-lib.sh
@@ -358,6 +356,312 @@ MAX_LINE=1600
 . "$SCRIPT_DIR/fm-line-cap-lib.sh"
 # shellcheck source=bin/fm-check-lib.sh
 . "$SCRIPT_DIR/fm-check-lib.sh"
+
+# --- custody bridge adapters backed by bin/fm_copy_custody.py ----------------
+CUSTODY_BIN="$SCRIPT_DIR/fm_copy_custody.py"
+SWEEP_BRIDGE_DIR=
+SWEEP_BRIDGE_PID=
+
+sweep_bridge_cleanup() {
+  [ -n "${SWEEP_BRIDGE_DIR:-}" ] || return 0
+  rm -f -- \
+    "$SWEEP_BRIDGE_DIR/in" \
+    "$SWEEP_BRIDGE_DIR/out" \
+    "$SWEEP_BRIDGE_DIR/listening" \
+    "$SWEEP_BRIDGE_DIR/args" \
+    "$SWEEP_BRIDGE_DIR/env" \
+    "$SWEEP_BRIDGE_DIR/cwd" \
+    "$SWEEP_BRIDGE_DIR/stdin" \
+    "$SWEEP_BRIDGE_DIR/res.out" \
+    "$SWEEP_BRIDGE_DIR/res.err"
+  rmdir "$SWEEP_BRIDGE_DIR" 2>/dev/null || true
+  SWEEP_BRIDGE_DIR=
+}
+
+sweep_bridge_stop() {
+  if [ -n "${SWEEP_BRIDGE_PID:-}" ]; then
+    printf 'quit\n' >&7 2>/dev/null || true
+    exec 7>&- 8<&- 2>/dev/null || true
+    wait "$SWEEP_BRIDGE_PID" 2>/dev/null || {
+      kill "$SWEEP_BRIDGE_PID" 2>/dev/null || true
+      wait "$SWEEP_BRIDGE_PID" 2>/dev/null || true
+    }
+    SWEEP_BRIDGE_PID=
+  fi
+  sweep_bridge_cleanup
+}
+
+sweep_bridge_start() {
+  local ticks=0
+  [ -z "${SWEEP_BRIDGE_PID:-}" ] || return 0
+  if [ "${SCAN_DEADLINE:-0}" -gt 0 ] && [ $((SCAN_DEADLINE - $(date +%s))) -le 5 ]; then
+    return 0
+  fi
+  SWEEP_BRIDGE_DIR=$(mktemp -d "${TMPDIR:-/tmp}/fm-sweep-bridge.XXXXXX" 2>/dev/null) || {
+    SWEEP_BRIDGE_DIR=
+    return 0
+  }
+  if ! mkfifo "$SWEEP_BRIDGE_DIR/in" "$SWEEP_BRIDGE_DIR/out" 2>/dev/null; then
+    sweep_bridge_cleanup
+    return 0
+  fi
+  command python3 -I "$CUSTODY_BIN" bridge --dir "$SWEEP_BRIDGE_DIR" </dev/null >/dev/null 2>&1 &
+  SWEEP_BRIDGE_PID=$!
+  while [ ! -e "$SWEEP_BRIDGE_DIR/listening" ] && [ "$ticks" -lt 150 ]; do
+    if ! kill -0 "$SWEEP_BRIDGE_PID" 2>/dev/null; then
+      wait "$SWEEP_BRIDGE_PID" 2>/dev/null || true
+      SWEEP_BRIDGE_PID=
+      sweep_bridge_cleanup
+      return 0
+    fi
+    sleep 0.1
+    ticks=$((ticks + 1))
+  done
+  if [ ! -e "$SWEEP_BRIDGE_DIR/listening" ]; then
+    kill "$SWEEP_BRIDGE_PID" 2>/dev/null || true
+    wait "$SWEEP_BRIDGE_PID" 2>/dev/null || true
+    SWEEP_BRIDGE_PID=
+    sweep_bridge_cleanup
+    return 0
+  fi
+  exec 7>"$SWEEP_BRIDGE_DIR/in" 8<"$SWEEP_BRIDGE_DIR/out"
+}
+
+sweep_custody() {
+  local rc=1
+  if { [ "${CLASSIFY_BOUNDED:-0}" = 1 ] && [ "${SCAN_DEADLINE:-0}" -gt 0 ]; } || [ -z "${SWEEP_BRIDGE_PID:-}" ]; then
+    python3 -I "$CUSTODY_BIN" "$@"
+    return
+  fi
+  if [ "${SCAN_DEADLINE:-0}" -gt 0 ] && [ "$(date +%s)" -ge "$SCAN_DEADLINE" ]; then
+    return 124
+  fi
+  printf '%s' "$PWD" > "$SWEEP_BRIDGE_DIR/cwd"
+  printf 'PATH=%s\0FM_HOME=%s\0FM_STATE_OVERRIDE=%s\0FM_DATA_OVERRIDE=%s\0FM_CONFIG_OVERRIDE=%s\0' \
+    "${PATH:-}" "${FM_HOME:-}" "${STATE:-}" "${DATA_DIR:-}" "${CONFIG_DIR:-}" > "$SWEEP_BRIDGE_DIR/env"
+  if [ "$#" -gt 0 ]; then
+    printf '%s\0' "$@" > "$SWEEP_BRIDGE_DIR/args"
+  else
+    : > "$SWEEP_BRIDGE_DIR/args"
+  fi
+  if [ "${SWEEP_CUSTODY_STDIN:-0}" = 1 ]; then
+    cat > "$SWEEP_BRIDGE_DIR/stdin"
+  else
+    : > "$SWEEP_BRIDGE_DIR/stdin"
+  fi
+  printf 'go\n' >&7 || return 1
+  IFS= read -r rc <&8 || rc=1
+  [ ! -s "$SWEEP_BRIDGE_DIR/res.out" ] || cat "$SWEEP_BRIDGE_DIR/res.out"
+  [ ! -s "$SWEEP_BRIDGE_DIR/res.err" ] || cat "$SWEEP_BRIDGE_DIR/res.err" >&2
+  return "$rc"
+}
+
+sweep_canonical_dir() {
+  [ -n "${1:-}" ] && [ -d "$1" ] || return 1
+  (cd "$1" 2>/dev/null && pwd -P)
+}
+
+sweep_record_paths_to() {
+  local meta=$1 value line
+  FM_TASK_COPY_RECORD_PATHS=()
+  for value in worktree home; do
+    fm_meta_get_to line "$meta" "$value"
+    [ -z "$line" ] || FM_TASK_COPY_RECORD_PATHS+=("$value $line")
+  done
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in
+      prior_worktree=?*) FM_TASK_COPY_RECORD_PATHS+=("prior_worktree ${line#prior_worktree=}") ;;
+    esac
+  done < "$meta" 2>/dev/null || true
+}
+
+sweep_same_repository() {
+  sweep_custody same-repository --worktree "$1" --project "$2" >/dev/null 2>&1
+}
+
+FM_TASK_COPY_NESTED=
+FM_TASK_COPY_UNREADABLE_REGISTRATION=
+sweep_read_registered_nested() {
+  local out rc=0
+  FM_TASK_COPY_NESTED=
+  FM_TASK_COPY_UNREADABLE_REGISTRATION=
+  out=$(sweep_custody list-nested --clone "$1" --report-unreadable 2>/dev/null) || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    case "$out" in
+      UNREADABLE:*.)
+        FM_TASK_COPY_UNREADABLE_REGISTRATION=${out#UNREADABLE:}
+        FM_TASK_COPY_UNREADABLE_REGISTRATION=${FM_TASK_COPY_UNREADABLE_REGISTRATION%.}
+        ;;
+    esac
+    return 1
+  fi
+  FM_TASK_COPY_NESTED=$out
+}
+
+sweep_unreadable_list_text() {
+  local note=''
+  if [ -n "${FM_TASK_COPY_UNREADABLE_REGISTRATION:-}" ]; then
+    printf -v note ' (registration %q cannot be read)' "$FM_TASK_COPY_UNREADABLE_REGISTRATION"
+  fi
+  printf '%s worktree registration list could not be read%s' "${1:-the}" "$note"
+}
+
+sweep_content_in_default() {
+  local wt=$1 proj=$2 fetch=${5:-}
+  sweep_custody content-in-default --worktree "$wt" --project "$proj" --head "${4:-HEAD}" ${fetch:+--no-fetch} >/dev/null 2>&1
+}
+
+sweep_launcher_state() {
+  sweep_custody launcher-state --pid "$1" >/dev/null 2>&1
+}
+
+FM_TASK_COPY_OTHER_ID=
+FM_TASK_COPY_OTHER_FIELD=
+sweep_other_record() {
+  local rec_meta=$1 st_dir=$2 copy=$3 out rc=0
+  FM_TASK_COPY_OTHER_ID=
+  FM_TASK_COPY_OTHER_FIELD=
+  out=$(sweep_custody other-record --home "${FM_HOME:-}" --state-dir "$st_dir" --copy "$copy" ${rec_meta:+--record-meta "$rec_meta"} 2>/dev/null) || rc=$?
+  if [ "$rc" -eq 0 ] && [ -n "$out" ]; then
+    FM_TASK_COPY_OTHER_ID=${out%%$'\t'*}
+    FM_TASK_COPY_OTHER_FIELD=${out#*$'\t'}
+  fi
+  return "$rc"
+}
+
+sweep_copy_identity() {
+  sweep_custody copy-identity --copy "$1" 2>/dev/null
+}
+
+sweep_path_positively_gone() {
+  sweep_custody path-gone --path "$1" >/dev/null 2>&1
+}
+
+sweep_sha256() {
+  if [ -n "${1:-}" ]; then
+    sweep_custody sha256 --file "$1" 2>/dev/null
+  else
+    SWEEP_CUSTODY_STDIN=1 sweep_custody sha256 2>/dev/null
+  fi
+}
+
+TEARDOWN_FOREIGN_LOCK=
+TEARDOWN_FOREIGN_LOCK_FILE=
+sweep_copy_lock_file() {
+  local out rc=0 lk_kind lk_file lk_reason
+  TEARDOWN_FOREIGN_LOCK=
+  TEARDOWN_FOREIGN_LOCK_FILE=
+  out=$(sweep_custody vernant-lock --copy "$1" 2>/dev/null) || rc=$?
+  [ "$rc" -eq 0 ] || return 2
+  lk_kind=${out%%$'\t'*}
+  out=${out#*$'\t'}
+  out=${out#*$'\t'} # skip pid
+  lk_file=${out%%$'\t'*}
+  case "$lk_kind" in
+    absent) return 1 ;;
+    vernant|other)
+      TEARDOWN_FOREIGN_LOCK_FILE=$lk_file
+      if [ -r "$lk_file" ] && [ ! -L "$lk_file" ]; then
+        IFS= read -r lk_reason < "$lk_file" || true
+        TEARDOWN_FOREIGN_LOCK=$lk_reason
+      fi
+      return 0
+      ;;
+    *) return 2 ;;
+  esac
+}
+
+sweep_parse_vernant_lock_pid() {
+  local marker owner launcher extra pid
+  read -r marker owner launcher extra <<< "$1"
+  [ -z "$extra" ] && [ "$marker" = vernant-session-active ] || return 1
+  case "$owner" in owner=?*) ;; *) return 1 ;; esac
+  pid=${launcher#launcher=}
+  [ "$pid" != "$launcher" ] || return 1
+  case "$pid" in ''|0*|*[!0-9]*) return 1 ;; esac
+  printf '%s\n' "$pid"
+}
+
+sweep_pid_age_secs() {
+  local etime days=0 a b c hours minutes seconds
+  etime=$(LC_ALL=C ps -p "$1" -o etime= 2>/dev/null) || return 1
+  etime=${etime//[[:space:]]/}
+  [ -n "$etime" ] || return 1
+  case "$etime" in *-*) days=${etime%%-*}; etime=${etime#*-} ;; esac
+  IFS=: read -r a b c <<< "$etime"
+  if [ -n "$c" ]; then hours=$a minutes=$b seconds=$c; else hours=0 minutes=$a seconds=$b; fi
+  case "$days$hours$minutes$seconds" in ''|*[!0-9]*) return 1 ;; esac
+  printf '%s\n' "$(( ((10#$days * 24 + 10#$hours) * 60 + 10#$minutes) * 60 + 10#$seconds ))"
+}
+
+TEARDOWN_IGNORED_LIST=()
+sweep_ignored_list() {
+  local out line
+  TEARDOWN_IGNORED_LIST=()
+  out=$(sweep_custody preservable-ignored --worktree "$1" --mode "${2:-default}" 2>/dev/null) || return 1
+  while IFS= read -r line; do
+    [ -z "$line" ] || TEARDOWN_IGNORED_LIST+=("$line")
+  done <<EOF
+$out
+EOF
+}
+
+sweep_preservable_ignored() {
+  sweep_custody preservable-ignored --worktree "$1" --mode "${2:-default}" 2>/dev/null
+}
+
+sweep_regenerable_ignored() {
+  sweep_custody regenerable-ignored --worktree "$1" 2>/dev/null
+}
+
+sweep_preserve_ignored() {
+  local copy=$1 mode=${2:-releasable} dest_parent err
+  dest_parent="$DATA/${ID:-copy-sweep}/nested-copy-preserved"
+  err=$(sweep_custody preserve-ignored --copy "$copy" --dest-parent "$dest_parent" --mode "$mode" 2>&1) || {
+    printf '%s\n' "$err" >&2
+    return 1
+  }
+  [ -z "$err" ] || echo "teardown: preserved ignored files from $(fm_refuse_text "$copy") in $err" >&2
+}
+
+TEARDOWN_CLOSEOUT_STDOUT=
+TEARDOWN_CLOSEOUT_OUT=
+sweep_run_closeout() {
+  local slot=$1 copy=$2 execute=--execute-cleanup driver py rc=0 capture=${4:-} own_capture=0
+  [ "${3:-}" != plan ] || execute=
+  TEARDOWN_CLOSEOUT_STDOUT=
+  TEARDOWN_CLOSEOUT_OUT=
+  driver=$slot/scripts/git-stability/closeout_pr.py
+  py=${FM_TEARDOWN_VERNANT_PYTHON:-$slot/.venv/bin/python}
+  [ -f "$driver" ] && [ -x "$py" ] || return 127
+  if [ -z "$capture" ]; then
+    capture=$(mktemp "${TMPDIR:-/tmp}/fm-closeout-stdout.XXXXXX") || {
+      TEARDOWN_CLOSEOUT_OUT="Vernant's closeout stdout could not be captured"
+      return 1
+    }
+    own_capture=1
+  fi
+  TEARDOWN_CLOSEOUT_OUT=$(
+    set -o pipefail
+    local status=0
+    { ( cd "$slot" && "$py" "$driver" --cleanup-worktree "$copy" ${execute:+"$execute"} ) | tee "$capture"; } 2>&1 || status=$?
+    printf '.'
+    exit "$status"
+  ) || rc=$?
+  TEARDOWN_CLOSEOUT_OUT=${TEARDOWN_CLOSEOUT_OUT%.}
+  TEARDOWN_CLOSEOUT_STDOUT=$(cat "$capture" || exit 1; printf '.') || rc=1
+  TEARDOWN_CLOSEOUT_STDOUT=${TEARDOWN_CLOSEOUT_STDOUT%.}
+  [ "$own_capture" = 0 ] || rm -f -- "$capture"
+  return "$rc"
+}
+
+sweep_closeout_plan_verdict_allows() {
+  printf '%s' "$1" | jq -s -e 'length == 1 and (.[0] | type == "object" and .allowed == true)' >/dev/null 2>&1
+}
+
+sweep_closeout_plan_verdict_retains_tree() {
+  printf '%s' "$1" | jq -s -e 'length == 1 and (.[0] | type == "object" and .ignored_payload_disposition == "archive_then_retain_tree")' >/dev/null 2>&1
+}
 
 usage() {
   sed -n '2,/^set -u$/{/^set -u$/d;s/^# \{0,1\}//;p;}' "$0"
@@ -533,6 +837,7 @@ scan_out_of_time() {
 # Records one clone and scans it at once, so a check that runs out of time has
 # measured every clone it reached.
 emit_clone() {  # <pool> <container> <clone>
+  sweep_bridge_start
   CLONES="$CLONES$1"$'\t'"$2"$'\t'"$3"$'\n'
   scan_clone "$1" "$2" "$3" </dev/null
 }
@@ -550,13 +855,13 @@ read_live_task_copies() {
       scan_out_of_time && return
       kind=$(fm_meta_get "$meta" kind)
       case "${kind:-ship}" in ship|scout) ;; *) continue ;; esac
-      # Pure-bash read, no process substitution per record (bin/fm-task-copy-lib.sh).
-      fm_task_copy_record_paths_to "$meta"
+      # Pure-bash read, no process substitution per record.
+      sweep_record_paths_to "$meta"
       rec_lines=(${FM_TASK_COPY_RECORD_PATHS[@]+"${FM_TASK_COPY_RECORD_PATHS[@]}"})
       for line in ${rec_lines[@]+"${rec_lines[@]}"}; do
         field=${line%% *}
         case "$field" in worktree|prior_worktree) ;; *) continue ;; esac
-        path=$(fm_task_copy_canonical_dir "${line#* }") || continue
+        path=$(sweep_canonical_dir "${line#* }") || continue
         LIVE_TASK_COPIES="$LIVE_TASK_COPIES$path"$'\t'"${meta##*/}"$'\n'
       done
     done
@@ -576,7 +881,7 @@ enumerate_clones() {
   state_dirs=("${FM_LOCAL_FIRSTMATE_STATES[@]}")
   for state in "$TREEHOUSE_ROOT"/*/treehouse-state.json; do
     [ -f "$state" ] && [ ! -L "$state" ] || continue
-    pool_dir=$(fm_task_copy_canonical_dir "${state%/*}") || continue
+    pool_dir=$(sweep_canonical_dir "${state%/*}") || continue
     if ! command -v jq >/dev/null 2>&1; then
       add_note "pool $pool_dir was not read: jq is not installed"
       continue
@@ -588,7 +893,7 @@ enumerate_clones() {
     while IFS= read -r path; do
       [ -n "$path" ] || continue
       scan_out_of_time && break 2
-      clone=$(fm_task_copy_canonical_dir "$path") || continue
+      clone=$(sweep_canonical_dir "$path") || continue
       case "$clone" in "$pool_dir"/*) ;; *) continue ;; esac
       git -C "$clone" rev-parse --git-dir >/dev/null 2>&1 || continue
       clone_seen "$clone" && continue
@@ -596,13 +901,13 @@ enumerate_clones() {
     done <<< "$entry"
   done
   for state_dir in "${state_dirs[@]}"; do
-    home=$(fm_task_copy_canonical_dir "${state_dir%/*}") || continue
+    home=$(sweep_canonical_dir "${state_dir%/*}") || continue
     for path in "$home"/projects/*; do
       [ -d "$path" ] || continue
       scan_out_of_time && break 2
-      clone=$(fm_task_copy_canonical_dir "$path") || continue
+      clone=$(sweep_canonical_dir "$path") || continue
       top=$(git -C "$clone" rev-parse --show-toplevel 2>/dev/null) || continue
-      [ "$(fm_task_copy_canonical_dir "$top")" = "$clone" ] || continue
+      [ "$(sweep_canonical_dir "$top")" = "$clone" ] || continue
       clone_seen "$clone" && continue
       emit_clone - "$home" "$clone"
     done
@@ -611,9 +916,9 @@ enumerate_clones() {
 
 # Sets FM_TASK_COPY_NESTED to the registered worktrees strictly inside <clone>,
 # and on failure FM_TASK_COPY_UNREADABLE_REGISTRATION to the registration that
-# could not be read, if any; bin/fm-task-copy-lib.sh owns the enumeration.
+# could not be read, if any; bin/fm_copy_custody.py owns the enumeration.
 list_nested() {  # <clone>
-  fm_task_copy_read_registered_nested "$1"
+  sweep_read_registered_nested "$1"
 }
 
 # --- bounded commands --------------------------------------------------------
@@ -649,12 +954,21 @@ lsof() { bounded lsof "$@"; }
 
 find() { bounded find "$@"; }
 
+python3() { bounded python3 "$@"; }
+
 # --- process table -----------------------------------------------------------
 
 PROC_PIDS=()
 PROC_CWDS=()
 PROC_COUNT=0
 PROC_OK=1
+
+sweep_lsof_name_to() {  # <output-variable> <lsof -F n field>
+  case "$2" in
+    *\\*) printf -v "$1" '%b' "$2" ;;
+    *) printf -v "$1" '%s' "$2" ;;
+  esac
+}
 
 # Parallel pid and decoded-cwd arrays from a bounded system-wide cwd scan,
 # so tabs and newlines in a decoded lsof name cannot split or truncate records.
@@ -673,8 +987,8 @@ scan_processes() {
       p*) pid=${line#p} ;;
       n*)
         case "$pid" in ''|*[!0-9]*) continue ;; esac
-        fm_lsof_name_to name "${line#n}"
-        if [ "$pid" != "$$" ]; then
+        sweep_lsof_name_to name "${line#n}"
+        if [ "$pid" != "$$" ] && [ "$pid" != "${SWEEP_BRIDGE_PID:-}" ]; then
           PROC_PIDS[PROC_COUNT]=$pid
           PROC_CWDS[PROC_COUNT]=$name
           PROC_COUNT=$((PROC_COUNT + 1))
@@ -706,13 +1020,13 @@ REASON=
 APPLY=0
 
 # True when the copy's content is already in the default branch, by the one
-# merge-tree rule of bin/fm-task-copy-lib.sh. Only --apply fetches; the others
+# merge-tree rule of bin/fm_copy_custody.py. Only --apply fetches; the others
 # read the refs that are already here.
-content_in_default() {  # <copy> <clone>
+sweep_check_content_in_default() {  # <copy> <clone>
   if [ "$APPLY" = 1 ]; then
-    fm_task_copy_content_in_default "$1" "$2"
+    sweep_content_in_default "$1" "$2"
   else
-    fm_task_copy_content_in_default "$1" "$2" "" HEAD no-fetch
+    sweep_content_in_default "$1" "$2" "" HEAD no-fetch
   fi
 }
 
@@ -730,7 +1044,7 @@ sweep_vernant_lock_pid() {  # <lock-file>
     && ! cmp -s "$1" <(printf '%s\n' "$reason"); then
     return 1
   fi
-  pid=$(teardown_vernant_lock_pid "$reason") || return 1
+  pid=$(sweep_parse_vernant_lock_pid "$reason") || return 1
   [[ $reason =~ ^vernant-session-active\ owner=[^[:space:]]+\ launcher=$pid$ ]] || return 1
   printf '%s\n' "$pid"
 }
@@ -741,8 +1055,14 @@ sweep_vernant_lock_pid() {  # <lock-file>
 # copy that is safe to remove. Report mode only reads these receipts. A receipt
 # records the SHA-256 of the creation lock the driver was asked to release, the
 # copy's path and the copy's identity (see copy_identity).
+sweep_retained_receipt() {
+  local hash
+  hash=$(printf '%s' "$2" | sweep_sha256) || return 1
+  printf '%s/copy-sweep/retained/%s\n' "$1" "$hash"
+}
+
 retained_receipt() {  # <copy>
-  teardown_retained_receipt "$DATA_DIR" "$1"
+  sweep_retained_receipt "$DATA_DIR" "$1"
 }
 
 record_driver_retention() {  # <copy> <lock-sha256> <identity> <reason>
@@ -766,7 +1086,7 @@ record_driver_retention() {  # <copy> <lock-sha256> <identity> <reason>
 RECEIPT_STALE_COPY=
 RECEIPT_STALE_WHY=
 
-# path_positively_gone (bin/fm-teardown-nested-lib.sh) tells a path that is gone from one
+# sweep_path_positively_gone (bin/fm_copy_custody.py) tells a path that is gone from one
 # that exists or cannot be looked up.
 
 receipt_is_stale() {  # <receipt>
@@ -782,21 +1102,21 @@ receipt_is_stale() {  # <receipt>
     RECEIPT_STALE_WHY="it records no lock hash, copy path and copy identity"
     return 0
   fi
-  rc=0; path_positively_gone "$copy" || rc=$?
+  rc=0; sweep_path_positively_gone "$copy" || rc=$?
   case "$rc" in
     0) RECEIPT_STALE_WHY="its copy is gone"; return 0 ;;
     1) ;;
     *) return 1 ;;
   esac
   rc=0
-  current=$(copy_identity "$copy") || return 1
+  current=$(sweep_copy_identity "$copy") || return 1
   if [ "$current" != "$identity" ]; then
     RECEIPT_STALE_WHY="a different copy is now at its path"
     return 0
   fi
-  teardown_copy_lock_file "$copy" || rc=$?
+  sweep_copy_lock_file "$copy" || rc=$?
   [ "$rc" = 0 ] || return 1
-  actual=$(teardown_ignored_sha256 "$TEARDOWN_FOREIGN_LOCK_FILE") || return 1
+  actual=$(sweep_sha256 "$TEARDOWN_FOREIGN_LOCK_FILE") || return 1
   [ "$actual" != "$hash" ] || return 1
   RECEIPT_STALE_WHY="the copy there now has a different creation lock"
 }
@@ -815,7 +1135,7 @@ other_home_dir_blocked() {  # <dir>
 
 other_home_retained() {  # <copy>
   local state_dir data rec own_data
-  own_data=$(fm_task_copy_canonical_dir "$DATA_DIR" 2>/dev/null) || own_data=$DATA_DIR
+  own_data=$(sweep_canonical_dir "$DATA_DIR" 2>/dev/null) || own_data=$DATA_DIR
   for state_dir in ${FM_LOCAL_FIRSTMATE_STATES[@]+"${FM_LOCAL_FIRSTMATE_STATES[@]}"}; do
     data=${state_dir%/*}/data
     # A data directory that exists but cannot be read or searched hides every record in it:
@@ -826,13 +1146,13 @@ other_home_retained() {  # <copy>
       return 0
     fi
     [ -d "$data" ] || continue
-    [ "$(fm_task_copy_canonical_dir "$data" 2>/dev/null)" != "$own_data" ] || continue
+    [ "$(sweep_canonical_dir "$data" 2>/dev/null)" != "$own_data" ] || continue
     if other_home_dir_blocked "$data/$CHECK_ID" || other_home_dir_blocked "$data/$CHECK_ID/retained"; then
       CLASS=HELD-LOCKED
       REASON="the retained records of another local home ($data/$CHECK_ID) cannot be read, so the driver is not asked"
       return 0
     fi
-    rec=$(teardown_retained_receipt "$data" "$1") || continue
+    rec=$(sweep_retained_receipt "$data" "$1") || continue
     [ -e "$rec" ] || [ -L "$rec" ] || continue
     if ! { [ -f "$rec" ] && [ ! -L "$rec" ] && [ -r "$rec" ]; }; then
       CLASS=HELD-LOCKED
@@ -853,7 +1173,7 @@ other_home_retained() {  # <copy>
 # the sweep last saw it, and the fingerprint of that latest preserve.
 waiting_record() {  # <copy>
   local hash
-  hash=$(printf '%s' "$1" | teardown_ignored_sha256) || return 1
+  hash=$(printf '%s' "$1" | sweep_sha256) || return 1
   printf '%s/%s/waiting/%s\n' "$DATA_DIR" "$CHECK_ID" "$hash"
 }
 
@@ -896,7 +1216,7 @@ tree_fingerprint() {  # <root> <find-args>...
     [ "$rc" = 0 ] || return 1
     out="$out$sums"$'\n'
   fi
-  printf '%s' "$out" | LC_ALL=C sort | teardown_ignored_sha256
+  printf '%s' "$out" | LC_ALL=C sort | sweep_sha256
 }
 
 # The fingerprint of the entries (paths relative to <copy>) given as arguments.
@@ -907,7 +1227,7 @@ entries_fingerprint() {  # <copy> <entry>...
     [ -z "$entry" ] || paths+=("./$entry")
   done
   if [ "${#paths[@]}" = 0 ]; then
-    printf '' | teardown_ignored_sha256
+    printf '' | sweep_sha256
     return
   fi
   tree_fingerprint "$copy" "${paths[@]}"
@@ -917,7 +1237,7 @@ entries_fingerprint() {  # <copy> <entry>...
 # route's by default, the unlocked route's when all mode is requested. The entries come
 # as NUL-ended names, so a name that holds a newline is fingerprinted as itself.
 content_fingerprint() {  # <copy> [all]
-  teardown_ignored_list "$1" "${2:-releasable}" || return 1
+  sweep_ignored_list "$1" "${2:-releasable}" || return 1
   entries_fingerprint "$1" ${TEARDOWN_IGNORED_LIST[@]+"${TEARDOWN_IGNORED_LIST[@]}"}
 }
 
@@ -926,9 +1246,9 @@ content_fingerprint() {  # <copy> [all]
 activity_fingerprint() {  # <copy> [all]
   local dirs dir
   local -a more=()
-  teardown_ignored_list "$1" "${2:-releasable}" || return 1
+  sweep_ignored_list "$1" "${2:-releasable}" || return 1
   more=(${TEARDOWN_IGNORED_LIST[@]+"${TEARDOWN_IGNORED_LIST[@]}"})
-  dirs=$(teardown_regenerable_ignored "$1") || return 1
+  dirs=$(sweep_regenerable_ignored "$1") || return 1
   while IFS= read -r dir; do
     [ -z "$dir" ] || more+=("$dir")
   done <<< "$dirs"
@@ -983,7 +1303,7 @@ content_quiet() {  # <copy>
   CONTENT_PRESERVED=0
   record=$(waiting_record "$1") || return 2
   [ -e "$record" ] || [ -L "$record" ] || return 0
-  identity=$(copy_identity "$1") || return 2
+  identity=$(sweep_copy_identity "$1") || return 2
   read_waiting "$record" "$1" "$identity" || return 0
   now=$(activity_fingerprint "$1") || return 2
   if [ "$now" = "$WAIT_FINGERPRINT" ]; then
@@ -1015,13 +1335,13 @@ classify() {  # <copy> <clone> <pool> <container>
     REASON="its directory is gone; git worktree prune is the repair"
     return 0
   fi
-  top=$(git -C "$copy" rev-parse --show-toplevel 2>/dev/null) && top=$(fm_task_copy_canonical_dir "$top")
+  top=$(git -C "$copy" rev-parse --show-toplevel 2>/dev/null) && top=$(sweep_canonical_dir "$top")
   if [ "$top" != "$copy" ]; then
     CLASS=ORPHAN-NO-RECORD
     REASON="it is not a readable git worktree root"
     return 0
   fi
-  if ! fm_task_copy_same_repository "$copy" "$clone"; then
+  if ! sweep_same_repository "$copy" "$clone"; then
     CLASS=ORPHAN-NO-RECORD
     REASON="it does not belong to the repository that registered it"
     return 0
@@ -1045,7 +1365,7 @@ classify() {  # <copy> <clone> <pool> <container>
     return 0
   fi
   rc=0
-  teardown_copy_lock_file "$copy" || rc=$?
+  sweep_copy_lock_file "$copy" || rc=$?
   case "$rc" in
     0)
       CLASS=HELD-LOCKED
@@ -1057,10 +1377,10 @@ classify() {  # <copy> <clone> <pool> <container>
       # The sweep never releases a lock naming a running pid, even when its
       # start is newer than the lock. Teardown's recycled-pid policy is broader.
       rc=0
-      fm_task_copy_launcher_state "$pid" || rc=$?
+      sweep_launcher_state "$pid" || rc=$?
       case "$rc" in
         0)
-          REASON="$REASON (launcher $pid is alive; start age=$(teardown_pid_age_secs "$pid" || printf unknown)s; lock mtime=$(file_mtime "$TEARDOWN_FOREIGN_LOCK_FILE" || printf unknown))"
+          REASON="$REASON (launcher $pid is alive; start age=$(sweep_pid_age_secs "$pid" || printf unknown)s; lock mtime=$(file_mtime "$TEARDOWN_FOREIGN_LOCK_FILE" || printf unknown))"
           return 0
           ;;
         1) ;;
@@ -1092,7 +1412,7 @@ classify() {  # <copy> <clone> <pool> <container>
       ;;
   esac
   for pending in "$FM_HOME" "$STATE" "$PWD" "$FM_ROOT"; do
-    pending=$(fm_task_copy_canonical_dir "$pending") || continue
+    pending=$(sweep_canonical_dir "$pending") || continue
     case "$pending/" in
       "$copy"/*)
         CLASS=HELD-LIVE-TASK
@@ -1102,7 +1422,7 @@ classify() {  # <copy> <clone> <pool> <container>
     esac
   done
   rc=0
-  FM_HOME=$home fm_task_copy_other_record "" "$state" "$copy" >/dev/null 2>&1 || rc=$?
+  FM_HOME=$home sweep_other_record "" "$state" "$copy" >/dev/null 2>&1 || rc=$?
   case "$rc" in
     0)
       CLASS=HELD-LIVE-TASK
@@ -1148,7 +1468,7 @@ classify() {  # <copy> <clone> <pool> <container>
   done
   # A locked copy's ignored entries are preserved by its driver release, so only
   # an unlocked copy is held for them; an unreadable list holds either kind.
-  if ! unique=$(teardown_preservable_ignored "$copy"); then
+  if ! unique=$(sweep_preservable_ignored "$copy"); then
     CLASS=ORPHAN-NO-RECORD
     REASON="its ignored files cannot be listed, so none is ruled out"
     return 0
@@ -1160,7 +1480,7 @@ classify() {  # <copy> <clone> <pool> <container>
   fi
   if ! list_nested "$clone"; then
     CLASS=HELD-DIRTY
-    REASON="$(fm_task_copy_unreadable_list_text "its clone's"), so no inner copy is ruled out"
+    REASON="$(sweep_unreadable_list_text "its clone's"), so no inner copy is ruled out"
     return 0
   fi
   nested=$FM_TASK_COPY_NESTED
@@ -1176,7 +1496,7 @@ classify() {  # <copy> <clone> <pool> <container>
     REASON="its HEAD cannot be compared with the remotes"
     return 0
   fi
-  if [ "$count" = 0 ] || content_in_default "$copy" "$clone"; then
+  if [ "$count" = 0 ] || sweep_check_content_in_default "$copy" "$clone"; then
     local proof="HEAD contained in a remote branch"
     [ "$count" = 0 ] || proof="content already in the default branch"
     if [ "$locked" = 1 ]; then
@@ -1290,7 +1610,7 @@ measure_copy() {  # <copy>
 note_regenerable() {  # <copy>
   local dirs dir total=0 unmeasured=0
   case "$CLASS" in REAPABLE-PROVEN|PENDING-DRIVER) ;; *) return 0 ;; esac
-  dirs=$(teardown_regenerable_ignored "$1") || {
+  dirs=$(sweep_regenerable_ignored "$1") || {
     REGENERABLE_UNMEASURED=$((REGENERABLE_UNMEASURED + 1))
     REASON="$REASON; regenerable ? GiB, its directories cannot be listed"
     return 0
@@ -1360,7 +1680,7 @@ record_live_nested_copy() {  # <copy> <clone>
   owner=$(printf '%s' "$LIVE_TASK_COPIES" | awk -F '\t' -v c="$copy" -v root="$clone" '
     ($1 == root || index($1, root "/") == 1) && index(c, $1 "/") == 1 { print $2; exit }')
   [ -n "$owner" ] || return 0
-  teardown_copy_lock_file "$copy" || rc=$?
+  sweep_copy_lock_file "$copy" || rc=$?
   case "$rc" in
     0) stamp=$(file_mtime "$TEARDOWN_FOREIGN_LOCK_FILE") || stamp=; source=lock ;;
     1) stamp=$(file_mtime "$copy") || stamp=; source=directory ;;
@@ -1376,7 +1696,7 @@ record_live_nested_copy() {  # <copy> <clone>
 scan_clone() {  # <pool> <container> <clone>
   local pool=$1 container=$2 clone=$3 copy nested
   if ! list_nested "$clone"; then
-    add_note "clone $clone was not read: $(fm_task_copy_unreadable_list_text its)"
+    add_note "clone $clone was not read: $(sweep_unreadable_list_text its)"
     return 0
   fi
   nested=$FM_TASK_COPY_NESTED
@@ -1472,8 +1792,9 @@ driver_plan_allows() {  # <clone> <copy>
   }
   set -m
   (
+    exec 7>&- 8<&- 2>/dev/null || true
     local r=0
-    teardown_run_closeout "$1" "$2" plan "$dir/verdict" || r=$?
+    sweep_run_closeout "$1" "$2" plan "$dir/verdict" || r=$?
     printf '%s' "$TEARDOWN_CLOSEOUT_OUT" > "$dir/out"
     printf '%s' "$r" > "$dir/rc"
   ) </dev/null &
@@ -1500,11 +1821,11 @@ driver_plan_allows() {  # <clone> <copy>
   fi
   PLAN_WHY=$(printf '%s' "$TEARDOWN_CLOSEOUT_OUT" | tr '\n\t' '  ')
   PLAN_WHY="$(driver_reason_prefix "$TEARDOWN_CLOSEOUT_STDOUT")${PLAN_WHY:0:600}"
-  if [ "$rc" != 0 ] || ! teardown_closeout_plan_verdict_allows "$TEARDOWN_CLOSEOUT_STDOUT"; then
+  if [ "$rc" != 0 ] || ! sweep_closeout_plan_verdict_allows "$TEARDOWN_CLOSEOUT_STDOUT"; then
     PLAN_WHY="its closeout driver would not release it (exit ${rc:-1}): ${PLAN_WHY:-no output}"
     return 1
   fi
-  if teardown_closeout_plan_verdict_retains_tree "$TEARDOWN_CLOSEOUT_STDOUT"; then
+  if sweep_closeout_plan_verdict_retains_tree "$TEARDOWN_CLOSEOUT_STDOUT"; then
     PLAN_WHY="its closeout driver keeps a tree with unique ignored files after archiving them (ignored_payload_disposition=archive_then_retain_tree) and never removes it automatically: $PLAN_WHY"
     return 1
   fi
@@ -1522,7 +1843,7 @@ release_still_proven() {  # <clone> <copy> <pool> <container> <HEAD> <lock-sha25
     return 1
   fi
   actual_head=$(git -C "$2" rev-parse HEAD 2>/dev/null) || return 1
-  actual_lock=$(teardown_ignored_sha256 "$TEARDOWN_FOREIGN_LOCK_FILE") || return 1
+  actual_lock=$(sweep_sha256 "$TEARDOWN_FOREIGN_LOCK_FILE") || return 1
   if [ "$actual_head" != "$5" ] || [ "$actual_lock" != "$6" ]; then
     echo "REFUSED: $2 changed HEAD or creation-lock bytes after its plan; it was not released." >&2
     return 1
@@ -1542,11 +1863,11 @@ execute_refusal_is_temporary() {  # <exit>
 # or absent lock is a partial release.
 copy_still_holds() {  # <copy> <identity> <lock-sha256>
   local actual rc=0
-  actual=$(copy_identity "$1") || return 1
+  actual=$(sweep_copy_identity "$1") || return 1
   [ "$actual" = "$2" ] || return 1
-  teardown_copy_lock_file "$1" || rc=$?
+  sweep_copy_lock_file "$1" || rc=$?
   [ "$rc" = 0 ] || return 1
-  actual=$(teardown_ignored_sha256 "$TEARDOWN_FOREIGN_LOCK_FILE") || return 1
+  actual=$(sweep_sha256 "$TEARDOWN_FOREIGN_LOCK_FILE") || return 1
   [ "$actual" = "$3" ]
 }
 
@@ -1582,7 +1903,7 @@ preserve_still_in_copy() {  # <dir> <copy>
 # The preserve directory this run built for <copy> under <release-id>.
 run_preserve_dir() {  # <copy> <release-id>
   local key
-  key=$(printf '%s' "$1" | teardown_ignored_sha256) || return 1
+  key=$(printf '%s' "$1" | sweep_sha256) || return 1
   printf '%s/%s/nested-copy-preserved/%s\n' "$DATA_DIR" "$2" "$key"
 }
 
@@ -1620,7 +1941,7 @@ discard_unlocked_preserve() {  # <copy> <identity> <release-id>
   local dir actual
   dir=$(run_preserve_dir "$1" "$3") || return 0
   [ -e "$dir" ] || [ -L "$dir" ] || return 0
-  actual=$(copy_identity "$1") && [ "$actual" = "$2" ] || return 0
+  actual=$(sweep_copy_identity "$1") && [ "$actual" = "$2" ] || return 0
   discard_preserve_dir "$dir" "$1" "$3" || true
 }
 
@@ -1661,7 +1982,7 @@ teardown_driver_release() {  # <clone> <copy> <release-id> <pool> <container> <H
   release_still_proven "$clone" "$copy" "$4" "$5" "$6" "$7" || return 2
   preserved=$CONTENT_PRESERVED
   want=$WAIT_PRESERVED
-  if ! identity=$(copy_identity "$copy"); then
+  if ! identity=$(sweep_copy_identity "$copy"); then
     echo "REFUSED: cannot record the driver release of $shown; it was not executed." >&2
     return 2
   fi
@@ -1670,7 +1991,7 @@ teardown_driver_release() {  # <clone> <copy> <release-id> <pool> <container> <H
   elif [ "$preserved" != 1 ]; then
     DATA=$DATA_DIR
     ID=$3
-    teardown_preserve_ignored "$copy" releasable || rc=$?
+    sweep_preserve_ignored "$copy" releasable || rc=$?
     DATA=$saved_data
     ID=$saved_id
   fi
@@ -1689,7 +2010,7 @@ teardown_driver_release() {  # <clone> <copy> <release-id> <pool> <container> <H
       if [ -e "$dir" ] || [ -L "$dir" ]; then
         want=$(preserve_fingerprint "$dir") || want=
       else
-        want=$(printf '' | teardown_ignored_sha256) || want=
+        want=$(printf '' | sweep_sha256) || want=
       fi
     fi
   fi
@@ -1710,7 +2031,7 @@ teardown_driver_release() {  # <clone> <copy> <release-id> <pool> <container> <H
     return 2
   fi
   rc=0
-  teardown_run_closeout "$clone" "$copy" || rc=$?
+  sweep_run_closeout "$clone" "$copy" || rc=$?
   if [ "$rc" != 0 ]; then
     words="$(driver_reason_prefix "$TEARDOWN_CLOSEOUT_STDOUT")$(fm_refuse_text "${TEARDOWN_CLOSEOUT_OUT:0:600}")"
     if execute_refusal_is_temporary "$rc" && copy_still_holds "$copy" "$identity" "$7"; then
@@ -1748,11 +2069,11 @@ clear_stale_receipts() {
     [ -e "$receipt" ] || [ -L "$receipt" ] || continue
     copy=$(sed -n '1s/^copy=//p' "$receipt" 2>/dev/null) || continue
     if [ -n "$copy" ]; then
-      rc=0; path_positively_gone "$copy" || rc=$?
+      rc=0; sweep_path_positively_gone "$copy" || rc=$?
       case "$rc" in
         0) ;;
         1)
-          identity=$(copy_identity "$copy") || continue
+          identity=$(sweep_copy_identity "$copy") || continue
           ! read_waiting "$receipt" "$copy" "$identity" || continue
           ;;
         *) continue ;;
@@ -1812,7 +2133,7 @@ apply_removals() {
       # The copy is Vernant-locked with a launcher pid that is not running. Its
       # driver is the only supported release: it unlocks and removes, after the
       # teardown library preserved every ignored entry it holds.
-      lock_hash=$(teardown_ignored_sha256 "$TEARDOWN_FOREIGN_LOCK_FILE") || {
+      lock_hash=$(sweep_sha256 "$TEARDOWN_FOREIGN_LOCK_FILE") || {
         held="$held$copy"$'\t'"its creation-lock bytes could not be hashed"$'\n'
         continue
       }
@@ -1826,7 +2147,7 @@ apply_removals() {
         continue
       }
       release_rc=0
-      identity=$(copy_identity "$copy") || identity=
+      identity=$(sweep_copy_identity "$copy") || identity=
       err=$(teardown_driver_release "$clone" "$copy" "$release_id" "$pool" "$container" "$head" "$lock_hash" 2>&1) || release_rc=$?
       if [ "$release_rc" != 2 ]; then
         enumeration_rc=0
@@ -1855,9 +2176,9 @@ apply_removals() {
       # directories go with the copy.
       release_id="$CHECK_ID/$stamp-$head"
       preserve_dir=$(run_preserve_dir "$copy" "$release_id") || preserve_dir=
-      identity=$(copy_identity "$copy") || identity=
+      identity=$(sweep_copy_identity "$copy") || identity=
       if [ -z "$preserve_dir" ] || ! activity=$(activity_fingerprint "$copy" all) \
-        || ! err=$(DATA="$DATA_DIR" ID="$release_id" teardown_preserve_ignored "$copy" all 2>&1); then
+        || ! err=$(DATA="$DATA_DIR" ID="$release_id" sweep_preserve_ignored "$copy" all 2>&1); then
         FAILED_COUNT=$((FAILED_COUNT + 1))
         REMOVAL_REPORT="${REMOVAL_REPORT}FAILED"$'\t'"$copy"$'\t'"ignored payload could not be preserved; the copy was left"$'\n'
         continue
@@ -1893,7 +2214,7 @@ apply_removals() {
       if [ -d "$preserve_dir" ] && [ ! -L "$preserve_dir" ]; then
         want=$(preserve_fingerprint "$preserve_dir") || want=
       elif [ ! -e "$preserve_dir" ] && [ ! -L "$preserve_dir" ]; then
-        want=$(printf '' | teardown_ignored_sha256) || want=
+        want=$(printf '' | sweep_sha256) || want=
         preserve_dir=
       fi
       if [ -z "$want" ] || ! now=$(content_fingerprint "$copy" all) || [ "$now" != "$want" ] \
@@ -1912,7 +2233,7 @@ apply_removals() {
     fi
     if ! list_nested "$clone"; then
       FAILED_COUNT=$((FAILED_COUNT + 1))
-      REMOVAL_REPORT="${REMOVAL_REPORT}FAILED"$'\t'"$copy"$'\t'"its registration after removal could not be proved: $(fm_task_copy_unreadable_list_text "its clone's"); no retention receipt was cleared"$'\n'
+      REMOVAL_REPORT="${REMOVAL_REPORT}FAILED"$'\t'"$copy"$'\t'"its registration after removal could not be proved: $(sweep_unreadable_list_text "its clone's"); no retention receipt was cleared"$'\n'
       continue
     fi
     registered=$FM_TASK_COPY_NESTED
@@ -2397,9 +2718,9 @@ run_sweep() {  # report|apply|check
       return 0
     fi
     LOCK_HELD=1
-    trap 'stop_plan; release_lock' EXIT
-    trap 'stop_plan; release_lock; exit 1' HUP INT TERM
   fi
+  trap 'stop_plan; sweep_bridge_stop; release_lock' EXIT
+  trap 'stop_plan; sweep_bridge_stop; release_lock; exit 1' HUP INT TERM
   read_record
   now=$(now_epoch)
   if [ "$mode" = check ]; then
