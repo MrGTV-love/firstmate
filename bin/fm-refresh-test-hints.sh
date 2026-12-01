@@ -167,8 +167,8 @@ def lane_from_selection(selection):
 
 existing = {}
 if hints_file.is_file():
-    for raw in hints_file.read_text(encoding="utf-8").splitlines():
-        line = raw.strip()
+    for raw in hints_file.read_text(encoding="utf-8").split("\n"):
+        line = raw.rstrip("\r\n")
         if not line or line.startswith("#"):
             continue
         parts = line.split("\t")

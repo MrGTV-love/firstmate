@@ -238,7 +238,7 @@ EOF
 }
 
 test_refresh_test_hints_script() {
-  local tmp repo art hints out content rc
+  local tmp repo art hints out content rc row before
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-refresh-hints-test.XXXXXX")
   # shellcheck disable=SC2064
   trap "rm -rf '$tmp'" RETURN
@@ -329,12 +329,16 @@ EOF
   [ "$rc" -ne 0 ] || fail "refresh must refuse a duplicate lane/script hint row: $out"
   assert_contains "$out" "duplicate lane/script row" "duplicate hint refusal must explain why"
 
-  printf 'portable-serial\ttests/fm-lint.test.sh\t2000\textra\n' >"$hints"
-  rc=0
-  out=$(bash "$repo/bin/fm-refresh-test-hints.sh" --input-dir "$art" 2>&1) || rc=$?
-  [ "$rc" -ne 0 ] || fail "refresh must refuse a four-column hint row: $out"
-  assert_contains "$out" "malformed row" "four-column refusal must explain why"
-  assert_contains "$(cat "$hints")" "extra" "a refused refresh must not rewrite the malformed row"
+  for row in 'portable-serial\ttests/fm-lint.test.sh\t2000\textra' 'portable-serial\ttests/fm-lint.test.sh\t2000\t' \
+    ' portable-serial\ttests/fm-lint.test.sh\t2000' 'portable-serial\ttests/fm-lint.test.sh\t2000 '; do
+    printf "$row\\n" >"$hints"
+    before=$(cksum <"$hints")
+    rc=0
+    out=$(bash "$repo/bin/fm-refresh-test-hints.sh" --input-dir "$art" 2>&1) || rc=$?
+    [ "$rc" -ne 0 ] || fail "refresh must refuse the malformed hint row '$row': $out"
+    assert_contains "$out" "row in" "malformed row '$row' refusal must explain why"
+    assert_equals "$before" "$(cksum <"$hints")" "a refused refresh must not rewrite the malformed row '$row'"
+  done
 
   pass "bin/fm-refresh-test-hints.sh takes max green samples at the modeled concurrency, excludes failures and gate skips, reads only lane selections, prunes deleted tests, and fails with coverage"
 }
