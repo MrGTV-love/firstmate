@@ -215,7 +215,8 @@
 # parallel_imbalance_ms (the absolute difference between the sums), and
 # parallel_unhinted (the number of members missing a parallel hint).
 # These sums exclude unhinted members and are estimates, not measured job wall
-# times. Missing parallel hints are reported without failing this guard.
+# times. The guard refuses any member missing a parallel hint and any
+# imbalance above 5% of parallel_max_ms.
 # It also reports parallel_jobs (PORTABLE_PARALLEL_JOBS, the count CI passes as
 # --jobs), parallel_effective_jobs (the bins the model packs: the smaller of
 # parallel_jobs and PORTABLE_PARALLEL_EFFECTIVE_JOBS), parallel_makespan_ms (the
@@ -1521,6 +1522,17 @@ run_coverage_guard() {
   [ "$p2_ms" -le "$parallel_max_ms" ] || parallel_max_ms=$p2_ms
   parallel_imbalance_ms=$((p1_ms - p2_ms))
   [ "$parallel_imbalance_ms" -ge 0 ] || parallel_imbalance_ms=$((-parallel_imbalance_ms))
+  if [ "$((p1_unhinted + p2_unhinted))" -gt 0 ]; then
+    log "coverage guard: $((p1_unhinted + p2_unhinted)) portable parallel members have no portable-parallel hint, so the lanes are packed on a guess"
+    rm -rf "$tmp"
+    return 1
+  fi
+  if [ "$((parallel_imbalance_ms * 20))" -gt "$parallel_max_ms" ]; then
+    log "coverage guard: portable parallel lanes differ by ${parallel_imbalance_ms}ms against a ${parallel_max_ms}ms worst lane, more than 5%"
+    log "rebalance the two portable parallel lanes over the current hints: docs/fm-test-portable-shards.md"
+    rm -rf "$tmp"
+    return 1
+  fi
 
   # The serial target bounds a shard's hinted work. A parallel job runs several
   # scripts beside each other, so its bound is a modeled makespan at the job

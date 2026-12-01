@@ -14,6 +14,46 @@ assert_present "$RUNNER" "bin/fm-test-run.sh is missing"
 assert_present "$REFRESHER" "bin/fm-refresh-test-hints.sh is missing"
 [ -x "$REFRESHER" ] || fail "bin/fm-refresh-test-hints.sh must be executable"
 
+test_checked_out_manifests_pass_coverage() {
+  local out
+  out=$(FM_CPU_PASS_HELD=0 bash "$RUNNER" --check-coverage 2>&1) \
+    || fail "the checked-out manifests must pass --check-coverage: $out"
+  assert_contains "$out" "FM_TEST_COVERAGE ok" "coverage guard success marker for the checked-out manifests"
+  pass "the checked-out manifests pass the coverage guard"
+}
+
+test_parallel_hint_contracts_fail_closed() {
+  local tmp repo name out first
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-parallel-contract.XXXXXX")
+  # shellcheck disable=SC2064
+  trap "rm -rf '$tmp'" RETURN
+  repo="$tmp/repo"
+  mkdir -p "$repo/bin" "$repo/tests"
+  cp "$RUNNER" "$repo/bin/fm-test-run.sh"
+  cp -R "$ROOT/tests/manifests" "$repo/tests/"
+  for name in "$ROOT"/tests/*.test.sh; do
+    : >"$repo/tests/${name##*/}"
+  done
+  first=$(awk -F '\t' '$1 == "portable-parallel" { print $2; exit }' "$ROOT/tests/manifests/weight-hints.tsv")
+  [ -n "$first" ] || fail "the checked-out hints carry no portable-parallel row"
+
+  awk -F '\t' -v s="$first" '!($1 == "portable-parallel" && $2 == s)' "$ROOT/tests/manifests/weight-hints.tsv" \
+    >"$repo/tests/manifests/weight-hints.tsv"
+  if out=$(env -i PATH="$PATH" HOME="${HOME:-/}" TMPDIR="${TMPDIR:-/tmp}" bash "$repo/bin/fm-test-run.sh" --check-coverage 2>&1); then
+    fail "a portable parallel member without a hint must fail --check-coverage: $out"
+  fi
+  assert_contains "$out" "have no portable-parallel hint" "unhinted refusal must explain why"
+
+  awk -F '\t' -v s="$first" 'BEGIN { OFS = "\t" } $1 == "portable-parallel" && $2 == s { $3 = $3 * 3 } { print }' \
+    "$ROOT/tests/manifests/weight-hints.tsv" >"$repo/tests/manifests/weight-hints.tsv"
+  if out=$(env -i PATH="$PATH" HOME="${HOME:-/}" TMPDIR="${TMPDIR:-/tmp}" bash "$repo/bin/fm-test-run.sh" --check-coverage 2>&1); then
+    fail "portable parallel lanes more than 5% apart must fail --check-coverage: $out"
+  fi
+  assert_contains "$out" "more than 5%" "imbalance refusal must explain why"
+
+  pass "the coverage guard refuses unhinted or unbalanced portable parallel lanes"
+}
+
 test_manifest_validation_fails_closed() {
   local tmp repo out
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-test-manifests.XXXXXX")
@@ -343,6 +383,8 @@ test_manifests_check_out_with_lf() {
   pass "test manifests are pinned to LF line endings"
 }
 
+test_checked_out_manifests_pass_coverage
+test_parallel_hint_contracts_fail_closed
 test_manifest_validation_fails_closed
 test_manifest_paths_and_changed_selection
 test_refresh_test_hints_script

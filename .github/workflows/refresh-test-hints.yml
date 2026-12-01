@@ -48,10 +48,6 @@ jobs:
         run: |
           set -eu
           mkdir -p "$RUNNER_TEMP/fm-hints"
-          if git diff --quiet -- tests/manifests/weight-hints.tsv; then
-            echo "weight-hints.tsv is already up to date"
-            exit 0
-          fi
           git diff -- tests/manifests/weight-hints.tsv > "$RUNNER_TEMP/fm-hints/weight-hints.patch"
           cp tests/manifests/weight-hints.tsv "$RUNNER_TEMP/fm-hints/weight-hints.tsv"
           git diff --stat -- tests/manifests/weight-hints.tsv
