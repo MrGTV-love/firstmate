@@ -2946,11 +2946,30 @@ watch_lock_wait_tick() {  # <lock> <wait-start-SECONDS> <waiter-pid>
 PR_READY_RECONCILE_PID=
 # Seconds of silence that stop one pass; the helper reads the same setting for each of its own reads.
 PR_READY_RECONCILE_TIMEOUT=$(fm_pr_ready_reconcile_secs)
+# Whether a pass could do anything: the helper acts only on a record of kind=ship
+# with mode no-mistakes or direct-PR, and reports a record it cannot read. A home
+# with neither is the common case, and a pass there costs a subshell, the progress
+# runner and the helper's start for no result, on every poll. The read starts no
+# process. A record that becomes eligible after this read is seen on the next poll.
+pr_ready_reconcile_needed() {
+  local meta kind mode
+  for meta in "$STATE"/*.meta; do
+    [ -e "$meta" ] || [ -L "$meta" ] || continue
+    { [ -f "$meta" ] && [ ! -L "$meta" ] && [ -r "$meta" ]; } || return 0
+    fm_meta_get_to kind "$meta" kind
+    [ "$kind" = ship ] || continue
+    fm_meta_get_to mode "$meta" mode
+    case "$mode" in no-mistakes|direct-PR) return 0 ;; esac
+  done
+  return 1
+}
 pr_ready_reconcile_tick() {
   if [ -n "$PR_READY_RECONCILE_PID" ]; then
     kill -0 "$PR_READY_RECONCILE_PID" 2>/dev/null && return 0
     wait "$PR_READY_RECONCILE_PID" 2>/dev/null || true
+    PR_READY_RECONCILE_PID=
   fi
+  pr_ready_reconcile_needed || return 0
   ( fm_run_progress "$PR_READY_RECONCILE_TIMEOUT" env FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" \
     FM_PR_READY_RECONCILE_TIMEOUT="$PR_READY_RECONCILE_TIMEOUT" \
     "$SCRIPT_DIR/fm-pr-ready-reconcile.sh" ) </dev/null >&2 &
