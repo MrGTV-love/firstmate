@@ -88,10 +88,12 @@ Pipeline starts:
     is counted (a one-start minimum). When the root home sets
     config/pipeline-class-reserve (`slack` for one S, or a positive whole number
     of GiB; `0` or absent disables it), fresh `other` starts (self_run absent)
-    must additionally leave that headroom inside the budget (or one slot in
+    must additionally leave that headroom inside the budget (projected plus
+    the reserve, even when the interim base rule admits; or one slot in
     count fallback when limit >= 2), while merge-train, machinery,
     vernant-build, launch-gate resumptions (self_run set) and the one-start
-    minimum use the full budget; a malformed or unreadable file waits naming it.
+    minimum use the full budget; a malformed or unreadable file, or a root
+    home that cannot be resolved, waits naming it.
     The projection is S for the new run plus,
     per counted run: only what it holds when it waits on remote CI (open step ci
     in running, no held attempt record, and positive proof that no agent
@@ -111,7 +113,7 @@ Pipeline starts:
     run has left the census, a start is also admitted when the base rule admits
     it (base_rule: (counted + pending + 1) x R + S against available plus each
     counted run's resident memory up to R), so the interim is never stricter
-    than the base rule; after that the projection stands alone. S is the largest per-run peak of every recorded
+    than the base rule except by the class reserve; after that the projection stands alone. S is the largest per-run peak of every recorded
     no-mistakes run with at least 2 readings, and R the 75th percentile (nearest
     rank) of those peaks leaving out runs that are status-running with
     ci_ready_at IS NULL, read from the root home's .memory-calibration.json
@@ -1220,26 +1222,26 @@ def read_class_reserve() -> Tuple[str, int]:
 
     Absent file or '0' disables the reserve ('none', 0). 'slack' reserves 1 x S in measured mode
     (and 1 slot in count fallback when limit >= 2); a positive 1..6 digit integer without leading
-    zero reserves that many GiB (and 1 slot in fallback). A present file that is unreadable or
-    malformed notes unknown so the decision fails closed and waits naming the file.
+    zero reserves that many GiB (and 1 slot in fallback). A root home that cannot be resolved, or a
+    present file (a dangling link included) that is unreadable or malformed, notes unknown so the
+    decision fails closed and waits naming the file.
     """
     try:
         path = root_home() / CLASS_RESERVE_CONFIG
-    except (OSError, subprocess.SubprocessError, ValueError):
-        return "none", 0
+    except (OSError, subprocess.SubprocessError, ValueError) as exc:
+        note_unknown("class reserve config <root home>/%s unreadable: root home unresolved: %s" % (CLASS_RESERVE_CONFIG, exc))
+        return "invalid", 0
     try:
         raw = path.read_text(encoding="utf-8")
-    except FileNotFoundError:
-        return "none", 0
+    except FileNotFoundError as exc:
+        if not os.path.lexists(path) and (os.path.isdir(path.parent) or not os.path.lexists(path.parent)):
+            return "none", 0
+        note_unknown("class reserve config %s unreadable: %s" % (path, exc))
+        return "invalid", 0
     except (OSError, UnicodeDecodeError) as exc:
         note_unknown("class reserve config %s unreadable: %s" % (path, exc))
         return "invalid", 0
-    lines = [line.strip() for line in raw.splitlines()
-             if line.strip() and not line.lstrip().startswith("#")]
-    if len(lines) != 1:
-        note_unknown("class reserve config %s malformed: expected one value line ('slack', '0', or positive GiB)" % path)
-        return "invalid", 0
-    value = lines[0]
+    value = raw.strip()
     if value == "0":
         return "none", 0
     if value == "slack":
@@ -1392,7 +1394,8 @@ def project(available: int, rss: dict, counted: dict, steps: Optional[dict], lau
     branch of each run in replaced (a covering run with a replacing start: counted_pending) carries the
     larger of that run's demand and R, by one replacing entry of the shortfall per run, however many starts.
     While before_activation names any run, the base rule (base_rule) also admits: the need is
-    the smaller of the two, each against its own budget (base, else None).
+    the smaller of the two, each against its own budget (base, else None). A positive class_reserve
+    must also fit beside the projection (projected + class_reserve <= budget), whichever rule admits.
     Budget is available memory plus what the runs held. The one-start minimum admits only
     when nothing else is counted: every other counted run counts at least one, and the
     requesting run's own held attempts and unproven launches count (Main 1727).
@@ -1455,7 +1458,8 @@ def project(available: int, rss: dict, counted: dict, steps: Optional[dict], lau
     counted_rss = {run: (rss.get("no-mistakes:%s/%s" % (repo, run)) or {}).get("rss_bytes") or 0
                    for run, repo in sorted(counted.items())}
     base = base_rule(available, counted_rss, reservation, slack, pending) if before_activation else None
-    return dict(admit=projected + class_reserve <= budget or others == 0 or base is not None and base[0] + class_reserve <= base[1],
+    fits = projected <= budget or base is not None and base[0] <= base[1]
+    return dict(admit=others == 0 or fits and (class_reserve == 0 or projected + class_reserve <= budget),
                 projected=projected, budget=budget, held=held, available=available, entries=entries,
                 counted=len(counted), others=others, counted_rss=counted_rss, base=base,
                 class_reserve=class_reserve)

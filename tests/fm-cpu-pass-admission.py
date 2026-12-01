@@ -202,8 +202,7 @@ try:
     # triggers); none refuses and none reads as an empty host.
     for name, record in (('one-run', lambda f: calibrate(f, peaks=[3.0])), ('other-host', lambda f: calibrate(f, host='other-host')),
                          ('other-ram', lambda f: calibrate(f, total=64 * GIB)),
-                         ('garbage', lambda f: (f / 'fmhome/state').mkdir(parents=True, exist_ok=True) or (f / 'fmhome/state/.memory-calibration.json').write_text('{')),
-                         ('walk-fails', lambda f: calibrate(f) or (f / 'fmhome/.fm-secondmate-parent').write_text('garbage\n'))):
+                         ('garbage', lambda f: (f / 'fmhome/state').mkdir(parents=True, exist_ok=True) or (f / 'fmhome/state/.memory-calibration.json').write_text('{'))):
         folder, db, env = case('fallback-' + name, running=6)
         record(folder)
         child = launch(cli + ['pipeline-start', '--', 'touch', str(folder / 'm')], env, folder / 'f')
@@ -212,6 +211,20 @@ try:
         assert child.poll() is None
         change(db, "UPDATE runs SET status='completed' WHERE id='baseline-0'")
         finish(child)
+    # A root home walk that fails cannot tell an absent class reserve from a present one: the start waits naming it.
+    folder, db, env = case('fallback-walk-fails', running=6)
+    calibrate(folder)
+    (folder / 'fmhome/.fm-secondmate-parent').write_text('garbage\n')
+    child = launch(cli + ['pipeline-start', '--', 'touch', str(folder / 'm')], env, folder / 'f')
+    pending(folder, 1)
+    wait_for(lambda: 'unknown: ' in (folder / 'f.stderr').read_text() and
+             'class reserve config <root home>/config/pipeline-class-reserve unreadable: root home unresolved'
+             in (folder / 'f.stderr').read_text(), 'walk-fails waits on the class reserve')
+    change(db, "UPDATE runs SET status='completed' WHERE id='baseline-0'")
+    time.sleep(1)
+    assert child.poll() is None and not (folder / 'm').exists(), (folder / 'f.stderr').read_text()
+    os.killpg(child.pid, signal.SIGTERM)
+    finish(child, -signal.SIGTERM)
     # A secondmate home reads its parent's record (the root home owns the calibration).
     folder, db, env = case('root-home', running=6)
     calibrate(folder)
@@ -2431,7 +2444,7 @@ while not (folder / ('release-' + intent)).exists(): time.sleep(0.05)
         #    'merge-train', and 'vernant-build' admit in the exact same memory state.
         folder, db, env = case('class-reserve-slack', measured=True, available=16 * GIB - 16384)
         (folder / 'fmhome' / 'config').mkdir(parents=True, exist_ok=True)
-        (folder / 'fmhome' / 'config' / 'pipeline-class-reserve').write_text('# reserve one S\nslack\n')
+        (folder / 'fmhome' / 'config' / 'pipeline-class-reserve').write_text('slack\n')
         change(db, "INSERT INTO runs (id, status, repo_id) VALUES ('active-1', 'running', 'repo')")
         steps(db, [('active-1', 'review', 'fixing', 4100)])
         facts(folder, available=16 * GIB - 16384, runs=[('repo', 'active-1', GIB)])
@@ -2514,6 +2527,31 @@ while not (folder / ('release-' + intent)).exists(): time.sleep(0.05)
         finish(gib_wait)
         assert (folder / 'gib.marker').exists()
 
+        # 4b) Before activation the base rule also admits, but never past the reserve: two runs with no open step row at
+        #     4 GiB (R=3, S=8, A=1 GiB) project 7 + 7 + 8 = 22 GiB against 20 + 8 = 28 GiB; the base rule needs
+        #     3 x 3 + 8 = 17 GiB against 20 + 3 + 3 = 26 GiB. 17 + 8 fits the base budget, but 22 + 8 = 30 GiB does not
+        #     fit the budget, so fresh 'other' waits while 'machinery' admits on the same state.
+        folder, db, env = case('class-reserve-interim-base', measured=True, available=20 * GIB, activated=False)
+        (folder / 'fmhome' / 'config').mkdir(parents=True, exist_ok=True)
+        (folder / 'fmhome' / 'config' / 'pipeline-class-reserve').write_text('slack\n')
+        for run in ('a', 'b'):
+            change(db, "INSERT INTO runs (id, status, repo_id) VALUES (?, 'running', 'repo')", (run,))
+        facts(folder, available=20 * GIB, runs=[('repo', 'a', 4 * GIB), ('repo', 'b', 4 * GIB)])
+        interim = launch(cli + ['pipeline-start', '--priority', 'other', '--', 'touch', str(folder / 'interim.other')],
+                         env, folder / 'interim-other')
+        pending(folder, 1)
+        wait_for(lambda: 'class_reserve=%d' % (8 * GIB) in (folder / 'interim-other.stderr').read_text(),
+                 'interim base rule does not admit past the reserve')
+        line = [l for l in (folder / 'interim-other.stderr').read_text().splitlines() if 'class_reserve=' in l][0]
+        harm('class-reserve-interim-base-bypass', 'waiting: ' in line and 'projected=%d ' % (22 * GIB) in line
+             and 'base_need=%d base_budget=%d ' % (17 * GIB, 26 * GIB) in line
+             and not (folder / 'interim.other').exists(), line)
+        finish(launch(cli + ['pipeline-start', '--priority', 'machinery', '--', 'touch', str(folder / 'interim.hi')],
+                      env, folder / 'interim-hi'))
+        assert (folder / 'interim.hi').exists() and not (folder / 'interim.other').exists()
+        os.killpg(interim.pid, signal.SIGTERM)
+        finish(interim, -signal.SIGTERM)
+
         # 5) Count fallback mode (cores=6 -> limit=2): fresh 'other' is capped at limit-1=1 while 'machinery'
         #    can still use the reserved slot.
         folder, db, env = case('class-reserve-fallback', cores=6, running=1)
@@ -2533,11 +2571,19 @@ while not (folder / ('release-' + intent)).exists(): time.sleep(0.05)
 
         # 6) Malformed and unreadable config/pipeline-class-reserve fail closed (wait naming the file).
         for bad_name, bad_val in (('malformed-text', 'bogus\n'), ('leading-zero', '04\n'),
-                                  ('negative', '-2\n'), ('two-lines', '2\n3\n'), ('empty', '# comment only\n')):
+                                  ('negative', '-2\n'), ('two-lines', '2\n3\n'), ('comment-only', '# comment only\n'),
+                                  ('comment', '# reserve one S\nslack\n'), ('empty', ''), ('dangling-file', None),
+                                  ('dangling-dir', None)):
             folder, db, env = case('class-reserve-bad-' + bad_name, measured=True, available=40 * GIB)
             cfg = folder / 'fmhome' / 'config' / 'pipeline-class-reserve'
-            cfg.parent.mkdir(parents=True, exist_ok=True)
-            cfg.write_text(bad_val)
+            if bad_name == 'dangling-dir':
+                cfg.parent.symlink_to(folder / 'missing-config')
+            else:
+                cfg.parent.mkdir(parents=True, exist_ok=True)
+            if bad_name == 'dangling-file':
+                cfg.symlink_to(folder / 'missing-reserve')
+            elif bad_val is not None:
+                cfg.write_text(bad_val)
             bad = launch(cli + ['pipeline-start', '--priority', 'machinery', '--', 'touch', str(folder / 'bad.m')],
                          env, folder / 'bad')
             pending(folder, 1)
