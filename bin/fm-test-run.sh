@@ -520,7 +520,7 @@ family_for_basename() {
     fm-watch-triage.test.sh|fm-watch-triage-waits.test.sh|\
     fm-watch-triage-waits-declared.test.sh|fm-watch-triage-waits-wedge.test.sh|fm-watch-triage-waits-pauses.test.sh|\
     fm-watch-triage-waits-away.test.sh|\
-    fm-watch-open-loops.test.sh|fm-watch-idle-reap.test.sh|fm-watch-typesafe-health.test.sh|fm-watch-github-accounting.test.sh|fm-task-inbox.test.sh|\
+    fm-watch-open-loops.test.sh|fm-watch-idle-reap.test.sh|fm-watch-typesafe-health.test.sh|fm-watch-github-accounting.test.sh|fm-task-inbox.test.sh|fm-task-inbox-dedup.test.sh|\
     fm-watcher-lock.test.sh|fm-inactive-reconcile.test.sh|fm-watchdog-check.test.sh|fm-landing-loop.test.sh|fm-landing-loop-train.test.sh|fm-work-progress.test.sh|\
     fm-status-runaway-guard.test.sh)
       printf '%s\n' watcher-wake-lock
@@ -552,7 +552,7 @@ family_for_basename() {
     fm-send-secondmate-marker.test.sh|fm-shared-captain-inheritance.test.sh)
       printf '%s\n' secondmate
       ;;
-    fm-backlog-atomicity.test.sh|\
+    fm-backlog-atomicity.test.sh|fm-branch-ref-dirs.test.sh|fm-pack-refs-key.test.sh|\
     fm-bootstrap.test.sh|fm-bootstrap-network-parallel.test.sh|fm-fleet-sync.test.sh|fm-gate-refuse.test.sh|fm-gotmp.test.sh|\
     fm-session-start.test.sh|fm-sessionstart-nudge.test.sh|fm-startup-network.test.sh|\
     fm-tangle-guard.test.sh|fm-update.test.sh)
@@ -625,16 +625,16 @@ family_for_basename() {
     fm-check-unregister.test.sh|fm-guard-readiness.test.sh|fm-guard-readiness-merge.test.sh|fm-guard-readiness-review.test.sh|fm-pipeline-spend.test.sh|fm-pr-check-security.test.sh|fm-pr-ready-reconcile.test.sh|\
     fm-pr-merge.test.sh|fm-pr-merge-forges.test.sh|fm-pr-merge-checks.test.sh|\
     fm-pr-reviewers.test.sh|fm-pr-state.test.sh|\
-    fm-review-diff.test.sh|fm-review-record.test.sh|fm-teardown.test.sh|fm-teardown-pipeline.test.sh|fm-teardown-locks.test.sh|\
+    fm-review-diff.test.sh|fm-review-record.test.sh|fm-review-record-calibrated.test.sh|fm-teardown.test.sh|fm-teardown-pipeline.test.sh|fm-teardown-locks.test.sh|\
     fm-teardown-bundle.test.sh|fm-teardown-bundle-sweep.test.sh|\
     fm-teardown-pool.test.sh|fm-teardown-pool-pending.test.sh|fm-teardown-pool-rerun.test.sh|fm-teardown-pool-nested.test.sh|\
     fm-teardown-cleanup.test.sh|fm-teardown-docker.test.sh|fm-teardown-retained.test.sh|\
     fm-teardown-closeout.test.sh|fm-teardown-kept-helper.test.sh|fm-teardown-kept-e2e.test.sh|\
     fm-teardown-copy-closeout.test.sh|fm-teardown-by-path.test.sh|fm-teardown-by-path-edge.test.sh|fm-teardown-by-path-audit.test.sh|\
     fm-teardown-real-treehouse.test.sh|fm-idle-session-reap.test.sh|fm-open-loops.test.sh|\
-    fm-open-loops-silence.test.sh|fm-open-loops-inbox.test.sh|fm-open-loops-drain.test.sh|\
+    fm-open-loops-calibrated.test.sh|fm-open-loops-silence.test.sh|fm-open-loops-inbox.test.sh|fm-open-loops-drain.test.sh|\
     fm-open-loops-batch.test.sh|fm-open-loops-delivery.test.sh|\
-    fm-open-loops-episodes.test.sh|fm-open-loops-steer-result.test.sh|fm-x-mode.test.sh)
+    fm-open-loops-episodes.test.sh|fm-open-loops-nm-activity.test.sh|fm-open-loops-steer-result.test.sh|fm-x-mode.test.sh)
       printf '%s\n' pr-forge
       ;;
     fm-afk-contract.test.sh|fm-afk-inject-e2e.test.sh|fm-afk-return.test.sh|\
@@ -1179,6 +1179,7 @@ tests/fm-omp-wake-restore-live-e2e.test.sh 1141
 tests/fm-omp-wake-turns.test.sh 213
 tests/fm-on.test.sh 31676
 tests/fm-open-loops-batch.test.sh 64000
+tests/fm-open-loops-calibrated.test.sh 25212
 tests/fm-open-loops-delivery.test.sh 99000
 tests/fm-open-loops-drain.test.sh 117000
 tests/fm-open-loops-inbox.test.sh 105000
@@ -1257,6 +1258,7 @@ tests/fm-retired-jev-write-secrets-kind.test.sh 1108
 tests/fm-retired-persistent-cd-guard.test.sh 3705
 tests/fm-retired-spawn-brief-out-of-scope.test.sh 10690
 tests/fm-review-agent-select.test.sh 7599
+tests/fm-review-record-calibrated.test.sh 46338
 tests/fm-review-record.test.sh 7000
 tests/fm-rovo-harness.test.sh 22027
 tests/fm-rovo-signals-live-e2e.test.sh 1068
@@ -1328,6 +1330,7 @@ tests/fm-supervision-host.test.sh 503482
 tests/fm-tangle-guard.test.sh 11259
 tests/fm-task-delivery.test.sh 136427
 tests/fm-task-docker-live-e2e.test.sh 5875
+tests/fm-task-inbox-dedup.test.sh 15000
 tests/fm-task-inbox.test.sh 94266
 tests/fm-tasks-axi.test.sh 115439
 tests/fm-teamclaude-launch-live-e2e.test.sh 842
@@ -1494,7 +1497,8 @@ portable_serial_weight_for() {
 }
 
 # Measured portable-family-parallel three-abreast script durations (ms) from
-# green run 46192544400 fm-test-timing-aggregate.json. Used to balance and
+# green run 46192544400 fm-test-timing-aggregate.json, with the unmeasured
+# exceptions documented in docs/fm-test-portable-shards.md. Used to balance and
 # schedule portable-family-parallel-<k>of<n> shards at --jobs 3.
 portable_family_parallel_weight_hints() {
   cat <<'EOF'
@@ -1549,10 +1553,12 @@ tests/fm-omp-harness-watch.test.sh 253395
 tests/fm-omp-harness.test.sh 306143
 tests/fm-on.test.sh 33305
 tests/fm-open-loops-batch.test.sh 138000
+tests/fm-open-loops-calibrated.test.sh 25212
 tests/fm-open-loops-delivery.test.sh 213000
 tests/fm-open-loops-drain.test.sh 252000
 tests/fm-open-loops-episodes.test.sh 52743
 tests/fm-open-loops-inbox.test.sh 226000
+tests/fm-open-loops-nm-activity.test.sh 15000
 tests/fm-open-loops-silence.test.sh 90000
 tests/fm-open-loops-steer-result.test.sh 53980
 tests/fm-open-loops.test.sh 605000
@@ -1588,6 +1594,7 @@ tests/fm-remote-secondmate-parent-binding.test.sh 102319
 tests/fm-remote-secondmate-relaunch.test.sh 141750
 tests/fm-remote-secondmate-trace-context.test.sh 639048
 tests/fm-remote-transport-lanes.test.sh 74609
+tests/fm-review-record-calibrated.test.sh 46338
 tests/fm-review-record.test.sh 28169
 tests/fm-rovo-harness.test.sh 28888
 tests/fm-secondmate-harness.test.sh 208690
@@ -1612,6 +1619,7 @@ tests/fm-stow-cascade.test.sh 5025
 tests/fm-supervision-events.test.sh 23344
 tests/fm-tangle-guard.test.sh 11885
 tests/fm-task-delivery.test.sh 162129
+tests/fm-task-inbox-dedup.test.sh 15000
 tests/fm-task-inbox.test.sh 132214
 tests/fm-teardown-bundle-sweep.test.sh 210000
 tests/fm-teardown-bundle.test.sh 275000
@@ -2769,6 +2777,8 @@ families_for_changed_path() {
       fi
       ;;
     bin/fm-open-loops.sh|bin/fm_open_loops.py)
+      printf '%s\n' "__script__:fm-open-loops-calibrated.test.sh"
+      printf '%s\n' "__script__:fm-open-loops-nm-activity.test.sh"
       printf '%s\n' "__script__:fm-open-loops-steer-result.test.sh"
       printf '%s\n' "__script__:fm-open-loops-episodes.test.sh"
       printf '%s\n' "__script__:fm-open-loops.test.sh"
@@ -2990,7 +3000,10 @@ families_for_changed_path() {
       ;;
     bin/fm-duration.py|bin/fm-duration-lib.sh|bin/fm-duration-existing-limits.tsv)
       printf '%s\n' __script__:fm-cpu-pass.test.sh
+      printf '%s\n' __script__:fm-dod-contract.test.sh
       printf '%s\n' __script__:fm-duration.test.sh
+      printf '%s\n' __script__:fm-duration-max-silent.test.sh
+      printf '%s\n' __script__:fm-duration-max-silent-relay.test.sh
       printf '%s\n' __script__:fm-test-wait-until.test.sh
       printf '%s\n' __script__:fm-timeout-lib.test.sh
       printf '%s\n' __script__:fm-lint.test.sh

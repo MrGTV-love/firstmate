@@ -655,6 +655,106 @@ SH
   pass "bin/fm-lint.sh --changed-base scopes CI PR runs while preserving default CI full inventory"
 }
 
+test_linux_runner_variables_and_fork_fallback() {
+  ruby -ryaml - "$CI_WORKFLOW" <<'RUBY' || fail "ci.yml runs-on runner routing contract"
+jobs = YAML.load_file(ARGV[0]).fetch("jobs")
+pr_fast_linux = %w[lint-pr tests-pr-changed]
+full_linux = %w[
+  lint tests-portable-parallel-1 tests-portable-parallel-2
+  tests-portable-family-parallel tests-portable-serial tests-herdr
+]
+pinned_ubuntu = %w[pr-plan test-coverage invariants cpu-pass-concurrency tests-timing-aggregate ci-gate]
+expected_all = (pr_fast_linux + full_linux + pinned_ubuntu + ["macos-stock-bash"]).sort
+raise "unaccounted jobs in runs-on check: #{(jobs.keys.sort - expected_all).inspect}" unless jobs.keys.sort == expected_all
+
+eval_runs_on = lambda do |raw, ctx|
+  s = raw.to_s.strip
+  return s unless s.start_with?("${{") && s.end_with?("}}")
+  expr = s[3..-3].strip
+  token_val = lambda do |tok|
+    tok = tok.strip
+    return tok[1..-2] if (tok.start_with?("'") && tok.end_with?("'")) || (tok.start_with?('"') && tok.end_with?('"'))
+    raise "unexpected runs-on context ref: #{tok}" unless ctx.key?(tok)
+    ctx[tok]
+  end
+  truthy = lambda { |v| !(v.nil? || v == false || v == "") }
+  eval_cmp = lambda do |part|
+    part = part.strip
+    if part.include?("!=")
+      l, r = part.split("!=", 2)
+      token_val.call(l).to_s != token_val.call(r).to_s
+    elsif part.include?("==")
+      l, r = part.split("==", 2)
+      !token_val.call(l).nil? && token_val.call(l).to_s == token_val.call(r).to_s
+    else
+      token_val.call(part)
+    end
+  end
+  while expr.match?(/\([^()]+\)/)
+    expr = expr.sub(/\(([^()]+)\)/) do
+      inner = Regexp.last_match(1)
+      res = inner.split("||").reduce(false) do |acc, branch|
+        truthy.call(acc) ? acc : eval_cmp.call(branch)
+      end
+      key = "__grp_#{ctx.length}"
+      ctx[key] = res
+      key
+    end
+  end
+  result = nil
+  expr.split("||").each do |and_chain|
+    val = nil
+    and_chain.split("&&").each_with_index do |atom, idx|
+      cur = eval_cmp.call(atom)
+      val = idx == 0 ? cur : (truthy.call(val) ? cur : val)
+    end
+    result = val
+    break if truthy.call(val)
+  end
+  result.to_s
+end
+
+mk = lambda do |event, head_repo, pr_var, full_var|
+  {
+    "github.event_name" => event,
+    "github.repository" => "MrGTV-love/firstmate",
+    "github.event.pull_request.head.repo.full_name" => head_repo,
+    "vars.FM_LINUX_PR_RUNNER" => pr_var,
+    "vars.FM_LINUX_FULL_RUNNER" => full_var,
+  }
+end
+
+scenarios = [
+  ["both unset on PR", mk.call("pull_request", "MrGTV-love/firstmate", "", ""), "ubuntu-latest", "ubuntu-latest"],
+  ["PR runner set only (default household split)", mk.call("pull_request", "MrGTV-love/firstmate", "fm-linux", ""), "fm-linux", "ubuntu-latest"],
+  ["PR runner set on push", mk.call("push", nil, "fm-linux", ""), "ubuntu-latest", "ubuntu-latest"],
+  ["Full runner set on push", mk.call("push", nil, "fm-linux", "fm-full"), "ubuntu-latest", "fm-full"],
+  ["Full runner set on workflow_dispatch", mk.call("workflow_dispatch", nil, "", "fm-full"), "ubuntu-latest", "fm-full"],
+  ["Both set on same-repo PR", mk.call("pull_request", "MrGTV-love/firstmate", "fm-linux", "fm-full"), "fm-linux", "fm-full"],
+  ["Both set on fork PR", mk.call("pull_request", "outsider/firstmate", "fm-linux", "fm-full"), "ubuntu-latest", "ubuntu-latest"],
+  ["Both set on deleted-fork PR", mk.call("pull_request", nil, "fm-linux", "fm-full"), "ubuntu-latest", "ubuntu-latest"],
+]
+
+scenarios.each do |name, base_ctx, want_pr_fast, want_full|
+  jobs.each do |job_name, job|
+    actual = eval_runs_on.call(job.fetch("runs-on"), base_ctx.dup)
+    want =
+      if job_name == "macos-stock-bash"
+        "macos-latest"
+      elsif pinned_ubuntu.include?(job_name)
+        "ubuntu-latest"
+      elsif pr_fast_linux.include?(job_name)
+        want_pr_fast
+      else
+        want_full
+      end
+    raise "#{name}: #{job_name} resolved runs-on=#{actual.inspect}, expected #{want.inspect}" unless actual == want
+  end
+end
+RUBY
+  pass "fast PR and full-matrix Linux CI lanes honor FM_LINUX_PR_RUNNER and FM_LINUX_FULL_RUNNER while fork PRs, gates, and cpu-pass stay on ubuntu-latest"
+}
+
 test_pull_request_uploads_actual_tested_tree
 test_ci_matrices_match_executable_partitions
 test_pr_scope_job_predicates_and_ci_gate
@@ -670,3 +770,4 @@ test_fast_tier_shares_one_short_tripwire
 test_normal_tier_shares_one_budget
 test_heavy_tier_keeps_a_step_tripwire_under_a_job_backstop
 test_parallel_lanes_pass_the_modeled_job_count
+test_linux_runner_variables_and_fork_fallback
