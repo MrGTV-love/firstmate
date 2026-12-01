@@ -1172,6 +1172,34 @@
         "bin/fm-dsh-lib.sh"
       ]
     },
+    "tests/fm-duration-max-silent-relay.test.sh": {
+      "family": "pure-contract-unit",
+      "weight_ms": null,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm-duration.py",
+        "bin/fm-duration-lib.sh",
+        "bin/fm-duration-existing-limits.tsv",
+        "bin/fm_cpu_semaphore.py",
+        "bin/fm_pipeline_admission.py"
+      ]
+    },
+    "tests/fm-duration-max-silent.test.sh": {
+      "family": "pure-contract-unit",
+      "weight_ms": null,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm-duration.py",
+        "bin/fm-duration-lib.sh",
+        "bin/fm-duration-existing-limits.tsv",
+        "bin/fm_cpu_semaphore.py",
+        "bin/fm_pipeline_admission.py"
+      ]
+    },
     "tests/fm-duration.test.sh": {
       "family": "pure-contract-unit",
       "weight_ms": 345804,
@@ -5507,21 +5535,27 @@
       "glob": "bin/fm-duration.py",
       "action": "tests",
       "targets": [
-        "fm-duration.test.sh"
+        "fm-duration.test.sh",
+        "fm-duration-max-silent.test.sh",
+        "fm-duration-max-silent-relay.test.sh"
       ]
     },
     {
       "glob": "bin/fm-duration-lib.sh",
       "action": "tests",
       "targets": [
-        "fm-duration.test.sh"
+        "fm-duration.test.sh",
+        "fm-duration-max-silent.test.sh",
+        "fm-duration-max-silent-relay.test.sh"
       ]
     },
     {
       "glob": "bin/fm-duration-existing-limits.tsv",
       "action": "tests",
       "targets": [
-        "fm-duration.test.sh"
+        "fm-duration.test.sh",
+        "fm-duration-max-silent.test.sh",
+        "fm-duration-max-silent-relay.test.sh"
       ]
     },
     {
