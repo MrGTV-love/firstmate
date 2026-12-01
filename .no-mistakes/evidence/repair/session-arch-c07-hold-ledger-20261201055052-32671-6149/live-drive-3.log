@@ -1,0 +1,166 @@
+=== S11b reconcile close with a pending board request
+(held rc-3 rc=0)
+reconcile: rc-3
+reconcile-requests: created=1 skipped=0
+[rc=0]
+
+$ bin/fm-captain-hold.sh reconcile close rc-3 --evidence-file /Users/charlesabrooker/tmp/fm-hold-live.AFv6Wh/home/empty.txt
+fm-captain-hold: evidence file must not be empty
+[rc=1]
+
+$ bin/fm-captain-hold.sh reconcile list
+rc-3	requested=2026-12-01T17:40:49Z	source=board run 2
+reconcile-requests: 1
+[rc=0]
+
+$ bin/fm-captain-hold.sh reconcile close rc-3 --evidence-file /Users/charlesabrooker/tmp/fm-hold-live.AFv6Wh/home/rev.txt
+reconciled: rc-3
+[rc=0]
+
+$ bin/fm-captain-hold.sh open rc-3
+[rc=1]
+
+$ bin/fm-captain-hold.sh reconcile list
+reconcile-requests: 0
+[rc=0]
+
+$ bin/fm-captain-hold.sh reconcile close rc-3 --evidence-file /Users/charlesabrooker/tmp/fm-hold-live.AFv6Wh/home/rev.txt
+fm-captain-hold: task rc-3 has no pending board-created reconcile request; verify the recorded answers or moot premise and supply --verified-outcome answered|moot
+[rc=1]
+
+$ bin/fm-captain-hold.sh reconcile close rc-3 --evidence-file /Users/charlesabrooker/tmp/fm-hold-live.AFv6Wh/home/rev2.txt
+fm-captain-hold: task rc-3 has no pending board-created reconcile request; verify the recorded answers or moot premise and supply --verified-outcome answered|moot
+[rc=1]
+{
+  "active": false,
+  "resolutions": [
+    {
+      "mode": "reconciled",
+      "verified_outcome": null,
+      "digest": "cc92ff2ff17d3c1dadbd1f5e9eb8fafc187be08813c49abca59faffad6f9f3ab",
+      "resolves_hold_set": "2026-12-01T17:40:47Z"
+    }
+  ]
+}
+=== S12 unreadable ledger gives exit 2, never exit 1
+(held live-call rc=0)
+
+$ bin/fm-captain-hold.sh open live-call
+fm-captain-hold: hold ledger is corrupt JSON at /Users/charlesabrooker/tmp/fm-hold-live.AFv6Wh/home/data/hold-ledger.json: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)
+[rc=2]
+
+$ bin/fm-captain-hold.sh frozen worker-x
+fm-captain-hold: the captain holds of this home cannot be read: hold ledger is corrupt JSON at /Users/charlesabrooker/tmp/fm-hold-live.AFv6Wh/home/data/hold-ledger.json: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)
+[rc=2]
+
+$ bin/fm-captain-hold.sh open-bound src-3 live-call
+[rc=2]
+
+$ bin/fm-captain-hold.sh query --view holds
+fm-captain-hold: hold ledger is corrupt JSON at /Users/charlesabrooker/tmp/fm-hold-live.AFv6Wh/home/data/hold-ledger.json: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)
+[rc=2]
+
+$ bin/fm-captain-hold.sh hold new-on-corrupt --title New --reason r --boundary spend --if-no n
+fm-captain-hold: hold ledger is corrupt JSON at /Users/charlesabrooker/tmp/fm-hold-live.AFv6Wh/home/data/hold-ledger.json: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)
+[rc=2]
+
+$ bin/fm-captain-hold.sh answer live-call --decision-file /Users/charlesabrooker/tmp/fm-hold-live.AFv6Wh/home/yes.txt
+fm-captain-hold: hold ledger is corrupt JSON at /Users/charlesabrooker/tmp/fm-hold-live.AFv6Wh/home/data/hold-ledger.json: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)
+[rc=2]
+corrupt bytes still on disk: {not json
+
+$ bin/fm-captain-hold.sh open live-call
+[rc=0]
+
+$ bin/fm-captain-hold.sh frozen worker-x
+live-call
+[rc=0]
+answered: live-call
+=== S13 ten parallel holds keep every entry
+entries before=16 after=26 (jq rc=0)
+10
+10
+par-1 par-10 par-2 par-3 par-4 par-5 par-6 par-7 par-8 par-9 
+mode: 600
+data dir files:
+.hold-ledger.lock backlog.md error-log.jsonl hold-ledger.json note-archive.md 
+=== S14 secondmate home needs --owner captain
+
+$ mate bin/fm-captain-hold.sh hold mate-q --title Mate call --reason Need token --boundary credential --if-no Keep local
+fm-captain-hold: --owner is required in a secondmate home and must be captain, because hold files only calls that need the captain's own words (got: <none>)
+[rc=1]
+
+$ mate bin/fm-captain-hold.sh open mate-q --distinguish-absent
+[rc=3]
+
+$ mate bin/fm-captain-hold.sh hold mate-q --title Mate call --reason Need token --boundary credential --if-no Keep local --owner captain
+mate-q
+[rc=0]
+
+$ mate bin/fm-captain-hold.sh open mate-q
+[rc=0]
+mate ledger mode: 600
+{"owner":"captain","active":true,"category":"credential"}
+main ledger has mate-q: false
+=== S15 one-way legacy hydration: pre-ledger live task and done-archive.md
+ledger has old-live before: false; has arch-ruling: false
+
+$ bin/fm-captain-hold.sh open old-live --identity
+2026-10-01T00:00:00Z#0
+[rc=0]
+
+$ bin/fm-captain-hold.sh query --view open --task old-live
+{
+  "card_fields": {
+    "boundary": "",
+    "if_no": "",
+    "origin": "",
+    "reason": "Old question (A or B)\nline two",
+    "recommendation": "",
+    "task_id": "old-live",
+    "title": "Old live call"
+  },
+  "hold_set": "2026-10-01T00:00:00Z",
+  "identity": "2026-10-01T00:00:00Z#0",
+  "open": true,
+  "reason": "Old question (A or B)\nline two",
+  "schema": "fm-hold-query.v1",
+  "task_id": "old-live",
+  "until": null,
+  "view": "open"
+}
+[rc=0]
+(held old-moot backdated rc=0)
+"2026-10-15T00:00:00Z"
+
+$ bin/fm-captain-hold.sh withdraw old-moot --evidence-file /Users/charlesabrooker/tmp/fm-hold-live.AFv6Wh/home/ev.txt --ruling arch-ruling
+withdrawn: old-moot
+[rc=0]
+
+$ bin/fm-captain-hold.sh open old-moot
+[rc=1]
+
+$ bin/fm-captain-hold.sh answer old-live --decision-file /Users/charlesabrooker/tmp/fm-hold-live.AFv6Wh/home/yes.txt
+answered: old-live
+[rc=0]
+
+$ bin/fm-captain-hold.sh open old-live
+[rc=1]
+{
+  "active": false,
+  "hold_set": "2026-10-01T00:00:00Z",
+  "owner": "captain",
+  "reason": "Old question (A or B)\nline two",
+  "resolutions": [
+    {
+      "mode": "answered",
+      "text": "yes",
+      "resolves_hold_set": "2026-10-01T00:00:00Z"
+    }
+  ]
+}
+backlog and archive rows:
+145:- [x] old-live - Old live call (repo: firstmate) (kind: captain) (done 2026-12-01) (hold: fm-hold-v1:T2xkIHF1ZXN0aW9uIChBIG9yIEIpCmxpbmUgdHdv) (hold-kind: captain)
+160:- [x] old-moot - Old moot call (repo: firstmate) (kind: captain) (done 2026-12-01) (hold: Still needed?) (hold-kind: captain)
+1
+final: ledger schema=fm-hold-ledger.v1 mode=600 entries=28

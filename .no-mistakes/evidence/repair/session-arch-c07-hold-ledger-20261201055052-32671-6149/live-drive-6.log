@@ -1,0 +1,74 @@
+lab home: /Users/charlesabrooker/tmp/fm-hold-live.MOKoB9/lab
+=== S17 query --view teardown-gate (scout origin) before and after complete
+
+$ bin/fm-captain-hold.sh query --view teardown-gate --task scout-g --kind scout
+{
+  "open_captain_call": false,
+  "schema": "fm-hold-query.v1",
+  "scout_error": "origin scout-g has no completed captain-call inventory",
+  "scout_verified": false,
+  "task_id": "scout-g",
+  "view": "teardown_gate"
+}
+[rc=0]
+
+$ bin/fm-captain-hold.sh verify scout-g
+fm-captain-hold: origin scout-g has no completed captain-call inventory
+[rc=1]
+
+$ bin/fm-captain-hold.sh complete scout-g --none
+complete: scout-g captain-call inventory reviewed
+[rc=0]
+
+$ bin/fm-captain-hold.sh verify scout-g
+verified: scout-g captain-call inventory
+[rc=0]
+
+$ bin/fm-captain-hold.sh query --view teardown-gate --task scout-g --kind scout
+{
+  "open_captain_call": false,
+  "schema": "fm-hold-query.v1",
+  "scout_verified": true,
+  "task_id": "scout-g",
+  "view": "teardown_gate"
+}
+[rc=0]
+
+$ bin/fm-captain-hold.sh query --view teardown-gate --task gate-q
+{
+  "open_captain_call": true,
+  "schema": "fm-hold-query.v1",
+  "scout_verified": false,
+  "task_id": "gate-q",
+  "view": "teardown_gate"
+}
+[rc=0]
+=== S18 five parallel answers on ONE task, same decision
+   5 answered: race-1
+   5 rc=0
+valid JSON rc: 0  resolutions for race-1: 1  active: false
+delay lines for race-1: 1
+done rows for race-1: 1
+
+$ bin/fm-captain-hold.sh answer race-1 --decision-file /Users/charlesabrooker/tmp/fm-hold-live.MOKoB9/yes.txt
+answered: race-1
+[rc=0]
+after one more exact retry: resolutions=1 delay lines=1
+lock files:
+.hold-ledger.lock 
+ledger mode: 600
+=== S19 fm-afk-return.sh shows the pre-ledger reason in plain text
+[rc=3]
+14:Waiting on you:
+15-  held in the backlog:
+16-    tasks[2]{id,state,kind,repo,title,hold_kind,hold_reason,hold_until}:
+17-      legacy-start,queued,captain,"-",Legacy start call,captain,"Legacy start question (P or Q)","-"
+18-      gate-q,queued,captain,firstmate,Gate call,captain,Open?,"-"
+19-Tried and failed, or could not be fixed:
+20-  (nothing)
+decoded reason lines: 1  encoded marker lines: 0
+=== S20 fm-session-start.sh shows the pre-ledger reason in plain text
+[rc=0]
+122:  legacy-start,queued,captain,"-",Legacy start call,none,captain,"Legacy start question (P or Q)"
+123:  gate-q,queued,captain,firstmate,Gate call,none,captain,Open?
+decoded reason lines: 1  encoded marker lines: 0

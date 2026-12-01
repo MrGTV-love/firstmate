@@ -1,0 +1,12 @@
+=== S21 a control lock held by another live process blocks a mutation on that task
+foreign live holder owns state/.control-gate-q.lock
+[rc=124 after 8s]  (124 = still waiting when the 8 s probe limit ended it)
+open gate-q rc=0  resolutions=0
+a different task is not blocked:
+other-q
+[rc=0]
+holder gone and lock released:
+answered: gate-q
+[rc=0]
+open gate-q rc=1
+leftover control locks: 0

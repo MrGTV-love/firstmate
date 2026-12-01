@@ -1,0 +1,19 @@
+=== S16 callers show pre-ledger reasons in plain text
+
+$ bin/fm-tasks-axi.sh list --state held --fields hold_kind,hold_reason | grep legacy-list
+[rc=0]
+  legacy-list,queued,captain,"-",Legacy list call,captain,"Legacy list question (X or Y)"
+encoded marker count in listing: 0
+
+$ printf "<markdown row>" | bin/fm-captain-hold.sh legacy-reasons markdown
+- [ ] legacy-list - Legacy list call (kind: captain) (since 2026-01-01) (hold: "Legacy list question (X or Y)") (hold-kind: captain)
+[rc=0]
+
+$ bin/fm-captain-hold.sh query --view holds | jq (legacy-list + par-1)
+{"task_id":"legacy-list","active":true,"reason":"Legacy list question (X or Y)"}
+{"task_id":"par-1","active":true,"reason":"Approve 1?"}
+
+$ bin/fm-captain-hold.sh  (no arguments)
+[rc=0]
+$ bin/fm-captain-hold.sh bogus-verb
+[rc=2]

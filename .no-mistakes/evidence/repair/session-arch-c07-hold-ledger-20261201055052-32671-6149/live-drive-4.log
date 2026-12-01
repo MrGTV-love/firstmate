@@ -1,0 +1,18 @@
+=== S11c rc-2 was closed with --verified-outcome moot and rev.txt
+
+$ bin/fm-captain-hold.sh reconcile close rc-2 --evidence-file /Users/charlesabrooker/tmp/fm-hold-live.AFv6Wh/home/rev.txt --verified-outcome moot
+reconciled: rc-2
+[rc=0]
+
+$ bin/fm-captain-hold.sh reconcile close rc-2 --evidence-file /Users/charlesabrooker/tmp/fm-hold-live.AFv6Wh/home/rev2.txt --verified-outcome moot
+fm-captain-hold: task rc-2 records a different resolution; it cannot be reconciled again
+[rc=1]
+
+$ bin/fm-captain-hold.sh reconcile close rc-2 --evidence-file /Users/charlesabrooker/tmp/fm-hold-live.AFv6Wh/home/rev.txt --verified-outcome answered
+fm-captain-hold: task rc-2 records a different resolution; it cannot be reconciled again
+[rc=1]
+
+$ bin/fm-captain-hold.sh reconcile close rc-2 --evidence-file /Users/charlesabrooker/tmp/fm-hold-live.AFv6Wh/home/rev.txt --verified-outcome maybe
+fm-captain-hold: --verified-outcome must be answered or moot; an active captain call cannot close
+[rc=1]
+resolutions before=1 after=1

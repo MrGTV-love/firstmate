@@ -1,0 +1,24 @@
+test_retention_runs_inside_a_calling_process_custody (__main__.TestControlLockCustody.test_retention_runs_inside_a_calling_process_custody) ... ok
+test_retention_waits_for_an_unrelated_holder (__main__.TestControlLockCustody.test_retention_waits_for_an_unrelated_holder) ... ok
+test_authority_validation_and_mode_0600_storage (__main__.TestHoldAndFreeze.test_authority_validation_and_mode_0600_storage) ... ok
+test_freeze_walks_local_parent_chain_and_refuses_broken_link (__main__.TestHoldAndFreeze.test_freeze_walks_local_parent_chain_and_refuses_broken_link) ... ok
+test_rehold_preserves_active_stamp_and_resets_after_release (__main__.TestHoldAndFreeze.test_rehold_preserves_active_stamp_and_resets_after_release) ... ok
+test_secondmate_owner_enforcement_and_parent_channel (__main__.TestHoldAndFreeze.test_secondmate_owner_enforcement_and_parent_channel) ... ok
+test_attest_origin_preserves_pr_footer_and_refuses_self_inventory (__main__.TestOriginBindingsRetentionAndLegacy.test_attest_origin_preserves_pr_footer_and_refuses_self_inventory) ... ok
+test_binding_flock_contention_and_unreadable_dir_refusal (__main__.TestOriginBindingsRetentionAndLegacy.test_binding_flock_contention_and_unreadable_dir_refusal) ... ok
+test_legacy_hydrator_markdown_archive_and_beads (__main__.TestOriginBindingsRetentionAndLegacy.test_legacy_hydrator_markdown_archive_and_beads) ... ok
+test_symlink_rejection_and_deliverable_retention_lifecycle (__main__.TestOriginBindingsRetentionAndLegacy.test_symlink_rejection_and_deliverable_retention_lifecycle) ... ok
+test_answer_replay_repair_and_delay_accounting (__main__.TestResolveEngine.test_answer_replay_repair_and_delay_accounting) ... ok
+test_answers_batch_reconcile_refusal_and_wedged_backend (__main__.TestResolveEngine.test_answers_batch_reconcile_refusal_and_wedged_backend) ... ok
+test_reconcile_close_note_and_close_key (__main__.TestResolveEngine.test_reconcile_close_note_and_close_key) ... ok
+test_withdraw_ruling_four_guard_sites_and_outcomes (__main__.TestResolveEngine.test_withdraw_ruling_four_guard_sites_and_outcomes) ... ok
+test_interrupted_answer_is_durable_and_only_its_exact_retry_finishes_it (__main__.TestReviewRegressions.test_interrupted_answer_is_durable_and_only_its_exact_retry_finishes_it) ... ok
+test_legacy_reason_filter_decodes_toon_markdown_and_json (__main__.TestReviewRegressions.test_legacy_reason_filter_decodes_toon_markdown_and_json) ... ok
+test_main_home_hold_without_owner_records_captain (__main__.TestReviewRegressions.test_main_home_hold_without_owner_records_captain) ... ok
+test_unreadable_ledger_is_unknown_for_every_predicate (__main__.TestReviewRegressions.test_unreadable_ledger_is_unknown_for_every_predicate) ... ok
+test_verify_reads_a_legacy_inventory_without_writing_the_ledger (__main__.TestReviewRegressions.test_verify_reads_a_legacy_inventory_without_writing_the_ledger) ... ok
+
+----------------------------------------------------------------------
+Ran 19 tests in 5.909s
+
+OK

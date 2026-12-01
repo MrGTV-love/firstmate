@@ -1,0 +1,310 @@
+=== S1 hold creates typed ledger
+
+$ /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8S57HA2MGEZ264FR9RB1KNC/bin/fm-captain-hold.sh hold call-a --title Approve spend A --reason Buy the (big) server? --boundary spend --if-no Do not buy --recommendation yes
+call-a
+[rc=0]
+ledger path: /Users/charlesabrooker/tmp/fm-hold-live.AFv6Wh/home/data/hold-ledger.json
+mode: 600
+{
+  "schema": "fm-hold-ledger.v1",
+  "keys": [
+    "entries",
+    "schema"
+  ]
+}
+{
+  "entries": {
+    "call-a": {
+      "active": true,
+      "category": "spend",
+      "frozen_project": null,
+      "historical_deliverables": [],
+      "hold_set": "2026-12-01T17:38:15Z",
+      "if_no": "Do not buy",
+      "kind": "captain",
+      "origin": null,
+      "owner": "captain",
+      "reason": "Buy the (big) server?",
+      "recommendation": "yes",
+      "reconcile_notes": [],
+      "repo": "firstmate",
+      "resolutions": [],
+      "retained_deliverable": null,
+      "task_id": "call-a",
+      "title": "Approve spend A",
+      "until": null
+    }
+  },
+  "schema": "fm-hold-ledger.v1"
+}
+
+$ /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8S57HA2MGEZ264FR9RB1KNC/bin/fm-captain-hold.sh open call-a
+[rc=0]
+
+$ /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8S57HA2MGEZ264FR9RB1KNC/bin/fm-captain-hold.sh open call-a --identity
+2026-12-01T17:38:15Z#0
+[rc=0]
+
+$ /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8S57HA2MGEZ264FR9RB1KNC/bin/fm-captain-hold.sh open nope --distinguish-absent
+[rc=3]
+
+$ /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8S57HA2MGEZ264FR9RB1KNC/bin/fm-captain-hold.sh open nope
+[rc=1]
+=== S2 bad holds refused
+
+$ /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8S57HA2MGEZ264FR9RB1KNC/bin/fm-captain-hold.sh hold bad-1 --title x --reason r --boundary sillyname --if-no n
+fm-captain-hold: Main decides: a new captain hold requires --boundary credential, spend, destructive, irreversible, tool-denial, or owner-rule-change
+[rc=1]
+
+$ /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8S57HA2MGEZ264FR9RB1KNC/bin/fm-captain-hold.sh hold bad-2 --title x --reason r --boundary spend
+fm-captain-hold: Main decides: a captain hold requires a nonempty --if-no action
+[rc=1]
+
+$ /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8S57HA2MGEZ264FR9RB1KNC/bin/fm-captain-hold.sh open bad-1 --distinguish-absent
+[rc=3]
+
+$ /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8S57HA2MGEZ264FR9RB1KNC/bin/fm-captain-hold.sh open bad-2 --distinguish-absent
+[rc=3]
+=== S3 freeze / frozen
+
+$ /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8S57HA2MGEZ264FR9RB1KNC/bin/fm-captain-hold.sh frozen call-a
+[rc=1]
+
+$ /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8S57HA2MGEZ264FR9RB1KNC/bin/fm-captain-hold.sh freeze call-a --project demo
+call-a
+[rc=0]
+
+$ /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8S57HA2MGEZ264FR9RB1KNC/bin/fm-captain-hold.sh frozen call-a
+[rc=1]
+mode after freeze: 600
+=== S4 read-only views do not change ledger bytes
+
+$ query --view holds
+[rc=0]
+{"holds":[{"active":true,"body_lines":["Hold set: 2026-12-01T17:38:15Z","Decision owner: captain","Freezes project: demo","Boundary: spend","If no: Do not buy","Recommendation: yes","","Buy the (big) server?"],"captain_actionable":true,"card_fields":{"boundary":"spend","if_no":"Do not buy","origin":"","reason":"Buy the (big) server?","recommendation":"yes","task_id":"call-a","title":"Approve spend
+
+$ query --view open
+[rc=2]
+{"schema":"fm-hold-query.v1","view":"open"}
+
+$ query --view frozen
+[rc=0]
+{"frozen":false,"schema":"fm-hold-query.v1","view":"frozen"}
+
+$ query --view diverged
+[rc=0]
+{"items":[],"schema":"fm-hold-query.v1","view":"diverged"}
+
+$ query --view reconcile-list
+[rc=0]
+{"items":[],"schema":"fm-hold-query.v1","view":"reconcile_list"}
+
+$ /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8S57HA2MGEZ264FR9RB1KNC/bin/fm-captain-hold.sh query --view open --task call-a
+{
+  "card_fields": {
+    "boundary": "spend",
+    "if_no": "Do not buy",
+    "origin": "",
+    "reason": "Buy the (big) server?",
+    "recommendation": "yes",
+    "task_id": "call-a",
+    "title": "Approve spend A"
+  },
+  "hold_set": "2026-12-01T17:38:15Z",
+  "identity": "2026-12-01T17:38:15Z#0",
+  "open": true,
+  "reason": "Buy the (big) server?",
+  "schema": "fm-hold-query.v1",
+  "task_id": "call-a",
+  "until": null,
+  "view": "open"
+}
+[rc=0]
+
+$ /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8S57HA2MGEZ264FR9RB1KNC/bin/fm-captain-hold.sh query --view teardown-gate --origin call-a
+fm-captain-hold.sh - deterministic mechanics for tasks held for the captain.
+
+bin/fm-captain-hold.sh executes bin/fm_hold_ledger.py. The typed record of every
+captain call lives in <data>/hold-ledger.json (schema fm-hold-ledger.v1, mode
+0600), written atomically under <data>/.hold-ledger.lock and the task's
+<state>/.control-<task-id>.lock. The task body is a one-way summary projection;
+user-authored body lines are kept. The policy is owned by
+.agents/skills/captain-hold-lifecycle/SKILL.md; docs/captain-hold-lifecycle.md
+owns the lifecycle.
+
+Usage:
+  fm-captain-hold.sh hold <task-id> --reason <reason> --boundary <name> --if-no <action>
+      [--title <title>] [--repo <repo>] [--origin <origin-id>] [--until YYYY-MM-DD]
+      [--owner captain] [--recommendation <exact-answer-text>]
+  fm-captain-hold.sh withdraw <task-id> --evidence-file <path> --ruling <ruling-task-id>
+  fm-captain-hold.sh freeze <task-id> --project <project>
+  fm-captain-hold.sh frozen <task-id>
+  fm-captain-hold.sh answer <task-id> --decision-file <path> [--release]
+  fm-captain-hold.sh answers [<legacy-origin> | --any-origin] --source <provenance>   (keyed answers on stdin)
+  fm-captain-hold.sh reconcile-requests --source-id <source-id> --source <provenance>   (task ids on stdin)
+  fm-captain-hold.sh bind <source-id> [<legacy-origin> | --any-origin]
+  fm-captain-hold.sh unbind <source-id>
+  fm-captain-hold.sh binding <source-id>
+  fm-captain-hold.sh complete <origin-id> (--none | <task-id>...)
+  fm-captain-hold.sh verify <origin-id>
+  fm-captain-hold.sh open <task-id> [--identity] [--distinguish-absent]
+  fm-captain-hold.sh open-bound <source-id> <card-key>
+  fm-captain-hold.sh diverged
+  fm-captain-hold.sh reconcile list
+  fm-captain-hold.sh reconcile close <task-id> --evidence-file <path> [--verified-outcome answered|moot]
+  fm-captain-hold.sh reconcile close-key <owner-id> --key <key> --verified-outcome answered|moot --evidence-file <path>
+  fm-captain-hold.sh reconcile note <task-id> --note-file <path>
+  fm-captain-hold.sh query --view <holds|open|open-bound|frozen|teardown-gate|bundle-call|diverged|reconcile-list> [...]
+  fm-captain-hold.sh retain-deliverable <task-id> [--report <path> | --pr <url> | --note <text>]
+  fm-captain-hold.sh prepare-new-work <task-id> [--target-state <state>] [--snapshot-out <path> | --restore <path>]
+  fm-captain-hold.sh legacy-reasons [toon|markdown|json]   (filter: stdin to stdout)
+
+hold: places an existing task under an active captain hold, or creates it
+  (--title required; --origin supplies the default repo from that origin's
+  metadata). A new hold requires --boundary to be exactly credential, spend,
+  destructive, irreversible, tool-denial, or owner-rule-change, and --if-no to
+  name the action the fleet takes if the answer is no; otherwise Main decides.
+  An unresolved hold may be re-held or deferred without them and keeps its
+  fields and hold-set stamp; a released task starts a new hold. A closed task is
+  refused. In a main home the owner is the captain and --owner may be omitted;
+  in a secondmate home --owner captain is required. --recommendation records the
+  exact answer value; an answer equal to it after trimming appends one delay
+  line to data/error-log.jsonl with kind="delay", hold_id, hours_open, answer
+  (first 200 characters), and at. --until records the captain's deferral date.
+
+withdraw: releases a captain hold made moot by --ruling <task-id>, a closed
+  captain call in this home (live or archived) carrying the captain's recorded
+  words, whose title, hold reason, or recorded answer names the withdrawn task,
+  and whose answer was recorded after this hold was set. It never records the
+  captain's words; the record is marked as not a captain answer.
+
+freeze / frozen: freeze records the one project an open captain hold freezes.
+  frozen exits 0 and prints the freezing hold id, 1 when no open hold in this
+  home or any local parent home freezes the task's project, and 2 when the
+  answer cannot be established; a mechanical closer treats 2 as frozen.
+
+answer: records the captain's exact words from a non-empty decision file of at
+  most 8192 bytes and closes the call (tasks-axi done, then unblocks dependents),
+  or with --release lifts the hold so held work resumes. The resolution is
+  durable in the ledger before the backlog changes, so an exact retry (same
+  decision, same close mode) finishes an interrupted close; a changed decision
+  or a mode mismatch is refused. On a task already closed outside this script,
+  answer records the missing resolution as repaired.
+
+answers: reads `<task-id>	<answer>	<label>[	<mode>]` lines on stdin and
+  resolves each key through the answer path. Mode empty or `done` selects
+  automatic resolution, which never completes work a worker still owns;
+  `release` lifts the hold; anything else is skipped. The answer value
+  `reconcile` is refused, never treated as an answer. Output is one
+  `closed:`, `skipped:`, or `refused:` line per key and a final
+  `answers: closed=<n> skipped=<n>` line; exit 1 when any key was skipped.
+  --source is provenance text only. A legacy origin (positional or bound) lets
+  a key resolve through `<origin>-decision-<key>`.
+
+reconcile-requests: reads `<task-id>[	<note>]` lines on stdin for a bound
+  --source-id and records a request under state/reconcile-requests/ for each
+  open captain-held task; exit 1 when any line was refused.
+
+reconcile: close normally needs a pending board request; --verified-outcome
+  answered|moot closes without one. The evidence file is required, non-empty,
+  at most 8192 bytes, and must show that no unanswered captain choice remains.
+  A retry is accepted only as an exact replay of the newest record (same
+  evidence digest and outcome, same hold stamp); a different digest is refused
+  and old evidence never closes a newer or reopened hold. note appends one
+  dated note and leaves the hold open. close-key closes a status-owned key in
+  this home's <owner-id>.status after saving the evidence under
+  state/reconcile-evidence/<owner-id>/; it refuses keys backed by an open
+  captain-held task. list prints pending board requests.
+
+bind / unbind / binding: record, remove, or print the source binding under
+  state/decision-bindings/. unbind waits for a delivery already under way and
+  refuses (exit 1) when the binding folder cannot be examined.
+
+complete / verify: complete records the reviewed captain-call inventory in the
+  origin's metadata; --none attests none remains and is refused while a keyed
+  status decision is open. verify is read-only and re-checks every recorded
+  entry; it exits nonzero when any entry fails.
+
+open: read-only predicate. Exit 0 means an open captain call (not done, hold
+  kind captain), 1 means not open, 2 means the answer could not be established
+  (unreadable ledger or backlog); with --distinguish-absent an absent task exits
+  3. --identity prints the lifecycle identity on exit 0. A wedged backend exits
+  124.
+
+open-bound: read-only board-key predicate through the source binding. Exit 0
+  means open, 1 means known closed or no longer captain-held, and 2 means the
+  key is unbound, unresolved, ambiguous, absent, or unreadable. Only exit 1 is
+  evidence that a card is closed.
+
+retain-deliverable / prepare-new-work: the teardown and new-work transitions
+  of bin/fm-backlog-transition-lib.sh. Both run under the task's control lock,
+  taken here or already held by a calling process.
+
+legacy-reasons: decodes pre-ledger `fm-hold-v1:` hold reasons in tasks-axi
+  TOON (default), backlog markdown, or fleet-snapshot JSON for display.
+
+Exit status: 0 success, 1 refusal, 2 usage or unreadable state, 124 when the
+backlog backend reached its no-progress bound.
+[rc=2]
+
+$ /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8S57HA2MGEZ264FR9RB1KNC/bin/fm-captain-hold.sh diverged
+[rc=0]
+
+$ /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8S57HA2MGEZ264FR9RB1KNC/bin/fm-captain-hold.sh reconcile list
+reconcile-requests: 0
+[rc=0]
+ledger digest before=b9a5f5da8253 after=b9a5f5da8253
+=== S5 answer: empty / oversize refused; exact retry ok; changed decision refused
+
+$ /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8S57HA2MGEZ264FR9RB1KNC/bin/fm-captain-hold.sh answer call-a --decision-file /Users/charlesabrooker/tmp/fm-hold-live.AFv6Wh/home/empty.txt
+fm-captain-hold: decision file must not be empty
+[rc=1]
+
+$ /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8S57HA2MGEZ264FR9RB1KNC/bin/fm-captain-hold.sh answer call-a --decision-file /Users/charlesabrooker/tmp/fm-hold-live.AFv6Wh/home/big.txt
+fm-captain-hold: decision file exceeds 8192 bytes
+[rc=1]
+
+$ /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8S57HA2MGEZ264FR9RB1KNC/bin/fm-captain-hold.sh open call-a
+[rc=0]
+
+$ /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8S57HA2MGEZ264FR9RB1KNC/bin/fm-captain-hold.sh answer call-a --decision-file /Users/charlesabrooker/tmp/fm-hold-live.AFv6Wh/home/yes.txt
+answered: call-a
+[rc=0]
+
+$ /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8S57HA2MGEZ264FR9RB1KNC/bin/fm-captain-hold.sh open call-a
+[rc=1]
+
+$ /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8S57HA2MGEZ264FR9RB1KNC/bin/fm-captain-hold.sh frozen call-a
+[rc=1]
+
+$ /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8S57HA2MGEZ264FR9RB1KNC/bin/fm-captain-hold.sh answer call-a --decision-file /Users/charlesabrooker/tmp/fm-hold-live.AFv6Wh/home/yes.txt
+answered: call-a
+[rc=0]
+
+$ /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8S57HA2MGEZ264FR9RB1KNC/bin/fm-captain-hold.sh answer call-a --decision-file /Users/charlesabrooker/tmp/fm-hold-live.AFv6Wh/home/no.txt
+fm-captain-hold: captain-held task call-a records a different captain decision
+[rc=1]
+--- delay line (answer equals recommendation):
+{"answer":"yes","at":"2026-12-01T17:38:29.484985Z","hold_id":"call-a","hours_open":0.0,"kind":"delay"}
+--- backlog row:
+5:- [x] call-a - Approve spend A (repo: firstmate) (kind: captain) (done 2026-12-01) (hold: Buy the [big] server?) (hold-kind: captain)
+
+$ /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8S57HA2MGEZ264FR9RB1KNC/bin/fm-captain-hold.sh hold call-a --reason again --boundary spend --if-no n
+fm-captain-hold: task call-a is already closed; a new captain call needs its own task
+[rc=1]
+mode: 600
+=== S6 answer --release
+
+$ /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8S57HA2MGEZ264FR9RB1KNC/bin/fm-captain-hold.sh hold work-b --reason Ship B? --boundary irreversible --if-no Hold B
+work-b
+[rc=0]
+
+$ /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8S57HA2MGEZ264FR9RB1KNC/bin/fm-captain-hold.sh answer work-b --decision-file /Users/charlesabrooker/tmp/fm-hold-live.AFv6Wh/home/yes.txt --release
+released: work-b
+[rc=0]
+
+$ /Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8S57HA2MGEZ264FR9RB1KNC/bin/fm-captain-hold.sh open work-b
+[rc=1]
+--- backlog row:
+4:- [ ] work-b - Work B (repo: firstmate) (kind: ship) (since 2026-12-01)
+ledger still valid JSON: rc=0

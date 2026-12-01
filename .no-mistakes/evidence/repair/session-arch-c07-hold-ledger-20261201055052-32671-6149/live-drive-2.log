@@ -1,0 +1,280 @@
+=== S7 frozen follows the project of a worker task
+(held fz-1 rc=0)
+
+$ bin/fm-captain-hold.sh freeze fz-1 --project demo
+fz-1
+[rc=0]
+
+$ bin/fm-captain-hold.sh frozen worker-x
+fz-1
+[rc=0]
+
+$ bin/fm-captain-hold.sh frozen worker-y
+[rc=1]
+
+$ bin/fm-captain-hold.sh query --view frozen --task worker-x
+{
+  "frozen": true,
+  "hold_id": "fz-1",
+  "project": "demo",
+  "schema": "fm-hold-query.v1",
+  "view": "frozen"
+}
+[rc=0]
+
+$ bin/fm-captain-hold.sh answer fz-1 --decision-file /Users/charlesabrooker/tmp/fm-hold-live.AFv6Wh/home/yes.txt
+answered: fz-1
+[rc=0]
+
+$ bin/fm-captain-hold.sh frozen worker-x
+[rc=1]
+=== S8 keyed answers on stdin
+(held k1 rc=0)
+(held k2 rc=0)
+(held k3 rc=0)
+(held k4 rc=0)
+
+$ bin/fm-captain-hold.sh answers --any-origin --source 'test board' < answers.tsv
+k1^Iyes please^IYes
+k2^Ireconcile^IReconcile
+k3^Iok^IOK^Ibogusmode
+k4^Igo^IGo^Irelease
+k-missing^Iyes^IYes
+closed: k1
+refused: k2 (reconcile requests require a bound captured source)
+skipped: k3 (unknown close mode bogusmode)
+closed: k4
+skipped: k-missing (no captain-held task with that id)
+answers: closed=2 skipped=3
+[rc=1]
+open k1 rc=1
+open k2 rc=0
+open k3 rc=0
+open k4 rc=1
+18:- [ ] k2 - Call k2 (repo: firstmate) (kind: captain) (since 2026-12-01) (hold: Approve k2?) (hold-kind: captain)
+25:- [ ] k3 - Call k3 (repo: firstmate) (kind: captain) (since 2026-12-01) (hold: Approve k3?) (hold-kind: captain)
+32:- [ ] k4 - Call k4 (repo: firstmate) (kind: captain) (since 2026-12-01)
+50:- [x] k1 - Call k1 (repo: firstmate) (kind: captain) (done 2026-12-01) (hold: Approve k1?) (hold-kind: captain)
+[{"answered_by":null,"delay_event":null,"digest":"2a39b1fb27b0d33a81fbde594ffe0ac511669c9ba18efffb5d2cd6e3b9856101","filed_owner":"captain","mode":"answered","occurrence":1,"resolved_at":"2026-12-01T17:39:39Z","resolves_hold_set":"2026-12-01T17:39:33Z","ruling_id":null,"run_role":"main","text":"Captain answered this call through test board.\nTask: k1\nAnswer: yes please\nAnswer as shown to the captain: Yes","verified_outcome":null}]
+=== S9 withdraw --ruling
+(held moot-1 rc=0)
+(held moot-2 rc=0)
+(held ruling-open rc=0)
+
+$ bin/fm-captain-hold.sh withdraw moot-1 --evidence-file /Users/charlesabrooker/tmp/fm-hold-live.AFv6Wh/home/ev.txt --ruling ruling-open
+fm-captain-hold: ruling-open is not a recorded captain ruling in this home (a closed captain call carrying the captain's words); refusing to withdraw moot-1
+[rc=1]
+
+$ bin/fm-captain-hold.sh withdraw moot-1 --evidence-file /Users/charlesabrooker/tmp/fm-hold-live.AFv6Wh/home/ev.txt --ruling no-such-ruling
+fm-captain-hold: no-such-ruling is not a recorded captain ruling in this home (a closed captain call carrying the captain's words); refusing to withdraw moot-1
+[rc=1]
+
+$ bin/fm-captain-hold.sh withdraw moot-1 --evidence-file /Users/charlesabrooker/tmp/fm-hold-live.AFv6Wh/home/ev.txt
+fm-captain-hold: a withdrawal needs a recorded basis: --ruling <task-id>, a closed captain call that makes this one moot; nothing else releases a captain call without the captain's words
+[rc=1]
+(held ruling-1 rc=0)
+
+$ bin/fm-captain-hold.sh answer ruling-1 --decision-file /Users/charlesabrooker/tmp/fm-hold-live.AFv6Wh/home/ruling.txt
+answered: ruling-1
+[rc=0]
+
+$ bin/fm-captain-hold.sh withdraw moot-2 --evidence-file /Users/charlesabrooker/tmp/fm-hold-live.AFv6Wh/home/ev.txt --ruling ruling-1
+fm-captain-hold: ruling ruling-1 does not name moot-2 in its title, its hold reason, or its recorded captain answer, so nothing shows the captain ruled on this hold; origin and owner lines, and a name written only at withdraw time, never count; refusing to withdraw moot-2
+[rc=1]
+
+$ bin/fm-captain-hold.sh open moot-2
+[rc=0]
+
+$ bin/fm-captain-hold.sh withdraw moot-1 --evidence-file /Users/charlesabrooker/tmp/fm-hold-live.AFv6Wh/home/ev.txt --ruling ruling-1
+withdrawn: moot-1
+[rc=0]
+
+$ bin/fm-captain-hold.sh open moot-1
+[rc=1]
+[
+  {
+    "answered_by": null,
+    "delay_event": null,
+    "digest": "85be9e187866b45275c7a2a9c2b96749cb42f49db961303b8d526a3c68a17fb1",
+    "filed_owner": "captain",
+    "mode": "withdrawn",
+    "occurrence": 1,
+    "resolved_at": "2026-12-01T17:39:56Z",
+    "resolves_hold_set": "2026-12-01T17:39:44Z",
+    "ruling_id": "ruling-1",
+    "run_role": "main",
+    "text": "The ruling made this call moot.",
+    "verified_outcome": null
+  }
+]
+64:- [x] moot-1 - Call moot-1 (repo: firstmate) (kind: captain) (done 2026-12-01) (hold: Approve moot-1?) (hold-kind: captain)
+=== S10 bind / binding / unbind / open-bound
+
+$ bin/fm-captain-hold.sh binding src-1
+[rc=1]
+
+$ bin/fm-captain-hold.sh bind src-1 --any-origin
+bound: src-1 -> (any)
+[rc=0]
+
+$ bin/fm-captain-hold.sh binding src-1
+(any)
+[rc=0]
+(held card-1 rc=0)
+
+$ bin/fm-captain-hold.sh open-bound src-1 card-1
+[rc=0]
+
+$ bin/fm-captain-hold.sh query --view open-bound --source-id src-1 --card-key card-1
+{
+  "card_fields": {
+    "boundary": "spend",
+    "if_no": "Do nothing",
+    "origin": "",
+    "reason": "Approve card-1?",
+    "recommendation": "",
+    "task_id": "card-1",
+    "title": "Call card-1"
+  },
+  "hold_set": "2026-12-01T17:39:58Z",
+  "identity": "2026-12-01T17:39:58Z#0",
+  "open": true,
+  "reason": "Approve card-1?",
+  "schema": "fm-hold-query.v1",
+  "task_id": "card-1",
+  "until": null,
+  "view": "open"
+}
+[rc=0]
+
+$ bin/fm-captain-hold.sh answer card-1 --decision-file /Users/charlesabrooker/tmp/fm-hold-live.AFv6Wh/home/yes.txt
+answered: card-1
+[rc=0]
+
+$ bin/fm-captain-hold.sh open-bound src-1 card-1
+[rc=1]
+
+$ bin/fm-captain-hold.sh open-bound src-1 no-such-card
+[rc=2]
+
+$ bin/fm-captain-hold.sh open-bound src-unbound card-1
+[rc=2]
+
+$ bin/fm-captain-hold.sh unbind src-1
+unbound: src-1
+[rc=0]
+
+$ bin/fm-captain-hold.sh binding src-1
+[rc=1]
+
+$ bin/fm-captain-hold.sh open-bound src-1 card-1
+[rc=2]
+=== S11 reconcile requests / list / note / close / close-key
+
+$ bin/fm-captain-hold.sh bind src-2
+bound: src-2 -> (any)
+[rc=0]
+(held rc-1 rc=0)
+(held rc-2 rc=0)
+
+$ bin/fm-captain-hold.sh reconcile-requests --source-id src-2 --source 'board run' < req.tsv
+reconcile: rc-1
+refused: not-held-task (absent)
+reconcile-requests: created=1 skipped=1
+[rc=1]
+
+$ bin/fm-captain-hold.sh reconcile list
+rc-1	requested=2026-12-01T17:40:07Z	source=board run; captain note: please check
+reconcile-requests: 1
+[rc=0]
+
+$ bin/fm-captain-hold.sh query --view reconcile-list
+{
+  "items": [
+    {
+      "requested": "2026-12-01T17:40:07Z",
+      "source": "board run; captain note: please check",
+      "task_id": "rc-1"
+    }
+  ],
+  "schema": "fm-hold-query.v1",
+  "view": "reconcile_list"
+}
+[rc=0]
+
+$ bin/fm-captain-hold.sh reconcile note rc-1 --note-file /Users/charlesabrooker/tmp/fm-hold-live.AFv6Wh/home/note.txt
+still-open: rc-1
+[rc=0]
+
+$ bin/fm-captain-hold.sh open rc-1
+[rc=0]
+
+$ bin/fm-captain-hold.sh reconcile close rc-2 --evidence-file /Users/charlesabrooker/tmp/fm-hold-live.AFv6Wh/home/rev.txt
+fm-captain-hold: task rc-2 has no pending board-created reconcile request; verify the recorded answers or moot premise and supply --verified-outcome answered|moot
+[rc=1]
+
+$ bin/fm-captain-hold.sh open rc-2
+[rc=0]
+
+$ bin/fm-captain-hold.sh reconcile close rc-1 --evidence-file /Users/charlesabrooker/tmp/fm-hold-live.AFv6Wh/home/empty.txt
+fm-captain-hold: evidence file must not be empty
+[rc=1]
+
+$ bin/fm-captain-hold.sh reconcile close rc-1 --evidence-file /Users/charlesabrooker/tmp/fm-hold-live.AFv6Wh/home/rev.txt
+fm-captain-hold: task rc-1 has no pending board-created reconcile request; verify the recorded answers or moot premise and supply --verified-outcome answered|moot
+[rc=1]
+
+$ bin/fm-captain-hold.sh open rc-1
+[rc=0]
+
+$ bin/fm-captain-hold.sh reconcile close rc-1 --evidence-file /Users/charlesabrooker/tmp/fm-hold-live.AFv6Wh/home/rev.txt
+fm-captain-hold: task rc-1 has no pending board-created reconcile request; verify the recorded answers or moot premise and supply --verified-outcome answered|moot
+[rc=1]
+
+$ bin/fm-captain-hold.sh reconcile close rc-1 --evidence-file /Users/charlesabrooker/tmp/fm-hold-live.AFv6Wh/home/rev2.txt
+fm-captain-hold: task rc-1 has no pending board-created reconcile request; verify the recorded answers or moot premise and supply --verified-outcome answered|moot
+[rc=1]
+
+$ bin/fm-captain-hold.sh reconcile list
+reconcile-requests: 0
+[rc=0]
+
+$ bin/fm-captain-hold.sh reconcile close rc-2 --evidence-file /Users/charlesabrooker/tmp/fm-hold-live.AFv6Wh/home/rev.txt --verified-outcome moot
+reconciled: rc-2
+[rc=0]
+
+$ bin/fm-captain-hold.sh open rc-2
+[rc=1]
+{
+  "active": true,
+  "reconcile_notes": [
+    {
+      "at": "2026-12-01T17:40:08Z",
+      "digest": "9655f05e4956b7a5aa2b95ad8e6191b8b97bd7db896294ab88029b684bef25b4",
+      "requested_at": "2026-12-01T17:40:07Z",
+      "source": "board run; captain note: please check",
+      "text": "Checked: still open."
+    }
+  ],
+  "resolutions": []
+}
+
+$ bin/fm-captain-hold.sh reconcile close-key worker-1 --key pending-reply-1 --verified-outcome answered --evidence-file /Users/charlesabrooker/tmp/fm-hold-live.AFv6Wh/home/rev.txt
+fm-captain-hold: key pending-reply-1 is reserved for its owning library
+[rc=1]
+
+$ bin/fm-captain-hold.sh reconcile close-key worker-1 --key custom-q --verified-outcome answered --evidence-file /Users/charlesabrooker/tmp/fm-hold-live.AFv6Wh/home/rev.txt
+reconciled-key: worker-1 custom-q
+evidence: /Users/charlesabrooker/tmp/fm-hold-live.AFv6Wh/home/state/reconcile-evidence/worker-1/custom-q-7de2a8eb6f662ee98b56375f2568ce66f668c11d9fe41c2c5b46e431c5860a62.txt
+[rc=0]
+--- status file after:
+needs-decision [key=pending-reply-1]: pending-reply-missed: check
+needs-decision [key=custom-q]: pick strategy
+resolved [key=custom-q] [at=1796146814]: reconciled: outcome=answered evidence-sha256=7de2a8eb6f662ee98b56375f2568ce66f668c11d9fe41c2c5b46e431c5860a62
+--- evidence saved:
+reconcile-evidence/worker-1/custom-q-7de2a8eb6f662ee98b56375f2568ce66f668c11d9fe41c2c5b46e431c5860a62.txt
+reconcile-evidence/worker-1/custom-q-7de2a8eb6f662ee98b56375f2568ce66f668c11d9fe41c2c5b46e431c5860a62.opening
+
+$ bin/fm-captain-hold.sh diverged
+[rc=0]
+mode: 600
