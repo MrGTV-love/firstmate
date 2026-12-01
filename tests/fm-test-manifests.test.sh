@@ -34,8 +34,8 @@ test_parallel_hint_contracts_fail_closed() {
   for name in "$ROOT"/tests/*.test.sh; do
     : >"$repo/tests/${name##*/}"
   done
-  first=$(awk -F '\t' '$1 == "portable-parallel" { print $2; exit }' "$ROOT/tests/manifests/weight-hints.tsv")
-  [ -n "$first" ] || fail "the checked-out hints carry no portable-parallel row"
+  first=$(cd "$repo" && bash bin/fm-test-run.sh --list --lane portable-parallel-1 | sed -n 1p)
+  [ -n "$first" ] || fail "the portable-parallel-1 lane lists no member"
 
   awk -F '\t' -v s="$first" '!($1 == "portable-parallel" && $2 == s)' "$ROOT/tests/manifests/weight-hints.tsv" \
     >"$repo/tests/manifests/weight-hints.tsv"
@@ -44,7 +44,13 @@ test_parallel_hint_contracts_fail_closed() {
   fi
   assert_contains "$out" "have no portable-parallel hint" "unhinted refusal must explain why"
 
-  awk -F '\t' -v s="$first" 'BEGIN { OFS = "\t" } $1 == "portable-parallel" && $2 == s { $3 = $3 * 3 } { print }' \
+  awk -F '\t' '$1 != "portable-parallel"' "$ROOT/tests/manifests/weight-hints.tsv" >"$repo/tests/manifests/weight-hints.tsv"
+  if out=$(env -i PATH="$PATH" HOME="${HOME:-/}" TMPDIR="${TMPDIR:-/tmp}" bash "$repo/bin/fm-test-run.sh" --check-coverage 2>&1); then
+    fail "portable parallel lanes with no hint rows at all must fail --check-coverage: $out"
+  fi
+  assert_contains "$out" "have no portable-parallel hint" "empty-table refusal must explain why"
+
+  awk -F '\t' -v s="$first" 'BEGIN { OFS = "\t" } $1 == "portable-parallel" { sum += $3 } { rows[NR] = $0 } END { for (i = 1; i <= NR; i++) { $0 = rows[i]; if ($1 == "portable-parallel" && $2 == s) $3 = sum * 100; print } }' \
     "$ROOT/tests/manifests/weight-hints.tsv" >"$repo/tests/manifests/weight-hints.tsv"
   if out=$(env -i PATH="$PATH" HOME="${HOME:-/}" TMPDIR="${TMPDIR:-/tmp}" bash "$repo/bin/fm-test-run.sh" --check-coverage 2>&1); then
     fail "portable parallel lanes more than 5% apart must fail --check-coverage: $out"
@@ -55,7 +61,7 @@ test_parallel_hint_contracts_fail_closed() {
 }
 
 test_manifest_validation_fails_closed() {
-  local tmp repo out
+  local tmp repo out row
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-test-manifests.XXXXXX")
   # shellcheck disable=SC2064
   trap "rm -rf '$tmp'" RETURN
@@ -88,6 +94,34 @@ test_manifest_validation_fails_closed() {
   fi
   assert_contains "$out" "missing family manifest: $repo/tests/manifests/families/orca.tests" "missing family refusal must name the file"
   cp "$ROOT/tests/manifests/families/orca.tests" "$repo/tests/manifests/families/orca.tests"
+
+  # A family row that is not exactly one test basename fails closed.
+  for row in 'tests/fm-backend-orca.test.sh' 'fm-backend-orca.test.sh fm-brief.test.sh'; do
+    printf '%s\n' "$row" >"$repo/tests/manifests/families/orca.tests"
+    if out=$(FM_CPU_PASS_HELD=0 bash "$repo/bin/fm-test-run.sh" --check-coverage 2>&1); then
+      fail "family row '$row' must fail --check-coverage"
+    fi
+    assert_contains "$out" "family manifest rows must each be exactly one test basename" "family row '$row' refusal must explain why"
+  done
+  cp "$ROOT/tests/manifests/families/orca.tests" "$repo/tests/manifests/families/orca.tests"
+
+  # A path rule with no tab or an unresolved target fails closed.
+  for row in 'bin/fm-no-tab.sh' "bin/fm-x.sh	pure-contract-unt" "bin/fm-x.sh	__script__:lib.sh"; do
+    printf '%s\n' "$row" >"$repo/tests/manifests/families/orca.paths"
+    if out=$(FM_CPU_PASS_HELD=0 bash "$repo/bin/fm-test-run.sh" --check-coverage 2>&1); then
+      fail "path rule '$row' must fail --check-coverage"
+    fi
+    assert_contains "$out" "invalid path rule in $repo/tests/manifests/families/orca.paths" "path rule '$row' refusal must name the file"
+  done
+  rm -f "$repo/tests/manifests/families/orca.paths"
+
+  # A hint script field carrying whitespace fails closed.
+  printf 'portable-serial\ttests/fm-brief.test.sh other.test.sh\t100\n' >>"$repo/tests/manifests/weight-hints.tsv"
+  if out=$(FM_CPU_PASS_HELD=0 bash "$repo/bin/fm-test-run.sh" --check-coverage 2>&1); then
+    fail "a hint script field with whitespace must fail --check-coverage"
+  fi
+  assert_contains "$out" "invalid script" "whitespace hint refusal must explain why"
+  cp "$ROOT/tests/manifests/weight-hints.tsv" "$repo/tests/manifests/weight-hints.tsv"
 
   # A duplicate lane/script hint row fails closed even when its duration differs.
   awk -F '\t' '!/^#/ && NF == 3 { print $1 "\t" $2 "\t1"; exit }' "$ROOT/tests/manifests/weight-hints.tsv" \
@@ -168,8 +202,8 @@ test_manifest_paths_and_changed_selection() {
     if out=$(FM_CPU_PASS_HELD=0 bash "$repo/bin/fm-test-run.sh" --changed --base HEAD~1 --list 2>&1); then
       fail "a .paths rule with an unresolved target must refuse $script.sh: $out"
     fi
-    assert_contains "$out" "unresolved path rule target" "$script.sh refusal must name the unresolved rule"
-    assert_contains "$out" "no changed-test mapping for source path: bin/$script.sh" "$script.sh refusal must name the source path"
+    assert_contains "$out" "invalid path rule in" "$script.sh refusal must name the invalid rule"
+    assert_contains "$out" "invalid path rule matched source path: bin/$script.sh" "$script.sh refusal must name the source path"
   done
 
   printf '# touch\n' >>"$repo/tests/manifests/weight-hints.tsv"
@@ -294,6 +328,13 @@ EOF
   out=$(bash "$repo/bin/fm-refresh-test-hints.sh" --input-dir "$art" 2>&1) || rc=$?
   [ "$rc" -ne 0 ] || fail "refresh must refuse a duplicate lane/script hint row: $out"
   assert_contains "$out" "duplicate lane/script row" "duplicate hint refusal must explain why"
+
+  printf 'portable-serial\ttests/fm-lint.test.sh\t2000\textra\n' >"$hints"
+  rc=0
+  out=$(bash "$repo/bin/fm-refresh-test-hints.sh" --input-dir "$art" 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "refresh must refuse a four-column hint row: $out"
+  assert_contains "$out" "malformed row" "four-column refusal must explain why"
+  assert_contains "$(cat "$hints")" "extra" "a refused refresh must not rewrite the malformed row"
 
   pass "bin/fm-refresh-test-hints.sh takes max green samples at the modeled concurrency, excludes failures and gate skips, reads only lane selections, prunes deleted tests, and fails with coverage"
 }

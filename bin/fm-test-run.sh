@@ -650,12 +650,12 @@ portable_parallel_weight_hints() {
 # them had no hint at all, as "<summed_ms> <unhinted_count>".
 portable_parallel_lane_weight() {
   awk '
-    NR == FNR { if (NF) { hint[$1] = $2 } ; next }
+    !members { if (NF) { hint[$1] = $2 } ; next }
     NF {
       if ($1 in hint) { total += hint[$1] } else { unhinted++ }
     }
     END { printf "%d %d\n", total + 0, unhinted + 0 }
-  ' <(portable_parallel_weight_hints) -
+  ' <(portable_parallel_weight_hints) members=1 -
 }
 
 # Portable parallel shard 1: LPT balance of the proven-isolated set over the
@@ -846,10 +846,10 @@ portable_serial_unhinted() {
 # printing "<sum_ms> <largest_script_ms>".
 portable_serial_lane_weight() {
   awk -v fallback="$PORTABLE_SERIAL_DEFAULT_WEIGHT_MS" '
-    NR == FNR { if (NF) { hint[$1] = $2 }; next }
+    !members { if (NF) { hint[$1] = $2 }; next }
     NF { ms = ($1 in hint) ? hint[$1] : fallback; total += ms; if (ms > max) max = ms }
     END { printf "%d %d\n", total + 0, max + 0 }
-  ' <(portable_serial_weight_hints) -
+  ' <(portable_serial_weight_hints) members=1 -
 }
 
 # Bins the portable-parallel makespan model packs for <jobs> concurrent
@@ -872,7 +872,7 @@ portable_parallel_effective_jobs() {  # <jobs>
 portable_parallel_lane_makespan() {  # <bins>
   local jobs=$1
   awk -v jobs="$jobs" -v def="$PORTABLE_SERIAL_DEFAULT_WEIGHT_MS" '
-    NR == FNR { if (NF) { hint[$1] = $2 }; next }
+    !members { if (NF) { hint[$1] = $2 }; next }
     NF { v[++n] = ($1 in hint) ? hint[$1] : def }
     END {
       if (jobs < 1) jobs = 1
@@ -890,7 +890,7 @@ portable_parallel_lane_makespan() {  # <bins>
       for (b = 1; b <= jobs; b++) if (bin[b] > makespan) makespan = bin[b]
       printf "%d %d\n", makespan, n
     }
-  ' <(portable_parallel_weight_hints) -
+  ' <(portable_parallel_weight_hints) members=1 -
 }
 
 # The weight a selected script is started by, longest first. One owner for
@@ -1248,7 +1248,7 @@ select_lane() {
 
 validate_test_manifests() {
   local fam_dir="$ROOT/$MANIFEST_DIR_REL/families" hints_file
-  local f fam known bad=0 dups
+  local f fam known bad=0 dups row
   hints_file=$(weight_hints_file)
   if [ ! -f "$hints_file" ]; then
     log "coverage guard: missing weight hints manifest: $hints_file"
@@ -1277,19 +1277,49 @@ validate_test_manifests() {
     fi
   done <<<"$known"
   [ "${#test_files[@]}" -gt 0 ] || return 1
+  if ! awk '
+    /^[[:space:]]*#/ || /^[[:space:]]*$/ { next }
+    $0 !~ /^[A-Za-z0-9._-]+\.test\.sh$/ { print FILENAME ": " $0 > "/dev/stderr"; bad = 1 }
+    END { exit bad }
+  ' "${test_files[@]}"; then
+    log "coverage guard: family manifest rows must each be exactly one test basename"
+    bad=1
+  fi
+  while IFS= read -r row; do
+    if [ ! -f "$ROOT/tests/$row" ]; then
+      log "coverage guard: family manifest names a missing test: $row"
+      bad=1
+    fi
+  done < <(awk '!/^[[:space:]]*#/ && NF { print $1 }' "${test_files[@]}")
   dups=$(awk '!/^[[:space:]]*#/ && NF { print $1 }' "${test_files[@]}" | LC_ALL=C sort | uniq -d)
   if [ -n "$dups" ]; then
     log "coverage guard: duplicate test entries across family manifests:"
     printf '%s\n' "$dups" >&2
     bad=1
   fi
+  for f in "$fam_dir"/*.paths; do
+    [ -f "$f" ] || continue
+    if ! printf '%s\n' "$known" | grep -Fxq "$(basename "$f" .paths)"; then
+      log "coverage guard: unknown family path-rule manifest: $f"
+      bad=1
+    fi
+    while IFS= read -r row || [ -n "$row" ]; do
+      case "$row" in
+        ''|'#'*) continue ;;
+      esac
+      if ! path_rule_is_valid "$row"; then
+        log "coverage guard: invalid path rule in $f: $row"
+        bad=1
+      fi
+    done <"$f"
+  done
   if ! awk -F '\t' '
     /^[[:space:]]*#/ || /^[[:space:]]*$/ { next }
     NF != 3 { print "bad column count on line " NR > "/dev/stderr"; exit 1 }
     $1 != "portable-parallel" && $1 != "portable-serial" && $1 != "portable-family-parallel" && $1 != "real-herdr" {
       print "unknown lane " $1 " on line " NR > "/dev/stderr"; exit 1
     }
-    $2 !~ /^tests\/.+\.test\.sh$/ { print "invalid script " $2 " on line " NR > "/dev/stderr"; exit 1 }
+    $2 !~ /^tests\/[A-Za-z0-9._-]+\.test\.sh$/ { print "invalid script " $2 " on line " NR > "/dev/stderr"; exit 1 }
     $3 !~ /^[1-9][0-9]*$/ { print "invalid duration " $3 " on line " NR > "/dev/stderr"; exit 1 }
     seen[$1 FS $2]++ { print "duplicate " $1 " row for " $2 " on line " NR > "/dev/stderr"; exit 1 }
   ' "$hints_file"; then
@@ -1918,6 +1948,16 @@ families_for_unmapped_bin() {
 
 # Conservative path → family map. Over-selects rather than under-selects.
 # Never expands to the complete suite.
+path_rule_is_valid() {
+  local pattern=${1%%$'\t'*} target=${1#*$'\t'}
+  [ -n "$pattern" ] && [ "$pattern" != "$1" ] || return 1
+  case "$target" in
+    ''|*$'\t'*) return 1 ;;
+    __script__:*) all_repo_tests | grep -Fxq "tests/${target#__script__:}" ;;
+    *) list_known_families | grep -Fxq "$target" ;;
+  esac
+}
+
 families_for_manifest_paths() {
   local path=$1 fam_dir="$ROOT/$MANIFEST_DIR_REL/families" f line pattern target matched=0
   [ -d "$fam_dir" ] || return 1
@@ -1929,16 +1969,12 @@ families_for_manifest_paths() {
       esac
       pattern=${line%%$'\t'*}
       target=${line#*$'\t'}
-      [ -n "$pattern" ] && [ -n "$target" ] && [ "$pattern" != "$line" ] || continue
       # shellcheck disable=SC2254
       case "$path" in
         $pattern)
-          case "$target" in
-            __script__:*) all_repo_tests | grep -Fxq "tests/${target#__script__:}" ;;
-            *) list_known_families | grep -Fxq "$target" ;;
-          esac || {
-            log "unresolved path rule target '$target' in $f"
-            target="__unmapped__:$path"
+          path_rule_is_valid "$line" || {
+            log "invalid path rule in $f: $line"
+            target="__invalid_rule__:$path"
           }
           printf '%s\n' "$target"
           matched=1
@@ -2612,6 +2648,9 @@ select_changed() {
           ;;
         __unmapped__:*)
           die "no changed-test mapping for source path: ${entry#__unmapped__:}"
+          ;;
+        __invalid_rule__:*)
+          die "invalid path rule matched source path: ${entry#__invalid_rule__:}"
           ;;
         *)
           wanted_families+=("$entry")

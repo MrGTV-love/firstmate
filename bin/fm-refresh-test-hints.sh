@@ -172,7 +172,7 @@ if hints_file.is_file():
         if not line or line.startswith("#"):
             continue
         parts = line.split("\t")
-        if len(parts) < 3:
+        if len(parts) != 3:
             raise SystemExit(f"fm-refresh-test-hints: malformed row in {hints_file}: {raw!r}")
         lane, script, ms_s = parts[0], parts[1], parts[2]
         if lane not in VALID_LANES or not ms_s.isdigit():
