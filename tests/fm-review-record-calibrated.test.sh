@@ -871,6 +871,16 @@ test_nm_certification_scope_and_carry_regressions() {
   expect_code 1 "$rc" "C10 --review-only must see the live-head yes trigger"
   expect_not_qualified "$out" "widens_guard is yes" "C10 ancestor row trigger"
 
+  # With no in-gate credit, a delayed ancestor row does not hide a covering live-head PASS.
+  case_dir=$(make_case c10-ancestor-row-no-nm claude-opus-4-6)
+  record_review "$case_dir" "$HEAD1" PASS gemini-3-pro '{"ship":["claude-opus-4-6"]}' >/dev/null || fail "C10 no-nm live-head PASS failed"
+  record_review "$case_dir" "$BASE" PASS gemini-3-pro '{"ship":["claude-opus-4-6"]}' >/dev/null || fail "C10 no-nm ancestor PASS failed"
+  out=$(verify_json "$case_dir" "$HEAD1" "$BASE") || fail "C10 live-head PASS must verify despite a later ancestor row: $out"
+  # shellcheck disable=SC2016
+  "$JQ_BIN" -e --arg head "$HEAD1" '.ok == true and .head == $head and .reader_model == "gemini-3-pro" and (has("carried_from") | not)' <<<"$out" >/dev/null \
+    || fail "C10 no-nm ancestor-row envelope mismatch: $out"
+  out=$(verify_json "$case_dir" "$HEAD1" "$BASE" --review-only) || fail "C10 --review-only must accept the live-head PASS despite a later ancestor row: $out"
+
   # A protected tree at R holds only after the carry proof succeeds; an unprovable H needs its own read.
   case_dir=$(make_carry_case c10-protected-no-carry claude-opus-4-6)
   carry_refs "$case_dir"

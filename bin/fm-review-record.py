@@ -210,8 +210,9 @@ captain words, stands until PASS reads at that head appended after it cover ever
 group the FAIL read (its covered groups, or every group for all), each author
 family by a known reader of a different family as above; otherwise only fresh
 exact-head captain words appended after it clear it. Reviews of other heads never
-clear it. Without captain words, the newest review must also name the
-live head and have a known reader family. Trigger answers remain required, recorded
+clear it. Without captain words, a review must name the live head (a
+later row for another head does not hide it), and the newest review of the
+live head must have a known reader family. Trigger answers remain required, recorded
 and printed by latest, but yes answers alone do not require captain words.
 Captain words waive no existing forge/hold guard. The caller records as captain-word only a
 current explicit captain merge instruction naming the concrete PR, given in the
@@ -1130,7 +1131,7 @@ def verify(records, rows, head, home, pr, task, base, review_only=False, plan=Fa
             raise VerificationError(f"no independent review record at live head {head}; --review-only requires a PASS recorded with fm-review-record.py review, and a captain-word is not a substitute")
         if review is None:
             raise VerificationError("review record is missing; relay the review with fm-review-record.py review --pr URL, or record explicit captain merge words at the live head with fm-review-record.py captain-word (see --help), then retry the merge")
-        if review["head"] != read_head:
+        if ext_review is None:
             if not can_carry:
                 raise VerificationError(mismatch)
             return carry()
