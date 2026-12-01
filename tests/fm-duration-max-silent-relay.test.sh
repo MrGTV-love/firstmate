@@ -74,27 +74,13 @@ def drain_sock(sock, timeout=5):
             return bytes(buf)
         buf.extend(chunk)
 
-
 def wait_file(path, timeout=8):
     end = time.monotonic() + timeout
-    while not path.exists() and time.monotonic() < end:
-        time.sleep(0.03)
+    while not path.exists() and time.monotonic() < end: time.sleep(0.03)
     assert path.exists(), f'timed out waiting for {path}'
 
-
 def write_mod_wrapper(path, pre_src='', post_src=''):
-    path.write_text(
-        'import errno, importlib.util, os, pathlib, select, selectors, signal, stat, subprocess, sys, threading, time\n'
-        + pre_src
-        + 'spec = importlib.util.spec_from_file_location("fm_duration", sys.argv[1])\n'
-        'module = importlib.util.module_from_spec(spec)\n'
-        'sys.modules["fm_duration"] = module\n'
-        'spec.loader.exec_module(module)\n'
-        + post_src
-        + 'sys.argv = sys.argv[1:]\n'
-        'sys.exit(module.main())\n'
-    )
-
+    path.write_text('import errno, importlib.util, os, pathlib, select, selectors, signal, stat, subprocess, sys, threading, time\n' + pre_src + 'spec = importlib.util.spec_from_file_location("fm_duration", sys.argv[1]); module = importlib.util.module_from_spec(spec); sys.modules["fm_duration"] = module; spec.loader.exec_module(module)\n' + post_src + 'sys.argv = sys.argv[1:]; sys.exit(module.main())\n')
 
 # 3d (C4 + F1 + F6). Unread full stderr with checkout-local defaults (in isolated temp copy, never touching real data/)
 # exits 124 promptly without holding ledger lock AND delivers max_silent diagnostic when reader drains after exit.
@@ -982,13 +968,20 @@ class _SlowLk:
 _p._stat_fd_lock = _SlowLk(_p._stat_fd_lock); _wt = _th.Thread(target=_p._drain_stat_nonblocking); _wt.start(); assert _ent.wait(2)
 _p.kill(); _nr, _nw = os.pipe(); os.write(_nw, b'state: done\n'); _go.set(); _wt.join(2); assert _nr == _sr and os.read(_nr, 32) == b'state: done\n'; os.close(_sw); os.close(_nr); os.close(_nw)
 subprocess.run([sys.executable, '-c', f'import importlib.util as iu, os; os.close(0); s = iu.spec_from_file_location("m", {str(helper)!r}); m = iu.module_from_spec(s); s.loader.exec_module(m); r = m._run_bookkeeping_subproc([{sys.executable!r}, "-c", "print(42)"], os.environ); assert r.returncode == 0 and r.stdout.strip() == "42", r'], check=True)
-import resource as _res; _sl, _hl = _res.getrlimit(_res.RLIMIT_NOFILE); _res.setrlimit(_res.RLIMIT_NOFILE, (max(_sl, 1100), _hl))
-_orig_pa = _m._pipe_above_stdio; _m._pipe_above_stdio = lambda: (lambda r, w: (fcntl.fcntl(r, fcntl.F_DUPFD, 1050), os.close(r), w)[::2])(*_orig_pa()); _hr = _m._run_bookkeeping_subproc([sys.executable, '-c', 'print("hi_ok")'], os.environ); _m._pipe_above_stdio = _orig_pa; assert _hr.returncode == 0 and _hr.stdout.strip() == 'hi_ok', _hr
+import resource as _res; _sl, _hl = _res.getrlimit(_res.RLIMIT_NOFILE); _unlim = _res.RLIM_INFINITY; _orig_pa = _m._pipe_above_stdio
+_want = 1100 if (_hl < 0 or _hl == _unlim) else min(1100, _hl)
+try:
+    if 0 <= _sl < _want and _sl != _unlim:
+        with contextlib.suppress(ValueError, OSError): _res.setrlimit(_res.RLIMIT_NOFILE, (_want, _hl))
+    _csl, _ = _res.getrlimit(_res.RLIMIT_NOFILE); _tgt_fd = 1050 if (_csl < 0 or _csl == _unlim or _csl >= 1060) else max(3, _csl - 16)
+    _m._pipe_above_stdio = lambda: (lambda r, w: (fcntl.fcntl(r, fcntl.F_DUPFD, _tgt_fd), os.close(r), w)[::2])(*_orig_pa())
+    _hr = _m._run_bookkeeping_subproc([sys.executable, '-c', 'print("hi_ok")'], os.environ); assert _hr.returncode == 0 and _hr.stdout.strip() == 'hi_ok', _hr
+finally:
+    _m._pipe_above_stdio = _orig_pa
+    with contextlib.suppress(ValueError, OSError): _res.setrlimit(_res.RLIMIT_NOFILE, (_sl, _hl))
 _nw_rdy, _nw_pid = tmp / 'nw.rdy', tmp / 'nw.pid'
-_nw_p = subprocess.Popen([sys.executable, '-c', f'import importlib.util as iu, os, pathlib, sys; s = iu.spec_from_file_location("m", {str(helper)!r}); m = iu.module_from_spec(s); s.loader.exec_module(m); m._has_unreaped_waitid = lambda: False; m._run_bookkeeping_subproc([sys.executable, "-c", "import pathlib, signal, subprocess, sys; g = subprocess.Popen([sys.executable, \\"-c\\", \\"import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(30)\\"]); pathlib.Path({str(_nw_pid)!r}).write_text(str(g.pid)); pathlib.Path({str(_nw_rdy)!r}).touch(); signal.pause()"], os.environ)'], start_new_session=True)
-_nw_dl = time.monotonic() + 5
-while not _nw_rdy.exists() and time.monotonic() < _nw_dl: time.sleep(0.02)
-assert _nw_rdy.exists(); _g_pid = int(_nw_pid.read_text()); _nw_p.send_signal(signal.SIGTERM); _nw_p.wait(timeout=5)
+_nw_p = subprocess.Popen([sys.executable, '-c', f'import importlib.util as iu, os, sys; s = iu.spec_from_file_location("m", {str(helper)!r}); m = iu.module_from_spec(s); s.loader.exec_module(m); m._has_unreaped_waitid = lambda: False; m._run_bookkeeping_subproc([sys.executable, "-c", "import signal, subprocess, sys; g = subprocess.Popen([sys.executable, \\"-c\\", \\"import os, pathlib, signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); pathlib.Path({str(_nw_pid)!r}).write_text(str(os.getpid())); pathlib.Path({str(_nw_rdy)!r}).touch(); time.sleep(30)\\"]); signal.pause()"], os.environ)'], start_new_session=True)
+wait_file(_nw_rdy, timeout=5); _g_pid = int(_nw_pid.read_text()); _nw_p.send_signal(signal.SIGTERM); _nw_p.wait(timeout=5)
 for _ in range(25):
     try: os.kill(_g_pid, 0); time.sleep(0.02)
     except ProcessLookupError: break
