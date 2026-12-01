@@ -1347,6 +1347,12 @@ def verify(records, rows, head, home, pr, task, base, review_only=False, plan=Fa
     if at_word:
         return "captain-word", with_facts(word)
     effective_passes = passes if ext_covered else (passes + ([nm_pass] if nm_pass else []))
+    for p_row in effective_passes + ([ext_review] if ext_review else []):
+        if p_row.get("widens_guard") == "yes" or p_row.get("loosens_deny_allow_list") == "yes":
+            raise VerificationError(
+                f"review or run widens guard or loosens deny/allow list (widens_guard={p_row.get('widens_guard')}, loosens={p_row.get('loosens_deny_allow_list')}); rejected",
+                code="guard_widening",
+            )
     if plan:
         owed = []
         for group, authors in sorted(groups.items(), key=lambda item: ("unknown" not in {a["family"] for a in item[1]}, item[0])):

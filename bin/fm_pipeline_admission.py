@@ -697,7 +697,7 @@ class LiveHostTelemetry:
         *,
         db_path: Path | None = None,
         config_path: Path | None = None,
-        require_config: bool = False,
+        require_config: bool = True,
     ) -> None:
         self.nm_dir = (nm_dir if nm_dir is not None else (Path.home() / ".no-mistakes")).expanduser()
         self._explicit_fm_home = fm_home
@@ -1015,7 +1015,11 @@ class LiveHostTelemetry:
         if not fresh and self._cached_host is not None and (now_mono - self._cached_host[0]) < OBSERVE_EVERY_SECS:
             return self._cached_host[1]
 
+        if os.cpu_count() is None:
+            raise SourceUnreadableError("cannot read a positive native CPU count")
         cores = resolve_pool_size()
+        if cores < 1:
+            raise SourceUnreadableError("cannot read a positive native CPU count")
         reasons: list[str] = []
         avail_b = 0
         total_b = 0

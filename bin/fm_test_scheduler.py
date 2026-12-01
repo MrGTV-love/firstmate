@@ -713,6 +713,9 @@ def _test_entry(manifest: dict[str, object], basename: str) -> dict[str, object]
     if isinstance(tests_map, dict):
         entry = tests_map.get(basename)
         if isinstance(entry, dict):
+            iso = entry.get("proven_isolated")
+            if iso is not None and not isinstance(iso, bool):
+                raise SchedulerError(f"manifest entry {basename} proven_isolated must be a boolean, got {type(iso).__name__} ({iso!r})")
             return entry
     return {
         "family": "unclassified",
@@ -1130,13 +1133,7 @@ def _resolve_changed_selection(
             break
 
         # Special dynamic cases that also combine with extra_triggers or have no path_rule
-        if rule_matched and not (
-            p.startswith(".omp/")
-            or p.startswith("bin/fm-slack")
-            or p.startswith("bin/fm_slack")
-            or p.startswith("bin/fm_refuse.")
-        ):
-            return True
+        # (Dependency traversal runs for all paths)
 
         exists_on_disk = (repo_root / p).exists()
 
