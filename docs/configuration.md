@@ -131,7 +131,7 @@ Untracked files and directories whose names begin with `scratchpad` are also git
 ### Unrecorded pipeline author families
 
 The review landing gate's coverage contract is owned by [`bin/fm-review-record.py`](../bin/fm-review-record.py)'s header and `--help`, including its bounded single-reader relief for `no-mistakes:unknown` and unchanged two-reader requirement for an unknown builder.
-The relief applies only when the ship group has at least one derived family and every ship family, derived or typed, is known; the sole reader's known family must differ from every ship family.
+The relief applies only when the ship group has at least one derived family and every ship family, derived or typed, is known; the sole reader's known family must differ from every ship family, and that reader is never an [in-gate `no-mistakes` certification](#in-gate-no-mistakes-review-certification).
 It also applies only when the pipeline evidence is proven absent: no state database, no matching run or invocation, or an invocation that records no model and no provider.
 Evidence that is present but unusable gets no relief and keeps the two-known-reader-families rule: an unreadable, corrupt or schema-changed database, a relative `NM_HOME`, conflicting provider/model families, or a recorded model of unknown family.
 The verifier reads the verifying host's `NM_HOME/state.sqlite`, so a run performed elsewhere can lack local invocation evidence even when the exact head has already received a known different-builder-family PASS.
@@ -193,6 +193,18 @@ Their sensitivity controls remove only the tree comparison, the graft setting or
 The scratch-repository control shows instead that a proof run in the worktree writes to the task's object store; it shows no acceptance.
 Global configuration and global attributes are each removed by two independent settings, so their control removes the whole isolation rather than one line.
 System configuration and system attributes are removed but not exercised, because a test cannot plant those files.
+
+### In-gate no-mistakes review certification
+
+[`bin/fm-review-record.py`](../bin/fm-review-record.py)'s header owns in-gate `no-mistakes` review certification and reader/writer attribution.
+`bin/fm-review-record.py verify` accepts a passed, unoverridden cross-family `no-mistakes` run whose `reviewed_tree` matches the live PR head's tree (or its clean base-branch merge tree) without a separate post-PR review; the header owns every condition and fail-closed case.
+
+#### Guard harm-model reassessment
+
+The guard prevents unreviewed or single-family-blind-spot changes and helper-phase production drift from merging autonomously.
+Matching `reviewed_tree` against the exact PR head tree (or an isolated `git merge-tree` merge with base-branch content), relying on `no-mistakes` phase write-boundaries, and requiring an unoverridden `review_certified_at` preserve cross-family review independence without spending a duplicate post-PR read.
+Because `<NM_HOME>/state.sqlite` is shared with the local `no-mistakes` CLI and daemon that confined workers execute, `bin/fm-review-record.py` enforces an absolute `NM_HOME`, a regular non-symlink single-link `lstat`, and SQLite `mode=ro`, while hostile same-UID SQLite tampering remains outside this cooperative pipeline store's local trust boundary.
+The in-gate reader never earns the single-reader relief for an unrecorded pipeline writer family (`no-mistakes:unknown`): that writer belongs to the same pipeline as the reader and may share its family, so the group still needs an external read outside every ship family or two different known reader families, one of which may be the in-gate reader.
 
 ### Friction ledger
 
@@ -1006,9 +1018,15 @@ Only exact `github.com` hosts are admitted or projected, and an unsupported orig
 A project whose origin is a local filesystem path (an absolute or relative path or a `file://` URL) has no forge pull requests to collect, so it adds an informational `coverage` row named `no forge coverage: <project>` and does not degrade the ledger.
 An existing worker endpoint with reconciled `working` state counts as live when its backend's recovery verdict is `unverified`; other inconclusive liveness adds degraded coverage unless the worker recorded a stop.
 Unknown current task state adds degraded coverage independently of liveness, except when a recorded stop or a confirmed dead or missing agent with `backend target gone:` detail explains it.
-Only nonfuture progress timestamps count as work evidence.
-Pipeline progress uses each task's worktree to resolve a relative `NM_HOME`; unset or empty values select `$HOME/.no-mistakes`.
-Progress remains scoped to that resolved store and the task's project and branch.
+Progress timestamps written after collection started but at or before the source read count at the collection timestamp, while timestamps beyond the read clock remain ignored.
+For ship tasks, pipeline progress uses each task's worktree to resolve a relative `NM_HOME`; unset or empty values select `$HOME/.no-mistakes`, and scouts and secondmates skip pipeline attribution.
+Progress reads one run in that store: the newest run on the task's branch, taken from the worktree symbolic `HEAD` when the worktree is present (so a detached `HEAD` attributes no run) or from task metadata `branch=` when the worktree directory is absent.
+For head-aware stores, `run-step` tasks, and tasks without `branch=` metadata, that run comes from the repository registered first at the worktree root, then its main worktree root (including an absorbed submodule's `core.worktree`).
+For legacy stores without `runs.head_sha`, outside `run-step`, a task whose metadata records `branch=` matches only the configured project root.
+That run counts only while it is executing (`pending`, `running`, `fixing`, or `ci`), no other run on the branch is executing, and, outside `run-step`, its recorded head is the worktree `HEAD` or descends from it.
+Its run and step timestamps count, and a live step without `last_activity_at` also counts its step log mtime.
+When no local `state.sqlite` store exists, other progress is already older than the `stalled_worker` limit, and the ship task's current state comes from a `run-step`, the ledger also reads bounded `no-mistakes axi status` `active_steps` `last_activity` for the task's branch.
+When a ship task's `current_state.source` is `run-step` and the worker holds a standing pause declaration, run and commit activity govern `stalled_worker` rather than the pause declaration's mtime.
 The ledger covers this home's current backlog, direct-report task records, status questions, unhandled captured board answers, interrupted teardown records, and discovered GitHub PRs; each secondmate home runs its own watcher and reports through its own parent channel.
 A recorded PR head that is not a local object in the task's copy cannot be compared, so PR coverage is skipped for that task alone: its unlanded-commit row names the absent head and counts every commit not on the default branch, and the ledger stays complete.
 Commit inspection is limited to recorded ship copies; archive bundles, stashes, recovery refs, canonical-PR landing in another repository, captured-answer routing proofs, and cross-home aggregation are not covered.
@@ -2415,10 +2433,14 @@ Unrelated Git environment entries and explicit operator settings remain in the p
 Every fleet launch selects the task Git hooks for the [commit and push credential check](#jev-guard), independently of the attribution choice.
 The launch carries them in one of two ways, chosen in the pane itself with the pane's own git:
 - The config carrier adds Git config-based hook rows (`hook.fm-strip` and `hook.fm-scan-commit` on `commit-msg`, `hook.fm-scan-push` on `pre-push`) to `GIT_CONFIG_PARAMETERS` and leaves the repository's own `core.hooksPath` in force, so every project hook, `reference-transaction` included, runs as it would outside the pane.
-  It needs Git 2.54 or later and is used only for harnesses proven to keep the rows in their tool shell; [runtime backend verification](verification/runtime-backends.md#task-git-hook-carrier-in-the-worker-tool-shell) records which.
+  It needs Git 2.54 or later and is used only for harnesses proven to keep the rows in their tool shell, apart from the unproven dsh exception below; [runtime backend verification](verification/runtime-backends.md#task-git-hook-carrier-in-the-worker-tool-shell) records which.
 - The legacy carrier points a pane-scoped numbered `GIT_CONFIG` `core.hooksPath` at the task hooks directory, whose wrappers chain the hooks of whichever repository git is running in, including when `git -c core.hooksPath` supplies the pane's hook override, so a project hook such as husky still runs; it does not chain `reference-transaction` or `post-index-change`.
-  Every other harness, and any pane whose git does not list the rows, uses it.
-A pane with no git on its PATH, a malformed `GIT_CONFIG_COUNT` or `GIT_CONFIG_PARAMETERS`, or a git that honours neither carrier refuses the launch, and the spawn fails naming the reason.
+  Every other harness, and any pane whose git does not list the rows, uses it, except dsh (below).
+Both carriers also add one numbered `maintenance.pack-refs.enabled=false` `GIT_CONFIG` entry (see "Ship-branch folder protection"), so the inner and the outer selection leave exactly one; the dsh exception below carries that key as a `GIT_CONFIG_PARAMETERS` row instead.
+The `dsh` harness cannot use any numbered entry: its subprocess scrub drops every environment name that matches `KEY`, `PASSWORD`, `SECRET` or `TOKEN` (case-insensitively), so a numbered `GIT_CONFIG_KEY_n` vanishes while `GIT_CONFIG_COUNT` and `GIT_CONFIG_VALUE_n` stay and every git call in its tools fails.
+A dsh launch, and any raw launch command whose executable is `dsh` or `dsh-tui` by basename (a path or argument that merely contains `dsh` does not count), therefore always runs the config carrier, with the maintenance key and every numbered pane entry moved into `GIT_CONFIG_PARAMETERS` rows and no numbered entry left; a pane git without config hooks refuses a dsh launch.
+A live run proving those rows reach dsh's tool shell is pending (`tests/fm-git-hook-carrier-live-e2e.test.sh` has no dsh provider).
+A pane with no git on its PATH, a malformed `GIT_CONFIG_COUNT`, an incomplete numbered `GIT_CONFIG_KEY_n`/`GIT_CONFIG_VALUE_n` pair, a malformed `GIT_CONFIG_PARAMETERS`, or a git that honours neither carrier refuses the launch, and the spawn fails naming the reason.
 Under the legacy carrier, a repository whose config sets `core.hooksPath` to the empty string runs no project hook, as in plain git; if the wrapper otherwise cannot resolve that repository's hooks directory, the git operation fails rather than silently skipping a project hook such as a pre-push guard.
 Under the legacy carrier the task hooks directory is git's hooks directory and is read-only, so a hook manager run inside a fleet pane (lefthook's npm postinstall, `pre-commit install`) fails instead of displacing the task hooks; install a project's hooks from outside the pane, where the wrappers chain them.
 Under the config carrier a hook manager installs into the repository's own hooks directory, and the task hook rows still run beside whatever it installs.
@@ -2602,7 +2624,7 @@ Exactly the floor admits, and one kilobyte below it refuses.
 The check runs where new work starts:
 
 - A fresh `bin/fm-spawn.sh` ship, scout or new secondmate spawn, beside the memory admission and before any copy, record or brief exists; it measures the project clone, or the secondmate's home.
-- A fresh no-mistakes run start through `bin/fm-mem-guard.sh run`, and through `bin/fm-cpu-pass.sh pipeline-start`, which `bin/fm-duration.py run --pipeline-priority <class>` uses for a fresh run or an authorized rerun; both measure the starting directory.
+- A fresh no-mistakes run start through `bin/fm-mem-guard.sh run [--pipeline-priority CLASS]` or `bin/fm-cpu-pass.sh pipeline-start`, which `bin/fm-duration.py run --pipeline-priority CLASS` uses for a fresh run or an authorized rerun; both measure the starting directory.
 - `bin/fm-stack-start.sh -- <start command...>` for a task's Docker, Compose or Supabase stack; it measures the current directory, or `--path <dir>`, exits 75 below the floor without running the command, and otherwise runs the command unchanged with its own exit status.
   The generated worker brief (rule 10) names it as the way to start a stack, but this is an entry point the briefs name, not an enforcement point, because a project's own start script can still bypass it.
 
@@ -2629,8 +2651,10 @@ On macOS, project capacity is also subject to the [memory guard's admission cont
 Its engine header owns the measured signals and every derivation; do not reuse the legacy diagnostic percentage defaults as admission thresholds.
 Every fresh spawn, including a new secondmate, reads host memory once and defers with exit 75 while native memory pressure is level 2 or higher or a required reading is unavailable.
 The generated worker brief names two routes for a new no-mistakes run.
-A start through `bin/fm-mem-guard.sh run -- no-mistakes axi run` takes the same reading and can defer with the same exit 75, and the worker then writes the `paused:` status described below; after that reading, a command that begins a new run also joins the [CPU pass pool's start admission](cpu-pass-pool.md#fresh-pipeline-starts) in class `other`, and any other command runs unchanged.
-A start through `bin/fm-duration.py run --pipeline-priority <class>` goes through the [CPU pass pool](cpu-pass-pool.md#fresh-pipeline-starts) (`pipeline-start`), which owns start admission on that route.
+A start through `bin/fm-mem-guard.sh run [--pipeline-priority CLASS] -- no-mistakes axi run` takes the same reading and can defer with the same exit 75, and the worker then writes the `paused:` status described below.
+The [CPU pass pool](cpu-pass-pool.md#fresh-pipeline-starts) owns class ordering for both the guard and `bin/fm-duration.py run --pipeline-priority CLASS`.
+When the guard wraps the measured runner, state the same class on both; the guard does not look inside its command for a class and defaults to `other`.
+When the measured runner wraps `fm-mem-guard.sh run -- no-mistakes axi run`, state the class only on the measured runner; the inner guard uses the same admission.
 A relaunch, or a respawn of a secondmate whose task record the home still holds, is recovery of existing work and is never refused.
 An unexpected native pressure level below 1 is an unreadable measurement, not a healthy one.
 
@@ -2932,7 +2956,8 @@ The script header owns flags, the output block, and exit status.
 
 ## Automatic review and merge (config/review-runner)
 
-When a registered ship PR turns green, the watcher's housekeeping pass (or an installed [`bin/fm-landing-loop.py`](../bin/fm-landing-loop.py) `step`, which runs the same pass even while the watcher is down) requests the independent exact-head read the standing merge rule needs and merges on a covering PASS, including one carried across a clean base update.
+When a registered ship PR turns green, `bin/fm-pr-auto-review.py` in the watcher's housekeeping pass (or an installed [`bin/fm-landing-loop.py`](../bin/fm-landing-loop.py) `step`, which runs the same pass even while the watcher is down) checks `bin/fm-review-record.py verify` first.
+When an in-gate `no-mistakes` certification with `protected_class=no` (or a recorded or carried PASS) already satisfies `verify`, it calls `bin/fm-pr-merge.sh` directly with zero `config/review-runner` invocations, dispatching `config/review-runner` only when `verify` is not yet satisfied; when `verify` refuses with `error.code=protected_class`, it holds the head for Main with zero `config/review-runner` invocations.
 `bin/fm-pr-auto-review.py`'s header owns the sequence, the counting rule and the report format; this section owns the setting and what it records.
 The merge poll is a static program that prints only `merged`, so it makes no request; the single caller is [`bin/fm-pr-ready-reconcile.sh`](../bin/fm-pr-ready-reconcile.sh), which adds no daemon, check or schedule.
 
@@ -2966,7 +2991,9 @@ The merge poll is a static program that prints only `merged`, so it makes no req
 - A PASS missing a fact, naming another head, from a reader whose family covers no author group, or one that cannot be recorded is not recorded and burns that reader for the head.
 - A FAIL from any reader is recorded as FAIL against every group it read; a FAIL that cannot be recorded still ends the head at `fail`. An INCOMPLETE is held and never recorded as PASS, and each tells Main through a check wake with the report path.
 - The runner asks the reader for one line exactly `Protected class: yes - <why>` or `Protected class: no - <why>`. `yes`, a missing line or a malformed one holds the merge and wakes Main; only `no` lets a covering PASS merge. `protected=<class>[,<class>]` in the task meta also holds it with that class named.
-- The decision counts every review recorded for the exact head (for a carried PASS, the head it was carried from), whoever recorded it and in whatever order: a yes, a missing or malformed answer, a report that is gone or changed since it was recorded, and a history that cannot be read each hold, and a later `no` never clears an earlier answer. A recorded routine PASS that `verify` accepts and whose every report counted above answers `no` goes to the merge gate whether or not this lane requested it. The hold is read again on every pass and wakes Main once per distinct reason.
+- The decision counts every review recorded for the exact head (for a carried PASS, the head it was carried from), whoever recorded it and in whatever order: a yes, a missing or malformed answer, a report that is gone or changed since it was recorded, and a history that cannot be read each hold, and a later `no` never clears an earlier answer.
+  A recorded routine PASS or in-gate `no-mistakes` certification that `verify` accepts, and whose every report counted above answers `no`, goes to the merge gate whether or not this lane requested it.
+  The hold is read again on every pass and wakes Main once per distinct reason.
 
 **Records**
 
@@ -3786,6 +3813,18 @@ The locked session-start deferred network stage runs bootstrap's best-effort pro
 - It emits `FLEET_SYNC:` for skipped refreshes that may matter, recovered self-heals, and `STUCK:` alarms.
 - Normal completed runs keep local-only and no-origin skips silent.
 - If bootstrap kills a timed-out refresh, it replays any completed `fm-fleet-sync.sh` output before the aggregate timeout skip so no finished result is lost.
+- It also relays a `<label>: warning: could not set maintenance.pack-refs.enabled=false: <first git line>` line, which `fm-fleet-sync.sh` prints when the key write below failed for that clone.
+
+**Ship-branch folder protection**
+
+Git's own automatic maintenance, started by a commit, an amend, a fetch, an advancing `merge --ff-only` or a rebase once a clone holds 16 or more loose refs, runs `git pack-refs --all --prune --auto` and removes the then-empty `refs/heads/<prefix>` folder (the registered ship-branch prefix, `fm/` by default).
+A confined worker's profile has no grant to create that folder, so its next commit would fail with `unable to create directory for .../refs/heads/fm/<branch>`.
+`fm-fleet-sync.sh` is the single writer of `maintenance.pack-refs.enabled=false` in each project clone's own `.git/config`, and in the home repository in its whole-fleet form.
+It writes the key right after its clone-root check, before the registry, local-only, origin and fetch steps, so every clone root gets it whatever its delivery mode, remote or state; the whole-fleet form writes every clone root's key in one quick local pass before the first fetch, so a slow fetch or a bootstrap timeout cannot leave a later clone without it.
+It touches only that key, rewrites nothing when the key is already `false`, and leaves `maintenance.auto` alone, so automatic object garbage collection still runs.
+The worker launch carries the same key as one numbered `GIT_CONFIG` entry, or as a `GIT_CONFIG_PARAMETERS` row on a dsh launch, which can use no numbered entry (see the task Git hooks under [commit attribution](#commit-attribution)), because a carrier covers only processes that inherit it.
+`bin/fm-branch-ref-dirs-lib.sh` restores `refs/heads/<folder>` and `logs/refs/heads/<folder>` after each firstmate delete that can remove a last loose ref, the gone-upstream prune in `fm-fleet-sync.sh`, the task-branch deletes at `fm-teardown.sh`'s pool return and Orca route, and the train-build rollback in `fm-landing-loop.py`, by one non-recursive `mkdir` per component of the registered prefix up to its last slash (`fm/` gives `fm`, `team/fm-` gives `team`, `fm-` gives none) and of the deleted branch up to its last slash (a `fm/<id>` branch in a project that registers `fix/` gives `fm` too), that never follows a link, including a link at `refs`, `logs` or `logs/refs`.
+Not covered: an explicit `git pack-refs`, `git maintenance run --task=pack-refs`, a `git branch -D` typed by hand, any verb of the no-mistakes daemon, and a clone that `fm-fleet-sync.sh` has not yet visited.
 
 **Stale Git lock recovery**
 

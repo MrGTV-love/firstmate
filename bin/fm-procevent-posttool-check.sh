@@ -21,8 +21,14 @@ STATE="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
 
 # shellcheck source=bin/fm-primary-scope-lib.sh
 . "$SCRIPT_DIR/fm-primary-scope-lib.sh"
-# shellcheck source=bin/fm-session-lock-lib.sh
-. "$SCRIPT_DIR/fm-session-lock-lib.sh"
+if [ -r "$SCRIPT_DIR/fm-claude-fast-lock-lib.sh" ]; then
+  # shellcheck source=bin/fm-claude-fast-lock-lib.sh
+  . "$SCRIPT_DIR/fm-claude-fast-lock-lib.sh"
+else
+  # shellcheck source=bin/fm-session-lock-lib.sh
+  . "$SCRIPT_DIR/fm-session-lock-lib.sh"
+  fm_claude_fast_owned_by_self() { fm_session_lock_owned_by_self "$@"; }
+fi
 # shellcheck source=bin/fm-hook-host-lib.sh
 . "$SCRIPT_DIR/fm-hook-host-lib.sh"
 # shellcheck source=bin/fm-procevent-lib.sh
@@ -30,7 +36,7 @@ STATE="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
 
 PAYLOAD=$(cat 2>/dev/null || true)
 fm_primary_scope_matches "$FM_ROOT" "$STATE" || exit 0
-fm_session_lock_owned_by_self "$STATE" || exit 0
+fm_claude_fast_owned_by_self "$STATE" || exit 0
 HELPER=0
 printf '%s' "$PAYLOAD" | perl -MJSON::PP=decode_json -e '
   local $/;

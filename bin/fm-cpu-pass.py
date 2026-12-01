@@ -2125,7 +2125,7 @@ def valid_claim(claim) -> bool:
 
 
 def valid_pending(entry) -> bool:
-    """Whether a pending entry has every field cmd_pipeline_start publishes, each of its own type (Main 1812 B)."""
+    """Whether a pending entry has the required claim fields (Main 1812 B); priority is diagnostic only."""
     return (isinstance(entry, dict) and type(entry.get("holder")) is int and type(entry.get("created_ns")) is int
             and isinstance(entry.get("before"), list) and all(isinstance(run, str) for run in entry["before"])
             and "args" in entry and (entry["args"] is None or (isinstance(entry["args"], list)
@@ -2644,7 +2644,8 @@ def ancestors(pid: int) -> List[int]:
     return chain
 
 
-def claim_pending(directory: str, args: List[str], direct: bool = True, cwd: Optional[str] = None) -> Optional[int]:
+def claim_pending(directory: str, args: List[str], direct: bool = True, cwd: Optional[str] = None,
+                  requested_priority: str = "other") -> Optional[int]:
     """The pid of the enclosing admitted start whose pending reservation is this very start, or None.
 
     Under the pool's start lock (Main 1812 A), so no other decision or claim reads or
@@ -2670,7 +2671,7 @@ def claim_pending(directory: str, args: List[str], direct: bool = True, cwd: Opt
         # The final read of the run rows, the last step before the lock is released (Main 1876 L): a row that has
         # appeared since the claim's own read is no row of this client's (it has not run), so the claim is withdrawn
         # and this start is decided on its own. A row arriving after the unlock belongs to the next decision.
-        path, rows, running, created_ns = claimed
+        path, rows, running, created_ns, admitted_priority = claimed
         try:
             again = runs_since(running, created_ns)
         except (OSError, sqlite3.Error, ValueError):
@@ -2679,10 +2680,14 @@ def claim_pending(directory: str, args: List[str], direct: bool = True, cwd: Opt
             with contextlib.suppress(FileNotFoundError):
                 os.unlink(path + ".claimed")
             return None
-        return found
+    # The enclosing start already waited. A different non-default request cannot move it in the queue.
+    if requested_priority != "other" and admitted_priority in PIPELINE_PRIORITIES and requested_priority != admitted_priority:
+        log(2, "pipeline-start: enclosing start already admitted with admitted_priority=%s; requested_priority=%s did not requeue" %
+            (admitted_priority, requested_priority))
+    return found
 
 
-# The claim claim_round made in this call, for claim_pending's final read: (path, rows read, running, admitted ns).
+# claim_round's fresh claim for the final read: (path, rows read, running, admitted ns, admitted priority).
 _last_claim: List[tuple] = []
 
 
@@ -2759,7 +2764,7 @@ def claim_round(directory: str, args: List[str], same_args: bool, direct: bool =
             return None
         if not published:
             continue  # another client claimed it first
-        _last_claim[:] = [(path, rows, running, entry["created_ns"])]  # claim_pending reads the rows again last
+        _last_claim[:] = [(path, rows, running, entry["created_ns"], entry.get("priority"))]  # claim_pending reads the rows again last
         return holder
     return None
 
@@ -3024,7 +3029,8 @@ def cmd_pipeline_start(args: argparse.Namespace) -> int:
         # The directory its client runs in: this one, or the one an env -C/--chdir names.
         cwd = None if route is None else os.path.join(os.getcwd(), route[3]) if route[3] else os.getcwd()
         if route is not None:
-            holder = claim_pending(directory, route[0], direct=runs_client_directly(command), cwd=cwd)
+            holder = claim_pending(directory, route[0], direct=runs_client_directly(command), cwd=cwd,
+                                   requested_priority=args.priority)
             if holder is not None:
                 log(2, "pipeline-start: this start was admitted by its enclosing start (pid %d); not queued again" % holder)
                 _restore_exec_signals()
@@ -3043,7 +3049,7 @@ def cmd_pipeline_start(args: argparse.Namespace) -> int:
         # on its repository and branch (pending_census).
         pending_fd, pending_path = publish_locked(directory, "pending-", {
             "holder": os.getpid(), "args": None if route is None else list(route[0]), "shell": route is None or route[2],
-            "before": sorted(before), "created_ns": time.time_ns(), "binding": binding})
+            "before": sorted(before), "created_ns": time.time_ns(), "binding": binding, "priority": args.priority})
         fcntl.flock(admission_fd, fcntl.LOCK_UN)
         os.close(admission_fd)
         admission_fd = None

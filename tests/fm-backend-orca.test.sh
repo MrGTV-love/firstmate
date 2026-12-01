@@ -19,109 +19,8 @@ TMP_ROOT=$(fm_test_tmproot fm-backend-orca-tests)
 SPAWN_HOME="$TMP_ROOT/user-home"
 mkdir -p "$SPAWN_HOME"
 
-write_spawn_brief() {  # <data-dir> <id>
-  local data=$1 id=$2
-  cat > "$data/$id/brief.md" <<'EOF'
-# Task
-## Captain's intent
-Exercise Orca dispatch.
-
-## Firstmate spec
-Verify the Orca lifecycle behavior under test.
-EOF
-}
-
-make_orca_fakebin() {  # <dir> -> echoes fakebin dir
-  local fb="$1/fakebin"
-  mkdir -p "$fb"
-  cat > "$fb/orca" <<'SH'
-#!/usr/bin/env bash
-set -u
-LOG="${FM_ORCA_LOG:?}"
-RESP="${FM_ORCA_RESPONSES:?}"
-# One write per call, so two concurrent callers never interleave a log line.
-line=orca
-for a in "$@"; do line="$line"$'\x1f'"$a"; done
-printf '%s\n' "$line" >> "$LOG"
-if [ "${1:-}" = status ] && [ "${FM_ORCA_STATUS_RESPONSE:-ready}" != sequence ]; then
-  printf '{"ok":true,"result":{"runtime":{"reachable":true,"state":"ready"}}}\n'
-  exit 0
-fi
-# A keyed case answers by subcommand ("<noun>-<verb>", e.g. repo-show or
-# terminal-read) from <key>.exit / <key>.out and keeps no state, so any number of
-# callers at once get the same answer and an unscripted subcommand gets the
-# default one (empty output, exit 0). Spawn starts a detached home-summary refresh
-# part-way through its own calls, and that refresh probes Orca beside them, so a
-# spawn case must be keyed. Teardown starts its refresh after its last call.
-if [ -f "$RESP/.keyed" ]; then
-  key="${1:-}-${2:-}"
-  if [ -f "$RESP/$key.exit" ]; then
-    exit "$(cat "$RESP/$key.exit")"
-  fi
-  # A send whose text holds FM_ORCA_FAIL_SEND_TEXT fails, so a case can break one
-  # chosen send without caring which call number it is.
-  if [ "$key" = terminal-send ] && [ -n "${FM_ORCA_FAIL_SEND_TEXT:-}" ]; then
-    case "$*" in *"$FM_ORCA_FAIL_SEND_TEXT"*) exit 1 ;; esac
-  fi
-  [ -f "$RESP/$key.out" ] && cat "$RESP/$key.out"
-  exit 0
-fi
-# Any other case is driven by one caller, so its responses are numbered by call.
-COUNT_FILE="$RESP/.count"
-n=$(( $(cat "$COUNT_FILE" 2>/dev/null || echo 0) + 1 ))
-echo "$n" > "$COUNT_FILE"
-if [ -f "$RESP/$n.exit" ]; then
-  exit "$(cat "$RESP/$n.exit")"
-fi
-[ -f "$RESP/$n.out" ] && cat "$RESP/$n.out"
-exit 0
-SH
-  chmod +x "$fb/orca"
-  printf '%s\n' "$fb"
-}
-
-orca_case() {  # <name> -> sets CASE_DIR LOG RESP FB
-  CASE_DIR="$TMP_ROOT/$1"
-  mkdir -p "$CASE_DIR/responses"
-  LOG="$CASE_DIR/log"
-  RESP="$CASE_DIR/responses"
-  : > "$LOG"
-  FB=$(make_orca_fakebin "$CASE_DIR")
-}
-
-# orca_keyed_case <name>: orca_case whose fake answers by subcommand, for a case
-# that runs spawn. Script it as "$RESP/<noun>-<verb>.out|.exit".
-orca_keyed_case() {  # <name> -> sets CASE_DIR LOG RESP FB
-  orca_case "$1"
-  : > "$RESP/.keyed"
-}
-
-neutral_fm_root() {  # <dir> -> echoes a minimal root with a quiet guard
-  local root="$1/root"
-  mkdir -p "$root/bin"
-  cat > "$root/bin/fm-guard.sh" <<'SH'
-#!/usr/bin/env bash
-exit 0
-SH
-  chmod +x "$root/bin/fm-guard.sh"
-  printf '%s\n' "$root"
-}
-
-add_tmux_fake() {
-  local fb=$1
-  cat > "$fb/tmux" <<'SH'
-#!/usr/bin/env bash
-set -u
-LOG="${FM_ORCA_LOG:?}"
-{
-  printf 'tmux'
-  for a in "$@"; do printf '\x1f%s' "$a"; done
-  printf '\n'
-} >> "$LOG"
-exit 0
-SH
-  chmod +x "$fb/tmux"
-}
+# shellcheck source=tests/fm-backend-orca-helpers.sh
+. "$(dirname "${BASH_SOURCE[0]}")/fm-backend-orca-helpers.sh"
 
 test_capture_reads_terminal_tail_json() {
   local out
@@ -1021,6 +920,66 @@ test_scout_teardown_removes_orca_worktree_via_helper() {
   pass "fm-teardown.sh backend=orca: scout report gate then helper-backed worktree removal"
 }
 
+# run_orca_branch_dirs <variant: last|other|packed|prefix|link>: a scout Orca teardown (the
+# Orca-only route that deletes the task branch) over a project whose task branch
+# is the last loose ref under its ship-branch prefix. Sets BD_PROJ and BD_OUTSIDE.
+run_orca_branch_dirs() {
+  local variant=$1 proj wt data state config id out rc neutral registry=
+  id="orcabd$variant"
+  proj="$TMP_ROOT/orcabd-$variant-project"
+  wt="$TMP_ROOT/orcabd-$variant-wt"
+  data="$TMP_ROOT/orcabd-$variant-data"
+  state="$TMP_ROOT/orcabd-$variant-state"
+  config="$TMP_ROOT/orcabd-$variant-config"
+  BD_PROJ=$proj
+  BD_OUTSIDE="$TMP_ROOT/orcabd-$variant-outside"
+  fm_git_worktree "$proj" "$wt" "fm/$id"
+  mkdir -p "$data/$id" "$state" "$config" "$BD_OUTSIDE"
+  printf 'report\n' > "$data/$id/report.md"
+  touch "$state/.last-watcher-beat"
+  case "$variant" in
+    other) git -C "$proj" branch fm/other-task ;;
+    packed) git -C "$proj" pack-refs --all --prune ;;
+    prefix) registry="- $(basename "$proj") [no-mistakes branch=fix/] - prefix fixture" ;;
+    link)
+      registry="- $(basename "$proj") [no-mistakes branch=team/fm/] - link fixture"
+      ln -s "$BD_OUTSIDE" "$proj/.git/refs/heads/team"
+      ;;
+  esac
+  [ -z "$registry" ] || printf '%s\n' "$registry" > "$data/projects.md"
+  fm_write_meta "$state/$id.meta" \
+    "window=fm-$id" "endpoint_task_id=$id" "terminal=term-bd-$variant" "worktree=$wt" "project=$proj" \
+    "harness=claude" "kind=scout" "mode=no-mistakes" "yolo=off" \
+    "backend=orca" "orca_worktree_id=wt-bd-$variant::/orca/wt-bd-$variant" \
+    "decisions_reviewed=1" "decision_keys="
+  orca_case "bd-$variant"
+  neutral=$(neutral_fm_root "$CASE_DIR/neutral")
+  rc=0
+  out=$( PATH="$FB:$PATH" FM_ORCA_LOG="$LOG" FM_ORCA_RESPONSES="$RESP" \
+    FM_ROOT_OVERRIDE="$neutral" FM_STATE_OVERRIDE="$state" FM_DATA_OVERRIDE="$data" FM_CONFIG_OVERRIDE="$config" \
+    "$ROOT/bin/fm-teardown.sh" "$id" 2>&1 ) || rc=$?
+  expect_code 0 "$rc" "Orca $variant teardown should succeed"$'\n'"$out"
+  ! git -C "$proj" show-ref --verify --quiet "refs/heads/fm/$id" || fail "Orca $variant teardown kept the task branch"
+}
+
+test_orca_teardown_restores_the_branch_ref_folder() {
+  run_orca_branch_dirs last
+  [ -d "$BD_PROJ/.git/refs/heads/fm" ] || fail "Orca last-ref teardown left refs/heads/fm absent"
+  [ -d "$BD_PROJ/.git/logs/refs/heads/fm" ] || fail "Orca last-ref teardown left logs/refs/heads/fm absent"
+  run_orca_branch_dirs other
+  assert_equals "other-task" "$(ls "$BD_PROJ/.git/refs/heads/fm")" "Orca other-ref teardown changed the surviving refs"
+  run_orca_branch_dirs packed
+  [ -d "$BD_PROJ/.git/refs/heads/fm" ] || fail "Orca packed-only teardown left refs/heads/fm absent"
+  run_orca_branch_dirs prefix
+  [ -d "$BD_PROJ/.git/refs/heads/fix" ] || fail "Orca teardown did not restore the registered prefix folder"
+  [ -d "$BD_PROJ/.git/refs/heads/fm" ] || fail "Orca teardown did not restore the deleted fm/ branch's folder beside the registered fix"
+  [ -d "$BD_PROJ/.git/logs/refs/heads/fm" ] || fail "Orca teardown did not restore the deleted fm/ branch's reflog folder"
+  run_orca_branch_dirs link
+  assert_equals "" "$(ls -A "$BD_OUTSIDE")" "Orca teardown made something behind the link at refs/heads/team"
+  [ -L "$BD_PROJ/.git/refs/heads/team" ] || fail "Orca teardown replaced the link"
+  pass "fm-teardown.sh backend=orca: the task-branch delete restores the registered and the deleted branch's branch-ref folders, and never follows a link"
+}
+
 test_teardown_skips_orca_worktree_when_path_missing() {
   local proj wt data state config id out rc neutral variant
   local -a teardown_args
@@ -1368,6 +1327,7 @@ test_peek_send_and_crew_state_route_through_orca_meta
 test_peek_and_crew_state_fail_closed_on_orca_error_json
 test_target_exists_rejects_orca_error_json
 test_scout_teardown_removes_orca_worktree_via_helper
+test_orca_teardown_restores_the_branch_ref_folder
 test_teardown_skips_orca_worktree_when_path_missing
 test_teardown_preserves_metadata_when_orca_remove_error_json
 test_scout_teardown_refuses_orca_missing_report_when_path_missing

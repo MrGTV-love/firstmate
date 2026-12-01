@@ -177,11 +177,17 @@ fm_task_inbox_seq_of() {  # <basename>
 # Next unused sequence, scanning the inbox root AND handled/ so an
 # acknowledged sequence is never reissued. Caller must hold .seq.lock.
 fm_task_inbox_next_seq() {  # <inbox-dir>
+  # No command substitution per record: a long-lived secondmate inbox holds
+  # well over a thousand records, so a per-record subshell dominated .seq.lock
+  # hold time. Keep the exact fm_task_inbox_seq_of stem rule inline.
   local dir=$1 max=0 d f n
   for d in "$dir" "$dir/handled"; do
     for f in "$d"/*.msg; do
       [ -e "$f" ] || continue
-      n=$(fm_task_inbox_seq_of "${f##*/}") || continue
+      n=${f##*/}
+      n=${n%.msg}
+      case "$n" in ''|*[!0-9]*) continue ;; esac
+      n=$((10#$n))
       [ "$n" -le "$max" ] || max=$n
     done
   done
@@ -239,6 +245,67 @@ fm_task_inbox_write() {  # <state-dir> <task-id> <text> [delivery-mode]
   printf '%s' "$rec"
 }
 
+# Append NUL-terminated paths of direct .msg files in <dir> containing
+# <first-line> as a fixed byte string; return 2 on any grep error.
+_fm_task_inbox_grep_dir() {  # <dir> <first-line> <out-file>
+  local d=$1 first=$2 out=$3 f r rc=0 chunk=()
+  for f in "$d"/*.msg; do
+    [ -e "$f" ] || continue
+    chunk+=("$f")
+    if [ "${#chunk[@]}" -ge 500 ]; then
+      LC_ALL=C grep -lFa --null -e "$first" -- "${chunk[@]}" >> "$out" 2>/dev/null; r=$?
+      [ "$r" -le 1 ] || rc=2
+      chunk=()
+    fi
+  done
+  if [ "${#chunk[@]}" -gt 0 ]; then
+    LC_ALL=C grep -lFa --null -e "$first" -- "${chunk[@]}" >> "$out" 2>/dev/null; r=$?
+    [ "$r" -le 1 ] || rc=2
+  fi
+  return "$rc"
+}
+
+# Candidate records for the dedup scan, inbox root first and handled/ second,
+# each in name order. A record can equal <text> only if it holds <text>'s first
+# line, so fixed-string grep narrows a thousand-record history to matching
+# files before the exact in-process byte check runs. Reading inbox root before
+# handled/ in two separate passes, together with handled/ fallback in the mode
+# and body readers, preserves visibility when a worker moves a record into
+# handled/ without .seq.lock during the scan. Any grep or scratch-file failure,
+# or an empty first line, falls back to all direct .msg records in both
+# directories.
+# Paths travel as array elements and NUL-delimited records so state paths
+# containing newlines stay intact.
+_fm_task_inbox_dedup_candidates() {  # <inbox-dir> <text> <scratch-file>
+  local dir=$1 scratch=$3 first=${2%%$'\n'*} f
+  _fm_task_inbox_cands=()
+  if [ -n "$first" ]; then
+    if { : > "$scratch"; } 2>/dev/null \
+      && _fm_task_inbox_grep_dir "$dir" "$first" "$scratch" \
+      && _fm_task_inbox_grep_dir "$dir/handled" "$first" "$scratch"; then
+      while IFS= read -r -d '' f; do
+        _fm_task_inbox_cands+=("$f")
+      done < "$scratch"
+      return 0
+    fi
+    _fm_task_inbox_cands=()
+  fi
+  for f in "$dir"/*.msg "$dir/handled"/*.msg; do
+    case "${f##*/}" in '*.msg') [ -e "$f" ] || continue ;; esac
+    _fm_task_inbox_cands+=("$f")
+  done
+}
+
+# Compare the bytes of <file> against <want-text> with builtins only (0 exact
+# match, 1 mismatch or NUL byte).
+_fm_task_inbox_file_equals() {  # <file> <want-text>
+  local got LC_ALL=C
+  if IFS= read -r -d '' got < "$1"; then
+    return 1
+  fi
+  [ "$got" = "$2" ]
+}
+
 # Durably enqueue one steer at most once: when a record with the exact same
 # body already exists - unhandled or already acknowledged in handled/ - no new
 # record is written and the existing record's path is printed instead.
@@ -251,48 +318,48 @@ fm_task_inbox_write() {  # <state-dir> <task-id> <text> [delivery-mode]
 # local plane keeps plain fm_task_inbox_write: its outcome is synchronous, so
 # a repeated identical local steer is a deliberate new instruction.
 fm_task_inbox_write_idempotent() {  # <state-dir> <task-id> <text> [delivery-mode]
-  local state=$1 task=$2 text=$3 delivery_mode=${4:-} dir lock want have f rec='' status=0
+  local state=$1 task=$2 text=$3 delivery_mode=${4:-} dir lock cand have f rec='' frc brc status=0
+  local _fm_task_inbox_skip_nul=1 _fm_task_inbox_cands
+  _fm_task_inbox_cands=()
   dir=$(fm_task_inbox_dir "$state" "$task")
   mkdir -p "$dir/handled" || return 1
   lock="$dir/.seq.lock"
   fm_task_inbox_lock_acquire "$lock" || return 1
-  if want=$(mktemp "$dir/.dedup.XXXXXX") && have=$(mktemp "$dir/.dedup.XXXXXX"); then
-    if printf '%s' "$text" > "$want"; then
-      for f in "$dir"/*.msg "$dir/handled"/*.msg; do
-        if [ ! -e "$f" ]; then
-          case "$f" in
-            "$dir"/*.msg)
-              f="$dir/handled/${f##*/}"
-              [ -e "$f" ] || continue
-              ;;
-            *) continue ;;
-          esac
-        fi
-        if [ "$delivery_mode" = fire-and-forget ]; then
-          fm_task_inbox_is_fire_and_forget "$f" || continue
-        elif fm_task_inbox_is_fire_and_forget "$f"; then
-          continue
-        fi
-        if ! fm_task_inbox_body "$f" > "$have" 2>/dev/null; then
-          case "$f" in
-            "$dir"/*.msg)
-              f="$dir/handled/${f##*/}"
-              fm_task_inbox_body "$f" > "$have" 2>/dev/null || continue
-              ;;
-            *) continue ;;
-          esac
-        fi
-        cmp -s "$want" "$have" || continue
-        [ ! -e "$dir/handled/${f##*/}" ] || f="$dir/handled/${f##*/}"
-        rec=$f
-        break
-      done
-    else
-      status=1
-    fi
-    rm -f "$want" "$have"
+  if cand=$(mktemp "$dir/.dedup.XXXXXX") && have=$(mktemp "$dir/.dedup.XXXXXX"); then
+    _fm_task_inbox_dedup_candidates "$dir" "$text" "$cand"
+    for f in ${_fm_task_inbox_cands[@]+"${_fm_task_inbox_cands[@]}"}; do
+      [ -n "$f" ] || continue
+      if [ ! -e "$f" ]; then
+        [ "${f%/*}" = "$dir" ] || continue
+        f="$dir/handled/${f##*/}"
+        [ -e "$f" ] || continue
+      fi
+      frc=0
+      fm_task_inbox_is_fire_and_forget "$f" || frc=$?
+      [ "$frc" -le 1 ] || continue
+      if [ "$delivery_mode" = fire-and-forget ]; then
+        [ "$frc" -eq 0 ] || continue
+      else
+        [ "$frc" -eq 1 ] || continue
+      fi
+      brc=0
+      fm_task_inbox_body "$f" > "$have" 2>/dev/null || brc=$?
+      [ "$brc" -ne 3 ] || continue
+      if [ "$brc" -ne 0 ]; then
+        [ "${f%/*}" = "$dir" ] || continue
+        f="$dir/handled/${f##*/}"
+        brc=0
+        fm_task_inbox_body "$f" > "$have" 2>/dev/null || brc=$?
+        [ "$brc" -eq 0 ] || continue
+      fi
+      _fm_task_inbox_file_equals "$have" "$text" || continue
+      [ ! -e "$dir/handled/${f##*/}" ] || f="$dir/handled/${f##*/}"
+      rec=$f
+      break
+    done
+    rm -f "$cand" "$have"
   else
-    rm -f "${want:-}" 2>/dev/null || true
+    rm -f "${cand:-}" "${have:-}" 2>/dev/null || true
     status=1
   fi
   if [ "$status" -eq 0 ] && [ -z "$rec" ]; then
@@ -303,10 +370,35 @@ fm_task_inbox_write_idempotent() {  # <state-dir> <task-id> <text> [delivery-mod
   printf '%s' "$rec"
 }
 
-# The exact enqueued text back out of a record.
+# The exact enqueued text back out of a record, read with builtins when the
+# body holds no NUL byte so the idempotent scan launches no process per record.
+# A NUL-bearing body falls back to cat for external callers, but returns 3 when
+# _fm_task_inbox_skip_nul is set so fm_task_inbox_write_idempotent skips it.
 fm_task_inbox_body() {  # <record-path>
+  local rec=$1 line body sep=0 nul=0 LC_ALL=C
+  [ -f "$rec" ] || return 1
+  {
+    while IFS= read -r line; do
+      if [ "$line" = -- ]; then
+        sep=1
+        if IFS= read -r -d '' body; then
+          nul=1
+        fi
+        break
+      fi
+    done
+  } 2>/dev/null < "$rec" || return 1
+  [ "$sep" -eq 1 ] || return 1
+  if [ "$nul" -eq 1 ]; then
+    [ -z "${_fm_task_inbox_skip_nul:-}" ] || return 3
+    _fm_task_inbox_body_with_nul "$rec"
+    return $?
+  fi
+  printf '%s' "$body"
+}
+
+_fm_task_inbox_body_with_nul() {  # <record-path>
   local line
-  [ -f "$1" ] || return 1
   while IFS= read -r line; do
     if [ "$line" = -- ]; then
       cat
@@ -416,17 +508,25 @@ fm_task_inbox_composer_holds() {  # <backend> <target> <line> [expected-label]
   [ -n "$held" ] && [ "$(printf '%s' "$held" | tr -d '[:space:]')" = "$(printf '%s' "$3" | tr -d '[:space:]')" ]
 }
 
+# Check whether <record-path> (or its handled/ twin if an unhandled record moved
+# before or at open) carries delivery=fire-and-forget in its header. Returns 0
+# when fire-and-forget, 1 when ordinary, and 2 when neither path could be opened.
 fm_task_inbox_is_fire_and_forget() {  # <record-path>
-  local rec=$1
-  if [ ! -f "$rec" ]; then
-    rec="${rec%/*}/handled/${rec##*/}"
-    [ -f "$rec" ] || return 1
-  fi
-  awk '
-    $0 == "--" { exit }
-    $0 == "delivery=fire-and-forget" { found=1 }
-    END { exit(found ? 0 : 1) }
-  ' "$rec"
+  local target=$1 parent=${1%/*} cand line found
+  for cand in "$target" "$parent/handled/${target##*/}"; do
+    [ ! -d "$cand" ] || continue
+    found=1
+    if {
+      while IFS= read -r line || [ -n "$line" ]; do
+        [ "$line" != -- ] || break
+        [ "$line" != delivery=fire-and-forget ] || found=0
+      done
+    } 2>/dev/null < "$cand"; then
+      return "$found"
+    fi
+    [ "${parent##*/}" != handled ] || break
+  done
+  return 2
 }
 
 # Oldest escalation-tracked unhandled record, or fail when none is due.
