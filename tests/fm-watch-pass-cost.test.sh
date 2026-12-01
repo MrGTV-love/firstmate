@@ -158,7 +158,8 @@ fi
 exec "$FM_HOME/fakebin/tmux" "$@"
 SH
   chmod +x "$dir/control/tmux"
-  # The held owner lock. The holder ends when the case directory is removed.
+  # The held owner lock. The holder ends when the case directory is removed or
+  # when the test process ($$, also inside a command substitution) is gone.
   mkdir -m 700 "$state/github-accounting"
   (umask 077; printf '{"state": "running"}\n' > "$state/github-accounting/owner.lock")
   python3 -c '
@@ -166,9 +167,17 @@ import fcntl, os, sys, time
 lock = open(sys.argv[1], "r+")
 fcntl.flock(lock, fcntl.LOCK_EX)
 open(sys.argv[1] + ".held", "w").close()
-while os.path.exists(sys.argv[1]):
+def owner_alive():
+    try:
+        os.kill(int(sys.argv[2]), 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return True
+    return True
+while os.path.exists(sys.argv[1]) and owner_alive():
     time.sleep(0.5)
-' "$state/github-accounting/owner.lock" </dev/null >/dev/null 2>&1 &
+' "$state/github-accounting/owner.lock" "$$" </dev/null >/dev/null 2>&1 &
   while [ ! -e "$state/github-accounting/owner.lock.held" ]; do
     i=$((i + 1))
     [ "$i" -le 3000 ] || fail "the fixture could not hold the accounting owner lock"
@@ -205,7 +214,7 @@ watch_fixture() {  # <dir> <path> [extra env assignments...]
   env PATH="$path" FMPC_LOG="$dir/cost.log" FMPC_WAIT=0.2 \
     FM_HOME="$dir" FM_STATE_OVERRIDE="$dir/state" FM_CONFIG_OVERRIDE="$dir/config" \
     FM_CREW_STATE_BIN="$dir/fakebin/fm-crew-state.sh" \
-    FM_GITHUB_ACCOUNTING=1 \
+    FM_GITHUB_ACCOUNTING=1 FM_GITHUB_ACCOUNTING_BIN="$ROOT/bin/fm-github-accounting.py" \
     FM_FAKE_CREW_STATE='state: working · source: run-step · running' \
     FM_FAKE_TMUX_CAPTURE="$dir/pane.txt" FM_SIGNAL_GRACE=1 FM_CHECK_INTERVAL=999999 \
     FM_HEARTBEAT=999999 FM_SECONDMATE_LIVENESS_SECS=99999999 FM_STALE_ESCALATE_SECS=99999999 \
@@ -237,7 +246,9 @@ pass_costs() {  # <task-records>
   local n=$1 dir base passes=3 counted="$TMP_ROOT/counted-$1"
   if [ ! -s "$counted" ]; then
     [ "$n" -gt 0 ] || passes=2
-    dir=$(pass_cost_fixture "cost-$n" "$n")
+    # A fixture that failed must not leave an empty directory name in use below.
+    dir=$(pass_cost_fixture "cost-$n" "$n") || return 1
+    [ -n "$dir" ] && [ -d "$dir/state" ] || { printf 'not ok - no fixture for %s task records: %s\n' "$n" "$dir" >&2; return 1; }
     base="$dir/control:$dir/fakebin:$PATH"
     pass_cost_shims "$dir/shim" "$base"
     watch_fixture "$dir" "$dir/shim:$base" BASH_ENV="$TMP_ROOT/counter.env" FM_POLL=3600 FMPC_CONTROL_AFTER=2
