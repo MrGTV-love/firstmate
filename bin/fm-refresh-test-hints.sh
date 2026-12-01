@@ -175,7 +175,11 @@ if hints_file.is_file():
         if len(parts) != 3:
             raise SystemExit(f"fm-refresh-test-hints: malformed row in {hints_file}: {raw!r}")
         lane, script, ms_s = parts[0], parts[1], parts[2]
-        if lane not in VALID_LANES or not ms_s.isdigit():
+        if (
+            lane not in VALID_LANES
+            or re.fullmatch(r"tests/[A-Za-z0-9._-]+\.test\.sh", script) is None
+            or re.fullmatch(r"[0-9]+", ms_s) is None
+        ):
             raise SystemExit(f"fm-refresh-test-hints: invalid row in {hints_file}: {raw!r}")
         if (lane, script) in existing:
             raise SystemExit(f"fm-refresh-test-hints: duplicate lane/script row in {hints_file}: {raw!r}")

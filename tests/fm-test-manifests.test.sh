@@ -330,7 +330,10 @@ EOF
   assert_contains "$out" "duplicate lane/script row" "duplicate hint refusal must explain why"
 
   for row in 'portable-serial\ttests/fm-lint.test.sh\t2000\textra' 'portable-serial\ttests/fm-lint.test.sh\t2000\t' \
-    ' portable-serial\ttests/fm-lint.test.sh\t2000' 'portable-serial\ttests/fm-lint.test.sh\t2000 '; do
+    ' portable-serial\ttests/fm-lint.test.sh\t2000' 'portable-serial\ttests/fm-lint.test.sh\t2000 ' \
+    'portable-serial\ttests/fm-lint.test.sh \t2000' 'portable-serial\t tests/fm-lint.test.sh\t2000' \
+    'portable-serial\ttests/fm-lint.test.sh other.test.sh\t2000' 'portable-serial \ttests/fm-lint.test.sh\t2000' \
+    'portable-serial\ttests/fm-lint.test.sh\t 2000'; do
     printf "$row\\n" >"$hints"
     before=$(cksum <"$hints")
     rc=0
