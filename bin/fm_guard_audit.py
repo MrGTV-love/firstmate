@@ -590,8 +590,6 @@ def _resolve_legacy_marker(cache: _RepoCache, marker: dict[str, Any], module_fil
 
 
 def _comment_safe_lines(lines: list[str], kind: str) -> list[bool]:
-    if kind == "cfg":
-        return [True] * len(lines)
     if kind == "py":
         inside: set[int] = set()
         try:

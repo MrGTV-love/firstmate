@@ -85,6 +85,48 @@ try {
 NODE
 pass "Node ESM fmRefuse / fm_refuse formatting, stderr toggle, sanitization, and guardId validation"
 
+# 2b. A TypeScript consumer importing ./bin/fm_refuse.mjs resolves the shipped declarations.
+ts_check() {
+  if ! command -v tsc >/dev/null 2>&1; then
+    printf 'skip - TypeScript declaration check: tsc not found\n'
+    return 0
+  fi
+  local d="$TMP/ts-consumer" out
+  mkdir -p "$d/bin"
+  cp "$ROOT"/bin/fm_refuse.mjs "$ROOT"/bin/fm_refuse.d.ts "$ROOT"/bin/fm_refuse.d.mts "$d/bin/"
+  printf '{"type":"module"}\n' > "$d/package.json"
+  cat > "$d/ok.ts" <<'TS'
+import { fmRefuse, fm_refuse, fmRefuseText } from "./bin/fm_refuse.mjs";
+const a: string = fmRefuse("ts-guard", "blocked", { remedy: "fix", write: false });
+const b: string = fm_refuse("ts-guard", "blocked");
+const c: string = fmRefuseText("text");
+export { a, b, c };
+TS
+  cat > "$d/bad.ts" <<'TS'
+import { fmRefuse } from "./bin/fm_refuse.mjs";
+export const n: number = fmRefuse("ts-guard", 3);
+TS
+  local res
+  for res in NodeNext bundler; do
+    local mod=NodeNext
+    [ "$res" = bundler ] && mod=ESNext
+    printf '{"compilerOptions":{"module":"%s","moduleResolution":"%s","noEmit":true,"strict":true,"target":"ES2022","skipLibCheck":true},"files":["%s"]}\n' \
+      "$mod" "$res" ok.ts > "$d/tsconfig.json"
+    out=$(cd "$d" && tsc -p tsconfig.json 2>&1) || fail "tsc ($res) rejected a correct fm_refuse.mjs consumer: $out"
+    printf '{"compilerOptions":{"module":"%s","moduleResolution":"%s","noEmit":true,"strict":true,"target":"ES2022","skipLibCheck":true},"files":["%s"]}\n' \
+      "$mod" "$res" bad.ts > "$d/tsconfig.json"
+    if out=$(cd "$d" && tsc -p tsconfig.json 2>&1); then
+      fail "tsc ($res) accepted a wrong fm_refuse.mjs consumer"
+    fi
+    case "$out" in
+      *TS2322*) ;;
+      *) fail "tsc ($res) did not type-check fm_refuse.mjs from its declarations: $out" ;;
+    esac
+  done
+  pass "TypeScript consumers of bin/fm_refuse.mjs get types from the shipped declarations (NodeNext and bundler)"
+}
+ts_check
+
 # 3. In-process Python suite covering fm_refuse.py and all audit_guards / CLI / tag_legacy_sites contracts.
 python3 - <<'PY' || fail "Python fm_guard_audit behavioral suite failed"
 from __future__ import annotations
@@ -317,12 +359,17 @@ quoted_host = (
     "export const note = `first line\nlegacy template refusal\n`;\n", encoding="utf-8"
 )
 (emb / "bin/gtop.sh").write_text("#!/usr/bin/env bash\necho 'legacy top refusal' >&2\n", encoding="utf-8")
+yaml_host = "prompt: |\n  first line\n  legacy yaml refusal\nenabled: false\n"
+(emb / "bin/gyml.yml").write_text(yaml_host, encoding="utf-8")
 (emb / "tests/gjs.test.sh").write_text("", encoding="utf-8")
 (emb / "tests/gtop.test.sh").write_text("", encoding="utf-8")
-gjs, gtop = base_guard("gjs"), base_guard("gtop")
+(emb / "tests/gyml.test.sh").write_text("", encoding="utf-8")
+gjs, gtop, gyml = base_guard("gjs"), base_guard("gtop"), base_guard("gyml")
 gjs["owner"] = "bin/gjs.mjs"
 gjs["remedy"] = "bin/gjs.mjs"
-for g, f, m in ((None, "bin/gguard.sh", "legacy node refusal"), (gjs, "bin/gjs.mjs", "legacy template refusal"), (gtop, "bin/gtop.sh", "legacy top refusal"), (base_guard("gquoted"), "bin/gquoted.sh", "legacy quoted refusal")):
+gyml["owner"] = "bin/gyml.yml"
+gyml["remedy"] = "bin/gyml.yml"
+for g, f, m in ((None, "bin/gguard.sh", "legacy node refusal"), (gjs, "bin/gjs.mjs", "legacy template refusal"), (gtop, "bin/gtop.sh", "legacy top refusal"), (base_guard("gquoted"), "bin/gquoted.sh", "legacy quoted refusal"), (gyml, "bin/gyml.yml", "legacy yaml refusal")):
     if g is None:
         edit_reg(emb, lambda r, f=f, m=m: r["guards"][0].update({"sites": [{"file": f, "match": m}]}))
     else:
@@ -333,6 +380,7 @@ embedded_mjs = (emb / "bin/gjs.mjs").read_text()
 assert audit.tag_legacy_sites(emb) == {"guards_migrated": 1, "tags_inserted": 1, "files_modified": 1}
 kept = {g["id"]: g for g in json.loads((emb / "docs/guards/registry.json").read_text())["guards"]}
 assert "sites" in kept["gguard"] and "sites" in kept["gjs"] and "sites" in kept["gquoted"] and "sites" not in kept["gtop"]
+assert "sites" in kept["gyml"] and (emb / "bin/gyml.yml").read_text() == yaml_host, "a tag must never land inside a YAML block scalar"
 assert (emb / "bin/gguard.sh").read_text() == node_host and (emb / "bin/gjs.mjs").read_text() == embedded_mjs
 assert (emb / "bin/gquoted.sh").read_text() == quoted_host
 for host in ("bin/gguard.sh", "bin/gquoted.sh"):
