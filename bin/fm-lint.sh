@@ -959,9 +959,6 @@ ANALYSIS_MODE=full
 STRICT_VERSION=0
 PARTITION=
 PARTITION_REQUESTED=0
-SHARD_SPEC=
-PRINT_PARTITION=0
-PRINT_SHARDS=3
 CHANGED_BASE=
 CHANGED_BASE_REQUESTED=0
 LIST_FILES=0
@@ -994,28 +991,6 @@ while [ "$#" -gt 0 ]; do
     --partition=*)
       PARTITION=${1#*=}
       PARTITION_REQUESTED=1
-      shift
-      ;;
-    --shard)
-      [ "$#" -ge 2 ] || { printf 'fm-lint.sh: --shard requires K/N or KofN.\n' >&2; exit 2; }
-      SHARD_SPEC=$2
-      shift 2
-      ;;
-    --shard=*)
-      SHARD_SPEC=${1#*=}
-      shift
-      ;;
-    --shards)
-      [ "$#" -ge 2 ] || { printf 'fm-lint.sh: --shards requires a positive integer.\n' >&2; exit 2; }
-      PRINT_SHARDS=$2
-      shift 2
-      ;;
-    --shards=*)
-      PRINT_SHARDS=${1#*=}
-      shift
-      ;;
-    --print-partition)
-      PRINT_PARTITION=1
       shift
       ;;
     --changed-base)
@@ -1142,7 +1117,7 @@ EXPLICIT_PATHS=0
 if [ -n "${FM_DURATION_CALIBRATION_FILE:-}" ] && [ "${FM_DURATION_MANAGED_KEY:-}" = "lint.$ANALYSIS_MODE.${PARTITION:-whole}" ]; then
   printf '0\n' > "$FM_DURATION_CALIBRATION_FILE"
 fi
-if [ "$LIST_FILES" -eq 0 ] && [ "$PRINT_PARTITION" -eq 0 ] && ! command -v shellcheck >/dev/null 2>&1; then
+if [ "$LIST_FILES" -eq 0 ] && ! command -v shellcheck >/dev/null 2>&1; then
   printf 'fm-lint.sh: ShellCheck not found; install ShellCheck %s with bin/fm-install-shellcheck.sh <destination-directory> and put that directory on PATH.\n' \
     "$REQUIRED_SHELLCHECK" >&2
   exit 1
@@ -1172,7 +1147,7 @@ else
       exit 2
     fi
     full_lint=0
-  elif [ -z "$PARTITION" ] && [ -z "$SHARD_SPEC" ] && [ "$PRINT_PARTITION" -eq 0 ] && [ "${GITHUB_ACTIONS:-}" != true ] && [ "${CI:-}" != true ] \
+  elif [ -z "$PARTITION" ] && [ "${GITHUB_ACTIONS:-}" != true ] && [ "${CI:-}" != true ] \
     && command -v git >/dev/null 2>&1 \
     && git rev-parse --is-inside-work-tree >/dev/null 2>&1 \
     && [ "$(git rev-parse --abbrev-ref HEAD 2>/dev/null)" != main ]; then
@@ -1229,21 +1204,12 @@ fm_lint_root_weights() {
   done
 }
 
-if [ "$PRINT_PARTITION" -eq 1 ]; then
-  command -v python3 >/dev/null 2>&1 || { printf 'fm-lint.sh: python3 is required for --print-partition.\n' >&2; exit 2; }
-  [ -r "$SELF_DIR/fm_test_scheduler.py" ] || { printf 'fm-lint.sh: bin/fm_test_scheduler.py is required for --print-partition.\n' >&2; exit 2; }
-  printf '%s\n' "${ROOTS[@]+${ROOTS[@]}}" | python3 "$SELF_DIR/fm_test_scheduler.py" lint-partition \
-    --repo-root "$ROOT" --shards "$PRINT_SHARDS" --print-partition
-  exit $?
-fi
-
-active_shard=${SHARD_SPEC:-$PARTITION}
-if [ -n "$active_shard" ]; then
+if [ -n "$PARTITION" ]; then
   command -v python3 >/dev/null 2>&1 || { printf 'fm-lint.sh: python3 is required for lint partitioning.\n' >&2; exit 2; }
   [ -r "$SELF_DIR/fm_test_scheduler.py" ] || { printf 'fm-lint.sh: bin/fm_test_scheduler.py is required for lint partitioning.\n' >&2; exit 2; }
   PARTITION_ROOTS=()
   partition_out=$(printf '%s\n' "${ROOTS[@]+${ROOTS[@]}}" | python3 "$SELF_DIR/fm_test_scheduler.py" lint-partition \
-    --repo-root "$ROOT" --shard "$active_shard") || exit $?
+    --repo-root "$ROOT" --shard "$PARTITION") || exit $?
   while IFS= read -r path; do
     [ -n "$path" ] || continue
     PARTITION_ROOTS+=("$path")

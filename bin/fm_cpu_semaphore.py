@@ -1,5 +1,85 @@
 #!/usr/bin/env python3
-"""Host-wide K-token flock CPU semaphore, nested token leasing, and lifetime guard."""
+"""Host-wide K-token flock CPU semaphore, nested token leasing, and lifetime guard.
+
+Usage (through fm-cpu-pass.sh):
+  fm-cpu-pass.sh run [--passes K] [--label TEXT] [--log-fd N] [--wait-file PATH] -- COMMAND [ARGS...]
+  fm-cpu-pass.sh status [--json]
+  fm-cpu-pass.sh size
+
+`run` waits for K passes from the pool, runs COMMAND while holding them, and
+exits with COMMAND's status (128+n when a signal n ended it).
+`status` reports how many passes are held and by whom; `size` prints the pool
+size so a caller can size its own worker count (for example pytest -n).
+
+The pool bounds CPU-heavy bursts (test suites, their workers and lint roots), not agents
+or sessions: interactive work never asks for a pass and is never queued.
+docs/cpu-pass-pool.md owns the cross-repository protocol this module
+implements: pool directory and size, slot and turnstile locks, the
+FM_CPU_PASS_HELD nested marker, and degrading without a pass.
+This header owns the command's own behavior below. This module has no SQLite
+or pipeline dependency; bin/fm_pipeline_admission.py owns pipeline admission.
+
+Waiting:
+  - A waiter polls with backoff (50 ms growing to 500 ms) and never times out:
+    a pass request queues, it does not fail. Time spent waiting is outside
+    COMMAND, so a bound the caller places inside COMMAND (for example a
+    per-script timeout) does not start until the passes are held.
+  - After 2 s of waiting it writes one notice, then one every 60 s, to the log
+    fd, naming the pool size and the current holders; on acquisition after a
+    notice it writes the wait time.
+  - --wait-file PATH writes the milliseconds spent queued (0 when no wait, nested
+    or degraded) before COMMAND starts, so a caller can leave the wait out of its
+    own timing; a path that cannot be written never changes COMMAND's status.
+  - K must be a positive integer no larger than size; otherwise exit 125.
+  - SIGTERM or SIGHUP while waiting ends the waiter with 128+n; SIGINT with 130.
+
+Running:
+  - COMMAND runs as a child in the caller's process group, so a group signal
+    reaches it directly. The holder ignores SIGTERM, SIGINT and SIGHUP while
+    the child runs and keeps the passes until the child exits: passes stay with
+    running work and are never forwarded or doubled.
+  - The child's environment gains FM_CPU_PASS_HELD=<K> (0 when degraded) and
+    FM_CPU_PASS_TOKENS, a private directory that is the mini pool of K tokens of
+    this reservation, removed when COMMAND ends.
+  - Nested work takes no new passes and may request at most the inherited count.
+    FM_CPU_PASS_HELD must be a nonnegative decimal integer or run exits 125,
+    including without Python; 0 denotes degraded work and imposes no budget.
+    When FM_CPU_PASS_TOKENS names a live directory, a nested run LEASES its
+    --passes (default 1) tokens from it, waiting while sibling work holds them,
+    so every descendant draws on the one reservation and workers alive together
+    never exceed the passes held. COMMAND then sees FM_CPU_PASS_HELD=<leased
+    count> and a token directory of its own with exactly that many tokens. With
+    no token directory (a holder that only exports the marker, or a hand-set
+    marker) a nested run executes COMMAND unchanged and the marker is trusted.
+  - Only this owner retains slot descriptors; close-on-exec/close_fds prevents
+    COMMAND and its descendants retaining passes after COMMAND exits. The passes
+    (and leased tokens) stay held until COMMAND itself ends: a guard process
+    started before COMMAND keeps the descriptors open, ignores TERM, INT and
+    HUP, polls COMMAND's pid at the waiters' own poll cap, and exits when it is
+    gone, so killing only this owner does not free a pass for a second worker.
+    COMMAND's other descendants hold nothing; a reused pid keeps the pass a
+    little longer. ordinary TERM/INT/HUP still keep the owner until COMMAND ends.
+    The guard is started before COMMAND and has said it is ready before COMMAND
+    starts, never after: no moment exists in which COMMAND runs and nothing but its
+    starter holds the passes. COMMAND writes its own pid into the pipe the guard
+    reads, between fork and exec, so the guard knows it whatever happens to the
+    starter or to COMMAND's descriptors. When the guard cannot be started or dies
+    before it is ready, or the token directory cannot be created, the passes are
+    returned and COMMAND runs without one with FM_CPU_PASS_HELD=0, said once. A nested
+    request that cannot lease (no file locks) runs under the inherited marker and says so once.
+    The log fd is closed; stdout and stderr carry only COMMAND's own output.
+  - A degraded run (the protocol's rule 7) writes one notice to the log fd.
+
+Python callers:
+  - acquire_passes and start_guard follow the same rules: a positive inherited
+    count is leased from the token directory when one is live and trusted when
+    only the marker is set, so neither takes a host slot under a reservation; a
+    request above the inherited count raises ValueError. A token directory that
+    cannot be created returns every pass taken for it.
+
+Exit status of `run`: COMMAND's own status; 126 when COMMAND cannot be executed,
+127 when it is not found, 125 for a usage error.
+"""
 
 from __future__ import annotations
 
@@ -225,8 +305,8 @@ def try_lock(fd: int) -> bool:
         raise
 
 
-def _entry_lock_path(directory: str, index: int, prefix: str = "slot") -> str:
-    return os.path.join(directory, f"{prefix}-{index}.lock")
+def _entry_lock_path(directory: str, index: int) -> str:
+    return os.path.join(directory, f"slot-{index}.lock")
 
 
 def _read_holder(path: str) -> str:
@@ -237,10 +317,10 @@ def _read_holder(path: str) -> str:
         return ""
 
 
-def probe_slots(directory: str, size: int, *, prefix: str = "slot") -> list[tuple[int, bool, str]]:
+def probe_slots(directory: str, size: int) -> list[tuple[int, bool, str]]:
     result: list[tuple[int, bool, str]] = []
     for index in range(size):
-        path = _entry_lock_path(directory, index, prefix=prefix)
+        path = _entry_lock_path(directory, index)
         fd = open_lock(path)
         try:
             free = try_lock(fd)
@@ -250,8 +330,8 @@ def probe_slots(directory: str, size: int, *, prefix: str = "slot") -> list[tupl
     return result
 
 
-def _holders_summary(directory: str, size: int, *, prefix: str = "slot") -> str:
-    labels = [text for _, is_held, text in probe_slots(directory, size, prefix=prefix) if is_held and text]
+def _holders_summary(directory: str, size: int) -> str:
+    labels = [text for _, is_held, text in probe_slots(directory, size) if is_held and text]
     if not labels:
         return "holders unknown"
     shown = labels[:5]
@@ -270,7 +350,6 @@ def acquire_raw_fds(
     *,
     log_fd: int | None = 2,
     notice_stream: TextIO | None = None,
-    prefix: str = "slot",
 ) -> tuple[list[int], tuple[int, ...]]:
     """Serialize multi-slot acquisition on turnstile.lock and lock slot indices in ascending order."""
     if fcntl is None:
@@ -289,7 +368,7 @@ def acquire_raw_fds(
             log_fd,
             notice_stream,
             f"waiting {int(now - started)}s for {passes} CPU pass(es) for {label}: "
-            f"{what}; pool size {size}; {_holders_summary(directory, size, prefix=prefix)}",
+            f"{what}; pool size {size}; {_holders_summary(directory, size)}",
         )
         noticed = True
         next_notice = now + NOTICE_EVERY_SECS
@@ -314,7 +393,7 @@ def acquire_raw_fds(
                         break
                     if index in held_by_slot:
                         continue
-                    fd = open_lock(_entry_lock_path(directory, index, prefix=prefix))
+                    fd = open_lock(_entry_lock_path(directory, index))
                     if try_lock(fd):
                         held_by_slot[index] = fd
                         with suppress(OSError):
@@ -392,9 +471,7 @@ def start_guard_for_fds(
     token_dir: Path | str | None = None,
     source: str = "host",
     parent_owns_fds: bool = True,
-) -> GuardHandle | None:
-    if not fds:
-        return None
+) -> GuardHandle:
     fault = _test_fault()
     if fault == "guard-fail":
         raise OSError(35, "injected: the guard cannot be started")
@@ -460,7 +537,6 @@ def acquire_passes(
     cpu_count: int | None = None,
     env: Mapping[str, str] | None = None,
     notice_stream: TextIO | None = None,
-    dynamic: bool = True,
 ) -> Iterator[PassLease]:
     effective_env = os.environ if env is None else env
     size = resolve_pool_size(cpu_count=cpu_count, env=effective_env)
@@ -470,68 +546,37 @@ def acquire_passes(
     inherited = _parse_inherited_held(effective_env)
     tokens_raw = effective_env.get(TOKENS_ENV, "")
     eff_label = label or "python-caller"
+    log_fd = None if notice_stream is not None else 2
 
-    if inherited is not None and inherited > 0 and passes <= inherited:
+    fds: list[int] = []
+    slots: tuple[int, ...] = tuple(range(passes))
+    source: Literal["host", "nested"] = "nested"
+    if inherited:
+        if passes > inherited:
+            raise ValueError(f"--passes must not exceed {HELD_ENV} ({inherited})")
         if tokens_raw and os.path.isdir(tokens_raw):
             fds, slots = acquire_raw_fds(
-                tokens_raw,
-                inherited,
-                passes,
-                eff_label,
-                log_fd=None if notice_stream is not None else 2,
-                notice_stream=notice_stream,
-                prefix="token",
+                tokens_raw, inherited, passes, eff_label, log_fd=log_fd, notice_stream=notice_stream
             )
-            sub_tokens = Path(make_tokens_dir())
-            try:
-                yield PassLease(
-                    held=passes,
-                    pool_size=size,
-                    source="nested",
-                    slots=slots,
-                    token_dir=sub_tokens,
-                )
-            finally:
-                drop_tokens_dir(str(sub_tokens))
-                release_fds(fds)
-            return
-        sub_tokens = Path(make_tokens_dir())
-        try:
-            yield PassLease(
-                held=passes,
-                pool_size=size,
-                source="nested",
-                slots=tuple(range(passes)),
-                token_dir=sub_tokens,
-            )
-        finally:
-            drop_tokens_dir(str(sub_tokens))
-        return
+    else:
+        directory = ensure_pool_dir(resolve_pool_dir(pool_dir=pool_dir, env=effective_env))
+        fds, slots = acquire_raw_fds(
+            str(directory), size, passes, eff_label, log_fd=log_fd, notice_stream=notice_stream
+        )
+        source = "host"
 
-    if inherited is not None and inherited > 0 and passes > inherited and not dynamic:
-        raise ValueError(f"--passes must not exceed {HELD_ENV} ({inherited})")
-
-    directory = ensure_pool_dir(resolve_pool_dir(pool_dir=pool_dir, env=effective_env))
-    fds, slots = acquire_raw_fds(
-        str(directory),
-        size,
-        passes,
-        eff_label,
-        log_fd=None if notice_stream is not None else 2,
-        notice_stream=notice_stream,
-        prefix="slot",
-    )
-    tok_dir = Path(make_tokens_dir())
+    tok_dir = ""
     try:
+        tok_dir = make_tokens_dir()
         yield PassLease(
             held=passes,
             pool_size=size,
-            source="host",
+            source=source,
             slots=slots,
-            token_dir=tok_dir,
+            token_dir=Path(tok_dir),
         )
     finally:
-        drop_tokens_dir(str(tok_dir))
+        drop_tokens_dir(tok_dir)
         release_fds(fds)
 
 
@@ -542,7 +587,6 @@ def start_guard(
     pool_dir: Path | None = None,
     cpu_count: int | None = None,
     env: Mapping[str, str] | None = None,
-    dynamic: bool = True,
 ) -> GuardHandle:
     effective_env = os.environ if env is None else env
     size = resolve_pool_size(cpu_count=cpu_count, env=effective_env)
@@ -553,30 +597,33 @@ def start_guard(
     tokens_raw = effective_env.get(TOKENS_ENV, "")
     eff_label = label or "guard-caller"
 
-    if inherited is not None and inherited > 0 and passes <= inherited and tokens_raw and os.path.isdir(tokens_raw):
-        fds, _ = acquire_raw_fds(tokens_raw, inherited, passes, eff_label, prefix="token")
-        source = "nested"
-    elif inherited is not None and inherited > 0 and passes > inherited and not dynamic:
-        raise ValueError(f"--passes must not exceed {HELD_ENV} ({inherited})")
+    fds: list[int] = []
+    source = "nested"
+    if inherited:
+        if passes > inherited:
+            raise ValueError(f"--passes must not exceed {HELD_ENV} ({inherited})")
+        if tokens_raw and os.path.isdir(tokens_raw):
+            fds, _ = acquire_raw_fds(tokens_raw, inherited, passes, eff_label)
     else:
         directory = ensure_pool_dir(resolve_pool_dir(pool_dir=pool_dir, env=effective_env))
-        fds, _ = acquire_raw_fds(str(directory), size, passes, eff_label, prefix="slot")
+        fds, _ = acquire_raw_fds(str(directory), size, passes, eff_label)
         source = "host"
 
-    tok_dir = make_tokens_dir()
+    tok_dir = ""
     try:
+        tok_dir = make_tokens_dir()
         handle = start_guard_for_fds(
             fds,
             token_dir=tok_dir,
             source=source,
             parent_owns_fds=False,
         )
-        assert handle is not None
-        return handle
     except BaseException:
         release_fds(fds)
         drop_tokens_dir(tok_dir)
         raise
+    handle.held = passes
+    return handle
 
 
 def pool_status(
@@ -599,7 +646,7 @@ def pool_status(
             holders=(),
             reason=str(exc),
         )
-    probed = probe_slots(str(resolved), size, prefix="slot")
+    probed = probe_slots(str(resolved), size)
     holders = tuple(SlotHolder(slot=idx, holder=text) for idx, is_held, text in probed if is_held)
     held_cnt = len(holders)
     return PoolStatus(
@@ -703,7 +750,7 @@ def _lease_nested_cli(
         _write_wait_ms(wait_file, queued_at)
         return exec_direct(command, env, log_fd)
     try:
-        leased, _ = acquire_raw_fds(tokens_dir, held_count, passes, label, log_fd=log_fd, prefix="token")
+        leased, _ = acquire_raw_fds(tokens_dir, held_count, passes, label, log_fd=log_fd)
     except KeyboardInterrupt:
         return 130
     except Exception as exc:
@@ -753,17 +800,15 @@ def _cmd_run(args: argparse.Namespace) -> int:
             return 125
         held_count = int(inherited_raw)
         if held_count and passes > held_count:
-            if not args.dynamic:
-                _write_notice(log_fd, None, f"--passes must not exceed {HELD_ENV} ({held_count})")
-                return 125
-        else:
-            tokens_dir = env.get(TOKENS_ENV, "")
-            if held_count and tokens_dir and os.path.isdir(tokens_dir):
-                return _lease_nested_cli(
-                    command, env, log_fd, tokens_dir, held_count, passes, label, args.wait_file
-                )
-            _write_wait_ms(args.wait_file, time.monotonic())
-            return exec_direct(command, env, log_fd)
+            _write_notice(log_fd, None, f"--passes must not exceed {HELD_ENV} ({held_count})")
+            return 125
+        tokens_dir = env.get(TOKENS_ENV, "")
+        if held_count and tokens_dir and os.path.isdir(tokens_dir):
+            return _lease_nested_cli(
+                command, env, log_fd, tokens_dir, held_count, passes, label, args.wait_file
+            )
+        _write_wait_ms(args.wait_file, time.monotonic())
+        return exec_direct(command, env, log_fd)
 
     try:
         directory = ensure_pool_dir(resolve_pool_dir(env=env))
@@ -778,7 +823,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
         signal.signal(signum, signal.SIG_DFL)
     queued_at = time.monotonic()
     try:
-        held_fds, _ = acquire_raw_fds(str(directory), size, passes, label, log_fd=log_fd, prefix="slot")
+        held_fds, _ = acquire_raw_fds(str(directory), size, passes, label, log_fd=log_fd)
     except KeyboardInterrupt:
         return 130
     except OSError as exc:
@@ -885,7 +930,6 @@ def build_parser() -> argparse.ArgumentParser:
     run_p.add_argument("--label", default="")
     run_p.add_argument("--log-fd", type=int, default=2)
     run_p.add_argument("--wait-file", default="")
-    run_p.add_argument("--dynamic", "--Dynamic", action="store_true")
     run_p.add_argument("command", nargs=argparse.REMAINDER)
 
     status_p = sub.add_parser("status", help="report held and free passes")

@@ -32,6 +32,8 @@ set -u
 
 # shellcheck source=tests/fixtures.sh
 . "$(dirname "${BASH_SOURCE[0]}")/fixtures.sh"
+# shellcheck source=tests/git-config-env-helpers.sh
+. "$(dirname "${BASH_SOURCE[0]}")/git-config-env-helpers.sh"
 # shellcheck source=bin/fm-busy-lib.sh
 . "$ROOT/bin/fm-busy-lib.sh"
 # shellcheck source=bin/fm-session-lock-lib.sh
@@ -388,165 +390,8 @@ test_busy_classify_follows_the_launch_session_log() {
 
 # --- 3. Spawn -----------------------------------------------------------------
 
-# A fake dsh-tui whose successful version probe advertises a different release
-# and, when launched, records the environment, arguments, and git
-# identity the worker would see. A fake dsh answers the CLI version.
-make_fake_dsh() {  # <fakebin>
-  cat > "$1/dsh-tui" <<'SH'
-#!/usr/bin/env bash
-if [ "${1:-}" = version ]; then
-  printf '@deepseek-harness-tui/dsh-tui 99.1.0 (launcher)\nprofile: 99.1.0  fake\n'
-  exit 0
-fi
-# Like the real launcher, require its CLI through the worker's search path.
-dsh --version >/dev/null || exit 1
-# The recorder reads its output paths beside itself: the launch boundary
-# keeps no test-only pane variable.
-log=/dev/null repo=
-record="${BASH_SOURCE[0]%/*}/dsh-record"
-[ ! -f "$record" ] || { IFS= read -r log; IFS= read -r repo; } < "$record"
-env > "$log"
-printf '%s\n' "$@" > "$log.args"
-if [ -n "$repo" ]; then
-  git -C "$repo" commit --allow-empty -q --no-verify -m probe
-  git -C "$repo" log -1 --format=%ae > "$log.author"
-  git -C "$repo" config --get core.hooksPath > "$log.hooks"
-fi
-exit 0
-SH
-  cat > "$1/dsh" <<'SH'
-#!/usr/bin/env bash
-printf '99.2.0\n'
-SH
-  chmod +x "$1/dsh-tui" "$1/dsh"
-}
-
-# The spawn admits a screen only while this launch's own dsh-tui launcher is
-# alive: a process shaped like `node .../dsh-tui --patch <launch patch>`. The
-# fake is the real Python interpreter reached through a symlink named `node`,
-# running a script named `dsh-tui` that sleeps, so ps shows that exact argv.
-FAKE_DSH_DIR=$TMP_ROOT/fake-dsh
-FAKE_DSH_PIDS=$TMP_ROOT/fake-dsh.pids
-mkdir -p "$FAKE_DSH_DIR"
-ln -s "$(python3 -c 'import os, sys; print(os.path.realpath(sys.executable))')" "$FAKE_DSH_DIR/node"
-printf 'import sys, time\ntime.sleep(float(sys.argv[-1]))\n' > "$FAKE_DSH_DIR/dsh-tui"
-: > "$FAKE_DSH_PIDS"
-export FAKE_DSH_DIR FAKE_DSH_PIDS
-start_fake_dsh() {  # <launch-patch>
-  "$FAKE_DSH_DIR/node" "$FAKE_DSH_DIR/dsh-tui" --patch "$1" 60 >/dev/null 2>&1 &
-  printf '%s\n' "$!" >> "$FAKE_DSH_PIDS"
-}
-stop_fake_dsh() {
-  local pid
-  while IFS= read -r pid; do
-    [ -n "$pid" ] && kill -CONT "$pid" 2>/dev/null && kill "$pid" 2>/dev/null
-  done < "$FAKE_DSH_PIDS"
-  : > "$FAKE_DSH_PIDS"
-}
-trap 'stop_fake_dsh; fm_test_cleanup' EXIT
-
-# A session-log writer standing in for the TUI: once the launch command has been
-# sent it records the opening turn in the bound launch store, which is the
-# start proof the spawn waits for, and starts the fake launcher for that
-# launch's patch unless FM_FAKE_DSH_DEAD is set.
-cat > "$TMP_ROOT/dsh-session-writer.py" <<'PY'
-import json
-import os
-import sys
-import time
-import uuid
-from pathlib import Path
-
-state, task, launch = sys.argv[1:]
-binding = Path(state) / f"{task}.dsh-session"
-deadline = time.time() + 120
-while time.time() < deadline:
-    if binding.exists() and os.path.exists(launch) and os.path.getsize(launch) > 0:
-        break
-    time.sleep(0.02)
-else:
-    sys.exit(1)
-bound = json.loads(binding.read_text())
-# FM_FAKE_DSH_MODE shapes that process: live (default); dead (none);
-# impostor (a non-dsh process carrying the patch); other-patch (a dsh launcher
-# for another launch); stopped (this launch's launcher, parked by SIGSTOP).
-mode = os.environ.get("FM_FAKE_DSH_MODE", "live")
-if mode != "dead":
-    import signal, subprocess
-    fake = Path(os.environ["FAKE_DSH_DIR"])
-    patch = str(Path(bound["root"]) / "launch.yml")
-    argv = {"impostor": [sys.executable, str(fake / "dsh-tui"), "--patch", patch, "60"],
-            "other-patch": [str(fake / "node"), str(fake / "dsh-tui"), "--patch", patch + ".other", "60"]
-            }.get(mode, [str(fake / "node"), str(fake / "dsh-tui"), "--patch", patch, "60"])
-    child = subprocess.Popen(argv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-    if mode == "stopped":
-        os.kill(child.pid, signal.SIGSTOP)
-    with open(os.environ["FAKE_DSH_PIDS"], "a") as pids:
-        pids.write(f"{child.pid}\n")
-store = Path(bound["root"]) / "dsh" / "sessions" / "workspace" / "session"
-store.mkdir(parents=True, exist_ok=True)
-header = {"type": "session", "version": 4, "id": str(uuid.uuid4()), "cwd": bound["cwd"], "delegationDepth": 0}
-# FM_FAKE_DSH_EVENTS names a file of recorded turn events to replay instead.
-events = Path(os.environ["FM_FAKE_DSH_EVENTS"]).read_text() if os.environ.get("FM_FAKE_DSH_EVENTS") \
-    else json.dumps({"type": "turn/start", "seq": 1}) + "\n" + json.dumps({"type": "assistant/message", "seq": 2}) + "\n"
-log = store / "session.v4.jsonl"
-log.write_text(json.dumps(header) + "\n" + events)
-# FM_FAKE_DSH_LATER is appended only once the spawn has provably polled the
-# earlier events: FM_FAKE_DSH_SYNC_LOG gains a line each time the spawn's start
-# loop sleeps between polls, and two new lines after the write mean at least one
-# poll began after it. The marker <launch>.observed-busy records that.
-if os.environ.get("FM_FAKE_DSH_LATER"):
-    sync = Path(os.environ["FM_FAKE_DSH_SYNC_LOG"])
-    def polls():
-        return len(sync.read_text().splitlines()) if sync.exists() else 0
-    first = polls()
-    while time.time() < deadline and polls() < first + 2:
-        time.sleep(0.01)
-    if polls() >= first + 2:
-        Path(launch + ".observed-busy").write_text(f"{first} {polls()}\n")
-        with log.open("a") as stream:
-            stream.write(Path(os.environ["FM_FAKE_DSH_LATER"]).read_text())
-PY
-
-make_dsh_case() {  # <name> <id> [crew-harness]
-  local name=$1 id=$2 crew=${3-omp}
-  CASE_DIR="$TMP_ROOT/$name"
-  HOME_DIR="$CASE_DIR/home"
-  PROJ_DIR="$CASE_DIR/project"
-  WT_DIR="$CASE_DIR/wt"
-  LAUNCH_LOG="$CASE_DIR/launch.log"
-  FAKEBIN_DIR=$(make_spawn_fakebin "$CASE_DIR/fake" claude omp)
-  make_fake_dsh "$FAKEBIN_DIR"
-  fm_test_spawn_home "$HOME_DIR" "$crew"
-  fm_git_worktree "$PROJ_DIR" "$WT_DIR" "wt-$name"
-  fm_test_spawn_brief "$HOME_DIR" "$id"
-  : > "$LAUNCH_LOG"
-  printf '%s\n' '  ╭──────────────────────────────╮' '  ⌸ ❯                          ⛶' '  ╰──────────────────────────────╯' > "$CASE_DIR/screen"
-  # The installed profile prepare reads, and the credentials it copies.
-  local installed="$HOME_DIR/user-home/.dsh"
-  mkdir -p "$installed/profiles/dsh-tui/node_modules/@deepseek-harness-tui/dsh-tui"
-  printf '{}\n' > "$installed/profiles/dsh-tui/package.json"
-  printf '{"version":"99.1.0"}\n' > "$installed/profiles/dsh-tui/node_modules/@deepseek-harness-tui/dsh-tui/package.json"
-  printf 'secret\n' > "$installed/.credentials.yaml"
-  mkdir -p "$HOME_DIR/user-home/.config/gh"
-  printf 'github.com:\n    user: fixture-operator\n' > "$HOME_DIR/user-home/.config/gh/hosts.yml"
-}
-
-# Spawn on the current case with the session writer running; echoes the output.
-run_dsh_spawn() {  # <id> <spawn-args...>
-  local id=$1 writer status out
-  shift
-  python3 "$TMP_ROOT/dsh-session-writer.py" "$HOME_DIR/state" "$id" "$LAUNCH_LOG" &
-  writer=$!
-  out=$(DSH_HOME='' FM_DSH_SOURCE_HOME='' FM_BACKEND=tmux FM_DSH_START_POLL_INTERVAL=${FM_DSH_START_POLL_INTERVAL:-0.05} FM_FAKE_LAUNCH_LOG="$LAUNCH_LOG" FM_FAKE_CAPTURE_FILE="${FM_FAKE_CAPTURE_FILE:-$CASE_DIR/screen}" \
-    fm_test_run_spawn "$HOME_DIR" "$WT_DIR" "${DSH_EXTRA_BIN:+$DSH_EXTRA_BIN:}$FAKEBIN_DIR" "$id" "$PROJ_DIR" "$@")
-  status=$?
-  kill "$writer" 2>/dev/null
-  wait "$writer" 2>/dev/null
-  stop_fake_dsh
-  printf '%s' "$out"
-  return "$status"
-}
+# shellcheck source=tests/fm-dsh-spawn-helpers.sh
+. "$(dirname "${BASH_SOURCE[0]}")/fm-dsh-spawn-helpers.sh"
 
 test_deepseek_model_without_a_harness_routes_to_dsh() {
   local id out status kind
@@ -676,8 +521,12 @@ $foreign="*|"$foreign="*) fail "the launch must clear the inherited $foreign" ;;
   assert_contains "$(cat "$log.args")" "brief for $id" "the brief must reach dsh-tui as the opening prompt"
   assert_equals "$KNOWN_EMAIL" "$(cat "$log.author")" \
     "a commit under the private HOME must keep the operator's configured git author"
-  assert_contains "$(cat "$log.hooks")" "$id.git-hooks" \
-    "the GIT_CONFIG core.hooksPath guard must survive beside the operator's global git config"
+  # A dsh launch cannot use a numbered entry (dsh's scrub drops the key names), so the task hooks reach it as
+  # config hook rows: the operator's own core.hooksPath stays in force and the task hooks run beside it.
+  assert_contains "$(cat "$log.hooklist")" "fm-scan-commit" \
+    "the task Git hooks must survive, as config hook rows, beside the operator's global git config"
+  assert_not_contains "$(cat "$log.hooks")" "$id.git-hooks" \
+    "a dsh launch must not carry a numbered core.hooksPath entry that dsh's scrub would orphan"
   assert_equals "" "$(sed -n 's/^GIT_CONFIG_GLOBAL=//p' "$log")" \
     "with none exported the launch must not name a global git config file, which would hide the XDG one"
   assert_equals "$real_home/.no-mistakes" "$(sed -n 's/^NM_HOME=//p' "$log")" \
@@ -691,6 +540,118 @@ $foreign="*|"$foreign="*) fail "the launch must clear the inherited $foreign" ;;
   run_recorded_launch "$log" NM_HOME= || fail "the launch with an empty NM_HOME failed"
   assert_equals "$real_home/.no-mistakes" "$(sed -n 's/^NM_HOME=//p' "$log")" "an empty NM_HOME must select the operator's default home"
   pass "fm-spawn: the dsh launch clears foreign markers, selects full access, and keeps the operator's git config and no-mistakes home under a private HOME"
+}
+
+# dsh's own subprocess scrub removes every environment name that matches KEY, PASSWORD, SECRET or TOKEN
+# (@deepseek-ai/dsh-subprocess, SENSITIVE_ENV_PATTERN), so a numbered GIT_CONFIG_KEY_n never reaches a dsh tool
+# while GIT_CONFIG_COUNT and GIT_CONFIG_VALUE_n do, and every git call there fails ("missing config key").
+# The recorder applies that scrub to the launched environment; the shared check (tests/git-config-env-helpers.sh,
+# git_config_env_problems) must then find the environment consistent for a dsh worker and a dsh scout, on the
+# DeepSeek model the fleet runs, with and without a numbered entry already in the pane.
+test_dsh_launch_survives_the_dsh_credential_scrub() {
+  local kind id log values probe
+  for kind in scout ship scout-allowlist; do
+    id="dsh-scrub-$kind"
+    make_dsh_case "scrub-$kind" "$id"
+    if [ "$kind" = scout-allowlist ]; then
+      # The allowlist route: /bin/sh -c with exactly the listed names; the carrier still runs inside it.
+      printf '%s\n' DEEPSEEK_API_KEY GIT_CONFIG_GLOBAL GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 > "$HOME_DIR/config/launch-env-allowlist"
+    fi
+    if [ "$kind" != ship ]; then
+      out=$(run_dsh_spawn "$id" --model "$DSH_MODEL" --scout) || fail "dsh scout spawn failed: $out"
+    else
+      out=$(run_dsh_spawn "$id" --model "$DSH_MODEL" --mode local-only --yolo off) || fail "dsh ship spawn failed: $out"
+    fi
+    probe="$CASE_DIR/probe-repo"
+    for variant in plain pane-entry; do
+      log="$CASE_DIR/dsh-$variant.log"
+      if [ "$variant" = plain ]; then
+        run_recorded_launch "$log" DEEPSEEK_API_KEY=fake-deepseek-sentinel || fail "$kind: the recorded dsh launch failed"
+      elif [ "$kind" = scout-allowlist ]; then
+        run_recorded_launch "$log" DEEPSEEK_API_KEY=fake-deepseek-sentinel \
+          GIT_CONFIG_PARAMETERS="'http.sslVerify'='true'" \
+          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.sslVerify GIT_CONFIG_VALUE_0=false || fail "$kind: the recorded dsh allowlist precedence launch failed"
+      else
+        run_recorded_launch "$log" DEEPSEEK_API_KEY=fake-deepseek-sentinel \
+          GIT_CONFIG_COUNT=3 GIT_CONFIG_KEY_0=fetch.prune GIT_CONFIG_VALUE_0=false \
+          GIT_CONFIG_KEY_1=probe.quote GIT_CONFIG_VALUE_1="it's a \"test\" \\ \$HOME" \
+          GIT_CONFIG_KEY_2=probe.tail GIT_CONFIG_VALUE_2=$'ends with a newline\n' || fail "$kind: the recorded dsh launch with pane entries failed"
+      fi
+      assert_git_config_env "$log.env0.scrubbed" "$probe" "dsh $kind ($variant), after dsh's scrub"
+      assert_git_config_env "$log.env0" "$probe" "dsh $kind ($variant), as launched"
+      values=$(git_config_entries "$log.env0.scrubbed" maintenance.pack-refs.enabled)
+      assert_equals false "$values" "dsh $kind ($variant): the scrubbed environment does not hold exactly one maintenance.pack-refs.enabled=false"
+      python3 -I -c 'import sys; sys.exit(0 if b"GIT_CONFIG_PARAMETERS=" in open(sys.argv[1], "rb").read() and b"hook.fm-scan-commit.event" in open(sys.argv[1], "rb").read() else 1)' "$log.env0.scrubbed" \
+        || fail "dsh $kind ($variant): the task Git hook rows did not survive dsh's scrub"
+      if [ "$variant" = pane-entry ] && [ "$kind" = scout-allowlist ]; then
+        assert_equals "'true'" "$(git_config_value_in_env "$log.env0.scrubbed" "$probe" http.sslVerify)" \
+          "dsh allowlist: converting numbered entries reversed GIT_CONFIG_PARAMETERS precedence over GIT_CONFIG_KEY_0"
+      elif [ "$variant" = pane-entry ]; then
+        assert_equals "'it\\'s a \"test\" \\\\ \$HOME'" "$(git_config_value_in_env "$log.env0.scrubbed" "$probe" probe.quote)" \
+          "dsh $kind: a pane entry with quotes, spaces and a backslash was altered on its way into a parameter row"
+        assert_equals "'ends with a newline\\n'" "$(git_config_value_in_env "$log.env0.scrubbed" "$probe" probe.tail)" \
+          "dsh $kind: a pane entry ending in a newline lost its newline"
+        assert_equals false "$(git_config_entries "$log.env0.scrubbed" fetch.prune)" \
+          "dsh $kind: the pane's numbered fetch.prune entry was lost instead of carried through the scrub"
+      fi
+    done
+  done
+  pass "a dsh worker and a dsh scout keep a consistent git config environment through dsh's credential scrub, carrying the maintenance key, the task hooks and a pane entry as parameter rows"
+}
+
+# A raw launch is named by the basename of its executable: a raw dsh-tui command must get the numbered-entry-free
+# carrier, because dsh's scrub orphans a numbered entry wherever dsh is launched from.
+test_a_raw_dsh_launch_carries_no_numbered_entry() {
+  local id=dsh-raw out launch log
+  make_dsh_case raw "$id"
+  out=$(run_dsh_spawn "$id" "dsh-tui --version" --scout 2>&1) || { printf 'note: %s\n' "$out"; }
+  launch=$(cat "$LAUNCH_LOG" 2>/dev/null)
+  [ -n "$launch" ] || fail "the raw dsh spawn staged no launch text: $out"
+  assert_contains "$launch" "'hook.fm-scan-commit.event'" "a raw dsh launch did not carry the task hook rows"
+  log="$CASE_DIR/dsh-raw.log"
+  run_recorded_launch "$log" PATH="$FAKEBIN_DIR:/usr/bin:/bin" GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=fetch.prune GIT_CONFIG_VALUE_0=false || fail "the recorded raw launch failed"
+  assert_git_config_env "$log.env0.scrubbed" "$CASE_DIR/probe-repo" "raw dsh launch, after dsh's scrub"
+  assert_equals false "$(git_config_entries "$log.env0.scrubbed" maintenance.pack-refs.enabled)" "the raw launch's scrubbed environment does not hold exactly one maintenance key"
+  assert_equals false "$(git_config_entries "$log.env0.scrubbed" fetch.prune)" "the raw launch lost the pane's numbered entry instead of carrying it"
+  pass "a raw dsh-tui launch carries the hook rows and the maintenance key as parameter rows, with no numbered entry"
+}
+
+# The same fact flipped: a raw launch of another program whose path or argument merely contains dsh keeps its
+# normal numbered carrier.
+test_a_raw_launch_naming_dsh_only_in_an_argument_keeps_its_carrier() {
+  local id=dsh-raw-arg out log
+  make_dsh_case raw-arg "$id"
+  cp "$FAKEBIN_DIR/dsh-tui" "$FAKEBIN_DIR/codex"
+  out=$(run_dsh_spawn "$id" "codex --cd /work/dsh" --scout 2>&1) || { printf 'note: %s\n' "$out"; }
+  [ -s "$LAUNCH_LOG" ] || fail "the raw codex spawn staged no launch text: $out"
+  log="$CASE_DIR/dsh-raw-arg.log"
+  run_recorded_launch "$log" PATH="$FAKEBIN_DIR:/usr/bin:/bin" || fail "the recorded raw codex launch failed"
+  assert_git_config_env "$log.env0" "$CASE_DIR/probe-repo" "raw codex launch naming /work/dsh"
+  assert_equals false "$(git_config_entries "$log.env0" maintenance.pack-refs.enabled)" "a raw codex launch naming /work/dsh does not hold exactly one maintenance key"
+  grep -qa 'GIT_CONFIG_KEY_[0-9]*=maintenance.pack-refs.enabled' "$log.env0" \
+    || fail "a raw codex launch naming /work/dsh did not carry the maintenance key as a numbered entry"
+  grep -qa 'GIT_CONFIG_KEY_[0-9]*=core.hooksPath' "$log.env0" \
+    || fail "a raw codex launch naming /work/dsh did not keep its legacy numbered core.hooksPath carrier"
+  pass "a raw codex launch whose argument merely contains dsh keeps its numbered carrier"
+}
+
+# The scrub emulation above is only as good as its copy of dsh's rule: when the installed dsh package is
+# present, call its own exported function on a launch-shaped environment and compare the surviving names.
+test_scrub_emulation_matches_the_installed_dsh() {
+  local pkg node out expect
+  node=$(command -v node) || { printf 'pending: node is not installed, so the scrub emulation is not anchored to dsh itself\n'; return; }
+  for pkg in /opt/homebrew/lib/node_modules/@deepseek-ai/dsh/node_modules/@deepseek-ai/dsh-subprocess "$HOME"/.dsh/node_modules/@deepseek-ai/dsh-subprocess; do
+    [ -f "$pkg/lib/index.js" ] && break
+    pkg=
+  done
+  [ -n "$pkg" ] || { printf 'pending: the dsh package is not installed here, so the scrub emulation is not anchored to dsh itself\n'; return; }
+  out=$(GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/x GIT_CONFIG_KEY_1=maintenance.pack-refs.enabled GIT_CONFIG_VALUE_1=false \
+    GIT_CONFIG_PARAMETERS="'a.b'='c'" FM_GIT_HOOK_ROWS=x DSH_PROBE=1 SOME_TOKEN=t \
+    "$node" --input-type=module -e "import {scrubbedParentEnv} from '$pkg/lib/index.js'; console.log(Object.keys(scrubbedParentEnv()).filter(k=>/^(GIT_CONFIG_(COUNT|KEY_|VALUE_|PARAMETERS)|FM_GIT_HOOK_ROWS|DSH_PROBE|SOME_TOKEN)/.test(k)).sort().join(' '))") \
+    || fail "the installed dsh package could not be called"
+  expect="FM_GIT_HOOK_ROWS GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS GIT_CONFIG_VALUE_0 GIT_CONFIG_VALUE_1"
+  assert_equals "$expect" "$out" "dsh's own scrub no longer treats GIT_CONFIG_* names as this suite's emulation does"
+  pass "dsh's installed scrub drops GIT_CONFIG_KEY_n and keeps GIT_CONFIG_COUNT, GIT_CONFIG_VALUE_n and GIT_CONFIG_PARAMETERS, as the emulation does"
 }
 
 # An operator who keeps git identity only in the XDG git config has no
@@ -1260,6 +1221,10 @@ test_deepseek_spelling_without_a_harness_routes_to_dsh
 test_retired_deepseek_spelling_refuses_before_launch
 test_explicit_harness_is_not_rerouted
 test_launch_environment
+test_dsh_launch_survives_the_dsh_credential_scrub
+test_a_raw_dsh_launch_carries_no_numbered_entry
+test_a_raw_launch_naming_dsh_only_in_an_argument_keeps_its_carrier
+test_scrub_emulation_matches_the_installed_dsh
 test_launch_reads_xdg_only_git_config
 test_mirrored_dsh_primary_carries_its_bound_model
 test_secondmate_launch_carries_brief_and_operator_home

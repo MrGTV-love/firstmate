@@ -215,8 +215,58 @@ def test_measured_reservations_fallback_priority_and_descriptors() -> None:
     assert res_chain.stderr.count("pipeline-start admitted:") == 1, res_chain.stderr
 
 
+def test_pending_coverage_and_demand_read_one_run_census() -> None:
+    import fcntl
+
+    folder, fx, env = make_case("pending-one-census", cores=3)
+    now_int = int(time.time())
+    other = launch(["sleep", "300"], env, folder / "other-start")
+    record = folder / "pool" / "pending-other-start.lock"
+    record.write_text(
+        json.dumps(
+            {
+                "holder": other.pid,
+                "args": ["axi", "run", "--intent", "x"],
+                "shell": False,
+                "before": [],
+                "created_ns": time.time_ns(),
+                "binding": {"repo": "repo", "branch": "fm/x", "head": None},
+                "priority": "other",
+            }
+        ),
+        encoding="utf-8",
+    )
+    held = os.open(record, os.O_RDWR)
+    fcntl.flock(held, fcntl.LOCK_EX)
+    ended = {"runs": [], "open_steps": {}, "invocations": [], "repos": {}, "calibration_peaks": []}
+    covering = dict(
+        ended,
+        runs=[{"id": "x", "repo_id": "repo", "branch": "fm/x", "status": "running", "counted": True, "created_at": now_int - 500}],
+        open_steps={"x": {"step_name": "test", "status": "running"}},
+    )
+    reasons = folder / "wait-reasons"
+
+    def _apply(d: dict[str, object]) -> None:
+        d["run_state_sequence"] = [covering, covering, ended]
+        d["sleep_reasons_file"] = str(reasons)
+
+    update_fixture(fx, _apply)
+    marker = folder / "raced.ran"
+    child = launch(cli + ["pipeline-start", "--", "touch", str(marker)], env, folder / "raced", cwd=folder)
+    wait_for(
+        lambda: reasons.is_file() and len(reasons.read_text(encoding="utf-8").splitlines()) >= 3,
+        "three waiting rounds across the run's end",
+        child=child,
+    )
+    assert child.poll() is None and not marker.exists(), reasons.read_text(encoding="utf-8")
+    os.close(held)
+    finish(child, 0)
+    assert marker.exists()
+
+
 try:
     test_mem_guard_priority_and_disk_floor()
+    test_pending_coverage_and_demand_read_one_run_census()
     test_unreadable_source_refusal_and_pause_only_backstop()
     test_measured_reservations_fallback_priority_and_descriptors()
     print(json.dumps({"result": "pass", "artifacts": str(root)}), flush=True)

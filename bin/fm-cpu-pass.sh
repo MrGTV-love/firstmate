@@ -40,7 +40,6 @@ if ! command -v python3 >/dev/null 2>&1 && [ "${1:-}" = run ]; then
       --label=*) ;;
       --log-fd=*) log_fd=${1#--log-fd=} ;;
       --wait-file=*) wait_file=${1#--wait-file=} ;;
-      --dynamic|--Dynamic) ;;
       --*) exit 125 ;;
       *) break ;;
     esac

@@ -192,6 +192,7 @@ The hook handles the session lock as follows:
 - A live owner the session does not own, an absent lock, or a malformed lock keeps the competing hook inert.
 
 Whether the session owns that lock is the shared `fm_session_lock_owned_by_self` verdict in `bin/fm-session-lock-lib.sh`.
+The Claude hooks reach that verdict through `fm_claude_fast_owned_by_self` in `bin/fm-claude-fast-lock-lib.sh`, whose header owns its fast ancestry read and its fallback to the shared library.
 That verdict accepts either of two cases:
 
 - A recorded pid inside the current harness ancestry.
