@@ -26,8 +26,10 @@ This document records the deterministic mechanism, structured surfaces, compatib
 A decision is not a separate thing in this system.
 It is an ordinary backlog task held for the captain, and the task id is the identity every surface and channel uses.
 `bin/fm-captain-hold.sh` is the only lifecycle command layered on that primitive.
+It executes [`bin/fm_hold_ledger.py`](../bin/fm_hold_ledger.py), which keeps the typed record of every call (hold fields, resolutions, reconcile notes, and retained deliverables) in the home's `data/hold-ledger.json`; the script's `--help` owns the storage, lock, and exit-status contract.
+The task body is a one-way summary projected from that record; only the one-way hydrator for holds made before the ledger existed reads hold fields from a body.
 The command addresses the active home's configured data directory.
-As a result, the existing backlog remains the only durable work database, and a secondmate-owned captain call stays in the secondmate home.
+As a result, the backlog remains the only durable work database, the ledger sits beside it, and a secondmate-owned captain call stays in the secondmate home.
 It never reads report bodies, review artifacts, terminal output, or chat.
 
 ### Subcommands at a glance
@@ -55,13 +57,13 @@ The `hold` subcommand is the mandatory captain-hold creation path.
 It works in this order:
 
 1. It validates the new-hold boundary and if-no action before changing an existing task or creating one when nothing exists to hold; unresolved re-holds retain their recorded fields without requiring new ones.
-2. It records the task's UTC hold-set timestamp as the leading line of the task body, with the supplied boundary and JSON-string-valued if-no action in the header.
-3. When `--origin` is supplied, it records the origin on the task, replacing any previous association.
-4. It invokes the underlying tasks-axi hold operation.
-5. It verifies the hold and timestamp.
+2. It writes the ledger entry carrying the task's UTC hold-set timestamp, the supplied boundary, and the if-no action.
+3. When `--origin` is supplied, the same entry records the origin, replacing any previous association.
+4. It invokes the underlying tasks-axi hold operation with the projected summary body.
+5. If that operation fails, it restores the previous ledger entry, or removes the entry of a new hold.
 
-Publishing the stamp first ensures a snapshot cannot observe a newly captain-held task without the timestamp that defines its age.
-The exact recommendation is a separate JSON-string-valued header field, not a guess from the four-part card's human-readable recommendation and reasons.
+Writing the ledger entry first ensures a snapshot cannot observe a newly captain-held task without the timestamp that defines its age.
+The exact recommendation is a separate ledger field, not a guess from the four-part card's human-readable recommendation and reasons.
 The tool accepts a hold without `--recommendation`, but every filer whose card carries a `Recommendation:` is expected to supply it.
 Its value is the exact answer value that choosing the recommended option sends: the typed words for a typed answer, or for a keyed or Slack answer the option's answer value, never its number and never its display label.
 On a Slack card the answer value is the text in parentheses after the label, so `1. Approve the charge (approve)` gives `approve`: a tap or a typed `1` is converted to `approve` before intake.
@@ -74,10 +76,10 @@ Repeat and edge cases:
 - Re-holding released work starts a new timestamped lifecycle.
 - A closed task is refused rather than reopened.
 - `--until` stores the captain's own deferral date through tasks-axi's date gate.
-- Before the backend hold runs, `--origin` records the origin the call is held for on its own `Captain hold origin:` body line, which `complete` and `verify` check using backend identities rather than alias spellings.
+- Before the backend hold runs, `--origin` records the origin the call is held for in the ledger entry, which `complete` and `verify` check using backend identities rather than alias spellings.
   If that write fails, the backend hold is not attempted.
 - The reason may contain parentheses, semicolons, quotes, and line breaks.
-  [`bin/fm_hold_ledger.py`](../bin/fm_hold_ledger.py) stores the full verbatim hold record in `data/hold-ledger.json` and projects a sanitized single-line summary to tasks-axi; [`bin/fm-tasks-axi.sh --help`](../bin/fm-tasks-axi.sh) owns the public read commands and output contract.
+  The ledger stores the reason verbatim and projects a sanitized single-line summary to tasks-axi; [`bin/fm-tasks-axi.sh --help`](../bin/fm-tasks-axi.sh) owns the public read commands and output contract.
 
 ### Answering a call (`answer`)
 
@@ -91,20 +93,19 @@ The `answer` subcommand records the captain's exact words and resolves the call 
 It requires a non-empty captain decision file of at most 8192 bytes.
 It then works in this order:
 
-1. It durably writes a resolution block carrying the decision digest, a `Resolution mode:`, the UTC `Resolved at:` time, and, for a captain answer, an `Answered by:` value the script derives from the recorded source (`bin/fm-answered-by-lib.sh` owns the values, and [the fleet ledger](fleet-ledger.md) lists them).
-2. It retains the leading hold-set stamp until the selected `tasks-axi done` or `tasks-axi unhold` transition succeeds.
-3. It then restores the successful record's resolution-first body ordering.
-   The previous body remains preserved below the block and archived through tasks-axi `--archive-body`.
-4. It appends any delay record planned in that resolution header to the owning home's error log before publishing resolution; an exact answer replay can finish an interrupted append without creating a second record.
+1. It durably writes a resolution record to the ledger entry, carrying the decision digest, the resolution mode, the UTC resolution time, the hold-set stamp it resolves, and the role of the home that ran the command (`bin/fm-answered-by-lib.sh` owns the role values).
+2. It keeps the entry's hold-set stamp, and runs the selected `tasks-axi done` or `tasks-axi unhold` transition with the projected summary body.
+   The summary lists the hold fields, the reason, and each resolution's mode, time, and text; the previous body is archived through tasks-axi `--archive-body`.
+3. It appends any delay record planned in that resolution to the owning home's error log before publishing resolution; an exact answer replay can finish an interrupted append without creating a second record.
 
 If the close is interrupted, the still-held task therefore keeps its original age basis.
-A matching retry also completes any resolution-first normalization left unfinished after the close itself succeeded.
+A matching retry finishes the interrupted close from the resolution the ledger already holds.
 
 ### Answer retries and tasks closed elsewhere
 
 [`bin/fm-captain-hold.sh --help`](../bin/fm-captain-hold.sh) owns direct-answer retry compatibility; [answer-time resolution](#answer-time-resolution) explains automatic recovery.
 
-On a task closed outside the script, `answer` records the missing block only when the captain-hold annotations tasks-axi preserves through a close prove the captain owned it.
+On a task closed outside the script, `answer` records the missing resolution only when the captain-hold annotations tasks-axi preserves through a close prove the captain owned it.
 It also verifies the task stays closed.
 
 A hold whose `--until` date has passed keeps those annotations while tasks-axi reports it no longer held.
@@ -135,6 +136,8 @@ Before recording completion, `complete` verifies every listed task against tasks
 On the markdown backend, a closed call that backlog retention moved to the done archive named by the home's `.tasks.toml` (beside the backlog when it names none) still resolves, but only when the newest resolution record in its archived body is the captain's recorded answer: the full record the answer path writes, with a non-empty `Captain decision:` text, which may follow blank lines.
 A record written by the retired `fm-decision-hold.sh` counts too when it carries its full genuine shape: the decision digest, a non-empty `Routed identities:` line, an optional `Resolution mode:` of answered, repaired, routed, or declined (the oldest records have none), and a non-empty `Captain decision:` text.
 A call closed only by `reconcile close` evidence, or a body that merely quotes the record markers, is refused, and the operator resolves that case by hand.
+The archive lookup reads only those body-recorded shapes, which predate the ledger.
+A call that has a ledger entry is checked against its live backlog row instead, so the gate refuses it once retention archives that row.
 When the home's `.tasks.toml` names no archive but `~/.tasks-axi/config.toml` does, that path is not read and the gate refuses rather than falling back to the default archive file.
 The archive setting is parsed by python3's `tomllib`, and the gate accepts only the plain `[markdown]` or `[ markdown ]` header with a plain quoted `archive` value.
 A file that does not parse, a value that is not one non-empty string, an escape, a triple quote, an inline table, a quoted table name, or a dotted key (which tasks-axi does not read) is refused the same way.
@@ -181,7 +184,7 @@ The finished-session sweep's stricter admission is owned by [`bin/fm-idle-sessio
 On 0 only the close changes.
 After cleanup, and still under the task's own lock, teardown does three things:
 
-- It records one `Deliverable of the finished work: ...` line at the end of the task body.
+- It records the deliverable in the ledger entry and as one `Deliverable of the finished work: ...` line at the end of the task body.
   A later explicit reopen or new dispatch retires the line; [`configuration.md`](configuration.md#completion-and-discard) owns that rule.
 - It copies a supported pull request or canonical `data/<id>/report.md` into the row's structured artifact fields.
   A Gerrit change URL is not a pull request tasks-axi accepts, so it appears only in the deliverable line.
@@ -223,7 +226,7 @@ Only `answer` with the captain's words or evidence-backed `reconcile close` reso
 ## A hold can freeze a project
 
 A captain who stops a whole project, not one task, files one hold that declares the project, so no automatic cleanup touches that project's finished work until the captain answers.
-The scope is declared, never inferred: it is a `Captain hold freezes project: <project>` line in the hold's header block, the lines under the hold-set stamp up to the first blank line.
+The scope is declared, never inferred: it is the frozen project recorded in the hold's ledger entry, which the task body shows as a `Freezes project: <project>` line.
 The hold's repo and the task-name prefix are never read.
 
 Declare it on a hold that is already open:
@@ -233,11 +236,11 @@ bin/fm-captain-hold.sh freeze <hold-task-id> --project <project>
 ```
 
 A second `freeze` replaces the project.
-Rewriting the hold's origin keeps the line.
+Rewriting the hold's origin keeps the declaration.
 An open hold is any captain-kind row that is not done, as `open` reads it.
-A freeze therefore outlives the hold's `--until` revisit date: a revisit date is not a release, `freeze` accepts that still-open call, and re-holding it keeps the line.
+A freeze therefore outlives the hold's `--until` revisit date: a revisit date is not a release, `freeze` accepts that still-open call, and re-holding it keeps the declaration.
 The lapse of `--until` for ordinary holds is unchanged.
-A resolution record (`answer`, `withdraw`, or `reconcile close`) moves the old header under it, so re-holding released work starts a new lifecycle with no freeze.
+Every resolution (`answer`, `answer --release`, `withdraw`, or `reconcile close`) ends the freeze, so re-holding released work starts a new lifecycle with no freeze.
 
 The read-only `frozen <task-id>` subcommand is the one owner of the question "is this task frozen by an open captain hold".
 It compares the project named by the task's `project=` metadata with the declaration on every open captain hold in this home's own backlog and, in a local secondmate home, in the backlog of every local home above it.
@@ -286,7 +289,7 @@ Replay classification, parent publication, and reconcile-request retirement shar
 A released-row snapshot invalidated by a concurrent hold is skipped without resolving that hold or retiring its reconcile request.
 
 `--source` is provenance text recorded in the durable decision, never a behavior switch, and the command carries no per-channel branch.
-It only labels the record's `Answered by:` line, from two exact prefixes that `bin/fm-answered-by-lib.sh` owns; the label changes nothing else.
+It only labels the [fleet ledger](fleet-ledger.md)'s `answered_by` value, from two exact prefixes that `bin/fm-answered-by-lib.sh` owns; the label changes nothing else.
 
 ### Source bindings
 
@@ -337,12 +340,12 @@ A decision Main owns goes to the parent as a keyed `needs-decision` status line,
 
 ### Owner recorded at filing
 
-`hold` writes the owner on a `Decision owner:` line directly beneath the hold-set stamp, inside the hold's header block (the lines under the stamp, up to the first blank line), and every later header write keeps it there beside the origin and freeze lines.
+`hold` writes the owner in the hold's ledger entry, beside the origin and the frozen project, and the task body shows it as a `Decision owner:` line.
 The owner is a fact written at filing and is never inferred from the reason text.
 A main home needs no `--owner`, because no parent exists and the owner is the captain.
 A secondmate home must pass `--owner captain`, so a mate cannot file a call without saying it needs the captain's own words.
 Any other owner is refused, in either home, with a message that names the routing to Main.
-A hold filed before owners were recorded has no line.
+A hold filed before owners were recorded has no owner on record.
 It reads as the captain's in a main home and as `unrecorded` in a secondmate home.
 
 ### Withdrawing a call that a captain ruling made moot
@@ -351,13 +354,13 @@ It reads as the captain's in a main home and as `unrecorded` in a secondmate hom
 It never writes the captain's words and never completes unfinished work.
 It lifts the hold so an unfinished ship or scout work item resumes queued and unheld.
 Like `answer` without `--release`, it closes a row that no worker owns when the row is question-shaped (a `captain`-kind row) or is finished work that teardown retained with its deliverable, so neither a moot question nor finished work returns as dispatchable work.
-It writes a `Resolution mode: withdrawn` record that names the ruling, the owner the hold was filed with, and the home role it ran from (derived, never typed).
-It also records the evidence file and the line `Not a captain answer.`, and it publishes a `resolved` line saying the call was withdrawn.
-The record carries a `Withdrawal evidence:` label instead of `Captain decision:`, so every reader that recognizes a captain answer skips it.
+It writes a resolution record of mode `withdrawn` that names the ruling, the owner the hold was filed with, and the home role it ran from (derived, never typed).
+It also records the evidence file's text, and it publishes a `resolved` line saying the call was withdrawn and is not a captain answer.
+The record's mode is `withdrawn`, never an answer mode, so every reader that recognizes a captain answer skips it.
 Bearings and the divergence guard read only open captain-kind holds, so a withdrawn call leaves both.
 
 `withdraw` reads an open hold from its kind, never from tasks-axi's `held` bit, so a dated hold whose date has passed is still released by it.
-The investigation completion gate (`complete` and `verify`) accepts a newest `withdrawn` record, live or archived, as a durable state, because it is attributed and marked `Not a captain answer.`.
+The investigation completion gate (`complete` and `verify`) accepts a newest `withdrawn` record, live or archived, as a durable state, because it is attributed and its mode marks it as not a captain answer.
 `complete` lists an archived one under its own label, never as an answered call.
 An archived withdrawal is never a ruling for `withdraw`.
 A retried `withdraw` whose record is already written for the current hold finishes the release without writing a second record.
@@ -366,11 +369,11 @@ The retry keeps that record's evidence and ruling, even when it passes edited ev
 The one eligibility fact is `--ruling <id>`, a closed captain call in this home, live or archived, whose newest record carries the captain's recorded words.
 An evidence-only close, a release, and another withdrawal are not rulings.
 The ruling must also name the withdrawn task id in its title, its hold reason (its question), or the text of its recorded captain answer.
-Origin, owner, and other metadata lines in its body never count, so a call filed with `--origin <task>` does not name that task by its origin alone.
-The answer text is the block under `Captain decision:` whose digest matches the record's own `Decision digest:`.
+Its origin, owner, and other recorded fields never count, so a call filed with `--origin <task>` does not name that task by its origin alone.
+The answer text is the text of the ruling's newest resolution record.
 A ruling that never names the hold is refused, and the refusal says what was missing.
 A name written only at withdraw time, such as in the evidence file, never counts, because it would let any closed ruling release any hold.
-The ruling's answer must also be recorded after this hold's current `Captain hold set:` stamp.
+The ruling's answer must also be recorded after this hold's current hold-set stamp.
 That binds the ruling to one hold occurrence: a ruling made before the hold, including one an earlier withdrawal of the same task cited, is refused.
 A hold with no stamp cannot show that any ruling postdates it, so it is refused too.
 A legacy stamp that records only a date cannot order a ruling made the same day, so the ruling must be dated a later day.
@@ -439,10 +442,10 @@ Verification retires a request through one of two outcomes.
 By default, each outcome requires both the pending board-created request and the operator input that supports its claim; an explicitly verified close may instead use the [standalone path](#operator-verified-closure-without-a-board-request):
 
 - `reconcile close <task-id> --evidence-file <path>` is the moot outcome.
-  It writes a resolution record whose mode is `reconciled` and whose body is the supplied EVIDENCE under a `Reconciliation evidence:` label, then closes the task.
-  The distinct mode and label are what keep the record honest: it says the call dissolved against verified evidence, and it never claims the captain answered.
+  It writes a resolution record whose mode is `reconciled` and whose text is the supplied EVIDENCE, then closes the task.
+  The distinct mode is what keeps the record honest: it says the call dissolved against verified evidence, and it never claims the captain answered.
 - `reconcile note <task-id> --note-file <path>` is the still-active outcome.
-  It appends one dated `Captain hold reconciled:` note to the task body, leaves the hold in place, and retires the request.
+  It appends one dated reconcile note to the ledger entry, projects it to the task body under a `Reconciled (<time> | <source>):` line, leaves the hold in place, and retires the request.
   The call stays the captain's, now carrying what the re-check found.
   A marker bound to the request timestamp, provenance, and note digest lets a matching retry finish retirement without appending again.
   A later request with the same finding still receives its own dated note.
@@ -461,7 +464,7 @@ Already-recorded answers and moot operational questions need not originate in a 
 The standalone paths use the same owner, not a synthetic reconcile request or a new answer delivered to a worker.
 [`bin/fm-captain-hold.sh --help`](../bin/fm-captain-hold.sh) owns their exact arguments, evidence limits, and refusal/retry contract; the lifecycle skill owns the verification policy.
 
-For a captain-held task, the explicit verified outcome is incorporated into the evidence digest and written in the existing reconciled resolution block.
+For a captain-held task, the explicit verified outcome is incorporated into the evidence digest and written in the reconciled resolution record.
 The close uses the same task control lock, body archival, retained-artifact handling, parent publication, and checked request retirement as board reconciliation.
 Worker-owned unfinished work is not completed by this operator path.
 Both standalone paths are decision answers under the [supervision role partition](pi-supervision-branch.md#consistency): main-owned while attended, refused for the supervision branch, and relocated to it only under the away-posture record.
@@ -660,180 +663,75 @@ It then finishes any still-recorded dependency-edge cleanup without rewriting th
 
 ## Verification record
 
-The focused hold ledger and integration regression suites are [`tests/fm-hold-ledger.test.sh`](../tests/fm-hold-ledger.test.sh) (driving [`tests/fm_hold_ledger_test.py`](../tests/fm_hold_ledger_test.py)) and [`tests/fm-captain-hold-e2e.test.sh`](../tests/fm-captain-hold-e2e.test.sh), using only synthetic identities and decision text.
-Together they prove the typed ledger, lock ordering, backlog adapter projection, and teardown/merge gate behaviors below.
+The hold ledger regression suites are [`tests/fm-hold-ledger.test.sh`](../tests/fm-hold-ledger.test.sh), which runs [`tests/fm_hold_ledger_test.py`](../tests/fm_hold_ledger_test.py), and [`tests/fm-captain-hold-e2e.test.sh`](../tests/fm-captain-hold-e2e.test.sh), using only synthetic identities and decision text.
+The first drives the `HoldLedger` class, mostly over its in-memory backlog adapter.
+The second drives the real commands against a real tasks-axi markdown backlog.
 The suites do not test the accepted merge-to-cleanup re-hold window or asynchronous queued-forge landing because those events occur after the locally serialized merge command has returned.
+Each section below names only what those suites and the named neighbor suites assert.
+
+### Ledger storage and projection
+
+- `test_authority_validation_and_mode_0600_storage` covers the refusal of an unknown boundary and a blank if-no action, the mode `0600` ledger file, the verbatim multi-line reason in the ledger, and a one-line projection with no parentheses and no legacy encoding.
+- The end-to-end suite covers the same storage through the real `hold` command with a long, multi-line, parenthesized reason, and the fleet snapshot reading the full reason and the `live` bucket back.
+  It also covers `query --view bundle-call` finding a call by its bundle path and tips when the projected reason is truncated.
+- `test_symlink_rejection_and_deliverable_retention_lifecycle` covers the refusal of a ledger file that is a symlink.
+- `test_unreadable_ledger_is_unknown_for_every_predicate` covers a ledger that does not parse: `open`, `frozen`, and `open-bound` (for a bound key and an absent key) all report exit 2.
+- The end-to-end suite covers a user-authored body line surviving `freeze`, `reconcile note`, a repaired `answer`, and new-work preparation.
+- On macOS, the end-to-end suite covers a confined worker's write profile denying writes to `hold-ledger.json` and to task metadata while allowing its own worktree.
 
 ### Cleanup of a captain-held row
 
-- Cleanup of a finished task whose own row is the captain call leaves that call open, queued, held, carrying its deliverable, and visible in Bearings' Captain's Call.
-  That cleanup leaves no pending record behind.
-  The call survives a `--force --drop-file <captain-words>` cleanup and closes only when `answer` records the captain's words.
-  An ordinary finished task in the same home still closes with its report link.
-- An interrupted cleanup leaves the row In flight and untouched with its pending record.
-  When the row remains unanswered, the next session start retains it as queued and held with the deliverable recorded.
-  `test_answer_before_cleanup_replay_preserves_the_retained_report` covers direct and keyed answers before [cleanup recovery](#interrupted-cleanup), including loss of runtime metadata, without losing the completed report from Recently Landed.
-  The Gerrit answer-before-replay case uses ordinary cleanup of already-landed Git work, preserving the change URL rather than recording a forced ship discard as `dropped`.
-- A pending-close record that cannot be validated refuses the answer while naming the record and the reason.
-- A relocated data directory keeps the retention in its one configured backlog.
+- The end-to-end suite covers `retain-deliverable` on a held row followed by `answer`, which closes the call.
+- `test_symlink_rejection_and_deliverable_retention_lifecycle` covers the ledger recording a retained deliverable and new-work preparation moving it to the historical list.
+  The end-to-end suite covers the matching `Historical deliverable of the finished work:` body line.
+- `test_retention_runs_inside_a_calling_process_custody` and `test_retention_waits_for_an_unrelated_holder` cover the task control lock around retention.
+- `tests/fm-tasks-axi.test.sh` (`test_completion_preserves_retained_captain_calls`) covers every completion spelling leaving a retained captain call open.
+- `tests/fm-backlog-atomicity.test.sh` covers session start leaving a captain-held item where it is (`test_recovery_leaves_a_captain_held_item_alone`), and `hold` refusing a backend error while a relocated backlog stays addressed (`test_captain_hold_preserves_relocated_backlog_on_backend_error`).
 
 ### Project freeze
 
-- A hold that declares a project freezes only the tasks whose recorded project it names; a plain hold of the same repo, a same-prefix task of another project, a task with no recorded project, and a declaration quoted below the header block freeze nothing.
-- Rewriting the origin keeps the declaration, a second `freeze` replaces it, and an answer ends it even when the same task is held again.
-- A hold whose `--until` date has passed still freezes, accepts `freeze`, and keeps the declaration when it is held again.
-- An unreadable backlog is exit 2, never exit 1.
+- `test_freeze_walks_local_parent_chain_and_refuses_broken_link` covers `frozen` in a grandchild home reporting the freezing hold at the root with exit 0, and exit 2 when a parent link is broken.
 - `tests/fm-idle-session-reap.test.sh` covers the reaper side: the scan and the sweep skip a frozen task, the teardown admission refuses it, an interrupted teardown of it is not retried, release restores eligibility, a secondmate home honors its parent's freeze and parks the task when the parent cannot be read, and a grandchild mate honors a freeze at the root, parks on an unreadable or missing middle link or a cycle, and is eligible again after the root releases it.
 
-### Merges, releases, and unreadable holds
+### Merges and holds
 
-- Direct PR and local-only merge entrypoint calls refuse a still-held task before reaching the forge or moving local main.
-- A released pull request passes the guarded PR entrypoint, cleanup records its artifact, and Recently Landed publishes it.
-- An ordinary release still survives zero-retention cleanup and archives when configured.
-- A ship row whose captain hold cannot be read refuses cleanup before any destructive step and surfaces the read failure.
-- A released call whose decision text is `local main`, closed with no artifact, is not published as a local-only landing.
-
-### Divergence coverage
-
-- The reconstructed silent-divergence case is signalled.
-  A status resolution over a still-open captain-held task reaches both `diverged` and the drain's `RECORD DIVERGENCE` section, under the collapsed and the legacy identity alike.
-  The backlog task, its hold, and the status log all survive the report unchanged, and the printed hint names both reconciliation directions.
-- The false-signal boundary holds.
-  A captain call with no routed work item, a verified `captain-held` transfer, a still-open status decision, an already answered call, and an ordinary task whose keyed question was answered all stay silent.
+- The end-to-end suite covers `bin/fm-pr-merge.sh` refusing a still-held task and naming the hold.
+- `tests/fm-pr-merge-checks.test.sh` (`test_merge_gate_refuses_a_captain_owned_mate_hold`) covers the merge gate refusing a captain-owned hold and naming `answer`.
+- `tests/fm-pr-close-items.test.sh` (`test_an_answered_captain_call_clears_the_edge` and `test_a_withdrawn_captain_call_clears_the_edge`) covers an answered and a withdrawn call closing and clearing its edge from a dependent task.
 
 ### Completion and verification
 
-- A report-only unresolved captain call refuses `--none` completion before teardown can erase the source.
-- Non-forced scout teardown always requires the durable inventory verification.
-- The recorded-answer guard holds: a bare `tasks-axi done` close fails `verify` until `answer` records the captain's word, and an ordinary finished task cannot be dressed up as an answered call.
-- A call that backlog retention archived follows the same guard.
-  `test_archived_answered_call_resolves_through_the_gate` and `test_scout_teardown_gate_follows_the_archived_answer` cover an answered archived call passing `verify`, `complete --none`, and non-forced scout teardown.
-  `test_archive_is_read_from_the_configured_path` covers the `.tasks.toml` archive path.
-  `test_archived_released_work_item_resolves_through_the_gate` covers a call answered through the release path.
-  `test_archived_call_without_a_recorded_answer_refuses`, `test_archived_call_held_for_another_origin_refuses`, and `test_call_absent_from_backlog_and_archive_keeps_its_refusal` cover the unchanged refusals, and `test_live_rows_resolve_exactly_as_before_the_archive_lookup` covers live rows.
-  `test_archived_evidence_only_close_refuses` and `test_archived_row_quoting_the_record_markers_refuses` cover the archive accepting only a recorded captain answer, never reconciliation evidence or quoted markers.
-  `test_archived_retired_decision_hold_records_resolve` covers records of the retired `fm-decision-hold.sh` passing, including mode declined and the oldest records with no mode line.
-  `test_archived_retired_decision_hold_records_that_are_not_answers_refuse` covers a retired record that is evidence-only, has an empty answer, lacks its `Routed identities:` line, or carries a mode it never wrote.
-  `test_archived_answer_after_leading_blank_lines_resolves` covers a recorded answer whose text starts with blank lines.
-  `test_archived_record_with_only_blank_lines_after_the_label_refuses` covers a record with no answer text before the end of the body or the next record.
-  `test_user_level_only_archive_path_refuses` and `test_stale_default_archive_does_not_stand_in_for_the_user_level_archive` cover an archive path set only in `~/.tasks-axi/config.toml`.
-  `test_archive_path_with_a_hash_is_read_whole`, `test_single_quoted_archive_path_with_a_hash_is_read_whole` and `test_trailing_comment_after_the_archive_path_still_works` cover a quoted archive path.
-  `test_spaced_table_header_redirects_the_archive` covers a `[ markdown ]` header that redirects real retention, with a stale answer in the default archive.
-  `test_inline_quoted_header_and_dotted_archive_settings_refuse` covers the settings tasks-axi does not read, at the gate.
-  `test_archive_setting_reader_parses_every_toml_spelling` runs the reader on every plain spelling it reads and every setting it must refuse, including escapes, triple-quoted values, and multi-line values.
-  `test_archive_setting_the_gate_cannot_read_exactly_refuses` covers duplicate tables and an unterminated, unquoted, empty, non-string, or non-table value at the gate.
-  `test_missing_python3_or_tomllib_refuses_with_its_own_reason` covers a missing python3 or `tomllib`, run on the reader and at the gate, which names `tomllib` instead of blaming the file's syntax.
+- The end-to-end suite covers non-forced scout teardown refusing at the captain-call completion gate, then passing after `complete --none` and `verify`.
+- `test_attest_origin_preserves_pr_footer_and_refuses_self_inventory` covers the refusal of an origin listed as its own inventory entry, the `decisions_reviewed=1` and `decision_keys=` lines, the managed PR poll footer staying last, and `verify` passing afterward.
+- `test_verify_reads_a_legacy_inventory_without_writing_the_ledger` covers `verify` on a hold made before the ledger existed creating neither the ledger file nor its lock.
 
 ### Answers, stamps, and deferral
 
-- [`tests/fm-hold-ledger.test.sh`](../tests/fm-hold-ledger.test.sh) covers bound-channel answer-time resolution and the intake's invalid-key and incompatible-replay refusals.
-  Its `test_keyed_answer_releases_a_live_work_item` and `test_keyed_answer_waits_for_cleanup_before_selecting_its_mode` cover [automatic mode selection](#answer-time-resolution).
-  `test_interrupted_keyed_release_closes_after_teardown` and `test_completed_keyed_release_replays_after_publication_failure` cover interrupted and completed release recovery.
-  `test_stale_keyed_replay_preserves_a_concurrent_hold` covers replay invalidated by a concurrent hold.
-  `test_repeated_keyed_answer_resolves_its_own_hold` and `test_legacy_keyed_release_requires_explicit_closure` cover hold association and the legacy refusal boundary.
-- The chat channel reaches the same intake.
-- Hold-set stamping precedes visible hold state, preserves an active lifecycle's timestamp, and resets after release.
-- Interrupted answer closure retains the stamp until close and restores resolution-first ordering on retry.
-- Deferral through `--until` leaves `captain_actionable` false until due.
+- `test_answer_replay_repair_and_delay_accounting` covers an answer closing the call, an exact replay, the refusal of a changed decision, the delay row in a mode `0600` error log when the answer equals the recommendation, and the `repaired` outcome on a task closed outside the script.
+  The end-to-end suite covers the `repaired:` line through the real command.
+- `test_interrupted_answer_is_durable_and_only_its_exact_retry_finishes_it` covers a failed backlog close leaving the resolution in the ledger and the row held, the refusal of a different decision, and the exact retry closing the call with one resolution.
+- `test_rehold_preserves_active_stamp_and_resets_after_release` covers a re-hold keeping the hold-set stamp, and a hold after a release refusing a forced timestamp equal to the resolved one.
+- `test_answers_batch_reconcile_refusal_and_wedged_backend` covers a wedged backlog backend surfacing as its own error on `open`.
+- `tests/fm-slack-intake-unchanged.test.sh` covers the real `answers` command refusing a `reconcile` value, with and without a bound source, and skipping an unheld task and an unknown key.
 
 ### Legacy paths
 
-- Composed identities through the shim, valid pre-collapse `decision_keys=` inventories, routed-resolution replay, and a concrete-origin binding remain supported.
-  Historical self-inventories require the [documented repair](#recording-a-reviewed-inventory-complete).
-
-### Task-body read-back cases
-
-The legacy task-body read-back compatibility cases are folded into `TasksAxiBacklogAdapter.hydrate_legacy` coverage in [`tests/fm-hold-ledger.test.sh`](../tests/fm-hold-ledger.test.sh).
-
-The first case covers holding a task that carries a body, and cleanup's retention of a captain-held row.
-Both work where the installed JSON::PP defaults `allow_nonref` off and therefore rejects the JSON-encoded bare string a shown scalar field arrives as.
-The case forces that older default back off and probes that the simulation really does reject a bare scalar, so it cannot pass vacuously on a lenient library.
-A fleet host does carry such a library, and both failures reproduce on it natively with no shim, so that behavior is observed and not only simulated.
-The case still forces the older default rather than depending on the installed one, which is what makes it deterministic on any host.
-
-The second case covers a retained body's non-ASCII characters, which survive cleanup's rewrite as their exact UTF-8 bytes.
-The case asserts bytes rather than decoded strings.
-A codepoint at or below U+00FF is the one a stream with no raw layer emits as a single latin-1 byte, and comparing decoded strings cannot see that.
-It uses one row per character class, because any character above U+00FF makes the whole string print as UTF-8 and would mask the latin-1 case in a mixed body.
-That latin-1 byte loss also reproduces natively on the fleet host carrying the older library, with no shim.
-
-### Markdown-to-beads migration family
-
-The markdown-to-beads migration family runs in [`tests/fm-hold-ledger.test.sh`](../tests/fm-hold-ledger.test.sh) and [`tests/fm-captain-hold-e2e.test.sh`](../tests/fm-captain-hold-e2e.test.sh).
-It proves:
-
-- `verify` and `complete` resolve an attested legacy id through a migrated row's marker note.
-- They resolve it through the configured prefix when no row carries a note, naming the resolved row in the completion line.
-- They resolve it through the marker note of a pre-collapse derived identity.
-- A marker-noted row wins over an unrelated captain-held row occupying the bare prefix namesake.
-- An unresolvable id is refused once naming the id (never an empty name).
-- The attested id stays in `decision_keys=` for idempotent re-verification.
-
-One case in that family needs no beads install and always runs.
-It uses a stubbed tasks-axi that fails any markdown file override, and proves the captain-hold hold, answer, and close mutations reach a beads-configured home without one.
+- `test_legacy_hydrator_markdown_archive_and_beads` covers the hydrator reading an archived markdown row with an encoded reason and a recorded captain answer.
+- `test_legacy_reason_filter_decodes_toon_markdown_and_json` covers the `legacy-reasons` filter in all three formats, including an undecodable value passing through unchanged.
+- The end-to-end suite covers `bin/fm-tasks-axi.sh show` and the fleet snapshot decoding an encoded reason on a row made before the ledger existed.
 
 ### Decision owner coverage
 
-The owner and withdrawal paths are pinned in [`tests/fm-hold-ledger.test.sh`](../tests/fm-hold-ledger.test.sh), and the merge gate cases in `tests/fm-pr-merge-checks.test.sh`:
-
-- A secondmate home refuses a hold with no owner, `--owner parent`, or an unknown owner, and a main home refuses `--owner parent`.
-- An open captain call in a secondmate home is never re-filed as the parent's, and the merge gate refuses a captain-owned hold and names `answer` and `withdraw`.
-- `withdraw` releases a call that is moot under a recorded captain ruling, leaves the work open, writes no captain words, and drops the call from Bearings.
-  A withdrawn question-shaped row is closed and is absent from `tasks-axi ready`, while a withdrawn work item stays queued and unheld.
-  After teardown retains a finished work item, `withdraw` closes it with its deliverable and `tasks-axi ready` does not list it, while unfinished work is only released.
-  It refuses a missing basis, a missing ruling, a self ruling, an open task as ruling, an evidence-only close as ruling, a ruling that does not name the hold, a ruling that names the task only by its origin, a ruling reused after the task was re-held, a ruling recorded the same day as a date-only hold-set stamp, and a missing evidence file.
-- `withdraw` releases a legacy secondmate hold moot under a recorded captain ruling, and refuses a captain call whose delivery to the parent channel is on record but that has no ruling, for a recorded and an ownerless hold alike.
-- The divergence guard reports a legacy captain hold once and stops reporting it after the withdrawal.
-- A legacy secondmate hold with no owner on record, including a genuine captain call the parent relayed, stays held for the captain: `withdraw` without a ruling refuses it and `open` still reads it as an open captain call.
-- The retired `fm-decision-hold.sh` shim refuses a secondmate hold that names no owner or `--owner parent`, keeps `--owner captain`, and leaves a main home alone.
-- The completion gate accepts a withdrawal as durable, and a withdrawal retires the call's board reconcile request.
-- A `withdraw` retried after an injected failed release finishes it without a second record or channel key.
-  Retried with edited evidence, it resolves the key the hold opened; retried with another ruling, its `resolved` line and record both name the first ruling.
-- Recording the owner keeps a freeze in force for `frozen` and the idle reaper, and keeps the owner beside the origin.
-- The completion gate accepts a withdrawal whose row retention archived, and `complete` lists it apart from answered calls.
-- `withdraw` releases a dated hold whose date has passed.
+- `test_secondmate_owner_enforcement_and_parent_channel` covers a secondmate home refusing a hold with no owner, and a hold filed with `--owner captain` publishing its `needs-decision` key to the parent's status log.
+- `test_main_home_hold_without_owner_records_captain` covers a main-home hold with no `--owner` recording the captain, in the entry and in the `holds` view.
+- `test_withdraw_ruling_four_guard_sites_and_outcomes` covers `withdraw` refusing an open task as ruling, a ruling recorded before the hold, a ruling that names only a task id of which the withdrawn id is an extension, and a hold with no stamp, and a valid withdrawal closing a question-shaped row.
 
 ### Reconcile coverage
 
-The reconcile path is pinned in [`tests/fm-hold-ledger.test.sh`](../tests/fm-hold-ledger.test.sh):
-
-- A reconcile answer arriving through the keyed-answer intake is refused, in the default automatic-resolution mode and in the `release` mode a captain-gated work card declares.
-  It leaves both tasks held with no resolution record or request.
-- Only the separately bound captured-source intake records one durable request per task, idempotently across a replay.
-
-It also proves the two verification outcomes:
-
-- An evidence-backed `reconciled` close records the evidence under its own label and never as the captain's words.
-- A note leaves the call queued, held, and dated.
-
-Around those outcomes, it proves:
-
-- Default close and note refuse without a pending board request; a verified close needs the explicit attestation and evidence instead.
-- `test_verified_close_without_board_request` covers recorded-answer and moot outcomes, durable evidence, exact replay, and parent-publication recovery with no request.
-- `test_verified_close_retries_only_its_own_hold` covers an interrupted standalone close, original hold age, and refusal to reuse evidence across hold lifecycles.
-- `test_verified_closes_refuse_unanswered_or_unsupported_calls` covers active/unanswered outcomes, absent, empty, or reserved evidence, and unfinished or non-held work.
-- `test_operational_key_closes_with_durable_evidence_and_replay` covers full evidence retention, exact retry, changed evidence, reopened calls, and preservation of unrelated keys.
-- `test_close_key_leaves_a_migrated_captain_hold_to_its_owner` covers a Beads-migrated captain hold keeping its key until the owner closes it.
-- `test_operational_key_close_refusals_and_interrupted_append` covers captain-task and library ownership, required attestation, absent keys, retry after evidence publication but before status append, and refusal of that staged evidence once the key has reopened.
-- `test_interrupted_close_retries_only_as_an_exact_replay` covers an interrupted close refusing changed evidence or a changed outcome without stacking a record, then finishing on the exact retry and resolving the original parent key.
-- `test_standalone_closes_follow_the_supervision_role_partition` covers the attended branch refused on both standalone paths, the board-request close left unguarded, the away record relocating both, and main unaffected.
-- `test_verified_close_retry_matrix` covers the exact-replay rule over open or closed task, same or changed evidence, same or changed outcome, request present or absent, stamped or legacy hold, and same or reopened opening, plus the board-path retry and a legacy hold with stacked records.
-- Each durable mutation applies only once across close, probe, and request-retirement failures.
-- A later distinct request with the same note still appends its own dated record.
-- Every failed retirement is surfaced with its pending request retained.
-- Incompatible resolution modes cannot replay as captain answers.
-- Normal close, release, and replay paths retire pending requests.
-
-The captured-source coverage proves:
-
-- Lavish deduplicates each card before separating versioned structured selections from notes.
-- Bare and annotated Reconcile choices never reach keyed answers.
-- `tests/fm-hold-ledger.test.sh` covers legacy notes, bookkeeping fields, and the `choice` alias through the shared intake.
-- `test_legacy_reconcile_replaces_previous_choices` covers both legacy answer field names and Reconcile spellings, mixed formats, and reversed row order.
-- Mixed repeated selections preserve every other card's final value.
-- The generic runner creates a request only through a verified bound source.
-- Chat reconcile text creates none.
-- The resulting board request authorizes evidence-backed closure.
+- `test_answers_batch_reconcile_refusal_and_wedged_backend` covers a `reconcile` answer arriving through the keyed-answer intake being refused, with the hold left open.
+- `test_reconcile_close_note_and_close_key` covers a bound source recording one request, a note leaving the call held, a `moot` verified close recording `reconciled`, and `close-key` refusing a reserved key, saving evidence for a status-owned key, and reporting an exact retry as a replay.
+- `test_binding_flock_contention_and_unreadable_dir_refusal` covers `bind`, an `unbind` that waits while a lock is held on the binding folder, and the refusal when the binding folder is not a directory.
+- The end-to-end suite covers `reconcile-requests` through a bound source followed by `reconcile note` through the real commands.
 
 ### Board suite
 

@@ -61,7 +61,7 @@ An `add` of an id that already exists changes nothing, so `tasks-axi` reports it
 `pr` is the merged PR URL when `evidence` is `merged_pr`, and `null` otherwise.
 The record is written once, after the backlog item is Done: a close is written once for each task, evidence, and `pr` since the task's latest `task.dispatched`, however many of these paths reach it, so a task that is reopened and dispatched again records its next close.
 A refused teardown, a captain-held item that returns to Queued, and a `fm-tasks-axi.sh done` of an item that was already Done write none.
-The close of a captain-held item is written by `bin/fm-captain-hold.sh` when its `answer` or `reconcile close` moves the item to Done, or when its `answer` records an item that was closed outside the script, and not by teardown, which only returns that item to Queued.
+The close of a captain-held item is written by `bin/fm-captain-hold.sh` when its `answer`, `withdraw`, or `reconcile close` moves the item to Done, or when its `answer` records an item that was closed outside the script, and not by teardown, which only returns that item to Queued.
 Its `evidence` and `pr` are the deliverable teardown recorded on the item in its current cycle, named the way teardown names them.
 An explicit reopen or a new dispatch retires the deliverables of earlier cycles ([`configuration.md`](configuration.md#completion-and-discard) owns that rule), so a reused task id records its own cycle's evidence.
 An item with no recorded deliverable in its current cycle, such as a captain call that no teardown retained, records `none`.
@@ -75,8 +75,8 @@ A `hold` whose recorded source starts `the captured result ` is `page`.
 Anything else, including any other recorded source, a hold closed by `fm-captain-hold.sh reconcile close` (evidence closed it, so nobody answered), and an unreadable home identity, is the literal `unknown`.
 The `hold` record is written as the call closes or is released, before the command's later checks, so a retry after an interruption adds none.
 A replay of an answer that was already recorded writes none.
-`bin/fm-captain-hold.sh` also writes the time and the answerer into the hold's "Resolution recorded" block as `Resolved at: <ISO 8601 UTC>` and `Answered by: <value>` lines, directly after the `Resolution mode:` line and any `Resolves hold set:` line, whether or not the ledger is on.
-A replayed answer keeps the first block, so it keeps the first time; a reconciliation block carries the time but no `Answered by:` line, because evidence is not an answer.
+`bin/fm-captain-hold.sh` also writes the time into the hold's resolution record in `data/hold-ledger.json`, with the role of the home that ran an answer or a withdrawal, whether or not the fleet ledger is on; the task body shows the time as a `Resolved at: <ISO 8601 UTC>` line.
+A replayed answer keeps the first record, so it keeps the first time.
 
 Example:
 

@@ -22,24 +22,21 @@ This record owns concurrent isolation evidence for the portable parallel candida
 
 ## Candidate set
 
-The historical summary and raw JSON above include one since-retired suite; the candidate and duration lists below omit it.
+The historical summary and raw JSON above include since-retired suites, among them the former combined `tests/fm-captain-hold-lifecycle.test.sh`; the candidate and duration lists below omit them.
 The original count and wall duration remain historical measurements, not a new run of the retained suites.
+`tests/fm-captain-hold-e2e.test.sh` and `tests/fm-hold-ledger.test.sh` joined the set with the typed hold ledger and have no recorded proof run here yet.
 
 - `tests/fm-arm-pretool-check.test.sh`
 - `tests/fm-backend-herdr.test.sh`
 - `tests/fm-brief.test.sh`
-- `tests/fm-captain-hold-archive.test.sh`
-- `tests/fm-captain-hold-cleanup.test.sh`
-- `tests/fm-captain-hold-keyed-answers.test.sh`
-- `tests/fm-captain-hold-lifecycle.test.sh`
-- `tests/fm-captain-hold-reconcile.test.sh`
-- `tests/fm-captain-hold-sweep.test.sh`
+- `tests/fm-captain-hold-e2e.test.sh`
 - `tests/fm-composer-ghost.test.sh`
 - `tests/fm-composer-lib.test.sh`
 - `tests/fm-crew-state.test.sh`
 - `tests/fm-ensure-agents-md.test.sh`
 - `tests/fm-grok-harness.test.sh`
 - `tests/fm-herdr-lab.test.sh`
+- `tests/fm-hold-ledger.test.sh`
 - `tests/fm-lint-policy.test.sh`
 - `tests/fm-lint-report.test.sh`
 - `tests/fm-lint-slots.test.sh`
@@ -58,6 +55,8 @@ The original count and wall duration remain historical measurements, not a new r
 - `tests/fm-x-mode.test.sh`
 
 ## Captain-hold split re-check
+
+This section is history: the six captain-hold group files it names were retired with the typed hold ledger, which the two hold suites in the candidate set above now cover.
 
 The portable set above gained five paths on 2026-10-17 when `tests/fm-captain-hold-lifecycle.test.sh` was split into six independently runnable files that share `tests/fm-captain-hold-lifecycle-helpers.sh`.
 The machine-readable result and the tables below are the 2026-08-20 run of the 24-path set, where the single captain-hold row measures the former combined file.
@@ -102,7 +101,6 @@ The portable parallel lanes are the confirmation for the three new paths, and a 
 |---:|---:|---:|---|
 | 45356 | 0 | 2 | `tests/fm-backend-herdr.test.sh` |
 | 35415 | 0 | 24 | `tests/fm-x-mode.test.sh` |
-| 35095 | 0 | 4 | `tests/fm-captain-hold-lifecycle.test.sh` |
 | 27529 | 0 | 1 | `tests/fm-arm-pretool-check.test.sh` |
 | 20922 | 0 | 21 | `tests/fm-test-run.test.sh` |
 | 17558 | 0 | 8 | `tests/fm-crew-state.test.sh` |

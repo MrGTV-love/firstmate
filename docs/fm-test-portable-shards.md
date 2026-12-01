@@ -52,10 +52,11 @@ The guard compares the modeled makespan with the 1200000 ms budget; in that run 
 So 1200000 ms bounds a real lane near 20 minutes.
 The lane 1 membership that ran modeled at 1209767 ms, just above that budget, which is why two scripts moved to lane 2; that rebalanced lane 1 then modeled at 1117958 ms, set by `tests/fm-pr-merge.test.sh` alone.
 After the [fm-pr-merge split](#split-the-fm-pr-merge-suite), lane 1 modeled at 941010 ms, set by `tests/fm-test-run.test.sh` alone.
-Since the [fm-lint split](#split-the-fm-lint-suite), 5 of the 32 parallel hints were apportioned (`tests/fm-pr-merge.test.sh` and the four fm-lint groups) and the other 27 were measured; the [2026-10-26 refresh](#refresh-every-hint-from-three-green-main-runs) replaced all five apportioned values with measurements, so all 32 were measured; the parallel lanes now hold 31 of those measured hints because one lane 2 suite was deleted with its guard.
-Lane 1 is `tests/fm-test-run.test.sh`, `tests/fm-lint.test.sh`, `tests/fm-captain-hold-lifecycle.test.sh`, `tests/fm-pr-merge.test.sh`, `tests/fm-captain-hold-archive.test.sh`, `tests/fm-backend-herdr.test.sh`, `tests/fm-arm-pretool-check.test.sh`, `tests/fm-brief.test.sh`, `tests/fm-grok-harness.test.sh`, `tests/fm-send-strict.test.sh`, `tests/fm-pi-primary-types.test.sh`, and `tests/fm-supervision-instructions.test.sh`; `tests/fm-pi-primary-types.test.sh` stays in lane 1 because that is the job that installs the Pi package and the TypeScript compiler it typechecks with.
-Its three-bin packing models at 1030514 ms and lane 2's at 1023089 ms, so the `parallel_makespan_ms` that `--check-coverage` reports is 1030514 ms, which `tests/fm-test-run.test.sh` does not set alone.
-The model reads slightly high rather than low: replaying each refresh run's own per-script durations through this membership gives a lane makespan of 991414, 1027567, and 958965 ms, against the 1141598, 1138429, and 1149828 ms that lane 1 actually took with the previous membership.
+Since the [fm-lint split](#split-the-fm-lint-suite), 5 of the 32 parallel hints were apportioned (`tests/fm-pr-merge.test.sh` and the four fm-lint groups) and the other 27 were measured; the [2026-10-26 refresh](#refresh-every-hint-from-three-green-main-runs) replaced all five apportioned values with measurements, so all 32 were measured; the parallel lanes then held 31 of those measured hints because one lane 2 suite was deleted with its guard.
+The membership and estimates in the rest of this paragraph are that refresh's, not the current ones: `tests/manifest.json` owns the current membership and `--check-coverage` reports the current estimates.
+Lane 1 was `tests/fm-test-run.test.sh`, `tests/fm-lint.test.sh`, `tests/fm-captain-hold-lifecycle.test.sh`, `tests/fm-pr-merge.test.sh`, `tests/fm-captain-hold-archive.test.sh`, `tests/fm-backend-herdr.test.sh`, `tests/fm-arm-pretool-check.test.sh`, `tests/fm-brief.test.sh`, `tests/fm-grok-harness.test.sh`, `tests/fm-send-strict.test.sh`, `tests/fm-pi-primary-types.test.sh`, and `tests/fm-supervision-instructions.test.sh`; `tests/fm-pi-primary-types.test.sh` stays in lane 1 because that is the job that installs the Pi package and the TypeScript compiler it typechecks with.
+Its three-bin packing modeled at 1030514 ms and lane 2's at 1023089 ms, so the `parallel_makespan_ms` that `--check-coverage` reported was 1030514 ms, which `tests/fm-test-run.test.sh` did not set alone.
+The model read slightly high rather than low: replaying each refresh run's own per-script durations through this membership gives a lane makespan of 991414, 1027567, and 958965 ms, against the 1141598, 1138429, and 1149828 ms that lane 1 actually took with the previous membership.
 A concurrent run starts its scripts in the `--list-scheduled` order, which is the order the makespan model packs.
 
 The earlier shared hint tables were refreshed on 2026-09-30 from five Ubuntu CI runs: [36583881812](https://github.com/kunchenguid/firstmate/actions/runs/36583881812), [36658498535](https://github.com/kunchenguid/firstmate/actions/runs/36658498535), [36663947738](https://github.com/kunchenguid/firstmate/actions/runs/36663947738), [36664663190](https://github.com/kunchenguid/firstmate/actions/runs/36664663190), and [36669175457](https://github.com/kunchenguid/firstmate/actions/runs/36669175457).
@@ -167,33 +168,13 @@ The six captain-hold group hints of that table were not slowest-run samples beca
 
 ## Captain-hold groups
 
-The former combined `tests/fm-captain-hold-lifecycle.test.sh` measured between 773304 ms and 1259266 ms in those eight runs against a 343658 ms hint.
-No lane packing could place a single 21-minute member beside the other shard-2 members inside a 30-minute job.
-Its cases now run exactly once across six independently runnable files, each under about 5 minutes of measured CI work:
+History: on 2026-10-17 the combined `tests/fm-captain-hold-lifecycle.test.sh` was split into six independently runnable group files, because it measured between 773304 ms and 1259266 ms in the eight runs above and no lane packing could place a single 21-minute member inside a 30-minute job.
+Those group files, their shared helper file, and three later captain-hold suites were retired with the body-parsing implementation they tested.
+Every mention of them elsewhere in this document is history.
 
-| File | Area |
-|---|---|
-| `tests/fm-captain-hold-lifecycle.test.sh` | holds, origins, inventories, the completion gate, recorded answers, deferral, project freezes, and the secondmate parent channel |
-| `tests/fm-captain-hold-sweep.test.sh` | the finished-board sweep and bound captain keys at the sweep |
-| `tests/fm-captain-hold-keyed-answers.test.sh` | the keyed-answer intake, default and done releases, and replay after interruption |
-| `tests/fm-captain-hold-reconcile.test.sh` | reconcile requests, verified closes, operational-key closes, legacy identities, and record divergence |
-| `tests/fm-captain-hold-cleanup.test.sh` | cleanup of captain-held rows, relocated backlogs, merge entrypoints, and the beads backend |
-| `tests/fm-captain-hold-archive.test.sh` | the done-archive lookup, the archive-setting reader, and its refusals |
-
-All six source the unchanged definitions and fixture setup in `tests/fm-captain-hold-lifecycle-helpers.sh`; each invocation has its own temporary root, registered cleanup, and final process inspection, so the final `ok -` line appears once per file.
-A helper used by one group lives beside that group's cases, and a helper used by several lives in the shared file.
-Selecting one case by name still works in the file that owns it.
-`tests/fm-test-run.test.sh`, in `test_captain_hold_groups_share_helper_changed_selection`, requires every group to be independently selectable and a change to the shared helpers to select all six.
-The six files stay in the proven-isolated set and the parallel lanes; `bin/fm-test-isolation-proof.sh` lists them and [fm-test-isolation-proof.md](fm-test-isolation-proof.md) records the concurrent proof.
-
-The first group hints (143236, 173175, 199013, 247202, 257148, and 264427 ms) came from the timestamped case completions in the job log of [run 39006546434](https://github.com/MrGTV-love/firstmate/actions/runs/39006546434), attempt 2, where the combined file finished in 1284127 ms.
-Successive timestamp differences between `ok -` reports assign every interval to its case, and the 31.7 s final cleanup interval is shared across the groups in proportion to their case time.
-This replayed observed CI work and was not a measurement of independently launched groups.
-The 2026-10-22 refresh above replaced those six hints with the groups' own timing artifacts.
-
-Five cases run their independent matrix cells at once through `run_cells_in_parallel`, the way the retry matrix already did: the origin-first matrix, and the keyed-release cases for interrupted releases, completed releases, repeated answers, and legacy releases.
-Each cell builds its own homes under unique names, and a failing cell fails the case with the tail of its log.
-No case body, assertion, or `ok -` line was shortened or removed.
+The typed hold ledger is covered by `tests/fm-hold-ledger.test.sh` and `tests/fm-captain-hold-e2e.test.sh`; [captain-hold-lifecycle.md](captain-hold-lifecycle.md#verification-record) owns what they prove.
+`tests/manifest.json` owns their family, lane, and proven-isolated status.
+Their `weight_ms` and `lint_weight_ms` values there are estimates, not measurements, so refresh them from the timing artifacts and lint sidecars of the next green main runs.
 
 ## Teardown groups
 
@@ -490,7 +471,6 @@ The runner records no value when that wrapper did not run or when the per-script
 
 `bin/fm-lint.sh` owns three canonical CI partitions, delegating longest-processing-time partition assignment to `bin/fm_test_scheduler.py lint-partition` over the `lint_weight_ms` and `lint_weights` hints in `tests/manifest.json`, with each partition attempting full source-aware ShellCheck analysis and running workflow validation and backend-purity checks.
 The `tests/manifest.json` lint weight hints contain the slowest successful per-root duration from the two partitions' `partition-N.roots.tsv` sidecars in the three main runs of the 2026-10-13 serial refresh in [Verification inputs](#verification-inputs); the 2026-10-24 serial refresh did not remeasure them.
-The seven captain-hold roots have no lint measurement of their own yet: their rows divide the former combined file's 12745 ms in proportion to each file's bytes, so refresh them from the next three main runs' sidecars.
 The four teardown rows (`tests/fm-teardown-cleanup.test.sh` 4219, `tests/fm-teardown-helpers.sh` 2194, `tests/fm-teardown-pool.test.sh` 2043, and `tests/fm-teardown.test.sh` 1830) divide the former combined file's measured 10286 ms by each file's line share; they are not measurements, so replace them from the lint sidecars of the next three Ubuntu main runs.
 The four control-relaunch rows (`tests/fm-control-relaunch.test.sh` 2922, `tests/fm-control-relaunch-recovery.test.sh` 2724, `tests/fm-control-relaunch-backends.test.sh` 2997, and `tests/fm-control-relaunch-helpers.sh` 1839) divide the former combined file's measured 9888 ms roughly by each file's line share, with the backends and helpers rows scaled by their growth to 2123 and 1325 lines for the omp `adopt` cases; they are not measurements, so replace them from the lint sidecars of the next three Ubuntu main runs.
 The telemetry records ShellCheck 0.11.0 on Linux x86_64, Ubuntu 24, image `20261004.327.1`.

@@ -675,8 +675,6 @@ At that moment the branch reports any refusal instead of concluding there is "no
 - A `blocked:` key stays ordinary steering.
 - The record relocates the answer.
 
-`tests/fm-captain-hold-reconcile.test.sh` covers the same partition for `fm-captain-hold.sh reconcile close --verified-outcome` and `reconcile close-key`; [its case list](captain-hold-lifecycle.md#reconcile-coverage) lives with the lifecycle verification record.
-
 For the away posture:
 
 - `tests/fm-pi-watch-extension.test.sh` covers the away eligibility collapse (check-kind and decision-owned triggers offered) with the broken-queue vetoes and the watcher-failure alarm still reaching main.

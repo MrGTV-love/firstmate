@@ -54,8 +54,7 @@ A missed-reply escalation includes the complete first sighting path and line num
 ## Regression coverage
 
 `tests/fm-inactive-reconcile.test.sh` covers the ledger delivery against real ledgers with no harness: immediate done and failed delivery with note, PR, mode, posture, and report pointer, once-only delivery across polls, a ship `done:` withheld while its named head exists only in the worker copy, a pending one still delivered after teardown removes that copy, a line still being appended, later routine status prose not minting a fresh parent event because the inactive receipt identity binds structured fields only, the remote route, the yield of the inactive path to a terminal ledger, and the real watcher poll driving it.
-`tests/fm-captain-hold-lifecycle.test.sh` covers a mate home publishing a hold, its answer, and a distinct occurrence on re-hold, and a main home publishing nothing.
-`tests/fm-captain-hold-owner.test.sh` covers a mate home declaring each hold's owner, refusing to hold a call the main firstmate owns, and a captain call released only by the captain's words or a recorded captain ruling.
+`tests/fm-hold-ledger.test.sh` covers a mate home refusing a hold that declares no owner and publishing a hold filed with `--owner captain` to its parent; [its case list](captain-hold-lifecycle.md#decision-owner-coverage) lives with the lifecycle verification record.
 `tests/fm-pr-merge-forges.test.sh` covers the PR-ready line at registration and the merge outcome's upward report.
 `tests/fm-teardown-cleanup.test.sh` covers teardown delivering a child's final line and refusing when the channel cannot be written.
 `tests/fm-brief.test.sh` pins the charter's channel rule.
