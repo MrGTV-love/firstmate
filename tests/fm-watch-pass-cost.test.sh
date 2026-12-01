@@ -10,10 +10,11 @@
 #   - the GitHub accounting owner's own loop. The launcher that a primary
 #     watcher runs for it on each pass is counted: the fixture turns accounting
 #     back on (tests/lib.sh exports FM_GITHUB_ACCOUNTING=0) and the watcher runs
-#     the real "bin/fm-github-accounting.py start" through a gate of the
-#     fixture. The gate takes the owner lock of the case's own state directory
-#     and becomes the launcher with the lock held, so each start finds an
-#     owner that already runs, reports it, and can start none;
+#     the code of the real "bin/fm-github-accounting.py start" through a gate
+#     of the fixture. The gate holds the owner lock of the case's own state
+#     directory, so each start finds an owner that already runs and reports
+#     it, and it replaces the launcher's process starter with a refusal, so no
+#     start can launch an owner;
 #   - bash work that starts no process, such as the record scan of each window
 #     lookup, which still reads up to every record for each window.
 # Where it is enforced. The growth case runs wherever the suite runs. The budget
@@ -159,25 +160,30 @@ fi
 exec "$FM_HOME/fakebin/tmux" "$@"
 SH
   chmod +x "$dir/control/tmux"
-  # The watcher reaches the real launcher only through this gate. The gate takes
-  # the owner lock of the case's own state directory itself and then becomes the
-  # launcher, which inherits the held lock. So the launcher finds a running
-  # owner every time it runs, by construction: it reports that owner and starts
-  # none. No other process holds the lock, so nothing can free it under a
-  # launcher, and a watcher that outlives its case directory finds no gate to
-  # run. The gate's python3 is the one counted start; it becomes the launcher
-  # without a second one, as the launcher's own "#!/usr/bin/env python3" would.
+  # The watcher reaches the real launcher only through this gate, which runs the
+  # launcher's own code in its own python3 (the one counted start, as the
+  # launcher's "#!/usr/bin/env python3" would be) with two things arranged:
+  #   - the gate holds the exclusive owner lock of the case's own state
+  #     directory, so the launcher finds a running owner, reports it, exits 0
+  #     and the pass stays quiet;
+  #   - the launcher's one way to start an owner, subprocess.Popen, is replaced
+  #     by a refusal. So no launch from this fixture can start an accounting
+  #     owner, whatever happens to the lock, the case directory or the test.
   cat > "$dir/control/github-accounting" <<GATE
 #!/usr/bin/env python3
-import fcntl, os, sys
+import fcntl, os, runpy, subprocess, sys
+def refuse(*args, **kwargs):
+    raise RuntimeError("fixture: an accounting owner must not start")
+subprocess.Popen = refuse
 root = os.path.join(os.environ["FM_STATE_OVERRIDE"], "github-accounting")
 os.makedirs(root, mode=0o700, exist_ok=True)
 lock = os.open(os.path.join(root, "owner.lock"), os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
 fcntl.flock(lock, fcntl.LOCK_EX)
 if os.fstat(lock).st_size == 0:
     os.write(lock, b'{"state": "running"}' + bytes([10]))
-os.set_inheritable(lock, True)
-os.execv(sys.executable, [sys.executable, "$ROOT/bin/fm-github-accounting.py"] + sys.argv[1:])
+launcher = "$ROOT/bin/fm-github-accounting.py"
+sys.argv = [launcher] + sys.argv[1:]
+runpy.run_path(launcher, run_name="__main__")
 GATE
   chmod +x "$dir/control/github-accounting"
   printf 'idle pane\n' > "$dir/pane.txt"
