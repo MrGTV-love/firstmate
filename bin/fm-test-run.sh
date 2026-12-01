@@ -521,6 +521,7 @@ family_for_basename() {
     fm-watch-triage-waits-declared.test.sh|fm-watch-triage-waits-wedge.test.sh|fm-watch-triage-waits-pauses.test.sh|\
     fm-watch-triage-waits-away.test.sh|\
     fm-watch-open-loops.test.sh|fm-watch-idle-reap.test.sh|fm-watch-typesafe-health.test.sh|fm-watch-github-accounting.test.sh|fm-task-inbox.test.sh|fm-task-inbox-dedup.test.sh|\
+    fm-watch-pass-cost.test.sh|\
     fm-watcher-lock.test.sh|fm-inactive-reconcile.test.sh|fm-watchdog-check.test.sh|fm-landing-loop.test.sh|fm-landing-loop-train.test.sh|fm-work-progress.test.sh|\
     fm-status-runaway-guard.test.sh)
       printf '%s\n' watcher-wake-lock
@@ -1384,6 +1385,7 @@ tests/fm-watch-arm.test.sh 178107
 tests/fm-watch-checkpoint.test.sh 44982
 tests/fm-watch-idle-reap.test.sh 148077
 tests/fm-watch-open-loops.test.sh 340590
+tests/fm-watch-pass-cost.test.sh 120000
 tests/fm-watch-recovery-loop.test.sh 59522
 tests/fm-watch-triage-waits-away.test.sh 77766
 tests/fm-watch-triage-waits-declared.test.sh 390000
@@ -1659,6 +1661,7 @@ tests/fm-watch-checkpoint.test.sh 48569
 tests/fm-watch-github-accounting.test.sh 56944
 tests/fm-watch-idle-reap.test.sh 205827
 tests/fm-watch-open-loops.test.sh 1022987
+tests/fm-watch-pass-cost.test.sh 120000
 tests/fm-watch-recovery-loop.test.sh 60440
 tests/fm-watch-triage-waits-away.test.sh 106147
 tests/fm-watch-triage-waits-declared.test.sh 581000
