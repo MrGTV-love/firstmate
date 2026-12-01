@@ -80,6 +80,9 @@ PROOT=$(printf '%q' "$proot")
 OVR=$(printf '%q' "$override")
 SH
   cat >> "$wdir/python3" <<'SH'
+W=$PROOT.walks
+[ ! -s "$W" ] || [ ! -d "$PROOT.2" ] || PROOT=$PROOT.2
+case " $* " in *" chain "*) [ ! -e "$W" ] || { [ ! -s "$W" ] || [ ! -e "$W.f2" ] || F=1; printf 'w\n' >> "$W"; [ -z "${F:-}" ] || exit 2; } ;; esac
 args=()
 injected=0
 for a in "$@"; do
@@ -351,13 +354,8 @@ SH
 
     rc_f=0; rc_b=0
     fast_pids=$(PATH="$pywrap:$PATH" PROOT="$proot" COMM="$comm" ARGS="$args" LIVE_BG="$live_bg" LIB_FAST="$LIB_FAST" bash -c '
-      pdir="$PROOT/$$"
-      mkdir -p "$pdir"
-      printf "%s (bash) S %s 1 1 0\n" "$$" "$LIVE_BG" > "$pdir/stat"
-      printf "bash\n" > "$pdir/comm"
-      printf "bash\0" > "$pdir/cmdline"
-      . "$LIB_FAST"
-      fm_claude_fast_ancestry_pids
+      pdir="$PROOT/$$"; mkdir -p "$pdir"; printf "%s (bash) S %s 1 1 0\n" "$$" "$LIVE_BG" > "$pdir/stat"
+      printf "bash\n" > "$pdir/comm"; printf "bash\0" > "$pdir/cmdline"; . "$LIB_FAST"; fm_claude_fast_ancestry_pids
     ') || rc_f=$?
     base_pids=$(PATH="$fakeps:$PATH" bash -c '. "$1"; fm_harness_ancestry_pids' _ "$LIB_BASE") || rc_b=$?
     expect_code "$expect_rc" "$rc_f" "fast ancestry parity ($tag)"
@@ -445,10 +443,7 @@ SH
   rc=0
   "$fake_claude/claude" -c '
     printf "%s\n" "$$" > "$1/state/.lock"
-    FM_TEST_PY_FAULT_MODE=zerorow PATH="$1/wbin:$PATH" bash -c "
-      . \"$2\"
-      fm_claude_fast_owned_by_self \"$1/state\"
-    "
+    FM_TEST_PY_FAULT_MODE=zerorow PATH="$1/wbin:$PATH" bash -c ". \"$2\"; fm_claude_fast_owned_by_self \"$1/state\""
   ' _ "$work" "$LIB_FAST" || rc=$?
   expect_code 1 "$rc" "FM_PROC_CHAIN_V1 with 0 rows must refuse without fallback"
   assert_equals "" "$(cat "$fallback_log")" "FM_PROC_CHAIN_V1 0-row refusal must make 0 shell fallback calls"
@@ -506,12 +501,8 @@ SH
   local base_posix_rc=0 fast_posix_rc=0
   PATH="$work/posix-ps:$PATH" /bin/bash -e -o posix -u -c '. "$1"; pids=$(fm_harness_ancestry_pids)' _ "$LIB_BASE" 2>/dev/null || base_posix_rc=$?
   PATH="$pywrap:$PATH" PROOT="$proot" LIB_FAST="$LIB_FAST" /bin/bash -e -o posix -u -c '
-    pdir="$PROOT/$$"
-    mkdir -p "$pdir"
-    printf "%s (claude) S 1 1 1 0\n" "$$" > "$pdir/stat"
-    printf "claude\n" > "$pdir/comm"
-    : > "$pdir/cmdline"
-    chmod 000 "$pdir/cmdline"
+    pdir="$PROOT/$$"; mkdir -p "$pdir"; printf "%s (claude) S 1 1 1 0\n" "$$" > "$pdir/stat"
+    printf "claude\n" > "$pdir/comm"; : > "$pdir/cmdline"; chmod 000 "$pdir/cmdline"
     . "$LIB_FAST"
     pids=$(fm_claude_fast_ancestry_pids)
   ' 2>/dev/null || fast_posix_rc=$?
@@ -523,15 +514,9 @@ SH
   base_posix_rc=0; fast_posix_rc=0
   PATH="$work/posix-ps:$PATH" /bin/bash -e -o posix -u -c 'printf "%s\n" "$$" > "$2/.lock"; . "$1"; fm_session_lock_owned_by_self "$2"' _ "$LIB_BASE" "$sdir" 2>/dev/null || base_posix_rc=$?
   PATH="$pywrap:$PATH" PROOT="$proot" /bin/bash -e -o posix -u -c '
-    pdir="$PROOT/$$"
-    mkdir -p "$pdir"
-    printf "%s (claude) S 1 1 1 0\n" "$$" > "$pdir/stat"
-    printf "claude\n" > "$pdir/comm"
-    : > "$pdir/cmdline"
-    chmod 000 "$pdir/cmdline"
-    printf "%s\n" "$$" > "$2/.lock"
-    . "$1"
-    fm_claude_fast_owned_by_self "$2"
+    pdir="$PROOT/$$"; mkdir -p "$pdir"; printf "%s (claude) S 1 1 1 0\n" "$$" > "$pdir/stat"
+    printf "claude\n" > "$pdir/comm"; : > "$pdir/cmdline"; chmod 000 "$pdir/cmdline"
+    printf "%s\n" "$$" > "$2/.lock"; . "$1"; fm_claude_fast_owned_by_self "$2"
   ' _ "$LIB_FAST" "$sdir" 2>/dev/null || fast_posix_rc=$?
   expect_code "$base_posix_rc" "$fast_posix_rc" "POSIX+errexit owned_by_self parity when args_ok=0"
 
@@ -564,15 +549,9 @@ SH
   patch_copy "$LIB_FAST" "$work/sens-c6/bin/fm-claude-fast-lock-lib.sh" '_chk=$(false; printf ok) || return 1' '_chk=ok'
   rc=0
   PATH="$pywrap:$PATH" PROOT="$proot" /bin/bash -e -o posix -u -c '
-    pdir="$PROOT/$$"
-    mkdir -p "$pdir"
-    printf "%s (claude) S 1 1 1 0\n" "$$" > "$pdir/stat"
-    printf "claude\n" > "$pdir/comm"
-    : > "$pdir/cmdline"
-    chmod 000 "$pdir/cmdline"
-    printf "%s\n" "$$" > "$2/.lock"
-    . "$1"
-    fm_claude_fast_owned_by_self "$2"
+    pdir="$PROOT/$$"; mkdir -p "$pdir"; printf "%s (claude) S 1 1 1 0\n" "$$" > "$pdir/stat"
+    printf "claude\n" > "$pdir/comm"; : > "$pdir/cmdline"; chmod 000 "$pdir/cmdline"
+    printf "%s\n" "$$" > "$2/.lock"; . "$1"; fm_claude_fast_owned_by_self "$2"
   ' _ "$work/sens-c6/bin/fm-claude-fast-lock-lib.sh" "$sdir" 2>/dev/null || rc=$?
   [ "$rc" -ne "$base_posix_rc" ] || fail "C6 sensitivity control: removing args_ok POSIX guard failed to diverge"
 
@@ -684,6 +663,28 @@ JS
     DSH_PROFILE=web DSH_SHELL=1 DSH_SESSION_ID=sess-1 fm_claude_fast_owned_by_self "$1"
   ' _ "$work/closer-claude" "$LIB_FAST" && fail "closer claude with DSH_PROFILE=web must refuse dsh-web: sidecar"
 
+  # Walk-to-walk exec (a: claude->dsh; b: dsh->claude; d: b + Walk 2 exit 2) and c: dsh-web sidecar sans DSH_PROFILE.
+  local tw="$work/tw" tw_case tw_out
+  make_proc_root_py_wrapper "$work/tw-py" "$tw"
+  for tw_case in a b c d; do
+    rm -rf "$tw" "$tw.2" "$tw.walks.f2" "$work/tw-s"; mkdir -p "$tw" "$work/tw-s"; : > "$tw.walks"
+    tw_out=$(PATH="$work/tw-py:$PATH" "$fc/claude" -c '
+      T=$1 S=$2 J=$3; unset DSH_PROFILE DSH_SHELL DSH_SESSION_ID FM_DSH_HARNESS CLAUDE_CODE_SESSION_ID CLAUDE_PID
+      n() { local r=$1; shift; mkdir -p "$r/$$"; printf "%s (%s) S 1 1 1 0\n" "$$" "$1" > "$r/$$/stat"; printf "%s\n" "$1" > "$r/$$/comm"; printf "%s\0" "$@" > "$r/$$/cmdline"; }
+      printf "%s\n" "$$" > "$S/.lock"
+      case "$5" in
+        a) n "$T" claude; n "$T.2" node "$J"; echo sid-a > "$S/.lock-session"; export DSH_PROFILE=web CLAUDE_CODE_SESSION_ID=sid-a CLAUDE_PID=$$ ;;
+        d) : > "$T.walks.f2"; n "$T" node "$J"; n "$T.2" claude; echo dsh-web:sid-b > "$S/.lock-session"; export DSH_PROFILE=web DSH_SHELL=1 DSH_SESSION_ID=sid-b ;;
+        b) n "$T" node "$J"; n "$T.2" claude; echo dsh-web:sid-b > "$S/.lock-session"; export DSH_PROFILE=web DSH_SHELL=1 DSH_SESSION_ID=sid-b ;;
+        c) n "$T" claude; echo dsh-web:sid-c > "$S/.lock-session"; export CLAUDE_CODE_SESSION_ID=sid-c CLAUDE_PID=$$ ;;
+      esac
+      . "$4"; f=0; fm_claude_fast_owned_by_self "$S" || f=$?; w=$(wc -l < "$T.walks"); b=0; fm_session_lock_owned_by_self "$S" || b=$?
+      [ "$5" = a ] && b=-; printf "%s %s %s\n" "$f" "$((w))" "$b"
+    ' _ "$tw" "$work/tw-s" "$work/node_modules/@deepseek-ai/dsh/lib/bin.js" "$LIB_FAST" "$tw_case")
+    case "$tw_case" in a) assert_equals "1 2 -" "$tw_out" "walk-to-walk claude->dsh with Claude-id sidecar must deny after 2 walks" ;;
+      *) assert_equals "1 2 1" "$tw_out" "case $tw_case: fast must deny after 2 walks, matching untouched baseline" ;; esac
+  done
+
   # C3 sensitivity control: bypassing native ID comparison in disposable copy fails refusal oracle.
   install_disposable_bin "$work/sens-c3"
   rm -f "$work/sens-c3/bin/fm-claude-fast-lock-lib.sh"
@@ -776,8 +777,8 @@ PY
     FM_C4_SYNC_DIR="$c4_sync" FM_C4_REAL_PROC_CHAIN="$PROC_CHAIN" FM_C4_WAIT_FOR_FILE="$c4_sync/dsh.ready" \
       DSH_READY_FILE="$c4_sync/dsh.ready" C4_STATE="$c4_state" C4_LIB="$c4_lib" C4_NODE="$node_bin" C4_JS="$c4_dsh_js" \
       "$fc/claude" -c '
-        printf "%s\n" "$$" > "$C4_STATE/.lock"
-        DSH_PROFILE=web bash -c '\''. "$C4_LIB"; fm_claude_fast_owned_by_self "$C4_STATE"; printf "%s\n" "$?" > "$FM_C4_SYNC_DIR/s.rc"'\'' </dev/null >/dev/null 2>&1 &
+        printf "%s\n" "$$" > "$C4_STATE/.lock"; printf "sid-c4\n" > "$C4_STATE/.lock-session"
+        DSH_PROFILE=web CLAUDE_CODE_SESSION_ID=sid-c4 CLAUDE_PID=$$ bash -c '\''. "$C4_LIB"; fm_claude_fast_owned_by_self "$C4_STATE"; printf "%s\n" "$?" > "$FM_C4_SYNC_DIR/s.rc"'\'' </dev/null >/dev/null 2>&1 &
         i=0; while [ ! -e "$FM_C4_SYNC_DIR/walk1.done" ] && [ "$i" -lt 800 ]; do sleep 0.01; i=$((i + 1)); done
         exec "$C4_NODE" "$C4_JS"
       ' </dev/null >/dev/null 2>&1 &
@@ -793,7 +794,7 @@ PY
     c4_rc=$(cat "$c4_sync/s.rc"); c4_walks=$(cat "$c4_sync/walk.count" 2>/dev/null || echo 0)
     if [ "$c4_mode" = prod ]; then
       assert_equals "2" "$c4_walks" "C4 exec prod: must execute 2 independent kernel walks"
-      expect_code 1 "$c4_rc" "C4 exec prod: live claude->exec(node dsh) transition must deny"
+      expect_code 1 "$c4_rc" "C4 exec prod: live claude->exec(node dsh) transition with Claude-id sidecar must deny"
     else
       assert_equals "1" "$c4_walks" "C4 exec cached mutant: runs only 1 kernel walk"
       expect_code 0 "$c4_rc" "C4 exec cached mutant: same-race transition flips to false allow"

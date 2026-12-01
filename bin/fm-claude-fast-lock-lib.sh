@@ -86,7 +86,7 @@ _fm_claude_fast_parse_row() {  # <line> <pid-v> <ppid-v> <comm-ok-v> <comm-enc-v
 }
 
 fm_claude_fast_ancestry_pids() {
-  local raw rc=0 body='' line pid comm_ok comm_enc args_ok args_enc comm args extending=0 printed=0
+  local raw rc=0
   if ! _fm_claude_fast_use_py; then
     fm_harness_ancestry_pids
     return
@@ -96,31 +96,8 @@ fm_claude_fast_ancestry_pids() {
     fm_harness_ancestry_pids
     return
   fi
-  [ "$raw" = FM_PROC_CHAIN_V1 ] || body=${raw#*$'\n'}
-  while [ -n "$body" ]; do
-    case "$body" in
-      *$'\n'*) line=${body%%$'\n'*}; body=${body#*$'\n'} ;;
-      *) line=$body; body='' ;;
-    esac
-    [ -n "$line" ] || continue
-    _fm_claude_fast_parse_row "$line" pid '' comm_ok comm_enc args_ok args_enc || break
-    [ "$comm_ok" -eq 1 ] || break
-    _fm_claude_fast_decode comm "$comm_enc"
-    if [ "$args_ok" -eq 1 ]; then
-      _fm_claude_fast_decode args "$args_enc"
-    else
-      args=$(false)
-    fi
-    if fm_harness_process_matches "$comm" "$args"; then
-      printf '%s\n' "$pid"
-      printed=1
-      [ "$FM_HARNESS_IS_CLAUDE" -eq 1 ] || break
-      extending=1
-    elif [ "$extending" -eq 1 ]; then
-      break
-    fi
-  done
-  [ "$printed" -eq 1 ]
+  _fm_claude_fast_match_raw "$raw" || return 1
+  printf '%s\n' "$_FM_FAST_PIDS"
 }
 
 fm_claude_fast_pid_alive() {  # <pid>
@@ -261,7 +238,7 @@ _fm_claude_fast_same_session() {  # <state> <raw> <pids> <nearest> <nearest_args
 
 fm_claude_fast_owned_by_self() {  # <state>
   local state=$1 lock_pid raw1='' pids1='' nearest1='' nearest1_ppid='' nearest1_args='' nearest1_args_ok=0
-  local raw2='' rc=0 rc2=0 native_needed=1 recorded='' pid
+  local raw2='' rc=0 rc2=0 native_needed=1 recorded='' rec_dsh=0 w1_dsh=0 w2_dsh=0 pid
   local raw_p='' rc_p=0 p_body='' p_line='' p_pid='' p_comm_ok=0 p_args_ok=0 p_args_enc='' p_args=''
   lock_pid=$(cat "$state/.lock" 2>/dev/null || true)
   case "$lock_pid" in
@@ -284,24 +261,22 @@ fm_claude_fast_owned_by_self() {  # <state>
   nearest1_args_ok=$_FM_FAST_NEAREST_ARGS_OK
 
   # Native Web requires an independent second OS ancestry walk, never Walk 1's rows.
-  if [ "${DSH_PROFILE:-}" = web ]; then
+  recorded=$(fm_session_lock_recorded_session_id "$state") || recorded=''
+  case "$recorded" in dsh-web:*) rec_dsh=1 ;; esac
+  if [ "${DSH_PROFILE:-}" = web ] || [ "$rec_dsh" -eq 1 ]; then
+    [ "$nearest1_args_ok" -eq 1 ] && fm_dsh_args_are_dsh "$nearest1_args" && w1_dsh=1
     raw2=$("$_FM_PY_BIN" -E -s "$_FM_CLAUDE_FAST_PROC_CHAIN" chain "$$" 2>/dev/null) || rc2=$?
     if [ "$rc2" -ne 0 ] || [ "${raw2%%$'\n'*}" != FM_PROC_CHAIN_V1 ]; then
-      if fm_session_lock_is_native_web; then
-        native_needed=0
-      fi
-    elif ! _fm_claude_fast_match_raw "$raw2"; then
-      return 1
-    elif [ "$_FM_FAST_NEAREST_ARGS_OK" -eq 1 ] \
-      && fm_dsh_args_are_dsh "$_FM_FAST_NEAREST_ARGS"; then
+      fm_session_lock_is_native_web && w2_dsh=1
+    else
+      _fm_claude_fast_match_raw "$raw2" || return 1
+      [ "$_FM_FAST_NEAREST" = "$nearest1" ] || return 1
+      [ "$_FM_FAST_NEAREST_ARGS_OK" -eq 1 ] && fm_dsh_args_are_dsh "$_FM_FAST_NEAREST_ARGS" && w2_dsh=1
+    fi
+    [ "$w1_dsh" -eq "$w2_dsh" ] || return 1
+    if [ "$w2_dsh" -eq 1 ] || [ "$rec_dsh" -eq 1 ]; then
       native_needed=0
     fi
-  fi
-  if [ "$native_needed" -ne 0 ]; then
-    recorded=$(fm_session_lock_recorded_session_id "$state") || recorded=''
-    case "$recorded" in
-      dsh-web:*) native_needed=0 ;;
-    esac
   fi
 
   if [ "$native_needed" -eq 0 ]; then
