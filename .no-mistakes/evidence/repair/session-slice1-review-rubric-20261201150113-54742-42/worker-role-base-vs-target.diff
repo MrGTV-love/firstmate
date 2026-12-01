@@ -1,0 +1,3 @@
+34a35,36
+>   - Flag newly added accept-only or non-falsifying tests whose assertions still pass when the guarded commit, branch, or invariant is broken.
+>   - Treat deselected or skipped mandatory test cases, such as `N deselected` in a test runner summary, as zero execution credit rather than a passing verification of those cases.

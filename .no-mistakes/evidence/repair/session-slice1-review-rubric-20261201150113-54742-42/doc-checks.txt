@@ -1,0 +1,21 @@
+$ bin/fm-doc-audience-check.sh   (target 71556a6e6)
+fm-doc-audience-check: ok surfaces=159 local_links=1864
+exit=0
+
+# section that owns the two new lines
+19: [## Intent-to-test alignment]   - Flag newly added accept-only or non-falsifying tests whose assertions still pass when ...
+20: [## Intent-to-test alignment]   - Treat deselected or skipped mandatory test cases, such as `N deselected` in a test run...
+
+# style: added lines, sentence-end count per line (want 1), non-ASCII bytes (want 0)
+sentence_ends=1 non_ascii=0
+sentence_ends=1 non_ascii=0
+
+# files changed base..target
+M	docs/review-rubric.md
+
+# forbidden items in the diff (want 0 hits)
+0
+
+# control: audience check on a throwaway copy with the rubric entry removed from documentation-audiences.json
+fm-doc-audience-check: unclassified: docs/review-rubric.md
+exit=1
