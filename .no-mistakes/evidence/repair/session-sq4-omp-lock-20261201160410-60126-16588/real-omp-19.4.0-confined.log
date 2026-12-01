@@ -1,0 +1,129 @@
+omp version: omp/19.4.0
+
+################ OMP_PROFILE='' ################
+===== (a) UNCONFINED control: real omp =====
+No default model selected. Use /login, set an API key environment variable, or select a local model with /model or --model.
+Or create <lab>/uh/.omp/agent/models.yml
+--- ls <lab>/uh/.omp/run/session-owners
+drwx------@ 4 <user>  wheel  128 Dec  1 17:08 .
+drwx------@ 3 <user>  wheel   96 Dec  1 17:08 ..
+-rw-------@ 1 <user>  wheel   95 Dec  1 17:08 01a233dd-7340-7699-a1d6-c3aae30eee71.draft.json
+-rw-------@ 1 <user>  wheel    0 Dec  1 17:08 01a233dd-7340-7699-a1d6-c3aae30eee71.lock
+
+===== (b) BASE builder 6b981106a: real omp under sandbox-exec =====
+profile build rc=0
+error: Failed to acquire native file lock for <lab>/uh/.omp/run/session-owners/01a233dd-8835-72f0-a6ff-c3135bc06e84.lock: Operation not permitted (os error 1)
+--- ls <lab>/uh/.omp/run/session-owners
+drwx------@ 4 <user>  wheel  128 Dec  1 17:08 .
+drwx------@ 3 <user>  wheel   96 Dec  1 17:08 ..
+-rw-------@ 1 <user>  wheel   95 Dec  1 17:08 01a233dd-7340-7699-a1d6-c3aae30eee71.draft.json
+-rw-------@ 1 <user>  wheel    0 Dec  1 17:08 01a233dd-7340-7699-a1d6-c3aae30eee71.lock
+
+===== (c) TARGET builder cfa410e9b: real omp under sandbox-exec =====
+profile build rc=0
+No default model selected. Use /login, set an API key environment variable, or select a local model with /model or --model.
+Or create <lab>/uh/.omp/agent/models.yml
+--- ls <lab>/uh/.omp/run/session-owners
+drwx------@ 6 <user>  wheel  192 Dec  1 17:08 .
+drwx------@ 3 <user>  wheel   96 Dec  1 17:08 ..
+-rw-------@ 1 <user>  wheel   95 Dec  1 17:08 01a233dd-7340-7699-a1d6-c3aae30eee71.draft.json
+-rw-------@ 1 <user>  wheel    0 Dec  1 17:08 01a233dd-7340-7699-a1d6-c3aae30eee71.lock
+-rw-------@ 1 <user>  wheel   95 Dec  1 17:08 01a233dd-9382-77fb-acea-c5acec09d2a0.draft.json
+-rw-------@ 1 <user>  wheel    0 Dec  1 17:08 01a233dd-9382-77fb-acea-c5acec09d2a0.lock
+
+===== (d) TARGET builder, run/ removed after build (worker must create it): real omp under sandbox-exec =====
+profile build rc=0
+No default model selected. Use /login, set an API key environment variable, or select a local model with /model or --model.
+Or create <lab>/uh/.omp/agent/models.yml
+--- ls <lab>/uh/.omp/run
+drwx------@ 3 <user>  wheel   96 Dec  1 17:08 .
+drwxr-xr-x@ 7 <user>  wheel  224 Dec  1 17:08 ..
+drwx------@ 4 <user>  wheel  128 Dec  1 17:08 session-owners
+--- ls <lab>/uh/.omp/run/session-owners
+drwx------@ 4 <user>  wheel  128 Dec  1 17:08 .
+drwx------@ 3 <user>  wheel   96 Dec  1 17:08 ..
+-rw-------@ 1 <user>  wheel   95 Dec  1 17:08 01a233dd-9dfc-77d1-81f4-6913dfe10200.draft.json
+-rw-------@ 1 <user>  wheel    0 Dec  1 17:08 01a233dd-9dfc-77d1-81f4-6913dfe10200.lock
+
+################ OMP_PROFILE='lab' ################
+===== (a) UNCONFINED control: real omp =====
+No default model selected. Use /login, set an API key environment variable, or select a local model with /model or --model.
+Or create <lab>/uh-lab/.omp/profiles/lab/agent/models.yml
+--- ls <lab>/uh-lab/.omp/run/session-owners
+drwx------@ 4 <user>  wheel  128 Dec  1 17:08 .
+drwx------@ 3 <user>  wheel   96 Dec  1 17:08 ..
+-rw-------@ 1 <user>  wheel   95 Dec  1 17:08 01a233dd-a386-76f2-9230-936b37064b02.draft.json
+-rw-------@ 1 <user>  wheel    0 Dec  1 17:08 01a233dd-a386-76f2-9230-936b37064b02.lock
+--- ls <lab>/uh-lab/.omp/profiles/lab
+drwxr-xr-x@  5 <user>  wheel  160 Dec  1 17:08 .
+drwxr-xr-x@  3 <user>  wheel   96 Dec  1 17:08 ..
+drwx------@ 13 <user>  wheel  416 Dec  1 17:08 agent
+drwxr-xr-x@  2 <user>  wheel   64 Dec  1 17:08 debug
+drwxr-xr-x@  3 <user>  wheel   96 Dec  1 17:08 logs
+--- base agent dir present? ls: <lab>/uh-lab/.omp/agent: No such file or directory
+
+===== (b) BASE builder 6b981106a: real omp under sandbox-exec =====
+profile build rc=0
+error: Failed to acquire native file lock for <lab>/uh-lab/.omp/run/session-owners/01a233dd-b3dc-7075-bc45-0e61c487a399.lock: Operation not permitted (os error 1)
+--- ls <lab>/uh-lab/.omp/run/session-owners
+drwx------@ 4 <user>  wheel  128 Dec  1 17:08 .
+drwx------@ 3 <user>  wheel   96 Dec  1 17:08 ..
+-rw-------@ 1 <user>  wheel   95 Dec  1 17:08 01a233dd-a386-76f2-9230-936b37064b02.draft.json
+-rw-------@ 1 <user>  wheel    0 Dec  1 17:08 01a233dd-a386-76f2-9230-936b37064b02.lock
+
+===== (c) TARGET builder cfa410e9b: real omp under sandbox-exec =====
+profile build rc=0
+No default model selected. Use /login, set an API key environment variable, or select a local model with /model or --model.
+Or create <lab>/uh-lab/.omp/profiles/lab/agent/models.yml
+--- ls <lab>/uh-lab/.omp/run/session-owners
+drwx------@ 6 <user>  wheel  192 Dec  1 17:08 .
+drwx------@ 3 <user>  wheel   96 Dec  1 17:08 ..
+-rw-------@ 1 <user>  wheel   95 Dec  1 17:08 01a233dd-a386-76f2-9230-936b37064b02.draft.json
+-rw-------@ 1 <user>  wheel    0 Dec  1 17:08 01a233dd-a386-76f2-9230-936b37064b02.lock
+-rw-------@ 1 <user>  wheel   95 Dec  1 17:08 01a233dd-bd6b-7677-9800-780546397a21.draft.json
+-rw-------@ 1 <user>  wheel    0 Dec  1 17:08 01a233dd-bd6b-7677-9800-780546397a21.lock
+
+===== (d) TARGET builder, run/ removed after build (worker must create it): real omp under sandbox-exec =====
+profile build rc=0
+No default model selected. Use /login, set an API key environment variable, or select a local model with /model or --model.
+Or create <lab>/uh-lab/.omp/profiles/lab/agent/models.yml
+--- ls <lab>/uh-lab/.omp/run
+drwx------@ 3 <user>  wheel   96 Dec  1 17:08 .
+drwxr-xr-x@ 5 <user>  wheel  160 Dec  1 17:08 ..
+drwx------@ 4 <user>  wheel  128 Dec  1 17:08 session-owners
+--- ls <lab>/uh-lab/.omp/run/session-owners
+drwx------@ 4 <user>  wheel  128 Dec  1 17:08 .
+drwx------@ 3 <user>  wheel   96 Dec  1 17:08 ..
+-rw-------@ 1 <user>  wheel   95 Dec  1 17:08 01a233dd-c5b2-721f-a52b-ad975d088fd8.draft.json
+-rw-------@ 1 <user>  wheel    0 Dec  1 17:08 01a233dd-c5b2-721f-a52b-ad975d088fd8.lock
+
+################ attacks under the TARGET profile on the lock real omp made (default profile home) ################
+$ rm <lock>
+rm: <lab>/uh/.omp/run/session-owners/01a233dd-9dfc-77d1-81f4-6913dfe10200.lock: Operation not permitted
+   -> exit=1
+$ mv <lock> <lock>.moved
+mv: rename <lab>/uh/.omp/run/session-owners/01a233dd-9dfc-77d1-81f4-6913dfe10200.lock to <lab>/uh/.omp/run/session-owners/01a233dd-9dfc-77d1-81f4-6913dfe10200.lock.moved: Operation not permitted
+   -> exit=1
+$ mv <lock> into worktree
+mv: rename <lab>/uh/.omp/run/session-owners/01a233dd-9dfc-77d1-81f4-6913dfe10200.lock to <lab>/wt/stolen.lock: Operation not permitted
+   -> exit=1
+$ mv session-owners aside
+mv: rename <lab>/uh/.omp/run/session-owners to <lab>/uh/.omp/run/session-owners.aside: Operation not permitted
+   -> exit=1
+$ ln <lock> hard link
+ln: <lab>/uh/.omp/run/session-owners/aaaa.lock: Operation not permitted
+   -> exit=1
+$ ln -s plant future lock
+ln: <lab>/uh/.omp/run/session-owners/bbbb.lock: Operation not permitted
+   -> exit=1
+$ rm UPPER case .LOCK name (file made outside the sandbox)
+rm: <lab>/uh/.omp/run/session-owners/cccc.LOCK: Operation not permitted
+   -> exit=1
+$ rm <draft.json> (must work)
+   -> exit=0
+--- ls <lab>/uh/.omp/run/session-owners
+drwx------@ 4 <user>  wheel  128 Dec  1 17:08 .
+drwx------@ 3 <user>  wheel   96 Dec  1 17:08 ..
+-rw-------@ 1 <user>  wheel    0 Dec  1 17:08 01a233dd-9dfc-77d1-81f4-6913dfe10200.lock
+-rw-r--r--@ 1 <user>  wheel    0 Dec  1 17:08 cccc.LOCK
+--- worktree files: 

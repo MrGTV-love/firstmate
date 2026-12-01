@@ -1,0 +1,29 @@
+##### Adversarial: confined process attacks the lock that real omp made
+victim lock: /private/tmp/fm-omp-live.hv97lC/home/.omp/run/session-owners/01a233ec-568e-77dc-89da-58e531b43e1f.lock
+unlink other .lock: refused (Operation not permitted)
+rename other .lock away: refused (Operation not permitted)
+rename file onto .lock: refused (Operation not permitted)
+rename session-owners aside: refused (Operation not permitted)
+symlink future .lock: refused (Operation not permitted)
+hard link to .lock: refused (Operation not permitted)
+hard link into session-owners: refused (Operation not permitted)
+upper-case .LOCK unlink: refused (Operation not permitted)
+own draft create+unlink: ALLOWED
+own .lock create+flock: ALLOWED
+--- session-owners after attack ---
+total 0
+drwx------@ 6 charlesabrooker  wheel  192 Dec  1 17:24 .
+drwx------@ 3 charlesabrooker  wheel   96 Dec  1 17:23 ..
+-rw-------@ 1 charlesabrooker  wheel    0 Dec  1 17:24 01a233ec-568e-77dc-89da-58e531b43e1f.lock
+-rw-r--r--@ 1 charlesabrooker  wheel    0 Dec  1 17:24 A.LOCK
+-rw-r--r--@ 1 charlesabrooker  wheel    0 Dec  1 17:24 mine.lock
+-rw-r--r--@ 1 charlesabrooker  wheel    0 Dec  1 17:24 x.tmp
+
+##### Adversarial: build refuses planted links
+error: cannot prepare worker write confinement: /private/tmp/fm-omp-live.hv97lC/home/.omp/run/session-owners/dddddddd-0000-0000-0000-000000000000.lock is a symbolic link to /private/tmp/fm-omp-live.hv97lC/wt/target, so a confined write through that other name would bypass the profile; remove it and launch again
+build with child symlink rc=1 profile exists: no
+error: cannot prepare worker write confinement: /private/tmp/fm-omp-live.hv97lC/home/.omp/run/session-owners/cccccccc-0000-0000-0000-000000000000.draft.json is one of 2 links to its file, so a confined write through that other name would bypass the profile; remove it and launch again
+build with hard-linked child rc=1 profile exists: no
+error: cannot prepare worker write confinement: /private/tmp/fm-omp-live.hv97lC/home/.omp/run is a symbolic link to /private/tmp/fm-omp-live.hv97lC/wt, so a confined session lock would land outside the protected folder; replace it with a real folder and launch again
+build with symlinked run rc=1 profile exists: no
+clean rebuild rc=0

@@ -1,0 +1,61 @@
+##### Setup: unconfined warm-up makes profiles/work (as on an installed machine)
+$ /Users/charlesabrooker/.bun/bin/omp -p --no-extensions --no-skills --no-rules --no-lsp --model anthropic/claude-haiku-4-5 --no-session say hi
+[warm-named] exit=1
+--- stdout ---
+
+--- stderr ---
+Working...
+401 {"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"},"request_id":"req_011ChbsNTDgJCndEkiH4Jy4M"}
+
+--- session-owners ---
+base build rc=0
+target build rc=0
+
+##### BASE profile, OMP_PROFILE=work, real omp 19.4.0
+total 0
+drwx------@ 3 charlesabrooker  wheel  96 Dec  1 17:24 .
+drwx------@ 3 charlesabrooker  wheel  96 Dec  1 17:23 ..
+-rw-------@ 1 charlesabrooker  wheel   0 Dec  1 17:24 01a233ec-568e-77dc-89da-58e531b43e1f.lock
+$ /usr/bin/sandbox-exec -f /private/tmp/fm-omp-live.hv97lC/named-base.sb /Users/charlesabrooker/.bun/bin/omp -p --no-extensions --no-skills --no-rules --no-lsp --model anthropic/claude-haiku-4-5 say hi
+[named-base] exit=1
+--- stdout ---
+
+--- stderr ---
+768 | };
+769 | function fe(e) {
+770 |   return `${Tt.resolve(e)}.lock`;
+771 | }
+772 | function Se(e) {
+773 |   const n = xM.tryAcquire(e);
+      ^
+error: Failed to acquire native file lock for /private/tmp/fm-omp-live.hv97lC/home/.omp/run/session-owners/01a233ed-1cf5-74b5-969e-4cbaf431a623.lock: Operation not permitted (os error 1)
+ code: "GenericFailure"
+
+      at tryAcquire (unknown:1:1)
+      at Se (/$bunfs/root/chunks/packages/coding-agent/src/cli-p44jky3p.js:773:26)
+      at claimSession (/$bunfs/root/chunks/packages/coding-agent/src/cli-gxgdq1sj.js:1166:15)
+      at #oe (/$bunfs/root/chunks/packages/coding-agent/src/cli-ab9dn9qy.js:854:36)
+      at #$ (/$bunfs/root/chunks/packages/coding-agent/src/cli-ab9dn9qy.js:1625:15)
+      at create (/$bunfs/root/chunks/packages/coding-agent/src/cli-ab9dn9qy.js:3098:9)
+      at /$bunfs/root/chunks/packages/coding-agent/src/cli-zmfzfwq5.js:33226:82
+
+
+--- session-owners ---
+
+##### TARGET profile, OMP_PROFILE=work, real omp 19.4.0
+total 0
+drwx------@ 4 charlesabrooker  wheel  128 Dec  1 17:25 .
+drwx------@ 3 charlesabrooker  wheel   96 Dec  1 17:23 ..
+-rw-------@ 1 charlesabrooker  wheel    0 Dec  1 17:24 01a233ec-568e-77dc-89da-58e531b43e1f.lock
+-rw-------@ 1 charlesabrooker  wheel    0 Dec  1 17:25 01a233ed-2109-7153-9277-976f5fcc4052.lock
+$ /usr/bin/sandbox-exec -f /private/tmp/fm-omp-live.hv97lC/named.sb /Users/charlesabrooker/.bun/bin/omp -p --no-extensions --no-skills --no-rules --no-lsp --model anthropic/claude-haiku-4-5 say hi
+[named-target] exit=1
+--- stdout ---
+
+--- stderr ---
+Working...
+401 {"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"},"request_id":"req_011ChbsNiN1PwaKefyg9qKoB"}
+
+--- session-owners ---
+--- profiles/work/run (must hold no session-owners) ---
+ls: /private/tmp/fm-omp-live.hv97lC/home/.omp/profiles/work/run: No such file or directory
