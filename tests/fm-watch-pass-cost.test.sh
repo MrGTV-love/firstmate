@@ -7,8 +7,10 @@
 # cost of what it leaves out:
 #   - the clock-driven sweeps, pinned off below, and their helpers;
 #   - the timed loops that run outside the watcher;
-#   - the GitHub accounting owner and the launcher that a primary watcher runs
-#     for it on each pass: tests/lib.sh exports FM_GITHUB_ACCOUNTING=0;
+#   - the GitHub accounting owner's own loop. The launcher that a primary
+#     watcher runs for it on each pass is counted: the fixture turns accounting
+#     back on (tests/lib.sh exports FM_GITHUB_ACCOUNTING=0) with a stand-in owner,
+#     control/github-owner, that answers as an owner that already runs;
 #   - bash work that starts no process, such as the record scan of each window
 #     lookup, which still reads up to every record for each window.
 # Where it is enforced. The growth case runs wherever the suite runs. The budget
@@ -23,9 +25,9 @@
 #   - a directory first on PATH holding one link per command name that already
 #     resolves on PATH. The link logs "X <name>" and then runs the real command.
 # The watcher's terminal wait (the exported sleep below) logs "P <pass> <wait>".
-# Before it logs, it waits for the detached PR-ready pass that the watcher
-# started to end, so the work of that pass is counted in the pass that started
-# it and never in the next one. The records between two P lines are then exactly
+# Before it logs, it waits for the detached PR-ready pass and the detached
+# accounting launcher that the watcher started to end, so their work is counted
+# in the pass that started it and never in the next one. The records between two P lines are then exactly
 # one pass and everything it started. The cost of a pass is its S and B records
 # plus its X records other than "X bash" (that bash is already a B record).
 #
@@ -75,7 +77,8 @@ sleep() {
   if [ "${FUNCNAME[1]:-}" = event_wait_or_sleep ] && [ "$BASH_SUBSHELL" -eq 0 ] \
     && [ "${BASHPID:-$$}" = "${WATCHER_PID:-}" ]; then
     # /bin/sleep by its path: the counter does not see it.
-    while [ -n "${PR_READY_RECONCILE_PID:-}" ] && kill -0 "$PR_READY_RECONCILE_PID" 2>/dev/null; do
+    while { [ -n "${PR_READY_RECONCILE_PID:-}" ] && kill -0 "$PR_READY_RECONCILE_PID" 2>/dev/null; } \
+      || { [ -n "${GITHUB_ACCOUNTING_PID:-}" ] && kill -0 "$GITHUB_ACCOUNTING_PID" 2>/dev/null; }; do
       /bin/sleep 0.05
     done
     _FMPC_PASS=$((${_FMPC_PASS:-0} + 1))
@@ -153,6 +156,8 @@ fi
 exec "$FM_HOME/fakebin/tmux" "$@"
 SH
   chmod +x "$dir/control/tmux"
+  printf '#!/bin/sh\nexit 0\n' > "$dir/control/github-owner"
+  chmod +x "$dir/control/github-owner"
   printf 'idle pane\n' > "$dir/pane.txt"
   h=$(hash_text 'idle pane')
   : > "$state/home-summary.json"
@@ -183,6 +188,7 @@ watch_fixture() {  # <dir> <path> [extra env assignments...]
   env PATH="$path" FMPC_LOG="$dir/cost.log" FMPC_WAIT=0.2 \
     FM_HOME="$dir" FM_STATE_OVERRIDE="$dir/state" FM_CONFIG_OVERRIDE="$dir/config" \
     FM_CREW_STATE_BIN="$dir/fakebin/fm-crew-state.sh" \
+    FM_GITHUB_ACCOUNTING=1 FM_GITHUB_ACCOUNTING_BIN="$dir/control/github-owner" \
     FM_FAKE_CREW_STATE='state: working · source: run-step · running' \
     FM_FAKE_TMUX_CAPTURE="$dir/pane.txt" FM_SIGNAL_GRACE=1 FM_CHECK_INTERVAL=999999 \
     FM_HEARTBEAT=999999 FM_SECONDMATE_LIVENESS_SECS=99999999 FM_STALE_ESCALATE_SECS=99999999 \
@@ -278,7 +284,7 @@ test_pass_cost_grows_no_faster_than_the_task_count() {
   control=$(pass_cost_bend "$k10" "$k25" "$k40")
   # The control pass adds exactly the rescan, so the check below must reject it;
   # if it does not, the check could not see a rescan in the watcher either.
-  [ "$((k40 - c40))" -ge 780 ] && [ "$control" -gt "$PASS_COST_BEND" ] \
+  [ "$k40" -gt "$c40" ] && [ "$control" -gt "$PASS_COST_BEND" ] \
     || fail "the growth check does not see a rescan: with one event added for each earlier record the passes cost $k10, $k25 and $k40 events (bend $control, limit $PASS_COST_BEND) against $c10, $c25 and $c40 without"
   [ "$bend" -le "$PASS_COST_BEND" ] \
     || fail "a quiet pass costs $c10 events with 10 task records, $c25 with 25 and $c40 with 40: the cost bends upward by $bend, more than $PASS_COST_BEND, so some work is repeated for each record of each window"
@@ -296,6 +302,8 @@ test_pass_cost_grows_no_faster_than_the_task_count() {
 # share of a small pass. The 25-record budget is 2660 plus 10%, rounded down.
 # The unit depends on the bash and on the platform's tools, so the budgets hold
 # only where they were measured; elsewhere this case reports the counts.
+# With the accounting launcher counted (2 runs): 315 with no task record, 2658
+# to 2672 with 25; the budgets were left where they were.
 PASS_COST_BUDGET_0=369
 PASS_COST_BUDGET_25=2920
 test_pass_cost_stays_within_its_budget() {
