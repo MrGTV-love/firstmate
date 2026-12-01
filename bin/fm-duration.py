@@ -2720,6 +2720,8 @@ def own_timeout(key, milliseconds, event_id=None):
     for r in history:
         if r['event'] == 'filing' and r.get('task'):
             open_filing[r['task']] = r
+        elif r['event'] == 'filed' and r.get('ledger_pending') is True and r.get('task'):
+            open_filing.setdefault(r['task'], r)
         elif r['event'] == 'filing_done':
             open_filing.pop(r.get('task'), None)
     home_data = data_dir()
