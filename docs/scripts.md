@@ -160,7 +160,10 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-vendor-auth-probe.sh`| Run one hard-bounded, non-destructive authentication probe of a named vendor CLI and report the fact |
 | [`fm-wake-drain.sh`](../bin/fm-wake-drain.sh) | Inspect, present, and acknowledge actor-local wake rows; its header owns query and presentation modes |
 | `fm-wake-grant.sh`       | Serialize Pi supervision-branch wake-row claim activation, publication, release, and deactivation |
-| `fm-wake-lib.sh`         | Shared durable wake queue, recovery generations, portable locks, and watcher identity/health helpers |
+| `fm-wake-lib.sh`         | Shared durable wake queue facade, SQLite recovery/autoarm state facade, and portable lock helpers |
+| `fm-lock-core-lib.sh`    | Zero-dependency leaf portable directory locks, PID identity, and epoch/mtime helpers |
+| `fm-slot-lock-lib.sh`    | Leaf Treehouse slot ownership, project lock paths, teardown return-pending records, and local home enumeration |
+| `fm_supervision_store.py` | SQLite WAL store for durable wake queues, recovery episodes, actor claims/grants, status cursors/folds, and watcher/daemon timers |
 | `fm-path-lib.sh`         | Fork-free `dirname`/`basename` equivalents with no source-time side effects             |
 | `fm-classify-lib.sh`     | Shared wake classifier and cursor-backed presentation scans; its [header](../bin/fm-classify-lib.sh) identifies the composed status and UTC contract owners |
 | `fm-send.sh`             | Steer a task via a durable inbox record plus doorbell, or send a supported key or typed harness invocation through the recorded backend |

@@ -114,9 +114,7 @@ run_pass() {
 }
 
 refusal_wakes() {  # <id>
-  [ -f "$CASE/home/state/.wake-queue" ] || { echo 0; return; }
-  awk -F '\t' -v key="pr-ready-refused:$1" '$3 == "check" && $4 == key' \
-    "$CASE/home/state/.wake-queue" | wc -l | tr -d ' '
+  fm_test_wake_lines "$CASE/home/state" | awk -F '\t' -v key="pr-ready-refused:$1" '$3 == "check" && $4 == key { n++ } END { print n + 0 }'
 }
 
 start_watcher() {  # [VAR=value...]
@@ -196,7 +194,7 @@ out=$(run_pass)
 assert_unregistered ready
 [ "$(printf '%s\n' "$out" | grep -c 'registration refused:')" -eq 1 ] || fail 'initial refusal missing'
 [ "$(refusal_wakes ready)" -eq 1 ] || fail 'refusal did not queue exactly one check wake'
-awk -F '\t' '$4 == "pr-ready-refused:ready"' "$CASE/home/state/.wake-queue" | grep -q "registration of $URL refused: .*draft" \
+fm_test_wake_lines "$CASE/home/state" | awk -F '\t' '$4 == "pr-ready-refused:ready"' | grep -q "registration of $URL refused: .*draft" \
   || fail 'refusal wake does not name the PR and the draft reason'
 age_refusal ready 660
 out=$(run_pass)
@@ -234,7 +232,7 @@ age_refusal ready 660
 out=$(run_pass)
 [ "$(cat "$CASE/guard.count")" -eq 2 ] || fail 'aged refusal did not reach the registrar again'
 [ "$(refusal_wakes ready)" -eq 1 ] || fail "a changed guard banner queued a second wake for the same refusal: $out"
-! grep -q 'banner' "$CASE/home/state/.wake-queue" || fail 'guard banner leaked into the refusal wake'
+! fm_test_wake_has "$CASE/home/state" 'banner' || fail 'guard banner leaked into the refusal wake'
 printf '%s\n' "$out" | grep -q 'registration refused: error: ' || fail "refusal line does not carry the registrar error: $out"
 pass 'a changing fm-guard.sh banner neither re-wakes the same refusal nor enters its reason'
 

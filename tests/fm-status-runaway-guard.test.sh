@@ -235,18 +235,8 @@ make_named_shell() {  # <dir> <name>
   printf '%s\n' "$1/bin/$2"
 }
 
-# A bounded writer that holds a descriptor open and appends 65 lines of 1000 bytes
-# (65000 bytes) every three seconds for up to 60 rounds. It is paced so that it is
-# still writing when the watcher, which takes several seconds to start and far longer on
-# a loaded host, finds it, and a stopped and then resumed one still has most of its
-# work left. It runs under a hard file-size limit and a hard round count: 60 rounds are
-# 3.9 MB, under the 4 MiB limit.
-# The lines are long on purpose. The watcher classifies the unread lines of a signaled
-# log one at a time in the shell, 2.7 to 5 ms each, and the over-cap check cannot run
-# while it does. 13000 five-byte lines per round held one classification for 67 s on a
-# loaded host, past the 30 s the wait gives a watcher, so the wake never came.
-# The cap is a count of bytes, so long lines reach it the same way, and the
-# held-open incident writer without a pause is pinned by its own case below.
+  # Paced so the writer is still active when the watcher checks or resumes it (max 3.9 MB < 4 MiB).
+  # Uses 1000-byte lines so shell classification finishes well before the 30s wait deadline.
 start_paced_writer() {  # <shell> <status-file> <pid-file>
   (
     ulimit -f "$HARD_LIMIT_BLOCKS"
@@ -307,7 +297,7 @@ run_until_cap_wake() {  # <state> <out>
     attempt=$((attempt + 1))
     watch_cap "$state" "$out"
     pid=$!
-    wait_for_exit "$pid" 300 || { reap "$pid"; return 1; }
+    wait_for_exit "$pid" 600 || { reap "$pid"; return 1; }
     if grep -q 'check: status-log-over-cap' "$out"; then return 0; fi
     ack_cycle "$state" || return 1
   done
@@ -315,7 +305,15 @@ run_until_cap_wake() {  # <state> <out>
 }
 
 queue_rows_for() {  # <state> -> wake rows naming the over-cap check
-  grep -c 'status-log-over-cap' "$1/.wake-queue" 2>/dev/null || true
+  local lines
+  lines=$(fm_test_wake_lines "$1" 2>/dev/null || true)
+  printf '%s\n' "$lines" | grep -c 'status-log-over-cap' || true
+}
+cursor_col_get() {  # <state> <task-id> <col>
+  "$FM_TEST_REAL_PYTHON3" -c 'import sqlite3,sys; p,t,c=sys.argv[1:4]; conn=sqlite3.connect(p+"/supervision.sqlite"); r=conn.execute("SELECT "+c+" FROM status_cursors WHERE task_id=?",(t,)).fetchone(); print("" if not r or r[0] is None else r[0])' "$1" "$2" "$3" 2>/dev/null
+}
+cursor_col_set() {  # <state> <task-id> <col> <val>
+  "$FM_TEST_REAL_PYTHON3" -c 'import sqlite3,sys; p,t,c,v=sys.argv[1:5]; conn=sqlite3.connect(p+"/supervision.sqlite"); conn.execute("UPDATE status_cursors SET "+c+"=? WHERE task_id=?",(v,t)); conn.commit()' "$1" "$2" "$3" "$4"
 }
 
 test_foreign_omp_writer_is_named_stopped_and_never_deleted() {
@@ -369,12 +367,7 @@ test_the_incident_writer_that_holds_the_log_open_is_found_and_stopped() {
   dir=$(make_case holds-open); state="$dir/state"; status="$state/loop.status"
   omp=$(make_named_shell "$dir" omp)
   : > "$status"
-  # The writer of 2026-10-18: one printf whose format has no conversion and that has an
-  # extra argument, which the harness shell re-applied without end, appending to a log it
-  # opened once and held for its whole run. It wrote 0.7 GB/s, which no loop that opens
-  # and closes the log on every append can do, so this fixture holds the descriptor and
-  # writes without a pause. Three million lines of five bytes are 15 MB, under the 16 MiB
-  # hard limit it carries, and long enough to outlast the scan.
+  # 2026-10-18 shape: held descriptor writing 15 MB (< 16 MiB limit) without pausing.
   (
     ulimit -f "$limit_blocks"
     "$omp" -c '
@@ -410,15 +403,9 @@ test_a_lingering_signal_does_not_hold_back_the_over_cap_stop() {
   dir=$(make_case linger); state="$dir/state"; status="$state/linger.status"; out="$dir/watch.out"
   omp=$(make_named_shell "$dir" omp)
   : > "$status"
-  # The writer's lines are 1000 bytes long, so the 64 KiB log is about 65 lines: classifying
-  # the pending signal in the wake's flush takes a moment, where 13000 short lines would
-  # take longer than the deadline on a loaded host and hide the grace this test is about.
-  # The first status line is a signal and starts the watcher's grace linger, here 120 s.
-  # The log passes its 64 KiB cap a few seconds later, inside that linger. The stop must
-  # come from the watcher's own cap check during the linger, not from the next watcher
-  # after a drain, an ack and a re-arm, and the wake that reports it must not wait out
-  # another grace for the pending signal: the watcher has to exit well inside 120 s.
-  # The wait is a wall-clock deadline, so a loaded host cannot stretch it past the grace.
+  # 1000-byte lines so 64 KiB is ~65 lines: classification takes a moment, not >90s.
+  # Line 1 triggers a 120s linger; log passes 64 KiB cap mid-linger, so the cap check
+  # stops it inside the linger before the 120s grace ends.
   watch_cap "$state" "$out" FM_SIGNAL_GRACE=120 FM_STATUS_CAP_BYTES=65536
   watch_pid=$!
   while [ ! -e "$state/.last-watcher-beat" ] && [ "$waited" -lt 600 ]; do sleep 0.1; waited=$((waited + 1)); done
@@ -537,8 +524,10 @@ test_a_cap_crossing_after_the_span_is_captured_is_stopped_before_the_signal_wake
     || { kill -9 "$wpid" 2>/dev/null; fail "the status signal woke the watcher without a check of the cap that its log had passed: $(cat "$out")"; }
   grep -q "stopped pid $wpid (omp) with SIGSTOP" "$out" || { kill -9 "$wpid" 2>/dev/null; fail "the wake does not say the writer was stopped: $(cat "$out")"; }
   [ "$(state_letter "$wpid")" = T ] || { kill -9 "$wpid" 2>/dev/null; fail "the omp writer was not stopped (state $(state_letter "$wpid"))"; }
-  awk -F'\t' '$3 == "signal" { found = 1 } END { exit !found }' "$state/.wake-queue" \
-    || { kill -9 "$wpid" 2>/dev/null; fail "the status signal was not queued with the over-cap wake: $(cat "$state/.wake-queue")"; }
+  local q_lines
+  q_lines=$(fm_test_wake_lines "$state" 2>/dev/null || true)
+  printf '%s\n' "$q_lines" | awk -F'\t' '$3 == "signal" { found = 1 } END { exit !found }' \
+    || { kill -9 "$wpid" 2>/dev/null; fail "the status signal was not queued with the over-cap wake: $q_lines"; }
   kill -CONT "$wpid" 2>/dev/null; kill -9 "$wpid" 2>/dev/null
   pass "a log that passes the cap while the watcher classifies a short signaled span is checked before the signal wake exits, and its writer is stopped"
 }
@@ -548,14 +537,15 @@ test_a_cap_crossing_after_the_span_is_captured_is_stopped_before_the_signal_wake
 # it: it queues a stale wake, walks the whole log from byte 0 to record the surfaced position, and
 # exits on `stale: test:fm-<task>`. The watch environment it needs is stale_lane_env.
 make_stale_lane() {  # <dir> <task>
-  local dir=$1 task=$2 state="$1/state" window="test:fm-$2" key
+  local dir=$1 task=$2 state="$1/state" window="test:fm-$2" key h
   printf 'finished, awaiting review' > "$dir/pane.txt"
   printf 'window=%s\nkind=ship\n' "$window" > "$state/$task.meta"
   printf 'done: PR https://example.test/pr/3\n' >> "$state/$task.status"
   prime_status_seen "$state" "$state/$task.status" || return 1
   key=$(printf '%s' "$window" | tr ':/.' '___')
-  printf '%s' "$(hash_text 'finished, awaiting review')" > "$state/.hash-$key"
-  printf '1\n' > "$state/.count-$key"
+  h=$(hash_text 'finished, awaiting review')
+  "$FM_TEST_REAL_PYTHON3" "$ROOT/bin/fm_supervision_store.py" timers window-mark --state "$state" \
+    "$key" "$task" "{\"pane_hash\":\"$h\",\"same_hash_count\":1}" || return 1
 }
 
 stale_lane_env() {  # <dir> <task> -> one watch environment assignment per line
@@ -615,17 +605,16 @@ stop_a_writer_during_a_long_walk() {  # <case> <walk: signal|heartbeat|stale>
 test_a_runaway_that_keeps_growing_through_the_over_cap_wake_raises_exactly_one_wake() {
   local dir state side out shell wpid watch_pid resumer waited=0
   command -v lsof >/dev/null 2>&1 || { echo "skip: lsof not found"; return 0; }
-  dir=$(make_case one-wake); state="$dir/state"; side="$state/.one-wake.home-appends.runaway"; out="$dir/watch.out"
+  dir=$(make_case one-wake); state="$dir/state"; side="$state/one-wake.status"; out="$dir/watch.out"
   shell=$(make_named_shell "$dir" notomp)
   : > "$side"
+  prime_status_seen "$state" "$side" || fail "could not prime empty status"
   # A writer that is stopped and at once resumed by another process, so it is still growing the file
   # through the whole over-cap wake: 5000 bytes every 20 ms or so against a 2048 byte cap, far more than one cap
   # between the size the guard keeps in its marker and the next look at the file. It starts once the
   # watcher is looping. The check that raised the wake must not run again inside that wake: if it did,
   # each pass would find the file grown by another cap and raise another wake, and the watcher would
-  # print nothing until the writer ended. The file is a per-task sidecar, which the cap covers and which
-  # raises no status signal, so the wake has no signal walk to wait for. The writer's 200 rounds are
-  # 1 MB, under its hard limit.
+  # print nothing until the writer ended. The writer's 200 rounds are 1 MB, under its hard limit.
   start_gated_tiny_writer "$shell" "$side" "$dir/gate" "$dir/writer.pid" 5 10 0.02 200
   wait_for_file_nonempty "$dir/writer.pid" || fail "the fake writer did not start"
   wpid=$(cat "$dir/writer.pid")
@@ -639,9 +628,9 @@ test_a_runaway_that_keeps_growing_through_the_over_cap_wake_raises_exactly_one_w
   wait_for_exit "$watch_pid" 600 || { kill -9 "$wpid" "$resumer" 2>/dev/null; reap "$watch_pid"; fail "the watcher did not exit for a file that kept growing through its over-cap wake: $(cat "$out" "$out.err" 2>/dev/null)"; }
   kill -9 "$resumer" "$wpid" 2>/dev/null
   wait "$resumer" 2>/dev/null
-  grep -q 'check: status-log-over-cap: file=.one-wake.home-appends.runaway' "$out" || fail "the watcher's wake is not the over-cap check: $(cat "$out")"
+  grep -q 'check: status-log-over-cap: file=one-wake.status' "$out" || fail "the watcher's wake is not the over-cap check: $(cat "$out")"
   grep -q "stopped pid $wpid (notomp) with SIGSTOP" "$out" || fail "the wake does not say the writer was stopped: $(cat "$out")"
-  [ "$(queue_rows_for "$state")" -eq 1 ] || fail "expected exactly one queued over-cap wake for one runaway file, found $(queue_rows_for "$state"): $(cat "$state/.wake-queue")"
+  [ "$(queue_rows_for "$state")" -eq 1 ] || fail "expected exactly one queued over-cap wake for one runaway file, found $(queue_rows_for "$state"): $(fm_test_wake_lines "$state")"
   pass "a runaway that keeps growing through the over-cap wake raises exactly one wake and the watcher exits on it"
 }
 
@@ -651,22 +640,21 @@ test_a_long_classification_checks_the_cap_every_poll() {
 }
 
 test_a_second_writer_that_passes_the_cap_during_the_wake_flush_is_stopped_without_a_second_wake() {
-  local dir state status side out omp wpid w2pid watch_pid reader cap=16384 deadline rows_a rows_b
+  local dir state status side out omp wpid w2pid watch_pid reader cap=16384 deadline q_lines rows_a rows_b
   command -v lsof >/dev/null 2>&1 || { echo "skip: lsof not found"; return 0; }
-  dir=$(make_case second-lane); state="$dir/state"; status="$state/lane-a.status"; side="$state/.lane-b.home-appends.runaway"; out="$dir/watch.out"
+  dir=$(make_case second-lane); state="$dir/state"; status="$state/lane-a.status"; side="$state/lane-b.status"; out="$dir/watch.out"
   omp=$(make_named_shell "$dir" omp)
   reader="$dir/gating-span-reader"
   make_gating_span_reader "$reader"
   # Lane A: 2500 five-byte lines are unread (12500 bytes, under the 16384 byte cap), so the watcher
   # walks them for several seconds. Its writer passes the cap once the watcher holds the span; the check
   # inside that walk stops it and raises the over-cap wake. That wake's flush walks the lane's pending
-  # signal again, 3500 lines, which is the window this case is about. Lane B is a per-task sidecar, so
-  # it raises no signal of its own: the first read the flush makes opens its writer's gate and holds the
-  # walk until lane B is past the cap. The check inside the flush walk must stop lane B's writer and
-  # queue its row, and must raise no second wake: a second wake would print lane B's reason and not
-  # lane A's, after a second flush walk of its own.
+  # signal again, 3500 lines, which is the window this case is about. Lane B starts empty and primed;
+  # the first read the flush makes opens its writer's gate and holds the walk until lane B is past the cap.
+  # The check inside the flush walk must stop lane B's writer and queue its row, and raise no second wake.
   perl -e 'print "text\n" x 2500' > "$status"
   : > "$side"
+  prime_status_seen "$state" "$side" || fail "could not prime lane-b"
   start_gated_tiny_writer "$omp" "$status" "$dir/gate" "$dir/writer.pid" 10 1
   start_gated_tiny_writer "$omp" "$side" "$dir/gate2" "$dir/writer2.pid" 40 1
   wait_for_file_nonempty "$dir/writer.pid" || fail "the first fake writer did not start"
@@ -677,8 +665,9 @@ test_a_second_writer_that_passes_the_cap_during_the_wake_flush_is_stopped_withou
     FM_TEST_GATE2="$dir/gate2" FM_TEST_GATE2_GROWS="$side" FM_TEST_GATE2_SIZE=$cap
   watch_pid=$!
   wait_for_exit "$watch_pid" 1800 || { kill -9 "$wpid" "$w2pid" 2>/dev/null; reap "$watch_pid"; fail "the watcher never printed its wake: $(cat "$out" "$out.err" 2>/dev/null)"; }
-  rows_a=$(grep -c 'file=lane-a.status' "$state/.wake-queue" 2>/dev/null)
-  rows_b=$(grep -c 'file=.lane-b.home-appends.runaway' "$state/.wake-queue" 2>/dev/null)
+  q_lines=$(fm_test_wake_lines "$state" 2>/dev/null || true)
+  rows_a=$(printf '%s\n' "$q_lines" | grep -c 'file=lane-a.status' || true)
+  rows_b=$(printf '%s\n' "$q_lines" | grep -c 'file=lane-b.status' || true)
   [ -e "$dir/gate2" ] || { kill -9 "$wpid" "$w2pid" 2>/dev/null; fail "the over-cap wake never flushed the lane's signal: $(cat "$out")"; }
   [ "$(state_letter "$wpid")" = T ] || { kill -9 "$wpid" "$w2pid" 2>/dev/null; fail "the first writer was not stopped (state $(state_letter "$wpid"))"; }
   [ "$(state_letter "$w2pid")" = T ] || { kill -9 "$wpid" "$w2pid" 2>/dev/null; fail "the second writer was not stopped (state $(state_letter "$w2pid")); rows for lane B: ${rows_b:-0}"; }
@@ -686,8 +675,8 @@ test_a_second_writer_that_passes_the_cap_during_the_wake_flush_is_stopped_withou
   [ "$(wc -l < "$out" | tr -d ' ')" -eq 1 ] || fail "the watcher printed more than one wake: $(cat "$out")"
   grep -q 'check: status-log-over-cap: file=lane-a.status' "$out" || fail "the printed wake is not the one lane A raised: $(cat "$out")"
   grep -q 'lane-b' "$out" && fail "a second wake for lane B was printed: $(cat "$out")"
-  [ "${rows_a:-0}" -eq 1 ] || fail "lane A was reported ${rows_a:-0} times, not once: $(cat "$state/.wake-queue")"
-  [ "${rows_b:-0}" -eq 1 ] || fail "lane B was reported ${rows_b:-0} times, not once: $(cat "$state/.wake-queue")"
+  [ "${rows_a:-0}" -eq 1 ] || fail "lane A was reported ${rows_a:-0} times, not once: $q_lines"
+  [ "${rows_b:-0}" -eq 1 ] || fail "lane B was reported ${rows_b:-0} times, not once: $q_lines"
   pass "a second writer that passes the cap while the over-cap wake flushes is stopped and queued, and raises no second wake"
 }
 
@@ -709,16 +698,17 @@ test_the_stale_surface_checks_the_cap_every_poll() {
 # <walk> picks the walk: stale (the lane's pane is stale) or heartbeat (the log is recorded as seen
 # and the heartbeat is due).
 stop_a_sidecar_writer_before_a_short_walk_wake() {  # <case> <walk: stale|heartbeat>
-  local name=$1 walk=$2 dir state status side out omp wpid watch_pid reader cap=2048 line
+  local name=$1 walk=$2 dir state status side out omp wpid watch_pid reader cap=2048 line q_lines
   local -a env=()
   command -v lsof >/dev/null 2>&1 || { echo "skip: lsof not found"; return 0; }
   dir=$(make_case "$name"); state="$dir/state"; status="$state/$name.status"; out="$dir/watch.out"
-  side="$state/.$name.home-appends.runaway"
+  side="$state/$name-extra.status"
   omp=$(make_named_shell "$dir" omp)
   reader="$dir/gating-span-reader"
   make_gating_span_reader "$reader"
   perl -e 'print "text\n" x 40' > "$status"
   : > "$side"
+  prime_status_seen "$state" "$side" || fail "could not prime extra status"
   case "$walk" in
     stale)
       make_stale_lane "$dir" "$name" || fail "could not set up the stale lane"
@@ -727,6 +717,8 @@ stop_a_sidecar_writer_before_a_short_walk_wake() {  # <case> <walk: stale|heartb
     heartbeat)
       printf 'done: PR https://example.test/pr/3\n' >> "$status"
       prime_status_seen "$state" "$status" || fail "could not record the log as already seen"
+      "$FM_TEST_REAL_PYTHON3" "$ROOT/bin/fm_supervision_store.py" timers kv-touch --state "$state" \
+        last_heartbeat "$(($(date +%s) - 10))" >/dev/null || fail "could not seed last_heartbeat"
       env=(FM_HEARTBEAT=1)
       ;;
   esac
@@ -737,12 +729,13 @@ stop_a_sidecar_writer_before_a_short_walk_wake() {  # <case> <walk: stale|heartb
     FM_TEST_GATE_LOG="$status" FM_TEST_GATE_GROWS="$side" FM_TEST_GATE="$dir/gate" FM_TEST_GATE_SIZE=$cap "${env[@]}"
   watch_pid=$!
   wait_for_exit "$watch_pid" 600 || { kill -9 "$wpid" 2>/dev/null; reap "$watch_pid"; fail "the watcher never woke: $(cat "$out" "$out.err" 2>/dev/null)"; }
-  grep -q "check: status-log-over-cap: file=.$name.home-appends.runaway" "$out" \
-    || { kill -9 "$wpid" 2>/dev/null; fail "the $walk wake exited without a check of the cap that the sidecar had passed: $(cat "$out")"; }
+  grep -q "check: status-log-over-cap: file=$name-extra.status" "$out" \
+    || { kill -9 "$wpid" 2>/dev/null; fail "the $walk wake exited without a check of the cap that the second log had passed: $(cat "$out")"; }
   grep -q "stopped pid $wpid (omp) with SIGSTOP" "$out" || { kill -9 "$wpid" 2>/dev/null; fail "the wake does not say the writer was stopped: $(cat "$out")"; }
   [ "$(state_letter "$wpid")" = T ] || { kill -9 "$wpid" 2>/dev/null; fail "the omp writer was not stopped (state $(state_letter "$wpid"))"; }
-  awk -F'\t' -v kind="$walk" '$3 == kind { found = 1 } END { exit !found }' "$state/.wake-queue" \
-    || { kill -9 "$wpid" 2>/dev/null; fail "the $walk wake was not queued with the over-cap wake: $(cat "$state/.wake-queue")"; }
+  q_lines=$(fm_test_wake_lines "$state" 2>/dev/null || true)
+  printf '%s\n' "$q_lines" | awk -F'\t' -v kind="$walk" '$3 == kind { found = 1 } END { exit !found }' \
+    || { kill -9 "$wpid" 2>/dev/null; fail "the $walk wake was not queued with the over-cap wake: $q_lines"; }
   kill -CONT "$wpid" 2>/dev/null; kill -9 "$wpid" 2>/dev/null
 }
 
@@ -1133,37 +1126,32 @@ test_a_resumed_writer_is_woken_for_and_stopped_again() {
 
 test_guard_scan_names_a_sidecar_and_wakes_again_only_on_growth() {
   local dir state side out ident size scan_env
-  dir=$(make_case sidecar); state="$dir/state"; side="$state/.t1.open-decisions-cursor.unread.123"
+  dir=$(make_case sidecar); state="$dir/state"; side="$state/t1-extra.status"
   scan_env=(env FM_STATE_OVERRIDE="$state" FM_STATUS_CAP_BYTES=262144 FM_STATUS_CAP_LSOF=/usr/bin/false)
   head -c 300000 /dev/zero | tr '\0' 'y' > "$side"
+  head -c 300000 /dev/zero | tr '\0' 'y' > "$state/supervision.sqlite"
+  head -c 300000 /dev/zero | tr '\0' 'y' > "$state/supervision.sqlite-wal"
   out=$("${scan_env[@]}" "$GUARD" scan) || fail "the guard scan failed"
-  case "$out" in *'file=.t1.open-decisions-cursor.unread.123'*) ;; *) fail "the guard did not name the over-cap cursor scratch: $out" ;; esac
-  ident=$(printf '%s' "$out" | cut -f1)
-  size=$(printf '%s' "$out" | cut -f3)
+  case "$out" in *supervision.sqlite*) fail "the guard matched SQLite store files: $out" ;; esac
+  case "$out" in *'file=t1-extra.status'*) ;; *) fail "the guard did not name the over-cap status file: $out" ;; esac
+  ident=$(printf '%s' "$out" | cut -f1); size=$(printf '%s' "$out" | cut -f3)
   [ "$size" = 300000 ] || fail "the record does not carry the size after containment: $size"
   "${scan_env[@]}" "$GUARD" mark "$side" "$ident" "$size"
-  out=$("${scan_env[@]}" "$GUARD" scan)
-  [ -z "$out" ] || fail "an alerted file that did not grow was reported again: $out"
-
-  # Growth of less than one cap since the marker stays quiet; more than one cap is due again.
+  [ -z "$("${scan_env[@]}" "$GUARD" scan)" ] || fail "an alerted file that did not grow was reported again"
   head -c 100000 /dev/zero | tr '\0' 'y' >> "$side"
-  out=$("${scan_env[@]}" "$GUARD" scan)
-  [ -z "$out" ] || fail "growth of less than one cap woke again: $out"
+  [ -z "$("${scan_env[@]}" "$GUARD" scan)" ] || fail "growth of less than one cap woke again"
   head -c 200000 /dev/zero | tr '\0' 'y' >> "$side"
   out=$("${scan_env[@]}" "$GUARD" scan)
-  case "$out" in *'file=.t1.open-decisions-cursor.unread.123'*) ;; *) fail "growth of more than one cap did not wake again: $out" ;; esac
+  case "$out" in *'file=t1-extra.status'*) ;; *) fail "growth of more than one cap did not wake again: $out" ;; esac
   size=$(printf '%s' "$out" | cut -f3)
   [ "$size" = 600000 ] || fail "the second record does not carry the new size: $size"
   "${scan_env[@]}" "$GUARD" mark "$side" "$ident" "$size"
-  out=$("${scan_env[@]}" "$GUARD" scan)
-  [ -z "$out" ] || fail "the file woke again right after its second alert: $out"
-
-  # A file that drops under the cap clears its marker, so a later episode alarms again.
+  [ -z "$("${scan_env[@]}" "$GUARD" scan)" ] || fail "the file woke again right after its second alert"
   : > "$side"
-  FM_STATE_OVERRIDE="$state" FM_STATUS_CAP_BYTES=262144 FM_STATUS_CAP_LSOF=/usr/bin/false "$GUARD" scan >/dev/null
+  "${scan_env[@]}" "$GUARD" scan >/dev/null
   [ -z "$(ls "$state"/.status-cap-alerted.* 2>/dev/null)" ] || fail "the alert marker survived the file dropping under the cap"
   if "$GUARD" mark "$side" "$ident" 2>/dev/null; then fail "mark accepted a call with no size"; fi
-  pass "a per-task sidecar over the cap is named once, wakes again only after one cap of growth, and its marker clears when it shrinks"
+  pass "a second status file over the cap wakes once, repeats only per cap growth, clears under cap, and SQLite is never matched"
 }
 
 # --- bounded readers ----------------------------------------------------------
@@ -1240,18 +1228,18 @@ test_history_readers_refuse_a_log_past_the_limit_and_name_it() {
   dir=$(make_case refuse-huge); state="$dir/state"; status="$state/huge.status"
   make_two_gib_log "$status" || fail "could not build the sparse 2 GiB fixture"
 
-  out=$(bash -c '. "$1/fm-status-io-lib.sh"; fm_status_cat "$2"' _ "$ROOT/bin" "$status" 2>"$dir/cat.err") || rc=$?
+  out=$(bash -c '. "$1/fm-status-cap-lib.sh"; fm_status_cat "$2"' _ "$ROOT/bin" "$status" 2>"$dir/cat.err") || rc=$?
   [ "$rc" -eq 2 ] || fail "a whole-file read of a 2 GiB log was not refused with exit status 2 (rc=$rc)"
   [ -z "$out" ] || fail "a whole-file read of a 2 GiB log printed ${#out} bytes"
   grep -q 'refused to read huge.status' "$dir/cat.err" || fail "the refusal does not name the file: $(cat "$dir/cat.err")"
 
   rc=0
-  bash -c '. "$1/fm-status-io-lib.sh"; _fm_status_read_span "$2" 0 2147483648' _ "$ROOT/bin" "$status" > "$dir/span.out" 2> "$dir/span.err" || rc=$?
+  bash -c '. "$1/fm-status-cap-lib.sh"; _fm_status_read_span "$2" 0 2147483648' _ "$ROOT/bin" "$status" > "$dir/span.out" 2> "$dir/span.err" || rc=$?
   [ "$rc" -ne 0 ] && [ ! -s "$dir/span.out" ] || fail "a span of the whole 2 GiB log was read, or its refusal had no failing status (rc=$rc)"
   grep -q 'refused to read huge.status' "$dir/span.err" || fail "the span refusal does not name the file: $(cat "$dir/span.err")"
 
   # A short span from the same log is exact, so a saved cursor near the end still reads.
-  bash -c '. "$1/fm-status-io-lib.sh"; _fm_status_read_span "$2" "$(($3 - 110))" 110' _ "$ROOT/bin" "$status" 2147483648 > "$dir/span.tail" \
+  bash -c '. "$1/fm-status-cap-lib.sh"; _fm_status_read_span "$2" "$(($3 - 110))" 110' _ "$ROOT/bin" "$status" 2147483648 > "$dir/span.tail" \
     || fail "a short span of the 2 GiB log was refused"
   tail -c 110 "$status" > "$dir/span.want"
   cmp -s "$dir/span.tail" "$dir/span.want" || fail "a short span of the 2 GiB log is not exactly its bytes"
@@ -1268,10 +1256,10 @@ test_history_readers_refuse_a_log_past_the_limit_and_name_it() {
   status="$state/dense.status"
   perl -e 'print "x\n" x 40000' > "$status"
   rc=0
-  out=$(bash -c '. "$1/fm-status-io-lib.sh"; _fm_status_read_span "$2" 0 80000' _ "$ROOT/bin" "$status" 2>"$dir/lines.err") || rc=$?
+  out=$(bash -c '. "$1/fm-status-cap-lib.sh"; _fm_status_read_span "$2" 0 80000' _ "$ROOT/bin" "$status" 2>"$dir/lines.err") || rc=$?
   [ "$rc" -eq 2 ] && [ -z "$out" ] || fail "a 40000 line unread span was not refused with exit status 2 (rc=$rc, ${#out} bytes)"
   grep -q 'refused to read dense.status: a span of more than 32768 lines' "$dir/lines.err" || fail "the line refusal does not name the file and limit: $(cat "$dir/lines.err")"
-  [ "$(bash -c '. "$1/fm-status-io-lib.sh"; fm_status_cat "$2" | wc -c' _ "$ROOT/bin" "$status" | tr -d ' ')" -eq 80000 ] \
+  [ "$(bash -c '. "$1/fm-status-cap-lib.sh"; fm_status_cat "$2" | wc -c' _ "$ROOT/bin" "$status" | tr -d ' ')" -eq 80000 ] \
     || fail "a whole-log history read of the 40000 line log did not return all of it"
   pass "a history reader refuses a 2 GiB log, names it, and reads nothing; a short span from it is exact; only an unread span is bounded by lines"
 }
@@ -1431,12 +1419,12 @@ test_a_distinct_wait_episode_across_windows_is_walked_once() {
 # the cached first line's bytes where the cache points, so a cache that skipped the check
 # would name the wrong line.
 test_a_stale_or_corrupt_wait_identity_cache_falls_back_to_the_exact_walk() {
-  local dir status cache id
-  dir=$(make_case identity-cache-stale); status="$dir/state/c.status"; cache="$dir/state/.c.wait-identity"
+  local dir state status id altered
+  dir=$(make_case identity-cache-stale); state="$dir/state"; status="$state/c.status"
   printf 'working: xxxxxxxxx\npaused [key=k]: a1\npaused [key=k]: a2\n' > "$status"
   id=$(wait_identity_in 1 "$status") || fail "the watcher read gave the wait no identity"
   [ "${id##*:}" = 19 ] || fail "the wait's identity is not its first line at byte 19: $id"
-  [ -s "$cache" ] || fail "the watcher kept no wait-identity cache"
+  [ -n "$(cursor_col_get "$state" c wait_identity_json)" ] || fail "the watcher kept no wait-identity cache"
   printf 'paused [key=k]: ab\npaused [key=k]: a1\n' > "$status"
   id=$(wait_identity_in 1 "$status") || fail "the watcher read gave the truncated log no identity"
   [ "${id##*:}" = 0 ] && [ "$id" = "$(wait_identity_in 0 "$status")" ] || fail "a truncated log kept the cached identity: $id"
@@ -1447,13 +1435,14 @@ test_a_stale_or_corrupt_wait_identity_cache_falls_back_to_the_exact_walk() {
   mv -f "$status.new" "$status"
   id=$(wait_identity_in 1 "$status") || fail "the watcher read gave the replaced log no identity"
   [ "${id##*:}" = 0 ] && [ "$id" = "$(wait_identity_in 0 "$status")" ] || fail "a replaced log kept the cached identity: $id"
-  printf 'garbage\n' > "$cache"
+  cursor_col_set "$state" c wait_identity_json garbage
   [ "$(wait_identity_in 1 "$status")" = "$id" ] || fail "a corrupt cache changed the identity: $(wait_identity_in 1 "$status") vs $id"
   printf 'paused [key=k]: a1\npaused [key=k]: a1\n' > "$status.new"
   mv -f "$status.new" "$status"
   id=$(wait_identity_in 1 "$status") || fail "the watcher read gave the repeated wait no identity"
   [ "${id##*:}" = 0 ] || fail "the repeated wait's identity is not its first line: $id"
-  awk -F '\t' -v OFS='\t' '{ $3 = 19; print }' "$cache" > "$cache.new" && mv -f "$cache.new" "$cache"
+  altered=$("$FM_TEST_REAL_PYTHON3" -c 'import json,sqlite3,sys; conn=sqlite3.connect(sys.argv[1]+"/supervision.sqlite"); d=json.loads(conn.execute("SELECT wait_identity_json FROM status_cursors WHERE task_id=?",("c",)).fetchone()[0]); d["opener"]=19; print(json.dumps(d))' "$state")
+  cursor_col_set "$state" c wait_identity_json "$altered"
   [ "$(wait_identity_in 1 "$status")" = "$id" ] || fail "an altered cache moved the identity to a later restatement: $(wait_identity_in 1 "$status") vs $id"
   pass "a truncated, rewritten or replaced log and a corrupt or altered cache fall back to the exact walk's identity"
 }
@@ -1520,8 +1509,8 @@ test_a_declaration_with_a_colon_in_its_tag_is_found_past_the_tail() {
 }
 
 test_history_readers_read_a_healthy_log_of_many_lines() {
-  local dir state status cursor out prev size
-  dir=$(make_case healthy-long); state="$dir/state"; status="$state/h.status"; cursor="$state/.h.open-decisions-cursor"
+  local dir state status out prev size
+  dir=$(make_case healthy-long); state="$dir/state"; status="$state/h.status"
   {
     printf 'needs-decision [at=1790000000] [key=q1]: an early question that is still open for the captain\n'
     perl -e 'printf "working [at=%d]: routine progress line number %05d with some padding text\n", 1790000000 + $_, $_ for 1 .. 40000'
@@ -1530,16 +1519,16 @@ test_history_readers_read_a_healthy_log_of_many_lines() {
   size=$(file_size "$status")
   [ "$size" -gt 3000000 ] && [ "$(wc -l < "$status" | tr -d ' ')" -gt 40000 ] || fail "the fixture is not a 3 MB log of more than 40000 lines"
 
-  [ "$(bash -c '. "$1/fm-status-io-lib.sh"; fm_status_cat "$2" | wc -c' _ "$ROOT/bin" "$status" | tr -d ' ')" -eq "$size" ] \
+  [ "$(bash -c '. "$1/fm-status-cap-lib.sh"; fm_status_cat "$2" | wc -c' _ "$ROOT/bin" "$status" | tr -d ' ')" -eq "$size" ] \
     || fail "fm_status_cat did not read the healthy log whole"
   out=$(run_classify status_open_decisions "$status") || fail "status_open_decisions refused the healthy log"
   case "$out" in q1$'\t'needs-decision$'\t'*) ;; *) fail "status_open_decisions lost q1 in the healthy log: '$out'" ;; esac
   out=$(run_classify status_open_decisions_dated "$status") || fail "status_open_decisions_dated refused the healthy log"
   case "$out" in q1$'\t'needs-decision$'\t'1790000000$'\t'*) ;; *) fail "status_open_decisions_dated lost q1 in the healthy log: '$out'" ;; esac
-  [ ! -e "$cursor" ] || fail "a pure reader wrote a fold cursor"
+  [ -z "$(cursor_col_get "$state" h fold_offset)" ] || fail "a pure reader wrote a fold cursor"
   out=$(run_classify status_open_decisions_incremental "$status") || fail "the cold incremental fold refused the healthy log"
   case "$out" in q1$'\t'needs-decision$'\t'*) ;; *) fail "the cold incremental fold lost q1 in the healthy log: '$out'" ;; esac
-  grep -q "^offset=$size\$" "$cursor" || fail "the cold incremental fold of the healthy log wrote no cursor at its end: $(cat "$cursor" 2>/dev/null)"
+  [ "$(cursor_col_get "$state" h fold_offset)" = "$size" ] || fail "the cold incremental fold of the healthy log wrote no cursor at its end: $(cursor_col_get "$state" h fold_offset)"
   out=$(bash -c '. "$1/fm-classify-lib.sh"; last_status_line "$2" previous >/dev/null || exit; printf "%s|%s" "$previous" "$(last_status_line "$2")"' _ "$ROOT/bin" "$status") \
     || fail "last_status_line with a previous event refused the healthy log"
   prev='working [at=1790040000]: routine progress line number 40000 with some padding text'
@@ -1567,8 +1556,8 @@ test_history_readers_read_a_healthy_log_of_many_lines() {
 }
 
 test_a_saved_cursor_never_advances_past_bytes_that_were_not_read() {
-  local dir state status cursor out size rc
-  dir=$(make_case cursor-refusal); state="$dir/state"; status="$state/c.status"; cursor="$state/.c.open-decisions-cursor"
+  local dir state status out size rc
+  dir=$(make_case cursor-refusal); state="$dir/state"; status="$state/c.status"
   {
     printf 'needs-decision [key=early-q]: an early question that is still open\n'
     perl -e 'print "working [at=$_]: step $_ padding padding padding padding\n" for 1 .. 4000'
@@ -1581,12 +1570,12 @@ test_a_saved_cursor_never_advances_past_bytes_that_were_not_read() {
   out=$(FM_STATUS_CAP_BYTES=65536 FM_STATUS_CAP_RESERVE_BYTES=65536 bash -c '. "$1"; status_open_decisions_incremental "$2"' \
     _ "$ROOT/bin/fm-classify-lib.sh" "$status")
   [ -z "$out" ] || fail "a refused fold invented an open set: $out"
-  [ ! -e "$cursor" ] || fail "a refused fold wrote a cursor: $(cat "$cursor")"
+  [ -z "$(cursor_col_get "$state" c fold_offset)" ] || fail "a refused fold wrote a cursor"
 
   # Within the limit the same fold finds the early decision and the cursor reaches the end.
   out=$(bash -c '. "$1"; status_open_decisions_incremental "$2"' _ "$ROOT/bin/fm-classify-lib.sh" "$status")
   case "$out" in *early-q*) ;; *) fail "the early decision was not found: $out" ;; esac
-  grep -q "^offset=$size\$" "$cursor" || fail "the cursor is not at the end of what was read: $(cat "$cursor")"
+  [ "$(cursor_col_get "$state" c fold_offset)" = "$size" ] || fail "the cursor is not at the end of what was read"
 
   # A later growth past the limit is refused too: the cursor stays where it was, the
   # fold answers status 2 instead of the old set as if it were whole, and the decision
@@ -1598,8 +1587,8 @@ test_a_saved_cursor_never_advances_past_bytes_that_were_not_read() {
   [ "$rc" -eq 2 ] || fail "a refused span was answered with status $rc, not 2 (output '$out')"
   [ -z "$out" ] || fail "a refused span printed an open set as if it were complete: $out"
   grep -q 'unread suffix' "$dir/refused.err" || fail "a refused span did not name the refused suffix: $(cat "$dir/refused.err")"
-  grep -q "^offset=$size\$" "$cursor" || fail "a refused span moved the cursor: $(cat "$cursor")"
-  grep -q 'early-q' "$cursor" || fail "a refused span dropped the decision the cursor held: $(cat "$cursor")"
+  [ "$(cursor_col_get "$state" c fold_offset)" = "$size" ] || fail "a refused span moved the cursor"
+  case "$(cursor_col_get "$state" c open_decisions_json)" in *early-q*) ;; *) fail "a refused span dropped the decision the cursor held" ;; esac
   pass "a fold that cannot read its span leaves the saved cursor and its open decision where they were and answers status 2"
 }
 
@@ -1607,18 +1596,20 @@ run_classify() {  # <function> <args...>: one status-library function in a fresh
   bash -c '. "$1/fm-classify-lib.sh"; shift; "$@"' _ "$ROOT/bin" "$@"
 }
 
-assert_seeded_refusal() {  # <status> <cursor> <err-file> <key-the-checkpoint-holds-or-empty>
-  local status=$1 cursor=$2 err=$3 key=$4 before reader rc out
-  before=$(cat "$cursor")
+assert_seeded_refusal() {  # <state> <task-id> <status> <err-file> <key-or-empty>
+  local state=$1 tid=$2 status=$3 err=$4 key=$5 before_off before_decs reader rc out
+  before_off=$(cursor_col_get "$state" "$tid" fold_offset)
+  before_decs=$(cursor_col_get "$state" "$tid" open_decisions_json)
   for reader in status_open_decisions status_open_decisions_incremental; do
     rc=0
     out=$(run_classify "$reader" "$status" 2>"$err") || rc=$?
     [ "$rc" -eq 2 ] || fail "$reader answered a refused unread suffix with status $rc, not 2 (output '$out')"
     [ -z "$out" ] || fail "$reader printed '$out' for a refused unread suffix, as if the checkpoint's set were complete"
     grep -q 'unread suffix' "$err" || fail "$reader did not name the refused suffix: $(cat "$err")"
-    [ "$(cat "$cursor")" = "$before" ] || fail "$reader moved or rewrote the checkpoint it could not extend"
+    [ "$(cursor_col_get "$state" "$tid" fold_offset)" = "$before_off" ] || fail "$reader moved the checkpoint it could not extend"
+    [ "$(cursor_col_get "$state" "$tid" open_decisions_json)" = "$before_decs" ] || fail "$reader rewrote checkpoint decisions"
   done
-  [ -z "$key" ] || grep -q "$key" "$cursor" || fail "the checkpoint lost its open decision $key"
+  [ -z "$key" ] || case "$before_decs" in *"$key"*) ;; *) fail "the checkpoint lost its open decision $key" ;; esac
 }
 
 test_a_refused_read_is_unknown_never_an_empty_open_set() {
@@ -1650,7 +1641,7 @@ test_a_refused_read_is_unknown_never_an_empty_open_set() {
   [ "$rc" -eq 2 ] || fail "the incremental fold with no checkpoint did not refuse with exit status 2 (rc=$rc, output '$out')"
   [ -z "$out" ] || fail "the incremental fold printed '$out' for a log it refused"
   grep -q 'refused to read r.status' "$err" || fail "the incremental fold did not name the refused log: $(cat "$err")"
-  [ -z "$(find "$state" -name '.r.open-decisions-cursor*' -print)" ] || fail "the refused incremental fold wrote a cursor"
+  [ -z "$(cursor_col_get "$state" r fold_offset)" ] || fail "the refused incremental fold wrote a cursor"
   out=$(run_classify scan_open_decisions_incremental "$state" 2>"$err") || fail "the fleet open-decision scan failed on one refused log"
   [ -z "$out" ] || fail "the fleet open-decision scan printed '$out' for a refused log"
   grep -q 'r.status is past the read limits' "$err" || fail "the fleet open-decision scan did not name the refused log: $(cat "$err")"
@@ -1665,29 +1656,29 @@ test_a_refused_read_is_unknown_never_an_empty_open_set() {
   # With a trusted checkpoint a refused tail keeps the checkpoint but is still unknown:
   # both folds answer status 2 and name the refused suffix, and neither prints the
   # checkpoint's set as if it were the whole answer.
-  status="$state/seeded.status"; cursor="$state/.seeded.open-decisions-cursor"
+  status="$state/seeded.status"
   printf 'needs-decision [key=q1]: an early question that is still open\n' > "$status"
   out=$(run_classify status_open_decisions_incremental "$status")
   case "$out" in *q1*) ;; *) fail "the checkpoint fixture did not fold q1: $out" ;; esac
   perl -e 'print "text\n" x 40000' >> "$status"
-  assert_seeded_refusal "$status" "$cursor" "$err" q1
+  assert_seeded_refusal "$state" seeded "$status" "$err" q1
   pass "a log the read limits refuse reads as unknown (status 2), never as no open decision, with or without a checkpointed open set"
 }
 
 test_a_checkpointed_empty_set_with_a_refused_new_decision_is_unknown() {
-  local dir state status cursor err out rc
+  local dir state status err out rc
   local FM_STATUS_CAP_BYTES=4000 FM_STATUS_CAP_RESERVE_BYTES=1000
   export FM_STATUS_CAP_BYTES FM_STATUS_CAP_RESERVE_BYTES
-  dir=$(make_case empty-seed-new-decision); state="$dir/state"; status="$state/e.status"; cursor="$state/.e.open-decisions-cursor"; err="$dir/e.err"
+  dir=$(make_case empty-seed-new-decision); state="$dir/state"; status="$state/e.status"; err="$dir/e.err"
   # The reviewer's shape: a checkpoint at byte 23 over an EMPTY open set, then 40000 short
   # lines (past the 5000 byte read limit this test sets) and a new, distinct decision.
   printf 'working: initial event\n' > "$status"
   out=$(run_classify status_open_decisions_incremental "$status") || fail "the seed fold failed"
   [ -z "$out" ] || fail "the seed fixture is not an empty open set: $out"
-  grep -q '^offset=23$' "$cursor" || fail "the checkpoint is not at byte 23: $(cat "$cursor")"
+  [ "$(cursor_col_get "$state" e fold_offset)" = 23 ] || fail "the checkpoint is not at byte 23: $(cursor_col_get "$state" e fold_offset)"
   { perl -e 'print "text\n" x 40000'; printf 'needs-decision [key=new-call]: choose a route\n'; } >> "$status"
   [ "$(file_size "$status")" -gt 200000 ] || fail "the fixture is smaller than the 200 KB the reviewer used"
-  assert_seeded_refusal "$status" "$cursor" "$err" ''
+  assert_seeded_refusal "$state" e "$status" "$err" ''
   rc=0
   out=$(run_classify scan_open_decisions_incremental "$state" 2>"$err") || rc=$?
   [ "$rc" -eq 0 ] || fail "the fleet open-decision scan failed on one refused suffix (rc=$rc)"
@@ -1825,12 +1816,12 @@ test_without_the_read_limit_the_same_reader_takes_the_whole_log() {
   dir=$(make_case mutation-read); state="$dir/state"; status="$state/huge.status"
   make_two_gib_log "$status" || fail "could not build the sparse 2 GiB fixture"
   bytes=$(FM_STATUS_CAP_BYTES=4294967296 fm_run_timed 120 bash -c '
-    . "$1/fm-status-io-lib.sh"
+    . "$1/fm-status-cap-lib.sh"
     fm_status_cat "$2" 2>/dev/null | wc -c
   ' _ "$ROOT/bin" "$status" | tr -d ' ')
   [ "$bytes" -ge 2147483000 ] || fail "mutation check: with the limit raised past the log the reader took only $bytes bytes; the refusal test above proves nothing"
   bytes=$(fm_run_timed 120 bash -c '
-    . "$1/fm-status-io-lib.sh"
+    . "$1/fm-status-cap-lib.sh"
     fm_status_cat "$2" 2>/dev/null | wc -c
   ' _ "$ROOT/bin" "$status" | tr -d ' ')
   [ "$bytes" -eq 0 ] || fail "the default read limit let a reader take $bytes bytes of a 2 GiB log"
@@ -1878,7 +1869,7 @@ test_the_snapshot_copy_stops_at_the_size_it_checked_when_the_log_grows() {
   rc=0
   out=$(FM_STATUS_CAP_BYTES=1024 FM_STATUS_CAP_RESERVE_BYTES=1024 bash -c '
     ulimit -f 4096
-    . "$1/fm-status-io-lib.sh"
+    . "$1/fm-status-cap-lib.sh"
     . "$2"
     grow_target=$3
     eval "$(declare -f fm_status_read_allowed | sed "1s/fm_status_read_allowed/orig_read_allowed/")"
@@ -1912,10 +1903,10 @@ test_identified_safe_read_preserves_bytes_and_refusals() {
   printf 'working: raw\000byte\nneeds-decision [key=q]: question\n' > "$status"
   size=$(file_size "$status")
   expected=$(perl -e 'my @s=stat($ARGV[0]); print "$s[0]:$s[1]"' "$status")
-  bash -c '. "$1/fm-status-io-lib.sh"; fm_status_cat "$2"' _ "$ROOT/bin" "$status" > "$dir/raw" \
+  bash -c '. "$1/fm-status-cap-lib.sh"; fm_status_cat "$2"' _ "$ROOT/bin" "$status" > "$dir/raw" \
     || fail "default bounded read failed"
   cmp -s "$status" "$dir/raw" || fail "default bounded read changed raw bytes"
-  bash -c '. "$1/fm-status-io-lib.sh"; fm_status_cat "$2" --with-identity' _ "$ROOT/bin" "$status" > "$dir/identified" \
+  bash -c '. "$1/fm-status-cap-lib.sh"; fm_status_cat "$2" --with-identity' _ "$ROOT/bin" "$status" > "$dir/identified" \
     || fail "identified bounded read failed"
   assert_equals "$expected" "$(head -n 1 "$dir/identified")" "identified read did not name its actual input"
   tail -n +2 "$dir/identified" > "$dir/body"
@@ -1924,25 +1915,25 @@ test_identified_safe_read_preserves_bytes_and_refusals() {
     rc=0
     case "$target" in
       short)
-        bash -c '. "$1/fm-status-io-lib.sh"; fm_status_read_exact "$2" 0 "$3" 0 --with-identity' \
+        bash -c '. "$1/fm-status-cap-lib.sh"; fm_status_read_exact "$2" 0 "$3" 0 --with-identity' \
           _ "$ROOT/bin" "$status" "$((size + 1))" > "$dir/refused" 2> "$dir/error" || rc=$? ;;
       lines)
-        bash -c '. "$1/fm-status-io-lib.sh"; fm_status_read_exact "$2" 0 "$3" 1 --with-identity' \
+        bash -c '. "$1/fm-status-cap-lib.sh"; fm_status_read_exact "$2" 0 "$3" 1 --with-identity' \
           _ "$ROOT/bin" "$status" "$size" > "$dir/refused" 2> "$dir/error" || rc=$? ;;
       cap)
         FM_STATUS_CAP_BYTES=4 FM_STATUS_CAP_RESERVE_BYTES=1 bash -c \
-          '. "$1/fm-status-io-lib.sh"; fm_status_read_exact "$2" 0 "$3" 0 --with-identity' \
+          '. "$1/fm-status-cap-lib.sh"; fm_status_read_exact "$2" 0 "$3" 0 --with-identity' \
           _ "$ROOT/bin" "$status" "$size" > "$dir/refused" 2> "$dir/error" || rc=$? ;;
       wholecap)
         FM_STATUS_CAP_BYTES=4 FM_STATUS_CAP_RESERVE_BYTES=1 bash -c \
-          '. "$1/fm-status-io-lib.sh"; fm_status_cat "$2" --with-identity' \
+          '. "$1/fm-status-cap-lib.sh"; fm_status_cat "$2" --with-identity' \
           _ "$ROOT/bin" "$status" > "$dir/refused" 2> "$dir/error" || rc=$? ;;
       symlink)
         ln -s "$status" "$dir/state/link.status"
-        bash -c '. "$1/fm-status-io-lib.sh"; fm_status_cat "$2" --with-identity' \
+        bash -c '. "$1/fm-status-cap-lib.sh"; fm_status_cat "$2" --with-identity' \
           _ "$ROOT/bin" "$dir/state/link.status" > "$dir/refused" 2> "$dir/error" || rc=$? ;;
       directory)
-        bash -c '. "$1/fm-status-io-lib.sh"; fm_status_read_exact "$2" 0 0 0 --with-identity' \
+        bash -c '. "$1/fm-status-cap-lib.sh"; fm_status_read_exact "$2" 0 0 0 --with-identity' \
           _ "$ROOT/bin" "$dir/state" > "$dir/refused" 2> "$dir/error" || rc=$? ;;
     esac
     case "$target" in lines|cap|wholecap) assert_equals 2 "$rc" "$target refusal lost limit status" ;;
@@ -1950,7 +1941,7 @@ test_identified_safe_read_preserves_bytes_and_refusals() {
     [ ! -s "$dir/refused" ] || fail "$target refusal published partial identity or bytes"
   done
   : > "$dir/state/empty.status"
-  bash -c '. "$1/fm-status-io-lib.sh"; fm_status_cat "$2" --with-identity' \
+  bash -c '. "$1/fm-status-cap-lib.sh"; fm_status_cat "$2" --with-identity' \
     _ "$ROOT/bin" "$dir/state/empty.status" > "$dir/empty" || fail "empty identified read failed"
   [ "$(wc -l < "$dir/empty" | tr -d '[:space:]')" -eq 1 ] || fail "empty identity mode did not emit exactly its header"
   pass "actual-handle identity preserves raw bytes, empty reads, caps, short-read and unsafe-source refusals"

@@ -135,7 +135,7 @@ These sources also count toward supervision need:
 - Registered `state/procevent/*.source` records require supervision even though they have no task metadata, except the built-in `proc` registration: the standing process pile-up detector does not by itself require a watcher, while an extension bound under the `proc` adapter name or another adapter registered as `proc-guard` still does.
 - Every mode treats `state/x-watch.check.sh` as supervision need, so Relay polling remains guarded without an in-flight task.
 - A custom check registered with `bin/fm-check-register.sh` counts the same way, so an operator's home-level poll keeps running after the last task is torn down.
-- An unread `state/.wake-queue` record keeps delivery active after its last source or task ends; acknowledging the final wake releases that need.
+- An unread wake record in `state/supervision.sqlite` keeps delivery active after its last source or task ends; acknowledging the final wake releases that need.
 
 The default cross-harness mode exits silently with no supervision need.
 

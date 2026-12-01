@@ -297,7 +297,9 @@ test_watcher_scan_keeps_name_shared_files_outside_remote_mates() {
 # colliding with the watcher already sourced above.
 daemon_heartbeat_scan() {  # <home>
   local home=$1
-  rm -f "$home/state/.subsuper-last-scan"
+  if [ -e "$home/state/supervision.sqlite" ]; then
+    "$FM_TEST_REAL_PYTHON3" "$ROOT/bin/fm_supervision_store.py" timers kv-del --state "$home/state" subsuper_last_scan >/dev/null 2>&1 || true
+  fi
   FM_TEST_LIB_SOURCED=1 FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" \
     bash -c '
       # shellcheck source=/dev/null
@@ -306,25 +308,35 @@ daemon_heartbeat_scan() {  # <home>
     ' _ "$ROOT" "$home/state" >/dev/null 2>&1
 }
 
+daemon_escalations_dump() {  # <state>
+  "$FM_TEST_REAL_PYTHON3" -c 'import sqlite3,sys,os
+p=os.path.join(sys.argv[1],"supervision.sqlite")
+if not os.path.exists(p): sys.exit(0)
+conn=sqlite3.connect(p)
+print("\n".join(r[0] for r in conn.execute("SELECT item FROM away_escalations ORDER BY id ASC")))' "$1" 2>/dev/null || true
+}
+
 test_daemon_heartbeat_backstop_skips_channel_in_remote_mate() {
-  local dir buffer
+  local dir buffer seen_info
   dir="$TMP_ROOT/daemon-heartbeat"
   seed_remote_mate "$dir/home"
   # A quiet task log keeps the first pass channel-only, so only the excluded
   # channel could put anything in the escalation buffer.
   printf 'note: benchmark results are in\n' > "$dir/home/state/real-task.status"
   daemon_heartbeat_scan "$dir/home"
-  buffer=$(cat "$dir/home/state/.subsuper-escalations" 2>/dev/null || true)
+  buffer=$(daemon_escalations_dump "$dir/home/state")
   case "$buffer" in *parent-replies*|*captain-hold*|*release\ branch*)
     fail "the channel leaked into the daemon's catch-all scan: $buffer" ;;
   esac
-  [ -z "$(cat "$dir/home/state/.subsuper-seen-status-parent-replies" 2>/dev/null || true)" ] \
-    || fail "the daemon tracked the channel as a phantom parent-replies task"
+  seen_info=$("$FM_TEST_REAL_PYTHON3" "$ROOT/bin/fm_supervision_store.py" status seen-info --readonly --state "$dir/home/state" --consumer daemon "$dir/home/state/parent-replies.status" 2>/dev/null || true)
+  case "$seen_info" in *'"reported_sig": ""'*|*'"reported_sig":""'*|'') ;; *)
+    fail "the daemon tracked the channel as a phantom parent-replies task: $seen_info" ;;
+  esac
 
   # A genuine task's captain-relevant line must keep reaching the backstop.
   printf 'blocked [key=wedge]: the crew is stuck\n' >> "$dir/home/state/real-task.status"
   daemon_heartbeat_scan "$dir/home"
-  buffer=$(cat "$dir/home/state/.subsuper-escalations" 2>/dev/null || true)
+  buffer=$(daemon_escalations_dump "$dir/home/state")
   printf '%s\n' "$buffer" | grep -F 'real-task.status' >/dev/null \
     || fail "a genuine task's decision must still surface through the daemon backstop: $buffer"
   case "$buffer" in *parent-replies*)
@@ -340,7 +352,7 @@ test_daemon_heartbeat_backstop_keeps_name_shared_file_in_a_main_home() {
   printf 'blocked [key=name-only]: an ordinary task file that shares the name\n' \
     > "$dir/home/state/parent-replies.status"
   daemon_heartbeat_scan "$dir/home"
-  buffer=$(cat "$dir/home/state/.subsuper-escalations" 2>/dev/null || true)
+  buffer=$(daemon_escalations_dump "$dir/home/state")
   printf '%s\n' "$buffer" | grep -F 'parent-replies.status' >/dev/null \
     || fail "a main home's parent-replies.status must keep reaching the daemon backstop: $buffer"
   pass "the daemon's catch-all scan keeps parent-replies.status outside remote mate homes"
@@ -366,7 +378,7 @@ test_drain_presents_no_channel_content_in_remote_mate() {
     || fail "the genuine task's note must still surface under UNREAD STATUS: $out"
   # The presentation manifest is rebuilt from the excluded snapshot, so a
   # channel row an older watcher recorded must not survive the drain.
-  manifest=$(cat "$dir/home/state/.status-presentation-cursor" 2>/dev/null || true)
+  manifest=$("$FM_TEST_REAL_PYTHON3" -c 'import sqlite3,sys; conn=sqlite3.connect(sys.argv[1]+"/supervision.sqlite"); print("\n".join(r[0] for r in conn.execute("SELECT task_id FROM status_cursors")))' "$dir/home/state" 2>/dev/null || true)
   case "$manifest" in *parent-replies*)
     fail "the presentation manifest still tracks the channel: $manifest" ;;
   esac
@@ -391,7 +403,7 @@ test_drain_ignores_stale_channel_records_from_an_older_watcher() {
   case "$out" in *parent-replies*|*old-phantom*)
     fail "a stale channel fold resurfaced through the drain: $out" ;;
   esac
-  manifest=$(cat "$dir/home/state/.status-presentation-cursor" 2>/dev/null || true)
+  manifest=$("$FM_TEST_REAL_PYTHON3" -c 'import sqlite3,sys; conn=sqlite3.connect(sys.argv[1]+"/supervision.sqlite"); print("\n".join(r[0] for r in conn.execute("SELECT task_id FROM status_cursors")))' "$dir/home/state" 2>/dev/null || true)
   case "$manifest" in *parent-replies*)
     fail "the stale manifest row survived the drain: $manifest" ;;
   esac

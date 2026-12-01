@@ -184,6 +184,11 @@ try:
     auto = autoarm(env, "nonowner autoarm")
     require(auto.returncode == 0, "foreign-owner auto-arm must exit safely")
     require(not (root / "state/.claude-autoarm-epoch").exists(), "foreign-owner auto-arm must not claim a generation")
+    kv_epoch = subprocess.run(
+        [sys.executable, str(REPO / "bin/fm_supervision_store.py"), "timers", "kv-get", "--readonly", "--state", str(root / "state"), "claude_autoarm_epoch"],
+        capture_output=True, text=True, check=False,
+    )
+    require(kv_epoch.returncode != 0 or not kv_epoch.stdout.strip(), "foreign-owner auto-arm must not record an epoch in SQLite store")
 
     for number in range(1, 6):
         result = guard(env, f"nonowner stop {number}")
@@ -191,6 +196,11 @@ try:
         require("SUPERVISION IS OWNED BY ANOTHER LIVE SESSION" in result.stdout, "foreign-owner Stop lost its clear diagnostic")
         require("cannot and should not arm or repair" in result.stdout, "diagnostic did not explain the safe ownership boundary")
     require(not (root / "state/.turnend-claude-blocks").exists(), "foreign-owner guard must not consume its block budget")
+    kv_blocks = subprocess.run(
+        [sys.executable, str(REPO / "bin/fm_supervision_store.py"), "timers", "kv-get", "--readonly", "--state", str(root / "state"), "turnend_claude_blocks"],
+        capture_output=True, text=True, check=False,
+    )
+    require(kv_blocks.returncode != 0 or not kv_blocks.stdout.strip(), "foreign-owner guard must not consume its block budget in SQLite store")
     print("FIXED repeated non-owner Stops: all five ended safely", flush=True)
 
     beat.touch()

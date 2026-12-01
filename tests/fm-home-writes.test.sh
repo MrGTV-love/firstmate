@@ -76,7 +76,7 @@ run_home fm-inbox.sh reply "$note_id" 'home-owned answer' >/dev/null
 run_home fm-inbox.sh drain --ack "$note_id" >/dev/null
 run_home fm-inbox.sh receipts --all-handled --all-replies > "$TMP_ROOT/receipts.json"
 assert_grep 'home-owned answer' "$TMP_ROOT/receipts.json" "inbox reply was not retained"
-assert_present "$home/state/.wake-queue" "inbox wake did not land in home state"
+[ "$(fm_test_wake_count "$home/state")" -gt 0 ] || fail "inbox wake did not land in home state"
 
 printf '#!/usr/bin/env bash\nexit 0\n' > "$home/state/cwd-check.check.sh"
 chmod 700 "$home/state/cwd-check.check.sh"

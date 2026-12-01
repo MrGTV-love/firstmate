@@ -495,11 +495,10 @@ session_end_scan() {
 }
 
 assert_refusal_queue() {
-  local expected=$1 count=0
-  if [ -s "$HOME_DIR/state/.wake-queue" ]; then
-    count=$(awk 'END { print NR + 0 }' "$HOME_DIR/state/.wake-queue")
-    awk -F '\t' -v id="$ID" 'NF < 5 || $3 != "check" || !index($5, id) || !index($5, "session-launch-policy") { exit 1 }' \
-      "$HOME_DIR/state/.wake-queue" || fail 'refusal queue contains an unexpected wake'
+  local expected=$1 count=0 rows=''
+  rows=$(fm_test_wake_lines "$HOME_DIR/state")
+  if [ -n "$rows" ]; then
+    count=$(printf '%s\n' "$rows" | awk -F '\t' -v id="$ID" 'NF < 5 || $3 != "check" || !index($5, id) || !index($5, "session-launch-policy") { exit 1 } END { print NR + 0 }') || fail 'refusal queue contains an unexpected wake'
   fi
   [ "$count" = "$expected" ] || fail "expected $expected queued policy refusal(s), got $count"
 }

@@ -194,10 +194,8 @@
       "portable_parallel_sublane": null,
       "extra_triggers": [
         "bin/fm-status-record-lib.sh",
-        "bin/fm-status-decision-lib.sh",
-        "bin/fm-status-event-lib.sh",
-        "bin/fm-status-wake-lib.sh",
-        "bin/fm-status-io-lib.sh",
+        "bin/fm-classify-lib.sh",
+        "bin/fm_supervision_store.py",
         "bin/fm-file-identity-lib.sh",
         "bin/fm-utc-lib.sh",
         "bin/fm-status-cap-lib.sh",
@@ -389,10 +387,8 @@
       "portable_parallel_sublane": null,
       "extra_triggers": [
         "bin/fm-status-record-lib.sh",
-        "bin/fm-status-decision-lib.sh",
-        "bin/fm-status-event-lib.sh",
-        "bin/fm-status-wake-lib.sh",
-        "bin/fm-status-io-lib.sh",
+        "bin/fm-classify-lib.sh",
+        "bin/fm_supervision_store.py",
         "bin/fm-file-identity-lib.sh",
         "bin/fm-utc-lib.sh",
         "bin/fm-status-cap-lib.sh",
@@ -424,10 +420,8 @@
       "portable_parallel_sublane": null,
       "extra_triggers": [
         "bin/fm-status-record-lib.sh",
-        "bin/fm-status-decision-lib.sh",
-        "bin/fm-status-event-lib.sh",
-        "bin/fm-status-wake-lib.sh",
-        "bin/fm-status-io-lib.sh",
+        "bin/fm-classify-lib.sh",
+        "bin/fm_supervision_store.py",
         "bin/fm-file-identity-lib.sh",
         "bin/fm-utc-lib.sh",
         "bin/fm-status-cap-lib.sh",
@@ -1842,6 +1836,14 @@
       "family": "unclassified",
       "weight_ms": 5621,
       "lint_weight_ms": 968,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-lock-core.test.sh": {
+      "family": "watcher-wake-lock",
+      "weight_ms": 1500,
+      "lint_weight_ms": 500,
       "proven_isolated": false,
       "portable_parallel_sublane": null,
       "extra_triggers": []
@@ -3453,10 +3455,8 @@
       "portable_parallel_sublane": null,
       "extra_triggers": [
         "bin/fm-status-record-lib.sh",
-        "bin/fm-status-decision-lib.sh",
-        "bin/fm-status-event-lib.sh",
-        "bin/fm-status-wake-lib.sh",
-        "bin/fm-status-io-lib.sh",
+        "bin/fm-classify-lib.sh",
+        "bin/fm_supervision_store.py",
         "bin/fm-file-identity-lib.sh",
         "bin/fm-utc-lib.sh",
         "bin/fm-status-cap-lib.sh",
@@ -3547,6 +3547,14 @@
       "lint_weight_ms": 1067,
       "proven_isolated": true,
       "portable_parallel_sublane": 1,
+      "extra_triggers": []
+    },
+    "tests/fm-supervision-store.test.sh": {
+      "family": "watcher-wake-lock",
+      "weight_ms": 4000,
+      "lint_weight_ms": 400,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
       "extra_triggers": []
     },
     "tests/fm-tangle-guard.test.sh": {
@@ -4404,6 +4412,7 @@
     "bin/fm-lint.sh": 1418,
     "bin/fm-live-lab.sh": 8934,
     "bin/fm-load-report.sh": 114,
+    "bin/fm-lock-core-lib.sh": 200,
     "bin/fm-lock-lib.sh": 167,
     "bin/fm-lock.sh": 8184,
     "bin/fm-mail-check.sh": 2623,
@@ -4489,16 +4498,13 @@
     "bin/fm-sessionstart-nudge.sh": 566,
     "bin/fm-sessionstart-run.sh": 668,
     "bin/fm-skill-pick.sh": 517,
+    "bin/fm-slot-lock-lib.sh": 200,
     "bin/fm-spawn.sh": 59208,
     "bin/fm-startup-growth-check.sh": 2623,
     "bin/fm-startup-memory-budget-lib.sh": 215,
     "bin/fm-startup-memory-budget.sh": 268,
     "bin/fm-startup-network.sh": 8736,
-    "bin/fm-status-decision-lib.sh": 1117,
-    "bin/fm-status-event-lib.sh": 1571,
-    "bin/fm-status-io-lib.sh": 566,
     "bin/fm-status-record-lib.sh": 165,
-    "bin/fm-status-wake-lib.sh": 3074,
     "bin/fm-stow-cascade.sh": 2119,
     "bin/fm-supervise-daemon.sh": 26627,
     "bin/fm-supervision-engine-lib.sh": 367,
@@ -4955,6 +4961,43 @@
       "action": "families",
       "targets": [
         "watcher-wake-lock"
+      ]
+    },
+    {
+      "glob": "bin/fm-lock-core-lib.sh",
+      "action": "families",
+      "targets": [
+        "watcher-wake-lock",
+        "session-bootstrap",
+        "secondmate",
+        "pure-contract-unit",
+        "real-treehouse"
+      ]
+    },
+    {
+      "glob": "bin/fm-slot-lock-lib.sh",
+      "action": "families",
+      "targets": [
+        "watcher-wake-lock",
+        "secondmate",
+        "pure-contract-unit",
+        "real-treehouse"
+      ]
+    },
+    {
+      "glob": "bin/fm_supervision_store.py",
+      "action": "families",
+      "targets": [
+        "watcher-wake-lock",
+        "afk",
+        "pure-contract-unit"
+      ]
+    },
+    {
+      "glob": "tests/test_fm_supervision_store.py",
+      "action": "tests",
+      "targets": [
+        "fm-supervision-store.test.sh"
       ]
     },
     {

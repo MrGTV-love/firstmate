@@ -50,15 +50,11 @@ mkdir -p "$repo/.pi/extensions/lib" "$repo/node_modules/@earendil-works" \
   "$home/state" "$home/config" "$agentdir"
 cp "$ROOT/.pi/extensions/fm-branch-supervision.ts" "$repo/.pi/extensions/fm-branch-supervision.ts"
 cp "$ROOT/.pi/extensions/fm-primary-pi-watch.ts" "$repo/.pi/extensions/fm-primary-pi-watch.ts"
-cp "$ROOT/.pi/extensions/lib/fm-branch-dispatch.ts" "$repo/.pi/extensions/lib/fm-branch-dispatch.ts"
-cp "$ROOT/.pi/extensions/lib/fm-native-contract.ts" "$repo/.pi/extensions/lib/fm-native-contract.ts"
-cp "$ROOT/.pi/extensions/lib/fm-async-exec.ts" "$repo/.pi/extensions/lib/fm-async-exec.ts"
-cp "$ROOT/.pi/extensions/lib/fm-branch-model-picker.ts" "$repo/.pi/extensions/lib/fm-branch-model-picker.ts"
-cp "$ROOT/.pi/extensions/lib/fm-calm-visibility.ts" "$repo/.pi/extensions/lib/fm-calm-visibility.ts"
-cp "$ROOT/.pi/extensions/lib/fm-operational-input.ts" "$repo/.pi/extensions/lib/fm-operational-input.ts"
-cp "$ROOT/.pi/extensions/lib/fm-watch-lifecycle.ts" "$repo/.pi/extensions/lib/fm-watch-lifecycle.ts"
+for f in fm-branch-dispatch.ts fm-native-contract.ts fm-async-exec.ts fm-branch-model-picker.ts fm-calm-visibility.ts fm-operational-input.ts fm-watch-lifecycle.ts; do
+  cp "$ROOT/.pi/extensions/lib/$f" "$repo/.pi/extensions/lib/$f"
+done
 mkdir -p "$repo/bin"
-cp "$ROOT/bin/fm-operational-input.sh" "$repo/bin/fm-operational-input.sh"
+cp "$ROOT/bin/fm-operational-input.sh" "$ROOT/bin/fm_supervision_store.py" "$repo/bin/"
 cat > "$repo/bin/fm-watch-arm.sh" <<'SH'
 #!/usr/bin/env bash
 if [ "${1:-}" = --handling-delivered ]; then
@@ -78,7 +74,7 @@ while :; do
   sleep 0.02
 done
 SH
-chmod +x "$repo/bin/fm-operational-input.sh" "$repo/bin/fm-watch-arm.sh"
+chmod +x "$repo/bin/fm-operational-input.sh" "$repo/bin/fm_supervision_store.py" "$repo/bin/fm-watch-arm.sh"
 ln -s "$PI_PACKAGE_DIR" "$repo/node_modules/@earendil-works/pi-coding-agent"
 ln -s "$PI_PACKAGE_DIR/node_modules/@earendil-works/pi-tui" "$repo/node_modules/@earendil-works/pi-tui"
 ln -s "$PI_PACKAGE_DIR/node_modules/@earendil-works/pi-ai" "$repo/node_modules/@earendil-works/pi-ai"
@@ -91,17 +87,17 @@ BRANCH_PLUGIN="$repo/.pi/extensions/fm-branch-supervision.ts" \
   FM_HOME="$home" FM_REAL_ROOT="$ROOT" FM_WATCH_ROOT="$repo" \
   FM_LIVE_WATCH_LOG="$TMP_ROOT/live-watch.log" FM_LIVE_WATCH_TRIGGER="$TMP_ROOT/live-watch.trigger" \
   PI_CODING_AGENT_DIR="$agentdir" PI_PACKAGE_DIR="$PI_PACKAGE_DIR" node --input-type=module > "$TMP_ROOT/node-output" 2>&1 <<'EOF'
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const home = resolve(process.env.FM_HOME);
-// Supervision is default-on: the live guard exercises the branch with no
-// captain grant file present at all.
+const storePy = `${process.env.FM_REAL_ROOT}/bin/fm_supervision_store.py`;
 const approvedProject = `${home}/projects/live-probe`;
 mkdirSync(approvedProject, { recursive: true });
 writeFileSync(`${home}/state/live-probe.meta`, `project=${approvedProject}\nwindow=fm-live-probe\n`);
-writeFileSync(`${home}/state/.wake-queue`, "1\t1\tsignal\tlive-probe.status\tsignal: live-sdk probe\n");
+execFileSync("python3", [storePy, "wake", "append", "--no-publish-recovery", "--state", `${home}/state`, "signal", "live-probe.status", "signal: live-sdk probe"]);
 const busHandlers = new Map();
 const offers = [];
 const bus = {
@@ -230,7 +226,7 @@ for (const handler of piHandlers.get("session_start") ?? []) {
   await handler({ type: "session_start", reason: "new" }, sessionCtx);
 }
 await waitFor(() => armCount() >= 3, "replacement watcher arm");
-writeFileSync(`${home}/state/.wake-queue`, "1\t2\tsignal\tlive-probe.status\tsignal: live pin probe\n");
+execFileSync("python3", [storePy, "wake", "append", "--no-publish-recovery", "--state", `${home}/state`, "signal", "live-probe.status", "signal: live pin probe"]);
 writeFileSync(process.env.FM_LIVE_WATCH_TRIGGER, "signal: live pin probe\n");
 await waitFor(() => mainUserMessages.length === 2, "pinned watcher-owned main delivery");
 if (offers.length !== 2 || !offers[1].accepted) {
@@ -289,15 +285,17 @@ BRANCH_PLUGIN="$repo/.pi/extensions/fm-branch-supervision.ts" \
   FM_LIVE_WATCH_LOG="$TMP_ROOT/error-watch.log" FM_LIVE_WATCH_TRIGGER="$TMP_ROOT/error-watch.trigger" \
   PI_CODING_AGENT_DIR="$erroragentdir" PI_PACKAGE_DIR="$PI_PACKAGE_DIR" \
   node --input-type=module > "$TMP_ROOT/error-output" 2>&1 <<'EOF'
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const home = resolve(process.env.FM_HOME);
+const storePy = `${process.env.FM_REAL_ROOT}/bin/fm_supervision_store.py`;
 const approvedProject = `${home}/projects/live-error-probe`;
 mkdirSync(approvedProject, { recursive: true });
 writeFileSync(`${home}/state/live-error-probe.meta`, `project=${approvedProject}\nwindow=fm-live-error-probe\n`);
-writeFileSync(`${home}/state/.wake-queue`, "1\t1\tsignal\tlive-error-probe.status\tsignal: c1 429 probe\n");
+execFileSync("python3", [storePy, "wake", "append", "--no-publish-recovery", "--state", `${home}/state`, "signal", "live-error-probe.status", "signal: c1 429 probe"]);
 let providerRequests = 0;
 globalThis.fetch = async (input) => {
   const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
@@ -397,13 +395,13 @@ if (mainUserMessages[0].options.deliverAs !== "followUp") {
   throw new Error("real-SDK provider-error watcher delivery was not a follow-up");
 }
 if (providerRequests !== 1) throw new Error(`non-retryable 429 made ${providerRequests} provider attempts instead of one`);
-if (existsSync(`${home}/state/.branch-eligible-rows`)) {
+if (execFileSync("python3", [storePy, "drain", "pending-count", "--readonly", "--actor", "branch", "--state", `${home}/state`], { encoding: "utf8" }).trim() !== "0") {
   throw new Error("real-SDK provider-error fallback left the claimed row grant active");
 }
 if (existsSync(`${home}/state/branch-outcomes.jsonl`)) {
   throw new Error("real-SDK provider error fabricated a durable branch outcome");
 }
-const queue = readFileSync(`${home}/state/.wake-queue`, "utf8");
+const queue = execFileSync("python3", [storePy, "wake", "list", "--readonly", "--state", `${home}/state`], { encoding: "utf8" });
 if (!queue.includes("\tsignal\tlive-error-probe.status\t")) {
   throw new Error(`real-SDK provider-error fallback lost the durable wake row: ${queue}`);
 }

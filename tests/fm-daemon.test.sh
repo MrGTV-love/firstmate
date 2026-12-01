@@ -112,10 +112,9 @@ test_daemon_state_root_uses_fm_home() {
 log_size() { LC_ALL=C wc -c < "$1" | tr -d '[:space:]'; }
 
 seen_through() {  # <state> <task>
-  local state=$1 task=$2 key ident
-  key=$(printf '%s' "$task" | tr ':/.' '___')
+  local state=$1 task=$2 ident
   ident=$(_fm_open_decisions_file_ident "$state/$task.status")
-  printf '%s@%s' "$(log_size "$state/$task.status")" "$ident" > "$state/.subsuper-seen-status-$key"
+  mark_status_seen "$state" "$task" "$(log_size "$state/$task.status")" "$ident"
 }
 
 # The reported bug in away mode: the captain is away, a worker reports something
@@ -212,27 +211,24 @@ test_stale_masked_event_escalates_at_captured_endpoint() {
   dir=$(make_supercase stale-masked); state="$dir/state"
   printf 'blocked: release host unavailable\nworking: retrying upload\n' > "$state/stale-r2.status"
   FM_ESCALATE_BATCH_SECS=999 handle_wake "stale: sess:fm-stale-r2" "$state"
-  out=$(cat "$state/.subsuper-escalations" 2>/dev/null || true)
+  out=$(fm_test_esc_text "$state")
   case "$out" in *"blocked: release host unavailable"*) ;; *) fail "a stale wake hid the blocker behind routine progress: $out" ;; esac
-  key=$(printf '%s' stale-r2 | tr ':/.' '___')
   [ "$(status_seen_offset "$state" stale-r2)" = "$(log_size "$state/stale-r2.status")" ] \
     || fail "the stale escalation did not commit its captured endpoint"
   pass "a stale wake escalates a blocker hidden by later progress"
 }
 
 test_stale_read_failure_surfaces_without_advancing_seen() {
-  local dir state key out
+  local dir state out
   dir=$(make_supercase stale-unreadable); state="$dir/state"
   printf 'working: retrying upload\n' > "$state/stale-r3.status"
-  key=$(printf '%s' stale-r3 | tr ':/.' '___')
-  printf '3@%s' "$(_fm_open_decisions_file_ident "$state/stale-r3.status")" \
-    > "$state/.subsuper-seen-status-$key"
+  mark_status_seen "$state" stale-r3 3 "$(_fm_open_decisions_file_ident "$state/stale-r3.status")"
   (
     # shellcheck disable=SC2329 # Invoked indirectly by the function under test.
     _fm_status_read_span() { return 1; }
     FM_ESCALATE_BATCH_SECS=999 handle_wake "stale: sess:fm-stale-r3" "$state"
   )
-  out=$(cat "$state/.subsuper-escalations" 2>/dev/null || true)
+  out=$(fm_test_esc_text "$state")
   case "$out" in *"unreadable status span"*) ;; *) fail "a stale span read failure was silently absorbed" ;; esac
   [ "$(status_seen_offset "$state" stale-r3)" = 3 ] \
     || fail "a stale span read failure advanced the daemon seen marker"
@@ -257,8 +253,8 @@ EOF
   printf 'blocked: replacement task needs captain\nworking: routine padding after replacement\n' \
     > "$state/reused-r4.status"
   printf '1:2:new-birth' > "$dir/identity-value"
-  FM_STATUS_IDENTITY_READER="$reader" mark_status_seen "$state" reused-r4 "$endpoint" "$ident"
-  [ ! -e "$state/.subsuper-seen-status-reused-r4" ] \
+  FM_STATUS_IDENTITY_READER="$reader" mark_status_seen "$state" reused-r4 "$endpoint" "$ident" 2>/dev/null || true
+  [ "$(status_seen_offset "$state" reused-r4)" = 0 ] \
     || fail "a stale captured identity advanced the replacement task marker"
   out=$(FM_STATUS_IDENTITY_READER="$reader" classify_signal "$state/reused-r4.status" "$state")
   case "$out" in escalate\|*"blocked: replacement task needs captain"*) ;;
@@ -268,17 +264,16 @@ EOF
 }
 
 test_unverifiable_identity_surfaces_without_marker() {
-  local dir state reader key out
+  local dir state reader out
   dir=$(make_supercase unverifiable-identity); state="$dir/state"
   reader="$dir/identity-reader"
   printf '#!/usr/bin/env bash\nexit 1\n' > "$reader"; chmod +x "$reader"
   printf 'working: routine progress\n' > "$state/unknown-r5.status"
-  key=$(printf '%s' unknown-r5 | tr ':/.' '___')
   (
     FM_STATUS_IDENTITY_READER="$reader" FM_ESCALATE_BATCH_SECS=999 \
       handle_wake "signal: $state/unknown-r5.status" "$state"
   )
-  out=$(cat "$state/.subsuper-escalations" 2>/dev/null || true)
+  out=$(fm_test_esc_text "$state")
   case "$out" in *"unreadable status span"*) ;; *) fail "an unverifiable identity was silently absorbed" ;; esac
   [ "$(status_seen_offset "$state" unknown-r5)" = 0 ] \
     || fail "an unverifiable identity advanced the daemon classification position"
@@ -286,12 +281,10 @@ test_unverifiable_identity_surfaces_without_marker() {
 }
 
 test_status_read_failure_surfaces_without_advancing_seen() {
-  local dir state key out
+  local dir state out
   dir=$(make_supercase unreadable-span); state="$dir/state"
   printf 'done: release complete\n' > "$state/read-r1.status"
-  key=$(printf '%s' read-r1 | tr ':/.' '___')
-  printf '3@%s' "$(_fm_open_decisions_file_ident "$state/read-r1.status")" \
-    > "$state/.subsuper-seen-status-$key"
+  mark_status_seen "$state" read-r1 3 "$(_fm_open_decisions_file_ident "$state/read-r1.status")"
   (
     # shellcheck disable=SC2329 # Invoked indirectly by the function under test.
     last_status_line() { return 0; }
@@ -299,7 +292,7 @@ test_status_read_failure_surfaces_without_advancing_seen() {
     _fm_status_read_span() { return 1; }
     FM_ESCALATE_BATCH_SECS=999 handle_wake "signal: $state/read-r1.status" "$state"
   )
-  out=$(cat "$state/.subsuper-escalations" 2>/dev/null || true)
+  out=$(fm_test_esc_text "$state")
   case "$out" in *"unreadable status span"*) ;; *) fail "a status span read failure was silently absorbed" ;; esac
   [ "$(status_seen_offset "$state" read-r1)" = 3 ] \
     || fail "a status span read failure advanced the daemon seen marker"
@@ -310,14 +303,14 @@ test_catchall_advances_routine_then_surfaces_append() {
   local dir state out
   dir=$(make_supercase catchall-routine); state="$dir/state"
   printf 'working: routine history\nworking: still routine\n' > "$state/routine-r6.status"
-  rm -f "$state/.subsuper-last-scan"
+  fm_test_kv_del "$state" subsuper_last_scan
   FM_STATE_OVERRIDE="$state" housekeeping "$state"
   [ "$(status_seen_offset "$state" routine-r6)" = "$(log_size "$state/routine-r6.status")" ] \
     || fail "routine catch-all classification did not advance its captured endpoint"
   printf 'blocked: appended after routine endpoint\n' >> "$state/routine-r6.status"
-  rm -f "$state/.subsuper-last-scan"
+  fm_test_kv_del "$state" subsuper_last_scan
   FM_STATE_OVERRIDE="$state" housekeeping "$state"
-  out=$(cat "$state/.subsuper-escalations" 2>/dev/null || true)
+  out=$(fm_test_esc_text "$state")
   case "$out" in *"blocked: appended after routine endpoint"*) ;;
     *) fail "an actionable append after the routine endpoint did not surface: $out" ;;
   esac
@@ -363,14 +356,13 @@ run_daemon_note_wakes() {  # <dir> <state> [extra env assignments...]
 }
 
 queued_wake_rows() {  # <state>
-  awk 'END { print NR + 0 }' "$1/.wake-queue" 2>/dev/null || printf '0\n'
+  fm_test_wake_count "$1"
 }
 
 test_away_daemon_holds_a_long_inbox_note_while_other_wakes_retire() {
-  local dir state note_id skip buffer
+  local dir state note_id skip
   for skip in default "heartbeat|check:"; do
     inbox_note_daemon_case "inbox-note-hold-$skip"
-    buffer="$state/.subsuper-escalations"
     if [ "$skip" = default ]; then
       run_daemon_note_wakes "$dir" "$state" >/dev/null 2>&1 \
         || fail "$skip: the daemon did not handle the inbox note wake"
@@ -381,12 +373,12 @@ test_away_daemon_holds_a_long_inbox_note_while_other_wakes_retire() {
     assert_present "$state/inbox/$note_id.note" "$skip: the daemon moved a note nobody read"
     assert_absent "$state/inbox/handled/$note_id.note" "$skip: the daemon acked a note nobody read"
     assert_equals "1" "$(queued_wake_rows "$state")" "$skip: only the note's wake row may stay queued"
-    grep -qF "inbox:$note_id" "$state/.wake-queue" || fail "$skip: the note's wake row was retired"
+    fm_test_wake_lines "$state" | grep -qF "inbox:$note_id" || fail "$skip: the note's wake row was retired"
     assert_contains "$(daemon_inbox "$dir" drain)" "MUST-READ-SUFFIX" "$skip: the ordinary reader no longer shows the whole note"
     if [ "$skip" = default ]; then
-      grep -qF "check: captain inbox note $note_id" "$buffer" || fail "$skip: the note's wake was not escalated"
+      fm_test_esc_has "$state" "check: captain inbox note $note_id" || fail "$skip: the note's wake was not escalated"
     else
-      if [ -s "$buffer" ] && grep -qF "$note_id" "$buffer"; then
+      if fm_test_esc_has "$state" "$note_id"; then
         fail "$skip: the configured FM_INJECT_SKIP filter was bypassed for the note"
       fi
     fi
@@ -395,48 +387,45 @@ test_away_daemon_holds_a_long_inbox_note_while_other_wakes_retire() {
 }
 
 test_away_daemon_handles_a_held_note_once_and_the_reader_ack_retires_it() {
-  local dir state note_id buffer before
+  local dir state note_id before
   inbox_note_daemon_case inbox-note-once
-  buffer="$state/.subsuper-escalations"
   run_daemon_note_wakes "$dir" "$state" >/dev/null 2>&1 || fail "the first daemon run failed"
-  before=$(awk 'END { print NR + 0 }' "$buffer")
+  before=$(fm_test_esc_count "$state")
   run_daemon_note_wakes "$dir" "$state" >/dev/null 2>&1 || fail "the second daemon run failed"
-  assert_equals "$before" "$(awk 'END { print NR + 0 }' "$buffer")" "the held note was escalated again"
+  assert_equals "$before" "$(fm_test_esc_count "$state")" "the held note was escalated again"
   assert_equals "1" "$(queued_wake_rows "$state")" "the held note's row is still queued"
-  assert_present "$state/.subsuper-note-wakes/$note_id" "the daemon keeps no record of the note it handled"
+  fm_test_daemon_note_has "$state" "$note_id" || fail "the daemon keeps no record of the note it handled"
   daemon_inbox "$dir" drain --ack "$note_id" >/dev/null || fail "the reader's ack failed"
   run_daemon_note_wakes "$dir" "$state" >/dev/null 2>&1 || fail "the daemon run after the reader's ack failed"
   assert_equals "0" "$(queued_wake_rows "$state")" "the reader's ack did not let the daemon retire the row"
   inbox_note_heartbeat "$state" hb-later
   run_daemon_note_wakes "$dir" "$state" >/dev/null 2>&1 || fail "the later daemon run failed"
-  assert_absent "$state/.subsuper-note-wakes/$note_id" "the handled-note record outlived its row"
+  fm_test_daemon_note_has "$state" "$note_id" && fail "the handled-note record outlived its row"
   pass "the away daemon handles a held note once, and the reader's ack retires its row"
 }
 
 test_away_daemon_keeps_every_wake_when_the_note_forward_fails() {
-  local dir state note_id buffer
+  local dir state note_id
   inbox_note_daemon_case inbox-note-forward-fails
-  buffer="$state/.subsuper-escalations"
-  mkdir -p "$buffer"
+  fm_test_esc_trigger "$state" on
   ! run_daemon_note_wakes "$dir" "$state" >/dev/null 2>&1 \
     || fail "an unwritable escalation buffer was reported as handled"
   assert_present "$state/inbox/$note_id.note" "a failed forward must leave the note unacked"
   assert_equals "3" "$(queued_wake_rows "$state")" "a failed forward must retain every wake row"
-  assert_absent "$state/.subsuper-note-wakes/$note_id" "a failed forward must not mark the note handled"
-  rmdir "$buffer"
+  fm_test_daemon_note_has "$state" "$note_id" && fail "a failed forward must not mark the note handled"
+  fm_test_esc_trigger "$state" off
   run_daemon_note_wakes "$dir" "$state" >/dev/null 2>&1 || fail "the daemon did not recover once the buffer was writable"
-  grep -qF "check: captain inbox note $note_id" "$buffer" || fail "the recovered run did not escalate the note"
+  fm_test_esc_has "$state" "check: captain inbox note $note_id" || fail "the recovered run did not escalate the note"
   assert_equals "1" "$(queued_wake_rows "$state")" "the recovered run keeps only the note's row"
   assert_present "$state/inbox/$note_id.note" "the recovered run left the note pending"
   pass "a failed forward keeps the note and every wake, and the next run recovers"
 }
 
 test_escalation_buffer_failure_retains_wake_and_position() {
-  local dir state fakebin buffer out
+  local dir state fakebin out
   dir=$(make_supercase escalation-write-failure); state="$dir/state"; fakebin="$dir/daemon-bin"
-  buffer="$state/.subsuper-escalations"
   printf 'blocked: release approval required\nworking: preparing notes\n' > "$state/write-r1.status"
-  mkdir -p "$fakebin" "$buffer"
+  mkdir -p "$fakebin"
   cat > "$fakebin/fm-wake-drain.sh" <<EOF
 #!/usr/bin/env bash
 if [ "\${1:-}" = --ack-through ]; then printf '%s\n' ack >> "$dir/acked"; exit 0; fi
@@ -445,16 +434,17 @@ printf 'WAKE_ACK_REQUIRED: retry --ack-through 1 --recovery-generation gen\n' >&
 EOF
   chmod +x "$fakebin/fm-wake-drain.sh"
 
+  fm_test_esc_trigger "$state" on
   ! FM_DAEMON_DIR="$fakebin" handle_durable_wakes fallback "$state" 2>/dev/null \
     || fail "an unwritable escalation buffer acknowledged the wake"
   [ ! -e "$dir/acked" ] || fail "a wake was acknowledged before its escalation was buffered"
   [ "$(status_seen_offset "$state" write-r1)" = 0 ] \
     || fail "a failed escalation append advanced the classification position"
 
-  rmdir "$buffer"
+  fm_test_esc_trigger "$state" off
   FM_DAEMON_DIR="$fakebin" handle_durable_wakes fallback "$state" \
     || fail "the wake did not recover after the escalation buffer became writable"
-  out=$(cat "$buffer" 2>/dev/null || true)
+  out=$(fm_test_esc_text "$state")
   case "$out" in *"blocked: release approval required"*) ;;
     *) fail "the recovered wake did not buffer its actionable event: $out" ;;
   esac
@@ -466,9 +456,9 @@ EOF
 }
 
 test_overdue_rows_escalate_before_away_acknowledgement() {
-  local dir state fakebin buffer delivered cycle now
+  local dir state fakebin delivered cycle now
   dir=$(make_supercase overdue-away-ack); state="$dir/state"; fakebin="$dir/daemon-bin"
-  buffer="$state/.subsuper-escalations"; delivered="$dir/delivered"
+  delivered="$dir/delivered"
   python3 - "$state/open-loops.json" "$(date +%s)" <<'PYROWS'
 import json, sys
 rows = [dict(id='away-row', category='stalled_worker', subject='slow-worker', owner='worker:slow-worker',
@@ -495,8 +485,8 @@ EOF
   for cycle in 1 2 3; do
     FM_STATE_OVERRIDE="$state" FM_DAEMON_DIR="$fakebin" FM_ESCALATE_BATCH_SECS=999999 \
       handle_durable_wakes fallback "$state" || fail "an unactioned overdue row retained the unrelated check wake (cycle $cycle)"
-    cat "$buffer" >> "$delivered" 2>/dev/null || true
-    rm -f "$buffer"
+    fm_test_esc_text "$state" >> "$delivered"
+    fm_test_esc_clear "$state"
   done
   [ "$(wc -l < "$dir/acked" | tr -d ' ')" = 3 ] || fail "each handled check wake was not acknowledged once"
   assert_contains "$(cat "$delivered")" 'overdue open work: "away-row","worker:slow-worker","slow-worker"' \
@@ -516,24 +506,23 @@ json.dump(ledger, open(sys.argv[1], 'w'))
 PYCHANGE
   FM_STATE_OVERRIDE="$state" FM_DAEMON_DIR="$fakebin" FM_ESCALATE_BATCH_SECS=999999 \
     handle_durable_wakes fallback "$state" || fail "the changed row retained the check wake"
-  [ "$(grep -c '^overdue open work: "away-row",' "$buffer")" = 1 ] || fail "the changed overdue row was not forwarded again"
-  rm -f "$buffer"
+  [ "$(fm_test_esc_grep_c "$state" 'overdue open work: "away-row",')" = 1 ] || fail "the changed overdue row was not forwarded again"
+  fm_test_esc_clear "$state"
   FM_STATE_OVERRIDE="$state" FM_DAEMON_DIR="$fakebin" FM_ESCALATE_BATCH_SECS=999999 FM_OPEN_LOOPS_RESURFACE=0 \
     handle_durable_wakes fallback "$state" || fail "the zero-interval cycle retained the check wake"
-  [ ! -e "$buffer" ] || ! grep -q '^overdue open work: "away-row",' "$buffer" \
+  ! fm_test_esc_has "$state" 'overdue open work: "away-row",' \
     || fail "a zero resurface interval did not fall back to its default"
   FM_STATE_OVERRIDE="$state" FM_DAEMON_DIR="$fakebin" FM_ESCALATE_BATCH_SECS=999999 FM_OPEN_LOOPS_RESURFACE=6h \
     handle_durable_wakes fallback "$state" 2> "$dir/resurface.err" || fail "the invalid-interval cycle retained the check wake"
   [ ! -s "$dir/resurface.err" ] || fail "an invalid resurface interval was not normalized: $(cat "$dir/resurface.err")"
-  [ ! -e "$buffer" ] || ! grep -q '^overdue open work: "away-row",' "$buffer" \
+  ! fm_test_esc_has "$state" 'overdue open work: "away-row",' \
     || fail "an invalid resurface interval did not fall back to its default"
-  awk -F '\t' 'BEGIN { OFS = "\t" } { $3 = $3 - 21600; print }' "$state/.subsuper-open-work-forwarded" \
-    > "$dir/forwarded" && mv -f "$dir/forwarded" "$state/.subsuper-open-work-forwarded"
+  fm_test_overdue_backdate "$state" 21600
   FM_STATE_OVERRIDE="$state" FM_DAEMON_DIR="$fakebin" FM_ESCALATE_BATCH_SECS=999999 \
     handle_durable_wakes fallback "$state" || fail "the resurfaced row retained the check wake"
-  [ "$(grep -c '^overdue open work: "away-row",' "$buffer")" = 1 ] \
+  [ "$(fm_test_esc_grep_c "$state" 'overdue open work: "away-row",')" = 1 ] \
     || fail "the unchanged overdue row was not forwarded again after its resurface interval"
-  rm -f "$buffer"
+  fm_test_esc_clear "$state"
   now=$(date +%s)
   FM_STATE_OVERRIDE="$state" FM_OPEN_LOOPS_NOW="$now" "$ROOT/bin/fm-open-loops.sh" action away-row deferred \
     --evidence 'waiting on the lint run' \
@@ -541,19 +530,19 @@ PYCHANGE
     > /dev/null || fail "firstmate could not defer the overdue row"
   FM_STATE_OVERRIDE="$state" FM_OPEN_LOOPS_NOW="$now" FM_DAEMON_DIR="$fakebin" FM_ESCALATE_BATCH_SECS=999999 \
     handle_durable_wakes fallback "$state" || fail "the covered row retained the check wake"
-  [ ! -e "$buffer" ] || ! grep -q '^overdue open work: "away-row",' "$buffer" || fail "a covered row was forwarded"
+  ! fm_test_esc_has "$state" 'overdue open work: "away-row",' || fail "a covered row was forwarded"
   FM_STATE_OVERRIDE="$state" FM_OPEN_LOOPS_NOW="$((now + 700))" FM_DAEMON_DIR="$fakebin" FM_ESCALATE_BATCH_SECS=999999 \
     handle_durable_wakes fallback "$state" || fail "the lapsed deferral retained the check wake"
-  [ "$(grep -c '^overdue open work: "away-row",' "$buffer" 2>/dev/null)" = 1 ] \
+  [ "$(fm_test_esc_grep_c "$state" 'overdue open work: "away-row",')" = 1 ] \
     || fail "a row that returned to the gate with unchanged evidence was not forwarded again"
   pass "away mode acknowledges handled wakes past one new overdue row, forwards it once per change, return to the gate or resurface, and writes no receipt"
 }
 
 test_busy_inbox_escalation_reaches_supervision() {
-  local variant=$1 mode=$2 dir state task=busy-inbox win gen pane reason detail buffer sent drain
+  local variant=$1 mode=$2 dir state task=busy-inbox win gen pane reason detail sent drain
   dir=$(make_supercase "busy-inbox-$variant-$mode"); state="$dir/state"
   win="sess:fm-$task"; pane="$dir/pane.txt"; sent="$dir/sent.log"
-  buffer="$state/.subsuper-escalations"; drain="$dir/daemon-bin"
+  drain="$dir/daemon-bin"
   printf '%s\n' "$mode" > "$state/.afk"
   printf 'working: processing instructions\n' > "$state/$task.status"
   fm_write_meta "$state/$task.meta" "window=$win" "backend=tmux" "harness=claude"
@@ -587,31 +576,31 @@ EOF
   chmod +x "$drain/fm-wake-drain.sh"
   FM_DAEMON_DIR="$drain" FM_ESCALATE_BATCH_SECS=999999 handle_durable_wakes "$reason" "$state" \
     || fail "$variant $mode inbox wake was not handled"
-  [ "$(cat "$buffer" 2>/dev/null)" = "${reason#stale: }" ] \
+  [ "$(fm_test_esc_text "$state")" = "${reason#stale: }" ] \
     || fail "$variant $mode inbox escalation was absorbed before supervision"
   [ "$(cat "$dir/acked")" = ack ] || fail "buffered inbox wake was not acknowledged once"
   [ "$(status_seen_offset "$state" "$task")" = 0 ] || fail "inbox escalation consumed worker status"
-  [ ! -e "$state/.subsuper-stale-$task" ] || fail "inbox escalation entered transient stale recovery"
+  [ -z "$(fm_test_away_timer_get "$state" "$task" stale_since)" ] || fail "inbox escalation entered transient stale recovery"
   PATH="$dir/fakebin:$PATH" FM_FAKE_TMUX_WINDOW="$win" FM_FAKE_TMUX_CAPTURE="$pane" \
     FM_STATE_OVERRIDE="$state" FM_STALE_ESCALATE_SECS=0 FM_ESCALATE_BATCH_SECS=999999 housekeeping "$state"
-  [ "$(cat "$buffer")" = "${reason#stale: }" ] || fail "busy housekeeping lost the inbox escalation"
+  [ "$(fm_test_esc_text "$state")" = "${reason#stale: }" ] || fail "busy housekeeping lost the inbox escalation"
   printf '❯ \n' > "$pane"
   PATH="$dir/fakebin:$PATH" FM_FAKE_TMUX_SENT="$sent" FM_FAKE_TMUX_CAPTURE="$pane" \
     FM_FAKE_TMUX_WINDOW=sess:supervisor \
     FM_SUPERVISOR_BACKEND=tmux FM_SUPERVISOR_TARGET=sess:supervisor escalate_flush "$state" \
     || fail "$variant $mode inbox escalation did not reach the supervisor"
   assert_contains "$(delivered_digest "$sent")" "${reason#stale: }" "supervisor digest lost the inbox reason"
-  [ ! -s "$buffer" ] || fail "delivered inbox escalation stayed buffered"
+  [ "$(fm_test_esc_count "$state")" = 0 ] || fail "delivered inbox escalation stayed buffered"
 
-  rm "$buffer" "$dir/acked"
-  mkdir "$buffer"
+  fm_test_esc_clear "$state"; rm -f "$dir/acked"
+  fm_test_esc_trigger "$state" on
   ! FM_DAEMON_DIR="$drain" FM_ESCALATE_BATCH_SECS=999999 handle_durable_wakes "$reason" "$state" 2>/dev/null \
     || fail "unwritable inbox escalation buffer acknowledged its wake"
   [ ! -e "$dir/acked" ] || fail "failed inbox buffering acknowledged the wake"
-  rmdir "$buffer"
+  fm_test_esc_trigger "$state" off
   FM_DAEMON_DIR="$drain" FM_ESCALATE_BATCH_SECS=999999 FM_TEST_WAKE_FALLBACK=1 \
     handle_durable_wakes "$reason" "$state" || fail "inbox fallback reason did not recover"
-  [ "$(cat "$buffer")" = "${reason#stale: }" ] || fail "fallback lost the inbox escalation"
+  [ "$(fm_test_esc_text "$state")" = "${reason#stale: }" ] || fail "fallback lost the inbox escalation"
   [ "$(cat "$dir/acked")" = ack ] || fail "recovered inbox buffering did not acknowledge the wake"
   pass "$variant inbox escalation reaches supervision in $mode mode and survives buffering failure"
 }
@@ -628,27 +617,26 @@ test_busy_inbox_dispatch_preserves_other_stale_reasons() {
     'steering-inbox retry mark unremovable: .retry-ring cannot be removed'; do
     FM_ESCALATE_BATCH_SECS=999999 handle_wake "stale: sess:fm-ordinary${detail:+ ($detail)}" "$state" \
       || fail "ordinary stale handling failed"
-    [ ! -s "$state/.subsuper-escalations" ] || fail "inbox dispatch changed another stale reason: $detail"
-    [ -e "$state/.subsuper-stale-ordinary" ] || fail "inbox dispatch bypassed ordinary stale recovery"
+    [ "$(fm_test_esc_count "$state")" = 0 ] || fail "inbox dispatch changed another stale reason: $detail"
+    [ -n "$(fm_test_away_timer_get "$state" ordinary stale_since)" ] || fail "inbox dispatch bypassed ordinary stale recovery"
   done
   pass "inbox dispatch preserves ordinary stale, busy-turn, and other doorbell routing"
 }
 
 test_catchall_buffer_failure_preserves_position() {
-  local dir state buffer out
+  local dir state out
   dir=$(make_supercase catchall-write-failure); state="$dir/state"
-  buffer="$state/.subsuper-escalations"
   printf 'failed: release verification broke\nworking: collecting logs\n' > "$state/catch-write-r2.status"
-  mkdir "$buffer"
-  rm -f "$state/.subsuper-last-scan"
+  fm_test_esc_trigger "$state" on
+  fm_test_kv_del "$state" subsuper_last_scan
   FM_STATE_OVERRIDE="$state" housekeeping "$state" 2>/dev/null || true
   [ "$(status_seen_offset "$state" catch-write-r2)" = 0 ] \
     || fail "a failed catch-all append advanced the classification position"
 
-  rmdir "$buffer"
-  rm -f "$state/.subsuper-last-scan"
+  fm_test_esc_trigger "$state" off
+  fm_test_kv_del "$state" subsuper_last_scan
   FM_STATE_OVERRIDE="$state" housekeeping "$state"
-  out=$(cat "$buffer" 2>/dev/null || true)
+  out=$(fm_test_esc_text "$state")
   case "$out" in *"failed: release verification broke"*) ;;
     *) fail "the catch-all did not retry its actionable event after recovery: $out" ;;
   esac
@@ -696,13 +684,13 @@ EOF
     || fail "repeated missing-status handling became a classification failure"
   [ "$(wc -l < "$dir/acked" | tr -d ' ')" = 2 ] \
     || fail "a missing-status stale wake was not acknowledged"
-  [ ! -s "$state/.subsuper-escalations" ] \
+  [ "$(fm_test_esc_count "$state")" = 0 ] \
     || fail "a missing status file produced an unreadable-span escalation"
   pass "missing-status stale wakes remain ordinary and acknowledgeable"
 }
 
 test_transient_unreadable_signal_recovers_without_advancing() {
-  local dir state fakebin out key
+  local dir state fakebin out
   dir=$(make_supercase durable-unreadable); state="$dir/state"; fakebin="$dir/daemon-bin"
   printf 'blocked: status cannot be classified\n' > "$state/unreadable-r7.status"
   mkdir -p "$fakebin"
@@ -719,16 +707,15 @@ EOF
     _fm_status_read_span() { return 1; }
     handle_durable_wakes fallback "$state"
   ) || fail "an unreadable signal did not acknowledge its wake after reporting"
-  out=$(cat "$state/.subsuper-escalations" 2>/dev/null || true)
+  out=$(fm_test_esc_text "$state")
   case "$out" in *"unreadable status span"*) ;;
     *) fail "an unreadable durable signal did not surface its diagnostic: $out" ;;
   esac
-  key=$(printf '%s' unreadable-r7 | tr ':/.' '___')
   [ "$(status_seen_offset "$state" unreadable-r7)" = 0 ] \
     || fail "an unreadable signal advanced its classification position"
   FM_DAEMON_DIR="$fakebin" handle_durable_wakes fallback "$state" \
     || fail "a readable status did not recover after a transient failure"
-  out=$(cat "$state/.subsuper-escalations" 2>/dev/null || true)
+  out=$(fm_test_esc_text "$state")
   case "$out" in *"blocked: status cannot be classified"*) ;;
     *) fail "the recovered status was not classified from its original position: $out" ;;
   esac
@@ -748,21 +735,21 @@ test_permission_recovery_reclassifies_catchall_status() {
     return
   fi
 
-  rm -f "$state/.subsuper-last-scan"
+  fm_test_kv_del "$state" subsuper_last_scan
   FM_STATE_OVERRIDE="$state" housekeeping "$state"
   [ "$(status_seen_offset "$state" permission-r8)" = 0 ] \
     || { chmod 600 "$status"; fail "an unreadable catch-all status advanced its classification position"; }
-  rm -f "$state/.subsuper-last-scan"
+  fm_test_kv_del "$state" subsuper_last_scan
   FM_STATE_OVERRIDE="$state" housekeeping "$state"
-  [ "$(grep -c 'unreadable status span' "$state/.subsuper-escalations")" = 1 ] \
+  [ "$(fm_test_esc_grep_c "$state" 'unreadable status span')" = 1 ] \
     || { chmod 600 "$status"; fail "an unchanged unreadable catch-all status reported repeatedly"; }
 
   chmod 600 "$status"
   after_ident=$(_fm_open_decisions_file_ident "$status")
   [ "$after_ident" = "$before_ident" ] || fail "permission recovery changed the catch-all file identity"
-  rm -f "$state/.subsuper-last-scan"
+  fm_test_kv_del "$state" subsuper_last_scan
   FM_STATE_OVERRIDE="$state" housekeeping "$state"
-  out=$(cat "$state/.subsuper-escalations" 2>/dev/null || true)
+  out=$(fm_test_esc_text "$state")
   case "$out" in *"blocked: release approval required"*) ;;
     *) fail "the catch-all did not surface preserved content after readability recovery: $out" ;;
   esac
@@ -771,12 +758,6 @@ test_permission_recovery_reclassifies_catchall_status() {
   pass "daemon catch-all reclassifies permission-recovered status content"
 }
 
-# A permanently unclassifiable status must not wedge supervision. The accepted
-# contract is deliberately simple: report it, acknowledge the wake so an unchanged
-# permanent failure cannot re-alarm on every pass, and never advance the
-# classification position, so the log is classified from where it stopped once it
-# becomes readable. The residual risk - no guaranteed automatic retry inside a
-# crash-mid-read window - is accepted and covered by the locked startup replay.
 test_permanent_classification_failure_is_reported_and_acknowledged() {
   local dir state fakebin out
   dir=$(make_supercase durable-symlink); state="$dir/state"; fakebin="$dir/daemon-bin"
@@ -793,18 +774,18 @@ EOF
 
   FM_DAEMON_DIR="$fakebin" handle_durable_wakes fallback "$state" \
     || fail "a permanent classification failure left its wake unacknowledged"
-  out=$(cat "$state/.subsuper-escalations" 2>/dev/null || true)
+  out=$(fm_test_esc_text "$state")
   case "$out" in *"unreadable status span"*) ;;
     *) fail "a permanent classification failure did not surface its diagnostic: $out" ;;
   esac
   [ "$(status_seen_offset "$state" symlink-r9)" = 0 ] \
     || fail "a classification failure advanced its position"
 
-  rm -f "$state/.subsuper-last-scan"
+  fm_test_kv_del "$state" subsuper_last_scan
   FM_STATE_OVERRIDE="$state" housekeeping "$state"
   FM_DAEMON_DIR="$fakebin" handle_durable_wakes fallback "$state" \
     || fail "a repeated permanent failure retained its wake"
-  [ "$(grep -c 'unreadable status span' "$state/.subsuper-escalations")" = 1 ] \
+  [ "$(fm_test_esc_grep_c "$state" 'unreadable status span')" = 1 ] \
     || fail "an unchanged failure was reported more than once across daemon paths"
   [ "$(status_seen_offset "$state" symlink-r9)" = 0 ] \
     || fail "a repeated classification failure advanced its position"
@@ -813,19 +794,17 @@ EOF
   ln -snf "$dir/target-two-longer" "$state/symlink-r9.status"
   FM_DAEMON_DIR="$fakebin" handle_durable_wakes fallback "$state" \
     || fail "a changed permanent failure retained its wake"
-  [ "$(grep -c 'unreadable status span' "$state/.subsuper-escalations")" = 2 ] \
+  [ "$(fm_test_esc_grep_c "$state" 'unreadable status span')" = 2 ] \
     || fail "a changed failure state did not report again exactly once"
   [ "$(status_seen_offset "$state" symlink-r9)" = 0 ] \
     || fail "a changed classification failure advanced its position"
 
-  # Once the log is readable, its content is classified from the position that
-  # was never advanced, so nothing written before the failure is lost.
   rm -f "$state/symlink-r9.status"
   printf 'blocked: readable replacement\nworking: cleanup\n' > "$state/symlink-r9.status"
-  : > "$state/.subsuper-escalations"
+  fm_test_esc_clear "$state"
   FM_DAEMON_DIR="$fakebin" handle_durable_wakes fallback "$state" \
     || fail "a readable replacement did not classify normally"
-  out=$(cat "$state/.subsuper-escalations" 2>/dev/null || true)
+  out=$(fm_test_esc_text "$state")
   case "$out" in *"blocked: readable replacement"*) ;;
     *) fail "the readable replacement was not classified from the unadvanced position: $out" ;;
   esac
@@ -842,19 +821,18 @@ test_catchall_scan_surfaces_a_masked_event() {
   state="$dir/state"
   printf 'working: setup\nneeds-decision [key=release]: pick A or B\nfailed: release build broke\nworking: tidying the branch\n' \
     > "$state/catch-m1.status"
-  rm -f "$state/.subsuper-last-scan"
+  fm_test_kv_del "$state" subsuper_last_scan
   FM_STATE_OVERRIDE="$state" housekeeping "$state"
-  [ -s "$state/.subsuper-escalations" ] \
+  [ "$(fm_test_esc_count "$state")" -gt 0 ] \
     || fail "the catch-all scan missed a decision hidden behind a later working: line"
-  grep -F "needs-decision [key=release]: pick A or B" "$state/.subsuper-escalations" >/dev/null \
+  fm_test_esc_has "$state" "needs-decision [key=release]: pick A or B" \
     || fail "the catch-all scan omitted the decision it found"
-  grep -F "failed: release build broke" "$state/.subsuper-escalations" >/dev/null \
+  fm_test_esc_has "$state" "failed: release build broke" \
     || fail "the catch-all scan committed past a failure it did not report"
-  # And it records progress, so the next scan does not re-fire the same event.
-  : > "$state/.subsuper-escalations"
-  rm -f "$state/.subsuper-last-scan"
+  fm_test_esc_clear "$state"
+  fm_test_kv_del "$state" subsuper_last_scan
   FM_STATE_OVERRIDE="$state" housekeeping "$state"
-  [ ! -s "$state/.subsuper-escalations" ] \
+  [ "$(fm_test_esc_count "$state")" = 0 ] \
     || fail "the catch-all scan re-fired an event it had already escalated"
   pass "the away-mode catch-all scan surfaces a masked event once"
 }
@@ -908,53 +886,51 @@ test_unknown_wake_ack_suppresses_handled_identity() {
 
   FM_ESCALATE_BATCH_SECS=999 handle_wake "frobnicate: already-handled" "$state" \
     || fail "the first unknown wake was not handled"
-  [ ! -e "$state/.subsuper-unknown-acked" ] \
+  [ -z "$(fm_test_kv_get "$state" subsuper_unknown_acked)" ] \
     || fail "an undelivered unknown wake was acknowledged"
 
-  : > "$state/.subsuper-escalations"
+  fm_test_esc_clear "$state"
   FM_ESCALATE_BATCH_SECS=999 handle_wake "frobnicate: already-handled" "$state" \
     || fail "an undelivered unknown wake did not escalate again after its buffer was lost"
-  [ "$(grep -c 'unknown wake: frobnicate: already-handled' "$state/.subsuper-escalations")" = 1 ] \
+  [ "$(fm_test_esc_grep_c "$state" 'unknown wake: frobnicate: already-handled')" = 1 ] \
     || fail "a lost undelivered unknown wake did not escalate again"
 
   afk_enter "$state"
   PATH="$fakebin:$PATH" FM_FAKE_TMUX_PANE_ALIVE=1 FM_FAKE_TMUX_SENT="$sent" \
     FM_FAKE_TMUX_CAPTURE="$capture" FM_ESCALATE_BATCH_SECS=0 escalate_flush "$state" \
     || fail "unknown-wake flush failed"
-  grep -F 'unknown wake: frobnicate: already-handled' "$state/.subsuper-unknown-acked" >/dev/null \
+  fm_test_kv_get "$state" subsuper_unknown_acked | grep -F 'unknown wake: frobnicate: already-handled' >/dev/null \
     || fail "a delivered unknown wake was not acknowledged"
-  [ ! -s "$state/.subsuper-escalations" ] || fail "delivered unknown wake stayed buffered"
+  [ "$(fm_test_esc_count "$state")" = 0 ] || fail "delivered unknown wake stayed buffered"
 
   FM_ESCALATE_BATCH_SECS=999 handle_wake "frobnicate: already-handled" "$state" \
     || fail "an acknowledged unknown wake was not handled"
-  [ ! -s "$state/.subsuper-escalations" ] \
-    || fail "an acknowledged unknown wake escalated again: $(cat "$state/.subsuper-escalations")"
+  [ "$(fm_test_esc_count "$state")" = 0 ] \
+    || fail "an acknowledged unknown wake escalated again: $(fm_test_esc_text "$state")"
 
   FM_ESCALATE_BATCH_SECS=999 handle_wake "frobnicate: brand-new" "$state" \
     || fail "a new unknown wake was not handled"
-  out=$(cat "$state/.subsuper-escalations" 2>/dev/null || true)
+  out=$(fm_test_esc_text "$state")
   case "$out" in
     "unknown wake: frobnicate: brand-new") ;;
     *) fail "a new unknown wake did not escalate on its own: $out" ;;
   esac
   escalate_add "$state" "done: PR https://example.test/pull/9"
-  [ "$(grep -c 'done: PR https://example.test/pull/9' "$state/.subsuper-escalations")" = 1 ] \
+  [ "$(fm_test_esc_grep_c "$state" 'done: PR https://example.test/pull/9')" = 1 ] \
     || fail "an ordinary escalation was swallowed by unknown-wake acknowledgement"
   escalate_add "$state" "done: PR https://example.test/pull/9"
-  [ "$(grep -c 'done: PR https://example.test/pull/9' "$state/.subsuper-escalations")" = 2 ] \
+  [ "$(fm_test_esc_grep_c "$state" 'done: PR https://example.test/pull/9')" = 2 ] \
     || fail "an ordinary escalation was deduped by unknown-wake acknowledgement"
 
   bash -c '. "$1"; fm_afk_clear_stale_artifacts "$2"' _ "$AFK_START" "$state" \
     || fail "clearing the away-session artifacts failed"
   FM_ESCALATE_BATCH_SECS=999 handle_wake "frobnicate: already-handled" "$state" \
     || fail "an unknown wake from a prior session was not handled"
-  [ "$(grep -c 'unknown wake: frobnicate: already-handled' "$state/.subsuper-escalations")" = 1 ] \
+  [ "$(fm_test_esc_grep_c "$state" 'unknown wake: frobnicate: already-handled')" = 1 ] \
     || fail "an unknown wake acknowledged in a prior away session did not fire again"
   pass "a delivered unknown wake is acknowledged once per away session; a new one and ordinary escalations still fire"
 }
 
-# A digest that inject_msg already delivered must not be injected again just
-# because the acknowledgement write failed afterwards.
 test_unknown_wake_ack_failure_still_clears_delivered_digest() {
   local dir state fakebin sent capture
   dir=$(make_supercase unknown-wake-ack-failure)
@@ -962,7 +938,7 @@ test_unknown_wake_ack_failure_still_clears_delivered_digest() {
   fakebin="$dir/fakebin"
   sent="$dir/sent.log"; : > "$sent"
   capture="$dir/pane.txt"; printf '\342\235\257 \n' > "$capture"
-  mkdir -p "$state/.subsuper-unknown-acked"
+  fm_test_kv_block_insert "$state" subsuper_unknown_acked on
 
   FM_ESCALATE_BATCH_SECS=999 handle_wake "frobnicate: ack-write-fails" "$state" \
     || fail "the unknown wake was not handled"
@@ -973,9 +949,9 @@ test_unknown_wake_ack_failure_still_clears_delivered_digest() {
     || fail "a delivered digest was reported undelivered after its acknowledgement write failed"
   delivered_digest "$sent" | grep -F 'unknown wake: frobnicate: ack-write-fails' >/dev/null \
     || fail "the digest was not delivered: $(cat "$sent")"
-  [ ! -s "$state/.subsuper-escalations" ] \
-    || fail "a delivered digest stayed buffered for re-injection: $(cat "$state/.subsuper-escalations")"
-  [ ! -e "$state/.subsuper-escalations.since" ] || fail "a delivered digest kept its batch timer"
+  [ "$(fm_test_esc_count "$state")" = 0 ] \
+    || fail "a delivered digest stayed buffered for re-injection: $(fm_test_esc_text "$state")"
+  [ "$(fm_test_esc_count "$state")" = 0 ] || fail "a delivered digest kept its batch timer"
   pass "a failed unknown-wake acknowledgement write does not re-inject a delivered digest"
 }
 
@@ -988,7 +964,7 @@ test_stale_transient_self_records_marker() {
   out=$(FM_STATE_OVERRIDE="$state" classify_stale "sess:fm-qux-w4" "$state")
   case "$out" in self\|*) ;; *) fail "transient stale did not self-handle: $out" ;; esac
   key=$(printf '%s' "$(window_to_task "sess:fm-qux-w4")" | tr ':/.' '___')
-  [ -e "$state/.subsuper-stale-$key" ] || fail "stale marker was not recorded"
+  [ -n "$(fm_test_away_timer_get "$state" "$key" stale_since)" ] || fail "stale marker was not recorded"
   pass "transient stale self-handles and records a persistence marker"
 }
 
@@ -1012,11 +988,11 @@ test_stale_diagnostic_wedge_survives_busy_housekeeping() {
     printf '%s\n' "$status_line" > "$state/$task.status"
     printf 'Working...\n' > "$pane"
     key=$(printf '%s' "$task" | tr ':/.' '___')
-    echo $(( $(date +%s) - 500 )) > "$state/.subsuper-stale-$key"
+    fm_test_away_timer_set "$state" "$key" stale_since "$(( $(date +%s) - 500 ))"
     [ "$case_name" = prior-terminal ] \
       && seen_through "$state" "$task"
     [ "$case_name" = paused ] \
-      && echo $(( $(date +%s) - 500 )) > "$state/.subsuper-paused-$key"
+      && fm_test_away_timer_set "$state" "$key" paused_since "$(( $(date +%s) - 500 ))"
 
     (
       kill() { printf 'kill %s\n' "$*" >> "$action_log"; }
@@ -1027,23 +1003,19 @@ test_stale_diagnostic_wedge_survives_busy_housekeeping() {
     )
     case "$case_name" in
       paused)
-        # A current declared wait owns the cadence: the enriched wedge routes to the
-        # bounded PAUSE_RESURFACE_SECS recheck instead of escalating on the wedge
-        # cadence. test_enriched_wedge_under_declared_wait_uses_pause_cadence pins
-        # the full cadence, including the one recheck that still re-surfaces it.
-        [ ! -s "$state/.subsuper-escalations" ] \
-          || fail "paused enriched wedge escalated instead of routing to the pause cadence: $(cat "$state/.subsuper-escalations")"
-        [ -e "$state/.subsuper-paused-$key" ] \
+        [ "$(fm_test_esc_count "$state")" = 0 ] \
+          || fail "paused enriched wedge escalated instead of routing to the pause cadence: $(fm_test_esc_text "$state")"
+        [ -n "$(fm_test_away_timer_get "$state" "$key" paused_since)" ] \
           || fail "paused enriched wedge erased ordinary pause tracking" ;;
       *)
-        [ "$(wc -l < "$state/.subsuper-escalations" | tr -d ' ')" = 1 ] \
+        [ "$(fm_test_esc_count "$state")" = 1 ] \
           || fail "$case_name enriched wedge did not produce exactly one escalation"
-        grep -F "${reason#stale: }" "$state/.subsuper-escalations" >/dev/null \
+        fm_test_esc_has "$state" "${reason#stale: }" \
           || fail "$case_name enriched wedge lost its demand-deep-inspection detail"
-        [ ! -e "$state/.subsuper-paused-$key" ] \
+        [ -z "$(fm_test_away_timer_get "$state" "$key" paused_since)" ] \
           || fail "$case_name enriched wedge created pause tracking" ;;
     esac
-    [ ! -e "$state/.subsuper-stale-$key" ] \
+    [ -z "$(fm_test_away_timer_get "$state" "$key" stale_since)" ] \
       || fail "$case_name enriched wedge retained ordinary stale tracking"
     [ ! -s "$action_log" ] \
       || fail "$case_name enriched wedge interrupted or killed the busy worker"
@@ -1095,40 +1067,38 @@ test_enriched_wedge_under_declared_wait_uses_pause_cadence() {
       FM_STALE_ESCALATE_SECS=240 FM_PAUSE_RESURFACE_SECS=3600 housekeeping "$state"
   done
 
-  [ ! -s "$state/.subsuper-escalations" ] \
-    || fail "a declared wait escalated inside one PAUSE_RESURFACE_SECS window: $(cat "$state/.subsuper-escalations")"
-  [ -e "$state/.subsuper-paused-$key" ] \
+  [ "$(fm_test_esc_count "$state")" -eq 0 ] \
+    || fail "a declared wait escalated inside one PAUSE_RESURFACE_SECS window: $(fm_test_esc_text "$state")"
+  [ -n "$(fm_test_away_timer_get "$state" "$key" paused_since)" ] \
     || fail "an enriched wedge under a declared wait did not record pause tracking"
-  [ ! -e "$state/.subsuper-stale-$key" ] \
+  [ -z "$(fm_test_away_timer_get "$state" "$key" stale_since)" ] \
     || fail "an enriched wedge under a declared wait left wedge aging in place"
 
   # Past PAUSE_RESURFACE_SECS the wait must re-surface exactly once as an
   # awaiting-external recheck (never a wedge) and reset its window.
-  echo $(( $(date +%s) - 5000 )) > "$state/.subsuper-paused-$key"
+  fm_test_away_timer_set "$state" "$key" paused_since "$(( $(date +%s) - 5000 ))"
   PATH="$fakebin:$PATH" FM_FAKE_TMUX_WINDOW="$win" FM_FAKE_TMUX_CAPTURE="$pane" \
     FM_STATE_OVERRIDE="$state" FM_ESCALATE_BATCH_SECS=999999 FM_PAUSE_RESURFACE_SECS=3600 \
     housekeeping "$state"
-  escalations=0
-  [ -s "$state/.subsuper-escalations" ] \
-    && escalations=$(wc -l < "$state/.subsuper-escalations" | tr -d ' ')
+  escalations=$(fm_test_esc_count "$state")
   [ "$escalations" = 1 ] || fail "the pause window produced $escalations escalations, expected exactly one recheck"
-  grep -F "awaiting external" "$state/.subsuper-escalations" >/dev/null \
+  fm_test_esc_has "$state" "awaiting external" \
     || fail "the one pause-window escalation was not an awaiting-external recheck"
-  grep -F "possible wedge" "$state/.subsuper-escalations" >/dev/null \
+  fm_test_esc_has "$state" "possible wedge" \
     && fail "the pause-window recheck was mislabeled a possible wedge"
 
   # A later status append that stops declaring the wait ends the routing: the same
   # enriched wedge escalates again, unchanged.
-  : > "$state/.subsuper-escalations"
+  fm_test_esc_clear "$state"
   printf 'working: the audit finished, resuming\n' >> "$state/$task.status"
   reason="stale: $win (idle 250s, possible wedge, escalation 6)"
   LOG="$dir/daemon.log" FM_STATE_OVERRIDE="$state" handle_wake "$reason" "$state"
   PATH="$fakebin:$PATH" FM_FAKE_TMUX_WINDOW="$win" FM_FAKE_TMUX_CAPTURE="$pane" \
     FM_STATE_OVERRIDE="$state" FM_ESCALATE_BATCH_SECS=999999 FM_PAUSE_RESURFACE_SECS=3600 \
     housekeeping "$state"
-  grep -F "${reason#stale: }" "$state/.subsuper-escalations" >/dev/null \
+  fm_test_esc_has "$state" "${reason#stale: }" \
     || fail "wedge escalation was not restored after the crew left its declared wait"
-  [ ! -e "$state/.subsuper-paused-$key" ] \
+  [ -z "$(fm_test_away_timer_get "$state" "$key" paused_since)" ] \
     || fail "pause tracking survived a status append that no longer declares the wait"
   pass "an enriched wedge under a declared wait uses the pause cadence and restores wedge detection on resume"
 }
@@ -1160,22 +1130,22 @@ test_stale_actionable_wait_escalates_and_keeps_pause_cadence() {
   esac
   reason="stale: $win (idle 250s, possible wedge, escalation 3, demand-deep-inspection: inspect the repeated wedge)"
   FM_ESCALATE_BATCH_SECS=999 handle_wake "$reason" "$state"
-  out=$(cat "$state/.subsuper-escalations" 2>/dev/null || true)
+  out=$(fm_test_esc_text "$state")
   case "$out" in *"blocked [key=release]: need captain approval"*) ;;
     *) fail "the stale escalation did not name the blocker behind the current wait: $out" ;;
   esac
-  [ -e "$state/.subsuper-paused-$key" ] \
+  [ -n "$(fm_test_away_timer_get "$state" "$key" paused_since)" ] \
     || fail "an actionable current wait did not retain its pause cadence"
-  [ ! -e "$state/.subsuper-stale-$key" ] \
+  [ -z "$(fm_test_away_timer_get "$state" "$key" stale_since)" ] \
     || fail "an actionable current wait was also aged as a wedge"
 
   resumed_win="sess:fm-resumed-r10"; resumed_key=$(printf '%s' resumed-r10 | tr ':/.' '___')
   printf 'paused: old wait\nworking: resumed after access arrived\n' > "$state/resumed-r10.status"
-  printf '1' > "$state/.subsuper-paused-$resumed_key"
+  fm_test_away_timer_set "$state" "$resumed_key" paused_since 1
   FM_ESCALATE_BATCH_SECS=999 handle_wake "stale: $resumed_win" "$state"
-  [ ! -e "$state/.subsuper-paused-$resumed_key" ] \
+  [ -z "$(fm_test_away_timer_get "$state" "$resumed_key" paused_since)" ] \
     || fail "an older pause declaration kept a resumed crew on pause cadence"
-  [ -e "$state/.subsuper-stale-$resumed_key" ] \
+  [ -n "$(fm_test_away_timer_get "$state" "$resumed_key" stale_since)" ] \
     || fail "a resumed crew did not return to ordinary stale aging"
   pass "stale escalation and current wait cadence remain independent"
 }
@@ -1243,11 +1213,11 @@ test_handle_wake_paused_records_pause_marker() {
   win="sess:fm-held-w10"
   printf 'paused: awaiting the vendor rate-limit reset\n' > "$state/held-w10.status"
   key=$(printf '%s' "held-w10" | tr ':/.' '___')
-  date +%s > "$state/.subsuper-stale-$key"
+  fm_test_away_timer_set "$state" "$key" stale_since "$(date +%s)"
   FM_STATE_OVERRIDE="$state" handle_wake "stale: $win" "$state"
-  [ -e "$state/.subsuper-paused-$key" ] || fail "pause marker not recorded by handle_wake"
-  [ ! -e "$state/.subsuper-stale-$key" ] || fail "wedge marker not cleared when the crew declared a pause"
-  [ ! -s "$state/.subsuper-escalations" ] || fail "a declared pause escalated on the wake itself (should defer to the long recheck)"
+  [ -n "$(fm_test_away_timer_get "$state" "$key" paused_since)" ] || fail "pause marker not recorded by handle_wake"
+  [ -z "$(fm_test_away_timer_get "$state" "$key" stale_since)" ] || fail "wedge marker not cleared when the crew declared a pause"
+  [ "$(fm_test_esc_count "$state")" -eq 0 ] || fail "a declared pause escalated on the wake itself (should defer to the long recheck)"
   pass "handle_wake on a paused stale records a pause marker, drops the wedge marker, and does not escalate"
 }
 
@@ -1259,11 +1229,11 @@ test_handle_wake_paused_signal_records_pause_marker() {
   printf 'window=%s\nkind=ship\n' "$win" > "$state/held-w10-signal.meta"
   printf 'paused: awaiting the vendor rate-limit reset\n' > "$state/held-w10-signal.status"
   key=$(printf '%s' "held-w10-signal" | tr ':/.' '___')
-  date +%s > "$state/.subsuper-stale-$key"
+  fm_test_away_timer_set "$state" "$key" stale_since "$(date +%s)"
   FM_STATE_OVERRIDE="$state" handle_wake "signal: $state/held-w10-signal.status" "$state"
-  [ -e "$state/.subsuper-paused-$key" ] || fail "pause signal did not record a pause marker"
-  [ ! -e "$state/.subsuper-stale-$key" ] || fail "pause signal did not clear the wedge marker"
-  [ ! -s "$state/.subsuper-escalations" ] || fail "a declared pause signal escalated instead of self-handling"
+  [ -n "$(fm_test_away_timer_get "$state" "$key" paused_since)" ] || fail "pause signal did not record a pause marker"
+  [ -z "$(fm_test_away_timer_get "$state" "$key" stale_since)" ] || fail "pause signal did not clear the wedge marker"
+  [ "$(fm_test_esc_count "$state")" -eq 0 ] || fail "a declared pause signal escalated instead of self-handling"
   pass "handle_wake records a declared pause from a routine signal for long-cadence rechecks"
 }
 
@@ -1276,19 +1246,17 @@ test_handle_wake_terminal_signal_clears_pause_tracking() {
   printf 'done: upstream landed\n' > "$state/held-w10-terminal.status"
   key=$(printf '%s' "held-w10-terminal" | tr '.:/' '___')
   watcher_key=$(printf '%s' "$win" | tr '.:/' '___')
-  date +%s > "$state/.subsuper-paused-$key"
-  date +%s > "$state/.subsuper-stale-$key"
-  : > "$state/.paused-$watcher_key"
-  : > "$state/.stale-$watcher_key"
-  : > "$state/.wedge-escalations-$watcher_key"
+  fm_test_away_timer_set "$state" "$key" paused_since "$(date +%s)"
+  fm_test_away_timer_set "$state" "$key" stale_since "$(date +%s)"
+  fm_test_window_timer_set "$state" "$watcher_key" "held-w10-terminal" '{"paused_flag":1,"stale_marker":"1","wedge_escalations":1}'
   FM_STATE_OVERRIDE="$state" handle_wake "signal: $state/held-w10-terminal.status" "$state"
-  [ ! -e "$state/.subsuper-paused-$key" ] || fail "terminal signal retained the daemon pause marker"
-  [ ! -e "$state/.subsuper-stale-$key" ] || fail "terminal signal retained daemon stale tracking"
-  [ ! -e "$state/.paused-$watcher_key" ] || fail "terminal signal retained watcher pause tracking"
-  [ ! -e "$state/.stale-$watcher_key" ] || fail "terminal signal retained watcher stale tracking"
-  [ ! -e "$state/.wedge-escalations-$watcher_key" ] || fail "terminal signal retained watcher wedge tracking"
+  [ -z "$(fm_test_away_timer_get "$state" "$key" paused_since)" ] || fail "terminal signal retained the daemon pause marker"
+  [ -z "$(fm_test_away_timer_get "$state" "$key" stale_since)" ] || fail "terminal signal retained daemon stale tracking"
+  [ "$(fm_test_window_timer_get "$state" "$watcher_key" paused_flag)" = 0 ] || fail "terminal signal retained watcher pause tracking"
+  [ -z "$(fm_test_window_timer_get "$state" "$watcher_key" stale_marker)" ] || fail "terminal signal retained watcher stale tracking"
+  [ "$(fm_test_window_timer_get "$state" "$watcher_key" wedge_escalations)" = 0 ] || fail "terminal signal retained watcher wedge tracking"
   FM_STATE_OVERRIDE="$state" handle_wake "stale: $win" "$state"
-  [ ! -e "$state/.subsuper-stale-$key" ] || fail "terminal stale dedupe restored daemon stale tracking"
+  [ -z "$(fm_test_away_timer_get "$state" "$key" stale_since)" ] || fail "terminal stale dedupe restored daemon stale tracking"
   pass "a terminal signal clears pause and stale tracking across both supervisors"
 }
 
@@ -1300,11 +1268,11 @@ test_housekeeping_migrates_watcher_pause_marker() {
   printf 'window=%s\nkind=ship\n' "$win" > "$state/held-w10-migrate.meta"
   printf 'paused: awaiting the upstream release\n' > "$state/held-w10-migrate.status"
   key=$(printf '%s' "$win" | tr '.:/' '___')
-  : > "$state/.paused-$key"
+  fm_test_window_timer_set_paused "$state" "$key" "held-w10-migrate" 1
   FM_STATE_OVERRIDE="$state" housekeeping "$state"
   key=$(printf '%s' "held-w10-migrate" | tr '.:/' '___')
-  [ -e "$state/.subsuper-paused-$key" ] || fail "watcher pause marker was not migrated into daemon tracking"
-  [ ! -e "$state/.subsuper-stale-$key" ] || fail "watcher pause migration left a wedge marker behind"
+  [ -n "$(fm_test_away_timer_get "$state" "$key" paused_since)" ] || fail "watcher pause marker was not migrated into daemon tracking"
+  [ -z "$(fm_test_away_timer_get "$state" "$key" stale_since)" ] || fail "watcher pause migration left a wedge marker behind"
   pass "housekeeping migrates a normal-watcher's declared pause into daemon tracking"
 }
 
@@ -1316,13 +1284,13 @@ test_housekeeping_migrates_watcher_unpaused_marker_to_clear() {
   printf 'window=%s\nkind=ship\n' "$win" > "$state/held-w10-migrate-unpaused.meta"
   printf 'working: upstream landed, resuming\n' > "$state/held-w10-migrate-unpaused.status"
   watcher_key=$(printf '%s' "$win" | tr '.:/' '___')
-  : > "$state/.paused-$watcher_key"
+  fm_test_window_timer_set "$state" "$watcher_key" "held-w10-migrate-unpaused" '{"paused_flag":1,"stale_marker":"1"}'
   FM_STATE_OVERRIDE="$state" housekeeping "$state"
   key=$(printf '%s' "held-w10-migrate-unpaused" | tr '.:/' '___')
-  [ ! -e "$state/.paused-$watcher_key" ] || fail "stale watcher pause marker was not cleared after resume"
-  [ ! -e "$state/.subsuper-paused-$key" ] || fail "unpaused watcher handoff created a daemon pause marker"
-  [ ! -e "$state/.subsuper-stale-$key" ] || fail "unpaused watcher handoff retained daemon stale tracking"
-  [ ! -e "$state/.stale-$watcher_key" ] || fail "unpaused watcher handoff retained watcher stale tracking"
+  [ "$(fm_test_window_timer_get "$state" "$watcher_key" paused_flag)" = 0 ] || fail "stale watcher pause marker was not cleared after resume"
+  [ -z "$(fm_test_away_timer_get "$state" "$key" paused_since)" ] || fail "unpaused watcher handoff created a daemon pause marker"
+  [ -z "$(fm_test_away_timer_get "$state" "$key" stale_since)" ] || fail "unpaused watcher handoff retained daemon stale tracking"
+  [ -z "$(fm_test_window_timer_get "$state" "$watcher_key" stale_marker)" ] || fail "unpaused watcher handoff retained watcher stale tracking"
   pass "housekeeping clears an already-resumed watcher pause across both supervisors"
 }
 
@@ -1335,8 +1303,8 @@ test_housekeeping_seeds_pause_marker_from_status() {
   printf 'paused: awaiting the upstream release\n' > "$state/held-w10-seed.status"
   key=$(printf '%s' "held-w10-seed" | tr '.:/' '___')
   FM_STATE_OVERRIDE="$state" housekeeping "$state"
-  [ -e "$state/.subsuper-paused-$key" ] || fail "paused status did not seed daemon pause tracking"
-  [ ! -e "$state/.subsuper-stale-$key" ] || fail "paused status seeded wedge tracking"
+  [ -n "$(fm_test_away_timer_get "$state" "$key" paused_since)" ] || fail "paused status did not seed daemon pause tracking"
+  [ -z "$(fm_test_away_timer_get "$state" "$key" stale_since)" ] || fail "paused status seeded wedge tracking"
   pass "housekeeping seeds pause tracking from status without a watcher marker"
 }
 
@@ -1351,14 +1319,14 @@ test_housekeeping_paused_resurfaces_and_resets() {
   printf 'paused: holding for the upstream tool release\n' > "$state/held-w11.status"
   printf 'idle prompt $\n' > "$pane"
   key=$(printf '%s' "held-w11" | tr ':/.' '___')
-  echo $(( $(date +%s) - 5000 )) > "$state/.subsuper-paused-$key"
+  fm_test_away_timer_set "$state" "$key" paused_since "$(( $(date +%s) - 5000 ))"
   PATH="$fakebin:$PATH" FM_FAKE_TMUX_WINDOW="$win" FM_FAKE_TMUX_CAPTURE="$pane" \
     FM_STATE_OVERRIDE="$state" FM_PAUSE_RESURFACE_SECS=240 housekeeping "$state"
-  grep -F "awaiting external" "$state/.subsuper-escalations" >/dev/null 2>&1 || fail "declared pause was not re-surfaced as an awaiting-external recheck"
-  grep -F "awaiting the captain" "$state/.subsuper-escalations" >/dev/null 2>&1 && fail "declared pause named the captain instead of its external dependency"
-  grep -F "possible wedge" "$state/.subsuper-escalations" >/dev/null 2>&1 && fail "declared pause was mislabeled a possible wedge"
-  [ -e "$state/.subsuper-paused-$key" ] || fail "pause marker cleared instead of reset for the next window"
-  age=$(( $(date +%s) - $(cat "$state/.subsuper-paused-$key" 2>/dev/null || echo 0) ))
+  fm_test_esc_has "$state" "awaiting external" || fail "declared pause was not re-surfaced as an awaiting-external recheck"
+  fm_test_esc_has "$state" "awaiting the captain" && fail "declared pause named the captain instead of its external dependency"
+  fm_test_esc_has "$state" "possible wedge" && fail "declared pause was mislabeled a possible wedge"
+  [ -n "$(fm_test_away_timer_get "$state" "$key" paused_since)" ] || fail "pause marker cleared instead of reset for the next window"
+  age=$(( $(date +%s) - $(fm_test_away_timer_get "$state" "$key" paused_since) ))
   [ "$age" -lt 60 ] || fail "pause marker was not reset to now on re-surface (age ${age}s)"
   pass "housekeeping re-surfaces a stale declared pause on the long cadence and resets its window"
 }
@@ -1378,14 +1346,14 @@ test_housekeeping_captain_held_resurfaces_and_resets() {
   printf 'captain-held [key=route]: tracked by task-decision-route\n' > "$state/held-w11h.status"
   printf 'idle prompt $\n' > "$pane"
   key=$(printf '%s' "held-w11h" | tr ':/.' '___')
-  echo $(( $(date +%s) - 5000 )) > "$state/.subsuper-paused-$key"
+  fm_test_away_timer_set "$state" "$key" paused_since "$(( $(date +%s) - 5000 ))"
   PATH="$fakebin:$PATH" FM_FAKE_TMUX_WINDOW="$win" FM_FAKE_TMUX_CAPTURE="$pane" \
     FM_STATE_OVERRIDE="$state" FM_PAUSE_RESURFACE_SECS=240 housekeeping "$state"
-  grep -F "awaiting the captain" "$state/.subsuper-escalations" >/dev/null 2>&1 || fail "a captain hold was silenced entirely instead of re-surfacing as a captain-owned recheck: $(cat "$state/.subsuper-escalations" 2>/dev/null || true)"
-  grep -F "awaiting external" "$state/.subsuper-escalations" >/dev/null 2>&1 && fail "a captain hold was re-surfaced as an external wait, hiding that the captain is the blocker"
-  grep -F "possible wedge" "$state/.subsuper-escalations" >/dev/null 2>&1 && fail "a captain hold was re-surfaced as a possible wedge"
-  [ -e "$state/.subsuper-paused-$key" ] || fail "captain-held marker cleared instead of reset for the next window"
-  age=$(( $(date +%s) - $(cat "$state/.subsuper-paused-$key" 2>/dev/null || echo 0) ))
+  fm_test_esc_has "$state" "awaiting the captain" || fail "a captain hold was silenced entirely instead of re-surfacing as a captain-owned recheck: $(fm_test_esc_text "$state")"
+  fm_test_esc_has "$state" "awaiting external" && fail "a captain hold was re-surfaced as an external wait, hiding that the captain is the blocker"
+  fm_test_esc_has "$state" "possible wedge" && fail "a captain hold was re-surfaced as a possible wedge"
+  [ -n "$(fm_test_away_timer_get "$state" "$key" paused_since)" ] || fail "captain-held marker cleared instead of reset for the next window"
+  age=$(( $(date +%s) - $(fm_test_away_timer_get "$state" "$key" paused_since) ))
   [ "$age" -lt 60 ] || fail "captain-held marker was not reset to now on re-surface (age ${age}s)"
   pass "housekeeping re-surfaces a forgotten captain hold on the long cadence and resets its window"
 }
@@ -1403,18 +1371,18 @@ test_housekeeping_captain_held_silenced_only_by_an_away_record() {
     printf 'captain-held [key=route]: tracked by task-decision-route\n' > "$state/held-w11r.status"
     printf 'idle prompt $\n' > "$pane"
     key=$(printf '%s' "held-w11r" | tr ':/.' '___')
-    echo $(( $(date +%s) - 5000 )) > "$state/.subsuper-paused-$key"
+    fm_test_away_timer_set "$state" "$key" paused_since "$(( $(date +%s) - 5000 ))"
     FM_HOME="$dir" FM_STATE_OVERRIDE="$state" FM_AFK_MODE="$mode" "$ROOT/bin/fm-afk-contract.sh" enter --words 'fixture words' >/dev/null 2>&1 \
       || fail "fixture: could not record the $mode posture"
     [ "$(FM_HOME="$dir" FM_STATE_OVERRIDE="$state" "$ROOT/bin/fm-afk-contract.sh" mode)" = "$mode" ] || fail "fixture: the record is not $mode"
     PATH="$fakebin:$PATH" FM_FAKE_TMUX_WINDOW="$win" FM_FAKE_TMUX_CAPTURE="$pane" \
       FM_STATE_OVERRIDE="$state" FM_PAUSE_RESURFACE_SECS=240 housekeeping "$state"
     if [ "$mode" = away ]; then
-      ! grep -F "awaiting the captain" "$state/.subsuper-escalations" >/dev/null 2>&1 \
-        || fail "a captain hold was rechecked while the away record exists: $(cat "$state/.subsuper-escalations")"
+      ! fm_test_esc_has "$state" "awaiting the captain" \
+        || fail "a captain hold was rechecked while the away record exists: $(fm_test_esc_text "$state")"
     else
-      grep -F "awaiting the captain" "$state/.subsuper-escalations" >/dev/null 2>&1 \
-        || fail "quiet mode's record silenced a captain hold as if the captain were away: $(cat "$state/.subsuper-escalations" 2>/dev/null || true)"
+      fm_test_esc_has "$state" "awaiting the captain" \
+        || fail "quiet mode's record silenced a captain hold as if the captain were away: $(fm_test_esc_text "$state")"
     fi
   done
   pass "housekeeping silences a captain hold only under an away record, never under quiet mode's"
@@ -1442,14 +1410,14 @@ test_housekeeping_paused_resumed_cleared() {
   "$ROOT/bin/fm-busy-event.sh" apply "$state" held-w12 busy --gen "$gen" \
     --source pi-ext --event agent-start
   key=$(printf '%s' "held-w12" | tr ':/.' '___')
-  echo $(( $(date +%s) - 5000 )) > "$state/.subsuper-paused-$key"
+  fm_test_away_timer_set "$state" "$key" paused_since "$(( $(date +%s) - 5000 ))"
   PATH="$fakebin:$PATH" FM_FAKE_TMUX_WINDOW="$win" FM_FAKE_TMUX_CAPTURE="$pane" \
     FM_STATE_OVERRIDE="$state" stale_window_is_busy "$win" "$state" \
     || fail "the resumed-pause fixture does not actually read busy, so it pins nothing about busy state"
   PATH="$fakebin:$PATH" FM_FAKE_TMUX_WINDOW="$win" FM_FAKE_TMUX_CAPTURE="$pane" \
     FM_STATE_OVERRIDE="$state" FM_PAUSE_RESURFACE_SECS=240 housekeeping "$state"
-  [ -e "$state/.subsuper-paused-$key" ] && fail "resumed (busy, no longer declaring) pause marker was not cleared"
-  [ ! -s "$state/.subsuper-escalations" ] || fail "a resumed pause was escalated"
+  [ -n "$(fm_test_away_timer_get "$state" "$key" paused_since)" ] && fail "resumed (busy, no longer declaring) pause marker was not cleared"
+  [ "$(fm_test_esc_count "$state")" -eq 0 ] || fail "a resumed pause was escalated"
   pass "a busy pane cannot gate the pause clear once its crew's status no longer declares the wait"
 }
 
@@ -1487,47 +1455,43 @@ test_housekeeping_busy_declared_wait_matures_its_window() {
 
     # Immature window: ticks inside PAUSE_RESURFACE_SECS neither escalate nor let the
     # marker the window ages against be recreated with a fresh timestamp.
-    echo $(( $(date +%s) - 100 )) > "$state/.subsuper-paused-$key"
+    fm_test_away_timer_set "$state" "$key" paused_since "$(( $(date +%s) - 100 ))"
     for tick in 1 2 3; do
       PATH="$fakebin:$PATH" FM_FAKE_TMUX_WINDOW="$win" FM_FAKE_TMUX_CAPTURE="$pane" \
         FM_STATE_OVERRIDE="$state" FM_ESCALATE_BATCH_SECS=999999 FM_PAUSE_RESURFACE_SECS=3600 \
         housekeeping "$state"
-      [ -e "$state/.subsuper-paused-$key" ] \
+      [ -n "$(fm_test_away_timer_get "$state" "$key" paused_since)" ] \
         || fail "$case_name busy declared wait lost its marker on tick $tick inside the window"
-      age=$(( $(date +%s) - $(cat "$state/.subsuper-paused-$key" 2>/dev/null || echo 0) ))
+      age=$(( $(date +%s) - $(fm_test_away_timer_get "$state" "$key" paused_since) ))
       [ "$age" -ge 100 ] \
         || fail "$case_name tick $tick restarted the maturing window (age fell to ${age}s)"
     done
-    [ ! -s "$state/.subsuper-escalations" ] \
+    [ "$(fm_test_esc_count "$state")" -eq 0 ] \
       || fail "$case_name busy declared wait escalated inside its PAUSE_RESURFACE_SECS window"
 
     # Matured window: exactly one recheck, named for the right human, never a wedge,
     # and the window reset so the next one repeats rather than firing once.
-    echo $(( $(date +%s) - 5000 )) > "$state/.subsuper-paused-$key"
+    fm_test_away_timer_set "$state" "$key" paused_since "$(( $(date +%s) - 5000 ))"
     PATH="$fakebin:$PATH" FM_FAKE_TMUX_WINDOW="$win" FM_FAKE_TMUX_CAPTURE="$pane" \
       FM_STATE_OVERRIDE="$state" FM_ESCALATE_BATCH_SECS=999999 FM_PAUSE_RESURFACE_SECS=3600 \
       housekeeping "$state"
-    escalations=0
-    [ -s "$state/.subsuper-escalations" ] \
-      && escalations=$(wc -l < "$state/.subsuper-escalations" | tr -d ' ')
+    escalations=$(fm_test_esc_count "$state")
     [ "$escalations" = 1 ] \
       || fail "$case_name busy declared wait produced $escalations escalations past its window, expected exactly one"
-    grep -F "$digest" "$state/.subsuper-escalations" >/dev/null \
-      || fail "$case_name busy declared wait was not re-surfaced as a '$digest' recheck: $(cat "$state/.subsuper-escalations")"
-    grep -F "possible wedge" "$state/.subsuper-escalations" >/dev/null \
+    fm_test_esc_has "$state" "$digest" \
+      || fail "$case_name busy declared wait was not re-surfaced as a '$digest' recheck: $(fm_test_esc_text "$state")"
+    fm_test_esc_has "$state" "possible wedge" \
       && fail "$case_name busy declared wait was mislabeled a possible wedge"
-    [ -e "$state/.subsuper-paused-$key" ] \
+    [ -n "$(fm_test_away_timer_get "$state" "$key" paused_since)" ] \
       || fail "$case_name busy declared wait cleared its marker instead of resetting the window"
-    age=$(( $(date +%s) - $(cat "$state/.subsuper-paused-$key" 2>/dev/null || echo 0) ))
+    age=$(( $(date +%s) - $(fm_test_away_timer_get "$state" "$key" paused_since) ))
     [ "$age" -lt 60 ] || fail "$case_name busy declared wait did not reset its window to now (age ${age}s)"
 
     # The next tick, still inside the fresh window, stays silent: one recheck per window.
     PATH="$fakebin:$PATH" FM_FAKE_TMUX_WINDOW="$win" FM_FAKE_TMUX_CAPTURE="$pane" \
       FM_STATE_OVERRIDE="$state" FM_ESCALATE_BATCH_SECS=999999 FM_PAUSE_RESURFACE_SECS=3600 \
       housekeeping "$state"
-    escalations=0
-    [ -s "$state/.subsuper-escalations" ] \
-      && escalations=$(wc -l < "$state/.subsuper-escalations" | tr -d ' ')
+    escalations=$(fm_test_esc_count "$state")
     [ "$escalations" = 1 ] \
       || fail "$case_name busy declared wait re-surfaced again inside its reset window ($escalations escalations)"
   done
@@ -1553,32 +1517,32 @@ test_housekeeping_declared_time_controls_pause_recheck() {
     past=$(date -u -d "@$((now - 120))" +%Y-%m-%dT%H:%M:%SZ)
   fi
   printf 'paused: waiting for release until %s\n' "$future" > "$state/$task.status"
-  echo $((now - 60)) > "$state/.subsuper-paused-$key"
+  fm_test_away_timer_set "$state" "$key" paused_since "$((now - 60))"
   PATH="$fakebin:$PATH" FM_FAKE_TMUX_WINDOW="$win" FM_FAKE_TMUX_CAPTURE="$pane" \
     FM_STATE_OVERRIDE="$state" FM_PAUSE_RESURFACE_SECS=240 housekeeping "$state"
-  [ ! -s "$state/.subsuper-escalations" ] \
+  [ "$(fm_test_esc_count "$state")" -eq 0 ] \
     || fail "a near-future declared time was rechecked before that time"
 
   printf 'paused: waiting for release until %s\n' "$distant" > "$state/$task.status"
-  echo $((now - 300)) > "$state/.subsuper-paused-$key"
+  fm_test_away_timer_set "$state" "$key" paused_since "$((now - 300))"
   PATH="$fakebin:$PATH" FM_FAKE_TMUX_WINDOW="$win" FM_FAKE_TMUX_CAPTURE="$pane" \
     FM_STATE_OVERRIDE="$state" FM_PAUSE_RESURFACE_SECS=240 housekeeping "$state"
-  escalations=$(wc -l < "$state/.subsuper-escalations" | tr -d ' ')
+  escalations=$(fm_test_esc_count "$state")
   [ "$escalations" -eq 1 ] || fail "a wrong-year declared time silenced daemon housekeeping beyond the cadence"
-  grep -F 'declared time is beyond the recheck cadence' "$state/.subsuper-escalations" >/dev/null \
-    || fail "the bounded daemon recheck gave the wrong reason: $(cat "$state/.subsuper-escalations")"
-  grep -F 'declared clearing time has passed' "$state/.subsuper-escalations" >/dev/null \
+  fm_test_esc_has "$state" 'declared time is beyond the recheck cadence' \
+    || fail "the bounded daemon recheck gave the wrong reason: $(fm_test_esc_text "$state")"
+  fm_test_esc_has "$state" 'declared clearing time has passed' \
     && fail "the bounded daemon recheck falsely claimed the future declared time passed"
 
   printf 'paused: waiting for release until %s\n' "$past" > "$state/$task.status"
-  date +%s > "$state/.subsuper-paused-$key"
+  fm_test_away_timer_set "$state" "$key" paused_since "$(date +%s)"
   PATH="$fakebin:$PATH" FM_FAKE_TMUX_WINDOW="$win" FM_FAKE_TMUX_CAPTURE="$pane" \
     FM_STATE_OVERRIDE="$state" FM_PAUSE_RESURFACE_SECS=240 housekeeping "$state"
-  escalations=$(wc -l < "$state/.subsuper-escalations" | tr -d ' ')
+  escalations=$(fm_test_esc_count "$state")
   [ "$escalations" -eq 2 ] || fail "a reached declared time did not trigger an immediate recheck"
   PATH="$fakebin:$PATH" FM_FAKE_TMUX_WINDOW="$win" FM_FAKE_TMUX_CAPTURE="$pane" \
     FM_STATE_OVERRIDE="$state" FM_PAUSE_RESURFACE_SECS=240 housekeeping "$state"
-  escalations=$(wc -l < "$state/.subsuper-escalations" | tr -d ' ')
+  escalations=$(fm_test_esc_count "$state")
   [ "$escalations" -eq 2 ] || fail "a reached declared time bypassed the reset pause cadence"
   pass "housekeeping bounds a distant declared time, defers to a near one, and rechecks a passed one at once"
 }
@@ -1594,11 +1558,11 @@ test_housekeeping_paused_unpaused_cleared() {
   printf 'paused: holding for the upstream release\nworking: resumed, upstream landed\n' > "$state/held-w13.status"
   printf 'idle prompt $\n' > "$pane"
   key=$(printf '%s' "held-w13" | tr ':/.' '___')
-  echo $(( $(date +%s) - 5000 )) > "$state/.subsuper-paused-$key"
+  fm_test_away_timer_set "$state" "$key" paused_since "$(( $(date +%s) - 5000 ))"
   PATH="$fakebin:$PATH" FM_FAKE_TMUX_WINDOW="$win" FM_FAKE_TMUX_CAPTURE="$pane" \
     FM_STATE_OVERRIDE="$state" FM_PAUSE_RESURFACE_SECS=240 housekeeping "$state"
-  [ -e "$state/.subsuper-paused-$key" ] && fail "no-longer-paused marker was not cleared"
-  [ ! -s "$state/.subsuper-escalations" ] || fail "a crew that left its pause was re-surfaced as a pause"
+  [ -n "$(fm_test_away_timer_get "$state" "$key" paused_since)" ] && fail "no-longer-paused marker was not cleared"
+  [ "$(fm_test_esc_count "$state")" -eq 0 ] || fail "a crew that left its pause was re-surfaced as a pause"
   pass "housekeeping clears a paused marker once the crew is no longer declaring the pause"
 }
 
@@ -1613,11 +1577,11 @@ test_housekeeping_captain_held_resolved_cleared() {
   printf 'captain-held [key=route]: tracked by task-decision-route\nresolved [key=route]: captain chose the direct path\n' > "$state/held-w13h.status"
   printf 'idle prompt $\n' > "$pane"
   key=$(printf '%s' "held-w13h" | tr ':/.' '___')
-  echo $(( $(date +%s) - 5000 )) > "$state/.subsuper-paused-$key"
+  fm_test_away_timer_set "$state" "$key" paused_since "$(( $(date +%s) - 5000 ))"
   PATH="$fakebin:$PATH" FM_FAKE_TMUX_WINDOW="$win" FM_FAKE_TMUX_CAPTURE="$pane" \
     FM_STATE_OVERRIDE="$state" FM_PAUSE_RESURFACE_SECS=240 housekeeping "$state"
-  [ -e "$state/.subsuper-paused-$key" ] && fail "an answered captain hold kept its pause marker"
-  [ ! -s "$state/.subsuper-escalations" ] || fail "an answered captain hold was re-surfaced as a declared wait"
+  [ -n "$(fm_test_away_timer_get "$state" "$key" paused_since)" ] && fail "an answered captain hold kept its pause marker"
+  [ "$(fm_test_esc_count "$state")" -eq 0 ] || fail "an answered captain hold was re-surfaced as a declared wait"
   pass "housekeeping clears the pause marker once a captain hold is answered"
 }
 
@@ -1628,12 +1592,12 @@ test_housekeeping_stale_marker_transitions_to_pause() {
   printf 'paused: awaiting the upstream tool release\n' > "$state/held-w14.status"
   printf 'idle prompt $\n' > "$pane"
   key=$(printf '%s' "held-w14" | tr ':/.' '___')
-  echo $(( $(date +%s) - 5000 )) > "$state/.subsuper-stale-$key"
+  fm_test_away_timer_set "$state" "$key" stale_since "$(( $(date +%s) - 5000 ))"
   PATH="$fakebin:$PATH" FM_FAKE_TMUX_WINDOW="$win" FM_FAKE_TMUX_CAPTURE="$pane" \
     FM_STATE_OVERRIDE="$state" FM_STALE_ESCALATE_SECS=240 housekeeping "$state"
-  [ -e "$state/.subsuper-paused-$key" ] || fail "existing stale marker did not move to paused state"
-  [ ! -e "$state/.subsuper-stale-$key" ] || fail "existing stale marker remained wedge-aged after pause"
-  [ ! -s "$state/.subsuper-escalations" ] || fail "a newly declared pause was escalated as a possible wedge"
+  [ -n "$(fm_test_away_timer_get "$state" "$key" paused_since)" ] || fail "existing stale marker did not move to paused state"
+  [ -z "$(fm_test_away_timer_get "$state" "$key" stale_since)" ] || fail "existing stale marker remained wedge-aged after pause"
+  [ "$(fm_test_esc_count "$state")" -eq 0 ] || fail "a newly declared pause was escalated as a possible wedge"
   pass "housekeeping moves an existing stale marker to pause before wedge escalation"
 }
 
@@ -1647,12 +1611,12 @@ test_housekeeping_captain_held_stale_marker_transitions_to_pause() {
   printf 'captain-held [key=route]: tracked by task-decision-route\n' > "$state/held-w14h.status"
   printf 'idle prompt $\n' > "$pane"
   key=$(printf '%s' "held-w14h" | tr ':/.' '___')
-  echo $(( $(date +%s) - 5000 )) > "$state/.subsuper-stale-$key"
+  fm_test_away_timer_set "$state" "$key" stale_since "$(( $(date +%s) - 5000 ))"
   PATH="$fakebin:$PATH" FM_FAKE_TMUX_WINDOW="$win" FM_FAKE_TMUX_CAPTURE="$pane" \
     FM_STATE_OVERRIDE="$state" FM_STALE_ESCALATE_SECS=240 housekeeping "$state"
-  [ -e "$state/.subsuper-paused-$key" ] || fail "a captain hold did not move its stale marker to pause tracking"
-  [ ! -e "$state/.subsuper-stale-$key" ] || fail "a captain hold remained wedge-aged"
-  [ ! -s "$state/.subsuper-escalations" ] || fail "a captain hold was escalated as a possible wedge"
+  [ -n "$(fm_test_away_timer_get "$state" "$key" paused_since)" ] || fail "a captain hold did not move its stale marker to pause tracking"
+  [ -z "$(fm_test_away_timer_get "$state" "$key" stale_since)" ] || fail "a captain hold remained wedge-aged"
+  [ "$(fm_test_esc_count "$state")" -eq 0 ] || fail "a captain hold was escalated as a possible wedge"
   pass "housekeeping moves a captain hold's existing stale marker to pause before wedge escalation"
 }
 
@@ -1663,12 +1627,12 @@ test_housekeeping_pause_marker_transitions_to_clear() {
   printf 'working: upstream landed, resuming\n' > "$state/held-w15.status"
   printf 'idle prompt $\n' > "$pane"
   key=$(printf '%s' "held-w15" | tr ':/.' '___')
-  date +%s > "$state/.subsuper-paused-$key"
+  fm_test_away_timer_set "$state" "$key" paused_since "$(date +%s)"
   PATH="$fakebin:$PATH" FM_FAKE_TMUX_WINDOW="$win" FM_FAKE_TMUX_CAPTURE="$pane" \
     FM_STATE_OVERRIDE="$state" FM_PAUSE_RESURFACE_SECS=999999 housekeeping "$state"
-  [ ! -e "$state/.subsuper-paused-$key" ] || fail "pause marker remained after the crew resumed"
-  [ ! -e "$state/.subsuper-stale-$key" ] || fail "resume retained normal stale tracking"
-  [ ! -s "$state/.subsuper-escalations" ] || fail "resuming from pause escalated immediately"
+  [ -z "$(fm_test_away_timer_get "$state" "$key" paused_since)" ] || fail "pause marker remained after the crew resumed"
+  [ -z "$(fm_test_away_timer_get "$state" "$key" stale_since)" ] || fail "resume retained normal stale tracking"
+  [ "$(fm_test_esc_count "$state")" -eq 0 ] || fail "resuming from pause escalated immediately"
   pass "housekeeping clears tracking when a crew leaves pause"
 }
 
@@ -1682,11 +1646,11 @@ test_housekeeping_persistent_stale_escalates() {
   printf 'working\n' > "$state/pers-w5.status"
   printf 'idle prompt $\n' > "$pane"
   key=$(printf '%s' "pers-w5" | tr ':/.' '___')
-  echo $(( $(date +%s) - 500 )) > "$state/.subsuper-stale-$key"
+  fm_test_away_timer_set "$state" "$key" stale_since "$(( $(date +%s) - 500 ))"
   PATH="$fakebin:$PATH" FM_FAKE_TMUX_WINDOW="$win" FM_FAKE_TMUX_CAPTURE="$pane" \
     FM_STATE_OVERRIDE="$state" FM_STALE_ESCALATE_SECS=240 housekeeping "$state"
-  [ -s "$state/.subsuper-escalations" ] || fail "persistent stale was not escalated"
-  [ ! -e "$state/.subsuper-stale-$key" ] || fail "stale marker not cleared after escalation"
+  [ "$(fm_test_esc_count "$state")" -gt 0 ] || fail "persistent stale was not escalated"
+  [ -z "$(fm_test_away_timer_get "$state" "$key" stale_since)" ] || fail "stale marker not cleared after escalation"
   pass "persistent stale escalates after threshold and clears its marker"
 }
 
@@ -1706,11 +1670,11 @@ test_housekeeping_resumed_stale_cleared() {
   "$ROOT/bin/fm-busy-event.sh" apply "$state" res-w6 busy --gen "$gen" \
     --source pi-ext --event agent-start
   key=$(printf '%s' "res-w6" | tr ':/.' '___')
-  echo $(( $(date +%s) - 500 )) > "$state/.subsuper-stale-$key"
+  fm_test_away_timer_set "$state" "$key" stale_since "$(( $(date +%s) - 500 ))"
   PATH="$fakebin:$PATH" FM_FAKE_TMUX_WINDOW="$win" FM_FAKE_TMUX_CAPTURE="$pane" \
     FM_STATE_OVERRIDE="$state" FM_STALE_ESCALATE_SECS=240 housekeeping "$state"
-  [ -e "$state/.subsuper-stale-$key" ] && fail "resumed stale marker was not cleared"
-  [ -s "$state/.subsuper-escalations" ] && fail "resumed stale was escalated"
+  [ -n "$(fm_test_away_timer_get "$state" "$key" stale_since)" ] && fail "resumed stale marker was not cleared"
+  [ "$(fm_test_esc_count "$state")" -gt 0 ] && fail "resumed stale was escalated"
   pass "resumed (busy) stale clears its marker without escalating"
 }
 
@@ -1721,7 +1685,7 @@ test_housekeeping_herdr_persistent_stale_resolves_meta() {
   fm_write_meta "$state/herdr-w7.meta" "window=default:w1:p2" "backend=herdr"
   printf 'working\n' > "$state/herdr-w7.status"
   key=$(printf '%s' "herdr-w7" | tr ':/.' '___')
-  echo $(( $(date +%s) - 500 )) > "$state/.subsuper-stale-$key"
+  fm_test_away_timer_set "$state" "$key" stale_since "$(( $(date +%s) - 500 ))"
   (
     fm_backend_capture() {
       [ "$1" = herdr ] || fail "expected herdr capture backend, got $1"
@@ -1737,8 +1701,8 @@ test_housekeeping_herdr_persistent_stale_resolves_meta() {
     [ "$(fm_backend_busy_state herdr default:w1:p2)" = idle ] || fail "herdr busy stub did not report idle"
     FM_STATE_OVERRIDE="$state" FM_STALE_ESCALATE_SECS=240 housekeeping "$state"
   ) || fail "herdr persistent stale housekeeping failed"
-  [ -s "$state/.subsuper-escalations" ] || fail "persistent herdr stale was not escalated"
-  [ ! -e "$state/.subsuper-stale-$key" ] || fail "herdr stale marker not cleared after escalation"
+  [ "$(fm_test_esc_count "$state")" -gt 0 ] || fail "persistent herdr stale was not escalated"
+  [ -z "$(fm_test_away_timer_get "$state" "$key" stale_since)" ] || fail "herdr stale marker not cleared after escalation"
   pass "persistent herdr stale resolves the target from metadata and escalates"
 }
 
@@ -1756,7 +1720,7 @@ test_housekeeping_herdr_idle_busy_record_clears_stale() {
   "$ROOT/bin/fm-busy-event.sh" apply "$state" herdr-footer busy --gen "$gen" \
     --source claude-hook --event user-prompt-submit
   key=$(printf '%s' "herdr-footer" | tr ':/.' '___')
-  echo $(( $(date +%s) - 500 )) > "$state/.subsuper-stale-$key"
+  fm_test_away_timer_set "$state" "$key" stale_since "$(( $(date +%s) - 500 ))"
   (
     fm_backend_capture() {
       [ "$1" = herdr ] || fail "expected herdr capture backend, got $1"
@@ -1772,8 +1736,8 @@ test_housekeeping_herdr_idle_busy_record_clears_stale() {
     [ "$(fm_backend_busy_state herdr default:w1:p4)" = idle ] || fail "herdr busy stub did not report idle"
     FM_STATE_OVERRIDE="$state" FM_STALE_ESCALATE_SECS=240 housekeeping "$state"
   ) || fail "herdr idle busy-footer housekeeping failed"
-  [ ! -e "$state/.subsuper-stale-$key" ] || fail "idle-native busy-record herdr stale marker was not cleared"
-  [ ! -s "$state/.subsuper-escalations" ] || fail "idle-native busy-record herdr stale was escalated"
+  [ -z "$(fm_test_away_timer_get "$state" "$key" stale_since)" ] || fail "idle-native busy-record herdr stale marker was not cleared"
+  [ "$(fm_test_esc_count "$state")" -eq 0 ] || fail "idle-native busy-record herdr stale was escalated"
   pass "herdr idle busy-footer stale clears through capture corroboration"
 }
 
@@ -1784,7 +1748,7 @@ test_housekeeping_herdr_resumed_stale_cleared() {
   fm_write_meta "$state/herdr-busy.meta" "window=default:w1:p3" "backend=herdr"
   printf 'working\n' > "$state/herdr-busy.status"
   key=$(printf '%s' "herdr-busy" | tr ':/.' '___')
-  echo $(( $(date +%s) - 500 )) > "$state/.subsuper-stale-$key"
+  fm_test_away_timer_set "$state" "$key" stale_since "$(( $(date +%s) - 500 ))"
   (
     fm_backend_capture() {
       [ "$1" = herdr ] || fail "expected herdr capture backend, got $1"
@@ -1800,8 +1764,8 @@ test_housekeeping_herdr_resumed_stale_cleared() {
     [ "$(fm_backend_busy_state herdr default:w1:p3)" = busy ] || fail "herdr busy stub did not report busy"
     FM_STATE_OVERRIDE="$state" FM_STALE_ESCALATE_SECS=240 housekeeping "$state"
   ) || fail "herdr resumed stale housekeeping failed"
-  [ ! -e "$state/.subsuper-stale-$key" ] || fail "busy herdr stale marker was not cleared"
-  [ ! -s "$state/.subsuper-escalations" ] || fail "busy herdr stale was escalated"
+  [ -z "$(fm_test_away_timer_get "$state" "$key" stale_since)" ] || fail "busy herdr stale marker was not cleared"
+  [ "$(fm_test_esc_count "$state")" -eq 0 ] || fail "busy herdr stale was escalated"
   pass "resumed herdr stale clears through backend-aware busy state"
 }
 
@@ -1812,7 +1776,7 @@ test_housekeeping_orca_persistent_stale_resolves_terminal() {
   fm_write_meta "$state/orca-w8.meta" "window=fm-orca-w8" "terminal=term-orca-w8" "backend=orca"
   printf 'working\n' > "$state/orca-w8.status"
   key=$(printf '%s' "orca-w8" | tr ':/.' '___')
-  echo $(( $(date +%s) - 500 )) > "$state/.subsuper-stale-$key"
+  fm_test_away_timer_set "$state" "$key" stale_since "$(( $(date +%s) - 500 ))"
   (
     fm_backend_capture() {
       [ "$1" = orca ] || fail "expected orca capture backend, got $1"
@@ -1828,8 +1792,8 @@ test_housekeeping_orca_persistent_stale_resolves_terminal() {
     [ "$(fm_backend_busy_state orca term-orca-w8)" = idle ] || fail "Orca busy stub did not report idle"
     FM_STATE_OVERRIDE="$state" FM_STALE_ESCALATE_SECS=240 housekeeping "$state"
   ) || fail "Orca persistent stale housekeeping failed"
-  [ -s "$state/.subsuper-escalations" ] || fail "persistent Orca stale was not escalated"
-  [ ! -e "$state/.subsuper-stale-$key" ] || fail "Orca stale marker not cleared after escalation"
+  [ "$(fm_test_esc_count "$state")" -gt 0 ] || fail "persistent Orca stale was not escalated"
+  [ -z "$(fm_test_away_timer_get "$state" "$key" stale_since)" ] || fail "Orca stale marker not cleared after escalation"
   pass "persistent Orca stale resolves the terminal from metadata"
 }
 
@@ -1860,8 +1824,7 @@ test_escalate_batches_into_one_digest() {
   grep -F "event B" "$record" >/dev/null || fail "batch digest missing event B"
   grep -F 'event A: done: PR 1 | event B: done: PR 2' "$record" >/dev/null \
     || fail "batch digest did not join events with literal ' | '"
-  [ -s "$state/.subsuper-escalations" ] && fail "escalation buffer not cleared after flush"
-  [ -e "$state/.subsuper-escalations.since" ] && fail "first-append sidecar not cleared after flush"
+  [ "$(fm_test_esc_count "$state")" -eq 0 ] || fail "escalation buffer not cleared after flush"
   n=$(grep -c '\[ENTER\]' "$sent")
   [ "$n" -eq 1 ] || fail "expected one injected digest, got $n send-keys submits"
   pass "multiple escalations flush as a single batched digest"
@@ -1925,15 +1888,14 @@ test_escalate_batch_age_uses_first_append() {
   capture="$dir/pane.txt"; printf '\342\235\257 \n' > "$capture"  # a proven-empty bare claude composer: STRICT injection needs positive proof
   escalate_add "$state" "event A: done: PR 1"
   escalate_add "$state" "event B: done: PR 2"
-  echo $(( $(date +%s) - 100 )) > "$state/.subsuper-escalations.since"
+  fm_test_esc_age "$state" 100
   afk_enter "$state"
   PATH="$fakebin:$PATH" FM_FAKE_TMUX_PANE_ALIVE=1 FM_FAKE_TMUX_SENT="$sent" \
     FM_FAKE_TMUX_CAPTURE="$capture" FM_ESCALATE_BATCH_SECS=90 FM_HOUSEKEEPING_TICK=0 \
     housekeeping "$state"
   delivered_digest "$sent" | grep -F 'event A: done: PR 1 | event B: done: PR 2' >/dev/null \
     || fail "backdated batch did not flush as a joined digest (max-delay measured from last append)"
-  [ -s "$state/.subsuper-escalations" ] && fail "escalation buffer not cleared after backdated flush"
-  [ -e "$state/.subsuper-escalations.since" ] && fail "first-append sidecar not cleared after flush"
+  [ "$(fm_test_esc_count "$state")" -eq 0 ] || fail "escalation buffer not cleared after backdated flush"
   pass "batch flush measures max-delay from the first append, not the last"
 }
 
@@ -1942,13 +1904,13 @@ test_heartbeat_scan_dedup() {
   dir=$(make_supercase scan-dedup)
   state="$dir/state"
   printf 'done: ready\n' > "$state/dup-t6.status"
-  rm -f "$state/.subsuper-last-scan"
+  fm_test_kv_del "$state" subsuper_last_scan >/dev/null 2>&1 || true
   FM_STATE_OVERRIDE="$state" housekeeping "$state"
-  [ -s "$state/.subsuper-escalations" ] || fail "catch-all scan did not escalate a terminal"
-  : > "$state/.subsuper-escalations"
-  echo $(( $(date +%s) - 99999 )) > "$state/.subsuper-last-scan"
+  [ "$(fm_test_esc_count "$state")" -gt 0 ] || fail "catch-all scan did not escalate a terminal"
+  fm_test_esc_clear "$state"
+  fm_test_kv_touch "$state" subsuper_last_scan 1 -99999
   FM_STATE_OVERRIDE="$state" housekeeping "$state"
-  [ -s "$state/.subsuper-escalations" ] && fail "catch-all scan re-escalated the same terminal (dedup failed)"
+  [ "$(fm_test_esc_count "$state")" -eq 0 ] || fail "catch-all scan re-escalated the same terminal (dedup failed)"
   pass "catch-all scan escalates a missed terminal once, not twice"
 }
 
@@ -1958,10 +1920,10 @@ test_handle_wake_routes_self_and_escalate() {
   state="$dir/state"
   printf 'working\n' > "$state/h-routine.status"
   FM_STATE_OVERRIDE="$state" handle_wake "signal: $state/h-routine.status" "$state"
-  [ -s "$state/.subsuper-escalations" ] && fail "routine signal was escalated by handle_wake"
+  [ "$(fm_test_esc_count "$state")" -eq 0 ] || fail "routine signal was escalated by handle_wake"
   printf 'done: PR 1\n' > "$state/h-done.status"
   FM_STATE_OVERRIDE="$state" handle_wake "signal: $state/h-done.status" "$state"
-  [ -s "$state/.subsuper-escalations" ] || fail "captain signal was not buffered by handle_wake"
+  [ "$(fm_test_esc_count "$state")" -gt 0 ] || fail "captain signal was not buffered by handle_wake"
   pass "handle_wake routes routine->self and captain->escalate"
 }
 
@@ -1990,7 +1952,7 @@ EOF
   FM_DAEMON_DIR="$fakebin" FM_STATE_OVERRIDE="$state" FM_ESCALATE_BATCH_SECS=999 \
     handle_durable_wakes fallback "$state" \
     || fail "the first decision-owned queued row was not handled"
-  out=$(cat "$state/.subsuper-escalations" 2>/dev/null || true)
+  out=$(fm_test_esc_text "$state")
   case "$out" in
     *"unknown wake:"*) fail "a decision-owned wake was labelled unknown: $out" ;;
   esac
@@ -1998,27 +1960,27 @@ EOF
     *"needs-decision [key=release]: pick A or B"*) ;;
     *) fail "the first decision-owned wake was not presented as the decision: $out" ;;
   esac
-  [ "$(wc -l < "$state/.subsuper-escalations" | tr -d ' ')" = 1 ] \
+  [ "$(fm_test_esc_count "$state")" = 1 ] \
     || fail "the first decision-owned wake did not escalate exactly once: $out"
 
-  : > "$state/.subsuper-escalations"
+  fm_test_esc_clear "$state"
   FM_DAEMON_DIR="$fakebin" FM_STATE_OVERRIDE="$state" FM_ESCALATE_BATCH_SECS=999 \
     handle_durable_wakes fallback "$state" \
     || fail "an unchanged decision-owned repeat was not handled"
-  [ ! -s "$state/.subsuper-escalations" ] \
-    || fail "an unchanged open decision re-escalated: $(cat "$state/.subsuper-escalations")"
+  [ "$(fm_test_esc_count "$state")" -eq 0 ] \
+    || fail "an unchanged open decision re-escalated: $(fm_test_esc_text "$state")"
 
-  rm -f "$state/.subsuper-last-scan"
+  fm_test_kv_del "$state" subsuper_last_scan >/dev/null 2>&1 || true
   FM_STATE_OVERRIDE="$state" housekeeping "$state"
-  [ ! -s "$state/.subsuper-escalations" ] \
-    || fail "the catch-all scan re-escalated an already-surfaced open decision: $(cat "$state/.subsuper-escalations")"
+  [ "$(fm_test_esc_count "$state")" -eq 0 ] \
+    || fail "the catch-all scan re-escalated an already-surfaced open decision: $(fm_test_esc_text "$state")"
 
   printf 'needs-decision [key=release]: pick A, C, or D\n' >> "$status_file"
-  : > "$state/.subsuper-escalations"
+  fm_test_esc_clear "$state"
   FM_DAEMON_DIR="$fakebin" FM_STATE_OVERRIDE="$state" FM_ESCALATE_BATCH_SECS=999 \
     handle_durable_wakes fallback "$state" \
     || fail "a changed decision-owned wake was not handled"
-  out=$(cat "$state/.subsuper-escalations" 2>/dev/null || true)
+  out=$(fm_test_esc_text "$state")
   case "$out" in
     *"unknown wake:"*) fail "a changed decision-owned wake was labelled unknown: $out" ;;
   esac
@@ -2027,14 +1989,14 @@ EOF
     *) fail "a later status change did not re-escalate the decision: $out" ;;
   esac
 
-  : > "$state/.subsuper-escalations"
+  fm_test_esc_clear "$state"
   printf 'working: still going\n' > "$state/ordinary-routine.status"
   FM_STATE_OVERRIDE="$state" handle_wake "signal: $state/ordinary-routine.status" "$state"
-  [ -s "$state/.subsuper-escalations" ] \
-    && fail "an ordinary routine signal was escalated: $(cat "$state/.subsuper-escalations")"
+  [ "$(fm_test_esc_count "$state")" -eq 0 ] \
+    || fail "an ordinary routine signal was escalated: $(fm_test_esc_text "$state")"
   printf 'done: PR https://example.test/pull/1\n' > "$state/ordinary-done.status"
   FM_STATE_OVERRIDE="$state" handle_wake "signal: $state/ordinary-done.status" "$state"
-  out=$(cat "$state/.subsuper-escalations" 2>/dev/null || true)
+  out=$(fm_test_esc_text "$state")
   case "$out" in
     *"done: PR https://example.test/pull/1"*) ;;
     *) fail "an ordinary captain-relevant signal lost its escalate behaviour: $out" ;;
@@ -2069,14 +2031,14 @@ EOF
   FM_DAEMON_DIR="$fakebin" FM_STATE_OVERRIDE="$state" FM_ESCALATE_BATCH_SECS=999 \
     handle_durable_wakes fallback "$state" \
     || fail "the captain-held decision-owned row was not handled"
-  [ ! -s "$state/.subsuper-escalations" ] \
-    || fail "a captain-held decision-owned row escalated: $(cat "$state/.subsuper-escalations")"
+  [ "$(fm_test_esc_count "$state")" -eq 0 ] \
+    || fail "a captain-held decision-owned row escalated: $(fm_test_esc_text "$state")"
 
   FM_DAEMON_DIR="$fakebin" FM_STATE_OVERRIDE="$state" FM_ESCALATE_BATCH_SECS=999 \
     handle_durable_wakes fallback "$state" \
     || fail "an unchanged captain-held decision-owned repeat was not handled"
-  [ ! -s "$state/.subsuper-escalations" ] \
-    || fail "an unchanged captain-held decision-owned repeat escalated: $(cat "$state/.subsuper-escalations")"
+  [ "$(fm_test_esc_count "$state")" -eq 0 ] \
+    || fail "an unchanged captain-held decision-owned repeat escalated: $(fm_test_esc_text "$state")"
 
   pass "a captain-held decision-owned row is self-handled without escalation, now and on repeat"
 }
@@ -2087,7 +2049,7 @@ test_inject_skip_forces_self() {
   state="$dir/state"
   printf 'done: PR 1\n' > "$state/s1.status"
   FM_STATE_OVERRIDE="$state" FM_INJECT_SKIP="signal" handle_wake "signal: $state/s1.status" "$state"
-  [ -s "$state/.subsuper-escalations" ] && fail "INJECT_SKIP=signal did not force self-handle"
+  [ "$(fm_test_esc_count "$state")" -eq 0 ] || fail "INJECT_SKIP=signal did not force self-handle"
   pass "INJECT_SKIP forces self-handle, bypassing captain-relevant classification"
 }
 
@@ -2110,14 +2072,14 @@ test_terminal_stale_escalate_leaves_no_marker() {
   win="sess:fm-fin-n7"
   printf 'done: PR https://x/y/pull/7\n' > "$state/fin-n7.status"
   key=$(printf '%s' "fin-n7" | tr ':/.' '___')
-  echo $(( $(date +%s) - 500 )) > "$state/.subsuper-stale-$key"
+  fm_test_away_timer_set "$state" "$key" stale_since "$(( $(date +%s) - 500 ))"
   FM_STATE_OVERRIDE="$state" handle_wake "stale: $win" "$state"
-  [ -s "$state/.subsuper-escalations" ] || fail "terminal stale was not escalated"
-  [ ! -e "$state/.subsuper-stale-$key" ] || fail "terminal stale left a persistence marker (housekeeping would re-escalate)"
-  : > "$state/.subsuper-escalations"
-  rm -f "$state/.subsuper-last-scan"
+  [ "$(fm_test_esc_count "$state")" -gt 0 ] || fail "terminal stale was not escalated"
+  [ -z "$(fm_test_away_timer_get "$state" "$key" stale_since)" ] || fail "terminal stale left a persistence marker (housekeeping would re-escalate)"
+  fm_test_esc_clear "$state"
+  fm_test_kv_del "$state" subsuper_last_scan >/dev/null 2>&1 || true
   FM_STATE_OVERRIDE="$state" FM_STALE_ESCALATE_SECS=240 housekeeping "$state"
-  [ ! -s "$state/.subsuper-escalations" ] || fail "housekeeping re-escalated a terminal stale as a wedge"
+  [ "$(fm_test_esc_count "$state")" -eq 0 ] || fail "housekeeping re-escalated a terminal stale as a wedge"
   pass "terminal-stale escalate removes its marker so housekeeping does not re-escalate"
 }
 
@@ -2127,14 +2089,14 @@ test_signal_escalate_marks_seen_no_catchall_refire() {
   state="$dir/state"
   printf 'done: PR https://x/y/pull/8\n' > "$state/sig-t8.status"
   FM_STATE_OVERRIDE="$state" handle_wake "signal: $state/sig-t8.status" "$state"
-  [ -s "$state/.subsuper-escalations" ] || fail "captain signal was not escalated"
+  [ "$(fm_test_esc_count "$state")" -gt 0 ] || fail "captain signal was not escalated"
   key=$(printf '%s' "sig-t8" | tr ':/.' '___')
   [ "$(status_seen_offset "$state" sig-t8)" = "$(log_size "$state/sig-t8.status")" ] \
     || fail "captain signal escalate did not record the escalated-through offset"
-  : > "$state/.subsuper-escalations"
-  rm -f "$state/.subsuper-last-scan"
+  fm_test_esc_clear "$state"
+  fm_test_kv_del "$state" subsuper_last_scan >/dev/null 2>&1 || true
   FM_STATE_OVERRIDE="$state" housekeeping "$state"
-  [ ! -s "$state/.subsuper-escalations" ] || fail "catch-all scan re-fired an already-escalated signal"
+  [ "$(fm_test_esc_count "$state")" -eq 0 ] || fail "catch-all scan re-fired an already-escalated signal"
   pass "captain signal escalate marks seen so the catch-all scan does not re-fire"
 }
 
@@ -2163,7 +2125,7 @@ test_afk_absent_daemon_does_not_inject() {
     fail "escalate_flush succeeded while afk inactive"
   fi
   [ -s "$sent" ] && fail "daemon injected while afk inactive"
-  [ -s "$state/.subsuper-escalations" ] || fail "buffer not preserved when afk inactive"
+  [ "$(fm_test_esc_count "$state")" -gt 0 ] || fail "buffer not preserved when afk inactive"
   pass "afk flag absent: daemon does not inject, buffer preserved"
 }
 
@@ -2182,7 +2144,7 @@ test_busy_guard_defers_when_supervisor_busy() {
     fail "escalate_flush should defer when supervisor pane busy"
   fi
   [ -s "$sent" ] && fail "daemon injected into a busy pane"
-  [ -s "$state/.subsuper-escalations" ] || fail "buffer not preserved when deferred"
+  [ "$(fm_test_esc_count "$state")" -gt 0 ] || fail "buffer not preserved when deferred"
   pass "busy-guard defers injection when supervisor pane is busy"
 }
 
@@ -2197,7 +2159,7 @@ test_omp_busy_box_defers_afk_injection() {
     || fail "omp busy-box injection regression failed"
     set -u
     ROOT=$1 dir=$2 state=$3 sent=$4 capture=$5
-    . "$ROOT/tests/lib.sh"
+    . "$ROOT/tests/wake-helpers.sh"
     . "$ROOT/bin/fm-supervise-daemon.sh"
     export FM_DAEMON_PRIMARY_HARNESS=omp FM_SUPERVISOR_BACKEND=tmux FM_SUPERVISOR_TARGET=fakepane
     export FM_FAKE_TMUX_PANE_ALIVE=1 FM_FAKE_TMUX_SENT="$sent" FM_FAKE_TMUX_CAPTURE="$capture"
@@ -2213,7 +2175,7 @@ test_omp_busy_box_defers_afk_injection() {
     }
     afk_enter "$state"
     escalate_add "$state" "done: omp busy-box regression"
-    buffered=$(cat "$state/.subsuper-escalations")
+    buffered=$(fm_test_esc_text "$state")
     for mode in spinner waiting both idle; do
       top='╭── π > ◒ GPT-6.1-Sol > 🌳 firstmate ──╮'
       waiting=''
@@ -2248,7 +2210,7 @@ test_omp_busy_box_defers_afk_injection() {
           fail "$mode escalate_flush accepted a working omp box"
         fi
         [ ! -s "$sent" ] || fail "$mode sent bytes into a working omp box"
-        [ "$(cat "$state/.subsuper-escalations")" = "$buffered" ] \
+        [ "$(fm_test_esc_text "$state")" = "$buffered" ] \
           || fail "$mode changed the deferred escalation buffer"
       else
         if pane_is_busy fakepane tmux; then
@@ -2259,7 +2221,7 @@ test_omp_busy_box_defers_afk_injection() {
           || fail "idle omp box did not receive the buffered digest"
         [ "$(grep -c '^\[ENTER\]$' "$sent")" = 1 ] \
           || fail "idle omp box did not submit exactly once"
-        [ ! -s "$state/.subsuper-escalations" ] || fail "idle omp flush retained its delivered buffer"
+        [ "$(fm_test_esc_count "$state")" -eq 0 ] || fail "idle omp flush retained its delivered buffer"
       fi
     done
 SH
@@ -2483,7 +2445,7 @@ test_classify_signal_dedup_against_scan() {
   out=$(FM_STATE_OVERRIDE="$state" classify_signal "$state/dup-s9.status" "$state")
   case "$out" in self\|*) ;; *) fail "signal not deduped against scan: $out" ;; esac
   # Without the seen marker, it should escalate.
-  rm -f "$state/.subsuper-seen-status-$key"
+  fm_test_daemon_seen_clear "$state" dup-s9
   out=$(FM_STATE_OVERRIDE="$state" classify_signal "$state/dup-s9.status" "$state")
   case "$out" in escalate\|*) ;; *) fail "signal should escalate when not seen: $out" ;; esac
   pass "classify_signal dedupes against the catch-all scan seen marker"
@@ -2529,7 +2491,7 @@ test_classify_stale_dedup_against_signal() {
   out=$(FM_STATE_OVERRIDE="$state" classify_stale "sess:fm-dup-s10" "$state")
   case "$out" in self\|*) ;; *) fail "stale not deduped against signal: $out" ;; esac
   # Without the seen marker, it should escalate.
-  rm -f "$state/.subsuper-seen-status-$key"
+  fm_test_daemon_seen_clear "$state" dup-s10
   out=$(FM_STATE_OVERRIDE="$state" classify_stale "sess:fm-dup-s10" "$state")
   case "$out" in escalate\|*) ;; *) fail "stale should escalate when not seen: $out" ;; esac
   pass "classify_stale dedupes against the signal path seen marker"
@@ -2564,18 +2526,18 @@ test_afk_nonterminal_working_merged_keeps_wedge_aging() {
       ;;
   esac
   FM_STATE_OVERRIDE="$state" handle_wake "stale: $win" "$state"
-  [ -e "$state/.subsuper-stale-$key" ] \
+  [ -n "$(fm_test_away_timer_get "$state" "$key" stale_since)" ] \
     || fail "wedge stale marker was not recorded for already-seen nonterminal working:"
-  [ ! -s "$state/.subsuper-escalations" ] \
+  [ "$(fm_test_esc_count "$state")" -eq 0 ] \
     || fail "nonterminal working: stale incorrectly escalated immediately"
   # Age the marker past the escalate bound (marker stores first-seen epoch).
-  echo $(( $(date +%s) - 500 )) > "$state/.subsuper-stale-$key"
+  fm_test_away_timer_set "$state" "$key" stale_since "$(( $(date +%s) - 500 ))"
   PATH="$fakebin:$PATH" FM_FAKE_TMUX_WINDOW="$win" FM_FAKE_TMUX_CAPTURE="$pane" \
     FM_STATE_OVERRIDE="$state" FM_STALE_ESCALATE_SECS=240 housekeeping "$state"
-  [ -s "$state/.subsuper-escalations" ] \
+  [ "$(fm_test_esc_count "$state")" -gt 0 ] \
     || fail "housekeeping did not re-escalate aged nonterminal working: wedge"
-  grep -q 'possible wedge' "$state/.subsuper-escalations" \
-    || fail "housekeeping escalate was not a possible-wedge: $(cat "$state/.subsuper-escalations")"
+  fm_test_esc_has "$state" 'possible wedge' \
+    || fail "housekeeping escalate was not a possible-wedge: $(fm_test_esc_text "$state")"
   pass "AFK nonterminal working:+merged keeps wedge aging and re-escalates at bound"
 }
 
@@ -2666,16 +2628,16 @@ test_max_defer_empty_swallow_types_once_and_alarms() {
   printf '╭─────╮\n│ >   │\n╰─────╯\n' > "$dir/composer"
   touch "$dir/.swallow"
   escalate_add "$state" "needs-decision: pick A"
-  echo $(( $(date +%s) - 600 )) > "$state/.subsuper-escalations.since"
+  fm_test_esc_age "$state" 600
   afk_enter "$state"
   PATH="$fakebin:$PATH" FM_FAKE_COMPOSER="$dir/composer" FM_FAKE_SENT="$sent" \
     FM_FAKE_SWALLOW="$dir/.swallow" FM_FAKE_PERSIST_SWALLOW=1 FM_INJECT_CONFIRM_SLEEP=0.05 \
     FM_ESCALATE_BATCH_SECS=99999 FM_MAX_DEFER_SECS=60 housekeeping "$state"
   [ "$(delivered_digest "$sent" 2>/dev/null | grep -c 'Supervisor escalate' || true)" -eq 1 ] \
     || fail "max-defer typed the digest more than once"
-  [ -s "$state/.subsuper-inject-wedged" ] \
+  fm_test_kv_has "$state" subsuper_inject_wedged \
     || fail "stuck max-defer inject did not raise a wedge alarm marker"
-  [ -s "$state/.subsuper-escalations" ] \
+  [ "$(fm_test_esc_count "$state")" -gt 0 ] \
     || fail "buffer lost after a failed max-defer inject (must be preserved)"
   pass "max-defer on an empty stuck pane types once, alarms, and preserves the buffer"
 }
@@ -2687,13 +2649,13 @@ test_max_defer_flushes_empty_idle_pane() {
   sent="$dir/sent.log"; : > "$sent"
   printf '╭─────╮\n│ >   │\n╰─────╯\n' > "$dir/composer"
   escalate_add "$state" "done: PR https://x/y/pull/1"
-  echo $(( $(date +%s) - 600 )) > "$state/.subsuper-escalations.since"
+  fm_test_esc_age "$state" 600
   afk_enter "$state"
   PATH="$fakebin:$PATH" FM_FAKE_COMPOSER="$dir/composer" FM_FAKE_SENT="$sent" \
     FM_ESCALATE_BATCH_SECS=99999 FM_MAX_DEFER_SECS=60 FM_INJECT_CONFIRM_SLEEP=0.05 \
     housekeeping "$state"
-  [ ! -s "$state/.subsuper-escalations" ] || fail "buffer not cleared after a recovered max-defer flush"
-  [ ! -e "$state/.subsuper-inject-wedged" ] || fail "wedge alarm left behind after a successful max-defer flush"
+  [ "$(fm_test_esc_count "$state")" -eq 0 ] || fail "buffer not cleared after a recovered max-defer flush"
+  fm_test_kv_has "$state" subsuper_inject_wedged && fail "wedge alarm left behind after a successful max-defer flush"
   pass "max-defer flushes and clears the buffer on an empty bordered pane"
 }
 
@@ -2704,14 +2666,14 @@ test_max_defer_pending_composer_alarms_without_typing() {
   sent="$dir/sent.log"; : > "$sent"
   printf '╭─────────────────╮\n│ > human draft   │\n╰─────────────────╯\n' > "$dir/composer"
   escalate_add "$state" "needs-decision: pick B"
-  echo $(( $(date +%s) - 600 )) > "$state/.subsuper-escalations.since"
+  fm_test_esc_age "$state" 600
   afk_enter "$state"
   PATH="$fakebin:$PATH" FM_FAKE_COMPOSER="$dir/composer" FM_FAKE_SENT="$sent" \
     FM_ESCALATE_BATCH_SECS=99999 FM_MAX_DEFER_SECS=60 FM_INJECT_CONFIRM_SLEEP=0.05 \
     housekeeping "$state"
   [ ! -s "$sent" ] || fail "max-defer typed into a pending composer"
-  [ -s "$state/.subsuper-inject-wedged" ] || fail "pending composer did not raise a wedge alarm marker"
-  [ -s "$state/.subsuper-escalations" ] || fail "buffer lost while composer was pending"
+  fm_test_kv_has "$state" subsuper_inject_wedged || fail "pending composer did not raise a wedge alarm marker"
+  [ "$(fm_test_esc_count "$state")" -gt 0 ] || fail "buffer lost while composer was pending"
   grep -F 'human draft' "$dir/composer" >/dev/null || fail "pending composer content changed"
   pass "max-defer on a pending composer alarms without typing"
 }
@@ -2721,14 +2683,14 @@ test_normal_flush_clears_stale_wedge_marker() {
   dir=$(make_bordered_case normal-clears-wedge)
   state="$dir/state"; fakebin="$dir/fakebin"
   sent="$dir/sent.log"; : > "$sent"
-  printf 'old wedge\n' > "$state/.subsuper-inject-wedged"
+  fm_test_kv_touch "$state" subsuper_inject_wedged 'old wedge'
   escalate_add "$state" "done: PR https://x/y/pull/2"
   afk_enter "$state"
   PATH="$fakebin:$PATH" FM_FAKE_COMPOSER="$dir/composer" FM_FAKE_SENT="$sent" \
     FM_INJECT_CONFIRM_SLEEP=0.05 escalate_flush "$state" \
     || fail "normal escalate_flush failed"
-  [ ! -s "$state/.subsuper-escalations" ] || fail "buffer not cleared after normal flush"
-  [ ! -e "$state/.subsuper-inject-wedged" ] || fail "wedge marker survived successful normal flush"
+  [ "$(fm_test_esc_count "$state")" -eq 0 ] || fail "buffer not cleared after normal flush"
+  fm_test_kv_has "$state" subsuper_inject_wedged && fail "wedge marker survived successful normal flush"
   pass "normal flush clears a stale wedge marker"
 }
 
@@ -2746,7 +2708,7 @@ test_oversized_digest_is_bounded_and_kept_durable() {
     escalate_add "$state" "$item (catch-all scan)"
   done
   escalate_add "$state" "secondmate-a.status: needs-decision [key=pick]: pick A or B"
-  cp "$state/.subsuper-escalations" "$dir/buffer.orig"
+  fm_test_esc_text "$state" > "$dir/buffer.orig"
   raw=$(LC_ALL=C wc -c < "$dir/buffer.orig" | tr -d ' ')
   [ "$raw" -gt 131071 ] || fail "fixture buffer is only $raw bytes; it must exceed one argument's 131,071-byte ceiling"
   afk_enter "$state"
@@ -2766,7 +2728,7 @@ test_oversized_digest_is_bounded_and_kept_durable() {
   full=$(printf '%s' "$digest" | sed -n 's/.*full text of every event: \([^ )]*\).*/\1/p')
   [ -n "$full" ] && [ -f "$full" ] || fail "bounded digest names no readable full-text file: $digest"
   cmp -s "$full" "$dir/buffer.orig" || fail "full-text file does not hold every buffered event verbatim"
-  [ ! -s "$state/.subsuper-escalations" ] || fail "buffer not cleared after the bounded digest was delivered"
+  [ "$(fm_test_esc_count "$state")" -eq 0 ] || fail "buffer not cleared after the bounded digest was delivered"
   pass "an oversized buffered digest is delivered bounded, with the full text kept durable"
 }
 
@@ -2778,7 +2740,7 @@ test_digest_budget_counts_omitted_events() {
   for i in $(seq 1 20); do
     escalate_add "$state" "event $i: $(printf 'x%.0s' $(seq 1 1000))"
   done
-  cp "$state/.subsuper-escalations" "$dir/buffer.orig"
+  fm_test_esc_text "$state" > "$dir/buffer.orig"
   afk_enter "$state"
   LOG="$dir/daemon.log" PATH="$fakebin:$PATH" FM_FAKE_COMPOSER="$dir/composer" FM_FAKE_SENT="$sent" \
     FM_INJECT_CONFIRM_SLEEP=0.05 escalate_flush "$state" || fail "many-event digest was not delivered"
@@ -2801,7 +2763,7 @@ test_inject_send_failure_logs_stage_stderr_and_bytes() {
   item="secondmate-b.status: "
   while [ "${#item}" -lt 5000 ]; do item+="blocked: waiting on review ; "; done
   escalate_add "$state" "$item"
-  cp "$state/.subsuper-escalations" "$dir/buffer.orig"
+  fm_test_esc_text "$state" > "$dir/buffer.orig"
   afk_enter "$state"
   if LOG="$log" PATH="$fakebin:$PATH" FM_FAKE_COMPOSER="$dir/composer" FM_FAKE_SENT="$sent" \
     FM_FAKE_SEND_MAX_BYTES=100 FM_INJECT_CONFIRM_SLEEP=0.05 escalate_flush "$state"; then
@@ -2813,7 +2775,8 @@ test_inject_send_failure_logs_stage_stderr_and_bytes() {
     fail "an initial-send failure was reported as an Enter-confirmation failure: $(cat "$log")"
   fi
   [ ! -s "$sent" ] || fail "nothing may be typed when the initial send fails"
-  cmp -s "$state/.subsuper-escalations" "$dir/buffer.orig" || fail "buffer changed after a failed send"
+  fm_test_esc_text "$state" > "$dir/buffer.after"
+  cmp -s "$dir/buffer.after" "$dir/buffer.orig" || fail "buffer changed after a failed send"
   if LOG="$log" PATH="$fakebin:$PATH" FM_FAKE_COMPOSER="$dir/composer" FM_FAKE_SENT="$sent" \
     FM_FAKE_SEND_MAX_BYTES=100 FM_INJECT_CONFIRM_SLEEP=0.05 escalate_flush "$state"; then
     fail "escalate_flush reported success on a retried refused send"
@@ -2824,7 +2787,7 @@ test_inject_send_failure_logs_stage_stderr_and_bytes() {
   LOG="$log" FM_WEDGE_ALARM_CHANNEL=off FM_SUPERVISOR_BACKEND=herdr inject_wedge_alarm "$state" 600
   grep -E 'ERROR: away-mode escalation undelivered 600s; last delivery failure: initial send .*command too long' "$log" >/dev/null \
     || fail "wedge line does not carry the last failure reason: $(cat "$log")"
-  grep -F 'Last delivery failure: initial send' "$state/.subsuper-inject-wedged" >/dev/null \
+  fm_test_kv_get "$state" subsuper_inject_wedged | grep -F 'Last delivery failure: initial send' >/dev/null \
     || fail "wedge marker does not carry the last failure reason"
   pass "an initial-send failure logs its stage, bytes, and stderr, and the wedge alarm names it"
 }
@@ -2859,7 +2822,7 @@ test_bounded_digest_full_text_kept_after_typing() {
   item="secondmate-c.status: "
   while [ "${#item}" -lt 5000 ]; do item+="blocked: waiting on review ; "; done
   escalate_add "$state" "$item"
-  cp "$state/.subsuper-escalations" "$dir/buffer.orig"
+  fm_test_esc_text "$state" > "$dir/buffer.orig"
   afk_enter "$state"
   if LOG="$log" PATH="$fakebin:$PATH" FM_FAKE_COMPOSER="$dir/composer" FM_FAKE_SENT="$sent" \
     FM_FAKE_SWALLOW="$dir/.swallow" FM_FAKE_PERSIST_SWALLOW=1 FM_INJECT_CONFIRM_SLEEP=0.05 \
@@ -2892,14 +2855,14 @@ test_below_max_defer_does_nothing() {
   sent="$dir/sent.log"; : > "$sent"
   capture="$dir/pane.txt"; printf 'stuck junk line\n' > "$capture"
   escalate_add "$state" "needs-decision: pick A"
-  date +%s > "$state/.subsuper-escalations.since"   # just now
+  fm_test_esc_age "$state" 0   # just now
   afk_enter "$state"
   PATH="$fakebin:$PATH" FM_FAKE_TMUX_PANE_ALIVE=1 FM_FAKE_TMUX_SENT="$sent" \
     FM_FAKE_TMUX_CAPTURE="$capture" FM_FAKE_TMUX_CURSOR_Y=0 \
     FM_ESCALATE_BATCH_SECS=99999 FM_MAX_DEFER_SECS=300 housekeeping "$state"
   [ ! -s "$sent" ] || fail "injected before MAX_DEFER elapsed"
-  [ ! -e "$state/.subsuper-inject-wedged" ] || fail "wedge alarm fired before MAX_DEFER"
-  [ -s "$state/.subsuper-escalations" ] || fail "buffer dropped below MAX_DEFER"
+  fm_test_kv_has "$state" subsuper_inject_wedged && fail "wedge alarm fired before MAX_DEFER"
+  [ "$(fm_test_esc_count "$state")" -gt 0 ] || fail "buffer dropped below MAX_DEFER"
   pass "below MAX_DEFER: no inject, no alarm, buffer preserved"
 }
 
@@ -2909,13 +2872,13 @@ test_max_defer_afk_inactive_does_not_flush_or_alarm() {
   state="$dir/state"; fakebin="$dir/fakebin"
   sent="$dir/sent.log"; : > "$sent"
   escalate_add "$state" "needs-decision: pick B"
-  echo $(( $(date +%s) - 600 )) > "$state/.subsuper-escalations.since"
+  fm_test_esc_age "$state" 600
   PATH="$fakebin:$PATH" FM_FAKE_COMPOSER="$dir/composer" FM_FAKE_SENT="$sent" \
     FM_ESCALATE_BATCH_SECS=99999 FM_MAX_DEFER_SECS=60 FM_INJECT_CONFIRM_SLEEP=0.05 \
     housekeeping "$state"
   [ ! -s "$sent" ] || fail "injected while afk was inactive"
-  [ ! -e "$state/.subsuper-inject-wedged" ] || fail "wedge alarm fired while afk was inactive"
-  [ -s "$state/.subsuper-escalations" ] || fail "buffer dropped while afk was inactive"
+  fm_test_kv_has "$state" subsuper_inject_wedged && fail "wedge alarm fired while afk was inactive"
+  [ "$(fm_test_esc_count "$state")" -gt 0 ] || fail "buffer dropped while afk was inactive"
   pass "max-defer does not flush or alarm while afk is inactive"
 }
 
@@ -3225,7 +3188,7 @@ test_inject_wedge_alarm_fires_active_alert_on_non_tmux_backend() {
   FM_WEDGE_ALARM_LOG="$log" FM_STATE_OVERRIDE="$state" \
     FM_WEDGE_ALARM_CHANNEL=osascript FM_SUPERVISOR_BACKEND=herdr \
     inject_wedge_alarm "$state" 30600
-  [ -s "$state/.subsuper-inject-wedged" ] || fail "inject_wedge_alarm did not write the durable marker"
+  fm_test_kv_has "$state" subsuper_inject_wedged || fail "inject_wedge_alarm did not write the durable marker"
   grep -F 'osascript' "$log" >/dev/null || fail "inject_wedge_alarm did not emit the active alert on a non-tmux backend: $(cat "$log")"
   grep -F 'WEDGED 30600s' "$log" >/dev/null || fail "active alert missing the age and summary"
   pass "inject_wedge_alarm writes the marker AND emits the active alert even with no tmux status-line (herdr backend)"
@@ -3236,7 +3199,7 @@ test_inject_wedge_alarm_throttles_when_marker_cannot_be_written() {
   dir=$(make_wedge_case wedge-unwritable-marker)
   state="$dir/state"; log="$dir/alert.log"; daemon_log="$dir/daemon.log"
   escalate_add "$state" "needs-decision: pick A"
-  chmod u-w "$state"
+  fm_test_kv_block_insert "$state" subsuper_inject_wedged on
   WEDGE_ALARM_LAST_EPOCH=0
   LOG="$daemon_log" FM_WEDGE_ALARM_LOG="$log" FM_MAX_DEFER_SECS=600 \
     FM_WEDGE_ALARM_CHANNEL=osascript FM_SUPERVISOR_BACKEND=herdr \
@@ -3244,8 +3207,8 @@ test_inject_wedge_alarm_throttles_when_marker_cannot_be_written() {
   LOG="$daemon_log" FM_WEDGE_ALARM_LOG="$log" FM_MAX_DEFER_SECS=600 \
     FM_WEDGE_ALARM_CHANNEL=osascript FM_SUPERVISOR_BACKEND=herdr \
     inject_wedge_alarm "$state" 30615
-  chmod u+w "$state"
-  [ ! -e "$state/.subsuper-inject-wedged" ] || fail "wedge marker unexpectedly persisted in an unwritable state directory"
+  fm_test_kv_block_insert "$state" subsuper_inject_wedged off
+  fm_test_kv_has "$state" subsuper_inject_wedged && fail "wedge marker unexpectedly persisted when KV insert was blocked"
   alerts=$(grep -c 'osascript' "$log" 2>/dev/null || true)
   [ "$alerts" -eq 1 ] || fail "unwritable marker emitted $alerts active alerts instead of one"
   errors=$(grep -c 'ERROR: away-mode escalation undelivered' "$daemon_log" 2>/dev/null || true)

@@ -203,8 +203,7 @@ with tempfile.TemporaryDirectory(prefix="fm-memory-admission-") as temp:
         return json.loads(result.stdout) if result.stdout else None
 
     def queue(where=state):
-        path = where / ".wake-queue"
-        return path.read_text() if path.exists() else ""
+        return subprocess.run(["python3", str(root / "bin/fm_supervision_store.py"), "wake", "list", "--readonly", "--state", str(where)], check=True, capture_output=True, text=True).stdout
 
     def rows(key, where=state):
         return queue(where).count(f"\t{key}\t")

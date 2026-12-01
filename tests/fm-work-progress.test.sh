@@ -66,6 +66,18 @@ def arm():
             f'productive startup was refused: rc={result.returncode} {result.stdout} {result.stderr}')
 case('arm_slow_cpu_start_completes', arm)
 
+def read_wake_rows(home):
+    res = subprocess.run(
+        [sys.executable, str(root / 'bin/fm_supervision_store.py'), 'wake', 'list', '--readonly', '--state', str(home / 'state')],
+        capture_output=True, text=True)
+    return res.stdout if res.returncode == 0 else ''
+
+def seed_recovery_pending(home):
+    subprocess.run(
+        [sys.executable, str(root / 'bin/fm_supervision_store.py'), 'recovery', 'publish',
+         '--state', str(home / 'state'), '--kind', 'downtime', '--source', 'fixture'],
+        check=True, capture_output=True, text=True)
+
 def arm_late_failure(waiter_left):
     home, env = fixture('arm-late-failure-' + ('left' if waiter_left else 'waiting'))
     script(home / 'bin/fm-watch.sh', "sleep 2\nprintf 'watcher: FAILED - fixture late startup failure\\n'\nexit 1\n")
@@ -77,8 +89,7 @@ def arm_late_failure(waiter_left):
         time.sleep(0.5)
         mark.touch()
     output = arm_process.communicate()[0]
-    queue = home / 'state/.wake-queue'
-    rows = queue.read_text() if queue.exists() else ''
+    rows = read_wake_rows(home)
     require(arm_process.returncode != 0 and 'fixture late startup failure' in output,
             f'the fixture arm did not fail: {arm_process.returncode} {output}')
     if waiter_left:
@@ -179,7 +190,9 @@ if os.environ.get('FM_WATCH_PREDECESSOR_ARM_PID'):
     (home / 'successor-completed').touch()
 else:
     print(f'watcher: attached pid={os.getpid()} (beacon 2s)', flush=True)
-    (home / 'state/.watcher-down').write_text('pending:downtime:fixture-generation\\n')
+    subprocess.run([os.sys.executable, str(home / 'bin/fm_supervision_store.py'), 'recovery', 'publish',
+                    '--state', str(home / 'state'), '--kind', 'downtime', '--source', 'fixture'],
+                   check=True, capture_output=True, text=True)
     print('signal: task.status done: fixture peer cycle ended', flush=True)
 '''
     shutil.copy2(home / 'bin/fm-watch-arm.sh', home / 'bin/fm-watch-arm-real.sh')
@@ -203,11 +216,11 @@ else:
         if mode == 'late-failed':
             require('still starting' in result.stderr and 'fixture late startup failure' not in result.stderr,
                     'the wake waited on the slow successor: ' + detail)
-            queue = home / 'state/.wake-queue'
+            rows = ''
             for _ in range(200):
-                if queue.exists() and 'fixture late startup failure' in queue.read_text(): break
+                rows = read_wake_rows(home)
+                if 'fixture late startup failure' in rows: break
                 time.sleep(0.1)
-            rows = queue.read_text() if queue.exists() else ''
             require('watcher-successor-failed' in rows and 'still starting when its wake went out' in rows,
                     'the late successor failure was not queued durably: ' + repr(rows) + detail)
             return

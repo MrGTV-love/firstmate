@@ -204,9 +204,9 @@ answer_and_capture() {  # <token>
   fi
   wait_for nonempty "$result" || fail "$token was not captured by the replacement listener"
   cmp -s "$ARTIFACT.expected" "$result" || fail "$token capture changed the native answer bytes"
-  wait_for nonempty "$HOME_FIXTURE/state/.wake-queue" || fail "$token produced no durable wake"
-  assert_grep "procevent lavish $SOURCE_ID 1" "$HOME_FIXTURE/state/.wake-queue" \
-    "$token capture is announced to the consumer wake queue"
+  fm_test_wait_until -- test "$(fm_test_wake_count "$HOME_FIXTURE/state")" -gt 0 || fail "$token produced no durable wake"
+  fm_test_wake_has "$HOME_FIXTURE/state" "procevent lavish $SOURCE_ID 1" \
+    || fail "$token capture is announced to the consumer wake queue"
   assert_contains "$(FM_HOME="$HOME_FIXTURE" "$ROOT/bin/fm-procevent-lavish.sh" read "$result")" \
     "$token" "$token reaches the public result consumer"
   wait_for claim_gone "$SOURCE_ID" || fail "$token terminal capture did not release custody"
@@ -357,9 +357,9 @@ fi
 unknown_result="$HOME_FIXTURE/state/procevent-inbox/$SOURCE_ID.1.result"
 wait_for nonempty "$unknown_result" || fail "unknown native error was not captured"
 cmp -s "$ARTIFACT.expected" "$unknown_result" || fail "unknown native error bytes changed"
-wait_for nonempty "$HOME_FIXTURE/state/.wake-queue" || fail "unknown native error was suppressed"
-assert_grep "procevent lavish $SOURCE_ID 1" "$HOME_FIXTURE/state/.wake-queue" \
-  "unknown native error capture reaches the consumer wake queue"
+fm_test_wait_until -- test "$(fm_test_wake_count "$HOME_FIXTURE/state")" -gt 0 || fail "unknown native error was suppressed"
+fm_test_wake_has "$HOME_FIXTURE/state" "procevent lavish $SOURCE_ID 1" \
+  || fail "unknown native error capture reaches the consumer wake queue"
 wait_for claim_gone "$SOURCE_ID" || fail "unknown native error incorrectly relistened indefinitely"
 wait_for group_gone "$RUNNER_PID" || fail "unknown native error capture left its group alive"
 forget_group "$RUNNER_PID"

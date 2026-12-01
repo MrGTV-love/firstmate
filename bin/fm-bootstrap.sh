@@ -405,8 +405,8 @@ print_config_reread_diagnostics() {
 }
 
 secondmate_sync() {
-  # shellcheck source=bin/fm-wake-lib.sh disable=SC1091
-  . "$SCRIPT_DIR/fm-wake-lib.sh"
+  # shellcheck source=bin/fm-slot-lock-lib.sh disable=SC1091
+  . "$SCRIPT_DIR/fm-slot-lock-lib.sh"
   # Placement-specific secondmate sync: EVERY home, local or remote, follows the
   # primary checkout's current default-branch commit. The local path is purely
   # LOCAL - no fetch, no origin dependency: a linked-worktree home already holds
@@ -1321,10 +1321,11 @@ backlog_record_reconcile() {
     fi
     return 0
   fi
-  # Keep the wake/lock library's source-time state-directory creation inside
-  # this mutating sweep, so FM_BOOTSTRAP_DETECT_ONLY remains read-only.
-  # shellcheck source=bin/fm-wake-lib.sh disable=SC1091
-  . "$SCRIPT_DIR/fm-wake-lib.sh"
+  # Keep state-directory creation inside this mutating sweep so
+  # FM_BOOTSTRAP_DETECT_ONLY remains read-only.
+  # shellcheck source=bin/fm-slot-lock-lib.sh disable=SC1091
+  . "$SCRIPT_DIR/fm-slot-lock-lib.sh"
+  mkdir -p "$STATE"
 
   # Finish any close an interrupted cleanup recorded but never landed.
   for marker in "$STATE"/*.backlog-close; do

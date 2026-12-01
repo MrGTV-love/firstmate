@@ -199,7 +199,7 @@ screen() { lab pane read "$PANE" --source visible 2>/dev/null || true; }
 send_text() { fm_backend_herdr_send_literal "$TARGET" "$1" >/dev/null; }
 send_key() { fm_backend_herdr_send_key "$TARGET" "$1" >/dev/null || fail "$SUBJECT: could not send $1"; }
 composer() { fm_backend_herdr_composer_state "$TARGET"; }
-queue_rows() { grep -c . "$PROJECT/state/.wake-queue" 2>/dev/null || true; }
+queue_rows() { fm_test_wake_count "$PROJECT/state"; }
 
 wait_for() {  # <seconds> <command...>
   local limit=$1 i=0
@@ -297,7 +297,8 @@ TS
 # start_omp <label>
 start_omp() {
   local label=$1
-  rm -f "$PROJECT/state/.wake-queue" "$PROJECT/state/.watch-cycle-exits.log" "$PROJECT/state"/wakelab*.status "$PROJECT/state"/wakelab*.meta "$PARENT/state/wakemate.meta"
+  fm_test_wake_clear "$PROJECT/state"
+  rm -f "$PROJECT/state/.watch-cycle-exits.log" "$PROJECT/state"/wakelab*.status "$PROJECT/state"/wakelab*.meta "$PARENT/state/wakemate.meta"
   printf 'wakemate\n' > "$PROJECT/.fm-secondmate-home"
   cat > "$FAKEBIN/omp" <<EOF
 #!/usr/bin/env bash
@@ -357,7 +358,7 @@ queue_wake() {
   printf 'done: wake lab signal %s\n' "$WAKE_TASK" > "$PROJECT/state/$WAKE_TASK.status"
   wait_for 60 wake_is_captured \
     || { screen >&2; fail "$SUBJECT: $WAKE_TASK was not captured from an idle production send: $(cat "$PROJECT/state/.wake-followup-error" 2>/dev/null)"; }
-  WAKE_SEQ=$(awk -F '\t' -v key="$WAKE_TASK.status" '$3 == "signal" && $4 == key { print $2; exit }' "$PROJECT/state/.wake-queue")
+  WAKE_SEQ=$(fm_test_wake_lines "$PROJECT/state" | awk -F '\t' -v key="$WAKE_TASK.status" '$3 == "signal" && $4 == key { print $2; exit }')
   [ -n "$WAKE_SEQ" ] || fail "$SUBJECT: the captured wake had no durable signal row for $WAKE_TASK"
   WAKE_PAYLOAD=$(FM_HOME="$PROJECT" "$PROJECT/bin/fm-wake-drain.sh" --queued \
     | awk -F '\t' -v seq="$WAKE_SEQ" '$2 == seq { print $5 }')
@@ -382,9 +383,8 @@ recovery_matches() {
 }
 
 wake_row_queued() {
-  awk -F '\t' -v key="$WAKE_TASK.status" \
-    '$3 == "signal" && $4 == key { found = 1 } END { exit !found }' \
-    "$PROJECT/state/.wake-queue" 2>/dev/null
+  fm_test_wake_lines "$PROJECT/state" | awk -F '\t' -v key="$WAKE_TASK.status" \
+    '$3 == "signal" && $4 == key { found = 1 } END { exit !found }'
 }
 
 # omp's own answer through the lab probe, no more than three seconds old.
@@ -605,7 +605,7 @@ sleep 2
 : > "$IDLE/home/state/idle-trigger-advisor-tail"
 wait_for 20 model_saw 'FIRSTMATE WATCHER WAKE: signal: idle-trigger-advisor-tail' \
   || { idle_screen >&2; fail "$SUBJECT: a wake reaching an idle lane behind an advisor note did not start a turn"; }
-IDLE_SEQ=$(awk -F '\t' '$3 == "signal" && $4 == "idle-trigger-advisor-tail" { print $2 }' "$IDLE/home/state/.wake-queue")
+IDLE_SEQ=$(fm_test_wake_lines "$IDLE/home/state" | awk -F '\t' '$3 == "signal" && $4 == "idle-trigger-advisor-tail" { print $2 }')
 [ -n "$IDLE_SEQ" ] || fail "$SUBJECT: the idle arm did not append its durable wake row"
 FM_HOME="$IDLE/home" "$IDLE/home/bin/fm-wake-drain.sh" --queued \
   | awk -F '\t' -v seq="$IDLE_SEQ" '$2 == seq { found = 1 } END { exit !found }' \

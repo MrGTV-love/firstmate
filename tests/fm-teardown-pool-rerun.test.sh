@@ -144,12 +144,12 @@ test_nested_status_manifest_directory_refuses_at_entry() {
     case_dir=$NESTED_CASE
     held_plain_get_slot "$case_dir" "$NESTED_SLOT"
     nested_place_leftovers "$case_dir"
-    manifest=$case_dir/state/.status-presentation-cursor
+    manifest=$case_dir/state/supervision.sqlite
     mkdir "$manifest"
     nested_snapshot "$case_dir" "$case_dir/snapshot.before"
     rc=0
     nested_run "$case_dir" || rc=$?
-    assert_nested_refused_untouched "$case_dir" "$rc" "$label" "shared status manifest $manifest cannot be retired"
+    assert_nested_refused_untouched "$case_dir" "$rc" "$label" "the supervision store $manifest cannot be retired"
     assert_absent "$case_dir/lease.log" "$label: the refused close took a lease"
     assert_absent "$case_dir/endpoint.log" "$label: the refused close closed the endpoint"
     rmdir "$manifest"

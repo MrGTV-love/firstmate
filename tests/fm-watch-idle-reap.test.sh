@@ -189,7 +189,7 @@ test_sweep_runs_detached_on_its_interval_with_the_home() {
     *) stop_owned_watcher "$pid"; fail "the sweep is started as 'reap' with this home: $(head -n 1 "$state/.sweep-calls")" ;;
   esac
   is_live_non_zombie "$pid" || fail "a finished sweep must not stop the watcher"
-  [ ! -s "$state/.wake-queue" ] || { stop_owned_watcher "$pid"; fail "a routine sweep must not wake firstmate: $(cat "$state/.wake-queue")"; }
+  [ "$(fm_test_wake_count "$state")" -eq 0 ] || { stop_owned_watcher "$pid"; fail "a routine sweep must not wake firstmate: $(fm_test_wake_lines "$state")"; }
   stop_owned_watcher "$pid"
   pass "the poll loop starts the sweep detached, on its interval, for this home, without a wake"
 }
@@ -289,7 +289,7 @@ test_failing_sweep_never_stops_the_poll() {
   pid=$!
   fm_test_wait_until --while-alive "$pid" --cycles 5 "$(watch_polls_file "$state" "$pid")" -- sweep_repeated "$state" || { stop_owned_watcher "$pid"; fail "a failing sweep must be retried on the next interval"; }
   is_live_non_zombie "$pid" || fail "a failing sweep must not stop the watcher"
-  [ ! -s "$state/.wake-queue" ] || { stop_owned_watcher "$pid"; fail "a failing sweep must not wake firstmate"; }
+  [ "$(fm_test_wake_count "$state")" -eq 0 ] || { stop_owned_watcher "$pid"; fail "a failing sweep must not wake firstmate"; }
   stop_owned_watcher "$pid"
   pass "a failing sweep is retried quietly and never stops the poll"
 }
@@ -328,7 +328,7 @@ test_lavish_sweep_runs_detached_on_its_interval_in_auto_mode() {
     *) stop_owned_watcher "$pid"; fail "the Lavish sweep is started as 'sweep --auto' with this home: $(head -n 1 "$state/.sweep-calls")" ;;
   esac
   is_live_non_zombie "$pid" || fail "a finished Lavish sweep must not stop the watcher"
-  [ ! -s "$state/.wake-queue" ] || { stop_owned_watcher "$pid"; fail "a routine Lavish sweep must not wake firstmate: $(cat "$state/.wake-queue")"; }
+  [ "$(fm_test_wake_count "$state")" -eq 0 ] || { stop_owned_watcher "$pid"; fail "a routine Lavish sweep must not wake firstmate: $(fm_test_wake_lines "$state")"; }
   stop_owned_watcher "$pid"
   pass "the poll loop starts the automatic Lavish sweep detached, on its interval, for this home, without a wake"
 }
@@ -345,7 +345,10 @@ test_lavish_sweep_first_run_waits_and_zero_turns_it_off() {
     stop_owned_watcher "$pid"
     fail "a fresh watcher must not run the Lavish sweep before one interval has passed"
   fi
-  fm_test_wait_until --while-alive "$pid" --cycles 5 "$(watch_polls_file "$state" "$pid")" -- test -e "$state/.lavish-auto-retire-next" \
+  fm_test_wait_until --while-alive "$pid" --cycles 5 "$(watch_polls_file "$state" "$pid")" -- bash -c '
+    . "'"$ROOT/tests/lib.sh"'"
+    [ -n "$(fm_test_kv_get "$1" lavish_auto_retire_next)" ]
+  ' _ "$state" \
     || { stop_owned_watcher "$pid"; fail "the first Lavish sweep deadline is recorded so a restart keeps it"; }
   stop_owned_watcher "$pid"
   dir=$(make_case lavish-auto-off); state="$dir/state"; fakebin="$dir/fakebin"; out="$dir/watch.out"
@@ -370,7 +373,7 @@ test_lavish_sweep_failing_or_hung_never_stops_the_poll() {
   pid=$!
   fm_test_wait_until --while-alive "$pid" --cycles 5 "$(watch_polls_file "$state" "$pid")" -- sweep_repeated "$state" || { stop_owned_watcher "$pid"; fail "a failing Lavish sweep must be retried on the next interval"; }
   is_live_non_zombie "$pid" || fail "a failing Lavish sweep must not stop the watcher"
-  [ ! -s "$state/.wake-queue" ] || { stop_owned_watcher "$pid"; fail "a failing Lavish sweep must not wake firstmate by itself"; }
+  [ "$(fm_test_wake_count "$state")" -eq 0 ] || { stop_owned_watcher "$pid"; fail "a failing Lavish sweep must not wake firstmate by itself"; }
   stop_owned_watcher "$pid"
   dir=$(make_case lavish-auto-hung); state="$dir/state"; fakebin="$dir/fakebin"; out="$dir/watch.out"
   install_sweep "$fakebin" 'exec sleep 30'
@@ -417,7 +420,7 @@ test_merge_prune_sweep_starts_for_an_armed_record_and_waits_for_one() {
     *) stop_owned_watcher "$pid"; fail "the prune sweep is started as 'sweep' with this home: $(head -n 1 "$state/.sweep-calls")" ;;
   esac
   is_live_non_zombie "$pid" || fail "a finished prune sweep must not stop the watcher"
-  [ ! -s "$state/.wake-queue" ] || { stop_owned_watcher "$pid"; fail "a routine prune sweep must not wake firstmate: $(cat "$state/.wake-queue")"; }
+  [ "$(fm_test_wake_count "$state")" -eq 0 ] || { stop_owned_watcher "$pid"; fail "a routine prune sweep must not wake firstmate: $(fm_test_wake_lines "$state")"; }
   stop_owned_watcher "$pid"
   pass "the poll loop starts the prune sweep detached, for this home, once a merge-prune record exists and not before"
 }
@@ -455,7 +458,7 @@ exit 0'
   sleep 4
   sweep_count_is "$state" 3 || { stop_owned_watcher "$pid"; fail "want 3 attempts (two that leave the record, one that retires it), got $(sweep_calls "$state")"; }
   is_live_non_zombie "$pid" || fail "a retried prune sweep must not stop the watcher"
-  [ ! -s "$state/.wake-queue" ] || { stop_owned_watcher "$pid"; fail "a retried prune sweep must not wake firstmate by itself: $(cat "$state/.wake-queue")"; }
+  [ "$(fm_test_wake_count "$state")" -eq 0 ] || { stop_owned_watcher "$pid"; fail "a retried prune sweep must not wake firstmate by itself: $(fm_test_wake_lines "$state")"; }
   stop_owned_watcher "$pid"
   pass "a prune sweep that leaves the record is retried on a later tick, and stops once the record is gone"
 }
@@ -532,7 +535,9 @@ test_wake_lib_sources_without_the_primary_scope_lib() {
   local dir lib out
   dir=$(make_case poll-lib-alone); lib="$dir/lib/bin"
   mkdir -p "$lib"
-  cp "$ROOT/bin/fm-wake-lib.sh" "$ROOT/bin/fm-path-lib.sh" "$ROOT/bin/fm-secondmate-parent-lib.sh" "$lib/"
+  cp "$ROOT/bin/fm-wake-lib.sh" "$ROOT/bin/fm-lock-core-lib.sh" "$ROOT/bin/fm-slot-lock-lib.sh" \
+    "$ROOT/bin/fm-path-lib.sh" "$ROOT/bin/fm-secondmate-parent-lib.sh" "$ROOT/bin/fm-secondmate-registry-lib.sh" \
+    "$ROOT/bin/fm_supervision_store.py" "$lib/"
   out=$(FM_STATE_OVERRIDE="$dir/state" FM_HOME="$dir" bash -c 'set -eu; . "$1/fm-wake-lib.sh"; printf sourced' _ "$lib" 2>&1) \
     || fail "fm-wake-lib.sh must source under set -eu without fm-primary-scope-lib.sh: $out"
   [ "$out" = sourced ] || fail "sourcing fm-wake-lib.sh alone printed unexpected output: $out"

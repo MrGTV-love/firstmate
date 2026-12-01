@@ -145,7 +145,7 @@ run_report() { # <home> <child> [--force]
 }
 
 wake_count() { # <home> <key prefix>
-  grep -c "$2" "$1/state/.wake-queue" 2>/dev/null || true
+  fm_test_wake_count_grep "$1/state" "$2"
 }
 
 outcome_count() { # <home> <suffix>
@@ -169,10 +169,7 @@ reported_outcome_key() { # <home> <id> <state>
 prime_seen() { # <state> <status|turn-ended>
   FM_STATE_OVERRIDE="$1" bash -c '
     . "$1"
-    case "$3" in
-      *.status) fm_wake_status_mark_current "$2" "$3" ;;
-      *) fm_wake_signal_sig_to sig "$3" && printf "%s" "$sig" > "$(fm_wake_signal_seen_path "$2" "$3")" ;;
-    esac
+    fm_wake_status_mark_current "$2" "$3"
   ' _ "$ROOT/bin/fm-wake-lib.sh" "$1" "$2"
 }
 
@@ -242,7 +239,7 @@ test_branch_ack_retires_inactive_outcome_receipt() {
   # The same grant the branch dispatch publishes for this row in the away
   # posture (check rows become branch-eligible), with this test's own live
   # process as the recorded grant owner.
-  seq=$(awk -F '\t' '$4 ~ /^inactive-outcome:/ { print $2 }' "$MAIN/state/.wake-queue" | tail -1)
+  seq=$(fm_test_wake_lines "$MAIN/state" | awk -F '\t' '$4 ~ /^inactive-outcome:/ { print $2 }' | tail -1)
   case "$seq" in ''|*[!0-9]*) fail "the queued inactive-outcome row had no sequence" ;; esac
   FM_HOME="$MAIN" FM_STATE_OVERRIDE="$MAIN/state" "$GRANT" activate "$$" branch-ack \
     || fail "branch owner activation failed"
@@ -849,7 +846,7 @@ test_invalid_secondmate_marker_blocks_routing() {
       || fail "$kind secondmate marker created a main-home pending receipt"
     [ "$(wake_count "$MATE" 'inactive-reconcile-diagnostic:invalid-secondmate-home')" = 1 ] \
       || fail "$kind secondmate marker diagnostic was not durably queued"
-    ! grep -Fq 'inactive-outcome:' "$MATE/state/.wake-queue" 2>/dev/null \
+    ! fm_test_wake_has "$MATE/state" 'inactive-outcome:' \
       || fail "$kind secondmate marker routed a captain presentation wake"
     [ -f "$MATE/state/child.meta" ] && [ -f "$MATE/state/child.status" ] \
       || fail "$kind secondmate marker lost the terminal obligation"
@@ -958,8 +955,8 @@ SH
 # Heartbeat backoff state is deliberately irrelevant to the independent cadence.
 test_heartbeat_cap_does_not_delay_reconciliation() {
   make_world heartbeat; write_child "$MAIN" child 'done: PR https://example.test/owner/repo/pull/1 checks green'
-  printf '12\n' > "$MAIN/state/.heartbeat-streak"
-  : > "$MAIN/state/.last-heartbeat"
+  fm_test_kv_set "$MAIN/state" heartbeat_streak 12
+  fm_test_kv_touch "$MAIN/state" last_heartbeat
   FM_FAKE_CREW_STATE='done' run_reconcile "$MAIN" --startup
   [ "$(wake_count "$MAIN" 'inactive-outcome:')" = 1 ] || fail "heartbeat cap suppressed inactive terminal reconciliation"
   pass "terminal reconciliation ignores heartbeat backoff state"
@@ -1020,7 +1017,7 @@ test_watcher_hook_and_idle_secondmate_exemption() {
     FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 "$WATCH" > "$WORLD/idle.out" 2>&1 &
   pid=$!; sleep 2; kill -0 "$pid" 2>/dev/null || fail "idle secondmate watcher exited unexpectedly"; reap "$pid"
   grep -F 'stale:' "$WORLD/idle.out" >/dev/null && fail "idle secondmate was treated as a wedge"
-  [ ! -s "$MAIN/state/.wake-queue" ] || fail "idle secondmate emitted a false wake"
+  [ "$(fm_test_wake_count "$MAIN/state")" = 0 ] || fail "idle secondmate emitted a false wake"
   pass "watcher hook wakes for terminal loss and preserves idle secondmate exemption"
 }
 
@@ -1077,7 +1074,7 @@ SH
 
   write_child "$MAIN" b 'done: green'
   FM_INACTIVE_RECONCILE_BUDGET_SECS=1 run_reconcile "$MAIN" --startup
-  grep -Fq 'child=b state=done' "$MAIN/state/.wake-queue" \
+  fm_test_wake_has "$MAIN/state" 'child=b state=done' \
     || fail "next bounded scan did not resume with the following child"
   pass "stalled state reads are bounded without starving later children"
 }
@@ -1095,10 +1092,10 @@ test_scan_gives_up_on_a_held_wake_lock() {
   kill -0 "$holder" 2>/dev/null || fail "the scan waited for the held wake lock instead of giving up for this poll"
   : > "$WORLD/lock-release"
   reap "$holder"
-  ! grep -Fq 'child=child state=done' "$MAIN/state/.wake-queue" 2>/dev/null \
+  ! fm_test_wake_has "$MAIN/state" 'child=child state=done' \
     || fail "the presentation was queued while the wake lock was held"
   FM_INACTIVE_RECONCILE_BUDGET_SECS=1 FM_FAKE_CREW_STATE='done' run_reconcile "$MAIN" --startup
-  grep -Fq 'child=child state=done' "$MAIN/state/.wake-queue" 2>/dev/null \
+  fm_test_wake_has "$MAIN/state" 'child=child state=done' \
     || fail "the next scan did not queue the outcome once the wake lock was free"
   pass "a held wake lock costs a scan its budget, and the next scan queues the outcome"
 }
@@ -1118,12 +1115,12 @@ test_scan_skips_a_child_whose_lock_is_held() {
   kill -0 "$holder" 2>/dev/null || fail "the scan waited for a child's held metadata lock"
   : > "$WORLD/a-release"
   reap "$holder"
-  grep -Fq 'child=b state=done' "$MAIN/state/.wake-queue" 2>/dev/null \
+  fm_test_wake_has "$MAIN/state" 'child=b state=done' \
     || fail "the scan did not handle the child after the held one"
-  ! grep -Fq 'child=a state=done' "$MAIN/state/.wake-queue" 2>/dev/null \
+  ! fm_test_wake_has "$MAIN/state" 'child=a state=done' \
     || fail "the scan handled a child whose metadata lock was held"
   FM_FAKE_CREW_STATE='done' run_reconcile "$MAIN" --startup
-  grep -Fq 'child=a state=done' "$MAIN/state/.wake-queue" 2>/dev/null \
+  fm_test_wake_has "$MAIN/state" 'child=a state=done' \
     || fail "the skipped child was not handled once its lock was free"
   pass "a scan skips a child whose lock is held and handles it on a later scan"
 }
@@ -1148,16 +1145,16 @@ SH
   hold_lock "$MAIN" "$(meta_lock_of "$MAIN" a)" "$WORLD/a-held" "$WORLD/a-release"
   holder=$!
   wait_for_file "$WORLD/a-held" || { reap "$holder"; fail "child lock holder did not start"; }
-  while [ "$scans" -lt 5 ] && ! grep -Fq 'child=c state=done' "$MAIN/state/.wake-queue" 2>/dev/null; do
+  while [ "$scans" -lt 5 ] && ! fm_test_wake_has "$MAIN/state" 'child=c state=done'; do
     FM_INACTIVE_RECONCILE_BUDGET_SECS=1 run_reconcile "$MAIN" --startup
     scans=$((scans + 1))
   done
   kill -0 "$holder" 2>/dev/null || fail "the child lock holder ended before the later scans ran"
   : > "$WORLD/a-release"
   reap "$holder"
-  grep -Fq 'child=c state=done' "$MAIN/state/.wake-queue" 2>/dev/null \
+  fm_test_wake_has "$MAIN/state" 'child=c state=done' \
     || fail "a held child starved the children after it"
-  ! grep -Fq 'child=a state=done' "$MAIN/state/.wake-queue" 2>/dev/null \
+  ! fm_test_wake_has "$MAIN/state" 'child=a state=done' \
     || fail "the scan handled a child whose metadata lock was held"
   pass "a held child does not starve the children after it"
 }
@@ -1176,7 +1173,7 @@ test_startup_scan_gives_up_behind_a_held_scan_lock() {
   : > "$WORLD/release-scan"
   reap "$holder"
   [ "$rc" -eq 0 ] || fail "a startup scan behind a held scan lock failed instead of leaving its pass: rc=$rc"
-  ! grep -Fq 'child=child state=done' "$MAIN/state/.wake-queue" 2>/dev/null \
+  ! fm_test_wake_has "$MAIN/state" 'child=child state=done' \
     || fail "a startup scan behind a held scan lock still ran its pass"
   pass "a startup scan behind a held scan lock returns within its budget"
 }
@@ -1198,7 +1195,7 @@ test_startup_scan_waits_for_a_watcher_scan() {
   fi
   reap "$holder"
   wait 2>/dev/null || true
-  grep -Fq 'child=child state=done' "$MAIN/state/.wake-queue" 2>/dev/null \
+  fm_test_wake_has "$MAIN/state" 'child=child state=done' \
     || fail "the startup scan did not run its pass once the watcher scan let go"
   pass "a startup scan waits for a watcher scan and then runs its pass"
 }

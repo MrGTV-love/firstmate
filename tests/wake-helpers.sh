@@ -401,6 +401,11 @@ watch_polls_file() {  # <state> <watcher-pid>
 # whole cycle, and only while no watcher owns the state.
 clear_watcher_cycle() {  # <state>
   rm -rf -- "$1/.prelude-progress" "$1/.prelude-deferred" "$1/.watcher-down"
+  if [ -e "$1/supervision.sqlite" ]; then
+    fm_test_kv_del "$1" prelude_progress >/dev/null 2>&1 || true
+    fm_test_kv_del "$1" prelude_deferred >/dev/null 2>&1 || true
+    fm_test_recovery_clear "$1" >/dev/null 2>&1 || true
+  fi
 }
 
 # Stop one directly launched watcher, then clear its cycle markers once it is
@@ -433,4 +438,322 @@ dead_pid() {
     p=$((p + 1))
   done
   printf '%s\n' "$p"
+}
+
+fm_test_sql_exec() {  # <state> <python-snippet> [args...]
+  local state=$1 code=$2
+  shift 2
+  "$FM_TEST_REAL_PYTHON3" -c "
+import os, sqlite3, sys
+sys.path.insert(0, os.path.dirname(sys.argv[1]))
+from fm_supervision_store import SupervisionStore
+s = sys.argv[2]
+args = sys.argv[3:]
+$code
+" "$ROOT/bin/fm_supervision_store.py" "$state" "$@"
+}
+
+fm_test_esc_text() {  # <state>
+  [ -e "$1/supervision.sqlite" ] || return 0
+  fm_test_sql_exec "$1" 'rows = SupervisionStore(s, readonly=True)._with_ro(lambda c: c.execute("SELECT item FROM away_escalations ORDER BY id ASC").fetchall(), default=[]); (print("\n".join(str(r[0]) for r in rows)) if rows else None)'
+}
+
+fm_test_esc_count() {  # <state>
+  local out
+  out=$(fm_test_esc_text "$1")
+  [ -n "$out" ] || { printf '0\n'; return 0; }
+  printf '%s\n' "$out" | wc -l | tr -d ' '
+}
+
+fm_test_esc_has() {  # <state> <substring>
+  fm_test_esc_text "$1" | grep -F -- "$2" >/dev/null
+}
+
+fm_test_esc_grep_c() {  # <state> <substring>
+  local c
+  c=$(fm_test_esc_text "$1" | grep -cF -- "$2") || true
+  printf '%s\n' "${c:-0}"
+}
+
+fm_test_esc_clear() {  # <state>
+  [ -e "$1/supervision.sqlite" ] || return 0
+  fm_test_sql_exec "$1" 'SupervisionStore(s)._with_tx(lambda c: c.execute("DELETE FROM away_escalations"))'
+}
+
+fm_test_esc_age() {  # <state> <seconds-ago>
+  fm_test_sql_exec "$1" '
+import time
+ts = int(time.time()) - int(args[0])
+SupervisionStore(s)._with_tx(lambda c: c.execute("UPDATE away_escalations SET created_at = ?", (ts,)))
+' "$2"
+}
+
+fm_test_esc_trigger() {  # <state> on|off
+  fm_test_sql_exec "$1" '
+def _fn(c):
+  c.execute("DROP TRIGGER IF EXISTS _fm_test_block_esc")
+  if args[0] == "on":
+    c.execute("CREATE TRIGGER _fm_test_block_esc BEFORE INSERT ON away_escalations BEGIN SELECT RAISE(ABORT, '\''simulated escalation failure'\''); END")
+SupervisionStore(s)._with_tx(_fn)
+' "$2"
+}
+
+fm_test_kv_block_insert() {  # <state> <key> on|off
+  fm_test_sql_exec "$1" '
+k, mode = args[0], args[1]
+k_sql = k.replace("'\''", "'\'''\''")
+def _fn(c):
+  c.execute("DROP TRIGGER IF EXISTS _fm_test_block_kv_ins")
+  c.execute("DROP TRIGGER IF EXISTS _fm_test_block_kv_upd")
+  if mode == "on":
+    c.execute(f"CREATE TRIGGER _fm_test_block_kv_ins BEFORE INSERT ON supervision_kv WHEN NEW.key = '\''{k_sql}'\'' BEGIN SELECT RAISE(ABORT, '\''simulated kv failure'\''); END")
+    c.execute(f"CREATE TRIGGER _fm_test_block_kv_upd BEFORE UPDATE ON supervision_kv WHEN NEW.key = '\''{k_sql}'\'' BEGIN SELECT RAISE(ABORT, '\''simulated kv failure'\''); END")
+SupervisionStore(s)._with_tx(_fn)
+' "$2" "$3"
+}
+
+fm_test_daemon_seen_clear() {  # <state> <task>
+  [ -e "$1/supervision.sqlite" ] || return 0
+  fm_test_sql_exec "$1" 'SupervisionStore(s)._with_tx(lambda c: c.execute("UPDATE status_cursors SET daemon_seen_offset=0, daemon_reported_sig='\'''\'' WHERE task_id=?", (args[0],)))' "$2"
+}
+
+fm_test_daemon_note_has() {  # <state> <note-id>
+  [ -e "$1/supervision.sqlite" ] || return 1
+  fm_test_sql_exec "$1" 'sys.exit(0 if SupervisionStore(s, readonly=True)._with_ro(lambda c: c.execute("SELECT 1 FROM away_note_seen WHERE note_id=?", (args[0],)).fetchone() is not None, default=False) else 1)' "$2"
+}
+
+fm_test_away_timer_get() {  # <state> <task_key> <stale_since|paused_since|pause_until_due>
+  [ -e "$1/supervision.sqlite" ] || return 0
+  fm_test_sql_exec "$1" '
+col = args[1]
+assert col in ("stale_since", "paused_since", "pause_until_due")
+r = SupervisionStore(s, readonly=True)._with_ro(lambda c: c.execute(f"SELECT {col} FROM away_daemon_timers WHERE task_key=?", (args[0],)).fetchone(), default=None)
+if r and r[0] is not None: print(r[0])
+' "$2" "$3"
+}
+
+fm_test_away_timer_set() {  # <state> <task_key> <stale_since|paused_since|pause_until_due> <epoch-or-empty>
+  fm_test_sql_exec "$1" '
+tk, col, raw = args[0], args[1], args[2]
+val = int(raw) if raw != "" else None
+def _fn(c):
+  r = c.execute("SELECT stale_since, paused_since, pause_until_due FROM away_daemon_timers WHERE task_key=?", (tk,)).fetchone()
+  vals = {"stale_since": r[0] if r else None, "paused_since": r[1] if r else None, "pause_until_due": r[2] if r else None}
+  vals[col] = val
+  c.execute("INSERT OR REPLACE INTO away_daemon_timers(task_key, stale_since, paused_since, pause_until_due) VALUES(?, ?, ?, ?)", (tk, vals["stale_since"], vals["paused_since"], vals["pause_until_due"]))
+SupervisionStore(s)._with_tx(_fn)
+' "$2" "$3" "$4"
+}
+
+fm_test_window_timer_get() {  # <state> <window_key> <col>
+  [ -e "$1/supervision.sqlite" ] || return 0
+  fm_test_sql_exec "$1" '
+col = args[1]
+r = SupervisionStore(s, readonly=True)._with_ro(lambda c: c.execute(f"SELECT {col} FROM window_timers WHERE window_key=?", (args[0],)).fetchone(), default=None)
+if r and r[0] is not None: print(r[0])
+' "$2" "$3"
+}
+
+fm_test_window_timer_set() {  # <state> <window_key> <task_id> <json>
+  fm_test_store "$1" timers window-mark "$2" "$3" "$4" >/dev/null
+}
+
+fm_test_window_timer_set_paused() {  # <state> <window_key> <task_id> <flag>
+  fm_test_window_timer_set "$1" "$2" "$3" "{\"paused_flag\":$4}"
+}
+
+fm_test_kv_has() {  # <state> <key>
+  [ -n "$(fm_test_kv_get "$1" "$2")" ]
+}
+
+fm_test_watch_install_wake_wait_python3() {  # <fakebin>
+  cat > "$1/python3" <<SH
+#!/bin/sh
+case " \$* " in
+  *" wake append "*)
+    [ -z "\${FM_STATE_OVERRIDE:-}" ] || : > "\$FM_STATE_OVERRIDE/.test-wake-append-wait-\$PPID"
+    if [ -n "\${FM_STATE_OVERRIDE:-}" ] && [ -e "\$FM_STATE_OVERRIDE/.test-fail-seq-append" ]; then
+      exit 1
+    fi
+    _w_dead=0
+    while [ -n "\${FM_STATE_OVERRIDE:-}" ] && [ -e "\$FM_STATE_OVERRIDE/.test-hold-wake-append" ]; do
+      [ "\$_w_dead" -lt 2400 ] || exit 1
+      sleep 0.05
+      _w_dead=\$((_w_dead + 1))
+    done
+    ;;
+esac
+exec "$FM_TEST_REAL_PYTHON3" "\$@"
+SH
+  chmod +x "$1/python3"
+}
+
+fm_test_overdue_backdate() {  # <state> <seconds>
+  [ -e "$1/supervision.sqlite" ] || return 0
+  fm_test_sql_exec "$1" 'SupervisionStore(s)._with_tx(lambda c: c.execute("UPDATE away_overdue_forwarded SET seen_at = seen_at - ?", (int(args[0]),)))' "$2"
+}
+
+fm_test_sm_get() {  # <state> <task_id> <col>
+  [ -e "$1/supervision.sqlite" ] || return 0
+  fm_test_sql_exec "$1" '
+col = args[1]
+assert col in ("progress_at", "progress_row_key", "rung_row_key", "stalled_row_key", "acked_receipts_json")
+r = SupervisionStore(s, readonly=True)._with_ro(lambda c: c.execute(f"SELECT {col} FROM secondmate_stall_monitors WHERE task_id=?", (args[0],)).fetchone(), default=None)
+if r and r[0] is not None: print(r[0])
+' "$2" "$3"
+}
+
+fm_test_sm_set() {  # <state> <task_id> <progress_at> <progress_key> <rung_key> <stalled_key> [acked_json]
+  fm_test_sql_exec "$1" '
+tid, pa, pk, rk, sk, ack = args[0], (int(args[1]) if args[1] != "" else None), (args[2] or None), (args[3] or None), (args[4] or None), args[5]
+SupervisionStore(s)._with_tx(lambda c: c.execute("INSERT OR REPLACE INTO secondmate_stall_monitors(task_id, progress_at, progress_row_key, rung_row_key, stalled_row_key, acked_receipts_json) VALUES(?, ?, ?, ?, ?, ?)", (tid, pa, pk, rk, sk, ack)))
+' "$2" "$3" "$4" "$5" "$6" "${7:-[]}"
+}
+
+fm_test_sm_has_receipt() {  # <state> <task_id> <receipt>
+  [ -e "$1/supervision.sqlite" ] || return 1
+  fm_test_sql_exec "$1" '
+import json
+r = SupervisionStore(s, readonly=True)._with_ro(lambda c: c.execute("SELECT acked_receipts_json FROM secondmate_stall_monitors WHERE task_id=?", (args[0],)).fetchone(), default=None)
+vals = json.loads(r[0]) if r and r[0] else []
+sys.exit(0 if args[1] in vals else 1)
+' "$2" "$3"
+}
+
+fm_test_sm_trigger() {  # <state> on|off
+  fm_test_sql_exec "$1" '
+def _fn(c):
+  c.execute("DROP TRIGGER IF EXISTS _fm_test_block_sm_ins")
+  c.execute("DROP TRIGGER IF EXISTS _fm_test_block_sm_upd")
+  if args[0] == "on":
+    c.execute("CREATE TRIGGER _fm_test_block_sm_ins BEFORE INSERT ON secondmate_stall_monitors BEGIN SELECT RAISE(ABORT, '\''simulated secondmate monitor failure'\''); END")
+    c.execute("CREATE TRIGGER _fm_test_block_sm_upd BEFORE UPDATE ON secondmate_stall_monitors BEGIN SELECT RAISE(ABORT, '\''simulated secondmate monitor failure'\''); END")
+SupervisionStore(s)._with_tx(_fn)
+' "$2"
+}
+
+fm_test_kv_copy() {  # <src_state> <dst_state> <key>
+  fm_test_sql_exec "$1" '
+dst, k = args[0], args[1]
+r = SupervisionStore(s, readonly=True)._with_ro(lambda c: c.execute("SELECT value_text, updated_at FROM supervision_kv WHERE key=?", (k,)).fetchone(), default=None)
+if r:
+  SupervisionStore(dst)._with_tx(lambda c: c.execute("INSERT OR REPLACE INTO supervision_kv(key, value_text, updated_at) VALUES(?, ?, ?)", (k, r[0], int(r[1]))))
+else:
+  if os.path.exists(os.path.join(dst, "supervision.sqlite")):
+    SupervisionStore(dst)._with_tx(lambda c: c.execute("DELETE FROM supervision_kv WHERE key=?", (k,)))
+' "$2" "$3"
+}
+
+fm_test_cursor_get() {  # <state> <task_id> <col>
+  [ -e "$1/supervision.sqlite" ] || return 0
+  fm_test_sql_exec "$1" '
+col = args[1]
+assert col in ("file_ident", "presentation_offset", "backstop_offset", "fold_version", "fold_offset", "open_decisions_json", "wait_identity_json", "watcher_seen_offset", "watcher_reported_sig", "hb_surfaced_offset", "hb_reported_sig", "daemon_seen_offset", "daemon_reported_sig")
+r = SupervisionStore(s, readonly=True)._with_ro(lambda c: c.execute(f"SELECT {col} FROM status_cursors WHERE task_id=?", (args[0],)).fetchone(), default=None)
+if r and r[0] is not None: print(r[0])
+' "$2" "$3"
+}
+
+fm_test_cursor_clear() {  # <state> <task_id>
+  [ -e "$1/supervision.sqlite" ] || return 0
+  fm_test_sql_exec "$1" 'SupervisionStore(s)._with_tx(lambda c: c.execute("DELETE FROM status_cursors WHERE task_id=?", (args[0],)))' "$2"
+}
+
+fm_test_window_timer_clear() {  # <state> [window_key]
+  [ -e "$1/supervision.sqlite" ] || return 0
+  if [ -n "${2:-}" ]; then
+    fm_test_sql_exec "$1" 'SupervisionStore(s)._with_tx(lambda c: c.execute("DELETE FROM window_timers WHERE window_key=?", (args[0],)))' "$2"
+  else
+    fm_test_sql_exec "$1" 'SupervisionStore(s)._with_tx(lambda c: c.execute("DELETE FROM window_timers"))'
+  fi
+}
+
+fm_test_window_timer_trigger() {  # <state> on|off
+  fm_test_sql_exec "$1" '
+def _fn(c):
+  c.execute("DROP TRIGGER IF EXISTS _fm_test_block_wt_ins")
+  c.execute("DROP TRIGGER IF EXISTS _fm_test_block_wt_upd")
+  if args[0] == "on":
+    c.execute("CREATE TRIGGER _fm_test_block_wt_ins BEFORE INSERT ON window_timers BEGIN SELECT RAISE(ABORT, '\''simulated window timer failure'\''); END")
+    c.execute("CREATE TRIGGER _fm_test_block_wt_upd BEFORE UPDATE ON window_timers BEGIN SELECT RAISE(ABORT, '\''simulated window timer failure'\''); END")
+SupervisionStore(s)._with_tx(_fn)
+' "$2"
+}
+
+fm_test_autoarm_epoch_set() {  # <state> <epoch> <pid> <outcome> <updated_at> [identity]
+  fm_test_sql_exec "$1" '
+import json
+rec = {"epoch": int(args[0]), "owner_pid": int(args[1]), "outcome": args[2], "updated_at": int(args[3]), "identity": args[4], "session_pid": "", "recovery_generation": ""}
+SupervisionStore(s)._with_tx(lambda c: c.execute("INSERT OR REPLACE INTO supervision_kv(key, value_text, updated_at) VALUES('\''claude_autoarm_epoch'\'', ?, ?)", (json.dumps(rec), int(args[3]))))
+' "$2" "$3" "$4" "$5" "${6:-}"
+}
+
+fm_test_sm_clear() {  # <state> [task_id]
+  [ -e "$1/supervision.sqlite" ] || return 0
+  if [ -n "${2:-}" ]; then
+    fm_test_sql_exec "$1" 'SupervisionStore(s)._with_tx(lambda c: c.execute("DELETE FROM secondmate_stall_monitors WHERE task_id=?", (args[0],)))' "$2"
+  else
+    fm_test_sql_exec "$1" 'SupervisionStore(s)._with_tx(lambda c: c.execute("DELETE FROM secondmate_stall_monitors"))'
+  fi
+}
+
+fm_test_sm_progress_get() {  # <state> <task_id> -> "<progress_at>\t<progress_row_key>"
+  [ -e "$1/supervision.sqlite" ] || return 0
+  fm_test_sql_exec "$1" '
+r = SupervisionStore(s, readonly=True)._with_ro(lambda c: c.execute("SELECT progress_at, progress_row_key FROM secondmate_stall_monitors WHERE task_id=?", (args[0],)).fetchone(), default=None)
+if r and r[0] is not None and r[1]: print(f"{r[0]}\t{r[1]}")
+' "$2"
+}
+
+fm_test_sm_progress_set() {  # <state> <task_id> <progress_at> <progress_row_key>
+  fm_test_sm_set "$1" "$2" "$3" "$4" "" "" "[]"
+}
+
+fm_test_branch_grant_present() {  # <state>
+  [ -e "$1/supervision.sqlite" ] || return 1
+  fm_test_sql_exec "$1" '
+n = SupervisionStore(s, readonly=True)._with_ro(lambda c: c.execute("SELECT COUNT(*) FROM actor_claims WHERE actor='\''branch'\''").fetchone()[0], default=0)
+sys.exit(0 if int(n) > 0 else 1)
+'
+}
+
+fm_test_branch_owner_present() {  # <state>
+  [ -e "$1/supervision.sqlite" ] || return 1
+  fm_test_sql_exec "$1" '
+r = SupervisionStore(s, readonly=True)._with_ro(lambda c: c.execute("SELECT branch_pid FROM actor_state WHERE id=1").fetchone(), default=None)
+sys.exit(0 if (r is not None and r[0] is not None) else 1)
+'
+}
+
+fm_test_wake_insert_raw() {  # <state> <epoch> <seq> <kind> <key> <payload>
+  fm_test_sql_exec "$1" '
+ep, sq, kd, ky, pl = args[0], args[1], args[2], args[3], args[4]
+def _fn(c):
+  c.execute("PRAGMA ignore_check_constraints = ON")
+  c.execute("INSERT INTO wake_queue(epoch, seq, kind, wake_key, payload) VALUES(?, ?, ?, ?, ?)", (ep, sq, kd, ky, pl))
+SupervisionStore(s)._with_tx(_fn)
+' "$2" "$3" "$4" "$5" "$6"
+}
+
+fm_test_wake_seq_rows() {  # <state> <seq>
+  [ -e "$1/supervision.sqlite" ] || return 0
+  fm_test_sql_exec "$1" '
+rows = SupervisionStore(s, readonly=True)._with_ro(lambda c: [f"{r[0]}\t{r[1]}\t{r[2]}\t{r[3]}\t{r[4]}" for r in c.execute("SELECT epoch, seq, kind, wake_key, payload FROM wake_queue WHERE seq=? ORDER BY seq ASC", (int(args[0]),))], default=[])
+for r in rows: print(r)
+' "$2"
+}
+
+fm_test_sqlite_hold_lock() {  # <state> <ready_file> <release_file> [timeout_secs]
+  fm_test_sql_exec "$1" '
+import time
+SupervisionStore(s)._with_tx(lambda c: None)
+conn = __import__("sqlite3").connect(os.path.join(s, "supervision.sqlite"), isolation_level=None, timeout=30.0)
+conn.execute("BEGIN EXCLUSIVE")
+open(args[0], "w").close()
+deadline = time.monotonic() + float(args[2])
+while not os.path.exists(args[1]) and time.monotonic() < deadline:
+  time.sleep(0.05)
+conn.execute("ROLLBACK")
+conn.close()
+' "$2" "$3" "${4:-30}"
 }

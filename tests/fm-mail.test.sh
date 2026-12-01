@@ -16,6 +16,28 @@ TMP_ROOT=$(fm_test_tmproot fm-mail)
 HOME_DIR="$TMP_ROOT/home"
 mkdir -p "$HOME_DIR"
 
+mail_link_bin() {
+  local hb="$1/bin" f
+  mkdir -p "$hb" "$1/state"
+  for f in fm-wake-lib.sh fm-lock-core-lib.sh fm-slot-lock-lib.sh fm-path-lib.sh fm_supervision_store.py; do
+    [ -e "$hb/$f" ] || ln -s "$ROOT/bin/$f" "$hb/$f"
+  done
+}
+
+mail_fake_py() {
+  local fk=$1 body=$2
+  cat > "$fk/python3" <<SH
+#!/usr/bin/env bash
+case "\$*" in
+  *fm_supervision_store.py*)
+    [ -z "\${FM_MAIL_TEST_FAIL_STORE_OP:-}" ] || case "\$*" in *"\$FM_MAIL_TEST_FAIL_STORE_OP"*) exit 1 ;; esac
+    exec "$FM_TEST_REAL_PYTHON3" "\$@" ;;
+esac
+$body
+SH
+  chmod +x "$fk/python3"
+}
+
 test_missing_secret_fails_cleanly() {
   local out rc
   env -u FM_MAIL_USER -u FM_MAIL_PASS -u FM_IMAP_HOST -u FM_SMTP_HOST \
@@ -126,19 +148,10 @@ SH
 }
 
 test_poll_error_propagates() {
-  local fakebin homedir_bin
+  local fakebin
   fakebin=$(fm_fakebin "$TMP_ROOT")
-  homedir_bin="$HOME_DIR/bin"
-  mkdir -p "$homedir_bin"
-  [ -e "$homedir_bin/fm-wake-lib.sh" ] || ln -s "$ROOT/bin/fm-wake-lib.sh" "$homedir_bin/fm-wake-lib.sh"
-
-  # Fake python3 that exits with an error (simulating IMAP failure).
-  cat > "$fakebin/python3" <<'SH'
-#!/usr/bin/env bash
-echo "fm-mail poll error: connection refused" >&2
-exit 1
-SH
-  chmod +x "$fakebin/python3"
+  mail_link_bin "$HOME_DIR"
+  mail_fake_py "$fakebin" 'echo "fm-mail poll error: connection refused" >&2; exit 1'
 
   local out rc=0
   out=$(env -u FM_MAIL_USER -u FM_MAIL_PASS -u FM_IMAP_HOST -u FM_SMTP_HOST \
@@ -151,23 +164,10 @@ SH
 }
 
 test_poll_dedupes_surfaces_by_uid() {
-  local fakebin homedir_bin
+  local fakebin
   fakebin=$(fm_fakebin "$TMP_ROOT")
-
-  # Fake python3 that emits the mailbox generation guard then one UID'd
-  # poll_list line (uidvalidity, uid \t date \t from \t subj).
-  cat > "$fakebin/python3" <<'SH'
-#!/usr/bin/env bash
-printf 'uidvalidity\t10001\n'
-printf '42\t2026-09-05T00:00:00Z\talice@example.com\tHello\n'
-SH
-  chmod +x "$fakebin/python3"
-
-  # Provide the real wake lib under the temp home so wake_for can append wakes
-  # into the temp home's state (never the repo's).
-  homedir_bin="$HOME_DIR/bin"
-  mkdir -p "$homedir_bin"
-  [ -e "$homedir_bin/fm-wake-lib.sh" ] || ln -s "$ROOT/bin/fm-wake-lib.sh" "$homedir_bin/fm-wake-lib.sh"
+  mail_fake_py "$fakebin" 'printf "uidvalidity\t10001\n42\t2026-09-05T00:00:00Z\talice@example.com\tHello\n"'
+  mail_link_bin "$HOME_DIR"
 
   local out rc=0
   out=$(FM_MAIL_USER=test FM_MAIL_PASS=pass FM_IMAP_HOST=imap.test FM_SMTP_HOST=smtp.test \
@@ -175,8 +175,7 @@ SH
     "$MAIL" poll 2>&1) || rc=$?
   expect_code 0 "$rc" "poll must succeed when python3 lists mail"
   assert_contains "$out" "woke for 42" "first poll wakes the new uid"
-  local wakeq="$HOME_DIR/state/.wake-queue"
-  assert_contains "$(cat "$wakeq" 2>/dev/null)" "mail from alice@example.com" "wake queue names the sender"
+  assert_contains "$(fm_test_wake_lines "$HOME_DIR/state")" "mail from alice@example.com" "wake queue names the sender"
   assert_contains "$(cat "$HOME_DIR/state/.mail-seen" 2>/dev/null)" "42" "cursor records the surfaced uid"
 
   out=$(FM_MAIL_USER=test FM_MAIL_PASS=pass FM_IMAP_HOST=imap.test FM_SMTP_HOST=smtp.test \
@@ -191,19 +190,10 @@ SH
 }
 
 test_poll_resurfaces_uid_after_generation_change() {
-  local fakebin homedir_bin
+  local fakebin
   fakebin=$(fm_fakebin "$TMP_ROOT")
-  homedir_bin="$HOME_DIR/bin"
-  mkdir -p "$homedir_bin"
-  [ -e "$homedir_bin/fm-wake-lib.sh" ] || ln -s "$ROOT/bin/fm-wake-lib.sh" "$homedir_bin/fm-wake-lib.sh"
-
-  # First mailbox generation surfaces uid 77 under uidvalidity 30003.
-  cat > "$fakebin/python3" <<'SH'
-#!/usr/bin/env bash
-printf 'uidvalidity\t30003\n'
-printf '77\t2026-09-05T00:00:00Z\talice@example.com\tHello\n'
-SH
-  chmod +x "$fakebin/python3"
+  mail_link_bin "$HOME_DIR"
+  mail_fake_py "$fakebin" 'printf "uidvalidity\t30003\n77\t2026-09-05T00:00:00Z\talice@example.com\tHello\n"'
 
   local out rc=0
   out=$(FM_MAIL_USER=test FM_MAIL_PASS=pass FM_IMAP_HOST=imap.test FM_SMTP_HOST=smtp.test \
@@ -212,13 +202,7 @@ SH
   expect_code 0 "$rc" "first-generation poll must succeed"
   assert_contains "$out" "woke for 77" "first generation wakes uid 77"
 
-  # Recreated mailbox: same numeric uid 77 under a new UIDVALIDITY.
-  cat > "$fakebin/python3" <<'SH'
-#!/usr/bin/env bash
-printf 'uidvalidity\t40004\n'
-printf '77\t2026-09-06T00:00:00Z\tbob@example.com\tAgain\n'
-SH
-  chmod +x "$fakebin/python3"
+  mail_fake_py "$fakebin" 'printf "uidvalidity\t40004\n77\t2026-09-06T00:00:00Z\tbob@example.com\tAgain\n"'
 
   out=$(FM_MAIL_USER=test FM_MAIL_PASS=pass FM_IMAP_HOST=imap.test FM_SMTP_HOST=smtp.test \
     FM_HOME="$HOME_DIR" PATH="$fakebin:$PATH" \
@@ -229,20 +213,11 @@ SH
 }
 
 test_poll_heals_wake_without_cursor_record() {
-  local fakebin homedir_bin
+  local fakebin
   fakebin=$(fm_fakebin "$TMP_ROOT")
-  homedir_bin="$HOME_DIR/bin"
-  mkdir -p "$homedir_bin"
-  [ -e "$homedir_bin/fm-wake-lib.sh" ] || ln -s "$ROOT/bin/fm-wake-lib.sh" "$homedir_bin/fm-wake-lib.sh"
+  mail_link_bin "$HOME_DIR"
+  mail_fake_py "$fakebin" 'printf "uidvalidity\t60006\n99\t2026-09-05T00:00:00Z\talice@example.com\tHello\n"'
 
-  cat > "$fakebin/python3" <<'SH'
-#!/usr/bin/env bash
-printf 'uidvalidity\t60006\n'
-printf '99\t2026-09-05T00:00:00Z\talice@example.com\tHello\n'
-SH
-  chmod +x "$fakebin/python3"
-
-  # First poll wakes 99 and records it, proving the normal path.
   local out rc=0
   out=$(FM_MAIL_USER=test FM_MAIL_PASS=pass FM_IMAP_HOST=imap.test FM_SMTP_HOST=smtp.test \
     FM_HOME="$HOME_DIR" PATH="$fakebin:$PATH" \
@@ -250,8 +225,6 @@ SH
   expect_code 0 "$rc" "first poll must succeed"
   assert_contains "$out" "woke for 99" "first poll wakes uid 99"
 
-  # Simulate a poll interrupted after its wake append but before its cursor
-  # write: remove the uid from the cursor while its wake stays queued.
   printf 'uidvalidity=60006\n' > "$HOME_DIR/state/.mail-seen"
 
   out=$(FM_MAIL_USER=test FM_MAIL_PASS=pass FM_IMAP_HOST=imap.test FM_SMTP_HOST=smtp.test \
@@ -261,27 +234,16 @@ SH
   assert_not_contains "$out" "woke for 99" "healing poll must not re-wake the queued mail"
   assert_contains "$(cat "$HOME_DIR/state/.mail-seen" 2>/dev/null)" "99" "healing poll restores the cursor record"
   local wakeq
-  wakeq=$(grep -c "check: mail 99" "$HOME_DIR/state/.wake-queue" 2>/dev/null || true)
+  wakeq=$(fm_test_wake_lines "$HOME_DIR/state" | grep -c "check: mail 99" || true)
   expect_code 1 "$wakeq" "queued wake is still appended exactly once"
   pass "fm-mail: poll heals a wake whose cursor record was interrupted"
 }
 
 test_poll_serializes_overlapping_invocations() {
-local fakebin homedir_bin
+  local fakebin
   fakebin=$(fm_fakebin "$TMP_ROOT")
-  homedir_bin="$HOME_DIR/bin"
-  mkdir -p "$homedir_bin"
-  [ -e "$homedir_bin/fm-wake-lib.sh" ] || ln -s "$ROOT/bin/fm-wake-lib.sh" "$homedir_bin/fm-wake-lib.sh"
-
-  # Fresh-generation fake python3 that pauses so two concurrently started
-  # polls genuinely overlap and contend on the cursor.
-  cat > "$fakebin/python3" <<'SH'
-#!/usr/bin/env bash
-sleep 0.2
-printf 'uidvalidity\t50005\n'
-printf '88\t2026-09-05T00:00:00Z\talice@example.com\tHello\n'
-SH
-  chmod +x "$fakebin/python3"
+  mail_link_bin "$HOME_DIR"
+  mail_fake_py "$fakebin" 'sleep 0.2; printf "uidvalidity\t50005\n88\t2026-09-05T00:00:00Z\talice@example.com\tHello\n"'
 
   local combined woke_count
   FM_MAIL_USER=test FM_MAIL_PASS=pass FM_IMAP_HOST=imap.test FM_SMTP_HOST=smtp.test \
@@ -296,24 +258,16 @@ SH
   woke_count=$(printf '%s' "$combined" | grep -c "woke for 88" || true)
   expect_code 1 "$woke_count" "overlapping polls surface uid 88 exactly once"
   local wakeq
-  wakeq=$(grep -c "check: mail 88" "$HOME_DIR/state/.wake-queue" 2>/dev/null || true)
+  wakeq=$(fm_test_wake_lines "$HOME_DIR/state" | grep -c "check: mail 88" || true)
   expect_code 1 "$wakeq" "overlapping polls append exactly one wake for uid 88"
   pass "fm-mail: the poll lock serializes overlapping polls so mail wakes exactly once"
 }
 
 test_poll_recovers_journaled_wake_after_ack() {
-  local fakebin homedir_bin
+  local fakebin
   fakebin=$(fm_fakebin "$TMP_ROOT")
-  homedir_bin="$HOME_DIR/bin"
-  mkdir -p "$homedir_bin"
-  [ -e "$homedir_bin/fm-wake-lib.sh" ] || ln -s "$ROOT/bin/fm-wake-lib.sh" "$homedir_bin/fm-wake-lib.sh"
-
-  cat > "$fakebin/python3" <<'SH'
-#!/usr/bin/env bash
-printf 'uidvalidity\t70007\n'
-printf '55\t2026-09-05T00:00:00Z\talice@example.com\tHello\n'
-SH
-  chmod +x "$fakebin/python3"
+  mail_link_bin "$HOME_DIR"
+  mail_fake_py "$fakebin" 'printf "uidvalidity\t70007\n55\t2026-09-05T00:00:00Z\talice@example.com\tHello\n"'
 
   local out rc=0
   out=$(FM_MAIL_USER=test FM_MAIL_PASS=pass FM_IMAP_HOST=imap.test FM_SMTP_HOST=smtp.test \
@@ -322,14 +276,9 @@ SH
   expect_code 0 "$rc" "first poll must succeed"
   assert_contains "$out" "woke for 55" "first poll wakes uid 55"
 
-  # Simulate a poll killed between wake append and cursor record, then the
-  # fleet drain acknowledging and consuming that wake: the wake is removed
-  # from the queue and the uid is absent from the cursor, but the journal
-  # survives.
   printf 'uidvalidity=70007\n' > "$HOME_DIR/state/.mail-seen"
   printf '%s\t%s\n' '70007' '55' > "$HOME_DIR/state/.mail-woken"
-  grep -v "check: mail 55" "$HOME_DIR/state/.wake-queue" > "$TMP_ROOT/wakeq.acked" 2>/dev/null || true
-  mv "$TMP_ROOT/wakeq.acked" "$HOME_DIR/state/.wake-queue"
+  fm_test_store "$HOME_DIR/state" wake remove-key check "mail:70007/55" >/dev/null
 
   out=$(FM_MAIL_USER=test FM_MAIL_PASS=pass FM_IMAP_HOST=imap.test FM_SMTP_HOST=smtp.test \
     FM_HOME="$HOME_DIR" PATH="$fakebin:$PATH" \
@@ -338,30 +287,18 @@ SH
   assert_not_contains "$out" "woke for 55" "recovery must not re-wake the acked mail"
   assert_contains "$(cat "$HOME_DIR/state/.mail-seen" 2>/dev/null)" "55" "journal heal restores the cursor record"
   local wakeq
-  wakeq=$(grep -c "check: mail 55" "$HOME_DIR/state/.wake-queue" 2>/dev/null || true)
+  wakeq=$(fm_test_wake_lines "$HOME_DIR/state" | grep -c "check: mail 55" || true)
   expect_code 0 "$wakeq" "recovery must not append a second wake for uid 55"
   pass "fm-mail: journal recovers a wake the drain already acknowledged"
 }
 
 test_poll_duplicate_wakes_on_interrupted_poll() {
-  # A poll killed after the wake row was appended but before the journal or
-  # cursor was written leaves the uid only in the durable queue. The next poll
-  # must record the uid from that queued key, not surface the mail again.
-  local fakebin homedir_bin interrupted_home out rc=0 wakeq
+  local fakebin interrupted_home out rc=0 wakeq
   fakebin=$(fm_fakebin "$TMP_ROOT")
   interrupted_home="$TMP_ROOT/interrupted-home"
-  homedir_bin="$interrupted_home/bin"
-  mkdir -p "$homedir_bin" "$interrupted_home/state"
-  [ -e "$homedir_bin/fm-wake-lib.sh" ] || ln -s "$ROOT/bin/fm-wake-lib.sh" "$homedir_bin/fm-wake-lib.sh"
+  mail_link_bin "$interrupted_home"
+  mail_fake_py "$fakebin" 'printf "uidvalidity\t80008\n33\t2026-09-05T00:00:00Z\talice@example.com\tHello\n"'
 
-  cat > "$fakebin/python3" <<'SH'
-#!/usr/bin/env bash
-printf 'uidvalidity	80008\n'
-printf '33\t2026-09-05T00:00:00Z\talice@example.com\tHello\n'
-SH
-  chmod +x "$fakebin/python3"
-
-  # First poll appends the wake and writes the evidence.
   out=$(FM_MAIL_USER=test FM_MAIL_PASS=pass FM_IMAP_HOST=imap.test FM_SMTP_HOST=smtp.test \
     FM_HOME="$interrupted_home" PATH="$fakebin:$PATH" \
     "$MAIL" poll 2>&1) || rc=$?
@@ -372,11 +309,9 @@ SH
   assert_contains "$(cat "$interrupted_home/state/.mail-woken" 2>/dev/null)" "33" \
     "first poll writes the journal uid"
 
-  # Simulate a kill between the queue append and the evidence writes: keep the
-  # queued wake row, but drop both journal and cursor records.
   printf 'uidvalidity=80008\n' > "$interrupted_home/state/.mail-seen"
   : > "$interrupted_home/state/.mail-woken"
-  wakeq=$(grep -c "check: mail 33" "$interrupted_home/state/.wake-queue" 2>/dev/null || true)
+  wakeq=$(fm_test_wake_lines "$interrupted_home/state" | grep -c "check: mail 33" || true)
   expect_code 1 "$wakeq" "the wake row survived the simulated interruption"
 
   rc=0
@@ -387,29 +322,17 @@ SH
   assert_not_contains "$out" "woke for 33" "healing poll must not duplicate the queued mail"
   assert_contains "$(cat "$interrupted_home/state/.mail-seen" 2>/dev/null)" "33" \
     "healing poll records the uid from the queued wake key"
-  wakeq=$(grep -c "check: mail 33" "$interrupted_home/state/.wake-queue" 2>/dev/null || true)
+  wakeq=$(fm_test_wake_lines "$interrupted_home/state" | grep -c "check: mail 33" || true)
   expect_code 1 "$wakeq" "the queued wake row stays appended exactly once"
   pass "fm-mail: a poll interrupted before evidence writes does not duplicate on recovery"
 }
 
 test_poll_acknowledged_wake_evading_recovery() {
-  # A poll killed after the journal was written but before the cursor, followed
-  # by the drain acknowledging the wake, leaves the uid only in the journal.
-  # The next poll must record the uid from the journal and clear the journal,
-  # never re-waking the mail.
-  local fakebin homedir_bin acked_home out rc=0 wakeq
+  local fakebin acked_home out rc=0 wakeq
   fakebin=$(fm_fakebin "$TMP_ROOT")
   acked_home="$TMP_ROOT/acked-home"
-  homedir_bin="$acked_home/bin"
-  mkdir -p "$homedir_bin" "$acked_home/state"
-  [ -e "$homedir_bin/fm-wake-lib.sh" ] || ln -s "$ROOT/bin/fm-wake-lib.sh" "$homedir_bin/fm-wake-lib.sh"
-
-  cat > "$fakebin/python3" <<'SH'
-#!/usr/bin/env bash
-printf 'uidvalidity\t90009\n'
-printf '44\t2026-09-05T00:00:00Z\talice@example.com\tHello\n'
-SH
-  chmod +x "$fakebin/python3"
+  mail_link_bin "$acked_home"
+  mail_fake_py "$fakebin" 'printf "uidvalidity\t90009\n44\t2026-09-05T00:00:00Z\talice@example.com\tHello\n"'
 
   out=$(FM_MAIL_USER=test FM_MAIL_PASS=pass FM_IMAP_HOST=imap.test FM_SMTP_HOST=smtp.test \
     FM_HOME="$acked_home" PATH="$fakebin:$PATH" \
@@ -417,11 +340,9 @@ SH
   expect_code 0 "$rc" "first poll must succeed"
   assert_contains "$out" "woke for 44" "first poll wakes uid 44"
 
-  # Simulate: journal survived, cursor did not, and the drain consumed the wake.
   printf 'uidvalidity=90009\n' > "$acked_home/state/.mail-seen"
   printf '%s\t%s\n' '90009' '44' > "$acked_home/state/.mail-woken"
-  grep -v "check: mail 44" "$acked_home/state/.wake-queue" > "$TMP_ROOT/wakeq.acked" 2>/dev/null || true
-  mv "$TMP_ROOT/wakeq.acked" "$acked_home/state/.wake-queue"
+  fm_test_store "$acked_home/state" wake remove-key check "mail:90009/44" >/dev/null
 
   rc=0
   out=$(FM_MAIL_USER=test FM_MAIL_PASS=pass FM_IMAP_HOST=imap.test FM_SMTP_HOST=smtp.test \
@@ -433,31 +354,18 @@ SH
     "journal heal records the acknowledged uid in the cursor"
   assert_equals "" "$(cat "$acked_home/state/.mail-woken" 2>/dev/null)" \
     "journal is cleared once every uid is durably recorded"
-  wakeq=$(grep -c "check: mail 44" "$acked_home/state/.wake-queue" 2>/dev/null || true)
+  wakeq=$(fm_test_wake_lines "$acked_home/state" | grep -c "check: mail 44" || true)
   expect_code 0 "$wakeq" "recovery must not append a second wake for uid 44"
   pass "fm-mail: an acknowledged wake whose cursor record was lost is recovered from the journal"
 }
 
 test_poll_legacy_wake_does_not_leak_into_generation() {
-  local fakebin homedir_bin
+  local fakebin
   fakebin=$(fm_fakebin "$TMP_ROOT")
-  homedir_bin="$HOME_DIR/bin"
-  mkdir -p "$homedir_bin"
-  [ -e "$homedir_bin/fm-wake-lib.sh" ] || ln -s "$ROOT/bin/fm-wake-lib.sh" "$homedir_bin/fm-wake-lib.sh"
-
-  # Fresh mailbox generation (uidvalidity 90009) whose uid 42 is currently
-  # unseen. A legacy generation-less wake `mail:42` from an earlier era is
-  # still queued.
-  cat > "$fakebin/python3" <<'SH'
-#!/usr/bin/env bash
-printf 'uidvalidity\t90009\n'
-printf '42\t2026-09-05T00:00:00Z\talice@example.com\tHello\n'
-SH
-  chmod +x "$fakebin/python3"
+  mail_link_bin "$HOME_DIR"
+  mail_fake_py "$fakebin" 'printf "uidvalidity\t90009\n42\t2026-09-05T00:00:00Z\talice@example.com\tHello\n"'
   printf 'uidvalidity=90009\n' > "$HOME_DIR/state/.mail-seen"
-
-  # Seed a legacy wake key (no generation) directly in the wake queue.
-  printf '0\t9001\tcheck\tmail:42\tcheck: mail 42 - legacy\n' >> "$HOME_DIR/state/.wake-queue"
+  fm_test_store "$HOME_DIR/state" wake append check "mail:42" "check: mail 42 - legacy" >/dev/null
 
   local out rc=0
   out=$(FM_MAIL_USER=test FM_MAIL_PASS=pass FM_IMAP_HOST=imap.test FM_SMTP_HOST=smtp.test \
@@ -474,18 +382,10 @@ test_poll_missing_wake_lib_does_not_suppress() {
   miss_home="$TMP_ROOT/misslib-home"
   miss_bin="$TMP_ROOT/misslib-bin"
   mkdir -p "$miss_home" "$miss_bin"
-  # Hide the script-relative wake library: poll sources fm-wake-lib.sh from
-  # next to fm-mail.sh, not from $FM_HOME/bin. Copy only the plane scripts.
   cp "$ROOT/bin/fm-mail.sh" "$miss_bin/fm-mail.sh"
   cp "$ROOT/bin/fm-mail.py" "$miss_bin/fm-mail.py"
   chmod +x "$miss_bin/fm-mail.sh"
-
-  cat > "$fakebin/python3" <<'SH'
-#!/usr/bin/env bash
-printf 'uidvalidity\t10010\n'
-printf '33\t2026-09-05T00:00:00Z\talice@example.com\tHello\n'
-SH
-  chmod +x "$fakebin/python3"
+  mail_fake_py "$fakebin" 'printf "uidvalidity\t10010\n33\t2026-09-05T00:00:00Z\talice@example.com\tHello\n"'
 
   local out rc=0
   out=$(FM_MAIL_USER=test FM_MAIL_PASS=pass FM_IMAP_HOST=imap.test FM_SMTP_HOST=smtp.test \
@@ -498,26 +398,12 @@ SH
 }
 
 test_poll_rolls_back_wake_without_durable_record() {
-  local fakebin homedir_bin roll_home
+  local fakebin roll_home
   fakebin=$(fm_fakebin "$TMP_ROOT")
   roll_home="$TMP_ROOT/rollback-home"
-  mkdir -p "$roll_home"
-  homedir_bin="$roll_home/bin"
-  mkdir -p "$homedir_bin"
-  [ -e "$homedir_bin/fm-wake-lib.sh" ] || ln -s "$ROOT/bin/fm-wake-lib.sh" "$homedir_bin/fm-wake-lib.sh"
+  mail_link_bin "$roll_home"
+  mail_fake_py "$fakebin" 'printf "uidvalidity\t90009\n66\t2026-09-05T00:00:00Z\nalice@example.com\tHello\n"'
 
-  cat > "$fakebin/python3" <<'SH'
-#!/usr/bin/env bash
-printf 'uidvalidity\t90009\n'
-printf '66\t2026-09-05T00:00:00Z\nalice@example.com\tHello\n'
-SH
-  chmod +x "$fakebin/python3"
-
-  # Make both durable evidence writes fail. The wake append still succeeds (the
-  # queue is a different, writable file), but the journal and cursor cannot be
-  # recorded. The rollback must remove the queued wake so nothing ackable
-  # survives without a durable record.
-  mkdir -p "$roll_home/state"
   printf 'uidvalidity=90009\n' > "$roll_home/state/.mail-seen"
   : > "$roll_home/state/.mail-woken"
   chmod 0400 "$roll_home/state/.mail-seen" "$roll_home/state/.mail-woken"
@@ -530,11 +416,9 @@ SH
   expect_code 1 "$rc" "poll must fail when no durable record can be written"
   assert_contains "$out" "rolled back" "poll reports the wake was rolled back"
   local wakeq
-  wakeq=$(grep -c "check: mail 66" "$roll_home/state/.wake-queue" 2>/dev/null || true)
+  wakeq=$(fm_test_wake_lines "$roll_home/state" | grep -c "check: mail 66" || true)
   expect_code 0 "$wakeq" "rolled-back wake must not stay queued without a durable record"
 
-  # Restore write access: the next poll must surface the mail fresh, exactly
-  # once, as if the interrupted attempt never happened.
   chmod 0600 "$roll_home/state/.mail-seen" "$roll_home/state/.mail-woken"
   rc=0
   out=$(FM_MAIL_USER=test FM_MAIL_PASS=pass FM_IMAP_HOST=imap.test FM_SMTP_HOST=smtp.test \
@@ -542,7 +426,7 @@ SH
     "$MAIL" poll 2>&1) || rc=$?
   expect_code 0 "$rc" "retry poll must succeed"
   assert_contains "$out" "woke for 66" "retry poll surfaces the mail exactly once"
-  wakeq=$(grep -c "check: mail 66" "$roll_home/state/.wake-queue" 2>/dev/null || true)
+  wakeq=$(fm_test_wake_lines "$roll_home/state" | grep -c "check: mail 66" || true)
   expect_code 1 "$wakeq" "retry poll appends exactly one wake for uid 66"
   pass "fm-mail: a wake with no durable record is rolled back, not left ackable"
 }
@@ -551,31 +435,16 @@ test_poll_rollback_failure_never_leaves_unrecorded_ackable_wake() {
   local fakebin roll_home
   fakebin=$(fm_fakebin "$TMP_ROOT")
   roll_home="$TMP_ROOT/rollback-failure-home"
-  mkdir -p "$roll_home/bin" "$roll_home/state"
-  [ -e "$roll_home/bin/fm-wake-lib.sh" ] || ln -s "$ROOT/bin/fm-wake-lib.sh" "$roll_home/bin/fm-wake-lib.sh"
+  mail_link_bin "$roll_home"
+  mail_fake_py "$fakebin" 'printf "uidvalidity\t90009\n88\t2026-09-05T00:00:00Z\talice@example.com\tHello\n"'
 
-  cat > "$fakebin/python3" <<'SH'
-#!/usr/bin/env bash
-printf 'uidvalidity\t90009\n'
-printf '88\t2026-09-05T00:00:00Z\talice@example.com\tHello\n'
-SH
-  chmod +x "$fakebin/python3"
-
-  # Triple-fault fixture: the journal and cursor cannot be written (read-only),
-  # and the queue file is write-only so the wake append succeeds but the
-  # rollback's awk rewrite cannot read the queue and must fail. No durable
-  # record and no queue rewrite can remove the wake row, so the poll must fail
-  # closed with an honest report and leave the row for the next poll to heal.
   printf 'uidvalidity=90009\n' > "$roll_home/state/.mail-seen"
   : > "$roll_home/state/.mail-woken"
-  : > "$roll_home/state/.wake-queue"
   chmod 0400 "$roll_home/state/.mail-seen" "$roll_home/state/.mail-woken"
-  chmod 0200 "$roll_home/state/.wake-queue"
   [ -w "$roll_home/state/.mail-seen" ] && { echo "fixture unexpected: cursor still writable"; return 1; }
-  [ -w "$roll_home/state/.wake-queue" ] || { echo "fixture unexpected: queue not appendable"; return 1; }
 
   local out rc=0
-  out=$(FM_MAIL_USER=test FM_MAIL_PASS=pass FM_IMAP_HOST=imap.test FM_SMTP_HOST=smtp.test \
+  out=$(FM_MAIL_TEST_FAIL_STORE_OP="remove-key" FM_MAIL_USER=test FM_MAIL_PASS=pass FM_IMAP_HOST=imap.test FM_SMTP_HOST=smtp.test \
     FM_HOME="$roll_home" PATH="$fakebin:$PATH" \
     "$MAIL" poll 2>&1) || rc=$?
   expect_code 1 "$rc" "poll must fail when the wake can be neither recorded nor rolled back"
@@ -583,10 +452,7 @@ SH
   assert_contains "$out" "could not be rolled back or durably recorded" "poll reports the honest rollback-failure outcome"
   assert_not_contains "$(cat "$roll_home/state/.mail-seen" 2>/dev/null)" "88" "a failed wake must never be committed to the cursor"
 
-  # Restore access: the still-queued wake must be healed without re-waking, so
-  # the mail surfaces exactly once from the retained row and never duplicates.
   chmod 0600 "$roll_home/state/.mail-seen" "$roll_home/state/.mail-woken"
-  chmod 0644 "$roll_home/state/.wake-queue"
   rc=0
   out=$(FM_MAIL_USER=test FM_MAIL_PASS=pass FM_IMAP_HOST=imap.test FM_SMTP_HOST=smtp.test \
     FM_HOME="$roll_home" PATH="$fakebin:$PATH" \
@@ -596,7 +462,7 @@ SH
   assert_not_contains "$out" "woke for 88" "retry poll must not surface the mail a second time"
   assert_contains "$(cat "$roll_home/state/.mail-seen")" "88" "retry poll records the retained wake's uid in the cursor"
   local wakeq
-  wakeq=$(grep -c "check: mail 88" "$roll_home/state/.wake-queue" 2>/dev/null || true)
+  wakeq=$(fm_test_wake_lines "$roll_home/state" | grep -c "check: mail 88" || true)
   expect_code 1 "$wakeq" "the retained wake row stays queued for the drain exactly once"
   pass "fm-mail: a rollback failure never releases a wake the drain could acknowledge without a durable record"
 }
@@ -838,70 +704,37 @@ PYEOF
 test_poll_restores_retry_when_recovered_wake_cannot_append() {
   local fakebin homedir_bin out rc=0
   fakebin=$(fm_fakebin "$TMP_ROOT")
-  mkdir -p "$HOME_DIR/bin"
-  [ -e "$HOME_DIR/bin/fm-wake-lib.sh" ] || ln -s "$ROOT/bin/fm-wake-lib.sh" "$HOME_DIR/bin/fm-wake-lib.sh"
-  cat > "$fakebin/python3" <<'SH'
-#!/usr/bin/env bash
-printf 'uidvalidity\t90009\n'
-printf '77\t\tfrom@x\tRe: hi\tretry\n'
-SH
-  chmod +x "$fakebin/python3"
+  mail_link_bin "$HOME_DIR"
+  mail_fake_py "$fakebin" 'printf "uidvalidity\t90009\n77\t\tfrom@x\tRe: hi\tretry\n"'
   printf 'uidvalidity=90009\n77\n' > "$HOME_DIR/state/.mail-seen"
-  rm -f "$HOME_DIR/state/.mail-retry"
   printf '77\n' > "$HOME_DIR/state/.mail-retry"
-  : > "$HOME_DIR/state/.wake-queue.seq"
-  chmod 0000 "$HOME_DIR/state/.wake-queue.seq"
 
-  out=$(FM_MAIL_USER=test FM_MAIL_PASS=pass FM_IMAP_HOST=imap.test FM_SMTP_HOST=smtp.test \
+  out=$(FM_MAIL_TEST_FAIL_STORE_OP="wake append" FM_MAIL_USER=test FM_MAIL_PASS=pass FM_IMAP_HOST=imap.test FM_SMTP_HOST=smtp.test \
     FM_HOME="$HOME_DIR" PATH="$fakebin:$PATH" \
     "$MAIL" poll 2>&1) || rc=$?
   expect_code 1 "$rc" "poll must fail when the recovered wake cannot be appended"
   assert_contains "$(cat "$HOME_DIR/state/.mail-retry" 2>/dev/null)" "77" "the retry record is restored so the recovered metadata can be re-fetched"
-  chmod 0600 "$HOME_DIR/state/.wake-queue.seq"
   pass "fm-mail: a recovered wake that cannot append restores the retry instead of stranding the metadata"
 }
 
 test_poll_death_between_retry_remove_and_publish_does_not_strand() {
-  # Old ordering: retry_remove ran BEFORE wake_for, so a kill after the remove
-  # but before the publish left the uid cursor-recorded from the degraded wake
-  # but no longer retry-eligible. The retry clear is now inside wake_for and
-  # runs only after a successful publish, so the same kill window cannot strand
-  # metadata. This test proves the invariant by forcing publish to fail and
-  # verifying the retry entry survives, then that a follow-up poll recovers it.
-  local fakebin homedir_bin test_home out rc=0 wakeq
+  local fakebin test_home out rc=0 wakeq
   fakebin=$(fm_fakebin "$TMP_ROOT")
   test_home="$TMP_ROOT/retry-survives-failed-publish-home"
-  homedir_bin="$test_home/bin"
-  mkdir -p "$homedir_bin" "$test_home/state"
-  [ -e "$homedir_bin/fm-wake-lib.sh" ] || ln -s "$ROOT/bin/fm-wake-lib.sh" "$homedir_bin/fm-wake-lib.sh"
-
-  cat > "$fakebin/python3" <<'SH'
-#!/usr/bin/env bash
-printf 'uidvalidity	90009\n'
-printf '77\t2026-09-05T00:00:00Z\tfrom@x\tRe: hi\tretry\n'
-SH
-  chmod +x "$fakebin/python3"
-
-  # Cursor records the uid from the earlier degraded wake; retry set exists.
+  mail_link_bin "$test_home"
+  mail_fake_py "$fakebin" 'printf "uidvalidity\t90009\n77\t2026-09-05T00:00:00Z\tfrom@x\tRe: hi\tretry\n"'
   printf 'uidvalidity=90009\n77\n' > "$test_home/state/.mail-seen"
   printf '77\n' > "$test_home/state/.mail-retry"
 
-  # Make the wake queue unwritable so the recovered wake cannot append. The
-  # retry record must NOT be cleared in this case.
-  : > "$test_home/state/.wake-queue.seq"
-  chmod 0000 "$test_home/state/.wake-queue.seq"
-
-  out=$(FM_MAIL_USER=test FM_MAIL_PASS=pass FM_IMAP_HOST=imap.test FM_SMTP_HOST=smtp.test \
+  out=$(FM_MAIL_TEST_FAIL_STORE_OP="wake append" FM_MAIL_USER=test FM_MAIL_PASS=pass FM_IMAP_HOST=imap.test FM_SMTP_HOST=smtp.test \
     FM_HOME="$test_home" PATH="$fakebin:$PATH" \
     "$MAIL" poll 2>&1) || rc=$?
   expect_code 1 "$rc" "poll must fail closed when the recovered wake cannot be published"
   assert_contains "$out" "wake append failed for 77" "poll reports the failed wake append"
   assert_grep "77" "$test_home/state/.mail-retry" "retry entry survives a failed publish"
-  assert_not_contains "$(cat "$test_home/state/.wake-queue" 2>/dev/null)" "check: mail 77" \
+  assert_not_contains "$(fm_test_wake_lines "$test_home/state")" "check: mail 77" \
     "no wake is queued when publish fails"
 
-  # Restore writable state: the next poll must recover the metadata.
-  rm -f "$test_home/state/.wake-queue.seq"
   rc=0
   out=$(FM_MAIL_USER=test FM_MAIL_PASS=pass FM_IMAP_HOST=imap.test FM_SMTP_HOST=smtp.test \
     FM_HOME="$test_home" PATH="$fakebin:$PATH" \
@@ -910,7 +743,7 @@ SH
   assert_contains "$out" "woke for 77" "follow-up poll re-surfaces the recovered uid"
   assert_contains "$(cat "$test_home/state/.mail-seen" 2>/dev/null)" "77" \
     "follow-up poll records the uid in the cursor"
-  wakeq=$(grep -c "check: mail 77" "$test_home/state/.wake-queue" 2>/dev/null || true)
+  wakeq=$(fm_test_wake_lines "$test_home/state" | grep -c "check: mail 77" || true)
   expect_code 1 "$wakeq" "exactly one recovery wake is queued"
   pass "fm-mail: a death between retry remove and wake publish cannot strand recovered metadata"
 }
@@ -918,18 +751,9 @@ SH
 test_poll_fails_closed_when_poll_list_fails() {
   local fakebin out rc=0
   fakebin=$(fm_fakebin "$TMP_ROOT")
-  mkdir -p "$HOME_DIR/bin"
-  [ -e "$HOME_DIR/bin/fm-wake-lib.sh" ] || ln -s "$ROOT/bin/fm-wake-lib.sh" "$HOME_DIR/bin/fm-wake-lib.sh"
-  cat > "$fakebin/python3" <<'SH'
-#!/usr/bin/env bash
-if [ -f "$FM_POLL_FAIL_MARKER" ]; then
-  echo 'fm-mail poll error: simulated failure' >&2
-  exit 1
-fi
-printf 'uidvalidity\t90009\n'
-printf '7\t\tfrom@x\tnew mail\tok\n'
-SH
-  chmod +x "$fakebin/python3"
+  mail_link_bin "$HOME_DIR"
+  mail_fake_py "$fakebin" 'if [ -f "$FM_POLL_FAIL_MARKER" ]; then echo "fm-mail poll error: simulated failure" >&2; exit 1; fi
+printf "uidvalidity\t90009\n7\t\tfrom@x\tnew mail\tok\n"'
   printf 'uidvalidity=90009\n' > "$HOME_DIR/state/.mail-seen"
   touch "$HOME_DIR/fail.marker"
 
@@ -953,21 +777,11 @@ SH
 }
 
 test_poll_fails_closed_when_retry_clear_fails() {
-  # The retry record is now cleared inside wake_for, AFTER the wake is durably
-  # published. A failed clear therefore leaves the wake in the queue while the
-  # poll fails closed; later polls retry the clear without appending another wake.
-  local fakebin homedir_bin out rc=0 test_home wakeq
+  local fakebin out rc=0 test_home wakeq
   fakebin=$(fm_fakebin "$TMP_ROOT")
   test_home="$TMP_ROOT/retry-clear-fail-home"
-  homedir_bin="$test_home/bin"
-  mkdir -p "$homedir_bin" "$test_home/state"
-  [ -e "$homedir_bin/fm-wake-lib.sh" ] || ln -s "$ROOT/bin/fm-wake-lib.sh" "$homedir_bin/fm-wake-lib.sh"
-  cat > "$fakebin/python3" <<'SH'
-#!/usr/bin/env bash
-printf 'uidvalidity\t90009\n'
-printf '77\t\tfrom@x\tRe: hi\tretry\n'
-SH
-  chmod +x "$fakebin/python3"
+  mail_link_bin "$test_home"
+  mail_fake_py "$fakebin" 'printf "uidvalidity\t90009\n77\t\tfrom@x\tRe: hi\tretry\n"'
   printf 'uidvalidity=90009\n77\n' > "$test_home/state/.mail-seen"
   printf '77\n' > "$test_home/state/.mail-retry"
   chmod 0000 "$test_home/state/.mail-retry"
@@ -977,8 +791,8 @@ SH
     "$MAIL" poll 2>&1) || rc=$?
   expect_code 1 "$rc" "poll must fail when the retry record cannot be cleared"
   assert_contains "$out" "could not clear retry for recovered 77 after publish" "failure names the post-publish retry cleanup"
-  assert_grep "check: mail 77" "$test_home/state/.wake-queue" "the recovery wake was already published before the cleanup failed"
-  wakeq=$(grep -c "check: mail 77" "$test_home/state/.wake-queue" 2>/dev/null || true)
+  assert_contains "$(fm_test_wake_lines "$test_home/state")" "check: mail 77" "the recovery wake was already published before the cleanup failed"
+  wakeq=$(fm_test_wake_lines "$test_home/state" | grep -c "check: mail 77" || true)
   expect_code 1 "$wakeq" "exactly one recovery wake is queued after the failed clear"
 
   rc=0
@@ -987,7 +801,7 @@ SH
     "$MAIL" poll 2>&1) || rc=$?
   expect_code 1 "$rc" "a later poll must still fail closed while the retry record cannot be cleared"
   assert_not_contains "$out" "woke for 77" "a later poll must not re-append a recovery wake"
-  wakeq=$(grep -c "check: mail 77" "$test_home/state/.wake-queue" 2>/dev/null || true)
+  wakeq=$(fm_test_wake_lines "$test_home/state" | grep -c "check: mail 77" || true)
   expect_code 1 "$wakeq" "the queued recovery wake is not duplicated while the retry clear keeps failing"
 
   chmod 0600 "$test_home/state/.mail-retry"
@@ -1000,27 +814,17 @@ SH
   assert_not_contains "$out" "woke for 77" "clearing the retry record must not re-wake the uid"
   assert_not_contains "$(cat "$test_home/state/.mail-retry" 2>/dev/null || true)" "77" \
     "the retry entry is cleared without a duplicate wake"
-  wakeq=$(grep -c "check: mail 77" "$test_home/state/.wake-queue" 2>/dev/null || true)
+  wakeq=$(fm_test_wake_lines "$test_home/state" | grep -c "check: mail 77" || true)
   expect_code 1 "$wakeq" "exactly one recovery wake remains after a successful retry clear"
   pass "fm-mail: a failed retry clear fails the poll; the published wake stays and the retry entry remains"
 }
 
 test_poll_fails_closed_when_stale_retry_clear_fails() {
-  # After a successful non-degraded wake, a stale retry entry must be cleared
-  # fail-closed: swallowing that failure would leave the uid eligible for a
-  # duplicate recovery wake on the next poll.
-  local fakebin homedir_bin out rc=0 test_home
+  local fakebin out rc=0 test_home
   fakebin=$(fm_fakebin "$TMP_ROOT")
   test_home="$TMP_ROOT/stale-retry-clear-fail-home"
-  homedir_bin="$test_home/bin"
-  mkdir -p "$homedir_bin" "$test_home/state"
-  [ -e "$homedir_bin/fm-wake-lib.sh" ] || ln -s "$ROOT/bin/fm-wake-lib.sh" "$homedir_bin/fm-wake-lib.sh"
-  cat > "$fakebin/python3" <<'SH'
-#!/usr/bin/env bash
-printf 'uidvalidity\t90009\n'
-printf '77\t2026-09-05T00:00:00Z\tfrom@x\tHello\tok\n'
-SH
-  chmod +x "$fakebin/python3"
+  mail_link_bin "$test_home"
+  mail_fake_py "$fakebin" 'printf "uidvalidity\t90009\n77\t2026-09-05T00:00:00Z\tfrom@x\tHello\tok\n"'
   printf 'uidvalidity=90009\n' > "$test_home/state/.mail-seen"
   printf '77\n' > "$test_home/state/.mail-retry"
   chmod 0000 "$test_home/state/.mail-retry"
@@ -1030,15 +834,13 @@ SH
     "$MAIL" poll 2>&1) || rc=$?
   expect_code 1 "$rc" "poll must fail when a stale retry cannot be cleared after wake"
   assert_contains "$out" "could not clear retry for recovered 77 after publish" "failure names the post-publish retry cleanup"
-  assert_grep "check: mail 77" "$test_home/state/.wake-queue" "the wake already landed before the cleanup failure"
+  assert_contains "$(fm_test_wake_lines "$test_home/state")" "check: mail 77" "the wake already landed before the cleanup failure"
   chmod 0600 "$test_home/state/.mail-retry"
   assert_grep "77" "$test_home/state/.mail-retry" "the stale retry entry remains for the next poll to clear"
   pass "fm-mail: a failed stale-retry clear fails the poll instead of silently leaving a duplicate-wake entry"
 }
 
 test_assert_equals_rejects_mismatch() {
-  # Guard against a silent false pass: assert_equals must be defined and must
-  # abort on a mismatch (the retry-scan cursor test depends on it).
   if ( assert_equals "11" "10" "deliberate mismatch" ) >/dev/null 2>&1; then
     fail "assert_equals must fail when expected and actual differ"
   fi
@@ -1047,18 +849,10 @@ test_assert_equals_rejects_mismatch() {
 }
 
 test_poll_fails_closed_when_retry_unwritable() {
-  local fakebin homedir_bin out rc=0
+  local fakebin out rc=0
   fakebin=$(fm_fakebin "$TMP_ROOT")
-  homedir_bin="$HOME_DIR/bin"
-  mkdir -p "$homedir_bin"
-  [ -e "$homedir_bin/fm-wake-lib.sh" ] || ln -s "$ROOT/bin/fm-wake-lib.sh" "$homedir_bin/fm-wake-lib.sh"
-
-  cat > "$fakebin/python3" <<'SH'
-#!/usr/bin/env bash
-printf 'uidvalidity\t90009\n'
-printf '77\t\t(no header)\tunfetchable header - see fm-mail read\tdegraded\n'
-SH
-  chmod +x "$fakebin/python3"
+  mail_link_bin "$HOME_DIR"
+  mail_fake_py "$fakebin" 'printf "uidvalidity\t90009\n77\t\t(no header)\tunfetchable header - see fm-mail read\tdegraded\n"'
   printf 'uidvalidity=90009\n' > "$HOME_DIR/state/.mail-seen"
   : > "$HOME_DIR/state/.mail-retry"
   chmod 0400 "$HOME_DIR/state/.mail-retry"
@@ -1074,22 +868,10 @@ SH
 }
 
 test_poll_journal_failure_never_cursor_records() {
-  # A mail must never be marked surfaced in the cursor without the journal
-  # recording its wake. If the journal write fails, the cursor is NOT written
-  # and the poll fails closed, so the next poll re-wakes the mail instead of
-  # silently suppressing it (cursor-without-journal suppression).
-  local fakebin homedir_bin out rc=0
+  local fakebin out rc=0
   fakebin=$(fm_fakebin "$TMP_ROOT")
-  homedir_bin="$HOME_DIR/bin"
-  mkdir -p "$homedir_bin"
-  [ -e "$homedir_bin/fm-wake-lib.sh" ] || ln -s "$ROOT/bin/fm-wake-lib.sh" "$homedir_bin/fm-wake-lib.sh"
-
-  cat > "$fakebin/python3" <<'SH'
-#!/usr/bin/env bash
-printf 'uidvalidity\t90009\n'
-printf '78\t2026-09-06T00:00:00Z\tfrom@x\tHello\tok\n'
-SH
-  chmod +x "$fakebin/python3"
+  mail_link_bin "$HOME_DIR"
+  mail_fake_py "$fakebin" 'printf "uidvalidity\t90009\n78\t2026-09-06T00:00:00Z\tfrom@x\tHello\tok\n"'
   printf 'uidvalidity=90009\n' > "$HOME_DIR/state/.mail-seen"
   : > "$HOME_DIR/state/.mail-woken"
   chmod 0400 "$HOME_DIR/state/.mail-woken"
@@ -2119,18 +1901,12 @@ test_poll_retries_transient_fetch_and_surfaces_real_metadata() {
   local fakebin homedir_bin real_py harness retry_home control out rc=0 wakeq
   fakebin=$(fm_fakebin "$TMP_ROOT")
   retry_home="$TMP_ROOT/retry-home"
-  homedir_bin="$retry_home/bin"
-  mkdir -p "$homedir_bin" "$retry_home/state"
-  [ -e "$homedir_bin/fm-wake-lib.sh" ] || ln -s "$ROOT/bin/fm-wake-lib.sh" "$homedir_bin/fm-wake-lib.sh"
-  real_py=$(command -v python3)
+  mail_link_bin "$retry_home"
+  real_py="$FM_TEST_REAL_PYTHON3"
   harness="$TMP_ROOT/retry-poll-harness.py"
   control="$TMP_ROOT/retry-fetch-count"
   printf '0' > "$control"
 
-  # Drive the real poll_list through a stubbed IMAP connection whose header
-  # fetch fails on the first two polls and succeeds on the third, proving a
-  # transient failure surfaces degraded once, does not re-wake while still
-  # failing, then recovers the real From/Subject and leaves the retry set.
   cat > "$harness" <<'PYEOF'
 import imaplib, importlib.util, os, sys
 
@@ -2165,13 +1941,8 @@ if len(sys.argv) > 2 and sys.argv[2] == 'poll_list':
     sys.exit(mod.cmd_poll_list())
 sys.exit(1)
 PYEOF
-  cat > "$fakebin/python3" <<EOF
-#!/bin/bash
-exec "$real_py" "$harness" "\$@"
-EOF
-  chmod +x "$fakebin/python3"
+  mail_fake_py "$fakebin" 'exec "'"$real_py"'" "'"$harness"'" "$@"'
   printf 'uidvalidity=90009\n' > "$retry_home/state/.mail-seen"
-  : > "$retry_home/state/.wake-queue"
 
   out=$(FM_MAIL_USER=test FM_MAIL_PASS=pass FM_IMAP_HOST=imap.test FM_SMTP_HOST=smtp.test \
     FM_HOME="$retry_home" PATH="$fakebin:$PATH" \
@@ -2179,9 +1950,9 @@ EOF
     "$MAIL" poll 2>&1) || rc=$?
   expect_code 0 "$rc" "first poll of a failing fetch must succeed"
   assert_contains "$out" "woke for 41" "failed fetch still wakes once, never missed"
-  assert_contains "$(cat "$retry_home/state/.wake-queue")" "(no header)" \
+  assert_contains "$(fm_test_wake_lines "$retry_home/state")" "(no header)" \
     "first wake uses the degraded sender placeholder"
-  assert_contains "$(cat "$retry_home/state/.wake-queue")" "unfetchable header" \
+  assert_contains "$(fm_test_wake_lines "$retry_home/state")" "unfetchable header" \
     "first wake uses the degraded subject placeholder"
   assert_contains "$(cat "$retry_home/state/.mail-retry" 2>/dev/null)" "41" \
     "the uid is recorded for retry after the degraded wake"
@@ -2198,7 +1969,7 @@ EOF
   assert_contains "$out" "no new mail" "a still-unfetchable retry poll reports no new mail"
   assert_contains "$(cat "$retry_home/state/.mail-retry" 2>/dev/null)" "41" \
     "the uid stays in the retry set while the fetch keeps failing"
-  wakeq=$(grep -c "check: mail" "$retry_home/state/.wake-queue" 2>/dev/null || true)
+  wakeq=$(fm_test_wake_lines "$retry_home/state" | grep -c "check: mail" || true)
   expect_code 1 "$wakeq" "still-failing retry must not append a second wake"
 
   rc=0
@@ -2211,30 +1982,22 @@ EOF
     fail "recovered fetch poll must succeed: expected exit 0, got $rc"
   fi
   assert_contains "$out" "woke for 41" "recovered fetch wakes with the real metadata"
-  assert_contains "$(cat "$retry_home/state/.wake-queue")" "alice@example.com" \
+  assert_contains "$(fm_test_wake_lines "$retry_home/state")" "alice@example.com" \
     "recovered wake names the real sender"
-  assert_contains "$(cat "$retry_home/state/.wake-queue")" "Hello captain" \
+  assert_contains "$(fm_test_wake_lines "$retry_home/state")" "Hello captain" \
     "recovered wake names the real subject"
   assert_not_contains "$(cat "$retry_home/state/.mail-retry" 2>/dev/null || true)" "41" \
     "the uid leaves the retry set after a successful fetch"
-  wakeq=$(grep -c "check: mail" "$retry_home/state/.wake-queue" 2>/dev/null || true)
+  wakeq=$(fm_test_wake_lines "$retry_home/state" | grep -c "check: mail" || true)
   expect_code 2 "$wakeq" "degraded then recovered metadata are two wakes"
   pass "fm-mail: a transient fetch failure recovers real metadata on a later poll"
 }
 
 test_poll_keeps_journal_when_heal_cannot_record() {
-  local fakebin homedir_bin out rc=0
+  local fakebin out rc=0
   fakebin=$(fm_fakebin "$TMP_ROOT")
-  homedir_bin="$HOME_DIR/bin"
-  mkdir -p "$homedir_bin"
-  [ -e "$homedir_bin/fm-wake-lib.sh" ] || ln -s "$ROOT/bin/fm-wake-lib.sh" "$homedir_bin/fm-wake-lib.sh"
-
-  # No unseen mail; the poll only heals the seeded journal entry.
-  cat > "$fakebin/python3" <<'SH'
-#!/usr/bin/env bash
-printf 'uidvalidity\t90009\n'
-SH
-  chmod +x "$fakebin/python3"
+  mail_link_bin "$HOME_DIR"
+  mail_fake_py "$fakebin" 'printf "uidvalidity\t90009\n"'
   printf 'uidvalidity=90009\n' > "$HOME_DIR/state/.mail-seen"
   printf '%s\t%s\n' '90009' '55' > "$HOME_DIR/state/.mail-woken"
   chmod 0400 "$HOME_DIR/state/.mail-seen"
@@ -2250,25 +2013,13 @@ SH
 }
 
 test_poll_heal_failure_does_not_rewake_unseen_mail() {
-  local fakebin homedir_bin heal_home out rc=0
+  local fakebin heal_home out rc=0
   fakebin=$(fm_fakebin "$TMP_ROOT")
   heal_home="$TMP_ROOT/heal-fail-home"
-  homedir_bin="$heal_home/bin"
-  mkdir -p "$homedir_bin" "$heal_home/state"
-  [ -e "$homedir_bin/fm-wake-lib.sh" ] || ln -s "$ROOT/bin/fm-wake-lib.sh" "$homedir_bin/fm-wake-lib.sh"
-
-  # Journal names uid 55; the cursor cannot be appended to; IMAP still lists
-  # 55 as UNSEEN. The poll must fail closed before the wake loop so the uid
-  # is not surfaced a second time.
-  cat > "$fakebin/python3" <<'SH'
-#!/usr/bin/env bash
-printf 'uidvalidity\t90009\n'
-printf '55\t2026-09-05T00:00:00Z\talice@example.com\tHello\n'
-SH
-  chmod +x "$fakebin/python3"
+  mail_link_bin "$heal_home"
+  mail_fake_py "$fakebin" 'printf "uidvalidity\t90009\n55\t2026-09-05T00:00:00Z\talice@example.com\tHello\n"'
   printf 'uidvalidity=90009\n' > "$heal_home/state/.mail-seen"
   printf '%s\t%s\n' '90009' '55' > "$heal_home/state/.mail-woken"
-  : > "$heal_home/state/.wake-queue"
   chmod 0400 "$heal_home/state/.mail-seen"
 
   out=$(FM_MAIL_USER=test FM_MAIL_PASS=pass FM_IMAP_HOST=imap.test FM_SMTP_HOST=smtp.test \
@@ -2278,7 +2029,7 @@ SH
   assert_not_contains "$out" "woke for 55" "heal failure must not re-wake a journaled uid"
   assert_contains "$(cat "$heal_home/state/.mail-woken" 2>/dev/null)" "55" "journal evidence is kept"
   local wakeq
-  wakeq=$(grep -c "check: mail 55" "$heal_home/state/.wake-queue" 2>/dev/null || true)
+  wakeq=$(fm_test_wake_lines "$heal_home/state" | grep -c "check: mail 55" || true)
   expect_code 0 "$wakeq" "heal failure must not append a second wake"
   chmod 0600 "$heal_home/state/.mail-seen"
   pass "fm-mail: heal failure with unseen mail fails the poll instead of re-waking"
@@ -2434,41 +2185,28 @@ test_invalid_port_fails_cleanly() {
 }
 
 test_poll_caps_wakes_per_run() {
-  local fakebin homedir_bin
+  local fakebin cap_home
   fakebin=$(fm_fakebin "$TMP_ROOT")
-  homedir_bin="$HOME_DIR/bin"
-  mkdir -p "$homedir_bin"
-  [ -e "$homedir_bin/fm-wake-lib.sh" ] || ln -s "$ROOT/bin/fm-wake-lib.sh" "$homedir_bin/fm-wake-lib.sh"
-
-  # Three unseen messages with a per-poll cap of two: exactly two wakes this
-  # poll, and the third stays unseen so the next poll surfaces it.
-  cat > "$fakebin/python3" <<'SH'
-#!/usr/bin/env bash
-printf 'uidvalidity\t90009\n'
-printf '71\t2026-09-05T00:00:00Z\talice@example.com\tA\n'
-printf '72\t2026-09-05T00:00:00Z\talice@example.com\tB\n'
-printf '73\t2026-09-05T00:00:00Z\talice@example.com\tC\n'
-SH
-  chmod +x "$fakebin/python3"
-  printf 'uidvalidity=90009\n' > "$HOME_DIR/state/.mail-seen"
-  : > "$HOME_DIR/state/.wake-queue"
+  cap_home="$TMP_ROOT/cap-wakes-home"
+  mail_link_bin "$cap_home"
+  mail_fake_py "$fakebin" 'printf "uidvalidity\t90009\n71\t2026-09-05T00:00:00Z\talice@example.com\tA\n72\t2026-09-05T00:00:00Z\talice@example.com\tB\n73\t2026-09-05T00:00:00Z\talice@example.com\tC\n"'
+  printf 'uidvalidity=90009\n' > "$cap_home/state/.mail-seen"
 
   local out rc=0 wakeq
   out=$(FM_MAIL_USER=test FM_MAIL_PASS=pass FM_IMAP_HOST=imap.test FM_SMTP_HOST=smtp.test \
-    FM_HOME="$HOME_DIR" PATH="$fakebin:$PATH" FM_MAIL_POLL_MAX_WAKES=2 \
+    FM_HOME="$cap_home" PATH="$fakebin:$PATH" FM_MAIL_POLL_MAX_WAKES=2 \
     "$MAIL" poll 2>&1) || rc=$?
   expect_code 0 "$rc" "capped poll must succeed"
   assert_contains "$out" "woke for 71" "first message wakes within the cap"
   assert_contains "$out" "woke for 72" "second message wakes within the cap"
   assert_not_contains "$out" "woke for 73" "third message must not wake in a capped poll"
   assert_contains "$out" "per-poll wake cap" "poll reports the cap"
-  wakeq=$(grep -c "check: mail" "$HOME_DIR/state/.wake-queue" 2>/dev/null || true)
+  wakeq=$(fm_test_wake_lines "$cap_home/state" | grep -c "check: mail" || true)
   expect_code 2 "$wakeq" "the durable wake queue holds exactly the capped wakes"
 
-  # The third message is still unseen: the next poll surfaces it.
   rc=0
   out=$(FM_MAIL_USER=test FM_MAIL_PASS=pass FM_IMAP_HOST=imap.test FM_SMTP_HOST=smtp.test \
-    FM_HOME="$HOME_DIR" PATH="$fakebin:$PATH" FM_MAIL_POLL_MAX_WAKES=2 \
+    FM_HOME="$cap_home" PATH="$fakebin:$PATH" FM_MAIL_POLL_MAX_WAKES=2 \
     "$MAIL" poll 2>&1) || rc=$?
   expect_code 0 "$rc" "follow-up poll must succeed"
   assert_contains "$out" "woke for 73" "deferred message wakes on the next poll"
@@ -2476,17 +2214,13 @@ SH
 }
 
 test_poll_sanitizes_header_fields() {
-  local fakebin homedir_bin real_py harness
+  local fakebin san_home real_py harness
   fakebin=$(fm_fakebin "$TMP_ROOT")
-  homedir_bin="$HOME_DIR/bin"
-  mkdir -p "$homedir_bin"
-  [ -e "$homedir_bin/fm-wake-lib.sh" ] || ln -s "$ROOT/bin/fm-wake-lib.sh" "$homedir_bin/fm-wake-lib.sh"
-  real_py=$(command -v python3)
+  san_home="$TMP_ROOT/san-home"
+  mail_link_bin "$san_home"
+  real_py="$FM_TEST_REAL_PYTHON3"
   harness="$TMP_ROOT/sanitize-poll-harness.py"
 
-  # Drive the real poll_list/clean path through a stubbed IMAP connection so a
-  # tab in Subject and an RFC-2047-encoded newline cannot split the TSV or
-  # inject a forged uid for the bash wake loop.
   cat > "$harness" <<'PYEOF'
 import imaplib, importlib.util, sys
 
@@ -2504,8 +2238,6 @@ class FakeConn:
         if cmd == 'fetch':
             if args[0] == b'60':
                 return ('OK', [(b'', b'Subject: Tab\there\r\nFrom: alice@example.com\r\nDate: 5 Sep 2026 00:00:00 +0000\r\n\r\n')])
-            # RFC-2047 payload of "Line\n99\tfake" so decode keeps the newline
-            # and tab; clean() must collapse them or bash would wake forged uid 99.
             raw = b'Subject: =?utf-8?b?TGluZQo5OQlmYWtl?=\r\nFrom: alice@example.com\r\nDate: 5 Sep 2026 00:00:00 +0000\r\n\r\n'
             return ('OK', [(b'', raw)])
         return ('NO', None)
@@ -2520,63 +2252,44 @@ if len(sys.argv) > 2 and sys.argv[2] == 'poll_list':
     sys.exit(mod.cmd_poll_list())
 sys.exit(1)
 PYEOF
-  cat > "$fakebin/python3" <<EOF
-#!/bin/bash
-exec "$real_py" "$harness" "\$@"
-EOF
-  chmod +x "$fakebin/python3"
-  printf 'uidvalidity=90009\n' > "$HOME_DIR/state/.mail-seen"
-  : > "$HOME_DIR/state/.wake-queue"
+  mail_fake_py "$fakebin" 'exec "'"$real_py"'" "'"$harness"'" "$@"'
+  printf 'uidvalidity=90009\n' > "$san_home/state/.mail-seen"
 
   local out rc=0 wakeq
   out=$(FM_MAIL_USER=test FM_MAIL_PASS=pass FM_IMAP_HOST=imap.test FM_SMTP_HOST=smtp.test \
-    FM_HOME="$HOME_DIR" PATH="$fakebin:$PATH" \
+    FM_HOME="$san_home" PATH="$fakebin:$PATH" \
     "$MAIL" poll 2>&1) || rc=$?
   expect_code 0 "$rc" "sanitizing poll must succeed"
   assert_contains "$out" "woke for 60" "tab-bearing subject still wakes once"
   assert_contains "$out" "woke for 61" "newline-bearing subject still wakes once"
   assert_not_contains "$out" "woke for 99" "a newline in Subject must not inject a forged uid"
   assert_not_contains "$out" "woke for fake" "a tab in Subject must not inject a forged uid"
-  wakeq=$(grep -c "check: mail" "$HOME_DIR/state/.wake-queue" 2>/dev/null || true)
+  wakeq=$(fm_test_wake_lines "$san_home/state" | grep -c "check: mail" || true)
   expect_code 2 "$wakeq" "exactly the two real uids wake"
-  assert_contains "$(cat "$HOME_DIR/state/.wake-queue")" "mail:90009/60" "wake key is the real uid 60"
-  assert_contains "$(cat "$HOME_DIR/state/.wake-queue")" "mail:90009/61" "wake key is the real uid 61"
+  assert_contains "$(fm_test_wake_lines "$san_home/state")" "mail:90009/60" "wake key is the real uid 60"
+  assert_contains "$(fm_test_wake_lines "$san_home/state")" "mail:90009/61" "wake key is the real uid 61"
   pass "fm-mail: poll sanitizes tabs and newlines in header fields"
 }
 
 test_poll_bounded_fetch_progresses_large_backlog() {
-  local fakebin homedir_bin
+  local fakebin b_home
   fakebin=$(fm_fakebin "$TMP_ROOT")
-  homedir_bin="$HOME_DIR/bin"
-  mkdir -p "$homedir_bin"
-  [ -e "$homedir_bin/fm-wake-lib.sh" ] || ln -s "$ROOT/bin/fm-wake-lib.sh" "$homedir_bin/fm-wake-lib.sh"
-
-  # Fake python3 emulating the bounded poll_list: read FM_MAIL_CURSOR, return
-  # only uids not already recorded in the cursor, capped at the poll cap. Five
-  # unseen messages with a cap of two must progress two per poll and finish
-  # cleanly, never stalling on the already-surfaced head of a large backlog.
-  cat > "$fakebin/python3" <<'SH'
-#!/usr/bin/env bash
-cursor="$FM_MAIL_CURSOR"
-cap="${FM_MAIL_POLL_MAX_WAKES:-20}"
-seen=""
-[ -f "$cursor" ] && seen="$(grep -v '^uidvalidity=' "$cursor" 2>/dev/null || true)"
-printf 'uidvalidity\t90009\n'
-count=0
+  b_home="$TMP_ROOT/bounded-home"
+  mail_link_bin "$b_home"
+  mail_fake_py "$fakebin" 'cursor="$FM_MAIL_CURSOR"; cap="${FM_MAIL_POLL_MAX_WAKES:-20}"; seen=""
+[ -f "$cursor" ] && seen="$(grep -v "^uidvalidity=" "$cursor" 2>/dev/null || true)"
+printf "uidvalidity\t90009\n"; count=0
 for u in 91 92 93 94 95; do
-  if printf '%s\n' "$seen" | grep -Fqx "$u"; then continue; fi
+  printf "%s\n" "$seen" | grep -Fqx "$u" && continue
   [ "$count" -ge "$cap" ] && break
-  printf '%s\t2026-09-05T00:00:00Z\talice@example.com\tM\n' "$u"
+  printf "%s\t2026-09-05T00:00:00Z\talice@example.com\tM\n" "$u"
   count=$((count + 1))
-done
-SH
-  chmod +x "$fakebin/python3"
-  printf 'uidvalidity=90009\n' > "$HOME_DIR/state/.mail-seen"
-  : > "$HOME_DIR/state/.wake-queue"
+done'
+  printf 'uidvalidity=90009\n' > "$b_home/state/.mail-seen"
 
   local out rc=0
   out=$(FM_MAIL_USER=test FM_MAIL_PASS=pass FM_IMAP_HOST=imap.test FM_SMTP_HOST=smtp.test \
-    FM_HOME="$HOME_DIR" PATH="$fakebin:$PATH" FM_MAIL_POLL_MAX_WAKES=2 \
+    FM_HOME="$b_home" PATH="$fakebin:$PATH" FM_MAIL_POLL_MAX_WAKES=2 \
     "$MAIL" poll 2>&1) || rc=$?
   expect_code 0 "$rc" "first bounded poll must succeed"
   assert_contains "$out" "woke for 91" "first batch surfaces 91"
@@ -2584,7 +2297,7 @@ SH
 
   rc=0
   out=$(FM_MAIL_USER=test FM_MAIL_PASS=pass FM_IMAP_HOST=imap.test FM_SMTP_HOST=smtp.test \
-    FM_HOME="$HOME_DIR" PATH="$fakebin:$PATH" FM_MAIL_POLL_MAX_WAKES=2 \
+    FM_HOME="$b_home" PATH="$fakebin:$PATH" FM_MAIL_POLL_MAX_WAKES=2 \
     "$MAIL" poll 2>&1) || rc=$?
   expect_code 0 "$rc" "second bounded poll must succeed"
   assert_contains "$out" "woke for 93" "second batch surfaces 93"
@@ -2592,7 +2305,7 @@ SH
 
   rc=0
   out=$(FM_MAIL_USER=test FM_MAIL_PASS=pass FM_IMAP_HOST=imap.test FM_SMTP_HOST=smtp.test \
-    FM_HOME="$HOME_DIR" PATH="$fakebin:$PATH" FM_MAIL_POLL_MAX_WAKES=2 \
+    FM_HOME="$b_home" PATH="$fakebin:$PATH" FM_MAIL_POLL_MAX_WAKES=2 \
     "$MAIL" poll 2>&1) || rc=$?
   expect_code 0 "$rc" "third bounded poll must succeed"
   assert_contains "$out" "woke for 95" "tail batch surfaces 95"

@@ -141,7 +141,13 @@ record_write() {
 }
 
 mail_rows_undrained() {
-  [ -s "$STATE/.wake-queue" ] && grep -q $'\tcheck\tmail:' "$STATE/.wake-queue"
+  local queued=
+  if [ -e "$STATE/supervision.sqlite" ] || [ -s "$STATE/.wake-queue" ]; then
+    queued=$(python3 "$SCRIPT_DIR/fm_supervision_store.py" wake queued-keys --readonly --state "$STATE" check 2>/dev/null) || return 1
+    printf '%s\n' "$queued" | grep -q '^mail:'
+    return $?
+  fi
+  return 1
 }
 
 # True when this poll has publication evidence, so a repeated diagnostic is

@@ -92,7 +92,7 @@ mtime_ns() {  # <file>
 }
 
 wake_rows() {  # <state>
-  if [ -f "$1/.wake-queue" ]; then grep -c 'github-accounting-start-failed' "$1/.wake-queue"; else printf 0; fi
+  fm_test_wake_count_grep "$1" 'github-accounting-start-failed'
 }
 
 test_cycle_starts_absent_owner_leaves_running_one_and_recovers_a_crash() {
@@ -109,8 +109,8 @@ test_cycle_starts_absent_owner_leaves_running_one_and_recovers_a_crash() {
     || { stop_owned_watcher "$pid"; owner "$dir" stop >/dev/null; fail "the watcher stopped polling"; }
   [ "$(owner_field "$dir" run_id)" = "$first" ] \
     || { stop_owned_watcher "$pid"; owner "$dir" stop >/dev/null; fail "a running owner must be left alone"; }
-  [ ! -s "$state/.wake-queue" ] \
-    || { stop_owned_watcher "$pid"; owner "$dir" stop >/dev/null; fail "a healthy owner must not wake firstmate: $(cat "$state/.wake-queue")"; }
+  [ "$(fm_test_wake_count "$state")" = 0 ] \
+    || { stop_owned_watcher "$pid"; owner "$dir" stop >/dev/null; fail "a healthy owner must not wake firstmate: $(fm_test_wake_lines "$state")"; }
   kill -9 "$owner_pid"
   fm_test_wait_until --while-alive "$pid" --cycles 5 "$(watch_polls_file "$state" "$pid")" -- owner_runs "$dir" "$first" \
     || { stop_owned_watcher "$pid"; owner "$dir" stop >/dev/null; fail "a crashed owner did not recover at the next cycle"; }
@@ -176,7 +176,7 @@ test_busy_start_retries_next_cycle_with_no_wake_and_no_marker_change() {
   pid=$!
   fm_test_wait_until --while-alive "$pid" --cycles 8 "$(watch_polls_file "$state" "$pid")" -- owner_called_at_least "$state" 3 \
     || { stop_owned_watcher "$pid"; fail "a busy start must be retried at the next cycles: $(cat "$dir/watch.out")"; }
-  [ ! -s "$state/.wake-queue" ] || { stop_owned_watcher "$pid"; fail "a busy start must not wake firstmate: $(cat "$state/.wake-queue")"; }
+  [ "$(fm_test_wake_count "$state")" = 0 ] || { stop_owned_watcher "$pid"; fail "a busy start must not wake firstmate: $(fm_test_wake_lines "$state")"; }
   [ ! -e "$marker" ] || { stop_owned_watcher "$pid"; fail "a busy start must not start a hold"; }
 
   touch -t 200001010000 "$marker"
@@ -186,7 +186,7 @@ test_busy_start_retries_next_cycle_with_no_wake_and_no_marker_change() {
     || { stop_owned_watcher "$pid"; fail "a busy retry must not end at an old marker"; }
   [ "$(mtime_ns "$marker")" = "$before" ] \
     || { stop_owned_watcher "$pid"; fail "a busy start must leave an existing marker unchanged"; }
-  [ ! -s "$state/.wake-queue" ] || { stop_owned_watcher "$pid"; fail "a busy retry must not wake firstmate"; }
+  [ "$(fm_test_wake_count "$state")" = 0 ] || { stop_owned_watcher "$pid"; fail "a busy retry must not wake firstmate"; }
   stop_owned_watcher "$pid"
   pass "a busy start retries at the next cycle with no wake, no hold, and no marker change"
 }
@@ -214,8 +214,8 @@ time.sleep(300)' "$state/github-accounting/owner.lock" "$dir/holding" &
     || { kill "$holder"; stop_owned_watcher "$pid"; owner "$dir" stop >/dev/null; fail "no owner may start behind a held lock"; }
   [ ! -e "$state/.github-accounting-start-failed" ] \
     || { kill "$holder"; stop_owned_watcher "$pid"; fail "a held lock must not start a hold"; }
-  [ ! -s "$state/.wake-queue" ] \
-    || { kill "$holder"; stop_owned_watcher "$pid"; fail "a held lock must not wake firstmate: $(cat "$state/.wake-queue")"; }
+  [ "$(fm_test_wake_count "$state")" = 0 ] \
+    || { kill "$holder"; stop_owned_watcher "$pid"; fail "a held lock must not wake firstmate: $(fm_test_wake_lines "$state")"; }
   kill "$holder"
   fm_test_wait_until --while-alive "$pid" --cycles 5 "$(watch_polls_file "$state" "$pid")" -- owner_runs "$dir" "$first" \
     || { stop_owned_watcher "$pid"; fail "the next cycle must start the owner once the lock is free"; }

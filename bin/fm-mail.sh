@@ -311,17 +311,7 @@ mail_rollback_wake_locked() {
   fi
   # Queue row: remove it (required) so nothing ackable survives without a
   # durable record.
-  tmp=$(mktemp "$FM_WAKE_QUEUE.rollback.XXXXXX") || return 1
-  if ! awk -F '\t' -v key="$clean_key" '
-    NF >= 5 && $3 == "check" && $4 == key { next }
-    { print }
-  ' "$FM_WAKE_QUEUE" > "$tmp"; then
-    rm -f -- "$tmp"
-    return 1
-  fi
-  chmod 0600 "$tmp" 2>/dev/null || true
-  if ! mv -f -- "$tmp" "$FM_WAKE_QUEUE"; then
-    rm -f -- "$tmp"
+  if ! _fm_wake_store wake remove-key --state "${STATE:-$STATE_DIR}" check "$clean_key" >/dev/null 2>&1; then
     return 1
   fi
   # Cursor record: best-effort; a surviving cursor line only means already

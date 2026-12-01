@@ -625,13 +625,14 @@ test_teardown_retires_task_watcher_markers_and_orphan_journal() {
   FM_FAKE_HERDR_LOG="$log" FM_FAKE_HERDR_CLOSED="$closed" FM_FAKE_HERDR_RESTORED="$restored" \
     run_teardown "$case_dir" --force --drop-file "$(fm_test_drop_file)" > "$case_dir/stdout" 2> "$case_dir/stderr" \
     || fail "retire-watcher-markers: teardown failed: $(cat "$case_dir/stderr")"
-  for marker in .seen-task-x1_status .seen-task-x1_turn-ended .hb-surfaced-task-x1 task-x1.herdr-presentation; do
+  for marker in .seen-task-x1_turn-ended task-x1.herdr-presentation; do
     assert_absent "$case_dir/state/$marker" "teardown left the torn-down task's $marker behind"
   done
-  for marker in .seen-task-y2_status .seen-task-y2_turn-ended .hb-surfaced-task-y2 task-y2.herdr-presentation \
-    .seen-task-x1_extra_status .seen-task-x1_extra_turn-ended .hb-surfaced-task-x1_extra; do
+  for marker in .seen-task-y2_turn-ended task-y2.herdr-presentation .seen-task-x1_extra_turn-ended; do
     assert_present "$case_dir/state/$marker" "teardown removed another task's $marker"
   done
+  "$FM_TEST_REAL_PYTHON3" -c 'import sqlite3,sys; ids={r[0] for r in sqlite3.connect(sys.argv[1]+"/supervision.sqlite").execute("SELECT task_id FROM status_cursors")}; assert "task-x1" not in ids and {"task-y2","task-x1_extra"} <= ids, ids' "$case_dir/state" \
+    || fail "teardown mis-retired SQLite status_cursors rows"
   pass "teardown retires the task's own watcher markers and orphaned presentation journal, leaving other tasks' markers alone"
 }
 

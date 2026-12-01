@@ -342,11 +342,8 @@ assert_equals "status=unavailable" "$(sed -n 1p "$TMP_ROOT/record")" "the failur
 # A TypeSafe credit or key failure reaches the account-health alert at once, even
 # when the OpenRouter fallback then answered; a later TypeSafe answer recovers it.
 rm -rf "$HOME_DIR/state"
-HEALTH_QUEUE="$HOME_DIR/state/.wake-queue"
 health_wakes() {
-  local n
-  n=$(grep -cF "$(printf '\t%s\t' "$1")" "$HEALTH_QUEUE" 2>/dev/null) || true
-  printf '%s' "${n:-0}"
+  fm_test_wake_count_grep "$HOME_DIR/state" $'\t'"$1"$'\t'
 }
 reset; keys
 out=$(pick FAKE_TYPESAFE=402 FAKE_PICK=gamma)
@@ -363,7 +360,7 @@ assert_equals 0 "$(health_wakes typesafe-health-recovered)" "an OpenRouter answe
 reset; keys
 out=$(pick FAKE_PICK=beta)
 assert_equals 1 "$(health_wakes typesafe-health-recovered)" "a TypeSafe answer raises one recovered note"
-assert_not_contains "$(cat "$HEALTH_QUEUE" "$HOME_DIR/state/.typesafe-health")" "ts-test-key" "the key is in no account-health record"
+assert_not_contains "$(fm_test_wake_lines "$HOME_DIR/state"; cat "$HOME_DIR/state/.typesafe-health" 2>/dev/null)" "ts-test-key" "the key is in no account-health record"
 rm -rf "$HOME_DIR/state"
 pass "a TypeSafe credit or key failure seen by the picker reaches the account-health alert once, and recovery clears it"
 reset; printf 'OPENROUTER_API_KEY=or-test-key\n' > "$HOME_DIR/.env"

@@ -901,7 +901,6 @@ recover_remote() {
   # shellcheck disable=SC2016 # Variables expand in the child shell.
   env STATE="$w/home/state" FM_HOME="$w/home" FM_DATA_OVERRIDE="$w/home/data" \
     FM_ROOT_OVERRIDE="$ROOT" FM_CONFIG_OVERRIDE="$w/home/config" FM_STATE_OVERRIDE="$w/home/state" \
-    FM_WAKE_QUEUE="$w/home/state/.wake-queue" FM_WAKE_QUEUE_LOCK="$w/home/state/.wake-queue.lock" \
     FM_SSH_BIN="$w/fakebin/ssh" FM_FAKE_SSH_LOG="$w/ssh.log" \
     FM_FAKE_REMOTE_ENDPOINT="$w/endpoint" "$@" bash -c '
       . "$0/bin/fm-secondmate-liveness-lib.sh"
@@ -1013,7 +1012,6 @@ test_remote_relaunch_rechecks_probe_admission() {
   # shellcheck disable=SC2016 # Variables expand in the child shell.
   out=$(env STATE="$w/home/state" FM_HOME="$w/home" FM_DATA_OVERRIDE="$w/home/data" \
     FM_ROOT_OVERRIDE="$ROOT" FM_CONFIG_OVERRIDE="$w/home/config" FM_STATE_OVERRIDE="$w/home/state" \
-    FM_WAKE_QUEUE="$w/home/state/.wake-queue" FM_WAKE_QUEUE_LOCK="$w/home/state/.wake-queue.lock" \
     FM_SSH_BIN="$w/fakebin/ssh" FM_FAKE_SSH_LOG="$w/ssh.log" FM_FAKE_REMOTE_ENDPOINT="$w/endpoint" \
     bash -c '
       . "$0/bin/fm-secondmate-liveness-lib.sh"

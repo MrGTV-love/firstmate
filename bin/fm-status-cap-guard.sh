@@ -243,6 +243,7 @@ case "${1:-}" in
   scan)
     fm_status_cap_unalerted "$STATE" | while IFS=$'\t' read -r size ident path; do
       [ -n "$path" ] || continue
+      case "$path" in *supervision.sqlite*) continue ;; esac
       case $'\n'"${FM_STATUS_CAP_SKIP:-}"$'\n' in *$'\n'"$path"$'\n'*) continue ;; esac
       investigate "$size" "$ident" "$path"
     done

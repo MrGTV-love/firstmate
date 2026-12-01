@@ -58,11 +58,18 @@ write_env() {
 # bin to the real wake library and FAKEBIN to a python3 running <cmd> so a poll
 # against this home can surface and durably record a wake.
 enter_mailbox() {
-  local home=$1 generator=$2
+  local home=$1 generator=$2 f
   mkdir -p "$home/bin" "$FAKEBIN"
-  [ -e "$home/bin/fm-wake-lib.sh" ] || ln -s "$ROOT/bin/fm-wake-lib.sh" "$home/bin/fm-wake-lib.sh"
-  [ -e "$home/bin/fm-path-lib.sh" ] || ln -s "$ROOT/bin/fm-path-lib.sh" "$home/bin/fm-path-lib.sh"
-  printf '%s\n' "$generator" > "$FAKEBIN/python3"
+  for f in fm-wake-lib.sh fm-lock-core-lib.sh fm-slot-lock-lib.sh fm-path-lib.sh fm_supervision_store.py; do
+    [ -e "$home/bin/$f" ] || ln -s "$ROOT/bin/$f" "$home/bin/$f"
+  done
+  cat > "$FAKEBIN/python3" <<SH
+#!/usr/bin/env bash
+case "\$*" in
+  *fm_supervision_store.py*) exec "${FM_TEST_REAL_PYTHON3}" "\$@" ;;
+esac
+$generator
+SH
   chmod +x "$FAKEBIN/python3"
 }
 
@@ -75,7 +82,7 @@ mail_check_copy() {
   shift
   mkdir -p "$dir"
   cp "$ROOT/bin/fm-mail-check.sh" "$dir/"
-  for lib in fm-timeout-lib.sh fm-pr-lib.sh fm-file-identity-lib.sh fm-line-cap-lib.sh fm-check-lib.sh; do
+  for lib in fm-timeout-lib.sh fm-pr-lib.sh fm-file-identity-lib.sh fm-line-cap-lib.sh fm-check-lib.sh fm_supervision_store.py; do
     [ -e "$dir/$lib" ] || ln -s "$ROOT/bin/$lib" "$dir/$lib"
   done
   printf '%s\n' '#!/usr/bin/env bash' "$@" > "$dir/fm-mail.sh"
@@ -84,7 +91,7 @@ mail_check_copy() {
 
 # A durable mail wake row, as fm-mail.sh's wake_for appends it.
 # shellcheck disable=SC2016 # The fake poll expands its own home and clock.
-QUEUE_MAIL_ROW='printf "%s\t1\tcheck\tmail:42\tcheck: mail 42\n" "$(date +%s)" >> "$FM_HOME/state/.wake-queue"'
+QUEUE_MAIL_ROW='python3 "'"$ROOT"'/bin/fm_supervision_store.py" wake append --state "$FM_HOME/state" --no-publish-recovery check "mail:42" "check: mail 42" >/dev/null'
 
 test_help_and_usage() {
   local out rc=0
@@ -154,7 +161,7 @@ test_arm_refuses_without_the_mail_plane() {
   home="$TMP_ROOT/plane/home"
   mkdir -p "$tmpbin" "$home/state"
   cp "$ROOT/bin/fm-mail-check.sh" "$tmpbin/"
-  for lib in fm-timeout-lib.sh fm-pr-lib.sh fm-file-identity-lib.sh fm-line-cap-lib.sh fm-check-lib.sh; do
+  for lib in fm-timeout-lib.sh fm-pr-lib.sh fm-file-identity-lib.sh fm-line-cap-lib.sh fm-check-lib.sh fm_supervision_store.py; do
     [ -e "$tmpbin/$lib" ] || ln -s "$ROOT/bin/$lib" "$tmpbin/$lib"
   done
   out=$(FM_HOME="$home" "$tmpbin/fm-mail-check.sh" arm 2>&1) || rc=$?
@@ -178,8 +185,7 @@ printf "42\\t2026-09-05T00:00:00Z\\talice@example.com\\tHello\\n"'
   assert_present "$home/state/.mail-check" "a successful poll records its outcome"
   assert_contains "$(cat "$home/state/.mail-check")" "fm-mail-check-v1" "the record carries its schema"
   assert_contains "$(cat "$home/state/.mail-check")" "reported=new mail: woke for 42" "the record carries the reported new-mail finding"
-  wakeq="$home/state/.wake-queue"
-  assert_contains "$(cat "$wakeq" 2>/dev/null)" "mail from alice@example.com" "the check-run poll still surfaces new mail as a durable wake"
+  assert_contains "$(fm_test_wake_lines "$home/state")" "mail from alice@example.com" "the check-run poll still surfaces new mail as a durable wake"
   assert_contains "$(cat "$home/state/.mail-seen" 2>/dev/null)" "42" "the check-run poll still advances the inbox cursor"
   pass "fm-mail-check: a successful poll that surfaces new mail emits one wake line"
 }
@@ -286,7 +292,7 @@ test_repeated_timeout_still_wakes() {
   out="$home/out2.txt"
   run_check "$home" "$out" "$dir/fm-mail-check.sh"
   assert_contains "$(cat "$out")" "mail: poll failed (rc=124)" "a repeated stop must still print while its mail is queued"
-  : > "$home/state/.wake-queue"
+  fm_test_store "$home/state" wake remove-key check "mail:42" >/dev/null
   mail_check_copy "$dir" 'exit 124'
   out="$home/out3.txt"
   run_check "$home" "$out" "$dir/fm-mail-check.sh"
@@ -389,7 +395,7 @@ test_progressing_poll_survives_fivefold_slowdown() {
   tmpbin="$TMP_ROOT/progress/bin"
   mkdir -p "$tmpbin"
   cp "$CHECK" "$tmpbin/"
-  for lib in fm-timeout-lib.sh fm-pr-lib.sh fm-file-identity-lib.sh fm-line-cap-lib.sh fm-check-lib.sh; do
+  for lib in fm-timeout-lib.sh fm-pr-lib.sh fm-file-identity-lib.sh fm-line-cap-lib.sh fm-check-lib.sh fm_supervision_store.py; do
     ln -s "$ROOT/bin/$lib" "$tmpbin/$lib"
   done
   cat > "$tmpbin/fm-mail.sh" <<'SH'
@@ -420,7 +426,7 @@ test_repeated_failure_that_queued_new_mail_still_wakes() {
   mkdir -p "$tmpbin" "$home/state"
   check_bin="$tmpbin/fm-mail-check.sh"
   cp "$ROOT/bin/fm-mail-check.sh" "$tmpbin/"
-  for lib in fm-timeout-lib.sh fm-pr-lib.sh fm-file-identity-lib.sh fm-line-cap-lib.sh fm-check-lib.sh; do
+  for lib in fm-timeout-lib.sh fm-pr-lib.sh fm-file-identity-lib.sh fm-line-cap-lib.sh fm-check-lib.sh fm_supervision_store.py; do
     [ -e "$tmpbin/$lib" ] || ln -s "$ROOT/bin/$lib" "$tmpbin/$lib"
   done
   printf '%s\n' '#!/usr/bin/env bash' 'echo "fm-mail: woke for 42"' 'echo "fm-mail: connection refused" >&2' 'exit 1' > "$tmpbin/fm-mail.sh"
@@ -447,7 +453,7 @@ test_large_poll_output_is_drained() {
   tmpbin="$TMP_ROOT/large-poll/bin"
   mkdir -p "$tmpbin"
   cp "$CHECK" "$tmpbin/"
-  for lib in fm-timeout-lib.sh fm-pr-lib.sh fm-file-identity-lib.sh fm-line-cap-lib.sh fm-check-lib.sh; do
+  for lib in fm-timeout-lib.sh fm-pr-lib.sh fm-file-identity-lib.sh fm-line-cap-lib.sh fm-check-lib.sh fm_supervision_store.py; do
     ln -s "$ROOT/bin/$lib" "$tmpbin/$lib"
   done
   cat > "$tmpbin/fm-mail.sh" <<'SH'
@@ -528,14 +534,13 @@ printf "77\\t2026-09-05T00:00:00Z\\tfrom@x\\tHello\\tretry\\n"'
   run_check "$home" "$out" "$CHECK"
   assert_contains "$(cat "$out")" "mail: could not clear retry for recovered 77 after publish" "the first status-4 poll reports the failure"
   assert_not_contains "$(cat "$out")" "woke for 77" "status 4 does not print woke-for"
-  wakeq="$home/state/.wake-queue"
-  assert_contains "$(cat "$wakeq" 2>/dev/null)" "check: mail 77" "status 4 leaves the recovery wake queued"
+  assert_contains "$(fm_test_wake_lines "$home/state")" "check: mail 77" "status 4 leaves the recovery wake queued"
 
   out="$home/out2.txt"
   run_check "$home" "$out" "$CHECK"
   assert_contains "$(cat "$out")" "mail: could not clear retry for recovered 77 after publish" "a repeated status-4 poll still prints so the queued mail is not stranded"
   [ "$(wc -l < "$out" | tr -d '[:space:]')" = 1 ] || fail "the repeat report is exactly one line: $(cat "$out")"
-  assert_contains "$(cat "$wakeq" 2>/dev/null)" "check: mail 77" "the queued recovery wake is still present"
+  assert_contains "$(fm_test_wake_lines "$home/state")" "check: mail 77" "the queued recovery wake is still present"
   chmod 0600 "$home/state/.mail-retry"
   pass "fm-mail-check: a repeated status-4 fail-closed poll still wakes"
 }
@@ -549,12 +554,12 @@ test_repeated_status2_stays_queued_still_wakes() {
   mkdir -p "$tmpbin" "$home/state"
   check_bin="$tmpbin/fm-mail-check.sh"
   cp "$ROOT/bin/fm-mail-check.sh" "$tmpbin/"
-  for lib in fm-timeout-lib.sh fm-pr-lib.sh fm-file-identity-lib.sh fm-line-cap-lib.sh fm-check-lib.sh; do
+  for lib in fm-timeout-lib.sh fm-pr-lib.sh fm-file-identity-lib.sh fm-line-cap-lib.sh fm-check-lib.sh fm_supervision_store.py; do
     [ -e "$tmpbin/$lib" ] || ln -s "$ROOT/bin/$lib" "$tmpbin/$lib"
   done
   cat > "$tmpbin/fm-mail.sh" <<EOF
 #!/usr/bin/env bash
-printf '1\t1\tcheck\tmail:9\tcheck: mail 9 - stays queued\\n' >> "\$FM_HOME/state/.wake-queue"
+python3 "$ROOT/bin/fm_supervision_store.py" wake append --state "\$FM_HOME/state" --no-publish-recovery check "mail:9" "check: mail 9 - stays queued" >/dev/null
 echo "fm-mail: wake for 9 could not be rolled back or durably recorded; the wake stays queued and the next poll heals it - a possible duplicate, never a lost mail" >&2
 exit 1
 EOF
@@ -602,7 +607,7 @@ test_missing_mail_plane_is_reported() {
   mkdir -p "$tmpbin" "$home/state"
   check_bin="$tmpbin/fm-mail-check.sh"
   cp "$ROOT/bin/fm-mail-check.sh" "$tmpbin/"
-  for lib in fm-timeout-lib.sh fm-pr-lib.sh fm-file-identity-lib.sh fm-line-cap-lib.sh fm-check-lib.sh; do
+  for lib in fm-timeout-lib.sh fm-pr-lib.sh fm-file-identity-lib.sh fm-line-cap-lib.sh fm-check-lib.sh fm_supervision_store.py; do
     [ -e "$tmpbin/$lib" ] || ln -s "$ROOT/bin/$lib" "$tmpbin/$lib"
   done
   out="$home/out.txt"

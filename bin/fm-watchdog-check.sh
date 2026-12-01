@@ -114,7 +114,6 @@ ALARM_AFTER=$(positive_int "${FM_WATCHDOG_ALARM_AFTER:-}" 2)
 ALARM_INTERVAL=$(positive_int "${FM_WATCHDOG_ALARM_INTERVAL_SECS:-}" 3600)
 STEP_BOUND=$(positive_int "${FM_WATCHDOG_STEP_SECS:-}" 60)
 LOG="$STATE/.watchdog.log"
-EPISODE="$STATE/.watchdog-episode"
 LOCKDIR="$STATE/.watchdog.lock"
 WATCH="$SCRIPT_DIR/fm-watch.sh"
 ARM="$SCRIPT_DIR/fm-watch-arm.sh"
@@ -142,7 +141,7 @@ log() {
 }
 
 if [ -z "${FM_SUPERVISION_MODEL:-}" ]; then
-  if [ -e "$STATE/.claude-autoarm-epoch" ]; then
+  if fm_autoarm_ledger_read "$STATE"; then
     FM_SUPERVISION_MODEL=autoarm
   else
     FM_SUPERVISION_MODEL=persistent
@@ -201,17 +200,24 @@ watchdog_verdict() {
   return 0
 }
 
-# Episode record: line 1 "attempts=<n> last_attempt=<epoch> last_alarm=<epoch>".
+# Episode record: stored in supervision KV (watchdog_episode), format "attempts=<n> last_attempt=<epoch> last_alarm=<epoch>".
 EP_ATTEMPTS=0
 EP_LAST_ATTEMPT=0
 EP_LAST_ALARM=0
+episode_present() {
+  [ -n "$(_fm_wake_store timers kv-get --readonly --state "$STATE" watchdog_episode 2>/dev/null || true)" ]
+}
+episode_clear() {
+  if episode_present; then
+    _fm_wake_store timers kv-del --state "$STATE" watchdog_episode >/dev/null 2>&1 || true
+  fi
+}
 episode_read() {
   local line tok
   EP_ATTEMPTS=0
   EP_LAST_ATTEMPT=0
   EP_LAST_ALARM=0
-  [ -f "$EPISODE" ] || return 0
-  IFS= read -r line < "$EPISODE" 2>/dev/null || return 0
+  line=$(_fm_wake_store timers kv-get --readonly --state "$STATE" watchdog_episode 2>/dev/null) || return 0
   for tok in $line; do
     case "$tok" in
       attempts=*) EP_ATTEMPTS=$(positive_int "${tok#*=}" 0) ;;
@@ -221,9 +227,8 @@ episode_read() {
   done
 }
 episode_write() {
-  printf 'attempts=%s last_attempt=%s last_alarm=%s\n' "$EP_ATTEMPTS" "$EP_LAST_ATTEMPT" "$EP_LAST_ALARM" \
-    > "$EPISODE.tmp.$$" 2>/dev/null && mv -f "$EPISODE.tmp.$$" "$EPISODE" 2>/dev/null
-  rm -f "$EPISODE.tmp.$$" 2>/dev/null
+  _fm_wake_store timers kv-set --state "$STATE" watchdog_episode \
+    "attempts=$EP_ATTEMPTS last_attempt=$EP_LAST_ATTEMPT last_alarm=$EP_LAST_ALARM" >/dev/null 2>&1 || true
   return 0
 }
 
@@ -314,9 +319,9 @@ watchdog_main() {
   first=$WATCHDOG_VERDICT
   case "$first" in
     healthy|idle)
-      if [ -e "$EPISODE" ]; then
+      if episode_present; then
         log "verdict $first; episode cleared"
-        rm -f "$EPISODE" 2>/dev/null
+        episode_clear
       fi
       echo "watchdog: $first"
       return 0 ;;
@@ -333,7 +338,7 @@ watchdog_main() {
   EP_LAST_ATTEMPT=$now_epoch
   if wait_healthy; then
     log "recovered from $first"
-    rm -f "$EPISODE" 2>/dev/null
+    episode_clear
     echo "watchdog: recovered from $first"
     return 0
   fi

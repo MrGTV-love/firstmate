@@ -211,8 +211,10 @@ watcher_pid() { cat "$1/fm/state/.watch.lock/pid" 2>/dev/null; }
 watcher_live() { local pid; pid=$(watcher_pid "$1") && [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; }
 cycle_exit() { grep -F "watcher_pid=$2	" "$1/fm/state/.watch-cycle-exits.log" 2>/dev/null | tail -n 1; }  # <lab> <watcher-pid>
 taken_over() { case "$(cycle_exit "$1" "$2")" in *$'\treason=taken-over\t'*) ;; *) return 1 ;; esac; }  # <lab> <watcher-pid>
-ledger() { head -n 1 "$1/fm/state/.claude-autoarm-epoch" 2>/dev/null; }
-marker() { cat "$1/fm/state/.watcher-down" 2>/dev/null; }
+ledger() {
+  fm_test_kv_get "$1/fm/state" claude_autoarm_epoch | jq -r '"epoch=\(.epoch // "") owner_pid=\(.owner_pid // "") outcome=\(.outcome // "") updated_at=\(.updated_at // "") session_pid=\(.session_pid // "") recovery_generation=\(.recovery_generation // "")"' 2>/dev/null || true
+}
+marker() { fm_test_recovery_get "$1/fm/state"; }
 captain_prompts() { jq -r 'select(.tag == "captain") | .seq' "$1/fm/state/.host-mirror.jsonl" 2>/dev/null | wc -l | tr -d ' '; }
 # The stand-in listener's claim is active and its runner alive.
 listener_pid() {
@@ -228,7 +230,7 @@ diagnose() {  # <lab>
   printf -- '--- host log\n%s\n--- cycle exits\n%s\n--- queue\n%s\n--- ledger: %s\n--- marker: %s\n--- screen\n%s\n' \
     "$(tail -n 8 "$1/fm/state/.supervision-host.log" 2>/dev/null)" \
     "$(tail -n 4 "$1/fm/state/.watch-cycle-exits.log" 2>/dev/null | cut -f1-8)" \
-    "$(cat "$1/fm/state/.wake-queue" 2>/dev/null)" "$(ledger "$1")" "$(marker "$1")" \
+    "$(fm_test_wake_lines "$1/fm/state")" "$(ledger "$1")" "$(marker "$1")" \
     "$(tmux -L "$SOCKET-$(basename "$1")" capture-pane -p -t primary 2>/dev/null | tail -n 25)"
 }
 
@@ -317,25 +319,23 @@ fire() {  # <lab> <status-file> <key> <text>
 # confirmed its successor's handling handoff, but not yet re-checked the close
 # at its turn's start. Prints when it saw that and the marker it saw.
 decide_at_handoff() { # <lab> <status-file> <line>
-  perl -MTime::HiRes=time,sleep -e '
-    my ($marker, $status, $line, $limit) = @ARGV;
-    my $until = time + $limit;
-    while (time < $until) {
-      if (open my $in, "<", $marker) {
-        my $token = <$in> // "";
-        close $in;
-        chomp $token;
-        if ($token =~ /^(pending|announced):handling:/) {
-          open my $out, ">>", $status or exit 2;
-          print $out "$line\n";
-          close $out;
-          printf "%d %s\n", time, $token;
-          exit 0;
-        }
-      }
-      sleep 0.002;
-    }
-    exit 1' "$1/fm/state/.watcher-down" "$2" "$3" 600
+  "$FM_TEST_REAL_PYTHON3" -c '
+import os, re, sys, time
+bin_dir, state_dir, status_path, line, limit = sys.argv[1:6]
+sys.path.insert(0, bin_dir)
+from fm_supervision_store import SupervisionStore
+store = SupervisionStore(state_dir, readonly=True)
+until = time.time() + float(limit)
+while time.time() < until:
+    tok = (store.recovery_snapshot() or "").strip()
+    if re.match(r"^(pending|announced):handling:", tok):
+        with open(status_path, "a", encoding="utf-8") as fh:
+            fh.write(line + "\n")
+        print(f"{int(time.time())} {tok}")
+        sys.exit(0)
+    time.sleep(0.002)
+sys.exit(1)
+' "$1/fm/bin" "$1/fm/state" "$2" "$3" 600
 }
 
 # Steps 2-5 on the host under test: every hand-off reaches the idle primary.
@@ -455,7 +455,7 @@ run_control() {
   if [ -n "$(rewakes_since "$lab" "$e1")" ] || acked_since "$lab" "$e1"; then
     fail "control: the idle primary WAS woken on $CONTROL_REF, so this scenario cannot catch the dropped hand-back"$'\n'"$(diagnose "$lab")"
   fi
-  evidence "control: after ${CONTROL_QUIET_SECONDS}s no rewake and no primary command; ledger: $(ledger "$lab"); marker: $(marker "$lab"); queued rows: $(wc -l < "$lab/fm/state/.wake-queue" | tr -d ' ')"
+  evidence "control: after ${CONTROL_QUIET_SECONDS}s no rewake and no primary command; ledger: $(ledger "$lab"); marker: $(marker "$lab"); queued rows: $(fm_test_wake_count "$lab/fm/state")"
   stop_lab "$lab"
   pass "attended live control ($CLAUDE_VERSION): on $CONTROL_REF the idle primary is not woken, so the scenario catches the bug"
 }

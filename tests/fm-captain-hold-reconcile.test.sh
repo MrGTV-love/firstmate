@@ -411,7 +411,7 @@ test_verified_close_without_board_request() {
   done
   out=$(run_captain "$home" reconcile list)
   assert_contains "$out" "reconcile-requests: 0" "standalone closure manufactured a board request"
-  out=$(bash -c '. "$1/bin/fm-status-decision-lib.sh"; status_open_decisions "$2"' _ "$ROOT" "$channel")
+  out=$(bash -c '. "$1/bin/fm-classify-lib.sh"; status_open_decisions "$2"' _ "$ROOT" "$channel")
   [ -z "$out" ] || fail "standalone reconciliation left a parent decision open: $out"
   pass "verified recorded-answer and moot closes work without board requests and replay parent publication"
 }
@@ -468,7 +468,7 @@ test_interrupted_close_retries_only_as_an_exact_replay() {
   id=sample-interrupted-replay
   run_captain "$home" hold "$id" --title "Interrupted evidence close" --reason "old choice" >/dev/null \
     || fail "could not hold the interrupted-close fixture"
-  open=$(bash -c '. "$1/bin/fm-status-decision-lib.sh"; status_open_decisions "$2"' _ "$ROOT" "$channel")
+  open=$(bash -c '. "$1/bin/fm-classify-lib.sh"; status_open_decisions "$2"' _ "$ROOT" "$channel")
   assert_contains "$open" "captain-hold-$id-1" "the hold did not publish its parent key"
   printf 'Verified source captured.txt: the choice was already answered.\n' > "$home/answered.txt"
   printf 'Verified premise: the choice no longer applies.\n' > "$home/moot.txt"
@@ -506,7 +506,7 @@ SH
   assert_contains "$show" "state: done" "the exact retry left the task open"
   [ "$(printf '%s\n' "$show" | grep -o 'Resolution mode: reconciled' | wc -l | tr -d ' ')" -eq 1 ] \
     || fail "the interrupted close stacked a second resolution"
-  open=$(bash -c '. "$1/bin/fm-status-decision-lib.sh"; status_open_decisions "$2"' _ "$ROOT" "$channel")
+  open=$(bash -c '. "$1/bin/fm-classify-lib.sh"; status_open_decisions "$2"' _ "$ROOT" "$channel")
   [ -z "$open" ] || fail "the exact retry left the original parent key open: $open"
   assert_contains "$(cat "$channel")" "resolved [key=captain-hold-$id-1]" \
     "the exact retry did not resolve the hold's original key"
@@ -543,7 +543,7 @@ matrix_expectation() {  # <task-state> <digest> <opening> -> "accept <key-occurr
 }
 
 matrix_open_keys() {  # <channel> <task-id>
-  bash -c '. "$1/bin/fm-status-decision-lib.sh"; status_open_decisions "$2"' _ "$ROOT" "$1" \
+  bash -c '. "$1/bin/fm-classify-lib.sh"; status_open_decisions "$2"' _ "$ROOT" "$1" \
     | awk -F'\t' -v p="captain-hold-$2-" 'index($1, p) == 1 { print $1 }' | sort
 }
 
@@ -864,7 +864,7 @@ test_standalone_closes_follow_the_supervision_role_partition() {
     --verified-outcome answered --evidence-file "$home/evidence.txt" 2>&1) \
     || fail "the relocated branch could not close the operational key on evidence: $out"
   assert_contains "$out" "main is parked" "the relocated key close did not announce itself"
-  open=$(bash -c '. "$1/bin/fm-status-decision-lib.sh"; status_open_decisions "$2"' _ "$ROOT" "$home/state/lane.status")
+  open=$(bash -c '. "$1/bin/fm-classify-lib.sh"; status_open_decisions "$2"' _ "$ROOT" "$home/state/lane.status")
   assert_not_contains "$open" "call-a" "the relocated key close left the key open"
   assert_contains "$open" "call-b" "the relocated key close closed an unrelated key"
 
@@ -888,7 +888,7 @@ test_standalone_closes_follow_the_supervision_role_partition() {
   FM_SUPERVISION_ACTOR=main run_captain "$home" reconcile close-key lane --key call-b \
     --verified-outcome answered --evidence-file "$home/evidence.txt" >/dev/null \
     || fail "main could not close the operational key on evidence"
-  open=$(bash -c '. "$1/bin/fm-status-decision-lib.sh"; status_open_decisions "$2"' _ "$ROOT" "$home/state/lane.status")
+  open=$(bash -c '. "$1/bin/fm-classify-lib.sh"; status_open_decisions "$2"' _ "$ROOT" "$home/state/lane.status")
   [ -z "$open" ] || fail "main's key close left decisions open: $open"
   pass "standalone evidence closes refuse the attended branch, relocate under the away record, and leave main and the board path unchanged"
 }
@@ -919,7 +919,7 @@ test_close_key_leaves_a_migrated_captain_hold_to_its_owner() {
     || fail "could not close the migrated fixture row"
   run_captain "$home" reconcile close-key lane --key call-a --verified-outcome answered \
     --evidence-file "$home/evidence.txt" >/dev/null || fail "close-key refused a key whose migrated hold is already closed"
-  open=$(bash -c '. "$1/bin/fm-status-decision-lib.sh"; status_open_decisions "$2"' _ "$ROOT" "$home/state/lane.status")
+  open=$(bash -c '. "$1/bin/fm-classify-lib.sh"; status_open_decisions "$2"' _ "$ROOT" "$home/state/lane.status")
   assert_not_contains "$open" "call-a" "the close left the key open once its migrated hold closed"
   pass "close-key leaves a key backed by an open migrated captain hold to its owner"
 }
@@ -949,7 +949,7 @@ test_operational_key_closes_with_durable_evidence_and_replay() {
       fail "different evidence rewrote a closed operational key"
     fi
   done
-  open=$(bash -c '. "$1/bin/fm-status-decision-lib.sh"; status_open_decisions "$2"' _ "$ROOT" "$home/state/lane.status")
+  open=$(bash -c '. "$1/bin/fm-classify-lib.sh"; status_open_decisions "$2"' _ "$ROOT" "$home/state/lane.status")
   assert_contains "$open" "still-live" "closing operational keys lost an unrelated captain call"
   assert_not_contains "$open" "recorded" "answered operational key remained open"
   assert_not_contains "$open" "obsolete" "moot operational key remained open"
@@ -958,7 +958,7 @@ test_operational_key_closes_with_durable_evidence_and_replay() {
     --evidence-file "$home/evidence.txt" >/dev/null 2>&1; then
     fail "old evidence closed a reopened operational key"
   fi
-  open=$(bash -c '. "$1/bin/fm-status-decision-lib.sh"; status_open_decisions "$2"' _ "$ROOT" "$home/state/lane.status")
+  open=$(bash -c '. "$1/bin/fm-classify-lib.sh"; status_open_decisions "$2"' _ "$ROOT" "$home/state/lane.status")
   assert_contains "$open" "recorded" "replay refusal lost the reopened call"
   pass "status-only operational closes preserve evidence, unrelated calls, and reopened-key replay safety"
 }
@@ -1052,12 +1052,12 @@ SH
   assert_contains "$(cat "$home/stale.out")" "earlier or unidentifiable opening" \
     "the stale staged evidence refusal did not name the opening mismatch"
   [ "$(cat "$home/state/lane.status")" = "$before" ] || fail "the refused stale retry mutated the reopened call"
-  open=$(bash -c '. "$1/bin/fm-status-decision-lib.sh"; status_open_decisions "$2"' _ "$ROOT" "$home/state/lane.status")
+  open=$(bash -c '. "$1/bin/fm-classify-lib.sh"; status_open_decisions "$2"' _ "$ROOT" "$home/state/lane.status")
   assert_contains "$open" "stale" "the stale retry closed the reopened call"
   # The same opening still resumes from its staged evidence.
   run_captain "$home" reconcile close-key lane --key plain --verified-outcome moot \
     --evidence-file "$home/evidence.txt" >/dev/null || fail "operational append could not retry from durable evidence"
-  open=$(bash -c '. "$1/bin/fm-status-decision-lib.sh"; status_open_decisions "$2"' _ "$ROOT" "$home/state/lane.status")
+  open=$(bash -c '. "$1/bin/fm-classify-lib.sh"; status_open_decisions "$2"' _ "$ROOT" "$home/state/lane.status")
   assert_not_contains "$open" "plain" "retried operational close stayed open"
   assert_contains "$open" "held-call" "operational close lost a captain-owned call"
   assert_contains "$open" "stale" "the retry of another key closed the reopened call"
@@ -1286,7 +1286,7 @@ SH
   assert_absent "$home/procevent-claims/$sid.claim" \
     "the completed attached board source retained its claim"
 
-  queue=$(cat "$home/state/.wake-queue" 2>/dev/null || true)
+  queue=$(fm_test_wake_lines "$home/state" || true)
   assert_contains "$queue" "check: procevent lavish $sid 1" \
     "the captured board answer produced no wake: $queue"
 

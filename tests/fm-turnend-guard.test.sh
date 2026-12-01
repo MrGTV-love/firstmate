@@ -178,14 +178,13 @@ test_predicate_queue_pending_flag() {
   fm_supervision_needed "$state" 300 && fail "an empty home must not need supervision"
   : > "$state/procevent/lavish-final.source"
   fm_supervision_needed "$state" 300 || fail "the source must need supervision before its final capture"
-  printf '%s\t1\tcheck\tprocevent:lavish-final:1\tcheck: procevent lavish lavish-final 1\n' \
-    "$(date +%s)" > "$state/.wake-queue"
+  fm_test_store "$state" wake append check "procevent:lavish-final:1" "check: procevent lavish lavish-final 1" >/dev/null
   rm "$state/procevent/lavish-final.source"
   fm_supervision_needed "$state" 300 || fail "retiring the last source must not suppress its unread final wake"
   [ "$FM_SUP_SOURCES" -eq 0 ] || fail "the terminal source must actually be absent"
   [ "$FM_SUP_IN_FLIGHT" -eq 0 ] || fail "the pending wake must not depend on a live task"
   [ "$FM_SUP_QUEUE_PENDING" = true ] || fail "the final wake must remain pending"
-  : > "$state/.wake-queue"
+  fm_test_wake_ack_all "$state" >/dev/null
   fm_supervision_needed "$state" 300 && fail "an acknowledged last wake must release supervision need"
   [ "$FM_SUP_QUEUE_PENDING" = false ] || fail "the cleared queue must not remain pending"
   pass "fm_supervision_needed: a final unread wake survives source retirement and releases need after acknowledgement"
@@ -393,28 +392,15 @@ test_liveness_away_daemon_owns_between_watcher_cycles() {
 
 install_guard_scripts() {
   local dir=$1
-  mkdir -p "$dir/bin"
-  cp "$ROOT/bin/fm-turnend-guard.sh" "$dir/bin/fm-turnend-guard.sh"
-  cp "$ROOT/bin/fm-turnend-guard-grok.sh" "$dir/bin/fm-turnend-guard-grok.sh"
-  cp "$ROOT/bin/fm-operational-input.sh" "$dir/bin/fm-operational-input.sh"
-  cp "$ROOT/bin/fm-supervision-instructions.sh" "$dir/bin/fm-supervision-instructions.sh"
-  cp "$ROOT/bin/fm-harness.sh" "$dir/bin/fm-harness.sh"
-  cp "$ROOT/bin/fm-primary-scope-lib.sh" "$dir/bin/fm-primary-scope-lib.sh"
-  cp "$ROOT/bin/fm-supervision-lib.sh" "$dir/bin/fm-supervision-lib.sh"
-  cp "$ROOT/bin/fm-supervision-liveness-lib.sh" "$dir/bin/fm-supervision-liveness-lib.sh"
-  cp "$ROOT/bin/fm-supervision-engine-lib.sh" "$dir/bin/fm-supervision-engine-lib.sh"
-  cp "$ROOT/bin/fm-wake-lib.sh" "$dir/bin/fm-wake-lib.sh"
-  cp "$ROOT/bin/fm-guard-event.sh" "$dir/bin/fm-guard-event.sh"
-  cp "$ROOT/bin/fm-path-lib.sh" "$dir/bin/fm-path-lib.sh"
-  cp "$ROOT/bin/fm-secondmate-parent-lib.sh" "$dir/bin/fm-secondmate-parent-lib.sh"
-  cp "$ROOT/bin/fm-hook-host-lib.sh" "$dir/bin/fm-hook-host-lib.sh"
-  cp "$ROOT/bin/fm-session-lock-lib.sh" "$dir/bin/fm-session-lock-lib.sh"
-  cp "$ROOT/bin/fm-cursor-lib.sh" "$dir/bin/fm-cursor-lib.sh"
-  # Launch probe sibling of fm-cursor-lib.sh; keep it next to the copy so a
-  # fixture that ever verifies an executable does not source a missing file.
-  cp "$ROOT/bin/fm-timeout-lib.sh" "$dir/bin/fm-timeout-lib.sh"
-  cp "$ROOT/bin/fm-dsh-lib.sh" "$dir/bin/fm-dsh-lib.sh"
-  mkdir -p "$dir/docs"
+  mkdir -p "$dir/bin" "$dir/docs"
+  fm_test_copy_wake_runtime "$dir/bin"
+  cp "$ROOT/bin/fm-turnend-guard.sh" "$ROOT/bin/fm-turnend-guard-grok.sh" \
+    "$ROOT/bin/fm-operational-input.sh" "$ROOT/bin/fm-supervision-instructions.sh" \
+    "$ROOT/bin/fm-harness.sh" "$ROOT/bin/fm-primary-scope-lib.sh" \
+    "$ROOT/bin/fm-supervision-lib.sh" "$ROOT/bin/fm-supervision-liveness-lib.sh" \
+    "$ROOT/bin/fm-supervision-engine-lib.sh" "$ROOT/bin/fm-guard-event.sh" \
+    "$ROOT/bin/fm-hook-host-lib.sh" "$ROOT/bin/fm-session-lock-lib.sh" \
+    "$ROOT/bin/fm-cursor-lib.sh" "$ROOT/bin/fm-dsh-lib.sh" "$dir/bin/"
   cp -R "$ROOT/docs/supervision-protocols" "$dir/docs/supervision-protocols"
   chmod +x "$dir/bin/fm-turnend-guard.sh" "$dir/bin/fm-turnend-guard-grok.sh" "$dir/bin/fm-operational-input.sh" "$dir/bin/fm-supervision-instructions.sh" "$dir/bin/fm-harness.sh"
 }
@@ -634,9 +620,9 @@ test_hook_non_claude_health_ignores_claude_budget_contention() {
   }
   record_watcher_lock "$dir" "$pid" "$identity"
   touch "$dir/state/.last-watcher-beat"
-  printf 'session=claude-episode\ncount=3\nepoch=9\n' > "$dir/state/.turnend-claude-blocks"
-  printf 'notice-state\n' > "$dir/state/.claude-autoarm-failure-notified"
-  printf 'alarm-state\n' > "$dir/state/.claude-autoarm-failure-alarmed"
+  fm_test_kv_set "$dir/state" turnend_claude_blocks '{"session":"claude-episode","count":3,"epoch":"9"}' >/dev/null
+  fm_test_kv_set "$dir/state" claude_autoarm_failure_notified notice-state >/dev/null
+  fm_test_kv_set "$dir/state" claude_autoarm_failure_alarmed alarm-state >/dev/null
   sleep 60 &
   holder=$!
   mkdir -p "$dir/state/.turnend-claude-blocks.lock"
@@ -645,11 +631,11 @@ test_hook_non_claude_health_ignores_claude_budget_contention() {
     out=$(printf '%s' "$payload" | FM_HOME="$home" bash "$dir/bin/fm-turnend-guard.sh" 2>&1); status=$?
     expect_code 0 "$status" "$harness healthy path must ignore Claude budget-lock contention"
     [ -z "$out" ] || fail "$harness healthy path produced output: $out"
-    [ "$(cat "$dir/state/.turnend-claude-blocks")" = $'session=claude-episode\ncount=3\nepoch=9' ] \
+    [ "$(fm_test_kv_get "$dir/state" turnend_claude_blocks)" = '{"session":"claude-episode","count":3,"epoch":"9"}' ] \
       || fail "$harness healthy path mutated the Claude block budget"
-    [ "$(cat "$dir/state/.claude-autoarm-failure-notified")" = notice-state ] \
+    [ "$(fm_test_kv_get "$dir/state" claude_autoarm_failure_notified)" = notice-state ] \
       || fail "$harness healthy path mutated the Claude failure notice"
-    [ "$(cat "$dir/state/.claude-autoarm-failure-alarmed")" = alarm-state ] \
+    [ "$(fm_test_kv_get "$dir/state" claude_autoarm_failure_alarmed)" = alarm-state ] \
       || fail "$harness healthy path mutated the Claude attended alarm"
     [ "$(cat "$dir/state/.turnend-claude-blocks.lock/pid")" = "$holder" ] \
       || fail "$harness healthy path replaced the Claude budget-lock owner"
@@ -749,8 +735,7 @@ test_hook_registered_check_only_blocks_with_check_banner() {
 test_hook_queue_only_blocks_with_queue_banner() {
   local dir out status
   dir=$(make_primary_dir "$TMP_ROOT/hook-queue-only")
-  printf '%s\t1\tcheck\tprocevent:lavish-final:1\tcheck: procevent lavish lavish-final 1\n' \
-    "$(date +%s)" > "$dir/state/.wake-queue"
+  fm_test_store "$dir/state" wake append check "procevent:lavish-final:1" "check: procevent lavish lavish-final 1" >/dev/null
   out=$(run_hook "$dir" false); status=$?
   expect_code 2 "$status" "default hook mode must block a queue-only blind turn"
   assert_contains "$out" "●  Unread wake(s) queued, but no live watcher holds this home lock" \
@@ -1206,6 +1191,12 @@ for (const [target, events] of Object.entries(contracts)) {
     `${event} lost the ${target} behavioral contract`);
 }
 const statePath = (home, name) => path.join(home, 'state', name);
+const storePy = path.join(primary, 'bin', 'fm_supervision_store.py');
+const realPy = process.env.FM_TEST_REAL_PYTHON3 || 'python3';
+const storeOut = (home, args) => {
+  const r = spawnSync(realPy, [storePy, ...args, '--state', statePath(home, '')], { encoding: 'utf8' });
+  return r.status === 0 ? r.stdout.trim() : '';
+};
 const rows = (home, name) => fs.existsSync(statePath(home, name))
   ? fs.readFileSync(statePath(home, name), 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse) : [];
 function reset(home, target, ordinary = false) {
@@ -1215,7 +1206,7 @@ function reset(home, target, ordinary = false) {
   if (['fm-host-mirror.sh', 'fm-claude-stop-autoarm.sh', 'fm-claude-hold-release.sh', 'fm-procevent-posttool-check.sh'].includes(target)) {
     fs.writeFileSync(statePath(home, '.lock'), `${owner}\n`);
   }
-  if (target === 'fm-claude-hold-release.sh') fs.writeFileSync(statePath(home, '.main-eligible-rows.held'), '1 1 1\n');
+  if (target === 'fm-claude-hold-release.sh') storeOut(home, ['drain', 'hold-set', '--token', '1 1 1']);
   if (target === 'fm-host-mirror.sh') fs.writeFileSync(path.join(home, 'config', 'supervision-host'), '');
   if (!ordinary && ['fm-turnend-guard.sh', 'fm-claude-stop-autoarm.sh'].includes(target)) {
     fs.writeFileSync(statePath(home, 'task1.meta'), '');
@@ -1234,7 +1225,7 @@ function snapshot(home) {
       .flatMap(entry => {
         const name = path.join(prefix, entry.name);
         const filename = path.join(directory, entry.name);
-        return entry.isDirectory() ? entries(filename, name) : [[name, fs.readFileSync(filename, 'utf8')]];
+        return entry.isDirectory() ? entries(filename, name) : [[name, fs.readFileSync(filename, 'base64')]];
       });
   }
   return entries(path.join(home, 'state'));
@@ -1338,17 +1329,17 @@ if (mode === 'contexts') {
               case 'fm-turnend-guard.sh':
                 assert.equal(result.status, 2, label);
                 assert.ok(result.stderr.includes('TURN WOULD END BLIND'), `${label}: no supervision refusal`);
-                assert.ok(fs.existsSync(statePath(home, '.turnend-claude-blocks')), `${label}: no block receipt`);
+                assert.ok(JSON.parse(storeOut(home, ['timers', 'kv-get', '--readonly', 'turnend_claude_blocks'])).count > 0, `${label}: no block receipt`);
                 break;
               case 'fm-claude-stop-autoarm.sh':
                 assert.equal(result.status, 2, label);
                 assert.ok(result.stderr.includes('watcher auto-arm FAILED'), `${label}: no bounded arm failure`);
-                assert.match(fs.readFileSync(statePath(home, '.claude-autoarm-epoch'), 'utf8'), /(?:^| )outcome=failed(?: |$)/, label);
-                assert.ok(fs.existsSync(statePath(home, '.claude-autoarm-failure-notified')), `${label}: no failure receipt`);
+                assert.equal(JSON.parse(storeOut(home, ['timers', 'kv-get', '--readonly', 'claude_autoarm_epoch'])).outcome, 'failed', label);
+                assert.ok(storeOut(home, ['timers', 'kv-get', '--readonly', 'claude_autoarm_failure_notified']) !== '', `${label}: no failure receipt`);
                 break;
               case 'fm-claude-hold-release.sh':
                 silent(result, label);
-                assert.ok(!fs.existsSync(statePath(home, '.main-eligible-rows.held')), `${label}: the ended turn's hold survived`);
+                assert.equal(storeOut(home, ['drain', 'hold-read', '--readonly']), '', `${label}: the ended turn's hold survived`);
                 break;
               case 'fm-procevent-posttool-check.sh': {
                 assert.equal(result.status, 0, label);
@@ -1380,7 +1371,7 @@ if (mode === 'contexts') {
                   return recovery;
                 };
                 runCommand(commands[0]);
-                assert.equal(fs.readFileSync(statePath(home, '.wake-queue'), 'utf8'), '',
+                assert.equal(storeOut(home, ['wake', 'count', '--readonly']), '0',
                   `${label}: drain did not inspect the unpublished capture's home`);
                 assert.ok(runCommand(commands[1]).stdout.includes('config consumer answer'),
                   `${label}: direct recovery did not read the captured answer`);
@@ -1822,16 +1813,34 @@ run_hook_claude() {
   printf '{"stop_hook_active":%s,"session_id":"sess-claude-mode"}' "$stop_active" | CLAUDECODE=1 FM_HOME="$home" bash "$dir/bin/fm-turnend-guard.sh" --claude 2>&1
 }
 
+turnend_budget_count() {
+  local raw
+  raw=$(fm_test_kv_get "$1/state" turnend_claude_blocks || true)
+  [ -n "$raw" ] || return 1
+  "$FM_TEST_REAL_PYTHON3" -c 'import json,sys; d=json.loads(sys.argv[1]); print(d.get("count",""))' "$raw"
+}
+turnend_epoch_set() {  # <dir> <epoch> <pid> <outcome> <updated_at> [identity]
+  local j
+  j=$("$FM_TEST_REAL_PYTHON3" -c 'import json,sys; print(json.dumps({"epoch":int(sys.argv[1]),"owner_pid":int(sys.argv[2]),"outcome":sys.argv[3],"updated_at":int(sys.argv[4]),"identity":sys.argv[5],"session_pid":"","recovery_generation":""}))' "$2" "$3" "$4" "$5" "${6:-}")
+  fm_test_kv_set "$1/state" claude_autoarm_epoch "$j" >/dev/null
+}
+turnend_epoch_get() {
+  local raw
+  raw=$(fm_test_kv_get "$1/state" claude_autoarm_epoch || true)
+  [ -n "$raw" ] || return 1
+  "$FM_TEST_REAL_PYTHON3" -c 'import json,sys; d=json.loads(sys.argv[1]); print("epoch=%s owner_pid=%s outcome=%s updated_at=%s" % (d.get("epoch",""), d.get("owner_pid",""), d.get("outcome",""), d.get("updated_at","")))' "$raw"
+}
+
 seed_claude_failure() {
   local dir=$1 outcome=${2:-failed-suppressed}
-  : > "$dir/state/.claude-autoarm-failure-notified"
-  printf 'epoch=3 owner_pid=999 outcome=%s updated_at=1\n' "$outcome" > "$dir/state/.claude-autoarm-epoch"
-  touch -t 202001010000 "$dir/state/.claude-autoarm-epoch"
+  fm_test_kv_set "$dir/state" claude_autoarm_failure_notified 1 >/dev/null
+  turnend_epoch_set "$dir" 3 999 "$outcome" 1
 }
 
 seed_claude_budget() {
-  local dir=$1 count=$2 epoch=${3:-2}
-  printf 'session=sess-claude-mode\ncount=%s\nepoch=%s\n' "$count" "$epoch" > "$dir/state/.turnend-claude-blocks"
+  local dir=$1 count=$2 epoch=${3:-2} session=${4:-sess-claude-mode}
+  fm_test_kv_set "$dir/state" turnend_claude_blocks \
+    "{\"session\":\"$session\",\"count\":$count,\"epoch\":\"$epoch\"}" >/dev/null
 }
 
 record_autoarm_owner() {
@@ -1843,28 +1852,16 @@ record_autoarm_owner() {
 
 install_integrated_autoarm() {
   local dir=$1
-  cp "$ROOT/bin/fm-claude-stop-autoarm.sh" "$dir/bin/fm-claude-stop-autoarm.sh"
-  cp "$ROOT/bin/fm-primary-scope-lib.sh" "$dir/bin/fm-primary-scope-lib.sh"
-  cp "$ROOT/bin/fm-supervision-lib.sh" "$dir/bin/fm-supervision-lib.sh"
-  cp "$ROOT/bin/fm-supervision-liveness-lib.sh" "$dir/bin/fm-supervision-liveness-lib.sh"
-  cp "$ROOT/bin/fm-wake-lib.sh" "$dir/bin/fm-wake-lib.sh"
-  cp "$ROOT/bin/fm-guard-event.sh" "$dir/bin/fm-guard-event.sh"
-  cp "$ROOT/bin/fm-path-lib.sh" "$dir/bin/fm-path-lib.sh"
-  cp "$ROOT/bin/fm-secondmate-parent-lib.sh" "$dir/bin/fm-secondmate-parent-lib.sh"
-  cp "$ROOT/bin/fm-hook-host-lib.sh" "$dir/bin/fm-hook-host-lib.sh"
-  cp "$ROOT/bin/fm-session-lock-lib.sh" "$dir/bin/fm-session-lock-lib.sh"
-  cp "$ROOT/bin/fm-cursor-lib.sh" "$dir/bin/fm-cursor-lib.sh"
-  # Launch probe sibling of fm-cursor-lib.sh; keep it next to the copy so a
-  # fixture that ever verifies an executable does not source a missing file.
-  cp "$ROOT/bin/fm-timeout-lib.sh" "$dir/bin/fm-timeout-lib.sh"
-  cp "$ROOT/bin/fm-dsh-lib.sh" "$dir/bin/fm-dsh-lib.sh"
-  cp "$ROOT/bin/fm-lock.sh" "$dir/bin/fm-lock.sh"
-  cp "$ROOT/bin/fm-supervision-engine-lib.sh" "$dir/bin/fm-supervision-engine-lib.sh"
+  mkdir -p "$dir/bin" "$dir/config"
+  fm_test_copy_wake_runtime "$dir/bin"
+  cp "$ROOT/bin/fm-claude-stop-autoarm.sh" "$ROOT/bin/fm-primary-scope-lib.sh" \
+    "$ROOT/bin/fm-supervision-lib.sh" "$ROOT/bin/fm-supervision-liveness-lib.sh" \
+    "$ROOT/bin/fm-guard-event.sh" "$ROOT/bin/fm-hook-host-lib.sh" \
+    "$ROOT/bin/fm-session-lock-lib.sh" "$ROOT/bin/fm-cursor-lib.sh" \
+    "$ROOT/bin/fm-dsh-lib.sh" "$ROOT/bin/fm-lock.sh" \
+    "$ROOT/bin/fm-supervision-engine-lib.sh" "$dir/bin/"
   chmod +x "$dir/bin/fm-claude-stop-autoarm.sh" "$dir/bin/fm-lock.sh"
   ln -s /bin/bash "$dir/fake-claude"
-  # These cases drive the watcher arm, so the home opts out of the supervision
-  # host a Claude home otherwise runs by default.
-  mkdir -p "$dir/config"
   : > "$dir/config/supervision-host-off"
 }
 
@@ -1921,7 +1918,7 @@ test_hook_claude_mode_reblocks_x_mode_without_tasks() {
   out=$(FM_CLAUDE_AUTOARM_SYNC_WAIT_MS=200 run_hook_claude "$dir" true); status=$?
   expect_code 2 "$status" "--claude mode must re-block an X-mode-only stop when no auto-arm claims recovery"
   assert_contains "$out" "X-mode relay polling needs supervision" "--claude X-mode re-block must name the active supervision need"
-  [ -f "$dir/state/.turnend-claude-blocks" ] || fail "--claude X-mode re-block must consume the shared block budget"
+  [ -n "$(turnend_budget_count "$dir" || true)" ] || fail "--claude X-mode re-block must consume the shared block budget"
   pass "fm-turnend-guard --claude: X-mode-only homes re-block when auto-arm recovery is absent"
 }
 
@@ -1935,9 +1932,9 @@ test_hook_claude_mode_allows_when_autoarm_owner_alive() {
   pid=$!
   record_autoarm_owner "$dir" "$pid"
   out=$(run_hook_claude "$dir" false); status=$?
-  count=$(sed -n '2s/^count=//p' "$dir/state/.turnend-claude-blocks")
+  count=$(turnend_budget_count "$dir" || true)
   out2=$(run_hook_claude "$dir" false); status2=$?
-  count2=$(sed -n '2s/^count=//p' "$dir/state/.turnend-claude-blocks")
+  count2=$(turnend_budget_count "$dir" || true)
   kill "$pid" 2>/dev/null || true
   wait "$pid" 2>/dev/null || true
   expect_code 0 "$status" "--claude mode must allow when the auto-arm owner process is alive"
@@ -1946,8 +1943,8 @@ test_hook_claude_mode_allows_when_autoarm_owner_alive() {
   [ -z "$out2" ] || fail "repeated same-owner allow produced output: $out2"
   [ "$count" = 4 ] || fail "new live auto-arm epoch did not advance failure progression from 3 to 4: $count"
   [ "$count2" = 4 ] || fail "repeated observation advanced the same auto-arm epoch twice: $count2"
-  assert_present "$dir/state/.claude-autoarm-failure-notified" "live auto-arm owner cleared the failure episode"
-  assert_absent "$dir/state/.claude-autoarm-failure-alarmed" "live automatic continuation emitted the attended fail-open alarm"
+  [ -n "$(fm_test_kv_get "$dir/state" claude_autoarm_failure_notified || true)" ] || fail "live auto-arm owner cleared the failure episode"
+  [ -z "$(fm_test_kv_get "$dir/state" claude_autoarm_failure_alarmed || true)" ] || fail "live automatic continuation emitted the attended fail-open alarm"
   pass "fm-turnend-guard --claude: a live arming epoch advances once and repeated observation is idempotent"
 }
 
@@ -1955,8 +1952,8 @@ test_hook_claude_mode_repeated_failed_to_arming_interleavings_reach_fail_open() 
   local dir out status pid i count epoch
   dir=$(make_primary_dir "$TMP_ROOT/hook-claude-arming-interleavings")
   : > "$dir/state/task1.meta"
-  : > "$dir/state/.claude-autoarm-failure-notified"
-  printf 'epoch=3 owner_pid=999 outcome=failed updated_at=%s\n' "$(date +%s)" > "$dir/state/.claude-autoarm-epoch"
+  fm_test_kv_set "$dir/state" claude_autoarm_failure_notified 1 >/dev/null
+  turnend_epoch_set "$dir" 3 999 failed "$(date +%s)"
   out=$(run_hook_claude "$dir" true); status=$?
   expect_code 0 "$status" "the first verified failed epoch must own its automatic handoff"
 
@@ -1966,22 +1963,22 @@ test_hook_claude_mode_repeated_failed_to_arming_interleavings_reach_fail_open() 
     sleep 60 &
     pid=$!
     record_autoarm_owner "$dir" "$pid"
-    printf 'epoch=%s owner_pid=%s outcome=arming updated_at=%s\n' "$epoch" "$pid" "$(date +%s)" > "$dir/state/.claude-autoarm-epoch"
+    turnend_epoch_set "$dir" "$epoch" "$pid" arming "$(date +%s)"
     out=$(run_hook_claude "$dir" true); status=$?
     expect_code 0 "$status" "active arming epoch $i must own its Stop while advancing the failure budget"
-    count=$(sed -n '2s/^count=//p' "$dir/state/.turnend-claude-blocks")
+    count=$(turnend_budget_count "$dir" || true)
     [ "$count" = "$i" ] || fail "arming epoch $i produced non-monotonic count $count"
     kill "$pid" 2>/dev/null || true
     wait "$pid" 2>/dev/null || true
     rm -rf "$dir/state/.claude-autoarm.lock"
     epoch=$((epoch + 1))
-    printf 'epoch=%s owner_pid=999 outcome=failed-suppressed updated_at=%s\n' "$epoch" "$(date +%s)" > "$dir/state/.claude-autoarm-epoch"
+    turnend_epoch_set "$dir" "$epoch" 999 failed-suppressed "$(date +%s)"
   done
 
   out=$(FM_CLAUDE_AUTOARM_SYNC_WAIT_MS=100 run_hook_claude "$dir" true); status=$?
   expect_code 0 "$status" "repeated failed-to-arming interleavings must reach terminal fail-open"
   assert_contains "$out" 'FIRSTMATE SUPERVISION IS GENUINELY DOWN' "arming interleavings stalled before the bounded fail-open"
-  assert_present "$dir/state/.claude-autoarm-failure-alarmed" "arming interleavings did not consume the one-time alarm"
+  [ -n "$(fm_test_kv_get "$dir/state" claude_autoarm_failure_alarmed || true)" ] || fail "arming interleavings did not consume the one-time alarm"
   pass "fm-turnend-guard --claude: repeated failed-to-arming races make bounded monotonic progress"
 }
 
@@ -1989,8 +1986,8 @@ test_hook_claude_mode_terminal_boundary_excludes_starting_owner() {
   local dir fakebin ready release once guard_out guard_status auto_out auto_status guard_pid
   dir=$(make_primary_dir "$TMP_ROOT/hook-claude-terminal-boundary")
   : > "$dir/state/task1.meta"
-  : > "$dir/state/.claude-autoarm-failure-notified"
-  printf 'epoch=3 owner_pid=999 outcome=failed-suppressed updated_at=%s\n' "$(date +%s)" > "$dir/state/.claude-autoarm-epoch"
+  fm_test_kv_set "$dir/state" claude_autoarm_failure_notified 1 >/dev/null
+  turnend_epoch_set "$dir" 3 999 failed-suppressed "$(date +%s)"
   seed_claude_budget "$dir" 4 3
   install_integrated_autoarm "$dir"
   write_integrated_failed_arm "$dir"
@@ -2047,18 +2044,13 @@ test_hook_claude_mode_allows_on_fresh_rewake_epoch() {
   local dir out status
   dir=$(make_primary_dir "$TMP_ROOT/hook-claude-epoch")
   : > "$dir/state/task1.meta"
-  printf 'epoch=3 owner_pid=999 outcome=rewake updated_at=%s\n' "$(date +%s)" > "$dir/state/.claude-autoarm-epoch"
+  turnend_epoch_set "$dir" 3 999 rewake "$(date +%s)"
   out=$(run_hook_claude "$dir" true); status=$?
   expect_code 0 "$status" "--claude mode must allow the stop whose rewake the auto-arm already owns"
   [ -z "$out" ] || fail "--claude rewake-epoch allow produced output: $out"
   pass "fm-turnend-guard --claude: fresh rewake epoch prevents a duplicate continuation for the same event"
 }
 
-# The 2026-08-14 lapse: a cycle armed, delivered one rewake, exited, and left its
-# owner lock behind holding a live pid. Both Stop participants read that lock as
-# "recovery is already under way", so with work in flight and a beacon 40 minutes
-# cold every turn ended blind and nothing re-armed. A stale ledger outcome for
-# the lock's own pid is the proof that no decision is in flight any more.
 test_hook_claude_mode_blocks_on_abandoned_autoarm_claim() {
   local dir out status pid
   dir=$(make_primary_dir "$TMP_ROOT/hook-claude-abandoned-claim")
@@ -2067,8 +2059,7 @@ test_hook_claude_mode_blocks_on_abandoned_autoarm_claim() {
   sleep 60 &
   pid=$!
   record_autoarm_owner "$dir" "$pid"
-  printf 'epoch=464 owner_pid=%s outcome=rewake updated_at=1\n' "$pid" > "$dir/state/.claude-autoarm-epoch"
-  touch -t 202001010000 "$dir/state/.claude-autoarm-epoch"
+  turnend_epoch_set "$dir" 464 "$pid" rewake 1
   out=$(FM_CLAUDE_AUTOARM_SYNC_WAIT_MS=200 run_hook_claude "$dir" true); status=$?
   kill "$pid" 2>/dev/null || true
   wait "$pid" 2>/dev/null || true
@@ -2078,11 +2069,6 @@ test_hook_claude_mode_blocks_on_abandoned_autoarm_claim() {
   pass "fm-turnend-guard --claude: an abandoned auto-arm claim no longer allows a blind stop (incident regression)"
 }
 
-# The ledger-blind variant of the same lapse: a session teardown killed the claim's
-# process group before it could record any outcome, so its entry still reads
-# "arming" - in flight however old, by contract - while the recorded pid now belongs
-# to an unrelated live process. The identity the claim wrote into its own lock is
-# the only thing that separates that from a real arm still running.
 test_hook_claude_mode_blocks_on_pid_reused_arming_claim() {
   local dir out status pid identity
   dir=$(make_primary_dir "$TMP_ROOT/hook-claude-reused-pid-claim")
@@ -2091,12 +2077,9 @@ test_hook_claude_mode_blocks_on_pid_reused_arming_claim() {
   sleep 60 &
   pid=$!
   record_autoarm_owner "$dir" "$pid"
-  # The claim recorded ITS OWN identity; this test shell now stands in for the
-  # unrelated process that inherited the number.
   identity=$(fm_test_pid_identity "$$") || fail "could not compute a claim pid-identity"
   printf '%s\n' "$identity" > "$dir/state/.claude-autoarm.lock/pid-identity"
-  printf 'epoch=464 owner_pid=%s outcome=arming updated_at=1\n' "$pid" > "$dir/state/.claude-autoarm-epoch"
-  touch -t 202001010000 "$dir/state/.claude-autoarm-epoch"
+  turnend_epoch_set "$dir" 464 "$pid" arming 1
   : > "$dir/state/.last-watcher-beat"
   out=$(FM_CLAUDE_AUTOARM_SYNC_WAIT_MS=200 run_hook_claude "$dir" true); status=$?
   kill "$pid" 2>/dev/null || true
@@ -2107,9 +2090,6 @@ test_hook_claude_mode_blocks_on_pid_reused_arming_claim() {
   pass "fm-turnend-guard --claude: a claim whose pid was reused stops counting as recovery even while its entry reads arming"
 }
 
-# The legacy stuck-arming shape (the 2026-08-26 flap): a live identity-matched
-# lock-holding owner frozen at arming past grace with a beacon just as stale
-# must not count as recovery under way.
 test_hook_claude_mode_blocks_on_stuck_arming_claim() {
   local dir out status pid identity
   dir=$(make_primary_dir "$TMP_ROOT/hook-claude-stuck-arming-claim")
@@ -2120,8 +2100,7 @@ test_hook_claude_mode_blocks_on_stuck_arming_claim() {
   record_autoarm_owner "$dir" "$pid"
   identity=$(fm_test_pid_identity "$pid") || fail "could not compute a claim pid-identity"
   printf '%s\n' "$identity" > "$dir/state/.claude-autoarm.lock/pid-identity"
-  printf 'epoch=464 owner_pid=%s outcome=arming updated_at=1\n' "$pid" > "$dir/state/.claude-autoarm-epoch"
-  touch -t 202001010000 "$dir/state/.claude-autoarm-epoch"
+  turnend_epoch_set "$dir" 464 "$pid" arming 1
   touch -t 202001010000 "$dir/state/.last-watcher-beat"
   out=$(FM_CLAUDE_AUTOARM_SYNC_WAIT_MS=200 run_hook_claude "$dir" true); status=$?
   kill "$pid" 2>/dev/null || true
@@ -2132,9 +2111,6 @@ test_hook_claude_mode_blocks_on_stuck_arming_claim() {
   pass "fm-turnend-guard --claude: a hung owner frozen at arming with no watcher beat no longer allows a blind stop"
 }
 
-# The generation model's ownership proof: a live open ledger claim (two-line
-# entry, identity-matched owner descending from the session-lock pid, watcher
-# still beating) owns recovery with no owner lock held at all.
 test_hook_claude_mode_allows_on_open_generation_claim() {
   local dir out status pid identity
   dir=$(make_primary_dir "$TMP_ROOT/hook-claude-open-generation")
@@ -2143,9 +2119,7 @@ test_hook_claude_mode_allows_on_open_generation_claim() {
   sleep 60 &
   pid=$!
   identity=$(fm_test_pid_identity "$pid") || fail "could not compute a claim pid-identity"
-  printf 'epoch=464 owner_pid=%s outcome=arming updated_at=1\n%s\n' "$pid" "$identity" \
-    > "$dir/state/.claude-autoarm-epoch"
-  touch -t 202001010000 "$dir/state/.claude-autoarm-epoch"
+  turnend_epoch_set "$dir" 464 "$pid" arming 1 "$identity"
   : > "$dir/state/.last-watcher-beat"
   [ ! -e "$dir/state/.claude-autoarm.lock" ] || fail "this case must start with no owner lock at all"
   out=$(run_hook_claude "$dir" false); status=$?
@@ -2156,8 +2130,6 @@ test_hook_claude_mode_allows_on_open_generation_claim() {
   pass "fm-turnend-guard --claude: a live open generation claim owns recovery with no lock held"
 }
 
-# The same claim gone stuck (entry and beacon both past grace) stops counting
-# as recovery even though its owner is alive and identity-matched.
 test_hook_claude_mode_blocks_on_stuck_generation_claim() {
   local dir out status pid identity
   dir=$(make_primary_dir "$TMP_ROOT/hook-claude-stuck-generation")
@@ -2166,9 +2138,7 @@ test_hook_claude_mode_blocks_on_stuck_generation_claim() {
   sleep 60 &
   pid=$!
   identity=$(fm_test_pid_identity "$pid") || fail "could not compute a claim pid-identity"
-  printf 'epoch=464 owner_pid=%s outcome=arming updated_at=1\n%s\n' "$pid" "$identity" \
-    > "$dir/state/.claude-autoarm-epoch"
-  touch -t 202001010000 "$dir/state/.claude-autoarm-epoch"
+  turnend_epoch_set "$dir" 464 "$pid" arming 1 "$identity"
   touch -t 202001010000 "$dir/state/.last-watcher-beat"
   out=$(FM_CLAUDE_AUTOARM_SYNC_WAIT_MS=200 run_hook_claude "$dir" true); status=$?
   kill "$pid" 2>/dev/null || true
@@ -2179,26 +2149,22 @@ test_hook_claude_mode_blocks_on_stuck_generation_claim() {
   pass "fm-turnend-guard --claude: a stuck generation claim no longer allows a blind stop"
 }
 
-# The same abandoned claim on the terminal path: stepping aside for it allowed the
-# stop silently AND spent no attended alarm, so a genuinely broken automatic
-# mechanism stayed invisible. The guard must clear the claim and finish instead.
 test_hook_claude_mode_terminal_fail_open_clears_abandoned_claim() {
   local dir out status pid
   dir=$(make_primary_dir "$TMP_ROOT/hook-claude-abandoned-terminal")
   : > "$dir/state/task1.meta"
-  : > "$dir/state/.claude-autoarm-failure-notified"
+  fm_test_kv_set "$dir/state" claude_autoarm_failure_notified 1 >/dev/null
   seed_claude_budget "$dir" 4 3
   sleep 60 &
   pid=$!
   record_autoarm_owner "$dir" "$pid"
-  printf 'epoch=3 owner_pid=%s outcome=failed-suppressed updated_at=1\n' "$pid" > "$dir/state/.claude-autoarm-epoch"
-  touch -t 202001010000 "$dir/state/.claude-autoarm-epoch"
+  turnend_epoch_set "$dir" 3 "$pid" failed-suppressed 1
   out=$(FM_CLAUDE_AUTOARM_SYNC_WAIT_MS=200 run_hook_claude "$dir" true); status=$?
   kill "$pid" 2>/dev/null || true
   wait "$pid" 2>/dev/null || true
   expect_code 0 "$status" "the verified attended fail-open still ends the turn once it is spent"
   assert_contains "$out" 'FIRSTMATE SUPERVISION IS GENUINELY DOWN' "an abandoned claim suppressed the episode's attended alarm"
-  assert_present "$dir/state/.claude-autoarm-failure-alarmed" "abandoned-claim terminal path did not consume the one-time alarm"
+  [ -n "$(fm_test_kv_get "$dir/state" claude_autoarm_failure_alarmed || true)" ] || fail "abandoned-claim terminal path did not consume the one-time alarm"
   assert_absent "$dir/state/.claude-autoarm.lock" "abandoned-claim terminal path left the stale claim in place"
   assert_absent "$dir/state/.claude-autoarm.lock.steal" "abandoned-claim reclaim left its serialization mutex behind"
   pass "fm-turnend-guard --claude: the terminal path clears an abandoned claim instead of stepping aside silently"
@@ -2207,15 +2173,13 @@ test_hook_claude_mode_terminal_fail_open_clears_abandoned_claim() {
 test_hook_claude_mode_terminal_fail_open_names_queue_only_need() {
   local dir out status pid
   dir=$(make_primary_dir "$TMP_ROOT/hook-claude-queue-terminal")
-  printf '%s\t1\tcheck\tprocevent:lavish-final:1\tcheck: procevent lavish lavish-final 1\n' \
-    "$(date +%s)" > "$dir/state/.wake-queue"
-  : > "$dir/state/.claude-autoarm-failure-notified"
+  fm_test_store "$dir/state" wake append check "procevent:lavish-final:1" "check: procevent lavish lavish-final 1" >/dev/null
+  fm_test_kv_set "$dir/state" claude_autoarm_failure_notified 1 >/dev/null
   seed_claude_budget "$dir" 4 3
   sleep 60 &
   pid=$!
   record_autoarm_owner "$dir" "$pid"
-  printf 'epoch=3 owner_pid=%s outcome=failed-suppressed updated_at=1\n' "$pid" > "$dir/state/.claude-autoarm-epoch"
-  touch -t 202001010000 "$dir/state/.claude-autoarm-epoch"
+  turnend_epoch_set "$dir" 3 "$pid" failed-suppressed 1
   out=$(FM_CLAUDE_AUTOARM_SYNC_WAIT_MS=200 run_hook_claude "$dir" true); status=$?
   kill "$pid" 2>/dev/null || true
   wait "$pid" 2>/dev/null || true
@@ -2230,19 +2194,19 @@ test_hook_claude_mode_preserves_fresh_failed_progression() {
   local dir out status count
   dir=$(make_primary_dir "$TMP_ROOT/hook-claude-failed-epoch")
   : > "$dir/state/task1.meta"
-  : > "$dir/state/.claude-autoarm-failure-notified"
-  printf 'epoch=3 owner_pid=999 outcome=failed updated_at=%s\n' "$(date +%s)" > "$dir/state/.claude-autoarm-epoch"
+  fm_test_kv_set "$dir/state" claude_autoarm_failure_notified 1 >/dev/null
+  turnend_epoch_set "$dir" 3 999 failed "$(date +%s)"
   out=$(run_hook_claude "$dir" true); status=$?
   expect_code 0 "$status" "the first fresh failed epoch must count as its automatic continuation"
   [ -z "$out" ] || fail "fresh failed-epoch allow produced output: $out"
-  assert_present "$dir/state/.turnend-claude-blocks" "fresh failed epoch did not preserve bounded progression"
-  count=$(sed -n '2s/^count=//p' "$dir/state/.turnend-claude-blocks")
+  count=$(turnend_budget_count "$dir" || true)
+  [ -n "$count" ] || fail "fresh failed epoch did not preserve bounded progression"
   [ "$count" = 0 ] || fail "the owned first failed epoch must not consume a blocked-stop count, got $count"
-  printf 'epoch=4 owner_pid=999 outcome=failed-suppressed updated_at=%s\n' "$(date +%s)" > "$dir/state/.claude-autoarm-epoch"
+  turnend_epoch_set "$dir" 4 999 failed-suppressed "$(date +%s)"
   out=$(FM_CLAUDE_AUTOARM_SYNC_WAIT_MS=100 run_hook_claude "$dir" true); status=$?
   expect_code 2 "$status" "a later fresh failed epoch must consume the bounded progression"
-  assert_absent "$dir/state/.claude-autoarm-failure-alarmed" "fresh failure progression emitted the attended fail-open alarm too early"
-  count=$(sed -n '2s/^count=//p' "$dir/state/.turnend-claude-blocks")
+  [ -z "$(fm_test_kv_get "$dir/state" claude_autoarm_failure_alarmed || true)" ] || fail "fresh failure progression emitted the attended fail-open alarm too early"
+  count=$(turnend_budget_count "$dir" || true)
   [ "$count" = 1 ] || fail "the later failed epoch must advance the blocked-stop count, got $count"
   pass "fm-turnend-guard --claude: fresh failed epochs preserve and advance monotonic fail-open progression"
 }
@@ -2252,15 +2216,15 @@ test_hook_claude_mode_observed_failed_suppressed_charges_every_block() {
   for budget in missing previous-session; do
     dir=$(make_primary_dir "$TMP_ROOT/hook-claude-observed-suppressed-$budget")
     : > "$dir/state/task1.meta"
-    : > "$dir/state/.claude-autoarm-failure-notified"
-    [ "$budget" = missing ] || printf 'session=sess-previous\ncount=2\nepoch=4\n' > "$dir/state/.turnend-claude-blocks"
+    fm_test_kv_set "$dir/state" claude_autoarm_failure_notified 1 >/dev/null
+    [ "$budget" = missing ] || seed_claude_budget "$dir" 2 4 sess-previous
     for i in 1 2 3 4; do
-      printf 'epoch=4 owner_pid=999 outcome=failed-suppressed updated_at=%s\n' "$(date +%s)" > "$dir/state/.claude-autoarm-epoch"
+      turnend_epoch_set "$dir" 4 999 failed-suppressed "$(date +%s)"
       out=$(FM_CLAUDE_AUTOARM_SYNC_WAIT_MS=100 run_hook_claude "$dir" true); status=$?
       expected=2
       [ "$i" -le 3 ] || expected=0
       expect_code "$expected" "$status" "$budget budget: fresh failed-suppressed stop $i must stay within three charged blocks"
-      count=$(sed -n '2s/^count=//p' "$dir/state/.turnend-claude-blocks")
+      count=$(turnend_budget_count "$dir" || true)
       if [ "$i" -le 3 ]; then
         [ "$count" = "$i" ] || fail "$budget budget: blocked stop $i must be charged, got count $count"
       else
@@ -2283,7 +2247,7 @@ test_hook_claude_mode_integrated_monotonic_fail_open() {
   assert_contains "$out" "automatic supervision mechanism is broken" "the first integrated failure notice is missing"
   guard_out=$(FM_CLAUDE_AUTOARM_SYNC_WAIT_MS=100 run_hook_claude "$dir" true); guard_status=$?
   expect_code 0 "$guard_status" "the first failed epoch must own its Stop handoff"
-  count=$(sed -n '2s/^count=//p' "$dir/state/.turnend-claude-blocks")
+  count=$(turnend_budget_count "$dir" || true)
   [ "$count" = 0 ] || fail "the first owned failure epoch must preserve a zero blocked-stop count, got $count"
 
   for i in 1 2 3 4; do
@@ -2297,7 +2261,7 @@ test_hook_claude_mode_integrated_monotonic_fail_open() {
     else
       expect_code 0 "$guard_status" "the bounded failure progression must reach the attended fail-open"
       assert_contains "$guard_out" 'FIRSTMATE SUPERVISION IS GENUINELY DOWN' "the integrated fail-open alarm is missing"
-      assert_present "$dir/state/.claude-autoarm-failure-alarmed" "the integrated fail-open did not consume its episode alarm"
+      [ -n "$(fm_test_kv_get "$dir/state" claude_autoarm_failure_alarmed || true)" ] || fail "the integrated fail-open did not consume its episode alarm"
     fi
   done
 
@@ -2322,12 +2286,12 @@ test_hook_claude_mode_integrated_monotonic_fail_open() {
   wait "$pid" 2>/dev/null || true
   rm -rf "$dir/state/.watch.lock"
   expect_code 0 "$status" "positive watcher recovery must make the auto-arm silent"
-  assert_absent "$dir/state/.claude-autoarm-failure-notified" "positive recovery left the failure notice marker"
-  assert_absent "$dir/state/.claude-autoarm-failure-alarmed" "positive recovery left the attended alarm marker"
-  assert_absent "$dir/state/.turnend-claude-blocks" "positive recovery left the bounded block budget"
+  [ -z "$(fm_test_kv_get "$dir/state" claude_autoarm_failure_notified || true)" ] || fail "positive recovery left the failure notice marker"
+  [ -z "$(fm_test_kv_get "$dir/state" claude_autoarm_failure_alarmed || true)" ] || fail "positive recovery left the attended alarm marker"
+  [ -z "$(fm_test_kv_get "$dir/state" turnend_claude_blocks || true)" ] || fail "positive recovery left the bounded block budget"
   guard_out=$(FM_CLAUDE_AUTOARM_SYNC_WAIT_MS=100 run_hook_claude "$dir" false); guard_status=$?
   expect_code 2 "$guard_status" "a guard after one-shot recovery must start a fresh failure budget"
-  count=$(sed -n '2s/^count=//p' "$dir/state/.turnend-claude-blocks")
+  count=$(turnend_budget_count "$dir" || true)
   [ "$count" = 1 ] || fail "the independent post-recovery failure must start at count 1, got $count"
 
   out=$(run_integrated_autoarm "$dir"); status=$?
@@ -2336,12 +2300,6 @@ test_hook_claude_mode_integrated_monotonic_fail_open() {
   pass "fm-turnend-guard --claude: integrated fresh failures reach one bounded fail-open, stop continuation, and reset on recovery"
 }
 
-# The auto-arm's ledger epoch advances only when the hook reaches its
-# generation claim. An unowned hook with no session lock stays inert, so the
-# ledger stays at the exhausted-failure epoch the hook wrote before it went
-# quiet. The block budget used to advance only on an epoch change, so this
-# shape re-blocked without limit and the attended fail-open never fired: the
-# budget must count consecutive re-blocks against an unchanged epoch instead.
 test_hook_claude_mode_frozen_epoch_reaches_bounded_fail_open() {
   local dir out status guard_out guard_status i pid identity count epoch_line
   dir=$(make_primary_dir "$TMP_ROOT/hook-claude-frozen-epoch")
@@ -2353,27 +2311,25 @@ test_hook_claude_mode_frozen_epoch_reaches_bounded_fail_open() {
   expect_code 2 "$status" "the exhausted auto-arm cycle must emit its one failure notice before going quiet"
   guard_out=$(FM_CLAUDE_AUTOARM_SYNC_WAIT_MS=100 run_hook_claude "$dir" true); guard_status=$?
   expect_code 0 "$guard_status" "the first failed epoch must own its Stop handoff"
-  epoch_line=$(sed -n '1p' "$dir/state/.claude-autoarm-epoch")
+  epoch_line=$(turnend_epoch_get "$dir")
 
-  # Remove the dead lock left by the fixture arm so this case isolates the
-  # frozen-ledger accounting path rather than the live foreign-owner escape.
   rm -f "$dir/state/.lock"
   for i in 1 2 3 4; do
     out=$(run_integrated_autoarm_unowned "$dir"); status=$?
     expect_code 0 "$status" "an auto-arm outside the lock owner's ancestry must stay inert at stop $i"
     [ -z "$out" ] || fail "inert auto-arm produced output at stop $i: $out"
-    [ "$(sed -n '1p' "$dir/state/.claude-autoarm-epoch")" = "$epoch_line" ] \
+    [ "$(turnend_epoch_get "$dir")" = "$epoch_line" ] \
       || fail "the ledger epoch advanced at stop $i, so this case no longer drives a frozen epoch"
     guard_out=$(FM_CLAUDE_AUTOARM_SYNC_WAIT_MS=100 run_hook_claude "$dir" true); guard_status=$?
     if [ "$i" -lt 4 ]; then
       expect_code 2 "$guard_status" "frozen-epoch stop $i must still re-block within the budget"
       assert_contains "$guard_out" "TURN WOULD END BLIND" "frozen-epoch re-block $i lost the blind-turn banner"
       assert_not_contains "$guard_out" 'FIRSTMATE SUPERVISION IS GENUINELY DOWN' "fail-open fired before the frozen-epoch budget was spent"
-      assert_absent "$dir/state/.claude-autoarm-failure-alarmed" "frozen-epoch re-block $i consumed the attended alarm early"
+      [ -z "$(fm_test_kv_get "$dir/state" claude_autoarm_failure_alarmed || true)" ] || fail "frozen-epoch re-block $i consumed the attended alarm early"
     else
       expect_code 0 "$guard_status" "the frozen-epoch progression must reach the attended fail-open"
       assert_contains "$guard_out" 'FIRSTMATE SUPERVISION IS GENUINELY DOWN' "the frozen-epoch fail-open alarm is missing"
-      assert_present "$dir/state/.claude-autoarm-failure-alarmed" "the frozen-epoch fail-open did not consume its episode alarm"
+      [ -n "$(fm_test_kv_get "$dir/state" claude_autoarm_failure_alarmed || true)" ] || fail "the frozen-epoch fail-open did not consume its episode alarm"
     fi
   done
 
@@ -2381,8 +2337,6 @@ test_hook_claude_mode_frozen_epoch_reaches_bounded_fail_open() {
   expect_code 0 "$guard_status" "a frozen-epoch stop must not restart an exhausted block budget"
   assert_contains "$guard_out" 'FIRSTMATE SUPERVISION IS GENUINELY DOWN' "a frozen-epoch unsupervised stop must remain loud"
 
-  # The other direction: the bound must not outlive the failure. A verified
-  # healthy watcher still lets the stop through and clears the whole episode.
   sleep 60 &
   pid=$!
   identity=$(watcher_identity "$dir" "$pid") || {
@@ -2398,23 +2352,21 @@ test_hook_claude_mode_frozen_epoch_reaches_bounded_fail_open() {
   rm -rf "$dir/state/.watch.lock"
   expect_code 0 "$guard_status" "a healthy watcher must still allow the stop after a frozen-epoch alarm"
   [ -z "$guard_out" ] || fail "healthy allow after the frozen-epoch alarm produced output: $guard_out"
-  assert_absent "$dir/state/.turnend-claude-blocks" "positive recovery left the frozen-epoch block budget"
-  assert_absent "$dir/state/.claude-autoarm-failure-notified" "positive recovery left the failure notice"
-  assert_absent "$dir/state/.claude-autoarm-failure-alarmed" "positive recovery left the attended alarm"
+  [ -z "$(fm_test_kv_get "$dir/state" turnend_claude_blocks || true)" ] || fail "positive recovery left the frozen-epoch block budget"
+  [ -z "$(fm_test_kv_get "$dir/state" claude_autoarm_failure_notified || true)" ] || fail "positive recovery left the failure notice"
+  [ -z "$(fm_test_kv_get "$dir/state" claude_autoarm_failure_alarmed || true)" ] || fail "positive recovery left the attended alarm"
   guard_out=$(FM_CLAUDE_AUTOARM_SYNC_WAIT_MS=100 run_hook_claude "$dir" true); guard_status=$?
   expect_code 2 "$guard_status" "a later unhealthy stop must re-block from a fresh budget"
-  count=$(sed -n '2s/^count=//p' "$dir/state/.turnend-claude-blocks")
+  count=$(turnend_budget_count "$dir" || true)
   [ "$count" = 1 ] || fail "the post-recovery episode must restart its budget at 1, got $count"
   pass "fm-turnend-guard --claude: an inert auto-arm's frozen epoch reaches one bounded fail-open and resets on recovery"
 }
 
-# A frozen ledger without a failure notice must reach the same bounded exit.
 test_hook_claude_mode_frozen_unverified_epoch_obeys_budget() {
   local dir out status i count
   dir=$(make_primary_dir "$TMP_ROOT/hook-claude-frozen-unverified")
   : > "$dir/state/task1.meta"
-  printf 'epoch=7 owner_pid=999 outcome=clean updated_at=1\n' > "$dir/state/.claude-autoarm-epoch"
-  touch -t 202001010000 "$dir/state/.claude-autoarm-epoch"
+  turnend_epoch_set "$dir" 7 999 clean 1
   for i in 1 2 3 4 5; do
     out=$(FM_CLAUDE_AUTOARM_SYNC_WAIT_MS=100 run_hook_claude "$dir" false); status=$?
     if [ "$i" -le 3 ]; then
@@ -2423,12 +2375,12 @@ test_hook_claude_mode_frozen_unverified_epoch_obeys_budget() {
       expect_code 0 "$status" "frozen unverified stop $i must not exceed budget"
       assert_contains "$out" 'FIRSTMATE SUPERVISION IS GENUINELY DOWN' "unverified budget exhaustion must stay loud"
     fi
-    [ "$(sed -n '1p' "$dir/state/.claude-autoarm-epoch")" = 'epoch=7 owner_pid=999 outcome=clean updated_at=1' ] \
+    [ "$(turnend_epoch_get "$dir")" = 'epoch=7 owner_pid=999 outcome=clean updated_at=1' ] \
       || fail "the guard rewrote the frozen ledger at stop $i"
   done
-  count=$(sed -n '2s/^count=//p' "$dir/state/.turnend-claude-blocks")
+  count=$(turnend_budget_count "$dir" || true)
   [ "$count" -gt 3 ] 2>/dev/null || fail "the block budget must run out against a frozen epoch, but the recorded count is ${count:-absent}"
-  assert_absent "$dir/state/.claude-autoarm-failure-alarmed" "unverified budget exhaustion must not record the attended alarm"
+  [ -z "$(fm_test_kv_get "$dir/state" claude_autoarm_failure_alarmed || true)" ] || fail "unverified budget exhaustion must not record the attended alarm"
   pass "fm-turnend-guard --claude: a frozen unverified epoch obeys the same block budget"
 }
 
@@ -2437,8 +2389,8 @@ test_hook_claude_mode_recovery_contention_allows_live_supervision() {
   dir=$(make_primary_dir "$TMP_ROOT/hook-claude-recovery-contention")
   : > "$dir/state/task1.meta"
   seed_claude_budget "$dir" 3
-  : > "$dir/state/.claude-autoarm-failure-notified"
-  : > "$dir/state/.claude-autoarm-failure-alarmed"
+  fm_test_kv_set "$dir/state" claude_autoarm_failure_notified 1 >/dev/null
+  fm_test_kv_set "$dir/state" claude_autoarm_failure_alarmed 1 >/dev/null
   sleep 60 &
   pid=$!
   identity=$(watcher_identity "$dir" "$pid") || fail "could not identify recovery-contention watcher"
@@ -2451,18 +2403,18 @@ test_hook_claude_mode_recovery_contention_allows_live_supervision() {
   out=$(run_hook_claude "$dir" false); status=$?
   expect_code 0 "$status" "a healthy guard must allow even when episode bookkeeping is busy"
   [ -z "$out" ] || fail "guard recovery contention produced output: $out"
-  assert_present "$dir/state/.turnend-claude-blocks" "guard contention partially cleared the block budget"
-  assert_present "$dir/state/.claude-autoarm-failure-notified" "guard contention partially cleared the failure notice"
-  assert_present "$dir/state/.claude-autoarm-failure-alarmed" "guard contention partially cleared the attended alarm"
+  [ -n "$(turnend_budget_count "$dir" || true)" ] || fail "guard contention partially cleared the block budget"
+  [ -n "$(fm_test_kv_get "$dir/state" claude_autoarm_failure_notified || true)" ] || fail "guard contention partially cleared the failure notice"
+  [ -n "$(fm_test_kv_get "$dir/state" claude_autoarm_failure_alarmed || true)" ] || fail "guard contention partially cleared the attended alarm"
   kill "$holder" 2>/dev/null || true
   wait "$holder" 2>/dev/null || true
   out=$(run_hook_claude "$dir" false); status=$?
   kill "$pid" 2>/dev/null || true
   wait "$pid" 2>/dev/null || true
   expect_code 0 "$status" "the healthy guard must allow after completing the episode reset"
-  assert_absent "$dir/state/.turnend-claude-blocks" "successful guard reset left the block budget"
-  assert_absent "$dir/state/.claude-autoarm-failure-notified" "successful guard reset left the failure notice"
-  assert_absent "$dir/state/.claude-autoarm-failure-alarmed" "successful guard reset left the attended alarm"
+  [ -z "$(fm_test_kv_get "$dir/state" turnend_claude_blocks || true)" ] || fail "successful guard reset left the block budget"
+  [ -z "$(fm_test_kv_get "$dir/state" claude_autoarm_failure_notified || true)" ] || fail "successful guard reset left the failure notice"
+  [ -z "$(fm_test_kv_get "$dir/state" claude_autoarm_failure_alarmed || true)" ] || fail "successful guard reset left the attended alarm"
   pass "fm-turnend-guard --claude: reset contention preserves all episode state until retry"
 }
 
@@ -2474,15 +2426,19 @@ test_hook_claude_mode_unwritable_reset_never_blocks_live_supervision() {
     dir=$(make_primary_dir "$TMP_ROOT/hook-claude-reset-$phase")
     : > "$dir/state/task1.meta"
     seed_claude_budget "$dir" 3
-    # A directory at a bookkeeping-file path deterministically fails reset,
-    # without depending on privileges or a permission-bit interpretation.
-    mkdir "$dir/state/.claude-autoarm-failure-notified"
+    fm_test_kv_set "$dir/state" claude_autoarm_failure_notified 1 >/dev/null
     identity=$(watcher_identity "$dir" "$pid") || fail "could not identify reset watcher"
     record_watcher_lock "$dir" "$pid" "$identity"
     touch "$dir/state/.last-watcher-beat"
     wait_ms=0
     fakebin="$dir/fakebin"
     mkdir "$fakebin"
+    cat > "$fakebin/python3" <<SH
+#!/usr/bin/env bash
+case "\$*" in *reset-owned*) exit 1 ;; esac
+exec "$FM_TEST_REAL_PYTHON3" "\$@"
+SH
+    chmod +x "$fakebin/python3"
     if [ "$phase" != initial ]; then
       mv "$dir/state/.watch.lock" "$dir/state/ready-watch-lock"
       cat > "$fakebin/sleep" <<'SH'
@@ -2500,7 +2456,7 @@ SH
     out=$(PATH="$fakebin:$PATH" FM_CLAUDE_AUTOARM_SYNC_WAIT_MS="$wait_ms" run_hook_claude "$dir" true); status=$?
     expect_code 0 "$status" "$phase live supervision must allow even when reset fails"
     [ -z "$out" ] || fail "$phase healthy stop produced a false alarm: $out"
-    assert_present "$dir/state/.claude-autoarm-failure-notified" "$phase unexpectedly removed the reset obstruction"
+    [ -n "$(fm_test_kv_get "$dir/state" claude_autoarm_failure_notified || true)" ] || fail "$phase unexpectedly removed the reset obstruction"
   done
   kill "$pid" 2>/dev/null || true
   wait "$pid" 2>/dev/null || true
@@ -2514,8 +2470,8 @@ test_hook_claude_mode_concurrent_recovery_resets_are_idempotent() {
   install_integrated_autoarm "$dir"
   write_integrated_failed_arm "$dir"
   seed_claude_budget "$dir" 3
-  : > "$dir/state/.claude-autoarm-failure-notified"
-  : > "$dir/state/.claude-autoarm-failure-alarmed"
+  fm_test_kv_set "$dir/state" claude_autoarm_failure_notified 1 >/dev/null
+  fm_test_kv_set "$dir/state" claude_autoarm_failure_alarmed 1 >/dev/null
   sleep 60 &
   pid=$!
   identity=$(watcher_identity "$dir" "$pid") || fail "could not identify concurrent recovery watcher"
@@ -2535,9 +2491,9 @@ test_hook_claude_mode_concurrent_recovery_resets_are_idempotent() {
     0:0|2:0) : ;;
     *) fail "concurrent reset callers returned unsafe statuses auto=$auto_status guard=$guard_status" ;;
   esac
-  assert_absent "$dir/state/.turnend-claude-blocks" "concurrent recovery left the block budget"
-  assert_absent "$dir/state/.claude-autoarm-failure-notified" "concurrent recovery left the failure notice"
-  assert_absent "$dir/state/.claude-autoarm-failure-alarmed" "concurrent recovery left the attended alarm"
+  [ -z "$(fm_test_kv_get "$dir/state" turnend_claude_blocks || true)" ] || fail "concurrent recovery left the block budget"
+  [ -z "$(fm_test_kv_get "$dir/state" claude_autoarm_failure_notified || true)" ] || fail "concurrent recovery left the failure notice"
+  [ -z "$(fm_test_kv_get "$dir/state" claude_autoarm_failure_alarmed || true)" ] || fail "concurrent recovery left the attended alarm"
   assert_absent "$dir/state/.claude-autoarm.lock" "concurrent recovery left the owner lock"
   assert_absent "$dir/state/.turnend-claude-blocks.lock" "concurrent recovery left the budget lock"
   pass "fm-turnend-guard --claude: concurrent auto-arm and guard resets are idempotent and deadlock-free"
@@ -2547,8 +2503,7 @@ test_hook_claude_mode_stale_rewake_epoch_blocks() {
   local dir out status
   dir=$(make_primary_dir "$TMP_ROOT/hook-claude-stale-epoch")
   : > "$dir/state/task1.meta"
-  printf 'epoch=3 owner_pid=999 outcome=rewake updated_at=1\n' > "$dir/state/.claude-autoarm-epoch"
-  touch -t 202001010000 "$dir/state/.claude-autoarm-epoch"
+  turnend_epoch_set "$dir" 3 999 rewake 1
   out=$(FM_CLAUDE_AUTOARM_SYNC_WAIT_MS=200 run_hook_claude "$dir" true); status=$?
   expect_code 2 "$status" "--claude mode must not treat an ancient rewake epoch as this event's recovery"
   pass "fm-turnend-guard --claude: stale rewake epoch does not allow a blind stop"
@@ -2562,12 +2517,10 @@ test_hook_claude_stop_path_absent_recovery_obeys_budget() {
     fakebin="$dir/fakebin"
     mkdir "$fakebin"
     case "$scenario" in
-      clean|stale-rewake)
-        printf 'epoch=7 owner_pid=999 outcome=%s updated_at=1\n' "${scenario/stale-/}" > "$dir/state/.claude-autoarm-epoch"
-        touch -t 202001010000 "$dir/state/.claude-autoarm-epoch" ;;
+      clean|stale-rewake) turnend_epoch_set "$dir" 7 999 "${scenario/stale-/}" 1 ;;
       failed-notice) seed_claude_failure "$dir" ;;
       away) : > "$dir/state/.afk" ;;
-      alarmed) : > "$dir/state/.claude-autoarm-failure-alarmed" ;;
+      alarmed) fm_test_kv_set "$dir/state" claude_autoarm_failure_alarmed 1 >/dev/null ;;
       owner-lock|budget-lock)
         lock=.claude-autoarm.lock
         [ "$scenario" != budget-lock ] || lock=.turnend-claude-blocks.lock
@@ -2582,12 +2535,12 @@ test_hook_claude_stop_path_absent_recovery_obeys_budget() {
         ln -s "$dir/budget-target" "$dir/state/.turnend-claude-blocks" ;;
       budget-dangling-symlink) ln -s "$dir/budget-missing" "$dir/state/.turnend-claude-blocks" ;;
       budget-rename)
-        cat > "$fakebin/mv" <<'SH'
+        cat > "$fakebin/python3" <<SH
 #!/usr/bin/env bash
-case "$*" in *'.turnend-claude-blocks'*) exit 1 ;; esac
-exec /bin/mv "$@"
+case "\$*" in *budget-account*) exit 1 ;; esac
+exec "$FM_TEST_REAL_PYTHON3" "\$@"
 SH
-        chmod +x "$fakebin/mv" ;;
+        chmod +x "$fakebin/python3" ;;
       alarm-write) mkdir "$dir/state/.claude-autoarm-failure-alarmed" ;;
     esac
     for i in 1 2 3 4 5 6; do
@@ -2618,16 +2571,16 @@ SH
       fi
     done
     case "$scenario" in
-      budget-lock|budget-rename) assert_absent "$dir/state/.turnend-claude-blocks" "$scenario invented a budget ledger" ;;
+      budget-lock|budget-rename) [ -z "$(fm_test_kv_get "$dir/state" turnend_claude_blocks || true)" ] || fail "$scenario invented a budget ledger" ;;
       budget-write|budget-dir-symlink) [ -d "$dir/state/.turnend-claude-blocks" ] || fail "$scenario replaced the unwritable budget path" ;;
       *)
-        count=$(sed -n '2s/^count=//p' "$dir/state/.turnend-claude-blocks")
+        count=$(turnend_budget_count "$dir" || true)
         [ "$count" -gt 3 ] || fail "$scenario must exhaust the budget, got count $count"
         case "$scenario" in
           failed-notice|alarmed|alarm-write) ;;
-          *) assert_absent "$dir/state/.claude-autoarm-failure-alarmed" "$scenario recorded the attended alarm without a verified failure episode" ;;
+          *) [ -z "$(fm_test_kv_get "$dir/state" claude_autoarm_failure_alarmed || true)" ] || fail "$scenario recorded the attended alarm without a verified failure episode" ;;
         esac
-        [ ! -L "$dir/state/.turnend-claude-blocks" ] || fail "$scenario left the budget path a symlink"
+        [ ! -L "$dir/state/supervision.sqlite" ] || fail "$scenario left the budget store a symlink"
         [ "$scenario" != budget-symlink ] || [ "$(cat "$dir/budget-target")" = untouched ] \
           || fail "budget-symlink wrote through the link" ;;
     esac
@@ -2647,7 +2600,7 @@ test_hook_claude_mode_verified_failure_stays_loud_after_budget() {
   assert_contains "$out" 'Keep this session attended' "bounded fail-open alarm omitted the attended-session action"
   assert_contains "$out" 'diagnose the automatic Stop-hook and watcher startup' "bounded fail-open alarm omitted automatic-mechanism diagnosis"
   assert_not_contains "$out" 'fm-watch-arm.sh' "bounded fail-open alarm assigned a manual watcher launch"
-  assert_present "$dir/state/.claude-autoarm-failure-alarmed" "bounded fail-open did not consume the episode alarm"
+  [ -n "$(fm_test_kv_get "$dir/state" claude_autoarm_failure_alarmed || true)" ] || fail "bounded fail-open did not consume the episode alarm"
   out2=$(FM_CLAUDE_AUTOARM_SYNC_WAIT_MS=100 run_hook_claude "$dir" true); status2=$?
   expect_code 0 "$status2" "a consumed attended alarm must not restart the block budget"
   assert_contains "$out2" 'FIRSTMATE SUPERVISION IS GENUINELY DOWN' "unsupervised stops after the attended alarm must remain loud"
@@ -2658,22 +2611,21 @@ test_hook_claude_mode_budget_does_not_require_failure_bookkeeping() {
   local no_notice notice_only out status
   no_notice=$(make_primary_dir "$TMP_ROOT/hook-claude-alarm-no-notice")
   : > "$no_notice/state/task1.meta"
-  printf 'epoch=3 owner_pid=999 outcome=failed-suppressed updated_at=1\n' > "$no_notice/state/.claude-autoarm-epoch"
-  touch -t 202001010000 "$no_notice/state/.claude-autoarm-epoch"
+  turnend_epoch_set "$no_notice" 3 999 failed-suppressed 1
   seed_claude_budget "$no_notice" 3
   out=$(FM_CLAUDE_AUTOARM_SYNC_WAIT_MS=100 run_hook_claude "$no_notice" true); status=$?
   expect_code 0 "$status" "an exhausted budget must allow loudly even without a failure notice"
   assert_contains "$out" 'FIRSTMATE SUPERVISION IS GENUINELY DOWN' "an exhausted budget without a failure notice must stay loud"
-  assert_absent "$no_notice/state/.claude-autoarm-failure-alarmed" "a failure epoch without the notice must not record the attended alarm"
+  [ -z "$(fm_test_kv_get "$no_notice/state" claude_autoarm_failure_alarmed || true)" ] || fail "a failure epoch without the notice must not record the attended alarm"
 
   notice_only=$(make_primary_dir "$TMP_ROOT/hook-claude-alarm-no-epoch")
   : > "$notice_only/state/task1.meta"
-  : > "$notice_only/state/.claude-autoarm-failure-notified"
+  fm_test_kv_set "$notice_only/state" claude_autoarm_failure_notified 1 >/dev/null
   seed_claude_budget "$notice_only" 3
   out=$(FM_CLAUDE_AUTOARM_SYNC_WAIT_MS=100 run_hook_claude "$notice_only" true); status=$?
   expect_code 0 "$status" "an exhausted budget must allow loudly even without a failure epoch"
   assert_contains "$out" 'FIRSTMATE SUPERVISION IS GENUINELY DOWN' "an exhausted budget without a failure epoch must stay loud"
-  assert_absent "$notice_only/state/.claude-autoarm-failure-alarmed" "a notice without a failure epoch must not record the attended alarm"
+  [ -z "$(fm_test_kv_get "$notice_only/state" claude_autoarm_failure_alarmed || true)" ] || fail "a notice without a failure epoch must not record the attended alarm"
   pass "fm-turnend-guard --claude: missing failure bookkeeping cannot extend the block budget"
 }
 
@@ -2687,13 +2639,10 @@ test_hook_claude_mode_away_mode_never_uses_stop_autoarm_fail_open() {
   out=$(FM_CLAUDE_AUTOARM_SYNC_WAIT_MS=100 run_hook_claude "$dir" true); status=$?
   expect_code 0 "$status" "Claude Stop-hook away mode must remain inside the same block budget"
   assert_contains "$out" 'FIRSTMATE SUPERVISION IS GENUINELY DOWN' "away-mode budget exhaustion must remain loud"
-  assert_absent "$dir/state/.claude-autoarm-failure-alarmed" "away mode consumed the Stop-autoarm attended alarm"
+  [ -z "$(fm_test_kv_get "$dir/state" claude_autoarm_failure_alarmed || true)" ] || fail "away mode consumed the Stop-autoarm attended alarm"
   pass "fm-turnend-guard --claude: away ownership stays loud inside the budget and excludes the Stop-autoarm alarm"
 }
 
-# The need goes away after the Stop reaches each recovery check: a fake sleep
-# fires it inside the wait, and a fake ln fires it at the terminal check's
-# owner-lock acquisition. The idle verdict allows, and the episode stays open.
 test_hook_claude_mode_idle_verdict_keeps_failure_episode() {
   local dir out status case_name wait_ms fakebin
   for case_name in post-wait in-wait terminal; do
@@ -2727,9 +2676,9 @@ SH
     expect_code 0 "$status" "$case_name idle verdict must allow the stop"
     [ ! -e "$dir/state/task1.meta" ] || fail "$case_name fixture never reached the recovery check"
     assert_not_contains "$out" 'FIRSTMATE SUPERVISION IS GENUINELY DOWN' "$case_name idle verdict took the exhausted exit"
-    assert_present "$dir/state/.claude-autoarm-failure-notified" "$case_name idle verdict cleared the failure notice"
-    assert_present "$dir/state/.turnend-claude-blocks" "$case_name idle verdict cleared the block budget"
-    assert_absent "$dir/state/.claude-autoarm-failure-alarmed" "$case_name idle verdict recorded the attended alarm"
+    [ -n "$(fm_test_kv_get "$dir/state" claude_autoarm_failure_notified || true)" ] || fail "$case_name idle verdict cleared the failure notice"
+    [ -n "$(turnend_budget_count "$dir" || true)" ] || fail "$case_name idle verdict cleared the block budget"
+    [ -z "$(fm_test_kv_get "$dir/state" claude_autoarm_failure_alarmed || true)" ] || fail "$case_name idle verdict recorded the attended alarm"
   done
   pass "fm-turnend-guard --claude: an idle verdict allows and keeps the failure episode open"
 }
@@ -2740,9 +2689,9 @@ test_hook_claude_mode_allow_resets_budget() {
   : > "$dir/state/task1.meta"
   out=$(FM_CLAUDE_AUTOARM_SYNC_WAIT_MS=100 run_hook_claude "$dir" false); status=$?
   expect_code 2 "$status" "first --claude block must exit 2"
-  [ -f "$dir/state/.turnend-claude-blocks" ] || fail "--claude block must record the consecutive-block budget"
-  : > "$dir/state/.claude-autoarm-failure-notified"
-  : > "$dir/state/.claude-autoarm-failure-alarmed"
+  [ -n "$(turnend_budget_count "$dir" || true)" ] || fail "--claude block must record the consecutive-block budget"
+  fm_test_kv_set "$dir/state" claude_autoarm_failure_notified 1 >/dev/null
+  fm_test_kv_set "$dir/state" claude_autoarm_failure_alarmed 1 >/dev/null
   sleep 60 &
   pid=$!
   identity=$(watcher_identity "$dir" "$pid") || {
@@ -2757,9 +2706,9 @@ test_hook_claude_mode_allow_resets_budget() {
   wait "$pid" 2>/dev/null || true
   rm -rf "$dir/state/.watch.lock"
   expect_code 0 "$status" "--claude must allow once the watcher is healthy again"
-  [ ! -f "$dir/state/.turnend-claude-blocks" ] || fail "--claude allow must reset the consecutive-block budget"
-  [ ! -f "$dir/state/.claude-autoarm-failure-notified" ] || fail "positive watcher recovery must reset the failure notice"
-  [ ! -f "$dir/state/.claude-autoarm-failure-alarmed" ] || fail "positive watcher recovery must reset the attended alarm"
+  [ -z "$(fm_test_kv_get "$dir/state" turnend_claude_blocks || true)" ] || fail "--claude allow must reset the consecutive-block budget"
+  [ -z "$(fm_test_kv_get "$dir/state" claude_autoarm_failure_notified || true)" ] || fail "positive watcher recovery must reset the failure notice"
+  [ -z "$(fm_test_kv_get "$dir/state" claude_autoarm_failure_alarmed || true)" ] || fail "positive watcher recovery must reset the attended alarm"
   out=$(FM_CLAUDE_AUTOARM_SYNC_WAIT_MS=100 run_hook_claude "$dir" false); status=$?
   expect_code 2 "$status" "a later unhealthy chain must re-block from a fresh budget"
   pass "fm-turnend-guard --claude: positive watcher recovery resets failure episode state"
@@ -2787,10 +2736,6 @@ test_hook_claude_mode_waits_for_late_claim() {
   pass "fm-turnend-guard --claude: bounded claim wait avoids a token-consuming forced continuation"
 }
 
-# The default wait must cover the measured claim latency (docs/turnend-guard.md
-# "The wait's measured basis"): a claim published by the real claim path 2.5
-# seconds into the wait - past the old 800 ms default, inside the measured
-# window - lets the stop end without a block or a consumed continuation.
 test_hook_claude_mode_default_wait_covers_measured_claim_latency() {
   local dir helper out status holder
   dir=$(make_primary_dir "$TMP_ROOT/hook-claude-default-wait")
@@ -2820,7 +2765,7 @@ test_hook_claude_mode_default_wait_covers_measured_claim_latency() {
   wait "$helper" 2>/dev/null || true
   expect_code 0 "$status" "the default wait must outlast a claim published 2.5s into it"
   [ -z "$out" ] || fail "default-wait late claim produced output: $out"
-  assert_absent "$dir/state/.turnend-claude-blocks" "a covered late claim must not consume a block"
+  [ -z "$(fm_test_kv_get "$dir/state" turnend_claude_blocks || true)" ] || fail "a covered late claim must not consume a block"
   pass "fm-turnend-guard --claude: default wait covers a claim 2.5s after the wait starts"
 }
 

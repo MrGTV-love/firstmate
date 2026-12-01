@@ -51,11 +51,7 @@ count_notes() {
 }
 
 count_wakes() {
-  if [ -f "$1/state/.wake-queue" ]; then
-    grep -c 'inbox:' "$1/state/.wake-queue" || true
-  else
-    printf '0\n'
-  fi
+  fm_test_wake_count_grep "$1/state" 'inbox:'
 }
 
 # --- human note path is unchanged without the new flags ---------------------
@@ -426,7 +422,7 @@ queue_note() {  # <home> <text> -> note id
 }
 
 queue_rows() {  # <home>
-  awk 'END { print NR + 0 }' "$1/state/.wake-queue" 2>/dev/null || printf '0\n'
+  fm_test_wake_count "$1/state"
 }
 
 # Unacked note in range: refused, id named, queue untouched; acked: passes.
@@ -597,25 +593,24 @@ else
   pass "an unreadable inbox fails closed and the wake rows stay"
 fi
 
-# A queue scan that fails is not an empty range. The awk shim fails only the
-# captain-note scan and runs every other awk as itself; the control runs the same
-# shim unarmed over a range that holds no note row.
+# A queue scan that fails is not an empty range. The python3 store shim fails
+# only the drain ack-prepare queue scan and runs every other call as itself; the
+# control runs the same shim unarmed over a range that holds no note row.
 home=$(make_drain_home ack-gate-scan-fault)
 note_id=$(queue_note "$home" "note behind a failing queue scan")
 ack_args=$(present "$home")
 rows_before=$(queue_rows "$home")
 shim_dir="$home/shim"
 mkdir -p "$shim_dir"
-real_awk=$(command -v awk)
-cat > "$shim_dir/awk" <<SHIM
+cat > "$shim_dir/python3" <<SHIM
 #!/bin/sh
-case "\$*" in
-  *"captain inbox note"*)
+case " \$* " in
+  *" drain ack-prepare "*)
     if [ -e "$home/fail-scan" ]; then echo "injected queue reader failure" >&2; : > "$home/scan-fired"; exit 1; fi ;;
 esac
-exec "$real_awk" "\$@"
+exec "$FM_TEST_REAL_PYTHON3" "\$@"
 SHIM
-chmod +x "$shim_dir/awk"
+chmod +x "$shim_dir/python3"
 : > "$home/fail-scan"
 set +e
 # shellcheck disable=SC2086
@@ -667,7 +662,7 @@ assert_equals "3" "$(queue_rows "$home")" "the refusals consumed nothing"
 # shellcheck disable=SC2086
 FM_WAKE_ACK_AWAY_DAEMON=1 run_drain "$home" $ack_args --keep-unacked-notes >/dev/null 2>&1 || fail "the away daemon's keep-mode ack must succeed"
 assert_equals "1" "$(queue_rows "$home")" "only the note's row stays"
-assert_contains "$(cat "$home/state/.wake-queue")" "inbox:$note_id" "the kept row is the note's row"
+assert_contains "$(fm_test_wake_lines "$home/state")" "inbox:$note_id" "the kept row is the note's row"
 assert_present "$home/state/inbox/$note_id.note" "keep mode never acks the note"
 run_inbox "$home" drain --ack "$note_id" >/dev/null || fail "drain --ack failed"
 # shellcheck disable=SC2086
@@ -686,7 +681,7 @@ pass "keep mode is the away daemon's alone: it keeps note rows and retires the r
 
 # A refused ack must not change main's claim. Rows 1-3 are presented and claimed;
 # row 4 is a pending captain inbox note and row 5 arrives unclaimed. The refused
-# ack of 1-5 leaves the claim file byte-identical, so rows 4 and 5 are not main-owned;
+# ack of 1-5 leaves main's claim unchanged, so rows 4 and 5 stay unowned;
 # once the note is acked the same ack consumes all five rows.
 home=$(make_drain_home ack-refusal-keeps-claim)
 append_keyed_signal "$home" taska
@@ -696,15 +691,15 @@ ack_args=$(present "$home")
 generation=$(printf '%s' "$ack_args" | sed 's/.*--recovery-generation //')
 note_id=$(queue_note "$home" "note in a range main is refusing")
 append_keyed_signal "$home" taskd
-assert_equals "1 2 3 4 5" "$(awk -F '\t' 'NF >= 5 { printf "%s%s", (n++ ? " " : ""), $2 }' "$home/state/.wake-queue")" "the range holds rows 1-5"
-claim_before=$(cat "$home/state/.main-eligible-rows")
+assert_equals "1 2 3 4 5" "$(fm_test_wake_lines "$home/state" | awk -F '\t' 'NF >= 5 { printf "%s%s", (n++ ? " " : ""), $2 }')" "the range holds rows 1-5"
+claim_before=$(fm_test_main_claims "$home/state")
 set +e
 refusal=$(run_drain "$home" --ack-through 5 --recovery-generation "$generation" 2>&1)
 refusal_rc=$?
 set -e
 assert_not_equals "0" "$refusal_rc" "the ack of a range holding a pending note is refused"
 assert_contains "$refusal" "$note_id" "the refusal names the pending note"
-assert_equals "$claim_before" "$(cat "$home/state/.main-eligible-rows")" "a refused ack leaves main's claim unchanged, so rows 4 and 5 stay unowned"
+assert_equals "$claim_before" "$(fm_test_main_claims "$home/state")" "a refused ack leaves main's claim unchanged, so rows 4 and 5 stay unowned"
 run_inbox "$home" drain --ack "$note_id" >/dev/null || fail "drain --ack failed"
 run_drain "$home" --ack-through 5 --recovery-generation "$generation" >/dev/null 2>&1 || fail "the ack must pass once the note is acked"
 assert_equals "0" "$(queue_rows "$home")" "the passing ack consumes rows 4 and 5 with the rest of the range"
@@ -721,7 +716,7 @@ run_inbox "$home" drain --ack "$note_id" >/dev/null || fail "drain --ack failed"
 ack_args=$(present "$home")
 generation=$(printf '%s' "$ack_args" | sed 's/.*--recovery-generation //')
 append_keyed_signal "$home" taskc
-claim_before=$(cat "$home/state/.main-eligible-rows")
+claim_before=$(fm_test_main_claims "$home/state")
 cp -R "$ROOT/bin" "$home/bin"
 cat > "$home/bin/fm-inbox.sh" <<SHIM
 #!/usr/bin/env bash
@@ -745,7 +740,7 @@ set -e
 assert_equals "2" "$(cat "$home/pending-calls")" "the refusal came from the second note check, inside the receipt window"
 assert_not_equals "0" "$refusal_rc" "the ack is refused when the note is pending again at the second check"
 assert_contains "$refusal" "$note_id" "the refusal names the note"
-assert_equals "$claim_before" "$(cat "$home/state/.main-eligible-rows")" "a refused ack leaves main's claim as it was, so row 3 stays unowned"
+assert_equals "$claim_before" "$(fm_test_main_claims "$home/state")" "a refused ack leaves main's claim as it was, so row 3 stays unowned"
 assert_equals "3" "$(queue_rows "$home")" "a refused ack consumes no wake row"
 run_inbox "$home" drain --ack "$note_id" >/dev/null || fail "drain --ack failed"
 run_drain "$home" --ack-through 3 --recovery-generation "$generation" >/dev/null 2>&1 || fail "the ack must pass once the note is acked again"
@@ -913,16 +908,16 @@ SHIM
     grant release g1 || fail "branch grant release failed"
     second=$(run_drain "$home" 2>&1) || fail "the second main drain failed"
     assert_contains "$second" "$note_id" "the second main drain presented the note released from the grant"
-    ls "$home"/state/.wake-ack-rows.* >/dev/null 2>&1 \
-      || fail "the concurrent drain removed the live ack's row set"
+    [ "$(fm_test_ack_batches_count "$home/state")" -gt 0 ] \
+      || fail "the concurrent drain removed the live ack's batch"
   else
-    rm -f "$home"/state/.wake-ack-rows.*
+    fm_test_ack_batches_clear "$home/state"
   fi
   printf 'go\n' > "$fifo"
   race_rc=0
   wait "$race_pid" || race_rc=$?
   race_pid=
-  queue=$(cat "$home/state/.wake-queue")
+  queue=$(fm_test_wake_lines "$home/state")
   assert_present "$home/state/inbox/$note_id.note" "$mode: the note is still pending"
   assert_contains "$queue" "inbox:$note_id" "$mode: the unchecked note's wake row survives"
   if [ "$mode" = claim ]; then
@@ -949,7 +944,7 @@ pass "a row claimed while the lock is released is not consumed unchecked: checke
 barrier_ack_case ack-gate-rowset-vanishes vanish
 pass "a row set that vanishes while the lock is released is an explicit failure"
 
-# Scratch rotation spares the row set of a live ack and removes one whose pid is gone.
+# Batch cleanup spares the ack batch of a live owner and removes one whose pid is gone.
 home=$(make_drain_home ack-rows-rotation)
 append_signal_row "$home"
 sleep 300 &
@@ -957,12 +952,12 @@ live_pid=$!
 ( : ) &
 dead_pid=$!
 wait "$dead_pid" || true
-: > "$home/state/.wake-ack-rows.$dead_pid.AAAAAA"
-: > "$home/state/.wake-ack-rows.$live_pid.BBBBBB"
+fm_test_store "$home/state" drain ack-prepare --actor main --through 1 --pid "$dead_pid" >/dev/null
+fm_test_store "$home/state" drain ack-prepare --actor main --through 1 --pid "$live_pid" >/dev/null
+assert_equals "2" "$(fm_test_ack_batches_count "$home/state")" "both ack batches are recorded before drain"
 run_drain "$home" >/dev/null 2>&1 || fail "the presentation drain failed"
 kill "$live_pid" 2>/dev/null || true
-assert_absent "$home/state/.wake-ack-rows.$dead_pid.AAAAAA" "a row set whose pid is gone is rotated away"
-assert_present "$home/state/.wake-ack-rows.$live_pid.BBBBBB" "a row set whose pid is live is kept"
+assert_equals "1" "$(fm_test_ack_batches_count "$home/state")" "a dead ack batch is reaped and a live ack batch is kept"
 pass "scratch rotation keeps a live ack's row set and removes a dead one's"
 
 # One lock serializes the ack decision and the replay publication. A writer is

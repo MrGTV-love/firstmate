@@ -60,8 +60,8 @@ install_pi_branch_extension_fixture() {
   cp "$ROOT/.pi/extensions/lib/fm-calm-visibility.ts" "$repo/.pi/extensions/lib/fm-calm-visibility.ts"
   cp "$ROOT/.pi/extensions/lib/fm-operational-input.ts" "$repo/.pi/extensions/lib/fm-operational-input.ts"
   mkdir -p "$repo/bin"
-  cp "$ROOT/bin/fm-operational-input.sh" "$repo/bin/fm-operational-input.sh"
-  chmod +x "$repo/bin/fm-operational-input.sh"
+  cp "$ROOT/bin/fm-operational-input.sh" "$ROOT/bin/fm_supervision_store.py" "$repo/bin/"
+  chmod +x "$repo/bin/fm-operational-input.sh" "$repo/bin/fm_supervision_store.py"
   cat > "$repo/node_modules/@earendil-works/pi-coding-agent/package.json" <<'JSON'
 {"name":"@earendil-works/pi-coding-agent","type":"module","exports":"./index.js"}
 JSON
@@ -420,11 +420,44 @@ JS
 # Shared driver preamble: a fake main-session ExtensionAPI with a synchronous
 # event bus (mirrors pi's EventEmitter-backed bus), captured handlers, and
 # captured main-bound messages.
+export FM_PI_BRANCH_HELPER="$TMP_ROOT/store-helper.mjs"
+cat > "$FM_PI_BRANCH_HELPER" <<'JS'
+import { execFileSync } from "node:child_process";
+import { existsSync, unlinkSync } from "node:fs";
+const storePy = () => process.env.FM_SUPERVISION_STORE || `${process.env.FM_ROOT_OVERRIDE}/bin/fm_supervision_store.py`;
+function pyStore(stateDir, code, ...extra) {
+  return execFileSync("python3", ["-c", `import os,sys\nsys.path.insert(0,os.path.dirname(sys.argv[1]))\nfrom fm_supervision_store import SupervisionStore\n${code}`, storePy(), stateDir, ...extra], { encoding: "utf8" });
+}
+export function seedWake(stateDir, raw) {
+  if (existsSync(`${stateDir}/.wake-queue`)) unlinkSync(`${stateDir}/.wake-queue`);
+  pyStore(stateDir, 's,raw=sys.argv[2:4]\ndef fn(c):\n  c.execute("DELETE FROM actor_claims"); c.execute("DELETE FROM wake_queue")\n  for ln in raw.splitlines():\n    if not ln: continue\n    f=ln.split("\\t")\n    c.execute("INSERT INTO wake_queue(epoch,kind,wake_key,payload) VALUES(1,\'corrupt\',\'corrupt\',?)",(ln,)) if len(f)<5 or not f[1].isdigit() else c.execute("INSERT INTO wake_queue(epoch,seq,kind,wake_key,payload) VALUES(?,?,?,?,?)",(int(f[0]) if f[0].isdigit() else 1,int(f[1]),f[2],f[3],f[4]))\nSupervisionStore(s)._with_tx(fn)', raw);
+}
+export function appendWake(stateDir, raw) {
+  pyStore(stateDir, 's,raw=sys.argv[2:4]\ndef fn(c):\n  for ln in raw.splitlines():\n    if not ln: continue\n    f=ln.split("\\t")\n    c.execute("INSERT INTO wake_queue(epoch,seq,kind,wake_key,payload) VALUES(?,?,?,?,?)",(int(f[0]) if f[0].isdigit() else 1,int(f[1]),f[2],f[3],f[4]))\nSupervisionStore(s)._with_tx(fn)', raw);
+}
+export function queueRows(stateDir) {
+  return existsSync(`${stateDir}/supervision.sqlite`) ? execFileSync("python3", [storePy(), "wake", "list", "--readonly", "--state", stateDir], { encoding: "utf8" }) : "";
+}
+export function claimedRows(stateDir, actor = "branch") {
+  const out = pyStore(stateDir, 's,a=sys.argv[2:4]\nrows=SupervisionStore(s,readonly=True)._with_ro(lambda c:[str(r[0]) for r in c.execute("SELECT seq FROM actor_claims WHERE actor=? ORDER BY seq ASC",(a,))],default=[])\nprint("\\n".join(rows))', actor).trim();
+  return out ? out.split("\n") : [];
+}
+export function claimMainRows(stateDir, seqs) {
+  pyStore(stateDir, 's,raw=sys.argv[2:4]\ndef fn(c):\n  for q in raw.split(","):\n    if q: c.execute("INSERT OR REPLACE INTO actor_claims(seq,actor,claimed_at) VALUES(?,\'main\',1)",(int(q),))\nSupervisionStore(s)._with_tx(fn)', seqs.join(","));
+}
+export function clearPresCursor(stateDir, taskId) {
+  pyStore(stateDir, 's,tid=sys.argv[2:4]; SupervisionStore(s)._with_tx(lambda c:c.execute("UPDATE status_cursors SET file_ident=\'\', presentation_offset=0 WHERE task_id=?",(tid,)))', taskId);
+}
+JS
+
 DRIVER_PRELUDE_FILE="$TMP_ROOT/driver-prelude.js"
 cat > "$DRIVER_PRELUDE_FILE" <<'JS'
 const { spawnSync } = await import("node:child_process");
 const { mkdirSync, writeFileSync } = await import("node:fs");
 const { pathToFileURL } = await import("node:url");
+const { seedWake, appendWake, queueRows, claimedRows, claimMainRows, clearPresCursor } =
+  await import(pathToFileURL(process.env.FM_PI_BRANCH_HELPER).href);
+Object.assign(globalThis, { seedWake, appendWake, queueRows, claimedRows, claimMainRows, clearPresCursor });
 
 const home = process.env.FM_HOME;
 const realRoot = process.env.FM_ROOT_OVERRIDE;
@@ -632,13 +665,13 @@ function dispatch(message, projects, heartbeat, eligible) {
     const row = offer.heartbeat
       ? "1\t1\theartbeat\theartbeat\theartbeat\n"
       : `1\t1\tsignal\tbranch-driver.status\t${message}\n`;
-    writeFileSync(`${home}/state/.wake-queue`, row);
+    seedWake(`${home}/state`, row);
   }
   bus.emit("fm-branch-supervision:dispatch", offer);
   return offer;
 }
 async function settle(predicate, label) {
-  for (let i = 0; i < 250; i += 1) {
+  for (let i = 0; i < 1500; i += 1) {
     if (predicate()) return;
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
@@ -1112,7 +1145,7 @@ if (fleetOperations.length !== 10 || fleetOperations.some((operation) => operati
 if (fleetOperations.some((operation) => operation.actor !== "branch")) {
   throw new Error(`main took fleet-event ownership: ${JSON.stringify(fleetOperations)}`);
 }
-if (existsSync(`${home}/state/.wake-queue`) && readFileSync(`${home}/state/.wake-queue`, "utf8") !== "") {
+if (queueRows(`${home}/state`) !== "") {
   throw new Error("acknowledged fleet wake remained queued for another owner");
 }
 const rows = readFileSync(`${home}/state/branch-outcomes.jsonl`, "utf8").trim().split("\n").map((line) => JSON.parse(line));
@@ -1749,10 +1782,10 @@ test_branch_default_on_heartbeat_afk_and_fallback() {
   mkdir -p "$home/state" "$home/config" "$broken/bin"
   install_pi_branch_extension_fixture "$repo"
   cp "$ROOT/bin/fm-branch-outcome.sh" "$ROOT/bin/fm-classify-lib.sh" "$ROOT/bin/fm-status-record-lib.sh" \
-    "$ROOT/bin/fm-status-decision-lib.sh" "$ROOT/bin/fm-status-event-lib.sh" \
-    "$ROOT/bin/fm-status-wake-lib.sh" "$ROOT/bin/fm-status-io-lib.sh" "$ROOT/bin/fm-file-identity-lib.sh" "$ROOT/bin/fm-status-cap-lib.sh" "$ROOT/bin/fm-utc-lib.sh" \
+    "$ROOT/bin/fm-lock-core-lib.sh" "$ROOT/bin/fm-slot-lock-lib.sh" "$ROOT/bin/fm_supervision_store.py" \
+    "$ROOT/bin/fm-file-identity-lib.sh" "$ROOT/bin/fm-status-cap-lib.sh" "$ROOT/bin/fm-utc-lib.sh" \
     "$ROOT/bin/fm-lease.sh" "$ROOT/bin/fm-lease-lib.sh" "$ROOT/bin/fm-timeout-lib.sh" \
-    "$ROOT/bin/fm-wake-lib.sh" "$ROOT/bin/fm-path-lib.sh" "$ROOT/bin/fm-secondmate-parent-lib.sh" "$ROOT/bin/fm-wake-grant.sh" "$broken/bin/"
+    "$ROOT/bin/fm-wake-lib.sh" "$ROOT/bin/fm-path-lib.sh" "$ROOT/bin/fm-secondmate-parent-lib.sh" "$ROOT/bin/fm-secondmate-registry-lib.sh" "$ROOT/bin/fm-wake-grant.sh" "$broken/bin/"
   cat > "$broken/bin/fm-branch-prompt.sh" <<'SH'
 #!/usr/bin/env bash
 echo "synthetic generator failure" >&2
@@ -2094,10 +2127,7 @@ if (JSON.stringify(unprocessedSeqs()) !== JSON.stringify([seq1])) throw new Erro
 // session is the same one (no rebuild, so the prefix is untouched), the
 // check and heartbeat rows are claimed, and a claimed check row lifts task
 // scoping so the branch may report fleet.
-writeFileSync(
-  `${home}/state/.wake-queue`,
-  "1\t1\tsignal\tbranch-driver.status\tsignal: away wake\n2\t2\tcheck\tmain-only\tcheck: task-d.check.sh: PR merged\n3\t3\theartbeat\theartbeat\theartbeat\n",
-);
+seedWake(`${home}/state`, "1\t1\tsignal\tbranch-driver.status\tsignal: away wake\n2\t2\tcheck\tmain-only\tcheck: task-d.check.sh: PR merged\n3\t3\theartbeat\theartbeat\theartbeat\n");
 globalThis.__fmOnBranchPrompt = () => new Promise((resolve) => { finishPrompt = resolve; });
 const awayOffer = {
   message: "signal: away wake",
@@ -2123,7 +2153,7 @@ if (!readback.endsWith("    merge task-d when green, then cut the prerelease\n  
 if (!awayPrompt.includes("act on them by your own judgment")) throw new Error(`the away tail lost the words-execution rule: ${awayPrompt}`);
 if (awayPrompt.includes("does not execute them")) throw new Error(`the away tail still calls the words inert: ${awayPrompt}`);
 if (!awayPrompt.endsWith(`The record, verbatim:\n${readback}`)) throw new Error(`the tail does not end with the record's read-back verbatim, trailing whitespace included: ${JSON.stringify(awayPrompt)}`);
-const snapshot = readFileSync(`${home}/state/.branch-eligible-rows`, "utf8").trim().split("\n").join(",");
+const snapshot = claimedRows(`${home}/state`).join(",");
 if (snapshot !== "1,2,3") throw new Error(`the away wake claimed rows ${snapshot}, not every row`);
 const fleet = await report.execute("c2", { task: "fleet", verdict: "captain", summary: "per your away instructions: merged task-d's PR once green" }, undefined, undefined, {});
 if (fleet.isError) throw new Error(`a fleet report under a claimed check row was refused: ${JSON.stringify(fleet)}`);
@@ -2208,8 +2238,7 @@ const run = (args, label, extra = {}) => {
   if (result.status !== 0) throw new Error(`${label} failed: ${result.stderr}`);
   return result.stdout || "";
 };
-const queued = () => (existsSync(`${state}/.wake-queue`) ? readFileSync(`${state}/.wake-queue`, "utf8") : "")
-  .split("\n").filter(Boolean);
+const queued = () => queueRows(state).split("\n").filter(Boolean);
 const outcomes = () => outcomeScript(["list", "--recent", "100"]).split("\n").filter(Boolean).map((line) => JSON.parse(line));
 const captains = () => outcomes().filter((row) => row.verdict === "captain");
 const unprocessedSeqs = () => outcomeScript(["unprocessed"]).split("\n").filter(Boolean).map((line) => JSON.parse(line).seq);
@@ -2325,7 +2354,7 @@ const contract = (args) => {
 
 await fire("session_start", {});
 contract(["enter"]);
-writeFileSync(`${home}/state/.wake-queue`, "1\t1\tcheck\tmain-only\tcheck: task-d.check.sh: PR merged\n");
+seedWake(`${home}/state`, "1\t1\tcheck\tmain-only\tcheck: task-d.check.sh: PR merged\n");
 contract(["archive"]);
 const offer = makeOffer("check: task-d.check.sh: PR merged", [], false, true, true);
 bus.emit("fm-branch-supervision:dispatch", offer);
@@ -2342,11 +2371,11 @@ if (mainUserMessages.length !== 0) {
 }
 
 contract(["enter"]);
-writeFileSync(`${home}/state/.wake-queue`, "1\t1\tsignal\tbranch-driver.status\tsignal: branch-driver.status\n");
+seedWake(`${home}/state`, "1\t1\tsignal\tbranch-driver.status\tsignal: branch-driver.status\n");
 const taskLocal = makeOffer("signal: branch-driver.status", [approvedProject], false, true);
 bus.emit("fm-branch-supervision:dispatch", taskLocal);
 if (!taskLocal.accepted) throw new Error("the attended-eligible away wake was refused at accept");
-writeFileSync(`${home}/state/.wake-queue`, "");
+seedWake(`${home}/state`, "");
 const quiet = await taskLocal.settlement.then(() => null, (error) => error);
 if (quiet instanceof Error) {
   throw new Error(`an attended-eligible wake threw after it was drained: ${quiet.message}`);
@@ -2390,17 +2419,14 @@ const contract = (args) => {
 
 await fire("session_start", {}, defaultSessionCtx);
 contract(["enter"]);
-writeFileSync(
-  `${home}/state/.wake-queue`,
-  "1\t1\tsignal\tbranch-driver.status\tsignal: branch-driver.status\n2\t2\theartbeat\theartbeat\theartbeat\n",
-);
+seedWake(`${home}/state`, "1\t1\tsignal\tbranch-driver.status\tsignal: branch-driver.status\n2\t2\theartbeat\theartbeat\theartbeat\n");
 let finishPrompt;
 globalThis.__fmOnBranchPrompt = () => new Promise((resolve) => { finishPrompt = resolve; });
 const offer = makeOffer("signal: branch-driver.status", [approvedProject], false, true);
 bus.emit("fm-branch-supervision:dispatch", offer);
 if (!offer.accepted) throw new Error("the mixed away wake was refused");
 await settle(() => (globalThis.__fmPrompts ?? []).length === 1, "mixed away branch prompt");
-const snapshot = readFileSync(`${home}/state/.branch-eligible-rows`, "utf8").trim().split("\n").join(",");
+const snapshot = claimedRows(`${home}/state`).join(",");
 if (snapshot !== "1,2") throw new Error(`the mixed away wake claimed rows ${snapshot}, not signal+heartbeat`);
 const session = globalThis.__fmSessions[0];
 const report = session.options.customTools.find((tool) => tool.name === "fm_branch_report");
@@ -2436,7 +2462,7 @@ const offer = dispatch("heartbeat", [], true, true);
 if (!offer.accepted) throw new Error("eligible heartbeat offer was not accepted");
 // A main-only notice arrives between offer acceptance and the branch's own
 // drain. It must not carry the fleet review into the captain's chat.
-appendFileSync(`${home}/state/.wake-queue`, "2\t2\tcheck\tx-inbox\tcheck: pending x mention\n");
+appendWake(`${home}/state`, "2\t2\tcheck\tx-inbox\tcheck: pending x mention\n");
 for (let i = 0; i < 250 && !globalThis.__fmPromptStarted && mainUserMessages.length === 0; i += 1) {
   await new Promise((resolve) => setTimeout(resolve, 10));
 }
@@ -2446,11 +2472,11 @@ if (mainUserMessages.length !== 0) {
 if (!globalThis.__fmPromptStarted) {
   throw new Error("the branch was never prompted even though the heartbeat stayed eligible");
 }
-const snapshot = readFileSync(`${home}/state/.branch-eligible-rows`, "utf8").trim().split("\n");
+const snapshot = claimedRows(`${home}/state`);
 if (!snapshot.includes("1")) throw new Error(`eligible-row snapshot omitted the heartbeat row: ${snapshot}`);
 if (snapshot.includes("2")) throw new Error(`eligible-row snapshot granted the main-owned row: ${snapshot}`);
 releasePrompt();
-const queue = readFileSync(`${home}/state/.wake-queue`, "utf8");
+const queue = queueRows(`${home}/state`);
 if (!queue.includes("\theartbeat\t") || !queue.includes("\tcheck\t")) {
   throw new Error(`the pre-drain recheck mutated the queued set: ${queue}`);
 }
@@ -2508,7 +2534,7 @@ if (!fleet.isError || !fleet.content[0].text.includes("never fleet")) {
 const named = await report.execute("named", { task: "branch-driver", verdict: "routine", summary: "worker healthy" }, undefined, undefined, {});
 if (named.isError) throw new Error(`the wake's own task was refused: ${JSON.stringify(named)}`);
 finish();
-await settle(() => !existsSync(`${home}/state/.branch-eligible-rows`), "task-local grant release");
+await settle(() => claimedRows(`${home}/state`).length === 0, "task-local grant release");
 
 // A heartbeat review is not scoped by task: it may report any task id, a
 // task whose records are already gone, and fleet.
@@ -2534,11 +2560,7 @@ if (JSON.stringify(stored) !== JSON.stringify(["branch-driver", "other-task", "r
 // signal row by its status-log key, a stale row by the endpoint a task's
 // metadata records.
 const lib = await import(pathToFileURL(`${dirname(process.env.PLUGIN)}/lib/fm-branch-dispatch.ts`).href);
-writeFileSync(`${home}/state/.wake-queue`, [
-  "1\t1\tsignal\tbranch-driver.status\tsignal: done",
-  "2\t2\tstale\tdefault:wX:p1\tstale: default:wX:p1 (idle 378s)",
-  "3\t3\tcheck\tmerge-poll\tcheck: merged",
-].join("\n") + "\n");
+seedWake(`${home}/state`, "1\t1\tsignal\tbranch-driver.status\tsignal: done\n2\t2\tstale\tdefault:wX:p1\tstale: default:wX:p1 (idle 378s)\n3\t3\tcheck\tmerge-poll\tcheck: merged\n");
 const scope = lib.scopeForUnreadWake(`${home}/state`, false);
 if (JSON.stringify([...scope.eligibleTasks].sort()) !== JSON.stringify(["branch-driver", "other-task"])) {
   throw new Error(`eligible rows resolved to the wrong tasks: ${JSON.stringify(scope)}`);
@@ -2581,7 +2603,7 @@ if (!offer.accepted) throw new Error("eligible task-local offer was not accepted
 // A main-only notice arrives while main is still finishing its own earlier
 // turn - unacked, still sitting in the queue - between offer acceptance and
 // the branch's own drain.
-appendFileSync(`${home}/state/.wake-queue`, "2\t2\tcheck\tx-inbox\tcheck: pending x mention\n");
+appendWake(`${home}/state`, "2\t2\tcheck\tx-inbox\tcheck: pending x mention\n");
 for (let i = 0; i < 250 && !globalThis.__fmPromptStarted && mainUserMessages.length === 0; i += 1) {
   await new Promise((resolve) => setTimeout(resolve, 10));
 }
@@ -2591,10 +2613,10 @@ if (mainUserMessages.length !== 0) {
 if (!globalThis.__fmPromptStarted) {
   throw new Error("the branch was never prompted even though its own row stayed eligible");
 }
-const snapshot = readFileSync(`${home}/state/.branch-eligible-rows`, "utf8").trim().split("\n");
+const snapshot = claimedRows(`${home}/state`);
 if (!snapshot.includes("1")) throw new Error(`eligible-row snapshot omitted the task-local row: ${snapshot}`);
 if (snapshot.includes("2")) throw new Error(`eligible-row snapshot granted the main-owned row: ${snapshot}`);
-const queue = readFileSync(`${home}/state/.wake-queue`, "utf8");
+const queue = queueRows(`${home}/state`);
 if (!queue.includes("\tcheck\tx-inbox\t")) {
   throw new Error(`the main-owned row must remain queued for main, untouched: ${queue}`);
 }
@@ -2602,10 +2624,10 @@ releasePrompt();
 for (let i = 0; i < 250 && (globalThis.__fmPrompts ?? []).length === 0; i += 1) {
   await new Promise((resolve) => setTimeout(resolve, 10));
 }
-for (let i = 0; i < 250 && existsSync(`${home}/state/.branch-eligible-rows`); i += 1) {
+for (let i = 0; i < 250 && claimedRows(`${home}/state`).length > 0; i += 1) {
   await new Promise((resolve) => setTimeout(resolve, 10));
 }
-if (existsSync(`${home}/state/.branch-eligible-rows`)) {
+if (claimedRows(`${home}/state`).length > 0) {
   throw new Error("settled branch prompt retained its row grant");
 }
 process.exit(0);
@@ -2636,11 +2658,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 
 fire("session_start", {});
-writeFileSync(
-  `${home}/state/.wake-queue`,
-  "1\t1\tsignal\tbranch-driver.status\tsignal: routine progress\n" +
-    "2\t2\tsignal\tdecision-task.status\tneeds-decision: decision-task.status\n",
-);
+seedWake(`${home}/state`, "1\t1\tsignal\tbranch-driver.status\tsignal: routine progress\n2\t2\tsignal\tdecision-task.status\tneeds-decision: decision-task.status\n");
 let releasePrompt;
 globalThis.__fmPromptGate = new Promise((resolve) => { releasePrompt = resolve; });
 const offer = makeOffer("signal: branch-driver.status");
@@ -2652,7 +2670,7 @@ for (let i = 0; i < 250 && !globalThis.__fmPromptStarted; i += 1) {
 if (!globalThis.__fmPromptStarted) {
   throw new Error("a co-present needs-decision row vetoed the accepted routine branch prompt");
 }
-const snapshot = readFileSync(`${home}/state/.branch-eligible-rows`, "utf8").trim().split("\n");
+const snapshot = claimedRows(`${home}/state`);
 if (!snapshot.includes("1") || snapshot.includes("2")) {
   throw new Error(`mixed queue granted the wrong rows to branch: ${snapshot}`);
 }
@@ -2661,7 +2679,7 @@ const failure = await offer.settlement.then(() => null, (error) => error);
 if (!(failure instanceof Error) || !failure.message.includes("produced no durable outcome")) {
   throw new Error(`accepted wake settled without delivery instead of rejecting to fallback: ${String(failure)}`);
 }
-if (existsSync(`${home}/state/.branch-eligible-rows`)) {
+if (claimedRows(`${home}/state`).length > 0) {
   throw new Error("failed branch prompt retained its routine-row grant");
 }
 const drain = spawnSync("bash", [`${realRoot}/bin/fm-wake-drain.sh`], {
@@ -2710,10 +2728,10 @@ if (!(failure instanceof Error) || !failure.message.includes("produced no durabl
   throw new Error(`settled prompt did not reject delivery ownership: ${String(failure)}`);
 }
 if (mainUserMessages.length !== 0) throw new Error("branch bypassed watcher-owned fallback delivery");
-for (let i = 0; i < 250 && existsSync(`${home}/state/.branch-eligible-rows`); i += 1) {
+for (let i = 0; i < 250 && claimedRows(`${home}/state`).length > 0; i += 1) {
   await new Promise((resolve) => setTimeout(resolve, 10));
 }
-if (existsSync(`${home}/state/.branch-eligible-rows`)) {
+if (claimedRows(`${home}/state`).length > 0) {
   throw new Error("settled prompt left its unacknowledged grant active");
 }
 const drain = spawnSync("bash", [`${realRoot}/bin/fm-wake-drain.sh`], {
@@ -2816,7 +2834,7 @@ if (!(firstFailure instanceof Error) ||
   throw new Error(`provider-error settlement lost the settled error turn: ${String(firstFailure)}`);
 }
 if (mainUserMessages.length !== 0) throw new Error("branch bypassed watcher-owned fallback delivery");
-if (existsSync(`${home}/state/.branch-eligible-rows`)) {
+if (claimedRows(`${home}/state`).length > 0) {
   throw new Error("provider-error fallback left the claimed row grant active");
 }
 
@@ -2873,7 +2891,7 @@ if (!(failedProbeError instanceof Error) || !failedProbeError.message.includes("
   throw new Error(`failed cooldown probe did not reject settlement: ${String(failedProbeError)}`);
 }
 if (mainUserMessages.length !== 0) throw new Error("failed cooldown probe bypassed watcher-owned fallback delivery");
-if (existsSync(`${home}/state/.branch-eligible-rows`)) {
+if (claimedRows(`${home}/state`).length > 0) {
   throw new Error("failed cooldown probe left the claimed row grant active");
 }
 
@@ -2906,7 +2924,7 @@ if (!(afterRecoveryFailure instanceof Error) || !afterRecoveryFailure.message.in
   throw new Error(`first post-recovery provider error did not reject settlement: ${String(afterRecoveryFailure)}`);
 }
 if (mainUserMessages.length !== 0) throw new Error("post-recovery provider error bypassed watcher-owned fallback delivery");
-if (existsSync(`${home}/state/.branch-eligible-rows`)) {
+if (claimedRows(`${home}/state`).length > 0) {
   throw new Error("post-recovery provider error left the claimed row grant active");
 }
 const afterRecoveryHealthy = dispatch("signal: healthy turn after one post-recovery error");
@@ -3017,7 +3035,7 @@ import { writeFileSync } from "node:fs";
 await fire("session_start", {});
 const offer = dispatch("signal: interrupted main claim");
 if (!offer.accepted) throw new Error("eligible wake was not accepted before the ownership recheck");
-writeFileSync(`${home}/state/.main-eligible-rows`, "1\n");
+claimMainRows(`${home}/state`, [1]);
 const failure = await offer.settlement.then(
   () => null,
   (error) => error,
@@ -3073,7 +3091,7 @@ for (let i = 0; i < 250 && !globalThis.__fmPromptStarted; i += 1) {
 }
 if (!globalThis.__fmPromptStarted) throw new Error("first branch prompt did not start");
 if (!dispatch("heartbeat", [], true, true).accepted) throw new Error("queued heartbeat was not accepted");
-writeFileSync(`${home}/state/.wake-queue`, "");
+seedWake(`${home}/state`, "");
 releaseFirst();
 for (let i = 0; i < 250 && (globalThis.__fmPrompts ?? []).length < 1; i += 1) {
   await new Promise((resolve) => setTimeout(resolve, 10));
@@ -4550,7 +4568,7 @@ const replacement = await import(`${pathToFileURL(process.env.PLUGIN).href}?rebi
 replacement.default(replacementPi);
 for (const handler of replacementPiHandlers.get("session_start") ?? []) handler({}, ctx);
 for (const handler of replacementPiHandlers.get("turn_end") ?? []) handler({}, ctx);
-writeFileSync(`${home}/state/.wake-queue`, "1\t1\tsignal\tbranch-driver.status\tsignal: after rebind\n");
+seedWake(`${home}/state`, "1\t1\tsignal\tbranch-driver.status\tsignal: after rebind\n");
 const offer = {
   message: "signal: after rebind",
   projects: [`${home}/projects/approved`],
@@ -4598,36 +4616,25 @@ test_branch_dispatch_classifies_main_only_rows_and_writes_the_eligible_snapshot(
   cp "$ROOT/.pi/extensions/lib/fm-async-exec.ts" "$repo/.pi/extensions/lib/fm-async-exec.ts"
   cp "$ROOT/.pi/extensions/lib/fm-branch-model-picker.ts" "$repo/.pi/extensions/lib/fm-branch-model-picker.ts"
   printf 'project=%s/projects/approved\nwindow=fm-window\n' "$home" > "$home/state/task-a.meta"
-  LIB="$repo/.pi/extensions/lib/fm-branch-dispatch.ts" FM_HOME="$home" GRANT="$ROOT/bin/fm-wake-grant.sh" \
+  LIB="$repo/.pi/extensions/lib/fm-branch-dispatch.ts" FM_HOME="$home" FM_ROOT_OVERRIDE="$ROOT" GRANT="$ROOT/bin/fm-wake-grant.sh" \
     node --input-type=module > "$TMP_ROOT/node-output" 2>&1 <<'EOF'
+import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
-import { syncBuiltinESMExports } from "node:module";
-import fs, { readFileSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 
-const originalOpenSync = fs.openSync;
-let countedStatusPath = "";
-let countedStatusReads = 0;
-fs.openSync = function(path, ...args) {
-  if (String(path) === countedStatusPath) countedStatusReads += 1;
-  return originalOpenSync.call(this, path, ...args);
-};
-syncBuiltinESMExports();
-
-const { activateEligibleRowsOwner, scopeForUnreadWake, writeEligibleRowsSnapshot, releaseEligibleRowsSnapshot, BRANCH_ELIGIBLE_ROWS_FILE } =
+const { seedWake, claimedRows, claimMainRows } = await import(pathToFileURL(process.env.FM_PI_BRANCH_HELPER).href);
+const { activateEligibleRowsOwner, scopeForUnreadWake, writeEligibleRowsSnapshot, releaseEligibleRowsSnapshot } =
   await import(pathToFileURL(process.env.LIB).href);
 const state = `${process.env.FM_HOME}/state`;
 const project = `${process.env.FM_HOME}/projects/approved`;
 
-// Every legitimately main-only class is a check-kind row under a different
-// key; classification never looks at the key, only the kind, so one
-// representative per named class is sufficient coverage.
 const mainOnlyRows = [
   "1\t1\tcheck\tx-inbox\tcheck: pending x mention",
   "1\t1\tcheck\tsome-poll.check.sh\tcheck: some-poll.check.sh: merged",
   "1\t1\tcheck\tunauthenticated-state-checks\tcheck: rejected unauthenticated state checks",
 ];
 for (const row of mainOnlyRows) {
-  writeFileSync(`${state}/.wake-queue`, row);
+  seedWake(state, row);
   const scope = scopeForUnreadWake(state, false);
   if (scope.eligible || scope.eligibleSeqs.length !== 0) {
     throw new Error(`a main-only class was offered to the branch: ${row} -> ${JSON.stringify(scope)}`);
@@ -4635,18 +4642,7 @@ for (const row of mainOnlyRows) {
   if (scope.corrupted) throw new Error(`an ordinary main-only row must not read as corrupted: ${row}`);
 }
 
-// A needs-decision signal row is a main-only class too, marked by payload
-// rather than kind (docs/pi-supervision-branch.md "Autonomy"): it is excluded
-// from eligibleSeqs and named in needsDecisionKeys. A later stale row under the
-// task's window alias remains individually claimable, while task-identity
-// precedence keeps its complete wake on main until the decision row is read.
-writeFileSync(
-  `${state}/.wake-queue`,
-  [
-    "1\t1\tsignal\ttask-a.status\tneeds-decision: task-a.status",
-    "1\t2\tstale\tfm-window\tstale: later routine reminder",
-  ].join("\n"),
-);
+seedWake(state, "1\t1\tsignal\ttask-a.status\tneeds-decision: task-a.status\n1\t2\tstale\tfm-window\tstale: later routine reminder");
 const needsDecisionMixed = scopeForUnreadWake(state, false);
 if (!needsDecisionMixed.eligible) {
   throw new Error(`an unread needs-decision row must not erase a later stale row: ${JSON.stringify(needsDecisionMixed)}`);
@@ -4665,24 +4661,14 @@ if (needsDecisionMixed.corrupted) {
   throw new Error(`a needs-decision row must not read as corrupted: ${JSON.stringify(needsDecisionMixed)}`);
 }
 
-// A queue holding only a needs-decision row is ordinary main-only absence,
-// exactly like a queue holding only a check row.
-writeFileSync(`${state}/.wake-queue`, "1\t1\tsignal\ttask-a.status\tneeds-decision: task-a.status");
+seedWake(state, "1\t1\tsignal\ttask-a.status\tneeds-decision: task-a.status");
 const needsDecisionOnly = scopeForUnreadWake(state, false);
 if (needsDecisionOnly.eligible || needsDecisionOnly.eligibleSeqs.length !== 0 || needsDecisionOnly.corrupted) {
   throw new Error(`a needs-decision-only queue must be ordinary main-only absence: ${JSON.stringify(needsDecisionOnly)}`);
 }
 
-// A captain-held task's bounded stale recheck is itself a decision wake. It is
-// excluded while an unrelated routine row remains independently branch-owned.
 writeFileSync(`${state}/task-a.status`, "captain-held [key=route]: awaiting the captain\n \t \n");
-writeFileSync(
-  `${state}/.wake-queue`,
-  [
-    "1\t1\tstale\tfm-window\tstale: fm-window (awaiting the captain)",
-    "1\t2\tsignal\ttask-a.status\tsignal: routine follow-up",
-  ].join("\n"),
-);
+seedWake(state, "1\t1\tstale\tfm-window\tstale: fm-window (awaiting the captain)\n1\t2\tsignal\ttask-a.status\tsignal: routine follow-up");
 const captainHeldMixed = scopeForUnreadWake(state, false);
 if (!captainHeldMixed.eligible || captainHeldMixed.eligibleSeqs.join(",") !== "2") {
   throw new Error(`a captain-held stale row was offered to the branch: ${JSON.stringify(captainHeldMixed)}`);
@@ -4692,45 +4678,29 @@ if (captainHeldMixed.needsDecisionKeys.join(",") !== "fm-window") {
 }
 
 writeFileSync(`${state}/task-a.status`, "captain-held [key=route]: awaiting a second captain reminder\n \n");
-writeFileSync(
-  `${state}/.wake-queue`,
-  [
-    "1\t1\tstale\tfm-window\tstale: fm-window (first reminder)",
-    "1\t2\tstale\tfm-window\tstale: fm-window (second reminder)",
-    "1\t3\tsignal\ttask-a.status\tsignal: routine follow-up",
-  ].join("\n"),
-);
-countedStatusPath = `${state}/task-a.status`;
-countedStatusReads = 0;
+seedWake(state, "1\t1\tstale\tfm-window\tstale: fm-window (first reminder)\n1\t2\tstale\tfm-window\tstale: fm-window (second reminder)\n1\t3\tsignal\ttask-a.status\tsignal: routine follow-up");
+execFileSync("python3", ["-c", `import os,sys; sys.path.insert(0,os.path.dirname(sys.argv[1])); import fm_supervision_store as m
+orig=m.read_status_whole_bytes; reads=[0]
+def wrapped(*a,**kw): reads[0]+=1; return orig(*a,**kw)
+m.read_status_whole_bytes=wrapped; st=m.SupervisionStore(sys.argv[2])
+s1=st.grant_branch_scope(False); assert reads[0]==1 and s1["needsDecisionKeys"]==["fm-window","fm-window"], (reads[0],s1)
+s2=st.grant_branch_scope(False); assert reads[0]==1 and s2["needsDecisionKeys"]==["fm-window","fm-window"], (reads[0],s2)
+open(sys.argv[3],"w").write("captain-held [key=route]: awaiting the captain\\nworking: resumed after answer\\n")
+s3=st.grant_branch_scope(False); assert reads[0]==2 and s3["eligibleSeqs"]==["1","2","3"] and not s3["needsDecisionKeys"], (reads[0],s3)`,
+`${process.env.FM_ROOT_OVERRIDE}/bin/fm_supervision_store.py`, state, `${state}/task-a.status`]);
+writeFileSync(`${state}/task-a.status`, "captain-held [key=route]: awaiting a second captain reminder\n \n");
 const repeatedCaptainHeld = scopeForUnreadWake(state, false);
-if (countedStatusReads !== 1) {
-  throw new Error(`one status was read ${countedStatusReads} times for repeated stale rows`);
-}
 if (!repeatedCaptainHeld.eligible || repeatedCaptainHeld.eligibleSeqs.join(",") !== "3" ||
   repeatedCaptainHeld.needsDecisionKeys.join(",") !== "fm-window,fm-window") {
   throw new Error(`repeated stale reminders changed classification: ${JSON.stringify(repeatedCaptainHeld)}`);
 }
-const repeatedCaptainHeldNextScan = scopeForUnreadWake(state, false);
-if (countedStatusReads !== 1 || repeatedCaptainHeldNextScan.needsDecisionKeys.join(",") !== "fm-window,fm-window") {
-  throw new Error(`an unchanged status was not reused across scans: reads=${countedStatusReads} scope=${JSON.stringify(repeatedCaptainHeldNextScan)}`);
-}
 writeFileSync(`${state}/task-a.status`, "captain-held [key=route]: awaiting the captain\nworking: resumed after answer\n");
 const changedCaptainHeld = scopeForUnreadWake(state, false);
-if (countedStatusReads !== 2 || changedCaptainHeld.eligibleSeqs.join(",") !== "1,2,3" ||
-  changedCaptainHeld.needsDecisionKeys.length !== 0) {
-  throw new Error(`a changed status did not invalidate its cached decision: reads=${countedStatusReads} scope=${JSON.stringify(changedCaptainHeld)}`);
+if (changedCaptainHeld.eligibleSeqs.join(",") !== "1,2,3" || changedCaptainHeld.needsDecisionKeys.length !== 0) {
+  throw new Error(`a changed status did not invalidate its cached decision: scope=${JSON.stringify(changedCaptainHeld)}`);
 }
-countedStatusPath = "";
-writeFileSync(
-  `${state}/.wake-queue`,
-  [
-    "1\t1\tstale\tfm-window\tstale: fm-window (awaiting the captain)",
-    "1\t2\tsignal\ttask-a.status\tsignal: routine follow-up",
-  ].join("\n"),
-);
+seedWake(state, "1\t1\tstale\tfm-window\tstale: fm-window (awaiting the captain)\n1\t2\tsignal\ttask-a.status\tsignal: routine follow-up");
 
-// A later unrelated status does not mask a still-open durable decision. The
-// stale row remains main-owned while the routine signal stays branch-owned.
 writeFileSync(
   `${state}/task-a.status`,
   "needs-decision [key=cleanup]: choose destructive cleanup\nworking: routine follow-up\n",
@@ -4786,28 +4756,13 @@ if (!symlinkedStatus.corrupted || symlinkedStatus.eligible || symlinkedStatus.ne
 unlinkSync(`${state}/task-a.status`);
 writeFileSync(`${state}/task-a.status`, "working: routine work\n");
 
-writeFileSync(
-  `${state}/.wake-queue`,
-  [
-    "1\t1\tcheck\tx-inbox",
-    "1\t2\tsignal\ttask-a.status\tsignal: task-a.status",
-  ].join("\n"),
-);
+seedWake(state, "1\t1\tcheck\tx-inbox\n1\t2\tsignal\ttask-a.status\tsignal: task-a.status");
 const truncated = scopeForUnreadWake(state, false);
 if (!truncated.corrupted || truncated.eligible || truncated.eligibleSeqs.length !== 0) {
   throw new Error(`a four-field queue row was not classified as corruption: ${JSON.stringify(truncated)}`);
 }
 
-// A mixed queue: the main-only row (seq 1) never vetoes the task-local rows
-// (seq 2, 3) - the reproduction from the task.
-writeFileSync(
-  `${state}/.wake-queue`,
-  [
-    "1\t1\tcheck\tx-inbox\tcheck: pending x mention",
-    "1\t2\tsignal\ttask-a.status\tsignal: task-a.status",
-    "1\t3\tstale\tfm-window\tstale: fm-window",
-  ].join("\n"),
-);
+seedWake(state, "1\t1\tcheck\tx-inbox\tcheck: pending x mention\n1\t2\tsignal\ttask-a.status\tsignal: task-a.status\n1\t3\tstale\tfm-window\tstale: fm-window");
 const mixed = scopeForUnreadWake(state, false);
 if (!mixed.eligible) throw new Error(`mixed queue with eligible task-local rows must stay eligible: ${JSON.stringify(mixed)}`);
 if (mixed.eligibleSeqs.slice().sort().join(",") !== "2,3") {
@@ -4823,32 +4778,19 @@ if (!(await activateEligibleRowsOwner(state, process.env.GRANT, process.pid, "fi
 if ((await writeEligibleRowsSnapshot(state, mixed.eligibleSeqs, process.env.GRANT, "fixture")) !== "published") {
   throw new Error("snapshot write reported failure");
 }
-const snapshot = readFileSync(`${state}/${BRANCH_ELIGIBLE_ROWS_FILE}`, "utf8").trim().split("\n");
+const snapshot = claimedRows(state);
 if (snapshot.join(",") !== "2,3") throw new Error(`snapshot did not name exactly the eligible rows: ${snapshot}`);
 
-// An empty eligible set is refused rather than clearing the snapshot to
-// nothing - a caller must never overwrite a live snapshot with an empty one.
 if ((await writeEligibleRowsSnapshot(state, [], process.env.GRANT, "fixture")) !== "error") {
   throw new Error("an empty eligible set must not be written");
 }
 if (!(await releaseEligibleRowsSnapshot(state, process.env.GRANT, "fixture"))) throw new Error("snapshot release failed");
-writeFileSync(`${state}/.main-eligible-rows`, "2\n");
+claimMainRows(state, [2]);
 if ((await writeEligibleRowsSnapshot(state, ["2"], process.env.GRANT, "fixture")) !== "main-owned") {
   throw new Error("a row already claimed by main was not reported as main-owned");
 }
 
-// A heartbeat is not vetoed or ridden into main by a co-present check row.
-// The check row is permanently main-owned in every mode, so it is excluded
-// from the claim rather than deferring a fleet review that has nothing to do
-// with it - the captain's reproduction.
-writeFileSync(
-  `${state}/.wake-queue`,
-  [
-    "1\t1\tcheck\tx-inbox\tcheck: pending x mention",
-    "1\t2\theartbeat\theartbeat\theartbeat",
-    "1\t3\tsignal\ttask-a.status\tsignal: task-a.status",
-  ].join("\n"),
-);
+seedWake(state, "1\t1\tcheck\tx-inbox\tcheck: pending x mention\n1\t2\theartbeat\theartbeat\theartbeat\n1\t3\tsignal\ttask-a.status\tsignal: task-a.status");
 const heartbeatMixed = scopeForUnreadWake(state, true);
 if (!heartbeatMixed.eligible || heartbeatMixed.corrupted) {
   throw new Error(`a co-present check row rode a heartbeat into main: ${JSON.stringify(heartbeatMixed)}`);
@@ -4857,35 +4799,18 @@ if (heartbeatMixed.eligibleSeqs.slice().sort().join(",") !== "2,3") {
   throw new Error(`a heartbeat claim must cover every branch-ownable row and no check row: ${JSON.stringify(heartbeatMixed)}`);
 }
 
-// All-or-nothing is unchanged in what it actually guarantees: a heartbeat
-// review takes every branch-ownable row or none of them, so a row this scan
-// cannot resolve still defers the whole review to main.
-writeFileSync(
-  `${state}/.wake-queue`,
-  [
-    "1\t1\theartbeat\theartbeat\theartbeat",
-    "1\t2\tsignal\tno-such-task.status\tsignal: no-such-task.status",
-  ].join("\n"),
-);
+seedWake(state, "1\t1\theartbeat\theartbeat\theartbeat\n1\t2\tsignal\tno-such-task.status\tsignal: no-such-task.status");
 const heartbeatUnresolvable = scopeForUnreadWake(state, true);
 if (heartbeatUnresolvable.eligible || !heartbeatUnresolvable.corrupted) {
   throw new Error(`an unresolvable row must still defer a heartbeat review: ${JSON.stringify(heartbeatUnresolvable)}`);
 }
-writeFileSync(
-  `${state}/.wake-queue`,
-  [
-    "1\t1\theartbeat\theartbeat\theartbeat",
-    "1\t2\tinvented\tsomething\tinvented: not a kind fm_wake_append emits",
-  ].join("\n"),
-);
+seedWake(state, "1\t1\theartbeat\theartbeat\theartbeat\n1\t2\tinvented\tsomething\tinvented: not a kind fm_wake_append emits");
 const heartbeatUnknownKind = scopeForUnreadWake(state, true);
 if (heartbeatUnknownKind.eligible || !heartbeatUnknownKind.corrupted) {
   throw new Error(`an unknown row kind must still defer a heartbeat review: ${JSON.stringify(heartbeatUnknownKind)}`);
 }
 
-// A queue holding nothing but main-only rows leaves a heartbeat with nothing
-// to hand over, so it is not offered rather than granted an empty claim.
-writeFileSync(`${state}/.wake-queue`, "1\t1\tcheck\tx-inbox\tcheck: pending x mention");
+seedWake(state, "1\t1\tcheck\tx-inbox\tcheck: pending x mention");
 const heartbeatNothingOwnable = scopeForUnreadWake(state, true);
 if (heartbeatNothingOwnable.eligible || heartbeatNothingOwnable.eligibleSeqs.length !== 0) {
   throw new Error(`a heartbeat was offered with no branch-ownable row: ${JSON.stringify(heartbeatNothingOwnable)}`);
@@ -4915,67 +4840,54 @@ test_branch_dispatch_refuses_a_status_log_past_the_read_limit() {
   cp "$ROOT/.pi/extensions/lib/fm-async-exec.ts" "$repo/.pi/extensions/lib/fm-async-exec.ts"
   cp "$ROOT/.pi/extensions/lib/fm-branch-model-picker.ts" "$repo/.pi/extensions/lib/fm-branch-model-picker.ts"
   printf 'project=%s/projects/approved\nwindow=fm-window\n' "$home" > "$home/state/task-a.meta"
-  LIB="$repo/.pi/extensions/lib/fm-branch-dispatch.ts" FM_HOME="$home" \
+  LIB="$repo/.pi/extensions/lib/fm-branch-dispatch.ts" FM_HOME="$home" FM_ROOT_OVERRIDE="$ROOT" \
     node --input-type=module > "$TMP_ROOT/node-output" 2>&1 <<'EOF'
+import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
-import { syncBuiltinESMExports } from "node:module";
-import fs, { writeFileSync } from "node:fs";
+import { statSync, writeFileSync } from "node:fs";
 
-const originalOpenSync = fs.openSync;
-const originalReadSync = fs.readSync;
-let countedStatusPath = "";
-let countedStatusReads = 0;
-let countedStatusByteReads = 0;
-const countedStatusFds = new Set();
-fs.openSync = function(path, ...args) {
-  const fd = originalOpenSync.call(this, path, ...args);
-  if (String(path) === countedStatusPath) {
-    countedStatusReads += 1;
-    countedStatusFds.add(fd);
-  }
-  return fd;
-};
-fs.readSync = function(fd, ...args) {
-  if (countedStatusFds.has(fd)) countedStatusByteReads += 1;
-  return originalReadSync.call(this, fd, ...args);
-};
-syncBuiltinESMExports();
-
+const { seedWake } = await import(pathToFileURL(process.env.FM_PI_BRANCH_HELPER).href);
 const { scopeForUnreadWake } = await import(pathToFileURL(process.env.LIB).href);
 const state = `${process.env.FM_HOME}/state`;
 const statusPath = `${state}/task-a.status`;
-countedStatusPath = statusPath;
 process.env.FM_STATUS_CAP_BYTES = "1000";
 process.env.FM_STATUS_CAP_RESERVE_BYTES = "500";
-writeFileSync(`${state}/.wake-queue`, "1\t1\tstale\tfm-window\tstale: fm-window (awaiting the captain)");
+seedWake(state, "1\t1\tstale\tfm-window\tstale: fm-window (awaiting the captain)");
 
 writeFileSync(statusPath, "captain-held [key=route]: awaiting the captain\n");
 const inside = scopeForUnreadWake(state, false);
-if (inside.corrupted || countedStatusReads !== 1 || inside.needsDecisionKeys.join(",") !== "fm-window") {
-  throw new Error(`a log inside the read limit was not read once and classified: reads=${countedStatusReads} ${JSON.stringify(inside)}`);
+if (inside.corrupted || inside.needsDecisionKeys.join(",") !== "fm-window") {
+  throw new Error(`a log inside the read limit was not classified: ${JSON.stringify(inside)}`);
 }
+const pyLimitCheck = `import os,sys; sys.path.insert(0,os.path.dirname(sys.argv[1])); from fm_supervision_store import SupervisionStore
+p,st_dir=sys.argv[3],sys.argv[2]; target=os.stat(p); watched={}; bytes_read=[0]; o_open=os.open; o_read=os.read
+def w_open(path,flags,*a,**kw):
+  fd=o_open(path,flags,*a,**kw)
+  if os.fstat(fd).st_ino==target.st_ino and os.fstat(fd).st_dev==target.st_dev: watched[fd]=1
+  return fd
+def w_read(fd,n):
+  if fd in watched: bytes_read[0]+=1
+  return o_read(fd,n)
+os.open=w_open; os.read=w_read; sc=SupervisionStore(st_dir).grant_branch_scope(False)
+want_corrupt=(sys.argv[4]=="1")
+assert sc["corrupted"]==want_corrupt and (bytes_read[0]==0 if want_corrupt else bytes_read[0]>0), (sc,bytes_read[0])`;
+const storePy = `${process.env.FM_ROOT_OVERRIDE}/bin/fm_supervision_store.py`;
+execFileSync("python3", ["-c", pyLimitCheck, storePy, state, statusPath, "0"], { env: { ...process.env } });
 
-countedStatusReads = 0;
-countedStatusByteReads = 0;
-countedStatusFds.clear();
 writeFileSync(statusPath, `captain-held [key=route]: awaiting the captain\n${"working: padding\n".repeat(120)}`);
-if (fs.statSync(statusPath).size <= 1500) throw new Error("the fixture log is not past the read limit");
+if (statSync(statusPath).size <= 1500) throw new Error("the fixture log is not past the read limit");
 const past = scopeForUnreadWake(state, false);
 if (past.status !== "unsafe" || !past.corrupted || past.eligible || past.eligibleSeqs.length !== 0) {
   throw new Error(`a log past the read limit was not an unsafe scope: ${JSON.stringify(past)}`);
 }
-if (countedStatusReads !== 1 || countedStatusByteReads !== 0) {
-  throw new Error(`a log past the read limit was opened ${countedStatusReads} time(s) and read ${countedStatusByteReads} time(s)`);
-}
+execFileSync("python3", ["-c", pyLimitCheck, storePy, state, statusPath, "1"]);
 
-// The limit is the cap plus the reserve: the same log is read again once the cap allows it.
 process.env.FM_STATUS_CAP_BYTES = "100000";
-countedStatusReads = 0;
-countedStatusByteReads = 0;
 const allowed = scopeForUnreadWake(state, false);
-if (allowed.corrupted || countedStatusReads !== 1 || countedStatusByteReads === 0) {
-  throw new Error(`a log inside a raised limit was still refused: reads=${countedStatusReads} ${JSON.stringify(allowed)}`);
+if (allowed.corrupted || !allowed.eligible) {
+  throw new Error(`a log inside a raised limit was still refused: ${JSON.stringify(allowed)}`);
 }
+execFileSync("python3", ["-c", pyLimitCheck, storePy, state, statusPath, "0"]);
 process.exit(0);
 EOF
   status=$?
@@ -5000,18 +4912,17 @@ test_branch_dispatch_routes_secondmate_signal_by_new_span() {
   cp "$ROOT/.pi/extensions/lib/fm-branch-model-picker.ts" "$repo/.pi/extensions/lib/fm-branch-model-picker.ts"
   printf 'project=%s/projects/approved\nwindow=mate-window\nkind=secondmate\n' "$home" > "$home/state/mate.meta"
   printf 'project=%s/projects/approved\nwindow=crew-window\nkind=ship\n' "$home" > "$home/state/crew.meta"
-  LIB="$repo/.pi/extensions/lib/fm-branch-dispatch.ts" FM_HOME="$home" CLASSIFY_LIB="$ROOT/bin/fm-classify-lib.sh" \
+  LIB="$repo/.pi/extensions/lib/fm-branch-dispatch.ts" FM_HOME="$home" FM_ROOT_OVERRIDE="$ROOT" CLASSIFY_LIB="$ROOT/bin/fm-classify-lib.sh" \
     node --input-type=module > "$TMP_ROOT/node-output" 2>&1 <<'EOF'
 import { pathToFileURL } from "node:url";
 import { execFileSync } from "node:child_process";
-import { appendFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, writeFileSync } from "node:fs";
 
+const { seedWake, clearPresCursor } = await import(pathToFileURL(process.env.FM_PI_BRANCH_HELPER).href);
 const { branchOfferForWake, scopeForUnreadWake } = await import(pathToFileURL(process.env.LIB).href);
 const state = `${process.env.FM_HOME}/state`;
 const signalRow = (task) => `1\t1\tsignal\t${task}.status\tsignal: ${task}.status`;
 
-// Write the already-presented history, commit the presentation cursor at its
-// end through the real writer, then append the unread span a new wake covers.
 function stage(task, presented, span) {
   const path = `${state}/${task}.status`;
   writeFileSync(path, presented);
@@ -5020,7 +4931,7 @@ function stage(task, presented, span) {
     'status_commit_presentation_snapshot "$2" "$(printf "%s\\t%s\\t%s" "$3" "$4" "$ident")"',
     "_", process.env.CLASSIFY_LIB, state, task, String(Buffer.byteLength(presented))]);
   appendFileSync(path, span);
-  writeFileSync(`${state}/.wake-queue`, signalRow(task));
+  seedWake(state, signalRow(task));
 }
 
 // Both routing paths: the Pi dispatcher and the attended supervision host.
@@ -5068,17 +4979,15 @@ if (!branchOfferForWake(state, `signal: ${state}/mate.status`, false, true).elig
 // Without a readable cursor the whole log is the span, so routing falls back
 // toward main rather than guessing.
 stage("mate", hold, "done: sample-d PR merged\n");
-rmSync(`${state}/.status-presentation-cursor`);
+clearPresCursor(state, "mate");
 if (verdicts().some(Boolean)) throw new Error("a missing presentation cursor did not fall back to the whole log");
 
-// A stale row stays a whole-log liveness check, and a co-queued signal row for
-// the same second mate keeps its own verdict in either order.
 for (const [order, queue, signalSeq, staleSeq] of [
   ["stale first", "1\t1\tstale\tmate\tstale: mate\n1\t2\tsignal\tmate.status\tsignal: mate.status", "2", "1"],
   ["signal first", "1\t1\tsignal\tmate.status\tsignal: mate.status\n1\t2\tstale\tmate\tstale: mate", "1", "2"],
 ]) {
   stage("mate", hold, "done: sample-e PR merged\n");
-  writeFileSync(`${state}/.wake-queue`, queue);
+  seedWake(state, queue);
   for (const attendedHost of [false, true]) {
     const scope = scopeForUnreadWake(state, false, false, attendedHost);
     if (!scope.eligibleSeqs.includes(signalSeq) || scope.eligibleSeqs.includes(staleSeq)) {

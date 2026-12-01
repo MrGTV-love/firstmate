@@ -146,7 +146,7 @@ PATH="$FAKEBIN:$PATH" \
   "$WATCH" > "$TMP_ROOT/watch.out" 2> "$TMP_ROOT/watch.err" &
 WATCH_PID=$!
 i=0
-while [ ! -e "$HOME_DIR/state/.last-watcher-beat" ] && [ "$i" -lt 100 ]; do
+while [ ! -e "$HOME_DIR/state/.last-watcher-beat" ] && [ "$i" -lt 200 ]; do
   kill -0 "$WATCH_PID" 2>/dev/null || break
   sleep 0.05
   i=$((i + 1))
@@ -295,7 +295,7 @@ PATH="$FAKEBIN:$PATH" \
   "$WATCH" > "$TMP_ROOT/cadence-watch.out" 2> "$TMP_ROOT/cadence-watch.err" &
 WATCH_PID=$!
 i=0
-while [ ! -e "$CADENCE_HOME/state/.last-watcher-beat" ] && [ "$i" -lt 100 ]; do
+while [ ! -e "$CADENCE_HOME/state/.last-watcher-beat" ] && [ "$i" -lt 200 ]; do
   kill -0 "$WATCH_PID" 2>/dev/null || break
   sleep 0.05
   i=$((i + 1))
@@ -1192,7 +1192,7 @@ release_refresh_lock() {
 }
 
 wake_rows() {  # <home>
-  awk -F '\t' '$3 == "check" && $4 == "home-summary-refresh"' "$1/state/.wake-queue" 2>/dev/null
+  fm_test_wake_lines "$1/state" | awk -F '\t' '$3 == "check" && $4 == "home-summary-refresh"'
 }
 
 wake_row_count() {  # <home>
@@ -1344,12 +1344,7 @@ for attempt in 1 2; do
     "$WRITER" --best-effort || fail "serialization seed failure $attempt changed its caller result"
 done
 SERIAL_WAKE_MARKER="$TMP_ROOT/serial-wake-lock-held"
-FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$SERIAL_HOME" bash -c '
-  . "$1/bin/fm-wake-lib.sh"
-  fm_lock_acquire_wait "$2/state/.wake-queue.lock"
-  : > "$3"
-  sleep 120
-' _ "$ROOT" "$SERIAL_HOME" "$SERIAL_WAKE_MARKER" &
+"$FM_TEST_REAL_PYTHON3" -c 'import sqlite3,sys,time; sys.path.insert(0,sys.argv[1]); from fm_supervision_store import SupervisionStore; SupervisionStore(sys.argv[2])._with_tx(lambda c:None); c=sqlite3.connect(sys.argv[2]+"/supervision.sqlite",isolation_level=None,timeout=30.0); c.execute("BEGIN EXCLUSIVE"); open(sys.argv[3],"w").close(); time.sleep(120)' "$ROOT/bin" "$SERIAL_HOME/state" "$SERIAL_WAKE_MARKER" &
 LOCK_HOLDER_PID=$!
 fm_test_wait_until --while-alive "$LOCK_HOLDER_PID" -- test -e "$SERIAL_WAKE_MARKER" \
   || fail "could not hold the wake lock for serialized timeout accounting"
@@ -1492,7 +1487,7 @@ printf '\n## Queued\n\n## Done\n' >> "$BIG_HOME/data/backlog.md"
 for big in 1 2; do
   bash -c '. "$1/bin/fm-classify-lib.sh"; status_open_decisions_incremental "$2" >/dev/null' \
     _ "$ROOT" "$BIG_HOME/state/big-task-$big.status" || fail "could not seed the checkpoint for big-task-$big"
-  [ -s "$BIG_HOME/state/.big-task-$big.open-decisions-cursor" ] \
+  [ "$("$FM_TEST_REAL_PYTHON3" -c 'import sqlite3,sys; r=sqlite3.connect(sys.argv[1]+"/supervision.sqlite").execute("SELECT fold_offset FROM status_cursors WHERE task_id=?",(sys.argv[2],)).fetchone(); print(r[0] if r else 0)' "$BIG_HOME/state" "big-task-$big" 2>/dev/null)" -gt 0 ] \
     || fail "the drain's fold left no checkpoint for big-task-$big"
   printf 'working: appended after the checkpoint\nneeds-decision [key=late-%s]: opened after the checkpoint\n' "$big" \
     >> "$BIG_HOME/state/big-task-$big.status"

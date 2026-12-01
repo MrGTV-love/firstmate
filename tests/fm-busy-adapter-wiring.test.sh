@@ -464,12 +464,12 @@ spawn_secondmate_harness() { # <case-dir> <id> <harness> [extra fake tools...]
 }
 
 secondmate_stall_watch() { # <primary> <id> <out> [seconds]
-  local primary=$1 id=$2 out=$3 seconds=${4:-4} state window fakebin
+  local primary=$1 id=$2 out=$3 seconds=${4:-8} state window fakebin
   state="$primary/state"
   window=$(grep '^window=' "$state/$id.meta" | cut -d= -f2-)
   # A previous quiet checkpoint leaves a downtime marker. The next watcher
   # would exit on that recovery wake before this observation finishes.
-  rm -f "$state/.watcher-down"
+  fm_test_recovery_clear "$state"
   fakebin="$primary/watch-fake-$id"
   mkdir -p "$fakebin"
   cat > "$fakebin/tmux" <<SH
@@ -535,12 +535,12 @@ test_secondmate_claude_spawn_arms_busy_for_the_stall_gate() {
   out=$(fm_busy_classify tmux "firstmate:fm-$id" claude "$id" "$state" 'working on the charter')
   [ "$out" = "busy fm-spawn" ] || fail "a non-empty tail without a record used to stay unknown; got '$out'"
 
-  printf '%s\t7\tcheck\trouted\tcheck: routed row\n' "$(( $(date +%s) - 10 ))" \
-    > "$sm/state/.wake-queue"
+  "$FM_TEST_REAL_PYTHON3" -c 'import sys; sys.path.insert(0,sys.argv[1]); from fm_supervision_store import SupervisionStore; s,e,q,k,y,p=sys.argv[2:8]; SupervisionStore(s)._with_tx(lambda c: c.execute("INSERT INTO wake_queue(epoch,seq,kind,wake_key,payload) VALUES(?,?,?,?,?)",(int(e),int(q),k,y,p)))' \
+    "$ROOT/bin" "$sm/state" "$(( $(date +%s) - 10 ))" 7 check routed 'check: routed row'
   secondmate_stall_watch "$primary" "$id" "$case_dir/watch-busy.out"
   grep -F 'secondmate wake-loop stalled' "$case_dir/watch-busy.out" >/dev/null \
     && fail "a secondmate inside an armed turn was escalated as a stalled wake loop: $(cat "$case_dir/watch-busy.out")"
-  [ ! -s "$state/.wake-queue" ] \
+  [ "$(fm_test_wake_count "$state")" = 0 ] \
     || fail "a secondmate inside an armed turn published a durable stall notification"
 
   rm -f "$state/$id.turn-ended"
@@ -548,20 +548,20 @@ test_secondmate_claude_spawn_arms_busy_for_the_stall_gate() {
   expect_code 2 "$status" "an unread queued check must block an unsupervised Stop"
   out=$(classify claude "$id" "$state")
   [ "$out" = "busy claude-hook" ] || fail "a blocked queued-work Stop must preserve busy, got '$out'"
-  rm -f "$sm/state/.wake-queue"
+  fm_test_wake_clear "$sm/state"
   fire_secondmate_stop "$sm" parallel "$settings" || fail "secondmate Stop was blocked with nothing to supervise"
   [ ! -e "$state/$id.turn-ended" ] || fail "a secondmate Stop touched the parent's turn-ended marker"
   out=$(classify claude "$id" "$state")
   [ "$out" = "idle claude-hook" ] || fail "secondmate Stop must classify idle claude-hook, got '$out'"
 
-  assert_present "$state/.secondmate-wake-progress-$id" \
-    "the stall gate never observed the frozen queue while the mate was busy: $(cat "$case_dir/watch-busy.out") $(cat "$case_dir/watch-busy.out.err")"
+  [ -n "$("$FM_TEST_REAL_PYTHON3" -c 'import sqlite3,sys; r=sqlite3.connect(sys.argv[1]+"/supervision.sqlite").execute("SELECT progress_at FROM secondmate_stall_monitors WHERE task_id=?",(sys.argv[2],)).fetchone(); print(r[0] if r and r[0] is not None else "")' "$state" "$id" 2>/dev/null)" ] \
+    || fail "the stall gate never observed the frozen queue while the mate was busy: $(cat "$case_dir/watch-busy.out") $(cat "$case_dir/watch-busy.out.err")"
   # A new wake arrives after the accepted Stop. The idle contract must let
   # the parent surface it if the secondmate leaves that row frozen.
-  printf '%s\t8\tcheck\trouted\tcheck: routed row\n' "$(( $(date +%s) - 10 ))" \
-    > "$sm/state/.wake-queue"
+  "$FM_TEST_REAL_PYTHON3" -c 'import sys; sys.path.insert(0,sys.argv[1]); from fm_supervision_store import SupervisionStore; s,e,q,k,y,p=sys.argv[2:8]; SupervisionStore(s)._with_tx(lambda c: c.execute("INSERT INTO wake_queue(epoch,seq,kind,wake_key,payload) VALUES(?,?,?,?,?)",(int(e),int(q),k,y,p)))' \
+    "$ROOT/bin" "$sm/state" "$(( $(date +%s) - 10 ))" 8 check routed 'check: routed row'
   sleep 2
-  secondmate_stall_watch "$primary" "$id" "$case_dir/watch-idle.out" 8
+  secondmate_stall_watch "$primary" "$id" "$case_dir/watch-idle.out" 20
   grep -F "check: secondmate wake-loop stalled: mate=$id row=8" "$case_dir/watch-idle.out" >/dev/null \
     || fail "the same frozen queue stayed hidden after the secondmate turn ended: $(cat "$case_dir/watch-idle.out")"
   pass "a claude secondmate spawn arms the busy contract the stall gate can see, and Stop does not wake the parent"
@@ -630,8 +630,8 @@ test_secondmate_claude_stop_guard_owns_the_stop_verdict() {
     grep -F "gen=$gen " "$state/$id.busy-state" >/dev/null \
       || fail "a blocked Stop must write the spawn's gen ($order): $(cat "$state/$id.busy-state")"
   done
-  printf '%s\t7\tcheck\trouted\tcheck: routed row\n' "$(( $(date +%s) - 10 ))" \
-    > "$sm/state/.wake-queue"
+  "$FM_TEST_REAL_PYTHON3" -c 'import sys; sys.path.insert(0,sys.argv[1]); from fm_supervision_store import SupervisionStore; s,e,q,k,y,p=sys.argv[2:8]; SupervisionStore(s)._with_tx(lambda c: c.execute("INSERT INTO wake_queue(epoch,seq,kind,wake_key,payload) VALUES(?,?,?,?,?)",(int(e),int(q),k,y,p)))' \
+    "$ROOT/bin" "$sm/state" "$(( $(date +%s) - 10 ))" 7 check routed 'check: routed row'
   secondmate_stall_watch "$primary" "$id" "$case_dir/watch-blocked.out"
   grep -F 'secondmate wake-loop stalled' "$case_dir/watch-blocked.out" >/dev/null \
     && fail "a secondmate inside a guard-forced continuation was escalated as stalled: $(cat "$case_dir/watch-blocked.out")"
@@ -646,7 +646,7 @@ test_secondmate_claude_stop_guard_owns_the_stop_verdict() {
     out=$(classify claude "$id" "$state")
     [ "$out" = "busy claude-hook" ] || fail "an unread-queue Stop must record busy ($order), got '$out'"
   done
-  rm -f "$sm/state/.wake-queue"
+  fm_test_wake_clear "$sm/state"
   for order in guard-first guard-last parallel; do
     run_claude_hook "$settings" UserPromptSubmit || fail "secondmate UserPromptSubmit hook failed"
     fire_secondmate_stop "$sm" "$order" "$settings"; status=$?
@@ -654,10 +654,10 @@ test_secondmate_claude_stop_guard_owns_the_stop_verdict() {
     out=$(classify claude "$id" "$state")
     [ "$out" = "idle claude-hook" ] || fail "an allowed Stop must record idle ($order), got '$out'"
   done
-  printf '%s\t8\tcheck\trouted\tcheck: routed row\n' "$(( $(date +%s) - 10 ))" \
-    > "$sm/state/.wake-queue"
+  "$FM_TEST_REAL_PYTHON3" -c 'import sys; sys.path.insert(0,sys.argv[1]); from fm_supervision_store import SupervisionStore; s,e,q,k,y,p=sys.argv[2:8]; SupervisionStore(s)._with_tx(lambda c: c.execute("INSERT INTO wake_queue(epoch,seq,kind,wake_key,payload) VALUES(?,?,?,?,?)",(int(e),int(q),k,y,p)))' \
+    "$ROOT/bin" "$sm/state" "$(( $(date +%s) - 10 ))" 8 check routed 'check: routed row'
   sleep 2
-  secondmate_stall_watch "$primary" "$id" "$case_dir/watch-allowed.out" 8
+  secondmate_stall_watch "$primary" "$id" "$case_dir/watch-allowed.out" 20
   grep -F "check: secondmate wake-loop stalled: mate=$id row=8" "$case_dir/watch-allowed.out" >/dev/null \
     || fail "the frozen queue stayed hidden after an allowed Stop: $(cat "$case_dir/watch-allowed.out")"
 

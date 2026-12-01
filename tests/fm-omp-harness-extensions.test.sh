@@ -1035,7 +1035,7 @@ SH
   out=$(FM_HOME="$home" FM_ROOT_OVERRIDE="$repo" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" FM_OMP_ARM_READY_TIMEOUT_MS=3000 FM_WATCH_REARM_RETRY_LIMIT=1 FM_WATCH_REARM_RETRY_BASE_MS=5 FM_WATCH_REARM_RETRY_MAX_MS=10 \
     EXT="$repo/.omp/extensions/fm-primary-omp-watch.ts" node --input-type=module 2>&1 <<'EOF'
 import { pathToFileURL } from "node:url";
-import { writeFileSync, existsSync, readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process"; import { writeFileSync, existsSync, readFileSync } from "node:fs";
 writeFileSync(`${process.env.FM_HOME}/state/.lock`, `${process.pid}\n`);
 const handlers = new Map(); let tool = null; let command = null; const sent = [];
 const pi = {
@@ -1064,7 +1064,7 @@ if (!sent[0].m.startsWith("⁣FIRSTMATE_OP: v1 watcher: FIRSTMATE WATCHER WAKE: 
 if (sent[0].o?.deliverAs !== undefined) throw new Error("an idle wake must start its own turn");
 await handlers.get("before_agent_start")({ type: "before_agent_start", prompt: sent[0].m }, {});
 await handlers.get("message_start")({ message: { role: "user", content: sent[0].m } }, {});
-writeFileSync(`${process.env.FM_HOME}/state/.wake-queue`, "");
+execFileSync("python3", ["-c", 'import os,sys;sys.path.insert(0,os.path.dirname(sys.argv[1]));from fm_supervision_store import SupervisionStore;SupervisionStore(sys.argv[2])._with_tx(lambda c:(c.execute("DELETE FROM actor_claims"),c.execute("DELETE FROM wake_queue")))', `${process.env.FM_ROOT_OVERRIDE}/bin/fm_supervision_store.py`, `${process.env.FM_HOME}/state`]);
 await handlers.get("agent_end")({}, { isIdle: () => true });
 await new Promise((resolve) => setTimeout(resolve, 1200));
 await handlers.get("session_shutdown")({}, {});
@@ -1146,7 +1146,7 @@ SH
     out=$(ROW_KIND="$kind" FM_HOME="$home" FM_ROOT_OVERRIDE="$repo" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" FM_DATA_OVERRIDE="$home/data" \
       EXT="$repo/.omp/extensions/fm-primary-omp-watch.ts" node --input-type=module 2>&1 <<'EOF'
 import { pathToFileURL } from "node:url";
-import { writeFileSync, existsSync } from "node:fs";
+import { execFileSync } from "node:child_process"; import { writeFileSync, existsSync } from "node:fs";
 const state = `${process.env.FM_HOME}/state`;
 writeFileSync(`${state}/.lock`, `${process.pid}\n`);
 const handlers = new Map(); const sent = []; const ctx = { isIdle: () => true };
@@ -1169,7 +1169,7 @@ if (process.env.ROW_KIND === "stale") {
   }
   if (sent[0].o?.deliverAs !== undefined) throw new Error("durable watcher wake bypassed idle delivery");
   await handlers.get("message_start")({ message: { role: "user", content: sent[0].m } }, ctx);
-  writeFileSync(`${state}/.wake-queue`, "");
+  execFileSync("python3", ["-c", 'import os,sys;sys.path.insert(0,os.path.dirname(sys.argv[1]));from fm_supervision_store import SupervisionStore;SupervisionStore(sys.argv[2])._with_tx(lambda c:(c.execute("DELETE FROM actor_claims"),c.execute("DELETE FROM wake_queue")))', `${process.env.FM_ROOT_OVERRIDE}/bin/fm_supervision_store.py`, state]);
   await handlers.get("agent_end")({}, ctx);
   await new Promise((resolve) => setTimeout(resolve, 1200));
 }

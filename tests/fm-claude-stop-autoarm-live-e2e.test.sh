@@ -96,9 +96,8 @@ jq '{hooks: {
 printf 'session:\n  status: feedback\nprompts[1]{tag,prompt}:\n  message,Review reply for mid-turn delivery\n' \
   > "$POST_HOME/state/procevent-inbox/lavish-midturn.1.result"
 printf 'lavish\n' > "$POST_HOME/state/procevent-inbox/lavish-midturn.1.adapter"
-printf '%s\t1\tcheck\tprocevent:lavish-midturn:1\tcheck: procevent lavish lavish-midturn 1\n' \
-  "$(date +%s)" > "$POST_HOME/state/.wake-queue"
-printf '1\n' > "$POST_HOME/state/.wake-queue.seq"
+"$FM_TEST_REAL_PYTHON3" "$ROOT/bin/fm_supervision_store.py" wake append --state "$POST_HOME/state" \
+  check "procevent:lavish-midturn:1" "check: procevent lavish lavish-midturn 1" >/dev/null
 POST_PROMPT='This is a bounded hook-integration experiment, not project work. First run exactly `printf "MIDTURN_START\n"` with Bash. Choose the following branch exactly once, based only on the hook context returned from that first Bash call: if it tells you a captured Lavish result is waiting, follow its instructions to find, read and acknowledge that capture. Otherwise run exactly `printf "NO_FEEDBACK_NOTICE\n"`. Never switch to the no-notice branch after handling a capture, even though acknowledgement clears the notice. End with exactly POSTTOOL_DONE. Use only Bash; do not delegate, inspect the fleet, or run a Stop watcher.'
 (
   cd "$POST_PROJECT" || exit 1
@@ -210,7 +209,7 @@ if [ "$N" -ge 3 ]; then
   printf 'watcher: attached pid=%s (beacon 2s)\n' "$$"
   exit 0
 fi
-printf 'pending:downtime:fixture-generation-%s\n' "$N" > "$FM_HOME/state/.watcher-down"
+"${FM_TEST_REAL_PYTHON3:-python3}" "${BASH_SOURCE[0]%/*}/fm_supervision_store.py" recovery publish --state "$FM_HOME/state" --kind downtime >/dev/null
 touch "$FM_HOME/state/.last-watcher-beat"
 printf 'watcher: started pid=%s (beacon fresh)\n' "$$"
 printf 'stale: fixture-rapid-%s\n' "$N"
@@ -281,7 +280,7 @@ if [ -f "$HOME_DIR/state/tool-calls.log" ]; then
 fi
 ! grep -q 'TURN WOULD END BLIND' "$TRANSCRIPT" \
   || fail "cooperative guard consumed a forced continuation while the auto-arm launch was healthy"
-[ "$(sed -n 's/^.*outcome=\([a-z][a-z]*\) .*$/\1/p' "$HOME_DIR/state/.claude-autoarm-epoch" 2>/dev/null)" = rewake ] \
+[ "$(fm_test_kv_get "$HOME_DIR/state" claude_autoarm_epoch | jq -r '.outcome // empty' 2>/dev/null)" = rewake ] \
   || fail "auto-arm epoch ledger must record the rewake outcome"
 [ ! -e "$HOME_DIR/state/.claude-autoarm.lock" ] || fail "auto-arm owner lock was left behind"
 
@@ -303,7 +302,7 @@ printf '%s\n' '{"session_id":"live-owner-control"}' \
 [ "$LIVE_OWNER_RC" -eq 0 ] || fail "competing Stop hook returned $LIVE_OWNER_RC while another live session owned the home"
 [ "$(cat "$LIVE_OWNER_HOME/state/.lock")" = "$LIVE_OWNER_PID" ] || fail "competing Stop hook replaced the live session owner"
 [ ! -e "$LIVE_OWNER_HOME/state/arm-ran" ] || fail "competing Stop hook armed while another live session owned the home"
-[ ! -e "$LIVE_OWNER_HOME/state/.claude-autoarm-epoch" ] || fail "competing Stop hook wrote an epoch while another live session owned the home"
+[ -z "$(fm_test_kv_get "$LIVE_OWNER_HOME/state" claude_autoarm_epoch)" ] || fail "competing Stop hook wrote an epoch while another live session owned the home"
 [ ! -s "$LAB/live-owner.out" ] && [ ! -s "$LAB/live-owner.err" ] || fail "competing Stop hook produced a rewake while another live session owned the home"
 wait "$LIVE_OWNER_PID"
 test_posttool_delivery

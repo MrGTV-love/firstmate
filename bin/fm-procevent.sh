@@ -938,9 +938,7 @@ EOF
     fi
     unset FM_PROCEVENT_CAPTURE_SOURCE_LOCK_HELD
     fm_lock_acquire_wait "$FM_WAKE_QUEUE_LOCK" || { fm_procevent_source_lock_release "$id"; return 1; }
-    if awk -F '\t' -v key="procevent:$id:$seq" \
-      'NF >= 5 && $3 == "check" && $4 == key { found=1; exit } END { exit !found }' \
-      "$FM_WAKE_QUEUE" 2>/dev/null; then
+    if fm_wake_queued_keys check 2>/dev/null | grep -Fxq -- "procevent:$id:$seq"; then
       status=0
     elif fm_wake_append_locked check "procevent:$id:$seq" "check: $line"; then
       status=0

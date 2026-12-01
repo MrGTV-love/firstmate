@@ -903,6 +903,9 @@ jobs:
           helpers_output=$(/bin/bash tests/fm-fork-free-helpers.test.sh)
           printf '%s\n' "$helpers_output"
 
+          lock_core_output=$(/bin/bash tests/fm-lock-core.test.sh)
+          printf '%s\n' "$lock_core_output"
+
           backend_output=$(FM_TEST_ONLY=test_backend_source_requires_adapter_file \
             FM_TEST_BASH=/bin/bash \
             /bin/bash tests/fm-backend.test.sh)

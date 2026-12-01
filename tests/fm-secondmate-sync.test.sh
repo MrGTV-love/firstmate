@@ -620,7 +620,7 @@ test_bootstrap_nudge_is_delivered_to_a_secondmate_with_an_open_keyed_decision() 
   [ -f "$w/home/state/sm-instr.inbox/001.msg" ] || fail "the first-send nudge left no inbox record"
   assert_contains "$(cat "$w/home/state/sm-instr.inbox/001.msg")" "re-read your AGENTS.md" "the first-send nudge did not reach the record"
   assert_equals "$before" "$(cat "$w/home/state/sm-instr.status")" "the first-send nudge closed or appended something in the secondmate's status log"
-  case $'\n'"$(bash -c '. "$1/bin/fm-status-decision-lib.sh"; status_open_decisions "$2"' _ "$ROOT" "$w/home/state/sm-instr.status")" in
+  case $'\n'"$(bash -c '. "$1/bin/fm-classify-lib.sh"; status_open_decisions "$2"' _ "$ROOT" "$w/home/state/sm-instr.status")" in
     *$'\n'"staging-token"$'\t'*) : ;;
     *) fail "the first-send nudge left the staging-token blocker no longer open" ;;
   esac

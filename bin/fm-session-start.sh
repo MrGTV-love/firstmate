@@ -867,7 +867,10 @@ stage wake-queue
 subsection "WAKE QUEUE"
 if [ "$READ_ONLY" -eq 1 ]; then
   QLEN=0
-  [ -s "$STATE/.wake-queue" ] && QLEN=$(grep -c . "$STATE/.wake-queue" 2>/dev/null || printf '0')
+  if [ -e "$STATE/supervision.sqlite" ] || [ -s "$STATE/.wake-queue" ]; then
+    QLEN=$(python3 "$SCRIPT_DIR/fm_supervision_store.py" wake count --readonly --state "$STATE" 2>/dev/null || printf '0')
+    case "$QLEN" in ''|*[!0-9]*) QLEN=0 ;; esac
+  fi
   printf 'skipped (read-only session) - %s record(s) remain queued because this session lacks verified fleet-lock ownership.\n' "$QLEN"
   GUARD_OUT=$(FM_GUARD_READ_ONLY=1 "$SCRIPT_DIR/fm-guard.sh" 2>&1)
   [ -n "$GUARD_OUT" ] && printf '%s\n' "$GUARD_OUT"

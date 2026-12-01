@@ -72,7 +72,7 @@ JSON
   "$JQ_BIN" -e '.tasks["task-c"].action == "conflict"' "$home/state/.landing-loop/state.json" >/dev/null \
     || fail "local merge-tree conflict must classify task as conflict"
   local wakes
-  wakes=$(grep -c "landing-loop task-c:" "$home/state/.wake-queue" 2>/dev/null || echo 0)
+  wakes=$(fm_test_wake_count_grep "$home/state" "landing-loop task-c:")
   assert_equals "1" "$wakes" "conflict must emit exactly one deduplicated check wake per head"
   pass "conflicting stale-base PR is held without launching a rerun and wakes Main once"
 }
@@ -116,9 +116,10 @@ JSON
   PATH="$shim:$PATH" FM_LANDING_LOOP_DURATION_BIN="$shim/fake-duration.py" wait_for_inflight_done "$home" \
     || fail "failing update worker must finish"
   grep -q "$wt rerun" "$dir/nm.log" || fail "clean head must launch the failing rerun"
-  grep -q "landing-loop task-k: .*has merge conflicts" "$home/state/.wake-queue" \
+  fm_test_wake_has "$home/state" "landing-loop task-k:" \
+    && fm_test_wake_lines "$home/state" | grep -Eq "landing-loop task-k: .*has merge conflicts" \
     || fail "conflict must wake Main"
-  grep -q "landing-loop task-k: base update for .* failed" "$home/state/.wake-queue" \
+  fm_test_wake_lines "$home/state" | grep -Eq "landing-loop task-k: base update for .* failed" \
     || fail "a failed update on a head that already raised a conflict wake must still wake Main"
   pass "conflict and failed-update wakes for the same head are deduplicated per kind, so neither hides the other"
 }
@@ -183,7 +184,7 @@ JSON
   "$JQ_BIN" -e '.tasks["direct-stall"].action == "backoff"' "$home2/state/.landing-loop/state.json" >/dev/null \
     || fail "direct-PR update whose head never advances must enter backoff"
   local stall_wakes
-  stall_wakes=$(grep -c "landing-loop direct-stall:" "$home2/state/.wake-queue" 2>/dev/null || echo 0)
+  stall_wakes=$(fm_test_wake_count_grep "$home2/state" "landing-loop direct-stall:")
   assert_equals "1" "$stall_wakes" "stalled direct-PR update must wake Main once"
   pass "direct-PR proves merge-tree, updates server-side via expected_head_sha, waits for head advance, and fails into backoff + wake if stalled"
 }
@@ -214,7 +215,7 @@ JSON
   "$JQ_BIN" -e '.tasks["dirty-a"].action == "held"' "$home/state/.landing-loop/state.json" >/dev/null \
     || fail "dirty no-mistakes worktree must be held"
   [ ! -e "$dir/nm.log" ] || fail "dirty worktree must never launch no-mistakes rerun"
-  if grep -q "landing-loop dirty-a:" "$home/state/.wake-queue" 2>/dev/null; then
+  if fm_test_wake_has "$home/state" "landing-loop dirty-a:"; then
     fail "a held dirty checkout is neither a conflict nor a failed update and must not wake Main"
   fi
   pass "dirty no-mistakes worktree is held without launching rerun or waking Main"
@@ -440,12 +441,14 @@ state2 = {
 }
 mod.reap_inflight(home, state2)
 assert state2.get("pending_wakes"), f"marker failure must keep alert pending: {state2}"
-queue_path = home.state / ".wake-queue"
-assert queue_path.is_file() and queue_path.read_text(encoding="utf-8").count("landing-loop task-m:") == 1
+import subprocess
+def wake_out():
+    return subprocess.check_output(["python3", str(root / "bin/fm_supervision_store.py"), "wake", "list", "--readonly", "--state", str(home.state)], text=True)
+assert wake_out().count("landing-loop task-m:") == 1
 marker.rmdir()
 mod.reap_inflight(home, state2)
 assert not state2.get("pending_wakes"), f"already-queued alert must clear pending_wakes after marker recovery: {state2}"
-assert queue_path.read_text(encoding="utf-8").count("landing-loop task-m:") == 1
+assert wake_out().count("landing-loop task-m:") == 1
 PY
   pass "failed wake writes stay pending and retry until delivered, and already-queued alerts clear cleanly once the marker recovers"
 }
@@ -536,7 +539,7 @@ JSON
   "$JQ_BIN" -e '.tasks["fail-a"].action == "backoff"' "$home/state/.landing-loop/state.json" >/dev/null \
     || fail "failed update must enter backoff instead of retrying immediately"
   local wakes
-  wakes=$(grep -c "landing-loop fail-a:" "$home/state/.wake-queue" 2>/dev/null || echo 0)
+  wakes=$(fm_test_wake_count_grep "$home/state" "landing-loop fail-a:")
   assert_equals "1" "$wakes" "failed update must emit exactly one wake for the failed head"
   pass "failed update records backoff and wakes Main once"
 }

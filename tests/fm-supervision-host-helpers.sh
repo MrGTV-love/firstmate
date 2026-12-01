@@ -285,14 +285,78 @@ watcher_live() {  # <home>
 }
 host_exited() { [ -s "$1/host.rc" ]; }
 # The recovery marker's episode kind (downtime or handling), read through its
-# owner's parser; watcher-continuity.md owns the Claude host delivery boundary.
+# store snapshot; watcher-continuity.md owns the Claude host delivery boundary.
 marker_kind() {  # <home>
-  FM_HOME="$1" bash -c '
-    . "$1"
-    fm_recovery_marker_read "$2" || exit 1
-    kind=${FM_RECOVERY_MARKER_TOKEN#*:}
-    printf "%s\n" "${kind%%:*}"
-  ' _ "$ROOT/bin/fm-wake-lib.sh" "$1/state/.watcher-down"
+  local tok
+  tok=$(fm_test_recovery_get "$1/state" || true)
+  [ -n "$tok" ] || return 1
+  tok=${tok#*:}
+  printf '%s\n' "${tok%%:*}"
+}
+host_wake_lines() { fm_test_wake_lines "$1/state"; }
+host_wake_count() { fm_test_wake_count "$1/state"; }
+host_wake_has() { host_wake_lines "$1" | grep -F -- "$2" >/dev/null; }
+host_wake_re() { host_wake_lines "$1" | grep -E -- "$2" >/dev/null; }
+host_recovery() { fm_test_recovery_get "$1/state"; }
+host_recovery_gen() { local tok; tok=$(host_recovery "$1" || true); printf '%s\n' "${tok##*:}"; }
+host_recovery_set_status() {
+  fm_test_sql_exec "$1/state" 'SupervisionStore(s)._with_tx(lambda c: c.execute("UPDATE recovery_episode SET status=?", (args[0],)))' "$2"
+}
+host_recovery_block() {  # <home> on|off
+  fm_test_sql_exec "$1/state" '
+def _fn(c):
+  c.execute("DROP TRIGGER IF EXISTS _fm_test_block_rec_ins")
+  c.execute("DROP TRIGGER IF EXISTS _fm_test_block_rec_upd")
+  if args[0] == "on":
+    c.execute("CREATE TRIGGER _fm_test_block_rec_ins BEFORE INSERT ON recovery_episode BEGIN SELECT RAISE(ABORT, '\''simulated recovery write failure'\''); END")
+    c.execute("CREATE TRIGGER _fm_test_block_rec_upd BEFORE UPDATE ON recovery_episode BEGIN SELECT RAISE(ABORT, '\''simulated recovery write failure'\''); END")
+SupervisionStore(s)._with_tx(_fn)
+' "$2"
+}
+host_autoarm_summary() {  # <home>
+  local j
+  j=$(fm_test_kv_get "$1/state" claude_autoarm_epoch 2>/dev/null) || return 1
+  [ -n "$j" ] || return 1
+  "$FM_TEST_REAL_PYTHON3" -c 'import json,sys; d=json.loads(sys.argv[1] or "{}"); print(f"epoch={d.get(\"epoch\",0)} owner_pid={d.get(\"owner_pid\",0)} outcome={d.get(\"outcome\",\"\")}")' "$j"
+}
+host_autoarm_set_field() {  # <home> epoch|owner <int>
+  fm_test_sql_exec "$1/state" '
+import json, time
+fld, val = args[0], int(args[1])
+def _fn(c):
+  r = c.execute("SELECT value_text FROM supervision_kv WHERE key='\''claude_autoarm_epoch'\''").fetchone()
+  d = json.loads(r[0]) if r else {}
+  d["epoch" if fld == "epoch" else "owner_pid"] = val
+  d["updated_at"] = int(time.time())
+  c.execute("INSERT OR REPLACE INTO supervision_kv(key, value_text, updated_at) VALUES(?, ?, ?)", ("claude_autoarm_epoch", json.dumps(d), int(time.time())))
+SupervisionStore(s)._with_tx(_fn)
+' "$2" "$3"
+}
+host_hold_present() { [ -n "$(fm_test_kv_get "$1/state" main_presentation_hold 2>/dev/null || true)" ]; }
+host_wake_assert_re() {  # <home> <regex> <msg>
+  local txt
+  txt=$(host_wake_lines "$1")
+  printf '%s\n' "$txt" | grep -E -- "$2" >/dev/null || fail "$3"$'\n'"--- wake queue ---"$'\n'"$txt"
+}
+host_wake_assert_grep() {  # <home> <substring> <msg>
+  local txt
+  txt=$(host_wake_lines "$1")
+  printf '%s\n' "$txt" | grep -F -- "$2" >/dev/null || fail "$3"$'\n'"--- wake queue ---"$'\n'"$txt"
+}
+host_wake_assert_no_grep() {  # <home> <substring> <msg>
+  local txt
+  txt=$(host_wake_lines "$1")
+  ! printf '%s\n' "$txt" | grep -F -- "$2" >/dev/null || fail "$3"$'\n'"--- wake queue ---"$'\n'"$txt"
+}
+host_recovery_re() {  # <home> <regex> <msg>
+  local txt
+  txt=$(host_recovery "$1")
+  printf '%s\n' "$txt" | grep -E -- "$2" >/dev/null || fail "$3"$'\n'"--- recovery ---"$'\n'"$txt"
+}
+host_autoarm_re() {  # <home> <regex> <msg>
+  local txt
+  txt=$(host_autoarm_summary "$1")
+  printf '%s\n' "$txt" | grep -E -- "$2" >/dev/null || fail "$3"$'\n'"--- autoarm ---"$'\n'"$txt"
 }
 engine_calls() { find "$1" -maxdepth 1 -name 'engine-call.*' 2>/dev/null | wc -l | tr -d ' '; }
 handled_count() { local n; n=$(grep -c '	handled	' "$1/state/.supervision-host.log" 2>/dev/null); printf '%s\n' "${n:-0}"; }

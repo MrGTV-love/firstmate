@@ -275,21 +275,28 @@ if [ "$CLAUDE_MODE" -eq 1 ]; then
   . "$SCRIPT_DIR/fm-session-lock-lib.sh"
 fi
 
-BUDGET_FILE="$STATE/.turnend-claude-blocks"
 BUDGET_LOCK="$STATE/.turnend-claude-blocks.lock"
 OWNER_LOCK="$STATE/.claude-autoarm.lock"
-FAILURE_NOTICE="$STATE/.claude-autoarm-failure-notified"
-FAILURE_ALARM="$STATE/.claude-autoarm-failure-alarmed"
 SESSION_ID=$(printf '%s' "$PAYLOAD" | jq -r '.session_id // "unknown"' 2>/dev/null || printf 'unknown')
+
+_turnend_kv_present() {  # <key> <legacy-file>
+  if [ -e "$STATE/supervision.sqlite" ]; then
+    [ -n "$(_fm_wake_store timers kv-get --readonly --state "$STATE" "$1" 2>/dev/null || true)" ]
+    return
+  fi
+  [ -e "$STATE/$2" ]
+}
+
 budget_reset() {
   [ "$CLAUDE_MODE" -eq 1 ] || return 0
+  [ -e "$STATE/supervision.sqlite" ] || [ -e "$STATE/.turnend-claude-blocks" ] || return 0
   fm_lock_try_acquire "$BUDGET_LOCK" || return 0
-  rm -f "$BUDGET_FILE" 2>/dev/null || true
+  _fm_wake_store timers kv-del --state "$STATE" turnend_claude_blocks >/dev/null 2>&1 || true
   fm_lock_release "$BUDGET_LOCK"
 }
 
 if ! fm_supervision_in_flight "$STATE" "$GRACE"; then
-  [ -e "$FAILURE_NOTICE" ] || budget_reset
+  _turnend_kv_present claude_autoarm_failure_notified .claude-autoarm-failure-notified || budget_reset
   exit 0
 fi
 SUP_EPISODE_UNHEALTHY=0
@@ -340,7 +347,8 @@ fm_supervision_liveness "$STATE" "$GRACE" "$WATCH" "$FM_HOME"
 if [ "$FM_SUP_LIVE" != live ]; then
   SUP_EPISODE_UNHEALTHY=1
 elif [ "$CLAUDE_MODE" -eq 1 ] \
-  && { [ -e "$BUDGET_FILE" ] || [ -e "$FAILURE_NOTICE" ]; }; then
+  && { _turnend_kv_present turnend_claude_blocks .turnend-claude-blocks \
+    || _turnend_kv_present claude_autoarm_failure_notified .claude-autoarm-failure-notified; }; then
   SUP_EPISODE_UNHEALTHY=1
 fi
 if [ "$FM_SUP_LIVE" = live ]; then
@@ -436,62 +444,32 @@ fi
 #     never became reachable.
 BUDGET_CHARGED_EPOCH=
 budget_account_current_epoch() {  # [observe|block]
-  local mode=${1:-observe} current_epoch outcome old_session old_count old_epoch tmp initialized charged
+  local mode=${1:-observe} json res_count=0 res_init=0 res_charged=0 res_epoch=''
   fm_lock_try_acquire "$BUDGET_LOCK" || return 1
-  if [ -d "$BUDGET_FILE" ]; then
+  if [ -d "$STATE/.turnend-claude-blocks" ]; then
     fm_lock_release "$BUDGET_LOCK"
     return 1
   fi
-  current_epoch=$(sed -n '1s/^epoch=\([0-9][0-9]*\) .*/\1/p' "$STATE/.claude-autoarm-epoch" 2>/dev/null || true)
-  outcome=$(sed -n '1s/^.*outcome=\([a-z][a-z-]*\) .*$/\1/p' "$STATE/.claude-autoarm-epoch" 2>/dev/null || true)
-  initialized=0
-  charged=0
-  COUNT=0
-  if [ -f "$BUDGET_FILE" ]; then
-    old_session=$(sed -n '1s/^session=//p' "$BUDGET_FILE" 2>/dev/null || true)
-    old_count=$(sed -n '2s/^count=//p' "$BUDGET_FILE" 2>/dev/null || true)
-    old_epoch=$(sed -n '3s/^epoch=//p' "$BUDGET_FILE" 2>/dev/null || true)
-    case "$old_count" in
-      ''|*[!0-9]*) old_count=0 ;;
-    esac
-    if [ "$old_session" = "$SESSION_ID" ]; then
-      COUNT=$old_count
-      if [ -n "$current_epoch" ] && [ "$old_epoch" = "$current_epoch" ]; then
-        if [ "$mode" = block ] && [ "$BUDGET_CHARGED_EPOCH" != "$current_epoch" ]; then
-          COUNT=$((COUNT + 1))
-          charged=1
-        fi
-      else
-        COUNT=$((COUNT + 1))
-        charged=1
-      fi
-    fi
-  fi
-  if [ ! -f "$BUDGET_FILE" ] || [ "${old_session:-}" != "$SESSION_ID" ]; then
-    charged=1
-    case "$outcome" in
-      failed|failed-suppressed)
-        if [ -e "$FAILURE_NOTICE" ] && [ "$mode" != block ]; then
-          initialized=1
-          charged=0
-          COUNT=0
-        else
-          COUNT=1
-        fi
-        ;;
-      *) COUNT=1 ;;
-    esac
-  fi
-  tmp="$BUDGET_FILE.tmp.$$"
-  if ! printf 'session=%s\ncount=%s\nepoch=%s\n' "$SESSION_ID" "$COUNT" "$current_epoch" > "$tmp" 2>/dev/null \
-    || ! mv -f "$tmp" "$BUDGET_FILE" 2>/dev/null; then
-    rm -f "$tmp" 2>/dev/null || true
+  if ! json=$(_fm_wake_store timers autoarm --state "$STATE" \
+    --session-id "$SESSION_ID" --mode "$mode" --charged-epoch "$BUDGET_CHARGED_EPOCH" budget-account 2>/dev/null); then
     fm_lock_release "$BUDGET_LOCK"
     return 1
   fi
-  rm -f "$tmp" 2>/dev/null || true
-  [ "$charged" -eq 0 ] || BUDGET_CHARGED_EPOCH=$current_epoch
-  BUDGET_INITIALIZED_FAILURE=$initialized
+  if ! eval "$(python3 - "$json" <<'PY' 2>/dev/null
+import json, shlex, sys
+d = json.loads(sys.argv[1] or "{}")
+print("res_count=" + str(int(d.get("count", 0))))
+print("res_init=" + ("1" if d.get("initialized_failure") else "0"))
+print("res_charged=" + ("1" if d.get("charged") else "0"))
+print("res_epoch=" + shlex.quote(str(d.get("current_epoch", ""))))
+PY
+)"; then
+    fm_lock_release "$BUDGET_LOCK"
+    return 1
+  fi
+  COUNT=$res_count
+  [ "$res_charged" -eq 0 ] || BUDGET_CHARGED_EPOCH=$res_epoch
+  BUDGET_INITIALIZED_FAILURE=$res_init
   fm_lock_release "$BUDGET_LOCK"
   return 0
 }
@@ -502,49 +480,42 @@ supervision_live() {
 }
 
 autoarm_owns_recovery() {
-  local pid role outcome age
+  local pid role outcome age has_notice=0
   supervision_live && return 0
-  # A live OPEN generation claim owns recovery: the ledger names a live,
-  # identity-matched owner still arming that is not stuck (fm_autoarm_claim_open
-  # in bin/fm-wake-lib.sh owns that predicate, including session reachability).
-  # A finished, dead, identity-mismatched, or stuck claim deliberately fails it
-  # and falls through, because treating such a claim as ownership is what let a
-  # dead watcher go unnoticed for turn after turn; the outcome cases below still
-  # cover a claim that finished moments ago, so a genuine handoff is not
-  # duplicated, while a stale one now reaches the block.
+  _turnend_kv_present claude_autoarm_failure_notified .claude-autoarm-failure-notified && has_notice=1
   if fm_autoarm_claim_open "$STATE" "$GRACE"; then
-    [ ! -e "$FAILURE_NOTICE" ] || budget_account_current_epoch || true
+    [ "$has_notice" -eq 0 ] || budget_account_current_epoch || true
     return 0
   fi
-  # Legacy shim: a pre-generation build's claim holds the owner lock with the
-  # autoarm role for its whole cycle; defer to it under the legacy abandonment
-  # proof so an upgrade mid-session cannot double-arm.
   pid=$(cat "$OWNER_LOCK/pid" 2>/dev/null || true)
   role=$(fm_lock_role "$OWNER_LOCK" 2>/dev/null || true)
   if fm_pid_alive "$pid" && [ "$role" = autoarm ] \
     && ! fm_autoarm_claim_abandoned "$STATE" "$GRACE"; then
-    [ ! -e "$FAILURE_NOTICE" ] || budget_account_current_epoch || true
+    [ "$has_notice" -eq 0 ] || budget_account_current_epoch || true
     return 0
   fi
-  outcome=$(sed -n '1s/^.*outcome=\([a-z][a-z-]*\) .*$/\1/p' "$STATE/.claude-autoarm-epoch" 2>/dev/null || true)
+  outcome=''
+  if fm_autoarm_ledger_read "$STATE"; then
+    outcome=$FM_AUTOARM_OUTCOME
+  fi
   case "$outcome" in
     rewake)
-      age=$(fm_path_age "$STATE/.claude-autoarm-epoch")
+      age=$(_fm_wake_store timers kv-age --readonly --state "$STATE" claude_autoarm_epoch 2>/dev/null || echo 999999)
       if [ "$age" -lt "$EPOCH_FRESH" ]; then
-        [ ! -e "$FAILURE_NOTICE" ] || budget_account_current_epoch || true
+        [ "$has_notice" -eq 0 ] || budget_account_current_epoch || true
         return 0
       fi
       ;;
     failed)
-      age=$(fm_path_age "$STATE/.claude-autoarm-epoch")
-      if [ "$age" -lt "$EPOCH_FRESH" ] && [ -e "$FAILURE_NOTICE" ] \
+      age=$(_fm_wake_store timers kv-age --readonly --state "$STATE" claude_autoarm_epoch 2>/dev/null || echo 999999)
+      if [ "$age" -lt "$EPOCH_FRESH" ] && [ "$has_notice" -eq 1 ] \
         && budget_account_current_epoch; then
         [ "$BUDGET_INITIALIZED_FAILURE" -eq 1 ] && return 0
       fi
       ;;
     failed-suppressed)
-      age=$(fm_path_age "$STATE/.claude-autoarm-epoch")
-      if [ "$age" -lt "$EPOCH_FRESH" ] && [ -e "$FAILURE_NOTICE" ] \
+      age=$(_fm_wake_store timers kv-age --readonly --state "$STATE" claude_autoarm_epoch 2>/dev/null || echo 999999)
+      if [ "$age" -lt "$EPOCH_FRESH" ] && [ "$has_notice" -eq 1 ] \
         && budget_account_current_epoch; then
         :
       fi
@@ -554,23 +525,14 @@ autoarm_owns_recovery() {
 }
 
 terminal_fail_open() {
-  local pid role old_session old_count
+  local pid role claim_json claim_status=''
   [ "$COUNT" -gt "$BLOCK_BUDGET" ] || return 1
   failure_episode_verified || return 1
-  [ ! -e "$FAILURE_ALARM" ] || return 1
-  # A live open generation claim is a concurrent recovery decision to step
-  # aside for, exactly like the legacy live-owner case below.
+  ! _turnend_kv_present claude_autoarm_failure_alarmed .claude-autoarm-failure-alarmed || return 1
   fm_autoarm_claim_open "$STATE" "$GRACE" && return 2
   if ! fm_lock_try_acquire "$OWNER_LOCK"; then
     pid=$(cat "$OWNER_LOCK/pid" 2>/dev/null || true)
     role=$(fm_lock_role "$OWNER_LOCK" 2>/dev/null || true)
-    # Same legacy abandonment test as autoarm_owns_recovery: a claim whose
-    # ledger entry is already terminal, or whose recorded pid-identity no
-    # longer matches the live pid, is not a concurrent owner to step aside
-    # for. Stepping aside for one here allows the stop silently, and the
-    # episode's one attended alarm would never fire, so clear the abandoned
-    # claim and let this decision finish instead. Failing to clear it takes the
-    # loud attended diagnostic rather than a silent allow.
     if fm_pid_alive "$pid" && [ "$role" = autoarm ] \
       && ! fm_autoarm_claim_abandoned "$STATE" "$GRACE"; then
       return 2
@@ -586,15 +548,9 @@ terminal_fail_open() {
     fm_lock_release "$OWNER_LOCK"
     return 1
   fi
-  old_session=$(sed -n '1s/^session=//p' "$BUDGET_FILE" 2>/dev/null || true)
-  old_count=$(sed -n '2s/^count=//p' "$BUDGET_FILE" 2>/dev/null || true)
-  case "$old_count" in
-    ''|*[!0-9]*) old_count=0 ;;
-  esac
   role=$(fm_lock_role "$OWNER_LOCK" 2>/dev/null || true)
-  if [ "$role" != terminal-check ] || [ "$old_session" != "$SESSION_ID" ] \
-    || [ "$old_count" -le "$BLOCK_BUDGET" ] || ! failure_episode_verified \
-    || [ -e "$FAILURE_ALARM" ]; then
+  if [ "$role" != terminal-check ] || ! failure_episode_verified \
+    || _turnend_kv_present claude_autoarm_failure_alarmed .claude-autoarm-failure-alarmed; then
     fm_lock_release "$BUDGET_LOCK"
     fm_lock_release "$OWNER_LOCK"
     return 1
@@ -605,31 +561,28 @@ terminal_fail_open() {
     fm_lock_release "$OWNER_LOCK"
     return 2
   fi
-  # Re-check for a live open generation claim now that both locks are held: a
-  # claimant that published "arming" between the pre-check above and the lock
-  # acquisition is active recovery, and alarming over it would fire the
-  # episode's one attended fail-open while a continuation is under way.
-  if fm_autoarm_claim_open "$STATE" "$GRACE"; then
-    fm_lock_release "$BUDGET_LOCK"
-    fm_lock_release "$OWNER_LOCK"
-    return 2
-  fi
-  if ! (set -C; : > "$FAILURE_ALARM") 2>/dev/null; then
+  claim_json=$(_fm_wake_store timers autoarm --state "$STATE" \
+    --session-id "$SESSION_ID" --block-budget "$BLOCK_BUDGET" --grace "$GRACE" \
+    terminal-alarm-claim 2>/dev/null) || {
     fm_lock_release "$BUDGET_LOCK"
     fm_lock_release "$OWNER_LOCK"
     return 1
-  fi
+  }
+  claim_status=$(python3 -c 'import json,sys; print((json.loads(sys.argv[1] or "{}")).get("status",""))' "$claim_json" 2>/dev/null || true)
   fm_lock_release "$BUDGET_LOCK"
   fm_lock_release "$OWNER_LOCK"
-  return 0
+  case "$claim_status" in
+    claimed)    return 0 ;;
+    open_claim) return 2 ;;
+    *)          return 1 ;;
+  esac
 }
 
 failure_episode_verified() {
-  local outcome
   [ ! -e "$STATE/.afk" ] || return 1
-  [ -e "$FAILURE_NOTICE" ] || return 1
-  outcome=$(sed -n '1s/^.*outcome=\([a-z][a-z-]*\) .*$/\1/p' "$STATE/.claude-autoarm-epoch" 2>/dev/null || true)
-  case "$outcome" in
+  _turnend_kv_present claude_autoarm_failure_notified .claude-autoarm-failure-notified || return 1
+  fm_autoarm_ledger_read "$STATE" || return 1
+  case "$FM_AUTOARM_OUTCOME" in
     failed|failed-suppressed) return 0 ;;
     *) return 1 ;;
   esac

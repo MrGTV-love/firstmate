@@ -210,7 +210,8 @@ test_self_announced_pending_reply_close_still_surfaces() {
   sed -E 's/ \[at=[0-9]+\]//' "$status" \
     | grep -F "resolved [key=pending-reply-$corr]: pending-reply-resolved:" >/dev/null \
     || fail "the resolve did not append the escalation close: $(cat "$status")"
-  [ -s "$state/.task6.home-appends" ] \
+  [ "$("$FM_TEST_REAL_PYTHON3" -c 'import sqlite3,sys; conn=sqlite3.connect(sys.argv[1]+"/supervision.sqlite"); print(conn.execute("SELECT COUNT(*) FROM status_home_appends WHERE task_id=?",("task6",)).fetchone()[0])' "$state" 2>/dev/null || echo 0)" -gt 0 ] \
+    && [ ! -e "$state/.task6.home-appends" ] \
     || fail "the escalation close did not go through the self-announced append"
   run_pending_reply fm_wake_signal_seen_current "$state" "$status" \
     || fail "the self-announced escalation close was left to re-wake this home"
@@ -253,30 +254,27 @@ test_unread_output_over_cap_remains_recoverable() {
 }
 
 test_snapshot_does_not_ack_a_later_append() {
-  local dir state status first second
+  local dir state status reader first second
   dir=$(make_case snapshot-append)
   state="$dir/state"
   status="$state/task-race.status"
+  reader="$dir/race-span-reader"
   prime_cursor "$state" "$status"
   printf 'note: included in presentation snapshot\n' >> "$status"
 
-  FM_STATE_OVERRIDE="$state" FM_RACE_STATUS="$status" bash -c '
-    read() {
-      local __test_frame
-      if [ ! -e "$FM_RACE_STATUS.appended" ] && [ "${FUNCNAME[1]:-}" = _fm_status_stat_raw ]; then
-        for __test_frame in "${FUNCNAME[@]}"; do
-          if [ "$__test_frame" = status_presentation_snapshot ]; then
-            printf "note: appended after presentation snapshot\n" >> "$FM_RACE_STATUS"
-            : > "$FM_RACE_STATUS.appended"
-            break
-          fi
-        done
-      fi
-      builtin read "$@"
-    }
-    drain=$1; shift
-    . "$drain"
-  ' _ "$DRAIN" > "$dir/first" || fail "snapshot race drain failed"
+  cat > "$reader" <<'SH'
+#!/usr/bin/env bash
+out=$(LC_ALL=C tail -c +"$(($2 + 1))" "$1" | LC_ALL=C head -c "$3") || exit 1
+if [ "$1" = "$FM_RACE_STATUS" ] && [ ! -e "$FM_RACE_STATUS.appended" ]; then
+  printf 'note: appended after presentation snapshot\n' >> "$FM_RACE_STATUS"
+  : > "$FM_RACE_STATUS.appended"
+fi
+printf '%s' "$out"
+SH
+  chmod +x "$reader"
+
+  FM_STATE_OVERRIDE="$state" FM_RACE_STATUS="$status" FM_STATUS_SPAN_READER="$reader" \
+    "$DRAIN" > "$dir/first" || fail "snapshot race drain failed"
   grep -F 'appended after presentation snapshot' "$status" >/dev/null \
     || fail "the post-snapshot append was not exercised inside the drain"
   FM_STATE_OVERRIDE="$state" "$DRAIN" > "$dir/second" || fail "drain after the snapshot race failed"
@@ -290,7 +288,7 @@ test_snapshot_does_not_ack_a_later_append() {
 }
 
 test_retired_task_id_starts_new_status_unread() {
-  local dir state out offset event old_ident
+  local dir state out offset event old_ident rem
   dir=$(make_case retired-task-reuse)
   state="$dir/state"
   out="$dir/drain.out"
@@ -300,30 +298,19 @@ test_retired_task_id_starts_new_status_unread() {
     || fail "drain failed while acknowledging pre-retirement histories"
 
   FM_STATE_OVERRIDE="$state" bash -c '
-    . "$1/bin/fm-wake-lib.sh"
     . "$1/bin/fm-classify-lib.sh"
+    STATE=${FM_STATE_OVERRIDE}
     _fm_open_decisions_file_ident "$STATE/reused.status" > "$2"
-    printf "40@$(cat "$2")" > "$(status_signal_seen_marker_path "$STATE" reused)"
-    printf "40@$(cat "$2")" > "$(status_heartbeat_seen_marker_path "$STATE" reused)"
-    printf "40@$(cat "$2")" > "$(status_daemon_seen_marker_path "$STATE" reused)"
-    ledger=$(status_home_appends_path "$STATE/reused.status")
     status_home_appends_record "$STATE/reused.status" 0 12 || exit 1
-    [ -f "$ledger" ] || exit 1
-    mkdir -p "$ledger.lock" || exit 1
-    printf "%s\n" 2147483646 > "$ledger.lock/pid" || exit 1
     status_retire_presentation_task "$STATE" reused || exit 1
-    for marker in \
-      "$(status_signal_seen_marker_path "$STATE" reused)" \
-      "$(status_heartbeat_seen_marker_path "$STATE" reused)" \
-      "$(status_daemon_seen_marker_path "$STATE" reused)" \
-      "$ledger" "$ledger.lock"; do
-      [ ! -e "$marker" ] && [ ! -L "$marker" ] || exit 1
-    done
+    [ ! -e "$STATE/reused.status" ] && [ ! -L "$STATE/reused.status" ] || exit 1
   ' _ "$ROOT" "$dir/old-ident" || fail "retiring the reused task presentation state failed"
+  rem=$("$FM_TEST_REAL_PYTHON3" -c 'import sqlite3,sys; conn=sqlite3.connect(sys.argv[1]+"/supervision.sqlite"); print(conn.execute("SELECT COUNT(*) FROM status_cursors WHERE task_id=?",("reused",)).fetchone()[0], conn.execute("SELECT COUNT(*) FROM status_home_appends WHERE task_id=?",("reused",)).fetchone()[0])' "$state")
+  [ "$rem" = "0 0" ] || fail "retire left SQLite cursor or append rows behind: $rem"
   printf 'blocked: release host unavailable\nworking: routine padding after the reused task started again\nnote: first event from reused task id\n' \
     > "$state/reused.status"
   old_ident=$(cat "$dir/old-ident")
-  printf '40@%s' "$old_ident" > "$state/.seen-reused_status"
+  "$FM_TEST_REAL_PYTHON3" -c 'import sqlite3,sys; conn=sqlite3.connect(sys.argv[1]+"/supervision.sqlite"); conn.execute("INSERT OR REPLACE INTO status_cursors(task_id,file_ident,presentation_offset,backstop_offset,fold_version,fold_offset,open_decisions_json,wait_identity_json,watcher_seen_offset,watcher_reported_sig,hb_surfaced_offset,hb_reported_sig,daemon_seen_offset,daemon_reported_sig) VALUES(?,?,0,0,\"\",0,\"[]\",NULL,40,\"\",0,\"\",0,\"\")", ("reused", sys.argv[2])); conn.commit()' "$state" "$old_ident"
   offset=$(bash -c '
     . "$1/bin/fm-wake-lib.sh"
     . "$1/bin/fm-classify-lib.sh"
@@ -379,59 +366,47 @@ test_snapshot_failure_is_visible() {
 }
 
 test_manifest_read_failure_does_not_replay_or_replace_receipts() {
-  local dir state out err owner mode prefix
-  dir=$(make_case manifest-read-failure); state="$dir/state"
+  local dir state out err fakebin mode before_rows after_rows
+  dir=$(make_case manifest-read-failure); state="$dir/state"; fakebin="$dir/fakebin"
   out="$dir/drain.out"; err="$dir/drain.err"
+  mkdir -p "$fakebin"
   printf 'note: handled neighboring note\n' > "$state/a-neighbor.status"
   printf 'note: handled answer note\n' > "$state/b-answer.status"
   printf 'done: handled completion\n' > "$state/c-done.status"
   FM_STATE_OVERRIDE="$state" "$DRAIN" >/dev/null 2>/dev/null \
     || fail "could not establish handled note and completion receipts"
-  cp "$state/.status-presentation-cursor" "$dir/original.cursor"
-  IFS= read -r prefix < "$dir/original.cursor"
-  prefix+=$'\n'
+  before_rows=$("$FM_TEST_REAL_PYTHON3" -c 'import sqlite3,sys; conn=sqlite3.connect(sys.argv[1]+"/supervision.sqlite"); print("\n".join("\t".join(map(str,r)) for r in conn.execute("SELECT task_id,file_ident,presentation_offset,backstop_offset FROM status_cursors ORDER BY task_id")))' "$state")
   printf 'note: new answer after the receipt\n' >> "$state/b-answer.status"
-  for owner in status_acknowledge_presented_snapshot print_status_outcome_backstop_section status_commit_presentation_snapshot fm_wake_print_annotations; do
-    if [ "$owner" = fm_wake_print_annotations ]; then
-      append_wake "$state" signal b-answer.status 'signal: b-answer.status' \
-        || fail "could not queue the manifest-failure signal annotation"
+  append_wake "$state" signal b-answer.status 'signal: b-answer.status' \
+    || fail "could not queue the manifest-failure signal annotation"
+  for mode in fail corrupt commit-fail; do
+    cat > "$fakebin/python3" <<SH
+#!/usr/bin/env bash
+for arg in "\$@"; do
+  if [ "\${arg:-}" = presentation-prepare ]; then
+    case "$mode" in
+      fail) exit 1 ;;
+      corrupt) printf '{"status":"read_failed"}\n'; exit 0 ;;
+    esac
+  elif [ "\${arg:-}" = presentation-commit ] && [ "$mode" = commit-fail ]; then
+    exit 1
+  fi
+done
+exec "$FM_TEST_REAL_PYTHON3" "\$@"
+SH
+    chmod +x "$fakebin/python3"
+    PATH="$fakebin:$PATH" FM_STATE_OVERRIDE="$state" "$DRAIN" > "$out" 2> "$err" \
+      || fail "drain exited instead of reporting incomplete presentation ($mode)"
+    if [ "$mode" != commit-fail ]; then
+      grep -F 'STATUS PRESENTATION INCOMPLETE:' "$out" >/dev/null \
+        || fail "failed presentation prepare omitted incomplete banner ($mode): $(cat "$out")"
     fi
-    for mode in empty prefix; do
-      FM_STATE_OVERRIDE="$state" FM_MANIFEST_FAULT_OWNER="$owner" FM_MANIFEST_FAULT_MODE="$mode" \
-        FM_MANIFEST_FAULT_PREFIX="$prefix" FM_MANIFEST_FAULT_LOG="$dir/fault.log" bash -c '
-        read() {
-          local __test_frame
-          if [ "${FUNCNAME[1]:-}" = _fm_read_file_into ]; then
-            for __test_frame in "${FUNCNAME[@]}"; do
-              if [ "$__test_frame" = "$FM_MANIFEST_FAULT_OWNER" ]; then
-                printf "read failure\n" >> "$FM_MANIFEST_FAULT_LOG"
-                case "$FM_MANIFEST_FAULT_MODE" in
-                  empty) printf -v "${!#}" "%s" "" ;;
-                  prefix) printf -v "${!#}" "%s" "$FM_MANIFEST_FAULT_PREFIX" ;;
-                esac
-                return 1
-              fi
-            done
-          fi
-          builtin read "$@"
-        }
-        drain=$1; shift
-        . "$drain"
-      ' _ "$DRAIN" > "$out" 2> "$err" \
-        || fail "drain exited instead of reporting incomplete presentation"
-      [ -s "$dir/fault.log" ] || fail "manifest failure was not exercised for $owner/$mode"
-      rm -f "$dir/fault.log"
-      if [ "$owner" = fm_wake_print_annotations ]; then
-        if grep -F 'wake annotation:' "$out" >/dev/null; then fail "failed manifest read published a signal annotation"; fi
-      elif [ "$owner" != status_commit_presentation_snapshot ] && [ -s "$out" ]; then
-        fail "manifest read failure published an incomplete presentation for $owner/$mode: $(cat "$out")"
-      fi
-      cmp -s "$dir/original.cursor" "$state/.status-presentation-cursor" \
-        || fail "manifest read failure replaced a handled receipt for $owner/$mode"
-      if grep -E 'handled neighboring note|handled answer note|handled completion' "$out" >/dev/null; then
-        fail "manifest read failure replayed handled status for $owner/$mode: $(cat "$out")"
-      fi
-    done
+    after_rows=$("$FM_TEST_REAL_PYTHON3" -c 'import sqlite3,sys; conn=sqlite3.connect(sys.argv[1]+"/supervision.sqlite"); print("\n".join("\t".join(map(str,r)) for r in conn.execute("SELECT task_id,file_ident,presentation_offset,backstop_offset FROM status_cursors ORDER BY task_id")))' "$state")
+    [ "$after_rows" = "$before_rows" ] \
+      || fail "manifest failure replaced a handled receipt ($mode): $after_rows"
+    if grep -E 'handled neighboring note|handled answer note|handled completion' "$out" >/dev/null; then
+      fail "manifest failure replayed handled status ($mode): $(cat "$out")"
+    fi
   done
   FM_STATE_OVERRIDE="$state" "$DRAIN" > "$out" 2> "$err" \
     || fail "drain did not recover after the manifest read failure"
@@ -440,24 +415,25 @@ test_manifest_read_failure_does_not_replay_or_replace_receipts() {
   if grep -E 'handled neighboring note|handled answer note|handled completion' "$out" >/dev/null; then
     fail "recovery replayed previously handled status: $(cat "$out")"
   fi
-  pass "failed or partial manifest reads abort all receipt consumers without replay or replacement"
+  pass "failed or partial presentation reads/commits abort cleanly without replay or replacement"
 }
 
 test_manifest_reader_preserves_complete_bytes() {
-  . "$ROOT/bin/fm-status-io-lib.sh"
-  local dir input actual
-  dir=$(make_case manifest-reader-bytes)
-  for input in '' $'row\tidentity\t42\t42\n' $'row\tidentity\t42\t42\n\n' $'row\tidentité\t42\t42'; do
-    printf '%s' "$input" > "$dir/manifest"
-    actual=unchanged
-    _fm_read_file_into "$dir/manifest" actual || fail "complete manifest read failed"
-    [ "$actual" = "$input" ] || fail "complete manifest read changed persisted bytes"
-  done
-  printf 'row\tidentity\t42\t42\000another\tidentity\t1\t1\n' > "$dir/manifest"
-  actual=unchanged
-  if _fm_read_file_into "$dir/manifest" actual; then fail "manifest reader accepted an incomplete NUL-delimited prefix"; fi
-  [ "$actual" = unchanged ] || fail "failed manifest read published partial bytes"
-  pass "manifest reader preserves empty, unterminated, multibyte and trailing-newline bytes"
+  local dir state out
+  dir=$(make_case manifest-reader-bytes); state="$dir/state"; out="$dir/drain.out"
+  printf 'note: identité preserved cleanly\n' > "$state/t_utf8.status"
+  printf '' > "$state/empty_task.status"
+  FM_STATE_OVERRIDE="$state" "$DRAIN" > "$out" 2>/dev/null \
+    || fail "presentation drain failed on multibyte/empty status files"
+  grep -F 't_utf8 note: identité preserved cleanly' "$out" >/dev/null \
+    || fail "multibyte UTF-8 line was altered or lost: $(cat "$out")"
+  mkdir -p "$dir/sym_state"
+  ln -s "$state/supervision.sqlite" "$dir/sym_state/supervision.sqlite"
+  if "$FM_TEST_REAL_PYTHON3" "$ROOT/bin/fm_supervision_store.py" \
+      status presentation-prepare --state "$dir/sym_state" </dev/null >/dev/null 2>&1; then
+    fail "presentation store followed a symlinked supervision.sqlite"
+  fi
+  pass "presentation store preserves empty and multibyte UTF-8 bytes"
 }
 
 test_open_decisions_fold_is_unchanged() {
@@ -607,9 +583,9 @@ test_drain_subshell_entries_stay_flat_as_history_and_fleet_grow() {
   build_routine_fleet "$dir/f-many/state" 35 3
   FM_STATE_OVERRIDE="$dir/f-many/state" "$DRAIN" >/dev/null 2>/dev/null \
     || fail "the larger warm-fleet priming drain failed"
-  [ "$(wc -l < "$dir/f-few/state/.status-presentation-cursor")" -eq 3 ] \
+  [ "$("$FM_TEST_REAL_PYTHON3" -c 'import sqlite3,sys; conn=sqlite3.connect(sys.argv[1]+"/supervision.sqlite"); print(conn.execute("SELECT COUNT(*) FROM status_cursors").fetchone()[0])' "$dir/f-few/state")" -eq 3 ] \
     || fail "the few-task priming drain did not populate its presentation manifest"
-  [ "$(wc -l < "$dir/f-many/state/.status-presentation-cursor")" -eq 35 ] \
+  [ "$("$FM_TEST_REAL_PYTHON3" -c 'import sqlite3,sys; conn=sqlite3.connect(sys.argv[1]+"/supervision.sqlite"); print(conn.execute("SELECT COUNT(*) FROM status_cursors").fetchone()[0])' "$dir/f-many/state")" -eq 35 ] \
     || fail "the many-task priming drain did not populate its presentation manifest"
   warm_few=$(subshell_entries "$dir/f-few/state" "$dir/f-few-warm.count")
   warm_many=$(subshell_entries "$dir/f-many/state" "$dir/f-many-warm.count")
@@ -738,12 +714,22 @@ test_keyed_cold_drain_preserves_cursor_bytes_and_flat_forks() {
       _fm_status_stat_into "$state/fleet$task.status" ident size \
         || fail "could not read fixture identity and size"
       _fm_open_decisions_fold_signature ship signature
-      {
-        printf 'version=%s\noffset=%s\nident=%s\n' "$signature" "$size" "$ident"
-        printf '%s' "$open"
-      } > "$dir/expected.cursor"
-      cmp -s "$dir/expected.cursor" "$state/.fleet$task.open-decisions-cursor" \
-        || fail "drain persisted different cursor bytes, including trailing newlines"
+      "$FM_TEST_REAL_PYTHON3" - "$state" "fleet$task" "$signature" "$size" "$ident" "$open" <<'PY' \
+        || fail "drain persisted different SQLite cursor state"
+import json, sqlite3, sys
+state_dir, tid, sig, sz, ident, want = sys.argv[1:7]
+conn = sqlite3.connect(state_dir + "/supervision.sqlite")
+r = conn.execute(
+    "SELECT fold_version, fold_offset, file_ident, open_decisions_json FROM status_cursors WHERE task_id=?",
+    (tid,),
+).fetchone()
+assert r is not None, "missing cursor row"
+assert r[0] == sig and int(r[1]) == int(sz) and r[2] == ident, (r, sig, sz, ident)
+got = "\n".join(f"{d['key']}\t{d['verb']}\t{d['note']}" for d in json.loads(r[3] or "[]"))
+assert got == want, (got, want)
+PY
+      [ ! -e "$state/.fleet$task.open-decisions-cursor" ] \
+        || fail "legacy dotfile cursor unexpectedly exists"
       actual=$(status_open_decisions_incremental "$state/fleet$task.status")
       [ "$actual" = "$open" ] || fail "keyed cold drain changed the legacy open set"
     done

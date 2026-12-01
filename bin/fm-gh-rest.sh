@@ -112,8 +112,8 @@ record_response() (
   done < <(header_pairs "$headers")
   mkdir -p "$STATE" 2>/dev/null || return 0
   [ -w "$STATE" ] || return 0
-  # shellcheck source=bin/fm-wake-lib.sh
-  . "$SCRIPT_DIR/fm-wake-lib.sh"
+  # shellcheck source=bin/fm-lock-core-lib.sh
+  . "$SCRIPT_DIR/fm-lock-core-lib.sh"
   fm_lock_acquire_wait_max "$lock" 2 2>/dev/null || return 0
   trap 'fm_lock_release "$lock"' EXIT
   record_rate "$limit" "$remaining" "$reset" "$resource"

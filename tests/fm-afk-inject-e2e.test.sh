@@ -212,6 +212,7 @@ stop_daemon() {
 reset_state() {
   # Clear daemon and watcher state for a fresh scenario.
   rm -f "$STATE_DIR"/*.status \
+         "$STATE_DIR"/supervision.sqlite* \
          "$STATE_DIR"/.subsuper-* \
          "$STATE_DIR"/.wake-queue* \
          "$STATE_DIR"/.watch.lock* \

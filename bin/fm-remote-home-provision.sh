@@ -145,8 +145,10 @@ else
   die "no SHA-256 tool is available for provisioning serialization"
 fi
 FM_STATE_OVERRIDE="$PROVISION_LOCK_STATE"
-# shellcheck source=bin/fm-wake-lib.sh
-. "$SCRIPT_DIR/fm-wake-lib.sh"
+STATE="$PROVISION_LOCK_STATE"
+mkdir -p "$STATE"
+# shellcheck source=bin/fm-lock-core-lib.sh
+. "$SCRIPT_DIR/fm-lock-core-lib.sh"
 PROVISION_LOCK="$STATE/.remote-home-provision-$HOME_LOCK_KEY.lock"
 fm_lock_acquire_wait "$PROVISION_LOCK"
 PROVISION_LOCK_HELD=1

@@ -92,34 +92,27 @@ new_task_endpoint() {  # <home> <task-id>
   printf 'window=fmtest:fm-%s\nworktree=%s/worktree-%s\nproject=fmtest\n' "$2" "$1" "$2" \
     > "$1/state/$2.meta"
 }
-wake_payloads() { awk -F '\t' '{print $5}' "$1/state/.wake-queue" 2>/dev/null; }
+wake_payloads() { fm_test_wake_lines "$1/state" | awk -F '\t' '{print $5}'; }
+wake_seq() { "$FM_TEST_REAL_PYTHON3" -c 'import sqlite3,sys; r=sqlite3.connect(sys.argv[1]+"/supervision.sqlite").execute("SELECT seq FROM sqlite_sequence WHERE name=\"wake_queue\"").fetchone(); print(r[0] if r else 0)' "$1/state" 2>/dev/null || echo 0; }
+wait_for_wake() { local s=$1/state n=${2:-100}; for _ in $(seq 1 "$n"); do [ "$(fm_test_wake_count "$s")" -gt 0 ] && return 0; sleep 0.1; done; return 1; }
 
 # The wake queue is a durable tab-separated record firstmate consumes:
 # <epoch> <sequence> <kind> <key> <payload>. These read the rows reconcile
 # publishes for a source it stranded, keyed by that source and its claim
 # generation.
 stranded_wake_keys() {  # <home> <source-id>
-  [ -e "$1/state/.wake-queue" ] || return 0
-  awk -F '\t' -v id="$2" \
-    '$3 == "check" && index($4, "procevent:" id ":stranded:") == 1 { print $4 }' \
-    "$1/state/.wake-queue"
+  fm_test_wake_lines "$1/state" | awk -F '\t' -v id="$2" '$3 == "check" && index($4, "procevent:" id ":stranded:") == 1 { print $4 }'
 }
 stranded_wake_count() {  # <home> <source-id>
   stranded_wake_keys "$1" "$2" | grep -c . || true
 }
 stranded_wake_payloads() {  # <home> <source-id>
-  [ -e "$1/state/.wake-queue" ] || return 0
-  awk -F '\t' -v id="$2" \
-    '$3 == "check" && index($4, "procevent:" id ":stranded:") == 1 { print $5 }' \
-    "$1/state/.wake-queue"
+  fm_test_wake_lines "$1/state" | awk -F '\t' -v id="$2" '$3 == "check" && index($4, "procevent:" id ":stranded:") == 1 { print $5 }'
 }
 # The same rows for a launch reconcile could not confirm, keyed by that source
 # and the registration identity the launch ran under.
 launch_failed_wake_keys() {  # <home> <source-id>
-  [ -e "$1/state/.wake-queue" ] || return 0
-  awk -F '\t' -v id="$2" \
-    '$3 == "check" && index($4, "procevent:" id ":launch-failed:") == 1 { print $4 }' \
-    "$1/state/.wake-queue"
+  fm_test_wake_lines "$1/state" | awk -F '\t' -v id="$2" '$3 == "check" && index($4, "procevent:" id ":launch-failed:") == 1 { print $4 }'
 }
 launch_failed_wake_count() {  # <home> <source-id>
   launch_failed_wake_keys "$1" "$2" | grep -c . || true
@@ -707,7 +700,7 @@ SH
       "continued listening does not acknowledge the answer"
   done
   assert_equals 2 "$(count_results "$home" "$id")" "only the two later answers are captured"
-  wait_for "$home/state/.wake-queue" || fail "later answers were not announced"
+  wait_for_wake "$home" || fail "later answers were not announced"
   assert_contains "$(wake_payloads "$home")" "procevent lavish $id 1" "first later answer is announced"
   assert_contains "$(wake_payloads "$home")" "procevent lavish $id 2" "second later answer is announced"
   pass "the exact connection failure keeps the same runner through two later answers (retry gap ${gap}s)"
@@ -1527,7 +1520,7 @@ out=$(pe "$H1" start src-one)
 assert_contains "$out" "already owned" "a duplicate start loses instead of running a second child"
 
 : > "$TRIG"
-wait_for "$H1/state/.wake-queue" || fail "no event was published after the source completed"
+wait_for_wake "$H1" || fail "no event was published after the source completed"
 payload=$(wake_payloads "$H1")
 assert_contains "$payload" "procevent lavish src-one 1" "completion publishes the committed result sequence"
 assert_not_contains "$payload" "payload one" "source output never reaches the event line"
@@ -1557,7 +1550,7 @@ pe "$HSYM" reconcile >/dev/null
 wait_for "$FM_PROCEVENT_CLAIM_ROOT/symlinked-src.claim" \
   || fail "a home reached through a symlinked ancestor never claimed its source"
 : > "$SYM_TRIGGER"
-wait_for "$HSYM/state/.wake-queue" \
+wait_for_wake "$HSYM" \
   || fail "a home reached through a symlinked ancestor published no event"
 assert_contains "$(wake_payloads "$HSYM")" "procevent lavish symlinked-src 1" \
   "the symlinked-ancestor home publishes the committed result sequence"
@@ -1660,12 +1653,12 @@ out=$(pe "$H2" reconcile)
 assert_contains "$out" "published=1" "a durably captured but unhandled result is announced after restart"
 assert_contains "$(wake_payloads "$H2")" "procevent lavish src-cut 7" "durable adapter identity survives without a registration"
 assert_absent "$H2/state/procevent-inbox/src-cut.7.handled" "recovery alone never marks the recovered result handled"
-mv "$H2/state/.wake-queue" "$H2/state/.wake-queue.drained-1"
+fm_test_wake_clear "$H2/state"
 out=$(pe "$H2" reconcile)
 assert_contains "$out" "published=1" "an unhandled result is re-announced on every reconcile, not only the first"
 assert_contains "$(wake_payloads "$H2")" "procevent lavish src-cut 7" "the repeat wake preserves its deduplication identity"
 [ "$(count_results "$H2" src-cut)" = 1 ] || fail "repeat re-announcement created a second durable copy"
-mv "$H2/state/.wake-queue" "$H2/state/.wake-queue.drained-2"
+fm_test_wake_clear "$H2/state"
 
 ack_out=$(pe "$H2" handled src-cut 7)
 assert_contains "$ack_out" "handled: src-cut 7" "the owned handling interface newly authorizes the first acknowledgement"
@@ -1705,29 +1698,29 @@ pass "an unhandled result survives restart and repeat drains, and only explicit 
   wait "$second_pid" || fail "second concurrent reconcile failed"
   assert_contains "$(cat "$TMP_ROOT/coalesce-first.out")" "published=1" "a queued result counts as successfully published"
   assert_contains "$(cat "$TMP_ROOT/coalesce-second.out")" "published=1" "concurrent coalescing counts as successfully published"
-  [ "$(cat "$HCOALESCE/state/.wake-queue.seq")" = "$cutoff" ] \
+  [ "$(wake_seq "$HCOALESCE")" = "$cutoff" ] \
     || fail "reconcile advanced the wake sequence for an already queued capture"
-  [ "$(awk -F '\t' '$3 == "check" && $4 == "procevent:coalesced-src:1" {n++} END {print n+0}' "$HCOALESCE/state/.wake-queue")" = 1 ] \
+  [ "$(fm_test_wake_lines "$HCOALESCE/state" | awk -F '\t' '$3 == "check" && $4 == "procevent:coalesced-src:1" {n++} END {print n+0}')" = 1 ] \
     || fail "concurrent reconcile duplicated the presented capture"
 
   # This unseen completion belongs to the next snapshot, not the one being handled.
   pe_register "$HCOALESCE" lavish unseen-src -- /usr/bin/printf "$terminal_payload" >/dev/null \
     || fail "unseen source registration failed"
   pe "$HCOALESCE" start unseen-src >/dev/null 2>&1 || fail "unseen terminal capture failed"
-  [ "$(cat "$HCOALESCE/state/.wake-queue.seq")" = 2 ] || fail "a different capture did not append exactly one new row"
+  [ "$(wake_seq "$HCOALESCE")" = 2 ] || fail "a different capture did not append exactly one new row"
   actions="$TMP_ROOT/coalesce-actions"
   handled_out=$(pe "$HCOALESCE" handled coalesced-src 1) || fail "initial capture handling failed"
   case "$handled_out" in handled:*) printf 'coalesced-src\n' >> "$actions" ;; *) fail "initial handling did not authorize its action: $handled_out" ;; esac
   "$ROOT/bin/fm-wake-drain.sh" --ack-through "$cutoff" --recovery-generation "$generation" >/dev/null 2>&1 \
     || fail "exact initial snapshot acknowledgement failed"
-  [ "$(awk -F '\t' 'NF >= 5 {n++; key=$4} END {print n ":" key}' "$HCOALESCE/state/.wake-queue")" = "1:procevent:unseen-src:1" ] \
+  [ "$(fm_test_wake_lines "$HCOALESCE/state" | awk -F '\t' 'NF >= 5 {n++; key=$4} END {print n ":" key}')" = "1:procevent:unseen-src:1" ] \
     || fail "snapshot acknowledgement removed unseen work or left a duplicate owning wake"
   repeat_out=$(pe "$HCOALESCE" handled coalesced-src 1) || fail "repeat handling failed"
   case "$repeat_out" in handled:*) printf 'coalesced-src\n' >> "$actions" ;; esac
   assert_contains "$repeat_out" "already-handled: coalesced-src 1" "repeat handling cannot authorize the owning action again"
   [ "$(wc -l < "$actions" | tr -d ' ')" = 1 ] || fail "the owning action ran more than once"
   pe "$HCOALESCE" reconcile >/dev/null || fail "post-handling reconcile failed"
-  [ "$(cat "$HCOALESCE/state/.wake-queue.seq")" = 2 ] || fail "handled or still-queued captures were appended again"
+  [ "$(wake_seq "$HCOALESCE")" = 2 ] || fail "handled or still-queued captures were appended again"
   sup=$(bash -c '. "$1/bin/fm-supervision-lib.sh"; fm_supervision_needed "$2" && echo yes || echo no' _ "$ROOT" "$HCOALESCE/state")
   assert_contains "$sup" yes "unseen pending work still requires supervision"
   notice=$("$ROOT/bin/fm-wake-drain.sh" 2>&1) || fail "unseen capture presentation failed: $notice"
@@ -1740,7 +1733,7 @@ pass "an unhandled result survives restart and repeat drains, and only explicit 
   "$ROOT/bin/fm-wake-drain.sh" --ack-through "$cutoff" --recovery-generation "$generation" >/dev/null 2>&1 \
     || fail "unseen snapshot acknowledgement failed"
   pe "$HCOALESCE" reconcile >/dev/null || fail "final reconcile failed"
-  [ ! -s "$HCOALESCE/state/.wake-queue" ] || fail "finished captures left pending wake rows"
+  [ "$(fm_test_wake_count "$HCOALESCE/state")" = 0 ] || fail "finished captures left pending wake rows"
   sup=$(bash -c '. "$1/bin/fm-supervision-lib.sh"; fm_supervision_needed "$2" && echo yes || echo no' _ "$ROOT" "$HCOALESCE/state")
   assert_contains "$sup" no "handling both terminal captures and exact snapshots releases Stop supervision"
 ) || fail "presented capture coalescing regression failed"
@@ -1760,13 +1753,13 @@ wait_for "$RACE_PUBLISH_READY" || fail "publication race barrier did not acquire
 pe "$HRACE" reconcile > "$RACE_RECONCILE_OUT" &
 RACE_RECONCILE_PID=$!
 sleep 0.3
-assert_absent "$HRACE/state/.wake-queue" "publication bypassed the source serialization boundary"
+[ "$(fm_test_wake_count "$HRACE/state")" = 0 ] || fail "publication bypassed the source serialization boundary"
 : > "$RACE_PUBLISH_RELEASE"
 wait "$RACE_HANDLE_PID" || fail "publication race barrier could not record handling"
 wait "$RACE_RECONCILE_PID" || fail "reconcile failed after the concurrent acknowledgement"
 assert_contains "$(cat "$RACE_RECONCILE_OUT")" "published=0" "reconcile rechecks handling at the serialized publication boundary"
 assert_present "$HRACE/state/procevent-inbox/racing-src.1.handled" "the concurrent acknowledgement remains durable"
-assert_absent "$HRACE/state/.wake-queue" "an acknowledged result was appended after handling completed"
+[ "$(fm_test_wake_count "$HRACE/state")" = 0 ] || fail "an acknowledged result was appended after handling completed"
 pass "publication cannot race a handled acknowledgement"
 
 HPRIVATE="$TMP_ROOT/hprivate"; new_home "$HPRIVATE"
@@ -1853,12 +1846,12 @@ pe_adapter() {  # <home> <command>...: run the runner against the fixture adapte
 HPUBLISH="$TMP_ROOT/hpublish"; new_home "$HPUBLISH"
 fm_test_track_procevent_home "$HPUBLISH"
 pe_adapter "$HPUBLISH" register applying publish-src -- /bin/echo "apply after publish" >/dev/null
-mkdir "$HPUBLISH/state/.wake-queue"
+mkdir "$HPUBLISH/state/supervision.sqlite"
 out=$(pe_adapter "$HPUBLISH" start publish-src 2>&1)
 assert_contains "$out" "not-autohandled: publish-src" "failed publication did not suppress automatic application"
 assert_absent "$HPUBLISH/state/applied" "a result was applied before its wake was durably published"
 assert_absent "$HPUBLISH/state/procevent-inbox/publish-src.1.handled" "a result was acknowledged before its wake was durably published"
-rmdir "$HPUBLISH/state/.wake-queue"
+rmdir "$HPUBLISH/state/supervision.sqlite"
 # This source's child returns instantly, so leaving it registered would have the
 # recovery reconcile below start a detached poll that races every assertion after
 # it for the source claim, the next sequence, and this home's applied record.
@@ -1890,7 +1883,7 @@ assert_contains "$out" "autohandled: self-src" "the self-announcing adapter did 
 assert_not_contains "$out" "not-autohandled" "the applied capture was still reported as left for the handler"
 assert_grep 'self-src 1' "$HSELF/state/applied" "the self-announcing capture was not applied"
 assert_present "$HSELF/state/procevent-inbox/self-src.1.handled" "the self-announcing application was not acknowledged"
-if [ -e "$HSELF/state/.wake-queue" ] && grep -q 'procevent selfann self-src 1' "$HSELF/state/.wake-queue"; then
+if fm_test_wake_has "$HSELF/state" 'procevent selfann self-src 1'; then
   fail "a fully autohandled self-announcing capture still published a duplicate check wake"
 fi
 # This self-announcing source's child returns instantly, so reconcile would
@@ -2744,7 +2737,7 @@ fm_test_track_procevent_home "$HANSWER"
 PATH="$ANSWER_BIN:$PATH" FM_HOME="$HANSWER" \
   "$ROOT/bin/fm-procevent-lavish.sh" arm "$ANSWER_ART" >/dev/null
 PATH="$ANSWER_BIN:$PATH" pe "$HANSWER" reconcile >/dev/null
-wait_for "$HANSWER/state/.wake-queue" \
+wait_for_wake "$HANSWER" \
   || fail "a board close carrying the captain's real answer produced no wake"
 assert_contains "$(wake_payloads "$HANSWER")" "procevent lavish $answer_id 1" \
   "a real board answer still reaches the captain"
@@ -2887,7 +2880,7 @@ LAVISH_COUNT="$TMP_ROOT/retry-count"; LAVISH_SCRIPT="interrupt interrupt feedbac
 PATH="$LAVISH_SCRIPTED_BIN:$PATH" FM_HOME="$HRETRY" \
   "$ROOT/bin/fm-procevent-lavish.sh" arm "$RETRY_ART" >/dev/null
 PATH="$LAVISH_SCRIPTED_BIN:$PATH" pe "$HRETRY" reconcile >/dev/null
-wait_for "$HRETRY/state/.wake-queue" || fail "feedback after interrupted polls produced no wake"
+wait_for_wake "$HRETRY" || fail "feedback after interrupted polls produced no wake"
 [ "$(cat "$LAVISH_COUNT")" = 3 ] \
   || fail "the interrupted listener was polled $(cat "$LAVISH_COUNT") times, not the two quiet retries plus the delivering poll"
 [ "$(count_results "$HRETRY" "$retry_id")" = 1 ] \
@@ -2923,7 +2916,7 @@ wait_capture "$HRESTART" "$restart_id" 200 \
   || fail "a server-restart interruption produced $(count_results "$HRESTART" "$restart_id") captured results instead of one"
 assert_grep 'ship it' "$(first_result "$HRESTART" "$restart_id")" \
   "the captured result after a server restart is the captain's answer"
-wait_for "$HRESTART/state/.wake-queue" || fail "the answer after a server restart produced no wake"
+wait_for_wake "$HRESTART" || fail "the answer after a server restart produced no wake"
 assert_contains "$(wake_payloads "$HRESTART")" "procevent lavish $restart_id 1" \
   "the answer after a server restart is announced"
 pass "a lavish-axi 0.1.79 server-restart interruption is retried quietly by the same listener"
@@ -2945,7 +2938,7 @@ wait_capture "$HOTHERHELP" "$otherhelp_id" 200 \
   || fail "an interruption with unfamiliar help text was retried instead of surfacing on its first poll"
 assert_grep 'Restore the session store from backup' "$(first_result "$HOTHERHELP" "$otherhelp_id")" \
   "an interruption with unfamiliar help text is captured verbatim"
-wait_for "$HOTHERHELP/state/.wake-queue" \
+wait_for_wake "$HOTHERHELP" \
   || fail "an interruption with unfamiliar help text produced no wake"
 assert_contains "$(wake_payloads "$HOTHERHELP")" "procevent lavish $otherhelp_id 1" \
   "an interruption with unfamiliar help text is announced"
@@ -3128,7 +3121,7 @@ wait_capture "$HEXH" "$exh_id" 200 \
   || fail "the retry bound polled $(cat "$LAVISH_COUNT") times, not the first poll plus 12 bounded retries"
 [ "$(count_results "$HEXH" "$exh_id")" = 1 ] \
   || fail "exhaustion produced $(count_results "$HEXH" "$exh_id") captured results instead of one"
-wait_for "$HEXH/state/.wake-queue" \
+wait_for_wake "$HEXH" \
   || fail "the interruption that survives the bound produced no wake"
 assert_contains "$(wake_payloads "$HEXH")" "procevent lavish $exh_id 1" \
   "the interruption that survives the bound is announced normally"
@@ -3149,7 +3142,7 @@ fm_test_track_procevent_home "$HOTHER"
 LAVISH_COUNT="$TMP_ROOT/other-count"; LAVISH_SCRIPT="other-server-error"
 PATH="$LAVISH_SCRIPTED_BIN:$PATH" FM_HOME="$HOTHER" \
   "$ROOT/bin/fm-procevent-lavish.sh" arm "$OTHER_ART" >/dev/null
-wait_for "$HOTHER/state/.wake-queue" \
+wait_for_wake "$HOTHER" \
   || fail "an unrelated SERVER_ERROR is captured and announced immediately"
 [ "$(cat "$LAVISH_COUNT")" = 1 ] \
   || fail "an unrelated SERVER_ERROR was retried $(cat "$LAVISH_COUNT") times instead of surfacing at once"
@@ -3171,7 +3164,7 @@ fm_test_track_procevent_home "$HNEAR"
 LAVISH_COUNT="$TMP_ROOT/near-count"; LAVISH_SCRIPT="near-interrupt feedback"
 PATH="$LAVISH_SCRIPTED_BIN:$PATH" FM_HOME="$HNEAR" FM_LAVISH_POLL_RETRY_DELAY=1 \
   "$ROOT/bin/fm-procevent-lavish.sh" arm "$NEAR_ART" >/dev/null
-wait_for "$HNEAR/state/.wake-queue" \
+wait_for_wake "$HNEAR" \
   || fail "a whitespace variant of the interruption is captured and announced immediately"
 [ "$(cat "$LAVISH_COUNT")" = 1 ] \
   || fail "a near-match interruption was retried instead of surfacing on its first poll"
@@ -3252,7 +3245,7 @@ PATH="$LAVISH_SCRIPTED_BIN:$PATH" FM_HOME="$HSLOW" \
   FM_LAVISH_POLL_RETRY_DELAY=1 FM_LAVISH_START_RETRY_CAP=1 \
   "$ROOT/bin/fm-procevent-lavish.sh" arm "$SLOW_ART" >/dev/null
 PATH="$LAVISH_SCRIPTED_BIN:$PATH" pe "$HSLOW" reconcile >/dev/null
-wait_for "$HSLOW/state/.wake-queue" 300 || fail "feedback after slow-server failures produced no wake"
+wait_for_wake "$HSLOW" 300 || fail "feedback after slow-server failures produced no wake"
 [ "$(cat "$LAVISH_COUNT")" = 4 ] \
   || fail "the slow-server listener was polled $(cat "$LAVISH_COUNT") times, not the three quiet retries plus the delivering poll"
 [ "$(count_results "$HSLOW" "$slow_id")" = 1 ] \
@@ -3283,7 +3276,7 @@ wait_capture "$HSLOWX" "$slowx_id" 600 \
   || fail "the start-failure bound polled $(cat "$LAVISH_COUNT") times, not the first poll plus 15 bounded retries"
 [ "$(count_results "$HSLOWX" "$slowx_id")" = 1 ] \
   || fail "a slow server that never recovers produced $(unavailable_status "$HSLOWX" "$slowx_id")"
-wait_for "$HSLOWX/state/.wake-queue" || fail "the start failure that outlived the bound produced no wake"
+wait_for_wake "$HSLOWX" || fail "the start failure that outlived the bound produced no wake"
 [ "$(wake_payloads "$HSLOWX" | sort -u | grep -c .)" = 1 ] \
   || fail "the start failure that outlived the bound woke more than once: $(wake_payloads "$HSLOWX" | sort -u)"
 assert_grep 'Lavish Editor server did not start' "$(first_result "$HSLOWX" "$slowx_id")" \
@@ -3310,7 +3303,7 @@ wait_capture "$HGONE" "$gone_port_id" 300 \
   || fail "a gone server was polled $(cat "$LAVISH_COUNT") times, not three unanswered health probes"
 [ "$(count_results "$HGONE" "$gone_port_id")" = 1 ] \
   || fail "a gone server produced $(unavailable_status "$HGONE" "$gone_port_id")"
-wait_for "$HGONE/state/.wake-queue" || fail "a server that is truly gone produced no wake"
+wait_for_wake "$HGONE" || fail "a server that is truly gone produced no wake"
 [ "$(wake_payloads "$HGONE" | sort -u | grep -c .)" = 1 ] \
   || fail "a gone server woke more than once: $(wake_payloads "$HGONE" | sort -u)"
 assert_grep 'Lavish Editor server did not start' "$(first_result "$HGONE" "$gone_port_id")" \
@@ -3331,7 +3324,7 @@ LAVISH_COUNT="$TMP_ROOT/slow-other-port-count"; LAVISH_SCRIPT="no-start-other-po
 PATH="$LAVISH_SCRIPTED_BIN:$PATH" FM_HOME="$HOTHERP" \
   FM_LAVISH_POLL_RETRY_DELAY=1 FM_LAVISH_START_RETRY_CAP=1 \
   "$ROOT/bin/fm-procevent-lavish.sh" arm "$OTHERP_ART" >/dev/null
-wait_for "$HOTHERP/state/.wake-queue" \
+wait_for_wake "$HOTHERP" \
   || fail "a start failure naming another port is captured and announced immediately"
 [ "$(cat "$LAVISH_COUNT")" = 1 ] \
   || fail "a start failure naming another port was retried instead of surfacing on its first poll"
@@ -3408,7 +3401,7 @@ stream_staged=("$STREAM_TMPDIR"/fm-lavish-poll.*)
 [ "$(wc -c < "${stream_staged[0]}" | tr -d ' ')" -le 300 ] \
   || fail "streaming poll exceeded its bounded classifier staging"
 : > "$LAVISH_STREAM_RELEASE"
-wait_for "$HSTREAM/state/.wake-queue" || fail "streaming poll produced no wake"
+wait_for_wake "$HSTREAM" || fail "streaming poll produced no wake"
 stream_result=$(first_result "$HSTREAM" "$stream_id" || true)
 [ "$(wc -c < "$stream_result" | tr -d ' ')" -le 300 ] \
   || fail "streaming poll bypassed the runner output bound"
@@ -3436,7 +3429,7 @@ if ! wait_for "$RESTART_STARTED" 600; then
   fail "the restart-cut source never entered its command"
 fi
 : > "$TRIGW"
-if ! wait_for "$HW/state/.wake-queue"; then
+if ! wait_for_wake "$HW"; then
   cat "$TMP_ROOT/restart-cut-start.log" >&2
   fail "the restart-cut source published no event"
 fi
@@ -3456,7 +3449,7 @@ pe "$HW" retire restart-cut-src >/dev/null \
 
 # Drain the wake without handling it: the end-user experience of a session
 # reading the wake queue at turn end without yet acting on this specific line.
-mv "$HW/state/.wake-queue" "$HW/state/.wake-queue.drained-unhandled"
+fm_test_wake_clear "$HW/state"
 [ -z "$(wake_payloads "$HW")" ] || fail "the wake queue was not actually drained"
 
 # Simulate a replacement Firstmate session: reconcile runs cold, as it would on
@@ -3472,7 +3465,7 @@ ack_out=$(pe "$HW" handled restart-cut-src 1)
 assert_contains "$ack_out" "handled: restart-cut-src 1" \
   "the first acknowledgement newly authorizes the paired effect"
 
-mv "$HW/state/.wake-queue" "$HW/state/.wake-queue.post-handle"
+fm_test_wake_clear "$HW/state"
 out=$(pe "$HW" reconcile)
 assert_contains "$out" "published=0" \
   "a later reconcile does not resurface a result once it is durably handled"
@@ -3503,7 +3496,7 @@ expected=$(printf '%s\n' \
 pe "$HP" reconcile >/dev/null
 deduped=$(FM_HOME="$HP" bash -c '
   . "$1/bin/fm-wake-lib.sh"
-  fm_wake_print_deduped "$2/state/.wake-queue" | awk -F "\t" "{print \$5}"
+  "$FM_TEST_REAL_PYTHON3" "$1/bin/fm_supervision_store.py" wake list --readonly --state "$2/state" | fm_wake_print_deduped - | awk -F "\t" "{print \$5}"
 ' _ "$ROOT" "$HP")
 expected=$(printf '%s\n' \
   'check: procevent lavish ordered-src 1' \
@@ -4488,7 +4481,7 @@ pe_register "$HD" lavish argv-src -- "$BLOCKER" "$TRIG3" "one arg with spaces" "
 pe "$HD" reconcile >/dev/null \
   || fail "fixture step failed: reconcile HD"
 : > "$TRIG3"
-wait_for "$HD/state/.wake-queue" || fail "argv source published no event"
+wait_for_wake "$HD" || fail "argv source published no event"
 R=$(first_result "$HD" argv-src || true)
 assert_grep 'one arg with spaces' "$R" "an argument containing spaces survives as one argument"
 assert_grep 'second; rm -rf /tmp/nope' "$R" "a shell-looking argument is passed literally, never interpreted"

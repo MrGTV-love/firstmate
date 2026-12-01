@@ -199,6 +199,10 @@ test_live_stale_watch_lock_is_actionable() {
   pass "live watcher lock with stale heartbeat is actionable"
 }
 
+has_last_check() {
+  [ -n "$(fm_test_kv_get "$1" last_check)" ]
+}
+
 watcher_check_inactivity_case() {
   local timeout=$1 runtime=$2 setup=$3 expected=$4
   local dir state fakebin pid i real_mktemp
@@ -240,16 +244,16 @@ SH
   for ((i = 0; i < 400; i++)); do
     if [ "$expected" = complete ]; then
       grep -F "check: $state/timeout.check.sh: check-completed" "$dir/watch.out" >/dev/null && break
-      [ ! -e "$state/.last-check" ] || [ -e "$state/check-finished" ] || break
+      ! has_last_check "$state" || [ -e "$state/check-finished" ] || break
     else
-      [ ! -e "$state/.last-check" ] || break
+      ! has_last_check "$state" || break
     fi
     is_live_non_zombie "$pid" || break
     sleep 0.1
   done
   stop_seed_watcher "$pid" "$dir/watch.err"
   [ -e "$state/check-started" ] || fail "timeout $timeout never launched: $(cat "$dir/watch.err")"
-  [ -e "$state/.last-check" ] || fail "timeout $timeout did not finish its sweep: $(cat "$dir/watch.err")"
+  has_last_check "$state" || fail "timeout $timeout did not finish its sweep: $(cat "$dir/watch.err")"
   if [ "$setup" -gt 0 ]; then
     [ -e "$state/output-setup-started" ] && [ -e "$state/output-setup-finished" ] \
       || fail "slow check-output setup was not exercised"
@@ -258,7 +262,7 @@ SH
     [ -e "$state/check-finished" ] || fail "timeout $timeout deducted launch allowance (setup $setup)"
     grep -F "check: $state/timeout.check.sh: check-completed" "$dir/watch.out" >/dev/null \
       || fail "timeout $timeout lost actual watcher output (setup $setup)"
-    grep -F "check: $state/timeout.check.sh: check-completed" "$state/.wake-queue" >/dev/null \
+    fm_test_wake_has "$state" "check: $state/timeout.check.sh: check-completed" \
       || fail "timeout $timeout did not queue check output"
   else
     [ ! -e "$state/check-finished" ] || fail "expired check ran beyond timeout $timeout"
@@ -297,13 +301,13 @@ SH
     pid=$!
     while is_live_non_zombie "$pid"; do
       grep -F 'check-completed' "$dir/watch.out" >/dev/null && break
-      [ ! -e "$state/.last-check" ] || [ -e "$state/check-finished" ] || break
+      ! has_last_check "$state" || [ -e "$state/check-finished" ] || break
       sleep 0.1
     done
     stop_seed_watcher "$pid" "$dir/watch.err"
     [ -e "$state/check-finished" ] || fail "${factor}x progressing check was killed"
     grep -F 'check-completed' "$dir/watch.out" >/dev/null || fail 'check output was lost'
-    grep -F 'check-completed' "$state/.wake-queue" >/dev/null || fail 'check wake was lost'
+    fm_test_wake_has "$state" 'check-completed' || fail 'check wake was lost'
     ! grep -F 'working ' "$dir/watch.out" >/dev/null || fail 'stderr telemetry became check news'
   done
   pass 'authenticated checks complete at 1x and 5x with stderr progress beyond the old wall bound'
@@ -374,7 +378,7 @@ test_check_absolute_limit_stops_endless_progress_as_unknown() {
       "$WATCH" > "$dir/watch.out" 2> "$dir/watch.err" &
     pid=$!
     for ((i = 0; i < 400; i++)); do
-      [ ! -e "$state/.last-check" ] || break
+      ! has_last_check "$state" || break
       is_live_non_zombie "$pid" || break
       sleep 0.1
     done
@@ -385,15 +389,16 @@ test_check_absolute_limit_stops_endless_progress_as_unknown() {
       kill -KILL "$endless" 2>/dev/null || true
       fail "$mode check outlived the absolute limit"
     fi
-    [ -e "$state/.last-check" ] || fail "$mode check blocked the rest of the sweep: $(cat "$dir/watch.err")"
+    has_last_check "$state" || fail "$mode check blocked the rest of the sweep: $(cat "$dir/watch.err")"
     grep -F "check a-$mode stopped after" "$state/.watch-triage.log" 2>/dev/null \
       | grep -F '(absolute limit); result unknown, retry next pass' >/dev/null \
       || fail "$mode stop did not name the check and its runtime: $(cat "$state/.watch-triage.log" 2>/dev/null)"
-    grep -F "check: $state/b-after.check.sh: after-ran" "$state/.wake-queue" >/dev/null \
+    fm_test_wake_has "$state" "check: $state/b-after.check.sh: after-ran" \
       || fail "the check after a stopped $mode check did not run"
-    awk -F '\t' -v c="$state/a-$mode.check.sh" '$4 == c && index($5, "result unknown, retry next pass") { found = 1 }
+    fm_test_wake_lines "$state" | awk -F '\t' -v c="$state/a-$mode.check.sh" \
+      '$4 == c && index($5, "result unknown, retry next pass") { found = 1 }
       $4 == c && !index($5, "result unknown, retry next pass") { bad = 1 } END { exit !(found && !bad) }' \
-      "$state/.wake-queue" || fail "a stopped $mode check did not wake as unknown, or produced a verdict"
+      || fail "a stopped $mode check did not wake as unknown, or produced a verdict"
   done
   pass 'a spinning or stderr-spamming check ends at the absolute limit as unknown and the sweep continues'
 }
@@ -420,8 +425,8 @@ test_stopped_check_wakes_once_per_episode() {
         arm_flaky
         ;;
     esac
-    rm -f "$state/.last-check"
-    : > "$state/.wake-queue"
+    fm_test_kv_del "$state" last_check >/dev/null 2>&1 || true
+    fm_test_wake_clear "$state"
     # Each later run is the successor started after the previous run's wake.
     PATH="$dir/fakebin:$PATH" FM_HOME="$dir" FM_STATE_OVERRIDE="$state" \
       FM_WATCH_HANDLING_SUCCESSOR="$([ "$run" = stop ] && echo 0 || echo 1)" \
@@ -429,15 +434,14 @@ test_stopped_check_wakes_once_per_episode() {
       "$WATCH" > "$dir/watch-$run.out" 2> "$dir/watch-$run.err" &
     pid=$!
     for ((i = 0; i < 400; i++)); do
-      [ ! -e "$state/.last-check" ] || break
+      ! has_last_check "$state" || break
       is_live_non_zombie "$pid" || break
       sleep 0.1
     done
     stop_seed_watcher "$pid" "$dir/watch-$run.err"
-    [ -e "$state/.last-check" ] || fail "$run sweep never finished: $(cat "$dir/watch-$run.err")"
-    notices=$(awk -F '\t' -v c="$state/a-flaky.check.sh" \
-      '$4 == c && index($5, "check a-flaky stopped after") && index($5, "result unknown, retry next pass") { n++ } END { print n + 0 }' \
-      "$state/.wake-queue")
+    has_last_check "$state" || fail "$run sweep never finished: $(cat "$dir/watch-$run.err")"
+    notices=$(fm_test_wake_lines "$state" | awk -F '\t' -v c="$state/a-flaky.check.sh" \
+      '$4 == c && index($5, "check a-flaky stopped after") && index($5, "result unknown, retry next pass") { n++ } END { print n + 0 }')
     case "$run" in
       stop|again|rearmed) [ "$notices" = 1 ] || fail "the $run stop gave $notices unknown wakes, not one" ;;
       *) [ "$notices" = 0 ] || fail "the $run sweep gave $notices unknown wakes, not none" ;;
@@ -2266,7 +2270,10 @@ try:
     assert watcher.wait(timeout=60) == 0, err.read_text()
     reason = out.read_text()
     assert f"lock={control}" in reason or f"lock={control.resolve()}" in reason, reason
-    queued = (state / ".wake-queue").read_text()
+    queued = subprocess.check_output(
+        [os.environ.get("FM_TEST_REAL_PYTHON3", "python3"), str(root / "bin/fm_supervision_store.py"), "wake", "list", "--readonly", "--state", str(state)],
+        text=True,
+    )
     assert "long-held" in queued and ".watch.lock" not in queued and ".supervise-daemon.lock" not in queued, queued
 finally:
     if watcher is not None and watcher.poll() is None:
@@ -2283,119 +2290,44 @@ PY
 test_lock_alarm_while_queue_append_waits() {
   local dir
   dir=$(make_case lock-alarm-queue-wait)
-  fm_test_tree_leash python3 - "$ROOT" "$dir" <<'PY' || fail "a blocked queue append starved the long-held lock alarm"
-import os, pathlib, select, signal, subprocess, sys, time
+  fm_test_tree_leash python3 - "$ROOT" "$dir" <<'PY' || fail "a blocked lock wait starved the long-held lock alarm while SQLite was busy"
+import os, pathlib, select, sqlite3, subprocess, sys, time
 root, home = map(pathlib.Path, sys.argv[1:])
 state = home / "state"
-lock = state / ".wake-queue.lock"
+lock = state / ".fleet-ledger.lock"
 lib = root / "bin/fm-wake-lib.sh"
-env = dict(os.environ, FM_HOME=str(home), FM_STATE_OVERRIDE=str(state),
-           FM_CONFIG_OVERRIDE=str(home / "config"), FM_POLL="1",
-           FM_CHECK_INTERVAL="999999", FM_HEARTBEAT="1", FM_HEARTBEAT_MAX="1",
-           PATH=str(home / "fakebin") + os.pathsep + os.environ["PATH"])
-out, err = home / "watch.out", home / "watch.err"
-watcher = holder = None
-try:
-    with out.open("w") as stdout, err.open("w") as stderr:
-        watcher = subprocess.Popen(["bash", str(root / "bin/fm-watch.sh")], env=env, stdout=stdout, stderr=stderr, start_new_session=True)
-    seen = set()
-    for _ in range(600):
-        beat = state / ".last-watcher-beat"
-        if beat.exists(): seen.add(beat.stat().st_mtime_ns)
-        if len(seen) >= 2: break
-        assert watcher.poll() is None, out.read_text() + err.read_text()
-        time.sleep(.1)
-    else: raise AssertionError("watcher did not reach its poll loop")
-    holder = subprocess.Popen(["bash", "-c", '. "$1"; fm_lock_acquire_wait "$2" || exit 1; trap \'fm_lock_release "$2"\' EXIT; echo ready; IFS= read -r _', "_", str(lib), str(lock)], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
-    assert select.select([holder.stdout], [], [], 30)[0], "live holder did not acquire"
-    assert holder.stdout.readline().strip() == "ready"
-    # Away mode makes the next heartbeat append to the held queue.
-    (state / ".afk").write_text("away\n")
-    for _ in range(600):
-        waiting = False
-        for receipt in state.glob(".lock-monitor.wait.*"):
-            try: fields = receipt.read_text().splitlines()
-            except FileNotFoundError: continue
-            waiting |= len(fields) >= 2 and fields[0] == str(watcher.pid) and fields[1] == str(state.resolve() / lock.name)
-        if waiting: break
-        assert watcher.poll() is None, out.read_text() + err.read_text()
-        time.sleep(.1)
-    else: raise AssertionError("watcher never waited on the held queue lock: " + out.read_text() + err.read_text())
-    assert "long-held" not in out.read_text(), "fresh queue owner alarmed"
-    old = time.time() - 301
-    os.utime(lock / "pid", (old, old))
-    assert watcher.wait(timeout=60) == 0, err.read_text()
-    reason = out.read_text()
-    assert "check: long-held lock:" in reason and f"owner={holder.pid}" in reason and "queue=unavailable" in reason, reason
-    assert holder.poll() is None and (lock / "pid").read_text().strip() == str(holder.pid), "alarm changed the live queue owner"
-    queue = state / ".wake-queue"
-    assert not queue.exists() or "heartbeat" not in queue.read_text(), "append bypassed the held lock"
-finally:
-    if holder is not None and holder.poll() is None:
-        try: holder.stdin.write("release\n"); holder.stdin.flush()
-        except BrokenPipeError: pass
-        holder.wait(timeout=30)
-    if watcher is not None and watcher.poll() is None:
-        os.killpg(watcher.pid, signal.SIGTERM)
-        try: watcher.wait(timeout=30)
-        except subprocess.TimeoutExpired:
-            os.killpg(watcher.pid, signal.SIGKILL)
-            watcher.wait()
-PY
-  pass "a watcher blocked on a live queue owner still raises the long-held alarm without taking the lock"
-}
-
-test_alarm_spills_consumed_append_for_next_watcher() {
-  local dir
-  dir=$(make_case lock-alarm-spill)
-  fm_test_tree_leash python3 - "$ROOT" "$dir" <<'PY' || fail "an alarm exit lost a consumed source's wake"
-import os, pathlib, select, signal, subprocess, sys, time
-root, home = map(pathlib.Path, sys.argv[1:])
-state = home / "state"
-lock = state / ".wake-queue.lock"
-lib = root / "bin/fm-wake-lib.sh"
+py = os.environ.get("FM_TEST_REAL_PYTHON3", "python3")
 env = dict(os.environ, FM_HOME=str(home), FM_STATE_OVERRIDE=str(state),
            FM_CONFIG_OVERRIDE=str(home / "config"), FM_POLL="1",
            FM_CHECK_INTERVAL="999999", FM_HEARTBEAT="999999",
            PATH=str(home / "fakebin") + os.pathsep + os.environ["PATH"])
-holder = watcher = None
+holder = waiter = db_conn = None
 try:
+    subprocess.run([py, str(root / "bin/fm_supervision_store.py"), "wake", "count", "--state", str(state)], check=True, stdout=subprocess.DEVNULL)
     holder = subprocess.Popen(["bash", "-c", '. "$1"; fm_lock_acquire_wait "$2" || exit 1; trap \'fm_lock_release "$2"\' EXIT; echo ready; IFS= read -r _', "_", str(lib), str(lock)], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
     assert select.select([holder.stdout], [], [], 30)[0], "live holder did not acquire"
     assert holder.stdout.readline().strip() == "ready"
     old = time.time() - 301
     os.utime(lock / "pid", (old, old))
-    # The x-poll shape: the source records its event as offered before the
-    # watcher appends the wake, so a lost append can never be re-offered.
-    source = '. "$1"; FM_LOCK_WAIT_TICK=watch_lock_wait_tick; : > "$STATE/offered"; fm_wake_append check x-mention-1 "check: x mention 1" || exit 1; wake "check: x mention 1"'
-    first = subprocess.run(["bash", "-c", source, "_", str(root / "bin/fm-watch.sh")], env=env, capture_output=True, text=True, timeout=60)
-    assert first.returncode == 0, first
-    assert "check: long-held lock:" in first.stdout and "x mention 1" not in first.stdout, first
-    assert (state / "offered").exists()
-    spills = sorted(state.glob(".wake-spill.[0-9]*"))
-    assert len(spills) == 1 and spills[0].read_text().splitlines() == ["check", "x-mention-1", "check: x mention 1"], spills
-    queue = state / ".wake-queue"
-    assert not queue.exists() or "x-mention-1" not in queue.read_text(), "append bypassed the held lock"
-    holder.stdin.write("release\n"); holder.stdin.flush()
-    assert holder.wait(timeout=30) == 0
-    with (home / "watch.out").open("w") as stdout, (home / "watch.err").open("w") as stderr:
-        watcher = subprocess.Popen(["bash", str(root / "bin/fm-watch.sh")], env=env, stdout=stdout, stderr=stderr, start_new_session=True)
-    assert watcher.wait(timeout=60) == 0, (home / "watch.err").read_text()
-    assert (home / "watch.out").read_text().strip(), "next watcher did not wake Main"
-    assert not list(state.glob(".wake-spill.[0-9]*")), "replayed spill was retained"
-    subprocess.run(["bash", "-c", '. "$1"; fm_wake_append check newer "check: newer"', "_", str(lib)], env=env, check=True, timeout=30)
-    keys = [line.split("\t")[3] for line in queue.read_text().splitlines()]
-    assert keys == ["x-mention-1", "newer"], keys
+    db_conn = sqlite3.connect(str(state / "supervision.sqlite"), isolation_level=None, timeout=1.0)
+    db_conn.execute("BEGIN EXCLUSIVE")
+    code = '. "$1"; FM_LOCK_WAIT_TICK=watch_lock_wait_tick; fm_lock_acquire_wait "$2"'
+    waiter = subprocess.run(["bash", "-c", code, "_", str(root / "bin/fm-watch.sh"), str(lock)], env=env, capture_output=True, text=True, timeout=30)
+    assert waiter.returncode == 0, waiter
+    reason = waiter.stdout
+    assert "check: long-held lock:" in reason and f"owner={holder.pid}" in reason and "queue=unavailable" in reason, reason
+    assert holder.poll() is None and (lock / "pid").read_text().strip() == str(holder.pid), "alarm changed the live lock owner"
 finally:
+    if db_conn is not None:
+        try: db_conn.execute("ROLLBACK")
+        except Exception: pass
+        db_conn.close()
     if holder is not None and holder.poll() is None:
         try: holder.stdin.write("release\n"); holder.stdin.flush()
         except BrokenPipeError: pass
         holder.wait(timeout=30)
-    if watcher is not None and watcher.poll() is None:
-        os.killpg(watcher.pid, signal.SIGTERM)
-        watcher.wait(timeout=30)
 PY
-  pass "an alarm exit spills a consumed source's pending wake and the next watcher queues it first"
+  pass "a waiter blocked on a live owner raises the long-held alarm with queue=unavailable when SQLite is busy"
 }
 
 test_alarm_after_queue_frees_appends_before_after_output() {
@@ -2405,94 +2337,65 @@ test_alarm_after_queue_frees_appends_before_after_output() {
 import os, pathlib, select, subprocess, sys, time
 root, home = map(pathlib.Path, sys.argv[1:])
 state = home / "state"
-lock = state / ".wake-queue.lock"
-release = home / "release"
+fixture = state / ".fleet-ledger.lock"
 lib = root / "bin/fm-wake-lib.sh"
+helpers = root / "tests/wake-helpers.sh"
+py = os.environ.get("FM_TEST_REAL_PYTHON3", "python3")
 env = dict(os.environ, FM_HOME=str(home), FM_STATE_OVERRIDE=str(state),
            FM_CONFIG_OVERRIDE=str(home / "config"), FM_POLL="1",
            PATH=str(home / "fakebin") + os.pathsep + os.environ["PATH"])
-fixture = state / ".fleet-ledger.lock"; fixture.mkdir()
-(fixture / "pid").write_text(f"{os.getpid()}\n")
-old = time.time() - 301
-os.utime(fixture / "pid", (old, old))
-holder = subprocess.Popen(["bash", "-c", '. "$1"; fm_lock_acquire_wait "$2" || exit 1; echo ready; until [ -e "$3" ]; do sleep 0.05; done; fm_lock_release "$2"; IFS= read -r _', "_", str(lib), str(lock), str(release)], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+ready = home / "db.ready"
+release = home / "db.release"
+released = home / "db.released"
+holder = db_holder = None
 try:
-    assert select.select([holder.stdout], [], [], 30)[0], "live holder did not acquire"
+    holder = subprocess.Popen(["bash", "-c", '. "$1"; fm_lock_acquire_wait "$2" || exit 1; echo ready; IFS= read -r _; fm_lock_release "$2"', "_", str(lib), str(fixture)], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    assert select.select([holder.stdout], [], [], 30)[0], "fixture holder did not acquire"
     assert holder.stdout.readline().strip() == "ready"
-    # The queue lock frees while the alarm check runs, so the alarm is queued
-    # and its ordinary wake reaches the after-output step-commit callback.
+    old = time.time() - 301
+    os.utime(fixture / "pid", (old, old))
+    db_holder = subprocess.Popen(["bash", "-c", '. "$1"; fm_test_sqlite_hold_lock "$2" "$3" "$4" 30; : > "$5"', "_", str(helpers), str(state), str(ready), str(release), str(released)], env=env, stderr=subprocess.PIPE, text=True)
+    for _ in range(300):
+        if ready.exists(): break
+        assert db_holder.poll() is None, db_holder.stderr.read()
+        time.sleep(0.05)
+    else: raise AssertionError("db holder did not acquire exclusive lock")
     source = """
 . "$1"
-release=$2
+release=$2 released=$3 helpers=$4
 eval "$(declare -f fm_lock_monitor_check | sed '1s/fm_lock_monitor_check/observed_fm_lock_monitor_check/')"
 fm_lock_monitor_check() {
   : > "$release"
-  while [ -e "$STATE/.wake-queue.lock" ] || [ -L "$STATE/.wake-queue.lock" ]; do sleep 0.05; done
+  while [ ! -e "$released" ]; do sleep 0.05; done
   observed_fm_lock_monitor_check "$@"
 }
 step_commit_probe() {
-  if grep -F x-mention-2 "$STATE/.wake-queue" >/dev/null 2>&1; then echo landed; else echo missing; fi > "$STATE/step-commit"
+  . "$helpers"
+  if fm_test_wake_has "$STATE" x-mention-2; then echo landed; else echo missing; fi > "$STATE/step-commit"
 }
 FM_WAKE_AFTER_OUTPUT_ACTION=step_commit_probe
 FM_LOCK_WAIT_TICK=watch_lock_wait_tick
-fm_wake_append check x-mention-2 "check: x mention 2" || exit 1
-wake "check: x mention 2"
+FM_WAKE_PENDING_KIND=check
+FM_WAKE_PENDING_KEY=x-mention-2
+FM_WAKE_PENDING_PAYLOAD="check: x mention 2"
+fm_lock_acquire_wait "$STATE/.fleet-ledger.lock"
 """
-    run = subprocess.run(["bash", "-c", source, "_", str(root / "bin/fm-watch.sh"), str(release)], env=env, capture_output=True, text=True, timeout=60)
+    run = subprocess.run(["bash", "-c", source, "_", str(root / "bin/fm-watch.sh"), str(release), str(released), str(helpers)], env=env, capture_output=True, text=True, timeout=60)
     assert run.returncode == 0, run
     assert "check: long-held lock:" in run.stdout and fixture.name in run.stdout, run
     assert (state / "step-commit").read_text().strip() == "landed", "step commit ran without the pending append"
-    keys = [line.split("\t")[3] for line in (state / ".wake-queue").read_text().splitlines()]
+    out = subprocess.check_output([py, str(root / "bin/fm_supervision_store.py"), "wake", "list", "--readonly", "--state", str(state)], text=True)
+    keys = [line.split("\t")[3] for line in out.splitlines()]
     assert keys.count("x-mention-2") == 1, keys
-    assert not list(state.glob(".wake-spill.[0-9]*")), "a landed append was also spilled"
 finally:
     release.touch()
-    if holder.poll() is None:
-        holder.stdin.write("done\n"); holder.stdin.flush()
+    if db_holder is not None: db_holder.wait(timeout=30)
+    if holder is not None and holder.poll() is None:
+        try: holder.stdin.write("done\n"); holder.stdin.flush()
+        except BrokenPipeError: pass
         holder.wait(timeout=30)
 PY
-  pass "a queue lock freed during the alarm check lands the pending append before after-output work"
-}
-
-test_wake_spill_replay_waits_for_held_queue() {
-  fm_test_tree_leash python3 - "$LIB" <<'PY' || fail "spill replay under a held queue lock lost or reordered rows"
-import os, pathlib, select, subprocess, sys, tempfile, time
-lib = sys.argv[1]
-with tempfile.TemporaryDirectory(prefix="fm-wake-spill-") as d:
-    state = pathlib.Path(d)
-    lock = state / ".wake-queue.lock"
-    env = dict(os.environ, FM_HOME=d, FM_STATE_OVERRIDE=d)
-    holder = subprocess.Popen(["bash", "-c", '. "$1"; fm_lock_acquire_wait "$2" || exit 1; trap \'fm_lock_release "$2"\' EXIT; echo ready; IFS= read -r _', "_", lib, str(lock)], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
-    replay = None
-    try:
-        assert select.select([holder.stdout], [], [], 30)[0]
-        assert holder.stdout.readline().strip() == "ready"
-        settle = '. "$1"; FM_WAKE_PENDING_KIND=check FM_WAKE_PENDING_KEY=$2 FM_WAKE_PENDING_PAYLOAD="check: $2"; fm_wake_pending_settle'
-        for key in ("spilled-1", "spilled-2"):
-            subprocess.run(["bash", "-c", settle, "_", lib, key], env=env, check=True, timeout=30)
-        spills = sorted(state.glob(".wake-spill.[0-9]*"))
-        assert [p.read_text().splitlines()[1] for p in spills] == ["spilled-1", "spilled-2"], spills
-        replay = subprocess.Popen(["bash", "-c", '. "$1"; fm_wake_spill_replay', "_", lib], env=env)
-        time.sleep(1.5)
-        assert replay.poll() is None, "replay gave up behind a live holder"
-        assert sorted(state.glob(".wake-spill.[0-9]*")) == spills, "replay removed spill files without the lock"
-        queue = state / ".wake-queue"
-        assert not queue.exists() or not queue.read_text(), "replay appended without the lock"
-        holder.stdin.write("release\n"); holder.stdin.flush()
-        assert holder.wait(timeout=30) == 0
-        assert replay.wait(timeout=30) == 0
-        subprocess.run(["bash", "-c", '. "$1"; fm_wake_append check newer "check: newer"', "_", lib], env=env, check=True, timeout=30)
-        keys = [line.split("\t")[3] for line in queue.read_text().splitlines()]
-        assert keys == ["spilled-1", "spilled-2", "newer"], keys
-        assert not list(state.glob(".wake-spill.[0-9]*")), "replayed spill files remained"
-    finally:
-        if holder.poll() is None:
-            holder.stdin.write("release\n"); holder.stdin.flush()
-            holder.wait(timeout=30)
-        if replay is not None and replay.poll() is None:
-            replay.terminate(); replay.wait(timeout=30)
-PY
-  pass "spilled rows wait for a held queue lock, then replay in order ahead of newer rows"
+  pass "when SQLite frees during the alarm check the pending append lands before after-output work"
 }
 
 test_alarm_freed_queue_keeps_producer_order() {
@@ -2502,56 +2405,69 @@ test_alarm_freed_queue_keeps_producer_order() {
 import os, pathlib, select, subprocess, sys, time
 root, home = map(pathlib.Path, sys.argv[1:])
 state = home / "state"
-lock = state / ".wake-queue.lock"
-release = home / "release"
+fixture = state / ".fleet-ledger.lock"
 lib = root / "bin/fm-wake-lib.sh"
+helpers = root / "tests/wake-helpers.sh"
 env = dict(os.environ, FM_HOME=str(home), FM_STATE_OVERRIDE=str(state),
            FM_CONFIG_OVERRIDE=str(home / "config"), FM_POLL="1",
            PATH=str(home / "fakebin") + os.pathsep + os.environ["PATH"])
-fixture = state / ".fleet-ledger.lock"; fixture.mkdir()
-(fixture / "pid").write_text(f"{os.getpid()}\n")
-old = time.time() - 301
-os.utime(fixture / "pid", (old, old))
-holder = subprocess.Popen(["bash", "-c", '. "$1"; fm_lock_acquire_wait "$2" || exit 1; echo ready; until [ -e "$3" ]; do sleep 0.05; done; fm_lock_release "$2"; IFS= read -r _', "_", str(lib), str(lock), str(release)], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+ready = home / "db.ready"
+release = home / "db.release"
+released = home / "db.released"
+holder = db_holder = None
 try:
-    assert select.select([holder.stdout], [], [], 30)[0], "live holder did not acquire"
+    holder = subprocess.Popen(["bash", "-c", '. "$1"; fm_lock_acquire_wait "$2" || exit 1; echo ready; IFS= read -r _; fm_lock_release "$2"', "_", str(lib), str(fixture)], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    assert select.select([holder.stdout], [], [], 30)[0], "fixture holder did not acquire"
     assert holder.stdout.readline().strip() == "ready"
+    old = time.time() - 301
+    os.utime(fixture / "pid", (old, old))
+    db_holder = subprocess.Popen(["bash", "-c", '. "$1"; fm_test_sqlite_hold_lock "$2" "$3" "$4" 30; : > "$5"', "_", str(helpers), str(state), str(ready), str(release), str(released)], env=env, stderr=subprocess.PIPE, text=True)
+    for _ in range(300):
+        if ready.exists(): break
+        assert db_holder.poll() is None, db_holder.stderr.read()
+        time.sleep(0.05)
+    else: raise AssertionError("db holder did not acquire exclusive lock")
     source = """
 . "$1"
-release=$2
+release=$2 released=$3
 eval "$(declare -f fm_lock_monitor_check | sed '1s/fm_lock_monitor_check/observed_fm_lock_monitor_check/')"
 fm_lock_monitor_check() {
   : > "$release"
-  while [ -e "$STATE/.wake-queue.lock" ] || [ -L "$STATE/.wake-queue.lock" ]; do sleep 0.05; done
+  while [ ! -e "$released" ]; do sleep 0.05; done
   observed_fm_lock_monitor_check "$@"
 }
 FM_LOCK_WAIT_TICK=watch_lock_wait_tick
-fm_wake_append check x-mention-4 "check: x mention 4" || exit 1
-wake "check: x mention 4"
+FM_WAKE_PENDING_KIND=check
+FM_WAKE_PENDING_KEY=x-mention-4
+FM_WAKE_PENDING_PAYLOAD="check: x mention 4"
+fm_lock_acquire_wait "$STATE/.fleet-ledger.lock"
 """
-    run = subprocess.run(["bash", "-c", source, "_", str(root / "bin/fm-watch.sh"), str(release)], env=env, capture_output=True, text=True, timeout=60)
+    run = subprocess.run(["bash", "-c", source, "_", str(root / "bin/fm-watch.sh"), str(release), str(released)], env=env, capture_output=True, text=True, timeout=60)
     assert run.returncode == 0 and "check: long-held lock:" in run.stdout, run
     drained = subprocess.run([str(root / "bin/fm-wake-drain.sh")], env=env, capture_output=True, text=True, timeout=60)
     rows = [line for line in drained.stdout.splitlines() if "\tx-mention-4\t" in line or "\tlong-held-lock-" in line]
     assert len(rows) == 2 and "\tx-mention-4\t" in rows[0], (rows, drained.stdout)
 finally:
     release.touch()
-    if holder.poll() is None:
-        holder.stdin.write("done\n"); holder.stdin.flush()
+    if db_holder is not None: db_holder.wait(timeout=30)
+    if holder is not None and holder.poll() is None:
+        try: holder.stdin.write("done\n"); holder.stdin.flush()
+        except BrokenPipeError: pass
         holder.wait(timeout=30)
 PY
-  pass "the drain presents a pending append ahead of the alarm that interrupted its wait"
+  pass "the drain presents a pending append ahead of the alarm that settled during its wait"
 }
 
 test_alarm_observation_failure_keeps_waiting_append() {
   local dir
   dir=$(make_case lock-alarm-observation-failure)
-  fm_test_tree_leash python3 - "$ROOT" "$dir" <<'PY' || fail "an observation failure inside a queue wait lost the pending append"
+  fm_test_tree_leash python3 - "$ROOT" "$dir" <<'PY' || fail "an observation failure inside a lock wait lost the pending append"
 import os, pathlib, select, subprocess, sys, time
 root, home = map(pathlib.Path, sys.argv[1:])
 state = home / "state"
-lock = state / ".wake-queue.lock"
+lock = state / ".control-obs.lock"
 lib = root / "bin/fm-wake-lib.sh"
+py = os.environ.get("FM_TEST_REAL_PYTHON3", "python3")
 env = dict(os.environ, FM_HOME=str(home), FM_STATE_OVERRIDE=str(state),
            FM_CONFIG_OVERRIDE=str(home / "config"), FM_POLL="1",
            PATH=str(home / "fakebin") + os.pathsep + os.environ["PATH"])
@@ -2562,28 +2478,29 @@ holder = subprocess.Popen(["bash", "-c", '. "$1"; fm_lock_acquire_wait "$2" || e
 try:
     assert select.select([holder.stdout], [], [], 30)[0], "live holder did not acquire"
     assert holder.stdout.readline().strip() == "ready"
-    source = '. "$1"; FM_LOCK_WAIT_TICK=watch_lock_wait_tick; : > "$STATE/offered"; fm_wake_append check x-mention-3 "check: x mention 3" || exit 1; wake "check: x mention 3"'
+    source = '. "$1"; FM_LOCK_WAIT_TICK=watch_lock_wait_tick; fm_lock_acquire_wait "$2" || exit 1; fm_lock_release "$2"; fm_wake_append check x-mention-3 "check: x mention 3" || exit 1; wake "check: x mention 3"'
     out, err = home / "source.out", home / "source.err"
     with out.open("w") as stdout, err.open("w") as stderr:
-        source_run = subprocess.Popen(["bash", "-c", source, "_", str(root / "bin/fm-watch.sh")], env=env, stdout=stdout, stderr=stderr, text=True)
+        source_run = subprocess.Popen(["bash", "-c", source, "_", str(root / "bin/fm-watch.sh"), str(lock)], env=env, stdout=stdout, stderr=stderr, text=True)
     # Release only after the injected observation failure ran inside the wait.
     for _ in range(600):
         if "long-held lock observation failed" in err.read_text(): break
         assert source_run.poll() is None, err.read_text()
         time.sleep(.1)
-    else: raise AssertionError("queue wait never ran the failing observation")
+    else: raise AssertionError("lock wait never ran the failing observation")
     release.touch()
     source_run.wait(timeout=60)
     run = subprocess.CompletedProcess(source_run.args, source_run.returncode, out.read_text(), err.read_text())
     assert run.returncode == 0 and "check: x mention 3" in run.stdout, run
     assert "long-held lock observation failed" in run.stderr, run
-    keys = [line.split("\t")[3] for line in (state / ".wake-queue").read_text().splitlines()]
+    rows = subprocess.check_output([py, str(root / "bin/fm_supervision_store.py"), "wake", "list", "--readonly", "--state", str(state)], text=True).splitlines()
+    keys = [line.split("\t")[3] for line in rows]
     assert keys == ["x-mention-3"], keys
 finally:
     release.touch()
     holder.wait(timeout=30)
 PY
-  pass "a failed lock observation inside a queue wait keeps waiting and lands the pending append"
+  pass "a failed lock observation inside a wait keeps waiting and lands the pending append"
 }
 
 test_startup_queue_wait_alarm_releases_with_downtime() {
@@ -2593,39 +2510,29 @@ test_startup_queue_wait_alarm_releases_with_downtime() {
 import os, pathlib, select, signal, subprocess, sys, time
 root, home = map(pathlib.Path, sys.argv[1:])
 state = home / "state"
-lock = state / ".wake-queue.lock"
+aged = state / ".fleet-ledger.lock"
 lib = root / "bin/fm-wake-lib.sh"
+py = os.environ.get("FM_TEST_REAL_PYTHON3", "python3")
 env = dict(os.environ, FM_HOME=str(home), FM_STATE_OVERRIDE=str(state),
            FM_CONFIG_OVERRIDE=str(home / "config"), FM_POLL="1",
            FM_CHECK_INTERVAL="999999", FM_HEARTBEAT="999999",
            PATH=str(home / "fakebin") + os.pathsep + os.environ["PATH"])
-holder = subprocess.Popen(["bash", "-c", '. "$1"; fm_lock_acquire_wait "$2" || exit 1; trap \'fm_lock_release "$2"\' EXIT; echo ready; IFS= read -r _', "_", str(lib), str(lock)], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+holder = subprocess.Popen(["bash", "-c", '. "$1"; fm_lock_acquire_wait "$2" || exit 1; trap \'fm_lock_release "$2"\' EXIT; echo ready; IFS= read -r _', "_", str(lib), str(aged)], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
 watcher = None
 try:
     assert select.select([holder.stdout], [], [], 30)[0], "live holder did not acquire"
     assert holder.stdout.readline().strip() == "ready"
+    old = time.time() - 301
+    os.utime(aged / "pid", (old, old))
     with (home / "watch.out").open("w") as stdout, (home / "watch.err").open("w") as stderr:
         watcher = subprocess.Popen(["bash", str(root / "bin/fm-watch.sh")], env=env, stdout=stdout, stderr=stderr, start_new_session=True)
-    # Startup recovery waits on the fresh queue owner before the poll loop.
-    for _ in range(600):
-        waiting = False
-        for receipt in state.glob(".lock-monitor.wait.*"):
-            try: fields = receipt.read_text().splitlines()
-            except FileNotFoundError: continue
-            waiting |= len(fields) >= 2 and fields[0] == str(watcher.pid) and fields[1] == str(state.resolve() / lock.name)
-        if waiting: break
-        assert watcher.poll() is None, (home / "watch.out").read_text() + (home / "watch.err").read_text()
-        time.sleep(.1)
-    else: raise AssertionError("watcher startup never waited on the queue lock")
-    assert not (state / ".last-watcher-beat").exists(), "watcher reached its poll loop before the startup wait"
-    assert not (state / ".watcher-down").exists(), "downtime existed before the alarm"
-    old = time.time() - 301
-    os.utime(lock / "pid", (old, old))
     assert watcher.wait(timeout=60) == 0, (home / "watch.err").read_text()
-    assert "check: long-held lock:" in (home / "watch.out").read_text()
+    assert not (state / ".last-watcher-beat").exists(), "watcher reached its poll loop before startup alarm"
+    assert "check: long-held lock:" in (home / "watch.out").read_text(), (home / "watch.out").read_text()
     assert not (state / ".watch.lock").exists() and not (state / ".watch.lock").is_symlink(), "delivered startup alarm retained the watcher lock"
-    assert (state / ".watcher-down").exists(), "delivered startup alarm did not publish downtime"
-    assert holder.poll() is None and (lock / "pid").read_text().strip() == str(holder.pid), "alarm changed the live queue owner"
+    snap = subprocess.check_output([py, str(root / "bin/fm_supervision_store.py"), "recovery", "snapshot", "--readonly", "--state", str(state)], text=True).strip()
+    assert ":downtime:" in snap, snap
+    assert holder.poll() is None and (aged / "pid").read_text().strip() == str(holder.pid), "alarm changed the live owner"
 finally:
     if holder.poll() is None:
         try: holder.stdin.write("release\n"); holder.stdin.flush()
@@ -2635,7 +2542,7 @@ finally:
         os.killpg(watcher.pid, signal.SIGTERM)
         watcher.wait(timeout=30)
 PY
-  pass "an alarm delivered during a startup queue wait publishes downtime and releases the watcher lock"
+  pass "a startup alarm publishes downtime in SQLite and releases the watcher lock"
 }
 
 test_lock_alarm_project_and_control_limits() {
@@ -2672,8 +2579,8 @@ try:
             env = dict(os.environ, FM_HOME=d, FM_STATE_OVERRIDE=d)
             with (blocked_waiter(lock, lib, env) if alarms else contextlib.nullcontext()):
                 subprocess.run(["bash", "-c", '. "$1"; fm_lock_monitor_check && fm_lock_monitor_check', "_", lib], env=env, check=True, timeout=30)
-            queue = pathlib.Path(d, ".wake-queue")
-            rows = queue.read_text().splitlines() if queue.exists() else []
+            out = subprocess.check_output([os.environ.get("FM_TEST_REAL_PYTHON3", "python3"), str(pathlib.Path(lib).resolve().parents[1] / "bin/fm_supervision_store.py"), "wake", "list", "--readonly", "--state", d], text=True)
+            rows = out.splitlines()
             assert len(rows) == (1 if alarms else 0), (name, pid, age, rows)
             if alarms:
                 assert f"owner={pid}" in rows[0], rows
@@ -2751,8 +2658,7 @@ def observe(name, pid, age, code, waiter=False):
         with (blocked_waiter(lock, lib, env) if waiter else contextlib.nullcontext()):
             for _ in range(2 if waiter else 1):
                 subprocess.run(["bash", "-c", code, "_", lib, str(pid)], env=env, check=True, timeout=30)
-        queue = pathlib.Path(d, ".wake-queue")
-        return queue.read_text().splitlines() if queue.exists() else []
+        return subprocess.check_output([os.environ.get("FM_TEST_REAL_PYTHON3", "python3"), str(pathlib.Path(lib).resolve().parents[1] / "bin/fm_supervision_store.py"), "wake", "list", "--readonly", "--state", d], text=True).splitlines()
 try:
     rows = observe(".control-task-3.lock", reaped.pid, 5, check, waiter=True)
     assert len(rows) == 1 and f"owner={reaped.pid} state=dead " in rows[0] and rows[0].endswith(" trigger=dead-owner"), rows
@@ -2789,8 +2695,7 @@ try:
             with (blocked_waiter(lock, lib, env) if waiter else contextlib.nullcontext()):
                 subprocess.run(["bash", "-c", '. "$1"; fm_lock_monitor_check; fm_lock_monitor_check', "_", lib], env=env, check=True, timeout=30)
                 assert (lock / "pid").read_text().strip() == str(pid), "the observer reclaimed the lock"
-            queue = pathlib.Path(d, ".wake-queue")
-            rows = queue.read_text().splitlines() if queue.exists() else []
+            rows = subprocess.check_output([os.environ.get("FM_TEST_REAL_PYTHON3", "python3"), str(pathlib.Path(lib).resolve().parents[1] / "bin/fm_supervision_store.py"), "wake", "list", "--readonly", "--state", d], text=True).splitlines()
             if waiter:
                 assert len(rows) == 1 and " state=Z" in rows[0] and " waiters=1 " in rows[0] and rows[0].endswith(" trigger=dead-owner"), rows
             else:
@@ -2808,8 +2713,7 @@ lib = sys.argv[1]
 exec(open(pathlib.Path(lib).resolve().parents[1] / "tests" / "lock-waiter-fixture.py").read())
 check = ["bash", "-c", '. "$1"; fm_lock_monitor_check', "_", lib]
 def rows(d):
-    queue = pathlib.Path(d, ".wake-queue")
-    return queue.read_text().splitlines() if queue.exists() else []
+    return subprocess.check_output([os.environ.get("FM_TEST_REAL_PYTHON3", "python3"), str(pathlib.Path(lib).resolve().parents[1] / "bin/fm_supervision_store.py"), "wake", "list", "--readonly", "--state", d], text=True).splitlines()
 def held(lock, env):
     holder = subprocess.Popen(["bash", "-c", '. "$1"; fm_lock_acquire_wait "$2" || exit 1; echo ready; exec sleep 300', "_", lib, str(lock)], env=env, stdout=subprocess.PIPE, text=True)
     assert select.select([holder.stdout], [], [], 30)[0] and holder.stdout.readline().strip() == "ready", "holder did not acquire"
@@ -2910,97 +2814,16 @@ PY
   pass "a dead owner alarms only after two consecutive blocked checks, revalidated before publication"
 }
 
-test_alarm_runs_during_watcher_down_waits() {
-  local dir
-  dir=$(make_case lock-alarm-watcher-down-wait)
-  fm_test_tree_leash python3 - "$ROOT" "$dir" <<'PY' || fail "a stuck recovery-marker holder starved the long-held lock alarm"
-import os, pathlib, select, signal, subprocess, sys, time
-root, home = map(pathlib.Path, sys.argv[1:])
-state = home / "state"
-marker = state / ".watcher-down.lock"
-queue_lock = state / ".wake-queue.lock"
-lib = root / "bin/fm-wake-lib.sh"
-watch = root / "bin/fm-watch.sh"
-env = dict(os.environ, FM_HOME=str(home), FM_STATE_OVERRIDE=str(state),
-           FM_CONFIG_OVERRIDE=str(home / "config"), FM_POLL="1",
-           FM_CHECK_INTERVAL="999999", FM_HEARTBEAT="999999",
-           PATH=str(home / "fakebin") + os.pathsep + os.environ["PATH"])
-def hold(lock):
-    holder = subprocess.Popen(["bash", "-c", '. "$1"; fm_lock_acquire_wait "$2" || exit 1; echo ready; exec sleep 300', "_", str(lib), str(lock)], env=env, stdout=subprocess.PIPE, text=True)
-    assert select.select([holder.stdout], [], [], 30)[0] and holder.stdout.readline().strip() == "ready", "holder did not acquire"
-    return holder
-def blocked_on(pid, lock, timeout=60):
-    target = str(state.resolve() / lock.name)
-    for _ in range(timeout * 10):
-        for receipt in state.glob(".lock-monitor.wait.*"):
-            try: fields = receipt.read_text().splitlines()
-            except FileNotFoundError: continue
-            if len(fields) >= 2 and fields[0] == str(pid) and fields[1] == target: return
-        time.sleep(.1)
-    raise AssertionError(f"pid {pid} never waited on {lock.name}")
-def age(lock):
-    old = time.time() - 301
-    os.utime(lock / "pid", (old, old))
-def owner(lock):
-    return (lock / "pid").read_text().strip()
-def keys():
-    queue = state / ".wake-queue"
-    return [line.split("\t")[3] for line in queue.read_text().splitlines()] if queue.exists() else []
-def release(*procs):
-    for p in procs:
-        if p is not None and p.poll() is None:
-            p.kill(); p.wait()
-# Startup: reopen-announced holds the queue lock and waits on the marker lock.
-holder = hold(marker); watcher = None
-try:
-    with (home / "watch.out").open("w") as out, (home / "watch.err").open("w") as err:
-        watcher = subprocess.Popen(["bash", str(watch)], env=env, stdout=out, stderr=err, start_new_session=True)
-    blocked_on(watcher.pid, marker)
-    assert owner(queue_lock) == str(watcher.pid), "startup did not hold the queue lock while waiting"
-    age(marker)
-    assert watcher.wait(timeout=60) == 0, (home / "watch.err").read_text()
-    reason = (home / "watch.out").read_text()
-    assert "check: long-held lock:" in reason and ".watcher-down.lock" in reason and f"owner={holder.pid} " in reason and "queue=unavailable" in reason, reason
-    assert holder.poll() is None and owner(marker) == str(holder.pid), "the alarm changed the marker owner"
-    assert owner(queue_lock) == str(watcher.pid), "the alarm reclaimed the queue lock it held"
-finally:
-    release(holder)
-    if watcher is not None and watcher.poll() is None:
-        os.killpg(watcher.pid, signal.SIGTERM); watcher.wait(timeout=30)
-subprocess.run(["bash", "-c", '. "$1"; fm_lock_acquire_wait "$2" && fm_lock_release "$2"', "_", str(lib), str(queue_lock)], env=env, check=True, timeout=30)
-for f in state.glob(".lock-monitor.hold.*"): f.unlink()
-# Append: the watcher's own append holds the queue lock and waits on the
-# marker lock with its row in flight; the alarm spills that row, keeps it out
-# of the queue, and the next append queues it first, exactly once.
-holder = hold(marker)
-try:
-    age(marker)
-    source = '. "$1"; printf "%s\\n" "$$" > "$STATE/appender.pid"; FM_LOCK_WAIT_TICK=watch_lock_wait_tick; : > "$STATE/offered"; fm_wake_append check x-mention-5 "check: x mention 5" || exit 1; wake "check: x mention 5"'
-    run = subprocess.run(["bash", "-c", source, "_", str(watch)], env=env, capture_output=True, text=True, timeout=60)
-    assert run.returncode == 0 and ".watcher-down.lock" in run.stdout and "x mention 5" not in run.stdout, run
-    spills = sorted(state.glob(".wake-spill.[0-9]*"))
-    assert [p.read_text().splitlines()[1] for p in spills] == ["x-mention-5"], spills
-    assert "x-mention-5" not in keys(), "the in-flight row bypassed the marker lock"
-    assert owner(queue_lock) == (state / "appender.pid").read_text().strip(), "the alarm reclaimed the queue lock the append held"
-    assert holder.poll() is None and owner(marker) == str(holder.pid), "the alarm changed the marker owner"
-finally:
-    release(holder)
-subprocess.run(["bash", "-c", '. "$1"; fm_wake_append check newer "check: newer"', "_", str(lib)], env=env, check=True, timeout=30)
-assert keys().count("x-mention-5") == 1 and keys().index("x-mention-5") < keys().index("newer"), keys()
-assert not list(state.glob(".wake-spill.[0-9]*")), "replayed spill was retained"
-PY
-  pass "every watcher lock wait runs the alarm: a stuck recovery-marker holder alarms at startup and mid-append without losing the row"
-}
-
 test_exit_cleanup_wait_never_delivers_second_wake() {
   local dir
   dir=$(make_case lock-alarm-exit-cleanup)
-  fm_test_tree_leash python3 - "$ROOT" "$dir" <<'PY' || fail "an exit-cleanup lock wait delivered a second wake"
+  fm_test_tree_leash python3 - "$ROOT" "$dir" <<'PY' || fail "an exit-cleanup SQLite wait delivered a second wake"
 import os, pathlib, select, signal, subprocess, sys, time
 root, home = map(pathlib.Path, sys.argv[1:])
 state = home / "state"
-marker = state / ".watcher-down.lock"
 lib = root / "bin/fm-wake-lib.sh"
+helpers = root / "tests/wake-helpers.sh"
+py = os.environ.get("FM_TEST_REAL_PYTHON3", "python3")
 env = dict(os.environ, FM_HOME=str(home), FM_STATE_OVERRIDE=str(state),
            FM_CONFIG_OVERRIDE=str(home / "config"), FM_POLL="1",
            FM_CHECK_INTERVAL="999999", FM_HEARTBEAT="1", FM_HEARTBEAT_MAX="1",
@@ -3015,60 +2838,66 @@ def release(holder):
         try: holder.stdin.write("release\n"); holder.stdin.flush()
         except BrokenPipeError: pass
         holder.wait(timeout=30)
-# After its output, wake retries the delivery lock for 0.4s; holding it keeps
-# the delivered watcher there long enough to stop it before EXIT cleanup.
 delivery = hold(state / ".watch-deliveries.lock")
 aged = state / ".fleet-ledger.lock"; aged.mkdir()
 (aged / "pid").write_text(f"{os.getpid()}\n")
 (state / ".afk").write_text("away\n")
 watcher = subprocess.Popen(["bash", str(root / "bin/fm-watch.sh")], env=env, stdout=subprocess.PIPE, stderr=open(home / "watch.err", "w"), start_new_session=True)
-marker_holder = None
+db_holder = None
+ready = home / "db.ready"
+db_release = home / "db.release"
 try:
     assert select.select([watcher.stdout], [], [], 60)[0], (home / "watch.err").read_text()
     first = watcher.stdout.readline().decode().strip()
     os.killpg(watcher.pid, signal.SIGSTOP)
     assert first == "heartbeat", first
     assert (state / ".watch.lock").exists() or (state / ".watch.lock").is_symlink(), "cleanup ran before the watcher was stopped"
-    marker_holder = hold(marker)
+    db_holder = subprocess.Popen(["bash", "-c", '. "$1"; fm_test_sqlite_hold_lock "$2" "$3" "$4" 15', "_", str(helpers), str(state), str(ready), str(db_release)], env=env, stderr=subprocess.PIPE, text=True)
+    for _ in range(300):
+        if ready.exists(): break
+        assert db_holder.poll() is None, db_holder.stderr.read()
+        time.sleep(0.05)
+    else: raise AssertionError("db holder did not lock SQLite before cleanup")
     old = time.time() - 301
     os.utime(aged / "pid", (old, old))
     os.killpg(watcher.pid, signal.SIGCONT)
-    target = str(state.resolve() / marker.name)
-    for _ in range(600):
-        if any(p.read_text().splitlines()[:2] == [str(watcher.pid), target] for p in state.glob(".lock-monitor.wait.*") if p.exists()): break
-        assert watcher.poll() is None, (home / "watch.err").read_text()
-        time.sleep(.05)
-    else: raise AssertionError("exit cleanup never waited on the recovery marker")
-    # Past the 1s poll tick and inside the 5s cleanup bound.
     time.sleep(2.5)
-    release(marker_holder)
+    assert watcher.poll() is None, "cleanup bypassed the held SQLite store or exited early"
+    db_release.touch()
+    db_holder.wait(timeout=30)
     assert watcher.wait(timeout=60) == 0, (home / "watch.err").read_text()
     rest = watcher.stdout.read().decode().splitlines()
     assert rest == [], f"exit cleanup delivered another reason: {rest}"
     assert not (state / ".watch.lock").exists() and not (state / ".watch.lock").is_symlink(), "cleanup did not release the watcher lock"
-    assert (state / ".watcher-down").exists(), "cleanup did not publish downtime"
+    snap = subprocess.check_output([py, str(root / "bin/fm_supervision_store.py"), "recovery", "snapshot", "--readonly", "--state", str(state)], text=True).strip()
+    assert ":downtime:" in snap, snap
 finally:
-    release(marker_holder); release(delivery)
+    db_release.touch()
+    if db_holder is not None and db_holder.poll() is None: db_holder.wait(timeout=30)
+    release(delivery)
     if watcher.poll() is None:
         os.killpg(watcher.pid, signal.SIGCONT)
         os.killpg(watcher.pid, signal.SIGTERM); watcher.wait(timeout=30)
 PY
-  pass "exit cleanup's bounded recovery-marker wait never delivers a second wake"
+  pass "exit cleanup's bounded downtime wait never delivers a second wake"
 }
 
 test_long_held_lock_alarm() {
   fm_test_tree_leash python3 - "$LIB" <<'PY' || fail "long-held lock alarm behavior failed"
-import os, pathlib, shutil, signal, subprocess, sys, tempfile, time
+import os, pathlib, shutil, sqlite3, subprocess, sys, tempfile, time
 with tempfile.TemporaryDirectory(prefix="fm-lock-alarm-") as d:
     lib = sys.argv[1]
+    root = pathlib.Path(lib).resolve().parents[1]
+    py = os.environ.get("FM_TEST_REAL_PYTHON3", "python3")
     state = pathlib.Path(d, "state"); state.mkdir()
+    def wake_rows():
+        return subprocess.check_output([py, str(root / "bin/fm_supervision_store.py"), "wake", "list", "--readonly", "--state", str(state)], text=True).splitlines()
     lock = state / ".fleet-ledger.lock"; lock.mkdir()
     (lock / "pid").write_text(str(os.getpid()) + "\n")
     env = dict(os.environ, FM_HOME=d, FM_STATE_OVERRIDE=str(state))
     check = ["bash", "-c", '. "$1"; fm_lock_monitor_check', "_", lib]
     subprocess.run(check, env=env, check=True)
-    queue = state / ".wake-queue"
-    assert not queue.exists(), "fresh lock raised an alarm"
+    assert wake_rows() == [], "fresh lock raised an alarm"
     # A watcher can adopt the published lock before the holder publishes its
     # own receipt. Both references describe one ownership episode, not two.
     subprocess.run(["bash", "-c", '. "$1"; fm_lock_monitor_register "$2" "$2"', "_", lib, str(lock)], env=env, check=True)
@@ -3083,7 +2912,7 @@ with tempfile.TemporaryDirectory(prefix="fm-lock-alarm-") as d:
         else: raise AssertionError("waiters did not register")
         subprocess.run(check, env=env, check=True)
         subprocess.run(check, env=env, check=True)
-        rows = queue.read_text().splitlines()
+        rows = wake_rows()
         assert len(rows) == 1, rows
         reason = rows[0].split("\t", 4)[4]
         for field in [f"lock={lock}", f"owner={os.getpid()}", "state=", f"parent={os.getppid()}", "parent_command=", "age=", "waiters=2"]:
@@ -3098,31 +2927,40 @@ with tempfile.TemporaryDirectory(prefix="fm-lock-alarm-") as d:
     lock.mkdir(); (lock / "pid").write_text(str(os.getpid()) + "\n")
     os.utime(lock / "pid", (old, old))
     subprocess.run(check, env=env, check=True)
-    assert len(queue.read_text().splitlines()) == 2, "new episode was suppressed"
-    # The check must not wait on, or reclaim, the lock it is reporting, even
-    # when that lock protects the usual wake queue itself.
-    queue_lock = state / ".wake-queue.lock"; queue_lock.mkdir()
-    (queue_lock / "pid").write_text(str(os.getpid()) + "\n")
-    os.utime(queue_lock / "pid", (old, old))
-    emergency = ["bash", "-c", '. "$1"; fm_lock_monitor_check; printf "%s\\n" "$FM_LOCK_MONITOR_REASON"; fm_lock_monitor_delivered 0', "_", lib]
-    first = subprocess.check_output(emergency, env=env, text=True, timeout=30)
-    assert f"lock={queue_lock}" in first and "queue=unavailable receipt=" in first, first
-    assert not subprocess.check_output(emergency, env=env, text=True, timeout=30).strip(), "emitted emergency repeated"
-    dead = subprocess.Popen(["true"]); dead.wait()
-    (queue_lock / "pid").write_text(str(dead.pid) + "\n")
-    os.utime(queue_lock / "pid", (old, old))
-    output = subprocess.check_output(emergency, env=env, text=True, timeout=30)
-    assert f"owner={dead.pid} state=dead " in output, output
-    assert (queue_lock / "pid").read_text().strip() == str(dead.pid), "alarm reclaimed a dead owner"
-    assert len(queue.read_text().splitlines()) == 2, "emergency bypass altered the blocked queue"
+    assert len(wake_rows()) == 2, "new episode was suppressed"
+    # When the store itself is busy, emergency alarms still report without blocking or reclaiming the aged lock.
+    other = state / ".fleet-ledger.lock"
+    shutil.rmtree(other)
+    db_conn = sqlite3.connect(str(state / "supervision.sqlite"), isolation_level=None, timeout=1.0)
+    try:
+        other.mkdir(); (other / "pid").write_text(str(os.getpid()) + "\n")
+        os.utime(other / "pid", (old, old))
+        db_conn.execute("BEGIN EXCLUSIVE")
+        emergency = ["bash", "-c", '. "$1"; fm_lock_monitor_check; printf "%s\\n" "$FM_LOCK_MONITOR_REASON"; fm_lock_monitor_delivered 0', "_", lib]
+        first = subprocess.check_output(emergency, env=env, text=True, timeout=30)
+        assert f"lock={other}" in first and "queue=unavailable receipt=" in first, first
+        assert not subprocess.check_output(emergency, env=env, text=True, timeout=30).strip(), "emitted emergency repeated"
+        dead = subprocess.Popen(["true"]); dead.wait()
+        (other / "pid").write_text(str(dead.pid) + "\n")
+        os.utime(other / "pid", (old, old))
+        output = subprocess.check_output(emergency, env=env, text=True, timeout=30)
+        assert f"owner={dead.pid} state=dead " in output, output
+        assert (other / "pid").read_text().strip() == str(dead.pid), "alarm reclaimed a dead owner"
+    finally:
+        try: db_conn.execute("ROLLBACK")
+        except Exception: pass
+        db_conn.close()
+    assert len(wake_rows()) == 2, "emergency bypass altered the blocked store"
 PY
-  pass "fresh locks stay silent; aged locks report facts once without waiting on or reclaiming a blocked queue"
+  pass "fresh locks stay silent; aged locks report facts once without waiting on a blocked store"
 }
 
 test_lock_alarm_discovers_foreign_owners() {
   fm_test_tree_leash python3 - "$LIB" <<'PY' || fail "foreign-owner alarm discovery failed"
 import os, pathlib, select, subprocess, sys, tempfile, time
 lib = sys.argv[1]
+root = pathlib.Path(lib).resolve().parents[1]
+py = os.environ.get("FM_TEST_REAL_PYTHON3", "python3")
 for scenario in ("foreign-index", "external-waiter"):
     with tempfile.TemporaryDirectory(prefix="fm-lock-discovery-") as d:
         base = pathlib.Path(d)
@@ -3131,6 +2969,8 @@ for scenario in ("foreign-index", "external-waiter"):
         lock = (b if scenario == "foreign-index" else base) / ".fleet-ledger.lock"
         env_a = dict(os.environ, FM_HOME=str(a), FM_STATE_OVERRIDE=str(a))
         env_b = dict(os.environ, FM_HOME=str(b), FM_STATE_OVERRIDE=str(b))
+        def b_rows():
+            return subprocess.check_output([py, str(root / "bin/fm_supervision_store.py"), "wake", "list", "--readonly", "--state", str(b)], text=True).splitlines()
         owner = subprocess.Popen(["bash", "-c", '. "$1"; fm_lock_acquire_wait "$2" || exit 1; trap \'fm_lock_release "$2"\' EXIT; echo ready; IFS= read -r _', "owner-a", lib, str(lock)], env=env_a, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
         waiter = None
         try:
@@ -3144,7 +2984,7 @@ for scenario in ("foreign-index", "external-waiter"):
                 else: raise AssertionError("external waiter did not register")
             check = '. "$1"; fm_lock_monitor_check; printf "%s\\n" "$FM_LOCK_MONITOR_REASON"'
             fresh = subprocess.run(["bash", "-c", check, "observer-b", lib], env=env_b, text=True, capture_output=True, check=True)
-            assert not fresh.stdout.strip() and not (b / ".wake-queue").exists(), fresh
+            assert not fresh.stdout.strip() and b_rows() == [], fresh
             foreign_index = {p.name: p.read_bytes() for p in a.glob(".lock-monitor*") if p.is_file()}
             owner_record = (lock / "monitor-record").read_bytes()
             old = time.time() - 301
@@ -3155,7 +2995,7 @@ for scenario in ("foreign-index", "external-waiter"):
             reason = lines[0]
             assert "check: long-held lock:" in reason and str(lock) in reason and f"owner={owner.pid}" in reason, reason
             assert f"waiters={1 if waiter else 0}" in reason, reason
-            assert len((b / ".wake-queue").read_text().splitlines()) == 1, "duplicate episode wake"
+            assert len(b_rows()) == 1, "duplicate episode wake"
             assert owner.poll() is None and (lock / "pid").read_text().strip() == str(owner.pid), "observer changed ownership"
             assert (lock / "monitor-record").read_bytes() == owner_record, "observer rewrote foreign owner metadata"
             assert {p.name: p.read_bytes() for p in a.glob(".lock-monitor*") if p.is_file()} == foreign_index, "observer changed the foreign index"
@@ -3330,12 +3170,9 @@ fm_test_only
 test_lock_alarm_crosses_threshold_during_capture
 test_watcher_skips_own_singleton_locks
 test_lock_alarm_while_queue_append_waits
-test_alarm_spills_consumed_append_for_next_watcher
 test_alarm_after_queue_frees_appends_before_after_output
-test_wake_spill_replay_waits_for_held_queue
 test_alarm_freed_queue_keeps_producer_order
 test_alarm_observation_failure_keeps_waiting_append
-test_alarm_runs_during_watcher_down_waits
 test_exit_cleanup_wait_never_delivers_second_wake
 test_startup_queue_wait_alarm_releases_with_downtime
 test_lock_alarm_project_and_control_limits

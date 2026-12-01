@@ -113,16 +113,6 @@ write_remote_delta() {  # <result-path> <status-line>
   rm -f "$payload" "$empty"
 }
 
-status_signature() {  # <status-path>
-  bash -c '
-    . "$1"
-    reported=$(status_observed_signature "$2") || exit 1
-    size=$(_fm_status_file_size "$2") || exit 1
-    ident=$(_fm_open_decisions_file_ident "$2") || exit 1
-    printf "v2\t%s\t%s@%s" "$reported" "$size" "$ident"
-  ' _ "$ROOT/bin/fm-classify-lib.sh" "$1"
-}
-
 wait_for_file_text() {  # <file> <fixed-text>
   local file=$1 expected=$2 i=0
   while [ "$i" -lt 100 ]; do
@@ -141,8 +131,8 @@ ack_wakes() {  # <state>
   generation=$(sed -n 's/^WAKE_ACK_REQUIRED:.*--ack-through [0-9][0-9]* --recovery-generation \([A-Za-z0-9._-][A-Za-z0-9._-]*\)$/\1/p' "$err")
   rm -f "$err"
   if [ -z "$sequence" ] || [ -z "$generation" ]; then
-    [ ! -s "$state/.wake-queue" ] || return 1
-    case "$(cat "$state/.watcher-down" 2>/dev/null || true)" in pending:*|announced:*) return 1 ;; esac
+    [ "$(fm_test_wake_count "$state")" -eq 0 ] || return 1
+    case "$(fm_test_recovery_get "$state")" in pending:*|announced:*) return 1 ;; esac
     return 0
   fi
   FM_STATE_OVERRIDE="$state" "$DRAIN" --ack-through "$sequence" \
@@ -199,7 +189,7 @@ test_attached_arm_reports_the_delivered_wake() {
 
   wait_for_exit "$ARM_PID" 120
   status=$?
-  grep -q 'demo.status' "$state/.wake-queue" \
+  fm_test_wake_lines "$state" | grep -q 'demo.status' \
     || fail "the wake was not durably recorded, so this case proves nothing"
   ! grep -qF 'watcher: FAILED' "$armout" \
     || fail "attached arm reported a delivered wake as a failed cycle: $(cat "$armout")"
@@ -230,7 +220,7 @@ test_attached_arm_reports_the_delivered_wake_after_drain() {
   # still proves which cycle delivered the reason.
   FM_STATE_OVERRIDE="$state" "$DRAIN" >/dev/null 2>&1 || fail "drain failed"
   ack_wakes "$state" || fail "handling acknowledgement failed"
-  [ ! -s "$state/.wake-queue" ] || fail "acknowledgement left records behind"
+  [ "$(fm_test_wake_count "$state")" -eq 0 ] || fail "acknowledgement left records behind"
 
   wait_for_exit "$ARM_PID" 200
   status=$?
@@ -418,7 +408,7 @@ test_rearm_resurfaces_durable_queue_and_remote_open_decision() {
   ack_wakes "$state" || fail "baseline handling acknowledgement failed"
   grep -F 'remote secondmate is held for captain sign-off' "$dir/baseline-drain.out" >/dev/null \
     || fail "baseline fold did not expose the remote decision"
-  printf '%s' "$(status_signature "$state/ios.status")" > "$state/.seen-ios_status"
+  prime_status_seen "$state" "$state/ios.status" || fail "could not prime ios seen marker"
 
   # A real watcher is then interrupted before the next two durable updates.
   # This is the accepted blocking-tool shape: no watcher runs during the gap.
@@ -427,7 +417,7 @@ test_rearm_resurfaces_durable_queue_and_remote_open_decision() {
   watcher_pid=$(cat "$state/.watch.lock/pid" 2>/dev/null || true)
   kill -KILL "$watcher_pid" 2>/dev/null || fail "could not abruptly stop pre-outage watcher"
   wait "$ARM_PID" 2>/dev/null || true
-  [ ! -e "$state/.watcher-down" ] || fail "abrupt watcher exit unexpectedly ran cleanup"
+  [ -z "$(fm_test_recovery_get "$state")" ] || fail "abrupt watcher exit unexpectedly ran cleanup"
 
   # Two independent durable wakes arrive while no watcher exists. Neither gets
   # a later status change to rescue it, which is the down-window loss shape.
@@ -456,7 +446,7 @@ test_rearm_resurfaces_durable_queue_and_remote_open_decision() {
   grep -F 'ios [key=remote-signoff] needs-decision: remote secondmate is held for captain sign-off' "$drainout" >/dev/null \
     || fail "remote parent-reply decision was not re-folded after watcher re-arm"
   ack_wakes "$state" || fail "recovery handling acknowledgement failed"
-  [ ! -s "$state/.wake-queue" ] || fail "re-arm recovery acknowledgement left durable wakes behind"
+  [ "$(fm_test_wake_count "$state")" -eq 0 ] || fail "re-arm recovery acknowledgement left durable wakes behind"
 
   # Persistent adapters establish a successor after the handling drain. Once
   # the durable wake is acknowledged, that successor must remain live instead
@@ -586,7 +576,7 @@ test_marker_publish_failure_retains_recovery_evidence() {
   first_arm=$ARM_PID
   is_live_non_zombie "$first_arm" || fail "marker-failure fixture watcher did not stay live"
   watcher_pid=$(cat "$state/.watch.lock/pid" 2>/dev/null || true)
-  mkdir "$state/.watcher-down"
+  fm_test_rec_trigger "$state" on
   kill -TERM "$watcher_pid" 2>/dev/null || fail "could not stop marker-failure fixture watcher"
   wait "$first_arm" 2>/dev/null || true
 
@@ -595,7 +585,7 @@ test_marker_publish_failure_retains_recovery_evidence() {
   ! is_live_non_zombie "$watcher_pid" \
     || fail "marker-failure fixture watcher remained live"
 
-  rmdir "$state/.watcher-down"
+  fm_test_rec_trigger "$state" off
   armout="$dir/recovery-arm.out"
   start_rearm_arm "$home" "$state" "$fakebin" "$armout"
   wait_for_exit "$ARM_PID" "$REARM_EXIT_POLLS" || fail "stale-lock recovery did not surface downtime"
@@ -656,7 +646,7 @@ test_interrupted_handling_is_redrained_on_rearm() {
   is_live_non_zombie "$first_arm" || fail "interrupted-handling fixture watcher did not stay live"
   printf 'done: wake whose handling is interrupted\n' > "$state/interrupted.status"
   wait_for_exit "$first_arm" "$REARM_EXIT_POLLS" || fail "fixture watcher did not deliver its wake"
-  grep "$(printf '\tsignal\tinterrupted.status\t')" "$state/.wake-queue" >/dev/null \
+  fm_test_wake_lines "$state" | grep -q "$(printf '\tsignal\tinterrupted.status\t')" \
     || fail "delivered wake was not durable before handling"
 
   start_rearm_arm "$home" "$state" "$fakebin" "$dir/crash-gap-recovery-arm.out"
@@ -664,13 +654,13 @@ test_interrupted_handling_is_redrained_on_rearm() {
   recovery_arm=$ARM_PID
   grep -F 'check: rearm-resurface' "$dir/crash-gap-recovery-arm.out" >/dev/null \
     || fail "re-arm after a pre-successor crash did not re-surface the durable wake"
-  grep "$(printf '\tsignal\tinterrupted.status\t')" "$state/.wake-queue" >/dev/null \
+  fm_test_wake_lines "$state" | grep -q "$(printf '\tsignal\tinterrupted.status\t')" \
     || fail "pre-successor crash recovery removed the unacknowledged durable wake"
-  case "$(cat "$state/.watcher-down" 2>/dev/null || true)" in
+  case "$(fm_test_recovery_get "$state")" in
     pending:downtime:*|announced:downtime:*) ;;
     *) fail "reason emission marked recovery handled before a successor was established" ;;
   esac
-  generation_before=$(recovery_marker_generation "$state/.watcher-down")
+  generation_before=$(fm_test_recovery_get "$state"); generation_before=${generation_before##*:}
   [ -n "$generation_before" ] || fail "crash-gap recovery left no recovery generation"
 
   start_rearm_arm "$home" "$state" "$fakebin" "$dir/reason-emit-crash-replay.out"
@@ -678,25 +668,25 @@ test_interrupted_handling_is_redrained_on_rearm() {
   recovery_arm=$ARM_PID
   grep -F 'check: rearm-resurface' "$dir/reason-emit-crash-replay.out" >/dev/null \
     || fail "a crash after reason emission did not re-drain recovery"
-  generation_replay=$(recovery_marker_generation "$state/.watcher-down")
+  generation_replay=$(fm_test_recovery_get "$state"); generation_replay=${generation_replay##*:}
   [ -n "$generation_replay" ] \
     || fail "reason-emission replay left no recovery generation"
-  grep "$(printf '\tsignal\tinterrupted.status\t')" "$state/.wake-queue" >/dev/null \
+  fm_test_wake_lines "$state" | grep -q "$(printf '\tsignal\tinterrupted.status\t')" \
     || fail "reason-emission replay removed the unacknowledged durable wake"
 
   start_rearm_arm "$home" "$state" "$fakebin" "$dir/handling-successor-arm.out" "$recovery_arm"
   is_live_non_zombie "$ARM_PID" \
     || fail "expected handling successor looped on the pending durable wake"
-  case "$(cat "$state/.watcher-down" 2>/dev/null || true)" in
+  case "$(fm_test_recovery_get "$state")" in
     announced:downtime:*|pending:downtime:*) ;;
     *) fail "successor launch marked recovery handled before prompt delivery" ;;
   esac
-  handling_generation=$(recovery_marker_generation "$state/.watcher-down")
+  handling_generation=$(fm_test_recovery_get "$state"); handling_generation=${handling_generation##*:}
   handling_watcher_pid=$(sed -n 's/^watcher: started pid=\([0-9][0-9]*\).* recovery-generation=.*$/\1/p' "$dir/handling-successor-arm.out")
   FM_HOME="$home" FM_STATE_OVERRIDE="$state" "$WATCH_ARM" --handling-delivered "$handling_generation" \
     --watcher-pid "$handling_watcher_pid" \
     || fail "confirmed prompt delivery did not begin handling"
-  case "$(cat "$state/.watcher-down" 2>/dev/null || true)" in
+  case "$(fm_test_recovery_get "$state")" in
     pending:handling:"$handling_generation"|announced:handling:"$handling_generation") ;;
     *) fail "confirmed prompt delivery did not transition its recovery generation" ;;
   esac
@@ -706,13 +696,13 @@ test_interrupted_handling_is_redrained_on_rearm() {
     2> "$dir/interrupted-drain.err" || fail "handling drain did not expose the durable wake"
   grep "$(printf '\tsignal\tinterrupted.status\t')" "$dir/interrupted-drain.out" >/dev/null \
     || fail "handling drain did not present the durable wake"
-  grep "$(printf '\tsignal\tinterrupted.status\t')" "$state/.wake-queue" >/dev/null \
+  fm_test_wake_lines "$state" | grep -q "$(printf '\tsignal\tinterrupted.status\t')" \
     || fail "interrupted handling removed the unacknowledged durable wake"
   is_live_non_zombie "$ARM_PID" || fail "handling drain stopped its live successor"
 
   kill -TERM "$ARM_PID" 2>/dev/null || fail "could not interrupt the handling successor"
   wait "$ARM_PID" 2>/dev/null || true
-  case "$(cat "$state/.watcher-down" 2>/dev/null || true)" in
+  case "$(fm_test_recovery_get "$state")" in
     pending:downtime:*|announced:downtime:*) ;;
     *) fail "interrupted pre-handling successor did not persist downtime recovery" ;;
   esac
@@ -732,28 +722,25 @@ test_interrupted_handling_is_redrained_on_rearm() {
   FM_STATE_OVERRIDE="$state" "$DRAIN" --ack-through "$sequence" \
     --recovery-generation "$generation" \
     || fail "completed replay could not acknowledge the handled wake"
-  [ ! -s "$state/.wake-queue" ] || fail "acknowledged replay remained in the durable queue"
+  [ "$(fm_test_wake_count "$state")" -eq 0 ] || fail "acknowledged replay remained in the durable queue"
   pass "watch-arm: interrupted handling leaves its wake durable for successor re-drain"
 }
 
 test_malformed_marker_is_quarantined_once() {
-  local dir home state fakebin invalid_count
+  local dir home state fakebin quarantined
   dir=$(make_case malformed-downtime-marker)
   home="$dir/home"
   state="$dir/state"
   fakebin="$dir/fakebin"
-  mkdir -p "$home/data" "$state/.watcher-down"
-  printf 'foreign state\n' > "$state/.watcher-down/payload"
+  mkdir -p "$home/data"
+  fm_test_recovery_set "$state" 'bogus:weird:bad gen'
 
   start_rearm_arm "$home" "$state" "$fakebin" "$dir/recovery-arm.out"
   wait_for_exit "$ARM_PID" "$REARM_EXIT_POLLS" || fail "malformed marker did not produce a bounded recovery wake"
-  grep -F 'check: rearm-resurface' "$dir/recovery-arm.out" >/dev/null \
-    || fail "malformed marker did not emit the recovery wake"
-  invalid_count=$(find "$state" -maxdepth 1 -type d -name '.watcher-down.invalid.*' | wc -l | tr -d '[:space:]')
-  [ "$invalid_count" -eq 1 ] || fail "malformed marker was not quarantined exactly once"
-
-  FM_HOME="$home" FM_STATE_OVERRIDE="$state" "$DRAIN" > "$dir/recovery-drain.out" \
-    || fail "malformed-marker recovery drain failed"
+  grep -F 'check: rearm-resurface' "$dir/recovery-arm.out" >/dev/null || fail "malformed marker did not emit the recovery wake"
+  quarantined=$(fm_test_kv_get "$state" recovery_quarantined)
+  [ "$quarantined" = 'bogus:weird:bad gen' ] || fail "malformed marker was not quarantined once: '$quarantined'"
+  FM_HOME="$home" FM_STATE_OVERRIDE="$state" "$DRAIN" > "$dir/recovery-drain.out" || fail "malformed-marker recovery drain failed"
   ack_wakes "$state" || fail "malformed-marker handling acknowledgement failed"
   start_rearm_arm "$home" "$state" "$fakebin" "$dir/stable-successor.out"
   is_live_non_zombie "$ARM_PID" || fail "malformed marker caused a persistent recovery loop"
@@ -769,7 +756,7 @@ test_recovery_consumption_serializes_queue_publication() {
   state="$dir/state"
   fakebin="$dir/fakebin"
   mkdir -p "$home/data"
-  printf 'acked:handling:fixture\n' > "$state/.watcher-down"
+  fm_test_recovery_set "$state" 'acked:handling:fixture'
 
   start_rearm_arm "$home" "$state" "$fakebin" "$dir/arm.out"
   is_live_non_zombie "$ARM_PID" || fail "acknowledged recovery fixture did not remain live"
@@ -779,7 +766,7 @@ test_recovery_consumption_serializes_queue_publication() {
     || fail "watcher missed publication after an acknowledged recovery handoff"
   grep -F 'check: rearm-resurface' "$dir/arm.out" >/dev/null \
     || fail "publisher did not restore recovery evidence"
-  grep "$(printf '\tcheck\tstartup-network\t')" "$state/.wake-queue" >/dev/null \
+  fm_test_wake_lines "$state" | grep -q "$(printf '\tcheck\tstartup-network\t')" \
     || fail "publisher did not durably append its wake"
   FM_HOME="$home" FM_STATE_OVERRIDE="$state" "$DRAIN" > "$dir/drain.out" \
     || fail "publisher recovery drain failed"
@@ -831,10 +818,11 @@ test_markerless_legacy_queue_is_recovered_on_arm() {
   wait_for_exit "$ARM_PID" "$REARM_EXIT_POLLS" || fail "markerless legacy queue was stranded at re-arm"
   grep -F 'check: rearm-resurface' "$dir/arm.out" >/dev/null \
     || fail "markerless legacy queue did not trigger recovery"
-  case "$(cat "$state/.watcher-down" 2>/dev/null || true)" in
+  case "$(fm_test_recovery_get "$state")" in
     pending:downtime:*|announced:downtime:*) ;;
     *) fail "markerless legacy queue was not adopted into downtime recovery" ;;
   esac
+  [ ! -e "$state/.wake-queue" ] || fail "legacy .wake-queue was not migrated into sqlite"
   FM_HOME="$home" FM_STATE_OVERRIDE="$state" "$DRAIN" > "$dir/drain.out" \
     || fail "adopted legacy queue could not be drained"
   grep -F "$row" "$dir/drain.out" >/dev/null \
@@ -881,13 +869,13 @@ SH
     FM_PROCEVENT_LAUNCH_CONFIRM_SECONDS=1 \
     "$ROOT/bin/fm-procevent.sh" reconcile >/dev/null \
     || fail "could not start the Lavish fixture source"
-  printf 'pending:downtime:idle-lavish.1.fixture\n' > "$state/.watcher-down"
+  fm_test_recovery_set "$state" 'pending:downtime:idle-lavish.1.fixture'
 
   FM_ROOT_OVERRIDE="$ROOT" start_rearm_arm "$home" "$state" "$fakebin" "$first_out"
   wait_for_exit "$ARM_PID" 80 || fail "the first recovery arm did not surface"
   grep -F 'check: rearm-resurface' "$first_out" >/dev/null \
     || fail "the pending recovery generation did not get its first announcement"
-  [ ! -s "$state/.wake-queue" ] \
+  [ "$(fm_test_wake_count "$state")" -eq 0 ] \
     || fail "the idle Lavish source produced a wake before any result"
 
   FM_ROOT_OVERRIDE="$ROOT" start_rearm_arm "$home" "$state" "$fakebin" "$idle_out"
@@ -912,7 +900,7 @@ SH
   : > "$trigger"
   wait_for_exit "$ARM_PID" 120 \
     || fail "the live Lavish result did not wake the supervising arm"
-  grep "$(printf '\tcheck\tprocevent:idle-lavish:1\t')" "$state/.wake-queue" >/dev/null \
+  fm_test_wake_lines "$state" | grep -q "$(printf '\tcheck\tprocevent:idle-lavish:1\t')" \
     || fail "the live Lavish result was not durable before its wake"
   pass "watch-arm: an idle Lavish source stays quiet and its real result wakes promptly"
 }
@@ -926,13 +914,13 @@ test_append_wakes_live_announced_watcher() {
   first_out="$dir/first-arm.out"
   idle_out="$dir/idle-arm.out"
   mkdir -p "$home/data"
-  printf 'pending:downtime:append-after-empty.fixture\n' > "$state/.watcher-down"
+  fm_test_recovery_set "$state" 'pending:downtime:append-after-empty.fixture'
 
   start_rearm_arm "$home" "$state" "$fakebin" "$first_out"
   wait_for_exit "$ARM_PID" 80 || fail "the initial empty recovery did not surface"
   grep -F 'check: rearm-resurface' "$first_out" >/dev/null \
     || fail "the initial empty recovery was not announced"
-  [ ! -s "$state/.wake-queue" ] \
+  [ "$(fm_test_wake_count "$state")" -eq 0 ] \
     || fail "the empty recovery unexpectedly queued durable work"
 
   start_rearm_arm "$home" "$state" "$fakebin" "$idle_out"
@@ -944,7 +932,7 @@ test_append_wakes_live_announced_watcher() {
     || fail "the live watcher stranded work appended after an empty recovery"
   grep -F 'check: rearm-resurface' "$idle_out" >/dev/null \
     || fail "the appended wake did not reopen recovery: $(cat "$idle_out")"
-  grep "$(printf '\tcheck\tinbox:fixture\t')" "$state/.wake-queue" >/dev/null \
+  fm_test_wake_lines "$state" | grep -q "$(printf '\tcheck\tinbox:fixture\t')" \
     || fail "the appended wake was not durable when recovery surfaced"
   pass "watch-arm: appending work reopens an announced empty recovery"
 }
@@ -963,7 +951,7 @@ test_handling_window_close_keeps_the_acknowledgement_valid() {
   is_live_non_zombie "$ARM_PID" || fail "handling-window fixture watcher did not stay live"
   printf 'done: wake handled while a watcher cycle closes\n' > "$state/handled.status"
   wait_for_exit "$ARM_PID" "$REARM_EXIT_POLLS" || fail "fixture watcher did not deliver its wake"
-  grep "$(printf '\tsignal\thandled.status\t')" "$state/.wake-queue" >/dev/null \
+  fm_test_wake_lines "$state" | grep -q "$(printf '\tsignal\thandled.status\t')" \
     || fail "delivered wake was not durable before handling"
 
   # Force the announced path with a real recovery cycle rather than letting
@@ -973,7 +961,7 @@ test_handling_window_close_keeps_the_acknowledgement_valid() {
   recovery_arm=$ARM_PID
   grep -F 'check: rearm-resurface' "$dir/recovery-arm.out" >/dev/null \
     || fail "fixture recovery did not surface its recovery reason"
-  case "$(cat "$state/.watcher-down" 2>/dev/null || true)" in
+  case "$(fm_test_recovery_get "$state")" in
     announced:downtime:*) ;;
     *) fail "fixture recovery did not establish an announced episode" ;;
   esac
@@ -985,28 +973,28 @@ test_handling_window_close_keeps_the_acknowledgement_valid() {
   sequence=${pair%%$'\t'*}
   generation=${pair##*$'\t'}
 
-  [ "$(cat "$state/.watcher-down" 2>/dev/null || true)" = "announced:handling:$generation" ] \
+  [ "$(fm_test_recovery_get "$state")" = "announced:handling:$generation" ] \
     || fail "handling drain did not preserve the announced episode"
 
   # An ordinary restart treats announced handling as interrupted and opens a
   # new generation. This cycle is its handling successor, as in the adapters.
   start_rearm_arm "$home" "$state" "$fakebin" "$dir/handling-window-arm.out" "$recovery_arm"
   is_live_non_zombie "$ARM_PID" || fail "handling-window watcher did not stay live"
-  [ "$(cat "$state/.watcher-down" 2>/dev/null || true)" = "announced:handling:$generation" ] \
+  [ "$(fm_test_recovery_get "$state")" = "announced:handling:$generation" ] \
     || fail "handling successor replaced the episode before publication"
   printf 'done: wake published during handling\n' > "$state/during-handling.status"
   wait_for_exit "$ARM_PID" "$REARM_EXIT_POLLS" || fail "handling-window watcher did not deliver its wake"
-  grep "$(printf '\tsignal\tduring-handling.status\t')" "$state/.wake-queue" >/dev/null \
+  fm_test_wake_lines "$state" | grep -q "$(printf '\tsignal\tduring-handling.status\t')" \
     || fail "handling-window watcher did not durably append its wake"
 
-  [ "$(cat "$state/.watcher-down" 2>/dev/null || true)" = "pending:downtime:$generation" ] \
+  [ "$(fm_test_recovery_get "$state")" = "pending:downtime:$generation" ] \
     || fail "repeated publications during handling replaced the outstanding recovery generation"
   FM_STATE_OVERRIDE="$state" "$DRAIN" --ack-through "$sequence" \
     --recovery-generation "$generation" 2> "$dir/ack.err" \
     || fail "the printed acknowledgement was rejected after repeated publications: $(cat "$dir/ack.err")"
-  ! grep "$(printf '\tsignal\thandled.status\t')" "$state/.wake-queue" >/dev/null \
+  ! fm_test_wake_lines "$state" | grep -q "$(printf '\tsignal\thandled.status\t')" \
     || fail "the acknowledged wake was not consumed"
-  grep "$(printf '\tsignal\tduring-handling.status\t')" "$state/.wake-queue" >/dev/null \
+  fm_test_wake_lines "$state" | grep -q "$(printf '\tsignal\tduring-handling.status\t')" \
     || fail "the newer handling-window wake was over-consumed"
 
   FM_HOME="$home" FM_STATE_OVERRIDE="$state" "$DRAIN" > "$dir/remaining-drain.out" \
@@ -1016,8 +1004,8 @@ test_handling_window_close_keeps_the_acknowledgement_valid() {
   FM_STATE_OVERRIDE="$state" "$DRAIN" --ack-through "${pair%%$'\t'*}" \
     --recovery-generation "${pair##*$'\t'}" \
     || fail "remaining handling-window wake could not be acknowledged"
-  [ ! -s "$state/.wake-queue" ] || fail "remaining wake was not consumed"
-  case "$(cat "$state/.watcher-down" 2>/dev/null || true)" in
+  [ "$(fm_test_wake_count "$state")" -eq 0 ] || fail "remaining wake was not consumed"
+  case "$(fm_test_recovery_get "$state")" in
     acked:*) ;;
     *) fail "the handled recovery episode was not retired" ;;
   esac
@@ -1064,7 +1052,8 @@ test_moved_generation_acknowledgement_is_self_healing() {
   is_live_non_zombie "$ARM_PID" || fail "second fixture watcher did not stay live"
   printf 'done: second wake in a newer recovery episode\n' > "$state/second.status"
   wait_for_exit "$ARM_PID" "$REARM_EXIT_POLLS" || fail "second fixture watcher did not deliver its wake"
-  second_generation=$(sed -n 's/^pending:downtime:\(.*\)$/\1/p' "$state/.watcher-down")
+  second_generation=$(fm_test_recovery_get "$state")
+  case "$second_generation" in pending:downtime:*) second_generation=${second_generation##*:} ;; *) second_generation='' ;; esac
   [ -n "$second_generation" ] || fail "a wake after acknowledgement did not open a recovery episode"
   [ "$second_generation" != "$first_generation" ] \
     || fail "an acknowledged episode kept its generation instead of opening a new one"
@@ -1078,9 +1067,9 @@ test_moved_generation_acknowledgement_is_self_healing() {
     || ! grep -F 're-run' "$dir/stale-ack.err" >/dev/null; then
     fail "a moved recovery generation did not name its own remedy: $(cat "$dir/stale-ack.err")"
   fi
-  grep "$(printf '\tsignal\tsecond.status\t')" "$state/.wake-queue" >/dev/null \
+  fm_test_wake_lines "$state" | grep -q "$(printf '\tsignal\tsecond.status\t')" \
     || fail "a stale acknowledgement consumed a wake above its sequence"
-  [ "$(cat "$state/.watcher-down" 2>/dev/null || true)" = "pending:downtime:$second_generation" ] \
+  [ "$(fm_test_recovery_get "$state")" = "pending:downtime:$second_generation" ] \
     || fail "a stale acknowledgement retired the newer recovery episode"
 
   # The sequence alone owns consumption, so the handled rows go even while the
@@ -1088,9 +1077,9 @@ test_moved_generation_acknowledgement_is_self_healing() {
   FM_STATE_OVERRIDE="$state" "$DRAIN" --ack-through 999 \
     --recovery-generation "$first_generation" 2> "$dir/stale-consume.err" \
     || fail "a stale acknowledgement refused to consume the rows it was given"
-  [ ! -s "$state/.wake-queue" ] \
+  [ "$(fm_test_wake_count "$state")" -eq 0 ] \
     || fail "a stale acknowledgement left its handled rows on the durable queue"
-  [ "$(cat "$state/.watcher-down" 2>/dev/null || true)" = "pending:downtime:$second_generation" ] \
+  [ "$(fm_test_recovery_get "$state")" = "pending:downtime:$second_generation" ] \
     || fail "row consumption under a stale generation retired the pending episode"
 
   # Following the printed remedy closes the episode, so the loop is self-healing.
@@ -1101,7 +1090,7 @@ test_moved_generation_acknowledgement_is_self_healing() {
   FM_STATE_OVERRIDE="$state" "$DRAIN" --ack-through "${pair%%$'\t'*}" \
     --recovery-generation "${pair##*$'\t'}" \
     || fail "the newer recovery episode could not be acknowledged"
-  case "$(cat "$state/.watcher-down" 2>/dev/null || true)" in
+  case "$(fm_test_recovery_get "$state")" in
     acked:*) ;;
     *) fail "following the printed remedy did not retire the newer recovery episode" ;;
   esac
@@ -1124,9 +1113,9 @@ test_stop_ends_the_home_watcher_and_publishes_downtime() {
   assert_contains "$out" "watcher: stopped pid=$SEED_PID" "--stop must name the watcher it stopped"
   wait_for_exit "$SEED_PID" 50 >/dev/null 2>&1 || true
   kill -0 "$SEED_PID" 2>/dev/null && fail "--stop left the home watcher running"
-  case "$(cat "$state/.watcher-down" 2>/dev/null)" in
+  case "$(fm_test_recovery_get "$state")" in
     pending:downtime:*|announced:downtime:*) ;;
-    *) fail "--stop did not leave downtime published: $(cat "$state/.watcher-down" 2>/dev/null)" ;;
+    *) fail "--stop did not leave downtime published: $(fm_test_recovery_get "$state")" ;;
   esac
   out=$(PATH="$fakebin:$PATH" FM_HOME="$home" FM_STATE_OVERRIDE="$state" "$WATCH_ARM" --stop 2>&1); status=$?
   expect_code 0 "$status" "--stop with no watcher must succeed"
@@ -1180,7 +1169,7 @@ test_take_over_owns_a_fresh_cycle_and_keeps_queued_work_surfacing() {
   SEED_PID=$(cat "$state/.watch.lock/pid")
   append_wake "$state" signal take-over "signal: fixture handled by main"
   ack_wakes "$state" >/dev/null || fail "fixture: main could not acknowledge the handled wake"
-  case "$(cat "$state/.watcher-down" 2>/dev/null)" in acked:*) ;; *) fail "fixture: the episode was not acknowledged" ;; esac
+  case "$(fm_test_recovery_get "$state")" in acked:*) ;; *) fail "fixture: the episode was not acknowledged" ;; esac
   PATH="$fakebin:$PATH" FM_HOME="$dir" FM_STATE_OVERRIDE="$state" \
     FM_POLL=1 FM_SIGNAL_GRACE=0 FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 \
     "$WATCH_ARM" --take-over "$owner" > "$armout" &
@@ -1192,9 +1181,9 @@ test_take_over_owns_a_fresh_cycle_and_keeps_queued_work_surfacing() {
   [ "$(cat "$state/.watch.lock/pid" 2>/dev/null)" != "$SEED_PID" ] || fail "--take-over did not take the lock"
   sleep 3
   is_live_non_zombie "$ARM_PID" || fail "the taken-over cycle closed with no new work: $(cat "$armout")"
-  case "$(cat "$state/.watcher-down" 2>/dev/null)" in
+  case "$(fm_test_recovery_get "$state")" in
     acked:*) ;;
-    *) fail "the takeover opened a downtime episode: $(cat "$state/.watcher-down" 2>/dev/null)" ;;
+    *) fail "the takeover opened a downtime episode: $(fm_test_recovery_get "$state")" ;;
   esac
   grep -q 'reason=taken-over	.*successor=started:' "$state/.watch-cycle-exits.log" \
     || fail "the lifecycle ledger does not link the taken-over cycle to the one it started: $(cat "$state/.watch-cycle-exits.log")"
@@ -1223,7 +1212,7 @@ test_take_over_owns_a_fresh_cycle_and_keeps_queued_work_surfacing() {
 # watcher's secondmate tick write so it exits through cleanup before TERM lands.
 # The ledger and recovery wake are public output contracts, not source probes.
 test_take_over_preserves_downtime_from_watcher_self_exit() {
-  local dir home state fakebin owner watcher armout acknowledged real_rm real_touch status i
+  local dir home state fakebin owner watcher armout acknowledged real_touch status i
   dir=$(make_case take-over-self-exit)
   home="$dir/home"
   mkdir -p "$home"
@@ -1231,23 +1220,19 @@ test_take_over_preserves_downtime_from_watcher_self_exit() {
   fakebin="$dir/fakebin"
   armout="$dir/arm.out"
   real_touch=$(command -v touch)
-  printf '#!/usr/bin/env bash\nif [ "$*" = "%s/.secondmate-liveness-tick" ] && [ -e "%s/fail-tick" ]; then exit 1; fi\nexec "%s" "$@"\n' \
-    "$state" "$dir" "$real_touch" > "$fakebin/touch"
-  chmod +x "$fakebin/touch"
+  printf '#!/usr/bin/env bash\ncase " $* " in *" kv-touch "*" secondmate_liveness_tick"*) [ ! -e "%s/fail-tick" ] || exit 1 ;; esac\nexec "%s" "$@"\n' \
+    "$dir" "$FM_TEST_REAL_PYTHON3" > "$fakebin/python3" && chmod +x "$fakebin/python3"
   FM_SECONDMATE_LIVENESS_SECS=1 start_rearm_arm "$home" "$state" "$fakebin" "$dir/owner.out" "$$"
   owner=$ARM_PID
   watcher=$(cat "$state/.watch.lock/pid")
   append_wake "$state" signal take-over "signal: fixture handled by main"
   ack_wakes "$state" >/dev/null || fail "fixture: could not acknowledge wake"
-  acknowledged=$(cat "$state/.watcher-down")
-  real_rm=$(command -v rm)
-  # Only the taking arm gets this shim. Release the real queue lock before
-  # exposing the barrier: the self-exiting watcher needs it for cleanup.
+  acknowledged=$(fm_test_recovery_get "$state")
+  # Pause just after takeover records its handover snapshot; the exiting watcher
+  # only touches recovery publish, never handover-snapshot.
   mkdir -p "$dir/barrier-bin"
-  printf '#!/usr/bin/env bash\n"%s" "$@"\n' "$real_rm" > "$dir/barrier-bin/rm"
-  printf 'if [ "$*" = "-f %s/.wake-queue.lock" ]; then\n' "$state" >> "$dir/barrier-bin/rm"
-  printf '  touch "%s/snapshot-read"\n  for ((i=0; i<700; i++)); do\n    [ -e "%s/release" ] && break\n    sleep 0.05\n  done\nfi\n' "$dir" "$dir" >> "$dir/barrier-bin/rm"
-  chmod +x "$dir/barrier-bin/rm"
+  printf '#!/usr/bin/env bash\nrc=0; "%s" "$@" || rc=$?\ncase " $* " in *" recovery handover-snapshot "*) "%s" "%s/snapshot-read"; for ((i=0; i<700; i++)); do [ -e "%s/release" ] && break; sleep 0.05; done ;; esac\nexit $rc\n' \
+    "$FM_TEST_REAL_PYTHON3" "$real_touch" "$dir" "$dir" > "$dir/barrier-bin/python3" && chmod +x "$dir/barrier-bin/python3"
   PATH="$dir/barrier-bin:$fakebin:$PATH" FM_HOME="$home" FM_STATE_OVERRIDE="$state" \
     FM_POLL=1 FM_SIGNAL_GRACE=0 FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 \
     FM_ARM_CONFIRM_TIMEOUT="$REARM_CONFIRM_SECONDS" \
@@ -1266,10 +1251,10 @@ test_take_over_preserves_downtime_from_watcher_self_exit() {
   ! is_live_non_zombie "$watcher" || fail "old watcher did not self-exit"
   grep -q "arm_pid=$owner	watcher_pid=$watcher.*exit_code=1	signal=none" "$state/.watch-cycle-exits.log" \
     || fail "owner did not record its watcher's non-signal failure"
-  [ ! -s "$state/.wake-queue" ] || fail "self-exit unexpectedly queued a wake"
+  [ "$(fm_test_wake_count "$state")" -eq 0 ] || fail "self-exit unexpectedly queued a wake"
   ! grep -q "^$watcher	" "$state/.watch-deliveries.log" 2>/dev/null \
     || fail "self-exit unexpectedly delivered a wake"
-  case "$(cat "$state/.watcher-down")" in pending:downtime:*) ;; *) fail "self-exit did not publish downtime" ;; esac
+  case "$(fm_test_recovery_get "$state")" in pending:downtime:*) ;; *) fail "self-exit did not publish downtime" ;; esac
   rm -f "$dir/fail-tick"
   touch "$dir/release"
   i=0
@@ -1279,7 +1264,7 @@ test_take_over_preserves_downtime_from_watcher_self_exit() {
     sleep 0.05
     i=$((i + 1))
   done
-  [ "$(cat "$state/.watcher-down")" != "$acknowledged" ] || fail "takeover restored the old acknowledgement"
+  [ "$(fm_test_recovery_get "$state")" != "$acknowledged" ] || fail "takeover restored the old acknowledgement"
   wait_for_exit "$ARM_PID" "$REARM_EXIT_POLLS"
   status=$?
   expect_code 0 "$status" "fresh takeover must surface recovery cleanly"
@@ -1307,8 +1292,9 @@ test_downtime_marker_does_not_follow_symlink() {
 
   [ "$(cat "$sentinel")" = "must remain intact" ] \
     || fail "downtime marker publication followed and truncated a symlink"
-  [ -f "$state/.watcher-down" ] && [ ! -L "$state/.watcher-down" ] \
-    || fail "downtime marker was not safely published as a regular file"
+  case "$(fm_test_recovery_get "$state")" in pending:downtime:*) ;; *) fail "downtime marker was not safely published" ;; esac
+  [ -f "$state/supervision.sqlite" ] && [ ! -L "$state/supervision.sqlite" ] \
+    || fail "supervision store was not safely stored as a regular file"
   pass "watch-arm: downtime marker publication does not follow symlinks"
 }
 
@@ -1434,31 +1420,31 @@ wait_for_pid_gone() {  # <pid> <polls>
 # pass, including its closing liveness beat, runs against the missing directory.
 # A deletion that only ever lands in the terminal sleep would not prove that.
 test_watcher_exits_when_its_state_directory_is_removed() {
-  local dir home state fakebin armout teardown real_touch
+  local dir home state fakebin armout teardown
   dir=$(make_case state-dir-removed)
   home="$dir/home"
   state="$dir/state"
   fakebin="$dir/fakebin"
   armout="$dir/arm.out"
   teardown="$dir/teardown"
-  real_touch=$(command -v touch)
   mkdir -p "$home/data"
-  cat > "$fakebin/touch" <<SH
+  cat > "$fakebin/python3" <<SH
 #!/usr/bin/env bash
-case "\${!#}" in
-  */.last-heartbeat)
+case " \$* " in
+  *" kv-touch "*" last_heartbeat"*)
     if [ -e "$teardown" ]; then
       rm -rf "$state" "$teardown"
+      exit 1
     fi
     ;;
 esac
-exec "$real_touch" "\$@"
+exec "$FM_TEST_REAL_PYTHON3" "\$@"
 SH
-  chmod +x "$fakebin/touch"
+  chmod +x "$fakebin/python3"
   start_owned_watcher "$home" "$state" "$fakebin" "$armout"
 
   : > "$teardown"
-  rm -f "$state/.last-heartbeat"
+  [ ! -d "$state" ] || fm_test_kv_del "$state" last_heartbeat >/dev/null 2>&1 || true
   wait_for_pid_gone "$WATCH_PID" 400 \
     || { kill -TERM "$WATCH_PID" 2>/dev/null; fail "watcher pid $WATCH_PID outlived its deleted state directory"; }
   wait_for_exit "$ARM_PID" 100 >/dev/null 2>&1 || true
@@ -1532,16 +1518,16 @@ test_handling_delivered_accepts_already_acked_generation() {
   FM_STATE_OVERRIDE="$state" bash -c '. "$1"; fm_recovery_marker_publish "$2" downtime' \
     _ "$ROOT/bin/fm-wake-lib.sh" "$state/.watcher-down" \
     || fail "could not publish the fixture downtime episode"
-  generation=$(recovery_marker_generation "$state/.watcher-down")
+  generation=$(fm_test_recovery_get "$state"); generation=${generation##*:}
   [ -n "$generation" ] || fail "published episode left no recovery generation"
   FM_HOME="$home" FM_STATE_OVERRIDE="$state" "$WATCH_ARM" --handling-delivered "$generation" \
     --watcher-pid "$pid" || fail "confirmed prompt delivery did not begin handling"
   FM_STATE_OVERRIDE="$state" bash -c '. "$1"; fm_recovery_marker_ack "$2" "$3"' \
     _ "$ROOT/bin/fm-wake-lib.sh" "$state/.watcher-down" "$generation" \
     || fail "could not acknowledge the fixture handling episode"
-  case "$(cat "$state/.watcher-down")" in
+  case "$(fm_test_recovery_get "$state")" in
     acked:handling:"$generation") ;;
-    *) fail "acknowledged episode did not retire: $(cat "$state/.watcher-down")" ;;
+    *) fail "acknowledged episode did not retire: $(fm_test_recovery_get "$state")" ;;
   esac
   FM_HOME="$home" FM_STATE_OVERRIDE="$state" "$WATCH_ARM" --handling-delivered "$generation" \
     --watcher-pid "$pid"
@@ -1587,10 +1573,10 @@ test_handling_delivered_rejects_a_superseded_generation() {
   FM_STATE_OVERRIDE="$state" bash -c '. "$1"; fm_recovery_marker_publish "$2" downtime && fm_recovery_marker_arm_check "$2"' \
     _ "$ROOT/bin/fm-wake-lib.sh" "$state/.watcher-down" \
     || fail "could not announce the fixture downtime episode"
-  first=$(recovery_marker_generation "$state/.watcher-down")
-  case "$(cat "$state/.watcher-down")" in
+  first=$(fm_test_recovery_get "$state"); first=${first##*:}
+  case "$(fm_test_recovery_get "$state")" in
     announced:downtime:"$first") ;;
-    *) fail "announced episode has the wrong shape: $(cat "$state/.watcher-down")" ;;
+    *) fail "announced episode has the wrong shape: $(fm_test_recovery_get "$state")" ;;
   esac
   # Reopening mints a fresh generation only when unrecovered work is queued:
   # an announced episode with an empty queue must survive untouched, so queue
@@ -1601,26 +1587,26 @@ test_handling_delivered_rejects_a_superseded_generation() {
   FM_STATE_OVERRIDE="$state" bash -c '. "$1"; fm_recovery_marker_arm_check "$2"' \
     _ "$ROOT/bin/fm-wake-lib.sh" "$state/.watcher-down" \
     || fail "could not re-announce the queued fixture episode"
-  first=$(recovery_marker_generation "$state/.watcher-down")
-  case "$(cat "$state/.watcher-down")" in
+  first=$(fm_test_recovery_get "$state"); first=${first##*:}
+  case "$(fm_test_recovery_get "$state")" in
     announced:downtime:"$first") ;;
-    *) fail "queued episode has the wrong shape: $(cat "$state/.watcher-down")" ;;
+    *) fail "queued episode has the wrong shape: $(fm_test_recovery_get "$state")" ;;
   esac
   FM_STATE_OVERRIDE="$state" bash -c '. "$1"; fm_recovery_marker_reopen_announced "$2"' \
     _ "$ROOT/bin/fm-wake-lib.sh" "$state/.watcher-down" \
     || fail "a manual arm start could not reopen the announced episode"
-  second=$(recovery_marker_generation "$state/.watcher-down")
+  second=$(fm_test_recovery_get "$state"); second=${second##*:}
   [ -n "$second" ] && [ "$second" != "$first" ] \
-    || fail "a non-successor arm start did not mint a fresh generation: $(cat "$state/.watcher-down")"
+    || fail "a non-successor arm start did not mint a fresh generation: $(fm_test_recovery_get "$state")"
   FM_HOME="$home" FM_STATE_OVERRIDE="$state" "$WATCH_ARM" --handling-delivered "$first" \
     --watcher-pid "$pid" 2>/dev/null
   expect_code 3 "$?" "a confirmation for the churned generation must report a mismatch"
   FM_STATE_OVERRIDE="$state" bash -c '. "$1"; fm_recovery_marker_arm_check "$2"' \
     _ "$ROOT/bin/fm-wake-lib.sh" "$state/.watcher-down" \
     || fail "the arm check after the reopen could not run"
-  status=$(recovery_marker_generation "$state/.watcher-down")
+  status=$(fm_test_recovery_get "$state"); status=${status##*:}
   [ "$status" = "$second" ] \
-    || fail "an arm check without a reopen minted another generation: $(cat "$state/.watcher-down")"
+    || fail "an arm check without a reopen minted another generation: $(fm_test_recovery_get "$state")"
   kill -KILL "$pid" 2>/dev/null || true
   wait "$pid" 2>/dev/null || true
   pass "watch-arm: a churned generation's handling confirmation reports a mismatch and an arm check keeps it"

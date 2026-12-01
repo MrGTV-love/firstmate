@@ -325,7 +325,7 @@ In its `--claude` mode it cooperates with the auto-arm.
 
 ## Recovery episode acknowledgement
 
-A recovery episode is one generation of the `state/.watcher-down` marker.
+A recovery episode is one generation of `recovery_episode` in `state/supervision.sqlite`.
 It is retired only by the generation-bound acknowledgement the drain prints as `WAKE_ACK_REQUIRED`.
 The away return brief treats a still-open handling episode as a wake in progress, not watcher downtime; an open downtime episode remains a gap.
 
@@ -374,7 +374,7 @@ An acknowledged episode does not freeze the generation, because the next downtim
 While an auto-arm claim is open ([claim predicate](turnend-guard.md#auto-arm-generation-claim)), the Claude Stop hook is the only deliverer of queued wakes between turns.
 A supervision-host close commits against a valid unacknowledged downtime episode.
 It also commits against a handling episode whenever no healthy watcher runs, independently of queued rows or a presentation hold.
-With a healthy watcher, it commits only while main owns a queued row that no presentation hold covers (`fm_wake_main_unpresented` in `bin/fm-wake-lib.sh`): a queued row that no live branch grant reserves, unless `state/.main-eligible-rows`, main's presented-row claim, names it while `state/.main-eligible-rows.held` exists.
+With a healthy watcher, it commits only while main owns a queued row that no presentation hold covers (`fm_wake_main_unpresented` in `bin/fm-wake-lib.sh`): a queued row that no live branch grant reserves in `state/supervision.sqlite`, unless main's presented-row claims in `actor_claims` name it while main's `held` state is active in `actor_state`.
 Two invariants keep that refusal from dropping a wake.
 Delivery: the hold lasts only for the main turn that presented the rows, and a row counts as delivered only once main acknowledges it with `--ack-through`.
 Liveness: a supervision-host close that leaves no live successor is never refused in silence, because a handling-episode close is refused only while a healthy watcher runs (`fm_watcher_healthy`); the host does not change the marker for such a close ([supervision host](supervision-host.md#failure-direction)).
@@ -418,10 +418,10 @@ The Pi branch extension injects its branch actor into its own bash tool calls.
 
 Every presented row is claimed to exactly one actor under the durable queue lock.
 
-- Main records its presented set in `state/.main-eligible-rows`.
-  The claim outlives the presenting turn until acknowledgement; `state/.main-eligible-rows.held` says only whether the presenting turn still holds it ([who presents queued wakes](#who-presents-queued-wakes-between-turns)).
-- A branch grant is published through `bin/fm-wake-grant.sh` under that same lock in `state/.branch-eligible-rows`.
-  The grant is bound to the live branch process and extension generation recorded in `state/.branch-eligible-owner`.
+- Main records its presented set in `actor_claims` inside `state/supervision.sqlite`.
+  The claim outlives the presenting turn until acknowledgement; main's `held` row in `actor_state` says only whether the presenting turn still holds it ([who presents queued wakes](#who-presents-queued-wakes-between-turns)).
+- A branch grant is published through `bin/fm-wake-grant.sh` in that same SQLite store (`actor_claims` and `actor_state` for `branch`).
+  The grant is bound to the live branch process and extension generation recorded in `actor_state`.
   Publication is refused if main already claimed any requested row.
 - A main drain validates that owner evidence under the queue lock and reclaims the grant when its process is gone or its identity no longer matches.
 - A main drain claims every currently unclaimed row and excludes an active branch grant from both presentation and acknowledgement.
@@ -589,7 +589,7 @@ Cleanup allows the bounded child's one-second TERM grace before retiring its con
 Recovery output and exit status remain available for the existing durable wake and completion cooldown.
 The bounded reboot-recovery tick runs after ordinary due supervision, including SessionEnd recovery, queued process events, task checks, signals, pane/inbox checks, and heartbeat handling, and before the terminal wait.
 The bounded scan suppresses an unchanged unmanaged-launch notice itself, and a new notice cannot preempt that work on a delayed foreground rearm; quiet cycles still publish it and retain the completion cooldown.
-The EXIT cleanup bounds its wait for `state/.watcher-down.lock` while persisting recovery state with `FM_WATCHER_CLEANUP_LOCK_BOUND` (default 2 seconds).
+The EXIT cleanup bounds its wait on the supervision store while persisting recovery state with `FM_WATCHER_CLEANUP_LOCK_BOUND` (default 2 seconds).
 Only positive decimal integers are accepted, including leading-zero forms such as `08`; empty, non-numeric, and zero values (including `00`) fall back to 2 seconds.
 A live foreign holder therefore cannot strand a TERM'd watcher in this marker-lock wait: on timeout the recovery transition fails without releasing the singleton, leaving dead-pid stale evidence for the next arm to republish and clear.
 

@@ -610,6 +610,10 @@ fm_afk_launch_restore_backup() {  # <backup> <had-afk>
   if [ "$had_afk" -eq 1 ]; then
     cp "$backup/.afk" "$FM_AFK_LAUNCH_STATE/.afk" || result=1
   fi
+  if [ -e "$backup/away-artifacts.json" ]; then
+    _fm_wake_store timers away --state "$FM_AFK_LAUNCH_STATE" restore-artifacts \
+      --json "$(cat "$backup/away-artifacts.json")" >/dev/null || result=1
+  fi
   for artifact in .subsuper-escalations .subsuper-escalations.since .subsuper-inject-wedged .subsuper-unknown-acked; do
     if [ -e "$backup/$artifact" ]; then
       cp -p "$backup/$artifact" "$FM_AFK_LAUNCH_STATE/$artifact" || result=1
@@ -735,6 +739,10 @@ fm_afk_launch_start() {
     had_afk=1
     cp "$FM_AFK_LAUNCH_STATE/.afk" "$backup/.afk" || { rm -rf "$backup"; return 1; }
   fi
+  if [ -e "$FM_AFK_LAUNCH_STATE/supervision.sqlite" ]; then
+    _fm_wake_store timers away --readonly --state "$FM_AFK_LAUNCH_STATE" snapshot-artifacts \
+      > "$backup/away-artifacts.json" || { rm -rf "$backup"; return 1; }
+  fi
   for artifact in .subsuper-escalations .subsuper-escalations.since .subsuper-inject-wedged .subsuper-unknown-acked; do
     if [ -e "$FM_AFK_LAUNCH_STATE/$artifact" ]; then
       cp -p "$FM_AFK_LAUNCH_STATE/$artifact" "$backup/$artifact" || { rm -rf "$backup"; return 1; }
@@ -791,6 +799,10 @@ fm_afk_launch_start_native() {
   if [ -f "$FM_AFK_LAUNCH_STATE/.afk" ]; then
     had_afk=1
     cp "$FM_AFK_LAUNCH_STATE/.afk" "$backup/.afk" || { rm -rf "$backup"; return 1; }
+  fi
+  if [ -e "$FM_AFK_LAUNCH_STATE/supervision.sqlite" ]; then
+    _fm_wake_store timers away --readonly --state "$FM_AFK_LAUNCH_STATE" snapshot-artifacts \
+      > "$backup/away-artifacts.json" || { rm -rf "$backup"; return 1; }
   fi
   for artifact in .subsuper-escalations .subsuper-escalations.since .subsuper-inject-wedged .subsuper-unknown-acked; do
     if [ -e "$FM_AFK_LAUNCH_STATE/$artifact" ]; then

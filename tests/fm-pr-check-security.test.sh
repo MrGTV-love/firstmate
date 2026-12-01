@@ -967,7 +967,7 @@ test_valid_recording_and_merge_derivation() {
   # A merge this home performed leaves its own durable outcome, so the poll's
   # confirmation is no longer the first the captain hears of it. Acknowledge that
   # record before the watcher cycle below, which is what still retires the poll.
-  assert_grep 'https://github.com/my-org/repo_name.with-dots/pull/37' "$dir/home/state/.wake-queue" \
+  assert_contains "$(fm_test_wake_lines "$dir/home/state")" 'https://github.com/my-org/repo_name.with-dots/pull/37' \
     "a merge this home performed left no durable outcome"
   ack_watcher_cycle "$dir/home/state" || fail "merge outcome acknowledgement failed"
   # With the merge already reported, the poll's own detection is a duplicate the
@@ -979,7 +979,7 @@ test_valid_recording_and_merge_derivation() {
   set -e
   [ "$rc" -eq 0 ] || fail "guarded merge poll retirement failed: $(cat "$dir/merged-watch.err")"
   assert_poll_absent "$dir/home/state" task-a
-  assert_no_grep "merged-task-a" "$dir/home/state/.wake-queue" \
+  assert_not_contains "$(fm_test_wake_lines "$dir/home/state")" "merged-task-a" \
     "the drained self-merge outcome was republished by its poll"
   grep -qxF 'pr=https://github.com/my-org/repo_name.with-dots/pull/37' "$dir/home/state/task-a.meta" \
     || fail "guarded merge retirement removed pr metadata"
@@ -1113,7 +1113,7 @@ test_rejected_metacharacter_bytes_are_inert() {
     rc=$?
     set -e
     [ "$rc" -eq 0 ] || fail "bounded watcher did not complete through the authenticated poll"
-    rm -f "$dir/home/state/.last-check"
+    fm_test_kv_del "$dir/home/state" last_check
   done
 
   FM_TEST_GH_STATE=OPEN run_check_entry "$dir" task-a https://github.com/o/r/pull/1 >/dev/null 2>/dev/null \
@@ -1189,7 +1189,7 @@ test_static_poll_contract() {
   fm_pr_poll_prepare "$dir/home/state" task-a github https://github.com/o/r/pull/1 github.com o/r 1 "$POLL" \
     || fail "could not prepare authenticated watcher poll"
   fm_pr_poll_publish_prepared || fail "could not publish authenticated watcher poll"
-  rm -f "$dir/home/state/.last-check"
+  fm_test_kv_del "$dir/home/state" last_check
   set +e
   FM_TEST_GH_STATE=MERGED run_watcher_bounded "$dir/home" "$dir/fakebin" > "$dir/watch.out" 2> "$dir/watch.err"
   rc=$?
@@ -1211,7 +1211,7 @@ test_watcher_merged_poll_arms_the_pool_copy_prune() {
   fm_pr_poll_prepare "$dir/home/state" task-a github https://github.com/o/r/pull/1 github.com o/r 1 "$POLL" \
     || fail "could not prepare authenticated watcher poll"
   fm_pr_poll_publish_prepared || fail "could not publish authenticated watcher poll"
-  rm -f "$dir/home/state/.last-check"
+  fm_test_kv_del "$dir/home/state" last_check
   set +e
   FM_MERGE_PRUNE=1 FM_MERGE_PRUNE_INTERVAL=0 FM_TEST_GH_STATE=MERGED \
     run_watcher_bounded "$dir/home" "$dir/fakebin" > "$dir/watch.out" 2> "$dir/watch.err"
@@ -2559,7 +2559,7 @@ test_merged_poll_retires_once() {
   assert_poll_absent "$state" task-a
   [ "$(cat "$state/task-a.meta")" = "$meta_before" ] || fail "merged retirement changed canonical metadata"
 
-  rm -f "$state/.last-check"
+  fm_test_kv_del "$state" last_check
   set +e
   FM_TEST_GH_STATE=MERGED run_watcher_bounded "$dir/home" "$dir/fakebin" > "$dir/watch-2.out" 2> "$dir/watch-2.err"
   rc=$?
@@ -2569,7 +2569,7 @@ test_merged_poll_retires_once() {
   case "$second" in check:*z-stop.check.sh:*stop-cycle) ;; *) fail "second cycle did not reach the control check: $second" ;; esac
   ! grep -F 'task-a.check.sh: merged' "$dir/watch-2.out" >/dev/null \
     || fail "retired merged poll executed a second time"
-  ! grep "$(printf '\tcheck\ttask-a.check.sh\t')" "$state/.wake-queue" >/dev/null 2>&1 \
+  ! fm_test_wake_has "$state" $'\tcheck\ttask-a.check.sh\t' \
     || fail "handled merged notification remained queued after acknowledgement"
   pass "validated merged polls notify once and retire before the next watcher cycle"
 }
@@ -2604,7 +2604,7 @@ test_merged_poll_reregistration_after_notification_is_absorbed() {
   # merged (a fresh check.sh/pr-poll/pr-poll-registration, a distinct
   # retirement identity from the one just retired).
   seed_canonical_poll "$dir" task-a https://github.com/o/r/pull/1
-  rm -f "$state/.last-check"
+  fm_test_kv_del "$state" last_check
 
   set +e
   FM_TEST_GH_STATE=MERGED run_watcher_bounded "$dir/home" "$dir/fakebin" > "$dir/watch-2.out" 2> "$dir/watch-2.err"
@@ -2617,7 +2617,7 @@ test_merged_poll_reregistration_after_notification_is_absorbed() {
   esac
   ! grep -F 'task-a.check.sh: merged' "$dir/watch-2.out" >/dev/null \
     || fail "a repeat identical merged poll opened a main-blocking row: $(cat "$dir/watch-2.out")"
-  ! grep "$(printf '\tcheck\ttask-a.check.sh\t')" "$state/.wake-queue" >/dev/null 2>&1 \
+  ! fm_test_wake_has "$state" $'\tcheck\ttask-a.check.sh\t' \
     || fail "the absorbed duplicate merge notice was queued as a main-blocking row"
   assert_poll_absent "$state" task-a
   pass "a repeat identical merged poll for an already-notified task is absorbed, never queued as a main-blocking row"
@@ -2661,7 +2661,7 @@ test_merged_poll_retries_a_failed_upward_report() {
 
   printf 'schema=fm-secondmate-parent.v1\nroute=remote\n' \
     > "$dir/home/.fm-secondmate-parent"
-  rm -f "$state/.last-check"
+  fm_test_kv_del "$state" last_check
   set +e
   FM_TEST_GH_STATE=MERGED run_watcher_bounded "$dir/home" "$dir/fakebin" \
     > "$dir/watch-2.out" 2> "$dir/watch-2.err"
@@ -2671,7 +2671,7 @@ test_merged_poll_retries_a_failed_upward_report() {
   if [ ! -e "$replies" ]; then
     ack_watcher_cycle "$state" \
       || fail "merged-poll-upward-retry: recovery acknowledgement failed"
-    rm -f "$state/.last-check"
+    fm_test_kv_del "$state" last_check
     set +e
     FM_TEST_GH_STATE=MERGED run_watcher_bounded "$dir/home" "$dir/fakebin" \
       > "$dir/watch-3.out" 2> "$dir/watch-3.err"
@@ -2710,7 +2710,7 @@ test_self_merge_and_poll_publish_one_outcome() {
     || fail "merge-outcome-committed: watcher failed: $(cat "$dir/watch.err")"
   [ "$(sed -E 's/ \[at=[0-9]+\]//' "$replies" | grep -c -F "done [key=merged-task-a]: merged task-a $url")" -eq 1 ] \
     || fail "merge-outcome-committed: self and poll reports produced duplicate merge outcomes"
-  assert_no_grep "check: $state/task-a.check.sh: merged" "$state/.wake-queue" \
+  assert_not_contains "$(fm_test_wake_lines "$state")" "check: $state/task-a.check.sh: merged" \
     "merge-outcome-committed: absorbed poll published a second outcome"
   assert_poll_absent "$state" task-a
 
@@ -2737,15 +2737,15 @@ SH
   set -e
   [ "$rc" -eq 0 ] \
     || fail "merge-outcome-uncommitted: landed merge was reported as failed"
-  assert_grep "$url" "$state/.wake-queue" \
+  assert_contains "$(fm_test_wake_lines "$state")" "$url" \
     "merge-outcome-uncommitted: interrupted publication emitted no outcome"
   [ ! -e "$state/task-a.pr-poll-merge-notified" ] \
     || fail "merge-outcome-uncommitted: failed marker commit was treated as complete"
   ack_watcher_cycle "$state" \
     || fail "merge-outcome-uncommitted: could not drain the first outcome"
-  assert_no_grep "$url" "$state/.wake-queue" \
+  assert_not_contains "$(fm_test_wake_lines "$state")" "$url" \
     "merge-outcome-uncommitted: first outcome remained queued after its drain"
-  rm -f "$dir/fakebin/mv" "$state/.last-check"
+  rm -f "$dir/fakebin/mv"; fm_test_kv_del "$state" last_check
 
   set +e
   FM_TEST_GH_STATE=MERGED run_watcher_bounded "$dir/home" "$dir/fakebin" \
@@ -2758,7 +2758,7 @@ SH
     check:*task-a.check.sh:*merged) ;;
     *) fail "merge-outcome-uncommitted: poll retry did not re-emit the outcome" ;;
   esac
-  assert_grep "$url" "$state/.wake-queue" \
+  assert_contains "$(fm_test_wake_lines "$state")" "$url" \
     "merge-outcome-uncommitted: drained outcome was not durably re-emitted"
   fm_pr_poll_merge_already_notified "$state" task-a github github.com o/r 1 \
     || fail "merge-outcome-uncommitted: successful retry did not commit the marker"
@@ -2795,7 +2795,7 @@ test_merged_poll_reports_upward_from_a_secondmate_home_once() {
   # Re-registered for the same, already-reported merge: the absorbed duplicate
   # must not tell the parent a second time either.
   seed_canonical_poll "$dir" task-a "$url"
-  rm -f "$state/.last-check"
+  fm_test_kv_del "$state" last_check
   set +e
   FM_TEST_GH_STATE=MERGED run_watcher_bounded "$dir/home" "$dir/fakebin" > "$dir/watch-2.out" 2> "$dir/watch-2.err"
   rc=$?
@@ -2827,7 +2827,7 @@ test_different_merged_pr_for_same_task_is_not_absorbed() {
 
   write_poll_meta "$state" task-a https://github.com/o/r/pull/2
   seed_canonical_poll "$dir" task-a https://github.com/o/r/pull/2
-  rm -f "$state/.last-check"
+  fm_test_kv_del "$state" last_check
 
   set +e
   FM_TEST_GH_STATE=MERGED run_watcher_bounded "$dir/home" "$dir/fakebin" > "$dir/watch-2.out" 2> "$dir/watch-2.err"
@@ -2838,8 +2838,7 @@ test_different_merged_pr_for_same_task_is_not_absorbed() {
     check:*task-a.check.sh:*merged) ;;
     *) fail "a different PR merge was absorbed: $(cat "$dir/watch-2.out")" ;;
   esac
-  grep -F "$(printf '\tcheck\tmerged-task-a-https://github.com/o/r/pull/2\t')" \
-    "$state/.wake-queue" >/dev/null 2>&1 \
+  fm_test_wake_has "$state" $'\tcheck\tmerged-task-a-https://github.com/o/r/pull/2\t' \
     || fail "the different PR merge did not create a main-blocking wake row"
   fm_pr_poll_merge_already_notified "$state" task-a github github.com o/r 2 \
     || fail "the marker was not advanced to the different PR identity"
@@ -2896,9 +2895,9 @@ test_persistent_secondmate_retirement_is_poll_only() {
   assert_poll_absent "$state" domain
   [ ! -e "$state/domain.pr-poll-merge-notified" ] \
     || fail "a secondmate's retired poll recorded a merge notification"
-  ! grep -F 'merged-domain-' "$state/.wake-queue" >/dev/null 2>&1 \
+  ! fm_test_wake_has "$state" 'merged-domain-' \
     || fail "a secondmate's merged poll queued a landed-work wake"
-  ! grep -F 'domain.check.sh' "$state/.wake-queue" >/dev/null 2>&1 \
+  ! fm_test_wake_has "$state" 'domain.check.sh' \
     || fail "a secondmate's merged poll queued a check wake"
   [ "$(shasum -a 256 "$state/domain.meta")" = "$meta_before" ] || fail "retirement changed secondmate metadata"
   [ "$(shasum -a 256 "$state/domain.status")" = "$status_before" ] || fail "retirement changed secondmate status"
@@ -2929,8 +2928,7 @@ test_retirement_crash_recovery() {
   set -e
   [ "$rc" -eq 0 ] || fail "post-queue retry watcher failed: $(cat "$dir/watch.err")"
   assert_poll_absent "$state" task-a
-  raw_count=$(grep -cF "$(printf '\tcheck\tmerged-task-a-https://github.com/o/r/pull/3\t')" \
-    "$state/.wake-queue" || true)
+  raw_count=$(fm_test_wake_count_grep "$state" $'\tcheck\tmerged-task-a-https://github.com/o/r/pull/3\t')
   [ "$raw_count" -eq 1 ] || fail "post-queue retry did not publish exactly one new terminal row"
   FM_HOME="$dir/home" FM_ROOT_OVERRIDE="$ROOT" "$ROOT/bin/fm-wake-drain.sh" > "$dir/drain.out" 2>/dev/null
   drain_count=$(grep -cF "$(printf '\tcheck\tmerged-task-a-https://github.com/o/r/pull/3\t')" \
@@ -3029,7 +3027,7 @@ test_retirement_crash_recovery() {
   [ "$rc" -eq 0 ] || fail "template-update recovery watcher failed: $(cat "$dir/restart.err")"
   case "$(cat "$dir/restart.out")" in check:*z-stop.check.sh:*stop-cycle) ;; *) fail "template-update recovery did not reach the control check" ;; esac
   [ ! -s "$dir/gh.log" ] || fail "template-update migration rebuilt and queried the retired poll"
-  ! grep "$(printf '\tcheck\ttask-a.check.sh\t')" "$state/.wake-queue" >/dev/null 2>&1 \
+  ! fm_test_wake_has "$state" $'\tcheck\ttask-a.check.sh\t' \
     || fail "template-update recovery left the handled terminal wake queued"
   assert_poll_absent "$state" task-a
   pass "queue, receipt, and every fixed-path removal crash point recover without loss or repeated execution"
@@ -3045,7 +3043,7 @@ test_external_merge_transition_retires_only_terminal_poll() {
   before=$(poll_artifact_snapshot "$state" task-a)
 
   for label in open-green open-red closed-unmerged forge-error malformed; do
-    rm -f "$state/.last-check"
+    fm_test_kv_del "$state" last_check
     set +e
     case "$label" in
       open-green|open-red)
@@ -3069,7 +3067,7 @@ test_external_merge_transition_retires_only_terminal_poll() {
     ack_watcher_cycle "$state" || fail "$label control wake acknowledgement failed"
   done
 
-  rm -f "$state/z-stop.check.sh" "$state/z-stop.check-trust" "$state/.last-check"
+  rm -f "$state/z-stop.check.sh" "$state/z-stop.check-trust"; fm_test_kv_del "$state" last_check
   set +e
   FM_TEST_GH_STATE=MERGED run_watcher_bounded "$dir/home" "$dir/fakebin" > "$dir/merged.out" 2> "$dir/merged.err"
   rc=$?
@@ -3181,9 +3179,9 @@ test_retirement_queue_failure_and_receipt_tampering() {
   write_poll_meta "$state" task-a https://github.com/o/r/pull/8
   seed_canonical_poll "$dir" task-a https://github.com/o/r/pull/8
   # Fail sequence publication without making the queue itself look non-empty:
-  # a directory at .wake-queue would now (correctly) trigger re-arm recovery
+  # trigger wake_queue insert failure without breaking reads:
   # before the poll runs, so it no longer exercises the terminal append path.
-  mkdir "$state/.wake-queue.seq"
+  fm_test_wake_trigger "$state" on
   before=$(poll_artifact_snapshot "$state" task-a)
   set +e
   FM_TEST_GH_LOG="$dir/gh.log" FM_TEST_GH_STATE=MERGED \
@@ -3263,8 +3261,7 @@ archive_away_record() {  # <dir>
 
 # The durable queue is TSV (epoch, sequence, kind, key, payload).
 merged_ledger_row() {  # <state> <task-id>
-  awk -F'\t' -v prefix="check: merge landed: $2 " \
-    'index($5, prefix) == 1 { print $5 }' "$1/.wake-queue"
+  fm_test_wake_lines "$1" | awk -F'\t' -v prefix="check: merge landed: $2 " 'index($5, prefix) == 1 { print $5 }'
 }
 
 run_merged_poll_cycle() {  # <dir>
@@ -3521,10 +3518,9 @@ SH
   grep -qxF "pr=$url_b" "$state/task-a.meta" \
     || fail "replacement: replacement poll was not armed"
   ack_watcher_cycle "$state" || fail "replacement: could not acknowledge the original wake"
-  rm -f "$dir/fakebin/mv" "$state/.last-check"
+  rm -f "$dir/fakebin/mv"; fm_test_kv_del "$state" last_check
   run_merged_poll_cycle "$dir"
-  awk -F'\t' -v expected="check: merge landed: task-a $url_b" \
-    '$5 == expected { found=1 } END { exit !found }' "$state/.wake-queue" \
+  fm_test_wake_lines "$state" | awk -F'\t' -v expected="check: merge landed: task-a $url_b" '$5 == expected { found=1 } END { exit !found }' \
     || fail "replacement: replacement merge lost its attended authority"
   pass "poll retirement preserves a replacement authority record"
 }

@@ -2398,13 +2398,13 @@ test_auto_review_makes_no_request_when_the_pr_is_not_ready() {
     if [ "$scenario" = stale-diff ]; then
       assert_grep 'review pack not built for 333333333333: diff unavailable: the PR head fm-review-diff.sh fetched is' "$(auto_event_file "$case_dir")" \
         "stale-diff: a diff of another head must not be sent to a reader"
-      grep -q 'pr-review:task-x1:333333333333:pack:' "$case_dir/state/.wake-queue" || fail "stale-diff: the unbuilt pack did not wake Main"
+      fm_test_wake_has "$case_dir/state" 'pr-review:task-x1:333333333333:pack:' || fail "stale-diff: the unbuilt pack did not wake Main"
     fi
     if [ "$scenario" = covered-by-captain-word ]; then
       sha=$(auto_sha "$case_dir" h1)
       assert_grep "held: a captain merge word is recorded at ${sha:0:12}" "$(auto_event_file "$case_dir")" \
         "covered-by-captain-word: the captain-word head is not held"
-      expect_code 1 "$(auto_count "pr-review:task-x1:${sha:0:12}:captain-word" "$case_dir/state/.wake-queue")" \
+      expect_code 1 "$(auto_wake_count "$case_dir" "pr-review:task-x1:${sha:0:12}:captain-word")" \
         "covered-by-captain-word: two passes must wake Main exactly once for the head and reason"
     fi
     expect_code 0 "$(auto_calls "$case_dir")" "none-$scenario: a read was requested for a PR that is not ready or not the machinery's"
@@ -2581,19 +2581,19 @@ test_auto_review_records_each_verdict_and_merges_only_a_covering_pass() {
       fail)
         expect_code 1 "$(auto_count '"verdict":"FAIL"' "$case_dir/state/review-records.jsonl")" "verdict-$mode: the FAIL is recorded as FAIL"
         grep -q '^fail ' <<<"$(auto_state "$case_dir")" || fail "verdict-$mode: current state should read fail: $(auto_state "$case_dir")"
-        grep -q "pr-review:task-x1:.*fail" "$case_dir/state/.wake-queue" || fail "verdict-$mode: the owner is not told through a wake"
+        fm_test_wake_lines "$case_dir/state" | grep -q "pr-review:task-x1:.*fail" || fail "verdict-$mode: the owner is not told through a wake"
         ;;
       fail-truncated)
         expect_code 0 "$(auto_reviews "$case_dir")" "verdict-$mode: a FAIL without its last line is not recorded"
         grep -q '^fail ' <<<"$(auto_state "$case_dir")" || fail "verdict-$mode: an unrecordable FAIL must still end the head at fail: $(auto_state "$case_dir")"
         auto_step "$case_dir"
         expect_code "$AUTO_SONNET" "$(auto_runner_models "$case_dir")" "verdict-$mode: no further reader may be asked after a FAIL"
-        grep -q "pr-review:task-x1:.*fail" "$case_dir/state/.wake-queue" || fail "verdict-$mode: the owner is not told through a wake"
+        fm_test_wake_lines "$case_dir/state" | grep -q "pr-review:task-x1:.*fail" || fail "verdict-$mode: the owner is not told through a wake"
         ;;
       incomplete)
         expect_code 0 "$(auto_reviews "$case_dir")" "verdict-$mode: INCOMPLETE is never recorded"
         grep -q '^held: review INCOMPLETE' <<<"$(auto_state "$case_dir")" || fail "verdict-$mode: current state should read held: review INCOMPLETE"
-        grep -q "pr-review:task-x1:.*incomplete" "$case_dir/state/.wake-queue" || fail "verdict-$mode: the report path is not routed through a wake"
+        fm_test_wake_lines "$case_dir/state" | grep -q "pr-review:task-x1:.*incomplete" || fail "verdict-$mode: the report path is not routed through a wake"
         ;;
       *)
         expect_code 0 "$(auto_reviews "$case_dir")" "verdict-$mode: an unusable report is never recorded"
@@ -2641,7 +2641,7 @@ test_auto_review_new_head_voids_the_pass_and_held_prs_are_never_merged() {
   case $state in "held: merge not landed"*) ;; *) fail "merge-refused: current state should read held: merge not landed, got: $state" ;; esac
   auto_step "$case_dir"; auto_step "$case_dir"
   expect_code 1 "$(auto_merges "$case_dir")" "merge-refused: no error loop inside the back-off"
-  expect_code 1 "$(auto_count ':merge:' "$case_dir/state/.wake-queue")" "merge-refused: Main must be woken once for the refusal, not again while it is unchanged"
+  expect_code 1 "$(auto_wake_count "$case_dir" ':merge:')" "merge-refused: Main must be woken once for the refusal, not again while it is unchanged"
   rm -f "$case_dir/github-merge-rc"
   jq '.heads |= map_values(.merge.next_at = 0)' "$case_dir/state/.pr-auto-review/task-x1.json" > "$case_dir/s" && mv "$case_dir/s" "$case_dir/state/.pr-auto-review/task-x1.json"
   auto_step "$case_dir"
@@ -2653,7 +2653,7 @@ test_auto_review_new_head_voids_the_pass_and_held_prs_are_never_merged() {
   printf 'protected=destructive\n' >> "$case_dir/state/task-x1.meta"
   auto_step "$case_dir"; auto_wait "$case_dir"; auto_step "$case_dir"
   expect_code 0 "$(auto_merges "$case_dir")" "protected-task: a protected class must not merge"
-  grep -q "pr-review:task-x1:.*protected" "$case_dir/state/.wake-queue" || fail "protected-task: silence about a held protected PR"
+  fm_test_wake_lines "$case_dir/state" | grep -q "pr-review:task-x1:.*protected" || fail "protected-task: silence about a held protected PR"
   assert_grep 'held: protected class destructive' "$(auto_event_file "$case_dir")" "protected-task: the class is not named"
   auto_dump "$case_dir" "G4 protected class from the task meta"
   # The report's protected-class answer: yes holds, and a missing or malformed line holds (fail closed).
@@ -2663,7 +2663,7 @@ test_auto_review_new_head_voids_the_pass_and_held_prs_are_never_merged() {
     auto_step "$case_dir"; auto_wait "$case_dir"; auto_step "$case_dir"; auto_step "$case_dir"
     expect_code 1 "$(auto_reviews "$case_dir")" "$mode: the PASS is still recorded"
     expect_code 0 "$(auto_merges "$case_dir")" "$mode: the merge must be held"
-    grep -q "pr-review:task-x1:.*protected" "$case_dir/state/.wake-queue" || fail "$mode: Main is not woken"
+    fm_test_wake_lines "$case_dir/state" | grep -q "pr-review:task-x1:.*protected" || fail "$mode: Main is not woken"
     case $mode in
       protected-yes) state='held: protected class yes - security-sensitive fixture' ;;
       protected-missing) state='held: protected class line missing in a report' ;;
@@ -2729,7 +2729,7 @@ test_auto_review_survives_slow_hung_and_killed_readers() {
   expect_code 2 "$(auto_merges "$case_dir")" "late-old: the new head must still merge after the old read returns"
   expect_code "merged $AUTO_URL" "$(auto_state "$case_dir")" "late-old: the live head merges"
   state=$(auto_sha "$case_dir" h1)
-  expect_code 0 "$(auto_count "pr-review:task-x1:${state:0:12}" "$case_dir/state/.wake-queue")" "late-old: the superseded head must not wake Main"
+  expect_code 0 "$(auto_wake_count "$case_dir" "pr-review:task-x1:${state:0:12}")" "late-old: the superseded head must not wake Main"
   auto_dump "$case_dir" "G5 old head's read returns after the new head's PASS"
   # A reader killed after its request: the model is not retried, the next eligible model is.
   case_dir=$(auto_case killed)
@@ -2798,7 +2798,7 @@ test_auto_review_trusts_only_a_structured_served_model() {
     expect_code "$AUTO_SONNET" "$(auto_runner_models "$case_dir")" "served-$mode: no further read may be requested for the head"
     case $(auto_state "$case_dir") in "held: served model unknown for the read requested from $AUTO_SONNET, report "*) ;;
       *) fail "served-$mode: current state should read held: served model unknown, got: $(auto_state "$case_dir")" ;; esac
-    grep -q 'pr-review:task-x1:.*served-model-unknown' "$case_dir/state/.wake-queue" || fail "served-$mode: Main is not woken"
+    fm_test_wake_lines "$case_dir/state" | grep -q 'pr-review:task-x1:.*served-model-unknown' || fail "served-$mode: Main is not woken"
     auto_dump "$case_dir" "G2/G3 served model: $mode"
   done
   pass "only one exact 'served-model:' stdout line names the reader; a missing, malformed or prose-only notice holds the head for Main"
@@ -2841,19 +2841,19 @@ test_auto_review_holds_a_head_that_leaves_the_merge_queue_still_open() {
   auto_step "$case_dir"; auto_wait "$case_dir"; auto_step "$case_dir"
   expect_code 1 "$(auto_merges "$case_dir")" "left-queue: one merge call queues the PR"
   expect_code "queued $AUTO_URL" "$(auto_state "$case_dir")" "left-queue: the PR reads queued"
-  expect_code 0 "$(auto_count ':left-queue' "$case_dir/state/.wake-queue")" "left-queue: no wake while the PR stays queued"
+  expect_code 0 "$(auto_wake_count "$case_dir" ':left-queue')" "left-queue: no wake while the PR stays queued"
   write_github_outcome "$case_dir" OPEN false false main
   auto_step "$case_dir"; auto_step "$case_dir"; auto_step "$case_dir"
   expect_code 1 "$(auto_merges "$case_dir")" "left-queue: fm-pr-merge.sh must not be called again for a head that left the queue"
-  expect_code 1 "$(auto_count ':left-queue' "$case_dir/state/.wake-queue")" "left-queue: Main is woken once"
+  expect_code 1 "$(auto_wake_count "$case_dir" ':left-queue')" "left-queue: Main is woken once"
   expect_code "held: left the merge queue and is still open" "$(auto_state "$case_dir")" "left-queue: the state reads held"
   expect_code 1 "$(auto_notes "$case_dir" 'left the merge queue')" "left-queue: one event"
-  assert_grep "$AUTO_URL" "$case_dir/state/.wake-queue" "left-queue: the wake names the full PR URL"
+  assert_contains "$(fm_test_wake_lines "$case_dir/state")" "$AUTO_URL" "left-queue: the wake names the full PR URL"
   # A new head is judged fresh: its read is requested.
   auto_push "$case_dir"
   auto_step "$case_dir"; auto_wait "$case_dir"
   expect_code 2 "$(auto_calls "$case_dir")" "left-queue: a new head must be read on its own"
-  expect_code 1 "$(auto_count ':left-queue' "$case_dir/state/.wake-queue")" "left-queue: the new head adds no left-queue wake"
+  expect_code 1 "$(auto_wake_count "$case_dir" ':left-queue')" "left-queue: the new head adds no left-queue wake"
   auto_dump "$case_dir" "queue exit held once"
   # A head that left the queue because it merged still ends merged, with no hold and no wake.
   case_dir=$(auto_case left-queue-merged)
@@ -2862,12 +2862,12 @@ test_auto_review_holds_a_head_that_leaves_the_merge_queue_still_open() {
   write_github_outcome "$case_dir" MERGED true false main
   auto_step "$case_dir"; auto_step "$case_dir"
   expect_code "queued $AUTO_URL" "$(auto_state "$case_dir")" "left-queue-merged: a PR the forge now reports merged is not held while the view still reads open"
-  expect_code 0 "$(auto_count ':left-queue' "$case_dir/state/.wake-queue")" "left-queue-merged: no hold wake"
+  expect_code 0 "$(auto_wake_count "$case_dir" ':left-queue')" "left-queue-merged: no hold wake"
   jq '.state = "MERGED"' "$case_dir/github-view.json" > "$case_dir/v" && mv "$case_dir/v" "$case_dir/github-view.json"
   auto_step "$case_dir"
   expect_code "merged $AUTO_URL" "$(auto_state "$case_dir")" "left-queue-merged: the merged head ends merged"
   expect_code 1 "$(auto_merges "$case_dir")" "left-queue-merged: still one merge call"
-  expect_code 0 "$(auto_count ':left-queue' "$case_dir/state/.wake-queue")" "left-queue-merged: no hold wake after the merge"
+  expect_code 0 "$(auto_wake_count "$case_dir" ':left-queue')" "left-queue-merged: no hold wake after the merge"
   pass "a head that leaves the merge queue still open is held once with one wake and never merged again; a head that merged still ends merged"
 }
 
@@ -2922,7 +2922,7 @@ test_auto_review_three_prs_through_the_housekeeping_pass() {
   auto_reconcile "$p3"
   printf 'g6 FAKE reader, fake forge, real housekeeping pass with fm-pr-check.sh registration, record and merge scripts\n'
   printf 'g6 P1 green+uncovered : state=%s merges=%s reviews=%s\n' "$(auto_state "$p1")" "$(auto_merges "$p1")" "$(auto_reviews "$p1")"
-  printf 'g6 P2 green+FAIL      : state=%s merges=%s reviews=%s wake=%s\n' "$(auto_state "$p2")" "$(auto_merges "$p2")" "$(auto_reviews "$p2")" "$(grep -c 'pr-review:task-x1' "$p2/state/.wake-queue")"
+  printf 'g6 P2 green+FAIL      : state=%s merges=%s reviews=%s wake=%s\n' "$(auto_state "$p2")" "$(auto_merges "$p2")" "$(auto_reviews "$p2")" "$(auto_wake_count "$p2" 'pr-review:task-x1')"
   printf 'g6 P3 head moved      : state=%s merges=%s reviews=%s reads=%s merged-head=%s\n' "$(auto_state "$p3")" "$(auto_merges "$p3")" "$(auto_reviews "$p3")" "$(auto_calls "$p3")" "$(sed -n 's/.*--match-head-commit \([0-9a-f]*\).*/\1/p' "$p3/gh.log")"
   expect_code 1 "$(auto_merges "$p1")" "e2e P1: read, PASS, merge"
   expect_code 0 "$(auto_merges "$p2")" "e2e P2: a FAIL must not merge"
@@ -3055,7 +3055,7 @@ auto_record_external() {  # <case_dir> <report> <PASS|FAIL> <reader-model> <auth
     || fail "recording an external review failed: $(cat "$case_dir/external.out")"
 }
 
-auto_wakes() { auto_count 'pr-review:task-x1' "$1/state/.wake-queue"; }
+auto_wakes() { auto_wake_count "$1" 'pr-review:task-x1'; }
 
 test_auto_review_protected_class_counts_every_recorded_review() {
   local case_dir head authors='{"ship":["gpt-5.1-codex","claude-opus-5-5"]}'
@@ -3071,7 +3071,7 @@ test_auto_review_protected_class_counts_every_recorded_review() {
   expect_code 0 "$(auto_merges "$case_dir")" "prot-ext-yes: a later 'no' must not merge a head an earlier review marked protected"
   case $(auto_state "$case_dir") in "held: protected class yes - security-sensitive fixture"*) ;;
     *) fail "prot-ext-yes: current state should name the earlier answer, got: $(auto_state "$case_dir")" ;; esac
-  expect_code 1 "$(auto_count ':protected' "$case_dir/state/.wake-queue")" "prot-ext-yes: Main is woken once for the hold"
+  expect_code 1 "$(auto_wake_count "$case_dir" ':protected')" "prot-ext-yes: Main is woken once for the hold"
   auto_dump "$case_dir" "F1 earlier recorded review said yes, later lane review said no"
   # F1, pass case: when every recorded review said no, the same sequence merges.
   case_dir=$(auto_case prot-ext-no)
@@ -3124,7 +3124,7 @@ test_auto_review_reaches_the_merge_gate_on_a_recorded_routine_pass() {
     auto_step "$case_dir"; auto_step "$case_dir"
     expect_code 0 "$(auto_merges "$case_dir")" "prot-recorded-$scenario: unverifiable report evidence must hold the merge"
     case $(auto_state "$case_dir") in "held: "*) ;; *) fail "prot-recorded-$scenario: current state should be a hold, got: $(auto_state "$case_dir")" ;; esac
-    expect_code 1 "$(auto_count ':protected' "$case_dir/state/.wake-queue")" "prot-recorded-$scenario: Main is woken once"
+    expect_code 1 "$(auto_wake_count "$case_dir" ':protected')" "prot-recorded-$scenario: Main is woken once"
   done
   pass "a recorded routine PASS that verify accepts reaches the merge gate with no sidecar attempt, and unverifiable report evidence holds"
 }
@@ -3267,11 +3267,11 @@ test_auto_review_retries_a_wake_that_failed_to_append() {
   # F6: a wake that could not be appended is not delivered, so it is not marked emitted; it is delivered once the queue works.
   case_dir=$(auto_case wake-retry)
   rm -f "$case_dir/home/config/review-runner"
-  mkdir "$case_dir/state/.wake-queue"
+  fm_test_wake_trigger "$case_dir/state" on
   auto_step "$case_dir"
   expect_code 0 "$(auto_wakes "$case_dir")" "wake-retry: nothing can be appended while the queue is unavailable"
   expect_code 0 "$(auto_notes "$case_dir" 'review runner unavailable')" "wake-retry: an undelivered hold is not recorded as emitted"
-  rmdir "$case_dir/state/.wake-queue"
+  fm_test_wake_trigger "$case_dir/state" off
   auto_step "$case_dir"
   expect_code 1 "$(auto_wakes "$case_dir")" "wake-retry: the hold is delivered once the queue recovers"
   expect_code 1 "$(auto_notes "$case_dir" 'review runner unavailable')" "wake-retry: and recorded once"
@@ -3280,10 +3280,10 @@ test_auto_review_retries_a_wake_that_failed_to_append() {
   # F6: a terminal hold (the head has an outcome) still delivers its wake after the queue recovers.
   case_dir=$(auto_case wake-retry-fail)
   auto_mode "$case_dir" "$AUTO_SONNET" fail
-  mkdir "$case_dir/state/.wake-queue"
+  fm_test_wake_trigger "$case_dir/state" on
   auto_step "$case_dir"; auto_wait "$case_dir"; auto_step "$case_dir"
   expect_code 0 "$(auto_wakes "$case_dir")" "wake-retry-fail: the FAIL wake cannot be appended yet"
-  rmdir "$case_dir/state/.wake-queue"
+  fm_test_wake_trigger "$case_dir/state" off
   auto_step "$case_dir"; auto_step "$case_dir"
   expect_code 1 "$(auto_wakes "$case_dir")" "wake-retry-fail: a terminal head still delivers its pending wake, once"
   expect_code 0 "$(auto_merges "$case_dir")" "wake-retry-fail: a FAIL never merges"
@@ -3355,7 +3355,7 @@ test_auto_review_scopes_closure_rereviews_and_caps_fail_loops() {
   expect_code 0 "$(auto_merges "$case_dir")" "loop-cap: capped head must not merge"
   case $(auto_state "$case_dir") in "held: review loop cap reached (3 consecutive failed heads: "*) ;;
     *) fail "loop-cap: expected loop cap hold state, got: $(auto_state "$case_dir")" ;; esac
-  expect_code 1 "$(auto_count "pr-review:task-x1:${h4:0:12}:review-loop-cap" "$case_dir/state/.wake-queue")" \
+  expect_code 1 "$(auto_wake_count "$case_dir" "pr-review:task-x1:${h4:0:12}:review-loop-cap")" \
     "loop-cap: repeat passes must wake Main exactly once for the capped head"
   # Recording a captain-word for h4 is still recognized on the next pass (the cap hold is not terminal).
   review_record_command "$case_dir" captain-word --pr "$AUTO_URL" --head "$h4" --words 'Merge h4 now.' >/dev/null

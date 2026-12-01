@@ -86,13 +86,11 @@ health() {
 }
 
 wakes() {  # <home> [key-prefix] -> number of queued wake rows with this key
-  local queue="$1/state/.wake-queue"
-  [ -f "$queue" ] || { printf 0; return 0; }
-  awk -F '\t' -v prefix="${2:-typesafe-health}" 'index($4, prefix) == 1 { n++ } END { print n + 0 }' "$queue"
+  fm_test_wake_lines "$1/state" | awk -F '\t' -v prefix="${2:-typesafe-health}" 'index($4, prefix) == 1 { n++ } END { print n + 0 }'
 }
 
 wake_payloads() {  # <home> -> every queued payload, one per line
-  [ ! -f "$1/state/.wake-queue" ] || awk -F '\t' '{ print $5 }' "$1/state/.wake-queue"
+  fm_test_wake_lines "$1/state" | awk -F '\t' '{ print $5 }'
 }
 
 state_field() { sed -n "s/^$2=//p" "$1/state/.typesafe-health" 2>/dev/null; }
@@ -247,7 +245,7 @@ pass "a secondmate home and a keyless home stay silent and make no request"
 assert_not_contains "$(cat "$LOG/argv")" "$KEY" "the key never appears on curl argv"
 assert_not_contains "$(cat "$LOG/argv")" "Bearer" "no auth header appears on curl argv"
 assert_equals header-ok "$(sort -u "$LOG/auth")" "every request delivered the bearer header on fd 3 and nothing else"
-leaks=$(find "$TMP_ROOT" -type f \( -name .typesafe-health -o -name .wake-queue \) -exec grep -lF -- "$KEY" {} + 2>/dev/null || true)
+leaks=$({ find "$TMP_ROOT" -type f -name .typesafe-health -exec cat {} + 2>/dev/null; for h in "$TMP_ROOT"/*; do [ -d "$h/state" ] && fm_test_wake_lines "$h/state"; done; } | grep -F -- "$KEY" || true)
 assert_equals '' "$leaks" "the key is in no state file and no wake"
 assert_not_contains "$(health "$HOME_A" 402 probe)$(health "$HOME_A" 402 status)" "$KEY" "the key is in no output"
 assert_equals env-clean "$(sort -u "$LOG/env")" "the key is never in the environment of the request process"

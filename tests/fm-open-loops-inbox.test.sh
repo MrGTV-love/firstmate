@@ -276,7 +276,7 @@ ok(code / 'bin/fm-open-loops.sh', 'action', row['id'], 'escalated', '--evidence'
 assert ack(boundary).returncode == 0
 ok('bash', '-c', '. "$1"; fm_wake_append check open-loop-ledger-resurface "check: open-loop-ledger-resurface (1 overdue)"'
    ' && fm_wake_append check report "check: main work"', '_', code / 'bin/fm-wake-lib.sh')
-resurface_seq = next(line.split('\t')[1] for line in (home / 'state/.wake-queue').read_text().splitlines()
+resurface_seq = next(line.split('\t')[1] for line in ok(code / 'bin/fm_supervision_store.py', 'wake', 'list', '--readonly', '--state', home / 'state').stdout.splitlines()
                      if line.split('\t')[3] == 'open-loop-ledger-resurface')
 (home / 'config/supervision-host').write_text('claude\n')
 ok(code / 'bin/fm-wake-grant.sh', 'activate', os.getpid(), 'engine-turn')
@@ -296,7 +296,7 @@ def daemon_ack():
 assert daemon_ack().returncode == 1, 'outside away mode the daemon marker is no bypass'
 (home / 'state/.afk').write_text(str(now) + '\n')
 assert daemon_ack().returncode == 0, 'an unactioned overdue row retained the away daemon wake'
-assert not (home / 'state/.wake-queue').read_text(), 'the away daemon did not consume the wake it handled'
+assert not ok(code / 'bin/fm_supervision_store.py', 'wake', 'list', '--readonly', '--state', home / 'state').stdout, 'the away daemon did not consume the wake it handled'
 assert json.loads(ledger.read_text())['handling']['actions'] == {}, 'the away daemon acknowledgement wrote a receipt'
 assert call(code / 'bin/fm-open-loops.sh', '--check-actions').returncode == 1, 'the obligation stays gated for firstmate'
 _, boundary = drain()
@@ -311,10 +311,10 @@ for kind in ('steered', 'merged', 'escalated', 'deferred'):
     assert ledger.stat().st_mtime_ns == publication_mtime, 'presentation cannot conceal a stopped collector'
     assert result.stdout.startswith('OVERDUE:'), result.stdout
     assert 'lint.full.whole' in result.stdout and '7200' in result.stdout and row['owner'] in result.stdout
-    queue = (home / 'state/.wake-queue').read_bytes()
+    queue = ok(code / 'bin/fm_supervision_store.py', 'wake', 'list', '--readonly', '--state', home / 'state').stdout
     refused = ack(boundary)
     assert refused.returncode == 1 and 'no action recorded' in refused.stdout, refused
-    assert (home / 'state/.wake-queue').read_bytes() == queue, 'refusal must preserve queued work'
+    assert ok(code / 'bin/fm_supervision_store.py', 'wake', 'list', '--readonly', '--state', home / 'state').stdout == queue, 'refusal must preserve queued work'
     evidence = {'steered': '001.msg', 'merged': 'https://github.com/test/project/pull/9',
                 'escalated': 'asked the captain about the stalled lint', 'deferred': 'lint still producing output'}[kind]
     args = [code / 'bin/fm-open-loops.sh', 'action', row['id'], kind, '--evidence', evidence]
@@ -334,7 +334,7 @@ for kind in ('steered', 'merged', 'escalated', 'deferred'):
     ok(*args)
     assert ledger.stat().st_mtime_ns == publication_mtime, 'action receipts cannot refresh ledger publication age'
     assert ack(boundary).returncode == 0
-    assert not (home / 'state/.wake-queue').read_text(), 'recorded action must permit consumption'
+    assert not ok(code / 'bin/fm_supervision_store.py', 'wake', 'list', '--readonly', '--state', home / 'state').stdout, 'recorded action must permit consumption'
     if kind == 'deferred':
         refused = call(*args)
         assert refused.returncode == 1 and 'second deferral refused' in refused.stdout, refused
@@ -553,7 +553,9 @@ assert ack(boundary).returncode == 1, 'a changed captain row needs a new escalat
 home, ledger, row, call, ok, drain, ack = case('idle-standing', category='unanswered_question', subject='hold:captain-hold',
                                                owner='captain', next_action='resolve the captain hold',
                                                evidence='awaiting budget approval', limit_seconds=1800)
-(home / 'state/.wake-queue').write_text('')
+import sqlite3
+with sqlite3.connect(str(home / 'state/supervision.sqlite')) as _c:
+    _c.execute('DELETE FROM actor_claims'); _c.execute('DELETE FROM wake_queue')
 _, boundary = drain()
 ok(code / 'bin/fm-open-loops.sh', 'action', row['id'], 'escalated', '--evidence', 'asked the captain')
 assert ack(boundary).returncode == 0
@@ -584,7 +586,7 @@ for label in ('corrupt', 'symlink'):
     assert 'ledger unreadable' in result.stderr and f'rm {ledger.parent.resolve() / ledger.name}' in result.stderr, result
     assert 'OVERDUE' not in result.stdout, result
     assert ack(boundary).returncode == 0, 'an unreadable ledger must not refuse an acknowledgement'
-    assert not (home / 'state/.wake-queue').read_text(), 'the acknowledged wake was consumed'
+    assert not ok(code / 'bin/fm_supervision_store.py', 'wake', 'list', '--readonly', '--state', home / 'state').stdout, 'the acknowledged wake was consumed'
     assert call(code / 'bin/fm-open-loops.sh', 'action', row['id'], 'escalated', '--evidence', 'unverified').returncode == 1
     if label == 'corrupt':
         rebuilt = json.loads(ok(code / 'bin/fm-open-loops.sh', '--heartbeat', '--json').stdout)
@@ -716,7 +718,9 @@ assert call(code / 'bin/fm-open-loops.sh', '--check-actions').returncode == 1, '
 
 # Empty queue still presents overdue work and requires its action; no overdue work is unchanged.
 home, ledger, row, call, ok, drain, ack = case('no-wake')
-(home / 'state/.wake-queue').write_text('')
+import sqlite3
+with sqlite3.connect(str(home / 'state/supervision.sqlite')) as _c:
+    _c.execute('DELETE FROM actor_claims'); _c.execute('DELETE FROM wake_queue')
 _, boundary = drain()
 assert boundary[0] == '0' and ack(boundary).returncode == 1
 ok(code / 'bin/fm-open-loops.sh', 'action', row['id'], 'escalated', '--evidence', 'asked the captain')

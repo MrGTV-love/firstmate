@@ -54,9 +54,13 @@ make_home() {
 
 stale_beat() { touch -t 201901010000 "$1/state/.last-watcher-beat"; }
 
-write_ledger() {  # <home> <outcome> <owner-pid>
-  printf 'epoch=7 owner_pid=%s outcome=%s updated_at=1\n' "$3" "$2" > "$1/state/.claude-autoarm-epoch"
+write_ledger() {  # <home> <outcome> <owner-pid> [session-pid] [gen] [updated_at]
+  fm_test_kv_set "$1/state" claude_autoarm_epoch \
+    "{\"epoch\":7,\"owner_pid\":${3},\"outcome\":\"${2}\",\"updated_at\":${6:-1},\"identity\":\"\",\"session_pid\":\"${4:-}\",\"recovery_generation\":\"${5:-}\"}" >/dev/null
 }
+
+assert_ep_present() { [ -n "$(fm_test_kv_get "$1/state" watchdog_episode || true)" ] || fail "$2"; }
+assert_ep_absent() { [ -z "$(fm_test_kv_get "$1/state" watchdog_episode || true)" ] || fail "$2"; }
 
 # Recorder and recovery stubs live beside the home.
 write_stubs() {  # <home> <resume-body>
@@ -106,7 +110,7 @@ test_fresh_state_does_nothing() {
   assert_contains "$OUT" "watchdog: healthy" "fresh state verdict"
   assert_absent "$dir/resume.calls" "fresh state must not resume the session"
   assert_absent "$dir/arm.calls" "fresh state must not touch the watcher"
-  assert_absent "$home/state/.watchdog-episode" "fresh state leaves no episode"
+  assert_ep_absent "$home" "fresh state leaves no episode"
   pass "fresh state reads healthy and acts on nothing"
 }
 
@@ -137,9 +141,8 @@ test_bound_rewake_has_finite_grace() {
   home=$(make_home boundrewake)
   dir=$(dirname "$home")
   pid=$(cat "$home/state/.lock")
-  printf 'epoch=7 owner_pid=1 outcome=rewake updated_at=1 session_pid=%s recovery_generation=watchdog-test\n' \
-    "$pid" > "$home/state/.claude-autoarm-epoch"
-  printf 'acked:handling:watchdog-test\n' > "$home/state/.watcher-down"
+  write_ledger "$home" rewake 1 "$pid" watchdog-test "$(date +%s)"
+  fm_test_recovery_set "$home/state" acked:handling:watchdog-test
   write_stubs "$home" 'true'
   python3 - "$home/state/.last-watcher-beat" <<'PY'
 import os, sys, time
@@ -150,7 +153,7 @@ PY
   expect_code 0 "$CODE" "bound rewake at 1000 seconds exit"
   assert_equals "watchdog: healthy" "$OUT" "bound rewake gets longer handling grace"
   assert_absent "$dir/resume.calls" "a legitimate long turn is not resumed"
-  assert_absent "$home/state/.watchdog-episode" "a legitimate long turn leaves no episode"
+  assert_ep_absent "$home" "a legitimate long turn leaves no episode"
   python3 - "$home/state/.last-watcher-beat" <<'PY'
 import os, sys, time
 stamp = time.time() - 3700
@@ -159,16 +162,16 @@ PY
   run_check "$home" FM_WATCHDOG_NOW=1000
   expect_code 1 "$CODE" "bound rewake at 3700 seconds exit"
   assert_contains "$OUT" "watchdog: stale-watcher - recovery failed" "bound rewake expires"
-  assert_present "$home/state/.watchdog-episode" "an expired turn remains a failed episode"
+  assert_ep_present "$home" "an expired turn remains a failed episode"
   run_check "$home" FM_WATCHDOG_NOW=1300 FM_WATCHDOG_STALE_SECS=7200
   expect_code 1 "$CODE" "bound rewake at 3700 seconds with extended stale threshold exit"
   assert_contains "$OUT" "watchdog: stale-watcher - recovery failed (attempt 2)" "ordinary freshness cannot bypass the handling cap or clear the episode"
-  assert_present "$home/state/.watchdog-episode" "extended stale threshold preserves the failed episode"
+  assert_ep_present "$home" "extended stale threshold preserves the failed episode"
   write_stubs "$home" "$(healing_resume "$home")"
   run_check "$home" FM_WATCHDOG_NOW=1600 FM_WATCHDOG_STALE_SECS=7200
   expect_code 0 "$CODE" "expired bound rewake recovery exit"
   assert_equals "stale-watcher" "$(cat "$dir/resume.calls")" "expired turn resumes as stale"
-  assert_absent "$home/state/.watchdog-episode" "a fresh beacon clears the expired episode"
+  assert_ep_absent "$home" "a fresh beacon clears the expired episode"
   pass "a bound rewake is healthy at 1000 seconds and stale at 3700 seconds"
 }
 
@@ -183,7 +186,7 @@ test_stale_watcher_recovers() {
   expect_code 0 "$CODE" "stale watcher exit"
   assert_contains "$OUT" "watchdog: recovered from stale-watcher" "stale watcher verdict"
   assert_equals "stale-watcher" "$(cat "$dir/resume.calls")" "resume command receives the reason"
-  assert_absent "$home/state/.watchdog-episode" "a recovery clears the episode"
+  assert_ep_absent "$home" "a recovery clears the episode"
   assert_absent "$dir/alarm.calls" "a recovery raises no alarm"
   pass "a stale watcher with a live session is resumed and recovers"
 }
@@ -346,7 +349,7 @@ test_noop_attempts_alarm_on_original_schedule() {
   expect_code 1 "$CODE" "second no-op exit"
   assert_contains "$(cat "$dir/alarm.calls")" "firstmate supervision is down (session-missing): 2 recovery checks did not restore supervision; latest attempt: no-op - no live watcher to stop and no config/watchdog-resume - see $home/state/.watchdog.log" "alarm counts checks and names the missing recovery route"
   assert_not_contains "$(cat "$dir/alarm.calls")" "recoveries failed" "no-op alarm must not claim failed recoveries"
-  assert_equals 'attempts=2 last_attempt=1300 last_alarm=1300' "$(cat "$home/state/.watchdog-episode")" "episode format and alarm threshold are unchanged"
+  assert_equals 'attempts=2 last_attempt=1300 last_alarm=1300' "$(fm_test_kv_get "$home/state" watchdog_episode)" "episode format and alarm threshold are unchanged"
   run_check "$home" FM_WATCHDOG_NOW=1600
   assert_equals 1 "$(wc -l < "$dir/alarm.calls" | tr -d ' ')" "no-op alarms retain rate limiting"
   run_check "$home" FM_WATCHDOG_NOW=5000
@@ -359,7 +362,7 @@ test_noop_attempts_alarm_on_original_schedule() {
   write_stubs "$home" "$(healing_resume "$home" "$(start_session)")"
   run_check "$home" FM_WATCHDOG_NOW=9300
   expect_code 0 "$CODE" "mixed episode recovers"
-  assert_absent "$home/state/.watchdog-episode" "recovery clears the episode"
+  assert_ep_absent "$home" "recovery clears the episode"
   pass "no-op and real failed recoveries are distinct without changing alarm timing"
 }
 
@@ -384,15 +387,15 @@ test_empty_resume_command_is_a_noop() {
   home=$(make_home emptyresume dead)
   dir=$(dirname "$home")
   write_stubs "$home" '# no usable resume command'
-  printf 'attempts=1 last_attempt=1000 last_alarm=0\n' > "$home/state/.watchdog-episode"
+  fm_test_kv_set "$home/state" watchdog_episode 'attempts=1 last_attempt=1000 last_alarm=0' >/dev/null
   run_check "$home" FM_WATCHDOG_NOW=1300
   expect_code 1 "$CODE" "empty resume command remains unhealthy"
   assert_contains "$(cat "$dir/alarm.calls")" '2 recovery checks did not restore supervision; latest attempt: no-op - no live watcher to stop and config/watchdog-resume holds no command' "empty resume file is not a recovery action"
-  assert_equals 'attempts=2 last_attempt=1300 last_alarm=1300' "$(cat "$home/state/.watchdog-episode")" "an earlier attempt still contributes to the original alarm threshold"
+  assert_equals 'attempts=2 last_attempt=1300 last_alarm=1300' "$(fm_test_kv_get "$home/state" watchdog_episode)" "an earlier attempt still contributes to the original alarm threshold"
   rm -f "$home/state/task.meta"
   run_check "$home" FM_WATCHDOG_NOW=1400
   expect_code 0 "$CODE" "idle clears the episode"
-  assert_absent "$home/state/.watchdog-episode" "idle clears the timing record"
+  assert_ep_absent "$home" "idle clears the timing record"
   pass "an empty resume command is a no-op that keeps the alarm schedule"
 }
 
@@ -424,11 +427,11 @@ test_recovery_after_failures_clears_episode() {
   write_ledger "$home" rewake "$(dead_pid)"
   write_stubs "$home" 'true'
   run_check "$home" FM_TEST_SEAM=1 FM_WATCHDOG_NOW=1000
-  assert_present "$home/state/.watchdog-episode" "a failure opens an episode"
+  assert_ep_present "$home" "a failure opens an episode"
   write_stubs "$home" "$(healing_resume "$home" "$(start_session)")"
   run_check "$home" FM_TEST_SEAM=1 FM_WATCHDOG_NOW=1300
   expect_code 0 "$CODE" "healthy after failure exit"
-  assert_absent "$home/state/.watchdog-episode" "health clears the episode"
+  assert_ep_absent "$home" "health clears the episode"
   pass "a healthy verdict after failures clears the episode"
 }
 

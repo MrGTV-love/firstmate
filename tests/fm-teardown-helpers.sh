@@ -1849,9 +1849,8 @@ SH
 # another task's markers and a journal bound to a different pane must.
 seed_watcher_markers() {  # <case-dir> <task-id>
   local state="$1/state" id=$2
-  printf '0:0\n' > "$state/.seen-${id}_status"
+  "$FM_TEST_REAL_PYTHON3" -c 'import os,sys; sys.path.insert(0,sys.argv[1]); from fm_supervision_store import SupervisionStore; SupervisionStore(sys.argv[2])._with_tx(lambda c: c.execute("INSERT OR REPLACE INTO status_cursors(task_id,file_ident,presentation_offset,backstop_offset,fold_version,fold_offset,open_decisions_json,watcher_seen_offset,watcher_reported_sig,hb_surfaced_offset,hb_reported_sig,daemon_seen_offset,daemon_reported_sig) VALUES(?,\"\",0,0,\"\",0,\"[]\",10,\"10:1\",10,\"10\",0,\"\")",(sys.argv[3],)))' "$ROOT/bin" "$state" "$id"
   printf '0:0\n' > "$state/.seen-${id}_turn-ended"
-  printf '0\n' > "$state/.hb-surfaced-$id"
 }
 
 # A version 1 attempt journal binds no pane, so proving the recorded task pane

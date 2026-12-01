@@ -179,8 +179,9 @@ grown_logs() {
 LIBS_LOADED=0
 load_libs() {
   [ "$LIBS_LOADED" = 1 ] && return 0
-  # shellcheck source=bin/fm-wake-lib.sh
-  . "$SCRIPT_DIR/fm-wake-lib.sh" || return 1
+  # shellcheck source=bin/fm-lock-core-lib.sh
+  . "$SCRIPT_DIR/fm-lock-core-lib.sh" || return 1
+  mkdir -p "$STATE" || return 1
   # shellcheck source=bin/fm-classify-lib.sh
   . "$SCRIPT_DIR/fm-classify-lib.sh" || return 1
   # shellcheck source=bin/fm-answered-by-lib.sh
@@ -219,7 +220,7 @@ closed_recorded() { # <task> <evidence> <pr>
       else . end)' "$LEDGER" >/dev/null 2>&1
 }
 
-# The status-line grammar belongs to bin/fm-status-decision-lib.sh; this only projects it.
+# The status-line grammar belongs to bin/fm-classify-lib.sh; this only projects it.
 append_status() { # <task> <status-line>
   local task=$1 line=$2 verb key text
   status_line_verb "$line" verb

@@ -141,15 +141,15 @@ test_inflight_ask_does_not_touch_supervision_budget() {
   printf '#!/usr/bin/env bash\nprintf entered > %q\nexit 97\n' "$home/autoarm-wait-entered" > "$fake/sleep"
   chmod +x "$fake/sleep"
   : > "$home/state/task1.meta"
-  budget=$'session=preserved\ncount=2\nepoch=4'
-  printf '%s\n' "$budget" > "$home/state/.turnend-claude-blocks"
-  before=$(cksum < "$home/state/.turnend-claude-blocks")
+  budget='{"session":"preserved","count":2,"epoch":"4"}'
+  fm_test_kv_set "$home/state" turnend_claude_blocks "$budget" >/dev/null
+  before=$(fm_test_kv_get "$home/state" turnend_claude_blocks)
   line='needs input: Should I use the configured name?'
   out=$(PATH="$fake:$PATH" FM_CLAUDE_AUTOARM_SYNC_WAIT_MS=100 run_stop "$home" "$(stop_payload "$line")"); status=$?
   expect_code 2 "$status" 'in-flight rubber-stamp ask must block'
   [ ! -e "$home/autoarm-wait-entered" ] || fail 'the ask block entered the auto-arm wait'
   check_refusal "$out" "$line"
-  [ "$(cksum < "$home/state/.turnend-claude-blocks")" = "$before" ] || fail 'the ask check changed the supervision budget bytes'
+  [ "$(fm_test_kv_get "$home/state" turnend_claude_blocks)" = "$before" ] || fail 'the ask check changed the supervision budget bytes'
   assert_not_contains "$out" 'TURN WOULD END BLIND' 'ask handling must precede supervision recovery'
   pass 'in-flight ask blocks before supervision without charging its budget'
 }

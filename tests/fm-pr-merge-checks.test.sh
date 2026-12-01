@@ -462,10 +462,10 @@ test_away_record_permits_any_green_merge_under_away_authority() {
   FM_TEST_HOME="$case_dir/home" run_pr_merge "$case_dir" task-x1 "$url" \
     > "$case_dir/stdout" 2> "$case_dir/stderr" || fail "away-green: a green merge under the record should succeed: $(cat "$case_dir/stderr")"
   assert_logged_gh_merge "$case_dir" 83 example/repo --squash
-  assert_grep "merge landed: task-x1 $url away" "$case_dir/state/.wake-queue" \
-    "away-green: the durable outcome did not tag away"
-  assert_no_grep 'away-grant' "$case_dir/state/.wake-queue" \
-    "away-green: the retired away-grant tag reappeared"
+  fm_test_wake_has "$case_dir/state" "merge landed: task-x1 $url away" \
+    || fail "away-green: the durable outcome did not tag away"
+  ! fm_test_wake_has "$case_dir/state" 'away-grant' \
+    || fail "away-green: the retired away-grant tag reappeared"
   [ "$(sed -n 6p "$case_dir/state/task-x1.merge-authority" 2>/dev/null || true)" = away ] \
     || fail "away-green: the persisted merge authority is not away: $(cat "$case_dir/state/task-x1.merge-authority" 2>/dev/null || true)"
 
@@ -478,8 +478,8 @@ test_away_record_permits_any_green_merge_under_away_authority() {
   write_away_record "$case_dir"
   FM_TEST_HOME="$case_dir/home" run_pr_merge "$case_dir" task-x1 "$url" \
     > "$case_dir/stdout" 2> "$case_dir/stderr" || fail "away-yolo: yolo green merge should succeed"
-  assert_grep "merge landed: task-x1 $url away" "$case_dir/state/.wake-queue" \
-    "away-yolo: the durable outcome did not tag away"
+  fm_test_wake_has "$case_dir/state" "merge landed: task-x1 $url away" \
+    || fail "away-yolo: the durable outcome did not tag away"
 
   # --attended-override re-enables forge flags for an explicit instruction; it
   # never skips the record read, and the merge still lands under away authority.
@@ -489,8 +489,8 @@ test_away_record_permits_any_green_merge_under_away_authority() {
   write_away_record "$case_dir" --words 'merge it when green'
   FM_TEST_HOME="$case_dir/home" run_pr_merge "$case_dir" task-x1 "$url" --attended-override \
     > "$case_dir/stdout" 2> "$case_dir/stderr" || fail "away-attended-override: a green merge should succeed: $(cat "$case_dir/stderr")"
-  assert_grep "merge landed: task-x1 $url away" "$case_dir/state/.wake-queue" \
-    "away-attended-override: the durable outcome did not tag away"
+  fm_test_wake_has "$case_dir/state" "merge landed: task-x1 $url away" \
+    || fail "away-attended-override: the durable outcome did not tag away"
 
   # Without the record the merge is attended and the ledger row stays untagged.
   case_dir=$(make_case attended-untagged)
@@ -498,9 +498,9 @@ test_away_record_permits_any_green_merge_under_away_authority() {
   add_gh_mocks "$case_dir" "$head"
   FM_TEST_HOME="$case_dir/home" run_pr_merge "$case_dir" task-x1 "$url" \
     > "$case_dir/stdout" 2> "$case_dir/stderr" || fail "attended-untagged: an attended green merge should succeed"
-  case "$(grep -F "merge landed: task-x1 $url" "$case_dir/state/.wake-queue")" in
+  case "$(fm_test_wake_lines "$case_dir/state" | grep -F "merge landed: task-x1 $url")" in
     *"$url") ;;
-    *) fail "attended-untagged: the attended outcome carried an authority tag: $(grep -F 'merge landed' "$case_dir/state/.wake-queue")" ;;
+    *) fail "attended-untagged: the attended outcome carried an authority tag: $(fm_test_wake_lines "$case_dir/state" | grep -F 'merge landed')" ;;
   esac
   pass "while the away-posture record exists any green merge lands under away authority, yolo or not, and attended merges stay untagged"
 }
@@ -539,8 +539,8 @@ test_away_branch_actor_merges_green_under_the_record() {
   assert_grep 'main is parked' "$case_dir/stderr" \
     "away-branch-green: the relocation note was not printed"
   assert_logged_gh_merge "$case_dir" 93 example/repo --squash
-  assert_grep "merge landed: task-x1 $url away" "$case_dir/state/.wake-queue" \
-    "away-branch-green: the durable outcome did not tag away"
+  fm_test_wake_has "$case_dir/state" "merge landed: task-x1 $url away" \
+    || fail "away-branch-green: the durable outcome did not tag away"
 
   # The green gate is absolute in this posture for the branch as for main: a
   # red check refuses on its own, and the attended waiver is refused too.
@@ -762,9 +762,8 @@ SH
     "away-archive-at-merge: the refused archive did not name the live holder"
   assert_equals 'merge task-x1 when green' "$(cat "$case_dir/away-words-at-merge" 2>/dev/null || true)" \
     "away-archive-at-merge: the record this merge read was not still standing at the forge call"
-  assert_grep "merge landed: task-x1 https://github.com/example/repo/pull/71 away" \
-    "$case_dir/state/.wake-queue" \
-    "away-archive-at-merge: the landed merge was not recorded under the away authority it read"
+  fm_test_wake_has "$case_dir/state" "merge landed: task-x1 https://github.com/example/repo/pull/71 away" \
+    || fail "away-archive-at-merge: the landed merge was not recorded under the away authority it read"
   # The lock goes with the merge rather than leaking: the captain's return
   # archives the record on its first try once the merge is done.
   FM_HOME="$case_dir/home" FM_STATE_OVERRIDE="$case_dir/state" \

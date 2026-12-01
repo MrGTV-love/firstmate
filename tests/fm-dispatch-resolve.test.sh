@@ -530,11 +530,11 @@ rm -rf "$HOME_DIR/state"
 assert_absent "$HOME_DIR/state/.typesafe-health" 'an http 400 is not a credit or key failure and records no account-health state'
 for code in 402 402 401; do printf '{"http":%s}\n' "$code" > "$SETTINGS"; run; done
 assert_contains "$OUT" 'status: error' 'an http 401 stays a structured error outcome'
-assert_equals 1 "$(grep -cF $'\ttypesafe-health-credits\t' "$HOME_DIR/state/.wake-queue")" 'repeated 402 raises exactly one account-health wake'
-assert_equals 1 "$(grep -cF $'\ttypesafe-health-auth\t' "$HOME_DIR/state/.wake-queue")" 'a 401 raises one account-health wake of its own class'
+assert_equals 1 "$(fm_test_wake_count_grep "$HOME_DIR/state" $'\ttypesafe-health-credits\t')" 'repeated 402 raises exactly one account-health wake'
+assert_equals 1 "$(fm_test_wake_count_grep "$HOME_DIR/state" $'\ttypesafe-health-auth\t')" 'a 401 raises one account-health wake of its own class'
 printf '%s\n' '{}' > "$SETTINGS"; run
-assert_equals 1 "$(grep -cF $'\ttypesafe-health-recovered\t' "$HOME_DIR/state/.wake-queue")" 'a successful answer raises one recovered note'
-assert_not_contains "$(cat "$HOME_DIR/state/.wake-queue" "$HOME_DIR/state/.typesafe-health")" 'synthetic-key' 'the key is in no account-health record'
+assert_equals 1 "$(fm_test_wake_count_grep "$HOME_DIR/state" $'\ttypesafe-health-recovered\t')" 'a successful answer raises one recovered note'
+assert_not_contains "$(fm_test_wake_lines "$HOME_DIR/state"; cat "$HOME_DIR/state/.typesafe-health")" 'synthetic-key' 'the key is in no account-health record'
 rm -rf "$HOME_DIR/state"
 pass 'privacy boundaries and provider errors preserve safe fallback'
 

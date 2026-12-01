@@ -825,8 +825,8 @@ test_queued_gitlab_merge_leaves_the_poll_armed() {
     >"$case_dir/stdout" 2>"$case_dir/stderr" \
     || fail "queued-gitlab-merge: accepted merge command failed"
 
-  assert_absent "$case_dir/state/.wake-queue" \
-    "queued-gitlab-merge: a queued merge was reported as landed"
+  [ "$(fm_test_wake_count "$case_dir/state")" = 0 ] \
+    || fail "queued-gitlab-merge: a queued merge was reported as landed"
   [ -f "$case_dir/state/task-x1.check.sh" ] \
     || fail "queued-gitlab-merge: the merge poll was not left armed"
   [ ! -e "$case_dir/state/task-x1.pr-poll-merge-notified" ] \
@@ -881,9 +881,9 @@ test_main_home_merge_leaves_a_durable_wake() {
   FM_TEST_HOME="$case_dir/home" run_pr_merge "$case_dir" task-x1 "$url" \
     >"$case_dir/stdout" 2>"$case_dir/stderr" || fail "main-merge-wake: merge failed"
 
-  assert_grep "$url" "$case_dir/state/.wake-queue" \
-    "main-merge-wake: a merge this home performed left no durable record naming the PR"
-  [ "$(grep -c -F "$url" "$case_dir/state/.wake-queue")" -eq 1 ] \
+  fm_test_wake_has "$case_dir/state" "$url" \
+    || fail "main-merge-wake: a merge this home performed left no durable record naming the PR"
+  [ "$(fm_test_wake_count_grep "$case_dir/state" "$url")" -eq 1 ] \
     || fail "main-merge-wake: one merge produced more than one durable record"
   assert_absent "$case_dir/state/parent-replies.status" \
     "main-merge-wake: a main home wrote a parent reply channel it does not have"
@@ -903,8 +903,8 @@ test_queued_github_merge_leaves_the_poll_armed() {
       >"$case_dir/stdout" 2>"$case_dir/stderr" \
     || fail "queued-github-merge: accepted merge command failed"
 
-  assert_absent "$case_dir/state/.wake-queue" \
-    "queued-github-merge: a queued merge was reported as landed"
+  [ "$(fm_test_wake_count "$case_dir/state")" = 0 ] \
+    || fail "queued-github-merge: a queued merge was reported as landed"
   [ -f "$case_dir/state/task-x1.check.sh" ] \
     || fail "queued-github-merge: the merge poll was not left armed"
   [ ! -e "$case_dir/state/task-x1.pr-poll-merge-notified" ] \
@@ -933,9 +933,9 @@ test_distinct_merged_prs_keep_distinct_wakes() {
     >"$case_dir/stdout-2" 2>"$case_dir/stderr-2" \
     || fail "distinct-merge-wakes: second merge failed"
 
-  [ "$(grep -c -F "$first_url" "$case_dir/state/.wake-queue")" -eq 1 ] \
+  [ "$(fm_test_wake_count_grep "$case_dir/state" "$first_url")" -eq 1 ] \
     || fail "distinct-merge-wakes: first merge wake was missing or duplicated"
-  [ "$(grep -c -F "$second_url" "$case_dir/state/.wake-queue")" -eq 1 ] \
+  [ "$(fm_test_wake_count_grep "$case_dir/state" "$second_url")" -eq 1 ] \
     || fail "distinct-merge-wakes: second merge wake was missing or duplicated"
   FM_STATE_OVERRIDE="$case_dir/state" "$ROOT/bin/fm-wake-drain.sh" \
     >"$case_dir/drain.out" 2>"$case_dir/drain.err" \
@@ -976,7 +976,7 @@ SH
     "uncommitted-wake-retry: failed marker commit was not loud"
   [ -f "$case_dir/state/task-x1.check.sh" ] \
     || fail "uncommitted-wake-retry: failed commit disarmed the retry poll"
-  count=$(grep -c -F "$url" "$case_dir/state/.wake-queue")
+  count=$(fm_test_wake_count_grep "$case_dir/state" "$url")
   [ "$count" -ge 1 ] \
     || fail "uncommitted-wake-retry: failed marker commit lost the durable outcome"
   [ ! -e "$case_dir/state/task-x1.pr-poll-merge-notified" ] \
@@ -986,7 +986,7 @@ SH
     >"$case_dir/stdout-2" 2>"$case_dir/stderr-2" \
     || fail "uncommitted-wake-retry: retry failed"
   unset FM_TEST_MARKER_FAILURE FM_TEST_REAL_MV
-  count=$(grep -c -F "$url" "$case_dir/state/.wake-queue")
+  count=$(fm_test_wake_count_grep "$case_dir/state" "$url")
   [ "$count" -ge 1 ] \
     || fail "uncommitted-wake-retry: retry left the merge silent"
   [ -f "$case_dir/state/task-x1.pr-poll-merge-notified" ] \
@@ -1011,8 +1011,8 @@ test_secondmate_without_parent_binding_is_loud() {
   expect_code 0 "$rc" "unbound-secondmate: the merge itself landed and must not be reported as failed"
   assert_grep 'could not report it upward' "$case_dir/stderr" \
     "unbound-secondmate: a merge that could not be reported upward said nothing about it"
-  assert_absent "$case_dir/state/.wake-queue" \
-    "unbound-secondmate: a secondmate home fell back to the main-home record"
+  [ "$(fm_test_wake_count "$case_dir/state")" = 0 ] \
+    || fail "unbound-secondmate: a secondmate home fell back to the main-home record"
   pass "a secondmate home that cannot report upward says so instead of merging in silence"
 }
 

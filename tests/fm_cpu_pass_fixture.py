@@ -227,8 +227,11 @@ def pending(folder: Path, count: int) -> None:
 
 
 def wakes(folder: Path) -> str:
-    q = folder / "fmhome" / "state" / ".wake-queue"
-    return q.read_text(encoding="utf-8") if q.is_file() else ""
+    store = Path(__file__).resolve().parents[1] / "bin/fm_supervision_store.py"
+    return subprocess.check_output(
+        ["python3", str(store), "wake", "list", "--readonly", "--state", str(folder / "fmhome" / "state")],
+        text=True,
+    )
 
 
 def no_retry_phrase(text: str) -> None:

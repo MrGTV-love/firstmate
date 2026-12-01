@@ -67,6 +67,9 @@ trap GLOBAL_CLEANUP EXIT
 enter_posture() {  # <home>
   FM_HOME="$1" FM_STATE_OVERRIDE="$1/state" "$CONTRACT" enter >/dev/null 2>&1
 }
+st_sql() {  # <home> <python-snippet-using-st>
+  python3 -c 'import sys; sys.path.insert(0,sys.argv[1]); import fm_supervision_store as m; st=m.SupervisionStore(sys.argv[2]); exec(sys.argv[3])' "$ROOT/bin" "$1/state" "$2" 2>/dev/null
+}
 
 # ---------------------------------------------------------------------------
 # UNIT 0: /afk is itself the go. `enter` writes the away-posture record in the
@@ -268,24 +271,17 @@ unit_clear_stale() {
   local st
   st=$(mktemp -d "${TMPDIR:-/tmp}/fm-afk-clear.XXXXXX")
   mkdir -p "$st/state"
-  : > "$st/state/.subsuper-escalations"
-  : > "$st/state/.subsuper-escalations.since"
-  : > "$st/state/.subsuper-inject-wedged"
-  : > "$st/state/.subsuper-unknown-acked"
-  : > "$st/state/.wake-queue"          # durable queue must be untouched
+  st_sql "$st" 'st.timers_away_escalate_add("e1"); st.timers_kv_set("subsuper_escalations_since","1"); st.timers_kv_set("subsuper_inject_wedged","w"); st.timers_kv_set("subsuper_unknown_acked","u"); st.wake_append("signal","t.status","p")'
   # Source fm-afk-start.sh inside a child bash (it sets `set -eu` and would
   # otherwise leak that into this test shell) and call the clear helper.
   FM_HOME="$st" FM_STATE_OVERRIDE="$st/state" \
     bash -c '. "$1"; fm_afk_clear_stale_artifacts "$2"' _ "$START" "$st/state"
-  if [ ! -e "$st/state/.subsuper-escalations" ] \
-     && [ ! -e "$st/state/.subsuper-escalations.since" ] \
-     && [ ! -e "$st/state/.subsuper-inject-wedged" ] \
-     && [ ! -e "$st/state/.subsuper-unknown-acked" ]; then
+  if st_sql "$st" 'assert not st.timers_away_escalate_prepare_flush() and not any(st.timers_kv_get(k) for k in ("subsuper_escalations_since","subsuper_inject_wedged","subsuper_unknown_acked"))'; then
     pass "clear-stale: removes escalations buffer, sidecar, wedge marker, and unknown-wake acknowledgements"
   else
     fail "clear-stale: stale artifacts survived"
   fi
-  if [ -e "$st/state/.wake-queue" ]; then
+  if st_sql "$st" 'assert st.wake_count() == 1'; then
     pass "clear-stale: leaves the durable wake-queue intact (no pending work dropped)"
   else
     fail "clear-stale: removed the durable wake-queue"
@@ -349,9 +345,7 @@ unit_fresh_vs_refresh() {
   local st sleep_pid lock
   st=$(mktemp -d "${TMPDIR:-/tmp}/fm-afk-refresh.XXXXXX")
   mkdir -p "$st/state"
-  : > "$st/state/.subsuper-escalations"
-  : > "$st/state/.subsuper-inject-wedged"
-  : > "$st/state/.subsuper-unknown-acked"
+  st_sql "$st" 'st.timers_away_escalate_add("e1"); st.timers_kv_set("subsuper_inject_wedged","w"); st.timers_kv_set("subsuper_unknown_acked","u")'
   # A live "daemon": a real process whose identity the lock records, so
   # daemon_lock_held_by_live_daemon returns true (a refresh).
   sleep "${FM_TEST_STUB_MAX_BLOCK_SECONDS:-120}" &
@@ -362,8 +356,7 @@ unit_fresh_vs_refresh() {
   # shellcheck source=/dev/null
   ( . "$ROOT/bin/fm-wake-lib.sh"; fm_pid_identity "$sleep_pid" > "$lock/pid-identity" 2>/dev/null ) || true
   FM_HOME="$st" FM_STATE_OVERRIDE="$st/state" "$START" >/dev/null 2>&1
-  if [ -e "$st/state/.subsuper-escalations" ] && [ -e "$st/state/.subsuper-inject-wedged" ] \
-     && [ -e "$st/state/.subsuper-unknown-acked" ]; then
+  if st_sql "$st" 'assert st.timers_away_escalate_prepare_flush() and st.timers_kv_get("subsuper_inject_wedged")=="w" and st.timers_kv_get("subsuper_unknown_acked")=="u"'; then
     pass "refresh: daemon already alive - stale artifacts preserved (current session's buffer kept)"
   else
     fail "refresh: incorrectly cleared the current session's buffered escalations"
@@ -600,15 +593,13 @@ unit_failed_start_rolls_back_state() {
   local st
   st=$(mktemp -d "${TMPDIR:-/tmp}/fm-afk-failed-start.XXXXXX")
   mkdir -p "$st/state"
-  printf 'pending\n' > "$st/state/.subsuper-escalations"
-  printf 'wedged\n' > "$st/state/.subsuper-inject-wedged"
+  st_sql "$st" 'st.timers_away_escalate_add("pending"); st.timers_kv_set("subsuper_inject_wedged","wedged"); st.timers_kv_set("subsuper_escalations_since","123")'
   enter_posture "$st" || fail "failed start: could not enter fixture posture"
   if FM_HOME="$st" FM_STATE_OVERRIDE="$st/state" FM_SUPERVISOR_TARGET=unused \
     FM_SUPERVISOR_BACKEND=unsupported "$LAUNCH" start >/dev/null 2>&1; then
     fail "failed start: unsupported backend unexpectedly succeeded"
   elif [ ! -e "$st/state/.afk" ] \
-    && [ "$(cat "$st/state/.subsuper-escalations")" = pending ] \
-    && [ "$(cat "$st/state/.subsuper-inject-wedged")" = wedged ]; then
+    && st_sql "$st" 'assert [r["item"] for r in st.timers_away_escalate_prepare_flush()]==["pending"] and st.timers_kv_get("subsuper_inject_wedged")=="wedged" and st.timers_kv_get("subsuper_escalations_since")=="123"'; then
     pass "failed start: away flag and delivery artifacts roll back"
   else
     fail "failed start: left false away state or discarded delivery artifacts"
@@ -919,12 +910,12 @@ unit_native_lifecycle() {
   local st out
   st=$(mktemp -d "${TMPDIR:-/tmp}/fm-afk-native.XXXXXX")
   mkdir -p "$st/state"
-  : > "$st/state/.subsuper-escalations"
+  st_sql "$st" 'st.timers_away_escalate_add("e1")'
   enter_posture "$st" || fail "native lifecycle: could not enter fixture posture"
   if FM_HOME="$st" FM_STATE_OVERRIDE="$st/state" "$LAUNCH" start-native >/dev/null 2>&1 \
     && [ "$(cut -f1 "$st/state/.afk-daemon-terminal")" = none ] \
     && [ -e "$st/state/.afk" ] \
-    && [ ! -e "$st/state/.subsuper-escalations" ]; then
+    && st_sql "$st" 'assert not st.timers_away_escalate_prepare_flush()'; then
     pass "native lifecycle: launcher owns state with no terminal"
   else
     fail "native lifecycle: state preparation or no-terminal record failed"
@@ -1305,13 +1296,13 @@ unit_native_entry_preserves_prepared_state() {
   st=$(mktemp -d "${TMPDIR:-/tmp}/fm-afk-native-entry.XXXXXX")
   mkdir -p "$st/state"
   : > "$st/state/.afk"
-  : > "$st/state/.subsuper-escalations"
+  st_sql "$st" 'st.timers_away_escalate_add("e1")'
   FM_HOME="$st" FM_STATE_OVERRIDE="$st/state" FM_AFK_STATE_PREPARED=1 bash -c '
     . "$1"
     FM_AFK_DAEMON=/bin/true
     fm_afk_start_main
   ' _ "$START" >/dev/null 2>&1
-  if [ -e "$st/state/.afk" ] && [ -e "$st/state/.subsuper-escalations" ]; then
+  if [ -e "$st/state/.afk" ] && st_sql "$st" 'assert st.timers_away_escalate_prepare_flush()'; then
     pass "native entry: launcher-prepared lifecycle state is not rewritten"
   else
     fail "native entry: launcher-prepared lifecycle state was mutated"
@@ -1561,13 +1552,13 @@ unit_clear_failure_aborts_entry() {
   local st
   st=$(mktemp -d "${TMPDIR:-/tmp}/fm-afk-clear-fail.XXXXXX")
   mkdir -p "$st/state"
-  : > "$st/state/.subsuper-escalations"
+  st_sql "$st" 'st.timers_away_escalate_add("e1")'
   if FM_HOME="$st" FM_STATE_OVERRIDE="$st/state" bash -c '
     . "$1"
     fm_afk_launch_reconcile() { return 0; }
     fm_afk_clear_stale_artifacts() { return 1; }
     ! fm_afk_launch_start_native
-  ' _ "$LAUNCH" && [ ! -e "$st/state/.afk" ] && [ -e "$st/state/.subsuper-escalations" ]; then
+  ' _ "$LAUNCH" && [ ! -e "$st/state/.afk" ] && st_sql "$st" 'assert st.timers_away_escalate_prepare_flush()'; then
     pass "clear failure: native entry aborts and restores prior state"
   else
     fail "clear failure: native entry proceeded or lost prior state"
