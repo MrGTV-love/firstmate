@@ -334,7 +334,7 @@ EOF
     'portable-serial\ttests/fm-lint.test.sh \t2000' 'portable-serial\t tests/fm-lint.test.sh\t2000' \
     'portable-serial\ttests/fm-lint.test.sh other.test.sh\t2000' 'portable-serial \ttests/fm-lint.test.sh\t2000' \
     'portable-serial\ttests/fm-lint.test.sh\t 2000'; do
-    printf "$row\\n" >"$hints"
+    printf "%b\n" "$row" >"$hints"
     before=$(cksum <"$hints")
     rc=0
     out=$(bash "$repo/bin/fm-refresh-test-hints.sh" --input-dir "$art" 2>&1) || rc=$?
