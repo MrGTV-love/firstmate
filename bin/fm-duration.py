@@ -660,12 +660,11 @@ def _run_sink_pump_process(sink_fd, sink_direct, data_r, stat_w, limit_bound):
                         eof_seen[0] = True
                         detached_end[0] = time.monotonic() + limit_bound
                         q_cond.notify_all()
-                    while not stat_closed[0] and not sink_failed[0]:
-                        if in_nonreg_write[0]:
+                    while time.monotonic() < detached_end[0]:
+                        if in_nonreg_write[0] and not stat_closed[0] and not sink_failed[0]:
                             send_stat_pkt(ord('H'), 1, retries=1)
-                        if stat_closed[0] or sink_failed[0]:
-                            break
                         time.sleep(poll_slice / 2)
+                    os._exit(0)
 
         reader_thread = threading.Thread(target=pump_reader, daemon=True)
         reader_thread.start()
@@ -680,17 +679,18 @@ def _run_sink_pump_process(sink_fd, sink_direct, data_r, stat_w, limit_bound):
                     if (unreported_relay[0] > 0 or unreported_diag[0] > 0) and not stat_closed[0]:
                         break
                     q_cond.wait(poll_slice)
-                if (unreported_relay[0] > 0 or unreported_diag[0] > 0) and not pump_q and not eof_seen[0] and not sink_failed[0]:
-                    pass
-                elif sink_failed[0]:
+                flush_only = False
+                if sink_failed[0]:
                     break
                 elif not pump_q and eof_seen[0]:
                     flush_stat_written(wait_for_pipe=True)
                     break
+                elif not pump_q:
+                    flush_only = True
                 else:
                     end_at = detached_end[0]
                     is_rel_head, head = pump_q[0]
-            if not pump_q and not eof_seen[0] and not sink_failed[0]:
+            if flush_only:
                 flush_stat_written(wait_for_pipe=True)
                 continue
             if end_at is not None:
@@ -2731,22 +2731,26 @@ def own_timeout(key, milliseconds, event_id=None):
         else (l_path.with_name(l_path.name + '.filing.lock') if l_path is not None else None)
     )
     cmd, env = backlog()
-    if marker_dir is not None and filed:
+    if filed:
         pending_existing = []
         for idx_f in filed:
             t_prev = history[idx_f].get('task')
             if t_prev:
-                m_prev = marker_dir / f'.timeout-filing-{t_prev}.json'
-                with contextlib.suppress(OSError):
-                    if m_prev.is_file():
-                        pending_existing.append((t_prev, m_prev))
+                m_prev = (marker_dir / f'.timeout-filing-{t_prev}.json') if marker_dir is not None else None
+                has_m = False
+                if m_prev is not None:
+                    with contextlib.suppress(OSError):
+                        has_m = m_prev.is_file()
+                if has_m or history[idx_f].get('ledger_pending'):
+                    pending_existing.append((t_prev, m_prev, not has_m))
         if pending_existing:
             with _interruptible_filing_lock(filing_lock_path):
-                for t_prev, m_prev in pending_existing:
+                for t_prev, m_prev, force_prev in pending_existing:
                     shown_p = _run_bookkeeping_subproc(cmd + ['show', t_prev], env)
                     _reconcile_pending_fleet_ledger_filed(
                         cmd, env, t_prev, m_prev,
                         shown_p.stdout if shown_p.returncode == 0 else '',
+                        force_check=force_prev,
                     )
     if len(timeouts) < 2 or (filed and timeouts[-1] < filed[-1]):
         return
@@ -2791,12 +2795,19 @@ def own_timeout(key, milliseconds, event_id=None):
                             pending_marker.unlink(missing_ok=True)
                     raise RuntimeError('timeout work could not be filed: ' + result.stderr.strip() + result.stdout.strip())
                 shown_text = shown_retry.stdout
-        _reconcile_pending_fleet_ledger_filed(
+        filed_row = dict(host=HOST, repo=repo(), key=key, event='filed', task=task, previous=previous, recorded_at=now_iso())
+        if not _reconcile_pending_fleet_ledger_filed(
             cmd, env, task, pending_marker, shown_text, force_check=force_ledger_check
-        )
+        ):
+            marker_left = False
+            if pending_marker is not None:
+                with contextlib.suppress(OSError):
+                    marker_left = pending_marker.is_file()
+            if not marker_left:
+                filed_row['ledger_pending'] = True
         with ledger() as (handle, rows):
             if not any(mine(r, key) and r.get('event') == 'filed' and r.get('task') == task for r in rows):
-                append(handle, rows, dict(host=HOST, repo=repo(), key=key, event='filed', task=task, previous=previous, recorded_at=now_iso()))
+                append(handle, rows, filed_row)
     scalar('timeout_work', task, sys.stderr)
 
 
@@ -3380,10 +3391,6 @@ def capture_pre_signal_rows(pid, budget):
     """Capture live process rows in memory inside budget (no disk I/O before SIGTERM)."""
     if budget is not None and budget <= 0:
         return None, True
-    if not os.environ.get('FM_PROC_ROOT_OVERRIDE') and _SYSTEM_PS_CACHE.get(os.environ.get('PATH')) is True:
-        fast_rows = native_snapshot_rows(pid)
-        if fast_rows is not None:
-            return fast_rows, False
     rows_box = []
     error_box = []
     snap_proc_lock = threading.Lock()
@@ -4746,7 +4753,6 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
 
         pass_fds = admission.start_guard(2, key) if admission is not None else ()
         started = time.monotonic()
-        last_output_at = started
         last_progress_paused_until = started
         load_start = load_now()
         child_env = dict(os.environ, FM_DURATION_MANAGED_KEY=key)
@@ -4761,6 +4767,8 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
             stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             pass_fds=pass_fds, preexec_fn=child_preexec,
         )
+        with relay_lock:
+            last_output_at = time.monotonic()
         stream_sinks = ((child.stdout, sys.stdout.buffer), (child.stderr, sys.stderr.buffer))
         if admission is not None:
             admission.close_guard_write()
@@ -5083,26 +5091,27 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
                 next_kernel_probe = probe_at + cadence
                 if done_event.is_set() or not child_running():
                     break
+                active_now = is_baseline = False
                 if k_sample is None:
                     cleanup_window.clear()
                     cleanup_sighted_since = None
                     cleanup_prev_cpu = -1.0
-                    continue
-                is_baseline = cleanup_sighted_since is None
-                if is_baseline:
-                    cleanup_sighted_since = probe_at
-                cleanup_window.append((probe_at, k_sample))
-                while cleanup_window[0][0] < probe_at - IDLE_CPU_WINDOW_SECS:
-                    cleanup_window.popleft()
-                k_gain = k_sample - cleanup_window[0][1]
-                if cleanup_prev_cpu < 0:
-                    cleanup_prev_cpu = k_sample
-                    k_progress = False
                 else:
-                    k_progress = k_sample > cleanup_prev_cpu if inactivity is not None else k_gain > IDLE_CPU_FLOOR_SECS
-                active_now = (not is_baseline and k_runnable) or k_progress
-                if active_now:
-                    cleanup_prev_cpu = max(cleanup_prev_cpu, k_sample)
+                    is_baseline = cleanup_sighted_since is None
+                    if is_baseline:
+                        cleanup_sighted_since = probe_at
+                    cleanup_window.append((probe_at, k_sample))
+                    while cleanup_window[0][0] < probe_at - IDLE_CPU_WINDOW_SECS:
+                        cleanup_window.popleft()
+                    k_gain = k_sample - cleanup_window[0][1]
+                    if cleanup_prev_cpu < 0:
+                        cleanup_prev_cpu = k_sample
+                        k_progress = False
+                    else:
+                        k_progress = k_sample > cleanup_prev_cpu if inactivity is not None else k_gain > IDLE_CPU_FLOOR_SECS
+                    active_now = (not is_baseline and k_runnable) or k_progress
+                    if active_now:
+                        cleanup_prev_cpu = max(cleanup_prev_cpu, k_sample)
                 need_wake_p = False
                 with stop_state_lock:
                     if active_now:
@@ -5115,7 +5124,7 @@ def run(key, command, calibration_file, *, inactivity=None, admission=None, max_
                         with relay_lock:
                             out_at = last_output_at
                         if ((ps_since > 0.0 or samp_since > 0.0)
-                                and probe_at - cleanup_sighted_since >= no_progress
+                                and (cleanup_sighted_since is None or probe_at - cleanup_sighted_since >= no_progress)
                                 and probe_at - max(stop_at, last_progress_snap, out_at) >= no_progress):
                             killed = True
                             signal_child_group(signal.SIGKILL)

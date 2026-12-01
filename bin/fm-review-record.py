@@ -410,21 +410,15 @@ def state_dir(home):
     return state
 
 
-RETURN_HINT_OVERRIDE_VARS = (
-    "FM_ROOT_OVERRIDE",
-    "FM_STATE_OVERRIDE",
-    "FM_DATA_OVERRIDE",
-    "FM_CONFIG_OVERRIDE",
-    "FM_PROJECTS_OVERRIDE",
-    "FM_WAKE_QUEUE",
-    "FM_WAKE_QUEUE_LOCK",
-)
-RETURN_HINT_SCRUB_ALWAYS = (
-    "BASHOPTS",
-    "CDPATH",
+RETURN_HINT_SCALAR_VARS = frozenset({
     "FM_SUPERVISION_ACTOR",
     "FM_WAKE_ACK_AWAY_DAEMON",
-)
+    "FM_GUARD_GRACE",
+    "FM_AFK_MODE",
+    "FM_OPEN_LOOPS_NOW",
+    "FM_TEST_HARNESS",
+})
+RETURN_HINT_SCRUB_FM = 'for _v in "${!FM_@}"; do unset "$_v"; done; exec "$@"'
 RETURN_HINT_MAIN_GUARD = '[ "${FM_SUPERVISION_ACTOR:-main}" = main ] && [ -z "${FM_WAKE_ACK_AWAY_DAEMON:-}" ]'
 
 
@@ -440,35 +434,25 @@ def logical_cwd():
 
 
 def return_hint(state):
-    parts = ["env"]
     raw_home = os.environ.get("FM_HOME")
     home = raw_home if raw_home else str(state.parent)
     need_cwd = not os.path.isabs(home)
-    physical_at_refusal = "physical" in os.environ.get("SHELLOPTS", "").split(":")
-    if not physical_at_refusal:
-        parts.extend(["-u", "SHELLOPTS"])
-    for var in RETURN_HINT_SCRUB_ALWAYS:
-        parts.extend(["-u", var])
-    for var in RETURN_HINT_OVERRIDE_VARS:
-        if not os.environ.get(var):
-            parts.extend(["-u", var])
-    if physical_at_refusal:
+    parts = ["env", "-u", "SHELLOPTS", "-u", "BASHOPTS", "-u", "CDPATH", "bash", "-c",
+             shlex.quote(RETURN_HINT_SCRUB_FM), "fm-afk-return", "env"]
+    if "physical" in os.environ.get("SHELLOPTS", "").split(":"):
         parts.append("SHELLOPTS=physical")
     parts.append(f"FM_HOME={shlex.quote(home)}")
-    for var in (
-        "FM_STATE_OVERRIDE",
-        "FM_DATA_OVERRIDE",
-        "FM_CONFIG_OVERRIDE",
-        "FM_ROOT_OVERRIDE",
-        "FM_PROJECTS_OVERRIDE",
-        "FM_WAKE_QUEUE",
-        "FM_WAKE_QUEUE_LOCK",
-    ):
-        value = os.environ.get(var)
-        if value:
-            if not os.path.isabs(value):
-                need_cwd = True
-            parts.append(f"{var}={shlex.quote(value)}")
+    for var in sorted(os.environ):
+        if not var.startswith("FM_") or var == "FM_HOME":
+            continue
+        value = os.environ[var]
+        if var == "FM_SUPERVISION_ACTOR" and value not in ("", "main"):
+            continue
+        if var == "FM_WAKE_ACK_AWAY_DAEMON" and value != "":
+            continue
+        if var not in RETURN_HINT_SCALAR_VARS and value and not os.path.isabs(value):
+            need_cwd = True
+        parts.append(f"{var}={shlex.quote(value)}")
     parts.append(shlex.quote(str(BIN / "fm-afk-return.sh")))
     cmd = " ".join(parts)
     if need_cwd:
