@@ -1,0 +1,32 @@
+### dsh launch: outer selection in the pane, then inner selection in the launch shell, as fm-spawn stages it
+selector (outer): admitted mode=config
+selector (inner): admitted mode=config
+pane env after selector: GIT_CONFIG_COUNT=<unset> KEY_0=<unset>
+env after dsh scrub: GIT_CONFIG_PARAMETERS
+git config maintenance.pack-refs.enabled = false
+git config fetch.prune (numbered pane entry) = false
+git config user.name (pane KEY_1=Numbered, pane GCP row=GcpWins) = GcpWins
+git hook list commit-msg = fm-strip,fm-scan-commit
+git hook list pre-push = fm-scan-push
+
+### dsh relaunch: a pane that already went through both selections is selected again
+selector (outer): admitted mode=config
+selector (inner): admitted mode=config
+selector (outer): admitted mode=config
+selector (inner): admitted mode=config
+pane env after selector: GIT_CONFIG_COUNT=<unset> KEY_0=<unset>
+env after dsh scrub: GIT_CONFIG_PARAMETERS
+git config maintenance.pack-refs.enabled = false
+git config fetch.prune (numbered pane entry) = false
+git config user.name (pane KEY_1=Numbered, pane GCP row=GcpWins) = GcpWins
+git hook list commit-msg = fm-strip,fm-scan-commit
+git hook list pre-push = fm-scan-push
+
+### control: non-dsh numbered carrier through the same dsh scrub (what dsh would see without this fix)
+selector: mode=legacy COUNT=3
+env after dsh scrub: GIT_CONFIG_COUNT GIT_CONFIG_VALUE_0 GIT_CONFIG_VALUE_1 GIT_CONFIG_VALUE_2
+git config maintenance.pack-refs.enabled = ERROR: error: missing config key GIT_CONFIG_KEY_0
+git config fetch.prune (numbered pane entry) = ERROR: error: missing config key GIT_CONFIG_KEY_0
+git config user.name (pane KEY_1=Numbered, pane GCP row=GcpWins) = ERROR: error: missing config key GIT_CONFIG_KEY_0
+git hook list commit-msg = ERROR: error: missing config key GIT_CONFIG_KEY_0
+git hook list pre-push = ERROR: error: missing config key GIT_CONFIG_KEY_0

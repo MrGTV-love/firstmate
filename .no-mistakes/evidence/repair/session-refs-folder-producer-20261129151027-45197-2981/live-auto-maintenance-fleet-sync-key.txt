@@ -1,0 +1,6 @@
+### control: clone without the key
+control: key=[] loose fm refs before=21
+control: after commit in linked worktree, refs/heads/fm ABSENT
+### keyed: clone whose key bin/fm-fleet-sync.sh wrote (projects/alpha)
+keyed: key=[false] loose fm refs before=21
+keyed: after commit in linked worktree, refs/heads/fm present (21 loose refs)

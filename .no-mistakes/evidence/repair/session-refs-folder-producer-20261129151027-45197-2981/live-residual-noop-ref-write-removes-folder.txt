@@ -1,0 +1,6 @@
+git version 2.54.0 (Apple Git-157); key=false; every fm/ ref is packed-only
+  restored empty refs/heads/fm, then git rev-parse fm/t1                              -> present
+  restored empty refs/heads/fm, then git for-each-ref refs/heads/fm                   -> present
+  restored empty refs/heads/fm, then git -C ../wt reset -q HEAD                       -> ABSENT
+  restored empty refs/heads/fm, then git update-ref refs/heads/fm/t1 1ff9789a927dc2b09570ac70aab3780806fdc80c -> ABSENT
+  restored empty refs/heads/fm, then git branch -f fm/t2 fm/t1                        -> ABSENT

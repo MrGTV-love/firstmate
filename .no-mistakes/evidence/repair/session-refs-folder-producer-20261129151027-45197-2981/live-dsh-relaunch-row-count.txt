@@ -1,0 +1,4 @@
+### dsh relaunch (outer inner outer inner selections) -> count of maintenance.pack-refs.enabled rows, count of fetch.prune rows, git --get-all value
+       1
+       1
+false

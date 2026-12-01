@@ -1,0 +1,31 @@
+Note: in the per-repo tables below, the row with an empty label is the FM_HOME (firstmate home) repository itself.
+
+### BEFORE sync: maintenance.pack-refs.enabled per repo (--local --get-all)
+           
+/projects/alpha true,
+/projects/beta true,false,
+/projects/gamma 
+
+### BEFORE sync: ref folders
+alpha: logs/refs/heads/fm refs/heads/fm 
+beta: logs/refs/heads/fm refs/heads/fm 
+
+### RUN whole-fleet: FM_HOME=<lab> bin/fm-fleet-sync.sh  (CDPATH exported to a bogus dir)
+alpha: pruned fm/t1
+alpha: already current
+beta: pruned fm/t9
+beta: already current
+gamma: skipped: local-only project
+exit=0
+
+### AFTER sync: maintenance.pack-refs.enabled per repo (raw --local --get-all)
+                 [false,]
+/projects/alpha  [false,]
+/projects/beta   [false,]
+/projects/gamma  [false,]
+
+### AFTER sync: ref folders (pruned branches gone, folders restored)
+alpha branches: main 
+alpha dirs: logs/refs/heads/fm refs/heads/fm 
+beta branches: main 
+beta dirs: logs/refs/heads/fix logs/refs/heads/fm refs/heads/fix refs/heads/fm 

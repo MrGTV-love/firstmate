@@ -1,0 +1,21 @@
+
+### CONTROL (plain git, no firstmate helper): deleting the last loose ref removes the folder
+/Users/charlesabrooker/tmp/fm-fleetlab.NigPpq/control/.git/refs/heads/fm
+ls: /Users/charlesabrooker/tmp/fm-fleetlab.NigPpq/control/.git/refs/heads/fm: No such file or directory
+
+### NEW CLONE, single-project form: bin/fm-fleet-sync.sh delta (project initialization step)
+before: []
+delta: already current
+exit=0
+after:  [false]
+
+### ADVERSARIAL: key write fails (clone .git made read-only) -> one warning line, sync continues
+delta: warning: could not set maintenance.pack-refs.enabled=false: error: could not lock config file .git/config: Permission denied
+alpha: already current
+beta: already current
+delta: already current
+gamma: skipped: local-only project
+exit=0
+
+### IDEMPOTENT: second sync on an already-false key does not rewrite .git/config
+alpha config mtime:inode before=1796100542:2551008607 after=1796100542:2551008607

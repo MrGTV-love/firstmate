@@ -1,0 +1,17 @@
+### 1. single-project form (fm-fleet-sync.sh one): clone gets the key, the home repo is left alone
+one: already current
+  exit=0
+  home key=[]  projects/one key=[false,]
+### 2. whole-fleet form with a stale $FM_HOME/.git/config.lock: one 'firstmate: warning' line, clones still sync
+firstmate: warning: could not set maintenance.pack-refs.enabled=false: error: could not lock config file .git/config: File exists
+one: already current
+  exit=0
+  home key=[]  projects/one key=[false,]
+### 3. bin/fm-bootstrap.sh on the same home relays it (FLEET_SYNC lines only)
+  bootstrap exit=0
+  FLEET_SYNC: firstmate: warning: could not set maintenance.pack-refs.enabled=false: error: could not lock config file .git/config: File exists
+### 4. outranking values: worktree-config true and GIT_CONFIG_PARAMETERS true -> no second warning
+  effective in clone before: true
+one: already current
+  exit=0
+  local key after=[false,]

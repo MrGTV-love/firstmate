@@ -1,0 +1,4 @@
+### FM_HOME=<disposable lab> bin/fm-bootstrap.sh (projects/delta has a stale .git/config.lock) - FLEET_SYNC lines only
+bootstrap rc=0
+FLEET_SYNC: delta: warning: could not set maintenance.pack-refs.enabled=false: error: could not lock config file .git/config: File exists
+FLEET_SYNC: alpha-wt: STUCK: on branch fm/work, 0 commits behind origin/main - needs attention

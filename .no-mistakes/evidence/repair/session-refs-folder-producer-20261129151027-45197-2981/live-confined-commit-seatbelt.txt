@@ -1,0 +1,14 @@
+### A. folder present: the confined worker commits
+  confined commit rc=0
+### B. an unconfined actor empties refs/heads/fm (pack-refs --all --prune, as git auto maintenance does without the key)
+  refs/heads/fm ABSENT
+fatal: cannot lock ref 'HEAD': unable to create directory for <lab>/projects/proj/.git/refs/heads/fm/t1
+  confined commit rc=128
+### C. bin/fm-branch-ref-dirs-lib.sh restores the folder (as fleet-sync/teardown/landing-loop call it), then the confined worker commits
+  refs/heads/fm present
+  drwxr-xr-x@ 4 charlesabrooker  staff  128 Nov 30 23:19 <lab>/projects/proj/.git/logs/refs/heads/fm
+  drwxr-xr-x@ 2 charlesabrooker  staff   64 Nov 30 23:19 <lab>/projects/proj/.git/refs/heads/fm
+  status: M  f
+  confined commit rc=0
+  after C: refs/heads/fm present
+  branch fm/t1 log: C A c0 
