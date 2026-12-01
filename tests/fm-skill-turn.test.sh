@@ -869,6 +869,30 @@ try {
   assert.deepEqual(rBroad.active_skills, []);
   assert.ok(!rBroad.rendered_context.includes('BROAD_ROOT_DOCS_BODY'));
 
+  // 16b. A Firstmate home outside the workspace, the user home, and the code root is as broad as
+  //      they are: a workspace skill root that resolves to it authorizes none of its children
+  const extHome = path.join(TMP, 'ext-fm-home');
+  const extWs = path.join(TMP, 'ext-ws');
+  fs.mkdirSync(path.join(extHome, 'data'), { recursive: true });
+  fs.mkdirSync(path.join(extHome, 'config'), { recursive: true });
+  fs.mkdirSync(path.join(extWs, '.claude'), { recursive: true });
+  fs.writeFileSync(path.join(extHome, 'data', 'SKILL.md'), '---\nname: data\ndescription: Home data.\n---\nEXTERNAL_HOME_DATA_BODY\n');
+  fs.symlinkSync(extHome, path.join(extWs, '.claude', 'skills'));
+  const extIndex = JSON.parse((await execFileAsync(process.execPath, [
+    path.join(ROOT, 'bin/fm-skill-index.mjs'), 'build', '--workspace', extWs, '--home', emptyDir, '--fm-root', emptyDir,
+    '--fm-home', extHome, '--no-cache', '--json',
+  ])).stdout);
+  assert.deepEqual(extIndex.skills.map((s) => s.name), [], 'a skill root resolving to the Firstmate home was indexed');
+  const rExt = await new Promise((resolve, reject) => {
+    const child = execFile(process.execPath, [
+      TURN_BIN, 'select', '--session-id', 's-ext-home', '--turn-id', 'eh1', '--workspace', extWs, '--harness', 'claude',
+      '--home', emptyDir, '--fm-root', emptyDir, '--fm-home', extHome, '--state-dir', STATE_DIR, '--no-cache',
+    ], { env: seamEnv() }, (err, stdout, stderr) => (err ? reject(new Error(stderr)) : resolve(JSON.parse(stdout))));
+    child.stdin.end(JSON.stringify({ prompt: '/data' }));
+  });
+  assert.deepEqual(rExt.active_skills, []);
+  assert.ok(!rExt.rendered_context.includes('EXTERNAL_HOME_DATA_BODY'));
+
   // 17. Alias expansion does not depend on what was tokenized before: "ci/cd" in the last catalog
   //     description does not hide the pipeline skill from the next "ci/cd" query
   const aliasRoot = path.join(TMP, 'alias-skills');
@@ -1119,6 +1143,7 @@ fi
 ADAPT_INBOX="$ADAPT_STATE/task-steer.inbox"
 mkdir -p "$ADAPT_INBOX"
 printf '%s\n' 'schema=fm-task-inbox.v1' 'at=2026-01-01T00:00:00Z' '--' '/tdd cover the retry helper' >"$ADAPT_INBOX/0001.msg"
+printf '%s\n' 'schema=fm-task-inbox.v1' 'at=2026-01-01T00:00:01Z' '--' '/skill:tdd cover the retry helper' >"$ADAPT_INBOX/0002.msg"
 steer_doorbell=": Firstmate instruction waiting: 'task-steer.inbox/0001.msg' in \"\$FM_TASK_INBOX\" - after earlier acks read only it, omp :raw - act, mv handled/."
 steer_out=$(conv_event conv-steer "$steer_doorbell" | run_adapt_hook FM_TASK_INBOX="$ADAPT_INBOX")
 if [ "$(delivery_mode "$steer_out" tdd)" = inline ] && [ -f "$ADAPT_INBOX/0001.msg" ] && [ ! -e "$ADAPT_INBOX/handled" ]; then
@@ -1183,6 +1208,11 @@ assert.equal(receipts().at(-1).session_id, "task-omp-gen-1");
 // A task-inbox doorbell is selected on the record it names
 const steer = await handlers.before_agent_start({ prompt: process.env.STEER_DOORBELL }, conversation("/sessions/steer.jsonl", "steer"));
 assert.ok(steer.message.content.includes(body));
+// omp expands only a /skill: command it receives itself: the picker delivers one inside a steering record
+const steerSkill = await handlers.before_agent_start({ prompt: process.env.STEER_DOORBELL.replace("0001.msg", "0002.msg") }, conversation("/sessions/steer-skill.jsonl", "steer-skill"));
+assert.ok(steerSkill && steerSkill.message.content.includes("<active-skill name=\"tdd\" mode=\"inline\">"), "a steered /skill:tdd was not delivered");
+assert.ok(steerSkill.message.content.includes(body));
+assert.equal(await handlers.before_agent_start({ prompt: "/skill:tdd typed to omp" }, conversation("/sessions/native.jsonl", "native")), undefined);
 // A body larger than the default child output buffer arrives whole, and the event loop keeps
 // running while the picker child works
 let ticks = 0;
@@ -1475,6 +1505,15 @@ SH
   spawn_out=$(FM_FAKE_LAUNCH_LOG="$launch_log" \
     fm_test_run_spawn "$shome" "$spool" "$sfake" "$name" "$sproj" --mode no-mistakes --yolo off ${spawn_flags[@]+"${spawn_flags[@]}"} 2>&1) || fail "fm-spawn ($name) failed: $spawn_out"
 
+  if [ "$expect" = "raw" ]; then
+    # The launch command is the generated interface the pane runs. The raw command is nested in
+    # shell quoting there, so the check is: the placeholder is gone and the settings JSON follows.
+    grep -Eq -- "--settings=['\\\\]*\\{\"feedbackDrafts\":\"off\"" "$launch_log" ||
+      fail "raw launch ($name) did not expand --settings=__CLAUDESETTINGS__: $(grep -o -- '--settings=.\{0,160\}' "$launch_log" || true)"
+    assert_not_contains "$(cat "$launch_log")" "__CLAUDESETTINGS__" "raw launch ($name) leaves no settings placeholder"
+    assert_not_contains "$(cat "$launch_log")" "--disable-slash-commands" "raw launch ($name) is not opted in"
+    return 0
+  fi
   if [ "$harness" = "claude" ]; then
     local lcmd settings_file
     lcmd=$(cat "$launch_log")
@@ -1519,9 +1558,50 @@ spawn_toggle_case claude-off claude off
 spawn_toggle_case claude-on claude on
 spawn_toggle_case omp-off omp off
 spawn_toggle_case omp-on omp on
+# A raw launch command keeps its documented __CLAUDESETTINGS__ value placeholder, toggle or not
+spawn_toggle_case claude-raw-off claude off raw "claude --settings=__CLAUDESETTINGS__ go"
+spawn_toggle_case claude-raw-on claude on raw "claude --settings=__CLAUDESETTINGS__ go"
 # The --omp-no-helpers posture makes no secondary-model request, so it is not opted in
 spawn_toggle_case omp-no-helpers omp on off --omp-no-helpers
 pass "C5 disposable bin/fm-spawn.sh verifies config/zero-context-skills toggle off vs on for both Claude Code and omp"
+
+# Opting out and relaunching removes the picker hooks from kept Claude settings, also where a
+# worker command shares their hook entry, and keeps the worker commands. The relaunch fixture
+# owns its own temp root and cleanup, so the case runs as its own script.
+KEPT_CASE="$TMP_ROOT/kept-settings-case.sh"
+cat >"$KEPT_CASE" <<'SH'
+#!/usr/bin/env bash
+set -u
+# shellcheck source=tests/fm-control-relaunch-helpers.sh
+. "$TEST_ROOT/tests/fm-control-relaunch-helpers.sh"
+# shellcheck source=tests/fm-control-relaunch-slot-helpers.sh
+. "$TEST_ROOT/tests/fm-control-relaunch-slot-helpers.sh"
+id=adoptpicker
+make_adopt_case adopt-picker "$id" src
+settings="$ADOPT_DIR/wt/.claude/settings.local.json"
+mkdir -p "$ADOPT_DIR/home/config"
+: >"$ADOPT_DIR/home/config/zero-context-skills"
+out=$(run_adopt_control "$ADOPT_DIR" "$id") || fail "the opted-in relaunch failed: $out"
+picker='select(.type == "command" and (.command | contains("fm-claude-skill-hook.sh")))'
+jq -e "([.hooks.UserPromptSubmit[].hooks[] | $picker] | length == 1) and ([.hooks.SessionStart[] | select(.matcher == \"compact\") | .hooks[] | $picker] | length == 1)" "$settings" >/dev/null ||
+  fail "the opted-in relaunch wrote no picker hooks: $(cat "$settings")"
+edited=$(jq -c '(.hooks.UserPromptSubmit[] | select(any(.hooks[]; .command | contains("fm-claude-skill-hook.sh"))) | .hooks) += [{type: "command", command: "worker-submit-hook"}]
+  | (.hooks.SessionStart[] | select(.matcher == "compact") | .hooks) += [{type: "command", command: "worker-compact-hook"}]' "$settings")
+printf '%s\n' "$edited" >"$settings"
+rm "$ADOPT_DIR/home/config/zero-context-skills"
+out=$(run_adopt_control "$ADOPT_DIR" "$id") || fail "the opted-out relaunch failed: $out"
+jq -e '([.. | objects | select(has("command")) | .command | select(contains("fm-claude-skill-hook.sh"))] | length == 0)
+  and ([.hooks.UserPromptSubmit[].hooks[].command | select(. == "worker-submit-hook")] | length == 1)
+  and ([.hooks.SessionStart[] | select(.matcher == "compact") | .hooks[].command] == ["worker-compact-hook"])
+  and ([.hooks.UserPromptSubmit[].hooks[].command | select(contains("fm-busy-event.sh"))] | length == 1)' "$settings" >/dev/null ||
+  fail "the opted-out relaunch kept a picker hook or lost a worker hook: $(cat "$settings")"
+printf 'KEPT_SETTINGS_CASE_OK\n'
+SH
+if kept_case_out=$(TEST_ROOT="$ROOT" bash "$KEPT_CASE" 2>&1) && [ "$(printf '%s\n' "$kept_case_out" | tail -n 1)" = KEPT_SETTINGS_CASE_OK ]; then
+  pass "relaunch after opting out strips picker hooks from mixed kept UserPromptSubmit and compact SessionStart entries and keeps worker hooks"
+else
+  fail "kept settings relaunch case failed: $kept_case_out"
+fi
 
 # ---------------------------------------------------------------------------
 # 6. C5 Deterministic 5-file version-pin scan (+ pin mutant!)

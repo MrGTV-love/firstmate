@@ -122,11 +122,12 @@ export default function ompZeroCtxSkillPicker(pi: any): void {
 
   pi.on("before_agent_start", async (event: any, ctx: any) => {
     const eventPrompt = typeof event?.prompt === "string" ? event.prompt : "";
+    // A native /skill:<name> command is omp's to expand, and omp expands it before this event:
+    // the prompt then opens with omp's own skill header and already carries the body. This
+    // holds for what omp itself received, not for a steering record a doorbell names.
+    if (/^(\/skill:[a-z0-9][a-z0-9_-]*\b|\[IMPORTANT: User invoked the "[^"]+" skill;)/i.test(eventPrompt.trim())) return undefined;
     const prompt = steeredInstructionText(eventPrompt);
     if (!prompt.trim()) return undefined;
-    // A native /skill:<name> command is omp's to expand, and omp expands it before this event:
-    // the prompt then opens with omp's own skill header and already carries the body.
-    if (/^(\/skill:[a-z0-9][a-z0-9_-]*\b|\[IMPORTANT: User invoked the "[^"]+" skill;)/i.test(prompt.trim())) return undefined;
 
     const workspace = process.env.FM_SKILL_WORKSPACE || ctx?.cwd || process.cwd();
     const sessionId = resolveSessionId(ctx, workspace);

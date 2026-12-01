@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Compiled zero-context skill catalog indexer for Firstmate's per-turn skill picker.
 // Usage:
-//   node bin/fm-skill-index.mjs build [--workspace <dir>] [--fm-root <dir>] [--home <dir>]
+//   node bin/fm-skill-index.mjs build [--workspace <dir>] [--fm-root <dir>] [--fm-home <dir>] [--home <dir>]
 //        [--root <label>=<dir>]... [--cache <path>] [--no-cache] [--json]
 //   node bin/fm-skill-index.mjs roots [--workspace <dir>] [--fm-root <dir>] [--home <dir>]
 //        [--root <label>=<dir>]...
@@ -120,10 +120,11 @@ export function parseFrontmatter(text) {
 
 /**
  * The realpath of a skill root directory, or null when it is absent or broad. A root that
- * resolves to the workspace, the home, the Firstmate root, or any directory above one of
- * them (the filesystem root included) is not a skill directory and authorizes nothing.
+ * resolves to the workspace, the user home, the Firstmate code root, the Firstmate home, or
+ * any directory above one of them (the filesystem root included) is not a skill directory
+ * and authorizes nothing.
  */
-function narrowRootRealpath(rootPath, { workspace, fmRoot, homeDir }) {
+function narrowRootRealpath(rootPath, { workspace, fmRoot, fmHome, homeDir }) {
   let real;
   try {
     if (!fs.statSync(rootPath).isDirectory()) return null;
@@ -131,7 +132,7 @@ function narrowRootRealpath(rootPath, { workspace, fmRoot, homeDir }) {
   } catch {
     return null;
   }
-  for (const dir of [workspace, fmRoot, homeDir]) {
+  for (const dir of [workspace, fmRoot, fmHome, homeDir]) {
     let broad;
     try {
       broad = fs.realpathSync(dir);
@@ -150,6 +151,7 @@ function narrowRootRealpath(rootPath, { workspace, fmRoot, homeDir }) {
 export function defaultSkillRoots({
   workspace = process.cwd(),
   fmRoot = DEFAULT_FM_ROOT,
+  fmHome = process.env.FM_HOME || fmRoot,
   homeDir = os.homedir(),
   extraRoots = [],
 } = {}) {
@@ -178,7 +180,7 @@ export function defaultSkillRoots({
     const norm = path.resolve(r.path);
     if (seen.has(norm)) continue;
     seen.add(norm);
-    roots.push({ ...r, path: norm, realpath: narrowRootRealpath(norm, { workspace, fmRoot, homeDir }) });
+    roots.push({ ...r, path: norm, realpath: narrowRootRealpath(norm, { workspace, fmRoot, fmHome, homeDir }) });
   }
   return roots;
 }
@@ -278,6 +280,7 @@ export function defaultCachePath(homeDir = os.homedir()) {
 export function buildSkillIndex({
   workspace = process.cwd(),
   fmRoot = DEFAULT_FM_ROOT,
+  fmHome = process.env.FM_HOME || fmRoot,
   homeDir = os.homedir(),
   rootsOverride = null,
   extraRoots = [],
@@ -287,9 +290,9 @@ export function buildSkillIndex({
   const roots = rootsOverride
     ? rootsOverride.map((r) => {
         const norm = path.resolve(r.path);
-        return { label: r.label, scope: r.scope || 'custom', path: norm, realpath: narrowRootRealpath(norm, { workspace, fmRoot, homeDir }) };
+        return { label: r.label, scope: r.scope || 'custom', path: norm, realpath: narrowRootRealpath(norm, { workspace, fmRoot, fmHome, homeDir }) };
       })
-    : defaultSkillRoots({ workspace, fmRoot, homeDir, extraRoots });
+    : defaultSkillRoots({ workspace, fmRoot, fmHome, homeDir, extraRoots });
 
   const authorizedRealRoots = [...new Set(roots.map((r) => r.realpath).filter(Boolean))];
   const signature = computeRootsSignature(roots);
@@ -398,7 +401,7 @@ export function buildSkillIndex({
 function printHelp() {
   process.stdout.write(
     'Usage:\n' +
-    '  node bin/fm-skill-index.mjs build [--workspace <dir>] [--fm-root <dir>] [--home <dir>]\n' +
+    '  node bin/fm-skill-index.mjs build [--workspace <dir>] [--fm-root <dir>] [--fm-home <dir>] [--home <dir>]\n' +
     '       [--root <label>=<dir>]... [--only-roots] [--cache <path>] [--no-cache] [--json]\n' +
     '  node bin/fm-skill-index.mjs roots [--workspace <dir>] [--fm-root <dir>] [--home <dir>]\n' +
     '       [--root <label>=<dir>]... [--only-roots]\n'
@@ -412,6 +415,7 @@ function parseCliArgs(argv) {
     cmd,
     workspace: process.cwd(),
     fmRoot: DEFAULT_FM_ROOT,
+    fmHome: null,
     homeDir: os.homedir(),
     extraRoots: [],
     onlyRoots: false,
@@ -423,6 +427,7 @@ function parseCliArgs(argv) {
     const a = argv[i];
     if (a === '--workspace') opts.workspace = argv[++i];
     else if (a === '--fm-root') opts.fmRoot = argv[++i];
+    else if (a === '--fm-home') opts.fmHome = argv[++i];
     else if (a === '--home') opts.homeDir = argv[++i];
     else if (a === '--cache') opts.cachePath = argv[++i];
     else if (a === '--no-cache') opts.useCache = false;
@@ -452,6 +457,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
     const buildOpts = {
       workspace: opts.workspace,
       fmRoot: opts.fmRoot,
+      fmHome: opts.fmHome || process.env.FM_HOME || opts.fmRoot,
       homeDir: opts.homeDir,
       rootsOverride: opts.onlyRoots ? opts.extraRoots : null,
       extraRoots: opts.onlyRoots ? [] : opts.extraRoots,
@@ -461,7 +467,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
     if (opts.cmd === 'roots') {
       const roots = opts.onlyRoots
         ? buildOpts.rootsOverride
-        : defaultSkillRoots({ workspace: opts.workspace, fmRoot: opts.fmRoot, homeDir: opts.homeDir, extraRoots: opts.extraRoots });
+        : defaultSkillRoots({ workspace: opts.workspace, fmRoot: opts.fmRoot, fmHome: buildOpts.fmHome, homeDir: opts.homeDir, extraRoots: opts.extraRoots });
       process.stdout.write(JSON.stringify(roots, null, 2) + '\n');
     } else if (opts.cmd === 'build') {
       const idx = buildSkillIndex(buildOpts);

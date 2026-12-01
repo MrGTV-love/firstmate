@@ -7750,8 +7750,8 @@ PY
 }
 SPAWN_KEPT_SETTINGS=
 # The worker's kept settings are not lost to the fresh wiring: their hook and permission entries stay effective beside it.
-# Firstmate's own previous entries (busy and guard hooks of this task) are dropped from the kept side so they do not
-# pile up; no other key of the worker's file is carried into the active file, so an override such as disableAllHooks
+# Firstmate's own previous commands (busy, guard and skill-picker hooks of this task) are dropped from the kept side,
+# also from an entry that holds a worker command beside them, so they do not pile up or outlive their opt-in; no other key of the worker's file is carried into the active file, so an override such as disableAllHooks
 # or an env entry is never applied, and the mode is restored. The kept copy itself stays byte for byte at its kept path.
 # A kept file that does not parse stays byte for byte at its kept path and the report says so; the base for the merge is then
 # the most recent parseable version the launch can establish: the version staged in the index, else the committed one, so a
@@ -7788,18 +7788,19 @@ except (OSError, ValueError) as exc:
 with open(active, encoding="utf-8") as handle:
     fresh = json.load(handle)
 ours = ("fm-busy-event.sh", "fm-jev-guard-hook.sh", "fm-claude-skill-hook.sh")
-def foreign(entry):
+def without_ours(entry):
     hooks = entry.get("hooks") if isinstance(entry, dict) else None
     if not isinstance(hooks, list):
-        return True
-    return not all(isinstance(h, dict) and any(m in str(h.get("command", "")) for m in ours) and task in str(h.get("command", "")) for h in hooks)
+        return entry
+    kept_hooks = [h for h in hooks if not (isinstance(h, dict) and any(m in str(h.get("command", "")) for m in ours) and task in str(h.get("command", "")))]
+    return dict(entry, hooks=kept_hooks) if kept_hooks else None
 merged = dict(fresh)
 merged_hooks = {}
 for event, entries in (old.get("hooks") if isinstance(old.get("hooks"), dict) else {}).items():
     if not isinstance(entries, list):
         merged_hooks[event] = entries
-    elif [e for e in entries if foreign(e)]:
-        merged_hooks[event] = [e for e in entries if foreign(e)]
+    elif [e for e in map(without_ours, entries) if e is not None]:
+        merged_hooks[event] = [e for e in map(without_ours, entries) if e is not None]
 for event, entries in (fresh.get("hooks") or {}).items():
     merged_hooks[event] = (merged_hooks[event] if isinstance(merged_hooks.get(event), list) else []) + entries
 merged["hooks"] = merged_hooks

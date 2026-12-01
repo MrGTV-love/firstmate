@@ -494,6 +494,7 @@ export async function selectTurn(req, opts = {}) {
     const index = buildSkillIndex({
       workspace: req.workspace,
       fmRoot: opts.fmRoot || DEFAULT_FM_ROOT,
+      fmHome,
       homeDir: opts.homeDir || os.homedir(),
       rootsOverride: opts.onlyRoots ? opts.extraRoots || [] : null,
       extraRoots: opts.onlyRoots ? [] : opts.extraRoots || [],
