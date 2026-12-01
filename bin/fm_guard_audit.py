@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+from bisect import bisect_right
 from dataclasses import dataclass
 import io
 import json
@@ -86,17 +87,25 @@ _EXEC_RE = re.compile(
 )
 _REMEDY_SPLIT_RE = re.compile(r'[ ()`",;\n]+')
 _REMEDY_PATH_PREFIX_RE = re.compile(r"^(?:bin|scripts|tests|docs|config|state|\.claude|\.codex|\.github|\.pi|\.grok|\.omp|\.cursor|\.opencode|\.tac)/")
-_WRITER_CALL_RE = re.compile(r"fm_guard_event|fm-guard-event\.sh")
 
 _REFUSED_BRACKET_RE = re.compile(r"REFUSED \[([a-z0-9][a-z0-9-]*)\]:")
 _REFUSED_KV_RE = re.compile(r"REFUSED: guard=([a-z0-9][a-z0-9-]*)(?![A-Za-z0-9_%${-])")
 _SH_REFUSE_CALL_RE = re.compile(r"(?:^\s*|[;&|({`]\s*|\$\(\s*|\b(?:then|do|else|elif|if|while|until)\s+|!\s*)(?:fm_refuse|fm_refuse_format)\s+")
-_SH_EVENT_CALL_RE = re.compile(r'(?:^|[\s"/(])(?P<cmd>fm-guard-event\.sh|fm_guard_event)"?\s+')
-_JS_REFUSE_CALL_RE = re.compile(r"(?<!function\s)\b(?:fmRefuse|fm_refuse)\s*\(\s*(['\"`])([a-z0-9][a-z0-9-]*)\1")
-_JS_EVENT_CALL_RE = re.compile(r"(?<!function\s)\b(?:fm_guard_event|guardEvent)\s*\(\s*(['\"`])([a-z0-9][a-z0-9-]*)\1")
+_SH_EVENT_CALL_RE = re.compile(r'(?:^|[\s"/(;&|{`])(?P<cmd>fm-guard-event\.sh|fm_guard_event)"?\s+')
+_SH_NON_WRITER_HEAD_RE = re.compile(r"^\s*(?:grep|egrep|fgrep|sed|awk|echo|printf|test|\[|\[\[)\b")
+_JS_REFUSE_CALL_RE = re.compile(r"(?:(\bfunction)\s+)?\b(?:fmRefuse|fm_refuse|fmRefuseFormat|fm_refuse_format)(?:\s*<[^>()]*>)?\s*\(\s*(['\"`])([a-z0-9][a-z0-9-]*)\2")
+_JS_EVENT_CALL_RE = re.compile(r"(?:(\bfunction)\s+)?\b(?:fm_guard_event|guardEvent)\s*\(\s*(['\"`])([a-z0-9][a-z0-9-]*)\2")
 _JS_WRITER_ARR_RE = re.compile(r"\[(?:[^\]]*?(?:fm-guard-event\.sh|GUARD_EVENT_WRITER))\s*,\s*(['\"`])([a-z0-9][a-z0-9-]*)\1")
-_HEREDOC_RE = re.compile(r"<<(-?)[ \t]*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\2")
+_JS_WRITER_EXEC_RE = re.compile(r"(?:(\bfunction)\s+)?\b(?:guardEvent|runWriter|execFile|execFileSync|spawn|spawnSync|exec|execSync)\s*\(")
+_JS_REGEX_PREV_KEYWORDS = frozenset({"return", "case", "throw", "typeof", "void", "delete", "in", "of", "instanceof", "new", "yield", "await", "else", "do"})
+_JS_REGEX_PREV_PUNCT = frozenset({"", "(", ",", "=", ":", "[", "!", "&", "|", "?", "{", "}", ";", "~", "^", "+", "-", "*", "%", "<", ">"})
 _HASH_TAG_RE = re.compile(r"^fm-guard:\s*([a-z0-9][a-z0-9-]*(?:\s*,\s*[a-z0-9][a-z0-9-]*)*)")
+_SH_USAGE_FN_RE = re.compile(r"^\s*(?:function\s+)?(?:usage|show_usage|print_usage|show_help|print_help|help_text)\s*(?:\(\))?\s*\{")
+_SH_HELP_CASE_RE = re.compile(r"^\s*\(?\s*(?:-h|--help|help|-\?)(?:\s*\|\s*(?:-h|--help|help|-\?))*\s*\)")
+_SH_CASE_END_RE = re.compile(r"(?:;;|;&|;;&|\besac\b)")
+_JS_USAGE_FN_RE = re.compile(r"^\s*(?:export\s+)?function\s+(?:usage|showUsage|printUsage|showHelp|printHelp|helpText)\s*\(")
+_PY_HELP_FN_NAMES = frozenset({"usage", "show_usage", "print_usage", "show_help", "print_help", "help_text"})
+_HELP_FLAG_STRINGS = frozenset({"-h", "--help", "--print-help-text", "help"})
 
 
 def _empty_report(mode: Mode, exit_code: int, message: str) -> AuditReport:
@@ -109,23 +118,42 @@ def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, errors="replace", check=False, env=env)
 
 
+def _rel_under_root(root: Path, target: Path) -> str | None:
+    try:
+        return target.resolve().relative_to(root.resolve()).as_posix()
+    except (OSError, ValueError):
+        return None
+
+
+def _is_existing_repo_file(root_dir: Path, rel: str) -> bool:
+    if not rel or any(ord(ch) < 32 or ord(ch) == 127 for ch in rel):
+        return False
+    candidate = root_dir / rel
+    return _rel_under_root(root_dir, candidate) is not None and candidate.is_file()
+
+
 class _RepoCache:
     def __init__(self, root: Path) -> None:
         self.root = root
         self.is_git_root = False
-        self.all_files: list[str] = self._discover_files()
+        self.tracked_files, self.all_files = self._discover_files()
         self.all_files_set: set[str] = set(self.all_files)
         self._texts: dict[str, str | None] = {}
         self._lines: dict[str, list[str]] = {}
+        self._js_lex: dict[str, tuple[str, list[tuple[str, int]], list[bool]]] = {}
+        self._help_lines: dict[str, frozenset[int]] = {}
 
-    def _discover_files(self) -> list[str]:
+    def _discover_files(self) -> tuple[list[str], list[str]]:
         try:
             top = _git(self.root, "rev-parse", "--show-toplevel")
             if top.returncode == 0 and os.path.realpath(top.stdout.strip()) == os.path.realpath(self.root):
-                listed = _git(self.root, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
-                if listed.returncode == 0:
+                tracked_p = _git(self.root, "ls-files", "-z", "--cached")
+                listed_p = _git(self.root, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
+                if tracked_p.returncode == 0 and listed_p.returncode == 0:
                     self.is_git_root = True
-                    return sorted({rel for rel in listed.stdout.split("\0") if rel and os.path.isfile(self.root / rel)})
+                    tracked = sorted({rel for rel in tracked_p.stdout.split("\0") if rel and os.path.isfile(self.root / rel)})
+                    all_f = sorted({rel for rel in listed_p.stdout.split("\0") if rel and os.path.isfile(self.root / rel)})
+                    return tracked, all_f
         except OSError:
             pass
         walked: list[str] = []
@@ -136,7 +164,8 @@ class _RepoCache:
                 full = os.path.join(here, name)
                 if os.path.isfile(full):
                     walked.append(os.path.relpath(full, root_str).replace(os.sep, "/"))
-        return sorted(set(walked))
+        deduped = sorted(set(walked))
+        return deduped, deduped
 
     def text(self, rel: str) -> str | None:
         if rel in self._texts:
@@ -162,11 +191,29 @@ class _RepoCache:
             self._lines[rel] = txt.split("\n") if txt is not None else []
         return self._lines[rel]
 
+    def js_lex(self, rel: str) -> tuple[str, list[tuple[str, int]], list[bool]]:
+        if rel not in self._js_lex:
+            self._js_lex[rel] = _lex_js_source(self.text(rel) or "")
+        return self._js_lex[rel]
+
+    def help_lines(self, rel: str) -> frozenset[int]:
+        if rel not in self._help_lines:
+            txt = self.text(rel)
+            if txt is None:
+                self._help_lines[rel] = frozenset()
+            else:
+                lns = self.lines(rel)
+                kind = _file_kind(rel, lns[0] if lns else "")
+                self._help_lines[rel] = _compute_help_only_lines(lns, kind, txt)
+        return self._help_lines[rel]
+
 
 def _file_kind(rel: str, first_line: str = "") -> str:
     ext = os.path.splitext(rel)[1].lower()
-    if ext in (".sh", ".bash", ".pl", ".jq"):
+    if ext in (".sh", ".bash"):
         return "sh"
+    if ext in (".pl", ".jq"):
+        return "pljq"
     if ext == ".py":
         return "py"
     if ext in (".ts", ".js", ".mjs"):
@@ -176,7 +223,12 @@ def _file_kind(rel: str, first_line: str = "") -> str:
     if ext == ".json":
         return "json"
     if not ext and first_line.startswith("#!"):
-        return "py" if "python" in first_line else ("js" if any(k in first_line for k in ("node", "bun", "deno")) else "sh")
+        if "python" in first_line:
+            return "py"
+        if any(k in first_line for k in ("node", "bun", "deno")):
+            return "js"
+        if any(k in first_line for k in ("sh", "bash", "zsh")):
+            return "sh"
     return "other"
 
 
@@ -206,12 +258,12 @@ def _runtime_files(cache: _RepoCache, extra_owners: Sequence[str]) -> list[str]:
             if ext in _RUNTIME_EXTS or (not ext and cache.lines(rel)[:1] and cache.lines(rel)[0].startswith("#!")):
                 selected.add(rel)
     for owner in extra_owners:
-        if owner in cache.all_files_set or (cache.root / owner).is_file():
+        if owner in cache.all_files_set or _is_existing_repo_file(cache.root, owner):
             selected.add(owner)
     return sorted(selected)
 
 
-def _extract_hash_comment_tail(line: str) -> str | None:
+def _split_shell_code_and_comment(line: str) -> tuple[str, str | None]:
     quote: str | None = None
     idx, n = 0, len(line)
     while idx < n:
@@ -231,58 +283,293 @@ def _extract_hash_comment_tail(line: str) -> str | None:
                 continue
             if ch in ("'", '"'):
                 quote = ch
-            elif ch == "#" and (idx == 0 or line[idx - 1] in " \t;"):
-                return line[idx + 1 :].strip()
+            elif ch == "#" and (idx == 0 or line[idx - 1] in " \t;&|()"):
+                return line[:idx], line[idx + 1 :].strip()
         idx += 1
-    return None
+    return line, None
 
 
-def _strip_js_comments_and_extract_tags(lines: list[str]) -> tuple[list[str], list[tuple[str, int]]]:
-    code_lines: list[str] = []
+def _extract_hash_comment_tail(line: str) -> str | None:
+    return _split_shell_code_and_comment(line)[1]
+
+
+def _ends_with_unescaped_backslash(line: str) -> bool:
+    stripped = line.rstrip("\r")
+    if not stripped.endswith("\\"):
+        return False
+    count = 0
+    idx = len(stripped) - 1
+    while idx >= 0 and stripped[idx] == "\\":
+        count += 1
+        idx -= 1
+    return count % 2 == 1
+
+
+def _js_slash_starts_regex(last_tok: str) -> bool:
+    return last_tok in _JS_REGEX_PREV_PUNCT or last_tok in _JS_REGEX_PREV_KEYWORDS
+
+
+def _lex_js_source(source: str) -> tuple[str, list[tuple[str, int]], list[bool]]:
+    if not source:
+        return "", [], [True]
+    out: list[str] = []
     tags: list[tuple[str, int]] = []
+    safe_lines: list[bool] = []
+    quote: str | None = None
+    in_regex_class = False
     in_block = False
-    for lineno, raw in enumerate(lines, 1):
-        out: list[str] = []
-        quote: str | None = None
-        idx, n = 0, len(raw)
-        while idx < n:
-            if in_block:
-                end = raw.find("*/", idx)
-                if end < 0:
-                    break
-                in_block, idx = False, end + 2
-                continue
-            ch = raw[idx]
-            if quote is not None:
-                out.append(ch)
-                if ch == "\\" and idx + 1 < n:
-                    out.append(raw[idx + 1])
-                    idx += 2
-                    continue
-                if ch == quote:
-                    quote = None
+    tpl_stack: list[int] = []
+    last_tok = ""
+    lineno = 1
+    at_line_start = True
+    idx, n = 0, len(source)
+
+    while idx < n:
+        if at_line_start:
+            safe_lines.append(quote is None and not in_block and not tpl_stack)
+            at_line_start = False
+        ch = source[idx]
+        if in_block:
+            if source.startswith("*/", idx):
+                out.append("  ")
+                in_block = False
+                idx += 2
+            elif ch == "\n":
+                out.append("\n")
+                lineno += 1
+                at_line_start = True
                 idx += 1
-                continue
-            if ch in ("'", '"', "`"):
-                quote = ch
+            else:
+                out.append(" ")
+                idx += 1
+            continue
+        if quote == "/":
+            if ch == "\n":
+                quote = None
+                in_regex_class = False
+                out.append("\n")
+                lineno += 1
+                at_line_start = True
+                idx += 1
+            elif ch == "\\" and idx + 1 < n and source[idx + 1] != "\n":
+                out.append(source[idx : idx + 2])
+                idx += 2
+            elif ch == "[":
+                in_regex_class = True
                 out.append(ch)
                 idx += 1
-            elif ch == "/" and idx + 1 < n and raw[idx + 1] == "*":
-                in_block, idx = True, idx + 2
-            elif ch == "/" and idx + 1 < n and raw[idx + 1] == "/":
-                body = raw[idx + 2 :].strip()
-                m = _HASH_TAG_RE.match(body)
-                if m:
-                    for part in m.group(1).split(","):
-                        gid = part.strip()
-                        if _SEMANTIC_ID_RE.match(gid):
-                            tags.append((gid, lineno))
-                break
+            elif ch == "]" and in_regex_class:
+                in_regex_class = False
+                out.append(ch)
+                idx += 1
+            elif ch == "/" and not in_regex_class:
+                quote = None
+                out.append(ch)
+                last_tok = "/"
+                idx += 1
             else:
                 out.append(ch)
                 idx += 1
-        code_lines.append("".join(out))
-    return code_lines, tags
+            continue
+        if quote in ("'", '"'):
+            if ch == "\n":
+                quote = None
+                out.append("\n")
+                lineno += 1
+                at_line_start = True
+                idx += 1
+            elif ch == "\\" and idx + 1 < n:
+                out.append(ch)
+                if source[idx + 1] == "\n":
+                    out.append("\n")
+                    lineno += 1
+                    at_line_start = True
+                else:
+                    out.append(source[idx + 1])
+                idx += 2
+            elif ch == quote:
+                quote = None
+                out.append(ch)
+                last_tok = "str"
+                idx += 1
+            else:
+                out.append(ch)
+                idx += 1
+            continue
+        if tpl_stack and tpl_stack[-1] == 0:
+            if ch == "\n":
+                out.append("\n")
+                lineno += 1
+                at_line_start = True
+                idx += 1
+            elif ch == "\\" and idx + 1 < n:
+                out.append(ch)
+                if source[idx + 1] == "\n":
+                    out.append("\n")
+                    lineno += 1
+                    at_line_start = True
+                else:
+                    out.append(source[idx + 1])
+                idx += 2
+            elif source.startswith("${", idx):
+                tpl_stack[-1] = 1
+                out.append("${")
+                last_tok = "{"
+                idx += 2
+            elif ch == "`":
+                tpl_stack.pop()
+                out.append("`")
+                last_tok = "str"
+                idx += 1
+            else:
+                out.append(ch)
+                idx += 1
+            continue
+
+        if ch == "\n":
+            out.append("\n")
+            lineno += 1
+            at_line_start = True
+            idx += 1
+        elif source.startswith("/*", idx):
+            in_block = True
+            out.append("  ")
+            idx += 2
+        elif source.startswith("//", idx):
+            nl = source.find("\n", idx + 2)
+            end = n if nl < 0 else nl
+            body = source[idx + 2 : end].strip()
+            m = _HASH_TAG_RE.match(body)
+            if m:
+                for part in m.group(1).split(","):
+                    gid = part.strip()
+                    if _SEMANTIC_ID_RE.match(gid):
+                        tags.append((gid, lineno))
+            out.append(" " * (end - idx))
+            idx = end
+        elif ch in ("'", '"'):
+            quote = ch
+            out.append(ch)
+            idx += 1
+        elif ch == "`":
+            tpl_stack.append(0)
+            out.append("`")
+            idx += 1
+        elif ch == "{" and tpl_stack:
+            tpl_stack[-1] += 1
+            out.append(ch)
+            last_tok = "{"
+            idx += 1
+        elif ch == "}" and tpl_stack:
+            tpl_stack[-1] -= 1
+            out.append(ch)
+            last_tok = "str" if tpl_stack[-1] == 0 else "}"
+            idx += 1
+        elif ch == "/" and _js_slash_starts_regex(last_tok):
+            quote = "/"
+            in_regex_class = False
+            out.append(ch)
+            idx += 1
+        elif ch.isalpha() or ch in ("_", "$"):
+            end_id = idx + 1
+            while end_id < n and (source[end_id].isalnum() or source[end_id] in ("_", "$")):
+                end_id += 1
+            ident = source[idx:end_id]
+            out.append(ident)
+            last_tok = ident
+            idx = end_id
+        elif ch.isdigit():
+            end_num = idx + 1
+            while end_num < n and (source[end_num].isalnum() or source[end_num] in ("_", ".")):
+                end_num += 1
+            out.append(source[idx:end_num])
+            last_tok = "num"
+            idx = end_num
+        else:
+            if ch not in " \t\r\f\v":
+                last_tok = ch
+            out.append(ch)
+            idx += 1
+
+    if at_line_start:
+        safe_lines.append(quote is None and not in_block and not tpl_stack)
+    return "".join(out), tags, safe_lines
+
+
+def _is_py_help_flag_test(test: ast.AST) -> bool:
+    strs: list[str] = []
+    for sub in ast.walk(test):
+        if isinstance(sub, ast.Call):
+            fn = sub.func.id if isinstance(sub.func, ast.Name) else None
+            if fn not in ("len", "getattr"):
+                return False
+        elif isinstance(sub, ast.Constant) and isinstance(sub.value, str):
+            strs.append(sub.value)
+    return bool(strs) and all(s in _HELP_FLAG_STRINGS for s in strs)
+
+
+def _compute_help_only_lines(lines: list[str], kind: str, source: str) -> frozenset[int]:
+    marked: set[int] = set()
+    if kind == "py":
+        try:
+            tree = ast.parse(source)
+        except SyntaxError:
+            return frozenset()
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in _PY_HELP_FN_NAMES:
+                marked.update(range(node.lineno, (node.end_lineno or node.lineno) + 1))
+            elif isinstance(node, ast.If) and _is_py_help_flag_test(node.test) and node.body:
+                start_ln = node.body[0].lineno
+                end_ln = node.body[-1].end_lineno or node.body[-1].lineno
+                marked.update(range(start_ln, end_ln + 1))
+        return frozenset(marked)
+
+    if kind in ("sh", "pljq"):
+        in_usage_depth = 0
+        in_help_case = False
+        for lineno, raw in enumerate(lines, 1):
+            code, _ = _split_shell_code_and_comment(raw)
+            if in_usage_depth > 0:
+                marked.add(lineno)
+                in_usage_depth += code.count("{") - code.count("}")
+                if in_usage_depth < 0:
+                    in_usage_depth = 0
+                continue
+            if in_help_case:
+                marked.add(lineno)
+                if _SH_CASE_END_RE.search(code):
+                    in_help_case = False
+                continue
+            if _SH_USAGE_FN_RE.match(code):
+                marked.add(lineno)
+                in_usage_depth = code.count("{") - code.count("}")
+                if in_usage_depth < 0:
+                    in_usage_depth = 0
+            elif _SH_HELP_CASE_RE.match(code):
+                marked.add(lineno)
+                if not _SH_CASE_END_RE.search(code):
+                    in_help_case = True
+        return frozenset(marked)
+
+    if kind == "js":
+        code_txt, _, _ = _lex_js_source(source)
+        code_lns = code_txt.split("\n")
+        brace_depth = 0
+        for lineno, code in enumerate(code_lns, 1):
+            if brace_depth > 0:
+                marked.add(lineno)
+                brace_depth += code.count("{") - code.count("}")
+                if brace_depth < 0:
+                    brace_depth = 0
+                continue
+            if _JS_USAGE_FN_RE.match(code):
+                marked.add(lineno)
+                brace_depth = code.count("{") - code.count("}")
+                if brace_depth < 0:
+                    brace_depth = 0
+        return frozenset(marked)
+
+    return frozenset()
 
 
 def _shell_words(text: str) -> list[tuple[str, bool]]:
@@ -343,7 +630,61 @@ def _docstring_node_ids(tree: ast.AST) -> set[int]:
     return ids
 
 
-def _scan_python_semantic(rel: str, lines: list[str], source: str) -> list[EmissionSite]:
+def _help_arg_node_ids(tree: ast.AST) -> set[int]:
+    ids: set[int] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            callee = node.func.id if isinstance(node.func, ast.Name) else (node.func.attr if isinstance(node.func, ast.Attribute) else None)
+            if callee in ("ArgumentParser", "add_argument", "add_parser"):
+                for kw in node.keywords:
+                    if kw.arg in ("help", "description", "epilog", "usage"):
+                        for sub in ast.walk(kw.value):
+                            ids.add(id(sub))
+    return ids
+
+
+def _py_module_bindings(tree: ast.Module) -> dict[str, ast.AST]:
+    bindings: dict[str, ast.AST] = {}
+    for stmt in tree.body:
+        if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1 and isinstance(stmt.targets[0], ast.Name):
+            bindings[stmt.targets[0].id] = stmt.value
+        elif isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name) and stmt.value is not None:
+            bindings[stmt.target.id] = stmt.value
+    return bindings
+
+
+def _py_direct_assigns(fn_node: ast.AST) -> dict[str, ast.AST]:
+    fmap: dict[str, ast.AST] = {}
+    stack: list[ast.AST] = list(getattr(fn_node, "body", ()))
+    while stack:
+        cur = stack.pop()
+        if isinstance(cur, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            continue
+        if isinstance(cur, ast.Assign) and len(cur.targets) == 1 and isinstance(cur.targets[0], ast.Name):
+            fmap[cur.targets[0].id] = cur.value
+        elif isinstance(cur, ast.AnnAssign) and isinstance(cur.target, ast.Name) and cur.value is not None:
+            fmap[cur.target.id] = cur.value
+        stack.extend(ast.iter_child_nodes(cur))
+    return fmap
+
+
+def _py_is_writer_expr(node: ast.AST, svars: dict[str, ast.AST], bindings: dict[str, ast.AST], seen_v: frozenset[str] = frozenset()) -> bool:
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return os.path.basename(node.value) == "fm-guard-event.sh"
+    if isinstance(node, ast.Name) and node.id not in seen_v:
+        target = svars.get(node.id) or bindings.get(node.id)
+        return _py_is_writer_expr(target, svars, bindings, seen_v | {node.id}) if target is not None else False
+    if isinstance(node, ast.Call):
+        if isinstance(node.func, ast.Name) and node.func.id == "str" and node.args:
+            return _py_is_writer_expr(node.args[0], svars, bindings, seen_v)
+        if isinstance(node.func, ast.Attribute) and node.func.attr in ("join", "with_name") and node.args:
+            return _py_is_writer_expr(node.args[-1], svars, bindings, seen_v)
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+        return _py_is_writer_expr(node.right, svars, bindings, seen_v)
+    return False
+
+
+def _scan_python_semantic(rel: str, lines: list[str], source: str, help_lines: frozenset[int]) -> list[EmissionSite]:
     if not any(tok in source for tok in _PY_FAST_TOKENS):
         return []
     sites: list[EmissionSite] = []
@@ -370,7 +711,7 @@ def _scan_python_semantic(rel: str, lines: list[str], source: str) -> list[Emiss
                     if end_ln > node.lineno:
                         interior.update(range(node.lineno + 1, end_ln + 1))
         for lineno, raw in enumerate(lines, 1):
-            if "fm-guard:" in raw and lineno not in interior:
+            if "fm-guard:" in raw and lineno not in interior and lineno not in help_lines:
                 comment = _extract_hash_comment_tail(raw)
                 m = _HASH_TAG_RE.match(comment) if comment else None
                 if m:
@@ -378,62 +719,29 @@ def _scan_python_semantic(rel: str, lines: list[str], source: str) -> list[Emiss
                         add(part.strip(), lineno)
 
     if tree is None:
-        for lineno, raw in enumerate(lines, 1):
-            stripped = raw.strip()
-            if not stripped or stripped.startswith("#"):
-                continue
-            if "REFUSED" in raw:
-                for rx in (_REFUSED_BRACKET_RE, _REFUSED_KV_RE):
-                    for m in rx.finditer(raw):
-                        add(m.group(1), lineno)
-            if "fm_refuse" in raw:
-                for m in re.finditer(r"(?<!def\s)\bfm_refuse(?:_format)?\s*\(\s*(['\"])([a-z0-9][a-z0-9-]*)\1", raw):
-                    add(m.group(2), lineno)
+        nl_offsets = [i for i, ch in enumerate(source) if ch == "\n"]
+        code_lines = [("" if raw.lstrip().startswith("#") else _split_shell_code_and_comment(raw)[0]) for raw in lines]
+        code_src = "\n".join(code_lines)
+        for m in re.finditer(r"(?<!def\s)\bfm_refuse(?:_format)?\s*\(\s*(['\"])([a-z0-9][a-z0-9-]*)\1", code_src):
+            add(m.group(2), bisect_right(nl_offsets, m.start()) + 1)
+        for rx in (_REFUSED_BRACKET_RE, _REFUSED_KV_RE):
+            for m in rx.finditer(code_src):
+                ln = bisect_right(nl_offsets, m.start()) + 1
+                if ln not in help_lines:
+                    add(m.group(1), ln)
         return sites
 
-    doc_ids = _docstring_node_ids(tree)
-    bindings: dict[str, ast.AST] = {}
-    for stmt in tree.body:
-        if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1 and isinstance(stmt.targets[0], ast.Name):
-            bindings[stmt.targets[0].id] = stmt.value
-        elif isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name) and stmt.value is not None:
-            bindings[stmt.target.id] = stmt.value
+    doc_ids = _docstring_node_ids(tree) | _help_arg_node_ids(tree)
+    bindings = _py_module_bindings(tree)
     if "GUARDS" in bindings and isinstance(bindings["GUARDS"], ast.Dict):
         for val_node in bindings["GUARDS"].values:
             if isinstance(val_node, ast.Constant) and isinstance(val_node.value, str):
                 add(val_node.value, val_node.lineno)
 
-    def direct_assigns(fn_node: ast.AST) -> dict[str, ast.AST]:
-        fmap: dict[str, ast.AST] = {}
-        stack: list[ast.AST] = list(getattr(fn_node, "body", ()))
-        while stack:
-            cur = stack.pop()
-            if isinstance(cur, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-                continue
-            if isinstance(cur, ast.Assign) and len(cur.targets) == 1 and isinstance(cur.targets[0], ast.Name):
-                fmap[cur.targets[0].id] = cur.value
-            stack.extend(ast.iter_child_nodes(cur))
-        return fmap
-
-    def is_writer(node: ast.AST, svars: dict[str, ast.AST], seen_v: frozenset[str] = frozenset()) -> bool:
-        if isinstance(node, ast.Constant) and isinstance(node.value, str):
-            return os.path.basename(node.value) == "fm-guard-event.sh"
-        if isinstance(node, ast.Name) and node.id not in seen_v:
-            target = svars.get(node.id) or bindings.get(node.id)
-            return is_writer(target, svars, seen_v | {node.id}) if target is not None else False
-        if isinstance(node, ast.Call):
-            if isinstance(node.func, ast.Name) and node.func.id == "str" and node.args:
-                return is_writer(node.args[0], svars, seen_v)
-            if isinstance(node.func, ast.Attribute) and node.func.attr in ("join", "with_name") and node.args:
-                return is_writer(node.args[-1], svars, seen_v)
-        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
-            return is_writer(node.right, svars, seen_v)
-        return False
-
     def walk_scope(scope_node: ast.AST, svars: dict[str, ast.AST]) -> None:
         for child in ast.iter_child_nodes(scope_node):
             if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                walk_scope(child, direct_assigns(child))
+                walk_scope(child, _py_direct_assigns(child))
                 continue
             if isinstance(child, ast.Call):
                 callee = child.func.id if isinstance(child.func, ast.Name) else (child.func.attr if isinstance(child.func, ast.Attribute) else None)
@@ -448,9 +756,9 @@ def _scan_python_semantic(rel: str, lines: list[str], source: str) -> list[Emiss
                     arg0 = svars.get(child.args[0].id) if isinstance(child.args[0], ast.Name) else child.args[0]
                     if isinstance(arg0, (ast.List, ast.Tuple)) and len(arg0.elts) >= 2:
                         elts = arg0.elts
-                        if is_writer(elts[0], svars) and isinstance(elts[1], ast.Constant) and isinstance(elts[1].value, str):
+                        if _py_is_writer_expr(elts[0], svars, bindings) and isinstance(elts[1], ast.Constant) and isinstance(elts[1].value, str):
                             add(elts[1].value, child.lineno)
-            elif isinstance(child, ast.JoinedStr):
+            elif isinstance(child, ast.JoinedStr) and id(child) not in doc_ids and child.lineno not in help_lines:
                 for idx_p, part in enumerate(child.values):
                     if isinstance(part, ast.Constant) and isinstance(part.value, str) and "REFUSED" in part.value:
                         for m in _REFUSED_BRACKET_RE.finditer(part.value):
@@ -458,7 +766,7 @@ def _scan_python_semantic(rel: str, lines: list[str], source: str) -> list[Emiss
                         for m in _REFUSED_KV_RE.finditer(part.value):
                             if not (m.end() == len(part.value) and idx_p + 1 < len(child.values)):
                                 add(m.group(1), child.lineno)
-            elif isinstance(child, ast.Constant) and isinstance(child.value, str) and "REFUSED" in child.value and id(child) not in doc_ids:
+            elif isinstance(child, ast.Constant) and isinstance(child.value, str) and "REFUSED" in child.value and id(child) not in doc_ids and child.lineno not in help_lines:
                 for rx in (_REFUSED_BRACKET_RE, _REFUSED_KV_RE):
                     for m in rx.finditer(child.value):
                         add(m.group(1), child.lineno)
@@ -468,10 +776,31 @@ def _scan_python_semantic(rel: str, lines: list[str], source: str) -> list[Emiss
     return sites
 
 
-def _scan_semantic_file(rel: str, lines: list[str], source: str) -> list[EmissionSite]:
+def _sh_logical_code_lines(lines: list[str]) -> list[tuple[int, str]]:
+    logical: list[tuple[int, str]] = []
+    idx, n = 0, len(lines)
+    while idx < n:
+        start_ln = idx + 1
+        code, _ = _split_shell_code_and_comment(lines[idx])
+        if not code.strip():
+            idx += 1
+            continue
+        parts = [code]
+        while _ends_with_unescaped_backslash(parts[-1]) and idx + 1 < n:
+            parts[-1] = parts[-1].rstrip("\r")[:-1] + " "
+            idx += 1
+            nxt_code, _ = _split_shell_code_and_comment(lines[idx])
+            parts.append(nxt_code)
+        logical.append((start_ln, "".join(parts)))
+        idx += 1
+    return logical
+
+
+def _scan_semantic_file(cache: _RepoCache, rel: str, lines: list[str], source: str) -> list[EmissionSite]:
     kind = _file_kind(rel, lines[0] if lines else "")
+    help_lines = cache.help_lines(rel)
     if kind == "py":
-        return _scan_python_semantic(rel, lines, source)
+        return _scan_python_semantic(rel, lines, source, help_lines)
     if not any(tok in source for tok in _OTHER_FAST_TOKENS):
         return []
     sites: list[EmissionSite] = []
@@ -483,62 +812,150 @@ def _scan_semantic_file(rel: str, lines: list[str], source: str) -> list[Emissio
             sites.append(EmissionSite(gid, rel, lineno, "semantic", lines[lineno - 1].strip()[:200] if 1 <= lineno <= len(lines) else ""))
 
     if kind == "js":
-        code_lines, tags = _strip_js_comments_and_extract_tags(lines)
+        code_src, tags, _ = cache.js_lex(rel)
         for gid, lineno in tags:
-            add(gid, lineno)
-        has_writer = "fm-guard-event.sh" in source
-        for lineno, code in enumerate(code_lines, 1):
-            if not code or not any(t in code for t in ("fmRefuse", "fm_refuse", "fm_guard_event", "guardEvent", "REFUSED", "fm-guard-event.sh", "GUARD_EVENT_WRITER")):
-                continue
-            for m in _JS_REFUSE_CALL_RE.finditer(code):
-                add(m.group(2), lineno)
-            for m in _JS_EVENT_CALL_RE.finditer(code):
-                if m.group(0).lstrip().startswith("fm_guard_event") or has_writer:
-                    add(m.group(2), lineno)
-            for m in _JS_WRITER_ARR_RE.finditer(code):
-                add(m.group(2), lineno)
-            if "REFUSED" in code:
-                for rx in (_REFUSED_BRACKET_RE, _REFUSED_KV_RE):
-                    for m in rx.finditer(code):
-                        add(m.group(1), lineno)
+            if lineno not in help_lines:
+                add(gid, lineno)
+        if not any(t in code_src for t in ("fmRefuse", "fm_refuse", "fm_guard_event", "guardEvent", "REFUSED", "fm-guard-event.sh", "GUARD_EVENT_WRITER")):
+            return sites
+        nl_offsets = [i for i, ch in enumerate(code_src) if ch == "\n"]
+        has_writer = "fm-guard-event.sh" in code_src
+        for m in _JS_REFUSE_CALL_RE.finditer(code_src):
+            if not m.group(1):
+                add(m.group(3), bisect_right(nl_offsets, m.start()) + 1)
+        for m in _JS_EVENT_CALL_RE.finditer(code_src):
+            if not m.group(1) and (m.group(0).lstrip().startswith("fm_guard_event") or has_writer):
+                add(m.group(3), bisect_right(nl_offsets, m.start()) + 1)
+        for m in _JS_WRITER_ARR_RE.finditer(code_src):
+            add(m.group(2), bisect_right(nl_offsets, m.start()) + 1)
+        if "REFUSED" in code_src:
+            for rx in (_REFUSED_BRACKET_RE, _REFUSED_KV_RE):
+                for m in rx.finditer(code_src):
+                    ln = bisect_right(nl_offsets, m.start()) + 1
+                    if ln not in help_lines:
+                        add(m.group(1), ln)
         return sites
 
     for lineno, raw in enumerate(lines, 1):
         if not raw:
             continue
-        if kind != "json" and "fm-guard:" in raw:
+        if kind != "json" and "fm-guard:" in raw and lineno not in help_lines:
             comment = _extract_hash_comment_tail(raw)
             m = _HASH_TAG_RE.match(comment) if comment else None
             if m:
                 for part in m.group(1).split(","):
                     add(part.strip(), lineno)
-        if not any(t in raw for t in ("REFUSED", "fm_refuse", "fm-guard-event.sh", "fm_guard_event")):
+        if "REFUSED" not in raw or lineno in help_lines:
             continue
         stripped = raw.strip()
         if not stripped or _is_comment_line(stripped, kind):
             continue
-        if "REFUSED" in raw:
-            for rx in (_REFUSED_BRACKET_RE, _REFUSED_KV_RE):
-                for m in rx.finditer(raw):
-                    add(m.group(1), lineno)
-        if kind == "sh":
-            if "fm_refuse" in raw:
-                for m in _SH_REFUSE_CALL_RE.finditer(raw):
-                    words = _shell_words(raw[m.end() :])
+        code_part = _split_shell_code_and_comment(raw)[0] if kind != "json" else raw
+        for rx in (_REFUSED_BRACKET_RE, _REFUSED_KV_RE):
+            for m in rx.finditer(code_part):
+                add(m.group(1), lineno)
+
+    if kind in ("sh", "pljq") and any(t in source for t in ("fm_refuse", "fm-guard-event.sh", "fm_guard_event")):
+        for start_ln, logical in _sh_logical_code_lines(lines):
+            if "fm_refuse" in logical:
+                for m in _SH_REFUSE_CALL_RE.finditer(logical):
+                    words = _shell_words(logical[m.end() :])
                     if words and not words[0][1]:
-                        add(words[0][0], lineno)
-            if "fm-guard-event.sh" in raw or "fm_guard_event" in raw:
-                for m in _SH_EVENT_CALL_RE.finditer(raw):
-                    if not re.search(r"\b(?:grep|egrep|fgrep|sed|awk)\b", raw[: m.start()]):
-                        words = _shell_words(raw[m.end() :])
+                        add(words[0][0], start_ln)
+            if "fm-guard-event.sh" in logical or "fm_guard_event" in logical:
+                for m in _SH_EVENT_CALL_RE.finditer(logical):
+                    if not re.search(r"\b(?:grep|egrep|fgrep|sed|awk)\b", logical[: m.start()]):
+                        words = _shell_words(logical[m.end() :])
                         if len(words) >= 2 and not words[0][1] and (words[1][1] or words[1][0] in _EVENT_DECISIONS):
-                            add(words[0][0], lineno)
+                            add(words[0][0], start_ln)
     return sites
 
 
+def _file_calls_event_writer(cache: _RepoCache, rel: str) -> bool:
+    if not _is_existing_repo_file(cache.root, rel):
+        return False
+    source = cache.text(rel)
+    if source is None or ("fm-guard-event.sh" not in source and "fm_guard_event" not in source):
+        return False
+    lines = cache.lines(rel)
+    kind = _file_kind(rel, lines[0] if lines else "")
+    help_lines = cache.help_lines(rel)
+
+    if kind == "py":
+        try:
+            tree = ast.parse(source)
+        except SyntaxError:
+            return False
+        bindings = _py_module_bindings(tree)
+
+        def has_call(scope_node: ast.AST, svars: dict[str, ast.AST]) -> bool:
+            for child in ast.iter_child_nodes(scope_node):
+                if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    if child.name not in _PY_HELP_FN_NAMES and has_call(child, _py_direct_assigns(child)):
+                        return True
+                    continue
+                if isinstance(child, ast.Call) and getattr(child, "lineno", 0) not in help_lines:
+                    callee = child.func.id if isinstance(child.func, ast.Name) else (child.func.attr if isinstance(child.func, ast.Attribute) else None)
+                    if callee == "fm_guard_event":
+                        return True
+                    if (
+                        isinstance(child.func, ast.Attribute) and isinstance(child.func.value, ast.Name)
+                        and child.func.value.id == "subprocess" and child.func.attr in ("run", "Popen", "call", "check_call", "check_output")
+                        and child.args
+                    ):
+                        arg0 = svars.get(child.args[0].id) if isinstance(child.args[0], ast.Name) else child.args[0]
+                        if isinstance(arg0, (ast.List, ast.Tuple)) and arg0.elts and _py_is_writer_expr(arg0.elts[0], svars, bindings):
+                            return True
+                        if _py_is_writer_expr(arg0, svars, bindings):
+                            return True
+                if has_call(child, svars):
+                    return True
+            return False
+
+        return has_call(tree, {})
+
+    if kind == "js":
+        code_src, _, _ = cache.js_lex(rel)
+        for m in re.finditer(r"(?:(\bfunction)\s+)?\bfm_guard_event\s*\(", code_src):
+            if not m.group(1):
+                return True
+        if "fm-guard-event.sh" in code_src:
+            for m in _JS_WRITER_EXEC_RE.finditer(code_src):
+                if not m.group(1):
+                    return True
+        return False
+
+    if kind in ("sh", "pljq"):
+        safe_lns = _sh_comment_safe_lines(lines) if kind == "sh" else [True] * len(lines)
+        for start_ln, logical in _sh_logical_code_lines(lines):
+            if start_ln in help_lines or (1 <= start_ln <= len(safe_lns) and not safe_lns[start_ln - 1]):
+                continue
+            if "fm-guard-event.sh" not in logical and "fm_guard_event" not in logical:
+                continue
+            for m in _SH_EVENT_CALL_RE.finditer(logical):
+                words = _shell_words(logical[m.end() :])
+                if not words or words[0][0] in ("]", "]]"):
+                    continue
+                # Find start of the simple command containing this writer token (outside quotes/$(...)).
+                seg = logical[: m.start()]
+                last_sep = max(seg.rfind(";"), seg.rfind("|"), seg.rfind("&"))
+                cmd_head = seg[last_sep + 1 :].lstrip()
+                for kw in ("then ", "else ", "elif ", "do ", "if ", "while ", "until ", "! "):
+                    if cmd_head.startswith(kw):
+                        cmd_head = cmd_head[len(kw) :].lstrip()
+                if not _SH_NON_WRITER_HEAD_RE.match(cmd_head):
+                    return True
+        return False
+
+    return False
+
+
 def _parse_path_items(raw: Any, split_plus: bool = False) -> list[tuple[bool, str]]:
-    text = raw if isinstance(raw, str) else json.dumps(raw)
-    parts = [sub for p in text.split(",") for sub in (p.split("+") if split_plus else [p])]
+    if raw is None or raw == "":
+        return []
+    if not isinstance(raw, str):
+        return [(False, json.dumps(raw))]
+    parts = [sub for p in raw.split(",") for sub in (p.split("+") if split_plus else [p])]
     items: list[tuple[bool, str]] = []
     for part in parts:
         trimmed = part.strip(" \t")
@@ -563,9 +980,10 @@ def _match_legacy_marker(cache: _RepoCache, rel: str, match_sub: str, within_sub
         return []
     lines = cache.lines(rel)
     kind = _file_kind(rel, lines[0] if lines else "")
+    help_lines = cache.help_lines(rel)
     hits: list[EmissionSite] = []
     for lineno, raw in enumerate(lines, 1):
-        if match_sub not in raw:
+        if lineno in help_lines or match_sub not in raw:
             continue
         stripped = raw.strip()
         if stripped and not _is_comment_line(stripped, kind):
@@ -580,16 +998,195 @@ def _guard_module_files(entry: dict[str, Any]) -> list[str]:
     return list(dict.fromkeys(owners + emitters))
 
 
-def _resolve_legacy_marker(cache: _RepoCache, marker: dict[str, Any], module_files: Sequence[str]) -> list[EmissionSite]:
+def _resolve_legacy_marker(cache: _RepoCache, marker: dict[str, Any], fallback_files: Sequence[str]) -> list[EmissionSite]:
     hits = _match_legacy_marker(cache, marker["file"], marker["match"], marker.get("within"))
     if not hits:
-        for rel in module_files:
+        for rel in fallback_files:
             if rel != marker["file"]:
                 hits.extend(_match_legacy_marker(cache, rel, marker["match"], marker.get("within")))
     return hits
 
 
-def _comment_safe_lines(lines: list[str], kind: str) -> list[bool]:
+def _parse_sh_heredoc_delim(raw: str, idx: int) -> tuple[str, bool, int] | None:
+    n = len(raw)
+    pos = idx + 2
+    strip_tabs = False
+    if pos < n and raw[pos] == "-":
+        strip_tabs = True
+        pos += 1
+    while pos < n and raw[pos] in " \t":
+        pos += 1
+    if pos >= n or raw[pos] in "|&;()<>#":
+        return None
+    buf: list[str] = []
+    while pos < n and raw[pos] not in " \t|&;()<>":
+        ch = raw[pos]
+        if ch == "'":
+            end_q = raw.find("'", pos + 1)
+            if end_q < 0:
+                return None
+            buf.append(raw[pos + 1 : end_q])
+            pos = end_q + 1
+        elif ch == '"':
+            pos += 1
+            closed = False
+            while pos < n:
+                if raw[pos] == "\\":
+                    if pos + 1 >= n:
+                        return None
+                    if raw[pos + 1] in '"\\$`':
+                        buf.append(raw[pos + 1])
+                    else:
+                        buf.append(raw[pos : pos + 2])
+                    pos += 2
+                elif raw[pos] == '"':
+                    pos += 1
+                    closed = True
+                    break
+                else:
+                    buf.append(raw[pos])
+                    pos += 1
+            if not closed:
+                return None
+        elif ch == "\\":
+            if pos + 1 >= n:
+                return None
+            buf.append(raw[pos + 1])
+            pos += 2
+        else:
+            buf.append(ch)
+            pos += 1
+    delim = "".join(buf)
+    return (delim, strip_tabs, pos) if delim else None
+
+
+def _sh_comment_safe_lines(lines: list[str]) -> list[bool]:
+    safe: list[bool] = []
+    ctx: list[str] = []
+    pending: list[tuple[str, bool]] = []
+    body: tuple[str, bool] | None = None
+
+    for raw in lines:
+        if body is not None:
+            safe.append(False)
+            if (raw.lstrip("\t") if body[1] else raw) == body[0]:
+                body = pending.pop(0) if pending else None
+            continue
+        safe.append(not ctx and not pending)
+        idx, n = 0, len(raw)
+        while idx < n:
+            top = ctx[-1] if ctx else None
+            ch = raw[idx]
+            if top == "'":
+                end_q = raw.find("'", idx)
+                if end_q < 0:
+                    break
+                ctx.pop()
+                idx = end_q + 1
+                continue
+            if top == '"':
+                if ch == "\\":
+                    idx += 2
+                    continue
+                if ch == '"':
+                    ctx.pop()
+                    idx += 1
+                elif raw.startswith("$((", idx):
+                    ctx.append("((")
+                    idx += 3
+                elif raw.startswith("$(", idx):
+                    ctx.append("$(")
+                    idx += 2
+                elif raw.startswith("${", idx):
+                    ctx.append("${")
+                    idx += 2
+                elif ch == "`":
+                    ctx.append("`")
+                    idx += 1
+                else:
+                    idx += 1
+                continue
+            if top == "${":
+                if ch == "\\":
+                    idx += 2
+                elif ch in ("'", '"'):
+                    ctx.append(ch)
+                    idx += 1
+                elif ch == "}":
+                    ctx.pop()
+                    idx += 1
+                else:
+                    idx += 1
+                continue
+            if top == "((":
+                if raw.startswith("))", idx):
+                    ctx.pop()
+                    idx += 2
+                elif raw.startswith("((", idx):
+                    ctx.append("((")
+                    idx += 2
+                else:
+                    idx += 1
+                continue
+
+            if ch == "\\":
+                idx += 2
+                continue
+            if top == "`" and ch == "`":
+                ctx.pop()
+                idx += 1
+                continue
+            if top == "$(" and ch == ")":
+                ctx.pop()
+                idx += 1
+                continue
+            if top == "$(" and ch == "(":
+                ctx.append("$(")
+                idx += 1
+                continue
+            if raw.startswith("$((", idx):
+                ctx.append("((")
+                idx += 3
+                continue
+            if raw.startswith("((", idx) and (idx == 0 or raw[idx - 1] in " \t;&|("):
+                ctx.append("((")
+                idx += 2
+                continue
+            if raw.startswith("$(", idx):
+                ctx.append("$(")
+                idx += 2
+                continue
+            if raw.startswith("${", idx):
+                ctx.append("${")
+                idx += 2
+                continue
+            if ch == "`":
+                ctx.append("`")
+                idx += 1
+                continue
+            if ch in ("'", '"'):
+                ctx.append(ch)
+                idx += 1
+                continue
+            if ch == "#" and (idx == 0 or raw[idx - 1] in " \t;&|()"):
+                break
+            if raw.startswith("<<<", idx):
+                idx += 3
+                continue
+            if raw.startswith("<<", idx):
+                parsed = _parse_sh_heredoc_delim(raw, idx)
+                if parsed is None:
+                    return [False] * len(lines)
+                pending.append((parsed[0], parsed[1]))
+                idx = parsed[2]
+                continue
+            idx += 1
+        if pending and not _ends_with_unescaped_backslash(raw):
+            body = pending.pop(0)
+    return safe
+
+
+def _comment_safe_lines(cache: _RepoCache, rel: str, lines: list[str], kind: str) -> list[bool]:
     if kind == "py":
         inside: set[int] = set()
         try:
@@ -599,62 +1196,11 @@ def _comment_safe_lines(lines: list[str], kind: str) -> list[bool]:
         except (tokenize.TokenError, SyntaxError):
             return [False] * len(lines)
         return [ln not in inside for ln in range(1, len(lines) + 1)]
-    if kind not in ("sh", "js"):
-        return [False] * len(lines)
-    safe: list[bool] = []
-    quote: str | None = None
-    in_block = False
-    pending: list[tuple[str, bool]] = []
-    body: tuple[str, bool] | None = None
-    for raw in lines:
-        if body is not None:
-            safe.append(False)
-            if (raw.lstrip("\t") if body[1] else raw) == body[0]:
-                body = pending.pop(0) if pending else None
-            continue
-        safe.append(quote is None and not in_block)
-        idx, n = 0, len(raw)
-        while idx < n:
-            ch = raw[idx]
-            if in_block:
-                end = raw.find("*/", idx)
-                if end < 0:
-                    break
-                in_block, idx = False, end + 2
-                continue
-            if kind == "sh" and quote != "'" and raw.startswith("<<", idx):
-                if raw.startswith("<<<", idx):
-                    idx += 3
-                    continue
-                m = _HEREDOC_RE.match(raw, idx)
-                if m:
-                    pending.append((m.group(3), bool(m.group(1))))
-                    idx = m.end()
-                    continue
-            if quote is not None:
-                if ch == "\\" and (quote != "'" or kind == "js"):
-                    idx += 2
-                    continue
-                if ch == quote:
-                    quote = None
-            elif ch == "\\":
-                idx += 2
-                continue
-            elif ch in ("'", '"') or (ch == "`" and kind == "js"):
-                quote = ch
-            elif kind == "js" and raw.startswith("/*", idx):
-                in_block, idx = True, idx + 2
-                continue
-            elif kind == "js" and raw.startswith("//", idx):
-                break
-            elif kind == "sh" and ch == "#" and (idx == 0 or raw[idx - 1] in " \t;"):
-                break
-            idx += 1
-        if kind == "js" and quote in ("'", '"'):
-            quote = None
-        if pending:
-            body = pending.pop(0)
-    return safe
+    if kind == "js":
+        return cache.js_lex(rel)[2]
+    if kind == "sh":
+        return _sh_comment_safe_lines(lines)
+    return [False] * len(lines)
 
 
 def _emit_touched_event(decision: str, source_ok: bool, base_ref: str) -> None:
@@ -669,13 +1215,6 @@ def _emit_touched_event(decision: str, source_ok: bool, base_ref: str) -> None:
         )
     except OSError:
         pass
-
-
-def _rel_under_root(root: Path, target: Path) -> str | None:
-    try:
-        return target.resolve().relative_to(root.resolve()).as_posix()
-    except ValueError:
-        return None
 
 
 def audit_guards(
@@ -722,15 +1261,20 @@ def audit_guards(
     if len(guards) != guards_count:
         violations.append(Finding("R1", "inventory", "registry guards array contains a non-object entry"))
 
-    spec_rel = registry_obj.get("spec")
-    if isinstance(spec_rel, str) and spec_rel and not (root_dir / spec_rel).exists():
-        registry_missing_count += 1
-        missing_findings.append(Finding("R7", spec_rel, "registration=registry:spec", kind="missing"))
+    if "spec" in registry_obj and registry_obj["spec"] is not None:
+        spec_rel = registry_obj["spec"]
+        if not isinstance(spec_rel, str):
+            registry_missing_count += 1
+            missing_findings.append(Finding("R7", json.dumps(spec_rel), "registration=registry:spec", kind="missing"))
+        elif spec_rel and not _is_existing_repo_file(root_dir, spec_rel):
+            registry_missing_count += 1
+            missing_findings.append(Finding("R7", spec_rel, "registration=registry:spec", kind="missing"))
 
     extra_rt: list[str] = []
     for entry in guards:
         extra_rt.extend(it for ok_c, it in _parse_path_items(entry.get("owner", ""), split_plus=True) if ok_c)
-        extra_rt.extend(em for em in (entry.get("emitters") or []) if isinstance(em, str) and em)
+        if isinstance(entry.get("emitters"), list):
+            extra_rt.extend(em for em in entry["emitters"] if isinstance(em, str) and em)
         for m in entry.get("sites") if isinstance(entry.get("sites"), list) else ():
             if isinstance(m, dict) and isinstance(m.get("file"), str) and m["file"]:
                 extra_rt.append(m["file"])
@@ -741,7 +1285,7 @@ def audit_guards(
     for rel in runtime_rels:
         txt = cache.text(rel)
         if txt is not None:
-            for s in _scan_semantic_file(rel, cache.lines(rel), txt):
+            for s in _scan_semantic_file(cache, rel, cache.lines(rel), txt):
                 semantic_by_guard.setdefault(s.guard_id, []).append(s)
                 all_semantic_sites.append(s)
 
@@ -774,60 +1318,64 @@ def audit_guards(
         gid = entry.get("id")
         if not isinstance(gid, str) or not gid:
             continue
-        layer = entry.get("layer") or ""
+        layer_raw = entry.get("layer")
+        layer = layer_raw if isinstance(layer_raw, str) else ""
         owner_raw = entry.get("owner") if entry.get("owner") is not None else ""
-        invariant = entry.get("invariant") or ""
-        source_field = entry.get("source") or ""
-        trigger = entry.get("trigger") or ""
-        remedy = entry.get("remedy") or ""
-        fail_dir = entry.get("fail_direction") or ""
+        invariant_raw = entry.get("invariant")
+        source_raw = entry.get("source")
+        trigger_raw = entry.get("trigger")
+        remedy_raw = entry.get("remedy")
+        fail_dir_raw = entry.get("fail_direction")
         budget = entry.get("budget")
-        budget_reason = entry.get("budget_reason") or ""
-        telemetry = entry.get("telemetry") or ""
-        decision = entry.get("decision") or ""
-        precheck_gap = entry.get("precheck_gap") or ""
+        budget_reason = entry.get("budget_reason")
+        telemetry_raw = entry.get("telemetry")
+        decision_raw = entry.get("decision")
+        precheck_gap_raw = entry.get("precheck_gap")
 
-        if layer not in _VALID_LAYERS:
-            violations.append(Finding("R4", gid, f"unknown layer '{layer}'"))
-        if not isinstance(invariant, str) or not invariant:
+        if not isinstance(layer_raw, str) or layer not in _VALID_LAYERS:
+            violations.append(Finding("R4", gid, f"unknown layer '{layer_raw if layer_raw is not None else ''}'"))
+        if not isinstance(invariant_raw, str) or not invariant_raw.strip():
             violations.append(Finding("R1", gid, "invariant is empty"))
-        if not isinstance(source_field, str) or not source_field:
+        if not isinstance(source_raw, str) or not source_raw.strip():
             violations.append(Finding("R3", gid, "source is empty"))
-        if not isinstance(trigger, str) or not trigger:
+        if not isinstance(trigger_raw, str) or not trigger_raw.strip():
             violations.append(Finding("R3", gid, "trigger is empty"))
-        if decision not in _VALID_DECISIONS:
-            violations.append(Finding("R4", gid, f"decision '{decision}' is not deny, warn, or allow"))
+        if not isinstance(decision_raw, str) or decision_raw not in _VALID_DECISIONS:
+            violations.append(Finding("R4", gid, f"decision '{decision_raw if decision_raw is not None else ''}' is not deny, warn, or allow"))
 
-        if not isinstance(remedy, str) or not remedy:
+        if not isinstance(remedy_raw, str) or not remedy_raw.strip():
             violations.append(Finding("R2", gid, "remedy is empty"))
         else:
-            if not _EXEC_RE.search(remedy):
-                violations.append(Finding("R2", gid, f"remedy has no executable token: {remedy}"))
-            for raw_tok in _REMEDY_SPLIT_RE.split(remedy):
+            if not _EXEC_RE.search(remedy_raw):
+                violations.append(Finding("R2", gid, f"remedy has no executable token: {remedy_raw}"))
+            for raw_tok in _REMEDY_SPLIT_RE.split(remedy_raw):
                 if raw_tok and _REMEDY_PATH_PREFIX_RE.match(raw_tok):
                     tok = raw_tok.rstrip(".,;:")
-                    if not tok.startswith(("config/", "state/", "projects/")) and not (root_dir / tok).exists():
+                    if not tok.startswith(("config/", "state/", "projects/")) and not _is_existing_repo_file(root_dir, tok):
                         violations.append(Finding("R2", gid, f"remedy names '{tok}', which does not exist"))
 
-        if entry.get("proxy") is True and (not isinstance(entry.get("proxy_reason"), str) or not entry.get("proxy_reason")):
+        proxy_val = entry.get("proxy", False)
+        if not isinstance(proxy_val, bool):
+            violations.append(Finding("R3", gid, f"proxy '{proxy_val}' is not a boolean"))
+        elif proxy_val is True and (not isinstance(entry.get("proxy_reason"), str) or not entry["proxy_reason"].strip()):
             violations.append(Finding("R3", gid, "proxy source with no proxy_reason"))
 
-        if fail_dir == "":
+        if fail_dir_raw is None or fail_dir_raw == "":
             violations.append(Finding("R4", gid, "fail_direction is not declared"))
-        elif fail_dir not in _VALID_FAIL_DIRECTIONS:
-            violations.append(Finding("R4", gid, f"fail_direction '{fail_dir}' is not closed or open"))
+        elif not isinstance(fail_dir_raw, str) or fail_dir_raw not in _VALID_FAIL_DIRECTIONS:
+            violations.append(Finding("R4", gid, f"fail_direction '{fail_dir_raw}' is not closed or open"))
 
         if budget is None or budget == "":
             violations.append(Finding("R5", gid, "budget is not declared"))
         elif isinstance(budget, bool) or not isinstance(budget, int):
             violations.append(Finding("R5", gid, f"budget '{budget}' is not a number"))
         else:
-            if budget > 3 and (not isinstance(budget_reason, str) or not budget_reason):
+            if budget > 3 and (not isinstance(budget_reason, str) or not budget_reason.strip()):
                 violations.append(Finding("R5", gid, f"budget {budget} exceeds 3 with no budget_reason"))
             if budget < 1:
                 violations.append(Finding("R5", gid, "budget must be at least 1"))
 
-        if layer == "runtime-warn-after-write" and (not isinstance(precheck_gap, str) or not precheck_gap):
+        if layer == "runtime-warn-after-write" and (not isinstance(precheck_gap_raw, str) or not precheck_gap_raw.strip()):
             violations.append(Finding("R6", gid, "post-write guard with no precheck_gap"))
 
         owner_items = _parse_path_items(owner_raw, split_plus=True)
@@ -839,8 +1387,8 @@ def audit_guards(
             for ok_c, item in owner_items:
                 if not ok_c:
                     registry_missing_count += 1
-                    violations.append(Finding("R7", gid, f"owner path {item} holds a control character"))
-                elif not (root_dir / item).exists():
+                    violations.append(Finding("R7", gid, f"owner path {item} holds a control character or non-string value"))
+                elif not _is_existing_repo_file(root_dir, item):
                     registry_missing_count += 1
                     violations.append(Finding("R7", gid, f"nonexistent owner file {item}"))
                 else:
@@ -854,30 +1402,44 @@ def audit_guards(
             for ok_c, item in test_items:
                 if not ok_c:
                     registry_missing_count += 1
-                    violations.append(Finding("R7", gid, f"test path {item} holds a control character"))
-                elif not (root_dir / item).exists():
+                    violations.append(Finding("R7", gid, f"test path {item} holds a control character or non-string value"))
+                elif not _is_existing_repo_file(root_dir, item):
                     registry_missing_count += 1
                     violations.append(Finding("R7", gid, f"nonexistent test file {item}"))
 
-        if not isinstance(telemetry, str) or not telemetry:
+        if not isinstance(telemetry_raw, str) or not telemetry_raw.strip():
             violations.append(Finding("R8", gid, "telemetry is empty"))
-        if entry.get("instrumented") is True:
+        inst_val = entry.get("instrumented", False)
+        if not isinstance(inst_val, bool):
+            violations.append(Finding("R8", gid, f"instrumented '{inst_val}' is not a boolean"))
+        elif inst_val is True:
             if not owner_items:
                 violations.append(Finding("R8", gid, "instrumented guard has no owner"))
             else:
-                emitters = [e for e in (entry.get("emitters") or []) if isinstance(e, str) and e] if isinstance(entry.get("emitters"), list) else []
-                if not any((t := cache.text(c)) is not None and _WRITER_CALL_RE.search(t) for c in valid_owners + emitters):
-                    violations.append(Finding("R8", gid, f"instrumented guard never calls the guard event writer in {owner_raw}{' or its emitters' if emitters else ''}"))
+                emitters_raw = entry.get("emitters")
+                if emitters_raw is not None and not isinstance(emitters_raw, list):
+                    violations.append(Finding("R8", gid, "emitters is not a list"))
+                    emitters: list[str] = []
+                else:
+                    emitters = [e for e in (emitters_raw or []) if isinstance(e, str) and e]
+                if not any(_file_calls_event_writer(cache, c) for c in valid_owners + emitters):
+                    owner_disp = owner_raw if isinstance(owner_raw, str) else json.dumps(owner_raw)
+                    violations.append(Finding("R8", gid, f"instrumented guard never calls the guard event writer in {owner_disp}{' or its emitters' if emitters else ''}"))
 
-        for ex in entry.get("exemptions") if isinstance(entry.get("exemptions"), list) else ():
-            if not isinstance(ex, dict):
-                violations.append(Finding("R9", gid, "exemption is not an object"))
-                continue
-            ct = ex.get("case") or ""
-            if not (ex.get("derivation") or ""):
-                violations.append(Finding("R9", gid, f"exemption '{ct}' has no derivation"))
-            if not (ex.get("demotion") or ""):
-                violations.append(Finding("R9", gid, f"exemption '{ct}' has no demotion candidate"))
+        exemptions_raw = entry.get("exemptions")
+        if exemptions_raw is not None and not isinstance(exemptions_raw, list):
+            violations.append(Finding("R9", gid, "exemptions is not a list"))
+        else:
+            for ex in exemptions_raw or ():
+                if not isinstance(ex, dict):
+                    violations.append(Finding("R9", gid, "exemption is not an object"))
+                    continue
+                ct_raw = ex.get("case")
+                ct = ct_raw if isinstance(ct_raw, str) else json.dumps(ct_raw)
+                if not isinstance(ex.get("derivation"), str) or not ex["derivation"].strip():
+                    violations.append(Finding("R9", gid, f"exemption '{ct}' has no derivation"))
+                if not isinstance(ex.get("demotion"), str) or not ex["demotion"].strip():
+                    violations.append(Finding("R9", gid, f"exemption '{ct}' has no demotion candidate"))
 
         site_map: dict[tuple[str, int], EmissionSite] = {(s.file, s.line): s for s in semantic_by_guard.get(gid, ())}
         markers = entry.get("sites")
@@ -892,9 +1454,8 @@ def audit_guards(
                 markers_ok = False
                 violations.append(Finding("E1", gid, "sites must be a list of {file, match, within?} objects with non-empty strings"))
             else:
-                module_files = _guard_module_files(entry)
                 for marker in markers:
-                    hits = _resolve_legacy_marker(cache, marker, module_files)
+                    hits = _resolve_legacy_marker(cache, marker, runtime_rels)
                     if not hits:
                         violations.append(Finding("E1", gid, f"site marker '{marker['match']}' in {marker['file']} matches no site"))
                     for h in hits:
@@ -902,20 +1463,23 @@ def audit_guards(
 
         resolved = tuple(sorted(site_map.values(), key=lambda s: (s.file, s.line, s.source_kind)))
         emissions_by_guard[gid] = resolved
-        if layer != "prose" and markers_ok and not resolved:
+        if layer in _VALID_LAYERS and layer != "prose" and markers_ok and not resolved:
             violations.append(Finding("E1", gid, f"guard '{gid}' has zero live emission sites in runtime code"))
 
     for sem_site in all_semantic_sites:
         if sem_site.guard_id not in registered_ids:
             violations.append(Finding("E2", sem_site.guard_id, f"{sem_site.file}:{sem_site.line} emits unregistered semantic guard id '{sem_site.guard_id}'"))
 
-    reg_cands = [r for r in cache.all_files if r.startswith(_REG_PREFIXES) and not _REG_SKIP_RE.search(r) and _REG_EXT_RE.search(r)]
+    reg_cands = [r for r in cache.tracked_files if r.startswith(_REG_PREFIXES) and not _REG_SKIP_RE.search(r) and _REG_EXT_RE.search(r)]
     for extra in extra_registrations:
-        if extra and extra not in reg_cands:
-            reg_cands.append(extra)
+        if not isinstance(extra, str) or not extra.strip():
+            continue
+        norm_extra = _rel_under_root(root_dir, Path(extra)) if Path(extra).is_absolute() else (extra[2:] if extra.startswith("./") and len(extra) > 2 else extra)
+        if norm_extra and norm_extra not in reg_cands:
+            reg_cands.append(norm_extra)
     registrations_count = wired_paths_count = wiring_missing_count = 0
     for reg_rel in reg_cands:
-        if not (root_dir / reg_rel).is_file():
+        if not _is_existing_repo_file(root_dir, reg_rel):
             continue
         registrations_count += 1
         reg_txt = cache.text(reg_rel)
@@ -925,7 +1489,7 @@ def audit_guards(
             norm_tok = _normalize_wired_token(raw_tok)
             if norm_tok is not None:
                 wired_paths_count += 1
-                if not (root_dir / norm_tok).exists():
+                if not _is_existing_repo_file(root_dir, norm_tok):
                     wiring_missing_count += 1
                     missing_findings.append(Finding("W1", norm_tok, f"registration={reg_rel}", kind="missing"))
 
@@ -935,6 +1499,8 @@ def audit_guards(
             ret_parsed = json.loads(ret_file.read_text(encoding="utf-8"))
             if isinstance(ret_parsed, list):
                 retired_entries = [r for r in ret_parsed if isinstance(r, dict)]
+                if len(retired_entries) != len(ret_parsed):
+                    violations.append(Finding("R1", "inventory", "retired changelog contains a non-object entry"))
             else:
                 violations.append(Finding("R1", "inventory", f"retired changelog is not a JSON array: {ret_file}"))
         except (OSError, json.JSONDecodeError):
@@ -960,17 +1526,20 @@ def audit_guards(
 
     retired_count = resurrected_count = 0
     for ret_entry in retired_entries:
-        rid = ret_entry.get("id") or ""
-        if not isinstance(rid, str) or not rid:
+        rid_raw = ret_entry.get("id")
+        if not isinstance(rid_raw, str) or not rid_raw:
+            violations.append(Finding("R1", "inventory", "retired entry has empty or non-string id"))
             continue
+        rid = rid_raw
         retired_count += 1
-        reason = ret_entry.get("why") or ret_entry.get("reason") or ""
-        rtest = ret_entry.get("retirement_test") or ""
-        if not reason:
+        reason_raw = ret_entry.get("why") if ret_entry.get("why") is not None else ret_entry.get("reason")
+        rtest_raw = ret_entry.get("retirement_test")
+        if not isinstance(reason_raw, str) or not reason_raw.strip():
             violations.append(Finding("R1", rid, "retired entry has no reason"))
-        if not rtest:
+        rtest = rtest_raw if isinstance(rtest_raw, str) else ""
+        if not isinstance(rtest_raw, str) or not rtest_raw.strip():
             violations.append(Finding("R1", rid, "retired entry has no retirement test"))
-        elif not (root_dir / rtest).exists():
+        elif not _is_existing_repo_file(root_dir, rtest):
             violations.append(Finding("R7", rid, f"retirement test {rtest} does not exist"))
         if rid in registered_ids:
             violations.append(Finding("R1", rid, "retired guard is still registered"))
@@ -998,13 +1567,32 @@ def audit_guards(
     inventory: dict[str, int] | None = None
     if counts:
         aud_raw = registry_obj.get("audited", 0)
-        audited = aud_raw if isinstance(aud_raw, int) and not isinstance(aud_raw, bool) else 0
-        beyond_ret_n = len(registry_obj.get("beyond_audit_retired") or [])
-        beyond_act = registry_obj.get("beyond_audit_active") or []
-        excluded_n = len(registry_obj.get("excluded") or [])
+        if not isinstance(aud_raw, int) or isinstance(aud_raw, bool):
+            violations.append(Finding("R1", "inventory", f"audited '{aud_raw}' is not an integer"))
+            audited = 0
+        else:
+            audited = aud_raw
+        beyond_ret_raw = registry_obj.get("beyond_audit_retired")
+        if beyond_ret_raw is not None and not isinstance(beyond_ret_raw, list):
+            violations.append(Finding("R1", "inventory", "beyond_audit_retired is not a list"))
+            beyond_ret_n = 0
+        else:
+            beyond_ret_n = len(beyond_ret_raw or [])
+        beyond_act_raw = registry_obj.get("beyond_audit_active")
+        if beyond_act_raw is not None and not isinstance(beyond_act_raw, list):
+            violations.append(Finding("R1", "inventory", "beyond_audit_active is not a list"))
+            beyond_act: list[Any] = []
+        else:
+            beyond_act = beyond_act_raw or []
+        excluded_raw = registry_obj.get("excluded")
+        if excluded_raw is not None and not isinstance(excluded_raw, list):
+            violations.append(Finding("R1", "inventory", "excluded is not a list"))
+            excluded_n = 0
+        else:
+            excluded_n = len(excluded_raw or [])
         for bid in beyond_act:
             if not isinstance(bid, str) or bid not in registered_ids:
-                violations.append(Finding("R1", str(bid), "beyond_audit_active names no registered guard"))
+                violations.append(Finding("R1", bid if isinstance(bid, str) and bid else "inventory", "beyond_audit_active names no registered guard"))
         total = guards_count - len(beyond_act) + len(retired_entries) - beyond_ret_n + excluded_n
         if total != audited:
             violations.append(Finding("R1", "inventory", f"active({guards_count}, {len(beyond_act)} beyond the audit) + retired({len(retired_entries)}, {beyond_ret_n} beyond the audit) + excluded({excluded_n}) = {total}, audited={audited}"))
@@ -1016,7 +1604,9 @@ def audit_guards(
     if allow_file.is_file():
         try:
             allow_obj = json.loads(allow_file.read_text(encoding="utf-8"))
-            if isinstance(allow_obj, dict):
+            if not isinstance(allow_obj, dict) or ("allowed" in allow_obj and allow_obj["allowed"] is not None and not isinstance(allow_obj["allowed"], list)):
+                violations.append(Finding("S5", "allowlist", f"allowlist is not an object with an allowed array: {allow_file}"))
+            else:
                 sv = allow_obj.get("schema_version", 1)
                 if isinstance(sv, int) and not isinstance(sv, bool):
                     cur_schema = sv
@@ -1025,6 +1615,8 @@ def audit_guards(
                         pair = (row["id"], row["rule"])
                         allowed_pairs.add(pair)
                         allowed_ordered.append(pair)
+                    else:
+                        violations.append(Finding("S5", "allowlist", "allowlist contains a malformed entry"))
         except (OSError, json.JSONDecodeError):
             violations.append(Finding("S5", "allowlist", f"allowlist is not valid JSON: {allow_file}"))
 
@@ -1084,20 +1676,23 @@ def audit_guards(
     changed_files = set(_git(root_dir, "diff", "--name-only", base_ref, "--").stdout.splitlines())
     changed_files.update(_git(root_dir, "ls-files", "--others", "--exclude-standard").stdout.splitlines())
     changed_files.discard("")
+    runtime_changed = any(c in runtime_rels or c.startswith(tuple(f"{d}/" for d in _RUNTIME_DIRS)) for c in changed_files)
 
     guard_refs: dict[str, set[str]] = {}
     for entry in guards:
         gid = entry.get("id")
         if isinstance(gid, str) and gid:
             refs = set(_guard_module_files(entry))
-            refs.update(m["file"] for m in (entry.get("sites") or []) if isinstance(m, dict) and isinstance(m.get("file"), str))
+            if isinstance(entry.get("sites"), list):
+                refs.update(m["file"] for m in entry["sites"] if isinstance(m, dict) and isinstance(m.get("file"), str))
+            refs.update(s.file for s in emissions_by_guard.get(gid, ()))
             guard_refs[gid] = refs
 
     scoped: list[Finding] = []
     if not cmp_ok:
         scoped.append(Finding("R1", "guard-lint-touched-registry", f"touched-registry comparison against '{base_ref}' failed; no touched guard is cleared"))
     for f in unallowlisted:
-        if f.rule == "E2" or f.subject_id in touched_ids or (f.rule == "E1" and bool(guard_refs.get(f.subject_id, set()) & changed_files)):
+        if f.rule == "E2" or f.subject_id in touched_ids or (f.rule == "E1" and (runtime_changed or bool(guard_refs.get(f.subject_id, set()) & changed_files))):
             scoped.append(f)
 
     allow_rel = _rel_under_root(root_dir, allow_file) or "docs/guards/lint-allowlist.json"
@@ -1105,10 +1700,14 @@ def audit_guards(
     if b_allow.returncode == 0:
         try:
             ba_obj = json.loads(b_allow.stdout)
-            if isinstance(ba_obj, dict) and isinstance(ba_obj.get("schema_version", 1), int) and ba_obj.get("schema_version", 1) >= 2:
+            if isinstance(ba_obj, dict) and isinstance(ba_obj.get("schema_version", 1), int) and not isinstance(ba_obj.get("schema_version", 1), bool) and ba_obj.get("schema_version", 1) >= 2:
                 if cur_schema < 2:
                     scoped.append(Finding("S5", "allowlist", "schema_version dropped below 2, which would unseal the burn-down list"))
-                b_pairs = {(r.get("id"), r.get("rule")) for r in (ba_obj.get("allowed") or []) if isinstance(r, dict)}
+                b_pairs = {
+                    (r["id"], r["rule"])
+                    for r in (ba_obj.get("allowed") if isinstance(ba_obj.get("allowed"), list) else ())
+                    if isinstance(r, dict) and isinstance(r.get("id"), str) and isinstance(r.get("rule"), str)
+                }
                 for aid, arule in allowed_ordered:
                     if (aid, arule) not in b_pairs:
                         scoped.append(Finding("S5", aid, f"allowlist entry {arule} is not in {base_ref}; the allowlist may only shrink"))
@@ -1126,14 +1725,19 @@ def tag_legacy_sites(root: Path, *, registry_path: Path | None = None, dry_run: 
     reg_file = Path(registry_path) if registry_path is not None else root_dir / "docs/guards/registry.json"
     registry_obj = json.loads(reg_file.read_text(encoding="utf-8"))
     cache = _RepoCache(root_dir)
-    extra_f = [m["file"] for e in registry_obj.get("guards", []) if isinstance(e, dict) for m in (e.get("sites") or []) if isinstance(m, dict) and isinstance(m.get("file"), str)]
+    extra_f: list[str] = []
+    for e in registry_obj.get("guards", []):
+        if isinstance(e, dict):
+            extra_f.extend(_guard_module_files(e))
+            if isinstance(e.get("sites"), list):
+                extra_f.extend(m["file"] for m in e["sites"] if isinstance(m, dict) and isinstance(m.get("file"), str) and m["file"])
     runtime_rels = _runtime_files(cache, extra_f)
 
     existing_sem: dict[str, list[EmissionSite]] = {}
     for rel in runtime_rels:
         txt = cache.text(rel)
         if txt is not None:
-            for s in _scan_semantic_file(rel, cache.lines(rel), txt):
+            for s in _scan_semantic_file(cache, rel, cache.lines(rel), txt):
                 existing_sem.setdefault(s.guard_id, []).append(s)
 
     pending: dict[str, dict[int, list[str]]] = {}
@@ -1151,24 +1755,23 @@ def tag_legacy_sites(root: Path, *, registry_path: Path | None = None, dry_run: 
                     del entry["sites"]
                 guards_migrated += 1
             continue
-        module_files = _guard_module_files(entry)
         can_migrate, targets = True, []
         for m in markers:
             if not isinstance(m, dict) or not isinstance(m.get("file"), str) or not m["file"] or not isinstance(m.get("match"), str) or not m["match"]:
                 can_migrate = False
                 break
-            hits = _resolve_legacy_marker(cache, m, module_files)
-            if not hits and not existing_sem.get(gid):
+            hits = _resolve_legacy_marker(cache, m, runtime_rels)
+            if not hits:
                 can_migrate = False
                 break
             for h in hits:
                 flines = cache.lines(h.file)
                 ins = h.line
-                while ins > 1 and flines[ins - 2].rstrip().endswith("\\"):
+                while ins > 1 and _ends_with_unescaped_backslash(flines[ins - 2]):
                     ins -= 1
                 if h.file not in safe_by_file:
-                    safe_by_file[h.file] = _comment_safe_lines(flines, _file_kind(h.file, flines[0] if flines else ""))
-                if not safe_by_file[h.file][ins - 1]:
+                    safe_by_file[h.file] = _comment_safe_lines(cache, h.file, flines, _file_kind(h.file, flines[0] if flines else ""))
+                if not (1 <= ins <= len(safe_by_file[h.file]) and safe_by_file[h.file][ins - 1]):
                     can_migrate = False
                     break
                 targets.append((h.file, ins))
