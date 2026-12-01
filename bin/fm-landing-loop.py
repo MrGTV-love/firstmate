@@ -89,6 +89,7 @@ UPDATE_TIMEOUT = int(os.environ.get("FM_LANDING_LOOP_UPDATE_TIMEOUT") or DEFAULT
 UPDATE_POLL_SECS = int(os.environ.get("FM_LANDING_LOOP_UPDATE_POLL_SECS", "120") or 120)
 
 _AUTO_REVIEW_MOD = []
+_DURATION_MOD = []
 
 
 def load_auto_review():
@@ -98,6 +99,15 @@ def load_auto_review():
         spec.loader.exec_module(mod)
         _AUTO_REVIEW_MOD.append(mod)
     return _AUTO_REVIEW_MOD[0]
+
+
+def load_duration_module():
+    if not _DURATION_MOD:
+        spec = importlib.util.spec_from_file_location("fm_duration", BIN / "fm-duration.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        _DURATION_MOD.append(mod)
+    return _DURATION_MOD[0]
 
 
 class Home:
@@ -938,6 +948,17 @@ def update_worker(run_dir_str, fd_str, req_fd_str):
                 worker_env["PATH"] = f"{guard_bin}:{worker_env.get('PATH', '')}"
                 worker_env["FM_LANDING_EXPECTED_BRANCH"] = expected_branch
                 worker_env["FM_LANDING_REAL_NM"] = real_nm
+                if req.get("task"):
+                    worker_env["FM_TASK_ID"] = str(req["task"])
+                else:
+                    worker_env.pop("FM_TASK_ID", None)
+                author_models = load_duration_module().merged_author_models_value(
+                    state_dir=os.environ.get("FM_STATE_OVERRIDE") or None,
+                    task_id=req.get("task"),
+                    environ=worker_env,
+                )
+                if author_models is not None:
+                    worker_env["NM_AUTHOR_MODELS"] = author_models
                 duration_bin = str(BIN / "fm-duration.py")
                 if os.environ.get("FM_TEST_SEAM") == "1" and os.environ.get("FM_LANDING_LOOP_DURATION_BIN"):
                     duration_bin = os.environ["FM_LANDING_LOOP_DURATION_BIN"]
@@ -1460,6 +1481,24 @@ def cmd_train(home, repo_filter=None, prs_csv=None, max_members=5,
                 run(["git", "-C", worktree, "update-ref", "-d", f"refs/heads/{branch}", expected_oid], timeout=GIT_TIMEOUT)
             elif run(["git", "-C", worktree, "show-ref", "--verify", "--quiet", f"refs/heads/{branch}"], timeout=GIT_TIMEOUT).returncode == 0:
                 run(["git", "-C", worktree, "branch", "-D", branch], timeout=GIT_TIMEOUT)
+            raw_project = first_meta.get("project") or ""
+            project_name = Path(raw_project).name if raw_project else ""
+            if not project_name:
+                common = run(["git", "-C", worktree, "rev-parse", "--git-common-dir"], timeout=GIT_TIMEOUT)
+                common_path = (Path(worktree) / common.stdout.strip()).resolve() if common.returncode == 0 and common.stdout.strip() else None
+                projects_root = (home.home / "projects").resolve()
+                if common_path and common_path.name == ".git" and common_path.parent.parent == projects_root:
+                    project_name = common_path.parent.name
+                else:
+                    project_name = repo
+            run(
+                [
+                    "bash", "-c", '. "$1" && fm_restore_branch_ref_dirs "$2" "$3" "$4"',
+                    "fm-landing-loop", str(BIN / "fm-branch-ref-dirs-lib.sh"), worktree, project_name, branch,
+                ],
+                home=home,
+                timeout=DEFAULT_CMD_TIMEOUT,
+            )
 
         co = run(["git", "-C", worktree, "checkout", "-b", branch, base_tip], timeout=GIT_TIMEOUT)
         if co.returncode != 0:

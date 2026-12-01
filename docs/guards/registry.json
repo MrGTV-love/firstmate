@@ -178,7 +178,8 @@
     "backpass-core-role-inputs",
     "main-checkout-commit",
     "disk-free-floor",
-    "tier1-reap-active-records"
+    "tier1-reap-active-records",
+    "guard-readiness-gate"
   ],
   "guards": [
     {
@@ -3798,7 +3799,7 @@
         },
         {
           "file": "bin/fm-review-record.py",
-          "match": "raise RecordError(f\"captain-word refused: the away-posture record {state / '.afk-contract'} exists, so the captain is away and away words are never captain words; the captain must give the merge word after return\")"
+          "match": "raise RecordError(f\"captain-word refused: the away-posture record {state / '.afk-contract'} exists, so the captain is away and away words are never captain words; the captain must give the merge word after return; if already back on deck, run {return_hint(state)} first\")"
         },
         {
           "file": "bin/fm-review-record.py",
@@ -7839,7 +7840,7 @@
       "trigger": "bin/fm-cpu-pass.sh pipeline-start, directly or through bin/fm-duration.py run or bin/fm-mem-guard.sh run on a fresh no-mistakes start, cannot use its pool directory or waiter files, cannot open the state database at all (missing, unreadable or not SQLite), or cannot read a positive CPU count before it launches the command; a failed read of a state database that opens, such as a locked one, waits with a named reason and is not this refusal",
       "decision": "deny",
       "fail_direction": "closed",
-      "remedy": "repair the source the error line names, then issue the same fresh start again the same way: python3 bin/fm-duration.py run <key> -- no-mistakes axi run <inputs>, or bin/fm-mem-guard.sh run -- no-mistakes axi run <inputs>",
+      "remedy": "repair the source the error line names, then issue the same fresh start again the same way, keeping any class it stated: python3 bin/fm-duration.py run [--pipeline-priority CLASS] <key> -- no-mistakes axi run <inputs>, or bin/fm-mem-guard.sh run [--pipeline-priority CLASS] -- no-mistakes axi run <inputs>",
       "budget": 1,
       "telemetry": "stderr",
       "test": "tests/fm-cpu-pass.test.sh",
@@ -8175,6 +8176,48 @@
         {
           "file": "bin/fm-main-checkout-hook.sh",
           "match": "fm-guard-event.sh\" main-checkout-commit"
+        }
+      ]
+    },
+    {
+      "id": "guard-readiness-gate",
+      "version": "1",
+      "owner": "bin/fm-guard-readiness.py",
+      "emitters": [
+        "bin/fm-guard-readiness.py",
+        "bin/fm-pr-auto-review.py",
+        "bin/fm-review-record.py"
+      ],
+      "invariant": "In-scope Strict-tier guard PRs never dispatch an independent first review or pass independent review verification without valid pre-review readiness proof.",
+      "layer": "runtime-block",
+      "source": "Task metadata guard_design_scope, docs/guards/registry.json diff for irreversible or tier-A guards, hashed case-plan.json, pre-code-check.md, readiness.json, and git merge-base..head",
+      "trigger": "A Strict-scoped or Strict-registry-touching non-P12 task enters first review dispatch in bin/fm-pr-auto-review.py or independent review verification in bin/fm-review-record.py without matching exact-head readiness proof",
+      "decision": "deny",
+      "fail_direction": "closed",
+      "remedy": "Produce and verify data/<task>/readiness.json with python3 bin/fm-guard-readiness.py check --record-dir data/<task> --repo-dir <worktree> --base <base> --head <head>, or use a captain merge word for explicit human override.",
+      "budget": 1,
+      "budget_reason": "One refusal per unready Strict-tier PR head until matching readiness artifacts exist or the captain overrides.",
+      "telemetry": "state/.pr-auto-review/<task>.json hold event and check wake, plus bin/fm-review-record.py typed not-qualified JSON envelope.",
+      "test": "tests/fm-guard-readiness.test.sh",
+      "tier": "B",
+      "harm": "irreversible",
+      "proxy": false,
+      "proxy_reason": "",
+      "precheck_gap": "",
+      "exemptions": [
+        {
+          "case": "exempt-p12 tasks",
+          "derivation": "Captain standing rule forbids delaying P12 work.",
+          "demotion": "Remove once P12 is no longer time-critical."
+        }
+      ],
+      "instrumented": false,
+      "status": "active",
+      "sites": [
+        {
+          "file": "bin/fm-guard-readiness.py",
+          "match": "REFUSED: guard=guard-readiness-gate rule=strict-pre-review-readiness missing=",
+          "count": 1
         }
       ]
     }

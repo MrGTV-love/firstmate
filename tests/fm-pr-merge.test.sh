@@ -663,9 +663,10 @@ test_gitlab_and_forgejo_missing_review_record_refuse() {
 }
 
 test_captain_word_refused_while_away() {
-  local case_dir head url rc posture
+  local case_dir head url rc posture return_bin return_q hint_cmd side side_dir caller
   head=1111111111111111111111111111111111111111
   url=https://github.com/example/repo/pull/9
+  return_bin="$(cd "$ROOT/bin" && pwd -P)/fm-afk-return.sh"
   for posture in away quiet none; do
     case_dir=$(make_case "captain-word-$posture")
     case "$posture" in
@@ -679,6 +680,66 @@ test_captain_word_refused_while_away() {
       expect_code 2 "$rc" "captain-word must refuse under an away record"
       assert_grep "away-posture record $case_dir/state/.afk-contract exists" "$case_dir/out" "away refusal names the record"
       assert_grep 'the captain must give the merge word after return' "$case_dir/out" "away refusal names the return"
+      return_q=$(python3 -c 'import shlex, sys; print(shlex.quote(sys.argv[1]))' "$return_bin")
+      mkdir -p "$case_dir/home/state" "$case_dir/data" "$case_dir/sub/work" "$case_dir/target-data" "$case_dir/sub/target-data" "$case_dir/polluted-state"
+      ln -s sub/work "$case_dir/link"
+      printf '1784074271\t1\tcheck\tother\tcheck: foreign queue row\n' > "$case_dir/polluted-state/foreign.queue"
+      printf '%s\n' '## In flight' '' '## Queued' '' '## Done' > "$case_dir/data/backlog.md"
+      for side in logical physical; do
+        side_dir=$case_dir; [ "$side" = logical ] || side_dir=$case_dir/sub
+        fm_test_tasks_toml "$side_dir/.tasks.toml"
+        printf '%s\n' '## In flight' '' '## Queued' '' '## Done' > "$side_dir/target-data/backlog.md"
+        (cd "$side_dir" && tasks-axi add "$side-held" 'Target row' --file target-data/backlog.md >/dev/null \
+          && tasks-axi hold "$side-held" --reason "$side-reason" --kind external --file target-data/backlog.md >/dev/null) \
+          || fail "could not seed $side target backlog"
+      done
+      cat > "$case_dir/probe env.sh" <<'SH'
+#!/usr/bin/env bash
+printf 'pwd=%s %s\n' "$PWD" "$(shopt -po physical)"
+env | grep '^FM_' | LC_ALL=C sort
+SH
+      chmod +x "$case_dir/probe env.sh"
+      away_hint_case() {  # <tag> <cwd> <dropped-line-ere> <VAR=value...>: refuse there, then the hint's probe from / must see the direct environment
+        local tag=$1 dir=$2 drop=$3 rc=0 probe_q probe_cmd
+        shift 3
+        [ -f "$case_dir/home/state/.afk-contract" ] || FM_HOME="$case_dir/home" FM_STATE_OVERRIDE="$case_dir/home/state" "$ROOT/bin/fm-afk-contract.sh" enter --words 'merge PR 9 when green' >/dev/null
+        touch "$case_dir/home/state/.last-watcher-beat"
+        set -- -u FM_GUARD_GRACE -u FM_DATA_OVERRIDE -u FM_WAKE_QUEUE -u FM_SUPERVISION_ACTOR -u FM_WAKE_ACK_AWAY_DAEMON FM_HOME="$case_dir/home" FM_STATE_OVERRIDE="$case_dir/home/state" "$@"
+        (cd -L "$dir" && env "$@" "$ROOT/bin/fm-review-record.py" captain-word --pr "$url" --head "$head" --words 'merge PR 9 when green') > "$case_dir/out-$tag" 2>&1 || rc=$?
+        expect_code 2 "$rc" "away refusal ($tag) must refuse"
+        hint_cmd=$(sed -n 's/.*if already back on deck, run \(.*\) first$/\1/p' "$case_dir/out-$tag")
+        [ -n "$hint_cmd" ] || fail "missing recovery hint ($tag): $(cat "$case_dir/out-$tag")"
+        (cd -L "$dir" && env "$@" "$case_dir/probe env.sh") | grep -Ev "$drop" > "$case_dir/direct-$tag"
+        probe_q=$(printf '%q' "$case_dir/probe env.sh")
+        probe_cmd=${hint_cmd/"$return_q"/"$probe_q"}
+        (unset FM_SUPERVISION_ACTOR FM_WAKE_ACK_AWAY_DAEMON; set -P; export SHELLOPTS; cd / && FM_GUARD_GRACE=1 FM_DATA_OVERRIDE=/polluted FM_WAKE_QUEUE="$case_dir/polluted-state/foreign.queue" eval "$probe_cmd") \
+          > "$case_dir/hint-$tag" 2>&1 || fail "hint probe failed ($tag): $(cat "$case_dir/hint-$tag")"
+        assert_equals "$(cat "$case_dir/direct-$tag")" "$(cat "$case_dir/hint-$tag")" "hint ($tag) restores the refusal-time FM_* set, logical cwd, and physical mode while scrubbing the later shell"
+      }
+      away_hint_case kept "$case_dir" '^-$' FM_GUARD_GRACE=600 FM_SUPERVISION_ACTOR=main FM_WAKE_ACK_AWAY_DAEMON= FM_DATA_OVERRIDE=
+      assert_grep 'FM_GUARD_GRACE=600' "$case_dir/hint-kept" "hint preserves refusal-time FM_GUARD_GRACE=600 over the later shell's value"
+      away_hint_case branch "$case_dir/link" '^FM_(SUPERVISION_ACTOR|WAKE_ACK_AWAY_DAEMON)=' FM_SUPERVISION_ACTOR=branch FM_WAKE_ACK_AWAY_DAEMON=1 FM_DATA_OVERRIDE=../target-data
+      for caller in 'readonly FM_SUPERVISION_ACTOR=branch; export FM_SUPERVISION_ACTOR' 'FM_WAKE_ACK_AWAY_DAEMON=1; export FM_WAKE_ACK_AWAY_DAEMON'; do
+        rc=0
+        (eval "$caller"; cd / && eval "$hint_cmd") > "$case_dir/caller-refused" 2>&1 || rc=$?
+        expect_code 1 "$rc" "branch or away-daemon caller ($caller) must fail closed before env/return"
+        [ -f "$case_dir/home/state/.afk-contract" ] || fail "branch or away-daemon caller must not retire the away record"
+      done
+      (unset FM_SUPERVISION_ACTOR FM_WAKE_ACK_AWAY_DAEMON; set -P; export SHELLOPTS; cd / && FM_WAKE_QUEUE="$case_dir/polluted-state/foreign.queue" eval "$hint_cmd") \
+        > "$case_dir/return-logical" 2>&1 || fail "real fm-afk-return.sh from a physical-mode shell failed: $(cat "$case_dir/return-logical")"
+      assert_grep 'logical-held' "$case_dir/return-logical" "real fm-afk-return.sh reads the logical ../target-data backlog"
+      assert_no_grep 'physical-held' "$case_dir/return-logical" "real fm-afk-return.sh ignores the later shell's physical mode"
+      away_hint_case phys "$case_dir" '^-$' SHELLOPTS=physical FM_DATA_OVERRIDE=link/../target-data
+      (unset SHELLOPTS FM_SUPERVISION_ACTOR FM_WAKE_ACK_AWAY_DAEMON; cd / && eval "$hint_cmd") \
+        > "$case_dir/return-phys" 2>&1 || fail "real fm-afk-return.sh for refusal-time physical mode failed: $(cat "$case_dir/return-phys")"
+      assert_grep 'physical-held' "$case_dir/return-phys" "real fm-afk-return.sh keeps refusal-time physical link/../target-data"
+      assert_no_grep 'logical-held' "$case_dir/return-phys" "real fm-afk-return.sh excludes the logical target under refusal-time physical mode"
+      away_hint_case invalid "$case_dir" '^-$' FM_DATA_OVERRIDE=missing/../data
+      rc=0
+      (unset FM_SUPERVISION_ACTOR FM_WAKE_ACK_AWAY_DAEMON; cd / && FM_WAKE_QUEUE="$case_dir/polluted-state/foreign.queue" eval "$hint_cmd") > "$case_dir/return-invalid" 2>&1 || rc=$?
+      expect_code 3 "$rc" "invalid missing/../data override must keep return catch-up gated: $(cat "$case_dir/return-invalid")"
+      assert_grep 'held listing unavailable: missing/../data/backlog.md' "$case_dir/return-invalid" "return brief discloses unreadable missing/../data instead of switching to ./data"
+      assert_grep 'foreign queue row' "$case_dir/polluted-state/foreign.queue" "ambient FM_WAKE_QUEUE in caller shell must stay untouched"
       [ ! -e "$case_dir/state/review-records.jsonl" ] || fail "an away refusal must not append a captain-word"
     else
       expect_code 0 "$rc" "captain-word must record under posture $posture: $(cat "$case_dir/out")"
@@ -3366,7 +3427,113 @@ test_auto_review_scopes_closure_rereviews_and_caps_fail_loops() {
   pass "re-reviews after FAIL carry a scoped closure pack and incremental fix diff, PASS resets the streak, and 3 consecutive failed heads hold once for Main"
 }
 
+test_auto_review_calibrated_no_mistakes_gate() {
+  local case_dir h1 h2 tree
+  write_nm_db() {
+    local cdir=$1 head_sha=$2 tree_sha=$3 served=$4 provider=$5 protected=$6
+    rm -f "$cdir/user-home/.no-mistakes/state.sqlite"
+    python3 - "$cdir/user-home/.no-mistakes/state.sqlite" "$cdir/wt" "$AUTO_URL" "$head_sha" "$tree_sha" "$served" "$provider" "$protected" <<'PY'
+import sqlite3, sys
+db_path, wt, url, head_sha, tree_sha, served, provider, protected = sys.argv[1:]
+with sqlite3.connect(db_path) as db:
+    db.executescript('''
+        CREATE TABLE repos (id TEXT PRIMARY KEY, working_path TEXT);
+        CREATE TABLE runs (
+            id TEXT PRIMARY KEY, repo_id TEXT, branch TEXT, pr_url TEXT,
+            status TEXT, created_at INTEGER,
+            reviewed_head TEXT, review_approved_head_sha TEXT, reviewed_tree TEXT,
+            served_model TEXT, served_model_provider TEXT,
+            loosens_deny_allow_list TEXT, widens_guard TEXT,
+            customer_data_billing_spend TEXT, protected_class TEXT,
+            review_certified_at INTEGER
+        );
+        CREATE TABLE agent_invocations (
+            run_id TEXT, step_name TEXT, agent TEXT, model TEXT, model_provider TEXT, status TEXT, role TEXT
+        );
+        CREATE TABLE step_results (
+            run_id TEXT, step_name TEXT, status TEXT, override_reason TEXT
+        );
+    ''')
+    db.execute('INSERT INTO repos VALUES (?, ?)', ('repo', wt))
+    db.execute(
+        'INSERT INTO runs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        ('run-cal', 'repo', 'fm/fixture', url, 'running', 1700000100,
+         head_sha, head_sha, tree_sha, served, provider,
+         'yes', 'no', 'no', protected, 1700000100),
+    )
+    db.execute(
+        'INSERT INTO agent_invocations VALUES (?, ?, ?, ?, ?, ?, ?)',
+        ('run-cal', 'review', 'codex', served, provider, 'completed', 'reader'),
+    )
+    db.execute(
+        'INSERT INTO step_results VALUES (?, ?, ?, ?)',
+        ('run-cal', 'review', 'completed', None),
+    )
+PY
+  }
+
+  # 1. Cross-family in-gate certification with protected_class=no merges immediately with 0 runner calls.
+  case_dir=$(auto_case cal-pass "claude-sonnet-5-5")
+  h1=$(auto_sha "$case_dir" h1)
+  tree=$(git -C "$case_dir/wt" rev-parse "${h1}^{tree}")
+  write_nm_db "$case_dir" "$h1" "$tree" "$AUTO_TERRA" "openai" "no"
+  auto_step "$case_dir"
+  expect_code 0 "$(auto_calls "$case_dir")" "cal-pass: in-gate cross-family PASS must invoke 0 external runners"
+  expect_code 0 "$(auto_reviews "$case_dir")" "cal-pass: in-gate PASS must need 0 review-records.jsonl rows"
+  expect_code 1 "$(auto_merges "$case_dir")" "cal-pass: in-gate PASS must merge directly via fm-pr-merge.sh"
+  expect_code "merged $AUTO_URL" "$(auto_state "$case_dir")" "cal-pass: state must be merged"
+
+  # 2. protected_class=yes holds for Main immediately with 0 runner calls and wakes once.
+  case_dir=$(auto_case cal-protected "claude-sonnet-5-5")
+  h1=$(auto_sha "$case_dir" h1)
+  tree=$(git -C "$case_dir/wt" rev-parse "${h1}^{tree}")
+  write_nm_db "$case_dir" "$h1" "$tree" "$AUTO_TERRA" "openai" "yes"
+  auto_step "$case_dir"
+  auto_step "$case_dir"
+  expect_code 0 "$(auto_calls "$case_dir")" "cal-protected: protected_class=yes must invoke 0 external runners"
+  expect_code 0 "$(auto_merges "$case_dir")" "cal-protected: protected_class=yes must not merge"
+  case "$(auto_state "$case_dir")" in
+    "held: protected class is yes"*) ;;
+    *) fail "cal-protected: expected protected class hold, got: $(auto_state "$case_dir")" ;;
+  esac
+  expect_code 1 "$(auto_count "pr-review:task-x1:${h1:0:12}:protected:" "$case_dir/state/.wake-queue")" \
+    "cal-protected: must emit exactly one wake for Main"
+
+  # 3. Same-family in-gate review falls back to dispatching 1 external cross-family read and then merges.
+  case_dir=$(auto_case cal-same-family "claude-sonnet-5-5")
+  h1=$(auto_sha "$case_dir" h1)
+  tree=$(git -C "$case_dir/wt" rev-parse "${h1}^{tree}")
+  write_nm_db "$case_dir" "$h1" "$tree" "claude-opus-4-6" "anthropic" "no"
+  auto_step "$case_dir"
+  auto_wait "$case_dir"
+  expect_code 1 "$(auto_calls "$case_dir")" "cal-same-family: must dispatch 1 external cross-family reader"
+  expect_code "$AUTO_TERRA" "$(auto_runner_models "$case_dir")" "cal-same-family: reader must be outside anthropic"
+  auto_step "$case_dir"
+  expect_code 1 "$(auto_merges "$case_dir")" "cal-same-family: external cross-family PASS must merge"
+
+  # 4. Same-tree rewrite carries R and honors external Protected class: yes at R without merging.
+  case_dir=$(auto_case cal-rewrite-prot "claude-sonnet-5-5")
+  h1=$(auto_sha "$case_dir" h1)
+  tree=$(git -C "$case_dir/wt" rev-parse "${h1}^{tree}")
+  auto_report "$case_dir/ext-prot.md" "$h1" PASS "Protected class: yes - touches gate"
+  auto_record_external "$case_dir" "$case_dir/ext-prot.md" PASS claude-opus-4-6 '{"ship":["claude-sonnet-5-5"]}' '["ship"]'
+  write_nm_db "$case_dir" "$h1" "$tree" "$AUTO_TERRA" "openai" "no"
+  git -C "$case_dir/wt" -c user.name='Firstmate Tests' -c user.email='tests@example.invalid' commit -q --allow-empty -m 'same-tree rewrite'
+  auto_publish_head "$case_dir" h2
+  h2=$(auto_sha "$case_dir" h2)
+  auto_step "$case_dir"
+  expect_code 0 "$(auto_calls "$case_dir")" "cal-rewrite-prot: carried PASS must not invoke external runners"
+  expect_code 0 "$(auto_merges "$case_dir")" "cal-rewrite-prot: Protected class: yes at carried R must block merge"
+  case "$(auto_state "$case_dir")" in
+    "held: protected class yes - touches gate"*) ;;
+    *) fail "cal-rewrite-prot: expected Protected class: yes hold on carried R, got: $(auto_state "$case_dir")" ;;
+  esac
+  [ "$h1" != "$h2" ] || fail "cal-rewrite-prot: expected rewritten head distinct from h1"
+  pass "calibrated no-mistakes gate merges routine PASS, holds protected_class=yes and same-tree carried protected rows with 0 runner calls, and dispatches 1 reader on same-family"
+}
+
 pr_merge_test_cases=(
+test_auto_review_calibrated_no_mistakes_gate
 test_auto_review_green_uncovered_pr_is_read_recorded_and_merged
 test_auto_review_scopes_closure_rereviews_and_caps_fail_loops
 test_auto_review_makes_no_request_when_the_pr_is_not_ready
