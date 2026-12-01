@@ -3,9 +3,17 @@
 # tests/fm-supervision-fork-budget.test.sh bounds individual helpers; this file
 # bounds one whole quiet pass of a real bin/fm-watch.sh process tree, which is
 # what grew again while every helper budget stayed green.
-# Scope. This is the watcher's own pass only. The clock-driven sweeps are pinned
-# off below, so their helpers, and the timed loops that run outside the watcher,
-# are not counted here; a green run says nothing about their cost.
+# Scope. This is the watcher's own pass only. A green run says nothing about the
+# cost of what it leaves out:
+#   - the clock-driven sweeps, pinned off below, and their helpers;
+#   - the timed loops that run outside the watcher;
+#   - the GitHub accounting owner and the launcher that a primary watcher runs
+#     for it on each pass: tests/lib.sh exports FM_GITHUB_ACCOUNTING=0;
+#   - bash work that starts no process, such as the record scan of each window
+#     lookup, which still reads up to every record for each window.
+# Where it is enforced. The growth case runs wherever the suite runs. The budget
+# case enforces its numbers only on Darwin with bash 3, where they were measured;
+# elsewhere, CI's Linux lanes included, it reports the counts and enforces none.
 #
 # The counter. Each measured watcher runs with:
 #   - BASH_ENV naming a file every non-interactive bash in the tree sources. It
@@ -220,8 +228,20 @@ pass_costs() {  # <task-records>
   fi
   cat "$counted"
 }
-pass_cost() { pass_costs "$1" | sed -n 1p; }          # <task-records>
-control_pass_cost() { pass_costs "$1" | sed -n 2p; }  # <task-records>
+# Each fails when the measurement failed or did not print two counts, so a
+# caller's "|| exit 1" sees it.
+pass_cost() {  # <task-records>
+  local out
+  out=$(pass_costs "$1") || { printf '%s\n' "$out" >&2; return 1; }
+  case "$out" in [0-9]*$'\n'[0-9]*) ;; *) printf 'not ok - no pass counts for %s task records: %s\n' "$1" "$out" >&2; return 1 ;; esac
+  printf '%s\n' "${out%%$'\n'*}"
+}
+control_pass_cost() {  # <task-records>
+  local out
+  out=$(pass_costs "$1") || { printf '%s\n' "$out" >&2; return 1; }
+  case "$out" in [0-9]*$'\n'[0-9]*) ;; *) printf 'not ok - no pass counts for %s task records: %s\n' "$1" "$out" >&2; return 1 ;; esac
+  printf '%s\n' "${out##*$'\n'}"
+}
 
 # --- growth with the number of task records ----------------------------------
 
@@ -231,6 +251,9 @@ control_pass_cost() { pass_costs "$1" | sed -n 2p; }  # <task-records>
 # PASS_COST_BEND is the most a pass may bend. It sits between the two: the clock-
 # paced events above move one pass by at most 22, so three passes move the bend
 # by at most 88.
+# What the limit lets through: a rescan that adds less than one event for each
+# two earlier records of each window (a bend under 113), which the 25-record
+# budget below bounds only where it is enforced.
 # The counts start at 10 because the detached PR-ready pass admits at most 8
 # records in one pass, so each record under that count costs a little more.
 # Measured 2026-12-01 on the host named below, events per pass with 10, 25 and
