@@ -3,6 +3,7 @@
 `bin/fm-test-run.sh` owns portable lane composition and execution.
 `tests/manifests/weight-hints.tsv` owns the managed duration hint tables (`portable-parallel`, `portable-serial`, `portable-family-parallel`, and `real-herdr`), and `tests/manifests/families/*.tests` (plus optional `*.paths`) own per-family test membership and declarative path triggers so concurrent PRs adding tests in different families edit separate files and stay on the fast PR changed-file gate.
 Feature PRs must not hand-edit `tests/manifests/weight-hints.tsv` or append chronological per-PR prose to this document: new suites pack at the default weight until `bin/fm-refresh-test-hints.sh` (scheduled nightly via `.github/workflows/refresh-test-hints.yml`) regenerates the hints file from green `main` CI timing artifacts, with refresh provenance kept in the refresh commit or artifact rather than appended prose.
+An exception is a script added to `list_portable_parallel_1` or `list_portable_parallel_2`, which needs its own `portable-parallel` row as [Parallel lanes](#parallel-lanes) describes.
 `bin/fm-test-isolation-proof.sh` owns the proven-isolated candidate set.
 
 ## Verification inputs
@@ -140,8 +141,10 @@ Read the derived packing estimates with that runner's `--check-coverage`; its he
 The largest individual hint sets a lower bound on the estimated duration of any split, regardless of how evenly the remaining work is assigned.
 The CI cap follows the three-tier timeout policy in [Timeouts](#timeouts) below.
 
-[`tests/fm-test-run.test.sh`](../tests/fm-test-run.test.sh), in `test_portable_parallel_lanes_stay_duration_balanced`, requires every parallel member to have a hint and the lane sums to differ by no more than five percent of the larger sum.
-Its scheduling regressions also check that `--list-scheduled` reorders but does not change stored parallel lane membership, that execution follows that schedule, and that other selections keep serial-weight scheduling.
+`--check-coverage` refuses a parallel member that has no `portable-parallel` hint and lane sums that differ by more than five percent of the larger sum, so a refreshed hints file and a hints-only PR on the fast gate meet the same contract as full CI.
+When a refresh trips the balance refusal, move scripts between `list_portable_parallel_1` and `list_portable_parallel_2` in `bin/fm-test-run.sh`; that engine edit runs full CI.
+`test_parallel_hint_contracts_fail_closed` in [`tests/fm-test-manifests.test.sh`](../tests/fm-test-manifests.test.sh) and `test_portable_parallel_lanes_stay_duration_balanced` in [`tests/fm-test-run.test.sh`](../tests/fm-test-run.test.sh) are the regressions.
+The scheduling regressions in `tests/fm-test-run.test.sh` also check that `--list-scheduled` reorders but does not change stored parallel lane membership, that execution follows that schedule, and that other selections keep serial-weight scheduling.
 These checks do not detect a script outgrowing an existing hint or establish measured job headroom.
 `bin/fm-refresh-test-hints.sh` refreshes these rows from `--jobs 3` samples only, by the procedure in [Portable serial CI shards](#portable-serial-ci-shards).
 These lanes run three abreast, so a concurrent artifact records each script's wall time under contention rather than its own cost.
@@ -450,7 +453,9 @@ bin/fm-refresh-test-hints.sh --from-github --repo <owner/repo> --runs 3
 bin/fm-refresh-test-hints.sh --input-dir <downloaded-timing-artifacts>
 ```
 
-The nightly workflow uploads its candidate hints and run provenance as an artifact and makes no commit.
+The refresher writes the candidate hints file before it runs the guard, so a guard refusal exits non-zero and leaves the candidate in place for inspection.
+The nightly workflow makes no commit and uploads its run provenance as an artifact even when the refresh fails.
+It adds the candidate hints file and its patch only when the refresher wrote a candidate, and a guard refusal still turns the run red.
 
 A timed-out shard may upload no artifact, so include a complete green run or the slowest scripts go unmeasured in exactly the shard that needs them most.
 Completed shards from a partial run can supplement that complete baseline, but never treat missing tail scripts or the timeout duration as successful samples.
@@ -458,10 +463,11 @@ Measure native-Windows-only scripts through the focused Git Bash runner and reta
 
 ## Coverage guard
 
-`bin/fm-test-run.sh --check-coverage` verifies that both parallel lanes partition the proven-isolated set.
+`bin/fm-test-run.sh --check-coverage` first validates `tests/manifests/` in `validate_test_manifests` and fails closed on a missing, malformed, duplicate, or unknown-family manifest entry; [`tests/fm-test-manifests.test.sh`](../tests/fm-test-manifests.test.sh) owns those refusal cases and also runs the guard on the checked-out manifests, so a manifest-only PR on the fast gate runs the guard on the real checkout.
+It then verifies that both parallel lanes partition the proven-isolated set.
 It also verifies that the parallel lanes, portable family-parallel lane, portable serial lane, and real-Herdr family are disjoint and cover every `tests/*.test.sh` script.
 It separately verifies that the portable family-parallel, portable serial, and real-Herdr CI shards are non-empty, disjoint, and together equal their lanes.
-Its hint-coverage and modeled-budget checks are described in [Portable serial CI shards](#portable-serial-ci-shards); neither replaces inspection of actual CI timing artifacts.
+Its hint-coverage and modeled-budget checks are described in [Parallel lanes](#parallel-lanes) and [Portable serial CI shards](#portable-serial-ci-shards); neither replaces inspection of actual CI timing artifacts.
 
 Merge-integration fixtures preserve teardown's completion and custody prerequisites: capacity releases an unfinished worker only through retained captain-authorized discard words, and a missing-copy spend case records its merged PR before ordinary completion. Neither fixture bypasses process auditing or local-slot ownership.
 Captain-hold cleanup fixtures initialize the synthetic project registry in their shared home builder, including for missing-copy scouts. Interrupted-return cases require teardown's actual worktree-return failure before checking the retained record and answer/replay behavior.
