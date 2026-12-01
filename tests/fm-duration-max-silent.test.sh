@@ -708,50 +708,27 @@ spam_child = (
     'time.sleep(30)\n'
 )
 begun = time.monotonic()
-spam_res = subprocess.run(
-    [sys.executable, str(helper), 'run', '--max-silent-seconds', '1.0', 'desc.spam.sweep', '--',
-     sys.executable, '-c', spam_child],
-    env=dict(env, FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_ABSOLUTE_SECS='60'),
-    cwd=workrepo, capture_output=True, text=True, timeout=10,
-)
+spam_res = subprocess.run([sys.executable, str(helper), 'run', '--max-silent-seconds', '1.0', 'desc.spam.sweep', '--', sys.executable, '-c', spam_child], env=dict(env, FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_ABSOLUTE_SECS='60'), cwd=workrepo, capture_output=True, text=True, timeout=10)
 spam_elapsed = time.monotonic() - begun
-assert spam_res.returncode == 124 and spam_elapsed < 2.5 and 'LEADER_CLEANUP_OK\n' in spam_res.stdout, (
-    spam_res.returncode, spam_elapsed, spam_res.stderr
-)
+assert spam_res.returncode == 124 and spam_elapsed < 2.5 and 'LEADER_CLEANUP_OK\n' in spam_res.stdout, (spam_res.returncode, spam_elapsed, spam_res.stderr)
 spam_desc_pid = int(spam_pid_file.read_text().strip())
 time.sleep(0.1)
-desc_alive = True
-try:
+with contextlib.suppress(ProcessLookupError):
     os.kill(spam_desc_pid, 0)
-except ProcessLookupError:
-    desc_alive = False
-assert not desc_alive, f'descendant {spam_desc_pid} survived group SIGKILL sweep'
+    raise AssertionError(f'descendant {spam_desc_pid} survived group SIGKILL sweep')
 
 # 2q. SIGTERM arriving AFTER direct leader exited 0 (during post-exit drain) still sweeps SIGTERM-ignoring group descendant.
 import contextlib as _ctx, socket as _socket
 ls_r, ls_w = _socket.socketpair(_socket.AF_UNIX, _socket.SOCK_STREAM)
-ls_pid_file = tmp / 'late-sig-desc.pid'
-ls_exited_file = tmp / 'late-sig-leader.exited'
+ls_pid_file, ls_exited_file = tmp / 'late-sig-desc.pid', tmp / 'late-sig-leader.exited'
 try:
-    ls_r.setsockopt(_socket.SOL_SOCKET, _socket.SO_RCVBUF, 4096)
-    ls_w.setsockopt(_socket.SOL_SOCKET, _socket.SO_SNDBUF, 4096)
+    ls_r.setsockopt(_socket.SOL_SOCKET, _socket.SO_RCVBUF, 4096); ls_w.setsockopt(_socket.SOL_SOCKET, _socket.SO_SNDBUF, 4096)
     ls_child = (
         'import os, pathlib, subprocess, sys\n'
-        'sub = subprocess.Popen(\n'
-        '    [sys.executable, "-c", "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(60)"],\n'
-        '    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,\n'
-        ')\n'
-        f'pathlib.Path({str(ls_pid_file)!r}).write_text(str(sub.pid))\n'
-        'os.write(1, b"L" * 32768)\n'
-        f'pathlib.Path({str(ls_exited_file)!r}).touch()\n'
-        'os._exit(0)\n'
+        'sub = subprocess.Popen([sys.executable, "-c", "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(60)"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n'
+        f'pathlib.Path({str(ls_pid_file)!r}).write_text(str(sub.pid)); os.write(1, b"L" * 32768); pathlib.Path({str(ls_exited_file)!r}).touch(); os._exit(0)\n'
     )
-    ls_proc = subprocess.Popen(
-        [sys.executable, str(helper), 'run', '--max-silent-seconds', '5.0', 'late.sig.group.sweep', '--',
-         sys.executable, '-c', ls_child],
-        env=dict(env, FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_ABSOLUTE_SECS='60'),
-        cwd=workrepo, stdout=ls_w, stderr=subprocess.PIPE,
-    )
+    ls_proc = subprocess.Popen([sys.executable, str(helper), 'run', '--max-silent-seconds', '5.0', 'late.sig.group.sweep', '--', sys.executable, '-c', ls_child], env=dict(env, FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_ABSOLUTE_SECS='60'), cwd=workrepo, stdout=ls_w, stderr=subprocess.PIPE)
     ls_w.close()
     deadline_ls = time.monotonic() + 8
     while not ls_exited_file.exists() and time.monotonic() < deadline_ls:
@@ -763,12 +740,9 @@ try:
     assert ls_proc.wait(timeout=5) == 143
     ls_desc_pid = int(ls_pid_file.read_text().strip())
     time.sleep(0.1)
-    ls_desc_alive = True
-    try:
+    with _ctx.suppress(ProcessLookupError):
         os.kill(ls_desc_pid, 0)
-    except ProcessLookupError:
-        ls_desc_alive = False
-    assert not ls_desc_alive, f'descendant {ls_desc_pid} survived late post-exit SIGTERM sweep'
+        raise AssertionError(f'descendant {ls_desc_pid} survived late post-exit SIGTERM sweep')
 finally:
     for s_obj in (ls_r, ls_w):
         with _ctx.suppress(OSError):
@@ -892,16 +866,18 @@ def_r, def_w = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
 def_ready, reap_early, def_wrap = tmp / 'def-leader.ready', tmp / 'def-leader.early-reap', tmp / 'def-noreap-wrap.py'
 def_wrap.write_text(
     'import importlib.util, pathlib, subprocess, sys, time\n'
-    'orig_poll, orig_popen = subprocess.Popen.poll, subprocess.Popen\n'
+    'orig_popen = subprocess.Popen\n'
+    'orig_poll = orig_popen.poll\n'
     f'bad_p, rdy_p, kids = pathlib.Path({str(reap_early)!r}), pathlib.Path({str(def_ready)!r}), []\n'
+    'def bad_poll(self, *a, **kw):\n'
+    '    if list(getattr(self, "args", ()))[:1] == [sys.executable]: bad_p.touch()\n'
+    '    return orig_poll(self, *a, **kw)\n'
+    'orig_popen.poll = bad_poll\n'
     'def track_popen(*a, **kw):\n'
     '    p = orig_popen(*a, **kw)\n'
     '    if list(getattr(p, "args", ()))[:1] == [sys.executable]: kids.append(p)\n'
     '    return p\n'
-    'def bad_poll(self, *a, **kw):\n'
-    '    if list(getattr(self, "args", ()))[:1] == [sys.executable]: bad_p.touch()\n'
-    '    return orig_poll(self, *a, **kw)\n'
-    'subprocess.Popen, subprocess.Popen.poll = track_popen, bad_poll\n'
+    'subprocess.Popen = track_popen\n'
     'spec = importlib.util.spec_from_file_location("fm_duration", sys.argv[1])\n'
     'mod = importlib.util.module_from_spec(spec); sys.modules["fm_duration"] = mod; spec.loader.exec_module(mod)\n'
     'class BlockedOut:\n'
@@ -911,6 +887,8 @@ def_wrap.write_text(
     '        if kids and not rdy_p.exists():\n'
     '            end = time.monotonic() + 2\n'
     '            while not mod._child_exited_unreaped(kids[-1]) and time.monotonic() < end: time.sleep(0.01)\n'
+    '            assert mod._child_exited_unreaped(kids[-1]), "child had not exited before blocked sink write"\n'
+    '            assert kids[-1].poll.__func__ is bad_poll\n'
     '            rdy_p.touch()\n'
     '        return self._inner.write(data)\n'
     'sys.stdout = type("WrapText", (), {"buffer": BlockedOut(sys.stdout.buffer), "__getattr__": lambda s, k: getattr(sys.__stdout__, k)})()\n'
@@ -992,6 +970,25 @@ fs_proc = subprocess.Popen([sys.executable, str(fsync_wrap), str(helper), 'run',
 wait_file(fsync_mark, timeout=6)
 fs_proc.send_signal(signal.SIGTERM)
 assert fs_proc.wait(timeout=6) == 0 and [r['exit'] for r in rows() if r.get('key') == 'fsync.sig.parity'] == [0]
+
+th_masks = []
+dur_mod._start_masked_daemon_thread(lambda: th_masks.append(signal.pthread_sigmask(signal.SIG_BLOCK, ()))).join(timeout=2)
+assert th_masks and {signal.SIGINT, signal.SIGTERM, signal.SIGHUP} <= set(th_masks[0])
+
+cancel_home, cancel_slots = tmp / 'cancel-owner', tmp / 'cancel-slots'
+(cancel_home / 'bin').mkdir(parents=True); (cancel_home / 'data').mkdir()
+t_ready, t_mask = tmp / 'tasks-hang.ready', tmp / 'tasks-hang.mask'
+(cancel_home / 'bin/fm-tasks-axi.sh').write_text(f'#!{sys.executable}\nimport json, pathlib, signal, time\npathlib.Path({str(t_mask)!r}).write_text(json.dumps(sorted(int(s) for s in signal.pthread_sigmask(signal.SIG_BLOCK, ()))))\npathlib.Path({str(t_ready)!r}).touch()\ntime.sleep(30)\n')
+(cancel_home / 'bin/fm-tasks-axi.sh').chmod(0o755)
+c_env = dict(env, FM_DURATION_HOME=str(cancel_home), FM_DURATION_FILE=str(cancel_home / 'data/command-durations.jsonl'), FM_TEST_SLOT_DIR=str(cancel_slots), FM_TEST_KEY_SLOTS='1', FM_DURATION_NO_PROGRESS_SECS='60', FM_DURATION_ABSOLUTE_SECS='60')
+subprocess.run([sys.executable, str(helper), 'timeout', 'test.own.cancel', '1000', '--event-id', 'pre1'], env=c_env, cwd=workrepo, check=True, capture_output=True)
+oc_proc = subprocess.Popen([sys.executable, str(helper), 'run', '--max-silent-seconds', '0.6', 'test.own.cancel', '--', sys.executable, '-c', 'import time; time.sleep(30)'], env=c_env, cwd=workrepo, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+wait_file(t_ready, timeout=8)
+assert not ({int(signal.SIGINT), int(signal.SIGTERM), int(signal.SIGHUP)} & set(json.loads(t_mask.read_text())))
+begun_oc = time.monotonic()
+oc_proc.send_signal(signal.SIGTERM)
+assert oc_proc.wait(timeout=5) == 143 and (time.monotonic() - begun_oc) < 2.0
+assert subprocess.run([sys.executable, str(helper), 'gate', 'test.own.cancel', '--', 'true'], env=c_env, cwd=workrepo, timeout=3).returncode == 0
 PY
 
 pass "fm-duration run --max-silent-seconds handles silence, cleanup, pre-signal snapshots, and slow samplers without touching keep-going"
