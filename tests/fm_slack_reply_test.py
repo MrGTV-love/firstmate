@@ -14,6 +14,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import sys
 import tempfile
@@ -28,6 +29,7 @@ sys.path.insert(0, str(BIN))
 
 import fm_slack  # noqa: E402
 import fm_slack_intake as slack_intake  # noqa: E402
+import fm_slack_journal as slack_journal  # noqa: E402
 import fm_slack_protocol as slack_protocol  # noqa: E402
 import fm_slack_watch as plane  # noqa: E402
 from fm_slack import SCRUB_MARK, SlackError  # noqa: E402
@@ -105,11 +107,11 @@ class Traced(Replay):
 class LiveScrub(Traced):
     """The replay as the live client returns it: replaces the bot token with scrub_with in every response."""
     scrub_with = '[REDACTED]'
+    token = DEFAULT_ENV['SLACK_BOT_TOKEN']
 
     def call(self, method, **fields):
         data = super().call(method, **fields)
-        token = os.environ.get('SLACK_BOT_TOKEN', DEFAULT_ENV['SLACK_BOT_TOKEN'])
-        return json.loads(json.dumps(data, ensure_ascii=False).replace(token, self.scrub_with))
+        return json.loads(json.dumps(data, ensure_ascii=False).replace(self.token, self.scrub_with))
 
 
 class LaneClock:
@@ -279,7 +281,7 @@ class Plane:
         self._flips = list(value)
 
     def _transport(self, config, replay_path, state_root):
-        return self.transport_cls(
+        transport = self.transport_cls(
             replay_path or self.transcript,
             state_root,
             token_present=bool(config.token),
@@ -288,6 +290,9 @@ class Plane:
             on_call=self.on_call,
             trace=self.trace_log,
         )
+        if isinstance(transport, LiveScrub):
+            transport.token = config.token
+        return transport
 
     # ---- driving ----
     def run(self, argv, stdin='', env=None, trace=True, allow_secret=False):
@@ -2930,6 +2935,44 @@ class SecondPersonFollowUpTest(unittest.TestCase):
                 rc, out, _ = home.run(['check', '--replay', str(home.transcript)], env={'FM_SLACK_CHECK_ACTION': 'check-second', 'FM_CHECK_SWEEP': second_token})
                 self.assertEqual(rc, 0)
                 self.assertEqual(their_wake_line(reply, request, 'their follow-up') in out.splitlines(), expected, second_token)
+
+class SplitBoundaryTest(unittest.TestCase):
+    """The run's home, its standing-check shims, its follow-up state and the in-memory intake, as the split must keep them."""
+
+    def test_the_default_state_root_is_under_the_resolved_home_and_the_shims_keep_the_configured_home(self):
+        with tempfile.TemporaryDirectory(prefix='fm-slack-reply-test-') as directory:
+            real = Path(directory).resolve() / 'real'
+            real.mkdir()
+            link = real.parent / 'link'
+            link.symlink_to(real)
+            home = Plane(real)
+            roots = []
+
+            def custody(state_root, **options):
+                roots.append(state_root)
+                return slack_journal.PlaneCustody.open(state_root, **options)
+
+            rc = plane.run_plane(
+                ['poll', '--replay', str(home.transcript)], env={**home.env, 'FM_HOME': str(link), 'FM_STATE_OVERRIDE': ''}, out=_CapturedOut(),
+                transport_factory=home._transport, hold_intake=home.intake, registrar=home.registrar, clock=home.clock, custody_factory=custody)
+            self.assertEqual((rc, roots), (0, [real / 'state' / 'slack-watch']))
+            rc, _, err = home.run(['check', '--replay', str(home.transcript)], env={'FM_SLACK_CHECK_ACTION': 'arm', 'FM_HOME': str(link)})
+            self.assertEqual((rc, err), (0, ''))
+            for name in ('slack.check.sh', 'slacksecond.check.sh'):
+                exports = [shlex.split(line)[1] for line in (real / name).read_text().splitlines() if line.startswith('export ')]
+                self.assertEqual(exports, ['FM_HOME=' + str(link), 'FM_STATE_OVERRIDE=' + str(real)])
+
+    def test_a_pass_of_theirs_with_no_thread_to_read_adds_no_follow_up_state(self):
+        with case(extra={'dms': {OWNER: OWNER_DM, SCOTT: SCOTT_DM}}, env={'FM_SLACK_SECOND_USER': SCOTT}) as home:
+            self.assertEqual(home.poll()[0], 0)
+            self.assertNotIn('followups', home.their_journal())
+
+    def test_the_in_memory_intake_takes_a_multiline_answer_as_the_flattened_answer(self):
+        intake = slack_intake.InMemoryHoldIntake(holds=[{'id': 'release-call'}])
+        outcome = intake.submit_answer('release-call', 'yes\nplease proceed', 'yes\nplease proceed')
+        self.assertEqual((outcome.accepted, outcome.lines), (True, ['closed: release-call']))
+        self.assertEqual(intake.holds['release-call'].resolutions, [{'answer': 'yes please proceed', 'label': 'yes please proceed', 'mode': 'done'}])
+        self.assertTrue(intake.submit_answer('release-call', 'yes\nplease proceed', 'yes\nplease proceed').accepted)
 
 
 if __name__ == '__main__':

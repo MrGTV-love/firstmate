@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 import fcntl
+import io
 import json
 import os
 from pathlib import Path
@@ -302,6 +303,53 @@ class JournalAndCustodyTest(unittest.TestCase):
             self.assertEqual(json.loads((state_root / 'state.json').read_text())['pending'], [])
             self.assertEqual(target.read_text(), '{}')
             self.assertTrue((state_root / SECOND_FILE).is_symlink())
+
+    def test_a_failed_contested_reservation_at_cap_one_still_passes_the_turn_back(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            state_root = home / 'state' / 'slack-watch'
+            with PlaneCustody.open(state_root, home=home, clock=FakeClock()) as custody:
+                custody.second.state.update(backlog=True, turn='second')
+                custody.second.commit()
+                with temp_env(SLACK_SIGNING_SECRET='"turn": "owner"'):
+                    reserved, contested = custody.bookkeeping.reserve_for_second(1, 'U0SYNTHSEC1', 'owner')
+                self.assertEqual((reserved, contested), (0, True))
+                custody.bookkeeping.pass_turn(reserved, contested, 0)
+            self.assertEqual(json.loads((state_root / SECOND_FILE).read_text())['turn'], 'second')
+
+    def test_the_record_write_fault_is_the_callers_setting_alone(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            state_root = home / 'state' / 'slack-watch'
+            row = {'event': 'T1/D1/900.1/request', 'key': '900.1', 'thread': '900.1', 'author': 'U0TESTOWNER', 'text': 'hello', 'kind': 'request'}
+            with PlaneCustody.open(state_root, home=home, clock=FakeClock()) as custody:
+                with temp_env(FM_SLACK_FAULT='record-write'):
+                    custody.owner.write_record(row)
+                self.assertTrue(row.get('recorded'))
+                with self.assertRaisesRegex(SlackError, '^request_record_unwritable$'):
+                    custody.owner.write_record(dict(row, recorded=False), fault_point='record-write')
+
+    def test_custody_files_are_private_under_an_open_umask_and_a_run_leaves_the_umask_alone(self):
+        import fm_slack_watch
+
+        earlier = os.umask(0)
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                home = Path(tmp)
+                state_root = home / 'state' / 'slack-watch'
+                row = {'event': 'T1/D1/900.1/request', 'key': '900.1', 'thread': '900.1', 'author': 'U0TESTOWNER', 'text': 'hello', 'kind': 'request'}
+                SecondBookkeeping.record_setting_id_prelock('U0SYNTHSEC1', state_root, None)
+                with PlaneCustody.open(state_root, home=home, clock=FakeClock()) as custody:
+                    custody.owner.write_record(row)
+                    custody.owner.commit()
+                    custody.bookkeeping.log_refusal('decision_held_for_captain_reply', item='900.2')
+                modes = {path.name: path.stat().st_mode & 0o777 for path in (state_root.parent, state_root, *state_root.iterdir())}
+                self.assertGreaterEqual(set(modes), {'state', 'slack-watch', 'state.json', 'lock', SECOND_ID_FILE})
+                self.assertEqual({name: mode & 0o077 for name, mode in modes.items()}, dict.fromkeys(modes, 0))
+            self.assertEqual(fm_slack_watch.run_plane([], env={}, out=fm_slack_watch.Out(stdout=io.StringIO(), stderr=io.StringIO())), 2)
+            self.assertEqual(os.umask(0), 0)
+        finally:
+            os.umask(earlier)
 
 
 if __name__ == '__main__':

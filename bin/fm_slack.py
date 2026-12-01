@@ -207,6 +207,18 @@ class PlaneThread(threading.Thread):
         self._plane_context.run(super().run)
 
 
+def private_dir(path):
+    """Make a directory and its missing parents for the owner alone, whatever the process umask."""
+    for missing in reversed([part for part in (path, *path.parents) if not part.exists()]):
+        missing.mkdir(mode=0o700, exist_ok=True)
+        missing.chmod(0o700)
+
+
+def private_open(path, mode):
+    """Open a text file for append ('a') or rewrite ('w'), creating it for the owner alone, whatever the process umask."""
+    return open(path, mode, opener=lambda name, flags: os.open(name, flags, 0o600))
+
+
 def plane_secrets():
     """The plane's own secret values, longest first: the bot token as configured and as the plane sends it (stripped),
     and the signing secret exactly as configured; text that holds none of them exactly is never changed."""

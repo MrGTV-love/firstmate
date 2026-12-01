@@ -22,7 +22,7 @@ import threading
 import time
 from typing import Any, Literal, Protocol, TypeVar
 
-from fm_slack import CALL, CUTOFF_JOIN, DeadlineSpent, PlaneThread, SecretCollision, SlackError, outbound_texts, value_hits
+from fm_slack import CALL, CUTOFF_JOIN, DeadlineSpent, PlaneThread, SecretCollision, SlackError, outbound_texts, private_dir, private_open, value_hits
 from fm_slack_protocol import (
     AUTHOR_COLLISION_NOTICE,
     AUTHOR_WITHHELD,
@@ -468,7 +468,7 @@ class ActorJournal:
         if self.record_path.is_symlink():
             raise SlackError('unsafe_state_path')
         entry = json.dumps(self.record_entry(pending), ensure_ascii=True)
-        if fault_point == 'record-write' or os.environ.get('FM_SLACK_FAULT', '') == 'record-write':
+        if fault_point == 'record-write':
             raise SlackError('request_record_unwritable')
         if value_hits(self.store_after(entry)[0]):
             collision_outcome('record')
@@ -481,7 +481,7 @@ class ActorJournal:
                     with open(self.record_path, 'rb') as probe:
                         probe.seek(-1, os.SEEK_END)
                         lead = '' if probe.read(1) == b'\n' else '\n'
-            with open(self.record_path, 'a') as out:
+            with private_open(self.record_path, 'a') as out:
                 out.write(lead + entry + '\n')
                 out.flush()
                 os.fsync(out.fileno())
@@ -787,14 +787,14 @@ def _append_id(root: Path, path: Path, digest: str) -> bool:
     try:
         if root.is_symlink() or path.is_symlink():
             return False
-        root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        private_dir(root)
         existing = path.read_text() if path.exists() else ''
         if digest in existing.split('\n'):
             return True
         lead = '' if not existing or existing.endswith('\n') else '\n'
         if value_hits(existing + lead + digest + '\n'):
             return False
-        with open(path, 'a') as out:
+        with private_open(path, 'a') as out:
             out.write(lead + digest + '\n')
             out.flush()
             os.fsync(out.fileno())
@@ -898,7 +898,7 @@ class SecondBookkeeping:
                 written = True
             elif not value_hits(existing + lead + digest + '\n'):
                 def append() -> None:
-                    with open(path, 'a') as out:
+                    with private_open(path, 'a') as out:
                         out.write(lead + digest + '\n')
                         out.flush()
                         os.fsync(out.fileno())
@@ -931,7 +931,7 @@ class SecondBookkeeping:
                 collision_outcome('record')
 
             def append() -> None:
-                with open(path, 'a') as out:
+                with private_open(path, 'a') as out:
                     out.write(lead + line)
                     out.flush()
                     os.fsync(out.fileno())
@@ -999,7 +999,7 @@ class SecondBookkeeping:
                 return False
 
             def append() -> None:
-                with open(path, 'a') as out:
+                with private_open(path, 'a') as out:
                     out.write(lead + line)
                     out.flush()
                     os.fsync(out.fileno())
@@ -1196,6 +1196,7 @@ class SecondBookkeeping:
             return 0, False
         if cap >= 2:
             return 1, False
+        contested = False
         try:
             state = self.second.state
             contested = bool(state.get('backlog')) or any(
@@ -1210,7 +1211,7 @@ class SecondBookkeeping:
             self.second.commit()
             return 1, contested
         except (SecretCollision, SlackError, OSError, ValueError):
-            return 0, False
+            return 0, contested
 
     def pass_turn(self, reserved: int, contested: bool, owner_left: int) -> None:
         if reserved or not contested or owner_left > 0:
@@ -1729,14 +1730,14 @@ class PlaneCustody:
     ) -> Iterator[PlaneCustody]:
         if state_root.is_symlink():
             raise SlackError('unsafe_state_path')
-        state_root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        private_dir(state_root)
         state_file = state_root / 'state.json'
         lock_path = state_root / 'lock'
         if state_file.is_symlink() or lock_path.is_symlink():
             raise SlackError('unsafe_state_path')
         run_started = clock.monotonic() if run_origin is None else run_origin
         run_wall = clock.wall()
-        lock_file = open(lock_path, 'a')
+        lock_file = private_open(lock_path, 'a')
         early = early_proof_starter(run_started) if early_proof_starter is not None else None
         early_proof = None
         custody: PlaneCustody | None = None

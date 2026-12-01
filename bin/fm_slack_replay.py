@@ -10,7 +10,7 @@ import json
 from pathlib import Path
 import threading
 
-from fm_slack import SecretCollision, SlackError, answer_error, plane_env, refuse_outbound, value_hits
+from fm_slack import SecretCollision, SlackError, answer_error, plane_env, private_dir, private_open, refuse_outbound, value_hits
 
 # The scope Slack requires for each method the plane calls. A transcript that sets
 # "enforce_scopes" fails a call whose scope its "scopes" list lacks, as Slack does; one that sets
@@ -42,7 +42,7 @@ class Replay:
         if self.transcript.get('schema') != 'fm-slack-replay.v1':
             raise SlackError('invalid_replay_transcript_schema')
         self.state_dir = Path(state_dir)
-        self.state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        private_dir(self.state_dir)
         digest = __import__('hashlib').sha256(str(self.path.resolve()).encode()).hexdigest()[:16]
         self.state_path = self.state_dir / ('replay-state-' + digest + '.json')
         self.log_path = self.state_dir / 'outbound.jsonl'
@@ -71,7 +71,8 @@ class Replay:
         self.on_date = None
 
     def save(self):
-        self.state_path.write_text(json.dumps(self.state, ensure_ascii=False))
+        with private_open(self.state_path, 'w') as out:
+            out.write(json.dumps(self.state, ensure_ascii=False))
 
     def clock_reading(self, start):
         """Slack's clock as this reply reports it. With `slack_clock_step` in the transcript the clock moves on by that many seconds with every successful call
@@ -97,7 +98,7 @@ class Replay:
             existing = ''
         if value_hits(existing + line):
             raise SecretCollision('secret_collides_with_marker')
-        with path.open('a') as out:
+        with private_open(path, 'a') as out:
             out.write(line)
 
     def log(self, entry):

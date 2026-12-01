@@ -31,6 +31,8 @@ from fm_slack import (
     Slack,
     SlackError,
     plane_env_scope,
+    private_dir,
+    private_open,
     refuse_outbound,
     value_hits,
 )
@@ -1640,10 +1642,11 @@ class SlackPlane:
         from fm_slack import SCRUB_MARK
 
         self.read_mark = self.read_mark or SCRUB_MARK + os.urandom(6).hex() + SCRUB_MARK
+        threads = self.second_journal.their_threads(self.second)
         reader = ThreadReader(
             clock=self.clock,
-            threads=self.second_journal.their_threads(self.second),
-            entries=self.second_journal.state.setdefault('followups', {}),
+            threads=threads,
+            entries=self.second_journal.state.setdefault('followups', {}) if threads and self.followup_reads > 0 else {},
             count=self.followup_reads,
             channel_getter=self.second_channel,
             cursor_getter=self.second_journal.followup_cursor,
@@ -2207,6 +2210,10 @@ def _state_home(env: Mapping[str, str]) -> Path:
     return Path(env.get('FM_STATE_OVERRIDE') or (_home_dir(env) / 'state'))
 
 
+def _state_root(env: Mapping[str, str], home: Path) -> Path:
+    return Path(env.get('FM_STATE_OVERRIDE') or (home / 'state')) / STATE_KEY
+
+
 def _parse_command(argv: Sequence[str], *, positional: bool = False, out: Out | None = None) -> tuple[str | None, str | None, str | None]:
     if not argv:
         return None, None, None
@@ -2259,7 +2266,7 @@ def _parse_flags(argv: Sequence[str], names: Mapping[str, str], usage: str, out:
 
 
 def _arm(state_dir: Path, home: Path, registrar: CheckRegistrar, out: Out) -> int:
-    state_dir.mkdir(parents=True, exist_ok=True)
+    private_dir(state_dir)
     if state_dir.is_symlink():
         out.diagnostic('err', 'slack: refused: unsafe_state_path')
         return 1
@@ -2284,7 +2291,8 @@ def _arm(state_dir: Path, home: Path, registrar: CheckRegistrar, out: Out) -> in
     if any(value_hits(content) for content in contents):
         raise SecretCollision('secret_collides_with_marker')
     for (shim, trust, cid, _), content in zip(shims, contents):
-        shim.write_text(content)
+        with private_open(shim, 'w') as script:
+            script.write(content)
         shim.chmod(0o700)
         if registrar.register(cid):
             for other, other_trust, other_id, _ in shims:
@@ -2378,7 +2386,7 @@ def _reply_or_read(
             return 2
         body_input = (stdin if stdin is not None else sys.stdin.read()) if name == 'reply' else ''
         home = _home_dir(env).resolve()
-        state_root = _state_home(env) / STATE_KEY
+        state_root = _state_root(env, home)
         SecondBookkeeping.record_setting_id_prelock(config.second_user, state_root, ID_RECORD_WAIT)
         refuse_a_value_that_the_marker_holds(COMMAND_FIXED_TEXT[name])
         if config.state != 'on':
@@ -2433,7 +2441,6 @@ def run_plane(
     plane_factory: Callable[..., Any] | None = None,
 ) -> int:
     """Testable in-process entry point composing SlackPlane, PlaneCustody, HoldIntake, and Clock."""
-    os.umask(0o077)
     out = out or Out()
     eff_env = os.environ if env is None else env
     clk = clock or SystemClock()
@@ -2447,7 +2454,7 @@ def run_plane(
             return 0
         home = _home_dir(eff_env).resolve()
         state_dir = _state_home(eff_env)
-        state_root = state_dir / STATE_KEY
+        state_root = _state_root(eff_env, home)
         reg = registrar or SubprocessCheckRegistrar(script_dir=ROOT, env=eff_env)
         if argv[0] in ('reply', 'read'):
             config = parse_plane_config(eff_env)
@@ -2571,7 +2578,7 @@ def run_plane(
                         except SlackError as error:
                             out.diagnostic('err', 'slack: refused: ' + str(redacted_error(error)))
                             return 1
-                        code = _arm(state_dir, home, reg, out)
+                        code = _arm(state_dir, _home_dir(eff_env), reg, out)
                     else:
                         check_id = SECOND_CHECK_ID if action == 'check-second' else CHECK_ID
                         if (state_dir / (check_id + '.check.sh')).is_file() and (state_dir / (check_id + '.check-trust')).is_file():
@@ -2613,6 +2620,7 @@ def run_plane(
 
 def main(argv: Sequence[str], out: Out | None = None) -> int:
     """Thin CLI entrypoint delegating directly to run_plane()."""
+    os.umask(0o077)
     return run_plane(argv, out=out)
 
 

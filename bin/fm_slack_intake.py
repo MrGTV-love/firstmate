@@ -86,7 +86,7 @@ def _run_stripped_child(
     env['PYTHONDONTWRITEBYTECODE'] = '1'
     command = ['bash', str(script_dir / script), *args]
     if deadline is None:
-        return subprocess.run(command, input=text, text=True, capture_output=True, check=False, env=env)
+        return subprocess.run(command, input=text, text=True, capture_output=True, check=False, env=env, umask=0o077)
     clk = clock or SystemClock()
     with subprocess.Popen(
         command,
@@ -95,6 +95,7 @@ def _run_stripped_child(
         stderr=subprocess.PIPE,
         text=True,
         env=env,
+        umask=0o077,
     ) as process:
         try:
             left = deadline - clk.monotonic()
@@ -453,16 +454,16 @@ class InMemoryHoldIntake:
             error.detail = self.answer_failures[key]  # type: ignore[attr-defined]
             raise error
         note = self.answer_notes.get(key, '')
-        if answer == 'reconcile':
+        norm_answer, norm_label = flat(answer), flat(label)
+        if norm_answer == 'reconcile':
             return AnswerOutcome(accepted=False, lines=[f'refused: {key} (reconcile requests require a bound captured source)'], stderr_note=note)
-        if not answer or any(ord(ch) < 32 or ord(ch) == 127 for ch in answer):
+        if not norm_answer:
             return AnswerOutcome(accepted=False, lines=[], stderr_note=note)
         if mode not in ('', 'done', 'release'):
             return AnswerOutcome(accepted=False, lines=[f'skipped: {key} (unknown close mode {mode})'], stderr_note=note)
         rec = self.holds.get(key)
         if rec is None:
             return AnswerOutcome(accepted=False, lines=[f'skipped: {key} not held'], stderr_note=note)
-        norm_answer, norm_label = flat(answer), flat(label)
         if not rec.open and rec.resolutions:
             last = rec.resolutions[-1]
             exact = last.get('answer') == norm_answer and last.get('label') == norm_label
