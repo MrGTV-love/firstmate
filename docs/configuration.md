@@ -131,7 +131,7 @@ Untracked files and directories whose names begin with `scratchpad` are also git
 ### Unrecorded pipeline author families
 
 The review landing gate's coverage contract is owned by [`bin/fm-review-record.py`](../bin/fm-review-record.py)'s header and `--help`, including its bounded single-reader relief for `no-mistakes:unknown` and unchanged two-reader requirement for an unknown builder.
-The relief applies only when the ship group has at least one derived family and every ship family, derived or typed, is known; the sole reader's known family must differ from every ship family.
+The relief applies only when the ship group has at least one derived family and every ship family, derived or typed, is known; the sole reader's known family must differ from every ship family, and that reader is never an [in-gate `no-mistakes` certification](#in-gate-no-mistakes-review-certification).
 It also applies only when the pipeline evidence is proven absent: no state database, no matching run or invocation, or an invocation that records no model and no provider.
 Evidence that is present but unusable gets no relief and keeps the two-known-reader-families rule: an unreadable, corrupt or schema-changed database, a relative `NM_HOME`, conflicting provider/model families, or a recorded model of unknown family.
 The verifier reads the verifying host's `NM_HOME/state.sqlite`, so a run performed elsewhere can lack local invocation evidence even when the exact head has already received a known different-builder-family PASS.
@@ -193,6 +193,18 @@ Their sensitivity controls remove only the tree comparison, the graft setting or
 The scratch-repository control shows instead that a proof run in the worktree writes to the task's object store; it shows no acceptance.
 Global configuration and global attributes are each removed by two independent settings, so their control removes the whole isolation rather than one line.
 System configuration and system attributes are removed but not exercised, because a test cannot plant those files.
+
+### In-gate no-mistakes review certification
+
+[`bin/fm-review-record.py`](../bin/fm-review-record.py)'s header owns in-gate `no-mistakes` review certification and reader/writer attribution.
+`bin/fm-review-record.py verify` accepts a passed, unoverridden cross-family `no-mistakes` run whose `reviewed_tree` matches the live PR head's tree (or its clean base-branch merge tree) without a separate post-PR review; the header owns every condition and fail-closed case.
+
+#### Guard harm-model reassessment
+
+The guard prevents unreviewed or single-family-blind-spot changes and helper-phase production drift from merging autonomously.
+Matching `reviewed_tree` against the exact PR head tree (or an isolated `git merge-tree` merge with base-branch content), relying on `no-mistakes` phase write-boundaries, and requiring an unoverridden `review_certified_at` preserve cross-family review independence without spending a duplicate post-PR read.
+Because `<NM_HOME>/state.sqlite` is shared with the local `no-mistakes` CLI and daemon that confined workers execute, `bin/fm-review-record.py` enforces an absolute `NM_HOME`, a regular non-symlink single-link `lstat`, and SQLite `mode=ro`, while hostile same-UID SQLite tampering remains outside this cooperative pipeline store's local trust boundary.
+The in-gate reader never earns the single-reader relief for an unrecorded pipeline writer family (`no-mistakes:unknown`): that writer belongs to the same pipeline as the reader and may share its family, so the group still needs an external read outside every ship family or two different known reader families, one of which may be the in-gate reader.
 
 ### Friction ledger
 
@@ -2944,7 +2956,8 @@ The script header owns flags, the output block, and exit status.
 
 ## Automatic review and merge (config/review-runner)
 
-When a registered ship PR turns green, the watcher's housekeeping pass (or an installed [`bin/fm-landing-loop.py`](../bin/fm-landing-loop.py) `step`, which runs the same pass even while the watcher is down) requests the independent exact-head read the standing merge rule needs and merges on a covering PASS, including one carried across a clean base update.
+When a registered ship PR turns green, `bin/fm-pr-auto-review.py` in the watcher's housekeeping pass (or an installed [`bin/fm-landing-loop.py`](../bin/fm-landing-loop.py) `step`, which runs the same pass even while the watcher is down) checks `bin/fm-review-record.py verify` first.
+When an in-gate `no-mistakes` certification with `protected_class=no` (or a recorded or carried PASS) already satisfies `verify`, it calls `bin/fm-pr-merge.sh` directly with zero `config/review-runner` invocations, dispatching `config/review-runner` only when `verify` is not yet satisfied; when `verify` refuses with `error.code=protected_class`, it holds the head for Main with zero `config/review-runner` invocations.
 `bin/fm-pr-auto-review.py`'s header owns the sequence, the counting rule and the report format; this section owns the setting and what it records.
 The merge poll is a static program that prints only `merged`, so it makes no request; the single caller is [`bin/fm-pr-ready-reconcile.sh`](../bin/fm-pr-ready-reconcile.sh), which adds no daemon, check or schedule.
 
@@ -2978,7 +2991,9 @@ The merge poll is a static program that prints only `merged`, so it makes no req
 - A PASS missing a fact, naming another head, from a reader whose family covers no author group, or one that cannot be recorded is not recorded and burns that reader for the head.
 - A FAIL from any reader is recorded as FAIL against every group it read; a FAIL that cannot be recorded still ends the head at `fail`. An INCOMPLETE is held and never recorded as PASS, and each tells Main through a check wake with the report path.
 - The runner asks the reader for one line exactly `Protected class: yes - <why>` or `Protected class: no - <why>`. `yes`, a missing line or a malformed one holds the merge and wakes Main; only `no` lets a covering PASS merge. `protected=<class>[,<class>]` in the task meta also holds it with that class named.
-- The decision counts every review recorded for the exact head (for a carried PASS, the head it was carried from), whoever recorded it and in whatever order: a yes, a missing or malformed answer, a report that is gone or changed since it was recorded, and a history that cannot be read each hold, and a later `no` never clears an earlier answer. A recorded routine PASS that `verify` accepts and whose every report counted above answers `no` goes to the merge gate whether or not this lane requested it. The hold is read again on every pass and wakes Main once per distinct reason.
+- The decision counts every review recorded for the exact head (for a carried PASS, the head it was carried from), whoever recorded it and in whatever order: a yes, a missing or malformed answer, a report that is gone or changed since it was recorded, and a history that cannot be read each hold, and a later `no` never clears an earlier answer.
+  A recorded routine PASS or in-gate `no-mistakes` certification that `verify` accepts, and whose every report counted above answers `no`, goes to the merge gate whether or not this lane requested it.
+  The hold is read again on every pass and wakes Main once per distinct reason.
 
 **Records**
 

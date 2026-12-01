@@ -81,6 +81,7 @@ UPDATE_TIMEOUT = int(os.environ.get("FM_LANDING_LOOP_UPDATE_TIMEOUT", "7200") or
 UPDATE_POLL_SECS = int(os.environ.get("FM_LANDING_LOOP_UPDATE_POLL_SECS", "120") or 120)
 
 _AUTO_REVIEW_MOD = []
+_DURATION_MOD = []
 
 
 def load_auto_review():
@@ -90,6 +91,15 @@ def load_auto_review():
         spec.loader.exec_module(mod)
         _AUTO_REVIEW_MOD.append(mod)
     return _AUTO_REVIEW_MOD[0]
+
+
+def load_duration_module():
+    if not _DURATION_MOD:
+        spec = importlib.util.spec_from_file_location("fm_duration", BIN / "fm-duration.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        _DURATION_MOD.append(mod)
+    return _DURATION_MOD[0]
 
 
 class Home:
@@ -819,6 +829,17 @@ def update_worker(run_dir_str, fd_str, req_fd_str):
                 worker_env["PATH"] = f"{guard_bin}:{worker_env.get('PATH', '')}"
                 worker_env["FM_LANDING_EXPECTED_BRANCH"] = expected_branch
                 worker_env["FM_LANDING_REAL_NM"] = real_nm
+                if req.get("task"):
+                    worker_env["FM_TASK_ID"] = str(req["task"])
+                else:
+                    worker_env.pop("FM_TASK_ID", None)
+                author_models = load_duration_module().merged_author_models_value(
+                    state_dir=os.environ.get("FM_STATE_OVERRIDE") or None,
+                    task_id=req.get("task"),
+                    environ=worker_env,
+                )
+                if author_models is not None:
+                    worker_env["NM_AUTHOR_MODELS"] = author_models
                 duration_bin = str(BIN / "fm-duration.py")
                 if os.environ.get("FM_TEST_SEAM") == "1" and os.environ.get("FM_LANDING_LOOP_DURATION_BIN"):
                     duration_bin = os.environ["FM_LANDING_LOOP_DURATION_BIN"]
