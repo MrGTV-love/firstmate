@@ -35,8 +35,10 @@ class ObserverTests(unittest.TestCase):
         path.write_text("#!/bin/sh\n" + body)
         path.chmod(0o700)
 
-    def cli(self, *args, check=True):
-        reply = subprocess.run([sys.executable, str(OWNER), *args], env=self.env, capture_output=True, text=True)
+    def cli(self, *args, check=True, env=None, owner_path=None):
+        merged_env = self.env if env is None else dict(self.env, **env)
+        target = OWNER if owner_path is None else owner_path
+        reply = subprocess.run([sys.executable, str(target), *args], env=merged_env, capture_output=True, text=True)
         if check:
             self.assertEqual(reply.returncode, 0, (args, reply.stdout, reply.stderr))
         return reply
@@ -93,7 +95,7 @@ printf '%s\n' "201 100 Sun Nov  1 13:00:$born 2026 /fixture/gh pr checks --body 
 '202 999 Sun Nov  1 13:00:03 2026 /fixture/gh-axi api rate_limit --field payload=fixture-secret-three' \
 '100 0 Sun Nov  1 13:00:00 2026 /bin/sh /fixture/caller.sh -c fixture-secret-four'
 ''')
-        self.cli("run", "--duration", "2.8")
+        self.cli("run", "--duration", "2.8", env={"FM_GITHUB_ACCOUNTING_FORCE_PS": "1"})
         rows = self.records("process")
         self.assertEqual([(row["pid"], row["start"]) for row in rows], [
             (201, "Sun Nov 1 13:00:01 2026"), (202, "Sun Nov 1 13:00:03 2026"),
@@ -624,7 +626,8 @@ exec {shutil.which("ps")} "$@"
 printf 'api_response:\\n  body: used=23 reset=1794000000 limit=5000 remaining=4977\\n'
 ''')
         reply = subprocess.run([sys.executable, str(OWNER), "run", "--duration", "6"], capture_output=True, text=True,
-                               timeout=60, env=dict(self.env, FM_DURATION_NO_PROGRESS_SECS="1"))
+                               timeout=60, env=dict(self.env, FM_DURATION_NO_PROGRESS_SECS="1",
+                                                    FM_GITHUB_ACCOUNTING_FORCE_PS="1"))
         self.assertEqual(reply.returncode, 0, reply.stderr)
         self.assertGreaterEqual(sum(row["failures"] for row in self.records("sampling")), 1)
         self.assertTrue((self.root / "quota-asked").exists(), "the hung ps blocked the quota stream")
@@ -644,7 +647,8 @@ exec sleep 600
 
     def test_ps_hung_for_the_cpu_sampler_too_leaves_quota_and_stop_working(self):
         self.hung_ps_fixture()
-        reply = subprocess.run([sys.executable, str(OWNER), "run", "--duration", "3"], env=self.env,
+        reply = subprocess.run([sys.executable, str(OWNER), "run", "--duration", "3"],
+                               env=dict(self.env, FM_GITHUB_ACCOUNTING_FORCE_PS="1"),
                                capture_output=True, text=True, timeout=60)
         self.assertEqual(reply.returncode, 0, reply.stderr)
         self.assertIn("observed", [row["status"] for row in self.records("quota")])
@@ -832,6 +836,275 @@ wait
         db = sqlite3.connect(root / "observations.sqlite")
         self.assertEqual(db.execute("SELECT value FROM unrelated").fetchall(), [("keep",)])
         db.close()
+
+    def copy_owner_bundle(self):
+        bundle = self.root / "bundle"
+        bundle.mkdir(exist_ok=True)
+        owner_copy = bundle / "fm-github-accounting.py"
+        shutil.copy2(OWNER, owner_copy)
+        for name in ("fm-duration.py", "fm-proc-budget-tree.py", "fm-proc-info.py"):
+            src = OWNER.with_name(name)
+            if src.exists():
+                shutil.copy2(src, bundle / name)
+        return owner_copy
+
+    def test_code_digest_change_during_run_triggers_clean_code_rollover(self):
+        owner_copy = self.copy_owner_bundle()
+        launcher = self.root / "rollover-clock.py"
+        launcher.write_text('''import json,runpy,sys,time
+scale=20.0
+real_monotonic,real_sleep=time.monotonic,time.sleep
+base=real_monotonic()
+time.monotonic=lambda: base+(real_monotonic()-base)*scale
+time.sleep=lambda seconds: real_sleep(seconds/scale)
+owner_path=sys.argv[1]
+owner=runpy.run_path(owner_path)
+root=owner["private_root"]()
+scans=0
+def source():
+    global scans
+    scans+=1
+    if scans==2:
+        # Modify after startup and first t=0 quota tick so the 15 s tick triggers rollover.
+        with open(owner_path,"a") as fh:
+            fh.write("\\n# rollover-sentinel\\n")
+    return {}
+owner["run"](root,duration=60.0,process_source=source)
+''')
+        reply = subprocess.run([sys.executable, str(launcher), str(owner_copy)], env=self.env,
+                               capture_output=True, text=True, timeout=60)
+        self.assertEqual(reply.returncode, 0, reply.stderr)
+        owner_rows = self.records("owner")
+        self.assertEqual(owner_rows[0]["action"], "start")
+        self.assertRegex(owner_rows[0].get("code_sha256", ""), r"^[0-9a-f]{64}$")
+        self.assertEqual(owner_rows[-1]["action"], "code-rollover")
+        self.assertEqual(json.loads(self.cli("status", owner_path=owner_copy).stdout)["state"], "stopped")
+
+    def test_start_replaces_mismatched_code_sha256_and_preserves_synthetic_lock(self):
+        owner_copy = self.copy_owner_bundle()
+        try:
+            first = json.loads(self.cli("start", owner_path=owner_copy).stdout)
+            self.assertEqual(first["state"], "running")
+            self.assertRegex(first.get("code_sha256", ""), r"^[0-9a-f]{64}$")
+            # Control: repeated start with unchanged code returns the same live owner.
+            same = json.loads(self.cli("start", owner_path=owner_copy).stdout)
+            self.assertEqual(same["run_id"], first["run_id"])
+            self.assertEqual(same["pid"], first["pid"])
+            # Mutate a watched sibling helper so start detects digest mismatch and replaces the live owner.
+            with open(owner_copy.with_name("fm-proc-info.py"), "a") as fh:
+                fh.write("\n# sibling-rollover\n")
+            second = json.loads(self.cli("start", owner_path=owner_copy).stdout)
+            self.assertEqual(second["state"], "running")
+            self.assertNotEqual(second["run_id"], first["run_id"])
+            self.assertNotEqual(second["pid"], first["pid"])
+            self.assertNotEqual(second["code_sha256"], first["code_sha256"])
+            self.assertProcessGone(first["pid"])
+        finally:
+            self.cli("stop", owner_path=owner_copy)
+
+        # Synthetic fixture lock without code_sha256 must NOT be stopped or replaced.
+        stop_marker = self.state / "github-accounting/stop"
+        if stop_marker.exists():
+            stop_marker.unlink()
+        ready_file = self.root / "synthetic-ready"
+        holder = subprocess.Popen(
+            [sys.executable, "-c",
+             "import fcntl,json,os,sys,time;"
+             "fd=os.open(sys.argv[1],os.O_RDWR|os.O_CREAT,0o600);"
+             "fcntl.flock(fd,fcntl.LOCK_EX);"
+             "os.ftruncate(fd,0);"
+             "os.write(fd,json.dumps({'state':'running','pid':999999,'run_id':'synthetic-fixture'}).encode());"
+             "open(sys.argv[2],'w').write('ready');"
+             "time.sleep(60)",
+             str(self.state / "github-accounting/owner.lock"), str(ready_file)],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            deadline = time.monotonic() + 10.0
+            while not ready_file.exists():
+                self.assertLess(time.monotonic(), deadline)
+                time.sleep(0.02)
+            kept = json.loads(self.cli("start", owner_path=owner_copy).stdout)
+            self.assertEqual(kept, {"state": "running", "pid": 999999, "run_id": "synthetic-fixture"})
+            self.assertFalse((self.state / "github-accounting/stop").exists())
+        finally:
+            holder.kill()
+            holder.wait()
+
+    def test_runtime_owner_log_bounding_and_symlink_refusal(self):
+        root = self.state / "github-accounting"
+        root.mkdir()
+        log = root / "owner.log"
+        limit = 64 * 1024
+        # Open stderr WITHOUT O_APPEND (like shell >) to verify runtime trimming
+        # resets fd 2 / O_APPEND so later writes leave no sparse null-byte holes.
+        launcher = self.root / "log-bound-clock.py"
+        launcher.write_text(f'''import fcntl,os,runpy,signal,sys,time
+scale=20.0
+real_monotonic,real_sleep=time.monotonic,time.sleep
+base=real_monotonic()
+time.monotonic=lambda: base+(real_monotonic()-base)*scale
+time.sleep=lambda seconds: real_sleep(seconds/scale)
+owner=runpy.run_path(sys.argv[1])
+root=owner["private_root"]()
+scans=0
+def source():
+    global scans
+    scans+=1
+    if scans==1:
+        os.write(2, b"oldest" + b"x" * ({limit} * 2) + b"mid-tail\\n")
+    elif scans>=2 and ({limit}//2)<=os.fstat(2).st_size<={limit} and (fcntl.fcntl(2,fcntl.F_GETFL)&os.O_APPEND):
+        sys.stderr.write("after-trim\\n")
+        sys.stderr.flush()
+        os.kill(os.getpid(), signal.SIGTERM)
+    return {{}}
+owner["run"](root,process_source=source)
+''')
+        raw_fd = os.open(log, os.O_RDWR | os.O_CREAT | os.O_TRUNC, 0o600)
+        try:
+            reply = subprocess.run([sys.executable, str(launcher), str(OWNER)], env=self.env,
+                                   stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=raw_fd,
+                                   text=True, timeout=60)
+        finally:
+            os.close(raw_fd)
+        self.assertEqual(reply.returncode, 0, reply.stdout)
+        kept = log.read_bytes()
+        self.assertLessEqual(len(kept), limit)
+        self.assertGreaterEqual(len(kept), limit // 2)
+        self.assertNotIn(b"oldest", kept)
+        self.assertNotIn(b"\x00", kept)
+        self.assertTrue(kept.endswith(b"mid-tail\nafter-trim\n"))
+
+        # Symlinked owner.log must be refused unchanged at start and during run().
+        target = self.root / "outside-log"
+        target.write_text("preserve-me")
+        log.unlink()
+        log.symlink_to(target)
+        self.assertEqual(self.cli("start", check=False).returncode, 1)
+        self.assertEqual(target.read_text(), "preserve-me")
+        log.unlink()
+
+        symlink_launcher = self.root / "log-symlink-run.py"
+        symlink_launcher.write_text(f'''import os,runpy,sys,time
+from pathlib import Path
+scale=20.0
+real_monotonic,real_sleep=time.monotonic,time.sleep
+base=real_monotonic()
+time.monotonic=lambda: base+(real_monotonic()-base)*scale
+time.sleep=lambda seconds: real_sleep(seconds/scale)
+owner=runpy.run_path(sys.argv[1])
+root=owner["private_root"]()
+scans=0
+def source():
+    global scans
+    scans+=1
+    if scans==2:
+        (root/"owner.log").symlink_to(Path({str(target)!r}))
+    return {{}}
+owner["run"](root,duration=60.0,process_source=source)
+''')
+        sym_reply = subprocess.run([sys.executable, str(symlink_launcher), str(OWNER)], env=self.env,
+                                   capture_output=True, text=True, timeout=60)
+        self.assertNotEqual(sym_reply.returncode, 0)
+        self.assertEqual(target.read_text(), "preserve-me")
+
+    @unittest.skipUnless(sys.platform == "darwin", "Darwin in-process reader test")
+    def test_darwin_inproc_process_table_parity_and_ps_fallback(self):
+        import runpy
+        fake_gh = self.root / "gh-axi"
+        fake_gh.write_text("#!/bin/sh\nsleep 30\n")
+        fake_gh.chmod(0o700)
+        child = subprocess.Popen(["bash", str(fake_gh), "pr", "list", "--body", "fixture-secret-value"],
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            owner = runpy.run_path(str(OWNER))
+            # Native Darwin read without FM_GITHUB_ACCOUNTING_FORCE_PS ignores fakebin/ps.
+            native_rows = owner["process_table"]()
+            self.assertIn(os.getpid(), native_rows)
+            self.assertIn(child.pid, native_rows)
+
+            saved_force = os.environ.get("FM_GITHUB_ACCOUNTING_FORCE_PS")
+            os.environ["FM_GITHUB_ACCOUNTING_FORCE_PS"] = "1"
+            try:
+                ps_rows = owner["process_table"]()
+            finally:
+                if saved_force is None:
+                    os.environ.pop("FM_GITHUB_ACCOUNTING_FORCE_PS", None)
+                else:
+                    os.environ["FM_GITHUB_ACCOUNTING_FORCE_PS"] = saved_force
+
+            self.assertEqual(native_rows[child.pid], ps_rows[child.pid])
+            self.assertEqual(native_rows[os.getpid()][:2], ps_rows[os.getpid()][:2])
+            native_found, _ = owner["process_records"](native_rows, set())
+            ps_found, _ = owner["process_records"](ps_rows, set())
+            native_child = next(item for item in native_found if item["pid"] == child.pid)
+            ps_child = next(item for item in ps_found if item["pid"] == child.pid)
+            self.assertEqual(native_child["argv"], ["bash", "gh-axi", "pr", "list", "--body", "[REDACTED]"])
+            self.assertEqual(native_child["argv"], ps_child["argv"])
+            self.assertEqual(native_child["start"], ps_child["start"])
+        finally:
+            child.kill()
+            child.wait()
+
+        # Fallback controls: FM_GITHUB_ACCOUNTING_FORCE_PS=1 and kinfo_table OSError must both use ps.
+        self.tool("ps", "printf '%s\\n' '333 0 Sun Nov  1 13:00:00 2026 /fixture/gh pr view'\n")
+        probe = self.root / "fallback-probe.py"
+        probe.write_text('''import json,os,runpy,sys
+owner=runpy.run_path(sys.argv[1])
+mode=sys.argv[2]
+if mode=="oserror":
+    owner["sibling"]("fm-proc-info.py")["kinfo_table"]=lambda: (_ for _ in ()).throw(OSError("torn read"))
+rows=owner["process_table"]()
+print(json.dumps({"has_333": 333 in rows, "has_self": os.getpid() in rows}))
+''')
+        forced = subprocess.run([sys.executable, str(probe), str(OWNER), "forced"],
+                                env=dict(self.env, FM_GITHUB_ACCOUNTING_FORCE_PS="1"),
+                                capture_output=True, text=True)
+        self.assertEqual(forced.returncode, 0, forced.stderr)
+        self.assertEqual(json.loads(forced.stdout), {"has_333": True, "has_self": False})
+
+        errored = subprocess.run([sys.executable, str(probe), str(OWNER), "oserror"],
+                                 env=self.env, capture_output=True, text=True)
+        self.assertEqual(errored.returncode, 0, errored.stderr)
+        self.assertEqual(json.loads(errored.stdout), {"has_333": True, "has_self": False})
+
+    def test_host_scope_state_root_and_override_precedence(self):
+        import runpy
+        owner = runpy.run_path(str(OWNER))
+        fake_home = self.root / "home"
+        fake_xdg = self.root / "xdg"
+        fake_fm = self.root / "fm-home"
+        fake_override = self.root / "override"
+        base_env = {k: v for k, v in os.environ.items()
+                    if k not in ("FM_STATE_OVERRIDE", "FM_GITHUB_ACCOUNTING_HOST_SCOPE", "XDG_STATE_HOME",
+                                 "FM_HOME", "FM_ROOT_OVERRIDE")}
+        base_env["HOME"] = str(fake_home)
+        base_env["FM_HOME"] = str(fake_fm)
+
+        def eval_root(extra):
+            saved = os.environ.copy()
+            try:
+                os.environ.clear()
+                os.environ.update(base_env)
+                os.environ.update(extra)
+                return owner["state_root"]()
+            finally:
+                os.environ.clear()
+                os.environ.update(saved)
+
+        self.assertEqual(eval_root({}), fake_fm / "state" / "github-accounting")
+        self.assertEqual(eval_root({"FM_GITHUB_ACCOUNTING_HOST_SCOPE": "1"}),
+                         fake_home / ".local" / "state" / "firstmate" / "github-accounting")
+        self.assertEqual(eval_root({"FM_GITHUB_ACCOUNTING_HOST_SCOPE": "1", "XDG_STATE_HOME": str(fake_xdg)}),
+                         fake_xdg / "firstmate" / "github-accounting")
+        self.assertEqual(eval_root({"FM_GITHUB_ACCOUNTING_HOST_SCOPE": "1", "XDG_STATE_HOME": str(fake_xdg),
+                                    "FM_STATE_OVERRIDE": str(fake_override)}),
+                         fake_override / "github-accounting")
+
+        # Real CLI invocation creates its DB under the host-scope root when FM_STATE_OVERRIDE is unset.
+        cli_env = dict(base_env, FM_GITHUB_ACCOUNTING_HOST_SCOPE="1", XDG_STATE_HOME=str(fake_xdg))
+        reply = subprocess.run([sys.executable, str(OWNER), "prune"], env=cli_env, capture_output=True, text=True)
+        self.assertEqual(reply.returncode, 0, reply.stderr)
+        self.assertTrue((fake_xdg / "firstmate" / "github-accounting" / "observations.sqlite").exists())
 
 
 if __name__ == "__main__":

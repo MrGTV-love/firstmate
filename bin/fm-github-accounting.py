@@ -5,8 +5,14 @@ Usage: fm-github-accounting.py {start,run,status,stop,prune,records}
        fm-github-accounting.py run [--duration SECONDS]
        fm-github-accounting.py records [--kind KIND]
 
-State: FM_STATE_OVERRIDE, else <FM_HOME or FM_ROOT_OVERRIDE or code root>/state,
-under github-accounting/. Private observations.sqlite holds timestamped JSON
+A detached owner's stderr appends to owner.log, which start and periodic quota ticks
+trim to its newest bytes once it passes LOG_LIMIT (refusing symlinks). A running
+owner records its code_sha256 in owner.lock and exits cleanly on a periodic tick if
+the script or watched sibling helpers change on disk; start likewise replaces a live
+owner whose recorded code_sha256 differs from disk.
+State: FM_STATE_OVERRIDE, else ~/.local/state/firstmate/github-accounting (or
+$XDG_STATE_HOME) when FM_GITHUB_ACCOUNTING_HOST_SCOPE=1, else <FM_HOME or
+FM_ROOT_OVERRIDE or code root>/state, under github-accounting/. Private observations.sqlite holds timestamped JSON
 records. Only this database's records strictly older than 48 hours expire,
 on startup, every quota tick and prune. Existing unrelated state is untouched.
 A zero-size observations.sqlite, as an interrupted start leaves, holds no data and is
@@ -20,8 +26,8 @@ published in owner.lock is not alive, and at the first cycle a minute or more
 after its last ask whatever that probe says
 (github_accounting_tick in bin/fm-watch.sh), so a reboot, a crash or a plain stop
 recovers at its next cycle.
-A detached owner's stderr appends to owner.log, which start trims to its newest
-bytes before a launch once it passes LOG_LIMIT.
+A detached owner's stderr appends to owner.log, which start and periodic quota ticks
+trim to its newest bytes once it passes LOG_LIMIT.
 Only run holds owner.lock exclusively, so an exclusive holder is a live owner;
 records and prune hold it shared. start, run, records and prune exit BUSY (75)
 when the lock they need is unavailable; a busy start started nothing and may
@@ -44,7 +50,9 @@ Limit: a SIGKILL of the owner while a gh-axi quota child hangs can leave that ch
 The owner inherits PATH: a gh-axi it cannot launch records unavailable with
 reason=command_unavailable on each tick, which fails neither start nor the owner.
 
-Process source: one LC_ALL=C ps table every second in the root home's
+Process source: on Darwin (unless FM_GITHUB_ACCOUNTING_FORCE_PS=1), an in-process
+read via bin/fm-proc-info.py (falling back to ps on read or helper failure);
+otherwise one LC_ALL=C ps table every second in the root home's
 watcher context, not a confined worker. Each scan runs off the owner's loop and scans
 never overlap, so a slow or hung ps delays neither the quota stream nor stop. A ps
 with no output or CPU progress for the same interval is killed and counts as a
@@ -106,6 +114,7 @@ import argparse
 from contextlib import contextmanager
 import fcntl
 import functools
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -113,6 +122,8 @@ import re
 import runpy
 import signal
 import sqlite3
+import stat
+import struct
 import subprocess
 import sys
 import tempfile
@@ -134,6 +145,7 @@ RETENTION = 48 * 60 * 60
 APPLICATION_ID = 0x464D4748
 LOG_LIMIT = 64 * 1024
 BUSY = 75
+WATCHED_CODE_FILES = ("fm-duration.py", "fm-proc-budget-tree.py", "fm-proc-info.py")
 SAMPLE_ERRORS = (OSError, subprocess.SubprocessError, RuntimeError)
 CALLER_FIELDS = ("pid", "start", "run_id", "epoch")
 SAME_CALLER = " AND ".join(f"json_extract(other.payload,'$.{field}')=json_extract(observations.payload,'$.{field}')"
@@ -153,8 +165,15 @@ NO_VALUE_FLAGS = {
 
 
 def state_root():
+    override = os.environ.get("FM_STATE_OVERRIDE")
+    if override:
+        return Path(override) / "github-accounting"
+    if os.environ.get("FM_GITHUB_ACCOUNTING_HOST_SCOPE") == "1":
+        xdg_state = os.environ.get("XDG_STATE_HOME")
+        base = Path(xdg_state) if xdg_state else (Path.home() / ".local" / "state")
+        return base / "firstmate" / "github-accounting"
     home = Path(os.environ.get("FM_HOME", os.environ.get("FM_ROOT_OVERRIDE", Path(__file__).resolve().parent.parent)))
-    return Path(os.environ.get("FM_STATE_OVERRIDE", home / "state")) / "github-accounting"
+    return home / "state" / "github-accounting"
 
 
 def private_root():
@@ -163,7 +182,7 @@ def private_root():
         raise RuntimeError("unsafe observer state directory")
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     os.chmod(root, 0o700)
-    for name in ("owner.lock", "observations.sqlite", "stop", "observations.sqlite-journal"):
+    for name in ("owner.lock", "owner.log", "observations.sqlite", "stop", "observations.sqlite-journal"):
         if (root / name).is_symlink():
             raise RuntimeError("unsafe observer state file")
     return root
@@ -175,15 +194,90 @@ def open_private(path):
     return os.fdopen(descriptor, "r+")
 
 
+def same_open_file(fd, target_stat):
+    try:
+        fd_stat = os.fstat(fd)
+    except OSError:
+        return False
+    return (fd_stat.st_dev, fd_stat.st_ino) == (target_stat.st_dev, target_stat.st_ino)
+
+
 def owner_log(root):
-    descriptor = os.open(root / "owner.log", os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
-    os.fchmod(descriptor, 0o600)
-    size = os.fstat(descriptor).st_size
-    if size > LOG_LIMIT:
-        newest = os.pread(descriptor, LOG_LIMIT // 2, size - LOG_LIMIT // 2)
-        os.ftruncate(descriptor, 0)
-        os.write(descriptor, newest)
+    log_path = root / "owner.log"
+    try:
+        st = os.lstat(log_path)
+    except FileNotFoundError:
+        st = None
+    if st is not None and (stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode)):
+        raise RuntimeError("unsafe observer state file")
+    descriptor = os.open(log_path, os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
+    try:
+        os.fchmod(descriptor, 0o600)
+        fst = os.fstat(descriptor)
+        if not stat.S_ISREG(fst.st_mode):
+            raise RuntimeError("unsafe observer state file")
+        size = fst.st_size
+        if size > LOG_LIMIT:
+            newest = os.pread(descriptor, LOG_LIMIT // 2, size - LOG_LIMIT // 2)
+            os.ftruncate(descriptor, 0)
+            os.lseek(descriptor, 0, os.SEEK_SET)
+            written = 0
+            while written < len(newest):
+                written += os.write(descriptor, newest[written:])
+    except Exception:
+        os.close(descriptor)
+        raise
     return descriptor
+
+
+def bound_owner_log(root):
+    log_path = root / "owner.log"
+    try:
+        st = os.lstat(log_path)
+    except FileNotFoundError:
+        return
+    if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+        raise RuntimeError("unsafe observer state file")
+    if st.st_size <= LOG_LIMIT:
+        return
+    stderr_linked = same_open_file(2, st)
+    if stderr_linked:
+        try:
+            sys.stderr.flush()
+        except (OSError, ValueError, AttributeError):
+            pass
+    descriptor = owner_log(root)
+    try:
+        if stderr_linked:
+            os.dup2(descriptor, 2)
+    finally:
+        os.close(descriptor)
+
+
+def code_digest():
+    here = Path(__file__).resolve()
+    try:
+        main_bytes = here.read_bytes()
+    except OSError:
+        return ""
+    hasher = hashlib.sha256()
+    for name, data in [(here.name, main_bytes)]:
+        hasher.update(name.encode("utf-8"))
+        hasher.update(b"\0")
+        hasher.update(str(len(data)).encode("ascii"))
+        hasher.update(b"\0")
+        hasher.update(data)
+    for name in WATCHED_CODE_FILES:
+        try:
+            data = here.with_name(name).read_bytes()
+        except OSError:
+            continue
+        hasher.update(name.encode("utf-8"))
+        hasher.update(b"\0")
+        hasher.update(str(len(data)).encode("ascii"))
+        hasher.update(b"\0")
+        hasher.update(data)
+    return hasher.hexdigest()
 
 
 class OwnerLockHeld(RuntimeError):
@@ -329,7 +423,7 @@ def end_owned_children(table, threads):
         alive[0].join(0.1)
 
 
-def process_table():
+def ps_process_table():
     child = subprocess.Popen(["ps", "-axo", "pid=,ppid=,lstart=,command="],
                              env=dict(os.environ, LC_ALL="C", COLUMNS="100000"),
                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
@@ -350,6 +444,39 @@ def process_table():
     if not rows:
         raise RuntimeError("process table unavailable")
     return rows
+
+
+def darwin_process_table():
+    info = sibling("fm-proc-info.py")
+    records = info["kinfo_table"]()
+    if not records:
+        raise RuntimeError("process table unavailable")
+    rows = {}
+    p_pid = info["P_PID"]
+    e_ppid = info["E_PPID"]
+    p_comm = info["P_COMM"]
+    lstart = info["lstart"]
+    read_argv = info["argv"]
+    shown = info["shown"]
+    for record_bytes in records:
+        pid = struct.unpack_from("i", record_bytes, p_pid)[0]
+        ppid = struct.unpack_from("i", record_bytes, e_ppid)[0]
+        start = " ".join(lstart(record_bytes).split())
+        try:
+            args = read_argv(pid)
+        except (OSError, LookupError, struct.error, IndexError):
+            args = ["(" + shown(record_bytes[p_comm:p_comm + 17].split(b"\0", 1)[0]) + ")"]
+        rows[pid] = (ppid, start, args)
+    return rows
+
+
+def process_table():
+    if sys.platform == "darwin" and os.environ.get("FM_GITHUB_ACCOUNTING_FORCE_PS") in (None, "", "0"):
+        try:
+            return darwin_process_table()
+        except (OSError, RuntimeError, LookupError, KeyError, struct.error, AttributeError):
+            pass
+    return ps_process_table()
 
 
 def process_records(rows, seen):
@@ -450,10 +577,14 @@ def run(root, duration=None, ready=None, *, process_source=None):
         lock.truncate(0)
         db = database(root)
         run_id = uuid.uuid4().hex
+        startup_digest = code_digest()
         metadata = {"state": "running", "pid": os.getpid(), "run_id": run_id, "started_at": time.time()}
+        if startup_digest:
+            metadata["code_sha256"] = startup_digest
         json.dump(metadata, lock)
         lock.flush()
         stopped = False
+        rollover = False
 
         def stop_requested(_number, _frame):
             nonlocal stopped
@@ -531,6 +662,11 @@ def run(root, duration=None, ready=None, *, process_source=None):
                     scans = failures = 0
                     max_gap = 0.0
                     prune(db, time.time())
+                    bound_owner_log(root)
+                    current_digest = code_digest()
+                    if startup_digest and current_digest and current_digest != startup_digest:
+                        rollover = True
+                        break
                     if child is None:
                         began = time.time()
                         stream = tempfile.TemporaryFile(dir=root)
@@ -574,9 +710,21 @@ def run(root, duration=None, ready=None, *, process_source=None):
                 record(db, "process", item, observed)
             record(db, "sampling", {"run_id": run_id, "scans": scans, "failures": failures,
                                      "max_gap_seconds": max_gap, "process_interval": PROCESS_INTERVAL})
-            record(db, "owner", {"run_id": run_id, "action": "stop"})
+            record(db, "owner", {"run_id": run_id, "action": "code-rollover" if rollover else "stop"})
             db.commit()
             db.close()
+
+
+def stop_owner(root, status):
+    if status.get("run_id"):
+        with open_private(root / "stop") as marker:
+            marker.seek(0)
+            marker.truncate()
+            marker.write(status["run_id"])
+        while owner_status(root).get("run_id") == status["run_id"]:
+            time.sleep(min(0.05, PROCESS_INTERVAL))
+    elif status["state"] != "stopped":
+        raise RuntimeError("owner is starting; retry stop after readiness")
 
 
 def main():
@@ -606,8 +754,17 @@ def main():
             if status["state"] == "starting":
                 raise OwnerLockHeld
             if status["state"] != "stopped":
-                print(json.dumps(status))
-                return
+                current_digest = code_digest()
+                running_digest = status.get("code_sha256")
+                if (status.get("run_id") and isinstance(running_digest, str) and running_digest
+                        and current_digest and running_digest != current_digest):
+                    stop_owner(root, status)
+                    status = owner_status(root)
+                if status["state"] == "starting":
+                    raise OwnerLockHeld
+                if status["state"] != "stopped":
+                    print(json.dumps(status))
+                    return
             log = owner_log(root)
             read_fd, write_fd = os.pipe()
             try:
@@ -628,15 +785,7 @@ def main():
             print(json.dumps(owner_status(root)))
     elif args.command == "stop":
         status = owner_status(root)
-        if status.get("run_id"):
-            with open_private(root / "stop") as marker:
-                marker.seek(0)
-                marker.truncate()
-                marker.write(status["run_id"])
-            while owner_status(root).get("run_id") == status["run_id"]:
-                time.sleep(PROCESS_INTERVAL)
-        elif status["state"] != "stopped":
-            raise RuntimeError("owner is starting; retry stop after readiness")
+        stop_owner(root, status)
         print(json.dumps({"state": "stopped"}))
     else:
         with ownership(root, fcntl.LOCK_SH):
