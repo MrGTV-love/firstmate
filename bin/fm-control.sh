@@ -3084,10 +3084,14 @@ do_relaunch() {
   fi
   spawn_rc=0
   if [ "$CONTROL_PROJECT_LOCK_HELD" = 1 ]; then
-    spawn_handoff=$(mktemp -d "$STATE/.control-$ID.project-lock-handoff.XXXXXX") \
-      && mkfifo -m 600 "$spawn_handoff/fifo" \
-      || die "could not prepare the project lock handoff for $ID's replacement launch"
-    exec 7<>"$spawn_handoff/fifo" 8>"$spawn_handoff/fifo" 9<"$spawn_handoff/fifo" 7>&-
+    if ! spawn_handoff=$(mktemp -d "$STATE/.control-$ID.project-lock-handoff.XXXXXX") \
+      || ! mkfifo -m 600 "$spawn_handoff/fifo"; then
+      die "could not prepare the project lock handoff for $ID's replacement launch"
+    fi
+    exec 7<>"$spawn_handoff/fifo"
+    exec 8>"$spawn_handoff/fifo"
+    exec 9<"$spawn_handoff/fifo"
+    exec 7>&-
     rm -f "$spawn_handoff/fifo"
     rmdir "$spawn_handoff" 2>/dev/null || true
     FM_CONTROL_RELAUNCH_TX="$RELAUNCH_TX" \

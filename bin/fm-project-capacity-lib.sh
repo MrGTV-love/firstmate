@@ -178,8 +178,10 @@ fm_project_capacity_lookup() {  # <config-dir> <project-name>
         ;;
     esac
     seen="$seen$pname|"
+    # shellcheck disable=SC2034 # read by sourcing callers.
     [ "$pname" != "$name" ] || FM_PROJECT_CAPACITY=$pcap
   done < "$FM_PROJECT_CAPACITY_FILE"
+  # shellcheck disable=SC2034 # read by sourcing callers.
   [ "$seen" = '|' ] || FM_PROJECT_CAPACITY_ANY=1
   return 0
 }
@@ -306,6 +308,7 @@ fm_project_capacity_occupants() {  # <project-lock> <project-dir> <first-state> 
       [ -f "$meta" ] && [ ! -L "$meta" ] || continue
       [ "$meta" != "$first/$self.meta" ] || continue
       [ -r "$meta" ] || {
+        # shellcheck disable=SC2034 # read by sourcing callers.
         FM_PROJECT_CAPACITY_ERROR="task record $meta cannot be read"
         return 1
       }
