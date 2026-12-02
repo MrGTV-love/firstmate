@@ -121,7 +121,22 @@ def home_input_max_age():
     return DEFAULT_HOME_INPUT_MAX_AGE
 
 
-def try_read_cached_home_input(state, home, now, max_age):
+def live_task_generations(state):
+    """Map each live state/*.meta task to its spawn_gen; None when any cannot be identified."""
+    generations = {}
+    try:
+        for meta in state.iterdir():
+            if meta.name.startswith(".") or not meta.name.endswith(".meta"):
+                continue
+            if not stat.S_ISREG(os.lstat(meta).st_mode):
+                return None
+            generations[meta.name[:-len(".meta")]] = Collector.spawn_gen(meta)
+    except (OSError, ValueError):
+        return None
+    return generations
+
+
+def try_read_cached_home_input(state, data, home, now, max_age):
     """Read and validate state/.home-input.json when fresh for this home; return None on any miss."""
     path = state / ".home-input.json"
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
@@ -164,12 +179,24 @@ def try_read_cached_home_input(state, home, now, max_age):
         return None
     if any(not isinstance(record, dict) for record in backlog["records"]):
         return None
+    backlog_path = backlog.get("path")
+    if not isinstance(backlog_path, str) or not backlog_path:
+        return None
+    try:
+        if Path(backlog_path).resolve() != (data / "backlog.md").resolve():
+            return None
+    except (OSError, ValueError, RuntimeError):
+        return None
     if not isinstance(tasks, list) or any(
             not isinstance(task, dict) or not isinstance(task.get("id"), str)
             or not isinstance(task.get("kind"), str)
             or not isinstance(task.get("current_state"), dict)
             or not isinstance(task.get("endpoint"), dict)
             for task in tasks):
+        return None
+    generations = live_task_generations(state)
+    if generations is None or len(generations) != len(tasks) \
+            or generations != {task["id"]: task.get("spawn_gen") or "" for task in tasks}:
         return None
     return snap
 
@@ -467,7 +494,7 @@ class Collector:
     def read_snapshot(self):
         snap = None
         if self.heartbeat:
-            snap = try_read_cached_home_input(self.state, self.home, self.now, home_input_max_age())
+            snap = try_read_cached_home_input(self.state, self.data, self.home, self.now, home_input_max_age())
         if snap is not None:
             self.home_input_source = "cached"
             self.home_input_generated_epoch = snap["generated_epoch"]
@@ -2838,7 +2865,7 @@ def main():
         except (BlockingIOError, PermissionError):
             os.close(lock_fd)
             return 0
-        collector = Collector(home, now, heartbeat=args.heartbeat)
+        collector = Collector(home, now, heartbeat=bool(args.heartbeat and not args.check_in))
     except (OSError, ValueError) as error:
         print("error: " + json.dumps(str(error)))
         return 1

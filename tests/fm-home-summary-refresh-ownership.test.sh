@@ -349,6 +349,7 @@ try:
 
     sigkill_home = home("sigkill-staging-sweep")
     sigkill_state = sigkill_home / "state"
+    sigkill_stage = sigkill_state / ".home-summary-stage"
     sigkill_gate = tmp / "sigkill-validation"
     sigkill_gate.touch()
     gates.append(sigkill_gate)
@@ -362,35 +363,61 @@ try:
     killed.kill()
     killed.wait()
     sigkill_gate.unlink(missing_ok=True)
-    assert staging_files(sigkill_state), "SIGKILL fixture did not leave staging files behind"
+    assert staging_files(sigkill_stage), "SIGKILL fixture did not leave staging files behind"
+    assert (sigkill_stage.stat().st_mode & 0o777) == 0o700
+    assert not staging_files(sigkill_state), "refresh staged directly in state/"
 
     sentinel_target = tmp / "sigkill-symlink-target"
     sentinel_target.write_text("keep-target\n")
-    for prefix in (".home-summary.json.", ".home-summary-error.", ".home-input.json."):
-        (sigkill_state / f"{prefix}leaked99").write_text("leaked\n")
-        (sigkill_state / f"{prefix}sym").symlink_to(sentinel_target)
-    (sigkill_state / ".home-summary.json.dir").mkdir()
+    prefixes = (".home-summary.json.", ".home-summary-error.", ".home-input.json.")
+    symlinks = []
+    for prefix in prefixes:
+        (sigkill_stage / f"{prefix}leaked99").write_text("leaked\n")
+        for directory in (sigkill_stage, sigkill_state):
+            symlinks.append(directory / f"{prefix}sym")
+            symlinks[-1].symlink_to(sentinel_target)
+    (sigkill_stage / ".home-summary.json.dir").mkdir()
+    kept = (".home-input.json.backup", ".home-summary.json.unrelated")
+    for name in kept:
+        (sigkill_state / name).write_text(f"keep {name}\n")
     (sigkill_state / "home-summary.json").write_text('{"prior":1}\n')
-    (sigkill_state / ".home-summary-refresh.log").write_text("keep-log\n")
-    (sigkill_state / ".unrelated.dotfile").write_text("keep-dotfile\n")
+    (sigkill_state / ".home-input.json").write_text('{"prior":1}\n')
 
-    finish(launch(sigkill_home))
-    assert not staging_files(sigkill_state), f"staging sweep missed files: {staging_files(sigkill_state)}"
-    for prefix in (".home-summary.json.", ".home-summary-error.", ".home-input.json."):
-        sym = sigkill_state / f"{prefix}sym"
+    sweep_gate = tmp / "sigkill-post-sweep"
+    sweep_gate.touch()
+    gates.append(sweep_gate)
+    swept = launch(sigkill_home, FM_TEST_GATE_PHASE="validation", FM_TEST_GATE=str(sweep_gate))
+    await_gate(sweep_gate, swept)
+    assert not any((sigkill_stage / f"{prefix}leaked99").exists() for prefix in prefixes), "staging sweep missed files"
+    assert json.loads((sigkill_state / "home-summary.json").read_text()) == {"prior": 1}
+    assert json.loads((sigkill_state / ".home-input.json").read_text()) == {"prior": 1}
+    sweep_gate.unlink()
+    finish(swept)
+    assert not staging_files(sigkill_stage), f"refresh left staging files: {staging_files(sigkill_stage)}"
+    for sym in symlinks:
         assert sym.is_symlink() and sym.resolve() == sentinel_target.resolve(), f"sweep damaged symlink {sym}"
     assert sentinel_target.read_text() == "keep-target\n"
-    assert (sigkill_state / ".home-summary.json.dir").is_dir()
-    assert (sigkill_state / ".home-summary-refresh.log").read_text() == "keep-log\n"
-    assert (sigkill_state / ".unrelated.dotfile").read_text() == "keep-dotfile\n"
+    assert (sigkill_stage / ".home-summary.json.dir").is_dir()
+    for name in kept:
+        assert (sigkill_state / name).read_text() == f"keep {name}\n", f"sweep damaged {name}"
     assert json.loads((sigkill_state / "home-summary.json").read_text())["schema"] == "fm-secondmate-home-summary.v1"
     assert json.loads((sigkill_state / ".home-input.json").read_text())["schema"] == "fm-fleet-home-input.v1"
 
-    for prefix in (".home-summary.json.", ".home-summary-error.", ".home-input.json."):
-        (sigkill_state / f"{prefix}leaked99").write_text("leaked\n")
+    for prefix in prefixes:
+        (sigkill_stage / f"{prefix}leaked99").write_text("leaked\n")
     finish(launch(sigkill_home, FM_TEST_SKIP_STAGE_RM="1"))
-    assert len(staging_files(sigkill_state)) == 3, f"sensitivity control did not retain leaked files: {staging_files(sigkill_state)}"
-    print("ok - SIGKILL staging sweep removes leaked temp files, protects symlinks/ledgers, and trips sensitivity control", flush=True)
+    assert len(staging_files(sigkill_stage)) == 3, f"sensitivity control did not retain leaked files: {staging_files(sigkill_stage)}"
+
+    linked_home = home("linked-stage")
+    linked_target = tmp / "linked-stage-target"
+    linked_target.mkdir()
+    (linked_target / ".home-input.json.leaked99").write_text("keep\n")
+    (linked_home / "state/.home-summary-stage").symlink_to(linked_target)
+    assert launch(linked_home).wait(timeout=20) != 0, "refresh accepted a symlinked staging directory"
+    assert [entry.name for entry in linked_target.iterdir()] == [".home-input.json.leaked99"]
+    assert not (linked_home / "state/home-summary.json").exists()
+    released(linked_home)
+    print("ok - SIGKILL staging sweep stays inside the private stage directory and trips sensitivity control", flush=True)
 
     shared_root = tmp / "shared-producer"
     shared_code = shared_root / "code"
@@ -438,7 +465,7 @@ try:
         "## Done\n"
     )
     (shared_home / "state/live-task.meta").write_text(
-        f"window=fmtest:fm-live-task\nkind=ship\nharness=claude\nbackend=tmux\nworktree={wt_dir}\n"
+        f"spawn_gen=g1\nwindow=fmtest:fm-live-task\nkind=ship\nharness=claude\nbackend=tmux\nworktree={wt_dir}\n"
     )
     (shared_home / "state/live-task.status").write_text(f"working [at={t0 - 100}]: running\n")
     busy_gen = subprocess.check_output(
@@ -547,6 +574,35 @@ try:
         assert res["home_input_source"] == "fresh" and res["complete"], (label, res)
         assert "cache-only-queued" not in {r["subject"] for r in res["rows"] if r["category"] == "ready_not_started"}
 
+    meta_path = shared_home / "state/live-task.meta"
+    meta_text = meta_path.read_text()
+    added_meta = shared_home / "state/added-task.meta"
+    other_data = shared_root / "other-data"
+    other_data.mkdir()
+    shutil.copy(shared_home / "data/backlog.md", other_data / "backlog.md")
+    identity_mutations = [
+        ("relaunch", {}, lambda: meta_path.write_text(meta_text.replace("spawn_gen=g1", "spawn_gen=g2")),
+         lambda: meta_path.write_text(meta_text)),
+        ("task-added", {}, lambda: added_meta.write_text(meta_text), added_meta.unlink),
+        ("task-removed", {}, meta_path.unlink, lambda: meta_path.write_text(meta_text)),
+        ("data-override", {"FM_DATA_OVERRIDE": str(other_data)}, lambda: None, lambda: None),
+    ]
+    for label, extra, mutate, restore in identity_mutations:
+        home_input_path.write_text(json.dumps(cached_doc))
+        mutate()
+        reset_snap_log()
+        res = run_open_loops(["--heartbeat", "--json"], t0 + 60, **extra)
+        restore()
+        assert read_snap_log() == ["--home-input"] and res["home_input_source"] == "fresh", (label, read_snap_log())
+
+    home_input_path.write_text(json.dumps(cached_doc))
+    reset_snap_log()
+    subprocess.run(
+        [str(shared_code / "bin/fm-open-loops.sh"), "--heartbeat", "--check-in", "queued-item"],
+        env=dict(shared_env, FM_OPEN_LOOPS_NOW=str(t0 + 60)), capture_output=True, text=True, timeout=30,
+    )
+    assert read_snap_log() == ["--home-input"], f"--check-in reused the cache: {read_snap_log()}"
+
     home_input_path.unlink(missing_ok=True)
     sym_input_target = shared_root / "valid-cache-copy.json"
     sym_input_target.write_text(json.dumps(cached_doc))
@@ -615,6 +671,17 @@ try:
     )
     assert sens_res.returncode == 0
     assert py_probe_log.read_text().splitlines() == ["posix_a", "posix_b", "win", "posix_a", "posix_a", "posix_a"]
+    for name, rc in (("rel-posix", 0), ("rel-win", 1)):
+        (tmp / name).mkdir()
+        make_py_dir(f"{name}/tools", name, rc)
+    py_probe_log.write_text("")
+    rel_res = subprocess.run(
+        [bash_bin, "-c", 'cd "$2" && . "$1" && fm_posix_python && cd "$3" && ! fm_posix_python', "_",
+         str(timeout_lib), str(tmp / "rel-posix"), str(tmp / "rel-win")],
+        env=dict(os.environ, PATH="tools"), capture_output=True, text=True, timeout=20,
+    )
+    assert rel_res.returncode == 0, (rel_res.returncode, rel_res.stdout, rel_res.stderr)
+    assert py_probe_log.read_text().splitlines() == ["rel-posix", "rel-win"], py_probe_log.read_text()
     print("ok - fm_posix_python exports PATH-keyed cache across child shells and invalidates on PATH changes", flush=True)
 finally:
     for gate in gates:

@@ -146,11 +146,15 @@ fm_pr_ready_reconcile_secs() {
 # fm_posix_python: 0 when python3 is a POSIX interpreter able to run
 # fm-duration.py's process-group runners. A native Windows python3 on a Git Bash
 # PATH is not, so callers fall back instead of failing every read. The answer is
-# exported alongside the resolved python3 path so child shells reuse it until
-# PATH resolves a different python3.
+# exported alongside the resolved python3 path (anchored to $PWD when PATH yields
+# a relative one) so child shells reuse it until that path changes.
 fm_posix_python() {
   local resolved
   resolved=$(command -v python3 2>/dev/null || true)
+  case "$resolved" in
+    ''|/*) ;;
+    *) resolved="$PWD/$resolved" ;;
+  esac
   if { [ "${_FM_POSIX_PYTHON:-}" != yes ] && [ "${_FM_POSIX_PYTHON:-}" != no ]; } \
     || [ "$resolved" != "${_FM_POSIX_PYTHON_BIN:-}" ]; then
     export _FM_POSIX_PYTHON=no

@@ -373,48 +373,45 @@ test_pass_cost_stays_within_its_budget() {
 #     B=11 S=772..793 X=496..501, sleep=36, python3=4..6)
 #   - control (FM_POLL=1, dead owner, REASK=0, 1 s reap + typesafe sweeps):
 #     167.19/s over 17.01 s (2844 events; up to 205.04/s over 15.01 s)
+# The fixture is isolated from the host; every seam it replaces:
+#   - fakebin/tmux behind the control/tmux wrapper stands in for a tmux server;
+#   - fakebin/fm-crew-state.sh (FM_CREW_STATE_BIN) reports FM_FAKE_CREW_STATE;
+#   - fakebin/mem-guard (FM_MEMORY_GUARD_BIN) exits 0;
+#   - control/github-accounting (FM_GITHUB_ACCOUNTING_BIN) runs the real launcher
+#     with subprocess.Popen refused and an isolated owner lock;
+#   - a /bin/sleep process stands in for the live accounting owner PID;
+#   - a bash link named claude plays the primary session, in a mirrored root;
+#   - home-summary.json, open-loops.json, .last-check and .last-heartbeat are
+#     seeded as already current;
+#   - in the control only, FM_IDLE_REAP_BIN and FM_TYPESAFE_HEALTH_BIN are
+#     /bin/true.
 # Darwin (Mac-Studio loaded host, bash 3.2.57) baseline measured 69.21/s and
 # 70.31/s over ~15.3 s (control 114.43/s); Linux is the enforcing venue.
 QUIET_RATE_WINDOW=17
 QUIET_RATE_BUDGET_LINUX=120
-RATE_HOMES_FILE="$TMP_ROOT/rate-homes"
-: > "$RATE_HOMES_FILE"
 
-rate_stop_home() {  # <dir> [sleeper_pid] [claude_pid]
-  local dir=$1 sleeper_pid=${2:-} claude_pid=${3:-} host_pid arm_pids watch_pid pid
-  if [ -f "$dir/state/.supervision-host" ]; then
-    host_pid=$(awk -F '\t' '$1 == "host" { print $2; exit }' "$dir/state/.supervision-host" 2>/dev/null || true)
-    arm_pids=$(awk -F '\t' '$1 == "arm" { print $2 }' "$dir/state/.supervision-host" 2>/dev/null || true)
-    [ -z "$host_pid" ] || kill -TERM "$host_pid" 2>/dev/null || true
-    for pid in $arm_pids; do
-      kill -TERM "$pid" 2>/dev/null || true
+# Stop a recorded process only while its identity still matches, and forget its
+# pidfile once it is gone so no later cleanup can signal a reused PID.
+rate_stop_process() {  # <pidfile> <command-needle>
+  local sig i
+  for sig in TERM KILL; do
+    fm_test_process_alive "$1" "$2" || break
+    kill -"$sig" "$FM_TEST_PROCESS_PID" 2>/dev/null || true
+    i=0
+    while [ "$i" -lt 50 ] && fm_test_process_alive "$1" "$2"; do
+      /bin/sleep 0.1
+      i=$((i + 1))
     done
-  fi
-  watch_pid=$(cat "$dir/state/.watch.lock/pid" 2>/dev/null || true)
-  [ -z "$watch_pid" ] || kill -TERM "$watch_pid" 2>/dev/null || true
-  if [ -n "$claude_pid" ]; then
-    kill -TERM "$claude_pid" 2>/dev/null || true
-    wait_for_exit "$claude_pid" 50 >/dev/null 2>&1 || kill -KILL "$claude_pid" 2>/dev/null || true
-  fi
-  if [ -n "$sleeper_pid" ]; then
-    kill -TERM "$sleeper_pid" 2>/dev/null || true
-    wait "$sleeper_pid" 2>/dev/null || true
-  fi
+  done
+  ! fm_test_process_alive "$1" "$2" || return 1
+  rm -f -- "$1"
 }
 
-rate_suite_cleanup() {
-  local dir sleeper_pid claude_pid
-  if [ -f "$RATE_HOMES_FILE" ]; then
-    while IFS=$'\t' read -r dir sleeper_pid claude_pid; do
-      [ -n "$dir" ] || continue
-      rate_stop_home "$dir" "$sleeper_pid" "$claude_pid"
-    done < "$RATE_HOMES_FILE"
-  fi
-  fm_test_cleanup
+rate_track_process() {  # <pidfile> <pid> <command-needle>
+  fm_test_record_process "$1" "$2" || return 1
+  fm_test_track_process "$1" "$3"
+  fm_test_process_alive "$1" "$3"
 }
-trap rate_suite_cleanup EXIT
-trap 'rate_suite_cleanup; exit 130' INT
-trap 'rate_suite_cleanup; exit 143' TERM
 
 rate_mirror_root() {
   local mirror="$TMP_ROOT/rate-mirror-root"
@@ -451,14 +448,16 @@ SH
 measure_quiet_rate() {  # <label> <window> <poll> <owner_mode> <ntasks> [extra env...]
   local label=$1 window=$2 poll=$3 owner_mode=$4 ntasks=$5
   shift 5
-  local dir mirror_root base sleeper_pid='' claude_pid='' i=0 start_lines end_lines t0 t1 metrics
+  local dir mirror_root base sleeper_pid='' claude_pid i=0 start_lines end_lines t0 t1 metrics
+  local host_pid watch_pid arm_pid arm_pids pidfile n=0
+  local -a watched
   dir=$(rate_home_fixture "$label" "$ntasks") || fail "could not build rate fixture for $label"
   mirror_root=$(rate_mirror_root)
   if [ "$owner_mode" = live ]; then
     /bin/sleep 120 >/dev/null 2>&1 &
     sleeper_pid=$!
-    fm_test_record_process "$dir/sleeper.proc" "$sleeper_pid" || true
-    fm_test_track_process "$dir/sleeper.proc" "sleep"
+    rate_track_process "$dir/sleeper.proc" "$sleeper_pid" sleep \
+      || fail "$label could not record the stand-in accounting owner"
     mkdir -p "$dir/state/github-accounting"
     printf '{"state": "running", "pid": %s}\n' "$sleeper_pid" > "$dir/state/github-accounting/owner.lock"
   fi
@@ -492,26 +491,52 @@ measure_quiet_rate() {  # <label> <window> <poll> <owner_mode> <ntasks> [extra e
     printf '%s\n' "$!" > "$dir/claude.pid"
   )
   claude_pid=$(cat "$dir/claude.pid")
-  fm_test_record_process "$dir/claude.proc" "$claude_pid" || true
-  fm_test_track_process "$dir/claude.proc" "claude"
-  printf '%s\t%s\t%s\n' "$dir" "$sleeper_pid" "$claude_pid" >> "$RATE_HOMES_FILE"
-  while [ "$i" -lt 200 ] && ! grep -q '^watcher: ' "$dir/host.out" 2>/dev/null; do
-    kill -0 "$claude_pid" 2>/dev/null || break
+  rate_track_process "$dir/claude.proc" "$claude_pid" "$dir/claude-bin/claude" \
+    || fail "$label could not record its primary session: $(cat "$dir/claude.err" 2>/dev/null)"
+  while [ "$i" -lt 200 ] && ! grep -Eq '^watcher: (started|attached|FAILED)' "$dir/host.out" 2>/dev/null; do
+    fm_test_process_alive "$dir/claude.proc" "$dir/claude-bin/claude" || break
     /bin/sleep 0.1
     i=$((i + 1))
   done
-  grep -q '^watcher: ' "$dir/host.out" 2>/dev/null \
+  grep -Eq '^watcher: (started|attached)' "$dir/host.out" 2>/dev/null \
     || fail "$label did not start parked host: $(cat "$dir/host.out" "$dir/claude.err" 2>/dev/null)"
+  host_pid=$(awk -F '\t' '$1 == "host" { print $2; exit }' "$dir/state/.supervision-host" 2>/dev/null)
+  arm_pids=$(awk -F '\t' '$1 == "arm" { print $2 }' "$dir/state/.supervision-host" 2>/dev/null)
+  watch_pid=$(cat "$dir/state/.watch.lock/pid" 2>/dev/null)
+  rate_track_process "$dir/host.proc" "$host_pid" fm-supervision-host.sh \
+    || fail "$label could not record its host (pid '$host_pid')"
+  rate_track_process "$dir/watch.proc" "$watch_pid" fm-watch.sh \
+    || fail "$label could not record its watcher (pid '$watch_pid')"
+  for arm_pid in $arm_pids; do
+    n=$((n + 1))
+    rate_track_process "$dir/arm-$n.proc" "$arm_pid" fm-watch-arm.sh || rm -f -- "$dir/arm-$n.proc"
+  done
+  watched=("$dir/host.proc" fm-supervision-host.sh "$dir/watch.proc" fm-watch.sh)
   start_lines=$(wc -l < "$dir/cost.log" | tr -d ' ')
   t0=$(python3 -c 'import time; print(f"{time.monotonic():.6f}")')
   /bin/sleep "$window"
   t1=$(python3 -c 'import time; print(f"{time.monotonic():.6f}")')
   end_lines=$(wc -l < "$dir/cost.log" | tr -d ' ')
-  rate_stop_home "$dir" "$sleeper_pid" "$claude_pid"
-  [ ! -s "$dir/watch.out" ] \
-    || fail "$label was not quiet; watcher output: $(cat "$dir/watch.out")"
+  [ ! -e "$dir/host.rc" ] \
+    || fail "$label host exited during the window (rc=$(cat "$dir/host.rc")): $(cat "$dir/host.out" "$dir/claude.err" 2>/dev/null)"
+  for ((i = 0; i < ${#watched[@]}; i += 2)); do
+    fm_test_process_alive "${watched[i]}" "${watched[i + 1]}" \
+      || fail "$label lost its ${watched[i + 1]} process during the window: $(cat "$dir/host.out" "$dir/claude.err" 2>/dev/null)"
+  done
+  ! grep -Evq '^watcher: (started|attached)' "$dir/host.out" \
+    || fail "$label was not quiet; host output: $(cat "$dir/host.out")"
   [ ! -s "$dir/state/.wake-queue" ] \
     || fail "$label was not quiet; queued wake: $(cat "$dir/state/.wake-queue")"
+  rate_stop_process "$dir/host.proc" fm-supervision-host.sh || fail "$label host did not stop"
+  for pidfile in "$dir"/arm-*.proc; do
+    [ ! -e "$pidfile" ] || rate_stop_process "$pidfile" fm-watch-arm.sh || fail "$label arm did not stop"
+  done
+  rate_stop_process "$dir/watch.proc" fm-watch.sh || fail "$label watcher did not stop"
+  rate_stop_process "$dir/claude.proc" "$dir/claude-bin/claude" || fail "$label primary session did not stop"
+  if [ -n "$sleeper_pid" ]; then
+    rate_stop_process "$dir/sleeper.proc" sleep || fail "$label stand-in owner did not stop"
+    wait "$sleeper_pid" 2>/dev/null || true
+  fi
   metrics=$(python3 - "$dir/cost.log" "$start_lines" "$end_lines" "$t0" "$t1" <<'PY'
 import sys
 path, s_line, e_line, t0, t1 = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), float(sys.argv[4]), float(sys.argv[5])

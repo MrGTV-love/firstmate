@@ -37,7 +37,9 @@
 # stale-owner reclaim in fm_lock_try_acquire_steal_mutex could not take it over.
 # No reader can observe temporary output through the ledger path. On acquiring the
 # exclusive refresh lock (and its fence), any leftover regular non-symlink
-# staging files from a killed prior attempt are swept before creating new ones.
+# staging files from a killed prior attempt are swept from the private
+# state/.home-summary-stage/ directory before creating new ones; nothing directly
+# in state/ is swept.
 # When the snapshot succeeds, the shared fm-fleet-home-input.v1 document is also
 # atomically installed (mode 0600, non-symlink destination check) to
 # state/.home-input.json.
@@ -79,6 +81,7 @@ CONFIG="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
 PROJECTS="${FM_PROJECTS_OVERRIDE:-$FM_HOME/projects}"
 LEDGER="$STATE/home-summary.json"
 HOME_INPUT_DEST="$STATE/.home-input.json"
+STAGE_DIR="$STATE/.home-summary-stage"
 ERROR_LOG="$STATE/.home-summary-refresh.log"
 REFRESH_LOCK="$STATE/.home-summary-refresh.lock"
 PENDING_MARK="$STATE/.home-summary-refresh.pending"
@@ -155,16 +158,17 @@ home_summary_cleanup() {
   home_summary_unfence
 }
 
+home_summary_prepare_staging() {
+  [ ! -L "$STAGE_DIR" ] \
+    && { [ -d "$STAGE_DIR" ] || (umask 077; mkdir -- "$STAGE_DIR") 2>/dev/null; } \
+    && chmod 700 "$STAGE_DIR" 2>/dev/null
+}
+
 home_summary_sweep_staging() {
-  local f base
-  for f in "$STATE"/.home-summary.json.?* "$STATE"/.home-summary-error.?* "$STATE"/.home-input.json.?*; do
+  local f
+  for f in "$STAGE_DIR"/.home-summary.json.?* "$STAGE_DIR"/.home-summary-error.?* "$STAGE_DIR"/.home-input.json.?*; do
     [ -f "$f" ] && [ ! -L "$f" ] || continue
-    base=${f##*/}
-    case "$base" in
-      .home-summary.json.?*|.home-summary-error.?*|.home-input.json.?*)
-        rm -f -- "$f" 2>/dev/null || true
-        ;;
-    esac
+    rm -f -- "$f" 2>/dev/null || true
   done
 }
 
@@ -196,18 +200,22 @@ home_summary_refresh_once() {
   fi
   HOME_SUMMARY_LOCK_HELD=0
   rm -f -- "$PENDING_MARK" 2>/dev/null || true
+  if ! home_summary_prepare_staging; then
+    home_summary_fail "could not prepare the private staging directory: $STAGE_DIR"
+    return 1
+  fi
   home_summary_sweep_staging
   home_summary_unfence
-  HOME_SUMMARY_TMP=$(umask 077; mktemp "$STATE/.home-summary.json.XXXXXX") || {
-    home_summary_fail "could not create an atomic publication file in $STATE"
+  HOME_SUMMARY_TMP=$(umask 077; mktemp "$STAGE_DIR/.home-summary.json.XXXXXX") || {
+    home_summary_fail "could not create an atomic publication file in $STAGE_DIR"
     return 1
   }
-  HOME_SUMMARY_ERR_TMP=$(umask 077; mktemp "$STATE/.home-summary-error.XXXXXX") || {
-    home_summary_fail "could not create a producer diagnostic file in $STATE"
+  HOME_SUMMARY_ERR_TMP=$(umask 077; mktemp "$STAGE_DIR/.home-summary-error.XXXXXX") || {
+    home_summary_fail "could not create a producer diagnostic file in $STAGE_DIR"
     return 1
   }
-  HOME_INPUT_STAGE=$(umask 077; mktemp "$STATE/.home-input.json.XXXXXX") || {
-    home_summary_fail "could not create an atomic home-input staging file in $STATE"
+  HOME_INPUT_STAGE=$(umask 077; mktemp "$STAGE_DIR/.home-input.json.XXXXXX") || {
+    home_summary_fail "could not create an atomic home-input staging file in $STAGE_DIR"
     return 1
   }
 
