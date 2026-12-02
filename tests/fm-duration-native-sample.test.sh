@@ -14,17 +14,42 @@ CALLS="$TMP_ROOT/ps-calls"
 FAILED=0
 
 cat > "$WRAP" <<'PY'
-import importlib.util, os, sys
+import importlib.util, os, subprocess, sys, threading
 sys.dont_write_bytecode = True
 spec = importlib.util.spec_from_file_location('fm_duration', sys.argv[1])
 module = importlib.util.module_from_spec(spec)
 sys.modules['fm_duration'] = module
 spec.loader.exec_module(module)
 mode = os.environ.get('FM_TEST_NATIVE', '')
+local = threading.local()
+def root_is_live(pid):
+    res = subprocess.run(['/bin/ps', '-o', 'stat=', '-p', str(pid)], capture_output=True, text=True)
+    if res.returncode != 0:
+        return False
+    stat = res.stdout.strip()
+    return bool(stat) and not stat.startswith('Z')
+
+asked_tree_cpu = module.tree_cpu
+def tree_cpu(pid, *args, **kwargs):
+    prev = getattr(local, 'root_live', None)
+    local.root_live = root_is_live(pid)
+    try:
+        return asked_tree_cpu(pid, *args, **kwargs)
+    finally:
+        local.root_live = prev
+module.tree_cpu = tree_cpu
+
 asked = module.ps_table
 def ps_table(*args, **kwargs):
+    live = getattr(local, 'root_live', None)
+    if live is None:
+        tag = 'other'
+    elif live:
+        tag = 'live'
+    else:
+        tag = 'terminal'
     with open(os.environ['FM_TEST_PS_CALLS'], 'a') as log:
-        log.write('ps\n')
+        log.write(f'{tag}\n')
     return asked(*args, **kwargs)
 module.ps_table = ps_table
 if mode == 'probe':
@@ -54,7 +79,7 @@ sys.argv = sys.argv[1:]
 sys.exit(module.main())
 PY
 
-# keep_going <mode> <limit> <command...>: sets RC and PS_CALLS.
+# keep_going <mode> <limit> <command...>: sets RC, PS_CALLS (live samples), and PS_ALL_CALLS.
 keep_going() {
   local mode=$1 limit=$2
   shift 2
@@ -62,7 +87,8 @@ keep_going() {
   RC=0
   FM_TEST_NATIVE=$mode FM_TEST_PS_CALLS=$CALLS FM_DURATION_FILE=off FM_HOME="$TMP_ROOT/home" \
     python3 -B "$WRAP" "$RUNNER" keep-going "$limit" -- "$@" > "$TMP_ROOT/out" 2> "$TMP_ROOT/err" || RC=$?
-  PS_CALLS=$(wc -l < "$CALLS" | tr -d ' ')
+  PS_CALLS=$(grep -c '^live$' "$CALLS" || true)
+  PS_ALL_CALLS=$(wc -l < "$CALLS" | tr -d ' ')
 }
 
 # max_silent <mode> <limit> <command...>: the same through run's sampler thread.
@@ -74,7 +100,8 @@ max_silent() {
   FM_TEST_NATIVE=$mode FM_TEST_PS_CALLS=$CALLS FM_DURATION_FILE=off FM_HOME="$TMP_ROOT/home" \
     python3 -B "$WRAP" "$RUNNER" run --max-silent-seconds "$limit" native-sample.test -- "$@" \
     > "$TMP_ROOT/out" 2> "$TMP_ROOT/err" || RC=$?
-  PS_CALLS=$(wc -l < "$CALLS" | tr -d ' ')
+  PS_CALLS=$(grep -c '^live$' "$CALLS" || true)
+  PS_ALL_CALLS=$(wc -l < "$CALLS" | tr -d ' ')
 }
 
 # progress_check <mode> <pid> <tries>: the watcher's sample site. Each try is one real
@@ -93,6 +120,7 @@ progress_check() {
     [ "$RC" != 0 ] || sleep 1
   done
   PS_CALLS=$(wc -l < "$CALLS" | tr -d ' ')
+  PS_ALL_CALLS=$PS_CALLS
 }
 
 check() {  # <description> <test...>
@@ -101,7 +129,7 @@ check() {  # <description> <test...>
   if "$@"; then
     pass "$what"
   else
-    printf 'not ok - %s (rc=%s ps_calls=%s)\n' "$what" "$RC" "$PS_CALLS" >&2
+    printf 'not ok - %s (rc=%s ps_calls=%s all_ps_calls=%s)\n' "$what" "$RC" "$PS_CALLS" "${PS_ALL_CALLS:-$PS_CALLS}" >&2
     FAILED=1
   fi
 }
@@ -126,50 +154,49 @@ system_ps_first() {
 if [ "$(uname -s)" != Darwin ] || ! system_ps_first; then
   # A host with /proc, or with its own ps first on PATH, never asks the in-process reader.
   PROBE=$(FM_TEST_NATIVE=probe FM_TEST_PS_CALLS=$CALLS python3 -B "$WRAP" "$RUNNER")
-  RC=0 PS_CALLS=0
+  RC=0 PS_CALLS=0 PS_ALL_CALLS=0
   check "the in-process reader is not used here ($PROBE)" [ "$PROBE" = 'none unloaded' ]
   exit "$FAILED"
 fi
 
+# Count only ps_table calls made while the sampled root process was alive (not gone and not a zombie).
 # A run that owns its command can take one last sample between the command's end (or its stop at the
-# limit) and its reaping. The command is then a zombie member, and a zombie sends the sample to ps by
-# the reader's rule (about 1 run in 14 on a host at load 100). So a live tree's count is "at most
-# one", and the controls must show two or more: with the reader off every sample starts ps.
-# progress-check samples a tree that outlives each start, so its count is exactly zero.
-# On a fallback path every sample of the live tree goes to ps, and one terminal sample alone cannot
-# reach two, so each keep-going and --max-silent-seconds fallback case requires two or more as well.
+# limit) and its reaping; when the root is then a zombie, that terminal sample goes to ps by the
+# reader's rule (about 1 run in 14 on a host at load 100), so counting only live-root samples makes
+# the count load-independent: 0 with the in-process reader and at least 1 on every fallback path.
+# progress-check samples a tree that outlives each start, so it counts all calls directly.
 keep_going '' 3 /bin/sleep 30
 check 'an idle tree stops at its limit' [ "$RC" = 124 ]
-check 'the idle tree was sampled without a ps start while it lived' [ "$PS_CALLS" -le 1 ]
+check 'the idle tree was sampled without a ps start while it lived' [ "$PS_CALLS" = 0 ]
 
 keep_going '' 3 python3 -c "$BUSY"
 check 'a tree that burns CPU is not stopped' [ "$RC" = 0 ]
-check 'the busy tree was sampled without a ps start while it lived' [ "$PS_CALLS" -le 1 ]
+check 'the busy tree was sampled without a ps start while it lived' [ "$PS_CALLS" = 0 ]
 
 # Sensitivity control: without the reader the same run must ask ps, so the zero above is the reader's doing.
 keep_going off 3 /bin/sleep 30
 check 'control: with the reader off the idle tree still stops' [ "$RC" = 124 ]
-check 'control: with the reader off every sample starts ps' [ "$PS_CALLS" -ge 2 ]
+check 'control: with the reader off every sample starts ps' [ "$PS_CALLS" -ge 1 ]
 
 keep_going off 3 python3 -c "$BUSY"
 check 'control: with the reader off a busy tree is not stopped' [ "$RC" = 0 ]
 
 keep_going unreadable 3 /bin/sleep 30
-check 'a member that cannot be read sends the sample to ps' [ "$PS_CALLS" -ge 2 ]
+check 'a member that cannot be read sends the sample to ps' [ "$PS_CALLS" -ge 1 ]
 check 'the tree with an unreadable member still stops at its limit' [ "$RC" = 124 ]
 
 keep_going unreadable 3 python3 -c "$BUSY"
 check 'a busy tree with an unreadable member is not stopped' [ "$RC" = 0 ]
 
 keep_going partial 3 /bin/sleep 30
-check 'a table read that is not whole sends the sample to ps' [ "$PS_CALLS" -ge 2 ]
+check 'a table read that is not whole sends the sample to ps' [ "$PS_CALLS" -ge 1 ]
 check 'the idle tree still stops after a torn table read' [ "$RC" = 124 ]
 
 keep_going partial 3 python3 -c "$BUSY"
 check 'a busy tree is not stopped after a torn table read' [ "$RC" = 0 ]
 
 keep_going loadfail 3 /bin/sleep 30
-check 'a helper that cannot be loaded sends the sample to ps' [ "$PS_CALLS" -ge 2 ]
+check 'a helper that cannot be loaded sends the sample to ps' [ "$PS_CALLS" -ge 1 ]
 check 'the idle tree still stops without the helper' [ "$RC" = 124 ]
 
 keep_going loadfail 3 python3 -c "$BUSY"
@@ -177,23 +204,21 @@ check 'a busy tree is not stopped without the helper' [ "$RC" = 0 ]
 
 # The zombie fixture is idle by construction (its live member only sleeps), so it has no busy twin.
 keep_going '' 3 python3 -c "$ZOMBIE"
-check 'a zombie member sends the sample to ps' [ "$PS_CALLS" -ge 2 ]
+check 'a zombie member sends the sample to ps' [ "$PS_CALLS" -ge 1 ]
 check 'the tree with a zombie member still stops at its limit' [ "$RC" = 124 ]
 
 # Scope: each fallback cause is proven at keep-going above; this entry point reaches the same tree_cpu choice, so it is proven with the reader and with ps (reader off, an unreadable member).
 max_silent '' 3 /bin/sleep 30
 check 'a silent tree under run --max-silent-seconds stops at its limit' [ "$RC" = 124 ]
-check 'the sampler thread sampled it without a ps start while it lived' [ "$PS_CALLS" -le 1 ]
-# The ps-path cases use a 9 s limit: on a loaded host one slow ps start can hold the sampler for most
-# of a 3 s window (1 call in about 1 run of 6), and the two-or-more bound needs room for a second.
-max_silent off 9 /bin/sleep 30
+check 'the sampler thread sampled it without a ps start while it lived' [ "$PS_CALLS" = 0 ]
+max_silent off 5 /bin/sleep 30
 check 'control: with the reader off the silent tree still stops at its limit' [ "$RC" = 124 ]
-check 'control: with the reader off the sampler thread starts ps for every sample' [ "$PS_CALLS" -ge 2 ]
+check 'control: with the reader off the sampler thread starts ps for every sample' [ "$PS_CALLS" -ge 1 ]
 
 # --max-silent-seconds bounds silence of the command's output, so a tree that burns CPU without
 # output stops at the same limit under either source; that limit has no busy twin to keep.
-max_silent unreadable 9 /bin/sleep 30
-check 'an unreadable member sends the sampler thread to ps' [ "$PS_CALLS" -ge 2 ]
+max_silent unreadable 5 /bin/sleep 30
+check 'an unreadable member sends the sampler thread to ps' [ "$PS_CALLS" -ge 1 ]
 check 'the silent tree with an unreadable member still stops at its limit' [ "$RC" = 124 ]
 
 # The watcher's site: every progress-check start takes its sample from the same reader.
@@ -240,7 +265,7 @@ kill "$SPIN" 2>/dev/null || true
 wait "$SPIN" 2>/dev/null || true
 : > "$TMP_ROOT/shim-calls"
 PATH="$TMP_ROOT/shim:$PATH" keep_going '' 3 /bin/sleep 30
-check 'a ps of the caller first on PATH is asked for the sample' [ "$PS_CALLS" -ge 2 ]
+check 'a ps of the caller first on PATH is asked for the sample' [ "$PS_CALLS" -ge 1 ]
 check 'that ps ran' [ -s "$TMP_ROOT/shim-calls" ]
 check 'the idle tree still stops under that ps' [ "$RC" = 124 ]
 PATH="$TMP_ROOT/shim:$PATH" keep_going '' 3 python3 -c "$BUSY"
@@ -249,7 +274,7 @@ check 'a busy tree is not stopped under that ps' [ "$RC" = 0 ]
 mkdir -p "$TMP_ROOT/link"
 ln -s /bin/ps "$TMP_ROOT/link/ps"
 PATH="$TMP_ROOT/link:$PATH" keep_going '' 3 /bin/sleep 30
-check 'a link to the system ps keeps the sample in-process' [ "$PS_CALLS" -le 1 ]
+check 'a link to the system ps keeps the sample in-process' [ "$PS_CALLS" = 0 ]
 check 'the idle tree still stops under that link' [ "$RC" = 124 ]
 
 # The in-process rows name the same processes, parents and start identities as ps.
@@ -277,7 +302,7 @@ finally:
         kid.kill()
 PY
 )
-RC=0 PS_CALLS=0
+RC=0 PS_CALLS=0 PS_ALL_CALLS=0
 check "in-process rows equal the ps rows for a live tree ($EQUAL)" [ "$EQUAL" = equal ]
 
 exit "$FAILED"
