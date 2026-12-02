@@ -568,6 +568,23 @@ rep_scope = audit.audit_guards(scope)
 assert not rep_scope.ok and any(f.rule == "E1" and "matches no site" in f.message for f in rep_scope.findings), "an unrelated runtime file satisfied the selector"
 assert audit.tag_legacy_sites(scope)["tags_inserted"] == 0 and (scope / "bin/unrelated.sh").read_text() == unrelated_src
 
+# A selector, owner, or emitter path outside the repository is never evidence, and is never tagged.
+esc = make_repo()
+esc_out = tmp / "escape-outside.sh"
+esc_src = "#!/usr/bin/env bash\necho 'outside prose refusal' >&2\n"
+esc_out.write_text(esc_src, encoding="utf-8")
+(esc / "bin/gguard.sh").write_text("#!/usr/bin/env bash\n", encoding="utf-8")
+for esc_file in (str(esc_out), "../escape-outside.sh"):
+    edit_reg(esc, lambda r, ef=esc_file: r["guards"][0].update({"sites": [{"file": ef, "match": "outside prose refusal"}]}))
+    rep_esc = audit.audit_guards(esc)
+    assert not rep_esc.ok and any(f.rule == "E1" and "outside the repository" in f.message for f in rep_esc.findings), f"{esc_file} satisfied the selector"
+    assert audit.tag_legacy_sites(esc) == no_tags and esc_out.read_text() == esc_src, f"the codemod tagged {esc_file}"
+    assert "sites" in json.loads((esc / "docs/guards/registry.json").read_text())["guards"][0]
+edit_reg(esc, lambda r: r["guards"][0].update({"emitters": [str(esc_out)], "sites": [{"file": "bin/gguard.sh", "match": "outside prose refusal"}]}))
+rep_esc_fb = audit.audit_guards(esc)
+assert not rep_esc_fb.ok and any(f.rule == "E1" and "matches no site" in f.message for f in rep_esc_fb.findings), "an out-of-repository emitter satisfied the selector"
+assert audit.tag_legacy_sites(esc) == no_tags and esc_out.read_text() == esc_src, "the codemod tagged an out-of-repository emitter"
+
 # A selector matches executable text only: trailing comments, docstrings, and block comments are not sites.
 cmt = make_repo()
 edit_reg(cmt, lambda r: r["guards"][0].update({"owner": "bin/gguard.sh, bin/gguard.py, bin/gguard.mjs", "sites": [{"file": "bin/gguard.sh", "match": "legacy exact prose refusal"}]}))

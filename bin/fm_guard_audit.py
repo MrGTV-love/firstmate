@@ -1196,6 +1196,8 @@ def _executable_lines(cache: _RepoCache, rel: str) -> list[str]:
 
 
 def _match_legacy_marker(cache: _RepoCache, rel: str, match_sub: str, within_sub: str | None) -> list[EmissionSite]:
+    if not _is_existing_repo_file(cache.root, rel):
+        return []
     txt = cache.text(rel)
     if txt is None or match_sub not in txt:
         return []
@@ -1721,6 +1723,9 @@ def audit_guards(
                 violations.append(Finding("E1", gid, "sites must be a list of {file, match, within?} objects with non-empty strings"))
             else:
                 for marker in markers:
+                    if _rel_under_root(root_dir, root_dir / marker["file"]) is None:
+                        violations.append(Finding("E1", gid, f"site marker file '{marker['file']}' is outside the repository"))
+                        continue
                     hits = _resolve_legacy_marker(cache, marker, _guard_module_files(entry))
                     if not hits:
                         violations.append(Finding("E1", gid, f"site marker '{marker['match']}' in {marker['file']} matches no site"))
