@@ -1,0 +1,56 @@
+product: bin/fm-cpu-pass.sh from a clean git-archive copy of HEAD e7d7dbe39762378cc3ae36f7681f1f753ecbcf33 (worktree status: ''); pool is a throwaway dir (FM_CPU_POOL_DIR=<TMP>/pool6), real host CPU count; driven 2026-12-02T07:06:27Z
+pool size=18
+$ status (idle)
+pool=18 held=0 free=18 dir=<TMP>/pool6
+### A. degraded marker FM_CPU_PASS_HELD=0, idle pool: runs, takes no slot, child keeps 0
+child ran: FM_CPU_PASS_HELD=0 tokens=unset
+pool=18 held=0 free=18 dir=<TMP>/pool6
+exit=0
+### B. pool full (outer holds all 18): degraded child must not wait and must not take a slot
+outer holds: FM_CPU_PASS_HELD=18
+pool=18 held=18 free=0 dir=<TMP>/pool6
+-- control: unmarked request for 1 pass on the full pool (5 s limit)
+fm-cpu-pass: waiting 2s for 1 CPU pass(es) for ctl: all passes in use; pool size 18; holders: pid=14040 passes=18 since=1796195188 label=outer; pid=14
+control exit=142 (142 = still waiting when the 5 s alarm fired)
+-- degraded: FM_CPU_PASS_HELD=0 request for 1 pass on the full pool (5 s limit)
+degraded child ran with FM_CPU_PASS_HELD=0 tokens=unset
+degraded exit=0
+-- degraded asks for more than the whole pool
+fm-cpu-pass: --passes must be between 1 and the pool size (18)
+degraded-big exit=125
+pool=18 held=18 free=0 dir=<TMP>/pool6
+outer exit=0
+-- degraded with an unusable pool path (a plain file): must still run
+degraded child ran despite unusable pool
+exit=0
+$ status (after)
+pool=18 held=0 free=18 dir=<TMP>/pool6
+### C. nested bound: outer holds 2; nested 2 fits with no extra host slot; nested 3 is refused
+outer: FM_CPU_PASS_HELD=2
+pool=18 held=2 free=16 dir=<TMP>/pool6
+nested 2 ran: FM_CPU_PASS_HELD=2
+pool=18 held=2 free=16 dir=<TMP>/pool6
+nested-2 exit=0
+fm-cpu-pass: --passes must not exceed FM_CPU_PASS_HELD (2)
+nested-3 exit=125
+pool=18 held=2 free=16 dir=<TMP>/pool6
+outer exit=0
+### D. marker only: FM_CPU_PASS_HELD=1 with no tokens, request 2 -> refused, nothing runs, no host slot
+fm-cpu-pass: --passes must not exceed FM_CPU_PASS_HELD (1)
+exit=125
+marker-only request within bound ran
+exit=0
+$ status (end)
+pool=18 held=0 free=18 dir=<TMP>/pool6
+### E. Python API (acquire_passes and start_guard), driven inside a holder of the whole throwaway pool
+this process runs inside run --passes <whole pool>; pool: pool=18 held=18 free=0 dir=<TMP>/pool6
+acquire_passes(1) with FM_CPU_PASS_HELD=0 on the full pool: returned in 0.00s lease.held=0 source=nested slots=() token_dir=None
+  child_env marker: 0 tokens: None
+  pool while leased: pool=18 held=18 free=0 dir=<TMP>/pool6
+start_guard(1) with FM_CPU_PASS_HELD=0 on the full pool: returned in 0.07s held=0
+  pool while guarded: pool=18 held=18 free=0 dir=<TMP>/pool6
+acquire_passes(3) with FM_CPU_PASS_HELD=2: refused: ValueError: --passes must not exceed FM_CPU_PASS_HELD (2)
+start_guard(3) with FM_CPU_PASS_HELD=2: refused: ValueError: --passes must not exceed FM_CPU_PASS_HELD (2)
+pool at end: pool=18 held=18 free=0 dir=<TMP>/pool6
+outer exit=0
+pool=18 held=0 free=18 dir=<TMP>/pool6

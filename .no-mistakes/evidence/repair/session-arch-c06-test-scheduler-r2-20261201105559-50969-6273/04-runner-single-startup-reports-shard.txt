@@ -1,0 +1,164 @@
+product: throwaway runner repo made from a clean git-archive copy of HEAD e7d7dbe39762378cc3ae36f7681f1f753ecbcf33 (worktree status: ''); its manifest lists 2 throwaway tests; HOME and CPU pool are temp dirs; driven 2026-12-02T07:05:20Z
+################ HOST: macOS /bin/bash 3.2 ################
+### 0. shell under test
+GNU bash, version 3.2.57(1)-release (arm64-apple-darwin26)
+patsub_replacement default in this shell: bash: line 0: shopt: patsub_replacement: invalid shell option name
+skip line bytes printed by tests/fm-iso-a.test.sh:
+0000000    s   k   i   p   :       n   e   e   d   s       <   a       &
+0000020        "   b   "   >       '   c   '     033   [   3   1   m   R
+0000040    E   D 033   [   0   m  \b 177       b   a   c   k   \   s   l
+0000060    a   s   h       c   a   f   é  **       *   *       &       m
+0000100    o   r   e  \n                                                
+0000104
+### 1. lane portable-parallel-1 with --json and --junit-xml; count scheduler starts
+FM_TEST_BEGIN 2026-12-02T07:05:26Z tests/fm-iso-a.test.sh family=pure-contract-unit expected_gate_skip=none
+skip: needs <a & "b"> 'c' [31mRED[0m back\slash café ** & more
+fm-test-run: gate skip: tests/fm-iso-a.test.sh: needs <a & "b"> 'c' [31mRED[0m back\slash café ** & more
+FM_TEST_END 2026-12-02T07:05:30Z tests/fm-iso-a.test.sh exit=0 duration_ms=3490 gate_skip=true
+FM_TEST_SUMMARY total=1 failed=0 skipped_gate=1 duration_ms=9826
+FM_TEST_SUMMARY_FAMILY family=pure-contract-unit count=1 duration_ms=3490 failed=0
+FM_TEST_SLOWEST rank=1 script=tests/fm-iso-a.test.sh duration_ms=3490
+fm-test-run: wrote timing artifact: <TMP>/t1.json
+ledger: "/private<TMP>/runner/data/command-durations.jsonl is checkout-local and not durable: FM_DURATION_HOME is unset"
+exit=0
+scheduler starts: 1
+<TMP>/runner/bin/fm_test_scheduler.py plan --repo-root <TMP>/runner --cpu-count 18 --lane portable-parallel-1 --query-mode execute
+### 2. lane portable-parallel-2 with --json and --junit-xml; count scheduler starts
+FM_TEST_BEGIN 2026-12-02T07:05:39Z tests/fm-iso-b.test.sh family=pure-contract-unit expected_gate_skip=none
+ok - fm-iso-b
+FM_TEST_END 2026-12-02T07:05:43Z tests/fm-iso-b.test.sh exit=0 duration_ms=3745 gate_skip=false
+ledger: "/private<TMP>/runner/data/command-durations.jsonl is checkout-local and not durable: FM_DURATION_HOME is unset"
+FM_TEST_SUMMARY total=1 failed=0 skipped_gate=0 duration_ms=12981
+FM_TEST_SUMMARY_FAMILY family=pure-contract-unit count=1 duration_ms=3745 failed=0
+FM_TEST_SLOWEST rank=1 script=tests/fm-iso-b.test.sh duration_ms=3745
+fm-test-run: wrote timing artifact: <TMP>/t2.json
+ledger: "/private<TMP>/runner/data/command-durations.jsonl is checkout-local and not durable: FM_DURATION_HOME is unset"
+exit=0
+scheduler starts: 1
+<TMP>/runner/bin/fm_test_scheduler.py plan --repo-root <TMP>/runner --cpu-count 18 --lane portable-parallel-2 --query-mode execute
+### 3. artifacts parse with strict parsers
+raw C0 bytes in t1.json (not tab/LF/CR): []
+raw C0 bytes in t1.xml (not tab/LF/CR): []
+json summary: {'duration_ms': 9826, 'failed': 0, 'skipped_gate': 1, 'total': 1}
+json gate_skip_reason: 'needs <a & "b"> \'c\' [31mRED[0m\x7f back\\slash café ** & more'
+junit attrs: {'name': 'lane=portable-parallel-1', 'tests': '1', 'failures': '0', 'skipped': '1'}
+junit skipped message: 'needs <a & "b"> \'c\' [31mRED[0m\x7f back\\slash café ** & more'
+exit=0
+### 4. aggregate the two lane JSON files
+FM_TEST_AGGREGATE lanes=2 total=2 failed=0 skipped_gate=1 critical_path_duration_ms=12981
+exit=0
+aggregate summary: {'critical_path_duration_ms': 12981, 'failed': 0, 'lanes': 2, 'skipped_gate': 1, 'total': 2}
+### 5. --shard refusals (and controls)
+$ bin/fm-test-run.sh --all --shard 1/2 --list
+fm-test-run: --shard requires --lane
+exit=2
+$ bin/fm-test-run.sh --family pure-contract-unit --shard 1/2 --list
+fm-test-run: --shard requires --lane
+exit=2
+$ bin/fm-test-run.sh --proven-isolated --shard 1/2 --list
+fm-test-run: --shard requires --lane
+exit=2
+$ bin/fm-test-run.sh tests/fm-iso-b.test.sh --shard 1/2 --list
+fm-test-run: --shard requires --lane
+exit=2
+$ bin/fm-test-run.sh --changed --shard 1/2 --list
+fm-test-run: --shard requires --lane
+exit=2
+$ bin/fm-test-run.sh --lane portable-parallel-1 --shard 1/2 --list
+fm-test-run: --shard cannot be combined with already-sharded lane 'portable-parallel-1'
+exit=2
+$ bin/fm-test-run.sh --lane portable-serial-1of14 --shard 1/2 --list
+fm-test-run: --shard cannot be combined with already-sharded lane 'portable-serial-1of14'
+exit=2
+$ bin/fm-test-run.sh --lane portable-family-parallel --shard 1/2 --list
+fm-test-run: lane 'portable-family-parallel' asks for 2 shards but this runner is configured for 8 (see --list-lanes)
+exit=2
+$ bin/fm-test-run.sh --lane portable-family-parallel --shard 1/8 --list
+fm-test-run: lane 'portable-family-parallel' selected no tests
+exit=2
+$ bin/fm-test-run.sh --lane portable-parallel-1 --list
+tests/fm-iso-a.test.sh
+exit=0
+note: '--lane portable-family-parallel --shard 1/8' is an allowed combination; 'selected no tests' there is because this throwaway runner repo has no family-parallel tests.
+
+################ SAME DRIVE UNDER BASH 5.2 (Linux container ghcr.io/astral-sh/uv:python3.12-bookworm, no network; runner copy mounted) ################
+### 0. shell under test
+GNU bash, version 5.2.15(1)-release (aarch64-unknown-linux-gnu)
+patsub_replacement default in this shell: patsub_replacement on
+skip line bytes printed by tests/fm-iso-a.test.sh:
+0000000   s   k   i   p   :       n   e   e   d   s       <   a       &
+0000020       "   b   "   >       '   c   '     033   [   3   1   m   R
+0000040   E   D 033   [   0   m  \b 177       b   a   c   k   \   s   l
+0000060   a   s   h       c   a   f 303 251       *   *       &       m
+0000100   o   r   e  \n
+0000104
+### 1. lane portable-parallel-1 with --json and --junit-xml; count scheduler starts
+FM_TEST_BEGIN 2026-12-02T07:05:50Z tests/fm-iso-a.test.sh family=pure-contract-unit expected_gate_skip=none
+skip: needs <a & "b"> 'c' [31mRED[0m back\slash café ** & more
+fm-test-run: gate skip: tests/fm-iso-a.test.sh: needs <a & "b"> 'c' [31mRED[0m back\slash café ** & more
+FM_TEST_END 2026-12-02T07:05:51Z tests/fm-iso-a.test.sh exit=0 duration_ms=619 gate_skip=true
+FM_TEST_SUMMARY total=1 failed=0 skipped_gate=1 duration_ms=1538
+FM_TEST_SUMMARY_FAMILY family=pure-contract-unit count=1 duration_ms=619 failed=0
+FM_TEST_SLOWEST rank=1 script=tests/fm-iso-a.test.sh duration_ms=619
+fm-test-run: wrote timing artifact: <TMP>/t1.json
+ledger: "<TMP>/runner/data/command-durations.jsonl is checkout-local and not durable: FM_DURATION_HOME is unset"
+exit=0
+scheduler starts: 1
+<TMP>/runner/bin/fm_test_scheduler.py plan --repo-root <TMP>/runner --cpu-count 18 --lane portable-parallel-1 --query-mode execute
+### 2. lane portable-parallel-2 with --json and --junit-xml; count scheduler starts
+FM_TEST_BEGIN 2026-12-02T07:05:51Z tests/fm-iso-b.test.sh family=pure-contract-unit expected_gate_skip=none
+ok - fm-iso-b
+FM_TEST_END 2026-12-02T07:05:52Z tests/fm-iso-b.test.sh exit=0 duration_ms=307 gate_skip=false
+ledger: "<TMP>/runner/data/command-durations.jsonl is checkout-local and not durable: FM_DURATION_HOME is unset"
+FM_TEST_SUMMARY total=1 failed=0 skipped_gate=0 duration_ms=737
+FM_TEST_SUMMARY_FAMILY family=pure-contract-unit count=1 duration_ms=307 failed=0
+FM_TEST_SLOWEST rank=1 script=tests/fm-iso-b.test.sh duration_ms=307
+fm-test-run: wrote timing artifact: <TMP>/t2.json
+ledger: "<TMP>/runner/data/command-durations.jsonl is checkout-local and not durable: FM_DURATION_HOME is unset"
+exit=0
+scheduler starts: 1
+<TMP>/runner/bin/fm_test_scheduler.py plan --repo-root <TMP>/runner --cpu-count 18 --lane portable-parallel-2 --query-mode execute
+### 3. artifacts parse with strict parsers
+raw C0 bytes in t1.json (not tab/LF/CR): []
+raw C0 bytes in t1.xml (not tab/LF/CR): []
+json summary: {'duration_ms': 1538, 'failed': 0, 'skipped_gate': 1, 'total': 1}
+json gate_skip_reason: 'needs <a & "b"> \'c\' [31mRED[0m\x7f back\\slash café ** & more'
+junit attrs: {'name': 'lane=portable-parallel-1', 'tests': '1', 'failures': '0', 'skipped': '1'}
+junit skipped message: 'needs <a & "b"> \'c\' [31mRED[0m\x7f back\\slash café ** & more'
+exit=0
+### 4. aggregate the two lane JSON files
+FM_TEST_AGGREGATE lanes=2 total=2 failed=0 skipped_gate=1 critical_path_duration_ms=1538
+exit=0
+aggregate summary: {'critical_path_duration_ms': 1538, 'failed': 0, 'lanes': 2, 'skipped_gate': 1, 'total': 2}
+### 5. --shard refusals (and controls)
+$ bin/fm-test-run.sh --all --shard 1/2 --list
+fm-test-run: --shard requires --lane
+exit=2
+$ bin/fm-test-run.sh --family pure-contract-unit --shard 1/2 --list
+fm-test-run: --shard requires --lane
+exit=2
+$ bin/fm-test-run.sh --proven-isolated --shard 1/2 --list
+fm-test-run: --shard requires --lane
+exit=2
+$ bin/fm-test-run.sh tests/fm-iso-b.test.sh --shard 1/2 --list
+fm-test-run: --shard requires --lane
+exit=2
+$ bin/fm-test-run.sh --changed --shard 1/2 --list
+fm-test-run: --shard requires --lane
+exit=2
+$ bin/fm-test-run.sh --lane portable-parallel-1 --shard 1/2 --list
+fm-test-run: --shard cannot be combined with already-sharded lane 'portable-parallel-1'
+exit=2
+$ bin/fm-test-run.sh --lane portable-serial-1of14 --shard 1/2 --list
+fm-test-run: --shard cannot be combined with already-sharded lane 'portable-serial-1of14'
+exit=2
+$ bin/fm-test-run.sh --lane portable-family-parallel --shard 1/2 --list
+fm-test-run: lane 'portable-family-parallel' asks for 2 shards but this runner is configured for 8 (see --list-lanes)
+exit=2
+$ bin/fm-test-run.sh --lane portable-family-parallel --shard 1/8 --list
+fm-test-run: lane 'portable-family-parallel' selected no tests
+exit=2
+$ bin/fm-test-run.sh --lane portable-parallel-1 --list
+tests/fm-iso-a.test.sh
+exit=0
+note: '--lane portable-family-parallel --shard 1/8' is an allowed combination; 'selected no tests' there is because this throwaway runner repo has no family-parallel tests.

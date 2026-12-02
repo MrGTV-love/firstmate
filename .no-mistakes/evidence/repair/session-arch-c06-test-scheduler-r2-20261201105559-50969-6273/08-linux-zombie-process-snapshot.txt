@@ -1,0 +1,10 @@
+# Linux zombie handling, driven in a local Linux container (image fm-ubuntu2604:latest, no network; a clean git-archive copy of HEAD e7d7dbe39762378cc3ae36f7681f1f753ecbcf33 mounted read-only at /src). driven 2026-12-02T07:06:56Z
+# The driver forks one child that exits and is not reaped (a real zombie) and one live child, then calls the product's LiveHostTelemetry.probe_host().
+platform: Linux 7.0.14-linuxkit python 3.14.4
+kernel /proc/8/stat state: Z  (unreaped child)
+kernel /proc/9/stat state: S  (live child)
+product snapshot unreaped child pid=8 ppid_is_me=True is_zombie=True argv_len=0
+product snapshot live child     pid=9 ppid_is_me=True is_zombie=False argv_len=2
+product _admitted_client_running(parent=me) with only the zombie child counted: False
+contrast, same call if the zombie flag were lost (the old deadlock input): True
+exit=0 (confirmed by a second run of the same container command)

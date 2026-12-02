@@ -1,0 +1,49 @@
+product: throwaway git repo made from a clean git-archive copy of HEAD e7d7dbe39762378cc3ae36f7681f1f753ecbcf33 (worktree status: ''); origin/main = that copy; driven 2026-12-02T07:03:47Z
+### import edges in the tree that make the two named chains real
+110:// resolves bin/fm-operational-input.sh relative to its own location, which is
+112:import { encodeFirstmateOperationalInput } from "../../.pi/extensions/lib/fm-operational-input.ts";
+tests/fm-omp-harness-watch.test.sh
+40:import { installLiveModelPublisher } from "../../bin/fm-omp-live-model.ts";
+tests/fm-omp-primary-live-e2e.test.sh
+### changed path: .pi/extensions/lib/fm-operational-input.ts
+rc=0 tests=77
+   contains tests/fm-omp-harness-watch.test.sh: YES
+### changed path: bin/fm-omp-live-model.ts
+rc=0 tests=106
+   contains tests/fm-omp-primary-live-e2e.test.sh: YES
+### changed path: .omp/extensions/fm-primary-omp-watch.ts
+rc=0 tests=171
+   contains tests/fm-omp-harness-watch.test.sh: YES
+### changed path: .omp/extensions/fm-primary-turnend-guard.ts
+rc=0 tests=134
+   contains tests/fm-omp-primary-live-e2e.test.sh: YES
+### changed path: bin/fm_test_scheduler.py
+rc=0 tests=62
+   contains tests/fm-test-run.test.sh: YES
+   contains tests/fm-test-manifests.test.sh: YES
+### changed path: bin/fm_cpu_semaphore.py
+rc=0 tests=10
+   contains tests/fm-cpu-pass.test.sh: YES
+### changed path: bin/fm_pipeline_admission.py
+rc=0 tests=10
+   contains tests/fm-cpu-pass.test.sh: YES
+### changed path: bin/fm-slack-lib.sh
+rc=0 tests=70
+### changed path: bin/fm_refuse.py
+rc=0 tests=5
+   tests/fm-guard-audit.test.sh
+   tests/fm-friction-ledger.test.sh
+   tests/fm-gate-refuse.test.sh
+   tests/fm-guard-audit-closure.test.sh
+   tests/fm-guard-telemetry.test.sh
+### changed path: README.md
+rc=0 tests=0
+################ bin consumer chain with a cycle (throwaway files in the temp repo only) ################
+chain: tests/fm-zzcyc.test.sh -> bin/fm-zzcyc-a.sh -> b -> c -> a (cycle); d has no consumer
+   tests/fm-zzcyc.test.sh
+   rc=0 (changed path bin/fm-zzcyc-a.sh)
+   tests/fm-zzcyc.test.sh
+   rc=0 (changed path bin/fm-zzcyc-c.sh)
+   fm-test-run: no changed-test mapping for source path: bin/fm-zzcyc-d.sh
+   rc=2 (changed path bin/fm-zzcyc-d.sh)
+# temp repo restored: (clean if empty)

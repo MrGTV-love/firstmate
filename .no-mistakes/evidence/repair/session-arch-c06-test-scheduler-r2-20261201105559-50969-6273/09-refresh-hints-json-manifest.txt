@@ -1,0 +1,26 @@
+product: throwaway git repo made from a clean git-archive copy of HEAD e7d7dbe39762378cc3ae36f7681f1f753ecbcf33 (worktree status: ''); origin/main = that copy; driven 2026-12-02T07:04:21Z
+### 1. input artifact (one green sample, one failed sample that must be ignored)
+{
+  "selection": "lane=portable-serial-1of14",
+  "scripts": [
+    {"path": "tests/fm-afk-contract.test.sh", "duration_ms": 13131, "exit": 0, "gate_skip": false},
+    {"path": "tests/fm-afk-return.test.sh", "duration_ms": 999999, "exit": 1, "gate_skip": false}
+  ]
+}
+### 2. $ bin/fm-refresh-test-hints.sh --input-dir <art>
+fm-refresh-test-hints: files=1 used=1 skipped=1 total=471 added=0 updated=1 pruned=0
+fm-refresh-test-hints: candidate_written=true
+FM_TEST_COVERAGE ok total=471 parallel=31 parallel_max_ms=3088788 parallel_imbalance_ms=26570 parallel_unhinted=0 parallel_jobs=3 parallel_effective_jobs=3 parallel_makespan_ms=1030514 parallel_budget_ms=1200000 family_parallel=187 family_parallel_shards=8 family_parallel_jobs=3 serial=234 serial_shards=14 serial_unhinted=8 serial_max_ms=1095983 serial_budget_ms=1200000 serial_indivisible_ms=1060488 herdr=19 herdr_shards=3
+exit=0
+### 3. resulting change to tests/manifest.json (the file the scheduler reads)
+    tests/manifest.json | 2 +-
+    1 file changed, 1 insertion(+), 1 deletion(-)
+   -      "weight_ms": 12493,
+   +      "weight_ms": 13131,
+### 4. the scheduler sees the new weight
+ITEM	100	tests/fm-afk-contract.test.sh	fm-afk-contract.test.sh	afk	13131	none	
+### 5. old TSV input is refused
+fm-refresh-test-hints: unknown argument: --hints-file
+exit=2
+ls: tests/manifests: No such file or directory
+# temp repo restored: (clean if empty)

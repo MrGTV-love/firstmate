@@ -1,0 +1,39 @@
+product: throwaway git repo made from a clean git-archive copy of HEAD e7d7dbe39762378cc3ae36f7681f1f753ecbcf33 (worktree status: ''); origin/main = that copy; driven 2026-12-02T07:04:09Z
+### 1. no change
+$ git diff --stat origin/main; bin/fm-test-run.sh --changed --base origin/main --list
+   exit=0
+### 2. weight-only edit of tests/fm-spawn-pool-base-freshen.test.sh (working tree)
+$ git diff --stat origin/main; bin/fm-test-run.sh --changed --base origin/main --list
+    tests/manifest.json | 2 +-
+    1 file changed, 1 insertion(+), 1 deletion(-)
+   -      "weight_ms": 546702,
+   +      "weight_ms": 547479,
+   => tests/fm-spawn-pool-base-freshen.test.sh
+   exit=0
+### 2b. same edit, committed
+$ git diff --stat origin/main; bin/fm-test-run.sh --changed --base origin/main --list
+    tests/manifest.json | 2 +-
+    1 file changed, 1 insertion(+), 1 deletion(-)
+   -      "weight_ms": 546702,
+   +      "weight_ms": 547479,
+   => tests/fm-spawn-pool-base-freshen.test.sh
+   exit=0
+### 3. weight-only edits of two entries (second: tests/fm-afk-contract.test.sh)
+$ git diff --stat origin/main; bin/fm-test-run.sh --changed --base origin/main --list
+    tests/manifest.json | 4 ++--
+    1 file changed, 2 insertions(+), 2 deletions(-)
+   -      "weight_ms": 12493,
+   +      "weight_ms": 12498,
+   -      "weight_ms": 546702,
+   +      "weight_ms": 547479,
+   => tests/fm-afk-contract.test.sh
+   => tests/fm-spawn-pool-base-freshen.test.sh
+   exit=0
+### 4. contrast: the script file itself changes, so the moved-treehouse counterpart must come back
+$ git diff --stat origin/main; bin/fm-test-run.sh --changed --base origin/main --list
+    tests/fm-spawn-pool-base-freshen.test.sh | 1 +
+    1 file changed, 1 insertion(+)
+   => tests/fm-spawn-pool-base-freshen.test.sh
+   => tests/fm-spawn-real-treehouse.test.sh
+   exit=0
+# temp repo restored: (clean if empty)

@@ -1,0 +1,47 @@
+product: bin/fm-cpu-pass.sh pipeline-start from a clean git-archive copy of HEAD e7d7dbe39762378cc3ae36f7681f1f753ecbcf33 (worktree status: ''); HOME, FM_HOME and FM_CPU_POOL_DIR all point into a throwaway temp dir; driven 2026-12-02T07:03:04Z
+### A control: valid config.yaml + state.sqlite
+fm-cpu-pass: pipeline-start admitted: counted=0 limit=6 basis=fallback launched=0 pending=0 starts=0 priority=other checkout=<TMP>/src pool=<TMP>/s1/pool start_repo=unknown start_branch=unknown
+exit=0
+sentinel: COMMAND STARTED
+### B config.yaml missing
+fm-cpu-pass: pipeline-start refused: missing config.yaml: <TMP>/s1/home/.no-mistakes/config.yaml
+exit=125
+sentinel: command NOT started
+### C config.yaml is a directory
+fm-cpu-pass: pipeline-start refused: unreadable or invalid config.yaml <TMP>/s1/home/.no-mistakes/config.yaml: [Errno 21] Is a directory: '<TMP>/s1/home/.no-mistakes/config.yaml'
+exit=125
+sentinel: command NOT started
+### D config.yaml chmod 000
+fm-cpu-pass: pipeline-start refused: unreadable or invalid config.yaml <TMP>/s1/home/.no-mistakes/config.yaml: [Errno 13] Permission denied: '<TMP>/s1/home/.no-mistakes/config.yaml'
+exit=125
+sentinel: command NOT started
+### E os.cpu_count() returns None (injected by a sitecustomize.py on PYTHONPATH; product code unmodified)
+fm-cpu-pass: pipeline-start refused: cannot read a positive native CPU count
+exit=125
+sentinel: command NOT started
+### E2 os.cpu_count() returns 0 (same injection)
+fm-cpu-pass: pipeline-start refused: cannot read a positive native CPU count
+exit=125
+sentinel: command NOT started
+### E3 state.sqlite missing
+fm-cpu-pass: pipeline-start refused: cannot open SQLite state database <TMP>/s1/home/.no-mistakes/state.sqlite
+exit=125
+sentinel: command NOT started
+### F control again after faults removed
+fm-cpu-pass: pipeline-start admitted: counted=0 limit=6 basis=fallback launched=0 pending=0 starts=0 priority=other checkout=<TMP>/src pool=<TMP>/s1/pool start_repo=unknown start_branch=unknown
+exit=0
+sentinel: COMMAND STARTED
+### G live measured-memory admission (calibration record for this host in throwaway FM_HOME)
+host probe: memory_observed=True cpu_count_native=?
+### G pipeline-start with the calibration record
+fm-cpu-pass: pipeline-start admitted: counted=0 projected=3221225472 budget=45667598336 available=45667598336 held=0 reservation=3221225472 active_term=3221225472 slack=3221225472 runs_measured=2 readings_measured=0 reserved=[none] holding_only=[none] counted_runs=[none] base_need=none base_budget=none priority=other checkout=<TMP>/src pool=<TMP>/s1/pool start_repo=unknown start_branch=unknown
+exit=0
+sentinel: COMMAND STARTED
+### H bounded census: 1 running run + 300 completed runs with invocations
+rows in agent_invocations table: 301
+census fields with invocations: ['run-live']
+read_step_invocations('ci') rows: 300
+### H pipeline-start with one running run in the census (counted must be 1)
+fm-cpu-pass: pipeline-start admitted: counted=1 projected=6442450944 budget=45546061824 available=45546061824 held=0 reservation=3221225472 active_term=3221225472 slack=3221225472 runs_measured=2 readings_measured=0 reserved=[run-live:active:3221225472:unseen] holding_only=[none] counted_runs=[run-live:0] base_need=9663676416 base_budget=45546061824 priority=other checkout=<TMP>/src pool=<TMP>/s1/pool start_repo=unknown start_branch=unknown
+exit=0
+sentinel: COMMAND STARTED
