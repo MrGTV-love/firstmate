@@ -181,17 +181,19 @@ _PLANE_ENV = contextvars.ContextVar('fm_slack_plane_env', default=None)
 
 
 def plane_env():
-    """The environment of the run in progress: the mapping one in-process run was given, else the process environment."""
+    """The environment of the run in progress: the snapshot one run took at its start, else (outside any run) the process environment."""
     scoped = _PLANE_ENV.get()
     return os.environ if scoped is None else scoped
 
 
 @contextlib.contextmanager
 def plane_env_scope(env):
-    """Bind one run's environment for this context and the PlaneThreads started in it; None leaves the process environment in effect."""
-    bound = _PLANE_ENV.set(env)
+    """Bind a snapshot of one run's environment for this context and the PlaneThreads started in it, and yield that snapshot:
+    a later change to the mapping given, or to the process environment, never reaches the run or a worker that outlives it."""
+    snapshot = dict(env)
+    bound = _PLANE_ENV.set(snapshot)
     try:
-        yield
+        yield snapshot
     finally:
         _PLANE_ENV.reset(bound)
 

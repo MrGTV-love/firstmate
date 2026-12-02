@@ -26,6 +26,16 @@ def temp_env(**updates: str):
             else:
                 os.environ[k] = v
 
+
+@contextmanager
+def int_digit_limit(limit: int):
+    saved = sys.get_int_max_str_digits()
+    sys.set_int_max_str_digits(limit)
+    try:
+        yield
+    finally:
+        sys.set_int_max_str_digits(saved)
+
 from fm_slack import PlaneThread, SecretCollision, plane_env_scope, value_hits  # noqa: E402
 from fm_slack_protocol import (  # noqa: E402
     CARD_LIMIT,
@@ -541,13 +551,15 @@ class ProtocolCoreTest(unittest.TestCase):
     def test_numeric_settings_take_any_decimal_spelling_and_never_raise(self):
         on = {'SLACK_BOT_TOKEN': 'tok', 'FM_SLACK_ALLOWED_AUTHORS': 'U0TESTOWNER', 'FM_SLACK_DM_USER': 'U0TESTOWNER'}
         overlong = '9' * 5000
-        cfg = parse_plane_config({'FM_SLACK_POLL_MAX_ANSWERS': overlong, 'FM_CHECK_INTERVAL': overlong})
+        with int_digit_limit(4300):
+            cfg = parse_plane_config({'FM_SLACK_POLL_MAX_ANSWERS': overlong, 'FM_CHECK_INTERVAL': overlong})
         self.assertEqual((cfg.state, cfg.reason, cfg.poll_interval), ('off', 'unconfigured', 300.0))
         cfg = parse_plane_config(dict(on, FM_SLACK_POLL_MAX_ANSWERS='\uff13', FM_CHECK_INTERVAL='\uff13'))
         self.assertEqual((cfg.state, cfg.answer_cap, cfg.poll_interval), ('on', 3, 3.0))
         for env in ({}, on):
             self.assertGreater(parse_plane_config(dict(env, FM_CHECK_INTERVAL='9' * 400)).poll_interval, 0)
-        cfg = parse_plane_config(dict(on, FM_SLACK_POLL_MAX_ANSWERS=overlong, FM_CHECK_INTERVAL='\u00b2'))
+        with int_digit_limit(4300):
+            cfg = parse_plane_config(dict(on, FM_SLACK_POLL_MAX_ANSWERS=overlong, FM_CHECK_INTERVAL='\u00b2'))
         self.assertEqual((cfg.state, cfg.reason, cfg.poll_interval), ('refused', 'invalid_FM_SLACK_POLL_MAX_ANSWERS_1_to_200', 300.0))
 
     def test_an_overlong_numeric_reply_is_plain_text_and_keeps_the_earlier_refusal(self):
@@ -558,10 +570,11 @@ class ProtocolCoreTest(unittest.TestCase):
             {'ts': '900.3', 'user': 'U0TESTOWNER', 'text': overlong},
             {'ts': '900.4', 'user': 'U0TESTOWNER', 'text': '\uff11'},
         ]
-        replies, rejections = extract_card_replies(
-            record, messages, seen=(), team='T1', channel='D1', allowed_authors={'U0TESTOWNER'},
-            without_authority=lambda user: user == 'U0SYNTHSEC1',
-        )
+        with int_digit_limit(4300):
+            replies, rejections = extract_card_replies(
+                record, messages, seen=(), team='T1', channel='D1', allowed_authors={'U0TESTOWNER'},
+                without_authority=lambda user: user == 'U0SYNTHSEC1',
+            )
         self.assertEqual([(r.reason, r.item, r.author) for r in rejections], [('decision_held_for_captain_reply', '900.2', 'U0SYNTHSEC1')])
         self.assertEqual([(r['ts'], r['answer'], r['label']) for r in replies], [('900.3', overlong, overlong), ('900.4', 'ship', 'Ship')])
 
@@ -586,6 +599,25 @@ class ProtocolCoreTest(unittest.TestCase):
                 thread.join(30)
             self.assertEqual(seen, {'first-run': [True, False, True, False], 'second-run': [True, False, True, False]})
             self.assertTrue(value_hits('xoxb-process-wide'))
+
+    def test_a_run_and_its_late_worker_keep_the_values_the_run_started_with(self):
+        env = {'SLACK_BOT_TOKEN': 'xoxb-first-run'}
+        release = threading.Event()
+        found: list[bool] = []
+
+        def late() -> None:
+            release.wait(30)
+            found.extend([bool(value_hits('xoxb-first-run')), bool(value_hits('xoxb-later-run'))])
+
+        with plane_env_scope(env) as bound:
+            worker = PlaneThread(target=late)
+            worker.start()
+            env['SLACK_BOT_TOKEN'] = 'xoxb-later-run'
+            self.assertEqual(bound['SLACK_BOT_TOKEN'], 'xoxb-first-run')
+            self.assertEqual([bool(value_hits('xoxb-first-run')), bool(value_hits('xoxb-later-run'))], [True, False])
+        release.set()
+        worker.join(30)
+        self.assertEqual(found, [True, False])
 
     def test_post_fields_clips_without_splitting_entity(self):
         fields = post_fields('ev:1', '&amp;' * 8000, '900.1', 'D1')

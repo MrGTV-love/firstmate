@@ -1808,6 +1808,15 @@ class IntakeTest(unittest.TestCase):
         with self.assertRaisesRegex(SlackError, '^unexpected_arguments$'):
             parse_command(['check', '200.000100'])
 
+    def test_help_returns_status_zero_to_an_in_process_caller(self):
+        for argv in (['mirror', '--help'], ['poll', '--help'], ['check', '-h'], ['reply', '--help'], ['read', '-h']):
+            with self.subTest(argv=argv), tempfile.TemporaryDirectory() as tmp:
+                stdout, stderr = io.StringIO(), io.StringIO()
+                code = run_plane(argv, env={'FM_HOME': tmp, 'FM_SLACK_NO_NETWORK': '1'}, out=Out(stdout=stdout, stderr=stderr))
+                self.assertEqual((code, stderr.getvalue()), (0, ''))
+                self.assertTrue(stdout.getvalue().startswith('Usage: '), stdout.getvalue())
+                self.assertEqual(os.listdir(tmp), [])
+
     def test_retarget_refuses_while_a_failed_request_is_open(self):
         with self.fixture() as (watch, replay):
             self.release(watch, replay)
@@ -4439,8 +4448,6 @@ class IntakeTest(unittest.TestCase):
                     with temp_env({'SLACK_SIGNING_SECRET': value, 'FM_SLACK_CHECK_ACTION': action, **extra}), capture_stdio(out=out, err=err):
                         try:
                             run_plane(argv, hold_intake=intake, registrar=reg)
-                        except SystemExit:
-                            pass
                         except Exception as error:  # a traceback is a stream the boundary does not own
                             leaks.append((value, 'exception', type(error).__name__))
                     streams += [out.getvalue(), err.getvalue()]
@@ -4487,10 +4494,7 @@ class IntakeTest(unittest.TestCase):
             for argv, env in runs:
                 out, err = Observer(), Observer()
                 with temp_env({'FM_SLACK_NO_NETWORK': '1', **env}), capture_stdio(out=out, err=err):
-                    try:
-                        run_plane(argv)
-                    except SystemExit:
-                        pass
+                    run_plane(argv)
                 self.assertNotIn(value, out.getvalue() + err.getvalue(), (argv, env))
 
         class Failing(Replay):

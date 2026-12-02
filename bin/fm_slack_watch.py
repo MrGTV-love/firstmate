@@ -2214,6 +2214,10 @@ def _state_root(env: Mapping[str, str], home: Path) -> Path:
     return Path(env.get('FM_STATE_OVERRIDE') or (home / 'state')) / STATE_KEY
 
 
+class _HelpShown(Exception):
+    """The usage text was asked for and has been printed; the run ends with status 0."""
+
+
 def _parse_command(argv: Sequence[str], *, positional: bool = False, out: Out | None = None) -> tuple[str | None, str | None, str | None]:
     if not argv:
         return None, None, None
@@ -2235,7 +2239,7 @@ def _parse_command(argv: Sequence[str], *, positional: bool = False, out: Out | 
                 'check': 'Usage: fm-slack-check.sh [arm|check|disarm|retarget] [--replay transcript.json]\n       fm-slack-check.sh resolve <request-ts>[@<member id>]',
             }.get(command, 'Usage: fm-slack-{mirror,poll,check}.sh [--replay transcript.json]')
             (out or Out()).diagnostic('out', help_body)
-            raise SystemExit(0)
+            raise _HelpShown
         rest.append(argv[index])
         index += 1
     if not positional:
@@ -2253,7 +2257,7 @@ def _parse_flags(argv: Sequence[str], names: Mapping[str, str], usage: str, out:
     while index < len(argv):
         if argv[index] in ('-h', '--help'):
             out.diagnostic('out', usage)
-            raise SystemExit(0)
+            raise _HelpShown
         if argv[index] in (switches or {}):
             options[switches[argv[index]]] = True
             index += 1
@@ -2381,6 +2385,8 @@ def _reply_or_read(
                 options = _parse_flags(argv, {'--thread': 'thread', '--message': 'message', '--replay': 'replay'}, READ_USAGE, out, {'--no-context': 'no_context'})
                 if not options.get('thread'):
                     raise SlackError('invalid_arguments')
+        except _HelpShown:
+            return 0
         except SlackError as error:
             out.diagnostic('err', REPLY_REFUSAL + str(redacted_error(error)))
             return 2
@@ -2442,9 +2448,8 @@ def run_plane(
 ) -> int:
     """Testable in-process entry point composing SlackPlane, PlaneCustody, HoldIntake, and Clock."""
     out = out or Out()
-    eff_env = os.environ if env is None else env
     clk = clock or SystemClock()
-    with plane_env_scope(env):
+    with plane_env_scope(os.environ if env is None else env) as eff_env:
         if not argv:
             out.diagnostic('out', 'error: missing command')
             return 2
@@ -2476,6 +2481,8 @@ def run_plane(
         refusals: Literal['out', 'err'] = 'err' if action in ('arm', 'retarget', 'resolve') else 'out'
         try:
             command, replay_path, request_ts = _parse_command(argv, positional=action == 'resolve', out=out)
+        except _HelpShown:
+            return 0
         except SlackError as error:
             out.diagnostic(refusals, 'error: slack ' + str(error))
             return 2
