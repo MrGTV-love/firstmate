@@ -136,6 +136,8 @@ fi
 # the reader's rule (about 1 run in 14 on a host at load 100). So a live tree's count is "at most
 # one", and the controls must show two or more: with the reader off every sample starts ps.
 # progress-check samples a tree that outlives each start, so its count is exactly zero.
+# On a fallback path every sample of the live tree goes to ps, and one terminal sample alone cannot
+# reach two, so each keep-going and --max-silent-seconds fallback case requires two or more as well.
 keep_going '' 3 /bin/sleep 30
 check 'an idle tree stops at its limit' [ "$RC" = 124 ]
 check 'the idle tree was sampled without a ps start while it lived' [ "$PS_CALLS" -le 1 ]
@@ -153,21 +155,21 @@ keep_going off 3 python3 -c "$BUSY"
 check 'control: with the reader off a busy tree is not stopped' [ "$RC" = 0 ]
 
 keep_going unreadable 3 /bin/sleep 30
-check 'a member that cannot be read sends the sample to ps' [ "$PS_CALLS" -ge 1 ]
+check 'a member that cannot be read sends the sample to ps' [ "$PS_CALLS" -ge 2 ]
 check 'the tree with an unreadable member still stops at its limit' [ "$RC" = 124 ]
 
 keep_going unreadable 3 python3 -c "$BUSY"
 check 'a busy tree with an unreadable member is not stopped' [ "$RC" = 0 ]
 
 keep_going partial 3 /bin/sleep 30
-check 'a table read that is not whole sends the sample to ps' [ "$PS_CALLS" -ge 1 ]
+check 'a table read that is not whole sends the sample to ps' [ "$PS_CALLS" -ge 2 ]
 check 'the idle tree still stops after a torn table read' [ "$RC" = 124 ]
 
 keep_going partial 3 python3 -c "$BUSY"
 check 'a busy tree is not stopped after a torn table read' [ "$RC" = 0 ]
 
 keep_going loadfail 3 /bin/sleep 30
-check 'a helper that cannot be loaded sends the sample to ps' [ "$PS_CALLS" -ge 1 ]
+check 'a helper that cannot be loaded sends the sample to ps' [ "$PS_CALLS" -ge 2 ]
 check 'the idle tree still stops without the helper' [ "$RC" = 124 ]
 
 keep_going loadfail 3 python3 -c "$BUSY"
@@ -175,7 +177,7 @@ check 'a busy tree is not stopped without the helper' [ "$RC" = 0 ]
 
 # The zombie fixture is idle by construction (its live member only sleeps), so it has no busy twin.
 keep_going '' 3 python3 -c "$ZOMBIE"
-check 'a zombie member sends the sample to ps' [ "$PS_CALLS" -ge 1 ]
+check 'a zombie member sends the sample to ps' [ "$PS_CALLS" -ge 2 ]
 check 'the tree with a zombie member still stops at its limit' [ "$RC" = 124 ]
 
 # Scope: each fallback cause is proven at keep-going above; this entry point reaches the same tree_cpu choice, so it is proven with the reader and with ps (reader off, an unreadable member).
@@ -189,12 +191,12 @@ check 'control: with the reader off the sampler thread starts ps for every sampl
 # --max-silent-seconds bounds silence of the command's output, so a tree that burns CPU without
 # output stops at the same limit under either source; that limit has no busy twin to keep.
 max_silent unreadable 3 /bin/sleep 30
-check 'an unreadable member sends the sampler thread to ps' [ "$PS_CALLS" -ge 1 ]
+check 'an unreadable member sends the sampler thread to ps' [ "$PS_CALLS" -ge 2 ]
 check 'the silent tree with an unreadable member still stops at its limit' [ "$RC" = 124 ]
 
 # The watcher's site: every progress-check start takes its sample from the same reader.
 # Scope: each fallback cause is proven at keep-going above; this entry point reaches the same tree_cpu choice, so it is proven with the reader and with ps (reader off, an unreadable member).
-/bin/sleep 60 &
+/bin/sleep 120 &
 IDLE=$!
 progress_check '' "$IDLE" 12
 check 'progress-check proves an idle tree made no progress' [ "$RC" = 124 ]
@@ -202,6 +204,9 @@ check 'progress-check sampled the idle tree without a ps start' [ "$PS_CALLS" = 
 progress_check off "$IDLE" 12
 check 'control: with the reader off progress-check gives the same verdict' [ "$RC" = 124 ]
 check 'control: with the reader off progress-check starts ps' [ "$PS_CALLS" -ge 1 ]
+progress_check unreadable "$IDLE" 12
+check 'progress-check proves an idle tree with an unreadable member made no progress' [ "$RC" = 124 ]
+check 'progress-check sampled the idle tree with an unreadable member through ps' [ "$PS_CALLS" -ge 1 ]
 kill "$IDLE" 2>/dev/null || true
 wait "$IDLE" 2>/dev/null || true
 python3 -c 'import time
@@ -233,7 +238,7 @@ kill "$SPIN" 2>/dev/null || true
 wait "$SPIN" 2>/dev/null || true
 : > "$TMP_ROOT/shim-calls"
 PATH="$TMP_ROOT/shim:$PATH" keep_going '' 3 /bin/sleep 30
-check 'a ps of the caller first on PATH is asked for the sample' [ "$PS_CALLS" -ge 1 ]
+check 'a ps of the caller first on PATH is asked for the sample' [ "$PS_CALLS" -ge 2 ]
 check 'that ps ran' [ -s "$TMP_ROOT/shim-calls" ]
 check 'the idle tree still stops under that ps' [ "$RC" = 124 ]
 PATH="$TMP_ROOT/shim:$PATH" keep_going '' 3 python3 -c "$BUSY"
