@@ -327,6 +327,33 @@ class TestSyntheticCoverageValidation(unittest.TestCase):
             self.assertFalse(rep_unh.ok)
             self.assertRegex("\n".join(rep_unh.errors), "no measured duration hint")
 
+    def test_parallel_hint_contracts_fail_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            manifest = self._create_valid_repo(root)
+            self.assertTrue(validate_coverage(repo_root=root).ok)
+
+            # Lane sums that differ by more than five percent of the larger sum are refused.
+            manifest["tests"]["tests/fm-p1.test.sh"]["weight_ms"] = 106_000  # type: ignore[index]
+            (root / "tests" / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+            rep_skew = validate_coverage(repo_root=root)
+            self.assertFalse(rep_skew.ok)
+            self.assertRegex("\n".join(rep_skew.errors), "differ by 6000ms against a 106000ms worst lane, more than 5%")
+
+            # Exactly five percent is balanced.
+            manifest["tests"]["tests/fm-p1.test.sh"]["weight_ms"] = 100_000  # type: ignore[index]
+            manifest["tests"]["tests/fm-p2.test.sh"]["weight_ms"] = 95_000  # type: ignore[index]
+            (root / "tests" / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+            self.assertTrue(validate_coverage(repo_root=root).ok)
+
+            # A parallel member with no hint is refused: the lanes would be packed on a guess.
+            manifest["tests"]["tests/fm-p2.test.sh"]["weight_ms"] = 100_000  # type: ignore[index]
+            manifest["tests"]["tests/fm-p1.test.sh"]["weight_ms"] = None  # type: ignore[index]
+            (root / "tests" / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+            rep_unhinted = validate_coverage(repo_root=root)
+            self.assertFalse(rep_unhinted.ok)
+            self.assertRegex("\n".join(rep_unhinted.errors), "1 portable parallel members have no weight_ms hint")
+
     def test_retired_guard_missing_test_fails(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)

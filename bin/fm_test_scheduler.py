@@ -1825,6 +1825,18 @@ def validate_coverage(
     p2_makespan = _lpt_makespan(p2_weights, pp_effective_jobs)
     parallel_makespan_ms = max(p1_makespan, p2_makespan)
 
+    if p1_unhinted + p2_unhinted > 0:
+        errors.append(
+            f"coverage guard: {p1_unhinted + p2_unhinted} portable parallel members have no "
+            "weight_ms hint, so the lanes are packed on a guess"
+        )
+    if parallel_imbalance_ms * 20 > parallel_max_ms:
+        errors.append(
+            f"coverage guard: portable parallel lanes differ by {parallel_imbalance_ms}ms against a "
+            f"{parallel_max_ms}ms worst lane, more than 5%; rebalance the two portable parallel lanes "
+            "over the current hints: docs/fm-test-portable-shards.md"
+        )
+
     if parallel_makespan_ms > pp_budget:
         errors.append(
             f"coverage guard: portable parallel shard models a {parallel_makespan_ms}ms makespan "

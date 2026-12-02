@@ -80,7 +80,13 @@ facts each stand on a line that names the fact followed by yes or no: `loosens a
 `widens what a guard permits`, `touches customer data, billing or spend`. A PASS missing a fact is
 unusable. The runner asks the reader for one line exactly `Protected class: yes - <why>` or
 `Protected class: no - <why>`: yes, a missing line or a malformed one holds the merge for Main, and only
-no lets a covering PASS merge; a `protected=<class>` field in the task's meta also holds it. The model
+no lets a covering PASS merge; a `protected=<class>` field in the task's meta also holds it.
+When `fm-review-record.py verify --json` is satisfied directly by an in-gate `no-mistakes` review
+certification (`source: "no-mistakes"`, `protected_class: "no"`), `protected_reasons` accepts that answer
+when `review-records.jsonl` has no rows at the read head while still enforcing `meta["protected"]` and any
+external review rows recorded for that head, proceeding directly to `bin/fm-pr-merge.sh` with zero runner
+invocations. When `verify --json` reports `error.kind == "not-qualified"` with
+`error.code == "protected_class"`, the head is held for Main before planning or calling `config/review-runner`. The model
 that served a read is read only from one runner stdout line exactly `served-model: <model id>`; with
 none the read is never recorded, the head is held as `served model unknown` for Main, and no further
 read is requested for it. Main's runner prints that line only when one model served every reply and
@@ -1196,7 +1202,7 @@ def advance(home, task, url, meta, side):
             return
         # A PASS verify carried from an earlier head answers the protected-class question for this one:
         # verify proved this head adds no change that read did not see.
-        merge(home, task, url, sha, side, meta, outcome.get("carried_from") or sha)
+        merge(home, task, url, sha, side, meta, outcome.get("carried_from") or sha, outcome)
         return
     standing = latest_review(home, url)
     if standing and standing.get("head") == sha and standing.get("verdict") == "FAIL":
@@ -1209,6 +1215,13 @@ def advance(home, task, url, meta, side):
         reason = f"review record {error.get('kind') or 'unavailable'}: {str(error.get('message', ''))[:160]}"
         phase(side, sha, "held", reason)
         emit(home, task, side, sha, f"verify:{reason}", f"held: {reason}", f"{reason} at {sha[:12]}")
+        return
+    if error.get("code") == "protected_class":
+        reason = str(error.get("message", ""))[:200]
+        phase(side, sha, "held", reason)
+        emit(home, task, side, sha, f"protected:{hashlib.sha256(reason.encode()).hexdigest()[:12]}",
+             f"held: {reason}; the merge is Main's",
+             f"{url} held: {reason}; not merged, Main decides it and takes a protected class to the captain")
         return
     plan, why = author_plan(home, task, url, sha, base)
     if plan is None:
@@ -1230,6 +1243,13 @@ def advance(home, task, url, meta, side):
              f"author family unknown in {','.join(stuck)} at {sha[:12]}; no known reader can count toward it, repair the author evidence or give the merge word")
         return
     if not needs:
+        err_msg = str(error.get("message", ""))
+        if err_msg.startswith("guard readiness gate failed:"):
+            reason = f"review pack not built: {err_msg[:200]}"
+            phase(side, sha, "held", reason)
+            emit(home, task, side, sha, f"pack:{err_msg[:120]}", f"held: {reason}",
+                 f"{reason} at {sha[:12]}")
+            return
         reason = "review record leaves nothing to read"
         phase(side, sha, "held", reason)
         emit(home, task, side, sha, "nothing-to-read", f"held: {reason} at {sha[:12]}",
@@ -1267,14 +1287,16 @@ def advance(home, task, url, meta, side):
     side.save()
 
 
-def protected_reasons(url, sha, meta):
+def protected_reasons(url, sha, meta, outcome=None):
     """Why this head is not a routine merge; empty only when every review recorded at sha answers `Protected class: no`.
 
     For a PASS verify carried from an earlier head, the caller passes that reviewed head as sha.
 
-    Every review row recorded for the head counts, whoever wrote it and in whatever order: an answer of yes,
-    a missing or malformed answer, a report that is gone, changed since it was recorded or does not match
-    its row, and a history that cannot be read each hold the merge. A later `no` never clears an earlier answer.
+    When review-records.jsonl has zero rows for sha, a qualifying in-gate no-mistakes outcome with
+    protected_class='no' answers the protected-class question; otherwise every review row recorded
+    for the head still counts, whoever wrote it and in whatever order: an answer of yes, a missing or
+    malformed answer, a report that is gone, changed since it was recorded or does not match its row,
+    and a history that cannot be read each hold the merge. A later `no` never clears an earlier answer.
     """
     classes = sorted({c for c in meta.get("protected", "").split(",") if c in CLASSES})
     reasons = [f"protected class {','.join(classes)}"] if classes else []
@@ -1285,7 +1307,8 @@ def protected_reasons(url, sha, meta):
     except (record.RecordError, OSError, ValueError) as exc:
         return reasons + [f"the review record history cannot be read: {str(exc)[:120]}"]
     rows = [row for row in rows if row["kind"] == "review" and row["head"] == sha]
-    if not rows:
+    nm_protected_clear = isinstance(outcome, dict) and outcome.get("source") == "no-mistakes" and outcome.get("protected_class") == "no"
+    if not rows and not nm_protected_clear:
         reasons.append("no review record for the head answers the protected-class question")
     for row in rows:
         who = f"the {row['verdict']} review by {row['reader_model']}"
@@ -1318,9 +1341,9 @@ def carried_note(carry):
     return f" on the PASS carried from {carry[:12]}" if carry else ""
 
 
-def merge(home, task, url, sha, side, meta, read_sha):
+def merge(home, task, url, sha, side, meta, read_sha, outcome=None):
     head = side.head(sha)
-    reasons = protected_reasons(url, read_sha, meta)
+    reasons = protected_reasons(url, read_sha, meta, outcome)
     if reasons:
         # Not terminal: the evidence is read again every pass, so a readable report or a repaired history is judged anew.
         reason = "; ".join(reasons)

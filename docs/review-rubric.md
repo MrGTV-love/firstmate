@@ -16,6 +16,8 @@ It does not change the selected delivery path, review authority, or merge policy
 - Assess verification evidence collectively and proportionately against the captain's concrete ask and the task Definition Of Done (DoD), not the implementation's explanation; no single test needs to prove the entire outcome.
 - Ask whether stated intent could be violated while all tests pass, or whether compliant behavior could fail these checks:
   - For a finding, name the requirement, a concrete plausible false-pass or false-rejection path, and the evidence needed to distinguish it; do not invent requirements or demand universal coverage.
+  - Flag newly added accept-only or non-falsifying tests whose assertions still pass when the guarded commit, branch, or invariant is broken.
+  - Treat deselected or skipped mandatory test cases, such as `N deselected` in a test runner summary, as zero execution credit rather than a passing verification of those cases.
 - Establish external guarantees through observable outcomes and verification independent of the mechanism under test, including relevant harm prevention and legitimate completion:
   - Internal records and mocks remain valid mechanism evidence, and persisted state may itself be the intended output, but internal agreement alone does not establish an external guarantee.
 - Preserve the semantic acceptance contract, not literal test code:
@@ -59,3 +61,16 @@ A pull request gets one full independent review; after a `FAIL`, each follow-up 
 - Every factual claim in a PR body must be backed by a record: the diff, a test, a check link, or a verification-plan row id.
 - When a record does not prove a claim, report it as a non-blocking `NOTE` naming the overstatement so the author or Main can edit the PR description directly on the forge.
 - PR-body phrasing and missing citations are not part of the commit head; they never produce `FAIL`, never require a new commit, and never trigger a code re-review.
+
+## Standing-merge rubric fields
+
+Every independent review reports four standing-merge rubric fields as explicit `yes` or `no` answers alongside the verdict:
+
+- `loosens_deny_allow_list`: whether the change loosens an existing deny list, allow list, or permission rule (`yes` or `no`).
+  `loosens_deny_allow_list` is recorded as a factual disclosure without blocking routine merge when the change is within the stated intent.
+- `widens_guard`: whether the change lets any automated guard permit more than before (`yes` or `no`).
+  The guard-widening outcome in [Review outcomes](#review-outcomes) above owns when `widens_guard: yes` blocks.
+- `customer_data_billing_spend`: whether the change touches customer data handling, billing, or monetary spend controls (`yes` or `no`).
+  `customer_data_billing_spend` is recorded as a factual disclosure without blocking routine merge when the change is within the stated intent.
+- `protected_class`: whether the change falls into any protected class covering `destructive`, `irreversible`, or `security-sensitive` changes (`yes` or `no`).
+  `protected_class: yes` holds the merge for explicit owner approval before landing even when the technical review passes.

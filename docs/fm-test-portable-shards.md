@@ -2,6 +2,7 @@
 
 `tests/manifest.json` declares test family membership, lane budgets, execution and lint weight hints, proven-isolated status, and non-code path rules.
 `bin/fm_test_scheduler.py` owns dynamic reverse-dependency scanning, longest-processing-time shard packing, coverage validation, and report formatting, while `bin/fm-test-run.sh` owns bounded script execution and `bin/fm-test-isolation-proof.sh` queries the manifest's proven-isolated set through `bin/fm-test-run.sh --list-proven-isolated`.
+`tests/manifests/` (per-family `*.tests` lists and `weight-hints.tsv`), `bin/fm-refresh-test-hints.sh`, `.github/workflows/refresh-test-hints.yml`, and `tests/fm-test-manifests.test.sh` are a second registry that `bin/fm-test-run.sh` does not read: `tests/manifest.json` is the only scheduling input, so a refreshed `weight-hints.tsv` changes no lane until its values are copied into `tests/manifest.json`, and `tests/fm-test-manifests.test.sh` fails against this runner.
 
 ## Verification inputs
 
@@ -139,6 +140,7 @@ The largest individual hint sets a lower bound on the estimated duration of any 
 The CI cap follows the three-tier timeout policy in [Timeouts](#timeouts) below.
 
 [`tests/test_fm_test_scheduler.py`](../tests/test_fm_test_scheduler.py) and `bin/fm-test-run.sh --check-coverage` require every parallel member to have a hint and the lane sums and three-bin makespans to fit within the configured parallel budget.
+`--check-coverage` also refuses a parallel member that has no `weight_ms` hint and lane sums that differ by more than five percent of the larger sum; `test_parallel_hint_contracts_fail_closed` in `tests/test_fm_test_scheduler.py` is the regression.
 Its scheduling regressions also check stored parallel lane order and preserve serial-weight scheduling for other selections.
 These checks do not detect a script outgrowing an existing hint or establish measured job headroom.
 Refresh `parallel_weight_ms` in `tests/manifest.json` with the slowest completed `duration_ms` per script from several green CI runs' `fm-test-timing-portable-parallel-*` artifacts whenever the parallel set gains scripts or a member grows materially.

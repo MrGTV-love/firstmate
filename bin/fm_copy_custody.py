@@ -14649,6 +14649,14 @@ def _detach_and_delete_task_branch(proj: Path, target: Path, recorded_branch: st
             candidates.append(br)
     for br in candidates:
         _git(proj, "branch", "-D", br)
+        # Deleting the last loose ref under the ship-branch prefix makes git remove
+        # the empty folder a confined worker's next commit cannot create.
+        with contextlib.suppress(OSError, subprocess.SubprocessError):
+            subprocess.run(
+                ["bash", "-c", '. "$1/fm-branch-ref-dirs-lib.sh" && fm_restore_branch_ref_dirs "$2" "$3" "$4"',
+                 "_", str(BIN_DIR), str(target), proj.name, br],
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30, check=False,
+            )
     for hk in (
         ".claude/settings.local.json",
         ".opencode/plugins/fm-turn-end.js",

@@ -516,6 +516,14 @@
         "bin/fm-dispatch-project.py"
       ]
     },
+    "tests/fm-branch-ref-dirs.test.sh": {
+      "family": "session-bootstrap",
+      "weight_ms": null,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
     "tests/fm-branch-supervision.test.sh": {
       "family": "standalone",
       "weight_ms": 32770,
@@ -707,6 +715,22 @@
       "family": "pure-contract-unit",
       "weight_ms": 12171,
       "lint_weight_ms": 9639,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-claude-fast-hooks.test.sh": {
+      "family": "unclassified",
+      "weight_ms": null,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-claude-fast-lock.test.sh": {
+      "family": "unclassified",
+      "weight_ms": null,
+      "lint_weight_ms": null,
       "proven_isolated": false,
       "portable_parallel_sublane": null,
       "extra_triggers": []
@@ -1146,7 +1170,11 @@
       "lint_weight_ms": null,
       "proven_isolated": false,
       "portable_parallel_sublane": null,
-      "extra_triggers": []
+      "extra_triggers": [
+        "bin/fm-duration.py",
+        "bin/fm-duration-lib.sh",
+        "bin/fm-duration-existing-limits.tsv"
+      ]
     },
     "tests/fm-dod-lib.test.sh": {
       "family": "pure-contract-unit",
@@ -1227,6 +1255,30 @@
         "bin/fm-dsh-primary.sh",
         "bin/fm-dsh.py",
         "bin/fm-dsh-lib.sh"
+      ]
+    },
+    "tests/fm-duration-max-silent-relay.test.sh": {
+      "family": "unclassified",
+      "weight_ms": null,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm-duration.py",
+        "bin/fm-duration-lib.sh",
+        "bin/fm-duration-existing-limits.tsv"
+      ]
+    },
+    "tests/fm-duration-max-silent.test.sh": {
+      "family": "unclassified",
+      "weight_ms": null,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm-duration.py",
+        "bin/fm-duration-lib.sh",
+        "bin/fm-duration-existing-limits.tsv"
       ]
     },
     "tests/fm-duration.test.sh": {
@@ -2153,6 +2205,17 @@
         "bin/fm-fleet-snapshot.sh"
       ]
     },
+    "tests/fm-open-loops-calibrated.test.sh": {
+      "family": "pr-forge",
+      "weight_ms": 25212,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm-open-loops.sh",
+        "bin/fm_open_loops.py"
+      ]
+    },
     "tests/fm-open-loops-delivery.test.sh": {
       "family": "pr-forge",
       "weight_ms": 213000,
@@ -2267,6 +2330,14 @@
       "family": "unclassified",
       "weight_ms": 5006,
       "lint_weight_ms": 868,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
+    "tests/fm-pack-refs-key.test.sh": {
+      "family": "session-bootstrap",
+      "weight_ms": null,
+      "lint_weight_ms": null,
       "proven_isolated": false,
       "portable_parallel_sublane": null,
       "extra_triggers": []
@@ -2911,6 +2982,14 @@
       "lint_weight_ms": 869,
       "proven_isolated": true,
       "portable_parallel_sublane": 2,
+      "extra_triggers": []
+    },
+    "tests/fm-review-record-calibrated.test.sh": {
+      "family": "pr-forge",
+      "weight_ms": 46338,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
       "extra_triggers": []
     },
     "tests/fm-review-record.test.sh": {
@@ -3816,6 +3895,14 @@
       "portable_parallel_sublane": null,
       "extra_triggers": []
     },
+    "tests/fm-test-manifests.test.sh": {
+      "family": "pure-contract-unit",
+      "weight_ms": null,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
     "tests/fm-test-reap-orphans.test.sh": {
       "family": "unclassified",
       "weight_ms": 21473,
@@ -4129,6 +4216,14 @@
         "bin/fm-open-loops.sh",
         "bin/fm_open_loops.py"
       ]
+    },
+    "tests/fm-watch-pass-cost.test.sh": {
+      "family": "watcher-wake-lock",
+      "weight_ms": null,
+      "lint_weight_ms": 1000,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
     },
     "tests/fm-watch-recovery-loop.test.sh": {
       "family": "watcher-wake-lock",
@@ -4520,6 +4615,44 @@
     "tests/zellij-test-safety.sh": 113
   },
   "path_rules": [
+    {
+      "glob": "tests/manifests/weight-hints.tsv",
+      "action": "tests",
+      "targets": [
+        "fm-test-manifests.test.sh",
+        "fm-ci-workflow.test.sh"
+      ]
+    },
+    {
+      "glob": "tests/manifests/families/*.tests",
+      "action": "tests",
+      "targets": [
+        "fm-test-manifests.test.sh",
+        "fm-ci-workflow.test.sh"
+      ]
+    },
+    {
+      "glob": "tests/manifests/families/*.paths",
+      "action": "tests",
+      "targets": [
+        "fm-test-manifests.test.sh",
+        "fm-ci-workflow.test.sh"
+      ]
+    },
+    {
+      "glob": "bin/fm-refresh-test-hints.sh",
+      "action": "tests",
+      "targets": [
+        "fm-test-manifests.test.sh"
+      ]
+    },
+    {
+      "glob": ".github/workflows/refresh-test-hints.yml",
+      "action": "tests",
+      "targets": [
+        "fm-test-manifests.test.sh"
+      ]
+    },
     {
       "glob": "tests/fm-backend-herdr-eventwait.test.py",
       "action": "families",
