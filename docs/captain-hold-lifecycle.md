@@ -196,7 +196,9 @@ It remains on the appropriate Captain's Call or Charted Next decision surface in
 
 The interrupted close/retention marker's publication and replay safety gates are owned by [`bin/fm-backlog-transition-lib.sh`](../bin/fm-backlog-transition-lib.sh)'s CRASH RECOVERY header.
 
-If a direct answer closes the row before replay, `answer` validates that record and copies any supported retained pull request or report into the row before closing it.
+If a close reaches the row before replay and the ledger entry records no deliverable yet, the close validates that record and takes its artifact as the retained deliverable.
+The closes that do this are `answer` without `--release`, `withdraw` when no worker owns the row, and `reconcile close`.
+The close copies any supported retained pull request or report into the row before closing it.
 A retained Gerrit change URL is instead recorded as a `Gerrit change <url>` note on that close.
 Replay then retires the record.
 
@@ -205,15 +207,15 @@ Replay then retires the record.
 Two retained-delivery gaps remain bounded by tasks-axi 0.2.6.
 They are recorded for separate upstream work rather than representing defects introduced by this branch.
 
-- A retained local-only delivery cannot reach the row.
-  `--note` exists on `tasks-axi done` but not on `tasks-axi update`, while the durable pending-close record carrying that note is retired when retention completes.
+- A retained local-only delivery has no structured artifact field while the row waits in Queued, because `--note` exists on `tasks-axi done` but not on `tasks-axi update`.
+  The ledger entry keeps the note, and the close that resolves the call passes it to `tasks-axi done --note`.
 - A relocated retained report cannot reach the row, because tasks-axi accepts only `data/<id>/report.md`.
   `done` reports `Task report link must be a data/<id>/report.md path`, and `update` reports `--report must be a data/<id>/report.md path`.
 
-When an interrupted retention leaves such a relocated report in the validated pending-close record, `answer`, or cleanup replay converting retention to completion after a release, skips only that known-unsupported row artifact and closes normally.
+When an interrupted retention leaves such a relocated report in the validated pending-close record, the close, or cleanup replay converting retention to completion after a release, skips only that known-unsupported row artifact and closes normally.
 The delivery then remains absent from Recently Landed instead of wedging the captain's answer.
 
-A pending-close record that fails validation outright is a different case, and it still refuses the answer.
+A pending-close record that fails that validation outright is a different case, and it still refuses the close.
 The refusal names the record and the validation reason, so the captain can repair it rather than facing a bare failure.
 
 ### What `--force` does not lift
@@ -642,6 +644,8 @@ Listener retirement uses the shared resolver through the read-only `open-bound` 
 
 On the Beads backend, an attested legacy markdown id that resolves to no task is accepted through the row the markdown-to-beads hold migration produced.
 That row is found by the authoritative evidence first: a row whose notes carry the marker line `migrated from data/backlog.md id <legacy id>`, either alone or followed by ` on <date>` as fm-hold-migration wrote it on 2026-09-04.
+The scan uses the graph path and binary of the home's `[beads]` settings, which [`configuration.md`](configuration.md#exemptions-and-refusal-conditions) owns.
+A scan that cannot run or that fails refuses with exit 2 rather than falling through to the prefix.
 
 Only when no row carries that marker line is the legacy id tried under the configured beads prefix.
 That name-only guess is accepted solely for a single row still held for the captain.
@@ -674,6 +678,10 @@ Each section below names only what those suites and the named neighbor suites as
 - `test_symlink_rejection_and_deliverable_retention_lifecycle` covers the refusal of a ledger file that is a symlink.
 - `test_unreadable_ledger_is_unknown_for_every_predicate` covers a ledger that does not parse: `open`, `frozen`, and `open-bound` (for a bound key and an absent key) all report exit 2.
 - The end-to-end suite covers a user-authored body line surviving `freeze`, `reconcile note`, a repaired `answer`, and new-work preparation, plus colliding user checklist lines equal to the hold reason or metadata surviving hold, re-hold, freeze, and answer.
+- `test_bare_id_freeze_stores_the_entry_under_the_canonical_row_id` covers a `freeze` addressed by a bare id storing its entry under the backlog row's own id.
+- `test_holds_view_buckets_by_the_requested_observation_date` covers the `holds` view choosing the `dated` bucket from the requested observation time.
+- The end-to-end suite covers the fleet snapshot showing a typed reason that looks like a pre-ledger encoded reason verbatim, and showing no hold reason or bucket on a queued row after `answer --release`.
+- The end-to-end suite covers `open` and `query --view holds` exiting 2 when `tasks-axi` is not on `PATH`.
 - `test_corrupt_null_entry_and_overcap_diverged_fail_closed` covers a `null` ledger entry failing `frozen` with exit 2 and `diverged` refusing an over-cap status log while keeping readable lanes.
 - On macOS, the end-to-end suite covers a confined worker's write profile denying writes to `hold-ledger.json` and to task metadata while allowing its own worktree.
 
@@ -683,6 +691,8 @@ Each section below names only what those suites and the named neighbor suites as
 - `test_symlink_rejection_and_deliverable_retention_lifecycle` covers the ledger recording a retained deliverable and new-work preparation moving it to the historical list.
   `test_failed_prepare_new_work_keeps_retained_deliverable` covers a failed backlog body update preserving `retained_deliverable` in the ledger.
   The end-to-end suite covers the matching `Historical deliverable of the finished work:` body line.
+- The end-to-end suite covers `answer` taking the delivery link from a staged pending-close retention record into the ledger entry and the closed row.
+- `test_gerrit_close_evidence_is_a_merged_change_with_its_url` covers a retained Gerrit change mapping to `merged_pr` fleet-ledger evidence with its URL.
 - `test_retention_runs_inside_a_calling_process_custody` and `test_retention_waits_for_an_unrelated_holder` cover the task control lock around retention.
 - `tests/fm-tasks-axi.test.sh` (`test_completion_preserves_retained_captain_calls`) covers every completion spelling leaving a retained captain call open.
 - `tests/fm-backlog-atomicity.test.sh` covers session start leaving a captain-held item where it is (`test_recovery_leaves_a_captain_held_item_alone`), and `hold` refusing a backend error while a relocated backlog stays addressed (`test_captain_hold_preserves_relocated_backlog_on_backend_error`).
@@ -702,6 +712,7 @@ Each section below names only what those suites and the named neighbor suites as
 
 - The end-to-end suite covers non-forced scout teardown refusing at the captain-call completion gate, then passing after `complete --none` and `verify`, plus `complete` and `verify` accepting an answered ledger call after `tasks-axi prune --keep 0` while refusing a reconciled archived call.
 - `test_attest_origin_preserves_pr_footer_and_refuses_self_inventory` covers the refusal of an origin listed as its own inventory entry, the `decisions_reviewed=1` and `decision_keys=` lines, the managed PR poll footer staying last, and `verify` passing afterward.
+- `test_released_call_still_verifies_for_its_origin` covers `verify` passing for an origin whose listed call was answered with `--release`, and refusing a listed task that was never a captain call.
 - `test_verify_reads_a_legacy_inventory_without_writing_the_ledger` covers `verify` on a hold made before the ledger existed creating neither the ledger file nor its lock.
 
 ### Answers, stamps, and deferral
@@ -711,6 +722,9 @@ Each section below names only what those suites and the named neighbor suites as
 - `test_interrupted_answer_is_durable_and_only_its_exact_retry_finishes_it` covers a failed backlog close leaving the resolution in the ledger and the row held, the refusal of a different decision, and the exact retry closing the call with one resolution.
 - `test_pending_resolution_preserves_freeze_on_failure_for_all_close_paths` covers answer, withdraw, and reconcile close keeping `frozen` active across a failed backlog transition until retry succeeds.
 - `test_interrupted_retries_enforce_matching_inputs_for_unstamped_and_withdraw` covers unstamped answer/reconcile mismatch refusal and withdraw evidence/ruling retry mismatch refusal.
+- `test_keyed_replay_never_resolves_a_hold_opened_after_the_answer_was_read` covers a keyed release replay being skipped when the task is held again between the read and the locked resolution, with the new hold left open.
+- `test_decision_file_words_keep_their_line_endings` covers a decision file with CRLF line endings keeping them in the recorded text and digest, less the final line feed.
+- The end-to-end suite covers `answer` being accepted when `FM_SUPERVISION_ACTOR=branch` is set.
 - `test_rehold_preserves_active_stamp_and_resets_after_release` covers a re-hold keeping the hold-set stamp, and a hold after a release refusing a forced timestamp equal to the resolved one.
 - `test_answers_batch_reconcile_refusal_and_wedged_backend` covers a wedged backlog backend surfacing as its own error on `open`.
 - `tests/fm-slack-intake-unchanged.test.sh` covers the real `answers` command refusing a `reconcile` value, with and without a bound source, and skipping an unheld task and an unknown key.
@@ -718,6 +732,7 @@ Each section below names only what those suites and the named neighbor suites as
 ### Legacy paths
 
 - `test_legacy_hydrator_markdown_archive_and_beads` covers the hydrator reading an archived markdown row with an encoded reason and a recorded captain answer.
+- `test_legacy_hydration_keeps_deliverable_delay_and_reconcile_note` covers the hydrator keeping a body-recorded delay record, reconcile note, and current deliverable line, and not reading a historical deliverable line as current.
 - `test_legacy_reason_filter_decodes_toon_markdown_and_json` covers the `legacy-reasons` filter in all three formats, including an undecodable value passing through unchanged.
 - The end-to-end suite covers `bin/fm-tasks-axi.sh show` and the fleet snapshot decoding an encoded reason on a row made before the ledger existed.
 
@@ -725,6 +740,7 @@ Each section below names only what those suites and the named neighbor suites as
 
 - `test_secondmate_owner_enforcement_and_parent_channel` covers a secondmate home refusing a hold with no owner, and a hold filed with `--owner captain` publishing its `needs-decision` key to the parent's status log.
 - `test_main_home_hold_without_owner_records_captain` covers a main-home hold with no `--owner` recording the captain, in the entry and in the `holds` view.
+- `test_reopened_legacy_ruling_cannot_authorize_a_withdrawal` covers `withdraw` refusing a pre-ledger ruling whose row was reopened unheld, and accepting it once the row is Done and captain-kind.
 - `test_withdraw_ruling_four_guard_sites_and_outcomes` covers `withdraw` refusing an open task as ruling, a ruling recorded before the hold, a ruling that names only a task id of which the withdrawn id is an extension, and a hold with no stamp, and a valid withdrawal closing a question-shaped row.
 
 ### Reconcile coverage
@@ -733,6 +749,7 @@ Each section below names only what those suites and the named neighbor suites as
 - `test_reconcile_close_note_and_close_key` covers a bound source recording one request, a note leaving the call held, a `moot` verified close recording `reconciled`, and `close-key` refusing a reserved key, saving evidence for a status-owned key, and reporting an exact retry as a replay.
 - `test_binding_flock_contention_and_unreadable_dir_refusal` covers `bind`, an `unbind` that waits while a lock is held on the binding folder, and the refusal when the binding folder is not a directory.
 - The end-to-end suite covers `reconcile-requests` through a bound source followed by `reconcile note` through the real commands.
+  It also covers a note that contains a Unicode line separator staying one request record.
 
 ### Board suite
 
