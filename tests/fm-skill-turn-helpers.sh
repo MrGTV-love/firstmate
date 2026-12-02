@@ -80,11 +80,6 @@ def detect_wire_leak(req, catalog_skills, delivered_bodies=None, delivered_names
             desc_entries.append((s["name"].lower(), d, d[:24]))
 
     all_names = [s["name"].lower() for s in catalog_skills if len(s.get("name", "")) >= 2]
-    determiners = {
-        "this", "that", "these", "those", "the", "a", "an",
-        "my", "your", "our", "their", "its", "his", "her",
-        "each", "every", "another", "does", "do", "did",
-    }
 
     def scan(text, is_messages=False):
         low = text.lower().replace("\r\n", "\n").replace("\r", "\n")
@@ -110,10 +105,11 @@ def detect_wire_leak(req, catalog_skills, delivered_bodies=None, delivered_names
 
         sentinels = [s for s in ["the following skills are available", "<skills>", "<available_skills>", "available skills:"] if s in low]
 
-        # At each start idx, keep only the skill(s) achieving the best (is_complete_match, match_len)
-        # so a full description match (e.g. grill-me 51/51) beats an accidental longer partial prefix
-        # (grill-with-docs 65/106), a longer full description (106/106) beats a shorter full prefix
-        # (51/51), and repeating one skill's full description twice never counts as two distinct skills.
+        # At each start idx, keep the skill(s) achieving the best (is_complete_match, match_len)
+        # AND record whether any selected skill also matched >=24 chars at that start (sel_overlap),
+        # so a full description match (e.g. grill-me 51/51) beats an accidental partial prefix,
+        # repeating one skill's full description never counts as two skills, and a selected skill's
+        # own description prefix alongside selected short-pair references is never misattributed.
         desc_by_start = {}
         for name, full_d, snip in desc_entries:
             pos = 0
@@ -128,26 +124,41 @@ def detect_wire_leak(req, catalog_skills, delivered_bodies=None, delivered_names
                 rank = (1 if mlen == len(full_d) else 0, mlen)
                 orig_start = to_orig[idx]
                 orig_end = to_orig[idx + mlen - 1] + 1
+                is_sel = name in selected_set
                 prev = desc_by_start.get(orig_start)
-                if prev is None or rank > prev[0]:
-                    desc_by_start[orig_start] = [rank, orig_end, {name}]
-                elif rank == prev[0]:
-                    prev[1] = max(prev[1], orig_end)
-                    prev[2].add(name)
+                if prev is None:
+                    desc_by_start[orig_start] = [rank, orig_end, {name}, is_sel]
+                else:
+                    if is_sel:
+                        prev[3] = True
+                    if rank > prev[0]:
+                        prev[0] = rank
+                        prev[1] = orig_end
+                        prev[2] = {name}
+                    elif rank == prev[0]:
+                        prev[1] = max(prev[1], orig_end)
+                        prev[2].add(name)
                 pos = idx + len(snip)
 
-        spans = [(start, end, "desc", names) for start, (_rank, end, names) in desc_by_start.items()]
+        # Span tuple: (start, end, kind, names_set, sel_overlap)
+        spans = [(start, end, "desc", names, sel_ov) for start, (_rank, end, names, sel_ov) in desc_by_start.items()]
 
-        # Match paired skill listings across inline prose, delimiters, multiline Markdown entries,
-        # and JSON objects using bounded linear-time wrappers. Bare names directly after English
-        # determiners/auxiliaries (e.g. 'improve this PR: add...') are skipped to avoid prose false
-        # positives. On messages, a selected short-pair reference (SP) is legitimate alongside other
-        # selected references or a single description phrase, and triggers only with an unselected
-        # short-pair listing (UP).
+        # Match paired skill listings at true list, delimiter, conjunction, multiline Markdown,
+        # and JSON boundaries (never word-internal hyphens like 'context-audit' and never arbitrary
+        # mid-sentence prose words like 'deep-review audit' or 'this PR:') using bounded linear-time
+        # wrappers. On messages, a selected short-pair reference (SP) is legitimate alongside other
+        # selected references (SP) or a description overlapping a selected skill (D_sel), and flags
+        # when paired with any unselected listing or unselected description.
         dash_chars = "\u2014\u2013"
-        word = r"(?:[a-z]{2,}|[a-z][ \t]+[a-z]{2,})"
+        word = r"[\"'`(\[*_]{0,3}[ \t]*(?:[a-z]{2,}|[a-z][ \t]+[a-z]{2,})"
         next_ws = r"[ \t]*(?:\n[ \t]*(?:[-*•][ \t]+)?)?"
-        boundary = r"(?:^|[\n;•,:\s*|(\[-])"
+        boundary = (
+            r"(?:"
+            r"(?:^|[\n;•,|:(\[])[ \t]*(?:(?:[-*•+]|\d+[.)]|#{1,4})[ \t]*)?"
+            r"|\b(?:and|or|use|with)\b[ \t]+"
+            r"|\b\d+[.)][ \t]*"
+            r")"
+        )
         for nm in all_names:
             if nm not in low:
                 continue
@@ -156,7 +167,7 @@ def detect_wire_leak(req, catalog_skills, delivered_bodies=None, delivered_names
             wrapped_name = rf"(?:{wrapped_only}|{esc})"
             delim_after = rf"(?:[ \t]*(?:->|[:{dash_chars}=|]){next_ws}{word}|[ \t]*-(?:[ \t]+(?:\n[ \t]*)?|[ \t]*\n[ \t]*){word}|[ \t]*[\(\[][ \t]*[a-z][^)\]\n]{{2,}}[\)\]])"
             emph_colon = rf"(?:\*{{1,3}}{esc}:[ \t]*\*{{1,3}}|_{{1,3}}{esc}:[ \t]*_{{1,3}}){next_ws}{word}"
-            multiline_item = rf"((?:^|\n|:)[ \t]*(?:[-*•+]|\d+[.)]|#{{1,4}})[ \t]+){wrapped_name}[ \t]*\n[ \t]*(?:[-*•][ \t]+)?{word}"
+            multiline_item = rf"((?:^|\n|:)[ \t]*(?:[-*•+]|\d+[.)]|#{{1,4}})[ \t]*){wrapped_name}[ \t]*\n[ \t]*(?:[-*•][ \t]+)?{word}"
             multiline_emph = rf"((?:^|\n|:)[ \t]*){wrapped_only}[ \t]*\n[ \t]*(?:[-*•][ \t]+)?{word}"
             pair_re = re.compile(
                 rf"({boundary})(?:{wrapped_name}{delim_after}|{emph_colon})"
@@ -169,28 +180,32 @@ def detect_wire_leak(req, catalog_skills, delivered_bodies=None, delivered_names
             for m in pair_re.finditer(low):
                 if m.group(1) is not None:
                     ms = m.end(1)
-                    if low[ms:ms + len(nm)] == nm:
-                        prefix = low[max(0, ms - 32):ms]
-                        if prefix and prefix[-1] in " \t":
-                            pm = re.search(r"([a-z]+)[ \t]+$", prefix)
-                            if pm and pm.group(1) in determiners:
-                                continue
                 elif m.group(2) is not None:
                     ms = m.end(2)
                 elif m.group(3) is not None:
                     ms = m.end(3)
                 else:
                     ms = m.start()
-                spans.append((ms, m.end(), "pair", {nm}))
+                if (m.group(1) is not None or m.group(2) is not None) and low[ms:ms + len(nm)] == nm and ms > 0:
+                    prev_ch = low[ms - 1]
+                    if prev_ch.isalnum() or prev_ch == "_" or (prev_ch == "-" and ms >= 2 and (low[ms - 2].isalnum() or low[ms - 2] == "_")):
+                        continue
+                spans.append((ms, m.end(), "pair", {nm}, nm in selected_set))
 
         def is_sp(span):
-            return is_messages and span[2] == "pair" and span[3] <= selected_set
+            return is_messages and span[2] == "pair" and span[4]
+
+        def is_dsel(span):
+            return is_messages and span[2] == "desc" and span[4]
+
+        def is_unsel(span):
+            return not span[4]
 
         def pair_admits_leak(a, b):
             if len(a[3] | b[3]) < 2:
                 return None
             a_sp, b_sp = is_sp(a), is_sp(b)
-            if (a_sp and (b_sp or b[2] == "desc")) or (b_sp and (a_sp or a[2] == "desc")):
+            if (a_sp and (b_sp or is_dsel(b))) or (b_sp and (a_sp or is_dsel(a))):
                 return None
             for x in sorted(a[3]):
                 for y in sorted(b[3]):
@@ -199,12 +214,12 @@ def detect_wire_leak(req, catalog_skills, delivered_bodies=None, delivered_names
             return None
 
         # Exact O(K log K) sweep-line with 5 representative earliest-ending spans:
-        #   min_any, min_other       (across all ended spans; handles UP and non-message surfaces)
-        #   min_ns,  min_ns_other    (across non-SP ended spans; handles D on messages)
-        #   min_up                   (earliest ended UP span; handles SP on messages)
+        #   min_any, min_other       (across all ended spans; handles UP, D_unsel, non-message surfaces)
+        #   min_ns,  min_ns_other    (across non-SP ended spans; handles D_sel on messages)
+        #   min_unsel                (earliest ended unselected span; handles SP on messages)
         by_start = sorted(spans, key=lambda t: t[0])
         by_end = sorted(spans, key=lambda t: t[1])
-        min_any = min_other = min_ns = min_ns_other = min_up = None
+        min_any = min_other = min_ns = min_ns_other = min_unsel = None
         found_pair = None
         found_names = None
         ei = 0
@@ -220,10 +235,10 @@ def detect_wire_leak(req, catalog_skills, delivered_bodies=None, delivered_names
                         min_ns = e_span
                     elif min_ns_other is None and len(min_ns[3]) == 1 and e_span[3] != min_ns[3]:
                         min_ns_other = e_span
-                    if e_span[2] == "pair" and min_up is None:
-                        min_up = e_span
+                    if is_unsel(e_span) and min_unsel is None:
+                        min_unsel = e_span
                 ei += 1
-            for prev in (min_any, min_other, min_ns, min_ns_other, min_up):
+            for prev in (min_any, min_other, min_ns, min_ns_other, min_unsel):
                 if prev is not None:
                     chosen = pair_admits_leak(prev, cur)
                     if chosen is not None:
@@ -408,19 +423,43 @@ mut_y = {"system": [], "tools": [], "messages": [{"role": "user", "content": "1.
 assert detect_wire_leak(mut_y, cat)["pass"] is False, "mutant Y (numbered bold-colon listing) escaped"
 mut_z = {"system": [], "tools": [], "messages": [{"role": "user", "content": '{\n  "name": "tdd",\n  "description": "write tests first"\n}\n{\n  "name": "pr",\n  "description": "write body"\n}'}]}
 assert detect_wire_leak(mut_z, cat)["pass"] is False, "mutant Z (pretty-printed JSON listing) escaped"
-# Inline conjunction listings and next-line Markdown entries must fail on every surface
+# Inline conjunction, compact numbered, and next-line Markdown entries must fail on every surface
 for _txt in (
     "Skills: tdd - test first and pr - write body",
+    "1.tdd: test first\n2.pr: write body",
+    "1.pr: write body\n2.tdd: test first",
     "- **tdd**:\n  Test-driven workflow\n- **pr**:\n  Write PR body",
     "- **tdd**\n  Test-driven workflow\n- **pr**\n  Write PR body",
 ):
     assert detect_wire_leak({"system": [], "tools": [], "messages": [{"role": "user", "content": _txt}]}, cat)["pass"] is False, f"inline/multiline leak escaped messages: {_txt}"
     assert detect_wire_leak({"system": [{"type": "text", "text": _txt}], "tools": [], "messages": []}, cat)["pass"] is False, f"inline/multiline leak escaped system: {_txt}"
     assert detect_wire_leak({"system": [], "tools": [{"name": "Run", "description": _txt}], "messages": []}, cat)["pass"] is False, f"inline/multiline leak escaped tools: {_txt}"
+# Selected skill plus quoted or unnamed unselected description must fail in both orders
+pr_short_cat = cat + [{"name": "pr", "description": "Use when writing a PR body."}]
+for _txt in (
+    '- tdd: test first\n- pr: "Use when writing a PR body."',
+    '- pr: "Use when writing a PR body."\n- tdd: test first',
+    "- tdd: test first\n- Use when writing a PR body.",
+):
+    assert detect_wire_leak({"system": [], "tools": [], "messages": [{"role": "user", "content": _txt}]}, pr_short_cat, ["# tdd body"], ["tdd"])["pass"] is False, f"selected + quoted/unselected leak escaped: {_txt}"
 # Clean selected-only conversation followed by a single overlapping prose phrase must pass
 gwd_tdd_cat = gwd_full_cat + [{"name": "tdd", "description": "Test-driven development. Use when writing code test-first."}]
 clean_sel_prose = {"system": [], "tools": [], "messages": [{"role": "user", "content": "Selected: grill-with-docs (loaded); tdd (loaded)\nLet us conduct a relentless interview to sharpen a plan or design."}]}
 assert detect_wire_leak(clean_sel_prose, gwd_tdd_cat, [gwd_body, "# tdd body"], ["grill-with-docs", "tdd"])["pass"] is True, "clean selected-only conversation with prose falsely rejected"
+# Single tool matching its own skill name and hyphenated selected-only pairs must not false-positive on suffix skill names
+audit_cat = [
+    {"name": "audit", "description": "Run technical quality checks across accessibility, performance, and anti-patterns."},
+    {"name": "source-command-guard", "description": "Enable deep-review audit (simplicity-auditor) for this session"},
+    {"name": "context-audit", "description": "Audit your Claude Code setup for token waste and context bloat."},
+    {"name": "methodology-audit", "description": "Audit analytical methodology and agentic build process for rigor gaps."},
+]
+clean_scg = {"system": [], "tools": [{"name": "source-command-guard", "description": "Enable deep-review audit (simplicity-auditor) for this session"}], "messages": []}
+assert detect_wire_leak(clean_scg, audit_cat)["pass"] is True, "source-command-guard single tool falsely flagged for audit"
+for _txt in (
+    "Selected: context-audit (loaded); methodology-audit (loaded)",
+    "Selected: methodology-audit (loaded); context-audit (loaded)",
+):
+    assert detect_wire_leak({"system": [], "tools": [], "messages": [{"role": "user", "content": _txt}]}, audit_cat, ["# ca", "# ma"], ["context-audit", "methodology-audit"])["pass"] is True, f"hyphenated selected-only pair falsely rejected: {_txt}"
 
 print("LEAK_DETECTOR_ALL_MUTANTS_OK")
 PY
