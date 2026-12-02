@@ -1422,7 +1422,7 @@
     },
     "tests/fm-guard-audit-closure.test.sh": {
       "family": "unclassified",
-      "weight_ms": 3000,
+      "weight_ms": 74693,
       "lint_weight_ms": null,
       "proven_isolated": false,
       "portable_parallel_sublane": null,
@@ -3909,6 +3909,17 @@
       "portable_parallel_sublane": null,
       "extra_triggers": []
     },
+    "tests/fm-test-manifests.test.sh": {
+      "family": "pure-contract-unit",
+      "weight_ms": 8000,
+      "lint_weight_ms": 1500,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm-refresh-test-hints.sh",
+        ".github/workflows/refresh-test-hints.yml"
+      ]
+    },
     "tests/fm-test-reap-orphans.test.sh": {
       "family": "unclassified",
       "weight_ms": 21473,
@@ -4504,6 +4515,7 @@
     "bin/fm-quota-axi-lib.sh": 167,
     "bin/fm-quota-choose.sh": 3773,
     "bin/fm-reboot-recover.sh": 1920,
+    "bin/fm-refresh-test-hints.sh": 1000,
     "bin/fm-remote-delta-read.sh": 315,
     "bin/fm-remote-doctor.sh": 4025,
     "bin/fm-remote-entrypoint.sh": 2019,
@@ -6277,6 +6289,13 @@
       "glob": ".gitignore",
       "action": "ignore",
       "targets": []
+    },
+    {
+      "glob": "bin/fm-refresh-test-hints.sh",
+      "action": "tests",
+      "targets": [
+        "fm-test-manifests.test.sh"
+      ]
     }
   ]
 }

@@ -206,7 +206,14 @@
       "instrumented": true,
       "status": "active",
       "layer_note": "Only the existing --claude primary path participates. Fenced/quoted examples, missing text and hook continuations are UNCHECKED, not approval; the base's silent input/host/scope exits stay silent. The live-watcher fixture is locally omitted under confinement and is owed to the unconfined pipeline/CI.",
-      "remedy_verified": "fixture"
+      "remedy_verified": "fixture",
+      "sites": [
+        {
+          "file": "bin/fm-turnend-guard.sh",
+          "match": "exit 2",
+          "within": "if printf '%s' \"$ASK_RESULT\" | jq -e '.line != null'"
+        }
+      ]
     },
     {
       "id": "backlog-transition",
@@ -5867,7 +5874,13 @@
       "precheck_gap": "",
       "exemptions": [],
       "instrumented": true,
-      "status": "active"
+      "status": "active",
+      "sites": [
+        {
+          "file": "bin/fm-worker-env.py",
+          "match": "worker startup confinement refused:"
+        }
+      ]
     },
     {
       "id": "spawn-write-confinement",
@@ -5894,7 +5907,61 @@
       "precheck_gap": "",
       "exemptions": [],
       "instrumented": true,
-      "status": "active"
+      "status": "active",
+      "sites": [
+        {
+          "file": "bin/fm-raw-launch.py",
+          "match": "refuse(\"--session-id in the raw claude command; the confinement profile grants only the session id Firstmate injects\")"
+        },
+        {
+          "file": "bin/fm-raw-launch.py",
+          "match": "refuse(\"shell expansion in a claude argument, which can produce options such as --resume that this check cannot see\")"
+        },
+        {
+          "file": "bin/fm-raw-launch.py",
+          "match": "refuse(f\"{moved} before claude, which starts Claude outside the worktree its write profile grants; start Claude from the worktree root\")"
+        },
+        {
+          "file": "bin/fm-spawn.sh",
+          "match": "CLAUDE_SESSION_ID=$(uuidgen | tr 'A-F' 'a-f') || { confinement_refuse false \"cannot mint the Claude session id\"; exit 1; }"
+        },
+        {
+          "file": "bin/fm-spawn.sh",
+          "match": "[ -n \"$confinement_claude_dirs\" ] || { confinement_refuse false \"cannot read the Claude config root $confinement_claude_root\"; exit 1; }"
+        },
+        {
+          "file": "bin/fm-spawn.sh",
+          "match": "[ -x /usr/bin/sandbox-exec ] || { confinement_refuse false \"sandbox-exec is required for macOS workers\"; exit 1; }"
+        },
+        {
+          "file": "bin/fm-spawn.sh",
+          "match": "confinement_os=$(uname -s) || { confinement_refuse false \"cannot identify worker OS\"; exit 1; }"
+        },
+        {
+          "file": "bin/fm-spawn.sh",
+          "match": "confinement_refuse false \"cannot list the local Firstmate homes to protect: $FM_LOCAL_FIRSTMATE_ERROR\""
+        },
+        {
+          "file": "bin/fm-spawn.sh",
+          "match": "confinement_refuse false \"this raw $HARNESS launch command sets $confinement_raw_var to a value that needs shell expansion or is not one leading assignment, so its write profile cannot follow it; pass the resolved absolute path as a leading literal $confinement_raw_var= assignment instead\""
+        },
+        {
+          "file": "bin/fm-spawn.sh",
+          "match": "confinement_refuse false \"this raw omp launch command selects its own omp config directory, so its write profile cannot be derived; launch with --harness omp and set PI_CONFIG_DIR in the environment instead\""
+        },
+        {
+          "file": "bin/fm-spawn.sh",
+          "match": "confinement_refuse false \"this raw omp launch command selects its own omp profile, so its write profile cannot follow it; launch the profile through --harness omp with OMP_PROFILE set in the environment instead\""
+        },
+        {
+          "file": "bin/fm-spawn.sh",
+          "match": "|| { confinement_refuse false \"cannot create $confinement_claude_root/$confinement_dir for this Claude session\"; exit 1; }"
+        },
+        {
+          "file": "bin/fm-spawn.sh",
+          "match": "confinement_refuse false \"cannot derive the protected-asset write profile\""
+        }
+      ]
     },
     {
       "decision": "deny",
@@ -5919,7 +5986,22 @@
       "tier": "B",
       "harm": "irreversible",
       "layer_note": "Stop and turn-end hosts; the shared predicate lives in bin/fm-supervision-liveness-lib.sh",
-      "remedy_verified": "fixture"
+      "remedy_verified": "fixture",
+      "sites": [
+        {
+          "file": "bin/fm-turnend-guard.sh",
+          "match": "block_stop"
+        },
+        {
+          "file": "bin/fm-turnend-guard.sh",
+          "match": "exit 2",
+          "within": "block_stop"
+        },
+        {
+          "file": "bin/fm-turnend-guard.sh",
+          "match": "[ \"$COUNT\" -gt \"$BLOCK_BUDGET\" ] || block_stop"
+        }
+      ]
     },
     {
       "decision": "deny",
@@ -6041,7 +6123,7 @@
       "sites": [
         {
           "file": "bin/fm-guard.sh",
-          "match": "tangle_branch=$(fm_primary_tangle_branch"
+          "match": "WORKTREE TANGLE - PRIMARY CHECKOUT IS ON A FEATURE BRANCH"
         }
       ]
     },
@@ -6067,7 +6149,13 @@
       "test": "tests/fm-spawn-acquisition-cleanup.test.sh",
       "tier": "C",
       "harm": "irreversible",
-      "remedy_verified": "fixture"
+      "remedy_verified": "fixture",
+      "sites": [
+        {
+          "file": "bin/fm-spawn.sh",
+          "match": "echo \"error: $source did not yield an isolated worktree (resolved '$WT'; worktree root '${FM_TASK_COPY_TOP:-none}'; spawning project '$PROJ_ABS'); refusing to launch to avoid tangling the primary checkout. Inspect target $inspect_target\" >&2"
+        }
+      ]
     },
     {
       "decision": "deny",
@@ -6239,6 +6327,12 @@
       "remedy_verified": "fixture",
       "emitters": [
         "bin/fm-spawn.sh"
+      ],
+      "sites": [
+        {
+          "file": "bin/fm-dod-lib.sh",
+          "match": "verification plan refuses %s\\n"
+        }
       ]
     },
     {
@@ -6263,7 +6357,41 @@
       "test": "tests/fm-gate-refuse.test.sh",
       "tier": "C",
       "harm": "irreversible",
-      "remedy_verified": "fixture"
+      "remedy_verified": "fixture",
+      "sites": [
+        {
+          "file": "bin/fm-gate-refuse-lib.sh",
+          "match": "refusing fleet lifecycle from inside a no-mistakes gate worktree"
+        },
+        {
+          "file": "bin/fm-control.sh",
+          "match": "fm_refuse_if_gate_agent"
+        },
+        {
+          "file": "bin/fm-reboot-recover.sh",
+          "match": "fm_refuse_if_gate_agent"
+        },
+        {
+          "file": "bin/fm-send.sh",
+          "match": "fm_refuse_if_gate_agent"
+        },
+        {
+          "file": "bin/fm-spawn.sh",
+          "match": "fm_refuse_if_gate_agent"
+        },
+        {
+          "file": "bin/fm-teardown.sh",
+          "match": "fm_refuse_if_gate_agent"
+        },
+        {
+          "file": "bin/fm-teardown-nested-lib.sh",
+          "match": "fm_refuse_if_gate_agent"
+        },
+        {
+          "file": "bin/fm-watch-arm.sh",
+          "match": "echo \"watcher: FAILED - refusing to arm from a disposable validation checkout: $SCRIPT_DIR\""
+        }
+      ]
     },
     {
       "decision": "deny",
@@ -6287,7 +6415,21 @@
       "test": "tests/fm-self-repo-role.test.sh",
       "tier": "C",
       "harm": "irreversible",
-      "remedy_verified": "fixture"
+      "remedy_verified": "fixture",
+      "sites": [
+        {
+          "file": "bin/fm-promote.sh",
+          "match": "echo \"error: promotion refused for $ID: $FM_ROLE_PUB_DENIAL\" >&2"
+        },
+        {
+          "file": "bin/fm-role.sh",
+          "match": "printf 'refused: %s\\n' \"$FM_ROLE_PUB_DENIAL\""
+        },
+        {
+          "file": "bin/fm-spawn.sh",
+          "match": "echo \"error: spawn refused for $ID: $FM_ROLE_PUB_DENIAL\" >&2"
+        }
+      ]
     },
     {
       "decision": "deny",
@@ -6359,7 +6501,21 @@
       "test": "tests/fm-pr-merge-checks.test.sh",
       "tier": "C",
       "harm": "reversible",
-      "remedy_verified": "fixture"
+      "remedy_verified": "fixture",
+      "sites": [
+        {
+          "file": "bin/fm-pr-merge.sh",
+          "match": "could not be re-read immediately before the merge"
+        },
+        {
+          "file": "bin/fm-pr-merge.sh",
+          "match": "that head %s was verified to contain"
+        },
+        {
+          "file": "bin/fm-pr-merge.sh",
+          "match": "is not proven to be tested tree"
+        }
+      ]
     },
     {
       "decision": "deny",
@@ -6383,7 +6539,13 @@
       "test": "tests/fm-pr-merge-checks.test.sh",
       "tier": "C",
       "harm": "reversible",
-      "remedy_verified": "fixture"
+      "remedy_verified": "fixture",
+      "sites": [
+        {
+          "file": "bin/fm-pr-merge.sh",
+          "match": "where GitHub merges at once"
+        }
+      ]
     },
     {
       "decision": "deny",
@@ -6407,7 +6569,25 @@
       "test": "tests/fm-pr-merge-checks.test.sh",
       "tier": "C",
       "harm": "irreversible",
-      "remedy_verified": "fixture"
+      "remedy_verified": "fixture",
+      "sites": [
+        {
+          "file": "bin/fm-pr-merge.sh",
+          "match": "echo \"error: GitHub merge refused while away because the base branch's merge-queue state does not prove an immediate merge; nothing was handed to the forge\" >&2"
+        },
+        {
+          "file": "bin/fm-pr-merge.sh",
+          "match": "echo \"error: PR merge refused - the away-posture record could not be locked for the merge; nothing was merged\" >&2"
+        },
+        {
+          "file": "bin/fm-pr-merge.sh",
+          "match": "echo \"error: PR merge refused - the away-posture record could not be read; nothing was merged\" >&2"
+        },
+        {
+          "file": "bin/fm-pr-merge.sh",
+          "match": "refuse_github_queue_while_away || exit 2"
+        }
+      ]
     },
     {
       "decision": "deny",
@@ -6431,7 +6611,17 @@
       "test": "tests/fm-pr-merge-checks.test.sh",
       "tier": "C",
       "harm": "reversible",
-      "remedy_verified": "fixture"
+      "remedy_verified": "fixture",
+      "sites": [
+        {
+          "file": "bin/fm-merge-local.sh",
+          "match": "echo \"error: could not determine whether task $ID is still held for the captain; refusing to merge\" >&2"
+        },
+        {
+          "file": "bin/fm-pr-merge.sh",
+          "match": "printf 'error: could not determine whether task %s is still held for the captain; refusing to merge, and nothing was merged\\n' \\"
+        }
+      ]
     },
     {
       "decision": "deny",
@@ -6455,7 +6645,17 @@
       "test": "tests/fm-pr-merge.test.sh",
       "tier": "C",
       "harm": "reversible",
-      "remedy_verified": "fixture"
+      "remedy_verified": "fixture",
+      "sites": [
+        {
+          "file": "bin/fm-pr-merge.sh",
+          "match": "refusing a firstmate landing outside its Main home"
+        },
+        {
+          "file": "bin/fm-pr-merge.sh",
+          "match": "lineage cannot be determined"
+        }
+      ]
     },
     {
       "decision": "deny",
@@ -6479,7 +6679,13 @@
       "test": "tests/fm-send-strict.test.sh",
       "tier": "C",
       "harm": "reversible",
-      "remedy_verified": "fixture"
+      "remedy_verified": "fixture",
+      "sites": [
+        {
+          "file": "bin/fm-send.sh",
+          "match": "FM_HOME is not set; fm-send refuses"
+        }
+      ]
     },
     {
       "decision": "deny",
@@ -6509,7 +6715,77 @@
       "test": "tests/fm-teardown.test.sh",
       "tier": "C",
       "harm": "irreversible",
-      "remedy_verified": "fixture"
+      "remedy_verified": "fixture",
+      "sites": [
+        {
+          "file": "bin/fm-teardown-nested-lib.sh",
+          "match": "teardown_bundle_refuse "
+        },
+        {
+          "file": "bin/fm-teardown.sh",
+          "match": "holds bundle-preserved commits that only its data/ keeps"
+        },
+        {
+          "file": "bin/fm-teardown.sh",
+          "match": "during cleanup admitted by recorded bundle $bundle"
+        },
+        {
+          "file": "bin/fm-teardown.sh",
+          "match": "echo \"REFUSED: $dir changed to HEAD $head after its landing proof; retain the lease and task record and retry for a fresh proof\" >&2"
+        },
+        {
+          "file": "bin/fm-teardown.sh",
+          "match": "echo \"REFUSED: cannot inspect worktree $WT for commits not on a remote.\" >&2"
+        },
+        {
+          "file": "bin/fm-teardown.sh",
+          "match": "echo \"REFUSED: cannot inspect worktree $WT for uncommitted changes.\" >&2"
+        },
+        {
+          "file": "bin/fm-teardown.sh",
+          "match": "echo \"REFUSED: returning pool slot $TEARDOWN_RETURN_SLOT would sweep away task $ID's $what $copy, which $FM_TASK_COPY_REASON; $TEARDOWN_PROOF_OUTCOME.\" >&2"
+        },
+        {
+          "file": "bin/fm-teardown.sh",
+          "match": "echo \"REFUSED: returning pool slot $TEARDOWN_RETURN_SLOT would sweep away task $ID's $what $copy, whose HEAD $FM_TASK_COPY_HEAD is neither landed nor held by a refs/fm/anchor/$ID-<sha> preservation anchor; $TEARDOWN_PROOF_OUTCOME.\" >&2"
+        },
+        {
+          "file": "bin/fm-teardown.sh",
+          "match": "echo \"REFUSED: task $ID has no recorded Git worktree; completion requires a recorded GitHub PR confirmed merged by the forge.\" >&2"
+        },
+        {
+          "file": "bin/fm-teardown.sh",
+          "match": "echo \"REFUSED: task $ID shares pool slot $TEARDOWN_SHARED_SLOT, but its recorded PR is not confirmed merged and its own branch $branch is not proved landed; its record and slot claim stay in place.\" >&2"
+        },
+        {
+          "file": "bin/fm-teardown.sh",
+          "match": "echo \"REFUSED: task $ID's nested copy $WT is already removed and its branch is not landed; a pushed branch alone is not completion.\" >&2"
+        },
+        {
+          "file": "bin/fm-teardown.sh",
+          "match": "echo \"REFUSED: task $ID's recorded copy $WT was reassigned to task $TEARDOWN_SLOT_REASSIGNED_TO, but its recorded PR is not confirmed merged and its own branch $branch is not proved landed; its records stay in place.\" >&2"
+        },
+        {
+          "file": "bin/fm-teardown.sh",
+          "match": "echo \"REFUSED: the ship deliverable is not landed; a pushed branch alone is not completion.\" >&2"
+        },
+        {
+          "file": "bin/fm-teardown.sh",
+          "match": "echo \"REFUSED: worktree $WT has uncommitted changes.\" >&2"
+        },
+        {
+          "file": "bin/fm-teardown.sh",
+          "match": "teardown_refuse_removed_nested_copy"
+        },
+        {
+          "file": "bin/fm-slot-manifest-retire.py",
+          "match": "next_step: verify Firstmate landing record"
+        },
+        {
+          "file": "bin/fm-slot-manifest-retire.py",
+          "match": "landing=MERGED retire=REFUSED"
+        }
+      ]
     },
     {
       "decision": "deny",
@@ -6564,7 +6840,25 @@
       "test": "tests/fm-api-key-guard-lib.test.sh",
       "tier": "C",
       "harm": "irreversible",
-      "remedy_verified": "fixture"
+      "remedy_verified": "fixture",
+      "sites": [
+        {
+          "file": "bin/fm-api-key-guard-lib.sh",
+          "match": "would reach the claude worker through config/launch-env-allowlist"
+        },
+        {
+          "file": "bin/fm-api-key-guard-lib.sh",
+          "match": "is set in the tmux session environment and would reach the claude worker"
+        },
+        {
+          "file": "bin/fm-api-key-guard-lib.sh",
+          "match": "is set in the tmux global environment and would reach the claude worker"
+        },
+        {
+          "file": "bin/fm-control.sh",
+          "match": "|| die \"refused before stopping $ID: an Anthropic credential would reach the replacement worker\""
+        }
+      ]
     },
     {
       "decision": "deny",
@@ -6766,7 +7060,17 @@
       "test": "tests/fm-disk-floor.test.sh",
       "tier": "B",
       "harm": "reversible",
-      "remedy_verified": "fixture"
+      "remedy_verified": "fixture",
+      "sites": [
+        {
+          "file": "bin/fm-disk-floor-lib.sh",
+          "match": "deferred: disk free floor refused"
+        },
+        {
+          "file": "bin/fm-disk-floor-lib.sh",
+          "match": "error: disk free floor refused"
+        }
+      ]
     },
     {
       "id": "tier1-reap-active-records",
@@ -7072,7 +7376,13 @@
       "harm": "irreversible",
       "remedy_verified": "fixture",
       "fail_direction_note": "the table is compiled into the guard module; a runtime that cannot load it is denied in an active project scope and, per docs/configuration.md Jev guard, does not block in an inactive project scope",
-      "telemetry_note": "each allow and deny decision emits one event through bin/fm-guard-event.sh into state/guard-events.jsonl with the guard id, decision and elapsed time only, the task id with the worker actor and rule <tool-name>, so only a later allow of the same rule clears a deny; the content-free terminal row in state/jev-guard.jsonl remains the task audit"
+      "telemetry_note": "each allow and deny decision emits one event through bin/fm-guard-event.sh into state/guard-events.jsonl with the guard id, decision and elapsed time only, the task id with the worker actor and rule <tool-name>, so only a later allow of the same rule clears a deny; the content-free terminal row in state/jev-guard.jsonl remains the task audit",
+      "sites": [
+        {
+          "file": "bin/fm-jev-guard.ts",
+          "match": "branch: \"coverage\""
+        }
+      ]
     },
     {
       "decision": "deny",
@@ -7098,7 +7408,21 @@
       "harm": "irreversible",
       "remedy_verified": "fixture",
       "fail_direction_note": "an unreadable, malformed or symlinked grant record grants nothing; unreadable live memory settings, an unrecognized backend or llmMode, or embeddings left on prove nothing local, so the memory operation requires provider; the table is compiled into the guard module; a runtime that cannot load it is denied in an active project scope and, per docs/configuration.md Jev guard, does not block in an inactive project scope",
-      "telemetry_note": "each runtime allow and deny decision emits one event through bin/fm-guard-event.sh into state/guard-events.jsonl with the guard id, decision, source_ok (task record readable) and elapsed time only, the task id with the worker actor and rule <destination-class>, so only a later allow of the same rule clears a deny; unconditional device denials use rule <device-uri>, which no grant-based allow shares, use the compiled device row as their source and report source_ok=true without reading a task grant; each dispatch decision on the task grant or native find capability emits one event with rule dispatch-grant or dispatch-find respectively: an allow when the policy yields a valid grant array or on/off find capability, otherwise a deny with source_ok=false, including an invalid brief directive or a failed policy helper; the content-free terminal row in state/jev-guard.jsonl remains the runtime task audit"
+      "telemetry_note": "each runtime allow and deny decision emits one event through bin/fm-guard-event.sh into state/guard-events.jsonl with the guard id, decision, source_ok (task record readable) and elapsed time only, the task id with the worker actor and rule <destination-class>, so only a later allow of the same rule clears a deny; unconditional device denials use rule <device-uri>, which no grant-based allow shares, use the compiled device row as their source and report source_ok=true without reading a task grant; each dispatch decision on the task grant or native find capability emits one event with rule dispatch-grant or dispatch-find respectively: an allow when the policy yields a valid grant array or on/off find capability, otherwise a deny with source_ok=false, including an invalid brief directive or a failed policy helper; the content-free terminal row in state/jev-guard.jsonl remains the runtime task audit",
+      "sites": [
+        {
+          "file": "bin/fm-jev-guard.ts",
+          "match": "branch: \"egress\""
+        },
+        {
+          "file": "bin/fm-jev-guard.ts",
+          "match": "No task egress grant admits this device."
+        },
+        {
+          "file": "bin/fm-spawn.sh",
+          "match": "egress policy returned no"
+        }
+      ]
     },
     {
       "decision": "deny",
@@ -7124,7 +7448,17 @@
       "harm": "irreversible",
       "remedy_verified": "fixture",
       "fail_direction_note": "an op that is missing, not a string or not a recognized read op is refused; the read-op list is compiled into the guard module; a runtime that cannot load it is denied in an active project scope and, per docs/configuration.md Jev guard, does not block in an inactive project scope",
-      "telemetry_note": "each github call emits one event through bin/fm-guard-event.sh into state/guard-events.jsonl with the guard id, decision (allow for a read op, deny for any other op), source_ok and elapsed time only, the task id with the worker actor and rule github-read for an allow and github-write for a deny, so a read op never counts as clearing a write-op refusal, which nothing clears; a read op then still meets jev-egress-grant; the content-free terminal row in state/jev-guard.jsonl remains the task audit"
+      "telemetry_note": "each github call emits one event through bin/fm-guard-event.sh into state/guard-events.jsonl with the guard id, decision (allow for a read op, deny for any other op), source_ok and elapsed time only, the task id with the worker actor and rule github-read for an allow and github-write for a deny, so a read op never counts as clearing a write-op refusal, which nothing clears; a read op then still meets jev-egress-grant; the content-free terminal row in state/jev-guard.jsonl remains the task audit",
+      "sites": [
+        {
+          "file": "bin/fm-jev-guard.ts",
+          "match": "branch: \"github-write-op\""
+        },
+        {
+          "file": "bin/fm-jev-guard.ts",
+          "match": "GitHub op ${githubOp} refused under every grant"
+        }
+      ]
     },
     {
       "decision": "deny",
@@ -7183,7 +7517,21 @@
       "tier": "C",
       "harm": "reversible",
       "remedy_verified": "fixture",
-      "layer_note": "per-task hooks installed by bin/fm-git-strip-ai-trailers.sh, carried as selected by bin/fm-spawn.sh: under the config carrier the commit scan runs at commit-msg, after the repository pre-commit hook, and the push scan runs at pre-push beside the repository hook, which git feeds its own copy of the ref-update input; under the legacy carrier the pre-commit wrapper scans after the repository hook and the pre-push wrapper scans before replaying the ref-update input to it. Every repository is checked, but only decisions in the task worktree record events. A refusal repeats only while the same new credential-shaped line, identified by its content hash, is refused in consecutive decisions. Different refused content starts at 1 even after an abandoned attempt. A failed inspection counts as its own episode under a reserved inspection-failed key and keeps the per-line counts; only an allowed decision clears the counts. Each refusal past the budget of 1 also prints an escalation to a human decision, and the operation stays refused. The shared Python deny decision and refusal messages are mapped once under git-commit-credential-shapes; GUARDS selects the pre-commit or pre-push telemetry id at runtime, so this source ownership also covers the push path without two registry entries claiming one site."
+      "layer_note": "per-task hooks installed by bin/fm-git-strip-ai-trailers.sh, carried as selected by bin/fm-spawn.sh: under the config carrier the commit scan runs at commit-msg, after the repository pre-commit hook, and the push scan runs at pre-push beside the repository hook, which git feeds its own copy of the ref-update input; under the legacy carrier the pre-commit wrapper scans after the repository hook and the pre-push wrapper scans before replaying the ref-update input to it. Every repository is checked, but only decisions in the task worktree record events. A refusal repeats only while the same new credential-shaped line, identified by its content hash, is refused in consecutive decisions. Different refused content starts at 1 even after an abandoned attempt. A failed inspection counts as its own episode under a reserved inspection-failed key and keeps the per-line counts; only an allowed decision clears the counts. Each refusal past the budget of 1 also prints an escalation to a human decision, and the operation stays refused. The shared Python deny decision and refusal messages are mapped once under git-commit-credential-shapes; GUARDS selects the pre-commit or pre-push telemetry id at runtime, so this source ownership also covers the push path without two registry entries claiming one site.",
+      "sites": [
+        {
+          "file": "bin/fm-git-secrets.py",
+          "match": "\"The commit or push stays refused until inspection succeeds and finds no new credential-shaped line.\")"
+        },
+        {
+          "file": "bin/fm-git-secrets.py",
+          "match": "print(\"error: credential inspection failed; commit or push refused\")"
+        },
+        {
+          "file": "bin/fm-git-secrets.py",
+          "match": "print(f\"escalate: this check refused {count} times in a row, past its budget of {BUDGET}; \""
+        }
+      ]
     },
     {
       "decision": "deny",
@@ -7333,12 +7681,12 @@
       "owner": "bin/fm_slack_watch.py",
       "sites": [
         {
-          "file": "bin/fm-slack-check.sh",
-          "match": "Retarget refuses while the old DM has pending work"
+          "file": "bin/fm_slack_watch.py",
+          "match": "raise SlackError('dm_user_changed_with_pending_work')"
         },
         {
-          "file": "bin/fm-slack-check.sh",
-          "match": "A retarget that still refuses with dm_user_changed_with_pending_work"
+          "file": "bin/fm_slack_watch.py",
+          "match": "raise SlackError('dm_user_changed_with_unread_requests')"
         }
       ],
       "invariant": "a Slack retarget never drops answers, notices, or requests still pending or unread on the old DM",
@@ -7367,8 +7715,12 @@
       "owner": "bin/fm_slack_watch.py",
       "sites": [
         {
-          "file": "bin/fm-slack-check.sh",
-          "match": "call and refuses an unknown ts or a request that is not failed."
+          "file": "bin/fm_slack_watch.py",
+          "match": "raise SlackError('no_pending_request')"
+        },
+        {
+          "file": "bin/fm_slack_watch.py",
+          "match": "raise SlackError('request_not_failed')"
         },
         {
           "file": "bin/fm_slack_watch.py",
@@ -7865,7 +8217,17 @@
       "precheck_gap": "",
       "exemptions": [],
       "instrumented": true,
-      "status": "active"
+      "status": "active",
+      "sites": [
+        {
+          "file": "bin/fm-home-write.py",
+          "match": "fm-home-write: refused:"
+        },
+        {
+          "file": "bin/fm-home-write.sh",
+          "match": "fm-home-write: refused: FM_HOME is unset"
+        }
+      ]
     },
     {
       "id": "spawn-reconciled-source",
@@ -7965,7 +8327,13 @@
       "precheck_gap": "",
       "exemptions": [],
       "instrumented": true,
-      "status": "active"
+      "status": "active",
+      "sites": [
+        {
+          "file": "bin/fm-main-checkout-hook.sh",
+          "match": "fm-main-checkout-hook: refused:"
+        }
+      ]
     },
     {
       "id": "guard-readiness-gate",
@@ -8000,7 +8368,13 @@
         }
       ],
       "instrumented": false,
-      "status": "active"
+      "status": "active",
+      "sites": [
+        {
+          "file": "bin/fm-guard-readiness.py",
+          "match": "REFUSED: guard=guard-readiness-gate rule=strict-pre-review-readiness missing="
+        }
+      ]
     }
   ],
   "excluded": [

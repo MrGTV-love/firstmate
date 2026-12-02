@@ -98,7 +98,11 @@ credited read, verify --json emits source='no-mistakes',
 report='no-mistakes:<run-id>', protected_class='no', and carried_from when
 carried (including same-tree rewrites); an external PASS at the carried head
 that covers alone is credited instead, with that carried_from; when the run and external PASS reads
-cover only together, at is the newest contributing read's time. Under --review-only, any yes trigger on
+cover only together, at is the newest contributing read's time. An external PASS
+that flags widens_guard='yes' never contributes coverage alongside an in-gate
+no-mistakes run, and a newest external review at the evaluated head flagging
+widens_guard='yes' blocks crediting the in-gate run, so a widening head requires
+full external independent review covering every group or captain-word. Under --review-only, any yes trigger on
 the newest review at the read head or on the contributing no-mistakes run still
 refuses.
 A recorded provider that exactly names a family can resolve an otherwise unknown
@@ -1346,7 +1350,23 @@ def verify(records, rows, head, home, pr, task, base, review_only=False, plan=Fa
             raise VerificationError(f"{reason}record later exact-head PASS reads of that group from readers outside each of its families with: {env} {review_command('OUTSIDE_FAMILY_MODEL', [group], {**groups, group: authors})}; or {captain_help}")
     if at_word:
         return "captain-word", with_facts(word)
-    effective_passes = passes if ext_covered else (passes + ([nm_pass] if nm_pass else []))
+    ext_covers_all_for_plan = (
+        plan
+        and bool(passes)
+        and all(
+            not uncovered(group, authors, passes)
+            for group, authors in sorted(groups.items(), key=lambda item: ("unknown" not in {a["family"] for a in item[1]}, item[0]))
+        )
+    )
+    if plan:
+        relief_used.clear()
+        unknown_outside.clear()
+    nm_with_ext = nm_pass is not None and not ext_covered and not ext_covers_all_for_plan
+    if nm_with_ext:
+        eligible_ext_passes = [row for row in passes if row.get("widens_guard") != "yes"]
+        effective_passes = eligible_ext_passes + [nm_pass]
+    else:
+        effective_passes = passes
     if plan:
         owed = []
         for group, authors in sorted(groups.items(), key=lambda item: ("unknown" not in {a["family"] for a in item[1]}, item[0])):
@@ -1366,10 +1386,24 @@ def verify(records, rows, head, home, pr, task, base, review_only=False, plan=Fa
         missing = uncovered(group, authors, effective_passes)
         if not missing:
             continue
+        if nm_with_ext and not unknown_reader and not uncovered(group, authors, passes + [nm_pass]):
+            raise VerificationError(
+                f"widens_guard is yes at live head {head} on a contributing external PASS; "
+                f"in-gate no-mistakes review cannot combine with a guard-widening external read - "
+                f"obtain full external independent review covering every group or record captain-word",
+                code="guard_widening",
+            )
         reason = f"model family unknown for newest reader {ext_review['reader_model']}; " if unknown_reader else ""
         if "unknown" in missing:
             raise VerificationError(f"{reason}uncovered commit group {group}, family {','.join(missing)}; {unknown_need(group, '')}, set each read's actual trigger answers and local report, then record each with: {env} {review_command(unknown_reader_placeholder(group), [group], groups)}; or repair the author evidence so every author model has a known family, or {captain_help}")
         raise VerificationError(f"{reason}uncovered commit group {group}, family {','.join(missing)}; each author family needs an exact-head PASS reading this group whose reader_family is known and different from it (see --help for unknown-pipeline coverage); obtain the named read, set its actual trigger answers and local report, then record it with: {env} {review_command('OUTSIDE_FAMILY_MODEL', [group], groups)}")
+    if nm_with_ext and ext_review is not None and ext_review.get("widens_guard") == "yes":
+        raise VerificationError(
+            f"widens_guard is yes at live head {head} on newest external review ({ext_review['report']}); "
+            f"in-gate no-mistakes review cannot certify a head flagged as guard-widening - "
+            f"obtain full external independent review covering every group or record captain-word",
+            code="guard_widening",
+        )
     primary = nm_pass if (nm_pass is not None and not ext_covered) else {**ext_review, "carried_from": nm_carried}
     if nm_pass is not None and not ext_covered and not nm_only_covered:
         primary = {**primary, "at": max(row["at"] for row in effective_passes)}

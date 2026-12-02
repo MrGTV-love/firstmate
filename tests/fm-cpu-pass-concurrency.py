@@ -54,9 +54,9 @@ GIB = 2 ** 30
 pyshim = python
 
 
-def write_admission_fixture(path, *, cores, defer_reasons=(), sleep_reasons_file=None):
+def write_admission_fixture(path, *, cores, defer_reasons=(), sleep_reasons_file=None, now=1000.0):
     payload = {
-        'now': 1000.0,
+        'now': now,
         'real_sleep': True,
         'include_live_processes': True,
         'run_state': {'runs': [], 'open_steps': {}, 'invocations': [], 'repos': {}, 'calibration_peaks': []},
@@ -1207,18 +1207,36 @@ def case_same_class_order():
     case = Case('H5 start order', 'three same-class starts and one later machinery start wait behind a pile-up, then run in class and arrival order')
     world = World('start-order')
     (world.folder / 'fmhome').mkdir()
-    fx_path = world.folder / 'order-telemetry.json'
-    write_admission_fixture(fx_path, cores=12, defer_reasons=('proc: user process count 20000 >= 6399',))
-    world.env.update(FM_PIPELINE_ADMISSION_FIXTURE=str(fx_path), FM_HOME=str(world.folder / 'fmhome'))
+    world.env.update(FM_HOME=str(world.folder / 'fmhome'))
     order = world.folder / 'order.log'
     arrivals = (('other-1', 'other'), ('other-2', 'other'), ('other-3', 'other'), ('machinery-4', 'machinery'))
     waiters = []
-    for name, priority in arrivals:
-        waiters.append(world.launch(name, ['bash', tool('fm-cpu-pass.sh'), 'pipeline-start', '--priority', priority, '--', 'bash', '-c', 'echo "$1" >>"$2"', '_', name, str(order)]))
-        time.sleep(0.4)
-    time.sleep(1.0)
+    fixture_paths = []
+    for idx, (name, priority) in enumerate(arrivals):
+        fx_path = world.folder / f'order-telemetry-{idx}.json'
+        write_admission_fixture(
+            fx_path,
+            cores=12,
+            defer_reasons=('proc: user process count 20000 >= 6399',),
+            now=1000.0 + idx * 10.0,
+        )
+        fixture_paths.append((fx_path, 1000.0 + idx * 10.0))
+        waiters.append(
+            world.launch(
+                name,
+                ['bash', tool('fm-cpu-pass.sh'), 'pipeline-start', '--priority', priority, '--', 'bash', '-c', 'echo "$1" >>"$2"', '_', name, str(order)],
+                extra={'FM_PIPELINE_ADMISSION_FIXTURE': str(fx_path)},
+            )
+        )
+        deadline = time.monotonic() + 15.0
+        while time.monotonic() < deadline:
+            if len(list(world.pool.glob('pipeline-waiter-*.lock'))) >= idx + 1:
+                break
+            time.sleep(0.05)
+    time.sleep(0.5)
     case.check(not order.exists(), 'a start ran while the pile-up still held every start back')
-    write_admission_fixture(fx_path, cores=12, defer_reasons=())
+    for fx_path, ts in fixture_paths:
+        write_admission_fixture(fx_path, cores=12, defer_reasons=(), now=ts)
     codes = wait_all(waiters, timeout=90)
     ran = order.read_text().split() if order.exists() else []
     case.measure(arrival_order=' '.join(name for name, _ in arrivals), exit_codes=codes, admitted_order=' '.join(ran))
@@ -1915,6 +1933,7 @@ def case_mixed_version_records():
     spec = importlib.util.spec_from_file_location('fm_cpu_semaphore_u6', tool('fm_cpu_semaphore.py'))
     pool_mod = importlib.util.module_from_spec(spec)
     sys.dont_write_bytecode = True
+    sys.modules[spec.name] = pool_mod
     spec.loader.exec_module(pool_mod)
     directory = root / 'mixed-version-pool'
     pool_mod.ensure_pool_dir(directory)

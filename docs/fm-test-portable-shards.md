@@ -1,7 +1,7 @@
 # Firstmate portable test shards
 
 `tests/manifest.json` declares test family membership, lane budgets, execution and lint weight hints, proven-isolated status, and non-code path rules.
-`bin/fm_test_scheduler.py` owns dynamic reverse-dependency scanning, longest-processing-time shard packing, coverage validation, and report formatting, while `bin/fm-test-run.sh` owns bounded script execution and `bin/fm-test-isolation-proof.sh` queries the manifest's proven-isolated set through `bin/fm-test-run.sh --list-proven-isolated`.
+`bin/fm_test_scheduler.py` owns dynamic reverse-dependency scanning, longest-processing-time shard packing, coverage validation, and the `--aggregate-json` merge, while `bin/fm-test-run.sh` owns bounded script execution and each run's `--json` and `--junit-xml` reports, and `bin/fm-test-isolation-proof.sh` queries the manifest's proven-isolated set through `bin/fm-test-run.sh --list-proven-isolated`.
 Each test entry has one `weight_ms`, used by whichever lane holds the script; dated entries below that distinguish serial, parallel, family-parallel, and Herdr hints describe the separate per-lane tables the manifest replaced.
 
 ## Verification inputs
@@ -141,6 +141,7 @@ The largest individual hint sets a lower bound on the estimated duration of any 
 The CI cap follows the three-tier timeout policy in [Timeouts](#timeouts) below.
 
 [`tests/test_fm_test_scheduler.py`](../tests/test_fm_test_scheduler.py), in `test_live_validate_coverage_passes`, requires every parallel member to have a hint and the modeled makespan to fit within the configured parallel budget, which `bin/fm-test-run.sh --check-coverage` also refuses to exceed.
+`--check-coverage` likewise refuses a parallel member with no `weight_ms` hint, and two parallel lanes whose hint sums differ by more than 5 percent of the larger sum.
 These checks do not detect a script outgrowing an existing hint or establish measured job headroom.
 Refresh each parallel member's `weight_ms` in `tests/manifest.json` with the slowest completed `duration_ms` per script from several green CI runs' `fm-test-timing-portable-parallel-*` artifacts whenever the parallel set gains scripts or a member grows materially.
 These lanes run three abreast, so a concurrent artifact records each script's wall time under contention rather than its own cost.
@@ -423,17 +424,18 @@ Even so, maxima from five runs do not establish a P95 or guarantee future headro
 Job timeouts remain hang tripwires under the policy in [Timeouts](#timeouts) below; they are not the desired healthy duration.
 `tests/fm-ci-workflow.test.sh` compares the parsed CI matrix to the executable runner lanes, and the runner rejects parallel `--jobs` on a serial lane even when that shard has only one member.
 
-Refresh the CI-derived hints by downloading the per-shard timing artifacts from several green CI runs and updating each entry's `weight_ms` field in `tests/manifest.json` with the slowest measured `duration_ms` per `path`:
+Refresh the CI-derived hints by downloading the per-shard timing artifacts from several green CI runs and updating each entry's `weight_ms` field in `tests/manifest.json` with the slowest measured `duration_ms` per `path`.
+`bin/fm-refresh-test-hints.sh` gathers those maxima; its header owns the sample rules and options.
+It merges the slowest successful `duration_ms` per matching lane and script into `tests/manifest.json` and then runs `bin/fm-test-run.sh --check-coverage`:
 
 ```sh
-for run in <run-id> <run-id> <run-id>; do
-  gh-axi run download "$run" -R kunchenguid/firstmate --dir "/tmp/fm-serial/$run"
-done
-jq -r '.scripts[] | select(.exit == 0) | [.path, .duration_ms] | @tsv' /tmp/fm-serial/*/fm-test-timing-portable-serial-*/*.json \
-  | awk -F'\t' '$2 > m[$1] { m[$1] = $2 } END { for (p in m) print p, m[p] }' \
-  | LC_ALL=C sort
-bin/fm-test-run.sh --check-coverage
+bin/fm-refresh-test-hints.sh --from-github --repo <owner/repo> --runs 3
+bin/fm-refresh-test-hints.sh --input-dir <downloaded-timing-artifacts>
 ```
+
+The refresher writes the candidate hints file before it runs the guard, so a guard refusal exits non-zero and leaves the candidate in place for inspection.
+The nightly workflow makes no commit and uploads its run provenance as an artifact even when the refresh fails.
+It adds the candidate hints file and its patch only when the refresher wrote a candidate, and a guard refusal still turns the run red.
 
 A timed-out shard may upload no artifact, so include a complete green run or the slowest scripts go unmeasured in exactly the shard that needs them most.
 Completed shards from a partial run can supplement that complete baseline, but never treat missing tail scripts or the timeout duration as successful samples.
@@ -441,10 +443,11 @@ Measure native-Windows-only scripts through the focused Git Bash runner and reta
 
 ## Coverage guard
 
-`bin/fm-test-run.sh --check-coverage` verifies that both parallel lanes partition the proven-isolated set.
+`bin/fm-test-run.sh --check-coverage` delegates to `bin/fm_test_scheduler.py check-coverage` (`validate_coverage`), which first validates `tests/manifest.json` and fails closed on a missing, malformed, duplicate, non-Boolean policy field, or unknown-family manifest entry; [`tests/fm-test-manifests.test.sh`](../tests/fm-test-manifests.test.sh) owns those refusal cases and also runs the guard on the checked-out manifest, so a manifest-only PR on the fast gate runs the guard on the real checkout.
+It then verifies that both parallel lanes partition the proven-isolated set.
 It also verifies that the parallel lanes, portable family-parallel lane, portable serial lane, and real-Herdr family are disjoint and cover every `tests/*.test.sh` script.
 It separately verifies that the portable family-parallel, portable serial, and real-Herdr CI shards are non-empty, disjoint, and together equal their lanes.
-Its hint-coverage and modeled-budget checks are described in [Portable serial CI shards](#portable-serial-ci-shards); neither replaces inspection of actual CI timing artifacts.
+Its hint-coverage and modeled-budget checks are described in [Parallel lanes](#parallel-lanes) and [Portable serial CI shards](#portable-serial-ci-shards); neither replaces inspection of actual CI timing artifacts.
 
 Merge-integration fixtures preserve teardown's completion and custody prerequisites: capacity releases an unfinished worker only through retained captain-authorized discard words, and a missing-copy spend case records its merged PR before ordinary completion. Neither fixture bypasses process auditing or local-slot ownership.
 Captain-hold cleanup fixtures initialize the synthetic project registry in their shared home builder, including for missing-copy scouts. Interrupted-return cases require teardown's actual worktree-return failure before checking the retained record and answer/replay behavior.

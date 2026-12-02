@@ -1,2 +1,5 @@
 # Bash parses shell scripts with LF line endings on every supported platform.
 *.sh text eol=lf
+
+# The test scheduler reads its declarative manifest with LF line endings.
+tests/manifest.json text eol=lf

@@ -221,6 +221,7 @@ def main():
         record(guard, "deny" if denied else "allow", source_ok, started, count)
     if not denied:
         return 0
+    # fm-guard: git-commit-credential-shapes, git-push-credential-shapes
     if paths is None:
         print("error: credential inspection failed; commit or push refused")
         print("help: Restore readable Git objects and an available python3 runtime, then retry.")

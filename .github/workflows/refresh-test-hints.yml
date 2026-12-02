@@ -1,0 +1,63 @@
+name: Refresh test weight hints
+
+on:
+  schedule:
+    - cron: '15 7 * * *'
+  workflow_dispatch:
+    inputs:
+      runs:
+        description: 'Number of recent green main CI runs to aggregate'
+        required: false
+        default: '3'
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: refresh-test-hints-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  refresh-hints:
+    name: Refresh test weight hints
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 1
+      - name: Refresh weight hints from recent green main CI runs
+        id: refresh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HINT_RUNS: ${{ inputs.runs || '3' }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/fm-hints"
+          refresh_rc=0
+          bash bin/fm-refresh-test-hints.sh \
+            --from-github \
+            --repo "${{ github.repository }}" \
+            --runs "$HINT_RUNS" 2>&1 | tee "$RUNNER_TEMP/fm-hints/refresh-provenance.txt" || refresh_rc=$?
+          echo "refresh_exit=$refresh_rc" >> "$RUNNER_TEMP/fm-hints/refresh-provenance.txt"
+          exit "$refresh_rc"
+      - name: Report weight-hint diff
+        if: (success() || failure()) && steps.refresh.outcome != 'skipped'
+        run: |
+          set -eu
+          if ! grep -Fxq 'fm-refresh-test-hints: candidate_written=true' "$RUNNER_TEMP/fm-hints/refresh-provenance.txt"; then
+            echo "refresh failed before writing a candidate; uploading provenance only"
+            exit 0
+          fi
+          git diff -- tests/manifest.json > "$RUNNER_TEMP/fm-hints/manifest.patch"
+          cp tests/manifest.json "$RUNNER_TEMP/fm-hints/manifest.json"
+          git diff --stat -- tests/manifest.json
+      - name: Upload refreshed weight-hints artifact
+        if: (success() || failure()) && steps.refresh.outcome != 'skipped'
+        uses: actions/upload-artifact@v4
+        with:
+          name: fm-refreshed-weight-hints
+          path: ${{ runner.temp }}/fm-hints
+          if-no-files-found: ignore

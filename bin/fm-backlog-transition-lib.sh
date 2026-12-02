@@ -379,6 +379,7 @@ fm_backlog_transition_applies() {  # <config-dir> <data-dir> <kind>
     return 1
   fi
   if fm_backlog_backend_manual "$config"; then
+    # fm-guard: backlog-transition
     FM_BACKLOG_TRANSITION_SKIP="config/backlog-backend selects manual editing"
     FM_BACKLOG_TRANSITION_BYPASS=manual-backend
     return 1
