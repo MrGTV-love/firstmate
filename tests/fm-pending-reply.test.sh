@@ -1257,8 +1257,7 @@ test_recovery_send_is_delivered_to_a_mate_with_an_open_keyed_decision() {
 }
 
 test_relayed_request_recovery_reaches_the_mate() (
-  local dir fb log home state rc corr body
-  local FM_PENDING_REPLY_SEND_HOOK FM_PENDING_REPLY_NOW
+  local dir fb log home state rc corr body FM_PENDING_REPLY_SEND_HOOK FM_PENDING_REPLY_NOW
   unset FM_PENDING_REPLY_SEND_HOOK FM_PENDING_REPLY_NOW
   # shellcheck disable=SC2030 # the function body is a subshell, so dir stays local to it
   dir="$TMP_ROOT/relay-recovery"; mkdir -p "$dir"
