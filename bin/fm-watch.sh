@@ -3529,9 +3529,12 @@ lavish_auto_retire_tick() {
 }
 
 # The standing GitHub accounting owner is host-wide evidence, so only a primary
-# home keeps it running, never a secondmate or a disposable lab. Each cycle asks
-# the owner's own idempotent start, detached and single-flight, so a reboot or a
-# crash recovers at the next cycle and a running owner is left alone. A busy start
+# home keeps it running, never a secondmate or a disposable lab. A cycle skips
+# the start while the pid published in owner.lock is alive, and asks anyway at
+# the first tick a re-ask interval (GITHUB_ACCOUNTING_REASK_SECS, 60 s) or more
+# after the last ask. The start is the owner's own idempotent one, detached and
+# single-flight, so a reboot or a crash recovers at the next cycle and a running
+# owner is left alone. A busy start
 # (exit 75, a held lock) changes nothing and the next cycle asks again. A failed
 # start wakes once; the marker holds later attempts to one per retry interval and
 # keeps them silent, across watcher restarts, until a start succeeds.

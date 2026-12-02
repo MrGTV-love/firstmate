@@ -5217,6 +5217,7 @@ FM_TYPESAFE_HEALTH_BIN=   # test seam: the probe the watcher launches instead of
 FM_MEMORY_GUARD_BIN=   # test seam: the guard the watcher's memory probe and bin/fm-spawn.sh's admission run instead of bin/fm-mem-guard.sh
 FM_GITHUB_ACCOUNTING=1   # 0 stops a primary home's watcher from keeping the standing GitHub accounting owner running (see "Standing GitHub caller accounting"); anything else leaves it on
 FM_GITHUB_ACCOUNTING_BIN=   # test seam: the owner the watcher starts instead of bin/fm-github-accounting.py
+FM_GITHUB_ACCOUNTING_REASK_SECS=60   # test seam: the watcher's re-ask interval in seconds for the accounting owner start (default 60 seconds)
 FM_LAVISH_AUTO_RETIRE_INTERVAL=900   # seconds between the watcher's detached `bin/fm-procevent-lavish.sh sweep --auto` runs; 0 turns them off; a fresh watcher waits one full interval; invalid values use 900
 FM_TEST_KEY_SLOTS=2   # concurrent copies of one test.* key allowed host-wide by bin/fm-duration.py run and gate (bin/fm-test-run.sh wraps each script in gate); 0 turns the gate off; whole numbers up to 16 (docs/configuration.md "Test slots per key")
 FM_TEST_SLOT_WAIT_SECONDS=   # retired and ignored: a waiter waits for a slot until a holder ends (docs/configuration.md "Test slots per key")
