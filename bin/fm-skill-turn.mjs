@@ -2,7 +2,7 @@
 // Per-turn zero-context skill picker CLI for Firstmate (Claude Code, omp, and future adapters).
 // Usage:
 //   node bin/fm-skill-turn.mjs select --session-id <id> --turn-id <id> --workspace <dir>
-//        --harness <claude|omp> [--fm-home <dir>] [--fm-root <dir>] [--home <dir>]
+//        --harness <claude|claude-proxy|omp> [--fm-home <dir>] [--fm-root <dir>] [--home <dir>]
 //        [--config-dir <dir>] [--state-dir <dir>] [--overflow-dir <dir>] [--cache <path>]
 //        [--no-cache] [--root <label>=<dir>]... [--only-roots] [--profile <recall|precision>]
 //        [--force-privacy-degraded <reason>] [--request-identity-sha256 <64-hex>]
@@ -46,12 +46,15 @@
 //   Stage 4:  Delivery-time realpath + narrow-root + SHA-256 revalidation inside selectTurn(),
 //             compaction-aware inline deduplication, and atomic 0600 session-state commit.
 //             With --harness claude the whole context stays within 9,500 characters: bodies
-//             that do not fit become delivery="read_required" pointers (largest first), then
+//             that do not fit become delivery="read_required" pointers (largest net reduction
+//             first, skipping bodies already shorter than their pointer), then
 //             near-miss notices are dropped, continue stubs become one shared name list,
 //             the degraded notice names fewer skills, and last a bounded summary keeps the
 //             degraded reason and writes a private 0600 overflow manifest with every
 //             deactivated, selected (plus SKILL.md path), and refused skill name whenever it
 //             names a selected or refused skill or omits any name.
+//             With --harness claude-proxy (TeamClaude wire injection) or --harness omp,
+//             full SKILL.md bodies are delivered inline without the 9,500-character hook cap.
 //             A skill refused at delivery is named, with its reason code, in a refused notice.
 //
 // Exit codes: 0 on success/degraded/refused_source, 2 on turn_id conflict, 1 on usage/fatal error.
@@ -107,16 +110,25 @@ const ALIAS_EXPANSIONS = [
   [/\bkv\b/i, ' cloudflare kv '],
 ];
 
-const MANDATORY_WAKE_PATTERNS = [
-  { re: /\bstale:/i, skills: ['stuck-crewmate-recovery'] },
-  { re: /\bcheck:/i, skills: ['check-result-handling'] },
-  { re: /\bprocevent\b/i, skills: ['process-event-sources'] },
-  { re: /\bask-user\b/i, skills: ['ask-user-authority', 'validation-supervision'] },
-  { re: /\bsecondmate\b/i, skills: ['secondmate-provisioning'] },
-  { re: /\b(MISSING|MISSING_MANUAL|NEEDS_GH_AUTH|FLEET_SYNC|SECONDMATE_SYNC|STARTUP_MEMORY_BUDGET)\b/, skills: ['bootstrap-diagnostics'] },
-  { re: /\bno-mistakes\b/i, skills: ['no-mistakes'] },
-  { re: /\b(quota-axi|spendPriority)\b/i, skills: ['quota-axi', 'quota-array-dispatch'] },
-];
+const MAX_RETAINED_TURNS = Math.max(1, Number.parseInt(process.env.FM_SKILL_MAX_TURNS || '200', 10) || 200);
+
+function compileMandatoryTriggers(rawTriggers) {
+  if (!Array.isArray(rawTriggers)) return [];
+  const compiled = [];
+  for (const entry of rawTriggers) {
+    if (!entry || typeof entry.pattern !== 'string' || !Array.isArray(entry.skills)) continue;
+    try {
+      compiled.push({
+        id: String(entry.id || ''),
+        re: new RegExp(entry.pattern, typeof entry.flags === 'string' ? entry.flags : ''),
+        skills: entry.skills,
+      });
+    } catch {
+      // Skip invalid pattern entries rather than crashing turn selection
+    }
+  }
+  return compiled;
+}
 
 function sha256(text) {
   return createHash('sha256').update(String(text), 'utf8').digest('hex');
@@ -290,16 +302,22 @@ function readSessionState(sessionFile) {
       injected_skills: ownKeyMap(),
       prior_turns: [],
       turns_by_id: ownKeyMap(),
+      turn_order: [],
       compaction_epoch: 0,
     };
   }
   const parsed = JSON.parse(fs.readFileSync(sessionFile, 'utf8'));
+  const turnsById = ownKeyMap(parsed.turns_by_id);
+  const turnOrder = Array.isArray(parsed.turn_order)
+    ? parsed.turn_order.filter((k) => typeof k === 'string' && Object.hasOwn(turnsById, k))
+    : Object.keys(turnsById);
   return {
     schema_version: 1,
     active_skills: Array.isArray(parsed.active_skills) ? parsed.active_skills : [],
     injected_skills: ownKeyMap(parsed.injected_skills),
     prior_turns: Array.isArray(parsed.prior_turns) ? parsed.prior_turns : [],
-    turns_by_id: ownKeyMap(parsed.turns_by_id),
+    turns_by_id: turnsById,
+    turn_order: turnOrder,
     compaction_epoch: Number.isInteger(parsed.compaction_epoch) ? parsed.compaction_epoch : 0,
   };
 }
@@ -745,9 +763,14 @@ export async function selectTurn(req, opts = {}) {
       if (req.harness === 'claude') {
         // Each step makes the whole context smaller; a step repeats until the context fits or
         // the step has nothing left to do. Only a body that stays inline is recorded as injected.
+        const inlineBlockLen = (d) => `<active-skill name="${d.name}" mode="inline">\n${d.body}\n</active-skill>`.length;
+        const readReqBlockLen = (d) =>
+          `<active-skill name="${d.name}" delivery="read_required" path="${d.realpath}">This skill exceeds Claude Code's 10,000-character hook output limit. Read the full file at ${d.realpath} with the Read tool before acting.</active-skill>`.length;
         const shrinkSteps = [
           () => {
-            const largest = deliveries.filter((d) => d.mode === 'inline').sort((a, b) => b.body.length - a.body.length)[0];
+            const largest = deliveries
+              .filter((d) => d.mode === 'inline' && inlineBlockLen(d) > readReqBlockLen(d))
+              .sort((a, b) => (inlineBlockLen(b) - readReqBlockLen(b)) - (inlineBlockLen(a) - readReqBlockLen(a)))[0];
             if (largest) largest.mode = 'read_required';
             return Boolean(largest);
           },
@@ -863,6 +886,15 @@ export async function selectTurn(req, opts = {}) {
         targets: targets.map(({ name, entry_path, realpath, content_sha256, refusal }) => ({ name, entry_path, realpath, content_sha256, refusal })),
         fields: { ...fields, deactivated_skills: result.deactivated_skills },
       };
+      const turnOrder = Array.isArray(session.turn_order)
+        ? session.turn_order.filter((k) => Object.hasOwn(session.turns_by_id, k))
+        : Object.keys(session.turns_by_id);
+      if (!turnOrder.includes(req.turn_id)) turnOrder.push(req.turn_id);
+      while (turnOrder.length > MAX_RETAINED_TURNS) {
+        const evicted = turnOrder.shift();
+        if (evicted !== undefined && evicted !== req.turn_id) delete session.turns_by_id[evicted];
+      }
+      session.turn_order = turnOrder;
       writeSessionStateAtomic(sessionFile, session);
       return { ...result, idempotent_replay: false };
     };
@@ -888,7 +920,8 @@ export async function selectTurn(req, opts = {}) {
     const bm25Hits = bm25.search(prompt, index.skills.length);
     const bm25HitSet = new Set(bm25Hits.map((h) => h.skill.name));
     const wakeHints = [];
-    for (const r of MANDATORY_WAKE_PATTERNS) {
+    const mandatoryTriggers = compileMandatoryTriggers(index.mandatory_triggers);
+    for (const r of mandatoryTriggers) {
       if (r.re.test(prompt)) {
         for (const skName of r.skills) {
           if (byName.has(skName) && !wakeHints.includes(skName)) wakeHints.push(skName);
@@ -1128,7 +1161,7 @@ function printHelp() {
   process.stdout.write(
     'Usage:\n' +
     '  node bin/fm-skill-turn.mjs select --session-id <id> --turn-id <id> --workspace <dir>\n' +
-    '       --harness <claude|omp> [--fm-home <dir>] [--fm-root <dir>] [--home <dir>]\n' +
+    '       --harness <claude|claude-proxy|omp> [--fm-home <dir>] [--fm-root <dir>] [--home <dir>]\n' +
     '       [--config-dir <dir>] [--state-dir <dir>] [--overflow-dir <dir>] [--cache <path>]\n' +
     '       [--no-cache] [--root <label>=<dir>]... [--only-roots] [--profile <recall|precision>]\n' +
     '       [--force-privacy-degraded <reason>] [--request-identity-sha256 <64-hex>]\n' +

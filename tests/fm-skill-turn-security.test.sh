@@ -618,6 +618,8 @@ DELIVERABLES=(
   "$ROOT/tests/fm-skill-turn.test.sh"
   "$ROOT/tests/fm-skill-turn-security.test.sh"
   "$ROOT/tests/fm-skill-turn-adapters.test.sh"
+  "$ROOT/tests/fm-skill-turn-slice2.test.sh"
+  "$ROOT/.agents/skills/agent-skill-trigger-index/triggers.json"
   "$SPAWN_SLICE"
   "$DOC_SLICE"
 )

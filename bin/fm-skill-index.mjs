@@ -383,6 +383,35 @@ export function defaultCachePath(homeDir = os.homedir()) {
   return path.join(homeDir, '.cache', 'fm-skills', 'index.v1.json');
 }
 
+export function loadMandatoryTriggerTable(fmRoot = DEFAULT_FM_ROOT) {
+  const triggerPath = path.join(path.resolve(fmRoot), '.agents', 'skills', 'agent-skill-trigger-index', 'triggers.json');
+  let st;
+  try {
+    st = fs.lstatSync(triggerPath);
+    if (!st.isFile() || st.isSymbolicLink()) return { path: triggerPath, mtime_ms: 0, triggers: [] };
+  } catch {
+    return { path: triggerPath, mtime_ms: 0, triggers: [] };
+  }
+  const raw = fs.readFileSync(triggerPath, 'utf8');
+  const parsed = JSON.parse(raw);
+  if (!parsed || parsed.schema !== 'fm-mandatory-triggers.v1' || !Array.isArray(parsed.triggers)) {
+    throw new Error(`Invalid mandatory trigger manifest at ${triggerPath}`);
+  }
+  const compiled = [];
+  for (const entry of parsed.triggers) {
+    if (!entry || typeof entry.id !== 'string' || typeof entry.pattern !== 'string' || !Array.isArray(entry.skills)) {
+      throw new Error(`Invalid trigger entry in ${triggerPath}`);
+    }
+    const flags = typeof entry.flags === 'string' ? entry.flags : '';
+    // Validate regex syntax at index-build time so corrupt patterns fail closed early.
+    new RegExp(entry.pattern, flags);
+    const skills = entry.skills.filter((s) => typeof s === 'string' && s.trim()).map((s) => s.trim());
+    if (!skills.length) throw new Error(`Trigger ${entry.id} in ${triggerPath} has no skills`);
+    compiled.push({ id: entry.id, pattern: entry.pattern, flags, skills });
+  }
+  return { path: triggerPath, mtime_ms: Math.floor(st.mtimeMs), triggers: compiled };
+}
+
 /**
  * Builds or loads a fresh compiled skill index for the resolved roots.
  */
@@ -404,13 +433,14 @@ export function buildSkillIndex({
     : defaultSkillRoots({ workspace, fmRoot, fmHome, homeDir, extraRoots });
 
   const authorizedRealRoots = [...new Set(roots.map((r) => r.realpath).filter(Boolean))];
-  const signature = computeRootsSignature(roots);
+  const triggerTable = loadMandatoryTriggerTable(fmRoot);
+  const signature = sha256Text(`${computeRootsSignature(roots)}\ntriggers:${triggerTable.path}:${triggerTable.mtime_ms}`);
   const resolvedCachePath = cachePath || defaultCachePath(homeDir);
 
   if (useCache && resolvedCachePath && fs.existsSync(resolvedCachePath)) {
     try {
       const cached = JSON.parse(fs.readFileSync(resolvedCachePath, 'utf8'));
-      if (cached && cached.schema_version === 1 && cached.signature === signature && Array.isArray(cached.skills)) {
+      if (cached && cached.schema_version === 1 && cached.signature === signature && Array.isArray(cached.skills) && Array.isArray(cached.mandatory_triggers)) {
         return { ...cached, authorized_skill_roots: authorizedRealRoots, roots, cache_hit: true };
       }
     } catch {
@@ -488,6 +518,7 @@ export function buildSkillIndex({
     roots,
     skill_count: skills.length,
     refused_count: refused.length,
+    mandatory_triggers: triggerTable.triggers,
     skills,
     refused,
     cache_hit: false,

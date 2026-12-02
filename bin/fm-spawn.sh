@@ -7563,9 +7563,21 @@ spawn_assert_agent_worktree
 # Judge only after entering the task copy so skill paths target the worker's
 # actual files. Raw commands without supported brief transport stay untouched.
 ZERO_CONTEXT_SKILLS=0
-if { [ "$KIND" = ship ] || [ "$KIND" = scout ]; } && [ "$RAW_LAUNCH" = 0 ] && [ "$OMP_NO_HELPERS" = 0 ] && [ "$HARNESS" = omp ] &&
+CLAUDE_SKILL_HANDOFF_DIR=''
+if { [ "$KIND" = ship ] || [ "$KIND" = scout ]; } && [ "$RAW_LAUNCH" = 0 ] &&
   { [ -f "$CONFIG/zero-context-skills" ] || [ "${FM_ZERO_CONTEXT_SKILLS:-0}" = 1 ]; }; then
-  ZERO_CONTEXT_SKILLS=1
+  if [ "$HARNESS" = omp ] && [ "$OMP_NO_HELPERS" = 0 ]; then
+    ZERO_CONTEXT_SKILLS=1
+  elif [ "$HARNESS" = claude ]; then
+    if [ "$CLAUDE_LAUNCH_BIN" = "$SCRIPT_DIR/fm-teamclaude-launch.sh" ] &&
+      "$SCRIPT_DIR/fm-teamclaude-launch.sh" --check-capability zeroContextSkills >/dev/null 2>&1; then
+      ZERO_CONTEXT_SKILLS=1
+      CLAUDE_SKILL_HANDOFF_DIR="$STATE_REAL/skill-picker-handoff/$ID"
+      (umask 077 && rm -rf -- "$CLAUDE_SKILL_HANDOFF_DIR" && mkdir -p -- "$CLAUDE_SKILL_HANDOFF_DIR") || exit 1
+    else
+      echo "skill selection for $ID: staying on legacy launch-time picker (managed Claude zero-context skills require config/claude-launcher=teamclaude with zeroContextSkills proxy capability)" >&2
+    fi
+  fi
 fi
 SKILL_SELECTION_BOUND=30
 SKILL_SELECTION_STATUS='' SKILL_SELECTION_REASON='' SKILL_SELECTION_PICKED=''
@@ -8149,6 +8161,14 @@ BUSY_GEN=
     busy_suffix="--gen $(shell_quote "$BUSY_GEN") --source claude-hook"
     j_submit=$(json_escape "$busy_cmd_prefix busy $busy_suffix --event user-prompt-submit 2>/dev/null || true")
     submit_entries="{\"type\":\"command\",\"command\":\"$j_submit\"}"
+    skill_compact_entry=''
+    if [ "$ZERO_CONTEXT_SKILLS" = 1 ] && [ "$KIND" != secondmate ] && [ -n "$CLAUDE_SKILL_HANDOFF_DIR" ]; then
+      skill_hook_prefix="FM_HOME=$(shell_quote "$FM_HOME") FM_CONFIG_OVERRIDE=$(shell_quote "$CONFIG") FM_STATE_OVERRIDE=$(shell_quote "$STATE_REAL") FM_SKILL_STATE_DIR=$(shell_quote "$STATE_REAL/skill-picker-sessions") FM_SKILL_HANDOFF_DIR=$(shell_quote "$CLAUDE_SKILL_HANDOFF_DIR") FM_SKILL_PICKER_SESSION_ID=$(shell_quote "$ID") FM_SKILL_PICKER_WORKER_KIND=$(shell_quote "$KIND") $(shell_quote "$FM_ROOT/bin/fm-claude-skill-hook.sh")"
+      j_skill_submit=$(json_escape "$skill_hook_prefix --event submit")
+      j_skill_compact=$(json_escape "$skill_hook_prefix --event compact")
+      submit_entries="$submit_entries,{\"type\":\"command\",\"command\":\"$j_skill_submit\"}"
+      skill_compact_entry="\"SessionStart\":[{\"matcher\":\"compact\",\"hooks\":[{\"type\":\"command\",\"command\":\"$j_skill_compact\"}]}],"
+    fi
     j_stopfail=$(json_escape "$busy_cmd_prefix idle $busy_suffix --event stop-failure 2>/dev/null || true")
     j_sessionend=$(json_escape "$busy_cmd_prefix idle $busy_suffix --event session-end 2>/dev/null || true")
     guard_entries=
@@ -8182,7 +8202,7 @@ BUSY_GEN=
       j_stop=$(json_escape "${stop_turnend}$busy_cmd_prefix idle $busy_suffix --event stop 2>/dev/null || true")
       stop_entry="\"Stop\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"$j_stop\"}]}],"
     fi
-    hooks_json="\"hooks\":{${guard_entries}\"UserPromptSubmit\":[{\"hooks\":[${submit_entries}]}],${stop_entry}\"StopFailure\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"$j_stopfail\"}]}],\"SessionEnd\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"$j_sessionend\"}]}]}"
+    hooks_json="\"hooks\":{${guard_entries}${skill_compact_entry}\"UserPromptSubmit\":[{\"hooks\":[${submit_entries}]}],${stop_entry}\"StopFailure\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"$j_stopfail\"}]}],\"SessionEnd\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"$j_sessionend\"}]}]}"
     if [ "$KIND" = secondmate ]; then
       session_keys='"feedbackDrafts":"off"'
       if [ "$KEEP_AI_TRAILERS" != 1 ]; then
@@ -8971,6 +8991,9 @@ LAUNCH=${LAUNCH//__CLAUDESESSION__/$CLAUDE_SESSION_FLAG}
 # Teardown leaves it in place as evidence of the stop.
 if [ "$CLAUDE_DEBUG" = 1 ]; then
   LAUNCH="CLAUDE_CODE_DIAGNOSTICS_FILE=$(shell_quote "$STATE_REAL/$ID.claude-diagnostics.jsonl") $LAUNCH"
+fi
+if [ "$ZERO_CONTEXT_SKILLS" = 1 ] && [ "$HARNESS" = claude ] && [ -n "$CLAUDE_SKILL_HANDOFF_DIR" ]; then
+  LAUNCH="FM_TC_ZERO_CTX_SKILLS=1 FM_TC_SKILL_HANDOFF_DIR=$(shell_quote "$CLAUDE_SKILL_HANDOFF_DIR") $LAUNCH"
 fi
 LAUNCH=${LAUNCH//__CLAUDEPERMFLAG__/$CLAUDE_PERM_FLAG}
 # A direct launch keeps the bare word, byte-identical to launches before the

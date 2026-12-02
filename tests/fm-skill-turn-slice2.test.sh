@@ -1,0 +1,382 @@
+#!/usr/bin/env bash
+# Slice 2 verification suite for Firstmate's zero-context per-turn skill picker:
+#   - S2-A: TeamClaude capability probe, ANTHROPIC_CUSTOM_HEADERS wiring, claude-proxy
+#     inline handoff delivery (>12 KB without truncation), and managed Claude fm-spawn.sh opt-in
+#   - S2-B: Single-owner mandatory trigger table (.agents/skills/agent-skill-trigger-index/triggers.json)
+#     compiled into index.v1.json + repo invariant against agent-skill-trigger-index/SKILL.md
+#   - S2-C: Bounded turns_by_id retention (FM_SKILL_MAX_TURNS) and config/skill-picker.json +
+#     --profile precision behavioral coverage (including malformed-config fail-closed)
+#   - S2-D: Small-skill inline preservation under Claude shrinkSteps (T1) and mixed task-inbox
+#     doorbell + trailing prompt line preservation
+set -eu
+
+# shellcheck source=tests/fixtures.sh
+. "$(dirname "${BASH_SOURCE[0]}")/fixtures.sh"
+# shellcheck source=tests/fm-skill-turn-helpers.sh
+. "$(dirname "${BASH_SOURCE[0]}")/fm-skill-turn-helpers.sh"
+
+command -v node >/dev/null 2>&1 || { printf 'skip: node not found\n'; exit 0; }
+command -v jq >/dev/null 2>&1 || { printf 'skip: jq not found\n'; exit 0; }
+
+fm_skill_turn_init_fixtures fm-skill-turn-slice2
+
+# ---------------------------------------------------------------------------
+# 1. S2-B: Single-owner mandatory trigger table & repo invariant
+# ---------------------------------------------------------------------------
+node - "$ROOT" "$TMP_ROOT" <<'JS'
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { execFileSync } = require('node:child_process');
+
+const root = process.argv[2];
+const tmpRoot = process.argv[3];
+const trigPath = path.join(root, '.agents/skills/agent-skill-trigger-index/triggers.json');
+const indexDoc = fs.readFileSync(path.join(root, '.agents/skills/agent-skill-trigger-index/SKILL.md'), 'utf8');
+const manifest = JSON.parse(fs.readFileSync(trigPath, 'utf8'));
+
+assert.equal(manifest.schema, 'fm-mandatory-triggers.v1');
+assert.ok(Array.isArray(manifest.triggers) && manifest.triggers.length >= 8, 'expected >= 8 triggers');
+
+const seenIds = new Set();
+for (const t of manifest.triggers) {
+  assert.ok(t.id && !seenIds.has(t.id), `duplicate or empty trigger id: ${t.id}`);
+  seenIds.add(t.id);
+  new RegExp(t.pattern, t.flags || '');
+  assert.ok(Array.isArray(t.skills) && t.skills.length > 0);
+  for (const sk of t.skills) {
+    const skFile = path.join(root, '.agents/skills', sk, 'SKILL.md');
+    if (fs.existsSync(skFile)) {
+      const text = fs.readFileSync(skFile, 'utf8');
+      if (/^user-invocable:\s*false\b/m.test(text)) {
+        assert.ok(indexDoc.includes('`' + sk + '`'), `agent-only skill ${sk} in triggers.json missing from agent-skill-trigger-index/SKILL.md`);
+      }
+    }
+  }
+}
+
+const built = JSON.parse(execFileSync('node', [
+  path.join(root, 'bin/fm-skill-index.mjs'), 'build',
+  '--workspace', root, '--fm-root', root, '--home', tmpRoot,
+  '--cache', path.join(tmpRoot, 's2b-index.json'), '--json',
+], { encoding: 'utf8' }));
+
+assert.ok(Array.isArray(built.mandatory_triggers), 'compiled index must include mandatory_triggers');
+assert.equal(built.mandatory_triggers.length, manifest.triggers.length);
+assert.ok(built.mandatory_triggers.some((t) => t.id === 'secondmate' && t.skills.includes('secondmate-provisioning')));
+assert.ok(built.mandatory_triggers.some((t) => t.id === 'diagnostic-reasoning-repeat' && t.skills.includes('diagnostic-reasoning')));
+JS
+pass "S2-B single-owner triggers.json compiles into index.v1.json and matches agent-skill-trigger-index/SKILL.md"
+
+# ---------------------------------------------------------------------------
+# 2. S2-C: Bounded turns_by_id retention + config/skill-picker.json & --profile precision
+# ---------------------------------------------------------------------------
+node - "$ROOT" "$TMP_ROOT" <<'JS'
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const http = require('node:http');
+const path = require('node:path');
+const { execFileSync, spawn } = require('node:child_process');
+
+const root = process.argv[2];
+const tmpRoot = process.argv[3];
+const ws = path.join(tmpRoot, 's2c-ws');
+const home = path.join(tmpRoot, 's2c-home');
+const stateDir = path.join(tmpRoot, 's2c-state');
+const cfgDir = path.join(home, 'config');
+fs.mkdirSync(path.join(ws, '.agents/skills/opt-skill'), { recursive: true });
+fs.mkdirSync(path.join(ws, '.agents/skills/mand-skill'), { recursive: true });
+fs.mkdirSync(cfgDir, { recursive: true });
+fs.mkdirSync(stateDir, { recursive: true });
+
+fs.writeFileSync(path.join(ws, '.agents/skills/opt-skill/SKILL.md'), '---\nname: opt-skill\ndescription: Optional helper for widget calibration.\n---\n# Opt Skill\nCalibrate widgets.\n');
+fs.writeFileSync(path.join(ws, '.agents/skills/mand-skill/SKILL.md'), '---\nname: mand-skill\ndescription: Mandatory procedure for safety audits.\nuser-invocable: false\n---\n# Mand Skill\nRun safety audit.\n');
+
+const runTurn = (turnId, prompt, extraArgs = [], extraEnv = {}) => {
+  const out = execFileSync('node', [
+    path.join(root, 'bin/fm-skill-turn.mjs'), 'select',
+    '--session-id', 'bounded-sess', '--turn-id', turnId,
+    '--workspace', ws, '--harness', 'claude-proxy',
+    '--fm-home', home, '--fm-root', root, '--config-dir', cfgDir, '--state-dir', stateDir,
+    '--root', `ws=${path.join(ws, '.agents/skills')}`, '--only-roots',
+    '--cache', path.join(tmpRoot, 's2c-idx.json'),
+    ...extraArgs,
+  ], {
+    input: JSON.stringify({ prompt, assistant_summary: '' }),
+    encoding: 'utf8',
+    env: { ...process.env, FM_TEST_SEAM: '1', FM_TYPESAFE_TEST_ENDPOINT: 'http://127.0.0.1:1/ts', FM_OPENROUTER_TEST_ENDPOINT: 'http://127.0.0.1:1/or', ...extraEnv },
+  });
+  return JSON.parse(out);
+};
+
+// Bounded turns_by_id: 7 turns with FM_SKILL_MAX_TURNS=3 retains exactly 3 turns (t5..t7).
+for (let i = 1; i <= 7; i++) {
+  runTurn(`t${i}`, `turn ${i} plain question`, [], { FM_SKILL_MAX_TURNS: '3' });
+}
+const sessSub = path.join(stateDir, 'skill-picker-sessions');
+const sessFiles = fs.readdirSync(sessSub).filter((f) => f.endsWith('.json'));
+assert.equal(sessFiles.length, 1);
+const sessData = JSON.parse(fs.readFileSync(path.join(sessSub, sessFiles[0]), 'utf8'));
+assert.deepEqual(Object.keys(sessData.turns_by_id), ['t5', 't6', 't7']);
+assert.deepEqual(sessData.turn_order, ['t5', 't6', 't7']);
+
+// Replay t7 succeeds idempotently.
+const replay7 = runTurn('t7', 'turn 7 plain question', [], { FM_SKILL_MAX_TURNS: '3' });
+assert.equal(replay7.idempotent_replay, true);
+
+// Test precision profile (0.50/0.70) vs recall profile (0.40/0.50) via mock TypeSafe server
+// returning p(opt-skill)=0.60 (picked under recall >=0.50, rejected under precision <0.70)
+// and p(mand-skill)=0.45 (picked under recall >=0.40, rejected under precision <0.50).
+const server = http.createServer((req, res) => {
+  let body = '';
+  req.on('data', (c) => (body += c));
+  req.on('end', () => {
+    const parsed = JSON.parse(body);
+    const answers = {};
+    for (const qid of Object.keys(parsed.questions || {})) {
+      if (qid === 'fits::opt-skill') answers[qid] = { type: 'noul', noul: 0.60 };
+      else if (qid === 'fits::mand-skill') answers[qid] = { type: 'noul', noul: 0.45 };
+      else answers[qid] = { type: 'noul', noul: 0.10 };
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ model: '~typesafe/jev-latest', answers, usage: { input_tokens: 120, output_tokens: 4 } }));
+  });
+});
+
+(async () => {
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const port = server.address().port;
+  const runAsync = (sessId, turnId, extraArgs = []) => new Promise((resolve, reject) => {
+    const child = spawn('node', [
+      path.join(root, 'bin/fm-skill-turn.mjs'), 'select',
+      '--session-id', sessId, '--turn-id', turnId,
+      '--workspace', ws, '--harness', 'claude-proxy',
+      '--fm-home', home, '--fm-root', root, '--config-dir', cfgDir, '--state-dir', stateDir,
+      '--root', `ws=${path.join(ws, '.agents/skills')}`, '--only-roots',
+      '--cache', path.join(tmpRoot, 's2c-idx.json'),
+      ...extraArgs,
+    ], {
+      env: { ...process.env, FM_TEST_SEAM: '1', TYPESAFE_API_KEY: 'ts-test', FM_TYPESAFE_TEST_ENDPOINT: `http://127.0.0.1:${port}/v1/systemone`, FM_OPENROUTER_TEST_ENDPOINT: 'http://127.0.0.1:1/or' },
+    });
+    let out = '', err = '';
+    child.stdout.on('data', (d) => (out += d));
+    child.stderr.on('data', (d) => (err += d));
+    child.stdin.end(JSON.stringify({ prompt: 'widget calibration and safety audits', assistant_summary: '' }));
+    child.on('close', (code) => (code === 0 ? resolve(JSON.parse(out)) : reject(new Error(`rc=${code} ${err}`))));
+  });
+
+  // Default recall (0.40/0.50): picks both opt-skill (0.60) and mand-skill (0.45).
+  const rRecall = await runAsync('prof-recall', 't1');
+  assert.ok(rRecall.active_skills.includes('opt-skill'), 'recall should pick opt-skill at 0.60');
+  assert.ok(rRecall.active_skills.includes('mand-skill'), 'recall should pick mand-skill at 0.45');
+
+  // CLI --profile precision (0.50/0.70): drops both (0.60 < 0.70, 0.45 < 0.50).
+  const rPrec = await runAsync('prof-prec', 't1', ['--profile', 'precision']);
+  assert.equal(rPrec.active_skills.includes('opt-skill'), false, 'precision should reject opt-skill at 0.60');
+  assert.equal(rPrec.active_skills.includes('mand-skill'), false, 'precision should reject mand-skill at 0.45');
+
+  // config/skill-picker.json sets profile: precision + custom mandatory_threshold: 0.42
+  fs.writeFileSync(path.join(cfgDir, 'skill-picker.json'), JSON.stringify({ profile: 'precision', mandatory_threshold: 0.42 }));
+  const rCfg = await runAsync('prof-cfg', 't1');
+  assert.equal(rCfg.active_skills.includes('opt-skill'), false, 'config precision rejects opt-skill at 0.60');
+  assert.equal(rCfg.active_skills.includes('mand-skill'), true, 'config custom mandatory_threshold 0.42 picks mand-skill at 0.45');
+
+  // Malformed config/skill-picker.json fails closed to safe recall defaults without crashing.
+  fs.writeFileSync(path.join(cfgDir, 'skill-picker.json'), '{not-valid-json');
+  const rMalformed = await runAsync('prof-malformed', 't1');
+  assert.ok(rMalformed.active_skills.includes('opt-skill'), 'malformed config falls back to safe recall default');
+
+  server.close();
+})().catch((e) => { console.error(e); server.close(); process.exit(1); });
+JS
+pass "S2-C bounded turns_by_id retention and config/skill-picker.json + --profile precision verified"
+
+# ---------------------------------------------------------------------------
+# 3. S2-D (T1): Small-skill inline preservation under Claude shrinkSteps
+# ---------------------------------------------------------------------------
+node - "$ROOT" "$TMP_ROOT" <<'JS'
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const http = require('node:http');
+const path = require('node:path');
+const { spawn } = require('node:child_process');
+
+const root = process.argv[2];
+const tmpRoot = process.argv[3];
+const ws = path.join(tmpRoot, 's2d-ws');
+const home = path.join(tmpRoot, 's2d-home');
+const stateDir = path.join(tmpRoot, 's2d-state');
+const cfgDir = path.join(home, 'config');
+fs.mkdirSync(path.join(ws, '.agents/skills/tiny-skill'), { recursive: true });
+fs.mkdirSync(path.join(ws, '.agents/skills/huge-skill'), { recursive: true });
+fs.mkdirSync(cfgDir, { recursive: true });
+fs.mkdirSync(stateDir, { recursive: true });
+
+fs.writeFileSync(path.join(ws, '.agents/skills/tiny-skill/SKILL.md'), '---\nname: tiny-skill\ndescription: Tiny checklist for deployments.\n---\n# Tiny\nCheck logs.\n');
+fs.writeFileSync(path.join(ws, '.agents/skills/huge-skill/SKILL.md'), `---\nname: huge-skill\ndescription: Huge deployment playbook.\n---\n# Huge\n${'A'.repeat(12000)}\n`);
+
+const server = http.createServer((req, res) => {
+  let body = '';
+  req.on('data', (c) => (body += c));
+  req.on('end', () => {
+    const parsed = JSON.parse(body);
+    const answers = {};
+    for (const qid of Object.keys(parsed.questions || {})) {
+      answers[qid] = { type: 'noul', noul: qid.startsWith('fits::') ? 0.95 : 0.05 };
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ model: '~typesafe/jev-latest', answers, usage: { input_tokens: 120, output_tokens: 4 } }));
+  });
+});
+
+(async () => {
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const port = server.address().port;
+  const runSelect = (harness, sessId) => new Promise((resolve, reject) => {
+    const child = spawn('node', [
+      path.join(root, 'bin/fm-skill-turn.mjs'), 'select',
+      '--session-id', sessId, '--turn-id', 't1',
+      '--workspace', ws, '--harness', harness,
+      '--fm-home', home, '--fm-root', root, '--config-dir', cfgDir, '--state-dir', stateDir,
+      '--root', `ws=${path.join(ws, '.agents/skills')}`, '--only-roots',
+      '--cache', path.join(tmpRoot, 's2d-idx.json'),
+    ], {
+      env: { ...process.env, FM_TEST_SEAM: '1', TYPESAFE_API_KEY: 'ts-test', FM_TYPESAFE_TEST_ENDPOINT: `http://127.0.0.1:${port}/v1/systemone`, FM_OPENROUTER_TEST_ENDPOINT: 'http://127.0.0.1:1/or' },
+    });
+    let out = '', err = '';
+    child.stdout.on('data', (d) => (out += d));
+    child.stderr.on('data', (d) => (err += d));
+    child.stdin.end(JSON.stringify({ prompt: 'deployment checklist and huge deployment playbook', assistant_summary: '' }));
+    child.on('close', (code) => (code === 0 ? resolve(JSON.parse(out)) : reject(new Error(`rc=${code} ${err}`))));
+  });
+
+  // Under --harness claude: huge-skill demotes to read_required, tiny-skill stays inline!
+  const resClaude = await runSelect('claude', 't1-claude');
+  const tiny = resClaude.deliveries.find((d) => d.name === 'tiny-skill');
+  const huge = resClaude.deliveries.find((d) => d.name === 'huge-skill');
+  assert.equal(tiny?.mode, 'inline', 'tiny skill must stay inline rather than inflating to read_required');
+  assert.equal(huge?.mode, 'read_required', 'huge skill must demote to read_required under claude budget');
+
+  // Under --harness claude-proxy: BOTH stay 100% inline (>12 KB delivered inline)!
+  const resProxy = await runSelect('claude-proxy', 't1-proxy');
+  assert.equal(resProxy.deliveries.find((d) => d.name === 'tiny-skill')?.mode, 'inline');
+  assert.equal(resProxy.deliveries.find((d) => d.name === 'huge-skill')?.mode, 'inline');
+  assert.ok(resProxy.rendered_context.length > 12000, 'claude-proxy delivers >12 KB inline without truncation');
+
+  server.close();
+})().catch((e) => { console.error(e); server.close(); process.exit(1); });
+JS
+pass "S2-D(T1) tiny skill stays inline under Claude budget and claude-proxy delivers >12 KB inline"
+
+# ---------------------------------------------------------------------------
+# 4. S2-A: fm-teamclaude-launch.sh --check-capability + ANTHROPIC_CUSTOM_HEADERS + hook handoff
+# ---------------------------------------------------------------------------
+TC_STUB_DIR="$TMP_ROOT/tc-stub"
+mkdir -p "$TC_STUB_DIR"
+cat >"$TC_STUB_DIR/teamclaude" <<'SH'
+#!/usr/bin/env bash
+case "${1:-}" in
+  status)
+    if [ "${STUB_TC_CAP:-1}" = 1 ]; then
+      printf '{"capabilities":{"zeroContextSkills":true}}\n'
+    else
+      printf '{"capabilities":{}}\n'
+    fi
+    ;;
+  env)
+    printf 'export HTTPS_PROXY=http://127.0.0.1:13456\n'
+    ;;
+esac
+SH
+chmod +x "$TC_STUB_DIR/teamclaude"
+
+if PATH="$TC_STUB_DIR:$PATH" STUB_TC_CAP=1 bash "$ROOT/bin/fm-teamclaude-launch.sh" --check-capability zeroContextSkills; then
+  pass "S2-A fm-teamclaude-launch.sh --check-capability succeeds when proxy advertises zeroContextSkills"
+else
+  fail "S2-A --check-capability failed when zeroContextSkills=true"
+fi
+
+if PATH="$TC_STUB_DIR:$PATH" STUB_TC_CAP=0 bash "$ROOT/bin/fm-teamclaude-launch.sh" --check-capability zeroContextSkills 2>/dev/null; then
+  fail "S2-A --check-capability should fail when proxy lacks zeroContextSkills"
+else
+  pass "S2-A fm-teamclaude-launch.sh --check-capability fails closed when capability is absent"
+fi
+
+tc_hdr_out=$(PATH="$TC_STUB_DIR:$PATH" STUB_TC_CAP=1 \
+  ANTHROPIC_CUSTOM_HEADERS="x-existing: yes" \
+  FM_TC_ZERO_CTX_SKILLS=1 FM_TC_SKILL_HANDOFF_DIR="/tmp/fm-handoff-test" \
+  bash "$ROOT/bin/fm-teamclaude-launch.sh" --exec bash -c 'printf "%s\n---UNSET:%s|%s\n" "${ANTHROPIC_CUSTOM_HEADERS:-}" "${FM_TC_ZERO_CTX_SKILLS:-}" "${FM_TC_SKILL_HANDOFF_DIR:-}"')
+if grep -qx 'x-existing: yes' <<<"$tc_hdr_out" &&
+  grep -qx 'x-teamclaude-zero-ctx-skills: 1' <<<"$tc_hdr_out" &&
+  grep -qx 'x-teamclaude-skill-handoff-dir: /tmp/fm-handoff-test' <<<"$tc_hdr_out" &&
+  grep -qx -- '---UNSET:|' <<<"$tc_hdr_out"; then
+  pass "S2-A fm-teamclaude-launch.sh appends custom headers, preserves existing headers, and unsets internal vars"
+else
+  fail "S2-A fm-teamclaude-launch.sh header injection mismatch: $tc_hdr_out"
+fi
+
+# Hook proxy handoff mode writes 0600 FM-SKILL-INJECT-V1 file with >12 KB skill inline and returns marker.
+HANDOFF_DIR="$TMP_ROOT/hook-handoff"
+(umask 077 && mkdir -p "$HANDOFF_DIR")
+hook_ws="$TMP_ROOT/s2d-ws"
+hook_out=$(FM_HOME="$TMP_ROOT/s2d-home" FM_CONFIG_OVERRIDE="$TMP_ROOT/s2d-home/config" \
+  FM_SKILL_STATE_DIR="$TMP_ROOT/hook-state" FM_SKILL_HANDOFF_DIR="$HANDOFF_DIR" \
+  FM_SKILL_EXTRA_ROOTS="ws=$hook_ws/.agents/skills" FM_SKILL_ONLY_ROOTS=1 \
+  FM_SKILL_CACHE_PATH="$TMP_ROOT/hook-idx.json" \
+  bash "$ROOT/bin/fm-claude-skill-hook.sh" --event submit <<JSON
+{"hook_event_name":"UserPromptSubmit","session_id":"hook-proxy-s1","prompt_id":"hp-1","cwd":"$hook_ws","prompt":"/huge-skill run playbook"}
+JSON
+)
+hook_ctx=$(jq -r '.hookSpecificOutput.additionalContext // ""' <<<"$hook_out")
+if [[ "$hook_ctx" =~ ^\<\!--\ tc-zero-ctx-skill-inject:([0-9a-f]{32})\ --\>$ ]]; then
+  nonce=${BASH_REMATCH[1]}
+  handoff_file="$HANDOFF_DIR/skill-inject-${nonce}.txt"
+  if [ -f "$handoff_file" ] && [ "$(head -n 1 "$handoff_file")" = "FM-SKILL-INJECT-V1" ] &&
+    [ "$(wc -c <"$handoff_file")" -gt 12000 ]; then
+    pass "S2-A hook handoff mode writes 0600 FM-SKILL-INJECT-V1 file (>12 KB inline) and returns compact marker"
+  else
+    fail "S2-A handoff file missing or malformed: $handoff_file"
+  fi
+else
+  fail "S2-A hook did not return compact handoff marker: $hook_ctx"
+fi
+
+# ---------------------------------------------------------------------------
+# 5. S2-D (Note #2): Mixed task-inbox doorbell preserves BOTH doorbell body AND trailing lines
+# ---------------------------------------------------------------------------
+INBOX_DIR="$TMP_ROOT/task-inbox"
+mkdir -p "$INBOX_DIR"
+cat >"$INBOX_DIR/001.msg" <<'MSG'
+schema=fm-task-inbox.v1
+--
+/tiny-skill first instruction from doorbell
+MSG
+MIXED_LOG="$TMP_ROOT/mixed-receipt.jsonl"
+FM_HOME="$TMP_ROOT/s2d-home" FM_CONFIG_OVERRIDE="$TMP_ROOT/s2d-home/config" \
+  FM_SKILL_STATE_DIR="$TMP_ROOT/mixed-state" FM_TASK_INBOX="$INBOX_DIR" \
+  FM_SKILL_EXTRA_ROOTS="ws=$hook_ws/.agents/skills" FM_SKILL_ONLY_ROOTS=1 \
+  FM_SKILL_CACHE_PATH="$TMP_ROOT/hook-idx.json" \
+  FM_SKILL_RECEIPT_LOG="$MIXED_LOG" \
+  FM_TEST_SEAM=1 FM_TYPESAFE_TEST_ENDPOINT=http://127.0.0.1:1/ts FM_OPENROUTER_TEST_ENDPOINT=http://127.0.0.1:1/or \
+  bash "$ROOT/bin/fm-claude-skill-hook.sh" --event submit <<JSON >/dev/null
+{"hook_event_name":"UserPromptSubmit","session_id":"mixed-s1","prompt_id":"m1","cwd":"$hook_ws","prompt":": Firstmate instruction waiting: '$INBOX_DIR/001.msg' in \"\$FM_TASK_INBOX\"\nsecond trailing prompt line"}
+JSON
+# Verify via idempotent conflict check that BOTH substituted doorbell body AND trailing line were hashed into the prompt.
+mixed_replay=$(FM_HOME="$TMP_ROOT/s2d-home" FM_CONFIG_OVERRIDE="$TMP_ROOT/s2d-home/config" \
+  FM_SKILL_STATE_DIR="$TMP_ROOT/mixed-state" \
+  FM_SKILL_EXTRA_ROOTS="ws=$hook_ws/.agents/skills" FM_SKILL_ONLY_ROOTS=1 \
+  FM_SKILL_CACHE_PATH="$TMP_ROOT/hook-idx.json" \
+  FM_TEST_SEAM=1 FM_TYPESAFE_TEST_ENDPOINT=http://127.0.0.1:1/ts FM_OPENROUTER_TEST_ENDPOINT=http://127.0.0.1:1/or \
+  node "$ROOT/bin/fm-skill-turn.mjs" select --session-id mixed-s1 --turn-id m1 --workspace "$hook_ws" --harness claude \
+    --fm-home "$TMP_ROOT/s2d-home" --fm-root "$ROOT" --config-dir "$TMP_ROOT/s2d-home/config" --state-dir "$TMP_ROOT/mixed-state" \
+    --root "ws=$hook_ws/.agents/skills" --only-roots --cache "$TMP_ROOT/hook-idx.json" <<'JSON'
+{"prompt":"/tiny-skill first instruction from doorbell\nsecond trailing prompt line","assistant_summary":""}
+JSON
+)
+if jq -e '.idempotent_replay == true and (.active_skills | index("tiny-skill") != null)' <<<"$mixed_replay" >/dev/null; then
+  pass "S2-D mixed task-inbox doorbell preserves BOTH substituted doorbell body and trailing prompt lines"
+else
+  fail "S2-D mixed task-inbox doorbell did not match expected combined prompt: $mixed_replay"
+fi
+
+printf '# all fm-skill-turn-slice2 tests passed\n'

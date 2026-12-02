@@ -52,6 +52,7 @@
 #   FM_TASK_INBOX            This task's steering inbox, named by task-inbox doorbells.
 #   FM_SKILL_STATE_DIR       Directory holding the skill-picker-sessions state.
 #   FM_SKILL_OVERFLOW_DIR    Per-launch 0700 directory for Claude overflow manifests.
+#   FM_SKILL_HANDOFF_DIR     Per-session 0700 directory for TeamClaude proxy handoff payloads.
 #   FM_SKILL_PICKER_SESSION_ID   Task id; the session id only when hook JSON has no .session_id.
 #   FM_SKILL_PICKER_WORKER_KIND  Worker kind (ship|scout) when <task>.meta does not record one.
 #   FM_SKILL_WORKSPACE       Override workspace path (defaults to hook JSON .cwd or PWD).
@@ -120,8 +121,17 @@ exec_interactive() {  # <claude|omp> [--] [args...]
       base=$(cat -- "$settings_file") || { echo "error: could not read the --settings file" >&2; exit 1; }
       ;;
   esac
-  # Resolve state, home, config, and a fresh per-launch overflow directory to canonical absolute
-  # paths so mid-session cd cannot redirect manifests outside the grant and sessions stay isolated.
+  # Prefer TeamClaude proxy wire stripping + direct handoff injection when
+  # config/claude-launcher=teamclaude and the live proxy advertises zeroContextSkills.
+  local use_tc_proxy=0
+  if [ -z "${CLAUDE_LAUNCH_BIN:-}" ] && [ -f "$config_dir/claude-launcher" ] &&
+    [ "$(tr -d '[:space:]' <"$config_dir/claude-launcher" 2>/dev/null || true)" = teamclaude ] &&
+    [ -x "$SCRIPT_DIR/fm-teamclaude-launch.sh" ] &&
+    "$SCRIPT_DIR/fm-teamclaude-launch.sh" --check-capability zeroContextSkills >/dev/null 2>&1; then
+    use_tc_proxy=1
+  fi
+  # Resolve state, home, config, and a fresh per-launch overflow/handoff directory to canonical
+  # absolute paths so mid-session cd cannot redirect files outside the grant and sessions stay isolated.
   (umask 077 && mkdir -p "$state_dir/skill-picker-overflow") || exit 1
   state_dir=$(cd "$state_dir" && pwd -P) || exit 1
   [ ! -d "$fm_home" ] || fm_home=$(cd "$fm_home" && pwd -P) || exit 1
@@ -149,8 +159,13 @@ exec_interactive() {  # <claude|omp> [--] [args...]
   trap 'forward_signal INT' INT
   trap 'forward_signal TERM' TERM
   trap 'forward_signal HUP' HUP
-  hook_cmd=$(printf 'FM_HOME=%q FM_CONFIG_OVERRIDE=%q FM_SKILL_STATE_DIR=%q FM_SKILL_OVERFLOW_DIR=%q %q' \
-    "$fm_home" "$config_dir" "$state_dir" "$SESSION_OVERFLOW_DIR" "$SCRIPT_DIR/fm-claude-skill-hook.sh")
+  if [ "$use_tc_proxy" -eq 1 ]; then
+    hook_cmd=$(printf 'FM_HOME=%q FM_CONFIG_OVERRIDE=%q FM_SKILL_STATE_DIR=%q FM_SKILL_HANDOFF_DIR=%q %q' \
+      "$fm_home" "$config_dir" "$state_dir" "$SESSION_OVERFLOW_DIR" "$SCRIPT_DIR/fm-claude-skill-hook.sh")
+  else
+    hook_cmd=$(printf 'FM_HOME=%q FM_CONFIG_OVERRIDE=%q FM_SKILL_STATE_DIR=%q FM_SKILL_OVERFLOW_DIR=%q %q' \
+      "$fm_home" "$config_dir" "$state_dir" "$SESSION_OVERFLOW_DIR" "$SCRIPT_DIR/fm-claude-skill-hook.sh")
+  fi
   hooks=$(jq -cn --arg cmd "$hook_cmd" '{
     UserPromptSubmit: [{hooks: [{type: "command", command: ($cmd + " --event submit")}]}],
     SessionStart: [{matcher: "compact", hooks: [{type: "command", command: ($cmd + " --event compact")}]}]
@@ -171,7 +186,12 @@ exec_interactive() {  # <claude|omp> [--] [args...]
   # Preserve original stdin across backgrounding so wait stays interruptible and INT/TERM/HUP
   # forward immediately to the child Claude process before cleanup.
   exec 3<&0
-  "${CLAUDE_LAUNCH_BIN:-claude}" --disable-slash-commands --add-dir "$SESSION_OVERFLOW_DIR" --settings "$effective_settings" ${args[@]+"${args[@]}"} <&3 &
+  if [ "$use_tc_proxy" -eq 1 ]; then
+    FM_TC_ZERO_CTX_SKILLS=1 FM_TC_SKILL_HANDOFF_DIR="$SESSION_OVERFLOW_DIR" \
+      "$SCRIPT_DIR/fm-teamclaude-launch.sh" --settings "$effective_settings" ${args[@]+"${args[@]}"} <&3 &
+  else
+    "${CLAUDE_LAUNCH_BIN:-claude}" --disable-slash-commands --add-dir "$SESSION_OVERFLOW_DIR" --settings "$effective_settings" ${args[@]+"${args[@]}"} <&3 &
+  fi
   CHILD_PID=$!
   exec 3<&-
   wait "$CHILD_PID" || rc=$?
@@ -338,12 +358,17 @@ done <<<"$prompt"
 
 assistant_summary=$(jq -r '.assistant_summary // ""' <<<"$payload" 2>/dev/null || true)
 
+picker_harness=claude
+if [ -n "${FM_SKILL_HANDOFF_DIR:-}" ] && [ -d "$FM_SKILL_HANDOFF_DIR" ]; then
+  picker_harness=claude-proxy
+fi
+
 turn_args=(
   select
   --session-id "$session_id"
   --turn-id "$turn_id"
   --workspace "$workspace"
-  --harness claude
+  --harness "$picker_harness"
   --fm-home "$fm_home"
   --fm-root "$FM_ROOT"
   --config-dir "$config_dir"
@@ -398,6 +423,21 @@ fi
 if [ -n "${FM_SKILL_RECEIPT_LOG:-}" ]; then
   jq -c --arg session "$session_id" \
     '{event: "submit", session_id: $session, turn_id: .turn_id, result: .}' <<<"$result_json" >>"$FM_SKILL_RECEIPT_LOG" 2>/dev/null || true
+fi
+
+if [ "$picker_harness" = claude-proxy ]; then
+  rendered_ctx=$(jq -r '.rendered_context // ""' <<<"$result_json")
+  if [ -z "$rendered_ctx" ]; then
+    printf '{}\n'
+    exit 0
+  fi
+  handoff_nonce=$(node -e 'process.stdout.write(require("node:crypto").randomBytes(16).toString("hex"))')
+  handoff_tmp="$FM_SKILL_HANDOFF_DIR/.skill-inject-${handoff_nonce}.tmp.$$"
+  handoff_final="$FM_SKILL_HANDOFF_DIR/skill-inject-${handoff_nonce}.txt"
+  (umask 077 && printf 'FM-SKILL-INJECT-V1\n%s' "$rendered_ctx" >"$handoff_tmp" && mv -f -- "$handoff_tmp" "$handoff_final")
+  jq -cn --arg marker "<!-- tc-zero-ctx-skill-inject:${handoff_nonce} -->" \
+    '{hookSpecificOutput: {hookEventName: "UserPromptSubmit", additionalContext: $marker}}'
+  exit 0
 fi
 
 jq -c 'if (.rendered_context // "") == "" then {}
