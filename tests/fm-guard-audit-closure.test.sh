@@ -82,7 +82,71 @@ printf '%s\n' "$audit_json" | jq -e '
   .ok == true
   and (.emissions_by_guard["pool-slot-allocation-live-copy"] | length >= 1)
   and (.emissions_by_guard["teardown-slot-route-reproof"] | length >= 1)
-' >/dev/null || fail "audit JSON failed to resolve pool-slot or shared-slot teardown emission sites"
-pass "G-31 every registered guard resolves to >=1 live emission site including pool-slot and shared-slot teardown"
+  and ([.emissions_by_guard["claude-api-billing"][].file] | index("bin/fm-control.sh") != null)
+  and ([.emissions_by_guard["slack-dm-retarget-pending-work"][].file] | all(. == "bin/fm_slack_watch.py"))
+' >/dev/null || fail "audit JSON failed to resolve pool-slot, shared-slot teardown, relaunch billing, or slack retarget sites"
+pass "G-31 every registered guard resolves to >=1 live emission site including relaunch billing and slack retarget"
+
+# --- G-32: removing claude-api-billing relaunch refusal or leaving only Slack --help fails E1 ---
+CLOSURE_TMP=$(fm_test_tmproot fm-guard-audit-closure)
+trap 'fm_test_cleanup' EXIT
+python3 - "$ROOT" "$CLOSURE_TMP" <<'PY' || fail "G-32 overlay fault checks did not fail E1 as required"
+import ast, os, shutil, subprocess, sys
+from pathlib import Path
+
+root, tmp = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
+sys.path.insert(0, str(root / "bin"))
+import fm_guard_audit as audit
+
+git_env = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR")}
+tracked = subprocess.run(["git", "-C", str(root), "ls-files", "-z"], capture_output=True, text=True, check=True, env=git_env).stdout.split("\0")
+ov = tmp / "overlay"
+for rel in tracked:
+    if rel and (root / rel).is_file():
+        (ov / rel).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(root / rel, ov / rel)
+
+
+def cli_exit() -> int:
+    return subprocess.run([sys.executable, str(root / "bin/fm_guard_audit.py"), "--root", str(ov), "--mode", "enforce"], capture_output=True).returncode
+
+
+def inject(rel: str, drop_lines: set[int]) -> str:
+    path = ov / rel
+    original = path.read_text(encoding="utf-8")
+    src = original.split("\n")
+    if rel.endswith(".py"):
+        stmts = [n for n in ast.walk(ast.parse(original)) if isinstance(n, ast.stmt)]
+        for ln in drop_lines:
+            stmt = min((n for n in stmts if n.lineno <= ln <= n.end_lineno), key=lambda n: n.end_lineno - n.lineno)
+            src[stmt.lineno - 1 : stmt.end_lineno] = [src[stmt.lineno - 1][: stmt.col_offset] + "pass"] + [""] * (stmt.end_lineno - stmt.lineno)
+        path.write_text("\n".join(src), encoding="utf-8")
+        ast.parse(path.read_text(encoding="utf-8"))
+    else:
+        for ln in drop_lines:
+            body = src[ln - 1].lstrip()
+            lead = body[:2] + " " if body[:2] in ("||", "&&") else ""
+            src[ln - 1] = src[ln - 1][: len(src[ln - 1]) - len(body)] + lead + "true" + (" \\" if body.rstrip().endswith("\\") else "")
+        path.write_text("\n".join(src), encoding="utf-8")
+        assert subprocess.run(["/bin/bash", "-n", str(path)], capture_output=True).returncode == 0, f"fault left {rel} unparseable"
+    return original
+
+
+clean = audit.audit_guards(ov, mode="enforce")
+assert clean.ok, clean.findings
+assert cli_exit() == 0, "the unchanged overlay must pass before a fault is injected"
+
+for rel, gid in (("bin/fm-control.sh", "claude-api-billing"), ("bin/fm_slack_watch.py", "slack-dm-retarget-pending-work")):
+    site_lines = {s.line for s in clean.emissions_by_guard[gid] if s.file == rel}
+    assert site_lines, f"expected a {gid} site in {rel}"
+    original = inject(rel, site_lines)
+    faulted = audit.audit_guards(ov, mode="enforce")
+    assert not faulted.ok and faulted.exit_code == 1
+    assert {(f.rule, f.subject_id) for f in faulted.findings} == {("E1", gid)}, faulted.findings
+    assert cli_exit() == 1
+    (ov / rel).write_text(original, encoding="utf-8")
+assert (root / "bin/fm-slack-check.sh").is_file()
+PY
+pass "G-32 omitting the relaunch credential refusal or leaving only Slack --help text fails enforce audit with E1"
 
 printf 'ok - fm-guard-audit-closure\n'

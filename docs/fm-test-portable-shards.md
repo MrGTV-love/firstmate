@@ -436,17 +436,18 @@ Even so, maxima from five runs do not establish a P95 or guarantee future headro
 Job timeouts remain hang tripwires under the policy in [Timeouts](#timeouts) below; they are not the desired healthy duration.
 `tests/fm-ci-workflow.test.sh` compares the parsed CI matrix to the executable runner lanes, and the runner rejects parallel `--jobs` on a serial lane even when that shard has only one member.
 
-Refresh the CI-derived hints by downloading the per-shard timing artifacts from several green CI runs and updating each entry's `weight_ms` field in `tests/manifest.json` with the slowest measured `duration_ms` per `path`:
+Refresh the CI-derived hints by downloading the per-shard timing artifacts from several green CI runs and updating each entry's `weight_ms` field in `tests/manifest.json` with the slowest measured `duration_ms` per `path`.
+`bin/fm-refresh-test-hints.sh` gathers those maxima; its header owns the sample rules and options.
+It merges the slowest successful `duration_ms` per lane and script into `tests/manifests/weight-hints.tsv` and then runs `bin/fm-test-run.sh --check-coverage`:
 
 ```sh
-for run in <run-id> <run-id> <run-id>; do
-  gh-axi run download "$run" -R kunchenguid/firstmate --dir "/tmp/fm-serial/$run"
-done
-jq -r '.scripts[] | select(.exit == 0) | [.path, .duration_ms] | @tsv' /tmp/fm-serial/*/fm-test-timing-portable-serial-*/*.json \
-  | awk -F'\t' '$2 > m[$1] { m[$1] = $2 } END { for (p in m) print p, m[p] }' \
-  | LC_ALL=C sort
-bin/fm-test-run.sh --check-coverage
+bin/fm-refresh-test-hints.sh --from-github --repo <owner/repo> --runs 3
+bin/fm-refresh-test-hints.sh --input-dir <downloaded-timing-artifacts>
 ```
+
+The refresher writes the candidate hints file before it runs the guard, so a guard refusal exits non-zero and leaves the candidate in place for inspection.
+The nightly workflow makes no commit and uploads its run provenance as an artifact even when the refresh fails.
+It adds the candidate hints file and its patch only when the refresher wrote a candidate, and a guard refusal still turns the run red.
 
 A timed-out shard may upload no artifact, so include a complete green run or the slowest scripts go unmeasured in exactly the shard that needs them most.
 Completed shards from a partial run can supplement that complete baseline, but never treat missing tail scripts or the timeout duration as successful samples.
@@ -454,10 +455,11 @@ Measure native-Windows-only scripts through the focused Git Bash runner and reta
 
 ## Coverage guard
 
-`bin/fm-test-run.sh --check-coverage` verifies that both parallel lanes partition the proven-isolated set.
+`bin/fm-test-run.sh --check-coverage` first validates `tests/manifests/` in `validate_test_manifests` and fails closed on a missing, malformed, duplicate, or unknown-family manifest entry; [`tests/fm-test-manifests.test.sh`](../tests/fm-test-manifests.test.sh) owns those refusal cases and also runs the guard on the checked-out manifests, so a manifest-only PR on the fast gate runs the guard on the real checkout.
+It then verifies that both parallel lanes partition the proven-isolated set.
 It also verifies that the parallel lanes, portable family-parallel lane, portable serial lane, and real-Herdr family are disjoint and cover every `tests/*.test.sh` script.
 It separately verifies that the portable family-parallel, portable serial, and real-Herdr CI shards are non-empty, disjoint, and together equal their lanes.
-Its hint-coverage and modeled-budget checks are described in [Portable serial CI shards](#portable-serial-ci-shards); neither replaces inspection of actual CI timing artifacts.
+Its hint-coverage and modeled-budget checks are described in [Parallel lanes](#parallel-lanes) and [Portable serial CI shards](#portable-serial-ci-shards); neither replaces inspection of actual CI timing artifacts.
 
 Merge-integration fixtures preserve teardown's completion and custody prerequisites: capacity releases an unfinished worker only through retained captain-authorized discard words, and a missing-copy spend case records its merged PR before ordinary completion. Neither fixture bypasses process auditing or local-slot ownership.
 Captain-hold cleanup fixtures initialize the synthetic project registry in their shared home builder, including for missing-copy scouts. Interrupted-return cases require teardown's actual worktree-return failure before checking the retained record and answer/replay behavior.

@@ -10,6 +10,7 @@ fm_compact_adviser_force_off() {
   value=${value#"${value%%[![:space:]]*}"}
   value=${value%"${value##*[![:space:]]}"}
   case "$value" in
+  # fm-guard: compact-adviser
   1 | [Tt][Rr][Uu][Ee] | [Yy][Ee][Ss] | [Oo][Nn]) printf '1\n' ;;
   *) printf '0\n' ;;
   esac
