@@ -2485,27 +2485,72 @@ while not (folder / ('release-' + intent)).exists(): time.sleep(0.05)
 
         # 3) In-flight launch-gate resumption (self_run set, priority='other') is exempt from class_reserve AND
         #    sorts ahead of a reserve-held fresh 'other' waiter so it never head-of-line deadlocks.
-        folder, db, env = case('class-reserve-launch-gate', measured=True, available=16 * GIB - 16384)
-        (folder / 'fmhome' / 'config').mkdir(parents=True, exist_ok=True)
-        (folder / 'fmhome' / 'config' / 'pipeline-class-reserve').write_text('slack\n')
-        wt_ci = folder / 'wt-ci'
-        wt_ci.mkdir()
-        change(db, "INSERT INTO runs (id, status, repo_id) VALUES ('active-1', 'running', 'repo')")
-        change(db, "INSERT INTO runs (id, status, repo_id, worktree_dir) VALUES ('ci-resume', 'running', 'repo', ?)",
-               (str(wt_ci),))
-        steps(db, [('active-1', 'review', 'fixing', 4100), ('ci-resume', 'ci', 'running', None)])
-        prove(folder, db, 'ci-resume')
-        facts(folder, available=16 * GIB - 16384, runs=[('repo', 'active-1', GIB)])
-        other_wait = launch(cli + ['pipeline-start', '--priority', 'other', '--', 'touch', str(folder / 'lg.other')],
-                            env, folder / 'lg-other')
-        pending(folder, 1)
-        wait_for(lambda: 'class_reserve=%d' % (8 * GIB) in (folder / 'lg-other.stderr').read_text(),
-                 'fresh other held while launch-gate arrives')
-        lg_marker = folder / 'lg.resumed'
-        finish(launch_in(cli + ['launch-gate', '--', 'touch', str(lg_marker)], env, folder / 'lg-ci', wt_ci))
-        assert lg_marker.exists() and not (folder / 'lg.other').exists(), 'launch-gate jumped ahead of reserve-held other'
-        os.killpg(other_wait.pid, signal.SIGTERM)
-        finish(other_wait, -signal.SIGTERM)
+        #    On non-macOS hosts launch-gate refuses admitted ci launches (exit 75: no kernel process facts),
+        #    so we verify the admission exemption and waiter-queue ordering directly on all platforms and
+        #    exercise the full launch-gate process end-to-end when KERNEL_FACTS is true.
+        if KERNEL_FACTS:
+            folder, db, env = case('class-reserve-launch-gate', measured=True, available=16 * GIB - 16384)
+            (folder / 'fmhome' / 'config').mkdir(parents=True, exist_ok=True)
+            (folder / 'fmhome' / 'config' / 'pipeline-class-reserve').write_text('slack\n')
+            wt_ci = folder / 'wt-ci'
+            wt_ci.mkdir()
+            change(db, "INSERT INTO runs (id, status, repo_id) VALUES ('active-1', 'running', 'repo')")
+            change(db, "INSERT INTO runs (id, status, repo_id, worktree_dir) VALUES ('ci-resume', 'running', 'repo', ?)",
+                   (str(wt_ci),))
+            steps(db, [('active-1', 'review', 'fixing', 4100), ('ci-resume', 'ci', 'running', None)])
+            prove(folder, db, 'ci-resume')
+            facts(folder, available=16 * GIB - 16384, runs=[('repo', 'active-1', GIB)])
+            other_wait = launch(cli + ['pipeline-start', '--priority', 'other', '--', 'touch', str(folder / 'lg.other')],
+                                env, folder / 'lg-other')
+            pending(folder, 1)
+            wait_for(lambda: 'class_reserve=%d' % (8 * GIB) in (folder / 'lg-other.stderr').read_text(),
+                     'fresh other held while launch-gate arrives')
+            lg_marker = folder / 'lg.resumed'
+            finish(launch_in(cli + ['launch-gate', '--', 'touch', str(lg_marker)], env, folder / 'lg-ci', wt_ci))
+            assert lg_marker.exists() and not (folder / 'lg.other').exists(), 'launch-gate jumped ahead of reserve-held other'
+            os.killpg(other_wait.pid, signal.SIGTERM)
+            finish(other_wait, -signal.SIGTERM)
+        else:
+            skipped_without_kernel_facts('class_headroom_reserve launch-gate end-to-end')
+            import importlib.util as _iu
+            _spec = _iu.spec_from_file_location('fm_cpu_pass_reserve_check', str(repo / 'bin' / 'fm-cpu-pass.py'))
+            _mod = _iu.module_from_spec(_spec)
+            _spec.loader.exec_module(_mod)
+            _folder = root / 'class-reserve-order-portable'
+            _folder.mkdir()
+            _fd_other, _path_other = _mod.publish_locked(
+                str(_folder), 'pipeline-waiter-',
+                {'priority': 'other', 'queued_ns': 100, 'run': None, 'pid': os.getpid()},
+            )
+            _fd_lg, _path_lg = _mod.publish_locked(
+                str(_folder), 'pipeline-waiter-',
+                {'priority': 'other', 'queued_ns': 200, 'run': 'ci-resume', 'pid': os.getpid()},
+            )
+            try:
+                _first, _waiting = _mod.first_pipeline_waiter(str(_folder))
+                assert _first == _path_lg and 'ci-resume' in _waiting, (_first, _path_lg, _waiting)
+            finally:
+                os.close(_fd_other)
+                os.close(_fd_lg)
+            _report = {
+                'available_bytes': 16 * GIB - 16384,
+                'runs': {'no-mistakes:repo/active-1': {'rss_bytes': GIB, 'processes': 1}},
+            }
+            _measured = ((3 * GIB, 8 * GIB, 13), (GIB, 1))
+            _running = {'active-1': ('repo', True, None), 'ci-resume': ('repo', True, None)}
+            _counted = {'active-1': 'repo', 'ci-resume': 'repo'}
+            _steps = {'active-1': ('review', 'fixing', 4100, None), 'ci-resume': ('ci', 'running', None, None)}
+            _hist = {'active-1': 0, 'ci-resume': 0}
+            _admit_fresh, _reason_fresh = _mod.admission(
+                [], _report, _running, _counted, _steps, {}, 18, 'other',
+                self_run=None, measured=_measured, history=_hist, class_reserve_spec=('slack', 0),
+            )
+            _admit_lg, _reason_lg = _mod.admission(
+                [], _report, _running, _counted, _steps, {}, 18, 'other',
+                self_run='ci-resume', measured=_measured, history=_hist, class_reserve_spec=('slack', 0),
+            )
+            assert not _admit_fresh and ('class_reserve=%d' % (8 * GIB)) in _reason_fresh, (_admit_fresh, _reason_fresh)
+            assert _admit_lg and 'class_reserve=' not in _reason_lg, (_admit_lg, _reason_lg)
 
         # 4) Fixed GiB value + idle-host one-start minimum exemption.
         folder, db, env = case('class-reserve-gib', measured=True, available=11 * GIB)

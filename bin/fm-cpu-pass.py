@@ -1196,19 +1196,68 @@ LOCAL_READ_TIMEOUT_SECS = 10
 
 
 def root_home() -> Path:
-    """The top-most local firstmate home, which owns the host's calibration record."""
+    """The top-most local firstmate home, which owns the host's calibration record.
+
+    Follows bin/fm-secondmate-parent-lib.sh's fm-secondmate-parent.v1 walk in pure
+    Python (zero subprocess spawns so barred-process attribution tests and tight
+    admission paths never fork). Fails closed on NUL bytes, symlinks, malformed
+    bindings, unreachable local parents, cycles, or depth > 64.
+    """
     if _root_home:
         return _root_home[0]
     # A worker has FM_DURATION_HOME (the owning home fm-spawn exports) and may have no FM_HOME.
     start = (os.environ.get("FM_HOME") or os.environ.get("FM_DURATION_HOME")
              or str(Path(__file__).resolve().parent.parent))
-    walk = subprocess.run(
-        ["bash", "-c", '. "$1" && fm_firstmate_root_home "$2"', "bash",
-         str(Path(__file__).with_name("fm-secondmate-parent-lib.sh")), start],
-        stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=LOCAL_READ_TIMEOUT_SECS, check=True)
-    home = walk.stdout.strip()
+    if not os.path.isdir(start):
+        raise ValueError("home %s cannot be resolved" % start)
+    home = os.path.realpath(start)
     if not home.startswith("/"):
         raise ValueError("no root home resolved from %s" % start)
+    seen = set()
+    depth = 0
+    while True:
+        marker = os.path.join(home, ".fm-secondmate-parent")
+        if not os.path.lexists(marker):
+            break
+        info = os.lstat(marker)
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError("the parent binding of %s cannot be read" % home)
+        raw = Path(marker).read_bytes()
+        if b"\x00" in raw:
+            raise ValueError("the parent binding of %s cannot be read" % home)
+        text = raw.decode("utf-8", errors="strict")
+        schema = route = parent_home = ""
+        schema_count = route_count = parent_home_count = parent_host_count = 0
+        for line in text.splitlines():
+            if line.startswith("schema="):
+                schema_count += 1
+                schema = line[len("schema="):]
+            elif line.startswith("route="):
+                route_count += 1
+                route = line[len("route="):]
+            elif line.startswith("parent_home="):
+                parent_home_count += 1
+                parent_home = line[len("parent_home="):]
+            elif line.startswith("parent_host="):
+                parent_host_count += 1
+        if schema_count != 1 or route_count != 1 or schema != "fm-secondmate-parent.v1":
+            raise ValueError("the parent binding of %s cannot be read" % home)
+        if route == "remote":
+            if parent_home_count != 0:
+                raise ValueError("the parent binding of %s cannot be read" % home)
+            break
+        if route != "local" or parent_home_count != 1 or parent_host_count != 0 or not parent_home.startswith("/"):
+            raise ValueError("the parent binding of %s cannot be read" % home)
+        if not os.path.isdir(parent_home):
+            raise ValueError("the parent home %s of %s cannot be reached" % (parent_home, home))
+        parent = os.path.realpath(parent_home)
+        seen.add(home)
+        if parent in seen:
+            raise ValueError("the parent binding of %s loops back to %s" % (home, parent))
+        home = parent
+        depth += 1
+        if depth > 64:
+            raise ValueError("the parent chain above %s is deeper than 64 homes" % start)
     _root_home.append(Path(home))
     return _root_home[0]
 
