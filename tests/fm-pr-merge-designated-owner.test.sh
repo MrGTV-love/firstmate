@@ -92,7 +92,8 @@ SH
   assert_grep 'held' "$case_dir/root-lock-at-merge" 'designated secondmate holds Main root .firstmate-landing.lock during merge'
   assert_absent "$main/state/.firstmate-landing.lock" 'root landing lock is released after outcome'
   assert_grep "pr=$url" "$sm/state/task-x1.meta" 'designated secondmate records pr= on its own task metadata'
-  assert_no_grep 'pr_relaunched_gen=' "$sm/state/task-x1.meta" 'registering the PR again ends the relaunch marker that held a capacity place'
+  # Task metadata is the record project capacity counts from.
+  assert_grep 'pr_relaunched_gen=s1700000100.1.1' "$sm/state/task-x1.meta" 'a merge-time re-registration must keep the relaunch marker that holds a capacity place'
 
   # 4. Removing the inheritance receipt fails closed immediately.
   rm -f "$sm/config/.fm-inherit-firstmate-role.generation"

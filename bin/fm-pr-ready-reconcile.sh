@@ -25,8 +25,9 @@
 # A relaunch keeps pr= and marks the record pr_relaunched_gen=, so its worker holds
 # a project-capacity place again (bin/fm-project-capacity-lib.sh). Such a
 # no-mistakes ship is registered anew, which drops the marker, only on that run
-# reading and only once its copy's HEAD has moved past the recorded pr_head=, so
-# the earlier incarnation's ready note or run never releases the place.
+# reading and only when the run it names was created after the relaunch (the
+# second in its run id is later than the one in pr_relaunched_gen=), so the
+# earlier incarnation's ready note or run never releases the place.
 # A refusal is printed with fm-pr-check.sh's error lines as its reason, queued as
 # one check wake per distinct reason, and
 # retained per task for ten minutes, during which the task is skipped before any
@@ -97,12 +98,29 @@ crew_state_ready_url() {  # <id>
   case "$line" in "state: done · "*" · $READY_DETAIL"*': '*) ;; *) return 1 ;; esac
   component=${line#* · "$READY_DETAIL"}
   component=${component%% · *}
-  printf '%s' "${component##*: }"
+  printf '%s\n' "${component##*: }"
+  case "$line" in *' · run: '*) line=${line##* · run: }; printf '%s' "${line%% *}" ;; esac
+}
+
+# The second a no-mistakes run was created, read from its run id: a ULID, whose
+# first ten Crockford base32 characters are that time in milliseconds. Nonzero
+# for anything else.
+run_created_epoch() {  # <run-id>
+  local id=$1 alphabet=0123456789ABCDEFGHJKMNPQRSTVWXYZ ms=0 i rest
+  [ "${#id}" -eq 26 ] || return 1
+  case "$id" in [!0-7]*) return 1 ;; esac
+  for ((i = 0; i < 26; i++)); do
+    rest=${alphabet%%"${id:i:1}"*}
+    [ "$rest" != "$alphabet" ] || return 1
+    [ "$i" -lt 10 ] || continue
+    ms=$((ms * 32 + ${#rest}))
+  done
+  printf '%s' "$((ms / 1000))"
 }
 
 # Metadata is read once, without sourcing worker-controlled bytes.
 reconcile_one() {  # <meta> <id>
-  local meta=$1 id=$2 line kind='' mode='' pr='' note url='' relaunched='' pr_head='' wt=''
+  local meta=$1 id=$2 line kind='' mode='' pr='' note url='' relaunched='' run=''
   local ready='' refusal="$CACHE/$2.refused" refused_at output age previous='' rc=0
   if [ ! -f "$meta" ] || [ -L "$meta" ] || [ ! -r "$meta" ]; then
     printf 'pr-ready: %s: unreadable task record; skipped\n' "$id"
@@ -117,9 +135,7 @@ reconcile_one() {  # <meta> <id>
       kind=*) kind=${line#kind=} ;;
       mode=*) mode=${line#mode=} ;;
       pr=*) pr=${line#pr=} ;;
-      pr_head=*) pr_head=${line#pr_head=} ;;
       pr_relaunched_gen=*) relaunched=${line#pr_relaunched_gen=} ;;
-      worktree=*) wt=${line#worktree=} ;;
     esac
   done <<< "$output"
   [ "$kind" = ship ] || return 0
@@ -129,9 +145,9 @@ reconcile_one() {  # <meta> <id>
     fm_run_progress "$CREW_STATE_STALL_SECS" env FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" \
       "$AUTO_REVIEW_BIN" step "$id" || rc=$?
     ! fm_timed_out "$rc" || printf 'pr-ready: %s: the review step made no progress for %ss; stopped, read again next pass\n' "$id" "$CREW_STATE_STALL_SECS"
-    [ -n "$relaunched" ] && [ "$mode" = no-mistakes ] && [ -n "$pr_head" ] && [ -n "$wt" ] || return 0
-    line=$(git -C "$wt" rev-parse HEAD 2>/dev/null) || return 0
-    [ "$line" != "$pr_head" ] || return 0
+    [ "$mode" = no-mistakes ] || return 0
+    case "$relaunched" in s[0-9]*.*) relaunched=${relaunched#s}; relaunched=${relaunched%%.*} ;; *) return 0 ;; esac
+    case "$relaunched" in *[!0-9]*|0[0-9]*|?????????????*) return 0 ;; esac
     rc=0
   fi
   if [ -e "$refusal" ] || [ -L "$refusal" ]; then
@@ -161,8 +177,14 @@ reconcile_one() {  # <meta> <id>
   else
     [ "$mode" = no-mistakes ] || return 0
     url=$(crew_state_ready_url "$id") || rc=$?
+    run=${url#*$'\n'}
+    url=${url%%$'\n'*}
     [ "$rc" -ne 124 ] || printf 'pr-ready: %s: run reading made no progress for %ss, so its PR is unknown; read again next pass\n' "$id" "$CREW_STATE_STALL_SECS"
     [ "$rc" -eq 0 ] || return 0
+    if [ -n "$pr" ]; then
+      run=$(run_created_epoch "$run") || return 0
+      [ "$run" -gt "$relaunched" ] || return 0
+    fi
   fi
   fm_pr_url_parse "$url" || return 0
   url=$FM_PR_URL

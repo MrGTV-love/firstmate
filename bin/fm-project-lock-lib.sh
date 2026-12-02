@@ -38,11 +38,11 @@
 # lock that cannot be taken with no live holder, returns 1 with a filesystem
 # error line.
 #
-# fm_project_lock_adopt <project-lock> <holder-pid>
-# Takes over a lock its live holder <holder-pid> hands to this process, so the
-# process that publishes under the lock owns it. The holder's own later release
-# is then a no-op. Returns 1, changing nothing, unless <holder-pid> holds the
-# lock and is alive.
+# fm_project_lock_handoff <project-lock> <successor-pid>
+# Called by the live holder: gives its lock to the live process <successor-pid>
+# by replacing the owner record in one rename, so the lock is never unowned and
+# no other process ever writes a holder's record. The holder's own later release
+# is then a no-op. Returns 1, changing nothing, unless the caller holds the lock.
 #
 # fm_project_lock_release <project-lock>
 # Appends "start=<epoch> end=<epoch> seconds=<n> pid=<pid> operation=<label>"
@@ -321,12 +321,15 @@ fm_project_lock_try() {  # <lock> <operation>
   fi
 }
 
-fm_project_lock_adopt() {  # <lock> <holder-pid>
-  local lock=$1 current
+fm_project_lock_handoff() {  # <lock> <successor-pid>
+  local lock=$1 current tmp
   fm_current_pid current || return 1
-  [ "$(cat "$lock/pid" 2>/dev/null || true)" = "$2" ] && fm_pid_alive "$2" || return 1
-  printf '%s\n' "$current" > "$lock/pid" 2>/dev/null || return 1
-  [ "$(cat "$lock/pid" 2>/dev/null || true)" = "$current" ]
+  [ "$(cat "$lock/pid" 2>/dev/null || true)" = "$current" ] && fm_pid_alive "$2" || return 1
+  tmp="$lock/pid.handoff.$current"
+  if ! printf '%s\n' "$2" > "$tmp" 2>/dev/null || ! mv -f "$tmp" "$lock/pid" 2>/dev/null; then
+    rm -f "$tmp" 2>/dev/null || true
+    return 1
+  fi
 }
 
 fm_project_lock_release() {  # <lock>

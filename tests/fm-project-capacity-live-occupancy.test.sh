@@ -244,6 +244,51 @@ test_relaunched_pr_record_holds_a_place_and_keeps_its_pr() {
   pass "a relaunched pr= record keeps its PR and counts against capacity"
 }
 
+test_relaunch_without_a_completed_handoff_never_takes_a_held_project_lock() {
+  local case_dir home wt lock holder holder_pid i=0 out rc=0
+  case_dir=$(make_case handoff-lost task-a)
+  home="$case_dir/home"
+  declare_capacity "$home" "project 2"
+  wt=$(new_worktree "$case_dir" a)
+  out=$(spawn_ship "$case_dir" task-a "$wt") || fail "initial spawn task-a failed: $out"
+  install_endpoint_tmux "$case_dir"
+  printf 'fm-task-a\n' > "$case_dir/tmux-windows"
+  lock=$(FM_HOME="$home" bash -c '. "$1/bin/fm-wake-lib.sh"; fm_treehouse_project_lock_path "$2"' _ "$ROOT" "$case_dir/project") \
+    || fail "fixture could not resolve the project lock"
+
+  # A competing admission holds the project lock.
+  FM_HOME="$home" bash -c '. "$1/bin/fm-wake-lib.sh"; . "$1/bin/fm-project-lock-lib.sh"
+    fm_project_lock_try "$2" "competing spawn" || exit 1; : > "$3"
+    while [ ! -e "$4" ]; do sleep 0.05; done; fm_project_lock_release "$2"' \
+    _ "$ROOT" "$lock" "$case_dir/lock-held" "$case_dir/lock-release" >/dev/null 2>&1 &
+  holder=$!
+  while [ ! -e "$case_dir/lock-held" ]; do
+    i=$((i + 1))
+    [ "$i" -lt 200 ] || fail "fixture could not hold the project lock"
+    sleep 0.05
+  done
+  holder_pid=$(cat "$lock/pid")
+
+  # The relaunch runs under a control transaction that promised a handoff and
+  # went away before completing it: the handoff channel is at end of file.
+  export -f run_spawn
+  out=$(SPAWN="$SPAWN" FM_SPAWN_PROJECT_LOCK_HANDOFF=1 FM_HOME="$home" bash -c '
+    . "$1/bin/fm-wake-lib.sh"
+    fm_lock_try_acquire "$3/state/.control-task-a.lock" || exit 90
+    rc=0
+    run_spawn "$2" "$3" "$4" task-a --relaunch --harness codex 3</dev/null || rc=$?
+    fm_lock_release "$3/state/.control-task-a.lock"
+    exit "$rc"' _ "$ROOT" "$case_dir" "$home" "$wt") || rc=$?
+  # The lock owner record is the lock library's persisted statement of who holds it.
+  [ "$(cat "$lock/pid" 2>/dev/null)" = "$holder_pid" ] \
+    || fail "a relaunch with no completed handoff replaced the competing holder of the project lock: $out"
+  : > "$case_dir/lock-release"
+  wait "$holder" || true
+  expect_code 1 "$rc" "a relaunch with no completed handoff must refuse while another process holds the project lock: $out"
+  assert_contains "$out" "refusing to race its capacity admission" "the refusal must name the held project lock"
+  pass "a relaunch whose handoff never completed leaves a competing holder's project lock alone and refuses"
+}
+
 test_unreadable_status_file_fails_closed() {
   local case_dir home out rc=0
   case_dir=$(make_case unreadable-status task-c)
@@ -263,4 +308,5 @@ test_unprovable_incarnation_boundary_keeps_the_place
 test_paused_worker_with_live_endpoint_keeps_its_place
 test_relaunch_of_paused_worker_checks_capacity_while_active_relaunch_passes
 test_relaunched_pr_record_holds_a_place_and_keeps_its_pr
+test_relaunch_without_a_completed_handoff_never_takes_a_held_project_lock
 test_unreadable_status_file_fails_closed

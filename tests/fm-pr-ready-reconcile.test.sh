@@ -643,24 +643,43 @@ run_check() {  # <id> <url>
     PATH="$FAKEBIN:$PATH" bash "$ROOT/bin/fm-pr-check.sh" "$@" 2>&1
 }
 
-# A relaunched ship keeps its PR and holds a place again. Its run reads green,
-# but only a head past the registered one is a new handoff.
+# A no-mistakes run id (a ULID) for a run created at <epoch>.
+run_id_at() {  # <epoch>
+  local alphabet=0123456789ABCDEFGHJKMNPQRSTVWXYZ ms=$(($1 * 1000)) id='' i
+  for ((i = 0; i < 10; i++)); do
+    id=${alphabet:ms % 32:1}$id
+    ms=$((ms / 32))
+  done
+  printf '%s0000000000000000' "$id"
+}
+
+green_run() {  # <id> <run-epoch>
+  printf 'state: done · source: run-step · checks green: PR ready for review (still monitoring for merge/close): %s · run: %s\n' \
+    "$URL" "$(run_id_at "$2")" > "$CASE/crew-state.$1"
+}
+
+# A relaunched ship keeps its PR and holds a place again. Only a green run that
+# was created after the relaunch hands it off; where its HEAD sits proves nothing.
 make_case relaunched-handoff
 write_ship held
-printf 'pr_relaunched_gen=s1700000100.1.1\npr=%s\npr_head=%s\n' "$URL" "$HEAD" >> "$CASE/home/state/held.meta"
-printf 'state: done · source: run-step · checks green: PR ready for review (still monitoring for merge/close): %s · run: 01RUN\n' \
-  "$URL" > "$CASE/crew-state.held"
+printf 'pr_relaunched_gen=s1700000100.1.1\npr=%s\n' "$URL" >> "$CASE/home/state/held.meta"
 [ "$(occupancy)" -eq 1 ] || fail 'a relaunched PR-bearing ship must hold a place'
+green_run held 1700000000
 out=$(run_pass)
-[ "$(occupancy)" -eq 1 ] || fail "the registered head's own green run and ready note released a relaunched ship: $out"
+[ "$(occupancy)" -eq 1 ] || fail "the earlier incarnation's green run and ready note released a relaunched ship: $out"
 git -C "$CASE/project" commit -q --allow-empty -m 'rework after relaunch'
-OLD_HEAD=$HEAD
 HEAD=$(git -C "$CASE/project" rev-parse HEAD)
 git -C "$CASE/project" update-ref refs/remotes/origin/main "$HEAD"
 out=$(run_pass)
+[ "$(occupancy)" -eq 1 ] || fail "a moved HEAD let the earlier incarnation's green run release a relaunched ship: $out"
+green_run held 1700000100
+out=$(run_pass)
+[ "$(occupancy)" -eq 1 ] || fail "a run created in the relaunch's own second is not provably later, yet it released the ship: $out"
+green_run held 1700000200
+out=$(run_pass)
 assert_registered held
-[ "$OLD_HEAD" != "$HEAD" ] && [ "$(occupancy)" -eq 0 ] || fail "a green run on a head past the registered one did not hand the relaunched ship off: $out"
-pass 'a relaunched PR-bearing ship is handed off again only by a green run on a head past its registered one'
+[ "$(occupancy)" -eq 0 ] || fail "a green run created after the relaunch, on an unchanged HEAD with no recorded head, did not hand the ship off: $out"
+pass 'a relaunched PR-bearing ship is handed off again only by a green run created after its relaunch'
 
 # A registration that started before a relaunch finishes after it.
 make_case stale-registration

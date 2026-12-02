@@ -249,7 +249,8 @@ while IFS= read -r line || [ -n "$line" ]; do
   case "$line" in
     pr=*|pr_head=*) ;;
     pr_relaunched_gen=*)
-      [ "$CURRENT_SPAWN_GEN" = "$SPAWN_GEN" ] || printf '%s\n' "$line" >> "$META_TMP" || exit 1
+      { [ "$CURRENT_SPAWN_GEN" = "$SPAWN_GEN" ] && [ "${FM_PR_CHECK_MERGE:-}" != 1 ]; } \
+        || printf '%s\n' "$line" >> "$META_TMP" || exit 1
       ;;
     *) printf '%s\n' "$line" >> "$META_TMP" || exit 1 ;;
   esac

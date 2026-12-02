@@ -4977,9 +4977,16 @@ spawn_validate_local_base() {
   fi
 }
 SPAWN_PARENT_ADMITTED=0
+spawn_project_lock_handed_off() {
+  local token='' current
+  [ "${FM_SPAWN_PROJECT_LOCK_HANDOFF:-}" = 1 ] && [ "$SPAWN_CONTROL_PARENT" = 1 ] || return 1
+  IFS= read -r token <&3 || token=
+  [ "$token" = ok ] && fm_current_pid current &&
+    [ "$(cat "$SPAWN_TREEHOUSE_PROJECT_LOCK/pid" 2>/dev/null || true)" = "$current" ]
+}
 if [ "$KIND" != secondmate ] && {
   { [ "$RELAUNCH" -eq 0 ] && { [ "$BACKEND" != orca ] || [ -n "$SPAWN_PROJECT_CAPACITY_ANY" ]; }; } ||
-  { [ "$RELAUNCH" -eq 1 ] && [ -n "$SPAWN_PROJECT_CAPACITY_ANY" ]; }
+  { [ "$RELAUNCH" -eq 1 ] && { [ -n "$SPAWN_PROJECT_CAPACITY_ANY" ] || [ "${FM_SPAWN_PROJECT_LOCK_HANDOFF:-}" = 1 ]; }; }
 }; then
   SPAWN_TREEHOUSE_PROJECT_LOCK=$(fm_treehouse_project_lock_path "$PROJ_ABS") || {
     echo "error: could not resolve the shared Treehouse project lock for $PROJ_ABS" >&2
@@ -4991,8 +4998,7 @@ if [ "$KIND" != secondmate ] && {
   spawn_project_lock_ok=1
   if [ "$RELAUNCH" -eq 0 ]; then
     fm_project_lock_acquire "$SPAWN_TREEHOUSE_PROJECT_LOCK" "spawn $ID" || spawn_project_lock_ok=0
-  elif [ "${FM_SPAWN_PROJECT_LOCK_HELD:-}" = 1 ] && [ "$SPAWN_CONTROL_PARENT" = 1 ] &&
-    fm_project_lock_adopt "$SPAWN_TREEHOUSE_PROJECT_LOCK" "$PPID"; then
+  elif spawn_project_lock_handed_off; then
     SPAWN_PARENT_ADMITTED=1
   else
     fm_project_lock_try "$SPAWN_TREEHOUSE_PROJECT_LOCK" "relaunch $ID" || spawn_project_lock_ok=0
