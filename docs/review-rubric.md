@@ -16,6 +16,8 @@ It does not change the selected delivery path, review authority, or merge policy
 - Assess verification evidence collectively and proportionately against the captain's concrete ask and the task Definition Of Done (DoD), not the implementation's explanation; no single test needs to prove the entire outcome.
 - Ask whether stated intent could be violated while all tests pass, or whether compliant behavior could fail these checks:
   - For a finding, name the requirement, a concrete plausible false-pass or false-rejection path, and the evidence needed to distinguish it; do not invent requirements or demand universal coverage.
+  - Flag newly added accept-only or non-falsifying tests whose assertions still pass when the guarded commit, branch, or invariant is broken.
+  - Treat deselected or skipped mandatory test cases, such as `N deselected` in a test runner summary, as zero execution credit rather than a passing verification of those cases.
 - Establish external guarantees through observable outcomes and verification independent of the mechanism under test, including relevant harm prevention and legitimate completion:
   - Internal records and mocks remain valid mechanism evidence, and persisted state may itself be the intended output, but internal agreement alone does not establish an external guarantee.
 - Preserve the semantic acceptance contract, not literal test code:
