@@ -395,13 +395,17 @@ class Scan(threading.Thread):
         self.read_at = None
 
     def run(self):
+        rows = error = None
         try:
-            self.rows = self.source()
-        except Exception as error:
-            self.error = error
+            rows = self.source()
+        except Exception as caught:
+            error = caught
         # Stamped here, not when the loop next wakes and folds the result, so a
-        # record's time is the time of the read whatever the scan pace is.
+        # record's time is the time of the read whatever the scan pace is. The
+        # stamp is published before the result, so whoever sees rows sees it.
         self.read_at = time.time()
+        self.error = error
+        self.rows = rows
 
 
 def stop_without_progress(child, expired):
@@ -471,8 +475,7 @@ def run(root, duration=None, ready=None, *, process_source=None):
                 raise finished.error
             else:
                 found, current = process_records(finished.rows, seen)
-                # A scan folded at shutdown can have its rows before its stamp.
-                observed = finished.read_at or time.time()
+                observed = finished.read_at
                 for pid, start in sorted(seen.keys() - current):
                     _stamp, item = seen.pop((pid, start))
                     record(db, "process_end", {field: item[field] for field in CALLER_FIELDS}, observed)
@@ -509,15 +512,16 @@ def run(root, duration=None, ready=None, *, process_source=None):
                 if scan is not None and not scan.is_alive():
                     finish_scan()
                     db.commit()
-                if now >= next_process:
+                # A tick that finds the earlier scan still in flight stays due, so the
+                # next scan starts when that one ends and not a whole pace later.
+                if now >= next_process and scan is None:
                     next_process = now + PROCESS_INTERVAL
-                    if scan is None:
-                        if previous is not None:
-                            max_gap = max(max_gap, now - previous)
-                        previous = now
-                        scans += 1
-                        scan = Scan(source)
-                        scan.start()
+                    if previous is not None:
+                        max_gap = max(max_gap, now - previous)
+                    previous = now
+                    scans += 1
+                    scan = Scan(source)
+                    scan.start()
                 if now >= next_quota:
                     record(db, "sampling", {"run_id": run_id, "scans": scans, "failures": failures,
                                              "max_gap_seconds": max_gap, "process_interval": PROCESS_INTERVAL})
@@ -546,7 +550,10 @@ def run(root, duration=None, ready=None, *, process_source=None):
                         verdict.start()
                     db.commit()
                     next_quota = time.monotonic() + QUOTA_INTERVAL
-                time.sleep(max(0, min(next_process, next_quota) - time.monotonic()))
+                pause = max(0, min(next_process, next_quota) - time.monotonic())
+                if scan is not None and pause == 0:
+                    pause = PROCESS_INTERVAL / 10  # a due tick waits for the scan in flight
+                time.sleep(pause)
         finally:
             if ready is not None:
                 os.close(ready)

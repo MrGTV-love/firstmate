@@ -594,6 +594,23 @@ stop_watcher
 assert_registered ready
 pass 'a home with no eligible record starts no registration pass, and a ship that appears is registered on a later poll'
 
+# A symlinked work directory still gets its pass, so the helper's refusal is seen.
+make_case housekeeping-unsafe-dir
+fm_write_meta "$CASE/home/state/looker.meta" kind=scout mode=no-mistakes \
+  "project=$CASE/project" "worktree=$CASE/project" branch=main
+mkdir -p "$CASE/elsewhere"
+ln -s "$CASE/elsewhere" "$CASE/home/state/.pr-ready-reconcile"
+fm_fake_exit0 "$FAKEBIN" tmux
+start_watcher
+for ((i=0; i<600; i++)); do
+  grep -q 'pr-ready: unsafe reconciliation directory' "$CASE/housekeeping.out" 2>/dev/null && break
+  sleep 0.1
+done
+stop_watcher
+grep -q 'pr-ready: unsafe reconciliation directory' "$CASE/housekeeping.out" \
+  || fail "a symlinked work directory got no registration pass: $(cat "$CASE/housekeeping.out")"
+pass 'a symlinked work directory still gets a registration pass that refuses it'
+
 # A record the watcher cannot read still gets its pass, so the helper reports it.
 make_case housekeeping-unreadable
 fm_write_meta "$CASE/home/state/looker.meta" kind=scout mode=no-mistakes \

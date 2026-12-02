@@ -2953,6 +2953,8 @@ PR_READY_RECONCILE_TIMEOUT=$(fm_pr_ready_reconcile_secs)
 # process. A record that becomes eligible after this read is seen on the next poll.
 pr_ready_reconcile_needed() {
   local meta kind mode
+  # The helper refuses a symlinked work directory and says so; keep that report.
+  [ ! -L "$STATE/.pr-ready-reconcile" ] || return 0
   for meta in "$STATE"/*.meta; do
     [ -e "$meta" ] || [ -L "$meta" ] || continue
     { [ -f "$meta" ] && [ ! -L "$meta" ] && [ -r "$meta" ]; } || return 0
@@ -3574,7 +3576,9 @@ github_accounting_tick() {
     if [ "$status" -eq 0 ]; then
       rm -f -- "$failed"
     elif [ "$status" -eq 75 ]; then
-      :
+      # Busy started nothing and is asked again at the next cycle, whatever the
+      # pid probe below reads: the pid in the lock file can be a stale one.
+      GITHUB_ACCOUNTING_ASKED=-999999
     elif [ -e "$failed" ]; then
       touch -- "$failed"
     else

@@ -344,8 +344,28 @@ test_a_live_pid_that_is_not_the_owner_cannot_hold_the_owner_down() {
   pass "a live process that is not the owner cannot hold the owner down past the re-ask interval"
 }
 
+test_busy_start_behind_a_live_foreign_pid_is_asked_again_each_cycle() {
+  local dir state pid other
+  dir=$(make_case busy-foreign-pid); state="$dir/state"
+  install_fake_owner "$dir" 'exit 75'
+  sleep 300 &
+  other=$!
+  mkdir -p "$state/github-accounting"
+  printf '{"state": "running", "pid": %s, "run_id": "gone", "started_at": 1.0}' "$other" \
+    > "$state/github-accounting/owner.lock"
+  # The default re-ask interval: only the busy result can bring the next ask.
+  start_watcher "$dir" FM_GITHUB_ACCOUNTING_BIN="$dir/fakebin/fake-owner"
+  pid=$!
+  fm_test_wait_until --while-alive "$pid" --cycles 8 "$(watch_polls_file "$state" "$pid")" -- owner_called_at_least "$state" 3 \
+    || { kill "$other"; stop_owned_watcher "$pid"; fail "a busy start behind a live foreign pid was asked $(owner_calls "$state") times, not on each cycle"; }
+  kill "$other" 2>/dev/null
+  stop_owned_watcher "$pid"
+  pass "a busy start is asked again on each cycle even when the lock file names a live process"
+}
+
 test_cycle_starts_absent_owner_leaves_running_one_and_recovers_a_crash
 test_live_owner_is_not_asked_to_start_again_each_cycle
+test_busy_start_behind_a_live_foreign_pid_is_asked_again_each_cycle
 test_a_live_pid_that_is_not_the_owner_cannot_hold_the_owner_down
 test_failed_start_is_reported_once_not_looped
 test_busy_start_retries_next_cycle_with_no_wake_and_no_marker_change
