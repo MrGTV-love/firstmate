@@ -1,0 +1,31 @@
+## 1. Base commit a3fdb3f5d code enqueues three wakes (legacy dotfile queue)
+rc=0
+.wake-queue
+.wake-queue.seq
+.watcher-down
+--- .wake-queue:
+1796174374	1	signal	old-a.status	done: from old code
+1796174374	2	check	old-b.check	check: old two
+1796174374	3	signal	old-c.status	blocked: old three
+--- seq:
+## 2. New code, read-only count before any write
+3
+.wake-queue
+.wake-queue.seq
+.watcher-down
+## 3. New code: first writable use (append one new wake)
+rc=0
+supervision.sqlite
+supervision.sqlite-shm
+supervision.sqlite-wal
+[wake_queue] 4 rows
+   (1, 1796174374, 'signal', 'old-a.status', 'done: from old code')
+   (2, 1796174374, 'check', 'old-b.check', 'check: old two')
+   (3, 1796174374, 'signal', 'old-c.status', 'blocked: old three')
+   (4, 1796174374, 'signal', 'new-d.status', 'done: from new code')
+## 4. New drain presents all four
+1796174374	1	signal	old-a.status	done: from old code
+1796174374	2	check	old-b.check	check: old two
+1796174374	3	signal	old-c.status	blocked: old three
+1796174374	4	signal	new-d.status	done: from new code
+rc=0

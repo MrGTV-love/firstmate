@@ -1,0 +1,6 @@
+ok - fm-lock-core-lib.sh loads cleanly with zero wake/slot deps and no state creation
+ok - fm_lock_try_acquire sets FM_LOCK_BUSY=1 and FM_LOCK_HELD_PID on live contention
+ok - stale reclaim callback seam and zombie rejection work under stock Bash
+ok - fm_lock_try_acquire reclaims an abandoned self-held lock cleanly
+ok - vanished-parent grace and bounded handoff work cleanly
+ok - fm-slot-lock-lib.sh manages teardown-return-pending and slot ownership

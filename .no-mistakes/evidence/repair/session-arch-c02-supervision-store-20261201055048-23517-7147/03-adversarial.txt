@@ -1,0 +1,30 @@
+## A. 40 parallel wake appends (real CLI, one sqlite store)
+nonzero exits: 0
+stderr bytes:        0
+rows 40 distinct seq 40 distinct keys 40 seq range 1 40
+## B. Read-only commands against an ABSENT state dir
+$ drain pending-count --readonly
+0
+rc=0
+$ wake queued-keys --readonly
+rc=0
+$ fm-afk-return.sh guard
+rc=0
+$ fm-afk-return.sh catchup-summary
+rc=1
+$ ls -A home:
+state dir still absent
+## C. Lock contention and dead-holder reclaim (bin/fm-lock-core-lib.sh)
+holder acquired pid=
+contender refused while held (busy=1 holder=50103)
+holder released
+contender acquired after waiting 4s
+doomed holder pid=54662 holds lock:
+total 0
+drwxr-xr-x@ 4 charlesabrooker  wheel  128 Dec  1 19:20 .
+drwx------@ 9 charlesabrooker  wheel  288 Dec  1 19:20 ..
+lrwxr-xr-x@ 1 charlesabrooker  wheel   58 Dec  1 19:20 dead.lock -> /private/tmp/fm-c02-adv.2n7ep2/lock/dead.lock.owner.BanVVx
+drwx------@ 4 charlesabrooker  wheel  128 Dec  1 19:20 dead.lock.owner.BanVVx
+doomed holder stopped with SIGKILL; lock path still exists: yes
+new process reclaimed dead holder lock after 0s; recovered pid=54662
+lock gone after release

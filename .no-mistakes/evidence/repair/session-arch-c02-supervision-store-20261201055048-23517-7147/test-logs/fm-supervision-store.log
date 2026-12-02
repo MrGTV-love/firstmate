@@ -1,0 +1,32 @@
+test_branch_grant_and_two_phase_drain_ack (__main__.SupervisionStoreTests.test_branch_grant_and_two_phase_drain_ack) ... ok
+test_branch_scope_offer_presentation_and_wait_identity (__main__.SupervisionStoreTests.test_branch_scope_offer_presentation_and_wait_identity) ... ok
+test_concurrent_multiprocess_appends_and_nowait_busy (__main__.SupervisionStoreTests.test_concurrent_multiprocess_appends_and_nowait_busy) ... ok
+test_db_invariants_mode_and_symlinks (__main__.SupervisionStoreTests.test_db_invariants_mode_and_symlinks) ... ok
+test_device_shift_requires_strong_identities (__main__.SupervisionStoreTests.test_device_shift_requires_strong_identities) ... ok
+test_foreign_readonly_zero_mutation_and_immutable_fallback (__main__.SupervisionStoreTests.test_foreign_readonly_zero_mutation_and_immutable_fallback) ... ok
+test_golden_corpus_line_boundaries_splits_and_carry (__main__.SupervisionStoreTests.test_golden_corpus_line_boundaries_splits_and_carry) ... ok
+test_identity_parity_dotfile_exclusion_and_corrupt_cursor (__main__.SupervisionStoreTests.test_identity_parity_dotfile_exclusion_and_corrupt_cursor) ... ok
+test_legacy_dotfile_import (__main__.SupervisionStoreTests.test_legacy_dotfile_import) ... ok
+test_migration_imports_checkpoint_home_appends_and_validates_identity (__main__.SupervisionStoreTests.test_migration_imports_checkpoint_home_appends_and_validates_identity) ... ok
+test_migration_keeps_legacy_state_until_commit_and_refuses_unreadable (__main__.SupervisionStoreTests.test_migration_keeps_legacy_state_until_commit_and_refuses_unreadable) ... ok
+test_migration_preserves_one_shot_and_deadline_timers (__main__.SupervisionStoreTests.test_migration_preserves_one_shot_and_deadline_timers) ... ok
+test_overdue_forwarding_buffers_escalation_with_its_receipt (__main__.SupervisionStoreTests.test_overdue_forwarding_buffers_escalation_with_its_receipt) ... ok
+test_ownerless_branch_claims_are_reclaimed (__main__.SupervisionStoreTests.test_ownerless_branch_claims_are_reclaimed) ... ok
+test_readonly_store_rejects_mutations_without_creating_state (__main__.SupervisionStoreTests.test_readonly_store_rejects_mutations_without_creating_state) ... ok
+test_readonly_views_use_the_legacy_queue_and_its_partition (__main__.SupervisionStoreTests.test_readonly_views_use_the_legacy_queue_and_its_partition) ... ok
+test_recovery_lifecycle_and_handover (__main__.SupervisionStoreTests.test_recovery_lifecycle_and_handover) ... ok
+test_released_branch_batch_cannot_consume_rows (__main__.SupervisionStoreTests.test_released_branch_batch_cannot_consume_rows) ... ok
+test_replaced_status_file_resets_every_consumer_offset (__main__.SupervisionStoreTests.test_replaced_status_file_resets_every_consumer_offset) ... ok
+test_secondmate_stall_eval_foreign_state_and_sh (__main__.SupervisionStoreTests.test_secondmate_stall_eval_foreign_state_and_sh) ... ok
+test_self_announced_append_stamps_lines_and_owns_the_stamped_range (__main__.SupervisionStoreTests.test_self_announced_append_stamps_lines_and_owns_the_stamped_range) ... ok
+test_status_fold_incremental_home_appends_and_read_limit (__main__.SupervisionStoreTests.test_status_fold_incremental_home_appends_and_read_limit) ... ok
+test_task_prune_matches_the_literal_prefix_only (__main__.SupervisionStoreTests.test_task_prune_matches_the_literal_prefix_only) ... ok
+test_timers_autoarm_secondmate_and_away (__main__.SupervisionStoreTests.test_timers_autoarm_secondmate_and_away) ... ok
+test_turn_ended_signature_keeps_platform_mtime_precision (__main__.SupervisionStoreTests.test_turn_ended_signature_keeps_platform_mtime_precision) ... ok
+test_wake_coalescing_and_prune (__main__.SupervisionStoreTests.test_wake_coalescing_and_prune) ... ok
+
+----------------------------------------------------------------------
+Ran 26 tests in 14.974s
+
+OK
+PASS: fm-supervision-store CLI and unit suite passed

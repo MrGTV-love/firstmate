@@ -1,0 +1,38 @@
+FM_HOME=/Users/charlesabrooker/tmp/fm-lab.lRcOEe
+## 1. Append 3 wakes through bin/fm-wake-lib.sh
+append rc=0
+[wake_queue] 3 rows
+   (1, 1796177290, 'signal', 't1.status', 'done: one')
+   (2, 1796177290, 'check', 't2.check', 'check: two')
+   (3, 1796177291, 'signal', 't3.status', 'blocked: three')
+## 2. Present
+1796177290	1	signal	t1.status	done: one
+1796177290	2	check	t2.check	check: two
+1796177291	3	signal	t3.status	blocked: three
+WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 3 --recovery-generation 29736.1796177290.1
+WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.
+generation=29736.1796177290.1
+## 3. Ack through 1 with the correct generation
+rc=0
+--queued now:
+1796177290	2	check	t2.check	check: two
+1796177291	3	signal	t3.status	blocked: three
+## 4. Ack through 3 with the correct generation
+rc=0
+--queued now: []
+recovery snapshot: acked:handling:29736.1796177290.1
+## 5. Stale generation: append, present, ack with a bogus generation
+1796177296	4	signal	t4.status	done: four
+WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 4 --recovery-generation 34981.1796177296.1
+WARNING: watcher still down (same stale episode; last beat: never, grace 300s) - full banner already printed this episode.
+WARNING: queued wakes pending - drain them with bin/fm-wake-drain.sh before anything else.
+snapshot before: pending:handling:34981.1796177296.1
+wake drain: acknowledged wakes through 4 (1 row(s) consumed), but a newer recovery episode is pending; re-run bin/fm-wake-drain.sh and use the new WAKE_ACK_REQUIRED command
+rc=0
+snapshot after:  pending:handling:34981.1796177296.1
+--queued now: []
+## 6. State directory listing (no .wake-queue dotfile)
+.fm-lab-tmux-dir
+supervision.sqlite
+supervision.sqlite-shm
+supervision.sqlite-wal

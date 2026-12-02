@@ -1,0 +1,5 @@
+ok - fast-hooks: C1 Seatbelt contrast and C6/C17 4-hook absent/chmod-000 fallbacks pass
+ok - fast-hooks: Cursor/hook isolation, foreign stand-downs, privacy, and C18 unknown fields pass
+ok - fast-hooks: mirror trim, mixed-caller lock race, catchable traps, and SIGKILL steal pass
+ok - fast-hooks: C8 10s containment, C9 tokens, and C11 contention/EACCES/matrix pass
+ok - fast-hooks: C10 park/timeout/queue, C16 turnend cooperation, DP12 posttool, and C17 duration check pass
