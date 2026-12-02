@@ -82,10 +82,10 @@ SH
     || fail "park-nap: the counter saw no sleep at all, so it proves nothing"
   sleeps=0
   [ ! -f "$home/park-sleeps" ] || sleeps=$(wc -l < "$home/park-sleeps" | tr -d ' ')
-  [ "$sleeps" -le 1 ] \
+  [ "$sleeps" -eq 0 ] \
     || fail "park-nap: a parked host started sleep $sleeps times in 6 s; the wait between probes must start none"
   stop_home_processes "$home"
-  pass "host: a parked host started sleep $sleeps times in 6 s (at most 1)"
+  pass "host: a parked host started sleep $sleeps times in 6 s"
 }
 
 # fm_nap_half: the timed read waits, reports the half seconds it took, and a
