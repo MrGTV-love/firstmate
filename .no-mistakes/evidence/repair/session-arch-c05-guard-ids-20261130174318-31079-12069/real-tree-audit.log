@@ -1,0 +1,16 @@
+$ python3 bin/fm_guard_audit.py --mode enforce --counts
+INFO wake-ack-unacked-inbox-note: exemptions=1
+INFO guard-watcher-down-warning: exemptions=1
+INFO teardown-unlanded: exemptions=1
+INFO guard-readiness-gate: exemptions=1
+INFO inventory: active=202 retired=16 beyond_audit=13 excluded=1 audited=30 beyond_audit_active=176
+AUDIT_SUMMARY mode=enforce guards=202 violations=0 allowlisted=0 stale=0 shown=0 missing=0 resurrected=0
+exit=0
+e2855eaeb76068eb4dca2b18a11f9d5391f8225f
+$ FM_GUARD_EVENT_LOG=/dev/null python3 bin/fm_guard_audit.py --mode new-or-touched --base origin/main
+INFO wake-ack-unacked-inbox-note: exemptions=1
+INFO guard-watcher-down-warning: exemptions=1
+INFO teardown-unlanded: exemptions=1
+INFO guard-readiness-gate: exemptions=1
+AUDIT_SUMMARY mode=new-or-touched guards=202 violations=0 allowlisted=0 stale=0 shown=0 missing=0 resurrected=0
+exit=0

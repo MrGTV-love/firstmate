@@ -1,0 +1,142 @@
+## 0. Baseline fixture is clean
+  $ fm_guard_audit.py --root <fx> --mode enforce
+    AUDIT_SUMMARY mode=enforce guards=1 violations=0 allowlisted=0 stale=0 shown=0 missing=0 resurrected=0
+    exit=0
+  => PASS: baseline fixture exit 0
+
+## 1. Python: selector matches only argparse help prose
+  $ fm_guard_audit.py --root <fx> --mode enforce
+    VIOLATION E1 gguard: site marker 'gguard refuses pending work in argparse help' in bin/gguard.py matches no site
+    VIOLATION E1 gguard: guard 'gguard' has zero live emission sites in runtime code
+    AUDIT_SUMMARY mode=enforce guards=1 violations=2 allowlisted=0 stale=0 shown=2 missing=0 resurrected=0
+    exit=1
+  => PASS: argparse help-only selector fails E1
+
+  $ fm_guard_audit.py --root <fx> --mode enforce
+    VIOLATION E1 gguard: site marker 'gguard refuses pending work in epilog' in bin/gguard.py matches no site
+    VIOLATION E1 gguard: guard 'gguard' has zero live emission sites in runtime code
+    AUDIT_SUMMARY mode=enforce guards=1 violations=2 allowlisted=0 stale=0 shown=2 missing=0 resurrected=0
+    exit=1
+  => PASS: argparse epilog-only selector fails E1
+
+   control: same text in a real raise statement
+  $ fm_guard_audit.py --root <fx> --mode enforce
+    AUDIT_SUMMARY mode=enforce guards=1 violations=0 allowlisted=0 stale=0 shown=0 missing=0 resurrected=0
+    exit=0
+  => PASS: same text in executable code satisfies E1
+
+## 2. Bash: --help heredoc that contains ';;' and 'esac'
+  $ fm_guard_audit.py --root <fx> --mode enforce
+    VIOLATION E1 gguard: site marker 'gguard refuses pending work in help heredoc' in bin/gguard.sh matches no site
+    VIOLATION E1 gguard: guard 'gguard' has zero live emission sites in runtime code
+    AUDIT_SUMMARY mode=enforce guards=1 violations=2 allowlisted=0 stale=0 shown=2 missing=0 resurrected=0
+    exit=1
+  => PASS: bash help-heredoc-only selector fails E1 (;;/esac inside heredoc do not end help block)
+
+   control: real refusal after the help block
+  $ fm_guard_audit.py --root <fx> --mode enforce
+    AUDIT_SUMMARY mode=enforce guards=1 violations=0 allowlisted=0 stale=0 shown=0 missing=0 resurrected=0
+    exit=0
+  => PASS: real refusal after help block is still found
+
+## 3. --auto-tag-sites: matched line sits where a tag would go above the shebang
+  $ fm_guard_audit.py --root <fx> --auto-tag-sites
+    AUTO_TAG_SUMMARY guards_migrated=0 tags_inserted=0 files_modified=0
+    exit=0
+    AUTO_TAG_SUMMARY guards_migrated=0 tags_inserted=0 files_modified=0
+    file line 1 after: '#!/usr/bin/env bash \\' | file unchanged: True | sites kept: True
+  => PASS: auto-tag leaves shebang on line 1 and keeps sites
+
+   control: normal site on line 2 does get tagged
+  $ fm_guard_audit.py --root <fx> --auto-tag-sites
+    AUTO_TAG_SUMMARY guards_migrated=1 tags_inserted=1 files_modified=1
+    exit=0
+    file after: "#!/usr/bin/env bash\n# fm-guard: gguard\necho 'plain refusal' >&2\n"
+  $ fm_guard_audit.py --root <fx> --mode enforce
+    AUDIT_SUMMARY mode=enforce guards=1 violations=0 allowlisted=0 stale=0 shown=0 missing=0 resurrected=0
+    exit=0
+  => PASS: normal site is tagged below the shebang, sites removed, audit clean
+
+## 4. Malformed schema-2 allowlist
+  allowlist = {"schema_version":2,"allowed":[null]}
+  $ fm_guard_audit.py --root <fx> --mode enforce
+    VIOLATION S5 allowlist: allowlist contains a malformed entry
+    AUDIT_SUMMARY mode=enforce guards=1 violations=1 allowlisted=0 stale=0 shown=1 missing=0 resurrected=0
+    exit=1
+  $ fm_guard_audit.py --root <fx> --mode new-or-touched --base HEAD
+    VIOLATION S5 allowlist: allowlist contains a malformed entry
+    AUDIT_SUMMARY mode=new-or-touched guards=1 violations=1 allowlisted=0 stale=0 shown=1 missing=0 resurrected=0
+    exit=1
+  => PASS: malformed allowlist "allowed":[null] fails S5 in both modes
+
+  allowlist = {"schema_version":2,"unused":[]}
+  $ fm_guard_audit.py --root <fx> --mode enforce
+    VIOLATION S5 allowlist: allowlist is not an object with an allowed array: /private<tmp>/fx-7/docs/guards/lint-allowlist.json
+    AUDIT_SUMMARY mode=enforce guards=1 violations=1 allowlisted=0 stale=0 shown=1 missing=0 resurrected=0
+    exit=1
+  $ fm_guard_audit.py --root <fx> --mode new-or-touched --base HEAD
+    VIOLATION S5 allowlist: allowlist is not an object with an allowed array: /private<tmp>/fx-7/docs/guards/lint-allowlist.json
+    VIOLATION S5 allowlist: schema_version dropped below 2, which would unseal the burn-down list
+    AUDIT_SUMMARY mode=new-or-touched guards=1 violations=2 allowlisted=0 stale=0 shown=2 missing=0 resurrected=0
+    exit=1
+  => PASS: malformed allowlist "unused":[] fails S5 in both modes
+
+  allowlist = {"schema_version":2,"allowed":null}
+  $ fm_guard_audit.py --root <fx> --mode enforce
+    VIOLATION S5 allowlist: allowlist is not an object with an allowed array: /private<tmp>/fx-8/docs/guards/lint-allowlist.json
+    AUDIT_SUMMARY mode=enforce guards=1 violations=1 allowlisted=0 stale=0 shown=1 missing=0 resurrected=0
+    exit=1
+  $ fm_guard_audit.py --root <fx> --mode new-or-touched --base HEAD
+    VIOLATION S5 allowlist: allowlist is not an object with an allowed array: /private<tmp>/fx-8/docs/guards/lint-allowlist.json
+    VIOLATION S5 allowlist: schema_version dropped below 2, which would unseal the burn-down list
+    AUDIT_SUMMARY mode=new-or-touched guards=1 violations=2 allowlisted=0 stale=0 shown=2 missing=0 resurrected=0
+    exit=1
+  => PASS: malformed allowlist "allowed":null fails S5 in both modes
+
+  allowlist = {"schema_version":2,"allowed":[null,{"id":"allowlist","rule":"S5"}]}
+  $ fm_guard_audit.py --root <fx> --mode enforce
+    VIOLATION S5 allowlist: allowlist contains a malformed entry
+    AUDIT_SUMMARY mode=enforce guards=1 violations=1 allowlisted=0 stale=0 shown=1 missing=0 resurrected=0
+    exit=1
+  $ fm_guard_audit.py --root <fx> --mode new-or-touched --base HEAD
+    VIOLATION S5 allowlist: allowlist contains a malformed entry
+    VIOLATION S5 allowlist: allowlist entry S5 is not in HEAD; the allowlist may only shrink
+    AUDIT_SUMMARY mode=new-or-touched guards=1 violations=2 allowlisted=0 stale=0 shown=2 missing=0 resurrected=0
+    exit=1
+  => PASS: malformed allowlist "allowed":[null,{"id":"allowlist","rule":"S5"}] fails S5 in both modes
+
+## 5. String data is not a guard site
+  $ fm_guard_audit.py --root <fx> --mode enforce
+    VIOLATION E1 gguard: guard 'gguard' has zero live emission sites in runtime code
+    AUDIT_SUMMARY mode=enforce guards=1 violations=1 allowlisted=0 stale=0 shown=1 missing=0 resurrected=0
+    exit=1
+  => PASS: tag inside multiline shell string does not satisfy E1
+
+  $ fm_guard_audit.py --root <fx> --mode enforce
+    AUDIT_SUMMARY mode=enforce guards=1 violations=0 allowlisted=0 stale=0 shown=0 missing=0 resurrected=0
+    exit=0
+  => PASS: unknown tag inside shell string gives no false E2
+
+  $ fm_guard_audit.py --root <fx> --mode enforce
+    AUDIT_SUMMARY mode=enforce guards=1 violations=0 allowlisted=0 stale=0 shown=0 missing=0 resurrected=0
+    exit=0
+  => PASS: fmRefuse text inside JS string gives no false E2
+
+  $ fm_guard_audit.py --root <fx> --mode enforce
+    VIOLATION E1 gguard: guard 'gguard' has zero live emission sites in runtime code
+    AUDIT_SUMMARY mode=enforce guards=1 violations=1 allowlisted=0 stale=0 shown=1 missing=0 resurrected=0
+    exit=1
+  => PASS: fmRefuse text inside JS string does not satisfy E1
+
+  $ fm_guard_audit.py --root <fx> --mode enforce
+    AUDIT_SUMMARY mode=enforce guards=1 violations=0 allowlisted=0 stale=0 shown=0 missing=0 resurrected=0
+    exit=0
+  => PASS: real multiline fmRefuse call satisfies E1
+
+  $ fm_guard_audit.py --root <fx> --mode enforce
+    VIOLATION E2 unknown-js-multiline: bin/gguard.mjs:1 emits unregistered semantic guard id 'unknown-js-multiline'
+    AUDIT_SUMMARY mode=enforce guards=1 violations=1 allowlisted=0 stale=0 shown=1 missing=0 resurrected=0
+    exit=1
+  => PASS: real multiline fmRefuse with unknown id fails E2
+
+SUMMARY: 18 of 18 checks passed; no failures

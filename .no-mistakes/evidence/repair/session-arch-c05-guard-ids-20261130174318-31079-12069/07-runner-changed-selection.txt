@@ -1,0 +1,17 @@
+== touched only bin/fm_refuse.py
+$ bin/fm-test-run.sh --list --changed --base HEAD
+tests/fm-guard-audit.test.sh
+exit=0
+== touched only bin/fm_refuse.mjs
+$ bin/fm-test-run.sh --list --changed --base HEAD
+tests/fm-guard-audit.test.sh
+exit=0
+== touched only bin/fm_refuse.d.ts
+$ bin/fm-test-run.sh --list --changed --base HEAD
+tests/fm-guard-audit.test.sh
+exit=0
+== touched only bin/fm_refuse.d.mts
+$ bin/fm-test-run.sh --list --changed --base HEAD
+tests/fm-guard-audit.test.sh
+exit=0
+(for scale: pure-contract-unit family has 61 scripts)

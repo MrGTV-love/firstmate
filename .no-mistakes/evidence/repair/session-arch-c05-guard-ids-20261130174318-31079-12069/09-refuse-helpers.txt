@@ -1,0 +1,23 @@
+$ bash: . bin/fm-refuse-lib.sh; fm_refuse demo-guard "blocked here" "run bin/fix.sh"; exit 7
+REFUSED [demo-guard]: blocked here
+remedy: run bin/fix.sh
+exit=7
+
+$ python: fm_refuse(guard_id="demo-guard", message="blocked here", remedy="run bin/fix.sh")
+REFUSED [demo-guard]: blocked here
+remedy: run bin/fix.sh
+returned: 'REFUSED [demo-guard]: blocked here\nremedy: run bin/fix.sh'
+exit=0
+
+$ node: fmRefuse("demo-guard","blocked here",{remedy:"run bin/fix.sh"})
+REFUSED [demo-guard]: blocked here
+remedy: run bin/fix.sh
+returned: "REFUSED [demo-guard]: blocked here\nremedy: run bin/fix.sh"
+exit=0
+
+$ node: fmRefuse("Bad ID!","x")  (invalid guard id)
+threw: invalid guardId "Bad ID!": expected lowercase-kebab or FM-* identifier
+exit=0
+
+files written under scratch FM_HOME:
+NOTE: the Node demo-guard block came from a rerun with the correct options argument ({remedy: ...}); no ledger row is written without FM_FRICTION_EXECUTION_KIND.

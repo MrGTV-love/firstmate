@@ -1,0 +1,14 @@
+allowlist at HEAD: allowed=[]
+$ fm_guard_audit.py --root <copy> --mode new-or-touched --base HEAD
+AUDIT_SUMMARY mode=new-or-touched guards=202 violations=0 allowlisted=0 stale=0 shown=0 missing=0 resurrected=0
+exit=0
+
+allowlist mutated: allowed=[null]
+$ fm_guard_audit.py --root <copy> --mode new-or-touched --base HEAD
+VIOLATION S5 allowlist: allowlist contains a malformed entry
+AUDIT_SUMMARY mode=new-or-touched guards=202 violations=1 allowlisted=0 stale=0 shown=1 missing=0 resurrected=0
+exit=1
+$ fm_guard_audit.py --root <copy> --mode enforce
+VIOLATION S5 allowlist: allowlist contains a malformed entry
+AUDIT_SUMMARY mode=enforce guards=202 violations=1 allowlisted=0 stale=0 shown=1 missing=0 resurrected=0
+exit=1

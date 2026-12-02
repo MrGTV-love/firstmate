@@ -1,0 +1,49 @@
+$ fm_guard_audit.py --root <copy> --auto-tag-sites --dry-run
+AUTO_TAG_SUMMARY guards_migrated=72 tags_inserted=82 files_modified=43
+files changed after dry-run: 0
+
+$ fm_guard_audit.py --root <copy> --auto-tag-sites
+AUTO_TAG_SUMMARY guards_migrated=72 tags_inserted=82 files_modified=43
+exit=0
+files changed: 44
+
+$ enforce after migration
+AUDIT_SUMMARY mode=enforce guards=202 violations=0 allowlisted=0 stale=0 shown=0 missing=0 resurrected=0
+exit=0
+
+claude-api-billing sites kept in registry after migration:
+{"file":"bin/fm-api-key-guard-lib.sh","match":"would reach the claude worker through config/launch-env-allowlist"}
+{"file":"bin/fm-api-key-guard-lib.sh","match":"is set in the tmux session environment and would reach the claude worker"}
+{"file":"bin/fm-api-key-guard-lib.sh","match":"is set in the tmux global environment and would reach the claude worker"}
+{"file":"bin/fm-control.sh","match":"|| die \"refused before stopping $ID: an Anthropic credential would reach the replacement worker\""}
+
+tags inserted in billing files:
++      # fm-guard: api-billing-preflight
++# fm-guard: control-verified-harness
++# fm-guard: control-verified-harness
++    # fm-guard: control-journal-evidence
+
+shebang lines broken by migration (line 1 was #! and is no longer):
+(end)
+
+syntax of modified shell/python files:
+syntax_failures=0
+=== AFTER MIGRATION (auto-tagged copy)
+=== FAULT: post-migration: remove relaunch refusal (bin/fm-control.sh lines 3030) -> '|| true'
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+syntax ok
+$ fm_guard_audit.py --root <copy> --mode enforce
+VIOLATION E1 claude-api-billing: site marker '|| die "refused before stopping $ID: an Anthropic credential would reach the replacement worker"' in bin/fm-control.sh matches no site
+AUDIT_SUMMARY mode=enforce guards=202 violations=1 allowlisted=0 stale=0 shown=1 missing=0 resurrected=0
+exit=1
+(restored)
+
+=== FAULT: post-migration: remove spawn refusal, keep its api-billing-preflight tag line (bin/fm-api-key-guard-lib.sh lines 223) -> ':'
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+syntax ok
+$ fm_guard_audit.py --root <copy> --mode enforce
+VIOLATION E1 claude-api-billing: site marker 'would reach the claude worker through config/launch-env-allowlist' in bin/fm-api-key-guard-lib.sh matches no site
+AUDIT_SUMMARY mode=enforce guards=202 violations=1 allowlisted=0 stale=0 shown=1 missing=0 resurrected=0
+exit=1
+(restored)
+

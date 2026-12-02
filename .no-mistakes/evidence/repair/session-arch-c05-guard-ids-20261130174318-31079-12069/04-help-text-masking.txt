@@ -1,0 +1,72 @@
+=== PYTHON argparse help: real refusals removed; selector text only in description/epilog/usage/help
+syntax ok
++            pass
++            pass
++            pass
++import argparse as _zz_argparse
++_zz_p = _zz_argparse.ArgumentParser(
++    description="raise SlackError('dm_user_changed_with_pending_work')",
++    epilog="""first line
++raise SlackError('dm_user_changed_with_unread_requests')
++last line""",
++    usage="raise SlackError('dm_user_changed_with_pending_work')",
++)
++_zz_p.add_argument("--zz", help="raise SlackError('dm_user_changed_with_unread_requests')")
++_zz_p.add_argument(
++    "--yy",
++    help=(
++        "raise SlackError('dm_user_changed_with_pending_work') "
++        "raise SlackError('dm_user_changed_with_unread_requests')"
++    ),
++)
+VIOLATION E1 slack-dm-retarget-pending-work: site marker 'raise SlackError('dm_user_changed_with_pending_work')' in bin/fm_slack_watch.py matches no site
+VIOLATION E1 slack-dm-retarget-pending-work: site marker 'raise SlackError('dm_user_changed_with_unread_requests')' in bin/fm_slack_watch.py matches no site
+VIOLATION E1 slack-dm-retarget-pending-work: guard 'slack-dm-retarget-pending-work' has zero live emission sites in runtime code
+AUDIT_SUMMARY mode=enforce guards=202 violations=3 allowlisted=0 stale=0 shown=3 missing=0 resurrected=0
+exit=1
+
+=== PYTHON control: real refusals removed; same text on executable lines elsewhere
+syntax ok
++            pass
++            pass
++            pass
++def _zz_control(a, b):
++    if a:
++        raise SlackError('dm_user_changed_with_pending_work')
++    if b:
++        raise SlackError('dm_user_changed_with_unread_requests')
+AUDIT_SUMMARY mode=enforce guards=202 violations=0 allowlisted=0 stale=0 shown=0 missing=0 resurrected=0
+exit=0
+
+=== BASH --help heredoc: relaunch refusal removed; selector text only inside a --help heredoc, after ';;' and 'esac' body lines
+syntax ok
++case "${1:-}" in
++  --help)
++    cat <<'ZZEOF'
++usage: fm-control.sh ...
++    ;;
++esac
++|| die "refused before stopping $ID: an Anthropic credential would reach the replacement worker"
++ZZEOF
++    exit 0
++    ;;
++esac
++      || true
+$ bin/fm-control.sh --help (the added block is real help output)
+usage: fm-control.sh ...
+    ;;
+esac
+|| die "refused before stopping $ID: an Anthropic credential would reach the replacement worker"
+VIOLATION E1 claude-api-billing: site marker '|| die "refused before stopping $ID: an Anthropic credential would reach the replacement worker"' in bin/fm-control.sh matches no site
+AUDIT_SUMMARY mode=enforce guards=202 violations=1 allowlisted=0 stale=0 shown=1 missing=0 resurrected=0
+exit=1
+
+=== BASH control: relaunch refusal removed; same text on an executable line elsewhere
+syntax ok
++zz_control() {
++  true \
++  || die "refused before stopping $ID: an Anthropic credential would reach the replacement worker"
++}
++      || true
+AUDIT_SUMMARY mode=enforce guards=202 violations=0 allowlisted=0 stale=0 shown=0 missing=0 resurrected=0
+exit=0

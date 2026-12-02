@@ -1,0 +1,16 @@
+## C. Clean copy -> --auto-tag-sites -> enforce (no fault)
+AUTO_TAG_SUMMARY guards_migrated=72 tags_inserted=82 files_modified=43
+AUDIT_SUMMARY mode=enforce guards=202 violations=0 allowlisted=0 stale=0 shown=0 missing=0 resurrected=0
+exit=0
+files changed: 44; syntax ok and no tag on line 1: yes
+second run (must add nothing):
+AUTO_TAG_SUMMARY guards_migrated=0 tags_inserted=0 files_modified=0
+
+## D. Audit test suite with a friction id inherited from the caller
+$ FM_FRICTION_EVENT_ID=inherited-evt-0001 FM_FRICTION_ATTEMPT_ID=a1 ./tests/fm-guard-audit.test.sh
+ok - Bash 3.2 fm_refuse lightweight 2/3-arg, fm_refuse_format, sanitization, exit code, and 7/8-arg friction envelope
+ok - Node ESM fmRefuse / fm_refuse formatting, stderr toggle, sanitization, and guardId validation
+ok - TypeScript consumers of bin/fm_refuse.mjs get types from the shipped declarations (NodeNext and bundler)
+ok - In-process Python fm_refuse.py and fm_guard_audit.py R1-R9, E1/E2, W1, X1, S5, and telemetry contracts
+ok - fm-guard-audit
+exit=0

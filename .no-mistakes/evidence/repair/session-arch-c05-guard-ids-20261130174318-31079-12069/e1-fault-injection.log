@@ -1,0 +1,40 @@
+## Baseline: unchanged copy
+$ fm_guard_audit.py --root <tmp>/overlay --mode enforce
+AUDIT_SUMMARY mode=enforce guards=202 violations=0 allowlisted=0 stale=0 shown=0 missing=0 resurrected=0
+exit=0
+
+## Fault 1: remove relaunch refusal in bin/fm-control.sh (library refusals stay)
+lines replaced: 1
+bash -n ok
+$ fm_guard_audit.py --root <tmp>/overlay --mode enforce
+VIOLATION E1 claude-api-billing: site marker '|| die "refused before stopping $ID: an Anthropic credential would reach the replacement worker"' in bin/fm-control.sh matches no site
+AUDIT_SUMMARY mode=enforce guards=202 violations=1 allowlisted=0 stale=0 shown=1 missing=0 resurrected=0
+exit=1
+
+## Fault 2: remove the three spawn/tmux refusals in bin/fm-api-key-guard-lib.sh (relaunch refusal stays)
+drop line 222 : echo "error: $check_var is set and would reach the claude worker through config/launch-env-allowlist
+drop line 251 : echo "error: $check_var is set in the tmux session environment and would reach the claude worker; un
+drop line 256 : echo "error: $check_var is set in the tmux global environment and would reach the claude worker; uns
+bash -n ok
+$ fm_guard_audit.py --root <tmp>/overlay --mode enforce
+VIOLATION E1 claude-api-billing: site marker 'would reach the claude worker through config/launch-env-allowlist' in bin/fm-api-key-guard-lib.sh matches no site
+VIOLATION E1 claude-api-billing: site marker 'is set in the tmux session environment and would reach the claude worker' in bin/fm-api-key-guard-lib.sh matches no site
+VIOLATION E1 claude-api-billing: site marker 'is set in the tmux global environment and would reach the claude worker' in bin/fm-api-key-guard-lib.sh matches no site
+VIOLATION E1 api-billing-preflight: site marker 'would reach the claude worker through config/launch-env-allowlist' in bin/fm-api-key-guard-lib.sh matches no site
+VIOLATION E1 api-billing-preflight: guard 'api-billing-preflight' has zero live emission sites in runtime code
+AUDIT_SUMMARY mode=enforce guards=202 violations=5 allowlisted=0 stale=0 shown=5 missing=0 resurrected=0
+exit=1
+
+## Fault 3: remove the retarget refusals in bin/fm_slack_watch.py
+lines replaced: 3 ; python parses ok
+$ fm_guard_audit.py --root <tmp>/overlay --mode enforce
+VIOLATION E1 slack-dm-retarget-pending-work: site marker 'raise SlackError('dm_user_changed_with_pending_work')' in bin/fm_slack_watch.py matches no site
+VIOLATION E1 slack-dm-retarget-pending-work: site marker 'raise SlackError('dm_user_changed_with_unread_requests')' in bin/fm_slack_watch.py matches no site
+VIOLATION E1 slack-dm-retarget-pending-work: guard 'slack-dm-retarget-pending-work' has zero live emission sites in runtime code
+AUDIT_SUMMARY mode=enforce guards=202 violations=3 allowlisted=0 stale=0 shown=3 missing=0 resurrected=0
+exit=1
+
+## Restore check
+$ fm_guard_audit.py --root <tmp>/overlay --mode enforce
+AUDIT_SUMMARY mode=enforce guards=202 violations=0 allowlisted=0 stale=0 shown=0 missing=0 resurrected=0
+exit=0

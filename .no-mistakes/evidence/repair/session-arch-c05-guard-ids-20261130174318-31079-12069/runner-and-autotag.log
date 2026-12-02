@@ -1,0 +1,59 @@
+## A. Runner: changing an fm_refuse helper does not select the runner's own families
+$ bin/fm-test-run.sh --list --changed --base HEAD~1   (in the copy)
+tests/fm-guard-audit.test.sh
+exit=0
+
+## B. --auto-tag-sites on the full copy keeps claude-api-billing selectors
+before sites: ["bin/fm-api-key-guard-lib.sh","bin/fm-api-key-guard-lib.sh","bin/fm-api-key-guard-lib.sh","bin/fm-control.sh"]
+$ fm_guard_audit.py --root <tmp>/overlay --auto-tag-sites
+AUTO_TAG_SUMMARY guards_migrated=72 tags_inserted=82 files_modified=43
+exit=0
+after sites:  ["bin/fm-api-key-guard-lib.sh","bin/fm-api-key-guard-lib.sh","bin/fm-api-key-guard-lib.sh","bin/fm-control.sh"]
+changed by auto-tag:  M .pi/extensions/fm-branch-supervision.ts
+changed by auto-tag:  M bin/backends/herdr.sh
+changed by auto-tag:  M bin/fm-afk-launch.sh
+changed by auto-tag:  M bin/fm-api-key-guard-lib.sh
+changed by auto-tag:  M bin/fm-backlog-handoff.sh
+changed by auto-tag:  M bin/fm-backpass.mjs
+changed by auto-tag:  M bin/fm-branch-report.sh
+changed by auto-tag:  M bin/fm-brief.sh
+changed by auto-tag:  M bin/fm-captain-hold.sh
+changed by auto-tag:  M bin/fm-check-lib.sh
+changed by auto-tag:  M bin/fm-control.sh
+changed by auto-tag:  M bin/fm-cpu-pass.py
+changed by auto-tag:  M bin/fm-dod-lib.sh
+changed by auto-tag:  M bin/fm-exclude-tools-lib.sh
+changed by auto-tag:  M bin/fm-extension.mjs
+changed by auto-tag:  M bin/fm-github-accounting.py
+changed by auto-tag:  M bin/fm-guard.sh
+changed by auto-tag:  M bin/fm-herdr-lab.sh
+changed by auto-tag:  M bin/fm-home-seed.sh
+changed by auto-tag:  M bin/fm-inbox.sh
+changed by auto-tag:  M bin/fm-jev-guard.ts
+changed by auto-tag:  M bin/fm-lab-home.sh
+changed by auto-tag:  M bin/fm-lease-lib.sh
+changed by auto-tag:  M bin/fm-lint.sh
+changed by auto-tag:  M bin/fm-live-lab.sh
+changed by auto-tag:  M bin/fm-lock.sh
+changed by auto-tag:  M bin/fm-merge-local.sh
+changed by auto-tag:  M bin/fm-model-picker-jev.sh
+changed by auto-tag:  M bin/fm-pr-merge.sh
+changed by auto-tag:  M bin/fm-proc-guard.py
+changed by auto-tag:  M bin/fm-procevent-when.sh
+changed by auto-tag:  M bin/fm-procevent.sh
+changed by auto-tag:  M bin/fm-project-mode.sh
+changed by auto-tag:  M bin/fm-remote-herdr-guard.sh
+changed by auto-tag:  M bin/fm-send.sh
+changed by auto-tag:  M bin/fm-spawn.sh
+changed by auto-tag:  M bin/fm-teardown.sh
+changed by auto-tag:  M bin/fm-turnend-guard-cursor.sh
+changed by auto-tag:  M bin/fm-turnend-guard.sh
+changed by auto-tag:  M bin/fm-wake-drain.sh
+changed by auto-tag:  M bin/fm-worker-env.py
+changed by auto-tag:  M bin/fm-x-reply.sh
+changed by auto-tag:  M bin/fm_open_loops.py
+changed by auto-tag:  M docs/guards/registry.json
+-- then remove the relaunch refusal (and any tag above it) again
+VIOLATION E1 claude-api-billing: site marker '|| die "refused before stopping $ID: an Anthropic credential would reach the replacement worker"' in bin/fm-control.sh matches no site
+AUDIT_SUMMARY mode=enforce guards=202 violations=1 allowlisted=0 stale=0 shown=1 missing=0 resurrected=0
+exit=1

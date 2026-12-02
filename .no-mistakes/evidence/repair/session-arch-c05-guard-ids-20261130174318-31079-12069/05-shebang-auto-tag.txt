@@ -1,0 +1,55 @@
+=== SHEBANG variant: continued
+--- bin/zz-shebang.sh
+     1	#!/usr/bin/env bash \
+     2	echo 'zz shebang refusal' >&2
+--- registry sites for the guard: [{"file":"bin/zz-shebang.sh","match":"zz shebang refusal"}]
+AUDIT_SUMMARY mode=enforce guards=202 violations=0 allowlisted=0 stale=0 shown=0 missing=0 resurrected=0
+enforce exit=0
+$ --auto-tag-sites --dry-run
+AUTO_TAG_SUMMARY guards_migrated=72 tags_inserted=82 files_modified=43
+files changed after dry-run: 0
+$ --auto-tag-sites
+AUTO_TAG_SUMMARY guards_migrated=72 tags_inserted=82 files_modified=43
+exit=0
+--- bin/zz-shebang.sh
+     1	#!/usr/bin/env bash \
+     2	echo 'zz shebang refusal' >&2
+--- registry sites for the guard: [{"file":"bin/zz-shebang.sh","match":"zz shebang refusal"}]
+line 1 is still shebang: 1
+AUDIT_SUMMARY mode=enforce guards=202 violations=0 allowlisted=0 stale=0 shown=0 missing=0 resurrected=0
+enforce exit=0
+$ bash bin/zz-shebang.sh
+zz shebang refusal
+exit=0
+$ ./bin/zz-shebang.sh
+bash: \: No such file or directory
+exit=127
+
+=== SHEBANG variant: line2
+--- bin/zz-shebang.sh
+     1	#!/usr/bin/env bash
+     2	echo 'zz shebang refusal' >&2; exit 3
+--- registry sites for the guard: [{"file":"bin/zz-shebang.sh","match":"zz shebang refusal"}]
+AUDIT_SUMMARY mode=enforce guards=202 violations=0 allowlisted=0 stale=0 shown=0 missing=0 resurrected=0
+enforce exit=0
+$ --auto-tag-sites --dry-run
+AUTO_TAG_SUMMARY guards_migrated=73 tags_inserted=83 files_modified=44
+files changed after dry-run: 0
+$ --auto-tag-sites
+AUTO_TAG_SUMMARY guards_migrated=73 tags_inserted=83 files_modified=44
+exit=0
+--- bin/zz-shebang.sh
+     1	#!/usr/bin/env bash
+     2	# fm-guard: slack-dm-retarget-pending-work
+     3	echo 'zz shebang refusal' >&2; exit 3
+--- registry sites for the guard: null
+line 1 is still shebang: 1
+AUDIT_SUMMARY mode=enforce guards=202 violations=0 allowlisted=0 stale=0 shown=0 missing=0 resurrected=0
+enforce exit=0
+$ bash bin/zz-shebang.sh
+zz shebang refusal
+exit=3
+$ ./bin/zz-shebang.sh
+zz shebang refusal
+exit=3
+
