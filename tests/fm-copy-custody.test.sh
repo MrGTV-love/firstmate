@@ -718,6 +718,21 @@ class TestLeaseCustodyIsNeverLostOrGuessed(unittest.TestCase):
         self.assertEqual(ctx.exception.rule, "orphan-slot-ignored-files")
         self.assertEqual(self.th.calls, [])
 
+    def test_orphan_return_accepts_disposable_ignored_entries(self) -> None:
+        _write_state_json(
+            self.pool, [{"name": "1", "path": self.slot, "leased": True, "lease_holder": cc.format_lease_holder(self.home, "t-gone"), "lease_id": "L1"}]
+        )
+        (self.home / "state" / ".lock").write_text(f"{os.getpid()}\n", encoding="utf-8")
+        with open(self.proj / ".git" / "info" / "exclude", "a", encoding="utf-8") as fh:
+            fh.write(".DS_Store\ngraft/\n.tac/\n.turbo/\n")
+        (self.slot / ".DS_Store").write_text("finder\n", encoding="utf-8")
+        for rel in ("graft/card.md", ".tac/tmp/x", ".turbo/x"):
+            (self.slot / rel).parent.mkdir(parents=True, exist_ok=True)
+            (self.slot / rel).write_text("generated\n", encoding="utf-8")
+        res = cc.return_orphan_slot(cc.ReturnOrphanSlotRequest(home=self.home, slot=self.slot, approved_id="1", project_lock_held=True), self.ports)
+        self.assertTrue(res.returned)
+        self.assertEqual(self.th.calls, [("return", str(self.slot))])
+
     def test_orphan_return_refuses_claude_ignored_and_prior_worktree_and_locks_separate_git_dir(self) -> None:
         _write_state_json(
             self.pool, [{"name": "1", "path": self.slot, "leased": True, "lease_holder": cc.format_lease_holder(self.home, "t-gone"), "lease_id": "L1"}]

@@ -16615,8 +16615,11 @@ def return_orphan_slot(req: ReturnOrphanSlotRequest, ports: CustodyPorts) -> Ret
                 f"refusing return_orphan_slot for {slot_real}: preservation={sr.preservation}",
             )
 
-        # Check ALL non-regenerable ignored files including .claude and .opencode, PLUS target-tree collisions for every ignored path.
-        all_ign = preservable_ignored_entries(slot_real, mode="all")
+        all_ign = preservable_ignored_entries(slot_real, mode="releasable") + [
+            e
+            for e in preservable_ignored_entries(slot_real, mode="retained")
+            if e in (".claude", ".opencode") or e.startswith((".claude/", ".opencode/"))
+        ]
         if all_ign:
             # fm-guard: teardown-unlanded
             raise CustodyRefusal(
@@ -17282,7 +17285,7 @@ def _cmd_treehouse_reserve_bridge(args: argparse.Namespace, ports: CustodyPorts)
                 f"REFUSED: pool slot {slot_p} was not proved durably leased after reservation ({err_l}); retaining its task record and contents",
                 raw_verbatim=f"REFUSED: pool slot {slot_p} was not proved durably leased after reservation ({err_l}); retaining its task record and contents",
             )
-        if sup_name and not getattr(args, "destination_only", False):
+        if sup_name:
             misdirected.append((proj_p, tid_s, sup_name, pre_st))
         results.append(
             {
@@ -17674,7 +17677,6 @@ def _build_parser() -> argparse.ArgumentParser:
     ptrv.add_argument("--slot")
     ptrv.add_argument("--task")
     ptrv.add_argument("--reserve", nargs=3, action="append", metavar=("PROJECT", "SLOT", "TASK"))
-    ptrv.add_argument("--destination-only", action="store_true")
     ptrv.add_argument("--json", action="store_true")
 
     pbr = sub.add_parser("bridge")
