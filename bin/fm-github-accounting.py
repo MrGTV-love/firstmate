@@ -419,13 +419,16 @@ def wait_for_progress(child):
 
 
 def end_child(child):
-    if child.poll() is None:
-        # The unreaped child owns a fresh session/group, so its numeric
-        # group cannot be reused by an unrelated caller.
-        try:
-            os.killpg(child.pid, signal.SIGKILL)
-        except (ProcessLookupError, PermissionError):
-            pass
+    # The unreaped child owns a fresh session/group, so its numeric group cannot
+    # be reused by an unrelated caller. Holding the wait lock keeps any thread
+    # from reaping an exited leader between the check and the kill, so a
+    # descendant that still holds the leader's pipe dies with its group.
+    with getattr(child, "_waitpid_lock", None) or _SPAWNED_LOCK:
+        if child.returncode is None:
+            try:
+                os.killpg(child.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
     child.wait()
 
 
