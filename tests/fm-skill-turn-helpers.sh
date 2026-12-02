@@ -94,8 +94,10 @@ def detect_wire_leak(req, catalog_skills, delivered_bodies=None, delivered_names
         #     names only in messages).
         # Unified non-overlapping interval scheduling then counts distinct skills across mutually disjoint
         # spans, so one overlapping phrase never double-counts as two skills while any >=2-skill listing fails.
-        # Merge all catalog descriptions matching at each start idx into one span [idx, idx + max_mlen]
-        # retaining ALL matching candidate skill names so no valid attribution is ever discarded.
+        # At each start idx, keep only the skill(s) achieving the best (is_complete_match, match_len)
+        # so a full description match (e.g. grill-me 51/51) beats an accidental longer partial prefix
+        # (grill-with-docs 65/106), a longer full description (106/106) beats a shorter full prefix
+        # (51/51), and repeating one skill's full description twice never counts as two distinct skills.
         desc_by_start = {}
         for name, full_d, snip in desc_entries:
             pos = 0
@@ -107,16 +109,16 @@ def detect_wire_leak(req, catalog_skills, delivered_bodies=None, delivered_names
                 limit = min(len(full_d), len(low_norm) - idx)
                 while mlen < limit and low_norm[idx + mlen] == full_d[mlen]:
                     mlen += 1
+                rank = (1 if mlen == len(full_d) else 0, mlen)
                 prev = desc_by_start.get(idx)
-                if prev is None:
-                    desc_by_start[idx] = [idx + mlen, {name}]
-                else:
-                    if idx + mlen > prev[0]:
-                        prev[0] = idx + mlen
-                    prev[1].add(name)
+                if prev is None or rank > prev[0]:
+                    desc_by_start[idx] = [rank, idx + mlen, {name}]
+                elif rank == prev[0]:
+                    prev[1] = max(prev[1], idx + mlen)
+                    prev[2].add(name)
                 pos = idx + len(snip)
 
-        spans = [(idx, end, "desc", names) for idx, (end, names) in desc_by_start.items()]
+        spans = [(idx, end, "desc", names) for idx, (_rank, end, names) in desc_by_start.items()]
 
         pair_names = unselected_names if exclude_selected_pairs else all_names
         dash_chars = "\u2014\u2013"
@@ -300,6 +302,16 @@ clean_one_q = {"system": [], "tools": [], "messages": [{"role": "user", "content
 assert detect_wire_leak(clean_one_q, overlap_cat)["pass"] is True, "single-skill question falsely rejected as two-skill listing"
 clean_divider = {"system": [], "tools": [], "messages": [{"role": "user", "content": "*" * 80 + "\nOrdinary prompt."}]}
 assert detect_wire_leak(clean_divider, overlap_cat)["pass"] is True, "markdown asterisk divider failed or stalled"
+# Repeating one skill's exact full description across user and assistant turns must not count as two skills
+clean_repeated_one = {
+    "system": [],
+    "tools": [],
+    "messages": [
+        {"role": "user", "content": f"{gwd_body}\nWhat does 'A relentless interview to sharpen a plan or design, which also creates docs as we go.' mean?"},
+        {"role": "assistant", "content": "It means: A relentless interview to sharpen a plan or design, which also creates docs as we go."},
+    ],
+}
+assert detect_wire_leak(clean_repeated_one, overlap_cat, [gwd_body], ["grill-with-docs"])["pass"] is True, "repeated single-skill full description falsely rejected"
 
 print("LEAK_DETECTOR_ALL_MUTANTS_OK")
 PY
