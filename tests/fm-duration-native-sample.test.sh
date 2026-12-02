@@ -198,15 +198,18 @@ check 'control: with the reader off progress-check starts ps' [ "$PS_CALLS" -ge 
 kill "$IDLE" 2>/dev/null || true
 wait "$IDLE" 2>/dev/null || true
 python3 -c 'import time
-end = time.monotonic() + 30
+end = time.monotonic() + 120
 while time.monotonic() < end:
     pass' &
 SPIN=$!
 progress_check '' "$SPIN" 5
-check 'progress-check does not call a busy tree stalled' [ "$RC" != 124 ]
+check 'progress-check does not call a busy tree stalled' [ "$RC" = 0 ]
 check 'progress-check sampled the busy tree without a ps start' [ "$PS_CALLS" = 0 ]
-kill "$SPIN" 2>/dev/null || true
-wait "$SPIN" 2>/dev/null || true
+for MODE in off unreadable partial loadfail; do
+  progress_check "$MODE" "$SPIN" 4
+  check "progress-check ($MODE) does not call a busy tree stalled" [ "$RC" = 0 ]
+  check "progress-check ($MODE) sampled the busy tree through ps" [ "$PS_CALLS" -ge 1 ]
+done
 
 mkdir -p "$TMP_ROOT/shim"
 cat > "$TMP_ROOT/shim/ps" <<SH
@@ -215,6 +218,12 @@ echo shim >> "$TMP_ROOT/shim-calls"
 exec /bin/ps "\$@"
 SH
 chmod +x "$TMP_ROOT/shim/ps"
+PATH="$TMP_ROOT/shim:$PATH" progress_check '' "$SPIN" 4
+check 'progress-check under a ps of the caller does not call a busy tree stalled' [ "$RC" = 0 ]
+check 'progress-check under a ps of the caller sampled the busy tree through ps' [ "$PS_CALLS" -ge 1 ]
+check 'the spinning child outlived its busy cases' kill -0 "$SPIN"
+kill "$SPIN" 2>/dev/null || true
+wait "$SPIN" 2>/dev/null || true
 : > "$TMP_ROOT/shim-calls"
 PATH="$TMP_ROOT/shim:$PATH" keep_going '' 3 /bin/sleep 30
 check 'a ps of the caller first on PATH is asked for the sample' [ "$PS_CALLS" -ge 1 ]
