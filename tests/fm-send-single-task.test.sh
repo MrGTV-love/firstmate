@@ -171,6 +171,66 @@ test_failed_task_lookup_refuses_the_send() {
   pass "a failed task lookup refuses before any expectation or record"
 }
 
+set_secondmate_home() {  # <case-dir> <home-line-or-empty>
+  printf 'window=fm-machinery\nbackend=tmux\nharness=claude\nkind=secondmate\n%s' "$2" \
+    > "$1/main/state/fm-machinery.meta"
+}
+
+assert_lookup_refused() {  # <case-dir> <rc> <what>
+  expect_code 1 "$2" "$3 must refuse the send"
+  assert_grep 'could not be read' "$1/err" "$3: refusal names the failed lookup"
+  assert_grep '"source_ok":false' "$1/guard-events.jsonl" "$3: the deny event records the failed source"
+  [ "$(inbox_count "$1")" = 0 ] || fail "$3 wrote an inbox record"
+  [ -z "$(find "$1/main/state/pending-replies" -type f 2>/dev/null)" ] \
+    || fail "$3 left a pending-reply expectation"
+}
+
+test_unresolvable_or_unreachable_home_refuses_the_send() {
+  local case_dir fb rc
+  case_dir=$(setup_parent_and_secondmate home-fail)
+  fb=$(make_tmux_stub "$case_dir")
+
+  set_secondmate_home "$case_dir" "$(printf 'home=%s\n' "$case_dir/gone")"
+  rc=$(run_send "$case_dir" "$fb" fm-machinery --answers-none "Ship task-alpha.")
+  assert_lookup_refused "$case_dir" "$rc" "a missing secondmate home"
+
+  set_secondmate_home "$case_dir" ""
+  : > "$case_dir/main/data/secondmates.md"; : > "$case_dir/guard-events.jsonl"
+  rc=$(run_send "$case_dir" "$fb" fm-machinery --answers-none "Ship task-alpha.")
+  assert_lookup_refused "$case_dir" "$rc" "an unrecorded secondmate home"
+
+  [ "$(id -u)" != 0 ] || { pass "skipped as root: an unsearchable ancestor cannot be simulated"; return 0; }
+  mkdir -p "$case_dir/vault/sm/state"
+  printf 'window=w\nkind=ship\n' > "$case_dir/vault/sm/state/task-alpha.meta"
+  printf 'window=w\nkind=ship\n' > "$case_dir/vault/sm/state/task-beta.meta"
+  set_secondmate_home "$case_dir" "$(printf 'home=%s\n' "$case_dir/vault/sm")"
+  : > "$case_dir/guard-events.jsonl"
+  chmod 000 "$case_dir/vault"
+  rc=$(run_send "$case_dir" "$fb" fm-machinery --answers-none "Merge task-alpha and task-beta.")
+  chmod 755 "$case_dir/vault"
+  assert_lookup_refused "$case_dir" "$rc" "a home under an unsearchable ancestor"
+  pass "an unrecorded, missing, or unreachable local home refuses before any expectation or record"
+}
+
+test_backlog_rows_yield_only_their_task_ids() {
+  local case_dir fb rc
+  case_dir=$(setup_parent_and_secondmate backlog-forms)
+  fb=$(make_tmux_stub "$case_dir")
+  rm -f "$case_dir/sm/state/"*.meta
+  printf '%s\r\n' '## Queued' '- [ ] [task-alpha] Alpha slice' '- [~] Some prose [id: task-beta]' \
+    '- [X] task-delta: Delta slice' '- [ ] Fix the login bug' '- [ ] Review the changes' \
+    '- [ ] add tests for guard' > "$case_dir/sm/data/backlog.md"
+
+  rc=$(run_send "$case_dir" "$fb" fm-machinery --answers-none "Merge task-alpha and task-beta.")
+  expect_code 1 "$rc" "a bracketed id and an [id: ] tag are both existing tasks"
+  assert_grep '(task-alpha, task-beta)' "$case_dir/err" "refusal names the ids without brackets"
+  rc=$(run_send "$case_dir" "$fb" fm-machinery --answers-none "Close task-delta, then task-alpha.")
+  expect_code 1 "$rc" "a colon-delimited id on a checked row is an existing task"
+  rc=$(run_send "$case_dir" "$fb" fm-machinery --answers-none "Fix the build, Review it, then add Some tests for task-alpha.")
+  expect_code 0 "$rc" "prose words that open a checkbox row are not task ids: $(cat "$case_dir/err")"
+  pass "backlog rows yield bracketed, tagged, and delimited ids, never prose words"
+}
+
 test_guard_exempts_only_a_reused_correlation() {
   local case_dir fb rc
   case_dir=$(setup_parent_and_secondmate corr)
@@ -287,6 +347,8 @@ test_single_task_send_writes_task_header_and_admits
 test_multi_task_and_oversized_sends_refuse_unless_bulk_reconcile
 test_task_mentions_follow_backlog_rows_and_punctuation
 test_failed_task_lookup_refuses_the_send
+test_unresolvable_or_unreachable_home_refuses_the_send
+test_backlog_rows_yield_only_their_task_ids
 test_guard_exempts_only_a_reused_correlation
 test_task_binding_is_refused_on_the_typed_plane
 test_idempotent_enqueue_refuses_a_conflicting_task_binding

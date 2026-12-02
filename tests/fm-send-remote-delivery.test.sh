@@ -152,9 +152,9 @@ SH
   printf '%s\n' "$fb"
 }
 
-setup_home() {  # <name> -> echoes a fresh home dir with an empty state/
+setup_home() {  # <name> -> echoes a fresh home dir with an empty state/ and a local secondmate home sm/
   local home="$TMP_ROOT/$1-$RANDOM"
-  mkdir -p "$home/state"
+  mkdir -p "$home/state" "$home/sm"
   printf '%s\n' "$home"
 }
 

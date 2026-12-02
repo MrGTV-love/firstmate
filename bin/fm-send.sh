@@ -797,9 +797,9 @@ fm_send_known_undelivered_cleanup() {
 # It runs only for a request that reuses no correlation - fire-and-forget, or
 # one about to mint a new pending-reply expectation - and before that
 # expectation or any record exists. The task ids come from the home that owns
-# them: a local home is read here, a remote home on its own host. A local home
-# that does not exist holds no tasks. A lookup that fails refuses the send; it
-# is never read as a home with no tasks.
+# them: a local home is read here, a remote home on its own host. A lookup that
+# fails - including a local home that is unrecorded, missing, or unreachable -
+# refuses the send; it is never read as a home with no tasks.
 # shellcheck disable=SC2016 # Python source, not shell.
 FM_SEND_TASK_MENTIONS_PY='
 import re, sys
@@ -833,9 +833,8 @@ fm_send_single_task_guard() {
         [ "$SECONDMATE_REGISTRY_REMOTE" -eq 0 ]; then
         send_sm_home=$SECONDMATE_REGISTRY_HOME
       fi
-      if [ -n "$send_sm_home" ] && [ -e "$send_sm_home" ]; then
-        send_task_ids=$(secondmate_child_task_ids "$send_sm_home" "$TARGET_TASK_ID" 2>/dev/null) || send_source_ok=false
-      fi
+      [ -n "$send_sm_home" ] || send_sm_home=$(fm_meta_get "$TARGET_META" worktree)
+      send_task_ids=$(secondmate_child_task_ids "$send_sm_home" "$TARGET_TASK_ID" 2>/dev/null) || send_source_ok=false
     fi
     if [ "$send_source_ok" = true ]; then
       send_matched_tasks=$(printf '%s\n' "$send_task_ids" |

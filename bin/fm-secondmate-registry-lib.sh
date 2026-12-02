@@ -310,31 +310,58 @@ secondmate_registry_validate_bindings() {
   return 0
 }
 
-# Print each existing child task id of a secondmate home, one per line: every
-# state/<id>.meta stem and every data/backlog.md checkbox row id (`- [ ] <id>`
-# or `- [x] <id>`, the row grammar bin/fm-backlog-handoff.sh reads). Fails when
-# the home, or a source that exists in it, cannot be read, so a caller never
-# mistakes a failed scan for a home with no tasks.
+# Print each existing child task id of a secondmate home once, one per line:
+# every state/<id>.meta stem and every id a data/backlog.md checkbox row
+# (`- [ ]`, `- [x]`, `- [X]`, `- [~]`) carries as an `[id: <id>]` tag, a leading
+# `[<id>]`, or a leading `<id>` that ends the row or is followed by ` - `, `:`,
+# or ` (`. A row that opens with ordinary prose names no task. Fails when the
+# home, or a source in it, cannot be read, so a caller never mistakes a failed
+# scan for a home with no tasks.
 secondmate_child_task_ids() {  # <secondmate-home> <own-task-id>
-  local home=$1 self=$2 dir f id
+  local home=$1 self=$2 dir f id meta_ids=''
   [ -n "$home" ] && [ -d "$home" ] && [ -r "$home" ] && [ -x "$home" ] || return 1
   for dir in "$home/state" "$home/data"; do
-    [ -e "$dir" ] || continue
+    [ -e "$dir" ] || [ -L "$dir" ] || continue
     [ -d "$dir" ] && [ -r "$dir" ] && [ -x "$dir" ] || return 1
   done
   for f in "$home/state"/*.meta; do
     [ -e "$f" ] || continue
     id=${f##*/}
-    id=${id%.meta}
-    [ "$id" = "$self" ] || printf '%s\n' "$id"
+    meta_ids+="${id%.meta}"$'\n'
   done
-  [ -e "$home/data/backlog.md" ] || return 0
-  awk -v self="$self" '
-    /^- \[[ x]\] / {
-      id = $0
-      sub(/^- \[[ x]\] +/, "", id)
-      sub(/[ \t].*/, "", id)
-      if (id != "" && id != self) print id
+  f="$home/data/backlog.md"
+  if [ -e "$f" ] || [ -L "$f" ]; then
+    [ -f "$f" ] && [ -r "$f" ] || return 1
+  else
+    f=/dev/null
+  fi
+  FM_SECONDMATE_META_IDS=$meta_ids awk -v self="$self" '
+    function emit(id) {
+      if (id != "" && id != self && !(id in seen)) { seen[id] = 1; print id }
     }
-  ' "$home/data/backlog.md"
+    BEGIN {
+      n = split(ENVIRON["FM_SECONDMATE_META_IDS"], metas, "\n")
+      for (i = 1; i <= n; i++) emit(metas[i])
+    }
+    {
+      sub(/\r$/, "")
+      if ($0 !~ /^- \[[ xX~]\] /) next
+      rest = $0
+      sub(/^- \[[ xX~]\] +/, "", rest)
+      if (match(rest, /^\[[A-Za-z0-9][A-Za-z0-9._-]*\]/)) {
+        id = substr(rest, 2, RLENGTH - 2)
+        if (id != "x" && id != "X") emit(id)
+      } else if (match(rest, /^[A-Za-z0-9][A-Za-z0-9._-]*/)) {
+        after = substr(rest, RLENGTH + 1)
+        if (after == "" || after ~ /^( - |:| \()/) emit(substr(rest, 1, RLENGTH))
+      }
+      tags = rest
+      while (match(tags, /\[id:[ \t]*[A-Za-z0-9][A-Za-z0-9._-]*\]/)) {
+        id = substr(tags, RSTART + 4, RLENGTH - 5)
+        sub(/^[ \t]+/, "", id)
+        emit(id)
+        tags = substr(tags, RSTART + RLENGTH)
+      }
+    }
+  ' "$f"
 }
