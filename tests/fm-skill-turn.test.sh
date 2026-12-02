@@ -785,20 +785,7 @@ try {
   const metaIndex = await buildIndex(['--workspace', REPO, '--root', `meta=${metaRoot}`, '--only-roots']);
   assert.deepEqual(metaIndex.skills.map((s) => [s.name, s.is_agent_only]), [['agent-proc', true], ['internal-user', false]]);
 
-  // 25. A skill root that is a symlink counts only when it points at another real skill root
-  const linkWs = path.join(TMP, 'link-ws');
-  writeSkill(path.join(linkWs, '.agents', 'skills'), 'linked-tdd', 'name: linked-tdd\ndescription: Linked skill.', '# linked');
-  fs.mkdirSync(path.join(linkWs, '.claude'), { recursive: true });
-  fs.symlinkSync('../.agents/skills', path.join(linkWs, '.claude', 'skills'));
-  const linkIndex = await buildIndex(['--workspace', linkWs]);
-  assert.deepEqual(linkIndex.skills.map((s) => [s.name, s.catalogs]), [['linked-tdd', ['workspace_claude', 'workspace_agents']]]);
-  const docsWs = path.join(TMP, 'docs-ws');
-  writeSkill(path.join(docsWs, 'docs'), 'private', 'name: private\ndescription: Private notes.', 'DOCS_PRIVATE_BODY');
-  fs.mkdirSync(path.join(docsWs, '.claude'), { recursive: true });
-  fs.symlinkSync('../docs', path.join(docsWs, '.claude', 'skills'));
-  const docsIndex = await buildIndex(['--workspace', docsWs]);
-  assert.deepEqual(docsIndex.skills, [], 'a skill root linked to a plain directory was indexed');
-  assert.deepEqual(docsIndex.authorized_skill_roots, []);
+  // 25. Symlink-root and ancestor-symlink boundaries are covered in tests/fm-skill-turn-security.test.sh.
 
   // 26. A replayed degraded turn reports what the replay delivered: a skill refused now is named
   //     as not loaded
@@ -881,47 +868,11 @@ try {
   assert.ok(rankAsked.includes('late-pivot'), `the lower-ranked fresh skill was not shortlisted: ${rankAsked.join(' ')}`);
   assert.equal(rankAsked.length, 18);
 
-  // 30. When even name lists do not fit, Claude's context is a bounded summary. A pivot names the
-  //     deactivated and the selected skills. A degraded turn keeps the active skills, names the
-  //     degraded status and reason, and deactivates nothing.
-  const longRoot = path.join(TMP, 'long-name-skills');
-  const longName = (kind, i) => `${kind}-${String(i + 1).padStart(2, '0')}-${'n'.repeat(480)}`;
-  const longActive = Array.from({ length: 18 }, (_, i) => longName('prior', i));
-  const longMandatory = Array.from({ length: 6 }, (_, i) => longName('mandatory', i));
-  longActive.forEach((name, i) => writeSkill(longRoot, `p${i}`, `name: ${name}\ndescription: Zebra crossing procedure.`, `# p${i}`));
-  longMandatory.forEach((name, i) => writeSkill(longRoot, `m${i}`, `name: ${name}\ndescription: Quokka wombat ledger quokka wombat ledger audit.\nuser-invocable: false`, `# m${i}`));
-  const longArgs = (session, turn) => ['--session-id', session, '--turn-id', turn, '--workspace', REPO, '--harness', 'claude', '--root', `long=${longRoot}`];
-  const namedIn = (ctx, open, names) => names.filter((n) => ctx.split(open)[1]?.split('</')[0].includes(n)).length;
-  const longSecond = async (session, scores, outage) => {
-    scoreOverride = Object.fromEntries(longActive.map((n) => [n, 0.9]));
-    const first = await runWithRoots(longArgs(session, 'ln1'), { prompt: 'zebra crossing' });
-    assert.equal(first.active_skills.length, 18);
-    assert.ok(first.rendered_context.length <= 9500);
-    scoreOverride = scores;
-    orMode = outage;
-    const second = await runWithRoots(longArgs(session, 'ln2'), { prompt: 'quokka wombat ledger' });
-    assert.ok(second.rendered_context.length <= 9500, `${session}: context is ${second.rendered_context.length} characters`);
-    assert.ok(namedIn(second.rendered_context, '<active-skills delivery="read_required">', longMandatory) >= 5, `${session}: the summary names too few selected skills`);
-    assert.match(second.rendered_context, /\(\+\d+ more\)/);
-    assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(sessionFile(session), 'utf8')).injected_skills), []);
-    return second;
-  };
-  const longPivot = await longSecond('s-long-names', { 'state::pivot_away': 0.9, ...Object.fromEntries(longMandatory.map((n) => [n, 0.9])) }, 'ok');
-  assert.equal(longPivot.status, 'picked');
-  assert.deepEqual([...longPivot.active_skills].sort(), longMandatory);
-  assert.equal(longPivot.deactivated_skills.length, 18);
-  assert.ok(namedIn(longPivot.rendered_context, '<deactivated-skills>', longActive) >= 5, 'the summary names too few deactivated skills');
-  assert.ok(!longPivot.rendered_context.includes('<skill-picker-notice'));
-  const longDegraded = await longSecond('s-long-names-degraded', {}, '503');
-  const longCtx = longDegraded.rendered_context;
-  assert.equal(longDegraded.status, 'degraded_outage');
-  assert.deepEqual([...longDegraded.active_skills].sort(), [...longMandatory, ...longActive].sort());
-  assert.deepEqual(longDegraded.deactivated_skills, []);
-  assert.ok(!longCtx.includes('<deactivated-skills'));
-  assert.match(longCtx, /<skill-picker-notice status="degraded">\n[^\n]*degraded_outage: typesafe_failed/);
-  assert.equal(longDegraded.degraded_banner, longCtx.split('\n')[1]);
+  // 30. Extreme Claude overflow manifest and O(1) post-degraded payload scaling are covered in
+  //     tests/fm-skill-turn-security.test.sh.
 
   // 31. An outage is not a pivot: a long continuation keeps the active skill, on the turn and after it
+  orMode = '503';
   const keepFirst = await runTurn(sel('s-keep', 'kp1'), { prompt: '/tdd start' });
   assert.deepEqual(keepFirst.json.active_skills, ['tdd']);
   const keepOutage = await runTurn(sel('s-keep', 'kp2'), { prompt: 'Continue implementing the retry helper with tests covering the timeout path described earlier' });

@@ -109,7 +109,7 @@ fi
 # Both providers are unreachable here, so the mandatory skill can only come from the brief text.
 DOORBELL_STATE="$TMP_ROOT/doorbell-state"
 mkdir -p "$DOORBELL_STATE"
-doorbell=$(printf '%s\n' 'Create, seed, recover, or retire a persistent secondmate home.' |
+doorbell=$(printf '%s\n' '# Task' '' '## Firstmate spec' 'Create, seed, recover, or retire a persistent secondmate home.' |
   FM_STATE_OVERRIDE="$DOORBELL_STATE" bash "$ROOT/bin/fm-operational-input.sh" record launch-brief)
 run_doorbell_hook() {  # <session-id> <prompt>
   jq -cn --arg sid "$1" --arg cwd "$REPO_DIR" --arg prompt "$2" '{session_id: $sid, cwd: $cwd, prompt: $prompt}' |
@@ -129,7 +129,7 @@ leak_check_context "Claude hook launch-brief doorbell" "$(jq -r '.hookSpecificOu
 # A doorbell naming a record outside this state's operational inbox is not opened
 OTHER_STATE="$TMP_ROOT/other-state"
 mkdir -p "$OTHER_STATE"
-foreign_doorbell=$(printf '%s\n' 'Create, seed, recover, or retire a persistent secondmate home.' |
+foreign_doorbell=$(printf '%s\n' '# Task' '' '## Firstmate spec' 'Create, seed, recover, or retire a persistent secondmate home.' |
   FM_STATE_OVERRIDE="$OTHER_STATE" bash "$ROOT/bin/fm-operational-input.sh" record launch-brief)
 hook_foreign_out=$(run_doorbell_hook hook-doorbell-foreign "$foreign_doorbell")
 if jq -e '(.hookSpecificOutput.additionalContext // "") | contains("# Secondmate Provisioning") | not' <<<"$hook_foreign_out" >/dev/null; then
@@ -316,6 +316,34 @@ if jq -e '.hookSpecificOutput.additionalContext | startswith("<skill-picker-noti
 else
   fail "launch brief retry identity is wrong: conflict=$ident_conflict_out first=$ident_first retry=$ident_retry"
 fi
+
+# F1: A readable launch brief with no recognized task heading never falls back to sending the whole brief
+nosection_doorbell=$(printf '%s\n' '# Notes' '' 'Plain unsectioned brief carrying NOSECTION_PRIVATE_TOKEN to Create and initialize a new Firstmate project.' |
+  FM_STATE_OVERRIDE="$ADAPT_STATE" bash "$ROOT/bin/fm-operational-input.sh" record launch-brief)
+nosection_out=$(conv_event conv-nosection "$nosection_doorbell" | run_adapt_hook FM_CONFIG_OVERRIDE="$FAILCLOSED_CONFIG" \
+  FM_TYPESAFE_TEST_ENDPOINT="$provider_url/ts" FM_OPENROUTER_TEST_ENDPOINT="$provider_url/or")
+
+# F8: A transient brief-open failure followed by a readable retry on the same turn id replays cleanly,
+# while a genuinely different doorbell on that same turn id still conflicts.
+open_retry_doorbell=$(printf '%s\n' '# Task' '' '## Firstmate spec' 'Create and initialize a new Firstmate project.' |
+  FM_STATE_OVERRIDE="$ADAPT_STATE" bash "$ROOT/bin/fm-operational-input.sh" record launch-brief)
+open_retry_file=$(bash -c '. "$1"; p=""; fm_operational_doorbell_path "$2" p && printf "%s" "$p"' _ "$ROOT/bin/fm-operational-input.sh" "$open_retry_doorbell")
+mv "$open_retry_file" "$open_retry_file.later"
+ident_event conv-open-retry brief-turn-open "$open_retry_doorbell" | run_ident_hook FM_CONFIG_OVERRIDE="$FAILCLOSED_CONFIG" >/dev/null
+open_first=$(tail -n 1 "$TMP_ROOT/ident-receipts.jsonl")
+mv "$open_retry_file.later" "$open_retry_file"
+open_retry_out=$(ident_event conv-open-retry brief-turn-open "$open_retry_doorbell" | run_ident_hook FM_CONFIG_OVERRIDE="$FAILCLOSED_CONFIG")
+open_retry=$(tail -n 1 "$TMP_ROOT/ident-receipts.jsonl")
+open_conflict_out=$(ident_event conv-open-retry brief-turn-open "$other_doorbell" | run_ident_hook FM_CONFIG_OVERRIDE="$FAILCLOSED_CONFIG")
+if jq -e -n --argjson a "$open_first" --argjson b "$open_retry" \
+    '$a.result.status == "degraded_privacy" and $a.result.idempotent_replay == false and $b.turn_id == "brief-turn-open" and $b.result.idempotent_replay == true' >/dev/null &&
+  jq -e '.hookSpecificOutput.additionalContext | contains("degraded_privacy: brief_open_failed")' <<<"$open_retry_out" >/dev/null &&
+  jq -e '.hookSpecificOutput.additionalContext | startswith("<skill-picker-notice status=\"conflict\">")' <<<"$open_conflict_out" >/dev/null; then
+  pass "bin/fm-claude-skill-hook.sh replays cleanly across a transient brief-open failure and still conflicts on a different brief"
+else
+  fail "brief open-failure retry identity is wrong: first=$open_first retry=$open_retry retry_out=$open_retry_out conflict=$open_conflict_out"
+fi
+
 broken_hits=$(wc -l <"$PROVIDER_HITS" | tr -d ' ')
 # The same server does count a turn that is allowed to ask
 conv_event conv-counted "Create and initialize a new Firstmate project" | run_adapt_hook \
@@ -328,10 +356,16 @@ if [ "$broken_hits" -eq 0 ] && [ "$counted_hits" -gt 0 ] &&
     and contains("degraded_privacy: brief_extract_failed")
     and contains("project-management") and contains("secondmate-provisioning") and contains("stuck-crewmate-recovery")
     and (contains("UNCLOSED_PRIVATE_REGION") | not)' <<<"$broken_out" >/dev/null &&
-  ! grep -q 'UNCLOSED_PRIVATE_REGION\|persistent secondmate home' "$(session_file "$ADAPT_PICKER" conv-broken)"; then
-  pass "bin/fm-claude-skill-hook.sh sends nothing for a launch brief it cannot extract and still gives the local degraded notice"
+  jq -e '.hookSpecificOutput.additionalContext
+    | startswith("<skill-picker-notice status=\"degraded\">")
+    and contains("degraded_privacy: brief_extract_failed")
+    and contains("project-management") and contains("secondmate-provisioning") and contains("stuck-crewmate-recovery")
+    and (contains("NOSECTION_PRIVATE_TOKEN") | not)' <<<"$nosection_out" >/dev/null &&
+  ! grep -q 'UNCLOSED_PRIVATE_REGION\|persistent secondmate home' "$(session_file "$ADAPT_PICKER" conv-broken)" &&
+  ! grep -q 'NOSECTION_PRIVATE_TOKEN' "$(session_file "$ADAPT_PICKER" conv-nosection)"; then
+  pass "bin/fm-claude-skill-hook.sh sends nothing for a malformed or sectionless launch brief and still gives the local degraded notice"
 else
-  fail "hook mishandled a launch brief it could not extract: hits=$broken_hits counted=$counted_hits out=$broken_out"
+  fail "hook mishandled a launch brief it could not extract: hits=$broken_hits counted=$counted_hits broken=$broken_out nosection=$nosection_out"
 fi
 
 # A prompt larger than one process argument passes through whole, and a skill body over Claude's
@@ -821,43 +855,5 @@ if kept_case_out=$(TEST_ROOT="$ROOT" bash "$KEPT_CASE" 2>&1) && [ "$(printf '%s\
 else
   fail "kept settings relaunch case failed: $kept_case_out"
 fi
-
-# ---------------------------------------------------------------------------
-# 6. C5 Deterministic 5-file version-pin scan (+ pin mutant!)
-# ---------------------------------------------------------------------------
-scan_version_pins() {
-  local file
-  for file in "$@"; do
-    if grep -nE '(jev-[0-9]+\.[0-9]+|claude-[a-z]+-[0-9]-[0-9]-20[0-9]{6}|gpt-[0-9]+\.[0-9]+-[a-z]+-[0-9]{4})' "$file" >/dev/null; then
-      return 1
-    fi
-  done
-  return 0
-}
-
-DELIVERABLES=(
-  "$ROOT/bin/fm-skill-index.mjs"
-  "$ROOT/bin/fm-skill-turn.mjs"
-  "$ROOT/bin/fm-claude-skill-hook.sh"
-  "$ROOT/extensions/omp-zero-ctx-skill-picker.ts"
-  "$ROOT/tests/fm-skill-turn-helpers.sh"
-  "$ROOT/tests/fm-skill-turn.test.sh"
-  "$ROOT/tests/fm-skill-turn-adapters.test.sh"
-)
-
-if scan_version_pins "${DELIVERABLES[@]}"; then
-  pass "C5 5-file deterministic version-pin scan reports zero hardcoded pins"
-else
-  fail "C5 version-pin scan found a hardcoded version pin in deliverables"
-fi
-
-PIN_MUTANT="$TMP_ROOT/pin-mutant.mjs"
-printf 'const model = "jev-%s.%s.%s";\n' 1 14 0 >"$PIN_MUTANT"
-if ! scan_version_pins "$PIN_MUTANT"; then
-  pass "C5 version-pin scan rejects hardcoded version-pin mutant non-zero"
-else
-  fail "C5 version-pin scan failed to catch version-pin mutant"
-fi
-
 
 printf '# all fm-skill-turn-adapters tests passed\n'

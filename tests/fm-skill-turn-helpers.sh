@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Shared fixtures and wire-leak helpers for Firstmate's zero-context skill picker suites.
-# Sourced by tests/fm-skill-turn.test.sh and tests/fm-skill-turn-adapters.test.sh.
+# Sourced by tests/fm-skill-turn.test.sh, tests/fm-skill-turn-security.test.sh, and tests/fm-skill-turn-adapters.test.sh.
 
 fm_skill_turn_init_fixtures() {  # <tmproot-label>
   local label=${1:-fm-skill-turn}
@@ -61,9 +61,13 @@ def detect_wire_leak(req, catalog_skills, delivered_bodies=None):
         matched_descs = [name for name, snip in desc_snips if snip in low]
         # R2-F2: catch >=2 unselected catalog skill names paired with short/reworded descriptions under ANY header
         short_pairs = []
+        dash_chars = "\u2014\u2013"
         for nm in all_names:
             esc = re.escape(nm)
-            if re.search(rf"(?:^|[\n;•,:\s-])`?{esc}`?\s*[-:]\s+[a-z]{{2,}}", low):
+            if re.search(
+                rf"(?:^|[\n;•,:\s*|(\[-])`?{esc}`?(?:\s*(?:->|[-:{dash_chars}=|])\s+[a-z]{{2,}}|\s*[\(\[]\s*[a-z][^)\]\n]{{2,}}[\)\]])",
+                low,
+            ):
                 short_pairs.append(nm)
         leaked = bool(sentinels) or len(matched_descs) >= 2 or len(short_pairs) >= 2
         return {"leaked": leaked, "sentinels": sentinels, "matched_descs": matched_descs[:5], "short_pairs": short_pairs[:5]}
@@ -126,6 +130,16 @@ mut_h = {"system": [{"type": "text", "text": multiline}], "tools": [], "messages
 assert detect_wire_leak(mut_h, cat)["pass"] is False, "mutant H (multiline system listing) escaped"
 mut_i = {"system": [], "tools": [{"name": "Run", "description": multiline, "input_schema": {"type": "object"}}], "messages": []}
 assert detect_wire_leak(mut_i, cat)["pass"] is False, "mutant I (multiline tool listing) escaped"
+
+# Mutants J, K, L (F6): parenthetical, em-dash, and markdown table paired-list variants under arbitrary headers
+mut_j = {"system": [{"type": "text", "text": "Procedures: tdd (test first); pr (write body)"}], "tools": [], "messages": []}
+assert detect_wire_leak(mut_j, cat)["pass"] is False, "mutant J (parenthetical pairs) escaped"
+mut_k = {"system": [{"type": "text", "text": "Guide: tdd \u2014 test first; pr \u2014 write body"}], "tools": [], "messages": []}
+assert detect_wire_leak(mut_k, cat)["pass"] is False, "mutant K (em-dash pairs) escaped"
+mut_l = {"system": [{"type": "text", "text": "| tdd | test first |\n| pr | write body |"}], "tools": [], "messages": []}
+assert detect_wire_leak(mut_l, cat)["pass"] is False, "mutant L (table pairs) escaped"
+clean_prose = {"system": [], "tools": [], "messages": [{"role": "user", "content": "Mention tdd and pr in passing."}]}
+assert detect_wire_leak(clean_prose, cat)["pass"] is True, "clean prose mention failed"
 
 print("LEAK_DETECTOR_ALL_MUTANTS_OK")
 PY

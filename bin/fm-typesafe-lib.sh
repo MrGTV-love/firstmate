@@ -176,7 +176,7 @@ fm_typesafe_policy_marked_sections() {
   done <<<"$list"
 }
 
-# shellcheck disable=SC2034 # FM_TYPESAFE_WITHHELD_REASON is a caller-consumed result.
+# shellcheck disable=SC2034 # FM_TYPESAFE_WITHHELD_REASON and FM_TYPESAFE_BRIEF_EXTRACTED are caller-consumed results.
 # Markers are interpreted on the original brief, even inside Markdown fences,
 # so protected headings cannot change extraction or cause a whole-brief fallback.
 # Only the task-specific sections bin/fm-brief.sh scaffolds are sent, plus a
@@ -185,6 +185,7 @@ fm_typesafe_policy_marked_sections() {
 # Ship delivery mode is deliberately not sent.
 fm_typesafe_brief_task() {
   local brief=$1 path=$2 output=$3 kind=${4:-} rc=0 heading sections promoted=0
+  FM_TYPESAFE_BRIEF_EXTRACTED=0
   if [ "$kind" = ship ] && fm_brief_heading_present "$brief" "# Current ship Firstmate spec"; then
     promoted=1
   fi
@@ -245,6 +246,7 @@ fm_typesafe_brief_task() {
     done
   )
   [ -n "$sections" ] || [ "$promoted" -eq 1 ] || return 0
+  FM_TYPESAFE_BRIEF_EXTRACTED=1
   if [ "$kind" = scout ] || { [ -z "$kind" ] && grep -qxF 'This is a SCOUT task: the deliverable is a written report, not a PR.' "$output"; }; then
     sections=$'Brief kind: scout (report only)\n\n'"$sections"
   fi

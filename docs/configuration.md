@@ -3759,7 +3759,7 @@ A skill that stays selected is delivered in full once and then continued by name
   An opted-in interactive Claude session starts with `--disable-slash-commands` and with `UserPromptSubmit` and compact `SessionStart` hooks that run [`bin/fm-claude-skill-hook.sh`](../bin/fm-claude-skill-hook.sh).
   The accepted cost is that Claude's built-in slash commands, including `/compact`, `/clear`, and `/exit`, are unavailable in that session; a prompt that starts with `/<skill>` still loads that skill through the hook.
   Claude Code keeps at most 10,000 characters of hook context, so the hook delivers at most 9,500 characters for a turn: a selected skill whose body does not fit arrives as a `delivery="read_required"` block that names the `SKILL.md` file to read, and it is offered in full again on a later turn.
-  When even those blocks and the notices do not fit, the hook shortens them in turn - near-miss notices, then file paths, then the lists of skill names in the degraded notice - and as a last step delivers a bounded summary that keeps the degraded reason and as many deactivated and selected skill names as fit.
+  When even those blocks and the notices do not fit, the hook shortens them in turn - near-miss notices, then file paths, then the lists of skill names in the degraded notice - and as a last step delivers a bounded summary that keeps the degraded reason and writes a private 0600 overflow manifest with every deactivated and selected skill name (and SKILL.md path) whenever any name is omitted inline.
 
 A skill with `disable-model-invocation: true` stays eligible for automatic selection, because local skills set it mainly to keep their descriptions out of Claude Code's own system prompt, which the picker replaces.
 A skill with `user-invocable: false` is refused when a prompt names it as `/<skill>`, and only such skills count as mandatory agent-only procedures.
@@ -3774,7 +3774,7 @@ The [never-send list](#typed-dispatch-resolution-env-typesafe_api_key) owns what
 The optional `config/skill-picker.json` tunes selection with `profile` (`recall`, the default, or `precision`) and numeric `mandatory_threshold` and `optional_threshold` overrides.
 
 The script headers own the mechanics: [`bin/fm-skill-turn.mjs`](../bin/fm-skill-turn.mjs) for the selection pipeline, session locking, replay of a repeated turn id, and exit codes; [`bin/fm-skill-index.mjs`](../bin/fm-skill-index.mjs) for the skill roots it reads and the files it refuses; and `bin/fm-claude-skill-hook.sh` for turn ids and the environment overrides.
-[`tests/fm-skill-turn.test.sh`](../tests/fm-skill-turn.test.sh) and [`tests/fm-skill-turn-adapters.test.sh`](../tests/fm-skill-turn-adapters.test.sh) exercise the picker, both launch paths, and the unchanged default launch.
+[`tests/fm-skill-turn.test.sh`](../tests/fm-skill-turn.test.sh), [`tests/fm-skill-turn-security.test.sh`](../tests/fm-skill-turn-security.test.sh), and [`tests/fm-skill-turn-adapters.test.sh`](../tests/fm-skill-turn-adapters.test.sh) exercise the picker, security and payload bounds, both launch paths, and the unchanged default launch.
 
 
 ## Toolchain

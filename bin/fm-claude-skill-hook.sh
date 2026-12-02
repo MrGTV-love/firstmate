@@ -212,11 +212,13 @@ if [ -z "$turn_id" ]; then
   fi
 fi
 
-# The brief's own task sections, as the launch-time picker sends them. When they cannot be
-# extracted, or the record cannot be opened, the launch record is not passed on: the picker
-# gets an empty prompt and --force-privacy-degraded, so it sends nothing and gives its local
-# degraded notice. The digest of the record stands for the prompt in the picker's retry check,
-# so a retry of one brief replays and a different brief on the same turn id conflicts.
+# The brief's own task sections, as the launch-time picker sends them. When no recognized task
+# section can be extracted (never falling back to the whole brief), or the record cannot be
+# opened, the launch record is not passed on: the picker gets an empty prompt and
+# --force-privacy-degraded, so it sends nothing and gives its local degraded notice. The digest
+# of the incoming host prompt (containing the immutable doorbell line) stands for the prompt in
+# the picker's retry check, so a retry of one brief replays across open or extraction failures
+# and a different brief or prompt on the same turn id conflicts.
 # Call it only in a command substitution: it sources the TypeSafe library, which clears
 # provider key variables in the shell that sources it.
 brief_task_text() {  # <brief-body>
@@ -228,7 +230,8 @@ brief_task_text() {  # <brief-body>
   printf '%s' "$1" >"$scratch/brief"
   # shellcheck source=bin/fm-typesafe-lib.sh
   . "$SCRIPT_DIR/fm-typesafe-lib.sh"
-  if fm_typesafe_brief_task "$scratch/brief" "$config_dir/dispatch-never-send" "$scratch/task" "$kind" 2>/dev/null; then
+  if fm_typesafe_brief_task "$scratch/brief" "$config_dir/dispatch-never-send" "$scratch/task" "$kind" 2>/dev/null &&
+    [ "${FM_TYPESAFE_BRIEF_EXTRACTED:-0}" -eq 1 ]; then
     cat "$scratch/task"
   else
     rc=1
@@ -244,14 +247,13 @@ request_identity=''
 inbox_doorbell="^: Firstmate instruction waiting: '[^']*/([0-9A-Za-z._-]+\\.msg)' in \"\\\$FM_TASK_INBOX\""
 while IFS= read -r prompt_line; do
   if fm_operational_doorbell_path "$prompt_line" record_path; then
+    request_identity=$(sha256_of "$prompt")
     if record_body=$(fm_operational_main open "$record_path" && printf x); then
-      request_identity=$(sha256_of "${record_body%x}")
       prompt=$(brief_task_text "${record_body%x}") || {
         prompt=''
         force_degraded=brief_extract_failed
       }
     else
-      request_identity=$(sha256_of "$prompt_line")
       prompt=''
       force_degraded=brief_open_failed
     fi

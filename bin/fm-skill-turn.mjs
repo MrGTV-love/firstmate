@@ -23,13 +23,18 @@
 // Pipeline:
 //   Stage 0A: Race-free atomic session lock + canonical base request SHA-256 idempotency; a
 //             replay revalidates its recorded skills and makes 0 provider calls.
-//   Stage 0S: Never-send marked regions leave the prompt, the assistant summary, and every
-//             stored prior turn before any matching, request, or persisted prior turn.
+//   Stage 0S: Never-send marked regions leave the prompt, the assistant summary, every stored
+//             prior turn, and every serialized skill description before matching, sending, or
+//             persisting.
 //   Stage 0B: Explicit leading /<skill> or /skill:<skill> fast-path (0 API calls); a skill with
 //             user-invocable: false is refused there (not_user_invocable).
 //   Stage 0C: Prior active + deterministic wake hints + workspace-scoped BM25 shortlist (cap 18;
 //             up to 8 slots held for wake hints and current-turn matches when there are any).
-//             disable-model-invocation does not exclude a skill from automatic selection.
+//             Outbound prior-active and recent-conversation skill lists are bounded to the same
+//             18-entry cap (with 320-char descriptions) so remote payloads stay O(1) after
+//             accumulated degraded turns without dropping unevaluated required active skills on
+//             non-pivot recovery. disable-model-invocation does not exclude a skill from automatic
+//             selection.
 //   Stage 1:  Fail-closed full-payload privacy check via bin/fm-typesafe-lib.sh over prompt,
 //             prior turns, AND candidate descriptions (and unreadable policy -> 0 outbound bytes),
 //             then again over each provider's own request, model included, before its transport.
@@ -43,7 +48,9 @@
 //             that do not fit become delivery="read_required" pointers (largest first), then
 //             near-miss notices are dropped, pointers and continue stubs become shared name
 //             lists, the degraded notice names fewer skills, and last a bounded summary keeps
-//             the degraded reason and as many deactivated and selected names as fit.
+//             the degraded reason and writes a private 0600 overflow manifest with every
+//             deactivated and selected skill name (plus SKILL.md paths) whenever any name is
+//             omitted from the inline summary.
 //
 // Exit codes: 0 on success/degraded/refused_source, 2 on turn_id conflict, 1 on usage/fatal error.
 
@@ -73,6 +80,7 @@ const DEFAULT_CALL_TIMEOUT_MS = 10_000;
 const NEAR_MISS_MANDATORY_FLOOR = 0.25;
 const MAX_SHORTLIST = 18;
 const FRESH_RESERVE = 8;
+const MAX_DESC_CHARS = 320;
 // Claude Code replaces hook additionalContext above 10,000 characters with a short preview.
 const CLAUDE_CONTEXT_BUDGET = 9_500;
 
@@ -260,6 +268,7 @@ function resolveSessionPaths(stateDir, sessionId) {
   const stem = `s_${sha256(String(sessionId))}`;
   return {
     sessionsDir,
+    stem,
     sessionFile: path.join(sessionsDir, `${stem}.json`),
     lockDir: path.join(sessionsDir, `${stem}.lock.d`),
   };
@@ -364,7 +373,7 @@ function sanitizeTurnTexts(req, priorTurns, policyPath) {
   const prompt = clean(req.prompt);
   const assistantSummary = clean(req.assistant_summary);
   const cleanPriorTurns = priorTurns.map((t) => ({ ...t, user: clean(t.user), assistant_summary: clean(t.assistant_summary) }));
-  return { ok: reason === null, reason, prompt, assistantSummary, priorTurns: cleanPriorTurns };
+  return { ok: reason === null, reason, markedSections: policy.out === '1', prompt, assistantSummary, priorTurns: cleanPriorTurns };
 }
 
 /**
@@ -457,36 +466,98 @@ function packNames(names, room) {
     shown.push(name);
     used += piece.length;
   }
+  const omitted = names.length - shown.length;
   if (!shown.length && names.length) {
-    shown.push(names[0].slice(0, Math.max(1, room - more(names.length - 1).length)));
+    const fallback = more(names.length).trimStart();
+    return { text: room >= fallback.length ? fallback : '', truncated: true };
   }
-  return shown.join(', ') + more(names.length - shown.length);
+  return { text: shown.join(', ') + more(omitted), truncated: omitted > 0 };
+}
+
+/**
+ * Atomically writes a private 0600 overflow manifest holding the complete deactivated and
+ * selected skill lists (with verified SKILL.md paths) whenever Claude's bounded overflow
+ * summary cannot fit every name inline inside the 9,500-character hook limit.
+ */
+function writeOverflowManifest(sessionsDir, stem, turnId, degraded, deactivatedNames, deliveries, unloadedMandatory) {
+  fs.mkdirSync(sessionsDir, { recursive: true, mode: 0o700 });
+  const manifestPath = path.join(sessionsDir, `${stem}.overflow.${sha256(String(turnId)).slice(0, 16)}.txt`);
+  const lines = [
+    '# Firstmate skill picker overflow manifest',
+    `turn_id: ${turnId}`,
+    `status: ${degraded ? degraded.status : 'picked'}`,
+  ];
+  if (degraded) lines.push(`reason: ${degraded.reason}`);
+  lines.push('', '## Deactivated skills (stop following every skill listed here)');
+  if (deactivatedNames.length) {
+    for (const name of deactivatedNames) lines.push(`- ${name}`);
+  } else {
+    lines.push('- none');
+  }
+  lines.push('', '## Selected skills (read each SKILL.md file before acting)');
+  if (deliveries.length) {
+    for (const d of deliveries) lines.push(`- ${d.name}: ${d.realpath}`);
+  } else {
+    lines.push('- none');
+  }
+  if (degraded && unloadedMandatory.length) {
+    lines.push('', '## Unloaded mandatory skills (read each applicable SKILL.md before acting)');
+    for (const name of unloadedMandatory) lines.push(`- ${name}`);
+  }
+  const tmpPath = `${manifestPath}.tmp.${process.pid}.${randomBytes(4).toString('hex')}`;
+  fs.writeFileSync(tmpPath, lines.join('\n') + '\n', { mode: 0o600, flag: 'wx' });
+  fs.renameSync(tmpPath, manifestPath);
+  return manifestPath;
 }
 
 /**
  * The last, always-fitting form of a turn's context: the degraded status and reason, the
  * deactivated skill names, and the selected skill names, each cut to its share of `budget`.
+ * Whenever any name is omitted from the inline text, writes a private 0600 manifest file with
+ * every complete name and SKILL.md path and embeds that manifest path inside the bounded tags.
  */
-function renderBoundedOverflowSummary(budget, degraded, deactivatedNames, selectedNames) {
-  const banner = degraded
-    ? `Local degraded skill selection (${degraded.status}: ${String(degraded.reason).slice(0, 160)}). Read each mandatory agent-only procedure that applies to this turn before you act.`
-    : null;
-  const sections = [
-    [deactivatedNames, '<deactivated-skills>Stop following these previously active skills: ', '</deactivated-skills>'],
-    [selectedNames, '<active-skills delivery="read_required">Find and read the SKILL.md file of each selected skill before acting: ', '</active-skills>'],
-  ].filter(([names]) => names.length);
-  const chunks = banner ? [`<skill-picker-notice status="degraded">\n${banner}\n</skill-picker-notice>`] : [];
-  let room =
-    budget - chunks.join('').length - 2 * (chunks.length + sections.length - 1) - sections.reduce((n, [, open, close]) => n + open.length + close.length, 0);
-  const need = sections.map(([names]) => names.join(', ').length);
-  sections.forEach(([names, open, close], i) => {
-    const others = need.slice(i + 1).reduce((n, len) => n + len, 0);
-    const share = Math.max(Math.floor(room / (sections.length - i)), room - others);
-    const packed = packNames(names, share);
-    room -= packed.length;
-    chunks.push(open + packed + close);
-  });
-  return { text: chunks.join('\n\n'), banner };
+function renderBoundedOverflowSummary(budget, degraded, deactivatedNames, deliveries, createManifest) {
+  const selectedNames = deliveries.map((d) => d.name);
+  const renderWith = (manifestPath) => {
+    const banner = degraded
+      ? `Local degraded skill selection (${degraded.status}: ${String(degraded.reason).slice(0, 160)}). Read each mandatory agent-only procedure that applies to this turn before you act.`
+      : null;
+    const deactOpen = manifestPath
+      ? `<deactivated-skills path="${manifestPath}">Full list at ${manifestPath}. Stop following these previously active skills: `
+      : '<deactivated-skills>Stop following these previously active skills: ';
+    const activeOpen = manifestPath
+      ? `<active-skills delivery="read_required" path="${manifestPath}">Full list with SKILL.md paths at ${manifestPath}. Find and read the SKILL.md file of each selected skill before acting: `
+      : '<active-skills delivery="read_required">Find and read the SKILL.md file of each selected skill before acting: ';
+    const sections = [
+      [deactivatedNames, deactOpen, '</deactivated-skills>'],
+      [selectedNames, activeOpen, '</active-skills>'],
+    ].filter(([names]) => names.length);
+    const chunks = banner ? [`<skill-picker-notice status="degraded">\n${banner}\n</skill-picker-notice>`] : [];
+    const fixed =
+      chunks.join('').length +
+      2 * Math.max(0, chunks.length + sections.length - 1) +
+      sections.reduce((n, [, open, close]) => n + open.length + close.length, 0);
+    let room = Math.max(0, budget - fixed);
+    const need = sections.map(([names]) => names.join(', ').length);
+    let truncated = false;
+    sections.forEach(([names, open, close], i) => {
+      const others = need.slice(i + 1).reduce((n, len) => n + len, 0);
+      const share = Math.max(0, Math.max(Math.floor(room / (sections.length - i)), room - others));
+      const packed = packNames(names, share);
+      if (packed.truncated) truncated = true;
+      room = Math.max(0, room - packed.text.length);
+      chunks.push(open + packed.text + close);
+    });
+    return { text: chunks.join('\n\n'), banner, truncated };
+  };
+
+  const direct = renderWith(null);
+  if (!direct.truncated && direct.text.length <= budget) {
+    return { text: direct.text, banner: direct.banner, manifestPath: null };
+  }
+  const manifestPath = createManifest();
+  const withManifest = renderWith(manifestPath);
+  return { text: withManifest.text, banner: withManifest.banner, manifestPath };
 }
 
 /**
@@ -567,7 +638,7 @@ export async function selectTurn(req, opts = {}) {
   const stateDir = opts.stateDir || path.join(os.homedir(), '.cache', 'fm-skills', 'sessions');
   const fmHome = opts.fmHome || process.env.FM_HOME || DEFAULT_FM_ROOT;
   const configDir = opts.configDir || process.env.FM_CONFIG_OVERRIDE || path.join(fmHome, 'config');
-  const { sessionsDir, sessionFile, lockDir } = resolveSessionPaths(stateDir, req.session_id);
+  const { sessionsDir, stem, sessionFile, lockDir } = resolveSessionPaths(stateDir, req.session_id);
 
   const release = await acquireSessionLock(lockDir);
   let scratchDir = null;
@@ -680,11 +751,24 @@ export async function selectTurn(req, opts = {}) {
           },
           () => {
             if (summary) return false;
+            const unloadedMandatory = degraded
+              ? index.skills.filter((s) => s.is_agent_only && !names.includes(s.name)).map((s) => s.name)
+              : [];
             summary = renderBoundedOverflowSummary(
               CLAUDE_CONTEXT_BUDGET,
               degraded ? { status: fields.base_status, reason: fields.reason } : null,
               deactivated,
-              names
+              deliveries,
+              () =>
+                writeOverflowManifest(
+                  sessionsDir,
+                  stem,
+                  req.turn_id,
+                  degraded ? { status: fields.base_status, reason: fields.reason } : null,
+                  deactivated,
+                  deliveries,
+                  unloadedMandatory
+                )
             );
             return true;
           },
@@ -707,6 +791,7 @@ export async function selectTurn(req, opts = {}) {
         active_skills: names,
         deactivated_skills: deactivated,
         degraded_banner: banner(),
+        ...(summary?.manifestPath ? { overflow_manifest_path: summary.manifestPath } : {}),
         deliveries: deliveries.map(({ body, ...rest }) => ({ ...rest, chars: rest.mode === 'inline' ? body.length : 112 })),
         refused,
         rendered_context: renderedContext,
@@ -774,6 +859,8 @@ export async function selectTurn(req, opts = {}) {
     // to keep their descriptions out of Claude Code's own system prompt, which this picker
     // replaces; excluding them would hide most of the catalog from automatic selection.
     const bm25 = new BM25Index(index.skills);
+    const bm25Hits = bm25.search(prompt, index.skills.length);
+    const bm25HitSet = new Set(bm25Hits.map((h) => h.skill.name));
     const wakeHints = [];
     for (const r of MANDATORY_WAKE_PATTERNS) {
       if (r.re.test(prompt)) {
@@ -782,12 +869,22 @@ export async function selectTurn(req, opts = {}) {
         }
       }
     }
+    const wakeSet = new Set(wakeHints);
     const priorActive = session.active_skills.filter((n) => byName.has(n));
-    const freshCandidates = [...new Set([...wakeHints, ...bm25.search(prompt, index.skills.length).map((h) => h.skill.name)])].filter(
+    const prioritizedPrior = [
+      ...priorActive.filter((n) => byName.get(n)?.is_agent_only && (wakeSet.has(n) || bm25HitSet.has(n))),
+      ...priorActive.filter((n) => byName.get(n)?.is_agent_only && !wakeSet.has(n) && !bm25HitSet.has(n)),
+      ...priorActive.filter((n) => !byName.get(n)?.is_agent_only && (wakeSet.has(n) || bm25HitSet.has(n))),
+      ...priorActive.filter((n) => !byName.get(n)?.is_agent_only && !wakeSet.has(n) && !bm25HitSet.has(n)),
+    ];
+    const freshCandidates = [...new Set([...wakeHints, ...bm25Hits.map((h) => h.skill.name)])].filter(
       (n) => !priorActive.includes(n)
     );
-    const candList = priorActive.slice(0, MAX_SHORTLIST - Math.min(freshCandidates.length, FRESH_RESERVE));
-    candList.push(...freshCandidates.slice(0, MAX_SHORTLIST - candList.length));
+    const priorSlots = MAX_SHORTLIST - Math.min(freshCandidates.length, FRESH_RESERVE);
+    const shortlistedPrior = prioritizedPrior.slice(0, priorSlots);
+    const overflowPriorActive = prioritizedPrior.slice(priorSlots);
+    const candList = [...shortlistedPrior, ...freshCandidates.slice(0, MAX_SHORTLIST - shortlistedPrior.length)];
+    const candSet = new Set(candList);
     const candidates = skillsNamed(candList);
 
     const runLocalDegraded = (status, reason) => {
@@ -811,7 +908,37 @@ export async function selectTurn(req, opts = {}) {
       return runLocalDegraded('degraded_privacy', sanitized.reason);
     }
 
-    // Build complete outbound Jev payload (human-readable skill names & descriptions, never opaque IDs)
+    // Build complete outbound Jev payload (human-readable skill names & descriptions, never opaque IDs).
+    // Apply the same marked-region rules to every outbound skill description and bound serialized
+    // prior-active / recent-conversation skill lists to MAX_SHORTLIST so remote payload size stays O(1).
+    let descPrivacyReason = null;
+    const cleanDescCache = new Map();
+    const cleanSkillDesc = (name) => {
+      if (cleanDescCache.has(name)) return cleanDescCache.get(name);
+      const raw = String(byName.get(name)?.description || '');
+      const res = stripMarkedRegions(raw, sanitized.markedSections);
+      if (!res.ok) {
+        descPrivacyReason ??= res.reason;
+        cleanDescCache.set(name, '');
+        return '';
+      }
+      const clipped = res.text.trim().slice(0, MAX_DESC_CHARS);
+      cleanDescCache.set(name, clipped);
+      return clipped;
+    };
+    const boundTurnSkills = (names) => {
+      const present = (names || []).filter((n) => byName.has(n));
+      const ordered = [
+        ...present.filter((n) => candSet.has(n)),
+        ...present.filter((n) => !candSet.has(n) && byName.get(n)?.is_agent_only),
+        ...present.filter((n) => !candSet.has(n) && !byName.get(n)?.is_agent_only),
+      ];
+      return ordered.slice(0, MAX_SHORTLIST).map((n) => ({
+        name: n,
+        description: cleanSkillDesc(n),
+      }));
+    };
+
     const state = {
       workspace: path.basename(path.resolve(req.workspace || process.cwd())),
       current_user_turn: prompt,
@@ -819,14 +946,11 @@ export async function selectTurn(req, opts = {}) {
         turn: i + 1,
         user: t.user,
         assistant_summary: t.assistant_summary,
-        active_skills: (t.active_skills || []).map((n) => ({
-          name: n,
-          description: byName.get(n)?.description || '',
-        })),
+        active_skills: boundTurnSkills(t.active_skills),
       })),
-      prior_active_skills: priorActive.map((n) => ({
+      prior_active_skills: shortlistedPrior.map((n) => ({
         name: n,
-        description: byName.get(n)?.description || '',
+        description: cleanSkillDesc(n),
       })),
     };
     const questions = {};
@@ -841,12 +965,15 @@ export async function selectTurn(req, opts = {}) {
     }
     for (const s of candidates) {
       questions[`fits::${s.name}`] = noul(
-        `Should the assistant load and apply the skill '${s.name}' specifically for the current_user_turn? Description: ${String(s.description || '').slice(0, 320)}`,
+        `Should the assistant load and apply the skill '${s.name}' specifically for the current_user_turn? Description: ${cleanSkillDesc(s.name)}`,
         {
           true: `The current turn specifically needs '${s.name}' (or is a terse continuation of an active '${s.name}' workflow without pivoting away)`,
           false: 'Not needed (simple lookup/edit/prose Q&A, wrong skill, or user pivoted away)',
         }
       );
+    }
+    if (descPrivacyReason !== null) {
+      return runLocalDegraded('degraded_privacy', descPrivacyReason);
     }
 
     // STAGE 1: Full-payload fail-closed privacy withholding check, before any early return
@@ -935,6 +1062,16 @@ export async function selectTurn(req, opts = {}) {
         else optionalPicked.push({ name: s.name, p });
       } else if (s.is_agent_only && p >= NEAR_MISS_MANDATORY_FLOOR) {
         nearMissMandatory.push({ name: s.name, score: Number(p.toFixed(4)), realpath: s.realpath });
+      }
+    }
+
+    const keptPriorCount = [...mandatoryPicked, ...optionalPicked].filter((x) => priorActive.includes(x.name)).length;
+    if (pivotScore <= 0.35 && keptPriorCount > 0) {
+      for (const name of overflowPriorActive) {
+        const skill = byName.get(name);
+        if (skill && skill.is_agent_only && !mandatoryPicked.some((x) => x.name === name)) {
+          mandatoryPicked.push({ name, p: 1 });
+        }
       }
     }
 

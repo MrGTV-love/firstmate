@@ -10,9 +10,10 @@
 // Discovers valid SKILL.md entries across authorized local skill roots (workspace, user,
 // Firstmate, Gemini, and omp managed skills), following symlinks ONLY when the resolved
 // realpath is a regular file named SKILL.md inside an authorized skill root.
-// Never trusts broad repository roots or external symlink targets.
-// A root that is itself a symlink counts only when it points at another root that is a real
-// skill directory (for example .claude/skills -> ../.agents/skills).
+// Never trusts broad repository roots, symlinked root ancestors, or external symlink targets.
+// A root that is itself a symlink, or whose ancestor under its base is a symlink, counts only
+// when it resolves to another independently authorized real skill directory (for example
+// .claude/skills -> ../.agents/skills).
 // Invalidates cached index automatically when any root directory or skill target mtime changes.
 
 import { createHash } from 'node:crypto';
@@ -107,19 +108,78 @@ export function parseFrontmatter(text) {
 }
 
 /**
- * The realpath of a skill root that is a real directory, or null when it is absent, a
- * symlink, or broad. A root that resolves to the workspace, the user home, the Firstmate code
- * root, the Firstmate home, or any directory above one of them (the filesystem root included)
- * is not a skill directory and authorizes nothing.
+ * Walks every relative segment below a trusted base directory using lstat, returning the
+ * canonical realpath only when every component (intermediate ancestors and the final root) is
+ * a real directory and never a symlink.
  */
-function narrowRootRealpath(rootPath, { workspace, fmRoot, fmHome, homeDir }) {
-  let real;
+function realDirWithoutSymlinksUnder(baseDir, relSegments) {
+  let cur;
   try {
-    if (!fs.lstatSync(rootPath).isDirectory()) return null;
-    real = fs.realpathSync(rootPath);
+    cur = fs.realpathSync(baseDir);
   } catch {
     return null;
   }
+  for (const seg of relSegments) {
+    if (!seg || seg === '.') continue;
+    if (seg === '..') return null;
+    cur = path.join(cur, seg);
+    let st;
+    try {
+      st = fs.lstatSync(cur);
+    } catch {
+      return null;
+    }
+    if (!st.isDirectory()) return null;
+  }
+  try {
+    const real = fs.realpathSync(cur);
+    return real === cur ? real : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Resolves the realpath of a skill root that has zero symlink components below its base
+ * directory (or below the deepest trusted prefix for custom roots), or null when it is absent,
+ * traverses a symlink, or is broad. A root that resolves to the workspace, the user home, the
+ * Firstmate code root, the Firstmate home, or any directory above one of them (the filesystem
+ * root included) is not a skill directory and authorizes nothing.
+ */
+function narrowRootRealpath(root, { workspace, fmRoot, fmHome, homeDir }) {
+  let real = null;
+  if (root.base && Array.isArray(root.rel)) {
+    real = realDirWithoutSymlinksUnder(root.base, root.rel);
+  } else {
+    const norm = path.resolve(root.path);
+    const candidateBases = [workspace, fmRoot, fmHome, homeDir, os.tmpdir(), '/tmp'].filter(Boolean);
+    let bestBase = null;
+    let bestRel = null;
+    for (const b of candidateBases) {
+      const variants = [path.resolve(b)];
+      try {
+        const rb = fs.realpathSync(b);
+        if (!variants.includes(rb)) variants.push(rb);
+      } catch {}
+      for (const prefix of variants) {
+        const sepPrefix = prefix.endsWith(path.sep) ? prefix : prefix + path.sep;
+        if (norm.startsWith(sepPrefix)) {
+          if (!bestBase || prefix.length > bestBase.length) {
+            bestBase = prefix;
+            bestRel = norm.slice(sepPrefix.length).split(path.sep).filter(Boolean);
+          }
+        }
+      }
+    }
+    if (bestBase && bestRel) {
+      real = realDirWithoutSymlinksUnder(bestBase, bestRel);
+    } else {
+      const parsed = path.parse(norm);
+      const rel = norm.slice(parsed.root.length).split(path.sep).filter(Boolean);
+      real = realDirWithoutSymlinksUnder(parsed.root, rel);
+    }
+  }
+  if (!real) return null;
   for (const dir of [workspace, fmRoot, fmHome, homeDir]) {
     let broad;
     try {
@@ -133,18 +193,20 @@ function narrowRootRealpath(rootPath, { workspace, fmRoot, fmHome, homeDir }) {
 }
 
 /**
- * Gives every root its authorized realpath. A real directory authorizes itself; a root that is
- * a symlink is authorized only when it resolves to one of those real-directory roots, so a
- * link to any other directory (for example <workspace>/docs) authorizes nothing.
+ * Gives every root its authorized realpath. A real directory with no symlinked ancestors below
+ * its base authorizes itself; a root that traverses a symlink (at the final component or any
+ * ancestor) is authorized only when it resolves to one of those independently authorized real
+ * skill roots, so an alias to any outside directory (for example <workspace>/.claude -> /outside
+ * or <workspace>/.claude/skills -> ../docs) authorizes nothing.
  */
 function withAuthorizedRealpaths(roots, bounds) {
-  const direct = roots.map((r) => ({ ...r, realpath: narrowRootRealpath(r.path, bounds) }));
+  const direct = roots.map((r) => ({ ...r, realpath: narrowRootRealpath(r, bounds) }));
   const directReal = new Set(direct.map((r) => r.realpath).filter(Boolean));
   return direct.map((r) => {
     if (r.realpath) return r;
     let target = null;
     try {
-      if (fs.lstatSync(r.path).isSymbolicLink()) target = fs.realpathSync(r.path);
+      if (fs.statSync(r.path).isDirectory()) target = fs.realpathSync(r.path);
     } catch {}
     return { ...r, realpath: directReal.has(target) ? target : null };
   });
@@ -165,13 +227,13 @@ export function defaultSkillRoots({
   const fm = path.resolve(fmRoot);
   const home = path.resolve(homeDir);
   const raw = [
-    { label: 'workspace_claude', scope: 'workspace', path: path.join(ws, '.claude', 'skills') },
-    { label: 'workspace_agents', scope: 'workspace', path: path.join(ws, '.agents', 'skills') },
-    { label: 'user_claude', scope: 'user', path: path.join(home, '.claude', 'skills') },
-    { label: 'user_agents', scope: 'user', path: path.join(home, '.agents', 'skills') },
-    { label: 'fm_agents', scope: 'firstmate', path: path.join(fm, '.agents', 'skills') },
-    { label: 'user_gemini', scope: 'user', path: path.join(home, '.gemini', 'skills') },
-    { label: 'omp_managed', scope: 'user', path: path.join(home, '.omp', 'agent', 'managed-skills') },
+    { label: 'workspace_claude', scope: 'workspace', base: ws, rel: ['.claude', 'skills'], path: path.join(ws, '.claude', 'skills') },
+    { label: 'workspace_agents', scope: 'workspace', base: ws, rel: ['.agents', 'skills'], path: path.join(ws, '.agents', 'skills') },
+    { label: 'user_claude', scope: 'user', base: home, rel: ['.claude', 'skills'], path: path.join(home, '.claude', 'skills') },
+    { label: 'user_agents', scope: 'user', base: home, rel: ['.agents', 'skills'], path: path.join(home, '.agents', 'skills') },
+    { label: 'fm_agents', scope: 'firstmate', base: fm, rel: ['.agents', 'skills'], path: path.join(fm, '.agents', 'skills') },
+    { label: 'user_gemini', scope: 'user', base: home, rel: ['.gemini', 'skills'], path: path.join(home, '.gemini', 'skills') },
+    { label: 'omp_managed', scope: 'user', base: home, rel: ['.omp', 'agent', 'managed-skills'], path: path.join(home, '.omp', 'agent', 'managed-skills') },
     ...extraRoots.map((r) => ({
       label: r.label,
       scope: r.scope || 'custom',
