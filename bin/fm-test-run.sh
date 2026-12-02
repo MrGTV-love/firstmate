@@ -2601,7 +2601,7 @@ families_for_changed_path() {
         printf '%s\n' "__script__:fm-send-strict.test.sh"
       fi
       ;;
-    bin/fm_refuse.py|bin/fm_refuse.mjs|bin/fm_refuse.d.ts|bin/fm_refuse.d.mts)
+    bin/fm_refuse.*)
       printf '%s\n' "__script__:fm-guard-audit.test.sh"
       if [ -e "$path" ]; then
         families_for_unmapped_bin "$path" || true

@@ -20,6 +20,7 @@ trap 'fm_test_cleanup' EXIT
 export TEST_ROOT="$ROOT" TEST_TMP="$TMP" PYTHONDONTWRITEBYTECODE=1
 export FM_HOME="$TMP/absent-home"
 unset FM_GUARD_EVENT_LOG FM_GUARD_LINT_EVENT_ACTOR FM_TASK_ID
+unset FM_FRICTION_EVENT_ID FM_FRICTION_ATTEMPT_ID FM_FRICTION_OPERATION_ID FM_FRICTION_EPISODE_ID
 
 # 1. Stock macOS /bin/bash 3.2 compatibility, zero-fork formatting, exit preservation, and 7/8-arg friction-ledger envelope.
 bash_check() {
@@ -522,6 +523,21 @@ applied = audit.tag_legacy_sites(leg, dry_run=False)
 assert applied == dry and "sites" not in json.loads((leg / "docs/guards/registry.json").read_text())["guards"][0]
 assert "# fm-guard: gguard" in (leg / "bin/gguard-split.sh").read_text() and audit.audit_guards(leg).ok
 
+# Every selector is its own required location: a guard with several, or with a semantic site beside its selector, keeps them through migration.
+no_tags = {"guards_migrated": 0, "tags_inserted": 0, "files_modified": 0}
+multi = make_repo()
+multi_src = "#!/usr/bin/env bash\necho 'first required refusal' >&2\necho 'second required refusal' >&2\n"
+(multi / "bin/gguard.sh").write_text(multi_src, encoding="utf-8")
+edit_reg(multi, lambda r: r["guards"][0].update({"sites": [{"file": "bin/gguard.sh", "match": "first required refusal"}, {"file": "bin/gguard.sh", "match": "second required refusal"}]}))
+assert audit.audit_guards(multi).ok and audit.tag_legacy_sites(multi) == no_tags and (multi / "bin/gguard.sh").read_text() == multi_src
+(multi / "bin/gguard.sh").write_text(multi_src.replace("echo 'second required refusal' >&2\n", ""), encoding="utf-8")
+assert any(f.rule == "E1" and "second required refusal" in f.message for f in audit.audit_guards(multi).findings), "migration dropped a required location"
+edit_reg(multi, lambda r: r["guards"][0].update({"sites": [{"file": "bin/gguard.sh", "match": "first required refusal"}]}))
+(multi / "bin/gguard.sh").write_text(multi_src + "# fm-guard: gguard\ntrue\n", encoding="utf-8")
+assert audit.audit_guards(multi).ok and audit.tag_legacy_sites(multi) == no_tags
+(multi / "bin/gguard.sh").write_text("#!/usr/bin/env bash\n# fm-guard: gguard\ntrue\n", encoding="utf-8")
+assert "E1" in rules_of(audit.audit_guards(multi)), "migration dropped a selector beside a semantic site"
+
 stale = make_repo()
 edit_reg(stale, lambda r: r["guards"][0].update({"sites": [{"file": "bin/gguard.sh", "match": "deleted refusal prose"}]}))
 rep_stale_marker = audit.audit_guards(stale)
@@ -793,6 +809,9 @@ sealed = make_repo(git_init=True)
 (sealed / "docs/guards/lint-allowlist.json").write_text('{"schema_version":1,"allowed":[]}\n', encoding="utf-8")
 rep_unseal = audit.audit_guards(sealed, mode="new-or-touched", base_ref="HEAD", emit_touched_telemetry=False)
 assert not rep_unseal.ok and any(f.rule == "S5" and f.subject_id == "allowlist" for f in rep_unseal.findings)
+(sealed / "docs/guards/lint-allowlist.json").write_text('{"schema_version":2,"allowed":[null]}\n', encoding="utf-8")
+rep_bad_row = audit.audit_guards(sealed, mode="new-or-touched", base_ref="HEAD", emit_touched_telemetry=False)
+assert not rep_bad_row.ok and any(f.rule == "S5" and f.subject_id == "allowlist" for f in rep_bad_row.findings), "a malformed allowlist row passed new-or-touched"
 
 touched_dup = make_repo(git_init=True)
 edit_reg(touched_dup, lambda r: r["guards"].append(copy.deepcopy(r["guards"][0])))

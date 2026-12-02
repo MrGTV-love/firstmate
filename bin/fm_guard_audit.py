@@ -1949,7 +1949,7 @@ def audit_guards(
         scoped.append(Finding("R1", "guard-lint-touched-registry", f"touched-registry comparison against '{base_ref}' failed; no touched guard is cleared"))
     for f in unallowlisted:
         # fm-guard: guard-lint-touched-registry
-        if f.rule == "E2" or f.subject_id in touched_ids or (f.rule == "E1" and (runtime_changed or bool(guard_refs.get(f.subject_id, set()) & changed_files))):
+        if f.rule in ("E2", "S5") or f.subject_id in touched_ids or (f.rule == "E1" and (runtime_changed or bool(guard_refs.get(f.subject_id, set()) & changed_files))):
             scoped.append(f)
 
     allow_rel = _rel_under_root(root_dir, allow_file) or "docs/guards/lint-allowlist.json"
@@ -2012,6 +2012,8 @@ def tag_legacy_sites(root: Path, *, registry_path: Path | None = None, dry_run: 
                 if not dry_run:
                     del entry["sites"]
                 guards_migrated += 1
+            continue
+        if len(markers) > 1 or existing_sem.get(gid):
             continue
         can_migrate, targets = True, []
         for m in markers:
