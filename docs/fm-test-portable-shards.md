@@ -139,9 +139,10 @@ Read the derived packing estimates with that runner's `--check-coverage`; `Cover
 The largest individual hint sets a lower bound on the estimated duration of any split, regardless of how evenly the remaining work is assigned.
 The CI cap follows the three-tier timeout policy in [Timeouts](#timeouts) below.
 
-[`tests/test_fm_test_scheduler.py`](../tests/test_fm_test_scheduler.py), in `test_live_validate_coverage_passes`, requires every parallel member to have a hint and the modeled makespan to fit within the configured parallel budget, which `bin/fm-test-run.sh --check-coverage` also refuses to exceed.
+[`tests/test_fm_test_scheduler.py`](../tests/test_fm_test_scheduler.py), in `test_live_validate_coverage_passes`, requires every parallel member to have a hint and the modeled makespan to fit within the configured parallel budget.
+`bin/fm-test-run.sh --check-coverage` refuses an unhinted parallel member, two lanes whose hint sums differ by more than 5 percent of the larger, and a modeled makespan above that budget; `test_parallel_lanes_require_hints_and_balance` in the same file covers the first two refusals.
 These checks do not detect a script outgrowing an existing hint or establish measured job headroom.
-Refresh the parallel members' `weight_ms` in `tests/manifest.json` with the slowest completed `duration_ms` per script from several green CI runs' `fm-test-timing-portable-parallel-*` artifacts whenever the parallel set gains scripts or a member grows materially.
+Refresh the parallel members' `weight_ms` in `tests/manifest.json` with `bin/fm-refresh-test-hints.sh`, whose header owns the sample rules, from several green CI runs' `fm-test-timing-portable-parallel-*` artifacts whenever the parallel set gains scripts or a member grows materially.
 These lanes run three abreast, so a concurrent artifact records each script's wall time under contention rather than its own cost.
 From 2026-10-24 the hint stores that measured wall directly and `effective_jobs` equals the job count, so the model packs three effective bins and applies no second contention factor.
 The earlier serial-era samples with two effective bins were retired because they under-predicted a real lane by 24 percent (run 40121241146); the 2026-10-22 refresh below is history.

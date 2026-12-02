@@ -1849,7 +1849,7 @@ A remote route adds `host:` and `root:` before the existing fields and places th
 
 Use `fm-home-seed.sh validate` to check the complete operational registry contract documented by the command itself.
 The main first mate routes by reading those scopes with judgment; the project list is provisioning data, not exclusive ownership.
-Machine readers that discover local homes use `state/homes-manifest.json` (`fm-homes-manifest.v1`, containing only `{id, home, remote, host}` entries and `unparsed_lines`, with no prose fields), which `bin/fm-secondmate-registry-lib.sh` materializes atomically on secondmate seed, rollback, retirement, and idempotently during `bin/fm-bootstrap.sh` startup.
+Machine readers that discover registered secondmate homes, local and remote, use `state/homes-manifest.json` (`fm-homes-manifest.v1`, containing only `{id, home, remote, host}` entries and `unparsed_lines`, with no prose fields), which `bin/fm-secondmate-registry-lib.sh` materializes atomically on secondmate seed, rollback, retirement, and idempotently during `bin/fm-bootstrap.sh` startup.
 
 ### Provision a local home
 

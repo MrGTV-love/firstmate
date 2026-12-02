@@ -53,6 +53,7 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-herdr-ci-cleanup.sh` | Snapshot and tear down only job-owned `fm-lab-*` sessions in the Herdr CI lane       |
 | `fm-test-run.sh`         | Behavior-test runner: bounded concurrent execution, budgets, and timing markers over the plan `fm_test_scheduler.py` computes; refuses to execute in the repository primary checkout when `FM_TASK_ID` marks a task worker |
 | `fm_test_scheduler.py`   | Selection, portable lanes, changed-file dependency scan, coverage guard, lint partitioning, and timing/JSON reports computed from `tests/manifest.json`, behind `fm-test-run.sh` and `fm-lint.sh` |
+| [`fm-refresh-test-hints.sh`](../bin/fm-refresh-test-hints.sh) | Refresh `weight_ms` hints in `tests/manifest.json` from green CI timing artifacts, then rerun the coverage guard; its header owns the flags and sample rules |
 | [`fm-test-reap-orphans.sh`](../bin/fm-test-reap-orphans.sh) | Reap processes provably owned by an ended lab or test run; its header owns the safety contract |
 | [`fm-scratch-legacy-reap.sh`](../bin/fm-scratch-legacy-reap.sh) | One-time removal of old unowned scratch entries from before `fm-scratch-lib.sh` in the directory named by the required `--tmpdir`; dry run unless `--apply` |
 | `fm-test-isolation-proof.sh` | Concurrent isolation harness over the proven-isolated set that `tests/manifest.json` declares |
