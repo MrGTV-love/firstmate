@@ -418,7 +418,7 @@ Each arm owner's own suite covers its host mode against a stub host.
 |---|---|
 | `tests/fm-supervision-host.test.sh` | Drives the real host, arm, grant, drain, report, and lease scripts against a stub engine, in both postures, including the shared offer rule and the drain's `BRANCH OUTCOMES` section. |
 | `tests/fm-supervision-host-hook.test.sh` | Drives the real Claude Stop hook around the real host, including rewakes, successor delivery, takeover, and failed handoff restoration. |
-| `tests/fm-supervision-host-park.test.sh` | Drives the real host through a park and checks that it stops refreshing its arm's recorded identity once the record holds the settled one. All three host suites independently initialize and clean fixtures through `tests/fm-supervision-host-helpers.sh`. |
+| `tests/fm-supervision-host-park.test.sh` | Drives the real host through a park and checks that it stops refreshing its arm's recorded identity once the record holds the settled one and that it waits between its probes of the arm without starting `sleep`; it also covers the `fm_nap_half` wait itself, including its fallback to `sleep` on a closed descriptor. All three host suites independently initialize and clean fixtures through `tests/fm-supervision-host-helpers.sh`. |
 | `tests/fm-claude-stop-autoarm.test.sh` | The Claude arm owner's host mode against a stub host. |
 | `tests/fm-cursor-primary.test.sh` | The Cursor arm owner's host mode against a stub host. |
 | `tests/fm-pi-watch-extension.test.sh` | The OpenCode plugin's host mode against a stub host. |
