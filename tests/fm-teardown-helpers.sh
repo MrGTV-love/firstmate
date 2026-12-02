@@ -3063,7 +3063,7 @@ retained_observe() {  # <status> [env...]
   # (absolute paths cut to their last name).
   slot=held
   [ ! -s "$FOREIGN_CASE/treehouse.log" ] || slot=returned
-  ! grep -q '|return ' "$FOREIGN_CASE/treehouse.calls.log" 2>/dev/null || slot=returned
+  ! grep -Eq '\|(--root [^ ]+ )?return ' "$FOREIGN_CASE/treehouse.calls.log" 2>/dev/null || slot=returned
   survivors=none
   [ ! -d "$FOREIGN_COPY" ] || survivors=$(find "$FOREIGN_COPY" -mindepth 1 -maxdepth 1 ! -name .git -exec basename {} \; 2>/dev/null | LC_ALL=C sort | paste -sd, -)
   cause=none
