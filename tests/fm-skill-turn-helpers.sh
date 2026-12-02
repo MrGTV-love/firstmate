@@ -19,27 +19,33 @@ def detect_wire_leak(req, catalog_skills, delivered_bodies=None, delivered_names
     delivered_bodies = delivered_bodies or []
     selected_set = {n.lower() for n in (delivered_names or [])}
     def decoded_strings(value):
-        # Every string value AND structured key/value pairs as the model reads them
+        # Every string value AND structured key/value pairs as the model reads them,
+        # emitting each field once so one tool description is never counted twice.
         if isinstance(value, str):
             return [value]
         if isinstance(value, list):
             return [t for item in value for t in decoded_strings(item)]
         if isinstance(value, dict):
             out = []
+            name_key = next((k for k in ("name", "skill", "id") if isinstance(value.get(k), str)), None)
+            desc_key = next((k for k in ("description", "summary", "desc") if isinstance(value.get(k), str)), None)
+            if name_key and desc_key:
+                out.append(f"{value[name_key]}: {value[desc_key]}")
             for k, v in value.items():
+                if name_key and desc_key and k in (name_key, desc_key):
+                    continue
                 if isinstance(v, str):
                     out.append(f"{k}: {v}")
                 elif isinstance(v, dict):
-                    for sub_k in ("description", "summary", "desc", "help", "title"):
-                        if isinstance(v.get(sub_k), str):
-                            out.append(f"{k}: {v[sub_k]}")
-                    out.extend(decoded_strings(v))
+                    sub_desc_key = next((sk for sk in ("description", "summary", "desc", "help", "title") if isinstance(v.get(sk), str)), None)
+                    if sub_desc_key:
+                        out.append(f"{k}: {v[sub_desc_key]}")
+                    for sk, sv in v.items():
+                        if sk == sub_desc_key:
+                            continue
+                        out.extend(decoded_strings(sv))
                 else:
                     out.extend(decoded_strings(v))
-            name_val = value.get("name") or value.get("skill") or value.get("id")
-            desc_val = value.get("description") or value.get("summary") or value.get("desc")
-            if isinstance(name_val, str) and isinstance(desc_val, str):
-                out.append(f"{name_val}: {desc_val}")
             return out
         return []
 
@@ -68,11 +74,11 @@ def detect_wire_leak(req, catalog_skills, delivered_bodies=None, delivered_names
             msg_texts.append(txt)
     msg_all = "\n".join(msg_texts)
 
-    desc_snips = []
+    desc_entries = []
     for s in catalog_skills:
         d = " ".join(s.get("description", "").lower().split()).rstrip(".")
         if len(d) >= 24:
-            desc_snips.append((s["name"], d[:24]))
+            desc_entries.append((s["name"].lower(), d, d[:24]))
 
     all_names = [s["name"].lower() for s in catalog_skills if len(s.get("name", "")) >= 2]
     unselected_names = [nm for nm in all_names if nm not in selected_set]
@@ -81,51 +87,59 @@ def detect_wire_leak(req, catalog_skills, delivered_bodies=None, delivered_names
         low = text.lower()
         low_norm = " ".join(low.split())
         sentinels = [s for s in ["the following skills are available", "<skills>", "<available_skills>", "available skills:"] if s in low]
-        # Match 24-char description snippets on EVERY surface (including messages outside delivered bodies),
-        # selecting mutually non-overlapping spans for distinct skills (earliest-finish-time interval
-        # scheduling). Overlapping/shared-prefix descriptions at one prompt position count at most once,
-        # while disjoint descriptions in a listing (even shortened or sharing a 24-char prefix) count separately.
-        intervals = []
-        for name, snip in desc_snips:
+
+        # Collect ALL candidate (start, end, match_len, kind, name) spans on low_norm:
+        #   - description spans across ALL catalog skills (including selected skills outside delivered bodies),
+        #     scoring exact prefix overlap length so longer/more-specific descriptions win on shared prefixes.
+        #   - short-pair spans using linear-time non-backtracking Markdown name wrappers (excluding selected
+        #     names only in messages).
+        # Unified non-overlapping interval scheduling then counts distinct skills across mutually disjoint
+        # spans, so one overlapping phrase never double-counts as two skills while any >=2-skill listing fails.
+        spans = []
+        for name, full_d, snip in desc_entries:
             pos = 0
             while True:
                 idx = low_norm.find(snip, pos)
                 if idx == -1:
                     break
-                intervals.append((idx + len(snip), idx, name))
+                mlen = len(snip)
+                limit = min(len(full_d), len(low_norm) - idx)
+                while mlen < limit and low_norm[idx + mlen] == full_d[mlen]:
+                    mlen += 1
+                spans.append((idx, idx + mlen, mlen, "desc", name))
                 pos = idx + len(snip)
-        intervals.sort()
-        matched_descs = []
-        used_desc_names = set()
-        last_end = -1
-        for end, start, name in intervals:
-            if start >= last_end and name not in used_desc_names:
-                matched_descs.append(name)
-                used_desc_names.add(name)
-                last_end = end
-        # R2-F2: catch >=2 catalog skill names paired with short/reworded descriptions under ANY header,
-        # including bold/italic/backtick Markdown names, no-space colons, parenthetical/bracketed pairs,
-        # dashes, tables, JSON pairs, and tool schema keys.
-        # Selected names are excluded only for short_pairs in messages (never on system or tools, and never for descriptions).
+
         pair_names = unselected_names if exclude_selected_pairs else all_names
-        short_pairs = []
         dash_chars = "\u2014\u2013"
+        word = r"(?:[a-z]{2,}|[a-z]\s+[a-z]{2,})"
+        wrap = r"(?:\*\*|__|[*_`\"'])?"
         for nm in pair_names:
             esc = re.escape(nm)
-            word = r"(?:[a-z]{2,}|[a-z]\s+[a-z]{2,})"
-            paired = (
-                re.search(
-                    rf"(?:^|[\n;•,:\s*|(\[-])(?:\*\*|__|[*_`\"'])*{esc}(?:\*\*|__|[*_`\"'])*(?:\s*(?:->|[:{dash_chars}=|])\s*{word}|\s*-\s+{word}|\s*[\(\[]\s*[a-z][^)\]\n]{{2,}}[\)\]])",
-                    low,
-                )
-                or re.search(rf'"{esc}"\s*:\s*"[a-z][^"\n]{{1,}}"', low)
-                or re.search(rf'"{esc}"\s*,\s*"[a-z_]{{2,}}"\s*:\s*"[a-z][^"\n]{{1,}}"', low)
-                or re.search(rf'"[a-z_]{{2,}}"\s*:\s*"[a-z][^"\n]{{1,}}"\s*,\s*"(?:name|skill|id)"\s*:\s*"{esc}"', low)
+            pair_re = re.compile(
+                rf"(?:^|[\n;•,:\s*|(\[-]){wrap}{esc}{wrap}(?:\s*(?:->|[:{dash_chars}=|])\s*{word}|\s*-\s+{word}|\s*[\(\[]\s*[a-z][^)\]\n]{{2,}}[\)\]])"
+                rf'|"{esc}"\s*:\s*"[a-z][^"\n]{{1,}}"'
+                rf'|"{esc}"\s*,\s*"[a-z_]{{2,}}"\s*:\s*"[a-z][^"\n]{{1,}}"'
+                rf'|"[a-z_]{{2,}}"\s*:\s*"[a-z][^"\n]{{1,}}"\s*,\s*"(?:name|skill|id)"\s*:\s*"{esc}"'
             )
-            if paired:
-                short_pairs.append(nm)
-        distinct_hits = {n.lower() for n in matched_descs} | {n.lower() for n in short_pairs}
-        leaked = bool(sentinels) or len(matched_descs) >= 2 or len(short_pairs) >= 2 or len(distinct_hits) >= 2
+            for m in pair_re.finditer(low_norm):
+                spans.append((m.start(), m.end(), m.end() - m.start(), "pair", nm))
+
+        # Earliest-finish-time interval scheduling with longest-match tiebreak, tracking distinct names
+        spans.sort(key=lambda t: (t[1], -t[2], 0 if t[3] == "pair" else 1, t[0], t[4]))
+        matched_descs = []
+        short_pairs = []
+        used_names = set()
+        last_end = -1
+        for start, end, _mlen, kind, name in spans:
+            if start >= last_end and name not in used_names:
+                used_names.add(name)
+                last_end = end
+                if kind == "desc":
+                    matched_descs.append(name)
+                else:
+                    short_pairs.append(name)
+
+        leaked = bool(sentinels) or len(used_names) >= 2
         return {"leaked": leaked, "sentinels": sentinels, "matched_descs": matched_descs[:5], "short_pairs": short_pairs[:5]}
 
     s_sys = scan(sys_text, exclude_selected_pairs=False)
@@ -235,6 +249,16 @@ overlap_cat = [
 ]
 clean_overlap = {"system": [], "tools": [], "messages": [{"role": "user", "content": "Please conduct a relentless interview to sharpen a plan or design, which also creates docs along the way."}]}
 assert detect_wire_leak(clean_overlap, overlap_cat)["pass"] is True, "overlapping single-phrase prompt falsely rejected"
+# Regression controls for selected+unselected overlapping listing, single tool description, single-skill question, and ReDoS divider
+gwd_body = "# Grill With Docs\nAsk relentless questions and draft docs.\n"
+mut_u = {"system": [], "tools": [], "messages": [{"role": "user", "content": f"{gwd_body}\n- **grill-me**: short reworded summary\n- **grill-with-docs**: A relentless interview to sharpen a plan or design, which also creates docs as we go."}]}
+assert detect_wire_leak(mut_u, overlap_cat, [gwd_body], ["grill-with-docs"])["pass"] is False, "mutant U (selected+unselected overlapping listing) escaped"
+clean_tool_desc = {"system": [], "tools": [{"name": "PlanInterview", "description": "A relentless interview to clarify the design."}], "messages": []}
+assert detect_wire_leak(clean_tool_desc, overlap_cat)["pass"] is True, "single tool description falsely counted as two skills"
+clean_one_q = {"system": [], "tools": [], "messages": [{"role": "user", "content": "Does grill-with-docs: a relentless interview to sharpen a plan or design produce ADRs?"}]}
+assert detect_wire_leak(clean_one_q, overlap_cat)["pass"] is True, "single-skill question falsely rejected as two-skill listing"
+clean_divider = {"system": [], "tools": [], "messages": [{"role": "user", "content": "*" * 80 + "\nOrdinary prompt."}]}
+assert detect_wire_leak(clean_divider, overlap_cat)["pass"] is True, "markdown asterisk divider failed or stalled"
 
 print("LEAK_DETECTOR_ALL_MUTANTS_OK")
 PY
