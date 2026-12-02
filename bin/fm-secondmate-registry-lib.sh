@@ -322,8 +322,12 @@ secondmate_registry_sync_manifest() {
     SECONDMATE_REGISTRY_ERROR="usage: secondmate_registry_sync_manifest <reg_path> <state_dir>"
     return 1
   fi
-  while [ "${#state_dir}" -gt 1 ] && [ "${state_dir%/}" != "$state_dir" ]; do
-    state_dir=${state_dir%/}
+  while :; do
+    case "$state_dir" in
+      ?*/) state_dir=${state_dir%/} ;;
+      ?*/.) state_dir=${state_dir%/.} ;;
+      *) break ;;
+    esac
   done
   while [ "${#reg}" -gt 1 ] && [ "${reg%/}" != "$reg" ]; do
     reg=${reg%/}
@@ -355,8 +359,8 @@ secondmate_registry_sync_manifest() {
     SECONDMATE_REGISTRY_ERROR="secondmate registry is unavailable or unsafe: $reg"
     return 1
   fi
-  if ! command -v jq >/dev/null 2>&1; then
-    SECONDMATE_REGISTRY_ERROR="jq is required to sync homes manifest"
+  if ! command -v python3 >/dev/null 2>&1; then
+    SECONDMATE_REGISTRY_ERROR="python3 is required to sync homes manifest"
     return 1
   fi
   tmp=$(mktemp "$state_dir/.homes-manifest.json.tmp.XXXXXX" 2>/dev/null) || {
@@ -399,23 +403,28 @@ secondmate_registry_sync_manifest() {
       esac
     done < "$reg"
   fi
-  # shellcheck disable=SC2016 # $lines is a jq variable, not a shell one.
-  if ! jq -Rsc --argjson unparsed "$unparsed" '
-    split("\n") as $lines |
-    {
-      schema: "fm-homes-manifest.v1",
-      entries: [
-        range(0; ($lines | length) - 1; 4) |
+  if ! python3 -c '
+import json
+import sys
+
+lines = sys.stdin.buffer.read().decode("utf-8", "replace").split("\n")
+manifest = {
+    "schema": "fm-homes-manifest.v1",
+    "entries": [
         {
-          id: $lines[.],
-          home: $lines[. + 1],
-          remote: ($lines[. + 2] == "1"),
-          host: (if $lines[. + 2] == "1" then $lines[. + 3] else null end)
+            "id": lines[i],
+            "home": lines[i + 1],
+            "remote": lines[i + 2] == "1",
+            "host": lines[i + 3] if lines[i + 2] == "1" else None,
         }
-      ],
-      unparsed_lines: $unparsed
-    }
-  ' < "$entries_tmp" > "$tmp" 2>/dev/null; then
+        for i in range(0, len(lines) - 1, 4)
+    ],
+    "unparsed_lines": int(sys.argv[1]),
+}
+encoded = json.dumps(manifest, separators=(",", ":"), ensure_ascii=False) + "\n"
+sys.stdout.buffer.write(encoded.encode("utf-8"))
+sys.stdout.buffer.flush()
+' "$unparsed" < "$entries_tmp" > "$tmp" 2>/dev/null; then
     rm -f -- "$tmp" "$entries_tmp"
     SECONDMATE_REGISTRY_ERROR="failed to encode homes manifest JSON"
     return 1

@@ -14,6 +14,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 BIN_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "bin"))
 if BIN_DIR not in sys.path:
@@ -816,6 +817,65 @@ class SupervisionStoreTests(unittest.TestCase):
         prep2 = s.status_presentation_prepare(actor="main", raw_rows=[])
         self.assertEqual([(d["task"], d["key"]) for d in prep2["open_decisions"]], [("rot", "new")])
 
+
+    def test_wait_identity_scan_does_not_rebind_cursor_after_rotation(self) -> None:
+        s = self._store()
+        st = os.path.join(self.state, "race.status")
+        with open(st, "w", encoding="utf-8") as fh:
+            fh.write("paused [at=100] [key=p1]: waiting until 2026-12-01T12:00:00Z\n")
+        real_cksum = store_mod._posix_cksum
+        rotated: list[int] = []
+
+        def rotate_then_cksum(data: bytes) -> int:
+            if not rotated:
+                rotated.append(1)
+                tmp_st = st + ".new"
+                with open(tmp_st, "w", encoding="utf-8") as fh:
+                    fh.write("needs-decision [key=new]: after rotate\n")
+                os.replace(tmp_st, st)
+                s.status_open_decisions_incremental(st)
+            return real_cksum(data)
+
+        with mock.patch.dict(os.environ, {"FM_STATUS_EVENT_SCAN_TAIL": "1"}), mock.patch.object(
+            store_mod, "_posix_cksum", side_effect=rotate_then_cksum
+        ):
+            s.status_declared_wait_identity(st)
+        self.assertEqual(rotated, [1])
+        self.assertEqual(s.status_open_decisions_cursor_offset(st), os.path.getsize(st))
+
+    def test_overlapping_main_ack_batches_keep_the_claim_they_share(self) -> None:
+        s = self._store()
+        gen = s.recovery_snapshot().rsplit(":", 1)[-1]
+
+        # First batch aborts: the second still consumes the row both prepared against.
+        seq = s.wake_append("check", "k-abort-commit", "check: abort then commit")
+        first = s.drain_ack_prepare("main", seq)
+        second = s.drain_ack_prepare("main", seq)
+        s.drain_ack_abort(first["batch_id"])
+        res = s.drain_ack_commit(second["batch_id"], gen)
+        self.assertEqual((res["status"], res["removed"]), ("ok", 1))
+        self.assertEqual(s.wake_rows_queued([seq]), [])
+
+        # Both batches abort: the row stays queued and unpresented to main.
+        seq = s.wake_append("check", "k-abort-abort", "check: abort then abort")
+        first = s.drain_ack_prepare("main", seq)
+        second = s.drain_ack_prepare("main", seq)
+        s.drain_ack_abort(first["batch_id"])
+        s.drain_ack_abort(second["batch_id"])
+        self.assertEqual(s.wake_rows_queued([seq]), [seq])
+        conn = sqlite3.connect(s.db_path)
+        try:
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM actor_claims").fetchone(), (0,))
+        finally:
+            conn.close()
+
+        # Both batches commit: the row the first consumed is a clean skip for the second.
+        first = s.drain_ack_prepare("main", seq)
+        second = s.drain_ack_prepare("main", seq)
+        self.assertEqual(s.drain_ack_commit(first["batch_id"], gen)["removed"], 1)
+        res = s.drain_ack_commit(second["batch_id"], gen)
+        self.assertEqual((res["status"], res["removed"]), ("ok", 0))
+        self.assertEqual(s.wake_count(), 0)
 
     def _legacy(self, name: str, content: str) -> str:
         path = os.path.join(self.state, name)

@@ -46,7 +46,7 @@ Readers must ignore members and events they do not recognize, so later versions 
 It is written each time firstmate records a PR for the task, so registering a replacement PR, or the same PR again, writes another record; recording the PR again as part of merging it writes none.
 
 `task.merged` members: when `via` is `"pr"`, `pr` is the merged PR's full URL.
-When `via` is `"local"`, `project` is the absolute project directory path (or `null`), `branch` is the merged ship branch name (or `null`), and `commit` is the full 40-hex SHA-1 or 64-hex SHA-256 hash of the default branch captured immediately after fast-forward (or `null` when absent or invalid).
+When `via` is `"local"`, `project` is the absolute project directory path (or `null`), `branch` is the merged ship branch name (or `null`), and `commit` is the full 40-hex SHA-1 or 64-hex SHA-256 hash that this merge fast-forwarded the default branch to (or `null` when absent or invalid, or when the default branch already contained the ship branch and this merge moved nothing).
 These additive local-landing members keep `v` at `1` under the open-extensible record contract above so existing readers ignore members they do not recognize.
 
 `task.status` members: `state` is the status line's leading word, such as `working`, `needs-decision`, `blocked`, `paused`, `done`, `failed`, or `resolved`, or `null` when the line has none.

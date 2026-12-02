@@ -138,11 +138,18 @@ case "$hold_status" in
     ;;
 esac
 merge_status=0
-git -C "$PROJ" merge --ff-only "$BRANCH_COMMIT" >/dev/null || merge_status=$?
+merge_out=$(LC_ALL=C git -C "$PROJ" merge --ff-only "$BRANCH_COMMIT") || merge_status=$?
 fm_lock_release "$MERGE_CONTROL_LOCK" || true
 MERGE_CONTROL_LOCK=
 [ "$merge_status" -eq 0 ] || exit "$merge_status"
-after=$(git -C "$PROJ" rev-parse --short "$BRANCH_COMMIT")
+LANDED_COMMIT=
+case "$merge_out" in
+  "Updating "*) LANDED_COMMIT=$BRANCH_COMMIT ;;
+esac
 # Opt-in fleet activity ledger (docs/fleet-ledger.md); off costs one file test.
-[ ! -e "$CONFIG/fleet-ledger" ] || FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" FM_CONFIG_OVERRIDE="$CONFIG" "$SCRIPT_DIR/fm-fleet-ledger.sh" merged "$ID" local "$PROJ" "$BRANCH" "$BRANCH_COMMIT" || true
-echo "merged $BRANCH into local $DEFAULT ($before -> $after) in $PROJ"
+[ ! -e "$CONFIG/fleet-ledger" ] || FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" FM_CONFIG_OVERRIDE="$CONFIG" "$SCRIPT_DIR/fm-fleet-ledger.sh" merged "$ID" local "$PROJ" "$BRANCH" "$LANDED_COMMIT" || true
+if [ -n "$LANDED_COMMIT" ]; then
+  echo "merged $BRANCH into local $DEFAULT ($before -> $(git -C "$PROJ" rev-parse --short "$LANDED_COMMIT")) in $PROJ"
+else
+  echo "local $DEFAULT in $PROJ already contains $BRANCH; this merge moved nothing"
+fi

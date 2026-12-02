@@ -1116,6 +1116,15 @@ def file_identity_and_size(
     return ident, size, int(st.st_mtime)
 
 
+def _status_file_is(path: str, ident: str) -> bool:
+    """True while path is still the file a scan identified as ident."""
+    try:
+        current, _, _ = file_identity_and_size(path)
+    except StoreError:
+        return False
+    return current == ident or device_shifted(ident, current)
+
+
 def device_shifted(recorded: str, current: str) -> bool:
     """True when two strong identities share inode and birth and differ only in device number."""
     rec = recorded.split(":", 3)
@@ -3486,14 +3495,12 @@ class SupervisionStore:
         rows = [
             dict(r)
             for r in conn.execute(
-                "SELECT batch_id, owner_pid, owner_identity, added_main_seqs_json FROM ack_batches"
+                "SELECT batch_id, owner_pid, owner_identity FROM ack_batches"
             )
         ]
         if not rows:
             return
         dead_ids: list[str] = []
-        dead_added: list[int] = []
-        live_added: set[int] = set()
         for r in rows:
             pid = int(r["owner_pid"])
             recorded = str(r["owner_identity"] or "")
@@ -3502,18 +3509,39 @@ class SupervisionStore:
                 cur_ident = self.pid_inspector.identity(pid)
                 if cur_ident != recorded:
                     is_live = False
-            added = [int(s) for s in json.loads(r["added_main_seqs_json"] or "[]")]
-            if is_live:
-                live_added.update(added)
-            else:
+            if not is_live:
                 dead_ids.append(str(r["batch_id"]))
-                dead_added.extend(added)
-        if not dead_ids:
+        self._discard_ack_batches_tx(conn, dead_ids)
+
+    def _discard_ack_batches_tx(self, conn: sqlite3.Connection, batch_ids: Sequence[str]) -> None:
+        """Delete unfinished ack batches; a main claim one of them added passes to a surviving main batch that still acknowledges that row, and is released otherwise."""
+        orphaned: set[int] = set()
+        for batch_id in batch_ids:
+            row = conn.execute(
+                "SELECT added_main_seqs_json FROM ack_batches WHERE batch_id = ?",
+                (batch_id,),
+            ).fetchone()
+            if row is None:
+                continue
+            orphaned.update(int(s) for s in json.loads(row["added_main_seqs_json"] or "[]"))
+            conn.execute("DELETE FROM ack_batches WHERE batch_id = ?", (batch_id,))
+        if not orphaned:
             return
-        ph_b = ",".join("?" for _ in dead_ids)
-        conn.execute(f"DELETE FROM ack_batches WHERE batch_id IN ({ph_b})", dead_ids)
-        to_release = sorted(set(dead_added) - live_added)
-        if to_release:
+        survivors = conn.execute(
+            "SELECT batch_id, seqs_json, added_main_seqs_json FROM ack_batches WHERE actor = 'main' ORDER BY created_at, batch_id"
+        ).fetchall()
+        for r in survivors:
+            inherited = orphaned & {int(s) for s in json.loads(r["seqs_json"] or "[]")}
+            if not inherited:
+                continue
+            added = sorted({int(s) for s in json.loads(r["added_main_seqs_json"] or "[]")} | inherited)
+            conn.execute(
+                "UPDATE ack_batches SET added_main_seqs_json = ? WHERE batch_id = ?",
+                (json.dumps(added), r["batch_id"]),
+            )
+            orphaned -= inherited
+        if orphaned:
+            to_release = sorted(orphaned)
             ph_s = ",".join("?" for _ in to_release)
             conn.execute(
                 f"DELETE FROM actor_claims WHERE actor = 'main' AND seq IN ({ph_s})",
@@ -3832,22 +3860,7 @@ class SupervisionStore:
         return self._with_tx(_tx)
 
     def drain_ack_abort(self, batch_id: str) -> None:
-        def _tx(conn: sqlite3.Connection) -> None:
-            row = conn.execute(
-                "SELECT added_main_seqs_json FROM ack_batches WHERE batch_id = ?",
-                (batch_id,),
-            ).fetchone()
-            if row is not None:
-                added = json.loads(row["added_main_seqs_json"])
-                if added:
-                    ph = ",".join("?" for _ in added)
-                    conn.execute(
-                        f"DELETE FROM actor_claims WHERE actor = 'main' AND seq IN ({ph})",
-                        added,
-                    )
-                conn.execute("DELETE FROM ack_batches WHERE batch_id = ?", (batch_id,))
-
-        self._with_tx(_tx)
+        self._with_tx(lambda conn: self._discard_ack_batches_tx(conn, [batch_id]))
 
     def drain_ack_commit(
         self,
@@ -4390,6 +4403,8 @@ class SupervisionStore:
 
         if not self.readonly:
             def _save(conn: sqlite3.Connection) -> None:
+                if not _status_file_is(status_path, ident):
+                    return
                 c = self._load_status_cursor_tx(conn, task_id)
                 self._rebind_cursor_identity(c, ident)
                 c["fold_version"] = fold_sig
@@ -4705,6 +4720,8 @@ class SupervisionStore:
         ck = _posix_cksum(first_raw)
         if not self.readonly and want_key and ended and ident:
             def _save_wid(conn: sqlite3.Connection) -> None:
+                if not _status_file_is(status_path, ident):
+                    return
                 c = self._load_status_cursor_tx(conn, task_id)
                 self._rebind_cursor_identity(c, ident)
                 c["wait_identity"] = {

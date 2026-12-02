@@ -246,7 +246,8 @@ fi
 
 restore_registry_and_brief() {
   if [ "$REG_EXISTED" -eq 1 ]; then cp "$TMP/registry.before" "$REG"; else rm -f -- "$REG"; fi
-  secondmate_registry_sync_manifest "$REG" "$STATE" >/dev/null 2>&1 || true
+  secondmate_registry_sync_manifest "$REG" "$STATE" \
+    || printf 'error: homes manifest was not restored after rollback (rerun bin/fm-bootstrap.sh): %s\n' "$SECONDMATE_REGISTRY_ERROR" >&2
   [ "$BRIEF_CREATED" -eq 0 ] || rm -f -- "$BRIEF"
 }
 

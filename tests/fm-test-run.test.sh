@@ -422,9 +422,15 @@ JSON
 set -eu
 marker="$active_dir/n$n"
 : >"\$marker"
-count=\$(find "$active_dir" -maxdepth 1 -type f | wc -l | tr -d ' ')
+active() { find "$active_dir" -maxdepth 1 -type f | wc -l | tr -d ' '; }
+tries=0
+while [ "\$(active)" -lt 2 ] && [ "\$tries" -lt 50 ]; do
+  sleep 0.1
+  tries=\$((tries + 1))
+done
+sleep 0.3
+count=\$(active)
 printf '%s\n' "\$count" >>"$max_file"
-sleep 0.25
 rm -f "\$marker"
 echo "ok - n$n count=\$count"
 SH
@@ -435,11 +441,16 @@ SH
     chmod +x "$repo/tests/fm-w$w.test.sh"
   done
 
-  out=$(cd "$repo" && FM_CPU_PASS_HELD=4 bin/fm-test-run.sh --all 2>&1) \
+  mkdir -p "$tmp/cpus"
+  printf '#!/usr/bin/env bash\necho 4\n' >"$tmp/cpus/getconf"
+  chmod +x "$tmp/cpus/getconf"
+  out=$(cd "$repo" && PATH="$tmp/cpus:$PATH" FM_CPU_PASS_HELD=4 bin/fm-test-run.sh \
+    tests/fm-n1.test.sh tests/fm-n2.test.sh tests/fm-n3.test.sh tests/fm-n4.test.sh \
+    tests/fm-w1.test.sh tests/fm-w2.test.sh 2>&1) \
     || fail "auto-concurrency batch-limit run failed: $out"
   assert_contains "$out" "FM_TEST_SUMMARY total=6 failed=0" "batch-limit run summary wrong"
   peak=$(sort -rn "$max_file" | head -n 1)
-  [ -n "$peak" ] && [ "$peak" -le 2 ] || fail "narrow-fam jobs_max=2 violated: $peak scripts ran at once ($out)"
+  assert_equals "2" "$peak" "narrow-fam must overlap up to exactly its jobs_max=2 workers ($out)"
   pass "auto-concurrency applies each family batch's emitted worker limit"
 }
 

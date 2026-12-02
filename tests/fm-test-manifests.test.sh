@@ -49,7 +49,7 @@ test_parallel_hint_contracts_fail_closed() {
   first=$(cd "$repo" && FM_CPU_PASS_HELD=0 bash bin/fm-test-run.sh --list --lane portable-parallel-1 | sed -n 1p)
   [ -n "$first" ] || fail "the portable-parallel-1 lane lists no member"
 
-  python3 - "$repo/tests/manifest.json" "$first" <<'PY'
+  python3 - "$repo/tests/manifest.json" "$first" <<'PY' || fail "fixture manifest edit failed"
 import json, sys
 from pathlib import Path
 p = Path(sys.argv[1])
@@ -62,7 +62,7 @@ PY
   fi
   assert_contains "$out" "have no portable-parallel hint" "unhinted refusal must explain why"
 
-  python3 - "$ROOT/tests/manifest.json" "$repo/tests/manifest.json" <<'PY'
+  python3 - "$ROOT/tests/manifest.json" "$repo/tests/manifest.json" <<'PY' || fail "fixture manifest edit failed"
 import json, sys
 from pathlib import Path
 doc = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
@@ -76,7 +76,7 @@ PY
   fi
   assert_contains "$out" "have no portable-parallel hint" "empty-hint refusal must explain why"
 
-  python3 - "$ROOT/tests/manifest.json" "$repo/tests/manifest.json" "$first" <<'PY'
+  python3 - "$ROOT/tests/manifest.json" "$repo/tests/manifest.json" "$first" <<'PY' || fail "fixture manifest edit failed"
 import json, sys
 from pathlib import Path
 doc = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
@@ -118,7 +118,7 @@ test_manifest_validation_fails_closed() {
   assert_contains "$out" "invalid manifest" "malformed JSON refusal must explain why"
 
   # Unknown family fails closed.
-  python3 - "$ROOT/tests/manifest.json" "$repo/tests/manifest.json" <<'PY'
+  python3 - "$ROOT/tests/manifest.json" "$repo/tests/manifest.json" <<'PY' || fail "fixture manifest edit failed"
 import json, sys
 from pathlib import Path
 doc = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
@@ -131,7 +131,7 @@ PY
   assert_contains "$out" "unknown family" "unknown family refusal must explain why"
 
   # Duplicate normalized test key fails closed.
-  python3 - "$ROOT/tests/manifest.json" "$repo/tests/manifest.json" <<'PY'
+  python3 - "$ROOT/tests/manifest.json" "$repo/tests/manifest.json" <<'PY' || fail "fixture manifest edit failed"
 import json, sys
 from pathlib import Path
 doc = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
@@ -345,7 +345,7 @@ EOF
   assert_equals "--check-coverage" "$(cat "$repo/coverage-calls")" "refresh must check coverage once"
   assert_contains "$out" "fm-refresh-test-hints: candidate_written=true" "refresh must report the written candidate"
 
-  python3 - "$manifest" <<'PY'
+  python3 - "$manifest" <<'PY' || fail "refreshed manifest weights are wrong"
 import json, sys
 from pathlib import Path
 doc = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
@@ -373,6 +373,48 @@ PY
   pass "bin/fm-refresh-test-hints.sh updates weight_ms in tests/manifest.json from matching lane samples and fails closed on malformed manifests"
 }
 
+test_refresh_test_hints_follows_scheduler_lanes_and_lane_aliases() {
+  local tmp repo art out
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-refresh-hints-lanes.XXXXXX")
+  # shellcheck disable=SC2064
+  trap "rm -rf '$tmp'" RETURN
+  repo="$tmp/repo"
+  make_refresh_fixture "$repo"
+  python3 - "$repo/tests/manifest.json" <<'PY' || fail "fixture manifest edit failed"
+import json, sys
+path = sys.argv[1]
+doc = json.load(open(path, encoding="utf-8"))
+del doc["families"]["pure-contract-unit"]["default_lane"]
+doc["families"]["real-herdr-gated"] = {"concurrent_safe": False, "jobs_max": 1, "phase": 100, "expected_gate_skip": "none"}
+base = doc["tests"]["tests/fm-brief.test.sh"]
+doc["tests"]["tests/fm-fam.test.sh"] = dict(base, family="pure-contract-unit")
+doc["tests"]["tests/fm-herdr.test.sh"] = dict(base, family="real-herdr-gated")
+json.dump(doc, open(path, "w", encoding="utf-8"))
+PY
+  art="$tmp/artifacts"
+  mkdir -p "$art"
+  cat >"$art/family.json" <<'EOF'
+{"selection": "lane=portable_family_parallel_1of1;jobs=3", "scripts": [
+  {"path": "tests/fm-fam.test.sh", "duration_ms": 3333, "exit": 0, "gate_skip": false},
+  {"path": "tests/fm-brief.test.sh", "duration_ms": 55555, "exit": 0, "gate_skip": false}]}
+EOF
+  cat >"$art/herdr.json" <<'EOF'
+{"selection": "lane=real-herdr-2of3", "scripts": [
+  {"path": "tests/fm-herdr.test.sh", "duration_ms": 4444, "exit": 0, "gate_skip": false}]}
+EOF
+  cat >"$art/serial.json" <<'EOF'
+{"selection": "lane=portable_serial", "scripts": [
+  {"path": "tests/fm-brief.test.sh", "duration_ms": 1234, "exit": 0, "gate_skip": false},
+  {"path": "tests/fm-fam.test.sh", "duration_ms": 66666, "exit": 0, "gate_skip": false}]}
+EOF
+  out=$(bash "$repo/bin/fm-refresh-test-hints.sh" --input-dir "$art" 2>&1) \
+    || fail "refresh from alias-spelled lane reports failed: $out"
+  assert_equals "3333 4444 1234" \
+    "$(python3 -c 'import json,sys; t=json.load(open(sys.argv[1]))["tests"]; print(*(t["tests/fm-%s.test.sh" % n]["weight_ms"] for n in ("fam", "herdr", "brief")))' "$repo/tests/manifest.json")" \
+    "weights must follow the scheduler's lane for each test under every accepted lane spelling"
+  pass "bin/fm-refresh-test-hints.sh matches samples to the scheduler's lane and accepts the runner's lane aliases"
+}
+
 test_refresh_test_hints_from_github() {
   local tmp repo stub out rc
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-refresh-hints-gh.XXXXXX")
@@ -384,7 +426,9 @@ test_refresh_test_hints_from_github() {
   mkdir -p "$stub"
   cat >"$stub/gh" <<'EOF'
 #!/usr/bin/env bash
+printf '%s|%s\n' "$(pwd -P)" "$*" >>"$GH_STUB_LOG"
 case "$1 $2" in
+  "repo view") printf 'stub-owner/stub-repo\n' ;;
   "run list") printf '%s\n' 101 102 ;;
   "run download")
     rid=$3 dir="" gate=false
@@ -406,9 +450,16 @@ esac
 EOF
   chmod +x "$stub/gh"
 
-  out=$(PATH="$stub:$PATH" bash "$repo/bin/fm-refresh-test-hints.sh" --from-github 2>&1) \
+  export GH_STUB_LOG="$tmp/gh.log"
+  mkdir -p "$tmp/elsewhere"
+  out=$(cd "$tmp/elsewhere" && PATH="$stub:$PATH" bash "$repo/bin/fm-refresh-test-hints.sh" --from-github 2>&1) \
     || fail "--from-github without --repo failed: $out"
-  assert_contains "$out" "branch=main runs=101 102" "--from-github must report the aggregated run IDs"
+  assert_contains "$out" "source repo=stub-owner/stub-repo branch=main runs=101 102" \
+    "--from-github must report the resolved repository and the aggregated run IDs"
+  assert_equals "$(cd "$repo" && pwd -P)" "$(sed -n 's/|repo view .*//p' "$GH_STUB_LOG")" \
+    "the default repository must be resolved from the refreshed checkout, not the caller's directory"
+  assert_equals "3" "$(grep -cE '\|run (list|download 10[12]) --repo stub-owner/stub-repo ' "$GH_STUB_LOG")" \
+    "run listing and every download must name the resolved repository"
   assert_contains "$out" "used=2" "--from-github must aggregate every selected run"
   assert_equals "1020" \
     "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["tests"]["tests/fm-brief.test.sh"]["weight_ms"])' "$repo/tests/manifest.json")" \
@@ -458,5 +509,6 @@ test_parallel_hint_contracts_fail_closed
 test_manifest_validation_fails_closed
 test_manifest_paths_and_changed_selection
 test_refresh_test_hints_script
+test_refresh_test_hints_follows_scheduler_lanes_and_lane_aliases
 test_refresh_test_hints_from_github
 test_family_index_is_injective

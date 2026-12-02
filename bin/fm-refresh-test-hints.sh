@@ -12,8 +12,9 @@
 #     Parallel-lane samples count only when recorded at the modeled jobs=3; other lanes only when serial.
 #   - Retains only successful (exit == 0), non-gate-skipped records with positive integer duration_ms, taking the
 #     slowest (max) sample per (lane, script) across all input artifacts.
-#   - --from-github reads green push CI runs on main, fails when any selected run's download fails or yields no
-#     usable record, and prints the repository, branch, and run IDs it aggregated.
+#   - --from-github reads green push CI runs on main of --repo (default: the GitHub repository of this checkout),
+#     fails when any selected run's download fails or yields no usable record, and prints the repository, branch,
+#     and run IDs it aggregated.
 #   - Updates weight_ms in tests/manifest.json for each registered test whose sample matches the lane
 #     tests/manifest.json schedules that test into; preserves all other manifest fields and ignores unregistered scripts.
 #   - Writes tests/manifest.json atomically, prints "fm-refresh-test-hints: candidate_written=true", then
@@ -24,7 +25,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 usage() {
-  sed -n '2,20p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  sed -n '2,21p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
 }
 
 die() {
@@ -91,11 +92,12 @@ trap cleanup EXIT
 if [ "$FROM_GITHUB" -eq 1 ]; then
   command -v gh >/dev/null 2>&1 || die "--from-github requires gh CLI"
   TMP_DL=$(mktemp -d "${TMPDIR:-/tmp}/fm-refresh-hints.XXXXXX")
-  repo_args=()
-  if [ -n "$GH_REPO" ]; then
-    repo_args=(--repo "$GH_REPO")
+  if [ -z "$GH_REPO" ]; then
+    GH_REPO=$(cd "$ROOT" && gh repo view --json nameWithOwner --jq .nameWithOwner) \
+      || die "cannot resolve the GitHub repository of $ROOT; pass --repo <owner/repo>"
+    [ -n "$GH_REPO" ] || die "cannot resolve the GitHub repository of $ROOT; pass --repo <owner/repo>"
   fi
-  run_ids=$(gh run list ${repo_args[@]+"${repo_args[@]}"} \
+  run_ids=$(gh run list --repo "$GH_REPO" \
     --workflow ci.yml \
     --branch main \
     --event push \
@@ -107,12 +109,12 @@ if [ "$FROM_GITHUB" -eq 1 ]; then
   while IFS= read -r rid; do
     [ -n "$rid" ] || continue
     mkdir -p "$TMP_DL/$rid"
-    gh run download "$rid" ${repo_args[@]+"${repo_args[@]}"} \
+    gh run download "$rid" --repo "$GH_REPO" \
       --pattern 'fm-test-timing-*' \
       --dir "$TMP_DL/$rid" >/dev/null \
       || die "failed to download timing artifacts for run $rid"
   done <<<"$run_ids"
-  echo "fm-refresh-test-hints: source repo=${GH_REPO:-<gh default>} branch=main runs=$(printf '%s' "$run_ids" | tr '\n' ' ')"
+  echo "fm-refresh-test-hints: source repo=$GH_REPO branch=main runs=$(printf '%s' "$run_ids" | tr '\n' ' ')"
   INPUT_DIR="$TMP_DL"
 fi
 
@@ -132,7 +134,7 @@ manifest_file = Path(sys.argv[3])
 require_each_run = sys.argv[4] == "1"
 
 LANE_SELECTION = re.compile(
-    r"lane=(portable-parallel|portable-family-parallel|portable-serial|real-herdr-gated)(?:-[0-9]+(?:of[0-9]+)?)?"
+    r"lane=(portable-parallel|portable-family-parallel|portable-serial|real-herdr-gated|real-herdr)(?:-[0-9]+(?:of[0-9]+)?)?"
 )
 LANE_JOBS = {
     "portable-parallel": "3",
@@ -140,18 +142,13 @@ LANE_JOBS = {
     "portable-serial": "1",
     "real-herdr": "1",
 }
-DEFAULT_LANE_TO_HINT = {
-    "portable_family_parallel": "portable-family-parallel",
-    "real_herdr": "real-herdr",
-    "portable_serial": "portable-serial",
-}
 
 
 def lane_from_selection(selection):
     if not isinstance(selection, str):
         return None
     segments = selection.split(";")
-    match = LANE_SELECTION.fullmatch(segments[0])
+    match = LANE_SELECTION.fullmatch(segments[0].replace("_", "-"))
     if match is None:
         return None
     lane = "real-herdr" if match.group(1) == "real-herdr-gated" else match.group(1)
@@ -181,17 +178,20 @@ families = manifest["families"]
 tests_cfg = manifest["tests"]
 
 
+concurrent_safe_families = {
+    name for name, spec in families.items() if isinstance(spec, dict) and bool(spec.get("concurrent_safe"))
+}
+
+
 def expected_lane_for_entry(key, entry):
     if not isinstance(entry, dict):
         raise SystemExit(f"fm-refresh-test-hints: malformed test entry in {manifest_file}: {key!r}")
-    if entry.get("proven_isolated") is True and entry.get("portable_parallel_sublane") in (1, 2):
-        return "portable-parallel"
-    fam_name = entry.get("family")
-    if isinstance(fam_name, str) and fam_name in families and isinstance(families[fam_name], dict):
-        default_lane = families[fam_name].get("default_lane")
-        if default_lane in DEFAULT_LANE_TO_HINT:
-            return DEFAULT_LANE_TO_HINT[default_lane]
-    return "portable-serial"
+    family = str(entry.get("family") or "unclassified")
+    if family == "real-herdr-gated":
+        return "real-herdr"
+    if bool(entry.get("proven_isolated")):
+        return "portable-parallel" if entry.get("portable_parallel_sublane") in (1, 2) else None
+    return "portable-family-parallel" if family in concurrent_safe_families else "portable-serial"
 
 
 expected_lanes = {}

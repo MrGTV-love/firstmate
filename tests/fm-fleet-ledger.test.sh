@@ -542,7 +542,46 @@ EOF
   assert_equals "{\"v\":1,\"event\":\"task.merged\",\"task\":\"custom-land\",\"via\":\"local\",\"project\":\"$PROJ_DIR\",\"branch\":\"feat/custom-ship\",\"commit\":\"$landed\"}" \
     "$(tail -n 1 "$HOME_DIR/state/fleet-ledger.jsonl" | jq -c 'del(.ts)')" \
     "fm-merge-local custom branch ledger row must attribute this task's own commit"
-  pass "merged local records additive v:1 project/branch/commit, coerces invalid commits to null, and captures exact branch tip in fm-merge-local.sh"
+
+  # A competing landing that already contains this task's commit by the time git
+  # merges makes the merge a no-op: nothing landed here, so no commit is attributed.
+  local competing real_git out
+  git -C "$WT_DIR" checkout -qb feat/noop-ship main
+  printf 'noop\n' > "$WT_DIR/noop.txt"
+  git -C "$WT_DIR" add noop.txt
+  git -C "$WT_DIR" -c user.name='Firstmate Tests' -c user.email='tests@example.invalid' commit -qm 'noop ship'
+  landed=$(git -C "$WT_DIR" rev-parse --verify refs/heads/feat/noop-ship)
+  competing=$(git -C "$WT_DIR" -c user.name='Firstmate Tests' -c user.email='tests@example.invalid' \
+    commit-tree "$landed^{tree}" -p "$landed" -m 'competing descendant')
+  real_git=$(command -v git)
+  cat > "$FAKEBIN/git" <<SH
+#!/usr/bin/env bash
+case " \$* " in
+  *" merge --ff-only $landed "*)
+    "$real_git" -C "$PROJ_DIR" merge -q --ff-only "$competing" || exit 1
+    ;;
+esac
+exec "$real_git" "\$@"
+SH
+  chmod +x "$FAKEBIN/git"
+  cat > "$HOME_DIR/state/noop-land.meta" <<EOF
+kind=ship
+project=$PROJ_DIR
+worktree=$WT_DIR
+branch=feat/noop-ship
+mode=local-only
+yolo=off
+EOF
+  out=$(in_home "$ROOT/bin/fm-merge-local.sh" noop-land 2>&1) || fail "no-op local merge failed: $out"
+  rm -f "$FAKEBIN/git"
+  assert_equals "$competing" "$(git -C "$PROJ_DIR" rev-parse --verify refs/heads/main)" \
+    "competing landing must own the default branch tip"
+  assert_not_contains "$out" "merged feat/noop-ship into local main" "a no-op merge must not claim a landing"
+  assert_contains "$out" "already contains feat/noop-ship" "a no-op merge must say nothing moved"
+  assert_equals "{\"v\":1,\"event\":\"task.merged\",\"task\":\"noop-land\",\"via\":\"local\",\"project\":\"$PROJ_DIR\",\"branch\":\"feat/noop-ship\",\"commit\":null}" \
+    "$(tail -n 1 "$HOME_DIR/state/fleet-ledger.jsonl" | jq -c 'del(.ts)')" \
+    "a concurrent no-op merge must not attribute a landed commit"
+  pass "merged local records additive v:1 project/branch/commit, coerces invalid commits to null, and attributes only a commit fm-merge-local.sh itself landed"
 }
 
 test_flag_on_records_the_task_lifecycle

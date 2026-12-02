@@ -704,7 +704,8 @@ seed_rollback() {
   if [ -n "${SEED_BACKUP_DIR:-}" ]; then
     restore_seed_file "$SEED_PARENT_REG_EXISTED" "$SEED_BACKUP_DIR/parent-secondmates.md" "$REG"
     if [ "${SEED_REG_MODIFIED:-0}" = 1 ]; then
-      secondmate_registry_sync_manifest "$REG" "$STATE" >/dev/null 2>&1 || true
+      secondmate_registry_sync_manifest "$REG" "$STATE" \
+        || printf 'error: homes manifest was not restored after rollback (rerun bin/fm-bootstrap.sh): %s\n' "$SECONDMATE_REGISTRY_ERROR" >&2
     fi
     rm -rf -- "$SEED_BACKUP_DIR" 2>/dev/null || true
   fi

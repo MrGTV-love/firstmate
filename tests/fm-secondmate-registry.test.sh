@@ -34,28 +34,30 @@ test_absent_registry_emits_empty_manifest_with_0600() {
 
 test_mixed_entries_omit_prose_and_count_unparsed_lines() {
   local case_dir="$TMP_ROOT/mixed" reg manifest raw
-  mkdir -p "$case_dir/data" "$case_dir/state"
+  mkdir -p "$case_dir/data" "$case_dir/state" "$case_dir/no-jq"
+  printf '#!/usr/bin/env bash\nexit 127\n' > "$case_dir/no-jq/jq"
+  chmod +x "$case_dir/no-jq/jq"
   reg="$case_dir/data/secondmates.md"
   cat > "$reg" <<'EOF'
 # Secondmates
 
 Intro prose line that is not a bullet.
-- sm-alpha - Handles alpha (with parens; and semicolons) work (home: /abs/path/to/alpha; scope: alpha scope (nested; notes); projects: app-a, app-b; added 2026-10-29)
+- sm-alpha - Handles alpha (with parens; and semicolons) work (home: /abs/päth/to/alpha; scope: alpha scope (nested; notes); projects: app-a, app-b; added 2026-10-29)
 - broken-bullet-without-structured-suffix
 - sm-remote - Remote box summary (host: box.tailnet; root: /srv/fm; home: /srv/homes/remote; scope: remote; work; projects: app-r; added 2026-11-01)
 - another-malformed - missing suffix fields
 EOF
-  secondmate_registry_sync_manifest "$reg" "$case_dir/state" \
-    || fail "mixed registry sync failed: $SECONDMATE_REGISTRY_ERROR"
+  PATH="$case_dir/no-jq:$PATH" secondmate_registry_sync_manifest "$reg" "$case_dir/state" \
+    || fail "mixed registry sync without a working jq failed: $SECONDMATE_REGISTRY_ERROR"
   manifest="$case_dir/state/homes-manifest.json"
   raw=$(cat "$manifest")
   assert_equals \
-    '{"schema":"fm-homes-manifest.v1","entries":[{"id":"sm-alpha","home":"/abs/path/to/alpha","remote":false,"host":null},{"id":"sm-remote","home":"/srv/homes/remote","remote":true,"host":"box.tailnet"}],"unparsed_lines":2}' \
+    '{"schema":"fm-homes-manifest.v1","entries":[{"id":"sm-alpha","home":"/abs/päth/to/alpha","remote":false,"host":null},{"id":"sm-remote","home":"/srv/homes/remote","remote":true,"host":"box.tailnet"}],"unparsed_lines":2}' \
     "$raw" "mixed manifest JSON"
   assert_not_contains "$raw" "Handles alpha" "prose summary leaked into manifest"
   assert_not_contains "$raw" "alpha scope" "prose scope leaked into manifest"
   assert_not_contains "$raw" "app-a" "projects field leaked into manifest"
-  pass "mixed local/remote entries use secondmate_registry_parse_line, omit prose, and count unparsed bullets"
+  pass "mixed local/remote entries encode without jq, keep non-ASCII paths verbatim, omit prose, and count unparsed bullets"
 }
 
 test_idempotent_sync_preserves_mtime_and_refuses_symlinks() {
@@ -91,6 +93,12 @@ test_idempotent_sync_preserves_mtime_and_refuses_symlinks() {
   rc=0
   secondmate_registry_sync_manifest "$reg" "$case_dir/state-link//" || rc=$?
   [ "$rc" -ne 0 ] || fail "symlinked state_dir with trailing slashes must be refused"
+  local spelling
+  for spelling in "state-link/." "state-link/./" "state-link//.//"; do
+    rc=0
+    secondmate_registry_sync_manifest "$reg" "$case_dir/$spelling" || rc=$?
+    [ "$rc" -ne 0 ] || fail "symlinked state_dir spelled $spelling must be refused"
+  done
   assert_absent "$case_dir/outside/homes-manifest.json" "symlinked state_dir must not write outside"
 
   # Refuse symlinked target file.
@@ -195,6 +203,22 @@ EOF
   chmod 700 "$main_home/data"
   [ "$rc" -ne 0 ] || fail "teardown must fail when secondmates.md cannot be rewritten: $out"
   assert_present "$main_home/state/sm-local.meta" "failed registry update must retain sm-local.meta for retry"
+
+  # An unpublishable manifest must fail teardown with the registry route and task record kept for retry.
+  mv "$main_home/state/homes-manifest.json" "$case_dir/saved-manifest.json"
+  mkdir -p "$main_home/state/homes-manifest.json"
+  rc=0
+  out=$(PATH="$fakebin:$PATH" FM_HOME="$main_home" HOME="$case_dir/user-home" \
+    FM_STATE_OVERRIDE="$main_home/state" FM_DATA_OVERRIDE="$main_home/data" \
+    FM_CONFIG_OVERRIDE="$main_home/config" FM_PROJECTS_OVERRIDE="$main_home/projects" \
+    "$ROOT/bin/fm-teardown.sh" sm-local 2>&1) || rc=$?
+  rmdir "$main_home/state/homes-manifest.json"
+  mv "$case_dir/saved-manifest.json" "$main_home/state/homes-manifest.json"
+  [ "$rc" -ne 0 ] || fail "teardown must fail when homes-manifest.json cannot be published: $out"
+  assert_contains "$out" "homes manifest sync failed" "manifest publication failure must be reported"
+  assert_present "$main_home/state/sm-local.meta" "failed manifest publication must retain sm-local.meta for retry"
+  assert_contains "$(cat "$main_home/data/secondmates.md")" "- sm-local " \
+    "failed manifest publication must keep the registry route for retry"
 
   out=$(PATH="$fakebin:$PATH" FM_HOME="$main_home" HOME="$case_dir/user-home" \
     FM_STATE_OVERRIDE="$main_home/state" FM_DATA_OVERRIDE="$main_home/data" \
