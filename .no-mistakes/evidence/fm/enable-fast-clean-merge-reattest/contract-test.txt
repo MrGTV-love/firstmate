@@ -1,0 +1,4 @@
+ok - no-mistakes does not configure commands.test
+ok - no-mistakes integrates newer main by merge
+ok - no-mistakes enables ci.fast_clean_merge_reattest
+ok - no-mistakes test.instructions enforces targeted foreground checks and lab boundaries

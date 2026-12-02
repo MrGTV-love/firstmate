@@ -1,0 +1,11 @@
+no-mistakes version 32420f91 (32420f91) 2026-12-02T17:15:57Z
+FastCleanMergeReattest
+FastCleanMergeReattest yaml:"fast_clean_merge_reattest"
+FastCleanMergeReattestActive
+github.com/kunchenguid/no-mistakes/internal/config.(*CI).FastCleanMergeReattestActive
+github.com/kunchenguid/no-mistakes/internal/config.CI.FastCleanMergeReattestActive
+github.com/kunchenguid/no-mistakes/internal/pipeline/steps.ciFastCleanMergeReattest
+--- parsed config:
+{"ci":{"fast_clean_merge_reattest":true}}
+yaml:"ci"
+yaml:"ci_timeout"

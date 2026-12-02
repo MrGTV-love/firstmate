@@ -1,0 +1,1 @@
+1750: ## Gate defaults (.no-mistakes.yaml)

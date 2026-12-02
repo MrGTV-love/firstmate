@@ -1,0 +1,15 @@
+== mutation: false
+ok - no-mistakes does not configure commands.test
+ok - no-mistakes integrates newer main by merge
+not ok - ci.fast_clean_merge_reattest must be true so clean base merges can fast re-attest; got: ''
+exit=1
+== mutation: "true"
+ok - no-mistakes does not configure commands.test
+ok - no-mistakes integrates newer main by merge
+not ok - ci.fast_clean_merge_reattest must be true so clean base merges can fast re-attest; got: ''
+exit=1
+== mutation: REMOVED
+ok - no-mistakes does not configure commands.test
+ok - no-mistakes integrates newer main by merge
+not ok - ci.fast_clean_merge_reattest must be true so clean base merges can fast re-attest; got: ''
+exit=1
