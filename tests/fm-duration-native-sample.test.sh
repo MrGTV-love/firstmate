@@ -78,20 +78,19 @@ max_silent() {
 }
 
 # progress_check <mode> <pid> <tries>: the watcher's sample site. Each try is one real
-# `progress-check` start with a 2 s bound, a second apart; stops at the first 124.
-# Sets RC (the last verdict) and PS_CALLS (over all tries).
+# `progress-check` start with a 2 s bound, a second apart; stops at the first verdict
+# that is not 0. Sets RC (that verdict, or 0 when every try returned 0) and PS_CALLS (over all tries).
 progress_check() {
   local mode=$1 pid=$2 tries=$3 n=0
   : > "$CALLS"
   rm -f "$TMP_ROOT/progress.record"
   RC=0
-  while [ "$n" -lt "$tries" ] && [ "$RC" != 124 ]; do
-    RC=0
+  while [ "$n" -lt "$tries" ] && [ "$RC" = 0 ]; do
     FM_TEST_NATIVE=$mode FM_TEST_PS_CALLS=$CALLS FM_DURATION_FILE=off FM_HOME="$TMP_ROOT/home" \
       python3 -B "$WRAP" "$RUNNER" progress-check "$TMP_ROOT/progress.record" "$pid" 2 \
       > "$TMP_ROOT/out" 2> "$TMP_ROOT/err" || RC=$?
     n=$((n + 1))
-    [ "$RC" = 124 ] || sleep 1
+    [ "$RC" != 0 ] || sleep 1
   done
   PS_CALLS=$(wc -l < "$CALLS" | tr -d ' ')
 }
@@ -174,10 +173,12 @@ keep_going '' 3 python3 -c "$ZOMBIE"
 check 'a zombie member sends the sample to ps' [ "$PS_CALLS" -ge 1 ]
 check 'the tree with a zombie member still stops at its limit' [ "$RC" = 124 ]
 
+# Scope: each fallback cause is proven at keep-going above; this entry point reaches the same tree_cpu choice, so it is proven with the reader and with ps (reader off, an unreadable member).
 max_silent '' 3 /bin/sleep 30
 check 'a silent tree under run --max-silent-seconds stops at its limit' [ "$RC" = 124 ]
 check 'the sampler thread sampled it without a ps start' [ "$PS_CALLS" = 0 ]
 max_silent off 3 /bin/sleep 30
+check 'control: with the reader off the silent tree still stops at its limit' [ "$RC" = 124 ]
 check 'control: with the reader off the sampler thread starts ps' [ "$PS_CALLS" -ge 1 ]
 
 # --max-silent-seconds bounds silence of the command's output, so a tree that burns CPU without
@@ -187,6 +188,7 @@ check 'an unreadable member sends the sampler thread to ps' [ "$PS_CALLS" -ge 1 
 check 'the silent tree with an unreadable member still stops at its limit' [ "$RC" = 124 ]
 
 # The watcher's site: every progress-check start takes its sample from the same reader.
+# Scope: each fallback cause is proven at keep-going above; this entry point reaches the same tree_cpu choice, so it is proven with the reader and with ps (reader off, an unreadable member).
 /bin/sleep 60 &
 IDLE=$!
 progress_check '' "$IDLE" 12
