@@ -1,0 +1,21 @@
+## 1. real CLI, no wrapper: keep-going 3 -- /bin/sleep 30
+no_progress: "operational-read made no output or CPU progress for 3s; stopping"
+rc=124 wall=4s
+## 2. real CLI, no wrapper: busy 7s under keep-going 3
+rc=0 wall=7s
+## 3. FM_PROC_ROOT_OVERRIDE set (empty dir): idle keep-going 3
+no_progress: "operational-read made no output or CPU progress for 3s; stopping"
+rc=124 wall=4s ps_calls=5
+## 3b. same, no override (contrast)
+no_progress: "operational-read made no output or CPU progress for 3s; stopping"
+rc=124 wall=4s ps_calls=0
+## 4. function-level: native_tree_rows(dead pid), and live pid
+dead pid -> None
+own pid -> rows: 1
+## 5. cost of one sample: in-process vs ps (100 samples each, own tree)
+in-process: 0.65 ms CPU per sample
+ps:         43.30 ms CPU per sample
+## worktree after
+## 6. root absent at the entry point: progress-check on a dead pid (3995), 3 tries each
+reader=on rcs= 0 0 0 ps_calls=3 stderr=
+reader=off rcs= 0 0 0 ps_calls=3 stderr=

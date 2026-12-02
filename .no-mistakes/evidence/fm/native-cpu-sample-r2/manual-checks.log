@@ -1,0 +1,16 @@
+== before/after: keep-going 3 -- /bin/sleep 30 (idle tree); the wrapper counts ps_table calls
+base 0e177dda1    : rc=124 ps_table_calls=5 elapsed_s=5.6
+head a42fd8261    : rc=124 ps_table_calls=0 elapsed_s=3.92
+base 0e177dda1 (2): rc=124 ps_table_calls=5 elapsed_s=4.39
+head a42fd8261 (2): rc=124 ps_table_calls=0 elapsed_s=3.97
+== FM_PROC_ROOT_OVERRIDE set (an empty directory): the reader must not be used
+probe with override: none unloaded
+probe without override (control): rows loaded
+head + override   : rc=124 ps_table_calls=5 elapsed_s=4.24
+== unwrapped CLI at head, no wrapper
+no_progress: "operational-read made no output or CPU progress for 3s; stopping"
+idle unwrapped: rc=124 elapsed_s=3.92
+busy unwrapped: rc=0 elapsed_s=7.16
+== cost of one sample at head
+in-process reader: 1.15 ms CPU for each sample
+ps sample: 40.70 ms CPU for each sample

@@ -1,0 +1,26 @@
+== Linux container (python:3.13-slim), worktree mounted read-only at head a42fd8261
+Unable to find image 'python:3.13-slim' locally
+3.13-slim: Pulling from library/python
+5a68082d8c2a: Pulling fs layer
+48fb00926fe4: Pulling fs layer
+374d74f3f708: Pulling fs layer
+cda0d73a3447: Pulling fs layer
+374d74f3f708: Download complete
+5a68082d8c2a: Download complete
+48fb00926fe4: Download complete
+cda0d73a3447: Download complete
+abe488e1c512: Download complete
+23922c4ff3cc: Download complete
+48fb00926fe4: Pull complete
+374d74f3f708: Pull complete
+5a68082d8c2a: Pull complete
+cda0d73a3447: Pull complete
+Digest: sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
+Status: Downloaded newer image for python:3.13-slim
+Linux aarch64
+/proc/self/stat
+ok - the in-process reader is not used here (none unloaded)
+exit=0
+no_progress: "operational-read made no output or CPU progress for 3s; stopping"
+idle keep-going rc=124
+busy keep-going rc=0

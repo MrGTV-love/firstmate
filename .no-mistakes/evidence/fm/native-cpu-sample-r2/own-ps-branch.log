@@ -1,0 +1,3 @@
+== tests/fm-duration-native-sample.test.sh with a caller's own ps first on PATH (the not-used branch)
+ok - the in-process reader is not used here (none unloaded)
+exit=0

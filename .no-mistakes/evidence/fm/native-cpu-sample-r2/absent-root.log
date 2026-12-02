@@ -1,0 +1,5 @@
+absent root pid: 10122
+base 0e177dda1 progress-check: rc=0 ps_table_calls=1 stdout=[] stderr=[]
+head a42fd8261 progress-check: rc=0 ps_table_calls=1 stdout=[] stderr=[]
+direct native_tree_rows(absent pid): None
+direct native_tree_rows(own pid) is None (control): False
