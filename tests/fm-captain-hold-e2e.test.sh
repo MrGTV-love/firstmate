@@ -49,6 +49,7 @@ cat > "$TMP/fakebin/no-mistakes" <<'SH'
 exit 0
 SH
 chmod +x "$TMP/fakebin/treehouse" "$TMP/fakebin/no-mistakes"
+fm_fake_docker "$TMP/fakebin"
 export PATH="$TMP/fakebin:$PATH"
 
 # 1. Real tasks-axi hold with long multiline/parenthesized reason -> mode 0600 ledger + <=160 char sanitized projection
@@ -362,6 +363,22 @@ if [ "$(id -u)" -ne 0 ]; then
   assert_contains "$(cat "$TMP/unreadable-show.err")" "hold ledger" "fm-tasks-axi.sh show must report the unreadable ledger diagnostic"
 fi
 
+set +e
+FM_HOME="$corrupt_home" FM_DATA_OVERRIDE="$corrupt_home/data" FM_STATE_OVERRIDE="$corrupt_home/state" \
+  FM_CONFIG_OVERRIDE="$corrupt_home/config" "$ROOT/bin/fm-fleet-snapshot.sh" --contribution-input \
+  >"$TMP/corrupt-snapshot.out" 2>"$TMP/corrupt-snapshot.err"
+corrupt_snapshot_rc=$?
+set -e
+[ "$corrupt_snapshot_rc" -ne 0 ] || fail "fleet snapshot must fail when hold-ledger.json exists but cannot be validated"
+assert_contains "$(cat "$TMP/corrupt-snapshot.err")" "hold ledger" "fleet snapshot must report the invalid hold ledger"
+
+# A typed reason is shown in full whether or not another row in the listing carries a legacy reason
+"$ROOT/bin/fm-captain-hold.sh" hold typed-only --title "Typed only" --reason "$long_reason" \
+  --boundary spend --if-no "Wait" >/dev/null
+typed_only=$("$ROOT/bin/fm-tasks-axi.sh" show typed-only)
+assert_not_contains "$typed_only" "fm-hold-v1:" "the typed-only read must not depend on a legacy row"
+assert_contains "$typed_only" "Second line with (parens)." "fm-tasks-axi.sh show must display the full typed reason without a legacy row in the output"
+
 # 6. Darwin Seatbelt confinement denies worker writes to hold-ledger.json and state/<origin>.meta
 if [ "$(uname)" = Darwin ] && command -v /usr/bin/sandbox-exec >/dev/null 2>&1; then
   wt="$HOME_DIR/wt-ship"
@@ -454,7 +471,7 @@ case "${1:-}" in
   --version) echo "tasks-axi 0.2.6"; exit 0 ;;
   update|mv) echo "usage: --archive-body [<id>...]"; exit 0 ;;
   show)
-    printf 'task:\n  id: fm-bare\n  title: Bare alias task\n  state: queued\n  kind: ship\n  held: no\n  blocked: no\n'
+    printf 'task:\n  id: fm-bare\n  title: Bare alias task\n  state: queued\n  kind: ship\n  held: no\n  hold_kind: "-"\n  blocked: no\n'
     exit 0
     ;;
   start)

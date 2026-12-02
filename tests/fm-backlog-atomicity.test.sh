@@ -136,7 +136,7 @@ case "\${1:-}" in
   update) printf '%s\n' '--archive-body' ;;
   mv) printf '%s\n' '[<id>...]' ;;
   show)
-    printf 'task:\n  state: queued\n  held: no\n  blocked: no\n'
+    printf 'task:\n  id: %s\n  state: queued\n  held: no\n  hold_kind: "-"\n  blocked: no\n' "\${2:-}"
     ;;
   start)
     printf '%s\n' "\$*" > "$case_dir/env-backend-start"
@@ -205,7 +205,7 @@ case "\${1:-}" in
     fi
     printf '%s\n' 'task:'
     printf '  id: %s\n' "$id"
-    printf '%s\n' '  state: in_flight' '  held: no' '  blocked: no'
+    printf '%s\n' '  state: in_flight' '  held: no' '  hold_kind: "-"' '  blocked: no'
     ;;
   *)
     exit 1
@@ -871,7 +871,7 @@ case "\${1:-}" in
     esac
     printf '%s\n' 'task:'
     printf '  id: %s\n' "$id"
-    printf '%s\n' '  state: in_flight' '  held: no' '  blocked: no'
+    printf '%s\n' '  state: in_flight' '  held: no' '  hold_kind: "-"' '  blocked: no'
     ;;
   done)
     [ "\${2:-}" = "$id" ] || exit 1

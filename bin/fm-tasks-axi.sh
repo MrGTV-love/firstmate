@@ -377,9 +377,11 @@ case "${1:-}" in
   show|view|list)
     status=0
     listing=$(tasks-axi ${ARGS[@]+"${ARGS[@]}"}) || status=$?
-    case "$listing" in
-      '') ;;
-      *fm-hold-v1:*)
+    typed_reasons=0
+    if [ -e "$DATA/hold-ledger.json" ] || [ -L "$DATA/hold-ledger.json" ]; then typed_reasons=1; fi
+    case "$typed_reasons:$listing" in
+      ?:) ;;
+      1:*|*fm-hold-v1:*)
         decode_status=0
         shown=$(printf '%s\n' "$listing" | FM_HOME="$FM_HOME" FM_DATA_OVERRIDE="$DATA" python3 -I "$SCRIPT_DIR/fm_hold_ledger.py" legacy-reasons) || decode_status=$?
         if [ "$decode_status" -ne 0 ]; then

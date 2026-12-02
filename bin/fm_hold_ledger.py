@@ -548,7 +548,6 @@ class LedgerQuery:
         "open",
         "open_bound",
         "frozen",
-        "teardown_gate",
         "bundle_call",
         "diverged",
         "reconcile_list",
@@ -559,7 +558,6 @@ class LedgerQuery:
     card_key: str | None = None
     identity: bool = False
     distinguish_absent: bool = False
-    kind: str | None = None
     bundle_path: str | None = None
     tips: tuple[str, ...] = ()
     now_epoch: int | None = None
@@ -888,6 +886,13 @@ def _decode_toon_scalar(token: str) -> str:
     return "" if s == "-" else s
 
 
+def _lf_lines(text: str) -> list[str]:
+    lines = text.split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+    return lines
+
+
 def _decode_toon_list(token: str) -> tuple[str, ...]:
     val = _decode_toon_scalar(token)
     if not val or val == "none":
@@ -942,7 +947,7 @@ def _preserved_user_body(raw_body: str, prev_entry: HoldEntry | None = None) -> 
     """Keep user-authored body lines while removing only an identifiable generated ledger block."""
     if not raw_body.strip():
         return ""
-    lines = raw_body.splitlines()
+    lines = _lf_lines(raw_body)
     # 1. Exact marker-delimited generated block written by HoldLedger.
     for b_idx, ln in enumerate(lines):
         if ln.strip() == _LEDGER_BODY_BEGIN:
@@ -1579,9 +1584,6 @@ class TasksAxiBacklogAdapter:
 
     @classmethod
     def _resolve_backend(cls, root: Path) -> str:
-        override = os.environ.get("FM_BACKLOG_BACKEND_OVERRIDE", "").strip()
-        if override:
-            return override
         if "TASKS_AXI_BACKEND" in os.environ:
             env_backend = os.environ["TASKS_AXI_BACKEND"].strip()
             return env_backend or "markdown"
@@ -1732,7 +1734,7 @@ class TasksAxiBacklogAdapter:
         combined = out + "\n" + err
         if proc.returncode == 0:
             return out
-        if "code: NOT_FOUND" in combined:
+        if "code: NOT_FOUND" in _lf_lines(combined):
             return None
         msg = (err.splitlines() or out.splitlines() or [f"tasks-axi show {task_id} failed"])[0]
         raise BacklogUnavailableError(msg)
@@ -1740,7 +1742,7 @@ class TasksAxiBacklogAdapter:
     @staticmethod
     def _parse_show_fields(show_text: str) -> dict[str, str]:
         fields: dict[str, str] = {}
-        for line in show_text.splitlines():
+        for line in _lf_lines(show_text):
             m = re.match(r"^  ([A-Za-z0-9_]+): (.*)$", line)
             if m:
                 fields[m.group(1)] = _decode_toon_scalar(m.group(2))
@@ -1751,16 +1753,21 @@ class TasksAxiBacklogAdapter:
         links = _decode_toon_list(f.get("links", ""))
         pr_url = next((l for l in links if "/pull/" in l or "/+/c/" in l or "gerrit" in l), None)
         report = next((l for l in links if l.endswith(".md") or "/report" in l), None)
-        state = f.get("state", "queued") or "queued"
-        if state not in ("queued", "in_flight", "done"):
-            state = "queued"
+        state = f.get("state", "")
+        if (
+            not f.get("id")
+            or state not in ("queued", "in_flight", "done")
+            or f.get("held") not in ("yes", "no")
+            or "hold_kind" not in f
+        ):
+            raise BacklogUnavailableError("incomplete tasks-axi show response")
         return BacklogRow(
-            id=f.get("id", ""),
+            id=f["id"],
             title=f.get("title", ""),
             state=state,  # type: ignore[arg-type]
             kind=f.get("kind") or None,
             repo=f.get("repo") or None,
-            held=(f.get("held", "") in ("yes", "true", "1")),
+            held=(f["held"] == "yes"),
             hold_kind=f.get("hold_kind") or None,
             hold_until=f.get("hold_until") or None,
             blocked_by=_decode_toon_list(f.get("blocked_by", "")),
@@ -1786,7 +1793,7 @@ class TasksAxiBacklogAdapter:
         if proc.returncode != 0:
             err = _strip_ansi(proc.stderr or proc.stdout or "").strip()
             raise BacklogUnavailableError(err or "could not list backlog rows")
-        lines = _strip_ansi(proc.stdout or "").splitlines()
+        lines = _lf_lines(_strip_ansi(proc.stdout or ""))
         expected: int | None = None
         declared: int | None = None
         cols: list[str] = []
@@ -1823,9 +1830,9 @@ class TasksAxiBacklogAdapter:
             raw_rows = self._list_toon_dicts(fields, state_filter=sf)
             for r in raw_rows:
                 rid = r.get("id", "")
-                state = r.get("state", "queued") or "queued"
-                if state not in ("queued", "in_flight", "done"):
-                    state = "queued"
+                state = r.get("state", "")
+                if not rid or state not in ("queued", "in_flight", "done") or r.get("held") not in ("yes", "no"):
+                    raise BacklogUnavailableError("incomplete backlog listing")
                 links = _decode_toon_list(r.get("links", ""))
                 pr_url = next((l for l in links if "/pull/" in l), None)
                 report = next((l for l in links if l.endswith(".md")), None)
@@ -1836,7 +1843,7 @@ class TasksAxiBacklogAdapter:
                     state=state,  # type: ignore[arg-type]
                     kind=r.get("kind") or None,
                     repo=r.get("repo") or None,
-                    held=(r.get("held", "") in ("yes", "true", "1")),
+                    held=(r["held"] == "yes"),
                     hold_kind=hold_kind,
                     hold_until=r.get("hold_until") or None,
                     blocked_by=_decode_toon_list(r.get("blocked_by", "")),
@@ -2226,7 +2233,7 @@ class TasksAxiBacklogAdapter:
                 found_body = "\n".join(cur_lines)
                 seen = True
 
-        for line in text.splitlines():
+        for line in _lf_lines(text):
             if re.match(r"^- \[.\] ", line):
                 _flush()
                 row_id = line[6:].split(" ", 1)[0]
@@ -2603,7 +2610,7 @@ def _decode_legacy_reason_stream(
 
 
 def _archived_answer_state(body: str) -> Literal["answer", "evidence", "withdrawn"] | None:
-    lines = body.splitlines()
+    lines = _lf_lines(body)
     st = 0
     retired = False
     holdset = resolvedat = answeredby = False
@@ -2701,7 +2708,7 @@ def _entry_from_legacy_fields(
     raw_reason: str,
     raw_body: str,
 ) -> HoldEntry:
-    lines = raw_body.splitlines()
+    lines = _lf_lines(raw_body)
     hold_set: str | None = None
     origin: str | None = None
     owner: Literal["captain", "unrecorded"] = "unrecorded"
@@ -2742,7 +2749,7 @@ def _entry_from_legacy_fields(
                     rec = hline[len("Captain hold recommendation: ") :].strip()
 
     if origin is None:
-        m_origin = re.search(r"^(?:Captain hold origin|Origin):\s*([A-Za-z0-9._-]+)$", raw_body, re.M)
+        m_origin = re.search(r"^Captain hold origin:[ \t]*([A-Za-z0-9._-]+)$", raw_body, re.M)
         if m_origin:
             origin = m_origin.group(1)
 
@@ -2752,7 +2759,6 @@ def _entry_from_legacy_fields(
         for i, l in enumerate(lines)
         if l in ("Resolution recorded by fm-captain-hold.", "Resolution recorded by fm-decision-hold.")
     ]
-    total_blocks = len(block_starts)
     for idx, pos in enumerate(block_starts):
         end_pos = block_starts[idx + 1] if idx + 1 < len(block_starts) else len(lines)
         block_lines = lines[pos:end_pos]
@@ -2799,9 +2805,11 @@ def _entry_from_legacy_fields(
                 tail = block_text.split(hdr, 1)[1].rstrip("\n")
                 answer_text = _legacy_text_for_digest(tail, digest) if digest else tail
                 break
+        if not digest or not answer_text.strip():
+            continue
         resolutions.append(
             HoldResolution(
-                occurrence=total_blocks - idx,
+                occurrence=0,
                 mode=mode,
                 digest=digest,
                 resolves_hold_set=resolves_set,
@@ -2813,7 +2821,7 @@ def _entry_from_legacy_fields(
             )
         )
     # Stored in chronological order (oldest first, newest last)
-    resolutions_chrono = tuple(reversed(resolutions))
+    resolutions_chrono = tuple(replace(res, occurrence=n) for n, res in enumerate(reversed(resolutions), 1))
     notes: list[ReconcileNote] = []
     for i, line in enumerate(lines[:-1]):
         if not line.startswith("Captain hold reconciled: "):
@@ -2842,7 +2850,7 @@ def _entry_from_legacy_fields(
             retained = _deliverable_from_legacy_item(item) if item else None
     reason = _decode_legacy_reason(raw_reason)
     if not reason and raw_body:
-        for bline in raw_body.splitlines():
+        for bline in lines:
             if bline.strip() not in ("", _LEDGER_BODY_BEGIN, _LEDGER_BODY_END):
                 reason = bline
                 break
@@ -3649,7 +3657,7 @@ class HoldLedger:
                 if latest_res is not None and latest_res.mode == "withdrawn":
                     if row.hold_kind is None or row.state == "done":
                         if (
-                            _same_hold_opening(row.state, cur_set, latest_res)
+                            ((row.hold_kind is None and not cur_set) or _same_hold_opening(row.state, cur_set, latest_res))
                             and latest_res.digest == digest
                             and (not latest_res.ruling_id or latest_res.ruling_id == ruling_id)
                         ):
@@ -4641,7 +4649,7 @@ class HoldLedger:
         if os.path.isdir(self._reconcile_dir):
             for path in sorted(self._reconcile_dir.glob("*.request")):
                 alias = path.stem
-                if alias == task_id or not _SLUG_RE.match(alias) or alias in (".", ".."):
+                if not task_id.endswith(f"-{alias}") or not _SLUG_RE.match(alias) or alias in (".", ".."):
                     continue
                 row = self.backlog.probe(alias)
                 if row is not None and row.id == task_id:
@@ -4807,7 +4815,7 @@ class HoldLedger:
                         cur_body = self._project_body(task_id, entry, prev_entry)
                     elif deliverable is not None:
                         d_line = f"Deliverable of the finished work: {_format_deliverable(deliverable)}"
-                        if d_line not in raw_body.splitlines():
+                        if d_line not in _lf_lines(raw_body):
                             cur_body = f"{raw_body}\n\n{d_line}" if raw_body else d_line
                         else:
                             cur_body = raw_body
@@ -4835,8 +4843,6 @@ class HoldLedger:
             return self._inspect_frozen(query)
         if view == "holds":
             return self._inspect_holds(query)
-        if view == "teardown_gate":
-            return self._inspect_teardown_gate(query)
         if view == "bundle_call":
             return self._inspect_bundle_call(query)
         if view == "diverged":
@@ -5028,27 +5034,6 @@ class HoldLedger:
             )
         return LedgerView(True, 0, {"schema": _QUERY_SCHEMA, "view": "holds", "holds": items})
 
-    def _inspect_teardown_gate(self, query: LedgerQuery) -> LedgerView:
-        task_id = _validate_slug("task-id", query.task_id or "")
-        view = self._inspect_open(LedgerQuery(view="open", task_id=task_id, distinguish_absent=True))
-        if view.exit_code == 2:
-            return LedgerView(False, 2, {"schema": _QUERY_SCHEMA, "view": "teardown_gate", "task_id": task_id}, error=view.error)
-        payload: dict[str, Any] = {
-            "schema": _QUERY_SCHEMA,
-            "view": "teardown_gate",
-            "task_id": task_id,
-            "open_captain_call": view.exit_code == 0,
-            "scout_verified": False,
-        }
-        if (query.kind or "") == "scout":
-            try:
-                att = self.attest_origin(task_id, verify_only=True)
-                payload["scout_verified"] = att.ok
-            except HoldLedgerError as exc:
-                payload["scout_verified"] = False
-                payload["scout_error"] = str(exc)
-        return LedgerView(True, 0, payload)
-
     def _inspect_bundle_call(self, query: LedgerQuery) -> LedgerView:
         bundle = query.bundle_path or ""
         tips = query.tips
@@ -5226,7 +5211,7 @@ def _append_resolution(
 
 def _retire_legacy_deliverable_lines(body: str) -> str:
     out_lines: list[str] = []
-    for line in body.splitlines():
+    for line in _lf_lines(body):
         m_drop = re.match(r"^([^\S\n]*)dropped([^\S\n]*)$", line)
         if m_drop:
             out_lines.append(f"{m_drop.group(1)}Historical captain disposition: dropped{m_drop.group(2)}")
@@ -5322,7 +5307,7 @@ Usage:
   fm-captain-hold.sh reconcile close <task-id> --evidence-file <path> [--verified-outcome answered|moot]
   fm-captain-hold.sh reconcile close-key <owner-id> --key <key> --verified-outcome answered|moot --evidence-file <path>
   fm-captain-hold.sh reconcile note <task-id> --note-file <path>
-  fm-captain-hold.sh query --view <holds|open|open-bound|frozen|teardown-gate|bundle-call|diverged|reconcile-list> [...]
+  fm-captain-hold.sh query --view <holds|open|open-bound|frozen|bundle-call|diverged|reconcile-list> [...]
   fm-captain-hold.sh retain-deliverable <task-id> [--report <path> | --pr <url> | --note <text>]
   fm-captain-hold.sh prepare-new-work <task-id> [--target-state <state>] [--snapshot-out <path> | --restore <path>]
   fm-captain-hold.sh legacy-reasons [toon|markdown|json]   (filter: stdin to stdout)
@@ -5835,7 +5820,6 @@ def _dispatch_cli(ledger: HoldLedger, cmd: str, rest: list[str]) -> int:
         q_view: str | None = None
         q_task: str | None = None
         q_project: str | None = None
-        q_kind: str | None = None
         q_bundle: str | None = None
         q_tips: tuple[str, ...] = ()
         q_now: int | None = None
@@ -5851,8 +5835,6 @@ def _dispatch_cli(ledger: HoldLedger, cmd: str, rest: list[str]) -> int:
                 q_task, i = _need_val(rest, i, a)
             elif a == "--project":
                 q_project, i = _need_val(rest, i, a)
-            elif a == "--kind":
-                q_kind, i = _need_val(rest, i, a)
             elif a == "--bundle":
                 q_bundle, i = _need_val(rest, i, a)
             elif a == "--tips":
@@ -5874,7 +5856,6 @@ def _dispatch_cli(ledger: HoldLedger, cmd: str, rest: list[str]) -> int:
                 view=q_view,  # type: ignore[arg-type]
                 task_id=q_task,
                 project=q_project,
-                kind=q_kind,
                 bundle_path=q_bundle,
                 tips=q_tips,
                 now_epoch=q_now,

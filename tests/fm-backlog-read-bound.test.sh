@@ -121,9 +121,9 @@ PY
   # CPU burst and spend a whole no-progress interval that never happened.
   sleep 0.5
   if [ "$1" = list ]; then
-    printf 'count: 1\ntasks[1]{id,state,kind,repo,title}:\n  slow-first,queued,ship,firstmate,Slow row\n'
+    printf 'count: 1\ntasks[1]{id,state,kind,repo,title,held}:\n  slow-first,queued,ship,firstmate,Slow row,no\n'
   else
-    printf 'task:\n  state: queued\n  held: yes\n  blocked: no\n  hold_kind: captain\n'
+    printf 'task:\n  id: %s\n  state: queued\n  held: yes\n  blocked: no\n  hold_kind: captain\n' "$2"
   fi
   exit 0
 fi
@@ -475,7 +475,7 @@ case "${1:-}" in
     if [ "$full" = 1 ]; then
       exec "$(dirname "$0")/tasks-axi-hanging" "$@"
     fi
-    printf 'task:\n  state: queued\n  held: no\n  blocked: no\n'
+    printf 'task:\n  id: %s\n  state: queued\n  held: no\n  hold_kind: "-"\n  blocked: no\n' "$2"
     exit 0
     ;;
   start|reopen|update)

@@ -644,11 +644,14 @@ backlog_json() (  # [<backlog-path>] - defaults to this home's $BACKLOG
       ;;
   esac
   ledger_file="$(dirname "$backlog")/hold-ledger.json"
-  if [ -f "$ledger_file" ] && [ ! -L "$ledger_file" ] && [ -r "$ledger_file" ] \
+  if [ ! -e "$ledger_file" ] && [ ! -L "$ledger_file" ]; then
+    ledger_args=(--argjson ledger '[{"entries":{}}]')
+  elif [ -f "$ledger_file" ] && [ ! -L "$ledger_file" ] && [ -r "$ledger_file" ] \
     && jq -e '.schema == "fm-hold-ledger.v1" and (.entries | type == "object")' "$ledger_file" >/dev/null 2>&1; then
     ledger_args=(--slurpfile ledger "$ledger_file")
   else
-    ledger_args=(--argjson ledger '[{"entries":{}}]')
+    echo "fm-fleet-snapshot: hold ledger cannot be read and validated: $ledger_file" >&2
+    return 1
   fi
 
   printf '%s\n' "$parsed" | jq --arg today "$SNAPSHOT_TODAY" --arg now "$SNAPSHOT_NOW" \

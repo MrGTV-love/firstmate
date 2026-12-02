@@ -357,6 +357,19 @@ JSON
   PATH="$nopy" bash "$repo/bin/fm-test-isolation-proof.sh" --list >"$tmp/bad.out" 2>"$tmp/bad.err" || rc=$?
   [ "$rc" -ne 0 ] && [ ! -s "$tmp/bad.out" ] \
     || fail "without python3 a manifest jq cannot read must refuse the listing, got $rc: $(cat "$tmp/bad.out")"
+  cat >"$repo/tests/manifest.json" <<'JSON'
+{"schema_version": 1, "tests": {
+  "tests/fm-np-a.test.sh": {"family": "np-fam", "proven_isolated": true},
+  "tests/fm-np-serial.test.sh": {"family": "np-fam", "proven_isolated": "true"}}}
+JSON
+  rc=0
+  PATH="$nopy" bash "$repo/bin/fm-test-isolation-proof.sh" --list >"$tmp/typed.out" 2>"$tmp/typed.err" || rc=$?
+  [ "$rc" -ne 0 ] && [ ! -s "$tmp/typed.out" ] \
+    || fail "without python3 a non-boolean proven_isolated must refuse the listing, got $rc: $(cat "$tmp/typed.out")"
+  rc=0
+  PATH="$nopy" bash "$repo/bin/fm-test-isolation-proof.sh" --jobs 2 >"$tmp/typed-run.out" 2>"$tmp/typed-run.err" || rc=$?
+  [ "$rc" -ne 0 ] || fail "without python3 a manifest the scheduler rejects must refuse the proof"
+  grep -Fq 'FM_ISOLATION_SUMMARY' "$tmp/typed-run.out" && fail "a proof over a rejected manifest still reported a summary"
 
   local nopy_nojq stub_repo stub_json
   nopy_nojq="$tmp/no-python-no-jq"

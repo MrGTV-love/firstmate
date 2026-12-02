@@ -1561,6 +1561,124 @@ class TestReviewRegressions(unittest.TestCase):
             finally:
                 os.chmod(locked_data, 0o700)
 
+    def test_legacy_heading_without_a_digest_and_words_is_not_a_recorded_answer(self) -> None:
+        legacy = hl._entry_from_legacy_fields(
+            task_id="bare-heading", title="Legacy call", repo="firstmate", kind="captain", active=False, until=None,
+            raw_reason="Old question", raw_body="Resolution recorded by fm-captain-hold.",
+        )
+        self.assertEqual(legacy.resolutions, ())
+        self.adapter.rows["bare-heading"] = _row("bare-heading", state="done", hold_kind="captain")
+        self.adapter.legacy_rows["bare-heading"] = (legacy, "direct")
+        (self.ctx.state_dir / "scout-2.meta").write_text("decisions_reviewed=1\ndecision_keys=bare-heading\n", encoding="utf-8")
+        with self.assertRaises(hl.HoldLedgerError) as refused:
+            self.ledger.attest_origin("scout-2", verify_only=True)
+        self.assertIn("without a recorded captain answer", str(refused.exception))
+
+    def test_ordinary_origin_prose_is_not_hold_provenance(self) -> None:
+        prose = hl._entry_from_legacy_fields(
+            task_id="plain", title="Plain", repo="firstmate", kind="ship", active=False, until=None,
+            raw_reason="", raw_body="Origin: upstream-job\n\nChecklist",
+        )
+        self.assertIsNone(prose.origin)
+        generated = hl._entry_from_legacy_fields(
+            task_id="plain", title="Plain", repo="firstmate", kind="ship", active=True, until=None,
+            raw_reason="", raw_body="Captain hold set: 2026-10-01T00:00:00Z\nCaptain hold origin: scout-9\n\nOrigin: upstream-job",
+        )
+        self.assertEqual(generated.origin, "scout-9")
+
+    def test_completed_legacy_withdrawal_replays_only_with_its_own_evidence(self) -> None:
+        body = "\n".join(
+            [
+                "Resolution recorded by fm-captain-hold.",
+                f"Decision digest: {hl._sha256_text('moot now')}",
+                "Resolution mode: withdrawn",
+                "Resolves hold set: 2026-10-01T00:00:00Z",
+                "Resolved at: 2026-10-02T00:00:00Z",
+                "Withdrawn by: moot under the recorded captain ruling old-ruling",
+                "Not a captain answer.",
+                "",
+                "Withdrawal evidence:",
+                "moot now",
+            ]
+        )
+        legacy = hl._entry_from_legacy_fields(
+            task_id="old-withdrawn", title="Old", repo="firstmate", kind="ship", active=False, until=None,
+            raw_reason="", raw_body=body,
+        )
+        self.adapter.rows["old-withdrawn"] = _row("old-withdrawn", kind="ship")
+        self.adapter.legacy_rows["old-withdrawn"] = (legacy, "direct")
+        replayed = self.ledger.resolve(
+            hl.ResolveRequest(mode="withdraw", task_id="old-withdrawn", ruling_id="old-ruling", text="moot now")
+        )
+        self.assertEqual(replayed.outcome, "withdrawn")
+        with self.assertRaises(hl.HoldLedgerError):
+            self.ledger.resolve(
+                hl.ResolveRequest(mode="withdraw", task_id="old-withdrawn", ruling_id="old-ruling", text="different")
+            )
+
+    def test_legacy_decision_and_note_keep_unicode_line_separators(self) -> None:
+        words = "Proceed\u2028with phase B\x0cnow"
+        note = "Still waiting\u2029on legal."
+        body = "\n".join(
+            [
+                "Captain hold set: 2026-10-01T00:00:00Z",
+                "",
+                "Resolution recorded by fm-captain-hold.",
+                f"Decision digest: {hl._sha256_text(words)}",
+                "Resolution mode: answered",
+                "Resolved at: 2026-10-02T00:00:00Z",
+                "",
+                "Captain decision:",
+                words,
+                "",
+                "Captain hold reconciled: 2026-10-03T00:00:00Z",
+                f"Reconcile request: 2026-10-02T12:00:00Z | board | note digest: {hl._sha256_text(note)}",
+                note,
+            ]
+        )
+        entry = hl._entry_from_legacy_fields(
+            task_id="sep", title="Sep", repo="firstmate", kind="captain", active=False, until=None,
+            raw_reason="Q?", raw_body=body,
+        )
+        self.assertEqual(entry.resolutions[-1].text, words)
+        self.assertEqual(entry.reconcile_notes[-1].text, note)
+        shown = "task:\n  id: sep\n  state: done\n  held: no\n  hold_kind: captain\n  body: " + json.dumps(body, ensure_ascii=False) + "\n"
+        self.assertEqual(hl.TasksAxiBacklogAdapter._parse_show_fields(shown)["body"], body)
+
+    def test_unrelated_pending_reconcile_request_is_not_probed(self) -> None:
+        self._hold("target")
+        req_dir = self.ctx.state_dir / "reconcile-requests"
+        req_dir.mkdir(mode=0o700)
+        other = req_dir / "other.request"
+        other.write_text(
+            f"schema={hl._RECONCILE_SCHEMA}\ntask=other\nrequested=2026-11-30T00:00:00Z\nsource=board\n", encoding="utf-8"
+        )
+        os.chmod(other, 0o600)
+        self.adapter.wedge_ids.add("other")
+        done = self.ledger.resolve(hl.ResolveRequest(mode="answer", task_id="target", text="Yes"))
+        self.assertEqual(done.outcome, "answered")
+        self.assertTrue(other.exists())
+
+    def test_incomplete_or_ambiguous_backend_show_is_unreadable_not_closed(self) -> None:
+        (self.ctx.data_dir / "backlog.md").write_text("# Backlog\n\n## Queued\n", encoding="utf-8")
+        stub_dir = self.base / "partial-bin"
+        stub_dir.mkdir()
+        fake_axi = stub_dir / "tasks-axi"
+        for label, script in (
+            ("partial", "#!/bin/sh\nprintf 'task:\\n  id: t1\\n  title: Call\\n'\n"),
+            ("substring", "#!/bin/sh\necho 'error: cache said code: NOT_FOUND for shard 3' >&2\nexit 1\n"),
+        ):
+            fake_axi.write_text(script, encoding="utf-8")
+            os.chmod(fake_axi, 0o755)
+            env = dict(os.environ, PATH=f"{stub_dir}:/usr/bin:/bin", FM_HOME=str(self.ctx.fm_home), FM_TASKS_AXI_COMPATIBLE="1")
+            for key in ("FM_DATA_OVERRIDE", "FM_STATE_OVERRIDE", "FM_CONFIG_OVERRIDE", "TASKS_AXI_BACKEND"):
+                env.pop(key, None)
+            proc = subprocess.run(
+                [sys.executable, "-I", str(BIN / "fm_hold_ledger.py"), "open", "t1"],
+                env=env, capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(proc.returncode, 2, f"{label}: {proc.stdout}{proc.stderr}")
+
 
 class TestControlLockCustody(unittest.TestCase):
     def setUp(self) -> None:

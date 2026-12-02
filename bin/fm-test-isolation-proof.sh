@@ -435,7 +435,17 @@ fi
 manifest_candidates() {
   local s found=0 selected
   command -v jq >/dev/null 2>&1 || die "listing candidates without python3 requires jq"
-  selected=$(jq -r --arg pool "$POOL" '.tests | to_entries[]
+  selected=$(jq -r --arg pool "$POOL" 'if .schema_version != 1 then error("unsupported manifest schema_version") else . end
+      | (.tests // {})
+      | if type != "object" then error("manifest tests must be a JSON object") else . end
+      | to_entries[]
+      | if (.key | test("^(tests/)?[A-Za-z0-9._-]+\\.test\\.sh$") | not) then error("invalid manifest test key \(.key)")
+        elif (.value | type) != "object" then error("manifest test entry \(.key) must be a JSON object")
+        elif (.value | has("proven_isolated")) and (.value.proven_isolated | type) != "boolean"
+          then error("manifest entry \(.key) proven_isolated must be a boolean")
+        elif .value.family != null and ((.value.family | type) != "string" or (.value.family | test("^\\s*$")))
+          then error("manifest entry \(.key) family must be a non-empty string")
+        else . end
       | select(if $pool == "portable" then .value.proven_isolated == true else .value.family == $pool end)
       | "tests/" + (.key | sub("^tests/"; ""))' "$ROOT/tests/manifest.json") \
     || die "cannot select candidates from tests/manifest.json"
