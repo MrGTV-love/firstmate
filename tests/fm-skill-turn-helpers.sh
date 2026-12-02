@@ -80,20 +80,31 @@ def detect_wire_leak(req, catalog_skills, delivered_bodies=None, delivered_names
             desc_entries.append((s["name"].lower(), d, d[:24]))
 
     all_names = [s["name"].lower() for s in catalog_skills if len(s.get("name", "")) >= 2]
-    unselected_names = [nm for nm in all_names if nm not in selected_set]
 
-    def scan(text, exclude_selected_pairs=False):
-        low = text.lower()
-        low_norm = " ".join(low.split())
+    def scan(text, is_messages=False):
+        low = text.lower().replace("\r\n", "\n").replace("\r", "\n")
+        # Build whitespace-normalized text alongside exact original indices in `low` so description
+        # spans and line-aware short-pair spans share one coordinate system.
+        norm_chars = []
+        to_orig = []
+        in_ws = True
+        for i, ch in enumerate(low):
+            if ch.isspace():
+                if not in_ws:
+                    norm_chars.append(" ")
+                    to_orig.append(i)
+                    in_ws = True
+            else:
+                norm_chars.append(ch)
+                to_orig.append(i)
+                in_ws = False
+        if norm_chars and norm_chars[-1] == " ":
+            norm_chars.pop()
+            to_orig.pop()
+        low_norm = "".join(norm_chars)
+
         sentinels = [s for s in ["the following skills are available", "<skills>", "<available_skills>", "available skills:"] if s in low]
 
-        # Collect ALL candidate (start, end, match_len, kind, name) spans on low_norm:
-        #   - description spans across ALL catalog skills (including selected skills outside delivered bodies),
-        #     scoring exact prefix overlap length so longer/more-specific descriptions win on shared prefixes.
-        #   - short-pair spans using linear-time non-backtracking Markdown name wrappers (excluding selected
-        #     names only in messages).
-        # Unified non-overlapping interval scheduling then counts distinct skills across mutually disjoint
-        # spans, so one overlapping phrase never double-counts as two skills while any >=2-skill listing fails.
         # At each start idx, keep only the skill(s) achieving the best (is_complete_match, match_len)
         # so a full description match (e.g. grill-me 51/51) beats an accidental longer partial prefix
         # (grill-with-docs 65/106), a longer full description (106/106) beats a shorter full prefix
@@ -110,38 +121,60 @@ def detect_wire_leak(req, catalog_skills, delivered_bodies=None, delivered_names
                 while mlen < limit and low_norm[idx + mlen] == full_d[mlen]:
                     mlen += 1
                 rank = (1 if mlen == len(full_d) else 0, mlen)
-                prev = desc_by_start.get(idx)
+                orig_start = to_orig[idx]
+                orig_end = to_orig[idx + mlen - 1] + 1
+                prev = desc_by_start.get(orig_start)
                 if prev is None or rank > prev[0]:
-                    desc_by_start[idx] = [rank, idx + mlen, {name}]
+                    desc_by_start[orig_start] = [rank, orig_end, {name}]
                 elif rank == prev[0]:
-                    prev[1] = max(prev[1], idx + mlen)
+                    prev[1] = max(prev[1], orig_end)
                     prev[2].add(name)
                 pos = idx + len(snip)
 
-        spans = [(idx, end, "desc", names) for idx, (_rank, end, names) in desc_by_start.items()]
+        spans = [(start, end, "desc", names) for start, (_rank, end, names) in desc_by_start.items()]
 
-        pair_names = unselected_names if exclude_selected_pairs else all_names
+        # Match paired skill listings at true list/delimiter boundaries (preserving newlines so
+        # mid-sentence prose like 'improve this PR: add acceptance criteria' is never flagged)
+        # using bounded linear-time Markdown wrappers. All catalog names are scanned on every
+        # surface; on messages, only two already-selected short-pair references are exempted.
         dash_chars = "\u2014\u2013"
-        word = r"(?:[a-z]{2,}|[a-z]\s+[a-z]{2,})"
-        wrap = r"(?:\*{1,3}|_{1,3}|[`\"'])?"
-        for nm in pair_names:
+        word = r"(?:[a-z]{2,}|[a-z][ \t]+[a-z]{2,})"
+        boundary = r"(?:^|(?:[\n;•,|:]|(?:^|\n)[ \t]*(?:[-*•+]|\d+[.)]))[ \t]*(?:[-•][ \t]+)?)"
+        for nm in all_names:
             esc = re.escape(nm)
+            wrapped_name = rf"(?:\*{{1,3}}{esc}\*{{1,3}}|_{{1,3}}{esc}_{{1,3}}|`{esc}`|\"{esc}\"|'{esc}'|{esc})"
+            delim_after = rf"(?:[ \t]*(?:->|[:{dash_chars}=|])[ \t]*{word}|[ \t]*-[ \t]+{word}|[ \t]*[\(\[][ \t]*[a-z][^)\]\n]{{2,}}[\)\]])"
+            emph_colon = rf"(?:\*{{1,3}}{esc}:[ \t]*\*{{1,3}}|_{{1,3}}{esc}:[ \t]*_{{1,3}})[ \t]+{word}"
             pair_re = re.compile(
-                rf"(?:^|[\n;•,:\s*|(\[-]){wrap}{esc}{wrap}(?:\s*(?:->|[:{dash_chars}=|])\s*{word}|\s*-\s+{word}|\s*[\(\[]\s*[a-z][^)\]\n]{{2,}}[\)\]])"
+                rf"({boundary})(?:{wrapped_name}{delim_after}|{emph_colon})"
                 rf'|"{esc}"\s*:\s*"[a-z][^"\n]{{1,}}"'
                 rf'|"{esc}"\s*,\s*"[a-z_]{{2,}}"\s*:\s*"[a-z][^"\n]{{1,}}"'
                 rf'|"[a-z_]{{2,}}"\s*:\s*"[a-z][^"\n]{{1,}}"\s*,\s*"(?:name|skill|id)"\s*:\s*"{esc}"'
             )
-            for m in pair_re.finditer(low_norm):
-                spans.append((m.start(), m.end(), "pair", {nm}))
+            for m in pair_re.finditer(low):
+                ms = m.end(1) if m.group(1) is not None else m.start()
+                spans.append((ms, m.end(), "pair", {nm}))
 
-        # Exact O(K log K) sweep-line decision: leaked iff there exist two mutually disjoint spans
-        # (prev.end <= cur.start) whose candidate skill sets admit two distinct skills (len(A | B) >= 2).
+        def pair_admits_leak(a, b):
+            if len(a[3] | b[3]) < 2:
+                return None
+            for x in sorted(a[3]):
+                for y in sorted(b[3]):
+                    if x == y:
+                        continue
+                    if is_messages and a[2] == "pair" and b[2] == "pair" and x in selected_set and y in selected_set:
+                        continue
+                    return (x, y)
+            return None
+
+        # Exact O(K log K) sweep-line with 4 representative earliest-ending spans:
+        #   min_any, min_other       (across all ended spans)
+        #   min_ns,  min_ns_other    (across ended spans that are not selected-only message pairs)
         by_start = sorted(spans, key=lambda t: t[0])
         by_end = sorted(spans, key=lambda t: t[1])
-        min_any = None
-        min_other = None
+        min_any = min_other = min_ns = min_ns_other = None
         found_pair = None
+        found_names = None
         ei = 0
         for cur in by_start:
             while ei < len(by_end) and by_end[ei][1] <= cur[0]:
@@ -150,11 +183,19 @@ def detect_wire_leak(req, catalog_skills, delivered_bodies=None, delivered_names
                     min_any = e_span
                 elif min_other is None and len(min_any[3]) == 1 and e_span[3] != min_any[3]:
                     min_other = e_span
+                if not (is_messages and e_span[2] == "pair" and e_span[3] <= selected_set):
+                    if min_ns is None:
+                        min_ns = e_span
+                    elif min_ns_other is None and len(min_ns[3]) == 1 and e_span[3] != min_ns[3]:
+                        min_ns_other = e_span
                 ei += 1
-            for prev in (min_any, min_other):
-                if prev is not None and len(prev[3] | cur[3]) >= 2:
-                    found_pair = (prev, cur)
-                    break
+            for prev in (min_any, min_other, min_ns, min_ns_other):
+                if prev is not None:
+                    chosen = pair_admits_leak(prev, cur)
+                    if chosen is not None:
+                        found_pair = (prev, cur)
+                        found_names = chosen
+                        break
             if found_pair is not None:
                 break
 
@@ -162,8 +203,7 @@ def detect_wire_leak(req, catalog_skills, delivered_bodies=None, delivered_names
         short_pairs = []
         if found_pair is not None:
             a, b = found_pair
-            # Pick a concrete distinct pair (nm_a, nm_b) with nm_a in a[3], nm_b in b[3], nm_a != nm_b
-            nm_a, nm_b = next((x, y) for x in sorted(a[3]) for y in sorted(b[3]) if x != y)
+            nm_a, nm_b = found_names
             for span, chosen in ((a, nm_a), (b, nm_b)):
                 if span[2] == "desc":
                     matched_descs.append(chosen)
@@ -173,9 +213,9 @@ def detect_wire_leak(req, catalog_skills, delivered_bodies=None, delivered_names
         leaked = bool(sentinels) or found_pair is not None
         return {"leaked": leaked, "sentinels": sentinels, "matched_descs": matched_descs[:5], "short_pairs": short_pairs[:5]}
 
-    s_sys = scan(sys_text, exclude_selected_pairs=False)
-    s_tools = scan(tools_text, exclude_selected_pairs=False)
-    s_msgs = scan(msg_all, exclude_selected_pairs=True)
+    s_sys = scan(sys_text, is_messages=False)
+    s_tools = scan(tools_text, is_messages=False)
+    s_msgs = scan(msg_all, is_messages=True)
     return {"pass": not (has_skill_tool or s_sys["leaked"] or s_tools["leaked"] or s_msgs["leaked"]), "has_skill_tool": has_skill_tool, "sys": s_sys, "tools": s_tools, "msgs": s_msgs}
 
 if len(sys.argv) > 1 and sys.argv[1] == "check":
@@ -312,6 +352,28 @@ clean_repeated_one = {
     ],
 }
 assert detect_wire_leak(clean_repeated_one, overlap_cat, [gwd_body], ["grill-with-docs"])["pass"] is True, "repeated single-skill full description falsely rejected"
+# Single tool description mentioning 'improve this PR: add acceptance criteria' mid-sentence (or inside an unclosed opening quote) must pass
+prd_cat = [
+    {"name": "edit-prd", "description": "Edit an existing PRD. Use when the user says \"edit this PRD\" or asks to update requirements."},
+    {"name": "pr", "description": "Write a structured pull request body with test evidence."},
+]
+clean_prd_tool = {"system": [], "tools": [{"name": "EditPrd", "description": 'Edit an existing PRD. Use when the user says "edit this PRD" or "improve this PR: add acceptance criteria".'}], "messages": []}
+assert detect_wire_leak(clean_prd_tool, prd_cat)["pass"] is True, "single tool description with mid-sentence 'PR: add' falsely rejected"
+clean_prd_quote = {"system": [], "tools": [{"name": "EditPrd", "description": 'Edit an existing PRD. Use when the user says: "edit this PRD", "PR: add acceptance criteria".'}], "messages": []}
+assert detect_wire_leak(clean_prd_quote, prd_cat)["pass"] is True, "single tool description with quoted 'PR: add' falsely rejected"
+# Selected skill with abbreviated prefix description alongside unselected skill must still fail in both orderings
+gwd_full_cat = [
+    {"name": "grill-me", "description": "A relentless interview to sharpen a plan or design."},
+    {"name": "grill-with-docs", "description": "A relentless interview to sharpen a plan or design, which also creates docs (ADR's and glossary) as we go."},
+]
+mut_x1 = {"system": [], "tools": [], "messages": [{"role": "user", "content": "- **grill-me**: short reworded summary\n- **grill-with-docs**: A relentless interview to sharpen a plan or design, which also creates docs as we go."}]}
+assert detect_wire_leak(mut_x1, gwd_full_cat, [gwd_body], ["grill-with-docs"])["pass"] is False, "mutant X1 (selected grill-with-docs abbreviated + unselected grill-me) escaped"
+mut_x2 = {"system": [], "tools": [], "messages": [{"role": "user", "content": "- **grill-with-docs**: A relentless interview to sharpen a plan or design, which also creates docs as we go.\n- **grill-me**: short reworded summary"}]}
+assert detect_wire_leak(mut_x2, gwd_full_cat, [gwd_body], ["grill-with-docs"])["pass"] is False, "mutant X2 (reversed selected grill-with-docs abbreviated + unselected grill-me) escaped"
+mut_y = {"system": [], "tools": [], "messages": [{"role": "user", "content": "1. **tdd:** write tests first\n2. **pr:** write pull request body"}]}
+assert detect_wire_leak(mut_y, cat)["pass"] is False, "mutant Y (numbered bold-colon listing) escaped"
+mut_z = {"system": [], "tools": [], "messages": [{"role": "user", "content": '{\n  "name": "tdd",\n  "description": "write tests first"\n}\n{\n  "name": "pr",\n  "description": "write body"\n}'}]}
+assert detect_wire_leak(mut_z, cat)["pass"] is False, "mutant Z (pretty-printed JSON listing) escaped"
 
 print("LEAK_DETECTOR_ALL_MUTANTS_OK")
 PY
