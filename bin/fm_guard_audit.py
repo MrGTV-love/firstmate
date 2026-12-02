@@ -102,15 +102,25 @@ _JS_EXEC_NAMES = ("execFile", "execFileSync", "spawn", "spawnSync", "exec", "exe
 _JS_PROMISIFY_RE = re.compile(r"\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*promisify\(\s*(?:execFile|exec|spawn)\s*\)")
 _JS_WRITER_BINDING_RE = re.compile(r"\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=(?:(?!\b(?:const|let|var)\b)[^;]){0,400}?fm-guard-event\.sh")
 _JS_REGEX_PREV_KEYWORDS = frozenset({"return", "case", "throw", "typeof", "void", "delete", "in", "of", "instanceof", "new", "yield", "await", "else", "do"})
-_JS_REGEX_PREV_PUNCT = frozenset({"", "(", ",", "=", ":", "[", "!", "&", "|", "?", "{", "}", ";", "~", "^", "+", "-", "*", "%", "<", ">"})
+_JS_REGEX_PREV_PUNCT = frozenset({"", "(", "ctrl)", ",", "=", ":", "[", "!", "&", "|", "?", "{", "}", ";", "~", "^", "+", "-", "*", "%", "<", ">"})
 _HASH_TAG_RE = re.compile(r"^fm-guard:\s*([a-z0-9][a-z0-9-]*(?:\s*,\s*[a-z0-9][a-z0-9-]*)*)")
 _SH_HELP_FN_NAMES = frozenset({"usage", "show_usage", "print_usage", "show_help", "print_help", "help_text"})
 _SH_HELP_PATTERNS = frozenset({"-h", "--help", "help", "-?"})
 _SH_HELP_FAST_TOKENS = tuple(_SH_HELP_FN_NAMES | _SH_HELP_PATTERNS)
-_SH_CMD_POS_KEYWORDS = frozenset({"then", "do", "else", "elif", "if", "while", "until", "!", "{", "}", "fi", "done", "esac"})
-_SH_REDIR_OPS = frozenset({">>", ">&", "<&", "<>", ">|", "<", ">", "<<<"})
+_SH_CMD_POS_KEYWORDS = frozenset({"then", "do", "else", "elif", "if", "while", "until", "!", "{", "}", "fi", "done", "esac", "time", "coproc"})
+_SH_REDIR_OPS = frozenset({">>", ">&", "<&", "<>", ">|", "<", ">", "<<<", "&>", "&>>"})
+_SH_STRUCT_OUTER_RE = re.compile(r"""[\\"'`$#<()]""")
+_SH_DQUOTE_SPEC_RE = re.compile(r'[\\"$`]')
+_SH_SQUOTE_DOLLAR_RE = re.compile(r"[\\']")
+_SH_PARAM_SPEC_RE = re.compile(r"""[\\'"$}`]""")
+_SH_ARITH_SPEC_RE = re.compile(r"[()]")
+_SH_BACKTICK_SPEC_RE = re.compile(r"[\\`]")
+_SH_PLAIN_WORD_RE = re.compile(r"""[^ \t\r\\$'"`#<>;&|()]+""")
 _JS_USAGE_FN_RE = re.compile(
     r"(?<![\w$])(?:export\s+(?:default\s+)?)?(?:async\s+)?function\s+(?:usage|showUsage|printUsage|showHelp|printHelp|helpText)\b"
+)
+_JS_USAGE_VAR_RE = re.compile(
+    r"(?<![\w$])(?:export\s+)?(?:const|let|var)\s+(?:usage|showUsage|printUsage|showHelp|printHelp|helpText)\b"
 )
 _JS_TYPE_OBJ_PREV = frozenset({":", "|", "&", "=>", ",", "?", "keyof", "extends", "readonly", "is"})
 _PY_HELP_FN_NAMES = frozenset({"usage", "show_usage", "print_usage", "show_help", "print_help", "help_text"})
@@ -257,7 +267,7 @@ class _RepoCache:
                     else:
                         self._help_info[rel] = _sh_help_info(lns)
                 elif kind == "js":
-                    if not _JS_USAGE_FN_RE.search(txt):
+                    if not (_JS_USAGE_FN_RE.search(txt) or _JS_USAGE_VAR_RE.search(txt)):
                         self._help_info[rel] = (frozenset(), {})
                     else:
                         self._help_info[rel] = _js_help_info(txt, self.js_lex(rel))
@@ -380,6 +390,7 @@ def _lex_js_source(source: str) -> tuple[str, list[tuple[str, int, int]], list[b
     in_regex_class = False
     in_block = False
     tpl_stack: list[int] = []
+    paren_stack: list[bool] = []
     last_tok = ""
     lineno = 1
     line_start = 0
@@ -553,6 +564,16 @@ def _lex_js_source(source: str) -> tuple[str, list[tuple[str, int, int]], list[b
             out.append(source[idx:end_num])
             last_tok = "num"
             idx = end_num
+        elif ch == "(":
+            paren_stack.append(last_tok in ("if", "while", "for", "with"))
+            out.append(ch)
+            last_tok = "("
+            idx += 1
+        elif ch == ")":
+            is_ctrl = paren_stack.pop() if paren_stack else False
+            out.append(ch)
+            last_tok = "ctrl)" if is_ctrl else ")"
+            idx += 1
         else:
             if ch not in " \t\r\f\v":
                 last_tok = ch
@@ -622,6 +643,7 @@ def _sh_help_info(lines: list[str]) -> tuple[frozenset[int], dict[int, list[tupl
     joined = False
 
     cmd_pos = True
+    cmd_prefix: str | None = None
     brace_depth = 0
     paren_depth = 0
     in_dbracket = False
@@ -659,7 +681,7 @@ def _sh_help_info(lines: list[str]) -> tuple[frozenset[int], dict[int, list[tupl
             non_help_lines.add(ln)
 
     def process_token(ttype: str, text: str, lineno: int, start: int, end: int, is_bare: bool, is_dynamic: bool) -> None:
-        nonlocal cmd_pos, brace_depth, paren_depth, in_dbracket, expect_redir_target, fn_stage, last_closed_fn_block
+        nonlocal cmd_pos, cmd_prefix, brace_depth, paren_depth, in_dbracket, expect_redir_target, fn_stage, last_closed_fn_block
 
         if expect_redir_target:
             expect_redir_target = False
@@ -789,6 +811,7 @@ def _sh_help_info(lines: list[str]) -> tuple[frozenset[int], dict[int, list[tupl
                         non_help_lines.add(fln)
                 fn_stage = None
             cmd_pos = True
+            cmd_prefix = None
             return
 
         if fn_stage is not None:
@@ -838,7 +861,37 @@ def _sh_help_info(lines: list[str]) -> tuple[frozenset[int], dict[int, list[tupl
                     non_help_lines.add(fln)
             fn_stage = None
 
+        if cmd_prefix == "coproc_body":
+            cmd_prefix = None
+            if ttype == "WORD" and is_bare and text == "{":
+                brace_depth += 1
+                record_token_span(lineno, start, end)
+                cmd_pos = True
+                return
+
         if ttype == "WORD" and is_bare and cmd_pos:
+            if cmd_prefix == "time" and text == "-p":
+                cmd_prefix = None
+                record_token_span(lineno, start, end)
+                cmd_pos = True
+                return
+            prev_prefix = cmd_prefix
+            cmd_prefix = None
+            if text == "time":
+                cmd_prefix = "time"
+                record_token_span(lineno, start, end)
+                cmd_pos = True
+                return
+            if text == "coproc":
+                cmd_prefix = "coproc"
+                record_token_span(lineno, start, end)
+                cmd_pos = True
+                return
+            if prev_prefix == "coproc" and text not in ("{", "}", "[[", "case", "function") and re.match(r"^[A-Za-z_][A-Za-z0-9_]*\Z", text):
+                cmd_prefix = "coproc_body"
+                record_token_span(lineno, start, end)
+                cmd_pos = False
+                return
             if text == "function":
                 fn_stage = ("kw", None, [(lineno, start, end)])
                 cmd_pos = False
@@ -878,6 +931,7 @@ def _sh_help_info(lines: list[str]) -> tuple[frozenset[int], dict[int, list[tupl
                 return
 
         if ttype == "OP":
+            cmd_prefix = None
             if text == "(":
                 paren_depth += 1
                 record_token_span(lineno, start, end)
@@ -898,6 +952,7 @@ def _sh_help_info(lines: list[str]) -> tuple[frozenset[int], dict[int, list[tupl
             cmd_pos = True
             return
 
+        cmd_prefix = None
         record_token_span(lineno, start, end)
         cmd_pos = False
 
@@ -927,6 +982,7 @@ def _sh_help_info(lines: list[str]) -> tuple[frozenset[int], dict[int, list[tupl
 
         word_start = 0
         line_cont = False
+        sub_line_cont = False
         idx = 0
 
         def flush_word(end_idx: int) -> None:
@@ -955,18 +1011,39 @@ def _sh_help_info(lines: list[str]) -> tuple[frozenset[int], dict[int, list[tupl
                     idx = end_q + 1
                     continue
                 if top == "$'":
+                    m_sp = _SH_SQUOTE_DOLLAR_RE.search(raw, idx)
+                    if m_sp is None:
+                        if len(ctx) == 1:
+                            word_chars.append(raw[idx:])
+                        idx = n
+                        break
+                    hit = m_sp.start()
+                    if hit > idx:
+                        if len(ctx) == 1:
+                            word_chars.append(raw[idx:hit])
+                        idx = hit
+                        ch = raw[idx]
                     if ch == "\\":
                         if idx + 1 < n and len(ctx) == 1:
                             word_chars.append(raw[idx + 1])
                         idx += 2
                         continue
-                    if ch == "'":
-                        ctx.pop()
-                    elif len(ctx) == 1:
-                        word_chars.append(ch)
+                    ctx.pop()
                     idx += 1
                     continue
                 if top == '"':
+                    m_sp = _SH_DQUOTE_SPEC_RE.search(raw, idx)
+                    if m_sp is None:
+                        if len(ctx) == 1:
+                            word_chars.append(raw[idx:])
+                        idx = n
+                        break
+                    hit = m_sp.start()
+                    if hit > idx:
+                        if len(ctx) == 1:
+                            word_chars.append(raw[idx:hit])
+                        idx = hit
+                        ch = raw[idx]
                     if ch == "\\":
                         if idx + 1 < n:
                             if len(ctx) == 1:
@@ -994,16 +1071,18 @@ def _sh_help_info(lines: list[str]) -> tuple[frozenset[int], dict[int, list[tupl
                             if len(ctx) == 1:
                                 word_chars.append(ch)
                             idx += 1
-                    elif ch == "`":
+                    else:
                         word_dynamic = True
                         ctx.append("`")
                         idx += 1
-                    else:
-                        if len(ctx) == 1:
-                            word_chars.append(ch)
-                        idx += 1
                     continue
                 if top == "${":
+                    m_sp = _SH_PARAM_SPEC_RE.search(raw, idx)
+                    if m_sp is None:
+                        idx = n
+                        break
+                    idx = m_sp.start()
+                    ch = raw[idx]
                     if ch == "\\":
                         idx += 2
                     elif ch == "$":
@@ -1038,36 +1117,56 @@ def _sh_help_info(lines: list[str]) -> tuple[frozenset[int], dict[int, list[tupl
                         idx += 1
                     continue
                 if top == "arith_p":
-                    if ch == "(":
+                    m_sp = _SH_ARITH_SPEC_RE.search(raw, idx)
+                    if m_sp is None:
+                        idx = n
+                        break
+                    idx = m_sp.start()
+                    if raw[idx] == "(":
                         ctx.append("arith_p")
-                    elif ch == ")":
+                    else:
                         ctx.pop()
                     idx += 1
                     continue
                 if top == "((":
-                    if ch == ")" and raw.startswith("))", idx):
+                    m_sp = _SH_ARITH_SPEC_RE.search(raw, idx)
+                    if m_sp is None:
+                        idx = n
+                        break
+                    idx = m_sp.start()
+                    if raw[idx] == ")" and raw.startswith("))", idx):
                         ctx.pop()
                         idx += 2
-                    elif ch == "(":
+                    elif raw[idx] == "(":
                         ctx.append("arith_p")
                         idx += 1
                     else:
                         idx += 1
                     continue
                 if top == "`":
-                    if ch == "\\":
+                    m_sp = _SH_BACKTICK_SPEC_RE.search(raw, idx)
+                    if m_sp is None:
+                        idx = n
+                        break
+                    idx = m_sp.start()
+                    if raw[idx] == "\\":
                         idx += 2
-                    elif ch == "`":
+                    else:
                         ctx.pop()
                         idx += 1
-                    else:
-                        idx += 1
                     continue
-                # top in ("$(", "$(case_hdr", "$(case_pat", "$(case_body")
+                # top in ("$(", "$(case_word", "$(case_in", "$(case_pat", "$(case_body")
                 if ch == "\\":
+                    if idx == n - 1 or raw[idx:] == "\\\r":
+                        sub_line_cont = True
+                        break
+                    if top == "$(case_word":
+                        ctx[-1] = "$(case_in"
                     idx += 2
                     continue
                 if ch == "$":
+                    if top == "$(case_word":
+                        ctx[-1] = "$(case_in"
                     if raw.startswith("$((", idx):
                         ctx.append("((")
                         idx += 3
@@ -1085,7 +1184,13 @@ def _sh_help_info(lines: list[str]) -> tuple[frozenset[int], dict[int, list[tupl
                         ctx.append("$'")
                         idx += 2
                         continue
+                    if sub_cmd_pos:
+                        sub_cmd_pos[-1] = False
+                    idx += 1
+                    continue
                 if ch in ("'", '"', "`"):
+                    if top == "$(case_word":
+                        ctx[-1] = "$(case_in"
                     ctx.append(ch)
                     idx += 1
                     continue
@@ -1108,6 +1213,9 @@ def _sh_help_info(lines: list[str]) -> tuple[frozenset[int], dict[int, list[tupl
                     idx += 3 if raw.startswith(";;&", idx) else 2
                     continue
                 if ch == "(":
+                    if top == "$(case_pat":
+                        idx += 1
+                        continue
                     ctx.append("$(")
                     sub_cmd_pos.append(True)
                     idx += 1
@@ -1117,15 +1225,15 @@ def _sh_help_info(lines: list[str]) -> tuple[frozenset[int], dict[int, list[tupl
                         ctx[-1] = "$(case_body"
                         if sub_cmd_pos:
                             sub_cmd_pos[-1] = True
-                    elif top == "$(case_hdr":
+                    elif top in ("$(case_word", "$(case_in"):
                         ctx.pop()
                         if ctx and ctx[-1] == "$(":
                             ctx.pop()
                             if sub_cmd_pos:
                                 sub_cmd_pos.pop()
                     else:
-                        ctx.pop()
-                        if sub_cmd_pos:
+                        popped = ctx.pop()
+                        if popped == "$(" and sub_cmd_pos:
                             sub_cmd_pos.pop()
                     idx += 1
                     continue
@@ -1137,27 +1245,33 @@ def _sh_help_info(lines: list[str]) -> tuple[frozenset[int], dict[int, list[tupl
                 if ch in " \t\r":
                     idx += 1
                     continue
-                if ch.isalpha() or ch == "_":
-                    end_w = idx + 1
-                    while end_w < n and (raw[end_w].isalnum() or raw[end_w] == "_"):
-                        end_w += 1
-                    w = raw[idx:end_w]
-                    if top == "$(case_hdr" and w == "in":
-                        ctx[-1] = "$(case_pat"
-                    elif top in ("$(case_pat", "$(case_body") and w == "esac":
-                        ctx.pop()
-                        if sub_cmd_pos:
-                            sub_cmd_pos[-1] = True
-                    elif w == "case" and sub_cmd_pos and sub_cmd_pos[-1]:
-                        ctx.append("$(case_hdr")
-                        sub_cmd_pos[-1] = False
-                    elif sub_cmd_pos:
-                        sub_cmd_pos[-1] = w in _SH_CMD_POS_KEYWORDS
-                    idx = end_w
+                if ch in "<>":
+                    idx += 1
                     continue
-                if sub_cmd_pos:
+                end_w = idx + 1
+                while end_w < n and raw[end_w] not in " \t\r;|&()<>'\"`$\\":
+                    end_w += 1
+                w = raw[idx:end_w]
+                bare_w = (idx == 0 or raw[idx - 1] in " \t\r;|&()<>") and (end_w >= n or raw[end_w] in " \t\r;|&()<>")
+                if top == "$(case_word":
+                    ctx[-1] = "$(case_in"
+                    if sub_cmd_pos:
+                        sub_cmd_pos[-1] = False
+                elif top == "$(case_in" and bare_w and w == "in":
+                    ctx[-1] = "$(case_pat"
+                elif top == "$(case_pat" and bare_w and w == "esac":
+                    ctx.pop()
+                    if sub_cmd_pos:
+                        sub_cmd_pos[-1] = True
+                elif top == "$(case_body" and bare_w and w == "esac" and sub_cmd_pos and sub_cmd_pos[-1]:
+                    ctx.pop()
+                    sub_cmd_pos[-1] = True
+                elif top in ("$(", "$(case_body") and bare_w and w == "case" and sub_cmd_pos and sub_cmd_pos[-1]:
+                    ctx.append("$(case_word")
                     sub_cmd_pos[-1] = False
-                idx += 1
+                elif sub_cmd_pos:
+                    sub_cmd_pos[-1] = bare_w and w in _SH_CMD_POS_KEYWORDS
+                idx = end_w
                 continue
 
             ch = raw[idx]
@@ -1293,6 +1407,12 @@ def _sh_help_info(lines: list[str]) -> tuple[frozenset[int], dict[int, list[tupl
                 process_token("REDIR", op, lineno, rstart, idx + len(op), False, False)
                 idx += len(op)
                 continue
+            if ch == "&" and raw.startswith(("&>>", "&>"), idx):
+                op = "&>>" if raw.startswith("&>>", idx) else "&>"
+                flush_word(idx)
+                process_token("REDIR", op, lineno, idx, idx + len(op), False, False)
+                idx += len(op)
+                continue
             if ch in (";", "&", "|", "(", ")"):
                 op3 = raw[idx : idx + 3]
                 if op3 == ";;&":
@@ -1314,8 +1434,19 @@ def _sh_help_info(lines: list[str]) -> tuple[frozenset[int], dict[int, list[tupl
                 word_active, word_start, word_bare, word_dynamic, word_chars = True, idx, True, False, []
             if ch == "$":
                 word_dynamic = True
-            word_chars.append(ch)
-            idx += 1
+                word_chars.append(ch)
+                idx += 1
+            elif ch == "#":
+                word_chars.append(ch)
+                idx += 1
+            else:
+                m_pw = _SH_PLAIN_WORD_RE.match(raw, idx)
+                if m_pw is not None:
+                    word_chars.append(raw[idx : m_pw.end()])
+                    idx = m_pw.end()
+                else:
+                    word_chars.append(ch)
+                    idx += 1
 
         if ctx:
             if help_blocks:
@@ -1325,7 +1456,9 @@ def _sh_help_info(lines: list[str]) -> tuple[frozenset[int], dict[int, list[tupl
                     help_blocks[-1]["spans"].append((lineno, word_start, n))
             else:
                 non_help_lines.add(lineno)
-            if pending and not _ends_with_unescaped_backslash(raw):
+            if ctx[-1] in ("$(", "$(case_body") and sub_cmd_pos and not sub_line_cont:
+                sub_cmd_pos[-1] = True
+            if pending and not sub_line_cont and not _ends_with_unescaped_backslash(raw):
                 body = pending.pop(0)
                 joined = False
         elif not line_cont:
@@ -1383,80 +1516,128 @@ def _js_help_info(
             cur += 1
         return -1
 
+    def skip_ws(cur: int) -> int:
+        while cur < n and code_src[cur] in " \t\r\n":
+            cur += 1
+        return cur
+
+    def skip_type_expr(cur: int, stop_mode: str) -> int:
+        prev_tok = ":"
+        while cur < n:
+            if in_str[cur]:
+                cur += 1
+                continue
+            ch = code_src[cur]
+            if ch in " \t\r\n":
+                cur += 1
+                continue
+            if ch == ";":
+                return -1
+            if ch == "(":
+                cur = scan_delim(cur, "(", ")")
+                if cur < 0:
+                    return -1
+                prev_tok = ")"
+                continue
+            if ch == "[":
+                cur = scan_delim(cur, "[", "]")
+                if cur < 0:
+                    return -1
+                prev_tok = "]"
+                continue
+            if ch == "<":
+                cur = scan_delim(cur, "<", ">")
+                if cur < 0:
+                    return -1
+                prev_tok = ">"
+                continue
+            if ch == "{":
+                if stop_mode == "fn" and prev_tok not in _JS_TYPE_OBJ_PREV:
+                    return cur
+                cur = scan_delim(cur, "{", "}")
+                if cur < 0:
+                    return -1
+                prev_tok = "}"
+                continue
+            if ch == "=" and code_src.startswith("=>", cur):
+                if stop_mode == "arrow":
+                    return cur
+                prev_tok = "=>"
+                cur += 2
+                continue
+            if stop_mode == "var" and ch == "=" and not code_src.startswith("==", cur):
+                return cur
+            if ch.isalpha() or ch in ("_", "$"):
+                end_i = cur + 1
+                while end_i < n and (code_src[end_i].isalnum() or code_src[end_i] in ("_", "$")):
+                    end_i += 1
+                prev_tok = code_src[cur:end_i]
+                cur = end_i
+                continue
+            prev_tok = ch
+            cur += 1
+        return -1
+
+    def read_kw(cur: int, kw: str) -> int:
+        end_k = cur + len(kw)
+        if code_src.startswith(kw, cur) and (end_k >= n or not (code_src[end_k].isalnum() or code_src[end_k] in ("_", "$"))):
+            return end_k
+        return -1
+
+    cands = sorted(
+        [(m.start(), m.end(), False) for m in _JS_USAGE_FN_RE.finditer(code_src)]
+        + [(m.start(), m.end(), True) for m in _JS_USAGE_VAR_RE.finditer(code_src)],
+        key=lambda item: item[0],
+    )
     help_ranges: list[tuple[int, int]] = []
-    for m in _JS_USAGE_FN_RE.finditer(code_src):
-        pos = m.start()
+    for pos, end_m, is_var in cands:
         if in_str[pos] or (help_ranges and pos < help_ranges[-1][1]):
             continue
-        p = m.end()
-        while p < n and code_src[p] in " \t\r\n":
-            p += 1
+        p = skip_ws(end_m)
+        is_arrow = False
+        if is_var:
+            if p < n and not in_str[p] and code_src[p] == ":":
+                p = skip_type_expr(p + 1, "var")
+                if p < 0:
+                    continue
+            if p >= n or in_str[p] or code_src[p] != "=" or code_src.startswith(("==", "=>"), p):
+                continue
+            p = skip_ws(p + 1)
+            after_async = read_kw(p, "async") if p < n and not in_str[p] else -1
+            if after_async >= 0:
+                p = skip_ws(after_async)
+            after_fn = read_kw(p, "function") if p < n and not in_str[p] else -1
+            if after_fn >= 0:
+                p = skip_ws(after_fn)
+                if p < n and not in_str[p] and (code_src[p].isalpha() or code_src[p] in ("_", "$")):
+                    while p < n and (code_src[p].isalnum() or code_src[p] in ("_", "$")):
+                        p += 1
+                    p = skip_ws(p)
+            else:
+                is_arrow = True
         if p < n and not in_str[p] and code_src[p] == "<":
             p = scan_delim(p, "<", ">")
             if p < 0:
                 continue
-            while p < n and code_src[p] in " \t\r\n":
+            p = skip_ws(p)
+        if p < n and not in_str[p] and code_src[p] == "(":
+            p = scan_delim(p, "(", ")")
+            if p < 0:
+                continue
+        elif is_arrow and p < n and not in_str[p] and (code_src[p].isalpha() or code_src[p] in ("_", "$")):
+            while p < n and (code_src[p].isalnum() or code_src[p] in ("_", "$")):
                 p += 1
-        if p >= n or in_str[p] or code_src[p] != "(":
+        else:
             continue
-        p = scan_delim(p, "(", ")")
-        if p < 0:
-            continue
-        while p < n and code_src[p] in " \t\r\n":
-            p += 1
+        p = skip_ws(p)
         if p < n and not in_str[p] and code_src[p] == ":":
-            p += 1
-            prev_tok = ":"
-            while p < n:
-                if in_str[p]:
-                    p += 1
-                    continue
-                ch = code_src[p]
-                if ch in " \t\r\n":
-                    p += 1
-                    continue
-                if ch == ";":
-                    p = n
-                    break
-                if ch == "(":
-                    p = scan_delim(p, "(", ")")
-                    if p < 0:
-                        break
-                    prev_tok = ")"
-                    continue
-                if ch == "[":
-                    p = scan_delim(p, "[", "]")
-                    if p < 0:
-                        break
-                    prev_tok = "]"
-                    continue
-                if ch == "<":
-                    p = scan_delim(p, "<", ">")
-                    if p < 0:
-                        break
-                    prev_tok = ">"
-                    continue
-                if ch == "{":
-                    if prev_tok in _JS_TYPE_OBJ_PREV:
-                        p = scan_delim(p, "{", "}")
-                        if p < 0:
-                            break
-                        prev_tok = "}"
-                        continue
-                    break
-                if ch == "=" and code_src.startswith("=>", p):
-                    prev_tok = "=>"
-                    p += 2
-                    continue
-                if ch.isalpha() or ch in ("_", "$"):
-                    end_i = p + 1
-                    while end_i < n and (code_src[end_i].isalnum() or code_src[end_i] in ("_", "$")):
-                        end_i += 1
-                    prev_tok = code_src[p:end_i]
-                    p = end_i
-                    continue
-                prev_tok = ch
-                p += 1
+            p = skip_type_expr(p + 1, "arrow" if is_arrow else "fn")
+            if p < 0:
+                continue
+        if is_arrow:
+            if p >= n or in_str[p] or not code_src.startswith("=>", p):
+                continue
+            p = skip_ws(p + 2)
         if p < 0 or p >= n or in_str[p] or code_src[p] != "{":
             continue
         end_pos = scan_delim(p, "{", "}")
@@ -1646,7 +1827,14 @@ def _py_is_writer_expr(node: ast.AST, svars: dict[str, ast.AST], bindings: dict[
     return False
 
 
-def _scan_python_semantic(rel: str, lines: list[str], source: str, help_lines: frozenset[int]) -> list[EmissionSite]:
+def _scan_python_semantic(
+    rel: str,
+    lines: list[str],
+    source: str,
+    help_lines: frozenset[int],
+    py_tree: ast.Module | None = None,
+    has_py_tree: bool = False,
+) -> list[EmissionSite]:
     if not any(tok in source for tok in _PY_FAST_TOKENS):
         return []
     sites: list[EmissionSite] = []
@@ -1657,10 +1845,13 @@ def _scan_python_semantic(rel: str, lines: list[str], source: str, help_lines: f
             seen.add((gid, lineno, kind))
             sites.append(EmissionSite(gid, rel, lineno, kind, lines[lineno - 1].strip()[:200] if 1 <= lineno <= len(lines) else ""))
 
-    try:
-        tree = ast.parse(source)
-    except SyntaxError:
-        tree = None
+    if has_py_tree:
+        tree = py_tree
+    else:
+        try:
+            tree = ast.parse(source)
+        except SyntaxError:
+            tree = None
 
     if "fm-guard:" in source:
         interior: set[int] = set()
@@ -1693,7 +1884,9 @@ def _scan_python_semantic(rel: str, lines: list[str], source: str, help_lines: f
                     add(m.group(1), ln)
         return sites
 
-    doc_ids = _docstring_node_ids(tree) | _help_arg_node_ids(tree)
+    doc_ids = _docstring_node_ids(tree)
+    if any(k in source for k in ("ArgumentParser", "add_argument", "add_parser")):
+        doc_ids |= _help_arg_node_ids(tree)
     bindings = _py_module_bindings(tree)
     if "GUARDS" in bindings and isinstance(bindings["GUARDS"], ast.Dict):
         for val_node in bindings["GUARDS"].values:
@@ -1703,7 +1896,7 @@ def _scan_python_semantic(rel: str, lines: list[str], source: str, help_lines: f
     def walk_scope(scope_node: ast.AST, svars: dict[str, ast.AST]) -> None:
         for child in ast.iter_child_nodes(scope_node):
             if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                walk_scope(child, _py_direct_assigns(child))
+                walk_scope(child, {**svars, **_py_direct_assigns(child)})
                 continue
             if isinstance(child, ast.Call):
                 callee = child.func.id if isinstance(child.func, ast.Name) else (child.func.attr if isinstance(child.func, ast.Attribute) else None)
@@ -1906,7 +2099,7 @@ def _scan_semantic_file(cache: _RepoCache, rel: str, lines: list[str], source: s
     if kind == "py":
         if not any(tok in source for tok in _PY_FAST_TOKENS):
             return []
-        return _scan_python_semantic(rel, lines, source, cache.help_lines(rel))
+        return _scan_python_semantic(rel, lines, source, cache.help_lines(rel), py_tree=cache.py_ast(rel), has_py_tree=True)
     if not any(tok in source for tok in _OTHER_FAST_TOKENS):
         return []
     help_lines, help_spans = cache.help_info(rel)
@@ -2012,16 +2205,15 @@ def _file_calls_event_writer(cache: _RepoCache, rel: str) -> bool:
     help_lines, help_spans = cache.help_info(rel)
 
     if kind == "py":
-        try:
-            tree = ast.parse(source)
-        except SyntaxError:
+        tree = cache.py_ast(rel)
+        if tree is None:
             return False
         bindings = _py_module_bindings(tree)
 
         def has_call(scope_node: ast.AST, svars: dict[str, ast.AST]) -> bool:
             for child in ast.iter_child_nodes(scope_node):
                 if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                    if child.name not in _PY_HELP_FN_NAMES and has_call(child, _py_direct_assigns(child)):
+                    if child.name not in _PY_HELP_FN_NAMES and has_call(child, {**svars, **_py_direct_assigns(child)}):
                         return True
                     continue
                 if isinstance(child, ast.Call) and getattr(child, "lineno", 0) not in help_lines:
@@ -2175,7 +2367,7 @@ def _compute_telemetry_lines(cache: _RepoCache, rel: str) -> frozenset[int]:
             def walk_tel(scope_node: ast.AST, svars: dict[str, ast.AST]) -> None:
                 for child in ast.iter_child_nodes(scope_node):
                     if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                        walk_tel(child, _py_direct_assigns(child))
+                        walk_tel(child, {**svars, **_py_direct_assigns(child)})
                         continue
                     if isinstance(child, ast.Call):
                         callee = child.func.id if isinstance(child.func, ast.Name) else (child.func.attr if isinstance(child.func, ast.Attribute) else None)
@@ -2361,7 +2553,6 @@ def _sh_structure(lines: list[str]) -> tuple[list[bool], list[tuple[int, int, st
         idx, n = 0, len(raw)
         while idx < n:
             top = ctx[-1] if ctx else None
-            ch = raw[idx]
             if top == "'":
                 end_q = raw.find("'", idx)
                 if end_q < 0:
@@ -2370,38 +2561,52 @@ def _sh_structure(lines: list[str]) -> tuple[list[bool], list[tuple[int, int, st
                 idx = end_q + 1
                 continue
             if top == "$'":
-                if ch == "\\":
+                m_sp = _SH_SQUOTE_DOLLAR_RE.search(raw, idx)
+                if m_sp is None:
+                    break
+                idx = m_sp.start()
+                if raw[idx] == "\\":
                     idx += 2
                     continue
-                if ch == "'":
-                    ctx.pop()
+                ctx.pop()
                 idx += 1
                 continue
             if top == '"':
+                m_sp = _SH_DQUOTE_SPEC_RE.search(raw, idx)
+                if m_sp is None:
+                    break
+                idx = m_sp.start()
+                ch = raw[idx]
                 if ch == "\\":
                     idx += 2
                     continue
                 if ch == '"':
                     ctx.pop()
                     idx += 1
-                elif raw.startswith("$((", idx):
-                    ctx.append("((")
-                    idx += 3
-                elif raw.startswith("$(", idx):
-                    ctx.append("$(")
-                    idx += 2
-                    subs = [e for e in subs if e[0] < len(ctx)] + [(len(ctx), idx)]
-                elif raw.startswith("${", idx):
-                    ctx.append("${")
-                    idx += 2
-                elif ch == "`":
+                elif ch == "$":
+                    if raw.startswith("$((", idx):
+                        ctx.append("((")
+                        idx += 3
+                    elif raw.startswith("$(", idx):
+                        ctx.append("$(")
+                        idx += 2
+                        subs = [e for e in subs if e[0] < len(ctx)] + [(len(ctx), idx)]
+                    elif raw.startswith("${", idx):
+                        ctx.append("${")
+                        idx += 2
+                    else:
+                        idx += 1
+                else:
                     ctx.append("`")
                     idx += 1
                     subs = [e for e in subs if e[0] < len(ctx)] + [(len(ctx), idx)]
-                else:
-                    idx += 1
                 continue
             if top == "${":
+                m_sp = _SH_PARAM_SPEC_RE.search(raw, idx)
+                if m_sp is None:
+                    break
+                idx = m_sp.start()
+                ch = raw[idx]
                 if ch == "\\":
                     idx += 2
                 elif ch in ("'", '"'):
@@ -2414,6 +2619,10 @@ def _sh_structure(lines: list[str]) -> tuple[list[bool], list[tuple[int, int, st
                     idx += 1
                 continue
             if top == "((":
+                m_sp = _SH_ARITH_SPEC_RE.search(raw, idx)
+                if m_sp is None:
+                    break
+                idx = m_sp.start()
                 if raw.startswith("))", idx):
                     ctx.pop()
                     idx += 2
@@ -2424,6 +2633,11 @@ def _sh_structure(lines: list[str]) -> tuple[list[bool], list[tuple[int, int, st
                     idx += 1
                 continue
 
+            m_sp = _SH_STRUCT_OUTER_RE.search(raw, idx)
+            if m_sp is None:
+                break
+            idx = m_sp.start()
+            ch = raw[idx]
             if ch == "\\":
                 idx += 2
                 continue
@@ -2439,25 +2653,28 @@ def _sh_structure(lines: list[str]) -> tuple[list[bool], list[tuple[int, int, st
                 ctx.append("$(")
                 idx += 1
                 continue
-            if raw.startswith("$((", idx):
+            if ch == "$":
+                if raw.startswith("$((", idx):
+                    ctx.append("((")
+                    idx += 3
+                    continue
+                if raw.startswith("$(", idx):
+                    ctx.append("$(")
+                    idx += 2
+                    subs = [e for e in subs if e[0] < len(ctx)] + [(len(ctx), idx)]
+                    continue
+                if raw.startswith("${", idx):
+                    ctx.append("${")
+                    idx += 2
+                    continue
+                if raw.startswith("$'", idx):
+                    ctx.append("$'")
+                    idx += 2
+                    continue
+                idx += 1
+                continue
+            if ch == "(" and raw.startswith("((", idx) and (idx == 0 or raw[idx - 1] in " \t;&|("):
                 ctx.append("((")
-                idx += 3
-                continue
-            if raw.startswith("((", idx) and (idx == 0 or raw[idx - 1] in " \t;&|("):
-                ctx.append("((")
-                idx += 2
-                continue
-            if raw.startswith("$(", idx):
-                ctx.append("$(")
-                idx += 2
-                subs = [e for e in subs if e[0] < len(ctx)] + [(len(ctx), idx)]
-                continue
-            if raw.startswith("${", idx):
-                ctx.append("${")
-                idx += 2
-                continue
-            if raw.startswith("$'", idx):
-                ctx.append("$'")
                 idx += 2
                 continue
             if ch == "`":
@@ -2471,18 +2688,19 @@ def _sh_structure(lines: list[str]) -> tuple[list[bool], list[tuple[int, int, st
                 continue
             if ch == "#" and (idx == 0 or raw[idx - 1] in " \t;&|()"):
                 break
-            if raw.startswith("<<<", idx):
-                idx += 3
-                continue
-            if raw.startswith("<<", idx):
-                parsed = _parse_sh_heredoc_delim(raw, idx)
-                if parsed is None:
-                    return [False] * len(lines), [], [False] * len(lines)
-                while subs and (subs[-1][0] > len(ctx) or ctx[subs[-1][0] - 1] not in ("$(", "`")):
-                    subs.pop()
-                pending.append((parsed[0], parsed[1], parsed[3], _sh_heredoc_body_kind(raw[subs[-1][1] if subs else 0 : idx])))
-                idx = parsed[2]
-                continue
+            if ch == "<":
+                if raw.startswith("<<<", idx):
+                    idx += 3
+                    continue
+                if raw.startswith("<<", idx):
+                    parsed = _parse_sh_heredoc_delim(raw, idx)
+                    if parsed is None:
+                        return [False] * len(lines), [], [False] * len(lines)
+                    while subs and (subs[-1][0] > len(ctx) or ctx[subs[-1][0] - 1] not in ("$(", "`")):
+                        subs.pop()
+                    pending.append((parsed[0], parsed[1], parsed[3], _sh_heredoc_body_kind(raw[subs[-1][1] if subs else 0 : idx])))
+                    idx = parsed[2]
+                    continue
             idx += 1
         if pending and not _ends_with_unescaped_backslash(raw):
             body = pending.pop(0)

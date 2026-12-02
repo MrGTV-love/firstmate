@@ -539,6 +539,11 @@ for hb_file, hb_src, exp_pairs in (
     ("bin/gguard.sh", '#!/usr/bin/env bash\ncase "$1" in\n  -h|--help) echo ";; esac"; fm_refuse gguard blocked ;;\n  *) fm_refuse unknown-id blocked ;;\nesac\n', {("E1", "gguard"), ("E2", "unknown-id")}),
     ("bin/gguard.ts", 'function usage<T extends { a: string }>(x: T): { b: string } | null { console.log("}"); fmRefuse("gguard", "x"); }\nfmRefuse("unknown-id", "x");\n', {("E1", "gguard"), ("E2", "unknown-id")}),
     ("bin/gguard.mjs", 'function usage() { console.log("{"); }\nfmRefuse("unknown-id", "x");\n', {("E1", "gguard"), ("E2", "unknown-id")}),
+    ("bin/gguard.sh", '#!/usr/bin/env bash\ncase "$1" in\n  -h) x=$(\n    echo hi\n    case "$2" in (a) echo esac ;; (b) echo ")" ;; esac\n  ); fm_refuse gguard blocked ;;\nesac\nfm_refuse unknown-id blocked\n', {("E1", "gguard"), ("E2", "unknown-id")}),
+    ("bin/gguard.sh", '#!/usr/bin/env bash\nusage() {\n  time -p { echo hi; }\n  coproc worker { echo hi; }\n  echo &>/dev/null }\n  fm_refuse gguard blocked\n}\nfm_refuse unknown-id blocked\n', {("E1", "gguard"), ("E2", "unknown-id")}),
+    ("bin/gguard.mjs", 'function usage() { if (a) /}/; fmRefuse("gguard", "x"); }\nfunction showUsage() { if (a) /{/g.test(s); }\nfmRefuse("unknown-id", "x");\nfunction other() { return 1; }\n', {("E1", "gguard"), ("E2", "unknown-id")}),
+    ("bin/gguard.ts", 'export const printUsage: (x: string) => void = async (x: string): Promise<{ a: string }> => { console.log("}"); fmRefuse("gguard", "x"); }; fmRefuse("unknown-id", "x");\n', {("E1", "gguard"), ("E2", "unknown-id")}),
+    ("bin/gguard.ts", 'const showHelp = function() { console.log("}"); fmRefuse("gguard", "x"); };\nconst usage = { msg: fmRefuse("unknown-id", "x") };\n', {("E1", "gguard"), ("E2", "unknown-id")}),
 ):
     (hlp_call / hb_file).write_text(hb_src, encoding="utf-8")
     edit_reg(hlp_call, lambda r, hf=hb_file: r["guards"][0].update({"owner": hf, "remedy": hf}))
