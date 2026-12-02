@@ -898,6 +898,19 @@ class TestReviewRegressions(unittest.TestCase):
         self.assertIsNone(self.adapter.rows["call-1"].hold_kind)
         self.assertTrue(self.ledger.attest_origin("origin-task", verify_only=True).ok)
 
+        # After the released task later completes normally (done, still without hold_kind), verify still passes.
+        self.adapter.rows["call-1"] = _row("call-1", state="done", hold_kind=None)
+        self.assertTrue(self.ledger.attest_origin("origin-task", verify_only=True).ok)
+
+        # Re-holding while open and externally unholding (active=True in ledger, hold_kind=None on row) still fails verify.
+        self._hold("call-2", origin="origin-task")
+        (self.ctx.state_dir / "origin-task.meta").write_text(
+            "decisions_reviewed=1\ndecision_keys=call-2\n", encoding="utf-8"
+        )
+        self.adapter.rows["call-2"] = _row("call-2", state="done", hold_kind=None)
+        with self.assertRaises(hl.HoldLedgerError):
+            self.ledger.attest_origin("origin-task", verify_only=True)
+
         self.adapter.rows["plain"] = _row("plain")
         (self.ctx.state_dir / "origin-task.meta").write_text(
             "decisions_reviewed=1\ndecision_keys=plain\n", encoding="utf-8"
@@ -1009,6 +1022,189 @@ class TestReviewRegressions(unittest.TestCase):
     def test_gerrit_close_evidence_is_a_merged_change_with_its_url(self) -> None:
         change = hl.RetainedDeliverable("gerrit", "https://gerrit.example.test/c/proj/+/42", "")
         self.assertEqual(hl._deliverable_ledger_args(change), ("merged_pr", change.value))
+
+    def _write_retain_marker(self, task_id: str, spawn_gen: str, pr_url: str, *, mode: str = "retain") -> Path:
+        marker = self.ctx.state_dir / f"{task_id}.backlog-close"
+        marker.write_text(
+            f"id={task_id}\n"
+            f"data={self.ctx.data_dir}\n"
+            f"spawn_gen={spawn_gen}\n"
+            f"cleanup_incomplete=0\n"
+            f"mode={mode}\n"
+            f"arg=--pr\n"
+            f"arg={pr_url}\n",
+            encoding="utf-8",
+        )
+        os.chmod(marker, 0o600)
+        return marker
+
+    def test_pending_retention_is_persisted_before_backend_close(self) -> None:
+        ledger = self.ledger
+        observed_before_done: dict[str, hl.RetainedDeliverable | None] = {}
+
+        class CrashAfterDoneAdapter(hl.InMemoryBacklogAdapter):
+            crash_ids: set[str] = set()
+
+            def complete_task(
+                self, task_id: str, summary_body: str, deliverable: hl.RetainedDeliverable | None
+            ) -> tuple[str, ...]:
+                observed_before_done[task_id] = ledger._read_entries_readonly()[task_id].retained_deliverable
+                out = super().complete_task(task_id, summary_body, deliverable)
+                if task_id in self.crash_ids:
+                    self.crash_ids.remove(task_id)
+                    raise RuntimeError("simulated crash after backend done")
+                return out
+
+        adapter = CrashAfterDoneAdapter()
+        self.adapter = ledger.backlog = adapter
+
+        # 1. answer path: crash right after backend done, then replay.
+        self._hold("ans-ret")
+        pr_ans = "https://github.com/org/repo/pull/101"
+        self._write_retain_marker("ans-ret", "gen-a1", pr_ans)
+        adapter.crash_ids.add("ans-ret")
+        with self.assertRaisesRegex(RuntimeError, "simulated crash"):
+            ledger.resolve(hl.ResolveRequest(mode="answer", task_id="ans-ret", text="Ship it"))
+        self.assertEqual(observed_before_done["ans-ret"].value, pr_ans)  # type: ignore[union-attr]
+        self.assertEqual(adapter.rows["ans-ret"].state, "done")
+        # Replay after simulated marker removal still preserves the durable retained deliverable.
+        (self.ctx.state_dir / "ans-ret.backlog-close").unlink()
+        replay = ledger.resolve(hl.ResolveRequest(mode="answer", task_id="ans-ret", text="Ship it"))
+        self.assertTrue(replay.ok)
+        stored_ans = ledger._read_entries_readonly()["ans-ret"]
+        self.assertFalse(stored_ans.active)
+        self.assertIsNotNone(stored_ans.retained_deliverable)
+        self.assertEqual(stored_ans.retained_deliverable.value, pr_ans)  # type: ignore[union-attr]
+
+        # 2. withdraw path: pending retention is durable before backend close.
+        self._hold("wdr-ret")
+        self._hold("ruling-wdr")
+        ledger.resolve(hl.ResolveRequest(mode="answer", task_id="ruling-wdr", text="Supersedes wdr-ret"))
+        pr_wdr = "https://github.com/org/repo/pull/102"
+        self._write_retain_marker("wdr-ret", "gen-w1", pr_wdr)
+        adapter.crash_ids.add("wdr-ret")
+        with self.assertRaisesRegex(RuntimeError, "simulated crash"):
+            ledger.resolve(hl.ResolveRequest(mode="withdraw", task_id="wdr-ret", ruling_id="ruling-wdr", text="moot"))
+        self.assertEqual(observed_before_done["wdr-ret"].value, pr_wdr)  # type: ignore[union-attr]
+        (self.ctx.state_dir / "wdr-ret.backlog-close").unlink()
+        ledger.resolve(hl.ResolveRequest(mode="withdraw", task_id="wdr-ret", ruling_id="ruling-wdr", text="moot"))
+        self.assertEqual(ledger._read_entries_readonly()["wdr-ret"].retained_deliverable.value, pr_wdr)  # type: ignore[union-attr]
+
+        # 3. reconcile close path: pending retention is durable before backend close.
+        self._hold("rec-ret")
+        pr_rec = "https://github.com/org/repo/pull/103"
+        self._write_retain_marker("rec-ret", "gen-r1", pr_rec)
+        adapter.crash_ids.add("rec-ret")
+        with self.assertRaisesRegex(RuntimeError, "simulated crash"):
+            ledger.resolve(
+                hl.ResolveRequest(mode="reconcile_close", task_id="rec-ret", text="Verified", verified_outcome="answered")
+            )
+        self.assertEqual(observed_before_done["rec-ret"].value, pr_rec)  # type: ignore[union-attr]
+        (self.ctx.state_dir / "rec-ret.backlog-close").unlink()
+        ledger.resolve(
+            hl.ResolveRequest(mode="reconcile_close", task_id="rec-ret", text="Verified", verified_outcome="answered")
+        )
+        self.assertEqual(ledger._read_entries_readonly()["rec-ret"].retained_deliverable.value, pr_rec)  # type: ignore[union-attr]
+
+    def test_pending_retention_checks_spawn_gen_and_supersedes_older_deliverable(self) -> None:
+        # Stale marker (older spawn_gen than current meta) must not be attached and is discarded.
+        self._hold("stale-gen")
+        meta = self.ctx.state_dir / "stale-gen.meta"
+        meta.write_text("kind=ship\nspawn_gen=gen-new\n", encoding="utf-8")
+        os.chmod(meta, 0o600)
+        stale_marker = self._write_retain_marker("stale-gen", "gen-old", "https://github.com/org/repo/pull/11")
+        self.ledger.resolve(hl.ResolveRequest(mode="answer", task_id="stale-gen", text="Done"))
+        self.assertIsNone(self.ledger._read_entries_readonly()["stale-gen"].retained_deliverable)
+        self.assertFalse(stale_marker.exists())
+
+        # Matching spawn_gen marker IS attached.
+        self._hold("match-gen")
+        meta2 = self.ctx.state_dir / "match-gen.meta"
+        meta2.write_text("kind=ship\nspawn_gen=gen-cur\n", encoding="utf-8")
+        os.chmod(meta2, 0o600)
+        pr_cur = "https://github.com/org/repo/pull/12"
+        self._write_retain_marker("match-gen", "gen-cur", pr_cur)
+        self.ledger.resolve(hl.ResolveRequest(mode="answer", task_id="match-gen", text="Done"))
+        self.assertEqual(self.ledger._read_entries_readonly()["match-gen"].retained_deliverable.value, pr_cur)  # type: ignore[union-attr]
+
+        # Newer pending marker supersedes an already-recorded older deliverable and archives the old one.
+        self._hold("newer-ret")
+        old_pr = "https://github.com/org/repo/pull/20"
+        new_pr = "https://github.com/org/repo/pull/21"
+        self.ledger.record_deliverable_retention(
+            "newer-ret", hl.RetainedDeliverable("pr", old_pr, "2026-12-01T00:00:00Z")
+        )
+        self._write_retain_marker("newer-ret", "gen-next", new_pr)
+        self.ledger.resolve(
+            hl.ResolveRequest(mode="reconcile_close", task_id="newer-ret", text="Verified", verified_outcome="answered")
+        )
+        final = self.ledger._read_entries_readonly()["newer-ret"]
+        self.assertEqual(final.retained_deliverable.value, new_pr)  # type: ignore[union-attr]
+        self.assertEqual([d.value for d in final.historical_deliverables], [old_pr])
+
+    def test_crlf_reconcile_word_is_rejected_on_close_and_close_key(self) -> None:
+        self._hold("crlf-rec")
+        bad_ev = self.base / "reconcile-crlf.txt"
+        bad_ev.write_bytes(b"reconcile\r\n")
+        with self.assertRaisesRegex(hl.HoldLedgerError, "reconcile requests verification"):
+            self.ledger.resolve(
+                hl.ResolveRequest(
+                    mode="reconcile_close", task_id="crlf-rec", decision_file=bad_ev, verified_outcome="answered"
+                )
+            )
+        status_file = self.ctx.state_dir / "owner-1.status"
+        status_file.write_text("2026-12-01T00:00:00Z needs-decision [key=k1]: confirm\n", encoding="utf-8")
+        with self.assertRaisesRegex(hl.HoldLedgerError, "reconcile requests verification"):
+            self.ledger.resolve(
+                hl.ResolveRequest(
+                    mode="reconcile_close_key",
+                    owner_id="owner-1",
+                    key="k1",
+                    decision_file=bad_ev,
+                    verified_outcome="answered",
+                )
+            )
+
+    def test_non_executable_tasks_axi_exits_unreadable_and_slack_probe_refuses_exit_1_error(self) -> None:
+        stub_dir = self.base / "nonexec-bin"
+        stub_dir.mkdir()
+        fake_axi = stub_dir / "tasks-axi"
+        fake_axi.write_text("#!/bin/sh\necho 0.2.6\n", encoding="utf-8")
+        os.chmod(fake_axi, 0o644)
+        (self.ctx.data_dir / "backlog.md").write_text("# Backlog\n\n## Queued\n", encoding="utf-8")
+        env = dict(os.environ, PATH=str(stub_dir), FM_HOME=str(self.ctx.fm_home))
+        env.pop("FM_TASKS_AXI_COMPATIBLE", None)
+        proc = subprocess.run(
+            [sys.executable, "-I", str(BIN / "fm_hold_ledger.py"), "open", "t1", "--identity"],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(proc.returncode, 2, proc.stderr)
+        self.assertIn("cannot run tasks-axi", proc.stderr)
+
+        import fm_slack_watch as sw  # type: ignore[import-not-found]
+
+        watch = sw.Watch.__new__(sw.Watch)
+        orig_run = sw.run
+        try:
+            sw.run = lambda *a, **kw: subprocess.CompletedProcess(a, 1, "", "Traceback: PermissionError\n")
+            with self.assertRaisesRegex(sw.SlackError, "open_probe_failed"):
+                watch.probe("t1")
+            sw.run = lambda *a, **kw: subprocess.CompletedProcess(a, 1, "", "")
+            self.assertEqual(watch.probe("t1"), (1, "unknown"))
+        finally:
+            sw.run = orig_run
+
+    def test_holds_view_active_typed_null_until_overrides_stale_backlog_date(self) -> None:
+        self._hold("mixed-gen")
+        self.adapter.rows["mixed-gen"] = _row("mixed-gen", held=True, hold_kind="captain", hold_until="2099-01-01")
+        view = self.ledger.inspect(hl.LedgerQuery(view="holds", now_epoch=1796083200))
+        item = next(h for h in view.payload["holds"] if h["task_id"] == "mixed-gen")
+        self.assertIsNone(item["until"])
+        self.assertEqual(item["hold_bucket"], "live")
+        self.assertTrue(item["captain_actionable"])
 
 
 class TestControlLockCustody(unittest.TestCase):

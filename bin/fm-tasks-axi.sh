@@ -279,6 +279,10 @@ guard_completion() {
   case "$FM_BACKLOG_ROW_KIND" in ship|scout) ;; *) return 0 ;; esac
   [ ! -e "${FM_STATE_OVERRIDE:-$FM_HOME/state}/$id.meta" ] \
     || fail "$id has a live task record; complete it with bin/fm-teardown.sh $id, which owns the landing proof"
+  if [ -n "${RAW_TASK_ID:-}" ] && [ "$RAW_TASK_ID" != "$id" ] \
+    && [ -e "${FM_STATE_OVERRIDE:-$FM_HOME/state}/$RAW_TASK_ID.meta" ]; then
+    fail "$RAW_TASK_ID has a live task record; complete it with bin/fm-teardown.sh $RAW_TASK_ID, which owns the landing proof"
+  fi
   if [ "${FM_BACKLOG_ROW_STATE%% *}" != "done" ] && [ "$FM_BACKLOG_ROW_HOLD_KIND" = captain ]; then
     fail "$id is an open captain call; resolve it with bin/fm-captain-hold.sh answer or reconcile close before completing the deliverable"
   fi
@@ -330,8 +334,20 @@ fi
 GUARD_ARGS=()
 GUARD_STRIP_DROP=0
 LEDGER_CLOSE_ARGS=()
+RAW_TASK_ID=
 parse_task_mutation "$@"
 if [ "$TASK_HELP" = 0 ] && [[ "$TASK_ID" =~ ^[A-Za-z0-9._-]+$ ]]; then
+  RAW_TASK_ID=$TASK_ID
+  if [ -z "$FM_BACKLOG_AXI_FILE" ]; then
+    if fm_backlog_canonical_id "$DATA" "$TASK_ID"; then
+      TASK_ID=$FM_BACKLOG_CANONICAL_ID
+    else
+      case "$TASK_COMMAND" in
+        done|close) fail "cannot identify the task being completed: ${FM_BACKLOG_ROW_ERROR:-unreadable backlog}" ;;
+        start|reopen) fail "cannot identify task $TASK_ID: ${FM_BACKLOG_ROW_ERROR:-unreadable backlog}" ;;
+      esac
+    fi
+  fi
   # shellcheck source=bin/fm-wake-lib.sh
   . "$SCRIPT_DIR/fm-wake-lib.sh"
   trap task_mutation_cleanup EXIT

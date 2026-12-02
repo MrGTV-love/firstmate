@@ -72,8 +72,12 @@ FM_BACKLOG_TRANSITION_SKIP=
 # Set by the mutating helpers when they return non-zero.
 FM_BACKLOG_TRANSITION_ERROR=
 FM_BACKLOG_ROW_RESULT=
+FM_BACKLOG_ROW_ID=
 FM_BACKLOG_ROW_STATE=
 FM_BACKLOG_ROW_ERROR=
+# Set by fm_backlog_canonical_id on success: the canonical row id or supplied id.
+# shellcheck disable=SC2034 # Output global, read by sourcing callers.
+FM_BACKLOG_CANONICAL_ID=
 # Set by fm_backlog_row_probe on a found row: the tasks-axi hold kind, empty when
 # the row is not held.
 # shellcheck disable=SC2034 # Output global, read by the sourcing caller.
@@ -558,14 +562,16 @@ EOF
 }
 
 fm_backlog_row_probe() {  # <data-dir> <id>
-  local data authorized_data=$1 id=$2 out state held blocked hold_kind command_status source_status
+  local data authorized_data=$1 id=$2 out row_id state held blocked hold_kind command_status source_status
   if ! data=$(fm_backlog_data_absolute "$1"); then
     FM_BACKLOG_ROW_RESULT=error
+    FM_BACKLOG_ROW_ID=
     FM_BACKLOG_ROW_STATE=
     FM_BACKLOG_ROW_ERROR="data directory cannot be resolved: $1"
     return 1
   fi
   FM_BACKLOG_ROW_RESULT=error
+  FM_BACKLOG_ROW_ID=
   FM_BACKLOG_ROW_STATE=
   FM_BACKLOG_ROW_HOLD_KIND=
   FM_BACKLOG_ROW_KIND=
@@ -594,6 +600,7 @@ fm_backlog_row_probe() {  # <data-dir> <id>
     fi
     return "$command_status"
   fi
+  row_id=$(printf '%s\n' "$out" | sed -n 's/^  id: *//p' | head -1 | tr -d '"')
   state=$(printf '%s\n' "$out" | sed -n 's/^  state: *//p' | head -1)
   held=$(printf '%s\n' "$out" | sed -n 's/^  held: *//p' | head -1)
   blocked=$(printf '%s\n' "$out" | sed -n 's/^  blocked: *//p' | head -1)
@@ -604,12 +611,31 @@ fm_backlog_row_probe() {  # <data-dir> <id>
     return 1
   fi
   FM_BACKLOG_ROW_RESULT=found
+  FM_BACKLOG_ROW_ID=$row_id
   FM_BACKLOG_ROW_STATE="$state ${held:-no} ${blocked:-no}"
   case "$hold_kind" in
     ''|'"-"'|-) FM_BACKLOG_ROW_HOLD_KIND= ;;
     *) FM_BACKLOG_ROW_HOLD_KIND=$hold_kind ;;
   esac
   return 0
+}
+
+# Resolve a possibly-bare task id to the backend's canonical row id before
+# acquiring per-task custody locks so preparation, transition, rollback, and
+# hold resolution share one lock identity. Sets FM_BACKLOG_CANONICAL_ID on
+# return 0 (either the canonical row id or the supplied id when absent) and
+# returns non-zero with FM_BACKLOG_ROW_ERROR on an unreadable backlog.
+fm_backlog_canonical_id() {  # <data-dir> <id>
+  local data=$1 id=$2
+  FM_BACKLOG_CANONICAL_ID=$id
+  if fm_backlog_row_probe "$data" "$id"; then
+    if [ -n "$FM_BACKLOG_ROW_ID" ] && [[ "$FM_BACKLOG_ROW_ID" =~ ^[A-Za-z0-9._-]+$ ]] \
+       && [ "$FM_BACKLOG_ROW_ID" != "." ] && [ "$FM_BACKLOG_ROW_ID" != ".." ]; then
+      FM_BACKLOG_CANONICAL_ID=$FM_BACKLOG_ROW_ID
+    fi
+    return 0
+  fi
+  [ "$FM_BACKLOG_ROW_RESULT" = not_found ]
 }
 
 # Run one tasks-axi mutation against <home>'s backlog, capturing its first

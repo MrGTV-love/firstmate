@@ -670,9 +670,14 @@ backlog_json() (  # [<backlog-path>] - defaults to this home's $BACKLOG
           | if $le == null then .
             else
               (if .hold_kind == "captain" then
-                 .hold_set = ($le.hold_set // .hold_set)
-                 | .hold_reason = (if ($le.reason // "") != "" then $le.reason else .hold_reason end)
-                 | .hold_until = ($le.until // .hold_until)
+                 if ($le.active // false) then
+                   .hold_set = ($le.hold_set // .hold_set)
+                   | .hold_reason = (if ($le.reason // "") != "" then $le.reason else .hold_reason end)
+                   | .hold_until = (if ($le | has("until")) then $le.until else .hold_until end)
+                 elif .state == "done" then
+                   .hold_set = ($le.hold_set // .hold_set)
+                   | .hold_reason = (if ($le.reason // "") != "" then $le.reason else .hold_reason end)
+                 else . end
                else . end)
               | .captain_drop = ((.captain_drop // false)
                   or ($le.retained_deliverable != null and $le.retained_deliverable.kind == "dropped"))

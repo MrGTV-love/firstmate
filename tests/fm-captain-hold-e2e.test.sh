@@ -184,7 +184,8 @@ assert_contains "$sep_out" "reconcile-requests: created=1 skipped=0" "a line sep
 
 # Without the backend, a hold read is an error, never a closed or empty answer
 mkdir -p "$TMP/no-axi"
-for tool in bash python3 dirname ps; do ln -sf "$(command -v "$tool")" "$TMP/no-axi/$tool"; done
+for tool in bash dirname ps; do ln -sf "$(command -v "$tool")" "$TMP/no-axi/$tool"; done
+ln -sf "$(python3 -c 'import sys; print(sys.executable)')" "$TMP/no-axi/python3"
 set +e
 PATH="$TMP/no-axi" "$ROOT/bin/fm-captain-hold.sh" open sep-call --identity >/dev/null 2>&1
 no_axi_open=$?
@@ -320,5 +321,129 @@ META
   /usr/bin/sandbox-exec -f "$profile" python3 -c "open('$wt/allowed.txt', 'w').write('ok')" \
     || fail "confined worker could not write its own worktree"
 fi
+
+# 7. Snapshot active typed null until is authoritative over stale dated backlog row
+mixed_home="$TMP/mixed-home"
+mkdir -p "$mixed_home/data" "$mixed_home/state" "$mixed_home/config"
+cat > "$mixed_home/data/backlog.md" <<'MD'
+# Backlog
+
+## In flight
+
+## Queued
+- [ ] mixed-q - Mixed opening (kind: captain) (since 2026-01-01) (hold: Old dated call) (hold-kind: captain) (hold-until: 2099-01-01)
+
+## Done
+MD
+cat > "$mixed_home/data/hold-ledger.json" <<'JSON'
+{
+  "schema": "fm-hold-ledger.v1",
+  "entries": {
+    "mixed-q": {
+      "task_id": "mixed-q",
+      "title": "Mixed opening",
+      "repo": "firstmate",
+      "kind": "captain",
+      "active": true,
+      "hold_set": "2026-12-01T00:00:00Z",
+      "until": null,
+      "reason": "New undated call",
+      "owner": "captain",
+      "origin": null,
+      "category": "spend",
+      "if_no": "Stay at current tier",
+      "recommendation": null,
+      "frozen_project": null,
+      "resolutions": [],
+      "reconcile_notes": [],
+      "retained_deliverable": null,
+      "historical_deliverables": []
+    }
+  }
+}
+JSON
+chmod 600 "$mixed_home/data/hold-ledger.json"
+mixed_snap=$(FM_HOME="$mixed_home" FM_DATA_OVERRIDE="$mixed_home/data" FM_STATE_OVERRIDE="$mixed_home/state" \
+  FM_CONFIG_OVERRIDE="$mixed_home/config" "$ROOT/bin/fm-fleet-snapshot.sh" --contribution-input)
+assert_equals "null" "$(printf '%s' "$mixed_snap" | jq -r '.backlog.records[] | select(.id == "mixed-q") | .hold_until')" \
+  "snapshot must treat active ledger until=null as authoritative over a stale backlog hold-until"
+assert_equals "live" "$(printf '%s' "$mixed_snap" | jq -r '.backlog.records[] | select(.id == "mixed-q") | .hold_bucket')" \
+  "snapshot must classify a new undated active opening as live, not dated"
+
+# 8. fm-tasks-axi.sh canonicalizes bare task id before taking restart custody lock
+canon_home="$TMP/canon-home"
+mkdir -p "$canon_home/data" "$canon_home/state" "$canon_home/config" "$TMP/canon-bin"
+cat > "$canon_home/.tasks.toml" <<'TOML'
+backend = "beads"
+TOML
+cat > "$TMP/canon-bin/tasks-axi" <<'SH'
+#!/usr/bin/env bash
+case "${1:-}" in
+  --version) echo "tasks-axi 0.2.6"; exit 0 ;;
+  update|mv) echo "usage: --archive-body [<id>...]"; exit 0 ;;
+  show)
+    printf 'task:\n  id: fm-bare\n  title: Bare alias task\n  state: queued\n  kind: ship\n  held: no\n  blocked: no\n'
+    exit 0
+    ;;
+  start)
+    [ -L "$CANON_STATE/.control-fm-bare.lock" ] || { echo "missing canonical lock" >&2; exit 9; }
+    [ ! -e "$CANON_STATE/.control-bare.lock" ] || { echo "held bare lock instead of canonical lock" >&2; exit 8; }
+    exit 0
+    ;;
+esac
+exit 0
+SH
+chmod +x "$TMP/canon-bin/tasks-axi"
+CANON_STATE="$canon_home/state" FM_HOME="$canon_home" FM_DATA_OVERRIDE="$canon_home/data" \
+  FM_STATE_OVERRIDE="$canon_home/state" FM_CONFIG_OVERRIDE="$canon_home/config" PATH="$TMP/canon-bin:$PATH" \
+  "$ROOT/bin/fm-tasks-axi.sh" start bare >/dev/null \
+  || fail "fm-tasks-axi.sh start bare must hold canonical .control-fm-bare.lock across transition"
+
+# 9. FM_TASKS_AXI_TIMEOUT reaps bounded tasks-axi child in its separate session
+wedge_home="$TMP/wedge-home"
+mkdir -p "$wedge_home/data" "$wedge_home/state" "$wedge_home/config" "$TMP/wedge-bin"
+cat > "$wedge_home/data/backlog.md" <<'MD'
+# Backlog
+
+## In flight
+
+## Queued
+- [ ] wedge-1 - Wedged show (kind: ship) (since 2026-01-01)
+
+## Done
+MD
+wedge_pid_file="$TMP/wedge.pid"
+cat > "$TMP/wedge-bin/tasks-axi" <<SH
+#!/usr/bin/env bash
+case "\${1:-}" in
+  --version) echo "tasks-axi 0.2.6"; exit 0 ;;
+  update|mv) echo "usage: --archive-body [<id>...]"; exit 0 ;;
+  show)
+    echo "\$\$" > "$wedge_pid_file"
+    exec sleep 60
+    ;;
+esac
+exit 0
+SH
+chmod +x "$TMP/wedge-bin/tasks-axi"
+set +e
+FM_HOME="$wedge_home" FM_DATA_OVERRIDE="$wedge_home/data" FM_STATE_OVERRIDE="$wedge_home/state" \
+  FM_CONFIG_OVERRIDE="$wedge_home/config" FM_TASKS_AXI_TIMEOUT=1 FM_TASKS_AXI_COMPATIBLE=1 PATH="$TMP/wedge-bin:$PATH" \
+  bash -c 'set -u; . "$1/bin/fm-tasks-axi-lib.sh"; . "$1/bin/fm-backlog-transition-lib.sh"; fm_backlog_retain "$2" wedge-1 --note "local main"' \
+  _ "$ROOT" "$wedge_home/data" >/dev/null 2>&1
+wedge_rc=$?
+set -e
+[ "$wedge_rc" -ne 0 ] || fail "fm_backlog_retain must fail when FM_TASKS_AXI_TIMEOUT expires"
+[ -s "$wedge_pid_file" ] || fail "wedged tasks-axi show did not start"
+wedge_pid=$(cat "$wedge_pid_file")
+wedge_alive=1
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  if ! kill -0 "$wedge_pid" 2>/dev/null; then
+    wedge_alive=0
+    break
+  fi
+  sleep 0.05
+done
+[ "$wedge_alive" -eq 0 ] || { kill -9 "$wedge_pid" 2>/dev/null || true; fail "FM_TASKS_AXI_TIMEOUT left wedged tasks-axi show PID $wedge_pid orphaned"; }
 
 echo "ok: fm-captain-hold-e2e"

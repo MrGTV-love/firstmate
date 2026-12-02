@@ -1869,6 +1869,8 @@ class Watch:
         result = run('fm-captain-hold.sh', 'open', key, '--identity')
         if result.returncode not in (0, 1, 2):
             raise SlackError('open_probe_failed')
+        if result.returncode == 1 and ((result.stderr or '').strip() or (result.stdout or '').strip()):
+            raise SlackError('open_probe_failed')
         return result.returncode, result.stdout.strip() or 'unknown'
 
     def hold(self, record):
