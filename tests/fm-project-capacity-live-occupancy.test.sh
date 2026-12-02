@@ -294,6 +294,30 @@ test_relaunch_without_a_completed_handoff_never_takes_a_held_project_lock() {
   pass "a relaunch whose handoff never completed leaves a competing holder's project lock alone and refuses"
 }
 
+test_paused_worker_without_recorded_endpoint_keeps_its_place() {
+  local case_dir home out rc=0
+  case_dir=$(make_case paused-no-window task-fresh)
+  home="$case_dir/home"
+  declare_capacity "$home" "project 1"
+  install_endpoint_tmux "$case_dir"
+
+  cat > "$home/state/paused-nowin.meta" <<EOF
+kind=ship
+project=$case_dir/project
+worktree=$case_dir/wt-paused-nowin
+branch=fm/paused-nowin
+mode=no-mistakes
+yolo=off
+spawn_gen=s1700000100.1.1
+EOF
+  printf 'paused [at=1700000200]: endpoint line missing from record\n' > "$home/state/paused-nowin.status"
+
+  out=$(spawn_ship "$case_dir" task-fresh "$case_dir/unused") || rc=$?
+  expect_code "$DEFER_EXIT" "$rc" "a paused record with no recorded window must fail closed and keep its place: $out"
+  assert_contains "$out" "paused-nowin" "deferral must name the paused record with missing window"
+  pass "paused: without a recorded endpoint fails closed to active"
+}
+
 test_unreadable_status_file_fails_closed() {
   local case_dir home out rc=0
   case_dir=$(make_case unreadable-status task-c)
@@ -311,6 +335,7 @@ test_unreadable_status_file_fails_closed() {
 test_inactive_status_records_free_capacity_without_removing_meta
 test_unprovable_incarnation_boundary_keeps_the_place
 test_paused_worker_with_live_endpoint_keeps_its_place
+test_paused_worker_without_recorded_endpoint_keeps_its_place
 test_relaunch_of_paused_worker_checks_capacity_while_active_relaunch_passes
 test_relaunched_pr_record_holds_a_place_and_keeps_its_pr
 test_relaunch_without_a_completed_handoff_never_takes_a_held_project_lock

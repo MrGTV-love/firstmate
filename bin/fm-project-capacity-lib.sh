@@ -192,12 +192,11 @@ fm_project_capacity_record_pr_released() {  # <meta>
   [ -n "$(fm_meta_get "$1" pr)" ] && [ -z "$(fm_meta_get "$1" pr_relaunched_gen)" ]
 }
 
-# Return 0 when <meta>'s recorded endpoint is positively dead or missing, or
-# the record names no endpoint at all. Every unreadable, unverified, or
-# invalid answer returns 1.
+# Return 0 when <meta>'s recorded endpoint is positively dead or missing.
+# Every empty, unreadable, unverified, or invalid endpoint returns 1.
 fm_project_capacity_record_endpoint_gone() {  # <meta> <id>
   local agent
-  [ -n "$(fm_meta_get "$1" window)" ] || return 0
+  [ -n "$(fm_meta_get "$1" window)" ] || return 1
   agent=$(fm_backend_validate_task_endpoint "$1" "$2" 2>/dev/null \
     && fm_backend_agent_state "$FM_BACKEND_VALIDATED_BACKEND" "$FM_BACKEND_VALIDATED_TARGET" 2>/dev/null) || return 1
   case "$agent" in
@@ -211,12 +210,13 @@ fm_project_capacity_record_endpoint_gone() {  # <meta> <id>
 # `failed:`), a pre-admission slot refusal, or a `paused:` whose endpoint is
 # gone. The read takes at most one tail window (bin/fm-status-cap-lib.sh) of the
 # incarnation's bytes, and the legacy stamp is read by the shared [at=] parser,
-# so a log too large or a stamp written twice keeps the place. With `relaunch`, the caller is about to replace that endpoint, so a
-# `paused:` event counts as inactive without the endpoint read. Returns 1 when
-# active (no status file, no event for this incarnation, any other event, or an
-# incarnation boundary that cannot be proved), and returns 2 with
-# FM_PROJECT_CAPACITY_ERROR when the status file exists as a symlink or cannot
-# be read (fail closed).
+# so a log too large or a stamp written twice keeps the place. With `relaunch`
+# (passed only by bin/fm-control.sh, which stops the live agent before replacing
+# it), a `paused:` event triggers a conservative capacity check before the stop.
+# Returns 1 when active (no status file, no event for this incarnation, any
+# other event, or an incarnation boundary that cannot be proved), and returns 2
+# with FM_PROJECT_CAPACITY_ERROR when the status file exists as a symlink or
+# cannot be read (fail closed).
 fm_project_capacity_record_inactive() {  # <meta> <state> [relaunch]
   local meta=$1 state=$2 id sfile bytes size window start scan last='' spawn_gen spawn_ep at_ep cap_verb
   id=$(basename "$meta" .meta)

@@ -4666,7 +4666,7 @@ SPAWN_PROJECT_CAPACITY_ANY=
 spawn_relaunch_holds_no_place() {
   local rc=0
   fm_project_capacity_record_pr_released "$STATE/$ID.meta" && return 0
-  fm_project_capacity_record_inactive "$STATE/$ID.meta" "$STATE" relaunch || rc=$?
+  fm_project_capacity_record_inactive "$STATE/$ID.meta" "$STATE" || rc=$?
   return "$rc"
 }
 if [ "$KIND" != secondmate ]; then
