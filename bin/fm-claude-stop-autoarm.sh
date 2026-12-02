@@ -166,6 +166,10 @@ else
 fi
 # shellcheck source=bin/fm-hook-host-lib.sh
 . "$SCRIPT_DIR/fm-hook-host-lib.sh"
+if fm_is_non_supervisor_session; then
+  [ -t 0 ] || cat >/dev/null 2>&1 || true
+  exit 0
+fi
 # shellcheck source=bin/fm-supervision-engine-lib.sh
 . "$SCRIPT_DIR/fm-supervision-engine-lib.sh"
 

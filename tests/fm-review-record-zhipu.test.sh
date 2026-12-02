@@ -1,0 +1,192 @@
+#!/usr/bin/env bash
+# Behavior tests for Zhipu/GLM model-family classification and provider
+# resolution in bin/fm-review-record.py (and bin/fm-guard-readiness.py).
+set -u
+
+# shellcheck source=tests/lib.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+
+RECORD="$ROOT/bin/fm-review-record.py"
+JQ_BIN=$(command -v jq) || fail "test needs jq"
+TMP_ROOT=$(fm_test_tmproot fm-review-record-zhipu)
+URL=https://github.com/example/repo/pull/9
+NM_FIXTURE="$TMP_ROOT/nm-home"
+fm_test_empty_pipeline_db "$NM_FIXTURE"
+
+TEMPLATE_WT="$TMP_ROOT/template-wt"
+fm_git_init_commit "$TEMPLATE_WT"
+BASE=$(git -C "$TEMPLATE_WT" rev-parse HEAD)
+git -C "$TEMPLATE_WT" -c user.name='Firstmate Tests' -c user.email='tests@example.invalid' \
+  commit -q --allow-empty -m 'ship implementation'
+HEAD1=$(git -C "$TEMPLATE_WT" rev-parse HEAD)
+
+make_case() {  # <name> [ship author model]
+  local name=$1 author=${2:-claude-opus-5-5} case_dir
+  case_dir="$TMP_ROOT/$name"
+  mkdir -p "$case_dir/home/state"
+  cp -R "$TEMPLATE_WT" "$case_dir/wt"
+  fm_write_meta "$case_dir/home/state/task-x1.meta" \
+    "worktree=$case_dir/wt" "kind=ship" "model=$author" "branch=fm/fixture" "mode=direct-PR"
+  printf '%s\n' "$case_dir"
+}
+
+record_review() {  # <case_dir> <head> <verdict> <reader> <authors-json>
+  local case_dir=$1 head=$2 verdict=$3 reader=$4 authors=$5
+  printf 'VERDICT: %s head=%s\nIndependent reader evidence.\n' "$verdict" "$head" > "$case_dir/report.md"
+  FM_HOME="$case_dir/home" "$RECORD" review --pr "$URL" --head "$head" --verdict "$verdict" \
+    --reader-model "$reader" --author-groups "$authors" \
+    --loosens-deny-allow-list no --widens-guard no --customer-data-billing-spend no \
+    --report "$case_dir/report.md"
+}
+
+run_verify() {  # <case_dir> <head> [flags...]
+  local case_dir=$1 head=$2
+  shift 2
+  NM_HOME="$NM_FIXTURE" FM_HOME="$case_dir/home" "$RECORD" verify --pr "$URL" --head "$head" \
+    --task task-x1 --base "$BASE" "$@"
+}
+
+test_zhipu_glm_reader_covers_cross_family_and_blocks_self_review() {
+  local case_dir out rc reader bad_reader
+
+  for reader in "zai/glm-5.4" "ZAI/GLM-5.4" "z-ai/glm-5.4" "zhipu/glm-4.5" "zhipuai/glm-5.4" "glm-5.4"; do
+    case_dir=$(make_case "cover-$(printf '%s' "$reader" | tr '/:.' '_')" claude-opus-5-5)
+    record_review "$case_dir" "$HEAD1" PASS "$reader" '{"ship":["claude-opus-5-5"]}' >/dev/null \
+      || fail "record PASS for $reader"
+    rc=0; out=$(run_verify "$case_dir" "$HEAD1" --review-only --json) || rc=$?
+    expect_code 0 "$rc" "$reader PASS must cover anthropic ship author: $out"
+    "$JQ_BIN" -e '.ok == true and .reader_family == "zhipu" and .author_groups.ship[0].family == "anthropic"' \
+      <<<"$out" >/dev/null || fail "$reader did not classify as zhipu: $out"
+    out=$(NM_HOME="$NM_FIXTURE" FM_HOME="$case_dir/home" "$RECORD" plan --pr "$URL" --head "$HEAD1" \
+      --task task-x1 --base "$BASE") || fail "plan failed after $reader PASS"
+    "$JQ_BIN" -e '.uncovered == []' <<<"$out" >/dev/null || fail "plan must report no uncovered groups for $reader: $out"
+  done
+
+  # Same-family zhipu self-review is rejected.
+  case_dir=$(make_case zhipu-self-review glm-5.4)
+  record_review "$case_dir" "$HEAD1" PASS zai/glm-5.4 '{"ship":["glm-5.4"]}' >/dev/null \
+    || fail "record same-family zhipu PASS"
+  rc=0; out=$(run_verify "$case_dir" "$HEAD1" --review-only --json) || rc=$?
+  expect_code 1 "$rc" "same-family zhipu self-review must not qualify"
+  "$JQ_BIN" -e '.ok == false and .error.kind == "not-qualified" and (.error.message | contains("uncovered commit group ship, family zhipu"))' \
+    <<<"$out" >/dev/null || fail "expected uncovered zhipu self-review error: $out"
+
+  # F2: Bare provider names, malformed/non-ASCII IDs, AND Zhipu-prefixed foreign-family tails
+  # (zai/gpt-5, zai/gpt-5<long-s>, z-ai/claude-opus-4-5, zhipu/gpt-5, zhipuai/claude-sonnet-4, zai/o3)
+  # must all be rejected by zhipu_rejected and classify as unknown BEFORE foreign-family fallback.
+  for bad_reader in \
+    "zai" "z-ai" "zhipuai" "zai/" "z-ai/mystery-1" "zai/glm@@" \
+    "zai/gpt-5" "$(printf 'zai/gpt-5\xc5\xbf')" "z-ai/claude-opus-4-5" \
+    "zhipu/gpt-5" "zhipuai/claude-sonnet-4" "zai/o3" \
+    "$(printf 'glm-5.4\xc5\xbf')" "$(printf 'z\xc3\xa4i/glm-5.4')"; do
+    case_dir=$(make_case "bad-$(printf '%s' "$bad_reader" | od -An -tx1 | tr -d ' \n')" claude-opus-5-5)
+    record_review "$case_dir" "$HEAD1" PASS "$bad_reader" '{"ship":["claude-opus-5-5"]}' >/dev/null \
+      || fail "record review for $bad_reader"
+    rc=0; out=$(run_verify "$case_dir" "$HEAD1" --review-only --json) || rc=$?
+    expect_code 1 "$rc" "rejected Zhipu/foreign-tail reader '$bad_reader' must stay unknown and fail verify: $out"
+    "$JQ_BIN" -e '.ok == false and (.error.message | contains("model family unknown"))' \
+      <<<"$out" >/dev/null || fail "expected unknown reader family for '$bad_reader': $out"
+
+    # Also verify as a ship author: must require two distinct known reader families (unknown author rule),
+    # never treated as known openai or anthropic!
+    case_dir=$(make_case "author-$(printf '%s' "$bad_reader" | od -An -tx1 | tr -d ' \n')" "$bad_reader")
+    out=$(NM_HOME="$NM_FIXTURE" FM_HOME="$case_dir/home" "$RECORD" plan --pr "$URL" --head "$HEAD1" \
+      --task task-x1 --base "$BASE") || fail "plan failed for author $bad_reader"
+    "$JQ_BIN" -e '.groups.ship[0].family == "unknown"' <<<"$out" >/dev/null \
+      || fail "author '$bad_reader' must classify as unknown, got: $out"
+  done
+
+  python3 - "$RECORD" <<'PY' || fail "direct zhipu_rejected and model() boundary check failed"
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("fm_rr", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+for bad in ("zai/gpt-5", "zai/gpt-5\u017f", "z-ai/claude-opus-4-5", "zhipu/gpt-5", "zhipuai/o3", "glm-5.4\u017f"):
+    assert mod.zhipu_rejected(bad) is True, f"expected zhipu_rejected({bad!r}) == True"
+    assert mod.model(bad, "model") == "unknown", f"expected model({bad!r}) == 'unknown', got {mod.model(bad, 'model')!r}"
+for good in ("zai/glm-5.4", "z-ai/glm-5.4", "zhipu/glm-4.5", "zhipuai/glm-5.4", "glm-5.4"):
+    assert mod.zhipu_rejected(good) is False, f"expected zhipu_rejected({good!r}) == False"
+    assert mod.model(good, "model") == "zhipu", f"expected model({good!r}) == 'zhipu'"
+PY
+
+  pass "fm-review-record: zai/glm-5.4 classifies as zhipu, blocks self-review, and rejects foreign-family or non-ASCII Zhipu IDs as unknown"
+}
+
+test_zhipu_provider_resolution_in_pipeline_and_certified_runs() {
+  local case_dir nm_db head_tree out rc
+
+  case_dir=$(make_case zhipu-pipeline claude-opus-5-5)
+  printf 'mode=no-mistakes\n' >> "$case_dir/home/state/task-x1.meta"
+  nm_db="$TMP_ROOT/nm-zhipu"
+  mkdir -p "$nm_db"
+  head_tree=$(git -C "$case_dir/wt" rev-parse "$HEAD1^{tree}")
+
+  python3 - "$nm_db/state.sqlite" "$case_dir/wt" "$URL" "$HEAD1" "$head_tree" <<'PY'
+import sqlite3, sys
+db_path, wt, pr, head, tree = sys.argv[1:6]
+db = sqlite3.connect(db_path)
+db.executescript("""
+CREATE TABLE repos (id TEXT PRIMARY KEY, working_path TEXT);
+CREATE TABLE runs (
+  id TEXT PRIMARY KEY, repo_id TEXT, branch TEXT, pr_url TEXT, status TEXT,
+  review_approved_head_sha TEXT, reviewed_head TEXT, reviewed_tree TEXT,
+  served_model TEXT, served_model_provider TEXT,
+  loosens_deny_allow_list TEXT, widens_guard TEXT,
+  customer_data_billing_spend TEXT, protected_class TEXT,
+  review_certified_at INTEGER, created_at INTEGER
+);
+CREATE TABLE step_results (run_id TEXT, step_name TEXT, status TEXT, override_reason TEXT);
+CREATE TABLE agent_invocations (run_id TEXT, agent TEXT, model TEXT, model_provider TEXT, role TEXT);
+""")
+db.execute("INSERT INTO repos VALUES ('repo1', ?)", (wt,))
+db.execute("""INSERT INTO runs VALUES (
+  'run1', 'repo1', 'fm/fixture', ?, 'completed',
+  ?, ?, ?, 'zai/glm-5.4', 'zai',
+  'no', 'no', 'no', 'no', 1700002000, 1700002000
+)""", (pr, head, head, tree))
+db.execute("INSERT INTO step_results VALUES ('run1', 'review', 'completed', '')")
+db.execute("INSERT INTO agent_invocations VALUES ('run1', 'claude', 'claude-opus-5-5', 'anthropic', 'writer')")
+db.execute("INSERT INTO agent_invocations VALUES ('run1', 'omp', 'zai/glm-5.4', 'zai', 'reader')")
+db.commit()
+PY
+
+  rc=0
+  out=$(NM_HOME="$nm_db" FM_HOME="$case_dir/home" "$RECORD" verify --pr "$URL" --head "$HEAD1" \
+    --task task-x1 --base "$BASE" --review-only --json) || rc=$?
+  expect_code 0 "$rc" "in-gate zai/glm-5.4 with provider=zai must certify anthropic ship+pipeline PR: $out"
+  "$JQ_BIN" -e '.ok == true and .source == "no-mistakes" and .reader_family == "zhipu"' <<<"$out" >/dev/null \
+    || fail "expected in-gate source=no-mistakes reader_family=zhipu: $out"
+
+  # Provider boundary: empty model + zai fills zhipu, while mystery+z-ai, malformed glm+openai, and zai/gpt-5+openai stay unknown.
+  local nm_prov="$TMP_ROOT/nm-prov-bounds"
+  mkdir -p "$nm_prov"
+  python3 - "$nm_prov/state.sqlite" "$case_dir/wt" "$URL" <<'PY'
+import sqlite3, sys
+db_path, wt, pr = sys.argv[1:4]
+db = sqlite3.connect(db_path)
+db.executescript("""
+CREATE TABLE repos (id TEXT PRIMARY KEY, working_path TEXT);
+CREATE TABLE runs (id TEXT PRIMARY KEY, repo_id TEXT, branch TEXT, pr_url TEXT);
+CREATE TABLE agent_invocations (run_id TEXT, agent TEXT, model TEXT, model_provider TEXT);
+""")
+db.execute("INSERT INTO repos VALUES ('repo1', ?)", (wt,))
+db.execute("INSERT INTO runs VALUES ('r1', 'repo1', 'fm/fixture', ?)", (pr,))
+db.execute("INSERT INTO agent_invocations VALUES ('r1', 'pi', '', 'zai')")
+db.execute("INSERT INTO agent_invocations VALUES ('r1', 'pi', 'mystery-12', 'z-ai')")
+db.execute("INSERT INTO agent_invocations VALUES ('r1', 'pi', 'glm---', 'openai')")
+db.execute("INSERT INTO agent_invocations VALUES ('r1', 'pi', 'zai/gpt-5\u017f', 'openai')")
+db.commit()
+PY
+
+  out=$(NM_HOME="$nm_prov" FM_HOME="$case_dir/home" "$RECORD" plan --pr "$URL" --head "$HEAD1" \
+    --task task-x1 --base "$BASE") || fail "plan failed on provider-bounds db"
+  "$JQ_BIN" -e '(.groups["no-mistakes:zhipu"] | length == 1) and (.groups["no-mistakes:unknown"] | length == 3) and .groups["no-mistakes:openai"] == null' \
+    <<<"$out" >/dev/null || fail "empty+zai should map to zhipu while mystery+z-ai, glm---, and zai/gpt-5<long-s> stay unknown: $out"
+
+  pass "fm-review-record: zai/z-ai/zhipu/zhipuai provider resolution credits valid GLM runs and bounds foreign/malformed IDs"
+}
+
+fm_test_run_cases \
+  test_zhipu_glm_reader_covers_cross_family_and_blocks_self_review \
+  test_zhipu_provider_resolution_in_pipeline_and_certified_runs \
+  -- "$@"

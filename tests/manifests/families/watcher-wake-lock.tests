@@ -18,6 +18,7 @@ fm-task-inbox.test.sh
 fm-tool-update-check.test.sh
 fm-turnend-foreign-owner-arm-fix.test.sh
 fm-turnend-guard.test.sh
+fm-turnend-non-supervisor.test.sh
 fm-wake-daemon-lifecycle-e2e.test.sh
 fm-wake-drain-unread-status.test.sh
 fm-wake-queue.test.sh

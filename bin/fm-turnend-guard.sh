@@ -128,6 +128,18 @@ for arg in "$@"; do
   esac
 done
 
+# shellcheck source=bin/fm-hook-host-lib.sh
+. "$SCRIPT_DIR/fm-hook-host-lib.sh"
+
+# Standalone Claude background jobs (CLAUDE_BG_SESSION_CREDENTIAL non-empty) and
+# explicit FM_NON_SUPERVISOR=1 tasks running inside a home checkout are not
+# primary supervisors unless FM_SUPERVISOR=1 is set; drain piped hook input so
+# large payloads never trigger EPIPE, skip parent busy-state updates, and exit 0.
+if fm_is_non_supervisor_session; then
+  [ -t 0 ] || cat >/dev/null 2>&1 || true
+  exit 0
+fi
+
 # A Claude secondmate's home carries .fm-busy-stop (bin/fm-spawn.sh), and this
 # guard is then the only Stop writer of the parent home's busy record for that
 # gen: every exit records the Stop's outcome, busy when exit 2 blocks it into a
@@ -159,8 +171,6 @@ trap record_parent_stop_state EXIT
 . "$SCRIPT_DIR/fm-supervision-lib.sh"
 # shellcheck source=bin/fm-primary-scope-lib.sh
 . "$SCRIPT_DIR/fm-primary-scope-lib.sh"
-# shellcheck source=bin/fm-hook-host-lib.sh
-. "$SCRIPT_DIR/fm-hook-host-lib.sh"
 
 # Read the whole turn-end hook payload once; never block on unreadable/absent
 # stdin.

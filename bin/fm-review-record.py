@@ -101,8 +101,11 @@ that covers alone is credited instead, with that carried_from; when the run and 
 cover only together, at is the newest contributing read's time. Under --review-only, any yes trigger on
 the newest review at the read head or on the contributing no-mistakes run still
 refuses.
-A recorded provider that exactly names a family can resolve an otherwise unknown
-author model alias; conflicting provider/model families are unreadable unknown. An invocation that records no
+A recorded provider, matched exactly as a canonical family name or a Zhipu
+route name, can resolve an otherwise unknown author model alias, except that a
+Zhipu provider fills zhipu only for an empty model and no provider fills a
+malformed, non-ASCII or non-GLM id with a glm, zhipu, zhipuai, zai or z-ai
+segment; conflicting provider/model families are unreadable unknown. An invocation that records no
 model and no provider is absent unknown unless its agent is exactly claude. Every invocation counts, including
 cancelled and errored ones. An invocation with an empty model takes a family
 from its agent only when the agent is exactly claude (anthropic); any other
@@ -189,10 +192,16 @@ under the state directory, beside the review records, so no worktree config,
 attribute or merge driver shapes it; see docs/configuration.md 'Review
 carry-over across a base update' for the harm-model reassessment.
 Model families are rederived from ids into anthropic, openai, google, deepseek,
-xai, moonshot, meta (aliases claude, gpt, chatgpt, codex, oN, gemini, gemma, grok,
-kimi, llama, and the exact native Claude names opus, sonnet, haiku, which are
-deliberately anthropic because Claude records bare model names); route prefixes
-ending in / are dropped. Stored typed family fields
+xai, moonshot, meta, zhipu (aliases claude, gpt, chatgpt, codex, oN, gemini,
+gemma, grok, kimi, llama, glm, and the exact native Claude names opus,
+sonnet, haiku, which are deliberately anthropic because Claude records bare
+model names); route prefixes ending in / are dropped, and zai, z-ai and zhipuai
+are recognized only as Zhipu pipeline provider names, never as bare model ids.
+Any id with a glm, zhipu, zhipuai, zai or z-ai segment that contains any
+non-ASCII character, whose last segment is not a Zhipu/GLM family token, or
+whose last segment is not ASCII alphanumeric runs joined by single . _ : or -
+stays unknown (including foreign-family tails such as zai/gpt-5 or
+z-ai/claude-sonnet-4, as well as zai/ and z-ai/mystery-1). Stored typed family fields
 never decide independence. Uncovered-group refusals name each uncovered family,
 reporting any group with an unknown author family before known-family groups.
 For known families they print a review recording command; substitute the actual
@@ -283,7 +292,16 @@ FAMILIES = {"anthropic": "anthropic", "claude": "anthropic",
             "openai": "openai", "gpt": "openai", "chatgpt": "openai", "codex": "openai",
             "google": "google", "gemini": "google", "gemma": "google",
             "deepseek": "deepseek", "xai": "xai", "grok": "xai",
-            "moonshot": "moonshot", "kimi": "moonshot", "meta": "meta", "llama": "meta"}
+            "moonshot": "moonshot", "kimi": "moonshot", "meta": "meta", "llama": "meta",
+            "zhipu": "zhipu", "glm": "zhipu"}
+# Only canonical provider names plus explicit Zhipu provider route spellings
+# map from agent_invocations.model_provider and runs.served_model_provider;
+# model aliases (e.g. gpt, sonnet) are never trusted as provider names.
+PROVIDER_FAMILIES = {family: family for family in set(FAMILIES.values())} | {
+    "zai": "zhipu",
+    "z-ai": "zhipu",
+    "zhipuai": "zhipu",
+}
 RECORDED_FAMILIES = set(FAMILIES.values()) | {"unknown"}
 
 
@@ -309,10 +327,29 @@ def nonempty(value, field):
     return value
 
 
+def zhipu_rejected(value):
+    if not isinstance(value, str) or not value:
+        return False
+    segments = value.casefold().split("/")
+    if not any(FAMILIES.get(re.match(r"([a-z]*)", seg).group(1)) == "zhipu"
+               or PROVIDER_FAMILIES.get(seg) == "zhipu" for seg in segments):
+        return False
+    tail = segments[-1]
+    tail_family = FAMILIES.get(re.match(r"([a-z]*)", tail).group(1))
+    return (
+        tail_family != "zhipu"
+        or not value.isascii()
+        or not re.fullmatch(r"[a-z0-9]+(?:[._:-][a-z0-9]+)*", tail)
+    )
+
+
 def model(value, field):
     if not isinstance(value, str) or not re.fullmatch(r"[^\s\x00]+", value):
         raise RecordError(f"{field} must be an exact model id")
-    name = re.match(r"([a-z]*)(\d*)", value.casefold().rsplit("/", 1)[-1])
+    if zhipu_rejected(value):
+        return "unknown"
+    tail = value.casefold().rsplit("/", 1)[-1]
+    name = re.match(r"([a-z]*)(\d*)", tail)
     if name.group(1) == "o" and name.group(2):
         return "openai"
     return FAMILIES.get(name.group(1), "unknown")
@@ -589,7 +626,7 @@ def repo_working_paths(worktree, meta):
 
 
 def provider_family(provider):
-    return provider if provider in RECORDED_FAMILIES - {"unknown"} else ""
+    return PROVIDER_FAMILIES.get(provider, "") if isinstance(provider, str) else ""
 
 
 def resolve_served_reader(served_model, provider):
@@ -691,10 +728,14 @@ def derived_authors(home, pr, head, task, base):
                         item = modelled(exact_model or ("claude" if agent == "claude" else "unknown"), "pipeline model")
                         # Only fresh database evidence supplies a provider; typed
                         # declarations and historical family fields never do.
+                        # Never let a Zhipu provider promote a non-empty malformed
+                        # or unrecognized model id, and never let any provider fill
+                        # any id that zhipu_rejected() rejects.
                         pf = provider_family(provider)
                         if pf:
                             if item["family"] == "unknown":
-                                item["family"] = pf
+                                if (pf != "zhipu" or not exact_model) and not zhipu_rejected(exact_model):
+                                    item["family"] = pf
                             elif item["family"] != pf:
                                 item["family"] = "unknown"
                         models.append(item)

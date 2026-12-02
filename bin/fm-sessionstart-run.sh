@@ -85,11 +85,13 @@ stand_down() {
   exit 0
 }
 
-# The same two eligibility owners the nudge wrapper uses, so a no-mistakes gate
-# agent and an unmarked task worktree can never run a session start for a home
-# they do not own. Pi's preflight-only status preserves that intentional silence
-# without mistaking it for a failed eligible attempt that needs the manual nudge.
+# The same eligibility owners the nudge and turn-end wrappers use, so a
+# no-mistakes gate agent, a standalone non-supervisor background job, and an
+# unmarked task worktree can never run a session start for a home they do not
+# own. Pi's preflight-only status preserves that intentional silence without
+# mistaking it for a failed eligible attempt that needs the manual nudge.
 fm_is_gate_agent "$FM_ROOT" && stand_down
+fm_is_non_supervisor_session && stand_down
 if [ ! -d "$STATE" ] && fm_primary_root_matches "$FM_ROOT"; then
   if ! MKDIR_ERR=$(mkdir -p "$STATE" 2>&1); then
     printf 'fm-sessionstart-run: startup could not create the state directory %s: %s\n' \

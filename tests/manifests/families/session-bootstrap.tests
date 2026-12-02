@@ -9,6 +9,7 @@ fm-gate-refuse.test.sh
 fm-gotmp.test.sh
 fm-pack-refs-key.test.sh
 fm-session-start.test.sh
+fm-sessionstart-non-supervisor.test.sh
 fm-sessionstart-nudge.test.sh
 fm-startup-network.test.sh
 fm-tangle-guard.test.sh

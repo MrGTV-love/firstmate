@@ -844,6 +844,13 @@ DOCKER_MARKER_RULE=${DOCKER_MARKER_RULE%$'\n'}
 DOCKER_MARKER_RULE+="
    Start the stack through \`$(shell_quote "$FM_ROOT/bin/fm-stack-start.sh") -- <start command...>\`, which refuses with exit 75 while the disk holds less than the free-disk floor; on 75 free space on the volume and start again, never loop on it."
 
+# Shared execution-order and anti-drift rules for ship and scout crewmates.
+IFS= read -r -d '' SHARED_EXECUTION_ORDER_RULES <<'EOF' || true
+11. Tracer bullet first: complete the core deliverable and verify one end-to-end case before adding multi-case harnesses, extra review passes, or auxiliary tooling.
+12. Reset the plan on a steering redirect rather than patching rules onto superseded steps, and keep out-of-scope side findings parked behind the primary deliverable.
+EOF
+SHARED_EXECUTION_ORDER_RULES=${SHARED_EXECUTION_ORDER_RULES%$'\n'}
+
 if [ "$KIND" = scout ]; then
 if "$SCRIPT_DIR/fm-bootstrap.sh" lavish-compatible >/dev/null 2>&1; then
   LAVISH_LINE='If your deliverable is a visual artifact the captain will review and iterate on, use the lavish-axi rule: arm your board with bin/fm-procevent-lavish.sh arm <artifact.html> --for <task-id>; never run lavish-axi poll yourself. Re-arm with the reply after each nonterminal round to acknowledge it, route the board feedback through your steering inbox, write needs-decision [key=board-review] with the live board URL when the captain owes a decision, and stop at session_ended or an empty End without re-arming - acknowledge that final round with bin/fm-procevent.sh handled <source-id> <sequence> to conclude and retire your board.'
@@ -890,6 +897,7 @@ $SHARED_INFRA_RULE
 $PRIVATE_SERVICE_RULE
 $SHARED_PROC_BUDGET_RULE
 $DOCKER_MARKER_RULE
+$SHARED_EXECUTION_ORDER_RULES
 
 $WAIT_BLOCK$INBOX_SECTION
 
@@ -982,6 +990,7 @@ $SHARED_INFRA_RULE
 $PRIVATE_SERVICE_RULE
 $SHARED_PROC_BUDGET_RULE
 $DOCKER_MARKER_RULE
+$SHARED_EXECUTION_ORDER_RULES
 
 $WAIT_BLOCK$INBOX_SECTION
 

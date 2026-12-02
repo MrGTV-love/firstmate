@@ -26,6 +26,7 @@ fm-pr-state.test.sh
 fm-review-diff.test.sh
 fm-review-record.test.sh
 fm-review-record-calibrated.test.sh
+fm-review-record-zhipu.test.sh
 fm-teardown-bundle-sweep.test.sh
 fm-teardown-bundle.test.sh
 fm-teardown-by-path-audit.test.sh
