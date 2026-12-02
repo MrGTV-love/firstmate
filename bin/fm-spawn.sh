@@ -2261,7 +2261,7 @@ spawn_abort_cleanup() {
       fi
     fi
   fi
-  if [ "$endpoint_closed" = 0 ] && [ "$SPAWN_ACQUIRE_LEASED" = 1 ]; then
+  if [ "$endpoint_closed" = 0 ] && [ "$SPAWN_ACQUIRE_LEASED" = 1 ] && [ "$SPAWN_LAUNCH_SENT" = 0 ] && [ "$SPAWN_ACQUIRE_PARTIAL_REFUSAL" = 0 ]; then
     echo "warning: pool slot ${WT:-unknown} stays leased to ${SPAWN_ACQUIRE_HOLDER:-this task} because this attempt's endpoint was not proved closed; return it after the endpoint is gone" >&2
   fi
   if [ "${RELAUNCH_RELOCATING:-0}" = 1 ] && [ "${SPAWN_RELOCATE_NEWLY_LEASED:-0}" = 1 ] && [ "${RELAUNCH_REPLACEMENT_PENDING:-0}" = 1 ]; then

@@ -1012,6 +1012,13 @@ fm_fake_exit0() {
 if [ "\${1:-}" = --root ] && [ "\$#" -ge 2 ]; then shift 2; fi
 [ -z "\${FM_FAKE_TREEHOUSE_LOG:-}" ] || printf 'treehouse %s\\n' "\$*" >> "\$FM_FAKE_TREEHOUSE_LOG"
 case "\${1:-}" in
+  lease)
+    if [ "\${2:-}" = --help ]; then
+      printf 'usage: treehouse lease --path <slot> --lease-holder <holder> --json\n'
+      exit 0
+    fi
+    printf '{"path":"%s","lease_id":"fake-lease"}\n' "\${3:-}"
+    exit 0 ;;
   pool-dir)
     while IFS= read -r line; do
       case "\$line" in "worktree "*) wt=\${line#worktree } ;; *) continue ;; esac

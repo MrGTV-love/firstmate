@@ -922,6 +922,48 @@ class TestLeaseCustodyIsNeverLostOrGuessed(unittest.TestCase):
         )
         self.assertTrue(ok_allow)
 
+    def test_acquire_preflight_refuses_corrupt_symlink_and_double_read_race_before_get(self) -> None:
+        class _GetTrackingTH(_RecordingTreehouse):
+            def __init__(self, pdir: Path | None, slot: Path) -> None:
+                super().__init__()
+                self._pdir, self._slot = pdir, slot
+            def pool_dir(self, project: Path) -> Path | None: return self._pdir
+            def get_lease(self, project: Path, **_kw: object) -> dict[str, str]:
+                self.calls.append(("get", str(project)))
+                return {"path": str(self._slot), "lease_holder": str(_kw.get("lease_holder") or ""), "lease_id": "L-G"}
+
+        sf = _write_state_json(self.pool, [{"name": "1", "path": self.slot, "leased": False}, {"name": "2", "path": self.slot, "leased": False}])
+        th = _GetTrackingTH(self.pool, self.slot)
+        ports_t = cc.CustodyPorts(forge=cc.FakeForgeAdapter(), runtime=cc.FakeRuntimeAdapter(), governance=cc.FakeGovernanceAdapter(), treehouse=th)
+        with self.assertRaises(cc.CustodyRefusal) as ctx_dup:
+            cc.acquire_copy(cc.AcquireCopyRequest(home=self.home, task_id="t-pre", project=self.proj, mode="fresh", project_lock_held=True), ports_t)
+        self.assertEqual((ctx_dup.exception.rule, th.calls), ("corrupt-treehouse-state", []))
+        sf.unlink()
+        with self.assertRaises(cc.CustodyRefusal) as ctx_mis:
+            cc.acquire_copy(cc.AcquireCopyRequest(home=self.home, task_id="t-pre", project=self.proj, mode="fresh", project_lock_held=True), ports_t)
+        self.assertEqual((ctx_mis.exception.rule, th.calls), ("missing-pool-state", []))
+        sf = _write_state_json(self.pool, [{"name": "1", "path": self.slot, "leased": False}])
+        orig_parse, calls = cc.parse_treehouse_state_strict, [0]
+        def _race_parse(path: Path, *, require_created_at: bool = False) -> cc.StrictPoolState:
+            res = orig_parse(path, require_created_at=require_created_at)
+            calls[0] += 1
+            if calls[0] == 1:
+                sf.write_text('{"worktrees": [{"name": "1", "path": "' + str(self.slot) + '", "created_at": 123}]}', encoding="utf-8")
+            return res
+        cc.parse_treehouse_state_strict = _race_parse
+        try:
+            with self.assertRaises(ValueError):
+                cc._validate_pool_state_consistent(sf, require_created_at=True)
+        finally:
+            cc.parse_treehouse_state_strict = orig_parse
+        plain = self.case / "plain-wt"
+        _git(self.proj, "worktree", "add", "-q", "--detach", str(plain), "main")
+        sf.unlink()
+        ports_n = cc.CustodyPorts(forge=cc.FakeForgeAdapter(), runtime=cc.FakeRuntimeAdapter(), governance=cc.FakeGovernanceAdapter(), treehouse=_GetTrackingTH(None, plain))
+        with self.assertRaises(cc.CustodyRefusal) as ctx_un:
+            cc.acquire_copy(cc.AcquireCopyRequest(home=self.home, task_id="t-un", project=self.proj, mode="fresh", project_lock_held=True), ports_n)
+        self.assertEqual(ctx_un.exception.rule, "unnamed-pool-dir")
+
 
 suite = unittest.defaultTestLoader.loadTestsFromModule(sys.modules[__name__])
 runner = unittest.TextTestRunner(verbosity=2)

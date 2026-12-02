@@ -1374,6 +1374,147 @@ def _pool_slot_currency(
     return "unknown", ""
 
 
+def _check_pool_state_rows_unique(state: StrictPoolState) -> None:
+    """Reject duplicate slot names or duplicate/aliased physical paths across the whole state file."""
+    seen_names: set[str] = set()
+    seen_paths: set[str] = set()
+    for row in state.rows:
+        if row.name in seen_names:
+            raise ValueError(f"conflicting duplicate slot name {row.name!r} in Treehouse state {state.state_file}")
+        seen_names.add(row.name)
+        canon = str(row.real_path) if row.real_path is not None else normalize_nonexistent_path(row.path)
+        if canon in seen_paths:
+            raise ValueError(f"conflicting duplicate or aliased path {canon!r} in Treehouse state {state.state_file}")
+        seen_paths.add(canon)
+
+
+def _state_file_presence(state_file: Path) -> Literal["present", "absent", "unreadable"]:
+    try:
+        os.lstat(state_file)
+        return "present"
+    except FileNotFoundError:
+        return "absent"
+    except OSError:
+        return "unreadable"
+
+
+def _validate_pool_state_consistent(
+    state_file: Path,
+    *,
+    require_created_at: bool = True,
+) -> StrictPoolState:
+    """Strictly validate an entire treehouse-state.json across two independent O_NOFOLLOW reads."""
+    s1 = parse_treehouse_state_strict(state_file, require_created_at=require_created_at)
+    _check_pool_state_rows_unique(s1)
+    s2 = parse_treehouse_state_strict(state_file, require_created_at=require_created_at)
+    _check_pool_state_rows_unique(s2)
+    return s2
+
+
+def _linked_worktree_paths(project: Path) -> list[Path]:
+    """Return canonical paths of linked git worktrees of project (excluding the primary checkout)."""
+    proj_real = canonical_dir(project) or project
+    res = _git(project, "worktree", "list", "--porcelain")
+    if res.returncode != 0:
+        return []
+    out: list[Path] = []
+    for ln in res.stdout.splitlines():
+        if not ln.startswith("worktree "):
+            continue
+        raw = ln[len("worktree ") :].strip()
+        if not raw:
+            continue
+        wt = canonical_dir(raw) or Path(raw)
+        if not same_path(wt, proj_real):
+            out.append(wt)
+    return out
+
+
+def _preflight_pool_state_before_get(project: Path, ports: CustodyPorts) -> None:
+    """Strictly verify existing pool state before `treehouse get --lease` can touch or rebuild it."""
+    pdir = ports.treehouse.pool_dir(project)
+    linked_wts = _linked_worktree_paths(project)
+    if pdir is not None:
+        sf = pdir / "treehouse-state.json"
+        pres = _state_file_presence(sf)
+        if pres == "unreadable":
+            # fm-guard: pooled-copy-no-discard
+            raise CustodyRefusal(
+                "pooled-copy-no-discard",
+                "corrupt-treehouse-state",
+                f"Treehouse pool state {sf} does not show copy consistently before allocation: state path cannot be inspected",
+                remedy="Repair permissions or treehouse-state.json before retrying allocation.",
+            )
+        if pres == "present":
+            try:
+                _validate_pool_state_consistent(sf, require_created_at=True)
+            except ValueError as exc:
+                # fm-guard: pooled-copy-no-discard
+                raise CustodyRefusal(
+                    "pooled-copy-no-discard",
+                    "corrupt-treehouse-state",
+                    f"Treehouse pool state {sf} does not show copy consistently before allocation: {exc}",
+                    remedy="Repair treehouse-state.json before retrying allocation.",
+                ) from exc
+        elif any(is_at_or_under(wt, pdir) for wt in linked_wts):
+            # fm-guard: pooled-copy-no-discard
+            raise CustodyRefusal(
+                "pooled-copy-no-discard",
+                "missing-pool-state",
+                f"Treehouse pool state {sf} does not show copy: state file is missing for populated pool {pdir}",
+                remedy="Inspect and repair treehouse-state.json before retrying allocation.",
+            )
+        return
+
+    # pool_dir() returned None (brand-new pool directory or failed/empty/relative `treehouse pool-dir`).
+    checked_states: set[Path] = set()
+    valid_pool_seen = False
+    for wt in linked_wts:
+        wt_sf = wt.parent.parent / "treehouse-state.json"
+        if wt_sf in checked_states:
+            continue
+        pres = _state_file_presence(wt_sf)
+        if pres == "unreadable":
+            # fm-guard: pooled-copy-no-discard
+            raise CustodyRefusal(
+                "pooled-copy-no-discard",
+                "corrupt-treehouse-state",
+                f"Treehouse pool state {wt_sf} does not show copy consistently before allocation: state path cannot be inspected",
+                remedy="Repair permissions or treehouse-state.json before retrying allocation.",
+            )
+        if pres == "present":
+            checked_states.add(wt_sf)
+            try:
+                _validate_pool_state_consistent(wt_sf, require_created_at=True)
+            except ValueError as exc:
+                # fm-guard: pooled-copy-no-discard
+                raise CustodyRefusal(
+                    "pooled-copy-no-discard",
+                    "corrupt-treehouse-state",
+                    f"Treehouse pool state {wt_sf} does not show copy consistently before allocation: {exc}",
+                    remedy="Repair treehouse-state.json before retrying allocation.",
+                ) from exc
+            valid_pool_seen = True
+
+    if not valid_pool_seen:
+        th_root_env = os.environ.get("TREEHOUSE_ROOT")
+        th_root = canonical_dir(th_root_env) if th_root_env else None
+        for wt in linked_wts:
+            pool_parent = wt.parent.parent.parent
+            is_pool_layout = pool_parent.name == ".treehouse" or (
+                th_root is not None and (same_path(pool_parent, th_root) or same_path(pool_parent, th_root / ".treehouse"))
+            )
+            if is_pool_layout:
+                wt_sf = wt.parent.parent / "treehouse-state.json"
+                # fm-guard: pooled-copy-no-discard
+                raise CustodyRefusal(
+                    "pooled-copy-no-discard",
+                    "missing-pool-state",
+                    f"Treehouse pool state {wt_sf} does not show copy: state file is missing while pool worktree {wt} exists and treehouse pool-dir did not name this project's pool directory",
+                    remedy="Inspect and repair treehouse-state.json before retrying allocation.",
+                )
+
+
 def _double_read_strict_state(
     state_file: Path,
     slot: Path,
@@ -7401,6 +7542,76 @@ def _pid_in_allowed_lineage(pid: int, allow_roots: set[int], pmap: dict[int, int
     return False
 
 
+def _describe_stale_submodule_pins(copy: Path) -> str | None:
+    """Return a stale-submodule-only diagnosis when every dirty entry in copy is solely a pushed-history submodule pin lag."""
+    st = _git(copy, "-c", "core.quotePath=false", "status", "--porcelain")
+    if st.returncode != 0:
+        return None
+    lines = [ln for ln in st.stdout.splitlines() if ln]
+    if not lines:
+        return None
+    details: list[str] = []
+    for line in lines:
+        if not line.startswith(" M "):
+            return None
+        path = line[3:]
+        ls_r = _git(copy, "ls-files", "--stage", "--", path)
+        if ls_r.returncode != 0 or not ls_r.stdout.startswith("160000 "):
+            return None
+        sub_dir = copy / path
+        sub_st = _git(sub_dir, "status", "--porcelain")
+        if sub_st.returncode != 0 or sub_st.stdout.strip():
+            return None
+        want_r = _git(copy, "rev-parse", "--verify", "--quiet", f"HEAD:{path}")
+        have_r = _git(sub_dir, "rev-parse", "--verify", "--quiet", "HEAD")
+        if want_r.returncode != 0 or have_r.returncode != 0:
+            return None
+        want = want_r.stdout.strip()
+        have = have_r.stdout.strip()
+        if not want or not have or want == have:
+            return None
+        unpushed_r = _git(sub_dir, "log", "--format=%H", "--max-count=1", have, "--not", "--remotes", "--")
+        if unpushed_r.returncode != 0 or unpushed_r.stdout.strip():
+            return None
+        details.append(f"submodule '{path}' is checked out at {have}, but this base records {want}")
+    if not details:
+        return None
+    return f"(stale_submodule) stale submodule checkout: {'; '.join(details)}"
+
+
+def _post_move_unexpected_dirt(copy: Path, old_head: str, new_head: str) -> tuple[list[str], str | None]:
+    """Check for dirty entries after a clean fast-forward, allowing only clean submodule pin drift from old_head..new_head."""
+    st = _git(copy, "-c", "core.fileMode=true", "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=none")
+    if st.returncode != 0:
+        return [], f"git status failed after move in {copy}"
+    dirty: list[str] = []
+    tokens = st.stdout.split("\0")
+    i = 0
+    while i < len(tokens):
+        entry = tokens[i]
+        i += 1
+        if not entry:
+            continue
+        if len(entry) < 4:
+            dirty.append(entry)
+            continue
+        xy = entry[:2]
+        path = entry[3:].replace(os.sep, "/")
+        if xy[0] in ("R", "C") and i < len(tokens):
+            i += 1
+        if xy == " M":
+            ls_r = _git(copy, "ls-files", "--stage", "--", path)
+            if ls_r.returncode == 0 and ls_r.stdout.startswith("160000 "):
+                old_pin = _git(copy, "rev-parse", "--verify", "--quiet", f"{old_head}:{path}").stdout.strip()
+                new_pin = _git(copy, "rev-parse", "--verify", "--quiet", f"{new_head}:{path}").stdout.strip()
+                sub_have = _git(copy / path, "rev-parse", "--verify", "--quiet", "HEAD").stdout.strip()
+                sub_st = _git(copy / path, "status", "--porcelain")
+                if old_pin and new_pin and old_pin != new_pin and sub_have == old_pin and sub_st.returncode == 0 and not sub_st.stdout.strip():
+                    continue
+        dirty.append(f"{xy} {path}")
+    return dirty, None
+
+
 def _prove_copy_idle_for_acquire(
     req: AcquireCopyRequest,
     copy: Path,
@@ -7413,7 +7624,10 @@ def _prove_copy_idle_for_acquire(
     if err is not None:
         return False, err, False
     if not clean:
-        return False, f"copy has uncommitted/untracked files: {', '.join(dirty[:5])}", True
+        stale_msg = _describe_stale_submodule_pins(copy)
+        if stale_msg is not None:
+            return False, stale_msg, True
+        return False, f"(dirty_tree) copy is not clean, it holds uncommitted work: {', '.join(dirty[:5])}", True
 
     try:
         if _is_worktree_locked(copy):
@@ -7442,7 +7656,7 @@ def _prove_copy_idle_for_acquire(
     if target_sha:
         anc = _git(copy, "merge-base", "--is-ancestor", head, target_sha)
         if anc.returncode == 1:
-            return False, f"HEAD {head[:12]} contains commits absent from base {target_sha[:12]}", True
+            return False, f"(not_fast_forward) HEAD {head[:12]} contains commits absent from base {target_sha[:12]}", True
         if anc.returncode != 0:
             return False, f"cannot compare HEAD {head[:12]} against base {target_sha[:12]}", False
         collides, col_ip, col_err = _has_ignored_tree_collision(copy, target_sha)
@@ -7476,7 +7690,7 @@ def _prove_copy_idle_for_acquire(
         foreign.append(pr)
     if foreign:
         pids_str = ", ".join(str(f.pid) for f in foreign[:5])
-        return False, f"live process holder(s) inside {copy}: pid {pids_str}", True
+        return False, f"(live_holder) live process holder(s) inside {copy}: pid {pids_str}", True
 
     return True, "idle and clean", True
 
@@ -7799,6 +8013,7 @@ def acquire_copy(req: AcquireCopyRequest, ports: CustodyPorts) -> AcquireCopyRes
         acq_warnings: tuple[str, ...] = ()
         if req.mode in ("fresh", "seed-home"):
             acq_warnings = tuple(pool_slots_hold_no_current_copy(eff_home, req.project, eff_state, ports=ports))
+            _preflight_pool_state_before_get(req.project, ports)
             holder = format_lease_holder(eff_home, req.task_id, kind=req.kind)
             max_tries = int(os.environ.get("FM_POOL_SKIP_MAX", "12"))
             chosen_slot: Path | None = None
@@ -7807,6 +8022,26 @@ def acquire_copy(req: AcquireCopyRequest, ports: CustodyPorts) -> AcquireCopyRes
             chosen_branch: str | None = req.branch if req.kind == "ship" else None
             prepared_head: str | None = None
             prepared_detached = False
+            seen_skipped: set[str] = set()
+
+            def _record_skip_or_refuse(c_path: Path, c_holder: str, c_reason: str) -> None:
+                try:
+                    _record_skipped_copy(
+                        eff_data,
+                        req.task_id,
+                        c_path,
+                        c_holder,
+                        reason=c_reason,
+                        epoch=ports.clock(),
+                        endpoint=req.acquisition_endpoint,
+                    )
+                except OSError as exc:
+                    # fm-guard: pooled-copy-no-discard
+                    raise CustodyRefusal(
+                        "pooled-copy-no-discard",
+                        "skipped-record-write-failed",
+                        f"could not write and read back the record {eff_data / req.task_id / 'skipped-copies.tsv'}: {exc}",
+                    ) from exc
 
             for _ in range(max_tries):
                 try:
@@ -7817,6 +8052,14 @@ def acquire_copy(req: AcquireCopyRequest, ports: CustodyPorts) -> AcquireCopyRes
                         no_fetch=(req.mode == "seed-home"),
                     )
                 except CustodyUnaskedError as exc:
+                    if skipped_list:
+                        listed = "; ".join(f"{s.path} ({s.reason})" for s in skipped_list)
+                        # fm-guard: pooled-copy-no-discard
+                        raise CustodyRefusal(
+                            "pooled-copy-no-discard",
+                            "pool-skip-exhausted",
+                            f"copies skipped by this spawn: {listed}; {exc}",
+                        ) from exc
                     # fm-guard: pool-slot-allocation-live-copy
                     raise CustodyRefusal("pool-slot-allocation-live-copy", "treehouse-get-failed", str(exc)) from exc
 
@@ -7826,6 +8069,15 @@ def acquire_copy(req: AcquireCopyRequest, ports: CustodyPorts) -> AcquireCopyRes
                     fm_guard_event("spawn-worktree-isolation", "deny", task=req.task_id, home=eff_home, state_dir=eff_state)
                     raise CustodyRefusal("spawn-worktree-isolation", "missing-acquired-dir", f"acquired worktree {get_info['path']} is missing")
 
+                if str(cand) in seen_skipped:
+                    listed = "; ".join(f"{s.path} ({s.reason})" for s in skipped_list)
+                    # fm-guard: pooled-copy-no-discard
+                    raise CustodyRefusal(
+                        "pooled-copy-no-discard",
+                        "pool-skip-repeated",
+                        f"pool returned an already-skipped copy {cand}; copies skipped by this spawn: {listed}; aborting acquisition",
+                    )
+
                 iso_ok, iso_reason = isolated_check(cand, req.project)
                 if not iso_ok or not same_repository(cand, req.project):
                     fm_guard_event("spawn-worktree-isolation", "deny", task=req.task_id, home=eff_home, state_dir=eff_state)
@@ -7834,31 +8086,38 @@ def acquire_copy(req: AcquireCopyRequest, ports: CustodyPorts) -> AcquireCopyRes
 
                 state_file = cand.parent.parent / "treehouse-state.json"
                 rows: list[StrictStateRow] = []
-                if os.path.lexists(state_file):
+                sf_pres = _state_file_presence(state_file)
+                if sf_pres == "unreadable":
+                    # fm-guard: pooled-copy-no-discard
+                    raise CustodyRefusal(
+                        "pooled-copy-no-discard",
+                        "corrupt-treehouse-state",
+                        f"Treehouse pool state {state_file} does not show copy {cand}: state path cannot be inspected",
+                        remedy="Repair permissions or treehouse-state.json before retrying allocation.",
+                    )
+                if sf_pres == "present":
                     try:
-                        _, rows = _double_read_strict_state(state_file, cand, require_created_at=True)
+                        st_post, rows = _double_read_strict_state(state_file, cand, require_created_at=True)
+                        _check_pool_state_rows_unique(st_post)
+                        row = _sole_slot_row(st_post, cand)
                     except ValueError as exc:
                         # fm-guard: pooled-copy-no-discard
                         raise CustodyRefusal(
                             "pooled-copy-no-discard",
                             "corrupt-treehouse-state",
-                            f"Treehouse pool state {state_file} failed strict validation: {exc}",
+                            f"Treehouse pool state {state_file} does not show copy {cand}: {exc}",
                             remedy="Repair treehouse-state.json before retrying allocation.",
                         ) from exc
                     if len(rows) != 1:
                         # fm-guard: pooled-copy-no-discard
-                        raise CustodyRefusal("pooled-copy-no-discard", "ambiguous-slot-row", f"expected 1 consistent row for {cand}, found {len(rows)}")
-                    row = rows[0]
-                    if row.leased and row.lease_holder not in (holder, None, ""):
-                        _record_skipped_copy(
-                            eff_data,
-                            req.task_id,
-                            cand,
-                            row.lease_holder,
-                            reason="foreign lease in pool state",
-                            epoch=ports.clock(),
-                            endpoint=req.acquisition_endpoint,
+                        raise CustodyRefusal(
+                            "pooled-copy-no-discard",
+                            "ambiguous-slot-row",
+                            f"Treehouse pool state {state_file} does not show copy {cand}: expected 1 consistent row, found {len(rows)}",
                         )
+                    if row.leased and row.lease_holder not in (holder, None, ""):
+                        _record_skip_or_refuse(cand, row.lease_holder, "foreign lease in pool state")
+                        seen_skipped.add(str(cand))
                         skipped_list.append(SkippedCopyRecord(str(cand), row.lease_holder, "foreign lease in pool state"))
                         continue
                     cur_leased = row.leased
@@ -7868,12 +8127,19 @@ def acquire_copy(req: AcquireCopyRequest, ports: CustodyPorts) -> AcquireCopyRes
                 else:
                     # Non-pool copy: ordinary worktree outside Treehouse pool (check pool_dir boundaries!)
                     pdir = ports.treehouse.pool_dir(req.project)
-                    if pdir is not None and is_at_or_under(cand, pdir):
+                    if pdir is None:
+                        # fm-guard: pooled-copy-no-discard
+                        raise CustodyRefusal(
+                            "pooled-copy-no-discard",
+                            "unnamed-pool-dir",
+                            f"treehouse pool-dir did not name this project's pool directory; cannot prove copy {cand} lies outside the pool without a treehouse-state.json",
+                        )
+                    if is_at_or_under(cand, pdir):
                         # fm-guard: pooled-copy-no-discard
                         raise CustodyRefusal(
                             "pooled-copy-no-discard",
                             "missing-pool-state",
-                            f"copy {cand} lies in pool {pdir} without a valid treehouse-state.json",
+                            f"Treehouse pool state {state_file} does not show copy {cand}: copy lies in pool {pdir} without a valid treehouse-state.json",
                         )
                     cur_leased = False
                     cur_lease_holder = None
@@ -7889,7 +8155,15 @@ def acquire_copy(req: AcquireCopyRequest, ports: CustodyPorts) -> AcquireCopyRes
                     if c_leased and c_holder:
                         return c_holder
                     sh = format_lease_holder(eff_home, req.task_id, kind=req.kind, skipped=True)
-                    ports.treehouse.lease_path(c_path, lease_holder=sh, project=req.project, slot_name=c_sname)
+                    try:
+                        ports.treehouse.lease_path(c_path, lease_holder=sh, project=req.project, slot_name=c_sname)
+                    except CustodyUnaskedError as exc:
+                        # fm-guard: pooled-copy-no-discard
+                        raise CustodyRefusal(
+                            "pooled-copy-no-discard",
+                            "skip-lease-failed",
+                            f"could not lease skipped copy {c_path} durably: {exc}",
+                        ) from exc
                     return sh
 
                 if req.mode == "seed-home":
@@ -7897,7 +8171,8 @@ def acquire_copy(req: AcquireCopyRequest, ports: CustodyPorts) -> AcquireCopyRes
                     if derr or not clean:
                         skip_holder = _keep_skipped_lease()
                         skip_rsn = derr or ", ".join(dirty[:3])
-                        _record_skipped_copy(eff_data, req.task_id, cand, skip_holder, reason=skip_rsn, epoch=ports.clock(), endpoint=req.acquisition_endpoint)
+                        _record_skip_or_refuse(cand, skip_holder, skip_rsn)
+                        seen_skipped.add(str(cand))
                         skipped_list.append(SkippedCopyRecord(str(cand), skip_holder, skip_rsn))
                         continue
                     chosen_slot = cand
@@ -7907,12 +8182,17 @@ def acquire_copy(req: AcquireCopyRequest, ports: CustodyPorts) -> AcquireCopyRes
                 idle_ok, idle_reason, skippable = _prove_copy_idle_for_acquire(req, cand, ports)
                 if not idle_ok:
                     if not skippable:
-                        with contextlib.suppress(CustodyUnaskedError):
-                            _keep_skipped_lease()
+                        held_h: str | None = None
+                        with contextlib.suppress(CustodyRefusal, CustodyUnaskedError):
+                            held_h = _keep_skipped_lease()
+                        if held_h is not None:
+                            with contextlib.suppress(CustodyRefusal):
+                                _record_skip_or_refuse(cand, held_h, idle_reason)
                         # fm-guard: pooled-copy-no-discard
                         raise CustodyRefusal("pooled-copy-no-discard", "unprovable-copy", idle_reason)
                     skip_holder = _keep_skipped_lease()
-                    _record_skipped_copy(eff_data, req.task_id, cand, skip_holder, reason=idle_reason, epoch=ports.clock(), endpoint=req.acquisition_endpoint)
+                    _record_skip_or_refuse(cand, skip_holder, idle_reason)
+                    seen_skipped.add(str(cand))
                     skipped_list.append(SkippedCopyRecord(str(cand), skip_holder, idle_reason))
                     continue
 
@@ -7983,10 +8263,25 @@ def acquire_copy(req: AcquireCopyRequest, ports: CustodyPorts) -> AcquireCopyRes
                                     _partial_result(cand, eff_br=eff_branch, p_head=prepared_head, p_det=prepared_detached, rsn="refused_after_preparation", dtl=dtl),
                                 )
                             skip_holder = _keep_skipped_lease()
-                            skip_rsn = f"fast-forward refused: {ff.stderr.strip()}"
-                            _record_skipped_copy(eff_data, req.task_id, cand, skip_holder, reason=skip_rsn, epoch=ports.clock(), endpoint=req.acquisition_endpoint)
-                            skipped_list.append(SkippedCopyRecord(str(cand), skip_holder, skip_rsn))
-                            continue
+                            skip_rsn = f"fast-forward refused after idle proof: {ff.stderr.strip()}"
+                            _record_skip_or_refuse(cand, skip_holder, skip_rsn)
+                            # fm-guard: pooled-copy-no-discard
+                            raise CustodyRefusal(
+                                "pooled-copy-no-discard",
+                                "move-refused",
+                                f"copy {cand} changed or git refused fast-forward move to {req.base_sha}; copy is leased in place and left as found: {ff.stderr.strip()}",
+                            )
+                        post_dirty, post_err = _post_move_unexpected_dirt(cand, now_head, req.base_sha)
+                        if post_err is not None or post_dirty:
+                            skip_holder = _keep_skipped_lease()
+                            skip_rsn = post_err or f"copy changed during fast-forward move: {', '.join(post_dirty[:5])}"
+                            _record_skip_or_refuse(cand, skip_holder, skip_rsn)
+                            # fm-guard: pooled-copy-no-discard
+                            raise CustodyRefusal(
+                                "pooled-copy-no-discard",
+                                "move-dirty-after-ff",
+                                f"copy {cand} changed during fast-forward move to {req.base_sha}; copy is leased in place and left as found ({skip_rsn})",
+                            )
 
                 # Re-check post-move governance: ff-only may introduce or remove provisioner script; keep early_gov sticky.
                 post_gov = req.mode == "fresh" and req.kind != "secondmate" and ports.governance.is_governed(req.project, cand)
@@ -16765,6 +17060,13 @@ def _cmd_acquire(args: argparse.Namespace, ports: CustodyPorts) -> int:
         return exc.refusal.exit_code
     for w in res.warnings:
         print(w, file=sys.stderr)
+    if res.skipped_copies:
+        for sc in res.skipped_copies:
+            print(f"skipped: copy {sc.path} ({sc.reason}); leased in place as {sc.lease_holder}", file=sys.stderr)
+        print(
+            "leased copies left in place by this spawn: " + ", ".join(sc.path for sc in res.skipped_copies),
+            file=sys.stderr,
+        )
     _write_result(res)
     if args.json:
         print(json.dumps(_serialize_report_json(res)))

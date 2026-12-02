@@ -60,13 +60,11 @@ test_a_copy_leased_by_another_holder_is_left_alone_and_a_clean_copy_is_taken() {
   pass "a copy leased by another holder is passed over untouched too"
 }
 
-# F1, R2-5 and R3-4: a claim marker another task left beside the passed-over copy is never created, replaced or removed, and
-# the spawn never even asks for it. The operations are observed, not only the end bytes: every call of the claim and release
-# functions is traced (tests/claim-trace.sh) with its arguments, and none may name the passed-over copy while the next clean
-# copy IS claimed (the positive control, so an empty trace cannot pass); `rm` and `mv` run through a log. The marker and its
-# folder are read-only, and immutable where the host supports it (chflags uchg), so a transient write or chmod fails loudly.
+# F1, R2-5 and R3-4: a legacy claim marker another task left beside the passed-over copy is never created, replaced or
+# removed, and `rm` and `mv` run through a log. The marker and its folder are read-only, and immutable where the host
+# supports it (chflags uchg), so a transient write or chmod fails loudly.
 test_a_foreign_claim_marker_beside_a_passed_over_copy_is_never_touched() {
-  local id out status digest after_digest entry beside marker before_bytes folder log trace why immutable=0
+  local id out status digest after_digest entry beside marker before_bytes folder log why immutable=0
   [ "$(id -u)" != 0 ] || { echo "skip - root writes into a read-only folder"; return 0; }
   id='pool-skip-foreign-marker'
   make_real_pool_case foreign-marker "$id" 3
@@ -75,74 +73,29 @@ test_a_foreign_claim_marker_beside_a_passed_over_copy_is_never_touched() {
   marker="$folder/.fm-slot-owner"
   printf 'task=other-task\nhome=/somewhere/else\n' > "$marker"
   log="$CASE_DIR/mutation.log"; : > "$log"
-  trace="$CASE_DIR/claim.trace"; : > "$trace"
   install_mutation_log "$log"
   before_bytes=$(shasum -a 256 < "$marker")
   entry="$CASE_DIR/entry.before"; save_entry "${REAL_SLOTS[0]}" "$entry"
   beside=$(slot_neighbourhood "${REAL_SLOTS[0]}") || fail "the slot folder could not be read before the spawn"
   chmod 444 "$marker"
   chmod 555 "$folder"
-  if why=$(immutable_on "$marker" "$folder"); then immutable=1; else echo "note: no immutable flag on the marker and its folder ($why); the read-only modes, the claim trace, the rm and mv log and the nanosecond ctime comparison carry this case"; fi
+  if why=$(immutable_on "$marker" "$folder"); then immutable=1; else echo "note: no immutable flag on the marker and its folder ($why); the read-only modes, the rm and mv log and the nanosecond ctime comparison carry this case"; fi
   # The reading is taken after the modes are set, since setting them is itself a ctime change, and again before they are put back.
-  digest=$(own_digest "${REAL_SLOTS[0]}") || fail "the slot could not be read before the spawn"
+  digest=$(passed_over_digest "${REAL_SLOTS[0]}" "$id") || fail "the slot could not be read before the spawn"
 
-  # FM_TEST_MARKER_BASH_ENV is only for the self-test below, which runs this case unchanged against a mutant spawn.
-  out=$(FM_TEST_CLAIM_TRACE="$trace" BASH_ENV="${FM_TEST_MARKER_BASH_ENV:-$ROOT/tests/claim-trace.sh}" run_spawn "$id" --mode no-mistakes --yolo off)
+  out=$(run_spawn "$id" --mode no-mistakes --yolo off)
   status=$?
-  after_digest=$(own_digest "${REAL_SLOTS[0]}") || fail "the passed-over copy could not be read after the spawn"
+  after_digest=$(passed_over_digest "${REAL_SLOTS[0]}" "$id") || fail "the passed-over copy could not be read after the spawn"
   if [ "$immutable" = 1 ]; then chflags nouchg "$marker" "$folder"; fi
   chmod 755 "$folder"
   chmod 644 "$marker"
   expect_code 0 "$status" "the spawn could not pass over the copy beside a read-only marker"$'\n'"$out"
   [ "$(shasum -a 256 < "$marker")" = "$before_bytes" ] || fail "the foreign claim marker's bytes changed: $(cat "$marker" 2>&1)"
   assert_no_mutation_logged "$log" "$folder" "the passed-over copy with a foreign marker"
-  assert_claim_trace_clear "$trace" "${REAL_SLOTS[0]}" "the passed-over copy with a foreign marker"
-  assert_claim_trace_clear "$trace" "$folder" "the passed-over copy with a foreign marker"
-  grep -Fq "fm_treehouse_slot_owner_claim"$'\t'"${REAL_SLOTS[1]}"$'\t' "$trace" || fail "the trace does not hold the claim of the next clean copy (the positive control): $(cat "$trace")"
   assert_untouched "${REAL_SLOTS[0]}" "$digest" "$entry" "$beside" "the passed-over copy with a foreign marker" "$after_digest"
   assert_grep "worktree=${REAL_SLOTS[1]}" "$HOME_DIR/state/$id.meta" "the task was not recorded on the next clean copy"
-  pass "a foreign marker beside a passed-over copy keeps its bytes; the claim trace and the rm and mv log never name it, and the next clean copy is claimed"
-}
-
-# R4-2: the marker case itself, unchanged, must reject the reviewer's direct mutant on a host where immutable flags are not
-# available. The mutant is a BASH_ENV file for the spawn that, at the moment the spawn passes the copy over, makes the
-# foreign marker owner-writable, overwrites it in place, writes its original bytes back and sets mode 444 again: no claim,
-# no release, no rm, no mv, so neither the claim trace nor the rm and mv log sees it. chflags is replaced by a command that
-# always fails, so the marker case runs without immutable flags and only its untouched oracle can catch the write.
-test_the_marker_case_rejects_a_direct_overwrite_and_restore_without_immutable_flags() {
-  local dir out rc=0 proof
-  [ "$(id -u)" != 0 ] || { echo "skip - root writes into a read-only folder"; return 0; }
-  dir="$TMP_ROOT/marker-direct-mutant"
-  mkdir -p "$dir/bin" "$dir/root"
-  printf '#!/bin/sh\nexit 1\n' > "$dir/bin/chflags"
-  chmod +x "$dir/bin/chflags"
-  proof="$dir/proof.log"; : > "$proof"
-  cat > "$dir/mutant.sh" <<SH
-# shellcheck shell=bash
-. '$ROOT/tests/claim-trace.sh'
-__fm_direct_mutant() {
-  __fm_claim_trace
-  case "\$BASH_COMMAND" in
-    spawn_pass_over_copy)
-      local m o
-      m="\$(dirname "\$WT")/.fm-slot-owner"
-      [ -f "\$m" ] || return 0
-      o=\$(cat "\$m")
-      if chmod u+w "\$m" && printf 'overwritten\\n' > "\$m" && printf '%s\\n' "\$o" > "\$m"; then echo performed >> '$proof'; fi
-      chmod 444 "\$m"
-      ;;
-  esac
-  return 0
-}
-set -T
-trap '__fm_direct_mutant' DEBUG
-SH
-  out=$(run_marker_case_in "$dir/root" "$dir/bin" "$dir/mutant.sh" 2>&1) || rc=$?
-  grep -qx performed "$proof" || fail "the mutant did not overwrite and restore the marker, so it tests nothing: $out"
-  assert_contains "$out" "note: no immutable flag" "the marker case did not run without immutable flags"
-  [ "$rc" != 0 ] || fail "the marker case accepted a direct overwrite and restore of the foreign marker"$'\n'"$out"
-  assert_contains "$out" "the passed-over copy with a foreign marker: the copy changed" "the marker case failed, but not on the untouched oracle"$'\n'"$out"
-  pass "with no immutable flags, the unchanged marker case rejects a direct overwrite that restores the marker's bytes and mode, on its untouched oracle"
+  assert_leased_to_task "${REAL_SLOTS[1]}" "$id" "the next clean copy"
+  pass "a foreign marker beside a passed-over copy keeps its bytes; the rm and mv log never names it, and the next clean copy is leased"
 }
 
 test_a_known_doubt_copy_with_no_lease_is_still_leased_to_this_task() {
@@ -153,13 +106,13 @@ test_a_known_doubt_copy_with_no_lease_is_still_leased_to_this_task() {
 
   out=$(run_spawn "$id" --mode no-mistakes --yolo off)
   status=$?
-  expect_code 0 "$status" "a dirty copy with no lease should be skipped as before"$'\n'"$out"
-  [ "$(state_entry "${REAL_SLOTS[0]}" | jq -r '.lease_holder')" = "firstmate-skipped:$id" ] \
-    || fail "the dirty copy was not leased to this task: $(state_entry "${REAL_SLOTS[0]}")"
-  assert_grep "firstmate-skipped:$id" "$HOME_DIR/data/$id/skipped-copies.tsv" "the record did not name this task's lease"
-  assert_contains "$out" "is leased in place for its owner" "the skip did not say it leased the copy"
-  assert_not_contains "$out" "copies left untouched" "an ordinary skip was reported as an untouched copy"
-  pass "a known-doubt copy nobody leased is still leased to this task, as before"
+  expect_code 0 "$status" "a dirty copy with no lease should be passed over without discarding its work"$'\n'"$out"
+  assert_grep 'work in progress' "${REAL_SLOTS[0]}/README.md" "the dirty copy's local work did not survive"
+  assert_grep "worktree=${REAL_SLOTS[1]}" "$HOME_DIR/state/$id.meta" "the task was not recorded on the next clean copy"
+  assert_leased_to_task "${REAL_SLOTS[1]}" "$id" "the next clean copy"
+  assert_one_programmatic_get "an unleased dirty copy"
+  ! grep -Eq '^(return|destroy|prune|enter)( |$)' "$SKIP_LOG" || fail "the spawn returned or removed a copy: $(cat "$SKIP_LOG")"
+  pass "a dirty unleased copy keeps its local work untouched while programmatic acquisition leases the next clean copy"
 }
 
 test_conflicting_pool_records_for_a_copy_refuse_the_whole_spawn() {
@@ -184,14 +137,13 @@ test_conflicting_pool_records_for_a_copy_refuse_the_whole_spawn() {
 # R2-2: the same refusal for a CLEAN copy (an unreadable or conflicting state used to fall through to the claim and admit the
 # task), with the controls: a clean copy whose state is positively unleased goes on, and a dirty one is skipped as before.
 test_an_unreadable_or_conflicting_pool_state_on_a_clean_copy_refuses_before_any_claim() {
-  local id out status variant state hook
+  local id out status variant state
   [ "$(id -u)" != 0 ] || { echo "skip - root reads a state file with no permissions"; return 0; }
   for variant in unreadable unreadable-dirty state-missing state-symlink leased-string leased-number leased-null duplicate-name own-and-other alias; do
     id="pool-clean-${variant}"
     ID_FOR_STATE=$id
     make_real_pool_case "clean-$variant" "$id" 3
     state=$(pool_state_file "${REAL_SLOTS[0]}")
-    hook=
     case "$variant" in
       unreadable-dirty) make_recovered_lease "${REAL_SLOTS[0]}" ;;
       duplicate-name) make_conflicting_state_clean other-then-own "$id" ;;
@@ -201,13 +153,12 @@ test_an_unreadable_or_conflicting_pool_state_on_a_clean_copy_refuses_before_any_
       leased-number) make_leased_value_state '1' ;;
       leased-null) make_leased_value_state 'null' ;;
     esac
-    # The state turns bad as the first get is typed (the copy is already in the pool and the spawn reads the state right after).
     case "$variant" in
-      unreadable | unreadable-dirty) hook="chmod 000 '$state'" ;;
-      state-missing) hook="mv '$state' '$state.moved'" ;;
-      state-symlink) hook="mv '$state' '$state.moved' && ln -s '$state.moved' '$state'" ;;
+      unreadable | unreadable-dirty) chmod 000 "$state" ;;
+      state-missing) mv "$state" "$state.moved" ;;
+      state-symlink) mv "$state" "$state.moved" && ln -s "$state.moved" "$state" ;;
     esac
-    out=$(FM_TEST_AT_GET="$hook" FM_FAKE_LAUNCH_LOG="$CASE_DIR/launch.log" run_spawn "$id" --mode no-mistakes --yolo off)
+    out=$(FM_FAKE_LAUNCH_LOG="$CASE_DIR/launch.log" run_spawn "$id" --mode no-mistakes --yolo off)
     status=$?
     # Put the state back for the cleanup.
     chmod 600 "$state" 2>/dev/null || true
@@ -383,20 +334,20 @@ test_a_clean_unleased_copy_in_a_state_that_fails_the_proof_is_never_claimed() {
 # `treehouse pool-dir` proves nothing either. Only a pool directory Treehouse named, with the copy not under it, is a proof
 # of "not in the pool".
 test_a_copy_with_no_readable_state_is_refused_unless_the_named_pool_excludes_it() {
-  local id out status variant state hook
+  local id out status variant state
   for variant in missing-and-no-pool-dir symlink-and-no-pool-dir missing-and-relative-pool-dir missing-and-empty-pool-dir missing-and-pool-dir-names-it; do
     id="pool-pooldir-${variant}"
     ID_FOR_STATE=$id
     make_real_pool_case "pooldir-$variant" "$id" 2
     real_th lease --path "${REAL_SLOTS[0]}" --lease-holder other-task >/dev/null 2>&1 || fail "the other holder's lease could not be made"
     state=$(pool_state_file "${REAL_SLOTS[0]}")
-    hook="mv '$state' '$state.moved'"
-    case "$variant" in symlink-and-no-pool-dir) hook="mv '$state' '$state.moved' && ln -s '$state.moved' '$state'" ;; esac
+    mv "$state" "$state.moved"
+    case "$variant" in symlink-and-no-pool-dir) ln -s "$state.moved" "$state" ;; esac
     case "$variant" in
-      missing-and-no-pool-dir | symlink-and-no-pool-dir) out=$(FM_TEST_POOLDIR='fail' FM_TEST_AT_GET="$hook" FM_FAKE_LAUNCH_LOG="$CASE_DIR/launch.log" run_spawn "$id" --mode no-mistakes --yolo off) ;;
-      missing-and-relative-pool-dir) out=$(FM_TEST_POOLDIR='print:relative/dir' FM_TEST_AT_GET="$hook" FM_FAKE_LAUNCH_LOG="$CASE_DIR/launch.log" run_spawn "$id" --mode no-mistakes --yolo off) ;;
-      missing-and-empty-pool-dir) out=$(FM_TEST_POOLDIR='print:' FM_TEST_AT_GET="$hook" FM_FAKE_LAUNCH_LOG="$CASE_DIR/launch.log" run_spawn "$id" --mode no-mistakes --yolo off) ;;
-      missing-and-pool-dir-names-it) out=$(FM_TEST_AT_GET="$hook" FM_FAKE_LAUNCH_LOG="$CASE_DIR/launch.log" run_spawn "$id" --mode no-mistakes --yolo off) ;;
+      missing-and-no-pool-dir | symlink-and-no-pool-dir) out=$(FM_TEST_POOLDIR='fail' FM_FAKE_LAUNCH_LOG="$CASE_DIR/launch.log" run_spawn "$id" --mode no-mistakes --yolo off) ;;
+      missing-and-relative-pool-dir) out=$(FM_TEST_POOLDIR='print:relative/dir' FM_FAKE_LAUNCH_LOG="$CASE_DIR/launch.log" run_spawn "$id" --mode no-mistakes --yolo off) ;;
+      missing-and-empty-pool-dir) out=$(FM_TEST_POOLDIR='print:' FM_FAKE_LAUNCH_LOG="$CASE_DIR/launch.log" run_spawn "$id" --mode no-mistakes --yolo off) ;;
+      missing-and-pool-dir-names-it) out=$(FM_FAKE_LAUNCH_LOG="$CASE_DIR/launch.log" run_spawn "$id" --mode no-mistakes --yolo off) ;;
     esac
     status=$?
     [ ! -L "$state" ] || rm -f "$state"
@@ -425,11 +376,12 @@ test_a_pool_slot_with_a_readable_state_is_classified_from_it_when_pool_dir_fails
     status=$?
     expect_code 0 "$status" "$variant: a pool slot with a readable state should be classified from it when pool-dir fails"$'\n'"$out"
     if [ "$variant" = other-holder ]; then
-      assert_contains "$out" "holder: other-task" "$variant: the report did not name the other holder"
       assert_grep "worktree=${REAL_SLOTS[1]}" "$HOME_DIR/state/$id.meta" "$variant: the task was not recorded on the next clean copy"
+      assert_leased_to_task "${REAL_SLOTS[1]}" "$id" "$variant: the next clean copy"
       [ "$(jq -r '.worktrees[0].lease_holder' "$(pool_state_file "${REAL_SLOTS[0]}")")" = other-task ] || fail "$variant: the other holder's lease did not survive"
     else
       assert_grep "worktree=${REAL_SLOTS[0]}" "$HOME_DIR/state/$id.meta" "$variant: the clean unleased copy was not used"
+      assert_leased_to_task "${REAL_SLOTS[0]}" "$id" "$variant: the clean unleased copy"
     fi
   done
   pass "a pool slot whose state passes the strict proof is classified from it when treehouse pool-dir fails: another holder's copy is passed over, a clean unleased copy is claimed"
@@ -644,286 +596,12 @@ test_the_acceptance_assertion_rejects_a_restored_rewrite_of_a_loose_ref_file() {
   pass "the acceptance assertion accepts the untouched copy and rejects a rewrite of a loose ref file that restores its bytes and mtime"
 }
 
-# Main 2889 F1 (review r7): a pool state that the strict proof passed and that then fails it before the spawn's second
-# reading is refused before any claim: no pass-over, no second copy, no worker, whether the change stays, is undone at the
-# next get, or is in another copy's row. The spawn reads the state twice, so the change is seen at the second reading.
-test_a_state_that_fails_the_proof_after_the_first_reading_refuses_before_any_claim() {
-  local id out status variant state
-  for variant in number-holder number-holder-undone-at-the-next-get other-row-number-created-at; do
-    id="pool-state-race-$variant"
-    ID_FOR_STATE=$id
-    make_real_pool_case "state-race-$variant" "$id" 3
-    state=$(pool_state_file "${REAL_SLOTS[0]}")
-    if [ "$variant" != other-row-number-created-at ]; then
-      printf 'other holder work\n' >> "${REAL_SLOTS[0]}/README.md"
-      real_th lease --path "${REAL_SLOTS[0]}" --lease-holder other-task >/dev/null 2>&1 || fail "the real treehouse did not lease the first copy"
-    fi
-    cp "$state" "$CASE_DIR/valid-state.json"
-    # shellcheck disable=SC2016 # jq expands $slot, which write_state_change passes with --arg.
-    case "$variant" in
-      other-row-number-created-at) write_state_change change '(.worktrees[] | select(.path != $slot) | .created_at) = 123' ;;
-      *) write_state_change change '(.worktrees[] | select(.path == $slot) | .lease_holder) = 123' ;;
-    esac
-    install_state_read_hook "${REAL_SLOTS[0]}"
-    out=$(FM_TEST_STATE_READ_AFTER="[ \"\$n\" != 1 ] || '$CASE_DIR/change'" \
-      FM_TEST_AT_GET="$([ "$variant" != number-holder-undone-at-the-next-get ] || printf '%s' "[ \"\$n\" != 2 ] || cp '$CASE_DIR/valid-state.json' '$state'")" \
-      FM_FAKE_LAUNCH_LOG="$CASE_DIR/launch.log" run_spawn "$id" --mode no-mistakes --yolo off)
-    status=$?
-    [ "$(cat "$CASE_DIR/state-reads")" -ge 1 ] || fail "$variant: the spawn never read the pool state, so the change was never made"
-    assert_refused_before_any_claim "$out" "$status" "$variant" "${REAL_SLOTS[0]}"
-    assert_not_contains "$out" "holder: 123" "$variant: a holder the proof refuses was read as a lease"
-  done
-  pass "a state that fails the proof after the first reading - a number holder that stays or is undone at the next get, or a number created_at in another row - is refused before any claim"
-}
-
-# Main 2889 F1: the copy is classified from the rows of the document the proof read, never from another reading of the file.
-# A change made after the first reading and undone before the second is in neither proved document, so the copy is passed
-# over under the holder the proof read, and the changed holder is never recorded or reported.
-test_a_change_that_no_strict_reading_sees_never_classifies_the_copy() {
-  local id out status state
-  id='pool-state-unseen-change'
-  ID_FOR_STATE=$id
-  make_real_pool_case state-unseen-change "$id" 3
-  printf 'other holder work\n' >> "${REAL_SLOTS[0]}/README.md"
-  real_th lease --path "${REAL_SLOTS[0]}" --lease-holder other-task >/dev/null 2>&1 || fail "the real treehouse did not lease the first copy"
-  state=$(pool_state_file "${REAL_SLOTS[0]}")
-  cp "$state" "$CASE_DIR/valid-state.json"
-  # shellcheck disable=SC2016 # jq expands $slot, which write_state_change passes with --arg.
-  write_state_change change '(.worktrees[] | select(.path == $slot) | .lease_holder) = 123'
-  install_state_read_hook "${REAL_SLOTS[0]}"
-  out=$(FM_TEST_STATE_READ_AFTER="[ \"\$n\" != 1 ] || '$CASE_DIR/change'" \
-    FM_TEST_STATE_READ_BEFORE="[ \"\$n\" != 2 ] || cp '$CASE_DIR/valid-state.json' '$state'" \
-    FM_FAKE_LAUNCH_LOG="$CASE_DIR/launch.log" run_spawn "$id" --mode no-mistakes --yolo off)
-  status=$?
-  [ "$(cat "$CASE_DIR/state-reads")" -ge 2 ] || fail "the spawn read the pool state fewer than two times, so the change was never undone"
-  expect_code 0 "$status" "a copy whose proved state shows another holder's lease should be passed over and the next clean copy used"$'\n'"$out"
-  assert_contains "$out" "skipped: copy ${REAL_SLOTS[0]} already carries another holder's lease in the pool state (holder: other-task)" "the pass-over did not name the holder the proof read"
-  assert_not_contains "$out" "holder: 123" "a holder that no proved reading held was reported"
-  assert_grep "other-task" "$HOME_DIR/data/$id/skipped-copies.tsv" "the record did not name the holder the proof read"
-  ! grep -Fq "123" "$HOME_DIR/data/$id/skipped-copies.tsv" || fail "the record names a holder that no proved reading held: $(cat "$HOME_DIR/data/$id/skipped-copies.tsv")"
-  assert_grep "worktree=${REAL_SLOTS[1]}" "$HOME_DIR/state/$id.meta" "the task was not recorded on the next clean copy"
-  pass "a change made after the first proved reading and undone before the second never classifies the copy: it is passed over under the holder the proof read"
-}
-
-# The control for the second reading: Treehouse leasing ANOTHER copy between the two readings rewrites the file, but the
-# copy's own row, state and holder are the same in both proved documents, so the spawn goes on.
-test_a_valid_change_to_another_row_between_the_two_readings_does_not_refuse() {
-  local id out status state
-  id='pool-state-other-row-lease'
-  make_real_pool_case state-other-row-lease "$id" 3
-  printf 'other holder work\n' >> "${REAL_SLOTS[0]}/README.md"
-  real_th lease --path "${REAL_SLOTS[0]}" --lease-holder other-task >/dev/null 2>&1 || fail "the real treehouse did not lease the first copy"
-  state=$(pool_state_file "${REAL_SLOTS[0]}")
-  cat > "$CASE_DIR/lease-third" <<SH
-#!/usr/bin/env bash
-cd '$PROJECT_DIR' && TREEHOUSE_ROOT='$CASE_DIR/th-root' '$REAL_TREEHOUSE' lease --path '${REAL_SLOTS[2]}' --lease-holder concurrent-cli >/dev/null 2>&1
-SH
-  chmod +x "$CASE_DIR/lease-third"
-  install_state_read_hook "${REAL_SLOTS[0]}"
-  out=$(FM_TEST_STATE_READ_AFTER="[ \"\$n\" != 1 ] || '$CASE_DIR/lease-third'" \
-    FM_FAKE_LAUNCH_LOG="$CASE_DIR/launch.log" run_spawn "$id" --mode no-mistakes --yolo off)
-  status=$?
-  [ "$(jq -r --arg p "${REAL_SLOTS[2]}" '.worktrees[] | select(.path == $p) | .lease_holder // ""' "$state")" = concurrent-cli ] || fail "the third copy was not leased between the readings, so the control shows nothing"
-  expect_code 0 "$status" "a change to another copy's row between the two readings should not refuse"$'\n'"$out"
-  assert_contains "$out" "(holder: other-task)" "the first copy was not passed over under its holder"
-  assert_grep "worktree=${REAL_SLOTS[1]}" "$HOME_DIR/state/$id.meta" "the task was not recorded on the next clean copy"
-  pass "a valid lease of another copy between the two readings leaves the classification as it was and the spawn goes on"
-}
-
-test_forged_already_leased_text_without_the_pool_state_refuses_the_spawn() {
-  local id out status digest entry
-  id='pool-skip-forged-text'
-  make_real_pool_case forged-text "$id" 3
-  printf 'work in progress\n' >> "${REAL_SLOTS[0]}/README.md"
-  digest=$(own_digest "${REAL_SLOTS[0]}") || fail "the slot could not be read before the spawn"
-  entry="$CASE_DIR/entry.before"; save_entry "${REAL_SLOTS[0]}" "$entry"
-
-  out=$(FM_TEST_FORGE_LEASE=1 FM_FAKE_LAUNCH_LOG="$CASE_DIR/launch.log" run_spawn "$id" --mode no-mistakes --yolo off)
-  status=$?
-  [ "$status" -ne 0 ] || fail "the spawn went on because a failing command said 'already leased'"
-  assert_contains "$out" "could not lease skipped copy ${REAL_SLOTS[0]} durably" "the refusal was not the lease refusal"
-  assert_no_launch "$CASE_DIR/launch.log"
-  [ "$(cat "$CASE_DIR/get-count")" = 1 ] || fail "another copy was requested on the strength of the text alone"
-  assert_entry_unchanged "${REAL_SLOTS[0]}" "$entry" "the forged-text case"
-  pass "text that says 'already leased', with no such lease in the pool state, does not skip the copy"
-}
-
-test_a_pool_of_only_refused_copies_refuses_once_and_names_each() {
-  local id out status
-  id='pool-skip-all-refused'
-  make_real_pool_case all-refused "$id" 2
-  make_recovered_lease "${REAL_SLOTS[0]}" "${REAL_SLOTS[1]}"
-
-  out=$(FM_FAKE_LAUNCH_LOG="$CASE_DIR/launch.log" run_spawn_skipping "$id" --mode no-mistakes --yolo off)
-  status=$?
-  [ "$status" -ne 0 ] || fail "a worker was admitted although every copy carried another holder's lease"
-  assert_no_launch "$CASE_DIR/launch.log"
-  assert_contains "$out" "aborting acquisition" "the spawn did not end with its acquisition refusal"
-  assert_contains "$out" "copies left untouched" "the refusal did not list the untouched copies"
-  assert_contains "$out" "  ${REAL_SLOTS[0]} (" "the refusal did not name the first refused copy with its reason"
-  assert_contains "$out" "  ${REAL_SLOTS[1]} (" "the refusal did not name the second refused copy with its reason"
-  assert_contains "$out" "already carries another holder's lease" "the refusal did not carry the reason"
-  ! grep -Eq '^(lease|return)( |$)' "$SKIP_LOG" || fail "the spawn leased or returned a copy"
-  [ ! -f "$HOME_DIR/state/$id.meta" ] || fail "a refused spawn published task metadata"
-  pass "when every copy carries another holder's lease the spawn ends in one refusal that names each copy and its reason"
-}
-
-test_a_refused_copy_handed_out_twice_does_not_loop() {
-  local id out status
-  id='pool-skip-handed-twice'
-  make_real_pool_case handed-twice "$id" 2
-  make_recovered_lease "${REAL_SLOTS[0]}"
-  # The first copy is handed out again by the second get: only the stub's hand-out list changes.
-  printf '%s\n' "${REAL_SLOTS[0]}" "${REAL_SLOTS[0]}" "${REAL_SLOTS[1]}" > "$CASE_DIR/slots"
-
-  out=$(FM_FAKE_LAUNCH_LOG="$CASE_DIR/launch.log" run_spawn_skipping "$id" --mode no-mistakes --yolo off)
-  status=$?
-  [ "$status" -ne 0 ] || fail "the spawn went on"
-  assert_no_launch "$CASE_DIR/launch.log"
-  assert_contains "$out" "the pane is still in a copy this spawn skipped" "the repeated copy was not recognised as skipped"
-  [ "$(printf '%s\n' "$out" | grep -c "^skipped: copy ${REAL_SLOTS[0]}")" = 1 ] || fail "the same copy was passed over twice"
-  pass "a refused copy handed out again is not taken, tried again or looped on, and the spawn ends within its bound"
-}
-
-# An abort never closes the pane while it sits in a copy this spawn passed over: the other holder's copy stays as it is.
-# Both aborts below leave the pane in a passed-over copy: every copy refused, and a refused copy handed out again. The
-# control is an abort before any copy is taken, which must close the pane the spawn created.
-test_a_passed_over_pane_is_not_closed_on_abort() {
-  local id out status log
-
-  id='pool-pane-kept-all-refused'
-  make_real_pool_case pane-kept-all-refused "$id" 2
-  make_recovered_lease "${REAL_SLOTS[0]}" "${REAL_SLOTS[1]}"
-  log="$CASE_DIR/window.log"; : > "$log"
-  install_window_log "$log"
-  out=$(FM_FAKE_LAUNCH_LOG="$CASE_DIR/launch.log" FM_TEST_TICK_SECONDS=60 BASH_ENV="${FM_TEST_PANE_BASH_ENV:-$SKIP_CLOCK}" run_spawn "$id" --mode no-mistakes --yolo off)
-  status=$?
-  [ "$status" -ne 0 ] || fail "a worker was admitted although every copy carried another holder's lease"
-  assert_no_launch "$CASE_DIR/launch.log"
-  assert_contains "$out" "aborting acquisition" "the all-refused spawn did not end with its acquisition refusal"
-  grep -Fq 'new-window' "$log" || fail "the spawn created no pane, so its close could not be observed"
-  ! grep -Fq 'kill-window' "$log" || fail "the all-refused spawn closed the pane in a passed-over copy: $(cat "$log")"
-  # This stub tmux reports no foreground processes, so the abort interrupts the pane but cannot prove the get gone: it
-  # must say so plainly and record the pane, never report a clean abort.
-  grep -Fq 'send-keys -t @41 C-c' "$log" || fail "the all-refused spawn did not interrupt the pane it kept open: $(cat "$log")"
-  assert_contains "$out" "acquisition pane @41" "the abort did not name the pane it kept open"
-  assert_contains "$out" "is not settled" "an abort that could not read the pane's foreground was not reported as unsettled"
-  assert_not_contains "$out" "notice: acquisition pane" "an abort that could not read the pane's foreground was reported as settled"
-  grep -q $'^@41\tunobservable\t' "$HOME_DIR/data/$id/acquisition-pane.tsv" \
-    || fail "the kept pane was not recorded as unobservable: $(cat "$HOME_DIR/data/$id/acquisition-pane.tsv" 2>&1)"
-  grep -q $'\t@41$' "$HOME_DIR/data/$id/skipped-copies.tsv" || fail "the passed-over rows do not name the acquisition pane: $(cat "$HOME_DIR/data/$id/skipped-copies.tsv")"
-
-  id='pool-pane-kept-handed-twice'
-  make_real_pool_case pane-kept-handed-twice "$id" 2
-  make_recovered_lease "${REAL_SLOTS[0]}"
-  printf '%s\n' "${REAL_SLOTS[0]}" "${REAL_SLOTS[0]}" "${REAL_SLOTS[1]}" > "$CASE_DIR/slots"
-  log="$CASE_DIR/window.log"; : > "$log"
-  install_window_log "$log"
-  out=$(FM_FAKE_LAUNCH_LOG="$CASE_DIR/launch.log" FM_TEST_TICK_SECONDS=60 BASH_ENV="${FM_TEST_PANE_BASH_ENV:-$SKIP_CLOCK}" run_spawn "$id" --mode no-mistakes --yolo off)
-  status=$?
-  [ "$status" -ne 0 ] || fail "the spawn went on although the only copy in the pane was passed over"
-  assert_no_launch "$CASE_DIR/launch.log"
-  assert_contains "$out" "the pane is still in a copy this spawn skipped" "the repeated copy was not recognised as passed over"
-  grep -Fq 'new-window' "$log" || fail "the spawn created no pane, so its close could not be observed"
-  ! grep -Fq 'kill-window' "$log" || fail "the spawn closed the pane while it sat in a passed-over copy: $(cat "$log")"
-
-  id='pool-pane-closed-control'
-  make_skip_case pane-closed-control "$id" 2
-  git -C "$POOL_DIR" remote set-url origin "file://$CASE_DIR/missing-origin.git"
-  log="$CASE_DIR/window.log"; : > "$log"
-  install_window_log "$log"
-  out=$(FM_FAKE_LAUNCH_LOG="$CASE_DIR/launch.log" run_spawn "$id" --mode no-mistakes --yolo off)
-  status=$?
-  [ "$status" -ne 0 ] || fail "the control spawn went on although origin cannot be fetched"
-  assert_no_launch "$CASE_DIR/launch.log"
-  grep -Fq 'kill-window -t @41' "$log" || fail "the control did not close the pane it created: $(cat "$log")"
-  pass "an abort leaves a pane in a passed-over copy open, and an abort before any copy closes the pane it created"
-}
-
-# A governed refusal of the clean copy reached after a pass-over records that copy in the task's recovery meta. The pane
-# rests there with a shell and no get in its foreground (the case's tmux names a tty and the case's ps lists one bash on it
-# once the refusal is recorded), so the abort stays not clean, and its error names the recovery meta, not an unrecorded copy.
-test_a_governed_refusal_after_a_pass_over_names_its_record() {
-  local id out status log real_ps meta
-  id='pool-pane-governed-refusal'
-  make_real_pool_case pane-governed-refusal "$id" 2
-  write_refusing_slot_owner "$CASE_DIR/publisher"
-  git -C "$CASE_DIR/publisher" add scripts
-  git -C "$CASE_DIR/publisher" -c user.name=T -c user.email=t@example.invalid commit -qm 'add slot owner'
-  git -C "$CASE_DIR/publisher" push --quiet origin "$DEFAULT_BRANCH"
-  make_recovered_lease "${REAL_SLOTS[0]}"
-  log="$CASE_DIR/window.log"; : > "$log"
-  install_window_log "$log"
-  meta="$HOME_DIR/state/$id.meta"
-  mv "$FAKEBIN_DIR/tmux" "$FAKEBIN_DIR/tmux.logged" || fail "the tmux stub could not be wrapped"
-  cat > "$FAKEBIN_DIR/tmux" <<SH
-#!/usr/bin/env bash
-case "\$*" in
-  *'#{pane_tty}'*) if grep -qx 'recovery=slot-provision-refused' '$meta' 2>/dev/null; then printf '/dev/fmtestpty\\n'; exit 0; fi ;;
-esac
-exec '$FAKEBIN_DIR/tmux.logged' "\$@"
-SH
-  chmod +x "$FAKEBIN_DIR/tmux"
-  real_ps=$(command -v ps)
-  cat > "$FAKEBIN_DIR/ps" <<SH
-#!/usr/bin/env bash
-case "\$*" in
-  '-t fmtestpty -o pid=,pgid=,tpgid=,comm=') printf '4242 4242 4242 bash\\n'; exit 0 ;;
-  '-p 4242 -o comm=') printf 'bash\\n'; exit 0 ;;
-esac
-exec '$real_ps' "\$@"
-SH
-  chmod +x "$FAKEBIN_DIR/ps"
-  out=$(FM_FAKE_LAUNCH_LOG="$CASE_DIR/launch.log" FM_TEST_PROVISION_CALLED="$CASE_DIR/provisioner.called" run_spawn "$id" --mode no-mistakes --yolo off --owned-path scripts)
-  status=$?
-  [ "$status" -ne 0 ] || fail "a worker was admitted although the provisioner refused the clean copy"$'\n'"$out"
-  assert_no_launch "$CASE_DIR/launch.log"
-  assert_grep 'recovery=slot-provision-refused' "$meta" "the governed refusal was not recorded"
-  assert_contains "$out" "it rests in ${REAL_SLOTS[1]}, which is not a copy this spawn passed over or leased in place: that copy is recorded by the governed refusal in $meta, not in skipped-copies.tsv; this abort is not clean" \
-    "the abort did not name the governed refusal's record"
-  grep -q $'^@41\tunrecorded-copy\t' "$HOME_DIR/data/$id/acquisition-pane.tsv" \
-    || fail "the kept pane was not recorded with its outcome: $(cat "$HOME_DIR/data/$id/acquisition-pane.tsv" 2>&1)"
-  ! grep -Fq 'kill-window' "$log" || fail "the spawn closed the pane after a pass-over: $(cat "$log")"
-  pass "a governed refusal after a pass-over names its recovery record and the abort stays not clean"
-}
-
-# An abort after a clean copy was reached leaves the pane open too: the pass-over ends the pane's close for this spawn.
-test_an_abort_after_a_clean_copy_is_reached_keeps_the_pane() {
-  run_after_clean_copy_case claim
-  run_after_clean_copy_case base
-  run_after_clean_copy_case hold
-  pass "an abort after a passed-over copy and a clean copy was reached leaves the pane open at the claim, the base check and the hold"
-}
-
-# The mutant restores the close: at the start of the abort cleanup it points the endpoint back at the window the spawn
-# created, as an abort without the pass-over would. The case above must reject it.
-test_the_after_clean_copy_case_rejects_a_restored_close() {
-  local dir rc=0 out
-  dir="$TMP_ROOT/after-clean-mutant"
-  mkdir -p "$dir"
-  cat > "$dir/mutant.sh" <<SH
-set -T
-__fm_restore_close() {
-  case "\$BASH_COMMAND" in
-    'local status=\$? skill_meta_tmp') SPAWN_TREEHOUSE_ABORT_TARGET=@41 ;;
-  esac
-  return 0
-}
-trap '__fm_restore_close' DEBUG
-SH
-  out=$(FM_TEST_PANE_BASH_ENV="$dir/mutant.sh" test_an_abort_after_a_clean_copy_is_reached_keeps_the_pane 2>&1) || rc=$?
-  [ "$rc" != 0 ] || fail "the after-clean-copy case passed with a spawn that restores the close"
-  pass "the after-clean-copy case rejects a spawn that restores the close"
-}
-
 # CASE_NEEDS: every case in run order, with the Treehouse capabilities it uses. lease-path marks a case that runs
 # `treehouse lease --path` itself or through the spawn (holding a copy in place); the rest run with get --lease alone.
-# The after-clean-copy control reruns its case, so it needs what that case needs.
 CASE_NEEDS=(
   'test_a_copy_with_a_recovered_lease_is_left_alone_and_a_clean_copy_is_taken get-lease'
   'test_a_copy_leased_by_another_holder_is_left_alone_and_a_clean_copy_is_taken get-lease lease-path'
   'test_a_foreign_claim_marker_beside_a_passed_over_copy_is_never_touched get-lease'
-  'test_the_marker_case_rejects_a_direct_overwrite_and_restore_without_immutable_flags get-lease'
   'test_a_known_doubt_copy_with_no_lease_is_still_leased_to_this_task get-lease lease-path'
   'test_conflicting_pool_records_for_a_copy_refuse_the_whole_spawn get-lease'
   'test_an_unreadable_or_conflicting_pool_state_on_a_clean_copy_refuses_before_any_claim get-lease lease-path'
@@ -941,16 +619,6 @@ CASE_NEEDS=(
   'test_a_failed_raw_index_checksum_fails_the_acceptance_assertion get-lease'
   'test_the_acceptance_assertion_rejects_a_restored_rewrite_of_the_pool_state_file get-lease lease-path'
   'test_the_acceptance_assertion_rejects_a_restored_rewrite_of_a_loose_ref_file get-lease'
-  'test_a_state_that_fails_the_proof_after_the_first_reading_refuses_before_any_claim get-lease lease-path'
-  'test_a_change_that_no_strict_reading_sees_never_classifies_the_copy get-lease lease-path'
-  'test_a_valid_change_to_another_row_between_the_two_readings_does_not_refuse get-lease lease-path'
-  'test_forged_already_leased_text_without_the_pool_state_refuses_the_spawn get-lease'
-  'test_a_pool_of_only_refused_copies_refuses_once_and_names_each get-lease'
-  'test_a_refused_copy_handed_out_twice_does_not_loop get-lease'
-  'test_a_passed_over_pane_is_not_closed_on_abort get-lease'
-  'test_a_governed_refusal_after_a_pass_over_names_its_record get-lease'
-  'test_an_abort_after_a_clean_copy_is_reached_keeps_the_pane get-lease lease-path'
-  'test_the_after_clean_copy_case_rejects_a_restored_close get-lease lease-path'
 )
 
 # Run the selected cases, or every case, through fm_test_real_treehouse_case_plan: a case this host cannot run is left

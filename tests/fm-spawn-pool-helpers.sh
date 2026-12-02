@@ -128,12 +128,48 @@ exec '$real_tmux' "\$@"
 SH
   chmod +x "$FAKEBIN_DIR/tmux"
   # Like the real one, the stub names a pool folder for `treehouse pool-dir`: an empty one no slot of this world lies under.
+  # Programmatic `treehouse get --lease` pops the next slot from SKIP_SLOTS (incrementing get-count) and returns JSON.
   mkdir -p "$CASE_DIR/treehouse-pool"
   cat > "$FAKEBIN_DIR/treehouse" <<SH
 #!/usr/bin/env bash
+if [ "\${1:-}" = --root ] && [ "\$#" -ge 2 ]; then shift 2; fi
 printf '%s\n' "\$*" >> '$SKIP_LOG'
 case "\${1:-}" in
-  lease) eval "\${FM_TEST_LEASE_PROBE:-:}" >>'$SKIP_LOG' 2>&1; exit "\${FM_TEST_LEASE_RC:-0}" ;;
+  get)
+    n=\$(( \$(cat '$CASE_DIR/get-count') + 1 ))
+    echo "\$n" > '$CASE_DIR/get-count'
+    [ -z "\${FM_TEST_AT_GET:-}" ] || eval "\$FM_TEST_AT_GET"
+    line=\$(sed -n "\${n}p" '$CASE_DIR/slots')
+    if [ -z "\$line" ]; then
+      echo 'no more copies available' >&2
+      exit 1
+    fi
+    holder=
+    want_json=0
+    prev=
+    for a in "\$@"; do
+      if [ "\$prev" = --lease-holder ]; then holder=\$a; prev=; continue; fi
+      case "\$a" in
+        --lease-holder) prev=\$a ;;
+        --json) want_json=1 ;;
+      esac
+    done
+    if [ "\$want_json" = 1 ]; then
+      python3 -I -c 'import json,sys; print(json.dumps({"path":sys.argv[1],"lease_holder":sys.argv[2],"lease_id":"fake-lease"}))' "\$line" "\$holder"
+    else
+      printf '%s\n' "\$line"
+    fi
+    exit 0 ;;
+  lease)
+    if [ "\${2:-}" = --help ]; then
+      printf 'usage: treehouse lease --path <slot> --lease-holder <holder> --json\n'
+      exit 0
+    fi
+    eval "\${FM_TEST_LEASE_PROBE:-:}" >>'$SKIP_LOG' 2>&1
+    rc=\${FM_TEST_LEASE_RC:-0}
+    [ "\$rc" = 0 ] || exit "\$rc"
+    printf '{"path":"%s","lease_id":"fake-lease"}\n' "\${3:-}"
+    exit 0 ;;
   pool-dir) printf '%s\n' '$(CDPATH='' cd -- "$CASE_DIR/treehouse-pool" && pwd -P)'; exit 0 ;;
 esac
 exit 0
@@ -173,9 +209,9 @@ slot_digest() {
 second_copy_refs() {
   local id=$1 tip
   tip=$(git -C "$CASE_DIR/origin.git" rev-parse --verify "refs/heads/$DEFAULT_BRANCH") || fail "origin's tip cannot be read"
-  printf '%s\n' "refs/remotes/origin/$DEFAULT_BRANCH=absent>$tip" "refs/remotes/origin/HEAD=absent>$tip@refs/remotes/origin/$DEFAULT_BRANCH"
+  printf '%s\n' "refs/remotes/origin/$DEFAULT_BRANCH=absent>$tip" "refs/remotes/origin/HEAD=absent>$tip@refs/remotes/origin/$DEFAULT_BRANCH" "refs/heads/fm/$id=absent>$tip"
   if [ "${2:-}" = governed ]; then
-    printf '%s\n' "refs/heads/fm/$id=absent>$tip" "refs/fm/anchor/$id-$(git -C "$PROJECT_DIR" rev-parse --short "$INITIAL_SHA")=absent>$INITIAL_SHA"
+    printf '%s\n' "refs/fm/anchor/$id-${INITIAL_SHA:0:12}=absent>$INITIAL_SHA"
   fi
 }
 
