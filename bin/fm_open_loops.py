@@ -1738,7 +1738,7 @@ class Collector:
             pass
         if SUPERVISION_STORE_MOD is not None and (self.state / "supervision.sqlite").is_file():
             try:
-                SUPERVISION_STORE_MOD.SupervisionStore(str(self.state)).kv_delete("open_loops_stale_surfaced")
+                SUPERVISION_STORE_MOD.SupervisionStore(str(self.state)).timers_kv_del("open_loops_stale_surfaced")
             except (OSError, sqlite3.Error, SUPERVISION_STORE_MOD.StoreError):
                 pass
         return report

@@ -237,7 +237,7 @@ class InvocationRecord:
 class RunStateSnapshot:
     runs: tuple[RunRecord, ...] = ()
     open_steps: Mapping[str, StepRecord] | None = field(default_factory=dict)
-    invocations: tuple[InvocationRecord, ...] = ()
+    invocations: tuple[InvocationRecord, ...] | None = ()
     repos: Mapping[str, str] = field(default_factory=dict)
     calibration_peaks: Mapping[str, tuple[int, int]] = field(default_factory=dict)
     active_term_bytes: tuple[int, int] | None = None
@@ -630,26 +630,28 @@ class LiveHostTelemetry:
         except (OSError, sqlite3.Error, ValueError):
             open_steps = None
 
-        invocations_list: list[InvocationRecord] = []
-        with suppress(OSError, sqlite3.Error, ValueError):
+        invocations: tuple[InvocationRecord, ...] | None = ()
+        try:
             inv_rows = self._store.query(
                 "SELECT rowid, run_id, step_name, session_key, agent, exit_status, started_at, completed_at, duration_ms"
                 " FROM agent_invocations"
             )
-            for ir in inv_rows:
-                invocations_list.append(
-                    InvocationRecord(
-                        rowid=int(ir[0]),  # type: ignore[arg-type]
-                        run_id=str(ir[1] or ""),
-                        step_name=str(ir[2] or ""),
-                        session_key=str(ir[3]) if isinstance(ir[3], str) else None,
-                        agent=str(ir[4] or ""),
-                        exit_status=str(ir[5] or ""),
-                        started_at=ir[6] if type(ir[6]) is int else 0,
-                        completed_at=ir[7] if type(ir[7]) is int else 0,
-                        duration_ms=ir[8] if type(ir[8]) is int else 0,
-                    )
+            invocations = tuple(
+                InvocationRecord(
+                    rowid=int(ir[0]),  # type: ignore[arg-type]
+                    run_id=str(ir[1] or ""),
+                    step_name=str(ir[2] or ""),
+                    session_key=str(ir[3]) if isinstance(ir[3], str) else None,
+                    agent=str(ir[4] or ""),
+                    exit_status=str(ir[5] or ""),
+                    started_at=ir[6] if type(ir[6]) is int else 0,
+                    completed_at=ir[7] if type(ir[7]) is int else 0,
+                    duration_ms=ir[8] if type(ir[8]) is int else 0,
                 )
+                for ir in inv_rows
+            )
+        except (OSError, sqlite3.Error, ValueError):
+            invocations = None
 
         repos_map: dict[str, str] = {}
         with suppress(OSError, sqlite3.Error, ValueError):
@@ -663,7 +665,7 @@ class LiveHostTelemetry:
         return RunStateSnapshot(
             runs=runs,
             open_steps=open_steps,
-            invocations=tuple(invocations_list),
+            invocations=invocations,
             repos=repos_map,
             calibration_peaks=peaks,
             active_term_bytes=term,
@@ -971,22 +973,26 @@ def _parse_run_state_dict(data: Mapping[str, object]) -> RunStateSnapshot:
                         agent_pid=int(sr["agent_pid"]) if isinstance(sr.get("agent_pid"), int) else None,
                         round_started_at=int(sr["round_started_at"]) if isinstance(sr.get("round_started_at"), int) else None,
                     )
-    inv_list: list[InvocationRecord] = []
-    for idx, ir in enumerate(data.get("invocations") or (), start=1):  # type: ignore[arg-type]
-        if isinstance(ir, Mapping):
-            inv_list.append(
-                InvocationRecord(
-                    rowid=int(ir.get("rowid", idx)),
-                    run_id=str(ir.get("run_id", "")),
-                    step_name=str(ir.get("step_name", "ci")),
-                    session_key=str(ir["session_key"]) if isinstance(ir.get("session_key"), str) else None,
-                    agent=str(ir.get("agent", "claude")),
-                    exit_status=str(ir.get("exit_status", "ok")),
-                    started_at=int(ir.get("started_at", 0)),
-                    completed_at=int(ir.get("completed_at", 0)),
-                    duration_ms=int(ir.get("duration_ms", 0)),
+    if data.get("invocations") is None and "invocations" in data:
+        invocations: tuple[InvocationRecord, ...] | None = None
+    else:
+        inv_list: list[InvocationRecord] = []
+        for idx, ir in enumerate(data.get("invocations") or (), start=1):  # type: ignore[arg-type]
+            if isinstance(ir, Mapping):
+                inv_list.append(
+                    InvocationRecord(
+                        rowid=int(ir.get("rowid", idx)),
+                        run_id=str(ir.get("run_id", "")),
+                        step_name=str(ir.get("step_name", "ci")),
+                        session_key=str(ir["session_key"]) if isinstance(ir.get("session_key"), str) else None,
+                        agent=str(ir.get("agent", "claude")),
+                        exit_status=str(ir.get("exit_status", "ok")),
+                        started_at=int(ir.get("started_at", 0)),
+                        completed_at=int(ir.get("completed_at", 0)),
+                        duration_ms=int(ir.get("duration_ms", 0)),
+                    )
                 )
-            )
+        invocations = tuple(inv_list)
     repos = {str(k): str(v) for k, v in (data.get("repos") or {}).items()}  # type: ignore[union-attr]
     peaks: dict[str, tuple[int, int]] = {}
     raw_peaks = data.get("calibration_peaks")
@@ -1013,7 +1019,7 @@ def _parse_run_state_dict(data: Mapping[str, object]) -> RunStateSnapshot:
     return RunStateSnapshot(
         runs=runs,
         open_steps=open_steps,
-        invocations=tuple(inv_list),
+        invocations=invocations,
         repos=repos,
         calibration_peaks=peaks,
         active_term_bytes=active_term,
@@ -2104,6 +2110,14 @@ def _history_units(
 
     doubt = any(st.get("record") is None for st in states.values())
     created_map = {r.id: r.created_at for r in run_state.runs}
+    if run_state.invocations is None:
+        unknown_out.append("invocation rows unreadable")
+        before = frozenset(
+            run
+            for run in population
+            if activated is None or (type(created_map.get(run)) is int and created_map[run] <= activated)  # type: ignore[operator]
+        )
+        return {run: 1 for run in population}, before
     inv_by_run: dict[str, list[InvocationRecord]] = {}
     for inv in run_state.invocations:
         inv_by_run.setdefault(inv.run_id, []).append(inv)
@@ -3354,10 +3368,13 @@ def _hold_bound(
     budget = run_state.agent_timeout_secs
     now_epoch = getattr(telemetry, "epoch_now", telemetry.now)()
     elapsed = None if type(round_started) is not int else max(0.0, now_epoch - round_started)
-    try:
-        p99, counted, held_cnt, ambiguous = _step_p99(step, run_state.invocations, _held_launches(directory))
-    except (OSError, ValueError):
+    if run_state.invocations is None:
         p99, counted, held_cnt, ambiguous = None, 0, 0, 0
+    else:
+        try:
+            p99, counted, held_cnt, ambiguous = _step_p99(step, run_state.invocations, _held_launches(directory))
+        except (OSError, ValueError):
+            p99, counted, held_cnt, ambiguous = None, 0, 0, 0
     label = "ci_fix_p99" if step == CI_STEP else f"{step}_p99"
 
     def show(v: float | None) -> str:

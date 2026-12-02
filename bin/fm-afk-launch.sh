@@ -612,7 +612,7 @@ fm_afk_launch_restore_backup() {  # <backup> <had-afk>
   fi
   if [ -e "$backup/away-artifacts.json" ]; then
     _fm_wake_store timers away --state "$FM_AFK_LAUNCH_STATE" restore-artifacts \
-      --json "$(cat "$backup/away-artifacts.json")" >/dev/null || result=1
+      < "$backup/away-artifacts.json" >/dev/null || result=1
   fi
   for artifact in .subsuper-escalations .subsuper-escalations.since .subsuper-inject-wedged .subsuper-unknown-acked; do
     if [ -e "$backup/$artifact" ]; then

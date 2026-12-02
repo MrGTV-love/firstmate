@@ -212,7 +212,7 @@ def _runtime_files(cache: _RepoCache, extra_owners: Sequence[str]) -> list[str]:
     return sorted(selected)
 
 
-def _extract_hash_comment_tail(line: str) -> str | None:
+def _hash_code_part(line: str) -> str:
     quote: str | None = None
     idx, n = 0, len(line)
     while idx < n:
@@ -233,8 +233,15 @@ def _extract_hash_comment_tail(line: str) -> str | None:
             if ch in ("'", '"'):
                 quote = ch
             elif ch == "#" and (idx == 0 or line[idx - 1] in " \t;"):
-                return line[idx + 1 :].strip()
+                return line[:idx]
         idx += 1
+    return line
+
+
+def _extract_hash_comment_tail(line: str) -> str | None:
+    code = _hash_code_part(line)
+    if len(code) < len(line):
+        return line[len(code) + 1 :].strip()
     return None
 
 
@@ -380,15 +387,16 @@ def _scan_python_semantic(rel: str, lines: list[str], source: str) -> list[Emiss
 
     if tree is None:
         for lineno, raw in enumerate(lines, 1):
-            stripped = raw.strip()
-            if not stripped or stripped.startswith("#"):
+            code = _hash_code_part(raw)
+            stripped = code.strip()
+            if not stripped:
                 continue
-            if "REFUSED" in raw:
+            if "REFUSED" in code:
                 for rx in (_REFUSED_BRACKET_RE, _REFUSED_KV_RE):
-                    for m in rx.finditer(raw):
+                    for m in rx.finditer(code):
                         add(m.group(1), lineno)
-            if "fm_refuse" in raw:
-                for m in re.finditer(r"(?<!def\s)\bfm_refuse(?:_format)?\s*\(\s*(['\"])([a-z0-9][a-z0-9-]*)\1", raw):
+            if "fm_refuse" in code:
+                for m in re.finditer(r"(?<!def\s)\bfm_refuse(?:_format)?\s*\(\s*(['\"])([a-z0-9][a-z0-9-]*)\1", code):
                     add(m.group(2), lineno)
         return sites
 
@@ -488,20 +496,23 @@ def _scan_semantic_file(rel: str, lines: list[str], source: str) -> list[Emissio
         for gid, lineno in tags:
             add(gid, lineno)
         has_writer = "fm-guard-event.sh" in source
-        for lineno, code in enumerate(code_lines, 1):
-            if not code or not any(t in code for t in ("fmRefuse", "fm_refuse", "fm_guard_event", "guardEvent", "REFUSED", "fm-guard-event.sh", "GUARD_EVENT_WRITER")):
-                continue
-            for m in _JS_REFUSE_CALL_RE.finditer(code):
-                add(m.group(2), lineno)
-            for m in _JS_EVENT_CALL_RE.finditer(code):
+        joined = "\n".join(code_lines)
+        if any(t in joined for t in ("fmRefuse", "fm_refuse")):
+            for m in _JS_REFUSE_CALL_RE.finditer(joined):
+                add(m.group(2), joined.count("\n", 0, m.start()) + 1)
+        if any(t in joined for t in ("fm_guard_event", "guardEvent")):
+            for m in _JS_EVENT_CALL_RE.finditer(joined):
                 if m.group(0).lstrip().startswith("fm_guard_event") or has_writer:
-                    add(m.group(2), lineno)
-            for m in _JS_WRITER_ARR_RE.finditer(code):
-                add(m.group(2), lineno)
-            if "REFUSED" in code:
-                for rx in (_REFUSED_BRACKET_RE, _REFUSED_KV_RE):
-                    for m in rx.finditer(code):
-                        add(m.group(1), lineno)
+                    add(m.group(2), joined.count("\n", 0, m.start()) + 1)
+        if any(t in joined for t in ("fm-guard-event.sh", "GUARD_EVENT_WRITER")):
+            for m in _JS_WRITER_ARR_RE.finditer(joined):
+                add(m.group(2), joined.count("\n", 0, m.start()) + 1)
+        if "REFUSED" in joined:
+            for lineno, code in enumerate(code_lines, 1):
+                if "REFUSED" in code:
+                    for rx in (_REFUSED_BRACKET_RE, _REFUSED_KV_RE):
+                        for m in rx.finditer(code):
+                            add(m.group(1), lineno)
         return sites
 
     for lineno, raw in enumerate(lines, 1):
@@ -515,23 +526,24 @@ def _scan_semantic_file(rel: str, lines: list[str], source: str) -> list[Emissio
                     add(part.strip(), lineno)
         if not any(t in raw for t in ("REFUSED", "fm_refuse", "fm-guard-event.sh", "fm_guard_event")):
             continue
-        stripped = raw.strip()
+        code = raw if kind == "json" else _hash_code_part(raw)
+        stripped = code.strip()
         if not stripped or _is_comment_line(stripped, kind):
             continue
-        if "REFUSED" in raw:
+        if "REFUSED" in code:
             for rx in (_REFUSED_BRACKET_RE, _REFUSED_KV_RE):
-                for m in rx.finditer(raw):
+                for m in rx.finditer(code):
                     add(m.group(1), lineno)
         if kind == "sh":
-            if "fm_refuse" in raw:
-                for m in _SH_REFUSE_CALL_RE.finditer(raw):
-                    words = _shell_words(raw[m.end() :])
+            if "fm_refuse" in code:
+                for m in _SH_REFUSE_CALL_RE.finditer(code):
+                    words = _shell_words(code[m.end() :])
                     if words and not words[0][1]:
                         add(words[0][0], lineno)
-            if "fm-guard-event.sh" in raw or "fm_guard_event" in raw:
-                for m in _SH_EVENT_CALL_RE.finditer(raw):
-                    if not re.search(r"\b(?:grep|egrep|fgrep|sed|awk)\b", raw[: m.start()]):
-                        words = _shell_words(raw[m.end() :])
+            if "fm-guard-event.sh" in code or "fm_guard_event" in code:
+                for m in _SH_EVENT_CALL_RE.finditer(code):
+                    if not re.search(r"\b(?:grep|egrep|fgrep|sed|awk)\b", code[: m.start()]):
+                        words = _shell_words(code[m.end() :])
                         if len(words) >= 2 and not words[0][1] and (words[1][1] or words[1][0] in _EVENT_DECISIONS):
                             add(words[0][0], lineno)
     return sites
@@ -1079,6 +1091,7 @@ def audit_guards(
     touched_ids: set[str] = set()
     base_reg_schema = 1
     reg_schema_downgraded = False
+    reg_schema_upgraded = False
     aliases_changed = False
     schema_invalid_changed = False
     cmp_ok = base_proc.returncode == 0
@@ -1093,6 +1106,8 @@ def audit_guards(
                     base_reg_schema = raw_base_sv
                 if reg_schema_version < base_reg_schema:
                     reg_schema_downgraded = True
+                if base_reg_schema < 2 <= reg_schema_version:
+                    reg_schema_upgraded = True
                 if raw_reg_schema != raw_base_sv and (isinstance(raw_reg_schema, bool) or not isinstance(raw_reg_schema, int) or raw_reg_schema < 1):
                     schema_invalid_changed = True
                 aliases_changed = b_obj.get("friction_aliases") != registry_obj.get("friction_aliases")
@@ -1114,8 +1129,13 @@ def audit_guards(
         except json.JSONDecodeError:
             cmp_ok = False
 
+    def _is_v2_schema_finding(finding: Finding) -> bool:
+        return "friction_category" in finding.message or "friction_aliases" in finding.message
+
     matched_touched = reg_schema_downgraded or schema_invalid_changed or any(
-        f.subject_id in touched_ids or (aliases_changed and "friction_aliases" in f.message)
+        f.subject_id in touched_ids
+        or (aliases_changed and "friction_aliases" in f.message)
+        or (reg_schema_upgraded and _is_v2_schema_finding(f))
         for f in unallowlisted
     )
     if emit_touched_telemetry:
@@ -1133,6 +1153,31 @@ def audit_guards(
             refs.update(m["file"] for m in (entry.get("sites") or []) if isinstance(m, dict) and isinstance(m.get("file"), str))
             guard_refs[gid] = refs
 
+    base_emitted_cache: set[str] | None = None
+
+    def base_emitted() -> set[str]:
+        nonlocal base_emitted_cache
+        if base_emitted_cache is not None:
+            return base_emitted_cache
+        found: set[str] = set()
+        for rel in sorted(changed_files):
+            parts = rel.split("/")
+            if not parts or parts[0] not in _RUNTIME_DIRS or _SKIP_DIRS.intersection(parts[:-1]):
+                continue
+            ext = os.path.splitext(rel)[1].lower()
+            if ext and ext not in _RUNTIME_EXTS:
+                continue
+            proc = _git(root_dir, "show", f"{base_ref}:{rel}")
+            if proc.returncode != 0 or "\x00" in proc.stdout[:4096]:
+                continue
+            b_lines = proc.stdout.split("\n")
+            if not ext and not (b_lines and b_lines[0].startswith("#!")):
+                continue
+            for site in _scan_semantic_file(rel, b_lines, proc.stdout):
+                found.add(site.guard_id)
+        base_emitted_cache = found
+        return found
+
     scoped: list[Finding] = []
     if not cmp_ok:
         scoped.append(Finding("R1", "guard-lint-touched-registry", f"touched-registry comparison against '{base_ref}' failed; no touched guard is cleared"))
@@ -1142,8 +1187,9 @@ def audit_guards(
         if (
             f.rule == "E2"
             or f.subject_id in touched_ids
-            or (f.rule == "E1" and bool(guard_refs.get(f.subject_id, set()) & changed_files))
+            or (f.rule == "E1" and (bool(guard_refs.get(f.subject_id, set()) & changed_files) or f.subject_id in base_emitted()))
             or (aliases_changed and "friction_aliases" in f.message)
+            or (reg_schema_upgraded and _is_v2_schema_finding(f))
             or (schema_invalid_changed and "registry schema_version" in f.message)
         ):
             scoped.append(f)
@@ -1167,6 +1213,25 @@ def audit_guards(
     scoped.extend(resurrected_findings)
     ok_t = cmp_ok and not scoped
     return AuditReport(mode, ok_t, 0 if ok_t else 1, guards_count, tuple(scoped), allowlisted_count, (), emissions_by_guard, registrations_count, wired_paths_count, wiring_missing_count, registry_missing_count, retired_count, resurrected_count, inventory)
+
+
+def _confined_target_path(root_dir: Path, rel: str) -> Path | None:
+    if not rel or Path(rel).is_absolute():
+        return None
+    parts = Path(rel).parts
+    if any(p == ".." for p in parts):
+        return None
+    cand = root_dir / rel
+    if cand.is_symlink():
+        return None
+    try:
+        resolved = cand.resolve(strict=True)
+        resolved.relative_to(root_dir)
+    except (OSError, ValueError):
+        return None
+    if resolved == root_dir or not resolved.is_file():
+        return None
+    return resolved
 
 
 def tag_legacy_sites(root: Path, *, registry_path: Path | None = None, dry_run: bool = False) -> dict[str, int]:
@@ -1206,10 +1271,13 @@ def tag_legacy_sites(root: Path, *, registry_path: Path | None = None, dry_run: 
                 can_migrate = False
                 break
             hits = _resolve_legacy_marker(cache, m, module_files)
-            if not hits and not existing_sem.get(gid):
+            if not hits:
                 can_migrate = False
                 break
             for h in hits:
+                if _confined_target_path(root_dir, h.file) is None:
+                    can_migrate = False
+                    break
                 flines = cache.lines(h.file)
                 ins = h.line
                 while ins > 1 and flines[ins - 2].rstrip().endswith("\\"):
@@ -1234,14 +1302,20 @@ def tag_legacy_sites(root: Path, *, registry_path: Path | None = None, dry_run: 
         guards_migrated += 1
 
     if not dry_run:
+        resolved_writes: list[tuple[str, Path, dict[int, list[str]]]] = []
         for rel, lmap in sorted(pending.items()):
+            target = _confined_target_path(root_dir, rel)
+            if target is None:
+                raise ValueError(f"refusing to write auto-tag outside root: {rel}")
+            resolved_writes.append((rel, target, lmap))
+        for rel, target, lmap in resolved_writes:
             orig = list(cache.lines(rel))
             prefix = "//" if _file_kind(rel, orig[0] if orig else "") == "js" else "#"
             for ln in sorted(lmap.keys(), reverse=True):
                 ref = orig[ln - 1]
                 indent = ref[: len(ref) - len(ref.lstrip(" \t"))]
                 orig.insert(ln - 1, f"{indent}{prefix} fm-guard: {', '.join(lmap[ln])}")
-            (root_dir / rel).write_text("\n".join(orig), encoding="utf-8")
+            target.write_text("\n".join(orig), encoding="utf-8")
         reg_file.write_text(json.dumps(registry_obj, indent=2) + "\n", encoding="utf-8")
     return {"guards_migrated": guards_migrated, "tags_inserted": tags_inserted, "files_modified": len(pending)}
 

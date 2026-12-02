@@ -367,11 +367,11 @@ Membership is derived rather than enumerated, so a newly added test lands here b
 
 `portable-family-parallel` holds the remaining scripts of the families in `list_concurrent_safe_families`, each admitted by a family proof in [fm-test-isolation-proof.md](fm-test-isolation-proof.md#family-concurrency-proofs).
 The CI job `tests-portable-family-parallel` splits that lane into `portable-family-parallel-<k>of<n>` shards and runs each shard with `--jobs 3`.
-`bin/fm-test-run.sh` stores the measured three-abreast durations for those scripts in `portable_family_parallel_weight_hints` (first populated on 2026-11-28 from green run [46192544400](https://github.com/MrGTV-love/firstmate/actions/runs/46192544400)).
-Because `bin/fm-test-run.sh` executes distinct families in separate concurrent phases, `portable_family_parallel_assignments` uses family-pure slice allocation whenever the configured shard count is at least the number of non-empty concurrent-safe families: each family receives one or more dedicated shards proportional to its measured three-abreast weight, and its scripts are LPT-packed across only those shards so no runner pays cross-family serial barriers.
+`tests/manifest.json` stores the measured three-abreast durations for those scripts in each entry's `weight_ms` field (first populated on 2026-11-28 from green run [46192544400](https://github.com/MrGTV-love/firstmate/actions/runs/46192544400)).
+Because `bin/fm-test-run.sh` executes distinct families in separate concurrent phases, `bin/fm_test_scheduler.py` uses family-pure slice allocation whenever `lanes.portable_family_parallel.shards` is at least the number of non-empty concurrent-safe families: each family receives one or more dedicated shards proportional to its measured three-abreast weight, and its scripts are LPT-packed across only those shards so no runner pays cross-family serial barriers.
 On the run 46192544400 measurements across eight shards (`pr-forge`: 2, `watcher-wake-lock`: 2, `standalone`: 1, `secondmate`: 1, `pure-contract-unit`: 1, `session-bootstrap`: 1), family-pure allocation drops the slowest shard's modeled three-abreast makespan from 40.7 minutes (mixed families) to 20.1 minutes with zero additional runners.
-Refresh `portable_family_parallel_weight_hints` using the same `fm-test-timing-aggregate.json` extraction as `portable_serial_weight_hints`, filtering `lane_selection` on `portable-family-parallel-` and retaining the slowest successful (`exit == 0`) `duration_ms` per script across green runs.
-`real_herdr_weight_hints` was refreshed from the same green run's `fm-test-timing-herdr-1` through `fm-test-timing-herdr-3` artifacts (19 scripts across 3 shards at 11.9 to 12.3 minutes).
+Refresh `weight_ms` hints in `tests/manifest.json` using `bin/fm-refresh-test-hints.sh`, which filters `lane_selection` to each script's scheduled lane and retains the slowest successful (`exit == 0`, `gate_skip == false`) `duration_ms` per script across green runs.
+Real-Herdr `weight_ms` hints in `tests/manifest.json` were refreshed from the same green run's `fm-test-timing-herdr-1` through `fm-test-timing-herdr-3` artifacts (19 scripts across 3 shards at 11.9 to 12.3 minutes).
 
 ## Portable serial CI shards
 
@@ -380,10 +380,10 @@ On [PR 1495](https://github.com/kunchenguid/firstmate/pull/1495), its main step 
 `portable-serial-<k>of<n>` splits it across `n` separate CI runners.
 Each shard is still strictly serial in itself, and separate runners mean no two of these stateful scripts ever share a machine, so the split needs no concurrency isolation proof.
 
-`bin/fm-test-run.sh` owns `n` and refuses any lane whose `of<n>` disagrees with it.
+`tests/manifest.json` (`lanes.portable_serial.shards`) owns `n` and `bin/fm-test-run.sh` refuses any lane whose `of<n>` disagrees with it.
 `.github/workflows/ci.yml` derives the same `n` from `strategy.job-total` rather than a literal, so changing the shard count in either file without the other fails the lane loudly instead of leaving part of the required suite unrun.
 
-Assignment is longest-processing-time bin packing over per-script duration hints embedded in `bin/fm-test-run.sh`.
+Assignment is longest-processing-time bin packing over per-script `weight_ms` duration hints in `tests/manifest.json`.
 [Verification inputs](#verification-inputs) owns the measurement provenance and exceptions.
 Thirteen supplemental hints come from the complete green [run 37404365422](https://github.com/MrGTV-love/firstmate/actions/runs/37404365422), whose nine serial shard summaries all report `failed=0`: every then-unhinted serial script measured with `exit=0` and `gate_skip=false`.
 Fork-main supplemental maxima are retained where they exceed the shared baseline, including the former combined host's 877426 ms in [run 37774962436](https://github.com/MrGTV-love/firstmate/actions/runs/37774962436) (historical calibration only after the split) and skill-pick's 120549 ms in [run 37778222434](https://github.com/MrGTV-love/firstmate/actions/runs/37778222434).
@@ -392,15 +392,15 @@ An unfinished or failed invocation is not a healthy duration sample.
 On 2026-10-07, 32 previously missing hints were added from successful completed per-script records in the portable-serial timing artifacts of [run 37619080376](https://github.com/MrGTV-love/firstmate/actions/runs/37619080376).
 That run was not green: its successful records supplement the retained baseline, while failed and unfinished invocations supply no hints.
 Capability skips measure only the portable gate path, not the opt-in live scenario.
-A script with no hint gets the conservative `PORTABLE_SERIAL_DEFAULT_WEIGHT_MS` default.
+A script with no `weight_ms` hint gets the conservative `lanes.portable_serial.default_weight_ms` default.
 Hints only affect balance: the coverage guard keeps the partition complete and disjoint whatever they say, so a stale hint costs a slower shard rather than lost coverage.
 Shard selection checks the complete assignment generator before consuming its output; a generation failure refuses the lane instead of returning a successful partial list.
 Runner regressions check standalone shard unions with five, six, and twenty added scripts, and require a failed producer to refuse without publishing a partial list.
 Balance is still worth keeping current, because enough unmeasured scripts let one shard carry more than twice another shard's real work and reach the job cap while another runner sits idle.
-`bin/fm-test-run.sh --check-coverage` reports the unmeasured share as `serial_unhinted=` and refuses past `PORTABLE_SERIAL_MAX_UNHINTED_PERCENT`.
+`bin/fm-test-run.sh --check-coverage` reports the unmeasured share as `serial_unhinted=` and refuses past `lanes.portable_serial.max_unhinted_percent`.
 That catches missing hints, not stale existing hints: the host suite still had a 41512 ms hint after growing to over 1000 seconds in CI, so the old split placed it beside another 12 minutes of work while passing the guard.
 Refresh the hints whenever a serial member grows materially or the lane gains scripts, rather than waiting for missing-hint coverage to trip.
-Choose the fewest shard count that passes and leaves lane slack of at least one shard target (`PORTABLE_SERIAL_MAX_WEIGHT_MS`): the shard count times the target, minus the serial hint sum, is at least the target.
+Choose the fewest shard count that passes and leaves lane slack of at least one shard target (`lanes.portable_serial.max_weight_ms`): the shard count times the target, minus the serial hint sum, is at least the target.
 A count that passes with less slack is refused, because the next unhinted member or upward refresh pushes every packing of it over the target.
 
 `bin/fm_test_scheduler.py` owns the per-shard packing behind `bin/fm-test-run.sh`, so `--check-coverage` output is the current account of lane size and coverage rather than a copied inventory.

@@ -71,17 +71,26 @@ test_idempotent_sync_preserves_mtime_and_refuses_symlinks() {
   after=$(stat_mtime_inode "$manifest")
   assert_equals "$before" "$after" "byte-identical sync must keep mtime and inode unchanged"
 
+  # Byte-identical manifest with loose permissions (0644) must be tightened to 0600 without rewriting.
+  chmod 644 "$manifest"
+  secondmate_registry_sync_manifest "$reg" "$case_dir/state" || fail "permission repair sync failed"
+  after=$(stat_mtime_inode "$manifest")
+  assert_equals "$before" "$after" "0644 no-op sync must restore 0600 while preserving mtime and inode"
+
   printf -- '- sm-two - Two summary (home: /tmp/sm-two; scope: two; projects: ; added 2026-11-02)\n' >> "$reg"
   secondmate_registry_sync_manifest "$reg" "$case_dir/state" || fail "updated sync failed"
   after=$(stat_mtime_inode "$manifest")
   [ "$before" != "$after" ] || fail "changed registry must replace manifest atomically"
   assert_equals "2" "$(jq -r '.entries | length' "$manifest")" "updated entry count"
 
-  # Refuse symlinked state_dir.
+  # Refuse symlinked state_dir (with and without trailing slashes).
   ln -s "$case_dir/outside" "$case_dir/state-link"
   rc=0
   secondmate_registry_sync_manifest "$reg" "$case_dir/state-link" || rc=$?
   [ "$rc" -ne 0 ] || fail "symlinked state_dir must be refused"
+  rc=0
+  secondmate_registry_sync_manifest "$reg" "$case_dir/state-link//" || rc=$?
+  [ "$rc" -ne 0 ] || fail "symlinked state_dir with trailing slashes must be refused"
   assert_absent "$case_dir/outside/homes-manifest.json" "symlinked state_dir must not write outside"
 
   # Refuse symlinked target file.
@@ -94,13 +103,16 @@ test_idempotent_sync_preserves_mtime_and_refuses_symlinks() {
   [ "$rc" -ne 0 ] || fail "symlinked homes-manifest.json must be refused"
   assert_equals "untouched" "$(cat "$sentinel")" "symlinked target must remain untouched"
 
-  # Refuse symlinked registry file.
+  # Refuse symlinked registry file (with and without trailing slash).
   rm -f "$manifest"
   ln -s "$reg" "$case_dir/data/reg-link.md"
   rc=0
   secondmate_registry_sync_manifest "$case_dir/data/reg-link.md" "$case_dir/state" || rc=$?
   [ "$rc" -ne 0 ] || fail "symlinked registry must be refused"
-  pass "cmp -s preserves mtime on unchanged sync and symlinks on state_dir, target, and registry are refused"
+  rc=0
+  secondmate_registry_sync_manifest "$case_dir/data/reg-link.md/" "$case_dir/state" || rc=$?
+  [ "$rc" -ne 0 ] || fail "symlinked registry with trailing slash must be refused"
+  pass "cmp -s preserves mtime, enforces 0600 on unchanged sync, and refuses symlinks in every spelling"
 }
 
 test_home_seed_teardown_remote_rollback_and_bootstrap_sync() {
@@ -141,7 +153,22 @@ SH
     "$(jq -c '.entries' "$main_home/state/homes-manifest.json")" \
     "remote seed rollback must restore homes-manifest.json"
 
-  # Retiring sm-local via fm-teardown.sh updates homes-manifest.json to remove it.
+  # Remote seed failure on manifest sync must remove a newly scaffolded brief and restore registry.
+  mv "$main_home/state/homes-manifest.json" "$case_dir/saved-manifest.json"
+  mkdir -p "$main_home/state/homes-manifest.json"
+  rc=0
+  out=$(PATH="$fakebin:$PATH" FM_HOME="$main_home" HOME="$case_dir/user-home" \
+    FM_SECONDMATE_CHARTER="Handle failing manifest remote tasks." \
+    FM_SECONDMATE_SCOPE="remote manifest failure" \
+    "$ROOT/bin/fm-remote-home-seed.sh" sm-rem-manifest badbox /srv/fm /srv/sm-rem-manifest --no-projects 2>&1) || rc=$?
+  rmdir "$main_home/state/homes-manifest.json"
+  mv "$case_dir/saved-manifest.json" "$main_home/state/homes-manifest.json"
+  [ "$rc" -ne 0 ] || fail "remote seed with unpublishable manifest should have failed: $out"
+  assert_absent "$main_home/data/sm-rem-manifest/brief.md" "manifest sync failure must remove newly scaffolded brief"
+  assert_not_contains "$(cat "$main_home/data/secondmates.md")" "sm-rem-manifest" \
+    "manifest sync failure must restore secondmates.md"
+
+  # Retiring sm-local via fm-teardown.sh must fail and retain metadata when registry rewrite fails.
   cat > "$fakebin/tmux" <<'SH'
 #!/usr/bin/env bash
 exit 0
@@ -159,14 +186,24 @@ yolo=off
 home=$sub_real
 projects=
 EOF
+  chmod 500 "$main_home/data"
+  rc=0
   out=$(PATH="$fakebin:$PATH" FM_HOME="$main_home" HOME="$case_dir/user-home" \
     FM_STATE_OVERRIDE="$main_home/state" FM_DATA_OVERRIDE="$main_home/data" \
     FM_CONFIG_OVERRIDE="$main_home/config" FM_PROJECTS_OVERRIDE="$main_home/projects" \
-    "$ROOT/bin/fm-teardown.sh" sm-local 2>&1) || fail "fm-teardown.sh failed: $out"
+    "$ROOT/bin/fm-teardown.sh" sm-local 2>&1) || rc=$?
+  chmod 700 "$main_home/data"
+  [ "$rc" -ne 0 ] || fail "teardown must fail when secondmates.md cannot be rewritten: $out"
+  assert_present "$main_home/state/sm-local.meta" "failed registry update must retain sm-local.meta for retry"
+
+  out=$(PATH="$fakebin:$PATH" FM_HOME="$main_home" HOME="$case_dir/user-home" \
+    FM_STATE_OVERRIDE="$main_home/state" FM_DATA_OVERRIDE="$main_home/data" \
+    FM_CONFIG_OVERRIDE="$main_home/config" FM_PROJECTS_OVERRIDE="$main_home/projects" \
+    "$ROOT/bin/fm-teardown.sh" sm-local 2>&1) || fail "fm-teardown.sh retry failed: $out"
   assert_equals '[]' "$(jq -c '.entries' "$main_home/state/homes-manifest.json")" \
     "teardown must remove retired secondmate from homes-manifest.json"
 
-  # Bootstrap sync: detect-only writes nothing; mutable local phase materializes and stays idempotent.
+  # Bootstrap sync: detect-only and held registry lock write nothing; unlocked mutable phase publishes idempotently.
   rm -f "$main_home/state/homes-manifest.json"
   printf -- '- sm-boot - Boot test (home: /tmp/sm-boot; scope: boot; projects: ; added 2026-11-05)\n' \
     > "$main_home/data/secondmates.md"
@@ -174,6 +211,16 @@ EOF
     FM_BOOTSTRAP_DETECT_ONLY=1 FM_BOOTSTRAP_NETWORK=skip \
     "$ROOT/bin/fm-bootstrap.sh" >/dev/null 2>&1 || true
   assert_absent "$main_home/state/homes-manifest.json" "detect-only bootstrap must not write homes-manifest.json"
+
+  local reg_lock
+  reg_lock=$(secondmate_registry_lock_path "$main_home/state")
+  mkdir -p "$reg_lock"
+  printf '%s\n' "$$" > "$reg_lock/pid"
+  FM_HOME="$main_home" HOME="$case_dir/user-home" \
+    FM_BOOTSTRAP_NETWORK=skip \
+    "$ROOT/bin/fm-bootstrap.sh" >/dev/null 2>&1 || true
+  rm -rf "$reg_lock"
+  assert_absent "$main_home/state/homes-manifest.json" "bootstrap must skip manifest publish while registry lock is held"
 
   FM_HOME="$main_home" HOME="$case_dir/user-home" \
     FM_BOOTSTRAP_NETWORK=skip \

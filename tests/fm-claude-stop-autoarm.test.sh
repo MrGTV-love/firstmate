@@ -30,16 +30,15 @@ live_fixture() {
 
 # Copy the hook and its sourced dependencies into a fixture checkout.
 install_autoarm_scripts() {
-  local dir=$1 f
+  local dir=$1
   mkdir -p "$dir/bin"
   fm_test_copy_wake_runtime "$dir/bin"
   fm_test_copy_classify_runtime "$dir/bin"
   cp "$ROOT/bin/fm-claude-stop-autoarm.sh" "$ROOT/bin/fm-claude-hold-release.sh" \
     "$ROOT/bin/fm-primary-scope-lib.sh" "$ROOT/bin/fm-supervision-lib.sh" \
-    "$ROOT/bin/fm-session-lock-lib.sh" "$ROOT/bin/fm-cursor-lib.sh" \
-    "$ROOT/bin/fm-claude-fast-lock-lib.sh" "$ROOT/bin/fm-proc-chain.py" "$ROOT/bin/fm-proc-info.py" \
-    "$ROOT/bin/fm-dsh-lib.sh" "$ROOT/bin/fm-hook-host-lib.sh" "$ROOT/bin/fm-lock.sh" \
-    "$ROOT/bin/fm-afk-contract.sh" "$ROOT/bin/fm-supervision-engine-lib.sh" "$dir/bin/"
+    "$ROOT/bin/fm-session-lock-lib.sh" "$ROOT/bin/fm-cursor-lib.sh" "$ROOT/bin/fm-claude-fast-lock-lib.sh" \
+    "$ROOT/bin/fm-proc-chain.py" "$ROOT/bin/fm-proc-info.py" "$ROOT/bin/fm-dsh-lib.sh" "$ROOT/bin/fm-hook-host-lib.sh" \
+    "$ROOT/bin/fm-lock.sh" "$ROOT/bin/fm-afk-contract.sh" "$ROOT/bin/fm-supervision-engine-lib.sh" "$dir/bin/"
   cat > "$dir/bin/fm-test-rec" <<SH
 #!/usr/bin/env bash
 exec "$FM_TEST_REAL_PYTHON3" -c 'import sys; sys.path.insert(0, sys.argv[1]); import fm_supervision_store as s; st, ph, gen = sys.argv[3].split(":", 2); store = s.SupervisionStore(sys.argv[2]); store.timers_kv_del("_init"); store._with_tx(lambda c: c.execute("INSERT OR REPLACE INTO recovery_episode(id,status,phase,generation,updated_at) VALUES(1,?,?,?,?)", (st, ph, gen, store.clock.now_int())))' "\$FM_HOME/bin" "\$FM_HOME/state" "\$1"

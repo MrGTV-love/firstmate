@@ -235,10 +235,12 @@ printf -- '- %s - %s (host: %s; root: %s; home: %s; scope: %s; projects: %s; add
 mv -f -- "$REG_TMP" "$REG"
 if ! secondmate_registry_validate_bindings "$REG" secondmate_registry_path_key "$ID" "$REMOTE_HOME"; then
   if [ "$REG_EXISTED" -eq 1 ]; then cp "$TMP/registry.before" "$REG"; else rm -f -- "$REG"; fi
+  [ "$BRIEF_CREATED" -eq 0 ] || rm -f -- "$BRIEF"
   die "$SECONDMATE_REGISTRY_ERROR"
 fi
 if ! secondmate_registry_sync_manifest "$REG" "$STATE"; then
   if [ "$REG_EXISTED" -eq 1 ]; then cp "$TMP/registry.before" "$REG"; else rm -f -- "$REG"; fi
+  [ "$BRIEF_CREATED" -eq 0 ] || rm -f -- "$BRIEF"
   die "$SECONDMATE_REGISTRY_ERROR"
 fi
 

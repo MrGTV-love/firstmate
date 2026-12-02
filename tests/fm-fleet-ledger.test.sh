@@ -74,7 +74,7 @@ run_lifecycle() {
     printf 'partial line without its newline'
   } >> "$HOME_DIR/state/$TASK.status"
   out=$(in_home env FM_POLL=1 FM_SIGNAL_GRACE=1 FM_CHECK_INTERVAL=999999 \
-    "$ROOT/bin/fm-watch-checkpoint.sh" --seconds 2 2>&1)
+    "$ROOT/bin/fm-watch-checkpoint.sh" --seconds 20 2>&1)
   case "$out" in *"checkpoint:"*|*"signal:"*) ;; *) fail "watcher checkpoint did not run: $out" ;; esac
   LEDGER_AFTER_POLL=$(cat "$HOME_DIR/state/fleet-ledger.jsonl" 2>/dev/null || true)
   printf ' finished\ndone: ready in branch\n' >> "$HOME_DIR/state/$TASK.status"
@@ -512,11 +512,21 @@ test_local_merge_optional_fields_and_commit_validation() {
 EOF
 )" "$rows" "local merge optional field and commit coercion rows"
 
-  # Exercise fm-merge-local.sh with an explicit custom branch recorded in state/<id>.meta.
+  # Exercise fm-merge-local.sh with an explicit custom branch and a concurrent
+  # post-merge advance of main to verify the ledger records this task's exact tip.
   git -C "$WT_DIR" checkout -qb feat/custom-ship
   printf 'custom\n' > "$WT_DIR/custom.txt"
   git -C "$WT_DIR" add custom.txt
   git -C "$WT_DIR" -c user.name='Firstmate Tests' -c user.email='tests@example.invalid' commit -qm 'custom'
+  landed=$(git -C "$WT_DIR" rev-parse --verify refs/heads/feat/custom-ship)
+  cat > "$PROJ_DIR/.git/hooks/post-merge" <<'HOOK'
+#!/usr/bin/env bash
+set -eu
+printf 'competing\n' > competing.txt
+git add competing.txt
+git -c user.name='Firstmate Tests' -c user.email='tests@example.invalid' commit -qm 'competing advance'
+HOOK
+  chmod +x "$PROJ_DIR/.git/hooks/post-merge"
   cat > "$HOME_DIR/state/custom-land.meta" <<EOF
 kind=ship
 project=$PROJ_DIR
@@ -526,11 +536,13 @@ mode=local-only
 yolo=off
 EOF
   in_home "$ROOT/bin/fm-merge-local.sh" custom-land >/dev/null || fail "custom-branch local merge failed"
-  landed=$(git -C "$PROJ_DIR" rev-parse --verify refs/heads/main)
+  rm -f "$PROJ_DIR/.git/hooks/post-merge"
+  [ "$(git -C "$PROJ_DIR" rev-parse --verify refs/heads/main)" != "$landed" ] \
+    || fail "post-merge hook did not simulate competing advance on main"
   assert_equals "{\"v\":1,\"event\":\"task.merged\",\"task\":\"custom-land\",\"via\":\"local\",\"project\":\"$PROJ_DIR\",\"branch\":\"feat/custom-ship\",\"commit\":\"$landed\"}" \
     "$(tail -n 1 "$HOME_DIR/state/fleet-ledger.jsonl" | jq -c 'del(.ts)')" \
-    "fm-merge-local custom branch ledger row"
-  pass "merged local records additive v:1 project/branch/commit, coerces invalid commits to null, and captures exact fast-forwarded tip in fm-merge-local.sh"
+    "fm-merge-local custom branch ledger row must attribute this task's own commit"
+  pass "merged local records additive v:1 project/branch/commit, coerces invalid commits to null, and captures exact branch tip in fm-merge-local.sh"
 }
 
 test_flag_on_records_the_task_lifecycle

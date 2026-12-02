@@ -557,6 +557,52 @@ assert not rep_bad_alias_nt.ok and any(f.rule == "R1" and "friction_aliases" in 
 edit_reg(v2, lambda r: (r.update({"schema_version": 1}), r.pop("friction_aliases", None)))
 rep_down = audit.audit_guards(v2, mode="new-or-touched", base_ref="HEAD", emit_touched_telemetry=False)
 assert not rep_down.ok and any(f.rule == "R1" and f.subject_id == "inventory" and "downgraded" in f.message for f in rep_down.findings)
+
+# --- (9) Guard scanner multiline JS & shell comment tails, auto-tag boundary & unresolved, schema upgrade & emission ratchet ---
+sc = make_repo()
+(sc / "bin/multi.ts").write_text("fmRefuse(\n  'unregistered-multi',\n  'reason'\n);\n", encoding="utf-8")
+rep_multi = audit.audit_guards(sc)
+assert not rep_multi.ok and any(f.rule == "E2" and f.subject_id == "unregistered-multi" and "bin/multi.ts:1" in f.message for f in rep_multi.findings)
+(sc / "bin/multi.ts").unlink()
+
+(sc / "bin/gguard.sh").write_text("#!/usr/bin/env bash\necho ok # fm_refuse gguard 'commented'\n", encoding="utf-8")
+rep_ctail = audit.audit_guards(sc)
+assert not rep_ctail.ok and any(f.rule == "E1" and f.subject_id == "gguard" for f in rep_ctail.findings)
+(sc / "bin/gguard.sh").write_text("#!/usr/bin/env bash\nfm_refuse gguard 'live' # fm_refuse bogus-tail 'ignored'\n", encoding="utf-8")
+rep_live_ctail = audit.audit_guards(sc)
+assert rep_live_ctail.ok, f"trailing comment interfered with live call: {rep_live_ctail.findings}"
+
+unres = make_repo()
+edit_reg(unres, lambda r: r["guards"][0].update({"sites": [{"file": "bin/gguard.sh", "match": "never-matches"}]}))
+assert audit.tag_legacy_sites(unres) == {"guards_migrated": 0, "tags_inserted": 0, "files_modified": 0}
+assert "sites" in json.loads((unres / "docs/guards/registry.json").read_text())["guards"][0]
+assert not audit.audit_guards(unres).ok
+
+outside_file = tmp / "outside-target.sh"
+outside_orig = "#!/usr/bin/env bash\necho 'outside refusal'\n"
+outside_file.write_text(outside_orig, encoding="utf-8")
+bnd = make_repo()
+(bnd / "bin/sym-out.sh").symlink_to(outside_file)
+for bad_path in (str(outside_file), f"../{outside_file.name}", "bin/sym-out.sh"):
+    edit_reg(bnd, lambda r, bp=bad_path: r["guards"][0].update({"sites": [{"file": bp, "match": "outside refusal"}]}))
+    assert audit.tag_legacy_sites(bnd) == {"guards_migrated": 0, "tags_inserted": 0, "files_modified": 0}
+    assert outside_file.read_text(encoding="utf-8") == outside_orig
+
+v2_bare = make_repo(git_init=True)
+edit_reg(v2_bare, lambda r: r.update({"schema_version": 2}))
+rep_bare_nt = audit.audit_guards(v2_bare, mode="new-or-touched", base_ref="HEAD", emit_touched_telemetry=False)
+assert not rep_bare_nt.ok and any(f.rule == "R1" and f.subject_id == "gguard" and "friction_category" in f.message for f in rep_bare_nt.findings)
+
+ratchet = make_repo()
+(ratchet / "bin/gguard.sh").write_text("#!/usr/bin/env bash\necho wrapper\n", encoding="utf-8")
+(ratchet / "bin/unlisted-helper.sh").write_text("#!/usr/bin/env bash\nfm_refuse gguard 'from helper'\n", encoding="utf-8")
+git(ratchet, "init", "-q")
+git(ratchet, "add", "-A")
+git(ratchet, "commit", "-qm", "base-helper")
+assert audit.audit_guards(ratchet).ok
+(ratchet / "bin/unlisted-helper.sh").unlink()
+rep_ratchet = audit.audit_guards(ratchet, mode="new-or-touched", base_ref="HEAD", emit_touched_telemetry=False)
+assert not rep_ratchet.ok and any(f.rule == "E1" and f.subject_id == "gguard" for f in rep_ratchet.findings)
 PY
 pass "In-process Python fm_refuse.py and fm_guard_audit.py R1-R9, E1/E2, W1, X1, S5, schema_version 2, and telemetry contracts"
 

@@ -2126,7 +2126,7 @@ remote_outbox_cleanup() {
 }
 
 remote_secondmate_teardown() {
-  local remote_host remote_root remote_home kind route_host route_root route_home out rc tmp
+  local remote_host remote_root remote_home kind route_host route_root route_home out rc tmp rc_reg
   remote_host=$(fm_meta_get "$META" remote_host)
   [ -n "$remote_host" ] || return 3
   kind=$(fm_meta_get "$META" kind)
@@ -2188,8 +2188,13 @@ remote_secondmate_teardown() {
   handoff_wake_retire \
     || { echo "error: remote receiver wake cleanup failed; preserving the local route for retry" >&2; return 1; }
   tmp="$SECONDMATE_REG.tmp.$$"
-  grep -vE "^- $ID( |$)" "$SECONDMATE_REG" > "$tmp" || true
-  mv -f -- "$tmp" "$SECONDMATE_REG"
+  rc_reg=0
+  grep -vE "^- $ID( |$)" "$SECONDMATE_REG" > "$tmp" || rc_reg=$?
+  if [ "$rc_reg" -gt 1 ] || [ ! -f "$tmp" ] || ! mv -f -- "$tmp" "$SECONDMATE_REG"; then
+    rm -f -- "$tmp"
+    echo "error: remote home retired but secondmate registry update failed; preserving the local route for retry" >&2
+    return 1
+  fi
   secondmate_registry_sync_manifest "$SECONDMATE_REG" "$STATE" >/dev/null 2>&1 || true
   [ ! -e "$CONFIG/fleet-ledger" ] || FM_HOME=$FM_HOME FM_STATE_OVERRIDE=$STATE FM_CONFIG_OVERRIDE=$CONFIG "$SCRIPT_DIR/fm-fleet-ledger.sh" cleaned_up "$ID" || true
   status_retire_presentation_task "$STATE" "$ID" || return 1
@@ -7687,11 +7692,18 @@ cleanup_firstmate_home_children() {
 }
 
 remove_secondmate_registry_entry() {
-  local id=$1 reg=$2 state_dir=${3:-} tmp
+  local id=$1 reg=$2 state_dir=${3:-} tmp rc=0
   [ -f "$reg" ] || return 0
   tmp="$reg.tmp.$$"
-  grep -vE "^- $id( |$)" "$reg" > "$tmp" || true
-  mv "$tmp" "$reg"
+  grep -vE "^- $id( |$)" "$reg" > "$tmp" || rc=$?
+  if [ "$rc" -gt 1 ] || [ ! -f "$tmp" ]; then
+    rm -f -- "$tmp"
+    return 1
+  fi
+  if ! mv "$tmp" "$reg"; then
+    rm -f -- "$tmp"
+    return 1
+  fi
   [ -z "$state_dir" ] || secondmate_registry_sync_manifest "$reg" "$state_dir" >/dev/null 2>&1 || true
 }
 

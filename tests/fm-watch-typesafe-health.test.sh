@@ -78,7 +78,8 @@ test_first_probe_waits_a_full_interval() {
     stop_owned_watcher "$pid"
     fail "a fresh watcher must not start a probe before one interval has passed"
   fi
-  fm_test_wait_until --while-alive "$pid" --cycles 5 "$(watch_polls_file "$state" "$pid")" -- test -n "$(fm_test_kv_get "$state" typesafe_health_next)" \
+  typesafe_deadline_recorded() { [ -n "$(fm_test_kv_get "$1" typesafe_health_next)" ]; }
+  fm_test_wait_until --while-alive "$pid" --cycles 5 "$(watch_polls_file "$state" "$pid")" -- typesafe_deadline_recorded "$state" \
     || { stop_owned_watcher "$pid"; fail "the first deadline is recorded so a restart keeps it"; }
   stop_owned_watcher "$pid"
   pass "a fresh watcher leaves session start alone: the first probe waits one full interval"

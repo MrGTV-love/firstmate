@@ -129,8 +129,14 @@ fm_guard_stale_banner_seen() {
 }
 
 fm_guard_clear_stale_banner() {
-  if [ -e "$STATE/supervision.sqlite" ] || [ -e "$STATE/.guard-watcher-stale-banner" ]; then
+  if [ -e "$STATE/.guard-watcher-stale-banner" ]; then
     _fm_wake_store timers kv-del --state "$STATE" guard_watcher_stale_banner >/dev/null 2>&1 || true
+    return 0
+  fi
+  if [ -e "$STATE/supervision.sqlite" ]; then
+    if [ -n "$(_fm_wake_store timers kv-get --readonly --state "$STATE" guard_watcher_stale_banner 2>/dev/null || true)" ]; then
+      _fm_wake_store timers kv-del --state "$STATE" guard_watcher_stale_banner >/dev/null 2>&1 || true
+    fi
   fi
 }
 

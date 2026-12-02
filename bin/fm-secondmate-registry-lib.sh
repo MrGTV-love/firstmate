@@ -322,6 +322,12 @@ secondmate_registry_sync_manifest() {
     SECONDMATE_REGISTRY_ERROR="usage: secondmate_registry_sync_manifest <reg_path> <state_dir>"
     return 1
   fi
+  while [ "${#state_dir}" -gt 1 ] && [ "${state_dir%/}" != "$state_dir" ]; do
+    state_dir=${state_dir%/}
+  done
+  while [ "${#reg}" -gt 1 ] && [ "${reg%/}" != "$reg" ]; do
+    reg=${reg%/}
+  done
   if [ -L "$state_dir" ]; then
     SECONDMATE_REGISTRY_ERROR="state directory must not be a symlink: $state_dir"
     return 1
@@ -377,11 +383,15 @@ secondmate_registry_sync_manifest() {
       case "$line" in
         "- "*)
           if secondmate_registry_parse_line "$line"; then
-            printf '%s\n%s\n%s\n%s\n' \
+            if ! printf '%s\n%s\n%s\n%s\n' \
               "$SECONDMATE_REGISTRY_ID" \
               "$SECONDMATE_REGISTRY_HOME" \
               "$SECONDMATE_REGISTRY_REMOTE" \
-              "$SECONDMATE_REGISTRY_HOST" >> "$entries_tmp"
+              "$SECONDMATE_REGISTRY_HOST" >> "$entries_tmp"; then
+              rm -f -- "$tmp" "$entries_tmp"
+              SECONDMATE_REGISTRY_ERROR="failed to stage homes manifest entry"
+              return 1
+            fi
           else
             unparsed=$((unparsed + 1))
           fi
@@ -412,6 +422,11 @@ secondmate_registry_sync_manifest() {
   fi
   rm -f -- "$entries_tmp"
   if command -v cmp >/dev/null 2>&1 && [ -f "$target" ] && [ ! -L "$target" ] && cmp -s "$tmp" "$target" 2>/dev/null; then
+    if ! chmod 600 "$target" 2>/dev/null; then
+      rm -f -- "$tmp"
+      SECONDMATE_REGISTRY_ERROR="cannot set permissions on homes manifest: $target"
+      return 1
+    fi
     rm -f -- "$tmp"
     return 0
   fi

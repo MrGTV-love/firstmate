@@ -374,6 +374,51 @@ class TestLiveHostTelemetrySQLiteContract(unittest.TestCase):
             with self.assertRaises(SourceUnreadableError):
                 tel_corrupt.read_run_state()
 
+    def test_unreadable_invocation_history_is_unknown_and_waits(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            pool = _activated_pool(tmp, activated_at=100)
+            db_path = tmp / "state.sqlite"
+            self._create_state_db(db_path, wal=False)
+
+            # Readable empty agent_invocations table returns empty tuple, not None.
+            tel = LiveHostTelemetry(db_path=db_path, fm_home=tmp / "fm")
+            snap_ok = tel.read_run_state()
+            self.assertEqual(snap_ok.invocations, ())
+
+            # Dropping agent_invocations causes read_run_state to record invocations=None (unknown).
+            conn = sqlite3.connect(db_path)
+            try:
+                conn.execute("DROP TABLE agent_invocations")
+                conn.commit()
+            finally:
+                conn.close()
+            snap_bad = tel.read_run_state()
+            self.assertIsNone(snap_bad.invocations)
+
+            # Fixture with explicit invocations: null must wait with unknown reason instead of admitting.
+            base_payload = {
+                "now": 1000.0,
+                "run_state": {
+                    "runs": [
+                        {"id": "r1", "repo_id": "r", "status": "running", "counted": True, "created_at": 500},
+                    ],
+                    "open_steps": {"r1": {"step_name": "ci", "status": "running", "agent_pid": None}},
+                    "invocations": [],
+                    "calibration_peaks": PEAKS_13,
+                    "active_term_bytes": GIB,
+                },
+                "host": {"avail_bytes": 16 * GIB, "total_bytes": 128 * GIB, "cpu_count": 8},
+            }
+            dec_empty = evaluate_admission(telemetry=FixtureTelemetry(base_payload), pool_dir=pool)
+            self.assertEqual(dec_empty.outcome, "admit")
+
+            bad_payload = json.loads(json.dumps(base_payload))
+            bad_payload["run_state"]["invocations"] = None
+            dec_unreadable = evaluate_admission(telemetry=FixtureTelemetry(bad_payload), pool_dir=pool)
+            self.assertEqual(dec_unreadable.outcome, "wait")
+            self.assertIn("invocation rows unreadable", dec_unreadable.reason)
+
 
 if __name__ == "__main__":
     unittest.main()

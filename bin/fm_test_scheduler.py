@@ -160,8 +160,15 @@ class LintPartition:
         return self.selected_paths
 
 
+def _strip_dot_slash(raw: str) -> str:
+    s = raw
+    while s.startswith("./"):
+        s = s[2:]
+    return s
+
+
 def _compile_glob(pattern: str) -> re.Pattern[str]:
-    norm = pattern.strip().lstrip("./")
+    norm = _strip_dot_slash(pattern.strip())
     parts: list[str] = ["^"]
     i = 0
     n = len(norm)
@@ -189,7 +196,7 @@ def _compile_glob(pattern: str) -> re.Pattern[str]:
 
 
 def _match_glob(pattern: str, rel_path: str) -> bool:
-    return bool(_compile_glob(pattern).match(rel_path.lstrip("./")))
+    return bool(_compile_glob(pattern).match(_strip_dot_slash(rel_path)))
 
 
 def _default_manifest() -> dict[str, object]:
@@ -457,7 +464,7 @@ class _RepoDependencyScanner:
                     if sh_names:
                         self.test_source_edges.append((rel, f"tests/{sh_names[-1]}"))
                 for match in self._SHELLCHECK_SOURCE_RE.finditer(txt):
-                    target = match.group(1).lstrip("./")
+                    target = _strip_dot_slash(match.group(1))
                     if target.startswith("tests/") and target.endswith(".sh"):
                         self.test_source_edges.append((rel, target))
 
@@ -564,7 +571,7 @@ class _RepoDependencyScanner:
                             if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
                                 val = arg.value
                                 for cand in (
-                                    val.lstrip("./"),
+                                    _strip_dot_slash(val),
                                     f"bin/{Path(val).name}",
                                     f"tests/{Path(val).name}",
                                 ):
@@ -1033,7 +1040,7 @@ def _resolve_changed_selection(
     path_rules = manifest.get("path_rules") if isinstance(manifest.get("path_rules"), list) else []
 
     def resolve_single_path(rel_path: str, depth: int = 0) -> bool:
-        p = rel_path.strip().lstrip("./")
+        p = _strip_dot_slash(rel_path.strip())
         if not p:
             return True
 
@@ -1821,10 +1828,19 @@ def validate_coverage(
     p2_ms, p2_unhinted, p2_weights = sublane_stats(p2_paths)
     parallel_max_ms = max(p1_ms, p2_ms)
     parallel_imbalance_ms = abs(p1_ms - p2_ms)
+    parallel_unhinted = p1_unhinted + p2_unhinted
     p1_makespan = _lpt_makespan(p1_weights, pp_effective_jobs)
     p2_makespan = _lpt_makespan(p2_weights, pp_effective_jobs)
     parallel_makespan_ms = max(p1_makespan, p2_makespan)
 
+    if parallel_unhinted > 0:
+        errors.append(
+            f"coverage guard: {parallel_unhinted} portable parallel members have no portable-parallel hint, so the lanes are packed on a guess"
+        )
+    if parallel_max_ms > 0 and (parallel_imbalance_ms * 20) > parallel_max_ms:
+        errors.append(
+            f"coverage guard: portable parallel lanes differ by {parallel_imbalance_ms}ms against a {parallel_max_ms}ms worst lane, more than 5%"
+        )
     if parallel_makespan_ms > pp_budget:
         errors.append(
             f"coverage guard: portable parallel shard models a {parallel_makespan_ms}ms makespan "

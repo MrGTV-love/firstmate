@@ -473,6 +473,7 @@ ITEM_EXPECTED=()
 CONCURRENT_SCRIPTS=()
 SERIAL_TAIL_SCRIPTS=()
 CONCURRENT_PHASE_BREAK=__fm_test_concurrent_phase_break__
+CONCURRENT_PHASE_BREAK_PREFIX=__fm_test_concurrent_phase_break__:
 PLAN_STATUS=ok
 PLAN_DETAIL=
 
@@ -566,8 +567,7 @@ else
 
   PLAN_OUT=$(python3 "$SCHEDULER" "${PLAN_ARGS[@]}") || exit $?
   SCRIPTS=()
-  prev_concurrent_phase=
-  while IFS=$'\t' read -r rec_kind f1 f2 _f3 f4 f5 f6 _f7; do
+  while IFS=$'\t' read -r rec_kind f1 f2 f3 f4 f5 f6 _f7; do
     case "$rec_kind" in
       STATUS)
         PLAN_STATUS=$f1
@@ -576,6 +576,17 @@ else
         ;;
       NOTE)
         log "$f1"
+        ;;
+      BATCH)
+        # f1=phase f2=family f3=batch_jobs
+        if [ "$f1" != "100" ]; then
+          batch_jobs=$f3
+          case "$batch_jobs" in
+            ''|*[!0-9]*|0) batch_jobs=$JOBS ;;
+          esac
+          [ "$batch_jobs" -le "$JOBS" ] || batch_jobs=$JOBS
+          CONCURRENT_SCRIPTS+=("${CONCURRENT_PHASE_BREAK_PREFIX}${batch_jobs}")
+        fi
         ;;
       ITEM)
         # f1=phase f2=path f3=basename f4=family f5=weight_ms f6=expected_gate_skip
@@ -586,11 +597,7 @@ else
         if [ "$f1" = "100" ]; then
           SERIAL_TAIL_SCRIPTS+=("$f2")
         else
-          if [ -n "$prev_concurrent_phase" ] && [ "$f1" != "$prev_concurrent_phase" ]; then
-            CONCURRENT_SCRIPTS+=("$CONCURRENT_PHASE_BREAK")
-          fi
           CONCURRENT_SCRIPTS+=("$f2")
-          prev_concurrent_phase=$f1
         fi
         ;;
     esac
@@ -1085,14 +1092,29 @@ else
     done
   }
 
+  batch_limit=$JOBS
   for script in "${CONCURRENT_SCRIPTS[@]+"${CONCURRENT_SCRIPTS[@]}"}"; do
-    if [ "$script" = "$CONCURRENT_PHASE_BREAK" ]; then
-      while [ "$active_workers" -gt 0 ]; do
-        wait_one_completed_job_worker
-      done
-      continue
-    fi
-    while [ "$active_workers" -ge "$JOBS" ]; do
+    case "$script" in
+      "$CONCURRENT_PHASE_BREAK_PREFIX"*)
+        while [ "$active_workers" -gt 0 ]; do
+          wait_one_completed_job_worker
+        done
+        batch_limit=${script#"$CONCURRENT_PHASE_BREAK_PREFIX"}
+        case "$batch_limit" in
+          ''|*[!0-9]*|0) batch_limit=$JOBS ;;
+        esac
+        [ "$batch_limit" -le "$JOBS" ] || batch_limit=$JOBS
+        continue
+        ;;
+      "$CONCURRENT_PHASE_BREAK")
+        while [ "$active_workers" -gt 0 ]; do
+          wait_one_completed_job_worker
+        done
+        batch_limit=$JOBS
+        continue
+        ;;
+    esac
+    while [ "$active_workers" -ge "$batch_limit" ]; do
       wait_one_completed_job_worker
     done
     worker_n=$((worker_n + 1))

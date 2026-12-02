@@ -444,7 +444,7 @@ fi
 #     never became reachable.
 BUDGET_CHARGED_EPOCH=
 budget_account_current_epoch() {  # [observe|block]
-  local mode=${1:-observe} json res_count=0 res_init=0 res_charged=0 res_epoch=''
+  local mode=${1:-observe} json decoded='' res_count=0 res_init=0 res_charged=0 res_epoch=''
   fm_lock_try_acquire "$BUDGET_LOCK" || return 1
   if [ -d "$STATE/.turnend-claude-blocks" ]; then
     fm_lock_release "$BUDGET_LOCK"
@@ -455,15 +455,20 @@ budget_account_current_epoch() {  # [observe|block]
     fm_lock_release "$BUDGET_LOCK"
     return 1
   fi
-  if ! eval "$(python3 - "$json" <<'PY' 2>/dev/null
+  if ! decoded=$(printf '%s' "$json" | python3 -c '
 import json, shlex, sys
-d = json.loads(sys.argv[1] or "{}")
+d = json.loads(sys.stdin.read())
+if not isinstance(d, dict):
+    raise SystemExit(1)
 print("res_count=" + str(int(d.get("count", 0))))
 print("res_init=" + ("1" if d.get("initialized_failure") else "0"))
 print("res_charged=" + ("1" if d.get("charged") else "0"))
 print("res_epoch=" + shlex.quote(str(d.get("current_epoch", ""))))
-PY
-)"; then
+' 2>/dev/null) || [ -z "$decoded" ]; then
+    fm_lock_release "$BUDGET_LOCK"
+    return 1
+  fi
+  if ! eval "$decoded"; then
     fm_lock_release "$BUDGET_LOCK"
     return 1
   fi

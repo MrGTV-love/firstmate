@@ -102,7 +102,7 @@ if ! git check-ref-format --branch "$BRANCH" >/dev/null 2>&1; then
   echo "error: task $ID has an invalid recorded ship branch '$BRANCH'" >&2
   exit 1
 fi
-git -C "$PROJ" rev-parse --verify --quiet "refs/heads/$BRANCH" >/dev/null || { echo "error: branch $BRANCH does not exist in $PROJ" >&2; exit 1; }
+BRANCH_COMMIT=$(git -C "$PROJ" rev-parse --verify --quiet "refs/heads/$BRANCH^{commit}") || { echo "error: branch $BRANCH does not exist in $PROJ" >&2; exit 1; }
 
 DEFAULT=$(default_branch) || { echo "error: cannot determine default branch for $PROJ; expected origin/HEAD, main, or master" >&2; exit 1; }
 
@@ -115,8 +115,8 @@ if [ -n "$(git -C "$PROJ" status --porcelain 2>/dev/null | head -1)" ]; then
   exit 1
 fi
 
-# Clean fast-forward only: DEFAULT must be an ancestor of BRANCH.
-if ! git -C "$PROJ" merge-base --is-ancestor "$DEFAULT" "$BRANCH"; then
+# Clean fast-forward only: DEFAULT must be an ancestor of BRANCH_COMMIT.
+if ! git -C "$PROJ" merge-base --is-ancestor "$DEFAULT" "$BRANCH_COMMIT"; then
   echo "REFUSED: $BRANCH is not a fast-forward of $DEFAULT (it has diverged)." >&2
   echo "Have the crewmate rebase $BRANCH onto $DEFAULT, then retry." >&2
   exit 1
@@ -138,15 +138,11 @@ case "$hold_status" in
     ;;
 esac
 merge_status=0
-git -C "$PROJ" merge --ff-only "$BRANCH" >/dev/null || merge_status=$?
-LANDED_COMMIT=
-if [ "$merge_status" -eq 0 ]; then
-  LANDED_COMMIT=$(git -C "$PROJ" rev-parse --verify "refs/heads/$DEFAULT" 2>/dev/null || true)
-fi
+git -C "$PROJ" merge --ff-only "$BRANCH_COMMIT" >/dev/null || merge_status=$?
 fm_lock_release "$MERGE_CONTROL_LOCK" || true
 MERGE_CONTROL_LOCK=
 [ "$merge_status" -eq 0 ] || exit "$merge_status"
-after=$(git -C "$PROJ" rev-parse --short "$DEFAULT")
+after=$(git -C "$PROJ" rev-parse --short "$BRANCH_COMMIT")
 # Opt-in fleet activity ledger (docs/fleet-ledger.md); off costs one file test.
-[ ! -e "$CONFIG/fleet-ledger" ] || FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" FM_CONFIG_OVERRIDE="$CONFIG" "$SCRIPT_DIR/fm-fleet-ledger.sh" merged "$ID" local "$PROJ" "$BRANCH" "$LANDED_COMMIT" || true
+[ ! -e "$CONFIG/fleet-ledger" ] || FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" FM_CONFIG_OVERRIDE="$CONFIG" "$SCRIPT_DIR/fm-fleet-ledger.sh" merged "$ID" local "$PROJ" "$BRANCH" "$BRANCH_COMMIT" || true
 echo "merged $BRANCH into local $DEFAULT ($before -> $after) in $PROJ"

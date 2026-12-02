@@ -51,9 +51,9 @@ jobs:
             echo "refresh failed before writing a candidate; uploading provenance only"
             exit 0
           fi
-          git diff -- tests/manifests/weight-hints.tsv > "$RUNNER_TEMP/fm-hints/weight-hints.patch"
-          cp tests/manifests/weight-hints.tsv "$RUNNER_TEMP/fm-hints/weight-hints.tsv"
-          git diff --stat -- tests/manifests/weight-hints.tsv
+          git diff -- tests/manifest.json > "$RUNNER_TEMP/fm-hints/manifest.patch"
+          cp tests/manifest.json "$RUNNER_TEMP/fm-hints/manifest.json"
+          git diff --stat -- tests/manifest.json
       - name: Upload refreshed weight-hints artifact
         if: (success() || failure()) && steps.refresh.outcome != 'skipped'
         uses: actions/upload-artifact@v4

@@ -128,13 +128,67 @@ class TestCpuSemaphore(unittest.TestCase):
                     ):
                         pass
 
-                # dynamic=True escalates cleanly to host slots
+                # dynamic=True escalates cleanly using inherited passes plus only the extra host slots
                 with acquire_passes(
                     3, label="inner-escalated", pool_dir=other_pool, cpu_count=4, env=nested_env, dynamic=True
                 ) as esc:
                     self.assertEqual(esc.source, "host")
                     self.assertEqual(esc.held, 3)
-                    self.assertEqual(pool_status(pool_dir=other_pool, cpu_count=4, env={}).held, 3)
+                    self.assertEqual(pool_status(pool_dir=other_pool, cpu_count=4, env={}).held, 1)
+
+    def test_nested_escalation_in_a_two_slot_pool_does_not_wait_on_its_own_holder(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            pool_dir = Path(td) / "pool"
+            with acquire_passes(1, label="outer-one", pool_dir=pool_dir, cpu_count=2, env={}) as outer:
+                self.assertEqual(pool_status(pool_dir=pool_dir, cpu_count=2, env={}).held, 1)
+                nested_env = outer.child_env({"FM_CPU_POOL_DIR": str(pool_dir)})
+                with acquire_passes(
+                    2, label="inner-two", pool_dir=pool_dir, cpu_count=2, env=nested_env, dynamic=True
+                ) as inner:
+                    self.assertEqual(inner.held, 2)
+                    self.assertEqual(pool_status(pool_dir=pool_dir, cpu_count=2, env={}).held, 2)
+                self.assertEqual(pool_status(pool_dir=pool_dir, cpu_count=2, env={}).held, 1)
+            self.assertEqual(pool_status(pool_dir=pool_dir, cpu_count=2, env={}).held, 0)
+
+    def test_nested_lease_shares_the_slot_lock_names_older_worktrees_use(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            pool_dir = Path(td) / "pool"
+            with acquire_passes(1, label="outer", pool_dir=pool_dir, cpu_count=2, env={}) as outer:
+                assert outer.token_dir is not None
+                nested_env = outer.child_env({"FM_CPU_POOL_DIR": str(pool_dir)})
+                with acquire_passes(1, label="inner", pool_dir=pool_dir, cpu_count=2, env=nested_env):
+                    self.assertTrue((outer.token_dir / "slot-0.lock").exists())
+                    self.assertFalse((outer.token_dir / "token-0.lock").exists())
+
+    def test_token_storage_failure_releases_the_acquired_passes(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            pool_dir = Path(td) / "pool"
+            fault_env = {
+                "FM_CPU_POOL_DIR": str(pool_dir),
+                "FM_CPU_PASS_ALLOW_TEST_FIXTURE": "1",
+                "FM_CPU_PASS_TEST_FAULT": "token-fail",
+            }
+            saved_allow = sem.os.environ.get("FM_CPU_PASS_ALLOW_TEST_FIXTURE")
+            saved_fault = sem.os.environ.get("FM_CPU_PASS_TEST_FAULT")
+            sem.os.environ["FM_CPU_PASS_ALLOW_TEST_FIXTURE"] = "1"
+            sem.os.environ["FM_CPU_PASS_TEST_FAULT"] = "token-fail"
+            try:
+                with self.assertRaises(PermissionError):
+                    with acquire_passes(2, label="fail-tok", pool_dir=pool_dir, cpu_count=2, env=fault_env):
+                        pass
+                self.assertEqual(pool_status(pool_dir=pool_dir, cpu_count=2, env={}).held, 0)
+                with self.assertRaises(PermissionError):
+                    start_guard(2, label="fail-guard-tok", pool_dir=pool_dir, cpu_count=2, env=fault_env)
+                self.assertEqual(pool_status(pool_dir=pool_dir, cpu_count=2, env={}).held, 0)
+            finally:
+                if saved_allow is None:
+                    sem.os.environ.pop("FM_CPU_PASS_ALLOW_TEST_FIXTURE", None)
+                else:
+                    sem.os.environ["FM_CPU_PASS_ALLOW_TEST_FIXTURE"] = saved_allow
+                if saved_fault is None:
+                    sem.os.environ.pop("FM_CPU_PASS_TEST_FAULT", None)
+                else:
+                    sem.os.environ["FM_CPU_PASS_TEST_FAULT"] = saved_fault
 
     def test_start_guard_handoff_keeps_pass_until_target_pid_exits(self) -> None:
         with tempfile.TemporaryDirectory() as td:

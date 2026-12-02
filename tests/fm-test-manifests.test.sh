@@ -1,25 +1,36 @@
 #!/usr/bin/env bash
-# Contract tests for externalized test manifests (tests/manifests/weight-hints.tsv,
-# tests/manifests/families/*.tests, tests/manifests/families/*.paths) and
-# bin/fm-refresh-test-hints.sh.
+# Contract tests for tests/manifest.json, bin/fm_test_scheduler.py coverage and
+# changed-path selection, and bin/fm-refresh-test-hints.sh.
 set -u
 
 # shellcheck source=tests/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 RUNNER="$ROOT/bin/fm-test-run.sh"
+SCHEDULER="$ROOT/bin/fm_test_scheduler.py"
 REFRESHER="$ROOT/bin/fm-refresh-test-hints.sh"
 
 assert_present "$RUNNER" "bin/fm-test-run.sh is missing"
+assert_present "$SCHEDULER" "bin/fm_test_scheduler.py is missing"
 assert_present "$REFRESHER" "bin/fm-refresh-test-hints.sh is missing"
 [ -x "$REFRESHER" ] || fail "bin/fm-refresh-test-hints.sh must be executable"
+
+copy_runner_runtime() {
+  local repo=$1
+  mkdir -p "$repo/bin" "$repo/tests"
+  cp "$RUNNER" "$SCHEDULER" "$ROOT/bin/fm-cpu-pass.sh" "$ROOT/bin/fm-cpu-pass.py" \
+    "$ROOT/bin/fm_cpu_semaphore.py" "$ROOT/bin/fm_pipeline_admission.py" \
+    "$ROOT/bin/fm-timeout-lib.sh" "$repo/bin/"
+  cp "$ROOT/tests/git-config-helpers.sh" "$repo/tests/"
+  chmod +x "$repo/bin/fm-test-run.sh" "$repo/bin/fm-cpu-pass.sh"
+}
 
 test_checked_out_manifests_pass_coverage() {
   local out
   out=$(FM_CPU_PASS_HELD=0 bash "$RUNNER" --check-coverage 2>&1) \
-    || fail "the checked-out manifests must pass --check-coverage: $out"
-  assert_contains "$out" "FM_TEST_COVERAGE ok" "coverage guard success marker for the checked-out manifests"
-  pass "the checked-out manifests pass the coverage guard"
+    || fail "the checked-out manifest must pass --check-coverage: $out"
+  assert_contains "$out" "FM_TEST_COVERAGE ok" "coverage guard success marker for the checked-out manifest"
+  pass "the checked-out manifest passes the coverage guard"
 }
 
 test_parallel_hint_contracts_fail_closed() {
@@ -28,31 +39,51 @@ test_parallel_hint_contracts_fail_closed() {
   # shellcheck disable=SC2064
   trap "rm -rf '$tmp'" RETURN
   repo="$tmp/repo"
-  mkdir -p "$repo/bin" "$repo/tests"
-  cp "$RUNNER" "$repo/bin/fm-test-run.sh"
-  cp -R "$ROOT/tests/manifests" "$repo/tests/"
+  copy_runner_runtime "$repo"
+  cp "$ROOT/tests/manifest.json" "$repo/tests/manifest.json"
+  mkdir -p "$repo/docs/guards"
+  cp "$ROOT/docs/guards/retired.json" "$repo/docs/guards/retired.json"
   for name in "$ROOT"/tests/*.test.sh; do
     : >"$repo/tests/${name##*/}"
   done
-  first=$(cd "$repo" && bash bin/fm-test-run.sh --list --lane portable-parallel-1 | sed -n 1p)
+  first=$(cd "$repo" && FM_CPU_PASS_HELD=0 bash bin/fm-test-run.sh --list --lane portable-parallel-1 | sed -n 1p)
   [ -n "$first" ] || fail "the portable-parallel-1 lane lists no member"
 
-  awk -F '\t' -v s="$first" '!($1 == "portable-parallel" && $2 == s)' "$ROOT/tests/manifests/weight-hints.tsv" \
-    >"$repo/tests/manifests/weight-hints.tsv"
-  if out=$(env -i PATH="$PATH" HOME="${HOME:-/}" TMPDIR="${TMPDIR:-/tmp}" bash "$repo/bin/fm-test-run.sh" --check-coverage 2>&1); then
+  python3 - "$repo/tests/manifest.json" "$first" <<'PY'
+import json, sys
+from pathlib import Path
+p = Path(sys.argv[1])
+doc = json.loads(p.read_text(encoding="utf-8"))
+doc["tests"][sys.argv[2]]["weight_ms"] = None
+p.write_text(json.dumps(doc), encoding="utf-8")
+PY
+  if out=$(env -i PATH="$PATH" HOME="${HOME:-/}" TMPDIR="${TMPDIR:-/tmp}" FM_CPU_PASS_HELD=0 bash "$repo/bin/fm-test-run.sh" --check-coverage 2>&1); then
     fail "a portable parallel member without a hint must fail --check-coverage: $out"
   fi
   assert_contains "$out" "have no portable-parallel hint" "unhinted refusal must explain why"
 
-  awk -F '\t' '$1 != "portable-parallel"' "$ROOT/tests/manifests/weight-hints.tsv" >"$repo/tests/manifests/weight-hints.tsv"
-  if out=$(env -i PATH="$PATH" HOME="${HOME:-/}" TMPDIR="${TMPDIR:-/tmp}" bash "$repo/bin/fm-test-run.sh" --check-coverage 2>&1); then
-    fail "portable parallel lanes with no hint rows at all must fail --check-coverage: $out"
+  python3 - "$ROOT/tests/manifest.json" "$repo/tests/manifest.json" <<'PY'
+import json, sys
+from pathlib import Path
+doc = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+for entry in doc["tests"].values():
+    if entry.get("portable_parallel_sublane") in (1, 2):
+        entry["weight_ms"] = None
+Path(sys.argv[2]).write_text(json.dumps(doc), encoding="utf-8")
+PY
+  if out=$(env -i PATH="$PATH" HOME="${HOME:-/}" TMPDIR="${TMPDIR:-/tmp}" FM_CPU_PASS_HELD=0 bash "$repo/bin/fm-test-run.sh" --check-coverage 2>&1); then
+    fail "portable parallel lanes with no hints must fail --check-coverage: $out"
   fi
-  assert_contains "$out" "have no portable-parallel hint" "empty-table refusal must explain why"
+  assert_contains "$out" "have no portable-parallel hint" "empty-hint refusal must explain why"
 
-  awk -F '\t' -v s="$first" 'BEGIN { OFS = "\t" } $1 == "portable-parallel" { sum += $3 } { rows[NR] = $0 } END { for (i = 1; i <= NR; i++) { $0 = rows[i]; if ($1 == "portable-parallel" && $2 == s) $3 = sum * 100; print } }' \
-    "$ROOT/tests/manifests/weight-hints.tsv" >"$repo/tests/manifests/weight-hints.tsv"
-  if out=$(env -i PATH="$PATH" HOME="${HOME:-/}" TMPDIR="${TMPDIR:-/tmp}" bash "$repo/bin/fm-test-run.sh" --check-coverage 2>&1); then
+  python3 - "$ROOT/tests/manifest.json" "$repo/tests/manifest.json" "$first" <<'PY'
+import json, sys
+from pathlib import Path
+doc = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+doc["tests"][sys.argv[3]]["weight_ms"] = 10000000
+Path(sys.argv[2]).write_text(json.dumps(doc), encoding="utf-8")
+PY
+  if out=$(env -i PATH="$PATH" HOME="${HOME:-/}" TMPDIR="${TMPDIR:-/tmp}" FM_CPU_PASS_HELD=0 bash "$repo/bin/fm-test-run.sh" --check-coverage 2>&1); then
     fail "portable parallel lanes more than 5% apart must fail --check-coverage: $out"
   fi
   assert_contains "$out" "more than 5%" "imbalance refusal must explain why"
@@ -61,190 +92,199 @@ test_parallel_hint_contracts_fail_closed() {
 }
 
 test_manifest_validation_fails_closed() {
-  local tmp repo out row
+  local tmp repo out name
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-test-manifests.XXXXXX")
   # shellcheck disable=SC2064
   trap "rm -rf '$tmp'" RETURN
   repo="$tmp/repo"
-  mkdir -p "$repo/bin" "$repo/tests"
-  cp "$RUNNER" "$repo/bin/fm-test-run.sh"
-  cp -R "$ROOT/tests/manifests" "$repo/tests/"
-  chmod +x "$repo/bin/fm-test-run.sh"
-
-  # Duplicate test across two family manifests fails closed.
-  printf '%s\n' 'fm-brief.test.sh' >>"$repo/tests/manifests/families/standalone.tests"
-  if out=$(FM_CPU_PASS_HELD=0 bash "$repo/bin/fm-test-run.sh" --check-coverage 2>&1); then
-    fail "duplicate test across family manifests must fail --check-coverage"
-  fi
-  assert_contains "$out" "duplicate test entries across family manifests" "duplicate refusal must explain why"
-  cp "$ROOT/tests/manifests/families/standalone.tests" "$repo/tests/manifests/families/standalone.tests"
-
-  # Unknown family manifest fails closed.
-  printf '%s\n' 'fm-brief.test.sh' >"$repo/tests/manifests/families/bogus-family.tests"
-  if out=$(FM_CPU_PASS_HELD=0 bash "$repo/bin/fm-test-run.sh" --check-coverage 2>&1); then
-    fail "unknown family manifest must fail --check-coverage"
-  fi
-  assert_contains "$out" "unknown family manifest" "unknown family refusal must explain why"
-  rm -f "$repo/tests/manifests/families/bogus-family.tests"
-
-  # A missing primary family manifest fails closed.
-  rm -f "$repo/tests/manifests/families/orca.tests"
-  if out=$(FM_CPU_PASS_HELD=0 bash "$repo/bin/fm-test-run.sh" --check-coverage 2>&1); then
-    fail "a missing family manifest must fail --check-coverage"
-  fi
-  assert_contains "$out" "missing family manifest: $repo/tests/manifests/families/orca.tests" "missing family refusal must name the file"
-  cp "$ROOT/tests/manifests/families/orca.tests" "$repo/tests/manifests/families/orca.tests"
-
-  # A family row that is not exactly one test basename fails closed.
-  for row in 'tests/fm-backend-orca.test.sh' 'fm-backend-orca.test.sh fm-brief.test.sh'; do
-    printf '%s\n' "$row" >"$repo/tests/manifests/families/orca.tests"
-    if out=$(FM_CPU_PASS_HELD=0 bash "$repo/bin/fm-test-run.sh" --check-coverage 2>&1); then
-      fail "family row '$row' must fail --check-coverage"
-    fi
-    assert_contains "$out" "family manifest rows must each be exactly one test basename" "family row '$row' refusal must explain why"
+  copy_runner_runtime "$repo"
+  mkdir -p "$repo/docs/guards"
+  cp "$ROOT/docs/guards/retired.json" "$repo/docs/guards/retired.json"
+  for name in "$ROOT"/tests/*.test.sh; do
+    : >"$repo/tests/${name##*/}"
   done
-  cp "$ROOT/tests/manifests/families/orca.tests" "$repo/tests/manifests/families/orca.tests"
 
-  # A path rule with no tab or an unresolved target fails closed.
-  for row in 'bin/fm-no-tab.sh' "bin/fm-x.sh	pure-contract-unt" "bin/fm-x.sh	__script__:lib.sh"; do
-    printf '%s\n' "$row" >"$repo/tests/manifests/families/orca.paths"
-    if out=$(FM_CPU_PASS_HELD=0 bash "$repo/bin/fm-test-run.sh" --check-coverage 2>&1); then
-      fail "path rule '$row' must fail --check-coverage"
-    fi
-    assert_contains "$out" "invalid path rule in $repo/tests/manifests/families/orca.paths" "path rule '$row' refusal must name the file"
-  done
-  rm -f "$repo/tests/manifests/families/orca.paths"
-
-  # A hint script field carrying whitespace fails closed.
-  printf 'portable-serial\ttests/fm-brief.test.sh other.test.sh\t100\n' >>"$repo/tests/manifests/weight-hints.tsv"
+  # Missing manifest fails closed.
   if out=$(FM_CPU_PASS_HELD=0 bash "$repo/bin/fm-test-run.sh" --check-coverage 2>&1); then
-    fail "a hint script field with whitespace must fail --check-coverage"
+    fail "missing tests/manifest.json must fail --check-coverage"
   fi
-  assert_contains "$out" "invalid script" "whitespace hint refusal must explain why"
-  cp "$ROOT/tests/manifests/weight-hints.tsv" "$repo/tests/manifests/weight-hints.tsv"
+  assert_contains "$out" "manifest not found" "missing manifest refusal must explain why"
 
-  # A duplicate lane/script hint row fails closed even when its duration differs.
-  awk -F '\t' '!/^#/ && NF == 3 { print $1 "\t" $2 "\t1"; exit }' "$ROOT/tests/manifests/weight-hints.tsv" \
-    >>"$repo/tests/manifests/weight-hints.tsv"
+  # Malformed JSON fails closed.
+  printf '{not-json\n' >"$repo/tests/manifest.json"
   if out=$(FM_CPU_PASS_HELD=0 bash "$repo/bin/fm-test-run.sh" --check-coverage 2>&1); then
-    fail "a duplicate lane/script hint row must fail --check-coverage"
+    fail "malformed tests/manifest.json must fail --check-coverage"
   fi
-  assert_contains "$out" "malformed weight hints manifest" "duplicate hint refusal must explain why"
-  assert_contains "$out" "duplicate" "duplicate hint refusal must name the duplicate"
-  cp "$ROOT/tests/manifests/weight-hints.tsv" "$repo/tests/manifests/weight-hints.tsv"
+  assert_contains "$out" "invalid manifest" "malformed JSON refusal must explain why"
 
-  # Malformed weight-hints.tsv fails closed.
-  printf 'bad-lane\ttests/fm-brief.test.sh\t100\n' >>"$repo/tests/manifests/weight-hints.tsv"
+  # Unknown family fails closed.
+  python3 - "$ROOT/tests/manifest.json" "$repo/tests/manifest.json" <<'PY'
+import json, sys
+from pathlib import Path
+doc = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+doc["tests"]["tests/fm-brief.test.sh"]["family"] = "bogus-family"
+Path(sys.argv[2]).write_text(json.dumps(doc), encoding="utf-8")
+PY
   if out=$(FM_CPU_PASS_HELD=0 bash "$repo/bin/fm-test-run.sh" --check-coverage 2>&1); then
-    fail "malformed weight-hints.tsv must fail --check-coverage"
+    fail "unknown family in tests/manifest.json must fail --check-coverage"
   fi
-  assert_contains "$out" "malformed weight hints manifest" "malformed hints refusal must explain why"
+  assert_contains "$out" "unknown family" "unknown family refusal must explain why"
 
-  # Missing weight-hints.tsv fails closed.
-  rm -f "$repo/tests/manifests/weight-hints.tsv"
+  # Duplicate normalized test key fails closed.
+  python3 - "$ROOT/tests/manifest.json" "$repo/tests/manifest.json" <<'PY'
+import json, sys
+from pathlib import Path
+doc = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+doc["tests"]["fm-brief.test.sh"] = dict(doc["tests"]["tests/fm-brief.test.sh"])
+Path(sys.argv[2]).write_text(json.dumps(doc), encoding="utf-8")
+PY
   if out=$(FM_CPU_PASS_HELD=0 bash "$repo/bin/fm-test-run.sh" --check-coverage 2>&1); then
-    fail "missing weight-hints.tsv must fail --check-coverage"
+    fail "duplicate normalized test key must fail --check-coverage"
   fi
-  assert_contains "$out" "missing weight hints manifest" "missing hints refusal must explain why"
+  assert_contains "$out" "duplicate manifest test key" "duplicate key refusal must explain why"
 
-  pass "external manifests fail closed on missing, malformed, duplicate, missing-family, and unknown-family entries"
+  # Unregistered disk test fails closed.
+  cp "$ROOT/tests/manifest.json" "$repo/tests/manifest.json"
+  : >"$repo/tests/fm-unregistered-extra.test.sh"
+  if out=$(FM_CPU_PASS_HELD=0 bash "$repo/bin/fm-test-run.sh" --check-coverage 2>&1); then
+    fail "unregistered disk test must fail --check-coverage"
+  fi
+  assert_contains "$out" "missing from manifest.tests" "unregistered test refusal must explain why"
+
+  pass "tests/manifest.json fails closed on missing, malformed, unknown-family, duplicate, and unregistered entries"
 }
 
 test_manifest_paths_and_changed_selection() {
-  local tmp repo out script
+  local tmp repo out
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-manifest-paths.XXXXXX")
   # shellcheck disable=SC2064
   trap "rm -rf '$tmp'" RETURN
   repo="$tmp/repo"
-  mkdir -p "$repo/bin" "$repo/tests"
-  cp "$RUNNER" "$ROOT/bin/fm-duration.py" "$ROOT/bin/fm-cpu-pass.sh" "$ROOT/bin/fm-cpu-pass.py" "$repo/bin/"
-  cp "$ROOT/tests/git-config-helpers.sh" "$repo/tests/"
-  cp -R "$ROOT/tests/manifests" "$repo/tests/"
+  copy_runner_runtime "$repo"
+  mkdir -p "$repo/.pi/extensions"
   printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/tests/fm-brief.test.sh"
   printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/tests/fm-test-manifests.test.sh"
-  printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/tests/fm-ci-workflow.test.sh"
-  chmod +x "$repo/bin/fm-test-run.sh" "$repo/tests/"*.test.sh
+  chmod +x "$repo/tests/"*.test.sh
 
+  cat >"$repo/tests/manifest.json" <<'JSON'
+{
+  "schema_version": 1,
+  "lanes": {
+    "portable_parallel": { "shards": 2, "jobs": 3, "effective_jobs": 3, "max_makespan_ms": 1200000 },
+    "portable_serial": { "shards": 1, "default_weight_ms": 45000, "max_weight_ms": 1200000, "max_unhinted_percent": 15 },
+    "portable_family_parallel": { "shards": 1, "jobs": 3, "default_weight_ms": 15000 },
+    "real_herdr": { "shards": 1, "default_weight_ms": 30000 },
+    "lint": { "default_weight_ms": 1000 }
+  },
+  "families": {
+    "pure-contract-unit": {
+      "concurrent_safe": true,
+      "jobs_max": 4,
+      "phase": 1,
+      "expected_gate_skip": "none",
+      "default_lane": "portable_family_parallel"
+    }
+  },
+  "moved_treehouse_cases": [],
+  "moved_treehouse_scripts": {},
+  "tests": {
+    "tests/fm-brief.test.sh": {
+      "family": "pure-contract-unit",
+      "weight_ms": 1000,
+      "lint_weight_ms": 100,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": ["bin/fm-custom-manifest.sh"]
+    },
+    "tests/fm-test-manifests.test.sh": {
+      "family": "pure-contract-unit",
+      "weight_ms": 1000,
+      "lint_weight_ms": 100,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    }
+  },
+  "lint_weights": {},
+  "path_rules": []
+}
+JSON
+
+  printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/bin/fm-custom-manifest.sh"
   git -C "$repo" init -q
   git -C "$repo" config user.name test
   git -C "$repo" config user.email test@example.invalid
-  printf '%s\t%s\n' \
-    bin/fm-custom-manifest.sh __script__:fm-brief.test.sh \
-    bin/fm-tier1-reap.sh __script__:fm-brief.test.sh \
-    bin/fm-misspelled-family.sh pure-contract-unt \
-    bin/fm-missing-script.sh __script__:fm-absent.test.sh \
-    bin/fm-helper-target.sh __script__:git-config-helpers.sh \
-    >"$repo/tests/manifests/families/pure-contract-unit.paths"
-  printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/bin/fm-custom-manifest.sh"
-  printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/bin/fm-misspelled-family.sh"
-  printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/bin/fm-missing-script.sh"
-  printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/bin/fm-helper-target.sh"
-  printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/bin/fm-tier1-reap.sh"
-  printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/tests/fm-tier1-reap.test.sh"
   git -C "$repo" add -A
   git -C "$repo" commit -q -m init
 
   printf '# tweak\n' >>"$repo/bin/fm-custom-manifest.sh"
   git -C "$repo" commit -q -am "touch custom script"
   out=$(FM_CPU_PASS_HELD=0 bash "$repo/bin/fm-test-run.sh" --changed --base HEAD~1 --list) \
-    || fail "custom .paths manifest selection failed"
-  assert_contains "$out" "tests/fm-brief.test.sh" "custom .paths rule must select mapped script"
+    || fail "extra_triggers selection failed"
+  assert_contains "$out" "tests/fm-brief.test.sh" "extra_triggers rule must select mapped script"
 
-  printf '# tweak\n' >>"$repo/bin/fm-tier1-reap.sh"
-  git -C "$repo" commit -q -am "touch curated script"
-  out=$(FM_CPU_PASS_HELD=0 bash "$repo/bin/fm-test-run.sh" --changed --base HEAD~1 --list) \
-    || fail "curated mapping selection with a .paths rule failed"
-  assert_contains "$out" "tests/fm-tier1-reap.test.sh" "a .paths rule must not suppress the curated mapping"
+  # A new dot-prefixed runtime extension path without mapping must fail closed instead of stripping its leading dot.
+  printf 'export const x = 1;\n' >"$repo/.pi/extensions/new.ts"
+  git -C "$repo" add .pi/extensions/new.ts
+  git -C "$repo" commit -q -m "add unmapped dot-prefixed extension"
+  if out=$(FM_CPU_PASS_HELD=0 bash "$repo/bin/fm-test-run.sh" --changed --base HEAD~1 --list 2>&1); then
+    fail "unmapped .pi/extensions/new.ts must fail --changed selection: $out"
+  fi
+  assert_contains "$out" "no changed-test mapping for source path: .pi/extensions/new.ts" \
+    "dot-prefixed source path refusal must preserve leading dot"
 
-  for script in fm-misspelled-family fm-missing-script fm-helper-target; do
-    printf '# tweak\n' >>"$repo/bin/$script.sh"
-    git -C "$repo" commit -q -am "touch $script"
-    if out=$(FM_CPU_PASS_HELD=0 bash "$repo/bin/fm-test-run.sh" --changed --base HEAD~1 --list 2>&1); then
-      fail "a .paths rule with an unresolved target must refuse $script.sh: $out"
-    fi
-    assert_contains "$out" "invalid path rule in" "$script.sh refusal must name the invalid rule"
-    assert_contains "$out" "invalid path rule matched source path: bin/$script.sh" "$script.sh refusal must name the source path"
-  done
-
-  printf '# touch\n' >>"$repo/tests/manifests/weight-hints.tsv"
-  git -C "$repo" commit -q -am "touch hints"
-  out=$(FM_CPU_PASS_HELD=0 bash "$repo/bin/fm-test-run.sh" --changed --base HEAD~1 --list) \
-    || fail "weight-hints.tsv --changed selection failed"
-  assert_contains "$out" "tests/fm-test-manifests.test.sh" "weight-hints change must select manifest suite"
-  assert_contains "$out" "tests/fm-ci-workflow.test.sh" "weight-hints change must select CI workflow suite"
-
-  pass "per-family .paths and weight-hints.tsv drive --changed selection, and unresolved rule targets fail closed"
+  pass "tests/manifest.json drives --changed selection and refuses unmapped dot-prefixed paths"
 }
 
 make_refresh_fixture() {
   local repo=$1 name
-  mkdir -p "$repo/bin" "$repo/tests/manifests"
+  mkdir -p "$repo/bin" "$repo/tests"
   cp "$REFRESHER" "$repo/bin/"
   cat >"$repo/bin/fm-test-run.sh" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"${0%/bin/*}/coverage-calls"
 exit "${FAKE_COVERAGE_RC:-0}"
 EOF
-  for name in fm-brief fm-lint fm-gated; do
+  chmod +x "$repo/bin/fm-test-run.sh"
+  for name in fm-brief fm-lint fm-gated fm-par; do
     printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/tests/$name.test.sh"
   done
-  cat >"$repo/tests/manifests/weight-hints.tsv" <<'EOF'
-# existing hints
-portable-serial	tests/fm-brief.test.sh	1000
-portable-serial	tests/fm-lint.test.sh	2000
-portable-serial	tests/fm-gated.test.sh	5000
-portable-serial	tests/fm-deleted-nonexistent.test.sh	3000
-EOF
+  cat >"$repo/tests/manifest.json" <<'JSON'
+{
+  "schema_version": 1,
+  "lanes": {
+    "portable_parallel": { "shards": 2, "jobs": 3, "effective_jobs": 3, "max_makespan_ms": 1200000 },
+    "portable_serial": { "shards": 1, "default_weight_ms": 45000, "max_weight_ms": 1200000, "max_unhinted_percent": 15 },
+    "portable_family_parallel": { "shards": 1, "jobs": 3, "default_weight_ms": 15000 },
+    "real_herdr": { "shards": 1, "default_weight_ms": 30000 },
+    "lint": { "default_weight_ms": 1000 }
+  },
+  "families": {
+    "pure-contract-unit": { "concurrent_safe": true, "jobs_max": 4, "phase": 1, "expected_gate_skip": "none", "default_lane": "portable_family_parallel" },
+    "afk": { "concurrent_safe": false, "jobs_max": 1, "phase": 100, "expected_gate_skip": "none", "default_lane": "portable_serial" }
+  },
+  "moved_treehouse_cases": [],
+  "moved_treehouse_scripts": {},
+  "tests": {
+    "tests/fm-brief.test.sh": { "family": "afk", "weight_ms": 1000, "lint_weight_ms": 100, "proven_isolated": false, "portable_parallel_sublane": null, "extra_triggers": [] },
+    "tests/fm-lint.test.sh": { "family": "afk", "weight_ms": 2000, "lint_weight_ms": 100, "proven_isolated": false, "portable_parallel_sublane": null, "extra_triggers": [] },
+    "tests/fm-gated.test.sh": { "family": "afk", "weight_ms": 5000, "lint_weight_ms": 100, "proven_isolated": false, "portable_parallel_sublane": null, "extra_triggers": [] },
+    "tests/fm-par.test.sh": { "family": "pure-contract-unit", "weight_ms": 3000, "lint_weight_ms": 100, "proven_isolated": true, "portable_parallel_sublane": 1, "extra_triggers": [] }
+  },
+  "lint_weights": {},
+  "path_rules": []
+}
+JSON
 }
 
 test_refresh_test_hints_script() {
-  local tmp repo art hints out content rc row before
+  local tmp repo art manifest out rc before
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-refresh-hints-test.XXXXXX")
   # shellcheck disable=SC2064
   trap "rm -rf '$tmp'" RETURN
   repo="$tmp/repo"
   make_refresh_fixture "$repo"
-  hints="$repo/tests/manifests/weight-hints.tsv"
+  manifest="$repo/tests/manifest.json"
   art="$tmp/artifacts"
   mkdir -p "$art/run1" "$art/run2" "$art/run3"
   cat >"$art/run1/fm-test-timing-portable-serial-1.json" <<'EOF'
@@ -253,7 +293,8 @@ test_refresh_test_hints_script() {
   "scripts": [
     {"path": "tests/fm-brief.test.sh", "duration_ms": 1500, "exit": 0, "gate_skip": false},
     {"path": "tests/fm-lint.test.sh", "duration_ms": 99999, "exit": 1, "gate_skip": false},
-    {"path": "tests/fm-gated.test.sh", "duration_ms": 12, "exit": 0, "gate_skip": true}
+    {"path": "tests/fm-gated.test.sh", "duration_ms": 12, "exit": 0, "gate_skip": true},
+    {"path": "tests/fm-unregistered.test.sh", "duration_ms": 4321, "exit": 0, "gate_skip": false}
   ]
 }
 EOF
@@ -277,7 +318,8 @@ EOF
 {
   "selection": "lane=portable-parallel-1;jobs=3",
   "scripts": [
-    {"path": "tests/fm-brief.test.sh", "duration_ms": 4000, "exit": 0, "gate_skip": false}
+    {"path": "tests/fm-par.test.sh", "duration_ms": 4000, "exit": 0, "gate_skip": false},
+    {"path": "tests/fm-brief.test.sh", "duration_ms": 66666, "exit": 0, "gate_skip": false}
   ]
 }
 EOF
@@ -285,65 +327,50 @@ EOF
 {
   "selection": "lane=portable-parallel-2",
   "scripts": [
-    {"path": "tests/fm-lint.test.sh", "duration_ms": 88888, "exit": 0, "gate_skip": false}
+    {"path": "tests/fm-par.test.sh", "duration_ms": 88888, "exit": 0, "gate_skip": false}
   ]
 }
 EOF
 
-  for flag in "--hints-file $hints" --no-check-coverage --no-prune --dry-run "--branch main"; do
+  for flag in "--hints-file $manifest" --no-check-coverage --no-prune --dry-run "--branch main"; do
     # shellcheck disable=SC2086
     if out=$(bash "$repo/bin/fm-refresh-test-hints.sh" --input-dir "$art" $flag 2>&1); then
       fail "refresher must refuse the removed $flag option"
     fi
     assert_contains "$out" "unknown argument" "removed $flag option must be refused as unknown"
   done
-  assert_contains "$(cat "$hints")" "tests/fm-brief.test.sh	1000" "a refused option must not mutate hints file"
 
   out=$(bash "$repo/bin/fm-refresh-test-hints.sh" --input-dir "$art" 2>&1) \
     || fail "refresh with passing coverage failed: $out"
   assert_equals "--check-coverage" "$(cat "$repo/coverage-calls")" "refresh must check coverage once"
   assert_contains "$out" "fm-refresh-test-hints: candidate_written=true" "refresh must report the written candidate"
-  content=$(cat "$hints")
-  assert_contains "$content" "portable-serial	tests/fm-brief.test.sh	2400" "must take max successful duration"
-  assert_contains "$content" "portable-serial	tests/fm-lint.test.sh	2000" "must exclude failed exit!=0 sample and keep prior hint"
-  assert_contains "$content" "portable-serial	tests/fm-gated.test.sh	5000" "must exclude gate-skipped sample and keep prior hint"
-  assert_contains "$content" "portable-parallel	tests/fm-brief.test.sh	4000" "must take a parallel sample recorded at jobs=3"
-  if printf '%s\n' "$content" | grep -Fq '77777'; then
-    fail "a non-lane selection excluding real-herdr-gated must not be read as a lane sample"
-  fi
-  if printf '%s\n' "$content" | grep -Fq '88888'; then
-    fail "a parallel-lane sample recorded without jobs=3 must not be read as a parallel hint"
-  fi
-  if printf '%s\n' "$content" | grep -Fq 'fm-deleted-nonexistent.test.sh'; then
-    fail "must prune hints for deleted tests"
-  fi
+
+  python3 - "$manifest" <<'PY'
+import json, sys
+from pathlib import Path
+doc = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+t = doc["tests"]
+assert t["tests/fm-brief.test.sh"]["weight_ms"] == 2400, t["tests/fm-brief.test.sh"]
+assert t["tests/fm-lint.test.sh"]["weight_ms"] == 2000, t["tests/fm-lint.test.sh"]
+assert t["tests/fm-gated.test.sh"]["weight_ms"] == 5000, t["tests/fm-gated.test.sh"]
+assert t["tests/fm-par.test.sh"]["weight_ms"] == 4000, t["tests/fm-par.test.sh"]
+assert "tests/fm-unregistered.test.sh" not in t
+PY
 
   rc=0
   out=$(FAKE_COVERAGE_RC=1 bash "$repo/bin/fm-refresh-test-hints.sh" --input-dir "$art" 2>&1) || rc=$?
-  [ "$rc" -ne 0 ] || fail "refresh must fail when the refreshed hints fail --check-coverage: $out"
-  assert_contains "$out" "fm-refresh-test-hints: candidate_written=true" "a coverage failure must still report the written candidate"
+  [ "$rc" -ne 0 ] || fail "refresh must fail when refreshed manifest fails --check-coverage: $out"
+  assert_contains "$out" "fm-refresh-test-hints: candidate_written=true" "a coverage failure must still report written candidate"
 
-  printf 'portable-serial\ttests/fm-brief.test.sh\t1\n' >>"$hints"
+  printf '{broken\n' >"$manifest"
+  before=$(cksum <"$manifest")
   rc=0
   out=$(bash "$repo/bin/fm-refresh-test-hints.sh" --input-dir "$art" 2>&1) || rc=$?
-  [ "$rc" -ne 0 ] || fail "refresh must refuse a duplicate lane/script hint row: $out"
-  assert_contains "$out" "duplicate lane/script row" "duplicate hint refusal must explain why"
+  [ "$rc" -ne 0 ] || fail "refresh must refuse a malformed manifest.json: $out"
+  assert_contains "$out" "malformed manifest" "malformed manifest refusal must explain why"
+  assert_equals "$before" "$(cksum <"$manifest")" "a refused refresh must not rewrite a malformed manifest"
 
-  for row in 'portable-serial\ttests/fm-lint.test.sh\t2000\textra' 'portable-serial\ttests/fm-lint.test.sh\t2000\t' \
-    ' portable-serial\ttests/fm-lint.test.sh\t2000' 'portable-serial\ttests/fm-lint.test.sh\t2000 ' \
-    'portable-serial\ttests/fm-lint.test.sh \t2000' 'portable-serial\t tests/fm-lint.test.sh\t2000' \
-    'portable-serial\ttests/fm-lint.test.sh other.test.sh\t2000' 'portable-serial \ttests/fm-lint.test.sh\t2000' \
-    'portable-serial\ttests/fm-lint.test.sh\t 2000'; do
-    printf "%b\n" "$row" >"$hints"
-    before=$(cksum <"$hints")
-    rc=0
-    out=$(bash "$repo/bin/fm-refresh-test-hints.sh" --input-dir "$art" 2>&1) || rc=$?
-    [ "$rc" -ne 0 ] || fail "refresh must refuse the malformed hint row '$row': $out"
-    assert_contains "$out" "row in" "malformed row '$row' refusal must explain why"
-    assert_equals "$before" "$(cksum <"$hints")" "a refused refresh must not rewrite the malformed row '$row'"
-  done
-
-  pass "bin/fm-refresh-test-hints.sh takes max green samples at the modeled concurrency, excludes failures and gate skips, reads only lane selections, prunes deleted tests, and fails with coverage"
+  pass "bin/fm-refresh-test-hints.sh updates weight_ms in tests/manifest.json from matching lane samples and fails closed on malformed manifests"
 }
 
 test_refresh_test_hints_from_github() {
@@ -383,7 +410,8 @@ EOF
     || fail "--from-github without --repo failed: $out"
   assert_contains "$out" "branch=main runs=101 102" "--from-github must report the aggregated run IDs"
   assert_contains "$out" "used=2" "--from-github must aggregate every selected run"
-  assert_contains "$(cat "$repo/tests/manifests/weight-hints.tsv")" "portable-serial	tests/fm-brief.test.sh	1020" \
+  assert_equals "1020" \
+    "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["tests"]["tests/fm-brief.test.sh"]["weight_ms"])' "$repo/tests/manifest.json")" \
     "--from-github must write the slowest sample across the selected runs"
 
   rc=0
@@ -408,9 +436,8 @@ test_family_index_is_injective() {
   # shellcheck disable=SC2064
   trap "rm -rf '$tmp'" RETURN
   repo="$tmp/repo"
-  mkdir -p "$repo/bin" "$repo/tests"
-  cp "$RUNNER" "$ROOT/bin/fm-duration.py" "$ROOT/bin/fm-cpu-pass.sh" "$ROOT/bin/fm-cpu-pass.py" "$repo/bin/"
-  cp -R "$ROOT/tests/manifests" "$repo/tests/"
+  copy_runner_runtime "$repo"
+  cp "$ROOT/tests/manifest.json" "$repo/tests/manifest.json"
   printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/tests/fm-brief.test.sh"
   printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/tests/fm_brief.test.sh"
   out=$(cd "$repo" && FM_CPU_PASS_HELD=0 bash bin/fm-test-run.sh --family pure-contract-unit --list) \
@@ -423,17 +450,7 @@ test_family_index_is_injective() {
     || fail "--family unclassified --list failed"
   assert_contains "$out" "tests/fm_brief.test.sh" "an unlisted script must stay unclassified"
 
-  pass "family manifest lookup keeps distinct basenames distinct"
-}
-
-test_manifests_check_out_with_lf() {
-  local attrs
-  attrs=$(git -C "$ROOT" check-attr eol -- tests/manifests/weight-hints.tsv \
-    tests/manifests/families/pure-contract-unit.tests tests/manifests/families/pure-contract-unit.paths)
-  assert_contains "$attrs" "tests/manifests/weight-hints.tsv: eol: lf" "weight-hints.tsv must check out with LF"
-  assert_contains "$attrs" "tests/manifests/families/pure-contract-unit.tests: eol: lf" ".tests manifests must check out with LF"
-  assert_contains "$attrs" "tests/manifests/families/pure-contract-unit.paths: eol: lf" ".paths manifests must check out with LF"
-  pass "test manifests are pinned to LF line endings"
+  pass "manifest lookup keeps distinct basenames distinct"
 }
 
 test_checked_out_manifests_pass_coverage
@@ -443,4 +460,3 @@ test_manifest_paths_and_changed_selection
 test_refresh_test_hints_script
 test_refresh_test_hints_from_github
 test_family_index_is_injective
-test_manifests_check_out_with_lf

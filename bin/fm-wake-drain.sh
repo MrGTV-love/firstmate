@@ -492,9 +492,9 @@ print_status_presentation() {  # [<deduped-raw-rows>]
 
   exclude_path=$(status_scan_parent_channel_exclude "$STATE" 2>/dev/null || true)
   PRESENTATION_TMP=$(mktemp "${TMPDIR:-/tmp}/fm-status-prep.XXXXXX") || { fm_lock_release "$lock"; return 1; }
-  if ! FM_SUPERVISION_RAW_ROWS=$rows python3 -c '
-import json, os, sys
-raw = [ln for ln in os.environ.get("FM_SUPERVISION_RAW_ROWS", "").splitlines() if ln]
+  if ! printf '%s' "$rows" | python3 -c '
+import json, sys
+raw = [ln for ln in sys.stdin.read().splitlines() if ln]
 sys.stdout.write(json.dumps(raw))
 ' | _fm_wake_store status presentation-prepare --state "$STATE" --actor "$ACTOR" --exclude "$exclude_path" > "$PRESENTATION_TMP"; then
     rm -f -- "$PRESENTATION_TMP"
@@ -700,9 +700,9 @@ if [ -n "$ACK_THROUGH" ]; then
     exit 1
   }
 
-  eval "$(python3 - "$PREP_JSON" <<'PY'
+  eval "$(printf '%s' "$PREP_JSON" | python3 -c '
 import json, shlex, sys
-d = json.loads(sys.argv[1])
+d = json.loads(sys.stdin.read())
 print("PREP_STATUS=" + shlex.quote(d.get("status", "")))
 print("ACK_BATCH_ID=" + shlex.quote(d.get("batch_id", "")))
 print("PRESENTED_MAX=" + shlex.quote(str(d.get("presented_max", 0))))
@@ -710,8 +710,7 @@ pairs = "\n".join(f"{s}\t{nid}" for s, nid in d.get("inbox_pairs", []))
 print("INBOX_PAIRS=" + shlex.quote(pairs))
 print("ACK_FINGERPRINTS=" + shlex.quote("\n".join(d.get("inactive_outcomes", []))))
 print("ACK_NOTICE_FINGERPRINTS=" + shlex.quote("\n".join(d.get("inactive_notices", []))))
-PY
-)"
+')"
 
   if [ "${PREP_STATUS:-}" = missing_branch_grant ]; then
     require_branch_eligible_rows || exit 1
@@ -822,9 +821,9 @@ PRESENT_JSON=$(_fm_wake_store drain present --state "$STATE" --actor "$ACTOR" ${
   exit 1
 }
 
-eval "$(python3 - "$PRESENT_JSON" <<'PY'
+eval "$(printf '%s' "$PRESENT_JSON" | python3 -c '
 import json, shlex, sys
-d = json.loads(sys.argv[1])
+d = json.loads(sys.stdin.read())
 print("DRAIN_STATUS=" + shlex.quote(d.get("status", "")))
 print("DEFER_REASON=" + shlex.quote(d.get("defer_reason", "")))
 print("QLEN=" + shlex.quote(str(d.get("qlen", 0))))
@@ -841,8 +840,7 @@ print("BRANCH_HELD_SEQS_STR=" + shlex.quote(shown))
 retired = [str(r) for r in d.get("retired", [])]
 print("RETIRED_COUNT=" + shlex.quote(str(len(retired))))
 print("RETIRED_ROWS=" + shlex.quote("\n".join(retired)))
-PY
-)"
+')"
 
 if [ "${RETIRED_COUNT:-0}" -gt 0 ]; then
   printf 'wake drain: retired %s unusable queue row(s):\n%s\n' "$RETIRED_COUNT" "$RETIRED_ROWS" >&2

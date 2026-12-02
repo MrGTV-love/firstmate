@@ -354,11 +354,18 @@ class SupervisionStoreTests(unittest.TestCase):
 
         ev1 = s.timers_evaluate_pane("win1", "t1", "hashA", stale_warn_secs=60)
         self.assertEqual(ev1["action"], "active")
+        self.assertIsNone(ev1["stale_since"])
         ev2 = s.timers_evaluate_pane("win1", "t1", "hashA", stale_warn_secs=60)
         self.assertEqual(ev2["action"], "aging")
+        self.assertIsNone(ev2["stale_since"])
+        s.timers_window_mark("win1", "t1", {"stale_since": self.clock.now_int()})
         self.clock.advance(65)
         ev3 = s.timers_evaluate_pane("win1", "t1", "hashA", stale_warn_secs=60)
         self.assertEqual(ev3["action"], "stale")
+        s.timers_window_mark("win1", "t1", {"stale_since": None})
+        ev3b = s.timers_evaluate_pane("win1", "t1", "hashA", stale_warn_secs=60)
+        self.assertIsNone(ev3b["stale_since"])
+        self.assertEqual(ev3b["action"], "aging")
         ev4 = s.timers_evaluate_pane("win1", "t1", "hashB", stale_warn_secs=60)
         self.assertEqual(ev4["action"], "changed")
 
@@ -658,6 +665,155 @@ class SupervisionStoreTests(unittest.TestCase):
             copy_store.status_retire_task("golden")
             s.status_checkpoint_carry(st_path, copy_path, "strong:0:0:wrong")
             self.assertEqual(copy_store.status_open_decisions_cursor_offset(copy_path), 0)
+
+    def test_legacy_import_spills_sequence_checkpoint_ranges_and_timer(self) -> None:
+        st_match = os.path.join(self.state, "task-a.status")
+        with open(st_match, "w", encoding="utf-8") as fh:
+            fh.write("needs-decision [key=k1]: pick one\n")
+        ident_a, sz_a, _ = store_mod.file_identity_and_size(st_match)
+        st_rot = os.path.join(self.state, "task-b.status")
+        with open(st_rot, "w", encoding="utf-8") as fh:
+            fh.write("working: new file\n")
+
+        with open(os.path.join(self.state, ".wake-queue"), "w", encoding="utf-8") as fh:
+            fh.write("100\t3\tcheck\tk-old\tcheck: old row\n")
+        with open(os.path.join(self.state, ".wake-queue.seq"), "w", encoding="utf-8") as fh:
+            fh.write("10\n")
+        with open(os.path.join(self.state, ".wake-spill.0000000002"), "w", encoding="utf-8") as fh:
+            fh.write("check\nk-sp2\ncheck: spill two\n")
+        with open(os.path.join(self.state, ".wake-spill.0000000001"), "w", encoding="utf-8") as fh:
+            fh.write("signal\nk-sp1\nworking: spill one\n")
+        bad_spill = os.path.join(self.state, ".wake-spill.0000000003")
+        with open(bad_spill, "w", encoding="utf-8") as fh:
+            fh.write("malformed-only-one-line\n")
+
+        cfg = store_mod.ClassifyConfig.from_env()
+        fold_sig = cfg.fold_signature_for_kind("unknown")
+        with open(os.path.join(self.state, ".task-a.open-decisions-cursor"), "w", encoding="utf-8") as fh:
+            fh.write(f"version={fold_sig}\noffset={sz_a}\nident={ident_a}\nk1\tneeds-decision\tpick one\n")
+        with open(os.path.join(self.state, ".task-a.home-appends"), "w", encoding="utf-8") as fh:
+            fh.write(f"v1\nident={ident_a}\n0\t{sz_a}\n")
+        with open(os.path.join(self.state, ".task-b.home-appends"), "w", encoding="utf-8") as fh:
+            fh.write("v1\nident=strong:999:999:stale\n0\t10\n")
+        with open(os.path.join(self.state, ".subsuper-pause-until-due-task-a"), "w", encoding="utf-8") as fh:
+            fh.write("5555\n")
+
+        s = self._store()
+        new_seq = s.wake_append("check", "k-after", "check: after import")
+        self.assertGreater(new_seq, 12)
+        rows = s.wake_list()
+        self.assertEqual([r["wake_key"] for r in rows], ["k-old", "k-sp1", "k-sp2", "k-after"])
+        self.assertTrue(os.path.exists(bad_spill), "malformed spill must stay on disk")
+        self.assertFalse(os.path.exists(os.path.join(self.state, ".wake-spill.0000000001")))
+
+        conn = sqlite3.connect(s.db_path)
+        try:
+            seq_rows = conn.execute("SELECT seq FROM sqlite_sequence WHERE name = 'wake_queue'").fetchall()
+            self.assertEqual(len(seq_rows), 1)
+            timer_row = conn.execute("SELECT pause_until_due FROM away_daemon_timers WHERE task_key = 'task-a'").fetchone()
+            self.assertEqual(timer_row, (5555,))
+        finally:
+            conn.close()
+
+        self.assertEqual(s.status_open_decisions_cursor_offset(st_match), sz_a)
+        self.assertEqual([(d.key, d.verb) for d in s.status_open_decisions_incremental(st_match)], [("k1", "needs-decision")])
+        self.assertTrue(s.status_home_appends_covers(st_match, 0, sz_a))
+        self.assertFalse(s.status_home_appends_covers(st_rot, 0, 10))
+
+    def test_legacy_sources_survive_a_failed_import_commit(self) -> None:
+        q_path = os.path.join(self.state, ".wake-queue")
+        with open(q_path, "w", encoding="utf-8") as fh:
+            fh.write("100\t1\tcheck\tk1\tcheck: durable\n")
+        note_dir = os.path.join(self.state, ".subsuper-note-wakes")
+        os.makedirs(note_dir, exist_ok=True)
+        note_file = os.path.join(note_dir, "n1")
+        with open(note_file, "w", encoding="utf-8") as fh:
+            fh.write("1\n")
+
+        conn = sqlite3.connect(":memory:")
+        conn.row_factory = sqlite3.Row
+        for stmt in store_mod.SCHEMA_SQL.split(";"):
+            if stmt.strip():
+                conn.execute(stmt)
+        to_unlink, ndir = store_mod._import_legacy_dotfiles_once(conn, self.state, 1000)
+        conn.rollback()
+        conn.close()
+        self.assertTrue(os.path.exists(q_path), "import helper must not unlink before commit")
+        self.assertTrue(os.path.exists(note_file), "import helper must not unlink note files before commit")
+        self.assertIn(q_path, to_unlink)
+        self.assertIn(note_file, to_unlink)
+        self.assertEqual(ndir, note_dir)
+
+    def test_readonly_views_read_legacy_queue_before_first_write(self) -> None:
+        with open(os.path.join(self.state, ".wake-queue"), "w", encoding="utf-8") as fh:
+            fh.write("100\t1\tcheck\tk1\tcheck: branch owned\n100\t2\tcheck\tk2\tcheck: main owned\n")
+        with open(os.path.join(self.state, ".branch-eligible-owner"), "w", encoding="utf-8") as fh:
+            fh.write("fm-branch-eligible-owner-v1\n4242\nid-4242\ngen-1\n")
+        with open(os.path.join(self.state, ".branch-eligible-rows"), "w", encoding="utf-8") as fh:
+            fh.write("1\n")
+        self.pids.set(4242, "id-4242")
+        ro = self._store(readonly=True)
+        self.assertEqual(ro.wake_count(), 2)
+        self.assertEqual([r["seq"] for r in ro.wake_list()], [1, 2])
+        self.assertEqual(ro.wake_queued_keys("check"), ["k1", "k2"])
+        self.assertEqual(ro.wake_rows_queued([1, 2, 9]), [1, 2])
+        self.assertEqual([r["seq"] for r in ro.drain_queued_rows()], [2])
+        self.assertEqual(ro.drain_pending_count("main"), 1)
+        self.assertEqual(ro.drain_pending_count("branch"), 1)
+        self.assertTrue(ro.drain_main_unpresented())
+        self.assertFalse(os.path.exists(ro.db_path))
+
+    def test_prune_matches_check_event_prefix_literally(self) -> None:
+        s = self._store()
+        s.wake_append("check", f"{self.state}/lane_a.check.sh#event:1", "check: lane_a")
+        s.wake_append("check", f"{self.state}/laneXa.check.sh#event:1", "check: laneXa")
+        s.wake_append("check", f"{self.state}/LANE_A.check.sh#event:1", "check: LANE_A")
+        deleted = s.wake_prune_task("lane_a")
+        self.assertEqual(deleted, 1)
+        remaining = [r["wake_key"] for r in s.wake_list()]
+        self.assertEqual(
+            remaining,
+            [f"{self.state}/laneXa.check.sh#event:1", f"{self.state}/LANE_A.check.sh#event:1"],
+        )
+
+    def test_branch_ack_cannot_consume_rows_after_its_grant_is_released(self) -> None:
+        self.pids.set(7001, "branch-7001")
+        s = self._store()
+        s1 = s.wake_append("check", "k1", "check: item 1")
+        s.grant_activate(7001, "gen-a", pid_identity="branch-7001")
+        s.grant_publish("gen-a", [s1])
+        prep = s.drain_ack_prepare("branch", s1, owner_pid=7001)
+        self.assertEqual(prep["status"], "ok")
+        s.grant_release("gen-a")
+        # Main now claims and owns s1; old branch batch must not delete it.
+        main_prep = s.drain_ack_prepare("main", s1, owner_pid=os.getpid())
+        self.assertEqual(main_prep["status"], "ok")
+        res = s.drain_ack_commit(prep["batch_id"], "")
+        self.assertEqual(res["status"], "batch_missing")
+        self.assertEqual(s.wake_count(), 1)
+
+    def test_status_rotation_resets_other_consumers_cursor_state(self) -> None:
+        s = self._store()
+        st = os.path.join(self.state, "rot.status")
+        with open(st, "w", encoding="utf-8") as fh:
+            fh.write("needs-decision [key=old]: before rotate\n")
+        s.status_open_decisions_incremental(st)
+        prep1 = s.status_presentation_prepare(actor="main", raw_rows=[])
+        s.status_presentation_commit(prep1["cursor_updates"])
+        self.assertGreater(s.status_open_decisions_cursor_offset(st), 0)
+
+        # Replace status file with a new inode and new decision.
+        tmp_st = st + ".new"
+        with open(tmp_st, "w", encoding="utf-8") as fh:
+            fh.write("needs-decision [key=new]: after rotate\n")
+        os.replace(tmp_st, st)
+        new_ident, new_sz, _ = store_mod.file_identity_and_size(st)
+        s.status_commit_signal(st, consumer="watcher", endpoint=new_sz, file_ident=new_ident)
+
+        # Watcher commit must have reset presentation & fold offsets so drain sees the new decision.
+        self.assertEqual(s.status_open_decisions_cursor_offset(st), 0)
+        prep2 = s.status_presentation_prepare(actor="main", raw_rows=[])
+        self.assertEqual([(d["task"], d["key"]) for d in prep2["open_decisions"]], [("rot", "new")])
 
 
 if __name__ == "__main__":

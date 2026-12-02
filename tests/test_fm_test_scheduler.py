@@ -339,6 +339,43 @@ class TestSyntheticCoverageValidation(unittest.TestCase):
             self.assertFalse(rep_ret.ok)
             self.assertRegex("\n".join(rep_ret.errors), "retired guard test")
 
+    def test_parallel_lanes_require_hints_and_balance(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            manifest = self._create_valid_repo(root)
+            self.assertTrue(validate_coverage(repo_root=root).ok)
+
+            # Removing weight_ms from a portable-parallel member must fail coverage.
+            manifest["tests"]["tests/fm-p1.test.sh"]["weight_ms"] = None  # type: ignore[index]
+            (root / "tests" / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+            rep_unhinted = validate_coverage(repo_root=root)
+            self.assertFalse(rep_unhinted.ok)
+            self.assertRegex("\n".join(rep_unhinted.errors), "have no portable-parallel hint")
+
+            # Unbalanced portable-parallel lanes (>5% apart) must fail coverage even under makespan budget.
+            manifest["tests"]["tests/fm-p1.test.sh"]["weight_ms"] = 200_000  # type: ignore[index]
+            manifest["tests"]["tests/fm-p2.test.sh"]["weight_ms"] = 100_000  # type: ignore[index]
+            (root / "tests" / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+            rep_imbal = validate_coverage(repo_root=root)
+            self.assertFalse(rep_imbal.ok)
+            self.assertRegex("\n".join(rep_imbal.errors), "more than 5%")
+
+    def test_changed_dotfile_path_is_not_stripped_to_absent_path(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            self._create_valid_repo(root)
+            dot_ext = root / ".pi" / "extensions" / "new.ts"
+            dot_ext.parent.mkdir(parents=True, exist_ok=True)
+            dot_ext.write_text("export const x = 1;\n", encoding="utf-8")
+            with self.assertRaisesRegex(
+                SchedulerError,
+                r"no changed-test mapping for source path: \.pi/extensions/new\.ts",
+            ):
+                build_plan(
+                    PlanRequest(changed=True, changed_paths=(".pi/extensions/new.ts",), query_mode="list"),
+                    repo_root=root,
+                )
+
 
 class TestDependencyScannerAndChangedDiff(unittest.TestCase):
     def test_multi_language_reverse_dependencies_and_manifest_key_diff(self) -> None:
