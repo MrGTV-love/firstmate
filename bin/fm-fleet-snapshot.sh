@@ -490,6 +490,7 @@ backlog_json() (  # [<backlog-path>] - defaults to this home's $BACKLOG
   # The backlog is parsed, and its pre-ledger hold reasons decoded, before the
   # ledger is opened: a hold is written to the ledger before its row is held,
   # so every held row this parse saw has its entry in the ledger read below.
+  # shellcheck disable=SC2094
   parsed=$(jq -Rn --arg path "$backlog" '
     def trim: gsub("^[[:space:]]+|[[:space:]]+$"; "");
     def section_state:
