@@ -713,10 +713,10 @@ export async function selectTurn(req, opts = {}) {
         (Boolean(priorRecord.doorbell_sha256) &&
           priorRecord.doorbell_sha256 === doorbellHash &&
           (priorRecord.record_unopened === true || req.request_identity_unopened === true)));
-    if ((priorRecord && !matchesPrior) || (evictedHash !== null && evictedHash !== reqHash)) {
+    if ((priorRecord && !matchesPrior) || evictedHash !== null) {
       return {
         status: 'conflict',
-        reason: 'turn_id_reused_with_modified_base_request',
+        reason: evictedHash !== null ? 'turn_id_evicted_from_replay_window' : 'turn_id_reused_with_modified_base_request',
         turn_id: req.turn_id,
         idempotent_replay: false,
         active_skills: [],

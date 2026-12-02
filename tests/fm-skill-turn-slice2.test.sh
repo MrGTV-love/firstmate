@@ -65,6 +65,22 @@ assert.ok(Array.isArray(built.mandatory_triggers), 'compiled index must include 
 assert.equal(built.mandatory_triggers.length, manifest.triggers.length);
 assert.ok(built.mandatory_triggers.some((t) => t.id === 'secondmate' && t.skills.includes('secondmate-provisioning')));
 assert.ok(built.mandatory_triggers.some((t) => t.id === 'diagnostic-reasoning-repeat' && t.skills.includes('diagnostic-reasoning')));
+
+// Empty triggers array or non-string flags fall back cleanly to built-in wake hints.
+for (const badDoc of [
+  JSON.stringify({ schema: 'fm-mandatory-triggers.v1', triggers: [] }),
+  JSON.stringify({ schema: 'fm-mandatory-triggers.v1', triggers: [{ id: 'bad', pattern: 'x', flags: 123, skills: ['check-result-handling'] }] }),
+]) {
+  const fakeRoot = path.join(tmpRoot, `bad-trig-${Math.random().toString(16).slice(2, 8)}`);
+  fs.mkdirSync(path.join(fakeRoot, '.agents/skills/agent-skill-trigger-index'), { recursive: true });
+  fs.writeFileSync(path.join(fakeRoot, '.agents/skills/agent-skill-trigger-index/triggers.json'), badDoc);
+  const fb = JSON.parse(execFileSync('node', [
+    path.join(root, 'bin/fm-skill-index.mjs'), 'build',
+    '--workspace', fakeRoot, '--fm-root', fakeRoot, '--home', tmpRoot,
+    '--no-cache', '--json',
+  ], { encoding: 'utf8' }));
+  assert.ok(fb.mandatory_triggers.length >= 8 && fb.mandatory_triggers.some((t) => t.id === 'stale-wake'), 'malformed triggers.json must fall back to built-in wake triggers');
+}
 JS
 pass "S2-B single-owner triggers.json compiles into index.v1.json and matches agent-skill-trigger-index/SKILL.md"
 
@@ -124,28 +140,32 @@ assert.deepEqual(sessData.turn_order, ['t5', 't6', 't7']);
 const replay7 = runTurn('t7', 'turn 7 plain question', [], { FM_SKILL_MAX_TURNS: '3' });
 assert.equal(replay7.idempotent_replay, true);
 
-// Evicted turn ID (t1) reused with a DIFFERENT prompt STILL fails closed with exit 2 (conflict)!
-let evictedConflictRc = 0;
-let evictedConflictOut = '';
-try {
-  execFileSync('node', [
-    path.join(root, 'bin/fm-skill-turn.mjs'), 'select',
-    '--session-id', 'bounded-sess', '--turn-id', 't1',
-    '--workspace', ws, '--harness', 'claude-proxy',
-    '--fm-home', home, '--fm-root', root, '--config-dir', cfgDir, '--state-dir', stateDir,
-    '--root', `ws=${path.join(ws, '.agents/skills')}`, '--only-roots',
-    '--cache', path.join(tmpRoot, 's2c-idx.json'),
-  ], {
-    input: JSON.stringify({ prompt: 'MODIFIED prompt reusing evicted turn id t1', assistant_summary: '' }),
-    encoding: 'utf8',
-    env: { ...process.env, FM_SKILL_MAX_TURNS: '3', FM_TEST_SEAM: '1', FM_TYPESAFE_TEST_ENDPOINT: 'http://127.0.0.1:1/ts', FM_OPENROUTER_TEST_ENDPOINT: 'http://127.0.0.1:1/or' },
-  });
-} catch (err) {
-  evictedConflictRc = err.status;
-  evictedConflictOut = err.stdout || '';
+// Evicted turn ID (t1) reused with EITHER a modified OR identical prompt fails closed with exit 2 (conflict)!
+for (const reusePrompt of ['MODIFIED prompt reusing evicted turn id t1', 'turn 1 plain question']) {
+  let evictedConflictRc = 0;
+  let evictedConflictOut = '';
+  try {
+    execFileSync('node', [
+      path.join(root, 'bin/fm-skill-turn.mjs'), 'select',
+      '--session-id', 'bounded-sess', '--turn-id', 't1',
+      '--workspace', ws, '--harness', 'claude-proxy',
+      '--fm-home', home, '--fm-root', root, '--config-dir', cfgDir, '--state-dir', stateDir,
+      '--root', `ws=${path.join(ws, '.agents/skills')}`, '--only-roots',
+      '--cache', path.join(tmpRoot, 's2c-idx.json'),
+    ], {
+      input: JSON.stringify({ prompt: reusePrompt, assistant_summary: '' }),
+      encoding: 'utf8',
+      env: { ...process.env, FM_SKILL_MAX_TURNS: '3', FM_TEST_SEAM: '1', FM_TYPESAFE_TEST_ENDPOINT: 'http://127.0.0.1:1/ts', FM_OPENROUTER_TEST_ENDPOINT: 'http://127.0.0.1:1/or' },
+    });
+  } catch (err) {
+    evictedConflictRc = err.status;
+    evictedConflictOut = err.stdout || '';
+  }
+  assert.equal(evictedConflictRc, 2, `evicted turn id reused must conflict (exit 2) for: ${reusePrompt}`);
+  const parsedConflict = JSON.parse(evictedConflictOut);
+  assert.equal(parsedConflict.status, 'conflict');
+  assert.equal(parsedConflict.reason, 'turn_id_evicted_from_replay_window');
 }
-assert.equal(evictedConflictRc, 2, 'evicted turn id reused with different prompt must still conflict (exit 2)');
-assert.equal(JSON.parse(evictedConflictOut).status, 'conflict');
 
 // Test precision profile (0.50/0.70) vs recall profile (0.40/0.50) via mock TypeSafe server
 // returning p(opt-skill)=0.60 (picked under recall >=0.50, rejected under precision <0.70)

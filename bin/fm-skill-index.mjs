@@ -416,7 +416,7 @@ export function loadMandatoryTriggerTable(fmRoot = DEFAULT_FM_ROOT) {
   try {
     const raw = fs.readFileSync(triggerPath, 'utf8');
     const parsed = JSON.parse(raw);
-    if (!parsed || parsed.schema !== 'fm-mandatory-triggers.v1' || !Array.isArray(parsed.triggers)) {
+    if (!parsed || parsed.schema !== 'fm-mandatory-triggers.v1' || !Array.isArray(parsed.triggers) || parsed.triggers.length === 0) {
       return fallback('invalid_schema');
     }
     const compiled = [];
@@ -424,7 +424,10 @@ export function loadMandatoryTriggerTable(fmRoot = DEFAULT_FM_ROOT) {
       if (!entry || typeof entry.id !== 'string' || typeof entry.pattern !== 'string' || !Array.isArray(entry.skills)) {
         return fallback('invalid_entry');
       }
-      const flags = typeof entry.flags === 'string' ? entry.flags : '';
+      if (entry.flags !== undefined && typeof entry.flags !== 'string') {
+        return fallback('invalid_flags');
+      }
+      const flags = entry.flags ?? '';
       new RegExp(entry.pattern, flags);
       const skills = entry.skills.filter((s) => typeof s === 'string' && s.trim()).map((s) => s.trim());
       if (!skills.length) return fallback('empty_skills');

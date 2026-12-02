@@ -7573,6 +7573,10 @@ if { [ "$KIND" = ship ] || [ "$KIND" = scout ]; } && [ "$RAW_LAUNCH" = 0 ] &&
       "$SCRIPT_DIR/fm-teamclaude-launch.sh" --check-capability zeroContextSkills >/dev/null 2>&1; then
       ZERO_CONTEXT_SKILLS=1
       CLAUDE_SKILL_HANDOFF_DIR="$DATA/$ID/skill-picker/handoff"
+      case "$CLAUDE_SKILL_HANDOFF_DIR" in
+      /*) ;;
+      *) CLAUDE_SKILL_HANDOFF_DIR="$PWD/$CLAUDE_SKILL_HANDOFF_DIR" ;;
+      esac
       (umask 077 && rm -rf -- "$CLAUDE_SKILL_HANDOFF_DIR" && mkdir -p -- "$CLAUDE_SKILL_HANDOFF_DIR") || exit 1
     else
       echo "skill selection for $ID: staying on legacy launch-time picker (managed Claude zero-context skills require config/claude-launcher=teamclaude with zeroContextSkills proxy capability)" >&2
@@ -8163,7 +8167,7 @@ BUSY_GEN=
     submit_entries="{\"type\":\"command\",\"command\":\"$j_submit\"}"
     skill_compact_entry=''
     if [ "$ZERO_CONTEXT_SKILLS" = 1 ] && [ "$KIND" != secondmate ] && [ -n "$CLAUDE_SKILL_HANDOFF_DIR" ]; then
-      skill_hook_prefix="FM_HOME=$(shell_quote "$FM_HOME") FM_CONFIG_OVERRIDE=$(shell_quote "$CONFIG") FM_STATE_OVERRIDE=$(shell_quote "$STATE_REAL") FM_SKILL_STATE_DIR=$(shell_quote "$DATA/$ID/skill-picker") FM_SKILL_HANDOFF_DIR=$(shell_quote "$CLAUDE_SKILL_HANDOFF_DIR") FM_SKILL_PICKER_SESSION_ID=$(shell_quote "$ID") FM_SKILL_PICKER_WORKER_KIND=$(shell_quote "$KIND") $(shell_quote "$FM_ROOT/bin/fm-claude-skill-hook.sh")"
+      skill_hook_prefix="FM_HOME=$(shell_quote "$FM_HOME") FM_CONFIG_OVERRIDE=$(shell_quote "$guard_config") FM_STATE_OVERRIDE=$(shell_quote "$STATE_REAL") FM_SKILL_STATE_DIR=$(shell_quote "$guard_data/skill-picker") FM_SKILL_HANDOFF_DIR=$(shell_quote "$CLAUDE_SKILL_HANDOFF_DIR") FM_SKILL_PICKER_SESSION_ID=$(shell_quote "$ID") FM_SKILL_PICKER_WORKER_KIND=$(shell_quote "$KIND") $(shell_quote "$FM_ROOT/bin/fm-claude-skill-hook.sh")"
       j_skill_submit=$(json_escape "$skill_hook_prefix --event submit")
       j_skill_compact=$(json_escape "$skill_hook_prefix --event compact")
       submit_entries="$submit_entries,{\"type\":\"command\",\"command\":\"$j_skill_submit\"}"
