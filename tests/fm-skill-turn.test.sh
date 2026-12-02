@@ -830,8 +830,14 @@ try {
   scoreOverride = Object.fromEntries(deepNames.map((n) => [n, 0.3]));
   const deepNearMiss = await runWithRoots(deepArgs('dp2'), { prompt: 'zebra crossing procedure' });
   assert.equal(deepNearMiss.near_miss_mandatory.length, 18);
-  assert.equal(deepNearMiss.deactivated_skills.length, 18);
-  assertBounded('18 near misses and 18 deactivations', deepNearMiss);
+  assert.equal(deepNearMiss.deactivated_skills.length, 10);
+  assert.equal(deepNearMiss.active_skills.length, 8);
+  assertBounded('18 near misses and 10 queried deactivations', deepNearMiss);
+  scoreOverride = { 'state::pivot_away': 0.9, ...Object.fromEntries(deepNames.map((n) => [n, 0.3])) };
+  const deepPivot = await runWithRoots(deepArgs('dp2b'), { prompt: 'unrelated side question' });
+  assert.equal(deepPivot.deactivated_skills.length, 8);
+  assert.equal(deepPivot.active_skills.length, 0);
+  assertBounded('pivot deactivates remaining active mandatory skills', deepPivot);
   orMode = '503';
   const deepDegraded = await runWithRoots(deepArgs('dp3'), { prompt: 'zebra crossing procedure' });
   orMode = 'ok';

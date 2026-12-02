@@ -339,6 +339,16 @@ try {
   assert.equal(longPivotReplay.overflow_manifest_path, longPivot.overflow_manifest_path);
   verifyManifest(longPivotReplay, longActive, longMandatory);
 
+  // Isolated --overflow-dir writes the manifest into that per-launch directory, not the shared parent
+  const isolatedOv = path.join(TMP, 'isolated-launch-ov');
+  fs.mkdirSync(isolatedOv, { recursive: true, mode: 0o700 });
+  scoreOverride = Object.fromEntries(longActive.map((n) => [n, 0.9]));
+  orMode = 'ok';
+  await runTurn([...longArgs('s-long-iso', 'iso1'), '--overflow-dir', isolatedOv], { prompt: 'zebra crossing' });
+  scoreOverride = { 'state::pivot_away': 0.9, ...Object.fromEntries(longMandatory.map((n) => [n, 0.9])) };
+  const isoRes = await runTurn([...longArgs('s-long-iso', 'iso2'), '--overflow-dir', isolatedOv], { prompt: 'quokka wombat ledger' });
+  assert.equal(path.dirname(isoRes.overflow_manifest_path), fs.realpathSync(isolatedOv));
+
   const longDegraded = await runLongCase('s-long-degraded', {}, '503');
   assert.equal(longDegraded.status, 'degraded_outage');
   assert.deepEqual(longDegraded.deactivated_skills, []);
@@ -460,6 +470,31 @@ try {
   assert.deepEqual(low20Next.active_skills, []);
   assert.deepEqual([...low20Next.deactivated_skills].sort(), [...low20Unqueried].sort());
 
+  // Session D (F5 subsequent non-pivot turn after recovery): recovery retains 18 mandatory skills;
+  // on the NEXT normal non-pivot turn when 8 fresh candidates take 8 slots, the 8 unqueried
+  // mandatory skills remain active until queried (never deactivated without being queried).
+  const low26Root = path.join(TMP, 'low26-root');
+  const low26Prior = Array.from({ length: 18 }, (_, i) => `low26-p-${String(i + 1).padStart(2, '0')}`);
+  const low26Fresh = Array.from({ length: 8 }, (_, i) => `low26-f-${String(i + 1).padStart(2, '0')}`);
+  for (const nm of low26Prior) writeSkill(low26Root, nm, `name: ${nm}\ndescription: Opal prior opal prior procedure.\nuser-invocable: false`, `# ${nm}`);
+  for (const nm of low26Fresh) writeSkill(low26Root, nm, `name: ${nm}\ndescription: Quartz fresh quartz fresh procedure.`, `# ${nm}`);
+  const low26Args = (turn) => [
+    '--session-id', 's-low26', '--turn-id', turn, '--workspace', REPO, '--harness', 'omp',
+    '--fm-home', HOME_DIR, '--config-dir', cfgEnabled, '--state-dir', STATE_DIR,
+    '--no-cache', '--only-roots', '--root', `low26=${low26Root}`,
+  ];
+  orMode = 'ok';
+  scoreOverride = Object.fromEntries(low26Prior.map((n) => [n, 0.9]));
+  assert.equal((await runTurn(low26Args('t1'), { prompt: 'opal prior' })).active_skills.length, 18);
+  scoreOverride = { 'state::pivot_away': 0.1, '*': 0.05 };
+  sentBodies = [];
+  const low26Turn2 = await runTurn(low26Args('t2'), { prompt: 'quartz fresh' });
+  const low26Queried = new Set(Object.keys(sentBodies.at(-1).body.questions).filter((k) => k.startsWith('fits::')).map((k) => k.slice(6)));
+  const low26Unqueried = low26Prior.filter((n) => !low26Queried.has(n));
+  assert.equal(low26Unqueried.length, 8);
+  assert.deepEqual([...low26Turn2.active_skills].sort(), [...low26Unqueried].sort(), 'subsequent non-pivot turn dropped unqueried mandatory skills');
+  assert.equal(low26Turn2.deactivated_skills.length, 10);
+
   console.log('SECURITY_F2_F3_F4_F5_ALL_OK');
 } finally {
   server.close();
@@ -484,15 +519,15 @@ import re, sys
 PIN_RE = re.compile(
     r"(?i)"
     r"(?:"
-    r"\b(?:jev|gpt|gemini|grok|kimi|llama|deepseek|qwen|mistral|sonnet|opus|haiku|devin|rovo|muse)[-/@ ]v?(?:k?[0-9]+(?:\.[0-9]+)*|[a-z0-9.-]*-[0-9])"
-    r"|\bclaude[-/@]v?(?:[0-9]+(?:\.[0-9]+)*|[a-z0-9.-]*-[0-9])"
+    r"\b(?:jev|gpt|gemini|grok|kimi|llama|deepseek|qwen|mistral|sonnet|opus|haiku|devin|rovo|muse)[-/@: ]v?(?:[a-z]?[0-9]+(?:\.[0-9]+)*|[a-z0-9.-]*-[0-9])"
+    r"|\bclaude[-/@:]v?(?:[0-9]+(?:\.[0-9]+)*|[a-z0-9.-]*-[0-9])"
     r"|\bo[134]-(?:mini|preview|pro)\b"
     r"|(?:openai|anthropic|google|typesafe|openrouter|xai|moonshot)/[a-z0-9._-]*[0-9]"
-    r"|\bnode(?:js)?[-@ ]?v?[0-9]{2}\b"
-    r"|\bnode[-@ ]?v?[0-9]+\.[0-9]+"
-    r"|\bpython3?(?:[-@ ]v?[0-9]+\.[0-9]+|\.[0-9]+)"
-    r"|\b(?:bun|omp|jq|bash|claude|codex|pi|git|gh|npm|pnpm|yarn|uv|ruff|shellcheck)[-@ ]v?[0-9]+\.[0-9]+"
-    r"|\b(?:bun|omp|jq|bash|claude|codex|pi|git|gh|npm|pnpm|yarn|uv|ruff|shellcheck)@v?[0-9]+\b"
+    r"|\bnode(?:js)?[-@: ]?v?[0-9]{2}\b"
+    r"|\bnode[-@: ]?v?[0-9]+\.[0-9]+"
+    r"|\bpython3?(?:[-@: ]v?[0-9]+\.[0-9]+|\.[0-9]+)"
+    r"|\b(?:bun|omp|jq|bash|claude|codex|pi|git|gh|npm|pnpm|yarn|uv|ruff|shellcheck)[-@: ]v?[0-9]+\.[0-9]+"
+    r"|\b(?:bun|omp|jq|bash|claude|codex|pi|git|gh|npm|pnpm|yarn|uv|ruff|shellcheck)[@:]v?[0-9]+\b"
     r")"
 )
 
@@ -547,9 +582,9 @@ check_pin_mutant() {  # <label> <content>
 
 check_pin_mutant "jev-model" "$(printf 'const model = "%s%s-%s.%s.%s";' j ev 1 14 0)"
 check_pin_mutant "llm-model" "$(printf 'const model = "%s%s-%s%s-%s"; const alt = "%s%s-%s.%s-codex";' clau de son net 4 g pt 5 2)"
-check_pin_mutant "grok-model" "$(printf 'const model = "%s%s-%s"; const alt = "%s%s-k%s";' gr ok 4 ki mi 2)"
+check_pin_mutant "grok-deepseek-model" "$(printf 'const a = "%s%s-%s"; const b = "%s%s-%s%s";' gr ok 4 deep seek r 1)"
 check_pin_mutant "node-tool" "$(printf '#!/usr/bin/env %s%s%s' no de 20)"
-check_pin_mutant "node-at-tool" "$(printf 'uses: %s%s@%s' no de 20)"
+check_pin_mutant "node-at-colon-tool" "$(printf 'uses: %s%s@%s; image: %s%s:%s' no de 20 no de 20)"
 check_pin_mutant "runtime-tool" "$(printf 'requires %s%s.%s and %s%s %s.%s.%s' python 3 12 o mp 18 1 11)"
 
 printf '# all fm-skill-turn security tests passed\n'

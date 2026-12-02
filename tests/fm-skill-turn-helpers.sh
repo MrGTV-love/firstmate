@@ -19,13 +19,28 @@ def detect_wire_leak(req, catalog_skills, delivered_bodies=None, delivered_names
     delivered_bodies = delivered_bodies or []
     selected_set = {n.lower() for n in (delivered_names or [])}
     def decoded_strings(value):
-        # Every string value as the model reads it, so a newline is a newline, not "\\n"
+        # Every string value AND structured key/value pairs as the model reads them
         if isinstance(value, str):
             return [value]
         if isinstance(value, list):
             return [t for item in value for t in decoded_strings(item)]
         if isinstance(value, dict):
-            return [t for item in value.values() for t in decoded_strings(item)]
+            out = []
+            for k, v in value.items():
+                if isinstance(v, str):
+                    out.append(f"{k}: {v}")
+                elif isinstance(v, dict):
+                    for sub_k in ("description", "summary", "desc", "help", "title"):
+                        if isinstance(v.get(sub_k), str):
+                            out.append(f"{k}: {v[sub_k]}")
+                    out.extend(decoded_strings(v))
+                else:
+                    out.extend(decoded_strings(v))
+            name_val = value.get("name") or value.get("skill") or value.get("id")
+            desc_val = value.get("description") or value.get("summary") or value.get("desc")
+            if isinstance(name_val, str) and isinstance(desc_val, str):
+                out.append(f"{name_val}: {desc_val}")
+            return out
         return []
 
     sys_text = "\n".join(decoded_strings(req.get("system", "")))
@@ -53,19 +68,21 @@ def detect_wire_leak(req, catalog_skills, delivered_bodies=None, delivered_names
             msg_texts.append(txt)
     msg_all = "\n".join(msg_texts)
 
-    unselected = [s for s in catalog_skills if s.get("name", "").lower() not in selected_set]
-    desc_snips = [(s["name"], s["description"][:24].lower()) for s in unselected if len(s.get("description", "")) >= 24]
-    unselected_names = [s["name"].lower() for s in unselected if len(s.get("name", "")) >= 2]
+    all_desc_snips = [(s["name"], s["description"][:24].lower()) for s in catalog_skills if len(s.get("description", "")) >= 24]
+    all_names = [s["name"].lower() for s in catalog_skills if len(s.get("name", "")) >= 2]
+    unselected_names = [nm for nm in all_names if nm not in selected_set]
 
-    def scan(text):
+    def scan(text, exclude_selected_pairs=False):
         low = text.lower()
         sentinels = [s for s in ["the following skills are available", "<skills>", "<available_skills>", "available skills:"] if s in low]
-        matched_descs = [name for name, snip in desc_snips if snip in low]
-        # R2-F2: catch >=2 unselected catalog skill names paired with short/reworded descriptions under ANY header,
-        # including colon without space (tdd:test first), parenthetical/bracketed pairs, dashes, tables, and JSON pairs.
+        matched_descs = [name for name, snip in all_desc_snips if snip in low]
+        # R2-F2: catch >=2 catalog skill names paired with short/reworded descriptions under ANY header,
+        # including colon without space, parenthetical/bracketed pairs, dashes, tables, JSON pairs, and tool schema keys.
+        # Selected names are excluded only for short_pairs in messages (never on system or tools, and never for full descriptions).
+        pair_names = unselected_names if exclude_selected_pairs else all_names
         short_pairs = []
         dash_chars = "\u2014\u2013"
-        for nm in unselected_names:
+        for nm in pair_names:
             esc = re.escape(nm)
             paired = (
                 re.search(
@@ -81,7 +98,9 @@ def detect_wire_leak(req, catalog_skills, delivered_bodies=None, delivered_names
         leaked = bool(sentinels) or len(matched_descs) >= 2 or len(short_pairs) >= 2
         return {"leaked": leaked, "sentinels": sentinels, "matched_descs": matched_descs[:5], "short_pairs": short_pairs[:5]}
 
-    s_sys, s_tools, s_msgs = scan(sys_text), scan(tools_text), scan(msg_all)
+    s_sys = scan(sys_text, exclude_selected_pairs=False)
+    s_tools = scan(tools_text, exclude_selected_pairs=False)
+    s_msgs = scan(msg_all, exclude_selected_pairs=True)
     return {"pass": not (has_skill_tool or s_sys["leaked"] or s_tools["leaked"] or s_msgs["leaked"]), "has_skill_tool": has_skill_tool, "sys": s_sys, "tools": s_tools, "msgs": s_msgs}
 
 if len(sys.argv) > 1 and sys.argv[1] == "check":
@@ -157,6 +176,10 @@ mut_n = {"system": [{"type": "text", "text": '{"tdd": "test first", "pr": "write
 assert detect_wire_leak(mut_n, cat)["pass"] is False, "mutant N (JSON map pairs) escaped"
 mut_o = {"system": [{"type": "text", "text": '[{"name": "tdd", "description": "test first"}, {"description": "write body", "name": "pr"}]'}], "tools": [], "messages": []}
 assert detect_wire_leak(mut_o, cat)["pass"] is False, "mutant O (JSON object pairs) escaped"
+mut_p = {"system": [], "tools": [{"name": "Run", "input_schema": {"type": "object", "properties": {"tdd": {"description": "test first"}, "pr": {"description": "write body"}}}}], "messages": []}
+assert detect_wire_leak(mut_p, cat)["pass"] is False, "mutant P (structured tool schema keys) escaped"
+mut_q = {"system": [{"type": "text", "text": "Catalog:\n- tdd: Test-driven development with red-green-refactor loops.\n- pr: Write a structured pull request body with test evidence."}], "tools": [], "messages": []}
+assert detect_wire_leak(mut_q, cat, [tdd_body], ["tdd"])["pass"] is False, "mutant Q (system listing with selected + unselected skill) escaped"
 clean_prose = {"system": [], "tools": [], "messages": [{"role": "user", "content": "Mention tdd and pr in passing."}]}
 assert detect_wire_leak(clean_prose, cat)["pass"] is True, "clean prose mention failed"
 

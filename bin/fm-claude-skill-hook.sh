@@ -8,12 +8,16 @@
 # Handles:
 #   - --exec-claude / --exec-omp: start an interactive session. With
 #     <config>/zero-context-skills present or FM_ZERO_CONTEXT_SKILLS=1, claude gets
-#     --disable-slash-commands, a --settings value that adds this script's
-#     UserPromptSubmit and SessionStart(compact) hooks to any --settings the caller
-#     passed, and --add-dir for the narrow skill-picker-overflow directory so Claude
-#     can read overflow manifests even when outside-directory reads are blocked. omp
-#     gets a private --config overlay (skills.manualSkills ["*"],
-#     skills.enableSkillCommands) plus -e extensions/omp-zero-ctx-skill-picker.ts.
+#     --disable-slash-commands, --add-dir for a fresh per-launch 0700 overflow
+#     directory (holding only this launch's overflow manifests, removed on exit, and
+#     placed before --settings so positional prompt arguments are never consumed as
+#     directories), and a --settings value that adds this script's UserPromptSubmit
+#     and SessionStart(compact) hooks to any --settings the caller passed. Paths
+#     embedded in hook commands (FM_HOME, FM_CONFIG_OVERRIDE, FM_SKILL_STATE_DIR,
+#     FM_SKILL_OVERFLOW_DIR) are canonicalized at launch so mid-session cd cannot
+#     move manifests outside the grant. omp gets a private --config overlay
+#     (skills.manualSkills ["*"], skills.enableSkillCommands) plus -e
+#     extensions/omp-zero-ctx-skill-picker.ts.
 #     Otherwise the tool is exec'd with the caller's arguments unchanged.
 #     CLAUDE_LAUNCH_BIN and OMP_BIN name the executables (default claude, omp).
 #     Arguments after the child's own "--" are passed on untouched.
@@ -46,6 +50,7 @@
 #   FM_STATE_OVERRIDE        This home's state dir, for operational-inbox and <task>.meta.
 #   FM_TASK_INBOX            This task's steering inbox, named by task-inbox doorbells.
 #   FM_SKILL_STATE_DIR       Directory holding the skill-picker-sessions state.
+#   FM_SKILL_OVERFLOW_DIR    Per-launch 0700 directory for Claude overflow manifests.
 #   FM_SKILL_PICKER_SESSION_ID   Task id; the session id only when hook JSON has no .session_id.
 #   FM_SKILL_PICKER_WORKER_KIND  Worker kind (ship|scout) when <task>.meta does not record one.
 #   FM_SKILL_WORKSPACE       Override workspace path (defaults to hook JSON .cwd or PWD).
@@ -77,6 +82,9 @@ exec_interactive() {  # <claude|omp> [--] [args...]
   fi
   if [ "$tool" = omp ]; then
     (umask 077 && mkdir -p "$state_dir") || exit 1
+    state_dir=$(cd "$state_dir" && pwd -P) || exit 1
+    [ ! -d "$fm_home" ] || fm_home=$(cd "$fm_home" && pwd -P) || exit 1
+    [ ! -d "$config_dir" ] || config_dir=$(cd "$config_dir" && pwd -P) || exit 1
     overlay="$state_dir/omp-zero-context-skills.yml"
     (umask 077 && printf '%s\n' '{"skills":{"manualSkills":["*"],"enableSkillCommands":true}}' >"$overlay") || exit 1
     exec env FM_HOME="$fm_home" FM_CONFIG_OVERRIDE="$config_dir" FM_SKILL_STATE_DIR="$state_dir" \
@@ -111,7 +119,18 @@ exec_interactive() {  # <claude|omp> [--] [args...]
       base=$(cat -- "$settings_file") || { echo "error: could not read the --settings file" >&2; exit 1; }
       ;;
   esac
-  hook_cmd=$(printf 'FM_HOME=%q FM_CONFIG_OVERRIDE=%q FM_SKILL_STATE_DIR=%q %q' "$fm_home" "$config_dir" "$state_dir" "$SCRIPT_DIR/fm-claude-skill-hook.sh")
+  # Resolve state, home, config, and a fresh per-launch overflow directory to canonical absolute
+  # paths so mid-session cd cannot redirect manifests outside the grant and sessions stay isolated.
+  (umask 077 && mkdir -p "$state_dir/skill-picker-overflow") || exit 1
+  state_dir=$(cd "$state_dir" && pwd -P) || exit 1
+  [ ! -d "$fm_home" ] || fm_home=$(cd "$fm_home" && pwd -P) || exit 1
+  [ ! -d "$config_dir" ] || config_dir=$(cd "$config_dir" && pwd -P) || exit 1
+  SESSION_OVERFLOW_DIR=$(umask 077 && mktemp -d "$state_dir/skill-picker-overflow/run.XXXXXX") || exit 1
+  SESSION_OVERFLOW_DIR=$(cd "$SESSION_OVERFLOW_DIR" && pwd -P) || exit 1
+  MERGED_SETTINGS=''
+  trap 'rm -rf -- "$SESSION_OVERFLOW_DIR" ${MERGED_SETTINGS:+"$MERGED_SETTINGS"}' EXIT
+  hook_cmd=$(printf 'FM_HOME=%q FM_CONFIG_OVERRIDE=%q FM_SKILL_STATE_DIR=%q FM_SKILL_OVERFLOW_DIR=%q %q' \
+    "$fm_home" "$config_dir" "$state_dir" "$SESSION_OVERFLOW_DIR" "$SCRIPT_DIR/fm-claude-skill-hook.sh")
   hooks=$(jq -cn --arg cmd "$hook_cmd" '{
     UserPromptSubmit: [{hooks: [{type: "command", command: ($cmd + " --event submit")}]}],
     SessionStart: [{matcher: "compact", hooks: [{type: "command", command: ($cmd + " --event compact")}]}]
@@ -120,19 +139,17 @@ exec_interactive() {  # <claude|omp> [--] [args...]
     .hooks.UserPromptSubmit = ((.hooks.UserPromptSubmit // []) + $add.UserPromptSubmit) |
     .hooks.SessionStart = ((.hooks.SessionStart // []) + $add.SessionStart)
   ' <<<"$base") || { echo "error: --settings is not a JSON object" >&2; exit 1; }
-  local overflow_dir
-  (umask 077 && mkdir -p "$state_dir/skill-picker-overflow") || exit 1
-  overflow_dir=$(cd "$state_dir/skill-picker-overflow" && pwd -P) || exit 1
+  local rc=0
   if [ -z "$settings_file" ]; then
-    exec "${CLAUDE_LAUNCH_BIN:-claude}" --disable-slash-commands --settings "$settings" --add-dir "$overflow_dir" ${args[@]+"${args[@]}"}
+    "${CLAUDE_LAUNCH_BIN:-claude}" --disable-slash-commands --add-dir "$SESSION_OVERFLOW_DIR" --settings "$settings" ${args[@]+"${args[@]}"} || rc=$?
+    exit "$rc"
   fi
   # A settings file can hold credentials, so its merged copy stays a private file and only
   # the path goes on claude's argument list.
-  MERGED_SETTINGS=$(umask 077 && mkdir -p "$state_dir" && mktemp "$state_dir/claude-settings.XXXXXX") || exit 1
-  trap 'rm -f -- "$MERGED_SETTINGS"' EXIT
+  MERGED_SETTINGS=$(umask 077 && mktemp "$state_dir/claude-settings.XXXXXX") || exit 1
   printf '%s\n' "$settings" >"$MERGED_SETTINGS" || exit 1
-  "${CLAUDE_LAUNCH_BIN:-claude}" --disable-slash-commands --settings "$MERGED_SETTINGS" --add-dir "$overflow_dir" ${args[@]+"${args[@]}"}
-  exit $?
+  "${CLAUDE_LAUNCH_BIN:-claude}" --disable-slash-commands --add-dir "$SESSION_OVERFLOW_DIR" --settings "$MERGED_SETTINGS" ${args[@]+"${args[@]}"} || rc=$?
+  exit "$rc"
 }
 
 EVENT_MODE="auto"
@@ -262,14 +279,15 @@ while IFS= read -r prompt_line; do
     doorbell_identity=$(sha256_of "$prompt")
     if fm_operational_doorbell_kind "$prompt_line" "$(fm_operational_home_state)" record_kind &&
       record_body=$(fm_operational_main open "$record_path" && printf x); then
-      request_identity=$(sha256_of "${record_body%x}")
+      local_body=${record_body%x}
+      request_identity=$(sha256_of "$(printf '%s:%s|%s:%s|%s:%s' "${#prompt}" "$prompt" "${#record_kind}" "$record_kind" "${#local_body}" "$local_body")")
       if [ "$record_kind" = launch-brief ]; then
-        prompt=$(brief_task_text "${record_body%x}") || {
+        prompt=$(brief_task_text "$local_body") || {
           prompt=''
           force_degraded=brief_extract_failed
         }
       else
-        prompt=${record_body%x}
+        prompt=$local_body
       fi
     else
       request_identity=$doorbell_identity
@@ -312,6 +330,9 @@ if [ -n "$doorbell_identity" ]; then
 fi
 if [ "$request_unopened" -eq 1 ]; then
   turn_args+=(--request-identity-unopened)
+fi
+if [ -n "${FM_SKILL_OVERFLOW_DIR:-}" ]; then
+  turn_args+=(--overflow-dir "$FM_SKILL_OVERFLOW_DIR")
 fi
 if [ -n "${FM_SKILL_CACHE_PATH:-}" ]; then
   turn_args+=(--cache "$FM_SKILL_CACHE_PATH")

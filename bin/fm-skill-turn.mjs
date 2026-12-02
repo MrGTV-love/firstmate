@@ -3,8 +3,8 @@
 // Usage:
 //   node bin/fm-skill-turn.mjs select --session-id <id> --turn-id <id> --workspace <dir>
 //        --harness <claude|omp> [--fm-home <dir>] [--fm-root <dir>] [--home <dir>]
-//        [--config-dir <dir>] [--state-dir <dir>] [--cache <path>] [--no-cache]
-//        [--root <label>=<dir>]... [--only-roots] [--profile <recall|precision>]
+//        [--config-dir <dir>] [--state-dir <dir>] [--overflow-dir <dir>] [--cache <path>]
+//        [--no-cache] [--root <label>=<dir>]... [--only-roots] [--profile <recall|precision>]
 //        [--force-privacy-degraded <reason>] [--request-identity-sha256 <64-hex>]
 //        [--doorbell-identity-sha256 <64-hex>] [--request-identity-unopened] < turn.json
 //   node bin/fm-skill-turn.mjs compact --session-id <id> [--state-dir <dir>]
@@ -264,9 +264,9 @@ export async function acquireSessionLock(lockDir) {
  * of the state directory, and each session id maps to its own file stem: lowercase hex, so two
  * ids never share a file on a case-insensitive filesystem.
  */
-function resolveSessionPaths(stateDir, sessionId) {
+function resolveSessionPaths(stateDir, sessionId, overflowDirOverride = null) {
   const sessionsDir = path.join(stateDir, 'skill-picker-sessions');
-  const overflowDir = path.join(stateDir, 'skill-picker-overflow');
+  const overflowDir = overflowDirOverride || path.join(stateDir, 'skill-picker-overflow');
   const stem = `s_${sha256(String(sessionId))}`;
   return {
     sessionsDir,
@@ -290,7 +290,6 @@ function readSessionState(sessionFile) {
       prior_turns: [],
       turns_by_id: ownKeyMap(),
       compaction_epoch: 0,
-      last_turn_degraded: false,
     };
   }
   const parsed = JSON.parse(fs.readFileSync(sessionFile, 'utf8'));
@@ -301,7 +300,6 @@ function readSessionState(sessionFile) {
     prior_turns: Array.isArray(parsed.prior_turns) ? parsed.prior_turns : [],
     turns_by_id: ownKeyMap(parsed.turns_by_id),
     compaction_epoch: Number.isInteger(parsed.compaction_epoch) ? parsed.compaction_epoch : 0,
-    last_turn_degraded: parsed.last_turn_degraded === true,
   };
 }
 
@@ -644,7 +642,7 @@ export async function selectTurn(req, opts = {}) {
   const stateDir = opts.stateDir || path.join(os.homedir(), '.cache', 'fm-skills', 'sessions');
   const fmHome = opts.fmHome || process.env.FM_HOME || DEFAULT_FM_ROOT;
   const configDir = opts.configDir || process.env.FM_CONFIG_OVERRIDE || path.join(fmHome, 'config');
-  const { sessionsDir, overflowDir, stem, sessionFile, lockDir } = resolveSessionPaths(stateDir, req.session_id);
+  const { sessionsDir, overflowDir, stem, sessionFile, lockDir } = resolveSessionPaths(stateDir, req.session_id, opts.overflowDir || null);
 
   const release = await acquireSessionLock(lockDir);
   let scratchDir = null;
@@ -660,7 +658,9 @@ export async function selectTurn(req, opts = {}) {
     const matchesPrior =
       priorRecord &&
       (priorRecord.request_sha256 === reqHash ||
-        (priorRecord.record_unopened === true && Boolean(priorRecord.doorbell_sha256) && priorRecord.doorbell_sha256 === doorbellHash));
+        (Boolean(priorRecord.doorbell_sha256) &&
+          priorRecord.doorbell_sha256 === doorbellHash &&
+          (priorRecord.record_unopened === true || req.request_identity_unopened === true)));
     if (priorRecord && !matchesPrior) {
       return {
         status: 'conflict',
@@ -841,7 +841,6 @@ export async function selectTurn(req, opts = {}) {
       const result = deliver(targets, fields);
 
       session.active_skills = result.active_skills;
-      session.last_turn_degraded = fields.provider === 'local_degraded';
       session.prior_turns = [
         ...session.prior_turns.slice(-1),
         { user: sanitized.prompt, assistant_summary: '', active_skills: result.active_skills },
@@ -1081,8 +1080,9 @@ export async function selectTurn(req, opts = {}) {
       }
     }
 
-    const keptPriorCount = [...mandatoryPicked, ...optionalPicked].filter((x) => priorActive.includes(x.name)).length;
-    if (pivotScore <= 0.35 && (keptPriorCount > 0 || priorActive.length > MAX_SHORTLIST || session.last_turn_degraded)) {
+    // Never drop an unqueried active mandatory (is_agent_only) skill on any non-pivot turn;
+    // it stays active until Jev evaluates it directly or confirms a pivot (pivot_away >= 0.65).
+    if (pivotScore < 0.65) {
       for (const name of overflowPriorActive) {
         const skill = byName.get(name);
         if (skill && skill.is_agent_only && !mandatoryPicked.some((x) => x.name === name)) {
@@ -1118,8 +1118,8 @@ function printHelp() {
     'Usage:\n' +
     '  node bin/fm-skill-turn.mjs select --session-id <id> --turn-id <id> --workspace <dir>\n' +
     '       --harness <claude|omp> [--fm-home <dir>] [--fm-root <dir>] [--home <dir>]\n' +
-    '       [--config-dir <dir>] [--state-dir <dir>] [--cache <path>] [--no-cache]\n' +
-    '       [--root <label>=<dir>]... [--only-roots] [--profile <recall|precision>]\n' +
+    '       [--config-dir <dir>] [--state-dir <dir>] [--overflow-dir <dir>] [--cache <path>]\n' +
+    '       [--no-cache] [--root <label>=<dir>]... [--only-roots] [--profile <recall|precision>]\n' +
     '       [--force-privacy-degraded <reason>] [--request-identity-sha256 <64-hex>]\n' +
     '       [--doorbell-identity-sha256 <64-hex>] [--request-identity-unopened] < turn.json\n' +
     '  node bin/fm-skill-turn.mjs compact --session-id <id> [--state-dir <dir>]\n'
@@ -1144,6 +1144,7 @@ function parseCliArgs(argv) {
     homeDir: os.homedir(),
     configDir: null,
     stateDir: null,
+    overflowDir: null,
     cachePath: null,
     profile: null,
     forcePrivacyDegraded: null,
@@ -1165,6 +1166,7 @@ function parseCliArgs(argv) {
     else if (a === '--home') opts.homeDir = argv[++i];
     else if (a === '--config-dir') opts.configDir = argv[++i];
     else if (a === '--state-dir') opts.stateDir = argv[++i];
+    else if (a === '--overflow-dir') opts.overflowDir = argv[++i];
     else if (a === '--cache') opts.cachePath = argv[++i];
     else if (a === '--no-cache') opts.useCache = false;
     else if (a === '--profile') opts.profile = argv[++i];
@@ -1238,6 +1240,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
           homeDir: opts.homeDir,
           configDir: opts.configDir,
           stateDir,
+          overflowDir: opts.overflowDir,
           cachePath: opts.cachePath,
           useCache: opts.useCache,
           extraRoots: opts.extraRoots,
