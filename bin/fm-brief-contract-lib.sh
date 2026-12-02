@@ -129,6 +129,8 @@ fm_brief_recorded_base_branches() {  # <brief-path>
 # ship contract renders.
 fm_brief_compact_kind() {  # <brief-path> [expected-kind]
   local brief=$1 want=${2:-} meta contracts scouts kind herdr branch shape
+  local contract_line forge_tok='' shape_count=0 tok
+  local -a contract_tokens=()
   meta=$(_fm_brief_contract_part "$brief" setup-unfenced) || return 1
   contracts=$(printf '%s\n' "$meta" | grep -c '^Delivery contract: ' || true)
   scouts=$(printf '%s\n' "$meta" | grep -cxF -- "$FM_BRIEF_SCOUT_LINE" || true)
@@ -159,20 +161,36 @@ fm_brief_compact_kind() {  # <brief-path> [expected-kind]
       echo "error: $brief is a compact ship brief whose # Setup must carry exactly one 'Ship branch: <valid git branch>' line; re-scaffold it with bin/fm-brief.sh" >&2
       return 1
     fi
-    shape=$(fm_brief_contract_token "$meta" shape)
-    case "$shape" in
-      ''|squash) ;;
-      *)
-        echo "error: $brief is a compact ship brief whose Delivery contract carries shape=$shape; only shape=squash is supported; re-scaffold it with bin/fm-brief.sh" >&2
-        return 1 ;;
-    esac
+    contract_line=$(printf '%s\n' "$meta" | sed -n '/^Delivery contract: /p' | head -n 1)
+    IFS=$' \t' read -r -a contract_tokens <<< "${contract_line#Delivery contract: }"
+    for tok in ${contract_tokens[@]+"${contract_tokens[@]}"}; do
+      case "$tok" in
+        forge=*) forge_tok=${tok#forge=} ;;
+        shape=*)
+          shape_count=$((shape_count + 1))
+          shape=${tok#shape=}
+          if [ "$shape_count" -gt 1 ]; then
+            echo "error: $brief is a compact ship brief whose Delivery contract carries multiple shape= tokens; only a single shape=squash is supported; re-scaffold it with bin/fm-brief.sh" >&2
+            return 1
+          fi
+          if [ "$shape" != squash ]; then
+            echo "error: $brief is a compact ship brief whose Delivery contract carries shape=$shape; only shape=squash is supported; re-scaffold it with bin/fm-brief.sh" >&2
+            return 1
+          fi
+          ;;
+      esac
+    done
+    if [ "$shape_count" -gt 0 ] && [ "$forge_tok" != gerrit ]; then
+      echo "error: $brief is a compact ship brief whose Delivery contract carries shape= without forge=gerrit; shape applies only to forge=gerrit; re-scaffold it with bin/fm-brief.sh" >&2
+      return 1
+    fi
   fi
   printf '%s\n' "$kind"
 }
 
 fm_brief_render_worker_contract() {  # <brief-path> [id] [state] [data] [config] [fm-root] [expected-kind]
   local brief=$1 id=${2:-} state=${3:-} data=${4:-} config=${5:-} fm_root=${6:-}
-  local script_dir paused_verb status_file status_append inbox_dir
+  local script_dir paused_verb status_file status_append inbox_dir brief_dir
   local inbox_section wait_section wait_block ask_user_block
   local shared_infra_rule shared_proc_budget_rule private_service_rule docker_marker_rule
   local dispatch_line task_section setup_section setup_meta base_branch herdr_mode herdr_section herdr_helper
@@ -185,10 +203,10 @@ fm_brief_render_worker_contract() {  # <brief-path> [id] [state] [data] [config]
   fi
   kind=$(fm_brief_compact_kind "$brief" "${7:-}") || return 1
 
-  case "$brief" in /*) ;; *) brief="$PWD/$brief" ;; esac
+  brief_dir=$(CDPATH='' cd -- "$(dirname "$brief")" 2>/dev/null && pwd -P) || return 1
+  brief="$brief_dir/$(basename "$brief")"
   if [ -z "$id" ]; then
-    id=$(cd "$(dirname "$brief")" && pwd -P) || return 1
-    id=${id##*/}
+    id=${brief_dir##*/}
   fi
   [ -n "$fm_root" ] || fm_root="${FM_ROOT_OVERRIDE:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
   script_dir="${FM_BRIEF_SCRIPT_DIR:-$fm_root/bin}"

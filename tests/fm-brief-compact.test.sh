@@ -217,6 +217,10 @@ a missing Herdr lifecycle|/^Herdr lifecycle: /d|Herdr lifecycle: enabled
 an unknown Herdr lifecycle|s/^Herdr lifecycle: .*/Herdr lifecycle: maybe/|Herdr lifecycle: enabled
 a gerrit stack shape|s/^Delivery contract: .*/& forge=gerrit shape=stack/|only shape=squash is supported
 an unknown gerrit shape|s/^Delivery contract: .*/& forge=gerrit shape=chain/|only shape=squash is supported
+duplicate conflicting gerrit shape tokens|s/^Delivery contract: .*/& forge=gerrit shape=stack shape=squash/|only shape=squash is supported
+duplicate identical gerrit shape tokens|s/^Delivery contract: .*/& forge=gerrit shape=squash shape=squash/|multiple shape= tokens
+an empty gerrit shape token|s/^Delivery contract: .*/& forge=gerrit shape=/|only shape=squash is supported
+a shape token without forge=gerrit|s/^Delivery contract: .*/& shape=squash/|without forge=gerrit
 ROWS
   for edit in 's/^Delivery contract: .*/& forge=gerrit shape=squash/' 's/^Delivery contract: .*/& forge=gerrit/'; do
     sed "$edit" "$ship" > "$bad"
@@ -294,6 +298,51 @@ test_scaffold_refuses_upstream_consent_on_local_only() {
   pass "fm-brief.sh refuses --upstream-consent on a local-only brief"
 }
 
+test_spawn_relaunch_refuses_a_compact_brief_whose_base_branch_drifted() {
+  (
+    # shellcheck source=tests/fm-control-relaunch-helpers.sh
+    . "$ROOT/tests/fm-control-relaunch-helpers.sh"
+    local dir out rc brief
+    dir=$(new_case basedrift rl43)
+    add_ship_task "$dir" rl43 claude
+    brief="$dir/home/data/rl43/brief.md"
+    rm -f "$brief"
+    FM_HOME="$dir/home" "$BRIEF" rl43 proj --mode no-mistakes --base-branch release/1 >/dev/null \
+      || fail "could not scaffold the compact brief"
+    sed -e 's/{TASK}/Exercise relaunch behavior./' -e 's/{FIRSTMATE_SPEC}/Keep the recorded base./' "$brief" > "$brief.new" \
+      && mv "$brief.new" "$brief"
+    printf 'base_branch=release/1\n' >> "$dir/home/state/rl43.meta"
+    printf 'zsh' > "$dir/fake/command"
+    out=$(run_spawn "$dir" rl43 --relaunch) || fail "a relaunch on the recorded base must succeed: $out"
+    assert_contains "$out" "spawned rl43" "the matching relaunch should complete"
+    printf 'zsh' > "$dir/fake/command"
+    awk '{ print } /^Base branch: / { print }' "$brief" > "$brief.new" && mv "$brief.new" "$brief"
+    out=$(run_spawn "$dir" rl43 --relaunch) || fail "a repeated identical Base branch line must still relaunch: $out"
+
+    printf 'zsh' > "$dir/fake/command"
+    sed 's|^Base branch: .*|Base branch: release/2|' "$brief" > "$brief.new" && mv "$brief.new" "$brief"
+    out=$(run_spawn "$dir" rl43 --relaunch); rc=$?
+    expect_code 1 "$rc" "a changed Base branch must refuse the relaunch: $out"
+    assert_contains "$out" "admitted on (release/1)" "the refusal should name the recorded base"
+    assert_no_grep "release/2" "$dir/home/data/rl43/launch-brief.md" "a refused relaunch must not render the drifted base"
+
+    sed '/^Base branch: /d' "$brief" > "$brief.new" && mv "$brief.new" "$brief"
+    out=$(run_spawn "$dir" rl43 --relaunch); rc=$?
+    expect_code 1 "$rc" "a removed Base branch must refuse the relaunch: $out"
+    assert_contains "$out" "admitted on (release/1)" "the refusal should name the recorded base"
+
+    grep -v '^base_branch=' "$dir/home/state/rl43.meta" > "$dir/home/state/rl43.meta.new" \
+      && mv "$dir/home/state/rl43.meta.new" "$dir/home/state/rl43.meta"
+    out=$(run_spawn "$dir" rl43 --relaunch) || fail "a relaunch with no recorded and no brief base must succeed: $out"
+    printf 'zsh' > "$dir/fake/command"
+    awk '{ print } /^Ship branch: / { print "Base branch: release/2" }' "$brief" > "$brief.new" && mv "$brief.new" "$brief"
+    out=$(run_spawn "$dir" rl43 --relaunch); rc=$?
+    expect_code 1 "$rc" "a Base branch added after admission must refuse the relaunch: $out"
+    assert_contains "$out" "admitted on (none" "the refusal should say no base was recorded"
+  ) || exit 1
+  pass "fm-spawn --relaunch: a compact brief must still record the base branch the task was admitted on"
+}
+
 test_compact_ship_and_scout_scaffolds_stay_under_4kb_and_render_full_contract
 test_compact_detection_ignores_authored_markdown_and_line_endings
 test_render_reads_only_unfenced_setup_and_keeps_authored_text
@@ -302,3 +351,4 @@ test_spawn_enforces_4kb_default_and_8kb_high_stakes_brief_cap
 test_render_refuses_a_compact_brief_with_invalid_setup_metadata
 test_spawn_admits_a_compact_brief_only_on_its_own_setup_metadata
 test_scaffold_refuses_upstream_consent_on_local_only
+test_spawn_relaunch_refuses_a_compact_brief_whose_base_branch_drifted
