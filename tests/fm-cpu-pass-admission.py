@@ -2618,7 +2618,8 @@ while not (folder / ('release-' + intent)).exists(): time.sleep(0.05)
         for bad_name, bad_val in (('malformed-text', 'bogus\n'), ('leading-zero', '04\n'),
                                   ('negative', '-2\n'), ('two-lines', '2\n3\n'), ('comment-only', '# comment only\n'),
                                   ('comment', '# reserve one S\nslack\n'), ('empty', ''), ('dangling-file', None),
-                                  ('dangling-dir', None)):
+                                  ('dangling-dir', None), ('fifo', None), ('fifo-link', None),
+                                  ('directory', None), ('oversize', 'slack' + ' ' * 4096 + '\n')):
             folder, db, env = case('class-reserve-bad-' + bad_name, measured=True, available=40 * GIB)
             cfg = folder / 'fmhome' / 'config' / 'pipeline-class-reserve'
             if bad_name == 'dangling-dir':
@@ -2627,6 +2628,13 @@ while not (folder / ('release-' + intent)).exists(): time.sleep(0.05)
                 cfg.parent.mkdir(parents=True, exist_ok=True)
             if bad_name == 'dangling-file':
                 cfg.symlink_to(folder / 'missing-reserve')
+            elif bad_name == 'fifo':
+                os.mkfifo(cfg)
+            elif bad_name == 'fifo-link':
+                os.mkfifo(folder / 'reserve-fifo')
+                cfg.symlink_to(folder / 'reserve-fifo')
+            elif bad_name == 'directory':
+                cfg.mkdir()
             elif bad_val is not None:
                 cfg.write_text(bad_val)
             bad = launch(cli + ['pipeline-start', '--priority', 'machinery', '--', 'touch', str(folder / 'bad.m')],

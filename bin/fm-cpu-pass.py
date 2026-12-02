@@ -1265,6 +1265,7 @@ def root_home() -> Path:
 
 
 CLASS_RESERVE_CONFIG = "config/pipeline-class-reserve"
+CLASS_RESERVE_MAX_BYTES = 64
 GIB_BYTES = 1024 * 1024 * 1024
 
 
@@ -1274,8 +1275,9 @@ def read_class_reserve() -> Tuple[str, int]:
     Absent file or '0' disables the reserve ('none', 0). 'slack' reserves 1 x S in measured mode
     (and 1 slot in count fallback when limit >= 2); a positive 1..6 digit integer without leading
     zero reserves that many GiB (and 1 slot in fallback). A root home that cannot be resolved, or a
-    present file (a dangling link included) that is unreadable or malformed, notes unknown so the
-    decision fails closed and waits naming the file.
+    present file (a dangling link included) that is unreadable, malformed, not a regular file (a
+    link to a regular file is followed) or longer than CLASS_RESERVE_MAX_BYTES, notes unknown so the
+    decision fails closed and waits naming the file. The read never blocks.
     """
     try:
         path = root_home() / CLASS_RESERVE_CONFIG
@@ -1283,7 +1285,16 @@ def read_class_reserve() -> Tuple[str, int]:
         note_unknown("class reserve config <root home>/%s unreadable: root home unresolved: %s" % (CLASS_RESERVE_CONFIG, exc))
         return "invalid", 0
     try:
-        raw = path.read_text(encoding="utf-8")
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise OSError(errno.EINVAL, "not a regular file")
+            data = os.read(fd, CLASS_RESERVE_MAX_BYTES + 1)
+        finally:
+            os.close(fd)
+        if len(data) > CLASS_RESERVE_MAX_BYTES:
+            raise OSError(errno.EFBIG, "longer than %d bytes" % CLASS_RESERVE_MAX_BYTES)
+        raw = data.decode("utf-8")
     except FileNotFoundError as exc:
         if not os.path.lexists(path) and (os.path.isdir(path.parent) or not os.path.lexists(path.parent)):
             return "none", 0
