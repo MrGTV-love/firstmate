@@ -131,18 +131,23 @@ if [ "$(uname -s)" != Darwin ] || ! system_ps_first; then
   exit "$FAILED"
 fi
 
+# A run that owns its command can take one last sample between the command's end (or its stop at the
+# limit) and its reaping. The command is then a zombie member, and a zombie sends the sample to ps by
+# the reader's rule (about 1 run in 14 on a host at load 100). So a live tree's count is "at most
+# one", and the controls must show two or more: with the reader off every sample starts ps.
+# progress-check samples a tree that outlives each start, so its count is exactly zero.
 keep_going '' 3 /bin/sleep 30
 check 'an idle tree stops at its limit' [ "$RC" = 124 ]
-check 'the idle tree was sampled without a ps start' [ "$PS_CALLS" = 0 ]
+check 'the idle tree was sampled without a ps start while it lived' [ "$PS_CALLS" -le 1 ]
 
 keep_going '' 3 python3 -c "$BUSY"
 check 'a tree that burns CPU is not stopped' [ "$RC" = 0 ]
-check 'the busy tree was sampled without a ps start' [ "$PS_CALLS" = 0 ]
+check 'the busy tree was sampled without a ps start while it lived' [ "$PS_CALLS" -le 1 ]
 
 # Sensitivity control: without the reader the same run must ask ps, so the zero above is the reader's doing.
 keep_going off 3 /bin/sleep 30
 check 'control: with the reader off the idle tree still stops' [ "$RC" = 124 ]
-check 'control: with the reader off the samples start ps' [ "$PS_CALLS" -ge 1 ]
+check 'control: with the reader off every sample starts ps' [ "$PS_CALLS" -ge 2 ]
 
 keep_going off 3 python3 -c "$BUSY"
 check 'control: with the reader off a busy tree is not stopped' [ "$RC" = 0 ]
@@ -176,10 +181,10 @@ check 'the tree with a zombie member still stops at its limit' [ "$RC" = 124 ]
 # Scope: each fallback cause is proven at keep-going above; this entry point reaches the same tree_cpu choice, so it is proven with the reader and with ps (reader off, an unreadable member).
 max_silent '' 3 /bin/sleep 30
 check 'a silent tree under run --max-silent-seconds stops at its limit' [ "$RC" = 124 ]
-check 'the sampler thread sampled it without a ps start' [ "$PS_CALLS" = 0 ]
+check 'the sampler thread sampled it without a ps start while it lived' [ "$PS_CALLS" -le 1 ]
 max_silent off 3 /bin/sleep 30
 check 'control: with the reader off the silent tree still stops at its limit' [ "$RC" = 124 ]
-check 'control: with the reader off the sampler thread starts ps' [ "$PS_CALLS" -ge 1 ]
+check 'control: with the reader off the sampler thread starts ps for every sample' [ "$PS_CALLS" -ge 2 ]
 
 # --max-silent-seconds bounds silence of the command's output, so a tree that burns CPU without
 # output stops at the same limit under either source; that limit has no busy twin to keep.
@@ -237,7 +242,7 @@ check 'a busy tree is not stopped under that ps' [ "$RC" = 0 ]
 mkdir -p "$TMP_ROOT/link"
 ln -s /bin/ps "$TMP_ROOT/link/ps"
 PATH="$TMP_ROOT/link:$PATH" keep_going '' 3 /bin/sleep 30
-check 'a link to the system ps keeps the sample in-process' [ "$PS_CALLS" = 0 ]
+check 'a link to the system ps keeps the sample in-process' [ "$PS_CALLS" -le 1 ]
 check 'the idle tree still stops under that link' [ "$RC" = 124 ]
 
 # The in-process rows name the same processes, parents and start identities as ps.
