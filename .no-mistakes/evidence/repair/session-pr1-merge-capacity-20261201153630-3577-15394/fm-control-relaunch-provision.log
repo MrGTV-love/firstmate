@@ -1,0 +1,14 @@
+FM_TEST_BEGIN 2026-12-02T07:00:14Z tests/fm-control-relaunch-provision.test.sh family=backend-dispatch expected_gate_skip=none
+ok - fm-control relaunch: an old copy is provisioned by the primary clone's provisioner once, then adopted
+ok - fm-control relaunch: a primary provisioner that differs from the default tip is refused by name
+ok - fm-control relaunch: foreseeable provisioning refusals are named before the agent is stopped
+ok - fm-control relaunch: a committed own out-of-scope change is refused before the stop with every path and the drift report
+ok - fm-control relaunch: the manifest_exists refusal names the collision file and a cleared collision changes the refusal memory
+ok - fm-control relaunch: a copy another task records is refused before the stop on the provisioning route; the own copy is provisioned
+ok - fm-control relaunch: a record holding no place is admitted under the project lock before its agent is stopped
+FM_TEST_END 2026-12-02T07:02:48Z tests/fm-control-relaunch-provision.test.sh exit=0 duration_ms=153636 gate_skip=false
+ledger: "/Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8TGV9E3AAN1JXFC2R8XGFG0/data/command-durations.jsonl is checkout-local and not durable: FM_DURATION_HOME is unset"
+FM_TEST_SUMMARY total=1 failed=0 skipped_gate=0 duration_ms=157536
+FM_TEST_SUMMARY_FAMILY family=backend-dispatch count=1 duration_ms=153636 failed=0
+FM_TEST_SLOWEST rank=1 script=tests/fm-control-relaunch-provision.test.sh duration_ms=153636
+ledger: "/Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8TGV9E3AAN1JXFC2R8XGFG0/data/command-durations.jsonl is checkout-local and not durable: FM_DURATION_HOME is unset"

@@ -1,0 +1,111 @@
+
+### A1 owner file names a REMOTE secondmate; Main tries to land
+$ bin/fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/9   (home: wt)
+exit=1
+stderr:
+error: refusing a firstmate landing outside its Main home, <tmp>/drv-owner/wt; <tmp>/drv-owner/wt/config/firstmate-merge-owner names remote secondmate 'fm-far', which cannot hold <tmp>/drv-owner/wt/state/.firstmate-landing.lock
+one-task --upstream-consent authorizes a contribution (push and PR), not a landing; the repository's maintainer lands it
+forge merge calls so far: 0
+0
+
+### A2 owner file names a REMOTE secondmate; local secondmate tries to land
+$ bin/fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/9   (home: fm-machinery)
+exit=1
+stderr:
+error: refusing a firstmate landing outside its Main home, <tmp>/drv-owner/wt; <tmp>/drv-owner/wt/config/firstmate-merge-owner names remote secondmate 'fm-far', which cannot hold <tmp>/drv-owner/wt/state/.firstmate-landing.lock
+one-task --upstream-consent authorizes a contribution (push and PR), not a landing; the repository's maintainer lands it
+forge merge calls so far: 0
+0
+
+### A3 owner file names TWO owners; fm-machinery tries to land
+$ bin/fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/9   (home: fm-machinery)
+exit=1
+stderr:
+error: refusing a firstmate landing outside its Main home, <tmp>/drv-owner/wt; <tmp>/drv-owner/wt/config/firstmate-merge-owner names more than one merge owner
+one-task --upstream-consent authorizes a contribution (push and PR), not a landing; the repository's maintainer lands it
+forge merge calls so far: 0
+0
+
+### A4 owner file names an UNREGISTERED id; Main tries to land
+$ bin/fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/9   (home: wt)
+exit=1
+stderr:
+error: refusing a firstmate landing outside its Main home, <tmp>/drv-owner/wt; <tmp>/drv-owner/wt/config/firstmate-merge-owner names 'fm-ghost', which is not a unique valid entry in <tmp>/drv-owner/wt/data/secondmates.md
+one-task --upstream-consent authorizes a contribution (push and PR), not a landing; the repository's maintainer lands it
+forge merge calls so far: 0
+0
+
+### B1 fm-machinery designated; MAIN tries to land
+$ bin/fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/9   (home: wt)
+exit=1
+stderr:
+error: refusing a firstmate landing outside its Main home, <tmp>/drv-owner/wt; designated merge owner is fm-machinery (<tmp>/drv-owner/fm-machinery); route https://github.com/example/repo/pull/9 to fm-machinery or update <tmp>/drv-owner/wt/config/firstmate-merge-owner
+one-task --upstream-consent authorizes a contribution (push and PR), not a landing; the repository's maintainer lands it
+forge merge calls so far: 0
+0
+
+### B2 fm-machinery designated; sibling fm-other tries to land
+$ bin/fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/9   (home: fm-other)
+exit=1
+stderr:
+error: refusing a firstmate landing outside its Main home, <tmp>/drv-owner/wt; designated merge owner is fm-machinery (<tmp>/drv-owner/fm-machinery); route https://github.com/example/repo/pull/9 to fm-machinery or update <tmp>/drv-owner/wt/config/firstmate-merge-owner
+one-task --upstream-consent authorizes a contribution (push and PR), not a landing; the repository's maintainer lands it
+forge merge calls so far: 0
+0
+
+### B3 fm-machinery designated; fm-machinery lands
+$ bin/fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/9   (home: fm-machinery)
+exit=0
+stderr:
+/Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8TGV9E3AAN1JXFC2R8XGFG0/bin/fm-pr-check.sh: line 182: <tmp>/drv-owner/fm-machinery/bin/fm-guard.sh: No such file or directory
+note: tested-tree records unavailable (a GitHub Actions read failed); the ancestry rule applies
+verified: https://github.com/example/repo/pull/9 is open and mergeable, with every unwaived required check reported and every unwaived check green at head 2fdcbf8ff8fe80788eff04571b50c59e13f3db14, which contains the current main tip 1fdcdbae8a02a9d0b359418276df3e551a4419b5
+review: PASS
+forge merge calls so far: 1
+Main state/.firstmate-landing.lock while the forge merge ran: held
+Main state/.firstmate-landing.lock after: absent
+secondmate task record: pr=https://github.com/example/repo/pull/9
+
+### B4 receipt .fm-inherit-firstmate-role.generation removed; fm-machinery tries again
+$ bin/fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/9   (home: fm-machinery)
+exit=1
+stderr:
+error: refusing a firstmate landing outside its Main home, <tmp>/drv-owner/wt; designated merge owner 'fm-machinery' (<tmp>/drv-owner/fm-machinery) lacks a receipt-verified inherited maintainer grant for github.com/example/repo (run bin/fm-config-push.sh from <tmp>/drv-owner/wt)
+one-task --upstream-consent authorizes a contribution (push and PR), not a landing; the repository's maintainer lands it
+forge merge calls so far: 1
+
+### C1 train: PR 8 is OPEN, land PR 9
+$ bin/fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/9   (home: fm-machinery)
+exit=75
+stderr:
+deferred: https://github.com/example/repo/pull/9 waits behind open predecessor https://github.com/example/repo/pull/8 in <tmp>/drv-train/wt/data/landing-train.txt; merge the earlier train item first
+forge merge calls so far: 0
+0
+
+### C2 train: PR 8 is CLOSED unmerged, land PR 9
+$ bin/fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/9   (home: fm-machinery)
+exit=1
+stderr:
+error: refusing a firstmate landing outside its Main home, <tmp>/drv-train/wt; predecessor PR https://github.com/example/repo/pull/8 in <tmp>/drv-train/wt/data/landing-train.txt is CLOSED (not merged); replan <tmp>/drv-train/wt/data/landing-train.txt before landing https://github.com/example/repo/pull/9
+one-task --upstream-consent authorizes a contribution (push and PR), not a landing; the repository's maintainer lands it
+forge merge calls so far: 0
+0
+
+### C3 train: PR 8 is MERGED, land PR 9
+$ bin/fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/9   (home: fm-machinery)
+exit=0
+stderr:
+/Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8TGV9E3AAN1JXFC2R8XGFG0/bin/fm-pr-check.sh: line 182: <tmp>/drv-train/fm-machinery/bin/fm-guard.sh: No such file or directory
+note: tested-tree records unavailable (a GitHub Actions read failed); the ancestry rule applies
+verified: https://github.com/example/repo/pull/9 is open and mergeable, with every unwaived required check reported and every unwaived check green at head e9eb244750746aeb428cc2edf1f3dffd8740e22f, which contains the current main tip ced869b9b44f0f60a1c710a7ac51d10a11755b38
+review: PASS
+forge merge calls so far: 1
+
+### C4 train file holds a malformed line, land PR 9
+$ bin/fm-pr-merge.sh task-x1 https://github.com/example/repo/pull/9   (home: fm-machinery)
+exit=1
+stderr:
+error: refusing a firstmate landing outside its Main home, <tmp>/drv-train-bad/wt; malformed PR URL not a url in <tmp>/drv-train-bad/wt/data/landing-train.txt
+one-task --upstream-consent authorizes a contribution (push and PR), not a landing; the repository's maintainer lands it
+forge merge calls so far: 0
+0

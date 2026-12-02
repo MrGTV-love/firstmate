@@ -1,0 +1,62 @@
+config/project-capacity: project 2
+
+### 1 spawn task-paused (place 1 of 2)
+exit=0
+warning: task task-paused: <tmp>/drv/home/data/task-paused/brief.md has no ## Definition Of Done (task) section, so nothing grades this task; its no-mistakes run cannot build its verification plan until the section is added; spawning anyway
+warning: <tmp>/drv/home/data/task-paused/launch-brief.md records no ship branch; defaulting to legacy branch fm/task-paused
+skill selection for task-paused: unavailable - no TypeSafe or OpenRouter key
+confinement audit: harness=codex write_confinement=unconfined-macos-codex
+spawned task-paused harness=codex kind=ship mode=no-mistakes yolo=off window=firstmate:fm-task-paused worktree=<tmp>/drv/wt-p
+(task-paused now writes: paused)
+
+### 2 spawn task-a (place 2 of 2; paused agent STILL RUNS, so it keeps its place)
+exit=0
+warning: task task-a: <tmp>/drv/home/data/task-a/brief.md has no ## Definition Of Done (task) section, so nothing grades this task; its no-mistakes run cannot build its verification plan until the section is added; spawning anyway
+warning: <tmp>/drv/home/data/task-a/launch-brief.md records no ship branch; defaulting to legacy branch fm/task-a
+skill selection for task-a: unavailable - no TypeSafe or OpenRouter key
+confinement audit: harness=codex write_confinement=unconfined-macos-codex
+spawned task-a harness=codex kind=ship mode=no-mistakes yolo=off window=firstmate:fm-task-a worktree=<tmp>/drv/wt-a
+
+### 3 ADVERSARIAL spawn task-b while paused agent still runs: must defer
+exit=75
+deferred: project project admits 2 worker(s) at once on this machine (<tmp>/drv/home/config/project-capacity) and 2 already hold a place (task-a, task-paused); task task-b was not launched and its backlog item stays queued - dispatch it again once one of them records its ready PR or is cleaned up
+(paused agent exits; pane is an idle shell)
+
+### 4 spawn task-b again: the dead paused worker freed its place
+exit=0
+warning: task task-b: <tmp>/drv/home/data/task-b/brief.md has no ## Definition Of Done (task) section, so nothing grades this task; its no-mistakes run cannot build its verification plan until the section is added; spawning anyway
+warning: <tmp>/drv/home/data/task-b/launch-brief.md records no ship branch; defaulting to legacy branch fm/task-b
+skill selection for task-b: unavailable - no TypeSafe or OpenRouter key
+confinement audit: harness=codex write_confinement=unconfined-macos-codex
+spawned task-b harness=codex kind=ship mode=no-mistakes yolo=off window=firstmate:fm-task-b worktree=<tmp>/drv/wt-b
+
+### 5 relaunch task-paused while task-a and task-b hold both places: must defer 75
+exit=75
+deferred: project project admits 2 worker(s) at once on this machine (<tmp>/drv/home/config/project-capacity) and 2 already hold a place (task-a, task-b); task task-paused was not relaunched and its current record stays untouched - relaunch it again once one of them records its ready PR, pauses, finishes, or is cleaned up
+tmux kill/respawn calls made during the deferred relaunch: 0
+
+### 6 relaunch ACTIVE task-a at full capacity: keeps its own place
+exit=0
+warning: <tmp>/drv/home/data/task-a/launch-brief.md records no ship branch; defaulting to legacy branch fm/task-a
+skill selection for task-a: unavailable - no TypeSafe or OpenRouter key
+confinement audit: harness=codex write_confinement=unconfined-macos-codex
+spawned task-a harness=codex kind=ship mode=no-mistakes yolo=off window=firstmate:fm-task-a worktree=<tmp>/drv/wt-a
+(task-b now writes: done)
+
+### 7 relaunch task-paused after task-b is done
+exit=0
+warning: <tmp>/drv/home/data/task-paused/launch-brief.md records no ship branch; defaulting to legacy branch fm/task-paused
+skill selection for task-paused: unavailable - no TypeSafe or OpenRouter key
+confinement audit: harness=codex write_confinement=unconfined-macos-codex
+spawned task-paused harness=codex kind=ship mode=no-mistakes yolo=off window=firstmate:fm-task-paused worktree=<tmp>/drv/wt-p
+task-b.meta still present: yes
+task-paused.meta relaunch fields: spawn_gen=s1796195597.90063.27356 spawn_status_bytes=53 relaunched_gen=s1796195597.90063.27356 
+
+### 8 spawn task-after: task-a and relaunched task-paused hold both places
+exit=75
+deferred: project project admits 2 worker(s) at once on this machine (<tmp>/drv/home/config/project-capacity) and 2 already hold a place (task-a, task-paused); task task-after was not launched and its backlog item stays queued - dispatch it again once one of them records its ready PR or is cleaned up
+(ADVERSARIAL: task-b status log replaced by a symlink)
+
+### 9 spawn task-new with a symlinked status log in the project: must refuse
+exit=1
+error: spawn refused: project project declares a capacity of 2, but this machine's task records cannot all be read to count it (task status log <tmp>/drv/home/state/task-b.status cannot be read)

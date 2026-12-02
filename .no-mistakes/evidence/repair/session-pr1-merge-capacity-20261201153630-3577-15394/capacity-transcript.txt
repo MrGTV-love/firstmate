@@ -1,0 +1,88 @@
+Live transcript: real bin/fm-spawn.sh on throwaway homes. Only tmux and treehouse are stubs.
+
+== C1: cap 2. One active worker. Inactive: done, failed, paused (agent gone), slot-refused.
+--- fresh spawn task-fresh (1 of 2 places held)
+    exit code: 0
+    output: spawned task-fresh harness=codex kind=ship mode=no-mistakes yolo=off window=firstmate:fm-task-fresh worktree=<tmp>/c1/wt-task-fresh
+    .meta records still present: active-a.meta done-b.meta failed-c.meta paused-d.meta refused-e.meta task-fresh.meta 
+--- fresh spawn task-over (2 of 2 places held)
+    exit code: 75
+    output: deferred: project project admits 2 worker(s) at once on this machine (<tmp>/c1/home/config/project-capacity) and 2 already hold a place (active-a, task-fresh); task task-over was not launched and its backlog item stays queued - dispatch it again once one of them records its ready PR or is cleaned up
+== C2: cap 1. Each record alone must KEEP its place (fail closed).
+--- plain working worker
+    exit code: 75
+    output: deferred: project project admits 1 worker(s) at once on this machine (<tmp>/c2-working/home/config/project-capacity) and 1 already hold a place (working); task task-fresh was not launched and its backlog item stays queued - dispatch it again once one of them records its ready PR or is cleaned up
+--- done stamped in the spawn second (legacy, no offset)
+    exit code: 75
+    output: deferred: project project admits 1 worker(s) at once on this machine (<tmp>/c2-samesec/home/config/project-capacity) and 1 already hold a place (samesec); task task-fresh was not launched and its backlog item stays queued - dispatch it again once one of them records its ready PR or is cleaned up
+--- failed stamped BEFORE the spawn (old incarnation)
+    exit code: 75
+    output: deferred: project project admits 1 worker(s) at once on this machine (<tmp>/c2-before/home/config/project-capacity) and 1 already hold a place (before); task task-fresh was not launched and its backlog item stays queued - dispatch it again once one of them records its ready PR or is cleaned up
+--- done with no [at=] stamp (legacy, no offset)
+    exit code: 75
+    output: deferred: project project admits 1 worker(s) at once on this machine (<tmp>/c2-nostamp/home/config/project-capacity) and 1 already hold a place (nostamp); task task-fresh was not launched and its backlog item stays queued - dispatch it again once one of them records its ready PR or is cleaned up
+--- offset recorded as unknown
+    exit code: 75
+    output: deferred: project project admits 1 worker(s) at once on this machine (<tmp>/c2-unknownoff/home/config/project-capacity) and 1 already hold a place (unknownoff); task task-fresh was not launched and its backlog item stays queued - dispatch it again once one of them records its ready PR or is cleaned up
+--- done line sits before the recorded offset (old incarnation)
+    exit code: 75
+    output: deferred: project project admits 1 worker(s) at once on this machine (<tmp>/c2-pastoff/home/config/project-capacity) and 1 already hold a place (pastoff); task task-fresh was not launched and its backlog item stays queued - dispatch it again once one of them records its ready PR or is cleaned up
+--- blocked for another reason
+    exit code: 75
+    output: deferred: project project admits 1 worker(s) at once on this machine (<tmp>/c2-blockedother/home/config/project-capacity) and 1 already hold a place (blockedother); task task-fresh was not launched and its backlog item stays queued - dispatch it again once one of them records its ready PR or is cleaned up
+--- status log is a symlink to a done log
+    exit code: 1
+    output: error: spawn refused: project project declares a capacity of 1, but this machine's task records cannot all be read to count it (task status log <tmp>/c2-symlink/home/state/sym.status cannot be read)
+--- status log is unreadable
+    exit code: 1
+    output: error: spawn refused: project project declares a capacity of 1, but this machine's task records cannot all be read to count it (task status log <tmp>/c2-unreadable/home/state/unr.status cannot be read)
+== C3: cap 1. paused worker: agent alive keeps the place; agent gone frees it.
+--- fresh spawn while paused worker's agent still runs
+    exit code: 75
+    output: deferred: project project admits 1 worker(s) at once on this machine (<tmp>/c3/home/config/project-capacity) and 1 already hold a place (paused-live); task task-fresh was not launched and its backlog item stays queued - dispatch it again once one of them records its ready PR or is cleaned up
+--- fresh spawn after that agent exits
+    exit code: 0
+    output: spawned task-fresh harness=codex kind=ship mode=no-mistakes yolo=off window=firstmate:fm-task-fresh worktree=<tmp>/c3/wt-task-fresh
+    .meta records still present: paused-live.meta task-fresh.meta 
+== C4: cap 2. Relaunch of a paused worker, real spawn + real relaunch.
+--- spawn task-paused
+    exit code: 0
+    output: spawned task-paused harness=codex kind=ship mode=no-mistakes yolo=off window=firstmate:fm-task-paused worktree=<tmp>/c4/wt-p
+--- spawn task-a
+    exit code: 0
+    output: spawned task-a harness=codex kind=ship mode=no-mistakes yolo=off window=firstmate:fm-task-a worktree=<tmp>/c4/wt-a
+--- spawn task-b
+    exit code: 0
+    output: spawned task-b harness=codex kind=ship mode=no-mistakes yolo=off window=firstmate:fm-task-b worktree=<tmp>/c4/wt-b
+--- relaunch task-paused while a and b hold both places
+    exit code: 75
+    output: deferred: project project admits 2 worker(s) at once on this machine (<tmp>/c4/home/config/project-capacity) and 2 already hold a place (task-a, task-b); task task-paused was not relaunched and its current record stays untouched - relaunch it again once one of them records its ready PR, pauses, finishes, or is cleaned up
+    task-paused spawn_gen unchanged: yes
+--- relaunch active task-a at full cap (keeps own place)
+    exit code: 0
+    output: spawned task-a harness=codex kind=ship mode=no-mistakes yolo=off window=firstmate:fm-task-a worktree=<tmp>/c4/wt-a
+--- relaunch task-paused after task-b paused and exited
+    exit code: 0
+    output: spawned task-paused harness=codex kind=ship mode=no-mistakes yolo=off window=firstmate:fm-task-paused worktree=<tmp>/c4/wt-p
+    task-paused meta markers: spawn_gen=s1796191072.70899.17023 spawn_status_bytes=31 relaunched_gen=s1796191072.70899.17023 
+    task-b (first launch) has relaunched_gen: 0
+--- fresh spawn task-after (a + relaunched task-paused hold both)
+    exit code: 75
+    output: deferred: project project admits 2 worker(s) at once on this machine (<tmp>/c4/home/config/project-capacity) and 2 already hold a place (task-a, task-paused); task task-after was not launched and its backlog item stays queued - dispatch it again once one of them records its ready PR or is cleaned up
+== C5: cap 1. Relaunched pr= worker holds a place and keeps pr=.
+--- spawn task-pr
+    exit code: 0
+    output: spawned task-pr harness=codex kind=ship mode=no-mistakes yolo=off window=firstmate:fm-task-pr worktree=<tmp>/c5/wt-pr
+--- spawn task-next (task-pr handed off its PR)
+    exit code: 0
+    output: spawned task-next harness=codex kind=ship mode=no-mistakes yolo=off window=firstmate:fm-task-next worktree=<tmp>/c5/wt-task-next
+--- relaunch task-pr while task-next holds the one place
+    exit code: 75
+    output: deferred: project project admits 1 worker(s) at once on this machine (<tmp>/c5/home/config/project-capacity) and 1 already hold a place (task-next); task task-pr was not relaunched and its current record stays untouched - relaunch it again once one of them records its ready PR, pauses, finishes, or is cleaned up
+--- relaunch task-pr after task-next is done
+    exit code: 0
+    output: spawned task-pr harness=codex kind=ship mode=no-mistakes yolo=off window=firstmate:fm-task-pr worktree=<tmp>/c5/wt-pr
+    task-pr meta: relaunched_gen=s1796191131.29961.28793 pr_relaunched_gen=s1796191131.29961.28793 pr=https://github.com/example/repo/pull/5 
+--- fresh spawn task-last
+    exit code: 75
+    output: deferred: project project admits 1 worker(s) at once on this machine (<tmp>/c5/home/config/project-capacity) and 1 already hold a place (task-pr); task task-last was not launched and its backlog item stays queued - dispatch it again once one of them records its ready PR or is cleaned up

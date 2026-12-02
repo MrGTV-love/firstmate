@@ -1,0 +1,116 @@
+Live transcript: real bin/fm-pr-merge.sh on throwaway homes. Only the forge CLI (gh) is a stub.
+Note: the 'fm-guard.sh: No such file' line comes from the throwaway home (it has no bin/ folder). That line of bin/fm-pr-check.sh is older than this change.
+
+== S1: no config/firstmate-merge-owner -> Main lands as before
+--- Main merges
+    exit code: 0
+    stderr: <worktree>/bin/fm-pr-check.sh: line 182: <tmp>/s1/wt/bin/fm-guard.sh: No such file or directory
+    stderr: note: tested-tree records unavailable (a GitHub Actions read failed); the ancestry rule applies
+    stderr: verified: https://github.com/example/repo/pull/9 is open and mergeable, with every unwaived required check reported and every unwaived check green at head 14036cbc02761a35b90908b39246a2f5b045de7f, which contains the current main tip 233bb555ae252123c39501b3fed34cbfbfe490c5
+    stderr: review: PASS
+    forge merge calls so far: 1
+    Main meta pr= line: pr=https://github.com/example/repo/pull/9
+== S2: owner file names fm-machinery
+--- Main tries to merge
+    exit code: 1
+    stderr: error: refusing a firstmate landing outside its Main home, <tmp>/s2/wt; designated merge owner is fm-machinery (<tmp>/s2/fm-machinery); route https://github.com/example/repo/pull/9 to fm-machinery or update <tmp>/s2/wt/config/firstmate-merge-owner
+    stderr: one-task --upstream-consent authorizes a contribution (push and PR), not a landing; the repository's maintainer lands it
+    forge merge calls so far: 0
+--- sibling fm-other tries to merge
+    exit code: 1
+    stderr: error: refusing a firstmate landing outside its Main home, <tmp>/s2/wt; designated merge owner is fm-machinery (<tmp>/s2/fm-machinery); route https://github.com/example/repo/pull/9 to fm-machinery or update <tmp>/s2/wt/config/firstmate-merge-owner
+    stderr: one-task --upstream-consent authorizes a contribution (push and PR), not a landing; the repository's maintainer lands it
+    forge merge calls so far: 0
+--- designated fm-machinery merges
+    exit code: 0
+    stderr: <worktree>/bin/fm-pr-check.sh: line 182: <tmp>/s2/fm-machinery/bin/fm-guard.sh: No such file or directory
+    stderr: note: tested-tree records unavailable (a GitHub Actions read failed); the ancestry rule applies
+    stderr: verified: https://github.com/example/repo/pull/9 is open and mergeable, with every unwaived required check reported and every unwaived check green at head 8a58083845fe2278ea1634899973bc753b45346e, which contains the current main tip 642b15f92b82e9c938e8c0971db8efcc9681e021
+    stderr: review: PASS
+    forge merge calls so far: 1
+    Main root landing lock while forge merge ran: held
+    Main root landing lock after: released
+    forge merge call: pr merge 9 --repo example/repo --match-head-commit 8a58083845fe2278ea1634899973bc753b45346e --squash
+    fm-machinery meta pr= line: pr=https://github.com/example/repo/pull/9
+== S3: adversarial owner files (each must refuse, no forge merge)
+--- role file changed after receipt (stale receipt)
+    exit code: 1
+    stderr: error: refusing a firstmate landing outside its Main home, <tmp>/s3a/wt; designated merge owner 'fm-machinery' (<tmp>/s3a/fm-machinery) lacks a receipt-verified inherited maintainer grant for github.com/example/repo (run bin/fm-config-push.sh from <tmp>/s3a/wt)
+    stderr: one-task --upstream-consent authorizes a contribution (push and PR), not a landing; the repository's maintainer lands it
+    forge merge calls so far: 0
+--- garbage receipt
+    exit code: 1
+    stderr: error: refusing a firstmate landing outside its Main home, <tmp>/s3b/wt; designated merge owner 'fm-machinery' (<tmp>/s3b/fm-machinery) lacks a receipt-verified inherited maintainer grant for github.com/example/repo (run bin/fm-config-push.sh from <tmp>/s3b/wt)
+    stderr: one-task --upstream-consent authorizes a contribution (push and PR), not a landing; the repository's maintainer lands it
+    forge merge calls so far: 0
+--- receipt missing
+    exit code: 1
+    stderr: error: refusing a firstmate landing outside its Main home, <tmp>/s3c/wt; designated merge owner 'fm-machinery' (<tmp>/s3c/fm-machinery) lacks a receipt-verified inherited maintainer grant for github.com/example/repo (run bin/fm-config-push.sh from <tmp>/s3c/wt)
+    stderr: one-task --upstream-consent authorizes a contribution (push and PR), not a landing; the repository's maintainer lands it
+    forge merge calls so far: 0
+--- owner is a remote secondmate (from its home)
+    exit code: 1
+    stderr: error: refusing a firstmate landing outside its Main home, <tmp>/s3d/wt; <tmp>/s3d/wt/config/firstmate-merge-owner names remote secondmate 'fm-machinery', which cannot hold <tmp>/s3d/wt/state/.firstmate-landing.lock
+    stderr: one-task --upstream-consent authorizes a contribution (push and PR), not a landing; the repository's maintainer lands it
+    forge merge calls so far: 0
+--- owner is a remote secondmate (from Main)
+    exit code: 1
+    stderr: error: refusing a firstmate landing outside its Main home, <tmp>/s3d/wt; <tmp>/s3d/wt/config/firstmate-merge-owner names remote secondmate 'fm-machinery', which cannot hold <tmp>/s3d/wt/state/.firstmate-landing.lock
+    stderr: one-task --upstream-consent authorizes a contribution (push and PR), not a landing; the repository's maintainer lands it
+    forge merge calls so far: 0
+--- owner not in registry
+    exit code: 1
+    stderr: error: refusing a firstmate landing outside its Main home, <tmp>/s3e/wt; <tmp>/s3e/wt/config/firstmate-merge-owner names 'fm-ghost', which is not a unique valid entry in <tmp>/s3e/wt/data/secondmates.md
+    stderr: one-task --upstream-consent authorizes a contribution (push and PR), not a landing; the repository's maintainer lands it
+    forge merge calls so far: 0
+--- two owners named
+    exit code: 1
+    stderr: error: refusing a firstmate landing outside its Main home, <tmp>/s3f/wt; <tmp>/s3f/wt/config/firstmate-merge-owner names more than one merge owner
+    stderr: one-task --upstream-consent authorizes a contribution (push and PR), not a landing; the repository's maintainer lands it
+    forge merge calls so far: 0
+--- owner file is a symlink
+    exit code: 1
+    stderr: error: refusing a firstmate landing outside its Main home, <tmp>/s3g/wt; <tmp>/s3g/wt/config/firstmate-merge-owner is not a readable regular file
+    stderr: one-task --upstream-consent authorizes a contribution (push and PR), not a landing; the repository's maintainer lands it
+    forge merge calls so far: 0
+--- owner file says main; secondmate tries
+    exit code: 1
+    stderr: error: refusing a firstmate landing outside its Main home, <tmp>/s3h/wt; in that home, spawn a landing-record task, record the PR's exact-head review with bin/fm-review-record.py review and name every source-home author model in --author-groups, place it in Main's train order, merge with bin/fm-pr-merge.sh <landing-task> https://github.com/example/repo/pull/9, then tear the task down normally
+    stderr: one-task --upstream-consent authorizes a contribution (push and PR), not a landing; the repository's maintainer lands it
+    forge merge calls so far: 0
+--- owner file says main; Main merges
+    exit code: 0
+    stderr: <worktree>/bin/fm-pr-check.sh: line 182: <tmp>/s3h/wt/bin/fm-guard.sh: No such file or directory
+    stderr: note: tested-tree records unavailable (a GitHub Actions read failed); the ancestry rule applies
+    stderr: verified: https://github.com/example/repo/pull/9 is open and mergeable, with every unwaived required check reported and every unwaived check green at head b98c87d9de435988242e1abbebe898f14fad6972, which contains the current main tip 6f58f6743ab3037506548a6a67fb8aeef3c195ff
+    stderr: review: PASS
+    forge merge calls so far: 1
+== S4: data/landing-train.txt order (PR 8 before PR 9)
+    train file:
+      # train order
+      https://github.com/example/repo/pull/8
+      https://github.com/Example/Repo/pull/9
+--- predecessor PR 8 is OPEN
+    exit code: 75
+    stderr: deferred: https://github.com/example/repo/pull/9 waits behind open predecessor https://github.com/example/repo/pull/8 in <tmp>/s4/wt/data/landing-train.txt; merge the earlier train item first
+    forge merge calls so far: 0
+    landing lock after: released
+--- predecessor PR 8 is CLOSED
+    exit code: 1
+    stderr: error: refusing a firstmate landing outside its Main home, <tmp>/s4/wt; predecessor PR https://github.com/example/repo/pull/8 in <tmp>/s4/wt/data/landing-train.txt is CLOSED (not merged); replan <tmp>/s4/wt/data/landing-train.txt before landing https://github.com/example/repo/pull/9
+    stderr: one-task --upstream-consent authorizes a contribution (push and PR), not a landing; the repository's maintainer lands it
+    forge merge calls so far: 0
+    landing lock after: released
+--- predecessor PR 8 is MERGED
+    exit code: 0
+    stderr: <worktree>/bin/fm-pr-check.sh: line 182: <tmp>/s4/fm-machinery/bin/fm-guard.sh: No such file or directory
+    stderr: note: tested-tree records unavailable (a GitHub Actions read failed); the ancestry rule applies
+    stderr: verified: https://github.com/example/repo/pull/9 is open and mergeable, with every unwaived required check reported and every unwaived check green at head c5cc48dd7567711e4190a97ae4a294a7eae58845, which contains the current main tip 9ac7103a74756b888b1e87692fe979633751cb35
+    stderr: review: PASS
+    forge merge calls so far: 1
+    landing lock after: released
+--- malformed line later in train
+    exit code: 1
+    stderr: error: refusing a firstmate landing outside its Main home, <tmp>/s4b/wt; malformed PR URL not a url in <tmp>/s4b/wt/data/landing-train.txt
+    stderr: one-task --upstream-consent authorizes a contribution (push and PR), not a landing; the repository's maintainer lands it
+    forge merge calls so far: 0

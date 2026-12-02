@@ -1,0 +1,19 @@
+config/project-capacity: project 1
+
+### 1 spawn task-a (place 1 of 1)
+exit=0
+spawned task-a harness=codex kind=ship mode=no-mistakes yolo=off window=firstmate:fm-task-a worktree=<tmp>/drvf/wt-a
+
+### 2 spawn task-b while task-a works: must defer
+exit=75
+deferred: project project admits 1 worker(s) at once on this machine (<tmp>/drvf/home/config/project-capacity) and 1 already hold a place (task-a); task task-b was not launched and its backlog item stays queued - dispatch it again once one of them records its ready PR or is cleaned up
+(task-a now writes: failed)
+
+### 3 spawn task-b after task-a failed
+exit=0
+spawned task-b harness=codex kind=ship mode=no-mistakes yolo=off window=firstmate:fm-task-b worktree=<tmp>/drvf/wt-b
+task-a.meta still present: yes
+
+### 4 spawn task-c: task-b holds the one place
+exit=75
+deferred: project project admits 1 worker(s) at once on this machine (<tmp>/drvf/home/config/project-capacity) and 1 already hold a place (task-b); task task-c was not launched and its backlog item stays queued - dispatch it again once one of them records its ready PR or is cleaned up
