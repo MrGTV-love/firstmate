@@ -28,6 +28,12 @@
 # reading and only when the run it names was created after the relaunch (the
 # second in its run id is later than the one in pr_relaunched_gen=), so the
 # earlier incarnation's ready note or run never releases the place.
+# An unregistered ship is bound to its incarnation the same way: only status
+# bytes past its recorded spawn_status_bytes= offset can declare it ready, and a
+# run must have been created after the second in its spawn_gen=. A record with
+# neither field predates them and is read as before. The spawn_gen= this pass
+# read goes to fm-pr-check.sh, which refuses when the record has since changed
+# incarnation.
 # A refusal is printed with fm-pr-check.sh's error lines as its reason, queued as
 # one check wake per distinct reason, and
 # retained per task for ten minutes, during which the task is skipped before any
@@ -118,9 +124,29 @@ run_created_epoch() {  # <run-id>
   printf '%s' "$((ms / 1000))"
 }
 
+# At most the final 64 KiB of the status bytes this incarnation wrote: those past
+# the spawn_status_bytes offset bin/fm-spawn.sh recorded, or the log's tail for a
+# record that predates the offset. An offset that is not a number yields nothing.
+status_since_spawn() {  # <status-file> <spawn_status_bytes>
+  local file=$1 bytes=$2 size start
+  [ -n "$bytes" ] || { tail -c 65536 "$file"; return; }
+  case "$bytes" in *[!0-9]*|0[0-9]*|???????????????????*) return 0 ;; esac
+  _fm_status_file_size "$file" size || return 1
+  size=${size//[[:space:]]/}
+  case "$size" in ''|*[!0-9]*) return 1 ;; esac
+  [ "$size" -gt "$bytes" ] || return 0
+  start=$bytes
+  [ $((size - bytes)) -le 65536 ] || start=$((size - 65536))
+  if [ "$start" -gt "$bytes" ]; then
+    _fm_status_read_span "$file" "$start" "$((size - start))" 0 | tail -n +2
+  else
+    _fm_status_read_span "$file" "$start" "$((size - start))" 0
+  fi
+}
+
 # Metadata is read once, without sourcing worker-controlled bytes.
 reconcile_one() {  # <meta> <id>
-  local meta=$1 id=$2 line kind='' mode='' pr='' note url='' relaunched='' run='' spawn_gen=''
+  local meta=$1 id=$2 line kind='' mode='' pr='' note url='' relaunched='' run='' spawn_gen='' bytes=''
   local ready='' refusal="$CACHE/$2.refused" refused_at output age previous='' rc=0
   if [ ! -f "$meta" ] || [ -L "$meta" ] || [ ! -r "$meta" ]; then
     printf 'pr-ready: %s: unreadable task record; skipped\n' "$id"
@@ -137,6 +163,7 @@ reconcile_one() {  # <meta> <id>
       pr=*) pr=${line#pr=} ;;
       pr_relaunched_gen=*) relaunched=${line#pr_relaunched_gen=} ;;
       spawn_gen=*) spawn_gen=${line#spawn_gen=} ;;
+      spawn_status_bytes=*) bytes=${line#spawn_status_bytes=} ;;
     esac
   done <<< "$output"
   [ "$kind" = ship ] || return 0
@@ -146,10 +173,14 @@ reconcile_one() {  # <meta> <id>
     fm_run_progress "$CREW_STATE_STALL_SECS" env FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" \
       "$AUTO_REVIEW_BIN" step "$id" || rc=$?
     ! fm_timed_out "$rc" || printf 'pr-ready: %s: the review step made no progress for %ss; stopped, read again next pass\n' "$id" "$CREW_STATE_STALL_SECS"
-    [ "$mode" = no-mistakes ] || return 0
-    case "$relaunched" in s[0-9]*.*) relaunched=${relaunched#s}; relaunched=${relaunched%%.*} ;; *) return 0 ;; esac
-    case "$relaunched" in *[!0-9]*|0[0-9]*|?????????????*) return 0 ;; esac
+    [ "$mode" = no-mistakes ] && [ -n "$relaunched" ] || return 0
     rc=0
+  else
+    relaunched=$spawn_gen
+  fi
+  if [ -n "$relaunched" ]; then
+    case "$relaunched" in s[0-9]*.*) relaunched=${relaunched#s}; relaunched=${relaunched%%.*} ;; *) relaunched=unknown ;; esac
+    case "$relaunched" in *[!0-9]*|0[0-9]*|?????????????*) relaunched=unknown ;; esac
   fi
   if [ -e "$refusal" ] || [ -L "$refusal" ]; then
     refused_at=$(_fm_status_file_mtime "$refusal") || refused_at=0
@@ -159,7 +190,7 @@ reconcile_one() {  # <meta> <id>
   output=
   if [ -z "$pr" ] && { [ -e "$STATE/$id.status" ] || [ -L "$STATE/$id.status" ]; }; then
     if [ ! -f "$STATE/$id.status" ] || [ -L "$STATE/$id.status" ] || [ ! -r "$STATE/$id.status" ] \
-      || ! tail -c 65536 "$STATE/$id.status" > "$SCRATCH" 2>/dev/null; then
+      || ! status_since_spawn "$STATE/$id.status" "$bytes" > "$SCRATCH" 2>/dev/null; then
       printf 'pr-ready: %s: unreadable status log; skipped\n' "$id"
       return 0
     fi
@@ -182,8 +213,8 @@ reconcile_one() {  # <meta> <id>
     url=${url%%$'\n'*}
     [ "$rc" -ne 124 ] || printf 'pr-ready: %s: run reading made no progress for %ss, so its PR is unknown; read again next pass\n' "$id" "$CREW_STATE_STALL_SECS"
     [ "$rc" -eq 0 ] || return 0
-    if [ -n "$pr" ]; then
-      run=$(run_created_epoch "$run") || return 0
+    if [ -n "$relaunched" ]; then
+      run=$(run_created_epoch "$run") && [ "$relaunched" != unknown ] || return 0
       [ "$run" -gt "$relaunched" ] || return 0
     fi
   fi

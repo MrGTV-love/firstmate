@@ -700,21 +700,25 @@ rm -f "\$0"
 SH
 chmod +x "$CASE/on-draft-read"
 [ "$(occupancy)" -eq 0 ] || fail 'a registered ship must hold no place before its relaunch'
-out=$(run_check racer "$URL") || fail "registration failed: $out"
+rc=0
+out=$(run_check racer "$URL") || rc=$?
 [ ! -e "$CASE/on-draft-read" ] || fail 'the fixture relaunch did not run during the registration'
+[ "$rc" -eq 1 ] && [[ "$out" = *'spawn generation changed'* ]] || fail "a registration begun before the relaunch was not refused (rc=$rc): $out"
 [ "$(occupancy)" -eq 1 ] || fail "a registration begun before the relaunch released the relaunched ship's place: $out"
 out=$(run_check racer "$URL") || fail "second registration failed: $out"
 [ "$(occupancy)" -eq 0 ] || fail "a registration of the current incarnation did not release its place: $out"
-pass 'a registration that began before a relaunch leaves the relaunched ship counted; one for the current incarnation releases it'
+pass 'a registration that began before a relaunch is refused and leaves the relaunched ship counted; one for the current incarnation releases it'
 
-# A fixture relaunch of <id> that runs once, when the named read happens.
+# A fixture relaunch of <id> that runs once, when the named read happens. A
+# relaunch marks the record only when it already carries a PR.
 relaunch_on() {  # <hook> <id> <new-gen>
   cat > "$CASE/$1" <<SH
 #!/usr/bin/env bash
 meta="$CASE/home/state/$2.meta"
 {
   grep -v -e '^spawn_gen=' -e '^pr_relaunched_gen=' -e '^pr=' -e '^pr_head=' "\$meta"
-  printf 'spawn_gen=%s\npr_relaunched_gen=%s\npr=%s\n' "$3" "$3" "$URL"
+  printf 'spawn_gen=%s\n' "$3"
+  ! grep -q '^pr=' "\$meta" || printf 'pr_relaunched_gen=%s\npr=%s\n' "$3" "$URL"
 } > "\$meta.next"
 mv "\$meta.next" "\$meta"
 rm -f "\$0"
@@ -734,10 +738,38 @@ out=$(run_pass)
 [ "$(occupancy)" -eq 1 ] || fail "a green run proved against one relaunch released the next relaunch's place: $out"
 pass 'a green run read for one relaunch does not release a later relaunch that lands before the registration'
 
+# The same race on a ship with no PR yet: the relaunch leaves no marker, so the
+# registration itself must be refused.
 make_case evidence-before-first-relaunch
 write_ship early
 relaunch_on on-status-read early s1800000100.1.1
 out=$(run_pass)
 [ ! -e "$CASE/on-status-read" ] || fail 'the fixture relaunch did not run during the status read'
+[[ "$out" = *'early: registration refused: error: task spawn generation changed'* ]] || fail "the stale first registration was not refused: $out"
+assert_unregistered early
 [ "$(occupancy)" -eq 1 ] || fail "a ready note read before the first relaunch released the relaunched ship's place: $out"
-pass 'a ready note read before a first relaunch does not release the relaunched ship'
+pass 'a ready note read before a first relaunch registers nothing and does not release the relaunched ship'
+
+# An unregistered ship that was relaunched: what the earlier incarnation left
+# behind proves nothing about the worker that runs now.
+make_case relaunched-unregistered
+for id in old-note old-run no-offset new-note; do
+  write_ship "$id"
+  printf 'spawn_gen=s1800000100.1.1\nspawn_status_bytes=%s\n' "$(wc -c < "$CASE/home/state/$id.status" | tr -d ' ')" \
+    >> "$CASE/home/state/$id.meta"
+done
+sed -i.bak 's/^spawn_status_bytes=.*/spawn_status_bytes=unknown/' "$CASE/home/state/no-offset.meta"
+rm -f "$CASE/home/state/no-offset.meta.bak"
+green_run old-run 1800000000
+out=$(run_pass)
+for id in old-note old-run no-offset new-note; do assert_unregistered "$id"; done
+[ "$(occupancy)" -eq 4 ] || fail "an earlier incarnation's ready note or green run released a relaunched ship: $out"
+printf 'done [at=1800000300]: PR %s checks green at %s\n' "$URL" "$HEAD" >> "$CASE/home/state/new-note.status"
+green_run old-run 1800000200
+out=$(run_pass)
+assert_registered new-note
+assert_registered old-run
+assert_unregistered old-note
+assert_unregistered no-offset
+[ "$(occupancy)" -eq 2 ] || fail "only the two ships with evidence from the current incarnation should have left capacity: $out"
+pass 'an unregistered relaunched ship registers only on a ready note or green run from its current incarnation'

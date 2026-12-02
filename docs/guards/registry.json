@@ -2350,6 +2350,10 @@
           "match": "echo \"error: task worktree or branch changed while preparing PR registration; refusing\" >&2"
         },
         {
+          "file": "bin/fm-pr-check.sh",
+          "match": "echo \"error: task spawn generation changed while preparing PR registration; refusing\" >&2"
+        },
+        {
           "file": "bin/fm-pr-merge.sh",
           "match": "echo \"error: task $ID changed incarnation while waiting to merge; refusing\" >&2"
         },
