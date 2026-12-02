@@ -544,6 +544,9 @@ for hb_file, hb_src, exp_pairs in (
     ("bin/gguard.mjs", 'function usage() { if (a) /}/; fmRefuse("gguard", "x"); }\nfunction showUsage() { if (a) /{/g.test(s); }\nfmRefuse("unknown-id", "x");\nfunction other() { return 1; }\n', {("E1", "gguard"), ("E2", "unknown-id")}),
     ("bin/gguard.ts", 'export const printUsage: (x: string) => void = async (x: string): Promise<{ a: string }> => { console.log("}"); fmRefuse("gguard", "x"); }; fmRefuse("unknown-id", "x");\n', {("E1", "gguard"), ("E2", "unknown-id")}),
     ("bin/gguard.ts", 'const showHelp = function() { console.log("}"); fmRefuse("gguard", "x"); };\nconst usage = { msg: fmRefuse("unknown-id", "x") };\n', {("E1", "gguard"), ("E2", "unknown-id")}),
+    ("bin/gguard.mjs", 'const usage = () => fmRefuse("gguard", "example");\nfmRefuse("unknown-id", "x");\n', {("E1", "gguard"), ("E2", "unknown-id")}),
+    ("bin/gguard.ts", 'export const showUsage = async (x: boolean): Promise<void> =>\n  x\n    ? fmRefuse("gguard", "a")\n    : fmRefuse("gguard", "b")\nfmRefuse("unknown-id", "x")\n', {("E1", "gguard"), ("E2", "unknown-id")}),
+    ("bin/gguard.mjs", 'const usage = x => fmRefuse("gguard", "x"), live = fmRefuse("unknown-id", "x");\n', {("E1", "gguard"), ("E2", "unknown-id")}),
 ):
     (hlp_call / hb_file).write_text(hb_src, encoding="utf-8")
     edit_reg(hlp_call, lambda r, hf=hb_file: r["guards"][0].update({"owner": hf, "remedy": hf}))
@@ -595,6 +598,15 @@ edit_reg(multi, lambda r: r["guards"][0].update({"sites": [{"file": "bin/gguard.
 assert audit.audit_guards(multi).ok and audit.tag_legacy_sites(multi) == no_tags
 (multi / "bin/gguard.sh").write_text("#!/usr/bin/env bash\n# fm-guard: gguard\ntrue\n", encoding="utf-8")
 assert "E1" in rules_of(audit.audit_guards(multi)), "migration dropped a selector beside a semantic site"
+
+# A selector never falls back to a file another selector of the guard declares: each declared location needs its own match.
+indep = make_repo()
+(indep / "bin/gguard.sh").write_text("#!/usr/bin/env bash\ngguard_refuse() { echo 'shared refusal' >&2; }\n", encoding="utf-8")
+(indep / "bin/gguard-caller.sh").write_text("#!/usr/bin/env bash\ngguard_refuse\n", encoding="utf-8")
+edit_reg(indep, lambda r: r["guards"][0].update({"sites": [{"file": "bin/gguard.sh", "match": "gguard_refuse"}, {"file": "bin/gguard-caller.sh", "match": "gguard_refuse"}]}))
+assert audit.audit_guards(indep).ok
+(indep / "bin/gguard-caller.sh").write_text("#!/usr/bin/env bash\ntrue\n", encoding="utf-8")
+assert any(f.rule == "E1" and "'gguard_refuse' in bin/gguard-caller.sh matches no site" in f.message for f in audit.audit_guards(indep).findings), "another selector's declared file satisfied a deleted location"
 
 # Quoted shell text and JavaScript string contents are data: a tag or call inside them is not a site.
 strd = make_repo()

@@ -123,6 +123,8 @@ _JS_USAGE_VAR_RE = re.compile(
     r"(?<![\w$])(?:export\s+)?(?:const|let|var)\s+(?:usage|showUsage|printUsage|showHelp|printHelp|helpText)\b"
 )
 _JS_TYPE_OBJ_PREV = frozenset({":", "|", "&", "=>", ",", "?", "keyof", "extends", "readonly", "is"})
+_JS_EXPR_CONT_PREV = frozenset("=>+-*%&|^!~?:.<")
+_JS_EXPR_CONT_NEXT = frozenset("=>+-*%&|^?:.<([`")
 _PY_HELP_FN_NAMES = frozenset({"usage", "show_usage", "print_usage", "show_help", "print_help", "help_text"})
 _HELP_FLAG_STRINGS = frozenset({"-h", "--help", "--print-help-text", "help"})
 _PY_HELP_FAST_TOKENS = tuple(_PY_HELP_FN_NAMES | _HELP_FLAG_STRINGS)
@@ -1578,6 +1580,33 @@ def _js_help_info(
             cur += 1
         return -1
 
+    def scan_expr_end(cur: int) -> int:
+        depth = 0
+        last = "=>"
+        while cur < n:
+            if in_str[cur]:
+                last = '"'
+                cur += 1
+                continue
+            c = code_src[cur]
+            if c in "([{":
+                depth += 1
+            elif c in ")]}":
+                if depth == 0:
+                    return cur
+                depth -= 1
+            elif depth == 0:
+                if c in ";,":
+                    return cur
+                if c == "\n":
+                    nxt = skip_ws(cur)
+                    if last not in _JS_EXPR_CONT_PREV and (nxt >= n or in_str[nxt] or code_src[nxt] not in _JS_EXPR_CONT_NEXT):
+                        return cur
+            if c not in " \t\r\n":
+                last = c
+            cur += 1
+        return n
+
     def read_kw(cur: int, kw: str) -> int:
         end_k = cur + len(kw)
         if code_src.startswith(kw, cur) and (end_k >= n or not (code_src[end_k].isalnum() or code_src[end_k] in ("_", "$"))):
@@ -1638,9 +1667,14 @@ def _js_help_info(
             if p >= n or in_str[p] or not code_src.startswith("=>", p):
                 continue
             p = skip_ws(p + 2)
-        if p < 0 or p >= n or in_str[p] or code_src[p] != "{":
+        if p < 0 or p >= n or in_str[p]:
             continue
-        end_pos = scan_delim(p, "{", "}")
+        if code_src[p] == "{":
+            end_pos = scan_delim(p, "{", "}")
+        elif is_arrow:
+            end_pos = scan_expr_end(p)
+        else:
+            continue
         if end_pos > 0:
             help_ranges.append((pos, end_pos))
 
@@ -2449,13 +2483,18 @@ def _guard_module_files(entry: dict[str, Any]) -> list[str]:
     return list(dict.fromkeys(owners + emitters))
 
 
-def _resolve_legacy_marker(cache: _RepoCache, marker: dict[str, Any], module_files: Sequence[str]) -> list[EmissionSite]:
+def _resolve_legacy_marker(cache: _RepoCache, marker: dict[str, Any], entry: dict[str, Any]) -> list[EmissionSite]:
     if _rel_under_root(cache.root, cache.root / marker["file"]) is None:
         return []
     hits = _match_legacy_marker(cache, marker["file"], marker["match"], marker.get("within"))
     if not hits:
-        for rel in module_files:
-            if rel != marker["file"]:
+        declared = {
+            _rel_under_root(cache.root, cache.root / m["file"])
+            for m in entry.get("sites") or ()
+            if isinstance(m, dict) and isinstance(m.get("file"), str)
+        }
+        for rel in _guard_module_files(entry):
+            if _rel_under_root(cache.root, cache.root / rel) not in declared:
                 hits.extend(_match_legacy_marker(cache, rel, marker["match"], marker.get("within")))
     return hits
 
@@ -2979,7 +3018,7 @@ def audit_guards(
                     if _rel_under_root(root_dir, root_dir / marker["file"]) is None:
                         violations.append(Finding("E1", gid, f"site marker file '{marker['file']}' is outside the repository"))
                         continue
-                    hits = _resolve_legacy_marker(cache, marker, _guard_module_files(entry))
+                    hits = _resolve_legacy_marker(cache, marker, entry)
                     if not hits:
                         violations.append(Finding("E1", gid, f"site marker '{marker['match']}' in {marker['file']} matches no site"))
                     for h in hits:
@@ -3289,7 +3328,7 @@ def tag_legacy_sites(root: Path, *, registry_path: Path | None = None, dry_run: 
             if not _is_site_marker(m):
                 can_migrate = False
                 break
-            hits = _resolve_legacy_marker(cache, m, _guard_module_files(entry))
+            hits = _resolve_legacy_marker(cache, m, entry)
             if not hits or any(h.source_kind == "telemetry" for h in hits):
                 can_migrate = False
                 break
