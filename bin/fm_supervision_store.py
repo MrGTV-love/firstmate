@@ -1118,6 +1118,12 @@ def file_identity_and_size(
 
 def _status_file_is(path: str, ident: str) -> bool:
     """True while path is still the file a scan identified as ident."""
+    if not os.environ.get("FM_STATUS_IDENTITY_READER", "").strip():
+        try:
+            st = _lstat_regular_or_missing(path)
+        except StoreError:
+            return False
+        return st is not None and _ident_matches_stat(ident, st)
     try:
         current, _, _ = file_identity_and_size(path)
     except StoreError:

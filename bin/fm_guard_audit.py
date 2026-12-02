@@ -213,33 +213,50 @@ def _runtime_files(cache: _RepoCache, extra_owners: Sequence[str]) -> list[str]:
 
 
 def _hash_code_part(line: str) -> str:
-    quote: str | None = None
+    squote: str | None = None
+    stack: list[list[int] | None] = []
     word_start = True
     idx, n = 0, len(line)
     while idx < n:
         ch = line[idx]
-        if quote == "'":
+        if squote is not None:
+            if squote == "$'" and ch == "\\" and idx + 1 < n:
+                idx += 2
+                continue
             if ch == "'":
-                quote = None
-        elif quote is not None:
+                squote = None
+        elif stack and stack[-1] is None:
             if ch == "\\" and idx + 1 < n:
                 idx += 2
                 continue
-            if ch == quote[-1]:
-                quote = None
+            if ch == '"':
+                stack.pop()
+            elif ch == "$" and line[idx + 1 : idx + 2] == "(":
+                stack.append([1])
+                word_start = True
+                idx += 2
+                continue
         else:
             if ch == "\\" and idx + 1 < n:
                 word_start = False
                 idx += 2
                 continue
             if ch == "$" and line[idx + 1 : idx + 2] == "'":
-                quote = "$'"
+                squote = "$'"
                 word_start = False
                 idx += 2
                 continue
-            if ch in ("'", '"'):
-                quote = ch
-            elif ch == "#" and word_start:
+            if ch == "'":
+                squote = "'"
+            elif ch == '"':
+                stack.append(None)
+            elif stack and ch == "(":
+                stack[-1][0] += 1  # type: ignore[index]
+            elif stack and ch == ")":
+                stack[-1][0] -= 1  # type: ignore[index]
+                if stack[-1][0] == 0:  # type: ignore[index]
+                    stack.pop()
+            elif ch == "#" and word_start and not stack:
                 return line[:idx]
             word_start = ch in " \t;"
         idx += 1
@@ -259,11 +276,14 @@ def _strip_js_comments_and_extract_tags(lines: list[str]) -> tuple[list[str], li
     tags: list[tuple[str, int]] = []
     in_block = False
     in_template = False
+    interp_depth = 0
     for lineno, raw in enumerate(lines, 1):
         out: list[str] = []
-        call: list[str] = []
-        quote: str | None = "`" if in_template else None
-        template_call_start = 0
+        call: list[tuple[str, int | None]] = []
+        quote: str | None = "`" if in_template and interp_depth == 0 else None
+        template_id: int | None = 0 if in_template else None
+        multiline: set[int] = {0} if in_template else set()
+        next_id = 1
         idx, n = 0, len(raw)
         while idx < n:
             if in_block:
@@ -275,22 +295,34 @@ def _strip_js_comments_and_extract_tags(lines: list[str]) -> tuple[list[str], li
             ch = raw[idx]
             if quote is not None:
                 step = 2 if ch == "\\" and idx + 1 < n else 1
-                out.append(raw[idx : idx + step])
-                if not in_template:
-                    call.append(raw[idx : idx + step])
+                if quote == "`" and ch == "$" and raw[idx + 1 : idx + 2] == "{":
+                    out.append("${")
+                    call.append(("${", None))
+                    quote, interp_depth = None, 1
+                    idx += 2
+                    continue
+                chunk = raw[idx : idx + step]
+                out.append(chunk)
+                call.append((chunk, template_id if quote == "`" else None))
                 if step == 1 and ch == quote:
+                    if quote == "`":
+                        template_id = None
+                        in_template = False
                     quote = None
-                    in_template = False
                 idx += step
                 continue
             if ch in ("'", '"', "`"):
                 quote = ch
                 out.append(ch)
-                call.append(ch)
-                template_call_start = len(call)
-                idx += 1
+                if ch == "`":
+                    template_id = next_id
+                    next_id += 1
+                    call.append((ch, template_id))
+                else:
+                    call.append((ch, None))
             elif ch == "/" and idx + 1 < n and raw[idx + 1] == "*":
                 in_block, idx = True, idx + 2
+                continue
             elif ch == "/" and idx + 1 < n and raw[idx + 1] == "/":
                 body = raw[idx + 2 :].strip()
                 m = _HASH_TAG_RE.match(body)
@@ -302,13 +334,23 @@ def _strip_js_comments_and_extract_tags(lines: list[str]) -> tuple[list[str], li
                 break
             else:
                 out.append(ch)
-                call.append(ch)
+                call.append((ch, None))
+                if interp_depth:
+                    if ch == "{":
+                        interp_depth += 1
+                    elif ch == "}":
+                        interp_depth -= 1
+                        if interp_depth == 0:
+                            quote = "`"
                 idx += 1
-        if quote == "`" and not in_template:
+                continue
+            idx += 1
+        if quote == "`" or interp_depth:
             in_template = True
-            del call[template_call_start:]
+            if template_id is not None:
+                multiline.add(template_id)
         code_lines.append("".join(out))
-        call_lines.append("".join(call))
+        call_lines.append("".join(c for c, tid in call if tid is None or tid not in multiline))
     return code_lines, call_lines, tags
 
 
@@ -1160,8 +1202,8 @@ def audit_guards(
     if emit_touched_telemetry:
         _emit_touched_event("error" if not cmp_ok else ("deny" if matched_touched else "allow"), cmp_ok, base_ref)
 
-    changed_files = set(_git(root_dir, "diff", "--name-only", base_ref, "--").stdout.splitlines())
-    changed_files.update(_git(root_dir, "ls-files", "--others", "--exclude-standard").stdout.splitlines())
+    changed_files = set(_git(root_dir, "diff", "--name-only", "-z", "--no-renames", base_ref, "--").stdout.split("\0"))
+    changed_files.update(_git(root_dir, "ls-files", "-z", "--others", "--exclude-standard").stdout.split("\0"))
     changed_files.discard("")
 
     guard_refs: dict[str, set[str]] = {}
@@ -1179,6 +1221,7 @@ def audit_guards(
         if base_removed_cache is not None:
             return base_removed_cache
         now_emitted = {(site.file, site.guard_id) for site in all_semantic_sites}
+        now_guard_ids = {site.guard_id for site in all_semantic_sites}
         found: set[str] = set()
         for rel in sorted(changed_files):
             parts = rel.split("/")
@@ -1194,7 +1237,7 @@ def audit_guards(
             if not ext and not (b_lines and b_lines[0].startswith("#!")):
                 continue
             for site in _scan_semantic_file(rel, b_lines, proc.stdout):
-                if (rel, site.guard_id) not in now_emitted:
+                if (rel, site.guard_id) not in now_emitted and (site.guard_id not in now_guard_ids or (root_dir / rel).exists()):
                     found.add(site.guard_id)
         base_removed_cache = found
         return found

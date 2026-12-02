@@ -173,7 +173,7 @@ def _is_strict_guard_entry(entry):
     )
 
 
-ROUTINE_REGISTRY_FIELDS = frozenset({"sites", "test", "layer_note", "telemetry_note", "fail_direction_note", "budget_reason", "remedy_verified", "emitters", "version"})
+ROUTINE_REGISTRY_FIELDS = frozenset({"sites", "test", "layer_note", "telemetry_note", "fail_direction_note", "budget_reason", "remedy_verified", "emitters", "version", "friction_category"})
 
 
 def _guard_contract(entry):

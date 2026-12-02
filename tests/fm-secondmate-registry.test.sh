@@ -157,7 +157,7 @@ test_home_seed_teardown_remote_rollback_and_bootstrap_sync() {
   printf '%s\n' "$$" > "$main_home/state/.lock"
 
   # Seed a local project-less secondmate home -> homes-manifest.json records it.
-  out=$(FM_HOME="$main_home" HOME="$case_dir/user-home" \
+  out=$(FM_HOME="$main_home" HOME="$case_dir/user-home" FM_STATE_OVERRIDE="$main_home/state" FM_DATA_OVERRIDE="$main_home/data" FM_CONFIG_OVERRIDE="$main_home/config" FM_PROJECTS_OVERRIDE="$main_home/projects" \
     FM_SECONDMATE_CHARTER="Maintain internal firstmate tooling." \
     FM_SECONDMATE_SCOPE="firstmate internal tooling" \
     "$ROOT/bin/fm-home-seed.sh" sm-local "$sub_home" --no-projects 2>&1) \
@@ -176,7 +176,7 @@ exit 1
 SH
   chmod +x "$fakebin/ssh"
   rc=0
-  out=$(PATH="$fakebin:$PATH" FM_HOME="$main_home" HOME="$case_dir/user-home" \
+  out=$(PATH="$fakebin:$PATH" FM_HOME="$main_home" HOME="$case_dir/user-home" FM_STATE_OVERRIDE="$main_home/state" FM_DATA_OVERRIDE="$main_home/data" FM_CONFIG_OVERRIDE="$main_home/config" FM_PROJECTS_OVERRIDE="$main_home/projects" FM_SSH_BIN="$fakebin/ssh" \
     FM_SECONDMATE_CHARTER="Handle remote tasks." \
     FM_SECONDMATE_SCOPE="remote tasks" \
     "$ROOT/bin/fm-remote-home-seed.sh" sm-rem badbox /srv/fm /srv/sm-rem --no-projects 2>&1) || rc=$?
@@ -189,7 +189,7 @@ SH
   mv "$main_home/state/homes-manifest.json" "$case_dir/saved-manifest.json"
   mkdir -p "$main_home/state/homes-manifest.json"
   rc=0
-  out=$(PATH="$fakebin:$PATH" FM_HOME="$main_home" HOME="$case_dir/user-home" \
+  out=$(PATH="$fakebin:$PATH" FM_HOME="$main_home" HOME="$case_dir/user-home" FM_STATE_OVERRIDE="$main_home/state" FM_DATA_OVERRIDE="$main_home/data" FM_CONFIG_OVERRIDE="$main_home/config" FM_PROJECTS_OVERRIDE="$main_home/projects" FM_SSH_BIN="$fakebin/ssh" \
     FM_SECONDMATE_CHARTER="Handle failing manifest remote tasks." \
     FM_SECONDMATE_SCOPE="remote manifest failure" \
     "$ROOT/bin/fm-remote-home-seed.sh" sm-rem-manifest badbox /srv/fm /srv/sm-rem-manifest --no-projects 2>&1) || rc=$?
@@ -218,13 +218,21 @@ yolo=off
 home=$sub_real
 projects=
 EOF
-  chmod 500 "$main_home/data"
+  cat > "$fakebin/mv" <<'SH'
+#!/usr/bin/env bash
+for last; do :; done
+case "$last" in
+  */secondmates.md) exit 1 ;;
+esac
+exec /bin/mv "$@"
+SH
+  chmod +x "$fakebin/mv"
   rc=0
   out=$(PATH="$fakebin:$PATH" FM_HOME="$main_home" HOME="$case_dir/user-home" \
     FM_STATE_OVERRIDE="$main_home/state" FM_DATA_OVERRIDE="$main_home/data" \
     FM_CONFIG_OVERRIDE="$main_home/config" FM_PROJECTS_OVERRIDE="$main_home/projects" \
     "$ROOT/bin/fm-teardown.sh" sm-local 2>&1) || rc=$?
-  chmod 700 "$main_home/data"
+  rm -f "$fakebin/mv"
   [ "$rc" -ne 0 ] || fail "teardown must fail when secondmates.md cannot be rewritten: $out"
   assert_present "$main_home/state/sm-local.meta" "failed registry update must retain sm-local.meta for retry"
 
@@ -296,7 +304,7 @@ EOF
   rm -f "$main_home/state/homes-manifest.json"
   printf -- '- sm-boot - Boot test (home: /tmp/sm-boot; scope: boot; projects: ; added 2026-11-05)\n' \
     > "$main_home/data/secondmates.md"
-  FM_HOME="$main_home" HOME="$case_dir/user-home" \
+  FM_HOME="$main_home" HOME="$case_dir/user-home" FM_STATE_OVERRIDE="$main_home/state" FM_DATA_OVERRIDE="$main_home/data" FM_CONFIG_OVERRIDE="$main_home/config" FM_PROJECTS_OVERRIDE="$main_home/projects" \
     FM_BOOTSTRAP_DETECT_ONLY=1 FM_BOOTSTRAP_NETWORK=skip \
     "$ROOT/bin/fm-bootstrap.sh" >/dev/null 2>&1 || true
   assert_absent "$main_home/state/homes-manifest.json" "detect-only bootstrap must not write homes-manifest.json"
@@ -305,13 +313,13 @@ EOF
   reg_lock=$(secondmate_registry_lock_path "$main_home/state")
   mkdir -p "$reg_lock"
   printf '%s\n' "$$" > "$reg_lock/pid"
-  FM_HOME="$main_home" HOME="$case_dir/user-home" \
+  FM_HOME="$main_home" HOME="$case_dir/user-home" FM_STATE_OVERRIDE="$main_home/state" FM_DATA_OVERRIDE="$main_home/data" FM_CONFIG_OVERRIDE="$main_home/config" FM_PROJECTS_OVERRIDE="$main_home/projects" \
     FM_BOOTSTRAP_NETWORK=skip \
     "$ROOT/bin/fm-bootstrap.sh" >/dev/null 2>&1 || true
   rm -rf "$reg_lock"
   assert_absent "$main_home/state/homes-manifest.json" "bootstrap must skip manifest publish while registry lock is held"
 
-  FM_HOME="$main_home" HOME="$case_dir/user-home" \
+  FM_HOME="$main_home" HOME="$case_dir/user-home" FM_STATE_OVERRIDE="$main_home/state" FM_DATA_OVERRIDE="$main_home/data" FM_CONFIG_OVERRIDE="$main_home/config" FM_PROJECTS_OVERRIDE="$main_home/projects" \
     FM_BOOTSTRAP_NETWORK=skip \
     "$ROOT/bin/fm-bootstrap.sh" >/dev/null 2>&1 || true
   assert_present "$main_home/state/homes-manifest.json" "bootstrap did not materialize homes-manifest.json"
@@ -320,7 +328,7 @@ EOF
     "bootstrap manifest contents"
   touch -t 202001010000 "$main_home/state/homes-manifest.json"
   before=$(stat_mtime_inode "$main_home/state/homes-manifest.json")
-  FM_HOME="$main_home" HOME="$case_dir/user-home" \
+  FM_HOME="$main_home" HOME="$case_dir/user-home" FM_STATE_OVERRIDE="$main_home/state" FM_DATA_OVERRIDE="$main_home/data" FM_CONFIG_OVERRIDE="$main_home/config" FM_PROJECTS_OVERRIDE="$main_home/projects" \
     FM_BOOTSTRAP_NETWORK=skip \
     "$ROOT/bin/fm-bootstrap.sh" >/dev/null 2>&1 || true
   after=$(stat_mtime_inode "$main_home/state/homes-manifest.json")

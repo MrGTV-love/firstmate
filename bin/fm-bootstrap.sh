@@ -1550,7 +1550,7 @@ if [ "${FM_BOOTSTRAP_DETECT_ONLY:-0}" != 1 ] && local_phase; then
     fi
   fi
   startup_memory_budget_setup
-  if [ -d "$STATE" ] && [ ! -L "$STATE" ]; then
+  if [ ! -L "$STATE" ] && mkdir -p "$STATE" 2>/dev/null && [ -d "$STATE" ]; then
     BOOTSTRAP_REGISTRY_LOCK=$(secondmate_registry_lock_path "$STATE")
     if fm_lock_try_acquire "$BOOTSTRAP_REGISTRY_LOCK"; then
       secondmate_registry_sync_manifest "$DATA/secondmates.md" "$STATE" >/dev/null 2>&1 || true

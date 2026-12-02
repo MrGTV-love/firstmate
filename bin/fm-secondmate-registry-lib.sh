@@ -316,7 +316,7 @@ secondmate_registry_validate_bindings() {
 # unparsed_lines (zero prose summary, scope, or projects). Atomic 0600 publish
 # skipped via cmp -s when byte-identical so mtime stays stable.
 secondmate_registry_sync_manifest() {
-  local reg=${1:-} state_dir=${2:-} target tmp entries_tmp line unparsed=0 rc=0
+  local reg=${1:-} state_dir=${2:-} target tmp entries_tmp line reg_body unparsed=0 rc=0
   SECONDMATE_REGISTRY_ERROR=
   if [ "$#" -ne 2 ] || [ -z "$reg" ] || [ -z "$state_dir" ]; then
     SECONDMATE_REGISTRY_ERROR="usage: secondmate_registry_sync_manifest <reg_path> <state_dir>"
@@ -398,6 +398,11 @@ sys.exit(1)
       SECONDMATE_REGISTRY_ERROR="secondmate registry is unreadable: $reg"
       return 1
     fi
+    reg_body=$(cat -- "$reg" 2>/dev/null) || {
+      rm -f -- "$tmp" "$entries_tmp"
+      SECONDMATE_REGISTRY_ERROR="secondmate registry is unreadable: $reg"
+      return 1
+    }
     while IFS= read -r line || [ -n "$line" ]; do
       case "$line" in
         "- "*)
@@ -416,11 +421,7 @@ sys.exit(1)
           fi
           ;;
       esac
-    done < "$reg" || {
-      rm -f -- "$tmp" "$entries_tmp"
-      SECONDMATE_REGISTRY_ERROR="secondmate registry is unreadable: $reg"
-      return 1
-    }
+    done <<< "$reg_body"
   fi
   if ! python3 -c '
 import json

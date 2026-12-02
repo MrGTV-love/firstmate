@@ -54,7 +54,11 @@ def _load_registry_categories(path):
         return cached
     mapping = {}
     try:
-        raw = json.loads(Path(path).read_text(encoding="utf-8"))
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOCTTY", 0))
+        with os.fdopen(fd, "rb") as handle:
+            if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+                raise ValueError("registry is not a regular file")
+            raw = json.loads(handle.read().decode("utf-8"))
         if isinstance(raw, dict):
             aliases = raw.get("friction_aliases")
             if isinstance(aliases, dict):
