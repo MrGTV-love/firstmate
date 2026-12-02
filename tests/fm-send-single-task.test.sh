@@ -240,7 +240,26 @@ test_backlog_rows_yield_only_their_task_ids() {
   printf '%s\n' '- [ ] fix: investigate timeout [id: task-alpha]' '- [ ] [note] Tagged [id: task-beta]' > "$case_dir/sm/data/backlog.md"
   rc=$(run_send "$case_dir" "$fb" fm-machinery --answers-none "For task-alpha, fix the timeout and note it.")
   expect_code 0 "$rc" "an [id: ] tag replaces the leading-title and bracketed-prefix guesses: $(cat "$case_dir/err")"
+  printf '%s\n' '- [ ] fix: timeout [id=task-alpha]' '- [ ] note: slice id=task-beta' > "$case_dir/sm/data/backlog.md"
+  rc=$(run_send "$case_dir" "$fb" fm-machinery --answers-none "Merge task-alpha and task-beta.")
+  expect_code 1 "$rc" "id= tags are both existing tasks"
+  assert_grep '(task-alpha, task-beta)' "$case_dir/err" "refusal names the id= tag ids"
+  rc=$(run_send "$case_dir" "$fb" fm-machinery --answers-none "For task-alpha, fix the timeout and note it.")
+  expect_code 0 "$rc" "an id= tag replaces the leading-title guess: $(cat "$case_dir/err")"
   pass "backlog rows yield bracketed, tagged, and delimited ids, never prose words"
+}
+
+test_registry_lookup_follows_the_configured_data_directory() {
+  local case_dir fb rc
+  case_dir=$(setup_parent_and_secondmate data-override)
+  fb=$(make_tmux_stub "$case_dir")
+  printf 'window=fm-machinery\nbackend=tmux\nharness=claude\nkind=secondmate\n' > "$case_dir/main/state/fm-machinery.meta"
+  mkdir -p "$case_dir/other-data"
+  mv "$case_dir/main/data/secondmates.md" "$case_dir/other-data/secondmates.md"
+  rc=$(FM_DATA_OVERRIDE="$case_dir/other-data" run_send "$case_dir" "$fb" fm-machinery --answers-none "Merge task-alpha and task-beta.")
+  expect_code 1 "$rc" "the registry in the configured data directory names the home that owns the tasks"
+  assert_grep '(task-alpha, task-beta)' "$case_dir/err" "refusal names the tasks of the registered home"
+  pass "a secondmate without home= resolves its registry from the configured data directory"
 }
 
 test_child_named_like_the_secondmate_and_every_task_row_form_count() {
@@ -527,6 +546,7 @@ test_task_mentions_follow_backlog_rows_and_punctuation
 test_failed_task_lookup_refuses_the_send
 test_unresolvable_or_unreachable_home_refuses_the_send
 test_backlog_rows_yield_only_their_task_ids
+test_registry_lookup_follows_the_configured_data_directory
 test_child_named_like_the_secondmate_and_every_task_row_form_count
 test_guard_checks_a_send_that_reuses_a_correlation
 test_task_binding_is_refused_on_the_typed_plane

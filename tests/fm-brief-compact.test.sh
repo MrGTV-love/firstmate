@@ -68,6 +68,11 @@ test_compact_ship_and_scout_scaffolds_stay_under_4kb_and_render_full_contract() 
   assert_grep "This is a SCOUT task: the deliverable is a written report, not a PR." "$TMP_ROOT/scout-rendered.md" \
     "rendered scout launch contract includes scout Setup prose"
 
+  mkdir -p "$TMP_ROOT/moved-data"
+  FM_HOME="$home" FM_DATA_OVERRIDE="$TMP_ROOT/moved-data" "$BRIEF_BIN" --render-launch "$scout_brief" > "$TMP_ROOT/scout-moved.md" \
+    || fail "a scout must render against a different data directory"
+  assert_grep "$TMP_ROOT/moved-data/compact-scout/report.md" "$TMP_ROOT/scout-moved.md" "the scout report destination follows the launch data directory"
+  assert_no_grep "$home/data/compact-scout/report.md" "$TMP_ROOT/scout-moved.md" "the scaffold persists no second report destination"
   pass "ship and scout scaffolds stay < 4 KB on disk while rendering the complete worker contract"
 }
 

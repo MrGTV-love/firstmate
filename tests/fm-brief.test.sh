@@ -987,7 +987,7 @@ test_scout_and_secondmate_scaffold() {
     || fail "fm-brief.sh scout scaffold exited non-zero"
   brief="$BRIEF_HOME/data/brief-scout-q6/brief.md"
   assert_present "$brief" "scout brief was not scaffolded"
-  assert_grep "report.md" "$brief" "scout brief must point at the report deliverable"
+  assert_grep "brief-scout-q6/report.md" "$(render_launch "$brief" FM_HOME="$BRIEF_HOME")" "scout brief must point at the report deliverable"
   assert_grep "## Captain's intent" "$brief" "scout brief missing Captain's intent subsection"
   assert_grep "## Firstmate spec" "$brief" "scout brief missing Firstmate spec subsection"
   assert_grep "{FIRSTMATE_SPEC}" "$brief" "scout brief missing the spec placeholder"

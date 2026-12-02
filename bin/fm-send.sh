@@ -836,7 +836,7 @@ fm_send_single_task_guard() {
       esac
     else
       send_sm_home=$(fm_meta_get "$TARGET_META" home)
-      if [ -z "$send_sm_home" ] && secondmate_registry_line_for_id "$FM_HOME/data/secondmates.md" "$TARGET_TASK_ID" 2>/dev/null &&
+      if [ -z "$send_sm_home" ] && secondmate_registry_line_for_id "${FM_DATA_OVERRIDE:-$FM_HOME/data}/secondmates.md" "$TARGET_TASK_ID" 2>/dev/null &&
         [ "$SECONDMATE_REGISTRY_REMOTE" -eq 0 ]; then
         send_sm_home=$SECONDMATE_REGISTRY_HOME
       fi
