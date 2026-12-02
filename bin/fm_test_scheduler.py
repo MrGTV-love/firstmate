@@ -160,8 +160,14 @@ class LintPartition:
         return self.selected_paths
 
 
+def _strip_relative_prefix(path: str) -> str:
+    while path.startswith(("./", "../")):
+        path = path.split("/", 1)[1]
+    return path
+
+
 def _compile_glob(pattern: str) -> re.Pattern[str]:
-    norm = pattern.strip().lstrip("./")
+    norm = _strip_relative_prefix(pattern.strip())
     parts: list[str] = ["^"]
     i = 0
     n = len(norm)
@@ -189,7 +195,7 @@ def _compile_glob(pattern: str) -> re.Pattern[str]:
 
 
 def _match_glob(pattern: str, rel_path: str) -> bool:
-    return bool(_compile_glob(pattern).match(rel_path.lstrip("./")))
+    return bool(_compile_glob(pattern).match(_strip_relative_prefix(rel_path)))
 
 
 def _default_manifest() -> dict[str, object]:
@@ -457,7 +463,7 @@ class _RepoDependencyScanner:
                     if sh_names:
                         self.test_source_edges.append((rel, f"tests/{sh_names[-1]}"))
                 for match in self._SHELLCHECK_SOURCE_RE.finditer(txt):
-                    target = match.group(1).lstrip("./")
+                    target = _strip_relative_prefix(match.group(1))
                     if target.startswith("tests/") and target.endswith(".sh"):
                         self.test_source_edges.append((rel, target))
 
@@ -564,7 +570,7 @@ class _RepoDependencyScanner:
                             if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
                                 val = arg.value
                                 for cand in (
-                                    val.lstrip("./"),
+                                    _strip_relative_prefix(val),
                                     f"bin/{Path(val).name}",
                                     f"tests/{Path(val).name}",
                                 ):
@@ -1033,7 +1039,7 @@ def _resolve_changed_selection(
     path_rules = manifest.get("path_rules") if isinstance(manifest.get("path_rules"), list) else []
 
     def resolve_single_path(rel_path: str, depth: int = 0) -> bool:
-        p = rel_path.strip().lstrip("./")
+        p = _strip_relative_prefix(rel_path.strip())
         if not p:
             return True
 

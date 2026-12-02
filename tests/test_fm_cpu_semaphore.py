@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import concurrent.futures
+import fcntl
 import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -120,6 +122,15 @@ class TestCpuSemaphore(unittest.TestCase):
                     self.assertEqual(inner.source, "nested")
                     self.assertEqual(inner.held, 2)
                     self.assertEqual(pool_status(pool_dir=other_pool, cpu_count=4, env={}).held, 0)
+                    for index in range(2):
+                        older_fd = os.open(
+                            Path(nested_env[sem.TOKENS_ENV]) / f"slot-{index}.lock", os.O_RDWR | os.O_CREAT, 0o600
+                        )
+                        try:
+                            with self.assertRaises(BlockingIOError):
+                                fcntl.flock(older_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        finally:
+                            os.close(older_fd)
 
                 # dynamic=False rejects passes > parent_held
                 with self.assertRaisesRegex(ValueError, "FM_CPU_PASS_HELD"):

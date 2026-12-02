@@ -268,6 +268,73 @@ SH
   pass "concurrent workers run with private 0700 TMPDIR and clamp cleanly to FM_CPU_PASS_HELD"
 }
 
+test_family_batch_cap_and_serial_inherited_lease() {
+  local tmp repo out probe tokens holder n peak=0
+  tmp=$(fm_test_tmproot fm-test-run-batch-cap)
+  repo="$tmp/repo"
+  make_exec_fixture "$repo"
+  probe="$tmp/probe"
+  mkdir -p "$probe/live"
+
+  python3 - "$repo/tests/manifest.json" <<'PY'
+import json, sys
+path = sys.argv[1]
+data = json.load(open(path, encoding="utf-8"))
+for name in ("d", "e", "f"):
+    data["tests"][f"tests/fm-fam-{name}.test.sh"] = dict(data["tests"]["tests/fm-fam-c.test.sh"])
+json.dump(data, open(path, "w", encoding="utf-8"), indent=2)
+PY
+  for n in c d e f; do
+    cat >"$repo/tests/fm-fam-$n.test.sh" <<'SH'
+#!/usr/bin/env bash
+mkdir "$FM_TEST_PROBE/live/$$" || exit 1
+find "$FM_TEST_PROBE/live" -mindepth 1 -maxdepth 1 | wc -l >>"$FM_TEST_PROBE/seen.$$"
+sleep 1
+rmdir "$FM_TEST_PROBE/live/$$"
+echo "ok - family member"
+SH
+    chmod +x "$repo/tests/fm-fam-$n.test.sh"
+  done
+  out=$(cd "$repo" && FM_TEST_PROBE="$probe" bin/fm-test-run.sh \
+    tests/fm-fam-c.test.sh tests/fm-fam-d.test.sh tests/fm-fam-e.test.sh tests/fm-fam-f.test.sh 2>&1) \
+    || fail "family batch run failed: $out"
+  assert_contains "$out" "FM_TEST_SUMMARY total=4 failed=0" "family batch summary wrong"
+  for n in $(cat "$probe"/seen.*); do
+    [ "$n" -le "$peak" ] || peak=$n
+  done
+  [ "$peak" -ge 1 ] && [ "$peak" -le 2 ] \
+    || fail "family proven up to 2 workers ran $peak members at once"
+
+  tokens="$tmp/tokens"
+  mkdir -p "$tokens"
+  cat >"$repo/tests/fm-serial-only.test.sh" <<'SH'
+#!/usr/bin/env bash
+[ -e "$FM_TEST_PROBE/released" ] || { echo "not ok - ran while a sibling held the only inherited token"; exit 1; }
+echo "ok - waited for the inherited token"
+SH
+  python3 - "$tokens/slot-0.lock" "$probe" <<'PY' &
+import fcntl, os, sys, time
+fd = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT, 0o600)
+fcntl.flock(fd, fcntl.LOCK_EX)
+open(os.path.join(sys.argv[2], "held"), "w").close()
+time.sleep(2)
+open(os.path.join(sys.argv[2], "released"), "w").close()
+os.close(fd)
+PY
+  holder=$!
+  for _ in $(seq 1 100); do
+    [ -e "$probe/held" ] && break
+    sleep 0.05
+  done
+  [ -e "$probe/held" ] || fail "sibling token holder did not start"
+  out=$(cd "$repo" && FM_TEST_PROBE="$probe" FM_CPU_PASS_HELD=1 FM_CPU_PASS_TOKENS="$tokens" \
+    bin/fm-test-run.sh --jobs 1 tests/fm-serial-only.test.sh 2>&1) \
+    || { wait "$holder"; fail "serial run under a held inherited token did not wait: $out"; }
+  wait "$holder"
+  assert_contains "$out" "FM_TEST_SUMMARY total=1 failed=0" "serial inherited-lease summary wrong"
+  pass "family batches honor their job cap and serial execution leases the inherited token"
+}
+
 test_per_script_timeout_and_no_python_fallback() {
   local tmp repo out rc nopy
   tmp=$(fm_test_tmproot fm-test-run-timeout-nopy)
@@ -309,4 +376,5 @@ test_primary_checkout_guard_refuses_task_and_allows_linked_worktree
 test_unproven_concurrency_guard_refusals
 test_markers_keep_going_gate_skip_and_reports
 test_concurrent_worker_tmpdir_isolation_and_cpu_pass_clamping
+test_family_batch_cap_and_serial_inherited_lease
 test_per_script_timeout_and_no_python_fallback

@@ -4427,7 +4427,7 @@ def take_cpu_pass(key, label, log_fd, state, lease=None, passes=1):
         if pool is None:
             return []
         if lease is not None:
-            fds, _ = pool.acquire_raw_fds(lease[0], lease[1], lease[2], label, log_fd=log_fd, prefix='token')
+            fds, _ = pool.acquire_raw_fds(lease[0], lease[1], lease[2], label, log_fd=log_fd)
             return fds
         directory = str(pool.ensure_pool_dir(pool.resolve_pool_dir()))
         fds, _ = pool.acquire_raw_fds(directory, pool.resolve_pool_size(), passes, label, log_fd=log_fd, prefix='slot')

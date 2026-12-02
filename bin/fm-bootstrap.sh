@@ -1306,7 +1306,7 @@ crew_dispatch_validate() {
 # snapshot's classifier and bin/fm-secondmate-reconcile.sh's nudge stay as
 # backstops for what this cannot see. Never reads or writes another home.
 backlog_record_reconcile() {
-  local marker meta control_lock meta_lock id row label has_record=0 gate_status row_states have_row_states
+  local marker meta control_lock meta_lock id row label has_record=0 gate_status row_states have_row_states owes_json owes_rc
   # A fresh home with no state directory has no physical task records to pair.
   # Keep bootstrap diagnostics working without creating state just for a no-op.
   [ -e "$STATE" ] || [ -L "$STATE" ] || return 0
@@ -1337,8 +1337,15 @@ backlog_record_reconcile() {
       return 2
     fi
     label=$(basename "$marker" .backlog-close)
-    if python3 -I "$SCRIPT_DIR/fm_copy_custody.py" owes-slot --home "$FM_HOME" --state-dir "$STATE" --task "$label" >/dev/null 2>&1; then
+    owes_rc=0
+    owes_json=$(python3 -I "$SCRIPT_DIR/fm_copy_custody.py" owes-slot --home "$FM_HOME" --state-dir "$STATE" --task "$label" --json 2>/dev/null) || owes_rc=$?
+    if [ "$owes_rc" -eq 0 ]; then
       echo "BACKLOG_RECONCILE: $label: its teardown still owes a pool slot return; leaving the recorded close for the teardown retry"
+      continue
+    fi
+    if [ "$owes_rc" -ne 1 ] || ! printf '%s' "$owes_json" |
+      python3 -I -c 'import json, sys; sys.exit(0 if json.load(sys.stdin).get("owed") is False else 1)' 2>/dev/null; then
+      echo "BACKLOG_RECONCILE: $label: whether its teardown still owes a pool slot return cannot be determined; leaving the recorded close for a later replay"
       continue
     fi
     control_lock="$STATE/.control-$label.lock"

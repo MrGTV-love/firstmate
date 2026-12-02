@@ -3930,42 +3930,40 @@ class VernantGovernanceAdapter:
             "owner_id": spec.task_id,
             "branch": spec.branch,
             "owned_paths": list(spec.owned_paths),
+            "base_sha": base,
         }
-        if manifest.get("repo_root") is not None:
-            expected["repo_root"] = exp_root
-        if manifest.get("base_sha") is not None:
-            expected["base_sha"] = base
-        if spec.source_ref and manifest.get("base_ref") is not None:
-            expected["base_ref"] = spec.source_ref
         if spec.source_kind == "reconciled-successor":
             expected["base_source"] = "reconciled-successor"
             expected["source_declaration_sha256"] = spec.source_declaration_sha256
             expected["source_evidence_sha256"] = spec.source_evidence_sha256
-        for key, want_v in expected.items():
-            got_v = manifest.get(key)
-            if key == "owned_paths" and isinstance(got_v, list):
-                if sorted(got_v) != sorted(want_v):
-                    # fm-guard: slot-provision-attestation
-                    raise CustodyRefusal("slot-provision-attestation", "attestation-mismatch", f"slot_custody identity mismatch: {key}")
-            elif key == "repo_root" and isinstance(got_v, str):
-                if os.path.realpath(got_v) != want_v and os.path.realpath(got_v) != os.path.realpath(spec.project):
-                    # fm-guard: slot-provision-attestation
-                    raise CustodyRefusal("slot-provision-attestation", "attestation-mismatch", f"slot_custody identity mismatch: {key}")
-            elif key == "worktree_path" and isinstance(got_v, str):
-                if os.path.realpath(got_v) != want_v:
-                    # fm-guard: slot-provision-attestation
-                    raise CustodyRefusal("slot-provision-attestation", "attestation-mismatch", f"slot_custody identity mismatch: {key}")
-            elif got_v != want_v:
-                # fm-guard: slot-provision-attestation
-                raise CustodyRefusal("slot-provision-attestation", "attestation-mismatch", f"slot_custody identity mismatch: {key}")
-        if manifest.get("lifecycle_state") not in (None, "worktree_active"):
+        st = self.inspect_slot_custody(spec.project, spec.copy)
+        active = st.get("active_manifest") if isinstance(st, dict) else None
+        if not isinstance(st, dict) or st.get("manifest_state") != "active" or not st.get("slot_id_hash16") or not isinstance(active, dict):
             # fm-guard: slot-provision-attestation
-            raise CustodyRefusal("slot-provision-attestation", "attestation-mismatch", "manifest is not worktree_active")
-        if not manifest_path:
-            st = self.inspect_slot_custody(spec.project, spec.copy)
-            if not isinstance(st, dict) or st.get("manifest_state") != "active" or not st.get("slot_id_hash16"):
+            raise CustodyRefusal("slot-provision-attestation", "attestation-mismatch", "slot_custody did not confirm active manifest after provision")
+        for attested in (manifest, active):
+            want = dict(expected)
+            if attested.get("repo_root") is not None:
+                want["repo_root"] = exp_root
+            if spec.source_ref and attested.get("base_ref") is not None:
+                want["base_ref"] = spec.source_ref
+            for key, want_v in want.items():
+                got_v = attested.get(key)
+                if key == "owned_paths" and isinstance(got_v, list):
+                    ok = sorted(got_v) == sorted(want_v)
+                elif key == "repo_root" and isinstance(got_v, str):
+                    ok = os.path.realpath(got_v) in (want_v, os.path.realpath(spec.project))
+                elif key == "worktree_path" and isinstance(got_v, str):
+                    ok = os.path.realpath(got_v) == want_v
+                else:
+                    ok = got_v == want_v
+                if not ok:
+                    # fm-guard: slot-provision-attestation
+                    raise CustodyRefusal("slot-provision-attestation", "attestation-mismatch", f"slot_custody identity mismatch: {key}")
+            if attested.get("lifecycle_state") not in (None, "worktree_active"):
                 # fm-guard: slot-provision-attestation
-                raise CustodyRefusal("slot-provision-attestation", "attestation-mismatch", "slot_custody did not confirm active manifest after provision")
+                raise CustodyRefusal("slot-provision-attestation", "attestation-mismatch", "manifest is not worktree_active")
+        if not manifest_path:
             manifest_path = f"slot_custody:{st['slot_id_hash16']}"
         return ProvisionAttestation(
             status="PASS",
@@ -3977,6 +3975,7 @@ class VernantGovernanceAdapter:
         )
 
     def provision_slot(self, spec: ProvisionSlotSpec) -> ProvisionAttestation:
+        _check_assigned_slot_copy(spec.project, spec.copy)
         custody_root = self.slot_custody_root(spec.project, spec.copy)
         if custody_root is not None:
             return self._provision_via_slot_custody(custody_root, spec)
@@ -4278,12 +4277,13 @@ class VernantGovernanceAdapter:
                     "slot_custody did not attest retirement; branch preserved",
                 )
             post = self.inspect_slot_custody(project, slot, state_dir=state_dir)
-            if isinstance(post, dict) and post.get("manifest_state") in ("active", "corrupt", "disagreed"):
+            post_state = post.get("manifest_state") if isinstance(post, dict) else None
+            if post_state not in ("absent", "retired"):
                 # fm-guard: slot-provision-attestation
                 raise CustodyRefusal(
                     "slot-provision-attestation",
                     "manifest-stayed-active",
-                    f"slot_custody returned success but manifest_state is {post.get('manifest_state')}; branch preserved",
+                    f"slot_custody returned success but manifest_state is {post_state}; branch preserved",
                 )
             return
         durable, legacy = self.slot_record_paths(project, slot, state_dir)
@@ -6463,6 +6463,33 @@ def owes_slot_return(home: Path, state_dir: Path, task_id: str) -> OwedSlotStatu
     return OwedSlotStatus(False, None, None, source, "pool slot already released")
 
 
+def _legacy_return_pending_owed_slot(home: Path, state_dir: Path, task_id: str) -> tuple[bool, Path | None]:
+    """Whether a legacy return-pending marker still names a slot this task claims: (owed, slot)."""
+    marker = state_dir / f"{task_id}.teardown-return-pending"
+    if not os.path.lexists(marker):
+        return False, None
+    slot_raw = ""
+    with contextlib.suppress(OSError, UnicodeDecodeError):
+        slot_raw = _read_meta(marker).get("slot") or ""
+    slot = canonical_dir(slot_raw) if slot_raw else None
+    if slot is None:
+        return marker.is_symlink(), None
+    leg_st, leg_task, _ = _read_legacy_slot_owner(slot)
+    if leg_st == "present" and leg_task == task_id:
+        return True, slot
+    state_json = slot.parent.parent / "treehouse-state.json"
+    if state_json.is_file():
+        try:
+            rows = _match_slot_rows(parse_treehouse_state_strict(state_json), slot)
+        except ValueError:
+            return True, slot
+        for r in rows:
+            own, _, otid, _ = parse_lease_holder(r.lease_holder, this_home=home) if r.leased else ("none", None, None, False)
+            if (own == "this-home" and otid == task_id) or (r.leased and r.lease_holder == task_id):
+                return True, slot
+    return False, None
+
+
 # ---------------------------------------------------------------------------
 # Entry Point 3: acquire_copy (programmatic get --lease, idle proof, skip, provision/adopt)
 # ---------------------------------------------------------------------------
@@ -8247,6 +8274,27 @@ def acquire_copy(req: AcquireCopyRequest, ports: CustodyPorts) -> AcquireCopyRes
                             skipped_list.append(SkippedCopyRecord(str(cand), skip_holder, skip_rsn))
                             continue
 
+                if req.mode == "fresh":
+                    post_clean, post_dirty, post_err = _worktree_dirty_entries(cand, allow_claude_untracked=False, check_index_flags=True)
+                    post_head = _git(cand, "rev-parse", "--verify", "HEAD^{commit}").stdout.strip()
+                    post_rsn = post_err or (
+                        f"copy changed after its idle proof: {', '.join(post_dirty[:5])}"
+                        if not post_clean
+                        else (f"HEAD {post_head[:12]} is not the selected base {req.base_sha[:12]}" if req.base_sha and post_head != req.base_sha else "")
+                    )
+                    if post_rsn:
+                        if prepared:
+                            dtl = f"governed copy {cand} failed its post-move proof ({post_rsn}); copy is left exactly as it is"
+                            raise _AcquirePartialRefusal(
+                                # fm-guard: pooled-copy-no-discard
+                                CustodyRefusal("pooled-copy-no-discard", "refused_after_preparation", dtl),
+                                _partial_result(cand, eff_br=eff_branch, p_head=prepared_head, p_det=prepared_detached, rsn="refused_after_preparation", dtl=dtl),
+                            )
+                        skip_holder = _keep_skipped_lease()
+                        _record_skipped_copy(eff_data, req.task_id, cand, skip_holder, reason=post_rsn, epoch=ports.clock(), endpoint=req.acquisition_endpoint)
+                        skipped_list.append(SkippedCopyRecord(str(cand), skip_holder, post_rsn))
+                        continue
+
                 # Re-check post-move governance: ff-only may introduce or remove provisioner script; keep early_gov sticky.
                 post_gov = req.mode == "fresh" and req.kind != "secondmate" and ports.governance.is_governed(req.project, cand)
                 governed = early_gov or post_gov
@@ -8269,19 +8317,33 @@ def acquire_copy(req: AcquireCopyRequest, ports: CustodyPorts) -> AcquireCopyRes
 
                 if req.mode == "fresh" and eff_branch:
                     chk = _git(cand, "rev-parse", "--verify", "--quiet", f"refs/heads/{eff_branch}^{{commit}}")
-                    if chk.returncode == 0:
-                        co = _git(cand, "-c", "core.hooksPath=/dev/null", "checkout", "--quiet", eff_branch, "--")
-                    else:
-                        co = _git(cand, "-c", "core.hooksPath=/dev/null", "checkout", "--quiet", "-b", eff_branch, "--")
-                    if co.returncode != 0:
+                    slot_head = _git(cand, "rev-parse", "--verify", "HEAD^{commit}").stdout.strip()
+                    stale_branch = governed and chk.returncode == 0 and (not slot_head or chk.stdout.strip() != slot_head)
+                    co_failed = stale_branch
+                    co_err = ""
+                    if not stale_branch:
+                        co = _git(cand, "-c", "core.hooksPath=/dev/null", "checkout", "--quiet", *(() if chk.returncode == 0 else ("-b",)), eff_branch, "--")
+                        co_failed = co.returncode != 0
+                        co_err = co.stderr.strip()
+                    if co_failed:
                         if prepared or governed:
-                            dtl = f"cannot check out branch {eff_branch} in {cand}; copy is left exactly as it is"
+                            dtl = (
+                                f"existing branch {eff_branch} is not at the prepared commit of {cand}; copy is left exactly as it is"
+                                if stale_branch
+                                else f"cannot check out branch {eff_branch} in {cand}; copy is left exactly as it is"
+                            )
                             raise _AcquirePartialRefusal(
                                 CustodyRefusal("pooled-copy-no-discard", "branch-checkout-failed", dtl),
                                 _partial_result(cand, eff_br=eff_branch, p_head=prepared_head, p_det=prepared_detached, rsn="branch_checkout_failed", dtl=dtl),
                             )
                         # fm-guard: pooled-copy-no-discard
-                        raise CustodyRefusal("pooled-copy-no-discard", "branch-checkout-failed", f"cannot check out branch {eff_branch}: {co.stderr.strip()}")
+                        raise CustodyRefusal(
+                            "pooled-copy-no-discard",
+                            "branch-checkout-failed",
+                            f"existing branch {eff_branch} is not at the prepared commit {slot_head[:12]}"
+                            if stale_branch
+                            else f"cannot check out branch {eff_branch}: {co_err}",
+                        )
 
                 chosen_slot = cand
                 chosen_branch = eff_branch
@@ -9559,7 +9621,8 @@ def _execute_rerecord_slot(
         _atomic_write_text(mp, staged_bytes.decode("utf-8"), mode=0o600)
 
         def _rollback_published() -> str:
-            set_audit_result(audit_path, "rolling-back")
+            with contextlib.suppress(OSError):
+                set_audit_result(audit_path, "rolling-back")
             _atomic_write_text(mp, _read_regular_bytes(archive_path).decode("utf-8"), mode=0o600)
             set_audit_result(audit_path, "rolled-back")
             return f"this run published task {tid}'s record and then restored the prior record from {archive_path}; the audit record {audit_path} is rolled-back; no manifest, copy or journal was changed"
@@ -9581,12 +9644,12 @@ def _execute_rerecord_slot(
                 _check_slot_adopt(project, copy, tid, branch, new_meta, eff_home, eff_state)
             except CustodyRefusal as exc:
                 raise _rerecord_refusal("adopt_postcheck_failed", f"adoption refuses the published record ({exc.rule})", _rollback_published()) from exc
+            set_audit_result(audit_path, "published")
         except CustodyRefusal:
             raise
         except Exception as exc:
             raise _rerecord_refusal("adopt_postcheck_failed", str(exc), _rollback_published()) from exc
 
-        set_audit_result(audit_path, "published")
         added_cnt = sum(1 for ln in report_lines if ln.startswith("added_scope="))
         rel_cnt = sum(1 for ln in report_lines if ln.startswith("released_scope="))
         side_cnt = sum(1 for ln in report_lines if ln.startswith("side_branch_"))
@@ -10093,14 +10156,15 @@ def _find_registered_nested_copies(slot: Path) -> list[Path]:
             f"worktree registration {unreg or real_slot} cannot be read",
             unreg,
         )
-    res = _git(real_slot, "worktree", "list", "--porcelain", "-z")
+    res = _git_bytes(real_slot, "worktree", "list", "--porcelain", "-z")
     if res.returncode != 0:
         raise CustodyUnaskedError(f"cannot list registered worktrees of {real_slot}")
     copies: list[Path] = []
-    for tok in res.stdout.split("\0"):
-        if not tok.startswith("worktree "):
+    for tok in res.stdout.split(b"\0"):
+        if not tok.startswith(b"worktree "):
             continue
-        cand = canonical_dir(tok[9:]) or Path(normalize_nonexistent_path(tok[9:]))
+        raw_path = os.fsdecode(tok[len(b"worktree ") :])
+        cand = canonical_dir(raw_path) or Path(normalize_nonexistent_path(raw_path))
         if is_strict_subpath(cand, real_slot):
             copies.append(cand)
     return copies
@@ -14921,6 +14985,19 @@ def _release_finalize(
             )
 
     if not proj_raw or not Path(proj_raw).is_dir() or route in ("none", "keep", "reassigned"):
+        if kind not in ("scout", "secondmate"):
+            owed, owed_slot = _legacy_return_pending_owed_slot(eff_home, eff_state, tid)
+            covered = owed_slot is not None and any(
+                held and same_path(held, owed_slot) for held in (plan_obj.get("return_slot"), plan_obj.get("enclosing_slot"))
+            )
+            if owed and not covered:
+                owed_text = f"pool slot {owed_slot}, which task {tid} still claims" if owed_slot else "a pool slot that cannot be read from it"
+                # fm-guard: teardown-slot-route-reproof
+                raise CustodyRefusal(
+                    "teardown-slot-route-reproof",
+                    "return-pending-owed",
+                    f"REFUSED: task {tid}'s return-pending record names {owed_text}, but this teardown found no route that returns or holds that slot, so neither record may be retired",
+                )
         if not req.skip_skipped_copies:
             _cleanup_skipped_copies(eff_home, eff_data, tid, ports, project=(proj if proj_raw and proj.is_dir() else None))
         with contextlib.suppress(OSError):
@@ -16640,6 +16717,22 @@ def _done_pr_for_retire(owner: str) -> str:
     return urls[0]
 
 
+def _check_assigned_slot_copy(proj: Path, wt: Path) -> None:
+    iso_ok, iso_r = isolated_check(wt, proj)
+    if not iso_ok or not same_repository(wt, proj):
+        # fm-guard: slot-provision-attestation
+        raise CustodyRefusal("slot-provision-attestation", "not-isolated", f"slot provisioning refused: {iso_r or 'repository_mismatch'}")
+    clean, dirty, derr = _worktree_dirty_entries(wt, allow_claude_untracked=False)
+    if derr or not clean:
+        # fm-guard: slot-provision-attestation
+        raise CustodyRefusal("slot-provision-attestation", "dirty-worktree", f"slot provisioning refused: {derr or dirty[:5]}")
+    for marker in ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply", "sequencer"):
+        gp = _git(wt, "rev-parse", "--path-format=absolute", "--git-path", marker).stdout.strip()
+        if gp and os.path.exists(gp):
+            # fm-guard: slot-provision-attestation
+            raise CustodyRefusal("slot-provision-attestation", "operation-in-progress", f"slot provisioning refused: operation_in_progress ({marker})")
+
+
 def _cmd_prepare_slot_copy(args: argparse.Namespace, ports: CustodyPorts) -> int:
     eff_home = Path(args.home)
     eff_state = Path(args.state_dir) if args.state_dir else Path(os.environ.get("FM_STATE_OVERRIDE") or (eff_home / "state"))
@@ -16655,19 +16748,7 @@ def _cmd_prepare_slot_copy(args: argparse.Namespace, ports: CustodyPorts) -> int
             raise CustodyRefusal("slot-owner-claim", rsn, f"slot custody refused for {args.task} at {wt}: {dtl}")
         return 0
     if act in ("prepare-base", "resume-prepared"):
-        iso_ok, iso_r = isolated_check(wt, proj)
-        if not iso_ok or not same_repository(wt, proj):
-            # fm-guard: slot-provision-attestation
-            raise CustodyRefusal("slot-provision-attestation", "not-isolated", f"slot provisioning refused: {iso_r}")
-        clean, dirty, derr = _worktree_dirty_entries(wt, allow_claude_untracked=False)
-        if derr or not clean:
-            # fm-guard: slot-provision-attestation
-            raise CustodyRefusal("slot-provision-attestation", "dirty-worktree", f"slot provisioning refused: {derr or dirty[:5]}")
-        for marker in ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply", "sequencer"):
-            gp = _git(wt, "rev-parse", "--path-format=absolute", "--git-path", marker).stdout.strip()
-            if gp and os.path.exists(gp):
-                # fm-guard: slot-provision-attestation
-                raise CustodyRefusal("slot-provision-attestation", "operation-in-progress", f"slot provisioning refused: operation_in_progress ({marker})")
+        _check_assigned_slot_copy(proj, wt)
 
         def _do_prepare() -> tuple[str, bool]:
             br_s = _git(wt, "branch", "--show-current").stdout.strip()
@@ -17569,17 +17650,20 @@ def main(argv: Sequence[str] | None = None, ports: CustodyPorts | None = None) -
             home_p = Path(args.home) if args.home else None
             if lease_holder:
                 ownership, owner_home, owner_task, _ = parse_lease_holder(lease_holder, this_home=home_p, known_homes=known_homes)
-            else:
-                lst, ltask, lhome = _read_legacy_slot_owner(canon)
-                if lst == "present":
-                    owner_task = ltask
-                    owner_home = lhome
-                    if args.task and ltask == args.task:
-                        ownership = "this-home"
-                    elif ltask:
-                        ownership = "other-home"
-                elif lst == "unreadable":
+            lst, ltask, lhome = _read_legacy_slot_owner(canon)
+            if lst == "unreadable":
+                ownership = "unverified"
+            elif lst == "present" and ownership in ("none", "this-home"):
+                if ownership == "none":
+                    owner_task, owner_home = ltask, lhome
+                if args.task and ltask != args.task:
+                    ownership, owner_task, owner_home = "other-home", ltask, lhome
+                elif not lhome or home_p is None or not args.task:
                     ownership = "unverified"
+                elif not same_path(lhome, home_p):
+                    ownership, owner_task, owner_home = "other-home", ltask, lhome
+                else:
+                    ownership = "this-home"
             enc = None if is_slot else _enclosing_pool_slot(proj, wt)
             print(
                 json.dumps(
@@ -17839,6 +17923,8 @@ def main(argv: Sequence[str] | None = None, ports: CustodyPorts | None = None) -
                 return 1
             if args.json:
                 print(json.dumps([str(p) for p in copies]))
+            elif any("\n" in str(p) for p in copies):
+                return 1
             else:
                 for p in copies:
                     print(str(p))

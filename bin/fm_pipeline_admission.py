@@ -241,7 +241,7 @@ class InvocationRecord:
 class RunStateSnapshot:
     runs: tuple[RunRecord, ...] = ()
     open_steps: Mapping[str, StepRecord] | None = field(default_factory=dict)
-    invocations: tuple[InvocationRecord, ...] = ()
+    invocations: tuple[InvocationRecord, ...] | None = ()
     repos: Mapping[str, str] = field(default_factory=dict)
     calibration_peaks: Mapping[str, tuple[int, int]] = field(default_factory=dict)
     active_term_bytes: tuple[int, int] | None = None
@@ -724,8 +724,8 @@ class LiveHostTelemetry:
         except (OSError, sqlite3.Error, ValueError):
             open_steps = None
 
-        invocations_list: list[InvocationRecord] = []
-        with suppress(OSError, sqlite3.Error, ValueError):
+        invocations_list: list[InvocationRecord] | None = []
+        try:
             inv_rows = self._store.query(
                 "SELECT rowid, run_id, step_name, session_key, agent, exit_status, started_at, completed_at, duration_ms"
                 " FROM agent_invocations"
@@ -744,6 +744,8 @@ class LiveHostTelemetry:
                         duration_ms=ir[8] if type(ir[8]) is int else 0,
                     )
                 )
+        except (OSError, sqlite3.Error, TypeError, ValueError):
+            invocations_list = None
 
         repos_map: dict[str, str] = {}
         with suppress(OSError, sqlite3.Error, ValueError):
@@ -758,7 +760,7 @@ class LiveHostTelemetry:
         return RunStateSnapshot(
             runs=runs,
             open_steps=open_steps,
-            invocations=tuple(invocations_list),
+            invocations=None if invocations_list is None else tuple(invocations_list),
             repos=repos_map,
             calibration_peaks=peaks,
             active_term_bytes=term,
@@ -1068,7 +1070,7 @@ def _parse_run_state_dict(data: Mapping[str, object]) -> RunStateSnapshot:
                         agent_pid=int(sr["agent_pid"]) if isinstance(sr.get("agent_pid"), int) else None,
                         round_started_at=int(sr["round_started_at"]) if isinstance(sr.get("round_started_at"), int) else None,
                     )
-    inv_list: list[InvocationRecord] = []
+    inv_list: list[InvocationRecord] | None = None if "invocations" in data and data["invocations"] is None else []
     for idx, ir in enumerate(data.get("invocations") or (), start=1):  # type: ignore[arg-type]
         if isinstance(ir, Mapping):
             inv_list.append(
@@ -1121,7 +1123,7 @@ def _parse_run_state_dict(data: Mapping[str, object]) -> RunStateSnapshot:
     return RunStateSnapshot(
         runs=runs,
         open_steps=open_steps,
-        invocations=tuple(inv_list),
+        invocations=None if inv_list is None else tuple(inv_list),
         repos=repos,
         calibration_peaks=peaks,
         active_term_bytes=active_term,
@@ -2224,6 +2226,9 @@ def _history_units(
 ) -> tuple[dict[str, int], frozenset[str]]:
     if not population:
         return {}, frozenset()
+    if run_state.invocations is None:
+        unknown_out.append("invocation rows unreadable")
+        return {run: 1 for run in population}, frozenset()
     if not has_pool_dir:
         created_by_id = {r.id: r.created_at for r in run_state.runs}
         before = frozenset(
@@ -3507,6 +3512,8 @@ def _hold_bound(
     now_epoch = getattr(telemetry, "epoch_now", telemetry.now)()
     elapsed = None if type(round_started) is not int else max(0.0, now_epoch - round_started)
     try:
+        if run_state.invocations is None:
+            raise ValueError("invocation rows unreadable")
         p99, counted, held_cnt, ambiguous = _step_p99(step, run_state.invocations, _held_launches(directory))
     except (OSError, ValueError):
         p99, counted, held_cnt, ambiguous = None, 0, 0, 0

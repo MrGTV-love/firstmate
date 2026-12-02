@@ -188,6 +188,22 @@ class TestEvaluateAdmissionWithFixtureTelemetry(unittest.TestCase):
             self.assertEqual(dec_ce.outcome, "wait")
             self.assertIn("database is locked", dec_ce.reason)
 
+            tel_inv = FixtureTelemetry(
+                {
+                    "run_state": {
+                        "runs": [{"id": "r0", "repo_id": "r", "status": "running", "counted": True, "created_at": 600}],
+                        "open_steps": {"r0": {"step_name": "test", "status": "running"}},
+                        "invocations": None,
+                        "calibration_peaks": PEAKS_13,
+                        "active_term_bytes": GIB,
+                    },
+                    "host": {"avail_bytes": 64 * GIB, "total_bytes": 128 * GIB, "cpu_count": 9},
+                }
+            )
+            dec_inv = evaluate_admission(telemetry=tel_inv, pool_dir=pool)
+            self.assertEqual(dec_inv.outcome, "wait")
+            self.assertIn("invocation rows unreadable", dec_inv.reason)
+
             # Unreadable source -> refuse (125)
             tel_bad = FixtureTelemetry({"unreadable_error": "state.sqlite missing"})
             dec_bad = evaluate_admission(telemetry=tel_bad, pool_dir=pool)
@@ -339,6 +355,22 @@ class TestLiveHostTelemetrySQLiteContract(unittest.TestCase):
                 self.assertEqual(snap.agent_timeout_secs, 14400.0)
             finally:
                 writer.close()
+
+    def test_unreadable_invocation_rows_are_not_an_empty_history(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            db_path = tmp / "state.sqlite"
+            self._create_state_db(db_path)
+            tel = LiveHostTelemetry(db_path=db_path, config_path=tmp / "config.yaml", fm_home=tmp / "fmhome")
+            self.assertEqual(tel.read_run_state().invocations, ())
+            conn = sqlite3.connect(db_path)
+            try:
+                conn.execute("DROP TABLE agent_invocations")
+                conn.commit()
+            finally:
+                conn.close()
+            tel_dropped = LiveHostTelemetry(db_path=db_path, config_path=tmp / "config.yaml", fm_home=tmp / "fmhome")
+            self.assertIsNone(tel_dropped.read_run_state().invocations)
 
     def test_immutable_fallback_in_readonly_parent_directory(self) -> None:
         with tempfile.TemporaryDirectory() as td:

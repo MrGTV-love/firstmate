@@ -1769,10 +1769,10 @@ SH
 }
 
 # The stamp's rollback after a failed close publication leaves the record
-# unstamped; the return-pending record written at reservation must then match
-# that rolled-back record again, not the stamp that no longer exists.
+# unstamped; it must then read as a live task that still holds its leased slot,
+# not as a finalize that owes one.
 test_legacy_stamp_rollback_rebinds_the_return_pending_record() {
-  local case_dir rc
+  local case_dir rc owes
   make_lease_modeling_pool_case pool-legacy-rollback-pending ''
   case_dir=$POOL_CASE
   # A legacy record is torn down only once its endpoint reads missing.
@@ -1789,13 +1789,14 @@ test_legacy_stamp_rollback_rebinds_the_return_pending_record() {
     run_teardown "$case_dir" --legacy-record > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
   expect_code 1 "$rc" "an unrecordable close must fail the legacy teardown: $(cat "$case_dir/stderr")"
   [ "$(legacy_meta_gen_count "$case_dir")" = 0 ] || fail 'the failed close publication left the legacy stamp in place'
-  assert_present "$case_dir/state/task-x1.teardown-return-pending" 'the reserved slot lost its return-pending record'
   jq -e '.worktrees[0].leased == true' "$case_dir/pool/treehouse-state.json" >/dev/null \
     || fail 'the failed close publication released the reserved slot'
-  FM_HOME="$case_dir/primary-home" bash -c '. "$1/bin/fm-wake-lib.sh"; fm_teardown_return_pending "$2" task-x1' \
-    _ "$ROOT" "$case_dir/state" \
-    || fail 'the rolled-back record no longer matches its return-pending record'
-  pass 'a rolled-back legacy stamp leaves its return-pending record bound to the unstamped record'
+  assert_present "$case_dir/state/task-x1.meta" 'the failed close publication retired the task record'
+  owes=$(python3 -I "$ROOT/bin/fm_copy_custody.py" owes-slot --home "$case_dir/primary-home" \
+    --state-dir "$case_dir/state" --task task-x1 --json) || true
+  printf '%s' "$owes" | jq -e '.owed == false' >/dev/null \
+    || fail "the rolled-back record does not read as a live task that still holds its slot: $owes"
+  pass 'a rolled-back legacy stamp leaves a live task record that still holds its leased slot'
 }
 
 test_return_pending_write_failure_refuses_and_the_retry_finishes() {

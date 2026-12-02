@@ -2141,7 +2141,7 @@ parse_orca_worktree_result() {
 }
 
 spawn_abort_cleanup() {
-  local status=$? skill_meta_tmp
+  local status=$? skill_meta_tmp endpoint_open=0 projected_endpoint='' wt_status
   if [ -n "$SPAWN_BASE_REF" ]; then
     git -C "$PROJ_ABS" update-ref -d "$SPAWN_BASE_REF" >/dev/null 2>&1 || true
     SPAWN_BASE_REF=
@@ -2171,6 +2171,9 @@ spawn_abort_cleanup() {
       fi
     fi
   fi
+  if [ "$HERDR_PROJECTION_ABORT_CLEANUP" = 1 ] && [ -n "$HERDR_PROJECTION_ABORT_TASK_PANE" ]; then
+    projected_endpoint="$HERDR_PROJECTION_ABORT_SESSION:$HERDR_PROJECTION_ABORT_TASK_PANE"
+  fi
   if [ "$HERDR_PROJECTION_ABORT_CLEANUP" = 1 ] &&
     [ "$HERDR_PRESENTATION_ORDER_LOCK_HELD" != 1 ]; then
     if ! spawn_herdr_presentation_order_lock_acquire "${HERDR_PROJECTION_ABORT_SESSION:-}"; then
@@ -2199,16 +2202,19 @@ spawn_abort_cleanup() {
       tmux kill-window -t "$SPAWN_TREEHOUSE_ABORT_TARGET" || {
         echo "error: could not close this attempt's endpoint window $SPAWN_TREEHOUSE_ABORT_TARGET" >&2
         status=1
+        endpoint_open=1
       }
     else
       if ! fm_backend_kill "$BACKEND" "$SPAWN_TREEHOUSE_ABORT_TARGET" \
         "${ZELLIJ_TAB_ID:-}" "$W"; then
         echo "error: could not close this attempt's endpoint $SPAWN_TREEHOUSE_ABORT_TARGET" >&2
         status=1
+        endpoint_open=1
       elif [ "$BACKEND" = herdr ] &&
         ! fm_backend_herdr_endpoint_confirmed_gone "$SPAWN_TREEHOUSE_ABORT_TARGET"; then
         echo "error: endpoint pane $SPAWN_TREEHOUSE_ABORT_TARGET was not confirmed closed; reconcile this attempt before retrying" >&2
         status=1
+        endpoint_open=1
       fi
     fi
   fi
@@ -2216,7 +2222,9 @@ spawn_abort_cleanup() {
   if [ "$SPAWN_ACQUIRE_LEASED" = 1 ] && [ "$SPAWN_ACQUIRE_PARTIAL_REFUSAL" = 0 ] && [ "$FM_SLOT_PROVISIONED" = 0 ] &&
     [ "$RELAUNCH" -eq 0 ] && [ "$SPAWN_LAUNCH_SENT" = 0 ] && [ -n "${WT:-}" ] &&
     [ -n "${SPAWN_ACQUIRE_HOLDER:-}" ] && [ ! -e "$STATE/$ID.meta" ] && [ ! -L "$STATE/$ID.meta" ] &&
-    [ -z "$(git -C "$WT" status --porcelain --untracked-files=all 2>/dev/null)" ]; then
+    [ "$endpoint_open" = 0 ] &&
+    { [ -z "$projected_endpoint" ] || fm_backend_herdr_endpoint_confirmed_gone "$projected_endpoint"; } &&
+    wt_status=$(git -C "$WT" status --porcelain --untracked-files=all 2>/dev/null) && [ -z "$wt_status" ]; then
     git -C "$WT" -c core.hooksPath=/dev/null checkout --quiet --detach >/dev/null 2>&1 || true
     if [ -n "${BRANCH:-}" ]; then
       git -C "$PROJ_ABS" branch -d "$BRANCH" >/dev/null 2>&1 || true

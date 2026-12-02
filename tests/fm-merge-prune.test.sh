@@ -3276,7 +3276,7 @@ test_unsafe_mutations_are_caught() {
   [ -n "$table" ] || return 1
   tree=' '  table=$(ps -axo pid=,ppid= 2>/dev/null) || true
   tree=' scn_partial_process_table_proves_no_agent_gone "a partly read process table"
-  expect_caught claim-of-another-home-passes fm-merge-prune.sh '  if [ "$FM_TREEHOUSE_SLOT_OWNER" = mine ] && ! same_home "$FM_TREEHOUSE_SLOT_OWNER_HOME"; then' '  if false; then' scn_slot_claimed_by_the_same_task_id_of_another_home_is_kept "home check of the slot claim"
+  expect_caught claim-of-another-home-passes fm-merge-prune.sh '    this-home|none) ;;' '    this-home|none|other-home|unverified) ;;' scn_slot_claimed_by_the_same_task_id_of_another_home_is_kept "home check of the slot claim"
   expect_caught failed-wake-is-sent fm-merge-prune.sh '  if fm_wake_append check "merge-prune:$ID" "$1"; then' '  fm_wake_append check "merge-prune:$ID" "$1" || true
   if true; then' scn_failed_wake_append_is_not_recorded_as_sent "recording a wake as sent only when appended"
   expect_caught no-process-check $lib "  out=\$(printf '%s\\n' \"\$out\" | sort -u | tr '\\n' ' ')" '  out=' scn_live_process_is_kept "live-process proof"
@@ -3291,8 +3291,8 @@ test_unsafe_mutations_are_caught() {
   expect_caught conformance-manifest-by-path-suffix $lib '    scripts/hooks/_conformance_manifest.json) return 0 ;;' '    *scripts/hooks/_conformance_manifest.json) return 0 ;;' scn_ignored_entries_get_teardowns_verdict "exact path of the conformance manifest"
   expect_caught conformance-manifest-by-name-prefix $lib '    scripts/hooks/_conformance_manifest.json) return 0 ;;' '    scripts/hooks/_conformance_manifest.json*) return 0 ;;' scn_ignored_entries_get_teardowns_verdict "exact name of the conformance manifest"
   expect_caught scratch-list-adds-a-name-teardown-lacks $lib '    .next|graphify-out|.import_linter_cache|*.tsbuildinfo) return 0 ;;' '    .next|graphify-out|.import_linter_cache|*.tsbuildinfo|build) return 0 ;;' scn_ignored_entries_get_teardowns_verdict "scratch list kept equal to teardown's"
-  expect_caught no-pool-slot-check $orch '  if ! real=$(fm_mp_real "$wt") || ! fm_treehouse_pool_slot "$project" "$real"; then' '  if ! real=$(fm_mp_real "$wt"); then' scn_plain_git_tree_is_not_a_pool_copy "pool-slot proof"
-  expect_caught no-pool-slot-check-outside-the-pool $orch '  if ! real=$(fm_mp_real "$wt") || ! fm_treehouse_pool_slot "$project" "$real"; then' '  if ! real=$(fm_mp_real "$wt"); then' scn_non_pool_copy_is_kept "pool-slot proof (outside the pool)"
+  expect_caught no-pool-slot-check $orch '  if ! real=$(fm_mp_real "$wt") || ! python3 -I "$SCRIPT_DIR/fm_copy_custody.py" pool-slot-check --project "$project" --worktree "$real" >/dev/null 2>&1; then' '  if ! real=$(fm_mp_real "$wt"); then' scn_plain_git_tree_is_not_a_pool_copy "pool-slot proof"
+  expect_caught no-pool-slot-check-outside-the-pool $orch '  if ! real=$(fm_mp_real "$wt") || ! python3 -I "$SCRIPT_DIR/fm_copy_custody.py" pool-slot-check --project "$project" --worktree "$real" >/dev/null 2>&1; then' '  if ! real=$(fm_mp_real "$wt"); then' scn_non_pool_copy_is_kept "pool-slot proof (outside the pool)"
   expect_caught no-second-classification $orch '  if ! reapable; then
     fm_project_lock_release "$plock" || true' '  if false; then
     fm_project_lock_release "$plock" || true' scn_worker_steered_after_the_first_verdict "second idle classification under the project lock"
@@ -3361,9 +3361,9 @@ test_unsafe_mutations_are_caught() {
   expect_caught exit-accepted-with-an-unreadable-pane $lib '  pane=$(fm_mp_pane_pid "$1")
   [ -n "$pane" ] || return 1' '  pane=$(fm_mp_pane_pid "$1")
   [ -n "$pane" ] || return 0' scn_deliberately_exited_worker_reads_as_stopped_only_for_the_prune "failing closed on a pane that cannot be read"
-  expect_caught no-slot-owner-check $orch '    mine|absent) ;;' '    mine|absent|other) ;;' scn_reassigned_slot_is_never_destroyed "slot-owner re-read"
+  expect_caught no-slot-owner-check $orch '    this-home|none) ;;' '    this-home|none|other-home) ;;' scn_reassigned_slot_is_never_destroyed "slot-owner re-read"
   expect_caught no-project-lock $orch '  fm_project_lock_try "$plock" "merge-prune $ID" >/dev/null 2>&1 || rc=$?' '  :' scn_project_lock_busy_backs_off "project lock"
-  expect_caught returned-lease-not-read $orch '  case "$FM_TASK_COPY_SLOT_STATE" in' '  case unleased in' scn_slot_teardown_keeps_leased_is_left_alone "lease proof of a returned slot"
+  expect_caught returned-lease-not-read $orch '  case "$slot_state" in' '  case unleased in' scn_slot_teardown_keeps_leased_is_left_alone "lease proof of a returned slot"
   expect_caught unread-lease-is-kept $orch '  if [ "$RETURNED_STATE" = kept ]; then' '  if true; then' scn_unread_lease_after_teardown_retries_quietly "a lease read that failed after teardown"
   expect_caught returned-lease-not-reread $orch '  if returned_slot "$copy" "$project"; then' '  if RETURNED_REAL=$copy; then' scn_returned_copy_leased_again_before_the_retry_is_left "lease re-read under the project lock"
   expect_caught returned-ignored-not-proved $orch '  preserve_all "$real" "$dest" || return 1' '  :' scn_returned_copy_with_unique_ignored_file_is_kept "ignored-file proof of a returned copy"
@@ -3449,7 +3449,7 @@ test_over_strict_mutations_are_caught() {
 ' '' scn_pr_head_alone_proves_a_commit_the_default_branch_lacks "merged-PR-head landing rule"
   expect_caught landed-proof-needs-the-default-branch $lib '    && [ "${merged%%$'"'"'\n'"'"'*}" = "$tree" ]; then' '    && false; then' scn_squash_merged_copy_after_the_default_branch_moved_on "default-branch content landing rule"
   expect_caught probe-error-on-silent-exit-1 $lib '  if [ "$rc" -gt 1 ] || [ -n "$err" ]; then' '  if [ "$rc" -gt 0 ] || [ -n "$err" ]; then' scn_failed_process_probe_keeps_the_copy "silent exit 1 means nothing is open"
-  expect_caught every-claim-is-another-home fm-merge-prune.sh '  if [ "$FM_TREEHOUSE_SLOT_OWNER" = mine ] && ! same_home "$FM_TREEHOUSE_SLOT_OWNER_HOME"; then' '  if [ "$FM_TREEHOUSE_SLOT_OWNER" = mine ]; then' scn_scratch_copy_is_removed "own-home slot claim"
+  expect_caught every-claim-is-another-home fm-merge-prune.sh '    this-home|none) ;;' '    none) ;;' scn_scratch_copy_is_removed "own-home slot claim"
   expect_caught clone-under-claude-worktrees-kept $lib '      if [ -e "$copy/$rel/.git" ]; then' '      if false; then' scn_unique_data_under_claude_or_opencode_is_kept "clone under .claude/worktrees"
   expect_caught nested-never-passes fm-merge-prune.sh '    fm_mp_prove_git "$n" "" "$1" "$(proof_scope "$n" "$project")" || return 1' '    false || return 1' scn_clean_nested_copy_goes_with_the_slot "nested-copy removal"
   pass "mutation proof (over-strict direction): tightening any permission makes its removal case fail"

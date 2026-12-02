@@ -3273,16 +3273,15 @@ EOF
   assert_class busy HELD-LIVE-TASK
   assert_contains "$OUT" "process 22222 is running inside it" "newline-escaped row masked genuine holder"
   assert_present "$copy" "apply removed a copy held by process 22222"
-  add_copy 'work\tcopy'
-  tab_copy=$(copy_path 'work\tcopy')
-  cat > "$FAKEBIN/lsof" <<EOF
-#!/usr/bin/env bash
-printf '%s\n' 'p11111' "n/tmp/other\\n\\t$tab_copy" 'p33333' "n${tab_copy%work*}work\\tcopy/sub"
-EOF
-  chmod +x "$FAKEBIN/lsof"
+  add_copy work
+  tab_copy=$(copy_path work)
+  printf '%s\n' p11111 "n/tmp/other\\n\\t$tab_copy" p33333 "n$tab_copy\\tcopy/sub" p55555 "n$tab_copy\\ncopy/sub" p44444 "n$tab_copy/sub\\tdir" > "$W/lsof-rows"
+  printf '#!/usr/bin/env bash\ncat %q\n' "$W/lsof-rows" > "$FAKEBIN/lsof"
   run_sweep --apply
-  [ "$RC" = 0 ] || fail "apply with backslash-escaped lsof path failed ($RC): $OUT"
-  assert_present "$copy" "literal busy copy was affected"
+  [ "$RC" = 0 ] || fail "apply with tab-escaped lsof paths failed ($RC): $OUT"
+  assert_class work HELD-LIVE-TASK
+  assert_contains "$OUT" "process 44444 is running inside it" "a tab in a decoded lsof path was truncated or split its record"
+  assert_present "$tab_copy" "apply removed the copy held by process 44444"
   pass "decoded tabs and newlines in lsof paths preserve process-table record boundaries"
 }
 

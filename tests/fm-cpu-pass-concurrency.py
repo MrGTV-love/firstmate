@@ -1915,6 +1915,7 @@ def case_mixed_version_records():
     spec = importlib.util.spec_from_file_location('fm_cpu_semaphore_u6', tool('fm_cpu_semaphore.py'))
     pool_mod = importlib.util.module_from_spec(spec)
     sys.dont_write_bytecode = True
+    sys.modules[spec.name] = pool_mod
     spec.loader.exec_module(pool_mod)
     directory = root / 'mixed-version-pool'
     pool_mod.ensure_pool_dir(directory)

@@ -203,7 +203,7 @@ def retire_record(args, slot, owner, branch, proof_file, use_custody):
         raise Refusal("entry point did not attest retirement")
     if use_custody:
         post = inspect_slot_status(args.project, slot, state_dir=args.state_dir)
-        if post.get("manifest_state") in ("active", "corrupt", "disagreed"):
+        if post.get("manifest_state") not in ("absent", "retired"):
             raise Refusal(f"entry point returned success but manifest_state is {post.get('manifest_state')}")
 
 

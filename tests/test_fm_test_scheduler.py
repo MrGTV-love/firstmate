@@ -457,6 +457,15 @@ class TestDependencyScannerAndChangedDiff(unittest.TestCase):
                     repo_root=root,
                 )
 
+            (root / ".hidden").mkdir()
+            (root / ".hidden" / "orphan.ts").write_text("export {};\n", encoding="utf-8")
+            for dotted in (".hidden/orphan.ts", "./.hidden/orphan.ts"):
+                with self.assertRaisesRegex(SchedulerError, "no changed-test mapping"):
+                    build_plan(
+                        PlanRequest(changed=True, changed_paths=(dotted,), query_mode="list"),
+                        repo_root=root,
+                    )
+
             # Key-level diff of tests/manifest.json on --changed
             subprocess.run(["git", "-C", str(root), "init", "-q"], check=True)
             subprocess.run(["git", "-C", str(root), "add", "."], check=True)

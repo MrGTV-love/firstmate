@@ -225,8 +225,8 @@ def try_lock(fd: int) -> bool:
         raise
 
 
-def _entry_lock_path(directory: str, index: int, prefix: str = "slot") -> str:
-    return os.path.join(directory, f"{prefix}-{index}.lock")
+def _entry_lock_path(directory: str, index: int) -> str:
+    return os.path.join(directory, f"slot-{index}.lock")
 
 
 def _read_holder(path: str) -> str:
@@ -237,10 +237,10 @@ def _read_holder(path: str) -> str:
         return ""
 
 
-def probe_slots(directory: str, size: int, *, prefix: str = "slot") -> list[tuple[int, bool, str]]:
+def probe_slots(directory: str, size: int) -> list[tuple[int, bool, str]]:
     result: list[tuple[int, bool, str]] = []
     for index in range(size):
-        path = _entry_lock_path(directory, index, prefix=prefix)
+        path = _entry_lock_path(directory, index)
         fd = open_lock(path)
         try:
             free = try_lock(fd)
@@ -250,8 +250,8 @@ def probe_slots(directory: str, size: int, *, prefix: str = "slot") -> list[tupl
     return result
 
 
-def _holders_summary(directory: str, size: int, *, prefix: str = "slot") -> str:
-    labels = [text for _, is_held, text in probe_slots(directory, size, prefix=prefix) if is_held and text]
+def _holders_summary(directory: str, size: int) -> str:
+    labels = [text for _, is_held, text in probe_slots(directory, size) if is_held and text]
     if not labels:
         return "holders unknown"
     shown = labels[:5]
@@ -270,7 +270,6 @@ def acquire_raw_fds(
     *,
     log_fd: int | None = 2,
     notice_stream: TextIO | None = None,
-    prefix: str = "slot",
 ) -> tuple[list[int], tuple[int, ...]]:
     """Serialize multi-slot acquisition on turnstile.lock and lock slot indices in ascending order."""
     if fcntl is None:
@@ -289,7 +288,7 @@ def acquire_raw_fds(
             log_fd,
             notice_stream,
             f"waiting {int(now - started)}s for {passes} CPU pass(es) for {label}: "
-            f"{what}; pool size {size}; {_holders_summary(directory, size, prefix=prefix)}",
+            f"{what}; pool size {size}; {_holders_summary(directory, size)}",
         )
         noticed = True
         next_notice = now + NOTICE_EVERY_SECS
@@ -314,7 +313,7 @@ def acquire_raw_fds(
                         break
                     if index in held_by_slot:
                         continue
-                    fd = open_lock(_entry_lock_path(directory, index, prefix=prefix))
+                    fd = open_lock(_entry_lock_path(directory, index))
                     if try_lock(fd):
                         held_by_slot[index] = fd
                         with suppress(OSError):
@@ -480,7 +479,6 @@ def acquire_passes(
                 eff_label,
                 log_fd=None if notice_stream is not None else 2,
                 notice_stream=notice_stream,
-                prefix="token",
             )
             sub_tokens = Path(make_tokens_dir())
             try:
@@ -519,7 +517,6 @@ def acquire_passes(
         eff_label,
         log_fd=None if notice_stream is not None else 2,
         notice_stream=notice_stream,
-        prefix="slot",
     )
     tok_dir = Path(make_tokens_dir())
     try:
@@ -554,13 +551,13 @@ def start_guard(
     eff_label = label or "guard-caller"
 
     if inherited is not None and inherited > 0 and passes <= inherited and tokens_raw and os.path.isdir(tokens_raw):
-        fds, _ = acquire_raw_fds(tokens_raw, inherited, passes, eff_label, prefix="token")
+        fds, _ = acquire_raw_fds(tokens_raw, inherited, passes, eff_label)
         source = "nested"
     elif inherited is not None and inherited > 0 and passes > inherited and not dynamic:
         raise ValueError(f"--passes must not exceed {HELD_ENV} ({inherited})")
     else:
         directory = ensure_pool_dir(resolve_pool_dir(pool_dir=pool_dir, env=effective_env))
-        fds, _ = acquire_raw_fds(str(directory), size, passes, eff_label, prefix="slot")
+        fds, _ = acquire_raw_fds(str(directory), size, passes, eff_label)
         source = "host"
 
     tok_dir = make_tokens_dir()
@@ -599,7 +596,7 @@ def pool_status(
             holders=(),
             reason=str(exc),
         )
-    probed = probe_slots(str(resolved), size, prefix="slot")
+    probed = probe_slots(str(resolved), size)
     holders = tuple(SlotHolder(slot=idx, holder=text) for idx, is_held, text in probed if is_held)
     held_cnt = len(holders)
     return PoolStatus(
@@ -703,7 +700,7 @@ def _lease_nested_cli(
         _write_wait_ms(wait_file, queued_at)
         return exec_direct(command, env, log_fd)
     try:
-        leased, _ = acquire_raw_fds(tokens_dir, held_count, passes, label, log_fd=log_fd, prefix="token")
+        leased, _ = acquire_raw_fds(tokens_dir, held_count, passes, label, log_fd=log_fd)
     except KeyboardInterrupt:
         return 130
     except Exception as exc:
@@ -778,7 +775,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
         signal.signal(signum, signal.SIG_DFL)
     queued_at = time.monotonic()
     try:
-        held_fds, _ = acquire_raw_fds(str(directory), size, passes, label, log_fd=log_fd, prefix="slot")
+        held_fds, _ = acquire_raw_fds(str(directory), size, passes, label, log_fd=log_fd)
     except KeyboardInterrupt:
         return 130
     except OSError as exc:

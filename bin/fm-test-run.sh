@@ -471,6 +471,7 @@ ITEM_PATHS=()
 ITEM_FAMILIES=()
 ITEM_EXPECTED=()
 CONCURRENT_SCRIPTS=()
+CONCURRENT_JOBS=()
 SERIAL_TAIL_SCRIPTS=()
 CONCURRENT_PHASE_BREAK=__fm_test_concurrent_phase_break__
 PLAN_STATUS=ok
@@ -567,8 +568,15 @@ else
   PLAN_OUT=$(python3 "$SCHEDULER" "${PLAN_ARGS[@]}") || exit $?
   SCRIPTS=()
   prev_concurrent_phase=
-  while IFS=$'\t' read -r rec_kind f1 f2 _f3 f4 f5 f6 _f7; do
+  batch_jobs=
+  while IFS=$'\t' read -r rec_kind f1 f2 f3 f4 f5 f6 _f7; do
     case "$rec_kind" in
+      BATCH)
+        case "$f3" in
+          ''|*[!0-9]*|0*) die "scheduler emitted an invalid batch job limit: $f3" ;;
+        esac
+        batch_jobs=$f3
+        ;;
       STATUS)
         PLAN_STATUS=$f1
         JOBS=$f2
@@ -588,8 +596,10 @@ else
         else
           if [ -n "$prev_concurrent_phase" ] && [ "$f1" != "$prev_concurrent_phase" ]; then
             CONCURRENT_SCRIPTS+=("$CONCURRENT_PHASE_BREAK")
+            CONCURRENT_JOBS+=("")
           fi
           CONCURRENT_SCRIPTS+=("$f2")
+          CONCURRENT_JOBS+=("$batch_jobs")
           prev_concurrent_phase=$f1
         fi
         ;;
@@ -693,6 +703,7 @@ if [ -n "${FM_CPU_PASS_HELD+x}" ]; then
     JOBS=$inherited_passes
   fi
   if [ -n "$inherited_passes" ]; then
+    RUN_PASS_SHARE=$inherited_passes
     CONCURRENT_PASS_SHARE=$inherited_passes
     if [ "${#inherited_passes}" -le 6 ] && [ "${#JOBS}" -le 6 ]; then
       CONCURRENT_PASS_SHARE=$((inherited_passes / JOBS))
@@ -1085,14 +1096,17 @@ else
     done
   }
 
-  for script in "${CONCURRENT_SCRIPTS[@]+"${CONCURRENT_SCRIPTS[@]}"}"; do
+  for concurrent_i in "${!CONCURRENT_SCRIPTS[@]}"; do
+    script=${CONCURRENT_SCRIPTS[$concurrent_i]}
     if [ "$script" = "$CONCURRENT_PHASE_BREAK" ]; then
       while [ "$active_workers" -gt 0 ]; do
         wait_one_completed_job_worker
       done
       continue
     fi
-    while [ "$active_workers" -ge "$JOBS" ]; do
+    worker_cap=${CONCURRENT_JOBS[$concurrent_i]:-$JOBS}
+    [ "$worker_cap" -le "$JOBS" ] || worker_cap=$JOBS
+    while [ "$active_workers" -ge "$worker_cap" ]; do
       wait_one_completed_job_worker
     done
     worker_n=$((worker_n + 1))

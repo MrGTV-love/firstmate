@@ -288,7 +288,7 @@ reap_one() {  # <task-id> <status-line>
 }
 
 emit_pool_wakes() {
-  local pool_json wakes_file emit_list failed_str='' key msg
+  local pool_json wakes_file emit_list failed_str='' key tid cls blocker msg queued=''
   local -a only_ids=("$@")
   local only_str=''
   wakes_file="$REAP_DIR/pool-wakes.json"
@@ -359,13 +359,12 @@ for tid, cls, blocker, detail in incidents:
     prev = prior.get(k_str)
     last_at = int(prev.get("last_wake_epoch", 0)) if isinstance(prev, dict) else 0
     if not prev or (now - last_at >= t_rewake):
-        next_map[k_str] = {"id": tid, "class": cls, "blocker": blocker, "last_wake_epoch": now}
         safe_id = re.sub(r"[^A-Za-z0-9._:-]+", "_", tid)
         safe_cls = re.sub(r"[^A-Za-z0-9._:-]+", "_", cls)
         safe_blk = re.sub(r"[^A-Za-z0-9._:-]+", "_", blocker)
         wkey = f"pool:{safe_id}:{safe_cls}:{safe_blk}"
         msg = f"check: {wkey} - {detail}".replace("\t", " ").replace("\n", " ")[:220]
-        to_emit.append(f"{wkey}\t{msg}")
+        to_emit.append(f"{wkey}\t{tid}\t{cls}\t{blocker}\t{msg}")
     else:
         next_map[k_str] = prev
 
@@ -381,12 +380,40 @@ for row in to_emit:
 PY
   ) || return 0
   [ -n "$emit_list" ] || return 0
-  while IFS=$'\t' read -r key msg; do
+  while IFS=$'\t' read -r key tid cls blocker msg; do
     [ -n "$key" ] || continue
-    fm_wake_append check "$key" "$msg" >/dev/null 2>&1 || true
+    fm_wake_append check "$key" "$msg" >/dev/null 2>&1 || continue
+    queued+="$tid"$'\t'"$cls"$'\t'"$blocker"$'\n'
   done <<EOF
 $emit_list
 EOF
+  [ -n "$queued" ] || return 0
+  QUEUED="$queued" WAKES_FILE="$wakes_file" REAP_DIR="$REAP_DIR" NOW_EPOCH="$NOW" \
+    python3 -I - <<'PY' || true
+import json, os, pathlib
+
+wakes_path = pathlib.Path(os.environ["WAKES_FILE"])
+reap_dir = pathlib.Path(os.environ["REAP_DIR"])
+now = int(os.environ["NOW_EPOCH"])
+wakes = {}
+if wakes_path.is_file() and not wakes_path.is_symlink():
+    try:
+        raw = json.loads(wakes_path.read_text(encoding="utf-8"))
+        if isinstance(raw, dict):
+            wakes = raw
+    except Exception:
+        wakes = {}
+for k_str in os.environ["QUEUED"].splitlines():
+    parts = k_str.split("\t")
+    if len(parts) != 3:
+        continue
+    wakes[k_str] = {"id": parts[0], "class": parts[1], "blocker": parts[2], "last_wake_epoch": now}
+reap_dir.mkdir(parents=True, exist_ok=True)
+tmp = reap_dir / f".pool-wakes.{os.getpid()}.json"
+tmp.write_text(json.dumps(wakes, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+os.chmod(tmp, 0o600)
+os.replace(tmp, wakes_path)
+PY
 }
 
 cmd_scan() {

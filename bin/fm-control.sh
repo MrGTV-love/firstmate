@@ -2188,10 +2188,8 @@ do_relaunch() {
   slot_project=$(fm_meta_get "$META" project)
   if [ "$KIND" != secondmate ] && {
     grep -q '^slot_manifest=' "$META" ||
-      [ -f "$slot_project/scripts/git_management/slot_custody.py" ] ||
-      [ -f "$slot_copy/scripts/git_management/slot_custody.py" ] ||
-      [ -f "$slot_project/scripts/git-stability/provision_existing_slot.py" ] ||
-      [ -f "$slot_copy/scripts/git-stability/provision_existing_slot.py" ]
+      python3 -I "$SCRIPT_DIR/fm_copy_custody.py" prepare-slot-copy --home "$FM_HOME" --state-dir "$STATE" \
+        --project "$slot_project" --worktree "$slot_copy" --task "$ID" --action check-required
   }; then
     slot_governed=1
   fi

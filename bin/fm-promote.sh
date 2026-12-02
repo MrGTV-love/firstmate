@@ -334,6 +334,10 @@ if PROMOTE_ATT_JSON=$("${PROMOTE_SLOT_ARGS[@]}"); then
   FM_SLOT_BASE_SHA=$(printf '%s' "$PROMOTE_ATT_JSON" | python3 -I -c "import json,sys; print(json.load(sys.stdin).get('base_sha') or '')")
 else
   prov_rc=$?
+  if [ "$prov_rc" -eq 2 ] && grep -q '^slot_manifest=' "$META"; then
+    echo "error: task $ID records a governed slot manifest, but slot governance for $PROMOTE_WORKTREE can no longer be found; the recorded slot identity is kept and cannot be attested" >&2
+    prov_rc=1
+  fi
   if [ "$prov_rc" -ne 2 ]; then
     PROMOTE_ON=$(git -C "$PROMOTE_WORKTREE" branch --show-current 2>/dev/null) || PROMOTE_ON=
     if [ "$PROMOTE_ON" = "$BRANCH" ] && [ "$(sed -n 's/^branch=//p' "$META" | tail -n 1)" != "$BRANCH" ]; then

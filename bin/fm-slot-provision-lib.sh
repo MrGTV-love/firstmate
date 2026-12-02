@@ -251,8 +251,14 @@ fm_slot_provision_run() {
       --repo-root "$project" --worktree-path "$copy" --owner-id "$id" \
       --branch "$branch" --base-sha "$base" "${args[@]}" || rc=$?
   fi
+  if [ "$rc" -eq 0 ] && [ "$use_custody" = 1 ]; then
+    status_out=$(fm_slot_custody_status "$project" "$copy" 2>/dev/null) || {
+      echo "error: slot_custody status verification failed after provisioning $copy" >&2
+      rc=1
+    }
+  fi
   if [ "$rc" -eq 0 ]; then
-    python3 -I - "$use_custody" "$report" "$copy" "$id" "$branch" "$base" "$local_ref" "$source_kind" \
+    FM_SLOT_STATUS_JSON=$status_out python3 -I - "$use_custody" "$report" "$copy" "$id" "$branch" "$base" "$local_ref" "$source_kind" \
       "$FM_SLOT_SOURCE_DECLARATION_SHA256" "$FM_SLOT_SOURCE_EVIDENCE_SHA256" "$@" <<'PY' || rc=$?
 import json, os, sys
 try:
@@ -275,11 +281,11 @@ try:
             manifest = json.load(open(mpath, encoding="utf-8"))
         if not isinstance(manifest, dict):
             raise ValueError("slot_custody result lacks manifest object")
-        if manifest.get("base_sha") is None:
-            expected.pop("base_sha", None)
-        if sys.argv[7] and manifest.get("base_ref") is not None:
-            expected["base_ref"] = sys.argv[7]
-        records = (manifest,)
+        status = json.loads(os.environ.get("FM_SLOT_STATUS_JSON") or "null")
+        active = status.get("active_manifest") if isinstance(status, dict) else None
+        if not isinstance(active, dict) or status.get("manifest_state") != "active" or not status.get("slot_id_hash16"):
+            raise ValueError("slot_custody did not confirm an active manifest after provisioning")
+        records = (manifest, active)
     else:
         if sys.argv[7]:
             expected["base_ref"] = sys.argv[7]
@@ -290,7 +296,10 @@ try:
         manifest = json.load(open(report["manifest_path"], encoding="utf-8"))
         records = (report, manifest)
     for rec in records:
-        for key, value in expected.items():
+        want = dict(expected)
+        if use_custody and sys.argv[7] and rec.get("base_ref") is not None:
+            want["base_ref"] = sys.argv[7]
+        for key, value in want.items():
             actual = rec.get(key)
             if key == "worktree_path" and isinstance(actual, str):
                 actual = os.path.realpath(actual)
@@ -298,8 +307,9 @@ try:
                 actual, value = sorted(actual), sorted(value)
             if actual != value:
                 raise ValueError("provisioner identity mismatch: " + key)
-    if manifest.get("lifecycle_state") not in ((None, "worktree_active") if use_custody else ("worktree_active",)):
-        raise ValueError("manifest is not worktree_active")
+    for rec in (records if use_custody else (manifest,)):
+        if rec.get("lifecycle_state") not in ((None, "worktree_active") if use_custody else ("worktree_active",)):
+            raise ValueError("manifest is not worktree_active")
 except (OSError, ValueError, KeyError, TypeError) as exc:
     print("error: invalid slot provisioner attestation: " + str(exc), file=sys.stderr)
     sys.exit(1)
@@ -322,10 +332,6 @@ print(mp if isinstance(mp, str) else "")
 PY
   ) || return 1
   if [ -z "$FM_SLOT_MANIFEST" ] && [ "$use_custody" = 1 ]; then
-    status_out=$(fm_slot_custody_status "$project" "$copy" 2>/dev/null) || {
-      echo "error: slot_custody status verification failed after provisioning $copy" >&2
-      return 1
-    }
     FM_SLOT_MANIFEST=$(printf '%s' "$status_out" | python3 -I -c '
 import json, sys
 d = json.load(sys.stdin)
