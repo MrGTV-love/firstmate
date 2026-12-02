@@ -372,14 +372,14 @@ fm_timeout_free_fd() {
 # from a trap inside the read disarms the read's deadline first, as
 # watcher_cleanup (bin/fm-watch.sh) does.
 fm_nap_open() {
-  local dir
+  local nap_dir
   FM_NAP_FD=
-  dir=$(mktemp -d "${1:-${TMPDIR:-/tmp}}/.fm-nap.XXXXXX" 2>/dev/null) || return 1
-  if ! { mkfifo -m 600 "$dir/f" && FM_NAP_FD=$(fm_timeout_free_fd 20) \
-    && eval "exec $FM_NAP_FD<>\"\$dir/f\""; } 2>/dev/null; then
+  nap_dir=$(mktemp -d "${1:-${TMPDIR:-/tmp}}/.fm-nap.XXXXXX" 2>/dev/null) || return 1
+  if ! { mkfifo -m 600 "$nap_dir/f" && FM_NAP_FD=$(fm_timeout_free_fd 20) \
+    && eval "exec $FM_NAP_FD<>\"\$nap_dir/f\""; } 2>/dev/null; then
     FM_NAP_FD=
   fi
-  rm -rf -- "$dir"
+  rm -rf -- "$nap_dir"
   [ -n "$FM_NAP_FD" ]
 }
 
@@ -395,15 +395,17 @@ fm_nap_open() {
 # step), and on bash 4 and later the first does. After that every nap is the
 # sleep it replaced.
 fm_nap_half() {
-  local rc=0 before=$SECONDS
+  local nap_rc=0 before=$SECONDS
   # shellcheck disable=SC2034 # Read by the caller's loop.
   FM_NAP_HALVES=1
   if [ -n "${FM_NAP_FD:-}" ]; then
     if [ "${BASH_VERSINFO[0]:-3}" -ge 4 ]; then
-      IFS= read -r -t 0.5 -u "$FM_NAP_FD" _ 2>/dev/null || rc=$?
-      [ "$rc" -le 128 ] || return 0
+      # measured: value=0.5 date=2026-12-02 host=Mac-Studio margin=1.0 (a wait length, not a bound on work: the nap replaces the park loop's sleep 0.5, and nothing writes the FIFO, so the read waits the whole value)
+      IFS= read -r -t 0.5 -u "$FM_NAP_FD" _ 2>/dev/null || nap_rc=$?
+      [ "$nap_rc" -le 128 ] || return 0
     else
-      IFS= read -r -t 1 -u "$FM_NAP_FD" _ 2>/dev/null || rc=$?
+      # measured: value=1 date=2026-12-02 host=Mac-Studio margin=1.0 (a wait length, not a bound on work: bash 3.2 reads take whole seconds, so this nap is two of the half seconds above)
+      IFS= read -r -t 1 -u "$FM_NAP_FD" _ 2>/dev/null || nap_rc=$?
       # shellcheck disable=SC2034
       FM_NAP_HALVES=2
       if [ "$SECONDS" != "$before" ]; then
