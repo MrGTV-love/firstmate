@@ -317,6 +317,21 @@ else
   fail "launch brief retry identity is wrong: conflict=$ident_conflict_out first=$ident_first retry=$ident_retry"
 fi
 
+# Large (>100 KB) valid launch briefs extract cleanly under pipefail without SIGPIPE false failure
+large_brief_doorbell=$(
+  {
+    printf '%s\n\n%s\n%s\n' '# Task' '## Firstmate spec' 'Create, seed, recover, or retire a persistent secondmate home.'
+    awk 'BEGIN { for (i = 0; i < 2000; i++) printf "Detail line %04d explaining rollout verification steps cleanly.\n", i }'
+  } | FM_STATE_OVERRIDE="$ADAPT_STATE" bash "$ROOT/bin/fm-operational-input.sh" record launch-brief
+)
+large_brief_out=$(conv_event conv-large-brief "$large_brief_doorbell" | run_adapt_hook)
+if [ "$(delivery_mode "$large_brief_out" secondmate-provisioning)" = inline ] &&
+  jq -e '.hookSpecificOutput.additionalContext | contains("brief_extract_failed") | not' <<<"$large_brief_out" >/dev/null; then
+  pass "bin/fm-claude-skill-hook.sh extracts a >100 KB valid launch brief cleanly under pipefail"
+else
+  fail "hook failed on a >100 KB valid launch brief: $large_brief_out"
+fi
+
 # Non-launch operational records (e.g. away-supervisor wakes) pass their opened body directly
 # to the picker for wake matching rather than requiring launch-brief task sections.
 away_doorbell=$(printf '%s\n' 'Supervisor escalate: stale: worker is stuck and needs deep inspection' |
@@ -612,6 +627,37 @@ if jq -e --arg p "$rel_state_abs/skill-picker-overflow/run." \
   pass "opted-in interactive claude launch canonicalizes relative FM_SKILL_STATE_DIR into the hook command and per-launch --add-dir"
 else
   fail "relative FM_SKILL_STATE_DIR was not canonicalized: argv=$rel_claude cmd=$rel_submit_cmd"
+fi
+
+# Sending SIGTERM to the --exec-claude wrapper forwards termination to the child and cleans up its overflow dir
+SIG_CHILD_PID_FILE="$TMP_ROOT/sig-child.pid"
+SIG_OV_FILE="$TMP_ROOT/sig-child.ov"
+cat >"$EXEC_BIN/claude-sleep" <<'SH'
+#!/usr/bin/env bash
+printf '%s\n' "$$" >"$SIG_CHILD_PID_FILE"
+prev=
+for a in "$@"; do
+  [ "$prev" != --add-dir ] || printf '%s\n' "$a" >"$SIG_OV_FILE"
+  prev=$a
+done
+sleep 60
+SH
+chmod +x "$EXEC_BIN/claude-sleep"
+CLAUDE_LAUNCH_BIN="$EXEC_BIN/claude-sleep" FM_HOME="$EXEC_HOME" FM_SKILL_STATE_DIR="$EXEC_STATE" \
+  SIG_CHILD_PID_FILE="$SIG_CHILD_PID_FILE" SIG_OV_FILE="$SIG_OV_FILE" \
+  bash "$ROOT/bin/fm-claude-skill-hook.sh" --exec-claude -- "hold" </dev/null >/dev/null 2>&1 &
+sig_wrap_pid=$!
+for _ in $(seq 1 50); do [ -s "$SIG_CHILD_PID_FILE" ] && break; sleep 0.1; done
+sig_child_pid=$(cat "$SIG_CHILD_PID_FILE" 2>/dev/null || true)
+sig_ov_dir=$(cat "$SIG_OV_FILE" 2>/dev/null || true)
+kill -TERM "$sig_wrap_pid" 2>/dev/null || true
+wait "$sig_wrap_pid" 2>/dev/null || true
+sleep 0.2
+if [ -n "$sig_child_pid" ] && ! kill -0 "$sig_child_pid" 2>/dev/null && [ -n "$sig_ov_dir" ] && [ ! -e "$sig_ov_dir" ]; then
+  pass "opted-in interactive claude launch forwards SIGTERM to the child process and cleans up its per-launch overflow dir"
+else
+  kill -9 "$sig_child_pid" 2>/dev/null || true
+  fail "SIGTERM on launcher left child alive or overflow dir behind: child=$sig_child_pid ov=$sig_ov_dir"
 fi
 
 # Arguments after the child's own "--" are the caller's prompt, even when one reads like an option

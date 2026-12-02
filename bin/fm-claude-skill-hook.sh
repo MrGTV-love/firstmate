@@ -128,7 +128,26 @@ exec_interactive() {  # <claude|omp> [--] [args...]
   SESSION_OVERFLOW_DIR=$(umask 077 && mktemp -d "$state_dir/skill-picker-overflow/run.XXXXXX") || exit 1
   SESSION_OVERFLOW_DIR=$(cd "$SESSION_OVERFLOW_DIR" && pwd -P) || exit 1
   MERGED_SETTINGS=''
-  trap 'rm -rf -- "$SESSION_OVERFLOW_DIR" ${MERGED_SETTINGS:+"$MERGED_SETTINGS"}' EXIT
+  CHILD_PID=''
+  # shellcheck disable=SC2329 # Invoked via EXIT trap and forward_signal.
+  cleanup_interactive() {
+    rm -rf -- "$SESSION_OVERFLOW_DIR" ${MERGED_SETTINGS:+"$MERGED_SETTINGS"}
+  }
+  # shellcheck disable=SC2329 # Invoked via INT/TERM/HUP traps.
+  forward_signal() {
+    local sig=$1
+    if [ -n "${CHILD_PID:-}" ]; then
+      kill -s "$sig" "$CHILD_PID" 2>/dev/null || true
+      wait "$CHILD_PID" 2>/dev/null || true
+    fi
+    cleanup_interactive
+    trap - "$sig" EXIT
+    kill -s "$sig" "$$" 2>/dev/null || exit 143
+  }
+  trap cleanup_interactive EXIT
+  trap 'forward_signal INT' INT
+  trap 'forward_signal TERM' TERM
+  trap 'forward_signal HUP' HUP
   hook_cmd=$(printf 'FM_HOME=%q FM_CONFIG_OVERRIDE=%q FM_SKILL_STATE_DIR=%q FM_SKILL_OVERFLOW_DIR=%q %q' \
     "$fm_home" "$config_dir" "$state_dir" "$SESSION_OVERFLOW_DIR" "$SCRIPT_DIR/fm-claude-skill-hook.sh")
   hooks=$(jq -cn --arg cmd "$hook_cmd" '{
@@ -139,16 +158,23 @@ exec_interactive() {  # <claude|omp> [--] [args...]
     .hooks.UserPromptSubmit = ((.hooks.UserPromptSubmit // []) + $add.UserPromptSubmit) |
     .hooks.SessionStart = ((.hooks.SessionStart // []) + $add.SessionStart)
   ' <<<"$base") || { echo "error: --settings is not a JSON object" >&2; exit 1; }
-  local rc=0
-  if [ -z "$settings_file" ]; then
-    "${CLAUDE_LAUNCH_BIN:-claude}" --disable-slash-commands --add-dir "$SESSION_OVERFLOW_DIR" --settings "$settings" ${args[@]+"${args[@]}"} || rc=$?
-    exit "$rc"
+  local effective_settings=$settings
+  if [ -n "$settings_file" ]; then
+    # A settings file can hold credentials, so its merged copy stays a private file and only
+    # the path goes on claude's argument list.
+    MERGED_SETTINGS=$(umask 077 && mktemp "$state_dir/claude-settings.XXXXXX") || exit 1
+    printf '%s\n' "$settings" >"$MERGED_SETTINGS" || exit 1
+    effective_settings=$MERGED_SETTINGS
   fi
-  # A settings file can hold credentials, so its merged copy stays a private file and only
-  # the path goes on claude's argument list.
-  MERGED_SETTINGS=$(umask 077 && mktemp "$state_dir/claude-settings.XXXXXX") || exit 1
-  printf '%s\n' "$settings" >"$MERGED_SETTINGS" || exit 1
-  "${CLAUDE_LAUNCH_BIN:-claude}" --disable-slash-commands --add-dir "$SESSION_OVERFLOW_DIR" --settings "$MERGED_SETTINGS" ${args[@]+"${args[@]}"} || rc=$?
+  local rc=0
+  # Preserve original stdin across backgrounding so wait stays interruptible and INT/TERM/HUP
+  # forward immediately to the child Claude process before cleanup.
+  exec 3<&0
+  "${CLAUDE_LAUNCH_BIN:-claude}" --disable-slash-commands --add-dir "$SESSION_OVERFLOW_DIR" --settings "$effective_settings" ${args[@]+"${args[@]}"} <&3 &
+  CHILD_PID=$!
+  exec 3<&-
+  wait "$CHILD_PID" || rc=$?
+  CHILD_PID=''
   exit "$rc"
 }
 

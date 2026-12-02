@@ -246,11 +246,11 @@ fm_typesafe_brief_task() {
     done
   )
   [ -n "$sections" ] || [ "$promoted" -eq 1 ] || return 0
-  if printf '%s\n' "$sections" | awk '
+  if awk '
     $0 == "## Captain'\''s intent" || $0 == "## Firstmate spec" || $0 == "# Current ship Firstmate spec" { next }
-    /[^[:space:]]/ { found = 1; exit 0 }
+    /[^[:space:]]/ { found = 1 }
     END { exit (found ? 0 : 1) }
-  '; then
+  ' <<<"$sections"; then
     FM_TYPESAFE_BRIEF_EXTRACTED=1
   fi
   if [ "$kind" = scout ] || { [ -z "$kind" ] && grep -qxF 'This is a SCOUT task: the deliverable is a written report, not a PR.' "$output"; }; then

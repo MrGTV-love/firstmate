@@ -69,17 +69,25 @@ def detect_wire_leak(req, catalog_skills, delivered_bodies=None, delivered_names
     msg_all = "\n".join(msg_texts)
 
     all_desc_snips = [(s["name"], s["description"][:24].lower()) for s in catalog_skills if len(s.get("description", "")) >= 24]
+    unselected_desc_snips = [(name, snip) for name, snip in all_desc_snips if name.lower() not in selected_set]
     all_names = [s["name"].lower() for s in catalog_skills if len(s.get("name", "")) >= 2]
     unselected_names = [nm for nm in all_names if nm not in selected_set]
 
-    def scan(text, exclude_selected_pairs=False):
+    def scan(text, exclude_selected=False):
         low = text.lower()
         sentinels = [s for s in ["the following skills are available", "<skills>", "<available_skills>", "available skills:"] if s in low]
-        matched_descs = [name for name, snip in all_desc_snips if snip in low]
+        desc_pool = unselected_desc_snips if exclude_selected else all_desc_snips
+        # Count distinct description snippets rather than multiple entries sharing one prefix,
+        # so one ordinary phrase in text cannot falsely count as >=2 leaked descriptions.
+        matched_snips = {}
+        for name, snip in desc_pool:
+            if snip in low and snip not in matched_snips:
+                matched_snips[snip] = name
+        matched_descs = list(matched_snips.values())
         # R2-F2: catch >=2 catalog skill names paired with short/reworded descriptions under ANY header,
         # including colon without space, parenthetical/bracketed pairs, dashes, tables, JSON pairs, and tool schema keys.
-        # Selected names are excluded only for short_pairs in messages (never on system or tools, and never for full descriptions).
-        pair_names = unselected_names if exclude_selected_pairs else all_names
+        # Selected names are excluded only in messages (never on system or tools).
+        pair_names = unselected_names if exclude_selected else all_names
         short_pairs = []
         dash_chars = "\u2014\u2013"
         for nm in pair_names:
@@ -98,9 +106,9 @@ def detect_wire_leak(req, catalog_skills, delivered_bodies=None, delivered_names
         leaked = bool(sentinels) or len(matched_descs) >= 2 or len(short_pairs) >= 2
         return {"leaked": leaked, "sentinels": sentinels, "matched_descs": matched_descs[:5], "short_pairs": short_pairs[:5]}
 
-    s_sys = scan(sys_text, exclude_selected_pairs=False)
-    s_tools = scan(tools_text, exclude_selected_pairs=False)
-    s_msgs = scan(msg_all, exclude_selected_pairs=True)
+    s_sys = scan(sys_text, exclude_selected=False)
+    s_tools = scan(tools_text, exclude_selected=False)
+    s_msgs = scan(msg_all, exclude_selected=True)
     return {"pass": not (has_skill_tool or s_sys["leaked"] or s_tools["leaked"] or s_msgs["leaked"]), "has_skill_tool": has_skill_tool, "sys": s_sys, "tools": s_tools, "msgs": s_msgs}
 
 if len(sys.argv) > 1 and sys.argv[1] == "check":
@@ -182,6 +190,15 @@ mut_q = {"system": [{"type": "text", "text": "Catalog:\n- tdd: Test-driven devel
 assert detect_wire_leak(mut_q, cat, [tdd_body], ["tdd"])["pass"] is False, "mutant Q (system listing with selected + unselected skill) escaped"
 clean_prose = {"system": [], "tools": [], "messages": [{"role": "user", "content": "Mention tdd and pr in passing."}]}
 assert detect_wire_leak(clean_prose, cat)["pass"] is True, "clean prose mention failed"
+# Shared 24-char prefix across multiple skills must not false-reject a single ordinary user phrase
+shared_cat = [
+    {"name": "quokka-one", "description": "Quokka release routine part one checks tags."},
+    {"name": "quokka-two", "description": "Quokka release routine part two verifies sums."},
+    {"name": "quokka-three", "description": "Quokka release routine part three publishes notes."},
+]
+clean_shared = {"system": [], "tools": [], "messages": [{"role": "user", "content": "Run the quokka release routine part two"}]}
+assert detect_wire_leak(clean_shared, shared_cat, [], ["quokka-one", "quokka-two", "quokka-three"])["pass"] is True, "selected shared-prefix prompt falsely rejected"
+assert detect_wire_leak(clean_shared, shared_cat)["pass"] is True, "single shared-prefix phrase falsely counted as multiple descriptions"
 
 print("LEAK_DETECTOR_ALL_MUTANTS_OK")
 PY
