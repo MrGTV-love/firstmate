@@ -702,7 +702,7 @@ PYEOF
 }
 
 test_poll_restores_retry_when_recovered_wake_cannot_append() {
-  local fakebin homedir_bin out rc=0
+  local fakebin out rc=0
   fakebin=$(fm_fakebin "$TMP_ROOT")
   mail_link_bin "$HOME_DIR"
   mail_fake_py "$fakebin" 'printf "uidvalidity\t90009\n77\t\tfrom@x\tRe: hi\tretry\n"'
@@ -752,6 +752,7 @@ test_poll_fails_closed_when_poll_list_fails() {
   local fakebin out rc=0
   fakebin=$(fm_fakebin "$TMP_ROOT")
   mail_link_bin "$HOME_DIR"
+  # shellcheck disable=SC2016 # the single-quoted script expands in the fake python3 shell
   mail_fake_py "$fakebin" 'if [ -f "$FM_POLL_FAIL_MARKER" ]; then echo "fm-mail poll error: simulated failure" >&2; exit 1; fi
 printf "uidvalidity\t90009\n7\t\tfrom@x\tnew mail\tok\n"'
   printf 'uidvalidity=90009\n' > "$HOME_DIR/state/.mail-seen"
@@ -1898,7 +1899,7 @@ PYEOF
 }
 
 test_poll_retries_transient_fetch_and_surfaces_real_metadata() {
-  local fakebin homedir_bin real_py harness retry_home control out rc=0 wakeq
+  local fakebin real_py harness retry_home control out rc=0 wakeq
   fakebin=$(fm_fakebin "$TMP_ROOT")
   retry_home="$TMP_ROOT/retry-home"
   mail_link_bin "$retry_home"
@@ -2276,6 +2277,7 @@ test_poll_bounded_fetch_progresses_large_backlog() {
   fakebin=$(fm_fakebin "$TMP_ROOT")
   b_home="$TMP_ROOT/bounded-home"
   mail_link_bin "$b_home"
+  # shellcheck disable=SC2016 # the single-quoted script expands in the fake python3 shell
   mail_fake_py "$fakebin" 'cursor="$FM_MAIL_CURSOR"; cap="${FM_MAIL_POLL_MAX_WAKES:-20}"; seen=""
 [ -f "$cursor" ] && seen="$(grep -v "^uidvalidity=" "$cursor" 2>/dev/null || true)"
 printf "uidvalidity\t90009\n"; count=0

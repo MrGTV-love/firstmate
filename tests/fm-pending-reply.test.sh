@@ -1260,6 +1260,7 @@ test_relayed_request_recovery_reaches_the_mate() (
   local dir fb log home state rc corr body
   local FM_PENDING_REPLY_SEND_HOOK FM_PENDING_REPLY_NOW
   unset FM_PENDING_REPLY_SEND_HOOK FM_PENDING_REPLY_NOW
+  # shellcheck disable=SC2030 # the function body is a subshell, so dir stays local to it
   dir="$TMP_ROOT/relay-recovery"; mkdir -p "$dir"
   fb=$(make_stubs "$dir"); log="$dir/send.log"
   home=$(setup_parent relay-recovery); state="$home/state"

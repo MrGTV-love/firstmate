@@ -554,6 +554,7 @@ SH
     || fail "a foreign queue with no progress did not alert: $(cat "$out")"
   stall_count=$(fm_test_wake_count_grep "$state" 'secondmate-wake-loop-mate-')
   [ "$stall_count" -eq 1 ] || fail "the stalled episode did not publish exactly one parent notification"
+  # shellcheck disable=SC2015 # fail exits, so it never runs after a passing check
   cmp -s "$row_before" "$sub/state/supervision.sqlite" \
     && [ ! -s "$sub/state/supervision.sqlite-wal" ] \
     && { [ ! -e "$dir/foreign-wal-before" ] && [ ! -e "$sub/state/supervision.sqlite-wal" ] \
@@ -654,7 +655,7 @@ secondmate_stall_watch_leg() { # <dir> <leg> <mode> [arg...]
   local beat="$dir/state/.last-watcher-beat" sent="$dir/sent"
   local pid i=0 limit=600 met=0
   local task='' want='' track_progress='' progress_start='' row_key='' bound=0
-  local body key observed_at=0 first=0 mark=0 mtime store_now=${FM_STORE_NOW:-}
+  local body key observed_at=0 mark=0 mtime store_now=${FM_STORE_NOW:-}
   if [ -z "$store_now" ] && [ -n "${FM_FAKE_NOW_FILE:-}" ] && [ -r "$FM_FAKE_NOW_FILE" ]; then
     store_now=$(cat "$FM_FAKE_NOW_FILE" 2>/dev/null || true)
   fi
@@ -791,7 +792,6 @@ secondmate_stall_watch_leg() { # <dir> <leg> <mode> [arg...]
       clear_watcher_cycle "$dir/state"
       FM_STORE_NOW="$store_now" FM_SECONDMATE_LIVENESS_SECS=99999999 "$WATCH" >>"$out" 2>>"$err" &
       pid=$!
-      first=0
       mark=0
     fi
     sleep 0.1
@@ -2333,6 +2333,7 @@ test_main_reclaims_a_grant_whose_branch_owner_exited() {
   FM_STATE_OVERRIDE="$state" "$DRAIN" > "$dir/main.out" 2> "$dir/main.err" || fail "main reclaim drain failed"
   grep -Fq "$(printf '\tsignal\ttask-a.status\t')" "$dir/main.out" \
     || fail "main did not reclaim the dead branch owner's row"
+  # shellcheck disable=SC2015 # fail exits, so it never runs after a passing check
   ! fm_test_branch_grant_present "$state" && ! fm_test_branch_owner_present "$state" \
     || fail "dead branch ownership evidence survived reclaim"
   sequence=$(sed -n 's/^WAKE_ACK_REQUIRED:.*--ack-through \([0-9][0-9]*\) --recovery-generation [A-Za-z0-9._-][A-Za-z0-9._-]*$/\1/p' "$dir/main.err")

@@ -172,7 +172,7 @@ test_arm_refuses_without_the_mail_plane() {
 }
 
 test_successful_poll_with_new_mail_emits_one_wake_line() {
-  local home out wakeq
+  local home out
   home=$(make_home success)
   write_env "$home"
   enter_mailbox "$home" \
@@ -520,7 +520,7 @@ test_repeated_status4_fail_closed_still_wakes() {
   # Status 4: wake_for published the row, then retry-clear failed, so the poll
   # returns 1 without printing woke-for. A second identical poll must still
   # print so the watcher drains the queued check: mail <uid> row.
-  local home out wakeq
+  local home out
   home=$(make_home repeat-status4)
   write_env "$home"
   enter_mailbox "$home" \

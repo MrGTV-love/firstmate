@@ -1231,6 +1231,7 @@ test_take_over_preserves_downtime_from_watcher_self_exit() {
   # Pause just after takeover records its handover snapshot; the exiting watcher
   # only touches recovery publish, never handover-snapshot.
   mkdir -p "$dir/barrier-bin"
+  # shellcheck disable=SC2016 # the single-quoted script expands in the generated shim
   printf '#!/usr/bin/env bash\nrc=0; "%s" "$@" || rc=$?\ncase " $* " in *" recovery handover-snapshot "*) "%s" "%s/snapshot-read"; for ((i=0; i<700; i++)); do [ -e "%s/release" ] && break; sleep 0.05; done ;; esac\nexit $rc\n' \
     "$FM_TEST_REAL_PYTHON3" "$real_touch" "$dir" "$dir" > "$dir/barrier-bin/python3" && chmod +x "$dir/barrier-bin/python3"
   PATH="$dir/barrier-bin:$fakebin:$PATH" FM_HOME="$home" FM_STATE_OVERRIDE="$state" \

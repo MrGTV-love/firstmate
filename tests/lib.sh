@@ -2111,7 +2111,7 @@ fm_test_recovery_get() {  # <state>
 }
 
 fm_test_recovery_set() {  # <state> <status:phase:generation>
-  local state=$1 tok=$2 st=${2%%:*} rest=${2#*:} ph gen
+  local state=$1 st=${2%%:*} rest=${2#*:} ph gen
   ph=${rest%%:*}; gen=${rest#*:}
   fm_test_kv_del "$state" _init_recovery_row >/dev/null 2>&1 || true
   "$FM_TEST_REAL_PYTHON3" -c '
