@@ -3084,21 +3084,23 @@ do_relaunch() {
   fi
   spawn_rc=0
   if [ "$CONTROL_PROJECT_LOCK_HELD" = 1 ]; then
-    spawn_handoff="$STATE/.control-$ID.project-lock-handoff.${BASHPID:-$$}"
-    rm -f "$spawn_handoff"
-    mkfifo -m 600 "$spawn_handoff" || die "could not prepare the project lock handoff for $ID's replacement launch"
+    spawn_handoff=$(mktemp -d "$STATE/.control-$ID.project-lock-handoff.XXXXXX") \
+      && mkfifo -m 600 "$spawn_handoff/fifo" \
+      || die "could not prepare the project lock handoff for $ID's replacement launch"
+    exec 7<>"$spawn_handoff/fifo" 8>"$spawn_handoff/fifo" 9<"$spawn_handoff/fifo" 7>&-
+    rm -f "$spawn_handoff/fifo"
+    rmdir "$spawn_handoff" 2>/dev/null || true
     FM_CONTROL_RELAUNCH_TX="$RELAUNCH_TX" \
-      FM_SPAWN_PROJECT_LOCK_HANDOFF=1 \
+      FM_SPAWN_PROJECT_LOCK_HANDOFF_FD=9 \
       FM_CONFIG_INHERIT_PAIR_DIR="${RELAUNCH_PAIR_DIR:-${FM_CONFIG_INHERIT_PAIR_DIR:-}}" \
-      "$SCRIPT_DIR/fm-spawn.sh" "${spawn_args[@]}" 3<"$spawn_handoff" <&0 >/dev/null &
+      "$SCRIPT_DIR/fm-spawn.sh" "${spawn_args[@]}" 8>&- <&0 >/dev/null &
     spawn_pid=$!
-    exec 9>"$spawn_handoff"
-    rm -f "$spawn_handoff"
+    exec 9<&-
     if fm_project_lock_handoff "$CONTROL_PROJECT_LOCK" "$spawn_pid"; then
       CONTROL_PROJECT_LOCK_HELD=0
-      (echo ok >&9) 2>/dev/null || true
+      (echo ok >&8) 2>/dev/null || true
     fi
-    exec 9>&-
+    exec 8>&-
     wait "$spawn_pid" || spawn_rc=$?
     if [ "$CONTROL_PROJECT_LOCK_HELD" = 1 ]; then
       CONTROL_PROJECT_LOCK_HELD=0

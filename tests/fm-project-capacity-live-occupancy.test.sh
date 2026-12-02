@@ -270,13 +270,18 @@ test_relaunch_without_a_completed_handoff_never_takes_a_held_project_lock() {
   holder_pid=$(cat "$lock/pid")
 
   # The relaunch runs under a control transaction that promised a handoff and
-  # went away before completing it: the handoff channel is at end of file.
+  # went away before completing it: the launch inherits the open read end of the
+  # handoff pipe, and the only write end is already closed.
   export -f run_spawn
-  out=$(SPAWN="$SPAWN" FM_SPAWN_PROJECT_LOCK_HANDOFF=1 FM_HOME="$home" bash -c '
+  out=$(SPAWN="$SPAWN" FM_SPAWN_PROJECT_LOCK_HANDOFF_FD=9 FM_HOME="$home" bash -c '
     . "$1/bin/fm-wake-lib.sh"
     fm_lock_try_acquire "$3/state/.control-task-a.lock" || exit 90
+    mkfifo "$2/handoff" || exit 91
+    exec 7<>"$2/handoff" 8>"$2/handoff" 9<"$2/handoff" 7>&-
+    exec 8>&-
+    rm -f "$2/handoff"
     rc=0
-    run_spawn "$2" "$3" "$4" task-a --relaunch --harness codex 3</dev/null || rc=$?
+    run_spawn "$2" "$3" "$4" task-a --relaunch --harness codex || rc=$?
     fm_lock_release "$3/state/.control-task-a.lock"
     exit "$rc"' _ "$ROOT" "$case_dir" "$home" "$wt") || rc=$?
   # The lock owner record is the lock library's persisted statement of who holds it.

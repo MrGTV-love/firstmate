@@ -70,6 +70,7 @@ SH
 case "${@: -1}" in
   *.status)
     printf '%s\n' "$*" >> "$FM_READY_CASE/tail.calls"
+    [ ! -x "$FM_READY_CASE/on-status-read" ] || "$FM_READY_CASE/on-status-read"
     [ "$1" = -c ] && [ "$2" = 65536 ] || exit 90 ;;
 esac
 # Ubuntu 26.04's uutils 0.10.0 tail reads a seekable file backwards in 64 KiB
@@ -83,6 +84,7 @@ SH
   cat > "$FAKEBIN/fm-crew-state" <<'SH'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$FM_READY_CASE/crew-state.calls"
+[ ! -x "$FM_READY_CASE/on-run-read" ] || "$FM_READY_CASE/on-run-read"
 if [ -f "$FM_READY_CASE/crew-state-hang.$1" ]; then
   printf '%s\n' "$$" > "$FM_READY_CASE/crew-state-hung.pid"
   exec sleep 600
@@ -704,3 +706,38 @@ out=$(run_check racer "$URL") || fail "registration failed: $out"
 out=$(run_check racer "$URL") || fail "second registration failed: $out"
 [ "$(occupancy)" -eq 0 ] || fail "a registration of the current incarnation did not release its place: $out"
 pass 'a registration that began before a relaunch leaves the relaunched ship counted; one for the current incarnation releases it'
+
+# A fixture relaunch of <id> that runs once, when the named read happens.
+relaunch_on() {  # <hook> <id> <new-gen>
+  cat > "$CASE/$1" <<SH
+#!/usr/bin/env bash
+meta="$CASE/home/state/$2.meta"
+{
+  grep -v -e '^spawn_gen=' -e '^pr_relaunched_gen=' -e '^pr=' -e '^pr_head=' "\$meta"
+  printf 'spawn_gen=%s\npr_relaunched_gen=%s\npr=%s\n' "$3" "$3" "$URL"
+} > "\$meta.next"
+mv "\$meta.next" "\$meta"
+rm -f "\$0"
+SH
+  chmod +x "$CASE/$1"
+}
+
+# The reconciler's evidence belongs to the incarnation it read. A relaunch that
+# lands after that read and before the registration keeps its own marker.
+make_case evidence-generation
+write_ship later
+printf 'spawn_gen=s1800000100.1.1\npr_relaunched_gen=s1800000100.1.1\npr=%s\n' "$URL" >> "$CASE/home/state/later.meta"
+green_run later 1800000150
+relaunch_on on-run-read later s1800000200.2.2
+out=$(run_pass)
+[ ! -e "$CASE/on-run-read" ] || fail 'the fixture relaunch did not run during the run reading'
+[ "$(occupancy)" -eq 1 ] || fail "a green run proved against one relaunch released the next relaunch's place: $out"
+pass 'a green run read for one relaunch does not release a later relaunch that lands before the registration'
+
+make_case evidence-before-first-relaunch
+write_ship early
+relaunch_on on-status-read early s1800000100.1.1
+out=$(run_pass)
+[ ! -e "$CASE/on-status-read" ] || fail 'the fixture relaunch did not run during the status read'
+[ "$(occupancy)" -eq 1 ] || fail "a ready note read before the first relaunch released the relaunched ship's place: $out"
+pass 'a ready note read before a first relaunch does not release the relaunched ship'

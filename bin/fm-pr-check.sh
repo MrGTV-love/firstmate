@@ -22,6 +22,11 @@
 # Mark the pull request ready for review, then arm again; a lane that keeps a
 # draft on purpose declares a wait instead of reporting done. An unreadable
 # draft state does not refuse, matching how the head read below is optional.
+# A caller whose readiness evidence was read from one incarnation passes that
+# record's spawn_gen (FM_PR_CHECK_HAS_EXPECTED_SPAWN_GEN=1 and
+# FM_PR_CHECK_EXPECTED_SPAWN_GEN, which may be empty); a relaunch marker
+# (pr_relaunched_gen=) is dropped only while the record still has that spawn_gen,
+# and never by a merge call.
 # bin/fm-pr-merge.sh records through this script with FM_PR_CHECK_MERGE=1 and
 # skips this refusal, because its own merge-time draft refusal is authoritative.
 # The recorded pr= also frees the task's place in a declared project capacity
@@ -94,7 +99,11 @@ BRANCH=$(grep '^branch=' "$META" | tail -1 | cut -d= -f2- || true)
 MODE=$(grep '^mode=' "$META" | tail -1 | cut -d= -f2- || true)
 PROJECT=$(grep '^project=' "$META" | tail -1 | cut -d= -f2- || true)
 KIND=$(grep '^kind=' "$META" | tail -1 | cut -d= -f2- || true)
-SPAWN_GEN=$(grep '^spawn_gen=' "$META" | tail -1 | cut -d= -f2- || true)
+if [ "${FM_PR_CHECK_HAS_EXPECTED_SPAWN_GEN:-}" = 1 ]; then
+  SPAWN_GEN=${FM_PR_CHECK_EXPECTED_SPAWN_GEN:-}
+else
+  SPAWN_GEN=$(grep '^spawn_gen=' "$META" | tail -1 | cut -d= -f2- || true)
+fi
 fm_lock_release "$META_LOCK" || exit 1
 META_LOCK_HELD=0
 

@@ -120,7 +120,7 @@ run_created_epoch() {  # <run-id>
 
 # Metadata is read once, without sourcing worker-controlled bytes.
 reconcile_one() {  # <meta> <id>
-  local meta=$1 id=$2 line kind='' mode='' pr='' note url='' relaunched='' run=''
+  local meta=$1 id=$2 line kind='' mode='' pr='' note url='' relaunched='' run='' spawn_gen=''
   local ready='' refusal="$CACHE/$2.refused" refused_at output age previous='' rc=0
   if [ ! -f "$meta" ] || [ -L "$meta" ] || [ ! -r "$meta" ]; then
     printf 'pr-ready: %s: unreadable task record; skipped\n' "$id"
@@ -136,6 +136,7 @@ reconcile_one() {  # <meta> <id>
       mode=*) mode=${line#mode=} ;;
       pr=*) pr=${line#pr=} ;;
       pr_relaunched_gen=*) relaunched=${line#pr_relaunched_gen=} ;;
+      spawn_gen=*) spawn_gen=${line#spawn_gen=} ;;
     esac
   done <<< "$output"
   [ "$kind" = ship ] || return 0
@@ -190,6 +191,7 @@ reconcile_one() {  # <meta> <id>
   url=$FM_PR_URL
   [ ! -f "$refusal" ] || [ -L "$refusal" ] || previous=$(cat -- "$refusal" 2>/dev/null) || previous=
   if output=$(FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" FM_DOD_NM_STALL_SECS="$CREW_STATE_STALL_SECS" \
+    FM_PR_CHECK_HAS_EXPECTED_SPAWN_GEN=1 FM_PR_CHECK_EXPECTED_SPAWN_GEN="$spawn_gen" \
     "$SCRIPT_DIR/fm-pr-check.sh" "$id" "$url" 2>&1); then
     rm -f -- "$refusal"
     printf 'pr-ready: %s: registered %s\n' "$id" "$url"
