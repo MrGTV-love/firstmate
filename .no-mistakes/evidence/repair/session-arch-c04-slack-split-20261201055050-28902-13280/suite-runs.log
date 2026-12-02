@@ -1,0 +1,70 @@
+### python3 tests/fm_slack_protocol_test.py
+...............................
+----------------------------------------------------------------------
+Ran 31 tests in 0.011s
+
+OK
+exit=0 seconds=0
+### env PYTHONINTMAXSTRDIGITS=0 python3 tests/fm_slack_protocol_test.py
+...............................
+----------------------------------------------------------------------
+Ran 31 tests in 0.010s
+
+OK
+exit=0 seconds=1
+### python3 tests/fm_slack_journal_test.py
+.............
+----------------------------------------------------------------------
+Ran 13 tests in 0.038s
+
+OK
+exit=0 seconds=0
+### bash tests/fm-slack-watch-intake.test.sh
+ok - INTAKE-1
+ok - INTAKE-3
+ok - INTAKE-6
+ok - INTAKE-11
+ok - all Slack watch checks
+exit=0 seconds=17
+### bash tests/fm-slack-watch-edge.test.sh
+ok - X3
+ok - X8
+ok - X16
+ok - X17
+ok - X26
+ok - Slack watch edge checks
+exit=0 seconds=123
+### bash tests/fm-slack-watch.test.sh
+ok - HELPERS
+ok - DOD-01/03
+ok - DOD-17/S2
+ok - SECOND-1
+ok - Slack watch core checks
+ok - DOD-01/03
+ok - DOD-17/S2
+ok - SECOND-1
+ok - Slack watch core checks
+exit=0 seconds=415
+### bash tests/fm-slack-reply.test.sh
+Ran 110 tests in 132.251s
+OK
+ok - REPLY-1/2
+ok - REPLY-9
+ok - all Slack reply checks
+exit=0 seconds=140
+### bash tests/fm-slack-deadline.test.sh
+ok - slow standing check completes after 32.741s; four cards remain four on repeat
+ok - watcher lets 6 requests of 3s each finish under a 6s no-progress bound
+ok - longest silent read ends after 10.001s, before owner no-progress bound 30s; one report per episode
+ok - the owner check delivers its wake before any call of theirs, and a stopped second-person check is recovered by the next pass
+ok - under the default bound the real watcher is never made to stop a check by held calls of the second person
+ok - with the second person off the owner check wakes the owner and no call of theirs is made
+ok - at C = 20 and 1.0 s a call, 60 new requests of theirs are acknowledged and woken for delivery and 60 threads read within 3 sweeps
+ok - the owner wake is released after 7.1s without waiting for the second person check, and the next watcher run takes their request in once
+exit=0 seconds=339
+### bash tests/fm-slack-secret-scan.test.sh
+ok - scan redacted and detected both planted copies
+exit=0 seconds=57
+### bash tests/fm-slack-intake-unchanged.test.sh
+ok - intake refusals hold
+exit=0 seconds=9

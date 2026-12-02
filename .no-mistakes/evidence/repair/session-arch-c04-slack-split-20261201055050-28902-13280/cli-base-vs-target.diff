@@ -1,0 +1,10 @@
+143c143
+<   shim| export FM_HOME=<HOME>;export FM_STATE_OVERRIDE=<HOME>/state;exec bash /private<ROOT>/bin/fm-slack-check.sh check;
+---
+>   shim| export FM_HOME=<HOME>;export FM_STATE_OVERRIDE=<HOME>/state;exec bash <ROOT>/bin/fm-slack-check.sh check;
+185,186c185,186
+<   err| slack: local_runtime_error
+<   rc=1
+---
+>   out| slack: refused: invalid_FM_SLACK_POLL_MAX_ANSWERS_1_to_200
+>   rc=0
