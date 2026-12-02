@@ -328,8 +328,8 @@ try {
   );
   assert.equal(longPivot.status, 'picked');
   assert.ok(!longPivot.rendered_context.includes('<skill-picker-notice'));
-  assert.ok(longPivot.rendered_context.includes(`<deactivated-skills path="${longPivot.overflow_manifest_path}">`));
-  assert.ok(longPivot.rendered_context.includes(`<active-skills delivery="read_required" path="${longPivot.overflow_manifest_path}">`));
+  assert.ok(longPivot.rendered_context.startsWith(`<skill-picker-overflow path="${longPivot.overflow_manifest_path}">`));
+  assert.ok(longPivot.rendered_context.includes('<deactivated-skills>') && longPivot.rendered_context.includes('<active-skills delivery="read_required">'));
   verifyManifest(longPivot, longActive, longMandatory);
 
   // Idempotent replay of extreme overflow preserves manifest and bounded output
@@ -372,9 +372,40 @@ try {
   const refusedReplay = await runTurn(refusedArgs('rf2'), { prompt: 'quokka wombat ledger' });
   assert.equal(refusedReplay.status, 'refused_source');
   assert.ok(refusedReplay.rendered_context.length <= 9500, `context exceeded 9500: ${refusedReplay.rendered_context.length}`);
-  assert.ok(refusedReplay.rendered_context.includes(`<skill-picker-notice status="refused" path="${refusedReplay.overflow_manifest_path}">`));
+  assert.ok(refusedReplay.rendered_context.includes(`<skill-picker-overflow path="${refusedReplay.overflow_manifest_path}">`));
+  assert.ok(refusedReplay.rendered_context.includes('<skill-picker-notice status="refused">'));
   const refusedManifest = fs.readFileSync(refusedReplay.overflow_manifest_path, 'utf8');
   for (const name of longMandatory) assert.ok(refusedManifest.includes(`- ${name}: delivery_content_sha256_changed\n`), `manifest omitted refused skill ${name}`);
+
+  // A very long overflow path is named once, so deactivated, selected, and refused groups together stay in budget
+  let deepOv = path.join(TMP, 'deep-ov');
+  for (let i = 0; i < 9; i++) {
+    const next = path.join(deepOv, 'o'.repeat(200));
+    try {
+      fs.mkdirSync(next, { recursive: true, mode: 0o700 });
+      fs.writeFileSync(path.join(next, 'p'.repeat(140)), '');
+    } catch {
+      break;
+    }
+    deepOv = next;
+  }
+  if (process.platform === 'linux') assert.ok(deepOv.length >= 1600, `overflow path is only ${deepOv.length} characters`);
+  const threeArgs = (turn) => [...refusedArgs(turn).map((a) => (a === 's-long-refused' ? 's-long-three' : a)), '--overflow-dir', deepOv];
+  scoreOverride = Object.fromEntries(longActive.map((n) => [n, 0.9]));
+  await runTurn(threeArgs('th1'), { prompt: 'zebra crossing' });
+  scoreOverride = { 'state::pivot_away': 0.9, ...Object.fromEntries(longMandatory.map((n) => [n, 0.9])) };
+  await runTurn(threeArgs('th2'), { prompt: 'quokka wombat ledger' });
+  for (const i of [0, 1, 2]) fs.appendFileSync(path.join(refusedRoot, `m${i}`, 'SKILL.md'), 'changed again\n');
+  const three = await runTurn(threeArgs('th2'), { prompt: 'quokka wombat ledger' });
+  assert.ok(three.rendered_context.length <= 9500, `context exceeded 9500: ${three.rendered_context.length}`);
+  assert.equal(three.rendered_context.split(three.overflow_manifest_path).length - 1, 1, 'manifest path is not named exactly once');
+  for (const tag of ['<deactivated-skills>', '<active-skills delivery="read_required">', '<skill-picker-notice status="refused">']) assert.ok(three.rendered_context.includes(tag), `${tag} missing`);
+  const threeManifest = fs.readFileSync(three.overflow_manifest_path, 'utf8');
+  assert.equal(fs.statSync(three.overflow_manifest_path).mode & 0o777, 0o600);
+  for (const name of longActive) assert.ok(threeManifest.includes(`- ${name}\n`), `manifest omitted deactivated skill ${name}`);
+  for (const d of three.deliveries) assert.ok(threeManifest.includes(`- ${d.name}: ${d.realpath}\n`), `manifest omitted selected skill ${d.name}`);
+  for (const r of three.refused) assert.ok(threeManifest.includes(`- ${r.name}: delivery_content_sha256_changed\n`), `manifest omitted refused skill ${r.name}`);
+  assert.deepEqual([three.deactivated_skills.length, three.deliveries.length, three.refused.length], [18, 3, 3]);
 
   const longDegraded = await runLongCase('s-long-degraded', {}, '503');
   assert.equal(longDegraded.status, 'degraded_outage');

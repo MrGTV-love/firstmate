@@ -526,8 +526,8 @@ function writeOverflowManifest(overflowDir, stem, turnId, degraded, deactivatedN
  * The last, always-fitting form of a turn's context: the degraded status and reason, the
  * deactivated, selected, and refused skill names, each cut to its share of `budget`. Whenever
  * a skill is selected or refused or any name is omitted from the inline text, writes a private 0600
- * manifest file with every complete name and SKILL.md path and embeds that manifest path
- * inside the bounded tags.
+ * manifest file with every complete name and SKILL.md path and names that manifest path once,
+ * so the fixed text stays far inside `budget` whatever the path length.
  */
 function renderBoundedOverflowSummary(budget, degraded, deactivatedNames, deliveries, refused, createManifest) {
   const selectedNames = deliveries.map((d) => d.name);
@@ -536,17 +536,17 @@ function renderBoundedOverflowSummary(budget, degraded, deactivatedNames, delive
     const banner = degraded
       ? `Local degraded skill selection (${degraded.status}: ${String(degraded.reason).slice(0, 160)}). Read each mandatory agent-only procedure that applies to this turn before you act.`
       : null;
-    const deactOpen = manifestPath
-      ? `<deactivated-skills path="${manifestPath}">Full list at ${manifestPath}. Stop following these previously active skills: `
-      : '<deactivated-skills>Stop following these previously active skills: ';
-    const activeOpen = `<active-skills delivery="read_required" path="${manifestPath}">Full list with SKILL.md paths at ${manifestPath}. Read the SKILL.md file of each selected skill before acting: `;
-    const refusedOpen = `<skill-picker-notice status="refused" path="${manifestPath}">Full list with reasons at ${manifestPath}. ${REFUSED_NOTICE_TEXT}: `;
     const sections = [
-      [deactivatedNames, deactOpen, '</deactivated-skills>'],
-      [selectedNames, activeOpen, '</active-skills>'],
-      [refusedNames, refusedOpen, '</skill-picker-notice>'],
+      [deactivatedNames, '<deactivated-skills>Stop following these previously active skills: ', '</deactivated-skills>'],
+      [selectedNames, '<active-skills delivery="read_required">Read the SKILL.md file of each selected skill before acting: ', '</active-skills>'],
+      [refusedNames, `<skill-picker-notice status="refused">${REFUSED_NOTICE_TEXT}: `, '</skill-picker-notice>'],
     ].filter(([names]) => names.length);
     const chunks = banner ? [`<skill-picker-notice status="degraded">\n${banner}\n</skill-picker-notice>`] : [];
+    if (manifestPath) {
+      chunks.push(
+        `<skill-picker-overflow path="${manifestPath}">Read the file at this path before acting. It holds the full list of every skill group named below, with the SKILL.md path of each selected skill and the reason for each refused skill.</skill-picker-overflow>`
+      );
+    }
     const fixed =
       chunks.join('').length +
       2 * Math.max(0, chunks.length + sections.length - 1) +
