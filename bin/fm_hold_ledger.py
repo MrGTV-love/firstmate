@@ -2862,6 +2862,8 @@ class HoldLedger:
             label="hold ledger",
             fm_home=self.context.fm_home,
         )
+        if self._tx_fd >= 0:
+            self._tx_baseline = serialized
 
     @contextmanager
     def _ledger_tx(self) -> Iterator[dict[str, HoldEntry]]:
@@ -2881,6 +2883,8 @@ class HoldLedger:
             if {k: v.to_dict() for k, v in entries.items()} != self._tx_baseline:
                 self._flush_entries(entries)
         finally:
+            self._tx_fd = -1
+            self._tx_baseline = {}
             try:
                 fcntl.flock(fd, fcntl.LOCK_UN)
             except OSError:
@@ -2894,6 +2898,9 @@ class HoldLedger:
         The caller keeps the task's .control-<task-id>.lock, which is what guards that
         task's entry; other tasks' entries may change while the backend runs.
         """
+        if self._tx_fd < 0:
+            yield
+            return
         if {k: v.to_dict() for k, v in entries.items()} != self._tx_baseline:
             self._flush_entries(entries)
         fcntl.flock(self._tx_fd, fcntl.LOCK_UN)
@@ -2977,44 +2984,45 @@ class HoldLedger:
         # Freeze-only path (`fm-captain-hold.sh freeze <id> --project <project>`)
         if req.freeze_project is not None and req.reason is None:
             project = _validate_slug("project", req.freeze_project)
-            with _control_lock(self.context, task_id), self._ledger_tx() as entries:
-                entry = entries.get(task_id)
-                row = self.backlog.probe(task_id)
-                if entry is None:
-                    hydrated = self.backlog.hydrate_legacy(task_id)
-                    if hydrated is not None:
-                        entry = hydrated[0]
-                if row is None or row.state == "done" or row.hold_kind != "captain":
-                    raise HoldLedgerError(f"task {task_id} is not an open captain hold; hold it for the captain first")
-                prev_entry = entry
-                if entry is None:
-                    entry = HoldEntry(
-                        task_id=task_id,
-                        title=row.title,
-                        repo=row.repo or "firstmate",
-                        kind=row.kind or "captain",
-                        active=True,
-                        hold_set=self.clock(),
-                        until=row.hold_until,
-                        reason="",
-                        owner="unrecorded",
-                        origin=None,
-                        category=None,
-                        if_no=None,
-                        recommendation=None,
-                        frozen_project=project,
-                        resolutions=(),
-                        reconcile_notes=(),
-                        retained_deliverable=None,
-                        historical_deliverables=(),
-                    )
-                else:
-                    entry = replace(entry, active=True, frozen_project=project)
-                entries[task_id] = entry
-                self._flush_entries(entries)
-                if isinstance(self.backlog, TasksAxiBacklogAdapter):
+            with _control_lock(self.context, task_id):
+                with self._ledger_tx() as entries:
+                    entry = entries.get(task_id)
                     with self._ledger_released(entries):
-                        self.backlog.update_raw_body(task_id, self._project_body(task_id, entry, prev_entry))
+                        row = self.backlog.probe(task_id)
+                        if entry is None:
+                            hydrated = self.backlog.hydrate_legacy(task_id)
+                            if hydrated is not None:
+                                entry = hydrated[0]
+                    if row is None or row.state == "done" or row.hold_kind != "captain":
+                        raise HoldLedgerError(f"task {task_id} is not an open captain hold; hold it for the captain first")
+                    prev_entry = entry
+                    if entry is None:
+                        entry = HoldEntry(
+                            task_id=task_id,
+                            title=row.title,
+                            repo=row.repo or "firstmate",
+                            kind=row.kind or "captain",
+                            active=True,
+                            hold_set=self.clock(),
+                            until=row.hold_until,
+                            reason="",
+                            owner="unrecorded",
+                            origin=None,
+                            category=None,
+                            if_no=None,
+                            recommendation=None,
+                            frozen_project=project,
+                            resolutions=(),
+                            reconcile_notes=(),
+                            retained_deliverable=None,
+                            historical_deliverables=(),
+                        )
+                    else:
+                        entry = replace(entry, active=True, frozen_project=project)
+                    entries[task_id] = entry
+                    self._flush_entries(entries)
+                if isinstance(self.backlog, TasksAxiBacklogAdapter):
+                    self.backlog.update_raw_body(task_id, self._project_body(task_id, entry, prev_entry))
                 return entry
 
         _forbid_branch_if_needed(self.context, "hold (captain-hold)")
@@ -3046,11 +3054,12 @@ class HoldLedger:
 
             with self._ledger_tx() as entries:
                 entry = entries.get(task_id)
-                row = self.backlog.probe(task_id)
-                if entry is None and row is not None:
-                    hydrated = self.backlog.hydrate_legacy(task_id)
-                    if hydrated is not None:
-                        entry = hydrated[0]
+                with self._ledger_released(entries):
+                    row = self.backlog.probe(task_id)
+                    if entry is None and row is not None:
+                        hydrated = self.backlog.hydrate_legacy(task_id)
+                        if hydrated is not None:
+                            entry = hydrated[0]
 
                 preserve_hold_set = False
                 existing_freeze: str | None = None
@@ -3084,9 +3093,9 @@ class HoldLedger:
                     repo = _validate_one_line("repo", repo or "firstmate")
                     with self._ledger_released(entries):
                         self.backlog.create_hold_task(task_id, title, repo, "")
-                    if isinstance(self.backlog, TasksAxiBacklogAdapter):
-                        _append_fleet_ledger(self.context, "filed", task_id, repo, "captain", "")
-                    row = self.backlog.probe(task_id)
+                        if isinstance(self.backlog, TasksAxiBacklogAdapter):
+                            _append_fleet_ledger(self.context, "filed", task_id, repo, "captain", "")
+                        row = self.backlog.probe(task_id)
                     if row is not None and row.id:
                         task_id = row.id
 
@@ -3097,9 +3106,10 @@ class HoldLedger:
                             raise HoldLedgerError(
                                 f"FM_CAPTAIN_HOLD_NOW collides with the newest resolved hold for task {task_id}; choose a later timestamp"
                             )
-                        while hold_set == latest_resolved:
-                            time.sleep(1)
-                            hold_set = self.clock()
+                        with self._ledger_released(entries):
+                            while hold_set == latest_resolved:
+                                time.sleep(1)
+                                hold_set = self.clock()
 
                 eff_hold_set = entry.hold_set if (preserve_hold_set and entry and entry.hold_set) else hold_set
                 eff_owner: Literal["captain", "unrecorded"] = (
@@ -3155,9 +3165,9 @@ class HoldLedger:
                     self._flush_entries(entries)
                     raise
 
-                occ = self._occurrence_for_open_hold(updated)
-                _publish_parent_channel(self.context, task_id, occ, "needs-decision", req.reason)
-                return updated
+            occ = self._occurrence_for_open_hold(updated)
+            _publish_parent_channel(self.context, task_id, occ, "needs-decision", req.reason)
+            return updated
 
     # --- 2. resolve() (answer / answers_batch / withdraw / reconcile close|note|close-key) ---
 
@@ -3197,192 +3207,190 @@ class HoldLedger:
         task_id = self._canonical_task_id("task-id", req.task_id)
         decision_text, digest = self._load_text_and_digest(req.decision_file, req.text, label="decision")
 
-        with _control_lock(self.context, task_id), self._ledger_tx() as entries:
-            row = self.backlog.probe(task_id)
-            if row is None:
-                raise HoldLedgerError(
-                    f"captain-held task {task_id} is absent from this home's configured backlog (data directory {self.context.data_dir})"
-                )
-            entry = entries.get(task_id)
-            if entry is None:
-                hydrated = self.backlog.hydrate_legacy(task_id)
-                if hydrated is not None:
-                    entry = hydrated[0]
-            if req.expected_identity is not None and (entry.lifecycle_identity if entry else "#0") != req.expected_identity:
-                raise HoldLedgerError(
-                    f"task {task_id} was held again or resolved after this answer was read; the answer was not applied"
-                )
+        with _control_lock(self.context, task_id):
+            post_body_update: tuple[HoldEntry, HoldEntry | None] | None = None
+            post_closed_deliv: tuple[bool, RetainedDeliverable | None] | None = None
+            post_answered_source: str | None = None
+            post_res: HoldResolution | None = None
+            post_parent_note = ""
+            result: ResolveResult | None = None
 
-            release = req.release
-            if req.auto_release and row.state != "done":
-                live_worker = row.state == "in_flight" or os.path.isfile(self.context.state_dir / f"{task_id}.meta")
-                replay_released = bool(
-                    entry
-                    and entry.resolutions
-                    and entry.resolutions[-1].digest == digest
-                    and entry.resolutions[-1].mode == "released"
-                )
-                if live_worker or (row.hold_kind != "captain" and replay_released):
-                    release = True
-            outcome: Literal["released", "answered"] = "released" if release else "answered"
-
-            latest_res = entry.resolutions[-1] if (entry and entry.resolutions) else None
-            existing_count = len(entry.resolutions) if entry else 0
-            cur_set = entry.hold_set if entry else None
-
-            # Case 1: Backlog row is already done
-            if row.state == "done":
-                if latest_res is not None and _same_hold_opening(row.state, cur_set, latest_res):
-                    if latest_res.digest != digest:
-                        raise HoldLedgerError(f"captain-held task {task_id} records a different captain decision")
-                    if not (
-                        latest_res.mode in _ANSWER_REPLAY_MODES
-                        or (req.auto_release and latest_res.mode == "released")
-                    ):
-                        raise HoldLedgerError(
-                            f"task {task_id} records this resolution with mode {latest_res.mode}; it is not a captain-answer replay"
-                        )
-                    if release:
-                        raise HoldLedgerError(
-                            f"task {task_id} records this answer with mode {latest_res.mode}; --release cannot reopen a closed task"
-                        )
-                    was_active = bool(entry is not None and entry.active)
-                    if entry is not None and (entry.active or entry.until is not None or entry.frozen_project is not None):
-                        entries[task_id] = replace(entry, active=False, until=None, frozen_project=None)
-                        self._flush_entries(entries)
-                    if was_active and isinstance(self.backlog, TasksAxiBacklogAdapter):
-                        ev, pr = _deliverable_ledger_args(entry.retained_deliverable if entry else None)
-                        _append_fleet_ledger(self.context, "closed", task_id, ev, pr)
-                        _append_fleet_ledger(
-                            self.context,
-                            "answered",
-                            task_id,
-                            "hold",
-                            task_id,
-                            _decision_source_from_text(decision_text) or "",
-                        )
-                    self._finish_resolution_side_effects(
-                        task_id, latest_res, parent_note=("answered (repaired)" if latest_res.mode == "repaired" else ("released" if latest_res.mode == "released" else "answered"))
+            with self._ledger_tx() as entries:
+                entry = entries.get(task_id)
+                with self._ledger_released(entries):
+                    row = self.backlog.probe(task_id)
+                    if row is not None and entry is None:
+                        hydrated = self.backlog.hydrate_legacy(task_id)
+                        if hydrated is not None:
+                            entry = hydrated[0]
+                if row is None:
+                    raise HoldLedgerError(
+                        f"captain-held task {task_id} is absent from this home's configured backlog (data directory {self.context.data_dir})"
                     )
-                    return ResolveResult(True, 0, "answered", task_id=task_id, closed=1, occurrence=latest_res.occurrence)
-
-                if release:
-                    raise HoldLedgerError(f"task {task_id} is already closed; --release cannot reopen it")
-                if row.hold_kind != "captain":
-                    raise HoldLedgerError(f"task {task_id} was never held for the captain; nothing to record an answer on")
-                occ = existing_count + 1
-                res_obj = self._build_resolution(
-                    entry, task_id, occ, "repaired", digest, decision_text, answer_source=None
-                )
-                updated = _append_resolution(entry, row, res_obj, active=False, clear_freeze=True)
-                entries[task_id] = updated
-                self._flush_entries(entries)
-                if isinstance(self.backlog, TasksAxiBacklogAdapter):
-                    with self._ledger_released(entries):
-                        self.backlog.update_raw_body(task_id, self._project_body(task_id, updated, entry))
-                    ev, pr = _deliverable_ledger_args(updated.retained_deliverable)
-                    _append_fleet_ledger(self.context, "closed", task_id, ev, pr)
-                    _append_fleet_ledger(
-                        self.context,
-                        "answered",
-                        task_id,
-                        "hold",
-                        task_id,
-                        _decision_source_from_text(decision_text) or "",
+                if req.expected_identity is not None and (entry.lifecycle_identity if entry else "#0") != req.expected_identity:
+                    raise HoldLedgerError(
+                        f"task {task_id} was held again or resolved after this answer was read; the answer was not applied"
                     )
-                self._finish_resolution_side_effects(task_id, res_obj, parent_note="answered (repaired)")
-                return ResolveResult(True, 0, "repaired", task_id=task_id, closed=1, occurrence=occ)
 
-            # Case 2: Open captain hold
-            if row.hold_kind == "captain":
-                if (
-                    latest_res is not None
-                    and latest_res.digest == digest
-                    and _same_hold_opening(row.state, cur_set, latest_res)
-                ):
-                    if latest_res.mode == "released":
-                        if not release:
-                            if not req.auto_release:
-                                raise HoldLedgerError(f"task {task_id} records this answer as a release; retry with --release")
-                            if not latest_res.resolves_hold_set:
-                                raise HoldLedgerError(
-                                    f"task {task_id} records this answer as a release; close it with reconcile or a direct answer"
-                                )
-                    elif latest_res.mode in ("answered", "routed"):
-                        if release:
-                            raise HoldLedgerError(f"task {task_id} records this answer as a close; retry without --release")
-                    else:
-                        raise HoldLedgerError(
-                            f"task {task_id} records this resolution with mode {latest_res.mode}; it is not a captain-answer replay"
-                        )
-                    assert entry is not None
-                    res_obj = latest_res
-                    pending_entry = entry
-                else:
+                release = req.release
+                if req.auto_release and row.state != "done":
+                    live_worker = row.state == "in_flight" or os.path.isfile(self.context.state_dir / f"{task_id}.meta")
+                    replay_released = bool(
+                        entry
+                        and entry.resolutions
+                        and entry.resolutions[-1].digest == digest
+                        and entry.resolutions[-1].mode == "released"
+                    )
+                    if live_worker or (row.hold_kind != "captain" and replay_released):
+                        release = True
+                outcome: Literal["released", "answered"] = "released" if release else "answered"
+
+                latest_res = entry.resolutions[-1] if (entry and entry.resolutions) else None
+                existing_count = len(entry.resolutions) if entry else 0
+                cur_set = entry.hold_set if entry else None
+
+                # Case 1: Backlog row is already done
+                if row.state == "done":
                     if latest_res is not None and _same_hold_opening(row.state, cur_set, latest_res):
-                        raise HoldLedgerError(
-                            f"task {task_id} records a different resolution for this hold; an interrupted answer retries only with the same decision and close mode"
+                        if latest_res.digest != digest:
+                            raise HoldLedgerError(f"captain-held task {task_id} records a different captain decision")
+                        if not (
+                            latest_res.mode in _ANSWER_REPLAY_MODES
+                            or (req.auto_release and latest_res.mode == "released")
+                        ):
+                            raise HoldLedgerError(
+                                f"task {task_id} records this resolution with mode {latest_res.mode}; it is not a captain-answer replay"
+                            )
+                        if release:
+                            raise HoldLedgerError(
+                                f"task {task_id} records this answer with mode {latest_res.mode}; --release cannot reopen a closed task"
+                            )
+                        was_active = bool(entry is not None and entry.active)
+                        if entry is not None and (entry.active or entry.until is not None or entry.frozen_project is not None):
+                            entries[task_id] = replace(entry, active=False, until=None, frozen_project=None)
+                            self._flush_entries(entries)
+                        if was_active and isinstance(self.backlog, TasksAxiBacklogAdapter):
+                            post_closed_deliv = (True, entry.retained_deliverable if entry else None)
+                            post_answered_source = _decision_source_from_text(decision_text) or ""
+                        post_res = latest_res
+                        post_parent_note = (
+                            "answered (repaired)"
+                            if latest_res.mode == "repaired"
+                            else ("released" if latest_res.mode == "released" else "answered")
                         )
-                    occ = existing_count + 1
-                    res_obj = self._build_resolution(
-                        entry, task_id, occ, outcome, digest, decision_text, answer_source=None
-                    )
-                    pending_entry = _append_resolution(entry, row, res_obj, active=True, clear_freeze=False)
+                        result = ResolveResult(True, 0, "answered", task_id=task_id, closed=1, occurrence=latest_res.occurrence)
+                    else:
+                        if release:
+                            raise HoldLedgerError(f"task {task_id} is already closed; --release cannot reopen it")
+                        if row.hold_kind != "captain":
+                            raise HoldLedgerError(f"task {task_id} was never held for the captain; nothing to record an answer on")
+                        occ = existing_count + 1
+                        res_obj = self._build_resolution(
+                            entry, task_id, occ, "repaired", digest, decision_text, answer_source=None
+                        )
+                        updated = _append_resolution(entry, row, res_obj, active=False, clear_freeze=True)
+                        entries[task_id] = updated
+                        self._flush_entries(entries)
+                        if isinstance(self.backlog, TasksAxiBacklogAdapter):
+                            post_body_update = (updated, entry)
+                            post_closed_deliv = (True, updated.retained_deliverable)
+                            post_answered_source = _decision_source_from_text(decision_text) or ""
+                        post_res = res_obj
+                        post_parent_note = "answered (repaired)"
+                        result = ResolveResult(True, 0, "repaired", task_id=task_id, closed=1, occurrence=occ)
 
-                if not release:
-                    pending_entry = self._with_pending_retention(task_id, pending_entry)
-                if entries.get(task_id) != pending_entry:
-                    # Persist resolution and any consumed pending retention while keeping freeze & active
-                    # intact until the backend transition succeeds.
-                    entries[task_id] = pending_entry
-                    self._flush_entries(entries)
-                final_entry = replace(
-                    pending_entry,
-                    active=False,
-                    until=None,
-                    frozen_project=pending_entry.frozen_project if release else None,
-                )
-                unblock_notes = self._apply_answer_backend(entries, task_id, final_entry, entry, release=release)
-                entries[task_id] = final_entry
-                self._flush_entries(entries)
-                if isinstance(self.backlog, TasksAxiBacklogAdapter):
+                # Case 2: Open captain hold
+                elif row.hold_kind == "captain":
+                    if (
+                        latest_res is not None
+                        and latest_res.digest == digest
+                        and _same_hold_opening(row.state, cur_set, latest_res)
+                    ):
+                        if latest_res.mode == "released":
+                            if not release:
+                                if not req.auto_release:
+                                    raise HoldLedgerError(f"task {task_id} records this answer as a release; retry with --release")
+                                if not latest_res.resolves_hold_set:
+                                    raise HoldLedgerError(
+                                        f"task {task_id} records this answer as a release; close it with reconcile or a direct answer"
+                                    )
+                        elif latest_res.mode in ("answered", "routed"):
+                            if release:
+                                raise HoldLedgerError(f"task {task_id} records this answer as a close; retry without --release")
+                        else:
+                            raise HoldLedgerError(
+                                f"task {task_id} records this resolution with mode {latest_res.mode}; it is not a captain-answer replay"
+                            )
+                        assert entry is not None
+                        res_obj = latest_res
+                        pending_entry = entry
+                    else:
+                        if latest_res is not None and _same_hold_opening(row.state, cur_set, latest_res):
+                            raise HoldLedgerError(
+                                f"task {task_id} records a different resolution for this hold; an interrupted answer retries only with the same decision and close mode"
+                            )
+                        occ = existing_count + 1
+                        res_obj = self._build_resolution(
+                            entry, task_id, occ, outcome, digest, decision_text, answer_source=None
+                        )
+                        pending_entry = _append_resolution(entry, row, res_obj, active=True, clear_freeze=False)
+
                     if not release:
-                        ev, pr = _deliverable_ledger_args(final_entry.retained_deliverable)
-                        _append_fleet_ledger(self.context, "closed", task_id, ev, pr)
-                    _append_fleet_ledger(
-                        self.context,
-                        "answered",
-                        task_id,
-                        "hold",
-                        task_id,
-                        _decision_source_from_text(decision_text) or "",
+                        with self._ledger_released(entries):
+                            pending_entry = self._with_pending_retention(task_id, pending_entry)
+                    if entries.get(task_id) != pending_entry:
+                        # Persist resolution and any consumed pending retention while keeping freeze & active
+                        # intact until the backend transition succeeds.
+                        entries[task_id] = pending_entry
+                        self._flush_entries(entries)
+                    final_entry = replace(
+                        pending_entry,
+                        active=False,
+                        until=None,
+                        frozen_project=pending_entry.frozen_project if release else None,
                     )
-                self._finish_resolution_side_effects(
-                    task_id,
-                    res_obj,
-                    parent_note=("released" if res_obj.mode == "released" else outcome),
-                )
-                return ResolveResult(
-                    True, 0, outcome, task_id=task_id, closed=1, occurrence=res_obj.occurrence, message="\n".join(unblock_notes)
-                )
-
-            # Case 3: Not held and not done (only exact released replay allowed)
-            if latest_res is not None:
-                if latest_res.digest != digest:
-                    raise HoldLedgerError(
-                        f"task {task_id} records a different captain decision with mode {latest_res.mode}"
-                    )
-                if not (latest_res.mode == "released" and release):
-                    raise HoldLedgerError(
-                        f"task {task_id} records this answer with mode {latest_res.mode}; replay requires matching --release"
-                    )
-                if entry is not None and (entry.active or entry.until is not None):
-                    entries[task_id] = replace(entry, active=False, until=None)
+                    unblock_notes = self._apply_answer_backend(entries, task_id, final_entry, entry, release=release)
+                    entries[task_id] = final_entry
                     self._flush_entries(entries)
-                self._finish_resolution_side_effects(task_id, latest_res, parent_note="released")
-                return ResolveResult(True, 0, "released", task_id=task_id, closed=1, occurrence=latest_res.occurrence)
+                    if isinstance(self.backlog, TasksAxiBacklogAdapter):
+                        if not release:
+                            post_closed_deliv = (True, final_entry.retained_deliverable)
+                        post_answered_source = _decision_source_from_text(decision_text) or ""
+                    post_res = res_obj
+                    post_parent_note = "released" if res_obj.mode == "released" else outcome
+                    result = ResolveResult(
+                        True, 0, outcome, task_id=task_id, closed=1, occurrence=res_obj.occurrence, message="\n".join(unblock_notes)
+                    )
 
-            raise HoldLedgerError(f"task {task_id} is not held for the captain; hold it first or name the right task")
+                # Case 3: Not held and not done (only exact released replay allowed)
+                elif latest_res is not None:
+                    if latest_res.digest != digest:
+                        raise HoldLedgerError(
+                            f"task {task_id} records a different captain decision with mode {latest_res.mode}"
+                        )
+                    if not (latest_res.mode == "released" and release):
+                        raise HoldLedgerError(
+                            f"task {task_id} records this answer with mode {latest_res.mode}; replay requires matching --release"
+                        )
+                    if entry is not None and (entry.active or entry.until is not None):
+                        entries[task_id] = replace(entry, active=False, until=None)
+                        self._flush_entries(entries)
+                    post_res = latest_res
+                    post_parent_note = "released"
+                    result = ResolveResult(True, 0, "released", task_id=task_id, closed=1, occurrence=latest_res.occurrence)
+                else:
+                    raise HoldLedgerError(f"task {task_id} is not held for the captain; hold it first or name the right task")
+
+            if post_body_update is not None and isinstance(self.backlog, TasksAxiBacklogAdapter):
+                self.backlog.update_raw_body(task_id, self._project_body(task_id, post_body_update[0], post_body_update[1]))
+            if post_closed_deliv is not None:
+                ev, pr = _deliverable_ledger_args(post_closed_deliv[1])
+                _append_fleet_ledger(self.context, "closed", task_id, ev, pr)
+            if post_answered_source is not None:
+                _append_fleet_ledger(self.context, "answered", task_id, "hold", task_id, post_answered_source)
+            assert post_res is not None and result is not None
+            self._finish_resolution_side_effects(task_id, post_res, parent_note=post_parent_note)
+            return result
 
     def _resolve_answers_batch(self, req: ResolveRequest) -> ResolveResult:
         if not req.source:
@@ -3422,8 +3430,12 @@ class HoldLedger:
             release = mode_str == "release"
 
             try:
-                with self._ledger_tx() as entries:
-                    entry, how = self._resolve_entry_id(entries, origin, key, allow_archive=False)
+                ro_entries = self._read_entries_readonly()
+                existing_ids = set(ro_entries.keys())
+                entry, how = self._resolve_entry_id(ro_entries, origin, key, allow_archive=False)
+                if entry.task_id and entry.task_id not in existing_ids:
+                    with self._ledger_tx() as live_entries:
+                        entry = live_entries.setdefault(entry.task_id, entry)
             except BacklogWedgedError as exc:
                 raise BacklogWedgedError(f"the backlog backend exceeded its read bound resolving {key}") from exc
             except HoldLedgerError as exc:
@@ -3512,154 +3524,174 @@ class HoldLedger:
         evidence_text, digest = self._load_text_and_digest(req.decision_file, req.text, label="evidence")
         _forbid_branch_if_needed(self.context, "withdraw (captain-hold)")
 
-        with _control_lock(self.context, task_id), self._ledger_tx() as entries:
-            row = self.backlog.probe(task_id)
-            if row is None:
-                raise HoldLedgerError(
-                    f"task {task_id} is absent from this home's configured backlog (data directory {self.context.data_dir})"
-                )
-            entry = entries.get(task_id)
-            if entry is None:
-                hydrated = self.backlog.hydrate_legacy(task_id)
-                if hydrated is not None:
-                    entry = hydrated[0]
+        with _control_lock(self.context, task_id):
+            post_closed_deliv: RetainedDeliverable | None = None
+            post_append_closed = False
+            post_res: HoldResolution | None = None
+            post_parent_note = ""
+            result: ResolveResult | None = None
 
-            latest_res = entry.resolutions[-1] if (entry and entry.resolutions) else None
-            cur_set = entry.hold_set if entry else None
-            replay = False
-            if latest_res is not None and latest_res.mode == "withdrawn":
-                if row.hold_kind is None or row.state == "done":
-                    if (
+            with self._ledger_tx() as entries:
+                entry = entries.get(task_id)
+                with self._ledger_released(entries):
+                    row = self.backlog.probe(task_id)
+                    if row is not None and entry is None:
+                        hydrated = self.backlog.hydrate_legacy(task_id)
+                        if hydrated is not None:
+                            entry = hydrated[0]
+                if row is None:
+                    raise HoldLedgerError(
+                        f"task {task_id} is absent from this home's configured backlog (data directory {self.context.data_dir})"
+                    )
+
+                latest_res = entry.resolutions[-1] if (entry and entry.resolutions) else None
+                cur_set = entry.hold_set if entry else None
+                replay = False
+                done_replay = False
+                if latest_res is not None and latest_res.mode == "withdrawn":
+                    if row.hold_kind is None or row.state == "done":
+                        if (
+                            _same_hold_opening(row.state, cur_set, latest_res)
+                            and latest_res.digest == digest
+                            and (not latest_res.ruling_id or latest_res.ruling_id == ruling_id)
+                        ):
+                            was_active = bool(entry is not None and entry.active)
+                            if entry is not None and (entry.active or entry.until is not None or entry.frozen_project is not None):
+                                entries[task_id] = replace(entry, active=False, until=None, frozen_project=None)
+                                self._flush_entries(entries)
+                            if was_active and row.state == "done" and isinstance(self.backlog, TasksAxiBacklogAdapter):
+                                post_append_closed = True
+                                post_closed_deliv = entry.retained_deliverable if entry else None
+                            basis = f"moot under the recorded captain ruling {latest_res.ruling_id or ruling_id}"
+                            post_res = latest_res
+                            post_parent_note = f"withdrawn, not a captain answer: {basis}"
+                            result = ResolveResult(True, 0, "withdrawn", task_id=task_id, closed=1, occurrence=latest_res.occurrence)
+                            done_replay = True
+                    elif (
                         _same_hold_opening(row.state, cur_set, latest_res)
                         and latest_res.digest == digest
                         and (not latest_res.ruling_id or latest_res.ruling_id == ruling_id)
                     ):
-                        was_active = bool(entry is not None and entry.active)
-                        if entry is not None and (entry.active or entry.until is not None or entry.frozen_project is not None):
-                            entries[task_id] = replace(entry, active=False, until=None, frozen_project=None)
-                            self._flush_entries(entries)
-                        if was_active and row.state == "done" and isinstance(self.backlog, TasksAxiBacklogAdapter):
-                            ev, pr = _deliverable_ledger_args(entry.retained_deliverable if entry else None)
-                            _append_fleet_ledger(self.context, "closed", task_id, ev, pr)
-                        basis = f"moot under the recorded captain ruling {latest_res.ruling_id or ruling_id}"
-                        self._finish_resolution_side_effects(
-                            task_id, latest_res, parent_note=f"withdrawn, not a captain answer: {basis}"
+                        replay = True
+
+                if not done_replay:
+                    if row.state == "done":
+                        raise HoldLedgerError(f"task {task_id} is already closed; a withdrawal releases an open hold")
+                    if row.hold_kind != "captain":
+                        raise HoldLedgerError(f"task {task_id} is not held for the captain; nothing to withdraw")
+                    if ruling_id == task_id:
+                        raise HoldLedgerError("a hold cannot be moot by its own record")
+
+                    # Verify recorded captain ruling on live row, hold ledger, or markdown archive
+                    ruling_entry = entries.get(ruling_id)
+                    ruling_how = "ledger"
+                    with self._ledger_released(entries):
+                        if ruling_entry is None:
+                            hydrated_r = self.backlog.hydrate_legacy(ruling_id, allow_archive=True)
+                            if hydrated_r is not None:
+                                ruling_entry, ruling_how = hydrated_r
+                        if ruling_entry is not None and ruling_how not in ("archive", "archive-resolved"):
+                            ruling_row = self.backlog.probe(ruling_entry.task_id or ruling_id)
+                            if ruling_row is not None:
+                                if ruling_row.state != "done" or ruling_row.hold_kind != "captain":
+                                    ruling_entry = None
+                            elif isinstance(self.backlog, TasksAxiBacklogAdapter):
+                                root, backend, _ = self.backlog._addressing()
+                                arch_r = (
+                                    self.backlog._find_markdown_archive_row(root, ruling_id)
+                                    if backend == "markdown"
+                                    else None
+                                )
+                                if arch_r is None or "(hold-kind: captain)" not in arch_r[0]:
+                                    ruling_entry = None
+                            else:
+                                ruling_entry = None
+                    if ruling_entry is None or ruling_entry.active or not ruling_entry.resolutions:
+                        # Check if ruling is done via backlog or archive
+                        # fm-guard: captain-hold-withdraw-ruling
+                        raise HoldLedgerError(
+                            f"{ruling_id} is not a recorded captain ruling in this home (a closed captain call carrying the captain's words); refusing to withdraw {task_id}"
                         )
-                        return ResolveResult(True, 0, "withdrawn", task_id=task_id, closed=1, occurrence=latest_res.occurrence)
-                elif (
-                    _same_hold_opening(row.state, cur_set, latest_res)
-                    and latest_res.digest == digest
-                    and (not latest_res.ruling_id or latest_res.ruling_id == ruling_id)
-                ):
-                    replay = True
+                    newest_ruling = ruling_entry.resolutions[-1]
+                    if newest_ruling.mode not in _RULING_ANSWER_MODES or not newest_ruling.text.strip():
+                        # fm-guard: captain-hold-withdraw-ruling
+                        raise HoldLedgerError(
+                            f"{ruling_id} is not a recorded captain ruling in this home (a closed captain call carrying the captain's words); refusing to withdraw {task_id}"
+                        )
+                    searchable = "\n".join([ruling_entry.title, ruling_entry.reason, newest_ruling.text])
+                    if not _text_names_task(searchable, task_id):
+                        # fm-guard: captain-hold-withdraw-ruling
+                        raise HoldLedgerError(
+                            f"ruling {ruling_id} does not name {task_id} in its title, its hold reason, or its recorded captain answer, so nothing shows the captain ruled on this hold; origin and owner lines, and a name written only at withdraw time, never count; refusing to withdraw {task_id}"
+                        )
+                    if not cur_set:
+                        # fm-guard: captain-hold-withdraw-ruling
+                        raise HoldLedgerError(
+                            f"task {task_id} carries no hold-set stamp, so no ruling can be shown to postdate this hold; refusing to withdraw {task_id}"
+                        )
+                    ruling_at = newest_ruling.resolved_at
+                    ruling_cmp = ruling_at if "T" in cur_set else ruling_at.split("T", 1)[0]
+                    if not ruling_at or not (ruling_cmp > cur_set):
+                        # fm-guard: captain-hold-withdraw-ruling
+                        raise HoldLedgerError(
+                            f"ruling {ruling_id} was recorded at {ruling_at or 'an unrecorded time'}, not after this hold was set at {cur_set}; a ruling made before this hold, including one an earlier withdrawal cited, does not make it moot; refusing to withdraw {task_id}"
+                        )
 
-            if row.state == "done":
-                raise HoldLedgerError(f"task {task_id} is already closed; a withdrawal releases an open hold")
-            if row.hold_kind != "captain":
-                raise HoldLedgerError(f"task {task_id} is not held for the captain; nothing to withdraw")
-            if ruling_id == task_id:
-                raise HoldLedgerError("a hold cannot be moot by its own record")
+                    if not replay and latest_res is not None and _same_hold_opening(row.state, cur_set, latest_res):
+                        raise HoldLedgerError(
+                            f"task {task_id} records a different resolution for this hold; an interrupted resolution retries only with its own command"
+                        )
+                    occ = len(entry.resolutions) + 1 if entry else 1
+                    prev_entry = entry
+                    if replay and latest_res is not None:
+                        assert entry is not None
+                        res_obj = latest_res
+                        pending_entry = entry
+                    else:
+                        res_obj = HoldResolution(
+                            occurrence=occ,
+                            mode="withdrawn",
+                            digest=digest,
+                            resolves_hold_set=cur_set,
+                            resolved_at=self.clock(),
+                            answered_by=None,
+                            text=evidence_text,
+                            ruling_id=ruling_id,
+                            filed_owner=(entry.owner if entry else "unrecorded"),
+                            run_role=_answered_by_role(self.context),
+                        )
+                        pending_entry = _append_resolution(entry, row, res_obj, active=True, clear_freeze=False)
 
-            # Verify recorded captain ruling on live row, hold ledger, or markdown archive
-            ruling_entry = entries.get(ruling_id)
-            ruling_how = "ledger"
-            if ruling_entry is None:
-                hydrated_r = self.backlog.hydrate_legacy(ruling_id, allow_archive=True)
-                if hydrated_r is not None:
-                    ruling_entry, ruling_how = hydrated_r
-            if ruling_entry is not None and ruling_how not in ("archive", "archive-resolved"):
-                ruling_row = self.backlog.probe(ruling_entry.task_id or ruling_id)
-                if ruling_row is not None:
-                    if ruling_row.state != "done" or ruling_row.hold_kind != "captain":
-                        ruling_entry = None
-                elif isinstance(self.backlog, TasksAxiBacklogAdapter):
-                    root, backend, _ = self.backlog._addressing()
-                    arch_r = (
-                        self.backlog._find_markdown_archive_row(root, ruling_id)
-                        if backend == "markdown"
-                        else None
+                    live_worker = row.state == "in_flight" or os.path.isfile(self.context.state_dir / f"{task_id}.meta")
+                    if not live_worker:
+                        with self._ledger_released(entries):
+                            pending_entry = self._with_pending_retention(task_id, pending_entry)
+                    if entries.get(task_id) != pending_entry:
+                        # Keep freeze & active intact until the backend release/close transition succeeds,
+                        # while making the resolution and any consumed pending retention durable first.
+                        entries[task_id] = pending_entry
+                        self._flush_entries(entries)
+                    final_entry = replace(pending_entry, active=False, until=None, frozen_project=None)
+                    closes = (not live_worker) and ((row.kind == "captain") or (final_entry.retained_deliverable is not None))
+                    unblock_notes = self._apply_answer_backend(entries, task_id, final_entry, prev_entry, release=(not closes))
+                    entries[task_id] = final_entry
+                    self._flush_entries(entries)
+                    if closes and isinstance(self.backlog, TasksAxiBacklogAdapter):
+                        post_append_closed = True
+                        post_closed_deliv = final_entry.retained_deliverable
+                    basis = f"moot under the recorded captain ruling {res_obj.ruling_id or ruling_id}"
+                    post_res = res_obj
+                    post_parent_note = f"withdrawn, not a captain answer: {basis}"
+                    result = ResolveResult(
+                        True, 0, "withdrawn", task_id=task_id, closed=1, occurrence=res_obj.occurrence, message="\n".join(unblock_notes)
                     )
-                    if arch_r is None or "(hold-kind: captain)" not in arch_r[0]:
-                        ruling_entry = None
-                else:
-                    ruling_entry = None
-            if ruling_entry is None or ruling_entry.active or not ruling_entry.resolutions:
-                # Check if ruling is done via backlog or archive
-                # fm-guard: captain-hold-withdraw-ruling
-                raise HoldLedgerError(
-                    f"{ruling_id} is not a recorded captain ruling in this home (a closed captain call carrying the captain's words); refusing to withdraw {task_id}"
-                )
-            newest_ruling = ruling_entry.resolutions[-1]
-            if newest_ruling.mode not in _RULING_ANSWER_MODES or not newest_ruling.text.strip():
-                # fm-guard: captain-hold-withdraw-ruling
-                raise HoldLedgerError(
-                    f"{ruling_id} is not a recorded captain ruling in this home (a closed captain call carrying the captain's words); refusing to withdraw {task_id}"
-                )
-            searchable = "\n".join([ruling_entry.title, ruling_entry.reason, newest_ruling.text])
-            if not _text_names_task(searchable, task_id):
-                # fm-guard: captain-hold-withdraw-ruling
-                raise HoldLedgerError(
-                    f"ruling {ruling_id} does not name {task_id} in its title, its hold reason, or its recorded captain answer, so nothing shows the captain ruled on this hold; origin and owner lines, and a name written only at withdraw time, never count; refusing to withdraw {task_id}"
-                )
-            if not cur_set:
-                # fm-guard: captain-hold-withdraw-ruling
-                raise HoldLedgerError(
-                    f"task {task_id} carries no hold-set stamp, so no ruling can be shown to postdate this hold; refusing to withdraw {task_id}"
-                )
-            ruling_at = newest_ruling.resolved_at
-            ruling_cmp = ruling_at if "T" in cur_set else ruling_at.split("T", 1)[0]
-            if not ruling_at or not (ruling_cmp > cur_set):
-                # fm-guard: captain-hold-withdraw-ruling
-                raise HoldLedgerError(
-                    f"ruling {ruling_id} was recorded at {ruling_at or 'an unrecorded time'}, not after this hold was set at {cur_set}; a ruling made before this hold, including one an earlier withdrawal cited, does not make it moot; refusing to withdraw {task_id}"
-                )
 
-            if not replay and latest_res is not None and _same_hold_opening(row.state, cur_set, latest_res):
-                raise HoldLedgerError(
-                    f"task {task_id} records a different resolution for this hold; an interrupted resolution retries only with its own command"
-                )
-            occ = len(entry.resolutions) + 1 if entry else 1
-            prev_entry = entry
-            if replay and latest_res is not None:
-                assert entry is not None
-                res_obj = latest_res
-                pending_entry = entry
-            else:
-                res_obj = HoldResolution(
-                    occurrence=occ,
-                    mode="withdrawn",
-                    digest=digest,
-                    resolves_hold_set=cur_set,
-                    resolved_at=self.clock(),
-                    answered_by=None,
-                    text=evidence_text,
-                    ruling_id=ruling_id,
-                    filed_owner=(entry.owner if entry else "unrecorded"),
-                    run_role=_answered_by_role(self.context),
-                )
-                pending_entry = _append_resolution(entry, row, res_obj, active=True, clear_freeze=False)
-
-            live_worker = row.state == "in_flight" or os.path.isfile(self.context.state_dir / f"{task_id}.meta")
-            if not live_worker:
-                pending_entry = self._with_pending_retention(task_id, pending_entry)
-            if entries.get(task_id) != pending_entry:
-                # Keep freeze & active intact until the backend release/close transition succeeds,
-                # while making the resolution and any consumed pending retention durable first.
-                entries[task_id] = pending_entry
-                self._flush_entries(entries)
-            final_entry = replace(pending_entry, active=False, until=None, frozen_project=None)
-            closes = (not live_worker) and ((row.kind == "captain") or (final_entry.retained_deliverable is not None))
-            unblock_notes = self._apply_answer_backend(entries, task_id, final_entry, prev_entry, release=(not closes))
-            entries[task_id] = final_entry
-            self._flush_entries(entries)
-            if closes and isinstance(self.backlog, TasksAxiBacklogAdapter):
-                ev, pr = _deliverable_ledger_args(final_entry.retained_deliverable)
+            if post_append_closed:
+                ev, pr = _deliverable_ledger_args(post_closed_deliv)
                 _append_fleet_ledger(self.context, "closed", task_id, ev, pr)
-            basis = f"moot under the recorded captain ruling {res_obj.ruling_id or ruling_id}"
-            self._finish_resolution_side_effects(
-                task_id, res_obj, parent_note=f"withdrawn, not a captain answer: {basis}"
-            )
-            return ResolveResult(True, 0, "withdrawn", task_id=task_id, closed=1, occurrence=res_obj.occurrence, message="\n".join(unblock_notes))
+            assert post_res is not None and result is not None
+            self._finish_resolution_side_effects(task_id, post_res, parent_note=post_parent_note)
+            return result
 
     def _resolve_reconcile_close(self, req: ResolveRequest) -> ResolveResult:
         assert req.task_id is not None
@@ -3676,152 +3708,171 @@ class HoldLedger:
         full_text = f"Verified outcome: {req.verified_outcome}\n\n{ev_text}" if req.verified_outcome else ev_text
         digest = _sha256_text(full_text)
 
-        with _control_lock(self.context, task_id), self._ledger_tx() as entries:
-            req_path = self._reconcile_dir / f"{task_id}.request"
-            has_req = self._read_reconcile_request(task_id) is not None
-            if not has_req and os.path.lexists(req_path):
-                raise HoldLedgerError(f"cannot read the pending reconcile request for {task_id}")
-            if not has_req and not req.verified_outcome:
-                raise HoldLedgerError(
-                    f"task {task_id} has no pending board-created reconcile request; verify the recorded answers or moot premise and supply --verified-outcome answered|moot"
-                )
+        with _control_lock(self.context, task_id):
+            post_append_closed = False
+            post_closed_deliv: RetainedDeliverable | None = None
+            post_res: HoldResolution | None = None
+            result: ResolveResult | None = None
 
-            row = self.backlog.probe(task_id)
-            if row is None:
-                raise HoldLedgerError(
-                    f"captain-held task {task_id} is absent from this home's configured backlog (data directory {self.context.data_dir})"
-                )
-            entry = entries.get(task_id)
-            if entry is None:
-                hydrated = self.backlog.hydrate_legacy(task_id)
-                if hydrated is not None:
-                    entry = hydrated[0]
-            latest_res = entry.resolutions[-1] if (entry and entry.resolutions) else None
-            cur_set = entry.hold_set if entry else None
+            with self._ledger_tx() as entries:
+                req_path = self._reconcile_dir / f"{task_id}.request"
+                has_req = self._read_reconcile_request(task_id) is not None
+                if not has_req and os.path.lexists(req_path):
+                    raise HoldLedgerError(f"cannot read the pending reconcile request for {task_id}")
+                if not has_req and not req.verified_outcome:
+                    raise HoldLedgerError(
+                        f"task {task_id} has no pending board-created reconcile request; verify the recorded answers or moot premise and supply --verified-outcome answered|moot"
+                    )
 
-            if row.state == "done":
-                if latest_res is None:
-                    raise HoldLedgerError(f"task {task_id} is already closed with no resolution record; use answer to record what closed it")
-                if latest_res.digest != digest:
-                    raise HoldLedgerError(f"task {task_id} records a different resolution; it cannot be reconciled again")
-                if latest_res.mode != "reconciled":
-                    raise HoldLedgerError(f"task {task_id} was not closed by reconciliation")
-                if latest_res.verified_outcome is not None and latest_res.verified_outcome != req.verified_outcome:
-                    raise HoldLedgerError(f"task {task_id} records a different resolution; it cannot be reconciled again")
-                if not _same_hold_opening(row.state, cur_set, latest_res):
-                    raise HoldLedgerError(f"task {task_id} has a newer or unidentifiable hold; old evidence cannot resolve it")
-                was_active = bool(entry is not None and entry.active)
-                if entry is not None and (entry.active or entry.until is not None or entry.frozen_project is not None):
-                    entries[task_id] = replace(entry, active=False, until=None, frozen_project=None)
+                entry = entries.get(task_id)
+                with self._ledger_released(entries):
+                    row = self.backlog.probe(task_id)
+                    if row is not None and entry is None:
+                        hydrated = self.backlog.hydrate_legacy(task_id)
+                        if hydrated is not None:
+                            entry = hydrated[0]
+                if row is None:
+                    raise HoldLedgerError(
+                        f"captain-held task {task_id} is absent from this home's configured backlog (data directory {self.context.data_dir})"
+                    )
+                latest_res = entry.resolutions[-1] if (entry and entry.resolutions) else None
+                cur_set = entry.hold_set if entry else None
+
+                if row.state == "done":
+                    if latest_res is None:
+                        raise HoldLedgerError(f"task {task_id} is already closed with no resolution record; use answer to record what closed it")
+                    if latest_res.digest != digest:
+                        raise HoldLedgerError(f"task {task_id} records a different resolution; it cannot be reconciled again")
+                    if latest_res.mode != "reconciled":
+                        raise HoldLedgerError(f"task {task_id} was not closed by reconciliation")
+                    if latest_res.verified_outcome is not None and latest_res.verified_outcome != req.verified_outcome:
+                        raise HoldLedgerError(f"task {task_id} records a different resolution; it cannot be reconciled again")
+                    if not _same_hold_opening(row.state, cur_set, latest_res):
+                        raise HoldLedgerError(f"task {task_id} has a newer or unidentifiable hold; old evidence cannot resolve it")
+                    was_active = bool(entry is not None and entry.active)
+                    if entry is not None and (entry.active or entry.until is not None or entry.frozen_project is not None):
+                        entries[task_id] = replace(entry, active=False, until=None, frozen_project=None)
+                        self._flush_entries(entries)
+                    if was_active and isinstance(self.backlog, TasksAxiBacklogAdapter):
+                        post_append_closed = True
+                        post_closed_deliv = entry.retained_deliverable if entry else None
+                    post_res = latest_res
+                    result = ResolveResult(True, 0, "reconciled", task_id=task_id, closed=1, occurrence=latest_res.occurrence)
+                else:
+                    if row.hold_kind != "captain":
+                        raise HoldLedgerError(f"task {task_id} is not held for the captain; there is no captain call to reconcile")
+                    live_worker = row.state == "in_flight" or os.path.isfile(self.context.state_dir / f"{task_id}.meta")
+                    if req.verified_outcome and live_worker:
+                        raise HoldLedgerError(
+                            f"task {task_id} still owns unfinished work; use answer --release with the captain's words rather than completing it"
+                        )
+
+                    if latest_res is not None and latest_res.digest == digest:
+                        if latest_res.mode != "reconciled":
+                            raise HoldLedgerError(
+                                f"task {task_id} records this resolution with mode {latest_res.mode}; it is not a reconciliation retry"
+                            )
+                        if latest_res.verified_outcome is not None and latest_res.verified_outcome != req.verified_outcome:
+                            raise HoldLedgerError(
+                                f"task {task_id} records a different resolution for this hold; an interrupted close retries only with the same evidence and verified outcome"
+                            )
+                        if not _same_hold_opening(row.state, cur_set, latest_res):
+                            raise HoldLedgerError(f"task {task_id} has a newer or unidentifiable hold; old evidence cannot resolve it")
+                        assert entry is not None
+                        occ = latest_res.occurrence
+                        res_obj = latest_res
+                        pending_entry = entry
+                    else:
+                        if latest_res is not None and _same_hold_opening(row.state, cur_set, latest_res):
+                            raise HoldLedgerError(
+                                f"task {task_id} records a different resolution for this hold; an interrupted close retries only with the same evidence and verified outcome"
+                            )
+                        occ = self._occurrence_for_open_hold(entry) if entry else 1
+                        res_obj = HoldResolution(
+                            occurrence=occ,
+                            mode="reconciled",
+                            digest=digest,
+                            resolves_hold_set=cur_set,
+                            resolved_at=self.clock(),
+                            answered_by=None,
+                            text=full_text,
+                            verified_outcome=req.verified_outcome,
+                        )
+                        pending_entry = _append_resolution(entry, row, res_obj, active=True, clear_freeze=False)
+
+                    with self._ledger_released(entries):
+                        pending_entry = self._with_pending_retention(task_id, pending_entry)
+                    if entries.get(task_id) != pending_entry:
+                        # Keep freeze & active intact until the backend close transition succeeds,
+                        # while making the resolution and any consumed pending retention durable first.
+                        entries[task_id] = pending_entry
+                        self._flush_entries(entries)
+                    final_entry = replace(pending_entry, active=False, until=None, frozen_project=None)
+                    unblock_notes = self._apply_answer_backend(entries, task_id, final_entry, entry, release=False)
+                    entries[task_id] = final_entry
                     self._flush_entries(entries)
-                if was_active and isinstance(self.backlog, TasksAxiBacklogAdapter):
-                    ev, pr = _deliverable_ledger_args(entry.retained_deliverable if entry else None)
-                    _append_fleet_ledger(self.context, "closed", task_id, ev, pr)
-                    _append_fleet_ledger(self.context, "answered", task_id, "hold", task_id, "reconciled")
-                self._finish_resolution_side_effects(task_id, latest_res, parent_note="reconciled", require_parent=True)
-                return ResolveResult(True, 0, "reconciled", task_id=task_id, closed=1, occurrence=latest_res.occurrence)
-
-            if row.hold_kind != "captain":
-                raise HoldLedgerError(f"task {task_id} is not held for the captain; there is no captain call to reconcile")
-            live_worker = row.state == "in_flight" or os.path.isfile(self.context.state_dir / f"{task_id}.meta")
-            if req.verified_outcome and live_worker:
-                raise HoldLedgerError(
-                    f"task {task_id} still owns unfinished work; use answer --release with the captain's words rather than completing it"
-                )
-
-            if latest_res is not None and latest_res.digest == digest:
-                if latest_res.mode != "reconciled":
-                    raise HoldLedgerError(
-                        f"task {task_id} records this resolution with mode {latest_res.mode}; it is not a reconciliation retry"
+                    if isinstance(self.backlog, TasksAxiBacklogAdapter):
+                        post_append_closed = True
+                        post_closed_deliv = final_entry.retained_deliverable
+                    post_res = res_obj
+                    result = ResolveResult(
+                        True, 0, "reconciled", task_id=task_id, closed=1, occurrence=occ, message="\n".join(unblock_notes)
                     )
-                if latest_res.verified_outcome is not None and latest_res.verified_outcome != req.verified_outcome:
-                    raise HoldLedgerError(
-                        f"task {task_id} records a different resolution for this hold; an interrupted close retries only with the same evidence and verified outcome"
-                    )
-                if not _same_hold_opening(row.state, cur_set, latest_res):
-                    raise HoldLedgerError(f"task {task_id} has a newer or unidentifiable hold; old evidence cannot resolve it")
-                assert entry is not None
-                occ = latest_res.occurrence
-                res_obj = latest_res
-                pending_entry = entry
-            else:
-                if latest_res is not None and _same_hold_opening(row.state, cur_set, latest_res):
-                    raise HoldLedgerError(
-                        f"task {task_id} records a different resolution for this hold; an interrupted close retries only with the same evidence and verified outcome"
-                    )
-                occ = self._occurrence_for_open_hold(entry) if entry else 1
-                res_obj = HoldResolution(
-                    occurrence=occ,
-                    mode="reconciled",
-                    digest=digest,
-                    resolves_hold_set=cur_set,
-                    resolved_at=self.clock(),
-                    answered_by=None,
-                    text=full_text,
-                    verified_outcome=req.verified_outcome,
-                )
-                pending_entry = _append_resolution(entry, row, res_obj, active=True, clear_freeze=False)
 
-            pending_entry = self._with_pending_retention(task_id, pending_entry)
-            if entries.get(task_id) != pending_entry:
-                # Keep freeze & active intact until the backend close transition succeeds,
-                # while making the resolution and any consumed pending retention durable first.
-                entries[task_id] = pending_entry
-                self._flush_entries(entries)
-            final_entry = replace(pending_entry, active=False, until=None, frozen_project=None)
-            unblock_notes = self._apply_answer_backend(entries, task_id, final_entry, entry, release=False)
-            entries[task_id] = final_entry
-            self._flush_entries(entries)
-            if isinstance(self.backlog, TasksAxiBacklogAdapter):
-                ev, pr = _deliverable_ledger_args(final_entry.retained_deliverable)
+            if post_append_closed:
+                ev, pr = _deliverable_ledger_args(post_closed_deliv)
                 _append_fleet_ledger(self.context, "closed", task_id, ev, pr)
                 _append_fleet_ledger(self.context, "answered", task_id, "hold", task_id, "reconciled")
-            self._finish_resolution_side_effects(task_id, res_obj, parent_note="reconciled", require_parent=True)
-            return ResolveResult(True, 0, "reconciled", task_id=task_id, closed=1, occurrence=occ, message="\n".join(unblock_notes))
+            assert post_res is not None and result is not None
+            self._finish_resolution_side_effects(task_id, post_res, parent_note="reconciled", require_parent=True)
+            return result
 
     def _resolve_reconcile_note(self, req: ResolveRequest) -> ResolveResult:
         assert req.task_id is not None
         task_id = self._canonical_task_id("task-id", req.task_id)
         note_text, note_digest = self._load_text_and_digest(req.decision_file, req.text, label="note")
-        with _control_lock(self.context, task_id), self._ledger_tx() as entries:
-            pending = self._read_reconcile_request(task_id)
-            if pending is None:
-                raise HoldLedgerError(f"task {task_id} has no pending board-created reconcile request")
-            row = self.backlog.probe(task_id)
-            if row is None or row.state == "done" or row.hold_kind != "captain":
-                raise HoldLedgerError(f"task {task_id} is not an open captain call; a note cannot keep a closed call open")
-            entry = entries.get(task_id)
-            if entry is None:
-                hydrated = self.backlog.hydrate_legacy(task_id)
-                entry = hydrated[0] if hydrated else _entry_from_legacy_fields(
-                    task_id=task_id,
-                    title=row.title,
-                    repo=row.repo or "firstmate",
-                    kind=row.kind or "captain",
-                    active=True,
-                    until=row.hold_until,
-                    raw_reason="",
-                    raw_body="",
-                )
-            already = any(
-                n.requested_at == pending["requested"] and n.source == pending["source"] and n.digest == note_digest
-                for n in entry.reconcile_notes
-            )
-            prev_entry = entry
-            if not already:
-                new_note = ReconcileNote(
-                    at=self.clock(),
-                    requested_at=pending["requested"],
-                    source=pending["source"],
-                    digest=note_digest,
-                    text=note_text,
-                )
-                entry = replace(entry, reconcile_notes=(*entry.reconcile_notes, new_note))
-                entries[task_id] = entry
-                self._flush_entries(entries)
-            if isinstance(self.backlog, TasksAxiBacklogAdapter):
+        with _control_lock(self.context, task_id):
+            with self._ledger_tx() as entries:
+                pending = self._read_reconcile_request(task_id)
+                if pending is None:
+                    raise HoldLedgerError(f"task {task_id} has no pending board-created reconcile request")
+                entry = entries.get(task_id)
                 with self._ledger_released(entries):
-                    self.backlog.update_raw_body(task_id, self._project_body(task_id, entry, prev_entry))
+                    row = self.backlog.probe(task_id)
+                    if row is not None and row.state != "done" and row.hold_kind == "captain" and entry is None:
+                        hydrated = self.backlog.hydrate_legacy(task_id)
+                        entry = hydrated[0] if hydrated else None
+                if row is None or row.state == "done" or row.hold_kind != "captain":
+                    raise HoldLedgerError(f"task {task_id} is not an open captain call; a note cannot keep a closed call open")
+                if entry is None:
+                    entry = _entry_from_legacy_fields(
+                        task_id=task_id,
+                        title=row.title,
+                        repo=row.repo or "firstmate",
+                        kind=row.kind or "captain",
+                        active=True,
+                        until=row.hold_until,
+                        raw_reason="",
+                        raw_body="",
+                    )
+                already = any(
+                    n.requested_at == pending["requested"] and n.source == pending["source"] and n.digest == note_digest
+                    for n in entry.reconcile_notes
+                )
+                prev_entry = entry
+                if not already:
+                    new_note = ReconcileNote(
+                        at=self.clock(),
+                        requested_at=pending["requested"],
+                        source=pending["source"],
+                        digest=note_digest,
+                        text=note_text,
+                    )
+                    entry = replace(entry, reconcile_notes=(*entry.reconcile_notes, new_note))
+                    entries[task_id] = entry
+                    self._flush_entries(entries)
+            if isinstance(self.backlog, TasksAxiBacklogAdapter):
+                self.backlog.update_raw_body(task_id, self._project_body(task_id, entry, prev_entry))
             self._retire_reconcile_request(task_id)
             row_after = self.backlog.probe(task_id)
             if row_after is None or row_after.state == "done" or row_after.hold_kind != "captain":
@@ -4054,8 +4105,8 @@ class HoldLedger:
         *,
         release: bool,
     ) -> tuple[str, ...]:
-        summary = self._project_body(task_id, entry, prev_entry)
         with self._ledger_released(entries):
+            summary = self._project_body(task_id, entry, prev_entry)
             if release:
                 self.backlog.release_hold(task_id, summary)
                 return ()
@@ -4163,17 +4214,23 @@ class HoldLedger:
             by_archive_resolved: list[str] = []
             unrec: list[str] = []
 
-            with self._ledger_tx() as entries:
-                for k in all_keys:
-                    resolved_id, how, o_state = self._verify_origin_entry(entries, origin, k, meta_txt=meta_txt)
-                    if o_state == "unrecorded":
-                        unrec.append(resolved_id)
-                    if how == "migrated-prefix":
-                        by_prefix.append(f"{k}={resolved_id}")
-                    elif how == "archive":
-                        by_archive.append(resolved_id)
-                    elif how == "archive-resolved":
-                        by_archive_resolved.append(resolved_id)
+            entries = self._read_entries_readonly()
+            existing_keys = set(entries.keys())
+            for k in all_keys:
+                resolved_id, how, o_state = self._verify_origin_entry(entries, origin, k, meta_txt=meta_txt)
+                if o_state == "unrecorded":
+                    unrec.append(resolved_id)
+                if how == "migrated-prefix":
+                    by_prefix.append(f"{k}={resolved_id}")
+                elif how == "archive":
+                    by_archive.append(resolved_id)
+                elif how == "archive-resolved":
+                    by_archive_resolved.append(resolved_id)
+            hydrated_new = {k: v for k, v in entries.items() if k not in existing_keys}
+            if hydrated_new:
+                with self._ledger_tx() as live_entries:
+                    for k, v in hydrated_new.items():
+                        live_entries.setdefault(k, v)
 
             status_file = self.context.state_dir / f"{origin}.status"
             open_decisions = _status_open_decisions(status_file) if os.path.lexists(status_file) else []
@@ -4529,14 +4586,15 @@ class HoldLedger:
         self, task_id: str, deliverable: RetainedDeliverable | None, *, clear_for_new_work: bool
     ) -> HoldEntry | None:
         with self._ledger_tx() as entries:
-            row = self.backlog.probe(task_id)
-            if row is None:
-                return None
             entry = entries.get(task_id)
             stored = entry is not None
-            if entry is None:
-                hydrated = self.backlog.hydrate_legacy(task_id)
-                entry = hydrated[0] if hydrated else None
+            with self._ledger_released(entries):
+                row = self.backlog.probe(task_id)
+                if row is not None and entry is None:
+                    hydrated = self.backlog.hydrate_legacy(task_id)
+                    entry = hydrated[0] if hydrated else None
+            if row is None:
+                return None
 
             if clear_for_new_work:
                 if stored and entry is not None and entry.retained_deliverable is not None:
@@ -4546,10 +4604,11 @@ class HoldLedger:
                         retained_deliverable=None,
                     )
                     if isinstance(self.backlog, (TasksAxiBacklogAdapter, InMemoryBacklogAdapter)):
-                        raw_pair = self.backlog.show_raw_body_and_state(task_id)
-                        prior_body = raw_pair[1] if raw_pair is not None else None
-                        new_body = _retire_legacy_deliverable_lines(self._project_body(task_id, updated, entry))
+                        prior_body: str | None = None
                         with self._ledger_released(entries):
+                            raw_pair = self.backlog.show_raw_body_and_state(task_id)
+                            prior_body = raw_pair[1] if raw_pair is not None else None
+                            new_body = _retire_legacy_deliverable_lines(self._project_body(task_id, updated, entry))
                             self.backlog.update_raw_body(task_id, new_body)
                         try:
                             entries[task_id] = updated
@@ -4568,12 +4627,12 @@ class HoldLedger:
                         self._flush_entries(entries)
                     return updated
                 if isinstance(self.backlog, TasksAxiBacklogAdapter):
-                    raw_pair = self.backlog.show_raw_body_and_state(task_id)
-                    if raw_pair is not None:
-                        _, body = raw_pair
-                        retired_body = _retire_legacy_deliverable_lines(body)
-                        if retired_body != body:
-                            with self._ledger_released(entries):
+                    with self._ledger_released(entries):
+                        raw_pair = self.backlog.show_raw_body_and_state(task_id)
+                        if raw_pair is not None:
+                            _, body = raw_pair
+                            retired_body = _retire_legacy_deliverable_lines(body)
+                            if retired_body != body:
                                 self.backlog.update_raw_body(task_id, retired_body)
                 return entry
 
@@ -4605,32 +4664,32 @@ class HoldLedger:
             self._flush_entries(entries)
 
             if isinstance(self.backlog, TasksAxiBacklogAdapter):
-                raw_pair = self.backlog.show_raw_body_and_state(task_id)
-                raw_body = raw_pair[1] if raw_pair is not None else ""
-                has_ledger_shape = bool(
-                    _LEDGER_BODY_BEGIN in raw_body
-                    or entry.hold_set
-                    or entry.resolutions
-                    or entry.frozen_project
-                    or entry.historical_deliverables
-                )
-                if has_ledger_shape:
-                    cur_body = self._project_body(task_id, entry, prev_entry)
-                elif deliverable is not None:
-                    d_line = f"Deliverable of the finished work: {_format_deliverable(deliverable)}"
-                    if d_line not in raw_body.splitlines():
-                        cur_body = f"{raw_body}\n\n{d_line}" if raw_body else d_line
+                with self._ledger_released(entries):
+                    raw_pair = self.backlog.show_raw_body_and_state(task_id)
+                    raw_body = raw_pair[1] if raw_pair is not None else ""
+                    has_ledger_shape = bool(
+                        _LEDGER_BODY_BEGIN in raw_body
+                        or entry.hold_set
+                        or entry.resolutions
+                        or entry.frozen_project
+                        or entry.historical_deliverables
+                    )
+                    if has_ledger_shape:
+                        cur_body = self._project_body(task_id, entry, prev_entry)
+                    elif deliverable is not None:
+                        d_line = f"Deliverable of the finished work: {_format_deliverable(deliverable)}"
+                        if d_line not in raw_body.splitlines():
+                            cur_body = f"{raw_body}\n\n{d_line}" if raw_body else d_line
+                        else:
+                            cur_body = raw_body
                     else:
                         cur_body = raw_body
-                else:
-                    cur_body = raw_body
-                with self._ledger_released(entries):
                     if cur_body != raw_body:
                         self.backlog.update_raw_body(task_id, cur_body)
                     self.backlog.reopen_retained(task_id, cur_body, deliverable)
             else:
-                body = self._project_body(task_id, entry, prev_entry)
                 with self._ledger_released(entries):
+                    body = self._project_body(task_id, entry, prev_entry)
                     self.backlog.reopen_retained(task_id, body, deliverable)
             return entry
 

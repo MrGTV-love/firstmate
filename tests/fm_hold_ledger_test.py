@@ -571,6 +571,7 @@ class TestOriginBindingsRetentionAndLegacy(unittest.TestCase):
 
     def test_legacy_hydrator_markdown_archive_and_beads(self) -> None:
         import base64
+        from unittest import mock
 
         encoded = "fm-hold-v1:" + base64.b64encode(b"Legacy (multiline)\nreason").decode("ascii")
         (self.ctx.fm_home / ".tasks.toml").write_text('backend = "markdown"\n', encoding="utf-8")
@@ -597,6 +598,103 @@ class TestOriginBindingsRetentionAndLegacy(unittest.TestCase):
         self.assertEqual(how, "archive")
         self.assertEqual(entry.reason, "Legacy (multiline)\nreason")
         self.assertEqual(entry.resolutions[-1].text, "Go ahead.")
+
+        # Beads migration hydration: marker-noted row, marker precedence over prefix namesake,
+        # prefix fallback, ambiguity refusal, and origin attestation (complete + verify).
+        beads_base = self.base / "beads-home"
+        beads_ctx = _make_home(beads_base)
+        fakebin = beads_base / "fakebin"
+        fakebin.mkdir(parents=True)
+        (beads_ctx.fm_home / ".tasks.toml").write_text(
+            'backend = "beads"\n\n[beads]\npath = "graph"\nbinary = "bd"\nprefix = "fm"\n',
+            encoding="utf-8",
+        )
+        beads_rows_file = beads_base / "beads-list.json"
+        beads_rows_file.write_text(
+            json.dumps(
+                [
+                    {
+                        "id": "bd-migrated-1",
+                        "notes": "migrated from data/backlog.md id legacy-note on 2026-09-04",
+                    },
+                    {
+                        "id": "bd-ambig-a",
+                        "notes": "migrated from data/backlog.md id legacy-dup",
+                    },
+                    {
+                        "id": "bd-ambig-b",
+                        "notes": "migrated from data/backlog.md id legacy-dup on 2026-09-04",
+                    },
+                ]
+            ),
+            encoding="utf-8",
+        )
+        bd_stub = fakebin / "bd"
+        bd_stub.write_text(
+            "#!/usr/bin/env bash\n"
+            '[ "${1:-}" = list ] || exit 1\n'
+            f'cat "{beads_rows_file}"\n',
+            encoding="utf-8",
+        )
+        axi_stub = fakebin / "tasks-axi"
+        axi_stub.write_text(
+            "#!/usr/bin/env bash\n"
+            'case "${1:-}" in\n'
+            '  --version) printf "%s\\n" "0.2.6" ;;\n'
+            '  update) printf "%s\\n" "--archive-body" ;;\n'
+            '  mv) printf "%s\\n" "usage: tasks-axi mv [<id>...]" ;;\n'
+            '  hold) printf "%s\\n" "  --kind captain" ;;\n'
+            '  show)\n'
+            '    case "${2:-}" in\n'
+            '      bd-migrated-1)\n'
+            '        printf "task:\\n  id: bd-migrated-1\\n  title: Migrated marker call\\n  state: queued\\n  held: yes\\n  blocked: no\\n  hold_kind: captain\\n  hold_reason: Marker wins\\n  body: |\\n    Captain hold set: 2026-09-04T00:00:00Z\\n    Captain hold origin: scout-bd\\n" ;;\n'
+            '      fm-legacy-note)\n'
+            '        printf "task:\\n  id: fm-legacy-note\\n  title: Prefix namesake\\n  state: queued\\n  held: yes\\n  blocked: no\\n  hold_kind: captain\\n  hold_reason: Namesake\\n  body: \\"\\"\\n" ;;\n'
+            '      fm-legacy-pref)\n'
+            '        printf "task:\\n  id: fm-legacy-pref\\n  title: Prefix-only call\\n  state: queued\\n  held: yes\\n  blocked: no\\n  hold_kind: captain\\n  hold_reason: Prefix fallback\\n  body: |\\n    Captain hold set: 2026-09-04T00:00:00Z\\n    Captain hold origin: scout-bd\\n" ;;\n'
+            '      *)\n'
+            '        printf "error: no task %s\\ncode: NOT_FOUND\\n" "${2:-}" >&2; exit 1 ;;\n'
+            '    esac\n'
+            '    ;;\n'
+            '  *) exit 1 ;;\n'
+            'esac\n',
+            encoding="utf-8",
+        )
+        os.chmod(bd_stub, 0o755)
+        os.chmod(axi_stub, 0o755)
+
+        with mock.patch.dict(os.environ, {"PATH": f"{fakebin}:{os.environ.get('PATH', '')}"}):
+            beads_adapter = hl.TasksAxiBacklogAdapter(beads_ctx)
+            # Marker note takes precedence over prefix namesake fm-legacy-note
+            note_res = beads_adapter.hydrate_legacy("legacy-note", origin="scout-bd", allow_migrated=True)
+            self.assertIsNotNone(note_res)
+            note_entry, note_how = note_res  # type: ignore[misc]
+            self.assertEqual(note_how, "migrated-note")
+            self.assertEqual(note_entry.task_id, "bd-migrated-1")
+            self.assertEqual(note_entry.reason, "Marker wins")
+
+            # Prefix fallback when no marker line matches
+            pref_res = beads_adapter.hydrate_legacy("legacy-pref", origin="scout-bd", allow_migrated=True)
+            self.assertIsNotNone(pref_res)
+            pref_entry, pref_how = pref_res  # type: ignore[misc]
+            self.assertEqual(pref_how, "migrated-prefix")
+            self.assertEqual(pref_entry.task_id, "fm-legacy-pref")
+            self.assertEqual(pref_entry.reason, "Prefix fallback")
+
+            # Ambiguous marker rows refuse with exit_code=2
+            with self.assertRaises(hl.HoldLedgerError) as ambig_ctx:
+                beads_adapter.hydrate_legacy("legacy-dup", origin="scout-bd", allow_migrated=True)
+            self.assertEqual(ambig_ctx.exception.exit_code, 2)
+            self.assertIn("ambiguous", str(ambig_ctx.exception))
+
+            # Origin complete + verify work through migrated note and prefix lookup
+            (beads_ctx.state_dir / "scout-bd.meta").write_text("kind=scout\nproject=/tmp/demo\n", encoding="utf-8")
+            beads_ledger = hl.HoldLedger(beads_ctx, backlog=beads_adapter)
+            comp = beads_ledger.attest_origin("scout-bd", ["legacy-note", "legacy-pref"])
+            self.assertTrue(comp.ok)
+            self.assertEqual(comp.attested_by_prefix, ("legacy-pref=fm-legacy-pref",))
+            ver = beads_ledger.attest_origin("scout-bd", verify_only=True)
+            self.assertTrue(ver.ok)
 
 
 
@@ -1283,7 +1381,10 @@ class TestLedgerLockAroundBackend(unittest.TestCase):
 
         class DuringBackend(hl.InMemoryBacklogAdapter):
             def _home_ledger_lock_is_free(self) -> bool:
-                fd = os.open(test.ctx.data_dir / ".hold-ledger.lock", os.O_RDWR)
+                lock_path = test.ctx.data_dir / ".hold-ledger.lock"
+                if not lock_path.exists():
+                    return True
+                fd = os.open(lock_path, os.O_RDWR)
                 try:
                     fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 except BlockingIOError:
@@ -1291,6 +1392,21 @@ class TestLedgerLockAroundBackend(unittest.TestCase):
                 finally:
                     os.close(fd)
                 return True
+
+            def probe(self, task_id: str) -> hl.BacklogRow | None:
+                if task_id in ("call-a", "call-rel", "call-legacy"):
+                    free["probe"] = free.get("probe", True) and self._home_ledger_lock_is_free()
+                return super().probe(task_id)
+
+            def hydrate_legacy(self, task_id: str, origin=None, **kwargs):  # type: ignore[no-untyped-def]
+                if task_id == "call-legacy":
+                    free["hydrate"] = free.get("hydrate", True) and self._home_ledger_lock_is_free()
+                return super().hydrate_legacy(task_id, origin=origin, **kwargs)
+
+            def show_raw_body_and_state(self, task_id: str):  # type: ignore[no-untyped-def]
+                if task_id in ("call-a", "call-rel"):
+                    free["show_body"] = free.get("show_body", True) and self._home_ledger_lock_is_free()
+                return super().show_raw_body_and_state(task_id)
 
             def create_hold_task(self, task_id: str, title: str, repo: str, summary_body: str) -> None:
                 if task_id == "call-a":
@@ -1302,6 +1418,16 @@ class TestLedgerLockAroundBackend(unittest.TestCase):
                     free["hold"] = self._home_ledger_lock_is_free()
                 super().apply_hold(task_id, one_line_reason, until, summary_body)
 
+            def release_hold(self, task_id: str, summary_body: str) -> None:
+                if task_id == "call-rel":
+                    free["release"] = self._home_ledger_lock_is_free()
+                super().release_hold(task_id, summary_body)
+
+            def reopen_retained(self, task_id: str, summary_body: str, deliverable) -> None:  # type: ignore[no-untyped-def]
+                if task_id == "call-rel":
+                    free["reopen_retained"] = self._home_ledger_lock_is_free()
+                super().reopen_retained(task_id, summary_body, deliverable)
+
             def complete_task(self, task_id, summary_body, deliverable):  # type: ignore[no-untyped-def]
                 if task_id == "call-a":
                     free["complete"] = self._home_ledger_lock_is_free()
@@ -1310,11 +1436,44 @@ class TestLedgerLockAroundBackend(unittest.TestCase):
                 return super().complete_task(task_id, summary_body, deliverable)
 
         adapter = DuringBackend()
+        adapter.rows["call-legacy"] = hl.BacklogRow(
+            id="call-legacy",
+            title="Legacy call",
+            state="queued",
+            kind="captain",
+            repo="firstmate",
+            held=True,
+            hold_kind="captain",
+            hold_until=None,
+            blocked_by=(),
+            pr_url=None,
+            report_path=None,
+        )
         ledger = hl.HoldLedger(self.ctx, backlog=adapter, clock=self._clock)
         ledger.hold(self._request("call-a"))
         result = ledger.resolve(hl.ResolveRequest(mode="answer", task_id="call-a", text="Approved"))
+        ledger.resolve(hl.ResolveRequest(mode="answer", task_id="call-legacy", text="Approved legacy"))
+        ledger.hold(self._request("call-rel"))
+        ledger.record_deliverable_retention(
+            "call-rel", hl.RetainedDeliverable("note", "local main", "2026-12-01T00:10:00Z")
+        )
+        ledger.resolve(hl.ResolveRequest(mode="answer", task_id="call-rel", text="Continue", release=True))
+        (self.ctx.state_dir / "origin-lock.meta").write_text("kind=scout\nproject=/tmp/demo\n", encoding="utf-8")
+        ledger.attest_origin("origin-lock", ["call-a"])
 
-        self.assertEqual(free, {"create": True, "hold": True, "complete": True})
+        self.assertEqual(
+            free,
+            {
+                "probe": True,
+                "hydrate": True,
+                "show_body": True,
+                "create": True,
+                "hold": True,
+                "complete": True,
+                "release": True,
+                "reopen_retained": True,
+            },
+        )
         self.assertTrue(result.ok)
         self.assertEqual(adapter.rows["call-a"].state, "done")
         self.assertEqual(adapter.rows["call-b"].hold_kind, "captain")

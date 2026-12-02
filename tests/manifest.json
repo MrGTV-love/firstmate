@@ -2503,7 +2503,9 @@
       "proven_isolated": false,
       "portable_parallel_sublane": null,
       "extra_triggers": [
-        "bin/fm-procevent-lavish.sh"
+        "bin/fm-captain-hold.sh",
+        "bin/fm-procevent-lavish.sh",
+        "bin/fm_hold_ledger.py"
       ]
     },
     "tests/fm-procevent-lavish-sweep.test.sh": {

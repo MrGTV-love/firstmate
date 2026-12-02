@@ -683,6 +683,7 @@ Each section below names only what those suites and the named neighbor suites as
 - The end-to-end suite covers the fleet snapshot showing a typed reason that looks like a pre-ledger encoded reason verbatim, and showing no hold reason or bucket on a queued row after `answer --release`.
 - The end-to-end suite covers `open` and `query --view holds` exiting 2 when `tasks-axi` is not on `PATH`.
 - `test_corrupt_null_entry_and_overcap_diverged_fail_closed` covers a `null` ledger entry failing `frozen` with exit 2 and `diverged` refusing an over-cap status log while keeping readable lanes.
+- `test_another_task_can_be_held_while_one_task_is_in_its_backend_transition` covers `.hold-ledger.lock` staying released across backend probes, hydration, body reads, holds, releases, retention reopens, and completions while another task acquires the ledger lock concurrently.
 - On macOS, the end-to-end suite covers a confined worker's write profile denying writes to `hold-ledger.json` and to task metadata while allowing its own worktree.
 
 ### Cleanup of a captain-held row
@@ -731,7 +732,7 @@ Each section below names only what those suites and the named neighbor suites as
 
 ### Legacy paths
 
-- `test_legacy_hydrator_markdown_archive_and_beads` covers the hydrator reading an archived markdown row with an encoded reason and a recorded captain answer.
+- `test_legacy_hydrator_markdown_archive_and_beads` covers the hydrator reading an archived markdown row with an encoded reason and a recorded captain answer, plus Beads migration note hydration, marker precedence over a prefix namesake, prefix fallback, ambiguity refusal, and origin attestation (`complete` and `verify`).
 - `test_legacy_hydration_keeps_deliverable_delay_and_reconcile_note` covers the hydrator keeping a body-recorded delay record, reconcile note, and current deliverable line, and not reading a historical deliverable line as current.
 - `test_legacy_reason_filter_decodes_toon_markdown_and_json` covers the `legacy-reasons` filter in all three formats, including an undecodable value passing through unchanged.
 - The end-to-end suite covers `bin/fm-tasks-axi.sh show` and the fleet snapshot decoding an encoded reason on a row made before the ledger existed.
