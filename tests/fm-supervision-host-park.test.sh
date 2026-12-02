@@ -96,8 +96,8 @@ test_nap_half_waits_and_falls_back() {
   out=$(bash -c '
     . "$1/bin/fm-timeout-lib.sh"
     fm_nap_open "$2" || { echo "open failed"; exit 0; }
-    start=$SECONDS; total=0; n=0
-    while [ "$total" -lt 8 ]; do fm_nap_half; total=$((total + FM_NAP_HALVES)); n=$((n + 1)); done
+    start=$SECONDS; total=0
+    while [ "$total" -lt 8 ]; do fm_nap_half; total=$((total + FM_NAP_HALVES)); done
     took=$((SECONDS - start))
     [ "$took" -ge 3 ] && [ "$took" -le 6 ] || { echo "eight half seconds took ${took}s"; exit 0; }
     [ -n "$FM_NAP_FD" ] || { echo "a good descriptor was dropped"; exit 0; }

@@ -367,6 +367,10 @@ fm_timeout_free_fd() {
 # fm_nap_open [dir]: open FM_NAP_FD on a FIFO that is unlinked at once and that
 # nothing writes, so a timed read of it is a wait that starts no process. Fails,
 # with FM_NAP_FD empty, where no FIFO can be made; fm_nap_half then sleeps.
+# Children started later inherit the descriptor; it holds no data and no end of
+# file, and fm_timeout_free_fd passes over it. A caller whose cleanup can run
+# from a trap inside the read disarms the read's deadline first, as
+# watcher_cleanup (bin/fm-watch.sh) does.
 fm_nap_open() {
   local dir
   FM_NAP_FD=
@@ -385,8 +389,11 @@ fm_nap_open() {
 # 117 a minute for each home, 2026-12-02, Mac-Studio). With FM_NAP_FD open the
 # wait is a timed read: half a second where bash takes a fraction (4 and later),
 # and one whole second on bash 3.2, whose read takes whole seconds only. A read
-# that comes back without having waited (a descriptor that went bad) closes the
-# descriptor, and this and every later nap is the sleep it replaced.
+# that comes back without having waited (a descriptor that went bad) is slept
+# out instead; on bash 3.2, where that is read from a SECONDS that did not move,
+# the second such read in a row closes the descriptor (one alone can be a clock
+# step), and on bash 4 and later the first does. After that every nap is the
+# sleep it replaced.
 fm_nap_half() {
   local rc=0 before=$SECONDS
   # shellcheck disable=SC2034 # Read by the caller's loop.
@@ -399,7 +406,17 @@ fm_nap_half() {
       IFS= read -r -t 1 -u "$FM_NAP_FD" _ 2>/dev/null || rc=$?
       # shellcheck disable=SC2034
       FM_NAP_HALVES=2
-      [ "$SECONDS" = "$before" ] || return 0
+      if [ "$SECONDS" != "$before" ]; then
+        _FM_NAP_STILL=0
+        return 0
+      fi
+      # shellcheck disable=SC2034
+      FM_NAP_HALVES=1
+      _FM_NAP_STILL=$((${_FM_NAP_STILL:-0} + 1))
+      if [ "$_FM_NAP_STILL" -lt 2 ]; then
+        sleep 0.5
+        return 0
+      fi
     fi
     eval "exec $FM_NAP_FD<&-" 2>/dev/null || true
     FM_NAP_FD=
