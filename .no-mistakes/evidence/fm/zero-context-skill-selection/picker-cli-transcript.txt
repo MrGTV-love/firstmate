@@ -1,0 +1,318 @@
+##### A. select 0, 1, N skills (direct provider up)
+=== A0 zero skills
+exit=0 provider_hits=[]
+{"status":"picked","idempotent_replay":false,"provider":"none","deliveries":[],"refused":0}
+context:
+  | 
+=== A1 one skill
+exit=0 provider_hits=[ts:ok]
+{"status":"picked","idempotent_replay":false,"provider":"typesafe","deliveries":[{"name":"tdd","mode":"inline"}],"refused":0}
+context:
+  | <active-skill name="tdd" mode="inline">
+  | ---
+  | name: tdd
+  | description: Test-driven development workflow with red-green-refactor cycles.
+  | ---
+  | # tdd body
+  | BODY_MARK_tdd
+  | 
+  | </active-skill>
+=== AN two skills
+exit=0 provider_hits=[ts:ok]
+{"status":"picked","idempotent_replay":false,"provider":"typesafe","deliveries":[{"name":"tdd","mode":"inline"},{"name":"pr","mode":"inline"}],"refused":0}
+context:
+  | <active-skill name="tdd" mode="inline">
+  | ---
+  | name: tdd
+  | description: Test-driven development workflow with red-green-refactor cycles.
+  | ---
+  | # tdd body
+  | BODY_MARK_tdd
+  | 
+  | </active-skill>
+  | 
+  | <active-skill name="pr" mode="inline">
+  | ---
+  | name: pr
+  | description: Write a structured pull request body with test evidence.
+  | ---
+  | # pr body
+  | BODY_MARK_pr
+  | 
+  | </active-skill>
+--- outbound request for AN: top-level keys and question count
+{"which":"ts","auth_has_ts_key":true,"bytes":1596,"question_count":3,"keys":["model","questions","state"]}
+##### B. explicit slash command makes 0 provider calls
+=== B1 /tdd
+exit=0 provider_hits=[]
+{"status":"explicit_slash","idempotent_replay":false,"provider":"none","deliveries":[{"name":"tdd","mode":"inline"}],"refused":0}
+context:
+  | <active-skill name="tdd" mode="inline">
+  | ---
+  | name: tdd
+  | description: Test-driven development workflow with red-green-refactor cycles.
+  | ---
+  | # tdd body
+  | BODY_MARK_tdd
+  | 
+  | </active-skill>
+=== B2 /skill:tdd
+exit=0 provider_hits=[]
+{"status":"explicit_slash","idempotent_replay":false,"provider":"none","deliveries":[{"name":"tdd","mode":"inline"}],"refused":0}
+context:
+  | <active-skill name="tdd" mode="inline">
+  | ---
+  | name: tdd
+  | description: Test-driven development workflow with red-green-refactor cycles.
+  | ---
+  | # tdd body
+  | BODY_MARK_tdd
+  | 
+  | </active-skill>
+=== B3 /tdd again, same session, next turn (continue by name)
+exit=0 provider_hits=[]
+{"status":"explicit_slash","idempotent_replay":false,"provider":"none","deliveries":[{"name":"tdd","mode":"continue"}],"refused":0}
+context:
+  | <active-skill name="tdd" mode="continue">Continue applying active skill 'tdd' already loaded earlier in this session.</active-skill>
+##### C. fallback chain
+=== C1 direct 503 -> OpenRouter
+exit=0 provider_hits=[ts:503,ts:503,ts:503,or:ok]
+{"status":"picked","idempotent_replay":false,"provider":"openrouter","deliveries":[{"name":"pr","mode":"inline"}],"refused":0}
+context:
+  | <active-skill name="pr" mode="inline">
+  | ---
+  | name: pr
+  | description: Write a structured pull request body with test evidence.
+  | ---
+  | # pr body
+  | BODY_MARK_pr
+  | 
+  | </active-skill>
+=== C2 direct 429 -> OpenRouter
+exit=0 provider_hits=[ts:429,ts:429,ts:429,or:ok]
+{"status":"picked","idempotent_replay":false,"provider":"openrouter","deliveries":[{"name":"pr","mode":"inline"}],"refused":0}
+context:
+  | <active-skill name="pr" mode="inline">
+  | ---
+  | name: pr
+  | description: Write a structured pull request body with test evidence.
+  | ---
+  | # pr body
+  | BODY_MARK_pr
+  | 
+  | </active-skill>
+=== C3 direct timeout -> OpenRouter
+exit=0 provider_hits=[ts:hang,or:ok]
+{"status":"picked","idempotent_replay":false,"provider":"openrouter","deliveries":[{"name":"pr","mode":"inline"}],"refused":0}
+context:
+  | <active-skill name="pr" mode="inline">
+  | ---
+  | name: pr
+  | description: Write a structured pull request body with test evidence.
+  | ---
+  | # pr body
+  | BODY_MARK_pr
+  | 
+  | </active-skill>
+--- last fallback request carried the OpenRouter key, not the TypeSafe key:
+{"which":"or","auth_has_ts_key":false,"auth_has_or_key":true}
+=== C4 both down, stale wake prompt -> degraded keeps mandatory skill
+exit=0 provider_hits=[ts:503,ts:503,ts:503,or:503,or:503,or:503]
+{"status":"degraded_outage","idempotent_replay":false,"provider":"local_degraded","deliveries":[{"name":"stuck-crewmate-recovery","mode":"inline"}],"refused":0}
+context:
+  | <skill-picker-notice status="degraded">
+  | Local degraded skill selection (degraded_outage: typesafe_failed: typesafe HTTP 503.; openrouter_failed: openrouter HTTP 503.). Mandatory candidates loaded locally: stuck-crewmate-recovery.
+  | </skill-picker-notice>
+  | 
+  | <active-skill name="stuck-crewmate-recovery" mode="inline">
+  | ---
+  | name: stuck-crewmate-recovery
+  | description: Load on every stale wake before any verdict on stuck workers.
+  | user-invocable: false
+  | ---
+  | # stuck-crewmate-recovery body
+  | BODY_MARK_stuck-crewmate-recovery
+  | 
+  | </active-skill>
+##### D. never-send guard (adversarial)
+=== D1 never-send literal in prompt -> 0 bytes out
+exit=0 provider_hits=[]
+{"status":"degraded_privacy","idempotent_replay":false,"provider":"local_degraded","deliveries":[],"refused":0}
+context:
+  | <skill-picker-notice status="degraded">
+  | Local degraded skill selection (degraded_privacy: brief text matches <lab>/home/config/dispatch-never-send line 1). Remote classifier unavailable; check applicable s
+  | These mandatory agent-only procedures were not loaded. Before you act, read each one that applies to this turn: stuck-crewmate-recovery.
+  | </skill-picker-notice>
+=== D2 never-send literal in a candidate skill description -> 0 bytes out
+exit=0 provider_hits=[]
+{"status":"degraded_privacy","idempotent_replay":false,"provider":"local_degraded","deliveries":[],"refused":0}
+context:
+  | <skill-picker-notice status="degraded">
+  | Local degraded skill selection (degraded_privacy: brief text matches <lab>/home/config/dispatch-never-send line 2). Remote classifier unavailable; check applicable s
+  | These mandatory agent-only procedures were not loaded. Before you act, read each one that applies to this turn: stuck-crewmate-recovery.
+  | </skill-picker-notice>
+=== D3 never-send literal + stale wake -> mandatory skill still delivered, 0 bytes out
+exit=0 provider_hits=[]
+{"status":"degraded_privacy","idempotent_replay":false,"provider":"local_degraded","deliveries":[{"name":"stuck-crewmate-recovery","mode":"inline"}],"refused":0}
+context:
+  | <skill-picker-notice status="degraded">
+  | Local degraded skill selection (degraded_privacy: brief text matches <lab>/home/config/dispatch-never-send line 1). Mandatory candidates loaded locally: stuck-crewma
+  | </skill-picker-notice>
+  | 
+  | <active-skill name="stuck-crewmate-recovery" mode="inline">
+  | ---
+  | name: stuck-crewmate-recovery
+  | description: Load on every stale wake before any verdict on stuck workers.
+  | user-invocable: false
+  | ---
+  | # stuck-crewmate-recovery body
+  | BODY_MARK_stuck-crewmate-recovery
+  | 
+  | </active-skill>
+=== D4a clean prompt turn 1 (policy does not match yet)
+exit=0 provider_hits=[ts:ok]
+{"status":"picked","idempotent_replay":false,"provider":"typesafe","deliveries":[{"name":"pr","mode":"inline"}],"refused":0}
+context:
+  | <active-skill name="pr" mode="inline">
+  | ---
+  | name: pr
+  | description: Write a structured pull request body with test evidence.
+  | ---
+  | # pr body
+  | BODY_MARK_pr
+  | 
+  | </active-skill>
+=== D4b literal now only in the stored prior turn -> 0 bytes out
+exit=0 provider_hits=[]
+{"status":"degraded_privacy","idempotent_replay":false,"provider":"local_degraded","deliveries":[{"name":"pr","mode":"continue"}],"refused":0}
+context:
+  | <skill-picker-notice status="degraded">
+  | Local degraded skill selection (degraded_privacy: brief text matches <lab>/home/config/dispatch-never-send line 1). Mandatory candidates loaded locally: pr.
+  | These mandatory agent-only procedures were not loaded. Before you act, read each one that applies to this turn: stuck-crewmate-recovery.
+  | </skill-picker-notice>
+  | 
+  | <active-skill name="pr" mode="continue">Continue applying active skill 'pr' already loaded earlier in this session.</active-skill>
+=== D5 unreadable policy (a directory) -> 0 bytes out
+exit=0 provider_hits=[]
+{"status":"degraded_privacy","idempotent_replay":false,"provider":"local_degraded","deliveries":[],"refused":0}
+context:
+  | <skill-picker-notice status="degraded">
+  | Local degraded skill selection (degraded_privacy: <lab>/home/config/dispatch-never-send is not a readable regular file). Remote classifier unavailable; check applica
+  | These mandatory agent-only procedures were not loaded. Before you act, read each one that applies to this turn: stuck-crewmate-recovery.
+  | </skill-picker-notice>
+##### E. replay, conflict, compaction
+=== E1 first
+exit=0 provider_hits=[ts:ok]
+{"status":"picked","idempotent_replay":false,"provider":"typesafe","deliveries":[{"name":"tdd","mode":"inline"}],"refused":0}
+context:
+  | <active-skill name="tdd" mode="inline">
+  | ---
+  | name: tdd
+  | description: Test-driven development workflow with red-green-refactor cycles.
+  | ---
+  | # tdd body
+  | BODY_MARK_tdd
+  | 
+  | </active-skill>
+=== E2 same turn id again -> replay, 0 calls
+exit=0 provider_hits=[]
+{"status":"picked","idempotent_replay":true,"provider":"typesafe","deliveries":[{"name":"tdd","mode":"inline"}],"refused":0}
+context:
+  | <active-skill name="tdd" mode="inline">
+  | ---
+  | name: tdd
+  | description: Test-driven development workflow with red-green-refactor cycles.
+  | ---
+  | # tdd body
+  | BODY_MARK_tdd
+  | 
+  | </active-skill>
+=== E3 later turn advances state
+exit=0 provider_hits=[ts:ok]
+{"status":"picked","idempotent_replay":false,"provider":"typesafe","deliveries":[{"name":"tdd","mode":"continue"}],"refused":0}
+context:
+  | <active-skill name="tdd" mode="continue">Continue applying active skill 'tdd' already loaded earlier in this session.</active-skill>
+=== E4 replay of e1 after state advanced, during a dual outage
+exit=0 provider_hits=[]
+{"status":"picked","idempotent_replay":true,"provider":"typesafe","deliveries":[{"name":"tdd","mode":"inline"}],"refused":0}
+context:
+  | <active-skill name="tdd" mode="inline">
+  | ---
+  | name: tdd
+  | description: Test-driven development workflow with red-green-refactor cycles.
+  | ---
+  | # tdd body
+  | BODY_MARK_tdd
+  | 
+  | </active-skill>
+=== E5 same turn id, changed prompt -> exit 2
+exit=2 provider_hits=[]
+{"status":"conflict","idempotent_replay":false,"provider":null,"deliveries":[],"refused":0}
+context:
+  | 
+=== E6 same turn id, changed assistant_summary -> exit 2
+exit=2 provider_hits=[]
+{"status":"conflict","idempotent_replay":false,"provider":null,"deliveries":[],"refused":0}
+context:
+  | 
+=== E7 same turn id, changed harness -> exit 2
+exit=2 provider_hits=[]
+{"status":"conflict","idempotent_replay":false,"provider":null,"deliveries":[],"refused":0}
+context:
+  | 
+=== E8 same turn id, changed workspace -> exit 2
+exit=2 provider_hits=[]
+{"status":"conflict","idempotent_replay":false,"provider":null,"deliveries":[],"refused":0}
+context:
+  | 
+--- state before compact:
+{"active_skills":["tdd"],"injected_skills":{"tdd":{"content_sha256":"e4209c287944da55afc08b1424deb95799248a1dc5f77b446aa9131cd3be02e6","turn_id":"e1"}},"compaction_epoch":0}
+{"reset":true,"cleared_injected_count":1,"compaction_epoch":1,"active_skills":["tdd"]}
+compact exit=0
+--- state after compact:
+{"active_skills":["tdd"],"injected_skills":{},"compaction_epoch":1}
+=== E9 turn after compact -> full body delivered again
+exit=0 provider_hits=[ts:ok]
+{"status":"picked","idempotent_replay":false,"provider":"typesafe","deliveries":[{"name":"tdd","mode":"inline"}],"refused":0}
+context:
+  | <active-skill name="tdd" mode="inline">
+  | ---
+  | name: tdd
+  | description: Test-driven development workflow with red-green-refactor cycles.
+  | ---
+  | # tdd body
+  | BODY_MARK_tdd
+  | 
+  | </active-skill>
+##### F. refused sources (adversarial)
+--- index build: evil symlinks under an authorized root
+{"skill_count":6,"refused_count":2,"names":["billing","dataviz","grilling","pr","stuck-crewmate-recovery","tdd"],"refused":[{"path":"","reason":"target_outside_authorized_skill_roots: <lab>/ws/docs/SKILL.md"},{"path":"","reason":"target_outside_authorized_skill_roots: <lab>/outside/SKILL.md"}]}
+=== F1 /bad-docs (symlink to <ws>/docs/SKILL.md) is not deliverable
+exit=0 provider_hits=[]
+{"status":"picked","idempotent_replay":false,"provider":"none","deliveries":[],"refused":0}
+context:
+  | 
+--- tamper: edit tdd/SKILL.md after indexing, keep the cached index
+=== F2 /tdd after the file changed (fresh index picks up new hash; body must match current file)
+exit=0 provider_hits=[]
+{"status":"explicit_slash","idempotent_replay":false,"provider":"none","deliveries":[{"name":"tdd","mode":"inline"}],"refused":0}
+context:
+  | <active-skill name="tdd" mode="inline">
+  | ---
+  | name: tdd
+  | description: Test-driven development workflow with red-green-refactor cycles.
+  | ---
+  | # tdd body
+  | BODY_MARK_tdd
+  | INJECTED_AFTER_INDEX
+  | 
+  | </active-skill>
+--- symlink a skill root to FM_HOME
+=== F3 /leak via workspace skill root symlinked to FM_HOME: exit=0
+{"status":"picked","deliveries":[],"context_has_leak_body":false}
+##### G. keys never leak
+requests that carried a key in the Authorization header: 22 of 22
+fake key strings in picker stdout+stderr: 0
+fake key strings in state dir and index: 0
+fake key strings in request bodies: 0
+state file modes:  18 -rw-------

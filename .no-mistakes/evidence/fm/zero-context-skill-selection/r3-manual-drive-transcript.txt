@@ -1,0 +1,224 @@
+== S1 catalog: authorized roots only; out-of-root and <repo>/docs/SKILL.md links refused ==
+    fm_agents: project-management
+    fm_agents: stuck-crewmate-recovery
+    omp_managed: root-omp-managed
+    user_agents: root-user-agents
+    user_claude: root-user-claude
+    user_gemini: root-user-gemini
+    workspace_agents: root-ws-agents
+    workspace_claude: billing-recon
+    workspace_claude: chart-maker
+    workspace_claude: tdd
+  index: {"refused":[{"root":"workspace_claude","entry":"docs-evil","reason":"target_outside_authorized_skill_roots: <tmp>/ws/docs/SKILL.md"},{"root":"workspace_claude","entry":"outside-evil","reason":"target_outside_authorized_skill_roots: <tmp>/outside/SKILL.md"}]}
+  default roots (disposable home):
+    workspace_claude <tmp>/ws/.claude/skills present=true
+    workspace_agents <tmp>/ws/.agents/skills present=true
+    user_claude <tmp>/userhome/.claude/skills present=true
+    user_agents <tmp>/userhome/.agents/skills present=true
+    fm_agents <tmp>/fmroot/.agents/skills present=true
+    user_gemini <tmp>/userhome/.gemini/skills present=true
+    omp_managed <tmp>/userhome/.omp/agent/managed-skills present=true
+  $ select session=s-evil turn=e1 prompt=/outside-evil\ do\ it -> exit 0
+  receipt: {"status":"picked","provider":"none","active_skills":[],"deliveries":[],"idempotent_replay":false}
+  provider hits: (count=0)
+  evil body not delivered
+== S2 one skill: direct TypeSafe answers, one skill inlined ==
+  $ select session=s-one turn=t1 prompt=Reconcile\ the\ billing\ invoices\ for\ month\ end -> exit 0
+  receipt: {"status":"picked","provider":"typesafe","active_skills":["billing-recon"],"deliveries":[{"name":"billing-recon","mode":"inline"}],"idempotent_replay":false}
+  provider hits: ["ts","POST","/v1/systemone","ok","auth=true"] (count=1)
+  context tags: <active-skill name="billing-recon" mode="inline"> 
+== S3 N skills: two skills pass, both inlined ==
+  $ select session=s-n turn=t1 prompt=Reconcile\ the\ billing\ invoices\ and\ draw\ a\ chart\ of\ the\ ledger\ totals -> exit 0
+  receipt: {"status":"picked","provider":"typesafe","active_skills":["billing-recon","chart-maker"],"deliveries":[{"name":"billing-recon","mode":"inline"},{"name":"chart-maker","mode":"inline"}],"idempotent_replay":false}
+  provider hits: ["ts","POST","/v1/systemone","ok","auth=true"] (count=1)
+  context tags: <active-skill name="billing-recon" mode="inline"> <active-skill name="chart-maker" mode="inline"> 
+== S4 zero skills: nothing fits, nothing injected ==
+  $ select session=s-zero turn=t1 prompt=Reconcile\ the\ billing\ invoices\ for\ month\ end -> exit 0
+  receipt: {"status":"picked","provider":"typesafe","active_skills":[],"deliveries":[],"idempotent_replay":false}
+  provider hits: ["ts","POST","/v1/systemone","ok","auth=true"] (count=1)
+  rendered context bytes: 0
+== S5 explicit /tdd: exact body, zero provider calls ==
+  $ select session=s-slash turn=t1 prompt=/tdd\ write\ unit\ tests -> exit 0
+  receipt: {"status":"explicit_slash","provider":"none","active_skills":["tdd"],"deliveries":[{"name":"tdd","mode":"inline"}],"idempotent_replay":false}
+  provider hits: (count=0)
+  tdd body present in context
+== S6 TypeSafe 503 -> OpenRouter fallback ==
+  $ select session=s-503 turn=t1 prompt=Reconcile\ the\ billing\ invoices\ for\ month\ end -> exit 0
+  receipt: {"status":"picked","provider":"openrouter","active_skills":["billing-recon"],"deliveries":[{"name":"billing-recon","mode":"inline"}],"idempotent_replay":false}
+  provider hits: ["ts","POST","/v1/systemone","503","auth=true"] ["ts","POST","/v1/systemone","503","auth=true"] ["ts","POST","/v1/systemone","503","auth=true"] ["or","POST","/or","ok","auth=true"] (count=4)
+== S7 TypeSafe hangs (timeout) -> OpenRouter fallback ==
+  $ select session=s-hang turn=t1 prompt=Reconcile\ the\ billing\ invoices\ for\ month\ end -> exit 0
+  receipt: {"status":"picked","provider":"openrouter","active_skills":["billing-recon"],"deliveries":[{"name":"billing-recon","mode":"inline"}],"idempotent_replay":false}
+  provider hits: ["ts","POST","/v1/systemone","hang","auth=true"] ["or","POST","/or","ok","auth=true"] (count=2)
+== S8 both providers down + stale wake: degraded, mandatory skill kept ==
+  $ select session=s-out turn=t1 prompt=stale:\ worker\ w1\ is\ stuck -> exit 0
+  receipt: {"status":"degraded_outage","provider":"local_degraded","active_skills":["stuck-crewmate-recovery"],"deliveries":[{"name":"stuck-crewmate-recovery","mode":"inline"}],"idempotent_replay":false}
+  provider hits: ["ts","POST","/v1/systemone","503","auth=true"] ["ts","POST","/v1/systemone","503","auth=true"] ["ts","POST","/v1/systemone","503","auth=true"] ["or","POST","/or","503","auth=true"] ["or","POST","/or","503","auth=true"] ["or","POST","/or","503","auth=true"] (count=6)
+  context tags: <skill-picker-notice status="degraded"> <active-skill name="stuck-crewmate-recovery" mode="inline"> 
+== S9 never-send literal in the prompt: zero outbound requests, mandatory kept ==
+  $ select session=s-priv turn=t1 prompt=stale:\ worker\ stuck\ on\ SECRET_CLIENT_X -> exit 0
+  receipt: {"status":"degraded_privacy","provider":"local_degraded","active_skills":["stuck-crewmate-recovery"],"deliveries":[{"name":"stuck-crewmate-recovery","mode":"inline"}],"idempotent_replay":false}
+  provider hits: (count=0)
+== S10 never-send literal only in a prior turn: benign prompt still sends nothing ==
+  $ select session=s-priv turn=t2 prompt=stale:\ inspect\ again -> exit 0
+  receipt: {"status":"degraded_privacy","provider":"local_degraded","active_skills":["stuck-crewmate-recovery"],"deliveries":[{"name":"stuck-crewmate-recovery","mode":"continue"}],"idempotent_replay":false}
+  provider hits: (count=0)
+== S11 never-send literal only in a candidate skill description: sends nothing ==
+  $ select session=s-priv-desc turn=t1 prompt=Reconcile\ the\ billing\ invoices\ for\ month\ end -> exit 0
+  receipt: {"status":"degraded_privacy","provider":"local_degraded","active_skills":[],"deliveries":[],"idempotent_replay":false}
+  provider hits: (count=0)
+== S12 unreadable policy file: fail closed, zero outbound requests ==
+  $ select session=s-priv-unr turn=t1 prompt=stale:\ worker\ stuck -> exit 0
+  receipt: {"status":"degraded_privacy","provider":"local_degraded","active_skills":["stuck-crewmate-recovery"],"deliveries":[{"name":"stuck-crewmate-recovery","mode":"inline"}],"idempotent_replay":false}
+  provider hits: (count=0)
+== S13 replay: same turn id and same prompt again -> same result, zero provider calls, even in an outage ==
+  $ select session=s-rep turn=t1 prompt=Reconcile\ the\ billing\ invoices\ for\ month\ end -> exit 0
+  receipt: {"status":"picked","provider":"typesafe","active_skills":["billing-recon"],"deliveries":[{"name":"billing-recon","mode":"inline"}],"idempotent_replay":false}
+  provider hits: ["ts","POST","/v1/systemone","ok","auth=true"] (count=1)
+  $ select session=s-rep turn=t2 prompt=Now\ continue\ the\ billing\ reconciliation -> exit 0
+  receipt: {"status":"picked","provider":"typesafe","active_skills":["billing-recon"],"deliveries":[{"name":"billing-recon","mode":"continue"}],"idempotent_replay":false}
+  provider hits: ["ts","POST","/v1/systemone","ok","auth=true"] ["ts","POST","/v1/systemone","ok","auth=true"] (count=2)
+  $ select session=s-rep turn=t1 prompt=Reconcile\ the\ billing\ invoices\ for\ month\ end -> exit 0
+  receipt: {"status":"picked","provider":"typesafe","active_skills":["billing-recon"],"deliveries":[{"name":"billing-recon","mode":"inline"}],"idempotent_replay":true}
+  provider hits: (count=0)
+== S14 conflict: same turn id, changed prompt / workspace / harness -> exit 2 ==
+  $ select session=s-rep turn=t1 prompt=Reconcile\ something\ different -> exit 2
+  receipt: {"status":"conflict","provider":null,"active_skills":[],"deliveries":[],"idempotent_replay":false}
+  provider hits: (count=0)
+  changed workspace -> exit 2 status=conflict
+  changed harness -> exit 2 status=conflict
+  changed assistant_summary -> exit 2 status=conflict
+  select with no --turn-id:
+    exit 1 (fm-skill-turn error: --turn-id is required)
+== S15 continue, compact, re-inline ==
+  $ select session=s-cmp turn=t1 prompt=Reconcile\ the\ billing\ invoices\ for\ month\ end -> exit 0
+  receipt: {"status":"picked","provider":"typesafe","active_skills":["billing-recon"],"deliveries":[{"name":"billing-recon","mode":"inline"}],"idempotent_replay":false}
+  $ select session=s-cmp turn=t2 prompt=Continue\ to\ reconcile\ the\ billing\ invoices -> exit 0
+  receipt: {"status":"picked","provider":"typesafe","active_skills":["billing-recon"],"deliveries":[{"name":"billing-recon","mode":"continue"}],"idempotent_replay":false}
+  state before compact: {"active_skills":["billing-recon"],"injected_skills":["billing-recon"],"compaction_epoch":0}
+  $ compact -> {"reset":true,"cleared_injected_count":1,"compaction_epoch":1,"active_skills":["billing-recon"]}
+
+  state after compact:  {"active_skills":["billing-recon"],"injected_skills":[],"compaction_epoch":1}
+  $ select session=s-cmp turn=t3 prompt=Finish\ the\ billing\ invoices\ reconcile -> exit 0
+  receipt: {"status":"picked","provider":"typesafe","active_skills":["billing-recon"],"deliveries":[{"name":"billing-recon","mode":"inline"}],"idempotent_replay":false}
+== S16 pivot away from an active skill: <deactivated-skills> notice ==
+  $ select session=s-piv turn=t1 prompt=Reconcile\ the\ billing\ invoices\ for\ month\ end -> exit 0
+  receipt: {"status":"picked","provider":"typesafe","active_skills":["billing-recon"],"deliveries":[{"name":"billing-recon","mode":"inline"}],"idempotent_replay":false}
+  $ select session=s-piv turn=t2 prompt=Draw\ a\ chart\ from\ this\ tabular\ data -> exit 0
+  receipt: {"status":"picked","provider":"typesafe","active_skills":["chart-maker"],"deliveries":[{"name":"chart-maker","mode":"inline"}],"idempotent_replay":false}
+  context tags: <deactivated-skills names="billing-recon"> <active-skill name="chart-maker" mode="inline"> 
+== S17 borderline mandatory skill: <mandatory-skill-candidate> near-miss notice ==
+  $ select session=s-near turn=t1 prompt=Create\ and\ initialize\ a\ new\ Firstmate\ project -> exit 0
+  receipt: {"status":"picked","provider":"typesafe","active_skills":[],"deliveries":[],"idempotent_replay":false}
+  context tags: <mandatory-skill-candidate name="project-management" score="0.32" path="<tmp>/fmroot/.agents/skills/project-management/SKILL.md"> 
+== S18 tamper: SKILL.md changed after the index cache was written, same mtime and size ==
+  before tamper (writes the cache) -> exit 0 {"status":"explicit_slash","deliveries":[{"name":"chart-maker","mode":"inline"}]}; cache file present: yes
+  tampered body delivered: 0
+  after tamper -> exit 0 {"status":"refused_source","deliveries":[],"refused":[{"name":"chart-maker","reason":"delivery_content_sha256_changed"}]}
+== S19 concurrency: 6 parallel calls of one turn id, plus dead-PID lock files planted ==
+  elapsed seconds: 1
+     1   receipt: {"status":"picked","provider":"typesafe","active_skills":["billing-recon"],"deliveries":[{"name":"billing-recon","mode":"inline"}],"idempotent_replay":false}
+     5   receipt: {"status":"picked","provider":"typesafe","active_skills":["billing-recon"],"deliveries":[{"name":"billing-recon","mode":"inline"}],"idempotent_replay":true}
+  provider hits: ["ts","POST","/v1/systemone","ok","auth=true"] (count=1)
+  lock dir after: []
+== S20 Claude hook, real script: /tdd via UserPromptSubmit JSON ==
+  hook out: {"event":"UserPromptSubmit","context_head":"<active-skill name=\"tdd\" mode=\"inline\">\n---\nname: tdd\ndescription: Test-driven development. Use when writing unit tests first with red-green-refactor.\nuser-invo"}
+  compact hook out: {}
+  state after compact hook: {"active_skills":["tdd"],"compaction_epoch":1}
+== S21 interactive launch argv: toggle off vs on (stub binaries that print their argv) ==
+ toggle absent:
+  claude argv: [--model] [example] [first prompt]
+  omp argv: [--cwd] [/tmp/example]
+ toggle present (config/zero-context-skills):
+  claude argv: [--disable-slash-commands] [--settings] [{"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"FM_HOME=<tmp>/home FM_CONFIG_OVERRIDE=<tmp>/home/config FM_SKILL_STATE_DIR=<tmp>/state <repo>/bin/fm-claude-skill-hook.sh --event submit"}]}],"SessionStart":[{"matcher":"compact","hooks":[{"type":"command","command":"FM_HOME=<tmp>/home FM_CONFIG_OVERRIDE=<tmp>/home/config FM_SKILL_STATE_DIR=<tmp>/state <repo>/bin/fm-claude-skill-hook.sh --event compact"}]}]}}] [--model] [example] [first prompt]
+  omp argv: [--config] [<tmp>/state/omp-zero-context-skills.yml] [-e] [<repo>/extensions/omp-zero-ctx-skill-picker.ts] [--cwd] [/tmp/example]
+  omp overlay: {"skills":{"manualSkills":["*"],"enableSkillCommands":true}}
+ FM_ZERO_CONTEXT_SKILLS=1 with no config file:
+  claude argv: [--disable-slash-commands] [--settings] [{"hooks":{"Use
+== S23 TypeSafe 429 -> OpenRouter fallback ==
+  $ select session=s-429 turn=t1 prompt=Reconcile\ the\ billing\ invoices\ for\ month\ end -> exit 0
+  receipt: {"status":"picked","provider":"openrouter","active_skills":["billing-recon"],"deliveries":[{"name":"billing-recon","mode":"inline"}],"idempotent_replay":false}
+  provider hits: ["ts","POST","/v1/systemone","429","auth=true"] ["ts","POST","/v1/systemone","429","auth=true"] ["ts","POST","/v1/systemone","429","auth=true"] ["or","POST","/or","ok","auth=true"] (count=4)
+== S24 non-wake mandatory skill kept on both degraded paths ==
+  $ select session=s-nw-out turn=t1 prompt=Create\ and\ initialize\ a\ new\ Firstmate\ project -> exit 0
+  receipt: {"status":"degraded_outage","provider":"local_degraded","active_skills":["project-management"],"deliveries":[{"name":"project-management","mode":"inline"}],"idempotent_replay":false}
+  provider hits: ["ts","POST","/v1/systemone","503","auth=true"] ["ts","POST","/v1/systemone","503","auth=true"] ["ts","POST","/v1/systemone","503","auth=true"] ["or","POST","/or","503","auth=true"] ["or","POST","/or","503","auth=true"] ["or","POST","/or","503","auth=true"] (count=6)
+  $ select session=s-nw-priv turn=t1 prompt=Create\ and\ initialize\ a\ new\ Firstmate\ project\ for\ SECRET_CLIENT_X -> exit 0
+  receipt: {"status":"degraded_privacy","provider":"local_degraded","active_skills":["project-management"],"deliveries":[{"name":"project-management","mode":"inline"}],"idempotent_replay":false}
+  provider hits: (count=0)
+== S25 scale: 5-skill catalog vs 1,005-skill catalog, same prompt ==
+  {"catalog":5,"questions":1,"body_bytes":660}
+  $ select session=s-big turn=t1 prompt=Reconcile\ the\ billing\ invoices\ for\ month\ end -> exit 0
+  receipt: {"status":"picked","provider":"typesafe","active_skills":["billing-recon"],"deliveries":[{"name":"billing-recon","mode":"inline"}],"idempotent_replay":false}
+  {"catalog":1005,"questions":18,"body_bytes":9036}
+== S26 lock held by a live process: the picker waits, does not steal ==
+  $ select session=s-live turn=t1 prompt=Reconcile\ the\ billing\ invoices\ for\ month\ end -> exit 0
+  receipt: {"status":"picked","provider":"typesafe","active_skills":["billing-recon"],"deliveries":[{"name":"billing-recon","mode":"inline"}],"idempotent_replay":false}
+  waited seconds: 5 (owner lived 4 s); lock dir after: []
+== S27 Claude hook auto-pick (no slash): UserPromptSubmit JSON with a plain prompt ==
+  hook out: {"event":"UserPromptSubmit","tags":["<active-skill name=\"billing-recon\" mode=\"inline\">"]}
+  provider hits: ["ts","POST","/v1/systemone","ok","auth=true"] (count=1)
+== S28 keys never on argv: bash, sh, curl, jq, node and env are wrapped to log every argv ==
+  wrapped commands logged: 38 ( 1 ; 15 bash; 1 env; 18 jq; 3 node;)
+  logged argv lines holding a sentinel key: 0
+  providers still got an auth header in these turns: true
+== S22 key hygiene: sentinel keys in outputs, state, receipts, lock dirs ==
+  mock saw auth header on every provider request: true
+  sentinel hits in all stdout+stderr: 0; files under state dir or request bodies holding a sentinel: 0
+  state file modes:   28 -rw-------@ 
+== S29 fresh pivot skill ranked below 18 active skills still reaches the picker ==
+  turn 1 active skills: 18
+  turn 2 provider request: {"questions_sent":19,"skill_questions":18,"late_pivot_asked":true,"other_question_keys":["state::pivot_away"]}
+== S30 overflow (--harness claude): long names + pivot + outage -> bounded summary, nothing silently lost ==
+  turn 1: active=18 context chars=9331 (budget 9500)
+  $ select session=s-long turn=t2 prompt=quokka\ wombat\ ledger -> exit 0
+  receipt: {"status":"degraded_outage","provider":"local_degraded","active_skills":["mandatory-01-n…n","mandatory-02-n…n","mandatory-03-n…n","mandatory-04-n…n","mandatory-05-n…n","mandatory-06-n…n"],"deliveries":[{"name":"mandatory-01-n…n","mode":"read_required"},{"name":"mandatory-02-n…n","mode":"read_required"},{"name":"mandat
+  turn 2: context chars=9359 (budget 9500)
+  turn 2 context, long names shortened for display:
+    | <skill-picker-notice status="degraded">
+    | Local degraded skill selection (degraded_outage: typesafe_failed: typesafe HTTP 503.; openrouter_failed: openrouter HTTP 503.). Read each mandatory agent-only procedure that applies to this turn before you act.
+    | </skill-picker-notice>
+    | 
+    | <deactivated-skills>Stop following these previously active skills: prior-01-n…n, prior-02-n…n, prior-03-n…n, prior-04-n…n, prior-05-n…n, prior-06-n…n, prior-07-n…n, prior-08-n…n, prior-09-n…n, prior-10-n…n, prior-11-n…n, prior-12-n…n (+6 more)</deactivated-skills>
+    | 
+    | <active-skills delivery="read_required">Find and read the SKILL.md file of each selected skill before acting: mandatory-01-n…n, mandatory-02-n…n, mandatory-03-n…n, mandatory-04-n…n, mandatory-05-n…n, mandatory-06-n…n</active-skills>
+  prior names inside <deactivated-skills>: 12 of 18
+  mandatory names inside read_required list: 6 of 6
+  committed state: active=6 all mandatory=true injected=[]
+== S31 launch-brief retry identity through the real Claude hook ==
+  doorbell line shape: : Firstmate operational input waiting: read '<tmp>/opstate/operational-inbox/1796180000-cb5eb189c6b16bcf.msg' and handle
+  (a) brief A cannot be extracted (unclosed never-send region):
+    ctx: <skill-picker-notice status="degraded">
+    ctx: Local degraded skill selection (degraded_privacy: brief_extract_failed). Remote classifier unavailable; check applicable skills if needed.
+    receipt: {"turn_id":"bt-1","status":"degraded_privacy","replay":false,"active":[]}
+  provider hits: (count=0)
+  (b) a DIFFERENT unextractable brief B on the same turn id:
+    ctx: <skill-picker-notice status="conflict">
+    ctx: Skill selection did not run for this turn: its turn id was already used for a different request. Check which skills apply before you act.
+    receipt: {"turn_id":"bt-1","status":"degraded_privacy","replay":false,"active":[]}
+  provider hits: (count=0)
+  (c) the SAME brief A again on the same turn id:
+    ctx: <skill-picker-notice status="degraded">
+    ctx: Local degraded skill selection (degraded_privacy: brief_extract_failed). Remote classifier unavailable; check applicable skills if needed.
+    receipt: {"turn_id":"bt-1","status":"degraded_privacy","replay":true,"active":[]}
+  provider hits: (count=0)
+  (d) brief C first try, extraction fails (policy has no marked-sections directive):
+    ctx: <skill-picker-notice status="degraded">
+    ctx: Local degraded skill selection (degraded_privacy: brief_extract_failed). Remote classifier unavailable; check applicable skills if needed.
+    receipt: {"turn_id":"bt-2","status":"degraded_privacy","replay":false,"active":[]}
+  provider hits: (count=0)
+  (e) brief C retried on the same turn id, extraction now works:
+    ctx: <skill-picker-notice status="degraded">
+    ctx: Local degraded skill selection (degraded_privacy: brief_extract_failed). Remote classifier unavailable; check applicable skills if needed.
+    receipt: {"turn_id":"bt-2","status":"degraded_privacy","replay":true,"active":[]}
+  provider hits: (count=0)
+  (f) control: brief C in a fresh session with working extraction really does reach the provider:
+    ctx: <active-skill name="project-management" mode="inline">
+    ctx: ---
+    receipt: {"turn_id":"bt-3","status":"picked","replay":false,"active":["project-management"]}
+  provider hits: ["ts","POST","/v1/systemone","ok","auth=true"] (count=1)
+      private region text in that request body: 0
+  failed-extraction sessions hb-1, hb-2: state files holding any brief text: 0
+  working-extraction session hb-3: state holds never-send region text: 0; stored prior turn: "## Firstmate spec\nCreate and initialize a Firstmate project repository."
+  CLI rejects a bad digest: fm-skill-turn error: --request-identity-sha256 needs 64 lowercase hex characters
+exit 1

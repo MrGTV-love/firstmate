@@ -1,0 +1,41 @@
+##### H. near-miss and deactivated notices
+=== H1 mandatory agent-only skill scores 0.30 (below 0.40 threshold, above 0.25 floor)
+exit=0 provider_hits=[ts:ok]
+{"status":"picked","idempotent_replay":false,"provider":"typesafe","deliveries":[],"refused":0}
+context:
+  | <mandatory-skill-candidate name="stuck-crewmate-recovery" score="0.30" path="<lab>/ws/.claude/skills/stuck-crewmate-recovery/SKILL.md">Borderline mandatory procedure
+=== H2a tdd becomes active
+exit=0 provider_hits=[ts:ok]
+{"status":"picked","idempotent_replay":false,"provider":"typesafe","deliveries":[{"name":"tdd","mode":"inline"}],"refused":0}
+context:
+  | <active-skill name="tdd" mode="inline">
+  | ---
+  | name: tdd
+  | description: Test-driven development workflow with red-green-refactor cycles.
+  | ---
+  | # tdd body
+  | BODY_MARK_tdd
+  | INJECTED_AFTER_INDEX
+  | 
+  | </active-skill>
+=== H2b pivot to pr -> tdd deactivated
+exit=0 provider_hits=[ts:ok]
+{"status":"picked","idempotent_replay":false,"provider":"typesafe","deliveries":[{"name":"pr","mode":"inline"}],"refused":0}
+context:
+  | <deactivated-skills names="tdd">The following previously active skill(s) no longer apply to this turn; stop following them: tdd.</deactivated-skills>
+  | 
+  | <active-skill name="pr" mode="inline">
+  | ---
+  | name: pr
+  | description: Write a structured pull request body with test evidence.
+  | ---
+  | # pr body
+  | BODY_MARK_pr
+  | 
+  | </active-skill>
+##### I. 1,000-skill catalog: one request, capped question count
+exit=0
+indexed skills: 1000
+provider requests this turn: 4 total in section H+I, last one:
+{"which":"ts","bytes":7020,"question_count":15}
+{"status":"picked","deliveries":[{"name":"sk7","mode":"inline"}],"context_bytes":169}

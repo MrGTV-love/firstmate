@@ -1,0 +1,12 @@
+##### J. default seven-root discovery (fake home, fake Firstmate root, no --only-roots)
+node:1: command not found: _nvm_lazy_load
+{"skill_count":7,"refused_count":0,"skills":[{"name":"r1-ws-claude","root":null},{"name":"r2-ws-agents","root":null},{"name":"r3-user-claude","root":null},{"name":"r4-user-agents","root":null},{"name":"r5-fm-agents","root":null},{"name":"r6-user-gemini","root":null},{"name":"r7-omp-managed","root":null}]}
+=== J2 select /r7-omp-managed with default roots, key-resolving bash calls logged through a PATH shim
+{"status":"explicit_slash","deliveries":[{"name":"r7-omp-managed","mode":"inline"}]}
+=== J3 select /docs-evil (a SKILL.md outside every skill root) delivers nothing
+{"status":"picked","deliveries":[],"has_evil":false}
+=== J4 a non-slash turn so the picker resolves keys (provider port is closed -> degraded)
+{"status":"degraded_outage"}
+bash child invocations logged: 8
+fake key strings on any bash child argv: 0
+fake key strings in stdout/stderr/state: 0 / 0
