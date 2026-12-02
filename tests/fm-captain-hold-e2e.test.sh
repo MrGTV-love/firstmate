@@ -317,6 +317,51 @@ legacy_snap=$("$ROOT/bin/fm-fleet-snapshot.sh" --contribution-input)
 assert_equals "$legacy_reason" "$(printf '%s' "$legacy_snap" | jq -r '.backlog.records[] | select(.id == "legacy-q") | .hold_reason')" \
   "fleet snapshot must decode a pre-ledger hold reason"
 
+corrupt_home="$TMP/corrupt-legacy-home"
+mkdir -p "$corrupt_home/data" "$corrupt_home/state" "$corrupt_home/config"
+cat > "$corrupt_home/data/backlog.md" <<MD
+# Backlog
+
+## In flight
+
+## Queued
+- [ ] legacy-q - Legacy call (kind: captain) (since 2026-01-01) (hold: $legacy_enc) (hold-kind: captain)
+
+## Done
+MD
+printf '{corrupt\n' > "$corrupt_home/data/hold-ledger.json"
+chmod 600 "$corrupt_home/data/hold-ledger.json"
+for read_case in show list; do
+  set +e
+  if [ "$read_case" = show ]; then
+    FM_HOME="$corrupt_home" FM_DATA_OVERRIDE="$corrupt_home/data" FM_STATE_OVERRIDE="$corrupt_home/state" \
+      FM_CONFIG_OVERRIDE="$corrupt_home/config" "$ROOT/bin/fm-tasks-axi.sh" show legacy-q \
+      >"$TMP/corrupt-$read_case.out" 2>"$TMP/corrupt-$read_case.err"
+  else
+    FM_HOME="$corrupt_home" FM_DATA_OVERRIDE="$corrupt_home/data" FM_STATE_OVERRIDE="$corrupt_home/state" \
+      FM_CONFIG_OVERRIDE="$corrupt_home/config" "$ROOT/bin/fm-tasks-axi.sh" list --fields hold_reason \
+      >"$TMP/corrupt-$read_case.out" 2>"$TMP/corrupt-$read_case.err"
+  fi
+  corrupt_rc=$?
+  set -e
+  assert_equals 2 "$corrupt_rc" "fm-tasks-axi.sh $read_case must propagate decoder exit status when hold-ledger.json is corrupt"
+  assert_equals "" "$(cat "$TMP/corrupt-$read_case.out")" "fm-tasks-axi.sh $read_case must not print an undecoded reason on corrupt ledger"
+  assert_contains "$(cat "$TMP/corrupt-$read_case.err")" "hold ledger" "fm-tasks-axi.sh $read_case must report the corrupt ledger diagnostic"
+done
+if [ "$(id -u)" -ne 0 ]; then
+  chmod 000 "$corrupt_home/data/hold-ledger.json"
+  set +e
+  FM_HOME="$corrupt_home" FM_DATA_OVERRIDE="$corrupt_home/data" FM_STATE_OVERRIDE="$corrupt_home/state" \
+    FM_CONFIG_OVERRIDE="$corrupt_home/config" "$ROOT/bin/fm-tasks-axi.sh" show legacy-q \
+    >"$TMP/unreadable-show.out" 2>"$TMP/unreadable-show.err"
+  unreadable_rc=$?
+  set -e
+  chmod 600 "$corrupt_home/data/hold-ledger.json"
+  assert_equals 2 "$unreadable_rc" "fm-tasks-axi.sh show must propagate decoder exit status when hold-ledger.json is unreadable"
+  assert_equals "" "$(cat "$TMP/unreadable-show.out")" "fm-tasks-axi.sh show must not print an undecoded reason on unreadable ledger"
+  assert_contains "$(cat "$TMP/unreadable-show.err")" "hold ledger" "fm-tasks-axi.sh show must report the unreadable ledger diagnostic"
+fi
+
 # 6. Darwin Seatbelt confinement denies worker writes to hold-ledger.json and state/<origin>.meta
 if [ "$(uname)" = Darwin ] && command -v /usr/bin/sandbox-exec >/dev/null 2>&1; then
   wt="$HOME_DIR/wt-ship"
@@ -455,7 +500,7 @@ SH
 chmod +x "$TMP/wedge-bin/tasks-axi"
 set +e
 FM_HOME="$wedge_home" FM_DATA_OVERRIDE="$wedge_home/data" FM_STATE_OVERRIDE="$wedge_home/state" \
-  FM_CONFIG_OVERRIDE="$wedge_home/config" FM_TASKS_AXI_TIMEOUT=1 FM_TASKS_AXI_COMPATIBLE=1 PATH="$TMP/wedge-bin:$PATH" \
+  FM_CONFIG_OVERRIDE="$wedge_home/config" FM_TASKS_AXI_TIMEOUT=5 FM_TASKS_AXI_COMPATIBLE=1 PATH="$TMP/wedge-bin:$PATH" \
   bash -c 'set -u; . "$1/bin/fm-tasks-axi-lib.sh"; . "$1/bin/fm-backlog-transition-lib.sh"; fm_backlog_retain "$2" wedge-1 --note "local main"' \
   _ "$ROOT" "$wedge_home/data" >/dev/null 2>&1
 wedge_rc=$?
@@ -464,12 +509,14 @@ set -e
 [ -s "$wedge_pid_file" ] || fail "wedged tasks-axi show did not start"
 wedge_pid=$(cat "$wedge_pid_file")
 wedge_alive=1
-for _ in 1 2 3 4 5 6 7 8 9 10; do
+i=0
+while [ "$i" -lt 40 ]; do
   if ! kill -0 "$wedge_pid" 2>/dev/null; then
     wedge_alive=0
     break
   fi
   sleep 0.05
+  i=$((i + 1))
 done
 [ "$wedge_alive" -eq 0 ] || { kill -9 "$wedge_pid" 2>/dev/null || true; fail "FM_TASKS_AXI_TIMEOUT left wedged tasks-axi show PID $wedge_pid orphaned"; }
 

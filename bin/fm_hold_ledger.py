@@ -202,13 +202,19 @@ class HomeContext:
         name = self.data_dir.name
         if not name or name in (".", ".."):
             name = ""
-        if os.path.lexists(self.data_dir):
-            if os.path.islink(self.data_dir):
+        try:
+            st = os.lstat(self.data_dir)
+        except FileNotFoundError:
+            st = None
+        except OSError as exc:
+            raise BacklogUnavailableError(f"data directory cannot be checked: {raw}: {exc}") from exc
+        if st is not None:
+            if stat.S_ISLNK(st.st_mode):
                 raise BacklogUnavailableError(f"data directory must not be a symlink: {raw}")
-            if not self.data_dir.is_dir():
+            if not stat.S_ISDIR(st.st_mode):
                 raise BacklogUnavailableError(f"data directory is not a directory: {raw}")
             return Path(os.path.realpath(self.data_dir))
-        if not parent.is_dir():
+        if not parent.is_dir() or not os.access(parent, os.R_OK | os.X_OK):
             raise BacklogUnavailableError(f"data directory cannot be resolved: {raw}")
         resolved_parent = Path(os.path.realpath(parent))
         return resolved_parent / name if name else resolved_parent
@@ -1540,7 +1546,13 @@ class TasksAxiBacklogAdapter:
         backend = self._resolve_backend(root)
         if backend == "markdown":
             backlog = data / "backlog.md"
-            if os.path.islink(backlog):
+            try:
+                st = os.lstat(backlog)
+            except FileNotFoundError:
+                st = None
+            except OSError as exc:
+                raise BacklogUnavailableError(f"backlog file cannot be checked: {backlog}: {exc}") from exc
+            if st is not None and stat.S_ISLNK(st.st_mode):
                 raise BacklogUnavailableError(f"backlog file must not be a symlink: {backlog}")
             return root, backend, backlog
         return root, backend, None
@@ -1688,10 +1700,26 @@ class TasksAxiBacklogAdapter:
 
     def _markdown_backlog_absent(self) -> bool:
         _, backend, backlog_file = self._addressing()
-        if backend != "markdown" or backlog_file is None or os.path.lexists(backlog_file):
+        if backend != "markdown" or backlog_file is None:
             return False
-        if not backlog_file.parent.is_dir():
-            raise BacklogUnavailableError(f"backlog data directory is unavailable: {backlog_file.parent}")
+        try:
+            os.lstat(backlog_file)
+            return False
+        except FileNotFoundError:
+            pass
+        except OSError as exc:
+            raise BacklogUnavailableError(f"backlog file cannot be checked: {backlog_file}: {exc}") from exc
+        parent = backlog_file.parent
+        try:
+            st = os.lstat(parent)
+        except FileNotFoundError:
+            return True
+        except OSError as exc:
+            raise BacklogUnavailableError(f"backlog data directory cannot be checked: {parent}: {exc}") from exc
+        if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+            raise BacklogUnavailableError(f"backlog data directory is unavailable: {parent}")
+        if not os.access(parent, os.R_OK | os.X_OK):
+            raise BacklogUnavailableError(f"backlog data directory cannot be read: {parent}")
         return True
 
     def _show_raw(self, task_id: str) -> str | None:
@@ -2882,8 +2910,12 @@ class HoldLedger:
 
     def _read_entries_readonly(self) -> dict[str, HoldEntry]:
         path = self.ledger_path
-        if not os.path.lexists(path):
+        try:
+            os.lstat(path)
+        except FileNotFoundError:
             return {}
+        except OSError as exc:
+            raise HoldLedgerError(f"hold ledger cannot be checked at {path}: {exc}", exit_code=2) from exc
         try:
             data_real = self.context.resolve_data_dir()
             raw_text = _read_regular_text(path, "hold ledger", data_real, fm_home=self.context.fm_home)

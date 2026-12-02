@@ -677,6 +677,7 @@ Each section below names only what those suites and the named neighbor suites as
   It also covers `query --view bundle-call` finding a call by its bundle path and tips when the projected reason is truncated.
 - `test_symlink_rejection_and_deliverable_retention_lifecycle` covers the refusal of a ledger file that is a symlink.
 - `test_unreadable_ledger_is_unknown_for_every_predicate` covers a ledger that does not parse: `open`, `frozen`, and `open-bound` (for a bound key and an absent key) all report exit 2.
+- `test_absent_data_dir_reads_empty_while_unreadable_or_invalid_fails_closed` covers a fresh home without a `data/` directory reading empty on `holds` and absent on `open`, while `frozen`, missing-parent paths, non-directory paths, and unreadable `data/` directories fail closed with exit 2.
 - The end-to-end suite covers a user-authored body line surviving `freeze`, `reconcile note`, a repaired `answer`, and new-work preparation, plus colliding user checklist lines equal to the hold reason or metadata surviving hold, re-hold, freeze, and answer.
 - `test_bare_id_freeze_stores_the_entry_under_the_canonical_row_id` covers a `freeze` addressed by a bare id storing its entry under the backlog row's own id.
 - `test_holds_view_buckets_by_the_requested_observation_date` covers the `holds` view choosing the `dated` bucket from the requested observation time.
@@ -736,6 +737,7 @@ Each section below names only what those suites and the named neighbor suites as
 - `test_legacy_hydration_keeps_deliverable_delay_and_reconcile_note` covers the hydrator keeping a body-recorded delay record, reconcile note, and current deliverable line, and not reading a historical deliverable line as current.
 - `test_legacy_reason_filter_decodes_toon_markdown_and_json` covers the `legacy-reasons` filter in all three formats, including an undecodable value passing through unchanged.
 - The end-to-end suite covers `bin/fm-tasks-axi.sh show` and the fleet snapshot decoding an encoded reason on a row made before the ledger existed.
+  It also covers `bin/fm-tasks-axi.sh show` and `list` propagating the decoder error without printing an undecoded reason when `hold-ledger.json` is corrupt or unreadable.
 
 ### Decision owner coverage
 

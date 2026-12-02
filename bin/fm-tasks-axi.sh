@@ -380,10 +380,12 @@ case "${1:-}" in
     case "$listing" in
       '') ;;
       *fm-hold-v1:*)
-        if shown=$(printf '%s\n' "$listing" | FM_DATA_OVERRIDE="$DATA" python3 -I "$SCRIPT_DIR/fm_hold_ledger.py" legacy-reasons 2>/dev/null); then
-          listing=$shown
+        decode_status=0
+        shown=$(printf '%s\n' "$listing" | FM_HOME="$FM_HOME" FM_DATA_OVERRIDE="$DATA" python3 -I "$SCRIPT_DIR/fm_hold_ledger.py" legacy-reasons) || decode_status=$?
+        if [ "$decode_status" -ne 0 ]; then
+          exit "$decode_status"
         fi
-        printf '%s\n' "$listing"
+        printf '%s\n' "$shown"
         ;;
       *) printf '%s\n' "$listing" ;;
     esac

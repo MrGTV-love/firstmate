@@ -1513,6 +1513,54 @@ class TestReviewRegressions(unittest.TestCase):
             '- [ ] old - T (hold: "Hello")\n',
         )
 
+    def test_absent_data_dir_reads_empty_while_unreadable_or_invalid_fails_closed(self) -> None:
+        fresh = self.base / "fresh-home"
+        (fresh / "state").mkdir(parents=True)
+        (fresh / "config").mkdir(parents=True)
+        fresh_ctx = hl.HomeContext(fresh, fresh / "data", fresh / "state", fresh / "config")
+        fresh_ledger = hl.HoldLedger(fresh_ctx)
+        holds_view = fresh_ledger.inspect(hl.LedgerQuery(view="holds"))
+        self.assertEqual((holds_view.ok, holds_view.exit_code, holds_view.payload["holds"]), (True, 0, []))
+        open_view = fresh_ledger.inspect(hl.LedgerQuery(view="open", task_id="missing", distinguish_absent=True))
+        self.assertEqual((open_view.ok, open_view.exit_code), (False, 3))
+        (fresh / "state" / "worker.meta").write_text("project=/x/demo\n", encoding="utf-8")
+        with self.assertRaises(hl.HoldLedgerError) as frozen_err:
+            fresh_ledger.inspect(hl.LedgerQuery(view="frozen", task_id="worker"))
+        self.assertEqual(frozen_err.exception.exit_code, 2)
+
+        missing_parent_ctx = hl.HomeContext(
+            fresh, self.base / "no-such-home" / "data", fresh / "state", fresh / "config"
+        )
+        with self.assertRaises(hl.BacklogUnavailableError):
+            hl.HoldLedger(missing_parent_ctx).inspect(hl.LedgerQuery(view="holds"))
+
+        file_home = self.base / "file-data-home"
+        file_home.mkdir()
+        (file_home / "data").write_text("not a dir\n", encoding="utf-8")
+        with self.assertRaises(hl.BacklogUnavailableError):
+            hl.HoldLedger(
+                hl.HomeContext(file_home, file_home / "data", file_home / "state", file_home / "config")
+            ).inspect(hl.LedgerQuery(view="holds"))
+
+        if os.geteuid() != 0:
+            locked_home = self.base / "locked-data-home"
+            locked_data = locked_home / "data"
+            locked_data.mkdir(parents=True)
+            locked_ledger = hl.HoldLedger(
+                hl.HomeContext(locked_home, locked_data, locked_home / "state", locked_home / "config")
+            )
+            os.chmod(locked_data, 0o000)
+            try:
+                with self.assertRaises(hl.BacklogUnavailableError):
+                    locked_ledger.inspect(hl.LedgerQuery(view="holds"))
+                with self.assertRaises(hl.BacklogUnavailableError):
+                    locked_ledger.inspect(hl.LedgerQuery(view="open", task_id="any"))
+                with self.assertRaises(hl.HoldLedgerError) as ro_err:
+                    locked_ledger._read_entries_readonly()
+                self.assertEqual(ro_err.exception.exit_code, 2)
+            finally:
+                os.chmod(locked_data, 0o700)
+
 
 class TestControlLockCustody(unittest.TestCase):
     def setUp(self) -> None:
