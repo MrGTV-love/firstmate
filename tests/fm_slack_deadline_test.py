@@ -75,7 +75,7 @@ def install():
         # Case A only (the watcher's no-progress stop of their check during a held call; Main 2813 (e)). Two things on a loaded host kept that stop from
         # ever coming, and neither is what the case is about:
         # - The clock of their time budget ran during the work before the held call (the entry shell, start-up, the binding checks, each 3 s on a loaded
-        #   host): the held call got 3.9 s and 7.5 s of its budget, or none (119 s, no call begun). Here that clock (fm_slack_watch.monotonic, the plane's
+        #   host): the held call got 3.9 s and 7.5 s of its budget, or none (119 s, no call begun). Here that clock (fm_slack_journal.SystemClock.monotonic, the plane's
         #   own name for it) moves only while a call of theirs is open, at the host clock's rate, and stands still between calls; every other reader of
         #   time.monotonic gets the host clock.
         # - Their call bound (10 s) ends a held call before the watcher can see it: the watcher marks progress at the sample that saw it, so it needs

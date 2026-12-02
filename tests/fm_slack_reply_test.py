@@ -439,7 +439,7 @@ def wake_line(reply, request, user, text, flag='', cut=''):
 
 
 class ReplyPostTest(unittest.TestCase):
-    """RT-B1: Main's answer is posted into the request's own thread, once per answered message, through Watch.post."""
+    """RT-B1: Main's answer is posted into the request's own thread, once per answered message, through SlackPlane.post."""
 
     def test_a_valid_run_posts_one_escaped_message_in_the_request_thread_and_a_repeat_posts_nothing(self):
         with case() as home:
@@ -842,7 +842,7 @@ class FollowUpTest(unittest.TestCase):
             first = home.reply_in(request, 'first')
             self.assertEqual([f['reply'] for f in home.followups(home.poll()[1])], [first])
             self.assertEqual(home.poll()[1], '')
-            self.assertEqual(home.poll()[1], '')   # each run is a fresh Watch over the saved state
+            self.assertEqual(home.poll()[1], '')   # each run is a fresh SlackPlane over the saved state
             second = home.reply_in(request, 'second')
             self.assertEqual([f['reply'] for f in home.followups(home.poll()[1])], [second])
 

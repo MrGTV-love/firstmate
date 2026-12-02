@@ -486,7 +486,7 @@ command_binding() {
 }
 
 # `binding` is a read-only lookup of one record (read_binding) and needs none of the libraries sourced below: it is answered here, before
-# they load, so the check the Slack plane makes before each post of the second person (bin/fm_slack_watch.py, Watch.bound) costs one shell and
+# they load, so the check the Slack plane makes before each post of the second person (bin/fm_slack_intake.py, CaptainHoldIntake.is_bound) costs one shell and
 # one perl rather than the start-up of every library. It reads the same home and state as every other command.
 if [ "${1:-}" = binding ]; then
   shift
