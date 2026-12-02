@@ -184,13 +184,15 @@ check 'the tree with a zombie member still stops at its limit' [ "$RC" = 124 ]
 max_silent '' 3 /bin/sleep 30
 check 'a silent tree under run --max-silent-seconds stops at its limit' [ "$RC" = 124 ]
 check 'the sampler thread sampled it without a ps start while it lived' [ "$PS_CALLS" -le 1 ]
-max_silent off 3 /bin/sleep 30
+# The ps-path cases use a 9 s limit: on a loaded host one slow ps start can hold the sampler for most
+# of a 3 s window (1 call in about 1 run of 6), and the two-or-more bound needs room for a second.
+max_silent off 9 /bin/sleep 30
 check 'control: with the reader off the silent tree still stops at its limit' [ "$RC" = 124 ]
 check 'control: with the reader off the sampler thread starts ps for every sample' [ "$PS_CALLS" -ge 2 ]
 
 # --max-silent-seconds bounds silence of the command's output, so a tree that burns CPU without
 # output stops at the same limit under either source; that limit has no busy twin to keep.
-max_silent unreadable 3 /bin/sleep 30
+max_silent unreadable 9 /bin/sleep 30
 check 'an unreadable member sends the sampler thread to ps' [ "$PS_CALLS" -ge 2 ]
 check 'the silent tree with an unreadable member still stops at its limit' [ "$RC" = 124 ]
 
