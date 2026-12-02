@@ -1330,13 +1330,7 @@ def _resolve_changed_selection(
                 importers = scanner.reverse_module_importers([p])
                 for ref_test in scanner.tests_naming([p] + importers):
                     add_scr(Path(ref_test).name)
-            if not (
-                p.startswith(".omp/")
-                or p.startswith("bin/fm-slack")
-                or p.startswith("bin/fm_slack")
-                or p.startswith("bin/fm_refuse.")
-            ):
-                return True
+            return True
 
         exists_on_disk = (repo_root / p).exists()
 
