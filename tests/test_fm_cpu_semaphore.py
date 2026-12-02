@@ -8,11 +8,13 @@ import io
 import json
 import os
 import subprocess
+import signal
 import sys
 import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "bin"))
@@ -139,13 +141,47 @@ class TestCpuSemaphore(unittest.TestCase):
                     ):
                         pass
 
+                # dynamic=True refuses a request the pool cannot hold beside the inherited passes
+                with self.assertRaisesRegex(ValueError, "pool size"):
+                    with acquire_passes(
+                        3, label="inner-unfit", pool_dir=other_pool, cpu_count=4, env=nested_env, dynamic=True
+                    ):
+                        pass
+                with self.assertRaisesRegex(ValueError, "pool size"):
+                    start_guard(3, label="guard-unfit", pool_dir=other_pool, cpu_count=4, env=nested_env)
+                self.assertEqual(pool_status(pool_dir=other_pool, cpu_count=4, env={}).held, 0)
+
                 # dynamic=True escalates cleanly to host slots
                 with acquire_passes(
-                    3, label="inner-escalated", pool_dir=other_pool, cpu_count=4, env=nested_env, dynamic=True
+                    3, label="inner-escalated", pool_dir=other_pool, cpu_count=5, env=nested_env, dynamic=True
                 ) as esc:
                     self.assertEqual(esc.source, "host")
                     self.assertEqual(esc.held, 3)
-                    self.assertEqual(pool_status(pool_dir=other_pool, cpu_count=4, env={}).held, 3)
+                    self.assertEqual(pool_status(pool_dir=other_pool, cpu_count=5, env={}).held, 3)
+
+    def test_token_setup_failure_releases_acquired_passes(self) -> None:
+        fault = {"FM_CPU_PASS_ALLOW_TEST_FIXTURE": "1", "FM_CPU_PASS_TEST_FAULT": "token-fail"}
+        with tempfile.TemporaryDirectory() as td:
+            pool_dir = Path(td) / "pool"
+            with acquire_passes(2, label="outer", pool_dir=pool_dir, cpu_count=4, env={}) as outer:
+                nested_env = outer.child_env({})
+                with mock.patch.dict(os.environ, fault):
+                    with self.assertRaises(PermissionError):
+                        with acquire_passes(1, label="nested", pool_dir=pool_dir, cpu_count=4, env=nested_env):
+                            pass
+                signal.alarm(30)
+                try:
+                    with acquire_passes(2, label="nested-all", pool_dir=pool_dir, cpu_count=4, env=nested_env) as again:
+                        self.assertEqual(again.source, "nested")
+                finally:
+                    signal.alarm(0)
+            with mock.patch.dict(os.environ, fault):
+                with self.assertRaises(PermissionError):
+                    with acquire_passes(2, label="host", pool_dir=pool_dir, cpu_count=4, env={}):
+                        pass
+                with self.assertRaises(PermissionError):
+                    start_guard(2, label="guard", pool_dir=pool_dir, cpu_count=4, env={})
+            self.assertEqual(pool_status(pool_dir=pool_dir, cpu_count=4, env={}).held, 0)
 
     def test_start_guard_handoff_keeps_pass_until_target_pid_exits(self) -> None:
         with tempfile.TemporaryDirectory() as td:

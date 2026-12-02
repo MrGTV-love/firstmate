@@ -879,8 +879,8 @@ def _resolve_dirs(
 # ---------------------------------------------------------------------------
 
 
-def default_branch(repo: Path) -> str:
-    """Resolve the repository's default branch name without guessing across unrelated refs."""
+def proven_default_branch(repo: Path) -> str | None:
+    """Resolve the default branch name from positive evidence only; None when there is none."""
     p = _git(repo, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD")
     if p.returncode == 0 and p.stdout.strip().startswith("origin/"):
         return p.stdout.strip()[len("origin/") :]
@@ -894,6 +894,14 @@ def default_branch(repo: Path) -> str:
         c = _git(repo, "rev-parse", "--verify", "--quiet", f"refs/heads/{name}^{{commit}}")
         if c.returncode == 0:
             return name
+    return None
+
+
+def default_branch(repo: Path) -> str:
+    """Resolve the repository's default branch name without guessing across unrelated refs."""
+    proven = proven_default_branch(repo)
+    if proven:
+        return proven
     cur = _git(repo, "symbolic-ref", "--quiet", "--short", "HEAD")
     if cur.returncode == 0 and cur.stdout.strip():
         return cur.stdout.strip()
@@ -5914,8 +5922,8 @@ def _assess_slot_preservation(slot_path: Path, branch_hint: str | None = None, p
     if head_res.returncode != 0:
         return "unverifiable"
     head = head_res.stdout.strip()
-    def_br = default_branch(slot_path)
-    for ref in (f"refs/remotes/origin/{def_br}", f"refs/heads/{def_br}"):
+    def_br = proven_default_branch(slot_path)
+    for ref in (f"refs/remotes/origin/{def_br}", f"refs/heads/{def_br}") if def_br else ():
         if _git(slot_path, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}").returncode == 0:
             anc = _git(slot_path, "merge-base", "--is-ancestor", head, ref)
             if anc.returncode == 0:
@@ -8185,6 +8193,12 @@ def acquire_copy(req: AcquireCopyRequest, ports: CustodyPorts) -> AcquireCopyRes
                     ports.treehouse.lease_path(c_path, lease_holder=sh, project=req.project, slot_name=c_sname)
                     return sh
 
+                def _refuse_with_skipped_lease(code: str, msg: str, c_path: Path = cand) -> CustodyRefusal:
+                    skip_holder = _keep_skipped_lease()
+                    _record_skipped_copy(eff_data, req.task_id, c_path, skip_holder, reason=msg, epoch=ports.clock(), endpoint=req.acquisition_endpoint)
+                    # fm-guard: pooled-copy-no-discard
+                    return CustodyRefusal("pooled-copy-no-discard", code, msg)
+
                 if req.mode == "seed-home":
                     clean, dirty, derr = _worktree_dirty_entries(cand, allow_claude_untracked=False, check_index_flags=True)
                     if derr or not clean:
@@ -8259,7 +8273,7 @@ def acquire_copy(req: AcquireCopyRequest, ports: CustodyPorts) -> AcquireCopyRes
                         prepared_detached = True
                     det = _git(cand, "-c", "core.hooksPath=/dev/null", "checkout", "--quiet", "--detach")
                     if det.returncode != 0:
-                        raise CustodyRefusal("pooled-copy-no-discard", "prepare-detach-failed", f"cannot detach {cand} before move: {det.stderr.strip()}")
+                        raise _refuse_with_skipped_lease("prepare-detach-failed", f"cannot detach {cand} before move: {det.stderr.strip()}")
                     prepared = True
                     prepared_head = cur_head or None
 
@@ -8313,12 +8327,12 @@ def acquire_copy(req: AcquireCopyRequest, ports: CustodyPorts) -> AcquireCopyRes
                     except CustodyRefusal as exc:
                         raise _AcquirePartialRefusal(
                             exc,
-                            _partial_result(cand, eff_br=eff_branch, p_head=cur_head_post, p_det=prepared_detached, rsn=exc.rule, dtl=exc.message),
+                            _partial_result(cand, eff_br=eff_branch, p_head=None, p_det=False, rsn=exc.rule, dtl=exc.message),
                         ) from exc
                     if not prepared:
                         det2 = _git(cand, "-c", "core.hooksPath=/dev/null", "checkout", "--quiet", "--detach")
                         if det2.returncode != 0:
-                            raise CustodyRefusal("pooled-copy-no-discard", "prepare-detach-failed", f"cannot detach newly governed {cand}: {det2.stderr.strip()}")
+                            raise _refuse_with_skipped_lease("prepare-detach-failed", f"cannot detach newly governed {cand}: {det2.stderr.strip()}")
                         prepared = True
                         prepared_head = cur_head_post
 
@@ -8343,14 +8357,7 @@ def acquire_copy(req: AcquireCopyRequest, ports: CustodyPorts) -> AcquireCopyRes
                                 CustodyRefusal("pooled-copy-no-discard", "branch-checkout-failed", dtl),
                                 _partial_result(cand, eff_br=eff_branch, p_head=prepared_head, p_det=prepared_detached, rsn="branch_checkout_failed", dtl=dtl),
                             )
-                        # fm-guard: pooled-copy-no-discard
-                        raise CustodyRefusal(
-                            "pooled-copy-no-discard",
-                            "branch-checkout-failed",
-                            f"existing branch {eff_branch} is not at the prepared commit {slot_head[:12]}"
-                            if stale_branch
-                            else f"cannot check out branch {eff_branch}: {co_err}",
-                        )
+                        raise _refuse_with_skipped_lease("branch-checkout-failed", f"cannot check out branch {eff_branch}: {co_err}")
 
                 chosen_slot = cand
                 chosen_branch = eff_branch
@@ -8491,6 +8498,8 @@ def acquire_copy(req: AcquireCopyRequest, ports: CustodyPorts) -> AcquireCopyRes
                         base_sha=req.base_sha,
                         source_ref=req.source_ref,
                         source_kind=req.source_kind,
+                        source_declaration_sha256=req.source_declaration_sha256,
+                        source_evidence_sha256=req.source_evidence_sha256,
                         relaunch_primary_allowed=meta.get("recovery") != "slot-provision-refused",
                     )
                 )
@@ -9056,7 +9065,23 @@ def _execute_rerecord_slot(
         finally:
             _symlink_lock_release(spawn_lock_path, spawn_owner_dir, acquired=spawn_lock_held)
 
-    with _spawn_lock_guard(), _project_lock(eff_home, project, f"rerecord-slot {tid}", already_held=req.project_lock_held, wait=(not req.check_only)):
+    @contextlib.contextmanager
+    def _meta_lock_guard() -> Iterator[None]:
+        meta_lock_path = eff_state / f".meta-{tid}.lock"
+        deadline = time.monotonic() + int(os.environ.get("FM_PROJECT_LOCK_SERVICE_SECS", "600"))
+        while True:
+            meta_lock_held, meta_owner_dir, _ = _symlink_lock_try_acquire(meta_lock_path, f"rerecord-slot {tid}")
+            if meta_lock_held:
+                break
+            if time.monotonic() >= deadline:
+                raise _rerecord_refusal("metadata_lock_busy", f"the task metadata lock {meta_lock_path} could not be acquired")
+            time.sleep(0.25)
+        try:
+            yield
+        finally:
+            _symlink_lock_release(meta_lock_path, meta_owner_dir, acquired=True)
+
+    with _spawn_lock_guard(), _project_lock(eff_home, project, f"rerecord-slot {tid}", already_held=req.project_lock_held, wait=(not req.check_only)), _meta_lock_guard():
 
         rr_dir = eff_data / tid / "slot-rerecord"
 
@@ -11379,6 +11404,7 @@ def _retained_named_ok(copy: Path, raw: str) -> bool:
 def _retained_judge(
     *,
     project: Path,
+    slot: Path,
     copy: Path,
     record: Path,
     answer_stdout: str,
@@ -11517,9 +11543,9 @@ def _retained_judge(
             raise CustodyRefusal("nested-copy-vernant-closeout", "archive-sha-mismatch", msg, raw_verbatim=msg)
 
     custody_status: dict[str, Any] | None = None
-    if VernantGovernanceAdapter.slot_custody_root(project, copy) is not None:
+    if VernantGovernanceAdapter.slot_custody_root(slot, copy) is not None:
         try:
-            custody_status = VernantGovernanceAdapter.inspect_slot_custody(project, copy, archive=archive_p)
+            custody_status = VernantGovernanceAdapter.inspect_slot_custody(slot, copy, archive=archive_p)
         except CustodyRefusal as exc:
             msg = f"REFUSED: Vernant's slot_custody status could not verify archive {fm_refuse_text(archive_s)} against own nested copy {fm_refuse_text(str(copy))} ({exc.message}); its unique ignored files are not proved saved, and the task was not closed."
             raise CustodyRefusal("nested-copy-vernant-closeout", "archive-verify-failed", msg, raw_verbatim=msg) from exc
@@ -12746,6 +12772,7 @@ def _dispose_own_locked_copy(
     if matched and rec_p is not None and ans_stdout is not None:
         _retained_judge(
             project=proj,
+            slot=slot_pre,
             copy=canon_c,
             record=rec_p,
             answer_stdout=ans_stdout,
@@ -12858,6 +12885,7 @@ def _dispose_own_locked_copy(
 
         _retained_judge(
             project=proj,
+            slot=slot_pre,
             copy=canon_c,
             record=rec_written,
             answer_stdout=out.raw_stdout,
@@ -13004,6 +13032,17 @@ def _refuse_unlanded_ship_verdict(
     )
 
 
+def _plan_finalize_started(plan_path: Path, spawn_gen: str) -> bool:
+    """Whether an earlier run of this task generation already began finalize under this plan."""
+    if plan_path.is_symlink() or not plan_path.is_file():
+        return False
+    try:
+        prior = json.loads(plan_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(prior, dict) and prior.get("spawn_gen", "") == spawn_gen and bool(prior.get("finalize_started"))
+
+
 def _release_prepare(
     req: ReleaseTaskRequest,
     eff_home: Path,
@@ -13041,7 +13080,7 @@ def _release_prepare(
             "head_sha": "",
             "return_slot": None,
             "enclosing_slot": None,
-            "finalize_started": False,
+            "finalize_started": _plan_finalize_started(plan_path, spawn_gen),
             "owned_pids": [],
             "nested_copies": [],
             "own_nested_copies": [],
@@ -14014,18 +14053,17 @@ def _release_prepare(
     ):
         if not branch:
             slot_manifest_keep_reason = "task records no branch"
+        elif not pr_url:
+            slot_manifest_keep_reason = "no Firstmate-recorded PR; landing unproven"
         elif pr_rec_obj is None:
-            if pr_url:
-                if lv and lv.unasked_reason:
-                    slot_manifest_keep_reason = lv.unasked_reason
-                else:
-                    try:
-                        pr_rec_obj = ports.forge.read_pr(proj, pr_url, branch)
-                    except CustodyUnaskedError as exc:
-                        slot_manifest_keep_reason = str(exc)
+            if lv and lv.unasked_reason:
+                slot_manifest_keep_reason = lv.unasked_reason
             else:
-                slot_manifest_keep_reason = "no Firstmate-recorded PR; landing unproven"
-        if pr_rec_obj is not None:
+                try:
+                    pr_rec_obj = ports.forge.read_pr(proj, pr_url, branch)
+                except CustodyUnaskedError as exc:
+                    slot_manifest_keep_reason = str(exc)
+        if pr_url and pr_rec_obj is not None:
             if not pr_rec_obj.merged:
                 slot_manifest_keep_reason = "recorded PR is not MERGED; landing unproven"
             else:
@@ -14081,7 +14119,7 @@ def _release_prepare(
         "bundle_tips": list(lv.bundle_tips) if lv else [],
         "any_bundle_admitted": bool(any_bundle_admitted),
         "bundle_slot_tip_admitted": bool(bundle_slot_tip_admitted),
-        "finalize_started": False,
+        "finalize_started": _plan_finalize_started(plan_path, spawn_gen),
         "prepared_at": ports.clock(),
     }
     _atomic_write_text(plan_path, json.dumps(plan_obj, indent=2) + "\n", mode=0o600)
@@ -14621,7 +14659,7 @@ def _retire_manifest_for_release(
             keep_reason = "local-only ship records no merged PR"
         elif not branch:
             keep_reason = "task records no branch"
-        elif pr_obj is None:
+        elif pr_obj is None or not meta.get("pr"):
             keep_reason = "no Firstmate-recorded PR; landing unproven"
         elif not pr_obj.merged:
             keep_reason = "recorded PR is not MERGED; landing unproven"
@@ -17271,6 +17309,7 @@ def _build_parser() -> argparse.ArgumentParser:
     ppi = sub.add_parser("preservable-ignored")
     ppi.add_argument("--worktree", required=True)
     ppi.add_argument("--mode", choices=("default", "all", "releasable", "retained"), default="default")
+    ppi.add_argument("-z", dest="nul", action="store_true")
 
     pkw = sub.add_parser("keep-edited-wiring")
     pkw.add_argument("--harness", required=True)
@@ -17352,6 +17391,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
     pri = sub.add_parser("regenerable-ignored")
     pri.add_argument("--worktree", required=True)
+    pri.add_argument("-z", dest="nul", action="store_true")
 
     pprs = sub.add_parser("preserve-ignored")
     pprs.add_argument("--copy", required=True)
@@ -17599,7 +17639,10 @@ def main(argv: Sequence[str] | None = None, ports: CustodyPorts | None = None) -
         if cmd == "owes-slot":
             return _cmd_owes_slot(args, eff_ports)
         if cmd == "default-branch":
-            print(default_branch(Path(args.repo)))
+            proven = proven_default_branch(Path(args.repo))
+            if not proven:
+                return 1
+            print(proven)
             return 0
         if cmd == "check-pool-live-copies":
             st_dir = Path(args.state_dir) if args.state_dir else (Path(args.home) / "state")
@@ -17751,7 +17794,7 @@ def main(argv: Sequence[str] | None = None, ports: CustodyPorts | None = None) -
             return 0 if lv.landed else 1
         if cmd == "preservable-ignored":
             for ent in preservable_ignored_entries(Path(args.worktree), mode=args.mode):
-                print(ent)
+                sys.stdout.write(ent + ("\0" if args.nul else "\n"))
             return 0
         if cmd == "keep-edited-wiring":
             kept, notes = keep_edited_wiring(args.harness, Path(args.worktree), Path(args.state_dir), args.task, args.kind)
@@ -17939,7 +17982,9 @@ def main(argv: Sequence[str] | None = None, ports: CustodyPorts | None = None) -
         if cmd == "content-in-default":
             wt = Path(args.worktree)
             proj = Path(args.project)
-            def_br = default_branch(proj)
+            def_br = proven_default_branch(proj)
+            if not def_br:
+                return 1
             if _git(wt, "remote", "get-url", "origin").returncode == 0:
                 if not args.no_fetch:
                     f_res = _git(wt, "fetch", "--quiet", "origin", f"+refs/heads/{def_br}:refs/remotes/origin/{def_br}")
@@ -18041,7 +18086,7 @@ def main(argv: Sequence[str] | None = None, ports: CustodyPorts | None = None) -
             return 0
         if cmd == "regenerable-ignored":
             for ent in _regenerable_ignored_entries(Path(args.worktree)):
-                print(ent)
+                sys.stdout.write(ent + ("\0" if args.nul else "\n"))
             return 0
         if cmd == "preserve-ignored":
             cp = canonical_dir(args.copy) or Path(args.copy)

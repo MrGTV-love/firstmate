@@ -258,6 +258,8 @@ TEARDOWN_META_REMOVED=0
 TEARDOWN_RUN_DIR=
 TEARDOWN_SCAN_TMP=
 TEARDOWN_PLAN_FILE=
+TEARDOWN_PLAN_OWED=0
+TEARDOWN_PLAN_DIR_MADE=0
 TEARDOWN_FIN_JSON=
 TEARDOWN_PREP_JSON=
 TEARDOWN_MC_JSON=
@@ -392,7 +394,10 @@ teardown_release_locks() {
   fi
   [ -z "${TEARDOWN_RUN_DIR:-}" ] || rm -rf "${TEARDOWN_RUN_DIR:?}"
   [ -z "${TEARDOWN_SCAN_TMP:-}" ] || rm -f "$TEARDOWN_SCAN_TMP"
-  [ -z "${TEARDOWN_PLAN_FILE:-}" ] || rm -f "$TEARDOWN_PLAN_FILE"
+  if [ -n "${TEARDOWN_PLAN_FILE:-}" ] && [ "$TEARDOWN_PLAN_OWED" != 1 ]; then
+    rm -f "$TEARDOWN_PLAN_FILE"
+    [ "$TEARDOWN_PLAN_DIR_MADE" != 1 ] || rmdir "${TEARDOWN_PLAN_FILE%/*}" 2>/dev/null || true
+  fi
   [ -z "${TEARDOWN_FIN_JSON:-}" ] || rm -f "$TEARDOWN_FIN_JSON"
   [ -z "${TEARDOWN_PREP_JSON:-}" ] || rm -f "$TEARDOWN_PREP_JSON"
   [ -z "${TEARDOWN_MC_JSON:-}" ] || rm -f "$TEARDOWN_MC_JSON"
@@ -3576,7 +3581,9 @@ if ! teardown_run_dir_prepare; then
   exit 1
 fi
 
-TEARDOWN_PLAN_FILE="$TEARDOWN_RUN_DIR/custody-plan.json"
+TEARDOWN_PLAN_FILE="$DATA/$ID/custody-plan.json"
+[ ! -e "$TEARDOWN_PLAN_FILE" ] || TEARDOWN_PLAN_OWED=1
+[ -e "$DATA/$ID" ] || TEARDOWN_PLAN_DIR_MADE=1
 TEARDOWN_PREP_JSON="$TEARDOWN_RUN_DIR/prepare.json"
 TEARDOWN_MC_JSON="$TEARDOWN_RUN_DIR/mark-closing.json"
 TEARDOWN_FIN_JSON="$TEARDOWN_RUN_DIR/finalize.json"
@@ -3705,8 +3712,13 @@ teardown_acquire_project_lock || exit $?
 mc_args=("${custody_common_args[@]}" --stage mark-closing --json)
 [ "$TREEHOUSE_PROJECT_LOCK_HELD" != 1 ] || mc_args+=(--project-lock-held)
 mc_rc=0
+TEARDOWN_PLAN_WAS_OWED=$TEARDOWN_PLAN_OWED
+TEARDOWN_PLAN_OWED=1
 teardown_custody release-task "${mc_args[@]}" > "$TEARDOWN_MC_JSON" || mc_rc=$?
-[ "$mc_rc" -eq 0 ] || exit "$mc_rc"
+if [ "$mc_rc" -ne 0 ]; then
+  TEARDOWN_PLAN_OWED=$TEARDOWN_PLAN_WAS_OWED
+  exit "$mc_rc"
+fi
 
 MC_SLOT_CUSTODY=$(PYTHONDONTWRITEBYTECODE=1 python3 -I -c '
 import json, sys
@@ -3761,6 +3773,7 @@ if [ "$BACKEND" = orca ]; then
   fin_rc=0
   teardown_custody release-task "${fin_args[@]}" > "$TEARDOWN_FIN_JSON" || fin_rc=$?
   [ "$fin_rc" -eq 0 ] || [ "$fin_rc" -eq "$TEARDOWN_LOST_SLOT_EXIT" ] || exit "$fin_rc"
+  TEARDOWN_PLAN_OWED=0
   [ "$fin_rc" -ne "$TEARDOWN_LOST_SLOT_EXIT" ] || TEARDOWN_POOL_SLOT_LOST=1
   if [ -n "$T_ORCA" ]; then
     fm_backend_kill "$BACKEND" "$T" "$(meta_value "$META" zellij_tab_id)" "fm-$ID" \
@@ -3802,6 +3815,7 @@ if [ "$BACKEND" != orca ]; then
   elif [ "$fin_rc" -ne 0 ]; then
     exit "$fin_rc"
   fi
+  TEARDOWN_PLAN_OWED=0
 fi
 
 FIN_ROUTE=

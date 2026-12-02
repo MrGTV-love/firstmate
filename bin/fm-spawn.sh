@@ -2093,6 +2093,8 @@ SPAWN_ACQUIRE_PARTIAL_REFUSAL=0
 SPAWN_ACQUIRE_LEASED=0
 SPAWN_ACQUIRE_HOLDER=
 SPAWN_ACQUIRE_RESULT_FILE=
+SPAWN_ACQUIRE_BRANCHES_KNOWN=0
+SPAWN_ACQUIRE_BRANCHES_BEFORE=
 SPAWN_SLOT_UNQUIESCED=0
 FM_SLOT_GOVERNED=0
 FM_SLOT_PROVISIONED=0
@@ -2231,7 +2233,10 @@ spawn_abort_cleanup() {
     { [ -z "$projected_endpoint" ] || fm_backend_herdr_endpoint_confirmed_gone "$projected_endpoint"; } &&
     wt_status=$(git -C "$WT" status --porcelain --untracked-files=all 2>/dev/null) && [ -z "$wt_status" ]; then
     git -C "$WT" -c core.hooksPath=/dev/null checkout --quiet --detach >/dev/null 2>&1 || true
-    if [ -n "${BRANCH:-}" ]; then
+    if [ -n "${BRANCH:-}" ] && [ "$SPAWN_ACQUIRE_BRANCHES_KNOWN" = 1 ] &&
+      ! grep -Fxq -- "refs/heads/$BRANCH" <<<"$SPAWN_ACQUIRE_BRANCHES_BEFORE" &&
+      [ "$(git -C "$PROJ_ABS" rev-parse -q --verify "refs/heads/$BRANCH^{commit}" 2>/dev/null)" = \
+        "$(git -C "$WT" rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null)" ]; then
       git -C "$PROJ_ABS" branch -d "$BRANCH" >/dev/null 2>&1 || true
     fi
     (cd "$PROJ_ABS" && treehouse return "$WT" --if-lease-holder "$SPAWN_ACQUIRE_HOLDER" </dev/null >/dev/null 2>&1) || true
@@ -5741,6 +5746,9 @@ if [ "$RELAUNCH" -eq 0 ] && [ "$KIND" != secondmate ] && [ "$BACKEND" != orca ];
   for owned_path in ${SLOT_OWNED_PATHS[@]+"${SLOT_OWNED_PATHS[@]}"}; do
     acquire_args+=(--owned-path "$owned_path")
   done
+  if SPAWN_ACQUIRE_BRANCHES_BEFORE=$(git -C "$PROJ_ABS" for-each-ref --format='%(refname)' refs/heads 2>/dev/null); then
+    SPAWN_ACQUIRE_BRANCHES_KNOWN=1
+  fi
   acquire_rc=0
   python3 "$SCRIPT_DIR/fm_copy_custody.py" "${acquire_args[@]}" >/dev/null || acquire_rc=$?
   if [ "$acquire_rc" -eq 0 ] && [ -s "$SPAWN_ACQUIRE_RESULT_FILE" ]; then

@@ -360,6 +360,15 @@ def release_fds(fds: Sequence[int]) -> None:
             os.close(fd)
 
 
+def _beside_held_error(passes: int, held: int, size: int) -> str | None:
+    if passes + held <= size:
+        return None
+    return (
+        f"--passes ({passes}) cannot be met while {HELD_ENV} ({held}) stays held: "
+        f"together they exceed the pool size ({size})"
+    )
+
+
 def _parse_inherited_held(env: Mapping[str, str]) -> int | None:
     if HELD_ENV not in env:
         return None
@@ -480,17 +489,18 @@ def acquire_passes(
                 log_fd=None if notice_stream is not None else 2,
                 notice_stream=notice_stream,
             )
-            sub_tokens = Path(make_tokens_dir())
+            sub_tokens = ""
             try:
+                sub_tokens = make_tokens_dir()
                 yield PassLease(
                     held=passes,
                     pool_size=size,
                     source="nested",
                     slots=slots,
-                    token_dir=sub_tokens,
+                    token_dir=Path(sub_tokens),
                 )
             finally:
-                drop_tokens_dir(str(sub_tokens))
+                drop_tokens_dir(sub_tokens)
                 release_fds(fds)
             return
         sub_tokens = Path(make_tokens_dir())
@@ -506,8 +516,12 @@ def acquire_passes(
             drop_tokens_dir(str(sub_tokens))
         return
 
-    if inherited is not None and inherited > 0 and passes > inherited and not dynamic:
-        raise ValueError(f"--passes must not exceed {HELD_ENV} ({inherited})")
+    if inherited is not None and inherited > 0 and passes > inherited:
+        if not dynamic:
+            raise ValueError(f"--passes must not exceed {HELD_ENV} ({inherited})")
+        unfit = _beside_held_error(passes, inherited, size)
+        if unfit:
+            raise ValueError(unfit)
 
     directory = ensure_pool_dir(resolve_pool_dir(pool_dir=pool_dir, env=effective_env))
     fds, slots = acquire_raw_fds(
@@ -518,17 +532,18 @@ def acquire_passes(
         log_fd=None if notice_stream is not None else 2,
         notice_stream=notice_stream,
     )
-    tok_dir = Path(make_tokens_dir())
+    tok_dir = ""
     try:
+        tok_dir = make_tokens_dir()
         yield PassLease(
             held=passes,
             pool_size=size,
             source="host",
             slots=slots,
-            token_dir=tok_dir,
+            token_dir=Path(tok_dir),
         )
     finally:
-        drop_tokens_dir(str(tok_dir))
+        drop_tokens_dir(tok_dir)
         release_fds(fds)
 
 
@@ -553,15 +568,20 @@ def start_guard(
     if inherited is not None and inherited > 0 and passes <= inherited and tokens_raw and os.path.isdir(tokens_raw):
         fds, _ = acquire_raw_fds(tokens_raw, inherited, passes, eff_label)
         source = "nested"
-    elif inherited is not None and inherited > 0 and passes > inherited and not dynamic:
-        raise ValueError(f"--passes must not exceed {HELD_ENV} ({inherited})")
     else:
+        if inherited is not None and inherited > 0 and passes > inherited:
+            if not dynamic:
+                raise ValueError(f"--passes must not exceed {HELD_ENV} ({inherited})")
+            unfit = _beside_held_error(passes, inherited, size)
+            if unfit:
+                raise ValueError(unfit)
         directory = ensure_pool_dir(resolve_pool_dir(pool_dir=pool_dir, env=effective_env))
         fds, _ = acquire_raw_fds(str(directory), size, passes, eff_label)
         source = "host"
 
-    tok_dir = make_tokens_dir()
+    tok_dir = ""
     try:
+        tok_dir = make_tokens_dir()
         handle = start_guard_for_fds(
             fds,
             token_dir=tok_dir,
@@ -752,6 +772,10 @@ def _cmd_run(args: argparse.Namespace) -> int:
         if held_count and passes > held_count:
             if not args.dynamic:
                 _write_notice(log_fd, None, f"--passes must not exceed {HELD_ENV} ({held_count})")
+                return 125
+            unfit = _beside_held_error(passes, held_count, size)
+            if unfit:
+                _write_notice(log_fd, None, unfit)
                 return 125
         else:
             tokens_dir = env.get(TOKENS_ENV, "")

@@ -288,7 +288,7 @@ reap_one() {  # <task-id> <status-line>
 }
 
 emit_pool_wakes() {
-  local pool_json wakes_file emit_list failed_str='' key tid cls blocker msg queued=''
+  local pool_json wakes_file emit_list failed_str='' admitted_str='' key tid cls blocker msg queued=''
   local -a only_ids=("$@")
   local only_str=''
   wakes_file="$REAP_DIR/pool-wakes.json"
@@ -298,11 +298,14 @@ emit_pool_wakes() {
   if [ "${#only_ids[@]}" -gt 0 ]; then
     only_str=$(printf '%s\n' "${only_ids[@]}")
   fi
+  if [ "${#REAP_READY[@]}" -gt 0 ]; then
+    admitted_str=$(printf '%s\n' "${REAP_READY[@]}")
+  fi
   pool_json=$(python3 -I "$SCRIPT_DIR/fm_copy_custody.py" classify-pool \
       --home "$FM_HOME" --state-dir "$STATE" --data-dir "$DATA" --config-dir "$CONFIG" \
       --format json 2>/dev/null) || return 0
   emit_list=$(POOL_JSON="$pool_json" WAKES_FILE="$wakes_file" REAP_DIR="$REAP_DIR" \
-    NOW_EPOCH="$NOW" FAILED_IDS="$failed_str" ONLY_IDS="$only_str" \
+    NOW_EPOCH="$NOW" FAILED_IDS="$failed_str" ONLY_IDS="$only_str" ADMITTED_IDS="$admitted_str" \
     python3 -I - <<'PY'
 import json, os, pathlib, re
 
@@ -314,6 +317,7 @@ now = int(os.environ["NOW_EPOCH"])
 t_rewake = int(data.get("t_rewake") or 1800)
 failed_ids = {x.strip() for x in os.environ.get("FAILED_IDS", "").splitlines() if x.strip()}
 only_ids = {x.strip() for x in os.environ.get("ONLY_IDS", "").splitlines() if x.strip()}
+admitted_ids = {x.strip() for x in os.environ.get("ADMITTED_IDS", "").splitlines() if x.strip()}
 
 prior = {}
 if wakes_path.is_file() and not wakes_path.is_symlink():
@@ -341,10 +345,10 @@ for sr in slots:
         if tid in failed_ids or refused_file.is_file():
             blocker = "return-declined"
             emit = True
-        elif only_ids and tid in only_ids and not sr.get("reap_ready"):
+        elif tid in only_ids and tid not in admitted_ids:
             blocker = "not-eligible"
             emit = True
-    elif cls in ("LIVE", "QUIET") and only_ids and tid in only_ids:
+    elif cls in ("LIVE", "QUIET") and tid in only_ids:
         blocker = "not-eligible"
         emit = True
     if not emit:

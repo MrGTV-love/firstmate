@@ -299,6 +299,11 @@ assert audit.audit_guards(sem).ok
 (sem / "bin/unreg.mjs").write_text('import { fmRefuse } from "./fm_refuse.mjs";\nfmRefuse("unknown-js-guard", "x");\n', encoding="utf-8")
 rep_e2 = audit.audit_guards(sem)
 assert not rep_e2.ok and any(f.rule == "E2" and f.subject_id == "unknown-js-guard" for f in rep_e2.findings)
+(sem / "bin/unreg.mjs").write_text('import { fmRefuse } from "./fm_refuse.mjs";\nfmRefuse(\n  "wrapped-js-guard",\n  "x");\n', encoding="utf-8")
+rep_e2_wrapped = audit.audit_guards(sem)
+assert not rep_e2_wrapped.ok and any(
+    f.rule == "E2" and f.subject_id == "wrapped-js-guard" for f in rep_e2_wrapped.findings
+), "a call whose guard ID starts on the next line must still be audited"
 
 # --- (3) Phased legacy sites fallback across split files & tag_legacy_sites codemod ---
 leg = make_repo()
@@ -320,7 +325,10 @@ dry = audit.tag_legacy_sites(leg, dry_run=True)
 assert dry["guards_migrated"] == 1 and "sites" in json.loads((leg / "docs/guards/registry.json").read_text())["guards"][0]
 applied = audit.tag_legacy_sites(leg, dry_run=False)
 assert applied == dry and "sites" not in json.loads((leg / "docs/guards/registry.json").read_text())["guards"][0]
-assert "# fm-guard: gguard" in (leg / "bin/gguard-split.sh").read_text() and audit.audit_guards(leg).ok
+rep_tagged = audit.audit_guards(leg)
+assert rep_tagged.ok and any(
+    e.file == "bin/gguard-split.sh" and e.source_kind == "semantic" for e in rep_tagged.emissions_by_guard["gguard"]
+), "the migrated guard must audit clean through a semantic emission in the migrated file"
 
 stale = make_repo()
 edit_reg(stale, lambda r: r["guards"][0].update({"sites": [{"file": "bin/gguard.sh", "match": "deleted refusal prose"}]}))
@@ -355,6 +363,16 @@ quoted_host = (
 )
 (emb / "bin/gquoted.sh").write_text(quoted_host, encoding="utf-8")
 (emb / "tests/gquoted.test.sh").write_text("", encoding="utf-8")
+dashed_host = (
+    "#!/usr/bin/env bash\n"
+    "out=$(cat <<'END-MARKER'\n"
+    "legacy dashed refusal\n"
+    "END-MARKER\n"
+    ")\n"
+    "printf '%s\\n' \"$out\"\n"
+)
+(emb / "bin/gdashed.sh").write_text(dashed_host, encoding="utf-8")
+(emb / "tests/gdashed.test.sh").write_text("", encoding="utf-8")
 (emb / "bin/gjs.mjs").write_text(
     "export const note = `first line\nlegacy template refusal\n`;\n", encoding="utf-8"
 )
@@ -369,7 +387,7 @@ gjs["owner"] = "bin/gjs.mjs"
 gjs["remedy"] = "bin/gjs.mjs"
 gyml["owner"] = "bin/gyml.yml"
 gyml["remedy"] = "bin/gyml.yml"
-for g, f, m in ((None, "bin/gguard.sh", "legacy node refusal"), (gjs, "bin/gjs.mjs", "legacy template refusal"), (gtop, "bin/gtop.sh", "legacy top refusal"), (base_guard("gquoted"), "bin/gquoted.sh", "legacy quoted refusal"), (gyml, "bin/gyml.yml", "legacy yaml refusal")):
+for g, f, m in ((None, "bin/gguard.sh", "legacy node refusal"), (gjs, "bin/gjs.mjs", "legacy template refusal"), (gtop, "bin/gtop.sh", "legacy top refusal"), (base_guard("gquoted"), "bin/gquoted.sh", "legacy quoted refusal"), (base_guard("gdashed"), "bin/gdashed.sh", "legacy dashed refusal"), (gyml, "bin/gyml.yml", "legacy yaml refusal")):
     if g is None:
         edit_reg(emb, lambda r, f=f, m=m: r["guards"][0].update({"sites": [{"file": f, "match": m}]}))
     else:
@@ -383,6 +401,8 @@ assert "sites" in kept["gguard"] and "sites" in kept["gjs"] and "sites" in kept[
 assert "sites" in kept["gyml"] and (emb / "bin/gyml.yml").read_text() == yaml_host, "a tag must never land inside a YAML block scalar"
 assert (emb / "bin/gguard.sh").read_text() == node_host and (emb / "bin/gjs.mjs").read_text() == embedded_mjs
 assert (emb / "bin/gquoted.sh").read_text() == quoted_host
+dashed_run = subprocess.run(["bash", str(emb / "bin/gdashed.sh")], capture_output=True, text=True)
+assert "sites" in kept["gdashed"] and dashed_run.stdout == "legacy dashed refusal\n", "a tag must never land inside a heredoc with a non-identifier delimiter"
 for host in ("bin/gguard.sh", "bin/gquoted.sh"):
     node_run = subprocess.run(["bash", str(emb / host), "ok"], capture_output=True, text=True)
     assert node_run.returncode == 0, node_run.stderr
@@ -423,6 +443,17 @@ with (x1 / "bin/hints.sh").open("a", encoding="utf-8") as fh:
 rep_x1 = audit.audit_guards(x1)
 assert not rep_x1.ok and rep_x1.resurrected_count == 1
 assert any(f.rule == "X1" and f.subject_id == "gone-guard" and f.message == "bin/hints.sh:3" for f in rep_x1.findings)
+
+x1_colon = make_repo(git_init=True)
+(x1_colon / "tests/fm-retired-gone-guard.test.sh").write_text("# stays retired\n", encoding="utf-8")
+(x1_colon / "docs/guards/retired.json").write_text(
+    json.dumps([{"id": "gone-guard", "why": "cut", "retirement_test": "tests/fm-retired-gone-guard.test.sh"}]), encoding="utf-8"
+)
+(x1_colon / "bin/check:legacy.sh").write_text("#!/usr/bin/env bash\necho gone-guard\n", encoding="utf-8")
+rep_x1_colon = audit.audit_guards(x1_colon)
+assert any(
+    f.rule == "X1" and f.subject_id == "gone-guard" and f.message == "bin/check:legacy.sh:2" for f in rep_x1_colon.findings
+), "a resurrection in a file whose name holds a colon must be reported"
 
 # --- (6) Shrink-only allowlist STALE/S5 ratchet & new-or-touched telemetry ---
 rat = make_repo(git_init=True)

@@ -594,24 +594,37 @@ sweep_pid_age_secs() {
   printf '%s\n' "$(( ((10#$days * 24 + 10#$hours) * 60 + 10#$minutes) * 60 + 10#$seconds ))"
 }
 
+SWEEP_NUL_RECORDS=()
+sweep_custody_nul_records() {  # <custody-argument>...
+  local tmp entry
+  SWEEP_NUL_RECORDS=()
+  tmp=$(mktemp "${TMPDIR:-/tmp}/fm-sweep-records.XXXXXX") || return 1
+  if ! sweep_custody "$@" -z > "$tmp" 2>/dev/null; then
+    rm -f -- "$tmp"
+    return 1
+  fi
+  while IFS= read -r -d '' entry; do
+    [ -z "$entry" ] || SWEEP_NUL_RECORDS+=("$entry")
+  done < "$tmp"
+  rm -f -- "$tmp"
+}
+
 TEARDOWN_IGNORED_LIST=()
 sweep_ignored_list() {
-  local out line
   TEARDOWN_IGNORED_LIST=()
-  out=$(sweep_custody preservable-ignored --worktree "$1" --mode "${2:-default}" 2>/dev/null) || return 1
-  while IFS= read -r line; do
-    [ -z "$line" ] || TEARDOWN_IGNORED_LIST+=("$line")
-  done <<EOF
-$out
-EOF
+  sweep_custody_nul_records preservable-ignored --worktree "$1" --mode "${2:-default}" || return 1
+  TEARDOWN_IGNORED_LIST=(${SWEEP_NUL_RECORDS[@]+"${SWEEP_NUL_RECORDS[@]}"})
 }
 
 sweep_preservable_ignored() {
   sweep_custody preservable-ignored --worktree "$1" --mode "${2:-default}" 2>/dev/null
 }
 
-sweep_regenerable_ignored() {
-  sweep_custody regenerable-ignored --worktree "$1" 2>/dev/null
+TEARDOWN_REGENERABLE_LIST=()
+sweep_regenerable_list() {
+  TEARDOWN_REGENERABLE_LIST=()
+  sweep_custody_nul_records regenerable-ignored --worktree "$1" || return 1
+  TEARDOWN_REGENERABLE_LIST=(${SWEEP_NUL_RECORDS[@]+"${SWEEP_NUL_RECORDS[@]}"})
 }
 
 sweep_preserve_ignored() {
@@ -1301,15 +1314,10 @@ content_fingerprint() {  # <copy> [all]
 # What shows whether <copy> is idle: those same entries and its regenerable
 # directories, which only preservation leaves out.
 activity_fingerprint() {  # <copy> [all]
-  local dirs dir
-  local -a more=()
   sweep_ignored_list "$1" "${2:-releasable}" || return 1
-  more=(${TEARDOWN_IGNORED_LIST[@]+"${TEARDOWN_IGNORED_LIST[@]}"})
-  dirs=$(sweep_regenerable_ignored "$1") || return 1
-  while IFS= read -r dir; do
-    [ -z "$dir" ] || more+=("$dir")
-  done <<< "$dirs"
-  entries_fingerprint "$1" ${more[@]+"${more[@]}"}
+  sweep_regenerable_list "$1" || return 1
+  entries_fingerprint "$1" ${TEARDOWN_IGNORED_LIST[@]+"${TEARDOWN_IGNORED_LIST[@]}"} \
+    ${TEARDOWN_REGENERABLE_LIST[@]+"${TEARDOWN_REGENERABLE_LIST[@]}"}
 }
 
 # The fingerprint of preserve <dir>: its files/ tree, which holds the preserved
@@ -1666,19 +1674,19 @@ measure_copy() {  # <copy>
 # run's total. Those bytes go with the copy and are never preserved. A held copy
 # keeps its reason. Call it before measure_copy, which SIZE_KIB belongs to.
 note_regenerable() {  # <copy>
-  local dirs dir total=0 unmeasured=0
+  local dir total=0 unmeasured=0
   case "$CLASS" in REAPABLE-PROVEN|PENDING-DRIVER) ;; *) return 0 ;; esac
-  dirs=$(sweep_regenerable_ignored "$1") || {
+  sweep_regenerable_list "$1" || {
     REGENERABLE_UNMEASURED=$((REGENERABLE_UNMEASURED + 1))
     REASON="$REASON; regenerable ? GiB, its directories cannot be listed"
     return 0
   }
-  [ -n "$dirs" ] || return 0
-  while IFS= read -r dir; do
+  [ "${#TEARDOWN_REGENERABLE_LIST[@]}" -gt 0 ] || return 0
+  for dir in "${TEARDOWN_REGENERABLE_LIST[@]}"; do
     SIZE_KIB=
     [ "$SIZING" != 1 ] || du_kib "$1/$dir"
     if [ -n "$SIZE_KIB" ]; then total=$((total + SIZE_KIB)); else unmeasured=1; fi
-  done <<< "$dirs"
+  done
   if [ "$unmeasured" = 1 ]; then
     REGENERABLE_UNMEASURED=$((REGENERABLE_UNMEASURED + 1))
     REASON="$REASON; regenerable ? GiB removed with it, not preserved"
@@ -1912,8 +1920,9 @@ release_still_proven() {  # <clone> <copy> <pool> <container> <HEAD> <lock-sha25
 # temporary: exit 3, and its whole answer is one JSON document refusing with
 # reason cleanup_lease_conflict or cleanup_skipped_live_or_unknown.
 execute_refusal_is_temporary() {  # <exit>
-  [ "$1" = 3 ] || return 1
-  printf '%s' "$TEARDOWN_CLOSEOUT_STDOUT" | jq -s -e 'length == 1 and (.[0] | type == "object" and .allowed == false and (.reason == "cleanup_lease_conflict" or .reason == "cleanup_skipped_live_or_unknown"))' >/dev/null 2>&1
+  printf '%s' "$TEARDOWN_CLOSEOUT_STDOUT" | jq -s -e --arg rc "$1" 'length == 1 and (.[0] | type == "object"
+    and (($rc == "3" and .allowed == false) or ($rc == "1" and .status == "refused"))
+    and (.reason == "cleanup_lease_conflict" or .reason == "cleanup_skipped_live_or_unknown"))' >/dev/null 2>&1
 }
 
 # True when <copy> is still the same copy and still holds exactly <lock-sha256>,

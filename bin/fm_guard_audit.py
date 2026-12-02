@@ -95,7 +95,9 @@ _SH_EVENT_CALL_RE = re.compile(r'(?:^|[\s"/(])(?P<cmd>fm-guard-event\.sh|fm_guar
 _JS_REFUSE_CALL_RE = re.compile(r"(?<!function\s)\b(?:fmRefuse|fm_refuse)\s*\(\s*(['\"`])([a-z0-9][a-z0-9-]*)\1")
 _JS_EVENT_CALL_RE = re.compile(r"(?<!function\s)\b(?:fm_guard_event|guardEvent)\s*\(\s*(['\"`])([a-z0-9][a-z0-9-]*)\1")
 _JS_WRITER_ARR_RE = re.compile(r"\[(?:[^\]]*?(?:fm-guard-event\.sh|GUARD_EVENT_WRITER))\s*,\s*(['\"`])([a-z0-9][a-z0-9-]*)\1")
-_HEREDOC_RE = re.compile(r"<<(-?)[ \t]*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\2")
+_HEREDOC_RE = re.compile(r"""<<(-?)[ \t]*((?:'[^']*'|"[^"]*"|\\.|[^\s'"\\;&|<>()])+)""")
+_HEREDOC_WORD_PART_RE = re.compile(r"""'([^']*)'|"([^"]*)"|\\(.)|(.)""", re.S)
+_GREP_ROW_RE = re.compile(r"([^\0\n]+)\0(\d+)\0([^\n]*)\n")
 _HASH_TAG_RE = re.compile(r"^fm-guard:\s*([a-z0-9][a-z0-9-]*(?:\s*,\s*[a-z0-9][a-z0-9-]*)*)")
 
 
@@ -487,16 +489,19 @@ def _scan_semantic_file(rel: str, lines: list[str], source: str) -> list[Emissio
         for gid, lineno in tags:
             add(gid, lineno)
         has_writer = "fm-guard-event.sh" in source
+        code_text = "\n".join(code_lines)
+
+        def line_of(offset: int) -> int:
+            return code_text.count("\n", 0, offset) + 1
+
+        for m in _JS_REFUSE_CALL_RE.finditer(code_text):
+            add(m.group(2), line_of(m.start(2)))
+        for m in _JS_EVENT_CALL_RE.finditer(code_text):
+            if m.group(0).lstrip().startswith("fm_guard_event") or has_writer:
+                add(m.group(2), line_of(m.start(2)))
+        for m in _JS_WRITER_ARR_RE.finditer(code_text):
+            add(m.group(2), line_of(m.start(2)))
         for lineno, code in enumerate(code_lines, 1):
-            if not code or not any(t in code for t in ("fmRefuse", "fm_refuse", "fm_guard_event", "guardEvent", "REFUSED", "fm-guard-event.sh", "GUARD_EVENT_WRITER")):
-                continue
-            for m in _JS_REFUSE_CALL_RE.finditer(code):
-                add(m.group(2), lineno)
-            for m in _JS_EVENT_CALL_RE.finditer(code):
-                if m.group(0).lstrip().startswith("fm_guard_event") or has_writer:
-                    add(m.group(2), lineno)
-            for m in _JS_WRITER_ARR_RE.finditer(code):
-                add(m.group(2), lineno)
             if "REFUSED" in code:
                 for rx in (_REFUSED_BRACKET_RE, _REFUSED_KV_RE):
                     for m in rx.finditer(code):
@@ -628,7 +633,8 @@ def _comment_safe_lines(lines: list[str], kind: str) -> list[bool]:
                     continue
                 m = _HEREDOC_RE.match(raw, idx)
                 if m:
-                    pending.append((m.group(3), bool(m.group(1))))
+                    delimiter = "".join(part.group(part.lastindex) for part in _HEREDOC_WORD_PART_RE.finditer(m.group(2)))
+                    pending.append((delimiter, bool(m.group(1))))
                     idx = m.end()
                     continue
             if quote is not None:
@@ -944,19 +950,16 @@ def audit_guards(
     retired_ids = [r["id"] for r in retired_entries if isinstance(r.get("id"), str) and r["id"]]
     grep_hits: dict[str, list[tuple[str, int, str]]] | None = None
     if cache.is_git_root and retired_ids:
-        g_args = ["grep", "--untracked", "-I", "-n", "-F"]
+        g_args = ["grep", "--untracked", "-I", "-n", "-z", "-F"]
         for rid_i in retired_ids:
             g_args.extend(["-e", rid_i])
         gp = _git(root_dir, *g_args, "--", ".")
         if gp.returncode in (0, 1):
             grep_hits = {rid_i: [] for rid_i in retired_ids}
-            for row in gp.stdout.splitlines():
-                pts = row.split(":", 2)
-                if len(pts) == 3 and pts[1].isdigit():
-                    ln_n = int(pts[1])
-                    for rid_i in retired_ids:
-                        if rid_i in pts[2]:
-                            grep_hits[rid_i].append((pts[0], ln_n, pts[2]))
+            for row in _GREP_ROW_RE.finditer(gp.stdout):
+                for rid_i in retired_ids:
+                    if rid_i in row.group(3):
+                        grep_hits[rid_i].append((row.group(1), int(row.group(2)), row.group(3)))
 
     retired_count = resurrected_count = 0
     for ret_entry in retired_entries:

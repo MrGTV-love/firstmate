@@ -187,9 +187,9 @@ def retire_record(args, slot, owner, branch, proof_file, use_custody):
         if not script.is_file():
             raise Refusal(f"missing {slot_custody_module(args.project)} and legacy {script}; update the primary Vernant checkout")
         cmd = [project_python(args.project), str(script), "retire", "--slot-path", str(slot.resolve()),
-               "--repo-root", str(args.project), "--owner-id", owner, "--owner-branch", branch, "--proof-file", str(proof_file)]
-        if args.state_dir is not None:
-            cmd.extend(["--state-dir", str(args.state_dir)])
+               "--repo-root", str(args.project), "--owner-id", owner, "--owner-branch", branch, "--proof-file", str(proof_file),
+               "--state-dir", str(args.state_dir or os.environ.get("CODEX_HOOK_STATE_DIR")
+                                  or f"/tmp/vernant-codex-hooks-{os.getuid()}")]
         result = subprocess.run(cmd, cwd=script.parents[2], text=True, capture_output=True, check=False)
         report = parse_json_dict(result.stdout)
     if result.stdout:

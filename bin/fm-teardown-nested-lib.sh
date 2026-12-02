@@ -2728,8 +2728,8 @@ teardown_retained_named_ok() {  # <copy> <raw>
 # (teardown_own_preserve_holds); a driver-named path it lacks is copied in first, never over a
 # byte it holds. Every run that judges the answer, a replay from the record included, runs the
 # same checks. Prints the named cause and returns 1 when any of it fails.
-teardown_retained_saved() {  # <copy> <answer>
-  local copy=$1 answer=$2 archive sha='' copy_real archive_real preserve work raw rc=0 custody_root='' custody_status='' native_custody=0
+teardown_retained_saved() {  # <copy> <answer> [producing-slot]
+  local copy=$1 answer=$2 slot=${3:-$1} archive sha='' copy_real archive_real preserve work raw rc=0 custody_root='' custody_status='' native_custody=0
   local -a named=()
   if ! command -v jq >/dev/null 2>&1; then
     echo "REFUSED: Vernant's closeout driver kept own nested copy $(fm_refuse_text "$copy"), but jq is unavailable to verify its answer; the task was not closed." >&2
@@ -2766,7 +2766,7 @@ teardown_retained_saved() {  # <copy> <answer>
     echo "REFUSED: the archive $(fm_refuse_text "$archive") that Vernant's closeout driver recorded for own nested copy $(fm_refuse_text "$copy") does not have the SHA-256 it recorded ($sha); its unique ignored files are not proved saved, and the task was not closed." >&2
     return 1
   fi
-  if custody_root=$(teardown_slot_custody_root "${PROJ:-$copy}"); then
+  if custody_root=$(teardown_slot_custody_root "$slot"); then
     if ! custody_status=$(teardown_slot_custody_exec "$custody_root" status --worktree "$copy" --repo-root "$custody_root" --archive "$archive" 2>/dev/null) \
         || ! printf '%s' "$custody_status" | jq -s -e 'length == 1 and (.[0].archive_proof | type == "object" and .verified_live_match == true and ((.unrecoverable_entries // []) | length) == 0)' >/dev/null 2>&1; then
       echo "REFUSED: Vernant's slot_custody status did not verify live archive match for $(fm_refuse_text "$archive") against own nested copy $(fm_refuse_text "$copy"); its unique ignored files are not proved saved, and the task was not closed." >&2
@@ -2812,14 +2812,14 @@ teardown_retained_saved() {  # <copy> <answer>
 # copy (adds it to TEARDOWN_RETAINED) when (a) and (b) hold, otherwise returns 1 after the
 # named refusal. Nothing in the copy is changed either way, and the driver is not asked:
 # the next run judges the same record again while it still matches the copy.
-teardown_retained_judge() {  # <copy> <answer>
+teardown_retained_judge() {  # <copy> <answer> <slot>
   local copy=$1
   if ! teardown_own_nested_other_repos; then
     echo "REFUSED: own nested copy $(fm_refuse_text "$copy") was kept by Vernant's closeout driver (record $(fm_refuse_text "$TEARDOWN_RETAINED_RECORD")), but the task's nested copies hold another Git repository or could not be scanned for one; the task was not closed, and a retry asks the driver nothing." >&2
     return 1
   fi
   teardown_retained_copy_proved "$copy" || return 1
-  teardown_retained_saved "$copy" "$2" || return 1
+  teardown_retained_saved "$copy" "$2" "$3" || return 1
   if [ -n "$TEARDOWN_PRESERVE_DIR" ] && ! teardown_retained_preserve_note "$TEARDOWN_RETAINED_RECORD" "$TEARDOWN_PRESERVE_DIR"; then
     echo "REFUSED: the record $(fm_refuse_text "$TEARDOWN_RETAINED_RECORD") of own nested copy $(fm_refuse_text "$copy") could not be updated to name its preserve $(fm_refuse_text "$TEARDOWN_PRESERVE_DIR"); the task was not closed, and a retry asks the driver nothing." >&2
     return 1
@@ -3065,7 +3065,7 @@ teardown_own_copy_dispose_in() {  # <slot> <copy> <work-dir>
   }
   # The driver already kept this unchanged copy: judge its recorded answer, never ask again.
   if teardown_retained_matches "$copy"; then
-    teardown_retained_judge "$copy" "$TEARDOWN_RETAINED_ANSWER"
+    teardown_retained_judge "$copy" "$TEARDOWN_RETAINED_ANSWER" "$slot"
     return
   fi
   # A record that exists but cannot be read, or whose folder cannot be searched, may hold
@@ -3135,7 +3135,7 @@ teardown_own_copy_dispose_in() {  # <slot> <copy> <work-dir>
         echo "REFUSED: own nested copy $(fm_refuse_text "$copy") changed while Vernant's closeout driver ran (or its state could not be read again); the task was not closed, and a retry assesses the changed copy afresh." >&2
         return 1
       fi
-      teardown_retained_judge "$copy" "$TEARDOWN_CLOSEOUT_STDOUT"
+      teardown_retained_judge "$copy" "$TEARDOWN_CLOSEOUT_STDOUT" "$slot"
       return
     fi
     teardown_closeout_refusal 'own nested' "$copy" "$rc"

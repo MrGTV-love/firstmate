@@ -172,7 +172,7 @@ fm_slot_provision() { # <runner> <project> <copy> <task-id> <branch> <report> <l
 
 fm_slot_provision_run() {
   local runner=$1 project=$2 copy=$3 id=$4 branch=$5 report=$6 local_ref=$7 selected=$8
-  local base old_branch old_head branch_head provisioner use_custody=0 real_project real_copy base_ref status_out rc=0
+  local base old_branch old_head branch_head provisioner use_custody=0 real_project real_copy base_ref status_out= rc=0
   shift 8
   FM_SLOT_PROVISIONED=0
   FM_SLOT_MANIFEST=
@@ -569,6 +569,63 @@ else:
 PY
 }
 
+FM_SLOT_LIB_DIR=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+
+# The older-checkout agreement proof: the pointer must name the authoritative record of the copy and agree with the other
+# record kept for it. The record stores are the ones fm_copy_custody.py computes. Prints ok or "<reason><TAB><detail>".
+fm_slot_legacy_records_verdict() { # <project> <real-copy> <pointer>
+  PYTHONDONTWRITEBYTECODE=1 python3 -I - "$FM_SLOT_LIB_DIR" "$@" <<'PY'
+import json
+import os
+import re
+import sys
+from pathlib import Path
+
+sys.path.insert(0, sys.argv[1])
+import fm_copy_custody
+
+project, copy, pointer = sys.argv[2:5]
+real = os.path.realpath
+try:
+    durable, legacy = (str(p) for p in fm_copy_custody.VernantGovernanceAdapter.slot_record_paths(Path(project), Path(copy)))
+except Exception:
+    print("manifest_store_unknown\tthe repository of %s cannot be read, so the record stores cannot be computed" % project)
+    sys.exit(0)
+existing = [path for path in (durable, legacy) if os.path.lexists(path)]
+if re.fullmatch(r"[0-9a-f]{16}\.json", os.path.basename(pointer)) and \
+        real(os.path.dirname(pointer)) not in (real(os.path.dirname(durable)), real(os.path.dirname(legacy))):
+    print("manifest_store_unknown\tthe recorded pointer %s is in a record store that is not one of this relaunch's (%s, %s); relaunch with the CODEX_HOOK_STATE_DIR and WORKTREE_LIFECYCLE_STORE_DIR the task was provisioned with" % (pointer, os.path.dirname(durable), os.path.dirname(legacy)))
+    sys.exit(0)
+if os.path.lexists(durable) and real(pointer) != real(durable):
+    print("manifest_shadowed\tthe recorded pointer %s is not the durable record %s, which is the authoritative one" % (pointer, durable))
+    sys.exit(0)
+if existing and real(pointer) not in [real(path) for path in existing]:
+    print("manifest_shadowed\tthe recorded pointer %s is not the provisioner's record %s" % (pointer, existing[0]))
+    sys.exit(0)
+try:
+    with open(pointer, encoding="utf-8") as handle:
+        want = json.load(handle)
+    for path in existing:
+        if real(path) == real(pointer):
+            continue
+        with open(path, encoding="utf-8") as handle:
+            other = json.load(handle)
+        for key in ("repo_root", "worktree_path", "branch", "base_ref", "base_sha", "owner_id", "owned_paths"):
+            if key not in want or key not in other:
+                continue
+            a, b = want[key], other[key]
+            if key == "owned_paths" and isinstance(a, list) and isinstance(b, list):
+                a, b = sorted(a), sorted(b)
+            if a != b:
+                print("manifest_records_disagree\tthe recorded pointer and %s differ in %s" % (path, key))
+                sys.exit(0)
+except (OSError, ValueError, TypeError, AttributeError):
+    print("manifest_unreadable\ta lifecycle record of the copy cannot be read")
+    sys.exit(0)
+print("ok")
+PY
+}
+
 # Verify slot adoption or rerecord manifest agreement through slot_custody status --json.
 FM_SLOT_CUSTODY_CHECK_PY=$(cat <<'FMCUSTODYPY'
 import json, os, sys
@@ -592,7 +649,7 @@ if pointer.startswith("slot_custody:"):
     token_hash = pointer.split(":", 1)[1]
     if not token_hash or not isinstance(slot_hash, str) or slot_hash != token_hash:
         print("manifest_shadowed\trecorded slot_custody token %s does not match active slot_id_hash16 %r" % (pointer, slot_hash)); sys.exit(0)
-elif os.path.lexists(pointer):
+else:
     if os.path.islink(pointer) or not os.path.isfile(pointer):
         print("manifest_missing\t%s" % pointer); sys.exit(0)
     try:
@@ -734,6 +791,12 @@ fm_slot_adopt_check() { # <project> <copy> <task-id> <branch> <meta> <state-dir>
       return 1
     fi
     root=${verdict#*$'\t'}
+    records_verdict=$(fm_slot_legacy_records_verdict "$project" "$real_copy" "$manifest") ||
+      { fm_slot_adopt_refuse manifest_unreadable "$manifest"; return 1; }
+    if [ "${records_verdict%%$'\t'*}" != ok ]; then
+      fm_slot_adopt_refuse "${records_verdict%%$'\t'*}" "${records_verdict#*$'\t'}"
+      return 1
+    fi
   fi
   # The repository is judged by identity: the recorded root is the canonical root the provisioner records (the
   # parent of the common directory, which need not be a checkout) or a checkout of the same repository.
@@ -1586,7 +1649,10 @@ fm_slot_rerecord_prove_records() { # <project> <copy> <pointer>
     fm_slot_rerecord_fail "${verdict%%$'\t'*}" "${verdict#*$'\t'}"
     return 1
   fi
-  return 0
+  verdict=$(fm_slot_legacy_records_verdict "$1" "$real" "$3") ||
+    { fm_slot_rerecord_fail manifest_unreadable "$3"; return 1; }
+  [ "${verdict%%$'\t'*}" = ok ] && return 0
+  fm_slot_rerecord_fail "${verdict%%$'\t'*}" "${verdict#*$'\t'}"
 }
 
 # Resolve a rerecord manifest pointer (slot_custody:<hash16> token or regular file) into a snapshot file <dest>.
