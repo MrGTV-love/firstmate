@@ -1,4 +1,3 @@
-FM_TEST_BEGIN 2026-12-02T07:07:20Z tests/fm-session-end-relaunch.test.sh family=unclassified expected_gate_skip=none
 ok - a dead session-end lane is relaunched once and then left alone
 ok - an unchanged slot refusal is reported once and not retried by successor scanners; a changed cause permits one attempt
 ok - an unchanged slot refusal is not retried after a new generation or an unrelated commit; a real change to the obstruction permits one attempt
@@ -22,9 +21,3 @@ ok - one scan runs at most one relaunch and the next scan takes the next lane
 ok - a lane whose captain hold cannot be read is not relaunched
 ok - a backlog captain hold is not relaunched
 ok - claude debug is off by default, on for a claude relaunch, and refused for another harness or a fresh spawn
-FM_TEST_END 2026-12-02T07:09:48Z tests/fm-session-end-relaunch.test.sh exit=0 duration_ms=148086 gate_skip=false
-ledger: "/Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8TGV9E3AAN1JXFC2R8XGFG0/data/command-durations.jsonl is checkout-local and not durable: FM_DURATION_HOME is unset"
-FM_TEST_SUMMARY total=1 failed=0 skipped_gate=0 duration_ms=160280
-FM_TEST_SUMMARY_FAMILY family=unclassified count=1 duration_ms=148086 failed=0
-FM_TEST_SLOWEST rank=1 script=tests/fm-session-end-relaunch.test.sh duration_ms=148086
-ledger: "/Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8TGV9E3AAN1JXFC2R8XGFG0/data/command-durations.jsonl is checkout-local and not durable: FM_DURATION_HOME is unset"
