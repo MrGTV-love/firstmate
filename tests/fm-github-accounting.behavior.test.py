@@ -95,7 +95,7 @@ printf '%s\n' "201 100 Sun Nov  1 13:00:$born 2026 /fixture/gh pr checks --body 
 '202 999 Sun Nov  1 13:00:03 2026 /fixture/gh-axi api rate_limit --field payload=fixture-secret-three' \
 '100 0 Sun Nov  1 13:00:00 2026 /bin/sh /fixture/caller.sh -c fixture-secret-four'
 ''')
-        self.cli("run", "--duration", "2.8", env={"FM_GITHUB_ACCOUNTING_FORCE_PS": "1"})
+        self.cli("run", "--duration", "2.8")
         rows = self.records("process")
         self.assertEqual([(row["pid"], row["start"]) for row in rows], [
             (201, "Sun Nov 1 13:00:01 2026"), (202, "Sun Nov 1 13:00:03 2026"),
@@ -626,8 +626,7 @@ exec {shutil.which("ps")} "$@"
 printf 'api_response:\\n  body: used=23 reset=1794000000 limit=5000 remaining=4977\\n'
 ''')
         reply = subprocess.run([sys.executable, str(OWNER), "run", "--duration", "6"], capture_output=True, text=True,
-                               timeout=60, env=dict(self.env, FM_DURATION_NO_PROGRESS_SECS="1",
-                                                    FM_GITHUB_ACCOUNTING_FORCE_PS="1"))
+                               timeout=60, env=dict(self.env, FM_DURATION_NO_PROGRESS_SECS="1"))
         self.assertEqual(reply.returncode, 0, reply.stderr)
         self.assertGreaterEqual(sum(row["failures"] for row in self.records("sampling")), 1)
         self.assertTrue((self.root / "quota-asked").exists(), "the hung ps blocked the quota stream")
@@ -647,8 +646,7 @@ exec sleep 600
 
     def test_ps_hung_for_the_cpu_sampler_too_leaves_quota_and_stop_working(self):
         self.hung_ps_fixture()
-        reply = subprocess.run([sys.executable, str(OWNER), "run", "--duration", "3"],
-                               env=dict(self.env, FM_GITHUB_ACCOUNTING_FORCE_PS="1"),
+        reply = subprocess.run([sys.executable, str(OWNER), "run", "--duration", "3"], env=self.env,
                                capture_output=True, text=True, timeout=60)
         self.assertEqual(reply.returncode, 0, reply.stderr)
         self.assertIn("observed", [row["status"] for row in self.records("quota")])
@@ -1045,27 +1043,118 @@ owner["run"](root,duration=60.0,process_source=source)
             child.kill()
             child.wait()
 
-        # Fallback controls: FM_GITHUB_ACCOUNTING_FORCE_PS=1 and kinfo_table OSError must both use ps.
+        # Fallback controls:
+        # 1. Custom ps on PATH automatically bypasses Darwin kinfo_table without FM_GITHUB_ACCOUNTING_FORCE_PS.
+        # 2. FM_GITHUB_ACCOUNTING_FORCE_PS=1 with system /bin/ps on PATH uses ps without calling kinfo_table.
+        # 3. kinfo_table OSError with system /bin/ps on PATH falls back to ps.
         self.tool("ps", "printf '%s\\n' '333 0 Sun Nov  1 13:00:00 2026 /fixture/gh pr view'\n")
         probe = self.root / "fallback-probe.py"
         probe.write_text('''import json,os,runpy,sys
 owner=runpy.run_path(sys.argv[1])
 mode=sys.argv[2]
-if mode=="oserror":
-    owner["sibling"]("fm-proc-info.py")["kinfo_table"]=lambda: (_ for _ in ()).throw(OSError("torn read"))
+info=owner["sibling"]("fm-proc-info.py")
+kinfo_calls=0
+real_kinfo=info["kinfo_table"]
+def wrapped_kinfo():
+    global kinfo_calls
+    kinfo_calls+=1
+    if mode=="oserror":
+        raise OSError("torn read")
+    return real_kinfo()
+info["kinfo_table"]=wrapped_kinfo
 rows=owner["process_table"]()
-print(json.dumps({"has_333": 333 in rows, "has_self": os.getpid() in rows}))
+print(json.dumps({"has_333": 333 in rows, "has_self": os.getpid() in rows, "kinfo_calls": kinfo_calls}))
 ''')
+        custom_path = subprocess.run([sys.executable, str(probe), str(OWNER), "custom_path"],
+                                     env=self.env, capture_output=True, text=True)
+        self.assertEqual(custom_path.returncode, 0, custom_path.stderr)
+        self.assertEqual(json.loads(custom_path.stdout), {"has_333": True, "has_self": False, "kinfo_calls": 0})
+
+        sys_env = dict(self.env, PATH="/bin:/usr/bin")
         forced = subprocess.run([sys.executable, str(probe), str(OWNER), "forced"],
-                                env=dict(self.env, FM_GITHUB_ACCOUNTING_FORCE_PS="1"),
+                                env=dict(sys_env, FM_GITHUB_ACCOUNTING_FORCE_PS="1"),
                                 capture_output=True, text=True)
         self.assertEqual(forced.returncode, 0, forced.stderr)
-        self.assertEqual(json.loads(forced.stdout), {"has_333": True, "has_self": False})
+        self.assertEqual(json.loads(forced.stdout), {"has_333": False, "has_self": True, "kinfo_calls": 0})
 
         errored = subprocess.run([sys.executable, str(probe), str(OWNER), "oserror"],
-                                 env=self.env, capture_output=True, text=True)
+                                 env=sys_env, capture_output=True, text=True)
         self.assertEqual(errored.returncode, 0, errored.stderr)
-        self.assertEqual(json.loads(errored.stdout), {"has_333": True, "has_self": False})
+        self.assertEqual(json.loads(errored.stdout), {"has_333": False, "has_self": True, "kinfo_calls": 1})
+
+    @unittest.skipUnless(sys.platform == "darwin", "Darwin in-process reader test")
+    def test_darwin_argv_cache_two_scan_warmup_fallback_and_eviction(self):
+        import runpy, struct
+        owner = runpy.run_path(str(OWNER))
+        info = owner["sibling"]("fm-proc-info.py")
+        p_pid = info["P_PID"]
+        e_ppid = info["E_PPID"]
+        p_comm = info["P_COMM"]
+        kinfo_size = info["KINFO_SIZE"]
+
+        def make_rec(pid, ppid, comm):
+            buf = bytearray(kinfo_size)
+            struct.pack_into("i", buf, p_pid, pid)
+            struct.pack_into("i", buf, e_ppid, ppid)
+            struct.pack_into("q", buf, info["P_START"], 1794000000)
+            raw = comm.encode("ascii")[:16]
+            buf[p_comm:p_comm + len(raw)] = raw
+            return bytes(buf)
+
+        saved_kinfo, saved_argv = info["kinfo_table"], info["argv"]
+        try:
+            owner["clear_darwin_argv_cache"]()
+            argv_calls = []
+            scan_state = {"recs": [make_rec(101, 1, "bash"), make_rec(102, 1, "helper")],
+                          "args": {101: ["/bin/bash", "pre-exec"], 102: LookupError("transient")}}
+            info["kinfo_table"] = lambda: scan_state["recs"]
+
+            def fake_argv(pid):
+                argv_calls.append(pid)
+                val = scan_state["args"][pid]
+                if isinstance(val, Exception):
+                    raise val
+                return val
+
+            info["argv"] = fake_argv
+
+            # Scan 1 (seen_count == 0): reads argv for both; 102 falls back and is not cached.
+            r1 = owner["darwin_process_table"]()
+            self.assertEqual(argv_calls, [101, 102])
+            self.assertEqual(r1[101][2], ["/bin/bash", "pre-exec"])
+            self.assertEqual(r1[102][2], ["(helper)"])
+
+            # Scan 2 (seen_count == 1 for 101): still reads argv (catches mid-fork exec!).
+            argv_calls.clear()
+            scan_state["args"][101] = ["/bin/bash", "/tmp/gh-axi"]
+            scan_state["args"][102] = ["/tmp/helper", "--ok"]
+            r2 = owner["darwin_process_table"]()
+            self.assertEqual(argv_calls, [101, 102])
+            self.assertEqual(r2[101][2], ["/bin/bash", "/tmp/gh-axi"])
+            self.assertEqual(r2[102][2], ["/tmp/helper", "--ok"])
+
+            # Scan 3 (seen_count >= 2 for 101, seen_count == 1 for 102): 101 reuses cache; 102 reads once more.
+            argv_calls.clear()
+            r3 = owner["darwin_process_table"]()
+            self.assertEqual(argv_calls, [102])
+            self.assertEqual(r3[101][2], ["/bin/bash", "/tmp/gh-axi"])
+
+            # Scan 4: both 101 and 102 reuse cache -> 0 argv calls.
+            argv_calls.clear()
+            owner["darwin_process_table"]()
+            self.assertEqual(argv_calls, [])
+
+            # Comm change invalidates 101; dropping 102 evicts it immediately from cache.
+            scan_state["recs"] = [make_rec(101, 1, "gh-axi")]
+            scan_state["args"][101] = ["/opt/homebrew/bin/gh-axi", "status"]
+            argv_calls.clear()
+            r5 = owner["darwin_process_table"]()
+            self.assertEqual(argv_calls, [101])
+            self.assertEqual(r5[101][2], ["/opt/homebrew/bin/gh-axi", "status"])
+            self.assertEqual(len(owner["_DARWIN_ARGV_CACHE"]), 1)
+        finally:
+            info["kinfo_table"], info["argv"] = saved_kinfo, saved_argv
+            owner["clear_darwin_argv_cache"]()
 
     def test_host_scope_state_root_and_override_precedence(self):
         import runpy

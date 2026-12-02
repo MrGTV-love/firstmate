@@ -50,9 +50,9 @@ Limit: a SIGKILL of the owner while a gh-axi quota child hangs can leave that ch
 The owner inherits PATH: a gh-axi it cannot launch records unavailable with
 reason=command_unavailable on each tick, which fails neither start nor the owner.
 
-Process source: on Darwin (unless FM_GITHUB_ACCOUNTING_FORCE_PS=1), an in-process
-read via bin/fm-proc-info.py (falling back to ps on read or helper failure);
-otherwise one LC_ALL=C ps table every second in the root home's
+Process source: on Darwin (when system ps is first on PATH and
+FM_GITHUB_ACCOUNTING_FORCE_PS is unset), an in-process read via bin/fm-proc-info.py
+(falling back to ps on read or helper failure); otherwise one LC_ALL=C ps table every second in the root home's
 watcher context, not a confined worker. Each scan runs off the owner's loop and scans
 never overlap, so a slow or hung ps delays neither the quota stream nor stop. A ps
 with no output or CPU progress for the same interval is killed and counts as a
@@ -120,6 +120,7 @@ import os
 from pathlib import Path
 import re
 import runpy
+import shutil
 import signal
 import sqlite3
 import stat
@@ -446,32 +447,69 @@ def ps_process_table():
     return rows
 
 
+_DARWIN_ARGV_LOCK = threading.Lock()
+_DARWIN_ARGV_CACHE = {}
+
+
+def clear_darwin_argv_cache():
+    with _DARWIN_ARGV_LOCK:
+        _DARWIN_ARGV_CACHE.clear()
+
+
+def system_ps_on_path():
+    try:
+        checker = progress_api().get("_is_system_ps_cached")
+        if callable(checker):
+            return bool(checker(os.environ.get("PATH", "")))
+    except (OSError, RuntimeError):
+        pass
+    ps_bin = shutil.which("ps")
+    return bool(ps_bin and os.path.exists("/bin/ps") and os.path.realpath(ps_bin) == os.path.realpath("/bin/ps"))
+
+
 def darwin_process_table():
     info = sibling("fm-proc-info.py")
     records = info["kinfo_table"]()
     if not records:
         raise RuntimeError("process table unavailable")
     rows = {}
+    next_cache = {}
     p_pid = info["P_PID"]
     e_ppid = info["E_PPID"]
     p_comm = info["P_COMM"]
     lstart = info["lstart"]
     read_argv = info["argv"]
     shown = info["shown"]
-    for record_bytes in records:
-        pid = struct.unpack_from("i", record_bytes, p_pid)[0]
-        ppid = struct.unpack_from("i", record_bytes, e_ppid)[0]
-        start = " ".join(lstart(record_bytes).split())
-        try:
-            args = read_argv(pid)
-        except (OSError, LookupError, struct.error, IndexError):
-            args = ["(" + shown(record_bytes[p_comm:p_comm + 17].split(b"\0", 1)[0]) + ")"]
-        rows[pid] = (ppid, start, args)
+    with _DARWIN_ARGV_LOCK:
+        prev_cache = _DARWIN_ARGV_CACHE
+        for record_bytes in records:
+            pid = struct.unpack_from("i", record_bytes, p_pid)[0]
+            ppid = struct.unpack_from("i", record_bytes, e_ppid)[0]
+            start = " ".join(lstart(record_bytes).split())
+            comm_bytes = record_bytes[p_comm:p_comm + 17].split(b"\0", 1)[0]
+            key = (pid, start, comm_bytes)
+            cached = prev_cache.get(key)
+            if cached is not None and cached[0] >= 2:
+                _seen_count, args = cached
+                next_cache[key] = (2, args)
+            else:
+                try:
+                    args = read_argv(pid)
+                except (OSError, LookupError, struct.error, IndexError):
+                    args = ["(" + shown(comm_bytes) + ")"]
+                else:
+                    seen_count = 1 if cached is None else cached[0] + 1
+                    next_cache[key] = (seen_count, args)
+            rows[pid] = (ppid, start, args)
+        _DARWIN_ARGV_CACHE.clear()
+        _DARWIN_ARGV_CACHE.update(next_cache)
     return rows
 
 
 def process_table():
-    if sys.platform == "darwin" and os.environ.get("FM_GITHUB_ACCOUNTING_FORCE_PS") in (None, "", "0"):
+    if (sys.platform == "darwin"
+            and os.environ.get("FM_GITHUB_ACCOUNTING_FORCE_PS") in (None, "", "0")
+            and system_ps_on_path()):
         try:
             return darwin_process_table()
         except (OSError, RuntimeError, LookupError, KeyError, struct.error, AttributeError):
