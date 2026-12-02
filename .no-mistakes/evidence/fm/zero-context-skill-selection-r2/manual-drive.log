@@ -1,0 +1,32 @@
+PASS | 1a explicit /tdd delivers the exact SKILL.md body inline
+       status=explicit_slash provider=none active=["tdd"] deliveries=["tdd:inline"]
+PASS | 1b dual outage on a >8-word continuation keeps tdd active and emits no <deactivated-skills>
+       status=degraded_outage provider=local_degraded active=["tdd"] deliveries=["tdd:continue"] deactivated=[] provider_hits=["ts","ts","ts","or","or","or"] notice=<skill-picker-notice status="degraded">
+PASS | 2 stored turn record has no rendered_context/deliveries/degraded_banner/refused; replay after state advanced is byte-equal context with 0 provider calls; state file is 0600
+       record_result_keys=["request_sha256","targets","fields"] record_bytes=504 replay_equal=true provider_hits=0 mode=600
+PASS | 3 --help advertises only claude|omp
+       --harness <claude|omp> [--fm-home <dir>] [--fm-root <dir>] [--home <dir>]
+PASS | 4 explicit /project-management (user-invocable: false) is refused with not_user_invocable and no body
+       status=refused_source refused=[{"name":"project-management","reason":"not_user_invocable"}] exit=0
+PASS | 5 /big-skill: claude gets a read_required pointer within 9,500 chars and it is not recorded as injected; omp gets the full body inline
+       claude_len=350 claude_mode=read_required claude_injected={} omp_len=72162 omp_mode=inline
+       claude context:
+         <active-skill name="big-skill" delivery="read_required" path="<tmp>/fm-skill-manual-4Rgh9K/user/big-skill/SKILL.md">This skill exceeds Claude Code's 10,000-character hook output limit. Read the full file at <tmp>/fm-skill-manual-4Rgh9K/user/big-skill/SKILL.md with the Read tool before acting.</active-skill>
+PASS | 6 reused turn_id with a changed prompt exits 2
+       exit=2 stderr= stdout={"status":"conflict","reason":"turn_id_reused_with_modified_base_request","turn_id":"t1","idempotent_replay":false,"active_skills":[],"deliveries":[],"refused":
+PASS | 7 compact clears injected_skills, keeps active_skills, and the next turn re-inlines tdd
+       before_injected=["tdd"] after_injected=[] active=["tdd"] compact={"reset":true,"cleared_injected_count":1,"compaction_epoch":1,"active_skills":["tdd"]} next=status=picked provider=typesafe active=["tdd"] deliveries=["tdd:inline"]
+PASS | 8 healthy pivot (pivot_score >= 0.65) away from a still-high-scoring tdd emits <deactivated-skills> naming tdd
+       status=picked provider=typesafe active=["big-skill"] deliveries=["big-skill:inline"] deactivated=["tdd"] pivot_score=0.9
+PASS | 9 borderline mandatory skill yields <mandatory-skill-candidate> and is not activated
+       status=picked provider=typesafe active=[] deliveries=[] near_miss=[{"name":"project-management","score":0.32,"realpath":"<tmp>/fm-skill-manual-4Rgh9K/repo/.agents/skills/project-management/SKILL.md"}]
+PASS | 10 a 1,003-skill catalog sends one provider request with 18 candidates, the same as a 103-skill catalog (payload does not grow with the catalog)
+       indexed_skills=1003 questions=18 request_bytes=8722 | indexed_skills=103 questions=18 request_bytes=8722
+PASS | 12 a never-send literal in the prompt makes 0 provider requests (no OpenRouter fallback) and returns degraded_privacy
+       status=degraded_privacy provider=local_degraded active=["project-management"] deliveries=["project-management:inline"] reason=brief text matches <tmp>/fm-skill-manual-4Rgh9K/home/config/dispatch-never-send line 1 provider_hits=0
+PASS | 12b the same turn without the literal does reach the provider (the withholding is caused by the literal)
+       status=picked provider=typesafe active=["project-management"] deliveries=["project-management:inline"] provider_hits=["ts"]
+PASS | 11 unrelated prompt selects 0 skills and injects nothing
+       status=picked provider=none active=[] deliveries=[] context_len=0
+
+14/14 manual checks passed; fixture removed

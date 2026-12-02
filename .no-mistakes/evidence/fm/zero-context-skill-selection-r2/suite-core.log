@@ -1,0 +1,11 @@
+ok - C2/C4 indexer discovers all 9 authorized skills (incl. legit symlink) and refuses both out-of-root SKILL.md links
+ok - C2 index cache hits on unchanged roots
+ok - C4 full resilience suite passes (privacy incl. R2-F1a/b, marked regions, private scratch, 503 & R2-F1c timeout, dual outage, compaction, replay revalidation, cache tamper/narrow-root, conflicts, dead-contender lock recovery, required turn id, R2-F4 near-miss)
+ok - C1 wire-leak detector passes the real picker turn degraded-outage request
+ok - C1 wire-leak detector passes the real picker turn degraded-privacy request
+ok - C1 wire-leak detector passes the real picker turn four-optional request
+ok - C1 wire-leak detector passes the real picker turn near-miss request
+ok - C1 wire-leak detector passes the real picker turn picked-continue request
+ok - C1 wire-leak detector passes the real picker turn picked-inline request
+ok - C1 wire-leak detector rejects a real captured request once the catalog is listed in it
+# all fm-skill-turn core tests passed

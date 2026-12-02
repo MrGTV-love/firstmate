@@ -1,0 +1,39 @@
+ok - C1 wire-leak detector passes clean delivery and rejects all 9 mutants (incl. R2-F2, tool_result content, and multiline listings)
+ok - bin/fm-claude-skill-hook.sh delivers exact tdd/SKILL.md body via UserPromptSubmit on /tdd
+ok - C1 wire-leak detector passes the real Claude hook /tdd request
+ok - bin/fm-claude-skill-hook.sh replays a retried event after its commit and separates another prompt and a later turn
+ok - bin/fm-claude-skill-hook.sh uses Claude's prompt id as the turn id across a transcript flush
+ok - bin/fm-claude-skill-hook.sh uses the host turn id, falls back to the prompt hash, and reports a turn id conflict
+ok - bin/fm-claude-skill-hook.sh selects from the launch-brief record a doorbell names
+ok - C1 wire-leak detector passes the real Claude hook launch-brief doorbell request
+ok - bin/fm-claude-skill-hook.sh ignores a doorbell record outside its own operational inbox
+ok - bin/fm-claude-skill-hook.sh handles SessionStart compact and increments compaction_epoch
+ok - extensions/omp-zero-ctx-skill-picker.ts handles before_agent_start, /skill: passthrough, retry-stable turn ids, conflict notice, and session_compact
+ok - C1 wire-leak detector passes the real omp extension /tdd request
+ok - bin/fm-claude-skill-hook.sh keeps delivery history per Claude conversation and falls back to the task id
+ok - bin/fm-claude-skill-hook.sh selects on the steering record a task-inbox doorbell names and leaves the record
+ok - bin/fm-claude-skill-hook.sh reads a promoted worker's launch brief with its current kind
+ok - bin/fm-claude-skill-hook.sh keeps one retry identity per launch brief: another brief conflicts and a retry replays
+ok - bin/fm-claude-skill-hook.sh sends nothing for a launch brief it cannot extract and still gives the local degraded notice
+ok - bin/fm-claude-skill-hook.sh carries a 2 MB prompt and points at an oversized skill inside Claude's hook output limit
+ok - extensions/omp-zero-ctx-skill-picker.ts scopes sessions to the conversation, reads steering records in place, reads the active branch, redelivers after a pending compaction, and awaits a large result without blocking
+ok - interactive launch without the toggle runs claude and omp with the caller's arguments unchanged
+ok - opted-in interactive claude launch passes a file-backed --settings as a private file that is removed afterward
+ok - opted-in interactive claude launch disables slash commands and merges the submit and compact hooks into --settings
+ok - opted-in interactive claude launch passes arguments after the child's -- untouched
+ok - the interactive session's registered hooks deliver /tdd and reset on compact
+ok - C1 wire-leak detector passes the real interactive claude hook /tdd request
+ok - opted-in interactive omp launch adds a private manual-skills overlay and the picker extension
+ok - C1 wire-leak detector rejects the real unstripped claude-control request
+ok - C1 wire-leak detector passes every real opted-in claude-plain request (system, tools, messages)
+ok - C1 wire-leak detector passes every real opted-in claude-tdd request (system, tools, messages)
+ok - the real opted-in claude-tdd request delivers the skill text
+ok - C1 wire-leak detector rejects the real unstripped omp-control request
+ok - C1 wire-leak detector passes every real opted-in omp-plain request (system, tools, messages)
+ok - C1 wire-leak detector passes every real opted-in omp-tdd request (system, tools, messages)
+ok - the real opted-in omp-tdd request delivers the skill text
+ok - C5 disposable bin/fm-spawn.sh opts in canonical omp workers only: Claude, raw, and --omp-no-helpers launches stay unchanged
+ok - a Claude relaunch writes no picker hooks and strips stale ones from mixed kept UserPromptSubmit and compact SessionStart entries, keeping worker hooks
+ok - C5 5-file deterministic version-pin scan reports zero hardcoded pins
+ok - C5 version-pin scan rejects hardcoded version-pin mutant non-zero
+# all fm-skill-turn-adapters tests passed
