@@ -18,14 +18,17 @@ _fm_brief_contract_quote() {
 }
 
 FM_BRIEF_COMPACT_FORMAT_LINE='Brief format: compact-v1'
+FM_BRIEF_SCOUT_LINE='This is a SCOUT task: the deliverable is a written report, not a PR.'
 
 # Print one part of a compact brief, reading headings and Setup lines the way
 # bin/fm-brief-heading-lib.sh does: CRLF as LF, and never inside a ``` or ~~~
 # fenced block. Parts: task (unfenced `# Task` up to unfenced `# Setup`, minus
 # the unenabled Herdr gate section), setup (Setup lines up to its first
 # unfenced heading, minus the format marker), setup-unfenced (the same lines
-# without fenced blocks, for metadata), tail (everything after them).
-_fm_brief_contract_part() {  # <brief-path> <task|setup|setup-unfenced|tail>
+# without fenced blocks, for metadata), tail (everything after them),
+# tail-unfenced (the tail without fenced blocks, for a promoted scout's
+# appended ship contract).
+_fm_brief_contract_part() {  # <brief-path> <task|setup|setup-unfenced|tail|tail-unfenced>
   awk -v part="$2" -v marker_line="$FM_BRIEF_COMPACT_FORMAT_LINE" '
     BEGIN { sec = "pre" }
     {
@@ -64,7 +67,7 @@ _fm_brief_contract_part() {  # <brief-path> <task|setup|setup-unfenced|tail>
       if (sec == "setup") {
         if (plain && line == marker_line && part != "setup-unfenced") next
         if (part == "setup" || (part == "setup-unfenced" && plain)) print line
-      } else if (sec == part) {
+      } else if (sec == part || (part == "tail-unfenced" && sec == "tail" && plain)) {
         print line
       }
     }
@@ -76,19 +79,103 @@ fm_brief_is_compact_scaffold() {  # <brief-path>
   _fm_brief_contract_part "$1" setup-unfenced 2>/dev/null | grep -qxF "$FM_BRIEF_COMPACT_FORMAT_LINE"
 }
 
-fm_brief_render_worker_contract() {  # <brief-path> [id] [state] [data] [config] [fm-root]
+# The lines that carry a brief's delivery metadata, the one scope the render and
+# bin/fm-spawn.sh admission both read: a compact brief's unfenced Setup lines; for
+# a compact scout promoted in place (bin/fm-promote.sh keeps the scout Setup and
+# appends the ship contract) the unfenced lines after Setup; a legacy brief whole.
+fm_brief_delivery_meta() {  # <brief-path>
+  local meta
+  if ! fm_brief_is_compact_scaffold "$1"; then
+    awk '{ sub(/\r$/, ""); print }' "$1"
+    return
+  fi
+  meta=$(_fm_brief_contract_part "$1" setup-unfenced)
+  if printf '%s\n' "$meta" | grep -qxF -- "$FM_BRIEF_SCOUT_LINE"; then
+    _fm_brief_contract_part "$1" tail-unfenced
+  else
+    printf '%s\n' "$meta"
+  fi
+}
+
+fm_brief_contract_token() {  # <metadata-lines> <mode|forge|upstream-consent|reconciled-source>
+  if [ "$2" = mode ]; then
+    printf '%s\n' "$1" | sed -n 's/^Delivery contract: mode=\([^ ]*\).*$/\1/p'
+  else
+    printf '%s\n' "$1" | sed -n "s/^Delivery contract: mode=[^ ]*.*[[:space:]]$2=\\([^ ]*\\).*\$/\\1/p"
+  fi | head -n 1
+}
+
+fm_brief_meta_value() {  # <metadata-lines> <label>
+  printf '%s\n' "$1" | sed -n "s/^$2: //p" | head -n 1
+}
+
+# Base branches a brief records, read where the render reads them.
+fm_brief_recorded_base_branches() {  # <brief-path>
+  local values
+  if ! fm_brief_is_compact_scaffold "$1"; then
+    fm_brief_base_branches "$1"
+    return
+  fi
+  values=$(_fm_brief_contract_part "$1" setup-unfenced | sed -n 's/^Base branch: //p')
+  [ -n "$values" ] || return 1
+  printf '%s\n' "$values"
+}
+
+# Print a compact brief's kind after checking the Setup fields the render
+# consumes: exactly one kind line (the scout line or a Delivery contract line),
+# agreeing with the expected kind when one is given, one Herdr lifecycle value,
+# and for a ship one valid Ship branch. bin/fm-dod-lib.sh refuses an unknown
+# mode, forge, or base branch when the ship contract renders.
+fm_brief_compact_kind() {  # <brief-path> [expected-kind]
+  local brief=$1 want=${2:-} meta contracts scouts kind herdr branch
+  meta=$(_fm_brief_contract_part "$brief" setup-unfenced) || return 1
+  contracts=$(printf '%s\n' "$meta" | grep -c '^Delivery contract: ' || true)
+  scouts=$(printf '%s\n' "$meta" | grep -cxF -- "$FM_BRIEF_SCOUT_LINE" || true)
+  case "$contracts:$scouts" in
+    1:0) kind=ship ;;
+    0:1) kind=scout ;;
+    *)
+      echo "error: $brief is a compact brief whose # Setup must carry exactly one kind line - 'Delivery contract: mode=<mode>' for a ship or '$FM_BRIEF_SCOUT_LINE' for a scout (found $contracts and $scouts); re-scaffold it with bin/fm-brief.sh" >&2
+      return 1 ;;
+  esac
+  if [ -n "$want" ] && [ "$want" != "$kind" ]; then
+    echo "error: $brief is a compact $kind brief but this launch is a $want task; re-scaffold it with bin/fm-brief.sh as a $want brief" >&2
+    return 1
+  fi
+  herdr=$(printf '%s\n' "$meta" | sed -n 's/^Herdr lifecycle: //p')
+  case "$herdr" in
+    enabled|disabled) ;;
+    *)
+      echo "error: $brief is a compact brief whose # Setup must carry exactly one 'Herdr lifecycle: enabled' or 'Herdr lifecycle: disabled' line; re-scaffold it with bin/fm-brief.sh" >&2
+      return 1 ;;
+  esac
+  if [ "$kind" = ship ]; then
+    branch=$(printf '%s\n' "$meta" | sed -n 's/^Ship branch: //p')
+    case "$branch" in
+      ''|-*|*$'\n'*) branch= ;;
+    esac
+    if [ -z "$branch" ] || ! git check-ref-format --branch "$branch" >/dev/null 2>&1; then
+      echo "error: $brief is a compact ship brief whose # Setup must carry exactly one 'Ship branch: <valid git branch>' line; re-scaffold it with bin/fm-brief.sh" >&2
+      return 1
+    fi
+  fi
+  printf '%s\n' "$kind"
+}
+
+fm_brief_render_worker_contract() {  # <brief-path> [id] [state] [data] [config] [fm-root] [expected-kind]
   local brief=$1 id=${2:-} state=${3:-} data=${4:-} config=${5:-} fm_root=${6:-}
   local script_dir paused_verb status_file status_append inbox_dir
   local inbox_section wait_section wait_block ask_user_block
   local shared_infra_rule shared_proc_budget_rule private_service_rule docker_marker_rule
   local dispatch_line task_section setup_section setup_meta base_branch herdr_mode herdr_section herdr_helper
-  local kind contract_line mode forge upstream_consent reconciled_sha branch branch_q
+  local kind mode forge upstream_consent reconciled_sha branch branch_q
   local setup2 forge_rule_line rule1 dod lavish_line tail_section
 
   if ! fm_brief_is_compact_scaffold "$brief"; then
     awk '{ sub(/\r$/, ""); print }' "$brief"
     return
   fi
+  kind=$(fm_brief_compact_kind "$brief" "${7:-}") || return 1
 
   if [ -z "$id" ]; then
     id=$(cd "$(dirname "$brief")" && pwd -P) || return 1
@@ -225,8 +312,8 @@ EOF
   task_section=$(_fm_brief_contract_part "$brief" task)
   setup_section=$(_fm_brief_contract_part "$brief" setup)
   setup_meta=$(_fm_brief_contract_part "$brief" setup-unfenced)
-  base_branch=$(printf '%s\n' "$setup_meta" | sed -n 's/^Base branch: //p' | head -n 1)
-  herdr_mode=$(printf '%s\n' "$setup_meta" | sed -n 's/^Herdr lifecycle: //p' | head -n 1)
+  base_branch=$(fm_brief_meta_value "$setup_meta" 'Base branch')
+  herdr_mode=$(fm_brief_meta_value "$setup_meta" 'Herdr lifecycle')
 
   if [ "$herdr_mode" = enabled ]; then
     herdr_helper=$(_fm_brief_contract_quote "$fm_root/bin/fm-herdr-lab.sh")
@@ -265,13 +352,6 @@ EOF
   fi
 
   tail_section=$(_fm_brief_contract_part "$brief" tail)
-
-  contract_line=$(printf '%s\n' "$setup_meta" | sed -n '/^Delivery contract: mode=/p' | head -n 1)
-  if [ -z "$contract_line" ]; then
-    kind=scout
-  else
-    kind=ship
-  fi
 
   if [ "$kind" = scout ]; then
     if "$script_dir/fm-bootstrap.sh" lavish-compatible >/dev/null 2>&1; then
@@ -337,13 +417,12 @@ EOF
     return 0
   fi
 
-  mode=$(printf '%s\n' "$contract_line" | sed -n 's/^Delivery contract: mode=\([^ ]*\).*$/\1/p')
-  forge=$(printf '%s\n' "$contract_line" | sed -n 's/^Delivery contract: mode=[^ ]*.*[[:space:]]forge=\([^ ]*\).*$/\1/p')
+  mode=$(fm_brief_contract_token "$setup_meta" mode)
+  forge=$(fm_brief_contract_token "$setup_meta" forge)
   [ -n "$forge" ] || forge=none
-  upstream_consent=$(printf '%s\n' "$contract_line" | sed -n 's/^Delivery contract: mode=[^ ]*.*[[:space:]]upstream-consent=\([^ ]*\).*$/\1/p')
-  reconciled_sha=$(printf '%s\n' "$contract_line" | sed -n 's/^Delivery contract: mode=[^ ]*.*[[:space:]]reconciled-source=\([^ ]*\).*$/\1/p')
-  branch=$(printf '%s\n' "$setup_meta" | sed -n 's/^Ship branch: //p' | head -n 1)
-  [ -n "$branch" ] || branch="fm/$id"
+  upstream_consent=$(fm_brief_contract_token "$setup_meta" upstream-consent)
+  reconciled_sha=$(fm_brief_contract_token "$setup_meta" reconciled-source)
+  branch=$(fm_brief_meta_value "$setup_meta" 'Ship branch')
   printf -v branch_q '%q' "$branch"
 
   ask_user_block=

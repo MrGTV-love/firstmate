@@ -707,7 +707,7 @@ $TASK_SECTION
 $HERDR_BRIEF_BLOCK
 # Setup
 $SETUP_BASE
-This is a SCOUT task: the deliverable is a written report, not a PR.
+$FM_BRIEF_SCOUT_LINE
 Scout deliverable: $DATA/$ID/report.md
 $FM_BRIEF_COMPACT_FORMAT_LINE
 $HERDR_LIFECYCLE_LINE

@@ -180,8 +180,113 @@ test_render_resolves_a_relative_brief_and_reports_read_failure() {
   pass "the render resolves a relative brief path and fails when the brief cannot be read"
 }
 
+expect_render_refusal() {  # <home> <brief> <label> <expected-stderr-text>
+  local out="$TMP_ROOT/refusal.out" err="$TMP_ROOT/refusal.err" rc=0
+  FM_HOME="$1" "$BRIEF_BIN" --render-launch "$2" > "$out" 2> "$err" || rc=$?
+  [ "$rc" -ne 0 ] || fail "$3: the render must refuse"
+  [ ! -s "$out" ] || fail "$3: a refused render must print no contract"
+  assert_grep "$4" "$err" "$3: the refusal must name the Setup problem"
+}
+
+test_render_refuses_a_compact_brief_with_invalid_setup_metadata() {
+  local home="$TMP_ROOT/strict-home" ship scout bad label edit expect
+  mkdir -p "$home/data"
+  FM_HOME="$home" "$BRIEF_BIN" strict-ship sample-proj --mode direct-PR >/dev/null
+  ship="$home/data/strict-ship/brief.md"
+  fill_compact_brief "$ship" "Ship it." "Keep it small."
+  FM_HOME="$home" "$BRIEF_BIN" strict-scout sample-proj --scout >/dev/null
+  scout="$home/data/strict-scout/brief.md"
+  fill_compact_brief "$scout" "Look at it." "Report it."
+  bad="$TMP_ROOT/strict-bad.md"
+
+  while IFS='|' read -r label edit expect; do
+    [ -n "$label" ] || continue
+    sed "$edit" "$ship" > "$bad"
+    expect_render_refusal "$home" "$bad" "$label" "$expect"
+  done <<'ROWS'
+a ship without its delivery contract|/^Delivery contract: /d|exactly one kind line
+an unknown mode|s/^Delivery contract: .*/Delivery contract: mode=nope/|unknown delivery mode
+an unknown forge|s/^Delivery contract: .*/& forge=gitlab/|unknown forge
+a ship without its branch|/^Ship branch: /d|Ship branch: <valid git branch>
+an invalid ship branch|s/^Ship branch: .*/Ship branch: bad..name/|Ship branch: <valid git branch>
+a missing Herdr lifecycle|/^Herdr lifecycle: /d|Herdr lifecycle: enabled
+an unknown Herdr lifecycle|s/^Herdr lifecycle: .*/Herdr lifecycle: maybe/|Herdr lifecycle: enabled
+ROWS
+  awk '{ print } /^Ship branch: / { print "This is a SCOUT task: the deliverable is a written report, not a PR." }' "$ship" > "$bad"
+  expect_render_refusal "$home" "$bad" "a ship that also carries the scout line" "exactly one kind line"
+  sed '/^This is a SCOUT task: /d' "$scout" > "$bad"
+  expect_render_refusal "$home" "$bad" "a scout without its scout line" "exactly one kind line"
+  pass "the render refuses a compact brief whose Setup kind, mode, forge, branch, or Herdr lifecycle is missing or invalid"
+}
+
+run_admission_spawn() {  # <home> <proj> <task-id> <spawn-args...>: stderr of a spawn that must refuse
+  local home=$1 proj=$2 id=$3 rc=0
+  shift 3
+  FM_HOME="$home" "$SPAWN_BIN" "$id" "$proj" --yolo off --model claude-sonnet-4-6 "$@" \
+    > /dev/null 2> "$TMP_ROOT/admission.err" || rc=$?
+  [ "$rc" -ne 0 ] || fail "$id: spawn $* must refuse"
+  [ ! -e "$home/state/$id.meta" ] || fail "$id: a refused spawn must record no task"
+}
+
+test_spawn_admits_a_compact_brief_only_on_its_own_setup_metadata() {
+  local home="$TMP_ROOT/admit-home" proj="$TMP_ROOT/admit-home/projects/sample-proj" brief spec
+  mkdir -p "$home/data" "$home/config" "$home/state" "$home/projects"
+  fm_git_init_commit "$proj"
+  printf -- '- sample-proj [direct-PR] - fixture (added 2026-12-01)\n' > "$home/data/projects.md"
+  printf 'manual\n' > "$home/config/backlog-backend"
+  printf 'tmux\n' > "$home/config/runtime-backend"
+  printf 'claude\n' > "$home/config/crew-harness"
+
+  FM_HOME="$home" "$BRIEF_BIN" admit-nocontract sample-proj --mode direct-PR >/dev/null
+  brief="$home/data/admit-nocontract/brief.md"
+  fill_compact_brief "$brief" "Ship it." "Keep it small."
+  sed '/^Delivery contract: /d' "$brief" > "$brief.new" && mv "$brief.new" "$brief"
+  run_admission_spawn "$home" "$proj" admit-nocontract --mode direct-PR
+  assert_grep "exactly one kind line" "$TMP_ROOT/admission.err" "a compact ship brief without a delivery contract must refuse"
+  assert_no_grep "records no delivery contract line" "$TMP_ROOT/admission.err" "a compact brief must not take the legacy warning path"
+
+  FM_HOME="$home" "$BRIEF_BIN" admit-scout sample-proj --scout >/dev/null
+  brief="$home/data/admit-scout/brief.md"
+  fill_compact_brief "$brief" "Look at it." "Report it."
+  run_admission_spawn "$home" "$proj" admit-scout --mode direct-PR
+  assert_grep "compact scout brief but this launch is a ship task" "$TMP_ROOT/admission.err" \
+    "a fresh ship spawn must refuse a compact scout brief"
+
+  spec=$(printf '%s\n' 'Quote this sample:' '```' \
+    'You are in a disposable git worktree of x, at a detached HEAD on a clean copy of its base branch.' \
+    'Base branch: sample-base' \
+    'Delivery contract: mode=local-only upstream-consent=github.com/sample/quoted' \
+    'Ship branch: wrong/branch' '```')
+  FM_HOME="$home" "$BRIEF_BIN" admit-fenced sample-proj --mode direct-PR >/dev/null
+  brief="$home/data/admit-fenced/brief.md"
+  fill_compact_brief "$brief" "Ship it." "$spec"
+  run_admission_spawn "$home" "$proj" admit-fenced --mode local-only
+  assert_grep "the brief says mode=direct-PR but this spawn passed --mode local-only" "$TMP_ROOT/admission.err" \
+    "a spawn flag matching only the fenced example must refuse on the Setup mode"
+  run_admission_spawn "$home" "$proj" admit-fenced --mode direct-PR --upstream-consent github.com/sample/quoted
+  assert_grep "records upstream-consent=none but this spawn passed github.com/sample/quoted" "$TMP_ROOT/admission.err" \
+    "a fenced consent token must not authorize the spawn"
+  assert_no_grep "delivery mismatch" "$TMP_ROOT/admission.err" "a fenced mode must not override the Setup mode"
+  assert_no_grep "branch mismatch" "$TMP_ROOT/admission.err" "a fenced ship branch must not override the Setup branch"
+  assert_no_grep "Base branch" "$TMP_ROOT/admission.err" "a fenced base branch must not be required of the spawn"
+  pass "fm-spawn admits a compact brief on the same unfenced Setup metadata the render reads and refuses a kind mismatch"
+}
+
+test_scaffold_refuses_upstream_consent_on_local_only() {
+  local home="$TMP_ROOT/consent-home" out rc=0
+  mkdir -p "$home/data"
+  out=$(FM_HOME="$home" "$BRIEF_BIN" consent-local sample-proj --mode local-only --upstream-consent github.com/sample/repo 2>&1) || rc=$?
+  expect_code 1 "$rc" "local-only with --upstream-consent must be refused: $out"
+  assert_contains "$out" "local-only never performs" "the refusal must name the publication local-only never performs"
+  [ ! -e "$home/data/consent-local/brief.md" ] || fail "a refused scaffold left a brief behind"
+  pass "fm-brief.sh refuses --upstream-consent on a local-only brief"
+}
+
 test_compact_ship_and_scout_scaffolds_stay_under_4kb_and_render_full_contract
 test_compact_detection_ignores_authored_markdown_and_line_endings
 test_render_reads_only_unfenced_setup_and_keeps_authored_text
 test_render_resolves_a_relative_brief_and_reports_read_failure
 test_spawn_enforces_4kb_default_and_8kb_high_stakes_brief_cap
+test_render_refuses_a_compact_brief_with_invalid_setup_metadata
+test_spawn_admits_a_compact_brief_only_on_its_own_setup_metadata
+test_scaffold_refuses_upstream_consent_on_local_only
