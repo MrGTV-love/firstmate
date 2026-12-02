@@ -379,7 +379,7 @@ PY
 
 # strict_verdict <state-file>: valid or refused, from the strict proof itself.
 strict_verdict() {
-  if python3 -I "$ROOT/bin/fm_copy_custody.py" validate-pool-state --state-file "$1" >/dev/null 2>&1; then echo valid; else echo refused; fi
+  if python3 -I "$ROOT/bin/fm_copy_custody.py" validate-pool-state --require-created-at --state-file "$1" >/dev/null 2>&1; then echo valid; else echo refused; fi
 }
 
 # cli_verdict <state-file> <base-file>: kept or corrupt, from the real treehouse CLI, which reads the state in the case's
