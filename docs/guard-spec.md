@@ -153,9 +153,10 @@ Guard telemetry (`bin/fm-guard-event.sh <guard_id> <decision>`, `fm_guard_event`
 Inside a shell file, a heredoc fed to `python`, `node`, `bun`, or `deno` is scanned as that language, a heredoc fed to `bash`, `sh`, or `zsh` is scanned as shell, and any other heredoc body is data in which only the literal `REFUSED` markers count.
 
 Uppercase pilot friction-ledger family identifiers (`FM-[A-Z0-9-]+`) remain excluded from lowercase-kebab registry ID checks (`^[a-z0-9][a-z0-9-]*$`).
-During phased migration, a guard without a semantic token may still carry `sites` selectors (`{file, match, within?}`) in `docs/guards/registry.json`, with no per-file `count` or hash `key` pins; `bin/fm_guard_audit.py` checks `file` first and falls back only to the guard's own `owner` and `emitters` files when a monolith is split, while a selector that matches nothing there (or matches only comment, docstring, `--help`, or `usage` text, or only lines that name the telemetry writer as `fm-guard-event.sh`, `fm_guard_event`, `guardEvent(`, or `GUARD_EVENT_WRITER`) fails E1 as stale.
+During phased migration, a guard may still carry `sites` selectors (`{file, match, within?}`) in `docs/guards/registry.json`, with no per-file `count` or hash `key` pins; `bin/fm_guard_audit.py` checks `file` first and falls back only to the guard's own `owner` and `emitters` files when a monolith is split, while a selector that matches nothing there (or matches only comment, docstring, `--help`, or `usage` text, or only lines that name the telemetry writer as `fm-guard-event.sh`, `fm_guard_event`, `guardEvent(`, or `GUARD_EVENT_WRITER`) fails E1 as stale.
+Each selector is a separately required location, so one stale selector fails E1 even when another selector or a semantic token of the same guard still resolves.
 A legacy selector masks no other telemetry form, so one that matches a Python `GUARDS` map line or a telemetry wrapper call still resolves.
-`bin/fm_guard_audit.py --auto-tag-sites` deterministically inserts inline semantic tags at legacy sites and removes migrated `sites` blocks; a guard keeps its `sites` when any target line sits inside a heredoc body, a multi-line string or command substitution, or a block comment, where a comment line would change or break the host code, or in a Perl, jq, YAML, TOML, JSON, or unrecognized file, where the codemod cannot prove a comment line safe (hand-written tags there are still recognized).
+`bin/fm_guard_audit.py --auto-tag-sites` deterministically inserts inline semantic tags at legacy sites and removes migrated `sites` blocks; a guard keeps its `sites` when it carries more than one selector or already has a semantic site, because a guard-wide tag would stop proving each required location, when the tag would land above a `#!` shebang on line 1, or when any target line sits inside a heredoc body, a multi-line string or command substitution, or a block comment, where a comment line would change or break the host code, or in a Perl, jq, YAML, TOML, JSON, or unrecognized file, where the codemod cannot prove a comment line safe (hand-written tags there are still recognized).
 
 Rules E1, E2, W1, X1, and S5 are mechanically checked alongside R1 through R9:
 
@@ -163,7 +164,7 @@ Rules E1, E2, W1, X1, and S5 are mechanically checked alongside R1 through R9:
 - **E2** Every explicit lowercase-kebab semantic `<guard_id>` emitted in runtime code, by a refusal or by telemetry, belongs to `docs/guards/registry.json`.
 - **W1** Every script path referenced by a harness hook registration resolves to an existing file under the repository root; only tracked registration files and those named by `--registrations` are read, so an untracked draft is ignored.
 - **X1** Every retired guard ID in `docs/guards/retired.json` has zero live references outside `retired.json` and its own `retirement_test` after masking literal occurrences of `retirement_test`.
-- **S5** In `new-or-touched` mode, `docs/guards/lint-allowlist.json` at `schema_version` 2 may only shrink against `--base`.
+- **S5** A malformed `docs/guards/lint-allowlist.json` fails `enforce` and `new-or-touched`; in `new-or-touched` mode, the allowlist at `schema_version` 2 may also only shrink against `--base`.
 
 ## Tiers
 
@@ -294,7 +295,7 @@ Every deletion ships a retirement test named for the guard id that asserts the p
 `bin/fm_guard_audit.py` runs in three modes:
 
 - `report` prints violations and always exits 0.
-- `new-or-touched --base <ref>` fails for guards added or changed since the base that carry an unallowlisted finding under their literal id, for deleted emission sites on changed runtime files, for unregistered semantic guard IDs (`E2`), for broken wiring or resurrected retired IDs (`W1`, `X1`), and for an allowlist that grew (`S5`), so new work cannot add debt.
+- `new-or-touched --base <ref>` fails for guards added or changed since the base that carry an unallowlisted finding under their literal id, for deleted emission sites on changed runtime files, for unregistered semantic guard IDs (`E2`), for broken wiring or resurrected retired IDs (`W1`, `X1`), and for an allowlist that grew or is malformed (`S5`), so new work cannot add debt.
 - `enforce` fails on every violation not listed in the allowlist, on any missing wired path or resurrected retired guard, and on an allowlisted entry whose violation no longer occurs, because that entry is stale.
 
 The `guard-lint-touched-registry` registry entry owns the fail-closed contract for an unavailable base or unreadable current registry.
