@@ -176,7 +176,7 @@ class _RepoCache:
     def text(self, rel: str) -> str | None:
         if rel in self._texts:
             return self._texts[rel]
-        if os.path.splitext(rel)[1].lower() in _BINARY_EXTS:
+        if os.path.splitext(rel)[1].lower() in _BINARY_EXTS or _rel_under_root(self.root, self.root / rel) is None:
             self._texts[rel] = None
             return None
         try:

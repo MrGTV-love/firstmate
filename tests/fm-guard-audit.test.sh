@@ -585,6 +585,19 @@ rep_esc_fb = audit.audit_guards(esc)
 assert not rep_esc_fb.ok and any(f.rule == "E1" and "matches no site" in f.message for f in rep_esc_fb.findings), "an out-of-repository emitter satisfied the selector"
 assert audit.tag_legacy_sites(esc) == no_tags and esc_out.read_text() == esc_src, "the codemod tagged an out-of-repository emitter"
 
+# A runtime file that is a symlink to a file outside the repository is never evidence.
+lnk = make_repo()
+lnk_out = tmp / "linked-outside.sh"
+lnk_out.write_text("#!/usr/bin/env bash\n# fm-guard: gguard\nfm_refuse unknown-id blocked\n", encoding="utf-8")
+(lnk / "bin/gguard.sh").write_text("#!/usr/bin/env bash\n", encoding="utf-8")
+(lnk / "bin/linked.sh").symlink_to(lnk_out)
+rep_lnk = audit.audit_guards(lnk)
+assert rules_of(rep_lnk) == {"E1"} and not rep_lnk.emissions_by_guard["gguard"], f"an out-of-repository symlink target was read: {rep_lnk.findings}"
+(lnk / "bin/linked.sh").unlink()
+(lnk / "bin/linked.sh").symlink_to("gguard.sh")
+(lnk / "bin/gguard.sh").write_text("#!/usr/bin/env bash\n# fm-guard: gguard\n", encoding="utf-8")
+assert audit.audit_guards(lnk).ok, "a symlink to a file inside the repository stays readable"
+
 # A selector matches executable text only: trailing comments, docstrings, and block comments are not sites.
 cmt = make_repo()
 edit_reg(cmt, lambda r: r["guards"][0].update({"owner": "bin/gguard.sh, bin/gguard.py, bin/gguard.mjs", "sites": [{"file": "bin/gguard.sh", "match": "legacy exact prose refusal"}]}))
