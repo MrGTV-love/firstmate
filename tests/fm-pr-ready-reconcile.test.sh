@@ -751,25 +751,40 @@ assert_unregistered early
 pass 'a ready note read before a first relaunch registers nothing and does not release the relaunched ship'
 
 # An unregistered ship that was relaunched: what the earlier incarnation left
-# behind proves nothing about the worker that runs now.
+# behind proves nothing about the worker that runs now. A record written before
+# the status offset existed (legacy-*) is held to its status stamps instead, and
+# a first launch (fresh) has no run-age bound.
 make_case relaunched-unregistered
 for id in old-note old-run no-offset new-note; do
   write_ship "$id"
-  printf 'spawn_gen=s1800000100.1.1\nspawn_status_bytes=%s\n' "$(wc -c < "$CASE/home/state/$id.status" | tr -d ' ')" \
-    >> "$CASE/home/state/$id.meta"
+  printf 'spawn_gen=s1800000100.1.1\nrelaunched_gen=s1800000100.1.1\nspawn_status_bytes=%s\n' \
+    "$(wc -c < "$CASE/home/state/$id.status" | tr -d ' ')" >> "$CASE/home/state/$id.meta"
 done
 sed -i.bak 's/^spawn_status_bytes=.*/spawn_status_bytes=unknown/' "$CASE/home/state/no-offset.meta"
 rm -f "$CASE/home/state/no-offset.meta.bak"
-green_run old-run 1800000000
+for id in legacy-old legacy-nostamp legacy-new legacy-badgen fresh; do
+  write_ship "$id"
+  printf 'spawn_gen=s1800000100.1.1\n' >> "$CASE/home/state/$id.meta"
+done
+printf 'done: PR %s checks green at %s\n' "$URL" "$HEAD" > "$CASE/home/state/legacy-nostamp.status"
+sed -i.bak 's/^spawn_gen=.*/spawn_gen=s-legacy/' "$CASE/home/state/legacy-badgen.meta"
+rm -f "$CASE/home/state/legacy-badgen.meta.bak"
+printf 'done [at=1800000300]: PR %s checks green at %s\n' "$URL" "$HEAD" > "$CASE/home/state/legacy-badgen.status"
+printf 'spawn_status_bytes=0\n' >> "$CASE/home/state/fresh.meta"
+printf 'working [at=1800000110]: validating with /no-mistakes\n' > "$CASE/home/state/fresh.status"
+green_run old-run 1800000100
 out=$(run_pass)
-for id in old-note old-run no-offset new-note; do assert_unregistered "$id"; done
-[ "$(occupancy)" -eq 4 ] || fail "an earlier incarnation's ready note or green run released a relaunched ship: $out"
-printf 'done [at=1800000300]: PR %s checks green at %s\n' "$URL" "$HEAD" >> "$CASE/home/state/new-note.status"
+for id in old-note old-run no-offset new-note legacy-old legacy-nostamp legacy-new legacy-badgen fresh; do
+  assert_unregistered "$id"
+done
+[ "$(occupancy)" -eq 9 ] || fail "an earlier incarnation's ready note or green run released a ship: $out"
+for id in new-note legacy-new; do
+  printf 'done [at=1800000300]: PR %s checks green at %s\n' "$URL" "$HEAD" >> "$CASE/home/state/$id.status"
+done
 green_run old-run 1800000200
+green_run fresh 1800000100
 out=$(run_pass)
-assert_registered new-note
-assert_registered old-run
-assert_unregistered old-note
-assert_unregistered no-offset
-[ "$(occupancy)" -eq 2 ] || fail "only the two ships with evidence from the current incarnation should have left capacity: $out"
-pass 'an unregistered relaunched ship registers only on a ready note or green run from its current incarnation'
+for id in new-note old-run legacy-new fresh; do assert_registered "$id"; done
+for id in old-note no-offset legacy-old legacy-nostamp legacy-badgen; do assert_unregistered "$id"; done
+[ "$(occupancy)" -eq 5 ] || fail "only the four ships with evidence from the current incarnation should have left capacity: $out"
+pass 'an unregistered ship registers only on evidence from its current incarnation; a first launch accepts a run from its own spawn second'

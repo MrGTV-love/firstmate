@@ -28,12 +28,15 @@
 # reading and only when the run it names was created after the relaunch (the
 # second in its run id is later than the one in pr_relaunched_gen=), so the
 # earlier incarnation's ready note or run never releases the place.
-# An unregistered ship is bound to its incarnation the same way: only status
-# bytes past its recorded spawn_status_bytes= offset can declare it ready, and a
-# run must have been created after the second in its spawn_gen=. A record with
-# neither field predates them and is read as before. The spawn_gen= this pass
-# read goes to fm-pr-check.sh, which refuses when the record has since changed
-# incarnation.
+# An unregistered ship is bound to its incarnation too. Only status bytes past
+# its recorded spawn_status_bytes= offset can declare it ready. A relaunch records
+# relaunched_gen=, and then a run must have been created after the second in it;
+# a first launch has no such bound. A record with spawn_gen= but no offset
+# predates both fields and cannot be told from a relaunch, so its ready note
+# must carry one [at=] stamp later than the spawn_gen= second, and its run must
+# have been created after that second. A record with neither field is read as
+# before. The spawn_gen= this pass read goes to fm-pr-check.sh, which refuses
+# when the record has since changed incarnation.
 # A refusal is printed with fm-pr-check.sh's error lines as its reason, queued as
 # one check wake per distinct reason, and
 # retained per task for ten minutes, during which the task is skipped before any
@@ -144,9 +147,18 @@ status_since_spawn() {  # <status-file> <spawn_status_bytes>
   fi
 }
 
+# The second in a spawn generation (s<epoch>.<pid>.<random>), or `unknown`.
+gen_epoch() {  # <gen>
+  local epoch=unknown
+  case "$1" in s[0-9]*.*) epoch=${1#s}; epoch=${epoch%%.*} ;; esac
+  case "$epoch" in *[!0-9]*|0[0-9]*|?????????????*) epoch=unknown ;; esac
+  printf '%s' "$epoch"
+}
+
 # Metadata is read once, without sourcing worker-controlled bytes.
 reconcile_one() {  # <meta> <id>
   local meta=$1 id=$2 line kind='' mode='' pr='' note url='' relaunched='' run='' spawn_gen='' bytes=''
+  local relaunched_gen='' legacy='' at_ep
   local ready='' refusal="$CACHE/$2.refused" refused_at output age previous='' rc=0
   if [ ! -f "$meta" ] || [ -L "$meta" ] || [ ! -r "$meta" ]; then
     printf 'pr-ready: %s: unreadable task record; skipped\n' "$id"
@@ -162,6 +174,7 @@ reconcile_one() {  # <meta> <id>
       mode=*) mode=${line#mode=} ;;
       pr=*) pr=${line#pr=} ;;
       pr_relaunched_gen=*) relaunched=${line#pr_relaunched_gen=} ;;
+      relaunched_gen=*) relaunched_gen=${line#relaunched_gen=} ;;
       spawn_gen=*) spawn_gen=${line#spawn_gen=} ;;
       spawn_status_bytes=*) bytes=${line#spawn_status_bytes=} ;;
     esac
@@ -174,13 +187,12 @@ reconcile_one() {  # <meta> <id>
       "$AUTO_REVIEW_BIN" step "$id" || rc=$?
     ! fm_timed_out "$rc" || printf 'pr-ready: %s: the review step made no progress for %ss; stopped, read again next pass\n' "$id" "$CREW_STATE_STALL_SECS"
     [ "$mode" = no-mistakes ] && [ -n "$relaunched" ] || return 0
+    relaunched=$(gen_epoch "$relaunched")
     rc=0
   else
-    relaunched=$spawn_gen
-  fi
-  if [ -n "$relaunched" ]; then
-    case "$relaunched" in s[0-9]*.*) relaunched=${relaunched#s}; relaunched=${relaunched%%.*} ;; *) relaunched=unknown ;; esac
-    case "$relaunched" in *[!0-9]*|0[0-9]*|?????????????*) relaunched=unknown ;; esac
+    [ -n "$bytes" ] || [ -z "$spawn_gen" ] || legacy=$(gen_epoch "$spawn_gen")
+    relaunched=$legacy
+    [ -z "$relaunched_gen" ] || relaunched=$(gen_epoch "$relaunched_gen")
   fi
   if [ -e "$refusal" ] || [ -L "$refusal" ]; then
     refused_at=$(_fm_status_file_mtime "$refusal") || refused_at=0
@@ -201,6 +213,9 @@ reconcile_one() {  # <meta> <id>
   fi
   while IFS= read -r line; do
     fm_dod_should_gate_ship_done ship "$mode" "$line" || continue
+    if [ -n "$legacy" ]; then
+      [ "$legacy" != unknown ] && _fm_status_at_epoch "$line" at_ep && [ "$at_ep" -gt "$legacy" ] || continue
+    fi
     ready=$line
   done <<< "$output"
   if [ -n "$ready" ]; then
