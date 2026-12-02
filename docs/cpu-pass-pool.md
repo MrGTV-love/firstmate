@@ -98,7 +98,7 @@ Before it queues, `pipeline-start` asks the [free-disk floor](configuration.md#d
 
 ### Admission rule
 
-Subject to the one-start minimum and pause-only backstop below, the first waiter in class order is admitted when, in bytes:
+Subject to the one-start minimum, the optional class reserve (`config/pipeline-class-reserve`) and the pause-only backstop below, the first waiter in class order is admitted when, in bytes:
 
 ```text
 projected  <=  budget        where  budget = available_bytes + held
@@ -126,12 +126,12 @@ The open step is the highest-ordered `step_results` row in `running` or `fixing`
 A run's launch history is shown complete only when the pool's activation record, `gate-activation.json` (`activated_at` in epoch seconds and `gate_sha256`, written once by [activation](#activation)), is dated before the run's `created_at`, every `agent_invocations` row of the run names a gated agent, and its rows and the gate's attempt records bind one to one by session key.
 Every other run created after activation is charged one `R` for its history beside its demand while it is counted, queued or holds an attempt.
 A run created before activation, every run while no activation record exists, is charged `max(demand, R)` instead, until it leaves the census.
-Until an activation record exists and every run created before it has left the census, a start is also admitted when the base rule admits it: `(counted + pending + 1) x R + S` against `available_bytes` plus each counted run's resident memory up to `R`, each pending admitted start counted as a run holding nothing, so the interim is never stricter than the base rule; after that the projection stands alone.
+Until an activation record exists and every run created before it has left the census, a start is also admitted when the base rule admits it: `(counted + pending + 1) x R + S` against `available_bytes` plus each counted run's resident memory up to `R`, each pending admitted start counted as a run holding nothing, so the interim is never stricter than the base rule except by the class reserve; after that the projection stands alone.
 The lines then print the base rule's need and budget as `base_need` and `base_budget` (`none` once the projection stands alone).
 With no other counted run, one start is admitted even when the rule does not fit, a one-start minimum, so a large `S` or a low `available_bytes` never holds an idle host closed; the pause-only backstop below still pauses that start.
-The admission and waiting lines print every input: the counted runs, each run's reservation and why (`reserved=[run:kind:bytes]`, `holding_only=[...]`, `:unseen` for a run the reading cannot see), the projection, the budget, `R`, `A`, `S` and the class.
+The admission and waiting lines print every input: the counted runs, each run's reservation and why (`reserved=[run:kind:bytes]`, `holding_only=[...]`, `:unseen` for a run the reading cannot see), the projection, the budget, `R`, `A`, `S` and the class, plus `class_reserve=<bytes>` when a class reserve applies.
 The records belong to the host: they must name this host and its RAM size.
-The owning home is `FM_HOME`, else the `FM_DURATION_HOME` that `bin/fm-spawn.sh` exports to workers, else the checkout holding the engine; a secondmate home reads its root home's records, found by `fm_firstmate_root_home` in `bin/fm-secondmate-parent-lib.sh`, the same walk the records' writer uses; a walk that fails takes the fallback below.
+The owning home is `FM_HOME`, else the `FM_DURATION_HOME` that `bin/fm-spawn.sh` exports to workers, else the checkout holding the engine; a secondmate home reads its root home's records, found by `root_home()` in `bin/fm-cpu-pass.py`, which walks the same `.fm-secondmate-parent` bindings in-process, with the same bound and cycle check, as the `fm_firstmate_root_home` in `bin/fm-secondmate-parent-lib.sh` that the records' writer uses; a walk that fails holds the start with a named reason, because the class reserve setting below cannot then be read.
 
 `R` and `S` are measurements, and taking the 75th percentile as `R` is a policy choice (Main 2473 ruling).
 `A` is a measurement with no chosen margin: because `S` covers one run at the largest recorded peak, `k x A + S` is at least the summed run memory of every recorded reading with `k` runs, so the projection never falls below what the record measured in use together.
@@ -147,7 +147,7 @@ Processes appear only in the backstop below.
 
 ### Fallback
 
-With fewer than 2 recorded runs left to rank for `R`, a calibration record for another host or RAM size, an unreadable calibration record, or no native memory facts on this platform, the start is admitted while `counted < max(1, floor(logical CPUs / 3))`.
+With fewer than 2 recorded runs left to rank for `R`, a calibration record for another host or RAM size, an unreadable calibration record, or no native memory facts on this platform, the start is admitted while `counted < max(1, floor(logical CPUs / 3))`, less the class reserve's one slot (described below) when it applies; that line then prints the reduced `limit` and `class_reserve=1`.
 No recorded reading of this host and RAM size with at least 2 runs for `A` is not a fallback: `A` is then `R`, so every visible active run counts at least `R`.
 That is the previous count limit, kept only until the host has measured runs; a missing record never refuses a start and never reads as an empty host.
 
@@ -199,9 +199,14 @@ Deployment is one operator step.
 First apply the launcher line.
 Then, immediately after it, run `bin/fm-cpu-pass.sh activate --gate <the gate file the launcher line names>`.
 Then read the record with `cat ~/.cache/fm-cpu-pool/gate-activation.json` (or the pool directory `FM_CPU_POOL_DIR` names): it must be one JSON object with an integer `activated_at` at the time of the step and a 64-digit lowercase hexadecimal `gate_sha256` equal to `shasum -a 256` of that gate file.
-Residual: each run created before activation is charged `max(demand, R)` until it leaves the census, so the admission the corrected reservation allows is reached only after those runs drain; until then a start the base rule admits is also admitted, so admission is never stricter than the base rule.
+Residual: each run created before activation is charged `max(demand, R)` until it leaves the census, so the admission the corrected reservation allows is reached only after those runs drain; until then a start the base rule admits is also admitted, so admission is never stricter than the base rule except by the class reserve below.
 
-Queued classes are ordered `merge-train`, `machinery`, `vernant-build`, then `other`, with arrival order within each class.
+Queued classes are ordered `merge-train`, `machinery`, `vernant-build`, then `other`.
+Within one class, an in-flight launch-gate resumption sorts ahead of a fresh start, then arrival order decides, so a fresh `other` start held by a class reserve never head-of-line blocks a running task's CI fix.
+When the root home defines the optional local, gitignored `config/pipeline-class-reserve` file (`slack` for one `S`, a positive whole number of GiB with 1 to 6 digits and no leading zero, or `0` to disable), fresh `other` starts must additionally leave that headroom inside `budget` (`projected + class_reserve <= budget`, even when the interim base rule admits; or `limit - 1` slots in count fallback when `limit >= 2`).
+`merge-train`, `machinery`, `vernant-build`, in-flight launch-gate resumptions, and the idle-host one-start minimum are exempt from that reserve and may use the full budget.
+An absent `config/pipeline-class-reserve` file disables the reserve; a malformed, unreadable, oversize (more than 64 bytes) or non-regular file (a dangling link, a directory or a FIFO included; a link to a regular file is followed), or a root home that cannot be resolved, fails closed and holds admission with a diagnostic naming the file.
+The file holds exactly one value; surrounding whitespace is ignored and nothing else (no comment line) is accepted.
 Admission never preempts an already granted start or stops running work.
 The short start lock covers each decision and the publication of its admitted start's pending reservation, then is released: every later decision counts an admitted start at the full `R` (and as one run in the count fallback and the one-start minimum), so simultaneous starts cannot spend the same observed headroom, a burst of ready starts is admitted back to back while the rule fits, with no spacing between them, and a start nested inside an admitted command never waits on its own enclosing start.
 The one exception: a decision does not count a pending start while a run it counts as active (not CI-ready, not awaiting an agent) is on the repository and branch the start was bound to when it was admitted or claimed.

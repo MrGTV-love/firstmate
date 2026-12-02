@@ -85,7 +85,16 @@ Pipeline starts:
   - Admission is by measured memory, never by load average. The first waiter is
     admitted when the projection fits the budget, available memory plus the
     resident memory the counted runs hold (never capped), or when no other run
-    is counted (a one-start minimum). The projection is S for the new run plus,
+    is counted (a one-start minimum). When the root home sets
+    config/pipeline-class-reserve (`slack` for one S, or a positive whole number
+    of GiB; `0` or absent disables it), fresh `other` starts (self_run absent)
+    must additionally leave that headroom inside the budget (projected plus
+    the reserve, even when the interim base rule admits; or one slot in
+    count fallback when limit >= 2), while merge-train, machinery,
+    vernant-build, launch-gate resumptions (self_run set) and the one-start
+    minimum use the full budget; a malformed or unreadable file, or a root
+    home that cannot be resolved, waits naming it.
+    The projection is S for the new run plus,
     per counted run: only what it holds when it waits on remote CI (open step ci
     in running, no held attempt record, and positive proof that no agent
     lives: no process of it is visible, and its recorded agent pid is absent
@@ -104,7 +113,7 @@ Pipeline starts:
     run has left the census, a start is also admitted when the base rule admits
     it (base_rule: (counted + pending + 1) x R + S against available plus each
     counted run's resident memory up to R), so the interim is never stricter
-    than the base rule; after that the projection stands alone. S is the largest per-run peak of every recorded
+    than the base rule except by the class reserve; after that the projection stands alone. S is the largest per-run peak of every recorded
     no-mistakes run with at least 2 readings, and R the 75th percentile (nearest
     rank) of those peaks leaving out runs that are status-running with
     ci_ready_at IS NULL, read from the root home's .memory-calibration.json
@@ -112,8 +121,10 @@ Pipeline starts:
     (count - 1) of no-mistakes run memory over the error-free readings of this
     host and RAM size with at least 2 runs in the root home's
     memory-readings.jsonl, so k x A + S covers every recorded k-run total. The
-    root home comes from fm_firstmate_root_home in fm-secondmate-parent-lib.sh,
-    kept once resolved, and a failed walk falls back. available and each run's
+    root home comes from root_home(), an in-process walk of the
+    .fm-secondmate-parent bindings (the same walk as fm_firstmate_root_home in
+    fm-secondmate-parent-lib.sh), kept once resolved; a failed walk holds the
+    start, naming the class reserve file it could not read. available and each run's
     resident memory come from one fm-mem-guard.py admission_sample reading,
     re-taken at most every 2 s while waiting and always taken anew at the moment
     of a grant (both backstop signals included). With no qualifying reading for A,
@@ -1179,29 +1190,128 @@ def sibling(module: str, filename: str):
 _root_home: List[Path] = []
 
 
-# One bound for the engine's local reads: the root-home walk and start_binding's git reads.
-# Ten real fm_firstmate_root_home calls from a worker checkout: maximum 0.035 s (private task evidence); fifteen
-# start_binding git reads (rev-parse --show-toplevel, rev-parse --git-common-dir, symbolic-ref) on 2026-11-15: maximum 0.01 s.
+# The bound for start_binding's git reads; the root-home walk runs in-process and starts no process to bound.
+# Fifteen start_binding git reads (rev-parse --show-toplevel, rev-parse --git-common-dir, symbolic-ref) on 2026-11-15: maximum 0.01 s.
+# The margin below is against the slower shell root-home walk this bound once covered (maximum 0.035 s, private task evidence).
 # measured: value=10 date=2026-11-01 host=Mac-Studio.local margin=285
 LOCAL_READ_TIMEOUT_SECS = 10
 
 
 def root_home() -> Path:
-    """The top-most local firstmate home, which owns the host's calibration record."""
+    """The top-most local firstmate home, which owns the host's calibration record.
+
+    Follows bin/fm-secondmate-parent-lib.sh's fm-secondmate-parent.v1 walk in pure
+    Python (zero subprocess spawns so barred-process attribution tests and tight
+    admission paths never fork). Fails closed on NUL bytes, symlinks, malformed
+    bindings, unreachable local parents, cycles, or depth > 64.
+    """
     if _root_home:
         return _root_home[0]
     # A worker has FM_DURATION_HOME (the owning home fm-spawn exports) and may have no FM_HOME.
     start = (os.environ.get("FM_HOME") or os.environ.get("FM_DURATION_HOME")
              or str(Path(__file__).resolve().parent.parent))
-    walk = subprocess.run(
-        ["bash", "-c", '. "$1" && fm_firstmate_root_home "$2"', "bash",
-         str(Path(__file__).with_name("fm-secondmate-parent-lib.sh")), start],
-        stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=LOCAL_READ_TIMEOUT_SECS, check=True)
-    home = walk.stdout.strip()
+    if not os.path.isdir(start):
+        raise ValueError("home %s cannot be resolved" % start)
+    home = os.path.realpath(start)
     if not home.startswith("/"):
         raise ValueError("no root home resolved from %s" % start)
+    seen = set()
+    depth = 0
+    while True:
+        marker = os.path.join(home, ".fm-secondmate-parent")
+        if not os.path.lexists(marker):
+            break
+        info = os.lstat(marker)
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError("the parent binding of %s cannot be read" % home)
+        raw = Path(marker).read_bytes()
+        if b"\x00" in raw:
+            raise ValueError("the parent binding of %s cannot be read" % home)
+        text = raw.decode("utf-8", errors="strict")
+        schema = route = parent_home = ""
+        schema_count = route_count = parent_home_count = parent_host_count = 0
+        for line in text.splitlines():
+            if line.startswith("schema="):
+                schema_count += 1
+                schema = line[len("schema="):]
+            elif line.startswith("route="):
+                route_count += 1
+                route = line[len("route="):]
+            elif line.startswith("parent_home="):
+                parent_home_count += 1
+                parent_home = line[len("parent_home="):]
+            elif line.startswith("parent_host="):
+                parent_host_count += 1
+        if schema_count != 1 or route_count != 1 or schema != "fm-secondmate-parent.v1":
+            raise ValueError("the parent binding of %s cannot be read" % home)
+        if route == "remote":
+            if parent_home_count != 0:
+                raise ValueError("the parent binding of %s cannot be read" % home)
+            break
+        if route != "local" or parent_home_count != 1 or parent_host_count != 0 or not parent_home.startswith("/"):
+            raise ValueError("the parent binding of %s cannot be read" % home)
+        if not os.path.isdir(parent_home):
+            raise ValueError("the parent home %s of %s cannot be reached" % (parent_home, home))
+        parent = os.path.realpath(parent_home)
+        seen.add(home)
+        if parent in seen:
+            raise ValueError("the parent binding of %s loops back to %s" % (home, parent))
+        home = parent
+        depth += 1
+        if depth > 64:
+            raise ValueError("the parent chain above %s is deeper than 64 homes" % start)
     _root_home.append(Path(home))
     return _root_home[0]
+
+
+CLASS_RESERVE_CONFIG = "config/pipeline-class-reserve"
+CLASS_RESERVE_MAX_BYTES = 64
+GIB_BYTES = 1024 * 1024 * 1024
+
+
+def read_class_reserve() -> Tuple[str, int]:
+    """Read root_home()/config/pipeline-class-reserve -> ('none'|'slack'|'bytes'|'invalid', value).
+
+    Absent file or '0' disables the reserve ('none', 0). 'slack' reserves 1 x S in measured mode
+    (and 1 slot in count fallback when limit >= 2); a positive 1..6 digit integer without leading
+    zero reserves that many GiB (and 1 slot in fallback). A root home that cannot be resolved, or a
+    present file (a dangling link included) that is unreadable, malformed, not a regular file (a
+    link to a regular file is followed) or longer than CLASS_RESERVE_MAX_BYTES, notes unknown so the
+    decision fails closed and waits naming the file. The read never blocks.
+    """
+    try:
+        path = root_home() / CLASS_RESERVE_CONFIG
+    except (OSError, subprocess.SubprocessError, ValueError) as exc:
+        note_unknown("class reserve config <root home>/%s unreadable: root home unresolved: %s" % (CLASS_RESERVE_CONFIG, exc))
+        return "invalid", 0
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise OSError(errno.EINVAL, "not a regular file")
+            data = os.read(fd, CLASS_RESERVE_MAX_BYTES + 1)
+        finally:
+            os.close(fd)
+        if len(data) > CLASS_RESERVE_MAX_BYTES:
+            raise OSError(errno.EFBIG, "longer than %d bytes" % CLASS_RESERVE_MAX_BYTES)
+        raw = data.decode("utf-8")
+    except FileNotFoundError as exc:
+        if not os.path.lexists(path) and (os.path.isdir(path.parent) or not os.path.lexists(path.parent)):
+            return "none", 0
+        note_unknown("class reserve config %s unreadable: %s" % (path, exc))
+        return "invalid", 0
+    except (OSError, UnicodeDecodeError) as exc:
+        note_unknown("class reserve config %s unreadable: %s" % (path, exc))
+        return "invalid", 0
+    value = raw.strip()
+    if value == "0":
+        return "none", 0
+    if value == "slack":
+        return "slack", 0
+    if value.isascii() and value.isdigit() and 1 <= len(value) <= 6 and not value.startswith("0"):
+        return "bytes", int(value) * GIB_BYTES
+    note_unknown("class reserve config %s malformed: invalid value %r (expected 'slack', '0', or positive GiB)" % (path, value))
+    return "invalid", 0
 
 
 def rank_quantile(values: List[int], quantile: float) -> int:
@@ -1319,7 +1429,7 @@ def project(available: int, rss: dict, counted: dict, steps: Optional[dict], lau
             waiting: frozenset = frozenset(), now: Optional[float] = None, pending: int = 0,
             held_runs: frozenset = frozenset(), history: Optional[dict] = None,
             queued_pids: Optional[dict] = None, replaced: frozenset = frozenset(),
-            before_activation: frozenset = frozenset()) -> dict:
+            before_activation: frozenset = frozenset(), class_reserve: int = 0) -> dict:
     """The one projection (Main 1759): every demand from one census's facts, each fact a proof or unknown.
 
     counted maps each counted run ID to its repo ID; rss is the reading's run map (keyed
@@ -1346,7 +1456,8 @@ def project(available: int, rss: dict, counted: dict, steps: Optional[dict], lau
     branch of each run in replaced (a covering run with a replacing start: counted_pending) carries the
     larger of that run's demand and R, by one replacing entry of the shortfall per run, however many starts.
     While before_activation names any run, the base rule (base_rule) also admits: the need is
-    the smaller of the two, each against its own budget (base, else None).
+    the smaller of the two, each against its own budget (base, else None). A positive class_reserve
+    must also fit beside the projection (projected + class_reserve <= budget), whichever rule admits.
     Budget is available memory plus what the runs held. The one-start minimum admits only
     when nothing else is counted: every other counted run counts at least one, and the
     requesting run's own held attempts and unproven launches count (Main 1727).
@@ -1409,9 +1520,11 @@ def project(available: int, rss: dict, counted: dict, steps: Optional[dict], lau
     counted_rss = {run: (rss.get("no-mistakes:%s/%s" % (repo, run)) or {}).get("rss_bytes") or 0
                    for run, repo in sorted(counted.items())}
     base = base_rule(available, counted_rss, reservation, slack, pending) if before_activation else None
-    return dict(admit=projected <= budget or others == 0 or base is not None and base[0] <= base[1],
+    fits = projected <= budget or base is not None and base[0] <= base[1]
+    return dict(admit=others == 0 or fits and (class_reserve == 0 or projected + class_reserve <= budget),
                 projected=projected, budget=budget, held=held, available=available, entries=entries,
-                counted=len(counted), others=others, counted_rss=counted_rss, base=base)
+                counted=len(counted), others=others, counted_rss=counted_rss, base=base,
+                class_reserve=class_reserve)
 
 
 def base_rule(available: int, counted_rss: Dict[str, int], reservation: int, slack: int, pending: int = 0) -> Tuple[int, int]:
@@ -1432,12 +1545,14 @@ def projection_text(fit: dict, reservation: int, slack: int, term: int, runs_mea
     # (base_rule) is recomputable from the line; base_need and base_budget are that decision while it also admits.
     counted_runs = ",".join("%s:%d" % item for item in fit.get("counted_rss", {}).items()) or "none"
     base = fit.get("base")
+    reserve = fit.get("class_reserve", 0)
+    reserve_suffix = " class_reserve=%d" % reserve if reserve > 0 else ""
     return ("counted=%d projected=%d budget=%d available=%d held=%d reservation=%d active_term=%d slack=%d"
             " runs_measured=%d readings_measured=%d reserved=[%s] holding_only=[%s] counted_runs=[%s]"
-            " base_need=%s base_budget=%s"
+            " base_need=%s base_budget=%s%s"
             % (fit["counted"], fit["projected"], fit["budget"], fit["available"], fit["held"], reservation,
                term, slack, runs_measured, readings, reserved, unreserved, counted_runs,
-               "none" if base is None else base[0], "none" if base is None else base[1]))
+               "none" if base is None else base[0], "none" if base is None else base[1], reserve_suffix))
 
 
 _observed: dict = {}
@@ -1485,7 +1600,8 @@ def admission(reasons: List[str], report: Optional[dict], running: dict, counted
               measured: Optional[Tuple[Tuple[int, int, int], Tuple[int, int]]] = None,
               waiting: frozenset = frozenset(), pending: int = 0, held_runs: frozenset = frozenset(),
               history: Optional[dict] = None, queued_pids: Optional[dict] = None,
-              replaced: frozenset = frozenset(), before_activation: frozenset = frozenset()) -> Tuple[bool, str]:
+              replaced: frozenset = frozenset(), before_activation: frozenset = frozenset(),
+              class_reserve_spec: Tuple[str, int] = ("none", 0)) -> Tuple[bool, str]:
     """The complete admission rule over one census's facts: holds first, then the fit or the count fallback.
 
     measured, when given, supplies ((R, S, runs measured), (A, readings measured))
@@ -1497,6 +1613,8 @@ def admission(reasons: List[str], report: Optional[dict], running: dict, counted
     """
     if reasons:
         return False, "overload: %s counted=%d priority=%s" % ("; ".join(reasons), len(counted), priority)
+    reserve_kind, reserve_value = class_reserve_spec
+    applies_reserve = priority == "other" and self_run is None and reserve_kind in ("slack", "bytes")
     if measured is None and report is not None:
         reserved, term = measured_reservations(report, running), active_term(report)
         # No qualifying reading for A is not a fallback trigger: every visible active run then counts at R,
@@ -1504,15 +1622,19 @@ def admission(reasons: List[str], report: Optional[dict], running: dict, counted
         measured = (reserved, term if term is not None else (reserved[0], 0)) if reserved is not None else None
     if measured is None:
         limit = max(1, cores // 3)
+        reserve_slots = 1 if (applies_reserve and limit >= 2) else 0
+        effective_limit = limit - reserve_slots
         others = project(0, {}, counted, steps, launches, 0, 0, 0, self_run, waiting, pending=pending,
                          held_runs=held_runs, history=history, queued_pids=queued_pids)["others"]
         launched = len([run for run in launches if run not in counted and run != self_run])
-        return others < limit, "counted=%d limit=%d basis=fallback launched=%d pending=%d starts=%d priority=%s" % (
-            len([run for run in counted if run != self_run]), limit, launched, pending, others, priority)
+        reserve_suffix = " class_reserve=%d" % reserve_slots if reserve_slots > 0 else ""
+        return others < effective_limit, "counted=%d limit=%d basis=fallback launched=%d pending=%d starts=%d priority=%s%s" % (
+            len([run for run in counted if run != self_run]), effective_limit, launched, pending, others, priority, reserve_suffix)
     (reservation, slack, qualifying), (term, readings) = measured
+    reserve_bytes = (slack if reserve_kind == "slack" else reserve_value) if applies_reserve else 0
     fit = project(report["available_bytes"], report["runs"], counted, steps, launches, reservation, slack, term, self_run,
                   waiting, pending=pending, held_runs=held_runs, history=history, queued_pids=queued_pids,
-                  replaced=replaced, before_activation=before_activation)
+                  replaced=replaced, before_activation=before_activation, class_reserve=reserve_bytes)
     return fit["admit"], projection_text(fit, reservation, slack, term, qualifying, readings) + " priority=%s" % priority
 
 
@@ -1539,6 +1661,7 @@ def decide(running: dict, counted: dict, cores: int, priority: str, fresh: bool 
     population = set(counted) | set(waiting) | ({self_run} if self_run else set()) | set(launches)
     history, before = history_units(directory, states, population) if directory else ({run: 1 for run in population}, frozenset())
     queued = waiting_pids(directory) if directory else {}
+    class_reserve_spec = read_class_reserve()
     for key, row in ((seen["memory"] or {}).get("runs") or {}).items():
         if not isinstance(row, dict) or type(row.get("rss_bytes")) is not int:
             note_unknown("memory reading row %s malformed" % key)  # never read as holding nothing
@@ -1547,7 +1670,7 @@ def decide(running: dict, counted: dict, cores: int, priority: str, fresh: bool 
             "; ".join(sorted(set(_unknown)))[:1500], len(counted), priority)
     return admission(seen["reasons"], seen["memory"], running, counted, steps, launches, cores, priority, self_run,
                      waiting=waiting, pending=pending, held_runs=held_runs, history=history, queued_pids=queued,
-                     replaced=replaced, before_activation=before)
+                     replaced=replaced, before_activation=before, class_reserve_spec=class_reserve_spec)
 
 
 class CensusUnknown(Exception):
@@ -2481,11 +2604,17 @@ def waiter_census(directory: str) -> List[dict]:
 def first_pipeline_waiter(directory: str) -> Tuple[str, frozenset]:
     """The first live waiter's path and the run IDs of every live launch-gate waiter (waiter_census).
 
-    Locked entries are live waiters; a dead waiter's unlocked file is removed.
+    Locked entries are live waiters; a dead waiter's unlocked file is removed. Within one priority
+    class, an in-flight launch-gate resumption (run set) sorts ahead of a fresh start so a fresh
+    `other` start held by class headroom reserve never head-of-line blocks an active run's CI fix.
     """
     found = waiter_census(directory)
-    first = min(((PIPELINE_PRIORITIES.index(e["priority"]), e["queued_ns"], e["path"]) for e in found), default=(0, 0, ""))
-    return first[2], frozenset(e["run"] for e in found if e.get("run"))
+    first = min(
+        ((PIPELINE_PRIORITIES.index(e["priority"]), 0 if e.get("run") else 1, e["queued_ns"], e["path"])
+         for e in found),
+        default=(0, 0, 0, ""),
+    )
+    return first[3], frozenset(e["run"] for e in found if e.get("run"))
 
 
 def waiting_pids(directory: str) -> Dict[str, set]:
