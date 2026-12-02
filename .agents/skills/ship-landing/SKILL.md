@@ -52,5 +52,5 @@ Preparation, review, and CI may run for several trains in parallel; only landing
 Do not insert an unrelated ready PR ahead of an in-flight train without replanning that order and revalidating any affected train.
 By default Main is the installation's single landing owner, and other homes hand Main the ready PR; when Main's optional `config/firstmate-merge-owner` designates one local registered maintainer secondmate instead, that designated secondmate merges its own Firstmate PRs directly under Main's root `state/.firstmate-landing.lock` without spawning cross-home landing tasks, and every other home hands ready PRs to that single designated owner.
 `bin/fm-pr-merge.sh` owns the mechanical home-routing, designated-owner, train-deferral, and landing-lock rules in its header; a routing refusal is a handoff to the designated owner, not a reason to merge directly at the forge.
-A single ready PR with no train uses the same Main merge path without creating a train.
+A single ready PR with no train uses the same landing owner's merge path without creating a train.
 The live merge checks, exact-head review (or a PASS carried across a clean base update), and merge authority remain prerequisites, not consequences of a place in the order.
