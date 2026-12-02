@@ -31,6 +31,8 @@ for arg in "$@"; do
     mv:*/home-summary.json) [ "${FM_TEST_GATE_PHASE:-}" != publication ] || match=1 ;;
     mv:*/.home-summary-refresh.streak) [ "${FM_TEST_GATE_PHASE:-}" != accounting ] || match=1 ;;
     rm:*/.home-summary-refresh.lock) [ "${FM_TEST_GATE_PHASE:-}" != release ] || match=1 ;;
+    rm:*/.home-summary.json.leaked*|rm:*/.home-summary-error.leaked*|rm:*/.home-input.json.leaked*)
+      [ "${FM_TEST_SKIP_STAGE_RM:-0}" != 1 ] || exit 0 ;;
   esac
 done
 if [ "$match" = 1 ]; then
@@ -336,6 +338,284 @@ try:
     assert detach_done_file.read_text().strip() == "0", f"detached best-effort worker exited {detach_done_file.read_text()!r}"
     assert not os.path.lexists(detach_home / "state"), "detached refresh re-created a removed state directory"
     print("ok - detached refresh never re-creates a removed state directory", flush=True)
+
+    def staging_files(state_dir):
+        prefixes = (".home-summary.json.", ".home-summary-error.", ".home-input.json.")
+        return sorted(
+            entry.name
+            for entry in state_dir.iterdir()
+            if not entry.is_symlink() and entry.is_file() and entry.name.startswith(prefixes)
+        )
+
+    sigkill_home = home("sigkill-staging-sweep")
+    sigkill_state = sigkill_home / "state"
+    sigkill_gate = tmp / "sigkill-validation"
+    sigkill_gate.touch()
+    gates.append(sigkill_gate)
+    killed = launch(sigkill_home, FM_TEST_GATE_PHASE="validation", FM_TEST_GATE=str(sigkill_gate))
+    killed_worker = await_gate(sigkill_gate, killed)
+    for victim in (killed_worker, killed.pid):
+        try:
+            os.killpg(os.getpgid(victim), signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    killed.kill()
+    killed.wait()
+    sigkill_gate.unlink(missing_ok=True)
+    assert staging_files(sigkill_state), "SIGKILL fixture did not leave staging files behind"
+
+    sentinel_target = tmp / "sigkill-symlink-target"
+    sentinel_target.write_text("keep-target\n")
+    for prefix in (".home-summary.json.", ".home-summary-error.", ".home-input.json."):
+        (sigkill_state / f"{prefix}leaked99").write_text("leaked\n")
+        (sigkill_state / f"{prefix}sym").symlink_to(sentinel_target)
+    (sigkill_state / ".home-summary.json.dir").mkdir()
+    (sigkill_state / "home-summary.json").write_text('{"prior":1}\n')
+    (sigkill_state / ".home-summary-refresh.log").write_text("keep-log\n")
+    (sigkill_state / ".unrelated.dotfile").write_text("keep-dotfile\n")
+
+    finish(launch(sigkill_home))
+    assert not staging_files(sigkill_state), f"staging sweep missed files: {staging_files(sigkill_state)}"
+    for prefix in (".home-summary.json.", ".home-summary-error.", ".home-input.json."):
+        sym = sigkill_state / f"{prefix}sym"
+        assert sym.is_symlink() and sym.resolve() == sentinel_target.resolve(), f"sweep damaged symlink {sym}"
+    assert sentinel_target.read_text() == "keep-target\n"
+    assert (sigkill_state / ".home-summary.json.dir").is_dir()
+    assert (sigkill_state / ".home-summary-refresh.log").read_text() == "keep-log\n"
+    assert (sigkill_state / ".unrelated.dotfile").read_text() == "keep-dotfile\n"
+    assert json.loads((sigkill_state / "home-summary.json").read_text())["schema"] == "fm-secondmate-home-summary.v1"
+    assert json.loads((sigkill_state / ".home-input.json").read_text())["schema"] == "fm-fleet-home-input.v1"
+
+    for prefix in (".home-summary.json.", ".home-summary-error.", ".home-input.json."):
+        (sigkill_state / f"{prefix}leaked99").write_text("leaked\n")
+    finish(launch(sigkill_home, FM_TEST_SKIP_STAGE_RM="1"))
+    assert len(staging_files(sigkill_state)) == 3, f"sensitivity control did not retain leaked files: {staging_files(sigkill_state)}"
+    print("ok - SIGKILL staging sweep removes leaked temp files, protects symlinks/ledgers, and trips sensitivity control", flush=True)
+
+    shared_root = tmp / "shared-producer"
+    shared_code = shared_root / "code"
+    shared_home = home("shared-home")
+    shared_bin = shared_root / "bin"
+    shared_bin.mkdir(parents=True)
+    shutil.copytree(root / "bin", shared_code / "bin")
+    snapshot_log = shared_root / "snapshot-calls.log"
+    snapshot_wrapper = shared_code / "bin/fm-fleet-snapshot.sh"
+    snapshot_wrapper.write_text(
+        "#!/usr/bin/env bash\n"
+        'printf "%s\\n" "$*" >> "$FM_TEST_SNAPSHOT_LOG"\n'
+        f'exec "{root / "bin/fm-fleet-snapshot.sh"}" "$@"\n'
+    )
+    snapshot_wrapper.chmod(0o755)
+    tmux_stub = shared_bin / "tmux"
+    tmux_stub.write_text(
+        "#!/usr/bin/env bash\n"
+        'case "${1:-}" in\n'
+        '  list-windows) printf "fm-live-task\\n" ;;\n'
+        '  display-message)\n'
+        '    case "${*: -1}" in\n'
+        '      *"pane_current_command"*) printf "claude\\n" ;;\n'
+        '      *"pane_tty"*) ;;\n'
+        '      *) printf "%%1\\n" ;;\n'
+        '    esac ;;\n'
+        '  capture-pane) printf "Working\\n" ;;\n'
+        'esac\n'
+        'exit 0\n'
+    )
+    tmux_stub.chmod(0o755)
+
+    t0 = 1787911320
+    gen_iso = "2026-08-28T10:02:00Z"
+    wt_dir = shared_home / "projects/wt"
+    wt_dir.mkdir(parents=True)
+    for git_args in (["init", "-q", "-b", "main"],
+                     ["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-qm", "init"]):
+        subprocess.run(["git", "-C", str(wt_dir), *git_args], check=True)
+    (shared_home / "data/backlog.md").write_text(
+        "## In flight\n"
+        "- [ ] live-task - Active work (repo: firstmate) (kind: ship) (since 2026-08-28)\n\n"
+        "## Queued\n"
+        "- [ ] queued-item - Needs pickup (repo: firstmate) (kind: ship) (since 2026-08-27)\n\n"
+        "## Done\n"
+    )
+    (shared_home / "state/live-task.meta").write_text(
+        f"window=fmtest:fm-live-task\nkind=ship\nharness=claude\nbackend=tmux\nworktree={wt_dir}\n"
+    )
+    (shared_home / "state/live-task.status").write_text(f"working [at={t0 - 100}]: running\n")
+    busy_gen = subprocess.check_output(
+        [str(root / "bin/fm-busy-event.sh"), "arm", str(shared_home / "state"), "live-task"], text=True
+    ).strip()
+    subprocess.run(
+        [str(root / "bin/fm-busy-event.sh"), "apply", str(shared_home / "state"), "live-task", "busy",
+         "--gen", busy_gen, "--source", "claude-hook", "--event", "user_prompt_submit"],
+        check=True,
+    )
+    shared_env = environment(shared_home, generation=gen_iso)
+    shared_env["PATH"] = f"{shared_bin}:{shared_env['PATH']}"
+    shared_env["FM_ROOT_OVERRIDE"] = str(shared_code)
+    shared_env["FM_TEST_SNAPSHOT_LOG"] = str(snapshot_log)
+    shared_env["FM_SNAPSHOT_NOW_EPOCH"] = str(t0)
+
+    plain_snap = subprocess.run(
+        [str(root / "bin/fm-fleet-snapshot.sh"), "--secondmate-home-summary"],
+        env=shared_env, capture_output=True, text=True, check=True, timeout=30,
+    )
+    emit_dest = shared_root / "direct-home-input.json"
+    emit_snap = subprocess.run(
+        [str(root / "bin/fm-fleet-snapshot.sh"), "--secondmate-home-summary", "--emit-home-input", str(emit_dest)],
+        env=shared_env, capture_output=True, text=True, check=True, timeout=30,
+    )
+    assert emit_snap.stdout == plain_snap.stdout, "--emit-home-input altered --secondmate-home-summary stdout"
+    assert (emit_dest.stat().st_mode & 0o777) == 0o600
+    emit_payload = json.loads(emit_dest.read_text())
+    assert emit_payload["schema"] == "fm-fleet-home-input.v1" and emit_payload["generated_epoch"] == t0
+    sym_emit = shared_root / "emit-symlink.json"
+    sym_emit_target = shared_root / "emit-symlink-target.json"
+    sym_emit_target.write_text("untouched\n")
+    sym_emit.symlink_to(sym_emit_target)
+    sym_emit_res = subprocess.run(
+        [str(root / "bin/fm-fleet-snapshot.sh"), "--secondmate-home-summary", "--emit-home-input", str(sym_emit)],
+        env=shared_env, capture_output=True, text=True, timeout=30,
+    )
+    assert sym_emit_res.returncode != 0 and sym_emit_target.read_text() == "untouched\n"
+
+    subprocess.run([str(shared_code / "bin/fm-home-summary-refresh.sh")], env=shared_env, check=True, timeout=30)
+    home_input_path = shared_home / "state/.home-input.json"
+    assert home_input_path.is_file() and not home_input_path.is_symlink()
+    assert (home_input_path.stat().st_mode & 0o777) == 0o600
+    cached_doc = json.loads(home_input_path.read_text())
+    assert cached_doc["schema"] == "fm-fleet-home-input.v1" and cached_doc["generated_epoch"] == t0
+
+    def run_open_loops(ol_args, now_epoch, **extra_env):
+        ol_env = dict(shared_env, FM_OPEN_LOOPS_NOW=str(now_epoch))
+        ol_env.update(extra_env)
+        done = subprocess.run(
+            [str(shared_code / "bin/fm-open-loops.sh"), *ol_args],
+            env=ol_env, capture_output=True, text=True, timeout=30,
+        )
+        assert done.returncode == 0, (ol_args, done.stdout, done.stderr)
+        return json.loads(done.stdout)
+
+    def reset_snap_log():
+        snapshot_log.write_text("")
+    def read_snap_log():
+        return [line for line in snapshot_log.read_text().splitlines() if line.strip()]
+
+    reset_snap_log()
+    hb_hit = run_open_loops(["--heartbeat", "--json"], t0 + 60)
+    assert read_snap_log() == [], f"--heartbeat spawned snapshot despite fresh cache: {read_snap_log()}"
+    assert hb_hit["home_input_source"] == "cached" and hb_hit["home_input_generated_epoch"] == t0
+    assert hb_hit["complete"] and {r["subject"] for r in hb_hit["rows"] if r["category"] == "ready_not_started"} == {"queued-item"}
+    assert json.loads((shared_home / "state/open-loops.json").read_text()) == hb_hit
+
+    reset_snap_log()
+    hb_edge = run_open_loops(["--heartbeat", "--json"], t0 + 360)
+    assert read_snap_log() == [] and hb_edge["home_input_source"] == "cached"
+
+    reset_snap_log()
+    json_bypass = run_open_loops(["--json"], t0 + 60)
+    assert len(read_snap_log()) == 1 and read_snap_log()[0] == "--home-input"
+    assert "home_input_source" not in json_bypass
+
+    custom_doc = json.loads(home_input_path.read_text())
+    custom_doc["backlog"]["records"].append(
+        dict(id="cache-only-queued", structured=True, state="queued", since="2026-08-27")
+    )
+    home_input_path.write_text(json.dumps(custom_doc))
+    reset_snap_log()
+    hb_custom = run_open_loops(["--heartbeat", "--json"], t0 + 60)
+    assert read_snap_log() == []
+    assert "cache-only-queued" in {r["subject"] for r in hb_custom["rows"] if r["category"] == "ready_not_started"}
+    home_input_path.write_text(json.dumps(cached_doc))
+
+    fallback_mutations = [
+        ("stale-default", t0 + 361, {}, lambda p: None),
+        ("stale-override", t0 + 11, {"FM_OPEN_LOOPS_HOME_INPUT_MAX_AGE": "10"}, lambda p: None),
+        ("future-clock", t0 - 1, {}, lambda p: None),
+        ("wrong-home", t0 + 60, {}, lambda p: p.write_text(json.dumps(dict(cached_doc, fm_home=str(tmp / "other-home"))))),
+        ("wrong-schema", t0 + 60, {}, lambda p: p.write_text(json.dumps(dict(cached_doc, schema="wrong.v1")))),
+        ("bool-epoch", t0 + 60, {}, lambda p: p.write_text(json.dumps(dict(cached_doc, generated_epoch=True)))),
+        ("bad-tasks", t0 + 60, {}, lambda p: p.write_text(json.dumps(dict(cached_doc, tasks=["bad"])))),
+        ("corrupt-json", t0 + 60, {}, lambda p: p.write_text("{corrupt")),
+        ("missing", t0 + 60, {}, lambda p: p.unlink(missing_ok=True)),
+    ]
+    for label, now_val, extra, mutate in fallback_mutations:
+        home_input_path.write_text(json.dumps(cached_doc))
+        mutate(home_input_path)
+        reset_snap_log()
+        res = run_open_loops(["--heartbeat", "--json"], now_val, **extra)
+        assert read_snap_log() == ["--home-input"], f"{label} did not fall back to fresh snapshot: {read_snap_log()}"
+        assert res["home_input_source"] == "fresh" and res["complete"], (label, res)
+        assert "cache-only-queued" not in {r["subject"] for r in res["rows"] if r["category"] == "ready_not_started"}
+
+    home_input_path.unlink(missing_ok=True)
+    sym_input_target = shared_root / "valid-cache-copy.json"
+    sym_input_target.write_text(json.dumps(cached_doc))
+    home_input_path.symlink_to(sym_input_target)
+    reset_snap_log()
+    sym_res = run_open_loops(["--heartbeat", "--json"], t0 + 60)
+    assert read_snap_log() == ["--home-input"] and sym_res["home_input_source"] == "fresh"
+    sym_input_target.write_text("keep-symlink-dest\n")
+    subprocess.run([str(shared_code / "bin/fm-home-summary-refresh.sh")], env=shared_env, check=True, timeout=30)
+    assert home_input_path.is_symlink() and sym_input_target.read_text() == "keep-symlink-dest\n"
+    print("ok - shared home-input producer avoids snapshot forks on heartbeat and falls back safely on all invalid/bypass paths", flush=True)
+
+    py_probe_log = tmp / "py-probes.log"
+    real_py = shutil.which("python3")
+    assert real_py
+    def make_py_dir(dirname, label, rc):
+        d = tmp / dirname
+        d.mkdir()
+        (d / "bash").symlink_to(bash_bin)
+        p = d / "python3"
+        p.write_text(f'#!{bash_bin}\nprintf "%s\\n" "{label}" >> "{py_probe_log}"\nexit {rc}\n')
+        p.chmod(0o755)
+        return d, p
+    posix_a, posix_a_py = make_py_dir("py-posix-a", "posix_a", 0)
+    posix_b, posix_b_py = make_py_dir("py-posix-b", "posix_b", 0)
+    win_py_dir, win_py_bin = make_py_dir("py-win", "win", 1)
+    empty_py_dir = tmp / "py-empty"
+    empty_py_dir.mkdir()
+    (empty_py_dir / "bash").symlink_to(bash_bin)
+    py_probe_log.write_text("")
+    timeout_lib = root / "bin/fm-timeout-lib.sh"
+    cache_script = '''
+      . "$1"
+      fm_posix_python || exit 11
+      [ "$_FM_POSIX_PYTHON" = yes ] && [ "$_FM_POSIX_PYTHON_BIN" = "$2" ] || exit 12
+      # Same PATH in child bash subshell must hit cache with 0 python3 spawns.
+      bash -c '. "$1"; fm_posix_python && fm_posix_python' _ "$1" || exit 13
+      # Changing PATH to a different posix python3 must invalidate and re-probe.
+      PATH="$3" bash -c '. "$1"; fm_posix_python && [ "$_FM_POSIX_PYTHON_BIN" = "$2" ]' _ "$1" "$4" || exit 14
+      # Changing PATH to a non-POSIX python3 must invalidate, probe once, and cache negative across children.
+      PATH="$5" bash -c '
+        . "$1"
+        ! fm_posix_python || exit 21
+        [ "$_FM_POSIX_PYTHON" = no ] && [ "$_FM_POSIX_PYTHON_BIN" = "$2" ] || exit 22
+        bash -c ". \"\\$1\"; ! fm_posix_python" _ "$1" || exit 23
+      ' _ "$1" "$6" || exit 15
+      # PATH with no python3 clears _FM_POSIX_PYTHON_BIN and re-enables when PATH restores posix_a.
+      PATH="$7" bash -c '
+        . "$1"
+        ! fm_posix_python || exit 31
+        [ "$_FM_POSIX_PYTHON" = no ] && [ -z "$_FM_POSIX_PYTHON_BIN" ] || exit 32
+        PATH="$2" bash -c ". \"\\$1\"; fm_posix_python" _ "$1" || exit 33
+      ' _ "$1" "$8" || exit 16
+    '''
+    py_res = subprocess.run(
+        [bash_bin, "-c", cache_script, "_", str(timeout_lib), str(posix_a_py),
+         str(posix_b), str(posix_b_py), str(win_py_dir), str(win_py_bin), str(empty_py_dir), str(posix_a)],
+        env=dict(os.environ, PATH=str(posix_a)), capture_output=True, text=True, timeout=20,
+    )
+    assert py_res.returncode == 0, (py_res.returncode, py_res.stdout, py_res.stderr)
+    assert py_probe_log.read_text().splitlines() == ["posix_a", "posix_b", "win", "posix_a"], py_probe_log.read_text()
+    # Sensitivity control: unsetting _FM_POSIX_PYTHON in the same-PATH child forces a new probe.
+    sens_res = subprocess.run(
+        [bash_bin, "-c", '. "$1"; fm_posix_python && bash -c "unset _FM_POSIX_PYTHON; . \\"$1\\"; fm_posix_python"', "_", str(timeout_lib)],
+        env=dict(os.environ, PATH=str(posix_a)), capture_output=True, text=True, timeout=20,
+    )
+    assert sens_res.returncode == 0
+    assert py_probe_log.read_text().splitlines() == ["posix_a", "posix_b", "win", "posix_a", "posix_a", "posix_a"]
+    print("ok - fm_posix_python exports PATH-keyed cache across child shells and invalidates on PATH changes", flush=True)
 finally:
     for gate in gates:
         gate.unlink(missing_ok=True)

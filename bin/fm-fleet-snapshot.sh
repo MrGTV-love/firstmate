@@ -127,7 +127,9 @@
 set -u
 
 JSON_TRANSPORT_DIR=
+EMIT_HOME_INPUT_STAGE=
 cleanup_json_files() {
+  [ -z "$EMIT_HOME_INPUT_STAGE" ] || rm -f -- "$EMIT_HOME_INPUT_STAGE" 2>/dev/null || true
   [ -n "$JSON_TRANSPORT_DIR" ] || return 0
   rm -rf -- "$JSON_TRANSPORT_DIR"
 }
@@ -260,7 +262,7 @@ snapshot_run_progress() {  # <no-progress-seconds> <command...>
 usage() {
   cat <<'EOF'
 usage: fm-fleet-snapshot.sh --json
-       fm-fleet-snapshot.sh --secondmate-home-summary
+       fm-fleet-snapshot.sh --secondmate-home-summary [--emit-home-input <path>]
 
 Print a structured snapshot of the firstmate fleet.
 JSON is the stable machine-readable output contract. The default snapshot
@@ -272,6 +274,9 @@ without worker observations or cross-home collection.
 --home-input emits uncapped local backlog and direct reports with worker observations,
 without contribution polling or cross-home summaries (fm-fleet-home-input.v1).
 
+--emit-home-input <path> (valid only with --secondmate-home-summary) also writes
+the uncapped fm-fleet-home-input.v1 payload with generated_epoch atomically (mode 0600,
+refusing symlinked or directory targets) without altering --secondmate-home-summary stdout.
 --secondmate-home-summary emits the bounded structured summary used after a
 validated registered-home handoff. It is local-only, skips nested secondmate
 aggregation, includes generated_epoch for freshness arithmetic, and marks
@@ -322,15 +327,47 @@ since date, and re-holding with --until remains the durable deferral.
 EOF
 }
 
-OUTPUT_MODE=json
-case "${1:---json}" in
-  --json) ;;
-  --secondmate-home-summary) OUTPUT_MODE=secondmate-home-summary ;;
-  --contribution-input) OUTPUT_MODE=contribution-input ;;
-  --home-input) OUTPUT_MODE="home-input" ;;
-  -h|--help) usage; exit 0 ;;
-  *) usage >&2; exit 2 ;;
-esac
+OUTPUT_MODE=
+EMIT_HOME_INPUT_PATH=
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --json|--secondmate-home-summary|--contribution-input|--home-input)
+      if [ -n "$OUTPUT_MODE" ]; then
+        usage >&2
+        exit 2
+      fi
+      OUTPUT_MODE=${1#--}
+      shift
+      ;;
+    --emit-home-input)
+      if [ "$#" -lt 2 ] || [ -z "$2" ]; then
+        usage >&2
+        exit 2
+      fi
+      EMIT_HOME_INPUT_PATH=$2
+      shift 2
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    *)
+      usage >&2
+      exit 2
+      ;;
+  esac
+done
+[ -n "$OUTPUT_MODE" ] || OUTPUT_MODE=json
+if [ -n "$EMIT_HOME_INPUT_PATH" ]; then
+  if [ "$OUTPUT_MODE" != secondmate-home-summary ]; then
+    echo "fm-fleet-snapshot: --emit-home-input requires --secondmate-home-summary" >&2
+    exit 2
+  fi
+  if [ -L "$EMIT_HOME_INPUT_PATH" ] || [ -d "$EMIT_HOME_INPUT_PATH" ]; then
+    echo "fm-fleet-snapshot: --emit-home-input target must not be a symlink or directory: $EMIT_HOME_INPUT_PATH" >&2
+    exit 1
+  fi
+fi
 
 command -v jq >/dev/null 2>&1 || { echo "fm-fleet-snapshot: jq not found" >&2; exit 1; }
 
@@ -2356,9 +2393,36 @@ else
   exit 1
 fi
 
+emit_home_input_file() {  # <dest-path> <backlog-json-file> <tasks-json-file>
+  local dest=$1 backlog_file=$2 tasks_file=$3
+  if [ -L "$dest" ] || [ -d "$dest" ]; then
+    echo "fm-fleet-snapshot: --emit-home-input target must not be a symlink or directory: $dest" >&2
+    return 1
+  fi
+  EMIT_HOME_INPUT_STAGE=$(umask 077; mktemp "${dest}.XXXXXX") || return 1
+  jq -n \
+    --arg home "$FM_HOME" \
+    --argjson generated_epoch "$SNAPSHOT_EPOCH" \
+    --slurpfile backlog "$backlog_file" \
+    --slurpfile tasks "$tasks_file" \
+    '{schema:"fm-fleet-home-input.v1",fm_home:$home,generated_epoch:$generated_epoch,backlog:$backlog[0],tasks:$tasks[0]}' \
+    > "$EMIT_HOME_INPUT_STAGE" || return 1
+  chmod 600 "$EMIT_HOME_INPUT_STAGE" || return 1
+  if [ -L "$dest" ] || [ -d "$dest" ]; then
+    echo "fm-fleet-snapshot: --emit-home-input target must not be a symlink or directory: $dest" >&2
+    return 1
+  fi
+  mv -f -- "$EMIT_HOME_INPUT_STAGE" "$dest" || return 1
+  EMIT_HOME_INPUT_STAGE=
+}
+
 if [ "$OUTPUT_MODE" = secondmate-home-summary ]; then
   secondmate_home_summary_json "$BACKLOG_JSON_FILE" "$TASKS_JSON_FILE" \
     || { echo "fm-fleet-snapshot: secondmate home summary failed" >&2; exit 1; }
+  if [ -n "$EMIT_HOME_INPUT_PATH" ]; then
+    emit_home_input_file "$EMIT_HOME_INPUT_PATH" "$BACKLOG_JSON_FILE" "$TASKS_JSON_FILE" \
+      || { echo "fm-fleet-snapshot: emit home input failed" >&2; exit 1; }
+  fi
   exit 0
 fi
 

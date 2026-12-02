@@ -35,7 +35,12 @@
 # be created (as when the home's state directory is gone: a retired home or a removed
 # test fixture can never grant it), or when its holder is gone and the existing
 # stale-owner reclaim in fm_lock_try_acquire_steal_mutex could not take it over.
-# No reader can observe temporary output through the ledger path.
+# No reader can observe temporary output through the ledger path. On acquiring the
+# exclusive refresh lock (and its fence), any leftover regular non-symlink
+# staging files from a killed prior attempt are swept before creating new ones.
+# When the snapshot succeeds, the shared fm-fleet-home-input.v1 document is also
+# atomically installed (mode 0600, non-symlink destination check) to
+# state/.home-input.json.
 #
 # With --best-effort, a failure is appended to the bounded home-local
 # state/.home-summary-refresh.log when available, with stderr as the bounded
@@ -73,6 +78,7 @@ DATA="${FM_DATA_OVERRIDE:-$FM_HOME/data}"
 CONFIG="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
 PROJECTS="${FM_PROJECTS_OVERRIDE:-$FM_HOME/projects}"
 LEDGER="$STATE/home-summary.json"
+HOME_INPUT_DEST="$STATE/.home-input.json"
 ERROR_LOG="$STATE/.home-summary-refresh.log"
 REFRESH_LOCK="$STATE/.home-summary-refresh.lock"
 PENDING_MARK="$STATE/.home-summary-refresh.pending"
@@ -88,6 +94,7 @@ HOME_SUMMARY_ERROR=
 HOME_SUMMARY_FAILURE_STAMP=
 HOME_SUMMARY_TMP=
 HOME_SUMMARY_ERR_TMP=
+HOME_INPUT_STAGE=
 HOME_SUMMARY_LOCK_HELD=0
 HOME_SUMMARY_FENCE_HELD=0
 HOME_SUMMARY_SKIPPED_STATUS=75
@@ -140,11 +147,25 @@ fi
 home_summary_cleanup() {
   [ -z "$HOME_SUMMARY_TMP" ] || rm -f -- "$HOME_SUMMARY_TMP" 2>/dev/null || true
   [ -z "$HOME_SUMMARY_ERR_TMP" ] || rm -f -- "$HOME_SUMMARY_ERR_TMP" 2>/dev/null || true
+  [ -z "$HOME_INPUT_STAGE" ] || rm -f -- "$HOME_INPUT_STAGE" 2>/dev/null || true
   if [ "$HOME_SUMMARY_LOCK_HELD" -eq 1 ]; then
     fm_lock_release "$REFRESH_LOCK" || true
     HOME_SUMMARY_LOCK_HELD=0
   fi
   home_summary_unfence
+}
+
+home_summary_sweep_staging() {
+  local f base
+  for f in "$STATE"/.home-summary.json.?* "$STATE"/.home-summary-error.?* "$STATE"/.home-input.json.?*; do
+    [ -f "$f" ] && [ ! -L "$f" ] || continue
+    base=${f##*/}
+    case "$base" in
+      .home-summary.json.?*|.home-summary-error.?*|.home-input.json.?*)
+        rm -f -- "$f" 2>/dev/null || true
+        ;;
+    esac
+  done
 }
 
 home_summary_fail() {
@@ -175,6 +196,7 @@ home_summary_refresh_once() {
   fi
   HOME_SUMMARY_LOCK_HELD=0
   rm -f -- "$PENDING_MARK" 2>/dev/null || true
+  home_summary_sweep_staging
   home_summary_unfence
   HOME_SUMMARY_TMP=$(umask 077; mktemp "$STATE/.home-summary.json.XXXXXX") || {
     home_summary_fail "could not create an atomic publication file in $STATE"
@@ -182,6 +204,10 @@ home_summary_refresh_once() {
   }
   HOME_SUMMARY_ERR_TMP=$(umask 077; mktemp "$STATE/.home-summary-error.XXXXXX") || {
     home_summary_fail "could not create a producer diagnostic file in $STATE"
+    return 1
+  }
+  HOME_INPUT_STAGE=$(umask 077; mktemp "$STATE/.home-input.json.XXXXXX") || {
+    home_summary_fail "could not create an atomic home-input staging file in $STATE"
     return 1
   }
 
@@ -193,6 +219,7 @@ home_summary_refresh_once() {
     FM_CONFIG_OVERRIDE="$CONFIG" \
     FM_PROJECTS_OVERRIDE="$PROJECTS" \
     "$SCRIPT_DIR/fm-fleet-snapshot.sh" --secondmate-home-summary \
+      --emit-home-input "$HOME_INPUT_STAGE" \
       > "$HOME_SUMMARY_TMP" 2> "$HOME_SUMMARY_ERR_TMP"; then
     producer_rc=0
   else
@@ -248,6 +275,15 @@ home_summary_refresh_once() {
     return 1
   fi
   HOME_SUMMARY_TMP=
+  if [ -s "$HOME_INPUT_STAGE" ] && [ ! -L "$HOME_INPUT_STAGE" ] \
+    && [ ! -L "$HOME_INPUT_DEST" ] && [ ! -d "$HOME_INPUT_DEST" ] \
+    && chmod 600 "$HOME_INPUT_STAGE" 2>/dev/null \
+    && mv -f -- "$HOME_INPUT_STAGE" "$HOME_INPUT_DEST" 2>/dev/null; then
+    HOME_INPUT_STAGE=
+  elif [ -n "$HOME_INPUT_STAGE" ]; then
+    rm -f -- "$HOME_INPUT_STAGE" 2>/dev/null || true
+    HOME_INPUT_STAGE=
+  fi
   rm -f -- "$STREAK_FILE" 2>/dev/null || true
   home_summary_unfence
   trap - EXIT HUP INT TERM

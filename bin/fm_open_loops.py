@@ -38,6 +38,7 @@ RED_CONCLUSIONS = {"failure", "timed_out", "cancelled", "action_required", "star
 GITHUB_PR = re.compile(r"https://github[.]com/([^/]+/[^/]+)/pull/(\d+)")
 DAY_SECONDS = int(dt.timedelta(days=1).total_seconds())  # policy: longest deferral, unseen-row retention
 RECEIPT_SECONDS = int(dt.timedelta(hours=4).total_seconds())  # policy: current-turn receipt answer bound
+DEFAULT_HOME_INPUT_MAX_AGE = 360  # seconds state/.home-input.json remains usable by --heartbeat (over HOME_SUMMARY_INTERVAL = 300s)
 RECORD_NAME = re.compile(r"[0-9]+[.]msg")
 # A return-pending record holds three short lines (spawn_gen=, slot=, child=); a linked one is
 # read only up to this many bytes, and a longer target gives no evidence.
@@ -113,6 +114,66 @@ def fingerprint(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
 
 
+def home_input_max_age():
+    raw = os.environ.get("FM_OPEN_LOOPS_HOME_INPUT_MAX_AGE", "").strip()
+    if raw and re.fullmatch(r"[0-9]+", raw):
+        return int(raw)
+    return DEFAULT_HOME_INPUT_MAX_AGE
+
+
+def try_read_cached_home_input(state, home, now, max_age):
+    """Read and validate state/.home-input.json when fresh for this home; return None on any miss."""
+    path = state / ".home-input.json"
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    try:
+        if not stat.S_ISREG(os.lstat(path).st_mode):
+            return None
+        fd = os.open(path, flags)
+    except OSError:
+        return None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None
+        with os.fdopen(fd, "r", encoding="utf-8") as stream:
+            fd = None
+            snap = json.load(stream)
+    except (OSError, ValueError, UnicodeDecodeError):
+        return None
+    finally:
+        if fd is not None:
+            os.close(fd)
+    if not isinstance(snap, dict) or snap.get("schema") != "fm-fleet-home-input.v1":
+        return None
+    fm_home = snap.get("fm_home")
+    if not isinstance(fm_home, str) or not fm_home:
+        return None
+    try:
+        if Path(fm_home).resolve() != home.resolve():
+            return None
+    except (OSError, ValueError, RuntimeError):
+        return None
+    generated_epoch = snap.get("generated_epoch")
+    if type(generated_epoch) is not int:
+        return None
+    age = now - generated_epoch
+    if age < 0 or age > max_age:
+        return None
+    backlog = snap.get("backlog")
+    tasks = snap.get("tasks")
+    if not isinstance(backlog, dict) or not isinstance(backlog.get("records"), list):
+        return None
+    if any(not isinstance(record, dict) for record in backlog["records"]):
+        return None
+    if not isinstance(tasks, list) or any(
+            not isinstance(task, dict) or not isinstance(task.get("id"), str)
+            or not isinstance(task.get("kind"), str)
+            or not isinstance(task.get("current_state"), dict)
+            or not isinstance(task.get("endpoint"), dict)
+            for task in tasks):
+        return None
+    return snap
+
+
 COMPACT_DURATION = re.compile(r"^(?:(\d+)d)?(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$")
 AXI_ACTIVE_STEPS_HEADER = re.compile(r"^(\s*)active_steps\[\d+\]\{([^}]*)\}:\s*$")
 AXI_LAST_ACTIVITY = re.compile(r"^(?:quiet\s+)?([0-9dhms]+)\s+ago(?::\s*.*)?$")
@@ -180,9 +241,12 @@ def parse_axi_active_steps(toon_text):
 
 
 class Collector:
-    def __init__(self, home, now):
+    def __init__(self, home, now, heartbeat=False):
         self.home = Path(home).resolve()
         self.now = now
+        self.heartbeat = bool(heartbeat)
+        self.home_input_source = "fresh" if self.heartbeat else None
+        self.home_input_generated_epoch = None
         self.fixed_now = "FM_OPEN_LOOPS_NOW" in os.environ
         self.state = Path(os.environ.get("FM_STATE_OVERRIDE") or self.home / "state")
         self.data = Path(os.environ.get("FM_DATA_OVERRIDE") or self.home / "data")
@@ -401,9 +465,21 @@ class Collector:
         self.state_files = sorted(self.state.iterdir())
 
     def read_snapshot(self):
-        snap = json.loads(self.run([BIN / "fm-fleet-snapshot.sh", "--home-input"]))
-        if snap.get("schema") != "fm-fleet-home-input.v1":
-            raise ValueError("unsupported fleet snapshot")
+        snap = None
+        if self.heartbeat:
+            snap = try_read_cached_home_input(self.state, self.home, self.now, home_input_max_age())
+        if snap is not None:
+            self.home_input_source = "cached"
+            self.home_input_generated_epoch = snap["generated_epoch"]
+        else:
+            if self.heartbeat:
+                self.home_input_source = "fresh"
+                self.home_input_generated_epoch = None
+            snap = json.loads(self.run([BIN / "fm-fleet-snapshot.sh", "--home-input"]))
+            if snap.get("schema") != "fm-fleet-home-input.v1":
+                raise ValueError("unsupported fleet snapshot")
+            if self.heartbeat and type(snap.get("generated_epoch")) is int:
+                self.home_input_generated_epoch = snap["generated_epoch"]
         self.direct_reports = snap["tasks"]
         self.tasks = [t for t in self.direct_reports if t["kind"] != "secondmate"]
         self.backlog = [r for r in snap["backlog"]["records"] if r.get("structured")]
@@ -1585,6 +1661,9 @@ class Collector:
         report = dict(schema="fm-open-loops.v1", generated_epoch=self.stale_generated or self.now,
                       home=str(self.home), complete=not self.degraded and not self.stale_reason,
                       rows=rows)
+        if self.heartbeat and self.home_input_source is not None:
+            report["home_input_source"] = self.home_input_source
+            report["home_input_generated_epoch"] = self.home_input_generated_epoch
         if self.stale_reason:
             report.update(stale=True, stale_reason=self.stale_reason,
                           stale_until_epoch=self.quota_reset())
@@ -2759,7 +2838,7 @@ def main():
         except (BlockingIOError, PermissionError):
             os.close(lock_fd)
             return 0
-        collector = Collector(home, now)
+        collector = Collector(home, now, heartbeat=args.heartbeat)
     except (OSError, ValueError) as error:
         print("error: " + json.dumps(str(error)))
         return 1
