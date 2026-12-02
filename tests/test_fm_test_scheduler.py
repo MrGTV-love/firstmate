@@ -7,7 +7,6 @@ import subprocess
 import sys
 import tempfile
 import unittest
-import xml.etree.ElementTree as ET
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -706,66 +705,34 @@ class TestConcurrencyAdmissionAndReporting(unittest.TestCase):
             with self.assertRaisesRegex(SchedulerError, "already-sharded lane"):
                 build_plan(PlanRequest(lane="portable-serial-1of2", shard=(1, 2)), repo_root=root)
 
-    def test_format_report_json_junit_and_aggregate(self) -> None:
+    def test_format_report_aggregate(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             tmp = Path(td)
-            records = tmp / "records.tsv"
-            families = tmp / "families.tsv"
-            records.write_text(
-                "tests/fm-a.test.sh\tpure-contract-unit\tnone\t0\t120\tfalse\t\t80\n"
-                "tests/fm-b.test.sh\tserial-stateful\therdr\t0\t45\ttrue\therdr missing\t\n",
-                encoding="utf-8",
-            )
-            families.write_text(
-                "pure-contract-unit\t1\t120\t0\nserial-stateful\t1\t45\t0\n",
-                encoding="utf-8",
-            )
             json1 = tmp / "shard1.json"
-            junit = tmp / "shard1.xml"
-            rc = scheduler_main(
-                [
-                    "format-report",
-                    "--started-at",
-                    "2026-11-30T00:00:00Z",
-                    "--finished-at",
-                    "2026-11-30T00:00:01Z",
-                    "--run-id",
-                    "run-1",
-                    "--total",
-                    "2",
-                    "--failed",
-                    "0",
-                    "--skipped-gate",
-                    "1",
-                    "--duration-ms",
-                    "165",
-                    "--selection",
-                    "lane=portable-serial-1of2",
-                    "--records-tsv",
-                    str(records),
-                    "--families-tsv",
-                    str(families),
-                    "--json-out",
-                    str(json1),
-                    "--junit-xml",
-                    str(junit),
-                ]
+            json1.write_text(
+                json.dumps(
+                    {
+                        "run_id": "run-1",
+                        "selection": "lane=portable-serial-1of2",
+                        "started_at": "2026-11-30T00:00:00Z",
+                        "finished_at": "2026-11-30T00:00:01Z",
+                        "summary": {"total": 2, "failed": 0, "skipped_gate": 1, "duration_ms": 165},
+                        "scripts": [
+                            {"path": "tests/fm-a.test.sh", "duration_ms": 120, "cpu_ms": 80, "exit": 0},
+                            {"path": "tests/fm-b.test.sh", "duration_ms": 45, "cpu_ms": None, "exit": 0},
+                        ],
+                    }
+                ),
+                encoding="utf-8",
             )
-            self.assertEqual(rc, 0)
-            payload = json.loads(json1.read_text(encoding="utf-8"))
-            self.assertEqual(payload["summary"]["total"], 2)
-            self.assertEqual(payload["summary"]["skipped_gate"], 1)
-            self.assertEqual(payload["scripts"][0]["cpu_ms"], 80)
-            tree = ET.parse(junit)
-            self.assertEqual(tree.getroot().attrib["tests"], "2")
-
             agg = tmp / "combined.json"
             rc_agg = scheduler_main(["format-report", "--aggregate-json", str(agg), "--", str(json1)])
             self.assertEqual(rc_agg, 0)
             agg_data = json.loads(agg.read_text(encoding="utf-8"))
             self.assertEqual(agg_data["summary"]["total"], 2)
+            self.assertEqual(agg_data["summary"]["skipped_gate"], 1)
             self.assertEqual(agg_data["scripts"][0]["cpu_ms"], 80)
-
+            self.assertEqual(agg_data["scripts"][0]["lane_selection"], "lane=portable-serial-1of2")
 
 if __name__ == "__main__":
     unittest.main()

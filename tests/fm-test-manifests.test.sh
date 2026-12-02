@@ -261,7 +261,7 @@ PY
 make_refresh_fixture() {
   local repo=$1 name
   mkdir -p "$repo/bin" "$repo/tests"
-  cp "$REFRESHER" "$repo/bin/"
+  cp "$REFRESHER" "$ROOT/bin/fm_test_scheduler.py" "$repo/bin/"
   cat >"$repo/bin/fm-test-run.sh" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"${0%/bin/*}/coverage-calls"

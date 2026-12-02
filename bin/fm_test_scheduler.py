@@ -16,7 +16,6 @@ from pathlib import Path, PurePosixPath
 import re
 import subprocess
 from typing import Literal, Sequence
-import xml.etree.ElementTree as ET
 
 QueryMode = Literal[
     "execute",
@@ -2284,164 +2283,59 @@ def _cmd_lint_partition(args: argparse.Namespace) -> int:
     return 0
 
 
-def _write_junit_xml(
-    out_path: Path,
-    selection: str,
-    duration_ms: int,
-    scripts: Sequence[dict[str, object]],
-) -> None:
-    total = len(scripts)
-    failures = sum(1 for s in scripts if int(s.get("exit") or 0) != 0)
-    skipped = sum(1 for s in scripts if bool(s.get("gate_skip")))
-    suite = ET.Element(
-        "testsuite",
-        {
-            "name": selection or "fm-test-run",
-            "tests": str(total),
-            "failures": str(failures),
-            "skipped": str(skipped),
-            "time": f"{duration_ms / 1000.0:.3f}",
-        },
-    )
-    for row in scripts:
-        tc = ET.SubElement(
-            suite,
-            "testcase",
-            {
-                "classname": str(row.get("family") or "unclassified"),
-                "name": str(row.get("path") or ""),
-                "time": f"{int(row.get('duration_ms') or 0) / 1000.0:.3f}",
-            },
-        )
-        exit_code = int(row.get("exit") or 0)
-        if exit_code != 0:
-            fail_el = ET.SubElement(tc, "failure", {"message": f"exit {exit_code}"})
-            fail_el.text = f"script exited with status {exit_code}"
-        elif bool(row.get("gate_skip")):
-            ET.SubElement(tc, "skipped", {"message": str(row.get("gate_skip_reason") or "gate skip")})
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    tree = ET.ElementTree(suite)
-    ET.indent(tree, space="  ")
-    tree.write(out_path, encoding="utf-8", xml_declaration=True)
-
-
 def _cmd_format_report(args: argparse.Namespace) -> int:
-    if args.aggregate_json:
-        out = Path(args.aggregate_json)
-        inputs = [Path(p) for p in args.inputs]
-        if not inputs:
-            raise SchedulerError("--aggregate-json requires at least one input timing JSON")
-        lanes: list[dict[str, object]] = []
-        all_scripts: list[dict[str, object]] = []
-        failed = 0
-        skipped = 0
-        total = 0
-        wall_ms = 0
-        for path in inputs:
-            doc = json.loads(path.read_text(encoding="utf-8"))
-            summary = doc.get("summary") or {}
-            lanes.append(
-                {
-                    "path": str(path),
-                    "run_id": doc.get("run_id"),
-                    "selection": doc.get("selection"),
-                    "started_at": doc.get("started_at"),
-                    "finished_at": doc.get("finished_at"),
-                    "summary": summary,
-                }
-            )
-            total += int(summary.get("total") or 0)
-            failed += int(summary.get("failed") or 0)
-            skipped += int(summary.get("skipped_gate") or 0)
-            wall_ms = max(wall_ms, int(summary.get("duration_ms") or 0))
-            for s in doc.get("scripts") or []:
-                row = dict(s)
-                row["lane_selection"] = doc.get("selection")
-                row["lane_run_id"] = doc.get("run_id")
-                all_scripts.append(row)
-        all_scripts.sort(key=lambda s: (-int(s.get("duration_ms") or 0), str(s.get("path") or "")))
-        agg = {
-            "kind": "aggregate",
-            "lanes": lanes,
-            "summary": {
-                "lanes": len(lanes),
-                "total": total,
-                "failed": failed,
-                "skipped_gate": skipped,
-                "critical_path_duration_ms": wall_ms,
-            },
-            "scripts": all_scripts,
-            "slowest": all_scripts[:15],
-        }
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(json.dumps(agg, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-        print(
-            f"FM_TEST_AGGREGATE lanes={len(lanes)} total={total} failed={failed} "
-            f"skipped_gate={skipped} critical_path_duration_ms={wall_ms}"
+    out = Path(args.aggregate_json)
+    inputs = [Path(p) for p in args.inputs]
+    if not inputs:
+        raise SchedulerError("--aggregate-json requires at least one input timing JSON")
+    lanes: list[dict[str, object]] = []
+    all_scripts: list[dict[str, object]] = []
+    failed = 0
+    skipped = 0
+    total = 0
+    wall_ms = 0
+    for path in inputs:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        summary = doc.get("summary") or {}
+        lanes.append(
+            {
+                "path": str(path),
+                "run_id": doc.get("run_id"),
+                "selection": doc.get("selection"),
+                "started_at": doc.get("started_at"),
+                "finished_at": doc.get("finished_at"),
+                "summary": summary,
+            }
         )
-        return 0
-
-    scripts: list[dict[str, object]] = []
-    if args.records_tsv and Path(args.records_tsv).is_file():
-        for raw_line in Path(args.records_tsv).read_text(encoding="utf-8").splitlines():
-            if not raw_line:
-                continue
-            path, family, expected, exit_s, dur_s, gate, reason, cpu_s = raw_line.split("\t")
-            scripts.append(
-                {
-                    "path": path,
-                    "family": family,
-                    "expected_gate_skip": expected,
-                    "duration_ms": int(dur_s),
-                    "cpu_ms": int(cpu_s) if cpu_s else None,
-                    "exit": int(exit_s),
-                    "gate_skip": gate == "true",
-                    "gate_skip_reason": reason,
-                }
-            )
-
-    families: list[dict[str, object]] = []
-    if args.families_tsv and Path(args.families_tsv).is_file():
-        for raw_line in Path(args.families_tsv).read_text(encoding="utf-8").splitlines():
-            if not raw_line:
-                continue
-            name, count_s, dur_s, failed_s = raw_line.split("\t")
-            families.append(
-                {
-                    "name": name,
-                    "count": int(count_s),
-                    "duration_ms": int(dur_s),
-                    "failed": int(failed_s),
-                }
-            )
-    families.sort(key=lambda row: str(row["name"]))
-
-    if args.json_out:
-        out_json = Path(args.json_out)
-        out_json.parent.mkdir(parents=True, exist_ok=True)
-        doc = {
-            "run_id": args.run_id or "",
-            "started_at": args.started_at or "",
-            "finished_at": args.finished_at or "",
-            "selection": args.selection or "",
-            "summary": {
-                "total": int(args.total),
-                "failed": int(args.failed),
-                "skipped_gate": int(args.skipped_gate),
-                "duration_ms": int(args.duration_ms),
-            },
-            "scripts": scripts,
-            "families": families,
-        }
-        out_json.write_text(json.dumps(doc, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-
-    if args.junit_xml:
-        _write_junit_xml(
-            Path(args.junit_xml),
-            args.selection or "",
-            int(args.duration_ms),
-            scripts,
-        )
+        total += int(summary.get("total") or 0)
+        failed += int(summary.get("failed") or 0)
+        skipped += int(summary.get("skipped_gate") or 0)
+        wall_ms = max(wall_ms, int(summary.get("duration_ms") or 0))
+        for s in doc.get("scripts") or []:
+            row = dict(s)
+            row["lane_selection"] = doc.get("selection")
+            row["lane_run_id"] = doc.get("run_id")
+            all_scripts.append(row)
+    all_scripts.sort(key=lambda s: (-int(s.get("duration_ms") or 0), str(s.get("path") or "")))
+    agg = {
+        "kind": "aggregate",
+        "lanes": lanes,
+        "summary": {
+            "lanes": len(lanes),
+            "total": total,
+            "failed": failed,
+            "skipped_gate": skipped,
+            "critical_path_duration_ms": wall_ms,
+        },
+        "scripts": all_scripts,
+        "slowest": all_scripts[:15],
+    }
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(agg, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    print(
+        f"FM_TEST_AGGREGATE lanes={len(lanes)} total={total} failed={failed} "
+        f"skipped_gate={skipped} critical_path_duration_ms={wall_ms}"
+    )
     return 0
 
 
@@ -2492,19 +2386,7 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     p_lint.add_argument("paths", nargs="*")
 
     p_rep = sub.add_parser("format-report")
-    p_rep.add_argument("--json-out", default=None)
-    p_rep.add_argument("--junit-xml", default=None)
-    p_rep.add_argument("--aggregate-json", default=None)
-    p_rep.add_argument("--started-at", default="")
-    p_rep.add_argument("--finished-at", default="")
-    p_rep.add_argument("--run-id", default="")
-    p_rep.add_argument("--total", type=int, default=0)
-    p_rep.add_argument("--failed", type=int, default=0)
-    p_rep.add_argument("--skipped-gate", type=int, default=0)
-    p_rep.add_argument("--duration-ms", type=int, default=0)
-    p_rep.add_argument("--selection", default="")
-    p_rep.add_argument("--records-tsv", default=None)
-    p_rep.add_argument("--families-tsv", default=None)
+    p_rep.add_argument("--aggregate-json", required=True)
     p_rep.add_argument("inputs", nargs="*")
 
     return parser

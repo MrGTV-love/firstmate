@@ -118,13 +118,16 @@ fi
 
 [ -d "$INPUT_DIR" ] || die "input directory not found: $INPUT_DIR"
 
-python3 - "$ROOT" "$INPUT_DIR" "$MANIFEST_FILE" "$FROM_GITHUB" <<'PY'
+python3 - "$ROOT" "$INPUT_DIR" "$MANIFEST_FILE" "$FROM_GITHUB" "$SCRIPT_DIR" <<'PY'
 import json
 import os
 import re
 import sys
 import tempfile
 from pathlib import Path
+
+sys.path.insert(0, sys.argv[5])
+import fm_test_scheduler
 
 root = Path(sys.argv[1])
 input_dir = Path(sys.argv[2])
@@ -142,15 +145,6 @@ LANE_JOBS = {
 }
 
 
-def no_duplicate_keys(pairs):
-    out = {}
-    for k, v in pairs:
-        if k in out:
-            raise SystemExit(f"fm-refresh-test-hints: duplicate JSON key {k!r} in {manifest_file}")
-        out[k] = v
-    return out
-
-
 def lane_from_selection(selection):
     if not isinstance(selection, str):
         return None
@@ -166,54 +160,17 @@ def lane_from_selection(selection):
     return lane if jobs == LANE_JOBS[lane] else None
 
 
-if not manifest_file.is_file():
-    raise SystemExit(f"fm-refresh-test-hints: manifest not found: {manifest_file}")
-
 try:
-    manifest = json.loads(manifest_file.read_text(encoding="utf-8"), object_pairs_hook=no_duplicate_keys)
-except (OSError, ValueError) as exc:
-    raise SystemExit(f"fm-refresh-test-hints: invalid manifest {manifest_file}: {exc}") from exc
+    manifest = fm_test_scheduler._load_manifest(root, manifest_file, require_exists=True)
+except ValueError as exc:
+    raise SystemExit(f"fm-refresh-test-hints: {exc}") from exc
 
-if not isinstance(manifest, dict) or manifest.get("schema_version") != 1 or isinstance(manifest.get("schema_version"), bool):
-    raise SystemExit(f"fm-refresh-test-hints: unsupported manifest schema_version in {manifest_file}")
-
-tests_map = manifest.get("tests")
-if not isinstance(tests_map, dict):
-    raise SystemExit(f"fm-refresh-test-hints: manifest tests must be an object in {manifest_file}")
-
-families_map = manifest.get("families") if isinstance(manifest.get("families"), dict) else {}
-safe_families = set()
-for fam_name, spec in families_map.items():
-    if isinstance(spec, dict):
-        cs = spec.get("concurrent_safe")
-        if cs is not None and not isinstance(cs, bool):
-            raise SystemExit(
-                f"fm-refresh-test-hints: invalid concurrent_safe on family {fam_name!r} in {manifest_file}"
-            )
-        if cs is True:
-            safe_families.add(fam_name)
-
-canonical_tests = {}
-for raw_key, entry in tests_map.items():
-    if not isinstance(raw_key, str) or not isinstance(entry, dict):
-        raise SystemExit(f"fm-refresh-test-hints: malformed test entry {raw_key!r} in {manifest_file}")
-    base = raw_key[len("tests/"):] if raw_key.startswith("tests/") else raw_key
-    if "/" in base or re.fullmatch(r"[A-Za-z0-9._-]+\.test\.sh", base) is None:
-        raise SystemExit(f"fm-refresh-test-hints: invalid test key {raw_key!r} in {manifest_file}")
-    rel_key = f"tests/{base}"
-    if rel_key in canonical_tests:
-        raise SystemExit(f"fm-refresh-test-hints: duplicate test entry {rel_key} in {manifest_file}")
-    iso = entry.get("proven_isolated")
-    if iso is not None and not isinstance(iso, bool):
-        raise SystemExit(
-            f"fm-refresh-test-hints: invalid proven_isolated on {rel_key} in {manifest_file}"
-        )
-    wt = entry.get("weight_ms")
-    if wt is not None and (type(wt) is not int or wt < 0):
-        raise SystemExit(
-            f"fm-refresh-test-hints: invalid weight_ms on {rel_key} in {manifest_file}"
-        )
-    canonical_tests[rel_key] = dict(entry)
+safe_families = {
+    fam_name
+    for fam_name, spec in (manifest.get("families") or {}).items()
+    if spec.get("concurrent_safe") is True
+}
+canonical_tests = {f"tests/{base}": dict(entry) for base, entry in manifest["tests"].items()}
 
 measured = {}
 files_seen = 0

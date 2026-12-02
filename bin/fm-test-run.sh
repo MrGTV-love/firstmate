@@ -104,7 +104,7 @@ json_escape() {
   s=${s//$'\t'/"${bs}t"}
   s=${s//$'\r'/"${bs}r"}
   s=${s//$'\n'/"${bs}n"}
-  printf '%s' "$s"
+  printf '%s' "$s" | LC_ALL=C tr -d '\000-\037'
 }
 
 xml_escape() {
@@ -114,7 +114,7 @@ xml_escape() {
   s=${s//>/&gt;}
   s=${s//"$dq"/&quot;}
   s=${s//"$sq"/&apos;}
-  printf '%s' "$s"
+  printf '%s' "$s" | LC_ALL=C tr -d '\000-\010\013\014\016-\037'
 }
 
 ms_to_secs() {

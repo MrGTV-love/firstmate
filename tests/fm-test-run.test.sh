@@ -389,7 +389,7 @@ SH
   # Also verify JSON and JUnit XML escaping of special characters in gate-skip messages.
   cat >"$repo/tests/fm-iso-a.test.sh" <<'SH'
 #!/usr/bin/env bash
-echo 'skip: needs <a & "b"> '\''c'\'''
+printf 'skip: needs <a & "b"> '\''c'\'' \001\033[31m\010\177caf\303\251\n'
 exit 0
 SH
   chmod +x "$repo/tests/fm-iso-a.test.sh"
@@ -405,7 +405,7 @@ import json, sys, xml.etree.ElementTree as ET
 doc = json.load(open(sys.argv[1], encoding="utf-8"))
 assert doc["summary"]["total"] == 1 and doc["summary"]["failed"] == 0 and doc["summary"]["skipped_gate"] == 1, doc
 assert len(doc["scripts"]) == 1 and doc["scripts"][0]["path"] == "tests/fm-iso-a.test.sh", doc
-want_reason = """needs <a & "b"> 'c'"""
+want_reason = """needs <a & "b"> 'c' [31m\x7fcaf\u00e9"""
 assert doc["scripts"][0]["gate_skip_reason"] == want_reason, doc["scripts"][0]
 tree = ET.parse(sys.argv[2])
 root = tree.getroot()
