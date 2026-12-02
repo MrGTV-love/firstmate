@@ -309,7 +309,7 @@ test_a_copy_with_a_foreign_process_inside_it_is_kept_and_the_slot_stays_leased()
   kill "$pid" 2>/dev/null || true
   wait "$pid" 2>/dev/null || true
   expect_code 1 "$rc" "b-process: a copy with a foreign process inside it must refuse: $(cat "$FOREIGN_CASE/stderr")"
-  assert_grep "process $pid is running in it" "$FOREIGN_CASE/stderr" "b-process: the refusal did not name the process"
+  assert_grep "REFUSED: process $pid " "$FOREIGN_CASE/stderr" "b-process: the refusal did not name the process"
   assert_equals 0 "$(retained_call_count)" "b-process: the driver was asked about a copy with a live user"
   real_assert_kept "b-process"
   pass "b-process: a copy with a foreign process inside it is refused naming the process, the process is left running, and the copy, the task and the real lease are unchanged"
