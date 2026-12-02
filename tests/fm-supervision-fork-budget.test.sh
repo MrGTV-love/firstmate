@@ -568,6 +568,144 @@ SH
   pass "listing 20 task windows enters $count subshells (bound 4)"
 }
 
+# --- the record scan behind every window lookup ------------------------------
+
+# fm_backend_meta_for_window as it stood at commit 93f53b082: one command
+# substitution for each of the two fields of every record it scans. The cases
+# below source this as their reference.
+WINDOW_REFERENCE="$TMP_ROOT/window-reference.sh"
+cat > "$WINDOW_REFERENCE" <<'SH'
+ref_meta_get() {
+  local line value=''
+  if [ -f "$1" ]; then
+    while IFS= read -r line || [ -n "$line" ]; do
+      case "$line" in
+        "$2="*) value=${line#*=} ;;
+      esac
+    done < "$1" 2>/dev/null || true
+  fi
+  printf '%s' "$value"
+}
+ref_meta_for_window() {
+  local target=$1 state=$2 meta window terminal
+  for meta in "$state"/*.meta; do
+    [ -e "$meta" ] || continue
+    window=$(ref_meta_get "$meta" window)
+    terminal=$(ref_meta_get "$meta" terminal)
+    { [ -n "$window" ] && [ "$window" = "$target" ]; } || { [ -n "$terminal" ] && [ "$terminal" = "$target" ]; } || continue
+    printf '%s' "$meta"
+    return 0
+  done
+  return 1
+}
+SH
+
+# Task records whose windows are shared, missing, repeated, unterminated, or
+# spelled with characters a shell treats specially.
+write_window_fixture() {  # <state-dir>
+  local state=$1
+  mkdir -p "$state/o-dir.meta"
+  printf 'window=sess:fm-dup\nkind=secondmate\nbackend=herdr\nharness=codex\n' > "$state/a-dup.meta"
+  printf 'window=sess:fm-dup\nkind=ship\n' > "$state/b-dup.meta"
+  printf 'backend=orca\nwindow=fm-orca\nterminal=term_1\nharness=claude\n' > "$state/c-orca.meta"
+  printf 'terminal=sess:fm-dup\nwindow=sess:fm-other\n' > "$state/d-term.meta"
+  printf 'kind=ship\nharness=pi\n' > "$state/e-nowindow.meta"
+  : > "$state/f-empty.meta"
+  printf 'window=old\nwindow=sess:fm-two\nkind=scout\nkind=ship\nbackend=\n' > "$state/g-two.meta"
+  printf 'window=sess:fm-noeol' > "$state/h-noeol.meta"
+  printf 'window=a=b=c\nharness=omp\n' > "$state/i-equals.meta"
+  printf 'window=my session:fm odd\n' > "$state/j-space.meta"
+  printf 'window=*:fm-[x]?\nbackend=cmux\n' > "$state/k-glob.meta"
+  printf 'window=s\303\251ss:fm-\303\274n\303\257\nkind=secondmate\n' > "$state/l-utf.meta"
+  printf 'window=sess:fm-a.b\nbackend=herdr\n' > "$state/m-collide.meta"
+  printf 'window=sess:fm-a_b\nbackend=zellij\n' > "$state/n-collide.meta"
+  # shellcheck disable=SC2016 # The window is spelled with a literal dollar sign.
+  printf '%s\n' 'window=it'\''s "q" $HOME \ back' > "$state/p-quote.meta"
+  printf 'window=\nterminal=t9\n' > "$state/q-emptywin.meta"
+  printf 'window=___\n' > "$state/r-under.meta"
+  printf 'window=sess:fm-cr\r\n' > "$state/s-cr.meta"
+  printf 'window=-n\n' > "$state/t-dash.meta"
+  printf 'window=  lead and trail  \nterminal=\t\n' > "$state/u-blank.meta"
+  {
+    # shellcheck disable=SC2016 # The same literal dollar sign as the record above.
+    printf '%s\n' sess:fm-dup fm-orca term_1 sess:fm-other old sess:fm-two sess:fm-noeol \
+      a=b=c a 'my session:fm odd' '*:fm-[x]?' '*' sess:fm-a.b sess:fm-a_b sess:fm-a-b \
+      'it'\''s "q" $HOME \ back' t9 ___ _ sess:fm-cr -n sess:fm-none unknown o-dir \
+      '  lead and trail  ' 'lead and trail' ''
+    printf 's\303\251ss:fm-\303\274n\303\257\nsess:fm-cr\r\n\t\n'
+  } > "$state/targets"
+}
+
+test_window_record_scan_answers_as_the_substitution_scan_did() {
+  local script="$TMP_ROOT/window-scan.sh" state="$TMP_ROOT/window-scan"
+  cat > "$script" <<'SH'
+root=$1 dir=$2
+. "$root/bin/fm-backend.sh"
+. "$3"
+n=0
+while IFS= read -r t || [ -n "$t" ]; do
+  n=$((n + 1))
+  got=$(fm_backend_meta_for_window "$t" "$dir"; printf ' rc=%s' "$?")
+  want=$(ref_meta_for_window "$t" "$dir"; printf ' rc=%s' "$?")
+  [ "$got" = "$want" ] || printf 'record of %q: %q, reference %q\n' "$t" "$got" "$want"
+done < "$dir/targets"
+# The comparison is empty of meaning unless the targets were read and some hit.
+[ "$n" -ge 30 ] || printf 'only %s targets were compared\n' "$n"
+got=$(fm_backend_meta_for_window sess:fm-dup "$dir")
+[ "$got" = "$dir/a-dup.meta" ] || printf 'a shared window did not resolve to its first record: %q\n' "$got"
+got=$(fm_backend_meta_for_window sess:fm-none "$dir"; printf ' rc=%s' "$?")
+[ "$got" = ' rc=1' ] || printf 'an unrecorded window resolved: %q\n' "$got"
+# A record that cannot be read answers as an empty one in both scans; both
+# print the shell's own complaint, which every caller discards.
+chmod 000 "$dir/g-two.meta"
+got=$(fm_backend_meta_for_window sess:fm-two "$dir" 2>/dev/null; printf ' rc=%s' "$?")
+want=$(ref_meta_for_window sess:fm-two "$dir" 2>/dev/null; printf ' rc=%s' "$?")
+chmod 644 "$dir/g-two.meta"
+[ "$got" = "$want" ] || printf 'unreadable record: %q, reference %q\n' "$got" "$want"
+SH
+  mkdir -p "$state"
+  write_window_fixture "$state"
+  run_everywhere "window record scan" "$script" "$state" "$WINDOW_REFERENCE"
+  pass "the window record scan answers byte for byte as the substitution scan did"
+}
+
+# Every window of 20 records is looked up once, as a watcher pass does. Each
+# lookup is one command substitution of the caller; the scan inside it must add
+# none. The reference scan adds two for each record it reads up to the match,
+# 2 * (1 + 2 + ... + 20) = 420, so it enters 440 and proves the counter sees them.
+test_window_record_scan_starts_no_process_per_record() {
+  local script="$TMP_ROOT/window-work.sh" dir="$TMP_ROOT/window-work" i=0 new ref
+  cat > "$script" <<'SH'
+root=$1 dir=$2 mode=$3
+. "$root/bin/fm-backend.sh"
+. "$4"
+. "$COUNTER"
+while IFS= read -r w; do
+  if [ "$mode" = reference ]; then
+    meta=$(ref_meta_for_window "$w" "$dir/state")
+  else
+    meta=$(fm_backend_meta_for_window "$w" "$dir/state")
+  fi
+  [ -f "$meta" ] || { trap - DEBUG; echo "no record for $w"; exit 1; }
+done < "$dir/windows"
+trap - DEBUG
+SH
+  mkdir -p "$dir/state"
+  : > "$dir/windows"
+  while [ "$i" -lt 20 ]; do
+    i=$((i + 1))
+    fm_write_meta "$dir/state/task-$(printf '%02d' "$i").meta" "window=firstmate:fm-task-$i" kind=ship harness=claude backend=tmux
+    printf 'firstmate:fm-task-%s\n' "$i" >> "$dir/windows"
+  done
+  new=$(subshells_of "$script" "$dir" scan "$WINDOW_REFERENCE") || exit 1
+  ref=$(subshells_of "$script" "$dir" reference "$WINDOW_REFERENCE") || exit 1
+  [ "$ref" -ge 400 ] \
+    || fail "the counter does not see the per-record substitutions: the reference scan entered $ref subshells over 20 records"
+  [ "$new" -le 24 ] \
+    || fail "looking up 20 windows entered $new subshells; the bound is 24, one per lookup (the substitution scan entered $ref)"
+  pass "looking up 20 windows enters $new subshells (bound 24; the substitution scan entered $ref)"
+}
+
 # --- the process-event owner watchdog ----------------------------------------
 
 test_owner_watchdog_tick_subshell_budget() {
@@ -660,6 +798,8 @@ test_lagging_marker_scan_costs_no_signature_decode
 test_quiet_heartbeat_scan_starts_no_owned_capture
 test_heartbeat_marker_path_matches_the_tr_pipeline
 test_recorded_windows_reads_each_task_without_a_subshell
+test_window_record_scan_answers_as_the_substitution_scan_did
+test_window_record_scan_starts_no_process_per_record
 test_owner_watchdog_tick_subshell_budget
 test_state_root_checks_do_not_depend_on_ifs
 test_pid_identity_trim_matches_sed_for_multiline_commands

@@ -585,12 +585,16 @@ fm_backend_validate_task_endpoint() {  # <meta-file> <task-id>
   return 0
 }
 
+# The scan reads each record with fm_meta_get_to, so it starts no process per
+# record: the watcher resolves every recorded window on every pass, and two
+# command substitutions per scanned record made that cost grow with the square
+# of the record count.
 fm_backend_meta_for_window() {  # <target> <state-dir>
   local target=$1 state=$2 meta window terminal
   for meta in "$state"/*.meta; do
     [ -e "$meta" ] || continue
-    window=$(fm_meta_get "$meta" window)
-    terminal=$(fm_meta_get "$meta" terminal)
+    fm_meta_get_to window "$meta" window
+    fm_meta_get_to terminal "$meta" terminal
     { [ -n "$window" ] && [ "$window" = "$target" ]; } || { [ -n "$terminal" ] && [ "$terminal" = "$target" ]; } || continue
     printf '%s' "$meta"
     return 0
