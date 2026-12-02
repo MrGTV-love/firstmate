@@ -1,0 +1,63 @@
+ok - Bash 3.2 fm_refuse lightweight 2/3-arg, fm_refuse_format, sanitization, exit code, and 7/8-arg friction envelope
+ok - Node ESM fmRefuse / fm_refuse formatting, stderr toggle, sanitization, and guardId validation
+ok - TypeScript consumers of bin/fm_refuse.mjs get types from the shipped declarations (NodeNext and bundler)
+error: touched-registry comparison against 'HEAD' failed; no touched guard is cleared
+error: registry not found: /Users/charlesabrooker/tmp/fm-guard-audit.qgdcMI/fx-49/docs/guards/registry.json
+error: registry is not valid JSON with a guards array: /Users/charlesabrooker/tmp/fm-guard-audit.qgdcMI/fx-49/docs/guards/registry.json
+error: registry is not valid JSON with a guards array: /Users/charlesabrooker/tmp/fm-guard-audit.qgdcMI/fx-49/docs/guards/registry.json
+error: unknown mode 'bogus'
+usage: fm_guard_audit.py [-h] [--mode MODE] [--base BASE] [--root ROOT]
+                         [--registry REGISTRY] [--allowlist ALLOWLIST]
+                         [--retired RETIRED] [--registrations REGISTRATIONS]
+                         [--counts] [--json] [--auto-tag-sites] [--dry-run]
+fm_guard_audit.py: error: unrecognized arguments: --no-such-flag
+error: --dry-run requires --auto-tag-sites
+error: root is not a directory: /Users/charlesabrooker/tmp/fm-guard-audit.qgdcMI/no-such-root
+INFO inventory: active=1 retired=0 beyond_audit=0 excluded=0 audited=1 beyond_audit_active=0
+VIOLATION R1 inventory: guard entry has empty or non-string id
+VIOLATION E2 gguard: bin/gguard.sh:2 emits unregistered semantic guard id 'gguard'
+AUDIT_SUMMARY mode=enforce guards=1 violations=2 allowlisted=0 stale=0 shown=2 missing=0 resurrected=0
+INFO inventory: active=1 retired=0 beyond_audit=0 excluded=0 audited=1 beyond_audit_active=0
+VIOLATION R1 gguard: invariant is empty
+AUDIT_SUMMARY mode=enforce guards=1 violations=1 allowlisted=0 stale=0 shown=1 missing=0 resurrected=0
+INFO inventory: active=1 retired=0 beyond_audit=0 excluded=0 audited=1 beyond_audit_active=0
+VIOLATION R3 gguard: source is empty
+AUDIT_SUMMARY mode=enforce guards=1 violations=1 allowlisted=0 stale=0 shown=1 missing=0 resurrected=0
+INFO inventory: active=1 retired=0 beyond_audit=0 excluded=0 audited=1 beyond_audit_active=0
+VIOLATION R3 gguard: trigger is empty
+AUDIT_SUMMARY mode=enforce guards=1 violations=1 allowlisted=0 stale=0 shown=1 missing=0 resurrected=0
+INFO inventory: active=1 retired=0 beyond_audit=0 excluded=0 audited=1 beyond_audit_active=0
+VIOLATION R3 gguard: proxy 'yes' is not a boolean
+AUDIT_SUMMARY mode=enforce guards=1 violations=1 allowlisted=0 stale=0 shown=1 missing=0 resurrected=0
+INFO inventory: active=1 retired=0 beyond_audit=0 excluded=0 audited=1 beyond_audit_active=0
+VIOLATION R2 gguard: remedy is empty
+AUDIT_SUMMARY mode=enforce guards=1 violations=1 allowlisted=0 stale=0 shown=1 missing=0 resurrected=0
+INFO inventory: active=1 retired=0 beyond_audit=0 excluded=0 audited=1 beyond_audit_active=0
+VIOLATION R7 gguard: owner path ["bin/gguard.sh"] holds a control character or non-string value
+AUDIT_SUMMARY mode=enforce guards=1 violations=1 allowlisted=0 stale=0 shown=1 missing=1 resurrected=0
+INFO inventory: active=1 retired=0 beyond_audit=0 excluded=0 audited=1 beyond_audit_active=0
+VIOLATION R7 gguard: test path ["tests/gguard.test.sh"] holds a control character or non-string value
+AUDIT_SUMMARY mode=enforce guards=1 violations=1 allowlisted=0 stale=0 shown=1 missing=1 resurrected=0
+INFO inventory: active=1 retired=0 beyond_audit=0 excluded=0 audited=1 beyond_audit_active=0
+VIOLATION R8 gguard: telemetry is empty
+AUDIT_SUMMARY mode=enforce guards=1 violations=1 allowlisted=0 stale=0 shown=1 missing=0 resurrected=0
+INFO inventory: active=1 retired=0 beyond_audit=0 excluded=0 audited=1 beyond_audit_active=0
+VIOLATION R8 gguard: instrumented 'yes' is not a boolean
+AUDIT_SUMMARY mode=enforce guards=1 violations=1 allowlisted=0 stale=0 shown=1 missing=0 resurrected=0
+INFO inventory: active=1 retired=0 beyond_audit=0 excluded=0 audited=1 beyond_audit_active=0
+VIOLATION R9 gguard: exemptions is not a list
+AUDIT_SUMMARY mode=enforce guards=1 violations=1 allowlisted=0 stale=0 shown=1 missing=0 resurrected=0
+AUDIT_SUMMARY mode=enforce guards=1 violations=0 allowlisted=0 stale=0 shown=0 missing=0 resurrected=0
+MISSING bin/missing-draft-hook.sh registration=.codex/draft-hooks.json
+AUDIT_SUMMARY mode=enforce guards=1 violations=0 allowlisted=0 stale=0 shown=0 missing=1 resurrected=0
+{"mode": "new-or-touched", "ok": true, "exit_code": 0, "guards_count": 2, "findings": [], "allowlisted_count": 0, "stale_entries": [], "emissions_by_guard": {"01": [{"guard_id": "01", "file": "bin/01.sh", "line": 1, "source_kind": "semantic", "text": "# fm-guard: 01"}], "1": [{"guard_id": "1", "file": "bin/1.sh", "line": 1, "source_kind": "semantic", "text": "# fm-guard: 1"}]}, "registrations_count": 1, "wired_paths_count": 1, "wiring_missing_count": 0, "registry_missing_count": 0, "retired_count": 0, "resurrected_count": 0, "inventory": null}
+VIOLATION R4 01: fail_direction 'unspecified' is not closed or open
+AUDIT_SUMMARY mode=new-or-touched guards=2 violations=1 allowlisted=0 stale=0 shown=1 missing=0 resurrected=0
+VIOLATION R1 guard-lint-touched-registry: touched-registry comparison against 'HEAD' failed; no touched guard is cleared
+AUDIT_SUMMARY mode=new-or-touched guards=1 violations=1 allowlisted=0 stale=0 shown=1 missing=0 resurrected=0
+VIOLATION R4 01: fail_direction 'unspecified' is not closed or open
+AUDIT_SUMMARY mode=new-or-touched guards=2 violations=1 allowlisted=0 stale=0 shown=1 missing=0 resurrected=0
+AUDIT_SUMMARY mode=new-or-touched guards=2 violations=0 allowlisted=0 stale=0 shown=0 missing=0 resurrected=0
+ok - In-process Python fm_refuse.py and fm_guard_audit.py R1-R9, E1/E2, W1, X1, S5, and telemetry contracts
+ok - fm-guard-audit
+exit=0

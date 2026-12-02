@@ -1,0 +1,131 @@
+=== H4: positive control. Legacy site in plain bash, no heredoc. Expect one '# fm-guard:' tag and sites removed. ===
+--- script before
+    | #!/usr/bin/env bash
+    | if [ "${1:-}" = bad ]; then
+    |   echo "policy denied by gguard" >&2
+    |   exit 2
+    | fi
+    | echo "ran ok"
+    script_exit_before=0
+$ fm_guard_audit.py --root <fixture> --auto-tag-sites --dry-run
+    AUTO_TAG_SUMMARY guards_migrated=1 tags_inserted=1 files_modified=1
+    files changed by dry-run: none
+$ fm_guard_audit.py --root <fixture> --auto-tag-sites
+    AUTO_TAG_SUMMARY guards_migrated=1 tags_inserted=1 files_modified=1
+--- diff made by the real run
+    +  # fm-guard: gguard
+  registry sites: "<removed>"
+    script_exit_after=0
+    > ran ok
+    script output identical before and after: yes
+--- audit after
+  ok=True exit_code=0 registrations=1 wired=1 wiring_missing=0
+  EMISSION gguard bin/gguard.sh:3 kind=semantic
+
+=== H5: hyphenated quoted delimiter 'NODE-END' on a node heredoc, legacy site in bash AFTER the heredoc. Expect a tag on the bash line only, heredoc body untouched. ===
+--- script before
+    | #!/usr/bin/env bash
+    | node - <<'NODE-END'
+    | const msg = `multi
+    | line`;
+    | console.log("heredoc body ran ok");
+    | NODE-END
+    | if [ "${1:-}" = bad ]; then
+    |   echo "policy denied by gguard" >&2
+    |   exit 2
+    | fi
+    | echo "ran ok"
+    script_exit_before=0
+$ fm_guard_audit.py --root <fixture> --auto-tag-sites --dry-run
+    AUTO_TAG_SUMMARY guards_migrated=1 tags_inserted=1 files_modified=1
+    files changed by dry-run: none
+$ fm_guard_audit.py --root <fixture> --auto-tag-sites
+    AUTO_TAG_SUMMARY guards_migrated=1 tags_inserted=1 files_modified=1
+--- diff made by the real run
+    +  # fm-guard: gguard
+  registry sites: "<removed>"
+    script_exit_after=0
+    > heredoc body ran ok
+    > ran ok
+    script output identical before and after: yes
+--- audit after
+  ok=True exit_code=0 registrations=1 wired=1 wiring_missing=0
+  EMISSION gguard bin/gguard.sh:8 kind=semantic
+
+=== H6: same as H5 with a double-quoted hyphenated delimiter "JS-BODY-END" and <<- form. ===
+--- script before
+    | #!/usr/bin/env bash
+    | node - <<-"JS-BODY-END"
+    | 	console.log("heredoc body ran ok");
+    | 	JS-BODY-END
+    | if [ "${1:-}" = bad ]; then
+    |   echo "policy denied by gguard" >&2
+    |   exit 2
+    | fi
+    | echo "ran ok"
+    script_exit_before=0
+$ fm_guard_audit.py --root <fixture> --auto-tag-sites --dry-run
+    AUTO_TAG_SUMMARY guards_migrated=1 tags_inserted=1 files_modified=1
+    files changed by dry-run: none
+$ fm_guard_audit.py --root <fixture> --auto-tag-sites
+    AUTO_TAG_SUMMARY guards_migrated=1 tags_inserted=1 files_modified=1
+--- diff made by the real run
+    +  # fm-guard: gguard
+  registry sites: "<removed>"
+    script_exit_after=0
+    > heredoc body ran ok
+    > ran ok
+    script output identical before and after: yes
+--- audit after
+  ok=True exit_code=0 registrations=1 wired=1 wiring_missing=0
+  EMISSION gguard bin/gguard.sh:6 kind=semantic
+
+=== H7: legacy site inside the node heredoc body AND delimiter 'NODE-END'. Expect no '#' line inside the JavaScript. ===
+--- script before
+    | #!/usr/bin/env bash
+    | node - "$@" <<'NODE-END'
+    | const bad = process.argv.length > 99;
+    | if (bad) {
+    |   throw new Error(
+    |     `policy denied by gguard`
+    |   );
+    | }
+    | console.log("heredoc body ran ok");
+    | NODE-END
+    | echo "after heredoc ran ok"
+    script_exit_before=0
+$ fm_guard_audit.py --root <fixture> --auto-tag-sites --dry-run
+    AUTO_TAG_SUMMARY guards_migrated=0 tags_inserted=0 files_modified=0
+    files changed by dry-run: none
+$ fm_guard_audit.py --root <fixture> --auto-tag-sites
+    AUTO_TAG_SUMMARY guards_migrated=0 tags_inserted=0 files_modified=0
+--- diff made by the real run
+    (no script change)
+  registry sites: [{"file": "bin/gguard.sh", "match": "policy denied by gguard"}]
+    script_exit_after=0
+    > heredoc body ran ok
+    > after heredoc ran ok
+    script output identical before and after: yes
+--- audit after
+  ok=True exit_code=0 registrations=1 wired=1 wiring_missing=0
+  EMISSION gguard bin/gguard.sh:6 kind=legacy_site
+
+=== H8: ONE-LINE legacy site inside a node heredoc with delimiter 'NODE-END'. Expect no '#' line inside the JavaScript and a script that still runs. ===
+    | #!/usr/bin/env bash
+    | node - "$@" <<'NODE-END'
+    | if (process.argv.length > 99) {
+    |   console.error("policy denied by gguard");
+    |   process.exit(2);
+    | }
+    | console.log("heredoc body ran ok");
+    | NODE-END
+    | echo "after heredoc ran ok"
+$ fm_guard_audit.py --root <fixture> --auto-tag-sites
+    AUTO_TAG_SUMMARY guards_migrated=0 tags_inserted=0 files_modified=0
+--- diff made by the real run
+    (no script change)
+    > heredoc body ran ok
+    > after heredoc ran ok
+    script_exit=0
+  ok=True exit_code=0 registrations=1 wired=1 wiring_missing=0
+  EMISSION gguard bin/gguard.sh:4 kind=legacy_site

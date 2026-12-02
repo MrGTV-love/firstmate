@@ -1,0 +1,60 @@
+=== Real product tree, disposable copy of target commit cc2a18eb1 (own git repo) ===
+--- 1. unchanged copy
+$ python3 bin/fm_guard_audit.py --mode enforce --counts
+AUDIT_SUMMARY mode=enforce guards=202 violations=0 allowlisted=0 stale=0 shown=0 missing=0 resurrected=0
+exit=0
+
+--- 2. remove the only refusal site of git-push-credential-shapes. Telemetry stays.
+    diff| -    # fm-guard: git-commit-credential-shapes, git-push-credential-shapes
+    telemetry still present| 47:GUARDS = {"pre-commit": "git-commit-credential-shapes", "pre-push": "git-push-credential-shapes"}
+    telemetry still present| 48:EVENT_WRITER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fm-guard-event.sh")
+    telemetry still present| 177:        subprocess.run([EVENT_WRITER, guard, decision, "--source-ok", source_ok, "--elapsed-ms", elapsed,
+    telemetry still present| 208:    guard, started = GUARDS[args[0]], time.monotonic()
+$ python3 bin/fm_guard_audit.py --mode enforce --counts
+VIOLATION E1 git-push-credential-shapes: guard 'git-push-credential-shapes' has zero live emission sites in runtime code
+AUDIT_SUMMARY mode=enforce guards=202 violations=1 allowlisted=0 stale=0 shown=1 missing=0 resurrected=0
+exit=1
+
+--- 3. put the refusal site back
+$ python3 bin/fm_guard_audit.py --mode enforce --counts
+AUDIT_SUMMARY mode=enforce guards=202 violations=0 allowlisted=0 stale=0 shown=0 missing=0 resurrected=0
+exit=0
+
+--- 4. add a multiline fm_refuse with an unregistered ID to a real runtime file
+    diff| +def _c05_probe():
+    diff| +    fm_refuse(
+    diff| +        # probe
+    diff| +        "c05-ghost-guard",
+    diff| +        "blocked",
+    diff| +    )
+$ python3 bin/fm_guard_audit.py --mode enforce
+VIOLATION E2 c05-ghost-guard: bin/fm-git-secrets.py:247 emits unregistered semantic guard id 'c05-ghost-guard'
+AUDIT_SUMMARY mode=enforce guards=202 violations=1 allowlisted=0 stale=0 shown=1 missing=0 resurrected=0
+exit=1
+$ python3 bin/fm_guard_audit.py --mode new-or-touched --base HEAD
+VIOLATION E2 c05-ghost-guard: bin/fm-git-secrets.py:247 emits unregistered semantic guard id 'c05-ghost-guard'
+AUDIT_SUMMARY mode=new-or-touched guards=202 violations=1 allowlisted=0 stale=0 shown=1 missing=0 resurrected=0
+exit=1
+
+--- 5. untracked draft hook registration that names a missing script
+    git status| ?? .claude/c05-draft.json
+    (untracked: expect ignored)
+$ python3 bin/fm_guard_audit.py --mode enforce
+AUDIT_SUMMARY mode=enforce guards=202 violations=0 allowlisted=0 stale=0 shown=0 missing=0 resurrected=0
+exit=0
+    (--registrations: expect counted)
+$ python3 bin/fm_guard_audit.py --mode enforce --registrations .claude/c05-draft.json
+MISSING bin/c05-draft-missing.sh registration=.claude/c05-draft.json
+AUDIT_SUMMARY mode=enforce guards=202 violations=0 allowlisted=0 stale=0 shown=0 missing=1 resurrected=0
+exit=1
+    (git add: expect counted)
+$ python3 bin/fm_guard_audit.py --mode enforce
+MISSING bin/c05-draft-missing.sh registration=.claude/c05-draft.json
+AUDIT_SUMMARY mode=enforce guards=202 violations=0 allowlisted=0 stale=0 shown=0 missing=1 resurrected=0
+exit=1
+
+--- 6. auto-tag dry-run on the real tree changes no file
+$ python3 bin/fm_guard_audit.py --auto-tag-sites --dry-run
+AUTO_TAG_SUMMARY guards_migrated=165 tags_inserted=600 files_modified=84
+exit=0
+files changed: none

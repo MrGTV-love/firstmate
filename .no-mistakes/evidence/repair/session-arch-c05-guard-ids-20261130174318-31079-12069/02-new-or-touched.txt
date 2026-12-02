@@ -1,9 +1,6 @@
-$ FM_HOME=$T FM_GUARD_EVENT_LOG=$T/ev.jsonl FM_GUARD_LINT_EVENT_ACTOR=gate python3 bin/fm_guard_audit.py --mode new-or-touched --base 609f3081783d
 INFO wake-ack-unacked-inbox-note: exemptions=1
 INFO guard-watcher-down-warning: exemptions=1
 INFO teardown-unlanded: exemptions=1
 INFO guard-readiness-gate: exemptions=1
 AUDIT_SUMMARY mode=new-or-touched guards=202 violations=0 allowlisted=0 stale=0 shown=0 missing=0 resurrected=0
 exit=0
---- event log:
-{"ts":"2026-12-01T01:04:16Z","guard":"guard-lint-touched-registry","rule":"guard-lint-touched-registry","task":"","version":"1","system":"firstmate","session":"/private/var/folders/z8/7g01lsx95d77m5k2z1qzsngr0000gn/T/tmp.Ouz1ns5EnC:469cfc30-7d68-435c-b25a-43c1ec4a96b3","decision":"allow","source_ok":true,"elapsed_ms":0,"cleared_by":"","repeat":1,"override":false,"head":"","base":"609f3081783d","actor":"gate","opportunity":true}

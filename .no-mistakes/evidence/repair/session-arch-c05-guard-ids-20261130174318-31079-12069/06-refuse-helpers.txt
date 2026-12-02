@@ -1,0 +1,24 @@
+=== Refuse helpers, called for real ===
+--- bash: fm_refuse GUARD MESSAGE REMEDY, then caller exits 17 (run under /bin/bash 3.2)
+    stderr| REFUSED [sample-guard]: bad?line
+    stderr| remedy: run bin/fix.sh
+    exit=17
+--- bash: fm_refuse_format writes to stdout
+    stdout| REFUSED [sample-guard]: plain message
+--- bash: 8-arg envelope form still works (disposable FM_HOME)
+    stderr| REFUSED: guard=FM-TEARDOWN-PRESERVATION rule=unlanded-copy missing=commit missing
+    stderr| completing-command: FM_FRICTION_OPERATION_ID=<uuid> FM_FRICTION_EPISODE_ID=<uuid> git push
+    exit=9
+    friction rows written: 1
+--- python: fm_refuse writes to stderr and returns the text
+    stderr| REFUSED [py-guard]: bad?msg
+    stderr| remedy: run fix
+    exit=3
+--- python: bad guard ID is rejected
+    | ValueError: invalid guard_id 'Bad_ID': expected lowercase-kebab or FM-* identifier
+--- node: fmRefuse writes to stderr; fm_refuse alias; bad ID throws
+    stderr| REFUSED [js-guard]: blocked?here
+    stderr| remedy: node fix.mjs
+    stderr| REFUSED [FM-JEV-GUARD]: alias ok
+    stderr| RangeError: invalid guardId "Bad_ID": expected lowercase-kebab or FM-* identifier
+    exit=4

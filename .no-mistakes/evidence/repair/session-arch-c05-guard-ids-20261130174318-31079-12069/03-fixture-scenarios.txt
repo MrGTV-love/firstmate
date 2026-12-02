@@ -1,0 +1,267 @@
+
+=== E1-a: guard has telemetry only (shell fm_guard_event + fm-guard-event.sh). Expect E1 red. ===
+--- bin/gguard.sh
+    | #!/usr/bin/env bash
+    | fm_guard_event gguard deny
+    | "$FM_ROOT"/bin/fm-guard-event.sh gguard deny
+    | exit 1
+$ fm_guard_audit.py --root <fixture> --json 
+  ok=False exit_code=1 registrations=1 wired=1 wiring_missing=0
+  FINDING E1 gguard: guard 'gguard' has zero live emission sites in runtime code
+  cli_exit=1
+  tracebacks_on_stderr=0
+--- now add a real refusal: fm_refuse. Expect green.
+$ fm_guard_audit.py --root <fixture> --json 
+  ok=True exit_code=0 registrations=1 wired=1 wiring_missing=0
+  EMISSION gguard bin/gguard.sh:5 kind=semantic
+  cli_exit=0
+  tracebacks_on_stderr=0
+
+=== E1-b: telemetry only, then REFUSED [id] line. Expect red then green. ===
+$ fm_guard_audit.py --root <fixture> --json 
+  ok=False exit_code=1 registrations=1 wired=1 wiring_missing=0
+  FINDING E1 gguard: guard 'gguard' has zero live emission sites in runtime code
+  cli_exit=1
+  tracebacks_on_stderr=0
+--- bin/gguard.sh
+    | #!/usr/bin/env bash
+    | fm_guard_event gguard deny
+    | exit 1
+    | echo "REFUSED [gguard]: no" >&2
+$ fm_guard_audit.py --root <fixture> --json 
+  ok=True exit_code=0 registrations=1 wired=1 wiring_missing=0
+  EMISSION gguard bin/gguard.sh:4 kind=semantic
+  cli_exit=0
+  tracebacks_on_stderr=0
+
+=== E1-c: telemetry only, then fm-guard tag. Expect red then green. ===
+$ fm_guard_audit.py --root <fixture> --json 
+  ok=False exit_code=1 registrations=1 wired=1 wiring_missing=0
+  FINDING E1 gguard: guard 'gguard' has zero live emission sites in runtime code
+  cli_exit=1
+  tracebacks_on_stderr=0
+--- bin/gguard.sh
+    | #!/usr/bin/env bash
+    | fm_guard_event gguard deny
+    | # fm-guard: gguard
+    | exit 1
+$ fm_guard_audit.py --root <fixture> --json 
+  ok=True exit_code=0 registrations=1 wired=1 wiring_missing=0
+  EMISSION gguard bin/gguard.sh:3 kind=semantic
+  cli_exit=0
+  tracebacks_on_stderr=0
+
+=== E1-d: Python guard with telemetry only (GUARDS map + fm_guard_event call). Expect E1 red. ===
+--- bin/gguard.py
+    | GUARDS = {"gguard": "deny"}
+    | def check():
+    |     fm_guard_event("gguard", "deny")
+    |     raise SystemExit(1)
+$ fm_guard_audit.py --root <fixture> --json 
+  ok=False exit_code=1 registrations=1 wired=1 wiring_missing=0
+  FINDING E1 gguard: guard 'gguard' has zero live emission sites in runtime code
+  FINDING E2 deny: bin/gguard.py:1 emits unregistered semantic guard id 'deny'
+  cli_exit=1
+  tracebacks_on_stderr=0
+
+=== E2-a: unregistered ID in multiline Python fm_refuse with comment between. Expect E2 for ghost-py. ===
+--- bin/extra.py
+    | from fm_refuse import fm_refuse
+    | def f():
+    |     fm_refuse(
+    |         # a comment between paren and id
+    |         "ghost-py",
+    |         "blocked",
+    |     )
+$ fm_guard_audit.py --root <fixture> --json 
+  ok=False exit_code=1 registrations=1 wired=1 wiring_missing=0
+  FINDING E2 ghost-py: bin/extra.py:3 emits unregistered semantic guard id 'ghost-py'
+  EMISSION gguard bin/gguard.sh:2 kind=semantic
+  cli_exit=1
+  tracebacks_on_stderr=0
+
+=== E2-b: unregistered ID in multiline TS fmRefuse with comments and whitespace. Expect E2 for ghost-ts. ===
+--- bin/extra.ts
+    | import { fmRefuse } from "./fm_refuse.mjs";
+    | export function f() {
+    |   fmRefuse   (
+    |     /* block comment */
+    |     // line comment
+    |     "ghost-ts",
+    |     "blocked",
+    |   );
+    | }
+$ fm_guard_audit.py --root <fixture> --json 
+  ok=False exit_code=1 registrations=1 wired=1 wiring_missing=0
+  FINDING E2 ghost-ts: bin/extra.ts:3 emits unregistered semantic guard id 'ghost-ts'
+  EMISSION gguard bin/gguard.sh:2 kind=semantic
+  cli_exit=1
+  tracebacks_on_stderr=0
+
+=== E2-c: unregistered ID in shell fm_refuse split by backslash-newline. Expect E2 for ghost-sh. ===
+--- bin/extra.sh
+    | #!/usr/bin/env bash
+    | fm_refuse \
+    |   ghost-sh \
+    |   "blocked"
+$ fm_guard_audit.py --root <fixture> --json 
+  ok=False exit_code=1 registrations=1 wired=1 wiring_missing=0
+  FINDING E2 ghost-sh: bin/extra.sh:2 emits unregistered semantic guard id 'ghost-sh'
+  EMISSION gguard bin/gguard.sh:2 kind=semantic
+  cli_exit=1
+  tracebacks_on_stderr=0
+
+=== E2-d: control. A registered ID in the same multiline forms. Expect green, 3 extra semantic sites. ===
+$ fm_guard_audit.py --root <fixture> --json 
+  ok=True exit_code=0 registrations=1 wired=1 wiring_missing=0
+  EMISSION gguard bin/extra.py:2 kind=semantic
+  EMISSION gguard bin/extra.sh:2 kind=semantic
+  EMISSION gguard bin/extra.ts:2 kind=semantic
+  EMISSION gguard bin/gguard.sh:2 kind=semantic
+  cli_exit=0
+  tracebacks_on_stderr=0
+
+=== E2-e: adversarial. fm_refuse with unregistered ID only inside a comment and a docstring. Expect green (no false E2). ===
+--- bin/extra.py
+    | # fm_refuse("ghost-comment", "x")
+    | def f():
+    |     """fm_refuse("ghost-doc", "x")"""
+    |     return 1
+$ fm_guard_audit.py --root <fixture> --json 
+  ok=True exit_code=0 registrations=1 wired=1 wiring_missing=0
+  EMISSION gguard bin/gguard.sh:2 kind=semantic
+  cli_exit=0
+  tracebacks_on_stderr=0
+
+=== R4: list-valued layer. Expect an R4 finding and no traceback. ===
+$ fm_guard_audit.py --root <fixture> --json 
+  ok=False exit_code=1 registrations=1 wired=1 wiring_missing=0
+  FINDING R4 gguard: unknown layer '['runtime-block']'
+  EMISSION gguard bin/gguard.sh:2 kind=semantic
+  cli_exit=1
+  tracebacks_on_stderr=0
+--- dict-valued layer, list-valued decision and fail_direction
+$ fm_guard_audit.py --root <fixture> --json 
+  ok=False exit_code=1 registrations=1 wired=1 wiring_missing=0
+  FINDING R4 gguard: unknown layer '{'bad': 1}'
+  FINDING R4 gguard: decision '['deny']' is not deny, warn, or allow
+  FINDING R4 gguard: fail_direction '['closed']' is not closed or open
+  EMISSION gguard bin/gguard.sh:2 kind=semantic
+  cli_exit=1
+  tracebacks_on_stderr=0
+
+=== R7: test path names a file that does not exist. Expect R7. ===
+$ fm_guard_audit.py --root <fixture> --json 
+  ok=False exit_code=1 registrations=1 wired=1 wiring_missing=0
+  FINDING R7 gguard: nonexistent test file tests/does-not-exist.test.sh
+  EMISSION gguard bin/gguard.sh:2 kind=semantic
+  cli_exit=1
+  tracebacks_on_stderr=0
+--- test path is a directory, not a file
+$ fm_guard_audit.py --root <fixture> --json 
+  ok=False exit_code=1 registrations=1 wired=1 wiring_missing=0
+  FINDING R7 gguard: nonexistent test file tests
+  EMISSION gguard bin/gguard.sh:2 kind=semantic
+  cli_exit=1
+  tracebacks_on_stderr=0
+--- restore the real test file path. Expect green.
+$ fm_guard_audit.py --root <fixture> --json 
+  ok=True exit_code=0 registrations=1 wired=1 wiring_missing=0
+  EMISSION gguard bin/gguard.sh:2 kind=semantic
+  cli_exit=0
+  tracebacks_on_stderr=0
+
+=== R8: instrumented guard; the event writer is named only in a comment. Expect R8. ===
+--- bin/gguard.sh
+    | #!/usr/bin/env bash
+    | # "$FM_ROOT"/bin/fm-guard-event.sh gguard deny
+    | fm_refuse gguard "denied"
+$ fm_guard_audit.py --root <fixture> --json 
+  ok=False exit_code=1 registrations=1 wired=1 wiring_missing=0
+  FINDING R8 gguard: instrumented guard never calls the guard event writer in bin/gguard.sh
+  EMISSION gguard bin/gguard.sh:3 kind=semantic
+  cli_exit=1
+  tracebacks_on_stderr=0
+--- now call the writer for real. Expect green.
+--- bin/gguard.sh
+    | #!/usr/bin/env bash
+    | "$FM_ROOT"/bin/fm-guard-event.sh gguard deny
+    | fm_refuse gguard "denied"
+$ fm_guard_audit.py --root <fixture> --json 
+  ok=True exit_code=0 registrations=1 wired=1 wiring_missing=0
+  EMISSION gguard bin/gguard.sh:3 kind=semantic
+  cli_exit=0
+  tracebacks_on_stderr=0
+
+=== R8-py: instrumented Python owner; writer only in a docstring. Expect R8. ===
+--- bin/gguard.py
+    | """Calls bin/fm-guard-event.sh gguard deny to record telemetry."""
+    | import subprocess
+    | def check():
+    |     # subprocess.run(["bin/fm-guard-event.sh", "gguard", "deny"])
+    |     fm_refuse("gguard", "denied")
+$ fm_guard_audit.py --root <fixture> --json 
+  ok=False exit_code=1 registrations=1 wired=1 wiring_missing=0
+  FINDING R8 gguard: instrumented guard never calls the guard event writer in bin/gguard.py
+  EMISSION gguard bin/gguard.py:5 kind=semantic
+  EMISSION gguard bin/gguard.sh:2 kind=semantic
+  cli_exit=1
+  tracebacks_on_stderr=0
+--- now call the writer for real. Expect green.
+$ fm_guard_audit.py --root <fixture> --json 
+  ok=True exit_code=0 registrations=1 wired=1 wiring_missing=0
+  EMISSION gguard bin/gguard.py:4 kind=semantic
+  EMISSION gguard bin/gguard.sh:2 kind=semantic
+  cli_exit=0
+  tracebacks_on_stderr=0
+
+=== W1-a: untracked draft registration names a missing hook script. Expect it ignored (green, registrations=1). ===
+--- .claude/draft.json
+    | {"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"exec \"$CLAUDE_PROJECT_DIR\"/bin/draft-missing.sh"}]}]}}
+  git status: ?? .claude/draft.json
+$ fm_guard_audit.py --root <fixture> --json 
+  ok=True exit_code=0 registrations=1 wired=1 wiring_missing=0
+  EMISSION gguard bin/gguard.sh:2 kind=semantic
+  cli_exit=0
+  tracebacks_on_stderr=0
+--- same draft, passed with --registrations. Expect W1 red.
+$ fm_guard_audit.py --root <fixture> --json --registrations .claude/draft.json
+  ok=False exit_code=1 registrations=2 wired=2 wiring_missing=1
+  FINDING W1 bin/draft-missing.sh: registration=.claude/draft.json
+  EMISSION gguard bin/gguard.sh:2 kind=semantic
+  cli_exit=1
+  tracebacks_on_stderr=0
+--- same draft, now tracked with git add. Expect W1 red without the flag.
+$ fm_guard_audit.py --root <fixture> --json 
+  ok=False exit_code=1 registrations=2 wired=2 wiring_missing=1
+  FINDING W1 bin/draft-missing.sh: registration=.claude/draft.json
+  EMISSION gguard bin/gguard.sh:2 kind=semantic
+  cli_exit=1
+  tracebacks_on_stderr=0
+
+=== E1-e: Python guard, telemetry only, in the real map shape (GUARDS = {hook: guard-id}) plus writer call. Expect only E1. ===
+    | import subprocess
+    | GUARDS = {"pre-push": "gguard"}
+    | EVENT_WRITER = "bin/fm-guard-event.sh"
+    | def check(hook):
+    |     subprocess.run([EVENT_WRITER, GUARDS[hook], "deny"])
+    |     fm_guard_event("gguard", "deny")
+    |     raise SystemExit(1)
+  ok=False exit_code=1 registrations=1 wired=1 wiring_missing=0
+  FINDING E1 gguard: guard 'gguard' has zero live emission sites in runtime code
+  cli_exit=1
+--- add fm_refuse("gguard", ...). Expect green.
+  ok=True exit_code=0 registrations=1 wired=1 wiring_missing=0
+  EMISSION gguard bin/gguard.py:9 kind=semantic
+  cli_exit=0
+
+=== E1-f: TS guard, telemetry only (guardEvent call). Expect E1. Then fmRefuse. Expect green. ===
+    | export function f() {
+    |   guardEvent("gguard", "deny");
+    | }
+  ok=False exit_code=1 registrations=1 wired=1 wiring_missing=0
+  FINDING E1 gguard: guard 'gguard' has zero live emission sites in runtime code
+  cli_exit=1
+  ok=True exit_code=0 registrations=1 wired=1 wiring_missing=0
+  EMISSION gguard bin/gguard.ts:5 kind=semantic
+  cli_exit=0

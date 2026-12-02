@@ -4,5 +4,5 @@ INFO teardown-unlanded: exemptions=1
 INFO guard-readiness-gate: exemptions=1
 INFO inventory: active=202 retired=16 beyond_audit=13 excluded=1 audited=30 beyond_audit_active=176
 AUDIT_SUMMARY mode=enforce guards=202 violations=0 allowlisted=0 stale=0 shown=0 missing=0 resurrected=0
-python3 bin/fm_guard_audit.py --mode enforce --counts  0.47s user 0.18s system 69% cpu 0.931 total
+python3 bin/fm_guard_audit.py --mode enforce --counts  3.31s user 0.25s system 35% cpu 10.094 total
 exit=0

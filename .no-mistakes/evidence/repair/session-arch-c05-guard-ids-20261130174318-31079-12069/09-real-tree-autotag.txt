@@ -1,0 +1,114 @@
+=== Real auto-tag run on the disposable copy of the real tree ===
+$ python3 bin/fm_guard_audit.py --auto-tag-sites
+AUTO_TAG_SUMMARY guards_migrated=165 tags_inserted=600 files_modified=84
+exit=0
+files modified: 85
+tag lines added: 600
+non-tag lines added in runtime files: 0
+lines removed in runtime files: 0
+
+$ python3 bin/fm_guard_audit.py --mode enforce --counts   (after tagging)
+AUDIT_SUMMARY mode=enforce guards=202 violations=0 allowlisted=0 stale=0 shown=0 missing=0 resurrected=0
+exit=0
+
+--- syntax of every modified file after tagging
+BROKEN ts .omp/extensions/fm-primary-turnend-guard.ts: /private/tmp/fmc05.9eP9z3/copy/.omp/extensions/fm-primary-turnend-guard.ts:29
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+                                ^^^^^^^^^^^^
+BROKEN ts .pi/extensions/fm-branch-supervision.ts: /private/tmp/fmc05.9eP9z3/copy/.pi/extensions/fm-branch-supervision.ts:94
+  type ModelRegistry,
+       ^^^^^^^^^^^^^
+BROKEN ts .pi/extensions/fm-primary-turnend-guard.ts: /private/tmp/fmc05.9eP9z3/copy/.pi/extensions/fm-primary-turnend-guard.ts:1
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+                                ^^^^^^^^^^^^
+BROKEN ts bin/fm-jev-guard-claude.ts: /private/tmp/fmc05.9eP9z3/copy/bin/fm-jev-guard-claude.ts:7
+import { installJevGuard, type GuardCallHandler } from "./fm-jev-guard.ts";
+                               ^^^^^^^^^^^^^^^^
+BROKEN ts bin/fm-jev-guard.ts: /private/tmp/fmc05.9eP9z3/copy/bin/fm-jev-guard.ts:15
+  type GuardServiceContext, type GuardTerminal } from "./ten-levels/extensions/report.ts";
+       ^^^^^^^^^^^^^^^^^^^
+modified files by type:    1 js    3 mjs   15 py   60 sh    5 ts 
+files with broken syntax after tagging: 5
+
+--- interpreter heredoc bodies in modified .sh files: extract and syntax-check each
+interpreter heredocs checked: 31; with a tag inside: 0; broken: 0
+
+--- the two files named in the earlier review
+bin/fm-claude-trust.sh: tags added=34; bash -n: ok
+     +# fm-guard: trust-scope-isolated-worktree
+     +# fm-guard: trust-scope-isolated-worktree
+     +  # fm-guard: trust-scope-isolated-worktree
+     +  # fm-guard: trust-scope-isolated-worktree
+     +  # fm-guard: trust-scope-isolated-worktree
+     +  # fm-guard: trust-scope-isolated-worktree
+     +  # fm-guard: trust-scope-isolated-worktree
+     +  # fm-guard: trust-scope-isolated-worktree
+     +  # fm-guard: trust-scope-isolated-worktree
+     +  # fm-guard: trust-scope-isolated-worktree
+     +    # fm-guard: trust-scope-isolated-worktree
+     +    # fm-guard: trust-scope-isolated-worktree
+     +    # fm-guard: trust-scope-isolated-worktree
+     +  # fm-guard: trust-scope-isolated-worktree
+     +  # fm-guard: trust-scope-isolated-worktree
+     +    # fm-guard: trust-scope-isolated-worktree
+     +    # fm-guard: trust-scope-isolated-worktree
+     +  # fm-guard: trust-scope-lab-home
+     +    # fm-guard: trust-scope-lab-home
+     +  # fm-guard: trust-scope-lab-home
+     +  # fm-guard: trust-scope-lab-home
+     +  # fm-guard: trust-scope-lab-home
+     +  # fm-guard: trust-scope-lab-home
+     +  # fm-guard: trust-scope-secondmate-home
+     +  # fm-guard: trust-scope-secondmate-home
+     +  # fm-guard: trust-scope-secondmate-home
+     +  # fm-guard: trust-scope-secondmate-home
+     +  # fm-guard: trust-scope-secondmate-home
+     +  # fm-guard: trust-scope-secondmate-home
+     +  # fm-guard: trust-scope-secondmate-home
+     +      # fm-guard: trust-scope-secondmate-home
+     +    # fm-guard: trust-scope-secondmate-home
+     +    # fm-guard: trust-scope-secondmate-home
+     +      # fm-guard: trust-scope-secondmate-home
+bin/fm-agy-trust.sh: tags added=9; bash -n: ok
+     +# fm-guard: trust-scope-isolated-worktree
+     +# fm-guard: trust-scope-isolated-worktree
+     +# fm-guard: trust-scope-isolated-worktree
+     +# fm-guard: trust-scope-isolated-worktree
+     +# fm-guard: trust-scope-isolated-worktree
+     +# fm-guard: trust-scope-isolated-worktree
+     +# fm-guard: trust-scope-isolated-worktree
+     +# fm-guard: trust-scope-isolated-worktree
+     +# fm-guard: trust-scope-isolated-worktree
+
+--- TypeScript recheck. The first check used 'node --check', which does not strip types. It fails the same way on the untouched files.
+node: v26.13.1
+.omp/extensions/fm-primary-turnend-guard.ts: plain 'node --check' on untouched file exit=1; type-stripped syntax check untouched exit=0, tagged exit=0
+     added:    1 +    // fm-guard: watcher-arm-pretool
+.pi/extensions/fm-branch-supervision.ts: plain 'node --check' on untouched file exit=1; type-stripped syntax check untouched exit=0, tagged exit=0
+     added:    1 +              // fm-guard: branch-lock-ownership
+     added:    1 +            // fm-guard: branch-ack-within-presented
+     added:    1 +            // fm-guard: branch-lock-ownership
+     added:    1 +          // fm-guard: branch-lock-ownership
+     added:    1 +      // fm-guard: pi-branch-independent-model
+     added:    1 +    // fm-guard: branch-report-wake-scope
+.pi/extensions/fm-primary-turnend-guard.ts: plain 'node --check' on untouched file exit=1; type-stripped syntax check untouched exit=0, tagged exit=0
+     added:    1 +    // fm-guard: watcher-arm-pretool
+bin/fm-jev-guard-claude.ts: plain 'node --check' on untouched file exit=1; type-stripped syntax check untouched exit=0, tagged exit=0
+     added:    1 +    // fm-guard: jev-pretool-deny
+bin/fm-jev-guard.ts: plain 'node --check' on untouched file exit=1; type-stripped syntax check untouched exit=0, tagged exit=0
+     added:    1 +            // fm-guard: jev-github-write-op
+     added:    2 +          // fm-guard: jev-egress-grant
+     added:    1 +          // fm-guard: jev-github-write-op
+     added:    1 +        // fm-guard: jev-egress-grant
+     added:    8 +        // fm-guard: jev-write-path-gate
+     added:    1 +      // fm-guard: jev-tool-coverage
+     added:    2 +      // fm-guard: jev-write-path-gate
+     added:    3 +    // fm-guard: jev-block-renderer
+--- tag comment prefix by file type across the whole run
+  .sh:  476 # fm-guard: 
+  .py:   82 # fm-guard: 
+  .ts:   28 // fm-guard: 
+  .mjs:   13 // fm-guard: 
+  .js:    1 // fm-guard: 
+
+--- Corrected result: 0 modified files have broken syntax after tagging (60 sh, 15 py, 5 ts, 3 mjs, 1 js). The 5 'BROKEN ts' lines above are a flaw of the first checker, not of the product.
