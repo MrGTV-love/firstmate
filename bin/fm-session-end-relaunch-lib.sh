@@ -153,6 +153,17 @@ fm_session_end_ledger_add() {  # <state-dir> <id> <attempt|relaunched|failed>
   printf '%s\t%s\n' "$(date +%s)" "$3" >> "$ledger" 2>/dev/null
 }
 
+# Remove the newest ledger row: the attempt row of a relaunch that
+# bin/fm-control.sh deferred for project capacity (exit 75) before it touched
+# the task, so the deferral does not count against the attempt caps.
+fm_session_end_ledger_drop_last() {  # <state-dir> <id>
+  local ledger
+  ledger=$(fm_session_end_ledger_path "$1" "$2")
+  sed '$d' "$ledger" > "$ledger.tmp.$$" 2>/dev/null && mv "$ledger.tmp.$$" "$ledger" 2>/dev/null && return 0
+  rm -f "$ledger.tmp.$$"
+  return 1
+}
+
 # A current session-end record. Prints "gen seq" or nothing.
 fm_session_end_identity() {  # <state-dir> <id>
   local state=$1 id=$2 gen out r_state r_source r_event r_seq rec
@@ -474,6 +485,10 @@ fm_session_end_relaunch_consider() {  # <state-dir> <id>
     printf '%s\t%s\trelaunched\n' "$gen" "$seq" > "$handled" || return 1
     FM_SESSION_END_ACTION=relaunch
     FM_SESSION_END_REASON=$reason
+    return 0
+  fi
+  if [ "$rc" -eq 75 ]; then
+    fm_session_end_ledger_drop_last "$state" "$id" || return 1
     return 0
   fi
   fm_session_end_ledger_add "$state" "$id" failed || return 1

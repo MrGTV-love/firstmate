@@ -502,6 +502,29 @@ test_a_non_refusal_failure_keeps_its_retry() {
   pass "a failure that is not a refusal keeps today's retry"
 }
 
+# bin/fm-control.sh exits 75 when project capacity defers a relaunch before it touches the task.
+test_a_capacity_deferral_is_not_a_counted_failure() {
+  local dir state n
+  dir=$(make_lane capacity-deferred)
+  state="$dir/state"
+  for n in 1 2 3 4; do
+    FM_SESSION_END_CONTROL_RC=75 FM_SESSION_END_CONTROL_OUT='deferred: project demo admits 2 worker(s) at once; task lane was not relaunched' \
+      scan_lane_fresh "$dir" || fail "deferred scan $n failed"
+    [ "$(wc -l < "$dir/control.log" | tr -d ' ')" = 1 ] || fail "deferred scan $n did not try the relaunch again"
+    [ -z "$FM_SESSION_END_WAKE" ] || fail "deferred scan $n woke the supervisor: $FM_SESSION_END_WAKE"
+    [ ! -s "$state/.wake-queue" ] || fail "deferred scan $n queued a wake: $(cat "$state/.wake-queue")"
+    [ ! -s "$state/.session-end-relaunch-lane" ] \
+      || fail "deferred scan $n left a counted ledger row: $(cat "$state/.session-end-relaunch-lane")"
+    [ ! -e "$state/.session-end-handled-lane" ] || fail "deferred scan $n marked the session-end handled"
+  done
+  FM_SESSION_END_CONTROL_RC=0 scan_lane_fresh "$dir" || fail "the scan after a place freed failed"
+  grep -F 'check: lane auto-relaunched after session-end' <<<"$FM_SESSION_END_WAKE" >/dev/null \
+    || fail "a freed place did not relaunch the deferred lane: ${FM_SESSION_END_WAKE:-<empty>}"
+  [ "$(grep -c "$(printf '\tattempt')\$" "$state/.session-end-relaunch-lane")" = 1 ] \
+    || fail "the relaunch after deferrals did not count exactly one attempt: $(cat "$state/.session-end-relaunch-lane")"
+  pass "a capacity deferral is retried without a failure wake or a counted attempt"
+}
+
 # D9: a successful automatic relaunch that starts with out-of-scope work, and a refusal that names it, deliver the complete report.
 test_drift_report_reaches_the_observer() {
   local dir report
@@ -719,6 +742,7 @@ test_unchanged_refusal_is_reported_once_and_not_retried
 test_unchanged_refusal_survives_a_new_generation_and_an_unrelated_commit
 test_long_drift_report_keeps_its_durable_reference_at_the_fallback
 test_a_non_refusal_failure_keeps_its_retry
+test_a_capacity_deferral_is_not_a_counted_failure
 test_drift_report_reaches_the_observer
 test_two_printed_reports_are_listed_once
 test_a_sampled_report_carries_its_count_and_full_list_file

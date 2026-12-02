@@ -6,6 +6,7 @@ fm-backend.test.sh
 fm-claude-trust.test.sh
 fm-control-reassociate.test.sh
 fm-control-relaunch-backends.test.sh
+fm-control-relaunch-provision.test.sh
 fm-control-relaunch-recovery.test.sh
 fm-control-relaunch.test.sh
 fm-control-rerecord-slot-controls.test.sh
