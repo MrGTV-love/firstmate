@@ -522,61 +522,6 @@ test_relaunch_keeps_a_recorded_pr_parseable_for_monitoring() {
 
 # Each fixture stage needs its actual marker and a still-running owned producer.
 # A failed/exited producer reports its real wait status and actionable output.
-test_relaunch_of_a_placeless_record_is_admitted_under_the_project_lock_before_the_stop() {
-  local dir out rc lock holder i=0
-  dir=$(new_case capacity-prestop rl70)
-  add_ship_task "$dir" rl70 claude
-  printf '%s\n' 'pr=https://github.com/example/repo/pull/70' >> "$dir/home/state/rl70.meta"
-  mkdir -p "$dir/home/config"
-  printf 'proj 1\n' > "$dir/home/config/project-capacity"
-  lock=$(FM_HOME="$dir/home" bash -c '. "$1/bin/fm-wake-lib.sh"; fm_treehouse_project_lock_path "$2"' _ "$ROOT" "$dir/proj") \
-    || fail "fixture could not resolve the project lock"
-
-  # Another admission holds the project lock: refused, and the agent keeps running.
-  FM_HOME="$dir/home" bash -c '. "$1/bin/fm-wake-lib.sh"; . "$1/bin/fm-project-lock-lib.sh"
-    fm_project_lock_try "$2" "fixture holder" || exit 1; : > "$3"
-    while [ ! -e "$4" ]; do sleep 0.05; done; fm_project_lock_release "$2"' \
-    _ "$ROOT" "$lock" "$dir/lock-held" "$dir/lock-release" >/dev/null 2>&1 &
-  holder=$!
-  while [ ! -e "$dir/lock-held" ]; do
-    i=$((i + 1))
-    [ "$i" -lt 200 ] || fail "fixture could not hold the project lock"
-    sleep 0.05
-  done
-  out=$(run_control "$dir" rl70 relaunch --note "resume after review"); rc=$?
-  : > "$dir/lock-release"
-  wait "$holder" || true
-  [ "$rc" -ne 0 ] || fail "a relaunch that needs a place must not race a held project lock"$'\n'"$out"
-  assert_contains "$out" "the running agent was not stopped" "the refusal should say the agent still runs"
-  assert_no_grep "/exit" "$dir/fake/literal" "a relaunch refused for the project lock must not stop the agent"
-
-  # Every place is held by another worker: deferred, and the agent keeps running.
-  {
-    echo "window=fmses:fm-other"
-    echo "endpoint_task_id=other"
-    echo "worktree=$dir/wt-other"
-    echo "project=$dir/proj"
-    echo "kind=ship"
-  } > "$dir/home/state/other.meta"
-  out=$(run_control "$dir" rl70 relaunch --note "resume after review"); rc=$?
-  expect_code 75 "$rc" "a relaunch into a full project should defer"$'\n'"$out"
-  assert_contains "$out" "task rl70 was not relaunched" "the deferral should name the task"
-  assert_no_grep "/exit" "$dir/fake/literal" "a deferred relaunch must not stop the agent"
-  [ ! -e "$lock" ] && [ ! -L "$lock" ] || fail "a deferred relaunch must release the project lock"
-
-  # A place is free: the relaunch runs from admission to publication under one hold.
-  rm -f "$dir/home/state/other.meta"
-  out=$(run_control "$dir" rl70 relaunch --note "resume after review"); rc=$?
-  expect_code 0 "$rc" "a relaunch into a free place should succeed"$'\n'"$out"
-  assert_grep "/exit" "$dir/fake/literal" "the previous agent should have been exited"
-  [ ! -e "$lock" ] && [ ! -L "$lock" ] || fail "the relaunch must release the project lock"
-  # The lock's .holds log is the lock library's record of who held it.
-  assert_grep "operation=relaunch rl70" "$lock.holds" "the relaunch should have held the project lock itself"
-  [ "$(meta_field "$dir" rl70 pr)" = "https://github.com/example/repo/pull/70" ] \
-    || fail "the task PR must survive the relaunch"
-  pass "fm-control relaunch: a record holding no place is admitted under the project lock before its agent is stopped"
-}
-
 await_relaunch_fixture_marker() {  # <marker> <producer-pid> <producer-output> <stage>
   local marker=$1 producer_pid=$2 output=$3 stage=$4 rc running_pid owned_running
   while :; do
@@ -2445,7 +2390,6 @@ test_relaunch_refuses_before_exit_when_the_composer_state_is_unproven
 test_relaunch_from_linked_home_preserves_recorded_worktree
 test_relaunch_preserves_durable_task_metadata
 test_relaunch_keeps_a_recorded_pr_parseable_for_monitoring
-test_relaunch_of_a_placeless_record_is_admitted_under_the_project_lock_before_the_stop
 test_relaunch_trace_prepare_rejects_failed_setup
 test_relaunch_serializes_concurrent_durable_metadata_publication
 test_disabled_relaunch_clears_prior_trace_context

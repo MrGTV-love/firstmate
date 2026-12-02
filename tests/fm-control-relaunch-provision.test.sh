@@ -4,6 +4,8 @@
 # Two behaviors: a copy that predates the provisioner is provisioned by the primary clone's current main
 # (and the next relaunch then adopts the recorded manifest instead of provisioning again), and every provisioning
 # refusal the recorded facts foresee is named before the running agent is stopped, with the record unchanged.
+# A relaunch of a record that holds no project-capacity place is likewise admitted, under the shared project lock,
+# before the running agent is stopped.
 # The fixture provisioner is create-only and counts its runs (tests/fm-control-relaunch-slot-helpers.sh).
 # Shared fixtures: tests/fm-control-relaunch-helpers.sh.
 
@@ -156,6 +158,71 @@ test_a_copy_another_task_records_is_refused_before_the_stop_on_the_provisioning_
   pass "fm-control relaunch: a copy another task records is refused before the stop on the provisioning route; the own copy is provisioned"
 }
 
+test_relaunch_of_a_placeless_record_is_admitted_under_the_project_lock_before_the_stop() {
+  local dir out rc lock holder i=0
+  dir=$(new_case capacity-prestop rl70)
+  add_ship_task "$dir" rl70 claude
+  printf '%s\n' 'pr=https://github.com/example/repo/pull/70' >> "$dir/home/state/rl70.meta"
+  mkdir -p "$dir/home/config"
+  printf 'proj 1\n' > "$dir/home/config/project-capacity"
+  lock=$(FM_HOME="$dir/home" bash -c '. "$1/bin/fm-wake-lib.sh"; fm_treehouse_project_lock_path "$2"' _ "$ROOT" "$dir/proj") \
+    || fail "fixture could not resolve the project lock"
+
+  # Another admission holds the project lock: refused, and the agent keeps running.
+  FM_HOME="$dir/home" bash -c '. "$1/bin/fm-wake-lib.sh"; . "$1/bin/fm-project-lock-lib.sh"
+    fm_project_lock_try "$2" "fixture holder" || exit 1; : > "$3"
+    while [ ! -e "$4" ]; do sleep 0.05; done; fm_project_lock_release "$2"' \
+    _ "$ROOT" "$lock" "$dir/lock-held" "$dir/lock-release" >/dev/null 2>&1 &
+  holder=$!
+  while [ ! -e "$dir/lock-held" ]; do
+    i=$((i + 1))
+    [ "$i" -lt 200 ] || fail "fixture could not hold the project lock"
+    sleep 0.05
+  done
+  out=$(run_control "$dir" rl70 relaunch --note "resume after review"); rc=$?
+  : > "$dir/lock-release"
+  wait "$holder" || true
+  [ "$rc" -ne 0 ] || fail "a relaunch that needs a place must not race a held project lock"$'\n'"$out"
+  assert_contains "$out" "the running agent was not stopped" "the refusal should say the agent still runs"
+  assert_no_grep "/exit" "$dir/fake/literal" "a relaunch refused for the project lock must not stop the agent"
+
+  # Every place is held by another worker: deferred, and the agent keeps running.
+  {
+    echo "window=fmses:fm-other"
+    echo "endpoint_task_id=other"
+    echo "worktree=$dir/wt-other"
+    echo "project=$dir/proj"
+    echo "kind=ship"
+  } > "$dir/home/state/other.meta"
+  out=$(run_control "$dir" rl70 relaunch --note "resume after review"); rc=$?
+  expect_code 75 "$rc" "a relaunch into a full project should defer"$'\n'"$out"
+  assert_contains "$out" "task rl70 was not relaunched" "the deferral should name the task"
+  assert_no_grep "/exit" "$dir/fake/literal" "a deferred relaunch must not stop the agent"
+  [ ! -e "$lock" ] && [ ! -L "$lock" ] || fail "a deferred relaunch must release the project lock"
+
+  # A place is free: the relaunch runs from admission to publication under one hold.
+  mv "$dir/home/state/other.meta" "$dir/other.meta"
+  out=$(run_control "$dir" rl70 relaunch --note "resume after review"); rc=$?
+  expect_code 0 "$rc" "a relaunch into a free place should succeed"$'\n'"$out"
+  assert_grep "/exit" "$dir/fake/literal" "the previous agent should have been exited"
+  [ ! -e "$lock" ] && [ ! -L "$lock" ] || fail "the relaunch must release the project lock"
+  # The lock's .holds log is the lock library's record of who held it.
+  assert_grep "operation=relaunch rl70" "$lock.holds" "the relaunch should have held the project lock itself"
+  [ "$(meta_field "$dir" rl70 pr)" = "https://github.com/example/repo/pull/70" ] \
+    || fail "the task PR must survive the relaunch"
+
+  # The relaunched worker now holds a place. Relaunching it again replaces its
+  # own place, even with every other place held, and still under the lock.
+  cp "$dir/other.meta" "$dir/home/state/other.meta"
+  i=$(grep -c "operation=relaunch rl70" "$lock.holds")
+  out=$(run_control "$dir" rl70 relaunch --note "resume again"); rc=$?
+  expect_code 0 "$rc" "relaunching a worker that holds a place should replace it"$'\n'"$out"
+  [ "$(grep -c "operation=relaunch rl70" "$lock.holds")" -eq "$((i + 1))" ] \
+    || fail "an active relaunch must also run under the project lock: $(cat "$lock.holds")"
+  [ ! -e "$lock" ] && [ ! -L "$lock" ] || fail "the active relaunch must release the project lock"
+  pass "fm-control relaunch: a record holding no place is admitted under the project lock before its agent is stopped"
+}
+
 control_relaunch_test_cases=(
 test_old_copy_is_provisioned_by_the_primary_clone_then_adopted
 test_primary_provisioner_must_match_the_default_tip
@@ -163,6 +230,7 @@ test_foreseen_refusals_come_before_the_stop
 test_committed_out_of_scope_refusal_names_every_path_and_the_report
 test_manifest_exists_refusal_names_the_collision_the_memory_hashes
 test_a_copy_another_task_records_is_refused_before_the_stop_on_the_provisioning_route
+test_relaunch_of_a_placeless_record_is_admitted_under_the_project_lock_before_the_stop
 )
 
 control_relaunch_run "$@"

@@ -1269,6 +1269,10 @@
         {
           "file": "bin/fm-spawn.sh",
           "match": "echo \"error: spawn refused: cannot inspect task $ID's status log for project capacity ($FM_PROJECT_CAPACITY_ERROR)\" >&2"
+        },
+        {
+          "file": "bin/fm-control.sh",
+          "match": "refusing to race its capacity admission; the running agent was not stopped"
         }
       ]
     },

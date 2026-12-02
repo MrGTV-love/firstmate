@@ -22,6 +22,11 @@
 # they go silent for this pass's stall interval; a silent read is printed as
 # unknown and skipped for this pass so later records still run, and a registration
 # whose run did not answer (fm-pr-check.sh exit 75) is unknown, never a refusal.
+# A relaunch keeps pr= and marks the record pr_relaunched_gen=, so its worker holds
+# a project-capacity place again (bin/fm-project-capacity-lib.sh). Such a
+# no-mistakes ship is registered anew, which drops the marker, only on that run
+# reading and only once its copy's HEAD has moved past the recorded pr_head=, so
+# the earlier incarnation's ready note or run never releases the place.
 # A refusal is printed with fm-pr-check.sh's error lines as its reason, queued as
 # one check wake per distinct reason, and
 # retained per task for ten minutes, during which the task is skipped before any
@@ -97,7 +102,7 @@ crew_state_ready_url() {  # <id>
 
 # Metadata is read once, without sourcing worker-controlled bytes.
 reconcile_one() {  # <meta> <id>
-  local meta=$1 id=$2 line kind='' mode='' pr='' note url=''
+  local meta=$1 id=$2 line kind='' mode='' pr='' note url='' relaunched='' pr_head='' wt=''
   local ready='' refusal="$CACHE/$2.refused" refused_at output age previous='' rc=0
   if [ ! -f "$meta" ] || [ -L "$meta" ] || [ ! -r "$meta" ]; then
     printf 'pr-ready: %s: unreadable task record; skipped\n' "$id"
@@ -112,6 +117,9 @@ reconcile_one() {  # <meta> <id>
       kind=*) kind=${line#kind=} ;;
       mode=*) mode=${line#mode=} ;;
       pr=*) pr=${line#pr=} ;;
+      pr_head=*) pr_head=${line#pr_head=} ;;
+      pr_relaunched_gen=*) relaunched=${line#pr_relaunched_gen=} ;;
+      worktree=*) wt=${line#worktree=} ;;
     esac
   done <<< "$output"
   [ "$kind" = ship ] || return 0
@@ -121,7 +129,10 @@ reconcile_one() {  # <meta> <id>
     fm_run_progress "$CREW_STATE_STALL_SECS" env FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" \
       "$AUTO_REVIEW_BIN" step "$id" || rc=$?
     ! fm_timed_out "$rc" || printf 'pr-ready: %s: the review step made no progress for %ss; stopped, read again next pass\n' "$id" "$CREW_STATE_STALL_SECS"
-    return 0
+    [ -n "$relaunched" ] && [ "$mode" = no-mistakes ] && [ -n "$pr_head" ] && [ -n "$wt" ] || return 0
+    line=$(git -C "$wt" rev-parse HEAD 2>/dev/null) || return 0
+    [ "$line" != "$pr_head" ] || return 0
+    rc=0
   fi
   if [ -e "$refusal" ] || [ -L "$refusal" ]; then
     refused_at=$(_fm_status_file_mtime "$refusal") || refused_at=0
@@ -129,7 +140,7 @@ reconcile_one() {  # <meta> <id>
     [ "$age" -lt 0 ] || [ "$age" -ge "$REFUSAL_RETRY_SECS" ] || return 0
   fi
   output=
-  if [ -e "$STATE/$id.status" ] || [ -L "$STATE/$id.status" ]; then
+  if [ -z "$pr" ] && { [ -e "$STATE/$id.status" ] || [ -L "$STATE/$id.status" ]; }; then
     if [ ! -f "$STATE/$id.status" ] || [ -L "$STATE/$id.status" ] || [ ! -r "$STATE/$id.status" ] \
       || ! tail -c 65536 "$STATE/$id.status" > "$SCRATCH" 2>/dev/null; then
       printf 'pr-ready: %s: unreadable status log; skipped\n' "$id"

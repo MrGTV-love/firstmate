@@ -94,6 +94,7 @@ BRANCH=$(grep '^branch=' "$META" | tail -1 | cut -d= -f2- || true)
 MODE=$(grep '^mode=' "$META" | tail -1 | cut -d= -f2- || true)
 PROJECT=$(grep '^project=' "$META" | tail -1 | cut -d= -f2- || true)
 KIND=$(grep '^kind=' "$META" | tail -1 | cut -d= -f2- || true)
+SPAWN_GEN=$(grep '^spawn_gen=' "$META" | tail -1 | cut -d= -f2- || true)
 fm_lock_release "$META_LOCK" || exit 1
 META_LOCK_HELD=0
 
@@ -242,10 +243,14 @@ fi
 META_DEVICE=$(fm_pr_file_device "$META") || exit 1
 STATE_DEVICE=$(fm_pr_file_device "$STATE") || exit 1
 [ "$META_DEVICE" = "$STATE_DEVICE" ] || { echo "error: task metadata is unavailable" >&2; exit 1; }
+CURRENT_SPAWN_GEN=$(grep '^spawn_gen=' "$META" | tail -1 | cut -d= -f2- || true)
 META_TMP=$(mktemp "$STATE/.fm-pr-meta.XXXXXX") || exit 1
 while IFS= read -r line || [ -n "$line" ]; do
   case "$line" in
-    pr=*|pr_head=*|pr_relaunched_gen=*) ;;
+    pr=*|pr_head=*) ;;
+    pr_relaunched_gen=*)
+      [ "$CURRENT_SPAWN_GEN" = "$SPAWN_GEN" ] || printf '%s\n' "$line" >> "$META_TMP" || exit 1
+      ;;
     *) printf '%s\n' "$line" >> "$META_TMP" || exit 1 ;;
   esac
 done < "$META"

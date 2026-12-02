@@ -53,18 +53,20 @@
 #     spawn_status_bytes offset is `done:`, `failed:`, a pre-admission
 #     `blocked: slot provisioning|adoption refused before admission`, or a
 #     `paused:` whose recorded endpoint is positively dead or missing. A live
-#     worker that declares a pause keeps its place. A record without
-#     spawn_status_bytes is inactive only when both the event's [at=<epoch>]
-#     and the spawn_gen epoch parse and the event is strictly newer; anything
-#     missing, malformed, or equal keeps the place. The durable .meta record
+#     worker that declares a pause keeps its place. An offset recorded as
+#     `unknown` keeps the place. A record without spawn_status_bytes is
+#     inactive only when the event carries one well-formed [at=<epoch>], the
+#     spawn_gen epoch parses, and the event is strictly newer; anything
+#     missing, malformed, repeated, or equal keeps the place. The durable .meta record
 #     stays in place, so assigned copies and recovery state are never orphaned.
 # A place therefore frees when a PR-based ship records its ready PR, when a
 # worker finishes (`done:`/`failed:`), exits while paused, or is refused slot
 # provisioning before admission, or when any task is cleaned up and its record
-# removed. Relaunching a task whose record holds no place, or whose latest event
-# is `paused:`, re-checks project capacity under the shared project lock before
-# launching, and the new incarnation claims a place again upon publication;
-# relaunching an already-counted worker replaces its own place.
+# removed. A relaunch takes the shared project lock whenever the declaration
+# caps any project, and classifies the record under it: a record that holds no
+# place, or whose latest event is `paused:`, is counted against capacity before
+# its agent is stopped, and the new incarnation claims a place upon
+# publication; an already-counted worker replaces its own place.
 # The declaration is matched by the spawning clone's directory name, so clones
 # of one origin share the cap only when they use that same directory name. A
 # clone of that origin under a different directory name finds no declaration
@@ -205,14 +207,16 @@ fm_project_capacity_record_endpoint_gone() {  # <meta> <id>
 # Return 0 when <meta> in <state> holds no active worker place because the
 # latest status event of its current incarnation is terminal (`done:`,
 # `failed:`), a pre-admission slot refusal, or a `paused:` whose endpoint is
-# gone. With `relaunch`, the caller is about to replace that endpoint, so a
+# gone. The read takes at most one tail window (bin/fm-status-cap-lib.sh) of the
+# incarnation's bytes, and the legacy stamp is read by the shared [at=] parser,
+# so a log too large or a stamp written twice keeps the place. With `relaunch`, the caller is about to replace that endpoint, so a
 # `paused:` event counts as inactive without the endpoint read. Returns 1 when
 # active (no status file, no event for this incarnation, any other event, or an
 # incarnation boundary that cannot be proved), and returns 2 with
 # FM_PROJECT_CAPACITY_ERROR when the status file exists as a symlink or cannot
 # be read (fail closed).
 fm_project_capacity_record_inactive() {  # <meta> <state> [relaunch]
-  local meta=$1 state=$2 id sfile bytes size scan last='' head spawn_gen spawn_ep at_ep cap_verb
+  local meta=$1 state=$2 id sfile bytes size window start scan last='' spawn_gen spawn_ep at_ep cap_verb
   id=$(basename "$meta" .meta)
   sfile="$state/$id.status"
   if [ ! -e "$sfile" ] && [ ! -L "$sfile" ]; then
@@ -227,26 +231,26 @@ fm_project_capacity_record_inactive() {  # <meta> <state> [relaunch]
     case "$bytes" in
       *[!0-9]* | 0[0-9]* | ???????????????????*) return 1 ;;
     esac
-    size=$(wc -c < "$sfile" 2>/dev/null) || return 1
+    _fm_status_file_size "$sfile" size 2>/dev/null || return 1
     size=${size//[[:space:]]/}
     case "$size" in '' | *[!0-9]*) return 1 ;; esac
     [ "$size" -gt "$bytes" ] || return 1
-    scan=$(tail -c "+$((bytes + 1))" "$sfile" 2>/dev/null | _fm_status_event_candidates | _fm_status_event_scan) || return 1
+    fm_status_window_bytes window
+    start=$bytes
+    [ $((size - bytes)) -le "$window" ] || start=$((size - window))
+    scan=$(_fm_status_read_span "$sfile" "$start" "$((size - start))" 0 2>/dev/null \
+      | { if [ "$start" -gt "$bytes" ]; then tail -n +2; else cat; fi; } \
+      | _fm_status_event_candidates | _fm_status_event_scan) || return 1
     last=${scan##*$'\n'}
   else
-    last=$(last_status_line "$sfile") || return 1
+    last=$(last_status_line "$sfile" 2>/dev/null) || return 1
     spawn_gen=$(fm_meta_get "$meta" spawn_gen)
     case "$spawn_gen" in
       s[0-9]*.*) spawn_ep=${spawn_gen#s}; spawn_ep=${spawn_ep%%.*} ;;
       *) return 1 ;;
     esac
-    head=${last%%:*}
-    case "$head" in
-      *'[at='[0-9]*']'*) at_ep=${head#*'[at='}; at_ep=${at_ep%%']'*} ;;
-      *) return 1 ;;
-    esac
-    case "$spawn_ep$at_ep" in *[!0-9]*) return 1 ;; esac
-    [ "${#spawn_ep}" -le 18 ] && [ "${#at_ep}" -le 18 ] || return 1
+    case "$spawn_ep" in *[!0-9]* | 0[0-9]* | ?????????????*) return 1 ;; esac
+    _fm_status_at_epoch "$last" at_ep || return 1
     [ "$at_ep" -gt "$spawn_ep" ] || return 1
   fi
   case "$last" in *:*) ;; *) return 1 ;; esac

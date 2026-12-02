@@ -111,21 +111,36 @@ test_unprovable_incarnation_boundary_keeps_the_place() {
   local case_dir home out rc=0
   case_dir=$(make_case unprovable-boundary task-fresh)
   home="$case_dir/home"
-  declare_capacity "$home" "project 3"
+  declare_capacity "$home" "project 6"
 
-  # No [at=] stamp, an event in the same second as the spawn, and a spawn_gen
-  # with no epoch: none proves the event belongs to this incarnation.
+  # No [at=] stamp, an event in the same second as the spawn, a spawn_gen with
+  # no epoch, and a stamp written twice: none proves the event belongs to this
+  # incarnation.
   write_live "$home" nostamp-a "$case_dir/project" "spawn_gen=s1700000100.1.1"
   printf 'paused: waiting\n' > "$home/state/nostamp-a.status"
   write_live "$home" samesec-b "$case_dir/project" "spawn_gen=s1700000100.2.2"
   printf 'done [at=1700000100]: finished\n' > "$home/state/samesec-b.status"
   write_live "$home" nogen-c "$case_dir/project"
   printf 'done [at=1700000200]: finished\n' > "$home/state/nogen-c.status"
+  write_live "$home" dupstamp-d "$case_dir/project" "spawn_gen=s1700000100.4.4"
+  printf 'done [at=1700000200] [at=1700000000]: finished\n' > "$home/state/dupstamp-d.status"
+
+  # A status offset that could not be read at spawn is recorded as unknown.
+  write_live "$home" unknown-e "$case_dir/project" "spawn_gen=s1700000100.5.5" "spawn_status_bytes=unknown"
+  printf 'done [at=1700000200]: finished\n' > "$home/state/unknown-e.status"
+
+  # A terminal event buried under more than one tail window of later bytes is
+  # not searched for.
+  write_live "$home" flood-f "$case_dir/project" "spawn_gen=s1700000100.6.6" "spawn_status_bytes=0"
+  {
+    printf 'done [at=1700000200]: finished\n'
+    yes 'the suite is still printing' | head -c 4300000
+  } > "$home/state/flood-f.status"
 
   out=$(spawn_ship "$case_dir" task-fresh "$case_dir/unused") || rc=$?
-  expect_code "$DEFER_EXIT" "$rc" "records whose incarnation boundary cannot be proved must keep their places: $out"
-  assert_contains "$out" "nogen-c, nostamp-a, samesec-b" "deferral must name every unprovable record as a holder"
-  pass "a missing stamp, a same-second event, and an unreadable spawn_gen all fail closed to active"
+  expect_code "$DEFER_EXIT" "$rc" "records whose incarnation boundary or latest event cannot be established must keep their places: $out"
+  assert_contains "$out" "dupstamp-d, flood-f, nogen-c, nostamp-a, samesec-b, unknown-e" "deferral must name every unprovable record as a holder"
+  pass "a missing, repeated, or same-second stamp, an unreadable spawn_gen, an unknown offset, and an event past the read window all fail closed to active"
 }
 
 test_paused_worker_with_live_endpoint_keeps_its_place() {

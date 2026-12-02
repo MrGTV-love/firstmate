@@ -56,6 +56,7 @@ case "$*" in
       printf '%s\n' "$$" > "$FM_READY_CASE/hung.pid"
       exec sleep 600
     fi
+    [ ! -x "$FM_READY_CASE/on-draft-read" ] || "$FM_READY_CASE/on-draft-read"
     if [ -f "$FM_READY_CASE/draft" ]; then printf '{"isDraft":true}\n';
     else printf '{"isDraft":false}\n'; fi ;;
   *'--json headRefOid'*)
@@ -635,3 +636,52 @@ while IFS= read -r hung_pid; do
 done < "$CASE/review-hung.pids"
 assert_registered zz-new https://github.com/example/project/pull/44
 pass 'a hung review-step read is stopped at the pass limit and cannot starve a later ship'
+
+run_check() {  # <id> <url>
+  FM_READY_CASE="$CASE" FM_ROOT_OVERRIDE="$CASE/root" FM_HOME="$CASE/home" \
+    FM_STATE_OVERRIDE="$CASE/home/state" FM_CONFIG_OVERRIDE="$CASE/home/config" \
+    PATH="$FAKEBIN:$PATH" bash "$ROOT/bin/fm-pr-check.sh" "$@" 2>&1
+}
+
+# A relaunched ship keeps its PR and holds a place again. Its run reads green,
+# but only a head past the registered one is a new handoff.
+make_case relaunched-handoff
+write_ship held
+printf 'pr_relaunched_gen=s1700000100.1.1\npr=%s\npr_head=%s\n' "$URL" "$HEAD" >> "$CASE/home/state/held.meta"
+printf 'state: done · source: run-step · checks green: PR ready for review (still monitoring for merge/close): %s · run: 01RUN\n' \
+  "$URL" > "$CASE/crew-state.held"
+[ "$(occupancy)" -eq 1 ] || fail 'a relaunched PR-bearing ship must hold a place'
+out=$(run_pass)
+[ "$(occupancy)" -eq 1 ] || fail "the registered head's own green run and ready note released a relaunched ship: $out"
+git -C "$CASE/project" commit -q --allow-empty -m 'rework after relaunch'
+OLD_HEAD=$HEAD
+HEAD=$(git -C "$CASE/project" rev-parse HEAD)
+git -C "$CASE/project" update-ref refs/remotes/origin/main "$HEAD"
+out=$(run_pass)
+assert_registered held
+[ "$OLD_HEAD" != "$HEAD" ] && [ "$(occupancy)" -eq 0 ] || fail "a green run on a head past the registered one did not hand the relaunched ship off: $out"
+pass 'a relaunched PR-bearing ship is handed off again only by a green run on a head past its registered one'
+
+# A registration that started before a relaunch finishes after it.
+make_case stale-registration
+write_ship racer
+printf 'spawn_gen=s1800000100.1.1\npr=%s\npr_head=%s\n' "$URL" "$HEAD" >> "$CASE/home/state/racer.meta"
+cat > "$CASE/on-draft-read" <<SH
+#!/usr/bin/env bash
+meta="$CASE/home/state/racer.meta"
+{
+  grep -v -e '^spawn_gen=' -e '^pr=' -e '^pr_head=' "\$meta"
+  printf 'spawn_gen=s1800000200.2.2\npr_relaunched_gen=s1800000200.2.2\n'
+  grep -e '^pr=' -e '^pr_head=' "\$meta"
+} > "\$meta.next"
+mv "\$meta.next" "\$meta"
+rm -f "\$0"
+SH
+chmod +x "$CASE/on-draft-read"
+[ "$(occupancy)" -eq 0 ] || fail 'a registered ship must hold no place before its relaunch'
+out=$(run_check racer "$URL") || fail "registration failed: $out"
+[ ! -e "$CASE/on-draft-read" ] || fail 'the fixture relaunch did not run during the registration'
+[ "$(occupancy)" -eq 1 ] || fail "a registration begun before the relaunch released the relaunched ship's place: $out"
+out=$(run_check racer "$URL") || fail "second registration failed: $out"
+[ "$(occupancy)" -eq 0 ] || fail "a registration of the current incarnation did not release its place: $out"
+pass 'a registration that began before a relaunch leaves the relaunched ship counted; one for the current incarnation releases it'
