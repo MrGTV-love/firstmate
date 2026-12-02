@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Spawn a direct report: a crewmate in a treehouse or Orca worktree, or a
 # secondmate in its isolated firstmate home.
-# Usage: fm-spawn.sh <task-id> <project-dir> --mode <no-mistakes|direct-PR|local-only> --yolo <on|off> [--branch-prefix <prefix>] [--base-branch <branch> | --reconciled-source <declaration>] [--owned-path <tracked-path>]... [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--backend <name>] [--herdr-resume-lock-wait]
-#        fm-spawn.sh <task-id> <project-dir> --scout [--fixed-family] [--base-branch <branch>] [--owned-path <tracked-path>]... [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--backend <name>] [--herdr-resume-lock-wait]
+# Usage: fm-spawn.sh <task-id> <project-dir> --mode <no-mistakes|direct-PR|local-only> --yolo <on|off> [--high-stakes-brief] [--branch-prefix <prefix>] [--base-branch <branch> | --reconciled-source <declaration>] [--owned-path <tracked-path>]... [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--backend <name>] [--herdr-resume-lock-wait]
+#        fm-spawn.sh <task-id> <project-dir> --scout [--fixed-family] [--high-stakes-brief] [--base-branch <branch>] [--owned-path <tracked-path>]... [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--backend <name>] [--herdr-resume-lock-wait]
 #        fm-spawn.sh <task-id> [<firstmate-home>] [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--backend <name>] --secondmate
 #   Every fresh spawn reads host memory once through fm-mem-guard.sh; its
 #   measured refusal returns 75 before task resources or backlog dispatch.
@@ -1230,6 +1230,8 @@ fm_backlog_directory_present "$STATE" "state directory" || {
 # fm-dod-lib.sh also owns the PR and classification imports needed below.
 # shellcheck source=bin/fm-dod-lib.sh
 . "$SCRIPT_DIR/fm-dod-lib.sh"
+# shellcheck source=bin/fm-brief-contract-lib.sh
+. "$SCRIPT_DIR/fm-brief-contract-lib.sh"
 # shellcheck source=bin/fm-role-lib.sh
 . "$SCRIPT_DIR/fm-role-lib.sh"
 # shellcheck source=bin/fm-trace-context-lib.sh
@@ -1294,6 +1296,7 @@ OMP_NO_HELPERS=0
 RELOCATE_TO=
 RELOCATE_SET=0
 ALLOW_API_KEY=0
+HIGH_STAKES_BRIEF=0
 # Opt-in only: exact-resume presentation-order lock waits instead of refusing.
 # Absent/unset keeps upstream refuse-on-contention. See header.
 HERDR_RESUME_LOCK_WAIT=0
@@ -1387,6 +1390,7 @@ for a in "$@"; do
   --fixed-family) FIXED_FAMILY=1 ;;
   --omp-no-helpers) OMP_NO_HELPERS=1 ;;
   --allow-api-key) ALLOW_API_KEY=1 ;;
+  --high-stakes-brief) HIGH_STAKES_BRIEF=1 ;;
   --herdr-resume-lock-wait) HERDR_RESUME_LOCK_WAIT=1 ;;
   --worktree) want_value=worktree ;;
   --worktree=*)
@@ -1580,9 +1584,17 @@ if [ "$RELAUNCH" -eq 1 ]; then
     echo "error: --relaunch reuses the task's recorded copy and source; --reconciled-source applies only to a fresh local-only ship" >&2
     exit 1
   }
+  [ "$HIGH_STAKES_BRIEF" -eq 0 ] || {
+    echo "error: --relaunch reuses the task's existing brief; --high-stakes-brief applies only to a fresh ship or scout spawn" >&2
+    exit 1
+  }
 else
   if [ "$FIXED_FAMILY" = 1 ] && [ "$KIND" != scout ]; then
     echo "error: --fixed-family applies only to scout tasks, including review readers; ships and secondmates cannot use it" >&2
+    exit 1
+  fi
+  if [ "$HIGH_STAKES_BRIEF" = 1 ] && [ "$KIND" = secondmate ]; then
+    echo "error: --high-stakes-brief applies only to ship and scout briefs, not --secondmate" >&2
     exit 1
   fi
   [ "$RELOCATE_SET" -eq 0 ] || {
@@ -2479,6 +2491,7 @@ if [ "${#POS[@]}" -gt 0 ] && [ "${POS[0]}" != "$idpart" ] && case "$idpart" in *
   [ "$ALLOW_API_KEY" -eq 0 ] || shared_args+=(--allow-api-key)
   [ "$OMP_NO_HELPERS" -eq 0 ] || shared_args+=(--omp-no-helpers)
   [ "$FIXED_FAMILY" -eq 0 ] || shared_args+=(--fixed-family)
+  [ "$HIGH_STAKES_BRIEF" -eq 0 ] || shared_args+=(--high-stakes-brief)
   [ "$BASE_BRANCH_SET" -eq 0 ] || shared_args+=(--base-branch "$BASE_BRANCH")
   for owned_path in ${SLOT_OWNED_PATHS[@]+"${SLOT_OWNED_PATHS[@]}"}; do
     shared_args+=(--owned-path "$owned_path")
@@ -5103,6 +5116,19 @@ if [ "$KIND" = ship ] || [ "$KIND" = scout ]; then
     if [ -n "$(fm_brief_review_record "$BRIEF")" ]; then
       "$SCRIPT_DIR/fm-guard-event.sh" spawn-brief-review-record allow --task "$ID" --cleared-by proceed 2>/dev/null || true
     fi
+    if fm_brief_is_compact_scaffold "$BRIEF"; then
+      brief_size_bytes=$(LC_ALL=C wc -c < "$BRIEF" | tr -d '[:space:]')
+      brief_size_limit=4096
+      if [ "$HIGH_STAKES_BRIEF" = 1 ]; then
+        brief_size_limit=8192
+      fi
+      if [ "$brief_size_bytes" -gt "$brief_size_limit" ]; then
+        "$SCRIPT_DIR/fm-guard-event.sh" spawn-brief-size-cap deny --task "$ID" --source-ok true 2>/dev/null || true
+        echo "error: $BRIEF is ${brief_size_bytes} bytes (> ${brief_size_limit} byte brief cap); keep task briefs concise (< 4 KB) and put large references in a task doc or DoD file, or pass --high-stakes-brief (8192 byte ceiling)" >&2
+        exit 1
+      fi
+      "$SCRIPT_DIR/fm-guard-event.sh" spawn-brief-size-cap allow --task "$ID" --cleared-by "$([ "$HIGH_STAKES_BRIEF" = 1 ] && echo high-stakes-brief || echo proceed)" 2>/dev/null || true
+    fi
     if ! fm_brief_heading_present "$BRIEF" "$FM_TASK_DOD_SECTION_TITLE"; then
       if [ "$KIND" = ship ] && [ "$MODE" = no-mistakes ]; then
         echo "warning: task $ID: $BRIEF has no $FM_TASK_DOD_SECTION_TITLE section, so nothing grades this task; its no-mistakes run cannot build its verification plan until the section is added; spawning anyway" >&2
@@ -5183,7 +5209,7 @@ if [ "$KIND" = ship ] || [ "$KIND" = scout ]; then
       fm_brief_worker_role "$STATE" "$ID" "$FM_ROOT" &&
         printf '\n' &&
         { if [ "$RECONCILE_ONLY" = 1 ]; then fm_brief_reconciliation_role; fi; } &&
-        awk '{ sub(/\r$/, ""); print }' "$SOURCE_BRIEF" &&
+        FM_BRIEF_SCRIPT_DIR="$SCRIPT_DIR" fm_brief_render_worker_contract "$SOURCE_BRIEF" "$ID" "$STATE" "$DATA" "$CONFIG" "$FM_ROOT" &&
         printf '\n# Dispatch egress capabilities\nRecorded destination classes: %s.\nNative semantic find is available only with semantic-search authorization and existing project/helper eligibility; otherwise it is absent.\nNever write or enlarge the task grant from a worker.\n' "$TASK_EGRESS" &&
         { if [ "$FM_SLOT_ADOPTED" = 1 ]; then fm_slot_contract_adopted "$BRANCH"; elif [ "$FM_SLOT_PROVISIONED" = 1 ]; then fm_slot_contract "$BRANCH"; fi; } &&
         { [ -z "${1:-}" ] || cat "$1"; } &&

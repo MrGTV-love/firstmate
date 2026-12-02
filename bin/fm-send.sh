@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Steer a task by durable record: write the message into the task's steering
 # inbox and ring its doorbell (bin/fm-task-inbox-lib.sh), best-effort.
-# Usage: fm-send.sh <target> [--resolve-key <key> [--resolve-key <key>]... | --answers-none] [--fire-and-forget <delivery-id>] [--] <text...>
+# Usage: fm-send.sh <target> [--resolve-key <key> [--resolve-key <key>]... | --answers-none] [--fire-and-forget <delivery-id>] [--task <task-id>] [--bulk-reconcile] [--] <text...>
 #   One key per --resolve-key flag: repeat the flag for each key the send
 #   answers. A lone -- ends the options, so a message that starts with -- (even
 #   --answers-none or --key) is sent as text.
@@ -253,6 +253,13 @@
 # with --key, with an explicit backend target (no task ledger in this home),
 # and with an empty message.
 #
+# Single-task secondmate send boundary: `--task <task-id>` binds the inbox
+# record header (`task=<task-id>`) to one task. On a local or remote secondmate
+# target, `send-secondmate-single-task` refuses messages larger than 4096 bytes
+# or mentioning two or more distinct existing child task IDs from that
+# secondmate's `state/*.meta` and `data/backlog.md`, unless `--bulk-reconcile`
+# explicitly authorizes a multi-task reconciliation or triage sweep.
+#
 # After a successful TYPED-plane submit fm-send pauses FM_SEND_SETTLE seconds
 # (default 1, 0 disables) before returning: submit confirmation only proves the
 # text was accepted, but the harness needs a beat to spin up the turn before its
@@ -318,9 +325,27 @@ fm_send_tok_key() { # <key>
   esac
   FM_TOK_KEYS="${FM_TOK_KEYS}${FM_TOK_KEYS:+ }$k"
 }
+fm_send_tok_task() { # <task-id>
+  local t=$1
+  if [ -n "$FM_TOK_TASK" ]; then
+    fm_send_tok_error "error: duplicate --task"
+    return 0
+  fi
+  case "$t" in
+  '' | .* | *[!A-Za-z0-9._-]*)
+    fm_send_tok_error "error: --task '$t' is not a valid task id"
+    return 0
+    ;;
+  esac
+  if [ "${#t}" -gt 64 ]; then
+    fm_send_tok_error "error: --task '$t' exceeds 64 characters"
+    return 0
+  fi
+  FM_TOK_TASK=$t
+}
 fm_send_tokenize() { # <words after the target...>
   local n=0
-  FM_TOK_KEYS='' FM_TOK_NONE=0 FM_TOK_KEY_SEEN=0 FM_TOK_FAF='' FM_TOK_END=0 FM_TOK_ERROR=''
+  FM_TOK_KEYS='' FM_TOK_NONE=0 FM_TOK_KEY_SEEN=0 FM_TOK_FAF='' FM_TOK_TASK='' FM_TOK_BULK=0 FM_TOK_END=0 FM_TOK_ERROR=''
   while [ $# -gt 0 ]; do
     case "$1" in
     --resolve-key)
@@ -347,6 +372,27 @@ fm_send_tokenize() { # <words after the target...>
       ;;
     --answers-none)
       FM_TOK_NONE=1
+      shift
+      n=$((n + 1))
+      ;;
+    --task)
+      if [ $# -lt 2 ]; then
+        fm_send_tok_error "error: --task requires a task id"
+        shift
+        n=$((n + 1))
+      else
+        fm_send_tok_task "$2"
+        shift 2
+        n=$((n + 2))
+      fi
+      ;;
+    --task=*)
+      fm_send_tok_task "${1#--task=}"
+      shift
+      n=$((n + 1))
+      ;;
+    --bulk-reconcile)
+      FM_TOK_BULK=1
       shift
       n=$((n + 1))
       ;;
@@ -384,7 +430,7 @@ fm_send_tokenize() { # <words after the target...>
 # that grammar) is refused here, before any side effect: before the explicit-home allow,
 # the supervision warning, the lease guard and target resolution. Every other option
 # error is held for the base order below.
-FM_TOK_WORDS=0 FM_TOK_KEYS='' FM_TOK_NONE=0 FM_TOK_KEY_SEEN=0 FM_TOK_FAF='' FM_TOK_END=0 FM_TOK_ERROR=''
+FM_TOK_WORDS=0 FM_TOK_KEYS='' FM_TOK_NONE=0 FM_TOK_KEY_SEEN=0 FM_TOK_FAF='' FM_TOK_TASK='' FM_TOK_BULK=0 FM_TOK_END=0 FM_TOK_ERROR=''
 [ $# -eq 0 ] || fm_send_tokenize "${@:2}"
 if [ "$FM_TOK_NONE" = 1 ] && [ "$FM_TOK_KEY_SEEN" = 1 ]; then
   echo "error: --answers-none and --resolve-key contradict each other: a send either answers the named key(s) or answers none of the open decisions. Refusing the pair; nothing was sent." >&2
@@ -437,6 +483,8 @@ fi
 . "$SCRIPT_DIR/fm-task-inbox-lib.sh"
 # shellcheck source=bin/fm-timeout-lib.sh
 . "$SCRIPT_DIR/fm-timeout-lib.sh"
+# shellcheck source=bin/fm-secondmate-registry-lib.sh
+. "$SCRIPT_DIR/fm-secondmate-registry-lib.sh"
 
 fm_send_id_from_meta() { # <meta-file>
   local base
@@ -663,6 +711,8 @@ fm_send_lease_guard() {
 # (see the lease guard above).
 RESOLVE_KEYS=$FM_TOK_KEYS
 FIRE_AND_FORGET_ID=$FM_TOK_FAF
+TASK_HEADER_ID=$FM_TOK_TASK
+BULK_RECONCILE=$FM_TOK_BULK
 ANSWERS_NONE=$FM_TOK_NONE
 END_OF_OPTIONS=$FM_TOK_END
 FM_SEND_OPTION_ERROR=$FM_TOK_ERROR
@@ -972,11 +1022,10 @@ fm_send_feed_resolved_holds() { # <answer-text>
 # error with the attempted resolution attached.
 
 if [ "${1:-}" = "--key" ] && [ "$END_OF_OPTIONS" = 0 ]; then
-  [ -z "$FIRE_AND_FORGET_ID" ] ||
-    {
-      echo "error: --fire-and-forget cannot accompany --key" >&2
-      exit 1
-    }
+  if [ -n "$FIRE_AND_FORGET_ID" ] || [ -n "$TASK_HEADER_ID" ] || [ "$BULK_RECONCILE" = 1 ]; then
+    echo "error: --fire-and-forget, --task, and --bulk-reconcile cannot accompany --key" >&2
+    exit 1
+  fi
   case "$*" in
   *--resolve-key*)
     echo "error: --resolve-key cannot accompany --key; answering a decision requires a text answer" >&2
@@ -1022,6 +1071,62 @@ else
   # The pre-marker answer text, kept for the closing resolved note so the
   # durable ledger records the plain answer without marker or corr bytes.
   RESOLVE_ANSWER_TEXT=$MESSAGE
+  if [ "$MARK_FROM_FIRSTMATE" = 1 ] && [ "${FM_PENDING_REPLY_EXISTING_CORR+x}" != x ] \
+    && [ -z "$(fm_pending_reply_extract_corr "$RESOLVE_ANSWER_TEXT")" ]; then
+    if [ "$BULK_RECONCILE" = 0 ]; then
+      send_msg_bytes=$(LC_ALL=C printf '%s' "$RESOLVE_ANSWER_TEXT" | wc -c | tr -d '[:space:]')
+      send_bundle_reason=
+      if [ "$send_msg_bytes" -gt 4096 ]; then
+        send_bundle_reason="message is ${send_msg_bytes} bytes (> 4096 byte single-task limit); write detailed context to data/ or split into one request per task, or pass --bulk-reconcile"
+      else
+        send_sm_home=$(fm_meta_get "$TARGET_META" home)
+        [ -n "$send_sm_home" ] || send_sm_home=$(fm_meta_get "$TARGET_META" worktree)
+        if [ -z "$send_sm_home" ] && secondmate_registry_line_for_id "$FM_HOME/data/secondmates.md" "$TARGET_TASK_ID" 2>/dev/null \
+          && [ "$SECONDMATE_REGISTRY_REMOTE" -eq 0 ]; then
+          send_sm_home=$SECONDMATE_REGISTRY_HOME
+        fi
+        if [ -n "$send_sm_home" ] && [ -d "$send_sm_home" ]; then
+          send_matched_tasks=$(python3 - "$send_sm_home" "$TARGET_TASK_ID" "$TASK_HEADER_ID" "$RESOLVE_ANSWER_TEXT" <<'PY'
+import pathlib, re, sys
+sm_home, self_id, hdr_id, body = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4]
+known = set()
+state_dir = sm_home / "state"
+if state_dir.is_dir():
+    for p in state_dir.glob("*.meta"):
+        if p.stem and p.stem != self_id:
+            known.add(p.stem)
+backlog = sm_home / "data/backlog.md"
+if backlog.is_file():
+    txt = backlog.read_text(encoding="utf-8", errors="replace")
+    for m in re.finditer(r"\[id:\s*([A-Za-z0-9_-][A-Za-z0-9._-]{0,63})\]|^-\s+\[([A-Za-z0-9_-][A-Za-z0-9._-]{0,63})\]", txt, re.M):
+        tid = m.group(1) or m.group(2)
+        if tid and tid != self_id:
+            known.add(tid)
+hits = []
+if hdr_id and hdr_id in known:
+    hits.append(hdr_id)
+for tid in sorted(known):
+    if tid in hits:
+        continue
+    if re.search(r"(?<![A-Za-z0-9._-])" + re.escape(tid) + r"(?![A-Za-z0-9._-])", body):
+        hits.append(tid)
+if len(hits) >= 2:
+    print(", ".join(hits[:5]))
+PY
+          ) || send_matched_tasks=
+          if [ -n "$send_matched_tasks" ]; then
+            send_bundle_reason="references multiple existing tasks in $TARGET_TASK_ID ($send_matched_tasks); send one fm-send per task (--task <id>) or pass --bulk-reconcile"
+          fi
+        fi
+      fi
+      if [ -n "$send_bundle_reason" ]; then
+        "$SCRIPT_DIR/fm-guard-event.sh" send-secondmate-single-task deny --rule single-task --task "$TARGET_TASK_ID" --source-ok true 2>/dev/null || true
+        echo "error: marked secondmate request to $TARGET_TASK_ID refused: $send_bundle_reason" >&2
+        exit 1
+      fi
+    fi
+    "$SCRIPT_DIR/fm-guard-event.sh" send-secondmate-single-task allow --rule single-task --task "$TARGET_TASK_ID" --cleared-by "$([ "$BULK_RECONCILE" = 1 ] && echo bulk-reconcile || echo proceed)" 2>/dev/null || true
+  fi
   if [ "$MARK_FROM_FIRSTMATE" = 1 ] && [ -n "$FIRE_AND_FORGET_ID" ]; then
     fm_message_mark_from_firstmate "$MESSAGE" MESSAGE
     MESSAGE="${FM_FROMFIRST_MARK}delivery=${FIRE_AND_FORGET_ID} ${MESSAGE#"$FM_FROMFIRST_MARK"}"
@@ -1271,10 +1376,10 @@ else
     fi
     if [ "${FM_SEND_IDEMPOTENT:-0}" = 1 ]; then
       INBOX_RECORD=$(fm_task_inbox_write_idempotent "$STATE" "$INBOX_TASK_ID" "$MESSAGE" \
-        "${FIRE_AND_FORGET_ID:+fire-and-forget}") || inbox_write_rc=$?
+        "${FIRE_AND_FORGET_ID:+fire-and-forget}" "$TASK_HEADER_ID") || inbox_write_rc=$?
     else
       INBOX_RECORD=$(fm_task_inbox_write "$STATE" "$INBOX_TASK_ID" "$MESSAGE" \
-        "${FIRE_AND_FORGET_ID:+fire-and-forget}") || inbox_write_rc=$?
+        "${FIRE_AND_FORGET_ID:+fire-and-forget}" "$TASK_HEADER_ID") || inbox_write_rc=$?
     fi
     if [ "${inbox_write_rc:-0}" -ne 0 ]; then
       fm_lock_release "$INBOX_META_LOCK"
