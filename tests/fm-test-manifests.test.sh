@@ -370,7 +370,26 @@ PY
   assert_contains "$out" "malformed manifest" "malformed manifest refusal must explain why"
   assert_equals "$before" "$(cksum <"$manifest")" "a refused refresh must not rewrite a malformed manifest"
 
-  pass "bin/fm-refresh-test-hints.sh updates weight_ms in tests/manifest.json from matching lane samples and fails closed on malformed manifests"
+  make_refresh_fixture "$repo"
+  python3 - "$manifest" <<'PY' || fail "could not build the duplicate-key manifest fixture"
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+anchor = '    "tests/fm-brief.test.sh": {'
+text = path.read_text(encoding="utf-8")
+assert text.count(anchor) == 1
+dup = anchor + ' "family": "afk", "weight_ms": 7, "lint_weight_ms": 100, "proven_isolated": false, "portable_parallel_sublane": null, "extra_triggers": ["bin/only-here.sh"] },\n'
+path.write_text(text.replace(anchor, dup + anchor), encoding="utf-8")
+PY
+  before=$(cksum <"$manifest")
+  rc=0
+  out=$(bash "$repo/bin/fm-refresh-test-hints.sh" --input-dir "$art" 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "refresh must refuse a manifest with duplicate JSON keys: $out"
+  assert_contains "$out" "duplicate key" "duplicate JSON key refusal must explain why"
+  assert_equals "$before" "$(cksum <"$manifest")" "a refused refresh must not rewrite a manifest with duplicate JSON keys"
+
+  pass "bin/fm-refresh-test-hints.sh updates weight_ms in tests/manifest.json from matching lane samples and fails closed on malformed or duplicate-key manifests"
 }
 
 test_refresh_test_hints_follows_scheduler_lanes_and_lane_aliases() {

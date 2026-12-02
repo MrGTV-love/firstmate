@@ -558,12 +558,24 @@ edit_reg(v2, lambda r: (r.update({"schema_version": 1}), r.pop("friction_aliases
 rep_down = audit.audit_guards(v2, mode="new-or-touched", base_ref="HEAD", emit_touched_telemetry=False)
 assert not rep_down.ok and any(f.rule == "R1" and f.subject_id == "inventory" and "downgraded" in f.message for f in rep_down.findings)
 
+# Adding a null friction_aliases member to a v2 base that had none is a refused change.
+v2n = make_repo(git_init=True)
+edit_reg(v2n, lambda r: (r.update({"schema_version": 2}), r["guards"][0].update({"friction_category": "pretool_guard"})))
+git(v2n, "commit", "-qam", "registry-v2-no-aliases")
+edit_reg(v2n, lambda r: r.update({"friction_aliases": None}))
+rep_null_alias = audit.audit_guards(v2n, mode="new-or-touched", base_ref="HEAD", emit_touched_telemetry=False)
+assert not rep_null_alias.ok and any(f.rule == "R1" and "friction_aliases" in f.message for f in rep_null_alias.findings)
+
 # --- (9) Guard scanner multiline JS & shell comment tails, auto-tag boundary & unresolved, schema upgrade & emission ratchet ---
 sc = make_repo()
 (sc / "bin/multi.ts").write_text("fmRefuse(\n  'unregistered-multi',\n  'reason'\n);\n", encoding="utf-8")
 rep_multi = audit.audit_guards(sc)
 assert not rep_multi.ok and any(f.rule == "E2" and f.subject_id == "unregistered-multi" and "bin/multi.ts:1" in f.message for f in rep_multi.findings)
 (sc / "bin/multi.ts").unlink()
+(sc / "bin/ansi.sh").write_text("#!/usr/bin/env bash\nprintf '%s\\n' $'it\\'s # literal'; fm_refuse unregistered-ansi 'denied'\n", encoding="utf-8")
+rep_ansi = audit.audit_guards(sc)
+assert not rep_ansi.ok and any(f.rule == "E2" and f.subject_id == "unregistered-ansi" for f in rep_ansi.findings)
+(sc / "bin/ansi.sh").unlink()
 
 (sc / "bin/gguard.sh").write_text("#!/usr/bin/env bash\necho ok # fm_refuse gguard 'commented'\n", encoding="utf-8")
 rep_ctail = audit.audit_guards(sc)

@@ -363,6 +363,21 @@ secondmate_registry_sync_manifest() {
     SECONDMATE_REGISTRY_ERROR="python3 is required to sync homes manifest"
     return 1
   fi
+  if [ ! -f "$reg" ] && ! python3 -c '
+import os
+import sys
+
+try:
+    os.lstat(sys.argv[1])
+except FileNotFoundError:
+    sys.exit(0)
+except OSError:
+    pass
+sys.exit(1)
+' "$reg" 2>/dev/null; then
+    SECONDMATE_REGISTRY_ERROR="secondmate registry is unavailable or unsafe: $reg"
+    return 1
+  fi
   tmp=$(mktemp "$state_dir/.homes-manifest.json.tmp.XXXXXX" 2>/dev/null) || {
     SECONDMATE_REGISTRY_ERROR="cannot create homes manifest temp file in $state_dir"
     return 1
@@ -401,26 +416,27 @@ secondmate_registry_sync_manifest() {
           fi
           ;;
       esac
-    done < "$reg"
+    done < "$reg" || {
+      rm -f -- "$tmp" "$entries_tmp"
+      SECONDMATE_REGISTRY_ERROR="secondmate registry is unreadable: $reg"
+      return 1
+    }
   fi
   if ! python3 -c '
 import json
 import sys
 
-lines = sys.stdin.buffer.read().decode("utf-8", "replace").split("\n")
-manifest = {
-    "schema": "fm-homes-manifest.v1",
-    "entries": [
-        {
-            "id": lines[i],
-            "home": lines[i + 1],
-            "remote": lines[i + 2] == "1",
-            "host": lines[i + 3] if lines[i + 2] == "1" else None,
-        }
-        for i in range(0, len(lines) - 1, 4)
-    ],
-    "unparsed_lines": int(sys.argv[1]),
-}
+lines = sys.stdin.buffer.read().split(b"\n")
+entries = []
+unparsed = int(sys.argv[1])
+for i in range(0, len(lines) - 1, 4):
+    try:
+        ident, home, remote, host = (field.decode("utf-8") for field in lines[i : i + 4])
+    except UnicodeDecodeError:
+        unparsed += 1
+        continue
+    entries.append({"id": ident, "home": home, "remote": remote == "1", "host": host if remote == "1" else None})
+manifest = {"schema": "fm-homes-manifest.v1", "entries": entries, "unparsed_lines": unparsed}
 encoded = json.dumps(manifest, separators=(",", ":"), ensure_ascii=False) + "\n"
 sys.stdout.buffer.write(encoded.encode("utf-8"))
 sys.stdout.buffer.flush()

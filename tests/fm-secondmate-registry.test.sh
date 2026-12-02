@@ -60,6 +60,30 @@ EOF
   pass "mixed local/remote entries encode without jq, keep non-ASCII paths verbatim, omit prose, and count unparsed bullets"
 }
 
+test_undecodable_rows_and_inaccessible_registry_never_publish_wrong_homes() {
+  local case_dir="$TMP_ROOT/unfaithful" reg manifest before rc=0
+  mkdir -p "$case_dir/data" "$case_dir/state"
+  reg="$case_dir/data/secondmates.md"
+  manifest="$case_dir/state/homes-manifest.json"
+  printf -- '- sm-bytes - Bytes (home: /abs/b\377d/home; scope: s; projects: p; added 2026-11-01)\n' > "$reg"
+  printf -- '- sm-good - Good (home: /abs/good; scope: s; projects: p; added 2026-11-01)\n' >> "$reg"
+  secondmate_registry_sync_manifest "$reg" "$case_dir/state" \
+    || fail "sync with a non-UTF-8 home failed: $SECONDMATE_REGISTRY_ERROR"
+  assert_equals \
+    '{"schema":"fm-homes-manifest.v1","entries":[{"id":"sm-good","home":"/abs/good","remote":false,"host":null}],"unparsed_lines":1}' \
+    "$(cat "$manifest")" "a non-UTF-8 home must count as unparsed, never publish a substituted path"
+
+  if [ "$(id -u)" -ne 0 ]; then
+    before=$(cksum < "$manifest")
+    chmod 000 "$case_dir/data"
+    secondmate_registry_sync_manifest "$reg" "$case_dir/state" || rc=$?
+    chmod 700 "$case_dir/data"
+    [ "$rc" -ne 0 ] || fail "an inaccessible registry parent must refuse the sync"
+    assert_equals "$before" "$(cksum < "$manifest")" "an inaccessible registry must preserve the last manifest"
+  fi
+  pass "non-UTF-8 rows count as unparsed and an inaccessible registry preserves the last manifest"
+}
+
 test_idempotent_sync_preserves_mtime_and_refuses_symlinks() {
   local case_dir="$TMP_ROOT/idempotent" reg manifest before after rc=0 sentinel
   mkdir -p "$case_dir/data" "$case_dir/state" "$case_dir/outside"
@@ -265,5 +289,6 @@ EOF
 
 test_absent_registry_emits_empty_manifest_with_0600
 test_mixed_entries_omit_prose_and_count_unparsed_lines
+test_undecodable_rows_and_inaccessible_registry_never_publish_wrong_homes
 test_idempotent_sync_preserves_mtime_and_refuses_symlinks
 test_home_seed_teardown_remote_rollback_and_bootstrap_sync

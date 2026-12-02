@@ -14,7 +14,7 @@
 # The task's existing per-task control lock serializes the captain-hold check
 # through that fast-forward. A still-held or unreadable row refuses before the
 # merge, so a captain approval must be recorded as an `answer --release` before
-# this entrypoint is invoked. The lock ends when the fast-forward returns;
+# this entrypoint is invoked. The lock ends once the landed tip is read;
 # docs/captain-hold-lifecycle.md owns the accepted merge-to-cleanup residual.
 # Usage: fm-merge-local.sh <task-id>
 set -eu
@@ -138,18 +138,12 @@ case "$hold_status" in
     ;;
 esac
 merge_status=0
-merge_out=$(LC_ALL=C git -C "$PROJ" merge --ff-only "$BRANCH_COMMIT") || merge_status=$?
+git -C "$PROJ" merge --ff-only "$BRANCH_COMMIT" >/dev/null || merge_status=$?
+LANDED_COMMIT=
+[ "$merge_status" -ne 0 ] || LANDED_COMMIT=$(git -C "$PROJ" rev-parse --verify "refs/heads/$DEFAULT") || LANDED_COMMIT=
 fm_lock_release "$MERGE_CONTROL_LOCK" || true
 MERGE_CONTROL_LOCK=
 [ "$merge_status" -eq 0 ] || exit "$merge_status"
-LANDED_COMMIT=
-case "$merge_out" in
-  "Updating "*) LANDED_COMMIT=$BRANCH_COMMIT ;;
-esac
 # Opt-in fleet activity ledger (docs/fleet-ledger.md); off costs one file test.
 [ ! -e "$CONFIG/fleet-ledger" ] || FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" FM_CONFIG_OVERRIDE="$CONFIG" "$SCRIPT_DIR/fm-fleet-ledger.sh" merged "$ID" local "$PROJ" "$BRANCH" "$LANDED_COMMIT" || true
-if [ -n "$LANDED_COMMIT" ]; then
-  echo "merged $BRANCH into local $DEFAULT ($before -> $(git -C "$PROJ" rev-parse --short "$LANDED_COMMIT")) in $PROJ"
-else
-  echo "local $DEFAULT in $PROJ already contains $BRANCH; this merge moved nothing"
-fi
+echo "merged $BRANCH into local $DEFAULT ($before -> $(git -C "$PROJ" rev-parse --short "${LANDED_COMMIT:-$DEFAULT}")) in $PROJ"

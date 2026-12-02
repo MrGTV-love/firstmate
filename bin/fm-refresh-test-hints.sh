@@ -161,8 +161,17 @@ def lane_from_selection(selection):
 
 if not manifest_file.is_file():
     raise SystemExit(f"fm-refresh-test-hints: manifest not found: {manifest_file}")
+def reject_duplicate_keys(pairs):
+    obj = {}
+    for key, value in pairs:
+        if key in obj:
+            raise ValueError(f"duplicate key {key!r}")
+        obj[key] = value
+    return obj
+
+
 try:
-    manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
+    manifest = json.loads(manifest_file.read_text(encoding="utf-8"), object_pairs_hook=reject_duplicate_keys)
 except (OSError, ValueError) as exc:
     raise SystemExit(f"fm-refresh-test-hints: malformed manifest {manifest_file}: {exc}")
 

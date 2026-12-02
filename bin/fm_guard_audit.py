@@ -220,14 +220,18 @@ def _hash_code_part(line: str) -> str:
         if quote == "'":
             if ch == "'":
                 quote = None
-        elif quote == '"':
+        elif quote is not None:
             if ch == "\\" and idx + 1 < n:
                 idx += 2
                 continue
-            if ch == '"':
+            if ch == quote[-1]:
                 quote = None
         else:
             if ch == "\\" and idx + 1 < n:
+                idx += 2
+                continue
+            if ch == "$" and line[idx + 1 : idx + 2] == "'":
+                quote = "$'"
                 idx += 2
                 continue
             if ch in ("'", '"'):
@@ -1110,7 +1114,7 @@ def audit_guards(
                     reg_schema_upgraded = True
                 if raw_reg_schema != raw_base_sv and (isinstance(raw_reg_schema, bool) or not isinstance(raw_reg_schema, int) or raw_reg_schema < 1):
                     schema_invalid_changed = True
-                aliases_changed = b_obj.get("friction_aliases") != registry_obj.get("friction_aliases")
+                aliases_changed = ("friction_aliases" in b_obj, b_obj.get("friction_aliases")) != ("friction_aliases" in registry_obj, registry_obj.get("friction_aliases"))
                 was_map: dict[str, list[str]] = {}
                 now_map: dict[str, list[str]] = {}
                 for row in b_obj["guards"]:
