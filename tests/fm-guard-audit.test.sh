@@ -538,6 +538,19 @@ assert audit.audit_guards(multi).ok and audit.tag_legacy_sites(multi) == no_tags
 (multi / "bin/gguard.sh").write_text("#!/usr/bin/env bash\n# fm-guard: gguard\ntrue\n", encoding="utf-8")
 assert "E1" in rules_of(audit.audit_guards(multi)), "migration dropped a selector beside a semantic site"
 
+# Quoted shell text and JavaScript string contents are data: a tag or call inside them is not a site.
+strd = make_repo()
+edit_reg(strd, lambda r: r["guards"][0].update({"owner": "bin/gguard.sh, bin/gguard.mjs"}))
+(strd / "bin/gguard.sh").write_text("#!/usr/bin/env bash\nnote='\n# fm-guard: gguard\n# fm-guard: unknown-id\nfm_refuse unknown-id blocked\n'\n", encoding="utf-8")
+(strd / "bin/gguard.mjs").write_text("const a = 'call fmRefuse(\"unknown-id\", \"x\") guardEvent(\"unknown-id\")';\nconst b = `fmRefuse(\"gguard\", \"x\")`;\n", encoding="utf-8")
+rep_strd = audit.audit_guards(strd)
+assert rules_of(rep_strd) == {"E1"} and not rep_strd.emissions_by_guard["gguard"], f"string data counted as a site: {rep_strd.findings}"
+(strd / "bin/gguard.mjs").write_text("const b = `${fmRefuse(\"gguard\", \"x\")}`;\n", encoding="utf-8")
+assert audit.audit_guards(strd).ok, "a call inside a template expression is executable"
+(strd / "bin/gguard.mjs").write_text("export {};\n", encoding="utf-8")
+(strd / "bin/gguard.sh").write_text("#!/usr/bin/env bash\nout=$(\n  # fm-guard: gguard\n  true\n)\n", encoding="utf-8")
+assert audit.audit_guards(strd).ok, "a comment inside a command substitution is a real tag"
+
 stale = make_repo()
 edit_reg(stale, lambda r: r["guards"][0].update({"sites": [{"file": "bin/gguard.sh", "match": "deleted refusal prose"}]}))
 rep_stale_marker = audit.audit_guards(stale)
@@ -809,9 +822,11 @@ sealed = make_repo(git_init=True)
 (sealed / "docs/guards/lint-allowlist.json").write_text('{"schema_version":1,"allowed":[]}\n', encoding="utf-8")
 rep_unseal = audit.audit_guards(sealed, mode="new-or-touched", base_ref="HEAD", emit_touched_telemetry=False)
 assert not rep_unseal.ok and any(f.rule == "S5" and f.subject_id == "allowlist" for f in rep_unseal.findings)
-(sealed / "docs/guards/lint-allowlist.json").write_text('{"schema_version":2,"allowed":[null]}\n', encoding="utf-8")
-rep_bad_row = audit.audit_guards(sealed, mode="new-or-touched", base_ref="HEAD", emit_touched_telemetry=False)
-assert not rep_bad_row.ok and any(f.rule == "S5" and f.subject_id == "allowlist" for f in rep_bad_row.findings), "a malformed allowlist row passed new-or-touched"
+for bad_allow in ('"allowed":[null]', '"unused":[]', '"allowed":null', '"allowed":[null,{"id":"allowlist","rule":"S5"}]'):
+    (sealed / "docs/guards/lint-allowlist.json").write_text('{"schema_version":2,' + bad_allow + '}\n', encoding="utf-8")
+    for bad_mode in ("enforce", "new-or-touched"):
+        rep_bad_row = audit.audit_guards(sealed, mode=bad_mode, base_ref="HEAD", emit_touched_telemetry=False)
+        assert not rep_bad_row.ok and any(f.rule == "S5" and f.subject_id == "allowlist" for f in rep_bad_row.findings), f"malformed allowlist {bad_allow} passed {bad_mode}"
 
 touched_dup = make_repo(git_init=True)
 edit_reg(touched_dup, lambda r: r["guards"].append(copy.deepcopy(r["guards"][0])))

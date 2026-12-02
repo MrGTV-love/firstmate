@@ -197,12 +197,12 @@ class _RepoCache:
             self._lines[rel] = txt.split("\n") if txt is not None else []
         return self._lines[rel]
 
-    def js_lex(self, rel: str) -> tuple[str, list[tuple[str, int]], list[bool]]:
+    def js_lex(self, rel: str) -> tuple[str, list[tuple[str, int]], list[bool], bytearray]:
         if rel not in self._js_lex:
             self._js_lex[rel] = _lex_js_source(self.text(rel) or "")
         return self._js_lex[rel]
 
-    def sh_structure(self, rel: str) -> tuple[list[bool], list[tuple[int, int, str]]]:
+    def sh_structure(self, rel: str) -> tuple[list[bool], list[tuple[int, int, str]], list[bool]]:
         if rel not in self._sh_structure:
             self._sh_structure[rel] = _sh_structure(self.lines(rel))
         return self._sh_structure[rel]
@@ -330,9 +330,9 @@ def _js_slash_starts_regex(last_tok: str) -> bool:
     return last_tok in _JS_REGEX_PREV_PUNCT or last_tok in _JS_REGEX_PREV_KEYWORDS
 
 
-def _lex_js_source(source: str) -> tuple[str, list[tuple[str, int]], list[bool]]:
+def _lex_js_source(source: str) -> tuple[str, list[tuple[str, int]], list[bool], bytearray]:
     if not source:
-        return "", [], [True]
+        return "", [], [True], bytearray()
     out: list[str] = []
     tags: list[tuple[str, int]] = []
     safe_lines: list[bool] = []
@@ -344,12 +344,17 @@ def _lex_js_source(source: str) -> tuple[str, list[tuple[str, int]], list[bool]]
     lineno = 1
     at_line_start = True
     idx, n = 0, len(source)
+    in_str = bytearray(n + 1)
 
     while idx < n:
         if at_line_start:
             safe_lines.append(quote is None and not in_block and not tpl_stack)
             at_line_start = False
         ch = source[idx]
+        if not in_block and (quote is not None or (tpl_stack and tpl_stack[-1] == 0)):
+            in_str[idx] = 1
+            if ch == "\\":
+                in_str[idx + 1] = 1
         if in_block:
             if source.startswith("*/", idx):
                 out.append("  ")
@@ -514,7 +519,7 @@ def _lex_js_source(source: str) -> tuple[str, list[tuple[str, int]], list[bool]]
 
     if at_line_start:
         safe_lines.append(quote is None and not in_block and not tpl_stack)
-    return "".join(out), tags, safe_lines
+    return "".join(out), tags, safe_lines, in_str
 
 
 def _is_py_help_flag_test(test: ast.AST) -> bool:
@@ -580,7 +585,7 @@ def _compute_help_only_lines(
         return frozenset(marked)
 
     if kind == "js":
-        code_txt, _, _ = _lex_js_source(source)
+        code_txt = _lex_js_source(source)[0]
         code_lns = code_txt.split("\n")
         brace_depth = 0
         for lineno, code in enumerate(code_lns, 1):
@@ -919,7 +924,7 @@ def _sh_literal_arg(word: str) -> str | None:
     return cooked[0][0] if len(cooked) == 1 and not cooked[0][1] else None
 
 
-def _scan_js_semantic(code_src: str, tags: list[tuple[str, int]], help_lines: frozenset[int], add: Any) -> None:
+def _scan_js_semantic(code_src: str, tags: list[tuple[str, int]], in_str: bytearray, help_lines: frozenset[int], add: Any) -> None:
     for gid, lineno in tags:
         if lineno not in help_lines:
             add(gid, lineno)
@@ -928,13 +933,14 @@ def _scan_js_semantic(code_src: str, tags: list[tuple[str, int]], help_lines: fr
     nl_offsets = [i for i, ch in enumerate(code_src) if ch == "\n"]
     has_writer = "fm-guard-event.sh" in code_src
     for m in _JS_REFUSE_CALL_RE.finditer(code_src):
-        if not m.group(1):
+        if not m.group(1) and not in_str[m.start()]:
             add(m.group(3), bisect_right(nl_offsets, m.start()) + 1)
     for m in _JS_EVENT_CALL_RE.finditer(code_src):
-        if not m.group(1) and (m.group(0).lstrip().startswith("fm_guard_event") or has_writer):
+        if not m.group(1) and not in_str[m.start()] and (m.group(0).lstrip().startswith("fm_guard_event") or has_writer):
             add(m.group(3), bisect_right(nl_offsets, m.start()) + 1, "telemetry")
     for m in _JS_WRITER_ARR_RE.finditer(code_src):
-        add(m.group(2), bisect_right(nl_offsets, m.start()) + 1, "telemetry")
+        if not in_str[m.start()]:
+            add(m.group(2), bisect_right(nl_offsets, m.start()) + 1, "telemetry")
     if "REFUSED" in code_src:
         for rx in (_REFUSED_BRACKET_RE, _REFUSED_KV_RE):
             for m in rx.finditer(code_src):
@@ -959,12 +965,13 @@ def _scan_semantic_file(cache: _RepoCache, rel: str, lines: list[str], source: s
             sites.append(EmissionSite(gid, rel, lineno, kind, lines[lineno - 1].strip()[:200] if 1 <= lineno <= len(lines) else ""))
 
     if kind == "js":
-        code_src, tags, _ = cache.js_lex(rel)
-        _scan_js_semantic(code_src, tags, help_lines, add)
+        code_src, tags, _, in_str = cache.js_lex(rel)
+        _scan_js_semantic(code_src, tags, in_str, help_lines, add)
         return sites
 
     data_lines: set[int] = set()
     foreign_lines: set[int] = set()
+    quoted_lines = frozenset(ln for ln, q in enumerate(cache.sh_structure(rel)[2], 1) if q) if kind == "sh" else frozenset()
     for start_ln, end_ln, body_kind in cache.sh_structure(rel)[1] if kind == "sh" else ():
         if body_kind == "sh":
             continue
@@ -977,14 +984,14 @@ def _scan_semantic_file(cache: _RepoCache, rel: str, lines: list[str], source: s
             for s in _scan_python_semantic(rel, body, "\n".join(body), frozenset()):
                 add(s.guard_id, s.line + start_ln - 1, s.source_kind)
         else:
-            code_src, tags, _ = _lex_js_source("\n".join(body))
-            _scan_js_semantic(code_src, tags, frozenset(), lambda gid, ln, k="semantic", off=start_ln - 1: add(gid, ln + off, k))
+            code_src, tags, _, in_str = _lex_js_source("\n".join(body))
+            _scan_js_semantic(code_src, tags, in_str, frozenset(), lambda gid, ln, k="semantic", off=start_ln - 1: add(gid, ln + off, k))
 
     for lineno, raw in enumerate(lines, 1):
         if not raw or lineno in foreign_lines:
             continue
         in_data = lineno in data_lines
-        if kind != "json" and not in_data and "fm-guard:" in raw and lineno not in help_lines:
+        if kind != "json" and not in_data and "fm-guard:" in raw and lineno not in help_lines and lineno not in quoted_lines:
             comment = _extract_hash_comment_tail(raw)
             m = _HASH_TAG_RE.match(comment) if comment else None
             if m:
@@ -1001,7 +1008,7 @@ def _scan_semantic_file(cache: _RepoCache, rel: str, lines: list[str], source: s
                 add(m.group(1), lineno)
 
     if kind in ("sh", "pljq") and any(t in source for t in ("fm_refuse", "fm-guard-event.sh", "fm_guard_event")):
-        for start_ln, _, logical in _sh_logical_code_lines(lines, frozenset(data_lines | foreign_lines)):
+        for start_ln, _, logical in _sh_logical_code_lines(lines, frozenset(data_lines | foreign_lines | quoted_lines)):
             if "fm_refuse" not in logical and "fm-guard-event.sh" not in logical and "fm_guard_event" not in logical:
                 continue
             for cmd in _sh_simple_commands(logical):
@@ -1083,15 +1090,15 @@ def _file_calls_event_writer(cache: _RepoCache, rel: str) -> bool:
         return has_call(tree, {})
 
     if kind == "js":
-        code_src, _, _ = cache.js_lex(rel)
+        code_src, _, _, in_str = cache.js_lex(rel)
         for m in re.finditer(r"(?:(\bfunction)\s+)?\bfm_guard_event\s*\(", code_src):
-            if not m.group(1):
+            if not m.group(1) and not in_str[m.start()]:
                 return True
-        writer_names = ["fm-guard-event\\.sh", *(rf"\b{re.escape(name)}\b" for name in _JS_WRITER_BINDING_RE.findall(code_src))]
+        writer_names = ["fm-guard-event\\.sh", *(rf"\b{re.escape(m.group(1))}\b" for m in _JS_WRITER_BINDING_RE.finditer(code_src) if not in_str[m.start()])]
         writer_re = re.compile("|".join(writer_names))
-        exec_names = [*_JS_EXEC_NAMES, *_JS_PROMISIFY_RE.findall(code_src)]
+        exec_names = [*_JS_EXEC_NAMES, *(m.group(1) for m in _JS_PROMISIFY_RE.finditer(code_src) if not in_str[m.start()])]
         exec_re = re.compile(r"(?:(\bfunction)\s+)?(?<![\w$])(?:" + "|".join(re.escape(name) for name in exec_names) + r")\s*\(")
-        return any(not m.group(1) and writer_re.search(_js_call_args(code_src, m.end() - 1)) for m in exec_re.finditer(code_src))
+        return any(not m.group(1) and not in_str[m.start()] and writer_re.search(_js_call_args(code_src, m.end() - 1)) for m in exec_re.finditer(code_src))
 
     if kind in ("sh", "pljq"):
         safe_lns = cache.sh_structure(rel)[0] if kind == "sh" else [True] * len(lines)
@@ -1285,8 +1292,9 @@ def _sh_heredoc_body_kind(opener_head: str) -> str:
     return "data"
 
 
-def _sh_structure(lines: list[str]) -> tuple[list[bool], list[tuple[int, int, str]]]:
+def _sh_structure(lines: list[str]) -> tuple[list[bool], list[tuple[int, int, str]], list[bool]]:
     safe: list[bool] = []
+    quoted: list[bool] = []
     regions: list[tuple[int, int, str]] = []
     ctx: list[str] = []
     pending: list[tuple[str, bool, bool, str]] = []
@@ -1297,6 +1305,7 @@ def _sh_structure(lines: list[str]) -> tuple[list[bool], list[tuple[int, int, st
     for lineno, raw in enumerate(lines, 1):
         if body is not None:
             safe.append(False)
+            quoted.append(False)
             if not joined and (raw.lstrip("\t") if body[1] else raw) == body[0]:
                 regions.append((body_start, lineno, body[3]))
                 body = pending.pop(0) if pending else None
@@ -1305,6 +1314,7 @@ def _sh_structure(lines: list[str]) -> tuple[list[bool], list[tuple[int, int, st
                 joined = not body[2] and _ends_with_unescaped_backslash(raw)
             continue
         safe.append(not ctx and not pending)
+        quoted.append(bool(ctx) and ctx[-1] not in ("$(", "`"))
         subs: list[tuple[int, int]] = []
         idx, n = 0, len(raw)
         while idx < n:
@@ -1425,7 +1435,7 @@ def _sh_structure(lines: list[str]) -> tuple[list[bool], list[tuple[int, int, st
             if raw.startswith("<<", idx):
                 parsed = _parse_sh_heredoc_delim(raw, idx)
                 if parsed is None:
-                    return [False] * len(lines), []
+                    return [False] * len(lines), [], [False] * len(lines)
                 while subs and (subs[-1][0] > len(ctx) or ctx[subs[-1][0] - 1] not in ("$(", "`")):
                     subs.pop()
                 pending.append((parsed[0], parsed[1], parsed[3], _sh_heredoc_body_kind(raw[subs[-1][1] if subs else 0 : idx])))
@@ -1438,7 +1448,7 @@ def _sh_structure(lines: list[str]) -> tuple[list[bool], list[tuple[int, int, st
             joined = False
     if body is not None:
         regions.append((body_start, len(lines) + 1, body[3]))
-    return safe, regions
+    return safe, regions, quoted
 
 
 def _comment_safe_lines(cache: _RepoCache, rel: str, lines: list[str], kind: str) -> list[bool]:
@@ -1860,13 +1870,13 @@ def audit_guards(
     if allow_file.is_file():
         try:
             allow_obj = json.loads(allow_file.read_text(encoding="utf-8"))
-            if not isinstance(allow_obj, dict) or ("allowed" in allow_obj and allow_obj["allowed"] is not None and not isinstance(allow_obj["allowed"], list)):
+            if not isinstance(allow_obj, dict) or not isinstance(allow_obj.get("allowed"), list):
                 violations.append(Finding("S5", "allowlist", f"allowlist is not an object with an allowed array: {allow_file}"))
             else:
                 sv = allow_obj.get("schema_version", 1)
                 if isinstance(sv, int) and not isinstance(sv, bool):
                     cur_schema = sv
-                for row in allow_obj.get("allowed") or []:
+                for row in allow_obj["allowed"]:
                     if isinstance(row, dict) and isinstance(row.get("id"), str) and isinstance(row.get("rule"), str):
                         pair = (row["id"], row["rule"])
                         allowed_pairs.add(pair)
@@ -1882,7 +1892,7 @@ def audit_guards(
     for f in violations:
         pair = (f.subject_id, f.rule)
         seen_pairs.add(pair)
-        if pair in allowed_pairs:
+        if pair in allowed_pairs and f.rule != "S5":
             allowlisted_count += 1
         else:
             unallowlisted.append(f)
