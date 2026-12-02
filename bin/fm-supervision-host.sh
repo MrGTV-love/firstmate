@@ -303,16 +303,26 @@ record_process() {  # <role> <pid>
 # Re-record a process under its current identity. Safe only for this host's
 # own unreaped child, whose pid cannot be recycled: its first identity may have
 # been read between its fork and its exec.
+# Returns 0 when the record holds <pid> under the identity it has now, whether
+# this call wrote it or it was there already, and 1 when the identity could not
+# be read, the record has no row for <pid>, or the write failed. A caller that
+# stops refreshing on the answer must see 0 first.
 refresh_process() {  # <pid>
-  local pid=$1 identity tmp
-  [ -n "$pid" ] && [ -f "$HOST_RECORD" ] || return 0
+  local pid=$1 identity tmp rc=0
+  [ -n "$pid" ] && [ -f "$HOST_RECORD" ] || return 1
   identity=$(identity_of "$pid")
-  [ -n "$identity" ] || return 0
-  awk -F '\t' -v pid="$pid" -v id="$identity" '$2 == pid && $3 != id { found = 1 } END { exit !found }' "$HOST_RECORD" 2>/dev/null || return 0
-  tmp=$(mktemp "$HOST_RECORD.tmp.XXXXXX" 2>/dev/null) || return 0
-  awk -F '\t' -v OFS='\t' -v pid="$pid" -v id="$identity" '$2 == pid { $3 = id } { print }' "$HOST_RECORD" > "$tmp" 2>/dev/null \
-    && mv -f "$tmp" "$HOST_RECORD" 2>/dev/null
+  [ -n "$identity" ] || return 1
+  # 0: a row needs the new identity; 3: every row for <pid> has it; 4: no row.
+  awk -F '\t' -v pid="$pid" -v id="$identity" '$2 == pid { seen = 1; if ($3 != id) stale = 1 } END { exit stale ? 0 : (seen ? 3 : 4) }' "$HOST_RECORD" 2>/dev/null || rc=$?
+  [ "$rc" -ne 3 ] || return 0
+  [ "$rc" -eq 0 ] || return 1
+  tmp=$(mktemp "$HOST_RECORD.tmp.XXXXXX" 2>/dev/null) || return 1
+  if awk -F '\t' -v OFS='\t' -v pid="$pid" -v id="$identity" '$2 == pid { $3 = id } { print }' "$HOST_RECORD" > "$tmp" 2>/dev/null \
+    && mv -f "$tmp" "$HOST_RECORD" 2>/dev/null; then
+    return 0
+  fi
   rm -f "$tmp" 2>/dev/null || true
+  return 1
 }
 
 forget_process() {  # <pid>
@@ -538,10 +548,23 @@ stream_ready_line() {
 
 # Wait for the current arm to close. Returns 0 with ARM_TEXT set,
 # or 1 when the park boundary arrives first.
+#
+# The arm's recorded identity is refreshed (refresh_process: a ps and an awk)
+# only until it is settled and seen in the record. Its first identity may have been read between its
+# fork and its exec; a refresh made once the arm's status line is out, or on a
+# later cycle whose arm was refreshed when it started, reads the arm itself,
+# and the arm never becomes another program. A refresh on every pass after that
+# rewrote nothing and cost each parked home a ps and an awk each second.
 await_close() {
-  local i
+  local i settled=0
   while kill -0 "$ARM_PID" 2>/dev/null; do
-    refresh_process "$ARM_PID"
+    if [ "$settled" -eq 0 ]; then
+      # Settled only once the refresh reports the record holds the arm's present
+      # identity: one that could not read it or write it is made again next pass.
+      if refresh_process "$ARM_PID" && [ "$READY_PENDING" -eq 0 ]; then
+        settled=1
+      fi
+    fi
     [ "$READY_PENDING" -eq 0 ] || stream_ready_line
     boundary_reached && return 1
     # Probe the arm's exit twice a second between POLL-cadence checks, without
@@ -679,7 +702,7 @@ start_successor() {  # <predecessor-arm-pid>
       case "$line" in
         *' recovery-generation='*) SUCCESSOR_GENERATION=${line##* recovery-generation=} ;;
       esac
-      refresh_process "$SUCCESSOR_PID"
+      refresh_process "$SUCCESSOR_PID" || true
       return 0
     fi
     fm_pid_alive "$SUCCESSOR_PID" || return 1
