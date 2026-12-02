@@ -77,6 +77,25 @@ max_silent() {
   PS_CALLS=$(wc -l < "$CALLS" | tr -d ' ')
 }
 
+# progress_check <mode> <pid> <tries>: the watcher's sample site. Each try is one real
+# `progress-check` start with a 2 s bound, a second apart; stops at the first 124.
+# Sets RC (the last verdict) and PS_CALLS (over all tries).
+progress_check() {
+  local mode=$1 pid=$2 tries=$3 n=0
+  : > "$CALLS"
+  rm -f "$TMP_ROOT/progress.record"
+  RC=0
+  while [ "$n" -lt "$tries" ] && [ "$RC" != 124 ]; do
+    RC=0
+    FM_TEST_NATIVE=$mode FM_TEST_PS_CALLS=$CALLS FM_DURATION_FILE=off FM_HOME="$TMP_ROOT/home" \
+      python3 -B "$WRAP" "$RUNNER" progress-check "$TMP_ROOT/progress.record" "$pid" 2 \
+      > "$TMP_ROOT/out" 2> "$TMP_ROOT/err" || RC=$?
+    n=$((n + 1))
+    [ "$RC" = 124 ] || sleep 1
+  done
+  PS_CALLS=$(wc -l < "$CALLS" | tr -d ' ')
+}
+
 check() {  # <description> <test...>
   local what=$1
   shift
@@ -98,7 +117,14 @@ if os.fork() == 0:
     os._exit(0)
 time.sleep(30)'
 
-if [ "$(uname -s)" != Darwin ] || [ "$(command -v ps)" != /bin/ps ]; then
+# The reader's own rule: the first ps on PATH is the system's, through any link to it.
+system_ps_first() {
+  local first
+  first=$(command -v ps) || return 1
+  [ "$first" -ef /bin/ps ] || [ "$first" -ef /usr/bin/ps ]
+}
+
+if [ "$(uname -s)" != Darwin ] || ! system_ps_first; then
   # A host with /proc, or with its own ps first on PATH, never asks the in-process reader.
   PROBE=$(FM_TEST_NATIVE=probe FM_TEST_PS_CALLS=$CALLS python3 -B "$WRAP" "$RUNNER")
   RC=0 PS_CALLS=0
@@ -119,6 +145,9 @@ keep_going off 3 /bin/sleep 30
 check 'control: with the reader off the idle tree still stops' [ "$RC" = 124 ]
 check 'control: with the reader off the samples start ps' [ "$PS_CALLS" -ge 1 ]
 
+keep_going off 3 python3 -c "$BUSY"
+check 'control: with the reader off a busy tree is not stopped' [ "$RC" = 0 ]
+
 keep_going unreadable 3 /bin/sleep 30
 check 'a member that cannot be read sends the sample to ps' [ "$PS_CALLS" -ge 1 ]
 check 'the tree with an unreadable member still stops at its limit' [ "$RC" = 124 ]
@@ -130,10 +159,17 @@ keep_going partial 3 /bin/sleep 30
 check 'a table read that is not whole sends the sample to ps' [ "$PS_CALLS" -ge 1 ]
 check 'the idle tree still stops after a torn table read' [ "$RC" = 124 ]
 
+keep_going partial 3 python3 -c "$BUSY"
+check 'a busy tree is not stopped after a torn table read' [ "$RC" = 0 ]
+
 keep_going loadfail 3 /bin/sleep 30
 check 'a helper that cannot be loaded sends the sample to ps' [ "$PS_CALLS" -ge 1 ]
 check 'the idle tree still stops without the helper' [ "$RC" = 124 ]
 
+keep_going loadfail 3 python3 -c "$BUSY"
+check 'a busy tree is not stopped without the helper' [ "$RC" = 0 ]
+
+# The zombie fixture is idle by construction (its live member only sleeps), so it has no busy twin.
 keep_going '' 3 python3 -c "$ZOMBIE"
 check 'a zombie member sends the sample to ps' [ "$PS_CALLS" -ge 1 ]
 check 'the tree with a zombie member still stops at its limit' [ "$RC" = 124 ]
@@ -143,6 +179,34 @@ check 'a silent tree under run --max-silent-seconds stops at its limit' [ "$RC" 
 check 'the sampler thread sampled it without a ps start' [ "$PS_CALLS" = 0 ]
 max_silent off 3 /bin/sleep 30
 check 'control: with the reader off the sampler thread starts ps' [ "$PS_CALLS" -ge 1 ]
+
+# --max-silent-seconds bounds silence of the command's output, so a tree that burns CPU without
+# output stops at the same limit under either source; that limit has no busy twin to keep.
+max_silent unreadable 3 /bin/sleep 30
+check 'an unreadable member sends the sampler thread to ps' [ "$PS_CALLS" -ge 1 ]
+check 'the silent tree with an unreadable member still stops at its limit' [ "$RC" = 124 ]
+
+# The watcher's site: every progress-check start takes its sample from the same reader.
+/bin/sleep 60 &
+IDLE=$!
+progress_check '' "$IDLE" 12
+check 'progress-check proves an idle tree made no progress' [ "$RC" = 124 ]
+check 'progress-check sampled the idle tree without a ps start' [ "$PS_CALLS" = 0 ]
+progress_check off "$IDLE" 12
+check 'control: with the reader off progress-check gives the same verdict' [ "$RC" = 124 ]
+check 'control: with the reader off progress-check starts ps' [ "$PS_CALLS" -ge 1 ]
+kill "$IDLE" 2>/dev/null || true
+wait "$IDLE" 2>/dev/null || true
+python3 -c 'import time
+end = time.monotonic() + 30
+while time.monotonic() < end:
+    pass' &
+SPIN=$!
+progress_check '' "$SPIN" 5
+check 'progress-check does not call a busy tree stalled' [ "$RC" != 124 ]
+check 'progress-check sampled the busy tree without a ps start' [ "$PS_CALLS" = 0 ]
+kill "$SPIN" 2>/dev/null || true
+wait "$SPIN" 2>/dev/null || true
 
 mkdir -p "$TMP_ROOT/shim"
 cat > "$TMP_ROOT/shim/ps" <<SH
@@ -156,6 +220,14 @@ PATH="$TMP_ROOT/shim:$PATH" keep_going '' 3 /bin/sleep 30
 check 'a ps of the caller first on PATH is asked for the sample' [ "$PS_CALLS" -ge 1 ]
 check 'that ps ran' [ -s "$TMP_ROOT/shim-calls" ]
 check 'the idle tree still stops under that ps' [ "$RC" = 124 ]
+PATH="$TMP_ROOT/shim:$PATH" keep_going '' 3 python3 -c "$BUSY"
+check 'a busy tree is not stopped under that ps' [ "$RC" = 0 ]
+# A link to the system ps first on PATH is still the system ps: the reader takes the sample.
+mkdir -p "$TMP_ROOT/link"
+ln -s /bin/ps "$TMP_ROOT/link/ps"
+PATH="$TMP_ROOT/link:$PATH" keep_going '' 3 /bin/sleep 30
+check 'a link to the system ps keeps the sample in-process' [ "$PS_CALLS" = 0 ]
+check 'the idle tree still stops under that link' [ "$RC" = 124 ]
 
 # The in-process rows name the same processes, parents and start identities as ps.
 EQUAL=$(python3 -B - "$RUNNER" <<'PY'
