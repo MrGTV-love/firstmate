@@ -68,7 +68,7 @@ The one answer `exit` gives a recognised dialog is the picker's, under the proof
 
 **Teardown and discard are not verbs and will not become verbs.**
 `exit` stops an agent and preserves everything else.
-Removing a worktree, closing an endpoint, or discarding work stays with [`bin/fm-teardown.sh`](../bin/fm-teardown.sh), whose header owns the landed-work test and the verified-bundle preservation record format, creation command and recovery command.
+Removing a worktree, closing an endpoint, or discarding work stays with [`bin/fm-teardown.sh`](../bin/fm-teardown.sh), whose header owns the verified-bundle preservation record format, creation command and recovery command; [`bin/fm_copy_custody.py`](../bin/fm_copy_custody.py) owns the landed-work test.
 The header's attended recorded-bundle exception permits cleanup without asserting delivery; it never bypasses the other copy-removal proofs or Vernant's independent closeout verdict.
 
 **`resume` is not a verb.**
@@ -326,7 +326,7 @@ Each nested record then names the root as preserved custody, but a record that h
 
 When finished and parked ordinary tasks both record the same pool slot root, reassociation cannot go first: the other root record overlaps the replacement copy and may still claim the slot.
 Before retiring a record that still holds the slot's `<canonical-home>:<task>` `lease_holder`, or any record when the slot carries no claim, Treehouse's state must durably lease the slot under [`_ensure_durable_lease_detailed`](../bin/fm_copy_custody.py).
-An absent claim counts as ownership for this protection, as it does for teardown's slot-owner check.
+An absent claim counts as ownership for this protection, as it does for teardown's slot-ownership proof.
 An unleased slot refuses with the command to lease that exact slot in place without changing its contents.
 An unleased slot in a [superseded pool folder](configuration.md#superseded-pool-folders) with exactly one other root record does not refuse when the installed treehouse has `lease --path`: once every refusal check has passed, and before anything is removed, teardown leases it by its exact path for that record, so a close that refuses leaves no new lease.
 A recovered-state lease has no supported non-forcing replacement on Treehouse 2.3.1-fm; retain the records and copies and report the slot, state file, lease holder, and installed version for operator recovery rather than returning the slot to change its lease.
@@ -540,7 +540,7 @@ A peer that has left the root between the proof and the removal refuses with the
 `--force` skips only the landed-work test on the task's own copy, as always, and waives none of the other proofs.
 `tests/fm-control-reassociate.test.sh` exercises the sequence from the joint reassociation through the last teardown.
 
-Before a fresh spawn sends `treehouse get`, and before secondmate home seeding sends `treehouse get --lease`, each under the shared project lock used for allocation and return, [`bin/fm_copy_custody.py`](../bin/fm_copy_custody.py) checks whether a pool slot of the project strictly contains a task record's current copy (`worktree=`) in this home or any locally registered home.
+Before a fresh spawn or a secondmate home seeding runs `treehouse get --lease`, each under the shared project lock used for allocation and return, [`bin/fm_copy_custody.py`](../bin/fm_copy_custody.py) checks whether a pool slot of the project strictly contains a task record's current copy (`worktree=`) in this home or any locally registered home.
 `treehouse get` resets and hands out only a slot its pool state file records as not leased, so such a slot (the nested replacement-copy case) refuses the allocation unless Treehouse's state durably holds it.
 A slot is held only when every state entry naming the same directory by device and inode identity is leased.
 An unleased entry spelled with trailing slashes, `/.` components, or repeated slashes still makes the slot unsafe even beside a leased entry.
@@ -548,7 +548,7 @@ The same holds for an entry spelled that way that carries Treehouse's recovered-
 The raw path-suffix prefilter skips only entries with an ordinary lease, so it cannot hide a conflicting unleased, recovered-lease, or invalid-lease alias (a `leased` value that is neither JSON `true` nor `false`, which refuses the slot as unproved); skipping an ordinary leased alias can still leave the slot unproved and refuse allocation.
 A lease carrying Treehouse's recovered-state holder counts only when the slot is itself a local Firstmate home.
 Treehouse never frees a recovered lease by itself (`treehouse return --all` skips it); it stays until it is returned by name or acknowledged with `treehouse lease --recover`.
-A live owner process, dirt, or an unmerged HEAD also makes a get skip a slot, but each can change before the get runs, so none of them counts; a slot with no state entry, an unreadable state file, or a host without `jq` to read it refuses as unproved.
+A live owner process, dirt, or an unmerged HEAD also makes a get skip a slot, but each can change before the get runs, so none of them counts; a slot with no state entry or an unreadable state file refuses as unproved.
 The check refuses to prove any slot held when any entry path is relative or escaped by the TSV transport, including paths containing backslashes, tabs, carriage returns, or newlines.
 It cannot safely exclude such an entry as unrelated without proving its directory identity, since even a different spelling can alias the requested slot.
 The refusal names the offending entry and its path in TSV-escaped notation and asks the pool owner to remove or rename that entry so its recorded path is absolute and contains none of those characters.

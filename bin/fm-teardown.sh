@@ -17,6 +17,32 @@
 # Usage:
 #   fm-teardown.sh <task-id> [--force [--drop-file <path>]] [--legacy-record]
 #   fm-teardown.sh --copy <path> [--record-id <id>]
+#
+# Recorded bundle preservation (attended cleanup alternative, not proof of
+# delivery): a copy whose commits are not landed can still be removed when a
+# verified bundle holds them and the captain's land-or-drop call is filed.
+# The idle reaper, the supervision branch, and away or quiet cleanup cannot
+# use it; they still require landing.
+# The record is $FM_HOME/data/<task-id>/preservation-bundles.tsv: exactly ONE
+# line of three TAB-separated fields: absolute bundle path, lowercase SHA-256
+# (64 hex), and space-separated full commit tips advertised by
+# git bundle list-heads. The record and the bundle must be regular nonsymlink
+# files. Admission stores the proved bundle as
+# data/<task-id>/preserved-bundles/<sha256>.bundle.
+# Teardown runs no creator. To create a self-contained bundle and its record,
+# set copy, task and FM_HOME explicitly, then run under bash:
+#   bundle=/durable/preservation/task.bundle
+#   mkdir -p "${bundle%/*}" "$FM_HOME/data/$task"
+#   git -C "$copy" bundle create "$bundle" --all &&
+#   git -C "$copy" bundle verify "$bundle" &&
+#   digest=$(shasum -a 256 "$bundle" | awk '{print $1}') &&
+#   tips=$(git bundle list-heads "$bundle" | awk '{print $1}' | LC_ALL=C sort -u | paste -sd ' ' -) &&
+#   printf '%s\t%s\t%s\n' "$bundle" "$digest" "$tips" > "$FM_HOME/data/$task/preservation-bundles.tsv"
+# then file the captain's call with the bin/fm-captain-hold.sh command that the
+# refusal prints. Restore from the stored path:
+#   git -C <restore-repo> fetch <stored-bundle-path> <tip-sha>:refs/heads/recovered
+# Retiring a firstmate home refuses while any
+# data/*/preserved-bundles/*.bundle remains in it.
 set -eu
 
 TEARDOWN_START_PWD=$(pwd -P 2>/dev/null && printf .) || TEARDOWN_START_PWD=
