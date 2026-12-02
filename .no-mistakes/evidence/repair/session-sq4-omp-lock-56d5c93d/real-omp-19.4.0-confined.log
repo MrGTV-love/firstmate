@@ -1,0 +1,58 @@
+=== real omp 19.4.0 | fixture=old | OMP_PROFILE='' | CONFINED ===
+omp exited by itself, exit code: 1
+STDOUT tail: 
+STDERR tail: 768 | };
+769 | function fe(e) {
+770 |   return `${Tt.resolve(e)}.lock`;
+771 | }
+772 | function Se(e) {
+773 |   const n = xM.tryAcquire(e);
+      ^
+error: Failed to acquire native file lock for <tmp>/old/uh/.omp/run/session-owners/01a2351e-b6dc-70b6-9628-7e8c5b9e95e7.lock: Operation not permitted (os error 1)
+ code: "GenericFailure"
+
+      at tryAcquire (unknown:1:1)
+      at Se (/$bunfs/root/chunks/packages/coding-agent/src/cli-p44jky3p.js:773:26)
+      at claimSession (/$bunfs/root/chunks/packages/coding-agent/src/cli-gxgdq1sj.js:1166:15)
+      at #oe (/$bunfs/root/chunks/packages/coding-agent/src/cli-ab9dn9qy.js:854:36)
+      at #$ (/$bunfs/root/chunks/packages/coding-agent/src/cli-ab9dn9qy.js:1625:15)
+      at create (/$bunfs/root/chunks/packages/coding-agent/src/cli-ab9dn9qy.js:3098:9)
+      at /$bunfs/root/chunks/packages/coding-agent/src/cli-zmfzfwq5.js:33226:82
+session-owners after exit:
+    run/
+    run/session-owners/
+=== real omp 19.4.0 | fixture=new | OMP_PROFILE='' | CONFINED ===
+omp still alive after 30s (it retries the dead model port). session-owners while live:
+    run/
+    run/session-owners/
+    run/session-owners/01a2351e-bbc7-7376-a0ad-eeed13244854.draft.json (101 bytes)
+    run/session-owners/01a2351e-bbc7-7376-a0ad-eeed13244854.lock (0 bytes)
+omp exit code after stop signal: 143
+STDOUT tail: 
+STDERR tail: Working...
+
+[Stopped by SIGTERM]
+[Recovery]
+  Main: omp --resume 01a2351e-bbc7-7376-a0ad-eeed13244854
+session-owners after exit:
+    run/
+    run/session-owners/
+    run/session-owners/01a2351e-bbc7-7376-a0ad-eeed13244854.lock (0 bytes)
+=== real omp 19.4.0 | fixture=new-named | OMP_PROFILE='work' | CONFINED ===
+omp still alive after 30s (it retries the dead model port). session-owners while live:
+    run/
+    run/session-owners/
+    run/session-owners/01a2351f-3271-7027-80a9-ceac8d1f5392.draft.json (107 bytes)
+    run/session-owners/01a2351f-3271-7027-80a9-ceac8d1f5392.lock (0 bytes)
+omp exit code after stop signal: 143
+STDOUT tail: 
+STDERR tail: Working...
+
+[Stopped by SIGTERM]
+[Recovery]
+  Main: omp --profile work --resume 01a2351f-3271-7027-80a9-ceac8d1f5392
+session-owners after exit:
+    run/
+    run/session-owners/
+    run/session-owners/01a2351f-3271-7027-80a9-ceac8d1f5392.lock (0 bytes)
+session-owners folders below profiles/: none

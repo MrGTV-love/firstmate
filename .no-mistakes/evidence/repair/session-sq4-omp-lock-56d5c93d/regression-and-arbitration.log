@@ -1,0 +1,12 @@
+## Regression repro: same probe (mkdir + create + flock of session-owners/<uuid>.lock) under each profile
+old profile: {"lock_create_and_flock": "refused: Operation not permitted (errno 1)"}
+new profile: {"lock_create_and_flock": "ok"}
+new-named profile: {"lock_create_and_flock": "ok"}
+## Two live sessions: an unconfined holder keeps flock on a lock; a confined rival attacks it (new profile)
+holder: flock held
+{"flock_held_lock": "refused: Resource temporarily unavailable (errno 35)", "unlink_held_lock": "refused: Operation not permitted (errno 1)", "rename_held_lock": "refused: Operation not permitted (errno 1)", "unlink_UPPERCASE_alias": "refused: Operation not permitted (errno 1)", "rename_session_owners_dir": "refused: Operation not permitted (errno 1)", "mkdir_inside_session_owners": "refused: Operation not permitted (errno 1)", "lock_inode_still_present": true}
+## Same rival with no sandbox on a copy fixture (shows the kernel rule, not the fixture, does the refusing)
+{"flock_held_lock": "refused: Resource temporarily unavailable (errno 35)", "unlink_held_lock": "ALLOWED", "rename_held_lock": "refused: No such file or directory (errno 2)", "unlink_UPPERCASE_alias": "refused: No such file or directory (errno 2)", "rename_session_owners_dir": "ALLOWED", "mkdir_inside_session_owners": "refused: No such file or directory (errno 2)", "lock_inode_still_present": false}
+## Move the parent folder .omp/run aside (it carries every live lock with it)
+confined (new profile): {"rename_run_aside": "refused: Operation not permitted (errno 1)", "rename_run_into_worktree": "refused: Operation not permitted (errno 1)", "session_owners_still_in_place": true}
+no sandbox, same fixture: {"rename_run_aside": "ALLOWED", "rename_run_into_worktree": "ALLOWED", "session_owners_still_in_place": true}
