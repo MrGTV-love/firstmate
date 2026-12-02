@@ -61,7 +61,8 @@ verdict exists: only stop ends the scan, and sampling summaries show the gap as
 missing scans. A quota request starts its verdict only once the earlier verdict has
 returned, so a hung ps leaves at most one scan and one quota verdict waiting, and a
 later request has no verdict until ps recovers. An owner that exits normally ends its
-remaining child processes, including a hung ps; a SIGKILL of the owner does not.
+remaining child processes, including a hung ps; a SIGKILL of the owner does not, nor
+does an exit of an owner that could not load fm-proc-info.py at startup on Darwin.
 run's process_source callable is a test
 seam returning {pid: (ppid, start_identity, argv_words)}; the default is ps.
 Injected rows prove output behavior, not actual host observations. A new observed
@@ -112,6 +113,8 @@ counts/gaps and failures, not an assurance that every requested tick ran on time
 """
 import argparse
 from contextlib import contextmanager
+import ctypes
+import errno
 import fcntl
 import functools
 import hashlib
@@ -183,8 +186,15 @@ def private_root():
         raise RuntimeError("unsafe observer state directory")
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     os.chmod(root, 0o700)
-    for name in ("owner.lock", "owner.log", "observations.sqlite", "stop", "observations.sqlite-journal"):
+    for name in ("owner.lock", "observations.sqlite", "stop", "observations.sqlite-journal"):
         if (root / name).is_symlink():
+            raise RuntimeError("unsafe observer state file")
+    try:
+        st = os.lstat(root / "owner.log")
+    except FileNotFoundError:
+        pass
+    else:
+        if not stat.S_ISREG(st.st_mode):
             raise RuntimeError("unsafe observer state file")
     return root
 
@@ -447,15 +457,6 @@ def ps_process_table():
     return rows
 
 
-_DARWIN_ARGV_LOCK = threading.Lock()
-_DARWIN_ARGV_CACHE = {}
-
-
-def clear_darwin_argv_cache():
-    with _DARWIN_ARGV_LOCK:
-        _DARWIN_ARGV_CACHE.clear()
-
-
 def system_ps_on_path():
     try:
         checker = progress_api().get("_is_system_ps_cached")
@@ -473,36 +474,47 @@ def darwin_process_table():
     if not records:
         raise RuntimeError("process table unavailable")
     rows = {}
-    next_cache = {}
     p_pid = info["P_PID"]
     e_ppid = info["E_PPID"]
+    e_uid = info["E_UID"]
     p_comm = info["P_COMM"]
+    p_stat = info["P_STAT"]
+    szomb = info["SZOMB"]
     lstart = info["lstart"]
     read_argv = info["argv"]
     shown = info["shown"]
-    with _DARWIN_ARGV_LOCK:
-        prev_cache = _DARWIN_ARGV_CACHE
-        for record_bytes in records:
-            pid = struct.unpack_from("i", record_bytes, p_pid)[0]
-            ppid = struct.unpack_from("i", record_bytes, e_ppid)[0]
-            start = " ".join(lstart(record_bytes).split())
-            comm_bytes = record_bytes[p_comm:p_comm + 17].split(b"\0", 1)[0]
-            key = (pid, start, comm_bytes)
-            cached = prev_cache.get(key)
-            if cached is not None and cached[0] >= 2:
-                _seen_count, args = cached
-                next_cache[key] = (2, args)
-            else:
-                try:
+    libc = info["libc"]
+    my_uid = os.geteuid()
+    buf = ctypes.create_string_buffer(65536)
+    mib = (ctypes.c_int * 3)(info["CTL_KERN"], info["KERN_PROCARGS2"], 0)
+    size = ctypes.c_size_t(0)
+    for record_bytes in records:
+        pid = struct.unpack_from("i", record_bytes, p_pid)[0]
+        ppid = struct.unpack_from("i", record_bytes, e_ppid)[0]
+        start = " ".join(lstart(record_bytes).split())
+        comm_bytes = record_bytes[p_comm:p_comm + 17].split(b"\0", 1)[0]
+        args = None
+        if ((my_uid == 0 or struct.unpack_from("I", record_bytes, e_uid)[0] == my_uid)
+                and record_bytes[p_stat] != szomb):
+            try:
+                mib[2] = pid
+                size.value = len(buf)
+                rc = libc.sysctl(mib, 3, buf, ctypes.byref(size), None, 0)
+                if rc == 0 and size.value < len(buf):
+                    data = buf.raw[:size.value]
+                    argc = struct.unpack_from("i", data, 0)[0]
+                    rest = data[4:].split(b"\0", 1)[1].lstrip(b"\0")
+                    words_raw = rest.split(b"\0")[:argc]
+                    if argc < 1 or len(words_raw) < argc:
+                        raise LookupError(pid)
+                    args = [shown(word) for word in words_raw]
+                elif rc == 0 or ctypes.get_errno() == errno.ENOMEM:
                     args = read_argv(pid)
-                except (OSError, LookupError, struct.error, IndexError):
-                    args = ["(" + shown(comm_bytes) + ")"]
                 else:
-                    seen_count = 1 if cached is None else cached[0] + 1
-                    next_cache[key] = (seen_count, args)
-            rows[pid] = (ppid, start, args)
-        _DARWIN_ARGV_CACHE.clear()
-        _DARWIN_ARGV_CACHE.update(next_cache)
+                    raise OSError(ctypes.get_errno(), "sysctl")
+            except (OSError, LookupError, struct.error, IndexError):
+                pass
+        rows[pid] = (ppid, start, ["(" + shown(comm_bytes) + ")"] if args is None else args)
     return rows
 
 
@@ -512,7 +524,7 @@ def process_table():
             and system_ps_on_path()):
         try:
             return darwin_process_table()
-        except (OSError, RuntimeError, LookupError, KeyError, struct.error, AttributeError):
+        except Exception:
             pass
     return ps_process_table()
 
@@ -610,7 +622,10 @@ def run(root, duration=None, ready=None, *, process_source=None):
     source = process_table if process_source is None else process_source
     progress_api()
     tree = sibling("fm-proc-budget-tree.py")
-    table = tree["Table"]()
+    try:
+        table = tree["Table"]()
+    except Exception:
+        table = None
     with ownership(root, fcntl.LOCK_EX) as lock:
         lock.truncate(0)
         db = database(root)
@@ -702,7 +717,7 @@ def run(root, duration=None, ready=None, *, process_source=None):
                     prune(db, time.time())
                     bound_owner_log(root)
                     current_digest = code_digest()
-                    if startup_digest and current_digest and current_digest != startup_digest:
+                    if current_digest and current_digest != startup_digest:
                         rollover = True
                         break
                     if child is None:
@@ -737,10 +752,11 @@ def run(root, duration=None, ready=None, *, process_source=None):
             if child is not None:
                 end_child(child)
                 stream.close()
-            try:
-                end_owned_children(table, (verdict, scan))
-            except tree["SampleError"]:
-                pass
+            if table is not None:
+                try:
+                    end_owned_children(table, (verdict, scan))
+                except tree["SampleError"]:
+                    pass
             if scan is not None and scan.rows is not None:
                 finish_scan()
             observed = time.time()

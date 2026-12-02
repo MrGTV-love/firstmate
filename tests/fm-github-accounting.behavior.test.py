@@ -1083,78 +1083,106 @@ print(json.dumps({"has_333": 333 in rows, "has_self": os.getpid() in rows, "kinf
         self.assertEqual(json.loads(errored.stdout), {"has_333": False, "has_self": True, "kinfo_calls": 1})
 
     @unittest.skipUnless(sys.platform == "darwin", "Darwin in-process reader test")
-    def test_darwin_argv_cache_two_scan_warmup_fallback_and_eviction(self):
-        import runpy, struct
+    def test_darwin_exec_in_place_after_several_scans_is_recorded(self):
+        fake_gh = self.root / "gh-axi"
+        fake_gh.write_text("read -r _\n")
+        launcher = self.root / "exec-in-place.py"
+        launcher.write_text('''import os,runpy,signal,subprocess,sys
+owner=runpy.run_path(sys.argv[1])
+gh=sys.argv[2]
+child=subprocess.Popen(["/bin/bash","-c",'read -r _; exec /bin/bash "$0" pr list',gh],stdin=subprocess.PIPE)
+print(child.pid,flush=True)
+scans=0
+def source():
+    global scans
+    rows=owner["process_table"]()
+    scans+=1
+    if scans==3:
+        child.stdin.write(b"exec\\n")
+        child.stdin.flush()
+    elif scans>3 and gh in rows[child.pid][2]:
+        os.kill(os.getpid(),signal.SIGTERM)
+    return rows
+owner["run"](owner["private_root"](),duration=30.0,process_source=source)
+''')
+        reply = subprocess.run([sys.executable, str(launcher), str(OWNER), str(fake_gh)],
+                               env=dict(self.env, PATH="/bin:/usr/bin"), capture_output=True, text=True, timeout=60)
+        self.assertEqual(reply.returncode, 0, reply.stderr)
+        pid = int(reply.stdout.split()[0])
+        recorded = [row["argv"] for row in self.records("process") if row["pid"] == pid]
+        self.assertTrue(recorded, "exec'd caller was not recorded")
+        self.assertEqual(recorded[0], ["bash", "gh-axi", "pr", "list"])
+
+    @unittest.skipUnless(sys.platform == "darwin", "Darwin in-process reader test")
+    def test_darwin_argv_larger_than_the_scan_buffer_is_read_in_full(self):
+        import runpy
         owner = runpy.run_path(str(OWNER))
         info = owner["sibling"]("fm-proc-info.py")
-        p_pid = info["P_PID"]
-        e_ppid = info["E_PPID"]
-        p_comm = info["P_COMM"]
-        kinfo_size = info["KINFO_SIZE"]
+        real_argv = info["argv"]
+        reads = []
 
-        def make_rec(pid, ppid, comm):
-            buf = bytearray(kinfo_size)
-            struct.pack_into("i", buf, p_pid, pid)
-            struct.pack_into("i", buf, e_ppid, ppid)
-            struct.pack_into("q", buf, info["P_START"], 1794000000)
-            raw = comm.encode("ascii")[:16]
-            buf[p_comm:p_comm + len(raw)] = raw
-            return bytes(buf)
+        def counted_argv(pid):
+            reads.append(pid)
+            return real_argv(pid)
 
-        saved_kinfo, saved_argv = info["kinfo_table"], info["argv"]
+        info["argv"] = counted_argv
+        fake_gh = self.root / "gh-axi"
+        fake_gh.write_text("import sys\nsys.stdin.read()\n")
+        env = dict(self.env, **{f"FIXTURE_PADDING_{index}": "x" * 1024 for index in range(100)})
+        child = subprocess.Popen([sys.executable, str(fake_gh), "pr", "list"], env=env, stdin=subprocess.PIPE)
         try:
-            owner["clear_darwin_argv_cache"]()
-            argv_calls = []
-            scan_state = {"recs": [make_rec(101, 1, "bash"), make_rec(102, 1, "helper")],
-                          "args": {101: ["/bin/bash", "pre-exec"], 102: LookupError("transient")}}
-            info["kinfo_table"] = lambda: scan_state["recs"]
-
-            def fake_argv(pid):
-                argv_calls.append(pid)
-                val = scan_state["args"][pid]
-                if isinstance(val, Exception):
-                    raise val
-                return val
-
-            info["argv"] = fake_argv
-
-            # Scan 1 (seen_count == 0): reads argv for both; 102 falls back and is not cached.
-            r1 = owner["darwin_process_table"]()
-            self.assertEqual(argv_calls, [101, 102])
-            self.assertEqual(r1[101][2], ["/bin/bash", "pre-exec"])
-            self.assertEqual(r1[102][2], ["(helper)"])
-
-            # Scan 2 (seen_count == 1 for 101): still reads argv (catches mid-fork exec!).
-            argv_calls.clear()
-            scan_state["args"][101] = ["/bin/bash", "/tmp/gh-axi"]
-            scan_state["args"][102] = ["/tmp/helper", "--ok"]
-            r2 = owner["darwin_process_table"]()
-            self.assertEqual(argv_calls, [101, 102])
-            self.assertEqual(r2[101][2], ["/bin/bash", "/tmp/gh-axi"])
-            self.assertEqual(r2[102][2], ["/tmp/helper", "--ok"])
-
-            # Scan 3 (seen_count >= 2 for 101, seen_count == 1 for 102): 101 reuses cache; 102 reads once more.
-            argv_calls.clear()
-            r3 = owner["darwin_process_table"]()
-            self.assertEqual(argv_calls, [102])
-            self.assertEqual(r3[101][2], ["/bin/bash", "/tmp/gh-axi"])
-
-            # Scan 4: both 101 and 102 reuse cache -> 0 argv calls.
-            argv_calls.clear()
-            owner["darwin_process_table"]()
-            self.assertEqual(argv_calls, [])
-
-            # Comm change invalidates 101; dropping 102 evicts it immediately from cache.
-            scan_state["recs"] = [make_rec(101, 1, "gh-axi")]
-            scan_state["args"][101] = ["/opt/homebrew/bin/gh-axi", "status"]
-            argv_calls.clear()
-            r5 = owner["darwin_process_table"]()
-            self.assertEqual(argv_calls, [101])
-            self.assertEqual(r5[101][2], ["/opt/homebrew/bin/gh-axi", "status"])
-            self.assertEqual(len(owner["_DARWIN_ARGV_CACHE"]), 1)
+            rows = owner["darwin_process_table"]()
         finally:
-            info["kinfo_table"], info["argv"] = saved_kinfo, saved_argv
-            owner["clear_darwin_argv_cache"]()
+            child.communicate()
+        self.assertIn(child.pid, reads)
+        self.assertEqual(rows[child.pid][2][1:], [str(fake_gh), "pr", "list"])
+
+    @unittest.skipUnless(sys.platform == "darwin", "Darwin in-process reader test")
+    def test_unloadable_proc_info_helper_falls_back_to_ps(self):
+        owner_copy = self.copy_owner_bundle()
+        owner_copy.with_name("fm-proc-info.py").write_text("def broken(:\n")
+        fake_gh = self.root / "gh-axi"
+        fake_gh.write_text("read -r _\n")
+        child = subprocess.Popen(["/bin/bash", str(fake_gh), "pr", "list"], stdin=subprocess.PIPE)
+        try:
+            self.cli("run", "--duration", "2.5", env={"PATH": "/bin:/usr/bin"}, owner_path=owner_copy)
+        finally:
+            child.communicate()
+        self.assertIn(child.pid, [row["pid"] for row in self.records("process")])
+        self.assertEqual(self.records("owner")[-1]["action"], "stop")
+
+    def test_non_regular_owner_log_is_refused(self):
+        (self.state / "github-accounting" / "owner.log").mkdir(parents=True)
+        self.assertEqual(self.cli("status", check=False).returncode, 1)
+
+    def test_script_unreadable_at_startup_rolls_over_once_readable(self):
+        owner_copy = self.copy_owner_bundle()
+        launcher = self.root / "unreadable-startup-clock.py"
+        launcher.write_text('''import os,runpy,sys,time
+scale=20.0
+real_monotonic,real_sleep=time.monotonic,time.sleep
+base=real_monotonic()
+time.monotonic=lambda: base+(real_monotonic()-base)*scale
+time.sleep=lambda seconds: real_sleep(seconds/scale)
+owner_path=sys.argv[1]
+owner=runpy.run_path(owner_path)
+root=owner["private_root"]()
+os.rename(owner_path,owner_path+".away")
+scans=0
+def source():
+    global scans
+    scans+=1
+    if scans==2:
+        os.rename(owner_path+".away",owner_path)
+    return {}
+owner["run"](root,duration=60.0,process_source=source)
+''')
+        reply = subprocess.run([sys.executable, str(launcher), str(owner_copy)], env=self.env,
+                               capture_output=True, text=True, timeout=60)
+        self.assertEqual(reply.returncode, 0, reply.stderr)
+        owner_rows = self.records("owner")
+        self.assertNotIn("code_sha256", owner_rows[0])
+        self.assertEqual(owner_rows[-1]["action"], "code-rollover")
 
     def test_host_scope_state_root_and_override_precedence(self):
         import runpy
