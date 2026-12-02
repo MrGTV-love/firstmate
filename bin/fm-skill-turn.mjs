@@ -4,12 +4,16 @@
 //   node bin/fm-skill-turn.mjs select --session-id <id> --turn-id <id> --workspace <dir>
 //        --harness <claude|omp|dsh|agy> [--fm-home <dir>] [--config-dir <dir>]
 //        [--state-dir <dir>] [--cache <path>] [--root <label>=<dir>]... [--only-roots]
-//        [--profile <recall|precision>] < turn.json
+//        [--profile <recall|precision>] [--force-privacy-degraded <reason>] < turn.json
 //   node bin/fm-skill-turn.mjs compact --session-id <id> [--state-dir <dir>]
 //   node bin/fm-skill-turn.mjs --help
 //
 // --turn-id is the host event's identity: the adapters pass the host's own id, or derive one
 // that a retry of the same event repeats and a different event does not.
+//
+// --force-privacy-degraded <reason> makes the turn local only: no provider request is built or
+// sent, and the turn takes the degraded_privacy path with the given reason. The caller uses it
+// when it could not prepare safe prompt text, and then passes an empty prompt.
 //
 // Pipeline:
 //   Stage 0A: Race-free atomic session lock + canonical base request SHA-256 idempotency; a
@@ -18,9 +22,9 @@
 //             stored prior turn before any matching, request, or persisted prior turn.
 //   Stage 0B: Explicit leading /<skill> or /skill:<skill> fast-path (0 API calls); a skill with
 //             user-invocable: false is refused there (not_user_invocable).
-//   Stage 0C: Deterministic wake hints + prior active + workspace-scoped BM25 shortlist (cap 18,
-//             with slots kept for current-turn matches). disable-model-invocation does not
-//             exclude a skill from automatic selection.
+//   Stage 0C: Prior active + deterministic wake hints + workspace-scoped BM25 shortlist (cap 18;
+//             up to 8 slots held for wake hints and current-turn matches when there are any).
+//             disable-model-invocation does not exclude a skill from automatic selection.
 //   Stage 1:  Fail-closed full-payload privacy check via bin/fm-typesafe-lib.sh over prompt,
 //             prior turns, AND candidate descriptions (and unreadable policy -> 0 outbound bytes),
 //             then again over each provider's own request, model included, before its transport.
@@ -29,8 +33,10 @@
 //   Stage 3:  Mandatory-preserving local degraded fallback on privacy withholding or dual outage.
 //   Stage 4:  Delivery-time realpath + narrow-root + SHA-256 revalidation inside selectTurn(),
 //             compaction-aware inline deduplication, and atomic 0600 session-state commit.
-//             With --harness claude the whole context stays within 9,500 characters: a body
-//             that does not fit is delivered as delivery="read_required" with its file path.
+//             With --harness claude the whole context stays within 9,500 characters: bodies
+//             that do not fit become delivery="read_required" pointers (largest first), then
+//             near-miss notices are dropped, pointers lose their paths, the degraded notice
+//             names fewer skills, and last a fixed overflow notice replaces the context.
 //
 // Exit codes: 0 on success/degraded/refused_source, 2 on turn_id conflict, 1 on usage/fatal error.
 
@@ -58,10 +64,12 @@ try {
 
 const DEFAULT_CALL_TIMEOUT_MS = 10_000;
 const NEAR_MISS_MANDATORY_FLOOR = 0.25;
-const SHORTLIST_CAP = 18;
-const SHORTLIST_SIDE_CAP = 8;
+const MAX_SHORTLIST = 18;
+const FRESH_RESERVE = 8;
 // Claude Code replaces hook additionalContext above 10,000 characters with a short preview.
 const CLAUDE_CONTEXT_BUDGET = 9_500;
+const CONTEXT_OVERFLOW_NOTICE =
+  '<skill-picker-notice status="overflow">\nThe skill context for this turn does not fit in the hook output limit and was left out. Check which skills apply and read their SKILL.md files before you act.\n</skill-picker-notice>';
 
 const PROFILES = {
   recall: { mandatoryThreshold: 0.40, optionalThreshold: 0.50 },
@@ -420,39 +428,54 @@ function loadPickerProfile(configDir, profileOverride) {
   };
 }
 
-function degradedBannerText(status, reason, loaded, skills) {
+function degradedBannerText(status, reason, loaded, skills, maxUnloaded = Infinity) {
   const unloadedMandatory = skills.filter((s) => s.is_agent_only && !loaded.includes(s.name)).map((s) => s.name);
+  const why = maxUnloaded === Infinity ? reason : String(reason).slice(0, 200);
   let banner = loaded.length
-    ? `Local degraded skill selection (${status}: ${reason}). Mandatory candidates loaded locally: ${loaded.join(', ')}.`
-    : `Local degraded skill selection (${status}: ${reason}). Remote classifier unavailable; check applicable skills if needed.`;
+    ? `Local degraded skill selection (${status}: ${why}). Mandatory candidates loaded locally: ${loaded.join(', ')}.`
+    : `Local degraded skill selection (${status}: ${why}). Remote classifier unavailable; check applicable skills if needed.`;
   if (unloadedMandatory.length) {
-    banner += `\nThese mandatory agent-only procedures were not loaded. Before you act, read each one that applies to this turn: ${unloadedMandatory.join(', ')}.`;
+    const shown = unloadedMandatory.slice(0, maxUnloaded);
+    const more = unloadedMandatory.length - shown.length;
+    banner += `\nThese mandatory agent-only procedures were not loaded. Before you act, read each one that applies to this turn: ${[...shown, ...(more ? [`${more} more not named here`] : [])].join(', ')}.`;
   }
   return banner;
 }
 
-function renderDeliveries(deliveries, nearMissMandatory, degradedBanner, deactivatedNames = []) {
+/**
+ * The context text of one turn. `terse` writes the deactivated names once. A read_required
+ * delivery marked `compact` is named in one shared block without its file path.
+ */
+function renderDeliveries(deliveries, nearMissMandatory, degradedBanner, deactivatedNames = [], terse = false) {
   const chunks = [];
   if (degradedBanner) {
     chunks.push(`<skill-picker-notice status="degraded">\n${degradedBanner}\n</skill-picker-notice>`);
   }
   if (deactivatedNames.length > 0) {
     chunks.push(
-      `<deactivated-skills names="${deactivatedNames.join(',')}">The following previously active skill(s) no longer apply to this turn; stop following them: ${deactivatedNames.join(', ')}.</deactivated-skills>`
+      terse
+        ? `<deactivated-skills names="${deactivatedNames.join(',')}">The previously active skills named here no longer apply to this turn; stop following them.</deactivated-skills>`
+        : `<deactivated-skills names="${deactivatedNames.join(',')}">The following previously active skill(s) no longer apply to this turn; stop following them: ${deactivatedNames.join(', ')}.</deactivated-skills>`
     );
   }
   for (const d of deliveries) {
     if (d.mode === 'inline') {
       chunks.push(`<active-skill name="${d.name}" mode="inline">\n${d.body}\n</active-skill>`);
-    } else if (d.mode === 'read_required') {
-      chunks.push(
-        `<active-skill name="${d.name}" delivery="read_required" path="${d.realpath}">This skill exceeds Claude Code's 10,000-character hook output limit. Read the full file at ${d.realpath} with the Read tool before acting.</active-skill>`
-      );
-    } else {
+    } else if (d.mode === 'continue') {
       chunks.push(
         `<active-skill name="${d.name}" mode="continue">Continue applying active skill '${d.name}' already loaded earlier in this session.</active-skill>`
       );
+    } else if (!d.compact) {
+      chunks.push(
+        `<active-skill name="${d.name}" delivery="read_required" path="${d.realpath}">This skill exceeds Claude Code's 10,000-character hook output limit. Read the full file at ${d.realpath} with the Read tool before acting.</active-skill>`
+      );
     }
+  }
+  const unlisted = deliveries.filter((d) => d.compact).map((d) => d.name);
+  if (unlisted.length) {
+    chunks.push(
+      `<active-skills delivery="read_required" names="${unlisted.join(',')}">These selected skills do not fit in Claude Code's hook output limit. Find and read the SKILL.md file of each one before acting.</active-skills>`
+    );
   }
   for (const nm of nearMissMandatory) {
     chunks.push(
@@ -532,7 +555,8 @@ export async function selectTurn(req, opts = {}) {
     // from each target's original entry path. A body is inline unless an earlier, different turn
     // already injected the same content. For Claude an inline body that would take the whole
     // context past the hook output budget becomes a read_required pointer, and is not recorded
-    // as injected. `fields` holds the result fields that do not come from delivery.
+    // as injected; the other parts of the context shrink next, so the whole stays in budget.
+    // `fields` holds the result fields that do not come from delivery.
     const deliver = (targets, fields) => {
       const deliveries = [];
       const refused = [];
@@ -556,14 +580,44 @@ export async function selectTurn(req, opts = {}) {
       }
       const names = deliveries.map((d) => d.name);
       const deactivated = fields.deactivated_skills ?? session.active_skills.filter((n) => !names.includes(n));
-      const banner = fields.provider === 'local_degraded' ? degradedBannerText(fields.base_status, fields.reason, names, index.skills) : null;
-      const render = () => renderDeliveries(deliveries, fields.near_miss_mandatory, banner, deactivated);
+      const degraded = fields.provider === 'local_degraded';
+      let nearMiss = fields.near_miss_mandatory;
+      let unloadedShown = Infinity;
+      let overflow = false;
+      const banner = () => (degraded ? degradedBannerText(fields.base_status, fields.reason, names, index.skills, unloadedShown) : null);
+      const render = () => (overflow ? CONTEXT_OVERFLOW_NOTICE : renderDeliveries(deliveries, nearMiss, banner(), deactivated, unloadedShown !== Infinity));
       if (req.harness === 'claude') {
-        const bodies = deliveries.filter((d) => d.mode === 'inline');
-        for (const d of bodies) d.mode = 'read_required';
-        for (const d of bodies) {
-          d.mode = 'inline';
-          if (render().length > CLAUDE_CONTEXT_BUDGET) d.mode = 'read_required';
+        // Each step makes the whole context smaller; a step repeats until the context fits or
+        // the step has nothing left to do. Only a body that stays inline is recorded as injected.
+        const shrinkSteps = [
+          () => {
+            const largest = deliveries.filter((d) => d.mode === 'inline').sort((a, b) => b.body.length - a.body.length)[0];
+            if (largest) largest.mode = 'read_required';
+            return Boolean(largest);
+          },
+          () => {
+            if (!nearMiss.length) return false;
+            nearMiss = nearMiss.slice(0, -1);
+            return true;
+          },
+          () => {
+            const pointer = deliveries.findLast((d) => d.mode === 'read_required' && !d.compact);
+            if (pointer) pointer.compact = true;
+            return Boolean(pointer);
+          },
+          () => {
+            if (unloadedShown === 0) return false;
+            unloadedShown = unloadedShown === Infinity ? 40 : Math.floor(unloadedShown / 4);
+            return true;
+          },
+          () => {
+            if (overflow) return false;
+            overflow = true;
+            return true;
+          },
+        ];
+        for (const shrink of shrinkSteps) {
+          while (render().length > CLAUDE_CONTEXT_BUDGET && shrink()) {}
         }
       }
       for (const d of deliveries) {
@@ -576,7 +630,7 @@ export async function selectTurn(req, opts = {}) {
         turn_id: req.turn_id,
         active_skills: names,
         deactivated_skills: deactivated,
-        degraded_banner: banner,
+        degraded_banner: banner(),
         deliveries: deliveries.map(({ body, ...rest }) => ({ ...rest, chars: rest.mode === 'inline' ? body.length : 112 })),
         refused,
         rendered_context: renderedContext,
@@ -636,9 +690,9 @@ export async function selectTurn(req, opts = {}) {
       });
     }
 
-    // STAGE 0C: Bounded shortlist (cap 18): wake hints, then prior-active skills and current-turn
-    // BM25 hits, where neither of the two can take the slots the other needs (8 each at most
-    // reserved), so a session with many active skills can still pivot to a new one.
+    // STAGE 0C: Bounded shortlist (cap 18): prior-active skills, then wake hints and current-turn
+    // BM25 hits. Up to 8 slots are held for those fresh matches when there are any, so a session
+    // with many active skills can still pivot, and every other slot stays with the active skills.
     // disable-model-invocation: true does NOT exclude a skill here. Most local skills set it only
     // to keep their descriptions out of Claude Code's own system prompt, which this picker
     // replaces; excluding them would hide most of the catalog from automatic selection.
@@ -652,13 +706,11 @@ export async function selectTurn(req, opts = {}) {
       }
     }
     const priorActive = session.active_skills.filter((n) => byName.has(n));
-    const candList = wakeHints.slice(0, SHORTLIST_CAP);
-    const carried = priorActive.filter((n) => !candList.includes(n));
-    const fresh = bm25.search(prompt, SHORTLIST_CAP).map((h) => h.skill.name).filter((n) => !candList.includes(n) && !carried.includes(n));
-    const room = SHORTLIST_CAP - candList.length;
-    const freshReserve = Math.min(fresh.length, SHORTLIST_SIDE_CAP, Math.ceil(room / 2));
-    candList.push(...carried.slice(0, Math.min(SHORTLIST_SIDE_CAP, room - freshReserve)));
-    candList.push(...fresh.slice(0, SHORTLIST_CAP - candList.length));
+    const freshCandidates = [...new Set([...wakeHints, ...bm25.search(prompt, MAX_SHORTLIST).map((h) => h.skill.name)])].filter(
+      (n) => !priorActive.includes(n)
+    );
+    const candList = priorActive.slice(0, MAX_SHORTLIST - Math.min(freshCandidates.length, FRESH_RESERVE));
+    candList.push(...freshCandidates.slice(0, MAX_SHORTLIST - candList.length));
     const candidates = skillsNamed(candList);
 
     const runLocalDegraded = (status, reason) => {
@@ -677,6 +729,9 @@ export async function selectTurn(req, opts = {}) {
       });
     };
 
+    if (opts.forcePrivacyDegraded) {
+      return runLocalDegraded('degraded_privacy', opts.forcePrivacyDegraded);
+    }
     if (!sanitized.ok) {
       return runLocalDegraded('degraded_privacy', sanitized.reason);
     }
@@ -836,7 +891,7 @@ function printHelp() {
     '  node bin/fm-skill-turn.mjs select --session-id <id> --turn-id <id> --workspace <dir>\n' +
     '       --harness <claude|omp|dsh|agy> [--fm-home <dir>] [--config-dir <dir>]\n' +
     '       [--state-dir <dir>] [--cache <path>] [--root <label>=<dir>]... [--only-roots]\n' +
-    '       [--profile <recall|precision>] < turn.json\n' +
+    '       [--profile <recall|precision>] [--force-privacy-degraded <reason>] < turn.json\n' +
     '  node bin/fm-skill-turn.mjs compact --session-id <id> [--state-dir <dir>]\n'
   );
 }
@@ -861,6 +916,7 @@ function parseCliArgs(argv) {
     stateDir: null,
     cachePath: null,
     profile: null,
+    forcePrivacyDegraded: null,
     extraRoots: [],
     onlyRoots: false,
     useCache: true,
@@ -879,6 +935,7 @@ function parseCliArgs(argv) {
     else if (a === '--cache') opts.cachePath = argv[++i];
     else if (a === '--no-cache') opts.useCache = false;
     else if (a === '--profile') opts.profile = argv[++i];
+    else if (a === '--force-privacy-degraded') opts.forcePrivacyDegraded = argv[++i];
     else if (a === '--only-roots') opts.onlyRoots = true;
     else if (a === '--root') {
       const spec = argv[++i] || '';
@@ -941,6 +998,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
           extraRoots: opts.extraRoots,
           onlyRoots: opts.onlyRoots,
           profile: opts.profile,
+          forcePrivacyDegraded: opts.forcePrivacyDegraded,
         }
       );
 

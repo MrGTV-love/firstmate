@@ -994,23 +994,29 @@ try {
   assert.match(swapReplay.refused[0].reason, /^delivery_realpath_changed/);
   assert.ok(!/SWAP_BODY_[AB]/.test(swapReplay.rendered_context));
 
-  // 22. A session with a full set of active skills can still pivot: the shortlist stays within
-  //     18 and keeps room for the skill the new prompt is about
+  // 22. The shortlist stays within 18. Active skills keep every slot that fresh matches do not
+  //     need, and up to 8 slots are held for fresh matches, so a full session can still pivot.
   const pivotRoot = path.join(TMP, 'pivot-skills');
   const carryNames = Array.from({ length: 20 }, (_, i) => `carry-${String(i + 1).padStart(2, '0')}`);
   for (const name of carryNames) writeSkill(pivotRoot, name, `name: ${name}\ndescription: Zeta routine part.`, `# ${name}`);
-  writeSkill(pivotRoot, 'omega-pivot', 'name: omega-pivot\ndescription: Quasar alignment procedure.', '# omega');
+  for (let i = 1; i <= 9; i++) writeSkill(pivotRoot, `omega-${i}`, `name: omega-${i}\ndescription: Quasar alignment procedure.`, '# omega');
   const pivotArgs = (turn) => ['--session-id', 's-pivot', '--turn-id', turn, '--workspace', REPO, '--harness', 'omp', '--root', `pivot=${pivotRoot}`];
+  const askedIn = (body) => Object.keys(JSON.parse(body).questions).filter((k) => k.startsWith('fits::')).map((k) => k.slice(6));
   scoreOverride = Object.fromEntries(carryNames.map((n) => [n, 0.9]));
   const pivotFirst = await runWithRoots(pivotArgs('pv1'), { prompt: 'run the zeta routine' });
   assert.equal(pivotFirst.active_skills.length, 18);
   sentBodies = [];
-  await runWithRoots(pivotArgs('pv2'), { prompt: 'quasar alignment now' });
+  const pivotContinue = await runWithRoots(pivotArgs('pv2'), { prompt: 'ok go on' });
+  assert.deepEqual(askedIn(sentBodies.at(-1)).sort(), [...pivotFirst.active_skills].sort(), 'a terse continuation dropped active skills from the shortlist');
+  assert.equal(pivotContinue.active_skills.length, 18);
+  assert.deepEqual(pivotContinue.deactivated_skills, []);
+  sentBodies = [];
+  await runWithRoots(pivotArgs('pv3'), { prompt: 'quasar alignment now' });
   scoreOverride = { 'project-management': 0.91 };
-  const pivotAsked = Object.keys(JSON.parse(sentBodies.at(-1)).questions).filter((k) => k.startsWith('fits::'));
-  assert.ok(pivotAsked.includes('fits::omega-pivot'), `the pivot skill was not shortlisted: ${pivotAsked.join(' ')}`);
-  assert.ok(pivotAsked.length <= 18, `shortlist has ${pivotAsked.length} entries`);
-  assert.ok(pivotAsked.filter((k) => k.startsWith('fits::carry-')).length <= 8);
+  const pivotAsked = askedIn(sentBodies.at(-1));
+  assert.equal(pivotAsked.length, 18, `shortlist has ${pivotAsked.length} entries`);
+  assert.equal(pivotAsked.filter((n) => n.startsWith('carry-')).length, 10);
+  assert.equal(pivotAsked.filter((n) => n.startsWith('omega-')).length, 8);
 
   // 23. Session ids that differ only by letter case in a base64 form keep separate state, also
   //     on a case-insensitive filesystem
@@ -1054,6 +1060,59 @@ try {
   assert.deepEqual(degradedReplay.json.refused.map((r) => r.name), ['project-management']);
   assert.ok(!/loaded locally:[^\n]*project-management/.test(degradedReplay.json.rendered_context), degradedReplay.json.rendered_context);
   assert.match(degradedReplay.json.rendered_context, /were not loaded\.[^\n]*project-management/);
+
+  // 27. Claude's whole context stays within 9,500 characters, whatever it holds: many selected
+  //     skills under a deep path, near-miss notices, deactivations, and a long degraded notice.
+  //     Only a skill whose body is in the context is recorded as injected.
+  const deepRoot = path.join(TMP, 'deep-skills', 'd'.repeat(200), 'e'.repeat(200));
+  const deepNames = Array.from({ length: 60 }, (_, i) => `deep-procedure-${String(i + 1).padStart(2, '0')}-${'x'.repeat(40)}`);
+  for (const name of deepNames) {
+    writeSkill(deepRoot, name, `name: ${name}\ndescription: Zebra crossing procedure.\nuser-invocable: false`, `# ${name}\n${'Step text for the body. '.repeat(90)}`);
+  }
+  const deepArgs = (turn) => ['--session-id', 's-deep', '--turn-id', turn, '--workspace', REPO, '--harness', 'claude', '--root', `deep=${deepRoot}`];
+  const assertBounded = (label, result) => {
+    const ctx = result.rendered_context;
+    assert.ok(ctx.length > 0 && ctx.length <= 9500, `${label}: context is ${ctx.length} characters`);
+    for (const tag of ['active-skill', 'active-skills', 'skill-picker-notice', 'deactivated-skills', 'mandatory-skill-candidate']) {
+      const opened = ctx.split(new RegExp(`<${tag}[ >]`)).length - 1;
+      assert.equal(opened, ctx.split(`</${tag}>`).length - 1, `${label}: <${tag}> is not closed`);
+    }
+    const inline = result.deliveries.filter((d) => d.mode === 'inline').map((d) => d.name);
+    for (const name of inline) assert.ok(ctx.includes(`<active-skill name="${name}" mode="inline">`), `${label}: ${name} is called inline but is not in the context`);
+    const state = JSON.parse(fs.readFileSync(sessionFile('s-deep'), 'utf8'));
+    for (const name of Object.keys(state.injected_skills)) {
+      assert.ok(state.injected_skills[name].turn_id !== result.turn_id || inline.includes(name), `${label}: ${name} is recorded as injected without its body`);
+    }
+  };
+  scoreOverride = Object.fromEntries(deepNames.map((n) => [n, 0.9]));
+  const deepPicked = await runWithRoots(deepArgs('dp1'), { prompt: 'zebra crossing procedure' });
+  assert.equal(deepPicked.active_skills.length, 18);
+  assert.ok(deepPicked.deliveries.some((d) => d.mode === 'read_required'));
+  assertBounded('18 selected skills', deepPicked);
+  scoreOverride = Object.fromEntries(deepNames.map((n) => [n, 0.3]));
+  const deepNearMiss = await runWithRoots(deepArgs('dp2'), { prompt: 'zebra crossing procedure' });
+  assert.equal(deepNearMiss.near_miss_mandatory.length, 18);
+  assert.equal(deepNearMiss.deactivated_skills.length, 18);
+  assertBounded('18 near misses and 18 deactivations', deepNearMiss);
+  orMode = '503';
+  const deepDegraded = await runWithRoots(deepArgs('dp3'), { prompt: 'zebra crossing procedure' });
+  orMode = 'ok';
+  scoreOverride = { 'project-management': 0.91 };
+  assert.equal(deepDegraded.status, 'degraded_outage');
+  assert.match(deepDegraded.rendered_context, /were not loaded/);
+  assertBounded('a degraded turn with 60 mandatory skills', deepDegraded);
+
+  // 28. --force-privacy-degraded is local only: no provider request, and the degraded notice
+  //     with the mandatory skills still comes back
+  hitOrder = [];
+  const forced = await runTurn([...sel('s-forced', 'fp1'), '--force-privacy-degraded', 'brief_extract_failed'], { prompt: '' });
+  assert.deepEqual(hitOrder, [], 'a forced local turn reached a provider');
+  assert.equal(forced.json.status, 'degraded_privacy');
+  assert.equal(forced.json.provider, 'local_degraded');
+  assert.match(forced.json.rendered_context, /degraded_privacy: brief_extract_failed/);
+  for (const nm of ['project-management', 'secondmate-provisioning', 'stuck-crewmate-recovery']) {
+    assert.ok(forced.json.rendered_context.includes(nm), `the forced local notice omits ${nm}`);
+  }
 
   assert.deepEqual(scanLeftovers(), []);
   console.log('RESILIENCE_V4_ALL_OK');
@@ -1322,18 +1381,46 @@ else
   fail "hook selected on the retired scout spec: $promoted_out"
 fi
 
-# A launch brief that cannot be reduced to its task sections is not sent or selected on at all.
+# A launch brief that cannot be reduced to its task sections is never sent: the picker makes no
+# provider request and still gives its local degraded notice with the mandatory skills.
 FAILCLOSED_CONFIG="$TMP_ROOT/failclosed-config"
+PROVIDER_HITS="$TMP_ROOT/provider-hits.log"
 mkdir -p "$FAILCLOSED_CONFIG"
 printf '%s\n' '# dispatch-never-send marked-sections' >"$FAILCLOSED_CONFIG/dispatch-never-send"
+: >"$PROVIDER_HITS"
+PROVIDER_PORT_FILE="$TMP_ROOT/provider-port" PROVIDER_HITS="$PROVIDER_HITS" node -e '
+const fs = require("node:fs");
+const server = require("node:http").createServer((req, res) => {
+  fs.appendFileSync(process.env.PROVIDER_HITS, req.url + "\n");
+  res.writeHead(503, { "Content-Type": "application/json" });
+  res.end("{}");
+});
+server.listen(0, "127.0.0.1", () => fs.writeFileSync(process.env.PROVIDER_PORT_FILE, String(server.address().port)));
+' &
+provider_pid=$!
+for _ in $(seq 1 50); do [ -s "$TMP_ROOT/provider-port" ] && break; sleep 0.1; done
+provider_url="http://127.0.0.1:$(cat "$TMP_ROOT/provider-port")"
 broken_doorbell=$(printf '%s\n' '# Task' '' '## Firstmate spec' 'Create, seed, recover, or retire a persistent secondmate home.' \
   '<!-- dispatch-never-send:start -->' 'UNCLOSED_PRIVATE_REGION' |
   FM_STATE_OVERRIDE="$ADAPT_STATE" bash "$ROOT/bin/fm-operational-input.sh" record launch-brief)
-broken_out=$(conv_event conv-broken "$broken_doorbell" | run_adapt_hook FM_CONFIG_OVERRIDE="$FAILCLOSED_CONFIG")
-if [ "$broken_out" = '{}' ] && [ ! -e "$(session_file "$ADAPT_PICKER" conv-broken)" ]; then
-  pass "bin/fm-claude-skill-hook.sh returns no context when the launch brief task text cannot be extracted"
+broken_out=$(conv_event conv-broken "$broken_doorbell" | run_adapt_hook FM_CONFIG_OVERRIDE="$FAILCLOSED_CONFIG" \
+  FM_TYPESAFE_TEST_ENDPOINT="$provider_url/ts" FM_OPENROUTER_TEST_ENDPOINT="$provider_url/or")
+broken_hits=$(wc -l <"$PROVIDER_HITS" | tr -d ' ')
+# The same server does count a turn that is allowed to ask
+conv_event conv-counted "Create and initialize a new Firstmate project" | run_adapt_hook \
+  FM_TYPESAFE_TEST_ENDPOINT="$provider_url/ts" FM_OPENROUTER_TEST_ENDPOINT="$provider_url/or" >/dev/null
+counted_hits=$(wc -l <"$PROVIDER_HITS" | tr -d ' ')
+kill "$provider_pid" 2>/dev/null || true
+if [ "$broken_hits" -eq 0 ] && [ "$counted_hits" -gt 0 ] &&
+  jq -e '.hookSpecificOutput.additionalContext
+    | startswith("<skill-picker-notice status=\"degraded\">")
+    and contains("degraded_privacy: brief_extract_failed")
+    and contains("project-management") and contains("secondmate-provisioning") and contains("stuck-crewmate-recovery")
+    and (contains("UNCLOSED_PRIVATE_REGION") | not)' <<<"$broken_out" >/dev/null &&
+  ! grep -q 'UNCLOSED_PRIVATE_REGION\|persistent secondmate home' "$(session_file "$ADAPT_PICKER" conv-broken)"; then
+  pass "bin/fm-claude-skill-hook.sh sends nothing for a launch brief it cannot extract and still gives the local degraded notice"
 else
-  fail "hook selected on a launch brief it could not extract: $broken_out"
+  fail "hook mishandled a launch brief it could not extract: hits=$broken_hits counted=$counted_hits out=$broken_out"
 fi
 
 # A prompt larger than one process argument passes through whole, and a skill body over Claude's

@@ -213,7 +213,8 @@ if [ -z "$turn_id" ]; then
 fi
 
 # The brief's own task sections, as the launch-time picker sends them. When they cannot be
-# extracted, the hook returns no context: the whole launch record is never passed on.
+# extracted, the launch record is not passed on: the picker gets an empty prompt and
+# --force-privacy-degraded, so it sends nothing and gives its local degraded notice.
 # Call it only in a command substitution: it sources the TypeSafe library, which clears
 # provider key variables in the shell that sources it.
 brief_task_text() {  # <brief-body>
@@ -236,11 +237,15 @@ brief_task_text() {  # <brief-body>
 
 record_path=''
 steered=''
+force_degraded=''
 inbox_doorbell="^: Firstmate instruction waiting: '[^']*/([0-9A-Za-z._-]+\\.msg)' in \"\\\$FM_TASK_INBOX\""
 while IFS= read -r prompt_line; do
   if fm_operational_doorbell_path "$prompt_line" record_path &&
     record_body=$(fm_operational_main open "$record_path" && printf x); then
-    prompt=$(brief_task_text "${record_body%x}") || { printf '{}\n'; exit 0; }
+    prompt=$(brief_task_text "${record_body%x}") || {
+      prompt=''
+      force_degraded=brief_extract_failed
+    }
     steered=''
     break
   fi
@@ -265,6 +270,9 @@ turn_args=(
   --state-dir "$state_dir"
 )
 
+if [ -n "$force_degraded" ]; then
+  turn_args+=(--force-privacy-degraded "$force_degraded")
+fi
 if [ -n "${FM_SKILL_CACHE_PATH:-}" ]; then
   turn_args+=(--cache "$FM_SKILL_CACHE_PATH")
 fi
