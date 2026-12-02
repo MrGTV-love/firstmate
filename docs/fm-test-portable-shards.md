@@ -1,7 +1,7 @@
 # Firstmate portable test shards
 
 `tests/manifest.json` declares test family membership, lane budgets, execution and lint weight hints, proven-isolated status, and non-code path rules.
-`bin/fm_test_scheduler.py` owns dynamic reverse-dependency scanning, longest-processing-time shard packing, coverage validation, and report formatting, while `bin/fm-test-run.sh` owns bounded script execution and `bin/fm-test-isolation-proof.sh` queries the manifest's proven-isolated set through `bin/fm-test-run.sh --list-proven-isolated`.
+`bin/fm_test_scheduler.py` owns dynamic reverse-dependency scanning, longest-processing-time shard packing, coverage validation, and the `--aggregate-json` merge, while `bin/fm-test-run.sh` owns bounded script execution and each run's `--json` and `--junit-xml` reports, and `bin/fm-test-isolation-proof.sh` queries the manifest's proven-isolated set through `bin/fm-test-run.sh --list-proven-isolated`.
 Each test entry has one `weight_ms`, used by whichever lane holds the script; dated entries below that distinguish serial, parallel, family-parallel, and Herdr hints describe the separate per-lane tables the manifest replaced.
 
 ## Verification inputs
@@ -140,6 +140,7 @@ The largest individual hint sets a lower bound on the estimated duration of any 
 The CI cap follows the three-tier timeout policy in [Timeouts](#timeouts) below.
 
 [`tests/test_fm_test_scheduler.py`](../tests/test_fm_test_scheduler.py), in `test_live_validate_coverage_passes`, requires every parallel member to have a hint and the modeled makespan to fit within the configured parallel budget, which `bin/fm-test-run.sh --check-coverage` also refuses to exceed.
+`--check-coverage` likewise refuses a parallel member with no `weight_ms` hint, and two parallel lanes whose hint sums differ by more than 5 percent of the larger sum.
 These checks do not detect a script outgrowing an existing hint or establish measured job headroom.
 Refresh the parallel members' `weight_ms` in `tests/manifest.json` with the slowest completed `duration_ms` per script from several green CI runs' `fm-test-timing-portable-parallel-*` artifacts whenever the parallel set gains scripts or a member grows materially.
 These lanes run three abreast, so a concurrent artifact records each script's wall time under contention rather than its own cost.
