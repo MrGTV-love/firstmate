@@ -62,7 +62,9 @@ For a Firstmate-managed task, include an explicit status instruction:
 ```text
 Append supervisor-visible status lines to <absolute-firstmate-home>/state/<task-id>.status.
 Use only these prefixes for status changes: working:, needs-decision:, blocked:, paused:, done:, failed:.
-Follow the task brief's status-reporting rule for declaring and resolving waits; bin/fm-brief-contract-lib.sh owns that rule for ship and scout workers.
+Follow the status-reporting rule in the rendered launch contract for declaring and resolving waits.
+Read that contract from <absolute-firstmate-home>/data/<task-id>/launch-brief.md, or run <absolute-firstmate-home>/bin/fm-brief.sh --render-launch <absolute-firstmate-home>/data/<task-id>/brief.md.
+The compact data/<task-id>/brief.md does not carry that rule; bin/fm-brief-contract-lib.sh owns it for ship and scout workers.
 Before doing substantive work, append "working: Codex Desktop thread started".
 ```
 
