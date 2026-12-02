@@ -621,6 +621,12 @@ db.execute("INSERT INTO step_results VALUES (?, ?, ?, ?)",
   record_review "$case_dir" "$mixed_head" PASS claude-opus-4-6 '{"no-mistakes:openai":["gpt-5.4"]}' --widens-guard yes >/dev/null \
     || fail "C9 mixed external PASS record failed"
   rc=0
+  out=$(NM_HOME="$nm" FM_HOME="$case_dir/home" "$RECORD" verify --pr "$URL" --head "$mixed_head" --task task-x1 --base "$BASE" --json) || rc=$?
+  expect_code 1 "$rc" "C9 ordinary merge verify must refuse widens_guard=yes on contributing external PASS"
+  expect_not_qualified "$out" "widens_guard is yes" "C9 mixed ordinary verify widening refusal"
+  "$JQ_BIN" -e '.ok == false and .error.code == "guard_widening"' <<<"$out" >/dev/null \
+    || fail "C9 mixed ordinary verify must emit code=guard_widening: $out"
+  rc=0
   out=$(NM_HOME="$nm" FM_HOME="$case_dir/home" "$RECORD" verify --pr "$URL" --head "$mixed_head" --task task-x1 --base "$BASE" --review-only --json) || rc=$?
   expect_code 1 "$rc" "C9 --review-only must refuse widens_guard=yes on contributing external PASS"
   expect_not_qualified "$out" "widens_guard is yes" "C9 mixed --review-only trigger"
@@ -630,6 +636,20 @@ db.execute("INSERT INTO step_results VALUES (?, ?, ?, ?)",
   out=$(NM_HOME="$nm" FM_HOME="$case_dir/home" "$RECORD" verify --pr "$URL" --head "$mixed_head" --task task-x1 --base "$BASE" --json) || rc=$?
   expect_code 1 "$rc" "C9 mixed coverage must refuse unknown newest external reader when nm_pass alone does not cover all groups"
   expect_not_qualified "$out" "model family unknown" "C9 mixed unknown reader"
+  # A later clean external PASS recovers the head from an earlier widening external PASS,
+  # while a still-newer widening external PASS blocks crediting nm_pass again.
+  record_review "$case_dir" "$mixed_head" PASS claude-opus-4-6 '{"no-mistakes:openai":["gpt-5.4"]}' >/dev/null \
+    || fail "C9 mixed clean recovery external PASS record failed"
+  out=$(NM_HOME="$nm" FM_HOME="$case_dir/home" "$RECORD" verify --pr "$URL" --head "$mixed_head" --task task-x1 --base "$BASE" --json) \
+    || fail "C9 mixed later clean external PASS must recover verification: $out"
+  "$JQ_BIN" -e '.ok == true and .source == "no-mistakes"' <<<"$out" >/dev/null \
+    || fail "C9 mixed clean recovery must verify with source=no-mistakes: $out"
+  record_review "$case_dir" "$mixed_head" PASS claude-opus-4-6 '{"no-mistakes:openai":["gpt-5.4"]}' --widens-guard yes >/dev/null \
+    || fail "C9 mixed newer widening external PASS record failed"
+  rc=0
+  out=$(NM_HOME="$nm" FM_HOME="$case_dir/home" "$RECORD" verify --pr "$URL" --head "$mixed_head" --task task-x1 --base "$BASE" --json) || rc=$?
+  expect_code 1 "$rc" "C9 mixed newer widening external PASS must refuse even after an earlier clean PASS"
+  expect_not_qualified "$out" "widens_guard is yes" "C9 mixed newer widening external PASS"
 
   # A same-family certification at R does not stop an external PASS at R from carrying across a clean base merge.
   case_dir=$(make_carry_case c9-carry-same-family)

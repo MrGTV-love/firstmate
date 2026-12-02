@@ -357,9 +357,69 @@ SH
   pass "per-script timeout terminates hung scripts with 124 and no-Python --jobs 1 explicit fallback works"
 }
 
+test_single_scheduler_startup_and_shard_validation() {
+  local tmp repo pybin real_py out rc count json_out junit_out
+  tmp=$(fm_test_tmproot fm-test-run-single-start)
+  repo="$tmp/repo"
+  make_exec_fixture "$repo"
+
+  # Reject --shard when combined with modes other than --lane.
+  rc=0
+  out=$(cd "$repo" && bin/fm-test-run.sh --all --shard 1/2 --list 2>&1) || rc=$?
+  [ "$rc" -eq 2 ] || fail "--all --shard 1/2 expected exit 2, got $rc: $out"
+  assert_contains "$out" "--shard requires --lane" "--all --shard must explain refusal"
+
+  # Verify a lane run with --json and --junit-xml starts fm_test_scheduler.py at most once.
+  pybin="$tmp/count-py"
+  mkdir -p "$pybin"
+  real_py=$(command -v python3)
+  cat >"$pybin/python3" <<SH
+#!/usr/bin/env bash
+for arg in "\$@"; do
+  case "\$arg" in
+    *fm_test_scheduler.py)
+      printf '%s\n' "\$*" >>"$tmp/scheduler-calls.log"
+      break
+      ;;
+  esac
+done
+exec "$real_py" "\$@"
+SH
+  chmod +x "$pybin/python3"
+  # Also verify JSON and JUnit XML escaping of special characters in gate-skip messages.
+  cat >"$repo/tests/fm-iso-a.test.sh" <<'SH'
+#!/usr/bin/env bash
+printf 'skip: needs <a & "b"> '\''c'\'' \001\033[31m\010\177caf\303\251\n'
+exit 0
+SH
+  chmod +x "$repo/tests/fm-iso-a.test.sh"
+  json_out="$tmp/timing.json"
+  junit_out="$tmp/results.xml"
+  out=$(cd "$repo" && PATH="$pybin:$PATH" FM_CPU_PASS_HELD=0 \
+    bin/fm-test-run.sh --lane portable-parallel-1 --json "$json_out" --junit-xml "$junit_out" 2>&1) \
+    || fail "single-startup lane run with --json and --junit-xml failed: $out"
+  count=$(wc -l <"$tmp/scheduler-calls.log" | tr -d ' ')
+  assert_equals "1" "$count" "standard --lane run with --json and --junit-xml must invoke fm_test_scheduler.py at most once"
+  "$real_py" - "$json_out" "$junit_out" <<'PY' || fail "emitted JSON/JUnit artifacts invalid"
+import json, sys, xml.etree.ElementTree as ET
+doc = json.load(open(sys.argv[1], encoding="utf-8"))
+assert doc["summary"]["total"] == 1 and doc["summary"]["failed"] == 0 and doc["summary"]["skipped_gate"] == 1, doc
+assert len(doc["scripts"]) == 1 and doc["scripts"][0]["path"] == "tests/fm-iso-a.test.sh", doc
+want_reason = """needs <a & "b"> 'c' [31m\x7fcaf\u00e9"""
+assert doc["scripts"][0]["gate_skip_reason"] == want_reason, doc["scripts"][0]
+tree = ET.parse(sys.argv[2])
+root = tree.getroot()
+assert root.attrib["tests"] == "1" and root.attrib["failures"] == "0" and root.attrib["skipped"] == "1"
+skip_el = root.find("./testcase/skipped")
+assert skip_el is not None and skip_el.attrib["message"] == want_reason, ET.tostring(root, encoding="unicode")
+PY
+  pass "fm-test-run.sh rejects --shard without --lane and starts fm_test_scheduler.py once with --json and --junit-xml"
+}
+
 test_python_scheduler_unit_suite
 test_primary_checkout_guard_refuses_task_and_allows_linked_worktree
 test_unproven_concurrency_guard_refusals
 test_markers_keep_going_gate_skip_and_reports
 test_concurrent_worker_tmpdir_isolation_and_cpu_pass_clamping
 test_per_script_timeout_and_no_python_fallback
+test_single_scheduler_startup_and_shard_validation

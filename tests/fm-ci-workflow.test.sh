@@ -529,12 +529,22 @@ base = git.call("rev-parse", "HEAD")
   ["full-ci label", "README.md", ["full-ci"], {"run_full" => "true", "run_herdr" => "false", "run_macos" => "false"}, "label:full-ci"],
   ["unrelated label", "README.md", ["docs"], {"run_full" => "false", "run_herdr" => "false", "run_macos" => "false"}, "changed-gate"],
   ["core infra", ".github/workflows/ci.yml", [], {"run_full" => "true", "run_herdr" => "false", "run_macos" => "false"}, "core-infra:.github/workflows/ci.yml"],
+  ["core runner engine", "bin/fm-test-run.sh", [], {"run_full" => "true", "run_herdr" => "false", "run_macos" => "true"}, "core-infra:bin/fm-test-run.sh"],
+  ["manifest weight hint", :manifest_weight, [], {"run_full" => "false", "run_herdr" => "false", "run_macos" => "false"}, "changed-gate"],
   ["long serial tail", ["bin/backends/tmux.sh"], [], {"run_full" => "true", "run_herdr" => "false", "run_macos" => "true"}, "modeled-lane-ms:"],
   ["heavy concurrent phases", ["bin/fm-pr-merge.sh"], [], {"run_full" => "true", "run_herdr" => "false", "run_macos" => "true"}, "modeled-lane-ms:"],
   ["Herdr suite", "tests/fm-backend-herdr-smoke.test.sh", [], {"run_full" => "false", "run_herdr" => "true", "run_macos" => "true"}, "changed-gate"],
 ].each do |label, paths, labels, want, reason|
   git.call("checkout", "-q", "--detach", base)
-  Array(paths).each { |path| File.open(File.join(dir, path), "a") { |f| f.write("\n# pr-plan fixture change\n") } }
+  if paths == :manifest_weight
+    require "json"
+    mf_path = File.join(dir, "tests/manifest.json")
+    mf = JSON.parse(File.read(mf_path))
+    mf.fetch("tests").fetch("tests/fm-brief.test.sh")["weight_ms"] = 12345
+    File.write(mf_path, JSON.pretty_generate(mf) + "\n")
+  else
+    Array(paths).each { |path| File.open(File.join(dir, path), "a") { |f| f.write("\n# pr-plan fixture change\n") } }
+  end
   git.call("commit", "-qam", "change #{label}")
   head = git.call("rev-parse", "HEAD")
   git.call("checkout", "-q", "--detach", base)

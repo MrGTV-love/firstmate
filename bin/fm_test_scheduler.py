@@ -16,7 +16,6 @@ from pathlib import Path, PurePosixPath
 import re
 import subprocess
 from typing import Literal, Sequence
-import xml.etree.ElementTree as ET
 
 QueryMode = Literal[
     "execute",
@@ -242,6 +241,19 @@ def _default_manifest() -> dict[str, object]:
     }
 
 
+def _strict_no_duplicate_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    out: dict[str, object] = {}
+    for key, val in pairs:
+        if key in out:
+            raise SchedulerError(f"duplicate JSON key {key!r} in manifest")
+        out[key] = val
+    return out
+
+
+def _is_strict_int(val: object) -> bool:
+    return type(val) is int
+
+
 def _normalize_manifest_tests(raw_tests: object, source: Path) -> dict[str, object]:
     if raw_tests is None:
         return {}
@@ -252,12 +264,123 @@ def _normalize_manifest_tests(raw_tests: object, source: Path) -> dict[str, obje
         if not isinstance(raw_key, str) or not raw_key:
             raise SchedulerError(f"invalid empty test key in {source}")
         base = raw_key[len("tests/") :] if raw_key.startswith("tests/") else raw_key
-        if "/" in base or not base.endswith(".test.sh"):
+        if "/" in base or not re.fullmatch(r"[A-Za-z0-9._-]+\.test\.sh", base):
             raise SchedulerError(f"invalid manifest test key {raw_key!r} in {source}")
         if base in normalized:
             raise SchedulerError(f"duplicate manifest test key for {base} in {source}")
         normalized[base] = val
     return normalized
+
+
+def _validate_manifest_schema(data: dict[str, object], source: Path) -> None:
+    families = data.get("families")
+    if families is not None:
+        if not isinstance(families, dict):
+            raise SchedulerError(f"manifest families must be a JSON object in {source}")
+        for fam_name, spec in families.items():
+            if not isinstance(fam_name, str) or not fam_name.strip():
+                raise SchedulerError(f"invalid empty family key in {source}")
+            if not isinstance(spec, dict):
+                raise SchedulerError(f"manifest family {fam_name!r} must be a JSON object in {source}")
+            if "concurrent_safe" in spec and not isinstance(spec["concurrent_safe"], bool):
+                raise SchedulerError(
+                    f"manifest family {fam_name!r} concurrent_safe must be a boolean, "
+                    f"got {type(spec['concurrent_safe']).__name__} ({spec['concurrent_safe']!r}) in {source}"
+                )
+            if "jobs_max" in spec:
+                if not _is_strict_int(spec["jobs_max"]) or int(spec["jobs_max"]) < 1:  # type: ignore[arg-type]
+                    raise SchedulerError(
+                        f"manifest family {fam_name!r} jobs_max must be a positive integer in {source}"
+                    )
+            if "phase" in spec and not _is_strict_int(spec["phase"]):
+                raise SchedulerError(f"manifest family {fam_name!r} phase must be an integer in {source}")
+            if "expected_gate_skip" in spec and spec["expected_gate_skip"] is not None:
+                if not isinstance(spec["expected_gate_skip"], str):
+                    raise SchedulerError(
+                        f"manifest family {fam_name!r} expected_gate_skip must be a string in {source}"
+                    )
+
+    tests_map = data.get("tests")
+    if isinstance(tests_map, dict):
+        for base, entry in tests_map.items():
+            if not isinstance(entry, dict):
+                raise SchedulerError(f"manifest test entry {base!r} must be a JSON object in {source}")
+            if "proven_isolated" in entry and not isinstance(entry["proven_isolated"], bool):
+                raise SchedulerError(
+                    f"manifest entry {base} proven_isolated must be a boolean, "
+                    f"got {type(entry['proven_isolated']).__name__} ({entry['proven_isolated']!r}) in {source}"
+                )
+            sub = entry.get("portable_parallel_sublane")
+            if sub is not None and (not _is_strict_int(sub) or sub not in (1, 2)):
+                raise SchedulerError(
+                    f"manifest entry {base} portable_parallel_sublane must be 1, 2, or null in {source}"
+                )
+            for wt_key in ("weight_ms", "lint_weight_ms"):
+                wt_val = entry.get(wt_key)
+                if wt_val is not None and (not _is_strict_int(wt_val) or int(wt_val) < 0):  # type: ignore[arg-type]
+                    raise SchedulerError(
+                        f"manifest entry {base} {wt_key} must be a nonnegative integer or null in {source}"
+                    )
+            fam = entry.get("family")
+            if fam is not None and (not isinstance(fam, str) or not fam.strip()):
+                raise SchedulerError(f"manifest entry {base} family must be a non-empty string in {source}")
+            triggers = entry.get("extra_triggers")
+            if triggers is not None and (
+                not isinstance(triggers, list) or not all(isinstance(t, str) for t in triggers)
+            ):
+                raise SchedulerError(f"manifest entry {base} extra_triggers must be a list of strings in {source}")
+
+    lanes = data.get("lanes")
+    if lanes is not None:
+        if not isinstance(lanes, dict):
+            raise SchedulerError(f"manifest lanes must be a JSON object in {source}")
+        for lane_name, cfg in lanes.items():
+            if not isinstance(cfg, dict):
+                raise SchedulerError(f"manifest lane {lane_name!r} must be a JSON object in {source}")
+            for k, v in cfg.items():
+                min_val = 1 if k in ("shards", "jobs", "effective_jobs") else 0
+                if not _is_strict_int(v) or int(v) < min_val:  # type: ignore[arg-type]
+                    bound = "positive" if min_val == 1 else "nonnegative"
+                    raise SchedulerError(f"manifest lane {lane_name!r}.{k} must be a {bound} integer in {source}")
+
+    lint_weights = data.get("lint_weights")
+    if lint_weights is not None:
+        if not isinstance(lint_weights, dict):
+            raise SchedulerError(f"manifest lint_weights must be a JSON object in {source}")
+        for lk, lv in lint_weights.items():
+            if not isinstance(lk, str) or not lk.strip() or not _is_strict_int(lv) or int(lv) < 0:  # type: ignore[arg-type]
+                raise SchedulerError(f"manifest lint_weights[{lk!r}] must be a nonnegative integer in {source}")
+
+    path_rules = data.get("path_rules")
+    if path_rules is not None:
+        if not isinstance(path_rules, list):
+            raise SchedulerError(f"manifest path_rules must be a JSON array in {source}")
+        fam_keys = set(families.keys()) if isinstance(families, dict) else set()
+        for idx, rule in enumerate(path_rules):
+            if not isinstance(rule, dict):
+                raise SchedulerError(f"invalid path rule #{idx} in {source}: expected object")
+            glob_pat = rule.get("glob")
+            action = rule.get("action")
+            targets = rule.get("targets", [])
+            if not isinstance(glob_pat, str) or not glob_pat.strip():
+                raise SchedulerError(f"invalid path rule #{idx} in {source}: missing glob")
+            if action not in ("ignore", "families", "tests", "escalate_portable"):
+                raise SchedulerError(f"invalid path rule #{idx} in {source}: unknown action {action!r}")
+            if not isinstance(targets, list) or not all(isinstance(t, str) and t.strip() for t in targets):
+                raise SchedulerError(f"invalid path rule #{idx} in {source}: targets must be non-empty strings")
+            if action == "families" and fam_keys:
+                for tgt in targets:
+                    if tgt not in fam_keys:
+                        raise SchedulerError(
+                            f"invalid path rule #{idx} in {source}: unknown family target {tgt!r}"
+                        )
+            elif action == "tests":
+                for tgt in targets:
+                    base = tgt[len("tests/") :] if tgt.startswith("tests/") else tgt
+                    if "/" in base or not re.fullmatch(r"[A-Za-z0-9._-]+\.test\.sh", base):
+                        raise SchedulerError(
+                            f"invalid path rule #{idx} in {source}: invalid test target {tgt!r}"
+                        )
 
 
 def _load_manifest(
@@ -276,12 +399,13 @@ def _load_manifest(
         else:
             return _default_manifest()
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_strict_no_duplicate_keys)
     except (OSError, json.JSONDecodeError) as exc:
         raise SchedulerError(f"invalid manifest {path}: {exc}") from exc
-    if not isinstance(data, dict) or data.get("schema_version") != 1:
+    if not isinstance(data, dict) or data.get("schema_version") != 1 or isinstance(data.get("schema_version"), bool):
         raise SchedulerError(f"unsupported manifest schema_version in {path}")
     data["tests"] = _normalize_manifest_tests(data.get("tests"), path)
+    _validate_manifest_schema(data, path)
     return data
 
 
@@ -412,7 +536,7 @@ class _RepoDependencyScanner:
     _SHELLCHECK_SOURCE_RE = re.compile(r"^[ \t]*#[ \t]*shellcheck[ \t]+source=([^\s#]+)", re.M)
     _SH_TOKEN_RE = re.compile(r"[A-Za-z0-9._-]+\.sh")
     _JS_IMPORT_RE = re.compile(
-        r"""(?:import\s+(?:[^'"]*?\s+from\s+)?|require\s*\(\s*|import\s*\(\s*)['"]([^'"]+)['"]"""
+        r"""(?:(?:import|export)\s+(?:[^'"]*?\s+from\s+)?|require\s*\(\s*|import\s*\(\s*)['"]([^'"]+)['"]"""
     )
     _REPO_PATH_RE = re.compile(
         r"""(?<![A-Za-z0-9_./-])((?:bin|tests|\.agents/skills|skills|docs|\.pi|\.omp|\.claude|\.dsh)/[A-Za-z0-9_./-]+)"""
@@ -465,7 +589,7 @@ class _RepoDependencyScanner:
                     if target.startswith("tests/") and target.endswith(".sh"):
                         self.test_source_edges.append((rel, target))
 
-            for ext in ("*.py", "*.mjs", "*.ts", "*.js"):
+            for ext in ("*.py", "*.mjs", "*.ts", "*.tsx", "*.mts", "*.cts", "*.js", "*.cjs"):
                 for p in sorted(tests_dir.glob(ext)):
                     if not p.is_file():
                         continue
@@ -497,7 +621,7 @@ class _RepoDependencyScanner:
                         self.bin_texts[rel] = txt
                         if p.suffix == ".py":
                             self.py_imports_by_file[rel] = self._extract_py_deps(rel, txt)
-                        elif p.suffix in (".mjs", ".ts", ".js"):
+                        elif p.suffix in (".mjs", ".ts", ".tsx", ".mts", ".cts", ".js", ".cjs"):
                             self.js_imports_by_file[rel] = self._extract_js_deps(rel, txt)
             backends_dir = bin_dir / "backends"
             if backends_dir.is_dir():
@@ -512,7 +636,7 @@ class _RepoDependencyScanner:
             d = self.repo_root / sub
             if d.is_dir():
                 for p in sorted(d.rglob("*")):
-                    if p.is_file() and p.suffix in (".ts", ".mjs", ".js", ".py"):
+                    if p.is_file() and p.suffix in (".ts", ".tsx", ".mts", ".cts", ".mjs", ".js", ".cjs", ".py"):
                         rel = p.relative_to(self.repo_root).as_posix()
                         txt = self._read_text(p)
                         if txt is not None:
@@ -588,39 +712,76 @@ class _RepoDependencyScanner:
             spec = match.group(1)
             if spec.startswith("."):
                 resolved = os.path.normpath((parent / spec).as_posix())
-                for suffix in ("", ".ts", ".mjs", ".js"):
-                    cand = resolved + suffix
-                    if (self.repo_root / cand).is_file():
-                        deps.add(cand)
+                base_stems = [resolved]
+                for js_ext in (".js", ".mjs", ".cjs", ".jsx"):
+                    if resolved.endswith(js_ext):
+                        base_stems.append(resolved[: -len(js_ext)])
+                        break
+                for stem in base_stems:
+                    for suffix in (
+                        "",
+                        ".ts",
+                        ".tsx",
+                        ".mts",
+                        ".cts",
+                        ".mjs",
+                        ".js",
+                        ".cjs",
+                        "/index.ts",
+                        "/index.tsx",
+                        "/index.mts",
+                        "/index.mjs",
+                        "/index.js",
+                    ):
+                        cand = stem + suffix
+                        if (self.repo_root / cand).is_file():
+                            deps.add(cand)
             else:
                 for m in self._REPO_PATH_RE.finditer(spec):
                     cand = m.group(1)
                     if (self.repo_root / cand).exists():
                         deps.add(cand)
-        for m in self._REPO_PATH_RE.finditer(txt):
-            cand = m.group(1)
-            if (self.repo_root / cand).exists():
-                deps.add(cand)
         return deps
+
+    def reverse_module_importers(self, rel_paths: Sequence[str]) -> list[str]:
+        """Return every scanned JS/TS/Python file that directly or transitively imports any path in rel_paths."""
+        seed = [p for p in rel_paths if p]
+        if not seed:
+            return []
+        reached: set[str] = set(seed)
+        importers: list[str] = []
+        importers_seen: set[str] = set()
+        all_graphs = (self.py_imports_by_file, self.js_imports_by_file)
+        grown = True
+        while grown:
+            grown = False
+            for graph in all_graphs:
+                for importer, deps in graph.items():
+                    if importer in importers_seen:
+                        continue
+                    if any(
+                        n == d or (importer.startswith("tests/") and Path(d).name == n)
+                        for n in reached
+                        for d in deps
+                    ):
+                        importers_seen.add(importer)
+                        importers.append(importer)
+                        reached.add(importer)
+                        if importer.startswith("tests/"):
+                            reached.add(Path(importer).name)
+                        grown = True
+        return sorted(importers)
 
     def tests_naming(self, needles: Sequence[str]) -> list[str]:
         active = [n for n in needles if n]
         if not active:
             return []
 
-        for py_rel, py_deps in self.py_imports_by_file.items():
-            if py_rel.startswith("tests/") and any(
-                n == d or Path(d).name == n for n in active for d in py_deps
-            ):
-                bname = Path(py_rel).name
-                if bname not in active:
-                    active.append(bname)
-
-        for js_rel, js_deps in self.js_imports_by_file.items():
-            if js_rel.startswith("tests/") and any(
-                n == d or Path(d).name == n for n in active for d in js_deps
-            ):
-                bname = Path(js_rel).name
+        for importer in self.reverse_module_importers(active):
+            if importer not in active:
+                active.append(importer)
+            if importer.startswith("tests/"):
+                bname = Path(importer).name
                 if bname not in active:
                     active.append(bname)
 
@@ -713,6 +874,9 @@ def _test_entry(manifest: dict[str, object], basename: str) -> dict[str, object]
     if isinstance(tests_map, dict):
         entry = tests_map.get(basename)
         if isinstance(entry, dict):
+            iso = entry.get("proven_isolated")
+            if iso is not None and not isinstance(iso, bool):
+                raise SchedulerError(f"manifest entry {basename} proven_isolated must be a boolean, got {type(iso).__name__} ({iso!r})")
             return entry
     return {
         "family": "unclassified",
@@ -730,8 +894,8 @@ def _lane_default_weight(manifest: dict[str, object], lane_key: str, fallback: i
         cfg = lanes.get(lane_key)
         if isinstance(cfg, dict):
             val = cfg.get("default_weight_ms")
-            if isinstance(val, int) and val >= 0:
-                return val
+            if _is_strict_int(val) and int(val) >= 0:  # type: ignore[arg-type]
+                return int(val)  # type: ignore[arg-type]
     return fallback
 
 
@@ -744,8 +908,8 @@ def _weight_for_script(
     base = Path(rel_path).name
     entry = _test_entry(manifest, base)
     w = entry.get("weight_ms")
-    if isinstance(w, int) and w >= 0:
-        return w
+    if _is_strict_int(w) and int(w) >= 0:  # type: ignore[arg-type]
+        return int(w)  # type: ignore[arg-type]
     if lane_context and lane_context.startswith("portable-family-parallel"):
         return _lane_default_weight(manifest, "portable_family_parallel", DEFAULT_FP_WEIGHT)
     if lane_context and lane_context.startswith("real-herdr"):
@@ -771,11 +935,17 @@ def _concurrent_safe_families(manifest: dict[str, object]) -> list[str]:
     families = manifest.get("families")
     if not isinstance(families, dict):
         return []
-    safe = [
-        (int(spec.get("phase", 99)), name)
-        for name, spec in families.items()
-        if isinstance(spec, dict) and bool(spec.get("concurrent_safe"))
-    ]
+    safe: list[tuple[int, str]] = []
+    for name, spec in families.items():
+        if not isinstance(spec, dict):
+            continue
+        cs = spec.get("concurrent_safe")
+        if cs is not None and not isinstance(cs, bool):
+            raise SchedulerError(
+                f"manifest family {name!r} concurrent_safe must be a boolean, got {type(cs).__name__} ({cs!r})"
+            )
+        if cs is True:
+            safe.append((int(spec.get("phase", 99)), name))
     safe.sort(key=lambda pair: (pair[0], pair[1]))
     return [name for _, name in safe]
 
@@ -836,6 +1006,8 @@ def _resolve_lane_selection(
     if norm in ("portable-parallel-1", "portable-parallel-2") or (
         norm == "portable-parallel" and parsed_shard is not None
     ):
+        if parsed_shard is not None and norm != "portable-parallel":
+            raise SchedulerError(f"--shard cannot be combined with already-sharded lane '{lane}'")
         if parsed_shard is not None and norm == "portable-parallel":
             sub = validate_tuple_shard(parsed_shard, pp_shards)
         else:
@@ -843,7 +1015,7 @@ def _resolve_lane_selection(
         candidates = [
             p
             for p in disk
-            if bool(_test_entry(manifest, Path(p).name).get("proven_isolated"))
+            if _test_entry(manifest, Path(p).name).get("proven_isolated") is True
             and _test_entry(manifest, Path(p).name).get("portable_parallel_sublane") == sub
         ]
         candidates.sort(
@@ -854,12 +1026,14 @@ def _resolve_lane_selection(
         return candidates, f"portable-parallel-{sub}"
 
     if norm == "portable-family-parallel" or norm.startswith("portable-family-parallel-"):
+        if parsed_shard is not None and norm != "portable-family-parallel":
+            raise SchedulerError(f"--shard cannot be combined with already-sharded lane '{lane}'")
         fp_items: list[tuple[str, int, str]] = []
         fp_plain: list[str] = []
         for p in disk:
             entry = _test_entry(manifest, Path(p).name)
             fam = str(entry.get("family") or "unclassified")
-            if fam == "real-herdr-gated" or bool(entry.get("proven_isolated")) or fam not in safe_set:
+            if fam == "real-herdr-gated" or entry.get("proven_isolated") is True or fam not in safe_set:
                 continue
             fp_plain.append(p)
             fp_items.append((fam, _weight_for_script(manifest, p, lane_context="portable-family-parallel"), p))
@@ -879,12 +1053,14 @@ def _resolve_lane_selection(
         return chosen, f"portable-family-parallel-{idx}of{fp_shards}"
 
     if norm == "portable-serial" or norm.startswith("portable-serial-"):
+        if parsed_shard is not None and norm != "portable-serial":
+            raise SchedulerError(f"--shard cannot be combined with already-sharded lane '{lane}'")
         serial_plain: list[str] = []
         serial_weighted: list[tuple[int, str]] = []
         for p in disk:
             entry = _test_entry(manifest, Path(p).name)
             fam = str(entry.get("family") or "unclassified")
-            if fam == "real-herdr-gated" or bool(entry.get("proven_isolated")) or fam in safe_set:
+            if fam == "real-herdr-gated" or entry.get("proven_isolated") is True or fam in safe_set:
                 continue
             serial_plain.append(p)
             serial_weighted.append((_weight_for_script(manifest, p, lane_context="portable-serial"), p))
@@ -904,6 +1080,8 @@ def _resolve_lane_selection(
         return chosen, f"portable-serial-{idx}of{ps_shards}"
 
     if norm in ("real-herdr-gated", "real-herdr") or norm.startswith("real-herdr-gated-") or norm.startswith("real-herdr-"):
+        if parsed_shard is not None and norm not in ("real-herdr-gated", "real-herdr"):
+            raise SchedulerError(f"--shard cannot be combined with already-sharded lane '{lane}'")
         herdr_plain = [
             p for p in disk if _family_for_basename(manifest, Path(p).name) == "real-herdr-gated"
         ]
@@ -996,6 +1174,8 @@ def _diff_manifest_against_base(
     for top_key in ("schema_version", "lanes", "families", "moved_treehouse_cases", "moved_treehouse_scripts", "path_rules"):
         if old_manifest.get(top_key) != current_manifest.get(top_key):
             wanted_fams.add("pure-contract-unit")
+            wanted_scripts.add("fm-test-manifests.test.sh")
+            wanted_scripts.add("fm-ci-workflow.test.sh")
             break
     if old_manifest.get("lint_weights") != current_manifest.get("lint_weights"):
         wanted_scripts.add("fm-lint.test.sh")
@@ -1023,10 +1203,11 @@ def _resolve_changed_selection(
     scanner: _RepoDependencyScanner,
     changed_paths: Sequence[str],
     changed_base: str | None,
-) -> tuple[list[str], list[str]]:
-    """Resolve changed paths into (wanted_families, wanted_script_basenames)."""
+) -> tuple[list[str], list[str], list[str]]:
+    """Resolve changed paths into (wanted_families, wanted_script_basenames, direct_only_script_basenames)."""
     wanted_families: list[str] = []
     wanted_scripts: list[str] = []
+    direct_only_scripts: list[str] = []
 
     def add_fam(f: str) -> None:
         if f and f not in wanted_families:
@@ -1036,6 +1217,11 @@ def _resolve_changed_selection(
         b = Path(s).name
         if b and b not in wanted_scripts:
             wanted_scripts.append(b)
+
+    def add_direct_scr(s: str) -> None:
+        b = Path(s).name
+        if b and b not in direct_only_scripts:
+            direct_only_scripts.append(b)
 
     def add_test_or_fam(test_path: str) -> None:
         b = Path(test_path).name
@@ -1048,7 +1234,7 @@ def _resolve_changed_selection(
     tests_cfg = manifest.get("tests") if isinstance(manifest.get("tests"), dict) else {}
     path_rules = manifest.get("path_rules") if isinstance(manifest.get("path_rules"), list) else []
 
-    def resolve_single_path(rel_path: str, depth: int = 0) -> bool:
+    def resolve_single_path(rel_path: str, visited_bins: set[str] | None = None) -> bool:
         p = _strip_dot_slash(rel_path.strip())
         if not p:
             return True
@@ -1058,7 +1244,7 @@ def _resolve_changed_selection(
             for f in sorted(mf_fams):
                 add_fam(f)
             for s in sorted(mf_scripts):
-                add_scr(s)
+                add_direct_scr(s)
             return True
 
         if p.startswith("tests/") and p.endswith(".test.sh") and "/" not in p[len("tests/") :]:
@@ -1103,6 +1289,7 @@ def _resolve_changed_selection(
 
         # Ordered path_rules
         rule_matched = False
+        rule_ignored = False
         for rule in path_rules:
             if not isinstance(rule, dict):
                 continue
@@ -1114,6 +1301,7 @@ def _resolve_changed_selection(
             rule_matched = True
             matched_any = True
             if action == "ignore":
+                rule_ignored = True
                 break
             if action == "families" and isinstance(targets, list):
                 for t in targets:
@@ -1129,13 +1317,19 @@ def _resolve_changed_selection(
                         add_fam(str(fam_name))
             break
 
-        # Special dynamic cases that also combine with extra_triggers or have no path_rule
-        if rule_matched and not (
-            p.startswith(".omp/")
-            or p.startswith("bin/fm-slack")
-            or p.startswith("bin/fm_slack")
-            or p.startswith("bin/fm_refuse.")
-        ):
+        if rule_ignored:
+            return True
+
+        # For matched path_rules on extension/JS/TS modules, still trace transitive
+        # reverse module importers so cross-tree extension dependencies (e.g. .pi lib imported
+        # by .omp extension) are never hidden by a curated rule.
+        if rule_matched:
+            if p.startswith((".pi/", ".omp/", ".claude/mods/", ".dsh/")) or p.endswith(
+                (".ts", ".tsx", ".mts", ".cts", ".mjs", ".js", ".cjs")
+            ):
+                importers = scanner.reverse_module_importers([p])
+                for ref_test in scanner.tests_naming([p] + importers):
+                    add_scr(Path(ref_test).name)
             return True
 
         exists_on_disk = (repo_root / p).exists()
@@ -1187,23 +1381,26 @@ def _resolve_changed_selection(
                 add_test_or_fam(rt)
             return bool(refs) or matched_any or not exists_on_disk
 
-        # Unmapped bin/* paths: direct test references stay per-script; bin consumers recurse
+        # Unmapped bin/* paths: direct test references stay per-script; bin consumers recurse to completion
         if p.startswith("bin/"):
             if not exists_on_disk:
                 return True
+            seen_bins = visited_bins if visited_bins is not None else set()
+            if p in seen_bins:
+                return matched_any
+            seen_bins.add(p)
             needle = Path(p).name
             stem = Path(p).stem
-            needles = [needle]
+            needles = [p, needle]
             if p.endswith(".py"):
                 needles.append(stem)
             direct_tests = scanner.tests_naming(needles)
             for dt in direct_tests:
                 add_scr(Path(dt).name)
                 matched_any = True
-            if depth < 2:
-                for consumer in scanner.bin_consumers_of(p):
-                    if resolve_single_path(consumer, depth + 1):
-                        matched_any = True
+            for consumer in scanner.bin_consumers_of(p):
+                if consumer not in seen_bins and resolve_single_path(consumer, seen_bins):
+                    matched_any = True
             return matched_any
 
         # General path reference scan (e.g. tests/*.py, .pi/**, .omp/**, skills/**)
@@ -1225,7 +1422,7 @@ def _resolve_changed_selection(
         if not resolve_single_path(raw_path):
             raise SchedulerError(f"no changed-test mapping for source path: {raw_path}")
 
-    return wanted_families, wanted_scripts
+    return wanted_families, wanted_scripts, direct_only_scripts
 
 
 def _detect_cpu_count(override: int | None) -> int:
@@ -1275,12 +1472,15 @@ def build_plan(
             listing_lines=tuple(_concurrent_safe_families(manifest)),
         )
 
+    if request.shard is not None and request.lane is None:
+        raise SchedulerError("--shard requires --lane")
+
     if request.query_mode == "concurrent-safe-family-jobs-max":
         fam = request.families[0] if request.families else ""
         spec = families_cfg.get(fam) if isinstance(families_cfg, dict) else None
         jobs_max = (
             int(spec.get("jobs_max", 1))
-            if isinstance(spec, dict) and bool(spec.get("concurrent_safe"))
+            if isinstance(spec, dict) and spec.get("concurrent_safe") is True
             else 1
         )
         return ExecutionPlan(
@@ -1304,7 +1504,7 @@ def build_plan(
         declared = sorted(
             f"tests/{base}"
             for base, entry in (manifest.get("tests") or {}).items()  # type: ignore[union-attr]
-            if isinstance(entry, dict) and bool(entry.get("proven_isolated"))
+            if isinstance(entry, dict) and entry.get("proven_isolated") is True
         )
         missing = [cand for cand in declared if cand not in disk_set]
         if missing:
@@ -1384,7 +1584,7 @@ def build_plan(
             manifest_base = _git_merge_base(repo_root, request.changed_base or "origin/main")
             c_paths = _git_changed_paths(repo_root, manifest_base)
         scanner = _RepoDependencyScanner(repo_root)
-        wanted_fams, wanted_scrs = _resolve_changed_selection(
+        wanted_fams, wanted_scrs, direct_only_scrs = _resolve_changed_selection(
             repo_root, manifest, scanner, c_paths, manifest_base
         )
         for fam in wanted_fams:
@@ -1398,6 +1598,10 @@ def build_plan(
             cand = f"tests/{scr_base}"
             if cand in disk_set:
                 add_with_moved(cand)
+        for scr_base in direct_only_scrs:
+            cand = f"tests/{scr_base}"
+            if cand in disk_set:
+                add_direct(cand)
     elif request.explicit_paths:
         for ep in request.explicit_paths:
             add_direct(ep)
@@ -1416,7 +1620,7 @@ def build_plan(
     safe_fam_set = set(safe_fams)
 
     def is_proven_isolated(p: str) -> bool:
-        return p in disk_set and bool(_test_entry(manifest, Path(p).name).get("proven_isolated"))
+        return p in disk_set and _test_entry(manifest, Path(p).name).get("proven_isolated") is True
 
     def allows_concurrency(p: str) -> bool:
         if is_proven_isolated(p):
@@ -1700,10 +1904,17 @@ def validate_coverage(
             errors.append(
                 f"coverage guard: family 'moved-treehouse' is reserved for fm-test-run-moved-treehouse.test.sh (found on {base})"
             )
-        iso = bool(entry.get("proven_isolated"))
+        iso_raw = entry.get("proven_isolated")
+        if iso_raw is not None and not isinstance(iso_raw, bool):
+            errors.append(
+                f"coverage guard: {base} proven_isolated must be a boolean, got {type(iso_raw).__name__} ({iso_raw!r})"
+            )
+            iso = False
+        else:
+            iso = iso_raw is True
         sub = entry.get("portable_parallel_sublane")
         rel = f"tests/{base}"
-        if sub is not None and sub not in (1, 2):
+        if sub is not None and (not _is_strict_int(sub) or sub not in (1, 2)):
             errors.append(f"coverage guard: {base} has invalid portable_parallel_sublane={sub}")
         if sub in (1, 2) and not iso:
             errors.append(
@@ -1719,6 +1930,19 @@ def validate_coverage(
             p1_paths.append(rel)
         elif sub == 2:
             p2_paths.append(rel)
+
+    path_rules = manifest.get("path_rules") if isinstance(manifest.get("path_rules"), list) else []
+    for idx, rule in enumerate(path_rules):
+        if not isinstance(rule, dict):
+            continue
+        if rule.get("action") == "tests":
+            for tgt in rule.get("targets") or ():
+                if isinstance(tgt, str):
+                    t_base = tgt[len("tests/") :] if tgt.startswith("tests/") else tgt
+                    if t_base not in disk_basenames:
+                        errors.append(
+                            f"coverage guard: path_rules[{idx}] targets missing test {tgt!r}"
+                        )
 
     retired_checked = 0
     retired_file = repo_root / "docs" / "guards" / "retired.json"
@@ -1758,15 +1982,15 @@ def validate_coverage(
         w = entry.get("weight_ms")
         if fam == "real-herdr-gated":
             herdr_all.append(p)
-            herdr_weighted.append((w if isinstance(w, int) else _lane_default_weight(manifest, "real_herdr", DEFAULT_HERDR_WEIGHT), p))
+            herdr_weighted.append((w if _is_strict_int(w) else _lane_default_weight(manifest, "real_herdr", DEFAULT_HERDR_WEIGHT), p))
         elif p in proven_set:
             continue
         elif fam in safe_set:
             fp_all.append(p)
-            fp_items.append((fam, w if isinstance(w, int) else _lane_default_weight(manifest, "portable_family_parallel", DEFAULT_FP_WEIGHT), p))
+            fp_items.append((fam, w if _is_strict_int(w) else _lane_default_weight(manifest, "portable_family_parallel", DEFAULT_FP_WEIGHT), p))
         else:
             serial_all.append(p)
-            if not isinstance(w, int):
+            if not _is_strict_int(w):
                 serial_unhinted += 1
                 serial_weighted.append((ps_default, p))
             else:
@@ -1831,7 +2055,7 @@ def validate_coverage(
         makespan_weights: list[int] = []
         for p in paths:
             w = _test_entry(manifest, Path(p).name).get("weight_ms")
-            if isinstance(w, int):
+            if _is_strict_int(w):
                 hinted_sum += w
                 makespan_weights.append(w)
             else:
@@ -1843,10 +2067,21 @@ def validate_coverage(
     p2_ms, p2_unhinted, p2_weights = sublane_stats(p2_paths)
     parallel_max_ms = max(p1_ms, p2_ms)
     parallel_imbalance_ms = abs(p1_ms - p2_ms)
+    parallel_unhinted = p1_unhinted + p2_unhinted
     p1_makespan = _lpt_makespan(p1_weights, pp_effective_jobs)
     p2_makespan = _lpt_makespan(p2_weights, pp_effective_jobs)
     parallel_makespan_ms = max(p1_makespan, p2_makespan)
 
+    if parallel_unhinted > 0:
+        errors.append(
+            f"coverage guard: {parallel_unhinted} portable parallel members have no portable-parallel hint, "
+            "so the lanes are packed on a guess"
+        )
+    if parallel_max_ms > 0 and (parallel_imbalance_ms * 20) > parallel_max_ms:
+        errors.append(
+            f"coverage guard: portable parallel lanes differ by {parallel_imbalance_ms}ms "
+            f"against a {parallel_max_ms}ms worst lane, more than 5%"
+        )
     if parallel_makespan_ms > pp_budget:
         errors.append(
             f"coverage guard: portable parallel shard models a {parallel_makespan_ms}ms makespan "
@@ -1912,11 +2147,11 @@ def partition_lint(
         wt: int | None = None
         if rel_key.startswith("tests/") and rel_key.endswith(".test.sh"):
             entry = tests_cfg.get(Path(rel_key).name) if isinstance(tests_cfg, dict) else None
-            if isinstance(entry, dict) and isinstance(entry.get("lint_weight_ms"), int):
+            if isinstance(entry, dict) and _is_strict_int(entry.get("lint_weight_ms")):
                 wt = int(entry["lint_weight_ms"])
         if wt is None and isinstance(lint_weights, dict):
             cand = lint_weights.get(rel_key)
-            if isinstance(cand, int):
+            if _is_strict_int(cand):
                 wt = cand
         if wt is None:
             wt = default_wt
@@ -2042,164 +2277,59 @@ def _cmd_lint_partition(args: argparse.Namespace) -> int:
     return 0
 
 
-def _write_junit_xml(
-    out_path: Path,
-    selection: str,
-    duration_ms: int,
-    scripts: Sequence[dict[str, object]],
-) -> None:
-    total = len(scripts)
-    failures = sum(1 for s in scripts if int(s.get("exit") or 0) != 0)
-    skipped = sum(1 for s in scripts if bool(s.get("gate_skip")))
-    suite = ET.Element(
-        "testsuite",
-        {
-            "name": selection or "fm-test-run",
-            "tests": str(total),
-            "failures": str(failures),
-            "skipped": str(skipped),
-            "time": f"{duration_ms / 1000.0:.3f}",
-        },
-    )
-    for row in scripts:
-        tc = ET.SubElement(
-            suite,
-            "testcase",
-            {
-                "classname": str(row.get("family") or "unclassified"),
-                "name": str(row.get("path") or ""),
-                "time": f"{int(row.get('duration_ms') or 0) / 1000.0:.3f}",
-            },
-        )
-        exit_code = int(row.get("exit") or 0)
-        if exit_code != 0:
-            fail_el = ET.SubElement(tc, "failure", {"message": f"exit {exit_code}"})
-            fail_el.text = f"script exited with status {exit_code}"
-        elif bool(row.get("gate_skip")):
-            ET.SubElement(tc, "skipped", {"message": str(row.get("gate_skip_reason") or "gate skip")})
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    tree = ET.ElementTree(suite)
-    ET.indent(tree, space="  ")
-    tree.write(out_path, encoding="utf-8", xml_declaration=True)
-
-
 def _cmd_format_report(args: argparse.Namespace) -> int:
-    if args.aggregate_json:
-        out = Path(args.aggregate_json)
-        inputs = [Path(p) for p in args.inputs]
-        if not inputs:
-            raise SchedulerError("--aggregate-json requires at least one input timing JSON")
-        lanes: list[dict[str, object]] = []
-        all_scripts: list[dict[str, object]] = []
-        failed = 0
-        skipped = 0
-        total = 0
-        wall_ms = 0
-        for path in inputs:
-            doc = json.loads(path.read_text(encoding="utf-8"))
-            summary = doc.get("summary") or {}
-            lanes.append(
-                {
-                    "path": str(path),
-                    "run_id": doc.get("run_id"),
-                    "selection": doc.get("selection"),
-                    "started_at": doc.get("started_at"),
-                    "finished_at": doc.get("finished_at"),
-                    "summary": summary,
-                }
-            )
-            total += int(summary.get("total") or 0)
-            failed += int(summary.get("failed") or 0)
-            skipped += int(summary.get("skipped_gate") or 0)
-            wall_ms = max(wall_ms, int(summary.get("duration_ms") or 0))
-            for s in doc.get("scripts") or []:
-                row = dict(s)
-                row["lane_selection"] = doc.get("selection")
-                row["lane_run_id"] = doc.get("run_id")
-                all_scripts.append(row)
-        all_scripts.sort(key=lambda s: (-int(s.get("duration_ms") or 0), str(s.get("path") or "")))
-        agg = {
-            "kind": "aggregate",
-            "lanes": lanes,
-            "summary": {
-                "lanes": len(lanes),
-                "total": total,
-                "failed": failed,
-                "skipped_gate": skipped,
-                "critical_path_duration_ms": wall_ms,
-            },
-            "scripts": all_scripts,
-            "slowest": all_scripts[:15],
-        }
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(json.dumps(agg, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-        print(
-            f"FM_TEST_AGGREGATE lanes={len(lanes)} total={total} failed={failed} "
-            f"skipped_gate={skipped} critical_path_duration_ms={wall_ms}"
+    out = Path(args.aggregate_json)
+    inputs = [Path(p) for p in args.inputs]
+    if not inputs:
+        raise SchedulerError("--aggregate-json requires at least one input timing JSON")
+    lanes: list[dict[str, object]] = []
+    all_scripts: list[dict[str, object]] = []
+    failed = 0
+    skipped = 0
+    total = 0
+    wall_ms = 0
+    for path in inputs:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        summary = doc.get("summary") or {}
+        lanes.append(
+            {
+                "path": str(path),
+                "run_id": doc.get("run_id"),
+                "selection": doc.get("selection"),
+                "started_at": doc.get("started_at"),
+                "finished_at": doc.get("finished_at"),
+                "summary": summary,
+            }
         )
-        return 0
-
-    scripts: list[dict[str, object]] = []
-    if args.records_tsv and Path(args.records_tsv).is_file():
-        for raw_line in Path(args.records_tsv).read_text(encoding="utf-8").splitlines():
-            if not raw_line:
-                continue
-            path, family, expected, exit_s, dur_s, gate, reason, cpu_s = raw_line.split("\t")
-            scripts.append(
-                {
-                    "path": path,
-                    "family": family,
-                    "expected_gate_skip": expected,
-                    "duration_ms": int(dur_s),
-                    "cpu_ms": int(cpu_s) if cpu_s else None,
-                    "exit": int(exit_s),
-                    "gate_skip": gate == "true",
-                    "gate_skip_reason": reason,
-                }
-            )
-
-    families: list[dict[str, object]] = []
-    if args.families_tsv and Path(args.families_tsv).is_file():
-        for raw_line in Path(args.families_tsv).read_text(encoding="utf-8").splitlines():
-            if not raw_line:
-                continue
-            name, count_s, dur_s, failed_s = raw_line.split("\t")
-            families.append(
-                {
-                    "name": name,
-                    "count": int(count_s),
-                    "duration_ms": int(dur_s),
-                    "failed": int(failed_s),
-                }
-            )
-    families.sort(key=lambda row: str(row["name"]))
-
-    if args.json_out:
-        out_json = Path(args.json_out)
-        out_json.parent.mkdir(parents=True, exist_ok=True)
-        doc = {
-            "run_id": args.run_id or "",
-            "started_at": args.started_at or "",
-            "finished_at": args.finished_at or "",
-            "selection": args.selection or "",
-            "summary": {
-                "total": int(args.total),
-                "failed": int(args.failed),
-                "skipped_gate": int(args.skipped_gate),
-                "duration_ms": int(args.duration_ms),
-            },
-            "scripts": scripts,
-            "families": families,
-        }
-        out_json.write_text(json.dumps(doc, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-
-    if args.junit_xml:
-        _write_junit_xml(
-            Path(args.junit_xml),
-            args.selection or "",
-            int(args.duration_ms),
-            scripts,
-        )
+        total += int(summary.get("total") or 0)
+        failed += int(summary.get("failed") or 0)
+        skipped += int(summary.get("skipped_gate") or 0)
+        wall_ms = max(wall_ms, int(summary.get("duration_ms") or 0))
+        for s in doc.get("scripts") or []:
+            row = dict(s)
+            row["lane_selection"] = doc.get("selection")
+            row["lane_run_id"] = doc.get("run_id")
+            all_scripts.append(row)
+    all_scripts.sort(key=lambda s: (-int(s.get("duration_ms") or 0), str(s.get("path") or "")))
+    agg = {
+        "kind": "aggregate",
+        "lanes": lanes,
+        "summary": {
+            "lanes": len(lanes),
+            "total": total,
+            "failed": failed,
+            "skipped_gate": skipped,
+            "critical_path_duration_ms": wall_ms,
+        },
+        "scripts": all_scripts,
+        "slowest": all_scripts[:15],
+    }
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(agg, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    print(
+        f"FM_TEST_AGGREGATE lanes={len(lanes)} total={total} failed={failed} "
+        f"skipped_gate={skipped} critical_path_duration_ms={wall_ms}"
+    )
     return 0
 
 
@@ -2250,19 +2380,7 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     p_lint.add_argument("paths", nargs="*")
 
     p_rep = sub.add_parser("format-report")
-    p_rep.add_argument("--json-out", default=None)
-    p_rep.add_argument("--junit-xml", default=None)
-    p_rep.add_argument("--aggregate-json", default=None)
-    p_rep.add_argument("--started-at", default="")
-    p_rep.add_argument("--finished-at", default="")
-    p_rep.add_argument("--run-id", default="")
-    p_rep.add_argument("--total", type=int, default=0)
-    p_rep.add_argument("--failed", type=int, default=0)
-    p_rep.add_argument("--skipped-gate", type=int, default=0)
-    p_rep.add_argument("--duration-ms", type=int, default=0)
-    p_rep.add_argument("--selection", default="")
-    p_rep.add_argument("--records-tsv", default=None)
-    p_rep.add_argument("--families-tsv", default=None)
+    p_rep.add_argument("--aggregate-json", required=True)
     p_rep.add_argument("inputs", nargs="*")
 
     return parser

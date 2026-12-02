@@ -1697,6 +1697,7 @@ if [ -n "${FM_SPAWN_NO_GUARD:-}" ]; then
   [ "$FM_SPAWN_NO_GUARD" = internal ] \
     || "$SCRIPT_DIR/fm-guard-event.sh" guard-watcher-down-warning bypass --rule FM_SPAWN_NO_GUARD --task "$SPAWN_GUARD_TASK" --override 2>/dev/null || true
 else
+  # fm-guard: guard-watcher-down-warning
   "$FM_ROOT/bin/fm-guard.sh" || true
 fi
 
@@ -4619,6 +4620,7 @@ if [ "$KIND" = secondmate ]; then
     :
   elif [ "${FM_SKIP_SECONDMATE_SYNC:-0}" = 1 ]; then
     "$SCRIPT_DIR/fm-guard-event.sh" secondmate-sync bypass --rule FM_SKIP_SECONDMATE_SYNC --task "$ID" --override 2>/dev/null || true
+  # fm-guard: secondmate-sync
   elif sm_primary_head=$(primary_head_commit "$FM_ROOT"); then
     sm_ff_out=$(ff_target "$PROJ_ABS" "secondmate $ID" "$sm_primary_head" yes yes "$ID" "$STATE" 2>&1 || true)
     case "$sm_ff_out" in
@@ -4648,6 +4650,7 @@ if [ "$KIND" = secondmate ]; then
     CONFIG_INHERIT_LOCK_HELD=1
     # Inheritance propagation: push the primary-authoritative live-safe local inheritance
     # surface into this secondmate home (fm-config-inherit-lib.sh).
+    # fm-guard: secondmate-inherit
     FM_CONFIG_INHERIT_PAIR_DIR="${SPAWN_ROUTING_PAIR:-${FM_CONFIG_INHERIT_PAIR_DIR:-}}" FM_CONFIG_INHERIT_LIVE=1 \
       propagate_secondmate_inheritance "$FM_HOME" "$PROJ_ABS" "$CONFIG" "$DATA" ||
       echo "warning: secondmate $ID inheritance failed for $PROJ_ABS" >&2
@@ -5104,6 +5107,7 @@ if [ "$KIND" = ship ] || [ "$KIND" = scout ]; then
   # accepted at the fresh spawn and is never re-litigated.
   if [ "$RELAUNCH" -eq 0 ]; then
     if DISPATCH_PROBLEMS=$(fm_brief_dispatch_problems "$BRIEF"); then
+      # fm-guard: spawn-brief-review-record, spawn-brief-dod-placeholders
       print_brief_dispatch_refusal "$BRIEF" "$DISPATCH_PROBLEMS"
       # A review brief is its own guard: its refusal is not a placeholder refusal.
       review_source_ok=true
@@ -5137,6 +5141,7 @@ if [ "$KIND" = ship ] || [ "$KIND" = scout ]; then
       fi
     fi
   elif DISPATCH_PROBLEMS=$(fm_brief_dispatch_problems "$BRIEF" task-only); then
+    # fm-guard: spawn-brief-dod-placeholders
     print_brief_dispatch_refusal "$BRIEF" "$DISPATCH_PROBLEMS"
     "$SCRIPT_DIR/fm-guard-event.sh" spawn-brief-dod-placeholders deny --task "$ID" --source-ok true 2>/dev/null || true
     exit 1
@@ -7328,6 +7333,7 @@ if [ "$KIND" != secondmate ]; then
     Linux:*) WRITE_CONFINEMENT=unconfined-linux ;;
     *) WRITE_CONFINEMENT="unconfined-other-os-$HARNESS" ;;
   esac
+  # fm-guard: spawn-confinement-coverage
   confinement_coverage_decision=warn
   [ "$WRITE_CONFINEMENT" != seatbelt-v1 ] || confinement_coverage_decision=allow
   "$SCRIPT_DIR/fm-guard-event.sh" spawn-confinement-coverage "$confinement_coverage_decision" --source-ok true \

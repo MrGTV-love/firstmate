@@ -74,8 +74,9 @@ Python callers:
   - acquire_passes and start_guard follow the same rules: a positive inherited
     count is leased from the token directory when one is live and trusted when
     only the marker is set, so neither takes a host slot under a reservation; a
-    request above the inherited count raises ValueError. A token directory that
-    cannot be created returns every pass taken for it.
+    request above a positive inherited count raises ValueError, and an inherited
+    FM_CPU_PASS_HELD=0 preserves degraded execution without taking host slots.
+    A token directory that cannot be created returns every pass taken for it.
 
 Exit status of `run`: COMMAND's own status; 126 when COMMAND cannot be executed,
 127 when it is not found, 125 for a usage error.
@@ -551,7 +552,16 @@ def acquire_passes(
     fds: list[int] = []
     slots: tuple[int, ...] = tuple(range(passes))
     source: Literal["host", "nested"] = "nested"
-    if inherited:
+    if inherited is not None:
+        if inherited == 0:
+            yield PassLease(
+                held=0,
+                pool_size=size,
+                source="nested",
+                slots=(),
+                token_dir=None,
+            )
+            return
         if passes > inherited:
             raise ValueError(f"--passes must not exceed {HELD_ENV} ({inherited})")
         if tokens_raw and os.path.isdir(tokens_raw):
@@ -599,7 +609,16 @@ def start_guard(
 
     fds: list[int] = []
     source = "nested"
-    if inherited:
+    if inherited is not None:
+        if inherited == 0:
+            handle = start_guard_for_fds(
+                [],
+                token_dir=None,
+                source="nested",
+                parent_owns_fds=False,
+            )
+            handle.held = 0
+            return handle
         if passes > inherited:
             raise ValueError(f"--passes must not exceed {HELD_ENV} ({inherited})")
         if tokens_raw and os.path.isdir(tokens_raw):
