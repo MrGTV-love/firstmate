@@ -727,7 +727,7 @@ def _scan_python_semantic(rel: str, lines: list[str], source: str, help_lines: f
     seen: set[tuple[str, int, str]] = set()
 
     def add(gid: str, lineno: int, kind: SourceKind = "semantic") -> None:
-        if _SEMANTIC_ID_RE.match(gid) and (gid, lineno, kind) not in seen:
+        if _SEMANTIC_ID_RE.match(gid) and lineno not in help_lines and (gid, lineno, kind) not in seen:
             seen.add((gid, lineno, kind))
             sites.append(EmissionSite(gid, rel, lineno, kind, lines[lineno - 1].strip()[:200] if 1 <= lineno <= len(lines) else ""))
 
@@ -795,14 +795,17 @@ def _scan_python_semantic(rel: str, lines: list[str], source: str, help_lines: f
                         elts = arg0.elts
                         if _py_is_writer_expr(elts[0], svars, bindings) and isinstance(elts[1], ast.Constant) and isinstance(elts[1].value, str):
                             add(elts[1].value, child.lineno, "telemetry")
-            elif isinstance(child, ast.JoinedStr) and id(child) not in doc_ids and child.lineno not in help_lines:
+            elif isinstance(child, ast.JoinedStr):
                 for idx_p, part in enumerate(child.values):
-                    if isinstance(part, ast.Constant) and isinstance(part.value, str) and "REFUSED" in part.value:
+                    if not isinstance(part, ast.Constant):
+                        walk_scope(part, svars)
+                    elif isinstance(part.value, str) and "REFUSED" in part.value and id(child) not in doc_ids and child.lineno not in help_lines:
                         for m in _REFUSED_BRACKET_RE.finditer(part.value):
                             add(m.group(1), child.lineno)
                         for m in _REFUSED_KV_RE.finditer(part.value):
                             if not (m.end() == len(part.value) and idx_p + 1 < len(child.values)):
                                 add(m.group(1), child.lineno)
+                continue
             elif isinstance(child, ast.Constant) and isinstance(child.value, str) and "REFUSED" in child.value and id(child) not in doc_ids and child.lineno not in help_lines:
                 for rx in (_REFUSED_BRACKET_RE, _REFUSED_KV_RE):
                     for m in rx.finditer(child.value):
@@ -924,6 +927,13 @@ def _sh_literal_arg(word: str) -> str | None:
     return cooked[0][0] if len(cooked) == 1 and not cooked[0][1] else None
 
 
+def _js_writer_exec_res(code_src: str, in_str: bytearray) -> tuple[re.Pattern[str], str]:
+    writer_names = ["fm-guard-event\\.sh", *(rf"\b{re.escape(m.group(1))}\b" for m in _JS_WRITER_BINDING_RE.finditer(code_src) if not in_str[m.start()])]
+    exec_names = [*_JS_EXEC_NAMES, *(m.group(1) for m in _JS_PROMISIFY_RE.finditer(code_src) if not in_str[m.start()])]
+    exec_re = re.compile(r"(?:(\bfunction)\s+)?(?<![\w$])(?:" + "|".join(re.escape(name) for name in exec_names) + r")\s*\(")
+    return exec_re, "|".join(writer_names)
+
+
 def _scan_js_semantic(code_src: str, tags: list[tuple[str, int]], in_str: bytearray, help_lines: frozenset[int], add: Any) -> None:
     for gid, lineno in tags:
         if lineno not in help_lines:
@@ -941,6 +951,13 @@ def _scan_js_semantic(code_src: str, tags: list[tuple[str, int]], in_str: bytear
     for m in _JS_WRITER_ARR_RE.finditer(code_src):
         if not in_str[m.start()]:
             add(m.group(2), bisect_right(nl_offsets, m.start()) + 1, "telemetry")
+    if has_writer:
+        exec_re, writer_pat = _js_writer_exec_res(code_src, in_str)
+        writer_id_re = re.compile(r"(?:" + writer_pat + r")[^,\[\]]*,\s*\[?\s*(['\"`])([a-z0-9][a-z0-9-]*)\1")
+        for m in exec_re.finditer(code_src):
+            if not m.group(1) and not in_str[m.start()]:
+                for id_m in writer_id_re.finditer(_js_call_args(code_src, m.end() - 1)):
+                    add(id_m.group(2), bisect_right(nl_offsets, m.start()) + 1, "telemetry")
     if "REFUSED" in code_src:
         for rx in (_REFUSED_BRACKET_RE, _REFUSED_KV_RE):
             for m in rx.finditer(code_src):
@@ -960,7 +977,7 @@ def _scan_semantic_file(cache: _RepoCache, rel: str, lines: list[str], source: s
     seen: set[tuple[str, int, str]] = set()
 
     def add(gid: str, lineno: int, kind: SourceKind = "semantic") -> None:
-        if _SEMANTIC_ID_RE.match(gid) and (gid, lineno, kind) not in seen:
+        if _SEMANTIC_ID_RE.match(gid) and lineno not in help_lines and (gid, lineno, kind) not in seen:
             seen.add((gid, lineno, kind))
             sites.append(EmissionSite(gid, rel, lineno, kind, lines[lineno - 1].strip()[:200] if 1 <= lineno <= len(lines) else ""))
 
@@ -1094,10 +1111,8 @@ def _file_calls_event_writer(cache: _RepoCache, rel: str) -> bool:
         for m in re.finditer(r"(?:(\bfunction)\s+)?\bfm_guard_event\s*\(", code_src):
             if not m.group(1) and not in_str[m.start()]:
                 return True
-        writer_names = ["fm-guard-event\\.sh", *(rf"\b{re.escape(m.group(1))}\b" for m in _JS_WRITER_BINDING_RE.finditer(code_src) if not in_str[m.start()])]
-        writer_re = re.compile("|".join(writer_names))
-        exec_names = [*_JS_EXEC_NAMES, *(m.group(1) for m in _JS_PROMISIFY_RE.finditer(code_src) if not in_str[m.start()])]
-        exec_re = re.compile(r"(?:(\bfunction)\s+)?(?<![\w$])(?:" + "|".join(re.escape(name) for name in exec_names) + r")\s*\(")
+        exec_re, writer_pat = _js_writer_exec_res(code_src, in_str)
+        writer_re = re.compile(writer_pat)
         return any(not m.group(1) and not in_str[m.start()] and writer_re.search(_js_call_args(code_src, m.end() - 1)) for m in exec_re.finditer(code_src))
 
     if kind in ("sh", "pljq"):
@@ -1213,6 +1228,14 @@ def _match_legacy_marker(cache: _RepoCache, rel: str, match_sub: str, within_sub
     return hits
 
 
+def _is_site_marker(m: Any) -> bool:
+    return (
+        isinstance(m, dict) and isinstance(m.get("file"), str) and bool(m["file"])
+        and isinstance(m.get("match"), str) and bool(m["match"])
+        and ("within" not in m or (isinstance(m["within"], str) and bool(m["within"])))
+    )
+
+
 def _guard_module_files(entry: dict[str, Any]) -> list[str]:
     owners = [it for ok_c, it in _parse_path_items(entry.get("owner", ""), split_plus=True) if ok_c]
     emitters = [e for e in entry["emitters"] if isinstance(e, str) and e] if isinstance(entry.get("emitters"), list) else []
@@ -1220,6 +1243,8 @@ def _guard_module_files(entry: dict[str, Any]) -> list[str]:
 
 
 def _resolve_legacy_marker(cache: _RepoCache, marker: dict[str, Any], module_files: Sequence[str]) -> list[EmissionSite]:
+    if _rel_under_root(cache.root, cache.root / marker["file"]) is None:
+        return []
     hits = _match_legacy_marker(cache, marker["file"], marker["match"], marker.get("within"))
     if not hits:
         for rel in module_files:
@@ -1713,12 +1738,7 @@ def audit_guards(
         markers = entry.get("sites")
         markers_ok = True
         if markers is not None:
-            if not isinstance(markers, list) or not all(
-                isinstance(m, dict) and isinstance(m.get("file"), str) and bool(m["file"])
-                and isinstance(m.get("match"), str) and bool(m["match"])
-                and ("within" not in m or (isinstance(m["within"], str) and bool(m["within"])))
-                for m in markers
-            ):
+            if not isinstance(markers, list) or not all(_is_site_marker(m) for m in markers):
                 markers_ok = False
                 violations.append(Finding("E1", gid, "sites must be a list of {file, match, within?} objects with non-empty strings"))
             else:
@@ -1781,14 +1801,14 @@ def audit_guards(
     retired_ids = [r["id"] for r in retired_entries if isinstance(r.get("id"), str) and r["id"]]
     grep_hits: dict[str, list[tuple[str, int, str]]] | None = None
     if cache.is_git_root and retired_ids:
-        g_args = ["grep", "--untracked", "-I", "-n", "-F"]
+        g_args = ["grep", "--untracked", "-I", "-n", "-z", "-F"]
         for rid_i in retired_ids:
             g_args.extend(["-e", rid_i])
         gp = _git(root_dir, *g_args, "--", ".")
         if gp.returncode in (0, 1):
             grep_hits = {rid_i: [] for rid_i in retired_ids}
-            for row in gp.stdout.splitlines():
-                pts = row.split(":", 2)
+            for row in gp.stdout.split("\n"):
+                pts = row.split("\0", 2)
                 if len(pts) == 3 and pts[1].isdigit():
                     ln_n = int(pts[1])
                     for rid_i in retired_ids:
@@ -1944,8 +1964,8 @@ def audit_guards(
     if emit_touched_telemetry:
         _emit_touched_event("error" if not cmp_ok else ("deny" if matched_touched else "allow"), cmp_ok, base_ref)
 
-    changed_files = set(_git(root_dir, "diff", "--name-only", base_ref, "--").stdout.splitlines())
-    changed_files.update(_git(root_dir, "ls-files", "--others", "--exclude-standard").stdout.splitlines())
+    changed_files = set(_git(root_dir, "diff", "--name-only", "-z", base_ref, "--").stdout.split("\0"))
+    changed_files.update(_git(root_dir, "ls-files", "-z", "--others", "--exclude-standard").stdout.split("\0"))
     changed_files.discard("")
     runtime_changed = any(c in runtime_rels or c.startswith(tuple(f"{d}/" for d in _RUNTIME_DIRS)) for c in changed_files)
 
@@ -2032,7 +2052,7 @@ def tag_legacy_sites(root: Path, *, registry_path: Path | None = None, dry_run: 
             continue
         can_migrate, targets = True, []
         for m in markers:
-            if not isinstance(m, dict) or not isinstance(m.get("file"), str) or not m["file"] or not isinstance(m.get("match"), str) or not m["match"]:
+            if not _is_site_marker(m):
                 can_migrate = False
                 break
             hits = _resolve_legacy_marker(cache, m, _guard_module_files(entry))
@@ -2049,7 +2069,7 @@ def tag_legacy_sites(root: Path, *, registry_path: Path | None = None, dry_run: 
                 if (ins == 1 and flines and flines[0].startswith("#!")) or not (1 <= ins <= len(safe_by_file[h.file]) and safe_by_file[h.file][ins - 1]):
                     can_migrate = False
                     break
-                targets.append((h.file, ins))
+                targets.append((_rel_under_root(root_dir, root_dir / h.file) or h.file, ins))
             if not can_migrate:
                 break
         if not can_migrate:
@@ -2065,13 +2085,14 @@ def tag_legacy_sites(root: Path, *, registry_path: Path | None = None, dry_run: 
 
     if not dry_run:
         for rel, lmap in sorted(pending.items()):
-            orig = list(cache.lines(rel))
-            prefix = "//" if _file_kind(rel, orig[0] if orig else "") == "js" else "#"
+            first = cache.lines(rel)[:1]
+            prefix = "//" if _file_kind(rel, first[0] if first else "") == "js" else "#"
+            orig = (root_dir / rel).read_bytes().split(b"\n")
             for ln in sorted(lmap.keys(), reverse=True):
                 ref = orig[ln - 1]
-                indent = ref[: len(ref) - len(ref.lstrip(" \t"))]
-                orig.insert(ln - 1, f"{indent}{prefix} fm-guard: {', '.join(lmap[ln])}")
-            (root_dir / rel).write_text("\n".join(orig), encoding="utf-8")
+                indent = ref[: len(ref) - len(ref.lstrip(b" \t"))]
+                orig.insert(ln - 1, indent + f"{prefix} fm-guard: {', '.join(lmap[ln])}".encode("utf-8"))
+            (root_dir / rel).write_bytes(b"\n".join(orig))
         reg_file.write_text(json.dumps(registry_obj, indent=2) + "\n", encoding="utf-8")
     return {"guards_migrated": guards_migrated, "tags_inserted": tags_inserted, "files_modified": len(pending)}
 

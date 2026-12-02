@@ -322,6 +322,13 @@ assert audit.audit_guards(r8c).ok
 (r8c / "bin/gguard.ts").write_text('import { execFile } from "node:child_process";\nconst W = "fm-guard-event.sh";\nexecFile(W, ["gguard", "deny"]);\nexport const m = "REFUSED [gguard]: denied";\n', encoding="utf-8")
 assert audit.audit_guards(r8c).ok
 
+for js_writer_call in ('execFile(W, ["unknown-id", "deny"]);', 'execFile("bash", [W, "unknown-id", "deny"]);', 'execFile("bash", ["bin/fm-guard-event.sh", "unknown-id", "deny"]);'):
+    (r8c / "bin/gguard.ts").write_text(f'import {{ execFile }} from "node:child_process";\nconst W = "fm-guard-event.sh";\n{js_writer_call}\nexport const m = "REFUSED [gguard]: denied";\n', encoding="utf-8")
+    assert rules_of(audit.audit_guards(r8c)) == {"E2"}, f"E2 missed the literal ID in {js_writer_call}"
+(r8c / "bin/gguard.ts").write_text('import { execFile } from "node:child_process";\nconst W = "fm-guard-event.sh";\nexecFile(W, ["gguard", "deny"]);\n', encoding="utf-8")
+rep_js_direct = audit.audit_guards(r8c)
+assert rep_js_direct.ok and not any(s.file == "bin/gguard.ts" for s in rep_js_direct.emissions_by_guard["gguard"]), "a direct writer call counted as a refusal site"
+
 r7 = make_repo()
 (r7 / "tests/second.test.sh").write_text("", encoding="utf-8")
 edit_reg(r7, lambda r: r["guards"][0].update({"test": " tests/gguard.test.sh , tests/second.test.sh "}))
@@ -500,6 +507,28 @@ rep_hlp_py_sem = audit.audit_guards(hlp_py)
 assert not rep_hlp_py_sem.ok and rep_hlp_py_sem.exit_code == 1 and "E1" in rules_of(rep_hlp_py_sem), "argparse description REFUSED must not satisfy E1"
 
 # --- (3) Phased legacy sites fallback across the guard's owner and emitters & tag_legacy_sites codemod ---
+
+# A refusal call on a help-only line is not a site in any language.
+hlp_call = make_repo()
+for hc_file, hc_src in (
+    ("bin/gguard.sh", "#!/usr/bin/env bash\nusage() {\n  fm_refuse gguard 'usage example'\n}\n"),
+    ("bin/gguard.py", 'from fm_refuse import fm_refuse\ndef usage():\n    fm_refuse("gguard", "usage example")\n'),
+    ("bin/gguard.mjs", 'export function usage() {\n  fmRefuse("gguard", "usage example");\n}\n'),
+):
+    (hlp_call / "bin/gguard.sh").unlink(missing_ok=True)
+    (hlp_call / hc_file).write_text(hc_src, encoding="utf-8")
+    edit_reg(hlp_call, lambda r, hf=hc_file: r["guards"][0].update({"owner": hf, "remedy": hf}))
+    rep_hc = audit.audit_guards(hlp_call)
+    assert "E1" in rules_of(rep_hc) and not rep_hc.emissions_by_guard["gguard"], f"a help-only refusal call satisfied E1 in {hc_file}"
+    (hlp_call / hc_file).unlink()
+
+# An f-string literal fragment that ends in a placeholder is not a complete ID; a call inside the placeholder still is.
+fstr = make_repo()
+(fstr / "bin/helper.py").write_text('kind = "a"\nprint(f"REFUSED: guard=release-{kind} blocked")\n', encoding="utf-8")
+assert audit.audit_guards(fstr).ok, "an incomplete f-string ID fragment was reported"
+(fstr / "bin/helper.py").write_text('from fm_refuse import fm_refuse\nprint(f"{fm_refuse(\'unknown-id\', \'x\')}")\n', encoding="utf-8")
+assert "E2" in rules_of(audit.audit_guards(fstr)), "a call inside an f-string placeholder was missed"
+
 leg = make_repo()
 (leg / "bin/gguard.sh").write_text("if [ -n \"$bad\" ]; then\n  echo 'legacy exact prose refusal' >&2\nfi\n", encoding="utf-8")
 edit_reg(leg, lambda r: r["guards"][0].update({"sites": [{"file": "bin/gguard.sh", "match": "legacy exact prose refusal", "within": "if [ -n"}]}))
@@ -584,6 +613,47 @@ edit_reg(esc, lambda r: r["guards"][0].update({"emitters": [str(esc_out)], "site
 rep_esc_fb = audit.audit_guards(esc)
 assert not rep_esc_fb.ok and any(f.rule == "E1" and "matches no site" in f.message for f in rep_esc_fb.findings), "an out-of-repository emitter satisfied the selector"
 assert audit.tag_legacy_sites(esc) == no_tags and esc_out.read_text() == esc_src, "the codemod tagged an out-of-repository emitter"
+
+# The codemod refuses every selector the audit refuses, even when the owner holds the match text.
+bad_sel = make_repo()
+bad_sel_src = "#!/usr/bin/env bash\nif true; then\n  echo 'outside prose refusal' >&2\nfi\n"
+(bad_sel / "bin/gguard.sh").write_text(bad_sel_src, encoding="utf-8")
+for bad_marker in (
+    {"file": str(esc_out), "match": "outside prose refusal"},
+    {"file": "../escape-outside.sh", "match": "outside prose refusal"},
+    {"file": "bin/gguard.sh", "match": "outside prose refusal", "within": None},
+    {"file": "bin/gguard.sh", "match": "outside prose refusal", "within": ""},
+    {"file": "bin/gguard.sh", "match": "outside prose refusal", "within": 5},
+):
+    edit_reg(bad_sel, lambda r, bm=bad_marker: r["guards"][0].update({"sites": [bm]}))
+    assert "E1" in rules_of(audit.audit_guards(bad_sel))
+    assert audit.tag_legacy_sites(bad_sel) == no_tags and (bad_sel / "bin/gguard.sh").read_text() == bad_sel_src, f"the codemod migrated the invalid selector {bad_marker}"
+    assert "sites" in json.loads((bad_sel / "docs/guards/registry.json").read_text())["guards"][0]
+
+# Two selectors that reach one file through its real path and a symlink both keep their tags.
+two = make_repo()
+(two / "bin/gguard.sh").write_text("#!/usr/bin/env bash\necho 'first legacy refusal' >&2\necho 'second legacy refusal' >&2\n", encoding="utf-8")
+(two / "bin/alias.sh").symlink_to("gguard.sh")
+(two / "tests/hguard.test.sh").write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
+edit_reg(two, lambda r: (
+    r["guards"][0].update({"sites": [{"file": "bin/gguard.sh", "match": "first legacy refusal"}]}),
+    r["guards"].append({**base_guard("hguard"), "owner": "bin/alias.sh", "remedy": "bin/alias.sh --repair", "sites": [{"file": "bin/alias.sh", "match": "second legacy refusal"}]}),
+    r.update({"audited": 2}),
+))
+assert audit.audit_guards(two).ok
+assert audit.tag_legacy_sites(two) == {"guards_migrated": 2, "tags_inserted": 2, "files_modified": 1}
+assert (two / "bin/gguard.sh").read_text() == "#!/usr/bin/env bash\n# fm-guard: gguard\necho 'first legacy refusal' >&2\n# fm-guard: hguard\necho 'second legacy refusal' >&2\n"
+assert (two / "bin/alias.sh").is_symlink() and audit.audit_guards(two).ok
+
+# The codemod adds only its tag line: every other byte of a non-UTF-8 source file stays the same.
+enc = make_repo()
+(enc / "bin/gguard.sh").unlink()
+enc_head = b"# -*- coding: latin-1 -*-\nNAME = '\xe9'\ndef check():\n"
+enc_tail = b"    print('legacy exact prose refusal')\n"
+(enc / "bin/gguard.py").write_bytes(enc_head + enc_tail)
+edit_reg(enc, lambda r: r["guards"][0].update({"owner": "bin/gguard.py", "remedy": "bin/gguard.py", "sites": [{"file": "bin/gguard.py", "match": "legacy exact prose refusal"}]}))
+assert audit.tag_legacy_sites(enc)["tags_inserted"] == 1
+assert (enc / "bin/gguard.py").read_bytes() == enc_head + b"    # fm-guard: gguard\n" + enc_tail, "the codemod changed bytes outside its tag line"
 
 # A runtime file that is a symlink to a file outside the repository is never evidence.
 lnk = make_repo()
@@ -773,6 +843,20 @@ with (x1 / "bin/hints.sh").open("a", encoding="utf-8") as fh:
 rep_x1 = audit.audit_guards(x1)
 assert not rep_x1.ok and rep_x1.resurrected_count == 1
 assert any(f.rule == "X1" and f.subject_id == "gone-guard" and f.message == "bin/hints.sh:3" for f in rep_x1.findings)
+
+# Paths from Git arrive exact: a colon or a non-ASCII character in a path hides neither a retired ID nor a runtime change.
+(x1 / "bin/hints.sh").write_text("#!/usr/bin/env bash\n", encoding="utf-8")
+(x1 / "bin/legacy:adapter.sh").write_text("#!/usr/bin/env bash\necho gone-guard\n", encoding="utf-8")
+assert any(f.rule == "X1" and f.message == "bin/legacy:adapter.sh:2" for f in audit.audit_guards(x1).findings), "X1 missed a retired ID in a path that contains a colon"
+
+uni = make_repo(git_init=True)
+(uni / "bin/gguard.sh").write_text("#!/usr/bin/env bash\n. bin/café.sh\n", encoding="utf-8")
+(uni / "bin/café.sh").write_text("#!/usr/bin/env bash\nfm_refuse gguard 'denied'\n", encoding="utf-8")
+git(uni, "add", "-A")
+git(uni, "commit", "-qm", "split")
+assert audit.audit_guards(uni, mode="new-or-touched", base_ref="HEAD", emit_touched_telemetry=False).ok
+(uni / "bin/café.sh").write_text("#!/usr/bin/env bash\n", encoding="utf-8")
+assert "E1" in rules_of(audit.audit_guards(uni, mode="new-or-touched", base_ref="HEAD", emit_touched_telemetry=False)), "new-or-touched missed a runtime change in a non-ASCII path"
 
 # --- (6) Shrink-only allowlist STALE/S5 ratchet & new-or-touched telemetry ---
 rat = make_repo(git_init=True)
