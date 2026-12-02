@@ -1,0 +1,60 @@
+### S0 clean fixture: must pass
+$ python3 <worktree>/bin/fm_guard_audit.py --mode enforce --root <tmp>/clean
+AUDIT_SUMMARY mode=enforce guards=1 violations=0 allowlisted=0 stale=0 shown=0 missing=0 resurrected=0
+exit=0
+
+### S1 remove the only refusal: must fail E1
+$ python3 <worktree>/bin/fm_guard_audit.py --mode enforce --root <tmp>/e1
+VIOLATION E1 gguard: guard 'gguard' has zero live emission sites in runtime code
+AUDIT_SUMMARY mode=enforce guards=1 violations=1 allowlisted=0 stale=0 shown=1 missing=0 resurrected=0
+exit=1
+
+### S2 unregistered refusal id: must fail E2
+$ python3 <worktree>/bin/fm_guard_audit.py --mode enforce --root <tmp>/e2
+VIOLATION E2 unknown-id: bin/gguard.sh:3 emits unregistered semantic guard id 'unknown-id'
+AUDIT_SUMMARY mode=enforce guards=1 violations=1 allowlisted=0 stale=0 shown=1 missing=0 resurrected=0
+exit=1
+
+### S3a symlink bin/linked.sh -> file OUTSIDE repo that holds the only tag: must fail E1, no E2 from outside text
+lrwxr-xr-x@ 1 charlesabrooker  wheel  34 Dec  2 03:01 <tmp>/lnk/bin/linked.sh -> <tmp>/outside.sh
+$ python3 <worktree>/bin/fm_guard_audit.py --mode enforce --root <tmp>/lnk
+VIOLATION E1 gguard: guard 'gguard' has zero live emission sites in runtime code
+AUDIT_SUMMARY mode=enforce guards=1 violations=1 allowlisted=0 stale=0 shown=1 missing=0 resurrected=0
+exit=1
+
+--- json: does outside text leak?
+0
+
+### S3b SAME fixture, PRE-FIX auditor (e0cf6758a~1): shows the old hole
+$ python3 <tmp>/audit_prefix.py --mode enforce --root <tmp>/lnk
+VIOLATION E2 unknown-id: bin/linked.sh:3 emits unregistered semantic guard id 'unknown-id'
+AUDIT_SUMMARY mode=enforce guards=1 violations=1 allowlisted=0 stale=0 shown=1 missing=0 resurrected=0
+exit=1
+
+### S3c same content as a real in-repo file: tag is read (control)
+$ python3 <worktree>/bin/fm_guard_audit.py --mode enforce --root <tmp>/real
+AUDIT_SUMMARY mode=enforce guards=1 violations=0 allowlisted=0 stale=0 shown=0 missing=0 resurrected=0
+exit=0
+
+### S3d symlink to a file INSIDE the repo: still readable, must pass
+$ python3 <worktree>/bin/fm_guard_audit.py --mode enforce --root <tmp>/inl
+AUDIT_SUMMARY mode=enforce guards=1 violations=0 allowlisted=0 stale=0 shown=0 missing=0 resurrected=0
+exit=0
+
+### S4a legacy sites selector with absolute path /etc/hosts: must be rejected
+$ python3 <worktree>/bin/fm_guard_audit.py --mode enforce --root <tmp>/abs
+VIOLATION E1 gguard: site marker file '/etc/hosts' is outside the repository
+VIOLATION E1 gguard: guard 'gguard' has zero live emission sites in runtime code
+AUDIT_SUMMARY mode=enforce guards=1 violations=2 allowlisted=0 stale=0 shown=2 missing=0 resurrected=0
+exit=1
+
+### S4b legacy sites selector with ../ path: must be rejected
+$ python3 <worktree>/bin/fm_guard_audit.py --mode enforce --root <tmp>/dd
+VIOLATION E1 gguard: site marker file '../escape.sh' is outside the repository
+VIOLATION E1 gguard: guard 'gguard' has zero live emission sites in runtime code
+AUDIT_SUMMARY mode=enforce guards=1 violations=2 allowlisted=0 stale=0 shown=2 missing=0 resurrected=0
+exit=1
+
+--- auto-tag codemod must not edit the outside file
+AUTO_TAG_SUMMARY guards_migrated=0 tags_inserted=0 files_modified=0
+outside file unchanged

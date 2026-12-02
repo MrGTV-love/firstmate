@@ -1,0 +1,21 @@
+### bash: 3-arg refusal, control chars, caller exit code kept
+REFUSED [sample-guard]: bad?line
+remedy: run bin/fix.sh
+exit=17
+### bash: 8-arg machine refusal writes friction ledger in a throwaway FM_HOME
+REFUSED: guard=FM-TEARDOWN-PRESERVATION rule=unlanded-copy missing=commit missing
+completing-command: FM_FRICTION_OPERATION_ID=84ad5a23-a117-4fde-b7e9-c6160b9372a1 FM_FRICTION_EPISODE_ID=84ad5a23-a117-4fde-b7e9-c6160b9372a1 git push
+exit=9
+ledger rows: 1
+['actor', 'adjudication', 'at', 'attempt_id', 'elapsed_ms', 'episode_id', 'event_id', 'execution_kind', 'exit_kind', 'exit_printed', 'first_block_at', 'guard_id', 'guard_revision', 'new_information', 'operation_id', 'outcome', 'proof_digest', 'reason', 'rule_id', 'schema', 'subject', 'task_id', 'theater']
+### python
+REFUSED [sample-guard]: bad?line?
+remedy: run?bin/fix.sh
+ValueError: invalid guard_id 'Bad ID': expected lowercase-kebab or FM-* identifier
+exit=0
+### node ESM
+node:1: command not found: _nvm_lazy_load
+REFUSED [sample-guard]: bad?line?
+remedy: run?bin/fix.sh
+RangeError: invalid guardId "Bad ID": expected lowercase-kebab or FM-* identifier
+exit=0

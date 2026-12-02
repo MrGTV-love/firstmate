@@ -1,0 +1,112 @@
+### A0 baseline (no mutation)
+$ fm_guard_audit.py --mode enforce --counts
+AUDIT_SUMMARY mode=enforce guards=202 violations=0 allowlisted=0 stale=0 shown=0 missing=0 resurrected=0
+exit=0
+
+### A1 remove the only refusal site of guard merge-checks-green (expect E1)
+$ fm_guard_audit.py --mode enforce
+VIOLATION E1 merge-checks-green: guard 'merge-checks-green' has zero live emission sites in runtime code
+AUDIT_SUMMARY mode=enforce guards=202 violations=1 allowlisted=0 stale=0 shown=1 missing=0 resurrected=0
+exit=1
+
+### A2 add fm_refuse with an unregistered id (expect E2)
+$ fm_guard_audit.py --mode enforce
+VIOLATION E2 totally-unknown-guard-xyz: bin/fm-pr-merge.sh:2475 emits unregistered semantic guard id 'totally-unknown-guard-xyz'
+AUDIT_SUMMARY mode=enforce guards=202 violations=1 allowlisted=0 stale=0 shown=1 missing=0 resurrected=0
+exit=1
+
+### A3 name a retired guard id in live code (expect resurrected / X1)
+$ fm_guard_audit.py --mode enforce
+RESURRECTED jev-posttool-advisory bin/fm-pr-merge.sh:2475
+AUDIT_SUMMARY mode=enforce guards=202 violations=0 allowlisted=0 stale=0 shown=0 missing=0 resurrected=1
+exit=1
+
+### A4 allowlist allowed:[null] under new-or-touched (expect S5)
+$ fm_guard_audit.py --mode new-or-touched --base HEAD
+VIOLATION S5 allowlist: allowlist contains a malformed entry
+AUDIT_SUMMARY mode=new-or-touched guards=202 violations=1 allowlisted=0 stale=0 shown=1 missing=0 resurrected=0
+exit=1
+
+### A5 allowlist 'allowed' key missing (expect S5)
+$ fm_guard_audit.py --mode enforce
+VIOLATION S5 allowlist: allowlist is not an object with an allowed array: /private/tmp/fmga.u5tI5X/copy/docs/guards/lint-allowlist.json
+AUDIT_SUMMARY mode=enforce guards=202 violations=1 allowlisted=0 stale=0 shown=1 missing=0 resurrected=0
+exit=1
+
+$ fm_guard_audit.py --mode new-or-touched --base HEAD
+VIOLATION S5 allowlist: allowlist is not an object with an allowed array: /private/tmp/fmga.u5tI5X/copy/docs/guards/lint-allowlist.json
+VIOLATION S5 allowlist: schema_version dropped below 2, which would unseal the burn-down list
+AUDIT_SUMMARY mode=new-or-touched guards=202 violations=2 allowlisted=0 stale=0 shown=2 missing=0 resurrected=0
+exit=1
+
+### A6 guard's only site is a legacy selector on /etc/hosts (must NOT resolve; expect failure)
+$ fm_guard_audit.py --mode enforce
+VIOLATION E1 merge-checks-green: site marker file '/etc/hosts' is outside the repository
+VIOLATION E1 merge-checks-green: guard 'merge-checks-green' has zero live emission sites in runtime code
+AUDIT_SUMMARY mode=enforce guards=202 violations=2 allowlisted=0 stale=0 shown=2 missing=0 resurrected=0
+exit=1
+
+--- json must not contain /etc/hosts line text:
+emission sites for guard: []
+
+### A7 only site is a tag in an out-of-repo file reached by bin/x.sh symlink (must NOT satisfy E1)
+$ fm_guard_audit.py --mode enforce
+VIOLATION E1 merge-checks-green: guard 'merge-checks-green' has zero live emission sites in runtime code
+AUDIT_SUMMARY mode=enforce guards=202 violations=1 allowlisted=0 stale=0 shown=1 missing=0 resurrected=0
+exit=1
+
+### A8 remove a touched guard's site, new-or-touched vs base (expect failure)
+$ fm_guard_audit.py --mode new-or-touched --base HEAD
+VIOLATION E1 merge-checks-green: guard 'merge-checks-green' has zero live emission sites in runtime code
+AUDIT_SUMMARY mode=new-or-touched guards=202 violations=1 allowlisted=0 stale=0 shown=1 missing=0 resurrected=0
+exit=1
+
+### A9 hook registration points at a missing script (expect MISSING / W1)
+$ fm_guard_audit.py --mode enforce
+VIOLATION R7 guard-watcher-down-warning: nonexistent owner file bin/fm-guard.sh
+VIOLATION R7 queued-wakes-warning: nonexistent owner file bin/fm-guard.sh
+VIOLATION E1 queued-wakes-warning: site marker 'WARNING: queued wakes pending' in bin/fm-guard.sh matches no site
+VIOLATION E1 queued-wakes-warning: guard 'queued-wakes-warning' has zero live emission sites in runtime code
+VIOLATION R7 primary-tangle-warning: nonexistent owner file bin/fm-guard.sh
+VIOLATION E1 primary-tangle-warning: site marker 'WORKTREE TANGLE - PRIMARY CHECKOUT IS ON A FEATURE BRANCH' in bin/fm-guard.sh matches no site
+VIOLATION E1 primary-tangle-warning: guard 'primary-tangle-warning' has zero live emission sites in runtime code
+AUDIT_SUMMARY mode=enforce guards=202 violations=7 allowlisted=0 stale=0 shown=7 missing=3 resurrected=0
+exit=1
+
+### A10 --auto-tag-sites --dry-run on green tree changes nothing
+$ fm_guard_audit.py --auto-tag-sites --dry-run
+AUTO_TAG_SUMMARY guards_migrated=72 tags_inserted=82 files_modified=43
+exit=0
+
+status-lines=0
+### A11 real --auto-tag-sites on the copy, then enforce, then remove relaunch billing refusal
+AUTO_TAG_SUMMARY guards_migrated=72 tags_inserted=82 files_modified=43
+      44
+AUDIT_SUMMARY mode=enforce guards=202 violations=0 allowlisted=0 stale=0 shown=0 missing=0 resurrected=0
+exit=0
+billing selectors kept: [{"file": "bin/fm-api-key-guard-lib.sh", "match": "would reach the claude worker through config/launch-env-allowlist"}, {"file": "bin/fm-api-key-guard-lib.sh", "match": "is set in the tmux session environment and would reach the claude worker"}, {"file": "bin/fm-api-key-guard-lib.sh", "match": "is set in the tmux global environment and would reach the claude worker"}, {"file": "bin/fm-control.sh", "match": "|| die \"refused before stopping $ID: an Anthropic credential would reach the replacement worker\""}]
+### A12 after migration, delete relaunch billing refusal in bin/fm-control.sh (expect E1)
+3030:      || die "refused before stopping $ID: an Anthropic credential would reach the replacement worker"
+VIOLATION E1 claude-api-billing: site marker '|| die "refused before stopping $ID: an Anthropic credential would reach the replacement worker"' in bin/fm-control.sh matches no site
+AUDIT_SUMMARY mode=enforce guards=202 violations=1 allowlisted=0 stale=0 shown=1 missing=0 resurrected=0
+exit=
+A12 audit exit code (re-run, same mutated tree)=1
+### A13 hook registration (.codex/hooks.json) names a script that does not exist (expect MISSING, W1)
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+$ fm_guard_audit.py --mode enforce
+MISSING bin/fm-turnend-guard-gone.sh registration=.codex/hooks.json
+AUDIT_SUMMARY mode=enforce guards=202 violations=0 allowlisted=0 stale=0 shown=0 missing=1 resurrected=0
+exit=1
+
+wiring_missing_count= 1
+### A14 control for A7: same tag in a REGULAR in-repo bin/x.sh satisfies E1 (expect exit 0)
+$ fm_guard_audit.py --mode enforce
+AUDIT_SUMMARY mode=enforce guards=202 violations=0 allowlisted=0 stale=0 shown=0 missing=0 resurrected=0
+exit=0
+
+### A15 same file content moved outside the repo, bin/x.sh is now a symlink to it (expect E1)
+$ fm_guard_audit.py --mode enforce
+VIOLATION E1 merge-checks-green: guard 'merge-checks-green' has zero live emission sites in runtime code
+AUDIT_SUMMARY mode=enforce guards=202 violations=1 allowlisted=0 stale=0 shown=1 missing=0 resurrected=0
+exit=1
+

@@ -1,0 +1,22 @@
+### bash
+REFUSED [sample-guard]: push blocked
+remedy: run bin/fix.sh
+exit=17
+### python
+['Any', 'TextIO', 'annotations', 'fm_refuse', 'fm_refuse_text', 're', 'sys']
+(guard_id: 'str', message: 'str', *, remedy: 'str | None' = None, file: 'TextIO | None' = <object object at 0x100698610>) -> 'str'
+### node
+node:1: command not found: _nvm_lazy_load
+[ 'fmRefuse', 'fmRefuseText', 'fm_refuse' ]
+### python live call
+REFUSED [sample-guard]: push?blocked
+remedy: run bin/fix.sh
+exit=17
+### node live call
+REFUSED [sample-guard]: push?blocked
+exit=17
+### node live call with options object
+REFUSED [sample-guard]: push?blocked
+remedy: run bin/fix.sh
+exit=17
+NOTE: the first 'node live call' passed the remedy as a bare string; the API takes an options object {remedy}. The second node call is the correct form.

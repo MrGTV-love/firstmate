@@ -1,0 +1,65 @@
+### change only: bin/fm_guard_audit.py
+tests/fm-guard-audit.test.sh
+tests/fm-guard-audit-closure.test.sh
+exit=0
+count=2
+
+### change only: bin/fm_refuse.py
+tests/fm-guard-audit.test.sh
+exit=0
+count=1
+
+### change only: bin/fm-refuse-lib.sh
+tests/fm-pr-merge-checks.test.sh
+tests/fm-pr-merge-forges.test.sh
+tests/fm-pr-merge.test.sh
+tests/fm-pr-ready-reconcile.test.sh
+tests/fm-pr-reviewers.test.sh
+tests/fm-pr-state.test.sh
+tests/fm-review-diff.test.sh
+tests/fm-review-record-calibrated.test.sh
+tests/fm-review-record.test.sh
+tests/fm-teardown-bundle-sweep.test.sh
+tests/fm-teardown-bundle.test.sh
+tests/fm-teardown-by-path-audit.test.sh
+tests/fm-teardown-by-path-edge.test.sh
+tests/fm-teardown-by-path.test.sh
+tests/fm-teardown-cleanup.test.sh
+tests/fm-teardown-closeout.test.sh
+tests/fm-teardown-copy-closeout.test.sh
+tests/fm-teardown-docker.test.sh
+tests/fm-teardown-kept-e2e.test.sh
+tests/fm-teardown-kept-helper.test.sh
+tests/fm-teardown-locks.test.sh
+tests/fm-teardown-pipeline.test.sh
+tests/fm-teardown-pool-nested.test.sh
+tests/fm-teardown-pool-pending.test.sh
+tests/fm-teardown-pool-rerun.test.sh
+tests/fm-teardown-pool.test.sh
+tests/fm-teardown-pool-real-treehouse.test.sh
+tests/fm-teardown-real-treehouse.test.sh
+tests/fm-teardown-retained.test.sh
+tests/fm-teardown.test.sh
+tests/fm-x-mode.test.sh
+tests/fm-control-relaunch-real-treehouse.test.sh
+tests/fm-spawn-acquisition-real-treehouse.test.sh
+tests/fm-spawn-real-treehouse.test.sh
+tests/fm-gotmp.test.sh
+tests/fm-guard-audit.test.sh
+tests/fm-contributions.test.sh
+tests/fm-copy-sweep-orphan.test.sh
+tests/fm-copy-sweep.test.sh
+tests/fm-record-paths-scan.test.sh
+exit=0
+count=118
+
+family size for comparison: pure-contract-unit=61
+### change only: bin/fm_refuse.mjs
+tests/fm-guard-audit.test.sh
+
+### change only: bin/fm_refuse.d.ts
+tests/fm-guard-audit.test.sh
+
+### change only: bin/fm_refuse.d.mts
+tests/fm-guard-audit.test.sh
+
