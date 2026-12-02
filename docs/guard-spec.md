@@ -149,16 +149,17 @@ Runtime modules bind guard refusals to `docs/guards/registry.json` by stable sem
 - Literal refusal markers: `REFUSED [<guard_id>]:` and `REFUSED: guard=<guard_id>` outside comments and docstrings.
 - Source-level semantic tags: `# fm-guard: <guard_id>[, <guard_id>...]` or `// fm-guard: <guard_id>[, <guard_id>...]` for exact-stderr-pinned legacy lines and declarative YAML configurations.
 
-Guard telemetry (`bin/fm-guard-event.sh <guard_id> <decision>`, `fm_guard_event`, and module-level `GUARDS` telemetry maps in Python) is not a refusal site and never satisfies E1; its `<guard_id>` is still checked by E2.
+Guard telemetry (`bin/fm-guard-event.sh <guard_id> <decision>`, `fm_guard_event`, and module-level `GUARDS` telemetry maps in Python) is not a refusal site and never satisfies E1 through semantic discovery; its `<guard_id>` is still checked by E2.
 Inside a shell file, a heredoc fed to `python`, `node`, `bun`, or `deno` is scanned as that language, a heredoc fed to `bash`, `sh`, or `zsh` is scanned as shell, and any other heredoc body is data in which only the literal `REFUSED` markers count.
 
 Uppercase pilot friction-ledger family identifiers (`FM-[A-Z0-9-]+`) remain excluded from lowercase-kebab registry ID checks (`^[a-z0-9][a-z0-9-]*$`).
-During phased migration, a guard without a semantic token may still carry `sites` selectors (`{file, match, within?}`) in `docs/guards/registry.json`, with no per-file `count` or hash `key` pins; `bin/fm_guard_audit.py` checks `file` first and falls back only to the guard's own `owner` and `emitters` files when a monolith is split, while a selector that matches nothing there (or matches only comment, docstring, `--help`, `usage`, or telemetry-call text) fails E1 as stale.
+During phased migration, a guard without a semantic token may still carry `sites` selectors (`{file, match, within?}`) in `docs/guards/registry.json`, with no per-file `count` or hash `key` pins; `bin/fm_guard_audit.py` checks `file` first and falls back only to the guard's own `owner` and `emitters` files when a monolith is split, while a selector that matches nothing there (or matches only comment, docstring, `--help`, or `usage` text, or only lines that name the telemetry writer as `fm-guard-event.sh`, `fm_guard_event`, `guardEvent(`, or `GUARD_EVENT_WRITER`) fails E1 as stale.
+A legacy selector masks no other telemetry form, so one that matches a Python `GUARDS` map line or a telemetry wrapper call still resolves.
 `bin/fm_guard_audit.py --auto-tag-sites` deterministically inserts inline semantic tags at legacy sites and removes migrated `sites` blocks; a guard keeps its `sites` when any target line sits inside a heredoc body, a multi-line string or command substitution, or a block comment, where a comment line would change or break the host code, or in a Perl, jq, YAML, TOML, JSON, or unrecognized file, where the codemod cannot prove a comment line safe (hand-written tags there are still recognized).
 
 Rules E1, E2, W1, X1, and S5 are mechanically checked alongside R1 through R9:
 
-- **E1** Every active non-prose guard in `docs/guards/registry.json` resolves to at least one live refusal site via semantic `<guard_id>` discovery or phased legacy `sites` fallback; telemetry calls do not count.
+- **E1** Every active non-prose guard in `docs/guards/registry.json` resolves to at least one live refusal site via semantic `<guard_id>` discovery or phased legacy `sites` fallback; telemetry does not count, within the legacy-selector limit stated above.
 - **E2** Every explicit lowercase-kebab semantic `<guard_id>` emitted in runtime code, by a refusal or by telemetry, belongs to `docs/guards/registry.json`.
 - **W1** Every script path referenced by a harness hook registration resolves to an existing file under the repository root; only tracked registration files and those named by `--registrations` are read, so an untracked draft is ignored.
 - **X1** Every retired guard ID in `docs/guards/retired.json` has zero live references outside `retired.json` and its own `retirement_test` after masking literal occurrences of `retirement_test`.
