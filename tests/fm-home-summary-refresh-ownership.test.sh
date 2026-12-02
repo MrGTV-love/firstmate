@@ -108,9 +108,12 @@ def released(path):
         assert not os.path.lexists(lock), f"refresh left {suffix} held"
 
 def wake_count(path):
-    queue = path / "state/.wake-queue"
+    res = subprocess.run(
+        [sys.executable, str(root / "bin/fm_supervision_store.py"), "wake", "list", "--readonly", "--state", str(path / "state")],
+        capture_output=True, text=True, check=False,
+    )
     return sum(row.split("\t")[2:4] == ["check", "home-summary-refresh"]
-               for row in queue.read_text().splitlines()) if queue.exists() else 0
+               for row in res.stdout.splitlines()) if res.returncode == 0 else 0
 
 try:
     for idle in ("0", "1"):

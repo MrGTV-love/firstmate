@@ -64,7 +64,10 @@ fm_afk_clear_stale_artifacts() {  # <state-dir>
   rm -f "$state/.subsuper-escalations" \
         "$state/.subsuper-escalations.since" \
         "$state/.subsuper-inject-wedged" \
-        "$state/.subsuper-unknown-acked" 2>/dev/null
+        "$state/.subsuper-unknown-acked" 2>/dev/null || true
+  if [ -e "$state/supervision.sqlite" ]; then
+    _fm_wake_store timers away --state "$state" clear-session-artifacts >/dev/null
+  fi
 }
 
 daemon_lock_owner() {

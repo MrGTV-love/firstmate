@@ -57,7 +57,7 @@ test_report_lists_every_copy_and_changes_nothing() {
   assert_absent "$HOMED/data/copy-sweep.log" "report wrote a removal log"
   assert_absent "$HOMED/state/copy-sweep.record" "report wrote a budget record"
   assert_absent "$HOMED/state/copy-sweep.sizes" "report wrote a size cache"
-  assert_absent "$HOMED/state/.wake-queue" "report raised a wake"
+  [ "$(fm_test_wake_count "$HOMED/state")" = 0 ] || fail "report raised a wake"
   FAKE_LSOF_CWD="$(copy_path proc)/sub" run_sweep
   second=$OUT
   [ "$first" = "$second" ] || fail "a second report differs from the first: $(diff <(printf '%s\n' "$first") <(printf '%s\n' "$second") | head -5)"
@@ -84,7 +84,7 @@ test_live_nested_copies_are_named_once_with_age_and_left_untouched() {
   assert_contains "$report_line" 'nested copies=2:' 'report did not count both live copies'
   assert_contains "$report_line" "$(copy_path locked-live) (task=outer-task age=3600s source=lock)" 'lock age or absolute path missing'
   assert_contains "$report_line" "$(copy_path unlocked-live) (task=outer-task age=86400s source=directory)" 'directory age or absolute path missing'
-  assert_absent "$HOMED/state/.wake-queue" 'report raised a wake'
+  [ "$(fm_test_wake_count "$HOMED/state")" = 0 ] || fail 'report raised a wake'
   first=$OUT
   FM_COPY_SWEEP_NOW=1893456000 run_sweep
   assert_equals "$first" "$OUT" 'a second report with the clock pinned differs from the first'
@@ -2707,12 +2707,12 @@ test_apply_raises_the_wake_through_the_queue_once() {
   printf 'default-pool off\ncontainer %s 5\ncache-max-age 0\n' "$SLOT" > "$HOMED/config/copy-budget"
   run_sweep --apply
   [ "$RC" = 0 ] || fail "apply failed ($RC): $OUT"
-  rows=$(grep -c . "$HOMED/state/.wake-queue")
+  rows=$(fm_test_wake_count "$HOMED/state")
   [ "$rows" = 1 ] || fail "expected one queued wake, got $rows"
-  awk -F '\t' '$3 == "check" && $5 ~ /copy-sweep: container .* is over its budget: 12.00 GiB against 5 GiB/' "$HOMED/state/.wake-queue" | grep -q . \
-    || fail "the queued wake is not the budget wake: $(cat "$HOMED/state/.wake-queue")"
+  fm_test_wake_lines "$HOMED/state" | awk -F '\t' '$3 == "check" && $5 ~ /copy-sweep: container .* is over its budget: 12.00 GiB against 5 GiB/' | grep -q . \
+    || fail "the queued wake is not the budget wake: $(fm_test_wake_lines "$HOMED/state")"
   run_sweep --apply
-  [ "$(grep -c . "$HOMED/state/.wake-queue")" = 1 ] || fail "a second apply queued another wake"
+  [ "$(fm_test_wake_count "$HOMED/state")" = 1 ] || fail "a second apply queued another wake"
   pass "apply raises the budget wake once through the wake queue"
 }
 
@@ -3045,13 +3045,13 @@ test_a_cut_check_keeps_the_standing_budgets_it_did_not_reach() {
   for n in 2 3 4 5 6; do add_pool_slot "$n"; done
   run_sweep --apply
   [ "$RC" = 0 ] || fail "apply failed ($RC): $OUT"
-  [ "$(grep -c . "$HOMED/state/.wake-queue")" = 1 ] || fail "apply should queue one wake for the six budgets"
+  [ "$(fm_test_wake_count "$HOMED/state")" = 1 ] || fail "apply should queue one wake for the six budgets"
   FAKE_GIT_SLEEP_ENUM=2 FM_CHECK_TIMEOUT=11 run_sweep check
   [ "$RC" = 0 ] && [ -z "$OUT" ] || fail "a cut check woke for a standing condition: $RC $OUT"
   record=$(cat "$HOMED/state/copy-sweep.record")
   assert_contains "$record" "over"$'\t'"container:$(slot_of 6)" "a cut check forgot a standing budget it did not reach"
   run_sweep --apply
-  [ "$(grep -c . "$HOMED/state/.wake-queue")" = 1 ] || fail "a cut check made the next apply wake again for a standing budget"
+  [ "$(fm_test_wake_count "$HOMED/state")" = 1 ] || fail "a cut check made the next apply wake again for a standing budget"
   FAKE_LOAD=99 FAKE_GIT_SLEEP_ENUM=2 FM_CHECK_TIMEOUT=11 run_sweep check
   FAKE_LOAD=99 FAKE_GIT_SLEEP_ENUM=2 FM_CHECK_TIMEOUT=11 run_sweep check
   rows=$(grep -c "^skip"$'\t' "$HOMED/state/copy-sweep.record")

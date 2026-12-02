@@ -385,16 +385,27 @@ export FM_STATUS_IDENTITY_READER="$dir/identity-reader"
 . "$root/bin/fm-watch.sh"
 STATE="$dir/state"
 mark_all() {  # also commit each heartbeat marker when asked
-  local f task hb size ident
+  local f task size ident
   for f in "$STATE"/*.status; do
     fm_wake_status_mark_current "$STATE" "$f" || echo "mark failed: $f"
     [ "${1-}" = heartbeat ] || continue
-    task=${f##*/}; task=${task%.status}
-    status_heartbeat_seen_marker_path_to hb "$STATE" "$task"
     _fm_status_file_size "$f" size
     _fm_open_decisions_file_ident "$f" ident
-    status_presentation_marker_commit "$hb" "$f" "$size" "$ident" || echo "heartbeat mark failed: $f"
+    _fm_classify_store status commit-signal --state "$STATE" --consumer heartbeat --endpoint "$size" --ident "$ident" "$f" "" >/dev/null || echo "heartbeat mark failed: $f"
   done
+}
+hb_state() {  # <task-id> -> "<hb_surfaced_offset>@<file_ident>@<hb_reported_sig>"
+  python3 - "$root/bin/fm_supervision_store.py" "$STATE" "$1" <<'PY'
+import os, sys
+sys.path.insert(0, os.path.dirname(sys.argv[1]))
+from fm_supervision_store import SupervisionStore
+row = SupervisionStore(sys.argv[2], readonly=True)._with_ro(
+    lambda c: c.execute("SELECT hb_surfaced_offset, file_ident, hb_reported_sig FROM status_cursors WHERE task_id=?", (sys.argv[3],)).fetchone(),
+    default=None,
+)
+if row:
+    print(f"{row[0]}@{row[1]}@{row[2]}")
+PY
 }
 grow_logs() {  # every log gains a line; only the seen marker follows it
   local f
@@ -435,18 +446,18 @@ grow_logs
 if [ "$mode" = shifted ]; then
   printf 'strong:16777233:123:2026-10-09 12:34:56' > "$dir/identity"
   quiet_scan
-  case "$(cat "$STATE/.hb-surfaced-task-1")" in
+  case "$(hb_state task-1)" in
     *@strong:16777233:*) ;;
     *) echo "the scan did not migrate the classified heartbeat position to the new device" ;;
   esac
 fi
 quiet_scan
-hb_before=$(cat "$STATE/.hb-surfaced-task-1")
+hb_before=$(hb_state task-1)
 _FMB_COMMANDS=0
 trap '_FMB_COMMANDS=$((_FMB_COMMANDS + 1))' DEBUG
 scan_signals > /dev/null
 trap - DEBUG
-[ "$(cat "$STATE/.hb-surfaced-task-1")" = "$hb_before" ] || echo "the scan rewrote a lagging $mode heartbeat marker it could not migrate"
+[ "$(hb_state task-1)" = "$hb_before" ] || echo "the scan rewrote a lagging $mode heartbeat marker it could not migrate"
 printf '%s %s' "$quiet" "$_FMB_COMMANDS" > "$FMB_LOG"
 SH
   : > "$log"

@@ -186,8 +186,8 @@ For a counted run at its `ci` step the daemon logs it as `warning: CI fix failed
 Each such refusal spends one of the run's `auto_fix.ci` attempts; after the last one the CI findings park as the ordinary ask-user decision, whose owner answers it once capacity has returned.
 A run that is not counted reaches the hold bound only as a failed launch, and its run fails with it; its owner restarts the run once capacity has returned.
 Every hold (the first time the gate is not admitted, whatever the cause: a decision that does not fit, a start ahead of it, or start-lock contention however short), admission after a hold and refusal also appends one check wake naming the run, the reason and the time waited to the root home's wake queue, the durable record supervision drains.
-The gate never waits for the wake queue's lock: when another process holds it, the wake is spilled to the root home's `state/.wake-spill.<seq>`, and the next append to that queue, or the watcher's next start, replays it.
-A spill is published by a hard link that never replaces an existing spill, so a gate's spill and the watcher's, or two gates', each keep their own file.
+The gate never waits to append that wake: it writes the row straight to the root home's `state/supervision.sqlite` without taking the wake-queue directory lock, so a held `state/.wake-queue.lock` does not delay it.
+When another writer holds the store itself, the append gives up at once and the gate logs `check not recorded`: an unrecorded hold line refuses the launch, and an unrecorded refusal line is not retried.
 The live launcher is captain-private host configuration outside this repository: the gate protects nothing until that one line is applied, and a fix-round agent launched through any other path is not gated.
 
 ### Activation

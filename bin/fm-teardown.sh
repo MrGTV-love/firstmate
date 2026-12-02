@@ -951,13 +951,11 @@ for _teardown_source in \
   fm-task-docker-lib.sh \
   fm-backend.sh \
   fm-control-lib.sh \
+  fm-lock-core-lib.sh \
+  fm-slot-lock-lib.sh \
   fm-lock-lib.sh \
   fm-classify-lib.sh \
   fm-status-record-lib.sh \
-  fm-status-decision-lib.sh \
-  fm-status-event-lib.sh \
-  fm-status-wake-lib.sh \
-  fm-status-io-lib.sh \
   fm-file-identity-lib.sh \
   fm-status-cap-lib.sh \
   fm-utc-lib.sh \
@@ -2889,11 +2887,8 @@ teardown_entry_checks() {
     teardown_preflight_removable "$path" "runtime record" || return 1
   done
   if ! status_retire_presentation_task_ready "$STATE" "$ID" "$TEARDOWN_RUN_DIR"; then
-    TEARDOWN_PREFLIGHT_ERROR="the shared status manifest $STATE/.status-presentation-cursor cannot be retired for task $ID (not a readable regular file, a row that does not parse, or a state directory that cannot be written)"
+    TEARDOWN_PREFLIGHT_ERROR="the supervision store $STATE/supervision.sqlite cannot be retired for task $ID (not a readable regular file, or a state directory that cannot be written)"
     return 1
-  fi
-  if [ "$STATUS_RETIRE_REWRITES" = 1 ]; then
-    teardown_preflight_removable "$STATE/.status-presentation-cursor" "status manifest" || return 1
   fi
   if [ "$KIND" != secondmate ] && owed=$(teardown_return_pending_owed_slot) \
      && ! teardown_route_covers_slot "$owed"; then

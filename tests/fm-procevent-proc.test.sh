@@ -138,9 +138,9 @@ result="$STATE_E/procevent-inbox/proc-guard.1.result"
 census=$(sed -n 's/^census: //p' "$result")
 [ -f "$census" ] || fail "the captured result names a missing census: $census"
 # shellcheck disable=SC2016 # $3 and $4 are awk field references.
-fm_test_wait_until --while-alive "$RUNNER" --cycles 20 "$SAMPLES" --progress-file "$STATE_E/.wake-queue" -- awk -F '\t' '$3 == "check" && $4 == "procevent:proc-guard:1" { found = 1 } END { exit !found }' "$STATE_E/.wake-queue" \
-  || fail "no durable wake was queued for the pile-up: $(cat "$STATE_E/.wake-queue" 2>/dev/null)"
-[ "$(awk -F '\t' '$3 == "check"' "$STATE_E/.wake-queue" | grep -c .)" = 1 ] || fail "more than one wake for one pile-up"
+fm_test_wait_until --while-alive "$RUNNER" --cycles 20 "$SAMPLES" -- bash -c '. "$1"; fm_test_wake_lines "$2" | awk -F "\t" '\''$3 == "check" && $4 == "procevent:proc-guard:1" { found = 1 } END { exit !found }'\''' _ "$ROOT/tests/lib.sh" "$STATE_E" \
+  || fail "no durable wake was queued for the pile-up: $(fm_test_wake_lines "$STATE_E")"
+[ "$(fm_test_wake_lines "$STATE_E" | awk -F '\t' '$3 == "check"' | grep -c .)" = 1 ] || fail "more than one wake for one pile-up"
 [ -f "$STATE_E/procevent/proc-guard.source" ] || fail "a pile-up retired the standing detector"
 pass "a pile-up becomes one census and one durable wake, and the detector stays registered"
 
@@ -148,7 +148,7 @@ HOME_F=$(new_home competitor)
 in_home "$HOME_F" "$ADAPTER" arm --limit 1000000000 --hold 1 --interval 0.2 >/dev/null || fail "competing arm failed"
 sleep 4
 in_home "$HOME_F" "$ADAPTER" arm --limit 1 --hold 1 --interval 0.2 >/dev/null || fail "competing rearm failed"
-[ "$(awk -F '\t' '$3 == "check"' "$STATE_E/.wake-queue" | grep -c .)" = 1 ] || fail "a second wake appeared while the count stayed high"
+[ "$(fm_test_wake_lines "$STATE_E" | awk -F '\t' '$3 == "check"' | grep -c .)" = 1 ] || fail "a second wake appeared while the count stayed high"
 [ ! -e "$STATE_E/procevent-inbox/proc-guard.2.result" ] || fail "a second result was captured while the count stayed high"
 [ "$(census_n "$STATE_E")" = 1 ] || fail "a second census was written while the count stayed high"
 [ "$(census_n "$HOME_F/state")" = 0 ] || fail "a competing home captured the same pile-up"

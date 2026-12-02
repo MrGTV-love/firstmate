@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 
 FM_IDLE_REAP_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# shellcheck source=bin/fm-wake-lib.sh
-. "$FM_IDLE_REAP_LIB_DIR/fm-wake-lib.sh"
+# shellcheck source=bin/fm-slot-lock-lib.sh
+. "$FM_IDLE_REAP_LIB_DIR/fm-slot-lock-lib.sh"
 # shellcheck source=bin/fm-classify-lib.sh
 . "$FM_IDLE_REAP_LIB_DIR/fm-classify-lib.sh"
 # shellcheck source=bin/fm-backend.sh

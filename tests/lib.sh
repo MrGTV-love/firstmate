@@ -1712,7 +1712,7 @@ fm_test_inbox_records() {
 }
 
 # fm_test_fold <status-file>: run the durable open-decision fold (status_open_decisions,
-# bin/fm-status-decision-lib.sh - the source of the drain's OPEN DECISIONS section) on a
+# bin/fm-classify-lib.sh - the source of the drain's OPEN DECISIONS section) on a
 # fixture status log the test wrote itself. The test fails unless the log is still a
 # readable regular file (the fold answers empty for a missing, unreadable or symlinked
 # log, so an empty answer would prove nothing) and the fold exits 0 with pipefail set in
@@ -1727,7 +1727,7 @@ fm_test_fold() {
   [ -f "$1" ] && [ -r "$1" ] && [ ! -L "$1" ] \
     || fail "the status log $1 is missing, unreadable or a symlink, so its fold proves nothing"
   # shellcheck disable=SC2016,SC2034 # The child shell expands $1/$2; FM_TEST_FOLD is read by the calling suite.
-  FM_TEST_FOLD=$(bash -c 'set -o pipefail; . "$1" && status_open_decisions "$2"' _ "$ROOT/bin/fm-status-decision-lib.sh" "$1") || rc=$?
+  FM_TEST_FOLD=$(bash -c 'set -o pipefail; . "$1" && status_open_decisions "$2"' _ "$ROOT/bin/fm-classify-lib.sh" "$1") || rc=$?
   [ "$rc" -eq 0 ] || fail "the fold of $1 exited $rc"
 }
 
@@ -1804,7 +1804,7 @@ fm_test_base_path_sans() {
   for src in "${dirs[@]}"; do
     [ -d "$src" ] || continue
     for entry in "$src"/*; do
-      [ -e "$entry" ] || [ -L "$entry" ] || continue
+      [ -e "$entry" ] && [ ! -d "$entry" ] && [ -x "$entry" ] || continue
       name=${entry##*/}
       [ -e "$dir/$name" ] && continue
       skip=0
@@ -2057,4 +2057,239 @@ fm_test_wait_until() (
 readonly FM_TEST_TREE_PROCS=128
 fm_test_tree_leash() {
   "$ROOT/bin/fm-proc-budget.sh" --own-procs "$FM_TEST_TREE_PROCS" -- "$@"
+}
+
+# Store inspection and sandbox runtime helpers for migrated tests.
+if [ -z "${FM_TEST_REAL_PYTHON3:-}" ]; then
+  FM_TEST_REAL_PYTHON3=$(command -v python3 2>/dev/null || printf 'python3')
+  case "$FM_TEST_REAL_PYTHON3" in
+    */.pyenv/shims/python3)
+      if command -v pyenv >/dev/null 2>&1; then
+        FM_TEST_REAL_PYTHON3=$(pyenv which python3 2>/dev/null || printf '%s' "$FM_TEST_REAL_PYTHON3")
+      fi
+      ;;
+  esac
+fi
+export FM_TEST_REAL_PYTHON3
+
+fm_test_store() {  # <state> <domain> <action> [args...]
+  local state=$1 domain=$2 action=$3
+  shift 3
+  "$FM_TEST_REAL_PYTHON3" "$ROOT/bin/fm_supervision_store.py" "$domain" "$action" --state "$state" "$@"
+}
+
+fm_test_wake_lines() {  # <state>
+  fm_test_store "$1" wake list --readonly 2>/dev/null
+}
+
+fm_test_wake_count() {  # <state>
+  fm_test_store "$1" wake count --readonly 2>/dev/null || printf '0'
+}
+
+fm_test_wake_ack_all() {  # <state> [cutoff]
+  local state=$1 cutoff=${2:-999999} prep_json batch_id
+  prep_json=$(fm_test_store "$state" drain ack-prepare --actor main --through "$cutoff") || return 1
+  batch_id=$("$FM_TEST_REAL_PYTHON3" -c 'import json,sys; print(json.loads(sys.argv[1]).get("batch_id",""))' "$prep_json") || return 1
+  [ -n "$batch_id" ] || return 1
+  fm_test_store "$state" drain ack-commit --batch "$batch_id" --recovery-generation "" >/dev/null
+}
+
+fm_test_kv_get() {  # <state> <key>
+  fm_test_store "$1" timers kv-get --readonly "$2" 2>/dev/null
+}
+
+fm_test_kv_set() {  # <state> <key> <value>
+  fm_test_store "$1" timers kv-set "$2" "$3"
+}
+
+fm_test_kv_del() {  # <state> <key>
+  fm_test_store "$1" timers kv-del "$2"
+}
+
+fm_test_recovery_get() {  # <state>
+  fm_test_store "$1" recovery snapshot --readonly 2>/dev/null
+}
+
+fm_test_recovery_set() {  # <state> <status:phase:generation>
+  local state=$1 st=${2%%:*} rest=${2#*:} ph gen
+  ph=${rest%%:*}; gen=${rest#*:}
+  fm_test_kv_del "$state" _init_recovery_row >/dev/null 2>&1 || true
+  "$FM_TEST_REAL_PYTHON3" -c '
+import sqlite3, sys, time
+conn = sqlite3.connect(sys.argv[1])
+conn.execute("INSERT OR REPLACE INTO recovery_episode(id, status, phase, generation, updated_at) VALUES(1, ?, ?, ?, ?)", (sys.argv[2], sys.argv[3], sys.argv[4], int(time.time())))
+conn.commit()
+conn.close()
+' "$state/supervision.sqlite" "$st" "$ph" "$gen"
+}
+
+fm_test_recovery_clear() {  # <state>
+  local state=$1
+  [ -e "$state/supervision.sqlite" ] || return 0
+  "$FM_TEST_REAL_PYTHON3" -c '
+import sqlite3, sys
+conn = sqlite3.connect(sys.argv[1])
+conn.execute("DELETE FROM recovery_episode")
+conn.commit()
+conn.close()
+' "$state/supervision.sqlite"
+}
+
+fm_test_wake_clear() {  # <state>
+  local state=$1
+  [ -e "$state/supervision.sqlite" ] || return 0
+  "$FM_TEST_REAL_PYTHON3" -c '
+import sqlite3, sys
+conn = sqlite3.connect(sys.argv[1])
+conn.execute("DELETE FROM actor_claims")
+conn.execute("DELETE FROM wake_queue")
+conn.commit()
+conn.close()
+' "$state/supervision.sqlite"
+}
+
+fm_test_wake_has() {  # <state> <substring>
+  fm_test_wake_lines "$1" | grep -Fq -- "$2"
+}
+
+fm_test_wake_count_grep() {  # <state> <substring>
+  local out
+  out=$(fm_test_wake_lines "$1" | grep -Fc -- "$2" || true)
+  printf '%s\n' "${out:-0}"
+}
+
+fm_test_kv_touch() {  # <state> <key> [value] [offset_seconds]
+  local val_arg=${3:-}
+  [ "$#" -lt 4 ] || [ "$val_arg" != "1" ] || val_arg=""
+  "$FM_TEST_REAL_PYTHON3" -c '
+import os, sys, time
+sys.path.insert(0, os.path.dirname(sys.argv[1]))
+from fm_supervision_store import SupervisionStore
+k, v, off = sys.argv[3], sys.argv[4], int(sys.argv[5])
+ts = int(time.time()) + off
+val = v if v != "" else str(ts)
+SupervisionStore(sys.argv[2])._with_tx(lambda c: c.execute("INSERT OR REPLACE INTO supervision_kv(key, value_text, updated_at) VALUES(?, ?, ?)", (k, val, ts)))
+' "$ROOT/bin/fm_supervision_store.py" "$1" "$2" "$val_arg" "${4:-0}"
+}
+
+fm_test_kv_set_mtime() {  # <state> <key> <epoch>
+  "$FM_TEST_REAL_PYTHON3" -c '
+import json, os, sys
+sys.path.insert(0, os.path.dirname(sys.argv[1]))
+from fm_supervision_store import SupervisionStore
+k, ts = sys.argv[3], int(sys.argv[4])
+def _tx(c):
+    r = c.execute("SELECT value_text FROM supervision_kv WHERE key=?", (k,)).fetchone()
+    if r is None:
+        return
+    v = r[0]
+    txt = v.strip()
+    if txt.isdigit():
+        v = str(ts)
+    elif txt.startswith("{"):
+        try:
+            d = json.loads(txt)
+            if isinstance(d, dict) and "updated_at" in d:
+                d["updated_at"] = ts
+                v = json.dumps(d)
+        except Exception:
+            pass
+    c.execute("UPDATE supervision_kv SET value_text=?, updated_at=? WHERE key=?", (v, ts, k))
+SupervisionStore(sys.argv[2])._with_tx(_tx)
+' "$ROOT/bin/fm_supervision_store.py" "$1" "$2" "$3"
+}
+
+fm_test_kv_mtime() {  # <state> <key>
+  [ -e "$1/supervision.sqlite" ] || return 0
+  "$FM_TEST_REAL_PYTHON3" -c '
+import os, sys
+sys.path.insert(0, os.path.dirname(sys.argv[1]))
+from fm_supervision_store import SupervisionStore
+r = SupervisionStore(sys.argv[2], readonly=True)._with_ro(
+    lambda c: c.execute("SELECT value_text, updated_at FROM supervision_kv WHERE key=?", (sys.argv[3],)).fetchone(),
+    default=None,
+)
+if r is not None: print(SupervisionStore._kv_row_base_ts(r[0], int(r[1])))
+' "$ROOT/bin/fm_supervision_store.py" "$1" "$2"
+}
+
+fm_test_main_claims() {  # <state>
+  "$FM_TEST_REAL_PYTHON3" -c '
+import os, sys
+sys.path.insert(0, os.path.dirname(sys.argv[1]))
+from fm_supervision_store import SupervisionStore
+rows = SupervisionStore(sys.argv[2], readonly=True)._with_ro(
+    lambda c: [str(r[0]) for r in c.execute("SELECT seq FROM actor_claims WHERE actor='\''main'\'' ORDER BY seq ASC")],
+    default=[],
+)
+for r in rows: print(r)
+' "$ROOT/bin/fm_supervision_store.py" "$1"
+}
+
+fm_test_ack_batches_count() {  # <state>
+  [ -e "$1/supervision.sqlite" ] || { printf '0\n'; return 0; }
+  "$FM_TEST_REAL_PYTHON3" -c '
+import os, sys
+sys.path.insert(0, os.path.dirname(sys.argv[1]))
+from fm_supervision_store import SupervisionStore
+n = SupervisionStore(sys.argv[2], readonly=True)._with_ro(
+    lambda c: c.execute("SELECT COUNT(*) FROM ack_batches").fetchone()[0],
+    default=0,
+)
+print(n)
+' "$ROOT/bin/fm_supervision_store.py" "$1"
+}
+
+fm_test_ack_batches_clear() {  # <state>
+  [ -e "$1/supervision.sqlite" ] || return 0
+  "$FM_TEST_REAL_PYTHON3" -c '
+import os, sys
+sys.path.insert(0, os.path.dirname(sys.argv[1]))
+from fm_supervision_store import SupervisionStore
+SupervisionStore(sys.argv[2])._with_tx(lambda c: c.execute("DELETE FROM ack_batches"))
+' "$ROOT/bin/fm_supervision_store.py" "$1"
+}
+
+fm_test_wake_trigger() {  # <state> on|off
+  local state=$1 mode=$2
+  "$FM_TEST_REAL_PYTHON3" -c '
+import os, sys
+sys.path.insert(0, os.path.dirname(sys.argv[1]))
+from fm_supervision_store import SupervisionStore
+def _fn(c):
+  c.execute("DROP TRIGGER IF EXISTS _fm_test_block_wake_ins")
+  if sys.argv[3] == "on":
+    c.execute("CREATE TRIGGER _fm_test_block_wake_ins BEFORE INSERT ON wake_queue BEGIN SELECT RAISE(ABORT, '\''simulated wake failure'\''); END")
+SupervisionStore(sys.argv[2])._with_tx(_fn)
+' "$ROOT/bin/fm_supervision_store.py" "$state" "$mode"
+}
+
+fm_test_rec_trigger() {  # <state> on|off
+  local state=$1 mode=$2
+  "$FM_TEST_REAL_PYTHON3" -c '
+import os, sys
+sys.path.insert(0, os.path.dirname(sys.argv[1]))
+from fm_supervision_store import SupervisionStore
+def _fn(c):
+  c.execute("DROP TRIGGER IF EXISTS _fm_test_block_rec_ins")
+  c.execute("DROP TRIGGER IF EXISTS _fm_test_block_rec_upd")
+  if sys.argv[3] == "on":
+    c.execute("CREATE TRIGGER _fm_test_block_rec_ins BEFORE INSERT ON recovery_episode BEGIN SELECT RAISE(ABORT, '\''simulated recovery failure'\''); END")
+    c.execute("CREATE TRIGGER _fm_test_block_rec_upd BEFORE UPDATE ON recovery_episode BEGIN SELECT RAISE(ABORT, '\''simulated recovery failure'\''); END")
+SupervisionStore(sys.argv[2])._with_tx(_fn)
+' "$ROOT/bin/fm_supervision_store.py" "$state" "$mode"
+}
+
+fm_test_copy_wake_runtime() {  # <dest-bin-dir>
+  cp "$ROOT/bin/fm-wake-lib.sh" "$ROOT/bin/fm-lock-core-lib.sh" \
+    "$ROOT/bin/fm-slot-lock-lib.sh" "$ROOT/bin/fm-path-lib.sh" \
+    "$ROOT/bin/fm-secondmate-parent-lib.sh" "$ROOT/bin/fm-secondmate-registry-lib.sh" \
+    "$ROOT/bin/fm-timeout-lib.sh" "$ROOT/bin/fm_supervision_store.py" "$1/"
+}
+
+fm_test_copy_classify_runtime() {  # <dest-bin-dir>
+  cp "$ROOT/bin/fm-classify-lib.sh" "$ROOT/bin/fm-status-record-lib.sh" \
+    "$ROOT/bin/fm-status-cap-lib.sh" "$ROOT/bin/fm-file-identity-lib.sh" \
+    "$ROOT/bin/fm-utc-lib.sh" "$ROOT/bin/fm-timeout-lib.sh" \
+    "$ROOT/bin/fm_supervision_store.py" "$1/"
 }

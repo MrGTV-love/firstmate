@@ -25,10 +25,9 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 FM_ROOT="${FM_ROOT_OVERRIDE:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 FM_HOME="${FM_HOME:-${FM_ROOT_OVERRIDE:-$FM_ROOT}}"
 STATE="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
-HOLD="$STATE/.main-eligible-rows.held"
 
 cat >/dev/null 2>&1 || true
-[ -e "$HOLD" ] || exit 0
+[ -e "$STATE/supervision.sqlite" ] || [ -e "$STATE/.main-eligible-rows.held" ] || exit 0
 
 # shellcheck source=bin/fm-primary-scope-lib.sh
 . "$SCRIPT_DIR/fm-primary-scope-lib.sh"
@@ -45,5 +44,7 @@ else
   fm_session_lock_owned_by_self "$STATE" || exit 0
 fi
 
-fm_wake_main_presentation_release "$(cat "$HOLD" 2>/dev/null || true)" >/dev/null 2>&1 || true
+HOLD_TOKEN=$(_fm_wake_store drain hold-read --readonly --state "$STATE" 2>/dev/null || true)
+[ -n "$HOLD_TOKEN" ] || exit 0
+fm_wake_main_presentation_release "$HOLD_TOKEN" >/dev/null 2>&1 || true
 exit 0

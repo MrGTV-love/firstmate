@@ -284,9 +284,9 @@ test_a_merge_the_watcher_recorded_first_still_closes_without_a_second_notice() {
   # shellcheck source=bin/fm-pr-lib.sh disable=SC1091
   ( . "$ROOT/bin/fm-pr-lib.sh"; fm_pr_poll_merge_mark_notified "$case_dir/state" task-x1 github github.com example/repo 65 ) \
     || fail "c1-watcher: could not mark the merge as already notified"
-  queue_before=$(cat "$case_dir/state/.wake-queue" 2>/dev/null | wc -l)
+  queue_before=$(fm_test_wake_count "$case_dir/state")
   gh_merge "$case_dir" 65
-  queue_after=$(cat "$case_dir/state/.wake-queue" 2>/dev/null | wc -l)
+  queue_after=$(fm_test_wake_count "$case_dir/state")
   [ "$(cx_state "$case_dir" watcher-a)" = "done" ] || fail "c1-watcher: the named item was not closed"
   [ "$queue_before" = "$queue_after" ] || fail "c1-watcher: a duplicate merge notice was sent"
   pass "a merge the watcher already recorded still closes its items and sends no second notice"

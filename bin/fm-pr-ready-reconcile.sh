@@ -9,7 +9,7 @@
 # program that prints only `merged`, cannot request a read). That step is stopped only
 # when it goes silent for this pass's stall interval, like every other read here.
 # Read at most the final 64 KiB / 200 lines of each eligible status log. The
-# window comes from fm-status-event-lib.sh and the ready gate from fm-dod-lib.sh,
+# window comes from fm-classify-lib.sh and the ready gate from fm-dod-lib.sh,
 # not a second status grammar, and the PR is the one the ready note declares as
 # `PR <url>`.
 # The newest ready declaration in that window wins, even when subsequent

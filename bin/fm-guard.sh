@@ -56,9 +56,8 @@ DELIVERY_DEFERRED=${FM_GUARD_DELIVERY_DEFERRED:-0}
 case "$DELIVERY_DEFERRED" in 1|true|TRUE|yes|YES) DELIVERY_DEFERRED=1 ;; *) DELIVERY_DEFERRED=0 ;; esac
 CONTINUE_LINE=${FM_GUARD_CONTINUE_LINE:-This is a supervision warning only; the guarded operation WILL still run.}
 
-# Volatile, home-scoped episode marker: one line = the current stale-episode key.
+# Volatile, home-scoped episode state: current stale-episode key stored in supervision KV.
 # Cleared when the home leaves the unhealthy state so a later episode re-arms.
-STALE_BANNER_MARKER="$STATE/.guard-watcher-stale-banner"
 
 # shellcheck source=bin/fm-wake-lib.sh
 . "$SCRIPT_DIR/fm-wake-lib.sh"
@@ -91,13 +90,10 @@ fm_guard_stale_episode_key() {
 # re-check under the lock makes concurrent claims idempotent.
 fm_guard_claim_stale_banner() {
   local state=$1 key=$2
-  local marker="$state/.guard-watcher-stale-banner"
   local lock="$state/.guard-watcher-stale-banner.lock"
   local seen i
 
-  seen=$(cat "$marker" 2>/dev/null || true)
-  # Strip a single trailing newline so key comparison is line-content based.
-  seen=${seen%$'\n'}
+  seen=$(_fm_wake_store timers kv-get --readonly --state "$state" guard_watcher_stale_banner 2>/dev/null || true)
   if [ "$seen" = "$key" ]; then
     return 1
   fi
@@ -105,19 +101,16 @@ fm_guard_claim_stale_banner() {
   i=0
   while [ "$i" -lt 50 ]; do
     if fm_lock_try_acquire "$lock"; then
-      seen=$(cat "$marker" 2>/dev/null || true)
-      seen=${seen%$'\n'}
+      seen=$(_fm_wake_store timers kv-get --readonly --state "$state" guard_watcher_stale_banner 2>/dev/null || true)
       if [ "$seen" = "$key" ]; then
         fm_lock_release "$lock" 2>/dev/null || true
         return 1
       fi
-      # Bounded write: one line, no growth across episodes (overwrite).
-      printf '%s\n' "$key" > "$marker" || true
+      _fm_wake_store timers kv-set --state "$state" guard_watcher_stale_banner "$key" >/dev/null 2>&1 || true
       fm_lock_release "$lock" 2>/dev/null || true
       return 0
     fi
-    seen=$(cat "$marker" 2>/dev/null || true)
-    seen=${seen%$'\n'}
+    seen=$(_fm_wake_store timers kv-get --readonly --state "$state" guard_watcher_stale_banner 2>/dev/null || true)
     if [ "$seen" = "$key" ]; then
       return 1
     fi
@@ -130,17 +123,15 @@ fm_guard_claim_stale_banner() {
 }
 
 fm_guard_stale_banner_seen() {
-  local state=$1 key=$2
-  local marker="$state/.guard-watcher-stale-banner"
-  local seen
-
-  seen=$(cat "$marker" 2>/dev/null || true)
-  seen=${seen%$'\n'}
+  local state=$1 key=$2 seen
+  seen=$(_fm_wake_store timers kv-get --readonly --state "$state" guard_watcher_stale_banner 2>/dev/null || true)
   [ "$seen" = "$key" ]
 }
 
 fm_guard_clear_stale_banner() {
-  rm -f "$STALE_BANNER_MARKER" 2>/dev/null || true
+  if [ -e "$STATE/supervision.sqlite" ] || [ -e "$STATE/.guard-watcher-stale-banner" ]; then
+    _fm_wake_store timers kv-del --state "$STATE" guard_watcher_stale_banner >/dev/null 2>&1 || true
+  fi
 }
 
 # Worktree-tangle alarm, checked FIRST and independent of in-flight tasks: the
@@ -207,7 +198,7 @@ fi
 # fm-wake-lib.sh owns that per-actor classification. A non-empty queue with
 # nothing for main is the branch-held case: keep the raw pending signal visible
 # there as its own advisory rather than dropping it.
-if [ -s "$FM_WAKE_QUEUE" ]; then
+if [ "$FM_SUP_QUEUE_PENDING" = true ]; then
   if [ "$(fm_wake_actor_pending_count "$GUARD_ACTOR")" -gt 0 ]; then
     queue_pending=true
   elif [ "$GUARD_ACTOR" != branch ] && [ "$(fm_wake_actor_pending_count branch)" -gt 0 ]; then

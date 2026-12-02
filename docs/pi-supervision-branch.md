@@ -272,7 +272,7 @@ Every other fleet-wide or unresolvable wake, and every watcher-failure alarm, st
 #### Pre-drain recheck
 
 The branch recomputes eligibility immediately before prompting the branch to drain.
-It publishes the exact eligible row set to `state/.branch-eligible-rows` through `writeEligibleRowsSnapshot`.
+It publishes the exact eligible row set in `state/supervision.sqlite` (`actor_claims` for `branch`) through `writeEligibleRowsSnapshot`.
 
 After an independently eligible wake has already been offered, a newly-arrived main-owned row observed at that pre-drain recheck does not revoke the offer.
 Instead, that row is excluded from the eligible set.
@@ -703,7 +703,7 @@ Other tests remain where they were:
 `tests/fm-watch-triage.test.sh` covers `bin/fm-watch.sh`'s side of the contract end to end:
 
 - Needs-decision, no-verb captain-held, and pending-reply second-mate escalation signal rows are marked `needs-decision:`.
-- A needs-decision whose key transition was rejected by the reserved-key vocabulary (`fm-status-wake-lib.sh`'s `reconciliation-required:` wrapper) is still marked.
+- A needs-decision whose key transition was rejected by the reserved-key vocabulary (`bin/fm-classify-lib.sh`'s `reconciliation-required:` wrapper) is still marked.
 - Ordinary blocked or captain-relevant signals stay unmarked.
 
 ### Live guards

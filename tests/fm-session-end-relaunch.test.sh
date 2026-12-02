@@ -103,7 +103,7 @@ scan_lane() {  # <dir> [<watcher-grace-secs>]
   : > "$dir/control.log"
   : > "$dir/tmux.log"
   PATH="$fakebin:$PATH" \
-    FM_HOME="$dir" FM_STATE_OVERRIDE="$dir/state" FM_WAKE_QUEUE="$dir/state/.wake-queue" \
+    FM_HOME="$dir" FM_STATE_OVERRIDE="$dir/state" \
     FM_TEST_SEAM=1 FM_SESSION_END_CONTROL="$recorder" \
     FM_SESSION_END_CONTROL_LOG="$dir/control.log" \
     FM_FAKE_TMUX_CAPTURE="${FM_FAKE_TMUX_CAPTURE:-}" \
@@ -444,7 +444,7 @@ scan_lane_fresh() {  # <dir>
   recorder=$(make_recorder "$dir")
   : > "$dir/control.log"
   # shellcheck disable=SC2016 # The single-quoted program expands in the freshly started shell.
-  env FM_HOME="$dir" FM_STATE_OVERRIDE="$dir/state" FM_WAKE_QUEUE="$dir/state/.wake-queue" \
+  env FM_HOME="$dir" FM_STATE_OVERRIDE="$dir/state" \
     FM_TEST_SEAM=1 FM_SESSION_END_CONTROL="$recorder" FM_SESSION_END_CONTROL_LOG="$dir/control.log" \
     FM_SESSION_END_CONTROL_RC="${FM_SESSION_END_CONTROL_RC:-0}" FM_SESSION_END_CONTROL_OUT="${FM_SESSION_END_CONTROL_OUT:-}" \
     FM_FAKE_TMUX_LOG="$dir/tmux.log" \
@@ -472,13 +472,13 @@ test_unchanged_refusal_is_reported_once_and_not_retried() {
   [ "$(wc -l < "$dir/control.log" | tr -d ' ')" = 1 ] || fail 'the first scan did not attempt exactly once'
   [ -f "$state/.session-end-refusal-lane" ] || fail 'the refusal left no durable record for a successor scanner'
   local rows
-  rows=$(wc -l < "$state/.wake-queue" | tr -d ' ')
+  rows=$(fm_test_wake_count "$state")
   for _ in 1 2 3; do
     age_ledger "$dir"
     FM_SESSION_END_CONTROL_RC=1 FM_SESSION_END_CONTROL_OUT="$refusal" scan_lane_fresh "$dir" || fail "a later scan failed"
     [ ! -s "$dir/control.log" ] || fail "an unchanged refusal was retried: $(cat "$dir/control.log")"
     [ -z "$FM_SESSION_END_WAKE" ] || fail "an unchanged refusal woke again: $FM_SESSION_END_WAKE"
-    [ "$(wc -l < "$state/.wake-queue" | tr -d ' ')" = "$rows" ] || fail 'an unchanged refusal wrote another wake row'
+    [ "$(fm_test_wake_count "$state")" = "$rows" ] || fail 'an unchanged refusal wrote another wake row'
   done
   # the cause changes: the recorded manifest pointer changes, so one new attempt is permitted
   printf 'slot_manifest=/elsewhere/manifest.json\n' >> "$state/lane.meta"

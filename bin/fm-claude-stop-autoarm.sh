@@ -139,15 +139,36 @@ CONFIG="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
 OWNER_LOCK="$STATE/.claude-autoarm.lock"
 FAILURE_NOTICE="$STATE/.claude-autoarm-failure-notified"
 FAILURE_ALARM="$STATE/.claude-autoarm-failure-alarmed"
-# The main presentation hold this Stop's turn left, read before any library load
-# or gate: this async firing can start late, and its release below clears only
-# this hold, never one a newer turn's drain wrote meanwhile (bin/fm-wake-lib.sh).
-MAIN_HOLD_AT_STOP=$(cat "$STATE/.main-eligible-rows.held" 2>/dev/null || true)
 AUTOARM_ATTEMPTS=${FM_CLAUDE_AUTOARM_ATTEMPTS:-2}
 case "$AUTOARM_ATTEMPTS" in
   1|2|3) : ;;
   *) AUTOARM_ATTEMPTS=2 ;;
 esac
+
+# The main presentation hold this Stop's turn left, read before sourcing or
+# gating: this async firing can start late, and its release clears only this
+# hold, never one a newer turn's drain wrote meanwhile (bin/fm-wake-lib.sh).
+MAIN_HOLD_AT_STOP=
+if [ -e "$STATE/supervision.sqlite" ] || [ -e "$STATE/.main-eligible-rows.held" ]; then
+  _py_bin=$(command -v python3 2>/dev/null || true)
+  case "$_py_bin" in
+    */.pyenv/shims/python3)
+      _py_key="$_py_bin:${PYENV_VERSION:-}"
+      if [ "${_FM_WAKE_PYENV_KEY:-}" = "$_py_key" ] && [ -n "${_FM_WAKE_PYENV_TARGET:-}" ]; then
+        _py_bin=$_FM_WAKE_PYENV_TARGET
+      elif command -v pyenv >/dev/null 2>&1; then
+        _FM_WAKE_PYENV_TARGET=$(pyenv which python3 2>/dev/null || printf '%s' "$_py_bin")
+        _FM_WAKE_PYENV_KEY=$_py_key
+        export _FM_WAKE_PYENV_KEY _FM_WAKE_PYENV_TARGET
+        _py_bin=$_FM_WAKE_PYENV_TARGET
+      fi
+      ;;
+  esac
+  [ -n "$_py_bin" ] || _py_bin=python3
+  MAIN_HOLD_AT_STOP=$("$_py_bin" "${FM_SUPERVISION_STORE_PY:-$SCRIPT_DIR/fm_supervision_store.py}" \
+    drain hold-read --readonly --state "$STATE" 2>/dev/null || true)
+  unset _py_bin _py_key
+fi
 
 # shellcheck source=bin/fm-primary-scope-lib.sh
 . "$SCRIPT_DIR/fm-primary-scope-lib.sh"
@@ -168,6 +189,14 @@ fi
 . "$SCRIPT_DIR/fm-hook-host-lib.sh"
 # shellcheck source=bin/fm-supervision-engine-lib.sh
 . "$SCRIPT_DIR/fm-supervision-engine-lib.sh"
+
+autoarm_marker_present() {  # <kv-key> <legacy-path>
+  if [ -e "$STATE/supervision.sqlite" ]; then
+    [ -n "$(_fm_wake_store timers kv-get --readonly --state "$STATE" "$1" 2>/dev/null || true)" ]
+    return
+  fi
+  [ -e "$2" ]
+}
 
 # The watcher's progress beats do not change the terminal wait's POLL-second
 # allowance. fm_poll_derived_grace (bin/fm-wake-lib.sh) is the single owner of
@@ -281,7 +310,7 @@ autoarm_commit() {  # <outcome> [marker-file]
   if [ "$outcome" = rewake ]; then
     fm_claude_fast_owned_by_self "$STATE" || return 2
     session_pid=$(sed -n '1p' "$STATE/.lock" 2>/dev/null || true)
-    fm_recovery_marker_snapshot "$STATE/.watcher-down" || return 2
+    fm_recovery_marker_snapshot recovery || return 2
     case "$FM_RECOVERY_MARKER_TOKEN" in
       pending:downtime:*|announced:downtime:*) recovery=${FM_RECOVERY_MARKER_TOKEN##*:} ;;
       pending:handling:*|announced:handling:*)
@@ -296,7 +325,7 @@ autoarm_commit() {  # <outcome> [marker-file]
         [ "$HOST_MODE" -eq 1 ] || return 2
         if ! fm_wake_main_unpresented \
           && fm_watcher_healthy "$STATE" "$SCRIPT_DIR/fm-watch.sh" "$GRACE" "$FM_HOME"; then
-          if [ -e "$STATE/.main-eligible-rows.held" ] \
+          if [ -n "$(_fm_wake_store drain hold-read --readonly --state "$STATE" 2>/dev/null || true)" ] \
             && main_rows=$(fm_wake_main_rows) && [ -n "$main_rows" ]; then
             HELD_CLOSE_RECOVERY=${FM_RECOVERY_MARKER_TOKEN##*:}
           fi
@@ -340,11 +369,11 @@ handle_autoarm_signal() {
     wait "$ARM_PID" 2>/dev/null || true
   fi
   [ -z "${OUT:-}" ] || rm -f "$OUT" 2>/dev/null || true
-  if [ -e "$FAILURE_ALARM" ]; then
+  if autoarm_marker_present claude_autoarm_failure_alarmed "$FAILURE_ALARM"; then
     autoarm_record failed-suppressed
     exit 0
   fi
-  if [ ! -e "$FAILURE_NOTICE" ]; then
+  if ! autoarm_marker_present claude_autoarm_failure_notified "$FAILURE_NOTICE"; then
     printf 'firstmate watcher auto-arm INTERRUPTED by %s - the Stop-owned automatic supervision mechanism did not reach a terminal watcher outcome.\n' "$signal" >&2
     printf 'Do not launch a manual background arm from this notice; investigate the automatic Stop hook and watcher startup before ending blind.\n' >&2
     autoarm_commit failed "$FAILURE_NOTICE" && exit 2
@@ -471,10 +500,10 @@ fi
 # ends. Claim publication consumes that refusal's episode-bound receipt under
 # the ownership mutex. Only that receipt permits early redelivery: a missing
 # or refused acknowledgement alone must not create an unbounded rewake loop.
-if [ "$HOST_MODE" -eq 1 ] && [ ! -e "$FAILURE_ALARM" ] \
+if [ "$HOST_MODE" -eq 1 ] && ! autoarm_marker_present claude_autoarm_failure_alarmed "$FAILURE_ALARM" \
   && [ -n "$FM_AUTOARM_PREVIOUS_REFUSED_RECOVERY" ] \
   && fm_autoarm_still_owner "$STATE" "$MY_GEN" \
-  && fm_recovery_marker_read "$STATE/.watcher-down" \
+  && fm_recovery_marker_read recovery \
   && [[ "$FM_RECOVERY_MARKER_TOKEN" == pending:handling:* || "$FM_RECOVERY_MARKER_TOKEN" == announced:handling:* ]] \
   && [ "${FM_RECOVERY_MARKER_TOKEN##*:}" = "$FM_AUTOARM_PREVIOUS_REFUSED_RECOVERY" ] \
   && fm_wake_main_unpresented && autoarm_commit rewake; then
@@ -572,7 +601,7 @@ if [ "$HEALTHY" -eq 1 ]; then
   fi
   if autoarm_commit failed-suppressed; then
     [ -z "$OUT" ] || rm -f "$OUT" 2>/dev/null || true
-    [ -e "$FAILURE_ALARM" ] && exit 0
+    autoarm_marker_present claude_autoarm_failure_alarmed "$FAILURE_ALARM" && exit 0
     exit 2
   fi
   [ -z "$OUT" ] || rm -f "$OUT" 2>/dev/null || true
@@ -581,7 +610,7 @@ fi
 
 # After the synchronous guard has consumed the episode's attended fail-open,
 # do not create another exit-2 continuation that could defeat it.
-if [ -e "$FAILURE_ALARM" ]; then
+if autoarm_marker_present claude_autoarm_failure_alarmed "$FAILURE_ALARM"; then
   autoarm_record failed-suppressed
   [ -z "$OUT" ] || rm -f "$OUT" 2>/dev/null || true
   exit 0
@@ -628,7 +657,7 @@ fi
 # creating a repeated operator notice or manual-arm loop. The notice marker
 # commits in the same owned critical section as the winning failed write, so a
 # losing generation can neither consume nor deliver it.
-if [ ! -e "$FAILURE_NOTICE" ]; then
+if ! autoarm_marker_present claude_autoarm_failure_notified "$FAILURE_NOTICE"; then
   if ! fm_autoarm_still_owner "$STATE" "$MY_GEN"; then
     [ -z "$OUT" ] || rm -f "$OUT" 2>/dev/null || true
     exit 0

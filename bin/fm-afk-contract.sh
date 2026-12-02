@@ -190,13 +190,12 @@ fm_afk_contract_lock_path() {  # [state-dir]
   printf '%s/.afk-contract.lock' "${1:-$FM_AFK_CONTRACT_STATE}"
 }
 
-# Lazily reach the lock primitive. bin/fm-wake-lib.sh is a canonical lint root
-# in its own right, so keep this an analysis boundary for the same reason
-# bin/fm-lease-lib.sh's fm_lease_lock_helpers does.
+# Lazily reach the lock primitive. bin/fm-lock-core-lib.sh is a leaf canonical
+# lint root, keeping source graphs minimal.
 fm_afk_contract_lock_helpers() {
   command -v fm_lock_acquire_wait_bounded >/dev/null 2>&1 && return 0
-  # shellcheck source=/dev/null
-  . "$FM_AFK_CONTRACT_DIR/fm-wake-lib.sh"
+  # shellcheck source=bin/fm-lock-core-lib.sh disable=SC1091
+  . "$FM_AFK_CONTRACT_DIR/fm-lock-core-lib.sh"
 }
 
 # fm_afk_contract_lock_hold [state-dir]: take the cross-subsystem lock described
@@ -210,6 +209,10 @@ fm_afk_contract_lock_hold() {  # [state-dir]
   timeout=${FM_TEST_AFK_CONTRACT_LOCK_TIMEOUT:-$_FM_AFK_CONTRACT_LOCK_TIMEOUT}
   fm_afk_contract_lock_helpers || {
     fm_afk_contract_log "could not load the lock primitive for $lock"
+    return 1
+  }
+  mkdir -p "$STATE" || {
+    fm_afk_contract_log "could not prepare state directory for $lock"
     return 1
   }
   fm_lock_acquire_wait_bounded "$lock" "$timeout" || rc=$?

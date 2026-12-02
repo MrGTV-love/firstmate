@@ -65,12 +65,15 @@ _FM_STATUS_READ_LIMIT_LINES=32768
 
 # The configurable status verbs. Every status library sources this one, so these are
 # their one definition: the resolution and captain-held transfer verbs that close a
-# keyed decision (bin/fm-status-decision-lib.sh), and the declared-wait verb
-# (bin/fm-status-event-lib.sh). FM_CLASSIFY_RESOLVE_VERB, FM_CLASSIFY_PAUSED_VERB and
+# keyed decision (bin/fm-classify-lib.sh), and the declared-wait verb
+# (bin/fm-classify-lib.sh). FM_CLASSIFY_RESOLVE_VERB, FM_CLASSIFY_PAUSED_VERB and
 # FM_CLASSIFY_CAPTAIN_HELD_VERB override them.
 FM_CLASSIFY_RESOLVE_VERB_DEFAULT='resolved'
 FM_CLASSIFY_CAPTAIN_HELD_VERB_DEFAULT='captain-held'
 FM_CLASSIFY_PAUSED_VERB_DEFAULT='paused'
+# shellcheck disable=SC2034 # Exported for status classification callers sourcing bin/fm-status-cap-lib.sh.
+FM_STATUS_FALLBACK_NOTICE='model-matrix fallback served '
+_FM_STATUS_CAP_UNAME_S=${_FM_STATUS_CAP_UNAME_S:-$(uname -s 2>/dev/null || echo unknown)}
 
 # Printed, or assigned to <out-var> when one is given, so a reader takes the bound
 # without forking a command substitution. Locals carry the __fm_cb_ prefix because
@@ -196,7 +199,7 @@ fm_status_read_exact() {  # <status-file> <start-offset> <byte-length> [<max-lin
 #             exits 75 after saying so on stderr, naming the file. Nothing is
 #             written for a refused line, and a later line in the same call is
 #             judged on its own. The verb is read as status_line_verb reads it
-#             (bin/fm-status-decision-lib.sh): the text before the first colon or
+#             (bin/fm-classify-lib.sh): the text before the first colon or
 #             bracket, trimmed, with a correlation token after the first word dropped.
 #   frame     a log whose last byte is not a newline gets one first, so a torn
 #             foreign write cannot glue itself onto a new event.
@@ -333,21 +336,17 @@ fm_status_append_file() {  # <status-file> <lines-file>
 # covers every file that is due. bin/fm-status-cap-guard.sh turns a row into the wake
 # text and the containment; the watcher (bin/fm-watch.sh) owns the wake itself.
 
-# Print "<size>\t<ident>\t<path>" for every status log and sidecar in <state> that
-# a bounded reader could meet: state/*.status and the dot-sidecars that carry a
-# fold cursor, a span scratch or the home-appends ledger. One stat, no recursion.
+# Print "<size>\t<ident>\t<path>" for every status log in <state> that
+# a bounded reader could meet: state/*.status (retired cursor/append dotfiles
+# live in supervision.sqlite and are never matched or stopped here).
 fm_status_cap_stat_rows() {  # <state>
   local state=$1
   # Unmatched globs stay literal and make stat report them; stat still prints the
   # rest, so its status is ignored.
-  if [ "$(uname -s 2>/dev/null)" = Darwin ]; then
-    LC_ALL=C /usr/bin/stat -f $'%z\t%d:%i:%B\t%N' \
-      "$state"/*.status "$state"/.*open-decisions-cursor* "$state"/.*.home-appends* \
-      "$state"/.status-presentation* 2>/dev/null || :
+  if [ "$_FM_STATUS_CAP_UNAME_S" = Darwin ]; then
+    LC_ALL=C /usr/bin/stat -f $'%z\t%d:%i:%B\t%N' "$state"/*.status 2>/dev/null || :
   else
-    LC_ALL=C stat -c $'%s\t%d:%i:%W\t%n' \
-      "$state"/*.status "$state"/.*open-decisions-cursor* "$state"/.*.home-appends* \
-      "$state"/.status-presentation* 2>/dev/null || :
+    LC_ALL=C stat -c $'%s\t%d:%i:%W\t%n' "$state"/*.status 2>/dev/null || :
   fi
 }
 
@@ -394,4 +393,212 @@ EOF
       *) rm -f -- "$marker" ;;
     esac
   done
+}
+
+# --- Bounded status file stat, identity, and span reading helpers -----------
+
+_fm_status_stat_batch_into() {  # <state> <out-var>
+  local __fm_sb_file __fm_sb_data='' __fm_sb_files=()
+  printf -v "$2" '%s' ''
+  for __fm_sb_file in "$1"/*.status; do
+    if [ -n "${FM_STATUS_IDENTITY_READER:-}${FM_STATUS_SIZE_READER:-}" ]; then continue; fi
+    [ -f "$__fm_sb_file" ] && [ -r "$__fm_sb_file" ] && [ ! -L "$__fm_sb_file" ] || continue
+    case "$__fm_sb_file" in *$'\t'*|*$'\n'*) return 0 ;; esac
+    __fm_sb_files[${#__fm_sb_files[@]}]=$__fm_sb_file
+  done
+  [ "${#__fm_sb_files[@]}" -gt 0 ] || return 0
+  if [ "$_FM_STATUS_CAP_UNAME_S" = Darwin ]; then
+    __fm_sb_data=$(LC_ALL=C /usr/bin/stat -f $'%N\t%d:%i|%B|%FB|%z|%m' "${__fm_sb_files[@]}" 2>/dev/null) || return 0
+  else
+    __fm_sb_data=$(LC_ALL=C stat -c $'%n\t%d:%i|%W|%w|%s|%Y' "${__fm_sb_files[@]}" 2>/dev/null) || return 0
+  fi
+  printf -v "$2" '%s' "$__fm_sb_data"
+}
+
+_fm_status_stat_raw() {  # <file> <ident-var> <size-var> <mtime-var>
+  local __fm_st_facts='' __fm_st_path __fm_st_row __fm_st_dev_ino __fm_st_epoch __fm_st_birth __fm_st_rest __fm_st_size __fm_st_mtime
+  while IFS=$'\t' read -r __fm_st_path __fm_st_row; do
+    if [ "$__fm_st_path" = "$1" ]; then __fm_st_facts=$__fm_st_row; break; fi
+  done <<EOF
+${_FM_STATUS_STAT_BATCH:-}
+EOF
+  if [ -z "$__fm_st_facts" ]; then
+    if [ "$_FM_STATUS_CAP_UNAME_S" = Darwin ]; then
+      __fm_st_facts=$(LC_ALL=C /usr/bin/stat -f '%d:%i|%B|%FB|%z|%m' "$1" 2>/dev/null) || return 1
+    else
+      __fm_st_facts=$(LC_ALL=C stat -c '%d:%i|%W|%w|%s|%Y' "$1" 2>/dev/null) || return 1
+    fi
+  fi
+  __fm_st_dev_ino=${__fm_st_facts%%|*}; __fm_st_rest=${__fm_st_facts#*|}
+  __fm_st_epoch=${__fm_st_rest%%|*}; __fm_st_rest=${__fm_st_rest#*|}
+  __fm_st_mtime=${__fm_st_rest##*|}; __fm_st_rest=${__fm_st_rest%|*}
+  __fm_st_size=${__fm_st_rest##*|}; __fm_st_birth=${__fm_st_rest%|*}
+  [ "$__fm_st_epoch" != 0 ] || __fm_st_birth=''
+  if [ -n "${2-}" ]; then
+    case "$__fm_st_dev_ino$__fm_st_birth" in *$'\t'*|*$'\n'*|'') return 1 ;; esac
+    if [ -n "$__fm_st_birth" ]; then
+      printf -v "$2" 'strong:%s:%s' "$__fm_st_dev_ino" "$__fm_st_birth"
+    else
+      printf -v "$2" 'weak:%s' "$__fm_st_dev_ino"
+    fi
+  fi
+  if [ -n "${3-}" ]; then printf -v "$3" '%s' "$__fm_st_size"; fi
+  if [ -n "${4-}" ]; then printf -v "$4" '%s' "$__fm_st_mtime"; fi
+}
+
+_fm_open_decisions_file_ident() {  # <file> [<identity-out-var> [<size-out-var>]]
+  local __fm_id_value
+  if [ -n "${FM_STATUS_IDENTITY_READER:-}" ]; then
+    if [ "$#" -le 1 ]; then "$FM_STATUS_IDENTITY_READER" "$1"; return; fi
+    __fm_id_value=$("$FM_STATUS_IDENTITY_READER" "$1") || return
+  else
+    _fm_status_stat_raw "$1" __fm_id_value "${3-}" '' || return 1
+  fi
+  if [ -n "${3:-}" ] && [ -n "${FM_STATUS_IDENTITY_READER:-}${FM_STATUS_SIZE_READER:-}" ]; then
+    _fm_status_file_size "$1" "$3" || return 1
+  fi
+  if [ -n "${2:-}" ]; then printf -v "$2" '%s' "$__fm_id_value"; else printf '%s' "$__fm_id_value"; fi
+}
+
+_fm_status_file_size() {  # <status-file> [<out-var>]
+  local __fm_sz_value
+  if [ -n "${FM_STATUS_SIZE_READER:-}" ]; then
+    if [ "$#" -le 1 ]; then "$FM_STATUS_SIZE_READER" "$1"; return; fi
+    __fm_sz_value=$("$FM_STATUS_SIZE_READER" "$1") || return
+    printf -v "$2" '%s' "$__fm_sz_value"
+    return
+  fi
+  if [ "$#" -gt 1 ]; then
+    _fm_status_stat_raw "$1" '' "$2" ''
+  else
+    _fm_status_stat_raw "$1" '' __fm_sz_value '' || return 1
+    printf '%s' "$__fm_sz_value"
+  fi
+}
+
+_fm_status_file_mtime() {  # <status-file> [<out-var>]
+  if [ "$#" -gt 1 ]; then
+    _fm_status_stat_raw "$1" '' '' "$2"
+    return
+  fi
+  if [ "$_FM_STATUS_CAP_UNAME_S" = Darwin ]; then
+    LC_ALL=C /usr/bin/stat -f '%m' "$1" 2>/dev/null
+  else
+    LC_ALL=C stat -c '%Y' "$1" 2>/dev/null
+  fi
+}
+
+_fm_status_stat_into() {  # <file> <ident-var> <size-var> <mtime-var>
+  if [ -n "${FM_STATUS_IDENTITY_READER:-}${FM_STATUS_SIZE_READER:-}" ]; then
+    if [ -n "${2-}" ]; then _fm_open_decisions_file_ident "$1" "$2" || return 1; fi
+    if [ -n "${3-}" ]; then _fm_status_file_size "$1" "$3" || return 1; fi
+    if [ -n "${4-}" ]; then _fm_status_file_mtime "$1" "$4" || return 1; fi
+    return 0
+  fi
+  _fm_status_stat_raw "$1" "${2-}" "${3-}" "${4-}"
+}
+
+_fm_emit_value() {  # <out-var-or-empty> <value>
+  if [ -n "${1-}" ]; then printf -v "$1" '%s' "$2"; else printf '%s' "$2"; fi
+}
+
+_fm_status_span_scratch() {  # <status-file>
+  printf '%s/.%s.span.%s' "${1%/*}" "${1##*/}" "$$"
+}
+
+_fm_status_read_span() {  # <status-file> <start-offset> <byte-length> [<max-lines>]
+  if [ -n "${FM_STATUS_SPAN_READER:-}" ]; then
+    "$FM_STATUS_SPAN_READER" "$1" "$2" "$3"
+    return
+  fi
+  fm_status_read_exact "$1" "$2" "$3" "${4-}"
+}
+
+fm_status_cat() {  # <status-file> [--with-identity]
+  local f=$1 __fm_wc_size identity=${2:-}
+  case "$identity" in ''|--with-identity) ;; *) return 1 ;; esac
+  if [ "$identity" = --with-identity ]; then
+    fm_status_read_exact "$f" 0 0 0 --whole-with-identity
+    return $?
+  fi
+  _fm_status_file_size "$f" __fm_wc_size || return 1
+  __fm_wc_size=${__fm_wc_size//[[:space:]]/}
+  case "$__fm_wc_size" in ''|*[!0-9]*) return 1 ;; esac
+  [ "$__fm_wc_size" -gt 0 ] || return 0
+  fm_status_read_exact "$f" 0 "$__fm_wc_size" 0
+}
+
+_fm_status_lines_with() {  # <word>...
+  local __fm_lw_word
+  local -a __fm_lw_args=()
+  for __fm_lw_word in "$@"; do __fm_lw_args+=(-e "$__fm_lw_word"); done
+  LC_ALL=C grep -aF ${__fm_lw_args[@]+"${__fm_lw_args[@]}"} || [ "$?" -eq 1 ]
+}
+
+fm_status_tail_lines() {  # <status-file> <lines>
+  local window
+  fm_status_window_bytes window
+  tail -c "$window" "$1" 2>/dev/null | head -c "$window" | tail -n "$2"
+}
+
+FM_STATUS_SNAPSHOT_EVENT_LINE=
+FM_STATUS_SNAPSHOT_EVENT_MTIME=
+FM_STATUS_SNAPSHOT_EVENT_ENDPOINT=
+# shellcheck disable=SC2034 # Output globals are consumed by sourcing drain scripts.
+status_snapshot_latest_event() {  # <status-file> <captured-endpoint> <captured-identity>
+  local f=$1 endpoint=$2 expected_ident=$3 limit=65536 start length scratch record line event_endpoint
+  local before_mtime after_mtime before_size after_size before_ident after_ident skip_first=0
+  FM_STATUS_SNAPSHOT_EVENT_LINE=
+  FM_STATUS_SNAPSHOT_EVENT_MTIME=
+  FM_STATUS_SNAPSHOT_EVENT_ENDPOINT=
+  case "$endpoint" in ''|*[!0-9]*|0) return 1 ;; esac
+  [ -n "$expected_ident" ] || return 1
+
+  _fm_status_stat_into "$f" before_ident before_size before_mtime || return 1
+  before_size=${before_size//[[:space:]]/}
+  case "$before_mtime:$before_size" in *[!0-9:]*) return 1 ;; esac
+  [ "$before_size" -eq "$endpoint" ] && [ "$before_ident" = "$expected_ident" ] || return 1
+
+  if [ "$endpoint" -gt "$limit" ]; then
+    start=$((endpoint - limit))
+    skip_first=1
+  else
+    start=0
+  fi
+  length=$((endpoint - start))
+  scratch="$(_fm_status_span_scratch "$f").latest"
+  _fm_status_read_span "$f" "$start" "$length" 0 > "$scratch" 2>/dev/null \
+    || { rm -f "$scratch"; return 1; }
+  if record=$(LC_ALL=C perl -e '
+    my ($path, $start, $skip_first) = @ARGV;
+    open my $file, "<", $path or exit 1;
+    binmode $file;
+    scalar(<$file>) if $skip_first;
+    my ($latest, $end);
+    while (defined(my $line = <$file>)) {
+      next unless $line =~ /[^\s]/;
+      $line =~ s/[\r\n]+\z//;
+      ($latest, $end) = ($line, $start + tell($file));
+    }
+    exit 1 unless defined $end;
+    print "$end\t$latest";
+  ' "$scratch" "$start" "$skip_first"); then :; else rm -f "$scratch"; return 1; fi
+  rm -f "$scratch"
+  event_endpoint=${record%%$'\t'*}
+  line=${record#*$'\t'}
+  case "$event_endpoint" in ''|*[!0-9]*) return 1 ;; esac
+  [ -n "$line" ] || return 1
+
+  local _FM_STATUS_STAT_BATCH=''
+  _fm_status_stat_into "$f" after_ident after_size after_mtime || return 1
+  after_size=${after_size//[[:space:]]/}
+  case "$after_mtime:$after_size" in *[!0-9:]*) return 1 ;; esac
+  [ "$after_mtime" = "$before_mtime" ] \
+    && [ "$after_size" -eq "$endpoint" ] \
+    && [ "$after_ident" = "$expected_ident" ] \
+    || return 1
+
+  FM_STATUS_SNAPSHOT_EVENT_LINE=$line
+  FM_STATUS_SNAPSHOT_EVENT_MTIME=$before_mtime
+  FM_STATUS_SNAPSHOT_EVENT_ENDPOINT=$event_endpoint
 }

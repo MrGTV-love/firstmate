@@ -152,10 +152,10 @@ EOF
 touch "$LAB_HOME/state/probe-wake"
 wait_reply FMWAKEHANDLED
 for _ in $(seq 1 120); do
-  [ ! -s "$LAB_HOME/state/.wake-queue" ] && [ ! -f "$LAB_HOME/state/probe-wake" ] && break
+  [ "$(fm_test_wake_count "$LAB_HOME/state")" -eq 0 ] && [ ! -f "$LAB_HOME/state/probe-wake" ] && break
   sleep 1
 done
-if [ -s "$LAB_HOME/state/.wake-queue" ] || [ -f "$LAB_HOME/state/probe-wake" ]; then
+if [ "$(fm_test_wake_count "$LAB_HOME/state")" -gt 0 ] || [ -f "$LAB_HOME/state/probe-wake" ]; then
   echo 'the wake was not drained and acknowledged' >&2
   exit 1
 fi

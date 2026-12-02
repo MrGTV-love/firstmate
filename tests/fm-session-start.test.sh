@@ -737,12 +737,12 @@ wait_for_network_stage() {
 
 wait_for_network_wake() {
   local home=$1 limit=${2:-30} waited=0
-  while ! grep -Fq $'check\tstartup-network' "$home/state/.wake-queue" 2>/dev/null \
+  while ! fm_test_wake_has "$home/state" $'\tcheck\tstartup-network\t' 2>/dev/null \
     && [ "$waited" -lt "$limit" ]; do
     sleep 1
     waited=$((waited + 1))
   done
-  grep -Fq $'check\tstartup-network' "$home/state/.wake-queue" 2>/dev/null
+  fm_test_wake_has "$home/state" $'\tcheck\tstartup-network\t' 2>/dev/null
 }
 
 network_stage_report() {
@@ -979,7 +979,7 @@ EOF
   assert_contains "$out" "FLEET LOCK OWNERSHIP WAS NOT VERIFIED" "lock publication failure was misreported as a live holder"
   assert_contains "$out" "lacks verified fleet-lock ownership" "lock publication failure did not explain why queued wakes remain untouched"
   assert_not_contains "$out" "ANOTHER LIVE FIRSTMATE SESSION HOLDS THE FLEET LOCK" "lock publication failure falsely claimed a live lock holder"
-  [ -s "$home/state/.wake-queue" ] || fail "lock publication failure allowed the wake queue to mutate"
+  [ "$(fm_test_wake_count "$home/state")" -gt 0 ] || fail "lock publication failure allowed the wake queue to mutate"
 
   pass "session start stays read-only when lock ownership cannot be published"
 }
@@ -2044,13 +2044,13 @@ SH
     || fail "the digest called the slow state reader on its blocking path"
   : > "$release_gate"
 
-  while ! grep -Fq $'\tcheck\tinactive-outcome:' "$home/state/.wake-queue" 2>/dev/null \
+  while ! fm_test_wake_has "$home/state" $'\tcheck\tinactive-outcome:' 2>/dev/null \
     && [ "$waited" -lt 150 ]; do
     sleep 0.1
     waited=$((waited + 1))
   done
-  assert_grep 'check	inactive-outcome:' "$home/state/.wake-queue" \
-    "the deferred scan's terminal finding never reached the durable wake queue (calls=$(cat "$calls" 2>/dev/null), report=$(network_stage_report "$home" "$root" 2>/dev/null), queue=$(cat "$home/state/.wake-queue" 2>/dev/null))"
+  fm_test_wake_has "$home/state" $'\tcheck\tinactive-outcome:' \
+    || fail "the deferred scan's terminal finding never reached the durable wake queue (calls=$(cat "$calls" 2>/dev/null), report=$(network_stage_report "$home" "$root" 2>/dev/null), queue=$(fm_test_wake_lines "$home/state" 2>/dev/null))"
   [ "$(grep -c '^deferred$' "$calls" 2>/dev/null || true)" -eq 1 ] \
     || fail "the deferred scan did not make exactly one slow state read"
   pass "session start: inactive reconciliation runs after the digest and retains its durable wake"
@@ -2098,19 +2098,18 @@ EOF
 # is asserted deterministically in tests/fm-startup-network.test.sh, where the
 # claim can be set up directly instead of raced against digest composition.
 test_deferred_result_reaches_the_agent_when_the_digest_cannot_print_it() {
-  local rec root home fakebin mate log spawned queue
+  local rec root home fakebin mate log spawned
   rec=$(prepare_session_start_secondmate secondmate-wake-once)
   IFS='|' read -r root home fakebin mate log spawned <<EOF
 $rec
 EOF
   install_slow_gh "$fakebin" 8
-  queue="$home/state/.wake-queue"
 
   run_session_start_secondmate "$root" "$home" "$fakebin" "$mate" "$log" "$spawned" missing >/dev/null
   wait_for_network_stage "$home" "$root" 60 || fail "the deferred stage never finished"
   wait_for_network_wake "$home" 60 || fail "the deferred stage never settled wake delivery"
-  assert_grep 'check	startup-network' "$queue" \
-    "a result the digest could not print never reached the agent: $(cat "$queue" 2>/dev/null)"
+  fm_test_wake_has "$home/state" $'\tcheck\tstartup-network\t' \
+    || fail "a result the digest could not print never reached the agent: $(fm_test_wake_lines "$home/state" 2>/dev/null)"
   pass "session start: a deferred result the digest outran still reaches the agent as a wake"
 }
 
@@ -2609,14 +2608,14 @@ EOF
   assert_contains "$reemit" "SESSION START (CONTEXT RE-EMIT) - $home" "--reemit did not label itself"
   assert_not_contains "$reemit" "SECONDMATE_LIVENESS" "--reemit repeated a mutating sweep startup already ran"
   assert_contains "$reemit" "done: queued after the re-emit too" "--reemit did not drain the wake queue"
-  [ -s "$home/state/.wake-queue" ] || fail "--reemit removed the wake before its handling acknowledgement"
+  [ "$(fm_test_wake_count "$home/state")" -gt 0 ] || fail "--reemit removed the wake before its handling acknowledgement"
   sequence=$(printf '%s\n' "$reemit" | sed -n 's/^WAKE_ACK_REQUIRED:.*--ack-through \([0-9][0-9]*\) --recovery-generation [A-Za-z0-9._-][A-Za-z0-9._-]*$/\1/p' | tail -1)
   generation=$(printf '%s\n' "$reemit" | sed -n 's/^WAKE_ACK_REQUIRED:.*--ack-through [0-9][0-9]* --recovery-generation \([A-Za-z0-9._-][A-Za-z0-9._-]*\)$/\1/p' | tail -1)
   [ -n "$sequence" ] && [ -n "$generation" ] \
     || fail "--reemit omitted the generation-bound wake acknowledgement"
   FM_STATE_OVERRIDE="$home/state" "$ROOT/bin/fm-wake-drain.sh" --ack-through "$sequence" \
     --recovery-generation "$generation" || fail "--reemit wake acknowledgement failed"
-  [ ! -s "$home/state/.wake-queue" ] || fail "--reemit acknowledgement left queued wakes behind"
+  [ "$(fm_test_wake_count "$home/state")" = 0 ] || fail "--reemit acknowledgement left queued wakes behind"
   assert_contains "$reemit" "CONTEXT" "--reemit dropped the context digest"
   assert_contains "$reemit" "FLEET STATE" "--reemit dropped the fleet-state digest"
   assert_contains "$reemit" "NEXT STEP" "--reemit dropped the closing reminder"
@@ -2642,14 +2641,13 @@ EOF
   awk '{ print } !done && /^case "\$\*" in$/ { print "  *\"lstart=\"*) exec /bin/ps \"$@\" ;;"; done = 1 }' \
     "$fakebin/ps" > "$fakebin/ps.new" && mv "$fakebin/ps.new" "$fakebin/ps" && chmod +x "$fakebin/ps"
   append_wake "$home/state" signal task-c "done: queued while the hook arms" || fail "seed wake failed"
-  queue_before=$(cat "$home/state/.wake-queue")
+  queue_before=$(fm_test_wake_lines "$home/state")
   fm_write_meta "$home/state/task-c.meta" "window=firstmate:fm-task-c" "kind=ship"
-  printf 'pending:downtime:claim-test-generation\n' > "$home/state/.watcher-down"
+  fm_test_recovery_set "$home/state" 'pending:downtime:claim-test-generation'
   sleep 60 &
   owner=$!
   identity=$(fm_test_pid_identity "$owner") || fail "could not compute the claim owner identity"
-  printf 'epoch=3 owner_pid=%s outcome=arming updated_at=%s\n%s\n' "$owner" "$(date +%s)" "$identity" \
-    > "$home/state/.claude-autoarm-epoch"
+  fm_test_autoarm_epoch_set "$home/state" 3 "$owner" arming "$(date +%s)" "$identity"
 
   for mode in fresh stale mutex; do
     reason='the Stop hook owns wake delivery'
@@ -2660,8 +2658,7 @@ EOF
     fi
     if [ "$mode" = mutex ]; then
       reason='wake delivery ownership is being decided'
-      printf 'epoch=3 owner_pid=%s outcome=rewake updated_at=%s\n%s\n' "$owner" "$(date +%s)" "$identity" \
-        > "$home/state/.claude-autoarm-epoch"
+      fm_test_autoarm_epoch_set "$home/state" 3 "$owner" rewake "$(date +%s)" "$identity"
       mkdir "$home/state/.claude-autoarm.lock"
       printf '%s\n' "$owner" > "$home/state/.claude-autoarm.lock/pid"
     fi
@@ -2682,24 +2679,23 @@ EOF
     fi
     [ "$(cat "$home/state/.guard-watcher-stale-banner")" = unchanged-episode ] \
       || fail "delivery deferral mutated the guard episode ($mode)"
-    [ "$(cat "$home/state/.watcher-down")" = pending:downtime:claim-test-generation ] \
+    [ "$(fm_test_recovery_get "$home/state")" = pending:downtime:claim-test-generation ] \
       || fail "--reemit moved the recovery marker while delivery was deferred ($mode)"
-    [ "$(cat "$home/state/.wake-queue")" = "$queue_before" ] \
+    [ "$(fm_test_wake_lines "$home/state")" = "$queue_before" ] \
       || fail "--reemit changed the queue while delivery was deferred ($mode)"
   done
   rm -rf "$home/state/.claude-autoarm.lock"
 
   # Control: once the claim is finished, the same re-emit drains as before.
-  printf 'epoch=3 owner_pid=%s outcome=rewake updated_at=%s\n%s\n' "$owner" "$(date +%s)" "$identity" \
-    > "$home/state/.claude-autoarm-epoch"
+  fm_test_autoarm_epoch_set "$home/state" 3 "$owner" rewake "$(date +%s)" "$identity"
   again=$(FM_HOME="$home" FM_ROOT_OVERRIDE="$root" FM_FAKE_HARNESS_PID=$$ PATH="$fakebin:$BASE_PATH" \
     env -u CLAUDECODE -u PI_CODING_AGENT -u FM_PI_HARNESS -u GROK_AGENT \
     "$SESSION_START" --reemit)
   assert_contains "$again" "done: queued while the hook arms" "--reemit stopped draining once the claim was finished"
   assert_contains "$again" "WAKE_ACK_REQUIRED: after handling" "--reemit omitted the acknowledgement once the claim was finished"
-  case "$(cat "$home/state/.watcher-down")" in
+  case "$(fm_test_recovery_get "$home/state")" in
     pending:handling:*) ;;
-    *) fail "the drain after a finished claim must enter handling, got: $(cat "$home/state/.watcher-down")" ;;
+    *) fail "the drain after a finished claim must enter handling, got: $(fm_test_recovery_get "$home/state")" ;;
   esac
   kill "$owner" 2>/dev/null || true
   wait "$owner" 2>/dev/null || true

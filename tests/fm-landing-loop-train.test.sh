@@ -89,7 +89,7 @@ SH
   "$JQ_BIN" -e '.backoff["async-a"] != null and .completed_heads["async-a"] == null' \
     "$home/state/.landing-loop/state.json" >/dev/null \
     || fail "failed launched run 01LAUNCHED0001 must enter backoff and never mark completed_heads"
-  grep -q "landing-loop async-a: base update for $url1 failed" "$home/state/.wake-queue" \
+  fm_test_wake_has "$home/state" "landing-loop async-a: base update for $url1 failed" \
     || fail "failed launched run must wake Main"
   pass "no-mistakes rerun polls the exact launched run ID, holds the serial slot, and detects failures even if a later run completes"
 }
@@ -204,7 +204,7 @@ TOON
   "$JQ_BIN" -e '.inflight["mon-a"] == null and .backoff["mon-a"] != null and .completed_heads["mon-a"] == null' \
     "$home/state/.landing-loop/state.json" >/dev/null \
     || fail "parked gate must fail fast into backoff and clear inflight"
-  grep -q "landing-loop mon-a: base update for $url1 failed: no-mistakes rerun parked at gate" "$home/state/.wake-queue" \
+  fm_test_wake_has "$home/state" "landing-loop mon-a: base update for $url1 failed: no-mistakes rerun parked at gate" \
     || fail "parked gate must wake Main"
   pass "no-mistakes rerun keeps holding the serial slot through live CI monitoring until terminal completion and fails fast into backoff and wake when parked at a gate"
 }
@@ -303,7 +303,7 @@ PY
     || fail "removed task worktree must release the serial slot without backoff or completion"
   "$JQ_BIN" -se 'any(.[]; .task == "rel-a" and .kind == "update-released")' "$home/state/.landing-loop/events.jsonl" >/dev/null \
     || fail "released slot must record an update-released event"
-  if grep -q "landing-loop rel-a:" "$home/state/.wake-queue" 2>/dev/null; then
+  if fm_test_wake_has "$home/state" "landing-loop rel-a:"; then
     fail "released slot for a torn-down task must not wake Main"
   fi
   "$JQ_BIN" -e '.inflight["rel-b"] != null and .tasks["rel-b"].action == "inflight"' "$home/state/.landing-loop/state.json" >/dev/null \

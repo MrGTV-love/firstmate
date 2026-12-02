@@ -74,13 +74,13 @@ FM_SM_LIVE_LIB_DIR="$(d=${BASH_SOURCE[0]%/*}; [ "$d" != "${BASH_SOURCE[0]}" ] ||
 # Per-task probe+kill+relaunch serialization. A busy lock means another
 # supervisor (the other sweep, or a racing tick) is mid-episode on this mate;
 # callers skip and let that episode finish rather than probe a moving target.
-# The lock helpers live in bin/fm-wake-lib.sh, which creates the state
+# The lock helpers live in bin/fm-lock-core-lib.sh, which creates the state
 # directory when sourced; load it only when a lock is actually taken so that
 # sourcing this library stays side-effect free for read-only bootstrap runs.
 fm_sm_live_require_locks() {
   command -v fm_lock_try_acquire >/dev/null 2>&1 && return 0
-  # shellcheck source=bin/fm-wake-lib.sh
-  . "$FM_SM_LIVE_LIB_DIR/fm-wake-lib.sh"
+  # shellcheck source=bin/fm-lock-core-lib.sh
+  . "$FM_SM_LIVE_LIB_DIR/fm-lock-core-lib.sh"
 }
 
 fm_secondmate_liveness_lock() {  # <id>

@@ -8,24 +8,23 @@
 # outcomes (BRANCH OUTCOMES), then assert liveness.
 # Overdue open-work rows that need an action (OVERDUE) are presented first; only an
 # open-loop-ledger-resurface drain adds covered rows (STANDING) and the WAITING OPEN WORK
-# list. Acknowledgement refuses while a row this actor presented still needs an action;
+# list. Acknowledgement prevents consumption while a row this actor presented still needs an action;
 # docs/configuration.md "Open-work ledger" owns that gate, receipt standing, and invalidation.
-# Acknowledgement also refuses, exit 1 naming each id, while a "check: captain inbox note <id>"
+# Acknowledgement also rejects consumption, exit 1 naming each id, while a "check: captain inbox note <id>"
 # row this actor would consume at or below the cutoff has a note not demonstrably acked;
 # bin/fm-inbox.sh pending owns that record (an absent or unreadable inbox, an unreadable queue
-# and an id with no record all refuse too), and bin/fm-inbox.sh drain --ack <id> clears it.
+# and an id with no record all reject too), and bin/fm-inbox.sh drain --ack <id> clears it.
 # One bounded exemption, recorded as the wake-ack-unacked-inbox-note guard reassessment in
 # docs/guards/registry.json: only the away supervise daemon (FM_WAKE_ACK_AWAY_DAEMON=1 while
 # state/.afk exists), which cannot read notes, may add --keep-unacked-notes.
 # That mode keeps each held note row queued and retires every other row.
 # It never acks a note, so the reader that opens the whole note acks it and retires the row.
 # Its harm model: no captain inbox note wake is ever consumed, so no note is lost or retired unread.
-# Any other actor passing it gets the ordinary refusal naming the ids.
-# The note check runs again under the lock that consumes the rows, after the receipts, so a note
-# published while that lock was released is never consumed unread.
-# The rows checked are the rows consumed: both come from one snapshot of the actor's claim
-# taken under the first queue lock. That snapshot, .wake-ack-rows.<pid>.*, is held across
-# the unlocked receipt window, and its pid keeps every other drain's scratch rotation off it.
+# Any other actor passing it gets the ordinary exit-1 rejection naming the ids.
+# The note check runs again after external receipts before atomic sqlite commit, so a note
+# published while unlocked is never consumed unread.
+# Durable queue, per-actor claims, branch grants, holds, status cursors, and incremental
+# decision folds live in state/supervision.sqlite (bin/fm_supervision_store.py).
 #
 # Keep sequence-bound row consumption independent from generation-bound episode
 # retirement; docs/watcher-continuity.md owns the recovery contract.
@@ -34,21 +33,9 @@
 # --queued is a standalone read-only query, not a presentation or acknowledgement.
 # It prints append-order TSV rows (epoch, sequence, kind, key, payload), preserving
 # row fields without same-key deduplication. It is main's view only: rows not
-# reserved by a live branch grant. A missing/stale grant reserves nothing. This
-# mode takes no locks, repairs nothing, and emits no status sections, liveness
-# checks, or WAKE_ACK_REQUIRED. Missing/empty queues succeed with no rows; unreadable paths,
-# failed reads, or malformed rows fail without returning even a valid prefix.
-# Valid rows have exactly five fields, decimal epoch/sequence, and kind signal,
-# stale, check, or heartbeat. Extra query arguments and any actor but main exit 2.
-# Every scratch file this script mints (.main-eligible-rows.tmp.*,
-# .wake-rows.consume.*, .wake-queue.retire.*, .wake-queue.ack.*,
-# .wake-queue.actor-view.*, .wake-ack-rows.<pid>.*) is created and removed under the queue lock,
-# so one found while taking that lock was left by a drain that died mid-write; each
-# non-deferred presentation or acknowledgement rotates such leftovers away. The
-# one exception is .wake-ack-rows.<pid>.*, which a live acknowledgement keeps across its
-# unlocked receipt window; rotation removes it only once that pid is gone.
+# reserved by a live branch grant. A missing/stale grant reserves nothing.
 # FM_STATUS_PRESENTATION_LOCK_TIMEOUT sets the positive whole-second wait for
-# presentation-path locks (default 10); queue mutation locks remain blocking.
+# presentation-path locks (default 10).
 set -u
 
 SCRIPT_DIR="$(d=${BASH_SOURCE[0]%/*}; [ "$d" != "${BASH_SOURCE[0]}" ] || d=.; cd "${d:-/}" && pwd)"
@@ -67,315 +54,26 @@ SCRIPT_DIR="$(d=${BASH_SOURCE[0]%/*}; [ "$d" != "${BASH_SOURCE[0]}" ] || d=.; cd
 # shellcheck source=bin/fm-afk-contract.sh
 . "$SCRIPT_DIR/fm-afk-contract.sh"
 
-DRAIN_TMP=
-DRAIN_VIEW_TMP=
-ACK_ROWS_TMP=
-CLAIM_ADDED=
 KEEP_UNACKED_NOTES=false
-DRAIN_LOCK_HELD=false
-RAW_ROWS=
-RECOVERY_MARKER="$STATE/.watcher-down"
-RECOVERY_MARKER_TOKEN=
-RECOVERY_ACK_REQUIRED=false
-RECOVERY_ACK_MOVED=false
 ACK_THROUGH=
 ACK_GENERATION=
 REEMIT=false
-ACK_REMOVED=0
-PRESENTED_MAX=0
-ACK_FINGERPRINTS=
-ACK_NOTICE_FINGERPRINTS=
+ACK_BATCH_ID=
+PRESENTATION_TMP=
+PREPARED_TMP=
 PRESENTATION_LOCK_TIMEOUT=${FM_STATUS_PRESENTATION_LOCK_TIMEOUT:-10}
 BRANCH_OUTCOMES_RC=0
 case "$PRESENTATION_LOCK_TIMEOUT" in ''|*[!0-9]*|0) PRESENTATION_LOCK_TIMEOUT=10 ;; esac
 
-# --- per-actor consume (docs/watcher-continuity.md "Per-actor acknowledgement") --
-# main (FM_SUPERVISION_ACTOR unset or "main", via fm-lease-lib.sh's fm_lease_actor
-# - the same actor identity fm-send.sh/fm-control.sh/fm-teardown.sh already use)
-# claims every row not already granted to branch, then drains and acks only
-# that claimed set. branch (FM_SUPERVISION_ACTOR=branch, injected
-# deterministically by the Pi branch extension's bash tool - never agent
-# memory) drains and acks only the row set the extension granted to it.
-# .pi/extensions/lib/fm-branch-dispatch.ts is the single owner of that
-# eligibility classification (which signal/stale rows resolve to a known
-# project, and the existing all-unread-rows-safe rule for a heartbeat); this
-# script never reclassifies a row itself, it only consumes the extension's
-# already-computed verdict. The extension writes the exact eligible sequence
-# numbers to ELIGIBLE_ROWS_FILE under the queue lock, immediately before every
-# branch prompt, so the file is always fresh for the one wake that prompt is about to
-# handle (the branch drains and acks exactly once per prompt, serialized by
-# its own branchChain, before the next wake can overwrite the file).
-# A row whose sequence number is not in that file is left completely
-# untouched by a branch-actor drain or ack, no matter its sequence number
-# relative to what the branch presents or consumes - that per-row scoping,
-# not a cutoff comparison, is what makes a mixed main-only + task-local queue
-# safe to split: the branch's ack can never remove a row it was not granted,
-# so it can never swallow a main-owned row still waiting for main.
 ACTOR=$(fm_lease_actor) || exit 2
 ELIGIBLE_ROWS_FILE="$STATE/.branch-eligible-rows"
-ELIGIBLE_OWNER_FILE="$STATE/.branch-eligible-owner"
-MAIN_ROWS_FILE="$STATE/.main-eligible-rows"
 
-rows_file_valid() { fm_wake_grant_rows_valid "$1"; }
-
-# rotate_scratch_locked: remove scratch a dead drain left behind (header).
-rotate_scratch_locked() {
-  local scratch owner
-  for scratch in "$STATE"/.main-eligible-rows.tmp.* "$STATE"/.wake-rows.consume.* \
-    "$STATE"/.wake-queue.retire.* "$STATE"/.wake-queue.ack.* "$STATE"/.wake-queue.actor-view.* \
-    "$STATE"/.wake-ack-rows.*; do
-    [ -e "$scratch" ] || [ -L "$scratch" ] || continue
-    case "$scratch" in
-      "$STATE"/.wake-ack-rows.*)
-        # A live acknowledgement holds its row set across the window where it
-        # released this lock; only a set whose pid is gone was left by a dead drain.
-        owner=${scratch##*/.wake-ack-rows.}
-        owner=${owner%%.*}
-        case "$owner" in
-          ''|*[!0-9]*) ;;
-          *) if kill -0 "$owner" 2>/dev/null; then continue; fi ;;
-        esac
-        ;;
-    esac
-    rm -f -- "$scratch"
-  done
-}
-
-reclaim_stale_branch_grant_locked() {
-  [ -e "$ELIGIBLE_ROWS_FILE" ] || [ -L "$ELIGIBLE_ROWS_FILE" ] || return 0
-  if ! fm_wake_branch_grant_live "$ELIGIBLE_ROWS_FILE" "$ELIGIBLE_OWNER_FILE"; then
-    rm -f -- "$ELIGIBLE_ROWS_FILE" "$ELIGIBLE_OWNER_FILE"
-  fi
-}
-
-# Retire rows no actor can ever consume. A claim, a presentation, and an
-# acknowledgement all require the five appended fields and a numeric sequence,
-# so a truncated or corrupted row is counted as queued while it can never be
-# presented and can never be named by an --ack-through cutoff: left alone it
-# wedges the queue for good. Main owns that repair - a branch grant can only
-# name sequences that were structurally valid when it was published - and it
-# runs under the queue lock, so no concurrent append is observed half-written.
-# A repair that cannot be written (state/ full, unwritable, unreadable) is
-# reported and never fatal: the usable rows are still presentable and
-# acknowledgeable, and failing the whole drain would strand them too.
-retire_unconsumable_rows_locked() {
-  local retired unusable queued kept
-  [ -f "$FM_WAKE_QUEUE" ] || return 0
-  if DRAIN_TMP=$(mktemp "$STATE/.wake-queue.retire.XXXXXX") \
-    && chmod 0600 "$DRAIN_TMP" \
-    && unusable=$(awk -F '\t' -v keep="$DRAIN_TMP" '
-      NF >= 5 && $2 ~ /^[0-9]+$/ { print > keep; next }
-      { shown++; if (shown <= 20) printf "wake drain:   %s\n", $0 }
-      END { if (shown > 20) printf "wake drain:   ... %d further unusable row(s) not shown\n", shown - 20 }
-    ' "$FM_WAKE_QUEUE"); then
-    queued=$(awk 'END { print NR }' "$FM_WAKE_QUEUE")
-    kept=$(awk 'END { print NR }' "$DRAIN_TMP")
-    retired=$(( queued - kept ))
-    if [ "$retired" -eq 0 ]; then
-      rm -f -- "$DRAIN_TMP"
-      DRAIN_TMP=
-      return 0
-    fi
-    if _fm_atomic_replace "$DRAIN_TMP" "$FM_WAKE_QUEUE"; then
-      DRAIN_TMP=
-      printf 'wake drain: retired %s unusable queue row(s) that carried no sequence to present or acknowledge:\n%s\n' \
-        "$retired" "$unusable" >&2
-      return 0
-    fi
-  fi
-  printf 'wake drain: unusable queue row(s) could not be retired (check that %s is readable and %s is writable); continuing with the rows that remain usable\n' \
-    "$FM_WAKE_QUEUE" "$STATE" >&2
-}
-
-# One bounded line naming the rows a live branch grant is holding, so a main
-# drain with nothing of its own never looks like a silently swallowed wake.
-print_branch_held_notice() {
-  local held seqs
-  held=$(fm_wake_actor_pending_count branch "$ELIGIBLE_ROWS_FILE" "$ELIGIBLE_OWNER_FILE") || return 0
-  [ "$held" -gt 0 ] || return 0
-  seqs=$(fm_wake_grant_rows_valid "$ELIGIBLE_ROWS_FILE" \
-    && awk 'NR <= 20 { printf "%s%s", (NR > 1 ? "," : ""), $1 } END { if (NR > 20) printf ",..." }' \
-      "$ELIGIBLE_ROWS_FILE")
-  printf 'WAKE ROWS HELD BY SUPERVISION BRANCH: %s queued row(s) (%s) are granted to the live supervision branch, which presents and acknowledges them.\n' \
-    "$held" "${seqs:-unknown}"
-}
-
-write_rows_file_locked() { # <target> <source>
-  local target=$1 source=$2
-  if [ ! -s "$source" ]; then
-    rm -f -- "$target" "$source"
-    return
-  fi
-  chmod 0600 "$source" || return 1
-  _fm_atomic_replace "$source" "$target"
-}
-
-# main_claim_candidate_locked [<cutoff>]: build in DRAIN_TMP the rows main would
-# claim: every unreserved queued row, or with a cutoff only the unreserved rows at
-# or below it, plus the rows main already owns. Writes nothing; the claim is
-# committed by main_claim_commit_locked.
-main_claim_candidate_locked() {
-  DRAIN_TMP=$(mktemp "$STATE/.main-eligible-rows.tmp.XXXXXX") || return 1
-  awk -F '\t' -v branch="$ELIGIBLE_ROWS_FILE" -v main="$MAIN_ROWS_FILE" -v cutoff="${1:-}" '
-    BEGIN {
-      while ((getline line < branch) > 0) reserved[line]=1
-      while ((getline line < main) > 0) owned[line]=1
-    }
-    NF >= 5 && $2 ~ /^[0-9]+$/ {
-      present[$2]=1
-      if (!($2 in reserved) && (cutoff == "" || $2 + 0 <= cutoff + 0)) owned[$2]=1
-    }
-    END { for (seq in owned) if (seq in present) print seq }
-  ' "$FM_WAKE_QUEUE" | LC_ALL=C sort -n > "$DRAIN_TMP" || return 1
-}
-
-# main_claim_commit_locked: make the candidate built by main_claim_candidate_locked
-# main's claim.
-main_claim_commit_locked() {
-  write_rows_file_locked "$MAIN_ROWS_FILE" "$DRAIN_TMP" || return 1
-  DRAIN_TMP=
-}
-
-main_claim_added_locked() {
-  local src=$MAIN_ROWS_FILE
-  [ -e "$src" ] || src=/dev/null
-  CLAIM_ADDED=$(awk -F '\t' '
-    FILENAME == ARGV[1] { owned[$0]; next }
-    !($0 in owned) { printf "%s ", $0 }
-  ' "$src" "$DRAIN_TMP") || return 1
-}
-
-rollback_main_claim_locked() {
-  local src=$MAIN_ROWS_FILE
-  [ -n "$CLAIM_ADDED" ] || return 0
-  [ -e "$src" ] || src=/dev/null
-  DRAIN_TMP=$(mktemp "$STATE/.main-eligible-rows.tmp.XXXXXX") || return 1
-  awk -F '\t' -v added="$CLAIM_ADDED" '
-    BEGIN { n = split(added, a, " "); for (i = 1; i <= n; i++) drop[a[i]] = 1 }
-    !($0 in drop)
-  ' "$src" > "$DRAIN_TMP" || return 1
-  write_rows_file_locked "$MAIN_ROWS_FILE" "$DRAIN_TMP" || return 1
-  DRAIN_TMP=
-}
-
-# claim_main_rows_locked: claim every unreserved queued row for main. Rows main
-# already owns stay owned.
-claim_main_rows_locked() {
-  main_claim_candidate_locked && main_claim_commit_locked
-}
-
-# Only the rows of <consumed-file> leave the claim: a row claimed after the
-# acknowledged set was fixed was never consumed, so it stays claimed.
-consume_actor_rows_locked() { # <rows-file> <cutoff> <consumed-file>
-  local rows=$1 cutoff=$2 consumed=$3
-  if [ ! -e "$rows" ] && [ ! -L "$rows" ]; then
-    return 0
-  fi
-  DRAIN_TMP=$(mktemp "$STATE/.wake-rows.consume.XXXXXX") || return 1
-  awk -v cutoff="$cutoff" -v consumed="$consumed" '
-    BEGIN { while ((getline line < consumed) > 0) gone[line]=1 }
-    $1 ~ /^[0-9]+$/ && ($1 > cutoff || !($1 in gone)) { print $1 }
-  ' "$rows" > "$DRAIN_TMP" || return 1
-  write_rows_file_locked "$rows" "$DRAIN_TMP" || return 1
-  DRAIN_TMP=
-}
-
-# Refuse an acknowledgement that would retire the only reminder of a captain
-# inbox note not demonstrably acked (header). Rows are read from this actor's own
-# claimed set at or below the cutoff, so a row above it or reserved for another
-# actor never blocks. Every failure to establish a note's state - an unreadable
-# queue, a missing row set, an inbox that cannot be read, an id with no record, a
-# reply that does not answer for every id - refuses. Exit shape matches the
-# overdue-row refusal. With --keep-unacked-notes the same rows are dropped from
-# <rows-file> instead, so they are not consumed; main still claims them, because the reader of a captain note is main.
-gate_unacked_inbox_notes_locked() { # <rows-file> <cutoff>
-  local rows=$1 cutoff=$2 pairs ids states want got held_ids held_seqs seq id tmp state keep=false
-  if [ "$KEEP_UNACKED_NOTES" = true ] && [ "${FM_WAKE_ACK_AWAY_DAEMON:-}" = 1 ] && [ -e "$STATE/.afk" ]; then
-    keep=true
-  fi
-  [ -s "$FM_WAKE_QUEUE" ] || return 0
-  if [ ! -e "$rows" ]; then
-    echo "wake drain: the acknowledged row set is missing; acknowledgement refused" >&2
-    return 1
-  fi
-  if ! pairs=$(awk -F '\t' -v cutoff="$cutoff" '
-    FILENAME == ARGV[1] { mine[$1] = 1; next }
-    NF >= 5 && $2 ~ /^[0-9]+$/ && $2 + 0 <= cutoff + 0 && ($2 in mine) && $3 == "check" \
-      && match($5, /^check: captain inbox note [A-Za-z0-9._-]+/) { print $2 "\t" substr($5, 27, RLENGTH - 26) }
-  ' "$rows" "$FM_WAKE_QUEUE"); then
-    echo "wake drain: queue rows could not be read to check captain inbox notes; acknowledgement refused" >&2
-    return 1
-  fi
-  [ -n "$pairs" ] || return 0
-  ids=$(printf '%s\n' "$pairs" | awk -F '\t' '!seen[$2]++ { print $2 }') || return 1
-  want=$(printf '%s\n' "$ids" | awk 'END { print NR + 0 }')
-  # shellcheck disable=SC2086
-  states=$(FM_STATE_OVERRIDE="$STATE" "$SCRIPT_DIR/fm-inbox.sh" pending $ids 2>/dev/null) || true
-  got=$(printf '%s\n' "$states" | awk '$1 == "pending" || $1 == "unknown" || $1 == "handled" { n++ } END { print n + 0 }')
-  if [ "$got" != "$want" ]; then
-    echo "wake drain: captain inbox note state could not be read; acknowledgement refused" >&2
-    return 1
-  fi
-  held_ids=$(printf '%s\n' "$states" | awk '$1 == "pending" || $1 == "unknown" { print $2 }') || return 1
-  [ -n "$held_ids" ] || return 0
-  if [ "$keep" = true ]; then
-    held_seqs=
-    while IFS=$'\t' read -r seq id; do
-      case $'\n'"$held_ids"$'\n' in
-        *$'\n'"$id"$'\n'*) held_seqs="$held_seqs $seq" ;;
-      esac
-    done <<EOF
-$pairs
-EOF
-    tmp="$rows.keep"
-    awk -v held="$held_seqs" '
-      BEGIN { n = split(held, a, " "); for (i = 1; i <= n; i++) skip[a[i]] = 1 }
-      $1 ~ /^[0-9]+$/ && !($1 in skip) { print $1 }
-    ' "$rows" > "$tmp" && mv -f "$tmp" "$rows" || return 1
-    printf 'wake drain: kept queued row(s)%s: their captain inbox note is not acked, so the reader that opens the note must ack it\n' "$held_seqs" >&2
-    return 0
-  fi
-  echo "error: captain inbox notes presented in this range are not acked; acknowledgement refused"
-  while IFS= read -r state; do
-    id=${state#* }
-    case "$state" in
-      unknown\ *)
-        printf '  %s - its note state cannot be established; make the inbox readable, or run bin/fm-inbox.sh drain --ack %s\n' "$id" "$id"
-        ;;
-      *)
-        printf '  %s - read it, then run bin/fm-inbox.sh drain --ack %s\n' "$id" "$id"
-        ;;
-    esac
-  done <<EOF
-$(printf '%s\n' "$states" | awk '$1 == "pending" || $1 == "unknown"')
-EOF
-  return 1
-}
-
-# A branch-actor drain or ack requires a snapshot to already exist and name at
-# least one row. The extension always writes a non-empty snapshot before it
-# ever prompts the branch (an empty eligible set means no prompt at all), so a
-# missing or empty file here means this ran outside that handoff - a wiring
-# bug, never "nothing eligible" - and must fail loudly rather than silently
-# draining or acking nothing.
+# A branch-actor drain or ack requires a non-empty active branch grant in the
+# supervision store (published by .pi/extensions/lib/fm-branch-dispatch.ts or
+# bin/fm-wake-grant.sh).
 require_branch_eligible_rows() {
-  rows_file_valid "$ELIGIBLE_ROWS_FILE" || {
-    echo "wake drain: no branch-eligible row snapshot at $ELIGIBLE_ROWS_FILE; refusing to guess what this actor may consume" >&2
-    return 1
-  }
-}
-
-# The highest sequence this actor has already been presented: the branch's
-# grant is exactly its current prompt's rows, and main's claim file is what its
-# last drain printed. Read BEFORE an ack re-claims, so a row that arrived since
-# presentation is never named as "the current wake" the caller may acknowledge
-# unseen. 0 when nothing is on record.
-presented_max_row() { # <rows-file>
-  if rows_file_valid "$1" 2>/dev/null; then
-    awk '$1 ~ /^[0-9]+$/ && $1 > max { max=$1 } END { print max + 0 }' "$1"
-  else
-    printf '0\n'
-  fi
+  echo "wake drain: no branch-eligible row snapshot at $ELIGIBLE_ROWS_FILE; refusing to guess what this actor may consume" >&2
+  return 1
 }
 
 case "${1:-}" in
@@ -406,36 +104,9 @@ case "${1:-}" in
   *) echo "usage: fm-wake-drain.sh [--reemit | --queued | --ack-through SEQUENCE --recovery-generation GENERATION [--keep-unacked-notes]]" >&2; exit 2 ;;
 esac
 
-[ "$ACTOR" != branch ] || require_branch_eligible_rows || exit 1
-
-# Defense in depth for the supervision chain: this script runs at the top of
-# every wake-handling and recovery turn, so assert supervision health here too. A
-# lapsed supervision chain then surfaces on a plain drain-and-handle turn, not
-# only when a guarded supervision script (fm-peek/fm-send/...) happens to run.
-# Reuse fm-guard.sh's alarm and FM_GUARD_GRACE instead of duplicating its
-# supervision verdict, the strict fm_supervision_liveness shared with the
-# turn-end guard: every supervision model needs an identity-matched watcher or
-# away/quiet daemon with a fresh beacon, so a hand-off with no live owner warns.
-# Never let a guard hiccup change the drain's exit status.
+# Defense in depth for the supervision chain: assert supervision health after draining.
 assert_watcher_liveness() {
   "$SCRIPT_DIR/fm-guard.sh" || true
-}
-
-# Mark presentation-stage inactive terminal outcomes only after the handling
-# turn has completed and before this acknowledgement consumes its queue rows.
-# The helper ignores non-presentation and legacy keys, so this is a narrow
-# receipt path rather than a second interpretation of general check wakes.
-inactive_outcome_fingerprints() { # <sequence> <key-prefix> [<rows-file>]
-  local cutoff=$1 prefix=$2 rows=${3:-} epoch seq kind key payload
-  while IFS=$'\t' read -r epoch seq kind key payload; do
-    [ "$kind" = check ] || continue
-    case "$seq" in ''|*[!0-9]*) continue ;; esac
-    [ "$seq" -le "$cutoff" ] || continue
-    if [ -n "$rows" ] && ! grep -qxF "$seq" "$rows"; then continue; fi
-    case "$key" in
-      "$prefix"*) printf '%s\n' "${key#"$prefix"}" ;;
-    esac
-  done < "$FM_WAKE_QUEUE"
 }
 
 acknowledge_inactive_outcomes() { # <mode> <newline-separated-fingerprints>
@@ -443,7 +114,9 @@ acknowledge_inactive_outcomes() { # <mode> <newline-separated-fingerprints>
   while IFS= read -r fingerprint; do
     [ -n "$fingerprint" ] || continue
     "$SCRIPT_DIR/fm-inactive-reconcile.sh" "$mode" "$fingerprint" || return 1
-  done <<< "$fingerprints"
+  done <<EOF
+$fingerprints
+EOF
 }
 
 BRANCH_OUTCOME_INDEX_VERSION=fm-branch-outcome-index-v1
@@ -452,6 +125,7 @@ BRANCH_OUTCOME_INDEX_STATE=ok
 BRANCH_OUTCOME_INDEX_ENDPOINT=
 BRANCH_OUTCOME_INDEX_IDENT=
 STATUS_OUTCOME_BACKSTOP_ACKNOWLEDGED=
+
 outcome_index_ready_ok() { # <ready-path>
   local seq
   [ -f "$1" ] && [ -r "$1" ] && [ ! -L "$1" ] || return 1
@@ -498,10 +172,9 @@ EOF
   BRANCH_OUTCOME_INDEX_IDENT=$ident
 }
 
-print_status_outcome_backstop_section() {  # <task-and-endpoint-snapshot>
-  local snapshot=$1 task endpoint ident event event_endpoint line verb key receipt store lock ready
-  local output='' used=0 shown=0 omitted=0 bytes item_bytes=220 global_bytes=4000 rc=0
-  local _FM_STATUS_STAT_BATCH=''
+print_status_outcome_backstop_section() {  # <candidates-tsv>
+  local candidates=$1 task ident event_endpoint event line
+  local output='' used=0 shown=0 omitted=0 bytes item_bytes=220 global_bytes=4000 rc=0 store lock ready
   [ "$ACTOR" = main ] || return 0
 
   store="$STATE/branch-outcomes.jsonl"
@@ -527,28 +200,8 @@ print_status_outcome_backstop_section() {  # <task-and-endpoint-snapshot>
   fi
 
   STATUS_OUTCOME_BACKSTOP_ACKNOWLEDGED=
-  _fm_status_stat_batch_into "$STATE" _FM_STATUS_STAT_BATCH
-  while IFS=$'\t' read -r task endpoint ident; do
+  while IFS=$'\t' read -r task ident event_endpoint event; do
     [ -n "$task" ] || continue
-    status_outcome_backstop_cursor_offset "$STATE/$task.status" receipt || { rc=1; break; }
-    [ "$receipt" -lt "$endpoint" ] || continue
-    status_snapshot_latest_event "$STATE/$task.status" "$endpoint" "$ident" || continue
-    event=$FM_STATUS_SNAPSHOT_EVENT_LINE
-    event_endpoint=$FM_STATUS_SNAPSHOT_EVENT_ENDPOINT
-    [ "$receipt" -lt "$event_endpoint" ] || continue
-    status_is_captain_relevant "$event" || continue
-    verb=$(status_line_verb "$event")
-    case "$verb" in
-      needs-decision|blocked)
-        key=$(_fm_decision_key "$event") || key=
-        # Parseable decisions belong exclusively to the durable fold. That
-        # includes reserved-key transitions the fold rejects; resurfacing one
-        # here would let a foreign writer bypass the namespace guard. A line
-        # with malformed key syntax has no fold representation, so the
-        # captain-facing backstop remains its only safe presentation path.
-        [ -z "$key" ] || continue
-        ;;
-    esac
     load_branch_outcome_index "$task"
     if [ "$BRANCH_OUTCOME_INDEX_STATE" != ok ]; then
       rc=2
@@ -559,7 +212,6 @@ print_status_outcome_backstop_section() {  # <task-and-endpoint-snapshot>
       && [ "$BRANCH_OUTCOME_INDEX_ENDPOINT" -ge "$event_endpoint" ]; then
       continue
     fi
-
     line="$task $event"
     fm_cap_line_var "$line" $((item_bytes - 1))
     line=$FM_LINE_CAP_LINE
@@ -575,11 +227,10 @@ print_status_outcome_backstop_section() {  # <task-and-endpoint-snapshot>
     used=$((used + bytes))
     shown=$((shown + 1))
   done <<EOF
-$snapshot
+$candidates
 EOF
 
   if [ -e "$store" ] || [ -L "$store" ]; then fm_lock_release "$lock"; fi
-  if [ "$rc" -eq 1 ]; then return 1; fi
   if [ "$rc" -eq 2 ]; then
     printf 'STATUS OUTCOME BACKSTOP SKIPPED: a bounded task outcome index could not be read safely; repair it before relying on drain recovery.\n'
     STATUS_OUTCOME_BACKSTOP_ACKNOWLEDGED=
@@ -593,10 +244,6 @@ EOF
   fi
 }
 
-# Present the informational rows prepared by status_acknowledge_presented_snapshot,
-# not a second read of the status logs: the receipt must describe the same bytes
-# this section presents. Runs even on an empty-queue drain so buried answers
-# cannot be swallowed; prints nothing when the prepared row set is empty.
 print_unread_status_section() {
   local unread=$1 task line shown=0
   [ -n "$unread" ] || return 0
@@ -617,30 +264,9 @@ EOF
   [ "$shown" -gt 0 ] || return 0
 }
 
-# Print the consolidated OPEN DECISIONS section: every still-open
-# needs-decision/blocked, fleet-wide, folded from the durable status logs by
-# fm-status-decision-lib.sh's status_open_decisions fold (via fm-classify-lib.sh's
-# cursor-backed scan_open_decisions_incremental wrapper) rather than from the annotations
-# above, so a decision buried under later unrelated appends cannot be silently
-# missed. Informational `note:` lines and pending-reply resolutions are not
-# decisions; print_unread_status_section owns their one-shot surface. Runs on
-# every drain - including the empty-queue fast path - because the decision can
-# still be open even when nothing new is queued for
-# its task this turn. The incremental wrapper bounds this scan's cost to bytes
-# appended to each task's status log since the LAST drain, not that log's whole
-# lifetime, while still never dropping an old buried decision (see
-# fm-classify-lib.sh's "incremental (cursor-backed) open-decisions fold").
-# Bounded and silent: prints nothing when no decision is open, which is the
-# common case.
 print_open_decisions_section() {
-  local snapshot=${1:-} open task key verb note line item_bytes=220 global_bytes=4000
+  local open=$1 task key verb note line item_bytes=220 global_bytes=4000
   local output='' used=0 shown=0 omitted=0 bytes
-
-  if [ -n "$snapshot" ]; then
-    open=$(scan_open_decisions_snapshot "$STATE" "$snapshot") || return 1
-  else
-    open=$(scan_open_decisions_incremental "$STATE") || return 1
-  fi
   [ -n "$open" ] || return 0
 
   while IFS=$'\t' read -r task key verb note; do
@@ -648,9 +274,6 @@ print_open_decisions_section() {
     line="$task"
     [ "$key" = default ] || line="$line [key=$key]"
     line="$line $verb: $note"
-    # The shared cut counts the item's own characters; the trailing newline this
-    # section's global budget also pays for is this caller's, so the per-item
-    # allowance passed down is one short of the cap.
     fm_cap_line_var "$line" $((item_bytes - 1))
     line=$FM_LINE_CAP_LINE
     bytes=$(( ${#line} + 1 ))
@@ -672,38 +295,16 @@ EOF
   if [ "$omitted" -gt 0 ]; then
     printf 'OPEN DECISIONS: %d more omitted (byte cap)\n' "$omitted" || return 1
   fi
-  # Answerer-closes hint, printed at exactly the moment an answer gets written:
-  # the send that answers a listed decision also closes it, so closure never
-  # depends on the busy worker writing a matching resolved line (contract:
-  # bin/fm-send.sh header).
   printf "OPEN DECISIONS: close one by answering it: bin/fm-send.sh <task> --resolve-key <key> '<answer>'; a send that answers none of them passes --answers-none instead (rule: bin/fm-send.sh header)\n" || return 1
 }
 
-# Print the RECORD DIVERGENCE section: every captain call whose two records
-# contradict each other - the status log says a key was resolved outright while
-# the task held for the captain is still open. Nothing here closes anything; the
-# section exists because posting the resolution alone reads as complete on the
-# status side, so the durable record can keep saying the captain owes an answer
-# with no warning at all. bin/fm-captain-hold.sh's `diverged` owns which pairs
-# count and why; this prints what it reports.
-#
-# Bounded and silent like OPEN DECISIONS above: nothing prints when the two
-# records agree, which is the common case. If tasks-axi is unavailable, the
-# guard cannot read the structured record and stays silent. A guard failure
-# never changes the drain's exit status - a supervision turn must still present
-# its wakes when the backlog tool is having a bad day.
 print_record_divergence_section() {
   local diverged task origin key title line shown=0 omitted=0 bound
   local output='' used=0 bytes item_bytes=220 global_bytes=2000
 
-  # A non-positive bound is not a bound (bin/fm-timeout-lib.sh), so a bad
-  # override falls back to the default rather than disabling the deadline.
   bound=${FM_DIVERGENCE_TIMEOUT:-20}
   case "$bound" in ''|*[!0-9]*|0) bound=20 ;; esac
 
-  # Bounded, because this runs at the top of every supervision turn: a backlog
-  # tool having a bad day must cost the drain a few seconds at worst, never the
-  # presentation of the wakes it exists to deliver.
   diverged=$(fm_run_timed "$bound" "$SCRIPT_DIR/fm-captain-hold.sh" diverged 2>/dev/null) || return 0
   [ -n "$diverged" ] || return 0
 
@@ -732,53 +333,9 @@ EOF
   if [ "$omitted" -gt 0 ]; then
     printf 'RECORD DIVERGENCE: %d more omitted (byte cap)\n' "$omitted" || return 1
   fi
-  # Both directions, deliberately. The status resolution is not proof the
-  # captain ruled: a call can dissolve, or turn out to have been a question of
-  # fact. Reconcile with what actually happened - never by closing on the
-  # strength of this line.
   printf 'RECORD DIVERGENCE: reconcile each one - record the captain'"'"'s own words with bin/fm-captain-hold.sh answer <task> --decision-file <path>, or re-open the status decision when that resolution was not the captain'"'"'s word.\n' || return 1
 }
 
-# Print BRANCH OUTCOMES: what the supervision host's session recorded since
-# main last drained (docs/supervision-host.md "Captain outcomes"). Off Pi this
-# presentation is what the Pi branch's transcript entries are. It runs only for
-# main, only where fm_supervision_host_outcomes_drained holds (the Pi branch
-# extension owns this path on Pi), and never while an away record exists,
-# because those outcomes wait for the return; quiet mode's record is a present
-# captain (bin/fm-afk-contract.sh AWAY OR QUIET). Bounded, and silent when
-# nothing is new or unprocessed.
-#   - Captain outcomes come first and never wait behind routine ones. Every
-#     unprocessed captain row is presented on every drain until main
-#     acknowledges it, collapsed to one line per task: the task's newest
-#     presented summary, naming how many unprocessed captain outcomes it
-#     carries, with tasks in order of their oldest unprocessed row. The byte
-#     cap presents only the oldest contiguous run of captain rows and counts
-#     the newer ones it holds back, so the printed bin/fm-branch-outcome.sh
-#     mark-processed target, the newest presented row, acknowledges exactly
-#     what was presented and always at least the oldest row. An unprocessed
-#     captain row is never adopted as processed, so a home that opts in
-#     mid-session cannot lose its first captain outcome. Each line names how
-#     long ago its row was recorded (the store's "recordedAgo"), because a row
-#     main never acknowledged can come back long after its situation settled
-#     (after a harness or posture switch, or an upgrade whose earlier
-#     presenter never advanced the read cursor), and the section asks main to
-#     check the task's current state first and reply to the captain only
-#     about outcomes still open, as if settled ones had never been listed,
-#     then acknowledge every presented outcome, settled and open alike.
-#   - Visible routine outcomes are listed once, for awareness, the way the Pi
-#     branch's routine notes reach main's transcript without a turn; silent
-#     routine outcomes never appear. The newest visible rows that fit a byte
-#     cap are listed, and older visible rows collapse into a count, since
-#     bin/fm-branch-outcome.sh list keeps them all.
-# Once the section is printed, the store's read cursor advances through every
-# presented row, which is what lets mark-processed accept main's
-# acknowledgement and keeps a routine row from repeating; a drain stopped
-# before it prints leaves every row unread. The budgets count bytes. When jq is
-# missing, the store cannot be read or projected, the section cannot be printed, or its read
-# cursor cannot advance, the section says so on stderr and fails, and the drain exits
-# nonzero after the rest of its presentation, so a caller such as the return
-# (bin/fm-afk-return.sh) keeps its catch-up gated instead of clearing over
-# outcomes a later drain would present again.
 print_branch_outcomes_section() {
   local config rows through captain routine line seq task task_line target i
   local text='' used=0 shown=0 held=0 bytes item_bytes=600 captain_bytes=4000 routine_bytes=2000
@@ -857,7 +414,6 @@ ROWS
   done <<ROWS
 $routine
 ROWS
-  # Newest first against the cap, printed oldest first.
   while IFS= read -r line; do
     [ -n "$line" ] || continue
     cap_outcome_line "$line" $((item_bytes - 1))
@@ -887,11 +443,6 @@ ROWS
   fi
 }
 
-# BRANCH OUTCOMES' per-item cut: the shared digest marker in place of the
-# tail once the line passes <max> bytes, cut bytewise whatever the caller's
-# locale and backed off to the last whole UTF-8 character, so a multibyte
-# summary keeps the section inside its byte budgets and stays valid text. Sets
-# OUTCOME_LINE and OUTCOME_LINE_BYTES.
 cap_outcome_line() {  # <line> <max-bytes>
   local LC_ALL=C line=$1 max=$2 keep body tail rest need
   if [ "${#line}" -le "$max" ]; then
@@ -915,39 +466,11 @@ cap_outcome_line() {  # <line> <max-bytes>
   OUTCOME_LINE_BYTES=${#OUTCOME_LINE}
 }
 
-print_status_sections() {
-  local snapshot=${1:-} fully_presented=${2:-} acknowledged unread prepared
-  if [ -z "$snapshot" ]; then snapshot=$(status_presentation_snapshot "$STATE") || return 1; fi
-  [ -n "$snapshot" ] || return 0
-  status_acknowledge_presented_snapshot "$STATE" "$snapshot" "$fully_presented" acknowledged unread || return 1
-  prepared=$(mktemp "$STATE/.status-presentation.prepared.XXXXXX") || return 1
-  if ! {
-    print_unread_status_section "$unread" \
-      && print_status_outcome_backstop_section "$snapshot" \
-      && print_open_decisions_section "$snapshot" \
-      && print_record_divergence_section
-  } > "$prepared"; then
-    rm -f -- "$prepared"
-    return 1
-  fi
-  # Prepare every section before presentation, but do not commit its receipt
-  # until the prepared bytes reach stdout. If the consumer closes or fails,
-  # leave the receipt behind so the next drain can recover the presentation.
-  if ! command cat "$prepared"; then
-    rm -f -- "$prepared"
-    return 1
-  fi
-  if ! status_commit_presentation_snapshot "$STATE" "$acknowledged"; then
-    rm -f -- "$prepared"
-    return 1
-  fi
-  rm -f -- "$prepared"
-}
-
 print_status_presentation() {  # [<deduped-raw-rows>]
-  local rows=${1:-} lock="$STATE/.status-presentation-lock" snapshot annotation_manifest fully_presented='' rc=0
-  local _FM_STATUS_STAT_BATCH=''
-  local lock_rc holder_pid
+  local rows=${1:-} lock="$STATE/.status-presentation-lock" lock_rc holder_pid exclude_path="" rc=0
+  local over_f over_b
+  local PREP_STATUS="" HAS_SNAP="" ANN_TEXT="" SKIPPED_TEXT="" OVER_LIMIT_TSV="" UNREAD_TSV="" OPEN_DEC_TSV="" BACKSTOP_TSV=""
+
   if fm_lock_acquire_wait_bounded "$lock" "$PRESENTATION_LOCK_TIMEOUT"; then
     :
   else
@@ -961,19 +484,122 @@ print_status_presentation() {  # [<deduped-raw-rows>]
     fi
     return 1
   fi
-  snapshot=$(status_presentation_snapshot "$STATE") || {
+
+  case "${FM_WAKE_ENRICH_TEST_DELAY:-0}" in
+    0|''|*[!0-9]*) ;;
+    *) sleep "$FM_WAKE_ENRICH_TEST_DELAY" ;;
+  esac
+
+  exclude_path=$(status_scan_parent_channel_exclude "$STATE" 2>/dev/null || true)
+  PRESENTATION_TMP=$(mktemp "${TMPDIR:-/tmp}/fm-status-prep.XXXXXX") || { fm_lock_release "$lock"; return 1; }
+  if ! printf '%s\n' "$rows" | python3 -c '
+import json, sys
+raw = [ln for ln in sys.stdin.buffer.read().decode("utf-8", "surrogateescape").splitlines() if ln]
+sys.stdout.write(json.dumps(raw))
+' | _fm_wake_store status presentation-prepare --state "$STATE" --actor "$ACTOR" --exclude "$exclude_path" > "$PRESENTATION_TMP"; then
+    rm -f -- "$PRESENTATION_TMP"
+    PRESENTATION_TMP=
     printf 'STATUS PRESENTATION INCOMPLETE: status snapshot could not be read.\n'
-    rc=1
-  }
-  if [ "$rc" -eq 0 ] && [ -n "$rows" ]; then
-    _fm_status_stat_batch_into "$STATE" _FM_STATUS_STAT_BATCH
-    fm_wake_print_annotations "$rows" "$snapshot" || rc=1
-    if [ "$rc" -eq 0 ]; then
-      annotation_manifest=$(fm_wake_annotation_manifest "$rows") || rc=1
-      fully_presented=$(printf '%s\n' "$annotation_manifest" | awk -F '\t' '$2 == "direct" { sub(/\.status$/, "", $1); print $1 }') || rc=1
-    fi
+    fm_lock_release "$lock"
+    return 1
   fi
-  if [ "$rc" -eq 0 ] && [ -n "$snapshot" ]; then print_status_sections "$snapshot" "$fully_presented" || rc=1; fi
+
+  eval "$(python3 - "$PRESENTATION_TMP" <<'PY'
+import json, shlex, sys
+data = json.load(open(sys.argv[1]))
+ok = data.get("status") == "ok" and bool(data.get("snapshot"))
+print("PREP_STATUS=" + shlex.quote(data.get("status", "")))
+print("HAS_SNAP=" + ("1" if ok else ""))
+print("ANN_TEXT=" + shlex.quote("\n".join(data.get("annotations", []))))
+print("SKIPPED_TEXT=" + shlex.quote("\n".join(data.get("skipped", []))))
+print("OVER_LIMIT_TSV=" + shlex.quote("\n".join(f"{o['file']}\t{o['bytes']}" for o in data.get("over_limit_annotations", []))))
+print("UNREAD_TSV=" + shlex.quote("\n".join(f"{t}\t{ln}" for t, ln in data.get("unread", []))))
+print("OPEN_DEC_TSV=" + shlex.quote("\n".join(f"{d['task']}\t{d['key']}\t{d['verb']}\t{d['note']}" for d in data.get("open_decisions", []))))
+print("BACKSTOP_TSV=" + shlex.quote("\n".join(f"{b['task']}\t{b['ident']}\t{b['endpoint']}\t{b['event']}" for b in data.get("backstop_candidates", []))))
+PY
+)"
+
+  if [ "${PREP_STATUS:-}" = span_read_failed ]; then
+    rm -f -- "$PRESENTATION_TMP"
+    PRESENTATION_TMP=
+    fm_lock_release "$lock"
+    return 1
+  elif [ "${PREP_STATUS:-}" != ok ]; then
+    rm -f -- "$PRESENTATION_TMP"
+    PRESENTATION_TMP=
+    printf 'STATUS PRESENTATION INCOMPLETE: status snapshot could not be read.\n'
+    fm_lock_release "$lock"
+    return 1
+  fi
+
+  while IFS=$'\t' read -r over_f over_b; do
+    [ -n "$over_f" ] || continue
+    fm_status_read_allowed "$STATE/$over_f" "$over_b" >/dev/null || true
+  done <<EOF
+$OVER_LIMIT_TSV
+EOF
+
+  if [ -n "$SKIPPED_TEXT" ]; then
+    printf '%s\n' "$SKIPPED_TEXT" >&2
+  fi
+
+  PREPARED_TMP=$(mktemp "${TMPDIR:-/tmp}/fm-status-out.XXXXXX") || {
+    rm -f -- "$PRESENTATION_TMP"
+    PRESENTATION_TMP=
+    fm_lock_release "$lock"
+    return 1
+  }
+
+  STATUS_OUTCOME_BACKSTOP_ACKNOWLEDGED=
+  if ! {
+    if [ -n "$ANN_TEXT" ]; then
+      printf '%s\n' "$ANN_TEXT" || exit 1
+    fi
+    if [ -n "$HAS_SNAP" ]; then
+      print_unread_status_section "$UNREAD_TSV" \
+        && print_status_outcome_backstop_section "$BACKSTOP_TSV" \
+        && print_open_decisions_section "$OPEN_DEC_TSV" \
+        && print_record_divergence_section
+    fi
+  } > "$PREPARED_TMP"; then
+    rm -f -- "$PREPARED_TMP" "$PRESENTATION_TMP"
+    PREPARED_TMP=
+    PRESENTATION_TMP=
+    fm_lock_release "$lock"
+    return 1
+  fi
+
+  if ! command cat "$PREPARED_TMP"; then
+    rm -f -- "$PREPARED_TMP" "$PRESENTATION_TMP"
+    PREPARED_TMP=
+    PRESENTATION_TMP=
+    fm_lock_release "$lock"
+    return 1
+  fi
+
+  if ! python3 - "$PRESENTATION_TMP" 3<<<"$STATUS_OUTCOME_BACKSTOP_ACKNOWLEDGED" <<'PY' | _fm_wake_store status presentation-commit --state "$STATE"; then
+import json, sys
+prep = json.load(open(sys.argv[1]))
+backstops = {}
+for line in open(3, encoding="utf-8", errors="surrogateescape").read().splitlines():
+    if not line:
+        continue
+    parts = line.split("\t")
+    if len(parts) == 2 and parts[1].isdigit():
+        task, ep = parts[0], int(parts[1])
+        backstops[task] = max(backstops.get(task, 0), ep)
+sys.stdout.write(json.dumps({
+    "cursor_updates": prep.get("cursor_updates", {}),
+    "backstops": backstops,
+    "prune_tasks": prep.get("prune_tasks", []),
+}))
+PY
+    rc=1
+  fi
+
+  rm -f -- "$PREPARED_TMP" "$PRESENTATION_TMP"
+  PREPARED_TMP=
+  PRESENTATION_TMP=
   fm_lock_release "$lock"
   return "$rc"
 }
@@ -982,62 +608,73 @@ print_status_presentation() {  # [<deduped-raw-rows>]
 cleanup() {
   local status=$?
   fm_lock_release "$STATE/.claude-autoarm.lock"
-  [ -z "$DRAIN_TMP" ] || rm -f -- "$DRAIN_TMP" 2>/dev/null || true
-  [ -z "$DRAIN_VIEW_TMP" ] || rm -f -- "$DRAIN_VIEW_TMP" 2>/dev/null || true
-  [ -z "$ACK_ROWS_TMP" ] || rm -f -- "$ACK_ROWS_TMP" 2>/dev/null || true
-  if [ "$DRAIN_LOCK_HELD" = true ]; then
-    fm_lock_release "$FM_WAKE_QUEUE_LOCK"
+  [ -z "$PREPARED_TMP" ] || rm -f -- "$PREPARED_TMP" 2>/dev/null || true
+  [ -z "$PRESENTATION_TMP" ] || rm -f -- "$PRESENTATION_TMP" 2>/dev/null || true
+  if [ -n "$ACK_BATCH_ID" ]; then
+    _fm_wake_store drain ack-abort --state "$STATE" --batch "$ACK_BATCH_ID" >/dev/null 2>&1 || true
   fi
   exit "$status"
 }
 
 trap cleanup EXIT
 trap 'exit 130' INT
-# As in fm-watch.sh, native HUP/TERM runs EXIT cleanup without a pending signal
-# trap being parsed inside $() (and potentially swallowed) by Bash 5.2. Keep
-# INT trapped because Bash can ignore a direct SIGINT while a child runs.
 trap - HUP TERM
 
-if [ -n "$ACK_THROUGH" ]; then
-  fm_lock_acquire_wait "$FM_WAKE_QUEUE_LOCK" || exit 1
-elif fm_lock_acquire_wait_bounded "$FM_WAKE_QUEUE_LOCK" "$PRESENTATION_LOCK_TIMEOUT"; then
-  :
-else
-  lock_rc=$?
-  if [ "$lock_rc" -eq 124 ]; then
-    printf 'WAKE DRAIN SKIPPED: queue lock remains held by live pid %s after %ss; retry on the next drain.\n' \
-      "${FM_LOCK_HELD_PID:-unknown}" "$PRESENTATION_LOCK_TIMEOUT"
-    exit 0
+# Verify inbox note acknowledgements against a newline-delimited list of "<seq>\t<id>" pairs.
+# Sets HELD_NOTE_IDS_JSON and HELD_SEQS_STR on --keep-unacked-notes pass; returns 1 on refusal.
+check_inbox_notes() { # <pairs-tsv>
+  local pairs=$1 keep=false ids want states got held_ids id seq state
+  HELD_NOTE_FLAGS=()
+  HELD_SEQS_STR=
+  if [ "$KEEP_UNACKED_NOTES" = true ] && [ "${FM_WAKE_ACK_AWAY_DAEMON:-}" = 1 ] && [ -e "$STATE/.afk" ]; then
+    keep=true
   fi
-  printf 'wake drain: queue lock could not be acquired safely\n' >&2
-  exit 1
-fi
-DRAIN_LOCK_HELD=true
-if [ "$REEMIT" = true ]; then
-  DEFER=
-  if ! fm_lock_try_acquire "$STATE/.claude-autoarm.lock"; then
-    DEFER='context re-emit while wake delivery ownership is being decided'
-  elif fm_autoarm_claim_open "$STATE" "${FM_GUARD_GRACE:-$(fm_poll_derived_grace)}"; then
-    DEFER='context re-emit while the Stop hook owns wake delivery'
+  [ -n "$pairs" ] || return 0
+  ids=$(printf '%s\n' "$pairs" | awk -F '\t' '!seen[$2]++ { print $2 }') || return 1
+  want=$(printf '%s\n' "$ids" | awk 'END { print NR + 0 }')
+  # shellcheck disable=SC2086
+  states=$(FM_STATE_OVERRIDE="$STATE" "$SCRIPT_DIR/fm-inbox.sh" pending $ids 2>/dev/null) || true
+  got=$(printf '%s\n' "$states" | awk '$1 == "pending" || $1 == "unknown" || $1 == "handled" { n++ } END { print n + 0 }')
+  if [ "$got" != "$want" ]; then
+    echo "wake drain: captain inbox note state could not be read; acknowledgement refused" >&2
+    return 1
   fi
-  fm_lock_release "$STATE/.claude-autoarm.lock"
-  if [ -n "$DEFER" ]; then
-    QLEN=0
-    [ ! -s "$FM_WAKE_QUEUE" ] || QLEN=$(awk 'NF { n++ } END { print n + 0 }' "$FM_WAKE_QUEUE")
-    fm_lock_release "$FM_WAKE_QUEUE_LOCK"
-    DRAIN_LOCK_HELD=false
-    printf 'deferred (%s) - %s record(s) are queued and stay durable. The Stop hook starts the handling turn that drains them; do not run bin/fm-wake-drain.sh from this re-emit.\n' "$DEFER" "$QLEN"
-    FM_GUARD_DELIVERY_DEFERRED=1 "$SCRIPT_DIR/fm-guard.sh" || true
-    exit 0
+  held_ids=$(printf '%s\n' "$states" | awk '$1 == "pending" || $1 == "unknown" { print $2 }') || return 1
+  [ -n "$held_ids" ] || return 0
+  if [ "$keep" = true ]; then
+    while IFS=$'\t' read -r seq id; do
+      [ -n "$seq" ] || continue
+      case $'\n'"$held_ids"$'\n' in
+        *$'\n'"$id"$'\n'*) HELD_SEQS_STR="$HELD_SEQS_STR $seq" ;;
+      esac
+    done <<EOF
+$pairs
+EOF
+    while IFS= read -r id; do
+      [ -n "$id" ] || continue
+      HELD_NOTE_FLAGS+=(--held-note "$id")
+    done <<EOF
+$held_ids
+EOF
+    return 0
   fi
-fi
-# The same ledger receipt boundary applies to main, the supervision-host's
-# branch actor, and secondmate homes. New, changed, or no-longer-covered overdue
-# obligations require an action; covered rows remain visible through the
-# periodic digest.
-# The away supervise daemon (FM_WAKE_ACK_AWAY_DAEMON=1 while state/.afk exists)
-# records no action and acknowledges only the wakes it handled; the obligation
-# stays gated in the ledger for firstmate's own acknowledgement.
+  echo "error: captain inbox notes presented in this range are not acked; acknowledgement refused"
+  while IFS= read -r state; do
+    id=${state#* }
+    case "$state" in
+      unknown\ *)
+        printf '  %s - its note state cannot be established; make the inbox readable, or run bin/fm-inbox.sh drain --ack %s\n' "$id" "$id"
+        ;;
+      *)
+        printf '  %s - read it, then run bin/fm-inbox.sh drain --ack %s\n' "$id" "$id"
+        ;;
+    esac
+  done <<EOF
+$(printf '%s\n' "$states" | awk '$1 == "pending" || $1 == "unknown"')
+EOF
+  return 1
+}
+
 OVERDUE_SECTION=
 present_open_work() {
   if [ -e "$STATE/open-loops.json" ] || [ -L "$STATE/open-loops.json" ]; then
@@ -1046,162 +683,108 @@ present_open_work() {
   fi
   return 0
 }
-if [ -n "$ACK_THROUGH" ] && { [ -e "$STATE/open-loops.json" ] || [ -L "$STATE/open-loops.json" ]; }; then
-  if [ "${FM_WAKE_ACK_AWAY_DAEMON:-}" != 1 ] || [ ! -e "$STATE/.afk" ]; then
-    "$SCRIPT_DIR/fm-open-loops.sh" --check-actions || exit 1
-  fi
-fi
-rotate_scratch_locked
-reclaim_stale_branch_grant_locked || exit 1
-[ "$ACTOR" != main ] || retire_unconsumable_rows_locked
-[ "$ACTOR" != branch ] || require_branch_eligible_rows || exit 1
 
 if [ -n "$ACK_THROUGH" ]; then
-  if [ "$ACTOR" = branch ]; then
-    PRESENTED_MAX=$(presented_max_row "$ELIGIBLE_ROWS_FILE") || exit 1
-  else
-    PRESENTED_MAX=$(presented_max_row "$MAIN_ROWS_FILE") || exit 1
-  fi
-  if [ "$ACTOR" = main ]; then
-    # Preserve main's original whole-cutoff acknowledgement contract: a direct
-    # or replayed main ack still owns every unreserved row through its cutoff,
-    # so claim those again under the queue lock and none is stranded merely
-    # because it was not present during the earlier drain. A row above the
-    # cutoff arrived after presentation and was never shown to main, so it
-    # stays unowned for whichever actor presents it next; claiming it here
-    # would hand every later away-session wake back to main. A live branch
-    # grant remains excluded by claim_main_rows_locked.
-    main_claim_candidate_locked "$ACK_THROUGH" || exit 1
-  fi
-  # Fix the set this acknowledgement consumes now, under this lock: the inbox
-  # note check, the receipts below and the consumption all use this one set, so
-  # a row claimed while the lock is released is never consumed unchecked.
-  ACK_ROWS_TMP=$(mktemp "$STATE/.wake-ack-rows.$$.XXXXXX") || exit 1
-  chmod 0600 "$ACK_ROWS_TMP" || exit 1
-  if [ "$ACTOR" = branch ]; then
-    ack_rows_source=$ELIGIBLE_ROWS_FILE
-  else
-    ack_rows_source=$DRAIN_TMP
-  fi
-  if [ -e "$ack_rows_source" ] || [ -L "$ack_rows_source" ]; then
-    awk -v cutoff="$ACK_THROUGH" '$1 ~ /^[0-9]+$/ && $1 + 0 <= cutoff + 0 { print $1 }' "$ack_rows_source" > "$ACK_ROWS_TMP" || exit 1
-  fi
-  gate_unacked_inbox_notes_locked "$ACK_ROWS_TMP" "$ACK_THROUGH" || exit 1
-  if [ "$ACTOR" = main ]; then
-    main_claim_added_locked || exit 1
-    main_claim_commit_locked || exit 1
-  fi
-  if [ "$ACTOR" = branch ]; then
-    # An away-posture grant can name check-kind rows - the attended
-    # partition's check/decision exclusions lift under the away record
-    # (docs/pi-supervision-branch.md "Postures") - so a branch ack must retire
-    # the inactive-outcome and notice receipts carried by the exact granted
-    # sequences it consumes. Otherwise the receipt stays pending and every
-    # later reconcile scan re-queues the same fingerprint. Attended, a grant
-    # names no check row and both scans find nothing.
-    ACK_FINGERPRINTS=$(inactive_outcome_fingerprints "$ACK_THROUGH" 'inactive-outcome:' "$ACK_ROWS_TMP") || exit 1
-    ACK_NOTICE_FINGERPRINTS=$(inactive_outcome_fingerprints "$ACK_THROUGH" 'inactive-reconcile:' "$ACK_ROWS_TMP") || exit 1
-  else
-    if { [ -e "$MAIN_ROWS_FILE" ] || [ -L "$MAIN_ROWS_FILE" ]; } \
-      && ! rows_file_valid "$MAIN_ROWS_FILE"; then
-      echo "wake drain: main acknowledgement has an invalid presented-row claim" >&2
-      exit 1
+  if { [ -e "$STATE/open-loops.json" ] || [ -L "$STATE/open-loops.json" ]; }; then
+    if [ "${FM_WAKE_ACK_AWAY_DAEMON:-}" != 1 ] || [ ! -e "$STATE/.afk" ]; then
+      "$SCRIPT_DIR/fm-open-loops.sh" --check-actions || exit 1
     fi
-    ACK_FINGERPRINTS=$(inactive_outcome_fingerprints "$ACK_THROUGH" 'inactive-outcome:' "$ACK_ROWS_TMP") || exit 1
-    ACK_NOTICE_FINGERPRINTS=$(inactive_outcome_fingerprints "$ACK_THROUGH" 'inactive-reconcile:' "$ACK_ROWS_TMP") || exit 1
   fi
-  fm_lock_release "$FM_WAKE_QUEUE_LOCK"
-  DRAIN_LOCK_HELD=false
+
+  PREP_JSON=$(_fm_wake_store drain ack-prepare --state "$STATE" --actor "$ACTOR" --through "$ACK_THROUGH" --pid "$$" 2>/dev/null) || {
+    if [ "$ACTOR" = branch ]; then
+      require_branch_eligible_rows || exit 1
+    else
+      echo "wake drain: queue rows could not be read to check captain inbox notes; acknowledgement refused" >&2
+    fi
+    exit 1
+  }
+
+  eval "$(python3 - 3<<<"$PREP_JSON" <<'PY'
+import json, shlex
+d = json.loads(open(3, encoding="utf-8").read())
+print("PREP_STATUS=" + shlex.quote(d.get("status", "")))
+print("ACK_BATCH_ID=" + shlex.quote(d.get("batch_id", "")))
+print("PRESENTED_MAX=" + shlex.quote(str(d.get("presented_max", 0))))
+pairs = "\n".join(f"{s}\t{nid}" for s, nid in d.get("inbox_pairs", []))
+print("INBOX_PAIRS=" + shlex.quote(pairs))
+print("ACK_FINGERPRINTS=" + shlex.quote("\n".join(d.get("inactive_outcomes", []))))
+print("ACK_NOTICE_FINGERPRINTS=" + shlex.quote("\n".join(d.get("inactive_notices", []))))
+PY
+)"
+
+  if [ "${PREP_STATUS:-}" = missing_branch_grant ]; then
+    require_branch_eligible_rows || exit 1
+    exit 1
+  fi
+  if [ "${PREP_STATUS:-}" != ok ]; then
+    echo "wake drain: queue rows could not be read to check captain inbox notes; acknowledgement refused" >&2
+    exit 1
+  fi
+  if [ -z "$ACK_BATCH_ID" ]; then
+    echo "wake drain: the acknowledged row set is missing; acknowledgement refused" >&2
+    exit 1
+  fi
+
+  HELD_NOTE_FLAGS=()
+  HELD_SEQS_STR=
+  check_inbox_notes "$INBOX_PAIRS" || exit 1
+
   if ! acknowledge_inactive_outcomes acknowledge "$ACK_FINGERPRINTS" \
     || ! acknowledge_inactive_outcomes acknowledge-notice "$ACK_NOTICE_FINGERPRINTS"; then
     echo "wake drain: inactive outcome receipt could not be recorded safely" >&2
     exit 1
   fi
-  fm_lock_acquire_wait "$FM_WAKE_QUEUE_LOCK" || exit 1
-  DRAIN_LOCK_HELD=true
-  # The row set fixed above must still be there: a missing one would read as an
-  # empty set and let this ack report success with its checked rows left queued.
-  if [ ! -e "$ACK_ROWS_TMP" ]; then
-    echo "wake drain: the acknowledged row set vanished while the queue lock was released; acknowledgement refused" >&2
-    rollback_main_claim_locked
-    exit 1
-  fi
-  # Decide to consume only now, inside the lock hold that consumes: a note that became
-  # pending while the lock was released (a replayed write, a restored inbox) refuses here.
-  gate_unacked_inbox_notes_locked "$ACK_ROWS_TMP" "$ACK_THROUGH" || {
-    rollback_main_claim_locked
-    exit 1
-  }
-  DRAIN_TMP=$(mktemp "$STATE/.wake-queue.ack.XXXXXX") || exit 1
-  chmod 0600 "$DRAIN_TMP" || exit 1
-  if [ "$ACTOR" = branch ]; then
-    require_branch_eligible_rows || exit 1
-    # Delete a row only when its sequence is <= cutoff AND it is named in the
-    # extension's eligible snapshot; every other row - including one whose
-    # sequence is below cutoff but not in the snapshot - is kept untouched.
-    awk -F '\t' -v cutoff="$ACK_THROUGH" -v seqs="$ACK_ROWS_TMP" '
-      BEGIN { while ((getline line < seqs) > 0) if (line ~ /^[0-9]+$/) keep[line] = 1 }
-      NF < 5 || $2 !~ /^[0-9]+$/ || $2 > cutoff || !($2 in keep) { print }
-    ' "$FM_WAKE_QUEUE" > "$DRAIN_TMP" || exit 1
-    fm_wake_commit_secondmate_stall_receipts_through "$ACK_THROUGH" "$ACK_ROWS_TMP" || {
-      echo "wake drain: secondmate stall receipt could not be recorded safely" >&2
-      exit 1
-    }
-  else
-    awk -F '\t' -v cutoff="$ACK_THROUGH" -v seqs="$ACK_ROWS_TMP" '
-      BEGIN { while ((getline line < seqs) > 0) owned[line]=1 }
-      NF < 5 || $2 !~ /^[0-9]+$/ || $2 > cutoff || !($2 in owned) { print }
-    ' "$FM_WAKE_QUEUE" > "$DRAIN_TMP" || exit 1
-    fm_wake_commit_secondmate_stall_receipts_through "$ACK_THROUGH" "$ACK_ROWS_TMP" || {
-      echo "wake drain: secondmate stall receipt could not be recorded safely" >&2
-      exit 1
-    }
-  fi
-  ACK_REMOVED=$(( $(awk 'END { print NR }' "$FM_WAKE_QUEUE") - $(awk 'END { print NR }' "$DRAIN_TMP") ))
-  if [ ! -s "$DRAIN_TMP" ]; then
-    fm_recovery_marker_ack "$RECOVERY_MARKER" "$ACK_GENERATION"
-    RECOVERY_ACK_STATUS=$?
-    case "$RECOVERY_ACK_STATUS" in
-      0) ;;
-      3) RECOVERY_ACK_MOVED=true ;;
+
+  # Re-verify inbox notes right before commit in case a note arrived while unlocked.
+  check_inbox_notes "$INBOX_PAIRS" || exit 1
+
+  KEEP_FLAGS=()
+  [ "$KEEP_UNACKED_NOTES" = false ] || KEEP_FLAGS+=(--keep-unacked-notes)
+  COMMIT_RC=0
+  COMMIT_JSON=$(_fm_wake_store drain ack-commit --state "$STATE" \
+    --batch "$ACK_BATCH_ID" --recovery-generation "$ACK_GENERATION" \
+    ${KEEP_FLAGS[@]+"${KEEP_FLAGS[@]}"} \
+    ${HELD_NOTE_FLAGS[@]+"${HELD_NOTE_FLAGS[@]}"} 2>/dev/null) || COMMIT_RC=$?
+  ACK_BATCH_ID=
+
+  if [ "$COMMIT_RC" -ne 0 ] || [ -z "$COMMIT_JSON" ]; then
+    C_STATUS=$(printf '%s' "$COMMIT_JSON" | python3 -c 'import json,sys; d=json.loads(sys.stdin.read() or "{}"); print(d.get("status",""))' 2>/dev/null || true)
+    case "$C_STATUS" in
+      batch_missing)
+        echo "wake drain: the acknowledged row set vanished while the queue lock was released; acknowledgement refused" >&2
+        ;;
+      missing_branch_grant)
+        require_branch_eligible_rows || true
+        ;;
       *)
-        echo "wake drain: recovery episode could not be retired safely; re-run bin/fm-wake-drain.sh and use the new WAKE_ACK_REQUIRED command" >&2
-        exit 1
+        echo "wake drain: acknowledged wakes could not be consumed safely" >&2
         ;;
     esac
-  else
-    fm_recovery_marker_snapshot "$RECOVERY_MARKER" || exit 1
-    RECOVERY_MARKER_TOKEN=$FM_RECOVERY_MARKER_TOKEN
-    if [ "${RECOVERY_MARKER_TOKEN##*:}" != "$ACK_GENERATION" ]; then
-      RECOVERY_ACK_MOVED=true
-    fi
-  fi
-  if ! _fm_atomic_replace "$DRAIN_TMP" "$FM_WAKE_QUEUE"; then
-    echo "wake drain: acknowledged wakes could not be consumed safely" >&2
     exit 1
   fi
-  DRAIN_TMP=
-  if [ "$ACTOR" = branch ]; then
-    consume_actor_rows_locked "$ELIGIBLE_ROWS_FILE" "$ACK_THROUGH" "$ACK_ROWS_TMP" || exit 1
-  else
-    consume_actor_rows_locked "$MAIN_ROWS_FILE" "$ACK_THROUGH" "$ACK_ROWS_TMP" || exit 1
+
+  eval "$(python3 - "$COMMIT_JSON" <<'PY'
+import json, shlex, sys
+d = json.loads(sys.argv[1])
+print("ACK_REMOVED=" + shlex.quote(str(d.get("removed", 0))))
+print("RECOVERY_ACK_MOVED=" + ("true" if d.get("recovery_moved") else "false"))
+print("RECOVERY_MARKER_TOKEN=" + shlex.quote(d.get("recovery_token", "")))
+print("COMMIT_PRESENTED_MAX=" + shlex.quote(str(d.get("presented_max", 0))))
+PY
+)"
+  PRESENTED_MAX=${COMMIT_PRESENTED_MAX:-$PRESENTED_MAX}
+
+  if [ -n "$HELD_SEQS_STR" ]; then
+    printf 'wake drain: kept queued row(s)%s: their captain inbox note is not acked, so the reader that opens the note must ack it\n' "$HELD_SEQS_STR" >&2
   fi
-  # A partial acknowledgement is still the same handling turn. Keep its receipts
-  # until every presented row is consumed, before another drain can take the lock.
+
   if [ "$RECOVERY_ACK_MOVED" = false ] && [ "$PRESENTED_MAX" -le "$ACK_THROUGH" ] \
     && { [ -e "$STATE/open-loops.json" ] || [ -L "$STATE/open-loops.json" ]; }; then
     "$SCRIPT_DIR/fm-open-loops.sh" --complete-actions || exit 1
   fi
-  fm_lock_release "$FM_WAKE_QUEUE_LOCK"
-  DRAIN_LOCK_HELD=false
+
   if [ "$ACK_REMOVED" -eq 0 ] && [ "$PRESENTED_MAX" -gt "$ACK_THROUGH" ]; then
-    # Nothing at or below the cutoff was this actor's to consume, while a
-    # presented row above it is still waiting: the caller acknowledged an
-    # earlier wake, not the one it is handling. Say so, and name the exact
-    # command for the current wake, so the remedy is never "drain again" (which
-    # re-presents the same row and invites the same stale acknowledgement).
-    # The generation is the marker's current one; only a retired marker cannot
-    # be named because the next drain opens a fresh generation for it.
     case "$RECOVERY_MARKER_TOKEN" in
       pending:*|announced:*)
         printf 'wake drain: nothing was acknowledged through %s (none of your presented wake rows is at or below it); the current wake is row %s: run bin/fm-wake-drain.sh --ack-through %s --recovery-generation %s after handling it\n' \
@@ -1219,136 +802,125 @@ if [ -n "$ACK_THROUGH" ]; then
   exit 0
 fi
 
-if [ ! -s "$FM_WAKE_QUEUE" ]; then
-  present_open_work || exit 1
-  : > "$FM_WAKE_QUEUE"
-  fm_recovery_marker_snapshot "$RECOVERY_MARKER" || true
-  RECOVERY_MARKER_TOKEN=$FM_RECOVERY_MARKER_TOKEN
-  if [ -n "$OVERDUE_SECTION" ]; then
-    case "$RECOVERY_MARKER_TOKEN" in
-      ''|acked:*)
-        fm_recovery_marker_publish "$RECOVERY_MARKER" downtime || exit 1
-        fm_recovery_marker_snapshot "$RECOVERY_MARKER" || exit 1
-        RECOVERY_MARKER_TOKEN=$FM_RECOVERY_MARKER_TOKEN
-        ;;
-    esac
+# Presentation & --reemit modes.
+GRACE=${FM_GUARD_GRACE:-$(fm_poll_derived_grace)}
+if [ "$REEMIT" = true ]; then
+  if ! fm_lock_try_acquire "$STATE/.claude-autoarm.lock"; then
+    QLEN=$(_fm_wake_store wake count --readonly --state "$STATE" 2>/dev/null || printf '0')
+    printf 'deferred (%s) - %s record(s) are queued and stay durable. The Stop hook starts the handling turn that drains them; do not run bin/fm-wake-drain.sh from this re-emit.\n' \
+      'context re-emit while wake delivery ownership is being decided' "$QLEN"
+    FM_GUARD_DELIVERY_DEFERRED=1 "$SCRIPT_DIR/fm-guard.sh" || true
+    exit 0
   fi
-  case "$RECOVERY_MARKER_TOKEN" in
-    pending:downtime:*|announced:downtime:*)
-      fm_recovery_marker_begin_handling "$RECOVERY_MARKER" || {
-        echo "wake drain: decision recovery could not begin handling safely" >&2
-        exit 1
-      }
-      RECOVERY_MARKER_TOKEN=$FM_RECOVERY_MARKER_TOKEN
-      RECOVERY_ACK_REQUIRED=true
-      ;;
-    pending:handling:*|announced:handling:*) RECOVERY_ACK_REQUIRED=true ;;
-  esac
-  fm_lock_release "$FM_WAKE_QUEUE_LOCK"
-  DRAIN_LOCK_HELD=false
-  (print_status_presentation) || true
-  print_branch_outcomes_section || BRANCH_OUTCOMES_RC=1
-  if [ "$RECOVERY_ACK_REQUIRED" = true ]; then
-    printf 'WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 0 --recovery-generation %s\n' "${RECOVERY_MARKER_TOKEN##*:}" >&2
-  fi
-  assert_watcher_liveness
-  exit "$BRANCH_OUTCOMES_RC"
+  fm_lock_release "$STATE/.claude-autoarm.lock"
 fi
 
-if [ "$ACTOR" = main ]; then
-  if [ -e "$ELIGIBLE_ROWS_FILE" ] || [ -L "$ELIGIBLE_ROWS_FILE" ]; then
+REEMIT_FLAG=()
+[ "$REEMIT" = false ] || REEMIT_FLAG+=(--reemit --grace "$GRACE")
+PRESENT_JSON=$(_fm_wake_store drain present --state "$STATE" --actor "$ACTOR" ${REEMIT_FLAG[@]+"${REEMIT_FLAG[@]}"}) || {
+  echo "wake drain: wake queue could not be presented safely" >&2
+  exit 1
+}
+
+eval "$(python3 - 3<<<"$PRESENT_JSON" <<'PY'
+import json, shlex
+d = json.loads(open(3, encoding="utf-8").read())
+print("DRAIN_STATUS=" + shlex.quote(d.get("status", "")))
+print("DEFER_REASON=" + shlex.quote(d.get("defer_reason", "")))
+print("QLEN=" + shlex.quote(str(d.get("qlen", 0))))
+print("RAW_ROWS=" + shlex.quote("\n".join(d.get("raw_lines", []))))
+print("ACK_THROUGH_SEQ=" + shlex.quote(str(d.get("ack_through", 0))))
+print("RECOVERY_TOKEN=" + shlex.quote(d.get("recovery_token", "")))
+print("RECOVERY_GEN=" + shlex.quote(d.get("recovery_generation", "")))
+print("RECOVERY_ACK_REQ=" + ("true" if d.get("recovery_ack_required") else "false"))
+print("LEDGER_RESURFACE=" + ("true" if d.get("ledger_resurface") else "false"))
+print("BRANCH_HELD_COUNT=" + shlex.quote(str(d.get("branch_held_count", 0))))
+seqs = [str(s) for s in d.get("branch_held_seqs", [])]
+shown = ",".join(seqs[:20]) + (",..." if len(seqs) > 20 else "")
+print("BRANCH_HELD_SEQS_STR=" + shlex.quote(shown))
+retired = [str(r) for r in d.get("retired", [])]
+print("RETIRED_COUNT=" + shlex.quote(str(len(retired))))
+print("RETIRED_ROWS=" + shlex.quote("\n".join(retired)))
+PY
+)"
+
+if [ "${RETIRED_COUNT:-0}" -gt 0 ]; then
+  printf 'wake drain: retired %s unusable queue row(s):\n%s\n' "$RETIRED_COUNT" "$RETIRED_ROWS" >&2
+fi
+
+case "$DRAIN_STATUS" in
+  deferred)
+    printf 'deferred (%s) - %s record(s) are queued and stay durable. The Stop hook starts the handling turn that drains them; do not run bin/fm-wake-drain.sh from this re-emit.\n' \
+      "$DEFER_REASON" "$QLEN"
+    FM_GUARD_DELIVERY_DEFERRED=1 "$SCRIPT_DIR/fm-guard.sh" || true
+    exit 0
+    ;;
+  missing_branch_grant)
     require_branch_eligible_rows || exit 1
-  fi
-  claim_main_rows_locked || exit 1
-  if [ ! -s "$MAIN_ROWS_FILE" ]; then
+    exit 1
+    ;;
+  empty)
     present_open_work || exit 1
-    # Every remaining row is reserved by the live branch grant, which presents
-    # and acknowledges them itself. Say so rather than exiting silently: a
-    # drain that prints nothing while the queue is visibly non-empty reads as a
-    # lost wake, and leaves the caller with no idea who owns what is queued.
-    print_branch_held_notice
-    fm_lock_release "$FM_WAKE_QUEUE_LOCK"
-    DRAIN_LOCK_HELD=false
+    if [ -n "$OVERDUE_SECTION" ]; then
+      case "$RECOVERY_TOKEN" in
+        ''|acked:*|*:downtime:*)
+          RECOVERY_TOKEN=$(_fm_wake_store drain begin-overdue-recovery --state "$STATE") || {
+            echo "wake drain: decision recovery could not begin handling safely" >&2
+            exit 1
+          }
+          RECOVERY_GEN=${RECOVERY_TOKEN##*:}
+          RECOVERY_ACK_REQ=true
+          ;;
+      esac
+    fi
+    (print_status_presentation) || true
+    print_branch_outcomes_section || BRANCH_OUTCOMES_RC=1
+    if [ "$RECOVERY_ACK_REQ" = true ] && [ -n "$RECOVERY_GEN" ]; then
+      printf 'WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through 0 --recovery-generation %s\n' "$RECOVERY_GEN" >&2
+    fi
+    assert_watcher_liveness
+    exit "$BRANCH_OUTCOMES_RC"
+    ;;
+  branch_held)
+    present_open_work || exit 1
+    if [ "${BRANCH_HELD_COUNT:-0}" -gt 0 ]; then
+      printf 'WAKE ROWS HELD BY SUPERVISION BRANCH: %s queued row(s) (%s) are granted to the live supervision branch, which presents and acknowledges them.\n' \
+        "$BRANCH_HELD_COUNT" "${BRANCH_HELD_SEQS_STR:-unknown}"
+    fi
     (print_status_presentation) || true
     print_branch_outcomes_section || BRANCH_OUTCOMES_RC=1
     assert_watcher_liveness
     exit "$BRANCH_OUTCOMES_RC"
-  fi
-  fm_wake_main_presentation_hold 2>/dev/null || true
-fi
-
-fm_recovery_marker_snapshot "$RECOVERY_MARKER" || true
-RECOVERY_MARKER_TOKEN=$FM_RECOVERY_MARKER_TOKEN
-if [ -z "$RECOVERY_MARKER_TOKEN" ]; then
-  if [ -e "$RECOVERY_MARKER" ] || [ -L "$RECOVERY_MARKER" ]; then
-    echo "wake drain: durable wakes have invalid recovery state" >&2
+    ;;
+  ok)
+    if [ "$LEDGER_RESURFACE" = true ]; then
+      present_open_work --include-standing || exit 1
+    else
+      present_open_work || exit 1
+    fi
+    case "${FM_WAKE_DRAIN_TEST_DELAY_BEFORE_COMMIT:-0}" in
+      0|''|*[!0-9]*) ;;
+      *) sleep "$FM_WAKE_DRAIN_TEST_DELAY_BEFORE_COMMIT" ;;
+    esac
+    if [ -n "$RAW_ROWS" ]; then
+      printf '%s\n' "$RAW_ROWS" || exit "$?"
+    fi
+    if [ "$LEDGER_RESURFACE" = true ]; then
+      "$SCRIPT_DIR/fm-open-loops.sh" --digest || exit 1
+    fi
+    case "$RECOVERY_TOKEN" in
+      pending:*|announced:*|acked:*) ;;
+      *) echo "wake drain: durable wakes have no recovery generation" >&2; exit 1 ;;
+    esac
+    printf 'WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through %s --recovery-generation %s\n' \
+      "$ACK_THROUGH_SEQ" "$RECOVERY_GEN" >&2
+    (print_status_presentation "$RAW_ROWS") || true
+    print_branch_outcomes_section || BRANCH_OUTCOMES_RC=1
+    assert_watcher_liveness
+    exit "$BRANCH_OUTCOMES_RC"
+    ;;
+  *)
+    echo "wake drain: unexpected store drain state: ${DRAIN_STATUS:-unknown}" >&2
     exit 1
-  fi
-  fm_recovery_marker_publish "$RECOVERY_MARKER" downtime || {
-    echo "wake drain: legacy durable wakes could not be adopted safely" >&2
-    exit 1
-  }
-elif [ "${RECOVERY_MARKER_TOKEN%%:*}" = acked ]; then
-  fm_recovery_marker_publish "$RECOVERY_MARKER" downtime || {
-    echo "wake drain: durable wakes could not enter a fresh recovery generation" >&2
-    exit 1
-  }
-fi
-fm_recovery_marker_begin_handling "$RECOVERY_MARKER" || {
-  echo "wake drain: durable wakes could not begin handling safely" >&2
-  exit 1
-}
-RECOVERY_MARKER_TOKEN=$FM_RECOVERY_MARKER_TOKEN
-
-DRAIN_VIEW_TMP=$(mktemp "$STATE/.wake-queue.actor-view.XXXXXX") || exit 1
-if [ "$ACTOR" = branch ]; then
-  ACTOR_ROWS_FILE=$ELIGIBLE_ROWS_FILE
-else
-  ACTOR_ROWS_FILE=$MAIN_ROWS_FILE
-fi
-awk -F '\t' -v seqs="$ACTOR_ROWS_FILE" '
-  BEGIN { while ((getline line < seqs) > 0) keep[line]=1 }
-  NF >= 5 && ($2 in keep)
-' "$FM_WAKE_QUEUE" > "$DRAIN_VIEW_TMP" || exit 1
-RAW_ROWS=$(fm_wake_print_deduped "$DRAIN_VIEW_TMP") || exit "$?"
-rm -f -- "$DRAIN_VIEW_TMP" || exit 1
-DRAIN_VIEW_TMP=
-LEDGER_RESURFACE=false
-if printf '%s\n' "$RAW_ROWS" | awk -F '\t' '
-  $3 == "check" && $4 == "open-loop-ledger-resurface" { found=1 }
-  END { exit !found }
-'; then
-  LEDGER_RESURFACE=true
-  present_open_work --include-standing || exit 1
-else
-  present_open_work || exit 1
-fi
-ACK_THROUGH=$(printf '%s\n' "$RAW_ROWS" | awk -F '\t' '$2 ~ /^[0-9]+$/ && $2 > max { max=$2 } END { print max + 0 }') || exit 1
-case "${FM_WAKE_DRAIN_TEST_DELAY_BEFORE_COMMIT:-0}" in
-  0) ;;
-  ''|*[!0-9]*) ;;
-  *) sleep "$FM_WAKE_DRAIN_TEST_DELAY_BEFORE_COMMIT" ;;
+    ;;
 esac
-if [ -n "$RAW_ROWS" ]; then
-  printf '%s\n' "$RAW_ROWS" || exit "$?"
-fi
-# Only a periodic resurface wake this actor owns carries the full waiting list;
-# a change wake presents only the OVERDUE rows that still need an action.
-if [ "$LEDGER_RESURFACE" = true ]; then
-  "$SCRIPT_DIR/fm-open-loops.sh" --digest || exit 1
-fi
-fm_recovery_marker_snapshot "$RECOVERY_MARKER" || exit 1
-RECOVERY_MARKER_TOKEN=$FM_RECOVERY_MARKER_TOKEN
-case "$RECOVERY_MARKER_TOKEN" in
-  pending:*|announced:*|acked:*) ;;
-  *) echo "wake drain: durable wakes have no recovery generation" >&2; exit 1 ;;
-esac
-fm_lock_release "$FM_WAKE_QUEUE_LOCK"
-DRAIN_LOCK_HELD=false
-printf 'WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh --ack-through %s --recovery-generation %s\n' \
-  "$ACK_THROUGH" "${RECOVERY_MARKER_TOKEN##*:}" >&2
-
-(print_status_presentation "$RAW_ROWS") || true
-print_branch_outcomes_section || BRANCH_OUTCOMES_RC=1
-assert_watcher_liveness
-exit "$BRANCH_OUTCOMES_RC"

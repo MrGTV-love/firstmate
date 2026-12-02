@@ -351,7 +351,7 @@ wait_for_file() {
 }
 
 wake_payloads() {
-  awk -F '\t' '{print $5}' "$1/state/.wake-queue" 2>/dev/null
+  fm_test_wake_lines "$1/state" | awk -F '\t' '{print $5}'
 }
 
 first_result() {

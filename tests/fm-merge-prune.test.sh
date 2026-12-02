@@ -368,7 +368,7 @@ set_rec() {  # <id> <key> <value>
 
 wake_count() {
   local n
-  n=$(grep -c 'merge-prune:t1' "$STATE/.wake-queue" 2>/dev/null) || n=0
+  n=$(fm_test_wake_count_grep "$STATE" 'merge-prune:t1') || n=0
   printf '%s' "$n"
 }
 
@@ -519,7 +519,7 @@ scn_changed_file_is_kept() {
   [ -e "$COPY/README.md" ] || why "the copy with a changed file was removed" || return 1
   [ "$(destroy_calls)" = 0 ] || why "destroy was called on a copy with a changed file" || return 1
   [ "$(wake_count)" = 1 ] || why "want exactly one wake, got $(wake_count)" || return 1
-  grep -F "$COPY" "$STATE/.wake-queue" | grep -q 'changed or untracked' || why "the wake does not name the copy and the reason" || return 1
+  fm_test_wake_lines "$STATE" | grep -F "$COPY" | grep -q 'changed or untracked' || why "the wake does not name the copy and the reason" || return 1
   go; go
   [ "$(wake_count)" = 1 ] || why "repeat attempts raised more wakes: $(wake_count)" || return 1
   [ "$(rec_field t1 state)" = retained ] || why "the record is not retained" || return 1
@@ -560,7 +560,7 @@ scn_hidden_untracked_file_is_kept() {  # <root|nested>
   [ -e "$where/new-file.txt" ] || why "the untracked file ($1) was lost" || return 1
   [ ! -s "$W/control.log" ] || why "the worker was stopped although an untracked file ($1) was left" || return 1
   [ "$(wake_count)" = 1 ] || why "want exactly one wake, got $(wake_count)" || return 1
-  grep -F "$where" "$STATE/.wake-queue" | grep -q 'changed or untracked' || why "the wake does not name the copy and the untracked file" || return 1
+  fm_test_wake_lines "$STATE" | grep -F "$where" | grep -q 'changed or untracked' || why "the wake does not name the copy and the untracked file" || return 1
   return 0
 }
 scn_hidden_untracked_file_is_kept_in_the_copy() { scn_hidden_untracked_file_is_kept root; }
@@ -582,7 +582,7 @@ scn_hidden_submodule_change_is_kept() {
   [ -e "$COPY" ] && [ "$(destroy_calls)" = 0 ] || why "the copy holding a changed submodule that git config hides was removed" || return 1
   [ ! -s "$W/control.log" ] || why "the worker was stopped although a submodule was changed" || return 1
   [ "$(wake_count)" = 1 ] || why "want exactly one wake, got $(wake_count)" || return 1
-  grep -F "$COPY" "$STATE/.wake-queue" | grep -q 'changed or untracked' || why "the wake does not name the copy and the changed submodule" || return 1
+  fm_test_wake_lines "$STATE" | grep -F "$COPY" | grep -q 'changed or untracked' || why "the wake does not name the copy and the changed submodule" || return 1
   return 0
 }
 
@@ -594,7 +594,7 @@ scn_unpushed_commit_is_kept() {
   go
   [ -e "$COPY" ] && [ "$(destroy_calls)" = 0 ] || why "the copy with an unpushed commit was removed" || return 1
   [ "$(wake_count)" = 1 ] || why "want exactly one wake, got $(wake_count)" || return 1
-  grep -F "$COPY" "$STATE/.wake-queue" | grep -q 'commit(s) on no remote' || why "the wake does not name the copy and the unpushed commit" || return 1
+  fm_test_wake_lines "$STATE" | grep -F "$COPY" | grep -q 'commit(s) on no remote' || why "the wake does not name the copy and the unpushed commit" || return 1
   return 0
 }
 
@@ -613,7 +613,7 @@ scn_live_process_is_kept() {
   go
   [ -e "$COPY" ] && [ "$(destroy_calls)" = 0 ] || why "the copy with a live process inside was removed" || return 1
   [ "$(wake_count)" = 1 ] || why "want exactly one wake, got $(wake_count)" || return 1
-  grep -F "$COPY" "$STATE/.wake-queue" | grep -q 'process(es) inside' || why "the wake does not name the copy and the process" || return 1
+  fm_test_wake_lines "$STATE" | grep -F "$COPY" | grep -q 'process(es) inside' || why "the wake does not name the copy and the process" || return 1
   return 0
 }
 
@@ -631,7 +631,7 @@ scn_nested_unpushed_commit_keeps_the_slot() {
   go
   [ -e "$COPY" ] && [ "$(destroy_calls)" = 0 ] || why "an unpushed nested commit did not keep the slot" || return 1
   [ "$(wake_count)" = 1 ] || why "want exactly one wake, got $(wake_count)" || return 1
-  grep -F "$COPY/.claude/worktrees/n1" "$STATE/.wake-queue" | grep -q 'commit(s) on no remote' || why "the wake does not name the nested copy" || return 1
+  fm_test_wake_lines "$STATE" | grep -F "$COPY/.claude/worktrees/n1" | grep -q 'commit(s) on no remote' || why "the wake does not name the nested copy" || return 1
   return 0
 }
 
@@ -658,7 +658,7 @@ scn_nested_unpushed_commit_keeps_the_slot_before_teardown() {  # <clone|worktree
   [ ! -s "$W/control.log" ] || why "the worker was stopped although the nested copy holds unpushed work" || return 1
   [ "$(rec_field t1 state)" = retained ] || why "the record is not retained: $(rec_field t1 state)" || return 1
   [ "$(wake_count)" = 1 ] || why "want exactly one wake over two attempts, got $(wake_count)" || return 1
-  grep -F "$n" "$STATE/.wake-queue" | grep -q 'commit(s) on no remote' || why "the wake does not name the nested copy: $(cat "$STATE/.wake-queue")" || return 1
+  fm_test_wake_lines "$STATE" | grep -F "$n" | grep -q 'commit(s) on no remote' || why "the wake does not name the nested copy: $(fm_test_wake_lines "$STATE")" || return 1
   return 0
 }
 scn_nested_clone_unpushed_commit_keeps_the_slot_before_teardown() { scn_nested_unpushed_commit_keeps_the_slot_before_teardown clone; }
@@ -679,7 +679,7 @@ scn_pane_job_keeps_the_copy_before_teardown() {
   [ ! -s "$W/control.log" ] || why "the worker was stopped although a job runs in its pane" || return 1
   [ "$(rec_field t1 state)" = retained ] || why "the record is not retained: $(rec_field t1 state)" || return 1
   [ "$(wake_count)" = 1 ] || why "want exactly one wake over two attempts, got $(wake_count)" || return 1
-  grep -F "$COPY" "$STATE/.wake-queue" | grep -q 'process(es) inside' || why "the wake does not name the copy and the process: $(cat "$STATE/.wake-queue")" || return 1
+  fm_test_wake_lines "$STATE" | grep -F "$COPY" | grep -q 'process(es) inside' || why "the wake does not name the copy and the process: $(fm_test_wake_lines "$STATE")" || return 1
   kill -0 "$PANE_CHILD" 2>/dev/null || why "the pane's job was ended" || return 1
   return 0
 }
@@ -763,7 +763,7 @@ scn_unignored_nested_clone_does_not_hide_an_untracked_file() {
   [ -e "$COPY/.claude/worktrees/notes.txt" ] && [ "$(destroy_calls)" = 0 ] || why "an untracked file beside a nested clone was removed" || return 1
   [ ! -s "$W/control.log" ] || why "the worker was stopped although an untracked file was left" || return 1
   [ "$(wake_count)" = 1 ] || why "want exactly one wake, got $(wake_count)" || return 1
-  grep -F "$COPY" "$STATE/.wake-queue" | grep -q 'worktrees/notes.txt' || why "the wake does not name the untracked file: $(cat "$STATE/.wake-queue")" || return 1
+  fm_test_wake_lines "$STATE" | grep -F "$COPY" | grep -q 'worktrees/notes.txt' || why "the wake does not name the untracked file: $(fm_test_wake_lines "$STATE")" || return 1
   return 0
 }
 
@@ -777,7 +777,7 @@ scn_unignored_nested_clone_with_unpushed_work_is_kept() {
   [ -e "$COPY" ] && [ "$(destroy_calls)" = 0 ] || why "an unpushed commit in a nested clone that .gitignore does not cover did not keep the slot" || return 1
   [ ! -s "$W/control.log" ] || why "the worker was stopped although the nested clone holds unpushed work" || return 1
   [ "$(wake_count)" = 1 ] || why "want exactly one wake, got $(wake_count)" || return 1
-  grep -F "$COPY/.claude/worktrees/n1" "$STATE/.wake-queue" | grep -q 'commit(s) on no remote' || why "the wake does not name the nested clone and its unpushed commit: $(cat "$STATE/.wake-queue")" || return 1
+  fm_test_wake_lines "$STATE" | grep -F "$COPY/.claude/worktrees/n1" | grep -q 'commit(s) on no remote' || why "the wake does not name the nested clone and its unpushed commit: $(fm_test_wake_lines "$STATE")" || return 1
   return 0
 }
 
@@ -969,7 +969,7 @@ scn_other_data_or_state_file_keeps_the_copy() {
   go
   [ -e "$COPY/data/report.md" ] && [ "$(destroy_calls)" = 0 ] || why "a copy holding data/report.md was removed" || return 1
   [ "$(wake_count)" = 1 ] || why "want exactly one wake, got $(wake_count)" || return 1
-  grep -F "$COPY" "$STATE/.wake-queue" | grep -q 'data/report.md' || why "the wake does not name data/report.md" || return 1
+  fm_test_wake_lines "$STATE" | grep -F "$COPY" | grep -q 'data/report.md' || why "the wake does not name data/report.md" || return 1
   return 0
 }
 
@@ -1140,7 +1140,7 @@ scn_unignored_empty_nested_repo_goes_with_the_slot() {
 nested_kept_with() {  # <nested-dir> <needle>
   [ -e "$COPY" ] && [ "$(destroy_calls)" = 0 ] || why "the slot was removed" || return 1
   [ "$(wake_count)" = 1 ] || why "want exactly one wake, got $(wake_count)" || return 1
-  grep -F "$1" "$STATE/.wake-queue" | grep -q -- "$2" || why "the wake does not name $1 and '$2': $(cat "$STATE/.wake-queue")" || return 1
+  fm_test_wake_lines "$STATE" | grep -F "$1" | grep -q -- "$2" || why "the wake does not name $1 and '$2': $(fm_test_wake_lines "$STATE")" || return 1
   return 0
 }
 
@@ -1344,7 +1344,7 @@ scn_unique_ignored_file_is_kept() {
   go
   [ -e "$COPY/precious.local" ] && [ "$(destroy_calls)" = 0 ] || why "a unique ignored file was removed" || return 1
   [ "$(wake_count)" = 1 ] || why "want exactly one wake, got $(wake_count)" || return 1
-  grep -F "$COPY" "$STATE/.wake-queue" | grep -q 'precious.local' || why "the wake does not name the unique file" || return 1
+  fm_test_wake_lines "$STATE" | grep -F "$COPY" | grep -q 'precious.local' || why "the wake does not name the unique file" || return 1
   return 0
 }
 
@@ -1438,7 +1438,7 @@ scn_other_refusal_keeps_the_copy() {  # <stub mode> <text the wake must name>
   [ -e "$COPY" ] && [ "$(destroy_calls)" = 0 ] || why "the refusal '$1' was overridden by the fallback" || return 1
   [ ! -s "$W/control.log" ] || why "the worker was stopped although the refusal '$1' bars the fallback" || return 1
   [ "$(wake_count)" = 1 ] || why "want exactly one wake, got $(wake_count)" || return 1
-  grep -F "$COPY" "$STATE/.wake-queue" | grep -q -- "$2" || why "the wake does not name the copy and '$2'" || return 1
+  fm_test_wake_lines "$STATE" | grep -F "$COPY" | grep -q -- "$2" || why "the wake does not name the copy and '$2'" || return 1
   [ "$(rec_field t1 state)" = retained ] || why "the record is not retained" || return 1
   return 0
 }
@@ -1537,7 +1537,7 @@ scn_other_process_in_the_pane_keeps_the_copy() {  # <build|busy-shell|stray-shel
   go
   [ -e "$COPY" ] && [ "$(destroy_calls)" = 0 ] || why "$1 inside the copy did not keep it" || return 1
   [ "$(wake_count)" = 1 ] || why "want exactly one wake, got $(wake_count)" || return 1
-  grep -F "$COPY" "$STATE/.wake-queue" | grep -q 'process(es) inside' || why "the wake does not name the copy and the process" || return 1
+  fm_test_wake_lines "$STATE" | grep -F "$COPY" | grep -q 'process(es) inside' || why "the wake does not name the copy and the process" || return 1
   kill -0 "$alive" 2>/dev/null || why "$1 was ended although it is not the pane's idle shell" || return 1
   return 0
 }
@@ -1551,7 +1551,7 @@ scn_stubborn_pane_shell_keeps_the_copy() {
   EXIT_WAIT=1 go
   [ -e "$COPY" ] && [ "$(destroy_calls)" = 0 ] || why "the copy went although its pane shell did not exit" || return 1
   [ "$(wake_count)" = 1 ] || why "want exactly one wake, got $(wake_count)" || return 1
-  grep -F "$COPY" "$STATE/.wake-queue" | grep -q 'did not exit on SIGHUP' || why "the wake does not say the shell stayed" || return 1
+  fm_test_wake_lines "$STATE" | grep -F "$COPY" | grep -q 'did not exit on SIGHUP' || why "the wake does not say the shell stayed" || return 1
   kill -0 "$PANE_CHILD" 2>/dev/null || why "the shell that ignored SIGHUP was ended by something stronger" || return 1
   return 0
 }
@@ -1586,7 +1586,7 @@ scn_pane_agent_left_running_keeps_the_copy() {
   EXIT_WAIT=1 go
   [ -e "$COPY" ] && [ "$(destroy_calls)" = 0 ] || why "the copy went although the agent is still running in it: $(rec_field t1 reason)" || return 1
   [ "$(wake_count)" = 1 ] || why "want exactly one wake, got $(wake_count)" || return 1
-  grep -F "$COPY" "$STATE/.wake-queue" | grep -q 'process(es) inside' || why "the wake does not name the copy and the process" || return 1
+  fm_test_wake_lines "$STATE" | grep -F "$COPY" | grep -q 'process(es) inside' || why "the wake does not name the copy and the process" || return 1
   kill -0 "$PANE_CHILD" 2>/dev/null || why "the agent was signalled as if it were the pane's idle shell" || return 1
   return 0
 }
@@ -1602,7 +1602,7 @@ scn_bare_pane_shell_keeps_the_copy() {
   EXIT_WAIT=1 go
   [ -e "$COPY" ] && [ "$(destroy_calls)" = 0 ] || why "a bare pane shell did not keep the copy: $(rec_field t1 reason)" || return 1
   [ "$(wake_count)" = 1 ] || why "want exactly one wake, got $(wake_count)" || return 1
-  grep -F "$COPY" "$STATE/.wake-queue" | grep -q 'process(es) inside' || why "the wake does not name the copy and the process" || return 1
+  fm_test_wake_lines "$STATE" | grep -F "$COPY" | grep -q 'process(es) inside' || why "the wake does not name the copy and the process" || return 1
   kill -0 "$STRAY_SHELL" 2>/dev/null || why "the bare pane shell, which is the pane itself, was ended" || return 1
   return 0
 }
@@ -1704,7 +1704,7 @@ scn_reassigned_slot_is_never_destroyed() {
   go
   [ -e "$COPY" ] && [ "$(destroy_calls)" = 0 ] || why "a slot claimed by another task was destroyed" || return 1
   [ "$(wake_count)" = 1 ] || why "want exactly one wake, got $(wake_count)" || return 1
-  grep -F "$COPY" "$STATE/.wake-queue" | grep -q 't9' || why "the wake does not name the other task" || return 1
+  fm_test_wake_lines "$STATE" | grep -F "$COPY" | grep -q 't9' || why "the wake does not name the other task" || return 1
   [ ! -e "$(project_lock_path)" ] || why "the project lock outlived the attempt" || return 1
   rm -f "$W/steal"
   : > "$POOL/pool1/1/.fm-slot-owner"
@@ -1741,7 +1741,7 @@ scn_project_lock_busy_backs_off_for_the_returned_copy() {
   prune run t1 >/dev/null 2>&1
   [ ! -e "$COPY" ] && [ "$(destroy_calls)" = 1 ] || why "the retry after the lock cleared did not remove the returned copy: $(rec_field t1 reason)" || return 1
   [ ! -e "$STATE/t1.merge-prune" ] || why "the record outlived the removal: $(cat "$STATE/t1.merge-prune")" || return 1
-  [ "$(wake_count)" = 0 ] || why "the removal of the returned copy raised a wake: $(cat "$STATE/.wake-queue")" || return 1
+  [ "$(wake_count)" = 0 ] || why "the removal of the returned copy raised a wake: $(fm_test_wake_lines "$STATE")" || return 1
   [ "$(stub_calls)" = 1 ] || why "the retry asked teardown again" || return 1
   return 0
 }
@@ -1763,7 +1763,7 @@ scn_slot_teardown_keeps_leased_is_left_alone() {
     go
     [ -e "$COPY" ] && [ "$(destroy_calls)" = 0 ] || why "a slot teardown kept leased for $holder was destroyed" || return 1
     [ ! -e "$STATE/t1.merge-prune" ] || why "the record stayed for a copy teardown kept: $(cat "$STATE/t1.merge-prune")" || return 1
-    [ "$(wake_count)" = 0 ] || why "a copy teardown kept raised a wake: $(cat "$STATE/.wake-queue" 2>/dev/null)" || return 1
+    [ "$(wake_count)" = 0 ] || why "a copy teardown kept raised a wake: $(fm_test_wake_lines "$STATE")" || return 1
     grep -q 'reaped: teardown completed; teardown kept the copy' "$DATA/t1/merge-prune.log" || why "the log does not say teardown kept the copy" || return 1
   done
   return 0
@@ -1846,7 +1846,7 @@ scn_returned_copy_with_unique_ignored_file_is_kept() {
   [ -e "$COPY/.env.local" ] && [ "$(destroy_calls)" = 0 ] || why "a returned copy with a unique ignored file was destroyed" || return 1
   [ "$(rec_field t1 state)" = retained ] || why "the returned copy with unique data is not retained: $(cat "$STATE/t1.merge-prune" 2>/dev/null)" || return 1
   [ "$(wake_count)" = 1 ] || why "want one wake for the unique ignored file, got $(wake_count)" || return 1
-  grep -F "$COPY" "$STATE/.wake-queue" | grep -q '.env.local' || why "the wake does not name the copy and the file: $(cat "$STATE/.wake-queue")" || return 1
+  fm_test_wake_lines "$STATE" | grep -F "$COPY" | grep -q '.env.local' || why "the wake does not name the copy and the file: $(fm_test_wake_lines "$STATE")" || return 1
   return 0
 }
 
@@ -2036,7 +2036,7 @@ scn_pushed_but_unmerged_copy_is_kept() {
   kill -0 "$PANE_CHILD" 2>/dev/null || why "the pane shell was ended over a copy that stays" || return 1
   [ ! -s "$W/control.log" ] || why "the worker was stopped although the copy stays" || return 1
   [ "$(wake_count)" = 1 ] || why "want exactly one wake, got $(wake_count)" || return 1
-  grep -F "$COPY" "$STATE/.wake-queue" | grep -q 'not in the merged pull request' || why "the wake does not name that the commit is not in the merged pull request" || return 1
+  fm_test_wake_lines "$STATE" | grep -F "$COPY" | grep -q 'not in the merged pull request' || why "the wake does not name that the commit is not in the merged pull request" || return 1
   return 0
 }
 
@@ -2073,7 +2073,7 @@ scn_linked_slot_own_unpushed_commit_is_kept() {
   go
   [ -e "$COPY" ] && [ "$(destroy_calls)" = 0 ] || why "the slot with its own unpushed commit was removed" || return 1
   [ "$(wake_count)" = 1 ] || why "want exactly one wake, got $(wake_count)" || return 1
-  grep -F "$COPY" "$STATE/.wake-queue" | grep -q 'commit(s) on no remote' || why "the wake does not name the unpushed commit" || return 1
+  fm_test_wake_lines "$STATE" | grep -F "$COPY" | grep -q 'commit(s) on no remote' || why "the wake does not name the unpushed commit" || return 1
   return 0
 }
 
@@ -2085,7 +2085,7 @@ scn_linked_slot_own_branch_stash_is_kept() {
   go
   [ -e "$COPY" ] && [ "$(destroy_calls)" = 0 ] || why "the slot with a stash of its own branch was removed" || return 1
   [ "$(wake_count)" = 1 ] || why "want exactly one wake, got $(wake_count)" || return 1
-  grep -F "$COPY" "$STATE/.wake-queue" | grep -q 'stash' || why "the wake does not name the stash" || return 1
+  fm_test_wake_lines "$STATE" | grep -F "$COPY" | grep -q 'stash' || why "the wake does not name the stash" || return 1
   return 0
 }
 
@@ -2111,7 +2111,7 @@ scn_non_github_pr_keeps_the_copy() {  # <pr url>
   [ -e "$COPY" ] && [ "$(destroy_calls)" = 0 ] || why "the copy of a task with the PR $1 was removed" || return 1
   [ ! -s "$W/control.log" ] || why "the worker was stopped for the PR $1" || return 1
   [ "$(wake_count)" = 1 ] || why "want exactly one wake, got $(wake_count)" || return 1
-  grep -F "$COPY" "$STATE/.wake-queue" | grep -q -- "$1" || why "the wake does not name the copy and the PR" || return 1
+  fm_test_wake_lines "$STATE" | grep -F "$COPY" | grep -q -- "$1" || why "the wake does not name the copy and the PR" || return 1
   return 0
 }
 scn_enterprise_pr_keeps_the_copy() { scn_non_github_pr_keeps_the_copy https://github.example.com/acme/widget/pull/7; }
@@ -2130,7 +2130,7 @@ scn_plain_git_tree_is_not_a_pool_copy() {
   [ -e "$POOL/a/b/c" ] && [ "$(destroy_calls)" = 0 ] || why "a plain git tree at <root>/a/b/c was destroyed as a pool copy" || return 1
   [ ! -s "$W/control.log" ] || why "the worker was stopped for a copy that is not a pool slot" || return 1
   [ "$(wake_count)" = 1 ] || why "want exactly one wake, got $(wake_count)" || return 1
-  grep -F "$POOL/a/b/c" "$STATE/.wake-queue" | grep -q 'not a Treehouse pool slot' || why "the wake does not name the copy and that it is not a pool slot" || return 1
+  fm_test_wake_lines "$STATE" | grep -F "$POOL/a/b/c" | grep -q 'not a Treehouse pool slot' || why "the wake does not name the copy and that it is not a pool slot" || return 1
   return 0
 }
 
@@ -2244,7 +2244,7 @@ scn_independent_clone_side_work_is_kept() {  # <branch|stash|both> <text the wak
   [ -e "$COPY" ] && [ "$(destroy_calls)" = 0 ] || why "the copy holding an independent clone with side work '$1' was removed" || return 1
   [ ! -s "$W/control.log" ] || why "the worker was stopped for a clone with side work '$1'" || return 1
   [ "$(wake_count)" = 1 ] || why "want exactly one wake, got $(wake_count)" || return 1
-  grep -F "$n" "$STATE/.wake-queue" | grep -q -- "$2" || why "the wake does not name the clone and '$2'" || return 1
+  fm_test_wake_lines "$STATE" | grep -F "$n" | grep -q -- "$2" || why "the wake does not name the clone and '$2'" || return 1
   return 0
 }
 scn_independent_clone_side_branch_is_kept() { scn_independent_clone_side_work_is_kept branch 'commit(s) on no remote'; }
@@ -2304,7 +2304,7 @@ scn_clone_inside_a_scratch_directory_keeps_the_slot() {
     go
     [ -e "$COPY" ] && [ "$(destroy_calls)" = 0 ] || why "an unpushed commit in a clone under $dir did not keep the slot" || return 1
     [ "$(wake_count)" = 1 ] || why "under $dir: want exactly one wake, got $(wake_count)" || return 1
-    grep -F "$COPY/$dir/src/pkg" "$STATE/.wake-queue" | grep -q 'commit(s) on no remote' || why "under $dir: the wake does not name the nested copy" || return 1
+    fm_test_wake_lines "$STATE" | grep -F "$COPY/$dir/src/pkg" | grep -q 'commit(s) on no remote' || why "under $dir: the wake does not name the nested copy" || return 1
   done
   return 0
 }
@@ -2322,7 +2322,7 @@ scn_unique_data_under_claude_or_opencode_is_kept() {
     go
     [ -e "$COPY/$dir/private/unique.bin" ] && [ "$(destroy_calls)" = 0 ] || why "unique data under $dir/private was removed" || return 1
     [ "$(wake_count)" = 1 ] || why "under $dir: want exactly one wake, got $(wake_count)" || return 1
-    grep -F "$COPY" "$STATE/.wake-queue" | grep -q "$dir/private" || why "under $dir: the wake does not name the data" || return 1
+    fm_test_wake_lines "$STATE" | grep -F "$COPY" | grep -q "$dir/private" || why "under $dir: the wake does not name the data" || return 1
   done
   make_world
   printf '.opencode/\n' >> "$(git -C "$COPY" rev-parse --path-format=absolute --git-path info/exclude)"
@@ -2368,7 +2368,7 @@ intent_world() {  # [<recorded branch>|-]
 intent_removed() {  # <label>
   [ ! -e "$COPY" ] || why "$1: the copy was kept: $(rec_field t1 reason)" || return 1
   [ "$(destroy_calls)" = 1 ] || why "$1: treehouse destroy was called $(destroy_calls) times, want 1" || return 1
-  [ "$(wake_count)" = 0 ] || why "$1: the removal raised a wake: $(cat "$STATE/.wake-queue")" || return 1
+  [ "$(wake_count)" = 0 ] || why "$1: the removal raised a wake: $(fm_test_wake_lines "$STATE")" || return 1
   return 0
 }
 
@@ -2377,7 +2377,7 @@ intent_kept() {  # <label> <text the wake must name>
   [ "$(destroy_calls)" = 0 ] || why "$1: treehouse destroy was called" || return 1
   [ "$(wake_count)" = 1 ] || why "$1: want exactly one wake, got $(wake_count)" || return 1
   [ "$(rec_field t1 state)" = retained ] || why "$1: the record is not retained: $(cat "$STATE/t1.merge-prune" 2>/dev/null)" || return 1
-  grep -F "$COPY" "$STATE/.wake-queue" | grep -qF -- "$2" || why "$1: the wake does not name $2: $(cat "$STATE/.wake-queue")" || return 1
+  fm_test_wake_lines "$STATE" | grep -F "$COPY" | grep -qF -- "$2" || why "$1: the wake does not name $2: $(fm_test_wake_lines "$STATE")" || return 1
   return 0
 }
 
@@ -2867,7 +2867,7 @@ scn_slot_claimed_by_the_same_task_id_of_another_home_is_kept() {
   go
   [ -e "$COPY" ] && [ "$(destroy_calls)" = 0 ] || why "a slot claimed by the same task id of another home was destroyed" || return 1
   [ "$(wake_count)" = 1 ] || why "want exactly one wake, got $(wake_count)" || return 1
-  grep -F "$COPY" "$STATE/.wake-queue" | grep -q 'other-home' || why "the wake does not name the other home" || return 1
+  fm_test_wake_lines "$STATE" | grep -F "$COPY" | grep -q 'other-home' || why "the wake does not name the other home" || return 1
   make_world
   printf 'task=t1\n' > "$POOL/pool1/1/.fm-slot-owner"
   go
@@ -2881,11 +2881,11 @@ scn_slot_claimed_by_the_same_task_id_of_another_home_is_kept() {
 scn_failed_wake_append_is_not_recorded_as_sent() {
   make_world
   printf 'only here\n' > "$COPY/precious.local"
-  mkdir "$STATE/.wake-queue"
+  fm_test_wake_trigger "$STATE" on
   go
   [ -e "$COPY/precious.local" ] && [ "$(destroy_calls)" = 0 ] || why "the unique file was removed" || return 1
   [ "$(rec_field t1 wake_sent)" = 0 ] || why "a failed wake append was recorded as sent: $(cat "$STATE/t1.merge-prune")" || return 1
-  rmdir "$STATE/.wake-queue"
+  fm_test_wake_trigger "$STATE" off
   set_rec t1 next_at 0
   prune run t1 >/dev/null 2>&1
   [ "$(wake_count)" = 1 ] || why "after the queue was repaired want exactly one wake, got $(wake_count)" || return 1
@@ -2896,10 +2896,10 @@ scn_failed_wake_append_is_not_recorded_as_sent() {
   printf 'lock\n' > "$W/stub.mode"
   prune arm t1 >/dev/null 2>&1
   set_rec t1 attempts 23
-  mkdir "$STATE/.wake-queue"
+  fm_test_wake_trigger "$STATE" on
   prune run t1 --now >/dev/null 2>&1
   [ "$(rec_field t1 wake_sent)" = 0 ] || why "a failed attempt-limit wake append was recorded as sent: $(cat "$STATE/t1.merge-prune")" || return 1
-  rmdir "$STATE/.wake-queue"
+  fm_test_wake_trigger "$STATE" off
   set_rec t1 next_at 0
   prune run t1 --now >/dev/null 2>&1
   [ "$(wake_count)" = 1 ] || why "after the queue was repaired the attempt-limit wake count is $(wake_count)" || return 1
@@ -3690,7 +3690,7 @@ test_e2e_removal_refused_after_teardown_keeps_the_record_and_wakes_once() {
   [ -e "$STATE/t1.merge-prune" ] || fail "the prune record was cleared while the copy is still on disk"
   [ "$(rec_field t1 state)" = retained ] || fail "the refused removal is not retained: $(cat "$STATE/t1.merge-prune")"
   [ "$(wake_count_real)" = 1 ] || fail "want exactly one wake for the refused removal, got $(wake_count_real)"
-  grep -F "$COPY" "$STATE/.wake-queue" | grep -q 'treehouse destroy refused' || fail "the wake does not name the copy and the refusal: $(cat "$STATE/.wake-queue")"
+  fm_test_wake_lines "$STATE" | grep -F "$COPY" | grep -q 'treehouse destroy refused' || fail "the wake does not name the copy and the refusal: $(fm_test_wake_lines "$STATE")"
   assert_nothing_forced "e2e refused removal"
   : > "$W/th.fail"
   set_rec t1 next_at 0
@@ -3776,8 +3776,8 @@ test_e2e_pushed_follow_up_commit_after_the_merge_keeps_the_copy() {
   [ "$(git -C "$COPY" symbolic-ref -q --short HEAD)" = fm/t1 ] || fail "the slot was returned to the pool under its unmerged commit"
   kill -0 "$PANE_CHILD" 2>/dev/null || fail "the pane shell was ended over a copy that stays"
   assert_not_destroyed "e2e unmerged"
-  [ "$(wake_count_real)" = 1 ] || fail "want exactly one wake, got $(wake_count_real): $(cat "$STATE/.wake-queue" 2>/dev/null)"
-  grep -F "$COPY" "$STATE/.wake-queue" | grep -q 'not in the merged pull request' || fail "the wake does not name the copy and that its commit is not in the merged pull request: $(cat "$STATE/.wake-queue")"
+  [ "$(wake_count_real)" = 1 ] || fail "want exactly one wake, got $(wake_count_real): $(fm_test_wake_lines "$STATE")"
+  fm_test_wake_lines "$STATE" | grep -F "$COPY" | grep -q 'not in the merged pull request' || fail "the wake does not name the copy and that its commit is not in the merged pull request: $(fm_test_wake_lines "$STATE")"
   assert_nothing_forced "e2e unmerged"
   prune_real run t1 --now >/dev/null 2>&1; prune_real run t1 --now >/dev/null 2>&1
   [ "$(wake_count_real)" = 1 ] || fail "repeat attempts raised more wakes"
@@ -3805,8 +3805,8 @@ test_e2e_unsafe_copies_are_never_removed() {
     [ -e "$STATE/t1.meta" ] || fail "$what: the task record was closed over an unsafe copy"
     assert_nothing_forced "e2e $what"
     assert_not_destroyed "e2e $what"
-    [ "$(wake_count_real)" = 1 ] || fail "$what: want exactly one wake, got $(wake_count_real): $(cat "$STATE/.wake-queue" 2>/dev/null)"
-    grep -F "$COPY" "$STATE/.wake-queue" | grep -q 'merge-prune kept' || fail "$what: the wake does not name the copy"
+    [ "$(wake_count_real)" = 1 ] || fail "$what: want exactly one wake, got $(wake_count_real): $(fm_test_wake_lines "$STATE")"
+    fm_test_wake_lines "$STATE" | grep -F "$COPY" | grep -q 'merge-prune kept' || fail "$what: the wake does not name the copy"
     prune_real run t1 --now >/dev/null 2>&1; prune_real run t1 --now >/dev/null 2>&1
     [ "$(wake_count_real)" = 1 ] || fail "$what: repeat attempts raised more wakes"
     cleanup_workers

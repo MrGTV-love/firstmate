@@ -135,7 +135,7 @@ These sources also count toward supervision need:
 - Registered `state/procevent/*.source` records require supervision even though they have no task metadata, except the built-in `proc` registration: the standing process pile-up detector does not by itself require a watcher, while an extension bound under the `proc` adapter name or another adapter registered as `proc-guard` still does.
 - Every mode treats `state/x-watch.check.sh` as supervision need, so Relay polling remains guarded without an in-flight task.
 - A custom check registered with `bin/fm-check-register.sh` counts the same way, so an operator's home-level poll keeps running after the last task is torn down.
-- An unread `state/.wake-queue` record keeps delivery active after its last source or task ends; acknowledging the final wake releases that need.
+- An unread wake record in `state/supervision.sqlite` keeps delivery active after its last source or task ends; acknowledging the final wake releases that need.
 
 The default cross-harness mode exits silently with no supervision need.
 
@@ -361,7 +361,7 @@ It allows the stop when any of these holds:
 
 - The watcher is healthy.
 - The auto-arm's generation claim is open.
-- `state/.claude-autoarm-epoch` contains a fresh actionable rewake owned by this event epoch.
+- The auto-arm ledger contains a fresh actionable rewake owned by this event epoch.
 
 #### The wait's measured basis
 
@@ -371,7 +371,7 @@ Under host load that latency ranged from a median of 90 milliseconds to a stress
 [`verification/supervision.md`](verification/supervision.md#claude-stop-auto-arm-claim-latency-2026-10-10) records the method, the numbers, and the load.
 
 The margin rule is the claim path's own bound plus the longest uncontended latency measured.
-`fm_autoarm_claim_next` waits at most 10 seconds for the wake-queue lock and then gives up without claiming, so no claim is ever published later than 10 seconds plus the normal latency.
+`fm_autoarm_claim_next` bounds its wait on the busy supervision store at 10 seconds and then gives up without claiming, so no claim is ever published later than 10 seconds plus the normal latency.
 The longest normal latency under CPU load was 2.0 seconds, so the default is 10 + 2 = 12 seconds.
 That covers every claim the stress level published, and a longer wait would buy nothing.
 A claim that never publishes because the lock wait gave up is not fixable by any wait; it remains the existing re-block path.
@@ -401,13 +401,13 @@ No other explicit failed outcome ends the wait early.
 #### Auto-arm generation claim
 
 The claim is the ledger entry itself.
-The ledger is `state/.claude-autoarm-epoch`:
+The ledger is the `claude_autoarm_epoch` record in `state/supervision.sqlite`:
 
 - Its epoch sequence is a monotonic claim generation.
-- Line 1 records the claim and terminal outcome.
-- Line 2 records the claiming process's mandatory pid-identity.
+- It records the claim and terminal outcome.
+- It records the claiming process's mandatory pid-identity.
 
-`fm_autoarm_claim_open` and `fm_autoarm_claim_next` in `bin/fm-wake-lib.sh` own the format contract.
+`bin/fm_supervision_store.py` owns the format contract; `fm_autoarm_claim_open` and `fm_autoarm_claim_next` in `bin/fm-wake-lib.sh` are its shell entry points.
 
 A claim is open while all of these hold:
 

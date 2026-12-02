@@ -435,7 +435,7 @@ install_autoarm_scripts() {
   cp "$ROOT/bin/fm-claude-stop-autoarm.sh" "$dir/bin/fm-claude-stop-autoarm.sh"
   cp "$ROOT/bin/fm-primary-scope-lib.sh" "$dir/bin/fm-primary-scope-lib.sh"
   cp "$ROOT/bin/fm-supervision-lib.sh" "$dir/bin/fm-supervision-lib.sh"
-  cp "$ROOT/bin/fm-wake-lib.sh" "$dir/bin/fm-wake-lib.sh"
+  cp "$ROOT/bin/fm-wake-lib.sh" "$ROOT/bin/fm-lock-core-lib.sh" "$ROOT/bin/fm-slot-lock-lib.sh" "$ROOT/bin/fm-secondmate-registry-lib.sh" "$ROOT/bin/fm_supervision_store.py" "$dir/bin/"
   cp "$ROOT/bin/fm-path-lib.sh" "$dir/bin/fm-path-lib.sh"
   cp "$ROOT/bin/fm-secondmate-parent-lib.sh" "$dir/bin/fm-secondmate-parent-lib.sh"
   for f in fm-session-lock-lib.sh fm-claude-fast-lock-lib.sh fm-proc-chain.py; do cp "$ROOT/bin/$f" "$dir/bin/$f"; done
@@ -453,7 +453,7 @@ install_autoarm_scripts() {
   cat > "$dir/bin/fm-watch-arm.sh" <<'SH'
 #!/usr/bin/env bash
 echo "$$" >> "$FM_HOME/state/arm-ran"
-printf 'pending:downtime:fixture-generation\n' > "$FM_HOME/state/.watcher-down"
+python3 "$FM_HOME/bin/fm_supervision_store.py" recovery publish --state "$FM_HOME/state" >/dev/null
 touch "$FM_HOME/state/.last-watcher-beat"
 printf 'watcher: started pid=%s (beacon fresh)\n' "$$"
 printf 'stale: fixture-win actionable\n'
@@ -530,7 +530,7 @@ hook_rc() {
 }
 
 epoch_outcome() {
-  sed -n 's/^.*outcome=\([a-z][a-z]*\) .*$/\1/p' "$1/state/.claude-autoarm-epoch" 2>/dev/null || true
+  fm_test_kv_get "$1/state" claude_autoarm_epoch 2>/dev/null | "$FM_TEST_REAL_PYTHON3" -c 'import json,sys; d=json.loads(sys.stdin.read() or "{}"); print(d.get("outcome",""))' 2>/dev/null || true
 }
 
 test_e2e_version_named_session_claims_the_home() {

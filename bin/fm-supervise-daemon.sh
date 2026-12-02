@@ -163,6 +163,7 @@
 set -u
 
 FM_DAEMON_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+_FM_DAEMON_SELF_DIR="$FM_DAEMON_DIR"
 FM_ROOT="${FM_ROOT_OVERRIDE:-$(cd "$FM_DAEMON_DIR/.." && pwd)}"
 FM_HOME="${FM_HOME:-${FM_ROOT_OVERRIDE:-$FM_ROOT}}"
 
@@ -253,6 +254,42 @@ AFK_FLAG_NAME=".afk"
 # $FM_HOME/state. Kept as a function so the pure
 # classifiers can take an explicit state arg without depending on globals.
 _state_root() { printf '%s' "${FM_STATE_OVERRIDE:-$FM_HOME/state}"; }
+
+_fm_daemon_store() {  # <domain> <action> [args...]
+  local store_py="${FM_SUPERVISION_STORE_PY:-}"
+  if [ -z "$store_py" ]; then
+    if [ -e "$FM_DAEMON_DIR/fm_supervision_store.py" ]; then
+      store_py="$FM_DAEMON_DIR/fm_supervision_store.py"
+    else
+      store_py="$_FM_DAEMON_SELF_DIR/fm_supervision_store.py"
+    fi
+  fi
+  FM_STORE_NOW=$(_now) python3 "$store_py" "$@"
+}
+
+_daemon_kv_get() {  # <state> <key>
+  _fm_daemon_store timers kv-get --readonly --state "$1" "$2" 2>/dev/null
+}
+
+_daemon_kv_set() {  # <state> <key> <value>
+  _fm_daemon_store timers kv-set --state "$1" "$2" "$3" >/dev/null
+}
+
+_daemon_kv_del() {  # <state> <key>
+  _fm_daemon_store timers kv-del --state "$1" "$2" >/dev/null 2>&1 || true
+}
+
+_daemon_kv_age() {  # <state> <key>
+  _fm_daemon_store timers kv-age --readonly --state "$1" "$2" 2>/dev/null || echo 999999
+}
+
+_daemon_kv_touch() {  # <state> <key> [<value>]
+  if [ "$#" -ge 3 ]; then
+    _fm_daemon_store timers kv-touch --state "$1" "$2" "$3" >/dev/null
+  else
+    _fm_daemon_store timers kv-touch --state "$1" "$2" >/dev/null
+  fi
+}
 
 # --- portable stat (same trap as fm-watch.sh: no `stat -f || stat -c`) -------
 if [ "$(uname)" = Darwin ]; then
@@ -369,20 +406,18 @@ _collapse_newlines() {  # <text>
 # summary firstmate would otherwise have to re-read.
 
 classify_signal() {  # <reason-after-colon> <state>
-  local reason=$1 state=$2 f last event record rest endpoint ident rc distilled="" rel="" seen_rel="" task sig marker
+  local reason=$1 state=$2 f last event record rest endpoint ident rc distilled="" rel="" seen_rel="" task sig seen_off
   for f in $reason; do
     case "$f" in *.status) ;; *) continue ;; esac
     [ -e "$f" ] || [ -L "$f" ] || continue
     task=$(basename "$f"); task="${task%.status}"
-    status_presentation_marker_adopt_device "$(_seen_status_path "$state" "$task")" "$f" || true
-    record=$(status_span_first_actionable_record "$f" \
-      "$(status_seen_offset "$state" "$task")")
+    seen_off=$(status_seen_offset "$state" "$task")
+    record=$(status_span_first_actionable_record "$f" "$seen_off")
     rc=$?
     [ "$rc" -eq 1 ] && [ -z "$record" ] && continue
     if [ "$rc" -eq 2 ]; then
       sig=$(status_observed_signature "$f")
-      marker=$(_seen_status_path "$state" "$task")
-      status_presentation_marker_reported_matches "$marker" "$sig" && continue
+      _fm_daemon_store status seen-check --readonly --state "$state" --consumer daemon --sig "$sig" --reported-only "$f" 2>/dev/null && continue
       distilled="${distilled}$(basename "$f"): unreadable status span | "
       [ -n "${FM_STATUS_SPAN_ENDPOINT_FILE:-}" ] \
         && printf 'ERROR\t%s\t%s\n' "$task" "$sig" >> "$FM_STATUS_SPAN_ENDPOINT_FILE"
@@ -446,7 +481,7 @@ classify_stale() {  # <window> <state> [<span-record> <span-status>]
   declared=$(status_declared_wait_line "$state/$task.status")
   if [ -n "$declared" ] && status_is_paused_or_captain_held "$declared"; then
     # A DECLARED external-wait pause or a verified captain-held transfer
-    # (fm-status-event-lib.sh owns which declarations qualify): an idle pane is
+    # (bin/fm-classify-lib.sh owns which declarations qualify): an idle pane is
     # EXPECTED, so this is not a wedge. The caller records a pause marker (long
     # re-surface cadence in housekeeping) rather than a wedge stale marker. Cheap:
     # a status-file read, no fm-crew-state.sh call, mirroring the
@@ -504,62 +539,98 @@ unknown_wake_line() {  # <item>
 }
 
 unknown_wake_acknowledged() {  # <state> <line>
-  local ack="$1/.subsuper-unknown-acked"
-  [ -f "$ack" ] || return 1
-  grep -Fxq -- "$2" "$ack"
+  local acked
+  acked=$(_daemon_kv_get "$1" subsuper_unknown_acked) || return 1
+  [ -n "$acked" ] || return 1
+  printf '%s\n' "$acked" | grep -Fxq -- "$2"
 }
 
 # Record every unknown-wake line from a flush that already reached the supervisor.
 # Ordinary escalation lines are left alone.
 unknown_wake_acknowledge_flushed() {  # <state> <buffer>
-  local state=$1 buf=$2 line
+  local state=$1 buf=$2 line acked updated=0
+  acked=$(_daemon_kv_get "$state" subsuper_unknown_acked || true)
   while IFS= read -r line || [ -n "$line" ]; do
     unknown_wake_line "$line" >/dev/null || continue
-    unknown_wake_acknowledged "$state" "$line" && continue
-    printf '%s\n' "$line" >> "$state/.subsuper-unknown-acked" || return 1
+    if [ -n "$acked" ] && printf '%s\n' "$acked" | grep -Fxq -- "$line"; then
+      continue
+    fi
+    acked="${acked:+$acked$'\n'}$line"
+    updated=1
   done < "$buf"
+  [ "$updated" -eq 0 ] || _daemon_kv_set "$state" subsuper_unknown_acked "$acked"
 }
 
-# --- stale marker + escalation buffer (stateful, but via explicit state dir) -
-# Marker:   state/.subsuper-stale-<key>   contains the epoch first seen idle.
-# Buffer:   state/.subsuper-escalations    one distilled line per escalation.
-# Seen:     state/.subsuper-seen-status-<task>  last reported file signature and
-#           classified byte offset, so failures and events do not re-fire while
-#           unread bytes remain recoverable.
+# --- stale marker + escalation buffer (SQLite-backed supervision store) -----
 
 _stale_key() { printf '%s' "$1" | tr ':/.' '___'; }
 
+_away_pause_row_fields() {  # <state> <key> -> "<stale_since>\037<paused_since>\037<pause_until_due>"
+  local json
+  json=$(_fm_daemon_store timers away --readonly --state "$1" pause-get --task-key "$2" 2>/dev/null) || return 1
+  python3 - "$json" <<'PY'
+import json, sys
+d = json.loads(sys.argv[1] or "{}")
+print("\x1f".join("" if d.get(k) is None else str(d.get(k)) for k in ("stale_since", "paused_since", "pause_until_due")))
+PY
+}
+
+_away_pause_row_save() {  # <state> <key> <stale_since_or_empty> <paused_since_or_empty> <pause_until_due_or_empty>
+  local state=$1 key=$2 s=$3 p=$4 u=$5
+  if [ -z "$s" ] && [ -z "$p" ] && [ -z "$u" ]; then
+    _fm_daemon_store timers away --state "$state" pause-clear --task-key "$key" >/dev/null
+    return
+  fi
+  local -a args=(timers away --state "$state" pause-set --task-key "$key")
+  [ -z "$s" ] || args+=(--stale-since "$s")
+  [ -z "$p" ] || args+=(--paused-since "$p")
+  [ -z "$u" ] || args+=(--pause-until-due "$u")
+  _fm_daemon_store "${args[@]}" >/dev/null
+}
+
 stale_marker_record() {  # <window> <state>  — create if absent
-  local win=$1 state=$2 key marker
+  local win=$1 state=$2 key row s='' p='' u=''
   key=$(_stale_key "$(window_to_task "$win" "$state")")
-  marker="$state/.subsuper-stale-$key"
-  [ -e "$marker" ] || _now > "$marker"
+  if row=$(_away_pause_row_fields "$state" "$key" 2>/dev/null); then
+    IFS=$'\037' read -r s p u <<< "$row"
+    [ -z "$s" ] || return 0
+  fi
+  _away_pause_row_save "$state" "$key" "$(_now)" "$p" "$u"
 }
 
 stale_marker_remove() {  # <window> <state>
-  local win=$1 state=$2 key
+  local win=$1 state=$2 key row s='' p='' u=''
   key=$(_stale_key "$(window_to_task "$win" "$state")")
-  rm -f "$state/.subsuper-stale-$key"
+  if row=$(_away_pause_row_fields "$state" "$key" 2>/dev/null); then
+    IFS=$'\037' read -r s p u <<< "$row"
+    _away_pause_row_save "$state" "$key" "" "$p" "$u"
+  fi
 }
 
-# Pause marker: state/.subsuper-paused-<key> holds the epoch a declared wait (a
-# paused: external wait or a verified captain-held transfer) was first observed
-# declared, whether its pane read idle or busy. Housekeeping ages it against
-# PAUSE_RESURFACE_SECS (much longer than a wedge) and re-surfaces the wait once
-# per window. Recording is create-if-absent so the timestamp is stable across a
-# churny pane (many distinct stale hashes map to one marker), keeping the cadence
-# hash-immune.
 pause_marker_record() {  # <window> <state> - create if absent
-  local win=$1 state=$2 key marker
+  local win=$1 state=$2 key row s='' p='' u=''
   key=$(_stale_key "$(window_to_task "$win" "$state")")
-  marker="$state/.subsuper-paused-$key"
-  [ -e "$marker" ] || _now > "$marker"
+  if row=$(_away_pause_row_fields "$state" "$key" 2>/dev/null); then
+    IFS=$'\037' read -r s p u <<< "$row"
+    [ -z "$p" ] || return 0
+  fi
+  _away_pause_row_save "$state" "$key" "$s" "$(_now)" "$u"
 }
 
 pause_marker_remove() {  # <window> <state>
-  local win=$1 state=$2 key
+  local win=$1 state=$2 key row s='' p='' u=''
   key=$(_stale_key "$(window_to_task "$win" "$state")")
-  rm -f "$state/.subsuper-paused-$key" "$state/.subsuper-pause-until-due-$key"
+  if row=$(_away_pause_row_fields "$state" "$key" 2>/dev/null); then
+    IFS=$'\037' read -r s p u <<< "$row"
+    _away_pause_row_save "$state" "$key" "$s" "" ""
+  fi
+}
+
+_watcher_window_paused_flag() {  # <state> <watcher_key>
+  local json flag=0
+  json=$(_fm_daemon_store timers window-get --readonly --state "$1" "$2" 2>/dev/null) || return 1
+  flag=$(python3 -c 'import json,sys; print(int((json.loads(sys.argv[1] or "{}")).get("paused_flag") or 0))' "$json" 2>/dev/null || echo 0)
+  [ "$flag" -eq 1 ]
 }
 
 clear_pause_tracking() {  # <window> <state>
@@ -567,29 +638,32 @@ clear_pause_tracking() {  # <window> <state>
   task=$(window_to_task "$win" "$state")
   key=$(_stale_key "$task")
   watcher_key=$(_stale_key "$win")
-  rm -f "$state/.subsuper-paused-$key" "$state/.subsuper-pause-until-due-$key" "$state/.subsuper-stale-$key" \
-    "$state/.paused-$watcher_key" "$state/.paused-rechecked-$watcher_key" "$state/.paused-resurfaced-$watcher_key" \
-    "$state/.stale-$watcher_key" "$state/.stale-since-$watcher_key" "$state/.wedge-escalations-$watcher_key" \
-    "$state/.writing-since-$watcher_key" "$state/.writing-resurfaced-$watcher_key" \
-    "$state/.waiting-resurfaced-$watcher_key"
+  _fm_daemon_store timers away --state "$state" pause-clear --task-key "$key" >/dev/null || true
+  _fm_daemon_store timers window-mark --state "$state" "$watcher_key" "$task" \
+    '{"paused_flag":0,"paused_rechecked_at":null,"paused_resurfaced_scope":null,"paused_resurfaced_at":null,"stale_marker":"","stale_since":null,"wedge_escalations":0,"writing_since":null,"writing_resurfaced_at":null,"waiting_resurfaced_scope":null,"waiting_resurfaced_at":null}' \
+    >/dev/null 2>&1 || true
 }
 
 reconcile_pause_tracking() {  # <window> <state> <last-status-line>
-  local win=$1 state=$2 last=$3 task key marker watcher_key
+  local win=$1 state=$2 last=$3 task key row s='' p='' u='' watcher_key
   task=$(window_to_task "$win" "$state")
   key=$(_stale_key "$task")
-  marker="$state/.subsuper-paused-$key"
   watcher_key=$(_stale_key "$win")
   if status_is_paused_or_captain_held "$last"; then
     stale_marker_remove "$win" "$state"
     pause_marker_record "$win" "$state"
-  elif [ -e "$marker" ] || [ -e "$state/.paused-$watcher_key" ]; then
-    clear_pause_tracking "$win" "$state"
+  else
+    if row=$(_away_pause_row_fields "$state" "$key" 2>/dev/null); then
+      IFS=$'\037' read -r s p u <<< "$row"
+    fi
+    if [ -n "$p" ] || _watcher_window_paused_flag "$state" "$watcher_key"; then
+      clear_pause_tracking "$win" "$state"
+    fi
   fi
 }
 
 migrate_watcher_pause_markers() {  # <state>
-  local state=$1 meta win task key last watcher_key
+  local state=$1 meta win task key last watcher_key row s='' p='' u=''
   for meta in "$state"/*.meta; do
     [ -e "$meta" ] || continue
     win=$(fm_backend_target_of_meta "$meta")
@@ -598,7 +672,11 @@ migrate_watcher_pause_markers() {  # <state>
     key=$(_stale_key "$task")
     watcher_key=$(_stale_key "$win")
     last=$(status_declared_wait_line "$state/$task.status")
-    if status_is_paused_or_captain_held "$last" || [ -e "$state/.subsuper-paused-$key" ] || [ -e "$state/.paused-$watcher_key" ]; then
+    p=''
+    if row=$(_away_pause_row_fields "$state" "$key" 2>/dev/null); then
+      IFS=$'\037' read -r s p u <<< "$row"
+    fi
+    if status_is_paused_or_captain_held "$last" || [ -n "$p" ] || _watcher_window_paused_flag "$state" "$watcher_key"; then
       reconcile_pause_tracking "$win" "$state" "$last"
     fi
   done
@@ -619,40 +697,21 @@ sync_pause_markers_from_signal() {  # <state> <signal files>
   done
 }
 
-_seen_status_path() {  # <state> <task>
-  status_daemon_seen_marker_path "$1" "$2"
-}
-
-# The byte offset in <task>'s status log through which this daemon has
-# successfully classified content, or 0 when it has no usable position.
-# A position rather than an event line prevents both a later routine append from
-# hiding earlier events and repeated event text from suppressing a new occurrence.
-# An absent, malformed, identity-mismatched, or legacy marker reads 0, so the
-# whole log is classified and uncertainty prefers a duplicate over event loss.
 status_seen_offset() {  # <state> <task>
-  status_presentation_marker_offset "$(_seen_status_path "$1" "$2")" "$1/$2.status"
+  _fm_daemon_store status seen-info --readonly --state "$1" --consumer daemon --offset-only "$1/$2.status" 2>/dev/null || printf '0'
 }
 
-# Commit <task>'s successfully classified endpoint, so the heartbeat catch-all
-# scan does not re-read events already handled by the per-wake or scan path.
 mark_status_seen() {  # <state> <task> <captured-end-offset> <captured-identity>
-  status_presentation_marker_commit "$(_seen_status_path "$1" "$2")" \
-    "$1/$2.status" "$3" "$4"
+  _fm_daemon_store status commit-signal --state "$1" --consumer daemon --endpoint "$3" --ident "$4" "$1/$2.status" >/dev/null
 }
 
-# Advance the offset for every task a per-wake classification escalated, so the
-# catch-all scan does not re-escalate the same events within HEARTBEAT_SCAN_SECS.
-# An ERROR row names a task whose log could not be classified and carries the
-# observed file signature.
-# Recording that signature bounds the report while leaving its classification
-# position unchanged, so readable recovery resumes from the last proven byte.
 mark_escalated_seen() {  # <state> <captured-endpoint-file>
   local state=$1 capture=$2 task endpoint ident rc=0
   [ -f "$capture" ] || return 1
   while IFS=$(printf '\t') read -r task endpoint ident; do
     [ -n "$task" ] || continue
     if [ "$task" = ERROR ]; then
-      status_presentation_marker_report "$(_seen_status_path "$state" "$endpoint")" "$ident" || rc=1
+      _fm_daemon_store status commit-signal --state "$state" --consumer daemon "$state/$endpoint.status" "$ident" >/dev/null || rc=1
       continue
     fi
     mark_status_seen "$state" "$task" "$endpoint" "$ident" || rc=1
@@ -745,13 +804,11 @@ stale_window_is_busy() {  # <window> <state>
 }
 
 escalate_add() {  # <state> <distilled-item>
-  local state=$1 item=$2 buf line
+  local state=$1 item=$2 line
   if line=$(unknown_wake_line "$item"); then
     unknown_wake_acknowledged "$state" "$line" && return 0
   fi
-  buf="$state/.subsuper-escalations"
-  [ -s "$buf" ] || _now > "${buf}.since"
-  printf '%s\n' "$item" >> "$buf"
+  _fm_daemon_store timers away --state "$state" escalate-add --item "$item" >/dev/null
 }
 
 # _utf8_prefix: the longest prefix of <text> that fits in <max-bytes> bytes
@@ -843,13 +900,26 @@ escalate_full_text_save() {  # <state> <buf>
 # buffer reuses it instead of writing another copy.
 ESCALATE_KEPT_FULL=
 escalate_flush() {  # <state>
-  local state=$1 buf msg full='' fresh=0
-  buf="$state/.subsuper-escalations"
-  [ -s "$buf" ] || return 0
-  if [ ! -f "$buf" ] || [ ! -r "$buf" ]; then
-    INJECT_LAST_FAILURE="escalation buffer $buf is not a readable file"
+  local state=$1 buf msg full='' fresh=0 items_json max_id=''
+  items_json=$(_fm_daemon_store timers away --readonly --state "$state" escalate-prepare-flush 2>/dev/null) || {
+    INJECT_LAST_FAILURE="escalation store for $state could not be read"
     log "inject skipped: $INJECT_LAST_FAILURE"
     return 1
+  }
+  [ -n "$items_json" ] && [ "$items_json" != "[]" ] || return 0
+  buf=$(mktemp "$state/.subsuper-esc-buf.XXXXXX" 2>/dev/null) || return 1
+  max_id=$(python3 - "$buf" 3<<<"$items_json" <<'PY' 2>/dev/null
+import json, sys
+items = json.loads(open(3, encoding="utf-8", errors="surrogateescape").read() or "[]")
+with open(sys.argv[1], "w", encoding="utf-8", errors="surrogateescape") as fh:
+    for r in items:
+        fh.write(str(r.get("item", "")) + "\n")
+print(max((int(r.get("id", 0)) for r in items), default=0))
+PY
+) || { rm -f "$buf"; return 1; }
+  if [ ! -s "$buf" ]; then
+    rm -f "$buf"
+    return 0
   fi
   escalate_digest_body "$buf"
   msg=$ESCALATE_BODY
@@ -861,6 +931,7 @@ escalate_flush() {  # <state>
     else
       INJECT_LAST_FAILURE="digest full text could not be saved under $state/$ESCALATE_FULL_DIR"
       log "inject skipped: $INJECT_LAST_FAILURE; buffer preserved"
+      rm -f "$buf"
       return 1
     fi
     msg="$msg (digest bounded; full text of every event: $full)"
@@ -871,10 +942,13 @@ escalate_flush() {  # <state>
   if inject_msg "$msg" "$state"; then
     unknown_wake_acknowledge_flushed "$state" "$buf" \
       || log "unknown-wake acknowledgement write failed; a delivered unknown wake may escalate again"
-    : > "$buf"; rm -f "${buf}.since" "$state/.subsuper-inject-wedged"
+    rm -f "$buf"
+    _fm_daemon_store timers away --state "$state" escalate-commit-flush --max-id "${max_id:-0}" >/dev/null || return 1
+    _daemon_kv_del "$state" subsuper_inject_wedged
     ESCALATE_KEPT_FULL=
     return 0
   fi
+  rm -f "$buf"
   if [ "$INJECT_SUBMIT_ATTEMPTED" = 1 ]; then
     [ -z "$full" ] || ESCALATE_KEPT_FULL=$full
   elif [ "$fresh" = 1 ]; then
@@ -1124,11 +1198,11 @@ wedge_alarm_notify() {  # <summary> <marker> [title]
 # is lost - the buffer and the
 # wake-queue both survive - but the stall stops being invisible.
 inject_wedge_alarm() {  # <state> <age-seconds>
-  local state=$1 age=$2 marker target backend max_defer now notify=1
-  marker="$state/.subsuper-inject-wedged"
+  local state=$1 age=$2 target backend max_defer now notify=1 wedge_body items_json marker_desc
+  marker_desc="$state/supervision.sqlite (subsuper_inject_wedged)"
   max_defer="${FM_MAX_DEFER_SECS:-$MAX_DEFER_SECS_DEFAULT}"
   # Re-alarm at most once per max-defer window so a long wedge does not spam.
-  if [ "$(_file_age "$marker")" -lt "$max_defer" ]; then
+  if [ "$(_daemon_kv_age "$state" subsuper_inject_wedged)" -lt "$max_defer" ]; then
     return 0
   fi
   now=$(_now)
@@ -1138,12 +1212,22 @@ inject_wedge_alarm() {  # <state> <age-seconds>
     WEDGE_ALARM_LAST_EPOCH=$now
     log "ERROR: away-mode escalation undelivered ${age}s; last delivery failure: ${INJECT_LAST_FAILURE:-not recorded}. Buffer + wake-queue preserved; alarm marker written."
   fi
-  {
-    printf 'fm away-mode inject WEDGED: %ss undelivered as of %s\n' "$age" "$(date '+%Y-%m-%dT%H:%M:%S%z')"
-    printf 'Last delivery failure: %s\n' "${INJECT_LAST_FAILURE:-not recorded}"
-    printf 'The supervisor pane could not accept an escalation. Buffered items:\n'
-    cat "$state/.subsuper-escalations" 2>/dev/null
-  } 2>/dev/null > "$marker" || true
+  items_json=$(_fm_daemon_store timers away --readonly --state "$state" escalate-prepare-flush 2>/dev/null || echo '[]')
+  wedge_body=$(python3 - "$age" "$(date '+%Y-%m-%dT%H:%M:%S%z')" "${INJECT_LAST_FAILURE:-not recorded}" 3<<<"$items_json" <<'PY' 2>/dev/null || true
+import json, sys
+age, ts, last_fail = sys.argv[1:4]
+raw = open(3, encoding="utf-8", errors="surrogateescape").read()
+lines = [
+    f"fm away-mode inject WEDGED: {age}s undelivered as of {ts}",
+    f"Last delivery failure: {last_fail}",
+    "The supervisor pane could not accept an escalation. Buffered items:",
+]
+for r in json.loads(raw or "[]"):
+    lines.append(str(r.get("item", "")))
+print("\n".join(lines))
+PY
+)
+  _daemon_kv_touch "$state" subsuper_inject_wedged "${wedge_body:-fm away-mode inject WEDGED}" >/dev/null 2>&1 || true
   target="${FM_SUPERVISOR_TARGET:-$FM_SUPERVISOR_TARGET_DEFAULT}"
   backend="${FM_SUPERVISOR_BACKEND:-$FM_SUPERVISOR_BACKEND_DEFAULT}"
   # Best-effort status-line flash. tmux's display-message is a client-side OSD
@@ -1151,46 +1235,43 @@ inject_wedge_alarm() {  # <state> <age-seconds>
   # the primary, backend-independent signal, so a non-tmux backend just skips
   # this cosmetic extra rather than attempting an unsupported call.
   if [ "$backend" = tmux ]; then
-    tmux display-message -t "$target" "fm: away-mode escalations WEDGED ${age}s — see $marker" 2>/dev/null || true
+    tmux display-message -t "$target" "fm: away-mode escalations WEDGED ${age}s — see $marker_desc" 2>/dev/null || true
   fi
   # Backend-independent active alert. Unlike the tmux flash above (skipped on
   # every non-tmux backend), this can reach the captain even when every pane and
   # its backend status-line is unreadable - the gap the 2026-07-10 overnight
-  # incident fell through. Configurable and best-effort; the marker above stays
+  # incident fell through. Configurable and best-effort; the record above stays
   # the durable record whether or not any channel fires.
   if [ "$notify" -eq 1 ]; then
-    wedge_alarm_notify "away-mode escalations WEDGED ${age}s undelivered - see $marker" "$marker"
+    wedge_alarm_notify "away-mode escalations WEDGED ${age}s undelivered - see $marker_desc" "$marker_desc"
   fi
 }
 
-_oldest_line_age() {  # <buf> -> seconds since the oldest buffered item first arrived (sidecar epoch)
-  local f=$1 since
-  [ -s "$f" ] || { echo 999999; return; }
-  since="${f}.since"
-  if [ -r "$since" ]; then
-    echo $(( $(_now) - $(cat "$since" 2>/dev/null || echo 0) ))
-  else
-    echo 999999
-  fi
+_escalation_oldest_age() {  # <state> -> seconds since oldest buffered escalation (999999 if empty)
+  local json now
+  json=$(_fm_daemon_store timers away --readonly --state "$1" escalate-prepare-flush 2>/dev/null || echo '[]')
+  [ -n "$json" ] && [ "$json" != "[]" ] || { echo 999999; return; }
+  now=$(_now)
+  python3 - "$json" "$now" <<'PY' 2>/dev/null || echo 999999
+import json, sys
+items = json.loads(sys.argv[1] or "[]")
+now = int(sys.argv[2])
+if not items:
+    print(999999)
+else:
+    print(now - int(items[0].get("created_at", now)))
+PY
 }
 
-# --- housekeeping (runs every tick while the watcher is mid-cycle) ----------
-# Four cheap jobs, each guarded so an empty/quiet fleet costs near zero:
-#  1) batch flush: if the escalation buffer's oldest content is older than
-#     ESCALATE_BATCH_SECS (or batching is disabled), inject one digest.
-#  1b) max-defer escape: if the buffer is STILL undelivered past MAX_DEFER_SECS,
-#     attempt one normal delivery; if it cannot confirm, raise the wedge alarm.
-#     Never silently defer forever.
-#  2) stale recheck: for each pending stale marker past STALE_ESCALATE_SECS,
-#     re-peek the pane; still idle -> escalate (wedge); resumed -> clear marker.
-#  2b) pause re-surface: for each declared-wait marker past PAUSE_RESURFACE_SECS,
-#     re-peek; gone -> clear; still declaring the wait, on an idle OR a busy pane
-#     -> escalate a recheck digest naming which human the wait is on, and reset
-#     the window (repeating bounded re-surface, never a wedge).
-#  3) heartbeat scan: every HEARTBEAT_SCAN_SECS, run the catch-all status scan in
-#     the block below and escalate what it finds; that block owns its file set.
+_escalations_present() {  # <state>
+  local json
+  json=$(_fm_daemon_store timers away --readonly --state "$1" escalate-prepare-flush 2>/dev/null || echo '[]')
+  [ -n "$json" ] && [ "$json" != "[]" ]
+}
+
 housekeeping() {  # <state>
-  local state=$1 now due f key task win marker age last max_defer oldest pause_secs marker_epoch until bounded_until pause_reason
+  local state=$1 now due key task win age last max_defer oldest pause_secs marker_epoch until bounded_until pause_reason
+  local pause_all_json stale_list paused_list s_val p_val u_val new_due
   now=$(_now)
   migrate_watcher_pause_markers "$state"
 
@@ -1198,7 +1279,7 @@ housekeeping() {  # <state>
   if [ "${FM_ESCALATE_BATCH_SECS:-$ESCALATE_BATCH_SECS_DEFAULT}" -le 0 ]; then
     escalate_flush "$state" || true
   else
-    due=$(_oldest_line_age "$state/.subsuper-escalations")
+    due=$(_escalation_oldest_age "$state")
     if [ "$due" -ge "${FM_ESCALATE_BATCH_SECS:-$ESCALATE_BATCH_SECS_DEFAULT}" ]; then
       escalate_flush "$state" || true
     fi
@@ -1208,32 +1289,34 @@ housekeeping() {  # <state>
   # retry the normal delivery path. If that still cannot confirm, raise a loud
   # wedge alarm while preserving the buffer.
   max_defer=${FM_MAX_DEFER_SECS:-$MAX_DEFER_SECS_DEFAULT}
-  if afk_active "$state" && [ "$max_defer" -gt 0 ] && [ -s "$state/.subsuper-escalations" ]; then
-    oldest=$(_oldest_line_age "$state/.subsuper-escalations")
-    # Throttle the alarm to once per max-defer window (the wedge marker doubles
-    # as the throttle). A successful flush clears the buffer; a failed one alarms
-    # and waits.
+  if afk_active "$state" && [ "$max_defer" -gt 0 ] && _escalations_present "$state"; then
+    oldest=$(_escalation_oldest_age "$state")
     if [ "$oldest" -ge "$max_defer" ] \
-       && [ "$(_file_age "$state/.subsuper-inject-wedged")" -ge "$max_defer" ]; then
+       && [ "$(_daemon_kv_age "$state" subsuper_inject_wedged)" -ge "$max_defer" ]; then
       if escalate_flush "$state"; then
         log "inject recovered: max-defer flush succeeded after ${oldest}s undelivered"
-        rm -f "$state/.subsuper-inject-wedged"
+        _daemon_kv_del "$state" subsuper_inject_wedged
       else
         inject_wedge_alarm "$state" "$oldest"
       fi
     fi
   fi
 
+  pause_all_json=$(_fm_daemon_store timers away --readonly --state "$state" pause-all 2>/dev/null || echo '{}')
+  stale_list=$(python3 - 3<<<"$pause_all_json" <<'PY' 2>/dev/null || true
+import json
+for k, r in sorted((json.loads(open(3, encoding="utf-8").read() or "{}")).items()):
+    if r.get("stale_since") is not None:
+        print(f"{k}\x1f{r['stale_since']}\x1f{'' if r.get('paused_since') is None else r['paused_since']}\x1f{'' if r.get('pause_until_due') is None else r['pause_until_due']}")
+PY
+)
   # (2) stale persistence recheck
-  for marker in "$state"/.subsuper-stale-*; do
-    [ -e "$marker" ] || continue
-    key="${marker##*.subsuper-stale-}"
-    # Reconstruct the backend target from metadata, with the live tmux list as the
-    # legacy fallback for old markers that predate meta lookup.
+  while IFS=$'\037' read -r key s_val p_val u_val; do
+    [ -n "$key" ] || continue
     win=$(window_for_task "$key" "$state" 2>/dev/null || true)
     if [ -z "$win" ]; then
-      # Window gone (task torn down): drop the marker, nothing to escalate.
-      rm -f "$marker"; continue
+      _away_pause_row_save "$state" "$key" "" "$p_val" "$u_val"
+      continue
     fi
     task=$(window_to_task "$win" "$state")
     last=$(status_declared_wait_line "$state/$task.status")
@@ -1241,40 +1324,36 @@ housekeeping() {  # <state>
       reconcile_pause_tracking "$win" "$state" "$last"
       continue
     fi
-    age=$(( now - $(cat "$marker" 2>/dev/null || echo "$now") ))
+    age=$(( now - s_val ))
     [ "$age" -ge "${FM_STALE_ESCALATE_SECS:-$STALE_ESCALATE_SECS_DEFAULT}" ] || continue
     stale_window_is_busy "$win" "$state"
     case "$?" in
-      0) rm -f "$marker" ;;
-      2) rm -f "$marker" ;;
+      0) _away_pause_row_save "$state" "$key" "" "$p_val" "$u_val" ;;
+      2) _away_pause_row_save "$state" "$key" "" "$p_val" "$u_val" ;;
       *) if escalate_add "$state" "stale persisted ${age}s (possible wedge): $win"; then
            stale_marker_remove "$win" "$state"
          fi ;;
     esac
-  done
+  done <<EOF
+$stale_list
+EOF
 
-  # (2b) pause re-surface recheck. A declared wait is waiting, not wedged (fm-classify-lib.sh's
-  # status_is_paused_or_captain_held owns which declarations qualify), so it is
-  # rechecked on a much longer cadence than a wedge (PAUSE_RESURFACE_SECS) and never
-  # escalated as one - but it MUST re-surface, so neither a forgotten pause nor a
-  # forgotten captain hold can rot invisibly. Past the window: gone -> drop; still
-  # declaring the wait -> escalate a recheck digest and reset the marker so the window
-  # repeats. The digest names WHICH human the wait is on, because the captain is the
-  # one reading it: an external dependency for a paused: declaration, and the captain
-  # themself for a verified hold transfer.
-  # Pane busy state does NOT end the wait. A declared wait can legitimately hold a
-  # pane busy - a worker parked on a long foreground call it keeps live for as long
-  # as the wait lasts - so reading busy as "the crew resumed" retires the window of
-  # exactly the declaration that needs it. The crew's own latest status line is the
-  # authority, and the loop head above already drops the marker the moment that line
-  # stops declaring the wait.
+  # (2b) pause re-surface recheck.
+  pause_all_json=$(_fm_daemon_store timers away --readonly --state "$state" pause-all 2>/dev/null || echo '{}')
+  paused_list=$(python3 - 3<<<"$pause_all_json" <<'PY' 2>/dev/null || true
+import json
+for k, r in sorted((json.loads(open(3, encoding="utf-8").read() or "{}")).items()):
+    if r.get("paused_since") is not None:
+        print(f"{k}\x1f{'' if r.get('stale_since') is None else r['stale_since']}\x1f{r['paused_since']}\x1f{'' if r.get('pause_until_due') is None else r['pause_until_due']}")
+PY
+)
   pause_secs=${FM_PAUSE_RESURFACE_SECS:-$FM_PAUSE_RESURFACE_SECS_DEFAULT}
-  for marker in "$state"/.subsuper-paused-*; do
-    [ -e "$marker" ] || continue
-    key="${marker##*.subsuper-paused-}"
+  while IFS=$'\037' read -r key s_val p_val u_val; do
+    [ -n "$key" ] || continue
     win=$(window_for_task "$key" "$state" 2>/dev/null || true)
     if [ -z "$win" ]; then
-      rm -f "$marker"; continue
+      _away_pause_row_save "$state" "$key" "$s_val" "" ""
+      continue
     fi
     task=$(window_to_task "$win" "$state")
     last=$(status_declared_wait_line "$state/$task.status")
@@ -1282,10 +1361,9 @@ housekeeping() {  # <state>
       reconcile_pause_tracking "$win" "$state" "$last"
       continue
     fi
-    marker_epoch=$(cat "$marker" 2>/dev/null || echo "$now")
+    marker_epoch=$p_val
     case "$marker_epoch" in ''|*[!0-9]*) marker_epoch=$now ;; esac
     age=$(( now - marker_epoch ))
-    due="$state/.subsuper-pause-until-due-$key"
     until=
     bounded_until=0
     if status_is_captain_held "$last" && fm_afk_contract_away_present "$state"; then
@@ -1296,26 +1374,20 @@ housekeeping() {  # <state>
         continue
       elif [ "$now" -lt "$until" ]; then
         bounded_until=1
-      elif [ "$(cat "$due" 2>/dev/null || true)" = "$until" ]; then
+      elif [ "$u_val" = "$until" ]; then
         [ "$age" -ge "$pause_secs" ] || continue
       fi
     else
       [ "$age" -ge "$pause_secs" ] || continue
     fi
-    # Endpoint-readability probe only: exit code 2 means the capture failed, so the
-    # endpoint is gone and there is nothing left to re-surface. The busy/idle verdict
-    # is deliberately discarded here. Do NOT reinstate a `0)` arm dropping the marker
-    # on busy: migrate_watcher_pause_markers recreates it with a fresh timestamp on
-    # the very next tick while the declaration still stands, so the window would
-    # restart forever and the wait would never mature into its one recheck.
     stale_window_is_busy "$win" "$state"
     case "$?" in
-      2) rm -f "$marker" ;;
+      2) _away_pause_row_save "$state" "$key" "$s_val" "" "" ;;
       *)
         last=$(status_declared_wait_line "$state/$task.status")
         if [ -n "$last" ] && status_is_captain_held "$last"; then
           if escalate_add "$state" "captain-held ${age}s (awaiting the captain, answer the held decision or release the hold): $win"; then
-            _now > "$marker"
+            _away_pause_row_save "$state" "$key" "$s_val" "$(_now)" "$u_val"
           fi
         elif [ -n "$last" ] && status_is_paused "$last"; then
           if [ "$bounded_until" -eq 1 ]; then
@@ -1324,46 +1396,35 @@ housekeeping() {  # <state>
             pause_reason="paused ${age}s (awaiting external, recheck whether the wait still holds): $win"
           fi
           if escalate_add "$state" "$pause_reason"; then
-            _now > "$marker"
+            new_due=$u_val
             if [ -n "$until" ] && [ "$now" -ge "$until" ]; then
-              printf '%s\n' "$until" > "$due"
+              new_due=$until
             fi
+            _away_pause_row_save "$state" "$key" "$s_val" "$(_now)" "$new_due"
           fi
         else
-          rm -f "$marker"
+          _away_pause_row_save "$state" "$key" "$s_val" "" ""
         fi
         ;;
     esac
-  done
+  done <<EOF
+$paused_list
+EOF
 
   # (3) heartbeat scan (catch-all for a captain-relevant status the per-wake
-  #     classifier may have missed). Cheap: status files only, no tmux. It walks
-  #     every log rather than only those whose LAST line looks captain-relevant,
-  #     because the event this backstop most needs to catch is precisely one a
-  #     later routine append has already moved past; fm-classify-lib.sh's span
-  #     read decides relevance, and the classified-through offset is the dedup.
-  #     A remote mate's own parent channel is not a self-home task status log,
-  #     so it is excluded here exactly as in the watcher's twin backstop
-  #     (fm-watch.sh heartbeat_scan_finds_actionable); the home-shape-aware
-  #     resolution lives in status_scan_parent_channel_exclude.
-  if [ "$(_file_age "$state/.subsuper-last-scan")" -ge "${FM_HEARTBEAT_SCAN_SECS:-$HEARTBEAT_SCAN_SECS_DEFAULT}" ]; then
-    _now > "$state/.subsuper-last-scan"
-    local event record rest endpoint ident rc exclude
+  #     classifier may have missed).
+  if [ "$(_daemon_kv_age "$state" subsuper_last_scan)" -ge "${FM_HEARTBEAT_SCAN_SECS:-$HEARTBEAT_SCAN_SECS_DEFAULT}" ]; then
+    _daemon_kv_touch "$state" subsuper_last_scan || true
+    local event record rest endpoint ident rc exclude sig scan_f scan_off scan_rep
     exclude=$(status_scan_parent_channel_exclude "$state")
-    for f in "$state"/*.status; do
-      [ -e "$f" ] || [ -L "$f" ] || continue
-      [ "$f" = "$exclude" ] && continue
-      task=$(basename "$f"); task="${task%.status}"
-      status_presentation_marker_adopt_device "$(_seen_status_path "$state" "$task")" "$f" || true
-      record=$(status_span_first_actionable_record "$f" \
-        "$(status_seen_offset "$state" "$task")")
+    while IFS=$'\t' read -r task sig scan_f scan_off scan_rep; do
+      [ -n "$scan_f" ] || continue
+      record=$(status_span_first_actionable_record "$scan_f" "$scan_off")
       rc=$?
       if [ "$rc" -eq 2 ]; then
-        ident=$(status_observed_signature "$f")
-        status_presentation_marker_reported_matches "$(_seen_status_path "$state" "$task")" "$ident" \
-          && continue
-        if escalate_add "$state" "$(basename "$f"): unreadable status span (catch-all scan)"; then
-          status_presentation_marker_report "$(_seen_status_path "$state" "$task")" "$ident" || true
+        [ "$scan_rep" = 1 ] && continue
+        if escalate_add "$state" "$(basename "$scan_f"): unreadable status span (catch-all scan)"; then
+          _fm_daemon_store status commit-signal --state "$state" --consumer daemon "$scan_f" "$sig" >/dev/null || true
         fi
         continue
       fi
@@ -1372,13 +1433,13 @@ housekeeping() {  # <state>
       rest=${record#*$'\t'}; ident=${rest%%$'\t'*}
       if [ "$rc" -eq 0 ]; then
         event=${rest#*$'\t'}
-        if escalate_add "$state" "$(basename "$f"): $event (catch-all scan)"; then
+        if escalate_add "$state" "$(basename "$scan_f"): $event (catch-all scan)"; then
           mark_status_seen "$state" "$task" "$endpoint" "$ident" || true
         fi
       elif ! mark_status_seen "$state" "$task" "$endpoint" "$ident"; then
-        escalate_add "$state" "$(basename "$f"): status position commit failed (catch-all scan)"
+        escalate_add "$state" "$(basename "$scan_f"): status position commit failed (catch-all scan)"
       fi
-    done
+    done < <(_fm_daemon_store status scan-signals --state "$state" --consumer daemon --exclude "$exclude" --tsv 2>/dev/null)
   fi
 }
 
@@ -1573,7 +1634,6 @@ handle_wake() {  # <reason> <state>
               case "$arg" in *" ("*) stale_detail="${arg#*" ("}"; arg="${arg%% \(*}" ;; esac
               task=$(window_to_task "$arg" "$state")
               if [ -n "$task" ]; then
-                status_presentation_marker_adopt_device "$(_seen_status_path "$state" "$task")" "$state/$task.status" || true
                 span_record=$(status_span_first_actionable_record "$state/$task.status" \
                   "$(status_seen_offset "$state" "$task")")
                 span_rc=$?
@@ -1583,8 +1643,7 @@ handle_wake() {  # <reason> <state>
                     ;;
                   *)
                     sig=$(status_observed_signature "$state/$task.status")
-                    marker=$(_seen_status_path "$state" "$task")
-                    if status_presentation_marker_reported_matches "$marker" "$sig"; then
+                    if _fm_daemon_store status seen-check --readonly --state "$state" --consumer daemon --sig "$sig" --reported-only "$state/$task.status" 2>/dev/null; then
                       span_failure_repeat=1
                     else
                       printf 'ERROR\t%s\t%s\n' "$task" "$sig" > "$capture"
@@ -1705,8 +1764,9 @@ handle_wake() {  # <reason> <state>
 # returns to the gate. The drain's periodic WAITING OPEN WORK list joins the
 # same digest.
 forward_overdue_rows() {  # <state> <drain-output>
-  local state=$1 out=$2 report='' line id identity seen now readable=1
-  local marker="$state/.subsuper-open-work-forwarded" resurface=${FM_OPEN_LOOPS_RESURFACE:-21600}
+  local state=$1 out=$2 report='' line id identity resurface=${FM_OPEN_LOOPS_RESURFACE:-21600} readable=1
+  local items_json=''
+  local -a keep_args=()
   case "$resurface" in
     ''|*[!0-9]*) resurface=21600 ;;
     *) resurface=$((10#$resurface)) ;;
@@ -1720,33 +1780,36 @@ forward_overdue_rows() {  # <state> <drain-output>
     esac
   fi
   if [ "$readable" -eq 1 ]; then
-    now=$(_now)
-    : > "$marker.tmp" || return 1
     while IFS= read -r line; do
       case "$line" in '  "'*) ;; *) continue ;; esac
       id=${line#  \"}
       id=${id%%\"*}
       identity=$(jq -r --arg id "$id" '.rows[] | select(.id == $id)
         | [.category, .subject, .owner, .next_action, .evidence] | @json' "$state/open-loops.json" | cksum) \
-        || { rm -f "$marker.tmp"; return 1; }
+        || return 1
       identity=${identity// /:}
-      seen=$(awk -F '\t' -v id="$id" -v identity="$identity" '$1 == id && $2 == identity { print $3; exit }' \
-        "$marker" 2>/dev/null)
-      if [ -z "$seen" ] || [ $((now - seen)) -ge "$resurface" ]; then
-        escalate_add "$state" "overdue open work: ${line#  }" || { rm -f "$marker.tmp"; return 1; }
-        seen=$now
-      fi
-      printf '%s\t%s\t%s\n' "$id" "$identity" "$seen" >> "$marker.tmp" || { rm -f "$marker.tmp"; return 1; }
+      _fm_daemon_store timers away --state "$state" overdue-forwarded \
+        --loop-id "$id" --identity "$identity" --resurface-secs "$resurface" \
+        --item "overdue open work: ${line#  }" >/dev/null || return 1
+      keep_args+=(--keep-id "$id")
     done <<EOF
 $report
 EOF
-    mv -f "$marker.tmp" "$marker" || return 1
+    _fm_daemon_store timers away --state "$state" overdue-prune ${keep_args[@]+"${keep_args[@]}"} >/dev/null || return 1
   fi
+  items_json=$(_fm_daemon_store timers away --readonly --state "$state" escalate-prepare-flush 2>/dev/null || echo '[]')
   while IFS= read -r line; do
     case "$line" in '  "'*) ;; *) continue ;; esac
     id=${line#  \"}
     id=${id%%\"*}
-    if ! grep -qF "waiting open work: \"$id\"," "$state/.subsuper-escalations" 2>/dev/null; then
+    if ! FM_ESC_ID="$id" python3 -c '
+import json, os, sys
+needle = "waiting open work: \"" + os.environ["FM_ESC_ID"] + "\","
+for r in json.loads(sys.stdin.read() or "[]"):
+    if needle in str(r.get("item", "")):
+        sys.exit(0)
+sys.exit(1)
+' 2>/dev/null <<<"$items_json"; then
       escalate_add "$state" "waiting open work: ${line#  }" || return 1
     fi
   done <<EOF
@@ -1776,7 +1839,8 @@ inbox_note_wake_id() { # <payload> -> the note id of a captain inbox note wake
 
 handle_durable_wakes() {  # <watcher-reason> <state>
   local fallback_reason=$1 state=$2 out err tab epoch sequence kind key payload rest
-  local handled=0 failed=0 ack_through ack_generation note_id note_ids='' note_dir marker
+  local handled=0 failed=0 ack_through ack_generation note_id
+  local -a note_keep_args=()
   out=$(mktemp "$state/.subsuper-wake-drain.XXXXXX") || return 1
   err=$(mktemp "$state/.subsuper-wake-drain.XXXXXX") || { rm -f "$out"; return 1; }
   if ! "$FM_DAEMON_DIR/fm-wake-drain.sh" > "$out" 2> "$err"; then
@@ -1785,7 +1849,6 @@ handle_durable_wakes() {  # <watcher-reason> <state>
     return 1
   fi
 
-  note_dir="$state/.subsuper-note-wakes"
   tab=$(printf '\t')
   while IFS="$tab" read -r epoch sequence kind key payload rest; do
     case "$epoch" in ''|*[!0-9]*) continue ;; esac
@@ -1794,26 +1857,22 @@ handle_durable_wakes() {  # <watcher-reason> <state>
     note_id=
     [ "$kind" != check ] || note_id=$(inbox_note_wake_id "$payload") || note_id=
     if [ -n "$note_id" ]; then
-      note_ids="$note_ids $note_id "
-      if [ -e "$note_dir/$note_id" ]; then
+      note_keep_args+=(--keep-id "$note_id")
+      if _fm_daemon_store timers away --readonly --state "$state" note-seen-has --note-id "$note_id" >/dev/null 2>&1; then
         handled=$((handled + 1))
         continue
       fi
     fi
     if handle_wake "$payload" "$state"; then
       if [ -n "$note_id" ]; then
-        mkdir -p "$note_dir" && : > "$note_dir/$note_id" || failed=1
+        _fm_daemon_store timers away --state "$state" note-seen-add --note-id "$note_id" >/dev/null || failed=1
       fi
     else
       failed=1
     fi
     handled=$((handled + 1))
   done < "$out"
-  # A marker outlives its row by one drain at most: drop those of rows no longer queued.
-  for marker in "$note_dir"/*; do
-    [ -e "$marker" ] || continue
-    case "$note_ids" in *" ${marker##*/} "*) ;; *) rm -f -- "$marker" ;; esac
-  done
+  _fm_daemon_store timers away --state "$state" note-seen-sync ${note_keep_args[@]+"${note_keep_args[@]}"} >/dev/null 2>&1 || true
   if [ "$handled" -eq 0 ]; then handle_wake "$fallback_reason" "$state" || failed=1; fi
   forward_overdue_rows "$state" "$out" || failed=1
 
@@ -1857,10 +1916,9 @@ fm_super_main() {
   STATE="$(_state_root)"
   mkdir -p "$STATE"
 
-  # Source the portable lock helpers (works on macOS where flock is absent).
-  # Export FM_STATE_OVERRIDE so the lib resolves the same state dir.
-  # shellcheck source=bin/fm-wake-lib.sh
-  FM_STATE_OVERRIDE="$STATE" . "$FM_DAEMON_DIR/fm-wake-lib.sh"
+  # Source the portable lock primitives (works on macOS where flock is absent).
+  # shellcheck source=bin/fm-lock-core-lib.sh
+  . "$FM_DAEMON_DIR/fm-lock-core-lib.sh"
 
   local WATCH="$FM_DAEMON_DIR/fm-watch.sh"
   local LOG="$STATE/.supervise-daemon.log"
@@ -2081,8 +2139,8 @@ fm_super_main() {
     # enough that batch flushes, stale rechecks, and the catch-all scan fire on
     # cadence. Gating keeps a large fleet cheap between ticks.
     sleep 1
-    if [ "$(_file_age "$STATE/.subsuper-last-housekeep")" -ge "${FM_HOUSEKEEPING_TICK:-$HOUSEKEEPING_TICK_DEFAULT}" ]; then
-      _now > "$STATE/.subsuper-last-housekeep"
+    if [ "$(_daemon_kv_age "$STATE" subsuper_last_housekeep)" -ge "${FM_HOUSEKEEPING_TICK:-$HOUSEKEEPING_TICK_DEFAULT}" ]; then
+      _daemon_kv_touch "$STATE" subsuper_last_housekeep || true
       housekeeping "$STATE"
     fi
   done

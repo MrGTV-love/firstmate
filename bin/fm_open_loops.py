@@ -7,6 +7,7 @@ import argparse
 import fcntl
 import datetime as dt
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -23,6 +24,22 @@ import time
 BIN = Path(__file__).resolve().parent
 PROGRESS_API = runpy.run_path(str(BIN / "fm-duration.py"))
 COMMUNICATE_PROGRESS = PROGRESS_API["communicate_progress"]
+
+
+def _load_supervision_store_mod():
+    path = BIN / "fm_supervision_store.py"
+    if not path.is_file():
+        return None
+    spec = importlib.util.spec_from_file_location("fm_supervision_store", str(path))
+    if spec is None or spec.loader is None:
+        return None
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["fm_supervision_store"] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+SUPERVISION_STORE_MOD = _load_supervision_store_mod()
 GH_REST = BIN / "fm-gh-rest.sh"  # conditional REST reads and the shared quota floor
 DEFAULT_AGES = {
     "missing_worker": 600, "ready_not_started": 1800, "unanswered_question": 1800,
@@ -79,7 +96,9 @@ def is_local_origin(origin):
 
 
 SOURCE_ERRORS = (OSError, ValueError, KeyError, TypeError, RuntimeError, subprocess.TimeoutExpired,
-                 sqlite3.Error, json.JSONDecodeError)
+                 sqlite3.Error, json.JSONDecodeError) + (
+    (SUPERVISION_STORE_MOD.StoreError,) if SUPERVISION_STORE_MOD is not None else ()
+)
 
 
 class PrHeadMissing(Exception):
@@ -552,15 +571,25 @@ class Collector:
             return False
         if state in STOP_STATES:
             return True
-        return self.bash('. "$1"; last=$(last_status_line "$2"); '
-                         'if [ "$(status_line_verb "$last")" = done ] || '
-                         'status_is_paused "$(status_declared_wait_line "$2")"; then printf stopped; fi',
-                         BIN / "fm-status-event-lib.sh", self.state / (task["id"] + ".status")).strip() == "stopped"
+        status_path = self.state / (task["id"] + ".status")
+        if SUPERVISION_STORE_MOD is None or status_path.is_symlink() or not status_path.is_file():
+            return False
+        store = SUPERVISION_STORE_MOD.SupervisionStore(str(self.state), readonly=True)
+        _prev, last = store.status_last_line(str(status_path), want_prev=False)
+        if SUPERVISION_STORE_MOD.status_line_verb(last) == "done":
+            return True
+        decl, _ = store.status_declared_wait(str(status_path))
+        cfg = SUPERVISION_STORE_MOD.ClassifyConfig.from_env()
+        return bool(decl and SUPERVISION_STORE_MOD.status_is_paused(decl, cfg))
 
     def declared_done(self, task_id):
         """True when the task's latest durable status event is `done`; read without folding the log."""
-        return self.bash('. "$1"; status_line_verb "$(last_status_line "$2")"', BIN / "fm-status-event-lib.sh",
-                         self.state / (task_id + ".status")).strip() == "done"
+        status_path = self.state / (task_id + ".status")
+        if SUPERVISION_STORE_MOD is None or status_path.is_symlink() or not status_path.is_file():
+            return False
+        store = SUPERVISION_STORE_MOD.SupervisionStore(str(self.state), readonly=True)
+        _prev, last = store.status_last_line(str(status_path), want_prev=False)
+        return SUPERVISION_STORE_MOD.status_line_verb(last) == "done"
 
     def backlog_rows(self):
         by_id = {t["id"]: t for t in self.tasks}
@@ -910,14 +939,16 @@ class Collector:
         if not (is_ship and run_step) and status_stamp is not None \
                 and self.now - status_stamp < self.ages["stalled_worker"]:
             return
-        status_out = self.bash(
-            '. "$1"; last=$(last_status_line "$2" || :); '
-            'if status_is_paused "$(status_declared_wait_line "$2" || :)"; then paused=1; else paused=0; fi; '
-            'printf "%s\\n%s\\n" "$paused" "$last"',
-            BIN / "fm-status-event-lib.sh", status_path)
-        paused_flag, _, declaration = status_out.partition("\n")
-        is_paused = paused_flag.strip() == "1"
-        declaration = declaration.strip()
+        if SUPERVISION_STORE_MOD is not None and not status_path.is_symlink() and status_path.is_file():
+            store = SUPERVISION_STORE_MOD.SupervisionStore(str(self.state), readonly=True)
+            _prev, last = store.status_last_line(str(status_path), want_prev=False)
+            decl, _ = store.status_declared_wait(str(status_path))
+            cfg = SUPERVISION_STORE_MOD.ClassifyConfig.from_env()
+            is_paused = bool(decl and SUPERVISION_STORE_MOD.status_is_paused(decl, cfg))
+            declaration = last.strip()
+        else:
+            is_paused = False
+            declaration = ""
         stamps = list(other_stamps)
         if not (is_ship and run_step and is_paused):
             stamps.append(status_stamp)
@@ -1328,10 +1359,12 @@ class Collector:
         path = self.state / (task + ".status")
         if path.is_symlink() or not path.is_file():
             raise ValueError("decision status must be a regular file")
-        out = self.bash('[ -r "$2" ] || exit 1; . "$1/fm-status-decision-lib.sh"; '
-                        'status_open_decisions_dated "$2" "" --with-identity', BIN, path)
+        if SUPERVISION_STORE_MOD is None:
+            raise RuntimeError("fm_supervision_store.py unavailable")
+        store = SUPERVISION_STORE_MOD.SupervisionStore(str(self.state), readonly=True)
+        out_lines = store.status_open_decisions_dated(str(path), "", with_identity=True)
         decisions = []
-        for line in out.splitlines():
+        for line in out_lines:
             key, verb, opened, opening, stream, summary = line.split("\t", 5)
             device, inode = stream.split(":")
             # The digest now includes the opening ordinal, so a binding recorded under the older digest
@@ -1703,6 +1736,11 @@ class Collector:
             (self.state / ".open-loops-stale-surfaced").unlink()
         except FileNotFoundError:
             pass
+        if SUPERVISION_STORE_MOD is not None and (self.state / "supervision.sqlite").is_file():
+            try:
+                SUPERVISION_STORE_MOD.SupervisionStore(str(self.state)).timers_kv_del("open_loops_stale_surfaced")
+            except (OSError, sqlite3.Error, SUPERVISION_STORE_MOD.StoreError):
+                pass
         return report
 
 

@@ -333,10 +333,12 @@ GUARD_STRIP_DROP=0
 LEDGER_CLOSE_ARGS=()
 parse_task_mutation "$@"
 if [ "$TASK_HELP" = 0 ] && [[ "$TASK_ID" =~ ^[A-Za-z0-9._-]+$ ]]; then
-  # shellcheck source=bin/fm-wake-lib.sh
-  . "$SCRIPT_DIR/fm-wake-lib.sh"
+  STATE="${FM_STATE_OVERRIDE:-${STATE:-$FM_HOME/state}}"
+  # shellcheck source=bin/fm-lock-core-lib.sh
+  . "$SCRIPT_DIR/fm-lock-core-lib.sh"
   trap task_mutation_cleanup EXIT
   case "$STATE" in /*) task_state=$STATE ;; *) task_state="$CALLER_DIR/$STATE" ;; esac
+  mkdir -p "$task_state"
   TASK_CONTROL_LOCK="$task_state/.control-$TASK_ID.lock"
   TASK_META_LOCK=$(fm_meta_lock_path "$task_state/$TASK_ID.meta") || fail "cannot resolve the task record lock for $TASK_ID"
   fm_lock_acquire_wait "$TASK_CONTROL_LOCK" || exit 1

@@ -79,7 +79,19 @@ fm_supervision_status() {
   done
   # A terminal source can retire before its final result is handled. Unread
   # wakes still need delivery even after the last producer disappears.
-  [ -s "$state/.wake-queue" ] && FM_SUP_QUEUE_PENDING=true
+  local _sup_store_py _sup_qcnt=0
+  _sup_store_py="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/fm_supervision_store.py"
+  if [ -d "$state" ] && { [ ! -r "$state" ] || [ ! -x "$state" ]; }; then
+    FM_SUP_QUEUE_PENDING=true
+  elif [ -L "$state/supervision.sqlite" ] || [ -L "$state/.wake-queue" ]; then
+    FM_SUP_QUEUE_PENDING=true
+  elif [ -e "$state/supervision.sqlite" ]; then
+    _sup_qcnt=$(python3 "$_sup_store_py" wake count --readonly --state "$state" 2>/dev/null || echo 1)
+    case "${_sup_qcnt:-1}" in ''|*[!0-9]*) _sup_qcnt=1 ;; esac
+    [ "$_sup_qcnt" -gt 0 ] && FM_SUP_QUEUE_PENDING=true
+  elif [ -s "$state/.wake-queue" ] || { [ -e "$state/.wake-queue" ] && [ ! -r "$state/.wake-queue" ]; }; then
+    FM_SUP_QUEUE_PENDING=true
+  fi
   if [ "$FM_SUP_IN_FLIGHT" -gt 0 ] \
     || [ -f "$state/x-watch.check.sh" ] \
     || [ "$FM_SUP_SOURCES" -gt 0 ] \

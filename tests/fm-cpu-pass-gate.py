@@ -212,7 +212,7 @@ def test_mapping_step_and_wake_spill_refusals() -> None:
     for cause in ("unmapped worktree", "ambiguous worktree", "run database unreadable"):
         assert cause in q_text and "next action: " in q_text, (cause, q_text)
 
-    # 3. Busy wake-queue lock spills atomically to state/.wake-spill.<seq> without blocking
+    # 3. Held legacy wake lock does not block store append, and store write contention stays non-blocking (--no-wait)
     update_fixture(fx, lambda d: d.pop("unreadable_error", None))
     holder = launch(
         [
@@ -227,12 +227,33 @@ def test_mapping_step_and_wake_spill_refusals() -> None:
         folder / "q-holder",
     )
     wait_for(lambda: (folder / "q-held").exists(), "wake queue lock held")
-    c_spill, _ = run_gate(folder, env, "nowhere", mode="exit-0", cwd=elsewhere, log_name="spilled")
-    finish(c_spill, 75)
-    spills = list((folder / "fmhome" / "state").glob(".wake-spill.[0-9]*"))
-    assert spills and any("unmapped worktree" in p.read_text(encoding="utf-8") for p in spills), spills
+    c_held_lock, _ = run_gate(folder, env, "nowhere", mode="exit-0", cwd=elsewhere, log_name="held-lock")
+    finish(c_held_lock, 75)
+    assert not list((folder / "fmhome" / "state").glob(".wake-spill.[0-9]*"))
+    assert "unmapped worktree" in wakes(folder)
     os.killpg(holder.pid, signal.SIGKILL)
     holder.wait()
+
+    db_holder = launch(
+        [
+            python,
+            "-c",
+            "import pathlib, sqlite3, sys, time\n"
+            "conn = sqlite3.connect(sys.argv[1], isolation_level=None)\n"
+            "conn.execute('BEGIN EXCLUSIVE')\n"
+            "pathlib.Path(sys.argv[2]).touch()\n"
+            "time.sleep(300)\n",
+            str(folder / "fmhome" / "state" / "supervision.sqlite"),
+            str(folder / "db-held"),
+        ],
+        env,
+        folder / "db-holder",
+    )
+    wait_for(lambda: (folder / "db-held").exists(), "supervision store lock held")
+    c_db_lock, _ = run_gate(folder, env, "nowhere", mode="exit-0", cwd=elsewhere, log_name="db-locked")
+    finish(c_db_lock, 75)
+    os.killpg(db_holder.pid, signal.SIGKILL)
+    db_holder.wait()
 
     # 4. Without kernel process facts a fitting mapped ci launch refuses and its agent never runs
     f_nk, fx_nk, e_nk = make_gate_case("gate-no-kernel-facts")

@@ -710,6 +710,11 @@ case "$mode" in
       --startup) startup=1 ;;
       *) printf 'usage: fm-inactive-reconcile.sh scan [--startup]\n' >&2; exit 2 ;;
     esac
+    if [ "$startup" -eq 0 ] && [ ! -e "$FM_HOME/.fm-secondmate-home" ] \
+      && [ -f "$SCAN_MARKER" ] && [ ! -L "$SCAN_MARKER" ] \
+      && [ "$(scan_marker_age)" -lt "$FM_INACTIVE_RECONCILE_SECS" ]; then
+      exit 0
+    fi
     # The scan's own whole-second deadline enforces the budget between
     # children, and its lock waits are bounded or skipped; this outer stop is
     # only for a scan that goes silent, and it waits twice the gate-read

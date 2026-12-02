@@ -3774,8 +3774,8 @@ fm_backend_herdr_kill() {  # <target>
   local session=$FM_BACKEND_HERDR_SESSION pane=$FM_BACKEND_HERDR_PANE
   local lock_path
   if ! declare -F fm_lock_try_acquire >/dev/null 2>&1; then
-    # shellcheck source=bin/fm-wake-lib.sh
-    . "$FM_BACKEND_HERDR_ROOT/bin/fm-wake-lib.sh"
+    # shellcheck source=bin/fm-lock-core-lib.sh
+    . "$FM_BACKEND_HERDR_ROOT/bin/fm-lock-core-lib.sh"
   fi
   if lock_path=$(fm_backend_herdr_presentation_session_lock_path "$session"); then
     while ! fm_lock_try_acquire "$lock_path"; do

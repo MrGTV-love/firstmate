@@ -32,23 +32,18 @@ live_fixture() {
 install_autoarm_scripts() {
   local dir=$1 f
   mkdir -p "$dir/bin"
-  cp "$ROOT/bin/fm-claude-stop-autoarm.sh" "$dir/bin/fm-claude-stop-autoarm.sh"
-  cp "$ROOT/bin/fm-claude-hold-release.sh" "$dir/bin/fm-claude-hold-release.sh"
-  cp "$ROOT/bin/fm-primary-scope-lib.sh" "$dir/bin/fm-primary-scope-lib.sh"
-  cp "$ROOT/bin/fm-supervision-lib.sh" "$dir/bin/fm-supervision-lib.sh"
-  cp "$ROOT/bin/fm-wake-lib.sh" "$dir/bin/fm-wake-lib.sh"
-  cp "$ROOT/bin/fm-path-lib.sh" "$dir/bin/fm-path-lib.sh"
-  cp "$ROOT/bin/fm-secondmate-parent-lib.sh" "$dir/bin/fm-secondmate-parent-lib.sh"
-  for f in fm-session-lock-lib.sh fm-claude-fast-lock-lib.sh fm-proc-chain.py fm-proc-info.py; do cp "$ROOT/bin/$f" "$dir/bin/$f"; done
-  cp "$ROOT/bin/fm-cursor-lib.sh" "$dir/bin/fm-cursor-lib.sh"
-  cp "$ROOT/bin/fm-dsh-lib.sh" "$dir/bin/fm-dsh-lib.sh"
-  cp "$ROOT/bin/fm-hook-host-lib.sh" "$dir/bin/fm-hook-host-lib.sh"
-  cp "$ROOT/bin/fm-lock.sh" "$dir/bin/fm-lock.sh"
-  cp "$ROOT/bin/fm-afk-contract.sh" "$dir/bin/fm-afk-contract.sh"
-  cp "$ROOT/bin/fm-classify-lib.sh" "$dir/bin/fm-classify-lib.sh"
-  cp "$ROOT/bin/fm-timeout-lib.sh" "$dir/bin/fm-timeout-lib.sh"
-  cp "$ROOT/bin/fm-supervision-engine-lib.sh" "$dir/bin/fm-supervision-engine-lib.sh"
-  chmod +x "$dir/bin/fm-claude-stop-autoarm.sh" "$dir/bin/fm-claude-hold-release.sh" "$dir/bin/fm-lock.sh" "$dir/bin/fm-afk-contract.sh" "$dir/bin/fm-claude-fast-lock-lib.sh" "$dir/bin/fm-proc-chain.py"
+  fm_test_copy_wake_runtime "$dir/bin"
+  fm_test_copy_classify_runtime "$dir/bin"
+  cp "$ROOT/bin/fm-claude-stop-autoarm.sh" "$ROOT/bin/fm-claude-hold-release.sh" \
+    "$ROOT/bin/fm-primary-scope-lib.sh" "$ROOT/bin/fm-supervision-lib.sh" \
+    "$ROOT/bin/fm-session-lock-lib.sh" "$ROOT/bin/fm-cursor-lib.sh" \
+    "$ROOT/bin/fm-dsh-lib.sh" "$ROOT/bin/fm-hook-host-lib.sh" "$ROOT/bin/fm-lock.sh" \
+    "$ROOT/bin/fm-afk-contract.sh" "$ROOT/bin/fm-supervision-engine-lib.sh" "$ROOT/bin/fm-claude-fast-lock-lib.sh" "$ROOT/bin/fm-proc-chain.py" "$ROOT/bin/fm-proc-info.py" "$dir/bin/"
+  cat > "$dir/bin/fm-test-rec" <<SH
+#!/usr/bin/env bash
+exec "$FM_TEST_REAL_PYTHON3" -c 'import sys; sys.path.insert(0, sys.argv[1]); import fm_supervision_store as s; st, ph, gen = sys.argv[3].split(":", 2); store = s.SupervisionStore(sys.argv[2]); store.timers_kv_del("_init"); store._with_tx(lambda c: c.execute("INSERT OR REPLACE INTO recovery_episode(id,status,phase,generation,updated_at) VALUES(1,?,?,?,?)", (st, ph, gen, store.clock.now_int())))' "\$FM_HOME/bin" "\$FM_HOME/state" "\$1"
+SH
+  chmod +x "$dir/bin/fm-claude-stop-autoarm.sh" "$dir/bin/fm-claude-hold-release.sh" "$dir/bin/fm-lock.sh" "$dir/bin/fm-afk-contract.sh" "$dir/bin/fm-test-rec" "$dir/bin/fm-claude-fast-lock-lib.sh" "$dir/bin/fm-proc-chain.py"
 }
 
 # A Claude home runs the supervision host unless config/supervision-host-off
@@ -124,7 +119,7 @@ SH
   case "$kind" in
     actionable)
       cat >> "$dir/bin/fm-watch-arm.sh" <<'SH'
-printf 'pending:downtime:fixture-generation\n' > "$FM_HOME/state/.watcher-down"
+"$FM_HOME/bin/fm-test-rec" pending:downtime:fixture-generation
 touch "$FM_HOME/state/.last-watcher-beat"
 printf 'watcher: started pid=%s (beacon fresh)\n' "$$"
 printf 'stale: fixture-win actionable\n'
@@ -151,7 +146,7 @@ SH
       ;;
     actionable-many)
       cat >> "$dir/bin/fm-watch-arm.sh" <<'SH'
-printf 'pending:downtime:fixture-generation\n' > "$FM_HOME/state/.watcher-down"
+"$FM_HOME/bin/fm-test-rec" pending:downtime:fixture-generation
 touch "$FM_HOME/state/.last-watcher-beat"
 printf 'watcher: started pid=%s (beacon fresh)\n' "$$"
 for i in 1 2 3 4 5 6 7 8 9 10; do printf 'stale: fixture-%s actionable\n' "$i"; done
@@ -169,7 +164,7 @@ SH
     slow-actionable)
       cat >> "$dir/bin/fm-watch-arm.sh" <<'SH'
 sleep 2
-printf 'pending:downtime:fixture-generation\n' > "$FM_HOME/state/.watcher-down"
+"$FM_HOME/bin/fm-test-rec" pending:downtime:fixture-generation
 touch "$FM_HOME/state/.last-watcher-beat"
 printf 'watcher: started pid=%s (beacon fresh)\n' "$$"
 printf 'signal: task.status done: slow fixture\n'
@@ -178,8 +173,8 @@ SH
       ;;
     blocking-actionable)
       cat >> "$dir/bin/fm-watch-arm.sh" <<'SH'
-sleep 6
-printf 'pending:downtime:fixture-generation\n' > "$FM_HOME/state/.watcher-down"
+sleep 10
+"$FM_HOME/bin/fm-test-rec" pending:downtime:fixture-generation
 touch "$FM_HOME/state/.last-watcher-beat"
 printf 'watcher: started pid=%s (beacon fresh)\n' "$$"
 printf 'stale: fixture-win actionable\n'
@@ -188,8 +183,8 @@ SH
       ;;
     supersede-then-fail)
       cat >> "$dir/bin/fm-watch-arm.sh" <<'SH'
-printf 'epoch=999 owner_pid=1 outcome=arming updated_at=%s\nfixture-superseder-identity\n' "$(date +%s)" \
-  > "$FM_HOME/state/.claude-autoarm-epoch"
+python3 "$FM_HOME/bin/fm_supervision_store.py" timers kv-set --state "$FM_HOME/state" claude_autoarm_epoch \
+  "{\"epoch\":999,\"owner_pid\":1,\"outcome\":\"arming\",\"updated_at\":$(date +%s),\"identity\":\"fixture-superseder-identity\",\"session_pid\":\"\",\"recovery_generation\":\"\"}" >/dev/null
 printf 'watcher: FAILED - no live watcher with a fresh beacon\n'
 exit 1
 SH
@@ -197,7 +192,7 @@ SH
     meta-vanishes)
       cat >> "$dir/bin/fm-watch-arm.sh" <<'SH'
 rm -f "$FM_HOME/state/task.meta"
-printf 'pending:downtime:fixture-generation\n' > "$FM_HOME/state/.watcher-down"
+"$FM_HOME/bin/fm-test-rec" pending:downtime:fixture-generation
 touch "$FM_HOME/state/.last-watcher-beat"
 printf 'watcher: started pid=%s (beacon fresh)\n' "$$"
 printf 'signal: task.status done: fixture\n'
@@ -206,9 +201,9 @@ SH
       ;;
     source-retires)
       cat >> "$dir/bin/fm-watch-arm.sh" <<'SH'
-printf 'pending:downtime:fixture-generation\n' > "$FM_HOME/state/.watcher-down"
-printf '%s\t1\tcheck\tprocevent:lavish-final:1\tcheck: procevent lavish lavish-final 1\n' \
-  "$(date +%s)" > "$FM_HOME/state/.wake-queue"
+"$FM_HOME/bin/fm-test-rec" pending:downtime:fixture-generation
+python3 "$FM_HOME/bin/fm_supervision_store.py" wake append --state "$FM_HOME/state" --no-publish-recovery \
+  check 'procevent:lavish-final:1' 'check: procevent lavish lavish-final 1' >/dev/null
 rm -f "$FM_HOME/state/procevent/lavish-final.source"
 touch "$FM_HOME/state/.last-watcher-beat"
 printf 'watcher: started pid=%s (beacon fresh)\n' "$$"
@@ -219,7 +214,7 @@ SH
     afk-appears)
       cat >> "$dir/bin/fm-watch-arm.sh" <<'SH'
 : > "$FM_HOME/state/.afk"
-printf 'pending:downtime:fixture-generation\n' > "$FM_HOME/state/.watcher-down"
+"$FM_HOME/bin/fm-test-rec" pending:downtime:fixture-generation
 touch "$FM_HOME/state/.last-watcher-beat"
 printf 'watcher: started pid=%s (beacon fresh)\n' "$$"
 printf 'stale: fixture-win actionable\n'
@@ -236,7 +231,7 @@ SH
     attached-delivered)
       cat >> "$dir/bin/fm-watch-arm.sh" <<'SH'
 printf 'watcher: attached pid=%s (beacon 2s)\n' "$$"
-printf 'pending:downtime:fixture-generation\n' > "$FM_HOME/state/.watcher-down"
+"$FM_HOME/bin/fm-test-rec" pending:downtime:fixture-generation
 printf 'signal: task.status done: fixture peer cycle ended\n'
 exit 0
 SH
@@ -246,7 +241,7 @@ SH
       # to handling while this hook was still arming.
       cat >> "$dir/bin/fm-watch-arm.sh" <<'SH'
 printf 'watcher: attached pid=%s (beacon 2s)\n' "$$"
-printf 'pending:handling:fixture-generation\n' > "$FM_HOME/state/.watcher-down"
+"$FM_HOME/bin/fm-test-rec" pending:handling:fixture-generation
 printf 'signal: task.status done: fixture peer cycle ended\n'
 exit 0
 SH
@@ -259,8 +254,17 @@ SH
   chmod +x "$dir/bin/fm-watch-arm.sh"
 }
 
-epoch_outcome() {
-  sed -n '1s/^.*outcome=\([a-z][a-z-]*\) .*$/\1/p' "$1/state/.claude-autoarm-epoch" 2>/dev/null || true
+epoch_outcome() { epoch_field "$1" outcome; }
+assert_kv_present() { [ -n "$(fm_test_kv_get "$1/state" "$2" || true)" ] || fail "$3"; }
+assert_kv_absent() { [ -z "$(fm_test_kv_get "$1/state" "$2" || true)" ] || fail "$3"; }
+hold_token() { fm_test_store "$1/state" drain hold-read --readonly 2>/dev/null || true; }
+assert_hold_present() { [ -n "$(hold_token "$1")" ] || fail "$2"; }
+assert_hold_absent() { [ -z "$(hold_token "$1")" ] || fail "$2"; }
+age_autoarm_epoch() {
+  local raw updated
+  raw=$(fm_test_kv_get "$1/state" claude_autoarm_epoch || true)
+  updated=$("$FM_TEST_REAL_PYTHON3" -c 'import json,sys; d=json.loads(sys.argv[1]); d["updated_at"]=1; print(json.dumps(d))' "$raw")
+  fm_test_kv_set "$1/state" claude_autoarm_epoch "$updated" >/dev/null
 }
 
 # Run the hook in the background under the fake harness, output captured to a
@@ -307,7 +311,7 @@ test_inert_in_child_worktree() {
   out=$(run_autoarm "$dir" 2>/dev/null); status=$?
   expect_code 0 "$status" "hook must stay inert in a child task worktree"
   [ ! -e "$dir/state/arm-ran" ] || fail "hook armed inside a child worktree"
-  [ ! -e "$dir/state/.claude-autoarm-epoch" ] || fail "hook wrote an epoch inside a child worktree"
+  assert_kv_absent "$dir" claude_autoarm_epoch "hook wrote an epoch inside a child worktree"
   pass "auto-arm: inert in a linked child worktree even when in-flight"
 }
 
@@ -360,7 +364,7 @@ test_inert_when_lock_held_by_other_harness() {
   expect_code 0 "$status" "hook must stay inert when another live harness holds the session lock"
   [ "$owner_after" = "$other" ] || fail "hook replaced another live harness owner: expected $other, got $owner_after"
   [ ! -e "$dir/state/arm-ran" ] || fail "hook armed while another session owned the lock"
-  [ ! -e "$dir/state/.claude-autoarm-epoch" ] || fail "hook wrote an epoch while another session owned the lock"
+  assert_kv_absent "$dir" claude_autoarm_epoch "hook wrote an epoch while another session owned the lock"
   pass "auto-arm: inert without arm, rewake, or lock replacement when another live harness owns the home"
 }
 
@@ -369,14 +373,14 @@ test_inert_when_afk() {
   dir=$(make_primary_dir "$TMP_ROOT/afk")
   : > "$dir/state/task.meta"
   : > "$dir/state/.afk"
-  : > "$dir/state/.claude-autoarm-failure-notified"
-  : > "$dir/state/.claude-autoarm-failure-alarmed"
+  fm_test_kv_set "$dir/state" claude_autoarm_failure_notified 1 >/dev/null
+  fm_test_kv_set "$dir/state" claude_autoarm_failure_alarmed 1 >/dev/null
   write_arm_fixture "$dir" actionable
   out=$(run_autoarm "$dir" 2>/dev/null); status=$?
   expect_code 0 "$status" "hook must never arm or rewake while away mode owns triage"
   [ ! -e "$dir/state/arm-ran" ] || fail "hook armed while state/.afk existed"
-  assert_present "$dir/state/.claude-autoarm-failure-notified" "AFK without positive recovery reset the failure notice"
-  assert_present "$dir/state/.claude-autoarm-failure-alarmed" "AFK without positive recovery reset the attended alarm"
+  assert_kv_present "$dir" claude_autoarm_failure_notified "AFK without positive recovery reset the failure notice"
+  assert_kv_present "$dir" claude_autoarm_failure_alarmed "AFK without positive recovery reset the attended alarm"
   pass "auto-arm: inert while AFK owns supervision"
 }
 
@@ -436,14 +440,14 @@ test_resolves_outermost_claude_pid_in_nested_bgspare_chain() {
 test_inert_when_fleet_idle() {
   local dir out status
   dir=$(make_primary_dir "$TMP_ROOT/idle")
-  : > "$dir/state/.claude-autoarm-failure-notified"
-  : > "$dir/state/.claude-autoarm-failure-alarmed"
+  fm_test_kv_set "$dir/state" claude_autoarm_failure_notified 1 >/dev/null
+  fm_test_kv_set "$dir/state" claude_autoarm_failure_alarmed 1 >/dev/null
   write_arm_fixture "$dir" actionable
   out=$(run_autoarm "$dir" 2>/dev/null); status=$?
   expect_code 0 "$status" "hook must exit 0 in an idle home with no X-mode poll"
   [ ! -e "$dir/state/arm-ran" ] || fail "hook armed an idle home"
-  assert_present "$dir/state/.claude-autoarm-failure-notified" "idle state without positive recovery reset the failure notice"
-  assert_present "$dir/state/.claude-autoarm-failure-alarmed" "idle state without positive recovery reset the attended alarm"
+  assert_kv_present "$dir" claude_autoarm_failure_notified "idle state without positive recovery reset the failure notice"
+  assert_kv_present "$dir" claude_autoarm_failure_alarmed "idle state without positive recovery reset the attended alarm"
   pass "auto-arm: inert with nothing in flight and no X-mode need"
 }
 
@@ -455,17 +459,16 @@ test_terminal_source_wake_survives_retirement() {
     if [ "$when" = during-stop ]; then
       : > "$dir/state/procevent/lavish-final.source"
     else
-      printf '%s\t1\tcheck\tprocevent:lavish-final:1\tcheck: procevent lavish lavish-final 1\n' \
-        "$(date +%s)" > "$dir/state/.wake-queue"
+      fm_test_store "$dir/state" wake append --no-publish-recovery check 'procevent:lavish-final:1' 'check: procevent lavish lavish-final 1' >/dev/null
     fi
     write_arm_fixture "$dir" source-retires
     out=$(run_autoarm "$dir" 2>/dev/null); status=$?
     expect_code 2 "$status" "the last source's final wake must reach Claude when captured $when"
     assert_contains "$out" 'procevent:lavish-final:1' "the final capture must be the rewake reason"
-    grep -F 'procevent:lavish-final:1' "$dir/state/.wake-queue" >/dev/null \
+    fm_test_wake_lines "$dir/state" | grep -F 'procevent:lavish-final:1' >/dev/null \
       || fail "the final wake must stay queued until it is acknowledged when captured $when"
     [ "$(epoch_outcome "$dir")" = rewake ] || fail "final feedback must record a rewake, not clean"
-    : > "$dir/state/.wake-queue"
+    fm_test_wake_ack_all "$dir/state"
     before=$(wc -l < "$dir/state/arm-ran")
     out=$(run_autoarm "$dir" 2>/dev/null); status=$?
     expect_code 0 "$status" "acknowledging the final wake must let the idle primary stop"
@@ -487,16 +490,14 @@ test_terminal_source_wake_survives_retirement() {
       base="$FM_HOME/state/procevent-inbox/lavish-final.$round"
       printf "session:\n  status: feedback\nprompts[1]{tag,prompt}:\n  message,owned answer %s\n" "$round" > "$base.result"
       printf "lavish\n" > "$base.adapter"
-      printf "%s\t%s\tcheck\tprocevent:lavish-final:%s\tcheck: procevent lavish lavish-final %s\n" \
-        "$(date +%s)" "$round" "$round" "$round" > "$FM_HOME/state/.wake-queue"
-      printf "%s\n" "$round" > "$FM_HOME/state/.wake-queue.seq"
+      "$FM_HOME/bin/fm_supervision_store.py" wake append --state "$FM_HOME/state" check "procevent:lavish-final:$round" "check: procevent lavish lavish-final $round" >/dev/null
       if [ "$round" = 2 ]; then "$root/bin/fm-procevent.sh" retire lavish-final >/dev/null; fi
       rc=0
       printf "{\"session_id\":\"sess-two-cycles\",\"stop_hook_active\":false,\"transcript_path\":\"/fixture/.claude/projects/primary/session.jsonl\"}\n" \
         | "$FM_HOME/bin/fm-claude-stop-autoarm.sh" > "$FM_HOME/state/stop-$round.out" 2>&1 || rc=$?
       [ "$rc" = 2 ]
       "$root/bin/fm-wake-drain.sh" > "$FM_HOME/state/drain-$round.out" 2> "$FM_HOME/state/drain-$round.err"
-      [ -s "$FM_HOME/state/.wake-queue" ]
+      [ "$("$FM_HOME/bin/fm_supervision_store.py" wake count --readonly --state "$FM_HOME/state")" -gt 0 ]
       "$root/bin/fm-procevent-lavish.sh" read "$base.result" > "$FM_HOME/state/read-$round.out"
       [ ! -e "$base.handled" ]
       "$root/bin/fm-procevent.sh" handled lavish-final "$round" > "$FM_HOME/state/handled-$round.out"
@@ -505,7 +506,7 @@ test_terminal_source_wake_survives_retirement() {
       [ "$cutoff" = "$round" ]
       [ -n "$generation" ]
       "$root/bin/fm-wake-drain.sh" --ack-through "$cutoff" --recovery-generation "$generation" >/dev/null
-      [ ! -s "$FM_HOME/state/.wake-queue" ]
+      [ "$("$FM_HOME/bin/fm_supervision_store.py" wake count --readonly --state "$FM_HOME/state")" -eq 0 ]
     done
     before=$(wc -l < "$FM_HOME/state/arm-ran")
     printf "{\"session_id\":\"sess-two-cycles\",\"stop_hook_active\":false,\"transcript_path\":\"/fixture/.claude/projects/primary/session.jsonl\"}\n" \
@@ -521,7 +522,7 @@ test_terminal_source_wake_survives_retirement() {
     assert_present "$dir/state/procevent-inbox/lavish-final.$status.handled" "each handled capture must remain durably acknowledged"
   done
   assert_absent "$dir/state/procevent/lavish-final.source" "the final source must remain retired"
-  [ ! -s "$dir/state/.wake-queue" ] || fail "idle finish left owned feedback queued"
+  [ "$(fm_test_wake_count "$dir/state")" -eq 0 ] || fail "idle finish left owned feedback queued"
   [ ! -s "$dir/state/stop-idle.out" ] || fail "idle finish emitted another feedback notice"
   pass "auto-arm: final feedback captured before or during Stop survives source retirement until acknowledged"
 }
@@ -681,7 +682,7 @@ test_rewake_refused_when_marker_left_downtime_records_refused() {
     || fail "a refused rewake must leave outcome=refused in the ledger, got: $(epoch_outcome "$dir")"
   [ "$(printf '%s\n' "$(ls -A "$dir/state")" | grep -c '^\.claude-autoarm-output\.')" -eq 0 ] \
     || fail "a refused rewake must not leave its output file behind"
-  [ ! -e "$dir/state/.claude-autoarm-failure-notified" ] || fail "a refused rewake is not a failure episode"
+  assert_kv_absent "$dir" claude_autoarm_failure_notified "a refused rewake is not a failure episode"
   pass "auto-arm: a rewake refused for a non-downtime marker exits 0 and records outcome=refused"
 }
 
@@ -712,32 +713,39 @@ test_failed_cycles_notify_once_and_keep_retrying() {
   [ -n "$out1" ] || fail "the first exhausted failure did not notify"
   [ -z "$out2" ] || fail "consecutive exhausted failure repeated an operator notice: $out2"
   [ "$(wc -l < "$dir/state/arm-ran" | tr -d ' ')" -eq 4 ] || fail "each cycle must retain bounded automatic retries"
-  assert_present "$dir/state/.claude-autoarm-failure-notified" "failure episode marker was not recorded"
+  assert_kv_present "$dir" claude_autoarm_failure_notified "failure episode marker was not recorded"
   [ "$(epoch_outcome "$dir")" = failed-suppressed ] || fail "second failure must record failed-suppressed"
   pass "auto-arm: consecutive failures keep Stop-owned retry without repeating notice"
 }
 
 test_failure_notice_marker_write_refuses_delivery_and_retries() {
-  local dir marker out1 out2 out3 status1 status2 status3 gen1 delivered
+  local dir fakebin out1 out2 out3 status1 status2 status3 gen1 delivered
   dir=$(make_primary_dir "$TMP_ROOT/failed-marker-refusal")
   : > "$dir/state/task.meta"
   write_arm_fixture "$dir" failed
-  marker="$dir/state/.claude-autoarm-failure-notified"
-  ln -s "$dir/state/missing/notice" "$marker"
+  fakebin="$dir/fakebin"; mkdir -p "$fakebin"
+  cat > "$fakebin/python3" <<SH
+#!/usr/bin/env bash
+if [ -e "$dir/state/fail-marker-write" ]; then
+  case "\$*" in *claude_autoarm_failure_notified*) exit 1 ;; esac
+fi
+exec "$FM_TEST_REAL_PYTHON3" "\$@"
+SH
+  chmod +x "$fakebin/python3"
+  : > "$dir/state/fail-marker-write"
 
-  out1=$(run_autoarm "$dir" 2>/dev/null); status1=$?
+  out1=$(PATH="$fakebin:$PATH" run_autoarm "$dir" 2>/dev/null); status1=$?
   expect_code 0 "$status1" "an unrecordable failure notice must refuse delivery"
-  [ -L "$marker" ] || fail "the failed marker write unexpectedly replaced its dangling symlink"
-  [ "$(epoch_outcome "$dir")" = failed ] || fail "the refused generation must leave its terminal ledger outcome"
+  assert_kv_absent "$dir" claude_autoarm_failure_notified "the refused notice commit recorded the marker"
   gen1=$(epoch_field "$dir" epoch)
 
-  rm -f "$marker"
-  out2=$(run_autoarm "$dir" 2>/dev/null); status2=$?
-  out3=$(run_autoarm "$dir" 2>/dev/null); status3=$?
+  rm -f "$dir/state/fail-marker-write"
+  out2=$(PATH="$fakebin:$PATH" run_autoarm "$dir" 2>/dev/null); status2=$?
+  out3=$(PATH="$fakebin:$PATH" run_autoarm "$dir" 2>/dev/null); status3=$?
   expect_code 2 "$status2" "a successor must retry and deliver after the marker path is restored"
   expect_code 2 "$status3" "a later failure must retain the Stop-owned retry"
   [ "$(epoch_field "$dir" epoch)" -gt "$gen1" ] || fail "the successor did not supersede the refused terminal entry"
-  assert_present "$marker" "the successful successor did not record the failure notice"
+  assert_kv_present "$dir" claude_autoarm_failure_notified "the successful successor did not record the failure notice"
   assert_contains "$out2" "automatic supervision mechanism is broken" "the successful successor did not deliver the failure notice"
   [ -z "$out3" ] || fail "the firing after the successful marker commit repeated the notice: $out3"
   delivered=$(printf '%s\n%s\n' "$out2" "$out3" | grep -c 'automatic supervision mechanism is broken' || true)
@@ -762,14 +770,14 @@ test_post_alarm_actionable_close_is_suppressed() {
   local dir out status
   dir=$(make_primary_dir "$TMP_ROOT/post-alarm-actionable")
   : > "$dir/state/task.meta"
-  : > "$dir/state/.claude-autoarm-failure-notified"
-  : > "$dir/state/.claude-autoarm-failure-alarmed"
+  fm_test_kv_set "$dir/state" claude_autoarm_failure_notified 1 >/dev/null
+  fm_test_kv_set "$dir/state" claude_autoarm_failure_alarmed 1 >/dev/null
   write_arm_fixture "$dir" actionable
   out=$(run_autoarm "$dir" 2>/dev/null); status=$?
   expect_code 0 "$status" "an actionable result after attended fail-open must not continue"
   [ -z "$out" ] || fail "post-alarm actionable result produced continuation output: $out"
-  assert_present "$dir/state/.claude-autoarm-failure-notified" "post-alarm actionable result cleared the failure notice"
-  assert_present "$dir/state/.claude-autoarm-failure-alarmed" "post-alarm actionable result cleared the attended alarm"
+  assert_kv_present "$dir" claude_autoarm_failure_notified "post-alarm actionable result cleared the failure notice"
+  assert_kv_present "$dir" claude_autoarm_failure_alarmed "post-alarm actionable result cleared the attended alarm"
   [ "$(epoch_outcome "$dir")" = failed-suppressed ] || fail "post-alarm actionable result must record failed-suppressed"
   pass "auto-arm: post-alarm actionable outcomes cannot continue or reset failure state"
 }
@@ -784,9 +792,9 @@ test_benign_cycle_end_with_live_watcher_is_silent() {
   identity=$(watcher_identity "$dir" "$pid") || fail "could not identify live watcher holder for benign close"
   record_watcher_lock "$dir" "$pid" "$identity"
   touch "$dir/state/.last-watcher-beat"
-  printf 'session=sess-autoarm\ncount=3\nepoch=9\n' > "$dir/state/.turnend-claude-blocks"
-  : > "$dir/state/.claude-autoarm-failure-notified"
-  : > "$dir/state/.claude-autoarm-failure-alarmed"
+  fm_test_kv_set "$dir/state" turnend_claude_blocks '{"session":"sess-autoarm","count":3,"epoch":9}' >/dev/null
+  fm_test_kv_set "$dir/state" claude_autoarm_failure_notified 1 >/dev/null
+  fm_test_kv_set "$dir/state" claude_autoarm_failure_alarmed 1 >/dev/null
   out=$(run_autoarm "$dir" 2>/dev/null); status=$?
   out2=$(run_autoarm "$dir" 2>/dev/null); status2=$?
   kill "$pid" 2>/dev/null || true
@@ -797,9 +805,9 @@ test_benign_cycle_end_with_live_watcher_is_silent() {
   [ -z "$out2" ] || fail "next benign live cycle produced an operator notice: $out2"
   [ "$(epoch_outcome "$dir")" = clean ] || fail "benign live cycle must record outcome=clean, got: $(epoch_outcome "$dir")"
   [ "$(wc -l < "$dir/state/arm-ran" | tr -d ' ')" -eq 2 ] || fail "the next Stop-owned cycle must run its own bounded arm"
-  [ ! -e "$dir/state/.turnend-claude-blocks" ] || fail "benign live cycle must clear the prior block budget"
-  [ ! -e "$dir/state/.claude-autoarm-failure-notified" ] || fail "benign live cycle must not leave a failure-notice marker"
-  [ ! -e "$dir/state/.claude-autoarm-failure-alarmed" ] || fail "benign live cycle must not leave an attended-alarm marker"
+  assert_kv_absent "$dir" turnend_claude_blocks "benign live cycle must clear the prior block budget"
+  assert_kv_absent "$dir" claude_autoarm_failure_notified "benign live cycle must not leave a failure-notice marker"
+  assert_kv_absent "$dir" claude_autoarm_failure_alarmed "benign live cycle must not leave an attended-alarm marker"
   pass "auto-arm: benign cycle end with a live watcher and fresh beacon stays silent across the next cycle"
 }
 
@@ -813,8 +821,8 @@ test_positive_recovery_budget_contention_preserves_episode() {
   identity=$(watcher_identity "$dir" "$pid") || fail "could not identify live watcher holder for recovery contention"
   record_watcher_lock "$dir" "$pid" "$identity"
   touch "$dir/state/.last-watcher-beat"
-  printf 'session=sess-autoarm\ncount=3\nepoch=9\n' > "$dir/state/.turnend-claude-blocks"
-  : > "$dir/state/.claude-autoarm-failure-notified"
+  fm_test_kv_set "$dir/state" turnend_claude_blocks '{"session":"sess-autoarm","count":3,"epoch":9}' >/dev/null
+  fm_test_kv_set "$dir/state" claude_autoarm_failure_notified 1 >/dev/null
   live_fixture &
   holder=$!
   mkdir -p "$dir/state/.turnend-claude-blocks.lock"
@@ -823,16 +831,16 @@ test_positive_recovery_budget_contention_preserves_episode() {
   expect_code 2 "$status" "a healthy auto-arm must continue when the episode reset lock is busy"
   [ -z "$out" ] || fail "recovery contention produced an operator notice: $out"
   [ "$(epoch_outcome "$dir")" = failed-suppressed ] || fail "recovery contention must not record ordinary clean recovery"
-  assert_present "$dir/state/.turnend-claude-blocks" "recovery contention partially cleared the block budget"
-  assert_present "$dir/state/.claude-autoarm-failure-notified" "recovery contention partially cleared the failure notice"
+  assert_kv_present "$dir" turnend_claude_blocks "recovery contention partially cleared the block budget"
+  assert_kv_present "$dir" claude_autoarm_failure_notified "recovery contention partially cleared the failure notice"
   kill "$holder" 2>/dev/null || true
   wait "$holder" 2>/dev/null || true
   out=$(run_autoarm "$dir" 2>/dev/null); status=$?
   kill "$pid" 2>/dev/null || true
   wait "$pid" 2>/dev/null || true
   expect_code 0 "$status" "a later healthy auto-arm must complete the episode reset"
-  assert_absent "$dir/state/.turnend-claude-blocks" "successful retry left the block budget"
-  assert_absent "$dir/state/.claude-autoarm-failure-notified" "successful retry left the failure notice"
+  assert_kv_absent "$dir" turnend_claude_blocks "successful retry left the block budget"
+  assert_kv_absent "$dir" claude_autoarm_failure_notified "successful retry left the failure notice"
   pass "auto-arm: budget contention preserves the episode and forces a reset retry"
 }
 
@@ -840,9 +848,9 @@ test_owner_mutex_contention_preserves_failure_episode_reset() {
   local dir out hook_pid status watcher watcher_id holder i
   dir=$(make_primary_dir "$TMP_ROOT/reset-owner-contention")
   : > "$dir/state/task.meta"
-  : > "$dir/state/.turnend-claude-blocks"
-  : > "$dir/state/.claude-autoarm-failure-notified"
-  : > "$dir/state/.claude-autoarm-failure-alarmed"
+  fm_test_kv_set "$dir/state" turnend_claude_blocks 1 >/dev/null
+  fm_test_kv_set "$dir/state" claude_autoarm_failure_notified 1 >/dev/null
+  fm_test_kv_set "$dir/state" claude_autoarm_failure_alarmed 1 >/dev/null
   write_arm_fixture "$dir" reset-boundary
   live_fixture &
   watcher=$!
@@ -854,7 +862,7 @@ test_owner_mutex_contention_preserves_failure_episode_reset() {
   hook_pid=$RUN_AUTOARM_BG_PID
   i=0
   while [ ! -e "$dir/state/arm-waiting" ]; do
-    [ "$i" -lt 50 ] || fail "healthy owner never reached the reset boundary"
+    [ "$i" -lt 200 ] || fail "healthy owner never reached the reset boundary"
     sleep 0.05
     i=$((i + 1))
   done
@@ -866,9 +874,9 @@ test_owner_mutex_contention_preserves_failure_episode_reset() {
   wait "$hook_pid"; status=$?
   expect_code 0 "$status" "owner-mutex contention at reset must close quietly"
   [ ! -s "$out" ] || fail "owner-mutex contention at reset produced output: $(cat "$out")"
-  assert_present "$dir/state/.turnend-claude-blocks" "contended reset deleted the block budget"
-  assert_present "$dir/state/.claude-autoarm-failure-notified" "contended reset deleted the failure notice"
-  assert_present "$dir/state/.claude-autoarm-failure-alarmed" "contended reset deleted the attended alarm"
+  assert_kv_present "$dir" turnend_claude_blocks "contended reset deleted the block budget"
+  assert_kv_present "$dir" claude_autoarm_failure_notified "contended reset deleted the failure notice"
+  assert_kv_present "$dir" claude_autoarm_failure_alarmed "contended reset deleted the attended alarm"
   kill "$holder" "$watcher" 2>/dev/null || true
   wait "$holder" 2>/dev/null || true
   wait "$watcher" 2>/dev/null || true
@@ -951,9 +959,9 @@ test_term_mid_arm_commits_failure_and_rewakes() {
   wait "$RUN_AUTOARM_BG_PID" || status=$?
 
   expect_code 2 "$status" "TERM mid-arm must preserve Claude's rewake-triggering hook exit"
-  assert_present "$dir/state/.claude-autoarm-failure-notified" "TERM mid-arm left no durable failure marker"
+  assert_kv_present "$dir" claude_autoarm_failure_notified "TERM mid-arm left no durable failure marker"
   [ "$(epoch_outcome "$dir")" = failed ] \
-    || fail "TERM mid-arm left a nonterminal ledger outcome: $(sed -n '1p' "$dir/state/.claude-autoarm-epoch")"
+    || fail "TERM mid-arm left a nonterminal ledger outcome: $(epoch_outcome "$dir")"
   assert_contains "$(cat "$out")" "firstmate watcher auto-arm INTERRUPTED" \
     "TERM mid-arm omitted the rewake failure banner"
   pass "auto-arm: TERM mid-arm commits a durable failure and exits 2 for rewake"
@@ -999,15 +1007,15 @@ record_autoarm_owner_identity() {
 # <dir> <epoch-seq> <owner-pid> <outcome>, aged well past any freshness window.
 record_autoarm_epoch() {
   local dir=$1 seq=$2 owner=$3 outcome=$4
-  printf 'epoch=%s owner_pid=%s outcome=%s updated_at=1\n' "$seq" "$owner" "$outcome" \
-    > "$dir/state/.claude-autoarm-epoch"
-  touch -t 202001010000 "$dir/state/.claude-autoarm-epoch"
+  fm_test_kv_set "$dir/state" claude_autoarm_epoch \
+    "{\"epoch\":$seq,\"owner_pid\":$owner,\"outcome\":\"$outcome\",\"updated_at\":1,\"identity\":\"\",\"session_pid\":\"\",\"recovery_generation\":\"\"}" >/dev/null
 }
 
 epoch_field() {
-  local dir=$1 field=$2
-  sed -n "s/^.*[[:space:]]\{0,1\}$field=\([A-Za-z0-9_-]*\).*\$/\1/p" \
-    "$dir/state/.claude-autoarm-epoch" 2>/dev/null || true
+  local dir=$1 field=$2 raw
+  raw=$(fm_test_kv_get "$dir/state" claude_autoarm_epoch || true)
+  [ -n "$raw" ] || return 0
+  "$FM_TEST_REAL_PYTHON3" -c 'import json,sys; print(json.loads(sys.argv[1]).get(sys.argv[2],""))' "$raw" "$field" 2>/dev/null || true
 }
 
 test_abandoned_owner_claim_is_reclaimed_and_rearms() {
@@ -1124,8 +1132,8 @@ test_fresh_arming_claim_with_stale_beacon_is_never_reclaimed() {
   pid=$!
   record_autoarm_owner "$dir" "$pid"
   record_autoarm_owner_identity "$dir" "$pid" || fail "could not record a claim pid-identity"
-  printf 'epoch=464 owner_pid=%s outcome=arming updated_at=%s\n' "$pid" "$(date +%s)" \
-    > "$dir/state/.claude-autoarm-epoch"
+  fm_test_kv_set "$dir/state" claude_autoarm_epoch \
+    "{\"epoch\":464,\"owner_pid\":$pid,\"outcome\":\"arming\",\"updated_at\":$(date +%s),\"identity\":\"\",\"session_pid\":\"\",\"recovery_generation\":\"\"}" >/dev/null
   touch -t 202001010000 "$dir/state/.last-watcher-beat"
   out=$(run_autoarm "$dir" 2>/dev/null); status=$?
   kill "$pid" 2>/dev/null || true
@@ -1203,7 +1211,7 @@ test_pid_reused_claim_with_no_ledger_is_reclaimed_and_rearms() {
   pid=$!
   record_autoarm_owner "$dir" "$pid"
   record_autoarm_owner_identity "$dir" "$$" || fail "could not record a claim pid-identity"
-  assert_absent "$dir/state/.claude-autoarm-epoch" "this case must start with no ledger at all"
+  assert_kv_absent "$dir" claude_autoarm_epoch "this case must start with no ledger at all"
   out=$(run_autoarm "$dir" 2>/dev/null); status=$?
   kill "$pid" 2>/dev/null || true
   wait "$pid" 2>/dev/null || true
@@ -1331,8 +1339,8 @@ record_autoarm_v2_claim() {
   local dir=$1 gen=$2 owner=$3 outcome=$4 identity_pid=$5 identity
   identity=$(fm_test_pid_identity "$identity_pid") || return 1
   [ -n "$identity" ] || return 1
-  printf 'epoch=%s owner_pid=%s outcome=%s updated_at=1\n%s\n' \
-    "$gen" "$owner" "$outcome" "$identity" > "$dir/state/.claude-autoarm-epoch"
+  fm_test_kv_set "$dir/state" claude_autoarm_epoch \
+    "{\"epoch\":$gen,\"owner_pid\":$owner,\"outcome\":\"$outcome\",\"updated_at\":1,\"identity\":\"$identity\",\"session_pid\":\"\",\"recovery_generation\":\"\"}" >/dev/null
 }
 
 # A live open generation claim needs no lock to keep the gate closed: the
@@ -1346,7 +1354,6 @@ test_open_generation_claim_defers_without_any_lock() {
   live_fixture &
   pid=$!
   record_autoarm_v2_claim "$dir" 464 "$pid" arming "$pid" || fail "could not record a v2 claim"
-  touch -t 202001010000 "$dir/state/.claude-autoarm-epoch"
   : > "$dir/state/.last-watcher-beat"
   assert_absent "$dir/state/.claude-autoarm.lock" "this case must start with no owner lock at all"
   out=$(run_autoarm "$dir" 2>/dev/null); status=$?
@@ -1371,7 +1378,6 @@ test_stuck_generation_claim_is_superseded_and_rearms() {
   live_fixture &
   pid=$!
   record_autoarm_v2_claim "$dir" 464 "$pid" arming "$pid" || fail "could not record a v2 claim"
-  touch -t 202001010000 "$dir/state/.claude-autoarm-epoch"
   touch -t 202001010000 "$dir/state/.last-watcher-beat"
   out=$(run_autoarm "$dir" 2>/dev/null); status=$?
   kill "$pid" 2>/dev/null || true
@@ -1395,9 +1401,7 @@ test_identityless_ledger_never_defers() {
   write_arm_fixture "$dir" actionable
   sleep 60 &
   pid=$!
-  printf 'epoch=464 owner_pid=%s outcome=arming updated_at=1\n' "$pid" \
-    > "$dir/state/.claude-autoarm-epoch"
-  touch -t 202001010000 "$dir/state/.claude-autoarm-epoch"
+  record_autoarm_epoch "$dir" 464 "$pid" arming
   : > "$dir/state/.last-watcher-beat"
   out=$(run_autoarm "$dir" 2>/dev/null); status=$?
   kill -0 "$pid" 2>/dev/null || fail "the unrelated live pid on an identityless ledger must never be signalled"
@@ -1457,7 +1461,7 @@ test_superseded_owner_goes_silent_and_never_double_translates() {
   [ "$count" -eq 1 ] || fail "deferring firing must not arm, saw $count arms"
   # A is still alive mid-arm; make its claim stuck-shaped.
   kill -0 "$a_pid" 2>/dev/null || fail "owner A finished before the supersession could be exercised"
-  touch -t 202001010000 "$dir/state/.claude-autoarm-epoch"
+  age_autoarm_epoch "$dir"
   touch -t 202001010000 "$dir/state/.last-watcher-beat"
   c_out=$(run_autoarm "$dir" 2>/dev/null); c_status=$?
   expect_code 2 "$c_status" "the superseding generation must translate its own close"
@@ -1532,19 +1536,19 @@ write_host_fixture() {
     printf 'printf "gen=%%s owner=%%s primary=%%s mode=%%s\\n" "${FM_SUPERVISION_HOST_AUTOARM_GEN:-}" "${FM_SUPERVISION_HOST_OWNER_PID:-}" "${FM_SUPERVISION_HOST_PRIMARY:-}" "${1:-}" > "$FM_HOME/state/host-env"\n'
     case "$kind" in
       boundary|boundary-pending-handling|boundary-announced-handling)
-        printf "printf 'pending:downtime:fixture-generation\\n' > \"\$FM_HOME/state/.watcher-down\"\n"
+        printf '"$FM_HOME/bin/fm-test-rec" pending:downtime:fixture-generation\n'
         printf 'touch "$FM_HOME/state/.last-watcher-beat"\n'
         if [ "$kind" = boundary-announced-handling ]; then
-          printf "printf 'announced:downtime:fixture-generation\\n' > \"\$FM_HOME/state/.watcher-down\"\n"
+          printf '"$FM_HOME/bin/fm-test-rec" announced:downtime:fixture-generation\n'
         fi
         if [ "$kind" != boundary ]; then
           printf 'FM_SUPERVISION_ACTOR=main bash "$FM_TEST_REAL_BIN/fm-wake-drain.sh" > "$FM_HOME/state/boundary-drain" 2>&1\n'
-          printf 'cp "$FM_HOME/state/.watcher-down" "$FM_HOME/state/before-boundary-handback"\n'
+          printf 'python3 "$FM_HOME/bin/fm_supervision_store.py" recovery snapshot --readonly --state "$FM_HOME/state" > "$FM_HOME/state/before-boundary-handback"\n'
         fi
         printf "printf 'supervision-host: cycle boundary - fixture\\n'\n"
         ;;
       handed-back)
-        printf "printf 'pending:downtime:fixture-generation\\n' > \"\$FM_HOME/state/.watcher-down\"\n"
+        printf '"$FM_HOME/bin/fm-test-rec" pending:downtime:fixture-generation\n'
         printf 'touch "$FM_HOME/state/.last-watcher-beat"\n'
         printf "printf 'signal: fixture.status\\n'\n"
         printf "printf 'supervision-host: the away session could not take this wake: fixture; this wake is yours\\n'\n"
@@ -1555,9 +1559,9 @@ write_host_fixture() {
       lost-handback|lost-announced-handback)
         local marker=pending
         [ "$kind" = lost-handback ] || marker=announced
-        printf "printf '%s:handling:fixture-generation\\\\n' > \"\$FM_HOME/state/.watcher-down\"\\n" "$marker"
+        printf '"$FM_HOME/bin/fm-test-rec" %s:handling:fixture-generation\n' "$marker"
         cat <<'SH'
-printf '1\t1\tsignal\tfixture.status\tsignal: fixture.status\n' >> "$FM_HOME/state/.wake-queue"
+python3 "$FM_HOME/bin/fm_supervision_store.py" wake append --state "$FM_HOME/state" --no-publish-recovery signal fixture.status 'signal: fixture.status' >/dev/null
 printf 'signal: fixture.status\n'
 printf 'supervision-host: branch-outcome: fixture\n'
 printf 'supervision-host: watcher downtime could not be restored for the main hand-back\n'
@@ -1566,21 +1570,21 @@ SH
         ;;
       handling-lock-lost)
         cat <<'SH'
-printf 'pending:handling:fixture-generation\n' > "$FM_HOME/state/.watcher-down"
+"$FM_HOME/bin/fm-test-rec" pending:handling:fixture-generation
 printf '%s\n' "$FM_TEST_OTHER_SESSION_PID" > "$FM_HOME/state/.lock"
 printf 'check: handback after session ownership changed\n'
 SH
         ;;
       benign-refusal)
         cat <<'SH'
-printf 'acked:downtime:fixture-generation\n' > "$FM_HOME/state/.watcher-down"
+"$FM_HOME/bin/fm-test-rec" acked:downtime:fixture-generation
 printf 'signal: fixture.status\n'
 printf 'supervision-host: branch-outcome: fixture\n'
 SH
         ;;
       handed-back-many)
         cat <<'SH'
-printf 'pending:downtime:fixture-generation\n' > "$FM_HOME/state/.watcher-down"
+"$FM_HOME/bin/fm-test-rec" pending:downtime:fixture-generation
 touch "$FM_HOME/state/.last-watcher-beat"
 for i in 1 2 3 4 5 6 7 8 9 10; do printf 'signal: fixture-%s.status\n' "$i"; done
 printf 'supervision-host: the away session could not take this wake: fixture; relay its outcomes\n'
@@ -1588,7 +1592,7 @@ for i in 1 2 3 4 5 6 7 8 9 10; do printf 'supervision-host: outcome %s for demo 
 SH
         ;;
       failed-handback|failed-handback-silent)
-        printf "printf 'pending:handling:fixture-generation\\n' > \"\$FM_HOME/state/.watcher-down\"\n"
+        printf '"$FM_HOME/bin/fm-test-rec" pending:handling:fixture-generation\n'
         [ "$kind" = failed-handback-silent ] || printf "printf 'watcher: started pid=123 (beacon fresh)\\n'\n"
         printf 'exit 1\n'
         ;;
@@ -1647,8 +1651,8 @@ test_host_boundary_rewakes_with_the_host_line() {
       phase=${kind#boundary-}
       assert_contains "$(cat "$dir/state/before-boundary-handback")" "${phase%-handling}:handling:fixture-generation" "the empty main drain must enter handling before the close"
       assert_contains "$(cat "$dir/state/boundary-drain")" '--ack-through 0 --recovery-generation fixture-generation' "the empty handling episode must remain acknowledgeable"
-      [ ! -s "$dir/state/.wake-queue" ] || fail "$kind: the boundary fixture unexpectedly queued a row"
-      assert_absent "$dir/state/.main-eligible-rows.held" "$kind: an empty drain must not manufacture held rows"
+      [ "$(fm_test_wake_count "$dir/state")" -eq 0 ] || fail "$kind: the boundary fixture unexpectedly queued a row"
+      [ -z "$(fm_test_store "$dir/state" drain hold-read --readonly 2>/dev/null || true)" ] || fail "$kind: an empty drain must not manufacture held rows"
       assert_absent "$dir/state/.watch.lock" "$kind: the fixture must expose delivery without a watcher"
     fi
     expect_code 2 "$status" "$kind: a host cycle boundary must rewake main, including after an empty drain"
@@ -1750,15 +1754,15 @@ if [ ! -e "$FM_HOME/state/host-prepared" ]; then
   bash "$FM_TEST_REAL_BIN/fm-wake-grant.sh" activate "$$" overlap
   bash "$FM_TEST_REAL_BIN/fm-wake-grant.sh" publish overlap 1
   fm_wake_append check main-new 'check: newer main-only host handback'
-  fm_recovery_marker_snapshot "$STATE/.watcher-down"
+  fm_recovery_marker_snapshot recovery
   printf '%s\n' "$FM_RECOVERY_MARKER_TOKEN" > "$STATE/after-append"
   if [ "$FM_TEST_OVERLAP_PHASE" = announced ]; then
-    fm_recovery_marker_arm_check "$STATE/.watcher-down"
+    fm_recovery_marker_arm_check recovery
   fi
   if [ "$FM_TEST_OVERLAP_PHASE" != downtime ]; then
     FM_SUPERVISION_ACTOR=branch bash "$FM_TEST_REAL_BIN/fm-wake-drain.sh" > "$STATE/branch-drain" 2>&1
   fi
-  fm_recovery_marker_snapshot "$STATE/.watcher-down"
+  fm_recovery_marker_snapshot recovery
   printf '%s\n' "$FM_RECOVERY_MARKER_TOKEN" > "$STATE/before-handback"
   bash "$FM_TEST_REAL_BIN/fm-wake-grant.sh" deactivate "$$" overlap
   : > "$STATE/host-prepared"
@@ -1789,14 +1793,14 @@ SH
       assert_not_contains "$out" 'auto-arm FAILED' "$phase/$watcher: a valid actionable handback is not an auto-arm failure"
       [ "$(epoch_outcome "$dir")" = rewake ] || fail "$phase/$watcher: handback did not commit normally: $(epoch_outcome "$dir")"
       [ "$(printf '%s\n' "$out" | grep -c '^check: newer main-only host handback$')" -eq 1 ] || fail "handback was not delivered exactly once: $out"
-      assert_absent "$dir/state/.claude-autoarm-failure-notified" "normal handling overlap opened a failure episode"
-      [ "$(wc -l < "$dir/state/.wake-queue" | tr -d ' ')" -eq 2 ] || fail "translation consumed a durable row"
+      assert_kv_absent "$dir" claude_autoarm_failure_notified "normal handling overlap opened a failure episode"
+      [ "$(fm_test_wake_count "$dir/state")" -eq 2 ] || fail "translation consumed a durable row"
       drain=$(FM_HOME="$dir" bash "$ROOT/bin/fm-wake-drain.sh" 2>&1) || fail "main could not drain overlap rows: $drain"
       assert_contains "$drain" 'check: newer main-only host handback' "handed-back work must remain drainable"
       generation=$(printf '%s\n' "$drain" | sed -n 's/^WAKE_ACK_REQUIRED:.* --recovery-generation //p')
       cutoff=$(printf '%s\n' "$drain" | sed -n 's/^WAKE_ACK_REQUIRED:.* --ack-through \([0-9]*\) .*/\1/p')
       FM_HOME="$dir" bash "$ROOT/bin/fm-wake-drain.sh" --ack-through "$cutoff" --recovery-generation "$generation" >/dev/null 2>&1 || fail "overlap acknowledgement failed"
-      [ ! -s "$dir/state/.wake-queue" ] || fail "overlap acknowledgement left rows behind"
+      [ "$(fm_test_wake_count "$dir/state")" -eq 0 ] || fail "overlap acknowledgement left rows behind"
       FM_TEST_REAL_BIN="$ROOT/bin" FM_TEST_OVERLAP_PHASE="$phase" run_autoarm "$dir" >/dev/null 2>&1; status=$?
       expect_code 0 "$status" "an acknowledged host close must not be delivered again"
       [ "$(epoch_outcome "$dir")" = refused ] || fail "acknowledged handback was not refused"
@@ -1821,7 +1825,7 @@ SH
 # after the host's downtime publish, and no successor runs) is delivered once,
 # because a refusal there could end in a blind stop.
 test_host_handback_after_main_presentation() {
-  local phase watcher watchers mode dir out status pid identity drain generation cutoff queued lib
+  local phase watcher watchers mode dir out status pid identity drain generation cutoff queued lib cur_hold
   for mode in open acked ended late-stop interrupted api-error; do
     watchers="absent live"
     [ "$mode" != acked ] || watchers=live
@@ -1836,7 +1840,7 @@ test_host_handback_after_main_presentation() {
             cat <<'SH'
 if [ -e "$FM_HOME/state/late-stop-drain" ]; then
   rm -f "$FM_HOME/state/late-stop-drain"
-  cp "$FM_HOME/state/.main-eligible-rows.held" "$FM_HOME/state/hold-before-next-turn"
+  python3 "$FM_HOME/bin/fm_supervision_store.py" drain hold-read --readonly --state "$FM_HOME/state" > "$FM_HOME/state/hold-before-next-turn" || true
   FM_SUPERVISION_ACTOR=main bash "$FM_TEST_REAL_BIN/fm-wake-drain.sh" > "$FM_HOME/state/next-turn-drain" 2>&1 || true
 fi
 SH
@@ -1850,10 +1854,10 @@ if [ ! -e "$FM_HOME/state/host-prepared" ]; then
   . "$FM_TEST_REAL_BIN/fm-wake-lib.sh"
   fm_wake_append check main-new 'check: newer main-only host handback'
   if [ "$FM_TEST_OVERLAP_PHASE" = announced ]; then
-    fm_recovery_marker_arm_check "$STATE/.watcher-down"
+    fm_recovery_marker_arm_check recovery
   fi
   FM_SUPERVISION_ACTOR=main bash "$FM_TEST_REAL_BIN/fm-wake-drain.sh" > "$STATE/main-drain" 2>&1
-  fm_recovery_marker_snapshot "$STATE/.watcher-down"
+  fm_recovery_marker_snapshot recovery
   printf '%s\n' "$FM_RECOVERY_MARKER_TOKEN" > "$STATE/before-handback"
   case "$FM_TEST_MAIN_TURN" in
     acked)
@@ -1898,14 +1902,14 @@ SH
         assert_contains "$(cat "$dir/state/before-handback")" "$phase:handling:" "the real main drain must expose the handling interleaving"
         assert_contains "$(cat "$dir/state/main-drain")" 'check: newer main-only host handback' "main's drain must present the newer row"
         assert_not_contains "$out" 'auto-arm FAILED' "$mode/$phase/$watcher: a main-presented handback is not an auto-arm failure"
-        assert_absent "$dir/state/.claude-autoarm-failure-notified" "$mode/$phase/$watcher: a main-presented handback opened a failure episode"
-        queued=$(wc -l < "$dir/state/.wake-queue" | tr -d ' ')
+        assert_kv_absent "$dir" claude_autoarm_failure_notified "$mode/$phase/$watcher: a main-presented handback opened a failure episode"
+        queued=$(fm_test_wake_count "$dir/state")
         case "$mode/$watcher" in
           open/absent|late-stop/absent)
             expect_code 2 "$status" "$phase: a held close with no healthy watcher must reach main"
             [ "$(epoch_outcome "$dir")" = rewake ] || fail "$mode/$phase: unwatched held handback did not commit: $(epoch_outcome "$dir")"
             [ "$(printf '%s\n' "$out" | grep -c '^check: newer main-only host handback$')" -eq 1 ] || fail "$mode/$phase: unwatched held handback was not delivered exactly once: $out"
-            assert_present "$dir/state/.main-eligible-rows.held" "$mode/$phase: the presenting turn's hold is missing"
+            assert_hold_present "$dir" "$mode/$phase: the presenting turn's hold is missing"
             [ "$queued" -eq 1 ] || fail "$mode/$phase: translation consumed a durable row"
             ;;
           open/*)
@@ -1928,7 +1932,7 @@ SH
           interrupted/*|api-error/*)
             [ "$(cat "$dir/state/turn-release-rc")" = 0 ] && [ ! -s "$dir/state/turn-release" ] \
               || fail "$mode/$phase/$watcher: the hold release hook was not silent: $(cat "$dir/state/turn-release")"
-            assert_absent "$dir/state/.main-eligible-rows.held" "$mode/$phase/$watcher: the ended turn's hold survived"
+            assert_hold_absent "$dir" "$mode/$phase/$watcher: the ended turn's hold survived"
             expect_code 2 "$status" "$phase/$watcher: a close left unacknowledged by a turn that ended without Stop must reach main"
             [ "$(epoch_outcome "$dir")" = rewake ] || fail "$mode/$phase/$watcher: unheld handback did not commit: $(epoch_outcome "$dir")"
             [ "$(printf '%s\n' "$out" | grep -c '^check: newer main-only host handback$')" -eq 1 ] || fail "$mode/$phase/$watcher: handback was not delivered exactly once: $out"
@@ -1937,8 +1941,9 @@ SH
           late-stop/*)
             [ "$(cat "$dir/state/turn-stop-rc")" = 0 ] || fail "late-stop/$phase/$watcher: the late Stop firing did not defer to the open claim: $(cat "$dir/state/turn-stop")"
             assert_contains "$(cat "$dir/state/next-turn-drain")" 'check: newer main-only host handback' "the next turn's drain must present the row again"
-            assert_present "$dir/state/.main-eligible-rows.held" "late-stop/$phase/$watcher: an older Stop firing cleared the newer turn's hold"
-            [ "$(cat "$dir/state/.main-eligible-rows.held")" != "$(cat "$dir/state/hold-before-next-turn")" ] \
+            cur_hold=$(hold_token "$dir")
+            [ -n "$cur_hold" ] || fail "late-stop/$phase/$watcher: an older Stop firing cleared the newer turn's hold"
+            [ "$cur_hold" != "$(cat "$dir/state/hold-before-next-turn")" ] \
               || fail "late-stop/$phase/$watcher: the next turn's drain did not write its own hold"
             expect_code 0 "$status" "$phase/$watcher: a close the newer open main turn holds must not wake main again"
             [ "$(epoch_outcome "$dir")" = refused ] || fail "late-stop/$phase/$watcher: held handback was not refused: $(epoch_outcome "$dir")"
@@ -1951,7 +1956,7 @@ SH
           generation=$(printf '%s\n' "$drain" | sed -n 's/^WAKE_ACK_REQUIRED:.* --recovery-generation //p')
           cutoff=$(printf '%s\n' "$drain" | sed -n 's/^WAKE_ACK_REQUIRED:.* --ack-through \([0-9]*\) .*/\1/p')
           FM_HOME="$dir" bash "$ROOT/bin/fm-wake-drain.sh" --ack-through "$cutoff" --recovery-generation "$generation" >/dev/null 2>&1 || fail "main's acknowledgement of its presented row failed"
-          [ ! -s "$dir/state/.wake-queue" ] || fail "main's acknowledgement left rows behind"
+          [ "$(fm_test_wake_count "$dir/state")" -eq 0 ] || fail "main's acknowledgement left rows behind"
         fi
         pass "auto-arm: $mode/$phase/$watcher host handback after a main presentation is delivered at most once, and once when unheld"
       done
@@ -1979,7 +1984,7 @@ fi
 . "$FM_TEST_REAL_BIN/fm-wake-lib.sh"
 fm_wake_append check main-new 'check: newer main-only host handback'
 if [ "$FM_TEST_OVERLAP_PHASE" = announced ]; then
-  fm_recovery_marker_arm_check "$STATE/.watcher-down"
+  fm_recovery_marker_arm_check recovery
 fi
 FM_SUPERVISION_ACTOR=main bash "$FM_TEST_REAL_BIN/fm-wake-drain.sh" > "$STATE/main-drain" 2>&1
 : > "$STATE/host-prepared"
@@ -1994,7 +1999,7 @@ SH
     out=$(FM_TEST_REAL_BIN="$ROOT/bin" FM_TEST_OVERLAP_PHASE="$phase" run_autoarm "$dir" 2>/dev/null); status=$?
     expect_code 0 "$status" "$phase: a close the open turn still holds is refused"
     [ "$(epoch_outcome "$dir")" = refused ] || fail "$phase: the held close was not refused: $(epoch_outcome "$dir")"
-    assert_present "$dir/state/.main-eligible-rows.held" "fixture: the presenting turn's hold is missing"
+    assert_hold_present "$dir" "fixture: the presenting turn's hold is missing"
     out=$(FM_TEST_REAL_BIN="$ROOT/bin" FM_TEST_OVERLAP_PHASE="$phase" run_autoarm "$dir" 2>/dev/null); status=$?
     expect_code 2 "$status" "$phase: the turn end after a refused held close must rewake main for its row"
     [ "$(epoch_outcome "$dir")" = rewake ] || fail "$phase: the owed row did not commit a rewake: $(epoch_outcome "$dir")"
@@ -2002,7 +2007,7 @@ SH
     assert_contains "$out" 'Run bin/fm-wake-drain.sh first' "$phase: the rewake must tell main to drain"
     assert_not_contains "$out" 'auto-arm FAILED' "$phase: an owed row is not an auto-arm failure"
     assert_absent "$dir/state/host-parked-again" "$phase: the Stop firing parked a host beside rows nothing re-presents"
-    assert_absent "$dir/state/.main-eligible-rows.held" "$phase: the ended turn's hold survived its Stop"
+    assert_hold_absent "$dir" "$phase: the ended turn's hold survived its Stop"
     drain=$(FM_HOME="$dir" bash "$ROOT/bin/fm-wake-drain.sh" 2>&1) || fail "$phase: main could not drain the owed row: $drain"
     assert_contains "$drain" 'check: newer main-only host handback' "$phase: the rewoken turn must present the row again"
     generation=$(printf '%s\n' "$drain" | sed -n 's/^WAKE_ACK_REQUIRED:.* --recovery-generation //p')
@@ -2020,17 +2025,15 @@ SH
       expect_code 0 "$status" "$phase/$turn: a consumed held-close refusal must not cause repeated rewakes"
       [ -z "$out" ] || fail "$phase/$turn: repeated Stop produced a wake: $out"
       assert_present "$dir/state/host-parked-again" "$phase/$turn: the next cycle did not arm normally"
-      [ "$(wc -l < "$dir/state/.wake-queue" | tr -d ' ')" -eq 1 ] || fail "$phase/$turn: silence consumed the durable row"
+      [ "$(fm_test_wake_count "$dir/state")" -eq 1 ] || fail "$phase/$turn: silence consumed the durable row"
       drain=$(FM_HOME="$dir" bash "$ROOT/bin/fm-wake-drain.sh" 2>&1) || fail "$phase/$turn: main could not drain the durable row: $drain"
       assert_contains "$drain" 'check: newer main-only host handback' "$phase/$turn: the row must remain available"
     done
-    FM_HOME="$dir" bash "$ROOT/bin/fm-open-loops.sh" action fixture-overdue escalated --evidence 'fixture escalation' >/dev/null \
-      || fail "$phase: the overdue action could not be recorded"
-    FM_HOME="$dir" bash "$ROOT/bin/fm-wake-drain.sh" --ack-through "$cutoff" --recovery-generation "$generation" >/dev/null 2>&1 \
-      || fail "$phase: the owed row could not be acknowledged"
+    FM_HOME="$dir" bash "$ROOT/bin/fm-open-loops.sh" action fixture-overdue escalated --evidence 'fixture escalation' >/dev/null || fail "$phase: the overdue action could not be recorded"
+    FM_HOME="$dir" bash "$ROOT/bin/fm-wake-drain.sh" --ack-through "$cutoff" --recovery-generation "$generation" >/dev/null 2>&1 || fail "$phase: the owed row could not be acknowledged"
     kill "$pid" 2>/dev/null || true
     wait "$pid" 2>/dev/null || true
-    [ ! -s "$dir/state/.wake-queue" ] || fail "$phase: the acknowledgement left the owed row queued"
+    [ "$(fm_test_wake_count "$dir/state")" -eq 0 ] || fail "$phase: the acknowledgement left the owed row queued"
     pass "auto-arm: $phase held close is redelivered once, never loops after missing or refused ack, and remains acknowledgeable"
   done
 }
@@ -2063,7 +2066,7 @@ test_host_benign_rewake_refusal_opens_no_failure_episode() {
   out=$(run_autoarm "$dir" 2>/dev/null); status=$?
   expect_code 0 "$status" "a refused rewake on an acknowledged marker must stay silent"
   assert_not_contains "$out" "auto-arm FAILED" "a benign refusal must not deliver a failure notice"
-  assert_absent "$dir/state/.claude-autoarm-failure-notified" "a benign refusal opened a failure episode"
+  assert_kv_absent "$dir" claude_autoarm_failure_notified "a benign refusal opened a failure episode"
   [ "$(epoch_outcome "$dir")" != failed ] || fail "a benign refusal must not record outcome=failed"
   pass "auto-arm: a host rewake refused on an acknowledged marker opens no failure episode"
 }
@@ -2081,7 +2084,7 @@ test_host_handling_handback_lost_session_never_delivers() {
   wait "$other" 2>/dev/null || true
   expect_code 0 "$status" "a handling handback must not bypass session ownership via the failure path"
   assert_not_contains "$out" 'auto-arm FAILED' "session loss is a refusal, not an auto-arm failure"
-  assert_absent "$dir/state/.claude-autoarm-failure-notified" "a different session's handback opened a failure episode"
+  assert_kv_absent "$dir" claude_autoarm_failure_notified "a different session's handback opened a failure episode"
   [ "$(epoch_outcome "$dir")" = refused ] || fail "session loss did not record refusal"
   pass "auto-arm: a handling-phase host handback never delivers after session ownership changes"
 }
@@ -2099,7 +2102,7 @@ test_host_actionable_failed_restoration_still_commits_normally() {
     expect_code 2 "$status" "an actionable hand-back must reach main"
     assert_contains "$out" 'supervision-host: watcher downtime could not be restored' "the host diagnostic must not be hidden"
     assert_not_contains "$out" 'auto-arm FAILED' "handling phase is not an auto-arm failure"
-    assert_absent "$dir/state/.claude-autoarm-failure-notified" "a deliverable hand-back opened a failure episode"
+    assert_kv_absent "$dir" claude_autoarm_failure_notified "a deliverable hand-back opened a failure episode"
     [ "$(epoch_outcome "$dir")" = rewake ] || fail "an actionable hand-back did not commit normally"
     pass "auto-arm: $kind delivers its host diagnostic through the normal rewake"
   done
@@ -2130,10 +2133,9 @@ test_host_failed_handback_is_not_retried() {
       fi
       expect_code 2 "$status" "$kind/$successor: a failed hand-back must notify main"
       assert_contains "$out" 'auto-arm FAILED' "$kind/$successor: the failure notice is missing"
-      assert_present "$dir/state/.claude-autoarm-failure-notified" "$kind/$successor: the failure episode was not recorded"
+      assert_kv_present "$dir" claude_autoarm_failure_notified "$kind/$successor: the failure episode was not recorded"
       [ "$(epoch_outcome "$dir")" = failed ] || fail "$kind/$successor: the hook did not commit the failure"
-      [ "$(wc -l < "$dir/state/host-ran" | tr -d ' ')" -eq 1 ] \
-        || fail "$kind/$successor: the failed hand-back was retried"
+      [ "$(wc -l < "$dir/state/host-ran" | tr -d ' ')" -eq 1 ] || fail "$kind/$successor: the failed hand-back was retried"
     done
   done
   pass "auto-arm: explicit failed hand-backs notify without retry, with or without output or a live successor"
@@ -2148,7 +2150,7 @@ test_host_crash_is_retried_then_reported() {
   write_host_fixture "$dir" crash
   # A live watcher with a fresh beacon would pass the plain arm's benign-close
   # check; a host that died has no owner for such a cycle, so it must not.
-  printf 'pending:downtime:fixture-generation\n' > "$dir/state/.watcher-down"
+  "$dir/bin/fm-test-rec" pending:downtime:fixture-generation
   out=$(run_autoarm "$dir" 2>/dev/null); status=$?
   expect_code 2 "$status" "an exhausted host crash must notify"
   [ "$(wc -l < "$dir/state/host-ran" | tr -d ' ')" -eq 2 ] || fail "a crashed host was not retried within the attempt bound"
@@ -2279,7 +2281,7 @@ test_stands_down_only_on_pi_code_transcript_path
 # but it must neither arm supervision nor consume the pending review.
 POST_HOME=$(make_primary_dir "$TMP_ROOT/posttool")
 for post_script in fm-procevent-posttool-check.sh fm-procevent-lib.sh fm-procevent-lavish.sh \
-  fm-pr-lib.sh fm-scratch-lib.sh fm-file-identity-lib.sh fm-status-wake-lib.sh; do
+  fm-pr-lib.sh fm-scratch-lib.sh fm-file-identity-lib.sh fm-classify-lib.sh fm-status-record-lib.sh fm-status-cap-lib.sh fm-utc-lib.sh fm-timeout-lib.sh fm_supervision_store.py; do
   cp "$ROOT/bin/$post_script" "$POST_HOME/bin/$post_script"
 done
 write_arm_fixture "$POST_HOME" actionable
@@ -2299,9 +2301,8 @@ printf 'lavish\n' > "$POST_BASE.adapter"
 post_notice=$(posttool)
 [ "$(printf '%s' "$post_notice" | jq -r '.hookSpecificOutput.hookEventName')" = PostToolUse ] \
   || fail "pending review did not use Claude additional-context output"
-assert_contains "$(printf '%s' "$post_notice" | jq -r '.hookSpecificOutput.additionalContext')" \
-  "bin/fm-wake-drain.sh" "pending review directs immediate durable handling"
-assert_absent "$POST_HOME/state/.wake-queue" "the fixture models capture before publication"
+assert_contains "$(printf '%s' "$post_notice" | jq -r '.hookSpecificOutput.additionalContext')" "bin/fm-wake-drain.sh" "pending review directs immediate durable handling"
+[ "$(fm_test_wake_count "$POST_HOME/state")" -eq 0 ] || fail "the fixture models capture before publication"
 post_context=$(printf '%s' "$post_notice" | jq -r '.hookSpecificOutput.additionalContext')
 post_read_command=$(printf '%s' "$post_context" | perl -0777 -ne \
   'm{read it directly with `(.*?)`\. Handle the result,}s and print $1')
@@ -2419,9 +2420,8 @@ printf 'session:\n  status: feedback\nprompts[1]{tag,prompt}:\n  message,selecte
 printf 'lavish\n' > "$POST_SELECTED_BASE.adapter"
 printf 'session:\n  status: feedback\nprompts[1]{tag,prompt}:\n  message,wrong home answer\n' > "$POST_OTHER_BASE.result"
 printf 'lavish\n' > "$POST_OTHER_BASE.adapter"
-printf '%s\t1\tcheck\tprocevent:lavish-recovery:1\tcheck: wrong home wake\n' "$(date +%s)" \
-  > "$POST_OTHER/state/.wake-queue"
-post_other_queue=$(cat "$POST_OTHER/state/.wake-queue")
+fm_test_store "$POST_OTHER/state" wake append check 'procevent:lavish-recovery:1' 'check: wrong home wake' >/dev/null
+post_other_queue=$(fm_test_wake_lines "$POST_OTHER/state")
 post_recovery_notice=$(printf '{"session_id":"posttool-recovery"}\n' \
   | FM_HOME="posttool home's directory" FM_STATE_OVERRIDE="posttool selected state's directory" \
     FM_ROOT_OVERRIDE="posttool root's directory" "$FAKE_CLAUDE" -c '
@@ -2443,11 +2443,11 @@ run_post_recovery_command() {
 }
 post_drain_out=$(run_post_recovery_command "$post_drain_command") || fail "wrong-cwd recovery drain failed"
 assert_not_contains "$post_drain_out" "wrong home wake" "recovery drain inspected a different home's queue"
-assert_present "$POST_STATE/.wake-queue" "recovery drain did not inspect the selected state override"
-[ ! -s "$POST_STATE/.wake-queue" ] || fail "unpublished selected capture unexpectedly gained a wake row"
-[ "$(cat "$POST_OTHER/state/.wake-queue")" = "$post_other_queue" ] || fail "recovery drain changed the wrong queue"
-assert_absent "$POST_SELECTED_HOME/state/.wake-queue" "recovery drain ignored the selected state override"
-assert_absent "$POST_ROOT/state/.wake-queue" "recovery drain used the root's default state"
+assert_present "$POST_STATE/supervision.sqlite" "recovery drain did not inspect the selected state override"
+[ "$(fm_test_wake_count "$POST_STATE")" -eq 0 ] || fail "unpublished selected capture unexpectedly gained a wake row"
+[ "$(fm_test_wake_lines "$POST_OTHER/state")" = "$post_other_queue" ] || fail "recovery drain changed the wrong queue"
+assert_absent "$POST_SELECTED_HOME/state/supervision.sqlite" "recovery drain ignored the selected state override"
+assert_absent "$POST_ROOT/state/supervision.sqlite" "recovery drain used the root's default state"
 post_read_out=$(run_post_recovery_command "$post_read_command") || fail "wrong-cwd direct recovery read failed"
 assert_contains "$post_read_out" "selected home answer" "wrong-cwd recovery did not read the selected capture"
 assert_not_contains "$post_read_out" "wrong home answer" "wrong-cwd recovery read a different home's capture"

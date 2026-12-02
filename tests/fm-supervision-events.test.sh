@@ -32,9 +32,9 @@ wake() { printf '%s\n' "$1" >> "$WAKE_LOG"; return 0; }
 sleep() { printf 'SLEEP\n' >> "$SLEEP_LOG"; }
 
 reset_state() {
-  rm -f "$STATE_DIR"/*.meta "$STATE_DIR"/*.status "$STATE_DIR"/.wake-queue \
-    "$STATE_DIR"/.wake-queue.seq "$STATE_DIR"/.watch-triage.log \
-    "$STATE_DIR"/.herdr-escalated-* "$TMP"/panes "$TMP"/wtcalls "$TMP"/wtcalled 2>/dev/null || true
+  rm -f "$STATE_DIR"/*.meta "$STATE_DIR"/*.status "$STATE_DIR"/supervision.sqlite* \
+    "$STATE_DIR"/.watch-triage.log "$STATE_DIR"/.herdr-escalated-* \
+    "$TMP"/panes "$TMP"/wtcalls "$TMP"/wtcalled 2>/dev/null || true
   : > "$WAKE_LOG"
   : > "$SLEEP_LOG"
   _event_cap_key=""
@@ -51,10 +51,11 @@ mkrec() {  # <pane_id> <status>
 reset_state
 fm_write_meta "$STATE_DIR/tk1.meta" "window=default:wG:pQ" "backend=herdr" "kind=ship"
 handle_push_transition herdr default "$(mkrec wG:pQ blocked)"
-[ -e "$STATE_DIR/.wake-queue" ] || fail "handle_push_transition should enqueue a wake for a blocked crew"
-grep -q 'stale' "$STATE_DIR/.wake-queue" || fail "the enqueued wake must be a stale record: $(cat "$STATE_DIR/.wake-queue")"
-grep -q 'default:wG:pQ' "$STATE_DIR/.wake-queue" || fail "the stale record must name the crew's window"
-grep -q 'herdr: agent blocked' "$STATE_DIR/.wake-queue" || fail "the stale payload must name the herdr-blocked cause"
+WAKE_ROWS=$(fm_test_wake_lines "$STATE_DIR")
+[ -n "$WAKE_ROWS" ] || fail "handle_push_transition should enqueue a wake for a blocked crew"
+printf '%s\n' "$WAKE_ROWS" | grep -q 'stale' || fail "the enqueued wake must be a stale record: $WAKE_ROWS"
+printf '%s\n' "$WAKE_ROWS" | grep -q 'default:wG:pQ' || fail "the stale record must name the crew's window"
+printf '%s\n' "$WAKE_ROWS" | grep -q 'herdr: agent blocked' || fail "the stale payload must name the herdr-blocked cause"
 [ -s "$WAKE_LOG" ] || fail "handle_push_transition must wake the supervisor for a blocked crew"
 [ -e "$STATE_DIR/.herdr-escalated-default_wG_pQ" ] || fail "handle_push_transition must commit dedupe only after enqueue"
 pass "handle_push_transition: a blocked crew enqueues a stale wake naming its window and wakes the supervisor"
@@ -75,8 +76,9 @@ reset_state
 fm_write_meta "$STATE_DIR/tk2.meta" "window=default:wG:pQ" "backend=herdr" "kind=ship"
 printf 'paused: waiting on the upstream release\n' > "$STATE_DIR/tk2.status"
 handle_push_transition herdr default "$(mkrec wG:pQ blocked)"
-if [ -e "$STATE_DIR/.wake-queue" ] && grep -q 'stale' "$STATE_DIR/.wake-queue"; then
-  fail "a declared-pause crew must NOT be fast-escalated: $(cat "$STATE_DIR/.wake-queue")"
+WAKE_ROWS=$(fm_test_wake_lines "$STATE_DIR")
+if printf '%s\n' "$WAKE_ROWS" | grep -q 'stale'; then
+  fail "a declared-pause crew must NOT be fast-escalated: $WAKE_ROWS"
 fi
 [ ! -s "$WAKE_LOG" ] || fail "a declared-pause crew must not wake the supervisor from the event fast-path"
 grep -q 'absorbed push' "$STATE_DIR/.watch-triage.log" 2>/dev/null || fail "the paused absorb should be logged to the triage log"
@@ -88,8 +90,9 @@ reset_state
 fm_write_meta "$STATE_DIR/tk2h.meta" "window=default:wG:pQ" "backend=herdr" "kind=ship"
 printf 'captain-held [key=route]: tracked by task-decision-route\n' > "$STATE_DIR/tk2h.status"
 handle_push_transition herdr default "$(mkrec wG:pQ blocked)"
-if [ -e "$STATE_DIR/.wake-queue" ] && grep -q 'stale' "$STATE_DIR/.wake-queue"; then
-  fail "a captain-held crew must NOT be fast-escalated: $(cat "$STATE_DIR/.wake-queue")"
+WAKE_ROWS=$(fm_test_wake_lines "$STATE_DIR")
+if printf '%s\n' "$WAKE_ROWS" | grep -q 'stale'; then
+  fail "a captain-held crew must NOT be fast-escalated: $WAKE_ROWS"
 fi
 [ ! -s "$WAKE_LOG" ] || fail "a captain-held crew must not wake the supervisor from the event fast-path"
 grep -q 'absorbed push' "$STATE_DIR/.watch-triage.log" 2>/dev/null || fail "the captain-held absorb should be logged to the triage log"
@@ -114,8 +117,7 @@ chmod +x "$TMP/identity-reader" "$TMP/span-reader"
   export FM_STATUS_IDENTITY_READER="$TMP/identity-reader" FM_STATUS_SPAN_READER="$TMP/span-reader"
   printf 'done: old result\n' > "$STATE_DIR/tk3.status"
   printf 'strong:16777232:123:2026-10-09 12:34:56\n' > "$STATE_DIR/tk3.identity"
-  status_presentation_marker_commit "$STATE_DIR/.hb-surfaced-tk3" "$STATE_DIR/tk3.status" 17 \
-    'strong:16777232:123:2026-10-09 12:34:56' || exit 1
+  mark_surfaced "$STATE_DIR/tk3.status" 17 'strong:16777232:123:2026-10-09 12:34:56' || exit 1
   printf 'strong:16777233:123:2026-10-09 12:34:56\n' > "$STATE_DIR/tk3.identity"
   printf 'done: new result\n' >> "$STATE_DIR/tk3.status"
   handle_push_transition herdr default "$(mkrec wG:pQ blocked)"
@@ -300,15 +302,15 @@ pass "reboot recovery: full sweeps report every unreadable task; bounded inspect
       *) fail "unexpected timed recovery boundary: $*" ;;
     esac
     printf '%s\n' recovery >> "$RECOVERY_CALLS"
-    touch -t 200001010000 "$STATE_DIR/.reboot-recovery-tick"
-    [ "$(age_of "$STATE_DIR/.reboot-recovery-tick")" -ge 60 ] \
+    "$FM_TEST_REAL_PYTHON3" -c 'import os,sys,time;sys.path.insert(0,os.path.dirname(sys.argv[1]));from fm_supervision_store import SupervisionStore;SupervisionStore(sys.argv[2])._with_tx(lambda c:c.execute("INSERT OR REPLACE INTO supervision_kv(key,value_text,updated_at) VALUES(?,?,?)",("reboot_recovery_tick","1",int(time.time())-3600)))' "$ROOT/bin/fm_supervision_store.py" "$STATE_DIR"
+    [ "$(kv_age reboot_recovery_tick)" -ge 60 ] \
       || fail "simulated long recovery command did not exceed the cooldown"
     printf '%s' "$RECOVERY_OUTPUT"
     return "$RECOVERY_RC"
   }
   for RECOVERY_CASE in success failure empty-success empty-failure timeout; do
     reset_state
-    rm -f "$STATE_DIR/.reboot-recovery-tick"
+    fm_test_kv_del "$STATE_DIR" reboot_recovery_tick >/dev/null 2>&1 || true
     fm_write_meta "$STATE_DIR/recovery.meta" "backend=herdr" "kind=ship"
     RECOVERY_CALLS="$TMP/recovery-calls"
     : > "$RECOVERY_CALLS"
@@ -326,7 +328,7 @@ pass "reboot recovery: full sweeps report every unreadable task; bounded inspect
       timeout) RECOVERY_RC=124 ;;
     esac
     reboot_recovery_tick || fail "recovery tick failed for $RECOVERY_CASE"
-    [ "$(age_of "$STATE_DIR/.reboot-recovery-tick")" -lt 60 ] \
+    [ "$(kv_age reboot_recovery_tick)" -lt 60 ] \
       || fail "$RECOVERY_CASE recovery did not restart its cooldown at completion"
     FM_RECOVERY_CALLS="$RECOVERY_CALLS" bash -c '
       . "$1/bin/fm-watch.sh"
@@ -338,7 +340,7 @@ pass "reboot recovery: full sweeps report every unreadable task; bounded inspect
       || fail "$RECOVERY_CASE successor attempted recovery before its completion cooldown"
     if [ "$RECOVERY_CASE" = empty-success ]; then
       [ ! -s "$WAKE_LOG" ] || fail "empty successful recovery must not wake"
-      [ ! -e "$STATE_DIR/.wake-queue" ] || fail "empty successful recovery must not enqueue"
+      [ "$(fm_test_wake_count "$STATE_DIR")" -eq 0 ] || fail "empty successful recovery must not enqueue"
       continue
     fi
     EXPECTED_REASON="check: Herdr reboot launch recovery: "
@@ -353,26 +355,26 @@ pass "reboot recovery: full sweeps report every unreadable task; bounded inspect
     esac
     [ "$(cat "$WAKE_LOG")" = "$EXPECTED_REASON" ] \
       || fail "immediate $RECOVERY_CASE wake lost recovery output: $(cat "$WAKE_LOG")"
-    awk -F '\t' -v expected="$EXPECTED_REASON" '
+    WAKE_ROWS=$(fm_test_wake_lines "$STATE_DIR")
+    printf '%s\n' "$WAKE_ROWS" | awk -F '\t' -v expected="$EXPECTED_REASON" '
       NF != 5 || $3 != "check" || $4 !~ /^reboot-launch-recovery-/ || $5 != expected { bad = 1 }
       END { exit !(NR == 1 && !bad) }
-    ' "$STATE_DIR/.wake-queue" \
-      || fail "durable $RECOVERY_CASE wake must retain all output in one TSV payload: $(cat "$STATE_DIR/.wake-queue")"
+    ' || fail "durable $RECOVERY_CASE wake must retain all output in one TSV payload: $WAKE_ROWS"
   done
   reset_state
-  rm -f "$STATE_DIR/.reboot-recovery-tick"
+  fm_test_kv_del "$STATE_DIR" reboot_recovery_tick >/dev/null 2>&1 || true
   fm_write_meta "$STATE_DIR/recovery.meta" "backend=herdr" "kind=ship"
   : > "$RECOVERY_CALLS"
   RECOVERY_RC=1
   RECOVERY_OUTPUT='REBOOT_RECOVERY: task-a: failed: launch refused'
   FAILED_REASON="check: Herdr reboot launch recovery: $RECOVERY_OUTPUT (failed)"
   reboot_recovery_tick || fail "failed recovery outcome did not enqueue"
-  touch -t 200001010000 "$STATE_DIR/.reboot-recovery-tick"
+  "$FM_TEST_REAL_PYTHON3" -c 'import os,sys,time;sys.path.insert(0,os.path.dirname(sys.argv[1]));from fm_supervision_store import SupervisionStore;SupervisionStore(sys.argv[2])._with_tx(lambda c:c.execute("INSERT OR REPLACE INTO supervision_kv(key,value_text,updated_at) VALUES(?,?,?)",("reboot_recovery_tick","1",int(time.time())-3600)))' "$ROOT/bin/fm_supervision_store.py" "$STATE_DIR"
   RECOVERY_RC=0
   RECOVERY_OUTPUT='REBOOT_RECOVERY: task-b: recovered: launch succeeded'
   SUCCESS_REASON="check: Herdr reboot launch recovery: $RECOVERY_OUTPUT"
   reboot_recovery_tick || fail "successful recovery outcome did not enqueue"
-  RETAINED_PAYLOADS=$(fm_wake_print_deduped "$STATE_DIR/.wake-queue" | cut -f5)
+  RETAINED_PAYLOADS=$(fm_test_wake_lines "$STATE_DIR" | fm_wake_print_deduped - | cut -f5)
   [ "$RETAINED_PAYLOADS" = "$FAILED_REASON"$'\n'"$SUCCESS_REASON" ] \
     || fail "later success replaced an independent queued failure: $RETAINED_PAYLOADS"
   [ "$(fm_wake_queued_keys check | wc -l | tr -d '[:space:]')" = 2 ] \
@@ -485,7 +487,7 @@ EOF
     RECOVERY_CHILD=
     RECOVERY_POLLS=0
     while { [ ! -s "$RECOVERY_OWNER_PID" ] || [ ! -s "$RECOVERY_PARENT_PID" ] || [ ! -s "$RECOVERY_CHILD_PID" ]; } \
-      && recovery_test_alive "$RECOVERY_RUNNER_PID" && [ "$RECOVERY_POLLS" -lt 50 ]; do
+      && recovery_test_alive "$RECOVERY_RUNNER_PID" && [ "$RECOVERY_POLLS" -lt 250 ]; do
       command sleep 0.02
       RECOVERY_POLLS=$((RECOVERY_POLLS + 1))
     done

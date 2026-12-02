@@ -78,11 +78,10 @@ run_guard_case_autoarm() {
 # shape, which is the false alarm this suite now pins.
 record_aged_rewake_epoch() {
   local home=$1 session_pid=$2 recovery=${3:-guard-test-generation}
-  printf 'epoch=7 owner_pid=1 outcome=rewake updated_at=1 session_pid=%s recovery_generation=%s\n' \
-    "$session_pid" "$recovery" > "$home/state/.claude-autoarm-epoch"
-  printf 'acked:handling:%s\n' "$recovery" > "$home/state/.watcher-down"
+  fm_test_kv_set "$home/state" claude_autoarm_epoch \
+    "{\"epoch\":7,\"owner_pid\":1,\"outcome\":\"rewake\",\"updated_at\":1,\"identity\":\"\",\"session_pid\":\"$session_pid\",\"recovery_generation\":\"$recovery\"}" >/dev/null
+  fm_test_recovery_set "$home/state" "acked:handling:$recovery"
   touch -t 201901010000 "$home/state/.last-watcher-beat"
-  touch -t 202001010000 "$home/state/.claude-autoarm-epoch"
 }
 
 record_session_lock_pid() {
@@ -229,9 +228,12 @@ test_repeated_same_episode_prints_reminder_only() {
     || fail "second stale call repeated the full banner: $out2"
   assert_contains "$out2" "full banner already printed this episode" \
     "second stale call did not print the concise reminder"
-  marker="$(case_home "$dir")/state/.guard-watcher-stale-banner"
-  assert_present "$marker" "stale banner marker was not written under the owning home"
-  lines=$(awk 'END { print NR + 0 }' "$marker")
+  marker=$(fm_test_kv_get "$(case_home "$dir")/state" guard_watcher_stale_banner)
+  [ -n "$marker" ] || fail "stale banner marker was not written under the owning home"
+  lines=$(awk 'END { print NR + 0 }' <<EOF
+$marker
+EOF
+)
   [ "$lines" -le 1 ] || fail "stale banner marker must stay bounded to one line, got $lines"
   pass "fm-guard stale banner: repeated same-episode calls print a concise reminder only"
 }
@@ -273,8 +275,8 @@ test_healthy_recovery_rearms_next_stale_episode() {
   kill "$pid" 2>/dev/null || true
   wait "$pid" 2>/dev/null || true
   [ -z "$healthy" ] || fail "guard should be silent after watcher recovery, got: $healthy"
-  assert_absent "$home/state/.guard-watcher-stale-banner" \
-    "healthy recovery must clear the stale-banner marker"
+  [ -z "$(fm_test_kv_get "$home/state" guard_watcher_stale_banner)" ] \
+    || fail "healthy recovery must clear the stale-banner marker"
 
   rm -f "$home/state/.last-watcher-beat"
   rm -rf "$home/state/.watch.lock"
@@ -332,7 +334,7 @@ test_queued_wake_warning_stays_independent() {
   out1=$(run_guard_case "$dir")
   [ "$(count_text "$out1" "WATCHER DOWN - SUPERVISION IS OFF")" -eq 1 ] \
     || fail "first stale call did not print the full banner before queued wake case: $out1"
-  printf 'signal: %s/state/task.status\n' "$home" > "$home/state/.wake-queue"
+  fm_test_store "$home/state" wake append signal task "signal: $home/state/task.status" >/dev/null
   out2=$(run_guard_case "$dir")
   assert_contains "$out2" "full banner already printed this episode" \
     "same-episode stale call should still print its concise reminder"
@@ -342,35 +344,34 @@ test_queued_wake_warning_stays_independent() {
 }
 
 test_read_only_before_writable_does_not_consume_full_banner() {
-  local dir home marker lock out_ro out_rw
+  local dir home lock out_ro out_rw
   dir=$(make_guard_case read-only-before-writable)
   home=$(case_home "$dir")
-  marker="$home/state/.guard-watcher-stale-banner"
   lock="$home/state/.guard-watcher-stale-banner.lock"
 
   out_ro=$(run_guard_case_read_only "$dir")
   [ "$(count_text "$out_ro" "WATCHER DOWN - SUPERVISION IS OFF")" -eq 1 ] \
     || fail "read-only stale call should print the advisory full banner: $out_ro"
-  assert_absent "$marker" "read-only stale call must not create the stale-banner marker"
+  [ -z "$(fm_test_kv_get "$home/state" guard_watcher_stale_banner)" ] || fail "read-only stale call must not record the stale-banner marker"
+  assert_absent "$home/state/supervision.sqlite" "read-only stale call must not create supervision.sqlite"
   assert_absent "$lock" "read-only stale call must not create the stale-banner lock"
 
   out_rw=$(run_guard_case "$dir")
   [ "$(count_text "$out_rw" "WATCHER DOWN - SUPERVISION IS OFF")" -eq 1 ] \
     || fail "writable stale call should still receive the full banner after read-only: $out_rw"
-  assert_present "$marker" "writable stale call should claim the stale-banner marker"
+  [ -n "$(fm_test_kv_get "$home/state" guard_watcher_stale_banner)" ] || fail "writable stale call should claim the stale-banner marker"
   pass "fm-guard stale banner: read-only before writable does not consume full banner"
 }
 
 test_read_only_during_episode_observes_without_mutating_marker() {
-  local dir home marker before after out_ro
+  local dir home before after out_ro
   dir=$(make_guard_case read-only-during-episode)
   home=$(case_home "$dir")
-  marker="$home/state/.guard-watcher-stale-banner"
 
   run_guard_case "$dir" >/dev/null
-  before=$(cat "$marker")
+  before=$(fm_test_kv_get "$home/state" guard_watcher_stale_banner)
   out_ro=$(run_guard_case_read_only "$dir")
-  after=$(cat "$marker")
+  after=$(fm_test_kv_get "$home/state" guard_watcher_stale_banner)
   assert_contains "$out_ro" "full banner already printed this episode" \
     "read-only stale call during a claimed episode should print the concise reminder"
   [ "$after" = "$before" ] || fail "read-only stale call must not update an existing marker"
@@ -378,13 +379,12 @@ test_read_only_during_episode_observes_without_mutating_marker() {
 }
 
 test_healthy_read_only_does_not_clear_marker() {
-  local dir home marker before after healthy pid
+  local dir home before after healthy pid
   dir=$(make_guard_case healthy-read-only)
   home=$(case_home "$dir")
-  marker="$home/state/.guard-watcher-stale-banner"
 
   run_guard_case "$dir" >/dev/null
-  before=$(cat "$marker")
+  before=$(fm_test_kv_get "$home/state" guard_watcher_stale_banner)
   sleep 60 &
   pid=$!
   record_live_watcher "$dir" "$pid" || fail "could not record the live watcher for read-only recovery"
@@ -393,25 +393,24 @@ test_healthy_read_only_does_not_clear_marker() {
   kill "$pid" 2>/dev/null || true
   wait "$pid" 2>/dev/null || true
   [ -z "$healthy" ] || fail "healthy read-only guard should stay silent, got: $healthy"
-  assert_present "$marker" "healthy read-only guard must not clear the stale-banner marker"
-  after=$(cat "$marker")
+  [ -n "$(fm_test_kv_get "$home/state" guard_watcher_stale_banner)" ] || fail "healthy read-only guard must not clear the stale-banner marker"
+  after=$(fm_test_kv_get "$home/state" guard_watcher_stale_banner)
   [ "$after" = "$before" ] || fail "healthy read-only guard must not update the marker"
   pass "fm-guard stale banner: healthy read-only does not clear marker"
 }
 
 test_read_only_never_mutates_stale_banner_state_files() {
-  local dir home marker lock before after no_work
+  local dir home lock before after no_work
   dir=$(make_guard_case read-only-state-nonmutation)
   home=$(case_home "$dir")
-  marker="$home/state/.guard-watcher-stale-banner"
   lock="$home/state/.guard-watcher-stale-banner.lock"
-  printf '%s\n' "sentinel-marker" > "$marker"
+  fm_test_kv_set "$home/state" guard_watcher_stale_banner "sentinel-marker" >/dev/null
 
   before=$(find "$home/state" -maxdepth 1 -mindepth 1 -name '.guard-watcher-stale-banner*' -print | sort)
   run_guard_case_read_only "$dir" >/dev/null
   after=$(find "$home/state" -maxdepth 1 -mindepth 1 -name '.guard-watcher-stale-banner*' -print | sort)
   [ "$after" = "$before" ] || fail "stale read-only guard changed stale-banner state files"$'\n'"before: $before"$'\n'"after: $after"
-  [ "$(cat "$marker")" = "sentinel-marker" ] || fail "stale read-only guard updated the marker content"
+  [ "$(fm_test_kv_get "$home/state" guard_watcher_stale_banner)" = "sentinel-marker" ] || fail "stale read-only guard updated the marker content"
   assert_absent "$lock" "stale read-only guard must not create the stale-banner lock"
 
   rm -f "$home/state/task.meta"
@@ -419,7 +418,7 @@ test_read_only_never_mutates_stale_banner_state_files() {
   [ -z "$no_work" ] || fail "read-only guard with no in-flight work should stay silent, got: $no_work"
   after=$(find "$home/state" -maxdepth 1 -mindepth 1 -name '.guard-watcher-stale-banner*' -print | sort)
   [ "$after" = "$before" ] || fail "no-work read-only guard changed stale-banner state files"$'\n'"before: $before"$'\n'"after: $after"
-  [ "$(cat "$marker")" = "sentinel-marker" ] || fail "no-work read-only guard updated the marker content"
+  [ "$(fm_test_kv_get "$home/state" guard_watcher_stale_banner)" = "sentinel-marker" ] || fail "no-work read-only guard updated the marker content"
   pass "fm-guard stale banner: read-only never mutates stale-banner state files"
 }
 
@@ -473,7 +472,7 @@ test_autoarm_rewake_without_watcher_warns() {
   kill "$pid" 2>/dev/null || true
   wait "$pid" 2>/dev/null || true
   assert_contains "$out" "WATCHER DOWN - SUPERVISION IS OFF" "a rewake ledger must not replace a live supervisor"
-  assert_present "$home/state/.guard-watcher-stale-banner" "a stale unsupervised turn must open a down-episode"
+  [ -n "$(fm_test_kv_get "$home/state" guard_watcher_stale_banner)" ] || fail "a stale unsupervised turn must open a down-episode"
   pass "fm-guard stale banner: a rewake ledger without a live watcher still warns"
 }
 
@@ -490,17 +489,17 @@ test_autoarm_legacy_signals_never_replace_a_live_watcher() {
     record_session_lock_pid "$home" "$pid"
     case "$case_name" in
       no-epoch)
-        rm -f "$home/state/.claude-autoarm-epoch"
+        fm_test_kv_del "$home/state" claude_autoarm_epoch >/dev/null
         ;;
       failed-outcome)
-        printf 'epoch=7 owner_pid=1 outcome=failed updated_at=1\n' > "$home/state/.claude-autoarm-epoch"
-        touch -t 202001010000 "$home/state/.claude-autoarm-epoch"
+        fm_test_kv_set "$home/state" claude_autoarm_epoch \
+          '{"epoch":7,"owner_pid":1,"outcome":"failed","updated_at":1,"identity":"","session_pid":"","recovery_generation":""}' >/dev/null
         ;;
       failure-notified)
-        : > "$home/state/.claude-autoarm-failure-notified"
+        fm_test_kv_set "$home/state" claude_autoarm_failure_notified 1 >/dev/null
         ;;
       failure-alarmed)
-        : > "$home/state/.claude-autoarm-failure-alarmed"
+        fm_test_kv_set "$home/state" claude_autoarm_failure_alarmed 1 >/dev/null
         ;;
       dead-lock)
         kill "$pid" 2>/dev/null || true
@@ -516,7 +515,7 @@ test_autoarm_legacy_signals_never_replace_a_live_watcher() {
         record_session_lock_pid "$home" "$replacement_pid"
         ;;
       moved-recovery)
-        printf 'pending:handling:later-turn-generation\n' > "$home/state/.watcher-down"
+        fm_test_recovery_set "$home/state" pending:handling:later-turn-generation
         ;;
       later-beacon)
         touch -t 202101010000 "$home/state/.last-watcher-beat"
@@ -547,8 +546,8 @@ test_autoarm_open_claim_does_not_explain_stale_beacon() {
   identity=$(fm_test_pid_identity "$pid") \
     || fail "could not compute the open-claim owner identity"
   [ -n "$identity" ] || fail "open-claim owner identity was empty"
-  printf 'epoch=3 owner_pid=%s outcome=arming updated_at=%s\n%s\n' \
-    "$pid" "$(date +%s)" "$identity" > "$home/state/.claude-autoarm-epoch"
+  fm_test_kv_set "$home/state" claude_autoarm_epoch \
+    "$("$FM_TEST_REAL_PYTHON3" -c 'import json,sys; print(json.dumps({"epoch":3,"owner_pid":int(sys.argv[1]),"outcome":"arming","updated_at":int(sys.argv[2]),"identity":sys.argv[3],"session_pid":"","recovery_generation":""}))' "$pid" "$(date +%s)" "$identity")" >/dev/null
   out=$(run_guard_case_autoarm "$dir")
   kill "$pid" 2>/dev/null || true
   wait "$pid" 2>/dev/null || true
@@ -631,7 +630,7 @@ test_extension_handoff_without_watcher_warns() {
   kill "$pid" 2>/dev/null || true
   wait "$pid" 2>/dev/null || true
   assert_contains "$out" "WATCHER DOWN - SUPERVISION IS OFF" "extension markers must not replace a live supervisor"
-  assert_present "$home/state/.guard-watcher-stale-banner" "an unheld extension handoff must open a down-episode"
+  [ -n "$(fm_test_kv_get "$home/state" guard_watcher_stale_banner)" ] || fail "an unheld extension handoff must open a down-episode"
   pass "fm-guard stale banner: extension ownership does not replace a live supervisor"
 }
 
@@ -649,7 +648,7 @@ test_extension_handoff_with_empty_lock_warns() {
   kill "$pid" 2>/dev/null || true
   wait "$pid" 2>/dev/null || true
   assert_contains "$out" "WATCHER DOWN - SUPERVISION IS OFF" "an empty watcher lock must not prove liveness"
-  assert_present "$home/state/.guard-watcher-stale-banner" "an empty lock must open a down-episode"
+  [ -n "$(fm_test_kv_get "$home/state" guard_watcher_stale_banner)" ] || fail "an empty lock must open a down-episode"
   pass "fm-guard stale banner: an empty extension handoff lock still warns"
 }
 
@@ -804,7 +803,7 @@ test_extension_handoff_keeps_queued_wake_warning() {
   pid=$!
   record_pi_extension_session "$dir" "$pid" || fail "could not record the Pi extension session"
   touch "$home/state/.last-watcher-beat"
-  printf '%s\n' "1700000000	1	signal	task	signal: crewmate needs a decision" > "$home/state/.wake-queue"
+  fm_test_store "$home/state" wake append signal task "signal: crewmate needs a decision" >/dev/null
   out=$(run_guard_case_extension "$dir")
   kill "$pid" 2>/dev/null || true
   wait "$pid" 2>/dev/null || true
@@ -822,23 +821,23 @@ test_extension_handoff_keeps_queued_wake_warning() {
 # not advice, it is the misreading that re-ran a previous acknowledgement in a
 # loop, so the guard stays silent about queued rows for that actor.
 test_branch_actor_is_not_told_to_drain_queued_wakes() {
-  local dir home out pid
+  local dir home out pid seq1
   dir=$(make_guard_case branch-actor-queued-wake)
   home=$(case_home "$dir")
   sleep 60 &
   pid=$!
   record_pi_extension_session "$dir" "$pid" || fail "could not record the Pi extension session"
   touch "$home/state/.last-watcher-beat"
-  printf '%s\n' \
-    "1700000000	7	stale	firstmate:fm-task	stale: firstmate:fm-task (idle 378s, possible wedge)" \
-    "1700000001	8	check	merge-poll	check: merge-poll: merged" > "$home/state/.wake-queue"
-  printf '7\n' > "$home/state/.branch-eligible-rows"
+  seq1=$(fm_test_store "$home/state" wake append --print-seq stale 'firstmate:fm-task' 'stale: firstmate:fm-task (idle 378s, possible wedge)')
+  fm_test_store "$home/state" wake append check 'merge-poll' 'check: merge-poll: merged' >/dev/null
+  fm_test_store "$home/state" grant activate "$$" g1 >/dev/null
+  fm_test_store "$home/state" grant publish g1 "$seq1" >/dev/null
   out=$(run_guard_case_extension_as_branch "$dir")
   assert_not_contains "$out" "queued wakes pending" \
     "the branch actor must not be told to drain the rows it is already handling"
   assert_not_contains "$out" "wake row" \
     "the branch actor gets no replacement note about queued rows"
-  rm -f "$home/state/.branch-eligible-rows"
+  fm_test_store "$home/state" grant release g1 >/dev/null
   out=$(run_guard_case_extension_as_branch "$dir")
   assert_not_contains "$out" "queued wakes pending" \
     "a branch actor with no grant can drain nothing, so the warning must stay silent"

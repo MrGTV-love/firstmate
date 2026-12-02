@@ -45,7 +45,7 @@
 #      (`active-meta`). Records load from every local Firstmate home on this
 #      machine: the local root home reached through `.fm-secondmate-parent`
 #      bindings and every local secondmate registered below it
-#      (fm_local_firstmate_state_dirs in bin/fm-wake-lib.sh). An unset `FM_HOME`
+#      (fm_local_firstmate_state_dirs in bin/fm-slot-lock-lib.sh). An unset `FM_HOME`
 #      whose default home (this script's checkout) is a linked git worktree, a
 #      missing `$FM_HOME/state`, a secondmate home without a parent binding, an
 #      unresolvable home tree, an unreadable `.meta`, or an unparseable
@@ -173,8 +173,8 @@ FM_HOME=$FM_HOME_EFF
 STATE=$STATE_DIR
 # shellcheck source=bin/fm-secondmate-registry-lib.sh
 . "$SCRIPT_DIR/fm-secondmate-registry-lib.sh"
-# shellcheck source=bin/fm-wake-lib.sh
-. "$SCRIPT_DIR/fm-wake-lib.sh"
+# shellcheck source=bin/fm-slot-lock-lib.sh
+. "$SCRIPT_DIR/fm-slot-lock-lib.sh"
 
 canon_dir() { # <dir>
   (CDPATH='' cd -P -- "$1" 2>/dev/null && pwd -P)

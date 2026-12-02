@@ -214,7 +214,7 @@ SH
 
 assert_ledger_queue_reason() {  # <state> <out> <key> [expected-overdue-count for ordinary wake]
   local state=$1 out=$2 key=$3 expected_count=${4:-} payload reason
-  payload=$(awk -F '\t' -v key="$key" '$3 == "check" && $4 == key { print $5 }' "$state/.wake-queue")
+  payload=$(fm_test_wake_lines "$state" | awk -F '\t' -v key="$key" '$3 == "check" && $4 == key { print $5 }')
   reason=$(cat "$out")
   case "$reason" in
     "check: $key ("*) ;;
@@ -236,7 +236,7 @@ test_overdue_row_wakes_with_a_durable_row() {
   wait_watch_exit "$pid" || { reap "$pid"; fail "watcher did not exit for an overdue ledger row"; }
   grep -q 'check: open-loop-ledger (1 overdue' "$out" || fail "wake reason missing the overdue count: $(cat "$out")"
   assert_ledger_queue_reason "$state" "$out" open-loop-ledger
-  [ -s "$state/.open-loops-surfaced" ] || fail "surfacing marker was not recorded"
+  [ -n "$(fm_test_kv_get "$state" open_loops_surfaced)" ] || fail "surfacing marker was not recorded"
   pass "an overdue ledger row wakes firstmate and leaves a durable queue row"
 }
 
@@ -253,11 +253,11 @@ test_unchanged_overdue_set_stays_quiet_then_new_row_wakes() {
   watch_ledger "$state" "$fakebin" "$out" FM_OPEN_LOOPS_INTERVAL=999999
   pid=$!
   wait_poll_cycle "$state" "$pid" || { reap "$pid"; fail "an unchanged overdue set woke again"; }
-  [ ! -s "$state/.wake-queue" ] || { reap "$pid"; fail "an unchanged overdue set was queued again"; }
+  [ "$(fm_test_wake_count "$state")" = 0 ] || { reap "$pid"; fail "an unchanged overdue set was queued again"; }
   # A newly overdue row changes the set, so it wakes at once.
   publish_ledger "$state" lost-launcher forgotten-guard
   wait_watch_exit "$pid" || { reap "$pid"; fail "a newly overdue row did not wake"; }
-  grep -q '2 overdue' "$state/.wake-queue" || fail "new overdue row was not queued: $(cat "$state/.wake-queue")"
+  fm_test_wake_has "$state" '2 overdue' || fail "new overdue row was not queued: $(fm_test_wake_lines "$state")"
   ack_stopped_cycle "$state" || fail "could not acknowledge the new row wake"
   jq '.rows[0].evidence = "worker resumed with a new status"' "$state/open-loops.json" > "$state/changed-ledger"
   mv "$state/changed-ledger" "$state/open-loops.json"
@@ -271,44 +271,44 @@ test_unchanged_overdue_set_stays_quiet_then_new_row_wakes() {
 test_resurface_wake_is_periodic_and_separate_from_changes() {
   local dir state fakebin out pid resurfaced before
   dir=$(make_case ledger-resurface-split); state="$dir/state"; fakebin="$dir/fakebin"; out="$dir/watch.out"
-  resurfaced="$state/.open-loops-resurfaced"
+  resurfaced=open_loops_resurfaced
   publish_ledger "$state" lost-launcher
   watch_ledger "$state" "$fakebin" "$out" FM_OPEN_LOOPS_INTERVAL=999999 FM_OPEN_LOOPS_RESURFACE=3600
   pid=$!
   wait_watch_exit "$pid" || { reap "$pid"; fail "first overdue ledger did not wake"; }
   assert_ledger_queue_reason "$state" "$out" open-loop-ledger
-  [ -e "$resurfaced" ] || fail "the first surfaced row did not start the resurface period"
+  [ -n "$(fm_test_kv_get "$state" "$resurfaced")" ] || fail "the first surfaced row did not start the resurface period"
   ack_stopped_cycle "$state" || fail "could not acknowledge the first wake"
-  set_mtime "$(( $(date +%s) - 1800 ))" "$resurfaced"
-  before=$(file_mtime "$resurfaced")
+  fm_test_kv_set_mtime "$state" "$resurfaced" "$(( $(date +%s) - 1800 ))"
+  before=$(fm_test_kv_mtime "$state" "$resurfaced")
   publish_ledger "$state" lost-launcher forgotten-guard
   watch_ledger "$state" "$fakebin" "$out" FM_OPEN_LOOPS_INTERVAL=999999 FM_OPEN_LOOPS_RESURFACE=3600
   pid=$!
   wait_watch_exit "$pid" || { reap "$pid"; fail "a new row did not wake"; }
   assert_ledger_queue_reason "$state" "$out" open-loop-ledger
-  ! grep -q 'open-loop-ledger-resurface' "$state/.wake-queue" || fail "a single new row queued the periodic list"
-  [ "$(file_mtime "$resurfaced")" = "$before" ] || fail "a change wake restamped the resurface cooldown"
+  ! fm_test_wake_has "$state" 'open-loop-ledger-resurface' || fail "a single new row queued the periodic list"
+  [ "$(fm_test_kv_mtime "$state" "$resurfaced")" = "$before" ] || fail "a change wake restamped the resurface cooldown"
   ack_stopped_cycle "$state" || fail "could not acknowledge the change wake"
-  set_mtime "$(( $(date +%s) - 3700 ))" "$resurfaced"
+  fm_test_kv_set_mtime "$state" "$resurfaced" "$(( $(date +%s) - 3700 ))"
   watch_ledger "$state" "$fakebin" "$out" FM_OPEN_LOOPS_INTERVAL=999999 FM_OPEN_LOOPS_RESURFACE=3600
   pid=$!
   wait_watch_exit "$pid" || { reap "$pid"; fail "the resurface interval passed without the periodic wake"; }
   assert_ledger_queue_reason "$state" "$out" open-loop-ledger-resurface
   ack_stopped_cycle "$state" || fail "could not acknowledge the resurface wake"
   # Changes in the due cycle must not starve the periodic list.
-  set_mtime "$(( $(date +%s) - 3700 ))" "$resurfaced"
+  fm_test_kv_set_mtime "$state" "$resurfaced" "$(( $(date +%s) - 3700 ))"
   publish_ledger "$state" lost-launcher forgotten-guard resumed-worker
   watch_ledger "$state" "$fakebin" "$out" FM_OPEN_LOOPS_INTERVAL=999999 FM_OPEN_LOOPS_RESURFACE=3600
   pid=$!
   wait_watch_exit "$pid" || { reap "$pid"; fail "changed rows suppressed a due periodic wake"; }
   assert_ledger_queue_reason "$state" "$out" open-loop-ledger-resurface
-  grep -q "$(printf '\tcheck\topen-loop-ledger\t')" "$state/.wake-queue" \
+  fm_test_wake_has "$state" $'\tcheck\topen-loop-ledger\t' \
     || fail "a due periodic wake suppressed the changed-row wake"
   ack_stopped_cycle "$state" || fail "could not acknowledge simultaneous change and periodic wakes"
   watch_ledger "$state" "$fakebin" "$out" FM_OPEN_LOOPS_INTERVAL=999999 FM_OPEN_LOOPS_RESURFACE=3600
   pid=$!
   wait_poll_cycle "$state" "$pid" || { reap "$pid"; fail "the periodic list repeated within its interval"; }
-  [ ! -s "$state/.wake-queue" ] || { reap "$pid"; fail "the periodic list was queued twice in one interval"; }
+  [ "$(fm_test_wake_count "$state")" = 0 ] || { reap "$pid"; fail "the periodic list was queued twice in one interval"; }
   reap "$pid"
   pass "row changes wake without the periodic list; the resurface wake carries it once per interval"
 }
@@ -320,7 +320,7 @@ test_ledger_without_overdue_rows_is_silent() {
   watch_ledger "$state" "$fakebin" "$out" FM_OPEN_LOOPS_INTERVAL=999999
   pid=$!
   wait_poll_cycle "$state" "$pid" || { reap "$pid"; fail "watcher exited for a ledger with no overdue rows"; }
-  [ ! -s "$state/.wake-queue" ] || { reap "$pid"; fail "a clean ledger queued a wake"; }
+  [ "$(fm_test_wake_count "$state")" = 0 ] || { reap "$pid"; fail "a clean ledger queued a wake"; }
   reap "$pid"
   pass "a ledger with no overdue rows is silent"
 }
@@ -333,7 +333,7 @@ test_detached_helper_runs_and_a_blind_ledger_wakes() {
   pid=$!
   wait_watch_exit "$pid" || { reap "$pid"; fail "a degraded ledger published by the helper did not wake"; }
   [ -e "$state/.helper-ran" ] || fail "the watcher never ran the detached reconciler"
-  grep -q 'open-loop-ledger' "$state/.wake-queue" || fail "degraded ledger wake was not durably queued"
+  fm_test_wake_has "$state" 'open-loop-ledger' || fail "degraded ledger wake was not durably queued"
   pass "the watcher runs the reconciler detached and a partly blind ledger still wakes"
 }
 
@@ -346,7 +346,7 @@ test_missing_ledger_collects_with_large_interval_and_then_throttles() {
   pid=$!
   wait_watch_exit "$pid" || { reap "$pid"; fail "a missing ledger was not collected with a large interval"; }
   [ -e "$state/.helper-ran" ] || fail "the initial collector did not run"
-  [ -e "$state/.open-loops-started" ] || fail "initial collection did not record its start"
+  [ -n "$(fm_test_kv_get "$state" open_loops_started)" ] || fail "initial collection did not record its start"
   assert_ledger_queue_reason "$state" "$out" open-loop-ledger
   ack_stopped_cycle "$state" || fail "could not acknowledge the initial large-interval collection"
   rm -f "$state/.helper-ran"
@@ -355,7 +355,7 @@ test_missing_ledger_collects_with_large_interval_and_then_throttles() {
   pid=$!
   wait_poll_cycle "$state" "$pid" || { reap "$pid"; fail "a fresh large-interval ledger did not stay quiet"; }
   [ ! -e "$state/.helper-ran" ] || { reap "$pid"; fail "a fresh ledger was collected before its interval"; }
-  [ ! -s "$state/.wake-queue" ] || { reap "$pid"; fail "the acknowledged ledger woke again"; }
+  [ "$(fm_test_wake_count "$state")" = 0 ] || { reap "$pid"; fail "the acknowledged ledger woke again"; }
   reap "$pid"
   pass "a missing ledger collects with a large interval and its fresh publication stays throttled"
 }
@@ -377,11 +377,12 @@ test_unpublished_ledger_is_its_own_wake() {
 }
 
 test_failed_publication_retries_the_same_ledger() {
-  local kind failure dir state fakebin out pid rc marker failed_path key count before
+  local kind failure dir state fakebin out pid rc marker key count before
   for kind in overdue stale missing; do
     for failure in queue sequence recovery; do
       dir=$(make_case "ledger-retry-$kind-$failure")
       state="$dir/state"; fakebin="$dir/fakebin"; out="$dir/watch.out"
+      fm_test_watch_install_wake_wait_python3 "$fakebin"
       publish_ledger "$state"
       printf '#!/usr/bin/env bash\nexit 1\n' > "$fakebin/failing-open-loops"
       chmod +x "$fakebin/failing-open-loops"
@@ -392,20 +393,18 @@ test_failed_publication_retries_the_same_ledger() {
       wait_for_file "$state/.test-poll-completed-$pid" "$pid" \
         || { reap "$pid"; fail "$kind/$failure watcher did not arm"; }
       case "$failure" in
-        queue) failed_path="$state/.wake-queue" ;;
-        sequence) failed_path="$state/.wake-queue.seq" ;;
-        recovery) failed_path="$state/.watcher-down" ;;
+        queue) fm_test_wake_trigger "$state" on ;;
+        sequence) : > "$state/.test-fail-seq-append" ;;
+        recovery) fm_test_rec_trigger "$state" on ;;
       esac
-      mkdir "$failed_path" || fail "could not block $failure publication"
       if [ "$kind" = overdue ]; then
-        marker="$state/.open-loops-surfaced"; key=open-loop-ledger
+        marker=open_loops_surfaced; key=open-loop-ledger
         publish_ledger "$state" lost-launcher forgotten-guard
       else
-        marker="$state/.open-loops-stale-surfaced"; key=open-loop-ledger-stale
+        marker=open_loops_stale_surfaced; key=open-loop-ledger-stale
         if [ "$kind" = missing ]; then
           rm -f "$state/open-loops.json"
-          : > "$state/.open-loops-started"
-          set_mtime "$(( $(date +%s) - 600 ))" "$state/.open-loops-started"
+          fm_test_kv_touch "$state" open_loops_started 1 -600
         else
           set_mtime "$(( $(date +%s) - 600 ))" "$state/open-loops.json"
         fi
@@ -415,33 +414,33 @@ test_failed_publication_retries_the_same_ledger() {
       rc=$?
       [ "$rc" -ne 124 ] || { reap "$pid"; fail "$kind/$failure did not refuse the failed publication"; }
       [ "$rc" -ne 0 ] || fail "$kind/$failure reported success without publishing"
-      [ ! -e "$marker" ] || fail "$kind/$failure suppressed a wake that was never published"
-      if [ "$failure" != queue ]; then
-        [ ! -s "$state/.wake-queue" ] || fail "$kind/$failure queued an unexpected wake"
-      fi
-      rmdir "$failed_path" || fail "could not repair $failure publication"
+      [ -z "$(fm_test_kv_get "$state" "$marker")" ] || fail "$kind/$failure suppressed a wake that was never published"
+      [ "$(fm_test_wake_count "$state")" = 0 ] || fail "$kind/$failure queued an unexpected wake"
+      fm_test_wake_trigger "$state" off
+      fm_test_rec_trigger "$state" off
+      rm -f "$state/.test-fail-seq-append"
       watch_ledger "$state" "$fakebin" "$out" FM_OPEN_LOOPS_INTERVAL=60 \
         FM_OPEN_LOOPS_BIN="$fakebin/failing-open-loops"
       pid=$!
       wait_watch_exit "$pid" \
         || { reap "$pid"; fail "$kind/$failure retry lost the identical ledger notification"; }
-      count=$(awk -F '\t' -v key="$key" '$3 == "check" && $4 == key { n++ } END { print n+0 }' "$state/.wake-queue")
+      count=$(fm_test_wake_lines "$state" | awk -F '\t' -v key="$key" '$3 == "check" && $4 == key { n++ } END { print n+0 }')
       [ "$count" -eq 1 ] || fail "$kind/$failure retry published $count ledger notifications"
       assert_ledger_queue_reason "$state" "$out" "$key"
       if [ "$kind" = overdue ]; then
-        grep -q '2 overdue assigned obligations' "$state/.wake-queue" \
+        fm_test_wake_has "$state" '2 overdue assigned obligations' \
           || fail "$kind/$failure retry changed the overdue set"
       fi
-      [ -e "$marker" ] || fail "$kind/$failure successful retry did not record its cooldown"
-      before=$(file_mtime "$marker")
+      [ -n "$(fm_test_kv_get "$state" "$marker")" ] || fail "$kind/$failure successful retry did not record its cooldown"
+      before=$(fm_test_kv_mtime "$state" "$marker")
       ack_stopped_cycle "$state" || fail "$kind/$failure retry could not be acknowledged"
       watch_ledger "$state" "$fakebin" "$out" FM_OPEN_LOOPS_INTERVAL=60 \
         FM_OPEN_LOOPS_BIN="$fakebin/failing-open-loops"
       pid=$!
       wait_poll_cycle "$state" "$pid" \
         || { reap "$pid"; fail "$kind/$failure successful publication did not retain its cooldown"; }
-      [ ! -s "$state/.wake-queue" ] || { reap "$pid"; fail "$kind/$failure cooldown queued another wake"; }
-      [ "$(file_mtime "$marker")" = "$before" ] \
+      [ "$(fm_test_wake_count "$state")" = 0 ] || { reap "$pid"; fail "$kind/$failure cooldown queued another wake"; }
+      [ "$(fm_test_kv_mtime "$state" "$marker")" = "$before" ] \
         || { reap "$pid"; fail "$kind/$failure cooldown advanced without a new notification"; }
       reap "$pid"
     done
@@ -454,6 +453,7 @@ test_blocked_publication_does_not_commit_cooldown() {
   for kind in overdue stale; do
     dir=$(make_case "ledger-lock-$kind")
     state="$dir/state"; fakebin="$dir/fakebin"; out="$dir/watch.out"
+    fm_test_watch_install_wake_wait_python3 "$fakebin"
     publish_ledger "$state"
     printf '#!/usr/bin/env bash\nexit 1\n' > "$fakebin/failing-open-loops"
     chmod +x "$fakebin/failing-open-loops"
@@ -463,26 +463,24 @@ test_blocked_publication_does_not_commit_cooldown() {
     pid=$!
     wait_for_file "$state/.test-poll-completed-$pid" "$pid" \
       || { reap "$pid"; fail "$kind lock fixture did not arm"; }
-    mkdir "$state/.wake-queue.lock" || fail "could not block the wake queue lock"
-    printf '%s\n' "$$" > "$state/.wake-queue.lock/pid"
+    : > "$state/.test-hold-wake-append"
     if [ "$kind" = overdue ]; then
-      marker="$state/.open-loops-surfaced"; key=open-loop-ledger
+      marker=open_loops_surfaced; key=open-loop-ledger
       publish_ledger "$state" lost-launcher
     else
-      marker="$state/.open-loops-stale-surfaced"; key=open-loop-ledger-stale
+      marker=open_loops_stale_surfaced; key=open-loop-ledger-stale
       set_mtime "$(( $(date +%s) - 600 ))" "$state/open-loops.json"
     fi
     rm -f "$state/.test-poll-hold"
     wait_for_file "$state/.test-wake-append-wait-$pid" "$pid" \
       || { reap "$pid"; fail "$kind publication did not wait for its queue lock"; }
-    [ ! -e "$marker" ] || { reap "$pid"; fail "$kind committed cooldown while publication was blocked"; }
-    [ ! -s "$state/.wake-queue" ] || { reap "$pid"; fail "$kind bypassed the queue lock"; }
-    rm -f "$state/.wake-queue.lock/pid"
-    rmdir "$state/.wake-queue.lock"
+    [ -z "$(fm_test_kv_get "$state" "$marker")" ] || { reap "$pid"; fail "$kind committed cooldown while publication was blocked"; }
+    [ "$(fm_test_wake_count "$state")" = 0 ] || { reap "$pid"; fail "$kind bypassed the queue lock"; }
+    rm -f "$state/.test-hold-wake-append"
     wait_watch_exit "$pid" \
       || { reap "$pid"; fail "$kind notification was lost after its queue lock was repaired"; }
     assert_ledger_queue_reason "$state" "$out" "$key"
-    [ -e "$marker" ] || fail "$kind lock repair did not commit cooldown after publication"
+    [ -n "$(fm_test_kv_get "$state" "$marker")" ] || fail "$kind lock repair did not commit cooldown after publication"
   done
   pass "overdue and stale publication wait for their queue lock before committing cooldown"
 }
@@ -552,7 +550,7 @@ SH
     || fail "a queued collector scanned after the retained publication"
   jq -e '.complete == true and any(.rows[]; .subject == "retained-obligation" and .category == "missing_worker" and .overdue)' \
     "$state/open-loops.json" >/dev/null || fail "the retained scan did not publish its actual owned obligation"
-  grep -q 'open-loop-ledger' "$state/.wake-queue" || fail "the retained scan publication was not surfaced durably"
+  fm_test_wake_has "$state" 'open-loop-ledger' || fail "the retained scan publication was not surfaced durably"
   pass "a retained collector survives watcher exit, rejects overlapping restart scans, and publishes without starvation"
 }
 
@@ -616,11 +614,11 @@ test_decimal_interval_and_zero_defaults() (
     case "$value" in
       08|09)
         wait_watch_exit "$pid" || { reap "$pid"; fail "decimal interval $value did not surface stale publication"; }
-        grep -q 'open-loop-ledger-stale' "$state/.wake-queue" || fail "interval $value did not queue a durable stale wake"
+        fm_test_wake_has "$state" 'open-loop-ledger-stale' || fail "interval $value did not queue a durable stale wake"
         ;;
       *)
         wait_poll_cycle "$state" "$pid" || { reap "$pid"; fail "interval $value woke before its decimal stale threshold"; }
-        [ ! -s "$state/.wake-queue" ] || { reap "$pid"; fail "interval $value queued an early stale wake"; }
+        [ "$(fm_test_wake_count "$state")" = 0 ] || { reap "$pid"; fail "interval $value queued an early stale wake"; }
         if [ "$value" = 0100 ]; then
           [ -e "$state/.helper-ran" ] || { reap "$pid"; fail "decimal interval 0100 did not refresh after 250 seconds"; }
         else
@@ -646,16 +644,16 @@ test_decimal_resurface_and_zero_defaults() (
       if [ "$kind" = overdue ]; then
         publish_ledger "$state" unchanged-obligation
         set_mtime "$now" "$state/open-loops.json"
-        marker="$state/.open-loops-resurfaced"
+        marker=open_loops_resurfaced
       else
         publish_ledger "$state"
         set_mtime "$((now - 600))" "$state/open-loops.json"
-        marker="$state/.open-loops-stale-surfaced"
+        marker=open_loops_stale_surfaced
         interval=10
       fi
       watch_ledger "$state" "$fakebin" "$out" FM_OPEN_LOOPS_INTERVAL="$interval" \
         FM_OPEN_LOOPS_RESURFACE="$value" FM_OPEN_LOOPS_BIN="$fakebin/failing-open-loops" \
-        FM_TEST_DATE_NOW="$now" FM_CHECK_INTERVAL=99999999 FM_HEARTBEAT=99999999 \
+        FM_TEST_DATE_NOW="$now" FM_STORE_NOW="$now" FM_CHECK_INTERVAL=99999999 FM_HEARTBEAT=99999999 \
         FM_HOME_SUMMARY_INTERVAL=99999999 BASH_ENV="$fakebin/clock-env.sh" \
         FM_TEST_PREVIOUS_BASH_ENV="${BASH_ENV:-}"
       pid=$!
@@ -663,19 +661,19 @@ test_decimal_resurface_and_zero_defaults() (
       ack_stopped_cycle "$state" || fail "could not acknowledge $kind resurface fixture"
       age=100
       [ "$value" != 0100 ] || age=85
-      set_mtime "$((now - age))" "$marker"
+      fm_test_kv_set_mtime "$state" "$marker" "$((now - age))"
       watch_ledger "$state" "$fakebin" "$out" FM_OPEN_LOOPS_INTERVAL="$interval" \
         FM_OPEN_LOOPS_RESURFACE="$value" FM_OPEN_LOOPS_BIN="$fakebin/failing-open-loops" \
-        FM_TEST_DATE_NOW="$now" FM_CHECK_INTERVAL=99999999 FM_HEARTBEAT=99999999 \
+        FM_TEST_DATE_NOW="$now" FM_STORE_NOW="$now" FM_CHECK_INTERVAL=99999999 FM_HEARTBEAT=99999999 \
         FM_HOME_SUMMARY_INTERVAL=99999999 BASH_ENV="$fakebin/clock-env.sh" \
         FM_TEST_PREVIOUS_BASH_ENV="${BASH_ENV:-}"
       pid=$!
       wait_poll_cycle "$state" "$pid" || { reap "$pid"; fail "$kind resurface $value did not preserve its decimal/default cooldown"; }
-      [ ! -s "$state/.wake-queue" ] || { reap "$pid"; fail "$kind resurface $value queued prematurely"; }
+      [ "$(fm_test_wake_count "$state")" = 0 ] || { reap "$pid"; fail "$kind resurface $value queued prematurely"; }
       if [ "$value" = 0100 ]; then
-        set_mtime "$((now - 120))" "$marker"
+        fm_test_kv_set_mtime "$state" "$marker" "$((now - 120))"
         wait_watch_exit "$pid" || { reap "$pid"; fail "$kind decimal resurface did not expire after 100 seconds"; }
-        grep -q 'open-loop-ledger' "$state/.wake-queue" || fail "$kind decimal resurface expiry was not durable"
+        fm_test_wake_has "$state" 'open-loop-ledger' || fail "$kind decimal resurface expiry was not durable"
       else
         reap "$pid"
       fi
@@ -706,14 +704,14 @@ SH
     pid=$!
     wait_watch_exit "$pid" || { reap "$pid"; fail "initial real overdue publication did not wake"; }
     ack_stopped_cycle "$state" || fail "could not acknowledge initial overdue recovery fixture"
-    digest=$(cat "$state/.open-loops-surfaced")
-    surfaced=$(file_mtime "$state/.open-loops-surfaced")
+    digest=$(fm_test_kv_get "$state" open_loops_surfaced)
+    surfaced=$(fm_test_kv_mtime "$state" open_loops_surfaced)
     set_mtime "$(( $(date +%s) - 600 ))" "$state/open-loops.json"
     watch_ledger "$state" "$fakebin" "$out" FM_OPEN_LOOPS_INTERVAL=10 \
       FM_OPEN_LOOPS_BIN="$fakebin/failing-open-loops"
     pid=$!
     wait_watch_exit "$pid" || { reap "$pid"; fail "first stale incident did not wake"; }
-    [ -e "$state/.open-loops-stale-surfaced" ] || fail "first incident did not commit stale cooldown"
+    [ -n "$(fm_test_kv_get "$state" open_loops_stale_surfaced)" ] || fail "first incident did not commit stale cooldown"
     ack_stopped_cycle "$state" || fail "could not acknowledge first stale incident"
     FM_HOME="$dir" NM_HOME="$dir/nm" FM_STATE_OVERRIDE="$state" \
       FM_DATA_OVERRIDE="$dir/data" FM_CONFIG_OVERRIDE="$dir/config" \
@@ -721,29 +719,28 @@ SH
       || fail "real collector could not publish recovery while watcher was stopped"
     jq -e '.complete == true and any(.rows[]; .subject == "recovery-obligation" and .overdue)' \
       "$state/open-loops.json" >/dev/null || fail "recovery did not publish the actual obligation"
-    [ ! -e "$state/.open-loops-stale-surfaced" ] || fail "successful real publication did not rearm stale suppression"
-    [ "$(cat "$state/.open-loops-surfaced")" = "$digest" ] \
-      && [ "$(file_mtime "$state/.open-loops-surfaced")" = "$surfaced" ] \
+    [ -z "$(fm_test_kv_get "$state" open_loops_stale_surfaced)" ] || fail "successful real publication did not rearm stale suppression"
+    [ "$(fm_test_kv_get "$state" open_loops_surfaced)" = "$digest" ] \
+      && [ "$(fm_test_kv_mtime "$state" open_loops_surfaced)" = "$surfaced" ] \
       || fail "recovery publication reset unchanged overdue cooldown"
     watch_ledger "$state" "$fakebin" "$out" FM_OPEN_LOOPS_INTERVAL=999999
     pid=$!
     wait_poll_cycle "$state" "$pid" || { reap "$pid"; fail "fresh recovery re-alerted unchanged overdue rows"; }
-    [ ! -s "$state/.wake-queue" ] || { reap "$pid"; fail "fresh recovery queued unchanged overdue rows"; }
+    [ "$(fm_test_wake_count "$state")" = 0 ] || { reap "$pid"; fail "fresh recovery queued unchanged overdue rows"; }
     reap "$pid"
     if [ "$second" = aged ]; then
       set_mtime "$(( $(date +%s) - 600 ))" "$state/open-loops.json"
     else
       rm "$state/open-loops.json"
-      : > "$state/.open-loops-started"
-      set_mtime "$(( $(date +%s) - 600 ))" "$state/.open-loops-started"
+      fm_test_kv_touch "$state" open_loops_started 1 -600
     fi
     watch_ledger "$state" "$fakebin" "$out" FM_OPEN_LOOPS_INTERVAL=10 \
       FM_OPEN_LOOPS_BIN="$fakebin/failing-open-loops"
     pid=$!
     wait_watch_exit "$pid" || { reap "$pid"; fail "$second second stale incident was suppressed by the first cooldown"; }
     grep -q 'check: open-loop-ledger-stale' "$out" || fail "$second second incident was not an actionable stale exit"
-    grep -q 'open-loop-ledger-stale' "$state/.wake-queue" || fail "$second second stale incident was not durable"
-    [ -e "$state/.open-loops-stale-surfaced" ] || fail "$second second incident did not commit its own cooldown"
+    fm_test_wake_has "$state" 'open-loop-ledger-stale' || fail "$second second stale incident was not durable"
+    [ -n "$(fm_test_kv_get "$state" open_loops_stale_surfaced)" ] || fail "$second second incident did not commit its own cooldown"
   done
   pass "real publication between stopped watchers rearms aged/missing stale incidents without resetting overdue cooldown"
 }
@@ -753,6 +750,7 @@ test_fresh_observation_rearms_recovery_during_blocked_stale_append() {
   for kind in aged missing; do
     dir=$(make_case "ledger-blocked-recovery-$kind")
     state="$dir/state"; fakebin="$dir/fakebin"; out="$dir/watch.out"
+    fm_test_watch_install_wake_wait_python3 "$fakebin"
     mkdir -p "$dir/collector-bin" "$dir/data" "$dir/config" "$dir/projects" "$dir/nm"
     cp "$ROOT/bin/fm-open-loops.sh" "$ROOT/bin/fm_open_loops.py" "$ROOT/bin/fm-duration.py" "$ROOT/bin/fm-gh-rest.sh" "$dir/collector-bin/"
     cat > "$dir/collector-bin/fm-fleet-snapshot.sh" <<'SH'
@@ -772,29 +770,27 @@ SH
     wait_watch_exit "$pid" \
       || { reap "$pid"; fail "$kind initial overdue publication did not wake"; }
     ack_stopped_cycle "$state" || fail "$kind initial overdue wake could not be acknowledged"
-    digest=$(cat "$state/.open-loops-surfaced")
-    surfaced=$(file_mtime "$state/.open-loops-surfaced")
+    digest=$(fm_test_kv_get "$state" open_loops_surfaced)
+    surfaced=$(fm_test_kv_mtime "$state" open_loops_surfaced)
     : > "$state/.test-poll-hold"
     watch_ledger "$state" "$fakebin" "$out" FM_OPEN_LOOPS_INTERVAL=60 \
       FM_OPEN_LOOPS_RESURFACE=21600 FM_OPEN_LOOPS_BIN="$fakebin/failing-open-loops"
     pid=$!
     wait_for_file "$state/.test-poll-completed-$pid" "$pid" \
       || { reap "$pid"; fail "$kind blocked-recovery watcher did not arm"; }
-    mkdir "$state/.wake-queue.lock" || fail "$kind could not block the wake queue"
-    printf '%s\n' "$$" > "$state/.wake-queue.lock/pid"
+    : > "$state/.test-hold-wake-append"
     if [ "$kind" = aged ]; then
       set_mtime "$(( $(date +%s) - 600 ))" "$state/open-loops.json"
     else
       rm "$state/open-loops.json"
-      : > "$state/.open-loops-started"
-      set_mtime "$(( $(date +%s) - 600 ))" "$state/.open-loops-started"
+      fm_test_kv_touch "$state" open_loops_started 1 -600
     fi
     rm -f "$state/.test-poll-hold"
     wait_for_file "$state/.test-wake-append-wait-$pid" "$pid" \
       || { reap "$pid"; fail "$kind stale notification did not block in queue append"; }
-    [ ! -e "$state/.open-loops-stale-surfaced" ] \
+    [ -z "$(fm_test_kv_get "$state" open_loops_stale_surfaced)" ] \
       || { reap "$pid"; fail "$kind blocked append committed stale suppression"; }
-    [ ! -s "$state/.wake-queue" ] \
+    [ "$(fm_test_wake_count "$state")" = 0 ] \
       || { reap "$pid"; fail "$kind blocked append bypassed the queue lock"; }
     FM_HOME="$dir" NM_HOME="$dir/nm" FM_STATE_OVERRIDE="$state" \
       FM_DATA_OVERRIDE="$dir/data" FM_CONFIG_OVERRIDE="$dir/config" \
@@ -803,30 +799,29 @@ SH
     jq -e '.complete == true and any(.rows[]; .subject == "blocked-recovery-obligation" and .overdue)' \
       "$state/open-loops.json" >/dev/null \
       || { reap "$pid"; fail "$kind concurrent recovery did not publish the real obligation"; }
-    [ ! -e "$state/.open-loops-stale-surfaced" ] \
+    [ -z "$(fm_test_kv_get "$state" open_loops_stale_surfaced)" ] \
       || { reap "$pid"; fail "$kind recovery publication retained stale suppression"; }
-    rm -f "$state/.wake-queue.lock/pid"
-    rmdir "$state/.wake-queue.lock"
+    rm -f "$state/.test-hold-wake-append"
     wait_watch_exit "$pid" \
       || { reap "$pid"; fail "$kind historical stale wake was lost after queue release"; }
-    count=$(awk -F '\t' '$3 == "check" && $4 == "open-loop-ledger-stale" { n++ } END { print n+0 }' "$state/.wake-queue")
+    count=$(fm_test_wake_lines "$state" | awk -F '\t' '$3 == "check" && $4 == "open-loop-ledger-stale" { n++ } END { print n+0 }')
     [ "$count" -eq 1 ] || fail "$kind historical stale notification was not queued exactly once"
     assert_ledger_queue_reason "$state" "$out" open-loop-ledger-stale
-    [ -e "$state/.open-loops-stale-surfaced" ] \
+    [ -n "$(fm_test_kv_get "$state" open_loops_stale_surfaced)" ] \
       || fail "$kind fixture did not recreate stale suppression after recovery"
-    cooldown=$(file_mtime "$state/.open-loops-stale-surfaced")
+    cooldown=$(fm_test_kv_mtime "$state" open_loops_stale_surfaced)
     ack_stopped_cycle "$state" || fail "$kind historical stale wake could not be acknowledged"
     watch_ledger "$state" "$fakebin" "$out" FM_OPEN_LOOPS_INTERVAL=60 \
       FM_OPEN_LOOPS_RESURFACE=21600 FM_OPEN_LOOPS_BIN="$fakebin/failing-open-loops"
     pid=$!
     wait_poll_cycle "$state" "$pid" \
       || { reap "$pid"; fail "$kind fresh observation re-alerted unchanged overdue rows"; }
-    [ ! -e "$state/.open-loops-stale-surfaced" ] \
+    [ -z "$(fm_test_kv_get "$state" open_loops_stale_surfaced)" ] \
       || { reap "$pid"; fail "$kind fresh observation retained the recreated stale cooldown"; }
-    [ ! -s "$state/.wake-queue" ] \
+    [ "$(fm_test_wake_count "$state")" = 0 ] \
       || { reap "$pid"; fail "$kind fresh observation queued unchanged overdue rows"; }
-    [ "$(cat "$state/.open-loops-surfaced")" = "$digest" ] \
-      && [ "$(file_mtime "$state/.open-loops-surfaced")" = "$surfaced" ] \
+    [ "$(fm_test_kv_get "$state" open_loops_surfaced)" = "$digest" ] \
+      && [ "$(fm_test_kv_mtime "$state" open_loops_surfaced)" = "$surfaced" ] \
       || { reap "$pid"; fail "$kind recovery reset unchanged overdue suppression"; }
     [ "$(( $(date +%s) - cooldown ))" -lt 21600 ] \
       || { reap "$pid"; fail "$kind regression exceeded the original stale cooldown"; }
@@ -834,18 +829,17 @@ SH
       set_mtime "$(( $(date +%s) - 600 ))" "$state/open-loops.json"
     else
       rm "$state/open-loops.json"
-      : > "$state/.open-loops-started"
-      set_mtime "$(( $(date +%s) - 600 ))" "$state/.open-loops-started"
+      fm_test_kv_touch "$state" open_loops_started 1 -600
     fi
     wait_watch_exit "$pid" \
       || { reap "$pid"; fail "$kind distinct outage was suppressed after fresh observation"; }
-    count=$(awk -F '\t' '$3 == "check" && $4 == "open-loop-ledger-stale" { n++ } END { print n+0 }' "$state/.wake-queue")
+    count=$(fm_test_wake_lines "$state" | awk -F '\t' '$3 == "check" && $4 == "open-loop-ledger-stale" { n++ } END { print n+0 }')
     [ "$count" -eq 1 ] || fail "$kind distinct outage did not queue exactly one stale notification"
     assert_ledger_queue_reason "$state" "$out" open-loop-ledger-stale
-    [ -e "$state/.open-loops-stale-surfaced" ] \
+    [ -n "$(fm_test_kv_get "$state" open_loops_stale_surfaced)" ] \
       || fail "$kind distinct outage did not commit its own stale cooldown"
-    [ "$(cat "$state/.open-loops-surfaced")" = "$digest" ] \
-      && [ "$(file_mtime "$state/.open-loops-surfaced")" = "$surfaced" ] \
+    [ "$(fm_test_kv_get "$state" open_loops_surfaced)" = "$digest" ] \
+      && [ "$(fm_test_kv_mtime "$state" open_loops_surfaced)" = "$surfaced" ] \
       || fail "$kind distinct outage changed unchanged-overdue suppression"
   done
   pass "fresh observation rearms aged/missing outages after real recovery races a blocked stale append"
@@ -895,38 +889,38 @@ test_corrupt_fresh_ledger_preserves_cooldowns_until_valid_degraded_recovery() {
   wait_watch_exit "$pid" \
     || { reap "$pid"; fail "malformed initial overdue ledger did not wake"; }
   ack_stopped_cycle "$state" || fail "malformed initial overdue wake could not be acknowledged"
-  digest=$(cat "$state/.open-loops-surfaced")
-  surfaced=$(file_mtime "$state/.open-loops-surfaced")
-  printf 'continuous outage\n' > "$state/.open-loops-stale-surfaced"
-  stale_mtime=$(file_mtime "$state/.open-loops-stale-surfaced")
+  digest=$(fm_test_kv_get "$state" open_loops_surfaced)
+  surfaced=$(fm_test_kv_mtime "$state" open_loops_surfaced)
+  fm_test_kv_set "$state" open_loops_stale_surfaced 'continuous outage'
+  stale_mtime=$(fm_test_kv_mtime "$state" open_loops_stale_surfaced)
   printf '{\n' > "$state/open-loops.json"
   watch_ledger "$state" "$fakebin" "$out" FM_OPEN_LOOPS_INTERVAL=60 \
     FM_OPEN_LOOPS_RESURFACE=21600 FM_OPEN_LOOPS_BIN="$fakebin/failing-open-loops"
   pid=$!
   wait_poll_cycle "$state" "$pid" \
     || { reap "$pid"; fail "malformed fresh corrupt ledger woke unexpectedly"; }
-  [ "$(cat "$state/.open-loops-stale-surfaced" 2>/dev/null)" = 'continuous outage' ] \
-    && [ "$(file_mtime "$state/.open-loops-stale-surfaced")" = "$stale_mtime" ] \
+  [ "$(fm_test_kv_get "$state" open_loops_stale_surfaced)" = 'continuous outage' ] \
+    && [ "$(fm_test_kv_mtime "$state" open_loops_stale_surfaced)" = "$stale_mtime" ] \
     || { reap "$pid"; fail "malformed fresh corrupt ledger falsely ended its outage cooldown"; }
-  [ "$(cat "$state/.open-loops-surfaced")" = "$digest" ] \
-    && [ "$(file_mtime "$state/.open-loops-surfaced")" = "$surfaced" ] \
+  [ "$(fm_test_kv_get "$state" open_loops_surfaced)" = "$digest" ] \
+    && [ "$(fm_test_kv_mtime "$state" open_loops_surfaced)" = "$surfaced" ] \
     || { reap "$pid"; fail "malformed fresh corrupt ledger changed overdue suppression"; }
   set_mtime "$(( $(date +%s) - 600 ))" "$state/open-loops.json"
   wait_poll_cycle "$state" "$pid" \
     || { reap "$pid"; fail "malformed continuous corrupt outage lost its cooldown"; }
-  [ "$(file_mtime "$state/.open-loops-stale-surfaced")" = "$stale_mtime" ] \
+  [ "$(fm_test_kv_mtime "$state" open_loops_stale_surfaced)" = "$stale_mtime" ] \
     || { reap "$pid"; fail "malformed continuous outage advanced stale suppression"; }
-  [ ! -s "$state/.wake-queue" ] \
+  [ "$(fm_test_wake_count "$state")" = 0 ] \
     || { reap "$pid"; fail "malformed continuous corrupt outage queued another wake"; }
   jq '.complete = false' "$dir/valid-ledger.json" > "$state/open-loops.json"
   wait_poll_cycle "$state" "$pid" \
     || { reap "$pid"; fail "malformed valid degraded recovery re-alerted unchanged overdue rows"; }
-  [ ! -e "$state/.open-loops-stale-surfaced" ] \
+  [ -z "$(fm_test_kv_get "$state" open_loops_stale_surfaced)" ] \
     || { reap "$pid"; fail "malformed valid degraded publication did not end stale suppression"; }
-  [ "$(cat "$state/.open-loops-surfaced")" = "$digest" ] \
-    && [ "$(file_mtime "$state/.open-loops-surfaced")" = "$surfaced" ] \
+  [ "$(fm_test_kv_get "$state" open_loops_surfaced)" = "$digest" ] \
+    && [ "$(fm_test_kv_mtime "$state" open_loops_surfaced)" = "$surfaced" ] \
     || { reap "$pid"; fail "malformed valid degraded recovery changed overdue suppression"; }
-  [ ! -s "$state/.wake-queue" ] \
+  [ "$(fm_test_wake_count "$state")" = 0 ] \
     || { reap "$pid"; fail "malformed valid degraded recovery queued unchanged overdue rows"; }
   reap "$pid"
   pass "fresh corrupt ledgers preserve continuous-outage and overdue cooldowns while valid degraded reports rearm stale incidents"
@@ -1080,8 +1074,8 @@ watch_canonical_ledger() {
 }
 
 copy_delivered_cooldowns() {
-  cp "$1/.open-loops-surfaced" "$2/.open-loops-surfaced"
-  cp -p "$1/.open-loops-resurfaced" "$2/.open-loops-resurfaced"
+  fm_test_kv_copy "$1" "$2" open_loops_surfaced
+  fm_test_kv_copy "$1" "$2" open_loops_resurfaced
 }
 
 test_canonical_reopening_notifies_without_an_absence_observation() {
@@ -1096,41 +1090,41 @@ test_canonical_reopening_notifies_without_an_absence_observation() {
     assert_ledger_queue_reason "$first/state" "$first/watch.out" open-loop-ledger
     cycle=$(make_case "canonical-cycle-$kind");state="$cycle/state";out="$cycle/watch.out";fakebin="$dir/fakebin"
     copy_delivered_cooldowns "$first/state" "$state"
-    marker=$(cat "$state/.open-loops-surfaced");periodic=$(file_mtime "$state/.open-loops-resurfaced")
+    marker=$(fm_test_kv_get "$state" open_loops_surfaced);periodic=$(fm_test_kv_mtime "$state" open_loops_resurfaced)
     publish_recorded_ledger "$dir/ledgers/first.json" "$state"
     watch_canonical_ledger "$state" "$fakebin" "$out" "$dir/collector-home";pid=$!
     wait_poll_cycle "$state" "$pid" 100 || { reap "$pid"; fail "$kind unchanged episode woke"; }
-    [ ! -s "$state/.wake-queue" ] && [ "$(cat "$state/.open-loops-surfaced")" = "$marker" ] \
+    [ "$(fm_test_wake_count "$state")" = 0 ] && [ "$(fm_test_kv_get "$state" open_loops_surfaced)" = "$marker" ] \
       || { reap "$pid"; fail "$kind unchanged episode lost suppression"; }
     publish_recorded_ledger "$dir/ledgers/unrelated.json" "$state"
     wait_poll_cycle "$state" "$pid" 100 || { reap "$pid"; fail "$kind unrelated append woke"; }
-    [ ! -s "$state/.wake-queue" ] && [ "$(cat "$state/.open-loops-surfaced")" = "$marker" ] \
+    [ "$(fm_test_wake_count "$state")" = 0 ] && [ "$(fm_test_kv_get "$state" open_loops_surfaced)" = "$marker" ] \
       || { reap "$pid"; fail "$kind unrelated append changed notification identity"; }
     # Resolution and identical reopening both precede this one publication.
     publish_recorded_ledger "$dir/ledgers/reopened.json" "$state"
     wait_watch_exit "$pid" || { reap "$pid"; fail "$kind new opening inherited predecessor notification"; }
     assert_ledger_queue_reason "$state" "$out" open-loop-ledger
-    [ "$(cat "$state/.open-loops-surfaced")" != "$marker" ] || fail "$kind recurrence did not advance its dedicated marker"
-    [ "$(file_mtime "$state/.open-loops-resurfaced")" = "$periodic" ] || fail "$kind recurrence used periodic rescue"
+    [ "$(fm_test_kv_get "$state" open_loops_surfaced)" != "$marker" ] || fail "$kind recurrence did not advance its dedicated marker"
+    [ "$(fm_test_kv_mtime "$state" open_loops_resurfaced)" = "$periodic" ] || fail "$kind recurrence used periodic rescue"
     # Continue from that successful modern delivery's markers, without an absent
     # publication or rescue boundary, and prove the new opening now stays quiet.
     settled=$(make_case "canonical-settled-$kind");state="$settled/state";out="$settled/watch.out"
     copy_delivered_cooldowns "$cycle/state" "$state"
-    marker=$(cat "$state/.open-loops-surfaced");marker_time=$(file_mtime "$state/.open-loops-surfaced")
+    marker=$(fm_test_kv_get "$state" open_loops_surfaced);marker_time=$(fm_test_kv_mtime "$state" open_loops_surfaced)
     publish_recorded_ledger "$dir/ledgers/reopened.json" "$state"
     watch_canonical_ledger "$state" "$fakebin" "$out" "$dir/collector-home";pid=$!
     wait_poll_cycle "$state" "$pid" 100 || { reap "$pid"; fail "$kind new opening reread did not settle"; }
-    [ ! -s "$state/.wake-queue" ] && [ ! -s "$out" ] \
-      && [ "$(cat "$state/.open-loops-surfaced")" = "$marker" ] \
-      && [ "$(file_mtime "$state/.open-loops-surfaced")" = "$marker_time" ] \
-      && [ "$(file_mtime "$state/.open-loops-resurfaced")" = "$periodic" ] \
+    [ "$(fm_test_wake_count "$state")" = 0 ] && [ ! -s "$out" ] \
+      && [ "$(fm_test_kv_get "$state" open_loops_surfaced)" = "$marker" ] \
+      && [ "$(fm_test_kv_mtime "$state" open_loops_surfaced)" = "$marker_time" ] \
+      && [ "$(fm_test_kv_mtime "$state" open_loops_resurfaced)" = "$periodic" ] \
       || { reap "$pid"; fail "$kind unchanged new opening queued or committed another notification"; }
     publish_recorded_ledger "$dir/ledgers/reopened-unrelated.json" "$state"
     wait_poll_cycle "$state" "$pid" 100 || { reap "$pid"; fail "$kind new opening unrelated append woke"; }
-    [ ! -s "$state/.wake-queue" ] && [ ! -s "$out" ] \
-      && [ "$(cat "$state/.open-loops-surfaced")" = "$marker" ] \
-      && [ "$(file_mtime "$state/.open-loops-surfaced")" = "$marker_time" ] \
-      && [ "$(file_mtime "$state/.open-loops-resurfaced")" = "$periodic" ] \
+    [ "$(fm_test_wake_count "$state")" = 0 ] && [ ! -s "$out" ] \
+      && [ "$(fm_test_kv_get "$state" open_loops_surfaced)" = "$marker" ] \
+      && [ "$(fm_test_kv_mtime "$state" open_loops_surfaced)" = "$marker_time" ] \
+      && [ "$(fm_test_kv_mtime "$state" open_loops_resurfaced)" = "$periodic" ] \
       || { reap "$pid"; fail "$kind unrelated append replayed the modern notification"; }
     publish_recorded_ledger "$dir/ledgers/new-question.json" "$state"
     wait_watch_exit "$pid" || { reap "$pid"; fail "$kind settled consumer lost genuine new-question eligibility"; }
@@ -1162,25 +1156,25 @@ test_legacy_projection_migrates_once_then_current_identity_settles() {
   assert_ledger_queue_reason "$first/state" "$first/watch.out" open-loop-ledger
   cycle=$(make_case canonical-legacy-cycle);state="$cycle/state";out="$cycle/watch.out"
   copy_delivered_cooldowns "$first/state" "$state"
-  marker=$(cat "$state/.open-loops-surfaced");periodic=$(file_mtime "$state/.open-loops-resurfaced")
+  marker=$(fm_test_kv_get "$state" open_loops_surfaced);periodic=$(fm_test_kv_mtime "$state" open_loops_resurfaced)
   # The six legacy fields match although the real current source/opening differs.
   publish_recorded_ledger "$dir/ledgers/legacy-reopened.json" "$state"
   watch_canonical_ledger "$state" "$dir/fakebin" "$out" "$dir/collector-home";pid=$!
   wait_poll_cycle "$state" "$pid" 100 || { reap "$pid"; fail "legacy consumer rehashed mutable source"; }
-  [ ! -s "$state/.wake-queue" ] && [ "$(cat "$state/.open-loops-surfaced")" = "$marker" ] \
+  [ "$(fm_test_wake_count "$state")" = 0 ] && [ "$(fm_test_kv_get "$state" open_loops_surfaced)" = "$marker" ] \
     || { reap "$pid"; fail "absent-token fallback changed its exact six-field identity"; }
   publish_recorded_ledger "$dir/ledgers/reopened.json" "$state"
   wait_watch_exit "$pid" || { reap "$pid"; fail "upgrading the legacy marker did not notify"; }
   assert_ledger_queue_reason "$state" "$out" open-loop-ledger
-  [ "$(cat "$state/.open-loops-surfaced")" != "$marker" ] || fail "migration did not advance its marker"
-  [ "$(file_mtime "$state/.open-loops-resurfaced")" = "$periodic" ] || fail "migration used a periodic rescue"
+  [ "$(fm_test_kv_get "$state" open_loops_surfaced)" != "$marker" ] || fail "migration did not advance its marker"
+  [ "$(fm_test_kv_mtime "$state" open_loops_resurfaced)" = "$periodic" ] || fail "migration used a periodic rescue"
   settled=$(make_case canonical-upgraded-cycle);state="$settled/state";out="$settled/watch.out"
   copy_delivered_cooldowns "$cycle/state" "$state"
-  marker=$(cat "$state/.open-loops-surfaced")
+  marker=$(fm_test_kv_get "$state" open_loops_surfaced)
   publish_recorded_ledger "$dir/ledgers/reopened.json" "$state"
   watch_canonical_ledger "$state" "$dir/fakebin" "$out" "$dir/collector-home";pid=$!
   wait_poll_cycle "$state" "$pid" 100 || { reap "$pid"; fail "upgraded unchanged opening did not settle"; }
-  [ ! -s "$state/.wake-queue" ] && [ "$(cat "$state/.open-loops-surfaced")" = "$marker" ] \
+  [ "$(fm_test_wake_count "$state")" = 0 ] && [ "$(fm_test_kv_get "$state" open_loops_surfaced)" = "$marker" ] \
     || { reap "$pid"; fail "migration caused repeated unchanged notifications"; }
   publish_recorded_ledger "$dir/ledgers/new-question.json" "$state"
   wait_watch_exit "$pid" || { reap "$pid"; fail "quiet upgraded consumer lost new-question eligibility"; }
@@ -1207,33 +1201,33 @@ test_result_followup_notifies_once_then_settles() {
     wait_watch_exit "$pid" || { reap "$pid"; fail "$kind initial result fixture did not notify"; }
     cycle=$(make_case "result-cycle-$kind");state="$cycle/state";out="$cycle/watch.out"
     copy_delivered_cooldowns "$first/state" "$state"
-    marker=$(cat "$state/.open-loops-surfaced");periodic=$(file_mtime "$state/.open-loops-resurfaced")
+    marker=$(fm_test_kv_get "$state" open_loops_surfaced);periodic=$(fm_test_kv_mtime "$state" open_loops_resurfaced)
     publish_recorded_ledger "$dir/ledgers/steer-before.json" "$state"
     watch_canonical_ledger "$state" "$dir/fakebin" "$out" "$dir/collector-home";pid=$!
     wait_poll_cycle "$state" "$pid" 100 || { reap "$pid"; fail "$kind current delivery woke early"; }
-    [ ! -s "$state/.wake-queue" ] && [ "$(cat "$state/.open-loops-surfaced")" = "$marker" ] \
+    [ "$(fm_test_wake_count "$state")" = 0 ] && [ "$(fm_test_kv_get "$state" open_loops_surfaced)" = "$marker" ] \
       || { reap "$pid"; fail "$kind result wait did not stay quiet before its deadline"; }
     publish_recorded_ledger "$dir/ledgers/steer-due.json" "$state"
     wait_watch_exit "$pid" || { reap "$pid"; fail "$kind due result follow-up did not notify"; }
     assert_ledger_queue_reason "$state" "$out" open-loop-ledger "$((2 + coverage))"
-    [ "$(file_mtime "$state/.open-loops-resurfaced")" = "$periodic" ] \
+    [ "$(fm_test_kv_mtime "$state" open_loops_resurfaced)" = "$periodic" ] \
       || fail "$kind result follow-up relied on periodic rescue"
     settled=$(make_case "result-settled-$kind");state="$settled/state";out="$settled/watch.out"
     copy_delivered_cooldowns "$cycle/state" "$state"
-    marker=$(cat "$state/.open-loops-surfaced")
+    marker=$(fm_test_kv_get "$state" open_loops_surfaced)
     publish_recorded_ledger "$dir/ledgers/steer-due.json" "$state"
     watch_canonical_ledger "$state" "$dir/fakebin" "$out" "$dir/collector-home";pid=$!
     wait_poll_cycle "$state" "$pid" 100 || { reap "$pid"; fail "$kind due result replayed a notification"; }
     publish_recorded_ledger "$dir/ledgers/steer-due-unrelated.json" "$state"
     wait_poll_cycle "$state" "$pid" 100 || { reap "$pid"; fail "$kind unrelated progress replayed result follow-up"; }
-    [ ! -s "$state/.wake-queue" ] && [ ! -s "$out" ] \
-      && [ "$(cat "$state/.open-loops-surfaced")" = "$marker" ] \
+    [ "$(fm_test_wake_count "$state")" = 0 ] && [ ! -s "$out" ] \
+      && [ "$(fm_test_kv_get "$state" open_loops_surfaced)" = "$marker" ] \
       || { reap "$pid"; fail "$kind due result did not settle"; }
     publish_recorded_ledger "$dir/ledgers/steer-renewed.json" "$state"
     wait_poll_cycle "$state" "$pid" 100 || { reap "$pid"; fail "$kind renewal itself replayed its notification"; }
     publish_recorded_ledger "$dir/ledgers/steer-renewed-before.json" "$state"
     wait_poll_cycle "$state" "$pid" 100 || { reap "$pid"; fail "$kind renewed delivery woke before its own deadline"; }
-    [ ! -s "$state/.wake-queue" ] && [ "$(cat "$state/.open-loops-surfaced")" = "$marker" ] \
+    [ "$(fm_test_wake_count "$state")" = 0 ] && [ "$(fm_test_kv_get "$state" open_loops_surfaced)" = "$marker" ] \
       || { reap "$pid"; fail "$kind current renewal did not stay quiet"; }
     publish_recorded_ledger "$dir/ledgers/steer-renewed-due.json" "$state"
     wait_watch_exit "$pid" || { reap "$pid"; fail "$kind second result deadline did not notify"; }
@@ -1244,7 +1238,7 @@ test_result_followup_notifies_once_then_settles() {
     publish_recorded_ledger "$dir/ledgers/steer-renewed-unrelated.json" "$state"
     watch_canonical_ledger "$state" "$dir/fakebin" "$out" "$dir/collector-home";pid=$!
     wait_poll_cycle "$state" "$pid" 100 || { reap "$pid"; fail "$kind second due result did not settle"; }
-    [ ! -s "$state/.wake-queue" ] || { reap "$pid"; fail "$kind second result replayed"; }
+    [ "$(fm_test_wake_count "$state")" = 0 ] || { reap "$pid"; fail "$kind second result replayed"; }
     publish_recorded_ledger "$dir/ledgers/steer-next-question.json" "$state"
     wait_watch_exit "$pid" || { reap "$pid"; fail "$kind settled result lost distinct-question notification"; }
     assert_ledger_queue_reason "$state" "$out" open-loop-ledger
@@ -1267,16 +1261,16 @@ test_unavailable_result_notifies_again_after_recovery() {
     else current=available-renewed;due=unavailable-again;fi
     cycle=$(make_case "consumer-result-$stage");state="$cycle/state";out="$cycle/watch.out"
     copy_delivered_cooldowns "$previous" "$state"
-    marker=$(cat "$state/.open-loops-surfaced");periodic=$(file_mtime "$state/.open-loops-resurfaced")
+    marker=$(fm_test_kv_get "$state" open_loops_surfaced);periodic=$(fm_test_kv_mtime "$state" open_loops_resurfaced)
     publish_recorded_ledger "$dir/ledgers/$current.json" "$state"
     watch_canonical_ledger "$state" "$dir/fakebin" "$out" "$dir/collector-home";pid=$!
     wait_poll_cycle "$state" "$pid" 100 || { reap "$pid"; fail "$stage current consumer result did not stay quiet"; }
-    [ ! -s "$state/.wake-queue" ] && [ "$(cat "$state/.open-loops-surfaced")" = "$marker" ] \
+    [ "$(fm_test_wake_count "$state")" = 0 ] && [ "$(fm_test_kv_get "$state" open_loops_surfaced)" = "$marker" ] \
       || { reap "$pid"; fail "$stage recovery/new delivery itself replayed the result wake"; }
     publish_recorded_ledger "$dir/ledgers/$due.json" "$state"
     wait_watch_exit "$pid" || { reap "$pid"; fail "$stage authoritative unavailability did not notify"; }
     assert_ledger_queue_reason "$state" "$out" open-loop-ledger 3
-    [ "$(file_mtime "$state/.open-loops-resurfaced")" = "$periodic" ] \
+    [ "$(fm_test_kv_mtime "$state" open_loops_resurfaced)" = "$periodic" ] \
       || fail "$stage consumer result depended on periodic rescue"
     previous="$state"
   done
@@ -1285,7 +1279,7 @@ test_unavailable_result_notifies_again_after_recovery() {
   publish_recorded_ledger "$dir/ledgers/unavailable-unchanged.json" "$state"
   watch_canonical_ledger "$state" "$dir/fakebin" "$out" "$dir/collector-home";pid=$!
   wait_poll_cycle "$state" "$pid" 100 || { reap "$pid"; fail "unchanged unavailable result did not settle"; }
-  [ ! -s "$state/.wake-queue" ] || { reap "$pid"; fail "unchanged unavailable result replayed"; }
+  [ "$(fm_test_wake_count "$state")" = 0 ] || { reap "$pid"; fail "unchanged unavailable result replayed"; }
   reap "$pid"
   [ ! -s "$dir/forbidden-calls" ] || fail "consumer result fixture called an external backend"
   pass "same-generation unavailability notifies before its separate age deadline and can notify again after recovery"

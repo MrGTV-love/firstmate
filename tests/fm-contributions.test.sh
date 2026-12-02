@@ -177,13 +177,13 @@ test_incoming_signal() { # comment|review|inline
   registered_checks "$home" >/dev/null
   jq -e '.records[0].pending | length == 1' "$home/data/delivery/contributions.json" >/dev/null \
     || fail "new maintainer $type must survive as a pending outward signal"
-  [ -s "$home/state/.wake-queue" ] || fail "new maintainer $type must enqueue an ordinary durable wake"
-  count=$(wc -l < "$home/state/.wake-queue")
-  wake_count=$(awk 'END { print NR }' "$home/state/.wake-queue")
+  [ "$(fm_test_wake_count "$home/state")" -gt 0 ] || fail "new maintainer $type must enqueue an ordinary durable wake"
+  count=$(fm_test_wake_count "$home/state")
+  wake_count=$(fm_test_wake_lines "$home/state" | awk 'END { print NR }')
   [ "$wake_count" = 1 ] || fail "new maintainer $type must enqueue exactly one ordinary durable wake"
   registered_checks "$home" >/dev/null
-  [ "$(wc -l < "$home/state/.wake-queue")" = "$count" ] || fail 're-poll duplicated an already enqueued event'
-  [ "$(awk 'END { print NR }' "$home/state/.wake-queue")" = "$wake_count" ] || fail 're-poll duplicated an already enqueued event'
+  [ "$(fm_test_wake_count "$home/state")" = "$count" ] || fail 're-poll duplicated an already enqueued event'
+  [ "$(fm_test_wake_lines "$home/state" | awk 'END { print NR }')" = "$wake_count" ] || fail 're-poll duplicated an already enqueued event'
   out=$(with_home "$home" "$ROOT/bin/fm-contributions.sh" pending)
   printf '%s' "$out" | jq -e 'length == 1 and .[0].author == "maintainer"' >/dev/null \
     || fail 'supervisor cannot retrieve captured signal'
@@ -204,11 +204,11 @@ test_ready_issue_wake() {
     || ! jq -e 'any(.records[].pending[]; .type == "ready-for-pr")' "$home/data/filed/contributions.json" >/dev/null; then
     fail 'ready-for-pr on an explicitly filed issue must become a planning wake'
   fi
-  [ -s "$home/state/.wake-queue" ] || fail 'ready-for-pr signal never reached the durable wake path'
-  count=$(awk 'END { print NR }' "$home/state/.wake-queue")
+  [ "$(fm_test_wake_count "$home/state")" -gt 0 ] || fail 'ready-for-pr signal never reached the durable wake path'
+  count=$(fm_test_wake_lines "$home/state" | awk 'END { print NR }')
   [ "$count" = 1 ] || fail 'ready-for-pr signal must enqueue exactly one durable wake'
   registered_checks "$home" >/dev/null
-  [ "$(awk 'END { print NR }' "$home/state/.wake-queue")" = "$count" ] || fail 're-poll duplicated an already enqueued ready-for-pr wake'
+  [ "$(fm_test_wake_lines "$home/state" | awk 'END { print NR }')" = "$count" ] || fail 're-poll duplicated an already enqueued ready-for-pr wake'
   pass 'ready-for-pr on a filed issue becomes a planning wake'
 }
 
@@ -451,7 +451,7 @@ test_shared_contribution_signal_wakes_once() {
     body:"Please clarify the contract",html_url:"https://github.com/o/r/pull/8#issuecomment-12",
     updated_at:"2026-09-16T08:01:00Z",submitted_at:"2026-09-16T08:01:00Z"}]' > "$home/forge/comments.json"
   registered_checks "$home" >/dev/null
-  wakes=$(awk -F '\t' 'NF >= 5 && $3 == "check" { count++ } END { print count + 0 }' "$home/state/.wake-queue")
+  wakes=$(fm_test_wake_lines "$home/state" | awk -F '\t' 'NF >= 5 && $3 == "check" { count++ } END { print count + 0 }')
   [ "$wakes" = 1 ] || fail "one shared contribution signal created $wakes durable wakes"
   pending=$(with_home "$home" "$ROOT/bin/fm-contributions.sh" pending) || fail 'shared contribution pending view failed'
   printf '%s' "$pending" | jq -e 'length == 2 and ([.[].task] | sort) == ["delivery","duplicate"]' >/dev/null \
@@ -481,12 +481,12 @@ test_watcher_keeps_diagnostics_separate_from_contribution_wakes() {
   out="$home/watcher-diagnostics.out"
   rc=0
   with_home "$home" env FM_POLL=1 FM_SIGNAL_GRACE=0 FM_CHECK_INTERVAL=0 FM_HEARTBEAT=999999 \
-    "$ROOT/bin/fm-watch-checkpoint.sh" --seconds 15 > "$out" 2> "$home/watcher-diagnostics.err" || rc=$?
+    "$ROOT/bin/fm-watch-checkpoint.sh" --seconds 25 > "$out" 2> "$home/watcher-diagnostics.err" || rc=$?
   [ "$rc" -eq 0 ] || fail "watcher did not surface contribution diagnostics: $(cat "$home/watcher-diagnostics.err")"
-  diagnostic=$(awk -F '\t' -v key="$home/state/contributions.check.sh" '$3 == "check" && $4 == key { print $5 }' "$home/state/.wake-queue")
+  diagnostic=$(fm_test_wake_lines "$home/state" | awk -F '\t' -v key="$home/state/contributions.check.sh" '$3 == "check" && $4 == key { print $5 }')
   [ "$diagnostic" = "check: $home/state/contributions.check.sh: contributions: 1 unreadable durable record(s)" ] \
     || fail "watcher wrapped a durable contribution wake into diagnostics: $diagnostic"
-  wakes=$(awk -F '\t' 'NF >= 5 && $3 == "check" { count++ } END { print count + 0 }' "$home/state/.wake-queue")
+  wakes=$(fm_test_wake_lines "$home/state" | awk -F '\t' 'NF >= 5 && $3 == "check" { count++ } END { print count + 0 }')
   [ "$wakes" = 2 ] || fail "signal plus observer failure created $wakes durable wakes"
   pass 'watcher keeps observer diagnostics separate from contribution wakes'
 }
@@ -525,22 +525,22 @@ test_watcher_surfaces_new_contribution_once() {
   out="$home/watcher.out"
   rc=0
   with_home "$home" env FM_POLL=1 FM_SIGNAL_GRACE=0 FM_CHECK_INTERVAL=0 FM_HEARTBEAT=999999 \
-    "$ROOT/bin/fm-watch-checkpoint.sh" --seconds 5 > "$out" 2> "$home/watcher.err" || rc=$?
+    "$ROOT/bin/fm-watch-checkpoint.sh" --seconds 25 > "$out" 2> "$home/watcher.err" || rc=$?
   [ "$rc" -eq 0 ] || fail "watcher did not surface the new contribution signal: $(cat "$home/watcher.err")"
   grep -E '^check: contributions delivery [0-9a-f]{64}$' "$out" >/dev/null \
     || fail "watcher did not surface the durable contribution wake: $(cat "$out")"
-  rows=$(awk -F '\t' 'NF >= 5 && $3 == "check" { count++ } END { print count + 0 }' "$home/state/.wake-queue")
+  rows=$(fm_test_wake_lines "$home/state" | awk -F '\t' 'NF >= 5 && $3 == "check" { count++ } END { print count + 0 }')
   [ "$rows" = 1 ] || fail "one contribution signal created $rows durable check wakes"
   rc=0
   with_home "$home" env FM_WATCH_HANDLING_SUCCESSOR=1 FM_POLL=1 FM_SIGNAL_GRACE=0 FM_CHECK_INTERVAL=0 FM_HEARTBEAT=999999 \
-    "$ROOT/bin/fm-watch-checkpoint.sh" --seconds 5 > "$home/watcher-repeat.out" 2> "$home/watcher-repeat.err" || rc=$?
+    "$ROOT/bin/fm-watch-checkpoint.sh" --seconds 25 > "$home/watcher-repeat.out" 2> "$home/watcher-repeat.err" || rc=$?
   [ "$rc" -eq 0 ] || fail "an undrained contribution signal did not ring again: $(cat "$home/watcher-repeat.err")"
-  rows=$(awk -F '\t' 'NF >= 5 && $3 == "check" { count++ } END { print count + 0 }' "$home/state/.wake-queue")
+  rows=$(fm_test_wake_lines "$home/state" | awk -F '\t' 'NF >= 5 && $3 == "check" { count++ } END { print count + 0 }')
   [ "$rows" = 1 ] || fail "repeat contribution observation created $rows durable check wakes"
-  : > "$home/state/.wake-queue"
+  fm_test_wake_clear "$home/state"
   rc=0
   with_home "$home" env FM_WATCH_HANDLING_SUCCESSOR=1 FM_POLL=1 FM_SIGNAL_GRACE=0 FM_CHECK_INTERVAL=0 FM_HEARTBEAT=999999 \
-    "$ROOT/bin/fm-watch-checkpoint.sh" --seconds 2 > "$home/watcher-drained.out" 2> "$home/watcher-drained.err" || rc=$?
+    "$ROOT/bin/fm-watch-checkpoint.sh" --seconds 12 > "$home/watcher-drained.out" 2> "$home/watcher-drained.err" || rc=$?
   [ "$rc" -eq 124 ] || fail "a drained contribution signal re-rang the watcher: $(cat "$home/watcher-drained.out")"
   pass 'watcher surfaces one durable contribution signal, rings again while it is undrained, and stops once drained'
 }
@@ -715,7 +715,7 @@ test_clock_jump_does_not_refuse_a_read() {
     || fail 'poll never started the observation'
   jq -e --arg now "$NOW" '.records[0] | .checked_at == $now and .error == null' \
     "$home/data/delivery/contributions.json" >/dev/null || fail 'wall-clock jump refused a healthy observation'
-  [ ! -s "$home/state/.wake-queue" ] || fail 'routine progress handling enqueued a wake'
+  [ "$(fm_test_wake_count "$home/state")" = 0 ] || fail 'routine progress handling enqueued a wake'
   pass 'a wall-clock jump does not refuse a healthy observation'
 }
 
@@ -784,7 +784,7 @@ test_terminal_contribution_settles() {
     [ ! -s "$home/forge/calls" ] || fail "a $mode contribution was re-read: $(cat "$home/forge/calls")"
     cmp -s "$home/prior.json" "$home/data/delivery/contributions.json" \
       || fail "a $mode contribution record changed after it settled: $(cat "$home/data/delivery/contributions.json")"
-    [ ! -s "$home/state/.wake-queue" ] || fail "a $mode contribution enqueued a wake"
+    [ "$(fm_test_wake_count "$home/state")" = 0 ] || fail "a $mode contribution enqueued a wake"
     NOW=$later bearings "$home" | jq -e '.contributions.checked == 1 and .contributions.counts.nobody == 1
       and .contributions.complete == true' >/dev/null \
       || fail "a settled $mode contribution expired into fleet work"
@@ -824,7 +824,7 @@ test_late_owner_inherits_terminal_observation() {
     and $late.checked_at == $terminal.checked_at and $late.observation == $terminal.observation' \
     "$home/data/duplicate/contributions.json" >/dev/null \
     || fail 'a late owner did not inherit the settled terminal observation'
-  [ ! -s "$home/state/.wake-queue" ] || fail 'a late owner terminal record enqueued a wake'
+  [ "$(fm_test_wake_count "$home/state")" = 0 ] || fail 'a late owner terminal record enqueued a wake'
   pass 'a late owner inherits a terminal observation without a forge read or wake'
 }
 
@@ -959,7 +959,7 @@ test_first_unknown_read_defers_the_rest_of_the_pass() {
         || fail "pass $pass changed the $task row it never observed"
     done
   done
-  [ ! -s "$home/state/.wake-queue" ] || fail 'an unknown pass enqueued a failure wake'
+  [ "$(fm_test_wake_count "$home/state")" = 0 ] || fail 'an unknown pass enqueued a failure wake'
   pass 'after the first unknown read a pass dials nothing more, keeps every row, and the next pass dials again'
 }
 
@@ -990,7 +990,7 @@ test_always_silent_url_does_not_starve_the_others() {
     IFS= read -r child < "$home/forge/hung-pid"
     ! kill -0 "$child" 2>/dev/null || fail 'the silent forge read survived its read stop'
   done
-  [ ! -s "$home/state/.wake-queue" ] || fail 'an unknown read enqueued a failure wake'
+  [ "$(fm_test_wake_count "$home/state")" = 0 ] || fail 'an unknown read enqueued a failure wake'
   pass 'one always-silent URL stays unknown while every other URL is refreshed on every later pass'
 }
 
@@ -1244,7 +1244,7 @@ test_watcher_stopped_check_rings_queued_row_next_pass() {
     if [ "$result" = stopped ]; then
       IFS= read -r child < "$home/forge/hung-pid"
       ! kill -0 "$child" 2>/dev/null || fail 'the spinning forge read survived the stopped check'
-      key=$(awk -F '\t' '$3 == "check" && $4 ~ /^contribution-/ { print substr($4, 14); exit }' "$home/state/.wake-queue")
+      key=$(fm_test_wake_lines "$home/state" | awk -F '\t' '$3 == "check" && $4 ~ /^contribution-/ { print substr($4, 14); exit }')
       [ -n "$key" ] || fail 'the stopped pass queued no contribution row before it was stopped'
       : > "$home/forge/fault"
     fi

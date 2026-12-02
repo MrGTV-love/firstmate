@@ -61,7 +61,7 @@ test_probe_runs_detached_on_its_interval_with_the_home() {
     *) stop_owned_watcher "$pid"; fail "the probe is started as 'probe' with this home: $(head -n 1 "$state/.probe-calls")" ;;
   esac
   is_live_non_zombie "$pid" || fail "a finished probe must not stop the watcher"
-  [ ! -s "$state/.wake-queue" ] || { stop_owned_watcher "$pid"; fail "a routine probe must not wake firstmate: $(cat "$state/.wake-queue")"; }
+  [ "$(fm_test_wake_count "$state")" = 0 ] || { stop_owned_watcher "$pid"; fail "a routine probe must not wake firstmate: $(fm_test_wake_lines "$state")"; }
   stop_owned_watcher "$pid"
   pass "the poll loop starts the probe detached, on its interval, for this home, without a wake"
 }
@@ -78,7 +78,7 @@ test_first_probe_waits_a_full_interval() {
     stop_owned_watcher "$pid"
     fail "a fresh watcher must not start a probe before one interval has passed"
   fi
-  fm_test_wait_until --while-alive "$pid" --cycles 5 "$(watch_polls_file "$state" "$pid")" -- test -e "$state/.typesafe-health-next" \
+  fm_test_wait_until --while-alive "$pid" --cycles 5 "$(watch_polls_file "$state" "$pid")" -- test -n "$(fm_test_kv_get "$state" typesafe_health_next)" \
     || { stop_owned_watcher "$pid"; fail "the first deadline is recorded so a restart keeps it"; }
   stop_owned_watcher "$pid"
   pass "a fresh watcher leaves session start alone: the first probe waits one full interval"
@@ -108,7 +108,7 @@ test_failing_probe_never_stops_the_poll() {
   pid=$!
   fm_test_wait_until --while-alive "$pid" --cycles 5 "$(watch_polls_file "$state" "$pid")" -- probe_repeated "$state" || { stop_owned_watcher "$pid"; fail "a failing probe must be retried on the next interval"; }
   is_live_non_zombie "$pid" || fail "a failing probe must not stop the watcher"
-  [ ! -s "$state/.wake-queue" ] || { stop_owned_watcher "$pid"; fail "a failing probe must not wake firstmate by itself"; }
+  [ "$(fm_test_wake_count "$state")" = 0 ] || { stop_owned_watcher "$pid"; fail "a failing probe must not wake firstmate by itself"; }
   stop_owned_watcher "$pid"
   pass "a failing probe is retried quietly and never stops the poll"
 }
@@ -152,7 +152,7 @@ test_memory_observation_wakes_with_the_process_identity() {
   }
   wait "$pid" || rc=$?
   [ "$rc" -eq 0 ] || fail "memory alarm stopped watcher with an error: $(cat "$out.err")"
-  assert_contains "$(cat "$state/.wake-queue")" 'xprotectd PID 101' 'the presented memory observation was not durable'
+  fm_test_wake_has "$state" 'xprotectd PID 101' || fail 'the presented memory observation was not durable'
   jq -es '.[-1].source == "probe" and .[-1].alarms[0].pid == 101' "$state/memory-readings.jsonl" >/dev/null \
     || fail 'watcher did not retain the alarm reading'
   # The row stays queued until handling acknowledges it; a handling successor

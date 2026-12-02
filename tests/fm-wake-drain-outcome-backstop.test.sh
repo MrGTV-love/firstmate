@@ -137,7 +137,7 @@ test_branch_annotation_cannot_consume_the_main_resurfacing_backstop() {
   FM_STATE_OVERRIDE="$state" FM_SUPERVISION_ACTOR=branch "$DRAIN" \
     --ack-through "$sequence" --recovery-generation "$generation" \
     || fail "branch acknowledgement failed"
-  [ ! -s "$state/.wake-queue" ] || fail "branch acknowledgement did not consume its queue row"
+  [ "$(fm_test_wake_count "$state")" -eq 0 ] || fail "branch acknowledgement did not consume its queue row"
 
   FM_STATE_OVERRIDE="$state" "$DRAIN" > "$main_out" \
     || fail "main drain failed after the branch lost its wake"
@@ -236,7 +236,7 @@ test_output_failure_does_not_commit_the_backstop_receipt() {
   cat > "$fakebin/cat" <<SH
 #!/usr/bin/env bash
 case "\${1:-}" in
-  "$state"/.status-presentation.prepared.*) exit 1 ;;
+  */fm-status-out.*) exit 1 ;;
 esac
 exec "$real_cat" "\$@"
 SH
@@ -254,24 +254,24 @@ SH
 }
 
 test_receipt_commit_failure_repeats_the_already_presented_backstop() {
-  local dir state fakebin out retry_out final_out real_mv
+  local dir state fakebin out retry_out final_out
   dir=$(make_case receipt-commit-failure)
   state="$dir/state"
   fakebin="$dir/fakebin"
   out="$dir/failed.out"
   retry_out="$dir/retry.out"
   final_out="$dir/final.out"
-  real_mv=$(command -v mv)
   mkdir -p "$fakebin"
 
   printf 'done: presentation precedes its durable receipt\n' > "$state/atomic-task.status"
-  cat > "$fakebin/mv" <<SH
+  cat > "$fakebin/python3" <<SH
 #!/usr/bin/env bash
-for arg in "\$@"; do last=\$arg; done
-if [ "\${last:-}" = "$state/.status-presentation-cursor" ]; then exit 1; fi
-exec "$real_mv" "\$@"
+for arg in "\$@"; do
+  if [ "\${arg:-}" = presentation-commit ]; then exit 1; fi
+done
+exec "$FM_TEST_REAL_PYTHON3" "\$@"
 SH
-  chmod +x "$fakebin/mv"
+  chmod +x "$fakebin/python3"
 
   PATH="$fakebin:$PATH" FM_STATE_OVERRIDE="$state" "$DRAIN" > "$out" \
     || fail "the top-level empty-queue drain changed its compatibility exit on a receipt failure"

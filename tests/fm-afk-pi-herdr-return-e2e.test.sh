@@ -205,7 +205,7 @@ sleep 3
 [ ! -s "$CAPTURE" ] || fail "something submitted into Pi while the away posture stood with no daemon"
 plain=$("$LAB_HELPER" run "$SESSION" pane read "$PRIMARY_PANE" --source recent --lines 200)
 printf '%s' "$plain" | grep -F 'privacy safe human draft' >/dev/null || fail "the pending Pi draft was modified or submitted"
-[ ! -e "$STATE/.subsuper-inject-wedged" ] || fail "a daemon wedge marker appeared with no daemon on Pi"
+[ -z "$(fm_test_kv_get "$STATE" subsuper_inject_wedged)" ] || fail "a daemon wedge marker appeared with no daemon on Pi"
 pass "real Pi/Herdr: nothing injects into the captain pane under the away posture"
 
 # Clear, never submit, the synthetic human draft; then the captain returns with

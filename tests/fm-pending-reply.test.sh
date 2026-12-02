@@ -626,7 +626,7 @@ test_second_missed_turn_escalates_once_and_stays_durable() {
     "blocked [key=pending-reply-$corr]"*pending-reply-missed:*pending-reply-id=$corr*) : ;;
     *) fail "parent status should carry one blocked missed-report line"$'\n'"$status_line" ;;
   esac
-  [ ! -s "$state/.wake-queue" ] || fail "direct escalation must not enqueue a duplicate check wake"
+  [ "$(fm_test_wake_count "$state")" = 0 ] || fail "direct escalation must not enqueue a duplicate check wake"
   # Second escalate must be a no-op (phase no longer recovery_sent).
   if fm_pending_reply_maybe_escalate "$state" "$corr" 2>/dev/null; then
     # Function returns 1 when phase is not recovery_sent - good.
@@ -1260,6 +1260,7 @@ test_relayed_request_recovery_reaches_the_mate() (
   local dir fb log home state rc corr body
   local FM_PENDING_REPLY_SEND_HOOK FM_PENDING_REPLY_NOW
   unset FM_PENDING_REPLY_SEND_HOOK FM_PENDING_REPLY_NOW
+  # shellcheck disable=SC2030 # the function body is a subshell, so dir stays local to it
   dir="$TMP_ROOT/relay-recovery"; mkdir -p "$dir"
   fb=$(make_stubs "$dir"); log="$dir/send.log"
   home=$(setup_parent relay-recovery); state="$home/state"

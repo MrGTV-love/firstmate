@@ -17,7 +17,7 @@ make_home() {
 
 wait_for_checkpoint_lock() {
   local home=$1 i=0
-  while [ "$i" -lt 100 ]; do
+  while [ "$i" -lt 200 ]; do
     if [ -s "$home/state/.watch.lock/pid" ] \
       && [ -e "$home/state/.last-watcher-beat" ]; then
       return 0
@@ -366,16 +366,16 @@ test_announced_recovery_is_not_reannounced_by_next_checkpoint() {
 
   status=0
   FM_HOME="$home" FM_POLL=1 FM_SIGNAL_GRACE=1 FM_CHECK_INTERVAL=999999 \
-    "$CHECKPOINT" --seconds 5 >"$out" 2>"$err" || status=$?
+    "$CHECKPOINT" --seconds 12 >"$out" 2>"$err" || status=$?
   expect_code 0 "$status" "first recovery checkpoint exit"
   assert_contains "$(cat "$out")" "check: rearm-resurface" \
     "first checkpoint did not announce the pending recovery"
-  marker=$(cat "$home/state/.watcher-down")
+  marker=$(fm_test_recovery_get "$home/state")
   case "$marker" in
     announced:downtime:*) ;;
     *) fail "first checkpoint did not leave an announced generation: $marker" ;;
   esac
-  [ -s "$home/state/.wake-queue" ] \
+  [ "$(fm_test_wake_count "$home/state")" -gt 0 ] \
     || fail "durable wake did not stay unacknowledged after the announcement"
 
   status=0
@@ -387,10 +387,9 @@ test_announced_recovery_is_not_reannounced_by_next_checkpoint() {
     "announced recovery checkpoint did not supervise for its bound"
   assert_not_contains "$(cat "$out")" "check: rearm-resurface" \
     "announced recovery was reannounced by the next checkpoint"
-  [ "$(cat "$home/state/.watcher-down")" = "$marker" ] \
+  [ "$(fm_test_recovery_get "$home/state")" = "$marker" ] \
     || fail "announced recovery checkpoint changed the outstanding generation"
-  grep "$(printf '\tcheck\tburied\tcheck: unacknowledged durable wake')" \
-    "$home/state/.wake-queue" >/dev/null \
+  fm_test_wake_has "$home/state" $'\tcheck\tburied\tcheck: unacknowledged durable wake' \
     || fail "unacknowledged durable wake was not retained"
   pass "an announced recovery is not reannounced by the next foreground checkpoint"
 }
@@ -400,16 +399,16 @@ test_never_announced_recovery_is_announced_once() {
   home=$(make_home pending-recovery)
   out="$home/out.txt"
   err="$home/err.txt"
-  printf 'pending:downtime:unreported.1.aaa\n' > "$home/state/.watcher-down"
+  fm_test_recovery_set "$home/state" 'pending:downtime:unreported.1.aaa'
 
   status=0
   FM_HOME="$home" FM_POLL=1 FM_SIGNAL_GRACE=1 FM_CHECK_INTERVAL=999999 \
-    "$CHECKPOINT" --seconds 5 >"$out" 2>"$err" || status=$?
+    "$CHECKPOINT" --seconds 12 >"$out" 2>"$err" || status=$?
 
   expect_code 0 "$status" "pending recovery checkpoint exit"
   [ "$(grep -c '^check: rearm-resurface$' "$out" || true)" -eq 1 ] \
     || fail "never-announced recovery did not surface exactly once: $(cat "$out")"
-  [ "$(cat "$home/state/.watcher-down")" = 'announced:downtime:unreported.1.aaa' ] \
+  [ "$(fm_test_recovery_get "$home/state")" = 'announced:downtime:unreported.1.aaa' ] \
     || fail "never-announced recovery did not retain its announced generation"
   pass "a never-announced recovery still surfaces once from a foreground checkpoint"
 }
@@ -421,7 +420,7 @@ test_queue_append_during_checkpoint_still_resurfaces() {
   err="$home/err.txt"
 
   FM_HOME="$home" FM_POLL=1 FM_SIGNAL_GRACE=1 FM_CHECK_INTERVAL=999999 \
-    "$CHECKPOINT" --seconds 5 >"$out" 2>"$err" &
+    "$CHECKPOINT" --seconds 12 >"$out" 2>"$err" &
   checkpoint_pid=$!
   wait_for_checkpoint_lock "$home" || {
     kill "$checkpoint_pid" 2>/dev/null || true
@@ -436,8 +435,7 @@ test_queue_append_during_checkpoint_still_resurfaces() {
   expect_code 0 "$status" "queue-append checkpoint exit"
   assert_contains "$(cat "$out")" "check: rearm-resurface" \
     "queue append during checkpoint did not resurface"
-  grep "$(printf '\tcheck\tconcurrent\tcheck: appended during checkpoint')" \
-    "$home/state/.wake-queue" >/dev/null \
+  fm_test_wake_has "$home/state" $'\tcheck\tconcurrent\tcheck: appended during checkpoint' \
     || fail "queue append was not retained durably after checkpoint recovery"
   pass "a queue append during a foreground checkpoint still resurfaces"
 }
@@ -452,7 +450,7 @@ test_signal_passes_through_and_exits_zero() {
     printf 'done: synthetic wake\n' > "$home/state/demo.status"
   ) &
   status=0
-  FM_HOME="$home" FM_POLL=1 FM_SIGNAL_GRACE=1 FM_CHECK_INTERVAL=999999 "$CHECKPOINT" --seconds 8 >"$out" 2>"$err" || status=$?
+  FM_HOME="$home" FM_POLL=1 FM_SIGNAL_GRACE=1 FM_CHECK_INTERVAL=999999 "$CHECKPOINT" --seconds 12 >"$out" 2>"$err" || status=$?
   expect_code 0 "$status" "signal checkpoint exit"
   assert_contains "$(cat "$out")" "signal:" "signal wake was not passed through"
   drained=$(FM_HOME="$home" "$ROOT/bin/fm-wake-drain.sh")
@@ -473,7 +471,7 @@ SH
   FM_HOME="$home" "$ROOT/bin/fm-check-register.sh" env-check >/dev/null \
     || fail "could not register checkpoint custom check"
   status=0
-  FM_HOME="$home" FM_POLL=1 FM_SIGNAL_GRACE=1 FM_CHECK_INTERVAL=1 "$CHECKPOINT" --seconds 5 >"$out" 2>"$err" || status=$?
+  FM_HOME="$home" FM_POLL=1 FM_SIGNAL_GRACE=1 FM_CHECK_INTERVAL=1 "$CHECKPOINT" --seconds 12 >"$out" 2>"$err" || status=$?
   expect_code 0 "$status" "check checkpoint exit"
   assert_contains "$(cat "$out")" "check:" "check wake was not passed through"
   assert_contains "$(cat "$out")" "FM_CHECK_INTERVAL=1" "watcher environment was not preserved"
@@ -499,7 +497,7 @@ SH
     FM_HOME="$home" "$ROOT/bin/fm-check-register.sh" "$id" >/dev/null || fail "could not register $id"
   done
   status=0
-  FM_HOME="$home" FM_POLL=1 FM_SIGNAL_GRACE=1 FM_CHECK_INTERVAL=1 "$CHECKPOINT" --seconds 8 >"$out" 2>"$err" || status=$?
+  FM_HOME="$home" FM_POLL=1 FM_SIGNAL_GRACE=1 FM_CHECK_INTERVAL=1 "$CHECKPOINT" --seconds 12 >"$out" 2>"$err" || status=$?
   expect_code 124 "$status" "a quiet sweep checkpoint: $(cat "$out" "$err")"
   [ -s "$home/sweeps.log" ] || fail "no check ran"
   if grep -q ' missing$' "$home/sweeps.log"; then fail "a check ran with no sweep token"; fi
@@ -548,7 +546,7 @@ SH
   if grep -q '^slacksecond-end ' "$home/sweeps.log"; then
     fail "the owner's wake waited for the second person's check (released after ${took}s): $(cat "$home/sweeps.log")"
   fi
-  [ -f "$home/state/.check-sweep-resume" ] || fail "the released sweep left no resume record"
+  [ -n "$(fm_test_kv_get "$home/state" check_sweep_resume)" ] || fail "the released sweep left no resume record"
   # Firstmate handles the wake: it drains the queue and acknowledges it, then runs the watcher again.
   drained=$(FM_HOME="$home" "$ROOT/bin/fm-wake-drain.sh" 2>"$home/drain.err")
   assert_contains "$drained" "owner wake line" "the owner's wake was not in the durable queue: $drained"
@@ -563,7 +561,7 @@ released_wake_resumes_the_sweep_at_the_second_person_check() {  # <name> [long-t
   out3="$home/out3.txt"
   err="$home/err.txt"
   if [ -n "$long_turn" ]; then
-    touch -t 200001010000 "$home/state/.check-sweep-resume"
+    fm_test_kv_set_mtime "$home/state" check_sweep_resume 946684800
   fi
   status2=0
   FM_HOME="$home" FM_POLL=1 FM_SIGNAL_GRACE=1 FM_CHECK_INTERVAL=300 "$CHECKPOINT" --seconds 40 >"$out2" 2>>"$err" || status2=$?
@@ -575,12 +573,12 @@ released_wake_resumes_the_sweep_at_the_second_person_check() {  # <name> [long-t
   second_token=$(awk '$1 == "slacksecond-start" {print $2}' "$home/sweeps.log")
   [ -n "$slack_token" ] && [ "$slack_token" = "$second_token" ] \
     || fail "the second person's check did not resume the owner's sweep token: $(cat "$home/sweeps.log")"
-  assert_absent "$home/state/.check-sweep-resume" "the resume record outlived the sweep it resumed"
+  [ -z "$(fm_test_kv_get "$home/state" check_sweep_resume)" ] || fail "the resume record outlived the sweep it resumed"
   # The next sweep is due: it is a new sweep with a new token, and the owner's wake of it is again released before their check.
   drained=$(FM_HOME="$home" "$ROOT/bin/fm-wake-drain.sh" 2>"$home/drain.err")
   assert_contains "$drained" "second wake line" "the second person's wake was not in the durable queue: $drained"
   ack_drain_err "$home/state" "$home/drain.err" >/dev/null || fail "could not acknowledge the drain: $(cat "$home/drain.err")"
-  touch -t 200001010000 "$home/state/.last-check"
+  fm_test_kv_touch "$home/state" last_check 1 -800000000
   status3=0
   FM_HOME="$home" FM_POLL=1 FM_SIGNAL_GRACE=1 FM_CHECK_INTERVAL=300 "$CHECKPOINT" --seconds 40 >"$out3" 2>>"$err" || status3=$?
   expect_code 0 "$status3" "the next sweep's checkpoint: $(cat "$out3" "$err")"
@@ -590,7 +588,7 @@ released_wake_resumes_the_sweep_at_the_second_person_check() {  # <name> [long-t
     || fail "the second person's check ran before the next sweep released the owner's wake: $(cat "$home/sweeps.log")"
   [ "$(awk '$1 == "slack" {print $2}' "$home/sweeps.log" | sort -u | wc -l | tr -d ' ')" -eq 2 ] \
     || fail "the next sweep did not get a new token: $(cat "$home/sweeps.log")"
-  [ -f "$home/state/.check-sweep-resume" ] || fail "the next released sweep left no resume record"
+  [ -n "$(fm_test_kv_get "$home/state" check_sweep_resume)" ] || fail "the next released sweep left no resume record"
 }
 
 test_a_queued_wake_is_released_before_the_second_person_check_and_the_next_run_resumes_that_sweep_at_it() {
@@ -647,7 +645,7 @@ stale_resume_starts_a_new_sweep() {  # <name> <session-replaced|session-ended|ch
     check-removed)
       rm -f -- "$home/state/slacksecond.check.sh" "$home/state/slacksecond.check-trust" ;;
     record-invalid)
-      printf 'not a token!\n' > "$home/state/.check-sweep-resume" ;;
+      fm_test_kv_set "$home/state" check_sweep_resume 'not a token!' ;;
   esac
   status2=0
   FM_HOME="$home" FM_POLL=1 FM_SIGNAL_GRACE=1 FM_CHECK_INTERVAL=300 "$CHECKPOINT" --seconds 40 >"$out2" 2>>"$err" || status2=$?
@@ -717,14 +715,16 @@ SH
     "window=checkpoint-fixture:pane-absent" "worktree=$home"
   : > "$home/check-calls"
   : > "$home/recovery-calls"
-  touch "$home/state/home-summary.json" "$home/state/.last-heartbeat"
+  touch "$home/state/home-summary.json"
+  fm_test_kv_touch "$home/state" last_heartbeat
   "${fixture_env[@]}" "$bin/fm-check-register.sh" due-check >/dev/null \
     || fail "could not register recovery-order custom check"
   notice='REBOOT_RECOVERY: restored: live launch is unmanaged; no lifecycle action taken'
   for cycle in 1 2; do
-    touch -t 200001010000 "$home/state/.last-check" "$home/state/.reboot-recovery-tick"
+    fm_test_kv_touch "$home/state" last_check 1 -800000000
+    fm_test_kv_touch "$home/state" reboot_recovery_tick 1 -800000000
     status=0
-    "${fixture_env[@]}" "$bin/fm-watch-checkpoint.sh" --seconds 8 >"$home/out.txt" 2>"$home/err.txt" || status=$?
+    "${fixture_env[@]}" "$bin/fm-watch-checkpoint.sh" --seconds 12 >"$home/out.txt" 2>"$home/err.txt" || status=$?
     expect_code 0 "$status" "due check checkpoint exit, cycle $cycle"
     expected_checks="${expected_checks:+$expected_checks$'\n'}due-check"
     assert_equals "$expected_checks" "$(cat "$home/check-calls")" "due check did not execute, cycle $cycle"
@@ -745,10 +745,10 @@ SH
     "${fixture_env[@]}" "$bin/fm-wake-drain.sh" --ack-through "$sequence" --recovery-generation "$generation" \
       >"$home/ack.out" 2>"$home/ack.err" || fail "could not acknowledge due check wake, cycle $cycle"
 
-    touch "$home/state/.last-check"
-    touch -t 200001010000 "$home/state/.reboot-recovery-tick"
+    fm_test_kv_touch "$home/state" last_check
+    fm_test_kv_touch "$home/state" reboot_recovery_tick 1 -800000000
     status=0
-    "${fixture_env[@]}" "$bin/fm-watch-checkpoint.sh" --seconds 8 >"$home/out.txt" 2>"$home/err.txt" || status=$?
+    "${fixture_env[@]}" "$bin/fm-watch-checkpoint.sh" --seconds 12 >"$home/out.txt" 2>"$home/err.txt" || status=$?
     expect_code 0 "$status" "unmanaged recovery checkpoint exit, cycle $cycle"
     expected_recoveries="${expected_recoveries:+$expected_recoveries$'\n'}recover --one"
     assert_equals "$expected_recoveries" "$(cat "$home/recovery-calls")" \

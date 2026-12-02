@@ -193,7 +193,7 @@ rc=0
 already=0
 if [ -f "$marker" ] && grep -Fxq -- "$dedup" "$marker" 2>/dev/null; then
   already=1
-elif [ -e "$FM_WAKE_QUEUE" ] && awk -F '\t' -v k="$wake_key" 'NF==5 && $3=="check" && $4==k {f=1} END {exit(f?0:1)}' "$FM_WAKE_QUEUE" 2>/dev/null; then
+elif fm_wake_queued_keys check 2>/dev/null | grep -Fxq -- "$wake_key"; then
   already=1
   printf '%s\n' "$dedup" >> "$marker" || rc=$?
 fi

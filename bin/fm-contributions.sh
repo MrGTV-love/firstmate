@@ -186,8 +186,6 @@ project() {
 acquire() {
   [ -d "$STATE" ] && [ ! -L "$STATE" ] || fail 'state directory unavailable'
   [ -d "$DATA" ] && [ ! -L "$DATA" ] || fail 'data directory unavailable'
-  # Keep the wake library's source-time state initialization off read-only paths.
-  FM_WAKE_QUEUE="$STATE/.wake-queue"
   FM_WAKE_QUEUE_LOCK="$STATE/.wake-queue.lock"
   # shellcheck source=bin/fm-wake-lib.sh
   . "$SCRIPT_DIR/fm-wake-lib.sh"
@@ -504,11 +502,11 @@ deferred_drop() { # url: take it out of this pass's back-of-the-order list
 }
 
 ring_undrained() { # one contribution-wake line per contribution row still in the wake queue
-  local reasons reason
-  fm_lock_acquire_wait "$FM_WAKE_QUEUE_LOCK" || return 1
-  reasons=$(awk -F '\t' 'NF >= 5 && $3 == "check" && $4 ~ /^contribution-/ && !seen[$4]++ { print $5 }' \
-    "$FM_WAKE_QUEUE" 2>/dev/null) || reasons=
-  fm_lock_release "$FM_WAKE_QUEUE_LOCK" || return 1
+  local reasons='' reason
+  if [ -e "$STATE/supervision.sqlite" ] || [ -s "$STATE/.wake-queue" ]; then
+    reasons=$(_fm_wake_store wake list --readonly --state "$STATE" --json 2>/dev/null \
+      | jq -r 'reduce .[] as $r ({seen:{},out:[]}; if ($r.kind == "check" and ($r.wake_key | startswith("contribution-")) and (.seen[$r.wake_key] | not)) then .seen[$r.wake_key] = true | .out += [$r.payload] else . end) | .out[]' 2>/dev/null) || reasons=
+  fi
   while IFS= read -r reason; do
     [ -z "$reason" ] || printf 'contribution-wake: %s\n' "$reason"
   done <<< "$reasons"

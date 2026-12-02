@@ -95,11 +95,20 @@ triage_log() {
 
 # Exit after reporting one actionable wake. Tests override this callback.
 wake() {
-  local output_status=0 post_output_status=0
+  local output_status=0 post_output_status=0 streak
   [ -z "$FM_WAKE_BEFORE_OUTPUT_ACTION" ] || "$FM_WAKE_BEFORE_OUTPUT_ACTION" "$1" || exit 1
   case "$1" in
-    heartbeat*) echo $(( $(cat "$STATE/.heartbeat-streak" 2>/dev/null || echo 0) + 1 )) > "$STATE/.heartbeat-streak" ;;
-    *) echo 0 > "$STATE/.heartbeat-streak" ;;
+    heartbeat*)
+      streak=$(_fm_wake_store timers kv-get --readonly --state "$STATE" heartbeat_streak 2>/dev/null || echo 0)
+      case "$streak" in ''|*[!0-9]*) streak=0 ;; esac
+      _fm_wake_store timers kv-set --state "$STATE" heartbeat_streak "$((streak + 1))" >/dev/null 2>&1 || true
+      ;;
+    *)
+      if [ "${_POLL_KV_VALID:-0}" -ne 1 ] \
+        || { [ "${_POLL_SET_HEARTBEAT_STREAK:-0}" = 1 ] && [ "${_POLL_VAL_HEARTBEAT_STREAK:-}" != 0 ]; }; then
+        _fm_wake_store timers kv-set --state "$STATE" heartbeat_streak 0 >/dev/null 2>&1 || true
+      fi
+      ;;
   esac
   trap '' HUP INT TERM
   [ -z "$FM_WAKE_POST_OUTPUT_ACTION" ] || trap '' PIPE
@@ -121,34 +130,21 @@ wake() {
   exit 0
 }
 
-_hb_surfaced_path() {
-  status_heartbeat_seen_marker_path "$STATE" "$1"
-}
-
 # The byte offset in <task>'s status log that the heartbeat backstop has already
-# classified, or 0 when it has no usable position. A position rather than an
-# event line lets the backstop catch an event the per-wake path missed,
-# and comparing the last line cannot see an event a later routine append moved
-# past - exactly the masking fm-status-wake-lib.sh's span read exists to stop. An
-# absent or malformed marker (including one an older watcher wrote as a status
-# line) reads 0, so the log is re-classified and the backstop errs toward
-# surfacing rather than swallowing.
+# classified, or 0 when it has no usable position.
 hb_surfaced_offset() {  # <task>
-  status_presentation_marker_offset "$(_hb_surfaced_path "$1")" "$STATE/$1.status"
+  _fm_wake_store status seen-info --readonly --consumer heartbeat --state "$STATE" --offset-only "$STATE/$1.status" 2>/dev/null || printf '0'
 }
 
 # Record a status log as successfully classified through the captured endpoint.
 mark_surfaced() {  # <status-file> <captured-end-offset> <captured-identity>
-  local f=$1 task
+  local f=$1
   case "$f" in *.status) ;; *) return 0 ;; esac
-  task=$(basename "$f"); task="${task%.status}"
-  status_presentation_marker_commit "$(_hb_surfaced_path "$task")" "$f" "$2" "$3"
+  _fm_wake_store status commit-signal --consumer heartbeat --state "$STATE" --endpoint "$2" --ident "$3" "$f" "" >/dev/null 2>&1
 }
 
 mark_surface_reported() {  # <status-file> <reported-signature>
-  local f=$1 task
-  task=$(basename "$f"); task="${task%.status}"
-  status_presentation_marker_report "$(_hb_surfaced_path "$task")" "$2"
+  _fm_wake_store status commit-signal --consumer heartbeat --state "$STATE" "$1" "$2" >/dev/null 2>&1
 }
 
 # Act on a fresh actionable transition from a push-capable backend.
@@ -168,7 +164,6 @@ handle_push_transition() {  # <backend> <session> <record>
     fm_backend_commit_transition "$backend" "$STATE" "$session" "$record" || exit 1
     return
   fi
-  status_presentation_marker_adopt_device "$(_hb_surfaced_path "$task")" "$STATE/$task.status" || true
   span_record=''
   status_span_first_actionable_record "$STATE/$task.status" \
     "$(hb_surfaced_offset "$task")" span_record '' "$FM_STATUS_SPAN_TICK"

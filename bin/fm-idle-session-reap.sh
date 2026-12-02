@@ -18,7 +18,7 @@
 #   - its harness reports a semantic busy state of idle (unknown is never idle:
 #     bin/fm-busy-lib.sh);
 #   - no steering message is waiting unhandled in state/<id>.inbox/;
-#   - no declared wait stands according to bin/fm-status-event-lib.sh's
+#   - no declared wait stands according to bin/fm-classify-lib.sh's
 #     canonical status_declared_wait_line reader and predicates;
 #   - its newest status event is `done` and the keyed decision fold has nothing
 #     open;
@@ -40,13 +40,13 @@
 # merge and is reported, not reaped.
 # An ordinary ship or scout whose earlier admitted teardown reserved its slot
 # and was then interrupted (state/<id>.teardown-return-pending, as
-# bin/fm-wake-lib.sh's fm_teardown_return_pending reads it) is reap-ready on
+# bin/fm-slot-lock-lib.sh's fm_teardown_return_pending reads it) is reap-ready on
 # that record unless its worker reads busy again or a refusal still stands:
 # that teardown may already have retired the busy state and status the gates
 # above read.
 # Standing declared waits are PARKED with their reason before busy-state and
 # steering-inbox classification, including busy, unknown, and idle workers.
-# bin/fm-status-event-lib.sh owns configured wait verbs and wait retraction.
+# bin/fm-classify-lib.sh owns configured wait verbs and wait retraction.
 # Other latest-event parked states (blocked, needs-decision, failed) also retain
 # their reasons; reporting never authorizes cleanup.
 # Automatic teardown admission uses this same classifier from

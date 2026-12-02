@@ -82,10 +82,9 @@ SH
   ln -s "$ROOT/bin/fm-control-lib.sh" "$fake/bin/fm-control-lib.sh"
   ln -s "$ROOT/bin/fm-classify-lib.sh" "$fake/bin/fm-classify-lib.sh"
   ln -s "$ROOT/bin/fm-status-record-lib.sh" "$fake/bin/fm-status-record-lib.sh"
-  ln -s "$ROOT/bin/fm-status-decision-lib.sh" "$fake/bin/fm-status-decision-lib.sh"
-  ln -s "$ROOT/bin/fm-status-event-lib.sh" "$fake/bin/fm-status-event-lib.sh"
-  ln -s "$ROOT/bin/fm-status-wake-lib.sh" "$fake/bin/fm-status-wake-lib.sh"
-  ln -s "$ROOT/bin/fm-status-io-lib.sh" "$fake/bin/fm-status-io-lib.sh"
+  ln -s "$ROOT/bin/fm-lock-core-lib.sh" "$fake/bin/fm-lock-core-lib.sh"
+  ln -s "$ROOT/bin/fm-slot-lock-lib.sh" "$fake/bin/fm-slot-lock-lib.sh"
+  ln -s "$ROOT/bin/fm_supervision_store.py" "$fake/bin/fm_supervision_store.py"
   ln -s "$ROOT/bin/fm-file-identity-lib.sh" "$fake/bin/fm-file-identity-lib.sh"
   # fm-status-cap-lib.sh: the status record and io libraries source it for the
   # size bounds every status read and append applies.

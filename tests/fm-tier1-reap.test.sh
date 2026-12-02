@@ -458,6 +458,7 @@ test_record_loading_fails_closed_and_spans_local_homes() {
   # worktree has an (empty) state dir; the same copy in a primary checkout runs.
   mkdir -p "$w/wt/bin" "$w/wt/state"
   cp "$REAP" "$ROOT/bin/fm-secondmate-registry-lib.sh" "$ROOT/bin/fm-wake-lib.sh" \
+    "$ROOT/bin/fm-lock-core-lib.sh" "$ROOT/bin/fm-slot-lock-lib.sh" \
     "$ROOT/bin/fm-path-lib.sh" "$ROOT/bin/fm-secondmate-parent-lib.sh" "$w/wt/bin/"
   printf 'gitdir: %s/nowhere\n' "$w" > "$w/wt/.git"
   rc=0

@@ -102,7 +102,7 @@ _FM_TASK_INBOX_LIB_DIR="$(d=${BASH_SOURCE[0]%/*}; [ "$d" != "${BASH_SOURCE[0]}" 
 # analysis boundaries here so ShellCheck's external-source traversal does not
 # recursively duplicate the full backend graph for every inbox consumer.
 # shellcheck source=/dev/null
-. "$_FM_TASK_INBOX_LIB_DIR/fm-wake-lib.sh"
+. "$_FM_TASK_INBOX_LIB_DIR/fm-lock-core-lib.sh"
 # shellcheck source=/dev/null
 . "$_FM_TASK_INBOX_LIB_DIR/fm-backend.sh"
 

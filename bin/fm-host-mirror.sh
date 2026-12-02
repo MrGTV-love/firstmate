@@ -125,8 +125,9 @@ if ! command -v jq >/dev/null 2>&1 || [ ! -d "$STATE" ]; then
   exit 0
 fi
 
-# shellcheck source=bin/fm-wake-lib.sh
-. "$SCRIPT_DIR/fm-wake-lib.sh"
+# shellcheck source=bin/fm-lock-core-lib.sh
+. "$SCRIPT_DIR/fm-lock-core-lib.sh"
+mkdir -p "$STATE"
 
 umask 077
 MIRROR="$STATE/.host-mirror.jsonl"

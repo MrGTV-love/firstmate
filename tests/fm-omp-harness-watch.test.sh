@@ -57,8 +57,8 @@ SH
   out=$(HOST_CLOSE_KIND="$kind" FM_HOME="$home" FM_ROOT_OVERRIDE="$repo" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" FM_ARM_LOG="$log" FM_WATCH_REARM_RETRY_LIMIT=1 FM_WATCH_REARM_RETRY_BASE_MS=5 FM_WATCH_REARM_RETRY_MAX_MS=10 \
     EXT="$repo/.omp/extensions/fm-primary-omp-watch.ts" node --input-type=module 2>&1 <<'EOF'
 import { pathToFileURL } from "node:url";
-import { writeFileSync, readFileSync, existsSync, rmSync } from "node:fs";
-const state = `${process.env.FM_HOME}/state`;
+import { execFileSync } from "node:child_process"; import { writeFileSync, readFileSync, existsSync, rmSync } from "node:fs";
+const state = `${process.env.FM_HOME}/state`; const wakeCount = () => Number(execFileSync("python3", [`${process.env.FM_ROOT_OVERRIDE}/bin/fm_supervision_store.py`, "wake", "count", "--readonly", "--state", state], { encoding: "utf8" }).trim() || "0"); const clearWakeQueue = () => execFileSync("python3", ["-c", 'import os,sys;sys.path.insert(0,os.path.dirname(sys.argv[1]));from fm_supervision_store import SupervisionStore;SupervisionStore(sys.argv[2])._with_tx(lambda c:(c.execute("DELETE FROM actor_claims"),c.execute("DELETE FROM wake_queue")))', `${process.env.FM_ROOT_OVERRIDE}/bin/fm_supervision_store.py`, state]);
 writeFileSync(`${state}/.lock`, `${process.pid}\n`);
 const handoff = `${state}/extensions/omp-primary-watch/session-replacement-actionable.json`;
 const kind = process.env.HOST_CLOSE_KIND;
@@ -90,7 +90,7 @@ const wanted = kind === "boundary" ? 4 : 2;
 const expected = { boundary: 0, note: 1, archived: 1, diagnostic: 1, "restore-boundary": 1, "restore-diagnostic": 2 }[kind];
 const until = async (predicate) => { for (let i = 0; i < 150 && !predicate(); i += 1) await new Promise((r) => setTimeout(r, 100)); };
 if (kind === "archived") {
-  await until(() => hosts().length >= 2 && existsSync(`${state}/.wake-queue`));
+  await until(() => hosts().length >= 2 && wakeCount() > 0);
   await new Promise((r) => setTimeout(r, 1500));
   if (sent.length !== 0) throw new Error(`a watcher wake was sent into a busy turn: ${JSON.stringify(sent)}`);
   rmSync(`${state}/.afk-contract`);
@@ -100,7 +100,7 @@ if (kind === "archived") {
 if (restore) {
   await until(() => sent.length === 1);
   if (sent.length !== 1 || !sent[0].m.includes("FIRSTMATE WATCHER WAKE: signal: durable queued row")) throw new Error(`the queued row was not delivered first: ${JSON.stringify(sent)}`);
-  writeFileSync(`${state}/.wake-queue`, "");
+  clearWakeQueue();
   editor = sent[0].m;
   await until(() => editor === "");
   if (editor !== "") throw new Error("the restored wake text was not removed");
@@ -299,13 +299,13 @@ SH
   out=$(FM_HOME="$home" FM_ROOT_OVERRIDE="$repo" FM_STATE_OVERRIDE="$home/state" \
     EXT="$repo/.omp/extensions/fm-primary-omp-watch.ts" node --input-type=module 2>&1 <<'EOF'
 import { pathToFileURL } from "node:url";
-import { writeFileSync, mkdirSync, existsSync } from "node:fs";
+import { execFileSync } from "node:child_process"; import { writeFileSync, mkdirSync, existsSync } from "node:fs";
 const state = `${process.env.FM_HOME}/state`;
 writeFileSync(`${state}/.lock`, `${process.pid}\n`);
 const dir = `${state}/extensions/omp-primary-watch`;
 const handoff = `${dir}/session-replacement-actionable.json`;
 mkdirSync(dir, { recursive: true });
-writeFileSync(`${state}/.wake-queue`, "1\t1\tcheck\tnew\tcheck: current queued work\n");
+execFileSync("python3", ["-c", 'import os,sys;sys.path.insert(0,os.path.dirname(sys.argv[1]));from fm_supervision_store import SupervisionStore;SupervisionStore(sys.argv[2])._with_tx(lambda c:c.execute("INSERT INTO wake_queue(epoch,seq,kind,wake_key,payload) VALUES(1,1,?,?,?)", sys.argv[3:6]))', `${process.env.FM_ROOT_OVERRIDE}/bin/fm_supervision_store.py`, state, "check", "new", "check: current queued work"]);
 const messages = [
   "supervision-host: branch-outcome: captain outcomes (store rows 1)",
   "signal: handled original\nsupervision-host: the captain returned while the away session was handling this wake; relay its visible outcomes",
@@ -322,7 +322,7 @@ const pi = {
   on(e, h) { handlers.set(e, h); }, registerCommand() {}, registerTool() {},
   sendUserMessage(m, o) {
     sent.push({ m, o });
-    if (m.includes("FIRSTMATE WATCHER WAKE:")) writeFileSync(`${state}/.wake-queue`, "");
+    if (m.includes("FIRSTMATE WATCHER WAKE:")) execFileSync("python3", ["-c", 'import os,sys;sys.path.insert(0,os.path.dirname(sys.argv[1]));from fm_supervision_store import SupervisionStore;SupervisionStore(sys.argv[2])._with_tx(lambda c:(c.execute("DELETE FROM actor_claims"),c.execute("DELETE FROM wake_queue")))', `${process.env.FM_ROOT_OVERRIDE}/bin/fm_supervision_store.py`, state]);
     handlers.get("message_start")({ message: { role: "user", content: m } }, ctx);
   },
 };

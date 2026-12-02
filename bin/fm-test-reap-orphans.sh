@@ -148,8 +148,8 @@ identity_ready() {
   FM_STATE_OVERRIDE=${TMPDIRS[0]:-${OWNERS[0]:-/tmp}}
   [ -d "$FM_STATE_OVERRIDE" ] || FM_STATE_OVERRIDE=/tmp
   export FM_STATE_OVERRIDE
-  # shellcheck source=bin/fm-wake-lib.sh
-  . "$SCRIPT_DIR/fm-wake-lib.sh"
+  # shellcheck source=bin/fm-lock-core-lib.sh
+  . "$SCRIPT_DIR/fm-lock-core-lib.sh"
 }
 
 SELF=$$

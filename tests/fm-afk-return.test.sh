@@ -22,17 +22,9 @@ TMP_ROOT=$(fm_test_tmproot fm-afk-return-tests)
 install_runner() {  # <case-dir>
   local dir=$1
   mkdir -p "$dir/bin" "$dir/home/state" "$dir/home/data" "$dir/home/config"
-  cp "$ROOT/bin/fm-afk-return.sh" "$dir/bin/"
-  cp "$ROOT/bin/fm-wake-lib.sh" "$dir/bin/"
-  cp "$ROOT/bin/fm-lock-lib.sh" "$dir/bin/"
-  cp "$ROOT/bin/fm-path-lib.sh" "$ROOT/bin/fm-secondmate-parent-lib.sh" "$dir/bin/"
-  cp "$ROOT/bin/fm-classify-lib.sh" "$dir/bin/"
-  cp "$ROOT/bin/fm-status-record-lib.sh" "$ROOT/bin/fm-status-cap-lib.sh" "$dir/bin/"
-  cp "$ROOT/bin/fm-status-decision-lib.sh" "$ROOT/bin/fm-status-event-lib.sh" \
-    "$ROOT/bin/fm-status-wake-lib.sh" "$ROOT/bin/fm-status-io-lib.sh" "$ROOT/bin/fm-file-identity-lib.sh" "$ROOT/bin/fm-utc-lib.sh" "$dir/bin/"
-  # fm-timeout-lib.sh: the shared hard bound fm-classify-lib.sh sources for the
-  # wedge detector's bounded worktree write probe.
-  cp "$ROOT/bin/fm-timeout-lib.sh" "$dir/bin/"
+  fm_test_copy_wake_runtime "$dir/bin"
+  fm_test_copy_classify_runtime "$dir/bin"
+  cp "$ROOT/bin/fm-afk-return.sh" "$ROOT/bin/fm-lock-lib.sh" "$dir/bin/"
   # The return brief's durable sources: the posture-record owner, the outcome
   # store owner, and the backlog reader with its tasks-axi probe.
   cp "$ROOT/bin/fm-afk-contract.sh" "$dir/bin/"
@@ -120,9 +112,9 @@ test_return_gate_owns_remediation_and_reports_catchup_to_bearings() {
     printf '\n## Done\n'
   } > "$dir/home/data/backlog.md"
   date +%s > "$dir/home/state/.afk"
-  printf 'repair-task.status: blocked synthetic dependency\n' > "$dir/home/state/.subsuper-escalations"
-  printf 'fm away-mode inject WEDGED: 4555s undelivered\n' > "$dir/home/state/.subsuper-inject-wedged"
-  printf 'unknown wake: frobnicate: handled\n' > "$dir/home/state/.subsuper-unknown-acked"
+  fm_test_store "$dir/home/state" timers away escalate-add --item 'repair-task.status: blocked synthetic dependency' >/dev/null
+  fm_test_kv_set "$dir/home/state" subsuper_inject_wedged 'fm away-mode inject WEDGED: 4555s undelivered' >/dev/null
+  fm_test_kv_set "$dir/home/state" subsuper_unknown_acked 'unknown wake: frobnicate: handled' >/dev/null
   {
     printf '1784074271\t2\tsignal\trepair-task.status\tsignal: synthetic status\n'
     printf 'wake annotation: latest wake-EVENT observed at drain, not current state: repair-task.status: blocked synthetic dependency\n'
@@ -200,9 +192,9 @@ test_return_gate_owns_remediation_and_reports_catchup_to_bearings() {
     || fail "the cleared gate left the catch-up posture row in Bearings"
   assert_contains "$out" 'catch-up clear' "successful check did not announce that ordinary work may proceed"
   [ ! -e "$gate" ] || fail "successful check left the return gate behind"
-  [ ! -e "$dir/home/state/.subsuper-escalations" ] || fail "successful check left delivered escalation state behind"
-  [ ! -e "$dir/home/state/.subsuper-inject-wedged" ] || fail "successful check left the wedge marker behind"
-  [ ! -e "$dir/home/state/.subsuper-unknown-acked" ] || fail "successful check left the away session's unknown-wake acknowledgements behind"
+  [ "$(fm_test_store "$dir/home/state" timers away --readonly escalate-prepare-flush)" = '[]' ] || fail "successful check left delivered escalation state behind"
+  [ -z "$(fm_test_kv_get "$dir/home/state" subsuper_inject_wedged)" ] || fail "successful check left the wedge marker behind"
+  [ -z "$(fm_test_kv_get "$dir/home/state" subsuper_unknown_acked)" ] || fail "successful check left the away session's unknown-wake acknowledgements behind"
   [ -s "$dir/home/state/.fake-drain" ] || fail "successful return consumed its wake before handling completed"
   [ ! -e "$dir/home/state/.fake-drain-acks" ] || fail "successful return acknowledged its wake inside evidence publication"
   assert_contains "$out" 'WAKE_ACK_REQUIRED: after handling completes' "successful return did not hand acknowledgement to the handling turn"
@@ -901,7 +893,7 @@ test_return_brief_health_leads_with_a_gap() {
   dir="$TMP_ROOT/brief-gap"
   install_runner "$dir"
   contract_in "$dir" enter >/dev/null 2>&1 || fail "could not write the away-posture record"
-  : > "$dir/home/state/.watcher-down"
+  fm_test_recovery_set "$dir/home/state" "pending:downtime:fixture-generation"
   # A beacon older than the grace, on either date flavor.
   touch "$dir/home/state/.last-watcher-beat"
   if [ "$(uname)" = Darwin ]; then touch -mt "$(date -r "$(( $(date +%s) - 900 ))" '+%Y%m%d%H%M.%S')" "$dir/home/state/.last-watcher-beat"
@@ -925,7 +917,7 @@ test_return_brief_does_not_report_an_acked_watcher_down_marker_as_a_gap() {
   # An episode that was detected and fully handled during the away window
   # leaves the marker behind in an acked state (fm-wake-lib.sh
   # _fm_recovery_marker_ack); that is not an open gap.
-  printf 'acked:downtime:fixture-generation\n' > "$dir/home/state/.watcher-down"
+  fm_test_recovery_set "$dir/home/state" "acked:downtime:fixture-generation"
   touch "$dir/home/state/.last-watcher-beat"
   : > "$dir/home/state/.fake-drain"
   out=$(run_return "$dir" begin) || fail "a clean fleet with only a handled marker should clear the gate: $out"
@@ -943,7 +935,7 @@ test_return_brief_reports_only_an_open_downtime_episode_as_a_gap() {
     dir="$TMP_ROOT/brief-open-marker-${token%%:*}-${token#*:}"
     install_runner "$dir"
     contract_in "$dir" enter >/dev/null 2>&1 || fail "could not write the away-posture record"
-    printf '%s:fixture-generation\n' "$token" > "$dir/home/state/.watcher-down"
+    fm_test_recovery_set "$dir/home/state" "${token}:fixture-generation"
     touch "$dir/home/state/.last-watcher-beat"
     : > "$dir/home/state/.fake-drain"
     out=$(run_return "$dir" begin) || fail "$token: a clean fleet with an open episode should clear the gate: $out"

@@ -426,7 +426,7 @@ interrupted_keyed_release_cell() {  # <mode>
   complete_through_sibling "$home" "$id" >/dev/null \
     || fail "could not complete the interrupted release task's inventory"
   open=$(bash -c '. "$1"; status_open_decisions "$2" secondmate' \
-    _ "$ROOT/bin/fm-status-decision-lib.sh" "$channel")
+    _ "$ROOT/bin/fm-classify-lib.sh" "$channel")
   assert_contains "$open" "captain-hold-$id-1" "the original parent decision did not open"
   cat > "$home/fakebin/tasks-axi" <<'SH'
 #!/usr/bin/env bash
@@ -478,7 +478,7 @@ SH
   assert_contains "$show" 'Resolution mode: released\n' "the failed completion changed the recorded release"
   assert_not_contains "$show" "Resolution mode: answered" "the failed completion rewrote the release"
   open=$(bash -c '. "$1"; status_open_decisions "$2" secondmate' \
-    _ "$ROOT/bin/fm-status-decision-lib.sh" "$channel")
+    _ "$ROOT/bin/fm-classify-lib.sh" "$channel")
   assert_contains "$open" "captain-hold-$id-1" "the failed completion resolved the parent decision early"
   out=$(printf '%s\n' "$row" | run_captain "$home" answers \
     --source "interrupted release fixture" 2>&1) \
@@ -494,7 +494,7 @@ SH
   assert_equals 1 "$(printf '%s\n' "$body" | jq 'split("Resolution recorded by fm-captain-hold.") | length - 1')" \
     "the interrupted retry invented another resolution record"
   open=$(bash -c '. "$1"; status_open_decisions "$2" secondmate' \
-    _ "$ROOT/bin/fm-status-decision-lib.sh" "$channel")
+    _ "$ROOT/bin/fm-classify-lib.sh" "$channel")
   assert_not_contains "$open" "captain-hold-$id-1"$'\t' "the original parent decision remained unresolved"
   published=$(cat "$channel")
   assert_contains "$published" "resolved [key=captain-hold-$id-1]" \
@@ -584,7 +584,7 @@ completed_keyed_release_cell() {  # <mode> <failure>
   if [ "$failure" = failed-publication ]; then
     assert_present "$request" "cleanup retired the unpublished reconcile request"
     open=$(bash -c '. "$1"; status_open_decisions "$2" secondmate' \
-      _ "$ROOT/bin/fm-status-decision-lib.sh" "$channel")
+      _ "$ROOT/bin/fm-classify-lib.sh" "$channel")
     assert_contains "$open" "captain-hold-$id-1" "cleanup resolved the unpublished hold"
   fi
   out=$(printf '%s\n' "$row" | run_captain "$home" answers \
@@ -600,7 +600,7 @@ completed_keyed_release_cell() {  # <mode> <failure>
   cmp -s "$home/release-record.txt" "$home/replayed-record.txt" \
     || fail "cleanup or replay changed the released record's bytes"
   open=$(bash -c '. "$1"; status_open_decisions "$2" secondmate' \
-    _ "$ROOT/bin/fm-status-decision-lib.sh" "$channel")
+    _ "$ROOT/bin/fm-classify-lib.sh" "$channel")
   assert_not_contains "$open" "captain-hold-$id-1"$'\t' "the completed release's parent key remained open"
   published=$(cat "$channel")
   assert_equals 1 "$(grep -c "resolved \[key=captain-hold-$id-1\]" "$channel")" \
@@ -705,7 +705,7 @@ SH
     show=$(tasks_in "$home" show "$id" --full)
     published=$(cat "$channel")
     open=$(bash -c '. "$1"; status_open_decisions "$2" secondmate' \
-      _ "$ROOT/bin/fm-status-decision-lib.sh" "$channel")
+      _ "$ROOT/bin/fm-classify-lib.sh" "$channel")
     assert_contains "$open" "captain-hold-$id-2" "the concurrent parent decision did not open"
     : > "$home/replay-release"
     replay_rc=0
@@ -721,7 +721,7 @@ SH
       "the stale replay changed the concurrent held task"
     assert_equals "$published" "$(cat "$channel")" "the stale replay published a parent resolution"
     open=$(bash -c '. "$1"; status_open_decisions "$2" secondmate' \
-      _ "$ROOT/bin/fm-status-decision-lib.sh" "$channel")
+      _ "$ROOT/bin/fm-classify-lib.sh" "$channel")
     assert_contains "$open" "captain-hold-$id-2" "the stale replay resolved the concurrent parent decision"
     assert_not_contains "$open" "captain-hold-$id-1"$'\t' "the first parent decision reopened"
     printf '%s\n' "$row" | run_captain "$home" answers --source "stale replay fixture" \
@@ -732,7 +732,7 @@ SH
     assert_contains "$show" "state: in_flight" "the fresh answer completed live work"
     assert_contains "$show" "held: no" "the fresh answer did not release the concurrent hold"
     open=$(bash -c '. "$1"; status_open_decisions "$2" secondmate' \
-      _ "$ROOT/bin/fm-status-decision-lib.sh" "$channel")
+      _ "$ROOT/bin/fm-classify-lib.sh" "$channel")
     assert_not_contains "$open" "captain-hold-$id-2"$'\t' "the fresh answer left the parent decision open"
   done
   pass "stale default, done and release replays preserve a concurrent hold until a fresh answer"
@@ -765,7 +765,7 @@ repeated_keyed_answer_cell() {  # <mode> <interruption>
   complete_through_sibling "$home" "$id" >/dev/null \
     || fail "could not complete the re-held task's inventory"
   open=$(bash -c '. "$1"; status_open_decisions "$2" secondmate' \
-    _ "$ROOT/bin/fm-status-decision-lib.sh" "$channel")
+    _ "$ROOT/bin/fm-classify-lib.sh" "$channel")
   assert_contains "$open" "captain-hold-$id-1" "the first parent decision did not open"
   row=$(printf '%s\tgo\tProceed' "$id")
   [ "$mode" != "done" ] || row=$(printf '%s\tdone' "$row")
@@ -781,7 +781,7 @@ repeated_keyed_answer_cell() {  # <mode> <interruption>
   assert_contains "$show" "Resolution mode: released\\nResolves hold set: $first_stamp" \
     "the first release did not identify its hold"
   open=$(bash -c '. "$1"; status_open_decisions "$2" secondmate' \
-    _ "$ROOT/bin/fm-status-decision-lib.sh" "$channel")
+    _ "$ROOT/bin/fm-classify-lib.sh" "$channel")
   assert_not_contains "$open" "captain-hold-$id-1"$'\t' "the first parent decision remained open"
   assert_contains "$(cat "$channel")" "resolved [key=captain-hold-$id-1]" \
     "the first release did not publish its resolution"
@@ -799,7 +799,7 @@ repeated_keyed_answer_cell() {  # <mode> <interruption>
     --reason "captain revised report choice pending" >/dev/null \
     || fail "could not open the second hold"
   open=$(bash -c '. "$1"; status_open_decisions "$2" secondmate' \
-    _ "$ROOT/bin/fm-status-decision-lib.sh" "$channel")
+    _ "$ROOT/bin/fm-classify-lib.sh" "$channel")
   assert_contains "$open" "captain-hold-$id-2" "the second parent decision did not open"
   if [ "$interruption" = interrupted ]; then
     cat > "$home/fakebin/tasks-axi" <<'SH'
@@ -853,7 +853,7 @@ SH
   cmp -s "$home/first-resolution.txt" "$home/preserved-resolution.txt" \
     || fail "the second hold changed the first resolution's bytes"
   open=$(bash -c '. "$1"; status_open_decisions "$2" secondmate' \
-    _ "$ROOT/bin/fm-status-decision-lib.sh" "$channel")
+    _ "$ROOT/bin/fm-classify-lib.sh" "$channel")
   assert_not_contains "$open" "captain-hold-$id-1"$'\t' "the first parent decision reopened"
   assert_not_contains "$open" "captain-hold-$id-2"$'\t' "the second parent decision remained open"
   published=$(cat "$channel")

@@ -311,6 +311,7 @@ stop_daemon() {
 
 reset_state() {
   rm -f "$STATE_DIR"/*.status \
+         "$STATE_DIR"/supervision.sqlite* \
          "$STATE_DIR"/.subsuper-* \
          "$STATE_DIR"/.wake-queue* \
          "$STATE_DIR"/.watch.lock* \
@@ -477,8 +478,8 @@ test_scenario_c() {
 
 # --- Scenario D: max-defer alarm on a persistently non-clearing composer -----
 # A pending composer that NEVER clears (every Enter attempt leaves real text
-# behind) must never be silently swallowed: the daemon must alarm (write
-# state/.subsuper-inject-wedged) while preserving the buffered escalation, and
+# behind) must never be silently swallowed: the daemon must alarm (record
+# subsuper_inject_wedged) while preserving the buffered escalation, and
 # must never crash or hot-loop. Exercises fm_backend_composer_state(herdr, ...)
 # reporting "pending" indefinitely through the REAL structural border reader.
 
@@ -516,9 +517,9 @@ test_scenario_d_max_defer() {
 
   sleep 12
 
-  [ -s "$STATE_DIR/.subsuper-inject-wedged" ] \
+  [ -n "$(_daemon_kv_get "$STATE_DIR" subsuper_inject_wedged)" ] \
     || fail "Scenario D: a persistently pending real herdr composer never raised the max-defer wedge alarm"
-  [ -s "$STATE_DIR/.subsuper-escalations" ] \
+  [ "$(_fm_daemon_store timers away --readonly --state "$STATE_DIR" escalate-prepare-flush 2>/dev/null | jq 'length' 2>/dev/null || echo 0)" -gt 0 ] \
     || fail "Scenario D: the buffered escalation was lost instead of preserved during the wedge"
   if grep -q 'Supervisor escalate' "$LOG_FILE" 2>/dev/null; then
     fail "Scenario D: a digest was somehow logged as submitted despite the composer never clearing"

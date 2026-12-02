@@ -98,7 +98,7 @@ for round in 1 2; do
   result="$FM_HOME/state/procevent-inbox/$SOURCE_ID.$round.result"
   wait_for nonempty "$result" || fail "round $round was not captured while unrelated source stayed locked"
   cmp -s "$ARTIFACT.expected$round" "$result" || fail "round $round native bytes changed"
-  wake_has_round() { [ -f "$FM_HOME/state/.wake-queue" ] && grep -q "procevent lavish $SOURCE_ID $round" "$FM_HOME/state/.wake-queue"; }
+  wake_has_round() { fm_test_wake_has "$FM_HOME/state" "procevent lavish $SOURCE_ID $round"; }
   wait_for wake_has_round || fail "round $round had no durable wake"
   wait_for nonempty "$ARTIFACT.poll$((round + 1))" \
     || fail "round $round capture failed to relisten while unrelated source stayed locked"
@@ -111,11 +111,11 @@ done
 : > "$TMP_ROOT/release-lock"
 wait "$HOLDER_PID" || fail 'lock holder failed'
 HOLDER_PID=''
-rm -f -- "$FM_HOME/state/.wake-queue"
+fm_test_wake_clear "$FM_HOME/state"
 pe reconcile >/dev/null || fail 'reconcile replay failed'
-assert_grep 'procevent lavish unrelated-pending 1' "$FM_HOME/state/.wake-queue" 'reconcile reannounces unrelated durable capture'
+assert_contains "$(fm_test_wake_lines "$FM_HOME/state")" 'procevent lavish unrelated-pending 1' 'reconcile reannounces unrelated durable capture'
 for round in 1 2; do
-  assert_grep "procevent lavish $SOURCE_ID $round" "$FM_HOME/state/.wake-queue" 'reconcile reannounces unhandled feedback'
+  assert_contains "$(fm_test_wake_lines "$FM_HOME/state")" "procevent lavish $SOURCE_ID $round" 'reconcile reannounces unhandled feedback'
 done
 pass 'same full-claim public runner captures and wakes repeated feedback despite unrelated locked backlog; reconcile retains global replay'
 
@@ -257,7 +257,7 @@ for shape in disconnected ended; do
   fi
   start_capture
   assert_present "$CAPTURE_BASE.handled" 'silent capture is durably handled before the result rename returns'
-  assert_absent "$CAPTURE_HOME/state/.wake-queue" 'paused silent capture has no primary wake'
+  [ "$(fm_test_wake_count "$CAPTURE_HOME/state")" = 0 ] || fail 'paused silent capture has no primary wake'
   [ -z "$(capture_posttool)" ] || fail "paused $shape capture notified the primary"
   [ -z "$(capture_posttool)" ] || fail "repeated hook exposed paused $shape capture"
   : > "$CAPTURE_DIR/release"
@@ -270,7 +270,7 @@ for shape in disconnected ended; do
   fi
   assert_absent "$CAPTURE_HOME/state/procevent/$CAPTURE_ID.source" 'silent fixture leaves no registered listener'
   capture_pe reconcile >/dev/null || fail 'silent capture reconciliation failed'
-  assert_absent "$CAPTURE_HOME/state/.wake-queue" 'silent capture remains unwoken after publication and replay'
+  [ "$(fm_test_wake_count "$CAPTURE_HOME/state")" = 0 ] || fail 'silent capture remains unwoken after publication and replay'
   [ -z "$(capture_posttool)" ] || fail "settled $shape capture notified the primary"
 done
 pass 'primary disconnect and empty ended captures are already durably silent when their real result becomes visible'
@@ -287,14 +287,14 @@ for shape in feedback orphan-handled; do
   fi
   printf 'session:\n  status: feedback\n  session_ended: true\nprompts[1]{uid,prompt,selector,tag,text}:\n  "","genuine visibility answer","","message",""\n' \
     > "$CAPTURE_DIR/payload"
-  mkdir "$CAPTURE_HOME/state/.wake-queue"
+  fm_test_wake_trigger "$CAPTURE_HOME/state" on
   start_capture
   assert_absent "$CAPTURE_BASE.handled" 'genuine feedback does not inherit silence'
   assert_capture_notice "$(capture_posttool)"
   assert_capture_notice "$(capture_posttool)"
   assert_absent "$CAPTURE_BASE.handled" 'repeated hook notices do not acknowledge genuine feedback'
   finish_capture
-  [ -d "$CAPTURE_HOME/state/.wake-queue" ] || fail 'publication blocker did not remain in place'
+  [ "$(fm_test_wake_count "$CAPTURE_HOME/state")" = 0 ] || fail 'publication blocker did not remain in place'
   assert_absent "$CAPTURE_HOME/state/procevent/$CAPTURE_ID.source" 'terminal feedback source retires despite blocked publication'
   assert_capture_notice "$(capture_posttool)"
   assert_capture_notice "$(capture_posttool)"
@@ -302,9 +302,9 @@ for shape in feedback orphan-handled; do
   capture_pe handled "$CAPTURE_ID" "$CAPTURE_SEQUENCE" >/dev/null || fail 'could not explicitly acknowledge genuine feedback'
   [ -z "$(capture_posttool)" ] || fail 'explicitly handled feedback still notified the primary'
   cmp -s "$CAPTURE_DIR/payload" "$CAPTURE_BASE.result" || fail 'acknowledgement changed the durable feedback'
-  rmdir "$CAPTURE_HOME/state/.wake-queue"
+  fm_test_wake_trigger "$CAPTURE_HOME/state" off
   capture_pe reconcile >/dev/null || fail 'handled feedback reconciliation failed'
-  assert_absent "$CAPTURE_HOME/state/.wake-queue" 'handled unpublished feedback stays silent when publication recovers'
+  [ "$(fm_test_wake_count "$CAPTURE_HOME/state")" = 0 ] || fail 'handled unpublished feedback stays silent when publication recovers'
 done
 pass 'unpublished genuine feedback remains repeatedly visible until explicitly handled, including after orphaned silent-marker sequence reservation'
 
@@ -316,13 +316,14 @@ assert_absent "$CAPTURE_BASE.handled" 'unrecordable silence does not discard or 
 assert_capture_notice "$(capture_posttool)"
 finish_capture
 assert_absent "$CAPTURE_BASE.handled" 'failed marker installation retains an unhandled durable result'
-assert_grep "procevent lavish $CAPTURE_ID 1" "$CAPTURE_HOME/state/.wake-queue" \
+assert_contains "$(fm_test_wake_lines "$CAPTURE_HOME/state")" "procevent lavish $CAPTURE_ID 1" \
   'unrecordable silence falls open to durable owner notification'
 assert_capture_notice "$(capture_posttool)"
-rm -f -- "$CAPTURE_DIR/fail-handled" "$CAPTURE_HOME/state/.wake-queue"
+rm -f -- "$CAPTURE_DIR/fail-handled"
+fm_test_wake_clear "$CAPTURE_HOME/state"
 capture_pe reconcile >/dev/null || fail 'silence did not recover after handled markers became writable'
 assert_present "$CAPTURE_BASE.handled" 'recovered silence is durably acknowledged'
-assert_absent "$CAPTURE_HOME/state/.wake-queue" 'recovered silence is not reannounced'
+[ "$(fm_test_wake_count "$CAPTURE_HOME/state")" = 0 ] || fail 'recovered silence is not reannounced'
 [ -z "$(capture_posttool)" ] || fail 'recovered silence still notified the primary'
 pass 'a silent capture whose handled marker cannot be installed stays durable and recoverable until acknowledgement recovers'
 
@@ -335,11 +336,11 @@ assert_present "$CAPTURE_BASE.handled" 'task-owned disconnect is durably handled
 assert_grep visibility-task "$CAPTURE_BASE.owner-task" 'silent task-owned capture retains its owner at first visibility'
 [ -z "$(capture_posttool)" ] || fail 'paused task-owned disconnect leaked to the primary'
 assert_absent "$CAPTURE_HOME/state/visibility-task.inbox" 'paused task-owned disconnect does not notify its task'
-assert_absent "$CAPTURE_HOME/state/.wake-queue" 'paused task-owned disconnect does not wake the primary'
+[ "$(fm_test_wake_count "$CAPTURE_HOME/state")" = 0 ] || fail 'paused task-owned disconnect does not wake the primary'
 : > "$CAPTURE_DIR/release"
 wait_for nonempty "$CAPTURE_ARTIFACT.poll2" || fail 'handled task-owned disconnect failed to relisten'
 assert_absent "$CAPTURE_HOME/state/visibility-task.inbox" 'relistened task-owned disconnect remains silent to its task'
-assert_absent "$CAPTURE_HOME/state/.wake-queue" 'relistened task-owned disconnect remains silent to the primary'
+[ "$(fm_test_wake_count "$CAPTURE_HOME/state")" = 0 ] || fail 'relistened task-owned disconnect remains silent to the primary'
 [ -z "$(capture_posttool)" ] || fail 'relistened task-owned disconnect leaked to the primary'
 FM_TASK_ID=visibility-task capture_pe retire "$CAPTURE_ID" >/dev/null \
   || fail 'could not retire task-owned disconnected fixture listener'
@@ -363,7 +364,7 @@ assert_grep "$CAPTURE_ID sequence 1 is terminal" "$CAPTURE_HOME/state/visibility
 assert_grep "$CAPTURE_BASE.result" "$CAPTURE_HOME/state/visibility-task.inbox/001.msg" \
   'task terminal notification retains its durable result'
 assert_absent "$CAPTURE_BASE.handled" 'task notification alone does not acknowledge its terminal round'
-assert_absent "$CAPTURE_HOME/state/.wake-queue" 'task-owned terminal capture never wakes the primary'
+[ "$(fm_test_wake_count "$CAPTURE_HOME/state")" = 0 ] || fail 'task-owned terminal capture never wakes the primary'
 [ -z "$(capture_posttool)" ] || fail 'notified task-owned terminal capture leaked to the primary'
 FM_TASK_ID=visibility-task capture_pe handled "$CAPTURE_ID" 1 >/dev/null \
   || fail 'task could not acknowledge its terminal capture'

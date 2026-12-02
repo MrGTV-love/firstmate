@@ -67,8 +67,8 @@ RETURN_GRACE=${FM_GUARD_GRACE:-300}
 
 # shellcheck source=bin/fm-afk-contract.sh
 . "$SCRIPT_DIR/fm-afk-contract.sh"
-# shellcheck source=bin/fm-status-wake-lib.sh
-. "$SCRIPT_DIR/fm-status-wake-lib.sh"
+# shellcheck source=bin/fm-classify-lib.sh
+. "$SCRIPT_DIR/fm-classify-lib.sh"
 CONTRACT="$SCRIPT_DIR/fm-afk-contract.sh"
 # Functions only: decodes the stored hold reasons the catch-up listing shows.
 # shellcheck source=bin/fm-hold-reason-lib.sh
@@ -242,11 +242,8 @@ write_gate() {  # <evidence-file> <blockers-file>
 }
 
 print_evidence() {  # <file>
-  local file=$1 kind text
-  while IFS="$(printf '\t')" read -r tag kind text; do
-    [ "$tag" = evidence ] || continue
-    printf 'catch-up %s: %s\n' "$kind" "$text"
-  done < "$file"
+  local file=$1
+  awk -F '\t' '$1 == "evidence" { printf "catch-up %s: %s\n", $2, $3 }' "$file"
 }
 
 print_blockers() {  # <file>
@@ -263,6 +260,9 @@ clear_delivery_artifacts() {
     "$STATE/.subsuper-escalations.since" \
     "$STATE/.subsuper-inject-wedged" \
     "$STATE/.subsuper-unknown-acked"
+  if [ -e "$STATE/supervision.sqlite" ]; then
+    _fm_wake_store timers away --state "$STATE" clear-session-artifacts >/dev/null || true
+  fi
 }
 
 # The lifecycle retention reasons the gate kept, one per line, empty when the
@@ -324,22 +324,18 @@ return_guard() {
 # --- supervisor health, snapshotted before anything is shut down ------------
 
 health_snapshot() {  # <evidence-file>
-  local evidence=$1 beat_age state lines="" note=""
+  local evidence=$1 beat_age state lines="" note="" rec_tok="" wedge_line=""
   beat_age=$(fm_path_age "$STATE/.last-watcher-beat")
-  if [ -e "$STATE/.watcher-down" ]; then
-    # The marker survives past its episode in an acked:* state
-    # (fm-wake-lib.sh _fm_recovery_marker_ack). An open handling episode is
-    # the ordinary state of a wake being handled at return
-    # (docs/watcher-continuity.md "Recovery episode acknowledgement"), so
-    # only an open downtime episode is a gap. A marker this read cannot
-    # parse is treated as a gap, conservatively.
-    if fm_recovery_marker_snapshot "$STATE/.watcher-down"; then
-      state=${FM_RECOVERY_MARKER_TOKEN%:*}
-      case "$FM_RECOVERY_MARKER_TOKEN" in
-        acked:*) : ;;
-        pending:handling:*|announced:handling:*) note="a wake was being handled at return (recovery marker $state); not a gap" ;;
-        *) lines="GAP: watcher downtime was detected during the away window (recovery marker present)" ;;
-      esac
+  if [ -e "$STATE/supervision.sqlite" ] || [ -e "$STATE/.watcher-down" ]; then
+    if rec_tok=$(_fm_wake_store recovery snapshot --readonly --state "$STATE" 2>/dev/null); then
+      if [ -n "$rec_tok" ]; then
+        state=${rec_tok%:*}
+        case "$rec_tok" in
+          acked:*) : ;;
+          pending:handling:*|announced:handling:*) note="a wake was being handled at return (recovery marker $state); not a gap" ;;
+          *) lines="GAP: watcher downtime was detected during the away window (recovery marker present)" ;;
+        esac
+      fi
     else
       lines="GAP: watcher downtime was detected during the away window (recovery marker present)"
     fi
@@ -352,9 +348,10 @@ GAP: the away daemon was not running at return (the away flag stood with no live
     lines="$lines
 GAP: the watcher beat was ${beat_age}s old at return (grace ${RETURN_GRACE}s)"
   fi
-  if [ -s "$STATE/.subsuper-inject-wedged" ]; then
+  wedge_line=$(_fm_wake_store timers kv-get --readonly --state "$STATE" subsuper_inject_wedged 2>/dev/null | head -n 1 || true)
+  if [ -n "$wedge_line" ]; then
     lines="$lines
-delivery wedged: $(head -1 "$STATE/.subsuper-inject-wedged" 2>/dev/null || true)"
+delivery wedged: $wedge_line"
   fi
   if [ -z "$(printf '%s' "$lines" | tr -d '[:space:]')" ]; then
     lines="supervision ran through the away window with no detected gap (watcher beat ${beat_age}s old at return)"
@@ -540,7 +537,8 @@ render_return_brief() {  # <evidence-file> <blockers-file> <since-epoch> <drain-
   # cursor, so the brief points there only when visible outcomes exist, or says
   # they await a successful drain when this return's drain failed.
   # shellcheck source=bin/fm-supervision-engine-lib.sh
-  if . "$SCRIPT_DIR/fm-supervision-engine-lib.sh" \
+  if [ -f "$SCRIPT_DIR/fm-supervision-engine-lib.sh" ] \
+    && . "$SCRIPT_DIR/fm-supervision-engine-lib.sh" \
     && fm_supervision_host_outcomes_drained "${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"; then
     drained=1
   fi
@@ -702,7 +700,7 @@ EOF
 }
 
 return_reconcile() {
-  local evidence blockers drain_err drained drain_ok=1 wake_ack_line wake_ack_through wake_ack_generation wedge escalations lifecycle_ok=1 since contract_since superseded_record retained_record
+  local brief evidence blockers drain_err drained drain_ok=1 wake_ack_line wake_ack_through wake_ack_generation wedge escalations lifecycle_ok=1 since contract_since superseded_record retained_record
   local archived_contract tag kind text retained_live restored_epoch
   evidence=$(mktemp "$STATE/.afk-return-evidence.XXXXXX") || return 1
   blockers=$(mktemp "$STATE/.afk-return-blockers.XXXXXX") || { rm -f "$evidence"; return 1; }
@@ -831,12 +829,16 @@ EOF
     done
   fi
 
-  if [ -s "$STATE/.subsuper-inject-wedged" ]; then
-    wedge=$(head -1 "$STATE/.subsuper-inject-wedged" 2>/dev/null || true)
+  wedge=$(_fm_wake_store timers kv-get --readonly --state "$STATE" subsuper_inject_wedged 2>/dev/null | head -n 1 || true)
+  if [ -n "$wedge" ]; then
     append_evidence wedge "$wedge" "$evidence"
   fi
-  if [ -s "$STATE/.subsuper-escalations" ]; then
-    escalations=$(cat "$STATE/.subsuper-escalations" 2>/dev/null || true)
+  escalations=$(_fm_wake_store timers away --readonly --state "$STATE" escalate-prepare-flush 2>/dev/null | python3 -c '
+import json, sys
+for r in json.loads(sys.stdin.read() or "[]"):
+    print(r.get("item", ""))
+' 2>/dev/null || true)
+  if [ -n "$escalations" ]; then
     append_evidence escalation "$escalations" "$evidence"
   fi
 
@@ -852,7 +854,10 @@ EOF
     append_evidence lifecycle "status file unreadable: $STATUS_SCAN_ERROR; catch-up stays gated" "$evidence"
     lifecycle_ok=0
   fi
-  render_return_brief "$evidence" "$blockers" "$since" "$drain_ok"
+  brief=$(mktemp "$STATE/.afk-return-brief.XXXXXX") || { rm -f "$evidence" "$blockers" "$drain_err"; return 1; }
+  render_return_brief "$evidence" "$blockers" "$since" "$drain_ok" > "$brief"
+  cat "$brief" || true
+  rm -f "$brief"
   if [ "$HELD_READ_FAILED" -eq 1 ]; then
     append_evidence lifecycle "held set unreadable: $HELD_READ_PATH; catch-up stays gated" "$evidence"
     lifecycle_ok=0

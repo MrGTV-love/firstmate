@@ -1434,7 +1434,6 @@ SH
     out=$(env -u HERDR_ENV -u HERDR_PANE_ID -u HERDR_SESSION -u HERDR_SOCKET_PATH \
       -u HERDR_TAB_ID -u HERDR_WORKSPACE_ID \
       PATH="$dir/fakebin:$PATH" FM_HOME="$dir/home" FM_FAKE_DIR="$dir/fake" \
-      FM_WAKE_QUEUE="$dir/home/state/.wake-queue" \
       HOME="$dir/user-home" FM_SPAWN_NO_GUARD=1 \
       FM_CONTROL_POLL=0.01 FM_CONTROL_EXIT_WAIT=0.05 \
       bash -s -- "$ROOT" <<'SH'
@@ -2016,7 +2015,6 @@ SH
     out=$(env -u HERDR_ENV -u HERDR_PANE_ID -u HERDR_SESSION -u HERDR_SOCKET_PATH \
       -u HERDR_TAB_ID -u HERDR_WORKSPACE_ID \
       PATH="$dir/fakebin:$PATH" FM_HOME="$dir/home" FM_FAKE_DIR="$dir/fake" \
-      FM_WAKE_QUEUE="$dir/home/state/.wake-queue" \
       HOME="$dir/user-home" FM_SPAWN_NO_GUARD=1 \
       FM_CONTROL_POLL=0.01 FM_CONTROL_EXIT_WAIT=0.05 \
       bash -s -- "$ROOT" <<'SH'

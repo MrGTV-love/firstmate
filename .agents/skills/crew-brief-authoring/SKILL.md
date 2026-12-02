@@ -27,7 +27,7 @@ For work that adds or changes hooks, guards, or automated tests, give the builde
 For those changes and for validators, use the [intent-to-test criteria](../../../docs/review-rubric.md#intent-to-test-alignment) to shape the relevant Firstmate specification and verification, not to expand the captain's intent.
 
 Load `secondmate-provisioning` before creating or using a charter brief and preserve its idle-by-default and marked-return-channel contracts.
-Status appends are sparse supervisor-actionable events, not routine progress; `bin/fm-status-decision-lib.sh` owns keyed open and resolved semantics.
+Status appends are sparse supervisor-actionable events, not routine progress; `bin/fm-classify-lib.sh` and `bin/fm_supervision_store.py` own keyed open and resolved semantics.
 The scaffold is a safety contract, not a suggestion.
 If a ship task touches firstmate's shared tracked material, explicitly require `firstmate-coding-guidelines` before editing.
 If a ship task adds or changes a guard, a consequential hook, or workflow machinery that can block, mutate, or recover shared operations, its harm is Strict tier in `guard-design`'s table (data loss, a privilege boundary, consequential external effects, or an untrusted actor), and it is not P12 work (a change delivered for Vernant P12, or a dependency P12's owner requested for it), unless P12's owner opts in, the Strict-tier pre-code rules below apply.

@@ -112,7 +112,7 @@ def drain():
     if env['FM_SUPERVISION_ACTOR'] == 'branch':
         (home/'config/supervision-host').write_text('claude\n')
         ok(code/'bin/fm-wake-grant.sh','activate',os.getpid(),'wait-turn')
-        sequences=[line.split('\t')[1] for line in (home/'state/.wake-queue').read_text().splitlines()]
+        sequences=[line.split('\t')[1] for line in ok(code/'bin/fm_supervision_store.py','wake','list','--readonly','--state',home/'state').stdout.splitlines()]
         ok(code/'bin/fm-wake-grant.sh','publish','wait-turn',*sequences)
     result=ok(code/'bin/fm-wake-drain.sh')
     boundary=re.search(r'--ack-through (\d+) --recovery-generation ([A-Za-z0-9._-]+)',result.stderr)
@@ -326,10 +326,10 @@ for route in ('status-log','full-run','coarse-run'):
     boundary=drain(); assert ack(boundary).returncode==0,route
     boundary=drain()
     repair_status.write_text(completed); repair_activity('idle')
-    queued=(home/'state/.wake-queue').read_bytes()
+    queued=ok(code/'bin/fm_supervision_store.py','wake','list','--readonly','--state',home/'state').stdout
     refused=ack(boundary)
     assert refused.returncode==1 and obligation['id'] in refused.stdout,(route,refused)
-    assert (home/'state/.wake-queue').read_bytes()==queued,route
+    assert ok(code/'bin/fm_supervision_store.py','wake','list','--readonly','--state',home/'state').stdout==queued,route
     presented=ok(loops,'--present-overdue').stdout
     assert obligation['id'] in presented and 'STANDING' not in presented,(route,presented)
     assert forge_calls.read_text()=='',(route,'standing receipt revalidation queried the forge')
@@ -395,10 +395,10 @@ for producer, consumer in (('main','branch'),('branch','main')):
             if consumer=='branch':
                 ok(code/'bin/fm-wake-grant.sh','deactivate',os.getpid(),'wait-turn')
             boundary=drain()
-            queued=(home/'state/.wake-queue').read_bytes()
+            queued=ok(code/'bin/fm_supervision_store.py','wake','list','--readonly','--state',home/'state').stdout
             refused=ack(boundary)
             assert refused.returncode==1 and obligation['id'] in refused.stdout,(producer,dependency,transition,refused)
-            assert (home/'state/.wake-queue').read_bytes()==queued
+            assert ok(code/'bin/fm_supervision_store.py','wake','list','--readonly','--state',home/'state').stdout==queued
             action(obligation['id'],'escalated','asked the captain')
             assert ack(boundary).returncode==0
             current=row(json.loads(ledger.read_text()),obligation['subject'])
@@ -500,7 +500,10 @@ assert status_of(ok, row['id']) == WAITING, 'an escalation is listed as waiting 
 assert row['id'] in ok(loops, '--report').stdout, 'a receipt never resolves the obligation'
 assert call(loops, '--check-actions').returncode == 0
 # With no queued wake the same covered row opens no handling episode and demands nothing.
-(home / 'state/.wake-queue').write_text('')
+import sqlite3
+with sqlite3.connect(str(home / 'state/supervision.sqlite')) as _c:
+    _c.execute('DELETE FROM actor_claims')
+    _c.execute('DELETE FROM wake_queue')
 idle = ok(code / 'bin/fm-wake-drain.sh')
 assert 'OVERDUE' not in idle.stdout and 'WAKE_ACK_REQUIRED' not in idle.stderr, idle
 # A change wake presents only the fresh row; a periodic wake includes the covered row.

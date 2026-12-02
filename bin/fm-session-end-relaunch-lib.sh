@@ -305,7 +305,6 @@ fm_session_end_drift_summary() {  # <control-output>
 
 fm_session_end_queue_wake() {  # <key> <reason>
   local queued
-  [ -n "${FM_WAKE_QUEUE:-}" ] || FM_WAKE_QUEUE="$STATE/.wake-queue"
   queued=$(fm_wake_queued_keys check 2>/dev/null || true)
   if printf '%s\n' "$queued" | grep -Fx "$1" >/dev/null 2>&1; then
     return 0
@@ -506,16 +505,17 @@ fm_session_end_relaunch_consider() {  # <state-dir> <id>
 # supervisor-visible line, or empty. Returns non-zero only when a required
 # write failed.
 fm_session_end_relaunch_scan() {  # <state-dir> [<watcher-grace-secs>]
-  local state=$1 meta id reason first=
+  local state=$1 meta id reason first='' prev_state=${STATE:-}
   FM_SESSION_END_WAKE=
   [ -d "$state" ] || return 0
   fm_session_end_bounds "${2:-}" || return 0
-  [ -n "${FM_WAKE_QUEUE:-}" ] || FM_WAKE_QUEUE="$state/.wake-queue"
+  STATE=$state
   for meta in "$state"/*.meta; do
     [ -e "$meta" ] || continue
     id=${meta##*/}
     id=${id%.meta}
     if ! fm_session_end_relaunch_consider "$state" "$id"; then
+      STATE=$prev_state
       return 1
     fi
     reason=$FM_SESSION_END_REASON
@@ -526,6 +526,7 @@ fm_session_end_relaunch_scan() {  # <state-dir> [<watcher-grace-secs>]
       relaunch|failed) break ;;
     esac
   done
+  STATE=$prev_state
   FM_SESSION_END_WAKE=$first
   return 0
 }

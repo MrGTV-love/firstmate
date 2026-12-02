@@ -6,6 +6,15 @@ set -u
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 TMP_ROOT=$(fm_test_tmproot fm-pi-watch-extension)
+export FM_PI_SEED_WAKE="$TMP_ROOT/seed-wake.mjs"
+cat > "$FM_PI_SEED_WAKE" <<'JS'
+import { execFileSync } from "node:child_process";
+export function seedWakeQueue(stateDir, raw) {
+  execFileSync("python3", ["-c",
+    'import os,sys\nsys.path.insert(0,os.path.dirname(sys.argv[1]))\nfrom fm_supervision_store import SupervisionStore\ns,raw=sys.argv[2:4]\ndef fn(c):\n  c.execute("DELETE FROM actor_claims"); c.execute("DELETE FROM wake_queue")\n  for ln in raw.splitlines():\n    if not ln: continue\n    f=ln.split("\\t")\n    c.execute("INSERT INTO wake_queue(epoch,kind,wake_key,payload) VALUES(1,\'corrupt\',\'corrupt\',?)",(ln,)) if len(f)<5 or not f[1].isdigit() else c.execute("INSERT INTO wake_queue(epoch,seq,kind,wake_key,payload) VALUES(?,?,?,?,?)",(int(f[0]) if f[0].isdigit() else 1,int(f[1]),f[2],f[3],f[4]))\nSupervisionStore(s)._with_tx(fn)',
+    `${process.env.FM_ROOT_OVERRIDE}/bin/fm_supervision_store.py`, stateDir, raw], { stdio: "inherit" });
+}
+JS
 EXT="$ROOT/.pi/extensions/fm-primary-pi-watch.ts"
 # Node 24 warns when these test-only dynamic imports load tracked ESM plugins
 # from a clean checkout with no tracked .opencode/package.json. The warning is
@@ -33,8 +42,8 @@ install_pi_watch_extension_fixture() {
   cp "$ROOT/.pi/extensions/lib/fm-operational-input.ts" "$repo/.pi/extensions/lib/fm-operational-input.ts"
   cp "$ROOT/.pi/extensions/lib/fm-watch-lifecycle.ts" "$repo/.pi/extensions/lib/fm-watch-lifecycle.ts"
   mkdir -p "$repo/bin"
-  cp "$ROOT/bin/fm-operational-input.sh" "$repo/bin/fm-operational-input.sh"
-  chmod +x "$repo/bin/fm-operational-input.sh"
+  cp "$ROOT/bin/fm-operational-input.sh" "$ROOT/bin/fm_supervision_store.py" "$repo/bin/"
+  chmod +x "$repo/bin/fm-operational-input.sh" "$repo/bin/fm_supervision_store.py"
   cat > "$repo/node_modules/@earendil-works/pi-coding-agent/package.json" <<'JSON'
 {"name":"@earendil-works/pi-coding-agent","type":"module","exports":"./index.js"}
 JSON
@@ -950,9 +959,10 @@ async function runScenario(withAcceptor) {
   return { offers, mainPrompt, rows };
 }
 
+const { seedWakeQueue } = await import(pathToFileURL(process.env.FM_PI_SEED_WAKE).href);
 writeFileSync(`${process.env.FM_HOME}/state/.lock`, `${process.pid}\n`);
 writeFileSync(`${process.env.FM_HOME}/state/branch-offer.meta`, "project=/projects/approved\nwindow=fm-branch-offer\n");
-writeFileSync(`${process.env.FM_HOME}/state/.wake-queue`, "1\t1\tsignal\tbranch-offer.status\tsignal: branch-offer synthetic wake\n");
+seedWakeQueue(`${process.env.FM_HOME}/state`, "1\t1\tsignal\tbranch-offer.status\tsignal: branch-offer synthetic wake\n");
 const accepted = await runScenario(true);
 if (accepted.offers.length !== 1) throw new Error(`expected one branch offer, got ${accepted.offers.length}`);
 if (!accepted.offers[0].message.includes("signal: branch-offer synthetic wake")) {
@@ -1042,8 +1052,9 @@ const pi = {
   },
   sendUserMessage: async () => {},
 };
+const { seedWakeQueue } = await import(pathToFileURL(process.env.FM_PI_SEED_WAKE).href);
 writeFileSync(`${process.env.FM_HOME}/state/.lock`, `${process.pid}\n`);
-writeFileSync(`${process.env.FM_HOME}/state/.wake-queue`, "1\t1\theartbeat\theartbeat\theartbeat\n");
+seedWakeQueue(`${process.env.FM_HOME}/state`, "1\t1\theartbeat\theartbeat\theartbeat\n");
 const mod = await import(pathToFileURL(process.env.PLUGIN).href);
 mod.default(pi);
 await tool.execute("tool-call-branch-heartbeat", {}, undefined, undefined, {});
@@ -1124,11 +1135,9 @@ const pi = {
     prompt = message;
   },
 };
+const { seedWakeQueue } = await import(pathToFileURL(process.env.FM_PI_SEED_WAKE).href);
 writeFileSync(`${process.env.FM_HOME}/state/.lock`, `${process.pid}\n`);
-writeFileSync(
-  `${process.env.FM_HOME}/state/.wake-queue`,
-  "1\t1\theartbeat\theartbeat\theartbeat\n2\t2\tcheck\tx-inbox\tcheck: pending x mention\n",
-);
+seedWakeQueue(`${process.env.FM_HOME}/state`, "1\t1\theartbeat\theartbeat\theartbeat\n2\t2\tcheck\tx-inbox\tcheck: pending x mention\n");
 const mod = await import(pathToFileURL(process.env.PLUGIN).href);
 mod.default(pi);
 await tool.execute("tool-call-heartbeat-mixed-queue", {}, undefined, undefined, {});
@@ -1222,13 +1231,11 @@ const pi = {
     prompt = message;
   },
 };
+const { seedWakeQueue } = await import(pathToFileURL(process.env.FM_PI_SEED_WAKE).href);
 writeFileSync(`${process.env.FM_HOME}/state/.lock`, `${process.pid}\n`);
 // A task-local row the branch would happily take sits in the same queue, so
 // only the check-kind TRIGGER itself can be what keeps this wake on main.
-writeFileSync(
-  `${process.env.FM_HOME}/state/.wake-queue`,
-  "1\t1\tsignal\ttask-a.status\tsignal: task-a.status\n2\t2\tcheck\tmain-only\t" + process.env.FM_TEST_REASON + "\n",
-);
+seedWakeQueue(`${process.env.FM_HOME}/state`, "1\t1\tsignal\ttask-a.status\tsignal: task-a.status\n2\t2\tcheck\tmain-only\t" + process.env.FM_TEST_REASON + "\n");
 const mod = await import(pathToFileURL(process.env.PLUGIN).href);
 mod.default(pi);
 await tool.execute("tool-call-main-only-check", {}, undefined, undefined, {});
@@ -1318,12 +1325,9 @@ const pi = {
     prompt = message;
   },
 };
+const { seedWakeQueue } = await import(pathToFileURL(process.env.FM_PI_SEED_WAKE).href);
 writeFileSync(`${process.env.FM_HOME}/state/.lock`, `${process.pid}\n`);
-writeFileSync(
-  `${process.env.FM_HOME}/state/.wake-queue`,
-  "1\t1\tsignal\ttask-a.status\tneeds-decision: task-a.status\n" +
-    "1\t2\tsignal\ttask-a.status\tsignal: routine follow-up\n",
-);
+seedWakeQueue(`${process.env.FM_HOME}/state`, "1\t1\tsignal\ttask-a.status\tneeds-decision: task-a.status\n1\t2\tsignal\ttask-a.status\tsignal: routine follow-up\n");
 const mod = await import(pathToFileURL(process.env.PLUGIN).href);
 mod.default(pi);
 await tool.execute("tool-call-captain-held-signal", {}, undefined, undefined, {});
@@ -1408,12 +1412,9 @@ const pi = {
     prompt = message;
   },
 };
+const { seedWakeQueue } = await import(pathToFileURL(process.env.FM_PI_SEED_WAKE).href);
 writeFileSync(`${process.env.FM_HOME}/state/.lock`, `${process.pid}\n`);
-writeFileSync(
-  `${process.env.FM_HOME}/state/.wake-queue`,
-  "1\t1\tsignal\ttask-a.status\tneeds-decision: task-a.status\n" +
-    "2\t2\tstale\tfm-a\tstale: fm-a (routine reminder)\n",
-);
+seedWakeQueue(`${process.env.FM_HOME}/state`, "1\t1\tsignal\ttask-a.status\tneeds-decision: task-a.status\n2\t2\tstale\tfm-a\tstale: fm-a (routine reminder)\n");
 const mod = await import(pathToFileURL(process.env.PLUGIN).href);
 mod.default(pi);
 await tool.execute("tool-call-later-stale-alias", {}, undefined, undefined, {});
@@ -1506,12 +1507,9 @@ const pi = {
     prompt = message;
   },
 };
+const { seedWakeQueue } = await import(pathToFileURL(process.env.FM_PI_SEED_WAKE).href);
 writeFileSync(`${process.env.FM_HOME}/state/.lock`, `${process.pid}\n`);
-writeFileSync(
-  `${process.env.FM_HOME}/state/.wake-queue`,
-  "1\t1\tsignal\ttask-a.status\tneeds-decision: task-a.status\n" +
-    "2\t2\tsignal\ttask-b.status\tsignal: task-b.status\n",
-);
+seedWakeQueue(`${process.env.FM_HOME}/state`, "1\t1\tsignal\ttask-a.status\tneeds-decision: task-a.status\n2\t2\tsignal\ttask-b.status\tsignal: task-b.status\n");
 const mod = await import(pathToFileURL(process.env.PLUGIN).href);
 mod.default(pi);
 await tool.execute("tool-call-distinct-mixed-batch", {}, undefined, undefined, {});
@@ -1597,11 +1595,9 @@ const pi = {
     prompt = message;
   },
 };
+const { seedWakeQueue } = await import(pathToFileURL(process.env.FM_PI_SEED_WAKE).href);
 writeFileSync(`${process.env.FM_HOME}/state/.lock`, `${process.pid}\n`);
-writeFileSync(
-  `${process.env.FM_HOME}/state/.wake-queue`,
-  "1\t1\theartbeat\theartbeat\theartbeat\n2\t2\tsignal\tdecision-task.status\tneeds-decision: decision-task.status\n",
-);
+seedWakeQueue(`${process.env.FM_HOME}/state`, "1\t1\theartbeat\theartbeat\theartbeat\n2\t2\tsignal\tdecision-task.status\tneeds-decision: decision-task.status\n");
 const mod = await import(pathToFileURL(process.env.PLUGIN).href);
 mod.default(pi);
 await tool.execute("tool-call-heartbeat-needs-decision", {}, undefined, undefined, {});
@@ -1842,11 +1838,9 @@ const pi = {
     prompt = message;
   },
 };
+const { seedWakeQueue } = await import(pathToFileURL(process.env.FM_PI_SEED_WAKE).href);
 writeFileSync(`${process.env.FM_HOME}/state/.lock`, `${process.pid}\n`);
-writeFileSync(
-  `${process.env.FM_HOME}/state/.wake-queue`,
-  process.env.FM_TEST_QUEUE.replace(/\\t/g, "\t").replace(/\\n/g, "\n"),
-);
+seedWakeQueue(`${process.env.FM_HOME}/state`, process.env.FM_TEST_QUEUE.replace(/\\t/g, "\t").replace(/\\n/g, "\n"));
 const mod = await import(pathToFileURL(process.env.PLUGIN).href);
 mod.default(pi);
 await tool.execute("tool-call-away", {}, undefined, undefined, {});
@@ -2376,9 +2370,10 @@ async function runScenario(confirmStatus) {
   return { offers, mainPrompt, rows };
 }
 
+const { seedWakeQueue } = await import(pathToFileURL(process.env.FM_PI_SEED_WAKE).href);
 writeFileSync(`${process.env.FM_HOME}/state/.lock`, `${process.pid}\n`);
 writeFileSync(`${process.env.FM_HOME}/state/superseded-branch.meta`, "project=/projects/approved\nwindow=fm-superseded-branch\n");
-writeFileSync(`${process.env.FM_HOME}/state/.wake-queue`, "1\t1\tsignal\tsuperseded-branch.status\tsignal: superseded synthetic wake\n");
+seedWakeQueue(`${process.env.FM_HOME}/state`, "1\t1\tsignal\tsuperseded-branch.status\tsignal: superseded synthetic wake\n");
 for (const confirmStatus of [0, 3]) {
   const result = await runScenario(confirmStatus);
   if (!result.rows.some((row) => row.startsWith("confirm ") && row.endsWith(`status=${confirmStatus}`))) {
@@ -3957,9 +3952,10 @@ async function waitFor(pred, label, attempts = 500) {
   throw new Error(`timeout waiting for ${label}`);
 }
 
+const { seedWakeQueue } = await import(pathToFileURL(process.env.FM_PI_SEED_WAKE).href);
 writeFileSync(`${process.env.FM_HOME}/state/.lock`, `${process.pid}\n`);
 writeFileSync(`${process.env.FM_HOME}/state/replacement-race.meta`, "project=/projects/replacement-race\nwindow=fm-replacement-race\n");
-writeFileSync(`${process.env.FM_HOME}/state/.wake-queue`, "1\t1\tsignal\treplacement-race.status\tsignal: replacement-race actionable outcome\n");
+seedWakeQueue(`${process.env.FM_HOME}/state`, "1\t1\tsignal\treplacement-race.status\tsignal: replacement-race actionable outcome\n");
 const mod = await import(pathToFileURL(process.env.PLUGIN).href);
 const previous = makePi(true);
 mod.default(previous.pi);
@@ -4337,9 +4333,10 @@ async function waitFor(pred, label) {
   throw new Error(`timeout waiting for ${label}`);
 }
 
+const { seedWakeQueue } = await import(pathToFileURL(process.env.FM_PI_SEED_WAKE).href);
 writeFileSync(`${process.env.FM_HOME}/state/.lock`, `${process.pid}\n`);
 writeFileSync(`${process.env.FM_HOME}/state/mid-delivery.meta`, "project=/projects/mid-delivery\nwindow=fm-mid-delivery\n");
-writeFileSync(`${process.env.FM_HOME}/state/.wake-queue`, "1\t1\tsignal\tmid-delivery.status\tsignal: wake before the successor dies\n");
+seedWakeQueue(`${process.env.FM_HOME}/state`, "1\t1\tsignal\tmid-delivery.status\tsignal: wake before the successor dies\n");
 const mod = await import(pathToFileURL(process.env.PLUGIN).href);
 mod.default(pi);
 await tool.execute("initial-arm", {}, undefined, undefined, {});
@@ -5137,7 +5134,7 @@ test_opencode_primary_watch_plugin_runs_the_supervision_host() {  # [away|quiet]
     # Quiet mode's record is a present captain (bin/fm-afk-contract.sh AWAY OR
     # QUIET): the plugin asks the record owner, so the same handback carries no
     # away note.
-    for f in fm-afk-contract.sh fm-classify-lib.sh fm-timeout-lib.sh; do cp "$ROOT/bin/$f" "$repo/bin/$f"; done
+    for f in fm-afk-contract.sh fm-classify-lib.sh fm-timeout-lib.sh fm-utc-lib.sh fm-status-record-lib.sh fm-status-cap-lib.sh fm-path-lib.sh fm_supervision_store.py; do cp "$ROOT/bin/$f" "$repo/bin/$f"; done
     FM_HOME="$home" FM_AFK_MODE=quiet "$ROOT/bin/fm-afk-contract.sh" enter --words 'keep routine wakes off my main' >/dev/null 2>&1 \
       || fail "fixture: could not record quiet mode"
   else

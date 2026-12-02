@@ -38,8 +38,8 @@ set -u
 
 # shellcheck source=bin/fm-busy-lib.sh
 . "$ROOT/bin/fm-busy-lib.sh"
-# shellcheck source=bin/fm-status-event-lib.sh
-. "$ROOT/bin/fm-status-event-lib.sh"
+# shellcheck source=bin/fm-classify-lib.sh
+. "$ROOT/bin/fm-classify-lib.sh"
 # shellcheck source=bin/fm-composer-lib.sh
 . "$ROOT/bin/fm-composer-lib.sh"
 # shellcheck source=bin/fm-control-lib.sh

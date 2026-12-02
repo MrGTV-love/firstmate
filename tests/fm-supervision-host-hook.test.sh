@@ -69,9 +69,9 @@ main_drain() {  # <home>; prints the drain and sets MAIN_ACK
 }
 
 assert_rewoke_main() {  # <home> <label>
-  expect_code 2 "$(cat "$1/hook.rc")" "$2: the Stop hook must rewake main: $(cat "$1/hook.err"; cat "$1/state/.watcher-down" 2>/dev/null)"
+  expect_code 2 "$(cat "$1/hook.rc")" "$2: the Stop hook must rewake main: $(cat "$1/hook.err"; host_recovery "$1" 2>/dev/null)"
   assert_grep 'firstmate watcher wake - one supervision event needs a handling turn now.' "$1/hook.err" "$2: the rewake banner is missing"
-  assert_re '^epoch=[0-9]+ owner_pid=[0-9]+ outcome=rewake ' "$1/state/.claude-autoarm-epoch" "$2: the auto-arm ledger must record the rewake"
+  host_autoarm_re "$1" '^epoch=[0-9]+ owner_pid=[0-9]+ outcome=rewake$' "$2: the auto-arm ledger must record the rewake"
 }
 
 # The live failure (2026-09-27): a main-only pass-through confirmed a handling
@@ -107,26 +107,17 @@ test_claude_stop_hook_restores_handoff_when_successor_closed_before_exit_to_main
   wait_until 250 hook_exited "$home" || fail "closed successor: the Stop hook did not finish: $(cat "$home/state/.supervision-host.log")"
   assert_re '^supervision-host: branch-outcome: ' "$home/hook.err" "the host must hand its captain outcome to main"
   expect_code 2 "$(cat "$home/hook.rc")" "the Stop hook must rewake main after the successor closed"
-  assert_re '^(pending|announced):downtime:' "$home/state/.watcher-down" \
+  host_recovery_re "$home" '^(pending|announced):downtime:' \
     "the closed handling successor must leave a deliverable downtime episode"
   pass "host+hook: a successor closed before exit_to_main does not suppress the branch-outcome rewake"
 }
 
 assert_claude_stop_hook_rewakes_when_closed_successor_downtime_restore_fails() {
-  local status=$1 home real_mktemp successor
+  local status=$1 home successor
   home=$(make_primary_home "hook-successor-restore-fails-$status")
   ln -s "$ROOT/.agents" "$home/.agents"
   echo captain-held > "$home/stub-mode"
   mkfifo "$home/stub-release"
-  real_mktemp=$(command -v mktemp)
-  cat > "$home/fakebin/mktemp" <<SH
-#!/usr/bin/env bash
-case "\$*" in
-  *'/.watcher-down.tmp.'*) [ ! -e "\$FM_HOME/fail-downtime-write" ] || exit 1 ;;
-esac
-exec "$real_mktemp" "\$@"
-SH
-  chmod +x "$home/fakebin/mktemp"
   start_hook_session "$home"
   turn_end "$home"
   wait_until 150 watcher_live "$home" || fail "restore failure: the Stop hook never started a watcher cycle"
@@ -140,19 +131,19 @@ SH
     "$ROOT/bin/fm-wake-lib.sh" "$home/state/.watcher-down" \
     || fail "fixture: could not model the queued successor wake entering handling"
   if [ "$status" = announced ]; then
-    FM_HOME="$home" bash -c '. "$1"; fm_recovery_marker_read "$2" && _fm_recovery_marker_write_locked "$2" handling "${FM_RECOVERY_MARKER_TOKEN##*:}" announced' _ \
-      "$ROOT/bin/fm-wake-lib.sh" "$home/state/.watcher-down" \
+    host_recovery_set_status "$home" announced \
       || fail "fixture: could not model the handling episode as announced"
   fi
-  assert_re "^$status:handling:" "$home/state/.watcher-down" \
+  host_recovery_re "$home" "^$status:handling:" \
     "fixture: the closed handling successor must leave the marker in handling before the host hands back"
-  : > "$home/fail-downtime-write"
+  host_recovery_block "$home" on || fail "fixture: could not block downtime writes"
   printf 'continue\n' > "$home/stub-release"
   wait_until 250 hook_exited "$home" || fail "restore failure: the Stop hook did not finish"
   assert_rewoke_main "$home" "failed downtime restoration"
   assert_grep 'supervision-host: watcher downtime could not be restored' "$home/hook.err" "the host restoration diagnostic must reach main"
   assert_no_grep 'firstmate watcher auto-arm FAILED' "$home/hook.err" "a valid actionable handback must not become an auto-arm failure"
-  assert_absent "$home/state/.claude-autoarm-failure-notified" "an actionable handback opened a failure episode"
+  [ -z "$(fm_test_kv_get "$home/state" claude_autoarm_failure_notified 2>/dev/null || true)" ] \
+    || fail "an actionable handback opened a failure episode"
 }
 
 test_claude_stop_hook_rewakes_when_closed_successor_downtime_restore_fails() {
@@ -183,15 +174,15 @@ test_claude_stop_hook_restores_handoff_when_successor_closed_mid_engine_turn() {
   FM_HOME="$home" bash -c '. "$1"; fm_recovery_marker_begin_handling "$2"' _ \
     "$ROOT/bin/fm-wake-lib.sh" "$home/state/.watcher-down" \
     || fail "fixture: could not model the queued successor wake entering handling"
-  assert_re '^pending:handling:' "$home/state/.watcher-down" \
+  host_recovery_re "$home" '^pending:handling:' \
     "fixture: the closed handling successor must leave the marker in handling before the host hands back"
   printf 'continue\n' > "$home/stub-release"
   wait_until 250 hook_exited "$home" || fail "closed successor: the Stop hook did not finish: $(cat "$home/state/.supervision-host.log")"
   assert_re '^supervision-host: branch-outcome: ' "$home/hook.err" "the host must hand its captain outcome to main"
   expect_code 2 "$(cat "$home/hook.rc")" "the Stop hook must rewake main after the successor closed"
-  assert_re '^epoch=[0-9]+ owner_pid=[0-9]+ outcome=rewake ' "$home/state/.claude-autoarm-epoch" \
+  host_autoarm_re "$home" '^epoch=[0-9]+ owner_pid=[0-9]+ outcome=rewake$' \
     "the hand-back must commit the rewake"
-  assert_re '^(pending|announced):downtime:' "$home/state/.watcher-down" \
+  host_recovery_re "$home" '^(pending|announced):downtime:' \
     "the closed handling successor must leave a deliverable downtime episode"
   pass "host+hook: a successor that closes during a held engine turn does not suppress the branch-outcome rewake"
 }
@@ -289,7 +280,7 @@ assert_claude_stop_hook_delivers_a_close_that_turns_main_only_at_its_turn() {
       || fail "hook turns-main-only: the host neither recorded its successor nor reported it unrecorded"
     # Reach the assertion after the real successor has queued the new decision
     # and closed, deterministically exercising the slow-reader ordering.
-    wait_until 250 grep -qF 'needs-decision: ' "$home/state/.wake-queue" \
+    wait_until 250 host_wake_has "$home" 'needs-decision: ' \
       || fail "hook turns-main-only: the successor never queued the decision"
     wait_until 250 test ! -e "$home/state/.watch.lock/pid" \
       || fail "hook turns-main-only: the successor never closed on the decision"
@@ -337,19 +328,18 @@ test_successor_left_at_the_turn_survives_the_hook_process_group_teardown() {
 # If the at-turn hand-back cannot publish downtime, the healthy successor
 # cannot turn that undelivered close into a silent Stop-hook success.
 test_claude_stop_hook_notifies_when_at_turn_downtime_write_fails() {
-  local home real_mktemp
+  local home
   home=$(make_primary_home hook-turns-main-only-write-fails)
   turn_main_only_at_second_offer "$home"
-  real_mktemp=$(command -v mktemp)
-  cat > "$home/fakebin/mktemp" <<SH
+  cat > "$home/fakebin/python3" <<SH
 #!/usr/bin/env bash
-case "\$*" in
-  *'/state/.watcher-down.tmp.'*)
+case " \$* " in
+  *' recovery publish '*)
     [ "\$(cat "\$FM_HOME/offer-count" 2>/dev/null)" != 2 ] || exit 1 ;;
 esac
-exec "$real_mktemp" "\$@"
+exec "$FM_TEST_REAL_PYTHON3" "\$@"
 SH
-  chmod +x "$home/fakebin/mktemp"
+  chmod +x "$home/fakebin/python3"
   start_hook_session "$home"
   turn_end "$home"
   wait_until 150 watcher_live "$home" || fail "hook write failure: no watcher started"
@@ -357,10 +347,10 @@ SH
   wait_until 250 hook_exited "$home" || fail "hook write failure: the Stop hook did not finish"
   [ "$(cat "$home/offer-count" 2>/dev/null)" -ge 2 ] || fail "fixture: the close did not turn main-only at its turn"
   assert_re 'pass-through[[:space:]]+downtime-unrestored' "$home/state/.supervision-host.log" "fixture: downtime publication did not fail"
-  assert_re '^(pending|announced):handling:' "$home/state/.watcher-down" "fixture: the marker unexpectedly became downtime"
+  host_recovery_re "$home" '^(pending|announced):handling:' "fixture: the marker unexpectedly became downtime"
   expect_code 2 "$(cat "$home/hook.rc")" "the Stop hook must notify main instead of dropping the close"
   assert_grep 'firstmate watcher auto-arm FAILED' "$home/hook.err" "main must receive the failure notification"
-  assert_re 'outcome=failed ' "$home/state/.claude-autoarm-epoch" "the failure must be committed"
+  host_autoarm_re "$home" 'outcome=failed$' "the failure must be committed"
   pass "host+hook: failed at-turn downtime write notifies main despite a healthy successor"
 }
 
@@ -495,7 +485,7 @@ test_next_park_takes_over_the_cycle_a_pass_through_left_for_main() {
   sleep 2
   ! hook_exited "$home" || fail "takeover: the takeover woke main: $(cat "$home/hook.err")"
   host_owns_the_only_cycle "$home" || fail "takeover: the park did not keep the cycle it took over"
-  assert_re '^acked:' "$home/state/.watcher-down" "takeover: the takeover opened a downtime episode"
+  host_recovery_re "$home" '^acked:' "takeover: the takeover opened a downtime episode"
   assert_no_re 'rearm-resurface' "$home/state/.supervision-host.log" "takeover: the takeover resurfaced a recovery to main"
   append_status "$home" 'which region?' needs-decision
   wait_until 250 hook_exited "$home" || fail "takeover: the owned cycle did not deliver the next close: $(cat "$home/state/.supervision-host.log")"
@@ -509,19 +499,22 @@ test_next_park_takes_over_the_cycle_a_pass_through_left_for_main() {
 # that cycle's arm: the park the Stop hook runs next still takes it over rather
 # than attaching to it beside the orphan.
 test_a_park_stopped_mid_take_over_leaves_the_take_over_to_the_next_park() {
-  local home holder host
+  local home host
   home=$(make_primary_home hook-takeover-interrupted)
   leave_a_cycle_for_main_and_restart "$home"
-  FM_STATE_OVERRIDE="$home/state" bash -c '
-    . "$1"
-    fm_lock_acquire_wait "$2" || exit 1
-    : > "$3"
-    while [ ! -e "$4" ]; do sleep 0.1; done
-    fm_lock_release "$2"
-  ' _ "$ROOT/bin/fm-wake-lib.sh" "$home/state/.watcher-down.lock" "$home/marker-lock-held" "$home/marker-lock-release" &
-  holder=$!
-  wait_until 100 test -e "$home/marker-lock-held" || fail "fixture: could not hold the recovery-marker lock"
+  cat > "$home/fakebin/python3" <<SH
+#!/usr/bin/env bash
+case " \$* " in
+  *' recovery handover-snapshot '*)
+    : > "$home/marker-lock-held"
+    while [ ! -e "$home/marker-lock-release" ]; do sleep 0.1; done
+    ;;
+esac
+exec "$FM_TEST_REAL_PYTHON3" "\$@"
+SH
+  chmod +x "$home/fakebin/python3"
   turn_end "$home"
+  wait_until 100 test -e "$home/marker-lock-held" || fail "fixture: could not hold the handover snapshot"
   wait_until 150 grep -q "	take-over	arm=$LEFT_ARM\$" "$home/state/.supervision-host.log" \
     || fail "interrupted takeover: the park did not start a take-over of $LEFT_ARM: $(cat "$home/state/.supervision-host.log")"
   host=$(awk -F '\t' '$1 == "host" { print $2; exit }' "$home/state/.supervision-host")
@@ -530,7 +523,6 @@ test_a_park_stopped_mid_take_over_leaves_the_take_over_to_the_next_park() {
   kill -TERM "$host" 2>/dev/null || fail "fixture: the park host $host was not running"
   wait_until 150 sh -c '! kill -0 "$1" 2>/dev/null' _ "$host" || fail "fixture: the park host did not stop"
   : > "$home/marker-lock-release"
-  wait "$holder" 2>/dev/null || true
   # The Stop hook runs the next park in place of the one stopped by a signal.
   wait_until 150 host_owns_the_only_cycle "$home" \
     || fail "interrupted takeover: the next park did not own the home's only watcher cycle (left arm $LEFT_ARM):"$'\n'"$(home_arms "$home")"$'\n'"$(cat "$home/state/.supervision-host.log")"
@@ -590,7 +582,7 @@ FM_SUPERVISION_ACTOR=main "$ROOT/bin/fm-wake-drain.sh" > "\$FM_HOME/interrupted-
 [ -e "\$FM_HOME/ack-in-turn" ] || exit 0
 ack=\$(sed -n 's|^WAKE_ACK_REQUIRED: after handling completes run bin/fm-wake-drain.sh ||p' "\$FM_HOME/interrupted-turn-drain" | tail -1)
 [ -n "\$ack" ] && FM_SUPERVISION_ACTOR=main "$ROOT/bin/fm-wake-drain.sh" \$ack > "\$FM_HOME/open-turn-ack" 2>&1 \\
-  && cp "\$FM_HOME/state/.watcher-down" "\$FM_HOME/acked-token"
+  && "$FM_TEST_REAL_PYTHON3" "$ROOT/bin/fm_supervision_store.py" recovery snapshot --readonly --state "\$FM_HOME/state" > "\$FM_HOME/acked-token"
 SH
   chmod +x "$home/open-turn"
   cat > "$home/bin/fm-watch-arm.sh" <<'SH'
@@ -643,7 +635,7 @@ assert_claude_stop_hook_rewakes_main_when_a_held_close_leaves_no_successor() {
   wait_until 250 hook_exited "$home" || fail "held close: the Stop hook never closed: $(cat "$home/state/.supervision-host.log")"
   assert_re '	pass-through	attended	main-only	signal:' "$home/state/.supervision-host.log" "fixture: the close was not a main-only pass-through"
   assert_re '	signal	demo\.status	' "$home/interrupted-turn-drain" "fixture: main's turn did not present the watcher's wake"
-  assert_present "$home/state/.main-eligible-rows.held" "fixture: main's presentation hold is missing"
+  host_hold_present "$home" || fail "fixture: main's presentation hold is missing"
   if [ "$mode" = failed ]; then
     [ "$(wc -l < "$home/successor-attempts" | tr -d ' ')" -eq 1 ] || fail "held close: a failed successor must be started exactly once"
     assert_re '	pass-through	successor-unverified	signal:' "$home/state/.supervision-host.log" "held close: the failed start was not logged"
@@ -651,7 +643,7 @@ assert_claude_stop_hook_rewakes_main_when_a_held_close_leaves_no_successor() {
     [ "$(wc -l < "$home/successor-attempts" | tr -d ' ')" -eq 1 ] || fail "held close: a still-starting successor must not be started twice"
     assert_grep 'the successor watcher cycle is still starting' "$home/hook.err" "held close: the close must say the successor is still starting"
   fi
-  assert_re '^(pending|announced):handling:' "$home/state/.watcher-down" "held close: the host must leave main's handling episode as its drain left it"
+  host_recovery_re "$home" '^(pending|announced):handling:' "held close: the host must leave main's handling episode as its drain left it"
   assert_rewoke_main "$home" "held close without a successor"
   assert_re '^signal: .*demo.status' "$home/hook.err" "held close: the rewake must carry the close"
   assert_no_grep 'firstmate watcher auto-arm FAILED' "$home/hook.err" "held close: a deliverable close must not become an auto-arm failure"
@@ -661,7 +653,7 @@ assert_claude_stop_hook_rewakes_main_when_a_held_close_leaves_no_successor() {
   # shellcheck disable=SC2086 # the printed acknowledgement arguments
   FM_HOME="$home" "$FAKE_CLAUDE" -c '"$0" "$@" >/dev/null 2>&1' "$ROOT/bin/fm-wake-drain.sh" $MAIN_ACK \
     || fail "held close: main's acknowledgement failed: $MAIN_ACK"
-  [ ! -s "$home/state/.wake-queue" ] || fail "held close: main's acknowledgement left the row queued"
+  [ "$(host_wake_count "$home")" -eq 0 ] || fail "held close: main's acknowledgement left the row queued"
 }
 
 test_claude_stop_hook_rewakes_main_when_a_held_close_leaves_no_successor() {
@@ -708,11 +700,11 @@ assert_acknowledged_close_without_successor_is_not_rewoken() {
   else
     assert_re '	pass-through	attended	main-only	signal:' "$home/state/.supervision-host.log" "fixture: the close was not a main-only pass-through"
   fi
-  [ "$(cat "$home/state/.watcher-down")" = "$(cat "$home/acked-token")" ] \
-    || fail "acknowledged close: the hand-back minted a new episode: $(cat "$home/acked-token") became $(cat "$home/state/.watcher-down")"
+  [ "$(host_recovery "$home")" = "$(cat "$home/acked-token")" ] \
+    || fail "acknowledged close: the hand-back minted a new episode: $(cat "$home/acked-token") became $(host_recovery "$home")"
   expect_code 0 "$(cat "$home/hook.rc")" "acknowledged close: the Stop hook must not rewake main: $(cat "$home/hook.err")"
-  assert_re '^epoch=[0-9]+ owner_pid=[0-9]+ outcome=refused' "$home/state/.claude-autoarm-epoch" "acknowledged close: the refusal must be recorded"
-  [ ! -s "$home/state/.wake-queue" ] || fail "acknowledged close: main's acknowledgement left the row queued"
+  host_autoarm_re "$home" '^epoch=[0-9]+ owner_pid=[0-9]+ outcome=refused$' "acknowledged close: the refusal must be recorded"
+  [ "$(host_wake_count "$home")" -eq 0 ] || fail "acknowledged close: main's acknowledgement left the row queued"
 }
 
 test_main_only_close_acknowledged_without_successor_is_not_rewoken() {
@@ -731,21 +723,19 @@ test_accepted_close_acknowledged_without_successor_is_not_rewoken() {
 # before any engine turn, and the Stop hook that ran it exits 0 without a
 # rewake. The ordinary rewakes above prove the valid owner delivers.
 assert_superseded_host_stands_down() {  # <epoch|owner>
-  local field=$1 home ledger other
+  local field=$1 home other summary cur_epoch
   home=$(make_primary_home "hook-superseded-$field")
   start_hook_session "$home"
   turn_end "$home"
   wait_until 150 watcher_live "$home" || fail "superseded: the Stop hook never started a watcher cycle: $(cat "$home/hook.err" 2>/dev/null)"
-  ledger="$home/state/.claude-autoarm-epoch"
-  assert_re '^epoch=[0-9]+ owner_pid=[0-9]+ outcome=arming' "$ledger" "fixture: the hook's generation is not arming"
+  host_autoarm_re "$home" '^epoch=[0-9]+ owner_pid=[0-9]+ outcome=arming$' "fixture: the hook's generation is not arming"
+  summary=$(host_autoarm_summary "$home")
   other=$(cat "$home/state/.lock")
-  if ! awk -v field="$field" -v other="$other" 'NR == 1 {
-      for (i = 1; i <= NF; i++) {
-        if (field == "epoch" && $i ~ /^epoch=/) $i = "epoch=" (substr($i, 7) + 1)
-        if (field == "owner" && $i ~ /^owner_pid=/) $i = "owner_pid=" other
-      }
-    } { print }' "$ledger" > "$ledger.new" || ! mv "$ledger.new" "$ledger"; then
-    fail "fixture: could not supersede the hook's generation"
+  if [ "$field" = epoch ]; then
+    cur_epoch=$(printf '%s\n' "$summary" | sed -n 's/^epoch=\([0-9]*\).*/\1/p')
+    host_autoarm_set_field "$home" epoch "$((cur_epoch + 1))" || fail "fixture: could not supersede the hook's generation"
+  else
+    host_autoarm_set_field "$home" owner "$other" || fail "fixture: could not supersede the hook's owner"
   fi
   append_status "$home" 'first actionable wake'
   wait_until 250 hook_exited "$home" || fail "superseded: the Stop hook never closed: $(cat "$home/state/.supervision-host.log")"
