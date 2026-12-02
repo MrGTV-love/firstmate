@@ -1054,7 +1054,7 @@ sweep_vernant_lock_pid() {  # <lock-file>
 # let a later run reinterpret that partially completed release as an unlocked
 # copy that is safe to remove. Report mode only reads these receipts. A receipt
 # records the SHA-256 of the creation lock the driver was asked to release, the
-# copy's path and the copy's identity (see copy_identity).
+# copy's path and the copy's identity (see sweep_copy_identity).
 sweep_retained_receipt() {
   local hash
   hash=$(printf '%s' "$2" | sweep_sha256) || return 1

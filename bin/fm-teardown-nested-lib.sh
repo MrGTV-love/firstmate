@@ -70,8 +70,10 @@
 # the final project-lock wait, so the driver never runs while the lock is held,
 # except when teardown keeps project custody through the return.
 #
-# Requires bin/fm-task-copy-lib.sh, bin/fm-lock-lib.sh and bin/fm-refuse-lib.sh first,
-# and runs inside bin/fm-teardown.sh, whose globals (PROJ, ID, DATA, META,
+# No file in bin/ sources this library now, and the fm_task_copy_* predicates and some
+# of the bin/fm-teardown.sh functions and callers named below are no longer defined.
+# Requires those predicates, bin/fm-lock-lib.sh and bin/fm-refuse-lib.sh first,
+# and is written to run inside bin/fm-teardown.sh, whose globals (PROJ, ID, DATA, META,
 # STATE, WT, TASK_TMP, FORCE, KIND, LEGACY_RECORD_GIVEN, TEARDOWN_NESTED_COPIES,
 # TEARDOWN_RETURN_SLOT, TEARDOWN_PEER_SLOT, TEARDOWN_HELD_SLOT) and functions
 # (teardown_landed, pids_with_cwd_under, task_process_identity,

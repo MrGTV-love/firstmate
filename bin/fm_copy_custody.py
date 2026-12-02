@@ -3369,7 +3369,7 @@ class HostRuntimeAdapter:
                                     remedy="Stop or conclude the active run before teardown.",
                                 )
 
-        # 2. Match conclude_task_no_mistakes_run via `no-mistakes axi status` + `axi abort --run`.
+        # 2. Conclude the task's no-mistakes run via `no-mistakes axi status` + `axi abort --run`.
         nm_bin = shutil.which("no-mistakes")
         if not nm_bin or not copy.is_dir() or not branch:
             return
