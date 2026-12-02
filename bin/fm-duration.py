@@ -43,7 +43,7 @@ Each nested runner keeps its own bound, so a hung inner read is stopped by its
 own owner and an outer owner sees an inner sampler's CPU only until then.
 Process-tree CPU comes from a readable FM_PROC_ROOT_OVERRIDE or /proc
 (/proc/<pid>/stat, as Git Bash/MSYS exposes it), otherwise on Darwin from an
-in-process read of the tree (bin/fm-proc-info.py tree_rows) when /bin/ps is the
+in-process read of the tree (bin/fm-proc-info.py tree_rows) when the system ps is the
 ps on PATH and every tree member is live and readable, otherwise ps (with libproc CPU
 on Darwin, whose ps omits waited-child time). A failed native root read makes
 the sample blind; only non-root members may fall back to ps CPU. Where a
@@ -3070,11 +3070,14 @@ def native_tree_rows(pid):
     A ps sample costs a process start: about 31 ms of CPU against under 1 ms for this read
     (2026-12-01, Mac-Studio, 1190 processes), and every keep-going read and every run takes one a
     cadence. bin/fm-proc-info.py's tree_rows owns when the read can stand in for ps (a whole table that
-    holds PID, every member live and readable by this user). A ps that is not /bin/ps is the caller's
-    own choice of source and is asked as before. A read that cannot be used leaves the sample to ps, so
-    no sample is lost and no stop moves.
+    holds PID, every member live and readable by this user). A ps on PATH that is not the system's
+    (the rule native_snapshot_rows uses, cached for each PATH) or a set FM_PROC_ROOT_OVERRIDE is the
+    caller's own choice of source and is asked as before. A read that cannot be used leaves the sample
+    to ps, so no sample is lost and no stop moves.
     """
-    if sys.platform != 'darwin' or NATIVE_ROWS['unusable'] or shutil.which('ps') != '/bin/ps':
+    if sys.platform != 'darwin' or NATIVE_ROWS['unusable'] or os.environ.get('FM_PROC_ROOT_OVERRIDE'):
+        return None
+    if not _is_system_ps_cached(os.environ.get('PATH')):
         return None
     if NATIVE_ROWS['module'] is None:
         try:

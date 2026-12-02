@@ -3,7 +3,7 @@
 # in this process, and is the ps sample in every other case. Each case runs the real
 # keep-going entry point; the count is of ps_table calls, the only door to ps for a
 # sample, taken by a wrapper around the loaded runner. A ps shim cannot count here:
-# a ps that is not /bin/ps is itself one of the cases that selects the ps sample.
+# a ps that is not the system's is itself one of the cases that selects the ps sample.
 set -eu
 # shellcheck source=tests/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -62,6 +62,18 @@ keep_going() {
   RC=0
   FM_TEST_NATIVE=$mode FM_TEST_PS_CALLS=$CALLS FM_DURATION_FILE=off FM_HOME="$TMP_ROOT/home" \
     python3 -B "$WRAP" "$RUNNER" keep-going "$limit" -- "$@" > "$TMP_ROOT/out" 2> "$TMP_ROOT/err" || RC=$?
+  PS_CALLS=$(wc -l < "$CALLS" | tr -d ' ')
+}
+
+# max_silent <mode> <limit> <command...>: the same through run's sampler thread.
+max_silent() {
+  local mode=$1 limit=$2
+  shift 2
+  : > "$CALLS"
+  RC=0
+  FM_TEST_NATIVE=$mode FM_TEST_PS_CALLS=$CALLS FM_DURATION_FILE=off FM_HOME="$TMP_ROOT/home" \
+    python3 -B "$WRAP" "$RUNNER" run --max-silent-seconds "$limit" native-sample.test -- "$@" \
+    > "$TMP_ROOT/out" 2> "$TMP_ROOT/err" || RC=$?
   PS_CALLS=$(wc -l < "$CALLS" | tr -d ' ')
 }
 
@@ -126,6 +138,12 @@ keep_going '' 3 python3 -c "$ZOMBIE"
 check 'a zombie member sends the sample to ps' [ "$PS_CALLS" -ge 1 ]
 check 'the tree with a zombie member still stops at its limit' [ "$RC" = 124 ]
 
+max_silent '' 3 /bin/sleep 30
+check 'a silent tree under run --max-silent-seconds stops at its limit' [ "$RC" = 124 ]
+check 'the sampler thread sampled it without a ps start' [ "$PS_CALLS" = 0 ]
+max_silent off 3 /bin/sleep 30
+check 'control: with the reader off the sampler thread starts ps' [ "$PS_CALLS" -ge 1 ]
+
 mkdir -p "$TMP_ROOT/shim"
 cat > "$TMP_ROOT/shim/ps" <<SH
 #!/bin/sh
@@ -149,14 +167,16 @@ spec.loader.exec_module(module)
 kids = [subprocess.Popen(['/bin/sleep', '30']), subprocess.Popen(['/bin/sh', '-c', '/bin/sleep 30; :'])]
 try:
     time.sleep(0.5)
-    me = os.getpid()
-    rows, table = module.native_tree_rows(me), module.ps_table()
+    rows, table = module.native_tree_rows(kids[1].pid), module.ps_table()
     if rows is None or table is None:
         print('unread')
     else:
         wrong = [pid for pid in rows if pid not in table or rows[pid][0] != table[pid][0] or rows[pid][2] != table[pid][2]]
-        seen = all(kid.pid in rows for kid in kids)
-        print('equal' if not wrong and seen and me in rows else f'differ {wrong} seen={seen}')
+        # The sh and its sleep: two rows, and the CPU sum of this idle tree equals base's ps and libproc sum.
+        base, _ = module.tree_cpu_from_table(kids[1].pid, table, {}, module.darwin_cpu_reader())
+        here, _ = module.tree_cpu_from_table(kids[1].pid, rows, {}, None)
+        same = base is not None and abs(base - here) < 0.011
+        print('equal' if not wrong and len(rows) == 2 and same else f'differ {wrong} rows={len(rows)} base={base} here={here}')
 finally:
     for kid in kids:
         kid.kill()
