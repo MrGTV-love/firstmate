@@ -234,13 +234,13 @@ own_digest() {
   printf '%s\n' "$stat"
 }
 
-# passed_over_digest <slot> <id>: own_digest without the two things a spawn that takes ANOTHER copy by program must change in
-# the shared pool: the pool state file (the real treehouse rewrites it to lease the taken copy; the passed-over copy's own
-# entry is still compared byte for byte by assert_untouched) and the task's own branch ref refs/heads/fm/<id>.
+# passed_over_digest <slot> <id>: own_digest without the one shared file a spawn that takes ANOTHER copy by program must
+# update in the pool: the pool state file (the real treehouse rewrites it to lease the taken copy; the passed-over copy's own
+# entry is still compared byte for byte by assert_untouched).
 passed_over_digest() {
   local all tab=$'\t'
   all=$(own_digest "$1") || return 1
-  printf '%s\n' "$all" | grep -v -F -e "refs/heads/fm/$2$tab" -e "$(pool_state_file "$1")$tab" || [ "$?" = 1 ]
+  printf '%s\n' "$all" | grep -v -F -e "$(pool_state_file "$1")$tab" || [ "$?" = 1 ]
 }
 
 # assert_entry_unchanged <slot> <entry-file> <label>: the slot's raw state entry still equals the bytes kept in <entry-file>.

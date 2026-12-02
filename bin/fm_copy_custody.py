@@ -186,6 +186,7 @@ class ProvisionSlotSpec:
     source_evidence_sha256: str | None = None
     relaunch_primary_allowed: bool = False
     force_json: bool = False
+    prepared_head_file: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -279,6 +280,7 @@ class AcquireCopyRequest:
     adopt_route: bool = False
     project_lock_held: bool = False
     defer_provision: bool = False
+    defer_move: bool = False
     check_only: bool = False
     acquisition_endpoint: str = ""
     state_dir: Path | None = None
@@ -3880,6 +3882,7 @@ class VernantGovernanceAdapter:
         return export_dir, pycache_dir, export_dir / "scripts" / "git-stability" / "provision_existing_slot.py", snap
 
     def provision_slot(self, spec: ProvisionSlotSpec) -> ProvisionAttestation:
+        _governed_slot_check_copy(spec.project, spec.copy)
         script = spec.copy / "scripts" / "git-stability" / "provision_existing_slot.py"
         export_dir: Path | None = None
         pycache_dir: Path | None = None
@@ -3956,6 +3959,8 @@ class VernantGovernanceAdapter:
                         "branch-checkout-failed",
                         f"cannot check out {spec.branch} in {spec.copy}: {co.stderr.strip()}",
                     )
+            if spec.prepared_head_file is not None:
+                _atomic_write_text(spec.prepared_head_file, f"{old_head}\n", mode=0o600)
 
             args = [
                 self._python_for(spec.project),
@@ -4044,29 +4049,37 @@ class VernantGovernanceAdapter:
             common_dir = _git(spec.project, "rev-parse", "--path-format=absolute", "--git-common-dir").stdout.strip()
             exp_root = os.path.realpath(Path(common_dir).parent) if common_dir else os.path.realpath(spec.project)
             expected: dict[str, Any] = {
-                "repo_root": exp_root,
                 "worktree_path": os.path.realpath(spec.copy),
                 "owner_id": spec.task_id,
                 "branch": spec.branch,
                 "base_sha": base,
                 "owned_paths": list(spec.owned_paths),
             }
+            if spec.source_ref:
+                expected["base_ref"] = spec.source_ref
+                if report.get("base_source") != spec.source_kind:
+                    # fm-guard: slot-provision-attestation
+                    raise CustodyRefusal(
+                        "slot-provision-attestation",
+                        "attestation-mismatch",
+                        f"provisioner did not attest {spec.source_kind} source",
+                    )
             if spec.source_kind == "reconciled-successor":
                 expected["base_source"] = "reconciled-successor"
                 expected["source_declaration_sha256"] = spec.source_declaration_sha256
                 expected["source_evidence_sha256"] = spec.source_evidence_sha256
             for rec in (report, manifest):
-                if spec.source_ref and spec.source_kind == "local-default" and rec.get("base_source") != "local-default":
-                    # fm-guard: slot-provision-attestation
-                    raise CustodyRefusal("slot-provision-attestation", "attestation-mismatch", "provisioner did not attest local-default source")
+                if "repo_root" in rec:
+                    got_root = rec.get("repo_root")
+                    if not isinstance(got_root, str) or (
+                        os.path.realpath(got_root) != exp_root and os.path.realpath(got_root) != os.path.realpath(spec.project)
+                    ):
+                        # fm-guard: slot-provision-attestation
+                        raise CustodyRefusal("slot-provision-attestation", "attestation-mismatch", "provisioner identity mismatch: repo_root")
                 for key, want_v in expected.items():
                     got_v = rec.get(key)
                     if key == "owned_paths" and isinstance(got_v, list):
                         if sorted(got_v) != sorted(want_v):
-                            # fm-guard: slot-provision-attestation
-                            raise CustodyRefusal("slot-provision-attestation", "attestation-mismatch", f"provisioner identity mismatch: {key}")
-                    elif key == "repo_root" and isinstance(got_v, str):
-                        if os.path.realpath(got_v) != want_v and os.path.realpath(got_v) != os.path.realpath(spec.project):
                             # fm-guard: slot-provision-attestation
                             raise CustodyRefusal("slot-provision-attestation", "attestation-mismatch", f"provisioner identity mismatch: {key}")
                     elif key == "worktree_path" and isinstance(got_v, str):
@@ -7260,6 +7273,40 @@ def _validate_owned_scope(owned_paths: Sequence[str]) -> None:
             )
 
 
+def _governed_slot_check_copy(project: Path, copy: Path) -> None:
+    """Re-verify governed copy isolation, cleanliness (without -z), and git operation markers before preparation."""
+    iso_ok, iso_r = isolated_check(copy, project)
+    if not iso_ok:
+        # fm-guard: slot-provision-attestation
+        raise CustodyRefusal("slot-provision-attestation", "not_isolated", f"error: slot provisioning refused: {iso_r}")
+    if not same_repository(copy, project):
+        # fm-guard: slot-provision-attestation
+        raise CustodyRefusal(
+            "slot-provision-attestation",
+            "repository_mismatch",
+            "error: slot provisioning refused: repository_mismatch",
+        )
+    st = _git(copy, "-c", "core.fileMode=true", "status", "--porcelain=v1", "--untracked-files=all", "--ignore-submodules=none")
+    if st.returncode != 0 or st.stdout.strip("\r\n"):
+        detail = st.stderr.strip() if st.returncode != 0 else "; ".join(st.stdout.splitlines()[:5])
+        # fm-guard: slot-provision-attestation
+        raise CustodyRefusal(
+            "slot-provision-attestation",
+            "dirty_worktree",
+            f"error: slot provisioning refused: dirty_worktree; preserve and reconcile the scratch state before retrying ({detail})",
+        )
+    for marker in ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply", "sequencer"):
+        gp_r = _git(copy, "rev-parse", "--path-format=absolute", "--git-path", marker)
+        gp = gp_r.stdout.strip()
+        if gp_r.returncode != 0 or (gp and os.path.lexists(gp)):
+            # fm-guard: slot-provision-attestation
+            raise CustodyRefusal(
+                "slot-provision-attestation",
+                "operation_in_progress",
+                f"error: slot provisioning refused: operation_in_progress ({marker})",
+            )
+
+
 def _check_slot_adopt(
     project: Path,
     copy: Path,
@@ -8224,12 +8271,18 @@ def acquire_copy(req: AcquireCopyRequest, ports: CustodyPorts) -> AcquireCopyRes
                     )
 
                 early_gov = req.mode == "fresh" and req.kind != "secondmate" and ports.governance.is_governed(req.project, cand)
-                eff_branch = (req.branch or f"fm/{req.task_id}") if (req.kind == "ship" or early_gov) else None
+                eff_branch = (req.branch or f"fm/{req.task_id}") if early_gov else None
                 governed = early_gov
                 prepared = False
+                if req.defer_move:
+                    chosen_slot = cand
+                    chosen_branch = None
+                    lease_id = cur_lease_id
+                    break
                 if early_gov:
                     try:
                         _validate_owned_scope(req.owned_paths)
+                        _governed_slot_check_copy(req.project, cand)
                     except CustodyRefusal as exc:
                         raise _AcquirePartialRefusal(
                             exc,
@@ -8286,11 +8339,12 @@ def acquire_copy(req: AcquireCopyRequest, ports: CustodyPorts) -> AcquireCopyRes
                 # Re-check post-move governance: ff-only may introduce or remove provisioner script; keep early_gov sticky.
                 post_gov = req.mode == "fresh" and req.kind != "secondmate" and ports.governance.is_governed(req.project, cand)
                 governed = early_gov or post_gov
-                eff_branch = (req.branch or f"fm/{req.task_id}") if (req.kind == "ship" or governed) else None
+                eff_branch = (req.branch or f"fm/{req.task_id}") if governed else None
                 if post_gov and not early_gov:
                     cur_head_post = _git(cand, "rev-parse", "--verify", "HEAD^{commit}").stdout.strip() or prepared_head
                     try:
                         _validate_owned_scope(req.owned_paths)
+                        _governed_slot_check_copy(req.project, cand)
                     except CustodyRefusal as exc:
                         raise _AcquirePartialRefusal(
                             exc,
@@ -8303,7 +8357,7 @@ def acquire_copy(req: AcquireCopyRequest, ports: CustodyPorts) -> AcquireCopyRes
                         prepared = True
                         prepared_head = cur_head_post
 
-                if req.mode == "fresh" and eff_branch:
+                if req.mode == "fresh" and governed and eff_branch:
                     chk = _git(cand, "rev-parse", "--verify", "--quiet", f"refs/heads/{eff_branch}^{{commit}}")
                     if chk.returncode == 0:
                         co = _git(cand, "-c", "core.hooksPath=/dev/null", "checkout", "--quiet", eff_branch, "--")
@@ -8320,7 +8374,7 @@ def acquire_copy(req: AcquireCopyRequest, ports: CustodyPorts) -> AcquireCopyRes
                         raise CustodyRefusal("pooled-copy-no-discard", "branch-checkout-failed", f"cannot check out branch {eff_branch}: {co.stderr.strip()}")
 
                 chosen_slot = cand
-                chosen_branch = eff_branch
+                chosen_branch = eff_branch if governed else None
                 lease_id = cur_lease_id
                 break
 
@@ -8336,7 +8390,7 @@ def acquire_copy(req: AcquireCopyRequest, ports: CustodyPorts) -> AcquireCopyRes
             pool_slot = is_pool_slot(req.project, chosen_slot)
             att_manifest: str | None = None
             att_base_sha: str | None = req.base_sha
-            final_head = _git(chosen_slot, "rev-parse", "--verify", "HEAD^{commit}").stdout.strip() or prepared_head
+            final_head = (_git(chosen_slot, "rev-parse", "--verify", "HEAD^{commit}").stdout.strip() or prepared_head) if (governed and not req.defer_move) else None
             if governed and not req.defer_provision:
                 branch_eff = chosen_branch or req.branch or f"fm/{req.task_id}"
                 try:
@@ -17039,6 +17093,7 @@ def _cmd_acquire(args: argparse.Namespace, ports: CustodyPorts) -> int:
         adopt_route=args.adopt_route,
         project_lock_held=args.project_lock_held,
         defer_provision=args.defer_provision,
+        defer_move=args.defer_move,
         check_only=args.check_only,
         acquisition_endpoint=args.acquisition_endpoint or "",
         state_dir=Path(args.state_dir) if args.state_dir else None,
@@ -17247,19 +17302,7 @@ def _cmd_prepare_slot_copy(args: argparse.Namespace, ports: CustodyPorts) -> int
             raise CustodyRefusal("slot-owner-claim", rsn, f"slot custody refused for {args.task} at {wt}: {dtl}")
         return 0
     if act in ("prepare-base", "resume-prepared"):
-        iso_ok, iso_r = isolated_check(wt, proj)
-        if not iso_ok or not same_repository(wt, proj):
-            # fm-guard: slot-provision-attestation
-            raise CustodyRefusal("slot-provision-attestation", "not-isolated", f"slot provisioning refused: {iso_r}")
-        clean, dirty, derr = _worktree_dirty_entries(wt, allow_claude_untracked=False)
-        if derr or not clean:
-            # fm-guard: slot-provision-attestation
-            raise CustodyRefusal("slot-provision-attestation", "dirty-worktree", f"slot provisioning refused: {derr or dirty[:5]}")
-        for marker in ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply", "sequencer"):
-            gp = _git(wt, "rev-parse", "--path-format=absolute", "--git-path", marker).stdout.strip()
-            if gp and os.path.exists(gp):
-                # fm-guard: slot-provision-attestation
-                raise CustodyRefusal("slot-provision-attestation", "operation-in-progress", f"slot provisioning refused: operation_in_progress ({marker})")
+        _governed_slot_check_copy(proj, wt)
 
         def _do_prepare() -> tuple[str, bool]:
             br_s = _git(wt, "branch", "--show-current").stdout.strip()
@@ -17633,6 +17676,7 @@ def _build_parser() -> argparse.ArgumentParser:
     pa.add_argument("--adopt-route", action="store_true")
     pa.add_argument("--project-lock-held", action="store_true")
     pa.add_argument("--defer-provision", action="store_true")
+    pa.add_argument("--defer-move", action="store_true")
     pa.add_argument("--check-only", action="store_true")
     pa.add_argument("--acquisition-endpoint")
     pa.add_argument("--result-file")
@@ -17747,6 +17791,8 @@ def _build_parser() -> argparse.ArgumentParser:
     pprov.add_argument("--source-declaration-sha256")
     pprov.add_argument("--source-evidence-sha256")
     pprov.add_argument("--relaunch-primary-allowed", action="store_true")
+    pprov.add_argument("--require-governed", action="store_true")
+    pprov.add_argument("--prepared-head-file")
     pprov.add_argument("--json", action="store_true")
 
     psr = sub.add_parser("same-repository")
@@ -18203,7 +18249,7 @@ def main(argv: Sequence[str] | None = None, ports: CustodyPorts | None = None) -
         if cmd == "provision-slot":
             proj = Path(args.project)
             wt = Path(args.worktree)
-            if not eff_ports.governance.is_governed(proj, wt):
+            if not args.require_governed and not eff_ports.governance.is_governed(proj, wt):
                 return 2
             owned = tuple(args.owned_path or ())
             _validate_owned_scope(owned)
@@ -18222,6 +18268,7 @@ def main(argv: Sequence[str] | None = None, ports: CustodyPorts | None = None) -
                     source_declaration_sha256=args.source_declaration_sha256,
                     source_evidence_sha256=args.source_evidence_sha256,
                     relaunch_primary_allowed=args.relaunch_primary_allowed,
+                    prepared_head_file=Path(args.prepared_head_file) if args.prepared_head_file else None,
                 )
             )
             if args.json:

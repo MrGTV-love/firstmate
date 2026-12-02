@@ -209,9 +209,9 @@ slot_digest() {
 second_copy_refs() {
   local id=$1 tip
   tip=$(git -C "$CASE_DIR/origin.git" rev-parse --verify "refs/heads/$DEFAULT_BRANCH") || fail "origin's tip cannot be read"
-  printf '%s\n' "refs/remotes/origin/$DEFAULT_BRANCH=absent>$tip" "refs/remotes/origin/HEAD=absent>$tip@refs/remotes/origin/$DEFAULT_BRANCH" "refs/heads/fm/$id=absent>$tip"
+  printf '%s\n' "refs/remotes/origin/$DEFAULT_BRANCH=absent>$tip" "refs/remotes/origin/HEAD=absent>$tip@refs/remotes/origin/$DEFAULT_BRANCH"
   if [ "${2:-}" = governed ]; then
-    printf '%s\n' "refs/fm/anchor/$id-${INITIAL_SHA:0:12}=absent>$INITIAL_SHA"
+    printf '%s\n' "refs/heads/fm/$id=absent>$tip" "refs/fm/anchor/$id-${INITIAL_SHA:0:12}=absent>$INITIAL_SHA"
   fi
 }
 

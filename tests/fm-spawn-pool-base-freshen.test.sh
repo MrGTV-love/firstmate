@@ -1257,13 +1257,14 @@ trap 'stop_stopped_shells; fm_test_cleanup; exit 131' QUIT
 make_stopped_tmux() { # <dir>
   local pid inner _
   mkdir "$1"
+  mkfifo "$1/hold.fifo"
   cat >"$1/pane.sh" <<'SH'
 #!/usr/bin/env bash
-bash -c 'cd "$1" && echo $$ >"$2" && exec sleep 900' copy "$1" "$2" &
+bash -c 'cd "$1" && echo $$ >"$2" && exec 3<>"$3" && read -r _ <&3' copy "$1" "$2" "$3" &
 wait
 SH
   chmod +x "$1/pane.sh"
-  (cd "$PROJECT_DIR" && exec "$1/pane.sh" "$POOL_DIR" "$1/inner.pid") &
+  (cd "$PROJECT_DIR" && exec "$1/pane.sh" "$POOL_DIR" "$1/inner.pid" "$1/hold.fifo") &
   pid=$!
   STOPPED_SHELL_PIDS+=("$pid")
   for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$1/inner.pid" ] && break; sleep 0.1; done

@@ -5787,6 +5787,11 @@ if [ "$RELAUNCH" -eq 0 ] && [ "$KIND" != secondmate ] && [ "$BACKEND" != orca ];
     --defer-provision
     --result-file "$SPAWN_ACQUIRE_RESULT_FILE"
   )
+  SPAWN_DEFER_MOVE=0
+  if [ "$KIND" = ship ] && [ "$MODE" = local-only ] && [ -z "$BASE_BRANCH" ]; then
+    SPAWN_DEFER_MOVE=1
+    acquire_args+=(--defer-move)
+  fi
   [ -z "$BASE_BRANCH" ] || acquire_args+=(--base-branch "$BASE_BRANCH")
   [ -z "${BRANCH:-}" ] || acquire_args+=(--branch "$BRANCH")
   acquire_base_sha=${SPAWN_SELECTED_BASE_SHA:-$SPAWN_BASE_SHA}
@@ -5809,7 +5814,7 @@ if [ "$RELAUNCH" -eq 0 ] && [ "$KIND" != secondmate ] && [ "$BACKEND" != orca ];
     if [ "$(jq -r '.pool_slot // false' "$SPAWN_ACQUIRE_RESULT_FILE")" = true ]; then
       SPAWN_ACQUIRE_LEASED=1
     fi
-    SPAWN_ACQUIRE_DONE=1
+    [ "$SPAWN_DEFER_MOVE" = 1 ] || SPAWN_ACQUIRE_DONE=1
     rm -f -- "$SPAWN_ACQUIRE_RESULT_FILE"
     SPAWN_ACQUIRE_RESULT_FILE=
     [ -n "$WT" ] || { echo "error: copy custody returned empty worktree for task $ID" >&2; exit 1; }
@@ -6936,8 +6941,8 @@ elif [ "$KIND" != secondmate ]; then
     BRANCH=${BRANCH:-fm/$ID}
     if [ "$RELAUNCH" -eq 0 ]; then
       SLOT_FRESH_BASE=1
-      FM_SLOT_PREPARED_HEAD=$(python3 "$SCRIPT_DIR/fm_copy_custody.py" prepare-slot-copy --home "$FM_HOME" --state-dir "$STATE" \
-        --project "$PROJ_ABS" --worktree "$WT" --task "$ID" --action prepare-base) || spawn_slot_refused
+      python3 "$SCRIPT_DIR/fm_copy_custody.py" prepare-slot-copy --home "$FM_HOME" --state-dir "$STATE" \
+        --project "$PROJ_ABS" --worktree "$WT" --task "$ID" --action prepare-base >/dev/null || spawn_slot_refused
     elif [ "$RELAUNCH_RELOCATING" = 0 ] && grep -q '^slot_manifest=' "$RELAUNCH_META" &&
       [ "$(fm_meta_get "$RELAUNCH_META" recovery)" != slot-provision-refused ]; then
       SLOT_ADOPT=1
@@ -6954,8 +6959,8 @@ elif [ "$KIND" != secondmate ]; then
           [ "$BACKEND" = orca ] || spawn_fetch_base_evidence
           spawn_validate_local_base "$WT" || spawn_slot_refused
         fi
-        FM_SLOT_PREPARED_HEAD=$(python3 "$SCRIPT_DIR/fm_copy_custody.py" prepare-slot-copy --home "$FM_HOME" --state-dir "$STATE" \
-          --project "$PROJ_ABS" --worktree "$WT" --task "$ID" --action prepare-base) || spawn_slot_refused
+        python3 "$SCRIPT_DIR/fm_copy_custody.py" prepare-slot-copy --home "$FM_HOME" --state-dir "$STATE" \
+          --project "$PROJ_ABS" --worktree "$WT" --task "$ID" --action prepare-base >/dev/null || spawn_slot_refused
         if [ "$SPAWN_FRESH_SOURCE" = 0 ]; then
           python3 "$SCRIPT_DIR/fm_copy_custody.py" prepare-slot-copy --home "$FM_HOME" --state-dir "$STATE" \
             --project "$PROJ_ABS" --worktree "$WT" --task "$ID" --action move-forward \
@@ -6985,8 +6990,8 @@ elif [ "$KIND" != secondmate ]; then
     for owned_path in "${SLOT_OWNED_PATHS[@]}"; do scope_args+=(--owned-path "$owned_path"); done
     python3 "$SCRIPT_DIR/fm_copy_custody.py" validate-scope "${scope_args[@]}" || spawn_slot_refused
     BRANCH=${BRANCH:-fm/$ID}
-    FM_SLOT_PREPARED_HEAD=$(python3 "$SCRIPT_DIR/fm_copy_custody.py" prepare-slot-copy --home "$FM_HOME" --state-dir "$STATE" \
-      --project "$PROJ_ABS" --worktree "$WT" --task "$ID" --action prepare-base) || spawn_slot_refused
+    python3 "$SCRIPT_DIR/fm_copy_custody.py" prepare-slot-copy --home "$FM_HOME" --state-dir "$STATE" \
+      --project "$PROJ_ABS" --worktree "$WT" --task "$ID" --action prepare-base >/dev/null || spawn_slot_refused
   fi
 fi
 
@@ -7004,6 +7009,8 @@ elif [ "$SLOT_GOVERNED" = 1 ]; then
     python3 "$SCRIPT_DIR/fm_copy_custody.py" prepare-slot-copy --home "$FM_HOME" --state-dir "$STATE" \
       --project "$PROJ_ABS" --worktree "$WT" --task "$ID" --action check-custody || spawn_slot_refused
   fi
+  prov_prepared_file="$DATA/$ID/.slot-prepared-head.${BASHPID:-$$}"
+  rm -f -- "$prov_prepared_file"
   prov_args=(
     provision-slot
     --project "$PROJ_ABS"
@@ -7011,6 +7018,8 @@ elif [ "$SLOT_GOVERNED" = 1 ]; then
     --task "$ID"
     --branch "${BRANCH:-fm/$ID}"
     --report-path "$DATA/$ID/slot-provision-spawn.${BASHPID:-$$}.json"
+    --prepared-head-file "$prov_prepared_file"
+    --require-governed
     --source-kind "${SPAWN_SOURCE_KIND:-local-default}"
     --json
   )
@@ -7025,7 +7034,13 @@ elif [ "$SLOT_GOVERNED" = 1 ]; then
   for owned_path in ${SLOT_OWNED_PATHS[@]+"${SLOT_OWNED_PATHS[@]}"}; do
     prov_args+=(--owned-path "$owned_path")
   done
-  prov_json=$(python3 "$SCRIPT_DIR/fm_copy_custody.py" "${prov_args[@]}") || spawn_slot_refused
+  prov_rc=0
+  prov_json=$(python3 "$SCRIPT_DIR/fm_copy_custody.py" "${prov_args[@]}") || prov_rc=$?
+  if [ -s "$prov_prepared_file" ]; then
+    FM_SLOT_PREPARED_HEAD=$(cat "$prov_prepared_file" 2>/dev/null || true)
+  fi
+  rm -f -- "$prov_prepared_file"
+  [ "$prov_rc" -eq 0 ] || spawn_slot_refused
   FM_SLOT_MANIFEST=$(printf '%s' "$prov_json" | jq -r '.manifest_path // empty')
   FM_SLOT_BASE_SHA=$(printf '%s' "$prov_json" | jq -r '.base_sha // empty')
   [ -z "$SLOT_SOURCE_REF" ] || FM_SLOT_BASE_REF=$SLOT_SOURCE_REF
