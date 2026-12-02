@@ -379,7 +379,12 @@ case "${1:-}" in
     listing=$(tasks-axi ${ARGS[@]+"${ARGS[@]}"}) || status=$?
     case "$listing" in
       '') ;;
-      *fm-hold-v1:*) printf '%s\n' "$listing" | python3 -I "$SCRIPT_DIR/fm_hold_ledger.py" legacy-reasons || status=$? ;;
+      *fm-hold-v1:*)
+        if shown=$(printf '%s\n' "$listing" | FM_DATA_OVERRIDE="$DATA" python3 -I "$SCRIPT_DIR/fm_hold_ledger.py" legacy-reasons 2>/dev/null); then
+          listing=$shown
+        fi
+        printf '%s\n' "$listing"
+        ;;
       *) printf '%s\n' "$listing" ;;
     esac
     exit "$status"

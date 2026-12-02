@@ -1305,6 +1305,214 @@ class TestReviewRegressions(unittest.TestCase):
         self.assertEqual(item["hold_bucket"], "live")
         self.assertTrue(item["captain_actionable"])
 
+    def test_keyed_answer_skips_a_hold_reopened_after_its_legacy_opening_was_read(self) -> None:
+        ledger = self.ledger
+        legacy = hl._entry_from_legacy_fields(
+            task_id="old-card", title="Task title", repo="firstmate", kind="captain", active=True, until=None,
+            raw_reason="Legacy call", raw_body="Captain hold set: 2026-10-01T00:00:00Z",
+        )
+        self.adapter.rows["old-card"] = _row("old-card", held=True, hold_kind="captain")
+        self.adapter.legacy_rows["old-card"] = (legacy, "direct")
+        original = ledger._resolve_entry_id
+
+        def read_then_reopen(*args: object, **kwargs: object):  # type: ignore[no-untyped-def]
+            found = original(*args, **kwargs)  # type: ignore[arg-type]
+            with ledger._ledger_tx() as live:
+                live["old-card"] = replace(legacy, hold_set="2026-12-01T09:00:00Z")
+            return found
+
+        ledger._resolve_entry_id = read_then_reopen  # type: ignore[method-assign]
+        res = ledger.resolve(
+            hl.ResolveRequest(mode="answers_batch", source="slack-dm", key_answers=(("old-card", "yes", "", ""),))
+        )
+        self.assertEqual((res.closed, res.skipped), (0, 1))
+        self.assertEqual(self.adapter.rows["old-card"].hold_kind, "captain")
+        self.assertEqual(ledger._read_entries_readonly()["old-card"].resolutions, ())
+
+    def test_hold_keeps_user_body_lines_that_look_like_hold_metadata(self) -> None:
+        authored = "Hold set: staging only\n- [ ] step one\n- [ ] step two"
+        self.adapter.rows["chk"] = _row("chk", title="Call chk", kind="ship")
+        self.adapter.bodies["chk"] = authored
+        plain = hl._entry_from_legacy_fields(
+            task_id="chk", title="Call chk", repo="firstmate", kind="ship", active=False, until=None,
+            raw_reason="", raw_body=authored,
+        )
+        self.adapter.legacy_rows["chk"] = (plain, "direct")
+        self._hold("chk")
+        self.assertIn(authored, self.adapter.bodies["chk"])
+        legacy_body = "Captain hold set: 2026-10-01T00:00:00Z\nDecision owner: captain\n- [ ] keep this step\n\nNotes stay."
+        self.assertEqual(hl._preserved_user_body(legacy_body, plain), "- [ ] keep this step\n\nNotes stay.")
+
+    def test_edited_legacy_ruling_text_cannot_authorize_a_withdrawal(self) -> None:
+        self._hold("target")
+        body = "\n".join(
+            [
+                "Captain hold set: 2026-11-01T00:00:00Z",
+                "",
+                "Resolution recorded by fm-captain-hold.",
+                f"Decision digest: {hl._sha256_text('Keep going')}",
+                "Resolution mode: answered",
+                "Resolved at: 2026-12-02T00:00:00Z",
+                "",
+                "Captain decision:",
+                "Drop target",
+            ]
+        )
+        ruling = hl._entry_from_legacy_fields(
+            task_id="old-ruling", title="Old ruling", repo="firstmate", kind="captain", active=False, until=None,
+            raw_reason="A call", raw_body=body,
+        )
+        self.adapter.legacy_rows["old-ruling"] = (ruling, "direct")
+        self.adapter.rows["old-ruling"] = _row("old-ruling", state="done", hold_kind="captain")
+        with self.assertRaises(hl.HoldLedgerError) as refused:
+            self.ledger.resolve(hl.ResolveRequest(mode="withdraw", task_id="target", ruling_id="old-ruling", text="moot"))
+        self.assertIn("not a recorded captain ruling", str(refused.exception))
+        self.assertEqual(self.adapter.rows["target"].hold_kind, "captain")
+
+    def test_evidence_only_archive_is_not_a_captain_answer(self) -> None:
+        (self.ctx.fm_home / ".tasks.toml").write_text('backend = "markdown"\n', encoding="utf-8")
+        (self.ctx.data_dir / "done-archive.md").write_text(
+            "## Archived 2026-11-01\n"
+            "- [x] arch-ev - Old hold (repo: firstmate) (hold: q) (hold-kind: captain)\n"
+            "  Resolution recorded by fm-captain-hold.\n"
+            f"  Decision digest: {hl._sha256_text('facts')}\n"
+            "  Resolution mode: reconciled\n\n"
+            "  Reconciliation evidence:\n"
+            "  facts\n",
+            encoding="utf-8",
+        )
+        with self.assertRaises(hl.HoldLedgerError) as refused:
+            hl.TasksAxiBacklogAdapter(self.ctx).hydrate_legacy("arch-ev", allow_archive=True, allow_migrated=False)
+        self.assertIn("reconciliation evidence", str(refused.exception))
+
+    def test_live_legacy_call_wins_over_an_archived_bare_key(self) -> None:
+        archived = hl._entry_from_legacy_fields(
+            task_id="k1", title="Archived", repo="firstmate", kind="captain", active=False, until=None,
+            raw_reason="Old", raw_body="",
+        )
+        live = replace(archived, task_id="scout-9-decision-k1", title="Live", active=True)
+
+        class ArchiveAware(hl.InMemoryBacklogAdapter):
+            def hydrate_legacy(self, task_id, origin=None, *, allow_archive=False, allow_migrated=True, migrated_only=False):  # type: ignore[no-untyped-def]
+                if allow_archive and not migrated_only and task_id == "k1":
+                    return archived, "archive"
+                return super().hydrate_legacy(task_id, origin, migrated_only=migrated_only)
+
+        adapter = ArchiveAware(legacy_rows={"scout-9-decision-k1": (live, "direct")})
+        self.ledger.backlog = adapter
+        entry, how = self.ledger._resolve_entry_id({}, "scout-9", "k1", allow_archive=True)
+        self.assertEqual((entry.task_id, how), ("scout-9-decision-k1", "direct"))
+        adapter.legacy_rows.clear()
+        entry, how = self.ledger._resolve_entry_id({}, "scout-9", "k1", allow_archive=True)
+        self.assertEqual((entry.task_id, how), ("k1", "archive"))
+
+    def test_holds_view_hides_the_generated_block_and_ages_an_unstamped_hold_from_its_filed_date(self) -> None:
+        self.ledger.hold(
+            hl.HoldRequest(
+                task_id="opts", title="Call opts", reason="Pick one\nOption 1: ship (ship)", category="spend",
+                category_given=True, if_no="Wait", if_no_given=True,
+            )
+        )
+        self.adapter.rows["opts"] = replace(
+            self.adapter.rows["opts"], body=self.adapter.bodies["opts"] + "\n\nAuthored note"
+        )
+        unstamped = hl._entry_from_legacy_fields(
+            task_id="old-legacy", title="Task title", repo="firstmate", kind="captain", active=True, until=None,
+            raw_reason="Old call", raw_body="",
+        )
+        self.adapter.rows["old-legacy"] = replace(_row("old-legacy", held=True, hold_kind="captain"), created="2026-10-01")
+        self.adapter.legacy_rows["old-legacy"] = (unstamped, "direct")
+        holds = {
+            h["task_id"]: h
+            for h in self.ledger.inspect(hl.LedgerQuery(view="holds", now_epoch=1796083200)).payload["holds"]
+        }
+        self.assertEqual(holds["opts"]["body_lines"], ["Authored note"])
+        self.assertEqual((holds["old-legacy"]["hold_bucket"], holds["old-legacy"]["hold_age_days"]), ("aged", 61))
+
+    def test_request_filed_under_a_bare_alias_is_read_and_retired_under_the_canonical_id(self) -> None:
+        class PrefixedIds(hl.InMemoryBacklogAdapter):
+            def probe(self, task_id: str) -> hl.BacklogRow | None:
+                return super().probe(task_id if task_id.startswith("fm-") else f"fm-{task_id}")
+
+        adapter = PrefixedIds()
+        self.ledger.backlog = adapter
+        adapter.rows["fm-bare"] = _row("fm-bare", held=True, hold_kind="captain")
+        req_dir = self.ctx.state_dir / "reconcile-requests"
+        req_dir.mkdir(mode=0o700)
+        alias_file = req_dir / "bare.request"
+        alias_file.write_text(
+            f"schema={hl._RECONCILE_SCHEMA}\ntask=bare\nrequested=2026-11-30T00:00:00Z\nsource=board run 1\n",
+            encoding="utf-8",
+        )
+        os.chmod(alias_file, 0o600)
+        note = self.ledger.resolve(hl.ResolveRequest(mode="reconcile_note", task_id="fm-bare", text="Still needed"))
+        self.assertEqual(note.outcome, "still-open")
+        recorded = self.ledger._read_entries_readonly()["fm-bare"].reconcile_notes[-1]
+        self.assertEqual((recorded.requested_at, recorded.source), ("2026-11-30T00:00:00Z", "board run 1"))
+        self.assertFalse(os.path.lexists(alias_file))
+
+    def test_exact_repaired_replay_retries_the_body_projection(self) -> None:
+        class DictBackend(hl.TasksAxiBacklogAdapter):
+            def __init__(self, context: hl.HomeContext) -> None:
+                super().__init__(context)
+                self.row = _row("closed-out", state="done", hold_kind="captain")
+                self.body = "Authored"
+                self.fail_updates = 1
+
+            def probe(self, task_id: str) -> hl.BacklogRow | None:
+                return self.row if task_id == "closed-out" else None
+
+            def hydrate_legacy(self, task_id, origin=None, **_kwargs):  # type: ignore[no-untyped-def]
+                return None
+
+            def show_raw_body_and_state(self, task_id: str) -> tuple[hl.BacklogRow, str] | None:
+                return self.row, self.body
+
+            def update_raw_body(self, task_id: str, raw_body: str) -> None:
+                if self.fail_updates:
+                    self.fail_updates -= 1
+                    raise hl.HoldLedgerError("injected body update failure")
+                self.body = raw_body
+
+        backend = DictBackend(self.ctx)
+        self.ledger.backlog = backend
+        req = hl.ResolveRequest(mode="answer", task_id="closed-out", text="Yes, ship it")
+        with self.assertRaises(hl.HoldLedgerError):
+            self.ledger.resolve(req)
+        self.assertEqual(backend.body, "Authored")
+        self.assertEqual(self.ledger.resolve(req).outcome, "answered")
+        self.assertIn("Yes, ship it", backend.body)
+        self.assertIn("Authored", backend.body)
+
+    def test_reason_filter_shows_typed_reasons_and_decodes_only_untyped_rows(self) -> None:
+        literal = "fm-hold-v1:SGVsbG8="
+        long_reason = "Question " + "x" * 300 + "\nsecond line (b)"
+        for task_id, reason in (("lit", literal), ("long", long_reason)):
+            self.ledger.hold(
+                hl.HoldRequest(
+                    task_id=task_id, title=f"Call {task_id}", reason=reason, category="spend",
+                    category_given=True, if_no="Wait", if_no_given=True,
+                )
+            )
+        env = {**os.environ, "FM_HOME": str(self.ctx.fm_home), "FM_DATA_OVERRIDE": str(self.ctx.data_dir)}
+
+        def run(fmt: str, text: str) -> str:
+            return subprocess.run(
+                [sys.executable, "-I", str(BIN / "fm_hold_ledger.py"), "legacy-reasons", fmt],
+                input=text, capture_output=True, text=True, check=True, env=env,
+            ).stdout
+
+        toon = run("toon", f"tasks[3]{{id,hold_reason}}:\n  lit,{literal}\n  long,Question xxx...\n  old,{literal}\n")
+        self.assertEqual(
+            toon, f"tasks[3]{{id,hold_reason}}:\n  lit,{literal}\n  long,{json.dumps(long_reason)}\n  old,\"Hello\"\n"
+        )
+        md = run("markdown", "- [ ] long - T (hold: Question xxx...) (hold-kind: captain)\n- [ ] old - T (hold: " + literal + ")\n")
+        self.assertEqual(
+            md,
+            "- [ ] long - T (hold: Question " + "x" * 300 + "; second line [b]) (hold-kind: captain)\n"
+            '- [ ] old - T (hold: "Hello")\n',
+        )
+
 
 class TestControlLockCustody(unittest.TestCase):
     def setUp(self) -> None:

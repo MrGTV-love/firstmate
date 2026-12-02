@@ -250,7 +250,7 @@
       "weight_ms": 88033,
       "lint_weight_ms": 1170,
       "proven_isolated": true,
-      "portable_parallel_sublane": 1,
+      "portable_parallel_sublane": 2,
       "extra_triggers": []
     },
     "tests/fm-ask-user-authority.test.sh": {
@@ -2441,7 +2441,7 @@
       "weight_ms": 401410,
       "lint_weight_ms": 1250,
       "proven_isolated": true,
-      "portable_parallel_sublane": 1,
+      "portable_parallel_sublane": 2,
       "extra_triggers": []
     },
     "tests/fm-pr-ready-reconcile.test.sh": {

@@ -36,6 +36,9 @@ export FM_STATE_OVERRIDE="$HOME_DIR/state"
 export FM_CONFIG_OVERRIDE="$HOME_DIR/config"
 export FM_PROJECTS_OVERRIDE="$HOME_DIR/projects"
 export FM_DURATION_FILE=off
+mkdir -p "$TMP/tmux"
+export TMUX_TMPDIR="$TMP/tmux"
+unset TMUX TMUX_PANE
 mkdir -p "$TMP/fakebin"
 cat > "$TMP/fakebin/treehouse" <<'SH'
 #!/usr/bin/env bash
@@ -85,6 +88,29 @@ bundle_reason="Land or drop unlanded commits, tips $tip1 $tip2: preserved in bun
   --if-no "Keep bundle" >/dev/null
 q_bundle=$("$ROOT/bin/fm-captain-hold.sh" query --view bundle-call --bundle "$bundle_path" --tips "$tip1 $tip2")
 assert_equals "bundle-call-1" "$(printf '%s' "$q_bundle" | jq -r '.task_id')" "bundle-call lookup failed across truncated tasks-axi reason"
+"$ROOT/bin/fm-captain-hold.sh" hold bundle-call-1 --reason "$bundle_reason" --until 2026-01-01 >/dev/null
+q_expired=$("$ROOT/bin/fm-captain-hold.sh" query --view bundle-call --bundle "$bundle_path" --tips "$tip1 $tip2")
+assert_equals "null" "$(printf '%s' "$q_expired" | jq -r '.task_id')" \
+  "a hold whose until date has passed must not satisfy the bundle land-or-drop call"
+"$ROOT/bin/fm-captain-hold.sh" hold bundle-call-1 --reason "$bundle_reason" >/dev/null
+
+# Hold-reason prose never becomes row metadata, and a dangling blocked-by edge keeps a call blocked
+"$ROOT/bin/fm-captain-hold.sh" hold prose-call \
+  --title "Prose call" \
+  --reason "Is it blocked-by: ghost-task, kind: scout or free?" \
+  --boundary spend \
+  --if-no "Wait" >/dev/null
+prose=$(FM_HOME="$HOME_DIR" FM_DATA_OVERRIDE="$HOME_DIR/data" FM_STATE_OVERRIDE="$HOME_DIR/state" \
+  "$ROOT/bin/fm-fleet-snapshot.sh" --contribution-input \
+  | jq -c '.backlog.records[] | select(.id == "prose-call") | [.hold_bucket, .kind, .blocked_by_ids]')
+assert_equals '["live","captain",[]]' "$prose" "snapshot read hold-reason prose as row metadata"
+tasks-axi add prose-dep "Dependency" --file "$HOME_DIR/data/backlog.md" >/dev/null
+tasks-axi block prose-call --by prose-dep --file "$HOME_DIR/data/backlog.md" >/dev/null
+grep -v '^- \[ \] prose-dep - ' "$HOME_DIR/data/backlog.md" > "$TMP/backlog.next"
+cat "$TMP/backlog.next" > "$HOME_DIR/data/backlog.md"
+dangling=$("$ROOT/bin/fm-captain-hold.sh" query --view holds \
+  | jq -c '.holds[] | select(.task_id == "prose-call") | [.hold_bucket, .unresolved_blocker_ids]')
+assert_equals '["blocked",["prose-dep"]]' "$dangling" "holds query must keep a missing blocker unresolved"
 
 # 3. Scout teardown completion gate (guard: scout-captain-call-gate)
 git init -q --bare "$TMP/origin.git"

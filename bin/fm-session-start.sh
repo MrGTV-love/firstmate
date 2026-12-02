@@ -444,15 +444,23 @@ print_backlog_pointer() {
 # because awk's -v applies escape processing before the regex is ever compiled.
 MANUAL_KEEP_RE='[(]hold|blocked-by:'
 
-# Pre-ledger holds stored their reason as `fm-hold-v1:` base64; decode it for
-# display through bin/fm_hold_ledger.py, and pass every other listing through.
+# The backlog row carries only a one-line summary of a hold reason, and
+# pre-ledger holds stored theirs as `fm-hold-v1:` base64. Show the ledger's
+# typed reason, or the decoded one, through bin/fm_hold_ledger.py; a listing it
+# cannot read passes through unchanged.
 legacy_hold_reasons() {  # [toon|markdown]
-  local text=''
+  local text='' shown=''
   IFS= read -r -d '' text || true
+  [ -n "$text" ] || return 0
   case "$text" in
-    *fm-hold-v1:*) printf '%s' "$text" | python3 -I "$SCRIPT_DIR/fm_hold_ledger.py" legacy-reasons "${1:-toon}" ;;
-    *) printf '%s' "$text" ;;
+    *fm-hold-v1:*) ;;
+    *) [ -e "$DATA/hold-ledger.json" ] || { printf '%s' "$text"; return 0; } ;;
   esac
+  if shown=$(printf '%s' "$text" | FM_DATA_OVERRIDE="$DATA" python3 -I "$SCRIPT_DIR/fm_hold_ledger.py" legacy-reasons "${1:-toon}" 2>/dev/null && printf x); then
+    printf '%s' "${shown%x}"
+  else
+    printf '%s' "$text"
+  fi
 }
 
 print_backlog_manual_compact() {

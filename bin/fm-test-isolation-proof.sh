@@ -433,15 +433,19 @@ fi
 # families passed. Membership stays empirical: a family that fails here is not
 # admitted, and this harness never retries a failure into green.
 manifest_candidates() {
-  local s found=0
+  local s found=0 selected
   command -v jq >/dev/null 2>&1 || die "listing candidates without python3 requires jq"
+  selected=$(jq -r --arg pool "$POOL" '.tests | to_entries[]
+      | select(if $pool == "portable" then .value.proven_isolated == true else .value.family == $pool end)
+      | "tests/" + (.key | sub("^tests/"; ""))' "$ROOT/tests/manifest.json") \
+    || die "cannot select candidates from tests/manifest.json"
+  selected=$(printf '%s\n' "$selected" | LC_ALL=C sort) || die "cannot sort the selected candidates"
   while IFS= read -r s; do
+    [ -n "$s" ] || continue
     [ -f "$ROOT/$s" ] || die "declared candidate is missing: $s"
     printf '%s\n' "$s"
     found=1
-  done < <(jq -r --arg pool "$POOL" '.tests | to_entries[]
-      | select(if $pool == "portable" then .value.proven_isolated == true else .value.family == $pool end)
-      | "tests/" + (.key | sub("^tests/"; ""))' "$ROOT/tests/manifest.json" | LC_ALL=C sort)
+  done <<<"$selected"
   [ "$found" -eq 1 ] || [ "$POOL" = portable ] \
     || die "--pool $POOL is not a known family (see bin/fm-test-run.sh --list-families)"
 }

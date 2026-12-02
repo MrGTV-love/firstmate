@@ -575,7 +575,7 @@ backlog_json() (  # [<backlog-path>] - defaults to this home's $BACKLOG
       | if $m == null then
           {order:$order,state:$section,structured:false,id:null,raw:$line,body_lines:[],body_excerpt:null}
         else
-          ($m.rest) as $rest
+          ($m.rest | sub("[[:space:]]*\\(hold:[[:space:]]*[^)]*\\)"; "")) as $rest
           | {order:$order,
              state:$section,
              structured:true,
@@ -585,7 +585,7 @@ backlog_json() (  # [<backlog-path>] - defaults to this home's $BACKLOG
              repo:metadata($rest; "repo"),
              kind:kind_of($rest),
              priority:metadata($rest; "priority"),
-             hold_reason:hold_metadata($rest),
+             hold_reason:hold_metadata($m.rest),
              hold_kind:metadata($rest; "hold-kind"),
              hold_until:metadata($rest; "hold-until"),
              hold_set:null,

@@ -352,6 +352,11 @@ JSON
   [ "$rc" -eq 2 ] || fail "without python3 a declared candidate that is missing must refuse the proof, got $rc"
   assert_grep 'tests/fm-np-b.test.sh' "$tmp/gone.err" "the refusal must name the missing declared candidate"
   grep -Fq 'FM_ISOLATION_SUMMARY' "$tmp/gone.out" && fail "a proof with a missing declared candidate still reported a summary"
+  printf '{"schema_version": 1, "tests": {' >"$repo/tests/manifest.json"
+  rc=0
+  PATH="$nopy" bash "$repo/bin/fm-test-isolation-proof.sh" --list >"$tmp/bad.out" 2>"$tmp/bad.err" || rc=$?
+  [ "$rc" -ne 0 ] && [ ! -s "$tmp/bad.out" ] \
+    || fail "without python3 a manifest jq cannot read must refuse the listing, got $rc: $(cat "$tmp/bad.out")"
 
   local nopy_nojq stub_repo stub_json
   nopy_nojq="$tmp/no-python-no-jq"

@@ -701,7 +701,7 @@ fm_backlog_hold_ledger_error() {  # <status> <diagnostics-file> <verb> <id>
 }
 
 fm_backlog_new_work_transition() {
-  local data=$1 id=$2 target_state=$3 status snap saved_error rc=0 home_dir compat_hint=""
+  local data=$1 id=$2 target_state=$3 status stage snap saved_error rc=0 home_dir compat_hint=""
   shift 3
   FM_BACKLOG_TRANSITION_ERROR=
   fm_backlog_source_present "$data" "$data" || return $?
@@ -709,16 +709,17 @@ fm_backlog_new_work_transition() {
   if fm_tasks_axi_compatible 2>/dev/null; then
     compat_hint=1
   fi
-  snap=$(umask 077; mktemp "${TMPDIR:-/tmp}/fm-backlog-new-work.XXXXXX") || {
+  stage=$(umask 077; mktemp -d "${TMPDIR:-/tmp}/fm-backlog-new-work.XXXXXX") || {
     FM_BACKLOG_TRANSITION_ERROR="cannot stage the task body of $id"
     return 1
   }
+  snap="$stage/snapshot"
   ( FM_HOME="${FM_HOME:-$home_dir}" FM_DATA_OVERRIDE="$data" FM_TASKS_AXI_COMPATIBLE="$compat_hint" \
       fm_backlog_hold_ledger prepare-new-work "$id" --target-state "$target_state" --snapshot-out "$snap" \
   ) >/dev/null 2>"$snap.err" || rc=$?
   if [ "$rc" -ne 0 ]; then
     fm_backlog_hold_ledger_error "$rc" "$snap.err" prepare-new-work "$id"
-    rm -f -- "$snap" "$snap.err"
+    rm -rf -- "$stage"
     return "$rc"
   fi
   "$@"
@@ -735,7 +736,7 @@ fm_backlog_new_work_transition() {
       FM_BACKLOG_TRANSITION_ERROR=$saved_error
     fi
   fi
-  rm -f -- "$snap" "$snap.err"
+  rm -rf -- "$stage"
   return "$status"
 }
 
