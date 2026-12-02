@@ -246,6 +246,12 @@ test_backlog_rows_yield_only_their_task_ids() {
   assert_grep '(task-alpha, task-beta)' "$case_dir/err" "refusal names the id= tag ids"
   rc=$(run_send "$case_dir" "$fb" fm-machinery --answers-none "For task-alpha, fix the timeout and note it.")
   expect_code 0 "$rc" "an id= tag replaces the leading-title guess: $(cat "$case_dir/err")"
+  for id in '[id: task-dot.]' '[id=task-dot.]'; do
+    printf '%s\n' "- [ ] Dotted slice $id" '- [ ] note: slice id=task-beta.' > "$case_dir/sm/data/backlog.md"
+    rc=$(run_send "$case_dir" "$fb" fm-machinery --answers-none --task task-dot. "Also finish task-beta today.")
+    expect_code 1 "$rc" "a bracketed tag keeps its trailing period and a bare id= drops sentence punctuation ($id)"
+    assert_grep '(task-dot., task-beta)' "$case_dir/err" "refusal names both exact ids ($id)"
+  done
   pass "backlog rows yield bracketed, tagged, and delimited ids, never prose words"
 }
 

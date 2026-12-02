@@ -355,10 +355,11 @@ secondmate_child_task_ids() {  # <secondmate-home>
       if (!bold && $0 !~ /^[-*][ \t]+\[[ xX~]\][ \t]/) next
       tagged = 0
       tags = $0
-      while (match(tags, /(\[id:[ \t]*|\[id=|[ \t(]id=|^id=)[A-Za-z0-9_-][A-Za-z0-9._-]*/)) {
+      while (match(tags, /\[id(:[ \t]*|=)[A-Za-z0-9_-][A-Za-z0-9._-]*\]|[ \t(]id=[A-Za-z0-9_-][A-Za-z0-9._-]*/)) {
         id = substr(tags, RSTART, RLENGTH)
+        bracketed = sub(/\]$/, "", id)
         sub(/^.*id[:=][ \t]*/, "", id)
-        sub(/\.+$/, "", id)
+        if (!bracketed) sub(/\.+$/, "", id)
         emit(id)
         tagged = 1
         tags = substr(tags, RSTART + RLENGTH)
