@@ -246,6 +246,13 @@ if [ "$(delivery_mode "$steer_out" tdd)" = inline ] && [ -f "$ADAPT_INBOX/0001.m
 else
   fail "hook did not select on the steering record: $steer_out"
 fi
+printf '%s\n' 'schema=fm-task-inbox.v1' '--' 'note the deadline' >"$ADAPT_INBOX/0003.msg"
+mixed_out=$(conv_event conv-steer-mixed "/tdd cover the retry helper"$'\n'"${steer_doorbell/0001/0003}" | run_adapt_hook FM_TASK_INBOX="$ADAPT_INBOX")
+if [ "$(delivery_mode "$mixed_out" tdd)" = inline ]; then
+  pass "bin/fm-claude-skill-hook.sh keeps the other prompt lines when it reads a task-inbox doorbell"
+else
+  fail "hook dropped the prompt lines around a task-inbox doorbell: $mixed_out"
+fi
 
 # A promoted scout's brief is read as a ship brief: the current ship spec is selected on, not the
 # retired scout spec. The kind is the one the task record holds now.

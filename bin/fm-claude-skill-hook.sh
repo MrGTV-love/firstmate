@@ -27,8 +27,9 @@
 #     fm_typesafe_brief_task (with the worker's current kind), while other operational
 #     record kinds (such as away-supervisor or watcher wakes) pass their opened body
 #     to the picker for privacy filtering and wake matching.
-#   - A prompt carrying Firstmate task-inbox doorbell lines is replaced by the bodies
-#     of the "$FM_TASK_INBOX" records they name. The records are only read here.
+#   - Each Firstmate task-inbox doorbell line in a prompt is replaced in place by the
+#     body of the "$FM_TASK_INBOX" record it names; every other line stays. The records
+#     are only read here.
 #     A file-backed --settings is merged into a private 0600 file that is removed when
 #     claude exits; only an inline JSON --settings stays on the argument list.
 #   - The turn id is the event's .prompt_id, else .turn_id or .message_id. Without one it is
@@ -294,7 +295,8 @@ brief_task_text() {  # <brief-body>
 
 record_path=''
 record_kind=''
-steered=''
+steered=0
+steered_prompt=''
 force_degraded=''
 request_identity=''
 doorbell_identity=''
@@ -321,15 +323,18 @@ while IFS= read -r prompt_line; do
       prompt=''
       force_degraded=brief_open_failed
     fi
-    steered=''
+    steered=0
     break
   fi
   if [[ "$prompt_line" =~ $inbox_doorbell ]] && [ -r "${FM_TASK_INBOX:-}/${BASH_REMATCH[1]}" ] &&
-    [ "$(head -n 1 "$FM_TASK_INBOX/${BASH_REMATCH[1]}")" = 'schema=fm-task-inbox.v1' ]; then
-    steered+=$(awk 'body { print } !body && $0 == "--" { body = 1 }' "$FM_TASK_INBOX/${BASH_REMATCH[1]}")$'\n'
+    [ "$(head -n 1 "$FM_TASK_INBOX/${BASH_REMATCH[1]}")" = 'schema=fm-task-inbox.v1' ] &&
+    grep -qx -e '--' "$FM_TASK_INBOX/${BASH_REMATCH[1]}"; then
+    prompt_line=$(awk 'body { print } !body && $0 == "--" { body = 1 }' "$FM_TASK_INBOX/${BASH_REMATCH[1]}")
+    steered=1
   fi
+  steered_prompt+=$prompt_line$'\n'
 done <<<"$prompt"
-[ -z "$steered" ] || prompt=$steered
+[ "$steered" -eq 0 ] || prompt=${steered_prompt%$'\n'}
 
 assistant_summary=$(jq -r '.assistant_summary // ""' <<<"$payload" 2>/dev/null || true)
 

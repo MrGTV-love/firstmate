@@ -725,6 +725,7 @@ try {
     assert.deepEqual(rNamed.json.refused, [{ name: 'project-management', reason: 'not_user_invocable' }]);
     assert.deepEqual(rNamed.json.active_skills, []);
     assert.ok(!rNamed.json.rendered_context.includes('# Project Management'));
+    assert.ok(rNamed.json.rendered_context.startsWith('<skill-picker-notice status="refused" reason="not_user_invocable" names="project-management">'), rNamed.json.rendered_context);
   }
 
   // 21. A replay checks the entry path the turn selected: a skill link moved to another file

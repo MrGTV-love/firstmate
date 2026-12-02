@@ -349,6 +349,33 @@ try {
   const isoRes = await runTurn([...longArgs('s-long-iso', 'iso2'), '--overflow-dir', isolatedOv], { prompt: 'quokka wombat ledger' });
   assert.equal(path.dirname(isoRes.overflow_manifest_path), fs.realpathSync(isolatedOv));
 
+  // Selected pointers whose paths do not fit get a manifest with every path, even when the bare names fit
+  const pathyRoot = path.join(TMP, 'pathy-skills', 'd'.repeat(200), 'e'.repeat(200));
+  const pathyNames = Array.from({ length: 18 }, (_, i) => `pathy-${i + 1}`);
+  for (const name of pathyNames) writeSkill(pathyRoot, name, `name: ${name}\ndescription: Zebra crossing procedure.`, `# ${name}\n${'Step text. '.repeat(900)}`);
+  scoreOverride = Object.fromEntries(pathyNames.map((n) => [n, 0.9]));
+  const pathy = await runTurn([...longArgs('s-pathy', 'py1').slice(0, -1), `pathy=${pathyRoot}`], { prompt: 'zebra crossing' });
+  pathy._session = 's-pathy';
+  assert.ok(pathy.deliveries.every((d) => d.mode === 'read_required'));
+  assert.ok(!pathy.rendered_context.includes(' names="'), 'selected skills were named without a path');
+  verifyManifest(pathy, [], pathyNames);
+
+  // Refused skills stay named in the bounded summary, and the manifest holds each one with its reason code
+  const refusedRoot = path.join(TMP, 'refused-skills');
+  fs.cpSync(longRoot, refusedRoot, { recursive: true });
+  const refusedArgs = (turn) => [...longArgs('s-long-refused', turn).slice(0, -1), `long=${refusedRoot}`];
+  scoreOverride = Object.fromEntries(longActive.map((n) => [n, 0.9]));
+  await runTurn(refusedArgs('rf1'), { prompt: 'zebra crossing' });
+  scoreOverride = { 'state::pivot_away': 0.9, ...Object.fromEntries(longMandatory.map((n) => [n, 0.9])) };
+  await runTurn(refusedArgs('rf2'), { prompt: 'quokka wombat ledger' });
+  longMandatory.forEach((_, i) => fs.appendFileSync(path.join(refusedRoot, `m${i}`, 'SKILL.md'), 'changed after selection\n'));
+  const refusedReplay = await runTurn(refusedArgs('rf2'), { prompt: 'quokka wombat ledger' });
+  assert.equal(refusedReplay.status, 'refused_source');
+  assert.ok(refusedReplay.rendered_context.length <= 9500, `context exceeded 9500: ${refusedReplay.rendered_context.length}`);
+  assert.ok(refusedReplay.rendered_context.includes(`<skill-picker-notice status="refused" path="${refusedReplay.overflow_manifest_path}">`));
+  const refusedManifest = fs.readFileSync(refusedReplay.overflow_manifest_path, 'utf8');
+  for (const name of longMandatory) assert.ok(refusedManifest.includes(`- ${name}: delivery_content_sha256_changed\n`), `manifest omitted refused skill ${name}`);
+
   const longDegraded = await runLongCase('s-long-degraded', {}, '503');
   assert.equal(longDegraded.status, 'degraded_outage');
   assert.deepEqual(longDegraded.deactivated_skills, []);

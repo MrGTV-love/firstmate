@@ -47,11 +47,12 @@
 //             compaction-aware inline deduplication, and atomic 0600 session-state commit.
 //             With --harness claude the whole context stays within 9,500 characters: bodies
 //             that do not fit become delivery="read_required" pointers (largest first), then
-//             near-miss notices are dropped, pointers and continue stubs become shared name
-//             lists, the degraded notice names fewer skills, and last a bounded summary keeps
-//             the degraded reason and writes a private 0600 overflow manifest with every
-//             deactivated and selected skill name (plus SKILL.md paths) whenever any name is
-//             omitted from the inline summary.
+//             near-miss notices are dropped, continue stubs become one shared name list,
+//             the degraded notice names fewer skills, and last a bounded summary keeps the
+//             degraded reason and writes a private 0600 overflow manifest with every
+//             deactivated, selected (plus SKILL.md path), and refused skill name whenever it
+//             names a selected or refused skill or omits any name.
+//             A skill refused at delivery is named, with its reason code, in a refused notice.
 //
 // Exit codes: 0 on success/degraded/refused_source, 2 on turn_id conflict, 1 on usage/fatal error.
 
@@ -477,12 +478,15 @@ function packNames(names, room) {
   return { text: shown.join(', ') + more(omitted), truncated: omitted > 0 };
 }
 
+/** The reason code of a refusal: the text before any path or system detail. */
+const refusalCode = (reason) => String(reason).split(':')[0];
+
 /**
- * Atomically writes a private 0600 overflow manifest holding the complete deactivated and
- * selected skill lists (with verified SKILL.md paths) whenever Claude's bounded overflow
- * summary cannot fit every name inline inside the 9,500-character hook limit.
+ * Atomically writes a private 0600 overflow manifest holding the complete deactivated,
+ * selected (with verified SKILL.md paths), and refused skill lists for Claude's bounded
+ * overflow summary inside the 9,500-character hook limit.
  */
-function writeOverflowManifest(overflowDir, stem, turnId, degraded, deactivatedNames, deliveries, unloadedMandatory) {
+function writeOverflowManifest(overflowDir, stem, turnId, degraded, deactivatedNames, deliveries, unloadedMandatory, refused) {
   fs.mkdirSync(overflowDir, { recursive: true, mode: 0o700 });
   const realDir = fs.realpathSync(overflowDir);
   const manifestPath = path.join(realDir, `${stem}.${sha256(String(turnId)).slice(0, 16)}.txt`);
@@ -508,6 +512,10 @@ function writeOverflowManifest(overflowDir, stem, turnId, degraded, deactivatedN
     lines.push('', '## Unloaded mandatory skills (read each applicable SKILL.md before acting)');
     for (const name of unloadedMandatory) lines.push(`- ${name}`);
   }
+  if (refused.length) {
+    lines.push('', '## Refused skills (not loaded; do not act as if you had read them)');
+    for (const r of refused) lines.push(`- ${r.name}: ${refusalCode(r.reason)}`);
+  }
   const tmpPath = `${manifestPath}.tmp.${process.pid}.${randomBytes(4).toString('hex')}`;
   fs.writeFileSync(tmpPath, lines.join('\n') + '\n', { mode: 0o600, flag: 'wx' });
   fs.renameSync(tmpPath, manifestPath);
@@ -516,12 +524,14 @@ function writeOverflowManifest(overflowDir, stem, turnId, degraded, deactivatedN
 
 /**
  * The last, always-fitting form of a turn's context: the degraded status and reason, the
- * deactivated skill names, and the selected skill names, each cut to its share of `budget`.
- * Whenever any name is omitted from the inline text, writes a private 0600 manifest file with
- * every complete name and SKILL.md path and embeds that manifest path inside the bounded tags.
+ * deactivated, selected, and refused skill names, each cut to its share of `budget`. Whenever
+ * a skill is selected or refused or any name is omitted from the inline text, writes a private 0600
+ * manifest file with every complete name and SKILL.md path and embeds that manifest path
+ * inside the bounded tags.
  */
-function renderBoundedOverflowSummary(budget, degraded, deactivatedNames, deliveries, createManifest) {
+function renderBoundedOverflowSummary(budget, degraded, deactivatedNames, deliveries, refused, createManifest) {
   const selectedNames = deliveries.map((d) => d.name);
+  const refusedNames = refused.map((r) => r.name);
   const renderWith = (manifestPath) => {
     const banner = degraded
       ? `Local degraded skill selection (${degraded.status}: ${String(degraded.reason).slice(0, 160)}). Read each mandatory agent-only procedure that applies to this turn before you act.`
@@ -529,12 +539,12 @@ function renderBoundedOverflowSummary(budget, degraded, deactivatedNames, delive
     const deactOpen = manifestPath
       ? `<deactivated-skills path="${manifestPath}">Full list at ${manifestPath}. Stop following these previously active skills: `
       : '<deactivated-skills>Stop following these previously active skills: ';
-    const activeOpen = manifestPath
-      ? `<active-skills delivery="read_required" path="${manifestPath}">Full list with SKILL.md paths at ${manifestPath}. Find and read the SKILL.md file of each selected skill before acting: `
-      : '<active-skills delivery="read_required">Find and read the SKILL.md file of each selected skill before acting: ';
+    const activeOpen = `<active-skills delivery="read_required" path="${manifestPath}">Full list with SKILL.md paths at ${manifestPath}. Read the SKILL.md file of each selected skill before acting: `;
+    const refusedOpen = `<skill-picker-notice status="refused" path="${manifestPath}">Full list with reasons at ${manifestPath}. ${REFUSED_NOTICE_TEXT}: `;
     const sections = [
       [deactivatedNames, deactOpen, '</deactivated-skills>'],
       [selectedNames, activeOpen, '</active-skills>'],
+      [refusedNames, refusedOpen, '</skill-picker-notice>'],
     ].filter(([names]) => names.length);
     const chunks = banner ? [`<skill-picker-notice status="degraded">\n${banner}\n</skill-picker-notice>`] : [];
     const fixed =
@@ -555,23 +565,32 @@ function renderBoundedOverflowSummary(budget, degraded, deactivatedNames, delive
     return { text: chunks.join('\n\n'), banner, truncated };
   };
 
-  const direct = renderWith(null);
-  if (!direct.truncated && direct.text.length <= budget) {
-    return { text: direct.text, banner: direct.banner, manifestPath: null };
+  if (!selectedNames.length && !refusedNames.length) {
+    const direct = renderWith(null);
+    if (!direct.truncated && direct.text.length <= budget) {
+      return { text: direct.text, banner: direct.banner, manifestPath: null };
+    }
   }
   const manifestPath = createManifest();
   const withManifest = renderWith(manifestPath);
   return { text: withManifest.text, banner: withManifest.banner, manifestPath };
 }
 
+const REFUSED_NOTICE_TEXT =
+  'The skill picker refused to load these skills, so their procedures are not in this context; do not act as if you had read them';
+
 /**
- * The context text of one turn. `terse` writes the deactivated names once. A read_required or
- * continue delivery marked `compact` is named in one shared block of its kind.
+ * The context text of one turn. `terse` writes the deactivated names once. A continue delivery
+ * marked `compact` is named in one shared block. Refused skills are named once per reason code.
  */
-function renderDeliveries(deliveries, nearMissMandatory, degradedBanner, deactivatedNames = [], terse = false) {
+function renderDeliveries(deliveries, nearMissMandatory, degradedBanner, deactivatedNames = [], terse = false, refused = []) {
   const chunks = [];
   if (degradedBanner) {
     chunks.push(`<skill-picker-notice status="degraded">\n${degradedBanner}\n</skill-picker-notice>`);
+  }
+  for (const code of new Set(refused.map((r) => refusalCode(r.reason)))) {
+    const names = refused.filter((r) => refusalCode(r.reason) === code).map((r) => r.name);
+    chunks.push(`<skill-picker-notice status="refused" reason="${code}" names="${names.join(',')}">${REFUSED_NOTICE_TEXT}.</skill-picker-notice>`);
   }
   if (deactivatedNames.length > 0) {
     chunks.push(
@@ -595,15 +614,10 @@ function renderDeliveries(deliveries, nearMissMandatory, degradedBanner, deactiv
       );
     }
   }
-  const compactNames = (mode) => deliveries.filter((d) => d.compact && d.mode === mode).map((d) => d.name).join(',');
-  if (compactNames('read_required')) {
+  const compactNames = deliveries.filter((d) => d.compact).map((d) => d.name).join(',');
+  if (compactNames) {
     chunks.push(
-      `<active-skills delivery="read_required" names="${compactNames('read_required')}">These selected skills do not fit in Claude Code's hook output limit. Find and read the SKILL.md file of each one before acting.</active-skills>`
-    );
-  }
-  if (compactNames('continue')) {
-    chunks.push(
-      `<active-skills mode="continue" names="${compactNames('continue')}">Continue applying these active skills already loaded earlier in this session.</active-skills>`
+      `<active-skills mode="continue" names="${compactNames}">Continue applying these active skills already loaded earlier in this session.</active-skills>`
     );
   }
   for (const nm of nearMissMandatory) {
@@ -727,7 +741,7 @@ export async function selectTurn(req, opts = {}) {
         if (summary) return summary.banner;
         return degraded ? degradedBannerText(fields.base_status, fields.reason, names, index.skills, unloadedShown, loadedShown) : null;
       };
-      const render = () => summary?.text ?? renderDeliveries(deliveries, nearMiss, banner(), deactivated, unloadedShown !== Infinity);
+      const render = () => summary?.text ?? renderDeliveries(deliveries, nearMiss, banner(), deactivated, unloadedShown !== Infinity, refused);
       if (req.harness === 'claude') {
         // Each step makes the whole context smaller; a step repeats until the context fits or
         // the step has nothing left to do. Only a body that stays inline is recorded as injected.
@@ -741,11 +755,6 @@ export async function selectTurn(req, opts = {}) {
             if (!nearMiss.length) return false;
             nearMiss = nearMiss.slice(0, -1);
             return true;
-          },
-          () => {
-            const pointer = deliveries.findLast((d) => d.mode === 'read_required' && !d.compact);
-            if (pointer) pointer.compact = true;
-            return Boolean(pointer);
           },
           () => {
             const stub = deliveries.findLast((d) => d.mode === 'continue' && !d.compact);
@@ -772,6 +781,7 @@ export async function selectTurn(req, opts = {}) {
               degraded ? { status: fields.base_status, reason: fields.reason } : null,
               deactivated,
               deliveries,
+              refused,
               () =>
                 writeOverflowManifest(
                   overflowDir,
@@ -780,7 +790,8 @@ export async function selectTurn(req, opts = {}) {
                   degraded ? { status: fields.base_status, reason: fields.reason } : null,
                   deactivated,
                   deliveries,
-                  unloadedMandatory
+                  unloadedMandatory,
+                  refused
                 )
             );
             return true;
