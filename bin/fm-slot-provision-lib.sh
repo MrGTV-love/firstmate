@@ -153,7 +153,13 @@ fm_slot_resume_prepared() { # <project> <copy> <task-id> <branch> <prepared-head
 fm_slot_run_local() { # <project> <report> <arg>...
   local project=$1 report=$2 py
   shift 2
-  py=$(fm_slot_custody_python "$project") || py=python3
+  if ! py=$(fm_slot_custody_python "$project"); then
+    if [ "${1:-}" = "-m" ] || [ -n "${FM_TEARDOWN_VERNANT_PYTHON:-}" ]; then
+      echo "error: Vernant Python interpreter unavailable (${FM_TEARDOWN_VERNANT_PYTHON:-python3})" >"$report"
+      return 127
+    fi
+    py=python3
+  fi
   (
     cd "$project" || exit 1
     PYTHONPATH="$project${PYTHONPATH:+:$PYTHONPATH}" PATH="$project/.venv/bin:$PATH" PYTHONDONTWRITEBYTECODE=1 "$py" "$@"
@@ -226,11 +232,9 @@ fm_slot_provision_run() {
       echo 'error: a reconciled-successor slot source needs its source ref, declaration and evidence identities' >&2
       return 1
     }
-    if [ "$use_custody" = 0 ]; then
-      args+=(--base-source reconciled-successor
-        --source-declaration-sha256 "$FM_SLOT_SOURCE_DECLARATION_SHA256"
-        --source-evidence-sha256 "$FM_SLOT_SOURCE_EVIDENCE_SHA256")
-    fi
+    args+=(--base-source reconciled-successor
+      --source-declaration-sha256 "$FM_SLOT_SOURCE_DECLARATION_SHA256"
+      --source-evidence-sha256 "$FM_SLOT_SOURCE_EVIDENCE_SHA256")
     ;;
   *) echo "error: unsupported slot source kind '$source_kind'" >&2; return 1 ;;
   esac
@@ -579,7 +583,8 @@ if ms != "active" or not isinstance(st.get("active_manifest"), dict):
 rec = st["active_manifest"]
 slot_hash = st.get("slot_id_hash16")
 if pointer.startswith("slot_custody:"):
-    if not isinstance(slot_hash, str) or slot_hash != pointer.split(":", 1)[1]:
+    token_hash = pointer.split(":", 1)[1]
+    if not token_hash or not isinstance(slot_hash, str) or slot_hash != token_hash:
         print("manifest_shadowed\trecorded slot_custody token %s does not match active slot_id_hash16 %r" % (pointer, slot_hash)); sys.exit(0)
 elif os.path.lexists(pointer):
     if os.path.islink(pointer) or not os.path.isfile(pointer):
@@ -597,6 +602,15 @@ elif os.path.lexists(pointer):
         if a != b:
             print("manifest_records_disagree\tthe recorded pointer and active slot_custody manifest differ in %s" % key); sys.exit(0)
 if mode == "rerecord":
+    print("ok"); sys.exit(0)
+if mode == "resolve":
+    dest = sys.argv[4]
+    canonical = json.dumps(rec, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
+    try:
+        with open(dest, "wb") as fh:
+            fh.write(canonical)
+    except OSError as exc:
+        print("manifest_unreadable\tcannot write resolved manifest snapshot: %s" % exc); sys.exit(0)
     print("ok"); sys.exit(0)
 copy, branch, base = sys.argv[4:7]
 scope = sys.argv[7:]
@@ -700,6 +714,12 @@ fm_slot_adopt_check() { # <project> <copy> <task-id> <branch> <meta> <state-dir>
     fi
     root=${verdict#*$'\t'}
   else
+    case "$manifest" in
+      slot_custody:*)
+        fm_slot_adopt_refuse manifest_store_unknown "$manifest requires scripts/git_management/slot_custody.py in $project"
+        return 1
+        ;;
+    esac
     [ -f "$manifest" ] && [ ! -L "$manifest" ] || { fm_slot_adopt_refuse manifest_missing "$manifest"; return 1; }
     verdict=$(fm_slot_adopt_verdict "$manifest" "$real_copy" "$branch" "$base" "${scope[@]}"
     ) || { fm_slot_adopt_refuse manifest_unreadable "$manifest"; return 1; }
@@ -1527,13 +1547,30 @@ fm_slot_rerecord_prove_no_backlog_close() { # <state-dir> <task-id>
   fm_slot_rerecord_fail backlog_close_pending "task $2 has a pending authoritative backlog close; finish or repair it before re-recording"
 }
 
-# Proof 4: the pointer agrees with slot_custody's active dual-store record for the copy (or is a regular file on older checkouts).
+# Proof 4: the pointer (either a slot_custody:<hash16> token or a regular file) agrees with slot_custody's active
+# dual-store record for the copy (or is a regular file on older checkouts).
 fm_slot_rerecord_prove_records() { # <project> <copy> <pointer>
-  local real status_json verdict
-  [ -f "$3" ] && [ ! -L "$3" ] ||
-    { fm_slot_rerecord_fail manifest_missing "$3 is not a regular file"; return 1; }
+  local real status_json verdict token_hash
   real=$(CDPATH='' cd -- "$2" 2>/dev/null && pwd -P) ||
     { fm_slot_rerecord_fail manifest_store_unknown "the copy $2 cannot be read, so its custody status cannot be checked"; return 1; }
+  case "$3" in
+    slot_custody:*)
+      token_hash=${3#slot_custody:}
+      [ -n "$token_hash" ] ||
+        { fm_slot_rerecord_fail manifest_missing "$3 has an empty custody token"; return 1; }
+      fm_slot_custody_available "$1" ||
+        { fm_slot_rerecord_fail manifest_store_unknown "$3 requires scripts/git_management/slot_custody.py in $1"; return 1; }
+      status_json=$(fm_slot_custody_status "$1" "$real" 2>/dev/null) ||
+        { fm_slot_rerecord_fail manifest_store_unknown "slot_custody status failed for $real"; return 1; }
+      verdict=$(python3 -I -c "$FM_SLOT_CUSTODY_CHECK_PY" rerecord "$status_json" "$3") ||
+        { fm_slot_rerecord_fail manifest_unreadable "$3"; return 1; }
+      [ "${verdict%%$'\t'*}" = ok ] && return 0
+      fm_slot_rerecord_fail "${verdict%%$'\t'*}" "${verdict#*$'\t'}"
+      return 1
+      ;;
+  esac
+  [ -f "$3" ] && [ ! -L "$3" ] ||
+    { fm_slot_rerecord_fail manifest_missing "$3 is not a regular file"; return 1; }
   if fm_slot_custody_available "$1"; then
     status_json=$(fm_slot_custody_status "$1" "$real" 2>/dev/null) ||
       { fm_slot_rerecord_fail manifest_store_unknown "slot_custody status failed for $real"; return 1; }
@@ -1544,6 +1581,51 @@ fm_slot_rerecord_prove_records() { # <project> <copy> <pointer>
     return 1
   fi
   return 0
+}
+
+# Resolve a rerecord manifest pointer (slot_custody:<hash16> token or regular file) into a snapshot file <dest>.
+# Tokens materialize canonical sorted compact JSON bytes matching fm_copy_custody.py's digest binding.
+fm_slot_rerecord_resolve_manifest() { # <project> <copy> <pointer> <dest-file>
+  local real status_json verdict token_hash
+  case "$3" in
+    slot_custody:*)
+      token_hash=${3#slot_custody:}
+      [ -n "$token_hash" ] ||
+        { fm_slot_rerecord_fail manifest_missing "$3 has an empty custody token"; return 1; }
+      real=$(CDPATH='' cd -- "$2" 2>/dev/null && pwd -P) ||
+        { fm_slot_rerecord_fail manifest_store_unknown "the copy $2 cannot be read, so its custody status cannot be checked"; return 1; }
+      fm_slot_custody_available "$1" ||
+        { fm_slot_rerecord_fail manifest_store_unknown "$3 requires scripts/git_management/slot_custody.py in $1"; return 1; }
+      status_json=$(fm_slot_custody_status "$1" "$real" 2>/dev/null) ||
+        { fm_slot_rerecord_fail manifest_store_unknown "slot_custody status failed for $real"; return 1; }
+      verdict=$(python3 -I -c "$FM_SLOT_CUSTODY_CHECK_PY" resolve "$status_json" "$3" "$4") ||
+        { fm_slot_rerecord_fail manifest_unreadable "$3"; return 1; }
+      [ "${verdict%%$'\t'*}" = ok ] && return 0
+      fm_slot_rerecord_fail "${verdict%%$'\t'*}" "${verdict#*$'\t'}"
+      return 1
+      ;;
+  esac
+  fm_slot_rerecord_prove_records "$1" "$2" "$3" || return 1
+  cp -- "$3" "$4" || { fm_slot_rerecord_fail manifest_unreadable "$3"; return 1; }
+}
+
+# Bound sha256 for a manifest pointer: canonical active_manifest JSON for slot_custody:<hash16>, raw file bytes otherwise.
+fm_slot_rerecord_manifest_sha() { # <project> <copy> <pointer>
+  local tmp sha
+  case "$3" in
+    slot_custody:*)
+      tmp=$(mktemp "${TMPDIR:-/tmp}/fm-slot-rerecord-manifest.XXXXXX") || return 1
+      if ! fm_slot_rerecord_resolve_manifest "$1" "$2" "$3" "$tmp"; then
+        rm -f -- "$tmp"
+        return 1
+      fi
+      sha=$(fm_slot_rerecord_sha "$tmp") || { rm -f -- "$tmp"; return 1; }
+      rm -f -- "$tmp"
+      printf '%s\n' "$sha"
+      return 0
+      ;;
+  esac
+  fm_slot_rerecord_sha "$3"
 }
 
 # Proof 5, manifest fields: lifecycle, copy, branch and owner. Pure; prints ok or "<reason><TAB><detail>".
@@ -1970,12 +2052,23 @@ fm_slot_rerecord_history_step() { # <work> <manifest> <copy> <project> <recorded
 # only the write path's own proofs (shape, record, copy, no-strand). Prints the first refusal, or ok and the report lines;
 # exits 1 only when a read or verdict could not run. Writes only its own temporary directory, removed before it returns.
 fm_slot_rerecord_verdict() { # <manifest> <copy> <project> <task-id> <branch> <recorded-base> <prior-entry>...
-  local manifest=$1 copy=$2 project=$3 id=$4 branch=$5 recorded=$6 work head rc=0
+  local manifest=$1 copy=$2 project=$3 id=$4 branch=$5 recorded=$6 work head resolved rc=0
   shift 6
   work=$(mktemp -d "${TMPDIR:-/tmp}/fm-slot-rerecord-verdict.XXXXXX") || return 1
+  resolved=$manifest
+  case "$manifest" in
+    slot_custody:*)
+      if ! fm_slot_rerecord_resolve_manifest "$project" "$copy" "$manifest" "$work/manifest.json"; then
+        printf '%s\t%s\n' "$FM_SLOT_RERECORD_REASON" "$FM_SLOT_RERECORD_DETAIL"
+        rm -rf -- "$work"
+        return 0
+      fi
+      resolved="$work/manifest.json"
+      ;;
+  esac
   head=$(GIT_OPTIONAL_LOCKS=0 git -C "$copy" rev-parse --verify HEAD 2>/dev/null) || head=
-  if fm_slot_rerecord_identity_step "$work" "$manifest" "$copy" "$branch" "$id" &&
-    fm_slot_rerecord_history_step "$work" "$manifest" "$copy" "$project" "$recorded" "$head" ${1+"$@"}; then
+  if fm_slot_rerecord_identity_step "$work" "$resolved" "$copy" "$branch" "$id" &&
+    fm_slot_rerecord_history_step "$work" "$resolved" "$copy" "$project" "$recorded" "$head" ${1+"$@"}; then
     cat -- "$work/scope"
   else
     [ "$?" != 2 ] || rc=1
@@ -1993,20 +2086,38 @@ fm_slot_rerecord_note_ok() { # <note>
 }
 
 # The one comparison of the manifest bytes against the digest the operator reviewed (--manifest-sha).
-fm_slot_rerecord_binding_ok() { # <manifest> <operator-sha>
+fm_slot_rerecord_binding_ok() { # <manifest> <operator-sha> [<project> <copy>]
   local now
-  now=$(fm_slot_rerecord_sha "$1") || now=unreadable
+  case "$1" in
+    slot_custody:*)
+      if [ -n "${3:-}" ] && [ -n "${4:-}" ]; then
+        now=$(fm_slot_rerecord_manifest_sha "$3" "$4" "$1") || now=unreadable
+      else
+        now=unreadable
+      fi
+      ;;
+    *) now=$(fm_slot_rerecord_sha "$1") || now=unreadable ;;
+  esac
   [ -n "$2" ] && [ "$now" = "$2" ] && return 0
   fm_slot_rerecord_fail manifest_sha_mismatch "the manifest sha256 is $now, but --manifest-sha names ${2:-nothing}; review the manifest again and bind the digest fm-control.sh <id> rerecord-slot --check prints"
 }
 
 # The rebind and post-publish fingerprint check: the record, the manifest and the copy HEAD still read as expected.
-fm_slot_rerecord_inputs_unchanged() { # <meta> <record-sha> <manifest> <manifest-sha> <copy> <head>
+fm_slot_rerecord_inputs_unchanged() { # <meta> <record-sha> <manifest> <manifest-sha> <copy> <head> [<project>]
   local now
   now=$(fm_slot_rerecord_sha "$1") || now=unreadable
   [ "$now" = "$2" ] ||
     { fm_slot_rerecord_fail input_changed_during_rerecord "the task record changed (sha256 $now, expected $2)"; return 1; }
-  now=$(fm_slot_rerecord_sha "$3") || now=unreadable
+  case "$3" in
+    slot_custody:*)
+      if [ -n "${7:-}" ]; then
+        now=$(fm_slot_rerecord_manifest_sha "$7" "$5" "$3") || now=unreadable
+      else
+        now=unreadable
+      fi
+      ;;
+    *) now=$(fm_slot_rerecord_sha "$3") || now=unreadable ;;
+  esac
   [ "$now" = "$4" ] ||
     { fm_slot_rerecord_fail input_changed_during_rerecord "the manifest changed (sha256 $now, expected $4)"; return 1; }
   now=$(GIT_OPTIONAL_LOCKS=0 git -C "$5" rev-parse --verify HEAD 2>/dev/null) || now=unreadable
@@ -2157,13 +2268,25 @@ fm_slot_rerecord_discard_staged() {
 # fm_slot_rerecord_verdict_ok), and the real adoption check admits the published record. The owner re-read's output is
 # written beside <stderr-file>, which the caller already cleans up, and removed once judged.
 fm_slot_rerecord_postcheck() { # <meta> <staged-sha> <manifest> <manifest-sha> <copy> <head> <project> <task-id> <branch> <state-dir> <stderr-file>
-  local meta=$1 staged=$2 manifest=$3 msha=$4 copy=$5 head=$6 project=$7 id=$8 branch=$9 state=${10} err=${11} owner rc=0
+  local meta=$1 staged=$2 manifest=$3 msha=$4 copy=$5 head=$6 project=$7 id=$8 branch=$9 state=${10} err=${11} owner snap resolved rc=0
   owner="$err.owner"
-  fm_slot_rerecord_inputs_unchanged "$meta" "$staged" "$manifest" "$msha" "$copy" "$head" ||
+  snap="$err.manifest"
+  resolved=$manifest
+  fm_slot_rerecord_inputs_unchanged "$meta" "$staged" "$manifest" "$msha" "$copy" "$head" "$project" ||
     { fm_slot_rerecord_fail adopt_postcheck_failed "$FM_SLOT_RERECORD_DETAIL"; return 1; }
+  case "$manifest" in
+    slot_custody:*)
+      if ! fm_slot_rerecord_resolve_manifest "$project" "$copy" "$manifest" "$snap"; then
+        rm -f -- "$snap"
+        fm_slot_rerecord_fail adopt_postcheck_failed "the live manifest no longer names this task's lease: $FM_SLOT_RERECORD_REASON${FM_SLOT_RERECORD_DETAIL:+$'\t'$FM_SLOT_RERECORD_DETAIL}"
+        return 1
+      fi
+      resolved=$snap
+      ;;
+  esac
   # Run the redirected checks in subshells so a signal never enters the parent's EXIT trap with stdout or stderr
   # redirected into a snapshot file, and without duping stdout/stderr onto extra fds that backgrounded children inherit.
-  if ! ( fm_slot_rerecord_identity_verdict "$manifest" "$copy" "$branch" "$id" ) > "$owner"; then
+  if ! ( fm_slot_rerecord_identity_verdict "$resolved" "$copy" "$branch" "$id" ) > "$owner"; then
     fm_slot_rerecord_fail adopt_postcheck_failed "the live manifest no longer names this task's lease: the owner re-read could not run"
     rc=1
   elif ! fm_slot_rerecord_verdict_ok "$owner" manifest_unreadable whole; then
@@ -2171,7 +2294,7 @@ fm_slot_rerecord_postcheck() { # <meta> <staged-sha> <manifest> <manifest-sha> <
       "the live manifest no longer names this task's lease: $FM_SLOT_RERECORD_REASON${FM_SLOT_RERECORD_DETAIL:+$'\t'$FM_SLOT_RERECORD_DETAIL}"
     rc=1
   fi
-  rm -f -- "$owner"
+  rm -f -- "$owner" "$snap"
   [ "$rc" = 0 ] || return 1
   if ! ( fm_slot_adopt_check "$project" "$copy" "$id" "$branch" "$meta" "$state" ) 2> "$err"; then
     fm_slot_rerecord_fail adopt_postcheck_failed "adoption refuses the published record ($(sed -n '1{s/^[^:]*: [^:]*: //;s/; [^;]*$//;p;}' "$err" 2>/dev/null))"
@@ -2891,9 +3014,15 @@ def holders(slot, real, spawn, common, governed, pane, endpoint="", endpoint_sta
     if not os.path.isfile(custody_mod):
         print("U\tmissing scripts/git_management/slot_custody.py in %s; cannot verify governed slot custody" % repo)
         return
-    py = os.environ.get("FM_TEARDOWN_VERNANT_PYTHON") or os.path.join(repo, ".venv", "bin", "python")
-    if not (py and os.path.isfile(py) and os.access(py, os.X_OK)):
-        py = sys.executable
+    override = os.environ.get("FM_TEARDOWN_VERNANT_PYTHON")
+    if override:
+        if not (os.path.isfile(override) and os.access(override, os.X_OK)):
+            print("U\tFM_TEARDOWN_VERNANT_PYTHON=%r is not an executable interpreter" % override)
+            return
+        py = override
+    else:
+        venv_py = os.path.join(repo, ".venv", "bin", "python")
+        py = venv_py if (os.path.isfile(venv_py) and os.access(venv_py, os.X_OK)) else sys.executable
     env = os.environ.copy()
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     existing_pp = env.get("PYTHONPATH", "")

@@ -60,6 +60,10 @@ def main(argv=None) -> int:
     p_prov.add_argument("--branch", required=True)
     p_prov.add_argument("--owner-id", required=True)
     p_prov.add_argument("--base-ref", default="refs/remotes/origin/main")
+    if os.environ.get("FM_STUB_ALLOW_RECONCILED") == "1":
+        p_prov.add_argument("--base-source")
+        p_prov.add_argument("--source-declaration-sha256")
+        p_prov.add_argument("--source-evidence-sha256")
     p_prov.add_argument("--owned-path", action="append", default=[])
     p_prov.add_argument("--supersedes")
     p_prov.add_argument("--task-id")
@@ -98,18 +102,25 @@ def main(argv=None) -> int:
             print(json.dumps({"status": "refused", "reason": beh["provision_refuse"], "detail": "stub refused"}))
             return 1
         key = os.path.realpath(args.slot)
+        norm_base_ref = "origin/main" if args.base_ref == "refs/remotes/origin/main" else args.base_ref
         manifest = {
             "schema_version": "1.0.0",
             "lifecycle_state": "worktree_active",
             "repo_root": os.path.realpath(args.repo_root),
             "worktree_path": key,
             "branch": args.branch,
-            "base_ref": args.base_ref,
+            "base_ref": norm_base_ref,
             "base_sha": beh.get("base_sha"),
             "owner_id": beh.get("override_owner_id", args.owner_id),
             "owned_paths": list(args.owned_path),
             "created_at_iso": "2026-12-01T00:00:00Z",
         }
+        if getattr(args, "base_source", None) and not beh.get("omit_base_source"):
+            manifest["base_source"] = args.base_source
+            if getattr(args, "source_declaration_sha256", None):
+                manifest["source_declaration_sha256"] = args.source_declaration_sha256
+            if getattr(args, "source_evidence_sha256", None):
+                manifest["source_evidence_sha256"] = args.source_evidence_sha256
         st["slots"][key] = {"manifest_state": "active", "active_manifest": manifest}
         save_state(args.repo_root, st)
         print(json.dumps({
@@ -550,6 +561,257 @@ test_fm_copy_sweep_verdict_and_release_via_slot_custody() {
   pass "fm-copy-sweep.sh: end-to-end --apply plans and releases a creation-locked nested copy via slot_custody --json"
 }
 
+test_reconciled_successor_forwarding_and_fail_closed() {
+  local out rc decl ev rs_ref="refs/heads/rs-base"
+  decl=$(printf 'd%.0s' {1..64})
+  ev=$(printf 'e%.0s' {1..64})
+  make_custody_repo reconciled-fwd
+  git -C "$C_PROJ" update-ref "$rs_ref" "$C_OLD_SHA"
+  set_stub_behavior "$C_PROJ" "{\"base_sha\": \"$C_OLD_SHA\"}"
+
+  # 1. Without reconciled-successor flag support in slot_custody.py, both consumers pass the flags and fail closed.
+  out=$(PYTHONDONTWRITEBYTECODE=1 python3 -I "$ROOT/bin/fm_copy_custody.py" provision-slot \
+    --project "$C_PROJ" --worktree "$C_SLOT" --task t1 --branch fm/t1 \
+    --report-path "$C_DIR/rs-refuse.json" --source-ref "$rs_ref" --base-sha "$C_OLD_SHA" \
+    --source-kind reconciled-successor --source-declaration-sha256 "$decl" \
+    --source-evidence-sha256 "$ev" --owned-path src --json 2>&1); rc=$?
+  [ "$rc" -ne 0 ] || fail "fm_copy_custody admitted reconciled-successor against unsupported slot_custody: $out"
+  assert_contains "$out" "--base-source" "unsupported slot_custody refusal did not come from forwarded --base-source flag"
+
+  out=$(bash -u -c '
+    . "$1/bin/fm-slot-provision-lib.sh"
+    fm_task_copy_isolated() { return 0; }
+    FM_SLOT_SOURCE_KIND=reconciled-successor
+    FM_SLOT_SOURCE_DECLARATION_SHA256=$6
+    FM_SLOT_SOURCE_EVIDENCE_SHA256=$7
+    fm_slot_provision fm_slot_run_local "$2" "$3" t1 fm/t1 "$4/rs-sh-refuse.json" "$5" "$8" src
+  ' _ "$ROOT" "$C_PROJ" "$C_SLOT" "$C_DIR" "$rs_ref" "$decl" "$ev" "$C_OLD_SHA" 2>&1); rc=$?
+  [ "$rc" -ne 0 ] || fail "fm-slot-provision-lib.sh admitted reconciled-successor against unsupported slot_custody: $out"
+  assert_contains "$out" "--base-source" "shell consumer refusal did not come from forwarded --base-source flag"
+
+  # 2. When slot_custody.py accepts and attests the reconciled-successor flags, both consumers succeed.
+  out=$(FM_STUB_ALLOW_RECONCILED=1 PYTHONDONTWRITEBYTECODE=1 python3 -I "$ROOT/bin/fm_copy_custody.py" provision-slot \
+    --project "$C_PROJ" --worktree "$C_SLOT" --task t1 --branch fm/t1 \
+    --report-path "$C_DIR/rs-ok.json" --source-ref "$rs_ref" --base-sha "$C_OLD_SHA" \
+    --source-kind reconciled-successor --source-declaration-sha256 "$decl" \
+    --source-evidence-sha256 "$ev" --owned-path src --json 2>&1); rc=$?
+  [ "$rc" -eq 0 ] || fail "fm_copy_custody reconciled-successor failed against capable slot_custody (rc=$rc): $out"
+  assert_contains "$(cat "$C_PROJ/.slot-custody-stub-state.json")" '"--base-source"' "fm_copy_custody did not forward --base-source"
+  assert_contains "$(cat "$C_PROJ/.slot-custody-stub-state.json")" "\"$decl\"" "fm_copy_custody did not forward declaration sha"
+  assert_contains "$(cat "$C_PROJ/.slot-custody-stub-state.json")" "\"$ev\"" "fm_copy_custody did not forward evidence sha"
+
+  out=$(FM_STUB_ALLOW_RECONCILED=1 bash -euo pipefail -c '
+    . "$1/bin/fm-slot-provision-lib.sh"
+    fm_task_copy_isolated() { return 0; }
+    FM_SLOT_SOURCE_KIND=reconciled-successor
+    FM_SLOT_SOURCE_DECLARATION_SHA256=$6
+    FM_SLOT_SOURCE_EVIDENCE_SHA256=$7
+    fm_slot_provision fm_slot_run_local "$2" "$3" t1 fm/t1 "$4/rs-sh-ok.json" "$5" "$8" src
+    [ "$FM_SLOT_PROVISIONED" = 1 ]
+    case "$FM_SLOT_MANIFEST" in slot_custody:*) ;; *) echo "bad manifest: $FM_SLOT_MANIFEST" >&2; exit 1 ;; esac
+  ' _ "$ROOT" "$C_PROJ" "$C_SLOT" "$C_DIR" "$rs_ref" "$decl" "$ev" "$C_OLD_SHA" 2>&1); rc=$?
+  [ "$rc" -eq 0 ] || fail "fm-slot-provision-lib.sh reconciled-successor failed against capable slot_custody (rc=$rc): $out"
+
+  # 3. If slot_custody accepts the flags but fails to attest base_source, both consumers fail closed.
+  set_stub_behavior "$C_PROJ" "{\"base_sha\": \"$C_OLD_SHA\", \"omit_base_source\": true}"
+  out=$(FM_STUB_ALLOW_RECONCILED=1 PYTHONDONTWRITEBYTECODE=1 python3 -I "$ROOT/bin/fm_copy_custody.py" provision-slot \
+    --project "$C_PROJ" --worktree "$C_SLOT" --task t1 --branch fm/t1 \
+    --report-path "$C_DIR/rs-omit.json" --source-ref "$rs_ref" --base-sha "$C_OLD_SHA" \
+    --source-kind reconciled-successor --source-declaration-sha256 "$decl" \
+    --source-evidence-sha256 "$ev" --owned-path src --json 2>&1); rc=$?
+  [ "$rc" -ne 0 ] || fail "fm_copy_custody admitted unattested reconciled-successor: $out"
+  assert_contains "$out" "base_source" "unattested reconciled-successor refusal did not name base_source"
+
+  out=$(FM_STUB_ALLOW_RECONCILED=1 bash -u -c '
+    . "$1/bin/fm-slot-provision-lib.sh"
+    fm_task_copy_isolated() { return 0; }
+    FM_SLOT_SOURCE_KIND=reconciled-successor
+    FM_SLOT_SOURCE_DECLARATION_SHA256=$6
+    FM_SLOT_SOURCE_EVIDENCE_SHA256=$7
+    fm_slot_provision fm_slot_run_local "$2" "$3" t1 fm/t1 "$4/rs-sh-omit.json" "$5" "$8" src
+  ' _ "$ROOT" "$C_PROJ" "$C_SLOT" "$C_DIR" "$rs_ref" "$decl" "$ev" "$C_OLD_SHA" 2>&1); rc=$?
+  [ "$rc" -ne 0 ] || fail "fm-slot-provision-lib.sh admitted unattested reconciled-successor: $out"
+  assert_contains "$out" "base_source" "shell consumer unattested refusal did not name base_source"
+
+  pass "reconciled-successor: both fm_copy_custody.py and fm-slot-provision-lib.sh forward flags, attest fields, and fail closed when unsupported or unattested"
+}
+
+test_rerecord_slot_with_slot_custody_token() {
+  local out rc token m0 m1 msha sh_msha fakebin real_ps
+  make_custody_repo rr-token
+  m0=$C_OLD_SHA
+  set_stub_behavior "$C_PROJ" "{\"base_sha\": \"$m0\"}"
+
+  # Provision task t1 via slot_custody -> records slot_custody:<hash16> token
+  out=$(PYTHONDONTWRITEBYTECODE=1 python3 -I "$ROOT/bin/fm_copy_custody.py" provision-slot \
+    --project "$C_PROJ" --worktree "$C_SLOT" --task t1 --branch fm/t1 \
+    --report-path "$C_DIR/prov.json" --owned-path src --json 2>&1); rc=$?
+  [ "$rc" -eq 0 ] || fail "setup provision failed (rc=$rc): $out"
+  token=$(printf '%s' "$out" | tail -n 1 | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["manifest_path"])')
+  case "$token" in slot_custody:*) ;; *) fail "expected slot_custody token, got: $token" ;; esac
+
+  # Advance origin/main to m1, merge into slot, add an out-of-scope file, then renew slot_custody manifest
+  mkdir -p "$C_PROJ/extra"
+  printf 'm1\n' >"$C_PROJ/extra/base.txt"
+  git -C "$C_PROJ" add -A
+  git -C "$C_PROJ" "${GITID[@]}" commit -qm 'advance main'
+  m1=$(git -C "$C_PROJ" rev-parse HEAD)
+  git -C "$C_PROJ" push --quiet origin HEAD:main
+  git -C "$C_SLOT" update-ref refs/remotes/origin/main "$m1"
+  git -C "$C_SLOT" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
+  git -C "$C_SLOT" "${GITID[@]}" merge --quiet --no-edit refs/remotes/origin/main
+  printf 'new work\n' >"$C_SLOT/extra/base.txt"
+  git -C "$C_SLOT" add -A
+  git -C "$C_SLOT" "${GITID[@]}" commit -qm 'branch work in extra/base.txt'
+
+  set_stub_behavior "$C_PROJ" "{\"base_sha\": \"$m1\"}"
+  PYTHONDONTWRITEBYTECODE=1 python3 -I "$ROOT/bin/fm_copy_custody.py" provision-slot \
+    --project "$C_PROJ" --worktree "$C_SLOT" --task t1 --branch fm/t1 \
+    --report-path "$C_DIR/renew.json" --owned-path src --owned-path extra/base.txt --json >/dev/null 2>&1 \
+    || fail "setup renewal provision failed"
+
+  # Write task meta with prior m0/src and the slot_custody:<hash16> token; set up owner lock + dead tmux stub
+  cat >"$C_STATE/t1.meta" <<META
+worktree=$C_SLOT
+project=$C_PROJ
+branch=fm/t1
+kind=ship
+harness=claude
+backend=tmux
+window=fmses:fm-t1
+slot_manifest=$token
+slot_base_sha=$m0
+slot_owned_path=src
+META
+  mkdir -p "$C_DATA/t1"
+  fakebin="$C_DIR/fakebin"
+  mkdir -p "$fakebin"
+  real_ps=$(command -v ps)
+  printf '%s\n' "$$" >"$C_STATE/.lock"
+  cat >"$fakebin/ps" <<PS
+#!/usr/bin/env bash
+case "\$*" in
+  "-o comm= -p $$"|"-o args= -p $$") printf 'omp\n'; exit 0 ;;
+esac
+exec "$real_ps" "\$@"
+PS
+  cat >"$fakebin/tmux" <<'TMUX'
+#!/usr/bin/env bash
+echo "no server running on /tmp/tmux-test" >&2
+exit 1
+TMUX
+  chmod +x "$fakebin/ps" "$fakebin/tmux"
+
+  # 1. fm-control.sh rerecord-slot --check succeeds with slot_custody:<hash16> token and emits canonical manifest_sha256
+  out=$(unset FM_TASK_ID FM_SUPERVISION_ACTOR PI_CODING_AGENT CLAUDE_PID CLAUDE_CODE_SESSION_ID
+    PATH="$fakebin:$PATH" FM_HOME="$C_HOME" bash "$ROOT/bin/fm-control.sh" t1 rerecord-slot --check 2>&1); rc=$?
+  [ "$rc" -eq 0 ] || fail "fm-control.sh rerecord-slot --check failed on slot_custody token (rc=$rc): $out"
+  assert_contains "$out" "base=$m0 -> $m1" "rerecord --check did not report forward base move"
+  assert_contains "$out" "added_scope=extra/base.txt rule=b" "rerecord --check did not report added scope"
+  assert_contains "$out" "write_would=pass" "rerecord --check did not report write_would=pass"
+  msha=$(printf '%s\n' "$out" | sed -n 's/^manifest_sha256=//p' | head -n 1)
+  [ "${#msha}" -eq 64 ] || fail "rerecord --check did not emit 64-hex manifest_sha256: $out"
+
+  # 2. Shell sibling helpers agree on canonical manifest_sha256 and pass Proof 4 / verdict / binding / inputs_unchanged
+  sh_msha=$(bash -euo pipefail -c '
+    ROOT=$1 PROJ=$2 SLOT=$3 TOKEN=$4 M0=$5 MSHA=$6 META=$7
+    . "$ROOT/bin/fm-slot-provision-lib.sh"
+    fm_task_copy_default_branch() { echo main; }
+    fm_slot_rerecord_prove_records "$PROJ" "$SLOT" "$TOKEN"
+    got=$(fm_slot_rerecord_manifest_sha "$PROJ" "$SLOT" "$TOKEN")
+    [ "$got" = "$MSHA" ] || { echo "sha mismatch: $got != $MSHA" >&2; exit 1; }
+    fm_slot_rerecord_binding_ok "$TOKEN" "$MSHA" "$PROJ" "$SLOT"
+    verdict=$(fm_slot_rerecord_verdict "$TOKEN" "$SLOT" "$PROJ" t1 fm/t1 "$M0" src)
+    [ "$(printf "%s\n" "$verdict" | sed -n 1p)" = "ok" ] || { echo "verdict failed: $verdict" >&2; exit 1; }
+    head_sha=$(git -C "$SLOT" rev-parse HEAD)
+    meta_sha=$(fm_slot_rerecord_sha "$META")
+    fm_slot_rerecord_inputs_unchanged "$META" "$meta_sha" "$TOKEN" "$MSHA" "$SLOT" "$head_sha" "$PROJ"
+    printf "%s\n" "$got"
+  ' _ "$ROOT" "$C_PROJ" "$C_SLOT" "$token" "$m0" "$msha" "$C_STATE/t1.meta" 2>&1); rc=$?
+  [ "$rc" -eq 0 ] || fail "shell rerecord sibling helpers failed on slot_custody token (rc=$rc): $sh_msha"
+  [ "$sh_msha" = "$msha" ] || fail "shell manifest_sha256 ($sh_msha) differed from Python ($msha)"
+
+  # 3. Wrong --manifest-sha fails closed with manifest_sha_mismatch
+  out=$(unset FM_TASK_ID FM_SUPERVISION_ACTOR PI_CODING_AGENT CLAUDE_PID CLAUDE_CODE_SESSION_ID
+    PATH="$fakebin:$PATH" FM_HOME="$C_HOME" bash "$ROOT/bin/fm-control.sh" t1 rerecord-slot \
+      --manifest-sha "$(printf '0%.0s' {1..64})" --note 'bad digest' 2>&1); rc=$?
+  [ "$rc" -ne 0 ] || fail "wrong --manifest-sha unexpectedly succeeded: $out"
+  assert_contains "$out" "manifest_sha_mismatch" "wrong digest did not refuse manifest_sha_mismatch"
+
+  # 4. Write run with bound --manifest-sha succeeds, preserves slot_manifest token, and subsequent --check is noop
+  out=$(unset FM_TASK_ID FM_SUPERVISION_ACTOR PI_CODING_AGENT CLAUDE_PID CLAUDE_CODE_SESSION_ID
+    PATH="$fakebin:$PATH" FM_HOME="$C_HOME" bash "$ROOT/bin/fm-control.sh" t1 rerecord-slot \
+      --manifest-sha "$msha" --note 'approved token renewal' 2>&1); rc=$?
+  [ "$rc" -eq 0 ] || fail "fm-control.sh rerecord-slot write failed on slot_custody token (rc=$rc): $out"
+  assert_contains "$out" "rerecord-slot t1: base $m0 -> $m1" "rerecord write summary missing"
+  assert_contains "$(cat "$C_STATE/t1.meta")" "slot_manifest=$token" "rerecord dropped slot_custody token"
+  assert_contains "$(cat "$C_STATE/t1.meta")" "slot_base_sha=$m1" "rerecord did not update slot_base_sha"
+  assert_contains "$(cat "$C_STATE/t1.meta")" "slot_owned_path=extra/base.txt" "rerecord did not add slot_owned_path"
+
+  out=$(unset FM_TASK_ID FM_SUPERVISION_ACTOR PI_CODING_AGENT CLAUDE_PID CLAUDE_CODE_SESSION_ID
+    PATH="$fakebin:$PATH" FM_HOME="$C_HOME" bash "$ROOT/bin/fm-control.sh" t1 rerecord-slot --check 2>&1); rc=$?
+  [ "$rc" -eq 0 ] || fail "post-write rerecord --check failed (rc=$rc): $out"
+  assert_contains "$out" "already recorded" "post-write rerecord --check was not noop"
+
+  # 5. Disagreed dual-store state and mismatched token hash both fail closed
+  set_stub_behavior "$C_PROJ" "{\"base_sha\": \"$m1\", \"status_manifest_state\": \"disagreed\"}"
+  out=$(unset FM_TASK_ID FM_SUPERVISION_ACTOR PI_CODING_AGENT CLAUDE_PID CLAUDE_CODE_SESSION_ID
+    PATH="$fakebin:$PATH" FM_HOME="$C_HOME" bash "$ROOT/bin/fm-control.sh" t1 rerecord-slot --check 2>&1); rc=$?
+  [ "$rc" -ne 0 ] || fail "disagreed token rerecord unexpectedly succeeded: $out"
+  assert_contains "$out" "manifest_records_disagree" "disagreed token did not report manifest_records_disagree"
+
+  set_stub_behavior "$C_PROJ" "{\"base_sha\": \"$m1\"}"
+  sed "s|^slot_manifest=.*|slot_manifest=slot_custody:0000000000000000|" "$C_STATE/t1.meta" >"$C_STATE/t1.meta.tmp"
+  mv "$C_STATE/t1.meta.tmp" "$C_STATE/t1.meta"
+  out=$(unset FM_TASK_ID FM_SUPERVISION_ACTOR PI_CODING_AGENT CLAUDE_PID CLAUDE_CODE_SESSION_ID
+    PATH="$fakebin:$PATH" FM_HOME="$C_HOME" bash "$ROOT/bin/fm-control.sh" t1 rerecord-slot --check 2>&1); rc=$?
+  [ "$rc" -ne 0 ] || fail "shadowed token rerecord unexpectedly succeeded: $out"
+  assert_contains "$out" "manifest_shadowed" "mismatched token did not report manifest_shadowed"
+
+  pass "rerecord-slot: consumes slot_custody:<hash16> tokens end-to-end across fm-control.sh, fm_copy_custody.py, and fm-slot-provision-lib.sh"
+}
+
+test_invalid_vernant_python_override_fails_closed() {
+  local out rc nonexec
+  make_custody_repo bad-py-override
+  nonexec="$C_DIR/non-exec-python"
+  printf '#!/bin/sh\nexit 0\n' >"$nonexec"
+  chmod 0644 "$nonexec"
+
+  # 1. fm_slot_run_local via fm_slot_provision fails closed on non-executable FM_TEARDOWN_VERNANT_PYTHON (no PATH fallback)
+  out=$(FM_TEARDOWN_VERNANT_PYTHON="$nonexec" bash -u -c '
+    . "$1/bin/fm-slot-provision-lib.sh"
+    fm_task_copy_isolated() { return 0; }
+    fm_slot_provision fm_slot_run_local "$2" "$3" t1 fm/t1 "$4/bad-py.json" "" "" src
+  ' _ "$ROOT" "$C_PROJ" "$C_SLOT" "$C_DIR" 2>&1); rc=$?
+  [ "$rc" -ne 0 ] || fail "fm_slot_run_local silently fell back to PATH python3 on invalid FM_TEARDOWN_VERNANT_PYTHON: $out"
+  [ ! -e "$C_PROJ/.slot-custody-stub-state.json" ] || fail "slot_custody stub ran despite invalid FM_TEARDOWN_VERNANT_PYTHON"
+
+  # 2. fm_copy_custody.py provision-slot fails closed with interpreter-unavailable on invalid FM_TEARDOWN_VERNANT_PYTHON
+  out=$(FM_TEARDOWN_VERNANT_PYTHON="$nonexec" PYTHONDONTWRITEBYTECODE=1 python3 -I "$ROOT/bin/fm_copy_custody.py" provision-slot \
+    --project "$C_PROJ" --worktree "$C_SLOT" --task t1 --branch fm/t1 \
+    --report-path "$C_DIR/bad-py-cc.json" --owned-path src --json 2>&1); rc=$?
+  [ "$rc" -ne 0 ] || fail "fm_copy_custody.py silently succeeded on invalid FM_TEARDOWN_VERNANT_PYTHON: $out"
+  assert_contains "$out" "no agent or ship transition admitted" "fm_copy_custody.py did not emit structured refusal"
+  [ ! -e "$C_PROJ/.slot-custody-stub-state.json" ] || fail "slot_custody stub ran via fm_copy_custody.py despite invalid override"
+
+  # 3. FM_SLOT_PROBE_PY holders mode reports U (unknown/refuse) on non-executable FM_TEARDOWN_VERNANT_PYTHON
+  out=$(FM_TEARDOWN_VERNANT_PYTHON="$nonexec" bash -euo pipefail -c '
+    . "$1/bin/fm-slot-provision-lib.sh"
+    real=$(CDPATH="" cd -- "$2" && pwd -P)
+    common=$(git -C "$2" rev-parse --path-format=absolute --git-common-dir)
+    python3 -I -c "$FM_SLOT_PROBE_PY" holders "$2" "$real" "$$" "$common" 1 "" "" "" "$3"
+  ' _ "$ROOT" "$C_SLOT" "$C_PROJ" 2>&1); rc=$?
+  [ "$rc" -eq 0 ] || fail "FM_SLOT_PROBE_PY holders exited unexpectedly (rc=$rc): $out"
+  case "$out" in
+    U$'\t'*) ;;
+    *) fail "FM_SLOT_PROBE_PY did not fail closed (U) on invalid FM_TEARDOWN_VERNANT_PYTHON: $out" ;;
+  esac
+  [ ! -e "$C_PROJ/.slot-custody-stub-state.json" ] || fail "slot_custody stub ran via FM_SLOT_PROBE_PY despite invalid override"
+
+  pass "FM_TEARDOWN_VERNANT_PYTHON: invalid override fails closed across fm_slot_run_local, fm_copy_custody.py, and FM_SLOT_PROBE_PY"
+}
+
 CASES=(
   test_fm_copy_custody_provision_and_adopt_via_slot_custody_json
   test_fm_slot_provision_lib_shell_consumer_and_missing_refusal
@@ -557,6 +819,9 @@ CASES=(
   test_fm_copy_custody_closeout_plan_and_release_via_slot_custody
   test_fm_teardown_nested_lib_slot_custody_and_non_vernant_hashlib
   test_fm_copy_sweep_verdict_and_release_via_slot_custody
+  test_reconciled_successor_forwarding_and_fail_closed
+  test_rerecord_slot_with_slot_custody_token
+  test_invalid_vernant_python_override_fails_closed
 )
 
 fm_test_run_cases "${CASES[@]}" -- "$@"

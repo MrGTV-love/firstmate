@@ -3895,14 +3895,6 @@
       "portable_parallel_sublane": null,
       "extra_triggers": []
     },
-    "tests/fm-test-manifests.test.sh": {
-      "family": "pure-contract-unit",
-      "weight_ms": null,
-      "lint_weight_ms": null,
-      "proven_isolated": false,
-      "portable_parallel_sublane": null,
-      "extra_triggers": []
-    },
     "tests/fm-test-reap-orphans.test.sh": {
       "family": "unclassified",
       "weight_ms": 21473,
@@ -4615,44 +4607,6 @@
     "tests/zellij-test-safety.sh": 113
   },
   "path_rules": [
-    {
-      "glob": "tests/manifests/weight-hints.tsv",
-      "action": "tests",
-      "targets": [
-        "fm-test-manifests.test.sh",
-        "fm-ci-workflow.test.sh"
-      ]
-    },
-    {
-      "glob": "tests/manifests/families/*.tests",
-      "action": "tests",
-      "targets": [
-        "fm-test-manifests.test.sh",
-        "fm-ci-workflow.test.sh"
-      ]
-    },
-    {
-      "glob": "tests/manifests/families/*.paths",
-      "action": "tests",
-      "targets": [
-        "fm-test-manifests.test.sh",
-        "fm-ci-workflow.test.sh"
-      ]
-    },
-    {
-      "glob": "bin/fm-refresh-test-hints.sh",
-      "action": "tests",
-      "targets": [
-        "fm-test-manifests.test.sh"
-      ]
-    },
-    {
-      "glob": ".github/workflows/refresh-test-hints.yml",
-      "action": "tests",
-      "targets": [
-        "fm-test-manifests.test.sh"
-      ]
-    },
     {
       "glob": "tests/fm-backend-herdr-eventwait.test.py",
       "action": "families",

@@ -3831,6 +3831,13 @@ class VernantGovernanceAdapter:
                     "slot provisioning requires a resolvable merge-base with origin/main; no manifest was changed",
                 )
             base = mb.stdout.strip()
+        if spec.source_kind not in ("", "local-default", "reconciled-successor"):
+            # fm-guard: slot-provision-attestation
+            raise CustodyRefusal(
+                "slot-provision-attestation",
+                "unsupported-source-kind",
+                f"error: unsupported slot source kind {spec.source_kind!r}",
+            )
         if spec.source_kind == "reconciled-successor" and (not spec.source_declaration_sha256 or not spec.source_evidence_sha256):
             # fm-guard: slot-provision-attestation
             raise CustodyRefusal(
@@ -3866,9 +3873,28 @@ class VernantGovernanceAdapter:
             "--base-ref", spec.source_ref or "refs/remotes/origin/main",
             "--task-id", spec.task_id,
         ]
+        if spec.source_kind == "reconciled-successor":
+            extra.extend(
+                [
+                    "--base-source",
+                    "reconciled-successor",
+                    "--source-declaration-sha256",
+                    spec.source_declaration_sha256 or "",
+                    "--source-evidence-sha256",
+                    spec.source_evidence_sha256 or "",
+                ]
+            )
         for p in spec.owned_paths:
             extra.extend(["--owned-path", p])
-        rc, report, stdout, stderr = self._run_slot_custody(custody_root, "provision", extra)
+        try:
+            rc, report, stdout, stderr = self._run_slot_custody(custody_root, "provision", extra)
+        except OSError as exc:
+            # fm-guard: slot-provision-attestation
+            raise CustodyRefusal(
+                "slot-provision-attestation",
+                "interpreter-unavailable",
+                f"cannot execute Vernant Python interpreter for task {spec.task_id}: {exc}; no agent or ship transition admitted",
+            ) from exc
         if spec.report_path:
             _atomic_write_text(spec.report_path, stdout + stderr)
         if stdout or stderr:
@@ -3909,6 +3935,8 @@ class VernantGovernanceAdapter:
             expected["repo_root"] = exp_root
         if manifest.get("base_sha") is not None:
             expected["base_sha"] = base
+        if spec.source_ref and manifest.get("base_ref") is not None:
+            expected["base_ref"] = spec.source_ref
         if spec.source_kind == "reconciled-successor":
             expected["base_source"] = "reconciled-successor"
             expected["source_declaration_sha256"] = spec.source_declaration_sha256
@@ -7474,7 +7502,7 @@ def _check_slot_adopt(
         want = dict(st["active_manifest"])
         if manifest_ptr.startswith("slot_custody:"):
             want_hash = manifest_ptr.split(":", 1)[1]
-            if st.get("slot_id_hash16") != want_hash:
+            if not want_hash or st.get("slot_id_hash16") != want_hash:
                 # fm-guard: slot-provision-attestation
                 raise CustodyRefusal("slot-provision-attestation", "manifest_shadowed", f"error: slot adoption refused: manifest_shadowed: {manifest_ptr} != slot_custody:{st.get('slot_id_hash16')}; {tail}")
         else:
@@ -7505,6 +7533,13 @@ def _check_slot_adopt(
                             f"error: slot adoption refused: manifest_records_disagree: {mp} and active slot_custody record differ in {key}",
                         )
     else:
+        if manifest_ptr.startswith("slot_custody:"):
+            # fm-guard: slot-provision-attestation
+            raise CustodyRefusal(
+                "slot-provision-attestation",
+                "manifest_store_unknown",
+                f"error: slot adoption refused: manifest_store_unknown: {manifest_ptr} requires scripts/git_management/slot_custody.py in {project}; {tail}",
+            )
         durable, legacy = VernantGovernanceAdapter.slot_record_paths(project, copy)
         existing = [p for p in (durable, legacy) if os.path.lexists(p)]
         mp = Path(manifest_ptr)
@@ -8863,6 +8898,43 @@ def _execute_reassociate(
     )
 
 
+def _canonical_rerecord_manifest_bytes(manifest_obj: dict[str, Any]) -> bytes:
+    """Canonical JSON bytes used to bind --manifest-sha for a slot_custody:<hash> token."""
+    return json.dumps(manifest_obj, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
+
+
+def _reread_rerecord_manifest_live(project: Path, copy: Path, manifest_ptr: str) -> tuple[dict[str, Any] | None, str]:
+    """Re-read a rerecord manifest pointer (regular file or slot_custody:<hash> token) and its bound sha256."""
+    if manifest_ptr.startswith("slot_custody:"):
+        token_hash = manifest_ptr.split(":", 1)[1]
+        if not token_hash or VernantGovernanceAdapter.slot_custody_root(project, copy) is None:
+            return None, ""
+        try:
+            st = VernantGovernanceAdapter.inspect_slot_custody(project, copy)
+        except CustodyRefusal:
+            return None, ""
+        if (
+            not isinstance(st, dict)
+            or st.get("manifest_state") != "active"
+            or st.get("slot_id_hash16") != token_hash
+            or not isinstance(st.get("active_manifest"), dict)
+        ):
+            return None, ""
+        obj = dict(st["active_manifest"])
+        return obj, hashlib.sha256(_canonical_rerecord_manifest_bytes(obj)).hexdigest()
+    mpath = Path(manifest_ptr)
+    if not os.path.lexists(mpath) or mpath.is_symlink() or not mpath.is_file():
+        return None, ""
+    try:
+        raw = _read_regular_bytes(mpath)
+        obj = json.loads(raw.decode("utf-8"))
+    except (OSError, ValueError):
+        return None, ""
+    if not isinstance(obj, dict):
+        return None, ""
+    return obj, hashlib.sha256(raw).hexdigest()
+
+
 def _rerecord_refusal(reason: str, detail: str, tail: str = "no record, manifest, copy or journal was changed") -> CustodyRefusal:
     msg = f"error: slot rerecord refused: {reason}: {detail}; {tail}"
     # fm-guard: slot-rerecord-identity
@@ -8994,14 +9066,18 @@ def _execute_rerecord_slot(
                         try:
                             cur_m = _read_meta(mp)
                             cur_wt = Path(cur_m.get("worktree") or "")
-                            aud_man = Path(af.get("manifest") or "")
+                            aud_man_raw = af.get("manifest") or ""
                             aud_msha = af.get("manifest_sha256") or ""
                             aud_head = af.get("head") or ""
                             cur_head = _git(cur_wt, "rev-parse", "--verify", "HEAD^{commit}").stdout.strip() if cur_wt.is_dir() else ""
+                            aud_live_obj, aud_live_sha = (
+                                _reread_rerecord_manifest_live(project, cur_wt, aud_man_raw)
+                                if (aud_man_raw and aud_msha and cur_wt.is_dir())
+                                else (None, "")
+                            )
                             if (
-                                aud_man.is_file()
-                                and not aud_man.is_symlink()
-                                and hashlib.sha256(_read_regular_bytes(aud_man)).hexdigest() == aud_msha
+                                aud_live_obj is not None
+                                and aud_live_sha == aud_msha
                                 and cur_head
                                 and cur_head == aud_head
                             ):
@@ -9055,21 +9131,18 @@ def _execute_rerecord_slot(
             raise _rerecord_refusal("local_only_source_unsupported", "the record declares slot_source_ref=", changes_suffix)
 
         branch = meta.get("branch") or f"fm/{tid}"
-        if not os.path.lexists(manifest_ptr) or Path(manifest_ptr).is_symlink() or not Path(manifest_ptr).is_file():
-            raise _rerecord_refusal("manifest_missing", f"{manifest_ptr} is not a regular file", changes_suffix)
 
-        # Proof 4: durable/legacy manifest store identity & agreement
-        mpath = Path(manifest_ptr)
-        try:
-            mbytes = _read_regular_bytes(mpath)
-            manifest_obj = json.loads(mbytes.decode("utf-8"))
-        except (OSError, ValueError) as exc:
-            raise _rerecord_refusal("manifest_unreadable", f"{manifest_ptr}: {exc}", changes_suffix) from exc
-        if not isinstance(manifest_obj, dict):
-            raise _rerecord_refusal("manifest_unreadable", "manifest is not a JSON object", changes_suffix)
-        msha = hashlib.sha256(mbytes).hexdigest()
-
-        if VernantGovernanceAdapter.slot_custody_root(project, copy) is not None:
+        # Proof 4: durable/legacy manifest store identity & agreement (supports both slot_custody:<hash16> tokens and regular file pointers)
+        if manifest_ptr.startswith("slot_custody:"):
+            token_hash = manifest_ptr.split(":", 1)[1]
+            if not token_hash:
+                raise _rerecord_refusal("manifest_missing", f"{manifest_ptr} has an empty custody token", changes_suffix)
+            if VernantGovernanceAdapter.slot_custody_root(project, copy) is None:
+                raise _rerecord_refusal(
+                    "manifest_store_unknown",
+                    f"{manifest_ptr} requires scripts/git_management/slot_custody.py in {project}",
+                    changes_suffix,
+                )
             try:
                 st_rr = VernantGovernanceAdapter.inspect_slot_custody(project, copy)
             except CustodyRefusal as exc:
@@ -9078,42 +9151,79 @@ def _execute_rerecord_slot(
             ms_rr = st_rr.get("manifest_state")
             if ms_rr == "disagreed":
                 raise _rerecord_refusal("manifest_records_disagree", "slot_custody reports dual-store disagreement", changes_suffix)
-            if ms_rr != "active" or not isinstance(st_rr.get("active_manifest"), dict):
+            if ms_rr in ("absent", "retired"):
                 raise _rerecord_refusal("manifest_missing", f"slot_custody reports manifest_state={ms_rr!r}", changes_suffix)
-            act_rr = st_rr["active_manifest"]
-            for k in ("repo_root", "worktree_path", "branch", "base_ref", "base_sha", "owner_id", "owned_paths"):
-                if k in manifest_obj and k in act_rr:
-                    va, vb = manifest_obj[k], act_rr[k]
-                    if k == "owned_paths" and isinstance(va, list) and isinstance(vb, list):
-                        va, vb = sorted(va), sorted(vb)
-                    elif k in ("repo_root", "worktree_path") and isinstance(va, str) and isinstance(vb, str):
-                        va, vb = os.path.realpath(va), os.path.realpath(vb)
-                    if va != vb:
-                        raise _rerecord_refusal("manifest_records_disagree", f"manifest records differ in {k}", changes_suffix)
+            if ms_rr != "active" or not isinstance(st_rr.get("active_manifest"), dict):
+                raise _rerecord_refusal("manifest_unreadable", f"slot_custody reports manifest_state={ms_rr!r}", changes_suffix)
+            slot_hash = st_rr.get("slot_id_hash16")
+            if not isinstance(slot_hash, str) or slot_hash != token_hash:
+                raise _rerecord_refusal(
+                    "manifest_shadowed",
+                    f"recorded {manifest_ptr} does not match active slot_id_hash16 {slot_hash!r}",
+                    changes_suffix,
+                )
+            manifest_obj = dict(st_rr["active_manifest"])
+            msha = hashlib.sha256(_canonical_rerecord_manifest_bytes(manifest_obj)).hexdigest()
         else:
+            if not os.path.lexists(manifest_ptr) or Path(manifest_ptr).is_symlink() or not Path(manifest_ptr).is_file():
+                raise _rerecord_refusal("manifest_missing", f"{manifest_ptr} is not a regular file", changes_suffix)
+            mpath = Path(manifest_ptr)
             try:
-                durable, legacy = VernantGovernanceAdapter.slot_record_paths(project, copy)
-            except CustodyUnaskedError as exc:
-                raise _rerecord_refusal("manifest_store_unknown", str(exc), changes_suffix) from exc
-            if re.fullmatch(r"[0-9a-f]{16}\.json", mpath.name):
-                if not any(same_path(mpath.parent, stp.parent) for stp in (durable, legacy)):
-                    raise _rerecord_refusal("manifest_store_unknown", f"{manifest_ptr} outside stores", changes_suffix)
-            if os.path.lexists(durable) and not same_path(mpath, durable):
-                raise _rerecord_refusal("manifest_shadowed", f"{manifest_ptr} is not durable {durable}", changes_suffix)
-            for other in (durable, legacy):
-                if not os.path.lexists(other) or same_path(other, mpath):
-                    continue
+                mbytes = _read_regular_bytes(mpath)
+                manifest_obj = json.loads(mbytes.decode("utf-8"))
+            except (OSError, ValueError) as exc:
+                raise _rerecord_refusal("manifest_unreadable", f"{manifest_ptr}: {exc}", changes_suffix) from exc
+            if not isinstance(manifest_obj, dict):
+                raise _rerecord_refusal("manifest_unreadable", "manifest is not a JSON object", changes_suffix)
+            msha = hashlib.sha256(mbytes).hexdigest()
+
+            if VernantGovernanceAdapter.slot_custody_root(project, copy) is not None:
                 try:
-                    other_obj = json.loads(_read_regular_bytes(other).decode("utf-8"))
-                except (OSError, ValueError) as exc:
-                    raise _rerecord_refusal("manifest_unreadable", str(exc), changes_suffix) from exc
+                    st_rr = VernantGovernanceAdapter.inspect_slot_custody(project, copy)
+                except CustodyRefusal as exc:
+                    raise _rerecord_refusal("manifest_store_unknown", exc.message, changes_suffix) from exc
+                assert st_rr is not None
+                ms_rr = st_rr.get("manifest_state")
+                if ms_rr == "disagreed":
+                    raise _rerecord_refusal("manifest_records_disagree", "slot_custody reports dual-store disagreement", changes_suffix)
+                if ms_rr in ("absent", "retired"):
+                    raise _rerecord_refusal("manifest_missing", f"slot_custody reports manifest_state={ms_rr!r}", changes_suffix)
+                if ms_rr != "active" or not isinstance(st_rr.get("active_manifest"), dict):
+                    raise _rerecord_refusal("manifest_unreadable", f"slot_custody reports manifest_state={ms_rr!r}", changes_suffix)
+                act_rr = st_rr["active_manifest"]
                 for k in ("repo_root", "worktree_path", "branch", "base_ref", "base_sha", "owner_id", "owned_paths"):
-                    if k in manifest_obj and k in other_obj:
-                        va, vb = manifest_obj[k], other_obj[k]
+                    if k in manifest_obj and k in act_rr:
+                        va, vb = manifest_obj[k], act_rr[k]
                         if k == "owned_paths" and isinstance(va, list) and isinstance(vb, list):
                             va, vb = sorted(va), sorted(vb)
+                        elif k in ("repo_root", "worktree_path") and isinstance(va, str) and isinstance(vb, str):
+                            va, vb = os.path.realpath(va), os.path.realpath(vb)
                         if va != vb:
                             raise _rerecord_refusal("manifest_records_disagree", f"manifest records differ in {k}", changes_suffix)
+            else:
+                try:
+                    durable, legacy = VernantGovernanceAdapter.slot_record_paths(project, copy)
+                except CustodyUnaskedError as exc:
+                    raise _rerecord_refusal("manifest_store_unknown", str(exc), changes_suffix) from exc
+                if re.fullmatch(r"[0-9a-f]{16}\.json", mpath.name):
+                    if not any(same_path(mpath.parent, stp.parent) for stp in (durable, legacy)):
+                        raise _rerecord_refusal("manifest_store_unknown", f"{manifest_ptr} outside stores", changes_suffix)
+                if os.path.lexists(durable) and not same_path(mpath, durable):
+                    raise _rerecord_refusal("manifest_shadowed", f"{manifest_ptr} is not durable {durable}", changes_suffix)
+                for other in (durable, legacy):
+                    if not os.path.lexists(other) or same_path(other, mpath):
+                        continue
+                    try:
+                        other_obj = json.loads(_read_regular_bytes(other).decode("utf-8"))
+                    except (OSError, ValueError) as exc:
+                        raise _rerecord_refusal("manifest_unreadable", str(exc), changes_suffix) from exc
+                    for k in ("repo_root", "worktree_path", "branch", "base_ref", "base_sha", "owner_id", "owned_paths"):
+                        if k in manifest_obj and k in other_obj:
+                            va, vb = manifest_obj[k], other_obj[k]
+                            if k == "owned_paths" and isinstance(va, list) and isinstance(vb, list):
+                                va, vb = sorted(va), sorted(vb)
+                            if va != vb:
+                                raise _rerecord_refusal("manifest_records_disagree", f"manifest records differ in {k}", changes_suffix)
 
         # Proof 5a: Manifest identity fields
         if manifest_obj.get("lifecycle_state") != "worktree_active":
@@ -9438,7 +9548,8 @@ def _execute_rerecord_slot(
         if hashlib.sha256(_read_regular_bytes(mp)).hexdigest() != prior_sha:
             set_audit_result(audit_path, "refused")
             raise _rerecord_refusal("input_changed_during_rerecord", "task record changed before publish", changes_suffix)
-        if hashlib.sha256(_read_regular_bytes(mpath)).hexdigest() != msha:
+        rebind_m, rebind_sha = _reread_rerecord_manifest_live(project, copy, manifest_ptr)
+        if rebind_m is None or rebind_sha != msha:
             set_audit_result(audit_path, "refused")
             raise _rerecord_refusal("input_changed_during_rerecord", "manifest changed before publish", changes_suffix)
         if _git(copy, "rev-parse", "--verify", "HEAD^{commit}").stdout.strip() != head:
@@ -9457,8 +9568,8 @@ def _execute_rerecord_slot(
         try:
             if hashlib.sha256(_read_regular_bytes(mp)).hexdigest() != staged_sha:
                 raise _rerecord_refusal("adopt_postcheck_failed", "published meta digest mismatch", _rollback_published())
-            live_m = json.loads(_read_regular_bytes(mpath).decode("utf-8"))
-            if hashlib.sha256(_read_regular_bytes(mpath)).hexdigest() != msha:
+            live_m, live_sha = _reread_rerecord_manifest_live(project, copy, manifest_ptr)
+            if live_m is None or live_sha != msha:
                 raise _rerecord_refusal("adopt_postcheck_failed", "manifest changed after publish", _rollback_published())
             if _git(copy, "rev-parse", "--verify", "HEAD^{commit}").stdout.strip() != head:
                 raise _rerecord_refusal("adopt_postcheck_failed", "copy HEAD moved after publish", _rollback_published())
@@ -14655,7 +14766,7 @@ def _detach_and_delete_task_branch(proj: Path, target: Path, recorded_branch: st
             subprocess.run(
                 ["bash", "-c", '. "$1/fm-branch-ref-dirs-lib.sh" && fm_restore_branch_ref_dirs "$2" "$3" "$4"',
                  "_", str(BIN_DIR), str(target), proj.name, br],
-                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30, check=False,
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False,
             )
     for hk in (
         ".claude/settings.local.json",

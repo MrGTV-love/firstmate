@@ -3259,7 +3259,7 @@ test_real_lsof_sees_a_process_inside_a_copy_with_an_escaped_name() {
 
 # Decoded tabs and newlines in lsof names must not truncate paths or split process-table rows.
 test_lsof_control_chars_preserve_process_table_boundaries() {
-  local copy got_tab got_nl
+  local copy tab_copy
   make_world lsof-ctrl
   add_copy busy
   copy=$(copy_path busy)

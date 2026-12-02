@@ -85,6 +85,7 @@ test_herdr_dirty_slot_skips_into_clean_leased_slot_without_pane_get() {
   [ ! -e "$dir/home/data/hp2/acquisition-pane.tsv" ] || fail "herdr real-treehouse: wrote retired acquisition-pane.tsv"
   [ ! -e "$(dirname "$slot_b")/.fm-slot-owner" ] || fail "herdr real-treehouse: wrote retired .fm-slot-owner"
   assert_grep "$slot_a" "$dir/home/data/hp2/skipped-copies.tsv" "slot A missing from skipped-copies.tsv"
+  # shellcheck disable=SC2031 # The helper subshell's PATH change does not reach here.
   PATH="$dir/fakebin:$PATH" FM_FAKE_DIR="$dir/fake" \
     python3 -I "$ROOT/bin/fm_copy_custody.py" classify-pool --home "$dir/home" --pool-root "$dir/th-root/.treehouse" --json > "$dir/pool-class.json" \
     || fail "classify-pool failed after skipped-slot spawn"

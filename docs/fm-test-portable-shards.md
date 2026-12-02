@@ -2,7 +2,6 @@
 
 `tests/manifest.json` declares test family membership, lane budgets, execution and lint weight hints, proven-isolated status, and non-code path rules.
 `bin/fm_test_scheduler.py` owns dynamic reverse-dependency scanning, longest-processing-time shard packing, coverage validation, and report formatting, while `bin/fm-test-run.sh` owns bounded script execution and `bin/fm-test-isolation-proof.sh` queries the manifest's proven-isolated set through `bin/fm-test-run.sh --list-proven-isolated`.
-`tests/manifests/` (per-family `*.tests` lists and `weight-hints.tsv`), `bin/fm-refresh-test-hints.sh`, `.github/workflows/refresh-test-hints.yml`, and `tests/fm-test-manifests.test.sh` are a second registry that `bin/fm-test-run.sh` does not read: `tests/manifest.json` is the only scheduling input, so a refreshed `weight-hints.tsv` changes no lane until its values are copied into `tests/manifest.json`, and `tests/fm-test-manifests.test.sh` fails against this runner.
 
 ## Verification inputs
 
