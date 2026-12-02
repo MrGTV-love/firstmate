@@ -104,12 +104,19 @@ _JS_WRITER_BINDING_RE = re.compile(r"\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*
 _JS_REGEX_PREV_KEYWORDS = frozenset({"return", "case", "throw", "typeof", "void", "delete", "in", "of", "instanceof", "new", "yield", "await", "else", "do"})
 _JS_REGEX_PREV_PUNCT = frozenset({"", "(", ",", "=", ":", "[", "!", "&", "|", "?", "{", "}", ";", "~", "^", "+", "-", "*", "%", "<", ">"})
 _HASH_TAG_RE = re.compile(r"^fm-guard:\s*([a-z0-9][a-z0-9-]*(?:\s*,\s*[a-z0-9][a-z0-9-]*)*)")
-_SH_USAGE_FN_RE = re.compile(r"^\s*(?:function\s+)?(?:usage|show_usage|print_usage|show_help|print_help|help_text)\s*(?:\(\))?\s*\{")
-_SH_HELP_CASE_RE = re.compile(r"^\s*\(?\s*(?:-h|--help|help|-\?)(?:\s*\|\s*(?:-h|--help|help|-\?))*\s*\)")
-_SH_CASE_END_RE = re.compile(r"(?:;;|;&|;;&|\besac\b)")
-_JS_USAGE_FN_RE = re.compile(r"^\s*(?:export\s+)?function\s+(?:usage|showUsage|printUsage|showHelp|printHelp|helpText)\s*\(")
+_SH_HELP_FN_NAMES = frozenset({"usage", "show_usage", "print_usage", "show_help", "print_help", "help_text"})
+_SH_HELP_PATTERNS = frozenset({"-h", "--help", "help", "-?"})
+_SH_HELP_FAST_TOKENS = tuple(_SH_HELP_FN_NAMES | _SH_HELP_PATTERNS)
+_SH_CMD_POS_KEYWORDS = frozenset({"then", "do", "else", "elif", "if", "while", "until", "!", "{", "}", "fi", "done", "esac"})
+_SH_REDIR_OPS = frozenset({">>", ">&", "<&", "<>", ">|", "<", ">", "<<<"})
+_JS_USAGE_FN_RE = re.compile(
+    r"(?<![\w$])(?:export\s+(?:default\s+)?)?(?:async\s+)?function\s+(?:usage|showUsage|printUsage|showHelp|printHelp|helpText)\b"
+)
+_JS_TYPE_OBJ_PREV = frozenset({":", "|", "&", "=>", ",", "?", "keyof", "extends", "readonly", "is"})
 _PY_HELP_FN_NAMES = frozenset({"usage", "show_usage", "print_usage", "show_help", "print_help", "help_text"})
 _HELP_FLAG_STRINGS = frozenset({"-h", "--help", "--print-help-text", "help"})
+_PY_HELP_FAST_TOKENS = tuple(_PY_HELP_FN_NAMES | _HELP_FLAG_STRINGS)
+_TEL_FAST_TOKENS = ("fm-guard-event.sh", "fm_guard_event", "guardEvent", "GUARD_EVENT_WRITER", "GUARDS")
 
 
 def _empty_report(mode: Mode, exit_code: int, message: str) -> AuditReport:
@@ -144,10 +151,12 @@ class _RepoCache:
         self.all_files_set: set[str] = set(self.all_files)
         self._texts: dict[str, str | None] = {}
         self._lines: dict[str, list[str]] = {}
-        self._js_lex: dict[str, tuple[str, list[tuple[str, int]], list[bool]]] = {}
-        self._help_lines: dict[str, frozenset[int]] = {}
+        self._py_ast: dict[str, ast.Module | None] = {}
+        self._js_lex: dict[str, tuple[str, list[tuple[str, int, int]], list[bool], bytearray]] = {}
+        self._help_info: dict[str, tuple[frozenset[int], dict[int, list[tuple[int, int]]]]] = {}
         self._exec_lines: dict[str, list[str]] = {}
-        self._sh_structure: dict[str, tuple[list[bool], list[tuple[int, int, str]]]] = {}
+        self._telemetry_lines: dict[str, frozenset[int]] = {}
+        self._sh_structure: dict[str, tuple[list[bool], list[tuple[int, int, str]], list[bool]]] = {}
 
     def _discover_files(self) -> tuple[list[str], list[str]]:
         try:
@@ -197,7 +206,19 @@ class _RepoCache:
             self._lines[rel] = txt.split("\n") if txt is not None else []
         return self._lines[rel]
 
-    def js_lex(self, rel: str) -> tuple[str, list[tuple[str, int]], list[bool], bytearray]:
+    def py_ast(self, rel: str) -> ast.Module | None:
+        if rel not in self._py_ast:
+            txt = self.text(rel)
+            if txt is None:
+                self._py_ast[rel] = None
+            else:
+                try:
+                    self._py_ast[rel] = ast.parse(txt)
+                except SyntaxError:
+                    self._py_ast[rel] = None
+        return self._py_ast[rel]
+
+    def js_lex(self, rel: str) -> tuple[str, list[tuple[str, int, int]], list[bool], bytearray]:
         if rel not in self._js_lex:
             self._js_lex[rel] = _lex_js_source(self.text(rel) or "")
         return self._js_lex[rel]
@@ -212,21 +233,40 @@ class _RepoCache:
             self._exec_lines[rel] = _executable_lines(self, rel)
         return self._exec_lines[rel]
 
-    def help_lines(self, rel: str) -> frozenset[int]:
-        if rel not in self._help_lines:
+    def telemetry_lines(self, rel: str) -> frozenset[int]:
+        if rel not in self._telemetry_lines:
+            self._telemetry_lines[rel] = _compute_telemetry_lines(self, rel)
+        return self._telemetry_lines[rel]
+
+    def help_info(self, rel: str) -> tuple[frozenset[int], dict[int, list[tuple[int, int]]]]:
+        if rel not in self._help_info:
             txt = self.text(rel)
             if txt is None:
-                self._help_lines[rel] = frozenset()
+                self._help_info[rel] = (frozenset(), {})
             else:
                 lns = self.lines(rel)
                 kind = _file_kind(rel, lns[0] if lns else "")
-                sh_heredoc_lines = (
-                    frozenset(ln for start_ln, end_ln, _ in self.sh_structure(rel)[1] for ln in range(start_ln, end_ln + 1))
-                    if kind == "sh"
-                    else frozenset()
-                )
-                self._help_lines[rel] = _compute_help_only_lines(lns, kind, txt, sh_heredoc_lines)
-        return self._help_lines[rel]
+                if kind == "py":
+                    if not any(t in txt for t in _PY_HELP_FAST_TOKENS):
+                        self._help_info[rel] = (frozenset(), {})
+                    else:
+                        self._help_info[rel] = _compute_help_info(lns, kind, txt, py_tree=self.py_ast(rel))
+                elif kind == "sh":
+                    if not any(t in txt for t in _SH_HELP_FAST_TOKENS):
+                        self._help_info[rel] = (frozenset(), {})
+                    else:
+                        self._help_info[rel] = _sh_help_info(lns)
+                elif kind == "js":
+                    if not _JS_USAGE_FN_RE.search(txt):
+                        self._help_info[rel] = (frozenset(), {})
+                    else:
+                        self._help_info[rel] = _js_help_info(txt, self.js_lex(rel))
+                else:
+                    self._help_info[rel] = (frozenset(), {})
+        return self._help_info[rel]
+
+    def help_lines(self, rel: str) -> frozenset[int]:
+        return self.help_info(rel)[0]
 
 
 def _file_kind(rel: str, first_line: str = "") -> str:
@@ -330,11 +370,11 @@ def _js_slash_starts_regex(last_tok: str) -> bool:
     return last_tok in _JS_REGEX_PREV_PUNCT or last_tok in _JS_REGEX_PREV_KEYWORDS
 
 
-def _lex_js_source(source: str) -> tuple[str, list[tuple[str, int]], list[bool], bytearray]:
+def _lex_js_source(source: str) -> tuple[str, list[tuple[str, int, int]], list[bool], bytearray]:
     if not source:
         return "", [], [True], bytearray()
     out: list[str] = []
-    tags: list[tuple[str, int]] = []
+    tags: list[tuple[str, int, int]] = []
     safe_lines: list[bool] = []
     quote: str | None = None
     in_regex_class = False
@@ -342,6 +382,7 @@ def _lex_js_source(source: str) -> tuple[str, list[tuple[str, int]], list[bool],
     tpl_stack: list[int] = []
     last_tok = ""
     lineno = 1
+    line_start = 0
     at_line_start = True
     idx, n = 0, len(source)
     in_str = bytearray(n + 1)
@@ -349,6 +390,7 @@ def _lex_js_source(source: str) -> tuple[str, list[tuple[str, int]], list[bool],
     while idx < n:
         if at_line_start:
             safe_lines.append(quote is None and not in_block and not tpl_stack)
+            line_start = idx
             at_line_start = False
         ch = source[idx]
         if not in_block and (quote is not None or (tpl_stack and tpl_stack[-1] == 0)):
@@ -470,7 +512,7 @@ def _lex_js_source(source: str) -> tuple[str, list[tuple[str, int]], list[bool],
                 for part in m.group(1).split(","):
                     gid = part.strip()
                     if _SEMANTIC_ID_RE.match(gid):
-                        tags.append((gid, lineno))
+                        tags.append((gid, lineno, idx - line_start))
             out.append(" " * (end - idx))
             idx = end
         elif ch in ("'", '"'):
@@ -534,18 +576,936 @@ def _is_py_help_flag_test(test: ast.AST) -> bool:
     return bool(strs) and all(s in _HELP_FLAG_STRINGS for s in strs)
 
 
-def _compute_help_only_lines(
+def _col_in_spans(col: int, spans: Sequence[tuple[int, int]]) -> bool:
+    return any(s <= col < e for s, e in spans)
+
+
+def _mask_help_line(
+    line: str,
+    lineno: int,
+    help_lines: frozenset[int],
+    help_spans: dict[int, list[tuple[int, int]]],
+    *,
+    keep_len: bool = False,
+) -> str:
+    if lineno in help_lines:
+        return " " * len(line) if keep_len else ""
+    spans = help_spans.get(lineno)
+    if not spans:
+        return line
+    chars = list(line)
+    n = len(chars)
+    for start, end in spans:
+        lo = max(0, min(start, n))
+        hi = max(lo, min(end, n))
+        for pos in range(lo, hi):
+            chars[pos] = " "
+    return "".join(chars)
+
+
+def _mask_js_help(
+    code_src: str,
+    help_lines: frozenset[int],
+    help_spans: dict[int, list[tuple[int, int]]],
+) -> str:
+    if not help_lines and not help_spans:
+        return code_src
+    lns = code_src.split("\n")
+    return "\n".join(_mask_help_line(ln, idx, help_lines, help_spans, keep_len=True) for idx, ln in enumerate(lns, 1))
+
+
+def _sh_help_info(lines: list[str]) -> tuple[frozenset[int], dict[int, list[tuple[int, int]]]]:
+    ctx: list[str] = []
+    sub_cmd_pos: list[bool] = []
+    pending: list[tuple[str, bool, bool, dict[str, Any] | None]] = []
+    body: tuple[str, bool, bool, dict[str, Any] | None] | None = None
+    joined = False
+
+    cmd_pos = True
+    brace_depth = 0
+    paren_depth = 0
+    in_dbracket = False
+    expect_redir_target = False
+    fn_stage: tuple[str, str | None, list[tuple[int, int, int]]] | None = None
+    case_stack: list[dict[str, Any]] = []
+    help_blocks: list[dict[str, Any]] = []
+    all_blocks: list[dict[str, Any]] = []
+    last_closed_fn_block: tuple[int, dict[str, Any]] | None = None
+    non_help_lines: set[int] = set()
+
+    def open_help_block(kind: str, depth: int, init_spans: list[tuple[int, int, int]]) -> dict[str, Any]:
+        blk: dict[str, Any] = {"kind": kind, "depth": depth, "spans": list(init_spans), "full_lines": set(), "closed": False}
+        help_blocks.append(blk)
+        all_blocks.append(blk)
+        return blk
+
+    def close_help_block(expected_kind: str, expected_depth: int) -> dict[str, Any] | None:
+        while help_blocks:
+            top_blk = help_blocks[-1]
+            if top_blk["kind"] == expected_kind and top_blk["depth"] == expected_depth:
+                help_blocks.pop()
+                top_blk["closed"] = True
+                return top_blk
+            if expected_kind == "case_arm" and top_blk["kind"] in ("fn_brace", "fn_paren"):
+                help_blocks.pop()
+                continue
+            break
+        return None
+
+    def record_token_span(ln: int, s: int, e: int, benign_outside: bool = False) -> None:
+        if help_blocks:
+            help_blocks[-1]["spans"].append((ln, s, e))
+        elif not benign_outside:
+            non_help_lines.add(ln)
+
+    def process_token(ttype: str, text: str, lineno: int, start: int, end: int, is_bare: bool, is_dynamic: bool) -> None:
+        nonlocal cmd_pos, brace_depth, paren_depth, in_dbracket, expect_redir_target, fn_stage, last_closed_fn_block
+
+        if expect_redir_target:
+            expect_redir_target = False
+            if ttype == "WORD":
+                if help_blocks:
+                    help_blocks[-1]["spans"].append((lineno, start, end))
+                elif last_closed_fn_block is not None and last_closed_fn_block[0] == lineno:
+                    last_closed_fn_block[1]["spans"].append((lineno, start, end))
+                else:
+                    non_help_lines.add(lineno)
+                return
+
+        if ttype == "REDIR":
+            expect_redir_target = True
+            if help_blocks:
+                help_blocks[-1]["spans"].append((lineno, start, end))
+            elif last_closed_fn_block is not None and last_closed_fn_block[0] == lineno:
+                last_closed_fn_block[1]["spans"].append((lineno, start, end))
+            else:
+                non_help_lines.add(lineno)
+            return
+
+        last_closed_fn_block = None
+
+        if in_dbracket:
+            if ttype != "NEWLINE":
+                record_token_span(lineno, start, end)
+            if ttype == "WORD" and is_bare and text == "]]":
+                in_dbracket = False
+                cmd_pos = False
+            return
+
+        if case_stack and case_stack[-1]["stage"] in ("word", "in", "pattern"):
+            frame = case_stack[-1]
+            if ttype == "NEWLINE":
+                return
+            if frame["stage"] == "word":
+                record_token_span(lineno, start, end)
+                if ttype == "WORD":
+                    frame["stage"] = "in"
+                else:
+                    case_stack.pop()
+                return
+            if frame["stage"] == "in":
+                record_token_span(lineno, start, end)
+                if ttype == "WORD" and is_bare and text == "in":
+                    frame["stage"] = "pattern"
+                    frame["pat_words"] = []
+                    frame["pat_spans"] = []
+                    frame["pat_dynamic"] = False
+                    cmd_pos = False
+                else:
+                    case_stack.pop()
+                return
+            if ttype == "WORD" and is_bare and text == "esac" and not frame["pat_words"] and not frame["pat_spans"]:
+                record_token_span(lineno, start, end)
+                case_stack.pop()
+                cmd_pos = True
+                return
+            if ttype == "OP" and text == "(" and not frame["pat_words"]:
+                frame["pat_spans"].append((lineno, start, end))
+                return
+            if ttype == "OP" and text == "|":
+                frame["pat_spans"].append((lineno, start, end))
+                return
+            if ttype == "OP" and text == ")":
+                frame["pat_spans"].append((lineno, start, end))
+                is_help_arm = bool(frame["pat_words"]) and not frame["pat_dynamic"] and all(w in _SH_HELP_PATTERNS for w in frame["pat_words"])
+                frame["stage"] = "body"
+                frame["in_help_arm"] = is_help_arm
+                if is_help_arm:
+                    open_help_block("case_arm", len(case_stack), frame["pat_spans"])
+                elif help_blocks:
+                    help_blocks[-1]["spans"].extend(frame["pat_spans"])
+                else:
+                    for pln, _, _ in frame["pat_spans"]:
+                        non_help_lines.add(pln)
+                frame["pat_spans"] = []
+                cmd_pos = True
+                return
+            if ttype == "WORD":
+                frame["pat_words"].append(text)
+                if is_dynamic:
+                    frame["pat_dynamic"] = True
+                frame["pat_spans"].append((lineno, start, end))
+                return
+            if help_blocks:
+                help_blocks[-1]["spans"].extend(frame["pat_spans"])
+            else:
+                for pln, _, _ in frame["pat_spans"]:
+                    non_help_lines.add(pln)
+            case_stack.pop()
+
+        if case_stack and case_stack[-1]["stage"] == "body":
+            frame = case_stack[-1]
+            if ttype == "OP" and text in (";;", ";&", ";;&"):
+                if frame["in_help_arm"]:
+                    if help_blocks:
+                        help_blocks[-1]["spans"].append((lineno, start, end))
+                    close_help_block("case_arm", len(case_stack))
+                    frame["in_help_arm"] = False
+                else:
+                    record_token_span(lineno, start, end)
+                frame["stage"] = "pattern"
+                frame["pat_words"] = []
+                frame["pat_spans"] = []
+                frame["pat_dynamic"] = False
+                fn_stage = None
+                cmd_pos = False
+                return
+            if ttype == "WORD" and is_bare and text == "esac" and cmd_pos:
+                if frame["in_help_arm"]:
+                    close_help_block("case_arm", len(case_stack))
+                    frame["in_help_arm"] = False
+                case_stack.pop()
+                record_token_span(lineno, start, end)
+                fn_stage = None
+                cmd_pos = True
+                return
+
+        if ttype == "NEWLINE":
+            if fn_stage is not None and fn_stage[0] not in ("body", "after_kw_name"):
+                if help_blocks:
+                    help_blocks[-1]["spans"].extend(fn_stage[2])
+                else:
+                    for fln, _, _ in fn_stage[2]:
+                        non_help_lines.add(fln)
+                fn_stage = None
+            cmd_pos = True
+            return
+
+        if fn_stage is not None:
+            st, fname, fspans = fn_stage
+            if st == "kw" and ttype == "WORD" and is_bare:
+                fn_stage = ("after_kw_name", text, fspans + [(lineno, start, end)])
+                cmd_pos = False
+                return
+            if st in ("name", "after_kw_name") and ttype == "OP" and text == "(":
+                fn_stage = ("lparen", fname, fspans + [(lineno, start, end)])
+                cmd_pos = True
+                return
+            if st == "lparen" and ttype == "OP" and text == ")":
+                fn_stage = ("body", fname, fspans + [(lineno, start, end)])
+                cmd_pos = True
+                return
+            if st in ("body", "after_kw_name") and ttype == "WORD" and is_bare and text == "{":
+                brace_depth += 1
+                hdr = fspans + [(lineno, start, end)]
+                if fname in _SH_HELP_FN_NAMES:
+                    open_help_block("fn_brace", brace_depth, hdr)
+                elif help_blocks:
+                    help_blocks[-1]["spans"].extend(hdr)
+                else:
+                    for fln, _, _ in hdr:
+                        non_help_lines.add(fln)
+                fn_stage = None
+                cmd_pos = True
+                return
+            if st in ("body", "after_kw_name") and ttype == "OP" and text == "(":
+                paren_depth += 1
+                hdr = fspans + [(lineno, start, end)]
+                if fname in _SH_HELP_FN_NAMES:
+                    open_help_block("fn_paren", paren_depth, hdr)
+                elif help_blocks:
+                    help_blocks[-1]["spans"].extend(hdr)
+                else:
+                    for fln, _, _ in hdr:
+                        non_help_lines.add(fln)
+                fn_stage = None
+                cmd_pos = True
+                return
+            if help_blocks:
+                help_blocks[-1]["spans"].extend(fspans)
+            else:
+                for fln, _, _ in fspans:
+                    non_help_lines.add(fln)
+            fn_stage = None
+
+        if ttype == "WORD" and is_bare and cmd_pos:
+            if text == "function":
+                fn_stage = ("kw", None, [(lineno, start, end)])
+                cmd_pos = False
+                return
+            if text in _SH_HELP_FN_NAMES:
+                fn_stage = ("name", text, [(lineno, start, end)])
+                cmd_pos = False
+                return
+            if text == "[[":
+                in_dbracket = True
+                record_token_span(lineno, start, end)
+                return
+            if text == "case":
+                case_stack.append({"stage": "word", "pat_words": [], "pat_spans": [], "pat_dynamic": False, "in_help_arm": False})
+                record_token_span(lineno, start, end)
+                cmd_pos = False
+                return
+            if text == "{":
+                brace_depth += 1
+                record_token_span(lineno, start, end)
+                cmd_pos = True
+                return
+            if text == "}":
+                if help_blocks and help_blocks[-1]["kind"] == "fn_brace" and help_blocks[-1]["depth"] == brace_depth:
+                    help_blocks[-1]["spans"].append((lineno, start, end))
+                    closed = close_help_block("fn_brace", brace_depth)
+                    if closed is not None:
+                        last_closed_fn_block = (lineno, closed)
+                else:
+                    record_token_span(lineno, start, end)
+                brace_depth = max(0, brace_depth - 1)
+                cmd_pos = True
+                return
+            if text in _SH_CMD_POS_KEYWORDS:
+                record_token_span(lineno, start, end)
+                cmd_pos = True
+                return
+
+        if ttype == "OP":
+            if text == "(":
+                paren_depth += 1
+                record_token_span(lineno, start, end)
+                cmd_pos = True
+                return
+            if text == ")":
+                if help_blocks and help_blocks[-1]["kind"] == "fn_paren" and help_blocks[-1]["depth"] == paren_depth:
+                    help_blocks[-1]["spans"].append((lineno, start, end))
+                    closed = close_help_block("fn_paren", paren_depth)
+                    if closed is not None:
+                        last_closed_fn_block = (lineno, closed)
+                else:
+                    record_token_span(lineno, start, end)
+                paren_depth = max(0, paren_depth - 1)
+                cmd_pos = True
+                return
+            record_token_span(lineno, start, end, benign_outside=(text in (";", "&")))
+            cmd_pos = True
+            return
+
+        record_token_span(lineno, start, end)
+        cmd_pos = False
+
+    word_active = False
+    word_bare = True
+    word_dynamic = False
+    word_chars: list[str] = []
+
+    for lineno, raw in enumerate(lines, 1):
+        if body is not None:
+            if body[3] is not None:
+                body[3]["full_lines"].add(lineno)
+            else:
+                non_help_lines.add(lineno)
+            if not joined and (raw.lstrip("\t") if body[1] else raw) == body[0]:
+                body = pending.pop(0) if pending else None
+                joined = False
+            else:
+                joined = not body[2] and _ends_with_unescaped_backslash(raw)
+            continue
+
+        n = len(raw)
+        if not raw.strip() and not ctx:
+            if help_blocks:
+                help_blocks[-1]["full_lines"].add(lineno)
+            continue
+
+        word_start = 0
+        line_cont = False
+        idx = 0
+
+        def flush_word(end_idx: int) -> None:
+            nonlocal word_active, word_bare, word_dynamic, word_chars
+            if word_active:
+                process_token("WORD", "".join(word_chars), lineno, word_start, end_idx, word_bare, word_dynamic)
+                word_active = False
+                word_bare = True
+                word_dynamic = False
+                word_chars = []
+
+        while idx < n:
+            if ctx:
+                top = ctx[-1]
+                ch = raw[idx]
+                if top == "'":
+                    end_q = raw.find("'", idx)
+                    if end_q < 0:
+                        if len(ctx) == 1:
+                            word_chars.append(raw[idx:])
+                        idx = n
+                        break
+                    if len(ctx) == 1:
+                        word_chars.append(raw[idx:end_q])
+                    ctx.pop()
+                    idx = end_q + 1
+                    continue
+                if top == "$'":
+                    if ch == "\\":
+                        if idx + 1 < n and len(ctx) == 1:
+                            word_chars.append(raw[idx + 1])
+                        idx += 2
+                        continue
+                    if ch == "'":
+                        ctx.pop()
+                    elif len(ctx) == 1:
+                        word_chars.append(ch)
+                    idx += 1
+                    continue
+                if top == '"':
+                    if ch == "\\":
+                        if idx + 1 < n:
+                            if len(ctx) == 1:
+                                word_chars.append(raw[idx + 1] if raw[idx + 1] in '"\\$`' else raw[idx : idx + 2])
+                            idx += 2
+                        else:
+                            idx += 1
+                        continue
+                    if ch == '"':
+                        ctx.pop()
+                        idx += 1
+                    elif ch == "$":
+                        word_dynamic = True
+                        if raw.startswith("$((", idx):
+                            ctx.append("((")
+                            idx += 3
+                        elif raw.startswith("$(", idx):
+                            ctx.append("$(")
+                            sub_cmd_pos.append(True)
+                            idx += 2
+                        elif raw.startswith("${", idx):
+                            ctx.append("${")
+                            idx += 2
+                        else:
+                            if len(ctx) == 1:
+                                word_chars.append(ch)
+                            idx += 1
+                    elif ch == "`":
+                        word_dynamic = True
+                        ctx.append("`")
+                        idx += 1
+                    else:
+                        if len(ctx) == 1:
+                            word_chars.append(ch)
+                        idx += 1
+                    continue
+                if top == "${":
+                    if ch == "\\":
+                        idx += 2
+                    elif ch == "$":
+                        if raw.startswith("${", idx):
+                            ctx.append("${")
+                            idx += 2
+                        elif raw.startswith("$((", idx):
+                            ctx.append("((")
+                            idx += 3
+                        elif raw.startswith("$(", idx):
+                            ctx.append("$(")
+                            sub_cmd_pos.append(True)
+                            idx += 2
+                        elif raw.startswith("$'", idx):
+                            ctx.append("$'")
+                            idx += 2
+                        else:
+                            idx += 1
+                    elif ch == "`":
+                        ctx.append("`")
+                        idx += 1
+                    elif ch == '"':
+                        ctx.append('"')
+                        idx += 1
+                    elif ch == "'" and not (len(ctx) >= 2 and ctx[-2] == '"'):
+                        ctx.append("'")
+                        idx += 1
+                    elif ch == "}":
+                        ctx.pop()
+                        idx += 1
+                    else:
+                        idx += 1
+                    continue
+                if top == "arith_p":
+                    if ch == "(":
+                        ctx.append("arith_p")
+                    elif ch == ")":
+                        ctx.pop()
+                    idx += 1
+                    continue
+                if top == "((":
+                    if ch == ")" and raw.startswith("))", idx):
+                        ctx.pop()
+                        idx += 2
+                    elif ch == "(":
+                        ctx.append("arith_p")
+                        idx += 1
+                    else:
+                        idx += 1
+                    continue
+                if top == "`":
+                    if ch == "\\":
+                        idx += 2
+                    elif ch == "`":
+                        ctx.pop()
+                        idx += 1
+                    else:
+                        idx += 1
+                    continue
+                # top in ("$(", "$(case_hdr", "$(case_pat", "$(case_body")
+                if ch == "\\":
+                    idx += 2
+                    continue
+                if ch == "$":
+                    if raw.startswith("$((", idx):
+                        ctx.append("((")
+                        idx += 3
+                        continue
+                    if raw.startswith("$(", idx):
+                        ctx.append("$(")
+                        sub_cmd_pos.append(True)
+                        idx += 2
+                        continue
+                    if raw.startswith("${", idx):
+                        ctx.append("${")
+                        idx += 2
+                        continue
+                    if raw.startswith("$'", idx):
+                        ctx.append("$'")
+                        idx += 2
+                        continue
+                if ch in ("'", '"', "`"):
+                    ctx.append(ch)
+                    idx += 1
+                    continue
+                if ch == "#" and (idx == 0 or raw[idx - 1] in " \t;&|()"):
+                    break
+                if ch == "<":
+                    if raw.startswith("<<<", idx):
+                        idx += 3
+                        continue
+                    if raw.startswith("<<", idx):
+                        parsed = _parse_sh_heredoc_delim(raw, idx)
+                        if parsed is None:
+                            return frozenset(), {}
+                        delim, strip_tabs, end_hd, hq = parsed
+                        pending.append((delim, strip_tabs, hq, help_blocks[-1] if help_blocks else None))
+                        idx = end_hd
+                        continue
+                if top == "$(case_body" and ch == ";" and raw.startswith((";;&", ";;", ";&"), idx):
+                    ctx[-1] = "$(case_pat"
+                    idx += 3 if raw.startswith(";;&", idx) else 2
+                    continue
+                if ch == "(":
+                    ctx.append("$(")
+                    sub_cmd_pos.append(True)
+                    idx += 1
+                    continue
+                if ch == ")":
+                    if top == "$(case_pat":
+                        ctx[-1] = "$(case_body"
+                        if sub_cmd_pos:
+                            sub_cmd_pos[-1] = True
+                    elif top == "$(case_hdr":
+                        ctx.pop()
+                        if ctx and ctx[-1] == "$(":
+                            ctx.pop()
+                            if sub_cmd_pos:
+                                sub_cmd_pos.pop()
+                    else:
+                        ctx.pop()
+                        if sub_cmd_pos:
+                            sub_cmd_pos.pop()
+                    idx += 1
+                    continue
+                if ch in ";&|":
+                    if sub_cmd_pos:
+                        sub_cmd_pos[-1] = True
+                    idx += 1
+                    continue
+                if ch in " \t\r":
+                    idx += 1
+                    continue
+                if ch.isalpha() or ch == "_":
+                    end_w = idx + 1
+                    while end_w < n and (raw[end_w].isalnum() or raw[end_w] == "_"):
+                        end_w += 1
+                    w = raw[idx:end_w]
+                    if top == "$(case_hdr" and w == "in":
+                        ctx[-1] = "$(case_pat"
+                    elif top in ("$(case_pat", "$(case_body") and w == "esac":
+                        ctx.pop()
+                        if sub_cmd_pos:
+                            sub_cmd_pos[-1] = True
+                    elif w == "case" and sub_cmd_pos and sub_cmd_pos[-1]:
+                        ctx.append("$(case_hdr")
+                        sub_cmd_pos[-1] = False
+                    elif sub_cmd_pos:
+                        sub_cmd_pos[-1] = w in _SH_CMD_POS_KEYWORDS
+                    idx = end_w
+                    continue
+                if sub_cmd_pos:
+                    sub_cmd_pos[-1] = False
+                idx += 1
+                continue
+
+            ch = raw[idx]
+            if ch == " " or ch == "\t" or ch == "\r":
+                flush_word(idx)
+                idx += 1
+                continue
+            if ch == "\\":
+                if idx == n - 1 or raw[idx:] == "\\\r":
+                    if word_active:
+                        record_token_span(lineno, word_start, idx)
+                    line_cont = True
+                    break
+                if not word_active:
+                    word_active, word_start, word_bare, word_dynamic, word_chars = True, idx, False, False, []
+                else:
+                    word_bare = False
+                word_chars.append(raw[idx + 1])
+                idx += 2
+                continue
+            if ch == "$":
+                if raw.startswith("$((", idx):
+                    if not word_active:
+                        word_active, word_start, word_bare, word_dynamic, word_chars = True, idx, False, True, []
+                    else:
+                        word_bare, word_dynamic = False, True
+                    ctx.append("((")
+                    idx += 3
+                    continue
+                if raw.startswith("$(", idx):
+                    if not word_active:
+                        word_active, word_start, word_bare, word_dynamic, word_chars = True, idx, False, True, []
+                    else:
+                        word_bare, word_dynamic = False, True
+                    ctx.append("$(")
+                    sub_cmd_pos.append(True)
+                    idx += 2
+                    continue
+                if raw.startswith("${", idx):
+                    if not word_active:
+                        word_active, word_start, word_bare, word_dynamic, word_chars = True, idx, False, True, []
+                    else:
+                        word_bare, word_dynamic = False, True
+                    ctx.append("${")
+                    idx += 2
+                    continue
+                if raw.startswith("$'", idx):
+                    if not word_active:
+                        word_active, word_start, word_bare, word_dynamic, word_chars = True, idx, False, False, []
+                    else:
+                        word_bare = False
+                    ctx.append("$'")
+                    idx += 2
+                    continue
+            if ch == "(" and not word_active and cmd_pos and raw.startswith("((", idx):
+                word_active, word_start, word_bare, word_dynamic, word_chars = True, idx, False, True, []
+                ctx.append("((")
+                idx += 2
+                continue
+            if ch == "`":
+                if not word_active:
+                    word_active, word_start, word_bare, word_dynamic, word_chars = True, idx, False, True, []
+                else:
+                    word_bare, word_dynamic = False, True
+                ctx.append("`")
+                idx += 1
+                continue
+            if ch == "'" or ch == '"':
+                if not word_active:
+                    word_active, word_start, word_bare, word_dynamic, word_chars = True, idx, False, False, []
+                else:
+                    word_bare = False
+                ctx.append(ch)
+                idx += 1
+                continue
+            if ch == "#" and not word_active:
+                tail = raw[idx + 1 :].strip()
+                if help_blocks:
+                    help_blocks[-1]["spans"].append((lineno, idx, n))
+                elif "fm-guard:" in tail:
+                    non_help_lines.add(lineno)
+                break
+            if ch == "<":
+                if raw.startswith("<<<", idx):
+                    rstart = idx
+                    if word_active and word_bare and word_chars and all(c.isdigit() for c in word_chars):
+                        rstart = word_start
+                        word_active, word_bare, word_dynamic, word_chars = False, True, False, []
+                    else:
+                        flush_word(idx)
+                    process_token("REDIR", "<<<", lineno, rstart, idx + 3, False, False)
+                    idx += 3
+                    continue
+                if raw.startswith("<<", idx):
+                    rstart = idx
+                    if word_active and word_bare and word_chars and all(c.isdigit() for c in word_chars):
+                        rstart = word_start
+                        word_active, word_bare, word_dynamic, word_chars = False, True, False, []
+                    else:
+                        flush_word(idx)
+                    parsed = _parse_sh_heredoc_delim(raw, idx)
+                    if parsed is None:
+                        return frozenset(), {}
+                    delim, strip_tabs, end_hd, hq = parsed
+                    target_blk = help_blocks[-1] if help_blocks else (last_closed_fn_block[1] if last_closed_fn_block is not None and last_closed_fn_block[0] == lineno else None)
+                    if target_blk is not None:
+                        target_blk["spans"].append((lineno, rstart, end_hd))
+                    else:
+                        non_help_lines.add(lineno)
+                    pending.append((delim, strip_tabs, hq, target_blk))
+                    idx = end_hd
+                    continue
+                op2 = raw[idx : idx + 2]
+                op = op2 if op2 in ("<&", "<>") else ch
+                rstart = idx
+                if word_active and word_bare and word_chars and all(c.isdigit() for c in word_chars):
+                    rstart = word_start
+                    word_active, word_bare, word_dynamic, word_chars = False, True, False, []
+                else:
+                    flush_word(idx)
+                process_token("REDIR", op, lineno, rstart, idx + len(op), False, False)
+                idx += len(op)
+                continue
+            if ch == ">":
+                op2 = raw[idx : idx + 2]
+                op = op2 if op2 in (">>", ">&", ">|") else ch
+                rstart = idx
+                if word_active and word_bare and word_chars and all(c.isdigit() for c in word_chars):
+                    rstart = word_start
+                    word_active, word_bare, word_dynamic, word_chars = False, True, False, []
+                else:
+                    flush_word(idx)
+                process_token("REDIR", op, lineno, rstart, idx + len(op), False, False)
+                idx += len(op)
+                continue
+            if ch in (";", "&", "|", "(", ")"):
+                op3 = raw[idx : idx + 3]
+                if op3 == ";;&":
+                    flush_word(idx)
+                    process_token("OP", op3, lineno, idx, idx + 3, False, False)
+                    idx += 3
+                    continue
+                op2 = raw[idx : idx + 2]
+                if op2 in (";;", ";&", "&&", "||", "|&"):
+                    flush_word(idx)
+                    process_token("OP", op2, lineno, idx, idx + 2, False, False)
+                    idx += 2
+                    continue
+                flush_word(idx)
+                process_token("OP", ch, lineno, idx, idx + 1, False, False)
+                idx += 1
+                continue
+            if not word_active:
+                word_active, word_start, word_bare, word_dynamic, word_chars = True, idx, True, False, []
+            if ch == "$":
+                word_dynamic = True
+            word_chars.append(ch)
+            idx += 1
+
+        if ctx:
+            if help_blocks:
+                if word_start == 0:
+                    help_blocks[-1]["full_lines"].add(lineno)
+                else:
+                    help_blocks[-1]["spans"].append((lineno, word_start, n))
+            else:
+                non_help_lines.add(lineno)
+            if pending and not _ends_with_unescaped_backslash(raw):
+                body = pending.pop(0)
+                joined = False
+        elif not line_cont:
+            flush_word(n)
+            process_token("NEWLINE", "\n", lineno, n, n, False, False)
+            if pending:
+                body = pending.pop(0)
+                joined = False
+
+    committed_spans: dict[int, list[tuple[int, int]]] = {}
+    committed_full: set[int] = set()
+    for blk in all_blocks:
+        if not blk["closed"]:
+            continue
+        committed_full.update(blk["full_lines"])
+        for sln, sc, ec in blk["spans"]:
+            committed_spans.setdefault(sln, []).append((sc, ec))
+
+    help_only: set[int] = set()
+    mixed_spans: dict[int, list[tuple[int, int]]] = {}
+    for ln in committed_full | set(committed_spans.keys()):
+        if ln not in non_help_lines:
+            help_only.add(ln)
+        elif ln in committed_spans:
+            mixed_spans[ln] = committed_spans[ln]
+    return frozenset(help_only), mixed_spans
+
+
+def _js_help_info(
+    source: str,
+    lexed: tuple[str, list[tuple[str, int, int]], list[bool], bytearray] | None = None,
+) -> tuple[frozenset[int], dict[int, list[tuple[int, int]]]]:
+    code_src, tags, _, in_str = lexed if lexed is not None else _lex_js_source(source)
+    if not code_src:
+        return frozenset(), {}
+    code_lns = code_src.split("\n")
+    line_starts: list[int] = []
+    off = 0
+    for ln_txt in code_lns:
+        line_starts.append(off)
+        off += len(ln_txt) + 1
+    n = len(code_src)
+    def scan_delim(start_p: int, open_c: str, close_c: str) -> int:
+        depth = 0
+        cur = start_p
+        while cur < n:
+            if not in_str[cur]:
+                c = code_src[cur]
+                if c == open_c:
+                    depth += 1
+                elif c == close_c and not (close_c == ">" and cur > 0 and code_src[cur - 1] == "="):
+                    depth -= 1
+                    if depth == 0:
+                        return cur + 1
+            cur += 1
+        return -1
+
+    help_ranges: list[tuple[int, int]] = []
+    for m in _JS_USAGE_FN_RE.finditer(code_src):
+        pos = m.start()
+        if in_str[pos] or (help_ranges and pos < help_ranges[-1][1]):
+            continue
+        p = m.end()
+        while p < n and code_src[p] in " \t\r\n":
+            p += 1
+        if p < n and not in_str[p] and code_src[p] == "<":
+            p = scan_delim(p, "<", ">")
+            if p < 0:
+                continue
+            while p < n and code_src[p] in " \t\r\n":
+                p += 1
+        if p >= n or in_str[p] or code_src[p] != "(":
+            continue
+        p = scan_delim(p, "(", ")")
+        if p < 0:
+            continue
+        while p < n and code_src[p] in " \t\r\n":
+            p += 1
+        if p < n and not in_str[p] and code_src[p] == ":":
+            p += 1
+            prev_tok = ":"
+            while p < n:
+                if in_str[p]:
+                    p += 1
+                    continue
+                ch = code_src[p]
+                if ch in " \t\r\n":
+                    p += 1
+                    continue
+                if ch == ";":
+                    p = n
+                    break
+                if ch == "(":
+                    p = scan_delim(p, "(", ")")
+                    if p < 0:
+                        break
+                    prev_tok = ")"
+                    continue
+                if ch == "[":
+                    p = scan_delim(p, "[", "]")
+                    if p < 0:
+                        break
+                    prev_tok = "]"
+                    continue
+                if ch == "<":
+                    p = scan_delim(p, "<", ">")
+                    if p < 0:
+                        break
+                    prev_tok = ">"
+                    continue
+                if ch == "{":
+                    if prev_tok in _JS_TYPE_OBJ_PREV:
+                        p = scan_delim(p, "{", "}")
+                        if p < 0:
+                            break
+                        prev_tok = "}"
+                        continue
+                    break
+                if ch == "=" and code_src.startswith("=>", p):
+                    prev_tok = "=>"
+                    p += 2
+                    continue
+                if ch.isalpha() or ch in ("_", "$"):
+                    end_i = p + 1
+                    while end_i < n and (code_src[end_i].isalnum() or code_src[end_i] in ("_", "$")):
+                        end_i += 1
+                    prev_tok = code_src[p:end_i]
+                    p = end_i
+                    continue
+                prev_tok = ch
+                p += 1
+        if p < 0 or p >= n or in_str[p] or code_src[p] != "{":
+            continue
+        end_pos = scan_delim(p, "{", "}")
+        if end_pos > 0:
+            help_ranges.append((pos, end_pos))
+
+    if not help_ranges:
+        return frozenset(), {}
+    tags_by_line: dict[int, list[int]] = {}
+    for _, tln, tcol in tags:
+        tags_by_line.setdefault(tln, []).append(tcol)
+    spans_by_line: dict[int, list[tuple[int, int]]] = {}
+    for rstart, rend in help_ranges:
+        s_idx = bisect_right(line_starts, rstart) - 1
+        e_idx = bisect_right(line_starts, rend - 1) - 1
+        for li in range(s_idx, e_idx + 1):
+            ln_start = line_starts[li]
+            ln_len = len(code_lns[li])
+            sc = rstart - ln_start if li == s_idx else 0
+            ec = rend - ln_start if li == e_idx else ln_len
+            spans_by_line.setdefault(li + 1, []).append((sc, ec))
+
+    help_only: set[int] = set()
+    mixed_spans: dict[int, list[tuple[int, int]]] = {}
+    for ln, spans in spans_by_line.items():
+        masked = _mask_help_line(code_lns[ln - 1], ln, frozenset(), {ln: spans}, keep_len=True)
+        has_outside_tag = any(not _col_in_spans(tcol, spans) for tcol in tags_by_line.get(ln, ()))
+        if not has_outside_tag and not masked.strip(" \t\r;"):
+            help_only.add(ln)
+        else:
+            mixed_spans[ln] = spans
+    return frozenset(help_only), mixed_spans
+
+
+def _compute_help_info(
     lines: list[str],
     kind: str,
     source: str,
-    sh_heredoc_lines: frozenset[int] = frozenset(),
-) -> frozenset[int]:
-    marked: set[int] = set()
+    js_lexed: tuple[str, list[tuple[str, int, int]], list[bool], bytearray] | None = None,
+    py_tree: ast.Module | None = None,
+) -> tuple[frozenset[int], dict[int, list[tuple[int, int]]]]:
     if kind == "py":
-        try:
-            tree = ast.parse(source)
-        except SyntaxError:
-            return frozenset()
+        marked: set[int] = set()
+        tree = py_tree
+        if tree is None:
+            try:
+                tree = ast.parse(source)
+            except SyntaxError:
+                return frozenset(), {}
         for node in ast.walk(tree):
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in _PY_HELP_FN_NAMES:
                 marked.update(range(node.lineno, (node.end_lineno or node.lineno) + 1))
@@ -553,56 +1513,22 @@ def _compute_help_only_lines(
                 start_ln = node.body[0].lineno
                 end_ln = node.body[-1].end_lineno or node.body[-1].lineno
                 marked.update(range(start_ln, end_ln + 1))
-        return frozenset(marked)
-
-    if kind in ("sh", "pljq"):
-        in_usage_depth = 0
-        in_help_case = False
-        for lineno, raw in enumerate(lines, 1):
-            in_hd = lineno in sh_heredoc_lines
-            code, _ = ("", None) if in_hd else _split_shell_code_and_comment(raw)
-            if in_usage_depth > 0:
-                marked.add(lineno)
-                if not in_hd:
-                    in_usage_depth += code.count("{") - code.count("}")
-                    if in_usage_depth < 0:
-                        in_usage_depth = 0
-                continue
-            if in_help_case:
-                marked.add(lineno)
-                if not in_hd and _SH_CASE_END_RE.search(code):
-                    in_help_case = False
-                continue
-            if not in_hd and _SH_USAGE_FN_RE.match(code):
-                marked.add(lineno)
-                in_usage_depth = code.count("{") - code.count("}")
-                if in_usage_depth < 0:
-                    in_usage_depth = 0
-            elif not in_hd and _SH_HELP_CASE_RE.match(code):
-                marked.add(lineno)
-                if not _SH_CASE_END_RE.search(code):
-                    in_help_case = True
-        return frozenset(marked)
-
+        return frozenset(marked), {}
+    if kind == "sh":
+        return _sh_help_info(lines)
     if kind == "js":
-        code_txt = _lex_js_source(source)[0]
-        code_lns = code_txt.split("\n")
-        brace_depth = 0
-        for lineno, code in enumerate(code_lns, 1):
-            if brace_depth > 0:
-                marked.add(lineno)
-                brace_depth += code.count("{") - code.count("}")
-                if brace_depth < 0:
-                    brace_depth = 0
-                continue
-            if _JS_USAGE_FN_RE.match(code):
-                marked.add(lineno)
-                brace_depth = code.count("{") - code.count("}")
-                if brace_depth < 0:
-                    brace_depth = 0
-        return frozenset(marked)
+        return _js_help_info(source, js_lexed)
+    return frozenset(), {}
 
-    return frozenset()
+
+def _compute_help_only_lines(
+    lines: list[str],
+    kind: str,
+    source: str,
+    sh_heredoc_lines: frozenset[int] = frozenset(),
+) -> frozenset[int]:
+    _ = sh_heredoc_lines
+    return _compute_help_info(lines, kind, source)[0]
 
 
 def _shell_words(text: str) -> list[tuple[str, bool]]:
@@ -934,33 +1860,42 @@ def _js_writer_exec_res(code_src: str, in_str: bytearray) -> tuple[re.Pattern[st
     return exec_re, "|".join(writer_names)
 
 
-def _scan_js_semantic(code_src: str, tags: list[tuple[str, int]], in_str: bytearray, help_lines: frozenset[int], add: Any) -> None:
-    for gid, lineno in tags:
-        if lineno not in help_lines:
+def _scan_js_semantic(
+    code_src: str,
+    tags: list[tuple[str, int, int]],
+    in_str: bytearray,
+    help_lines: frozenset[int],
+    add: Any,
+    help_spans: dict[int, list[tuple[int, int]]] | None = None,
+) -> None:
+    spans_map = help_spans or {}
+    for gid, lineno, col in tags:
+        if lineno not in help_lines and not _col_in_spans(col, spans_map.get(lineno, ())):
             add(gid, lineno)
-    if not any(t in code_src for t in ("fmRefuse", "fm_refuse", "fm_guard_event", "guardEvent", "REFUSED", "fm-guard-event.sh", "GUARD_EVENT_WRITER")):
+    scan_src = _mask_js_help(code_src, help_lines, spans_map)
+    if not any(t in scan_src for t in ("fmRefuse", "fm_refuse", "fm_guard_event", "guardEvent", "REFUSED", "fm-guard-event.sh", "GUARD_EVENT_WRITER")):
         return
-    nl_offsets = [i for i, ch in enumerate(code_src) if ch == "\n"]
-    has_writer = "fm-guard-event.sh" in code_src
-    for m in _JS_REFUSE_CALL_RE.finditer(code_src):
+    nl_offsets = [i for i, ch in enumerate(scan_src) if ch == "\n"]
+    has_writer = "fm-guard-event.sh" in scan_src
+    for m in _JS_REFUSE_CALL_RE.finditer(scan_src):
         if not m.group(1) and not in_str[m.start()]:
             add(m.group(3), bisect_right(nl_offsets, m.start()) + 1)
-    for m in _JS_EVENT_CALL_RE.finditer(code_src):
+    for m in _JS_EVENT_CALL_RE.finditer(scan_src):
         if not m.group(1) and not in_str[m.start()] and (m.group(0).lstrip().startswith("fm_guard_event") or has_writer):
             add(m.group(3), bisect_right(nl_offsets, m.start()) + 1, "telemetry")
-    for m in _JS_WRITER_ARR_RE.finditer(code_src):
+    for m in _JS_WRITER_ARR_RE.finditer(scan_src):
         if not in_str[m.start()]:
             add(m.group(2), bisect_right(nl_offsets, m.start()) + 1, "telemetry")
     if has_writer:
-        exec_re, writer_pat = _js_writer_exec_res(code_src, in_str)
+        exec_re, writer_pat = _js_writer_exec_res(scan_src, in_str)
         writer_id_re = re.compile(r"(?:" + writer_pat + r")[^,\[\]]*,\s*\[?\s*(['\"`])([a-z0-9][a-z0-9-]*)\1")
-        for m in exec_re.finditer(code_src):
+        for m in exec_re.finditer(scan_src):
             if not m.group(1) and not in_str[m.start()]:
-                for id_m in writer_id_re.finditer(_js_call_args(code_src, m.end() - 1)):
+                for id_m in writer_id_re.finditer(_js_call_args(scan_src, m.end() - 1)):
                     add(id_m.group(2), bisect_right(nl_offsets, m.start()) + 1, "telemetry")
-    if "REFUSED" in code_src:
+    if "REFUSED" in scan_src:
         for rx in (_REFUSED_BRACKET_RE, _REFUSED_KV_RE):
-            for m in rx.finditer(code_src):
+            for m in rx.finditer(scan_src):
                 ln = bisect_right(nl_offsets, m.start()) + 1
                 if ln not in help_lines:
                     add(m.group(1), ln)
@@ -968,11 +1903,13 @@ def _scan_js_semantic(code_src: str, tags: list[tuple[str, int]], in_str: bytear
 
 def _scan_semantic_file(cache: _RepoCache, rel: str, lines: list[str], source: str) -> list[EmissionSite]:
     kind = _file_kind(rel, lines[0] if lines else "")
-    help_lines = cache.help_lines(rel)
     if kind == "py":
-        return _scan_python_semantic(rel, lines, source, help_lines)
+        if not any(tok in source for tok in _PY_FAST_TOKENS):
+            return []
+        return _scan_python_semantic(rel, lines, source, cache.help_lines(rel))
     if not any(tok in source for tok in _OTHER_FAST_TOKENS):
         return []
+    help_lines, help_spans = cache.help_info(rel)
     sites: list[EmissionSite] = []
     seen: set[tuple[str, int, str]] = set()
 
@@ -983,7 +1920,7 @@ def _scan_semantic_file(cache: _RepoCache, rel: str, lines: list[str], source: s
 
     if kind == "js":
         code_src, tags, _, in_str = cache.js_lex(rel)
-        _scan_js_semantic(code_src, tags, in_str, help_lines, add)
+        _scan_js_semantic(code_src, tags, in_str, help_lines, add, help_spans)
         return sites
 
     data_lines: set[int] = set()
@@ -1004,7 +1941,8 @@ def _scan_semantic_file(cache: _RepoCache, rel: str, lines: list[str], source: s
             code_src, tags, _, in_str = _lex_js_source("\n".join(body))
             _scan_js_semantic(code_src, tags, in_str, frozenset(), lambda gid, ln, k="semantic", off=start_ln - 1: add(gid, ln + off, k))
 
-    for lineno, raw in enumerate(lines, 1):
+    scan_lines = [_mask_help_line(raw, i, help_lines, help_spans) for i, raw in enumerate(lines, 1)]
+    for lineno, raw in enumerate(scan_lines, 1):
         if not raw or lineno in foreign_lines:
             continue
         in_data = lineno in data_lines
@@ -1025,7 +1963,7 @@ def _scan_semantic_file(cache: _RepoCache, rel: str, lines: list[str], source: s
                 add(m.group(1), lineno)
 
     if kind in ("sh", "pljq") and any(t in source for t in ("fm_refuse", "fm-guard-event.sh", "fm_guard_event")):
-        for start_ln, _, logical in _sh_logical_code_lines(lines, frozenset(data_lines | foreign_lines | quoted_lines)):
+        for start_ln, _, logical in _sh_logical_code_lines(scan_lines, frozenset(data_lines | foreign_lines | quoted_lines)):
             if "fm_refuse" not in logical and "fm-guard-event.sh" not in logical and "fm_guard_event" not in logical:
                 continue
             for cmd in _sh_simple_commands(logical):
@@ -1071,7 +2009,7 @@ def _file_calls_event_writer(cache: _RepoCache, rel: str) -> bool:
         return False
     lines = cache.lines(rel)
     kind = _file_kind(rel, lines[0] if lines else "")
-    help_lines = cache.help_lines(rel)
+    help_lines, help_spans = cache.help_info(rel)
 
     if kind == "py":
         try:
@@ -1108,16 +2046,18 @@ def _file_calls_event_writer(cache: _RepoCache, rel: str) -> bool:
 
     if kind == "js":
         code_src, _, _, in_str = cache.js_lex(rel)
-        for m in re.finditer(r"(?:(\bfunction)\s+)?\bfm_guard_event\s*\(", code_src):
+        scan_src = _mask_js_help(code_src, help_lines, help_spans)
+        for m in re.finditer(r"(?:(\bfunction)\s+)?\bfm_guard_event\s*\(", scan_src):
             if not m.group(1) and not in_str[m.start()]:
                 return True
-        exec_re, writer_pat = _js_writer_exec_res(code_src, in_str)
+        exec_re, writer_pat = _js_writer_exec_res(scan_src, in_str)
         writer_re = re.compile(writer_pat)
-        return any(not m.group(1) and not in_str[m.start()] and writer_re.search(_js_call_args(code_src, m.end() - 1)) for m in exec_re.finditer(code_src))
+        return any(not m.group(1) and not in_str[m.start()] and writer_re.search(_js_call_args(scan_src, m.end() - 1)) for m in exec_re.finditer(scan_src))
 
     if kind in ("sh", "pljq"):
         safe_lns = cache.sh_structure(rel)[0] if kind == "sh" else [True] * len(lines)
-        for start_ln, _, logical in _sh_logical_code_lines(lines):
+        scan_lines = [_mask_help_line(raw, i, help_lines, help_spans) for i, raw in enumerate(lines, 1)]
+        for start_ln, _, logical in _sh_logical_code_lines(scan_lines):
             if start_ln in help_lines or (1 <= start_ln <= len(safe_lns) and not safe_lns[start_ln - 1]):
                 continue
             if "fm-guard-event.sh" not in logical and "fm_guard_event" not in logical:
@@ -1165,7 +2105,9 @@ def _executable_lines(cache: _RepoCache, rel: str) -> list[str]:
         if kind == "py":
             try:
                 source = cache.text(rel) or ""
-                tree = ast.parse(source)
+                tree = cache.py_ast(rel)
+                if tree is None:
+                    raise SyntaxError("unparseable")
                 code = list(lines)
                 for tok in tokenize.generate_tokens(io.StringIO(source).readline):
                     if tok.type == tokenize.COMMENT and 1 <= tok.start[0] <= len(code):
@@ -1175,15 +2117,18 @@ def _executable_lines(cache: _RepoCache, rel: str) -> list[str]:
                     if id(node) in doc_ids:
                         for ln in range(node.lineno, (node.end_lineno or node.lineno) + 1):
                             code[ln - 1] = ""
-                help_spans = sorted(
-                    (
-                        (v.lineno, v.col_offset, v.end_lineno or v.lineno, v.end_col_offset)
-                        for v in _help_arg_value_nodes(tree)
-                        if hasattr(v, "lineno") and hasattr(v, "col_offset")
-                    ),
-                    key=lambda sp: (sp[0], sp[1]),
-                    reverse=True,
-                )
+                if any(k in source for k in ("ArgumentParser", "add_argument", "add_parser")):
+                    help_spans = sorted(
+                        (
+                            (v.lineno, v.col_offset, v.end_lineno or v.lineno, v.end_col_offset)
+                            for v in _help_arg_value_nodes(tree)
+                            if hasattr(v, "lineno") and hasattr(v, "col_offset")
+                        ),
+                        key=lambda sp: (sp[0], sp[1]),
+                        reverse=True,
+                    )
+                else:
+                    help_spans = []
                 for s_ln, s_col, e_ln, e_col in help_spans:
                     if not (1 <= s_ln <= len(code) and 1 <= e_ln <= len(code)):
                         continue
@@ -1202,12 +2147,80 @@ def _executable_lines(cache: _RepoCache, rel: str) -> list[str]:
                         code[e_ln - 1] = (b" " * hi + raw_e[hi:]).decode("utf-8", errors="replace")
             except (SyntaxError, tokenize.TokenError):
                 pass
+    help_lines, help_spans = cache.help_info(rel)
+    return [_mask_help_line(text, i, help_lines, help_spans) for i, text in enumerate(code, 1)]
+
+
+def _compute_telemetry_lines(cache: _RepoCache, rel: str) -> frozenset[int]:
+    source = cache.text(rel) or ""
+    if not any(tok in source for tok in _TEL_FAST_TOKENS):
+        return frozenset()
+    lines = cache.lines(rel)
+    kind = _file_kind(rel, lines[0] if lines else "")
+    exec_lns = cache.exec_lines(rel)
+    tel: set[int] = {ln for ln, text in enumerate(exec_lns, 1) if _TELEMETRY_TEXT_RE.search(text)}
     if kind in ("sh", "pljq"):
-        for start_ln, end_ln, logical in _sh_logical_code_lines(lines):
+        for start_ln, end_ln, logical in _sh_logical_code_lines(exec_lns):
             if _TELEMETRY_TEXT_RE.search(logical):
-                for ln in range(start_ln, end_ln + 1):
-                    code[ln - 1] = ""
-    return ["" if _TELEMETRY_TEXT_RE.search(text) else text for text in code]
+                tel.update(range(start_ln, end_ln + 1))
+    elif kind == "py":
+        tree = cache.py_ast(rel)
+        if tree is not None:
+            bindings = _py_module_bindings(tree)
+            if "GUARDS" in bindings and isinstance(bindings["GUARDS"], ast.Dict):
+                for val_node in bindings["GUARDS"].values:
+                    if isinstance(val_node, ast.Constant) and isinstance(val_node.value, str):
+                        tel.update(range(val_node.lineno, (val_node.end_lineno or val_node.lineno) + 1))
+
+            def walk_tel(scope_node: ast.AST, svars: dict[str, ast.AST]) -> None:
+                for child in ast.iter_child_nodes(scope_node):
+                    if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                        walk_tel(child, _py_direct_assigns(child))
+                        continue
+                    if isinstance(child, ast.Call):
+                        callee = child.func.id if isinstance(child.func, ast.Name) else (child.func.attr if isinstance(child.func, ast.Attribute) else None)
+                        if callee == "fm_guard_event":
+                            tel.update(range(child.lineno, (child.end_lineno or child.lineno) + 1))
+                        elif (
+                            isinstance(child.func, ast.Attribute) and isinstance(child.func.value, ast.Name)
+                            and child.func.value.id == "subprocess" and child.func.attr in ("run", "Popen", "call", "check_call", "check_output")
+                            and child.args
+                        ):
+                            arg0 = svars.get(child.args[0].id) if isinstance(child.args[0], ast.Name) else child.args[0]
+                            if (isinstance(arg0, (ast.List, ast.Tuple)) and arg0.elts and _py_is_writer_expr(arg0.elts[0], svars, bindings)) or _py_is_writer_expr(arg0, svars, bindings):
+                                tel.update(range(child.lineno, (child.end_lineno or child.lineno) + 1))
+                    walk_tel(child, svars)
+
+            walk_tel(tree, {})
+    elif kind == "js":
+        code_src, _, _, in_str = cache.js_lex(rel)
+        help_lines, help_spans = cache.help_info(rel)
+        scan_src = _mask_js_help(code_src, help_lines, help_spans)
+        nl_offsets = [i for i, ch in enumerate(scan_src) if ch == "\n"]
+        has_writer = "fm-guard-event.sh" in scan_src
+
+        def add_span(start_off: int, end_off: int) -> None:
+            s_ln = bisect_right(nl_offsets, start_off) + 1
+            e_ln = bisect_right(nl_offsets, max(start_off, end_off - 1)) + 1
+            tel.update(range(s_ln, e_ln + 1))
+
+        for m in _JS_EVENT_CALL_RE.finditer(scan_src):
+            if not m.group(1) and not in_str[m.start()] and (m.group(0).lstrip().startswith("fm_guard_event") or has_writer):
+                open_p = scan_src.find("(", m.start())
+                args = _js_call_args(scan_src, open_p) if open_p >= 0 else ""
+                add_span(m.start(), (open_p + len(args) + 2) if open_p >= 0 else m.end())
+        for m in _JS_WRITER_ARR_RE.finditer(scan_src):
+            if not in_str[m.start()]:
+                add_span(m.start(), m.end())
+        if has_writer:
+            exec_re, writer_pat = _js_writer_exec_res(scan_src, in_str)
+            writer_re = re.compile(writer_pat)
+            for m in exec_re.finditer(scan_src):
+                if not m.group(1) and not in_str[m.start()]:
+                    args = _js_call_args(scan_src, m.end() - 1)
+                    if writer_re.search(args):
+                        add_span(m.start(), m.end() + len(args) + 1)
+    return frozenset(tel)
 
 
 def _match_legacy_marker(cache: _RepoCache, rel: str, match_sub: str, within_sub: str | None) -> list[EmissionSite]:
@@ -1219,12 +2232,14 @@ def _match_legacy_marker(cache: _RepoCache, rel: str, match_sub: str, within_sub
     lines = cache.lines(rel)
     kind = _file_kind(rel, lines[0] if lines else "")
     help_lines = cache.help_lines(rel)
+    tel_lines = cache.telemetry_lines(rel)
     hits: list[EmissionSite] = []
     for lineno, code in enumerate(cache.exec_lines(rel), 1):
         if lineno in help_lines or match_sub not in code:
             continue
         if within_sub is None or within_sub in _block_opener(lines, lineno, kind):
-            hits.append(EmissionSite("", rel, lineno, "legacy_site", lines[lineno - 1].strip()[:200]))
+            skind: SourceKind = "telemetry" if lineno in tel_lines else "legacy_site"
+            hits.append(EmissionSite("", rel, lineno, skind, lines[lineno - 1].strip()[:200]))
     return hits
 
 
@@ -1750,7 +2765,8 @@ def audit_guards(
                     if not hits:
                         violations.append(Finding("E1", gid, f"site marker '{marker['match']}' in {marker['file']} matches no site"))
                     for h in hits:
-                        site_map.setdefault((h.file, h.line), EmissionSite(gid, h.file, h.line, "legacy_site", h.text))
+                        if h.source_kind != "telemetry":
+                            site_map.setdefault((h.file, h.line), EmissionSite(gid, h.file, h.line, "legacy_site", h.text))
 
         resolved = tuple(sorted(site_map.values(), key=lambda s: (s.file, s.line, s.source_kind)))
         emissions_by_guard[gid] = resolved
@@ -2056,7 +3072,7 @@ def tag_legacy_sites(root: Path, *, registry_path: Path | None = None, dry_run: 
                 can_migrate = False
                 break
             hits = _resolve_legacy_marker(cache, m, _guard_module_files(entry))
-            if not hits:
+            if not hits or any(h.source_kind == "telemetry" for h in hits):
                 can_migrate = False
                 break
             for h in hits:

@@ -150,8 +150,30 @@ for rel, gid, expected in (
     assert {(f.rule, f.subject_id) for f in faulted.findings} == expected, faulted.findings
     assert cli_exit() == 1
     (ov / rel).write_text(original, encoding="utf-8")
+
+# Removing any preserved telemetry site or semantic refusal tag for merge-checks-green / merge-required-reported fails E1.
+pr_merge_rel = "bin/fm-pr-merge.sh"
+pr_merge_orig = (ov / pr_merge_rel).read_text(encoding="utf-8")
+pr_merge_lines = pr_merge_orig.split("\n")
+for gid, needle in (
+    ("merge-checks-green", "merge-checks-green bypass"),
+    ("merge-checks-green", "merge-checks-green deny"),
+    ("merge-checks-green", "# fm-guard: merge-checks-green"),
+    ("merge-required-reported", "merge-required-reported bypass"),
+    ("merge-required-reported", "merge-required-reported deny"),
+    ("merge-required-reported", "# fm-guard: merge-required-reported"),
+):
+    drop_lns = {idx for idx, line in enumerate(pr_merge_lines, 1) if needle in line}
+    assert drop_lns, f"expected {needle!r} in {pr_merge_rel}"
+    inject(pr_merge_rel, drop_lns)
+    faulted = audit.audit_guards(ov, mode="enforce")
+    assert not faulted.ok and faulted.exit_code == 1
+    assert {(f.rule, f.subject_id) for f in faulted.findings} == {("E1", gid)}, (needle, faulted.findings)
+    assert cli_exit() == 1
+    (ov / pr_merge_rel).write_text(pr_merge_orig, encoding="utf-8")
+assert audit.audit_guards(ov, mode="enforce").ok
 assert (root / "bin/fm-slack-check.sh").is_file()
 PY
-pass "G-32 omitting the relaunch credential refusal or leaving only Slack --help text fails enforce audit with E1"
+pass "G-32 omitting relaunch billing, Slack refusals, or merge check telemetry/refusal sites fails enforce audit with E1"
 
 printf 'ok - fm-guard-audit-closure\n'

@@ -427,6 +427,14 @@ for tel_match in ("gguard deny", "--rule only-telemetry"):
     edit_reg(tel, lambda r, tm=tel_match: r["guards"][0].update({"sites": [{"file": "bin/gguard.sh", "match": tm}]}))
     assert "E1" in rules_of(audit.audit_guards(tel)), "a legacy selector on a telemetry call satisfied E1"
     assert audit.tag_legacy_sites(tel, dry_run=True)["guards_migrated"] == 0, "the codemod would tag a telemetry call"
+tel_pair_src = '#!/usr/bin/env bash\n# fm-guard: gguard\n"$DIR/fm-guard-event.sh" gguard bypass || true\n"$DIR/fm-guard-event.sh" gguard deny || true\n'
+(tel / "bin/gguard.sh").write_text(tel_pair_src, encoding="utf-8")
+edit_reg(tel, lambda r: r["guards"][0].update({"sites": [{"file": "bin/gguard.sh", "match": "gguard bypass"}, {"file": "bin/gguard.sh", "match": "gguard deny"}]}))
+rep_tp = audit.audit_guards(tel)
+assert rep_tp.ok and len(rep_tp.emissions_by_guard["gguard"]) == 1 and audit.tag_legacy_sites(tel, dry_run=True)["guards_migrated"] == 0
+for drop_tok in ("gguard bypass", "gguard deny", "# fm-guard: gguard"):
+    (tel / "bin/gguard.sh").write_text("\n".join(ln for ln in tel_pair_src.splitlines() if drop_tok not in ln) + "\n", encoding="utf-8")
+    assert "E1" in rules_of(audit.audit_guards(tel)), f"dropping {drop_tok} still passed E1"
 edit_reg(tel, lambda r: r["guards"][0].pop("sites"))
 (tel / "bin/gguard.sh").write_text('#!/usr/bin/env bash\nfm_refuse gguard denied\n"$DIR/fm-guard-event.sh" unknown-telemetry deny || true\n', encoding="utf-8")
 rep_tel_e2 = audit.audit_guards(tel)
@@ -521,6 +529,22 @@ for hc_file, hc_src in (
     rep_hc = audit.audit_guards(hlp_call)
     assert "E1" in rules_of(rep_hc) and not rep_hc.emissions_by_guard["gguard"], f"a help-only refusal call satisfied E1 in {hc_file}"
     (hlp_call / hc_file).unlink()
+
+# Quoted braces, heredocs, and case terminators never hide executable emissions (E2) or cut help ranges early (E1).
+for hb_file, hb_src, exp_pairs in (
+    ("bin/gguard.sh", '#!/usr/bin/env bash\nusage() { echo "{"; }\nfm_refuse unknown-id blocked\n', {("E1", "gguard"), ("E2", "unknown-id")}),
+    ("bin/gguard.sh", '#!/usr/bin/env bash\nusage() {\n  echo "}"\n  fm_refuse gguard blocked\n}\n', {("E1", "gguard")}),
+    ("bin/gguard.sh", '#!/usr/bin/env bash\nusage() { echo "}"; fm_refuse gguard blocked; }; fm_refuse unknown-id blocked\n', {("E1", "gguard"), ("E2", "unknown-id")}),
+    ("bin/gguard.sh", "#!/usr/bin/env bash\nusage() {\n  x=$(cat <<'EOF'\n)\n}\nEOF\n  )\n  fm_refuse gguard blocked\n}\nfm_refuse unknown-id blocked\n", {("E1", "gguard"), ("E2", "unknown-id")}),
+    ("bin/gguard.sh", '#!/usr/bin/env bash\ncase "$1" in\n  -h|--help) echo ";; esac"; fm_refuse gguard blocked ;;\n  *) fm_refuse unknown-id blocked ;;\nesac\n', {("E1", "gguard"), ("E2", "unknown-id")}),
+    ("bin/gguard.ts", 'function usage<T extends { a: string }>(x: T): { b: string } | null { console.log("}"); fmRefuse("gguard", "x"); }\nfmRefuse("unknown-id", "x");\n', {("E1", "gguard"), ("E2", "unknown-id")}),
+    ("bin/gguard.mjs", 'function usage() { console.log("{"); }\nfmRefuse("unknown-id", "x");\n', {("E1", "gguard"), ("E2", "unknown-id")}),
+):
+    (hlp_call / hb_file).write_text(hb_src, encoding="utf-8")
+    edit_reg(hlp_call, lambda r, hf=hb_file: r["guards"][0].update({"owner": hf, "remedy": hf}))
+    rep_hb = audit.audit_guards(hlp_call)
+    assert {(f.rule, f.subject_id) for f in rep_hb.findings} == exp_pairs, f"{hb_file} got {rep_hb.findings}"
+    (hlp_call / hb_file).unlink()
 
 # An f-string literal fragment that ends in a placeholder is not a complete ID; a call inside the placeholder still is.
 fstr = make_repo()
