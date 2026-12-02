@@ -30,20 +30,21 @@ live_fixture() {
 
 # Copy the hook and its sourced dependencies into a fixture checkout.
 install_autoarm_scripts() {
-  local dir=$1
+  local dir=$1 f
   mkdir -p "$dir/bin"
   fm_test_copy_wake_runtime "$dir/bin"
   fm_test_copy_classify_runtime "$dir/bin"
   cp "$ROOT/bin/fm-claude-stop-autoarm.sh" "$ROOT/bin/fm-claude-hold-release.sh" \
     "$ROOT/bin/fm-primary-scope-lib.sh" "$ROOT/bin/fm-supervision-lib.sh" \
     "$ROOT/bin/fm-session-lock-lib.sh" "$ROOT/bin/fm-cursor-lib.sh" \
+    "$ROOT/bin/fm-claude-fast-lock-lib.sh" "$ROOT/bin/fm-proc-chain.py" "$ROOT/bin/fm-proc-info.py" \
     "$ROOT/bin/fm-dsh-lib.sh" "$ROOT/bin/fm-hook-host-lib.sh" "$ROOT/bin/fm-lock.sh" \
     "$ROOT/bin/fm-afk-contract.sh" "$ROOT/bin/fm-supervision-engine-lib.sh" "$dir/bin/"
   cat > "$dir/bin/fm-test-rec" <<SH
 #!/usr/bin/env bash
 exec "$FM_TEST_REAL_PYTHON3" -c 'import sys; sys.path.insert(0, sys.argv[1]); import fm_supervision_store as s; st, ph, gen = sys.argv[3].split(":", 2); store = s.SupervisionStore(sys.argv[2]); store.timers_kv_del("_init"); store._with_tx(lambda c: c.execute("INSERT OR REPLACE INTO recovery_episode(id,status,phase,generation,updated_at) VALUES(1,?,?,?,?)", (st, ph, gen, store.clock.now_int())))' "\$FM_HOME/bin" "\$FM_HOME/state" "\$1"
 SH
-  chmod +x "$dir/bin/fm-claude-stop-autoarm.sh" "$dir/bin/fm-claude-hold-release.sh" "$dir/bin/fm-lock.sh" "$dir/bin/fm-afk-contract.sh" "$dir/bin/fm-test-rec"
+  chmod +x "$dir/bin/fm-claude-stop-autoarm.sh" "$dir/bin/fm-claude-hold-release.sh" "$dir/bin/fm-lock.sh" "$dir/bin/fm-afk-contract.sh" "$dir/bin/fm-test-rec" "$dir/bin/fm-claude-fast-lock-lib.sh" "$dir/bin/fm-proc-chain.py"
 }
 
 # A Claude home runs the supervision host unless config/supervision-host-off
@@ -2281,7 +2282,7 @@ test_stands_down_only_on_pi_code_transcript_path
 # but it must neither arm supervision nor consume the pending review.
 POST_HOME=$(make_primary_dir "$TMP_ROOT/posttool")
 for post_script in fm-procevent-posttool-check.sh fm-procevent-lib.sh fm-procevent-lavish.sh \
-  fm-pr-lib.sh fm-file-identity-lib.sh fm-classify-lib.sh fm-status-record-lib.sh fm-status-cap-lib.sh fm-utc-lib.sh fm-timeout-lib.sh fm_supervision_store.py; do
+  fm-pr-lib.sh fm-scratch-lib.sh fm-file-identity-lib.sh fm-classify-lib.sh fm-status-record-lib.sh fm-status-cap-lib.sh fm-utc-lib.sh fm-timeout-lib.sh fm_supervision_store.py; do
   cp "$ROOT/bin/$post_script" "$POST_HOME/bin/$post_script"
 done
 write_arm_fixture "$POST_HOME" actionable
@@ -2395,7 +2396,7 @@ helper_turn_pe register lavish helper-turn-src -- "$HELPER_TURN_STUB" >/dev/null
 helper_turn_event >/dev/null
 helper_turn_pe reconcile >/dev/null
 HELPER_TURN_RUNNER_FILE="$HELPER_TURN_HOME/state/procevent/helper-turn-src.runner"
-for _ in $(seq 1 100); do [ -s "$HELPER_TURN_RUNNER_FILE" ] && break; helper_turn_event >/dev/null; done
+for _ in $(seq 1 100); do [ -s "$HELPER_TURN_RUNNER_FILE" ] && break; sleep 0.05; helper_turn_event >/dev/null; done
 [ -s "$HELPER_TURN_RUNNER_FILE" ] || fail "the helper-turn listener never recorded its runner"
 HELPER_TURN_RUNNER=$(cat "$HELPER_TURN_RUNNER_FILE")
 helper_turn_deadline=$((SECONDS + 15))

@@ -150,9 +150,16 @@ ENTRIES='if . == "" or endswith("\n") then .[:-1] else error("unterminated mirro
 writer_in_scope() {
   # shellcheck source=bin/fm-primary-scope-lib.sh
   . "$SCRIPT_DIR/fm-primary-scope-lib.sh"
+  fm_primary_scope_matches "$FM_ROOT" "$STATE" || return 1
+  if [ "${1:-}" = claude ] && [ -r "$SCRIPT_DIR/fm-claude-fast-lock-lib.sh" ]; then
+    # shellcheck source=bin/fm-claude-fast-lock-lib.sh
+    . "$SCRIPT_DIR/fm-claude-fast-lock-lib.sh"
+    fm_claude_fast_owned_by_self "$STATE"
+    return
+  fi
   # shellcheck source=bin/fm-session-lock-lib.sh
   . "$SCRIPT_DIR/fm-session-lock-lib.sh"
-  fm_primary_scope_matches "$FM_ROOT" "$STATE" && fm_session_lock_owned_by_self "$STATE"
+  fm_session_lock_owned_by_self "$STATE"
 }
 
 operational() {  # <text>
@@ -163,7 +170,7 @@ operational() {  # <text>
 # Returns 1 when the entry could not be recorded; an entry dropped by design
 # (injected, operational, or already recorded) returns 0.
 append_entry() {  # <captain|main> <text> [<id>]
-  local tag=$1 text=$2 id=${3:-} key last seq tmp record lines=0 recorded=/dev/null
+  local tag=$1 text=$2 id=${3:-} mode=${4:-} key last=0 seq tmp tmp_cursor record lines=0 recorded=/dev/null now_epoch='' rc=0
   if [ "$tag" = captain ]; then
     case "${text#"${text%%[![:space:]]*}"}" in
       '<task-notification>'*) return 0 ;;
@@ -172,6 +179,76 @@ append_entry() {  # <captain|main> <text> [<id>]
   fi
   key=$(fm_supervision_host_main_key "$STATE") || return 1
   fm_lock_acquire_wait "$LOCK" || return 1
+  if [ "$mode" = fast ]; then
+    _FM_MIRROR_TMP=''
+    _FM_MIRROR_CHILD=''
+    trap '[ -z "${_FM_MIRROR_CHILD:-}" ] || kill -TERM "$_FM_MIRROR_CHILD" 2>/dev/null || true; _FM_MIRROR_CHILD=""; [ -z "${_FM_MIRROR_TMP:-}" ] || rm -f "$_FM_MIRROR_TMP" 2>/dev/null || true; _FM_MIRROR_TMP=""; fm_lock_release "$LOCK" 2>/dev/null || true; trap - INT TERM HUP; exit 0' INT TERM HUP
+    [ ! -f "$MIRROR" ] || recorded=$MIRROR
+    for tmp_cursor in "$CURSOR" "$STAGED"; do
+      if [ -f "$tmp_cursor" ]; then
+        IFS=$'\t' read -r seq _ < "$tmp_cursor" || true
+        case "$seq" in ''|*[!0-9]*) seq=0 ;; esac
+        [ "$seq" -le "$last" ] || last=$seq
+      fi
+    done
+    fm_epoch_seconds_to now_epoch
+    case "$now_epoch" in ''|*[!0-9]*) now_epoch=0 ;; esac
+    if ! tmp=$(mktemp "$MIRROR.tmp.XXXXXX" 2>/dev/null); then
+      fm_lock_release "$LOCK"
+      trap - INT TERM HUP
+      return 1
+    fi
+    _FM_MIRROR_TMP=$tmp
+    printf '%s' "$text" | jq -rcRs --argjson cursor_last "$last" --argjson epoch "$now_epoch" --arg key "$key" \
+      --arg id "$id" --arg tag "$tag" --argjson cap "$MIRROR_CAP" --argjson keep "$MIRROR_KEEP" \
+      --rawfile recorded "$recorded" '
+        . as $text
+        | def note($n): "\n[mirror truncated: \($n) characters omitted]\n";
+        def capped: if length <= $cap then .
+          else length as $len
+            | ($cap - (note($len - $cap + (note($len - $cap) | length)) | length)) as $keep_chars
+            | .[0:($keep_chars / 2 | ceil)] + note($len - $keep_chars) + .[$len - ($keep_chars / 2 | floor):]
+          end;
+        ($recorded | if . == "" then [] elif endswith("\n") then split("\n")[:-1] else split("\n") end) as $lines
+        | ([$lines[] | fromjson? | select(type == "object") | .seq | numbers] | max // 0) as $raw_max
+        | (if ($raw_max | type) == "number" and $raw_max >= 0 and $raw_max == ($raw_max | floor) then $raw_max else 0 end) as $file_last
+        | ((if $cursor_last > $file_last then $cursor_last else $file_last end) + 1) as $seq
+        | {seq: $seq, epoch: $epoch, key: $key, id: $id, tag: $tag, text: ($text | capped)} as $entry
+        | if $id != "" and any($lines[] | fromjson? | select(type == "object");
+            .id == $id and .tag == $tag and .key == $key and .text == $entry.text)
+          then empty
+          else
+            ((if ($lines | length) >= ($keep + 100) then $lines[-($keep - 1):] else $lines end) + [($entry | tojson)])[]
+          end' > "$tmp" 2>/dev/null &
+    _FM_MIRROR_CHILD=$!
+    wait "$_FM_MIRROR_CHILD" || rc=$?
+    _FM_MIRROR_CHILD=''
+    if [ "$rc" -ne 0 ]; then
+      rm -f "$tmp" 2>/dev/null || true
+      _FM_MIRROR_TMP=''
+      fm_lock_release "$LOCK"
+      trap - INT TERM HUP
+      return 1
+    fi
+    if [ ! -s "$tmp" ]; then
+      rm -f "$tmp" 2>/dev/null || true
+      _FM_MIRROR_TMP=''
+      fm_lock_release "$LOCK"
+      trap - INT TERM HUP
+      return 0
+    fi
+    if ! mv -f "$tmp" "$MIRROR" 2>/dev/null; then
+      rm -f "$tmp" 2>/dev/null || true
+      _FM_MIRROR_TMP=''
+      fm_lock_release "$LOCK"
+      trap - INT TERM HUP
+      return 1
+    fi
+    _FM_MIRROR_TMP=''
+    fm_lock_release "$LOCK"
+    trap - INT TERM HUP
+    return 0
+  fi
   [ ! -f "$MIRROR" ] || recorded=$MIRROR
   last=$(jq -Rn '[inputs | fromjson? | select(type == "object") | .seq | numbers] | max // 0' "$MIRROR" 2>/dev/null)
   case "$last" in ''|*[!0-9]*) last=0 ;; esac
@@ -248,11 +325,20 @@ case "$1" in
         | "\(.[0])\n\(.[1])\n\(.[2])"
       end' 2>/dev/null) || exit 0
     [ -n "$PARSED" ] || exit 0
-    TAG=$(printf '%s\n' "$PARSED" | sed -n '1p')
-    ID=$(printf '%s\n' "$PARSED" | sed -n '2p')
-    TEXT=$(printf '%s\n' "$PARSED" | sed '1,2d')
-    writer_in_scope || exit 0
-    append_entry "$TAG" "$TEXT" "$ID"
+    if [ "$2" = claude ]; then
+      TAG=${PARSED%%$'\n'*}
+      _rest=${PARSED#*$'\n'}
+      ID=${_rest%%$'\n'*}
+      TEXT=${_rest#*$'\n'}
+      writer_in_scope claude || exit 0
+      append_entry "$TAG" "$TEXT" "$ID" fast
+    else
+      TAG=$(printf '%s\n' "$PARSED" | sed -n '1p')
+      ID=$(printf '%s\n' "$PARSED" | sed -n '2p')
+      TEXT=$(printf '%s\n' "$PARSED" | sed '1,2d')
+      writer_in_scope || exit 0
+      append_entry "$TAG" "$TEXT" "$ID"
+    fi
     exit 0
     ;;
   commit)

@@ -34,9 +34,15 @@ cat >/dev/null 2>&1 || true
 fm_primary_scope_matches "$FM_ROOT" "$STATE" || exit 0
 # shellcheck source=bin/fm-wake-lib.sh
 . "$SCRIPT_DIR/fm-wake-lib.sh"
-# shellcheck source=bin/fm-session-lock-lib.sh
-. "$SCRIPT_DIR/fm-session-lock-lib.sh"
-fm_session_lock_owned_by_self "$STATE" || exit 0
+if [ -r "$SCRIPT_DIR/fm-claude-fast-lock-lib.sh" ]; then
+  # shellcheck source=bin/fm-claude-fast-lock-lib.sh
+  . "$SCRIPT_DIR/fm-claude-fast-lock-lib.sh"
+  fm_claude_fast_owned_by_self "$STATE" || exit 0
+else
+  # shellcheck source=bin/fm-session-lock-lib.sh
+  . "$SCRIPT_DIR/fm-session-lock-lib.sh"
+  fm_session_lock_owned_by_self "$STATE" || exit 0
+fi
 
 HOLD_TOKEN=$(_fm_wake_store drain hold-read --readonly --state "$STATE" 2>/dev/null || true)
 [ -n "$HOLD_TOKEN" ] || exit 0
