@@ -168,8 +168,47 @@ EOF
   pass "fm-sessionstart-nudge and OpenCode plugin: non-supervisors stay silent while FM_SUPERVISOR=1 nudges"
 }
 
+test_dsh_primary_launcher_clears_non_supervisor_markers_and_establishes_supervisor() {
+  local p rc digest
+  p="$TMP_ROOT/dsh-primary-launch"
+  mkdir -p "$p/home/bin" "$p/home/state" "$p/home/data" "$p/home/config" \
+    "$p/fake" "$p/user/.dsh/profiles/dsh-tui/node_modules" "$p/operator"
+  printf '{}\n' > "$p/user/.dsh/profiles/dsh-tui/package.json"
+  printf '# fixture\n' > "$p/home/AGENTS.md"
+  git init -q -b main "$p/home"
+  git -C "$p/home" commit -q --allow-empty -m init
+
+  cat > "$p/fake/dsh-tui" <<SH
+#!/usr/bin/env bash
+[ "\${1:-}" = version ] && exit 0
+if [ "\${FM_SUPERVISOR:-}" != 1 ]; then
+  echo "expected FM_SUPERVISOR=1, got '\${FM_SUPERVISOR:-}'" >&2
+  exit 11
+fi
+if [ -n "\${FM_NON_SUPERVISOR+x}" ] || [ -n "\${CLAUDE_BG_SESSION_CREDENTIAL+x}" ]; then
+  echo "inherited non-supervisor markers were not cleared" >&2
+  exit 12
+fi
+exec "$RUN" --source startup </dev/null > "\$FM_FAKE_DSH_DIGEST"
+SH
+  printf '#!/bin/sh\nexit 0\n' > "$p/fake/dsh"
+  chmod +x "$p/fake/dsh-tui" "$p/fake/dsh"
+
+  rc=0
+  FM_NON_SUPERVISOR=1 CLAUDE_BG_SESSION_CREDENTIAL=bg-tok \
+    FM_HOME="$p/home" HOME="$p/user" DSH_HOME='' FM_DSH_SOURCE_HOME='' FM_DSH_OPERATOR_HOME="$p/operator" \
+    FM_FAKE_DSH_DIGEST="$p/digest.out" PATH="$p/fake:$PATH" \
+    bash "$ROOT/bin/fm-dsh-primary.sh" --model deepseek/deepseek-v4-pro --effort high -- 'opening' || rc=$?
+  expect_code 0 "$rc" "fm-dsh-primary.sh launched from non-supervisor shell must exit 0"
+  digest=$(cat "$p/digest.out" 2>/dev/null || true)
+  assert_contains "$digest" "$FULL_BANNER$p/home" "fm-dsh-primary.sh must establish supervisor identity so SessionStart emits digest"
+
+  pass "fm-dsh-primary.sh clears inherited non-supervisor markers, exports FM_SUPERVISOR=1, and emits SessionStart digest"
+}
+
 fm_test_run_cases \
   test_claude_bg_credential_and_non_supervisor_stand_down \
   test_normal_and_explicit_supervisor_override_still_run \
   test_nudge_tier_and_opencode_plugin_stand_down_for_non_supervisors \
+  test_dsh_primary_launcher_clears_non_supervisor_markers_and_establishes_supervisor \
   -- "$@"
