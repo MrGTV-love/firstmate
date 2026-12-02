@@ -93,7 +93,7 @@ printf '%s\n' "201 100 Sun Nov  1 13:00:$born 2026 /fixture/gh pr checks --body 
 '202 999 Sun Nov  1 13:00:03 2026 /fixture/gh-axi api rate_limit --field payload=fixture-secret-three' \
 '100 0 Sun Nov  1 13:00:00 2026 /bin/sh /fixture/caller.sh -c fixture-secret-four'
 ''')
-        self.cli("run", "--duration", "1.8")
+        self.cli("run", "--duration", "2.8")
         rows = self.records("process")
         self.assertEqual([(row["pid"], row["start"]) for row in rows], [
             (201, "Sun Nov 1 13:00:01 2026"), (202, "Sun Nov 1 13:00:03 2026"),
@@ -128,7 +128,7 @@ def source():
       23:(0,"fixture-noncaller",["/fixture/other","gh-axi"]),
       10:(9,"fixture-parent",["python3","/fixture/parent.py","fixture-secret"]),
       9:(10,"fixture-grandparent",["/bin/sh","/fixture/root.sh"])}
-owner["run"](owner["private_root"](),duration=0.8,process_source=source)
+owner["run"](owner["private_root"](),duration=4*owner["PROCESS_INTERVAL"],process_source=source)
 ''')
         reply = subprocess.run([sys.executable, str(launcher), str(OWNER)], env=self.env, capture_output=True, text=True)
         self.assertEqual(reply.returncode, 0, reply.stderr)
@@ -141,6 +141,46 @@ owner["run"](owner["private_root"](),duration=0.8,process_source=source)
             self.assertEqual(row["ancestors"][0]["argv"], ["python3", "parent.py", "[REDACTED]"])
             self.assertEqual(row["ancestor_end"], "cycle")
         self.assertNotIn("fixture-secret", json.dumps(rows))
+
+    def test_process_table_is_scanned_about_once_a_second(self):
+        # Each scan is a ps over the whole host table, so the pace is a cost the
+        # owner pays all day. Three seconds of the real clock hold a scan at 0, 1
+        # and 2 s, and one more if the last tick falls inside the window.
+        launcher = self.root / "scan-pace.py"
+        launcher.write_text('''import runpy,sys
+owner=runpy.run_path(sys.argv[1])
+def source():
+    with open(sys.argv[2],"a") as log:
+        log.write("scan\\n")
+    return {}
+owner["run"](owner["private_root"](),duration=3.0,process_source=source)
+''')
+        reply = subprocess.run([sys.executable, str(launcher), str(OWNER), str(self.root / "scans")], env=self.env,
+                               capture_output=True, text=True)
+        self.assertEqual(reply.returncode, 0, reply.stderr)
+        scans = len((self.root / "scans").read_text().splitlines())
+        self.assertGreaterEqual(scans, 2)
+        self.assertLessEqual(scans, 4, f"{scans} process-table scans in 3 s")
+
+    def test_a_scan_slower_than_the_pace_is_followed_at_once_by_the_next(self):
+        # A tick that finds the earlier scan in flight must stay due. With reads of
+        # 1.1 s the scans start near 0, 1.1, 2.2 and 3.3 s; a tick that moved on a
+        # whole pace would start them at 0 and 2 s only.
+        launcher = self.root / "slow-scan.py"
+        launcher.write_text('''import runpy,sys,time
+owner=runpy.run_path(sys.argv[1])
+def source():
+    with open(sys.argv[2],"a") as log:
+        log.write("scan\\n")
+    time.sleep(1.1)
+    return {}
+owner["run"](owner["private_root"](),duration=3.0,process_source=source)
+''')
+        reply = subprocess.run([sys.executable, str(launcher), str(OWNER), str(self.root / "scans")], env=self.env,
+                               capture_output=True, text=True)
+        self.assertEqual(reply.returncode, 0, reply.stderr)
+        scans = len((self.root / "scans").read_text().splitlines())
+        self.assertGreaterEqual(scans, 3, f"{scans} scans in 3 s with 1.1 s reads")
 
     def test_caller_outliving_quota_intervals_has_an_end_row_and_a_survivor_has_none(self):
         # Labeled table: 71 lives until the fourth quota request starts, one scan
@@ -627,7 +667,8 @@ printf 'api_response:\\n  body: used=23 reset=1794000000 limit=5000 remaining=49
 
     def test_malformed_quota_is_unavailable_not_zero(self):
         self.tool("gh-axi", "printf 'api_response:\\n  body: used=null reset=null limit=5000 remaining=0\\n'\n")
-        self.cli("run", "--duration", "0.8")
+        # The owner reads a finished request at its next scan tick, so the window spans two.
+        self.cli("run", "--duration", "2.5")
         row = self.records("quota")[0]
         self.assertEqual(row["status"], "unavailable")
         self.assertEqual(row["graphql"], {})

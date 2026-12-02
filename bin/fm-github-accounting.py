@@ -15,8 +15,11 @@ start detaches one owner, run stays foreground, status reports its lock ownershi
 and stop requests that owner's shutdown and awaits release. No launchd agent or
 shared service is installed. Repeating start is idempotent. run refuses a second
 owner. --duration is an optional observation window, not a request timeout.
-A primary home's watcher runs start each cycle (github_accounting_tick in
-bin/fm-watch.sh), so a reboot, a crash or a plain stop recovers at its next cycle.
+A primary home's watcher runs start on each cycle in which the process this owner
+published in owner.lock is not alive, and at the first cycle a minute or more
+after its last ask whatever that probe says
+(github_accounting_tick in bin/fm-watch.sh), so a reboot, a crash or a plain stop
+recovers at its next cycle.
 A detached owner's stderr appends to owner.log, which start trims to its newest
 bytes before a launch once it passes LOG_LIMIT.
 Only run holds owner.lock exclusively, so an exclusive holder is a live owner;
@@ -41,7 +44,7 @@ Limit: a SIGKILL of the owner while a gh-axi quota child hangs can leave that ch
 The owner inherits PATH: a gh-axi it cannot launch records unavailable with
 reason=command_unavailable on each tick, which fails neither start nor the owner.
 
-Process source: one LC_ALL=C ps table every 0.2 seconds in the root home's
+Process source: one LC_ALL=C ps table every second in the root home's
 watcher context, not a confined worker. Each scan runs off the owner's loop and scans
 never overlap, so a slow or hung ps delays neither the quota stream nor stop. A ps
 with no output or CPU progress for the same interval is killed and counts as a
@@ -118,7 +121,15 @@ import time
 import uuid
 
 QUOTA_INTERVAL = 15.0
-PROCESS_INTERVAL = 0.2
+# Pace of the process-table scan; it stops no work. One scan of a 1148-process
+# table cost 0.066 s of CPU (user 0.022, sys 0.044; mean of 10), so five a second
+# held a third of a core for each owner on the host. One a second holds about 7%.
+# The price is capture: a gh or gh-axi caller that lives for less than the pace
+# and falls between two scans leaves no process row, and a caller is first seen,
+# and its end is seen, by the first scan that starts after it happened. Scans
+# start a pace apart, or when the earlier one ends if that is later.
+# measured: value=1.0 date=2026-12-01 host=Mac-Studio.local margin=15
+PROCESS_INTERVAL = 1.0
 RETENTION = 48 * 60 * 60
 APPLICATION_ID = 0x464D4748
 LOG_LIMIT = 64 * 1024
@@ -384,12 +395,20 @@ class Scan(threading.Thread):
         super().__init__(daemon=True)
         self.source = source
         self.rows = self.error = None
+        self.read_at = None
 
     def run(self):
+        rows = error = None
         try:
-            self.rows = self.source()
-        except Exception as error:
-            self.error = error
+            rows = self.source()
+        except Exception as caught:
+            error = caught
+        # Stamped here, not when the loop next wakes and folds the result, so a
+        # record's time is the time of the read whatever the scan pace is. The
+        # stamp is published before the result, so whoever sees rows sees it.
+        self.read_at = time.time()
+        self.error = error
+        self.rows = rows
 
 
 def stop_without_progress(child, expired):
@@ -459,7 +478,7 @@ def run(root, duration=None, ready=None, *, process_source=None):
                 raise finished.error
             else:
                 found, current = process_records(finished.rows, seen)
-                observed = time.time()
+                observed = finished.read_at
                 for pid, start in sorted(seen.keys() - current):
                     _stamp, item = seen.pop((pid, start))
                     record(db, "process_end", {field: item[field] for field in CALLER_FIELDS}, observed)
@@ -496,15 +515,16 @@ def run(root, duration=None, ready=None, *, process_source=None):
                 if scan is not None and not scan.is_alive():
                     finish_scan()
                     db.commit()
-                if now >= next_process:
+                # A tick that finds the earlier scan still in flight stays due, so the
+                # next scan starts when that one ends and not a whole pace later.
+                if now >= next_process and scan is None:
                     next_process = now + PROCESS_INTERVAL
-                    if scan is None:
-                        if previous is not None:
-                            max_gap = max(max_gap, now - previous)
-                        previous = now
-                        scans += 1
-                        scan = Scan(source)
-                        scan.start()
+                    if previous is not None:
+                        max_gap = max(max_gap, now - previous)
+                    previous = now
+                    scans += 1
+                    scan = Scan(source)
+                    scan.start()
                 if now >= next_quota:
                     record(db, "sampling", {"run_id": run_id, "scans": scans, "failures": failures,
                                              "max_gap_seconds": max_gap, "process_interval": PROCESS_INTERVAL})
@@ -533,7 +553,10 @@ def run(root, duration=None, ready=None, *, process_source=None):
                         verdict.start()
                     db.commit()
                     next_quota = time.monotonic() + QUOTA_INTERVAL
-                time.sleep(max(0, min(next_process, next_quota) - time.monotonic()))
+                pause = max(0, min(next_process, next_quota) - time.monotonic())
+                if scan is not None and pause == 0:
+                    pause = PROCESS_INTERVAL / 10  # a due tick waits for the scan in flight
+                time.sleep(pause)
         finally:
             if ready is not None:
                 os.close(ready)
