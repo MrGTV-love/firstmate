@@ -350,14 +350,26 @@ secondmate_child_task_ids() {  # <secondmate-home>
     }
     {
       sub(/\r$/, "")
-      if (match($0, /^[-*][ \t]+\*\*[A-Za-z0-9_-][A-Za-z0-9._-]*\*\*[ \t]+-[ \t]/)) {
-        id = substr($0, 1, RLENGTH)
+      bold = match($0, /^[-*][ \t]+\*\*[A-Za-z0-9_-][A-Za-z0-9._-]*\*\*[ \t]+-[ \t]/)
+      bold_len = RLENGTH
+      if (!bold && $0 !~ /^[-*][ \t]+\[[ xX~]\][ \t]/) next
+      tagged = 0
+      tags = $0
+      while (match(tags, /\[id:[ \t]*[A-Za-z0-9_-][A-Za-z0-9._-]*\]/)) {
+        id = substr(tags, RSTART + 4, RLENGTH - 5)
+        sub(/^[ \t]+/, "", id)
+        emit(id)
+        tagged = 1
+        tags = substr(tags, RSTART + RLENGTH)
+      }
+      if (tagged) next
+      if (bold) {
+        id = substr($0, 1, bold_len)
         sub(/^[-*][ \t]+\*\*/, "", id)
         sub(/\*\*.*$/, "", id)
         emit(id)
         next
       }
-      if ($0 !~ /^[-*][ \t]+\[[ xX~]\][ \t]/) next
       rest = $0
       sub(/^[-*][ \t]+\[[ xX~]\][ \t]+/, "", rest)
       if (match(rest, /^\[[A-Za-z0-9_-][A-Za-z0-9._-]*\]/)) {
@@ -366,13 +378,6 @@ secondmate_child_task_ids() {  # <secondmate-home>
       } else if (match(rest, /^[A-Za-z0-9_-][A-Za-z0-9._-]*/)) {
         after = substr(rest, RLENGTH + 1)
         if (after == "" || after ~ /^([ \t]+-[ \t]|:| \()/) emit(substr(rest, 1, RLENGTH))
-      }
-      tags = rest
-      while (match(tags, /\[id:[ \t]*[A-Za-z0-9_-][A-Za-z0-9._-]*\]/)) {
-        id = substr(tags, RSTART + 4, RLENGTH - 5)
-        sub(/^[ \t]+/, "", id)
-        emit(id)
-        tags = substr(tags, RSTART + RLENGTH)
       }
     }
   ' "$f"

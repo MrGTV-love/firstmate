@@ -237,6 +237,9 @@ test_backlog_rows_yield_only_their_task_ids() {
   done
   rc=$(run_send "$case_dir" "$fb" fm-machinery --answers-none "Fix the build, Review it, then add Some tests for task-alpha.")
   expect_code 0 "$rc" "prose words that open a checkbox row are not task ids: $(cat "$case_dir/err")"
+  printf '%s\n' '- [ ] fix: investigate timeout [id: task-alpha]' '- [ ] [note] Tagged [id: task-beta]' > "$case_dir/sm/data/backlog.md"
+  rc=$(run_send "$case_dir" "$fb" fm-machinery --answers-none "For task-alpha, fix the timeout and note it.")
+  expect_code 0 "$rc" "an [id: ] tag replaces the leading-title and bracketed-prefix guesses: $(cat "$case_dir/err")"
   pass "backlog rows yield bracketed, tagged, and delimited ids, never prose words"
 }
 

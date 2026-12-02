@@ -1584,13 +1584,16 @@ test_ship_scaffolds_teach_the_closes_line() {
 
   FM_HOME="$home" "$ROOT/bin/fm-brief.sh" brief-closes-local alpha --mode local-only >/dev/null 2>&1 \
     || fail "fm-brief.sh --mode local-only exited non-zero"
-  assert_no_grep 'Closes-backlog-item: brief-closes-local' "$(render_launch "$home/data/brief-closes-local/brief.md" FM_HOME="$home")" "the local-only brief taught a Closes-backlog-item: line it has no PR body for"
+  launch=$(render_launch "$home/data/brief-closes-local/brief.md" FM_HOME="$home") || fail "render-launch failed for brief-closes-local"
+  assert_no_grep 'Closes-backlog-item: brief-closes-local' "$launch" "the local-only brief taught a Closes-backlog-item: line it has no PR body for"
   FM_HOME="$home" "$ROOT/bin/fm-brief.sh" brief-closes-gerrit alpha --mode direct-PR --forge gerrit --shape squash >/dev/null 2>&1 \
     || fail "fm-brief.sh --forge gerrit exited non-zero"
-  assert_no_grep 'Closes-backlog-item: brief-closes-gerrit' "$(render_launch "$home/data/brief-closes-gerrit/brief.md" FM_HOME="$home")" "the Gerrit brief taught a Closes-backlog-item: line it has no PR body for"
+  launch=$(render_launch "$home/data/brief-closes-gerrit/brief.md" FM_HOME="$home") || fail "render-launch failed for brief-closes-gerrit"
+  assert_no_grep 'Closes-backlog-item: brief-closes-gerrit' "$launch" "the Gerrit brief taught a Closes-backlog-item: line it has no PR body for"
   FM_HOME="$home" "$ROOT/bin/fm-brief.sh" brief-closes-scout alpha --scout >/dev/null 2>&1 \
     || fail "fm-brief.sh --scout exited non-zero"
-  assert_no_grep 'Closes-backlog-item: brief-closes-scout' "$(render_launch "$home/data/brief-closes-scout/brief.md" FM_HOME="$home")" "the scout brief taught the Closes-backlog-item: line"
+  launch=$(render_launch "$home/data/brief-closes-scout/brief.md" FM_HOME="$home") || fail "render-launch failed for brief-closes-scout"
+  assert_no_grep 'Closes-backlog-item: brief-closes-scout' "$launch" "the scout brief taught the Closes-backlog-item: line"
   pass "fm-brief.sh: every forge-PR delivery teaches the Closes-backlog-item: line and its re-check route; local-only, Gerrit and scout briefs do not"
 }
 

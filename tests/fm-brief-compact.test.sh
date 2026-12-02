@@ -247,7 +247,7 @@ ROWS
   done
   while IFS='|' read -r label edit expect; do
     [ -n "$label" ] || continue
-    { cat "$scout"; printf '\n# Promoted to ship\nDelivery contract: mode=direct-PR%s\nShip branch: fm/strict-scout\n' "$edit"; } > "$bad"
+    { cat "$scout"; printf '\n# Current delivery mode contract\nDelivery contract: mode=direct-PR%s\nShip branch: fm/strict-scout\n' "$edit"; } > "$bad"
     expect_render_refusal "$home" "$bad" "$label" "$expect"
   done <<'ROWS'
 a promoted scout with a gerrit stack shape| forge=gerrit shape=stack|only shape=squash is supported
@@ -256,15 +256,22 @@ a promoted scout with an empty shape token| forge=gerrit shape=|only shape=squas
 a promoted scout with a shape and no gerrit forge| shape=squash|without forge=gerrit
 ROWS
   for edit in ' forge=gerrit shape=squash' ''; do
-    { cat "$scout"; printf '\n# Promoted to ship\nDelivery contract: mode=direct-PR%s\nShip branch: fm/strict-scout\n' "$edit"; } > "$bad"
+    { cat "$scout"; printf '\n# Current delivery mode contract\nDelivery contract: mode=direct-PR%s\nShip branch: fm/strict-scout\n' "$edit"; } > "$bad"
     FM_HOME="$home" "$BRIEF_BIN" --render-launch "$bad" > "$TMP_ROOT/shape.out" 2> "$TMP_ROOT/shape.err" \
       || fail "a promoted scout with a squash or omitted shape must render: $(cat "$TMP_ROOT/shape.err")"
   done
-  { cat "$scout"; printf '\n# Home brief additions\nDelivery contract: project policy\n\n# Promoted to ship\nDelivery contract: mode=direct-PR forge=gerrit shape=stack\nShip branch: fm/strict-scout\n'; } > "$bad"
+  { cat "$scout"; printf '\n# Home brief additions\nDelivery contract: project policy\n\n# Current delivery mode contract\nDelivery contract: mode=direct-PR forge=gerrit shape=stack\nShip branch: fm/strict-scout\n'; } > "$bad"
   expect_render_refusal "$home" "$bad" "a promoted scout with an earlier Delivery contract prose line and an appended stack shape" "only shape=squash is supported"
-  { cat "$scout"; printf '\n# Home brief additions\nDelivery contract: project policy\n\n# Promoted to ship\nDelivery contract: mode=direct-PR\nShip branch: fm/strict-scout\n'; } > "$bad"
+  { cat "$scout"; printf '\n# Home brief additions\nDelivery contract: project policy\n\n# Current delivery mode contract\nDelivery contract: mode=direct-PR\nShip branch: fm/strict-scout\n'; } > "$bad"
   FM_HOME="$home" "$BRIEF_BIN" --render-launch "$bad" > "$TMP_ROOT/shape.out" 2> "$TMP_ROOT/shape.err" \
     || fail "a promoted scout with an earlier Delivery contract prose line and valid appended contract must render: $(cat "$TMP_ROOT/shape.err")"
+  { cat "$scout"; printf '\n# Home brief additions\nDelivery contract: mode=direct-PR forge=gerrit shape=stack\n'; } > "$bad"
+  FM_HOME="$home" "$BRIEF_BIN" --render-launch "$bad" > "$TMP_ROOT/shape.out" 2> "$TMP_ROOT/shape.err" \
+    || fail "an authored example contract before any promotion must not reject a scout: $(cat "$TMP_ROOT/shape.err")"
+  { cat "$scout"; printf '\n# Home brief additions\nDelivery contract: mode=local-only\n\n# Current delivery mode contract\nDelivery contract: mode=direct-PR forge=gerrit shape=stack\nShip branch: fm/strict-scout\n'; } > "$bad"
+  expect_render_refusal "$home" "$bad" "a promoted scout whose generated contract carries a stack shape beside an authored example" "only shape=squash is supported"
+  { printf '# Task\n\n# Setup\nauthored\n\n'; cat "$ship"; } > "$bad"
+  expect_render_refusal "$home" "$bad" "an authored unfenced # Setup before the scaffold Setup" "unfenced '# Setup' sections"
   awk '{ print } /^Ship branch: / { print "This is a SCOUT task: the deliverable is a written report, not a PR." }' "$ship" > "$bad"
   expect_render_refusal "$home" "$bad" "a ship that also carries the scout line" "exactly one kind line"
   sed '/^This is a SCOUT task: /d' "$scout" > "$bad"
@@ -402,7 +409,7 @@ ROWS
       || fail "could not scaffold the compact scout brief"
     sed -e 's/{TASK}/Exercise relaunch behavior./' -e 's/{FIRSTMATE_SPEC}/Keep the recorded base./' "$brief" > "$brief.new" \
       && mv "$brief.new" "$brief"
-    printf '\n# Home brief additions\nDelivery contract: project policy\n\n# Promoted to ship\nDelivery contract: mode=no-mistakes forge=gerrit shape=stack\nShip branch: fm/rl43\n' >> "$brief"
+    printf '\n# Home brief additions\nDelivery contract: project policy\n\n# Current delivery mode contract\nDelivery contract: mode=no-mistakes forge=gerrit shape=stack\nShip branch: fm/rl43\n' >> "$brief"
     printf 'claude' > "$dir/fake/command"
     out=$(run_control "$dir" rl43 relaunch --note "pick up where the last worker stopped" 2>&1); rc=$?
     [ "$rc" -ne 0 ] || fail "control relaunch on promoted scout with earlier prose line and appended shape=stack must refuse: $out"

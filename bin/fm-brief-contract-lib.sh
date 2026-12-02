@@ -18,6 +18,7 @@ _fm_brief_contract_quote() {
 }
 
 FM_BRIEF_COMPACT_FORMAT_LINE='Brief format: compact-v1'
+FM_BRIEF_PROMOTION_CONTRACT_HEADING='# Current delivery mode contract'
 FM_BRIEF_SCOUT_LINE='This is a SCOUT task: the deliverable is a written report, not a PR.'
 
 # Print one part of a compact brief, reading headings and Setup lines the way
@@ -26,11 +27,11 @@ FM_BRIEF_SCOUT_LINE='This is a SCOUT task: the deliverable is a written report, 
 # the unenabled Herdr gate section), setup (Setup lines up to its first
 # unfenced heading, minus the format marker), setup-unfenced (the same lines
 # without fenced blocks, for metadata), tail (everything after them),
-# tail-unfenced (the tail without fenced blocks, for a promoted scout's
+# promotion (the unfenced lines after the last generated promotion heading, for a promoted scout's
 # appended ship contract).
-_fm_brief_contract_part() {  # <brief-path> <task|setup|setup-unfenced|tail|tail-unfenced>
-  awk -v part="$2" -v marker_line="$FM_BRIEF_COMPACT_FORMAT_LINE" '
-    BEGIN { sec = "pre" }
+_fm_brief_contract_part() {  # <brief-path> <task|setup|setup-unfenced|setup-headings|setup-marker|tail|promotion>
+  awk -v part="$2" -v marker_line="$FM_BRIEF_COMPACT_FORMAT_LINE" -v promo_heading="$FM_BRIEF_PROMOTION_CONTRACT_HEADING" '
+    BEGIN { sec = "pre"; promo = "" }
     {
       sub(/\r$/, "")
       line = $0
@@ -57,6 +58,12 @@ _fm_brief_contract_part() {  # <brief-path> <task|setup|setup-unfenced|tail|tail
         }
       }
       plain = !is_fence && !was_fenced
+      if (plain && scan ~ /^#+([[:space:]]|$)/) in_setup = (line == "# Setup")
+      if (plain && line == "# Setup" && part == "setup-headings") print line
+      if (plain && in_setup && line == marker_line && part == "setup-marker") print line
+      if (plain && sec == "tail" && line == promo_heading) promo = ""
+      else if (plain && sec == "tail" && part == "promotion" && promo_seen) promo = promo line "\n"
+      if (plain && sec == "tail" && line == promo_heading) promo_seen = 1
       if (plain && sec != "setup" && sec != "tail" && scan ~ /^#([[:space:]]|$)/) {
         if (line == "# Setup") { sec = "setup"; next }
         if (line == "# Task" && sec == "pre") sec = "task"
@@ -67,16 +74,17 @@ _fm_brief_contract_part() {  # <brief-path> <task|setup|setup-unfenced|tail|tail
       if (sec == "setup") {
         if (plain && line == marker_line && part != "setup-unfenced") next
         if (part == "setup" || (part == "setup-unfenced" && plain)) print line
-      } else if (sec == part || (part == "tail-unfenced" && sec == "tail" && plain)) {
+      } else if (sec == part) {
         print line
       }
     }
+    END { if (part == "promotion") printf "%s", promo }
   ' "$1"
 }
 
 fm_brief_is_compact_scaffold() {  # <brief-path>
   [ -f "$1" ] || return 1
-  _fm_brief_contract_part "$1" setup-unfenced 2>/dev/null | grep -qxF "$FM_BRIEF_COMPACT_FORMAT_LINE"
+  [ -n "$(_fm_brief_contract_part "$1" setup-marker 2>/dev/null)" ]
 }
 
 # The lines that carry a brief's delivery metadata, the one scope the render and
@@ -91,7 +99,7 @@ fm_brief_delivery_meta() {  # <brief-path>
   fi
   meta=$(_fm_brief_contract_part "$1" setup-unfenced)
   if printf '%s\n' "$meta" | grep -qxF -- "$FM_BRIEF_SCOUT_LINE"; then
-    _fm_brief_contract_part "$1" tail-unfenced
+    _fm_brief_contract_part "$1" promotion
   else
     printf '%s\n' "$meta"
   fi
@@ -198,7 +206,12 @@ _fm_brief_contract_values_check() {  # <brief-path> <brief-description> <contrac
 # on the Delivery contract line fm_brief_delivery_meta reads (a ship's Setup
 # line, or the ship contract a promoted scout carries after Setup).
 fm_brief_compact_kind() {  # <brief-path> [expected-kind]
-  local brief=$1 want=${2:-} meta contracts scouts kind herdr branch contract_line
+  local brief=$1 want=${2:-} meta contracts scouts kind herdr branch contract_line setups
+  setups=$(_fm_brief_contract_part "$brief" setup-headings | grep -c . || true)
+  if [ "$setups" -ne 1 ]; then
+    echo "error: $brief is a compact brief with $setups unfenced '# Setup' sections; it must have exactly one, so re-scaffold it with bin/fm-brief.sh" >&2
+    return 1
+  fi
   meta=$(_fm_brief_contract_part "$brief" setup-unfenced) || return 1
   contracts=$(printf '%s\n' "$meta" | grep -c '^Delivery contract: ' || true)
   scouts=$(printf '%s\n' "$meta" | grep -cxF -- "$FM_BRIEF_SCOUT_LINE" || true)
@@ -233,7 +246,7 @@ fm_brief_compact_kind() {  # <brief-path> [expected-kind]
     _fm_brief_contract_shape_check "$brief" 'compact ship brief' "$contract_line" || return 1
     _fm_brief_contract_values_check "$brief" 'compact ship brief' "$contract_line" "$meta" || return 1
   else
-    contract_line=$(_fm_brief_contract_part "$brief" tail-unfenced | sed -n '/^Delivery contract: mode=/p' | head -n 1)
+    contract_line=$(_fm_brief_contract_part "$brief" promotion | sed -n '/^Delivery contract: mode=/p' | head -n 1)
     if [ -n "$contract_line" ]; then
       _fm_brief_contract_shape_check "$brief" 'promoted compact scout brief' "$contract_line" || return 1
       _fm_brief_contract_values_check "$brief" 'promoted compact scout brief' "$contract_line" "$meta" || return 1
