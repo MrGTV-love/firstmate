@@ -27,7 +27,9 @@
 #     logs one "S <script> <function>" record each time a shell first runs a
 #     command at a deeper BASH_SUBSHELL than the shell it was forked from;
 #   - a directory first on PATH holding one link per command name that already
-#     resolves on PATH. The link logs "X <name>" and then runs the real command.
+#     resolves on PATH, except bash. The link logs "X <name>" and then runs the
+#     real command. A bash start is counted by the BASH_ENV counter (its B
+#     record); the comment above pass_cost_shims gives the reason.
 # The watcher's terminal wait (the exported sleep below) logs "P <pass> <wait>".
 # Before it logs, it waits for the detached PR-ready pass and the detached
 # accounting launcher that the watcher started to end, so their work is counted
