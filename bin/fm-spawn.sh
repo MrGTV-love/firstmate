@@ -82,7 +82,12 @@
 #   steering inbox. This never rewrites a project's instruction files or a
 #   secondmate's charter.
 #   Ship/scout launches and relaunches integrate bin/fm-skill-pick.sh through
-#   that overlay. docs/configuration.md "Worker skill selection" owns selection,
+#   that overlay, except a canonical omp launch (not --omp-no-helpers) opted in
+#   through config/zero-context-skills or FM_ZERO_CONTEXT_SKILLS=1, which wires
+#   the per-turn picker instead and records skill_selection=zero-context-per-turn.
+#   A Claude worker is never opted in: --disable-slash-commands would disable the
+#   /exit that bin/fm-control.sh sends.
+#   docs/configuration.md "Worker skill selection" owns selection,
 #   supported brief transports, and recorded outcomes. The picker is bounded
 #   at 30 seconds and never stops a launch. Invocations retain numeric-only
 #   data/<id>/skill-selection-usage.<spawn_gen>.json, even before launch proof.
@@ -6964,10 +6969,18 @@ spawn_assert_agent_worktree
 
 # Judge only after entering the task copy so skill paths target the worker's
 # actual files. Raw commands without supported brief transport stay untouched.
+ZERO_CONTEXT_SKILLS=0
+if { [ "$KIND" = ship ] || [ "$KIND" = scout ]; } && [ "$RAW_LAUNCH" = 0 ] && [ "$OMP_NO_HELPERS" = 0 ] && [ "$HARNESS" = omp ] &&
+  { [ -f "$CONFIG/zero-context-skills" ] || [ "${FM_ZERO_CONTEXT_SKILLS:-0}" = 1 ]; }; then
+  ZERO_CONTEXT_SKILLS=1
+fi
 SKILL_SELECTION_BOUND=30
 SKILL_SELECTION_STATUS='' SKILL_SELECTION_REASON='' SKILL_SELECTION_PICKED=''
 SKILL_SELECTION_GEN=''
-if { [ "$KIND" = ship ] || [ "$KIND" = scout ]; } && [ "$RAW_LAUNCH" = 1 ] && [[ "$LAUNCH" != *'__BRIEF__'* ]] && [[ "$LAUNCH" != *'__BRIEFDOORBELL__'* ]] && [ "$HARNESS" != kimi ] && [ "$HARNESS" != rovo ]; then
+if [ "$ZERO_CONTEXT_SKILLS" = 1 ]; then
+  SKILL_SELECTION_STATUS=zero-context-per-turn
+  SKILL_SELECTION_REASON="per-turn zero-context skill picker enabled via config/zero-context-skills"
+elif { [ "$KIND" = ship ] || [ "$KIND" = scout ]; } && [ "$RAW_LAUNCH" = 1 ] && [[ "$LAUNCH" != *'__BRIEF__'* ]] && [[ "$LAUNCH" != *'__BRIEFDOORBELL__'* ]] && [ "$HARNESS" != kimi ] && [ "$HARNESS" != rovo ]; then
   SKILL_SELECTION_STATUS=undelivered
   SKILL_SELECTION_REASON="raw launch command has no supported brief transport"
   echo "skill selection for $ID: $SKILL_SELECTION_STATUS - $SKILL_SELECTION_REASON" >&2
@@ -7640,10 +7653,14 @@ EOF
       case "$native_helper_role" in '' | default) native_helper_role=pi/default ;; esac
       native_helpers=$(jq -cn --arg role "$native_helper_role" '{modelRoles: {smol: $role, tiny: $role}}') || exit 1
     fi
-    jq -n --arg model "$MODEL" --arg effort "$EFFORT" --argjson fallback "$native_fallback" --arg find "$native_find" --argjson helpers "$native_helpers" '
+    omp_zero_skills='{}'
+    if [ "${ZERO_CONTEXT_SKILLS:-0}" = 1 ]; then
+      omp_zero_skills='{"skills":{"manualSkills":["*"],"enableSkillCommands":true}}'
+    fi
+    jq -n --arg model "$MODEL" --arg effort "$EFFORT" --argjson fallback "$native_fallback" --arg find "$native_find" --argjson helpers "$native_helpers" --argjson zero_skills "$omp_zero_skills" '
       def effort_key($m; $e): if $e == "" then $m else $m + ":" + $e end;
       ([$fallback[] | effort_key(.model; .effort)]) as $chain |
-      $helpers + {find: {enabled: $find}, retry: {modelFallback: ($model | contains("/")), fallbackChains:
+      $helpers + $zero_skills + {find: {enabled: $find}, retry: {modelFallback: ($model | contains("/")), fallbackChains:
         (reduce ([{model:$model, effort:$effort}] + $fallback)[] as $p
           ({default: []}; if ($p.model | contains("/")) then
             .[$p.model] = [] | .[effort_key($p.model; $p.effort)] = [] else . end)
@@ -8172,6 +8189,9 @@ sq_piext=$(shell_quote "$STATE/$ID.pi-ext.ts")
 sq_piturnend=$(shell_quote "$PROJ_ABS/.pi/extensions/fm-primary-turnend-guard.ts")
 sq_piwatch=$(shell_quote "$PROJ_ABS/.pi/extensions/fm-primary-pi-watch.ts")
 sq_ompext=$(shell_quote "$STATE/$ID.omp-ext.ts")
+if [ "${ZERO_CONTEXT_SKILLS:-0}" = 1 ]; then
+  sq_ompext="$sq_ompext -e $(shell_quote "$FM_ROOT/extensions/omp-zero-ctx-skill-picker.ts")"
+fi
 sq_ompcfg=$(shell_quote "${OMP_WORKER_CFG:-$FM_ROOT/.omp/fm-worker-overlay.yml}")
 sq_ompsessioncfg=$(shell_quote "${OMP_SESSION_CFG:-$FM_ROOT/.omp/fm-session-overlay.yml}")
 if [ "$HARNESS" = omp ] && [ "$KIND" != secondmate ]; then
@@ -8315,6 +8335,10 @@ gemini) LAUNCH=${LAUNCH//__GEMINISETTINGS__/"$(shell_quote "$STATE_REAL/$ID.gemi
 omp)
   LAUNCH=${LAUNCH//__OMPBIN__/"$(shell_quote "$OMP_BIN")"}
   if [ "$RAW_LAUNCH" = 0 ]; then
+    if [ "${ZERO_CONTEXT_SKILLS:-0}" = 1 ]; then
+      mkdir -p "$guard_data/skill-picker" || exit 1
+      LAUNCH="FM_HOME=$(shell_quote "$FM_HOME") FM_CONFIG_OVERRIDE=$(shell_quote "$guard_config") FM_SKILL_STATE_DIR=$(shell_quote "$guard_data/skill-picker") FM_SKILL_PICKER_SESSION_ID=$(shell_quote "$ID") FM_SKILL_WORKSPACE=$(shell_quote "$WT") $LAUNCH"
+    fi
     if [ "${FM_OMP_CODEX_ATTEMPT_CAPTURE:-0}" = 1 ] && [ "$KIND" != secondmate ]; then
       LAUNCH="FM_OMP_CODEX_ATTEMPT_JOURNAL=$(shell_quote "$TASK_TMP/omp-codex-attempts.$SPAWN_GEN.jsonl") $LAUNCH"
     else

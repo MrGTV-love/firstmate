@@ -6644,23 +6644,30 @@ def merge_kept_settings(kept_path: Path, active_path: Path, task_id: str, worktr
                 "the fresh wiring is written without them, and protections that exist only in those bytes are NOT effective"
             )
     fresh = json.loads(active_path.read_text(encoding="utf-8"))
-    ours = ("fm-busy-event.sh", "fm-jev-guard-hook.sh")
+    ours = ("fm-busy-event.sh", "fm-jev-guard-hook.sh", "fm-claude-skill-hook.sh")
 
-    def is_foreign(entry: Any) -> bool:
+    def without_ours(entry: Any) -> Any:
         hooks = entry.get("hooks") if isinstance(entry, dict) else None
         if not isinstance(hooks, list):
-            return True
-        return not all(
-            isinstance(h, dict) and any(m in str(h.get("command", "")) for m in ours) and task_id in str(h.get("command", ""))
+            return entry
+        kept_hooks = [
+            h
             for h in hooks
-        )
+            if not (isinstance(h, dict) and any(m in str(h.get("command", "")) for m in ours) and task_id in str(h.get("command", "")))
+        ]
+        return dict(entry, hooks=kept_hooks) if kept_hooks else None
 
     merged = dict(fresh)
-    merged_hooks = dict(old.get("hooks") if isinstance(old.get("hooks"), dict) else {})
+    merged_hooks: dict[str, Any] = {}
+    for event, entries in (old.get("hooks") if isinstance(old.get("hooks"), dict) else {}).items():
+        if not isinstance(entries, list):
+            merged_hooks[event] = entries
+            continue
+        pruned = [e for e in map(without_ours, entries) if e is not None]
+        if pruned:
+            merged_hooks[event] = pruned
     for event, entries in (fresh.get("hooks") or {}).items():
-        cur_list = merged_hooks.get(event, [])
-        kept_entries = [e for e in cur_list if is_foreign(e)] if isinstance(cur_list, list) else []
-        merged_hooks[event] = kept_entries + entries
+        merged_hooks[event] = (merged_hooks[event] if isinstance(merged_hooks.get(event), list) else []) + entries
     merged["hooks"] = merged_hooks
     rules = old.get("permissions") if isinstance(old.get("permissions"), dict) else {}
     filtered_rules = {k: rules[k] for k in ("allow", "deny", "ask") if k in rules}

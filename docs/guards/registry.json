@@ -179,7 +179,8 @@
     "main-checkout-commit",
     "disk-free-floor",
     "tier1-reap-active-records",
-    "guard-readiness-gate"
+    "guard-readiness-gate",
+    "skill-turn-delivery-source-verified"
   ],
   "guards": [
     {
@@ -7567,6 +7568,49 @@
           "demotion": "Remove once P12 is no longer time-critical."
         }
       ],
+      "instrumented": false,
+      "status": "active"
+    },
+    {
+      "id": "skill-turn-delivery-source-verified",
+      "version": "1",
+      "owner": "bin/fm-skill-turn.mjs",
+      "sites": [
+        {
+          "file": "bin/fm-skill-turn.mjs",
+          "match": "## Refused skills (not loaded"
+        },
+        {
+          "file": "bin/fm-skill-turn.mjs",
+          "match": "<skill-picker-notice status=\"refused\"",
+          "count": 2
+        },
+        {
+          "file": "bin/fm-skill-turn.mjs",
+          "match": "the reason for each refused skill"
+        },
+        {
+          "file": "bin/fm-skill-turn.mjs",
+          "match": "The skill picker refused to load these skills"
+        }
+      ],
+      "invariant": "bin/fm-skill-turn.mjs delivers a selected skill to the agent only when the skill is eligible for that invocation with a SKILL.md that still verifies inside an authorized skill root at delivery time, naming every withheld skill with its reason code in the rendered context.",
+      "layer": "runtime-block",
+      "source": "the turn's selected targets from the compiled skill index, each target's user_invocable flag on an explicit slash invocation, its recorded content_sha256, and authorizeSkillFile in bin/fm-skill-index.mjs over the entry path, the authorized skill roots, the real path and the SHA-256 of the SKILL.md on disk",
+      "trigger": "deliver() in bin/fm-skill-turn.mjs meets a target that an explicit slash invocation names while it is user-invocable: false (not_user_invocable), that carries no 64-hex content_sha256 (missing_content_sha256), or that authorizeSkillFile rejects: an unreadable path, a target that is not a regular SKILL.md file, a real path outside the authorized skill roots, a real path that changed since selection, or a content hash that changed since selection",
+      "decision": "deny",
+      "fail_direction": "closed",
+      "remedy": "restore the named SKILL.md inside an authorized skill root and run node bin/fm-skill-index.mjs build --workspace <workspace> --json to confirm the index lists it; for not_user_invocable send the request without the slash invocation, because the skill is agent-only",
+      "budget": 1,
+      "budget_reason": "one refusal per withheld skill per turn; the turn still returns its other skills and exits 0",
+      "telemetry": "none; the refused list in the fm-skill-turn.mjs JSON result and the refused notice in rendered_context are caller diagnostics, not an implemented guard event emitter",
+      "test": "tests/fm-skill-turn.test.sh, tests/fm-skill-turn-security.test.sh",
+      "tier": "C",
+      "harm": "reversible",
+      "proxy": false,
+      "proxy_reason": "",
+      "precheck_gap": "",
+      "exemptions": [],
       "instrumented": false,
       "status": "active"
     }
