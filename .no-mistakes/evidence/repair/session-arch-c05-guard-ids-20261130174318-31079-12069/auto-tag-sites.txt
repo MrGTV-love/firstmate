@@ -1,0 +1,35 @@
+## fixture: one telemetry selector ('gguard deny') + one legacy refusal selector ('REFUSED-LEGACY')
+#!/usr/bin/env bash
+"$SCRIPT_DIR/fm-guard-event.sh" gguard deny --rule x 2>/dev/null || true
+echo "REFUSED-LEGACY cannot proceed" >&2
+exit 1
+## before: enforce
+AUDIT_SUMMARY mode=enforce guards=1 violations=0 allowlisted=0 stale=0 shown=0 missing=0 resurrected=0
+## --auto-tag-sites
+AUTO_TAG_SUMMARY guards_migrated=0 tags_inserted=0 files_modified=0
+exit=0
+## file after
+#!/usr/bin/env bash
+"$SCRIPT_DIR/fm-guard-event.sh" gguard deny --rule x 2>/dev/null || true
+echo "REFUSED-LEGACY cannot proceed" >&2
+exit 1
+## registry sites after
+[{"file": "bin/gguard.sh", "match": "gguard deny"}, {"file": "bin/gguard.sh", "match": "REFUSED-LEGACY"}]
+## after: enforce
+AUDIT_SUMMARY mode=enforce guards=1 violations=0 allowlisted=0 stale=0 shown=0 missing=0 resurrected=0
+exit=0
+## real overlay: --auto-tag-sites --dry-run
+AUTO_TAG_SUMMARY guards_migrated=66 tags_inserted=76 files_modified=39
+exit=0
+overlay selectors still declared: 765
+
+## contrast: same file, only the legacy refusal selector declared
+AUTO_TAG_SUMMARY guards_migrated=1 tags_inserted=1 files_modified=1
+exit=0
+#!/usr/bin/env bash
+"$SCRIPT_DIR/fm-guard-event.sh" gguard deny --rule x 2>/dev/null || true
+# fm-guard: gguard
+echo "REFUSED-LEGACY cannot proceed" >&2
+exit 1
+sites after: null
+AUDIT_SUMMARY mode=enforce guards=1 violations=0 allowlisted=0 stale=0 shown=0 missing=0 resurrected=0

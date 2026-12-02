@@ -11,6 +11,5 @@ ok - G-12 every registered remedy carries an executable token or path
 ok - G-22 gate containment names the one-command lab home it permits
 ok - G-01 supervision repair instruction renders a runnable command
 ok - G-31 every registered guard resolves to >=1 live emission site including relaunch/spawn billing and slack retarget
-ok - G-32 omitting the relaunch credential refusal or leaving only Slack --help text fails enforce audit with E1
+ok - G-32 omitting relaunch billing, Slack refusals, or merge check telemetry/refusal sites fails enforce audit with E1
 ok - fm-guard-audit-closure
-./tests/fm-guard-audit-closure.test.sh  58.56s user 21.19s system 41% cpu 3:09.89 total

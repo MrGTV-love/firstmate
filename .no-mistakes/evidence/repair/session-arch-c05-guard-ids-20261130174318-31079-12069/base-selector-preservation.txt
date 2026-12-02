@@ -1,0 +1,9 @@
+base selectors (as id,file,match,within)=750 target=765 base selectors no longer declared=4
+  LOST ('guard-lint-touched-registry', 'bin/fm-guard-lint.sh', 'fm-guard-event.sh" guard-lint-touched-registry', None)
+  LOST ('slack-dm-retarget-pending-work', 'bin/fm-slack-check.sh', 'A retarget that still refuses with dm_user_changed_with_pending_work', None)
+  LOST ('slack-dm-retarget-pending-work', 'bin/fm-slack-check.sh', 'Retarget refuses while the old DM has pending work', None)
+  LOST ('slack-request-resolve-failed-only', 'bin/fm-slack-check.sh', 'call and refuses an unknown ts or a request that is not failed.', None)
+
+Note on the 4 base selectors not carried over verbatim:
+- guard-lint-touched-registry: bin/fm-guard-lint.sh was deleted; the telemetry selector now points at bin/fm_guard_audit.py ('"guard-lint-touched-registry", decision').
+- the 3 Slack selectors matched only comment/--help text in bin/fm-slack-check.sh (lines 16-68); they are replaced by selectors on the real `raise SlackError(...)` refusals in bin/fm_slack_watch.py.

@@ -1,0 +1,178 @@
+## control: one live refusal is clean
+   file bin/gguard.sh:
+     | #!/usr/bin/env bash
+     | fm_refuse gguard 'denied'
+   exit=0 findings=[]
+   expected=[]  => PASS
+## review counterexample 1: quoted { in usage() must not swallow later live code
+   file bin/gguard.sh:
+     | #!/usr/bin/env bash
+     | usage() { echo "{"; }
+     | fm_refuse unknown-id blocked
+   exit=1 findings=[('E1', 'gguard'), ('E2', 'unknown-id')]
+   expected=[('E1', 'gguard'), ('E2', 'unknown-id')]  => PASS
+## review counterexample 2: quoted } must not end usage() early
+   file bin/gguard.sh:
+     | #!/usr/bin/env bash
+     | usage() { echo "}"; fm_refuse gguard blocked; }
+   exit=1 findings=[('E1', 'gguard')]
+   expected=[('E1', 'gguard')]  => PASS
+## mixed same line: live refusal after usage() on one line counts
+   file bin/gguard.sh:
+     | #!/usr/bin/env bash
+     | usage() { echo "}"; fm_refuse unknown-id example; }; fm_refuse gguard blocked
+   exit=0 findings=[]
+   expected=[]  => PASS
+## heredoc with ) and } inside $() in usage()
+   file bin/gguard.sh:
+     | #!/usr/bin/env bash
+     | usage() {
+     |   x=$(cat <<'EOF'
+     | )
+     | }
+     | EOF
+     |   )
+     |   fm_refuse gguard blocked
+     | }
+     | fm_refuse unknown-id blocked
+   exit=1 findings=[('E1', 'gguard'), ('E2', 'unknown-id')]
+   expected=[('E1', 'gguard'), ('E2', 'unknown-id')]  => PASS
+## multiline case inside $() with quoted ';; esac }'
+   file bin/gguard.sh:
+     | #!/usr/bin/env bash
+     | usage() {
+     |   x=$(case "$1" in
+     |     (a) echo ';; esac }' ;;
+     |     b) echo esac ;;
+     |   esac)
+     |   fm_refuse gguard blocked
+     | }
+     | fm_refuse unknown-id blocked
+   exit=1 findings=[('E1', 'gguard'), ('E2', 'unknown-id')]
+   expected=[('E1', 'gguard'), ('E2', 'unknown-id')]  => PASS
+## time / coproc / &> inside usage()
+   file bin/gguard.sh:
+     | #!/usr/bin/env bash
+     | usage() {
+     |   time -p { echo hi; }
+     |   coproc worker { echo hi; }
+     |   echo &>/dev/null }
+     |   fm_refuse gguard blocked
+     | }
+     | fm_refuse unknown-id blocked
+   exit=1 findings=[('E1', 'gguard'), ('E2', 'unknown-id')]
+   expected=[('E1', 'gguard'), ('E2', 'unknown-id')]  => PASS
+## parameter expansion with braces ${x:-"}"} in usage()
+   file bin/gguard.sh:
+     | #!/usr/bin/env bash
+     | usage() { echo "${x:-"}"}" # } comment
+     |   fm_refuse gguard blocked
+     | }
+     | fm_refuse unknown-id blocked
+   exit=1 findings=[('E1', 'gguard'), ('E2', 'unknown-id')]
+   expected=[('E1', 'gguard'), ('E2', 'unknown-id')]  => PASS
+## unclosed usage() masks nothing: an unregistered id after it is still caught
+   file bin/gguard.sh:
+     | #!/usr/bin/env bash
+     | fm_refuse gguard blocked
+     | usage() {
+     |   echo hi
+     | fm_refuse unknown-id blocked
+   exit=1 findings=[('E2', 'unknown-id')]
+   expected=[('E2', 'unknown-id')]  => PASS
+## usage() closes properly, live refusal after it is clean
+   file bin/gguard.sh:
+     | #!/usr/bin/env bash
+     | usage() {
+     |   echo "{ }} {"
+     |   cat <<EOF
+     | }
+     | EOF
+     | }
+     | fm_refuse gguard blocked
+   exit=0 findings=[]
+   expected=[]  => PASS
+## telemetry writer alone never satisfies E1
+   file bin/gguard.sh:
+     | #!/usr/bin/env bash
+     | "$SCRIPT_DIR/fm-guard-event.sh" gguard deny --rule x 2>/dev/null || true
+   sites: [{"file": "bin/gguard.sh", "match": "gguard deny"}]
+   exit=1 findings=[('E1', 'gguard')]
+   expected=[('E1', 'gguard')]  => PASS
+## telemetry selector + tagged refusal is clean
+   file bin/gguard.sh:
+     | #!/usr/bin/env bash
+     | "$SCRIPT_DIR/fm-guard-event.sh" gguard deny --rule x 2>/dev/null || true
+     | # fm-guard: gguard
+     | exit 1
+   sites: [{"file": "bin/gguard.sh", "match": "gguard deny"}]
+   exit=0 findings=[]
+   expected=[]  => PASS
+## declared telemetry selector disappears while tag remains -> E1
+   file bin/gguard.sh:
+     | #!/usr/bin/env bash
+     | # fm-guard: gguard
+     | exit 1
+   sites: [{"file": "bin/gguard.sh", "match": "gguard deny"}]
+   exit=1 findings=[('E1', 'gguard')]
+   expected=[('E1', 'gguard')]  => PASS
+## declared telemetry selector only inside usage() help -> E1
+   file bin/gguard.sh:
+     | #!/usr/bin/env bash
+     | usage() { "$SCRIPT_DIR/fm-guard-event.sh" gguard deny --rule x 2>/dev/null || true; }
+     | # fm-guard: gguard
+     | exit 1
+   sites: [{"file": "bin/gguard.sh", "match": "gguard deny"}]
+   exit=1 findings=[('E1', 'gguard')]
+   expected=[('E1', 'gguard')]  => PASS
+## JS: quoted { in usage() does not swallow later live code
+   file bin/gguard.mjs:
+     | function usage() { console.log("{"); }
+     | fmRefuse("unknown-id", "x");
+   exit=1 findings=[('E1', 'gguard'), ('E2', 'unknown-id')]
+   expected=[('E1', 'gguard'), ('E2', 'unknown-id')]  => PASS
+## JS: regex with braces after if(...)
+   file bin/gguard.mjs:
+     | function usage() { if (a) /}/; fmRefuse("gguard", "x"); }
+     | function showUsage() { if (a) /{/g.test(s); }
+     | fmRefuse("unknown-id", "x");
+   exit=1 findings=[('E1', 'gguard'), ('E2', 'unknown-id')]
+   expected=[('E1', 'gguard'), ('E2', 'unknown-id')]  => PASS
+## JS: template literal with } and ${} in usage(); live refusal after is clean
+   file bin/gguard.mjs:
+     | function usage() { console.log(`} ${ {a:1}.a } {`); fmRefuse("unknown-id", "example"); }
+     | fmRefuse("gguard", "x");
+   exit=0 findings=[]
+   expected=[]  => PASS
+## TS: generic + object-literal union return type
+   file bin/gguard.ts:
+     | function usage<T extends { a: string }>(x: T): { b: string } | null { console.log("}"); fmRefuse("gguard", "x"); }
+     | fmRefuse("unknown-id", "x");
+   exit=1 findings=[('E1', 'gguard'), ('E2', 'unknown-id')]
+   expected=[('E1', 'gguard'), ('E2', 'unknown-id')]  => PASS
+## TS: function-expression help vs plain object literal named usage
+   file bin/gguard.ts:
+     | const showHelp = function() { console.log("}"); fmRefuse("gguard", "x"); };
+     | const usage = { msg: fmRefuse("unknown-id", "x") };
+   exit=1 findings=[('E1', 'gguard'), ('E2', 'unknown-id')]
+   expected=[('E1', 'gguard'), ('E2', 'unknown-id')]  => PASS
+## JS: block-bodied arrow usage
+   file bin/gguard.mjs:
+     | const usage = () => { console.log("}"); fmRefuse("gguard", "x"); };
+     | fmRefuse("unknown-id", "x");
+   exit=1 findings=[('E1', 'gguard'), ('E2', 'unknown-id')]
+   expected=[('E1', 'gguard'), ('E2', 'unknown-id')]  => PASS
+## JS: expression-bodied arrow usage (run round-1 fix)
+   file bin/gguard.mjs:
+     | const usage = () => fmRefuse("gguard", "example");
+     | fmRefuse("unknown-id", "x");
+   exit=1 findings=[('E1', 'gguard'), ('E2', 'unknown-id')]
+   expected=[('E1', 'gguard'), ('E2', 'unknown-id')]  => PASS
+## JS: live refusal outside any help is clean
+   file bin/gguard.mjs:
+     | const usage = () => console.log("{");
+     | fmRefuse("gguard", "x");
+   exit=0 findings=[]
+   expected=[]  => PASS
+
+TOTAL cases=22 failed=0

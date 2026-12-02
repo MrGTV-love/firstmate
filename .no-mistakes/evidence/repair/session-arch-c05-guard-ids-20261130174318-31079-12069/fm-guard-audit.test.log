@@ -2,9 +2,9 @@ ok - Bash 3.2 fm_refuse lightweight 2/3-arg, fm_refuse_format, sanitization, exi
 ok - Node ESM fmRefuse / fm_refuse formatting, stderr toggle, sanitization, and guardId validation
 ok - TypeScript consumers of bin/fm_refuse.mjs get types from the shipped declarations (NodeNext and bundler)
 error: touched-registry comparison against 'HEAD' failed; no touched guard is cleared
-error: registry not found: /Users/charlesabrooker/tmp/fm-guard-audit.OyQOzV/fx-53/docs/guards/registry.json
-error: registry is not valid JSON with a guards array: /Users/charlesabrooker/tmp/fm-guard-audit.OyQOzV/fx-53/docs/guards/registry.json
-error: registry is not valid JSON with a guards array: /Users/charlesabrooker/tmp/fm-guard-audit.OyQOzV/fx-53/docs/guards/registry.json
+error: registry not found: /Users/charlesabrooker/tmp/fm-guard-audit.e6hg9S/fx-62/docs/guards/registry.json
+error: registry is not valid JSON with a guards array: /Users/charlesabrooker/tmp/fm-guard-audit.e6hg9S/fx-62/docs/guards/registry.json
+error: registry is not valid JSON with a guards array: /Users/charlesabrooker/tmp/fm-guard-audit.e6hg9S/fx-62/docs/guards/registry.json
 error: unknown mode 'bogus'
 usage: fm_guard_audit.py [-h] [--mode MODE] [--base BASE] [--root ROOT]
                          [--registry REGISTRY] [--allowlist ALLOWLIST]
@@ -12,7 +12,7 @@ usage: fm_guard_audit.py [-h] [--mode MODE] [--base BASE] [--root ROOT]
                          [--counts] [--json] [--auto-tag-sites] [--dry-run]
 fm_guard_audit.py: error: unrecognized arguments: --no-such-flag
 error: --dry-run requires --auto-tag-sites
-error: root is not a directory: /Users/charlesabrooker/tmp/fm-guard-audit.OyQOzV/no-such-root
+error: root is not a directory: /Users/charlesabrooker/tmp/fm-guard-audit.e6hg9S/no-such-root
 INFO inventory: active=1 retired=0 beyond_audit=0 excluded=0 audited=1 beyond_audit_active=0
 VIOLATION R1 inventory: guard entry has empty or non-string id
 VIOLATION E2 gguard: bin/gguard.sh:2 emits unregistered semantic guard id 'gguard'
@@ -60,4 +60,3 @@ AUDIT_SUMMARY mode=new-or-touched guards=2 violations=1 allowlisted=0 stale=0 sh
 AUDIT_SUMMARY mode=new-or-touched guards=2 violations=0 allowlisted=0 stale=0 shown=0 missing=0 resurrected=0
 ok - In-process Python fm_refuse.py and fm_guard_audit.py R1-R9, E1/E2, W1, X1, S5, and telemetry contracts
 ok - fm-guard-audit
-./tests/fm-guard-audit.test.sh  4.40s user 8.06s system 46% cpu 26.867 total

@@ -1,0 +1,36 @@
+## delete merge-checks-green bypass: neutralized bin/fm-pr-merge.sh line(s) [2272]
+   exit=1
+   VIOLATION E1 merge-checks-green: site marker 'merge-checks-green bypass' in bin/fm-pr-merge.sh matches no site
+   AUDIT_SUMMARY mode=enforce guards=203 violations=1 allowlisted=0 stale=0 shown=1 missing=0 resurrected=0
+   RESULT: PASS (enforce failed with E1 for merge-checks-green)
+## delete merge-checks-green deny: neutralized bin/fm-pr-merge.sh line(s) [2184]
+   exit=1
+   VIOLATION E1 merge-checks-green: site marker 'merge-checks-green deny' in bin/fm-pr-merge.sh matches no site
+   AUDIT_SUMMARY mode=enforce guards=203 violations=1 allowlisted=0 stale=0 shown=1 missing=0 resurrected=0
+   RESULT: PASS (enforce failed with E1 for merge-checks-green)
+## delete # fm-guard: merge-checks-green tag: neutralized bin/fm-pr-merge.sh line(s) [1500]
+   exit=1
+   VIOLATION E1 merge-checks-green: guard 'merge-checks-green' has zero live emission sites in runtime code
+   AUDIT_SUMMARY mode=enforce guards=203 violations=1 allowlisted=0 stale=0 shown=1 missing=0 resurrected=0
+   RESULT: PASS (enforce failed with E1 for merge-checks-green)
+## delete merge-required-reported bypass: neutralized bin/fm-pr-merge.sh line(s) [2277]
+   exit=1
+   VIOLATION E1 merge-required-reported: site marker 'merge-required-reported bypass' in bin/fm-pr-merge.sh matches no site
+   AUDIT_SUMMARY mode=enforce guards=203 violations=1 allowlisted=0 stale=0 shown=1 missing=0 resurrected=0
+   RESULT: PASS (enforce failed with E1 for merge-required-reported)
+## delete merge-required-reported deny: neutralized bin/fm-pr-merge.sh line(s) [2187]
+   exit=1
+   VIOLATION E1 merge-required-reported: site marker 'merge-required-reported deny' in bin/fm-pr-merge.sh matches no site
+   AUDIT_SUMMARY mode=enforce guards=203 violations=1 allowlisted=0 stale=0 shown=1 missing=0 resurrected=0
+   RESULT: PASS (enforce failed with E1 for merge-required-reported)
+## delete # fm-guard: merge-required-reported tag: neutralized bin/fm-pr-merge.sh line(s) [1502]
+   exit=1
+   VIOLATION E1 merge-required-reported: guard 'merge-required-reported' has zero live emission sites in runtime code
+   AUDIT_SUMMARY mode=enforce guards=203 violations=1 allowlisted=0 stale=0 shown=1 missing=0 resurrected=0
+   RESULT: PASS (enforce failed with E1 for merge-required-reported)
+## delete fm_gate_refuse_event call in fm-watch-arm.sh (owner lib still contains same text): neutralized bin/fm-watch-arm.sh line(s) [117]
+   exit=1
+   VIOLATION E1 gate-agent-containment: site marker 'fm_gate_refuse_event' in bin/fm-watch-arm.sh matches no site
+   AUDIT_SUMMARY mode=enforce guards=203 violations=1 allowlisted=0 stale=0 shown=1 missing=0 resurrected=0
+   RESULT: PASS (enforce failed with E1 for )
+## restored overlay: exit=0  AUDIT_SUMMARY mode=enforce guards=203 violations=0 allowlisted=0 stale=0 shown=0 missing=0 resurrected=0
