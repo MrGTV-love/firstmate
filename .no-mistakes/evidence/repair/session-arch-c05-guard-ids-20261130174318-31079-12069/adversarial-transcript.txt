@@ -1,0 +1,94 @@
+
+=== CONTROL clean copy, enforce --counts ===
+AUDIT_SUMMARY mode=enforce guards=202 violations=0 allowlisted=0 stale=0 shown=0 missing=0 resurrected=0
+exit=0
+
+=== CONTROL clean copy, new-or-touched --base HEAD ===
+AUDIT_SUMMARY mode=new-or-touched guards=202 violations=0 allowlisted=0 stale=0 shown=0 missing=0 resurrected=0
+exit=0
+
+=== A. unregistered ID in a real fm_refuse call (expect E2, both modes) ===
+VIOLATION E2 totally-unknown-guard-xyz: bin/fm-merge-local.sh:149 emits unregistered semantic guard id 'totally-unknown-guard-xyz'
+AUDIT_SUMMARY mode=enforce guards=202 violations=1 allowlisted=0 stale=0 shown=1 missing=0 resurrected=0
+exit=1
+VIOLATION E2 totally-unknown-guard-xyz: bin/fm-merge-local.sh:149 emits unregistered semantic guard id 'totally-unknown-guard-xyz'
+AUDIT_SUMMARY mode=new-or-touched guards=202 violations=1 allowlisted=0 stale=0 shown=1 missing=0 resurrected=0
+exit=1
+
+=== B. remove the only refusal site of merge-local-ff-only (expect E1) ===
+VIOLATION E1 merge-local-ff-only: site marker 'echo "REFUSED: $BRANCH is not a fast-forward of $DEFAULT (it has diverged)." >&2' in bin/fm-merge-local.sh matches no site
+VIOLATION E1 merge-local-ff-only: guard 'merge-local-ff-only' has zero live emission sites in runtime code
+AUDIT_SUMMARY mode=enforce guards=202 violations=2 allowlisted=0 stale=0 shown=2 missing=0 resurrected=0
+exit=1
+VIOLATION E1 merge-local-ff-only: site marker 'echo "REFUSED: $BRANCH is not a fast-forward of $DEFAULT (it has diverged)." >&2' in bin/fm-merge-local.sh matches no site
+VIOLATION E1 merge-local-ff-only: guard 'merge-local-ff-only' has zero live emission sites in runtime code
+AUDIT_SUMMARY mode=new-or-touched guards=202 violations=2 allowlisted=0 stale=0 shown=2 missing=0 resurrected=0
+exit=1
+
+=== C. remove claude-api-billing relaunch refusal in bin/fm-control.sh; library sites stay (expect E1) ===
+VIOLATION E1 claude-api-billing: site marker '|| die "refused before stopping $ID: an Anthropic credential would reach the replacement worker"' in bin/fm-control.sh matches no site
+AUDIT_SUMMARY mode=enforce guards=202 violations=1 allowlisted=0 stale=0 shown=1 missing=0 resurrected=0
+exit=1
+
+=== D. registry sites[].file = /etc/hosts match=localhost (expect rejection, no host text leak) ===
+VIOLATION E1 merge-local-ff-only: site marker file '/etc/hosts' is outside the repository
+VIOLATION E1 merge-local-ff-only: guard 'merge-local-ff-only' has zero live emission sites in runtime code
+AUDIT_SUMMARY mode=enforce guards=202 violations=2 allowlisted=0 stale=0 shown=2 missing=0 resurrected=0
+exit=1
+resolved sites for guard: 0
+host text leaked: False
+
+=== D2. --auto-tag-sites --dry-run with /etc/hosts selector (expect no write outside copy) ===
+dry-run exit=0
+
+=== D. registry sites[].file = ../../../../../../etc/hosts match=localhost (expect rejection, no host text leak) ===
+VIOLATION E1 merge-local-ff-only: site marker file '../../../../../../etc/hosts' is outside the repository
+VIOLATION E1 merge-local-ff-only: guard 'merge-local-ff-only' has zero live emission sites in runtime code
+AUDIT_SUMMARY mode=enforce guards=202 violations=2 allowlisted=0 stale=0 shown=2 missing=0 resurrected=0
+exit=1
+resolved sites for guard: 0
+host text leaked: False
+
+=== D2. --auto-tag-sites --dry-run with ../../../../../../etc/hosts selector (expect no write outside copy) ===
+dry-run exit=0
+
+=== E. --auto-tag-sites --dry-run on clean copy changes no file ===
+AUTO_TAG_SUMMARY guards_migrated=72 tags_inserted=82 files_modified=43
+exit=0
+changed files: 0
+
+=== F. allowlist allowed:[null] (expect S5, both modes) ===
+VIOLATION S5 allowlist: allowlist contains a malformed entry
+AUDIT_SUMMARY mode=enforce guards=202 violations=1 allowlisted=0 stale=0 shown=1 missing=0 resurrected=0
+exit=1
+VIOLATION S5 allowlist: allowlist contains a malformed entry
+AUDIT_SUMMARY mode=new-or-touched guards=202 violations=1 allowlisted=0 stale=0 shown=1 missing=0 resurrected=0
+exit=1
+
+=== F2. allowlist without allowed field (expect S5) ===
+VIOLATION S5 allowlist: allowlist is not an object with an allowed array: /private/tmp/fm-c05-test.c1zqrK/copy/docs/guards/lint-allowlist.json
+AUDIT_SUMMARY mode=enforce guards=202 violations=1 allowlisted=0 stale=0 shown=1 missing=0 resurrected=0
+exit=1
+VIOLATION S5 allowlist: allowlist is not an object with an allowed array: /private/tmp/fm-c05-test.c1zqrK/copy/docs/guards/lint-allowlist.json
+VIOLATION S5 allowlist: schema_version dropped below 2, which would unseal the burn-down list
+AUDIT_SUMMARY mode=new-or-touched guards=202 violations=2 allowlisted=0 stale=0 shown=2 missing=0 resurrected=0
+exit=1
+
+=== G. allowlist grows against base (expect S5 in new-or-touched) ===
+VIOLATION S5 merge-local-ff-only: allowlist entry E1 is not in HEAD; the allowlist may only shrink
+AUDIT_SUMMARY mode=new-or-touched guards=202 violations=1 allowlisted=0 stale=0 shown=1 missing=0 resurrected=0
+exit=1
+
+=== H. retired guard ID named again in live code (expect RESURRECTED X1) ===
+RESURRECTED jev-posttool-advisory bin/fm-merge-local.sh:149
+AUDIT_SUMMARY mode=enforce guards=202 violations=0 allowlisted=0 stale=0 shown=0 missing=0 resurrected=1
+exit=1
+
+=== I. registered hook path does not exist (expect MISSING W1) ===
+MISSING bin/fm-no-such-hook.sh registration=.claude/settings.json
+AUDIT_SUMMARY mode=enforce guards=202 violations=0 allowlisted=0 stale=0 shown=0 missing=1 resurrected=0
+exit=1
+
+=== FINAL control after all resets ===
+AUDIT_SUMMARY mode=enforce guards=202 violations=0 allowlisted=0 stale=0 shown=0 missing=0 resurrected=0
+exit=0

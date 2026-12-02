@@ -1,0 +1,23 @@
+=== Bash: fm_refuse then exit 17 ===
+REFUSED [merge-local-ff-only]: branch diverged?FAKE LINE
+remedy: rebase first
+exit=17
+=== Python: fm_refuse ===
+REFUSED [merge-local-ff-only]: branch diverged?FAKE LINE
+remedy: rebase first
+exit=17
+=== Python: bad guard id ===
+ValueError: invalid guard_id 'Bad ID!': expected lowercase-kebab or FM-* identifier
+exit=1
+=== Node ESM: fmRefuse ===
+REFUSED [merge-local-ff-only]: branch diverged?FAKE LINE
+remedy: rebase first
+exit=17
+=== Node ESM: bad guard id ===
+RangeError: invalid guardId "Bad ID!": expected lowercase-kebab or FM-* identifier
+exit=3
+=== Bash 7-arg friction envelope, row in disposable FM_HOME ===
+REFUSED: guard=FM-TEARDOWN-PRESERVATION rule=unlanded-copy missing=commit missing
+completing-command: FM_FRICTION_OPERATION_ID=6096d7fc-49a4-4a67-8acc-b29a48bd0f3b FM_FRICTION_EPISODE_ID=6096d7fc-49a4-4a67-8acc-b29a48bd0f3b git push
+exit=9
+friction rows: 1
