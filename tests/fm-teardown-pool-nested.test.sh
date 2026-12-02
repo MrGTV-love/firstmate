@@ -1121,7 +1121,7 @@ SH
       assert_grep 'no lease command' "$case_dir/stderr" "$shape: teardown did not say why it kept project custody"
     else
       assert_equals 1 "$leases" "$shape: the slot must be reserved exactly once"
-      assert_equals 1 "$(grep -c '^lease 1 --lease-holder task-x1$' "$case_dir/treehouse.log" || true)" \
+      assert_equals 1 "$(grep -c '^lease 1 --lease-holder [^ ]*/primary-home:task-x1$' "$case_dir/treehouse.log" || true)" \
         "$shape: the slot was reserved for the wrong holder"
     fi
     [ ! -e "$POOL_LOCK" ] || fail "$shape: teardown left the project lock held"
@@ -1353,7 +1353,7 @@ test_current_pool_copy_tears_down_without_a_status_listing() {
     expect_code 0 "$rc" "$shape: a landed copy must tear down: $(cat "$case_dir/stderr")"
     if [ "$shape" = current-pool ]; then
       assert_no_log_line '^status' "$case_dir/treehouse.log" "$shape: the common teardown read a treehouse status listing"
-      assert_equals 1 "$(grep -c '^lease 1 --lease-holder task-x1$' "$case_dir/treehouse.log" || true)" \
+      assert_equals 1 "$(grep -c '^lease 1 --lease-holder [^ ]*/primary-home:task-x1$' "$case_dir/treehouse.log" || true)" \
         "$shape: the current-pool slot was not reserved by its name exactly once"
     else
       assert_no_log_line '^lease ' "$case_dir/treehouse.log" "$shape: teardown leased a slot by name"
@@ -1386,6 +1386,7 @@ test_current_pool_proof_asks_treehouse() {
   git init -q "$other"
   cat > "$dir/fakebin/treehouse" <<SH
 #!/usr/bin/env bash
+if [ "\${1:-}" = --root ]; then shift 2; fi
 printf '%s %s\n' "\$PWD" "\$*" >> "$dir/treehouse.log"
 case "\${1:-}" in
   pool-dir)
