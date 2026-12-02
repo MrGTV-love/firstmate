@@ -456,13 +456,16 @@ assert {(f.rule, f.subject_id) for f in rep_data.findings} == {("E1", "gguard")}
 (forms / "bin/gguard.sh").write_text("#!/usr/bin/env bash\ncat >&2 <<EOF\nREFUSED [gguard]: $1\nEOF\n", encoding="utf-8")
 assert audit.audit_guards(forms).ok, "a heredoc that prints the canonical refusal line is a live site"
 
-# Help-only text (--help case arm, usage() function, argparse help) never satisfies E1.
+# Help-only text (--help case arm including heredocs, usage() function, argparse help) never satisfies E1.
 hlp = make_repo()
 (hlp / "bin/gguard.sh").write_text(
     "#!/usr/bin/env bash\n"
     "usage() { echo 'REFUSED [gguard]: usage example'; }\n"
     "case \"${1:-}\" in\n"
     "  -h|--help)\n"
+    "    cat <<'HELP'\n"
+    "    example: case x in y) echo ok ;; esac\n"
+    "HELP\n"
     "    echo 'gguard refuses pending work in help text'\n"
     "    exit 0\n"
     "    ;;\n"
@@ -475,6 +478,25 @@ assert not rep_hlp.ok and rep_hlp.exit_code == 1 and "E1" in rules_of(rep_hlp), 
 edit_reg(hlp, lambda r: r["guards"][0].pop("sites", None))
 rep_hlp_sem = audit.audit_guards(hlp)
 assert not rep_hlp_sem.ok and rep_hlp_sem.exit_code == 1 and "E1" in rules_of(rep_hlp_sem), "usage() REFUSED example must not satisfy E1"
+
+hlp_py = make_repo()
+(hlp_py / "bin/gguard.sh").unlink()
+(hlp_py / "bin/gguard.py").write_text(
+    "import argparse\n"
+    "p = argparse.ArgumentParser(description='REFUSED [gguard]: description example')\n"
+    "p.add_argument('--x', help='gguard refuses pending work in argparse help')\n",
+    encoding="utf-8",
+)
+edit_reg(hlp_py, lambda r: r["guards"][0].update({
+    "owner": "bin/gguard.py",
+    "remedy": "bin/gguard.py",
+    "sites": [{"file": "bin/gguard.py", "match": "gguard refuses pending work in argparse help"}],
+}))
+rep_hlp_py = audit.audit_guards(hlp_py)
+assert not rep_hlp_py.ok and rep_hlp_py.exit_code == 1 and "E1" in rules_of(rep_hlp_py), "argparse help text must not satisfy E1"
+edit_reg(hlp_py, lambda r: r["guards"][0].pop("sites", None))
+rep_hlp_py_sem = audit.audit_guards(hlp_py)
+assert not rep_hlp_py_sem.ok and rep_hlp_py_sem.exit_code == 1 and "E1" in rules_of(rep_hlp_py_sem), "argparse description REFUSED must not satisfy E1"
 
 # --- (3) Phased legacy sites fallback across the guard's owner and emitters & tag_legacy_sites codemod ---
 leg = make_repo()
@@ -634,6 +656,13 @@ for host, delim in (("bin/gguard.sh", "NODE-SCRIPT"), ("bin/gquoted.sh", "NODE-Q
     assert node_run.returncode == 0, node_run.stderr
 assert subprocess.run(["/bin/bash", "-n", str(emb / "bin/gtop.sh")], capture_output=True, text=True).returncode == 0
 assert audit.audit_guards(emb).ok
+
+shb = make_repo()
+shb_src = "#!/usr/bin/env bash \\\necho 'shebang-continued refusal' >&2\n"
+(shb / "bin/gguard.sh").write_text(shb_src, encoding="utf-8")
+edit_reg(shb, lambda r: r["guards"][0].update({"sites": [{"file": "bin/gguard.sh", "match": "shebang-continued refusal"}]}))
+assert audit.tag_legacy_sites(shb) == {"guards_migrated": 0, "tags_inserted": 0, "files_modified": 0}
+assert (shb / "bin/gguard.sh").read_text() == shb_src and "sites" in json.loads((shb / "docs/guards/registry.json").read_text())["guards"][0]
 
 # --- (4) W1 harness hook wiring, tracked-vs-untracked scope, & JSON-vs-JS boundary ---
 w1 = make_repo()

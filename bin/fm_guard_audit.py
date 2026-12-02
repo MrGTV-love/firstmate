@@ -220,7 +220,12 @@ class _RepoCache:
             else:
                 lns = self.lines(rel)
                 kind = _file_kind(rel, lns[0] if lns else "")
-                self._help_lines[rel] = _compute_help_only_lines(lns, kind, txt)
+                sh_heredoc_lines = (
+                    frozenset(ln for start_ln, end_ln, _ in self.sh_structure(rel)[1] for ln in range(start_ln, end_ln + 1))
+                    if kind == "sh"
+                    else frozenset()
+                )
+                self._help_lines[rel] = _compute_help_only_lines(lns, kind, txt, sh_heredoc_lines)
         return self._help_lines[rel]
 
 
@@ -524,7 +529,12 @@ def _is_py_help_flag_test(test: ast.AST) -> bool:
     return bool(strs) and all(s in _HELP_FLAG_STRINGS for s in strs)
 
 
-def _compute_help_only_lines(lines: list[str], kind: str, source: str) -> frozenset[int]:
+def _compute_help_only_lines(
+    lines: list[str],
+    kind: str,
+    source: str,
+    sh_heredoc_lines: frozenset[int] = frozenset(),
+) -> frozenset[int]:
     marked: set[int] = set()
     if kind == "py":
         try:
@@ -544,24 +554,26 @@ def _compute_help_only_lines(lines: list[str], kind: str, source: str) -> frozen
         in_usage_depth = 0
         in_help_case = False
         for lineno, raw in enumerate(lines, 1):
-            code, _ = _split_shell_code_and_comment(raw)
+            in_hd = lineno in sh_heredoc_lines
+            code, _ = ("", None) if in_hd else _split_shell_code_and_comment(raw)
             if in_usage_depth > 0:
                 marked.add(lineno)
-                in_usage_depth += code.count("{") - code.count("}")
-                if in_usage_depth < 0:
-                    in_usage_depth = 0
+                if not in_hd:
+                    in_usage_depth += code.count("{") - code.count("}")
+                    if in_usage_depth < 0:
+                        in_usage_depth = 0
                 continue
             if in_help_case:
                 marked.add(lineno)
-                if _SH_CASE_END_RE.search(code):
+                if not in_hd and _SH_CASE_END_RE.search(code):
                     in_help_case = False
                 continue
-            if _SH_USAGE_FN_RE.match(code):
+            if not in_hd and _SH_USAGE_FN_RE.match(code):
                 marked.add(lineno)
                 in_usage_depth = code.count("{") - code.count("}")
                 if in_usage_depth < 0:
                     in_usage_depth = 0
-            elif _SH_HELP_CASE_RE.match(code):
+            elif not in_hd and _SH_HELP_CASE_RE.match(code):
                 marked.add(lineno)
                 if not _SH_CASE_END_RE.search(code):
                     in_help_case = True
@@ -646,17 +658,20 @@ def _docstring_node_ids(tree: ast.AST) -> set[int]:
     return ids
 
 
-def _help_arg_node_ids(tree: ast.AST) -> set[int]:
-    ids: set[int] = set()
+def _help_arg_value_nodes(tree: ast.AST) -> list[ast.AST]:
+    values: list[ast.AST] = []
     for node in ast.walk(tree):
         if isinstance(node, ast.Call):
             callee = node.func.id if isinstance(node.func, ast.Name) else (node.func.attr if isinstance(node.func, ast.Attribute) else None)
             if callee in ("ArgumentParser", "add_argument", "add_parser"):
                 for kw in node.keywords:
                     if kw.arg in ("help", "description", "epilog", "usage"):
-                        for sub in ast.walk(kw.value):
-                            ids.add(id(sub))
-    return ids
+                        values.append(kw.value)
+    return values
+
+
+def _help_arg_node_ids(tree: ast.AST) -> set[int]:
+    return {id(sub) for val in _help_arg_value_nodes(tree) for sub in ast.walk(val)}
 
 
 def _py_module_bindings(tree: ast.Module) -> dict[str, ast.AST]:
@@ -1138,6 +1153,31 @@ def _executable_lines(cache: _RepoCache, rel: str) -> list[str]:
                     if id(node) in doc_ids:
                         for ln in range(node.lineno, (node.end_lineno or node.lineno) + 1):
                             code[ln - 1] = ""
+                help_spans = sorted(
+                    (
+                        (v.lineno, v.col_offset, v.end_lineno or v.lineno, v.end_col_offset)
+                        for v in _help_arg_value_nodes(tree)
+                        if hasattr(v, "lineno") and hasattr(v, "col_offset")
+                    ),
+                    key=lambda sp: (sp[0], sp[1]),
+                    reverse=True,
+                )
+                for s_ln, s_col, e_ln, e_col in help_spans:
+                    if not (1 <= s_ln <= len(code) and 1 <= e_ln <= len(code)):
+                        continue
+                    if s_ln == e_ln:
+                        raw_b = code[s_ln - 1].encode("utf-8")
+                        hi = len(raw_b) if e_col is None else min(e_col, len(raw_b))
+                        lo = min(s_col, hi)
+                        code[s_ln - 1] = (raw_b[:lo] + b" " * (hi - lo) + raw_b[hi:]).decode("utf-8", errors="replace")
+                    else:
+                        raw_s = code[s_ln - 1].encode("utf-8")
+                        code[s_ln - 1] = raw_s[: min(s_col, len(raw_s))].decode("utf-8", errors="replace")
+                        for mid_ln in range(s_ln + 1, e_ln):
+                            code[mid_ln - 1] = ""
+                        raw_e = code[e_ln - 1].encode("utf-8")
+                        hi = len(raw_e) if e_col is None else min(e_col, len(raw_e))
+                        code[e_ln - 1] = (b" " * hi + raw_e[hi:]).decode("utf-8", errors="replace")
             except (SyntaxError, tokenize.TokenError):
                 pass
     if kind in ("sh", "pljq"):
@@ -1989,7 +2029,7 @@ def tag_legacy_sites(root: Path, *, registry_path: Path | None = None, dry_run: 
                     ins -= 1
                 if h.file not in safe_by_file:
                     safe_by_file[h.file] = _comment_safe_lines(cache, h.file, flines, _file_kind(h.file, flines[0] if flines else ""))
-                if not (1 <= ins <= len(safe_by_file[h.file]) and safe_by_file[h.file][ins - 1]):
+                if (ins == 1 and flines and flines[0].startswith("#!")) or not (1 <= ins <= len(safe_by_file[h.file]) and safe_by_file[h.file][ins - 1]):
                     can_migrate = False
                     break
                 targets.append((h.file, ins))
