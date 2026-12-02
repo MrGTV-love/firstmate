@@ -626,14 +626,39 @@ sweep_preserve_ignored() {
 
 TEARDOWN_CLOSEOUT_STDOUT=
 TEARDOWN_CLOSEOUT_OUT=
+sweep_slot_custody_python() {  # <checkout>
+  if [ -n "${FM_TEARDOWN_VERNANT_PYTHON:-}" ]; then
+    [ -x "$FM_TEARDOWN_VERNANT_PYTHON" ] || return 1
+    printf '%s\n' "$FM_TEARDOWN_VERNANT_PYTHON"
+    return 0
+  fi
+  if [ -x "$1/.venv/bin/python" ]; then
+    printf '%s\n' "$1/.venv/bin/python"
+    return 0
+  fi
+  type -P python3
+}
+
 sweep_run_closeout() {
-  local slot=$1 copy=$2 execute=--execute-cleanup driver py rc=0 capture=${4:-} own_capture=0
-  [ "${3:-}" != plan ] || execute=
+  local slot=$1 copy=$2 mode=${3:-execute} capture=${4:-} driver py rc=0 own_capture=0 use_custody=0 status_val reason_val
+  local -a cmd=()
   TEARDOWN_CLOSEOUT_STDOUT=
   TEARDOWN_CLOSEOUT_OUT=
-  driver=$slot/scripts/git-stability/closeout_pr.py
-  py=${FM_TEARDOWN_VERNANT_PYTHON:-$slot/.venv/bin/python}
-  [ -f "$driver" ] && [ -x "$py" ] || return 127
+  if [ -f "$slot/scripts/git_management/slot_custody.py" ]; then
+    use_custody=1
+    py=$(sweep_slot_custody_python "$slot") && [ -x "$py" ] || return 127
+    if [ "$mode" = plan ]; then
+      cmd=("$py" -m scripts.git_management.slot_custody status --worktree "$copy" --repo-root "$slot" --json)
+    else
+      cmd=("$py" -m scripts.git_management.slot_custody release --worktree "$copy" --repo-root "$slot" --json)
+    fi
+  else
+    driver=$slot/scripts/git-stability/closeout_pr.py
+    py=${FM_TEARDOWN_VERNANT_PYTHON:-$slot/.venv/bin/python}
+    [ -f "$driver" ] && [ -x "$py" ] || return 127
+    cmd=("$py" "$driver" --cleanup-worktree "$copy")
+    [ "$mode" = plan ] || cmd+=(--execute-cleanup)
+  fi
   if [ -z "$capture" ]; then
     capture=$(mktemp "${TMPDIR:-/tmp}/fm-closeout-stdout.XXXXXX") || {
       TEARDOWN_CLOSEOUT_OUT="Vernant's closeout stdout could not be captured"
@@ -644,7 +669,7 @@ sweep_run_closeout() {
   TEARDOWN_CLOSEOUT_OUT=$(
     set -o pipefail
     local status=0
-    { ( cd "$slot" && "$py" "$driver" --cleanup-worktree "$copy" ${execute:+"$execute"} ) | tee "$capture"; } 2>&1 || status=$?
+    { ( cd "$slot" && PYTHONPATH="$slot${PYTHONPATH:+:$PYTHONPATH}" PYTHONDONTWRITEBYTECODE=1 "${cmd[@]}" ) | tee "$capture"; } 2>&1 || status=$?
     printf '.'
     exit "$status"
   ) || rc=$?
@@ -652,15 +677,47 @@ sweep_run_closeout() {
   TEARDOWN_CLOSEOUT_STDOUT=$(cat "$capture" || exit 1; printf '.') || rc=1
   TEARDOWN_CLOSEOUT_STDOUT=${TEARDOWN_CLOSEOUT_STDOUT%.}
   [ "$own_capture" = 0 ] || rm -f -- "$capture"
+  if [ "$use_custody" = 1 ] && [ "$mode" != plan ]; then
+    status_val=$(printf '%s' "$TEARDOWN_CLOSEOUT_STDOUT" | jq -s -r 'if length == 1 and (.[0] | type == "object") then (.[0].status // "") else "" end' 2>/dev/null) || status_val=
+    reason_val=$(printf '%s' "$TEARDOWN_CLOSEOUT_STDOUT" | jq -s -r 'if length == 1 and (.[0] | type == "object") then (.[0].reason // "") else "" end' 2>/dev/null) || reason_val=
+    if [ "$rc" = 0 ]; then
+      case "$status_val" in released|already_absent) return 0 ;; *) return 1 ;; esac
+    elif [ "$rc" = 1 ] && [ "$reason_val" = cleanup_ignored_payload_archived_tree_retained ]; then
+      return 3
+    fi
+  fi
   return "$rc"
 }
 
 sweep_closeout_plan_verdict_allows() {
-  printf '%s' "$1" | jq -s -e 'length == 1 and (.[0] | type == "object" and .allowed == true)' >/dev/null 2>&1
+  printf '%s' "$1" | jq -s -e '
+    length == 1 and (.[0] | type == "object") and (
+      (.[0].allowed == true)
+      or (
+        (.[0] | has("manifest_state") and has("cwd_occupancy"))
+        and (.[0].manifest_state != "corrupt")
+        and (.[0].manifest_state != "disagreed")
+        and (.[0].cwd_occupancy == "clear")
+        and ((.[0].creation_lock.locked // false) != true or .[0].creation_lock.is_governed_creation_lock == true)
+      )
+    )
+  ' >/dev/null 2>&1
 }
 
 sweep_closeout_plan_verdict_retains_tree() {
-  printf '%s' "$1" | jq -s -e 'length == 1 and (.[0] | type == "object" and .ignored_payload_disposition == "archive_then_retain_tree")' >/dev/null 2>&1
+  printf '%s' "$1" | jq -s -e '
+    length == 1 and (.[0] | type == "object") and (
+      (.[0].ignored_payload_disposition == "archive_then_retain_tree")
+      or (
+        (.[0] | has("manifest_state") and has("preservable_ignored_paths"))
+        and ((.[0].preservable_ignored_paths | type) == "array")
+        and ((.[0].preservable_ignored_paths | length) > 0)
+        and ((.[0].archive_proof == null)
+             or (.[0].archive_proof.verified_live_match != true)
+             or (((.[0].archive_proof.unrecoverable_entries // []) | length) > 0))
+      )
+    )
+  ' >/dev/null 2>&1
 }
 
 usage() {
@@ -1390,8 +1447,9 @@ classify() {  # <copy> <clone> <pool> <container>
           ;;
       esac
       REASON="$REASON (launcher $pid is gone; only Vernant's closeout driver releases it)"
-      if [ ! -f "$clone/scripts/git-stability/closeout_pr.py" ] \
-        || [ ! -x "${FM_TEARDOWN_VERNANT_PYTHON:-$clone/.venv/bin/python}" ]; then
+      if ! { [ -f "$clone/scripts/git_management/slot_custody.py" ] && sweep_slot_custody_python "$clone" >/dev/null 2>&1; } \
+        && { [ ! -f "$clone/scripts/git-stability/closeout_pr.py" ] \
+          || [ ! -x "${FM_TEARDOWN_VERNANT_PYTHON:-$clone/.venv/bin/python}" ]; }; then
         REASON="$REASON; closeout driver or interpreter unavailable"
         return 0
       fi

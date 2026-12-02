@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
 # Existing-copy lifecycle integration for fm-spawn.sh and fm-promote.sh.
-# Projects carrying scripts/git-stability/provision_existing_slot.py must attest
-# the assigned isolated copy before admission. --owned-path is an explicit,
-# repeatable task scope, never inferred from prose or expanded to the whole repo.
-# The provisioner owns schema, default origin/main merge-base validation, explicit
-# local-default qualification, same-owner adoption and lease/liveness-gated replacement.
-# A selected local-default ref/SHA is passed explicitly by spawn; no local choice
-# is rederived from origin/main, and legacy callers send no new project flag.
-# A reconciled-successor source (bin/fm-spawn.sh --reconciled-source, via
-# FM_SLOT_SOURCE_KIND) is passed as --base-source reconciled-successor with its
-# declaration and evidence digests; the owner must attest all three in its report
-# and manifest, and an owner without that capability refuses (no local-default retry).
+# Projects carrying scripts/git_management/slot_custody.py (or legacy
+# scripts/git-stability/provision_existing_slot.py) must attest the assigned
+# isolated copy before admission. --owned-path is an explicit, repeatable task
+# scope, never inferred from prose or expanded to the whole repo.
+# Vernant's `python3 -m scripts.git_management.slot_custody --json` owns dual-store
+# manifest custody, default origin/main merge-base validation, same-owner
+# idempotent replay, dead-proven stale retirement, and supersedence carry.
+# When a primary Vernant checkout carries scripts/git_management/slot_custody.py,
+# Firstmate invokes it via PYTHONPATH="$project" so slots on older commits work
+# without AST import-closure copying or hardcoded store paths.
+# Older checkouts lacking slot_custody.py fall back safely to copy-local
+# scripts/git-stability/provision_existing_slot.py when present, or fail closed
+# naming the missing slot_custody module.
 # Firstmate never deletes/replaces its manifests or creates another worktree.
 # Call from a clean checkout on the task branch, using the project's existing
 # Python environment (no environment installation/sync). Preserve its full report.
@@ -33,9 +35,46 @@ FM_SLOT_EXPECT_REFS=
 # 1 once fm_slot_prepare_base has written anything to the copy (a detach or an anchor ref). From then on the copy is no
 # longer "untouched by this spawn", so a failed move is never a skip (rule Q).
 FM_SLOT_PREPARED=0
+FM_SLOT_PRIMARY_PROVISIONER=0
+
+fm_slot_custody_available() { # <project>
+  [ -n "${1:-}" ] && [ -f "$1/scripts/git_management/slot_custody.py" ]
+}
+
+fm_slot_custody_python() { # <project>
+  if [ -n "${FM_TEARDOWN_VERNANT_PYTHON:-}" ]; then
+    [ -x "$FM_TEARDOWN_VERNANT_PYTHON" ] || return 1
+    printf '%s\n' "$FM_TEARDOWN_VERNANT_PYTHON"
+    return 0
+  fi
+  if [ -x "$1/.venv/bin/python" ]; then
+    printf '%s\n' "$1/.venv/bin/python"
+    return 0
+  fi
+  type -P python3
+}
+
+fm_slot_custody_run() { # <project> <subcommand> [arg...]
+  local project=$1 py
+  shift
+  py=$(fm_slot_custody_python "$project") || return 2
+  (
+    cd "$project" || exit 2
+    PYTHONPATH="$project${PYTHONPATH:+:$PYTHONPATH}" PYTHONDONTWRITEBYTECODE=1 \
+      "$py" -m scripts.git_management.slot_custody "$@" --json
+  )
+}
+
+fm_slot_custody_status() { # <project> <slot>
+  local project=$1 slot=$2 real_project real_slot
+  real_project=$(CDPATH='' cd -- "$project" 2>/dev/null && pwd -P) || real_project=$project
+  real_slot=$(CDPATH='' cd -- "$slot" 2>/dev/null && pwd -P) || real_slot=$slot
+  fm_slot_custody_run "$real_project" status --slot "$real_slot" --repo-root "$real_project"
+}
 
 fm_slot_required() { # <project> <copy>
-  [ -f "$1/scripts/git-stability/provision_existing_slot.py" ] ||
+  fm_slot_custody_available "$1" ||
+    [ -f "$1/scripts/git-stability/provision_existing_slot.py" ] ||
     [ -f "$2/scripts/git-stability/provision_existing_slot.py" ]
 }
 
@@ -111,25 +150,23 @@ fm_slot_resume_prepared() { # <project> <copy> <task-id> <branch> <prepared-head
   fi
 }
 
-fm_slot_run_local() { # <project> <report> <provisioner> <arg>...
-  local project=$1 report=$2
+fm_slot_run_local() { # <project> <report> <arg>...
+  local project=$1 report=$2 py
   shift 2
+  py=$(fm_slot_custody_python "$project") || py=python3
   (
     cd "$project" || exit 1
-    PATH="$project/.venv/bin:$PATH" PYTHONDONTWRITEBYTECODE=1 python3 "$@"
+    PYTHONPATH="$project${PYTHONPATH:+:$PYTHONPATH}" PATH="$project/.venv/bin:$PATH" PYTHONDONTWRITEBYTECODE=1 "$py" "$@"
   ) >"$report" 2>&1
 }
 
 fm_slot_provision() { # <runner> <project> <copy> <task-id> <branch> <report> <local-default-ref-or-empty> <selected-sha-or-empty> <owned-path>...
-  local rc=0
-  fm_slot_provision_run "$@" || rc=$?
-  fm_slot_export_drop
-  return "$rc"
+  fm_slot_provision_run "$@"
 }
 
 fm_slot_provision_run() {
   local runner=$1 project=$2 copy=$3 id=$4 branch=$5 report=$6 local_ref=$7 selected=$8
-  local base old_branch old_head branch_head provisioner rc=0
+  local base old_branch old_head branch_head provisioner use_custody=0 real_project real_copy base_ref status_out rc=0
   shift 8
   FM_SLOT_PROVISIONED=0
   FM_SLOT_MANIFEST=
@@ -138,17 +175,14 @@ fm_slot_provision_run() {
   FM_SLOT_PREPARED_HEAD=
   fm_slot_require_scope "$@" || return 1
   fm_slot_check_copy "$project" "$copy" || return 1
-  provisioner=$copy/scripts/git-stability/provision_existing_slot.py
-  FM_SLOT_PYARGS=()
-  if [ ! -f "$provisioner" ]; then
-    # A relaunch of a task whose copy predates the provisioner runs the primary clone's current main (D7); every
-    # other caller still requires the script in the assigned copy.
-    [ "${FM_SLOT_PRIMARY_PROVISIONER:-0}" = 1 ] || {
-      echo "error: slot provisioner is missing from assigned copy $copy" >&2
+  if fm_slot_custody_available "$project"; then
+    use_custody=1
+  else
+    provisioner=$copy/scripts/git-stability/provision_existing_slot.py
+    if [ ! -f "$provisioner" ]; then
+      echo "error: slot provisioning refused: missing scripts/git_management/slot_custody.py in $project and scripts/git-stability/provision_existing_slot.py in $copy; update the primary Vernant checkout" >&2
       return 1
-    }
-    fm_slot_primary_provisioner "$project" || return 1
-    provisioner=$FM_SLOT_PROVISIONER
+    fi
   fi
   git check-ref-format --branch "$branch" >/dev/null || return 1
   old_branch=$(git -C "$copy" branch --show-current) || return 1
@@ -162,9 +196,6 @@ fm_slot_provision_run() {
       echo 'error: selected local-default baseline is not an immutable ancestor of the task; no manifest was changed' >&2
       return 1
     fi
-    # Pass the selected identity, never an origin merge-base that predates it.
-    # The actual project owner independently qualifies fresh defaults and existing
-    # same-owner declarations, so an admitted baseline can survive default advance.
   else
     [ -z "$selected" ] || { echo 'error: a selected slot baseline requires its qualified local-default ref' >&2; return 1; }
     base=$(git -C "$copy" merge-base origin/main HEAD) || {
@@ -187,62 +218,83 @@ fm_slot_provision_run() {
   local args=() path source_kind=local-default
   [ -z "$FM_SLOT_SOURCE_KIND" ] || source_kind=$FM_SLOT_SOURCE_KIND
   case $source_kind in
-  local-default) [ -z "$local_ref" ] || args+=(--base-source local-default) ;;
+  local-default)
+    [ "$use_custody" = 1 ] || [ -z "$local_ref" ] || args+=(--base-source local-default)
+    ;;
   reconciled-successor)
     [ -n "$local_ref" ] && [ -n "$FM_SLOT_SOURCE_DECLARATION_SHA256" ] && [ -n "$FM_SLOT_SOURCE_EVIDENCE_SHA256" ] || {
       echo 'error: a reconciled-successor slot source needs its source ref, declaration and evidence identities' >&2
       return 1
     }
-    # An owner without this capability refuses the argument; it is never
-    # retried as local-default.
-    args+=(--base-source reconciled-successor
-      --source-declaration-sha256 "$FM_SLOT_SOURCE_DECLARATION_SHA256"
-      --source-evidence-sha256 "$FM_SLOT_SOURCE_EVIDENCE_SHA256")
+    if [ "$use_custody" = 0 ]; then
+      args+=(--base-source reconciled-successor
+        --source-declaration-sha256 "$FM_SLOT_SOURCE_DECLARATION_SHA256"
+        --source-evidence-sha256 "$FM_SLOT_SOURCE_EVIDENCE_SHA256")
+    fi
     ;;
   *) echo "error: unsupported slot source kind '$source_kind'" >&2; return 1 ;;
   esac
   for path in "$@"; do args+=(--owned-path "$path"); done
-  # Spawn executes in the acquired pane's ancestry, so its own cwd holder is
-  # attributable to this invocation. The provisioner still rejects unrelated
-  # live holders. Promotion's same-owner declaration uses the local runner.
-  "$runner" "$project" "$report" ${FM_SLOT_PYARGS[@]+"${FM_SLOT_PYARGS[@]}"} "$provisioner" \
-    --repo-root "$project" --worktree-path "$copy" --owner-id "$id" \
-    --branch "$branch" --base-sha "$base" "${args[@]}" || rc=$?
-  if ! fm_slot_export_verify; then
-    echo '{"state": "BLOCKED", "reason": "provisioner_source_changed"}' >"$report"
-    rc=1
+  if [ "$use_custody" = 1 ]; then
+    real_project=$(CDPATH='' cd -- "$project" 2>/dev/null && pwd -P) || real_project=$project
+    real_copy=$(CDPATH='' cd -- "$copy" 2>/dev/null && pwd -P) || real_copy=$copy
+    base_ref=${local_ref:-refs/remotes/origin/main}
+    "$runner" "$real_project" "$report" -m scripts.git_management.slot_custody provision \
+      --slot "$real_copy" --repo-root "$real_project" --branch "$branch" --owner-id "$id" \
+      --base-ref "$base_ref" --task-id "$id" "${args[@]}" --json || rc=$?
+  else
+    "$runner" "$project" "$report" "$provisioner" \
+      --repo-root "$project" --worktree-path "$copy" --owner-id "$id" \
+      --branch "$branch" --base-sha "$base" "${args[@]}" || rc=$?
   fi
-  fm_slot_export_drop
   if [ "$rc" -eq 0 ]; then
-    python3 - "$report" "$copy" "$id" "$branch" "$base" "$local_ref" "$source_kind" \
+    python3 -I - "$use_custody" "$report" "$copy" "$id" "$branch" "$base" "$local_ref" "$source_kind" \
       "$FM_SLOT_SOURCE_DECLARATION_SHA256" "$FM_SLOT_SOURCE_EVIDENCE_SHA256" "$@" <<'PY' || rc=$?
-import json
-import os
-import sys
+import json, os, sys
 try:
-    report = json.load(open(sys.argv[1], encoding="utf-8"))
-    kind = sys.argv[7]
-    expected = dict(worktree_path=os.path.realpath(sys.argv[2]), owner_id=sys.argv[3],
-                    branch=sys.argv[4], base_sha=sys.argv[5], owned_paths=sys.argv[10:])
-    if sys.argv[6]:
-        expected['base_ref'] = sys.argv[6]
-        if report.get('base_source') != kind:
-            raise ValueError('provisioner did not attest ' + kind + ' source')
-    if kind == 'reconciled-successor':
-        expected['base_source'] = kind
-        expected['source_declaration_sha256'] = sys.argv[8]
-        expected['source_evidence_sha256'] = sys.argv[9]
-    if report.get("state") != "PASS":
-        raise ValueError("provisioner did not report PASS")
-    manifest = json.load(open(report["manifest_path"], encoding="utf-8"))
-    for record in (report, manifest):
+    use_custody = sys.argv[1] == "1"
+    with open(sys.argv[2], encoding="utf-8") as fh:
+        report = json.load(fh)
+    if not isinstance(report, dict):
+        raise ValueError("provisioner output is not a JSON object")
+    kind = sys.argv[8]
+    expected = dict(worktree_path=os.path.realpath(sys.argv[3]), owner_id=sys.argv[4],
+                    branch=sys.argv[5], base_sha=sys.argv[6], owned_paths=sys.argv[11:])
+    if kind == "reconciled-successor":
+        expected.update(base_source=kind, source_declaration_sha256=sys.argv[9], source_evidence_sha256=sys.argv[10])
+    if use_custody:
+        if report.get("status") not in ("provisioned", "reused_idempotent"):
+            raise ValueError("slot_custody did not attest provisioned or reused_idempotent")
+        manifest = report.get("manifest")
+        mpath = report.get("manifest_path")
+        if manifest is None and isinstance(mpath, str) and mpath:
+            manifest = json.load(open(mpath, encoding="utf-8"))
+        if not isinstance(manifest, dict):
+            raise ValueError("slot_custody result lacks manifest object")
+        if manifest.get("base_sha") is None:
+            expected.pop("base_sha", None)
+        if sys.argv[7] and manifest.get("base_ref") is not None:
+            expected["base_ref"] = sys.argv[7]
+        records = (manifest,)
+    else:
+        if sys.argv[7]:
+            expected["base_ref"] = sys.argv[7]
+            if report.get("base_source") != kind:
+                raise ValueError("provisioner did not attest " + kind + " source")
+        if report.get("state") != "PASS":
+            raise ValueError("provisioner did not report PASS")
+        manifest = json.load(open(report["manifest_path"], encoding="utf-8"))
+        records = (report, manifest)
+    for rec in records:
         for key, value in expected.items():
-            actual = record.get(key)
-            if key == "owned_paths":
+            actual = rec.get(key)
+            if key == "worktree_path" and isinstance(actual, str):
+                actual = os.path.realpath(actual)
+            elif key == "owned_paths" and isinstance(actual, list):
                 actual, value = sorted(actual), sorted(value)
             if actual != value:
                 raise ValueError("provisioner identity mismatch: " + key)
-    if manifest.get("lifecycle_state") != "worktree_active":
+    if manifest.get("lifecycle_state") not in ((None, "worktree_active") if use_custody else ("worktree_active",)):
         raise ValueError("manifest is not worktree_active")
 except (OSError, ValueError, KeyError, TypeError) as exc:
     print("error: invalid slot provisioner attestation: " + str(exc), file=sys.stderr)
@@ -256,218 +308,48 @@ PY
     echo "error: slot provisioner refused task $id (exit $rc); no agent or ship transition admitted; the copy is left exactly where it is ($(fm_slot_where "$copy")); report: $report" >&2
     return "$rc"
   fi
-  FM_SLOT_MANIFEST=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["manifest_path"])' "$report") || return 1
+  FM_SLOT_MANIFEST=$(python3 -I - "$report" <<'PY'
+import json, sys
+r = json.load(open(sys.argv[1], encoding="utf-8"))
+mp = r.get("manifest_path")
+if not mp and isinstance(r.get("manifest"), dict):
+    mp = r["manifest"].get("manifest_path")
+print(mp if isinstance(mp, str) else "")
+PY
+  ) || return 1
+  if [ -z "$FM_SLOT_MANIFEST" ] && [ "$use_custody" = 1 ]; then
+    status_out=$(fm_slot_custody_status "$project" "$copy" 2>/dev/null) || {
+      echo "error: slot_custody status verification failed after provisioning $copy" >&2
+      return 1
+    }
+    FM_SLOT_MANIFEST=$(printf '%s' "$status_out" | python3 -I -c '
+import json, sys
+d = json.load(sys.stdin)
+if d.get("manifest_state") != "active" or not isinstance(d.get("slot_id_hash16"), str) or not d["slot_id_hash16"]:
+    sys.exit(1)
+print("slot_custody:" + d["slot_id_hash16"])
+') || {
+      echo "error: slot_custody did not confirm an active manifest after provisioning $copy" >&2
+      return 1
+    }
+  fi
+  [ -n "$FM_SLOT_MANIFEST" ] || { echo "error: slot provisioner returned no manifest identity" >&2; return 1; }
   FM_SLOT_BASE_SHA=$base
   FM_SLOT_BASE_REF=$local_ref
   FM_SLOT_PROVISIONED=1
 }
 
-# The provisioner a relaunch runs for a copy that predates it (D7): the primary clone's, and only when the entry
-# script and every repository-local module it imports (transitively) hold the bytes of the default branch's tip,
-# whatever branch the clone is on. A linked checkout, or a primary checkout whose closure differs from the tip, is
-# refused by name. Sets FM_SLOT_PROVISIONER to the script path.
-FM_SLOT_PROVISIONER=
-FM_SLOT_PRIMARY_PROVISIONER=0
-FM_SLOT_CLOSURE_PY=$(cat <<'FMCLOSUREPY'
-import ast
-import os
-import sys
-
-root = sys.argv[1]
-entry = os.path.join(root, "scripts/git-stability/provision_existing_slot.py")
-seen = []
-queue = [entry]
-relative = []
-
-
-def candidates(module, base_dir):
-    parts = module.split(".")
-    for start in (base_dir, root):
-        stem = os.path.join(start, *parts)
-        yield stem + ".py"
-        yield os.path.join(stem, "__init__.py")
-
-
-while queue:
-    path = queue.pop()
-    if path in seen:
-        continue
-    seen.append(path)
-    # Python runs every ancestor package's __init__.py before the module, so those files are part of the closure too.
-    ancestor = os.path.dirname(path)
-    while os.path.commonpath([root, ancestor]) == root and ancestor != root:
-        init = os.path.join(ancestor, "__init__.py")
-        if os.path.isfile(init) and init not in seen:
-            queue.append(init)
-        ancestor = os.path.dirname(ancestor)
-    try:
-        with open(path, encoding="utf-8") as handle:
-            tree = ast.parse(handle.read())
-    except (OSError, SyntaxError, UnicodeDecodeError):
-        print("unreadable\t" + os.path.relpath(path, root))
-        continue
-    names = []
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            names += [alias.name for alias in node.names]
-        elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
-            names.append(node.module)
-            names += [node.module + "." + alias.name for alias in node.names]
-        elif isinstance(node, ast.ImportFrom) and node.level:
-            # A relative import resolves from the importing file's own package directory.
-            package = os.path.dirname(path)
-            for _ in range(node.level - 1):
-                package = os.path.dirname(package)
-            stem = [node.module] if node.module else []
-            relative.append((package, ".".join(stem), [alias.name for alias in node.names]))
-    for name in names:
-        for found in candidates(name, os.path.dirname(path)):
-            if os.path.isfile(found) and os.path.commonpath([root, os.path.realpath(found)]) == root:
-                queue.append(found)
-                break
-    for package, module, imported in relative:
-        for target in ([module] if module else []) + [(module + "." if module else "") + name for name in imported]:
-            stem = os.path.join(package, *target.split("."))
-            for found in (stem + ".py", os.path.join(stem, "__init__.py")):
-                if os.path.isfile(found) and os.path.commonpath([root, os.path.realpath(found)]) == root:
-                    queue.append(found)
-                    break
-    relative.clear()
-final = []
-for path in seen:
-    directory = os.path.dirname(path)
-    while os.path.commonpath([root, directory]) == root and directory != root:
-        init = os.path.join(directory, "__init__.py")
-        if os.path.isfile(init) and init not in final:
-            final.append(init)
-        directory = os.path.dirname(directory)
-    if path not in final:
-        final.append(path)
-for path in final:
-    print("file\t" + os.path.relpath(path, root))
-FMCLOSUREPY
-)
-
-fm_slot_primary_provisioner() { # <project>
-  local project=$1 common primary default tip closure kind rel
-  FM_SLOT_PROVISIONER=
-  common=$(git -C "$project" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || {
-    echo "error: slot provisioner source is not the primary clone's current main: the project's repository is unreadable" >&2
-    return 1
-  }
-  primary=$(dirname "$common")
-  { [ "$(git -C "$primary" rev-parse --show-toplevel 2>/dev/null)" = "$primary" ] &&
-    [ -f "$primary/scripts/git-stability/provision_existing_slot.py" ]; } || {
-    echo "error: slot provisioner source is not the primary clone's current main: $primary is not a checkout holding the provisioner" >&2
-    return 1
-  }
-  default=$(fm_task_copy_default_branch "$primary") || default=
-  tip=
-  [ -z "$default" ] || tip=$(git -C "$primary" rev-parse --verify --quiet "refs/heads/$default^{commit}") || tip=
-  [ -n "$tip" ] || {
-    echo "error: slot provisioner source is not the primary clone's current main: the default branch tip cannot be read" >&2
-    return 1
-  }
-  closure=$(python3 -c "$FM_SLOT_CLOSURE_PY" "$primary") || closure=
-  [ -n "$closure" ] || {
-    echo "error: slot provisioner source is not the primary clone's current main: its import closure cannot be read" >&2
-    return 1
-  }
-  while IFS=$'\t' read -r kind rel; do
-    [ "$kind" = file ] || {
-      echo "error: slot provisioner source is not the primary clone's current main: $rel cannot be read" >&2
-      return 1
-    }
-    [ "$(git -C "$primary" hash-object -- "$rel" 2>/dev/null)" = "$(git -C "$primary" rev-parse --verify --quiet "$tip:$rel" 2>/dev/null)" ] || {
-      echo "error: slot provisioner source is not the primary clone's current main: $rel differs from $default's tip in $primary" >&2
-      return 1
-    }
-  done <<<"$closure"
-  # The bytes that run are the tip's, from a private read-only export of exactly the verified closure (written from the
-  # tip's blobs, never from the working tree), run with an interpreter cache prefix that is a fresh empty directory so no
-  # bytecode that existed before the run can load. Its hashes are checked again after the run (fm_slot_export_verify).
-  FM_SLOT_EXPORT=$(mktemp -d "${TMPDIR:-/tmp}/fm-slot-export.XXXXXX") || return 1
-  FM_SLOT_PYCACHE=$(mktemp -d "${TMPDIR:-/tmp}/fm-slot-pycache.XXXXXX") || { fm_slot_export_drop; return 1; }
-  FM_SLOT_EXPORT_SUMS=$FM_SLOT_EXPORT.sums
-  : >"$FM_SLOT_EXPORT_SUMS" || { fm_slot_export_drop; return 1; }
-  while IFS=$'\t' read -r kind rel; do
-    if ! { mkdir -p "$FM_SLOT_EXPORT/$(dirname "$rel")" && git -C "$primary" show "$tip:$rel" >"$FM_SLOT_EXPORT/$rel"; }; then
-      echo "error: slot provisioner source is not the primary clone's current main: $rel could not be exported from $default's tip" >&2
-      fm_slot_export_drop
-      return 1
-    fi
-  done <<<"$closure"
-  chmod -R a-w "$FM_SLOT_EXPORT" 2>/dev/null || true
-  # The record is taken after the files are made read-only: bytes, inode and change time in nanoseconds of every file, so a
-  # substitution that is restored before the run ends still changes an inode or a change time (D7 (a)).
-  fm_slot_export_fingerprint "$FM_SLOT_EXPORT" >"$FM_SLOT_EXPORT_SUMS" || {
-    echo "error: slot provisioner source is not the primary clone's current main: the export could not be recorded" >&2
-    fm_slot_export_drop
-    return 1
-  }
-  FM_SLOT_PROVISIONER=$FM_SLOT_EXPORT/scripts/git-stability/provision_existing_slot.py
-  FM_SLOT_PYARGS=(-X "pycache_prefix=$FM_SLOT_PYCACHE")
-}
-
-FM_SLOT_EXPORT=
-FM_SLOT_EXPORT_SUMS=
-FM_SLOT_PYCACHE=
-FM_SLOT_PYARGS=()
-# One line per exported file: sha256, inode, change time in nanoseconds, relative path; sorted by path.
-fm_slot_export_fingerprint() { # <export-dir>
-  python3 -I - "$1" <<'PY'
-import hashlib
-import os
-import sys
-
-root = sys.argv[1]
-rows = []
-for base, _dirs, files in os.walk(root):
-    for name in files:
-        path = os.path.join(base, name)
-        info = os.lstat(path)
-        with open(path, "rb") as handle:
-            digest = hashlib.sha256(handle.read()).hexdigest()
-        rows.append((os.path.relpath(path, root), "%s %d %d %s" % (digest, info.st_ino, info.st_ctime_ns, os.path.relpath(path, root))))
-for _rel, row in sorted(rows):
-    print(row)
-PY
-}
-# Refuse by name when any exported file changed, was replaced (inode) or touched (change time) since the export, or when a
-# file appeared: a substitution after the check is detected even when its bytes and mode are restored before the run ends.
-fm_slot_export_verify() {
-  local now
-  [ -n "$FM_SLOT_EXPORT" ] || return 0
-  now=$(fm_slot_export_fingerprint "$FM_SLOT_EXPORT" 2>/dev/null) || now=
-  [ "$now" = "$(cat "$FM_SLOT_EXPORT_SUMS" 2>/dev/null)" ] && return 0
-  if [ "$(printf '%s\n' "$now" | wc -l | tr -d ' ')" != "$(wc -l <"$FM_SLOT_EXPORT_SUMS" | tr -d ' ')" ]; then
-    echo "error: slot provisioner source gained files after it was verified (or lost one); the run is refused" >&2
-  else
-    echo "error: slot provisioner source changed after it was verified (bytes, inode or change time); the run is refused" >&2
-  fi
-  return 1
-}
-fm_slot_export_drop() {
-  [ -z "$FM_SLOT_EXPORT" ] || { chmod -R u+w "$FM_SLOT_EXPORT" 2>/dev/null; rm -rf -- "$FM_SLOT_EXPORT" "$FM_SLOT_EXPORT_SUMS"; }
-  [ -z "$FM_SLOT_PYCACHE" ] || rm -rf -- "$FM_SLOT_PYCACHE"
-  FM_SLOT_EXPORT='' FM_SLOT_EXPORT_SUMS='' FM_SLOT_PYCACHE=''
-  FM_SLOT_PYARGS=()
-}
-
 # The refusals the provisioning route foresees from the task's recorded facts, named before the running agent is
 # stopped (Main 1790 s2): the copy checks fm_slot_provision makes, a recorded scope path that is not tracked at the
-# base the provisioner will use, an own out-of-scope change, and a manifest already at the path the provisioner would
-# write that the record does not adopt (asked of the provisioner's own read-only --check-manifest-only when it has
-# one). A refusal that cannot be foreseen leaves the existing rollback to the prior record.
+# base the provisioner will use, an own out-of-scope change, and a manifest already active for the slot that the task
+# record does not adopt (queried via scripts.git_management.slot_custody status --json, or legacy --check-manifest-only
+# on older checkouts).
 fm_slot_foresee_refusals() { # <project> <copy> <task-id> <branch> <meta> <owned-path>...
-  local project=$1 copy=$2 id=$3 branch=$4 meta=$5 base path out reason script scope inside outside mpath
+  local project=$1 copy=$2 id=$3 branch=$4 meta=$5 base path out reason script scope inside outside mpath verdict
   local -a args=()
   shift 5
   if ! out=$(fm_slot_check_copy "$project" "$copy" 2>&1); then
     printf '%s\n' "$out" >&2
-    # An uncommitted own edit is the one own work this route refuses (Main 1795): nothing changes and every own
-    # path is printed or, past the sampled `uncertain,ignored` lines, listed in the drift-report file the report names,
-    # so the operator sees what the refusal left untouched.
     case "$out" in
       *dirty_worktree*|*operation_in_progress*)
         fm_slot_drift_report "$copy" "$id" "$branch" \
@@ -494,46 +376,72 @@ fm_slot_foresee_refusals() { # <project> <copy> <task-id> <branch> <meta> <owned
     [ "$inside" = 1 ] || outside=${outside:+$outside, }$path
   done <<<"$out"
   if [ -n "$outside" ]; then
-    # Every own out-of-scope path is named, and the drift report prints the same paths with their provenance, so the
-    # refusal leaves the operator exactly what the dirty_worktree refusal does.
     echo "error: slot provisioning refused: scope_mismatch: $outside changed outside the recorded scope" >&2
     fm_slot_drift_report "$copy" "$id" "$branch" "$base" "$@"
     return 1
   fi
-  # The provisioner that would really run: the copy's own, or for a copy that predates it the verified primary
-  # clone export (D7). Its read-only manifest check, when it has one, names a manifest collision before the stop.
-  script=$copy/scripts/git-stability/provision_existing_slot.py
-  FM_SLOT_PYARGS=()
-  if [ ! -f "$script" ]; then
-    fm_slot_primary_provisioner "$project" || return 1
-    script=$FM_SLOT_PROVISIONER
-  fi
-  if ! grep -q -e '--check-manifest-only' "$script" 2>/dev/null; then
-    # A pinned provisioner without the read-only check and without a same-owner arm refuses every existing manifest at
-    # its create-only path (D8), so the same two record paths its own writer uses are read here, and a manifest found
-    # there is named before the stop. A provisioner with a same-owner arm may admit an identical declaration, so its
-    # outcome cannot be foreseen here and the existing rollback stays.
-    mpath=
-    grep -q -e '_same_owner_outcome' "$script" 2>/dev/null || mpath=$(fm_slot_record_collision "$project" "$copy") || mpath=
-    fm_slot_export_drop
-    [ -z "$mpath" ] || {
-      echo "error: slot provisioning refused: manifest_exists: a lifecycle manifest is already at the path the provisioner would write, and the task record does not adopt it; \"manifest_path\": \"$mpath\"; compatibility limit: this early refusal assumes a provisioner with neither --check-manifest-only nor the text _same_owner_outcome refuses every existing record, so a provisioner with same-owner logic under another name is refused here too" >&2
+  if fm_slot_custody_available "$project"; then
+    out=$(fm_slot_custody_status "$project" "$copy" 2>/dev/null) || {
+      echo "error: slot provisioning refused: slot_custody status failed for $copy" >&2
       return 1
     }
+    verdict=$(python3 -I - "$out" "$id" "$branch" "$base" "$@" <<'PY'
+import json, sys
+raw, tid, branch, base = sys.argv[1:5]
+scope = sorted(sys.argv[5:])
+try:
+    d = json.loads(raw)
+except Exception:
+    print("manifest_unreadable\tslot_custody status returned unreadable JSON")
+    sys.exit(0)
+if not isinstance(d, dict):
+    print("manifest_unreadable\tslot_custody status returned non-object JSON")
+    sys.exit(0)
+ms = d.get("manifest_state")
+if ms in ("absent", "retired"):
+    print("ok")
+elif ms == "disagreed":
+    print("manifest_records_disagree\tslot_custody reports dual-store manifest disagreement")
+elif ms == "corrupt":
+    print("manifest_unreadable\tslot_custody reports a corrupt manifest")
+elif ms == "active":
+    m = d.get("active_manifest")
+    if not isinstance(m, dict):
+        print("manifest_unreadable\tslot_custody reported active manifest without active_manifest object")
+    elif (m.get("owner_id") == tid and m.get("branch") == branch
+          and sorted(m.get("owned_paths") or []) == scope
+          and (m.get("base_sha") in (None, base))):
+        print("ok")
+    else:
+        slot_id = d.get("slot_id_hash16") or ""
+        print("manifest_exists\ta lifecycle manifest is already active for this slot (owner=%s, branch=%s)%s" % (
+            m.get("owner_id"), m.get("branch"), ('; "manifest_path": "slot_custody:%s"' % slot_id) if slot_id else ""))
+else:
+    print("manifest_unreadable\tunknown slot_custody manifest_state: %r" % (ms,))
+PY
+    ) || { echo "error: slot provisioning refused: manifest_unreadable: slot_custody status check failed" >&2; return 1; }
+    [ "${verdict%%$'\t'*}" = ok ] && return 0
+    echo "error: slot provisioning refused: ${verdict%%$'\t'*}: ${verdict#*$'\t'}" >&2
+    return 1
+  fi
+  script=$copy/scripts/git-stability/provision_existing_slot.py
+  if [ ! -f "$script" ]; then
+    echo "error: slot provisioning refused: missing scripts/git_management/slot_custody.py in $project and scripts/git-stability/provision_existing_slot.py in $copy; update the primary Vernant checkout" >&2
+    return 1
+  fi
+  if ! grep -q -e '--check-manifest-only' "$script" 2>/dev/null; then
     return 0
   fi
   for path in "$@"; do args+=(--owned-path "$path"); done
-  out=$(cd "$project" && PYTHONDONTWRITEBYTECODE=1 python3 ${FM_SLOT_PYARGS[@]+"${FM_SLOT_PYARGS[@]}"} "$script" --check-manifest-only --repo-root "$project" \
+  out=$(cd "$project" && PYTHONDONTWRITEBYTECODE=1 python3 "$script" --check-manifest-only --repo-root "$project" \
     --worktree-path "$copy" --owner-id "$id" --branch "$branch" --base-sha "$base" "${args[@]}" 2>/dev/null) || true
-  fm_slot_export_verify || { fm_slot_export_drop; return 1; }
-  fm_slot_export_drop
-  reason=$(printf '%s' "$out" | python3 -c 'import json, sys
+  reason=$(printf '%s' "$out" | python3 -I -c 'import json, sys
 try:
     r = json.load(sys.stdin)
     print(r["reason"] if r.get("state") == "BLOCKED" else "")
 except Exception:
     print("")' 2>/dev/null) || reason=
-  mpath=$(printf '%s' "$out" | python3 -c 'import json, sys
+  mpath=$(printf '%s' "$out" | python3 -I -c 'import json, sys
 try:
     r = json.load(sys.stdin)
     value = r.get("manifest_path")
@@ -542,51 +450,9 @@ except Exception:
     print("")' 2>/dev/null) || mpath=
   case "$reason" in
     manifest_exists)
-      # The collision file is named in the provisioner's own "manifest_path" form, so the session-end refusal memory can
-      # hash it and a cleared collision permits one new attempt.
       echo "error: slot provisioning refused: manifest_exists: a lifecycle manifest is already at the path the provisioner would write, and the task record does not adopt it${mpath:+; \"manifest_path\": \"$mpath\"}" >&2
       return 1 ;;
   esac
-}
-
-# The two lifecycle record paths a provisioner keeps for <copy>, durable then legacy, one per line, whether or not either
-# exists: the same two stores and the same digest of the copy's resolved path that bin/fm-slot-manifest-retire.py uses.
-# Returns 1 when the project's repository cannot be read.
-fm_slot_record_paths() { # <project> <copy>
-  python3 -I - "$1" "$2" <<'PY'
-import hashlib
-import os
-import subprocess
-import sys
-from pathlib import Path
-
-project, copy = sys.argv[1:3]
-common = subprocess.run(["git", "-C", project, "rev-parse", "--path-format=absolute", "--git-common-dir"],
-                        capture_output=True, text=True)
-if common.returncode:
-    sys.exit(1)
-common = Path(common.stdout.strip()).resolve()
-default = Path("/tmp/vernant-codex-hooks-%d" % os.getuid())
-state = Path(os.environ.get("CODEX_HOOK_STATE_DIR") or default)
-durable = Path(os.environ.get("WORKTREE_LIFECYCLE_STORE_DIR") or common / "vernant-worktree-lifecycle")
-if "WORKTREE_LIFECYCLE_STORE_DIR" not in os.environ and state.resolve() != default.resolve():
-    durable = state / "worktree-lifecycle"
-name = hashlib.sha256(str(Path(copy).resolve()).encode()).hexdigest()[:16] + ".json"
-print(durable / name)
-print(state / "worktree-lifecycle" / name)
-PY
-}
-
-# The lifecycle record already at the path a create-only provisioner would write for <copy>, read-only: the first of the
-# two record paths that exists is printed (return 0); nothing is printed and 1 is returned when neither exists.
-fm_slot_record_collision() { # <project> <copy>
-  local paths path
-  paths=$(fm_slot_record_paths "$1" "$2") || return 1
-  while IFS= read -r path; do
-    [ -n "$path" ] || continue
-    if [ -e "$path" ] || [ -L "$path" ]; then printf '%s\n' "$path"; return 0; fi
-  done <<<"$paths"
-  return 1
 }
 
 # Where a copy is, read-only: its branch, "detached" (git says so: exit 1), or "unknown" (any other failure), and its commit.
@@ -693,57 +559,73 @@ else:
 PY
 }
 
-# The recorded pointer against the lifecycle records the provisioner keeps for the copy (D2): when a durable record exists
-# it is the authoritative one and the pointer must name it, and every existing record must agree with the pointed one on
-# the identity fields a provisioner compares (a legacy record omits newer fields, so a field is compared only when both
-# records carry it). Prints "ok" or "<reason><TAB><detail>"; reads only.
-fm_slot_adopt_records() { # <manifest> <durable> <legacy>
-  python3 -I - "$@" <<'PY'
-import json
-import os
-import re
-import sys
-
-pointer, durable, legacy = sys.argv[1:4]
-real = os.path.realpath
-existing = [path for path in (durable, legacy) if os.path.lexists(path)]
-# A provisioner record is named by a 16-hex digest. One whose directory is not among the two stores computed here was
-# written under another store configuration, so the other record cannot be read and the pointer cannot be judged: it is
-# refused by name rather than adopted unchecked (fail closed).
-if re.fullmatch(r"[0-9a-f]{16}\.json", os.path.basename(pointer)) and \
-        real(os.path.dirname(pointer)) not in (real(os.path.dirname(durable)), real(os.path.dirname(legacy))):
-    print("manifest_store_unknown\tthe recorded pointer %s is in a record store that is not one of this relaunch's (%s, %s); relaunch with the CODEX_HOOK_STATE_DIR and WORKTREE_LIFECYCLE_STORE_DIR the task was provisioned with" % (pointer, os.path.dirname(durable), os.path.dirname(legacy)))
-    sys.exit(0)
-if os.path.lexists(durable) and real(pointer) != real(durable):
-    print("manifest_shadowed\tthe recorded pointer %s is not the durable record %s, which is the authoritative one" % (pointer, durable))
-    sys.exit(0)
-if existing and real(pointer) not in [real(path) for path in existing]:
-    print("manifest_shadowed\tthe recorded pointer %s is not the provisioner's record %s" % (pointer, existing[0]))
-    sys.exit(0)
-# A timestamp is not identity and its formatting can differ between the two records, so it is not compared.
-identity = ("repo_root", "worktree_path", "branch", "base_ref", "base_sha", "owner_id", "owned_paths")
+# Verify slot adoption or rerecord manifest agreement through slot_custody status --json.
+FM_SLOT_CUSTODY_CHECK_PY=$(cat <<'FMCUSTODYPY'
+import json, os, sys
+mode, raw, pointer = sys.argv[1:4]
 try:
-    with open(pointer, encoding="utf-8") as handle:
-        want = json.load(handle)
-    for path in existing:
-        if real(path) == real(pointer):
-            continue
-        with open(path, encoding="utf-8") as handle:
-            other = json.load(handle)
-        for key in identity:
-            if key not in want or key not in other:
-                continue
-            a, b = want[key], other[key]
-            if key == "owned_paths" and isinstance(a, list) and isinstance(b, list):
-                a, b = sorted(a), sorted(b)
-            if a != b:
-                print("manifest_records_disagree\tthe recorded pointer and %s differ in %s" % (path, key))
-                sys.exit(0)
-except (OSError, ValueError, TypeError):
-    print("manifest_unreadable\ta lifecycle record of the copy cannot be read")
-    sys.exit(0)
-print("ok")
-PY
+    st = json.loads(raw)
+except Exception:
+    print("manifest_unreadable\tslot_custody status did not return valid JSON"); sys.exit(0)
+if not isinstance(st, dict):
+    print("manifest_unreadable\tslot_custody status did not return a JSON object"); sys.exit(0)
+ms = st.get("manifest_state")
+if ms in ("absent", "retired"):
+    print("manifest_missing\tslot_custody reports manifest_state=%s" % ms); sys.exit(0)
+if ms == "disagreed":
+    print("manifest_records_disagree\tslot_custody reports dual-store manifest disagreement"); sys.exit(0)
+if ms != "active" or not isinstance(st.get("active_manifest"), dict):
+    print("manifest_unreadable\tslot_custody reports manifest_state=%r" % (ms,)); sys.exit(0)
+rec = st["active_manifest"]
+slot_hash = st.get("slot_id_hash16")
+if pointer.startswith("slot_custody:"):
+    if not isinstance(slot_hash, str) or slot_hash != pointer.split(":", 1)[1]:
+        print("manifest_shadowed\trecorded slot_custody token %s does not match active slot_id_hash16 %r" % (pointer, slot_hash)); sys.exit(0)
+elif os.path.lexists(pointer):
+    if os.path.islink(pointer) or not os.path.isfile(pointer):
+        print("manifest_missing\t%s" % pointer); sys.exit(0)
+    try:
+        file_rec = json.load(open(pointer, encoding="utf-8"))
+        if not isinstance(file_rec, dict): raise ValueError("not an object")
+    except (OSError, ValueError):
+        print("manifest_unreadable\tthe recorded manifest file is not valid JSON"); sys.exit(0)
+    for key in ("repo_root", "worktree_path", "branch", "base_ref", "base_sha", "owner_id", "owned_paths"):
+        if key not in rec or key not in file_rec: continue
+        a, b = rec[key], file_rec[key]
+        if key == "owned_paths" and isinstance(a, list) and isinstance(b, list): a, b = sorted(a), sorted(b)
+        elif key in ("repo_root", "worktree_path") and isinstance(a, str) and isinstance(b, str): a, b = os.path.realpath(a), os.path.realpath(b)
+        if a != b:
+            print("manifest_records_disagree\tthe recorded pointer and active slot_custody manifest differ in %s" % key); sys.exit(0)
+if mode == "rerecord":
+    print("ok"); sys.exit(0)
+copy, branch, base = sys.argv[4:7]
+scope = sys.argv[7:]
+field = lambda k: rec.get(k) if isinstance(rec.get(k), str) else ""
+if not field("worktree_path") or os.path.realpath(field("worktree_path")) != copy:
+    print("worktree_path_mismatch\tmanifest names %r, the task copy is %r" % (field("worktree_path"), copy))
+elif field("lifecycle_state") not in ("", "worktree_active"):
+    print("lifecycle_state_mismatch\tmanifest state is %r, not worktree_active" % field("lifecycle_state"))
+elif field("branch") != branch:
+    print("branch_mismatch\tmanifest branch is %r, the task branch is %r" % (field("branch"), branch))
+elif field("base_sha") and field("base_sha") != base:
+    print("base_mismatch\tmanifest base is %r, the recorded base is %r" % (field("base_sha"), base))
+elif not isinstance(rec.get("owned_paths"), list) or sorted(rec["owned_paths"]) != sorted(scope):
+    print("scope_mismatch\tthe manifest scope differs from the recorded task scope")
+elif not (field("repo_root") or (isinstance(st.get("repo_root"), str) and st["repo_root"])):
+    print("repo_root_missing\tthe manifest names no repository root")
+else:
+    print("ok\t" + (field("repo_root") or st["repo_root"]))
+FMCUSTODYPY
+)
+
+fm_slot_adopt_custody_verdict() { # <project> <real-copy> <pointer> <branch> <base-sha> <owned-path>...
+  local project=$1 copy=$2 pointer=$3 branch=$4 base=$5 status_json
+  shift 5
+  status_json=$(fm_slot_custody_status "$project" "$copy" 2>/dev/null) || {
+    printf 'manifest_unreadable\tslot_custody status failed for %s\n' "$copy"
+    return 0
+  }
+  python3 -I -c "$FM_SLOT_CUSTODY_CHECK_PY" adopt "$status_json" "$pointer" "$copy" "$branch" "$base" "$@"
 }
 
 # The copy-custody decision, one for every route that provisions or adopts a manifest on a copy: the existing owners'
@@ -809,23 +691,23 @@ fm_slot_adopt_check() { # <project> <copy> <task-id> <branch> <meta> <state-dir>
   slot_common=$(git -C "$copy" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || { fm_slot_adopt_refuse repository_unreadable "$copy"; return 1; }
   [ "$common" = "$slot_common" ] || { fm_slot_adopt_refuse repository_mismatch "$copy is not a checkout of $project's repository"; return 1; }
   real_copy=$(CDPATH='' cd -- "$copy" 2>/dev/null && pwd -P) || { fm_slot_adopt_refuse copy_unreadable "$copy"; return 1; }
-  [ -f "$manifest" ] && [ ! -L "$manifest" ] || { fm_slot_adopt_refuse manifest_missing "$manifest"; return 1; }
-  verdict=$(fm_slot_adopt_verdict "$manifest" "$real_copy" "$branch" "$base" "${scope[@]}"
-  ) || { fm_slot_adopt_refuse manifest_unreadable "$manifest"; return 1; }
-  if [ "${verdict%%$'\t'*}" != ok ]; then
-    fm_slot_adopt_refuse "${verdict%%$'\t'*}" "${verdict#*$'\t'}"
-    return 1
-  fi
-  # The repository root is the manifest verdict's; the record check below has its own verdict variable so it can never
-  # overwrite it.
-  root=${verdict#*$'\t'}
-  # The pointer must name the authoritative record and agree with the other one the provisioner keeps for this copy.
-  records=$(fm_slot_record_paths "$project" "$real_copy") || { fm_slot_adopt_refuse repository_unreadable "$project"; return 1; }
-  records_verdict=$(fm_slot_adopt_records "$manifest" "${records%%$'\n'*}" "${records#*$'\n'}") ||
-    { fm_slot_adopt_refuse manifest_unreadable "$manifest"; return 1; }
-  if [ "${records_verdict%%$'\t'*}" != ok ]; then
-    fm_slot_adopt_refuse "${records_verdict%%$'\t'*}" "${records_verdict#*$'\t'}"
-    return 1
+  if fm_slot_custody_available "$project"; then
+    verdict=$(fm_slot_adopt_custody_verdict "$project" "$real_copy" "$manifest" "$branch" "$base" "${scope[@]}") ||
+      { fm_slot_adopt_refuse manifest_unreadable "$manifest"; return 1; }
+    if [ "${verdict%%$'\t'*}" != ok ]; then
+      fm_slot_adopt_refuse "${verdict%%$'\t'*}" "${verdict#*$'\t'}"
+      return 1
+    fi
+    root=${verdict#*$'\t'}
+  else
+    [ -f "$manifest" ] && [ ! -L "$manifest" ] || { fm_slot_adopt_refuse manifest_missing "$manifest"; return 1; }
+    verdict=$(fm_slot_adopt_verdict "$manifest" "$real_copy" "$branch" "$base" "${scope[@]}"
+    ) || { fm_slot_adopt_refuse manifest_unreadable "$manifest"; return 1; }
+    if [ "${verdict%%$'\t'*}" != ok ]; then
+      fm_slot_adopt_refuse "${verdict%%$'\t'*}" "${verdict#*$'\t'}"
+      return 1
+    fi
+    root=${verdict#*$'\t'}
   fi
   # The repository is judged by identity: the recorded root is the canonical root the provisioner records (the
   # parent of the common directory, which need not be a checkout) or a checkout of the same repository.
@@ -1645,19 +1527,23 @@ fm_slot_rerecord_prove_no_backlog_close() { # <state-dir> <task-id>
   fm_slot_rerecord_fail backlog_close_pending "task $2 has a pending authoritative backlog close; finish or repair it before re-recording"
 }
 
-# Proof 4: the pointer is the provisioner's durable record for the copy (judged by path, so it reads the live pointer).
+# Proof 4: the pointer agrees with slot_custody's active dual-store record for the copy (or is a regular file on older checkouts).
 fm_slot_rerecord_prove_records() { # <project> <copy> <pointer>
-  local real paths verdict
+  local real status_json verdict
   [ -f "$3" ] && [ ! -L "$3" ] ||
     { fm_slot_rerecord_fail manifest_missing "$3 is not a regular file"; return 1; }
   real=$(CDPATH='' cd -- "$2" 2>/dev/null && pwd -P) ||
-    { fm_slot_rerecord_fail manifest_store_unknown "the copy $2 cannot be read, so its record stores cannot be computed"; return 1; }
-  paths=$(fm_slot_record_paths "$1" "$real") ||
-    { fm_slot_rerecord_fail manifest_store_unknown "the repository of $1 cannot be read, so the record stores cannot be computed"; return 1; }
-  verdict=$(fm_slot_adopt_records "$3" "${paths%%$'\n'*}" "${paths#*$'\n'}") ||
-    { fm_slot_rerecord_fail manifest_unreadable "$3"; return 1; }
-  [ "${verdict%%$'\t'*}" = ok ] && return 0
-  fm_slot_rerecord_fail "${verdict%%$'\t'*}" "${verdict#*$'\t'}"
+    { fm_slot_rerecord_fail manifest_store_unknown "the copy $2 cannot be read, so its custody status cannot be checked"; return 1; }
+  if fm_slot_custody_available "$1"; then
+    status_json=$(fm_slot_custody_status "$1" "$real" 2>/dev/null) ||
+      { fm_slot_rerecord_fail manifest_store_unknown "slot_custody status failed for $real"; return 1; }
+    verdict=$(python3 -I -c "$FM_SLOT_CUSTODY_CHECK_PY" rerecord "$status_json" "$3") ||
+      { fm_slot_rerecord_fail manifest_unreadable "$3"; return 1; }
+    [ "${verdict%%$'\t'*}" = ok ] && return 0
+    fm_slot_rerecord_fail "${verdict%%$'\t'*}" "${verdict#*$'\t'}"
+    return 1
+  fi
+  return 0
 }
 
 # Proof 5, manifest fields: lifecycle, copy, branch and owner. Pure; prints ok or "<reason><TAB><detail>".
@@ -2919,7 +2805,7 @@ def is_own(pid, pane, began):
         cur = info[0]
     return False
 
-def holders(slot, real, spawn, common, governed, pane, endpoint="", endpoint_start=""):
+def holders(slot, real, spawn, common, governed, pane, endpoint="", endpoint_start="", project=""):
     me = os.getpid()
     try:
         spawn = int(spawn)
@@ -3000,75 +2886,47 @@ def holders(slot, real, spawn, common, governed, pane, endpoint="", endpoint_sta
         return
     if governed != "1":
         return
-    store = os.path.join(common, "vernant-worktree-leases")
-    now = time.time()
-    def epoch(value):
-        parsed = datetime.datetime.fromisoformat(str(value).replace("Z", "+00:00"))
-        if parsed.tzinfo is None:
-            parsed = parsed.replace(tzinfo=datetime.timezone.utc)
-        return parsed.timestamp()
-    def present(path):
-        try:
-            os.lstat(path)
-        except FileNotFoundError:
-            return False
-        except OSError as exc:
-            fail("%s: %s" % (os.path.basename(path), exc))
-        return True
-    for path in sorted({slot, real}):
-        name = "lease-" + hashlib.sha256(("worktree:" + path).encode()).hexdigest()[:16] + ".json"
-        file = os.path.join(store, name)
-        if not present(file):
-            continue
-        try:
-            lease = json.loads(open(file, encoding="utf-8").read())
-            if not isinstance(lease, dict):
-                raise ValueError("not a JSON object")
-        except (OSError, ValueError) as exc:
-            fail("%s: %s" % (name, exc))
-        if lease.get("status") == "released":
-            continue
-        pid = lease.get("owner_pid")
-        if isinstance(pid, int) and not isinstance(pid, bool) and pid > 0:
-            try:
-                os.kill(pid, 0)
-            except ProcessLookupError:
-                continue
-            except PermissionError:
-                pass
-            print("H\ta live lease is held by %s (pid %d)" % (lease.get("owner_id"), pid))
-            return
-        try:
-            expired = epoch(lease["expires_at_iso"]) <= now
-        except (KeyError, ValueError):
-            fail("%s: the holder cannot be probed and the lease has no readable expiry" % name)
-        if not expired:
-            fail("%s: the holder cannot be probed and the lease has not expired" % name)
-    file = os.path.join(store, "contention.jsonl")
-    if present(file):
-        try:
-            text = open(file, encoding="utf-8", errors="replace").read()
-        except OSError as exc:
-            fail("contention.jsonl: %s" % exc)
-        hits = 0
-        for line in text.splitlines():
-            if not line.strip():
-                continue
-            try:
-                row = json.loads(line)
-                tree, ts = row["worktree_id"], row["ts_iso"]
-                if not isinstance(tree, str) or not isinstance(ts, str):
-                    raise ValueError("bad field")
-                age = max(0.0, now - epoch(ts))
-            except (ValueError, KeyError, TypeError):
-                print("H\ta contention row cannot be read, so it counts as held")
-                return
-            if os.path.realpath(tree) not in (real, os.path.realpath(slot)) and tree not in (slot, real):
-                continue
-            if age <= 24 * 60 * 60:
-                hits += 1
-        if hits:
-            print("H\t%d co-tenant contention row(s) for this slot within 24 hours" % hits)
+    repo = project or os.path.dirname(common)
+    custody_mod = os.path.join(repo, "scripts", "git_management", "slot_custody.py")
+    if not os.path.isfile(custody_mod):
+        print("U\tmissing scripts/git_management/slot_custody.py in %s; cannot verify governed slot custody" % repo)
+        return
+    py = os.environ.get("FM_TEARDOWN_VERNANT_PYTHON") or os.path.join(repo, ".venv", "bin", "python")
+    if not (py and os.path.isfile(py) and os.access(py, os.X_OK)):
+        py = sys.executable
+    env = os.environ.copy()
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    existing_pp = env.get("PYTHONPATH", "")
+    env["PYTHONPATH"] = (repo + os.pathsep + existing_pp) if existing_pp else repo
+    res = subprocess.run(
+        [py, "-m", "scripts.git_management.slot_custody", "status", "--slot", real, "--repo-root", repo, "--json"],
+        cwd=repo, env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL, check=False,
+    )
+    if res.returncode != 0:
+        print("U\tslot_custody status exited %d for %s" % (res.returncode, real))
+        return
+    try:
+        st = json.loads(res.stdout)
+        if not isinstance(st, dict):
+            raise ValueError("not a JSON object")
+    except ValueError as exc:
+        print("U\tslot_custody status returned unreadable JSON: %s" % exc)
+        return
+    if st.get("manifest_state") in ("corrupt", "disagreed"):
+        print("U\tslot_custody reports manifest_state=%s" % st.get("manifest_state"))
+        return
+    lock = st.get("creation_lock") or {}
+    if isinstance(lock, dict) and lock.get("locked"):
+        print("H\tslot_custody reports a creation lock on the slot (%s)" % (lock.get("reason") or "locked"))
+        return
+    occ = st.get("cwd_occupancy")
+    if occ == "occupied":
+        pids = st.get("occupant_pids") or []
+        print("H\tslot_custody reports live occupant pid(s): %s" % ",".join(str(p) for p in pids))
+        return
+    if occ == "indeterminate":
+        print("U\tslot_custody could not determine CWD occupancy")
+        return
 
 mode, args = sys.argv[1], sys.argv[2:]
 if mode == "snapshot":
@@ -3155,7 +3013,7 @@ fm_slot_holders_or_skip() { # <slot> [<project>]
     { fm_slot_skip "$slot" unknown_holders "the git common directory cannot be read"; return; }
   if [ -n "$project" ] && fm_slot_required "$project" "$slot"; then governed=1; fi
   out=$(fm_slot_probe holders "$slot" "$real" "${FM_SLOT_SPAWN_PID:-$$}" "$common" "$governed" "${FM_SLOT_PANE_PID:-}" \
-    "${FM_SLOT_ENDPOINT_PID:-}" "${FM_SLOT_ENDPOINT_START:-}" 2>&1) || {
+    "${FM_SLOT_ENDPOINT_PID:-}" "${FM_SLOT_ENDPOINT_START:-}" "$project" 2>&1) || {
     fm_slot_skip "$slot" unknown_holders "the holder list cannot be read (${out:-no detail})"
     return
   }

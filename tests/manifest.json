@@ -3291,6 +3291,20 @@
       "portable_parallel_sublane": null,
       "extra_triggers": []
     },
+    "tests/fm-slot-custody-consumer.test.sh": {
+      "family": "pure-contract-unit",
+      "weight_ms": 15000,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm_copy_custody.py",
+        "bin/fm-slot-provision-lib.sh",
+        "bin/fm-slot-manifest-retire.py",
+        "bin/fm-teardown-nested-lib.sh",
+        "bin/fm-copy-sweep.sh"
+      ]
+    },
     "tests/fm-spawn-batch.test.sh": {
       "family": "backend-dispatch",
       "weight_ms": 8416,

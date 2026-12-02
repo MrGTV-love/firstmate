@@ -3498,7 +3498,86 @@ class HostRuntimeAdapter:
 
 
 class VernantGovernanceAdapter:
-    """Production ProjectGovernancePort driving Vernant's scripts/git-stability/*.py."""
+    """Production ProjectGovernancePort driving Vernant's slot_custody module (with legacy scripts/git-stability fallback)."""
+
+    @staticmethod
+    def slot_custody_root(project: Path, copy: Path | None = None) -> Path | None:
+        """Return the primary Vernant checkout carrying scripts/git_management/slot_custody.py, or None."""
+        if (project / "scripts" / "git_management" / "slot_custody.py").is_file():
+            return project
+        res = _git(project, "rev-parse", "--path-format=absolute", "--git-common-dir")
+        if res.returncode == 0 and res.stdout.strip():
+            primary = Path(res.stdout.strip()).resolve().parent
+            if (primary / "scripts" / "git_management" / "slot_custody.py").is_file():
+                return primary
+        if copy is not None and (copy / "scripts" / "git_management" / "slot_custody.py").is_file():
+            return copy
+        return None
+
+    @classmethod
+    def _run_slot_custody(
+        cls,
+        repo_root: Path,
+        subcommand: str,
+        extra_args: Sequence[str],
+        *,
+        state_dir: Path | None = None,
+        timeout: int | None = None,
+    ) -> tuple[int, dict[str, Any] | None, str, str]:
+        py = cls._python_for(repo_root)
+        env = os.environ.copy()
+        env["PYTHONDONTWRITEBYTECODE"] = "1"
+        existing_pp = env.get("PYTHONPATH", "")
+        env["PYTHONPATH"] = f"{repo_root}{os.pathsep}{existing_pp}" if existing_pp else str(repo_root)
+        if state_dir is not None:
+            env["CODEX_HOOK_STATE_DIR"] = str(state_dir)
+        cmd = [py, "-m", "scripts.git_management.slot_custody", subcommand, *extra_args, "--json"]
+        res = subprocess.run(
+            cmd,
+            cwd=str(repo_root),
+            env=env,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=timeout if (timeout and timeout > 0) else None,
+            check=False,
+        )
+        return res.returncode, _parse_single_json_dict(res.stdout), res.stdout, res.stderr
+
+    @classmethod
+    def inspect_slot_custody(
+        cls,
+        project: Path,
+        target: Path,
+        *,
+        archive: Path | None = None,
+        state_dir: Path | None = None,
+        timeout: int | None = None,
+    ) -> dict[str, Any] | None:
+        root = cls.slot_custody_root(project, target)
+        if root is None:
+            return None
+        extra = ["--slot", str(os.path.realpath(target)), "--repo-root", str(os.path.realpath(root))]
+        if archive is not None:
+            extra.extend(["--archive", str(archive)])
+        try:
+            rc, data, stdout, stderr = cls._run_slot_custody(root, "status", extra, state_dir=state_dir, timeout=timeout)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            # fm-guard: slot-provision-attestation
+            raise CustodyRefusal(
+                "slot-provision-attestation",
+                "slot-custody-status-failed",
+                f"error: slot_custody status failed for {target}: {exc}",
+            ) from exc
+        if rc != 0 or data is None:
+            detail = (stderr or stdout).strip() or f"exit {rc}"
+            # fm-guard: slot-provision-attestation
+            raise CustodyRefusal(
+                "slot-provision-attestation",
+                "slot-custody-status-failed",
+                f"error: slot_custody status failed for {target} (exit {rc}): {detail}",
+            )
+        return data
 
     @staticmethod
     def _stores(project: Path, state_dir: Path | None = None) -> tuple[Path, Path, Path]:
@@ -3520,6 +3599,8 @@ class VernantGovernanceAdapter:
         return durable / name, legacy / name
 
     def is_governed(self, project: Path, copy: Path) -> bool:
+        if self.slot_custody_root(project, copy) is not None:
+            return True
         if (copy / "scripts" / "git-stability" / "provision_existing_slot.py").is_file():
             return True
         if (project / "scripts" / "git-stability" / "provision_existing_slot.py").is_file():
@@ -3711,7 +3792,166 @@ class VernantGovernanceAdapter:
             raise
         return export_dir, pycache_dir, export_dir / "scripts" / "git-stability" / "provision_existing_slot.py", snap
 
+    def _provision_via_slot_custody(self, custody_root: Path, spec: ProvisionSlotSpec) -> ProvisionAttestation:
+        if _git(spec.copy, "check-ref-format", "--branch", spec.branch).returncode != 0:
+            # fm-guard: slot-provision-attestation
+            raise CustodyRefusal("slot-provision-attestation", "invalid-branch", f"invalid branch {spec.branch!r}")
+        old_branch = _git(spec.copy, "branch", "--show-current").stdout.strip()
+        old_head = _git(spec.copy, "rev-parse", "--verify", "HEAD").stdout.strip()
+        if not old_head:
+            # fm-guard: slot-provision-attestation
+            raise CustodyRefusal("slot-provision-attestation", "unreadable-head", f"cannot read HEAD in {spec.copy}")
+        if spec.source_ref:
+            if not spec.source_ref.startswith("refs/heads/") or _git(spec.copy, "check-ref-format", spec.source_ref).returncode != 0:
+                # fm-guard: slot-provision-attestation
+                raise CustodyRefusal("slot-provision-attestation", "invalid-source-ref", "error: invalid qualified local-default ref")
+            base = _git(spec.copy, "rev-parse", "--verify", "--quiet", f"{spec.base_sha or ''}^{{commit}}").stdout.strip()
+            anc = _git(spec.copy, "merge-base", "--is-ancestor", base, old_head) if base else None
+            if not spec.base_sha or base != spec.base_sha or anc is None or anc.returncode != 0:
+                # fm-guard: slot-provision-attestation
+                raise CustodyRefusal(
+                    "slot-provision-attestation",
+                    "invalid-local-default-base",
+                    "error: selected local-default baseline is not an immutable ancestor of the task; no manifest was changed",
+                )
+        else:
+            if spec.source_kind == "reconciled-successor":
+                # fm-guard: slot-provision-attestation
+                raise CustodyRefusal(
+                    "slot-provision-attestation",
+                    "missing-reconciled-evidence",
+                    "error: a reconciled-successor slot source needs its source ref, declaration and evidence identities",
+                )
+            mb = _git(spec.copy, "merge-base", "origin/main", "HEAD")
+            if mb.returncode != 0 or not mb.stdout.strip():
+                # fm-guard: slot-provision-attestation
+                raise CustodyRefusal(
+                    "slot-provision-attestation",
+                    "merge-base-missing",
+                    "slot provisioning requires a resolvable merge-base with origin/main; no manifest was changed",
+                )
+            base = mb.stdout.strip()
+        if spec.source_kind == "reconciled-successor" and (not spec.source_declaration_sha256 or not spec.source_evidence_sha256):
+            # fm-guard: slot-provision-attestation
+            raise CustodyRefusal(
+                "slot-provision-attestation",
+                "missing-reconciled-evidence",
+                "error: a reconciled-successor slot source needs its source ref, declaration and evidence identities",
+            )
+        if old_branch != spec.branch:
+            br_res = _git(spec.copy, "rev-parse", "--verify", "--quiet", f"refs/heads/{spec.branch}^{{commit}}")
+            if br_res.returncode == 0:
+                if br_res.stdout.strip() != old_head:
+                    # fm-guard: slot-provision-attestation
+                    raise CustodyRefusal(
+                        "slot-provision-attestation",
+                        "branch-head-mismatch",
+                        f"error: existing task branch {spec.branch} is not at the assigned copy's HEAD; refusing to reset or overwrite it",
+                    )
+                co = _git(spec.copy, "-c", "core.hooksPath=/dev/null", "checkout", "--quiet", spec.branch, "--")
+            else:
+                co = _git(spec.copy, "-c", "core.hooksPath=/dev/null", "checkout", "--quiet", "-b", spec.branch, "--")
+            if co.returncode != 0:
+                # fm-guard: slot-provision-attestation
+                raise CustodyRefusal(
+                    "slot-provision-attestation",
+                    "branch-checkout-failed",
+                    f"cannot check out {spec.branch} in {spec.copy}: {co.stderr.strip()}",
+                )
+        extra = [
+            "--slot", str(os.path.realpath(spec.copy)),
+            "--repo-root", str(os.path.realpath(custody_root)),
+            "--branch", spec.branch,
+            "--owner-id", spec.task_id,
+            "--base-ref", spec.source_ref or "refs/remotes/origin/main",
+            "--task-id", spec.task_id,
+        ]
+        for p in spec.owned_paths:
+            extra.extend(["--owned-path", p])
+        rc, report, stdout, stderr = self._run_slot_custody(custody_root, "provision", extra)
+        if spec.report_path:
+            _atomic_write_text(spec.report_path, stdout + stderr)
+        if stdout or stderr:
+            print(stdout + stderr, end="", file=sys.stderr)
+        if rc != 0:
+            reason = str(report.get("reason") or "provisioner-refused") if isinstance(report, dict) else "provisioner-refused"
+            # fm-guard: slot-provision-attestation
+            raise CustodyRefusal(
+                "slot-provision-attestation",
+                reason,
+                f"slot_custody refused task {spec.task_id} (exit {rc}, reason={reason}); no agent or ship transition admitted",
+            )
+        if report is None or report.get("status") not in ("provisioned", "reused_idempotent"):
+            # fm-guard: slot-provision-attestation
+            raise CustodyRefusal("slot-provision-attestation", "non-pass-state", f"slot_custody did not attest provisioned ({report!r})")
+        manifest = report.get("manifest")
+        manifest_path = str(report.get("manifest_path") or "")
+        if manifest is None and manifest_path:
+            try:
+                manifest = json.loads(_read_regular_bytes(Path(manifest_path)).decode("utf-8"))
+            except (OSError, ValueError) as exc:
+                # fm-guard: slot-provision-attestation
+                raise CustodyRefusal("slot-provision-attestation", "manifest-unreadable", f"cannot read manifest {manifest_path}: {exc}") from exc
+        if not isinstance(manifest, dict):
+            # fm-guard: slot-provision-attestation
+            raise CustodyRefusal("slot-provision-attestation", "invalid-report", "slot_custody result omitted manifest object")
+        if not manifest_path and isinstance(manifest.get("manifest_path"), str):
+            manifest_path = manifest["manifest_path"]
+        common_dir = _git(spec.project, "rev-parse", "--path-format=absolute", "--git-common-dir").stdout.strip()
+        exp_root = os.path.realpath(Path(common_dir).parent) if common_dir else os.path.realpath(spec.project)
+        expected: dict[str, Any] = {
+            "worktree_path": os.path.realpath(spec.copy),
+            "owner_id": spec.task_id,
+            "branch": spec.branch,
+            "owned_paths": list(spec.owned_paths),
+        }
+        if manifest.get("repo_root") is not None:
+            expected["repo_root"] = exp_root
+        if manifest.get("base_sha") is not None:
+            expected["base_sha"] = base
+        if spec.source_kind == "reconciled-successor":
+            expected["base_source"] = "reconciled-successor"
+            expected["source_declaration_sha256"] = spec.source_declaration_sha256
+            expected["source_evidence_sha256"] = spec.source_evidence_sha256
+        for key, want_v in expected.items():
+            got_v = manifest.get(key)
+            if key == "owned_paths" and isinstance(got_v, list):
+                if sorted(got_v) != sorted(want_v):
+                    # fm-guard: slot-provision-attestation
+                    raise CustodyRefusal("slot-provision-attestation", "attestation-mismatch", f"slot_custody identity mismatch: {key}")
+            elif key == "repo_root" and isinstance(got_v, str):
+                if os.path.realpath(got_v) != want_v and os.path.realpath(got_v) != os.path.realpath(spec.project):
+                    # fm-guard: slot-provision-attestation
+                    raise CustodyRefusal("slot-provision-attestation", "attestation-mismatch", f"slot_custody identity mismatch: {key}")
+            elif key == "worktree_path" and isinstance(got_v, str):
+                if os.path.realpath(got_v) != want_v:
+                    # fm-guard: slot-provision-attestation
+                    raise CustodyRefusal("slot-provision-attestation", "attestation-mismatch", f"slot_custody identity mismatch: {key}")
+            elif got_v != want_v:
+                # fm-guard: slot-provision-attestation
+                raise CustodyRefusal("slot-provision-attestation", "attestation-mismatch", f"slot_custody identity mismatch: {key}")
+        if manifest.get("lifecycle_state") not in (None, "worktree_active"):
+            # fm-guard: slot-provision-attestation
+            raise CustodyRefusal("slot-provision-attestation", "attestation-mismatch", "manifest is not worktree_active")
+        if not manifest_path:
+            st = self.inspect_slot_custody(spec.project, spec.copy)
+            if not isinstance(st, dict) or st.get("manifest_state") != "active" or not st.get("slot_id_hash16"):
+                # fm-guard: slot-provision-attestation
+                raise CustodyRefusal("slot-provision-attestation", "attestation-mismatch", "slot_custody did not confirm active manifest after provision")
+            manifest_path = f"slot_custody:{st['slot_id_hash16']}"
+        return ProvisionAttestation(
+            status="PASS",
+            manifest_path=manifest_path,
+            base_sha=base,
+            owned_paths=tuple(spec.owned_paths),
+            prepared_head=old_head,
+            raw=report,
+        )
+
     def provision_slot(self, spec: ProvisionSlotSpec) -> ProvisionAttestation:
+        custody_root = self.slot_custody_root(spec.project, spec.copy)
+        if custody_root is not None:
+            return self._provision_via_slot_custody(custody_root, spec)
         script = spec.copy / "scripts" / "git-stability" / "provision_existing_slot.py"
         export_dir: Path | None = None
         pycache_dir: Path | None = None
@@ -3941,6 +4181,83 @@ class VernantGovernanceAdapter:
         keep_reason: str | None,
         state_dir: Path | None = None,
     ) -> None:
+        custody_root = self.slot_custody_root(project, slot)
+        if custody_root is not None:
+            st = self.inspect_slot_custody(project, slot, state_dir=state_dir)
+            assert st is not None
+            mstate = st.get("manifest_state")
+            if mstate in ("absent", "retired"):
+                return
+            if mstate != "active" or not isinstance(st.get("active_manifest"), dict):
+                # fm-guard: slot-provision-attestation
+                raise CustodyRefusal(
+                    "slot-provision-attestation",
+                    f"manifest-{mstate}",
+                    f"slot_custody reports manifest_state={mstate!r} for {slot}; branch preserved",
+                )
+            label = f"{st.get('slot_id_hash16') or slot.name}.json"
+            if keep_reason:
+                print(f"{label} stayed: {keep_reason}")
+                return
+            rec_branch = st["active_manifest"].get("branch")
+            if not branch:
+                print(f"{label} stayed: task records no branch")
+                return
+            if rec_branch != branch:
+                print(f"{label} stayed: record names branch {rec_branch}; task records branch {branch}")
+                return
+            if proof is None or not proof.landed or proof.pr_record is None:
+                print(f"{label} stayed: {proof.detail if proof else 'no Firstmate-recorded PR; landing unproven'}")
+                return
+            if not proof.pr_record.merged:
+                print(f"{label} stayed: recorded PR is not MERGED; landing unproven")
+                return
+            proof_obj = {
+                "pr_url": proof.pr_record.url,
+                "merged_pr_head_sha": proof.pr_record.head_sha,
+                "merge_commit_sha": proof.pr_record.merge_commit_sha,
+            }
+            with tempfile.TemporaryDirectory(prefix="fm-retire-proof-") as td:
+                pf = Path(td) / "proof.json"
+                pf.write_text(json.dumps(proof_obj) + "\n", encoding="utf-8")
+                rc, rep, stdout, stderr = self._run_slot_custody(
+                    custody_root,
+                    "retire",
+                    [
+                        "--slot", str(os.path.realpath(slot)),
+                        "--repo-root", str(os.path.realpath(custody_root)),
+                        "--owner-id", owner_id,
+                        "--owner-branch", branch,
+                        "--proof-file", str(pf),
+                    ],
+                    state_dir=state_dir,
+                )
+            if rc != 0:
+                detail_msg = (stdout or stderr).strip()
+                if stdout.strip():
+                    print(stdout.strip())
+                # fm-guard: slot-provision-attestation
+                raise CustodyRefusal(
+                    "slot-provision-attestation",
+                    "manifest-retire-refused",
+                    f"Vernant slot_custody retirement exited {rc}: {detail_msg}; resolve reason/next_step above; branch preserved",
+                )
+            if rep is None or rep.get("status") not in ("retired", "already_retired", "absent"):
+                # fm-guard: slot-provision-attestation
+                raise CustodyRefusal(
+                    "slot-provision-attestation",
+                    "manifest-retire-unattested",
+                    "slot_custody did not attest retirement; branch preserved",
+                )
+            post = self.inspect_slot_custody(project, slot, state_dir=state_dir)
+            if isinstance(post, dict) and post.get("manifest_state") in ("active", "corrupt", "disagreed"):
+                # fm-guard: slot-provision-attestation
+                raise CustodyRefusal(
+                    "slot-provision-attestation",
+                    "manifest-stayed-active",
+                    f"slot_custody returned success but manifest_state is {post.get('manifest_state')}; branch preserved",
+                )
+            return
         durable, legacy = self.slot_record_paths(project, slot, state_dir)
         existing = [p for p in (durable, legacy) if os.path.lexists(p)]
         if not existing:
@@ -4057,6 +4374,40 @@ class VernantGovernanceAdapter:
         return f"Vernant's closeout driver {script} or its interpreter {py} is not available, so it cannot be released"
 
     def plan_closeout(self, clone: Path, copy: Path, timeout_secs: int) -> CloseoutPlan:
+        custody_root = self.slot_custody_root(clone, copy)
+        if custody_root is not None:
+            try:
+                rc, data, stdout, stderr = self._run_slot_custody(
+                    custody_root,
+                    "status",
+                    ["--worktree", str(os.path.realpath(copy)), "--repo-root", str(os.path.realpath(custody_root))],
+                    timeout=timeout_secs,
+                )
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                return CloseoutPlan(False, "none", "refused", "driver-exec-failed", f"Vernant's slot_custody status could not run ({exc})")
+            combined = (stdout + stderr).strip()
+            if rc != 0 or data is None:
+                return CloseoutPlan(False, "none", "refused", f"exit-{rc}", combined or f"slot_custody status exit {rc}")
+            mstate = data.get("manifest_state")
+            occ = data.get("cwd_occupancy")
+            lock = data.get("creation_lock") if isinstance(data.get("creation_lock"), dict) else {}
+            lock_ok = not bool(lock.get("locked")) or bool(lock.get("is_governed_creation_lock"))
+            allowed = mstate not in ("corrupt", "disagreed") and occ == "clear" and lock_ok
+            pres = data.get("preservable_ignored_paths")
+            ap = data.get("archive_proof")
+            verified_ap = isinstance(ap, dict) and ap.get("verified_live_match") is True and not (ap.get("unrecoverable_entries") or [])
+            retains = isinstance(pres, list) and len(pres) > 0 and not verified_ap
+            reason = "ok" if allowed else (f"manifest_{mstate}" if mstate in ("corrupt", "disagreed") else (f"cwd_{occ}" if occ != "clear" else "foreign_creation_lock"))
+            return CloseoutPlan(
+                eligible=allowed and not retains,
+                action="archive_then_retain_tree" if retains else "release",
+                verdict="allowed" if allowed else "refused",
+                reason=reason,
+                detail=combined or reason,
+                retains_tree=retains,
+                head_sha="",
+                raw=data,
+            )
         script = self._closeout_script(clone)
         py = self._closeout_python(clone)
         if not script.is_file() or not os.access(py, os.X_OK):
@@ -4097,6 +4448,26 @@ class VernantGovernanceAdapter:
         )
 
     def execute_closeout(self, clone: Path, copy: Path) -> CloseoutOutcome:
+        custody_root = self.slot_custody_root(clone, copy)
+        if custody_root is not None:
+            try:
+                rc, data, stdout, stderr = self._run_slot_custody(
+                    custody_root,
+                    "release",
+                    ["--worktree", str(os.path.realpath(copy)), "--repo-root", str(os.path.realpath(custody_root))],
+                )
+            except OSError as exc:
+                msg = f"Vernant's slot_custody release could not run ({exc})"
+                return CloseoutOutcome(False, "refused", "driver-exec-failed", msg, False, (), {}, "", msg, 1)
+            combined = stdout + (("\n" + stderr) if (stdout and not stdout.endswith("\n") and stderr) else stderr)
+            d = data or {}
+            status_v = str(d.get("status") or "")
+            reason = str(d.get("reason") or "")
+            if rc == 0 and status_v in ("released", "already_absent"):
+                return CloseoutOutcome(True, "released", reason or status_v, stderr.strip() or stdout.strip(), False, (), d, stdout, combined, 0)
+            if rc in (1, 3) and reason == _RETAINED_REASON:
+                return CloseoutOutcome(False, "retained", reason, stderr.strip() or stdout.strip(), True, (), d, stdout, combined, 3)
+            return CloseoutOutcome(False, "refused", reason or f"exit-{rc}", combined.strip(), False, (), d, stdout, combined, rc if rc != 0 else 1)
         script = self._closeout_script(clone)
         py = self._closeout_python(clone)
         if not script.is_file() or not os.access(py, os.X_OK):
@@ -6905,6 +7276,39 @@ def _foresee_refusals(
         # fm-guard: slot-provision-attestation
         raise CustodyRefusal("slot-provision-attestation", "scope_mismatch", f"error: slot provisioning refused: scope_mismatch: {', '.join(outside)} changed outside the recorded scope")
 
+    custody_root = VernantGovernanceAdapter.slot_custody_root(project, copy)
+    if custody_root is not None:
+        st = VernantGovernanceAdapter.inspect_slot_custody(project, copy)
+        assert st is not None
+        mstate = st.get("manifest_state")
+        if mstate == "disagreed":
+            # fm-guard: slot-provision-attestation
+            raise CustodyRefusal("slot-provision-attestation", "manifest_records_disagree", "error: slot provisioning refused: manifest_records_disagree: dual-store disagreement")
+        if mstate == "corrupt":
+            # fm-guard: slot-provision-attestation
+            raise CustodyRefusal("slot-provision-attestation", "manifest_unreadable", "error: slot provisioning refused: manifest_unreadable: corrupt manifest")
+        if mstate == "active":
+            act = st.get("active_manifest")
+            if not isinstance(act, dict):
+                # fm-guard: slot-provision-attestation
+                raise CustodyRefusal("slot-provision-attestation", "manifest_unreadable", "error: slot provisioning refused: manifest_unreadable: missing active_manifest")
+            same_owner = (
+                act.get("owner_id") == task_id
+                and act.get("branch") == branch
+                and sorted(str(x) for x in (act.get("owned_paths") or [])) == sorted(scope)
+                and act.get("base_sha") in (None, base)
+            )
+            if not same_owner:
+                slot_h = st.get("slot_id_hash16") or ""
+                mp_note = f' ("manifest_path": {json.dumps("slot_custody:" + str(slot_h))})' if slot_h else ""
+                # fm-guard: slot-provision-attestation
+                raise CustodyRefusal(
+                    "slot-provision-attestation",
+                    "manifest_exists",
+                    f"error: slot provisioning refused: manifest_exists: a lifecycle manifest is already active for {copy}{mp_note}",
+                )
+        return
+
     script = copy / "scripts" / "git-stability" / "provision_existing_slot.py"
     export_dir: Path | None = None
     pycache_dir: Path | None = None
@@ -7053,66 +7457,114 @@ def _check_slot_adopt(
     if not manifest_ptr:
         # fm-guard: slot-adopt-kept-wiring
         raise CustodyRefusal("slot-adopt-kept-wiring", "no-manifest", f"task {task_id} has no recorded slot_manifest to adopt; {tail}")
-    durable, legacy = VernantGovernanceAdapter.slot_record_paths(project, copy)
-    existing = [p for p in (durable, legacy) if os.path.lexists(p)]
-    mp = Path(manifest_ptr)
-    if re.fullmatch(r"[0-9a-f]{16}\.json", mp.name):
-        if not any(same_path(mp.parent, store.parent) for store in (durable, legacy)):
+    custody_root = VernantGovernanceAdapter.slot_custody_root(project, copy)
+    if custody_root is not None:
+        st = VernantGovernanceAdapter.inspect_slot_custody(project, copy)
+        assert st is not None
+        mstate = st.get("manifest_state")
+        if mstate in ("absent", "retired"):
+            # fm-guard: slot-provision-attestation
+            raise CustodyRefusal("slot-provision-attestation", "manifest_missing", f"error: slot adoption refused: manifest_missing: slot_custody reports {mstate}; {tail}")
+        if mstate == "disagreed":
+            # fm-guard: slot-provision-attestation
+            raise CustodyRefusal("slot-provision-attestation", "manifest_records_disagree", f"error: slot adoption refused: manifest_records_disagree; {tail}")
+        if mstate != "active" or not isinstance(st.get("active_manifest"), dict):
+            # fm-guard: slot-provision-attestation
+            raise CustodyRefusal("slot-provision-attestation", "manifest_unreadable", f"error: slot adoption refused: manifest_unreadable: state={mstate!r}; {tail}")
+        want = dict(st["active_manifest"])
+        if manifest_ptr.startswith("slot_custody:"):
+            want_hash = manifest_ptr.split(":", 1)[1]
+            if st.get("slot_id_hash16") != want_hash:
+                # fm-guard: slot-provision-attestation
+                raise CustodyRefusal("slot-provision-attestation", "manifest_shadowed", f"error: slot adoption refused: manifest_shadowed: {manifest_ptr} != slot_custody:{st.get('slot_id_hash16')}; {tail}")
+        else:
+            mp = Path(manifest_ptr)
+            if not os.path.lexists(mp) or mp.is_symlink() or not mp.is_file():
+                # fm-guard: slot-provision-attestation
+                raise CustodyRefusal("slot-provision-attestation", "manifest_missing", f"error: slot adoption refused: manifest_missing: {manifest_ptr}; {tail}")
+            try:
+                file_rec = json.loads(_read_regular_bytes(mp).decode("utf-8"))
+            except (OSError, ValueError) as exc:
+                # fm-guard: slot-provision-attestation
+                raise CustodyRefusal("slot-provision-attestation", "manifest_unreadable", f"error: slot adoption refused: manifest_unreadable: {exc}; {tail}") from exc
+            if not isinstance(file_rec, dict):
+                # fm-guard: slot-provision-attestation
+                raise CustodyRefusal("slot-provision-attestation", "manifest_unreadable", f"error: slot adoption refused: manifest_unreadable; {tail}")
+            for key in ("repo_root", "worktree_path", "branch", "base_ref", "base_sha", "owner_id", "owned_paths"):
+                if key in want and key in file_rec:
+                    a, b = want[key], file_rec[key]
+                    if key == "owned_paths" and isinstance(a, list) and isinstance(b, list):
+                        a, b = sorted(a), sorted(b)
+                    elif key in ("repo_root", "worktree_path") and isinstance(a, str) and isinstance(b, str):
+                        a, b = os.path.realpath(a), os.path.realpath(b)
+                    if a != b:
+                        # fm-guard: slot-provision-attestation
+                        raise CustodyRefusal(
+                            "slot-provision-attestation",
+                            "manifest_records_disagree",
+                            f"error: slot adoption refused: manifest_records_disagree: {mp} and active slot_custody record differ in {key}",
+                        )
+    else:
+        durable, legacy = VernantGovernanceAdapter.slot_record_paths(project, copy)
+        existing = [p for p in (durable, legacy) if os.path.lexists(p)]
+        mp = Path(manifest_ptr)
+        if re.fullmatch(r"[0-9a-f]{16}\.json", mp.name):
+            if not any(same_path(mp.parent, store.parent) for store in (durable, legacy)):
+                # fm-guard: slot-provision-attestation
+                raise CustodyRefusal(
+                    "slot-provision-attestation",
+                    "manifest_store_unknown",
+                    f"error: slot adoption refused: manifest_store_unknown: {manifest_ptr} is outside current lifecycle stores; {tail}",
+                )
+        if os.path.lexists(durable) and not same_path(mp, durable):
             # fm-guard: slot-provision-attestation
             raise CustodyRefusal(
                 "slot-provision-attestation",
-                "manifest_store_unknown",
-                f"error: slot adoption refused: manifest_store_unknown: {manifest_ptr} is outside current lifecycle stores; {tail}",
+                "manifest_shadowed",
+                f"error: slot adoption refused: manifest_shadowed: {manifest_ptr} is not the authoritative durable record {durable}; {tail}",
             )
-    if os.path.lexists(durable) and not same_path(mp, durable):
-        # fm-guard: slot-provision-attestation
-        raise CustodyRefusal(
-            "slot-provision-attestation",
-            "manifest_shadowed",
-            f"error: slot adoption refused: manifest_shadowed: {manifest_ptr} is not the authoritative durable record {durable}; {tail}",
-        )
-    if existing and not any(same_path(mp, ex) for ex in existing):
-        # fm-guard: slot-provision-attestation
-        raise CustodyRefusal(
-            "slot-provision-attestation",
-            "manifest_shadowed",
-            f"error: slot adoption refused: manifest_shadowed: {manifest_ptr} is not {existing[0]}; {tail}",
-        )
-    if not os.path.lexists(mp) or mp.is_symlink() or not mp.is_file():
-        # fm-guard: slot-provision-attestation
-        raise CustodyRefusal(
-            "slot-provision-attestation",
-            "manifest_missing",
-            f"error: slot adoption refused: manifest_missing: {manifest_ptr}; {tail}",
-        )
-    try:
-        want = json.loads(_read_regular_bytes(mp).decode("utf-8"))
-    except (OSError, ValueError) as exc:
-        # fm-guard: slot-provision-attestation
-        raise CustodyRefusal(
-            "slot-provision-attestation",
-            "manifest_unreadable",
-            f"error: slot adoption refused: manifest_unreadable: {exc}; {tail}",
-        ) from exc
-    if not isinstance(want, dict):
-        # fm-guard: slot-provision-attestation
-        raise CustodyRefusal("slot-provision-attestation", "manifest_unreadable", "error: slot adoption refused: manifest_unreadable")
-    for other in existing:
-        if same_path(other, mp):
-            continue
-        other_rec = json.loads(_read_regular_bytes(other).decode("utf-8"))
-        for key in ("repo_root", "worktree_path", "branch", "base_ref", "base_sha", "owner_id", "owned_paths"):
-            if key in want and key in other_rec:
-                a, b = want[key], other_rec[key]
-                if key == "owned_paths" and isinstance(a, list) and isinstance(b, list):
-                    a, b = sorted(a), sorted(b)
-                if a != b:
-                    # fm-guard: slot-provision-attestation
-                    raise CustodyRefusal(
-                        "slot-provision-attestation",
-                        "manifest_records_disagree",
-                        f"error: slot adoption refused: manifest_records_disagree: {mp} and {other} differ in {key}",
-                    )
+        if existing and not any(same_path(mp, ex) for ex in existing):
+            # fm-guard: slot-provision-attestation
+            raise CustodyRefusal(
+                "slot-provision-attestation",
+                "manifest_shadowed",
+                f"error: slot adoption refused: manifest_shadowed: {manifest_ptr} is not {existing[0]}; {tail}",
+            )
+        if not os.path.lexists(mp) or mp.is_symlink() or not mp.is_file():
+            # fm-guard: slot-provision-attestation
+            raise CustodyRefusal(
+                "slot-provision-attestation",
+                "manifest_missing",
+                f"error: slot adoption refused: manifest_missing: {manifest_ptr}; {tail}",
+            )
+        try:
+            want = json.loads(_read_regular_bytes(mp).decode("utf-8"))
+        except (OSError, ValueError) as exc:
+            # fm-guard: slot-provision-attestation
+            raise CustodyRefusal(
+                "slot-provision-attestation",
+                "manifest_unreadable",
+                f"error: slot adoption refused: manifest_unreadable: {exc}; {tail}",
+            ) from exc
+        if not isinstance(want, dict):
+            # fm-guard: slot-provision-attestation
+            raise CustodyRefusal("slot-provision-attestation", "manifest_unreadable", "error: slot adoption refused: manifest_unreadable")
+        for other in existing:
+            if same_path(other, mp):
+                continue
+            other_rec = json.loads(_read_regular_bytes(other).decode("utf-8"))
+            for key in ("repo_root", "worktree_path", "branch", "base_ref", "base_sha", "owner_id", "owned_paths"):
+                if key in want and key in other_rec:
+                    a, b = want[key], other_rec[key]
+                    if key == "owned_paths" and isinstance(a, list) and isinstance(b, list):
+                        a, b = sorted(a), sorted(b)
+                    if a != b:
+                        # fm-guard: slot-provision-attestation
+                        raise CustodyRefusal(
+                            "slot-provision-attestation",
+                            "manifest_records_disagree",
+                            f"error: slot adoption refused: manifest_records_disagree: {mp} and {other} differ in {key}",
+                        )
     real_copy = str(canonical_dir(copy) or os.path.realpath(copy))
     base_sha = meta.get("slot_base_sha") or ""
     if not base_sha:
@@ -8607,17 +9059,7 @@ def _execute_rerecord_slot(
             raise _rerecord_refusal("manifest_missing", f"{manifest_ptr} is not a regular file", changes_suffix)
 
         # Proof 4: durable/legacy manifest store identity & agreement
-        try:
-            durable, legacy = VernantGovernanceAdapter.slot_record_paths(project, copy)
-        except CustodyUnaskedError as exc:
-            raise _rerecord_refusal("manifest_store_unknown", str(exc), changes_suffix) from exc
         mpath = Path(manifest_ptr)
-        if re.fullmatch(r"[0-9a-f]{16}\.json", mpath.name):
-            if not any(same_path(mpath.parent, stp.parent) for stp in (durable, legacy)):
-                raise _rerecord_refusal("manifest_store_unknown", f"{manifest_ptr} outside stores", changes_suffix)
-        if os.path.lexists(durable) and not same_path(mpath, durable):
-            raise _rerecord_refusal("manifest_shadowed", f"{manifest_ptr} is not durable {durable}", changes_suffix)
-
         try:
             mbytes = _read_regular_bytes(mpath)
             manifest_obj = json.loads(mbytes.decode("utf-8"))
@@ -8627,20 +9069,51 @@ def _execute_rerecord_slot(
             raise _rerecord_refusal("manifest_unreadable", "manifest is not a JSON object", changes_suffix)
         msha = hashlib.sha256(mbytes).hexdigest()
 
-        for other in (durable, legacy):
-            if not os.path.lexists(other) or same_path(other, mpath):
-                continue
+        if VernantGovernanceAdapter.slot_custody_root(project, copy) is not None:
             try:
-                other_obj = json.loads(_read_regular_bytes(other).decode("utf-8"))
-            except (OSError, ValueError) as exc:
-                raise _rerecord_refusal("manifest_unreadable", str(exc), changes_suffix) from exc
+                st_rr = VernantGovernanceAdapter.inspect_slot_custody(project, copy)
+            except CustodyRefusal as exc:
+                raise _rerecord_refusal("manifest_store_unknown", exc.message, changes_suffix) from exc
+            assert st_rr is not None
+            ms_rr = st_rr.get("manifest_state")
+            if ms_rr == "disagreed":
+                raise _rerecord_refusal("manifest_records_disagree", "slot_custody reports dual-store disagreement", changes_suffix)
+            if ms_rr != "active" or not isinstance(st_rr.get("active_manifest"), dict):
+                raise _rerecord_refusal("manifest_missing", f"slot_custody reports manifest_state={ms_rr!r}", changes_suffix)
+            act_rr = st_rr["active_manifest"]
             for k in ("repo_root", "worktree_path", "branch", "base_ref", "base_sha", "owner_id", "owned_paths"):
-                if k in manifest_obj and k in other_obj:
-                    va, vb = manifest_obj[k], other_obj[k]
+                if k in manifest_obj and k in act_rr:
+                    va, vb = manifest_obj[k], act_rr[k]
                     if k == "owned_paths" and isinstance(va, list) and isinstance(vb, list):
                         va, vb = sorted(va), sorted(vb)
+                    elif k in ("repo_root", "worktree_path") and isinstance(va, str) and isinstance(vb, str):
+                        va, vb = os.path.realpath(va), os.path.realpath(vb)
                     if va != vb:
                         raise _rerecord_refusal("manifest_records_disagree", f"manifest records differ in {k}", changes_suffix)
+        else:
+            try:
+                durable, legacy = VernantGovernanceAdapter.slot_record_paths(project, copy)
+            except CustodyUnaskedError as exc:
+                raise _rerecord_refusal("manifest_store_unknown", str(exc), changes_suffix) from exc
+            if re.fullmatch(r"[0-9a-f]{16}\.json", mpath.name):
+                if not any(same_path(mpath.parent, stp.parent) for stp in (durable, legacy)):
+                    raise _rerecord_refusal("manifest_store_unknown", f"{manifest_ptr} outside stores", changes_suffix)
+            if os.path.lexists(durable) and not same_path(mpath, durable):
+                raise _rerecord_refusal("manifest_shadowed", f"{manifest_ptr} is not durable {durable}", changes_suffix)
+            for other in (durable, legacy):
+                if not os.path.lexists(other) or same_path(other, mpath):
+                    continue
+                try:
+                    other_obj = json.loads(_read_regular_bytes(other).decode("utf-8"))
+                except (OSError, ValueError) as exc:
+                    raise _rerecord_refusal("manifest_unreadable", str(exc), changes_suffix) from exc
+                for k in ("repo_root", "worktree_path", "branch", "base_ref", "base_sha", "owner_id", "owned_paths"):
+                    if k in manifest_obj and k in other_obj:
+                        va, vb = manifest_obj[k], other_obj[k]
+                        if k == "owned_paths" and isinstance(va, list) and isinstance(vb, list):
+                            va, vb = sorted(va), sorted(vb)
+                        if va != vb:
+                            raise _rerecord_refusal("manifest_records_disagree", f"manifest records differ in {k}", changes_suffix)
 
         # Proof 5a: Manifest identity fields
         if manifest_obj.get("lifecycle_state") != "worktree_active":
@@ -10794,61 +11267,99 @@ def _retained_judge(
 
     # (b) Validate recorded kept answer + archive integrity + unique paths + widened preserve
     doc = _parse_single_json_dict(answer_stdout)
-    pres_list = doc.get("ignored_payload_preservation") if isinstance(doc, dict) else None
-    uniq = doc.get("unique_ignored_paths") if isinstance(doc, dict) else None
-    last_pres = pres_list[-1] if isinstance(pres_list, list) and pres_list and isinstance(pres_list[-1], dict) else None
-    valid_shape = (
+    native_custody = (
         isinstance(doc, dict)
-        and doc.get("allowed") is False
+        and doc.get("status") == "refused"
         and doc.get("reason") == _RETAINED_REASON
-        and doc.get("ignored_payload_disposition") == "archive_then_retain_tree"
-        and doc.get("tracked_uncovered_paths") == []
-        and doc.get("uncovered_paths") == []
-        and (doc.get("untracked_uncovered_paths") or []) == []
-        and isinstance(uniq, list)
-        and len(uniq) > 0
-        and all(type(x) is str and len(x) > 0 and "\0" not in x for x in uniq)
-        and isinstance(doc.get("retained_worktree_path"), str)
-        and last_pres is not None
-        and last_pres.get("restore_verified") is True
-        and isinstance(last_pres.get("archive_path"), str)
-        and str(last_pres.get("archive_path")).startswith("/")
-        and isinstance(last_pres.get("archive_sha256"), str)
-        and bool(SHA_RE.fullmatch(str(last_pres.get("archive_sha256"))))
-        and last_pres.get("path_count") == len(uniq)
+        and isinstance(doc.get("archive_path"), str)
+        and str(doc.get("archive_path")).startswith("/")
     )
-    if not valid_shape:
-        msg = f"REFUSED: Vernant's closeout driver kept own nested copy {fm_refuse_text(str(copy))}, but its recorded answer does not name a restore-verified archive of every unique ignored file it lists (or lists an empty, uncovered or non-string path); its unique ignored files are not proved saved, and the task was not closed."
-        raise CustodyRefusal("nested-copy-vernant-closeout", "invalid-retained-answer", msg, raw_verbatim=msg)
-    assert doc is not None and last_pres is not None and isinstance(uniq, list)
-
     copy_canon = canonical_dir(copy)
-    ret_canon = canonical_dir(str(doc["retained_worktree_path"]))
-    if copy_canon is None or ret_canon is None or not same_path(copy_canon, ret_canon):
-        msg = f"REFUSED: Vernant's closeout driver's recorded answer keeps a tree other than own nested copy {fm_refuse_text(str(copy))}; its unique ignored files are not proved saved, and the task was not closed."
-        raise CustodyRefusal("nested-copy-vernant-closeout", "retained-wrong-tree", msg, raw_verbatim=msg)
+    if native_custody:
+        assert doc is not None
+        archive_s = str(doc["archive_path"])
+        archive_sha = ""
+        uniq_from_doc: list[str] | None = None
+    else:
+        pres_list = doc.get("ignored_payload_preservation") if isinstance(doc, dict) else None
+        uniq = doc.get("unique_ignored_paths") if isinstance(doc, dict) else None
+        last_pres = pres_list[-1] if isinstance(pres_list, list) and pres_list and isinstance(pres_list[-1], dict) else None
+        valid_shape = (
+            isinstance(doc, dict)
+            and doc.get("allowed") is False
+            and doc.get("reason") == _RETAINED_REASON
+            and doc.get("ignored_payload_disposition") == "archive_then_retain_tree"
+            and doc.get("tracked_uncovered_paths") == []
+            and doc.get("uncovered_paths") == []
+            and (doc.get("untracked_uncovered_paths") or []) == []
+            and isinstance(uniq, list)
+            and len(uniq) > 0
+            and all(type(x) is str and len(x) > 0 and "\0" not in x for x in uniq)
+            and isinstance(doc.get("retained_worktree_path"), str)
+            and last_pres is not None
+            and last_pres.get("restore_verified") is True
+            and isinstance(last_pres.get("archive_path"), str)
+            and str(last_pres.get("archive_path")).startswith("/")
+            and isinstance(last_pres.get("archive_sha256"), str)
+            and bool(SHA_RE.fullmatch(str(last_pres.get("archive_sha256"))))
+            and last_pres.get("path_count") == len(uniq)
+        )
+        if not valid_shape:
+            msg = f"REFUSED: Vernant's closeout driver kept own nested copy {fm_refuse_text(str(copy))}, but its recorded answer does not name a restore-verified archive of every unique ignored file it lists (or lists an empty, uncovered or non-string path); its unique ignored files are not proved saved, and the task was not closed."
+            raise CustodyRefusal("nested-copy-vernant-closeout", "invalid-retained-answer", msg, raw_verbatim=msg)
+        assert doc is not None and last_pres is not None and isinstance(uniq, list)
+        ret_canon = canonical_dir(str(doc["retained_worktree_path"]))
+        if copy_canon is None or ret_canon is None or not same_path(copy_canon, ret_canon):
+            msg = f"REFUSED: Vernant's closeout driver's recorded answer keeps a tree other than own nested copy {fm_refuse_text(str(copy))}; its unique ignored files are not proved saved, and the task was not closed."
+            raise CustodyRefusal("nested-copy-vernant-closeout", "retained-wrong-tree", msg, raw_verbatim=msg)
+        archive_s = str(last_pres["archive_path"])
+        archive_sha = str(last_pres["archive_sha256"])
+        uniq_from_doc = list(uniq)
 
-    archive_s = str(last_pres["archive_path"])
-    archive_sha = str(last_pres["archive_sha256"])
     archive_p = Path(archive_s)
     arch_parent_real = canonical_dir(archive_p.parent)
     archive_real = (arch_parent_real / archive_p.name) if arch_parent_real is not None else None
-    if archive_real is None or not archive_p.is_file() or archive_p.is_symlink():
+    if copy_canon is None or archive_real is None or not archive_p.is_file() or archive_p.is_symlink():
         msg = f"REFUSED: the archive {fm_refuse_text(archive_s)} that Vernant's closeout driver recorded for own nested copy {fm_refuse_text(str(copy))} is not a regular file; its unique ignored files are not proved saved, and the task was not closed."
         raise CustodyRefusal("nested-copy-vernant-closeout", "archive-not-regular", msg, raw_verbatim=msg)
     if is_at_or_under(archive_real, copy_canon):
         msg = f"REFUSED: the archive {fm_refuse_text(archive_s)} that Vernant's closeout driver recorded for own nested copy {fm_refuse_text(str(copy))} is inside the copy; its unique ignored files are not proved saved apart from it, and the task was not closed."
         raise CustodyRefusal("nested-copy-vernant-closeout", "archive-inside-copy", msg, raw_verbatim=msg)
-    try:
-        actual_arch_sha = hashlib.sha256(archive_p.read_bytes()).hexdigest()
-    except OSError:
-        actual_arch_sha = ""
-    if actual_arch_sha != archive_sha:
-        msg = f"REFUSED: the archive {fm_refuse_text(archive_s)} that Vernant's closeout driver recorded for own nested copy {fm_refuse_text(str(copy))} does not have the SHA-256 it recorded ({archive_sha}); its unique ignored files are not proved saved, and the task was not closed."
-        raise CustodyRefusal("nested-copy-vernant-closeout", "archive-sha-mismatch", msg, raw_verbatim=msg)
+    if archive_sha:
+        try:
+            actual_arch_sha = hashlib.sha256(archive_p.read_bytes()).hexdigest()
+        except OSError:
+            actual_arch_sha = ""
+        if actual_arch_sha != archive_sha:
+            msg = f"REFUSED: the archive {fm_refuse_text(archive_s)} that Vernant's closeout driver recorded for own nested copy {fm_refuse_text(str(copy))} does not have the SHA-256 it recorded ({archive_sha}); its unique ignored files are not proved saved, and the task was not closed."
+            raise CustodyRefusal("nested-copy-vernant-closeout", "archive-sha-mismatch", msg, raw_verbatim=msg)
+
+    custody_status: dict[str, Any] | None = None
+    if VernantGovernanceAdapter.slot_custody_root(project, copy) is not None:
+        try:
+            custody_status = VernantGovernanceAdapter.inspect_slot_custody(project, copy, archive=archive_p)
+        except CustodyRefusal as exc:
+            msg = f"REFUSED: Vernant's slot_custody status could not verify archive {fm_refuse_text(archive_s)} against own nested copy {fm_refuse_text(str(copy))} ({exc.message}); its unique ignored files are not proved saved, and the task was not closed."
+            raise CustodyRefusal("nested-copy-vernant-closeout", "archive-verify-failed", msg, raw_verbatim=msg) from exc
+        ap = custody_status.get("archive_proof") if isinstance(custody_status, dict) else None
+        if not isinstance(ap, dict) or ap.get("verified_live_match") is not True or bool(ap.get("unrecoverable_entries")):
+            msg = f"REFUSED: Vernant's slot_custody status did not verify live archive match for {fm_refuse_text(archive_s)} against own nested copy {fm_refuse_text(str(copy))}; its unique ignored files are not proved saved, and the task was not closed."
+            raise CustodyRefusal("nested-copy-vernant-closeout", "archive-unverified", msg, raw_verbatim=msg)
+    elif native_custody:
+        msg = f"REFUSED: Vernant's slot_custody module is unavailable to verify archive {fm_refuse_text(archive_s)} for own nested copy {fm_refuse_text(str(copy))}; the task was not closed."
+        raise CustodyRefusal("nested-copy-vernant-closeout", "archive-unverified", msg, raw_verbatim=msg)
+
+    if uniq_from_doc is None:
+        raw_pres = custody_status.get("preservable_ignored_paths") if isinstance(custody_status, dict) else None
+        if not isinstance(raw_pres, list) or not all(type(x) is str and len(x) > 0 and "\0" not in x for x in raw_pres):
+            msg = f"REFUSED: Vernant's slot_custody status did not list valid preservable_ignored_paths for own nested copy {fm_refuse_text(str(copy))}; the task was not closed."
+            raise CustodyRefusal("nested-copy-vernant-closeout", "invalid-retained-answer", msg, raw_verbatim=msg)
+        uniq_paths = list(raw_pres)
+    else:
+        uniq_paths = uniq_from_doc
 
     named_trimmed: list[str] = []
-    for raw_n in uniq:
+    for raw_n in uniq_paths:
         if not _retained_named_ok(copy, raw_n):
             msg = f"REFUSED: Vernant's closeout driver names ignored path {fm_refuse_text(raw_n)} of own nested copy {fm_refuse_text(str(copy))}, which is not a plain path inside the copy, resolves outside it or nowhere, or no longer exists, so its bytes cannot be checked against the copy; the task was not closed, and a retry asks the driver nothing while the copy is unchanged."
             raise CustodyRefusal("nested-copy-vernant-closeout", "retained-bad-path", msg, raw_verbatim=msg)
@@ -17058,9 +17569,47 @@ def main(argv: Sequence[str] | None = None, ports: CustodyPorts | None = None) -
             proj = Path(args.project).resolve()
             fstate = Path(args.firstmate_state)
             hstate = Path(args.state_dir) if args.state_dir else None
+            use_custody = VernantGovernanceAdapter.slot_custody_root(proj) is not None
+            items: list[tuple[str, dict[str, Any], Path]] = []
+            failed = False
             try:
-                common, durable, legacy = VernantGovernanceAdapter._stores(proj, hstate)
-                names = sorted({p.name for d in (durable, legacy) if d.is_dir() for p in d.glob("*.json")})
+                if use_custody:
+                    wt_res = _git_bytes(proj, "worktree", "list", "--porcelain", "-z")
+                    if wt_res.returncode != 0:
+                        raise CustodyUnaskedError(f"git worktree list failed for {proj}")
+                    for tok in wt_res.stdout.split(b"\0"):
+                        if not tok.startswith(b"worktree "):
+                            continue
+                        wt_p = Path(os.fsdecode(tok[len(b"worktree "):]))
+                        try:
+                            st = VernantGovernanceAdapter.inspect_slot_custody(proj, wt_p, state_dir=hstate)
+                        except CustodyRefusal as exc:
+                            print(f"{wt_p} owner=unknown landing=UNPROVEN: {exc.message}")
+                            failed = failed or args.apply
+                            continue
+                        assert st is not None
+                        ms = st.get("manifest_state")
+                        if ms in ("absent", "retired"):
+                            continue
+                        lbl = f"{st.get('slot_id_hash16') or wt_p.name}.json"
+                        if ms != "active" or not isinstance(st.get("active_manifest"), dict):
+                            print(f"{lbl} owner=unknown landing=UNPROVEN: slot_custody manifest_state={ms!r}")
+                            failed = failed or args.apply
+                            continue
+                        items.append((lbl, st["active_manifest"], wt_p))
+                else:
+                    common, durable, legacy = VernantGovernanceAdapter._stores(proj, hstate)
+                    names = sorted({p.name for d in (durable, legacy) if d.is_dir() for p in d.glob("*.json")})
+                    for nm in names:
+                        src = durable / nm if (durable / nm).exists() else legacy / nm
+                        try:
+                            rec = json.loads(_read_regular_bytes(src).decode("utf-8"))
+                            if src.parent != durable and Path(str(rec.get("repo_root") or "")).resolve() != common.parent:
+                                continue
+                            items.append((nm, rec, Path(str(rec.get("worktree_path") or ""))))
+                        except (OSError, ValueError, KeyError, TypeError) as exc:
+                            print(f"{nm} owner=unknown landing=UNPROVEN: {exc}")
+                            failed = failed or args.apply
             except (CustodyUnaskedError, OSError, ValueError) as exc:
                 print(
                     f"REFUSED: {exc}; next_step: verify Firstmate landing record and Vernant retirement output",
@@ -17068,19 +17617,12 @@ def main(argv: Sequence[str] | None = None, ports: CustodyPorts | None = None) -
                 )
                 fm_guard_event("teardown-unlanded", "deny", rule="landed-work", state_dir=fstate, home=fstate.parent)
                 return 1
-            failed = False
-            for nm in names:
-                src = durable / nm if (durable / nm).exists() else legacy / nm
-                rec: dict[str, Any] = {}
+            for nm, rec, slot in items:
                 try:
-                    rec = json.loads(_read_regular_bytes(src).decode("utf-8"))
-                    if src.parent != durable and Path(str(rec.get("repo_root") or "")).resolve() != common.parent:
-                        continue
                     owner = str(rec.get("owner_id") or "")
                     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", owner):
                         raise ValueError("invalid owner identity")
                     branch = str(rec.get("branch") or "")
-                    slot = Path(str(rec.get("worktree_path") or ""))
                     if os.path.lexists(fstate / f"{owner}.meta"):
                         print(f"{nm} owner={owner} slot={slot} landing=LIVE: {owner}.meta is a live Firstmate task record; both copies kept")
                         continue

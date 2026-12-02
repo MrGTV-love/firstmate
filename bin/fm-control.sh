@@ -2188,6 +2188,8 @@ do_relaunch() {
   slot_project=$(fm_meta_get "$META" project)
   if [ "$KIND" != secondmate ] && {
     grep -q '^slot_manifest=' "$META" ||
+      [ -f "$slot_project/scripts/git_management/slot_custody.py" ] ||
+      [ -f "$slot_copy/scripts/git_management/slot_custody.py" ] ||
       [ -f "$slot_project/scripts/git-stability/provision_existing_slot.py" ] ||
       [ -f "$slot_copy/scripts/git-stability/provision_existing_slot.py" ]
   }; then

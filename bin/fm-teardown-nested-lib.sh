@@ -602,26 +602,96 @@ teardown_ignored_list() {  # <copy> [all|releasable]
   return "$rc"
 }
 
+# Stdlib Python SHA-256 helper for checksums, preserve verification, and non-Vernant payload hashing.
+TEARDOWN_HASH_PY=$(cat <<'FMHASHPY'
+import hashlib, os, stat, sys
+
+def sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+def real_dirs(root_b, rel_b):
+    cur = root_b
+    for part in rel_b.split(b"/")[:-1]:
+        if not part: continue
+        cur = cur + b"/" + part
+        try: st = os.lstat(cur)
+        except OSError: return False
+        if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode): return False
+    return True
+
+mode = sys.argv[1]
+if mode == "sums":
+    stage_b, list_b, out_b = (os.fsencode(a) for a in sys.argv[2:5])
+    try:
+        prefix = stage_b.rstrip(b"/") + b"/"
+        with open(out_b, "ab") as ofh:
+            for item in (x for x in open(list_b, "rb").read().split(b"\0") if x):
+                rel = item[len(prefix):] if item.startswith(prefix) else item
+                esc = rel.replace(b"\\", b"\\\\").replace(b"\n", b"\\n")
+                ofh.write((b"\\" if esc != rel else b"") + sha256_file(item).encode("ascii") + b"  " + esc + b"\n")
+    except OSError:
+        sys.exit(2)
+elif mode == "holds":
+    copy_b, root_b = os.fsencode(sys.argv[2]), os.fsencode(sys.argv[3])
+    for item in (x for x in sys.stdin.buffer.read().split(b"\0") if x):
+        rel = item[2:] if item.startswith(b"./") else item
+        src, dst = copy_b + b"/" + rel, root_b + b"/" + rel
+        if not real_dirs(root_b, rel): sys.exit(1)
+        try: st_s = os.lstat(src)
+        except FileNotFoundError: sys.exit(1)
+        except OSError: sys.exit(2)
+        try:
+            if stat.S_ISLNK(st_s.st_mode):
+                want = os.readlink(src)
+                try: ok = stat.S_ISLNK(os.lstat(dst).st_mode) and os.readlink(dst) == want
+                except OSError: ok = False
+            elif stat.S_ISREG(st_s.st_mode):
+                want_h = sha256_file(src)
+                try: ok = stat.S_ISREG(os.lstat(dst).st_mode) and sha256_file(dst) == want_h
+                except OSError: ok = False
+            elif stat.S_ISFIFO(st_s.st_mode):
+                try: ok = stat.S_ISFIFO(os.lstat(dst).st_mode)
+                except OSError: ok = False
+            else:
+                sys.exit(2)
+        except OSError:
+            sys.exit(2)
+        if not ok: sys.exit(1)
+    sys.exit(0)
+elif mode == "digest":
+    root_b, d = os.fsencode(sys.argv[2]), hashlib.sha256()
+    for item in sorted(x for x in sys.stdin.buffer.read().split(b"\0") if x):
+        rel = item[2:] if item.startswith(b"./") else item
+        path = root_b + b"/" + rel
+        try:
+            st = os.lstat(path)
+            if stat.S_ISLNK(st.st_mode):
+                tgt = os.readlink(path)
+                d.update(b"L%d:%s\0%d:%s\0" % (len(rel), rel, len(tgt), tgt))
+            elif stat.S_ISREG(st.st_mode):
+                d.update(b"F%d:%s\0%s\0" % (len(rel), rel, sha256_file(path).encode("ascii")))
+            elif stat.S_ISFIFO(st.st_mode):
+                d.update(b"P%d:%s\0" % (len(rel), rel))
+            else: sys.exit(2)
+        except OSError:
+            sys.exit(2)
+    sys.stdout.write(d.hexdigest() + "\n")
+else:
+    sys.exit(2)
+FMHASHPY
+)
+
+teardown_hash_py() { python3 -I -c "$TEARDOWN_HASH_PY" "$@"; }
+
 # Appends "<sha256>  <path>" lines, in sha256sum's form, to <out> for each NUL-ended
 # absolute path of <list> (a regular file under <stage>), the path shown relative to
 # <stage>. A path holding a backslash or a newline is written as sha256sum writes it: a
 # leading backslash on the line and \\ and \n in the name.
-teardown_sums_write() {  # <stage> <list> <out>
-  perl -e '
-    use strict; use warnings; use Digest::SHA;
-    my ($stage, $list, $out) = @ARGV; local $/ = "\0";
-    open(my $l, "<:raw", $list) or exit 2; my @f = <$l>; chomp @f; close $l;
-    open(my $o, ">>:raw", $out) or exit 2;
-    for my $f (@f) {
-      open(my $fh, "<:raw", $f) or exit 2;
-      my $h = Digest::SHA->new(256); $h->addfile($fh); close $fh;
-      my $rel = $f; $rel =~ s{^\Q$stage\E/}{};
-      my $e = $rel; $e =~ s/\\/\\\\/g; $e =~ s/\n/\\n/g;
-      print $o (($e ne $rel ? "\\" : ""), $h->hexdigest, "  ", $e, "\n");
-    }
-    close $o or exit 2;
-  ' "$1" "$2" "$3"
-}
+teardown_sums_write() { teardown_hash_py sums "$1" "$2" "$3"; }
 
 # Prints the SHA-256 of file <path>, or of standard input when no path is given.
 # Fails when no hashing tool is available or it yields no digest.
@@ -1847,20 +1917,49 @@ teardown_foreign_procs_retire() {
   done
 }
 
-# Runs Vernant's closeout driver on <copy>: it releases its own creation lock
-# and removes the copy. With "plan" it omits --execute-cleanup, so the driver
-# only says whether it would. TEARDOWN_CLOSEOUT_STDOUT is verdict input;
-# TEARDOWN_CLOSEOUT_OUT retains stdout and stderr for display and refusal records.
+teardown_slot_custody_root() {  # <slot>
+  [ -n "${PROJ:-}" ] && [ -f "$PROJ/scripts/git_management/slot_custody.py" ] && { printf '%s\n' "$PROJ"; return 0; }
+  [ -n "${1:-}" ] && [ -f "$1/scripts/git_management/slot_custody.py" ] && { printf '%s\n' "$1"; return 0; }
+  return 1
+}
+teardown_slot_custody_python() {  # <checkout>
+  if [ -n "${FM_TEARDOWN_VERNANT_PYTHON:-}" ]; then
+    [ -x "$FM_TEARDOWN_VERNANT_PYTHON" ] || return 1
+    printf '%s\n' "$FM_TEARDOWN_VERNANT_PYTHON"
+    return 0
+  fi
+  [ -x "$1/.venv/bin/python" ] && { printf '%s\n' "$1/.venv/bin/python"; return 0; }
+  type -P python3
+}
+teardown_slot_custody_exec() {  # <root> <arg>...
+  local root=$1 py
+  shift
+  py=$(teardown_slot_custody_python "$root") && [ -x "$py" ] || return 127
+  ( cd "$root" && PYTHONPATH="$root${PYTHONPATH:+:$PYTHONPATH}" PYTHONDONTWRITEBYTECODE=1 "$py" -m scripts.git_management.slot_custody "$@" --json )
+}
+
+# Runs Vernant's custody driver on <copy>: prefers
+# `PYTHONPATH="$root" python3 -m scripts.git_management.slot_custody status|release --json`
+# when present in the primary Vernant checkout (or slot), falling back safely to
+# legacy `scripts/git-stability/closeout_pr.py` on older checkouts.
+# TEARDOWN_CLOSEOUT_STDOUT is verdict input; TEARDOWN_CLOSEOUT_OUT retains stdout
+# and stderr for display and refusal records.
 # An optional capture file belongs to the caller (so a killed plan can clean it).
 # Exit 0 means the driver allowed and, unless planning, ran the cleanup.
-# Is Vernant's closeout driver for <slot> there, with an interpreter that can
-# run it? The one owner of that rule: teardown proves it at entry for every copy
-# its release will hand to the driver, and teardown_run_closeout asks it again.
-# Sets TEARDOWN_CLOSEOUT_OUT to what is missing.
+# Sets TEARDOWN_CLOSEOUT_OUT to what is missing when unavailable.
 teardown_closeout_available() {  # <slot>
-  local driver=$1/scripts/git-stability/closeout_pr.py py=${FM_TEARDOWN_VERNANT_PYTHON:-$1/.venv/bin/python}
+  local root driver py
+  if root=$(teardown_slot_custody_root "$1"); then
+    if py=$(teardown_slot_custody_python "$root") && [ -x "$py" ]; then
+      return 0
+    fi
+    TEARDOWN_CLOSEOUT_OUT="Vernant's slot_custody module in $root has no executable Python interpreter"
+    return 1
+  fi
+  driver=$1/scripts/git-stability/closeout_pr.py
+  py=${FM_TEARDOWN_VERNANT_PYTHON:-$1/.venv/bin/python}
   [ -f "$driver" ] && [ -x "$py" ] && return 0
-  TEARDOWN_CLOSEOUT_OUT="Vernant's closeout driver $driver or its interpreter $py is not available"
+  TEARDOWN_CLOSEOUT_OUT="Vernant's slot_custody module (scripts/git_management/slot_custody.py) and legacy closeout driver $driver or its interpreter $py are not available"
   return 1
 }
 
@@ -1876,13 +1975,12 @@ teardown_closeout_ready_in() {  # <slot>
   teardown_closeout_available "$slot"
 }
 
-teardown_run_closeout() {  # <slot> <copy> [plan] [stdout-capture-file]
-  local slot=$1 copy=$2 execute=--execute-cleanup driver py rc=0 capture=${4:-} own_capture=0
-  [ "${3:-}" != plan ] || execute=
+teardown_run_closeout() {  # <slot> <copy> [plan] [stdout-capture-file] [archive] [proof-file]
+  local slot=$1 copy=$2 mode=${3:-execute} capture=${4:-} archive=${5:-} proof_file=${6:-}
+  local run_dir py rc=0 own_capture=0 use_custody=0 status_val reason_val
+  local -a cmd=()
   TEARDOWN_CLOSEOUT_STDOUT=
   TEARDOWN_CLOSEOUT_OUT=
-  driver=$slot/scripts/git-stability/closeout_pr.py
-  py=${FM_TEARDOWN_VERNANT_PYTHON:-$slot/.venv/bin/python}
   teardown_closeout_available "$slot" || return 127
   if [ -z "$capture" ]; then
     capture=$(mktemp "${TMPDIR:-/tmp}/fm-closeout-stdout.XXXXXX") || {
@@ -1891,13 +1989,27 @@ teardown_run_closeout() {  # <slot> <copy> [plan] [stdout-capture-file]
     }
     own_capture=1
   fi
-  # tee sees only stdout; stderr bypasses it into the display capture. pipefail
-  # preserves a driver refusal and treats a failed capture as no permission.
-  # Sentinels preserve trailing newlines in both output contracts.
+  if run_dir=$(teardown_slot_custody_root "$slot"); then
+    use_custody=1
+    py=$(teardown_slot_custody_python "$run_dir") || { [ "$own_capture" = 0 ] || rm -f -- "$capture"; return 127; }
+    if [ "$mode" = plan ]; then
+      cmd=("$py" -m scripts.git_management.slot_custody status --worktree "$copy" --repo-root "$run_dir" --json)
+    else
+      cmd=("$py" -m scripts.git_management.slot_custody release --worktree "$copy" --repo-root "$run_dir")
+      [ -z "$archive" ] || cmd+=(--archive "$archive")
+      [ -z "$proof_file" ] || cmd+=(--proof-file "$proof_file")
+      cmd+=(--json)
+    fi
+  else
+    run_dir=$slot
+    py=${FM_TEARDOWN_VERNANT_PYTHON:-$slot/.venv/bin/python}
+    cmd=("$py" "$slot/scripts/git-stability/closeout_pr.py" --cleanup-worktree "$copy")
+    [ "$mode" = plan ] || cmd+=(--execute-cleanup)
+  fi
   TEARDOWN_CLOSEOUT_OUT=$(
     set -o pipefail
     local status=0
-    { ( cd "$slot" && "$py" "$driver" --cleanup-worktree "$copy" ${execute:+"$execute"} ) | tee "$capture"; } 2>&1 || status=$?
+    { ( cd "$run_dir" && PYTHONPATH="$run_dir${PYTHONPATH:+:$PYTHONPATH}" PYTHONDONTWRITEBYTECODE=1 "${cmd[@]}" ) | tee "$capture"; } 2>&1 || status=$?
     printf '.'
     exit "$status"
   ) || rc=$?
@@ -1905,23 +2017,23 @@ teardown_run_closeout() {  # <slot> <copy> [plan] [stdout-capture-file]
   TEARDOWN_CLOSEOUT_STDOUT=$(cat "$capture" || exit 1; printf '.') || rc=1
   TEARDOWN_CLOSEOUT_STDOUT=${TEARDOWN_CLOSEOUT_STDOUT%.}
   [ "$own_capture" = 0 ] || rm -f -- "$capture"
+  if [ "$use_custody" = 1 ] && [ "$mode" != plan ]; then
+    status_val=$(printf '%s' "$TEARDOWN_CLOSEOUT_STDOUT" | jq -s -r 'if length == 1 and (.[0] | type == "object") then (.[0].status // "") else "" end' 2>/dev/null) || status_val=
+    reason_val=$(printf '%s' "$TEARDOWN_CLOSEOUT_STDOUT" | jq -s -r 'if length == 1 and (.[0] | type == "object") then (.[0].reason // "") else "" end' 2>/dev/null) || reason_val=
+    if [ "$rc" = 0 ]; then
+      case "$status_val" in released|already_absent) return 0 ;; *) return 1 ;; esac
+    elif [ "$rc" = 1 ] && [ "$reason_val" = "$TEARDOWN_RETAINED_REASON" ]; then
+      return 3
+    fi
+  fi
   return "$rc"
 }
 
-# True only when <driver output> carries a real positive verdict: it is exactly
-# one JSON document whose top-level "allowed" key is the boolean true. Text that
-# merely mentions allowed=true, a bare allowed=true, a false or non-boolean
-# value, no verdict, an empty or malformed answer, and more than one document
-# are not permission.
 teardown_closeout_plan_verdict_allows() {  # <driver output>
-  printf '%s' "$1" | jq -s -e 'length == 1 and (.[0] | type == "object" and .allowed == true)' >/dev/null 2>&1
+  printf '%s' "$1" | jq -s -e 'length == 1 and (.[0] | type == "object") and (.[0].allowed == true or ((.[0] | has("manifest_state") and has("cwd_occupancy")) and .[0].manifest_state != "corrupt" and .[0].manifest_state != "disagreed" and .[0].cwd_occupancy == "clear" and ((.[0].creation_lock.locked // false) != true or .[0].creation_lock.is_governed_creation_lock == true)))' >/dev/null 2>&1
 }
-
-# True when the plan's one JSON document reports the driver's retain rule for a
-# tree that holds unique ignored files: the driver archives them and then keeps
-# the tree, so a release of it can never succeed.
 teardown_closeout_plan_verdict_retains_tree() {  # <driver output>
-  printf '%s' "$1" | jq -s -e 'length == 1 and (.[0] | type == "object" and .ignored_payload_disposition == "archive_then_retain_tree")' >/dev/null 2>&1
+  printf '%s' "$1" | jq -s -e 'length == 1 and (.[0] | type == "object") and (.[0].ignored_payload_disposition == "archive_then_retain_tree" or ((.[0] | has("manifest_state") and has("preservable_ignored_paths")) and (.[0].preservable_ignored_paths | type == "array" and length > 0) and (.[0].archive_proof == null or .[0].archive_proof.verified_live_match != true or ((.[0].archive_proof.unrecoverable_entries // []) | length) > 0)))' >/dev/null 2>&1
 }
 
 # Asks Vernant's closeout driver, in plan mode and at entry, whether it would
@@ -2055,34 +2167,19 @@ teardown_retained_files() {  # <root> <list> <entry>...
   done
 }
 
-# teardown_retained_digest <root>: reads the NUL-separated "./<path>" list on stdin and
-# prints one SHA-256 over, for each path in byte order, its type (F file, L symlink, P
-# FIFO), the length and bytes of the path, and the file's own SHA-256 or the length and
-# bytes of the link target. Paths and link targets keep every byte (tabs, newlines).
-teardown_retained_digest() {  # <root>
-  perl -e '
-    use strict; use warnings; use Digest::SHA;
-    my $root = shift; local $/ = "\0";
-    my @p = <STDIN>; chomp @p;
-    my $d = Digest::SHA->new(256);
-    for my $p (sort @p) {
-      my $rel = $p; $rel =~ s{^\./}{};
-      my $f = "$root/$rel";
-      if (-l $f) { my $t = readlink $f; defined $t or exit 2; $d->add("L", length($rel), ":", $rel, "\0", length($t), ":", $t, "\0"); }
-      elsif (-f $f) { open(my $fh, "<:raw", $f) or exit 2; my $h = Digest::SHA->new(256); $h->addfile($fh); close $fh; $d->add("F", length($rel), ":", $rel, "\0", $h->hexdigest, "\0"); }
-      elsif (-p $f) { $d->add("P", length($rel), ":", $rel, "\0"); }
-      else { exit 2 }
-    }
-    print $d->hexdigest, "\n";
-  ' "$1"
-}
-
 # One SHA-256 over every file, symlink and FIFO in <copy>'s ignored entries other
-# than the regenerable class (retained mode of teardown_preservable_ignored), through
-# teardown_retained_digest. Fails when any cannot be listed or read.
+# than the regenerable class (retained mode of teardown_preservable_ignored).
+# Delegates to scripts.git_management.slot_custody status --json when available
+# on Vernant checkouts, and uses the stdlib Python hashlib helper otherwise.
+# Fails when any cannot be listed or read.
 teardown_retained_payload() {  # <copy>
-  local copy=$1 work rc=0
+  local copy=$1 work rc=0 root status_out digest
   local -a named=()
+  if root=$(teardown_slot_custody_root "${PROJ:-$copy}") \
+      && status_out=$(teardown_slot_custody_exec "$root" status --worktree "$copy" --repo-root "$root" 2>/dev/null); then
+    digest=$(printf '%s' "$status_out" | python3 -I -c 'import hashlib,json,re,sys; d=json.load(sys.stdin); s=d.get("payload_sha256") if isinstance(d,dict) else 0; print(s if isinstance(s,str) and re.fullmatch(r"[0-9a-f]{64}",s) else (hashlib.sha256(b"").hexdigest() if s is None and d.get("preservable_ignored_paths")==[] else sys.exit(1)))' 2>/dev/null) \
+      && [ -n "$digest" ] && { printf '%s\n' "$digest"; return 0; }
+  fi
   teardown_ignored_list "$copy" retained || return 1
   named=(${TEARDOWN_IGNORED_LIST[@]+"${TEARDOWN_IGNORED_LIST[@]}"})
   work=$(mktemp -d "${TMPDIR:-/tmp}/fm-retained-payload.XXXXXX") || return 1
@@ -2092,7 +2189,7 @@ teardown_retained_payload() {  # <copy>
     : > "$work/all"
   fi
   if [ "$rc" = 0 ]; then
-    teardown_retained_digest "$copy" < "$work/all" || rc=1
+    teardown_hash_py digest "$copy" < "$work/all" || rc=1
   fi
   rm -rf "$work"
   return "$rc"
@@ -2157,24 +2254,7 @@ teardown_own_preserve_holds() {  # <copy> <dir> <list>
   local root
   root=$(teardown_own_preserve_root "$2" "$1") || return 2
   { [ -d "$root" ] && [ ! -L "$root" ]; } || return 1
-  perl -e '
-    use strict; use warnings; use Digest::SHA;
-    my ($copy, $root) = @ARGV; local $/ = "\0";
-    sub sum { my $f = shift; open(my $fh, "<:raw", $f) or return undef; my $h = Digest::SHA->new(256); $h->addfile($fh); close $fh; return $h->hexdigest }
-    sub real_dirs { my ($r, $rel) = @_; my @c = split m{/}, $rel; pop @c; my $q = $r; for my $x (@c) { $q .= "/$x"; return 0 if -l $q || !-d _ } return 1 }
-    my @p = <STDIN>; chomp @p;
-    for my $p (@p) {
-      my $rel = $p; $rel =~ s{^\./}{};
-      my ($s, $d) = ("$copy/$rel", "$root/$rel");
-      real_dirs($root, $rel) or exit 1;
-      if (-l $s) { my $t = readlink $s; defined $t or exit 2; -l $d or exit 1; my $u = readlink $d; (defined $u && $u eq $t) or exit 1 }
-      elsif (-f $s) { my $a = sum($s); defined $a or exit 2; (!-l $d && -f $d) or exit 1; my $b = sum($d); (defined $b && $a eq $b) or exit 1 }
-      elsif (-p $s) { (!-l $d && -p $d) or exit 1 }
-      elsif (!lstat($s)) { exit 1 }
-      else { exit 2 }
-    }
-    exit 0;
-  ' "$1" "$root" < "$3"
+  teardown_hash_py holds "$1" "$root" < "$3"
 }
 
 # Writes to <out> the sorted, unique, NUL-separated "./<path>" list that preserve <dir> must hold
@@ -2649,39 +2729,30 @@ teardown_retained_named_ok() {  # <copy> <raw>
 # byte it holds. Every run that judges the answer, a replay from the record included, runs the
 # same checks. Prints the named cause and returns 1 when any of it fails.
 teardown_retained_saved() {  # <copy> <answer>
-  local copy=$1 answer=$2 archive sha copy_real archive_real preserve work raw rc=0
+  local copy=$1 answer=$2 archive sha='' copy_real archive_real preserve work raw rc=0 custody_root='' custody_status='' native_custody=0
   local -a named=()
-  if ! command -v jq >/dev/null 2>&1 || ! printf '%s' "$answer" | jq -s -e \
-      --arg reason "$TEARDOWN_RETAINED_REASON" '
-    length == 1 and (.[0] | type == "object")
-    and (.[0].allowed == false) and (.[0].reason == $reason)
-    and (.[0].ignored_payload_disposition == "archive_then_retain_tree")
-    and (.[0].tracked_uncovered_paths == []) and (.[0].uncovered_paths == [])
-    and ((.[0].untracked_uncovered_paths // []) == [])
-    and ((.[0].unique_ignored_paths | type) == "array") and ((.[0].unique_ignored_paths | length) > 0)
-    and (.[0].unique_ignored_paths | all(type == "string" and length > 0 and (contains("\u0000") | not)))
-    and ((.[0].retained_worktree_path | type) == "string")
-    and ((.[0].ignored_payload_preservation | type) == "array")
-    and ((.[0].ignored_payload_preservation | length) > 0)
-    and (.[0].ignored_payload_preservation[-1] | type == "object"
-         and .restore_verified == true
-         and ((.archive_path | type) == "string") and (.archive_path | startswith("/"))
-         and ((.archive_sha256 | type) == "string") and (.archive_sha256 | test("^[0-9a-f]{64}$")))
-    and (.[0].ignored_payload_preservation[-1].path_count == (.[0].unique_ignored_paths | length))
-  ' >/dev/null 2>&1; then
-    echo "REFUSED: Vernant's closeout driver kept own nested copy $(fm_refuse_text "$copy"), but its recorded answer does not name a restore-verified archive of every unique ignored file it lists (or lists an empty, uncovered or non-string path); its unique ignored files are not proved saved, and the task was not closed." >&2
+  if ! command -v jq >/dev/null 2>&1; then
+    echo "REFUSED: Vernant's closeout driver kept own nested copy $(fm_refuse_text "$copy"), but jq is unavailable to verify its answer; the task was not closed." >&2
     return 1
   fi
+  if printf '%s' "$answer" | jq -s -e --arg reason "$TEARDOWN_RETAINED_REASON" 'length == 1 and (.[0] | type == "object" and .status == "refused" and .reason == $reason and (.archive_path | type == "string" and startswith("/")))' >/dev/null 2>&1; then
+    native_custody=1
+    archive=$(printf '%s' "$answer" | jq -r '.archive_path')
+  elif ! printf '%s' "$answer" | jq -s -e --arg reason "$TEARDOWN_RETAINED_REASON" 'length == 1 and (.[0] | type == "object" and .allowed == false and .reason == $reason and .ignored_payload_disposition == "archive_then_retain_tree" and .tracked_uncovered_paths == [] and .uncovered_paths == [] and ((.untracked_uncovered_paths // []) == []) and (.unique_ignored_paths | type == "array" and length > 0 and all(type == "string" and length > 0 and (contains("\u0000") | not))) and (.retained_worktree_path | type == "string") and (.ignored_payload_preservation | type == "array" and length > 0) and (.ignored_payload_preservation[-1] | type == "object" and .restore_verified == true and (.archive_path | type == "string" and startswith("/")) and (.archive_sha256 | type == "string" and test("^[0-9a-f]{64}$"))) and .ignored_payload_preservation[-1].path_count == (.unique_ignored_paths | length))' >/dev/null 2>&1; then
+    echo "REFUSED: Vernant's closeout driver kept own nested copy $(fm_refuse_text "$copy"), but its recorded answer does not name a restore-verified archive of every unique ignored file it lists (or lists an empty, uncovered or non-string path); its unique ignored files are not proved saved, and the task was not closed." >&2
+    return 1
+  else
+    archive=$(printf '%s' "$answer" | jq -r '.ignored_payload_preservation[-1].archive_path')
+    sha=$(printf '%s' "$answer" | jq -r '.ignored_payload_preservation[-1].archive_sha256')
+  fi
   copy_real=$(cd "$copy" 2>/dev/null && pwd -P) || copy_real=
-  if [ -z "$copy_real" ] \
-      || [ "$(fm_task_copy_canonical_dir "$(printf '%s' "$answer" | jq -r '.retained_worktree_path')" 2>/dev/null)" != "$(fm_task_copy_canonical_dir "$copy" 2>/dev/null)" ]; then
+  if [ "$native_custody" = 0 ] && { [ -z "$copy_real" ] \
+      || [ "$(fm_task_copy_canonical_dir "$(printf '%s' "$answer" | jq -r '.retained_worktree_path')" 2>/dev/null)" != "$(fm_task_copy_canonical_dir "$copy" 2>/dev/null)" ]; }; then
     echo "REFUSED: Vernant's closeout driver's recorded answer keeps a tree other than own nested copy $(fm_refuse_text "$copy"); its unique ignored files are not proved saved, and the task was not closed." >&2
     return 1
   fi
-  archive=$(printf '%s' "$answer" | jq -r '.ignored_payload_preservation[-1].archive_path')
-  sha=$(printf '%s' "$answer" | jq -r '.ignored_payload_preservation[-1].archive_sha256')
   archive_real=$(cd "$(dirname "$archive")" 2>/dev/null && printf '%s/%s' "$(pwd -P)" "${archive##*/}") || archive_real=
-  if [ -z "$archive_real" ] || [ ! -f "$archive" ] || [ -L "$archive" ]; then
+  if [ -z "$copy_real" ] || [ -z "$archive_real" ] || [ ! -f "$archive" ] || [ -L "$archive" ]; then
     echo "REFUSED: the archive $(fm_refuse_text "$archive") that Vernant's closeout driver recorded for own nested copy $(fm_refuse_text "$copy") is not a regular file; its unique ignored files are not proved saved, and the task was not closed." >&2
     return 1
   fi
@@ -2691,14 +2762,28 @@ teardown_retained_saved() {  # <copy> <answer>
       return 1
       ;;
   esac
-  if [ "$(teardown_ignored_sha256 "$archive" 2>/dev/null)" != "$sha" ]; then
+  if [ -n "$sha" ] && [ "$(teardown_ignored_sha256 "$archive" 2>/dev/null)" != "$sha" ]; then
     echo "REFUSED: the archive $(fm_refuse_text "$archive") that Vernant's closeout driver recorded for own nested copy $(fm_refuse_text "$copy") does not have the SHA-256 it recorded ($sha); its unique ignored files are not proved saved, and the task was not closed." >&2
     return 1
   fi
-  # Every name the driver lists is judged as it wrote it, before any trimming: one that is not
-  # an object inside the copy cannot be checked against it.
+  if custody_root=$(teardown_slot_custody_root "${PROJ:-$copy}"); then
+    if ! custody_status=$(teardown_slot_custody_exec "$custody_root" status --worktree "$copy" --repo-root "$custody_root" --archive "$archive" 2>/dev/null) \
+        || ! printf '%s' "$custody_status" | jq -s -e 'length == 1 and (.[0].archive_proof | type == "object" and .verified_live_match == true and ((.unrecoverable_entries // []) | length) == 0)' >/dev/null 2>&1; then
+      echo "REFUSED: Vernant's slot_custody status did not verify live archive match for $(fm_refuse_text "$archive") against own nested copy $(fm_refuse_text "$copy"); its unique ignored files are not proved saved, and the task was not closed." >&2
+      return 1
+    fi
+  elif [ "$native_custody" = 1 ]; then
+    echo "REFUSED: Vernant's slot_custody module is unavailable to verify archive $(fm_refuse_text "$archive") for own nested copy $(fm_refuse_text "$copy"); the task was not closed." >&2
+    return 1
+  fi
   work=$(mktemp -d "${TMPDIR:-/tmp}/fm-retained-saved.XXXXXX") || return 1
-  if ! printf '%s' "$answer" | jq -j '.unique_ignored_paths[] | ., "\u0000"' > "$work/named" 2>/dev/null; then
+  if [ "$native_custody" = 1 ]; then
+    if ! printf '%s' "$custody_status" | jq -j '.preservable_ignored_paths[] | ., "\u0000"' > "$work/named" 2>/dev/null; then
+      rm -rf "$work"
+      echo "REFUSED: the preservable ignored paths from slot_custody status for own nested copy $(fm_refuse_text "$copy") could not be read; the task was not closed." >&2
+      return 1
+    fi
+  elif ! printf '%s' "$answer" | jq -j '.unique_ignored_paths[] | ., "\u0000"' > "$work/named" 2>/dev/null; then
     rm -rf "$work"
     echo "REFUSED: the unique ignored paths in the recorded answer of Vernant's closeout driver for own nested copy $(fm_refuse_text "$copy") could not be read; the task was not closed." >&2
     return 1
@@ -3018,7 +3103,7 @@ teardown_own_copy_dispose_in() {  # <slot> <copy> <work-dir>
   if [ -n "$TEARDOWN_PRESERVE_DIR" ]; then
     { teardown_own_preserve_current "$copy" "$TEARDOWN_PRESERVE_DIR" "$work/list" \
         && teardown_own_preserve_holds "$copy" "$TEARDOWN_PRESERVE_DIR" "$work/list" \
-        && at_driver=$(teardown_retained_digest "$copy" < "$work/list") \
+        && at_driver=$(teardown_hash_py digest "$copy" < "$work/list") \
         && proot=$(teardown_own_preserve_root "$TEARDOWN_PRESERVE_DIR" "$copy"); } || rc=1
   else
     # Nothing was selected when the copy was preserved: anything selected now appeared since.
@@ -3062,7 +3147,7 @@ teardown_own_copy_dispose_in() {  # <slot> <copy> <work-dir>
   fi
   # After the release, the preserve must still hold what the copy held when the driver was asked.
   if [ -s "$work/list" ]; then
-    after=$(teardown_retained_digest "$proot" < "$work/list" 2>/dev/null) || after=
+    after=$(teardown_hash_py digest "$proot" < "$work/list" 2>/dev/null) || after=
   fi
   if [ -s "$work/list" ] && { [ -z "$proot" ] || [ "$after" != "$at_driver" ]; }; then
     echo "REFUSED: Vernant's closeout driver released own nested copy $(fm_refuse_text "$copy"), but its preserve $(fm_refuse_text "$TEARDOWN_PRESERVE_DIR") no longer holds the bytes the copy held when the driver was asked; the task was not closed." >&2
