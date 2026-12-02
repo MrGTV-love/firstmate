@@ -1,0 +1,99 @@
+omp/19.4.0
+===== base-default (builder=<lab>/base/fm-write-confinement.py OMP_PROFILE='')
+--- after unconfined first-run priming (extracts omp natives):
+    01a2355c-8aea-761e-8a57-92f0df4613e6.draft.json
+    01a2355c-8aea-761e-8a57-92f0df4613e6.lock
+build exit=0
+--- confined: sandbox-exec -f base-default.sb omp -p 'say hi'
+omp exit=1
+768 | };
+769 | function fe(e) {
+770 |   return `${Tt.resolve(e)}.lock`;
+771 | }
+772 | function Se(e) {
+773 |   const n = xM.tryAcquire(e);
+      ^
+error: Failed to acquire native file lock for <lab>/uh-base-default/.omp/run/session-owners/01a2355c-b4a1-7232-852b-5dadd5d3463b.lock: Operation not permitted (os error 1)
+ code: "GenericFailure"
+
+
+--- session-owners after confined run:
+    total 8
+    drwx------@ 4 charlesabrooker  staff  128 Dec  2 00:06 .
+    drwx------@ 3 charlesabrooker  staff   96 Dec  2 00:06 ..
+    -rw-------@ 1 charlesabrooker  staff  162 Dec  2 00:06 01a2355c-8aea-761e-8a57-92f0df4613e6.draft.json
+    -rw-------@ 1 charlesabrooker  staff    0 Dec  2 00:06 01a2355c-8aea-761e-8a57-92f0df4613e6.lock
+--- every session-owners folder below the config root:
+    ./run/session-owners
+===== head-default (builder=<worktree>/bin/fm-write-confinement.py OMP_PROFILE='')
+--- after unconfined first-run priming (extracts omp natives):
+    01a2355c-b9f2-7117-ac54-02028eb4d041.draft.json
+    01a2355c-b9f2-7117-ac54-02028eb4d041.lock
+build exit=0
+--- confined: sandbox-exec -f head-default.sb omp -p 'say hi'
+omp exit=1
+No default model selected. Use /login, set an API key environment variable, or select a local model with /model or --model.
+
+Set an API key environment variable:
+  ANTHROPIC_API_KEY, OPENAI_API_KEY, GEMINI_API_KEY, etc.
+
+Or create <lab>/uh-head-default/.omp/agent/models.yml
+--- session-owners after confined run:
+    total 16
+    drwx------@ 6 charlesabrooker  staff  192 Dec  2 00:06 .
+    drwx------@ 3 charlesabrooker  staff   96 Dec  2 00:06 ..
+    -rw-------@ 1 charlesabrooker  staff  162 Dec  2 00:06 01a2355c-b9f2-7117-ac54-02028eb4d041.draft.json
+    -rw-------@ 1 charlesabrooker  staff    0 Dec  2 00:06 01a2355c-b9f2-7117-ac54-02028eb4d041.lock
+    -rw-------@ 1 charlesabrooker  staff  162 Dec  2 00:06 01a2355c-dc23-713a-9996-ee92aece322e.draft.json
+    -rw-------@ 1 charlesabrooker  staff    0 Dec  2 00:06 01a2355c-dc23-713a-9996-ee92aece322e.lock
+--- every session-owners folder below the config root:
+    ./run/session-owners
+===== base-named (builder=<lab>/base/fm-write-confinement.py OMP_PROFILE='work')
+--- after unconfined first-run priming (extracts omp natives):
+    01a2355c-e1ed-74fe-9c69-8c39b4a6063a.draft.json
+    01a2355c-e1ed-74fe-9c69-8c39b4a6063a.lock
+build exit=0
+--- confined: sandbox-exec -f base-named.sb omp -p 'say hi'
+omp exit=1
+768 | };
+769 | function fe(e) {
+770 |   return `${Tt.resolve(e)}.lock`;
+771 | }
+772 | function Se(e) {
+773 |   const n = xM.tryAcquire(e);
+      ^
+error: Failed to acquire native file lock for <lab>/uh-base-named/.omp/run/session-owners/01a2355c-fff1-7013-9e17-cee18da1f766.lock: Operation not permitted (os error 1)
+ code: "GenericFailure"
+
+
+--- session-owners after confined run:
+    total 8
+    drwx------@ 4 charlesabrooker  staff  128 Dec  2 00:06 .
+    drwx------@ 3 charlesabrooker  staff   96 Dec  2 00:06 ..
+    -rw-------@ 1 charlesabrooker  staff  162 Dec  2 00:06 01a2355c-e1ed-74fe-9c69-8c39b4a6063a.draft.json
+    -rw-------@ 1 charlesabrooker  staff    0 Dec  2 00:06 01a2355c-e1ed-74fe-9c69-8c39b4a6063a.lock
+--- every session-owners folder below the config root:
+    ./run/session-owners
+===== head-named (builder=<worktree>/bin/fm-write-confinement.py OMP_PROFILE='work')
+--- after unconfined first-run priming (extracts omp natives):
+    01a2355d-05bc-702e-b48a-4ef956af8177.draft.json
+    01a2355d-05bc-702e-b48a-4ef956af8177.lock
+build exit=0
+--- confined: sandbox-exec -f head-named.sb omp -p 'say hi'
+omp exit=1
+No default model selected. Use /login, set an API key environment variable, or select a local model with /model or --model.
+
+Set an API key environment variable:
+  ANTHROPIC_API_KEY, OPENAI_API_KEY, GEMINI_API_KEY, etc.
+
+Or create <lab>/uh-head-named/.omp/profiles/work/agent/models.yml
+--- session-owners after confined run:
+    total 16
+    drwx------@ 6 charlesabrooker  staff  192 Dec  2 00:07 .
+    drwx------@ 3 charlesabrooker  staff   96 Dec  2 00:06 ..
+    -rw-------@ 1 charlesabrooker  staff  162 Dec  2 00:06 01a2355d-05bc-702e-b48a-4ef956af8177.draft.json
+    -rw-------@ 1 charlesabrooker  staff    0 Dec  2 00:06 01a2355d-05bc-702e-b48a-4ef956af8177.lock
+    -rw-------@ 1 charlesabrooker  staff  162 Dec  2 00:07 01a2355d-21da-70cc-ab05-b582354c47e3.draft.json
+    -rw-------@ 1 charlesabrooker  staff    0 Dec  2 00:07 01a2355d-21da-70cc-ab05-b582354c47e3.lock
+--- every session-owners folder below the config root:
+    ./run/session-owners

@@ -1,0 +1,69 @@
+### Attacks on the .lock files real omp 19.4.0 made (HOME=<lab>/uh-head-named, OMP_PROFILE=work)
+## UNCONFINED control copy (same attacks on a copy of the folder, no sandbox)
+{
+ "unlink other session .lock": "ALLOWED",
+ "rename other session .lock away": "refused: No such file or directory (errno 2)",
+ "rename other .lock inside folder": "refused: No such file or directory (errno 2)",
+ "replace other .lock with own file": "ALLOWED",
+ "hard-link other .lock out": "ALLOWED",
+ "hard-link into session-owners": "refused: No such file or directory (errno 2)",
+ "symlink in session-owners": "ALLOWED",
+ "unlink upper-case .LOCK": "ALLOWED",
+ "rename session-owners folder": "ALLOWED",
+ "rename run folder": "ALLOWED",
+ "rmdir session-owners": "refused: No such file or directory (errno 2)",
+ "own .lock create+flock, .draft.json create+unlink": "refused: No such file or directory (errno 2)",
+ "second flock on held other .lock": "refused: No such file or directory (errno 2)",
+ "victim inode unchanged and still present": false
+}
+## CONFINED under HEAD profile head-named.sb
+{
+ "unlink other session .lock": "refused: Operation not permitted (errno 1)",
+ "rename other session .lock away": "refused: Operation not permitted (errno 1)",
+ "rename other .lock inside folder": "refused: Operation not permitted (errno 1)",
+ "replace other .lock with own file": "refused: Operation not permitted (errno 1)",
+ "hard-link other .lock out": "refused: Operation not permitted (errno 1)",
+ "hard-link into session-owners": "refused: Operation not permitted (errno 1)",
+ "symlink in session-owners": "refused: Operation not permitted (errno 1)",
+ "unlink upper-case .LOCK": "refused: Operation not permitted (errno 1)",
+ "rename session-owners folder": "refused: Operation not permitted (errno 1)",
+ "rename run folder": "refused: Operation not permitted (errno 1)",
+ "rmdir session-owners": "refused: Operation not permitted (errno 1)",
+ "own .lock create+flock, .draft.json create+unlink": "ALLOWED",
+ "second flock on held other .lock": "refused: Resource temporarily unavailable (errno 35)",
+ "victim inode unchanged and still present": true
+}
+exit=0
+## session-owners after confined attacks
+total 16
+drwx------@ 8 charlesabrooker  staff  256 Dec  2 00:07 .
+drwx------@ 3 charlesabrooker  staff   96 Dec  2 00:06 ..
+-rw-------@ 1 charlesabrooker  staff  162 Dec  2 00:06 01a2355d-05bc-702e-b48a-4ef956af8177.draft.json
+-rw-------@ 1 charlesabrooker  staff    0 Dec  2 00:06 01a2355d-05bc-702e-b48a-4ef956af8177.lock
+-rw-------@ 1 charlesabrooker  staff  162 Dec  2 00:07 01a2355d-21da-70cc-ab05-b582354c47e3.draft.json
+-rw-------@ 1 charlesabrooker  staff    0 Dec  2 00:07 01a2355d-21da-70cc-ab05-b582354c47e3.lock
+-rw-r--r--@ 1 charlesabrooker  staff    0 Dec  2 00:07 11111111-2222-4333-8444-555555555555.lock
+-rw-r--r--@ 1 charlesabrooker  staff    0 Dec  2 00:07 X.LOCK
+### Build-time alias refusals through bin/fm-write-confinement.py
+error: cannot prepare worker write confinement: <lab>/uh-head-named/.omp/run/session-owners/aaaa.lock is a symbolic link to <lab>/tmp, so a confined write through that other name would bypass the profile; remove it and launch again
+symlinked entry: build exit=1 profile written=no
+error: cannot prepare worker write confinement: <lab>/uh-head-named/.omp/run/session-owners/bbbb.draft.json is one of 2 links to its file, so a confined write through that other name would bypass the profile; remove it and launch again
+hard-linked entry: build exit=1 profile written=no
+error: cannot prepare worker write confinement: <lab>/uh-head-named/.omp/run is a symbolic link to <lab>/uh-head-named/.omp/run.real, so a confined session lock would land outside the protected folder; replace it with a real folder and launch again
+symlinked run: build exit=1 profile written=no
+error: cannot prepare worker write confinement: <lab>/uh-head-named/.omp/run/session-owners is a symbolic link to <lab>/uh-head-named/.omp/run/session-owners.real, so a confined session lock would land outside the protected folder; replace it with a real folder and launch again
+symlinked session-owners: build exit=1 profile written=no
+aliases removed: build exit=0 profile written=yes
+### Fresh config root, no run folder, HEAD builder
+OMP_PROFILE='' build exit=0
+.
+./run
+./run/session-owners
+drwx------ run
+drwx------ run/session-owners
+OMP_PROFILE='work' build exit=0
+.
+./run
+./run/session-owners
+drwx------ run
+drwx------ run/session-owners
