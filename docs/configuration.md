@@ -1244,7 +1244,10 @@ A `start` that meets a held lock, such as a running `records` or `prune` or anot
 Any other failed `start` raises one `check: github-accounting owner failed to start` wake.
 `state/.github-accounting-start-failed` then holds further attempts to one per hour, without another wake, until a `start` succeeds and removes it.
 An owner that starts and then dies is restarted at the next cycle and raises no wake; `start` reports only a failure to reach readiness.
-A detached owner's stderr appends to `state/github-accounting/owner.log`, which `start` trims to its newest 32 KiB before a launch once it passes 64 KiB.
+A detached owner's stderr appends to `state/github-accounting/owner.log`, which `start` before a launch and the owner on its 15-second quota tick trim to the newest 32 KiB once it passes 64 KiB, and which is refused when it is a symlink or not a regular file.
+The owner records a SHA-256 of its code in `owner.lock` as `code_sha256`, exits cleanly with `action=code-rollover` when that digest changes, and `start` replaces a live owner whose non-empty recorded digest differs from the current one.
+On Darwin with the system `ps` first on `PATH` and `FM_GITHUB_ACCOUNTING_FORCE_PS` unset, the owner reads the process table in-process through `bin/fm-proc-info.py` and falls back to `ps` on a custom `ps` or on any helper error.
+Setting `FM_GITHUB_ACCOUNTING_HOST_SCOPE=1` with `FM_STATE_OVERRIDE` unset moves the state to `${XDG_STATE_HOME:-~/.local/state}/firstmate/github-accounting`.
 Its selected quota source is the REST `rate_limit` endpoint's `resources.graphql` body through `gh-axi`, not the enforcing response headers used by the sweeps.
 That source was explicitly selected instead of the original GraphQL-query/header proposal; a returned REST counter does not establish agreement between counter shards.
 A `process` row holds a locally sampled caller chain at its first sighting; while successful scans still list that identity, the owner renews the saved sanitized projection in one fresh `process` row once the latest row is 24 hours old.
