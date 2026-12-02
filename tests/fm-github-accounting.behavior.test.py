@@ -1151,6 +1151,15 @@ owner["run"](owner["private_root"](),duration=30.0,process_source=source)
         self.assertIn(child.pid, [row["pid"] for row in self.records("process")])
         self.assertEqual(self.records("owner")[-1]["action"], "stop")
 
+    @unittest.skipUnless(sys.platform == "darwin", "Darwin in-process reader test")
+    def test_unloadable_proc_info_helper_still_ends_hung_children_at_exit(self):
+        owner_copy = self.copy_owner_bundle()
+        owner_copy.with_name("fm-proc-info.py").write_text("def broken(:\n")
+        self.hung_ps_fixture()
+        self.tool("gh-axi", "exec sleep 600\n")
+        self.cli("run", "--duration", "3", owner_path=owner_copy)
+        self.assertGreaterEqual(len(self.assertHungPsEnded()), 3, "scan ps and both CPU-sample ps")
+
     def test_non_regular_owner_log_is_refused(self):
         (self.state / "github-accounting" / "owner.log").mkdir(parents=True)
         self.assertEqual(self.cli("status", check=False).returncode, 1)

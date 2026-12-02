@@ -61,8 +61,7 @@ verdict exists: only stop ends the scan, and sampling summaries show the gap as
 missing scans. A quota request starts its verdict only once the earlier verdict has
 returned, so a hung ps leaves at most one scan and one quota verdict waiting, and a
 later request has no verdict until ps recovers. An owner that exits normally ends its
-remaining child processes, including a hung ps; a SIGKILL of the owner does not, nor
-does an exit of an owner that could not load fm-proc-info.py at startup on Darwin.
+remaining child processes, including a hung ps; a SIGKILL of the owner does not.
 run's process_source callable is a test
 seam returning {pid: (ppid, start_identity, argv_words)}; the default is ps.
 Injected rows prove output behavior, not actual host observations. A new observed
@@ -401,11 +400,22 @@ def progress_api():
     return sibling("fm-duration.py")
 
 
+_SPAWNED_LOCK = threading.Lock()
+_SPAWNED = set()
+
+
+def track(child):
+    if child is not None:
+        with _SPAWNED_LOCK:
+            _SPAWNED.difference_update([ended for ended in _SPAWNED if ended.returncode is not None])
+            _SPAWNED.add(child)
+
+
 def wait_for_progress(child):
     """Wait for a private child; TimeoutExpired only on the shared no-progress verdict."""
     api = progress_api()
     return api["communicate_progress"](child, api["positive_override"]("FM_DURATION_NO_PROGRESS_SECS",
-                                                                       api["NO_PROGRESS_LIMIT"]))
+                                                                       api["NO_PROGRESS_LIMIT"]), on_proc=track)
 
 
 def end_child(child):
@@ -422,12 +432,18 @@ def end_child(child):
 def end_owned_children(table, threads):
     # bin/fm-proc-budget-tree.py reads the table natively, so a hung ps cannot block this.
     for _ in range(10):
-        for pid, row in table.read().items():
-            if row[0] == os.getpid() and not row[3]:
-                try:
-                    os.kill(pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
+        if table is None:
+            with _SPAWNED_LOCK:
+                children = list(_SPAWNED)
+            for child in children:
+                end_child(child)
+        else:
+            for pid, row in table.read().items():
+                if row[0] == os.getpid() and not row[3]:
+                    try:
+                        os.kill(pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
         alive = [thread for thread in threads if thread is not None and thread.is_alive()]
         if not alive:
             return
@@ -439,6 +455,7 @@ def ps_process_table():
                              env=dict(os.environ, LC_ALL="C", COLUMNS="100000"),
                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                              stderr=subprocess.DEVNULL, text=True, start_new_session=True)
+    track(child)
     try:
         stdout, _ = wait_for_progress(child)
     except subprocess.TimeoutExpired:
@@ -733,6 +750,7 @@ def run(root, duration=None, ready=None, *, process_source=None):
                             record(db, "quota", {"run_id": run_id, "status": "unavailable", "endpoint": "rate_limit",
                                                  "source": "REST rate_limit resources.graphql", "reason": "command_unavailable"})
                         else:
+                            track(child)
                             expired = threading.Event()
                     else:
                         record(db, "quota", {"run_id": run_id, "status": "pending", "endpoint": "rate_limit",
@@ -752,11 +770,10 @@ def run(root, duration=None, ready=None, *, process_source=None):
             if child is not None:
                 end_child(child)
                 stream.close()
-            if table is not None:
-                try:
-                    end_owned_children(table, (verdict, scan))
-                except tree["SampleError"]:
-                    pass
+            try:
+                end_owned_children(table, (verdict, scan))
+            except tree["SampleError"]:
+                pass
             if scan is not None and scan.rows is not None:
                 finish_scan()
             observed = time.time()

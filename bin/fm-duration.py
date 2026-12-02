@@ -3523,13 +3523,14 @@ def run_bounded_trip_snapshot(key, rule, pid, facts, budget):
     return result_box[0] if result_box else 'unavailable (snapshot failed)'
 
 
-def communicate_progress(child, inactivity):
+def communicate_progress(child, inactivity, on_proc=None):
     """Wait for a captured source, raising TimeoutExpired only on proven inactivity.
 
     The caller owns cleanup so its existing descendant/identity discipline is
     retained. TimeoutExpired carries accumulated output on each observation;
     the raised one names the inactivity interval, not the short poll slice,
-    because callers publish str(error) as operator evidence.
+    because callers publish str(error) as operator evidence. on_proc receives
+    each ps child the CPU sample starts, so the caller can end it too.
     """
     observed = {}
     previous_cpu, previous_bytes = -1, -1
@@ -3539,7 +3540,8 @@ def communicate_progress(child, inactivity):
         try:
             return child.communicate(timeout=min(1, inactivity / 4))
         except subprocess.TimeoutExpired as error:
-            cpu, runnable = tree_cpu(child.pid, observed)
+            cpu, runnable = (tree_cpu(child.pid, observed) if on_proc is None
+                             else tree_cpu(child.pid, observed, on_proc=on_proc))
             size = len(error.output or b'') + len(error.stderr or b'')
             now = time.monotonic()
             if runnable or (cpu is not None and cpu > previous_cpu) or size > previous_bytes:
