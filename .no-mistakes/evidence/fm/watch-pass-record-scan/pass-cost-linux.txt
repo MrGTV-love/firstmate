@@ -1,0 +1,4 @@
+sh -> /usr/bin/dash; bash 5.2.21(1)-release; Linux aarch64
+ok - a quiet pass grows in step with its task records (1263 events with 10, 2673 with 25, 4083 with 40; bend 0, limit 110; the control pass bends 225)
+ok - skipped the pass budgets, recorded only for Darwin with bash 3 (283 events with no task record, 2673 with 25)
+rc=0 secs=66

@@ -1,0 +1,6 @@
+$ bash tests/fm-watch-pass-cost.test.sh
+Darwin 27.2.0
+GNU bash, version 3.2.57(1)-release (arm64-apple-darwin26)
+ok - a quiet pass grows in step with its task records (1276 events with 10, 2657 with 25, 4037 with 40; bend -1, limit 110; the control pass bends 226)
+ok - a quiet pass costs 316 events with no task record (budget 369) and 2657 with 25 (budget 2920)
+rc=0

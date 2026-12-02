@@ -1,0 +1,7 @@
+# ubuntu:24.04 container, /bin/sh is dash, target commit cc337eab1
+lrwxrwxrwx 1 root root 4 Mar 31  2024 /bin/sh -> dash
+GNU bash, version 5.2.21(1)-release (aarch64-unknown-linux-gnu)
+$ bash tests/fm-watch-pass-cost.test.sh
+ok - a quiet pass grows in step with its task records (1264 events with 10, 2674 with 25, 4084 with 40; bend 0, limit 110; the control pass bends 225)
+ok - skipped the pass budgets, recorded only for Darwin with bash 3 (284 events with no task record, 2674 with 25)
+rc=0

@@ -1,0 +1,24 @@
+same      target=fm:a1              old=[a1.meta rc=0] new=[a1.meta rc=0]
+same      target=term-9             old=[a2.meta rc=0] new=[a2.meta rc=0]
+same      target=dup                old=[b1.meta rc=0] new=[b1.meta rc=0]
+same      target=nope               old=[ rc=1] new=[ rc=1]
+same      target=''                 old=[ rc=1] new=[ rc=1]
+same      target=has\ space=eq      old=[d1.meta rc=0] new=[d1.meta rc=0]
+same      target=crlf               old=[ rc=1] new=[ rc=1]
+same      target=$'crlf\r'          old=[d2.meta rc=0] new=[d2.meta rc=0]
+same      target=first              old=[ rc=1] new=[ rc=1]
+same      target=last               old=[e1.meta rc=0] new=[e1.meta rc=0]
+same      target=notrail            old=[e2.meta rc=0] new=[e2.meta rc=0]
+same      target=x                  old=[f1.meta rc=0] new=[f1.meta rc=0]
+same      target=both-t             old=[f1.meta rc=0] new=[f1.meta rc=0]
+same      target=\*\ glob\ \[a\]    old=[g1.meta rc=0] new=[g1.meta rc=0]
+same      target=fm:a               old=[ rc=1] new=[ rc=1]
+same      target=fm:a1              old=[ rc=1] new=[ rc=1]
+same      target=fm:a1              old=[ rc=1] new=[ rc=1]
+old_meta_for_window records=10 answer=r010.meta process_starts=20
+fm_backend_meta_for_window records=10 answer=r010.meta process_starts=0
+old_meta_for_window records=25 answer=r025.meta process_starts=50
+fm_backend_meta_for_window records=25 answer=r025.meta process_starts=0
+old_meta_for_window records=40 answer=r040.meta process_starts=80
+fm_backend_meta_for_window records=40 answer=r040.meta process_starts=0
+bash 3.2.57(1)-release  mismatches=0

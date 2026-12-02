@@ -1,0 +1,2 @@
+ok - a quiet pass grows in step with its task records (1276 events with 10, 2656 with 25, 4038 with 40; bend 2, limit 110; the control pass bends 226)
+ok - a quiet pass costs 316 events with no task record (budget 369) and 2656 with 25 (budget 2920)

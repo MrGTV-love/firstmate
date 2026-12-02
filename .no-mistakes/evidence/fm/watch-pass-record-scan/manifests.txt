@@ -1,0 +1,8 @@
+ok - the checked-out manifests pass the coverage guard
+ok - the coverage guard refuses unhinted or unbalanced portable parallel lanes
+ok - external manifests fail closed on missing, malformed, duplicate, missing-family, and unknown-family entries
+ok - per-family .paths and weight-hints.tsv drive --changed selection, and unresolved rule targets fail closed
+ok - bin/fm-refresh-test-hints.sh takes max green samples at the modeled concurrency, excludes failures and gate skips, reads only lane selections, prunes deleted tests, and fails with coverage
+ok - bin/fm-refresh-test-hints.sh --from-github reports provenance and requires usable timings from every selected run
+ok - family manifest lookup keeps distinct basenames distinct
+ok - test manifests are pinned to LF line endings

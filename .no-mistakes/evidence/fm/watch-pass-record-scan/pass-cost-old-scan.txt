@@ -1,0 +1,1 @@
+not ok - a quiet pass costs 1606 events with 10 task records, 4606 with 25 and 8957 with 40: the cost bends upward by 1351, more than 110, so some work is repeated for each record of each window
