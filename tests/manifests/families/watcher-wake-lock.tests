@@ -26,6 +26,7 @@ fm-watch-checkpoint.test.sh
 fm-watch-github-accounting.test.sh
 fm-watch-idle-reap.test.sh
 fm-watch-open-loops.test.sh
+fm-watch-pass-cost.test.sh
 fm-watch-recovery-loop.test.sh
 fm-watch-triage-waits-away.test.sh
 fm-watch-triage-waits-declared.test.sh
