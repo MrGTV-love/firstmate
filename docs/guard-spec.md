@@ -151,6 +151,7 @@ Runtime modules bind guard refusals to `docs/guards/registry.json` by stable sem
 
 Guard telemetry (`bin/fm-guard-event.sh <guard_id> <decision>`, `fm_guard_event`, and module-level `GUARDS` telemetry maps in Python) is not a refusal site and never satisfies E1 through semantic discovery; its `<guard_id>` is still checked by E2.
 Inside a shell file, a heredoc fed to `python`, `node`, `bun`, or `deno` is scanned as that language, a heredoc fed to `bash`, `sh`, or `zsh` is scanned as shell, and any other heredoc body is data in which only the literal `REFUSED` markers count.
+String data is not a refusal site either: a helper call, telemetry call, or writer array that starts inside JavaScript or TypeScript string or template-literal text (outside a `${...}` expression) is ignored, and so is a `# fm-guard:` tag or a helper or telemetry command on a shell-file line that begins inside a multi-line quoted string, `${...}` expansion, or `((...))` arithmetic; the literal `REFUSED` markers still count in both places.
 
 Uppercase pilot friction-ledger family identifiers (`FM-[A-Z0-9-]+`) remain excluded from lowercase-kebab registry ID checks (`^[a-z0-9][a-z0-9-]*$`).
 During phased migration, a guard may still carry `sites` selectors (`{file, match, within?}`) in `docs/guards/registry.json`, with no per-file `count` or hash `key` pins; `bin/fm_guard_audit.py` checks `file` first and falls back only to the guard's own `owner` and `emitters` files when a monolith is split, while a selector that matches nothing there (or matches only comment, docstring, `--help`, or `usage` text, or only lines that name the telemetry writer as `fm-guard-event.sh`, `fm_guard_event`, `guardEvent(`, or `GUARD_EVENT_WRITER`) fails E1 as stale.
@@ -164,7 +165,7 @@ Rules E1, E2, W1, X1, and S5 are mechanically checked alongside R1 through R9:
 - **E2** Every explicit lowercase-kebab semantic `<guard_id>` emitted in runtime code, by a refusal or by telemetry, belongs to `docs/guards/registry.json`.
 - **W1** Every script path referenced by a harness hook registration resolves to an existing file under the repository root; only tracked registration files and those named by `--registrations` are read, so an untracked draft is ignored.
 - **X1** Every retired guard ID in `docs/guards/retired.json` has zero live references outside `retired.json` and its own `retirement_test` after masking literal occurrences of `retirement_test`.
-- **S5** A malformed `docs/guards/lint-allowlist.json` fails `enforce` and `new-or-touched`; in `new-or-touched` mode, the allowlist at `schema_version` 2 may also only shrink against `--base`.
+- **S5** A malformed `docs/guards/lint-allowlist.json`, including one whose `allowed` is missing or not an array, fails `enforce` and `new-or-touched`, and no allowlist entry can waive that finding; in `new-or-touched` mode, the allowlist at `schema_version` 2 may also only shrink against `--base`.
 
 ## Tiers
 
