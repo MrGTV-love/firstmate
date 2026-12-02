@@ -370,7 +370,6 @@ fm_status_cap_unalerted() {  # <state>
   rows=$(fm_status_cap_stat_rows "$state")
   while IFS=$'\t' read -r size ident path; do
     case "$size" in ''|*[!0-9]*) continue ;; esac
-    case "$path" in *supervision.sqlite*) continue ;; esac
     [ "$size" -gt "$cap" ] || continue
     over_paths="$over_paths$path"$'\t'"$ident"$'\n'
     marker=

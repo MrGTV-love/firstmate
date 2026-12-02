@@ -2100,7 +2100,7 @@ age_of() {  # seconds since file mtime; "due immediately" if missing
 scan_signals() {
   local exclude task sig f _seen_off _rep_m _s_found=0 _s_p
   for _s_p in "$STATE"/*.status "$STATE"/*.turn-ended; do
-    [ -e "$_s_p" ] && { _s_found=1; break; }
+    { [ -e "$_s_p" ] || [ -L "$_s_p" ]; } && { _s_found=1; break; }
   done
   [ "$_s_found" -eq 1 ] || return 0
   exclude=$(status_scan_parent_channel_exclude "$STATE")
@@ -2148,9 +2148,9 @@ $queued_keys
 EOF
   [ "${#pe_keys[@]}" -gt 0 ] || return 0
   seen_json=$(_fm_wake_store timers kv-get-batch --readonly --state "$STATE" "${kv_keys[@]}" 2>/dev/null || echo '{}')
-  PROCEVENT_SURFACED=$(FM_SEEN_JSON="$seen_json" python3 - "${kv_keys[@]}" <<'PY'
-import json, os, sys
-seen = json.loads(os.environ.get("FM_SEEN_JSON", "{}") or "{}")
+  PROCEVENT_SURFACED=$(python3 - "${kv_keys[@]}" 3<<<"$seen_json" <<'PY'
+import json, sys
+seen = json.loads(open(3, encoding="utf-8").read() or "{}")
 out = []
 for i, kv in enumerate(sys.argv[1:]):
     if seen.get(kv) is None:
@@ -3344,9 +3344,9 @@ memory_health_surface() {
   queue_json=$(_fm_wake_store wake list --readonly --state "$STATE" --json 2>/dev/null || echo '[]')
   [ "$queue_json" != "[]" ] || return 0
   seen_vals=$(kv_get seen_memory_health || true)
-  res=$(FM_MH_SEEN="$seen_vals" FM_MH_QUEUE="$queue_json" python3 - <<'PY' 2>/dev/null || true
+  res=$(FM_MH_SEEN="$seen_vals" python3 - 3<<<"$queue_json" <<'PY' 2>/dev/null || true
 import json, os
-rows = json.loads(os.environ.get("FM_MH_QUEUE", "[]") or "[]")
+rows = json.loads(open(3, encoding="utf-8", errors="surrogateescape").read() or "[]")
 mh = [r for r in rows if r.get("kind") == "check" and str(r.get("wake_key", "")).startswith("memory-health")]
 if not mh:
     raise SystemExit(0)

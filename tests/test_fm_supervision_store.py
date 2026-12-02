@@ -349,16 +349,23 @@ class SupervisionStoreTests(unittest.TestCase):
         self.assertEqual(len(items), 1)
         s.timers_away_escalate_commit_flush(items[0]["id"])
         self.assertEqual(s.timers_away_escalate_prepare_flush(), [])
-        self.assertFalse(s.timers_away_overdue_forwarded("loop1", "id1", 300))
-        self.assertTrue(s.timers_away_overdue_forwarded("loop1", "id1", 300))
+        self.assertFalse(s.timers_away_overdue_forwarded("loop1", "id1", 300, "overdue open work: loop1"))
+        self.assertTrue(s.timers_away_overdue_forwarded("loop1", "id1", 300, "overdue open work: loop1"))
 
         ev1 = s.timers_evaluate_pane("win1", "t1", "hashA", stale_warn_secs=60)
         self.assertEqual(ev1["action"], "active")
         ev2 = s.timers_evaluate_pane("win1", "t1", "hashA", stale_warn_secs=60)
         self.assertEqual(ev2["action"], "aging")
+        self.assertIsNone(ev2["stale_since"])
+        s.timers_window_mark("win1", "t1", {"stale_since": self.clock.now_int()})
         self.clock.advance(65)
         ev3 = s.timers_evaluate_pane("win1", "t1", "hashA", stale_warn_secs=60)
         self.assertEqual(ev3["action"], "stale")
+        s.timers_window_mark("win1", "t1", {"stale_since": None})
+        self.clock.advance(65)
+        ev_cleared = s.timers_evaluate_pane("win1", "t1", "hashA", stale_warn_secs=60)
+        self.assertEqual((ev_cleared["action"], ev_cleared["stale_since"]), ("aging", None))
+        self.assertIsNone(s.timers_window_get("win1")["stale_since"])
         ev4 = s.timers_evaluate_pane("win1", "t1", "hashB", stale_warn_secs=60)
         self.assertEqual(ev4["action"], "changed")
 
@@ -659,6 +666,212 @@ class SupervisionStoreTests(unittest.TestCase):
             s.status_checkpoint_carry(st_path, copy_path, "strong:0:0:wrong")
             self.assertEqual(copy_store.status_open_decisions_cursor_offset(copy_path), 0)
 
+
+    def _legacy(self, name: str, content: str) -> str:
+        path = os.path.join(self.state, name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(content)
+        return path
+
+    def test_migration_keeps_legacy_state_until_commit_and_refuses_unreadable(self) -> None:
+        queue = self._legacy(".wake-queue", "1700000001\t10\tsignal\ta.status\tdone: a\n")
+        seq = self._legacy(".wake-queue.seq", "20\n")
+        self._legacy(".wake-spill.0000000002", "check\nspill-b\ncheck: second\n")
+        self._legacy(".wake-spill.0000000001", "stale\nspill-a\nstale: first\n")
+        os.chmod(queue, 0)
+        try:
+            if os.access(queue, os.R_OK):
+                self.skipTest("cannot make a file unreadable as this user")
+            with self.assertRaises(store_mod.StoreError):
+                self._store().wake_list()
+            self.assertTrue(os.path.exists(seq))
+            self.assertTrue(os.path.exists(os.path.join(self.state, ".wake-spill.0000000001")))
+            self.assertEqual(self._store(readonly=True).drain_pending_count(), 1)
+        finally:
+            os.chmod(queue, 0o600)
+        s = self._store()
+        self.assertEqual(
+            [(r["seq"], r["kind"], r["wake_key"]) for r in s.wake_list()],
+            [(10, "signal", "a.status"), (21, "stale", "spill-a"), (22, "check", "spill-b")],
+        )
+        self.assertEqual(s.wake_append("check", "next", "after"), 23)
+        self.assertTrue(s.recovery_snapshot().startswith("pending:downtime:"))
+        conn = sqlite3.connect(s.db_path)
+        self.assertEqual(conn.execute("SELECT COUNT(*) FROM sqlite_sequence WHERE name = 'wake_queue'").fetchone()[0], 1)
+        conn.close()
+        self.assertEqual([n for n in os.listdir(self.state) if n.startswith(".wake-")], [])
+
+    def test_migration_imports_checkpoint_home_appends_and_validates_identity(self) -> None:
+        status_p = self._legacy("t1.status", "needs-decision [key=k1]: choose\nworking: on it\n")
+        ident, size, _ = store_mod.file_identity_and_size(status_p)
+        fold_sig = store_mod.ClassifyConfig.from_env().fold_signature_for_kind(store_mod.status_kind(status_p))
+        first = len("needs-decision [key=k1]: choose\n")
+        self._legacy(".t1.open-decisions-cursor", f"version={fold_sig}\noffset={first}\nident={ident}\nk1\tneeds-decision\tchoose")
+        self._legacy(".t1.home-appends", f"v1\nident={ident}\n{first}\t{size}\n")
+        self._legacy("t2.status", "working: replacement\n")
+        self._legacy(".t2.home-appends", "v1\nident=strong:1:2:3\n0\t20\n")
+        self._legacy(".seen-t2_status", "v2\tr1:00\t20@strong:1:2:3\n")
+        s = self._store()
+        self.assertEqual(s.status_open_decisions_cursor_offset(status_p), first)
+        self.assertEqual([d.key for d in s.status_open_decisions_incremental(status_p)], ["k1"])
+        self.assertTrue(s.status_home_appends_covers(status_p, first, size))
+        t2 = os.path.join(self.state, "t2.status")
+        self.assertFalse(s.status_home_appends_covers(t2, 0, 20))
+        conn = sqlite3.connect(s.db_path)
+        self.assertEqual(
+            conn.execute("SELECT watcher_seen_offset, watcher_reported_sig FROM status_cursors WHERE task_id = 't2'").fetchone(),
+            (0, "r1:00"),
+        )
+        conn.close()
+
+    def test_migration_preserves_one_shot_and_deadline_timers(self) -> None:
+        self._legacy(".secondmate-wake-progress-sm1", "1699999000\t1699998000-7\n")
+        self._legacy(".secondmate-wake-ring-sm1", "1699998000-7\n")
+        self._legacy(".secondmate-wake-stall-sm1", "1699998000-7\n")
+        self._legacy(".secondmate-wake-stall-receipts/sm1/1699990000-3", "1699990000-3\n")
+        self._legacy(".stale-fm_w1", "hash-a")
+        self._legacy(".stale-since-fm_w1", "1699999500\n")
+        self._legacy(".wedge-escalations-fm_w1", "2\n")
+        self._legacy(".subsuper-paused-t1", "1699999100\n")
+        self._legacy(".subsuper-pause-until-due-t1", "1699999900\n")
+        self._legacy(".subsuper-open-work-forwarded", "loop1\tident1\t1699999990\n")
+        s = self._store()
+        self.assertEqual(s.wake_count(), 0)
+        conn = sqlite3.connect(s.db_path)
+        self.assertEqual(
+            conn.execute("SELECT progress_at, progress_row_key, rung_row_key, stalled_row_key, acked_receipts_json FROM secondmate_stall_monitors WHERE task_id = 'sm1'").fetchone(),
+            (1699999000, "1699998000-7", "1699998000-7", "1699998000-7", '["1699990000-3"]'),
+        )
+        conn.close()
+        win = s.timers_window_get("fm_w1")
+        self.assertEqual((win["stale_marker"], win["stale_since"], win["wedge_escalations"]), ("hash-a", 1699999500, 2))
+        pause = s.timers_away_pause_get("t1")
+        self.assertEqual((pause["paused_since"], pause["pause_until_due"]), (1699999100, 1699999900))
+        self.assertTrue(s.timers_away_overdue_forwarded("loop1", "ident1", 300, "overdue open work: loop1"))
+        self.assertFalse(os.path.exists(os.path.join(self.state, ".secondmate-wake-stall-receipts")))
+
+    def test_ownerless_branch_claims_are_reclaimed(self) -> None:
+        self._legacy(".wake-queue", "1700000001\t5\tsignal\ta.status\tdone: a\n")
+        self._legacy(".branch-eligible-rows", "5\n")
+        self._legacy(".branch-eligible-owner", "garbage\n")
+        s = self._store()
+        self.assertEqual(s.drain_ack_prepare("branch", 5)["status"], "missing_branch_grant")
+        conn = sqlite3.connect(s.db_path)
+        conn.execute("INSERT INTO actor_claims(seq, actor, claimed_at) VALUES(5, 'branch', 0)")
+        conn.commit()
+        conn.close()
+        self.assertEqual(s.drain_ack_prepare("main", 5)["seqs"], [5])
+
+    def test_released_branch_batch_cannot_consume_rows(self) -> None:
+        s = self._store()
+        seq = s.wake_append("signal", "a.status", "working: a")
+        self.pids.set(4242, "branch:4242")
+        s.grant_activate(4242, "gen1", "branch:4242")
+        s.grant_publish("gen1", [seq])
+        batch = s.drain_ack_prepare("branch", seq, owner_pid=4242)
+        s.grant_release("gen1")
+        self.assertEqual(s.drain_ack_commit(batch["batch_id"], "")["status"], "missing_branch_grant")
+        self.assertEqual([r["seq"] for r in s.wake_list()], [seq])
+
+    def test_task_prune_matches_the_literal_prefix_only(self) -> None:
+        s = self._store()
+        s.wake_append("check", f"{self.state}/task_a.check.sh#event:1", "check: mine")
+        s.wake_append("check", f"{self.state}/taskXa.check.sh#event:1", "check: other")
+        s.wake_append("check", f"{self.state}/TASK_A.check.sh#event:1", "check: case")
+        s.wake_prune_task("task_a")
+        self.assertEqual(
+            sorted(r["payload"] for r in s.wake_list()), ["check: case", "check: other"]
+        )
+
+    def test_replaced_status_file_resets_every_consumer_offset(self) -> None:
+        s = self._store()
+        status_p = self._legacy("t1.status", "needs-decision [key=k1]: choose\n")
+        ident, size, _ = store_mod.file_identity_and_size(status_p)
+        s.status_open_decisions_incremental(status_p)
+        s.status_presentation_commit({"t1": {"file_ident": ident, "presentation_offset": size}}, {"t1": size})
+        s.status_mark_current(status_p, consumer="daemon")
+        os.unlink(status_p)
+        self._legacy("t1.new", "working: an unrelated first line\nworking: second\n")
+        os.rename(os.path.join(self.state, "t1.new"), status_p)
+        new_ident, new_size, _ = store_mod.file_identity_and_size(status_p)
+        if new_ident == ident:
+            self.skipTest("filesystem reused the file identity")
+        s.status_mark_current(status_p, consumer="watcher")
+        conn = sqlite3.connect(s.db_path)
+        row = conn.execute(
+            "SELECT file_ident, presentation_offset, backstop_offset, fold_offset, open_decisions_json, daemon_seen_offset, watcher_seen_offset FROM status_cursors WHERE task_id = 't1'"
+        ).fetchone()
+        conn.close()
+        self.assertEqual(row, (new_ident, 0, 0, 0, "[]", 0, new_size))
+
+    def test_device_shift_requires_strong_identities(self) -> None:
+        self.assertTrue(store_mod.device_shifted("strong:1:42:900", "strong:2:42:900"))
+        self.assertFalse(store_mod.device_shifted("weak:1:42", "weak:2:42"))
+        self.assertFalse(store_mod.device_shifted("strong:1:42:900", "strong:2:42:901"))
+        self.assertFalse(store_mod.device_shifted("1:42", "2:42"))
+
+    def test_readonly_views_use_the_legacy_queue_and_its_partition(self) -> None:
+        self._legacy(
+            ".wake-queue",
+            "1700000001\t5\tsignal\ta.status\tdone: a\n1700000002\t6\tcheck\tmail:1\tcheck: mail\n",
+        )
+        self._legacy(".branch-eligible-rows", "5\n")
+        self._legacy(".branch-eligible-owner", "fm-branch-eligible-owner-v1\n4242\nbranch:4242\ngen1\n")
+        ro = self._store(readonly=True)
+        self.assertEqual(ro.wake_count(), 2)
+        self.assertEqual(ro.wake_queued_keys("check"), ["mail:1"])
+        self.assertEqual([r["seq"] for r in ro.wake_list()], [5, 6])
+        self.assertEqual(ro.drain_pending_count("main"), 2)
+        self.pids.set(4242, "branch:4242")
+        self.assertEqual(ro.drain_pending_count("main"), 1)
+        self.assertEqual(ro.drain_pending_count("branch"), 1)
+        self.assertEqual([r["seq"] for r in ro.drain_queued_rows()], [6])
+        self.assertFalse(os.path.exists(ro.db_path))
+
+    def test_readonly_store_rejects_mutations_without_creating_state(self) -> None:
+        self._legacy(".watcher-down", "pending:downtime:legacy-gen\n")
+        ro = self._store(readonly=True)
+        with self.assertRaises(store_mod.StoreError):
+            ro.recovery_publish()
+        with self.assertRaises(store_mod.StoreError):
+            ro.timers_away_clear_session_artifacts()
+        self.assertEqual(sorted(os.listdir(self.state)), [".watcher-down"])
+        rc = subprocess.run(
+            [sys.executable, os.path.join(BIN_DIR, "fm_supervision_store.py"), "recovery", "publish", "--readonly", "--state", self.state],
+            capture_output=True,
+            text=True,
+            check=False,
+        ).returncode
+        self.assertNotEqual(rc, 0)
+        self.assertEqual(sorted(os.listdir(self.state)), [".watcher-down"])
+
+    def test_turn_ended_signature_keeps_platform_mtime_precision(self) -> None:
+        marker = self._legacy("t1.turn-ended", "x")
+        os.utime(marker, ns=(1700000000_100000000, 1700000000_100000000))
+        first = store_mod.compute_nonstatus_sig(marker)
+        os.utime(marker, ns=(1700000000_900000000, 1700000000_900000000))
+        second = store_mod.compute_nonstatus_sig(marker)
+        if sys.platform == "darwin":
+            self.assertEqual(first, "1:1700000000.100000000")
+            self.assertNotEqual(first, second)
+        else:
+            self.assertEqual(first, "1:1700000000")
+
+    def test_self_announced_append_stamps_lines_and_owns_the_stamped_range(self) -> None:
+        s = self._store()
+        status_p = self._legacy("t1.status", "")
+        self.assertEqual(s.status_append_self_announced(status_p, ["resolved [key=k1]: answered", "note [at=5]: kept"]), 0)
+        with open(status_p, encoding="utf-8") as fh:
+            body = fh.read()
+        self.assertEqual(body, f"resolved [key=k1] [at={self.clock.now_int()}]: answered\nnote [at=5]: kept\n")
+        self.assertTrue(s.status_home_appends_covers(status_p, 0, len(body.encode("utf-8"))))
+
+    def test_overdue_forwarding_buffers_escalation_with_its_receipt(self) -> None:
+        s = self._store()
+        self.assertFalse(s.timers_away_overdue_forwarded("loop1", "id1", 300, "overdue open work: loop1"))
+        self.assertTrue(s.timers_away_overdue_forwarded("loop1", "id1", 300, "overdue open work: loop1"))
+        self.assertEqual([r["item"] for r in s.timers_away_escalate_prepare_flush()], ["overdue open work: loop1"])
 
 if __name__ == "__main__":
     unittest.main()

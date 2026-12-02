@@ -908,10 +908,10 @@ escalate_flush() {  # <state>
   }
   [ -n "$items_json" ] && [ "$items_json" != "[]" ] || return 0
   buf=$(mktemp "$state/.subsuper-esc-buf.XXXXXX" 2>/dev/null) || return 1
-  max_id=$(python3 - "$items_json" "$buf" <<'PY' 2>/dev/null
+  max_id=$(python3 - "$buf" 3<<<"$items_json" <<'PY' 2>/dev/null
 import json, sys
-items = json.loads(sys.argv[1] or "[]")
-with open(sys.argv[2], "w", encoding="utf-8", errors="surrogateescape") as fh:
+items = json.loads(open(3, encoding="utf-8", errors="surrogateescape").read() or "[]")
+with open(sys.argv[1], "w", encoding="utf-8", errors="surrogateescape") as fh:
     for r in items:
         fh.write(str(r.get("item", "")) + "\n")
 print(max((int(r.get("id", 0)) for r in items), default=0))
@@ -1213,9 +1213,10 @@ inject_wedge_alarm() {  # <state> <age-seconds>
     log "ERROR: away-mode escalation undelivered ${age}s; last delivery failure: ${INJECT_LAST_FAILURE:-not recorded}. Buffer + wake-queue preserved; alarm marker written."
   fi
   items_json=$(_fm_daemon_store timers away --readonly --state "$state" escalate-prepare-flush 2>/dev/null || echo '[]')
-  wedge_body=$(python3 - "$age" "$(date '+%Y-%m-%dT%H:%M:%S%z')" "${INJECT_LAST_FAILURE:-not recorded}" "$items_json" <<'PY' 2>/dev/null || true
+  wedge_body=$(python3 - "$age" "$(date '+%Y-%m-%dT%H:%M:%S%z')" "${INJECT_LAST_FAILURE:-not recorded}" 3<<<"$items_json" <<'PY' 2>/dev/null || true
 import json, sys
-age, ts, last_fail, raw = sys.argv[1:5]
+age, ts, last_fail = sys.argv[1:4]
+raw = open(3, encoding="utf-8", errors="surrogateescape").read()
 lines = [
     f"fm away-mode inject WEDGED: {age}s undelivered as of {ts}",
     f"Last delivery failure: {last_fail}",
@@ -1302,9 +1303,9 @@ housekeeping() {  # <state>
   fi
 
   pause_all_json=$(_fm_daemon_store timers away --readonly --state "$state" pause-all 2>/dev/null || echo '{}')
-  stale_list=$(python3 - "$pause_all_json" <<'PY' 2>/dev/null || true
-import json, sys
-for k, r in sorted((json.loads(sys.argv[1] or "{}")).items()):
+  stale_list=$(python3 - 3<<<"$pause_all_json" <<'PY' 2>/dev/null || true
+import json
+for k, r in sorted((json.loads(open(3, encoding="utf-8").read() or "{}")).items()):
     if r.get("stale_since") is not None:
         print(f"{k}\x1f{r['stale_since']}\x1f{'' if r.get('paused_since') is None else r['paused_since']}\x1f{'' if r.get('pause_until_due') is None else r['pause_until_due']}")
 PY
@@ -1339,9 +1340,9 @@ EOF
 
   # (2b) pause re-surface recheck.
   pause_all_json=$(_fm_daemon_store timers away --readonly --state "$state" pause-all 2>/dev/null || echo '{}')
-  paused_list=$(python3 - "$pause_all_json" <<'PY' 2>/dev/null || true
-import json, sys
-for k, r in sorted((json.loads(sys.argv[1] or "{}")).items()):
+  paused_list=$(python3 - 3<<<"$pause_all_json" <<'PY' 2>/dev/null || true
+import json
+for k, r in sorted((json.loads(open(3, encoding="utf-8").read() or "{}")).items()):
     if r.get("paused_since") is not None:
         print(f"{k}\x1f{'' if r.get('stale_since') is None else r['stale_since']}\x1f{r['paused_since']}\x1f{'' if r.get('pause_until_due') is None else r['pause_until_due']}")
 PY
@@ -1787,10 +1788,9 @@ forward_overdue_rows() {  # <state> <drain-output>
         | [.category, .subject, .owner, .next_action, .evidence] | @json' "$state/open-loops.json" | cksum) \
         || return 1
       identity=${identity// /:}
-      if ! _fm_daemon_store timers away --state "$state" overdue-forwarded \
-        --loop-id "$id" --identity "$identity" --resurface-secs "$resurface" >/dev/null 2>&1; then
-        escalate_add "$state" "overdue open work: ${line#  }" || return 1
-      fi
+      _fm_daemon_store timers away --state "$state" overdue-forwarded \
+        --loop-id "$id" --identity "$identity" --resurface-secs "$resurface" \
+        --item "overdue open work: ${line#  }" >/dev/null || return 1
       keep_args+=(--keep-id "$id")
     done <<EOF
 $report
@@ -1802,14 +1802,14 @@ EOF
     case "$line" in '  "'*) ;; *) continue ;; esac
     id=${line#  \"}
     id=${id%%\"*}
-    if ! FM_ESC_JSON="$items_json" FM_ESC_ID="$id" python3 -c '
+    if ! FM_ESC_ID="$id" python3 -c '
 import json, os, sys
 needle = "waiting open work: \"" + os.environ["FM_ESC_ID"] + "\","
-for r in json.loads(os.environ.get("FM_ESC_JSON", "[]") or "[]"):
+for r in json.loads(sys.stdin.read() or "[]"):
     if needle in str(r.get("item", "")):
         sys.exit(0)
 sys.exit(1)
-' 2>/dev/null; then
+' 2>/dev/null <<<"$items_json"; then
       escalate_add "$state" "waiting open work: ${line#  }" || return 1
     fi
   done <<EOF

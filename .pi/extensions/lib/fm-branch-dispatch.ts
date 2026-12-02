@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runCommandAsync } from "./fm-async-exec.ts";
@@ -89,17 +89,60 @@ function resolveStoreBin(state: string): string | null {
   return null;
 }
 
+const SCOPE_INPUT_FILES = ["supervision.sqlite", "supervision.sqlite-wal", ".wake-queue", AFK_CONTRACT_FILE];
+const SCOPE_ENV_PREFIXES = ["FM_CLASSIFY_", "FM_STATUS_", "LC_"];
+
+function scopeInputSignature(state: string, storeBin: string): string | null {
+  try {
+    const names = readdirSync(state)
+      .filter((name) => !name.startsWith(".") && (name.endsWith(".status") || name.endsWith(".meta")))
+      .sort();
+    const parts = [storeBin];
+    for (const name of [...SCOPE_INPUT_FILES, ...names]) {
+      try {
+        const st = lstatSync(join(state, name), { bigint: true });
+        parts.push(`${name}\0${st.dev}:${st.ino}:${st.size}:${st.mtimeNs}:${st.ctimeNs}:${st.mode}`);
+      } catch {
+        parts.push(`${name}\0absent`);
+      }
+    }
+    for (const key of Object.keys(process.env).sort()) {
+      if (key === "LANG" || SCOPE_ENV_PREFIXES.some((prefix) => key.startsWith(prefix))) {
+        parts.push(`${key}=${process.env[key] ?? ""}`);
+      }
+    }
+    return parts.join("\n");
+  } catch {
+    return null;
+  }
+}
+
+const storeJsonCache = new Map<string, { signature: string; out: string }>();
+
 function runStoreJson<T>(state: string, args: readonly string[]): T | null {
   const storeBin = resolveStoreBin(state);
   if (!storeBin) return null;
+  const cacheKey = JSON.stringify(args);
+  const signature = scopeInputSignature(state, storeBin);
+  const cached = storeJsonCache.get(cacheKey);
   try {
+    if (signature !== null && cached && cached.signature === signature) {
+      return JSON.parse(cached.out) as T;
+    }
     const out = execFileSync("python3", [storeBin, ...args], {
       encoding: "utf8",
       env: process.env,
       stdio: ["ignore", "pipe", "ignore"],
     });
-    return JSON.parse(out) as T;
+    const parsed = JSON.parse(out) as T;
+    storeJsonCache.delete(cacheKey);
+    if (signature !== null && scopeInputSignature(state, storeBin) === signature) {
+      if (storeJsonCache.size >= 16) storeJsonCache.clear();
+      storeJsonCache.set(cacheKey, { signature, out });
+    }
+    return parsed;
   } catch {
+    storeJsonCache.delete(cacheKey);
     return null;
   }
 }

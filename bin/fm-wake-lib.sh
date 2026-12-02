@@ -78,7 +78,7 @@ _fm_wake_state_from_path() {  # <marker-or-state-dir-or-empty>
 
 _fm_wake_before_stale_reclaim() {
   [ "$1" = "$STATE/.watch.lock" ] || return 0
-  _fm_wake_store recovery publish --state "${1%/*}" --kind downtime --source watcher >/dev/null 2>&1 || true
+  _fm_wake_store recovery publish --state "${1%/*}" --kind downtime --source watcher >/dev/null 2>&1
 }
 FM_LOCK_BEFORE_STALE_RECLAIM="${FM_LOCK_BEFORE_STALE_RECLAIM:-_fm_wake_before_stale_reclaim}"
 
