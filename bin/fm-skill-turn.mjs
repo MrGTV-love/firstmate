@@ -2,10 +2,10 @@
 // Per-turn zero-context skill picker CLI for Firstmate (Claude Code, omp, and future adapters).
 // Usage:
 //   node bin/fm-skill-turn.mjs select --session-id <id> --turn-id <id> --workspace <dir>
-//        --harness <claude|omp|dsh|agy> [--fm-home <dir>] [--config-dir <dir>]
-//        [--state-dir <dir>] [--cache <path>] [--root <label>=<dir>]... [--only-roots]
-//        [--profile <recall|precision>] [--force-privacy-degraded <reason>]
-//        [--request-identity-sha256 <64-hex>] < turn.json
+//        --harness <claude|omp|dsh|agy> [--fm-home <dir>] [--fm-root <dir>] [--home <dir>]
+//        [--config-dir <dir>] [--state-dir <dir>] [--cache <path>] [--no-cache]
+//        [--root <label>=<dir>]... [--only-roots] [--profile <recall|precision>]
+//        [--force-privacy-degraded <reason>] [--request-identity-sha256 <64-hex>] < turn.json
 //   node bin/fm-skill-turn.mjs compact --session-id <id> [--state-dir <dir>]
 //   node bin/fm-skill-turn.mjs --help
 //
@@ -964,10 +964,10 @@ function printHelp() {
   process.stdout.write(
     'Usage:\n' +
     '  node bin/fm-skill-turn.mjs select --session-id <id> --turn-id <id> --workspace <dir>\n' +
-    '       --harness <claude|omp|dsh|agy> [--fm-home <dir>] [--config-dir <dir>]\n' +
-    '       [--state-dir <dir>] [--cache <path>] [--root <label>=<dir>]... [--only-roots]\n' +
-    '       [--profile <recall|precision>] [--force-privacy-degraded <reason>]\n' +
-    '       [--request-identity-sha256 <64-hex>] < turn.json\n' +
+    '       --harness <claude|omp|dsh|agy> [--fm-home <dir>] [--fm-root <dir>] [--home <dir>]\n' +
+    '       [--config-dir <dir>] [--state-dir <dir>] [--cache <path>] [--no-cache]\n' +
+    '       [--root <label>=<dir>]... [--only-roots] [--profile <recall|precision>]\n' +
+    '       [--force-privacy-degraded <reason>] [--request-identity-sha256 <64-hex>] < turn.json\n' +
     '  node bin/fm-skill-turn.mjs compact --session-id <id> [--state-dir <dir>]\n'
   );
 }

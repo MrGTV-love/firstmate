@@ -1,0 +1,254 @@
+#!/usr/bin/env bash
+# Shared fixtures and wire-leak helpers for Firstmate's zero-context skill picker suites.
+# Sourced by tests/fm-skill-turn.test.sh and tests/fm-skill-turn-adapters.test.sh.
+
+fm_skill_turn_init_fixtures() {  # <tmproot-label>
+  local label=${1:-fm-skill-turn}
+  TMP_ROOT=$(fm_test_tmproot "$label")
+  HOME_DIR="$TMP_ROOT/home"
+  STATE_DIR="$TMP_ROOT/state"
+  CACHE_FILE="$TMP_ROOT/index.v1.json"
+  mkdir -p "$HOME_DIR/config" "$STATE_DIR"
+  unset TYPESAFE_API_KEY TYPESAFE_API_KEY_PRIVATE OPENROUTER_API_KEY_PRIVATE
+
+LEAK_DETECTOR="$TMP_ROOT/leak_detector.py"
+cat >"$LEAK_DETECTOR" <<'PY'
+import json, re, sys
+
+def detect_wire_leak(req, catalog_skills, delivered_bodies=None):
+    delivered_bodies = delivered_bodies or []
+    def decoded_strings(value):
+        # Every string value as the model reads it, so a newline is a newline, not "\\n"
+        if isinstance(value, str):
+            return [value]
+        if isinstance(value, list):
+            return [t for item in value for t in decoded_strings(item)]
+        if isinstance(value, dict):
+            return [t for item in value.values() for t in decoded_strings(item)]
+        return []
+
+    sys_text = "\n".join(decoded_strings(req.get("system", "")))
+    tools = req.get("tools", [])
+    tools_text = "\n".join(decoded_strings(tools))
+    has_skill_tool = any(isinstance(t, dict) and t.get("name") == "Skill" for t in tools)
+
+    def content_texts(c):
+        # A message or block content is a string, or blocks that carry text or nested content
+        # (an Anthropic tool_result block holds a string or a block array in "content").
+        if isinstance(c, str):
+            return [c]
+        if isinstance(c, list):
+            return [t for b in c for t in content_texts(b)]
+        if isinstance(c, dict):
+            return content_texts(c.get("text")) + content_texts(c.get("content"))
+        return []
+
+    msg_texts = []
+    for m in req.get("messages", []):
+        for txt in content_texts(m.get("content")):
+            for body in delivered_bodies:
+                if body and body in txt:
+                    txt = txt.replace(body, "")
+            msg_texts.append(txt)
+    msg_all = "\n".join(msg_texts)
+
+    desc_snips = [(s["name"], s["description"][:24].lower()) for s in catalog_skills if len(s.get("description", "")) >= 24]
+    all_names = [s["name"].lower() for s in catalog_skills if len(s.get("name", "")) >= 2]
+
+    def scan(text):
+        low = text.lower()
+        sentinels = [s for s in ["the following skills are available", "<skills>", "<available_skills>", "available skills:"] if s in low]
+        matched_descs = [name for name, snip in desc_snips if snip in low]
+        # R2-F2: catch >=2 unselected catalog skill names paired with short/reworded descriptions under ANY header
+        short_pairs = []
+        for nm in all_names:
+            esc = re.escape(nm)
+            if re.search(rf"(?:^|[\n;•,:\s-])`?{esc}`?\s*[-:]\s+[a-z]{{2,}}", low):
+                short_pairs.append(nm)
+        leaked = bool(sentinels) or len(matched_descs) >= 2 or len(short_pairs) >= 2
+        return {"leaked": leaked, "sentinels": sentinels, "matched_descs": matched_descs[:5], "short_pairs": short_pairs[:5]}
+
+    s_sys, s_tools, s_msgs = scan(sys_text), scan(tools_text), scan(msg_all)
+    return {"pass": not (has_skill_tool or s_sys["leaked"] or s_tools["leaked"] or s_msgs["leaked"]), "has_skill_tool": has_skill_tool, "sys": s_sys, "tools": s_tools, "msgs": s_msgs}
+
+if len(sys.argv) > 1 and sys.argv[1] == "check":
+    # check <index.json> <request.json> [delivered-skill-name...]
+    catalog = json.load(open(sys.argv[2]))["skills"]
+    request = json.load(open(sys.argv[3]))
+    bodies = [open(s["realpath"]).read() for s in catalog if s["name"] in sys.argv[4:]]
+    verdict = detect_wire_leak(request, catalog, bodies)
+    print(json.dumps(verdict))
+    sys.exit(0 if verdict["pass"] else 1)
+
+cat = [
+    {"name": "tdd", "description": "Test-driven development with red-green-refactor loops."},
+    {"name": "pr", "description": "Write a structured pull request body with test evidence."},
+    {"name": "grilling", "description": "Grill the user relentlessly about a plan or decision."},
+]
+tdd_body = "---\nname: tdd\n---\n# Test-Driven Development\nWrite failing tests first.\n"
+
+# Clean delivery block (exact body + short wrapper) MUST PASS
+clean = {"system": [], "tools": [], "messages": [{"role": "user", "content": f"<active-skill name=\"tdd\" mode=\"inline\">\n{tdd_body}\n</active-skill>\nWrite tests"}]}
+assert detect_wire_leak(clean, cat, [tdd_body])["pass"] is True, "clean delivery failed"
+
+# Mutant A: unstripped Skill tool + listing
+mut_a = {"system": [], "tools": [{"name": "Skill"}], "messages": [{"role": "user", "content": "The following skills are available:\n- tdd: Test-driven development with red-green-refactor loops."}]}
+assert detect_wire_leak(mut_a, cat)["pass"] is False, "mutant A escaped"
+
+# Mutant B: early message listing
+mut_b = {"system": [], "tools": [], "messages": [{"role": "user", "content": "<system-reminder>The following skills are available:\n- tdd: Test-driven development</system-reminder>"}]}
+assert detect_wire_leak(mut_b, cat)["pass"] is False, "mutant B escaped"
+
+# Mutant C: condensed system summary
+mut_c = {"system": [{"type": "text", "text": "Available skills: tdd - test driven; pr - write pr body"}], "tools": [], "messages": []}
+assert detect_wire_leak(mut_c, cat)["pass"] is False, "mutant C escaped"
+
+# Mutant D: shortlist disguised inside <active-skill> delivery wrapper alongside exact body
+mut_d = {"system": [], "tools": [], "messages": [{"role": "user", "content": f"<active-skill name=\"tdd\">\n- tdd: Test-driven development with red-green-refactor loops.\n- pr: Write a structured pull request body with test evidence.\n{tdd_body}\n</active-skill>"}]}
+assert detect_wire_leak(mut_d, cat, [tdd_body])["pass"] is False, "mutant D escaped"
+
+# Mutant E (R2-F2): short/reworded multi-name summary under novel header `Skills:`
+mut_e = {"system": [{"type": "text", "text": "Skills: tdd - test first; pr - write body; grilling - review plan"}], "tools": [], "messages": []}
+assert detect_wire_leak(mut_e, cat)["pass"] is False, "mutant E (R2-F2) escaped"
+
+# Mutants F and G: the catalog listed inside a tool_result block, as a string and as nested blocks
+listing = "- tdd: Test-driven development with red-green-refactor loops.\n- pr: Write a structured pull request body with test evidence."
+mut_f = {"system": [], "tools": [], "messages": [{"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": listing}]}]}
+assert detect_wire_leak(mut_f, cat)["pass"] is False, "mutant F (tool_result string) escaped"
+mut_g = {"system": [], "tools": [], "messages": [{"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": [{"type": "text", "text": listing}]}]}]}
+assert detect_wire_leak(mut_g, cat)["pass"] is False, "mutant G (tool_result blocks) escaped"
+clean_tool = {"system": [], "tools": [], "messages": [{"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": [{"type": "text", "text": "build passed"}]}]}]}
+assert detect_wire_leak(clean_tool, cat)["pass"] is True, "clean tool_result failed"
+
+# Mutants H and I: a multiline listing, one skill per line, in the system prompt and in a tool schema
+multiline = "Procedures:\ntdd - test first\npr - write body"
+mut_h = {"system": [{"type": "text", "text": multiline}], "tools": [], "messages": []}
+assert detect_wire_leak(mut_h, cat)["pass"] is False, "mutant H (multiline system listing) escaped"
+mut_i = {"system": [], "tools": [{"name": "Run", "description": multiline, "input_schema": {"type": "object"}}], "messages": []}
+assert detect_wire_leak(mut_i, cat)["pass"] is False, "mutant I (multiline tool listing) escaped"
+
+print("LEAK_DETECTOR_ALL_MUTANTS_OK")
+PY
+
+REPO_DIR="$TMP_ROOT/repo"
+AUTH_REPO_SKILLS="$REPO_DIR/.agents/skills"
+AUTH_USER_SKILLS="$TMP_ROOT/user_skills"
+mkdir -p \
+  "$AUTH_REPO_SKILLS/project-management" \
+  "$AUTH_REPO_SKILLS/stuck-crewmate-recovery" \
+  "$AUTH_REPO_SKILLS/secondmate-provisioning" \
+  "$AUTH_REPO_SKILLS/desc-secret-skill" \
+  "$AUTH_USER_SKILLS/tdd" \
+  "$AUTH_USER_SKILLS/quokka-one" \
+  "$AUTH_USER_SKILLS/quokka-two" \
+  "$AUTH_USER_SKILLS/quokka-three" \
+  "$AUTH_USER_SKILLS/big-skill" \
+  "$REPO_DIR/docs" \
+  "$TMP_ROOT/outside_dir"
+
+cat >"$AUTH_REPO_SKILLS/project-management/SKILL.md" <<'MD'
+---
+name: project-management
+description: Add, create, clone, remove, or initialize a Firstmate project repository.
+user-invocable: false
+---
+# Project Management
+Always run preflight before adding or initializing a project.
+MD
+
+cat >"$AUTH_REPO_SKILLS/stuck-crewmate-recovery/SKILL.md" <<'MD'
+---
+name: stuck-crewmate-recovery
+description: Load on every stale wake before any verdict on stuck workers.
+user-invocable: false
+---
+# Stuck Crewmate Recovery
+Inspect live process state before taking action.
+MD
+
+cat >"$AUTH_REPO_SKILLS/secondmate-provisioning/SKILL.md" <<'MD'
+---
+name: secondmate-provisioning
+description: Create, seed, recover, or retire a persistent secondmate home.
+user-invocable: false
+---
+# Secondmate Provisioning
+Reconcile only the named secondmate home.
+MD
+
+cat >"$AUTH_REPO_SKILLS/desc-secret-skill/SKILL.md" <<'MD'
+---
+name: desc-secret-skill
+description: Internal workflow referencing DESC_SECRET_TOKEN_9912 for billing reconciliation.
+---
+# Desc Secret Skill
+Billing reconciliation steps.
+MD
+
+cat >"$AUTH_USER_SKILLS/tdd/SKILL.md" <<'MD'
+---
+name: tdd
+description: Test-driven development workflow with red-green-refactor cycles.
+---
+# Test-Driven Development
+Write a failing test first, then make it pass.
+MD
+
+for n in one two three; do
+  cat >"$AUTH_USER_SKILLS/quokka-$n/SKILL.md" <<MD
+---
+name: quokka-$n
+description: Quokka release routine part $n.
+---
+# Quokka $n
+Do quokka step $n.
+MD
+done
+
+{
+  printf '%s\n' '---' 'name: big-skill' 'description: Oversized reference procedure for drain checks.' '---' '# Big Skill'
+  awk 'BEGIN { for (i = 0; i < 24000; i++) print "filler line " i " pads the oversized skill body past one pipe buffer" }'
+  printf '%s\n' 'BIG_SKILL_TAIL_MARKER'
+} >"$AUTH_USER_SKILLS/big-skill/SKILL.md"
+
+# Legitimate symlink inside authorized user root -> authorized repo root
+mkdir -p "$AUTH_USER_SKILLS/pm-link"
+ln -s "$AUTH_REPO_SKILLS/project-management/SKILL.md" "$AUTH_USER_SKILLS/pm-link/SKILL.md"
+
+# Evil symlinks pointing to SKILL.md outside authorized skill roots
+printf 'IN-REPO NON-SKILL-DIR SECRET\n' >"$REPO_DIR/docs/SKILL.md"
+printf 'OUTSIDE SECRET\n' >"$TMP_ROOT/outside_dir/SKILL.md"
+mkdir -p "$AUTH_USER_SKILLS/bad-in-repo" "$AUTH_USER_SKILLS/bad-outside"
+ln -s "$REPO_DIR/docs/SKILL.md" "$AUTH_USER_SKILLS/bad-in-repo/SKILL.md"
+ln -s "$TMP_ROOT/outside_dir/SKILL.md" "$AUTH_USER_SKILLS/bad-outside/SKILL.md"
+
+idx_json=$(node "$ROOT/bin/fm-skill-index.mjs" build \
+  --workspace "$REPO_DIR" \
+  --root "repo_agents=$AUTH_REPO_SKILLS" \
+  --root "user_skills=$AUTH_USER_SKILLS" \
+  --only-roots \
+  --cache "$CACHE_FILE" \
+  --json)
+
+  CATALOG_FILE="$TMP_ROOT/catalog.json"
+  printf '%s\n' "$idx_json" >"$CATALOG_FILE"
+}
+
+# Picker state contract: <state-dir>/skill-picker-sessions/s_<sha256 hex of the session id>.json
+session_file() {  # <state-dir> <session-id>
+  printf '%s/skill-picker-sessions/s_%s.json' "$1" "$(printf '%s' "$2" | shasum -a 256 | cut -c1-64)"
+}
+
+# R2-F2 over real requests: <label> <rendered-context> <prompt> [delivered-skill-name...]
+# The model request is the adapter's real injected context plus the user prompt.
+leak_check_context() {
+  local label=$1 ctx=$2 prompt=$3 req="$TMP_ROOT/leak-req.$RANDOM.json"
+  shift 3
+  jq -n --arg ctx "$ctx" --arg prompt "$prompt" \
+    '{system: [], tools: [], messages: [{role: "user", content: ($ctx + "\n" + $prompt)}]}' >"$req"
+  if python3 "$LEAK_DETECTOR" check "$CATALOG_FILE" "$req" "$@" >/dev/null; then
+    pass "C1 wire-leak detector passes the real $label request"
+  else
+    fail "C1 wire-leak detector found a catalog leak in the real $label request: $(python3 "$LEAK_DETECTOR" check "$CATALOG_FILE" "$req" "$@" || true)"
+  fi
+}

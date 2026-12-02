@@ -3767,13 +3767,13 @@ A skill with `user-invocable: false` is refused when a prompt names it as `/<ski
 The picker asks TypeSafe directly first when its key is available, and sends the same request through OpenRouter when that key is absent or the direct request fails; [`bin/fm-typesafe-lib.sh`](../bin/fm-typesafe-lib.sh) resolves both keys.
 When no provider answers, or the never-send checks stop the request, the picker's local selection adds a degraded notice to the turn context.
 That notice names the mandatory skills it loaded and the mandatory skills the agent must still read itself.
-When the Claude hook cannot reduce a launch brief to its task sections, it passes none of the brief on: the picker sends nothing and returns that same local degraded notice.
+When the Claude hook cannot open the doorbell record or reduce a launch brief to its task sections, it passes none of the brief on: the picker sends nothing and returns that same local degraded notice.
 A worker's picker state lives under `data/<task>/skill-picker/`, apart from the home's `state/` records.
 The [never-send list](#typed-dispatch-resolution-env-typesafe_api_key) owns what the per-turn request may send and when it stops.
 The optional `config/skill-picker.json` tunes selection with `profile` (`recall`, the default, or `precision`) and numeric `mandatory_threshold` and `optional_threshold` overrides.
 
 The script headers own the mechanics: [`bin/fm-skill-turn.mjs`](../bin/fm-skill-turn.mjs) for the selection pipeline, session locking, replay of a repeated turn id, and exit codes; [`bin/fm-skill-index.mjs`](../bin/fm-skill-index.mjs) for the skill roots it reads and the files it refuses; and `bin/fm-claude-skill-hook.sh` for turn ids and the environment overrides.
-[`tests/fm-skill-turn.test.sh`](../tests/fm-skill-turn.test.sh) exercises the picker, both launch paths, and the unchanged default launch.
+[`tests/fm-skill-turn.test.sh`](../tests/fm-skill-turn.test.sh) and [`tests/fm-skill-turn-adapters.test.sh`](../tests/fm-skill-turn-adapters.test.sh) exercise the picker, both launch paths, and the unchanged default launch.
 
 
 ## Toolchain

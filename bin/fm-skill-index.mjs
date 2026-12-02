@@ -481,7 +481,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
         process.stdout.write(JSON.stringify(idx, null, 2) + '\n');
       } else {
         process.stdout.write(
-          `indexed=${idx.skill_count} refused=${idx.refused_count} cache_hit=${idx.cache_hit} roots=${idx.authorized_skill_roots.length}\n`
+          `indexed=${idx.skill_count} refused_count=${idx.refused_count} cache_hit=${idx.cache_hit} roots=${idx.authorized_skill_roots.length}\n`
         );
       }
     } else {
