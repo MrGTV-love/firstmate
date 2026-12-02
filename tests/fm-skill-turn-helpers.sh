@@ -108,13 +108,59 @@ def detect_wire_leak(req, catalog_skills, delivered_bodies=None, delivered_names
             to_orig.pop()
         low_norm = "".join(norm_chars)
 
+        # Precompute character position indexes in O(N) C-speed scans so parenthetical/JSON
+        # closing delimiters and line-prefix bullet checks run in O(log N) with zero length caps.
+        def find_all_char(s, ch, skip_escaped=False):
+            out = []
+            pos = s.find(ch, 0)
+            while pos != -1:
+                if skip_escaped:
+                    bs = 0
+                    k = pos - 1
+                    while k >= 0 and s[k] == "\\":
+                        bs += 1
+                        k -= 1
+                    if bs % 2 == 1:
+                        pos = s.find(ch, pos + 1)
+                        continue
+                out.append(pos)
+                pos = s.find(ch, pos + 1)
+            return out
+
+        n_low = len(low)
+        nl_pos = find_all_char(low, "\n")
+        rp_pos = find_all_char(low, ")")
+        rb_pos = find_all_char(low, "]")
+        qt_pos = find_all_char(low, '"', skip_escaped=True)
+
+        line_starts = [0] + [p + 1 for p in nl_pos]
+        line_first_nws = {}
+
+        def is_listed_start(orig_start):
+            li = bisect.bisect_right(line_starts, orig_start) - 1
+            fnws = line_first_nws.get(li)
+            if fnws is None:
+                p = line_starts[li]
+                le = nl_pos[li] if li < len(nl_pos) else n_low
+                while p < le and low[p] in " \t":
+                    p += 1
+                fnws = p
+                line_first_nws[li] = fnws
+            if orig_start < fnws or orig_start - fnws > 16:
+                return False
+            return bool(re.fullmatch(r"(?:[-*•+]|\d+[.)])[ \t]*[\"'`(\[*_]{0,3}", low[fnws:orig_start]))
+
+        def line_end_after(idx):
+            ni = bisect.bisect_left(nl_pos, idx)
+            return nl_pos[ni] if ni < len(nl_pos) else n_low
+
         sentinels = [s for s in ["the following skills are available", "<skills>", "<available_skills>", "available skills:"] if s in low]
 
         # At each start idx, keep only the skill(s) achieving the best (is_complete_match, match_len)
         # AND track whether any selected skill also matched >=24 chars at that start (sel_overlap),
         # so a full description match (e.g. grill-me 51/51) beats an accidental longer partial prefix,
         # repeating one skill's full description never counts as two distinct skills, and a separate
-        # listed (bulleted/numbered) unselected description still triggers alongside a selected pair.
+        # listed (bulleted/numbered) unselected description triggers alongside a listed selected entry.
         desc_by_start = {}
         for name, full_d, snip in desc_entries:
             pos = 0
@@ -145,14 +191,11 @@ def detect_wire_leak(req, catalog_skills, delivered_bodies=None, delivered_names
                         prev[2].add(name)
                 pos = idx + len(snip)
 
-        def is_listed_desc_start(orig_start):
-            line_start = low.rfind("\n", 0, orig_start) + 1
-            stripped = low[line_start:orig_start].lstrip(" \t")
-            return len(stripped) <= 16 and bool(re.fullmatch(r"(?:[-*•+]|\d+[.)])[ \t]*[\"'`(\[*_]{0,3}", stripped))
-
-        # Span tuple: (start, end, kind, names_set, listed_unsel)
+        # Span tuple: (start, end, kind, names_set, is_listed_flag)
+        #   kind == "desc": is_listed_flag is True iff unselected (not sel_ov) AND bulleted/numbered.
+        #   kind == "pair": is_listed_flag is True iff bulleted/numbered at line start.
         spans = [
-            (start, end, "desc", names, (not sel_ov) and is_listed_desc_start(start))
+            (start, end, "desc", names, (not sel_ov) and is_listed_start(start))
             for start, (_rank, end, names, sel_ov) in desc_by_start.items()
         ]
 
@@ -173,13 +216,14 @@ def detect_wire_leak(req, catalog_skills, delivered_bodies=None, delivered_names
             return pos >= 0 and pe <= merged_desc[pos][1]
 
         # Match paired skill listings across inline prose, delimiters, compact numbered lists,
-        # multiline Markdown entries, and JSON objects using strictly linear-time patterns (bounded
-        # parenthetical/JSON scans and no adjacent unbounded whitespace quantifiers). Bare names
-        # touching word/hyphenated tokens (e.g. 'context-audit') or directly after English
-        # determiners/auxiliaries (e.g. 'improve this PR: add...') are skipped. On messages, a
-        # selected short-pair reference (SP) is legitimate alongside other selected references or
-        # unbulleted prose, and flags when paired with an unselected short-pair listing (UP) or a
-        # listed (bulleted/numbered) unselected description.
+        # multiline Markdown entries, parentheticals, and JSON objects with zero length caps and
+        # guaranteed linear scaling (closing parens/brackets/quotes resolve via bisect over
+        # precomputed character indexes). Bare names touching word/hyphenated tokens (e.g.
+        # 'context-audit') or directly after English determiners/auxiliaries (e.g. 'improve this
+        # PR: add...') are skipped. On messages, an unbulleted selected reference (e.g. 'Selected:
+        # tdd (loaded)') flags only when paired with an unselected short pair (UP); a bulleted/
+        # numbered selected entry ('- tdd: ...') also flags when paired with a bulleted/numbered
+        # unselected description.
         dash_chars = "\u2014\u2013"
         word = r"(?:[\"'`(\[*_]{1,3}[ \t]*)?(?:[a-z]{2,}|[a-z][ \t]+[a-z]{2,})"
         next_ws = r"[ \t]*(?:\n[ \t]*(?:[-*•][ \t]+)?)?"
@@ -192,30 +236,69 @@ def detect_wire_leak(req, catalog_skills, delivered_bodies=None, delivered_names
             wrapped_name = rf"(?:{wrapped_only}|{esc})"
             delim_after = (
                 rf"(?:[ \t]*(?:->|[:{dash_chars}=|]){next_ws}{word}"
-                rf"|[ \t]*-(?:[ \t]+(?:\n[ \t]*)?|\n[ \t]*){word}"
-                rf"|[ \t]*[\(\[][ \t]*[a-z][^)\]\n]{{2,240}}[\)\]])"
+                rf"|[ \t]*-(?:[ \t]+(?:\n[ \t]*)?|\n[ \t]*){word})"
             )
             emph_colon = rf"(?:\*{{1,3}}{esc}:[ \t]*\*{{1,3}}|_{{1,3}}{esc}:[ \t]*_{{1,3}}){next_ws}{word}"
             multiline_item = rf"((?:^|\n|:)[ \t]*(?:[-*•+]|\d+[.)]|#{{1,4}})[ \t]*){wrapped_name}[ \t]*\n[ \t]*(?:[-*•][ \t]+)?{word}"
             multiline_emph = rf"((?:^|\n|:)[ \t]*){wrapped_only}[ \t]*\n[ \t]*(?:[-*•][ \t]+)?{word}"
+            paren_open = rf"({boundary}){wrapped_name}[ \t]*([\(\[])[ \t]*[a-z]"
+            json_fwd = rf'(?:"{esc}"\s*:\s*|"{esc}"\s*,\s*"[a-z_]{{2,}}"\s*:\s*)"[a-z]'
+            json_rev = rf',\s*"(?:name|skill|id)"\s*:\s*"{esc}"'
             pair_re = re.compile(
                 rf"({boundary})(?:{wrapped_name}{delim_after}|{emph_colon})"
                 rf"|{multiline_item}"
                 rf"|{multiline_emph}"
-                rf'|"{esc}"\s*:\s*"[a-z][^"\n]{{1,320}}"'
-                rf'|"{esc}"\s*,\s*"[a-z_]{{2,64}}"\s*:\s*"[a-z][^"\n]{{1,320}}"'
-                rf'|"[a-z_]{{2,64}}"\s*:\s*"[a-z][^"\n]{{1,320}}"\s*,\s*"(?:name|skill|id)"\s*:\s*"{esc}"'
+                rf"|{paren_open}"
+                rf"|({json_fwd})"
+                rf"|({json_rev})"
             )
             for m in pair_re.finditer(low):
+                ms = m.start()
+                me = m.end()
+                check_boundary = False
                 if m.group(1) is not None:
                     ms = m.end(1)
+                    check_boundary = True
                 elif m.group(2) is not None:
                     ms = m.end(2)
+                    check_boundary = True
                 elif m.group(3) is not None:
                     ms = m.end(3)
-                else:
-                    ms = m.start()
-                if (m.group(1) is not None or m.group(2) is not None) and low[ms:ms + len(nm)] == nm and ms > 0:
+                elif m.group(4) is not None:
+                    ms = m.end(4)
+                    check_boundary = True
+                    close_list = rp_pos if m.group(5) == "(" else rb_pos
+                    ci = bisect.bisect_left(close_list, me)
+                    le = line_end_after(me)
+                    if ci >= len(close_list) or close_list[ci] >= le or close_list[ci] - me < 2:
+                        continue
+                    me = close_list[ci] + 1
+                elif m.group(6) is not None:
+                    qi = bisect.bisect_left(qt_pos, me)
+                    le = line_end_after(me)
+                    if qi >= len(qt_pos) or qt_pos[qi] >= le or qt_pos[qi] < me + 1:
+                        continue
+                    me = qt_pos[qi] + 1
+                elif m.group(7) is not None:
+                    qi = bisect.bisect_left(qt_pos, ms) - 1
+                    if qi < 3:
+                        continue
+                    v_end, v_start, k_end, k_start = qt_pos[qi], qt_pos[qi - 1], qt_pos[qi - 2], qt_pos[qi - 3]
+                    if v_end >= ms or (v_end + 1 < ms and not low[v_end + 1:ms].isspace()):
+                        continue
+                    if v_end - v_start < 3 or not ("a" <= low[v_start + 1] <= "z"):
+                        continue
+                    if bisect.bisect_left(nl_pos, v_start) != bisect.bisect_left(nl_pos, v_end):
+                        continue
+                    if k_end - k_start - 1 < 2:
+                        continue
+                    if not all(("a" <= c <= "z") or c == "_" for c in low[k_start + 1:k_end]):
+                        continue
+                    if low[k_end + 1:v_start].strip() != ":":
+                        continue
+                    ms = k_start
+
+                if check_boundary and low[ms:ms + len(nm)] == nm and ms > 0:
                     prev_ch = low[ms - 1]
                     if prev_ch.isalnum() or prev_ch == "_" or (prev_ch == "-" and ms >= 2 and (low[ms - 2].isalnum() or low[ms - 2] == "_")):
                         continue
@@ -223,23 +306,26 @@ def detect_wire_leak(req, catalog_skills, delivered_bodies=None, delivered_names
                         pm = re.search(r"([a-z]+)[ \t]+$", low[max(0, ms - 32):ms])
                         if pm and pm.group(1) in determiners:
                             continue
-                if inside_desc(ms, m.end()):
+                if inside_desc(ms, me):
                     continue
-                spans.append((ms, m.end(), "pair", {nm}, False))
+                spans.append((ms, me, "pair", {nm}, is_listed_start(ms)))
 
         def is_sp(span):
             return is_messages and span[2] == "pair" and span[3] <= selected_set
 
-        def is_sp_trigger(span):
-            # Spans that trigger a leak when paired with SP on messages: unselected short pairs (UP)
-            # or listed (bulleted/numbered) unselected descriptions. Both are disjoint from selected_set.
-            return (span[2] == "pair" and not is_sp(span)) or (span[2] == "desc" and span[4])
+        def is_up(span):
+            return span[2] == "pair" and not is_sp(span)
+
+        def is_d_listed_unsel(span):
+            return span[2] == "desc" and span[4]
 
         def pair_admits_leak(a, b):
             if len(a[3] | b[3]) < 2:
                 return None
             a_sp, b_sp = is_sp(a), is_sp(b)
-            if (a_sp and not is_sp_trigger(b)) or (b_sp and not is_sp_trigger(a)):
+            if a_sp and not (is_up(b) or (a[4] and is_d_listed_unsel(b))):
+                return None
+            if b_sp and not (is_up(a) or (b[4] and is_d_listed_unsel(a))):
                 return None
             for x in sorted(a[3]):
                 for y in sorted(b[3]):
@@ -247,13 +333,15 @@ def detect_wire_leak(req, catalog_skills, delivered_bodies=None, delivered_names
                         return (x, y)
             return None
 
-        # Exact O(K log K) sweep-line with 5 representative earliest-ending spans:
-        #   min_any, min_other       (across all ended spans; handles UP, listed-unsel D, non-messages)
-        #   min_ns,  min_ns_other    (across non-SP ended spans; handles unbulleted D on messages)
-        #   min_up                   (earliest ended SP-trigger span; handles SP on messages)
+        # Exact O(K log K) sweep-line with 7 representative earliest-ending spans:
+        #   min_any, min_other       (all ended spans; handles UP and non-message surfaces)
+        #   min_ns,  min_ns_other    (non-SP ended spans; handles D on messages)
+        #   min_up                   (earliest ended UP; handles unbulleted SP on messages)
+        #   min_sp_trig              (earliest ended UP or listed-unsel D; handles listed SP)
+        #   min_sp_lst               (earliest ended listed SP; handles listed-unsel D)
         by_start = sorted(spans, key=lambda t: t[0])
         by_end = sorted(spans, key=lambda t: t[1])
-        min_any = min_other = min_ns = min_ns_other = min_up = None
+        min_any = min_other = min_ns = min_ns_other = min_up = min_sp_trig = min_sp_lst = None
         found_pair = None
         found_names = None
         ei = 0
@@ -264,15 +352,20 @@ def detect_wire_leak(req, catalog_skills, delivered_bodies=None, delivered_names
                     min_any = e_span
                 elif min_other is None and len(min_any[3]) == 1 and e_span[3] != min_any[3]:
                     min_other = e_span
-                if not is_sp(e_span):
+                if is_sp(e_span):
+                    if e_span[4] and min_sp_lst is None:
+                        min_sp_lst = e_span
+                else:
                     if min_ns is None:
                         min_ns = e_span
                     elif min_ns_other is None and len(min_ns[3]) == 1 and e_span[3] != min_ns[3]:
                         min_ns_other = e_span
-                    if is_sp_trigger(e_span) and min_up is None:
+                    if is_up(e_span) and min_up is None:
                         min_up = e_span
+                    if (is_up(e_span) or is_d_listed_unsel(e_span)) and min_sp_trig is None:
+                        min_sp_trig = e_span
                 ei += 1
-            for prev in (min_any, min_other, min_ns, min_ns_other, min_up):
+            for prev in (min_any, min_other, min_ns, min_ns_other, min_up, min_sp_trig, min_sp_lst):
                 if prev is not None:
                     chosen = pair_admits_leak(prev, cur)
                     if chosen is not None:
@@ -491,15 +584,29 @@ assert detect_wire_leak(clean_sel_prose, gwd_tdd_cat, [gwd_body, "# tdd body"], 
 for _txt in (
     "Selected: tdd (loaded)\nReview test quality and coverage.",
     "Review test quality and coverage.\nSelected: tdd (loaded)",
+    "Selected: tdd (loaded)\n- Review test quality and coverage.",
+    "- Review test quality and coverage.\nSelected: tdd (loaded)",
 ):
-    assert detect_wire_leak({"system": [], "tools": [], "messages": [{"role": "user", "content": _txt}]}, gwd_tdd_cat, ["# tdd body"], ["tdd"])["pass"] is True, f"selected reference + ordinary sentence falsely rejected: {_txt}"
-# Linear-time checks on long whitespace and repeated unterminated parentheticals
+    assert detect_wire_leak({"system": [], "tools": [], "messages": [{"role": "user", "content": _txt}]}, gwd_tdd_cat, ["# tdd body"], ["tdd"])["pass"] is True, f"selected reference + ordinary request falsely rejected: {_txt}"
+# Unbounded long parentheticals (>240 chars) and JSON descriptions (>320 chars) must still be caught on every surface
+_long_a = "alpha " + ("detail " * 50)
+_long_b = "beta " + ("summary " * 50)
+for _long_txt in (
+    f"tdd ({_long_a}); pr ({_long_b})",
+    json.dumps([{"name": "tdd", "description": _long_a}, {"name": "pr", "description": _long_b}]),
+    json.dumps([{"description": _long_a, "name": "tdd"}, {"description": _long_b, "name": "pr"}]),
+):
+    assert detect_wire_leak({"system": [], "tools": [], "messages": [{"role": "user", "content": _long_txt}]}, cat)["pass"] is False, "long paren/JSON leak escaped messages"
+    assert detect_wire_leak({"system": [{"type": "text", "text": _long_txt}], "tools": [], "messages": []}, cat)["pass"] is False, "long paren/JSON leak escaped system"
+    assert detect_wire_leak({"system": [], "tools": [{"name": "Run", "description": _long_txt}], "messages": []}, cat)["pass"] is False, "long paren/JSON leak escaped tools"
+# Linear-time checks on long whitespace, repeated unterminated parentheticals, and single-line repeated descriptions
 for _perf_payload in (
     "tdd:" + " " * 20000 + "!",
     ("tdd (draft " * 3000)[:32000],
+    ("Use when writing a PR body. " * 2000),
 ):
     _t0 = time.monotonic()
-    assert detect_wire_leak({"system": [], "tools": [], "messages": [{"role": "user", "content": _perf_payload}]}, cat)["pass"] is True, "perf payload falsely failed"
+    assert detect_wire_leak({"system": [], "tools": [], "messages": [{"role": "user", "content": _perf_payload}]}, pr_short_cat)["pass"] is True, "perf payload falsely failed"
     assert (time.monotonic() - _t0) < 0.5, "perf payload scaled superlinearly"
 # Single tool matching its own skill name and hyphenated selected-only pairs must not false-positive on suffix skill names
 audit_cat = [
