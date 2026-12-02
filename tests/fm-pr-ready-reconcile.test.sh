@@ -531,6 +531,15 @@ assert_registered huge
 [ "$((SECONDS - started))" -lt 60 ] || fail 'large-log ready registration exceeded 60-second fixture bound'
 pass '200,000-line log uses only its bounded tail; old ready outside tail is ignored and new ready registers within 60s'
 
+# Records the pass cannot act on do not use the cap: a ready ship behind sixteen
+# scouts, with no cursor yet, is registered by the first pass.
+make_case capped-ineligible
+for id in a b c d e f g h i j k l m n o p; do write_ship "$id" scout; done
+write_ship z
+out=$(run_pass)
+assert_registered z
+pass 'sixteen records the pass cannot act on do not keep a ready ship out of the first pass'
+
 make_case capped-candidates
 for id in a b c d e f g h i j k; do write_ship "$id"; done
 before=$(occupancy)
@@ -572,6 +581,68 @@ stop_watcher
 assert_registered ready
 [ "$status_before" = "$(shasum -a 256 "$CASE/home/state/ready.status")" ] || fail 'housekeeping edited worker status'
 pass 'real watcher registers ready PR before notification exit, without supervisor action or status edits'
+
+# A home whose records cannot need a pass starts none: the helper makes its
+# directory on every run, so the directory is the evidence that one started. A
+# record that then becomes eligible is registered with no supervisor action.
+make_case housekeeping-idle
+fm_write_meta "$CASE/home/state/looker.meta" kind=scout mode=no-mistakes \
+  "project=$CASE/project" "worktree=$CASE/project" branch=main
+fm_write_meta "$CASE/home/state/local.meta" kind=ship mode=local-only \
+  "project=$CASE/project" "worktree=$CASE/project" branch=main
+fm_fake_exit0 "$FAKEBIN" tmux
+start_watcher
+sleep 6
+kill -0 "$watch_pid" 2>/dev/null || { stop_watcher; fail "watcher ended on an idle home: $(cat "$CASE/housekeeping.out")"; }
+[ ! -e "$CASE/home/state/.pr-ready-reconcile" ] \
+  || { stop_watcher; fail 'a registration pass started on a home with no record it could act on'; }
+write_ship ready
+# The ship's record lands before its status line, so the first pass can read it
+# too soon, and the status line then ends that watcher cycle with a signal. A
+# supervisor arms the watcher again; so does this loop.
+for ((i=0; i<600; i++)); do
+  grep -q '^pr=' "$CASE/home/state/ready.meta" \
+    && [ ! -d "$CASE/home/state/.pr-ready-reconcile/lock" ] && break
+  kill -0 "$watch_pid" 2>/dev/null || start_watcher
+  sleep 0.1
+done
+stop_watcher
+assert_registered ready
+pass 'a home with no eligible record starts no registration pass, and a ship that appears is registered on a later poll'
+
+# A symlinked work directory still gets its pass, so the helper's refusal is seen.
+make_case housekeeping-unsafe-dir
+fm_write_meta "$CASE/home/state/looker.meta" kind=scout mode=no-mistakes \
+  "project=$CASE/project" "worktree=$CASE/project" branch=main
+mkdir -p "$CASE/elsewhere"
+ln -s "$CASE/elsewhere" "$CASE/home/state/.pr-ready-reconcile"
+fm_fake_exit0 "$FAKEBIN" tmux
+start_watcher
+for ((i=0; i<600; i++)); do
+  grep -q 'pr-ready: unsafe reconciliation directory' "$CASE/housekeeping.out" 2>/dev/null && break
+  sleep 0.1
+done
+stop_watcher
+grep -q 'pr-ready: unsafe reconciliation directory' "$CASE/housekeeping.out" \
+  || fail "a symlinked work directory got no registration pass: $(cat "$CASE/housekeeping.out")"
+pass 'a symlinked work directory still gets a registration pass that refuses it'
+
+# A record the watcher cannot read still gets its pass, so the helper reports it.
+make_case housekeeping-unreadable
+fm_write_meta "$CASE/home/state/looker.meta" kind=scout mode=no-mistakes \
+  "project=$CASE/project" "worktree=$CASE/project" branch=main
+chmod 000 "$CASE/home/state/looker.meta"
+fm_fake_exit0 "$FAKEBIN" tmux
+start_watcher
+for ((i=0; i<600; i++)); do
+  grep -q 'looker: unreadable task record; skipped' "$CASE/housekeeping.out" 2>/dev/null && break
+  sleep 0.1
+done
+stop_watcher
+chmod 600 "$CASE/home/state/looker.meta"
+grep -q 'looker: unreadable task record; skipped' "$CASE/housekeeping.out" \
+  || fail "an unreadable record got no registration pass: $(cat "$CASE/housekeeping.out")"
+pass 'an unreadable task record still gets a registration pass that reports it'
 
 # A forge call that never returns must die with its pass, so a re-armed
 # watcher's next tick can register the ready ship instead of every ship holding

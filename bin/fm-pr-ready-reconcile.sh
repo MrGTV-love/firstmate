@@ -2,8 +2,11 @@
 # Register this home's unrecorded ready ship PRs through fm-pr-check.sh, and step
 # each registered one through the automatic review and merge sequence.
 # Usage: fm-pr-ready-reconcile.sh
-# Every pass admits at most eight task records, rotating after the last admitted
-# record. Only kind=ship with mode=no-mistakes or direct-PR is eligible: one with no
+# Every pass admits at most eight task records it can act on, rotating after the
+# last admitted record; a record it cannot act on (not a ship in a PR mode) is
+# passed over without using the cap, so a home's scouts and local-only ships never
+# stand between a ready ship and its registration.
+# Only kind=ship with mode=no-mistakes or direct-PR is eligible: one with no
 # pr= is registered, and one with a recorded pr= is handed to bin/fm-pr-auto-review.py,
 # whose header owns the request, record and merge sequence (the merge poll, a static
 # program that prints only `merged`, cannot request a read). That step is stopped only
@@ -155,6 +158,30 @@ gen_epoch() {  # <gen>
   printf '%s' "$epoch"
 }
 
+# Whether a pass has anything to do with a record: it is a ship in a PR mode, or
+# it cannot be read here (reconcile_one then reports it). The read starts no
+# process and sources nothing.
+record_can_act() {  # <meta>
+  local line kind='' mode='' more=1
+  { [ -f "$1" ] && [ ! -L "$1" ] && [ -r "$1" ]; } || return 0
+  # Each turn clears the line first and the loop ends on the first read that
+  # fails, so no read result can keep it going; the text of that last read is a
+  # final line with no newline and is still parsed.
+  {
+    while [ "$more" -eq 1 ]; do
+      line=
+      IFS= read -r line || more=0
+      case "$line" in
+        kind=*) kind=${line#kind=} ;;
+        mode=*) mode=${line#mode=} ;;
+      esac
+    done
+  } < "$1" 2>/dev/null || return 0
+  [ "$kind" = ship ] || return 1
+  case "$mode" in no-mistakes|direct-PR) return 0 ;; esac
+  return 1
+}
+
 # Metadata is read once, without sourcing worker-controlled bytes.
 reconcile_one() {  # <meta> <id>
   local meta=$1 id=$2 line kind='' mode='' pr='' note url='' relaunched='' run='' spawn_gen='' bytes=''
@@ -285,6 +312,7 @@ for half in after before; do
     else
       [[ "$id" > "$cursor" ]] && continue
     fi
+    record_can_act "$meta" || continue
     [ "$count" -lt 8 ] || break 2
     printf '%s\n' "$id" > "$SCRATCH"
     mv -f -- "$SCRATCH" "$CURSOR"

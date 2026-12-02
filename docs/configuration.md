@@ -1239,7 +1239,8 @@ Focused regressions are in [`tests/fm-gh-rest.test.sh`](../tests/fm-gh-rest.test
 
 [`bin/fm-github-accounting.py`](../bin/fm-github-accounting.py)'s header and `--help` own the observer's launch/stop commands, private state format, cadences, retention, and argument projection.
 It does not wrap, throttle, or change GitHub callers or the sweep quota floor above.
-A primary home's watcher runs the owner's idempotent `start` as a detached, single-flight helper on each cycle (`github_accounting_tick` in `bin/fm-watch.sh`), so a reboot or a crash recovers at the next cycle and a running owner is left alone; a secondmate or disposable lab home never starts it.
+A primary home's watcher runs the owner's idempotent `start` as a detached, single-flight helper (`github_accounting_tick` in `bin/fm-watch.sh`) on each cycle in which the process the owner published in `owner.lock` is not alive, so a reboot or a crash recovers at the next cycle and a running owner is left alone; a secondmate or disposable lab home never starts it.
+While that process is alive the watcher skips the `start`, which is a `python3` launch, and asks it anyway at the first cycle a minute or more after its last ask, because another process can take the owner's pid after a crash.
 A plain `stop` therefore lasts until the next cycle: set `FM_GITHUB_ACCOUNTING=0` in the watcher's environment first to keep the observer off.
 A `start` that meets a held lock, such as a running `records` or `prune` or another `start`, starts nothing and exits 75 (busy); the watcher raises no wake, leaves the marker below unchanged, and asks again at its next cycle.
 Any other failed `start` raises one `check: github-accounting owner failed to start` wake.
@@ -5236,6 +5237,7 @@ FM_TYPESAFE_HEALTH_BIN=   # test seam: the probe the watcher launches instead of
 FM_MEMORY_GUARD_BIN=   # test seam: the guard the watcher's memory probe and bin/fm-spawn.sh's admission run instead of bin/fm-mem-guard.sh
 FM_GITHUB_ACCOUNTING=1   # 0 stops a primary home's watcher from keeping the standing GitHub accounting owner running (see "Standing GitHub caller accounting"); anything else leaves it on
 FM_GITHUB_ACCOUNTING_BIN=   # test seam: the owner the watcher starts instead of bin/fm-github-accounting.py
+FM_GITHUB_ACCOUNTING_REASK_SECS=60   # test seam: the watcher's re-ask interval in seconds for the accounting owner start (default 60 seconds)
 FM_LAVISH_AUTO_RETIRE_INTERVAL=900   # seconds between the watcher's detached `bin/fm-procevent-lavish.sh sweep --auto` runs; 0 turns them off; a fresh watcher waits one full interval; invalid values use 900
 FM_TEST_KEY_SLOTS=2   # concurrent copies of one test.* key allowed host-wide by bin/fm-duration.py run and gate (bin/fm-test-run.sh wraps each script in gate); 0 turns the gate off; whole numbers up to 16 (docs/configuration.md "Test slots per key")
 FM_TEST_SLOT_WAIT_SECONDS=   # retired and ignored: a waiter waits for a slot until a holder ends (docs/configuration.md "Test slots per key")
