@@ -10,9 +10,9 @@
 # fails, not just the generated brief. The DOD and Herdr-section builders now
 # use `IFS= read -r -d '' VAR <<EOF || true` instead, which removes the `$(...)`
 # wrapper and eliminates the whole defect class regardless of future prose.
-# test_no_heredoc_in_command_substitution guards that structure directly.
-# Ambient `bash -n` here is Bash 5 and cannot see the bug, so the real
-# cross-version enforcement lives in the macos-stock-bash CI job.
+# test_brief_runs_under_system_bash executes both scripts under /bin/bash.
+# That is Bash 3.2 only on macOS, so the real cross-version enforcement lives
+# in the macos-stock-bash CI job.
 set -u
 
 # shellcheck source=tests/lib.sh
@@ -36,137 +36,24 @@ test_script_parses() {
   pass "fm-brief.sh: bash -n succeeds"
 }
 
-# Structural class guard (issues #166, #958, #1069): never wrap a heredoc in $(...).
-test_no_heredoc_in_command_substitution() {
-  local unsafe safe
-  unsafe="$TMP_ROOT/heredoc-in-substitution.sh"
-  safe="$TMP_ROOT/plain-heredoc.sh"
-  # shellcheck disable=SC2016 # Literal shell fixtures must remain unexpanded.
-  printf '%s\n' 'value=$(' '  cat <<EOF' 'body' 'EOF' ')' > "$unsafe"
-  # shellcheck disable=SC2016 # Literal shell fixtures must remain unexpanded.
-  printf '%s\n' 'cat <<EOF' '$(' '  cat <<INNER' 'INNER' ')' 'EOF' > "$safe"
-  if no_heredoc_in_command_substitution "$unsafe"; then
-    fail "structural guard accepted a multiline heredoc nested in a command substitution"
-  fi
-  no_heredoc_in_command_substitution "$safe" \
-    || fail "structural guard treated heredoc body prose as shell structure"
-  no_heredoc_in_command_substitution "$ROOT/bin/fm-brief.sh" \
-    || fail "fm-brief.sh wraps a heredoc in a command substitution (breaks Bash 3.2 parsing)"
-  no_heredoc_in_command_substitution "$ROOT/bin/fm-brief-contract-lib.sh" \
-    || fail "fm-brief-contract-lib.sh wraps a heredoc in a command substitution (breaks Bash 3.2 parsing)"
-  pass "fm-brief.sh: no heredoc is nested inside a command substitution (Bash 3.2 parse-safe)"
-}
-
-no_heredoc_in_command_substitution() {
-  perl - "$1" <<'PERL'
-use strict;
-use warnings;
-
-my $path = shift;
-open my $source, '<', $path or die "$path: $!\n";
-my @frames;
-my @heredocs;
-my $quote = '';
-my $line_number = 0;
-
-while (my $line = <$source>) {
-  $line_number++;
-  if (@heredocs) {
-    my $candidate = $line;
-    $candidate =~ s/\r?\n\z//;
-    $candidate =~ s/^\t+// if $heredocs[0]{strip_tabs};
-    shift @heredocs if $candidate eq $heredocs[0]{delimiter};
-    next;
-  }
-
-  my $length = length $line;
-  for (my $i = 0; $i < $length; $i++) {
-    my $char = substr($line, $i, 1);
-    if ($quote eq "'") {
-      $quote = '' if $char eq "'";
-      next;
-    }
-    if ($char eq '\\') {
-      $i++;
-      next;
-    }
-    if ($quote eq '"' && $char eq '"') {
-      $quote = '';
-      next;
-    }
-    if ($char eq "'" && $quote eq '') {
-      $quote = "'";
-      next;
-    }
-    if ($char eq '"' && $quote eq '') {
-      $quote = '"';
-      next;
-    }
-    if ($char eq '#' && $quote eq '' && ($i == 0 || substr($line, $i - 1, 1) =~ /[\s;|&()]/)) {
-      last;
-    }
-    if ($char eq '$' && substr($line, $i + 1, 1) eq '(') {
-      push @frames, { depth => 1, quote => $quote };
-      $quote = '';
-      $i++;
-      next;
-    }
-    if (@frames && $quote eq '' && $char eq '(') {
-      $frames[-1]{depth}++;
-      next;
-    }
-    if (@frames && $quote eq '' && $char eq ')') {
-      $frames[-1]{depth}--;
-      if ($frames[-1]{depth} == 0) {
-        my $frame = pop @frames;
-        $quote = $frame->{quote};
-      }
-      next;
-    }
-    next unless $quote eq '' && $char eq '<' && substr($line, $i + 1, 1) eq '<';
-    if (@frames) {
-      print STDERR "$path:$line_number\n";
-      exit 1;
-    }
-
-    my $j = $i + 2;
-    my $strip_tabs = substr($line, $j, 1) eq '-';
-    $j++ if $strip_tabs;
-    $j++ while substr($line, $j, 1) =~ /[ \t]/;
-    my $delimiter = '';
-    my $delimiter_quote = '';
-    for (; $j < $length; $j++) {
-      my $token = substr($line, $j, 1);
-      if ($delimiter_quote) {
-        if ($token eq $delimiter_quote) {
-          $delimiter_quote = '';
-        } elsif ($token eq '\\' && $delimiter_quote eq '"') {
-          $j++;
-          $delimiter .= substr($line, $j, 1);
-        } else {
-          $delimiter .= $token;
-        }
-        next;
-      }
-      if ($token eq "'" || $token eq '"') {
-        $delimiter_quote = $token;
-        next;
-      }
-      if ($token eq '\\') {
-        $j++;
-        $delimiter .= substr($line, $j, 1);
-        next;
-      }
-      last if $token =~ /[\s;|&()<>]/;
-      $delimiter .= $token;
-    }
-    push @heredocs, { delimiter => $delimiter, strip_tabs => $strip_tabs };
-    $i = $j - 1;
-  }
-}
-
-exit 0;
-PERL
+# Parse class guard (issues #166, #958, #1069): the stock system bash (3.2 on
+# macOS) must scaffold and render both brief kinds, whose prose holds apostrophes.
+test_brief_runs_under_system_bash() {
+  local home="$TMP_ROOT/system-bash-home" kind brief out
+  mkdir -p "$home/data"
+  for kind in "--mode no-mistakes" "--scout"; do
+    brief="$home/data/sysbash${kind##*-}/brief.md"
+    # shellcheck disable=SC2086 # kind is a flag list.
+    FM_HOME="$home" /bin/bash "$ROOT/bin/fm-brief.sh" "sysbash${kind##*-}" alpha $kind >/dev/null 2>"$TMP_ROOT/sysbash.err" \
+      || fail "system bash could not scaffold a $kind brief: $(cat "$TMP_ROOT/sysbash.err")"
+    out=$(FM_HOME="$home" /bin/bash "$ROOT/bin/fm-brief.sh" --render-launch "$brief" 2>"$TMP_ROOT/sysbash.err") \
+      || fail "system bash could not render a $kind launch contract: $(cat "$TMP_ROOT/sysbash.err")"
+    [ ! -s "$TMP_ROOT/sysbash.err" ] || fail "system bash reported errors rendering $kind: $(cat "$TMP_ROOT/sysbash.err")"
+    assert_contains "$out" "# Rules" "system bash $kind render lost the worker rules"
+    assert_contains "$out" "# Definition of done" "system bash $kind render lost the mode Definition of done"
+    assert_contains "$out" "## Captain's intent" "system bash $kind render lost the task section"
+  done
+  pass "fm-brief.sh: the system bash scaffolds and renders ship and scout briefs"
 }
 
 test_help_includes_entire_header() {
@@ -2059,7 +1946,7 @@ test_generated_verification_plan_command() {
 }
 
 test_script_parses
-test_no_heredoc_in_command_substitution
+test_brief_runs_under_system_bash
 test_generated_verification_plan_command
 test_help_includes_entire_header
 test_ship_modes_generate_clean_briefs

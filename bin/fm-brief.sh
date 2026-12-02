@@ -37,6 +37,8 @@
 #   Ship and scout scaffolds keep data/<task-id>/brief.md compact (< 4 KB) with
 #   only task-specific sections; bin/fm-spawn.sh and `--render-launch` expand the
 #   fixed worker rules and mode Definition of done from bin/fm-brief-contract-lib.sh.
+#   The `Brief format: compact-v1` line under `# Setup` is what marks a brief as
+#   compact; a brief without it is a legacy pre-split brief and renders unchanged.
 #   --scout writes the scout contract instead: the deliverable is a report at
 #   data/<task-id>/report.md (no branch, no push, no PR) and the worktree is scratch.
 #   It offers the Lavish review loop only when `fm-bootstrap.sh lavish-compatible`
@@ -705,7 +707,9 @@ $TASK_SECTION
 $HERDR_BRIEF_BLOCK
 # Setup
 $SETUP_BASE
+This is a SCOUT task: the deliverable is a written report, not a PR.
 Scout deliverable: $DATA/$ID/report.md
+$FM_BRIEF_COMPACT_FORMAT_LINE
 $HERDR_LIFECYCLE_LINE
 
 $DOD_TASK
@@ -751,6 +755,7 @@ $HERDR_BRIEF_BLOCK
 $SETUP_BASE
 $DELIVERY_CONTRACT_LINE
 Ship branch: $BRANCH
+$FM_BRIEF_COMPACT_FORMAT_LINE
 $HERDR_LIFECYCLE_LINE
 
 $DOD_TASK

@@ -309,3 +309,32 @@ secondmate_registry_validate_bindings() {
   fi
   return 0
 }
+
+# Print each existing child task id of a secondmate home, one per line: every
+# state/<id>.meta stem and every data/backlog.md checkbox row id (`- [ ] <id>`
+# or `- [x] <id>`, the row grammar bin/fm-backlog-handoff.sh reads). Fails when
+# the home, or a source that exists in it, cannot be read, so a caller never
+# mistakes a failed scan for a home with no tasks.
+secondmate_child_task_ids() {  # <secondmate-home> <own-task-id>
+  local home=$1 self=$2 dir f id
+  [ -n "$home" ] && [ -d "$home" ] && [ -r "$home" ] && [ -x "$home" ] || return 1
+  for dir in "$home/state" "$home/data"; do
+    [ -e "$dir" ] || continue
+    [ -d "$dir" ] && [ -r "$dir" ] && [ -x "$dir" ] || return 1
+  done
+  for f in "$home/state"/*.meta; do
+    [ -e "$f" ] || continue
+    id=${f##*/}
+    id=${id%.meta}
+    [ "$id" = "$self" ] || printf '%s\n' "$id"
+  done
+  [ -e "$home/data/backlog.md" ] || return 0
+  awk -v self="$self" '
+    /^- \[[ x]\] / {
+      id = $0
+      sub(/^- \[[ x]\] +/, "", id)
+      sub(/[ \t].*/, "", id)
+      if (id != "" && id != self) print id
+    }
+  ' "$home/data/backlog.md"
+}

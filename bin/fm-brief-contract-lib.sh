@@ -8,7 +8,8 @@
 # project-memory bounds, and mode-specific # Definition of done blocks are
 # rendered from this single owner into data/<id>/launch-brief.md by
 # bin/fm-spawn.sh (and on stdout by `bin/fm-brief.sh --render-launch <brief>`).
-# Legacy pre-split briefs that already carry `# Rules` pass through unchanged.
+# A brief whose unfenced `# Setup` lacks the `Brief format: compact-v1` line is a
+# legacy pre-split brief and passes through unchanged.
 
 _fm_brief_contract_quote() {
   printf "'"
@@ -16,10 +17,63 @@ _fm_brief_contract_quote() {
   printf "'"
 }
 
+FM_BRIEF_COMPACT_FORMAT_LINE='Brief format: compact-v1'
+
+# Print one part of a compact brief, reading headings and Setup lines the way
+# bin/fm-brief-heading-lib.sh does: CRLF as LF, and never inside a ``` or ~~~
+# fenced block. Parts: task (unfenced `# Task` up to unfenced `# Setup`, minus
+# the unenabled Herdr gate section), setup (Setup lines up to its first
+# unfenced heading, minus the format marker), setup-unfenced (the same lines
+# without fenced blocks, for metadata), tail (everything after them).
+_fm_brief_contract_part() {  # <brief-path> <task|setup|setup-unfenced|tail>
+  awk -v part="$2" -v marker_line="$FM_BRIEF_COMPACT_FORMAT_LINE" '
+    BEGIN { sec = "pre" }
+    {
+      sub(/\r$/, "")
+      line = $0
+      scan = line
+      spaces = 0
+      while (spaces < 3 && substr(scan, 1, 1) == " ") {
+        scan = substr(scan, 2)
+        spaces++
+      }
+      marker = substr(scan, 1, 1)
+      marker_len = 0
+      if (marker == "`" || marker == "~") {
+        while (substr(scan, marker_len + 1, 1) == marker) marker_len++
+      }
+      is_fence = marker_len >= 3
+      was_fenced = fenced
+      if (is_fence) {
+        if (!fenced) {
+          fenced = 1
+          fence_marker = marker
+          fence_len = marker_len
+        } else if (marker == fence_marker && marker_len >= fence_len && substr(scan, marker_len + 1) ~ /^[[:space:]]*$/) {
+          fenced = 0
+        }
+      }
+      plain = !is_fence && !was_fenced
+      if (plain && sec != "setup" && sec != "tail" && scan ~ /^#([[:space:]]|$)/) {
+        if (line == "# Setup") { sec = "setup"; next }
+        if (line == "# Task" && sec == "pre") sec = "task"
+        else if (sec != "pre") sec = (line == "# Herdr lifecycle declaration - NOT ENABLED") ? "gate" : "task"
+      } else if (plain && sec == "setup" && scan ~ /^#+([[:space:]]|$)/) {
+        sec = "tail"
+      }
+      if (sec == "setup") {
+        if (plain && line == marker_line && part != "setup-unfenced") next
+        if (part == "setup" || (part == "setup-unfenced" && plain)) print line
+      } else if (sec == part) {
+        print line
+      }
+    }
+  ' "$1"
+}
+
 fm_brief_is_compact_scaffold() {  # <brief-path>
   [ -f "$1" ] || return 1
-  grep -qx '# Rules' "$1" 2>/dev/null && return 1
-  grep -Eq '^Herdr lifecycle: (enabled|disabled)$' "$1" 2>/dev/null
+  _fm_brief_contract_part "$1" setup-unfenced 2>/dev/null | grep -qxF "$FM_BRIEF_COMPACT_FORMAT_LINE"
 }
 
 fm_brief_render_worker_contract() {  # <brief-path> [id] [state] [data] [config] [fm-root]
@@ -27,17 +81,18 @@ fm_brief_render_worker_contract() {  # <brief-path> [id] [state] [data] [config]
   local script_dir paused_verb status_file status_append inbox_dir
   local inbox_section wait_section wait_block ask_user_block
   local shared_infra_rule shared_proc_budget_rule private_service_rule docker_marker_rule
-  local dispatch_line task_section setup_base base_branch herdr_mode herdr_section herdr_helper
+  local dispatch_line task_section setup_section setup_meta base_branch herdr_mode herdr_section herdr_helper
   local kind contract_line mode forge upstream_consent reconciled_sha branch branch_q
   local setup2 forge_rule_line rule1 dod lavish_line tail_section
 
   if ! fm_brief_is_compact_scaffold "$brief"; then
     awk '{ sub(/\r$/, ""); print }' "$brief"
-    return 0
+    return
   fi
 
   if [ -z "$id" ]; then
-    id=$(basename "$(dirname "$brief")")
+    id=$(cd "$(dirname "$brief")" && pwd -P) || return 1
+    id=${id##*/}
   fi
   [ -n "$fm_root" ] || fm_root="${FM_ROOT_OVERRIDE:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
   script_dir="${FM_BRIEF_SCRIPT_DIR:-$fm_root/bin}"
@@ -167,26 +222,11 @@ EOF
    Start the stack through \`$(_fm_brief_contract_quote "$fm_root/bin/fm-stack-start.sh") -- <start command...>\`, which refuses with exit 75 while the disk holds less than the free-disk floor; on 75 free space on the volume and start again, never loop on it."
 
   dispatch_line=$(awk '{ sub(/\r$/, ""); if (/^FIRSTMATE_DISPATCH: /) { print; exit } }' "$brief")
-  task_section=$(awk '
-    { sub(/\r$/, "") }
-    /^# Task$/ { emit=1 }
-    /^# (Herdr lifecycle declaration|Setup)$/ { if (emit) exit }
-    emit { lines[++n] = $0 }
-    END {
-      while (n > 0 && lines[n] == "") n--
-      for (i = 1; i <= n; i++) print lines[i]
-    }
-  ' "$brief")
-  setup_base=$(awk '
-    { sub(/\r$/, "") }
-    /^# Setup$/ { in_setup=1; next }
-    in_setup && /^#/ { exit }
-    in_setup && /^You are in a disposable git worktree of / { print; want_base=1; next }
-    in_setup && want_base && /^Base branch: / { print; want_base=0; exit }
-    in_setup && want_base { exit }
-  ' "$brief")
-  base_branch=$(printf '%s\n' "$setup_base" | sed -n 's/^Base branch: //p' | head -n 1)
-  herdr_mode=$(awk '{ sub(/\r$/, ""); if (sub(/^Herdr lifecycle: /, "")) { print; exit } }' "$brief")
+  task_section=$(_fm_brief_contract_part "$brief" task)
+  setup_section=$(_fm_brief_contract_part "$brief" setup)
+  setup_meta=$(_fm_brief_contract_part "$brief" setup-unfenced)
+  base_branch=$(printf '%s\n' "$setup_meta" | sed -n 's/^Base branch: //p' | head -n 1)
+  herdr_mode=$(printf '%s\n' "$setup_meta" | sed -n 's/^Herdr lifecycle: //p' | head -n 1)
 
   if [ "$herdr_mode" = enabled ]; then
     herdr_helper=$(_fm_brief_contract_quote "$fm_root/bin/fm-herdr-lab.sh")
@@ -224,16 +264,9 @@ EOF
     herdr_section=${herdr_section%$'\n'}
   fi
 
-  tail_section=$(awk '
-    { sub(/\r$/, "") }
-    /^# Setup$/ { in_setup=1; next }
-    in_setup && (/^## Definition Of Done \(task\)$/ || /^# Home brief additions$/ || /^# Current ship Firstmate spec$/) {
-      in_setup=0; emit=1
-    }
-    emit { print }
-  ' "$brief")
+  tail_section=$(_fm_brief_contract_part "$brief" tail)
 
-  contract_line=$(awk '{ sub(/\r$/, ""); if (/^Delivery contract: mode=/) { print; exit } }' "$brief")
+  contract_line=$(printf '%s\n' "$setup_meta" | sed -n '/^Delivery contract: mode=/p' | head -n 1)
   if [ -z "$contract_line" ]; then
     kind=scout
   else
@@ -256,8 +289,7 @@ $task_section
 $herdr_section
 
 # Setup
-$setup_base
-This is a SCOUT task: the deliverable is a written report, not a PR.
+$setup_section
 The worktree is your laboratory - install, run, edit, and make scratch commits freely; all of it is discarded at teardown.
 The report is the only thing that survives, so anything worth keeping must be in it.
 
@@ -310,7 +342,7 @@ EOF
   [ -n "$forge" ] || forge=none
   upstream_consent=$(printf '%s\n' "$contract_line" | sed -n 's/^Delivery contract: mode=[^ ]*.*[[:space:]]upstream-consent=\([^ ]*\).*$/\1/p')
   reconciled_sha=$(printf '%s\n' "$contract_line" | sed -n 's/^Delivery contract: mode=[^ ]*.*[[:space:]]reconciled-source=\([^ ]*\).*$/\1/p')
-  branch=$(awk '{ sub(/\r$/, ""); if (sub(/^Ship branch: /, "")) { print; exit } }' "$brief")
+  branch=$(printf '%s\n' "$setup_meta" | sed -n 's/^Ship branch: //p' | head -n 1)
   [ -n "$branch" ] || branch="fm/$id"
   printf -v branch_q '%q' "$branch"
 
@@ -342,8 +374,7 @@ $task_section
 $herdr_section
 
 # Setup
-$setup_base
-$contract_line
+$setup_section
 
 **Verify isolation before anything else.** Run \`pwd -P\` and \`git rev-parse --show-toplevel\`; both must resolve to the disposable task worktree you were launched in, such as a treehouse pool path or an Orca-managed worktree, not the primary checkout firstmate operates from.
 The path check is authoritative: \`git rev-parse --git-dir\` and \`git rev-parse --git-common-dir\` can help inspect the repo, but they do not prove you are outside the primary checkout.

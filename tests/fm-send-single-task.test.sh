@@ -41,7 +41,7 @@ setup_parent_and_secondmate() {
   local case_dir="$TMP_ROOT/$1"
   mkdir -p "$case_dir/main/state" "$case_dir/main/data" "$case_dir/main/config"
   mkdir -p "$case_dir/sm/state" "$case_dir/sm/data" "$case_dir/sm/config"
-  printf 'window=fm-machinery\nbackend=tmux\nharness=claude\nkind=secondmate\nworktree=%s\n' \
+  printf 'window=fm-machinery\nbackend=tmux\nharness=claude\nkind=secondmate\nhome=%s\n' \
     "$case_dir/sm" > "$case_dir/main/state/fm-machinery.meta"
   printf -- '- fm-machinery - Machinery domain (home: %s; scope: Firstmate tasks; projects: ; added 2026-12-01)\n' \
     "$case_dir/sm" > "$case_dir/main/data/secondmates.md"
@@ -49,10 +49,13 @@ setup_parent_and_secondmate() {
   printf 'window=fm-task-beta\nkind=ship\n' > "$case_dir/sm/state/task-beta.meta"
   cat > "$case_dir/sm/data/backlog.md" <<'EOF'
 ## In flight
-- [task-alpha] Alpha slice
+- [ ] task-alpha - Alpha slice
 
 ## Queued
-- [id: task-gamma] Gamma queued slice
+- [ ] task-gamma - Gamma queued slice
+
+## Done
+- [x] task-omega.v2 - Omega second cut (done 2026-11-30)
 EOF
   printf '%s' "$case_dir"
 }
@@ -115,5 +118,176 @@ test_multi_task_and_oversized_sends_refuse_unless_bulk_reconcile() {
   pass "multi-task and >4096B secondmate requests fail closed before correlation/enqueue unless --bulk-reconcile is passed"
 }
 
+run_send() {  # <case-dir> <fakebin> <fm-send args...>; echoes the exit code
+  local case_dir=$1 fb=$2 rc=0
+  shift 2
+  PATH="$fb:$PATH" FM_GUARD_EVENT_LOG="$case_dir/guard-events.jsonl" FM_SEND_SETTLE=0 FM_HOME="$case_dir/main" \
+    "$SEND" "$@" > "$case_dir/out" 2> "$case_dir/err" || rc=$?
+  printf '%s' "$rc"
+}
+
+inbox_count() {  # <case-dir>
+  find "$1/main/state/fm-machinery.inbox" -name '*.msg' 2>/dev/null | wc -l | tr -d '[:space:]'
+}
+
+test_task_mentions_follow_backlog_rows_and_punctuation() {
+  local case_dir fb rc
+  case_dir=$(setup_parent_and_secondmate mentions)
+  fb=$(make_tmux_stub "$case_dir")
+
+  rc=$(run_send "$case_dir" "$fb" fm-machinery --answers-none "Finish task-alpha and start task-beta.")
+  expect_code 1 "$rc" "a sentence-final period must not hide the second task"
+  assert_grep '(task-alpha, task-beta)' "$case_dir/err" "refusal names both punctuation-delimited tasks"
+  rc=$(run_send "$case_dir" "$fb" fm-machinery --answers-none "Queue (task-gamma), then task-alpha: both today")
+  expect_code 1 "$rc" "queued backlog rows without meta files are existing tasks"
+  rc=$(run_send "$case_dir" "$fb" fm-machinery --answers-none --task task-beta "Ship it, then task-alpha.")
+  expect_code 1 "$rc" "the --task binding counts as one of the mentioned tasks"
+  [ "$(inbox_count "$case_dir")" = 0 ] || fail "a refused send wrote an inbox record"
+
+  rc=$(run_send "$case_dir" "$fb" fm-machinery --answers-none "For task-alpha: mark x done and read state/task-beta.meta.")
+  expect_code 0 "$rc" "a checkbox mark and a longer dotted name are not task mentions: $(cat "$case_dir/err")"
+  rc=$(run_send "$case_dir" "$fb" fm-machinery --answers-none "Reopen task-omega.v2.")
+  expect_code 0 "$rc" "a dotted task id at the end of a sentence is one task: $(cat "$case_dir/err")"
+  rc=$(run_send "$case_dir" "$fb" fm-machinery --answers-none "Reopen task-omega.v2, then task-gamma")
+  expect_code 1 "$rc" "a dotted task id still counts next to a second task"
+  pass "task mentions use checkbox backlog rows and punctuation-delimited ids"
+}
+
+test_failed_task_lookup_refuses_the_send() {
+  local case_dir fb rc
+  [ "$(id -u)" != 0 ] || { pass "skipped as root: an unreadable backlog cannot be simulated"; return 0; }
+  case_dir=$(setup_parent_and_secondmate lookup-fail)
+  fb=$(make_tmux_stub "$case_dir")
+  chmod 000 "$case_dir/sm/data/backlog.md"
+  rc=$(run_send "$case_dir" "$fb" fm-machinery --answers-none "Merge task-alpha and task-gamma.")
+  chmod 644 "$case_dir/sm/data/backlog.md"
+  expect_code 1 "$rc" "an unreadable backlog must refuse the send"
+  assert_grep 'could not be read' "$case_dir/err" "refusal names the failed lookup"
+  assert_grep '"source_ok":false' "$case_dir/guard-events.jsonl" "the deny event records the unreadable source"
+  [ "$(inbox_count "$case_dir")" = 0 ] || fail "a failed lookup wrote an inbox record"
+  [ -z "$(find "$case_dir/main/state/pending-replies" -type f 2>/dev/null)" ] \
+    || fail "a failed lookup left a pending-reply expectation"
+
+  pass "a failed task lookup refuses before any expectation or record"
+}
+
+test_guard_exempts_only_a_reused_correlation() {
+  local case_dir fb rc
+  case_dir=$(setup_parent_and_secondmate corr)
+  fb=$(make_tmux_stub "$case_dir")
+  rc=$(run_send "$case_dir" "$fb" fm-machinery --answers-none "corr=0123456789abcdef Merge task-alpha and task-beta.")
+  expect_code 1 "$rc" "an unknown correlation token must not exempt a multi-task request"
+  assert_grep 'references multiple existing tasks' "$case_dir/err" "the stale-token request met the guard"
+  rc=0
+  PATH="$fb:$PATH" FM_SEND_SETTLE=0 FM_HOME="$case_dir/main" FM_PENDING_REPLY_EXISTING_CORR=0123456789abcdef \
+    "$SEND" fm-machinery --answers-none --fire-and-forget d1 "Merge task-alpha and task-beta." \
+    > "$case_dir/out" 2> "$case_dir/err" || rc=$?
+  expect_code 1 "$rc" "fire-and-forget reuses no correlation, so the variable must not exempt it"
+  [ "$(inbox_count "$case_dir")" = 0 ] || fail "a refused send wrote an inbox record"
+  pass "only a request that reuses a correlation skips the guard"
+}
+
+test_task_binding_is_refused_on_the_typed_plane() {
+  local case_dir fb rc
+  case_dir=$(setup_parent_and_secondmate typed)
+  fb=$(make_tmux_stub "$case_dir")
+  rc=$(run_send "$case_dir" "$fb" fm-machinery --answers-none --task task-alpha "/compact")
+  expect_code 1 "$rc" "--task on a slash command must be refused"
+  assert_grep 'writes no record' "$case_dir/err" "refusal explains the typed plane"
+  [ -z "$(find "$case_dir/main/state/pending-replies" -type f 2>/dev/null)" ] \
+    || fail "the refused typed send left a pending-reply expectation"
+  pass "--task is refused where no inbox record would carry it"
+}
+
+test_idempotent_enqueue_refuses_a_conflicting_task_binding() {
+  local state="$TMP_ROOT/idem/state" first again rc=0
+  mkdir -p "$state"
+  first=$(fm_task_inbox_write_idempotent "$state" sm "same body" "" task-alpha) || fail "first bound enqueue failed"
+  again=$(fm_task_inbox_write_idempotent "$state" sm "same body" "" task-alpha) || fail "identical bound enqueue failed"
+  [ "$first" = "$again" ] || fail "an identical bound enqueue must land on the same record"
+  fm_task_inbox_write_idempotent "$state" sm "same body" "" task-beta > "$TMP_ROOT/idem/out" 2> "$TMP_ROOT/idem/err" || rc=$?
+  expect_code 1 "$rc" "the same body bound to another task must fail"
+  fm_task_inbox_write_idempotent "$state" sm "same body" "" > "$TMP_ROOT/idem/out" 2>> "$TMP_ROOT/idem/err" && rc=0
+  expect_code 1 "$rc" "the same body with no binding must not reuse a bound record"
+  [ "$(find "$state/sm.inbox" -name '*.msg' | wc -l | tr -d '[:space:]')" = 1 ] \
+    || fail "a conflicting enqueue wrote a second record"
+  pass "an idempotent enqueue never reuses a record bound to a different task"
+}
+
+# A remote secondmate: fm-send crosses the real fm-on.sh with a stub ssh that
+# decodes the entrypoint argv and runs the real host-local command.
+setup_remote_case() {  # <name> -> echoes case dir (parent home main/, remote home rsm/)
+  local case_dir="$TMP_ROOT/$1" fb
+  mkdir -p "$case_dir/main/state" "$case_dir/main/data" "$case_dir/rsm/state/parent-route" \
+    "$case_dir/rsm/data" "$case_dir/rsm/bin"
+  printf 'rsm\n' > "$case_dir/rsm/.fm-secondmate-home"
+  printf '# remote fixture\n' > "$case_dir/rsm/AGENTS.md"
+  fm_write_meta "$case_dir/rsm/state/parent-route/rsm.meta" "window=fm-remote:p1" "worktree=-" "project=-" \
+    "backend=herdr" "endpoint_task_id=rsm" "harness=claude" "herdr_session=fm-remote" \
+    "herdr_workspace_id=w1" "herdr_tab_id=t1" "herdr_pane_id=p1"
+  printf 'window=w\nkind=ship\n' > "$case_dir/rsm/state/task-alpha.meta"
+  printf -- '- [ ] task-gamma - Gamma queued slice\n' > "$case_dir/rsm/data/backlog.md"
+  fm_write_meta "$case_dir/main/state/rsm.meta" "window=fm-remote:p1" "endpoint_task_id=rsm" "harness=claude" \
+    "kind=secondmate" "mode=secondmate" "yolo=off" "remote_host=remote-mac" "remote_root=/remote/root" \
+    "remote_backend=herdr" "remote_herdr_session=fm-remote" "remote_target=fm-remote:p1"
+  printf -- '- rsm - remote domain (host: remote-mac; root: /remote/root; home: %s; scope: remote; projects: alpha; added 2026-12-01)\n' \
+    "$case_dir/rsm" > "$case_dir/main/data/secondmates.md"
+  fb=$(make_tmux_stub "$case_dir")
+  cat > "$fb/fake-ssh" <<'SH'
+#!/usr/bin/env bash
+cat > /dev/null
+[ -z "${FM_FAKE_SSH_RC:-}" ] || exit "$FM_FAKE_SSH_RC"
+while [ "$#" -gt 0 ]; do case "$1" in -o) shift 2 ;; --) shift; break ;; *) exit 90 ;; esac; done
+shift 2
+remote_home=$(perl -MMIME::Base64=decode_base64 -e 'print decode_base64($ARGV[0])' "$3")
+rargs=()
+while IFS= read -r -d '' a; do rargs+=("$a"); done \
+  < <(perl -MMIME::Base64=decode_base64 -e 'print decode_base64($ARGV[0])' "$4")
+exec env FM_HOME="$remote_home" FM_ROOT_OVERRIDE="$FM_REMOTE_CODE_ROOT" "$FM_REMOTE_CODE_ROOT/bin/${rargs[0]}" "${rargs[@]:1}"
+SH
+  chmod +x "$fb/fake-ssh"
+  printf '%s' "$case_dir"
+}
+
+run_remote_send() {  # <case-dir> <fm-send args...>; echoes the exit code
+  local case_dir=$1 rc=0
+  shift
+  PATH="$case_dir/fakebin:$PATH" FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$case_dir/main" FM_SEND_SETTLE=0 \
+    FM_SSH_BIN="$case_dir/fakebin/fake-ssh" FM_REMOTE_CODE_ROOT="$ROOT" \
+    "$SEND" "$@" > "$case_dir/out" 2> "$case_dir/err" || rc=$?
+  printf '%s' "$rc"
+}
+
+test_remote_secondmate_is_checked_on_its_host_and_keeps_the_task_binding() {
+  local case_dir rc rec
+  case_dir=$(setup_remote_case remote)
+  rc=$(run_remote_send "$case_dir" rsm "Merge task-alpha and start task-gamma.")
+  expect_code 1 "$rc" "two tasks of the remote home must refuse the send"
+  assert_grep '(task-alpha, task-gamma)' "$case_dir/err" "refusal names the remote home's tasks"
+  [ -z "$(find "$case_dir/rsm/state/parent-route" -name '*.msg')" ] || fail "a refused remote send wrote a record"
+  [ -z "$(find "$case_dir/main/state/pending-replies" -type f 2>/dev/null)" ] \
+    || fail "a refused remote send left a pending-reply expectation"
+
+  rc=0
+  FM_FAKE_SSH_RC=255 run_remote_send "$case_dir" rsm "Ship task-alpha." > "$case_dir/rc" || true
+  expect_code 1 "$(cat "$case_dir/rc")" "an unreachable remote task lookup must refuse the send"
+  assert_grep 'could not be read' "$case_dir/err" "refusal names the failed remote lookup"
+  [ -z "$(find "$case_dir/main/state/pending-replies" -type f 2>/dev/null)" ] \
+    || fail "a failed remote lookup left a pending-reply expectation"
+
+  rc=$(run_remote_send "$case_dir" rsm --task task-alpha "Ship task-alpha.")
+  expect_code 0 "$rc" "a single-task remote send must succeed: $(cat "$case_dir/err")"
+  rec=$(find "$case_dir/rsm/state/parent-route/rsm.inbox" -name '*.msg' | head -1)
+  [ -n "$rec" ] || fail "the remote send wrote no record"
+  assert_grep 'task=task-alpha' "$rec" "the remote record header carries the task binding"
+  pass "a remote secondmate send is checked against its own home and keeps task=<id>"
+}
+
 test_single_task_send_writes_task_header_and_admits
 test_multi_task_and_oversized_sends_refuse_unless_bulk_reconcile
+test_task_mentions_follow_backlog_rows_and_punctuation
+test_failed_task_lookup_refuses_the_send
+test_guard_exempts_only_a_reused_correlation
+test_task_binding_is_refused_on_the_typed_plane
+test_idempotent_enqueue_refuses_a_conflicting_task_binding
+test_remote_secondmate_is_checked_on_its_host_and_keeps_the_task_binding

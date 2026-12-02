@@ -107,5 +107,81 @@ test_spawn_enforces_4kb_default_and_8kb_high_stakes_brief_cap() {
   pass "fm-spawn enforces 4096-byte default and 8192-byte --high-stakes-brief ceilings on fresh compact briefs"
 }
 
+count_lines() {  # <exact-line> <file>
+  grep -cxF -- "$1" "$2" || true
+}
+
+test_compact_detection_ignores_authored_markdown_and_line_endings() {
+  local home="$TMP_ROOT/detect-home" brief out="$TMP_ROOT/detect.md"
+  mkdir -p "$home/data"
+  FM_HOME="$home" "$BRIEF_BIN" detect-ship sample-proj --mode direct-PR >/dev/null
+  brief="$home/data/detect-ship/brief.md"
+  fill_compact_brief "$brief" "Ship it." "Keep it small."
+  printf '\n# Home brief additions\nStanding additions.\n# Rules\nHome rule text.\n' >> "$brief"
+  FM_HOME="$home" "$BRIEF_BIN" --render-launch "$brief" > "$out"
+  assert_grep "# Project memory" "$out" "a home addition holding # Rules must not turn off the worker contract"
+  assert_grep "Home rule text." "$out" "the home addition must reach the worker"
+  [ "$(count_lines '# Herdr lifecycle declaration - NOT ENABLED' "$out")" = 1 ] \
+    || fail "the unenabled Herdr gate must render exactly once"
+  assert_no_grep "Brief format: compact-v1" "$out" "the rendered contract must not read as a compact brief again"
+
+  python3 -c 'import sys, pathlib; p = pathlib.Path(sys.argv[1]); p.write_bytes(p.read_bytes().replace(b"\n", b"\r\n"))' "$brief"
+  FM_HOME="$home" "$BRIEF_BIN" --render-launch "$brief" > "$out"
+  assert_grep "# Project memory" "$out" "a CRLF compact brief must still render the worker contract"
+  assert_grep "git checkout -b fm/detect-ship --" "$out" "a CRLF compact brief must keep its ship branch"
+  pass "compact detection follows the Setup format line, not authored Markdown or line endings"
+}
+
+test_render_reads_only_unfenced_setup_and_keeps_authored_text() {
+  local home="$TMP_ROOT/scope-home" brief out="$TMP_ROOT/scope.md" spec
+  mkdir -p "$home/data"
+  spec=$(printf '%s\n' 'Quote this sample brief:' '```' '# Setup' 'Herdr lifecycle: disabled' \
+    'Delivery contract: mode=direct-PR' 'Ship branch: wrong/branch' '```' 'AFTER-FENCE-SPEC')
+  FM_HOME="$home" "$BRIEF_BIN" scope-scout sample-proj --scout --herdr-lab >/dev/null
+  brief="$home/data/scope-scout/brief.md"
+  fill_compact_brief "$brief" "Inspect Herdr." "$spec"
+  sed 's/^Herdr lifecycle: enabled$/&\
+Use the staging fixture host./' "$brief" > "$brief.new" && mv "$brief.new" "$brief"
+  FM_HOME="$home" "$BRIEF_BIN" --render-launch "$brief" > "$out"
+  assert_grep "AFTER-FENCE-SPEC" "$out" "a fenced # Setup example must not end the task section"
+  assert_grep "# Herdr isolation - HARD SAFETY CONTRACT" "$out" "a quoted lifecycle line must not drop the isolation contract"
+  assert_grep "1. Never push to any remote and never open a PR." "$out" "a quoted delivery contract must not turn a scout into a ship"
+  assert_no_grep "git checkout -b" "$out" "a scout render must carry no ship branch step"
+  assert_grep "Use the staging fixture host." "$out" "an authored Setup line must reach the worker"
+  [ "$(count_lines 'This is a SCOUT task: the deliverable is a written report, not a PR.' "$brief")" = 1 ] \
+    || fail "the on-disk scout Setup must carry the scout line dispatch routing reads"
+  [ "$(count_lines 'This is a SCOUT task: the deliverable is a written report, not a PR.' "$out")" = 1 ] \
+    || fail "the scout line must render exactly once"
+
+  FM_HOME="$home" "$BRIEF_BIN" scope-ship sample-proj --mode no-mistakes --branch-prefix feat/ >/dev/null
+  brief="$home/data/scope-ship/brief.md"
+  fill_compact_brief "$brief" "Ship it." "$spec"
+  FM_HOME="$home" "$BRIEF_BIN" --render-launch "$brief" > "$out"
+  assert_grep "git checkout -b feat/scope-ship --" "$out" "a quoted ship branch must not replace the Setup one"
+  assert_grep "no-mistakes doctor" "$out" "a quoted delivery contract must not replace the Setup mode"
+  assert_no_grep "git checkout -b wrong/branch" "$out" "a quoted ship branch must not become the branch step"
+  pass "the render reads metadata only from unfenced Setup and keeps authored task and Setup text"
+}
+
+test_render_resolves_a_relative_brief_and_reports_read_failure() {
+  local home="$TMP_ROOT/rel-home" out="$TMP_ROOT/rel.md" rc=0
+  mkdir -p "$home/data"
+  FM_HOME="$home" "$BRIEF_BIN" rel-task sample-proj --mode direct-PR >/dev/null
+  (cd "$home/data/rel-task" && FM_HOME="$home" "$BRIEF_BIN" --render-launch brief.md) > "$out"
+  assert_grep "$home/state/rel-task.status" "$out" "a relative brief path must still name its task status file"
+  assert_grep "git checkout -b fm/rel-task --" "$out" "a relative brief path must keep its task branch"
+
+  printf '# Task\nold brief\n# Rules\n1. Legacy rule.\n' > "$TMP_ROOT/legacy.md"
+  FM_HOME="$home" "$BRIEF_BIN" --render-launch "$TMP_ROOT/legacy.md" > "$out"
+  cmp -s "$TMP_ROOT/legacy.md" "$out" || fail "a legacy brief must pass through unchanged"
+  bash -c '. "$1/bin/fm-brief-contract-lib.sh"; fm_brief_render_worker_contract "$2"' _ "$ROOT" "$TMP_ROOT/absent.md" \
+    > /dev/null 2>&1 || rc=$?
+  [ "$rc" -ne 0 ] || fail "an unreadable legacy brief must fail the render"
+  pass "the render resolves a relative brief path and fails when the brief cannot be read"
+}
+
 test_compact_ship_and_scout_scaffolds_stay_under_4kb_and_render_full_contract
+test_compact_detection_ignores_authored_markdown_and_line_endings
+test_render_reads_only_unfenced_setup_and_keeps_authored_text
+test_render_resolves_a_relative_brief_and_reports_read_failure
 test_spawn_enforces_4kb_default_and_8kb_high_stakes_brief_cap

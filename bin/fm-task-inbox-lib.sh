@@ -308,9 +308,20 @@ _fm_task_inbox_file_equals() {  # <file> <want-text>
   [ "$got" = "$2" ]
 }
 
+# The task=<task-id> header binding of one record, or empty when it has none.
+_fm_task_inbox_header_task() {  # <record-path>
+  local line
+  while IFS= read -r line || [ -n "$line" ]; do
+    [ "$line" != -- ] || break
+    case "$line" in task=*) printf '%s' "${line#task=}"; return 0 ;; esac
+  done 2>/dev/null < "$1"
+}
+
 # Durably enqueue one steer at most once: when a record with the exact same
 # body already exists - unhandled or already acknowledged in handled/ - no new
 # record is written and the existing record's path is printed instead.
+# An existing record bound to a different task= header is a conflict: the
+# enqueue fails rather than acknowledging a request bound to another task.
 # This is the enqueue primitive for a transport that can fail with completion
 # unknown (the remote steer leg over ssh): the caller's safe recovery is to run
 # the same enqueue again, and this dedup is what makes the re-run land on the
@@ -356,6 +367,12 @@ fm_task_inbox_write_idempotent() {  # <state-dir> <task-id> <text> [delivery-mod
       fi
       _fm_task_inbox_file_equals "$have" "$text" || continue
       [ ! -e "$dir/handled/${f##*/}" ] || f="$dir/handled/${f##*/}"
+      if [ "$(_fm_task_inbox_header_task "$f")" != "$header_task" ]; then
+        printf 'error: inbox record %s already holds this exact request under a different task binding than %s\n' \
+          "$f" "${header_task:-none}" >&2
+        status=1
+        break
+      fi
       rec=$f
       break
     done

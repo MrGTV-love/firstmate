@@ -254,11 +254,16 @@
 # and with an empty message.
 #
 # Single-task secondmate send boundary: `--task <task-id>` binds the inbox
-# record header (`task=<task-id>`) to one task. On a local or remote secondmate
-# target, `send-secondmate-single-task` refuses messages larger than 4096 bytes
-# or mentioning two or more distinct existing child task IDs from that
-# secondmate's `state/*.meta` and `data/backlog.md`, unless `--bulk-reconcile`
-# explicitly authorizes a multi-task reconciliation or triage sweep.
+# record header (`task=<task-id>`) to one task, on the local and the remote
+# inbox leg alike; a typed-plane send writes no record, so it refuses `--task`.
+# On a newly marked request to a local or remote secondmate (fire-and-forget,
+# or one that reuses no pending-reply correlation), `send-secondmate-single-task`
+# refuses messages larger than 4096 bytes or mentioning two or more distinct
+# existing child task IDs from that secondmate's `state/*.meta` and
+# `data/backlog.md` checkbox rows, unless `--bulk-reconcile` explicitly
+# authorizes a multi-task reconciliation or triage sweep. The IDs are read in
+# the home that owns them (a remote home on its own host); a failed lookup
+# refuses the send.
 #
 # After a successful TYPED-plane submit fm-send pauses FM_SEND_SETTLE seconds
 # (default 1, 0 disables) before returning: submit confirmation only proves the
@@ -786,6 +791,70 @@ fm_send_known_undelivered_cleanup() {
     fm_pending_reply_reset_known_undelivered "$STATE" "$PENDING_REPLY_CORR"
   fi
 }
+# send-secondmate-single-task (docs/guards/registry.json): a newly marked
+# parent-to-secondmate request stays within 4096 bytes and names at most one
+# existing child task of the target secondmate home, unless --bulk-reconcile.
+# It runs only for a request that reuses no correlation - fire-and-forget, or
+# one about to mint a new pending-reply expectation - and before that
+# expectation or any record exists. The task ids come from the home that owns
+# them: a local home is read here, a remote home on its own host. A local home
+# that does not exist holds no tasks. A lookup that fails refuses the send; it
+# is never read as a home with no tasks.
+# shellcheck disable=SC2016 # Python source, not shell.
+FM_SEND_TASK_MENTIONS_PY='
+import re, sys
+header, body = sys.argv[1], sys.argv[2]
+known = sorted({line.strip() for line in sys.stdin if line.strip()})
+hits = [header] if header in known else []
+for tid in known:
+    if tid in hits:
+        continue
+    if re.search(r"(?<![A-Za-z0-9._-])" + re.escape(tid) + r"(?![A-Za-z0-9_-]|\.[A-Za-z0-9_-])", body):
+        hits.append(tid)
+if len(hits) >= 2:
+    print(", ".join(hits[:5]))
+'
+fm_send_single_task_guard() {
+  local send_msg_bytes send_bundle_reason='' send_source_ok=true send_sm_home send_task_ids='' send_matched_tasks=''
+  if [ "$BULK_RECONCILE" = 1 ]; then
+    "$SCRIPT_DIR/fm-guard-event.sh" send-secondmate-single-task allow --rule single-task --task "$TARGET_TASK_ID" --cleared-by bulk-reconcile 2>/dev/null || true
+    return 0
+  fi
+  send_msg_bytes=$(printf '%s' "$RESOLVE_ANSWER_TEXT" | LC_ALL=C wc -c | tr -d '[:space:]')
+  if [ "$send_msg_bytes" -gt 4096 ]; then
+    send_bundle_reason="message is ${send_msg_bytes} bytes (> 4096 byte single-task limit); write detailed context to data/ or split into one request per task, or pass --bulk-reconcile"
+  else
+    if [ "$TARGET_BACKEND" = remote ]; then
+      send_task_ids=$(fm_run_timed "$FM_SEND_REMOTE_BUDGET" "$SCRIPT_DIR/fm-on.sh" "$TARGET_REMOTE_ID" \
+        fm-remote-secondmate-control.sh task-ids "$TARGET_REMOTE_ID" </dev/null) || send_source_ok=false
+    else
+      send_sm_home=$(fm_meta_get "$TARGET_META" home)
+      if [ -z "$send_sm_home" ] && secondmate_registry_line_for_id "$FM_HOME/data/secondmates.md" "$TARGET_TASK_ID" 2>/dev/null &&
+        [ "$SECONDMATE_REGISTRY_REMOTE" -eq 0 ]; then
+        send_sm_home=$SECONDMATE_REGISTRY_HOME
+      fi
+      if [ -n "$send_sm_home" ] && [ -e "$send_sm_home" ]; then
+        send_task_ids=$(secondmate_child_task_ids "$send_sm_home" "$TARGET_TASK_ID" 2>/dev/null) || send_source_ok=false
+      fi
+    fi
+    if [ "$send_source_ok" = true ]; then
+      send_matched_tasks=$(printf '%s\n' "$send_task_ids" |
+        python3 -c "$FM_SEND_TASK_MENTIONS_PY" "$TASK_HEADER_ID" "$RESOLVE_ANSWER_TEXT") || send_source_ok=false
+    fi
+    if [ "$send_source_ok" = false ]; then
+      send_bundle_reason="the existing tasks of $TARGET_TASK_ID (its home's state/*.meta and data/backlog.md) could not be read, so the request cannot be checked against them; restore that lookup or pass --bulk-reconcile"
+    elif [ -n "$send_matched_tasks" ]; then
+      send_bundle_reason="references multiple existing tasks in $TARGET_TASK_ID ($send_matched_tasks); send one fm-send per task (--task <id>) or pass --bulk-reconcile"
+    fi
+  fi
+  if [ -n "$send_bundle_reason" ]; then
+    "$SCRIPT_DIR/fm-guard-event.sh" send-secondmate-single-task deny --rule single-task --task "$TARGET_TASK_ID" --source-ok "$send_source_ok" 2>/dev/null || true
+    echo "error: marked secondmate request to $TARGET_TASK_ID refused: $send_bundle_reason" >&2
+    exit 1
+  fi
+  "$SCRIPT_DIR/fm-guard-event.sh" send-secondmate-single-task allow --rule single-task --task "$TARGET_TASK_ID" --cleared-by proceed 2>/dev/null || true
+}
+
 if [ -n "$TARGET_SELECTOR" ] && [ -n "$TARGET_META" ] && [ "$(fm_meta_get "$TARGET_META" kind)" = secondmate ]; then
   MARK_FROM_FIRSTMATE=1
   TARGET_TASK_ID=$(fm_send_id_from_meta "$TARGET_META")
@@ -1071,63 +1140,38 @@ else
   # The pre-marker answer text, kept for the closing resolved note so the
   # durable ledger records the plain answer without marker or corr bytes.
   RESOLVE_ANSWER_TEXT=$MESSAGE
-  if [ "$MARK_FROM_FIRSTMATE" = 1 ] && [ "${FM_PENDING_REPLY_EXISTING_CORR+x}" != x ] \
-    && [ -z "$(fm_pending_reply_extract_corr "$RESOLVE_ANSWER_TEXT")" ]; then
-    if [ "$BULK_RECONCILE" = 0 ]; then
-      send_msg_bytes=$(LC_ALL=C printf '%s' "$RESOLVE_ANSWER_TEXT" | wc -c | tr -d '[:space:]')
-      send_bundle_reason=
-      if [ "$send_msg_bytes" -gt 4096 ]; then
-        send_bundle_reason="message is ${send_msg_bytes} bytes (> 4096 byte single-task limit); write detailed context to data/ or split into one request per task, or pass --bulk-reconcile"
-      else
-        send_sm_home=$(fm_meta_get "$TARGET_META" home)
-        [ -n "$send_sm_home" ] || send_sm_home=$(fm_meta_get "$TARGET_META" worktree)
-        if [ -z "$send_sm_home" ] && secondmate_registry_line_for_id "$FM_HOME/data/secondmates.md" "$TARGET_TASK_ID" 2>/dev/null \
-          && [ "$SECONDMATE_REGISTRY_REMOTE" -eq 0 ]; then
-          send_sm_home=$SECONDMATE_REGISTRY_HOME
-        fi
-        if [ -n "$send_sm_home" ] && [ -d "$send_sm_home" ]; then
-          send_matched_tasks=$(python3 - "$send_sm_home" "$TARGET_TASK_ID" "$TASK_HEADER_ID" "$RESOLVE_ANSWER_TEXT" <<'PY'
-import pathlib, re, sys
-sm_home, self_id, hdr_id, body = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4]
-known = set()
-state_dir = sm_home / "state"
-if state_dir.is_dir():
-    for p in state_dir.glob("*.meta"):
-        if p.stem and p.stem != self_id:
-            known.add(p.stem)
-backlog = sm_home / "data/backlog.md"
-if backlog.is_file():
-    txt = backlog.read_text(encoding="utf-8", errors="replace")
-    for m in re.finditer(r"\[id:\s*([A-Za-z0-9_-][A-Za-z0-9._-]{0,63})\]|^-\s+\[([A-Za-z0-9_-][A-Za-z0-9._-]{0,63})\]", txt, re.M):
-        tid = m.group(1) or m.group(2)
-        if tid and tid != self_id:
-            known.add(tid)
-hits = []
-if hdr_id and hdr_id in known:
-    hits.append(hdr_id)
-for tid in sorted(known):
-    if tid in hits:
-        continue
-    if re.search(r"(?<![A-Za-z0-9._-])" + re.escape(tid) + r"(?![A-Za-z0-9._-])", body):
-        hits.append(tid)
-if len(hits) >= 2:
-    print(", ".join(hits[:5]))
-PY
-          ) || send_matched_tasks=
-          if [ -n "$send_matched_tasks" ]; then
-            send_bundle_reason="references multiple existing tasks in $TARGET_TASK_ID ($send_matched_tasks); send one fm-send per task (--task <id>) or pass --bulk-reconcile"
-          fi
-        fi
-      fi
-      if [ -n "$send_bundle_reason" ]; then
-        "$SCRIPT_DIR/fm-guard-event.sh" send-secondmate-single-task deny --rule single-task --task "$TARGET_TASK_ID" --source-ok true 2>/dev/null || true
-        echo "error: marked secondmate request to $TARGET_TASK_ID refused: $send_bundle_reason" >&2
-        exit 1
-      fi
+  # Data-plane selection (see the header): text addressed to a task selector
+  # resolved through this home's metadata rides the inbox plane, unless it is
+  # a LOCAL harness-native invocation that must reach the harness's own parser
+  # - a leading "/" (slash command), or a leading "$" to a codex target (skill
+  # invocation). A remote secondmate selector always rides the inbox: its
+  # requests are marked, and a marked request reaches the harness as
+  # marker-prefixed chat rather than a parser command anyway, so no remote
+  # text has a typed plane to lose. An explicit backend target stays typed
+  # even when it happens to match local metadata: it names an endpoint, not a
+  # task, the same boundary that keeps it unmarked and outside --resolve-key.
+  # Classification reads the pre-marker text so a marked secondmate request
+  # and a plain crewmate steer classify identically. It deliberately does NOT
+  # promise that a marked parser-native secondmate request executes as a parser
+  # command: the pre-existing marker-first wire bytes are retained in stage 1.
+  INBOX_PLANE=0
+  if [ -n "$TARGET_SELECTOR" ]; then
+    if [ -n "$FIRE_AND_FORGET_ID" ] || [ "$TARGET_BACKEND" = remote ]; then
+      INBOX_PLANE=1
+    else
+      case "$RESOLVE_ANSWER_TEXT" in
+      /*) ;;
+      \$*) [ "$TARGET_HARNESS" = codex ] || INBOX_PLANE=1 ;;
+      *) INBOX_PLANE=1 ;;
+      esac
     fi
-    "$SCRIPT_DIR/fm-guard-event.sh" send-secondmate-single-task allow --rule single-task --task "$TARGET_TASK_ID" --cleared-by "$([ "$BULK_RECONCILE" = 1 ] && echo bulk-reconcile || echo proceed)" 2>/dev/null || true
+  fi
+  if [ -n "$TASK_HEADER_ID" ] && [ "$INBOX_PLANE" = 0 ]; then
+    echo "error: --task binds a steering-inbox record, but this send is typed straight into the endpoint (an explicit backend target, a slash command, or a codex \$skill) and writes no record; drop --task or send inbox text to a task selector. Nothing was sent." >&2
+    exit 1
   fi
   if [ "$MARK_FROM_FIRSTMATE" = 1 ] && [ -n "$FIRE_AND_FORGET_ID" ]; then
+    fm_send_single_task_guard
     fm_message_mark_from_firstmate "$MESSAGE" MESSAGE
     MESSAGE="${FM_FROMFIRST_MARK}delivery=${FIRE_AND_FORGET_ID} ${MESSAGE#"$FM_FROMFIRST_MARK"}"
     FM_SEND_IDEMPOTENT=1
@@ -1154,6 +1198,7 @@ PY
         echo "error: cannot create pending-reply expectation without a resolvable secondmate task id" >&2
         exit 1
       fi
+      fm_send_single_task_guard
       PENDING_REPLY_CORR=$(fm_pending_reply_create "$FM_HOME" "$STATE" "$TARGET_TASK_ID" "$MESSAGE") ||
         {
           echo "error: failed to create parent pending-reply expectation for $TARGET_TASK_ID" >&2
@@ -1179,32 +1224,6 @@ PY
         fm_pending_reply_discard_undelivered "$STATE" "$PENDING_REPLY_CORR" || true
       echo "error: failed to durably prepare pending-reply delivery for $TARGET_TASK_ID" >&2
       exit 1
-    fi
-  fi
-  # Data-plane selection (see the header): text addressed to a task selector
-  # resolved through this home's metadata rides the inbox plane, unless it is
-  # a LOCAL harness-native invocation that must reach the harness's own parser
-  # - a leading "/" (slash command), or a leading "$" to a codex target (skill
-  # invocation). A remote secondmate selector always rides the inbox: its
-  # requests are marked, and a marked request reaches the harness as
-  # marker-prefixed chat rather than a parser command anyway, so no remote
-  # text has a typed plane to lose. An explicit backend target stays typed
-  # even when it happens to match local metadata: it names an endpoint, not a
-  # task, the same boundary that keeps it unmarked and outside --resolve-key.
-  # Classification reads the pre-marker text so a marked secondmate request
-  # and a plain crewmate steer classify identically. It deliberately does NOT
-  # promise that a marked parser-native secondmate request executes as a parser
-  # command: the pre-existing marker-first wire bytes are retained in stage 1.
-  INBOX_PLANE=0
-  if [ -n "$TARGET_SELECTOR" ]; then
-    if [ -n "$FIRE_AND_FORGET_ID" ] || [ "$TARGET_BACKEND" = remote ]; then
-      INBOX_PLANE=1
-    else
-      case "$RESOLVE_ANSWER_TEXT" in
-      /*) ;;
-      \$*) [ "$TARGET_HARNESS" = codex ] || INBOX_PLANE=1 ;;
-      *) INBOX_PLANE=1 ;;
-      esac
     fi
   fi
   if [ "$INBOX_PLANE" = 1 ] && [ "$TARGET_BACKEND" = remote ]; then
@@ -1252,6 +1271,7 @@ PY
     remote_completion_unknown=0
     REMOTE_SEND_ARGS=("$TARGET_REMOTE_ID" "$MESSAGE")
     [ -z "$FIRE_AND_FORGET_ID" ] || REMOTE_SEND_ARGS+=(fire-and-forget)
+    [ -z "$TASK_HEADER_ID" ] || REMOTE_SEND_ARGS+=("--task=$TASK_HEADER_ID")
     # Each transport attempt is bounded by FM_SEND_REMOTE_BUDGET seconds.
     # fm_run_timed's 124 means the attempt was killed at the bound with remote
     # completion unknown - the enqueue may have landed - so it exits through

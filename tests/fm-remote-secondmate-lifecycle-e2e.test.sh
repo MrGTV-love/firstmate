@@ -173,6 +173,7 @@ command_fields=$(perl -MMIME::Base64=decode_base64 -e '
 IFS=$'\t' read -r command_name _command_action command_rel <<EOF
 $command_fields
 EOF
+[ "${_command_action:-}" != task-ids ] || { printf '%s\n' "$count" > "$FM_FAKE_SSH_COUNT"; FM_FAKE_SSH_MODE=normal; }
 case "${FM_FAKE_SSH_MODE:-normal}:$command_name:$command_rel" in
   inherit-partial:fm-remote-inherit.sh:config/crew-harness) exit 255 ;;
   inherit-block:fm-remote-inherit.sh:data/captain-shared.md)
@@ -1187,8 +1188,7 @@ pass "remote spawn serializes inheritance through launch publication"
 # ambiguous transport (the remote leg executed, then ssh exit 255) is retried
 # identically once, and the idempotent remote write lands both executions on
 # ONE record; the send reports itself unconfirmed with a correlation-preserving
-# resend command, and the expectation resolves only after the correlated remote log
-# delta is ingested.
+# resend command; the expectation resolves only after the correlated remote log delta is ingested.
 ssh_before_send=$(cat "$SSH_COUNT")
 records_before_send=$(find "$PARENT_ROUTE_INBOX" -maxdepth 1 -name '*.msg' 2>/dev/null | wc -l | tr -d ' ')
 set +e
