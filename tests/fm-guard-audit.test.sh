@@ -20,6 +20,7 @@ trap 'fm_test_cleanup' EXIT
 export TEST_ROOT="$ROOT" TEST_TMP="$TMP" PYTHONDONTWRITEBYTECODE=1
 export FM_HOME="$TMP/absent-home"
 unset FM_GUARD_EVENT_LOG FM_GUARD_LINT_EVENT_ACTOR FM_TASK_ID
+unset FM_FRICTION_EVENT_ID FM_FRICTION_ATTEMPT_ID FM_FRICTION_OPERATION_ID FM_FRICTION_EPISODE_ID
 
 # 1. Stock macOS /bin/bash 3.2 compatibility, zero-fork formatting, exit preservation, and 7/8-arg friction-ledger envelope.
 bash_check() {
@@ -456,13 +457,16 @@ assert {(f.rule, f.subject_id) for f in rep_data.findings} == {("E1", "gguard")}
 (forms / "bin/gguard.sh").write_text("#!/usr/bin/env bash\ncat >&2 <<EOF\nREFUSED [gguard]: $1\nEOF\n", encoding="utf-8")
 assert audit.audit_guards(forms).ok, "a heredoc that prints the canonical refusal line is a live site"
 
-# Help-only text (--help case arm, usage() function, argparse help) never satisfies E1.
+# Help-only text (--help case arm including heredocs, usage() function, argparse help) never satisfies E1.
 hlp = make_repo()
 (hlp / "bin/gguard.sh").write_text(
     "#!/usr/bin/env bash\n"
     "usage() { echo 'REFUSED [gguard]: usage example'; }\n"
     "case \"${1:-}\" in\n"
     "  -h|--help)\n"
+    "    cat <<'HELP'\n"
+    "    example: case x in y) echo ok ;; esac\n"
+    "HELP\n"
     "    echo 'gguard refuses pending work in help text'\n"
     "    exit 0\n"
     "    ;;\n"
@@ -475,6 +479,25 @@ assert not rep_hlp.ok and rep_hlp.exit_code == 1 and "E1" in rules_of(rep_hlp), 
 edit_reg(hlp, lambda r: r["guards"][0].pop("sites", None))
 rep_hlp_sem = audit.audit_guards(hlp)
 assert not rep_hlp_sem.ok and rep_hlp_sem.exit_code == 1 and "E1" in rules_of(rep_hlp_sem), "usage() REFUSED example must not satisfy E1"
+
+hlp_py = make_repo()
+(hlp_py / "bin/gguard.sh").unlink()
+(hlp_py / "bin/gguard.py").write_text(
+    "import argparse\n"
+    "p = argparse.ArgumentParser(description='REFUSED [gguard]: description example')\n"
+    "p.add_argument('--x', help='gguard refuses pending work in argparse help')\n",
+    encoding="utf-8",
+)
+edit_reg(hlp_py, lambda r: r["guards"][0].update({
+    "owner": "bin/gguard.py",
+    "remedy": "bin/gguard.py",
+    "sites": [{"file": "bin/gguard.py", "match": "gguard refuses pending work in argparse help"}],
+}))
+rep_hlp_py = audit.audit_guards(hlp_py)
+assert not rep_hlp_py.ok and rep_hlp_py.exit_code == 1 and "E1" in rules_of(rep_hlp_py), "argparse help text must not satisfy E1"
+edit_reg(hlp_py, lambda r: r["guards"][0].pop("sites", None))
+rep_hlp_py_sem = audit.audit_guards(hlp_py)
+assert not rep_hlp_py_sem.ok and rep_hlp_py_sem.exit_code == 1 and "E1" in rules_of(rep_hlp_py_sem), "argparse description REFUSED must not satisfy E1"
 
 # --- (3) Phased legacy sites fallback across the guard's owner and emitters & tag_legacy_sites codemod ---
 leg = make_repo()
@@ -499,6 +522,34 @@ assert dry["guards_migrated"] == 1 and "sites" in json.loads((leg / "docs/guards
 applied = audit.tag_legacy_sites(leg, dry_run=False)
 assert applied == dry and "sites" not in json.loads((leg / "docs/guards/registry.json").read_text())["guards"][0]
 assert "# fm-guard: gguard" in (leg / "bin/gguard-split.sh").read_text() and audit.audit_guards(leg).ok
+
+# Every selector is its own required location: a guard with several, or with a semantic site beside its selector, keeps them through migration.
+no_tags = {"guards_migrated": 0, "tags_inserted": 0, "files_modified": 0}
+multi = make_repo()
+multi_src = "#!/usr/bin/env bash\necho 'first required refusal' >&2\necho 'second required refusal' >&2\n"
+(multi / "bin/gguard.sh").write_text(multi_src, encoding="utf-8")
+edit_reg(multi, lambda r: r["guards"][0].update({"sites": [{"file": "bin/gguard.sh", "match": "first required refusal"}, {"file": "bin/gguard.sh", "match": "second required refusal"}]}))
+assert audit.audit_guards(multi).ok and audit.tag_legacy_sites(multi) == no_tags and (multi / "bin/gguard.sh").read_text() == multi_src
+(multi / "bin/gguard.sh").write_text(multi_src.replace("echo 'second required refusal' >&2\n", ""), encoding="utf-8")
+assert any(f.rule == "E1" and "second required refusal" in f.message for f in audit.audit_guards(multi).findings), "migration dropped a required location"
+edit_reg(multi, lambda r: r["guards"][0].update({"sites": [{"file": "bin/gguard.sh", "match": "first required refusal"}]}))
+(multi / "bin/gguard.sh").write_text(multi_src + "# fm-guard: gguard\ntrue\n", encoding="utf-8")
+assert audit.audit_guards(multi).ok and audit.tag_legacy_sites(multi) == no_tags
+(multi / "bin/gguard.sh").write_text("#!/usr/bin/env bash\n# fm-guard: gguard\ntrue\n", encoding="utf-8")
+assert "E1" in rules_of(audit.audit_guards(multi)), "migration dropped a selector beside a semantic site"
+
+# Quoted shell text and JavaScript string contents are data: a tag or call inside them is not a site.
+strd = make_repo()
+edit_reg(strd, lambda r: r["guards"][0].update({"owner": "bin/gguard.sh, bin/gguard.mjs"}))
+(strd / "bin/gguard.sh").write_text("#!/usr/bin/env bash\nnote='\n# fm-guard: gguard\n# fm-guard: unknown-id\nfm_refuse unknown-id blocked\n'\n", encoding="utf-8")
+(strd / "bin/gguard.mjs").write_text("const a = 'call fmRefuse(\"unknown-id\", \"x\") guardEvent(\"unknown-id\")';\nconst b = `fmRefuse(\"gguard\", \"x\")`;\n", encoding="utf-8")
+rep_strd = audit.audit_guards(strd)
+assert rules_of(rep_strd) == {"E1"} and not rep_strd.emissions_by_guard["gguard"], f"string data counted as a site: {rep_strd.findings}"
+(strd / "bin/gguard.mjs").write_text("const b = `${fmRefuse(\"gguard\", \"x\")}`;\n", encoding="utf-8")
+assert audit.audit_guards(strd).ok, "a call inside a template expression is executable"
+(strd / "bin/gguard.mjs").write_text("export {};\n", encoding="utf-8")
+(strd / "bin/gguard.sh").write_text("#!/usr/bin/env bash\nout=$(\n  # fm-guard: gguard\n  true\n)\n", encoding="utf-8")
+assert audit.audit_guards(strd).ok, "a comment inside a command substitution is a real tag"
 
 stale = make_repo()
 edit_reg(stale, lambda r: r["guards"][0].update({"sites": [{"file": "bin/gguard.sh", "match": "deleted refusal prose"}]}))
@@ -635,6 +686,13 @@ for host, delim in (("bin/gguard.sh", "NODE-SCRIPT"), ("bin/gquoted.sh", "NODE-Q
 assert subprocess.run(["/bin/bash", "-n", str(emb / "bin/gtop.sh")], capture_output=True, text=True).returncode == 0
 assert audit.audit_guards(emb).ok
 
+shb = make_repo()
+shb_src = "#!/usr/bin/env bash \\\necho 'shebang-continued refusal' >&2\n"
+(shb / "bin/gguard.sh").write_text(shb_src, encoding="utf-8")
+edit_reg(shb, lambda r: r["guards"][0].update({"sites": [{"file": "bin/gguard.sh", "match": "shebang-continued refusal"}]}))
+assert audit.tag_legacy_sites(shb) == {"guards_migrated": 0, "tags_inserted": 0, "files_modified": 0}
+assert (shb / "bin/gguard.sh").read_text() == shb_src and "sites" in json.loads((shb / "docs/guards/registry.json").read_text())["guards"][0]
+
 # --- (4) W1 harness hook wiring, tracked-vs-untracked scope, & JSON-vs-JS boundary ---
 w1 = make_repo()
 (w1 / ".claude/settings.json").write_text(
@@ -764,6 +822,11 @@ sealed = make_repo(git_init=True)
 (sealed / "docs/guards/lint-allowlist.json").write_text('{"schema_version":1,"allowed":[]}\n', encoding="utf-8")
 rep_unseal = audit.audit_guards(sealed, mode="new-or-touched", base_ref="HEAD", emit_touched_telemetry=False)
 assert not rep_unseal.ok and any(f.rule == "S5" and f.subject_id == "allowlist" for f in rep_unseal.findings)
+for bad_allow in ('"allowed":[null]', '"unused":[]', '"allowed":null', '"allowed":[null,{"id":"allowlist","rule":"S5"}]'):
+    (sealed / "docs/guards/lint-allowlist.json").write_text('{"schema_version":2,' + bad_allow + '}\n', encoding="utf-8")
+    for bad_mode in ("enforce", "new-or-touched"):
+        rep_bad_row = audit.audit_guards(sealed, mode=bad_mode, base_ref="HEAD", emit_touched_telemetry=False)
+        assert not rep_bad_row.ok and any(f.rule == "S5" and f.subject_id == "allowlist" for f in rep_bad_row.findings), f"malformed allowlist {bad_allow} passed {bad_mode}"
 
 touched_dup = make_repo(git_init=True)
 edit_reg(touched_dup, lambda r: r["guards"].append(copy.deepcopy(r["guards"][0])))

@@ -83,9 +83,10 @@ printf '%s\n' "$audit_json" | jq -e '
   and (.emissions_by_guard["pool-slot-allocation-live-copy"] | length >= 1)
   and (.emissions_by_guard["teardown-slot-route-reproof"] | length >= 1)
   and ([.emissions_by_guard["claude-api-billing"][].file] | index("bin/fm-control.sh") != null)
+  and ([.emissions_by_guard["claude-api-billing"][].file] | index("bin/fm-api-key-guard-lib.sh") != null)
   and ([.emissions_by_guard["slack-dm-retarget-pending-work"][].file] | all(. == "bin/fm_slack_watch.py"))
-' >/dev/null || fail "audit JSON failed to resolve pool-slot, shared-slot teardown, relaunch billing, or slack retarget sites"
-pass "G-31 every registered guard resolves to >=1 live emission site including relaunch billing and slack retarget"
+' >/dev/null || fail "audit JSON failed to resolve pool-slot, shared-slot teardown, relaunch/spawn billing, or slack retarget sites"
+pass "G-31 every registered guard resolves to >=1 live emission site including relaunch/spawn billing and slack retarget"
 
 # --- G-32: removing claude-api-billing relaunch refusal or leaving only Slack --help fails E1 ---
 CLOSURE_TMP=$(fm_test_tmproot fm-guard-audit-closure)
@@ -136,13 +137,17 @@ clean = audit.audit_guards(ov, mode="enforce")
 assert clean.ok, clean.findings
 assert cli_exit() == 0, "the unchanged overlay must pass before a fault is injected"
 
-for rel, gid in (("bin/fm-control.sh", "claude-api-billing"), ("bin/fm_slack_watch.py", "slack-dm-retarget-pending-work")):
+for rel, gid, expected in (
+    ("bin/fm-control.sh", "claude-api-billing", {("E1", "claude-api-billing")}),
+    ("bin/fm-api-key-guard-lib.sh", "claude-api-billing", {("E1", "claude-api-billing"), ("E1", "api-billing-preflight")}),
+    ("bin/fm_slack_watch.py", "slack-dm-retarget-pending-work", {("E1", "slack-dm-retarget-pending-work")}),
+):
     site_lines = {s.line for s in clean.emissions_by_guard[gid] if s.file == rel}
     assert site_lines, f"expected a {gid} site in {rel}"
     original = inject(rel, site_lines)
     faulted = audit.audit_guards(ov, mode="enforce")
     assert not faulted.ok and faulted.exit_code == 1
-    assert {(f.rule, f.subject_id) for f in faulted.findings} == {("E1", gid)}, faulted.findings
+    assert {(f.rule, f.subject_id) for f in faulted.findings} == expected, faulted.findings
     assert cli_exit() == 1
     (ov / rel).write_text(original, encoding="utf-8")
 assert (root / "bin/fm-slack-check.sh").is_file()

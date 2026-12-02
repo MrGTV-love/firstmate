@@ -6847,6 +6847,18 @@
       "remedy_verified": "fixture",
       "sites": [
         {
+          "file": "bin/fm-api-key-guard-lib.sh",
+          "match": "would reach the claude worker through config/launch-env-allowlist"
+        },
+        {
+          "file": "bin/fm-api-key-guard-lib.sh",
+          "match": "is set in the tmux session environment and would reach the claude worker"
+        },
+        {
+          "file": "bin/fm-api-key-guard-lib.sh",
+          "match": "is set in the tmux global environment and would reach the claude worker"
+        },
+        {
           "file": "bin/fm-control.sh",
           "match": "|| die \"refused before stopping $ID: an Anthropic credential would reach the replacement worker\""
         }
