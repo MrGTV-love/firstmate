@@ -618,8 +618,8 @@
       "family": "pure-contract-unit",
       "weight_ms": 15000,
       "lint_weight_ms": 500,
-      "proven_isolated": true,
-      "portable_parallel_sublane": 1,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
       "extra_triggers": []
     },
     "tests/fm-check-unregister.test.sh": {
@@ -1586,8 +1586,8 @@
       "family": "pure-contract-unit",
       "weight_ms": 3000,
       "lint_weight_ms": 200,
-      "proven_isolated": true,
-      "portable_parallel_sublane": 1,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
       "extra_triggers": [
         "tests/fm_hold_ledger_test.py"
       ]
@@ -2494,6 +2494,26 @@
         "bin/fm-proc-guard.*",
         "bin/fm-procevent-proc.sh",
         "tests/fm-proc-guard.behavior.test.py"
+      ]
+    },
+    "tests/fm-procevent-lavish-sweep-keys.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 145000,
+      "lint_weight_ms": 450,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm-procevent-lavish.sh"
+      ]
+    },
+    "tests/fm-procevent-lavish-sweep.test.sh": {
+      "family": "unclassified",
+      "weight_ms": 350000,
+      "lint_weight_ms": 1050,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": [
+        "bin/fm-procevent-lavish.sh"
       ]
     },
     "tests/fm-procevent-proc.test.sh": {

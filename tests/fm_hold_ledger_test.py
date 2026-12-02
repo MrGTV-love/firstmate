@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+import fcntl
 import io
 import json
 import os
@@ -1251,6 +1252,77 @@ class TestControlLockCustody(unittest.TestCase):
         out, err = worker.communicate(timeout=60)
         self.assertEqual(worker.returncode, 0, err)
         self.assertIn("retained", out)
+
+
+class TestLedgerLockAroundBackend(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.ctx = _make_home(Path(self._tmp.name))
+        self.now_seq = iter([f"2026-12-01T00:{i:02d}:00Z" for i in range(1, 50)])
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def _clock(self) -> str:
+        return next(self.now_seq)
+
+    def _request(self, task_id: str) -> hl.HoldRequest:
+        return hl.HoldRequest(
+            task_id=task_id,
+            title=f"Call {task_id}",
+            reason=f"Decide {task_id}",
+            category="spend",
+            category_given=True,
+            if_no="Stay at current tier",
+            if_no_given=True,
+        )
+
+    def test_another_task_can_be_held_while_one_task_is_in_its_backend_transition(self) -> None:
+        test = self
+        free: dict[str, bool] = {}
+
+        class DuringBackend(hl.InMemoryBacklogAdapter):
+            def _home_ledger_lock_is_free(self) -> bool:
+                fd = os.open(test.ctx.data_dir / ".hold-ledger.lock", os.O_RDWR)
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    return False
+                finally:
+                    os.close(fd)
+                return True
+
+            def create_hold_task(self, task_id: str, title: str, repo: str, summary_body: str) -> None:
+                if task_id == "call-a":
+                    free["create"] = self._home_ledger_lock_is_free()
+                super().create_hold_task(task_id, title, repo, summary_body)
+
+            def apply_hold(self, task_id: str, one_line_reason: str, until: str | None, summary_body: str) -> None:
+                if task_id == "call-a":
+                    free["hold"] = self._home_ledger_lock_is_free()
+                super().apply_hold(task_id, one_line_reason, until, summary_body)
+
+            def complete_task(self, task_id, summary_body, deliverable):  # type: ignore[no-untyped-def]
+                if task_id == "call-a":
+                    free["complete"] = self._home_ledger_lock_is_free()
+                    if free["complete"]:
+                        hl.HoldLedger(test.ctx, backlog=self, clock=test._clock).hold(test._request("call-b"))
+                return super().complete_task(task_id, summary_body, deliverable)
+
+        adapter = DuringBackend()
+        ledger = hl.HoldLedger(self.ctx, backlog=adapter, clock=self._clock)
+        ledger.hold(self._request("call-a"))
+        result = ledger.resolve(hl.ResolveRequest(mode="answer", task_id="call-a", text="Approved"))
+
+        self.assertEqual(free, {"create": True, "hold": True, "complete": True})
+        self.assertTrue(result.ok)
+        self.assertEqual(adapter.rows["call-a"].state, "done")
+        self.assertEqual(adapter.rows["call-b"].hold_kind, "captain")
+        stored = json.loads(ledger.ledger_path.read_text(encoding="utf-8"))["entries"]
+        self.assertFalse(stored["call-a"]["active"])
+        self.assertEqual([r["text"] for r in stored["call-a"]["resolutions"]], ["Approved"])
+        self.assertTrue(stored["call-b"]["active"])
+        self.assertEqual(stored["call-b"]["reason"], "Decide call-b")
 
 if __name__ == "__main__":
     unittest.main()

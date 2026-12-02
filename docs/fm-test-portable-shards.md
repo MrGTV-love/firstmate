@@ -175,6 +175,8 @@ Every mention of them elsewhere in this document is history.
 The typed hold ledger is covered by `tests/fm-hold-ledger.test.sh` and `tests/fm-captain-hold-e2e.test.sh`; [captain-hold-lifecycle.md](captain-hold-lifecycle.md#verification-record) owns what they prove.
 `tests/manifest.json` owns their family, lane, and proven-isolated status.
 Their `weight_ms` and `lint_weight_ms` values there are estimates, not measurements, so refresh them from the timing artifacts and lint sidecars of the next green main runs.
+The finished-board sweep cases of the retired `tests/fm-captain-hold-sweep.test.sh` moved unchanged to `tests/fm-procevent-lavish-sweep.test.sh` and `tests/fm-procevent-lavish-sweep-keys.test.sh`, which share `tests/fm-procevent-lavish-sweep-helpers.sh` and run in the serial lane with no isolation proof.
+Their weights are that suite's 494535 ms hint and 1481 ms lint weight apportioned by line share, not measurements, so refresh them the same way.
 
 ## Teardown groups
 

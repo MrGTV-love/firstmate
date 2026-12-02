@@ -364,7 +364,8 @@ cat > "$mixed_home/data/hold-ledger.json" <<'JSON'
 JSON
 chmod 600 "$mixed_home/data/hold-ledger.json"
 mixed_snap=$(FM_HOME="$mixed_home" FM_DATA_OVERRIDE="$mixed_home/data" FM_STATE_OVERRIDE="$mixed_home/state" \
-  FM_CONFIG_OVERRIDE="$mixed_home/config" "$ROOT/bin/fm-fleet-snapshot.sh" --contribution-input)
+  FM_CONFIG_OVERRIDE="$mixed_home/config" FM_SNAPSHOT_NOW=2026-12-01T12:00:00Z \
+  "$ROOT/bin/fm-fleet-snapshot.sh" --contribution-input)
 assert_equals "null" "$(printf '%s' "$mixed_snap" | jq -r '.backlog.records[] | select(.id == "mixed-q") | .hold_until')" \
   "snapshot must treat active ledger until=null as authoritative over a stale backlog hold-until"
 assert_equals "live" "$(printf '%s' "$mixed_snap" | jq -r '.backlog.records[] | select(.id == "mixed-q") | .hold_bucket')" \

@@ -2798,6 +2798,8 @@ class HoldLedger:
         self.context = context
         self.backlog: BacklogAdapter = backlog if backlog is not None else TasksAxiBacklogAdapter(context)
         self.clock: Callable[[], str] = clock if clock is not None else _default_utc_now
+        self._tx_fd = -1
+        self._tx_baseline: dict[str, dict[str, Any]] = {}
 
     @property
     def ledger_path(self) -> Path:
@@ -2873,10 +2875,10 @@ class HoldLedger:
             os.fchmod(fd, 0o600)
             fcntl.flock(fd, fcntl.LOCK_EX)
             entries = self._read_entries_readonly()
-            before_snapshot = {k: v.to_dict() for k, v in entries.items()}
+            self._tx_fd = fd
+            self._tx_baseline = {k: v.to_dict() for k, v in entries.items()}
             yield entries
-            after_snapshot = {k: v.to_dict() for k, v in entries.items()}
-            if after_snapshot != before_snapshot:
+            if {k: v.to_dict() for k, v in entries.items()} != self._tx_baseline:
                 self._flush_entries(entries)
         finally:
             try:
@@ -2884,6 +2886,25 @@ class HoldLedger:
             except OSError:
                 pass
             os.close(fd)
+
+    @contextmanager
+    def _ledger_released(self, entries: dict[str, HoldEntry]) -> Iterator[None]:
+        """Run a backend transition outside .hold-ledger.lock, then reload the ledger into `entries`.
+
+        The caller keeps the task's .control-<task-id>.lock, which is what guards that
+        task's entry; other tasks' entries may change while the backend runs.
+        """
+        if {k: v.to_dict() for k, v in entries.items()} != self._tx_baseline:
+            self._flush_entries(entries)
+        fcntl.flock(self._tx_fd, fcntl.LOCK_UN)
+        try:
+            yield
+        finally:
+            fcntl.flock(self._tx_fd, fcntl.LOCK_EX)
+            fresh = self._read_entries_readonly()
+            entries.clear()
+            entries.update(fresh)
+            self._tx_baseline = {k: v.to_dict() for k, v in fresh.items()}
 
     def _resolve_entry_id(
         self,
@@ -2992,7 +3013,8 @@ class HoldLedger:
                 entries[task_id] = entry
                 self._flush_entries(entries)
                 if isinstance(self.backlog, TasksAxiBacklogAdapter):
-                    self.backlog.update_raw_body(task_id, self._project_body(task_id, entry, prev_entry))
+                    with self._ledger_released(entries):
+                        self.backlog.update_raw_body(task_id, self._project_body(task_id, entry, prev_entry))
                 return entry
 
         _forbid_branch_if_needed(self.context, "hold (captain-hold)")
@@ -3060,7 +3082,8 @@ class HoldLedger:
                         meta_file = self.context.state_dir / f"{req.origin}.meta"
                         repo = _meta_project_basename(meta_file)
                     repo = _validate_one_line("repo", repo or "firstmate")
-                    self.backlog.create_hold_task(task_id, title, repo, "")
+                    with self._ledger_released(entries):
+                        self.backlog.create_hold_task(task_id, title, repo, "")
                     if isinstance(self.backlog, TasksAxiBacklogAdapter):
                         _append_fleet_ledger(self.context, "filed", task_id, repo, "captain", "")
                     row = self.backlog.probe(task_id)
@@ -3122,7 +3145,8 @@ class HoldLedger:
 
                 one_line = _sanitize_one_line_reason(req.reason)
                 try:
-                    self.backlog.apply_hold(task_id, one_line, req.until, self._project_body(task_id, updated, entry))
+                    with self._ledger_released(entries):
+                        self.backlog.apply_hold(task_id, one_line, req.until, self._project_body(task_id, updated, entry))
                 except Exception:
                     if entry is not None:
                         entries[task_id] = replace(entry, origin=prev_origin)
@@ -3254,7 +3278,8 @@ class HoldLedger:
                 entries[task_id] = updated
                 self._flush_entries(entries)
                 if isinstance(self.backlog, TasksAxiBacklogAdapter):
-                    self.backlog.update_raw_body(task_id, self._project_body(task_id, updated, entry))
+                    with self._ledger_released(entries):
+                        self.backlog.update_raw_body(task_id, self._project_body(task_id, updated, entry))
                     ev, pr = _deliverable_ledger_args(updated.retained_deliverable)
                     _append_fleet_ledger(self.context, "closed", task_id, ev, pr)
                     _append_fleet_ledger(
@@ -3317,7 +3342,7 @@ class HoldLedger:
                     until=None,
                     frozen_project=pending_entry.frozen_project if release else None,
                 )
-                unblock_notes = self._apply_answer_backend(task_id, final_entry, entry, release=release)
+                unblock_notes = self._apply_answer_backend(entries, task_id, final_entry, entry, release=release)
                 entries[task_id] = final_entry
                 self._flush_entries(entries)
                 if isinstance(self.backlog, TasksAxiBacklogAdapter):
@@ -3624,7 +3649,7 @@ class HoldLedger:
                 self._flush_entries(entries)
             final_entry = replace(pending_entry, active=False, until=None, frozen_project=None)
             closes = (not live_worker) and ((row.kind == "captain") or (final_entry.retained_deliverable is not None))
-            unblock_notes = self._apply_answer_backend(task_id, final_entry, prev_entry, release=(not closes))
+            unblock_notes = self._apply_answer_backend(entries, task_id, final_entry, prev_entry, release=(not closes))
             entries[task_id] = final_entry
             self._flush_entries(entries)
             if closes and isinstance(self.backlog, TasksAxiBacklogAdapter):
@@ -3744,7 +3769,7 @@ class HoldLedger:
                 entries[task_id] = pending_entry
                 self._flush_entries(entries)
             final_entry = replace(pending_entry, active=False, until=None, frozen_project=None)
-            unblock_notes = self._apply_answer_backend(task_id, final_entry, entry, release=False)
+            unblock_notes = self._apply_answer_backend(entries, task_id, final_entry, entry, release=False)
             entries[task_id] = final_entry
             self._flush_entries(entries)
             if isinstance(self.backlog, TasksAxiBacklogAdapter):
@@ -3795,7 +3820,8 @@ class HoldLedger:
                 entries[task_id] = entry
                 self._flush_entries(entries)
             if isinstance(self.backlog, TasksAxiBacklogAdapter):
-                self.backlog.update_raw_body(task_id, self._project_body(task_id, entry, prev_entry))
+                with self._ledger_released(entries):
+                    self.backlog.update_raw_body(task_id, self._project_body(task_id, entry, prev_entry))
             self._retire_reconcile_request(task_id)
             row_after = self.backlog.probe(task_id)
             if row_after is None or row_after.state == "done" or row_after.hold_kind != "captain":
@@ -4020,13 +4046,20 @@ class HoldLedger:
         return replace(entry, retained_deliverable=new_deliv)
 
     def _apply_answer_backend(
-        self, task_id: str, entry: HoldEntry, prev_entry: HoldEntry | None, *, release: bool
+        self,
+        entries: dict[str, HoldEntry],
+        task_id: str,
+        entry: HoldEntry,
+        prev_entry: HoldEntry | None,
+        *,
+        release: bool,
     ) -> tuple[str, ...]:
         summary = self._project_body(task_id, entry, prev_entry)
-        if release:
-            self.backlog.release_hold(task_id, summary)
-            return ()
-        return self.backlog.complete_task(task_id, summary, entry.retained_deliverable)
+        with self._ledger_released(entries):
+            if release:
+                self.backlog.release_hold(task_id, summary)
+                return ()
+            return self.backlog.complete_task(task_id, summary, entry.retained_deliverable)
 
     def _finish_resolution_side_effects(
         self, task_id: str, res: HoldResolution, *, parent_note: str, require_parent: bool = False
@@ -4304,7 +4337,13 @@ class HoldLedger:
         dest = self._binding_dir / f"{source}.origin"
 
         if action == "get":
-            raw = _read_regular_text(dest, "decision binding", self._binding_dir, fm_home=self.context.fm_home) if os.path.lexists(self._binding_dir) else None
+            try:
+                os.lstat(dest)
+            except FileNotFoundError:
+                return None
+            except OSError as exc:
+                raise HoldLedgerError(f"decision binding cannot be checked: {dest}: {exc}") from exc
+            raw = _read_regular_text(dest, "decision binding", self._binding_dir, fm_home=self.context.fm_home)
             if raw is None:
                 return None
             schema = _kv_value(raw, "schema")
@@ -4510,7 +4549,8 @@ class HoldLedger:
                         raw_pair = self.backlog.show_raw_body_and_state(task_id)
                         prior_body = raw_pair[1] if raw_pair is not None else None
                         new_body = _retire_legacy_deliverable_lines(self._project_body(task_id, updated, entry))
-                        self.backlog.update_raw_body(task_id, new_body)
+                        with self._ledger_released(entries):
+                            self.backlog.update_raw_body(task_id, new_body)
                         try:
                             entries[task_id] = updated
                             self._flush_entries(entries)
@@ -4518,7 +4558,8 @@ class HoldLedger:
                             entries[task_id] = entry
                             if prior_body is not None:
                                 try:
-                                    self.backlog.update_raw_body(task_id, prior_body)
+                                    with self._ledger_released(entries):
+                                        self.backlog.update_raw_body(task_id, prior_body)
                                 except Exception:
                                     pass
                             raise
@@ -4532,7 +4573,8 @@ class HoldLedger:
                         _, body = raw_pair
                         retired_body = _retire_legacy_deliverable_lines(body)
                         if retired_body != body:
-                            self.backlog.update_raw_body(task_id, retired_body)
+                            with self._ledger_released(entries):
+                                self.backlog.update_raw_body(task_id, retired_body)
                 return entry
 
             prev_entry = entry
@@ -4582,11 +4624,14 @@ class HoldLedger:
                         cur_body = raw_body
                 else:
                     cur_body = raw_body
-                if cur_body != raw_body:
-                    self.backlog.update_raw_body(task_id, cur_body)
-                self.backlog.reopen_retained(task_id, cur_body, deliverable)
+                with self._ledger_released(entries):
+                    if cur_body != raw_body:
+                        self.backlog.update_raw_body(task_id, cur_body)
+                    self.backlog.reopen_retained(task_id, cur_body, deliverable)
             else:
-                self.backlog.reopen_retained(task_id, self._project_body(task_id, entry, prev_entry), deliverable)
+                body = self._project_body(task_id, entry, prev_entry)
+                with self._ledger_released(entries):
+                    self.backlog.reopen_retained(task_id, body, deliverable)
             return entry
 
     # --- 6. inspect() (unified typed read-only query engine) ---------------
@@ -4659,17 +4704,15 @@ class HoldLedger:
             key = _validate_slug("card-key", query.card_key or "")
         except HoldLedgerError as exc:
             return LedgerView(False, 2, {"schema": _QUERY_SCHEMA, "view": "open_bound"}, error=str(exc))
-        origin = self.manage_source_binding("get", source)
-        if not origin:
-            return LedgerView(False, 2, {"schema": _QUERY_SCHEMA, "view": "open_bound"}, error=f"source {source} is not bound")
         try:
+            origin = self.manage_source_binding("get", source)
             entries = self._read_entries_readonly()
             entry, _ = self._resolve_entry_id(entries, origin, key, allow_archive=False)
+            sub = self._inspect_open(LedgerQuery(view="open", task_id=entry.task_id, distinguish_absent=True))
         except BacklogWedgedError:
             return LedgerView(False, 2, {"schema": _QUERY_SCHEMA, "view": "open_bound"}, error="backend wedged")
         except HoldLedgerError as exc:
             return LedgerView(False, 2, {"schema": _QUERY_SCHEMA, "view": "open_bound"}, error=str(exc))
-        sub = self._inspect_open(LedgerQuery(view="open", task_id=entry.task_id, distinguish_absent=True))
         if sub.exit_code in (0, 1):
             return sub
         return LedgerView(False, 2, {"schema": _QUERY_SCHEMA, "view": "open_bound"}, error=sub.error)
@@ -5177,10 +5220,11 @@ open: read-only predicate. Exit 0 means an open captain call (not done, hold
   3. --identity prints the lifecycle identity on exit 0. A wedged backend exits
   124.
 
-open-bound: read-only board-key predicate through the source binding. Exit 0
-  means open, 1 means known closed or no longer captain-held, and 2 means the
-  key is unbound, unresolved, ambiguous, absent, or unreadable. Only exit 1 is
-  evidence that a card is closed.
+open-bound: read-only board-key predicate through the source binding. Only
+  confirmed binding-file absence is unbound, which resolves the exact key. Exit
+  0 means open, 1 means known closed or no longer captain-held, and 2 means the
+  key is unresolved, ambiguous, absent, or unreadable, including binding
+  failures. Only exit 1 is evidence that a card is closed.
 
 retain-deliverable / prepare-new-work: the teardown and new-work transitions
   of bin/fm-backlog-transition-lib.sh. Both run under the task's control lock,
@@ -5585,6 +5629,8 @@ def _dispatch_cli(ledger: HoldLedger, cmd: str, rest: list[str]) -> int:
         if len(rest) != 2:
             raise UsageError()
         view = ledger.inspect(LedgerQuery(view="open_bound", source_id=rest[0], card_key=rest[1]))
+        if view.exit_code == 2 and view.error:
+            sys.stderr.write(f"fm-captain-hold: {view.error}\n")
         return view.exit_code
 
     if cmd == "diverged":

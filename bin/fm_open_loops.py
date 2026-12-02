@@ -21,9 +21,6 @@ import tempfile
 import time
 
 BIN = Path(__file__).resolve().parent
-if str(BIN) not in sys.path:
-    sys.path.insert(0, str(BIN))
-import fm_hold_ledger
 PROGRESS_API = runpy.run_path(str(BIN / "fm-duration.py"))
 COMMUNICATE_PROGRESS = PROGRESS_API["communicate_progress"]
 GH_REST = BIN / "fm-gh-rest.sh"  # conditional REST reads and the shared quota floor
@@ -1365,33 +1362,8 @@ class Collector:
                         ("id", "state", "hold_kind", "hold_bucket", "hold_set", "hold_reason",
                          "hold_until", "unresolved_blocker_ids")}))
 
-    def _overlay_hold_ledger(self, records):
-        ctx = fm_hold_ledger.HomeContext(self.home, self.data, self.state, self.config)
-        ledger = fm_hold_ledger.HoldLedger(ctx, backlog=fm_hold_ledger.InMemoryBacklogAdapter())
-        try:
-            entries = ledger._read_entries_readonly()
-        except fm_hold_ledger.HoldLedgerError:
-            return records
-        if not entries:
-            return records
-        overlaid = []
-        for record in records:
-            entry = entries.get(record.get("id")) if isinstance(record, dict) and record.get("structured") else None
-            if entry is not None:
-                merged = dict(record)
-                if entry.hold_set:
-                    merged["hold_set"] = entry.hold_set
-                if entry.reason:
-                    merged["hold_reason"] = entry.reason
-                if entry.until:
-                    merged["hold_until"] = entry.until
-                overlaid.append(merged)
-            else:
-                overlaid.append(record)
-        return overlaid
-
     def question_rows(self):
-        for record in self._overlay_hold_ledger(self.backlog):
+        for record in self.backlog:
             if record.get("hold_kind") == "captain" and record.get("hold_bucket") in ("live", "aged"):
                 self.add("unanswered_question", record["id"] + ":captain-hold",
                          "resolve the captain hold or record its next decision date",
@@ -1938,7 +1910,7 @@ class WaitVerifier:
                 snapshot = json.loads(self.collector.run([BIN / "fm-fleet-snapshot.sh", "--contribution-input"]))
                 if not snapshot["backlog"].get("present"):
                     raise ValueError("prerequisite backlog is unavailable")
-                self.backlog = self.collector._overlay_hold_ledger(snapshot["backlog"]["records"])
+                self.backlog = snapshot["backlog"]["records"]
             except SOURCE_ERRORS as error:
                 self.backlog_error = error
                 raise
