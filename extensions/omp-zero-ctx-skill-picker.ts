@@ -8,8 +8,11 @@
 //
 // The picker session is omp's own conversation (its session file, else its session id), so a
 // continued conversation keeps its delivery history and a fresh one starts clean.
-// A prompt of Firstmate task-inbox doorbell lines is selected on the bodies of the
-// "$FM_TASK_INBOX" records they name; the records are only read.
+// Each Firstmate task-inbox doorbell line in a prompt is replaced, for selection, by the body
+// of the "$FM_TASK_INBOX" record it names; other lines stay, and the records are only read.
+// The last assistant answer is read from the active branch (getBranch) when omp has one.
+// Written limit: delivery history is per conversation, not per branch, so after a /tree
+// rewind a skill delivered only on the abandoned branch can still arrive as `continue`.
 // The picker CLI runs as an awaited child process, so omp stays responsive while it waits.
 //
 // Hooks:
@@ -18,7 +21,10 @@
 //     custom message (display: false) without altering systemPrompt (preserving prompt cache).
 //     Native `/skill:<name>` prompts are left to omp's built-in manual expansion to avoid duplication.
 //   - session_compact: calls bin/fm-skill-turn.mjs compact to clear inline dedup state while
-//     preserving active_skills so the next turn re-inlines full SKILL.md bodies.
+//     preserving active_skills so the next turn re-inlines full SKILL.md bodies. A turn that
+//     was already given a `continue` delivery and has not ended is selected again and its
+//     full bodies are sent with pi.sendMessage, because compaction removed the earlier ones.
+//   - agent_end: the turn is over, so nothing is pending for a later compaction.
 
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -63,17 +69,19 @@ const TASK_INBOX_DOORBELL = /^: Firstmate instruction waiting: '[^']*\/([0-9A-Za
 function steeredInstructionText(prompt: string): string {
   const inbox = process.env.FM_TASK_INBOX;
   if (!inbox) return prompt;
-  const bodies: string[] = [];
-  for (const line of prompt.split("\n")) {
-    const m = TASK_INBOX_DOORBELL.exec(line);
-    if (!m) continue;
-    try {
-      const record = fs.readFileSync(path.join(inbox, m[1]), "utf8");
-      const sep = record.indexOf("\n--\n");
-      if (record.startsWith("schema=fm-task-inbox.v1\n") && sep >= 0) bodies.push(record.slice(sep + 4));
-    } catch {}
-  }
-  return bodies.length ? bodies.join("\n") : prompt;
+  return prompt
+    .split("\n")
+    .map((line) => {
+      const m = TASK_INBOX_DOORBELL.exec(line);
+      if (!m) return line;
+      try {
+        const record = fs.readFileSync(path.join(inbox, m[1]), "utf8");
+        const sep = record.indexOf("\n--\n");
+        if (record.startsWith("schema=fm-task-inbox.v1\n") && sep >= 0) return record.slice(sep + 4);
+      } catch {}
+      return line;
+    })
+    .join("\n");
 }
 
 function resolveStateDir(): string {
@@ -90,7 +98,7 @@ function appendReceipt(record: Record<string, unknown>): void {
 
 function extractLastAssistantSummary(ctx: any): string {
   try {
-    const entries = ctx?.sessionManager?.getEntries?.() || [];
+    const entries = ctx?.sessionManager?.getBranch?.() || ctx?.sessionManager?.getEntries?.() || [];
     for (let i = entries.length - 1; i >= 0; i--) {
       const msg = entries[i]?.message;
       if (msg && msg.role === "assistant") {
@@ -110,6 +118,13 @@ function extractLastAssistantSummary(ctx: any): string {
 }
 
 export default function ompZeroCtxSkillPicker(pi: any): void {
+  // The select call of a turn that got a `continue` delivery and has not ended yet.
+  let pendingContinue: { sessionId: string; args: string[]; input: string } | null = null;
+
+  pi.on("agent_end", async () => {
+    pendingContinue = null;
+  });
+
   pi.on("session_compact", async (_event: any, ctx: any) => {
     const workspace = process.env.FM_SKILL_WORKSPACE || ctx?.cwd || process.cwd();
     const sessionId = resolveSessionId(ctx, workspace);
@@ -117,6 +132,18 @@ export default function ompZeroCtxSkillPicker(pi: any): void {
     const ran = await runTurnCli(["compact", "--session-id", sessionId, "--state-dir", stateDir], "");
     try {
       if (ran.status === 0) appendReceipt({ event: "compact", session_id: sessionId, result: JSON.parse(ran.stdout) });
+    } catch {}
+    const pending = pendingContinue;
+    if (!pending || pending.sessionId !== sessionId) return;
+    pendingContinue = null;
+    const again = await runTurnCli(pending.args, pending.input);
+    if (again.status !== 0) return;
+    try {
+      const result = JSON.parse(again.stdout);
+      appendReceipt({ event: "session_compact_redelivery", session_id: sessionId, turn_id: result?.turn_id, result });
+      if (typeof result?.rendered_context === "string" && result.rendered_context.trim()) {
+        pi.sendMessage?.({ customType: "fm-skill-delivery", content: result.rendered_context, display: false });
+      }
     } catch {}
   });
 
@@ -165,7 +192,8 @@ export default function ompZeroCtxSkillPicker(pi: any): void {
       }
     }
 
-    const ran = await runTurnCli(args, JSON.stringify({ prompt, assistant_summary: assistantSummary }));
+    const input = JSON.stringify({ prompt, assistant_summary: assistantSummary });
+    const ran = await runTurnCli(args, input);
     let result: any;
     if (ran.status === 0) {
       try {
@@ -187,6 +215,7 @@ export default function ompZeroCtxSkillPicker(pi: any): void {
     }
 
     appendReceipt({ event: "before_agent_start", session_id: sessionId, turn_id: result?.turn_id, result });
+    pendingContinue = (result?.deliveries || []).some((d: any) => d?.mode === "continue") ? { sessionId, args, input } : null;
 
     const rendered = typeof result?.rendered_context === "string" ? result.rendered_context : "";
     if (!rendered.trim()) return undefined;

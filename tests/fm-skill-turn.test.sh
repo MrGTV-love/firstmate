@@ -33,9 +33,19 @@ import json, re, sys
 
 def detect_wire_leak(req, catalog_skills, delivered_bodies=None):
     delivered_bodies = delivered_bodies or []
-    sys_text = json.dumps(req.get("system", ""))
+    def decoded_strings(value):
+        # Every string value as the model reads it, so a newline is a newline, not "\\n"
+        if isinstance(value, str):
+            return [value]
+        if isinstance(value, list):
+            return [t for item in value for t in decoded_strings(item)]
+        if isinstance(value, dict):
+            return [t for item in value.values() for t in decoded_strings(item)]
+        return []
+
+    sys_text = "\n".join(decoded_strings(req.get("system", "")))
     tools = req.get("tools", [])
-    tools_text = json.dumps(tools)
+    tools_text = "\n".join(decoded_strings(tools))
     has_skill_tool = any(isinstance(t, dict) and t.get("name") == "Skill" for t in tools)
 
     def content_texts(c):
@@ -126,11 +136,18 @@ assert detect_wire_leak(mut_g, cat)["pass"] is False, "mutant G (tool_result blo
 clean_tool = {"system": [], "tools": [], "messages": [{"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": [{"type": "text", "text": "build passed"}]}]}]}
 assert detect_wire_leak(clean_tool, cat)["pass"] is True, "clean tool_result failed"
 
+# Mutants H and I: a multiline listing, one skill per line, in the system prompt and in a tool schema
+multiline = "Procedures:\ntdd - test first\npr - write body"
+mut_h = {"system": [{"type": "text", "text": multiline}], "tools": [], "messages": []}
+assert detect_wire_leak(mut_h, cat)["pass"] is False, "mutant H (multiline system listing) escaped"
+mut_i = {"system": [], "tools": [{"name": "Run", "description": multiline, "input_schema": {"type": "object"}}], "messages": []}
+assert detect_wire_leak(mut_i, cat)["pass"] is False, "mutant I (multiline tool listing) escaped"
+
 print("LEAK_DETECTOR_ALL_MUTANTS_OK")
 PY
 
 if python3 "$LEAK_DETECTOR" | grep -q "LEAK_DETECTOR_ALL_MUTANTS_OK"; then
-  pass "C1 wire-leak detector passes clean delivery and rejects all 7 mutants (incl. R2-F2 and tool_result content)"
+  pass "C1 wire-leak detector passes clean delivery and rejects all 9 mutants (incl. R2-F2, tool_result content, and multiline listings)"
 else
   fail "C1 wire-leak detector failed mutant checks"
 fi
@@ -247,9 +264,9 @@ else
 fi
 CATALOG_FILE="$TMP_ROOT/catalog.json"
 
-# Picker state contract: <state-dir>/skill-picker-sessions/s_<base64url session id>.json
+# Picker state contract: <state-dir>/skill-picker-sessions/s_<sha256 hex of the session id>.json
 session_file() {  # <state-dir> <session-id>
-  printf '%s/skill-picker-sessions/s_%s.json' "$1" "$(printf '%s' "$2" | base64 | tr '+/' '-_' | tr -d '=\n')"
+  printf '%s/skill-picker-sessions/s_%s.json' "$1" "$(printf '%s' "$2" | shasum -a 256 | cut -c1-64)"
 }
 printf '%s\n' "$idx_json" >"$CATALOG_FILE"
 
@@ -406,9 +423,9 @@ function capture(label, json) {
   }));
 }
 
-// Picker state contract: <state-dir>/skill-picker-sessions/s_<base64url session id>.{json,lock.d}
+// Picker state contract: <state-dir>/skill-picker-sessions/s_<sha256 hex of the session id>.{json,lock.d}
 const SESSIONS_DIR = path.join(STATE_DIR, 'skill-picker-sessions');
-const sessionStem = (session) => `s_${Buffer.from(session, 'utf8').toString('base64url')}`;
+const sessionStem = (session) => `s_${createHash('sha256').update(session, 'utf8').digest('hex')}`;
 const sessionFile = (session) => path.join(SESSIONS_DIR, `${sessionStem(session)}.json`);
 const scanLeftovers = () => fs.readdirSync(SESSIONS_DIR).filter((n) => n.startsWith('never-send-scan'));
 
@@ -459,7 +476,7 @@ try {
   scoreOverride = { 'project-management': 0.91 };
 
   // 4c. A result larger than one pipe buffer arrives complete
-  const rBig = await runTurn(sel('s-big', 'b1'), { prompt: '/big-skill' });
+  const rBig = await runTurn(sel('s-big', 'b1', REPO, 'omp'), { prompt: '/big-skill' });
   assert.ok(rBig.json.injected_bytes > 150000, `big result too small: ${rBig.json.injected_bytes}`);
   assert.ok(rBig.json.rendered_context.includes('BIG_SKILL_TAIL_MARKER'));
 
@@ -723,9 +740,9 @@ try {
 
   // A cached record whose hash does not match the file on disk is refused at delivery
   const stale = JSON.parse(pristineCache);
-  stale.skills.find((s) => s.name === 'project-management').content_sha256 = '0'.repeat(64);
+  stale.skills.find((s) => s.name === 'tdd').content_sha256 = '0'.repeat(64);
   fs.writeFileSync(cacheFile, JSON.stringify(stale));
-  const rTamper = await runTurn(sel('s-tamp', 'tm1'), { prompt: '/project-management' }, {}, false, cacheFile);
+  const rTamper = await runTurn(sel('s-tamp', 'tm1'), { prompt: '/tdd' }, {}, false, cacheFile);
   assert.equal(rTamper.json.status, 'refused_source', JSON.stringify(rTamper.json));
   assert.equal(rTamper.json.refused[0].reason, 'delivery_content_sha256_changed');
 
@@ -911,6 +928,133 @@ try {
   assert.ok(sentBodies.length > 0, 'the alias query reached no provider');
   assert.ok('fits::pipeline-ops' in JSON.parse(sentBodies.at(-1)).questions, 'the ci/cd alias was not expanded');
 
+  // 18. Runs the picker with its own skill roots, apart from the shared fixture catalog
+  const runWithRoots = (args, input) => new Promise((resolve, reject) => {
+    const child = execFile(process.execPath, [TURN_BIN, 'select', ...args, '--fm-home', HOME_DIR, '--state-dir', STATE_DIR, '--only-roots', '--no-cache'],
+      { env: seamEnv(), maxBuffer: 16 * 1024 * 1024 }, (err, stdout, stderr) => (err ? reject(new Error(stderr || stdout)) : resolve(JSON.parse(stdout))));
+    child.stdin.end(JSON.stringify(input));
+  });
+  const writeSkill = (root, dir, frontmatter, body) => {
+    fs.mkdirSync(path.join(root, dir), { recursive: true });
+    fs.writeFileSync(path.join(root, dir, 'SKILL.md'), `---\n${frontmatter}\n---\n${body}\n`);
+  };
+  const buildIndex = async (args) => JSON.parse((await execFileAsync(process.execPath, [
+    path.join(ROOT, 'bin/fm-skill-index.mjs'), 'build', ...args, '--home', emptyDir, '--fm-root', emptyDir, '--fm-home', emptyDir, '--no-cache', '--json',
+  ])).stdout);
+
+  // 19. Claude keeps at most 10,000 characters of hook context: a body that does not fit is a
+  //     read_required pointer, is not recorded as injected, and is offered again next turn
+  const bigReal = fs.realpathSync(path.join(AUTH_USER, 'big-skill/SKILL.md'));
+  for (const turn of ['cb1', 'cb2']) {
+    const rBudget = await runTurn(sel('s-budget', turn), { prompt: `/big-skill ${turn}` });
+    assert.equal(rBudget.json.status, 'explicit_slash');
+    assert.deepEqual(rBudget.json.deliveries.map((d) => [d.name, d.mode]), [['big-skill', 'read_required']], `${turn}: ${JSON.stringify(rBudget.json.deliveries)}`);
+    assert.ok(rBudget.json.rendered_context.length <= 9500, `context is ${rBudget.json.rendered_context.length} characters`);
+    assert.ok(rBudget.json.rendered_context.includes(`<active-skill name="big-skill" delivery="read_required" path="${bigReal}">`));
+    assert.ok(!rBudget.json.rendered_context.includes('BIG_SKILL_TAIL_MARKER'));
+    assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(sessionFile('s-budget'), 'utf8')).injected_skills), []);
+  }
+  scoreOverride = { tdd: 0.9, 'big-skill': 0.9 };
+  const rMixed = await runTurn(sel('s-budget-mixed', 'bm1'), { prompt: 'tdd with the oversized reference procedure for drain checks' });
+  scoreOverride = { 'project-management': 0.91 };
+  assert.deepEqual(
+    Object.fromEntries(rMixed.json.deliveries.map((d) => [d.name, d.mode])),
+    { tdd: 'inline', 'big-skill': 'read_required' }
+  );
+  assert.ok(rMixed.json.rendered_context.length <= 9500);
+  assert.ok(rMixed.json.rendered_context.includes('# Test-Driven Development'));
+  assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(sessionFile('s-budget-mixed'), 'utf8')).injected_skills), ['tdd']);
+
+  // 20. A skill with user-invocable: false is not delivered by name, and a retry of that
+  //     refused turn stays refused
+  for (const expectReplay of [false, true]) {
+    const rNamed = await runTurn(sel('s-not-invocable', 'ni1'), { prompt: '/project-management' });
+    assert.equal(rNamed.json.idempotent_replay, expectReplay);
+    assert.equal(rNamed.json.status, 'refused_source', JSON.stringify(rNamed.json));
+    assert.deepEqual(rNamed.json.refused, [{ name: 'project-management', reason: 'not_user_invocable' }]);
+    assert.deepEqual(rNamed.json.active_skills, []);
+    assert.ok(!rNamed.json.rendered_context.includes('# Project Management'));
+  }
+
+  // 21. A replay checks the entry path the turn selected: a skill link moved to another file
+  //     since then is refused, and neither the old nor the new body is delivered
+  const swapRoot = path.join(TMP, 'swap-skills');
+  writeSkill(swapRoot, '.a', 'name: swap\ndescription: Swap procedure.', 'SWAP_BODY_A');
+  writeSkill(swapRoot, '.b', 'name: swap\ndescription: Swap procedure.', 'SWAP_BODY_B');
+  fs.mkdirSync(path.join(swapRoot, 'swap'));
+  fs.symlinkSync('../.a/SKILL.md', path.join(swapRoot, 'swap', 'SKILL.md'));
+  const swapArgs = ['--session-id', 's-swap', '--turn-id', 'sw1', '--workspace', REPO, '--harness', 'omp', '--root', `swap=${swapRoot}`];
+  const swapFirst = await runWithRoots(swapArgs, { prompt: '/swap' });
+  assert.ok(swapFirst.rendered_context.includes('SWAP_BODY_A'), JSON.stringify(swapFirst));
+  fs.unlinkSync(path.join(swapRoot, 'swap', 'SKILL.md'));
+  fs.symlinkSync('../.b/SKILL.md', path.join(swapRoot, 'swap', 'SKILL.md'));
+  const swapReplay = await runWithRoots(swapArgs, { prompt: '/swap' });
+  assert.equal(swapReplay.idempotent_replay, true);
+  assert.equal(swapReplay.status, 'refused_source', JSON.stringify(swapReplay));
+  assert.match(swapReplay.refused[0].reason, /^delivery_realpath_changed/);
+  assert.ok(!/SWAP_BODY_[AB]/.test(swapReplay.rendered_context));
+
+  // 22. A session with a full set of active skills can still pivot: the shortlist stays within
+  //     18 and keeps room for the skill the new prompt is about
+  const pivotRoot = path.join(TMP, 'pivot-skills');
+  const carryNames = Array.from({ length: 20 }, (_, i) => `carry-${String(i + 1).padStart(2, '0')}`);
+  for (const name of carryNames) writeSkill(pivotRoot, name, `name: ${name}\ndescription: Zeta routine part.`, `# ${name}`);
+  writeSkill(pivotRoot, 'omega-pivot', 'name: omega-pivot\ndescription: Quasar alignment procedure.', '# omega');
+  const pivotArgs = (turn) => ['--session-id', 's-pivot', '--turn-id', turn, '--workspace', REPO, '--harness', 'omp', '--root', `pivot=${pivotRoot}`];
+  scoreOverride = Object.fromEntries(carryNames.map((n) => [n, 0.9]));
+  const pivotFirst = await runWithRoots(pivotArgs('pv1'), { prompt: 'run the zeta routine' });
+  assert.equal(pivotFirst.active_skills.length, 18);
+  sentBodies = [];
+  await runWithRoots(pivotArgs('pv2'), { prompt: 'quasar alignment now' });
+  scoreOverride = { 'project-management': 0.91 };
+  const pivotAsked = Object.keys(JSON.parse(sentBodies.at(-1)).questions).filter((k) => k.startsWith('fits::'));
+  assert.ok(pivotAsked.includes('fits::omega-pivot'), `the pivot skill was not shortlisted: ${pivotAsked.join(' ')}`);
+  assert.ok(pivotAsked.length <= 18, `shortlist has ${pivotAsked.length} entries`);
+  assert.ok(pivotAsked.filter((k) => k.startsWith('fits::carry-')).length <= 8);
+
+  // 23. Session ids that differ only by letter case in a base64 form keep separate state, also
+  //     on a case-insensitive filesystem
+  const rLower = await runTurn(sel('aaa', 'case1'), { prompt: '/tdd lower' });
+  const rUpper = await runTurn(sel('aaG', 'case1'), { prompt: '/tdd upper' }, {}, true);
+  assert.equal(rLower.json.status, 'explicit_slash');
+  assert.equal(rUpper.code, 0, 'two session ids shared one state file');
+  const stateNames = fs.readdirSync(SESSIONS_DIR);
+  assert.equal(new Set(stateNames.map((n) => n.toLowerCase())).size, stateNames.length, 'state file names differ only by case');
+
+  // 24. Agent-only means user-invocable: false; installer metadata does not make a skill mandatory
+  const metaRoot = path.join(TMP, 'meta-skills');
+  writeSkill(metaRoot, 'internal-user', 'name: internal-user\ndescription: Internal but user invocable.\nuser-invocable: true\nmetadata:\n  internal: true', '# internal-user');
+  writeSkill(metaRoot, 'agent-proc', 'name: agent-proc\ndescription: Agent procedure.\nuser-invocable: false', '# agent-proc');
+  const metaIndex = await buildIndex(['--workspace', REPO, '--root', `meta=${metaRoot}`, '--only-roots']);
+  assert.deepEqual(metaIndex.skills.map((s) => [s.name, s.is_agent_only]), [['agent-proc', true], ['internal-user', false]]);
+
+  // 25. A skill root that is a symlink counts only when it points at another real skill root
+  const linkWs = path.join(TMP, 'link-ws');
+  writeSkill(path.join(linkWs, '.agents', 'skills'), 'linked-tdd', 'name: linked-tdd\ndescription: Linked skill.', '# linked');
+  fs.mkdirSync(path.join(linkWs, '.claude'), { recursive: true });
+  fs.symlinkSync('../.agents/skills', path.join(linkWs, '.claude', 'skills'));
+  const linkIndex = await buildIndex(['--workspace', linkWs]);
+  assert.deepEqual(linkIndex.skills.map((s) => [s.name, s.catalogs]), [['linked-tdd', ['workspace_claude', 'workspace_agents']]]);
+  const docsWs = path.join(TMP, 'docs-ws');
+  writeSkill(path.join(docsWs, 'docs'), 'private', 'name: private\ndescription: Private notes.', 'DOCS_PRIVATE_BODY');
+  fs.mkdirSync(path.join(docsWs, '.claude'), { recursive: true });
+  fs.symlinkSync('../docs', path.join(docsWs, '.claude', 'skills'));
+  const docsIndex = await buildIndex(['--workspace', docsWs]);
+  assert.deepEqual(docsIndex.skills, [], 'a skill root linked to a plain directory was indexed');
+  assert.deepEqual(docsIndex.authorized_skill_roots, []);
+
+  // 26. A replayed degraded turn reports what the replay delivered: a skill refused now is named
+  //     as not loaded
+  const pmPath = path.join(AUTH_REPO, 'project-management/SKILL.md');
+  const pmOriginal = fs.readFileSync(pmPath, 'utf8');
+  fs.writeFileSync(pmPath, `${pmOriginal}\nCHANGED_AFTER_THE_TURN\n`);
+  const degradedReplay = await runTurn(sel('s-dual2', 'dnw1'), { prompt: 'Add and initialize a Firstmate project repository' });
+  fs.writeFileSync(pmPath, pmOriginal);
+  assert.equal(degradedReplay.json.idempotent_replay, true);
+  assert.deepEqual(degradedReplay.json.refused.map((r) => r.name), ['project-management']);
+  assert.ok(!/loaded locally:[^\n]*project-management/.test(degradedReplay.json.rendered_context), degradedReplay.json.rendered_context);
+  assert.match(degradedReplay.json.rendered_context, /were not loaded\.[^\n]*project-management/);
+
   assert.deepEqual(scanLeftovers(), []);
   console.log('RESILIENCE_V4_ALL_OK');
 } finally {
@@ -1001,6 +1145,19 @@ ev_retry=$(last_receipt)
 hook_turn hook-ids '{"turn_id": "host-turn-7", "prompt": "/tdd with a host id"}' >/dev/null
 host_first=$(last_receipt)
 hook_conflict_out=$(hook_turn hook-ids '{"turn_id": "host-turn-7", "prompt": "/tdd with a changed prompt"}')
+# Claude's own prompt id is the turn id, so a retry replays even after the transcript has grown
+pid_event=$(jq -c '. + {prompt_id: "prompt-42", prompt: "/tdd with a prompt id"}' <<<"$tx_event")
+hook_turn hook-ids "$pid_event" >/dev/null
+pid_first=$(last_receipt)
+printf '%s\n' '{"type":"progress"}' >>"$TRANSCRIPT"
+hook_turn hook-ids "$pid_event" >/dev/null
+pid_retry=$(last_receipt)
+if jq -e -n --argjson a "$pid_first" --argjson b "$pid_retry" \
+  '$a.turn_id == "prompt-42" and $a.result.idempotent_replay == false and $b.turn_id == "prompt-42" and $b.result.idempotent_replay == true' >/dev/null; then
+  pass "bin/fm-claude-skill-hook.sh uses Claude's prompt id as the turn id across a transcript flush"
+else
+  fail "hook did not use the prompt id: first=$pid_first retry=$pid_retry"
+fi
 if jq -e -n --argjson a "$ev_first" --argjson b "$ev_retry" --argjson h "$host_first" '
     ($a.turn_id | test("^cc-ev-[0-9a-f]{16}$")) and $b.turn_id == $a.turn_id and $b.result.idempotent_replay == true
     and $h.turn_id == "host-turn-7"' >/dev/null &&
@@ -1165,7 +1322,22 @@ else
   fail "hook selected on the retired scout spec: $promoted_out"
 fi
 
-# A prompt and a delivered body larger than one process argument pass through whole.
+# A launch brief that cannot be reduced to its task sections is not sent or selected on at all.
+FAILCLOSED_CONFIG="$TMP_ROOT/failclosed-config"
+mkdir -p "$FAILCLOSED_CONFIG"
+printf '%s\n' '# dispatch-never-send marked-sections' >"$FAILCLOSED_CONFIG/dispatch-never-send"
+broken_doorbell=$(printf '%s\n' '# Task' '' '## Firstmate spec' 'Create, seed, recover, or retire a persistent secondmate home.' \
+  '<!-- dispatch-never-send:start -->' 'UNCLOSED_PRIVATE_REGION' |
+  FM_STATE_OVERRIDE="$ADAPT_STATE" bash "$ROOT/bin/fm-operational-input.sh" record launch-brief)
+broken_out=$(conv_event conv-broken "$broken_doorbell" | run_adapt_hook FM_CONFIG_OVERRIDE="$FAILCLOSED_CONFIG")
+if [ "$broken_out" = '{}' ] && [ ! -e "$(session_file "$ADAPT_PICKER" conv-broken)" ]; then
+  pass "bin/fm-claude-skill-hook.sh returns no context when the launch brief task text cannot be extracted"
+else
+  fail "hook selected on a launch brief it could not extract: $broken_out"
+fi
+
+# A prompt larger than one process argument passes through whole, and a skill body over Claude's
+# hook output limit arrives as a pointer to its file, inside the limit.
 BIG_EVENT="$TMP_ROOT/big-event.json"
 {
   printf '%s' '/big-skill '
@@ -1173,9 +1345,10 @@ BIG_EVENT="$TMP_ROOT/big-event.json"
 } >"$TMP_ROOT/big-prompt.txt"
 jq -cn --arg cwd "$REPO_DIR" --rawfile prompt "$TMP_ROOT/big-prompt.txt" '{session_id: "conv-big", cwd: $cwd, prompt: $prompt}' >"$BIG_EVENT"
 big_out=$(run_adapt_hook FM_SKILL_RECEIPT_LOG="$TMP_ROOT/big-receipts.jsonl" <"$BIG_EVENT")
-if jq -e '.hookSpecificOutput.additionalContext | contains("BIG_SKILL_TAIL_MARKER")' <<<"$big_out" >/dev/null &&
+if jq -e --arg path "$(cd "$AUTH_USER_SKILLS/big-skill" && pwd -P)/SKILL.md" '.hookSpecificOutput.additionalContext
+    | (length <= 9500) and contains("<active-skill name=\"big-skill\" delivery=\"read_required\" path=\"" + $path + "\">") and (contains("BIG_SKILL_TAIL_MARKER") | not)' <<<"$big_out" >/dev/null &&
   [ "$(wc -c <"$TMP_ROOT/big-prompt.txt")" -gt 2000000 ] && jq -e '.result.status == "explicit_slash"' "$TMP_ROOT/big-receipts.jsonl" >/dev/null; then
-  pass "bin/fm-claude-skill-hook.sh carries a 2 MB prompt and a 1 MB skill body without process arguments"
+  pass "bin/fm-claude-skill-hook.sh carries a 2 MB prompt and points at an oversized skill inside Claude's hook output limit"
 else
   fail "hook lost a large prompt or skill body: $(printf '%s' "$big_out" | cut -c1-200)"
 fi
@@ -1183,14 +1356,17 @@ fi
 omp_adapt_out=$(env -u OPENROUTER_API_KEY FM_HOME="$HOME_DIR" FM_SKILL_STATE_DIR="$ADAPT_PICKER" FM_SKILL_ONLY_ROOTS=1 \
   FM_SKILL_EXTRA_ROOTS="repo_agents=$AUTH_REPO_SKILLS:user_skills=$AUTH_USER_SKILLS" FM_TASK_INBOX="$ADAPT_INBOX" \
   FM_SKILL_RECEIPT_LOG="$TMP_ROOT/omp-adapt-receipts.jsonl" TEST_REPO="$REPO_DIR" STEER_DOORBELL="$steer_doorbell" \
+  BATCHED_STATE="$(session_file "$ADAPT_PICKER" /sessions/batched.jsonl)" BRANCHED_STATE="$(session_file "$ADAPT_PICKER" /sessions/branched.jsonl)" \
   node --experimental-strip-types -e '
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import ext from "./extensions/omp-zero-ctx-skill-picker.ts";
 const handlers = {};
-ext({ on: (ev, fn) => { handlers[ev] = fn; } });
+const sent = [];
+ext({ on: (ev, fn) => { handlers[ev] = fn; }, sendMessage: (message) => { sent.push(message); } });
 const receipts = () => fs.readFileSync(process.env.FM_SKILL_RECEIPT_LOG, "utf8").trim().split("\n").map((l) => JSON.parse(l));
 const conversation = (file, id) => ({ cwd: process.env.TEST_REPO, sessionManager: { getSessionFile: () => file, getSessionId: () => id, getEntries: () => [] } });
+const stateOf = (file) => JSON.parse(fs.readFileSync(file, "utf8"));
 const body = "# Test-Driven Development";
 // The session is the conversation file: the same file continues, another file starts clean
 const a1 = await handlers.before_agent_start({ prompt: "/tdd first" }, conversation("/sessions/a.jsonl", "shared-id"));
@@ -1213,6 +1389,36 @@ const steerSkill = await handlers.before_agent_start({ prompt: process.env.STEER
 assert.ok(steerSkill && steerSkill.message.content.includes("<active-skill name=\"tdd\" mode=\"inline\">"), "a steered /skill:tdd was not delivered");
 assert.ok(steerSkill.message.content.includes(body));
 assert.equal(await handlers.before_agent_start({ prompt: "/skill:tdd typed to omp" }, conversation("/sessions/native.jsonl", "native")), undefined);
+// A doorbell line is replaced in place: the other queued lines of the prompt stay in the picker input
+const batched = await handlers.before_agent_start({ prompt: process.env.STEER_DOORBELL + "\nALSO_QUEUED_INSTRUCTION" }, conversation("/sessions/batched.jsonl", "batched"));
+assert.ok(batched.message.content.includes(body));
+const batchedUser = stateOf(process.env.BATCHED_STATE).prior_turns.at(-1).user;
+assert.ok(batchedUser.startsWith("/tdd cover the retry helper") && batchedUser.includes("ALSO_QUEUED_INSTRUCTION"), batchedUser);
+// The last assistant answer comes from the active branch, not from an abandoned one
+const branched = { cwd: process.env.TEST_REPO, sessionManager: {
+  getSessionFile: () => "/sessions/branched.jsonl",
+  getBranch: () => [{ id: "b1", message: { role: "assistant", content: "ACTIVE_BRANCH_ANSWER" } }],
+  getEntries: () => [{ id: "b1", message: { role: "assistant", content: "ACTIVE_BRANCH_ANSWER" } }, { id: "x9", message: { role: "assistant", content: "ABANDONED_BRANCH_ANSWER" } }],
+} };
+await handlers.before_agent_start({ prompt: "/tdd on a branch" }, branched);
+const branchedState = JSON.stringify(stateOf(process.env.BRANCHED_STATE).prior_turns);
+assert.ok(branchedState.includes("ACTIVE_BRANCH_ANSWER") && !branchedState.includes("ABANDONED_BRANCH_ANSWER"), branchedState);
+// A compaction before the turn ends removes the earlier body, so a turn that was given
+// a continue stub gets the full body sent again; a finished turn gets nothing
+const compacting = conversation("/sessions/compacting.jsonl", "compacting");
+await handlers.before_agent_start({ prompt: "/tdd one" }, compacting);
+await handlers.agent_end({}, compacting);
+const staged = await handlers.before_agent_start({ prompt: "/tdd two" }, compacting);
+assert.ok(staged.message.content.includes("mode=\"continue\""));
+assert.equal(sent.length, 0);
+await handlers.session_compact({}, compacting);
+assert.equal(sent.length, 1, "no delivery followed the compaction of a pending continue turn");
+assert.equal(sent[0].customType, "fm-skill-delivery");
+assert.equal(sent[0].display, false);
+assert.ok(sent[0].content.includes("<active-skill name=\"tdd\" mode=\"inline\">") && sent[0].content.includes(body));
+await handlers.agent_end({}, compacting);
+await handlers.session_compact({}, compacting);
+assert.equal(sent.length, 1, "a finished turn was delivered again after compaction");
 // A body larger than the default child output buffer arrives whole, and the event loop keeps
 // running while the picker child works
 let ticks = 0;
@@ -1225,7 +1431,7 @@ assert.ok(ticks > 0, "the picker child blocked the event loop");
 console.log("OMP_ADAPT_OK");
 ')
 if [ "$omp_adapt_out" = OMP_ADAPT_OK ] && [ -f "$ADAPT_INBOX/0001.msg" ]; then
-  pass "extensions/omp-zero-ctx-skill-picker.ts scopes sessions to the conversation, reads steering records, and awaits a large result without blocking"
+  pass "extensions/omp-zero-ctx-skill-picker.ts scopes sessions to the conversation, reads steering records in place, reads the active branch, redelivers after a pending compaction, and awaits a large result without blocking"
 else
   fail "omp extension adapter inputs failed: $omp_adapt_out"
 fi
@@ -1241,6 +1447,14 @@ for tool in claude omp; do
   cat >"$EXEC_BIN/$tool" <<'SH'
 #!/usr/bin/env bash
 jq -cn '$ARGS.positional' --args -- "$@" >"$EXEC_ARGV_LOG"
+prev=
+for arg in "$@"; do
+  if [ "$prev" = --settings ] && [ -f "$arg" ]; then
+    cp "$arg" "$EXEC_ARGV_LOG.settings"
+    find "$arg" -type f -perm 600 >"$EXEC_ARGV_LOG.settings-private"
+  fi
+  prev=$arg
+done
 SH
   chmod +x "$EXEC_BIN/$tool"
 done
@@ -1262,9 +1476,19 @@ else
 fi
 
 : >"$EXEC_HOME/config/zero-context-skills"
-printf '%s\n' '{"model":"example","hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"true"}]}]}}' >"$TMP_ROOT/user-settings.json"
+printf '%s\n' '{"model":"example","env":{"EXAMPLE_TOKEN":"SETTINGS_FILE_SECRET_55"},"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"true"}]}]}}' >"$TMP_ROOT/user-settings.json"
 exec_on_claude=$(run_exec claude -- --settings "$TMP_ROOT/user-settings.json" --model example "first prompt")
-exec_settings=$(jq -r '.[2]' <<<"$exec_on_claude")
+exec_settings=$(cat "$TMP_ROOT/exec-argv.json.settings")
+exec_settings_path=$(jq -r '.[2]' <<<"$exec_on_claude")
+# A settings file can hold credentials: claude gets the path of a private merged copy, never the
+# JSON on its argument list, and the copy is gone when claude has exited
+if [ -s "$TMP_ROOT/exec-argv.json.settings-private" ] && [ ! -e "$exec_settings_path" ] &&
+  jq -e '(.[2] | startswith("/")) and (tostring | contains("SETTINGS_FILE_SECRET_55") | not)' <<<"$exec_on_claude" >/dev/null &&
+  jq -e '.env.EXAMPLE_TOKEN == "SETTINGS_FILE_SECRET_55"' <<<"$exec_settings" >/dev/null; then
+  pass "opted-in interactive claude launch passes a file-backed --settings as a private file that is removed afterward"
+else
+  fail "opted-in interactive claude launch exposed or kept the merged settings: $exec_on_claude"
+fi
 if jq -e '.[0] == "--disable-slash-commands" and .[1] == "--settings" and .[3:] == ["--model","example","first prompt"]' <<<"$exec_on_claude" >/dev/null &&
   jq -e '.model == "example"
     and (.hooks.UserPromptSubmit | length) == 2
@@ -1476,7 +1700,7 @@ trap fm_test_cleanup EXIT
 spawn_toggle_case() {
   local name=$1 harness=$2 toggle=$3 expect=${4:-$3}
   local -a spawn_flags=("${@:5}")
-  local dir="$TMP_ROOT/spawn-$name"
+  local dir="$TMP_ROOT/spawn-$name${SPAWN_DIR_SUFFIX:-}"
   local shome="$dir/home" sproj="$dir/project" spool="$dir/pool" sfake
   local launch_log="$dir/launch.log"
   sfake=$(make_spawn_fakebin "$dir/fake")
@@ -1502,8 +1726,16 @@ SH
   git -C "$sproj" worktree add --quiet --detach "$spool" HEAD
 
   local spawn_out
-  spawn_out=$(FM_FAKE_LAUNCH_LOG="$launch_log" \
-    fm_test_run_spawn "$shome" "$spool" "$sfake" "$name" "$sproj" --mode no-mistakes --yolo off ${spawn_flags[@]+"${spawn_flags[@]}"} 2>&1) || fail "fm-spawn ($name) failed: $spawn_out"
+  if [ "${SPAWN_RELATIVE_CONFIG:-0}" = 1 ]; then
+    # The same launch as fm_test_run_spawn, from the home directory with a relative config path
+    spawn_out=$(cd "$shome" && mkdir -p user-home && FM_FAKE_LAUNCH_LOG="$launch_log" FM_ROOT_OVERRIDE='' FM_HOME="$shome" HOME="$shome/user-home" \
+      CLAUDE_CONFIG_DIR='' FM_STATE_OVERRIDE="$shome/state" FM_DATA_OVERRIDE="$shome/data" FM_PROJECTS_OVERRIDE="$shome/projects" \
+      FM_CONFIG_OVERRIDE=config FM_SPAWN_NO_GUARD=1 FM_FAKE_PANE_PATH="$spool" TMUX="${TMUX:-fake,1,0}" FM_GIT_HOOKS_VERDICT_POLLS=0 \
+      PATH="$sfake:$PATH" "$(fm_test_spawn_script)" "$name" "$sproj" --mode no-mistakes --yolo off 2>&1) || fail "fm-spawn ($name) failed: $spawn_out"
+  else
+    spawn_out=$(FM_FAKE_LAUNCH_LOG="$launch_log" \
+      fm_test_run_spawn "$shome" "$spool" "$sfake" "$name" "$sproj" --mode no-mistakes --yolo off ${spawn_flags[@]+"${spawn_flags[@]}"} 2>&1) || fail "fm-spawn ($name) failed: $spawn_out"
+  fi
 
   if [ "$expect" = "raw" ]; then
     # The launch command is the generated interface the pane runs. The raw command is nested in
@@ -1515,37 +1747,23 @@ SH
     return 0
   fi
   if [ "$harness" = "claude" ]; then
+    # A managed Claude worker is never opted in: its control path needs /exit
     local lcmd settings_file
     lcmd=$(cat "$launch_log")
     settings_file="$spool/.claude/settings.local.json"
-    if [ "$expect" = "on" ]; then
-      assert_contains "$lcmd" "--disable-slash-commands" "opted-in claude spawn passes --disable-slash-commands"
-      jq -e '[.hooks.UserPromptSubmit[].hooks[] | select(.type == "command" and (.command | endswith("fm-claude-skill-hook.sh'"'"' --event submit")))] | length == 1' "$settings_file" >/dev/null ||
-        fail "opted-in claude spawn registers one UserPromptSubmit skill hook command"
-      jq -e '[.hooks.SessionStart[] | select(.matcher == "compact") | .hooks[] | select(.type == "command" and (.command | endswith("fm-claude-skill-hook.sh'"'"' --event compact")))] | length == 1' "$settings_file" >/dev/null ||
-        fail "opted-in claude spawn registers one SessionStart compact skill hook command"
-      # The registered command runs as written and delivers this worktree's skill
-      local spawn_hook_cmd spawn_hook_out
-      spawn_hook_cmd=$(jq -r '.hooks.UserPromptSubmit[].hooks[].command | select(endswith("--event submit"))' "$settings_file")
-      spawn_hook_out=$(jq -cn '{prompt: "/tdd write unit tests"}' | HOME="$shome/user-home" FM_SKILL_CACHE_PATH="$dir/index.json" bash -c "$spawn_hook_cmd")
-      jq -e '.hookSpecificOutput.additionalContext | contains("# Test-Driven Development")' <<<"$spawn_hook_out" >/dev/null ||
-        fail "opted-in claude spawn's registered skill hook delivers /tdd: $spawn_hook_out"
-      [ -n "$(find "$shome/data/$name/skill-picker/skill-picker-sessions" -name 's_*.json' 2>/dev/null)" ] ||
-        fail "opted-in claude spawn keeps picker state under data/<task>/skill-picker"
-      [ -z "$(find "$shome/state" -name '*.lock.d' -o -name 'skill-picker-sessions' -o -name 'never-send-scan.*')" ] ||
-        fail "opted-in claude spawn's picker wrote into the home state directory"
-      leak_check_context "spawned claude worker hook /tdd" "$(jq -r '.hookSpecificOutput.additionalContext' <<<"$spawn_hook_out")" "$lcmd" tdd
-    else
-      assert_not_contains "$lcmd" "--disable-slash-commands" "default claude spawn omits --disable-slash-commands"
-      jq -e '[.. | strings | select(contains("fm-claude-skill-hook.sh"))] | length == 0' "$settings_file" >/dev/null ||
-        fail "default claude spawn registers no skill hook"
-    fi
+    assert_not_contains "$lcmd" "--disable-slash-commands" "claude spawn ($name) omits --disable-slash-commands"
+    jq -e '[.. | strings | select(contains("fm-claude-skill-hook.sh"))] | length == 0' "$settings_file" >/dev/null ||
+      fail "claude spawn ($name) registers no skill hook"
+    [ ! -e "$shome/data/$name/skill-picker" ] || fail "claude spawn ($name) creates no picker state"
   else
     local lcmd omp_yml
     lcmd=$(cat "$launch_log")
     omp_yml="$shome/state/$name.omp-fallback.yml"
     if [ "$expect" = "on" ]; then
-      assert_contains "$lcmd" "omp-zero-ctx-skill-picker.ts" "opted-in omp spawn loads omp-zero-ctx-skill-picker.ts"
+      assert_contains "$lcmd" "omp-zero-ctx-skill-picker.ts" "opted-in omp spawn ($name) loads omp-zero-ctx-skill-picker.ts"
+      # The picker runs in the worktree, so it is given the absolute config directory
+      grep -Eq -- "FM_CONFIG_OVERRIDE=['\\\\]*/" "$launch_log" ||
+        fail "opted-in omp spawn ($name) passes a relative config directory to the picker: $(grep -o -- 'FM_CONFIG_OVERRIDE=.\{0,80\}' "$launch_log" | head -n 1)"
       jq -e '.skills.manualSkills == ["*"] and .skills.enableSkillCommands == true' "$omp_yml" >/dev/null || fail "opted-in omp spawn sets skills.manualSkills in fallback yml"
     else
       assert_not_contains "$lcmd" "omp-zero-ctx-skill-picker.ts" "default omp spawn omits omp-zero-ctx-skill-picker.ts"
@@ -1555,18 +1773,21 @@ SH
 }
 
 spawn_toggle_case claude-off claude off
-spawn_toggle_case claude-on claude on
+spawn_toggle_case claude-on claude on off
 spawn_toggle_case omp-off omp off
 spawn_toggle_case omp-on omp on
+# A relative FM_CONFIG_OVERRIDE, and a home path that holds shell pattern characters
+SPAWN_RELATIVE_CONFIG=1 spawn_toggle_case omp-relcfg omp on
+SPAWN_DIR_SUFFIX='[1]' spawn_toggle_case omp-glob omp on
 # A raw launch command keeps its documented __CLAUDESETTINGS__ value placeholder, toggle or not
 spawn_toggle_case claude-raw-off claude off raw "claude --settings=__CLAUDESETTINGS__ go"
 spawn_toggle_case claude-raw-on claude on raw "claude --settings=__CLAUDESETTINGS__ go"
 # The --omp-no-helpers posture makes no secondary-model request, so it is not opted in
 spawn_toggle_case omp-no-helpers omp on off --omp-no-helpers
-pass "C5 disposable bin/fm-spawn.sh verifies config/zero-context-skills toggle off vs on for both Claude Code and omp"
+pass "C5 disposable bin/fm-spawn.sh opts in canonical omp workers only: Claude, raw, and --omp-no-helpers launches stay unchanged"
 
-# Opting out and relaunching removes the picker hooks from kept Claude settings, also where a
-# worker command shares their hook entry, and keeps the worker commands. The relaunch fixture
+# A relaunch removes stale picker hooks from kept Claude settings, also where a worker command
+# shares their hook entry, and keeps the worker commands. The relaunch fixture
 # owns its own temp root and cleanup, so the case runs as its own script.
 KEPT_CASE="$TMP_ROOT/kept-settings-case.sh"
 cat >"$KEPT_CASE" <<'SH'
@@ -1581,24 +1802,24 @@ make_adopt_case adopt-picker "$id" src
 settings="$ADOPT_DIR/wt/.claude/settings.local.json"
 mkdir -p "$ADOPT_DIR/home/config"
 : >"$ADOPT_DIR/home/config/zero-context-skills"
-out=$(run_adopt_control "$ADOPT_DIR" "$id") || fail "the opted-in relaunch failed: $out"
-picker='select(.type == "command" and (.command | contains("fm-claude-skill-hook.sh")))'
-jq -e "([.hooks.UserPromptSubmit[].hooks[] | $picker] | length == 1) and ([.hooks.SessionStart[] | select(.matcher == \"compact\") | .hooks[] | $picker] | length == 1)" "$settings" >/dev/null ||
-  fail "the opted-in relaunch wrote no picker hooks: $(cat "$settings")"
-edited=$(jq -c '(.hooks.UserPromptSubmit[] | select(any(.hooks[]; .command | contains("fm-claude-skill-hook.sh"))) | .hooks) += [{type: "command", command: "worker-submit-hook"}]
-  | (.hooks.SessionStart[] | select(.matcher == "compact") | .hooks) += [{type: "command", command: "worker-compact-hook"}]' "$settings")
+out=$(run_adopt_control "$ADOPT_DIR" "$id") || fail "the first relaunch failed: $out"
+jq -e '[.. | strings | select(contains("fm-claude-skill-hook.sh"))] | length == 0' "$settings" >/dev/null ||
+  fail "a Claude worker relaunch wrote picker hooks: $(cat "$settings")"
+# Settings an earlier opted-in launch of this task left behind, with worker hooks in the same entries
+stale="FM_SKILL_PICKER_SESSION_ID='$id' '$TEST_ROOT/bin/fm-claude-skill-hook.sh'"
+edited=$(jq -c --arg stale "$stale" '.hooks.UserPromptSubmit[0].hooks += [{type: "command", command: ($stale + " --event submit")}, {type: "command", command: "worker-submit-hook"}]
+  | .hooks.SessionStart = [{matcher: "compact", hooks: [{type: "command", command: ($stale + " --event compact")}, {type: "command", command: "worker-compact-hook"}]}]' "$settings")
 printf '%s\n' "$edited" >"$settings"
-rm "$ADOPT_DIR/home/config/zero-context-skills"
-out=$(run_adopt_control "$ADOPT_DIR" "$id") || fail "the opted-out relaunch failed: $out"
+out=$(run_adopt_control "$ADOPT_DIR" "$id") || fail "the relaunch over stale picker hooks failed: $out"
 jq -e '([.. | objects | select(has("command")) | .command | select(contains("fm-claude-skill-hook.sh"))] | length == 0)
   and ([.hooks.UserPromptSubmit[].hooks[].command | select(. == "worker-submit-hook")] | length == 1)
   and ([.hooks.SessionStart[] | select(.matcher == "compact") | .hooks[].command] == ["worker-compact-hook"])
   and ([.hooks.UserPromptSubmit[].hooks[].command | select(contains("fm-busy-event.sh"))] | length == 1)' "$settings" >/dev/null ||
-  fail "the opted-out relaunch kept a picker hook or lost a worker hook: $(cat "$settings")"
+  fail "the relaunch kept a stale picker hook or lost a worker hook: $(cat "$settings")"
 printf 'KEPT_SETTINGS_CASE_OK\n'
 SH
 if kept_case_out=$(TEST_ROOT="$ROOT" bash "$KEPT_CASE" 2>&1) && [ "$(printf '%s\n' "$kept_case_out" | tail -n 1)" = KEPT_SETTINGS_CASE_OK ]; then
-  pass "relaunch after opting out strips picker hooks from mixed kept UserPromptSubmit and compact SessionStart entries and keeps worker hooks"
+  pass "a Claude relaunch writes no picker hooks and strips stale ones from mixed kept UserPromptSubmit and compact SessionStart entries, keeping worker hooks"
 else
   fail "kept settings relaunch case failed: $kept_case_out"
 fi

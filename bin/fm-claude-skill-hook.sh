@@ -21,14 +21,18 @@
 #     fm_typesafe_brief_task with the worker's current kind) before selection.
 #   - A prompt carrying Firstmate task-inbox doorbell lines is replaced by the bodies
 #     of the "$FM_TASK_INBOX" records they name. The records are only read here.
-#   - The turn id is the event's .turn_id or .message_id. Without one it is
+#     A file-backed --settings is merged into a private 0600 file that is removed when
+#     claude exits; only an inline JSON --settings stays on the argument list.
+#   - The turn id is the event's .prompt_id, else .turn_id or .message_id. Without one it is
 #     cc-tx-<transcript line count>-<prompt hash> when .transcript_path is readable,
 #     else cc-ev-<prompt hash>, so a retry of one event repeats its id.
 #   - A turn id reused with a different request (picker exit 2) returns a
 #     <skill-picker-notice status="conflict"> instead of no context.
 #   - UserPromptSubmit (default / --event submit): runs bin/fm-skill-turn.mjs select
 #     and returns hookSpecificOutput.additionalContext carrying delivered <active-skill>
-#     blocks and any <mandatory-skill-candidate> near-miss notices.
+#     blocks and any <mandatory-skill-candidate> near-miss notices. The context stays
+#     within 9,500 characters; a skill that does not fit arrives as a
+#     delivery="read_required" block that names the file to read.
 #   - SessionStart with source=="compact" (or --event compact): runs
 #     bin/fm-skill-turn.mjs compact to clear inline dedup state while keeping active_skills.
 #
@@ -95,9 +99,13 @@ exec_interactive() {  # <claude|omp> [--] [args...]
         ;;
     esac
   done
+  local settings_file=''
   case "$base" in
     '{'*) ;;
-    *) base=$(cat -- "$base") || { echo "error: could not read the --settings file" >&2; exit 1; } ;;
+    *)
+      settings_file=$base
+      base=$(cat -- "$settings_file") || { echo "error: could not read the --settings file" >&2; exit 1; }
+      ;;
   esac
   hook_cmd=$(printf 'FM_HOME=%q FM_CONFIG_OVERRIDE=%q FM_SKILL_STATE_DIR=%q %q' "$fm_home" "$config_dir" "$state_dir" "$SCRIPT_DIR/fm-claude-skill-hook.sh")
   hooks=$(jq -cn --arg cmd "$hook_cmd" '{
@@ -108,7 +116,16 @@ exec_interactive() {  # <claude|omp> [--] [args...]
     .hooks.UserPromptSubmit = ((.hooks.UserPromptSubmit // []) + $add.UserPromptSubmit) |
     .hooks.SessionStart = ((.hooks.SessionStart // []) + $add.SessionStart)
   ' <<<"$base") || { echo "error: --settings is not a JSON object" >&2; exit 1; }
-  exec "${CLAUDE_LAUNCH_BIN:-claude}" --disable-slash-commands --settings "$settings" ${args[@]+"${args[@]}"}
+  if [ -z "$settings_file" ]; then
+    exec "${CLAUDE_LAUNCH_BIN:-claude}" --disable-slash-commands --settings "$settings" ${args[@]+"${args[@]}"}
+  fi
+  # A settings file can hold credentials, so its merged copy stays a private file and only
+  # the path goes on claude's argument list.
+  MERGED_SETTINGS=$(umask 077 && mkdir -p "$state_dir" && mktemp "$state_dir/claude-settings.XXXXXX") || exit 1
+  trap 'rm -f -- "$MERGED_SETTINGS"' EXIT
+  printf '%s\n' "$settings" >"$MERGED_SETTINGS" || exit 1
+  "${CLAUDE_LAUNCH_BIN:-claude}" --disable-slash-commands --settings "$MERGED_SETTINGS" ${args[@]+"${args[@]}"}
+  exit $?
 }
 
 EVENT_MODE="auto"
@@ -128,7 +145,7 @@ while [ "$#" -gt 0 ]; do
       shift 2
       ;;
     --help | -h)
-      sed -n '2,49p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+      sed -n '2,52p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     *)
@@ -184,7 +201,7 @@ sha256_of() {  # <text>
   fi
 }
 
-turn_id=$(jq -r '.turn_id // .message_id // ""' <<<"$payload" 2>/dev/null || true)
+turn_id=$(jq -r '.prompt_id // .turn_id // .message_id // ""' <<<"$payload" 2>/dev/null || true)
 if [ -z "$turn_id" ]; then
   prompt_sha=$(sha256_of "$prompt")
   transcript_path=$(jq -r '.transcript_path // ""' <<<"$payload" 2>/dev/null || true)
@@ -195,8 +212,8 @@ if [ -z "$turn_id" ]; then
   fi
 fi
 
-# The brief's own task sections, as the launch-time picker sends them. A brief the shared
-# boundary withholds is passed whole, and the picker's own filter then withholds the turn.
+# The brief's own task sections, as the launch-time picker sends them. When they cannot be
+# extracted, the hook returns no context: the whole launch record is never passed on.
 # Call it only in a command substitution: it sources the TypeSafe library, which clears
 # provider key variables in the shell that sources it.
 brief_task_text() {  # <brief-body>
@@ -223,7 +240,7 @@ inbox_doorbell="^: Firstmate instruction waiting: '[^']*/([0-9A-Za-z._-]+\\.msg)
 while IFS= read -r prompt_line; do
   if fm_operational_doorbell_path "$prompt_line" record_path &&
     record_body=$(fm_operational_main open "$record_path" && printf x); then
-    prompt=$(brief_task_text "${record_body%x}") || prompt=${record_body%x}
+    prompt=$(brief_task_text "${record_body%x}") || { printf '{}\n'; exit 0; }
     steered=''
     break
   fi

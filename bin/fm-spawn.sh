@@ -82,9 +82,11 @@
 #   steering inbox. This never rewrites a project's instruction files or a
 #   secondmate's charter.
 #   Ship/scout launches and relaunches integrate bin/fm-skill-pick.sh through
-#   that overlay, except a Claude or omp launch opted in through
-#   config/zero-context-skills or FM_ZERO_CONTEXT_SKILLS=1, which wires the
-#   per-turn picker instead and records skill_selection=zero-context-per-turn.
+#   that overlay, except a canonical omp launch (not --omp-no-helpers) opted in
+#   through config/zero-context-skills or FM_ZERO_CONTEXT_SKILLS=1, which wires
+#   the per-turn picker instead and records skill_selection=zero-context-per-turn.
+#   A Claude worker is never opted in: --disable-slash-commands would disable the
+#   /exit that bin/fm-control.sh sends.
 #   docs/configuration.md "Worker skill selection" owns selection,
 #   supported brief transports, and recorded outcomes. The picker is bounded
 #   at 30 seconds and never stops a launch. Invocations retain numeric-only
@@ -7561,7 +7563,7 @@ spawn_assert_agent_worktree
 # Judge only after entering the task copy so skill paths target the worker's
 # actual files. Raw commands without supported brief transport stay untouched.
 ZERO_CONTEXT_SKILLS=0
-if { [ "$KIND" = ship ] || [ "$KIND" = scout ]; } && [ "$RAW_LAUNCH" = 0 ] && [ "$OMP_NO_HELPERS" = 0 ] && { [ "$HARNESS" = claude ] || [ "$HARNESS" = omp ]; } &&
+if { [ "$KIND" = ship ] || [ "$KIND" = scout ]; } && [ "$RAW_LAUNCH" = 0 ] && [ "$OMP_NO_HELPERS" = 0 ] && [ "$HARNESS" = omp ] &&
   { [ -f "$CONFIG/zero-context-skills" ] || [ "${FM_ZERO_CONTEXT_SKILLS:-0}" = 1 ]; }; then
   ZERO_CONTEXT_SKILLS=1
 fi
@@ -8147,15 +8149,6 @@ BUSY_GEN=
     busy_suffix="--gen $(shell_quote "$BUSY_GEN") --source claude-hook"
     j_submit=$(json_escape "$busy_cmd_prefix busy $busy_suffix --event user-prompt-submit 2>/dev/null || true")
     submit_entries="{\"type\":\"command\",\"command\":\"$j_submit\"}"
-    skill_session_start_entry=
-    if [ "${ZERO_CONTEXT_SKILLS:-0}" = 1 ]; then
-      mkdir -p "$DATA/$ID/skill-picker" || exit 1
-      skill_hook_prefix="FM_HOME=$(shell_quote "$FM_HOME") FM_CONFIG_OVERRIDE=$(shell_quote "$CONFIG") FM_STATE_OVERRIDE=$(shell_quote "$STATE_REAL") FM_SKILL_STATE_DIR=$(shell_quote "$DATA/$ID/skill-picker") FM_SKILL_PICKER_SESSION_ID=$(shell_quote "$ID") FM_SKILL_PICKER_WORKER_KIND=$(shell_quote "$KIND") FM_SKILL_WORKSPACE=$(shell_quote "$WT") $(shell_quote "$FM_ROOT/bin/fm-claude-skill-hook.sh")"
-      j_skill_submit=$(json_escape "$skill_hook_prefix --event submit")
-      j_skill_compact=$(json_escape "$skill_hook_prefix --event compact")
-      submit_entries="${submit_entries},{\"type\":\"command\",\"command\":\"$j_skill_submit\"}"
-      skill_session_start_entry="\"SessionStart\":[{\"matcher\":\"compact\",\"hooks\":[{\"type\":\"command\",\"command\":\"$j_skill_compact\"}]}],"
-    fi
     j_stopfail=$(json_escape "$busy_cmd_prefix idle $busy_suffix --event stop-failure 2>/dev/null || true")
     j_sessionend=$(json_escape "$busy_cmd_prefix idle $busy_suffix --event session-end 2>/dev/null || true")
     guard_entries=
@@ -8189,7 +8182,7 @@ BUSY_GEN=
       j_stop=$(json_escape "${stop_turnend}$busy_cmd_prefix idle $busy_suffix --event stop 2>/dev/null || true")
       stop_entry="\"Stop\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"$j_stop\"}]}],"
     fi
-    hooks_json="\"hooks\":{${guard_entries}${skill_session_start_entry}\"UserPromptSubmit\":[{\"hooks\":[${submit_entries}]}],${stop_entry}\"StopFailure\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"$j_stopfail\"}]}],\"SessionEnd\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"$j_sessionend\"}]}]}"
+    hooks_json="\"hooks\":{${guard_entries}\"UserPromptSubmit\":[{\"hooks\":[${submit_entries}]}],${stop_entry}\"StopFailure\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"$j_stopfail\"}]}],\"SessionEnd\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"$j_sessionend\"}]}]}"
     if [ "$KIND" = secondmate ]; then
       session_keys='"feedbackDrafts":"off"'
       if [ "$KEEP_AI_TRAILERS" != 1 ]; then
@@ -8939,6 +8932,9 @@ sq_piext=$(shell_quote "$STATE/$ID.pi-ext.ts")
 sq_piturnend=$(shell_quote "$PROJ_ABS/.pi/extensions/fm-primary-turnend-guard.ts")
 sq_piwatch=$(shell_quote "$PROJ_ABS/.pi/extensions/fm-primary-pi-watch.ts")
 sq_ompext=$(shell_quote "$STATE/$ID.omp-ext.ts")
+if [ "${ZERO_CONTEXT_SKILLS:-0}" = 1 ]; then
+  sq_ompext="$sq_ompext -e $(shell_quote "$FM_ROOT/extensions/omp-zero-ctx-skill-picker.ts")"
+fi
 sq_ompcfg=$(shell_quote "${OMP_WORKER_CFG:-$FM_ROOT/.omp/fm-worker-overlay.yml}")
 sq_ompsessioncfg=$(shell_quote "${OMP_SESSION_CFG:-$FM_ROOT/.omp/fm-session-overlay.yml}")
 if [ "$HARNESS" = omp ] && [ "$KIND" != secondmate ]; then
@@ -8987,9 +8983,6 @@ case "$LAUNCH" in
   if [ "$KIND" = secondmate ]; then
     LAUNCH=${LAUNCH//__CLAUDESETTINGS__/$(shell_quote "$STATE_REAL/$ID.claude-settings.json")}
   else
-    if [ "${ZERO_CONTEXT_SKILLS:-0}" = 1 ]; then
-      LAUNCH=${LAUNCH//--settings __CLAUDESETTINGS__/--disable-slash-commands --settings __CLAUDESETTINGS__}
-    fi
     claude_settings="'{\"feedbackDrafts\":\"off\"__CLAUDEATTRIBUTION____CLAUDEMDEXCLUDES__}'"
     LAUNCH=${LAUNCH//__CLAUDESETTINGS__/$claude_settings}
   fi
@@ -9086,10 +9079,8 @@ omp)
   LAUNCH=${LAUNCH//__OMPBIN__/"$(shell_quote "$OMP_BIN")"}
   if [ "$RAW_LAUNCH" = 0 ]; then
     if [ "${ZERO_CONTEXT_SKILLS:-0}" = 1 ]; then
-      sq_omp_skill_ext=$(shell_quote "$FM_ROOT/extensions/omp-zero-ctx-skill-picker.ts")
-      LAUNCH=${LAUNCH//-e $sq_ompext/-e $sq_ompext -e $sq_omp_skill_ext}
-      mkdir -p "$DATA/$ID/skill-picker" || exit 1
-      LAUNCH="FM_HOME=$(shell_quote "$FM_HOME") FM_CONFIG_OVERRIDE=$(shell_quote "$CONFIG") FM_SKILL_STATE_DIR=$(shell_quote "$DATA/$ID/skill-picker") FM_SKILL_PICKER_SESSION_ID=$(shell_quote "$ID") FM_SKILL_WORKSPACE=$(shell_quote "$WT") $LAUNCH"
+      mkdir -p "$guard_data/skill-picker" || exit 1
+      LAUNCH="FM_HOME=$(shell_quote "$FM_HOME") FM_CONFIG_OVERRIDE=$(shell_quote "$guard_config") FM_SKILL_STATE_DIR=$(shell_quote "$guard_data/skill-picker") FM_SKILL_PICKER_SESSION_ID=$(shell_quote "$ID") FM_SKILL_WORKSPACE=$(shell_quote "$WT") $LAUNCH"
     fi
     if [ "${FM_OMP_CODEX_ATTEMPT_CAPTURE:-0}" = 1 ] && [ "$KIND" != secondmate ]; then
       LAUNCH="FM_OMP_CODEX_ATTEMPT_JOURNAL=$(shell_quote "$TASK_TMP/omp-codex-attempts.$SPAWN_GEN.jsonl") $LAUNCH"

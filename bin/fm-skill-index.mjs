@@ -2,15 +2,17 @@
 // Compiled zero-context skill catalog indexer for Firstmate's per-turn skill picker.
 // Usage:
 //   node bin/fm-skill-index.mjs build [--workspace <dir>] [--fm-root <dir>] [--fm-home <dir>] [--home <dir>]
-//        [--root <label>=<dir>]... [--cache <path>] [--no-cache] [--json]
-//   node bin/fm-skill-index.mjs roots [--workspace <dir>] [--fm-root <dir>] [--home <dir>]
-//        [--root <label>=<dir>]...
+//        [--root <label>=<dir>]... [--only-roots] [--cache <path>] [--no-cache] [--json]
+//   node bin/fm-skill-index.mjs roots [--workspace <dir>] [--fm-root <dir>] [--fm-home <dir>] [--home <dir>]
+//        [--root <label>=<dir>]... [--only-roots]
 //   node bin/fm-skill-index.mjs --help
 //
 // Discovers valid SKILL.md entries across authorized local skill roots (workspace, user,
 // Firstmate, Gemini, and omp managed skills), following symlinks ONLY when the resolved
 // realpath is a regular file named SKILL.md inside an authorized skill root.
 // Never trusts broad repository roots or external symlink targets.
+// A root that is itself a symlink counts only when it points at another root that is a real
+// skill directory (for example .claude/skills -> ../.agents/skills).
 // Invalidates cached index automatically when any root directory or skill target mtime changes.
 
 import { createHash } from 'node:crypto';
@@ -41,7 +43,7 @@ function unquoteYamlScalar(raw) {
 /**
  * Parses YAML frontmatter fields used by the skill index:
  * name, description (single-line or folded/literal block), user-invocable,
- * disable-model-invocation, and metadata.internal.
+ * and disable-model-invocation.
  */
 export function parseFrontmatter(text) {
   const raw = String(text || '');
@@ -52,7 +54,6 @@ export function parseFrontmatter(text) {
       description: '',
       user_invocable: null,
       disable_model_invocation: null,
-      internal: false,
       body_no_frontmatter: raw,
     };
   }
@@ -60,26 +61,14 @@ export function parseFrontmatter(text) {
   const bodyNoFm = raw.slice(m[0].length);
   const lines = fm.split(/\r?\n/);
   const data = {};
-  let inMetadata = false;
-  let internal = false;
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     if (/^\s*$/.test(line) || /^\s*#/.test(line)) continue;
-    if (inMetadata && /^\s+/.test(line)) {
-      const im = line.match(/^\s+internal\s*:\s*(.+)$/);
-      if (im) internal = unquoteYamlScalar(im[1]).toLowerCase() === 'true';
-      continue;
-    }
-    inMetadata = false;
     const km = line.match(/^([A-Za-z0-9_-]+)\s*:\s*(.*)$/);
     if (!km) continue;
     const key = km[1];
     const val = km[2].trim();
-    if (key === 'metadata' && val === '') {
-      inMetadata = true;
-      continue;
-    }
     if (/^[>|][+-]?$/.test(val)) {
       const blockLines = [];
       let baseIndent = null;
@@ -113,21 +102,20 @@ export function parseFrontmatter(text) {
     description: String(data.description || '').trim(),
     user_invocable: uiRaw === undefined ? null : String(uiRaw).toLowerCase() !== 'false',
     disable_model_invocation: dmiRaw === undefined ? null : String(dmiRaw).toLowerCase() === 'true',
-    internal,
     body_no_frontmatter: bodyNoFm,
   };
 }
 
 /**
- * The realpath of a skill root directory, or null when it is absent or broad. A root that
- * resolves to the workspace, the user home, the Firstmate code root, the Firstmate home, or
- * any directory above one of them (the filesystem root included) is not a skill directory
- * and authorizes nothing.
+ * The realpath of a skill root that is a real directory, or null when it is absent, a
+ * symlink, or broad. A root that resolves to the workspace, the user home, the Firstmate code
+ * root, the Firstmate home, or any directory above one of them (the filesystem root included)
+ * is not a skill directory and authorizes nothing.
  */
 function narrowRootRealpath(rootPath, { workspace, fmRoot, fmHome, homeDir }) {
   let real;
   try {
-    if (!fs.statSync(rootPath).isDirectory()) return null;
+    if (!fs.lstatSync(rootPath).isDirectory()) return null;
     real = fs.realpathSync(rootPath);
   } catch {
     return null;
@@ -142,6 +130,24 @@ function narrowRootRealpath(rootPath, { workspace, fmRoot, fmHome, homeDir }) {
     if (broad === real || broad.startsWith(real.endsWith(path.sep) ? real : real + path.sep)) return null;
   }
   return real;
+}
+
+/**
+ * Gives every root its authorized realpath. A real directory authorizes itself; a root that is
+ * a symlink is authorized only when it resolves to one of those real-directory roots, so a
+ * link to any other directory (for example <workspace>/docs) authorizes nothing.
+ */
+function withAuthorizedRealpaths(roots, bounds) {
+  const direct = roots.map((r) => ({ ...r, realpath: narrowRootRealpath(r.path, bounds) }));
+  const directReal = new Set(direct.map((r) => r.realpath).filter(Boolean));
+  return direct.map((r) => {
+    if (r.realpath) return r;
+    let target = null;
+    try {
+      if (fs.lstatSync(r.path).isSymbolicLink()) target = fs.realpathSync(r.path);
+    } catch {}
+    return { ...r, realpath: directReal.has(target) ? target : null };
+  });
 }
 
 /**
@@ -180,9 +186,9 @@ export function defaultSkillRoots({
     const norm = path.resolve(r.path);
     if (seen.has(norm)) continue;
     seen.add(norm);
-    roots.push({ ...r, path: norm, realpath: narrowRootRealpath(norm, { workspace, fmRoot, fmHome, homeDir }) });
+    roots.push({ ...r, path: norm });
   }
-  return roots;
+  return withAuthorizedRealpaths(roots, { workspace, fmRoot, fmHome, homeDir });
 }
 
 /**
@@ -288,10 +294,10 @@ export function buildSkillIndex({
   useCache = true,
 } = {}) {
   const roots = rootsOverride
-    ? rootsOverride.map((r) => {
-        const norm = path.resolve(r.path);
-        return { label: r.label, scope: r.scope || 'custom', path: norm, realpath: narrowRootRealpath(norm, { workspace, fmRoot, fmHome, homeDir }) };
-      })
+    ? withAuthorizedRealpaths(
+        rootsOverride.map((r) => ({ label: r.label, scope: r.scope || 'custom', path: path.resolve(r.path) })),
+        { workspace, fmRoot, fmHome, homeDir }
+      )
     : defaultSkillRoots({ workspace, fmRoot, fmHome, homeDir, extraRoots });
 
   const authorizedRealRoots = [...new Set(roots.map((r) => r.realpath).filter(Boolean))];
@@ -341,7 +347,7 @@ export function buildSkillIndex({
 
       const fm = parseFrontmatter(auth.body);
       const skillName = fm.name || entry.name;
-      const isAgentOnly = fm.user_invocable === false || fm.internal === true;
+      const isAgentOnly = fm.user_invocable === false;
       const existing = byName.get(skillName);
       if (existing) {
         if (!existing.catalogs.includes(root.label)) existing.catalogs.push(root.label);
@@ -403,7 +409,7 @@ function printHelp() {
     'Usage:\n' +
     '  node bin/fm-skill-index.mjs build [--workspace <dir>] [--fm-root <dir>] [--fm-home <dir>] [--home <dir>]\n' +
     '       [--root <label>=<dir>]... [--only-roots] [--cache <path>] [--no-cache] [--json]\n' +
-    '  node bin/fm-skill-index.mjs roots [--workspace <dir>] [--fm-root <dir>] [--home <dir>]\n' +
+    '  node bin/fm-skill-index.mjs roots [--workspace <dir>] [--fm-root <dir>] [--fm-home <dir>] [--home <dir>]\n' +
     '       [--root <label>=<dir>]... [--only-roots]\n'
   );
 }

@@ -3745,17 +3745,23 @@ The cookbook's published rates are external design context, not validated perfor
 
 This opt-in is off by default.
 Create `config/zero-context-skills` (any content), or set `FM_ZERO_CONTEXT_SKILLS=1`, to turn it on for this home.
-It applies to ship and scout launches and relaunches on the Claude and omp harnesses that do not use a raw launch command; every other launch keeps the launch-time pick above.
+It applies to ship and scout launches and relaunches on the omp harness that do not use a raw launch command; every other launch, including every secondmate, keeps the launch-time pick above.
 An omp worker launched with `--omp-no-helpers` is excluded too, so that posture makes no per-turn selection request.
+Managed Claude Code workers are not opted in yet: the opt-in needs `--disable-slash-commands`, which also disables the `/exit` that `bin/fm-control.sh` sends to stop a worker, so that path waits for the later proxy-stripping slice.
 An opted-in launch does not run `bin/fm-skill-pick.sh` and adds no skill-selection section to the launch instructions.
 Instead, a picker runs before each turn, selects zero or more skills for that turn's prompt, and delivers each selected `SKILL.md` body as turn context, so the session carries no always-loaded skill catalog.
 A skill that stays selected is delivered in full once and then continued by name until a compaction, after which it is delivered in full again.
 
-- Claude workers launch with `--disable-slash-commands` and with `UserPromptSubmit` and compact `SessionStart` hooks that run [`bin/fm-claude-skill-hook.sh`](../bin/fm-claude-skill-hook.sh).
-  The accepted cost is that Claude's built-in slash commands, including `/compact` and `/clear`, are unavailable in the session; a prompt that starts with `/<skill>` still loads that skill through the hook.
 - omp workers launch with `skills.manualSkills: ["*"]`, `skills.enableSkillCommands: true`, and [`extensions/omp-zero-ctx-skill-picker.ts`](../extensions/omp-zero-ctx-skill-picker.ts).
   omp's native `/skill:<name>` command keeps working and is not delivered a second time.
+  Delivery history is kept per omp conversation, not per branch, so after a `/tree` rewind a skill that was delivered only on the abandoned branch can arrive as a continuation without its body; this is a written limit of this slice.
 - An interactive session opts in by starting through `bin/fm-claude-skill-hook.sh --exec-claude [claude args...]` or `--exec-omp [omp args...]`; with the opt-in absent, both run the tool with the arguments unchanged.
+  An opted-in interactive Claude session starts with `--disable-slash-commands` and with `UserPromptSubmit` and compact `SessionStart` hooks that run [`bin/fm-claude-skill-hook.sh`](../bin/fm-claude-skill-hook.sh).
+  The accepted cost is that Claude's built-in slash commands, including `/compact`, `/clear`, and `/exit`, are unavailable in that session; a prompt that starts with `/<skill>` still loads that skill through the hook.
+  Claude Code keeps at most 10,000 characters of hook context, so the hook delivers at most 9,500 characters for a turn: a selected skill whose body does not fit arrives as a `delivery="read_required"` block that names the `SKILL.md` file to read, and it is offered in full again on a later turn.
+
+A skill with `disable-model-invocation: true` stays eligible for automatic selection, because local skills set it mainly to keep their descriptions out of Claude Code's own system prompt, which the picker replaces.
+A skill with `user-invocable: false` is refused when a prompt names it as `/<skill>`, and only such skills count as mandatory agent-only procedures.
 
 The picker asks TypeSafe directly first when its key is available, and sends the same request through OpenRouter when that key is absent or the direct request fails; [`bin/fm-typesafe-lib.sh`](../bin/fm-typesafe-lib.sh) resolves both keys.
 When no provider answers, or the never-send checks stop the request, the picker's local selection adds a degraded notice to the turn context.
