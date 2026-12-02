@@ -202,8 +202,7 @@ try:
     # triggers); none refuses and none reads as an empty host.
     for name, record in (('one-run', lambda f: calibrate(f, peaks=[3.0])), ('other-host', lambda f: calibrate(f, host='other-host')),
                          ('other-ram', lambda f: calibrate(f, total=64 * GIB)),
-                         ('garbage', lambda f: (f / 'fmhome/state').mkdir(parents=True, exist_ok=True) or (f / 'fmhome/state/.memory-calibration.json').write_text('{')),
-                         ('walk-fails', lambda f: calibrate(f) or (f / 'fmhome/.fm-secondmate-parent').write_text('garbage\n'))):
+                         ('garbage', lambda f: (f / 'fmhome/state').mkdir(parents=True, exist_ok=True) or (f / 'fmhome/state/.memory-calibration.json').write_text('{'))):
         folder, db, env = case('fallback-' + name, running=6)
         record(folder)
         child = launch(cli + ['pipeline-start', '--', 'touch', str(folder / 'm')], env, folder / 'f')
@@ -212,6 +211,20 @@ try:
         assert child.poll() is None
         change(db, "UPDATE runs SET status='completed' WHERE id='baseline-0'")
         finish(child)
+    # A root home walk that fails cannot tell an absent class reserve from a present one: the start waits naming it.
+    folder, db, env = case('fallback-walk-fails', running=6)
+    calibrate(folder)
+    (folder / 'fmhome/.fm-secondmate-parent').write_text('garbage\n')
+    child = launch(cli + ['pipeline-start', '--', 'touch', str(folder / 'm')], env, folder / 'f')
+    pending(folder, 1)
+    wait_for(lambda: 'unknown: ' in (folder / 'f.stderr').read_text() and
+             'class reserve config <root home>/config/pipeline-class-reserve unreadable: root home unresolved'
+             in (folder / 'f.stderr').read_text(), 'walk-fails waits on the class reserve')
+    change(db, "UPDATE runs SET status='completed' WHERE id='baseline-0'")
+    time.sleep(1)
+    assert child.poll() is None and not (folder / 'm').exists(), (folder / 'f.stderr').read_text()
+    os.killpg(child.pid, signal.SIGTERM)
+    finish(child, -signal.SIGTERM)
     # A secondmate home reads its parent's record (the root home owns the calibration).
     folder, db, env = case('root-home', running=6)
     calibrate(folder)
@@ -2423,6 +2436,237 @@ while not (folder / ('release-' + intent)).exists(): time.sleep(0.05)
             (folder / 'release-hold-a').touch()
             finish(a)
 
+    def class_headroom_reserve():
+        # Class headroom reserve (config/pipeline-class-reserve):
+        # 1) 'slack' reserves 1 x S for higher-priority classes: with one counted active run (A=1 GiB, S=8 GiB,
+        #    R=3 GiB), projected = 1 + 8 = 9 GiB. At 16 GiB available + 1 GiB held (budget=17 GiB), projected+S=17 GiB
+        #    fits; one page lower (16 GiB - 16384), fresh 'other' waits with class_reserve=8 GiB while 'machinery',
+        #    'merge-train', and 'vernant-build' admit in the exact same memory state.
+        folder, db, env = case('class-reserve-slack', measured=True, available=16 * GIB - 16384)
+        (folder / 'fmhome' / 'config').mkdir(parents=True, exist_ok=True)
+        (folder / 'fmhome' / 'config' / 'pipeline-class-reserve').write_text('slack\n')
+        change(db, "INSERT INTO runs (id, status, repo_id) VALUES ('active-1', 'running', 'repo')")
+        steps(db, [('active-1', 'review', 'fixing', 4100)])
+        facts(folder, available=16 * GIB - 16384, runs=[('repo', 'active-1', GIB)])
+        blocked = launch(cli + ['pipeline-start', '--priority', 'other', '--', 'touch', str(folder / 'other.blocked')],
+                         env, folder / 'other-blocked')
+        pending(folder, 1)
+        wait_for(lambda: ('waiting: ' in (folder / 'other-blocked.stderr').read_text()
+                          and 'class_reserve=%d' % (8 * GIB) in (folder / 'other-blocked.stderr').read_text()),
+                 'fresh other waits on slack reserve')
+        harm('class-reserve-other-held', not (folder / 'other.blocked').exists(),
+             'slack', (folder / 'other-blocked.stderr').read_text())
+        # While 'other' sits held on the reserve, higher-priority classes jump ahead and admit immediately.
+        for hi in ('merge-train', 'machinery', 'vernant-build'):
+            marker = folder / ('hi-%s.marker' % hi)
+            finish(launch(cli + ['pipeline-start', '--priority', hi, '--', 'touch', str(marker)],
+                          env, folder / ('hi-' + hi)))
+            assert marker.exists() and 'class_reserve=' not in (folder / ('hi-' + hi + '.stderr')).read_text(), hi
+        # Exact threshold edge: raising available by 1 page makes projected + S == budget -> blocked 'other' admits.
+        facts(folder, available=16 * GIB, runs=[('repo', 'active-1', GIB)])
+        finish(blocked)
+        assert (folder / 'other.blocked').exists(), 'other admits at exact projected + reserve == budget'
+
+        # 2) Sensitivity control: removing config/pipeline-class-reserve (or setting '0') in the exact same tight
+        #    memory state admits fresh 'other' immediately (proves the guard, not coincidence, held it).
+        for label, content in (('absent', None), ('zero', '0\n')):
+            folder, db, env = case('class-reserve-ctrl-' + label, measured=True, available=16 * GIB - 16384)
+            cfg = folder / 'fmhome' / 'config' / 'pipeline-class-reserve'
+            if content is not None:
+                cfg.parent.mkdir(parents=True, exist_ok=True)
+                cfg.write_text(content)
+            change(db, "INSERT INTO runs (id, status, repo_id) VALUES ('active-1', 'running', 'repo')")
+            steps(db, [('active-1', 'review', 'fixing', 4100)])
+            facts(folder, available=16 * GIB - 16384, runs=[('repo', 'active-1', GIB)])
+            marker = folder / 'ctrl.marker'
+            finish(launch(cli + ['pipeline-start', '--priority', 'other', '--', 'touch', str(marker)],
+                          env, folder / 'ctrl'))
+            assert marker.exists() and 'class_reserve=' not in (folder / 'ctrl.stderr').read_text(), label
+
+        # 3) In-flight launch-gate resumption (self_run set, priority='other') is exempt from class_reserve AND
+        #    sorts ahead of a reserve-held fresh 'other' waiter so it never head-of-line deadlocks.
+        #    On non-macOS hosts launch-gate refuses admitted ci launches (exit 75: no kernel process facts),
+        #    so we verify the admission exemption and waiter-queue ordering directly on all platforms and
+        #    exercise the full launch-gate process end-to-end when KERNEL_FACTS is true.
+        if KERNEL_FACTS:
+            folder, db, env = case('class-reserve-launch-gate', measured=True, available=16 * GIB - 16384)
+            (folder / 'fmhome' / 'config').mkdir(parents=True, exist_ok=True)
+            (folder / 'fmhome' / 'config' / 'pipeline-class-reserve').write_text('slack\n')
+            wt_ci = folder / 'wt-ci'
+            wt_ci.mkdir()
+            change(db, "INSERT INTO runs (id, status, repo_id) VALUES ('active-1', 'running', 'repo')")
+            change(db, "INSERT INTO runs (id, status, repo_id, worktree_dir) VALUES ('ci-resume', 'running', 'repo', ?)",
+                   (str(wt_ci),))
+            steps(db, [('active-1', 'review', 'fixing', 4100), ('ci-resume', 'ci', 'running', None)])
+            prove(folder, db, 'ci-resume')
+            facts(folder, available=16 * GIB - 16384, runs=[('repo', 'active-1', GIB)])
+            other_wait = launch(cli + ['pipeline-start', '--priority', 'other', '--', 'touch', str(folder / 'lg.other')],
+                                env, folder / 'lg-other')
+            pending(folder, 1)
+            wait_for(lambda: 'class_reserve=%d' % (8 * GIB) in (folder / 'lg-other.stderr').read_text(),
+                     'fresh other held while launch-gate arrives')
+            lg_marker = folder / 'lg.resumed'
+            finish(launch_in(cli + ['launch-gate', '--', 'touch', str(lg_marker)], env, folder / 'lg-ci', wt_ci))
+            assert lg_marker.exists() and not (folder / 'lg.other').exists(), 'launch-gate jumped ahead of reserve-held other'
+            os.killpg(other_wait.pid, signal.SIGTERM)
+            finish(other_wait, -signal.SIGTERM)
+        else:
+            skipped_without_kernel_facts('class_headroom_reserve launch-gate end-to-end')
+            import importlib.util as _iu
+            _spec = _iu.spec_from_file_location('fm_cpu_pass_reserve_check', str(repo / 'bin' / 'fm-cpu-pass.py'))
+            _mod = _iu.module_from_spec(_spec)
+            _spec.loader.exec_module(_mod)
+            _folder = root / 'class-reserve-order-portable'
+            _folder.mkdir()
+            _fd_other, _path_other = _mod.publish_locked(
+                str(_folder), 'pipeline-waiter-',
+                {'priority': 'other', 'queued_ns': 100, 'run': None, 'pid': os.getpid()},
+            )
+            _fd_lg, _path_lg = _mod.publish_locked(
+                str(_folder), 'pipeline-waiter-',
+                {'priority': 'other', 'queued_ns': 200, 'run': 'ci-resume', 'pid': os.getpid()},
+            )
+            try:
+                _first, _waiting = _mod.first_pipeline_waiter(str(_folder))
+                assert _first == _path_lg and 'ci-resume' in _waiting, (_first, _path_lg, _waiting)
+            finally:
+                os.close(_fd_other)
+                os.close(_fd_lg)
+            _report = {
+                'available_bytes': 16 * GIB - 16384,
+                'runs': {'no-mistakes:repo/active-1': {'rss_bytes': GIB, 'processes': 1}},
+            }
+            _measured = ((3 * GIB, 8 * GIB, 13), (GIB, 1))
+            _running = {'active-1': ('repo', True, None), 'ci-resume': ('repo', True, None)}
+            _counted = {'active-1': 'repo', 'ci-resume': 'repo'}
+            _steps = {'active-1': ('review', 'fixing', 4100, None), 'ci-resume': ('ci', 'running', None, None)}
+            _hist = {'active-1': 0, 'ci-resume': 0}
+            _admit_fresh, _reason_fresh = _mod.admission(
+                [], _report, _running, _counted, _steps, {}, 18, 'other',
+                self_run=None, measured=_measured, history=_hist, class_reserve_spec=('slack', 0),
+            )
+            _admit_lg, _reason_lg = _mod.admission(
+                [], _report, _running, _counted, _steps, {}, 18, 'other',
+                self_run='ci-resume', measured=_measured, history=_hist, class_reserve_spec=('slack', 0),
+            )
+            assert not _admit_fresh and ('class_reserve=%d' % (8 * GIB)) in _reason_fresh, (_admit_fresh, _reason_fresh)
+            assert _admit_lg and 'class_reserve=' not in _reason_lg, (_admit_lg, _reason_lg)
+
+        # 4) Fixed GiB value + idle-host one-start minimum exemption.
+        folder, db, env = case('class-reserve-gib', measured=True, available=11 * GIB)
+        (folder / 'fmhome' / 'config').mkdir(parents=True, exist_ok=True)
+        (folder / 'fmhome' / 'config' / 'pipeline-class-reserve').write_text('4\n')
+        idle_marker = folder / 'idle.marker'
+        finish(launch(cli + ['pipeline-start', '--priority', 'other', '--', 'touch', str(idle_marker)],
+                      env, folder / 'idle'))
+        assert idle_marker.exists(), 'one-start minimum still admits other on idle host'
+        change(db, "INSERT INTO runs (id, status, repo_id) VALUES ('active-1', 'running', 'repo')")
+        steps(db, [('active-1', 'review', 'fixing', 4100)])
+        facts(folder, available=11 * GIB, runs=[('repo', 'active-1', GIB)])
+        gib_wait = launch(cli + ['pipeline-start', '--priority', 'other', '--', 'touch', str(folder / 'gib.marker')],
+                          env, folder / 'gib-wait')
+        pending(folder, 1)
+        wait_for(lambda: 'class_reserve=%d' % (4 * GIB) in (folder / 'gib-wait.stderr').read_text(),
+                 '4 GiB reserve holds other')
+        facts(folder, available=12 * GIB, runs=[('repo', 'active-1', GIB)])
+        finish(gib_wait)
+        assert (folder / 'gib.marker').exists()
+
+        # 4b) Before activation the base rule also admits, but never past the reserve: two runs with no open step row at
+        #     4 GiB (R=3, S=8, A=1 GiB) project 7 + 7 + 8 = 22 GiB against 20 + 8 = 28 GiB; the base rule needs
+        #     3 x 3 + 8 = 17 GiB against 20 + 3 + 3 = 26 GiB. 17 + 8 fits the base budget, but 22 + 8 = 30 GiB does not
+        #     fit the budget, so fresh 'other' waits while 'machinery' admits on the same state.
+        folder, db, env = case('class-reserve-interim-base', measured=True, available=20 * GIB, activated=False)
+        (folder / 'fmhome' / 'config').mkdir(parents=True, exist_ok=True)
+        (folder / 'fmhome' / 'config' / 'pipeline-class-reserve').write_text('slack\n')
+        for run in ('a', 'b'):
+            change(db, "INSERT INTO runs (id, status, repo_id) VALUES (?, 'running', 'repo')", (run,))
+        facts(folder, available=20 * GIB, runs=[('repo', 'a', 4 * GIB), ('repo', 'b', 4 * GIB)])
+        interim = launch(cli + ['pipeline-start', '--priority', 'other', '--', 'touch', str(folder / 'interim.other')],
+                         env, folder / 'interim-other')
+        pending(folder, 1)
+        wait_for(lambda: 'class_reserve=%d' % (8 * GIB) in (folder / 'interim-other.stderr').read_text(),
+                 'interim base rule does not admit past the reserve')
+        line = [l for l in (folder / 'interim-other.stderr').read_text().splitlines() if 'class_reserve=' in l][0]
+        harm('class-reserve-interim-base-bypass', 'waiting: ' in line and 'projected=%d ' % (22 * GIB) in line
+             and 'base_need=%d base_budget=%d ' % (17 * GIB, 26 * GIB) in line
+             and not (folder / 'interim.other').exists(), line)
+        finish(launch(cli + ['pipeline-start', '--priority', 'machinery', '--', 'touch', str(folder / 'interim.hi')],
+                      env, folder / 'interim-hi'))
+        assert (folder / 'interim.hi').exists() and not (folder / 'interim.other').exists()
+        os.killpg(interim.pid, signal.SIGTERM)
+        finish(interim, -signal.SIGTERM)
+
+        # 5) Count fallback mode (cores=6 -> limit=2): fresh 'other' is capped at limit-1=1 while 'machinery'
+        #    can still use the reserved slot.
+        folder, db, env = case('class-reserve-fallback', cores=6, running=1)
+        (folder / 'fmhome' / 'config').mkdir(parents=True, exist_ok=True)
+        (folder / 'fmhome' / 'config' / 'pipeline-class-reserve').write_text('slack\n')
+        fb_wait = launch(cli + ['pipeline-start', '--priority', 'other', '--', 'touch', str(folder / 'fb.other')],
+                         env, folder / 'fb-other')
+        pending(folder, 1)
+        wait_for(lambda: ('waiting: counted=1 limit=1 basis=fallback' in (folder / 'fb-other.stderr').read_text()
+                          and 'class_reserve=1' in (folder / 'fb-other.stderr').read_text()),
+                 'fallback reserves 1 slot from other')
+        finish(launch(cli + ['pipeline-start', '--priority', 'machinery', '--', 'touch', str(folder / 'fb.hi')],
+                      env, folder / 'fb-hi'))
+        assert (folder / 'fb.hi').exists() and not (folder / 'fb.other').exists()
+        os.killpg(fb_wait.pid, signal.SIGTERM)
+        finish(fb_wait, -signal.SIGTERM)
+
+        # 6) Malformed and unreadable config/pipeline-class-reserve fail closed (wait naming the file).
+        for bad_name, bad_val in (('malformed-text', 'bogus\n'), ('leading-zero', '04\n'),
+                                  ('negative', '-2\n'), ('two-lines', '2\n3\n'), ('comment-only', '# comment only\n'),
+                                  ('comment', '# reserve one S\nslack\n'), ('empty', ''), ('dangling-file', None),
+                                  ('dangling-dir', None), ('fifo', None), ('fifo-link', None),
+                                  ('directory', None), ('oversize', 'slack' + ' ' * 4096 + '\n')):
+            folder, db, env = case('class-reserve-bad-' + bad_name, measured=True, available=40 * GIB)
+            cfg = folder / 'fmhome' / 'config' / 'pipeline-class-reserve'
+            if bad_name == 'dangling-dir':
+                cfg.parent.symlink_to(folder / 'missing-config')
+            else:
+                cfg.parent.mkdir(parents=True, exist_ok=True)
+            if bad_name == 'dangling-file':
+                cfg.symlink_to(folder / 'missing-reserve')
+            elif bad_name == 'fifo':
+                os.mkfifo(cfg)
+            elif bad_name == 'fifo-link':
+                os.mkfifo(folder / 'reserve-fifo')
+                cfg.symlink_to(folder / 'reserve-fifo')
+            elif bad_name == 'directory':
+                cfg.mkdir()
+            elif bad_val is not None:
+                cfg.write_text(bad_val)
+            bad = launch(cli + ['pipeline-start', '--priority', 'machinery', '--', 'touch', str(folder / 'bad.m')],
+                         env, folder / 'bad')
+            pending(folder, 1)
+            wait_for(lambda: ('unknown: class reserve config' in (folder / 'bad.stderr').read_text()
+                              and 'pipeline-class-reserve' in (folder / 'bad.stderr').read_text()),
+                     bad_name + ' fails closed')
+            harm('class-reserve-malformed', not (folder / 'bad.m').exists(), bad_name, (folder / 'bad.stderr').read_text())
+            os.killpg(bad.pid, signal.SIGTERM)
+            finish(bad, -signal.SIGTERM)
+
+        if os.geteuid() != 0:
+            folder, db, env = case('class-reserve-unreadable', measured=True, available=40 * GIB)
+            cfg = folder / 'fmhome' / 'config' / 'pipeline-class-reserve'
+            cfg.parent.mkdir(parents=True, exist_ok=True)
+            cfg.write_text('slack\n')
+            cfg.chmod(0o000)
+            try:
+                unr = launch(cli + ['pipeline-start', '--priority', 'machinery', '--', 'touch', str(folder / 'unr.m')],
+                             env, folder / 'unr')
+                pending(folder, 1)
+                wait_for(lambda: 'class reserve config' in (folder / 'unr.stderr').read_text()
+                                 and 'unreadable' in (folder / 'unr.stderr').read_text(),
+                         'unreadable config fails closed')
+                harm('class-reserve-unreadable', not (folder / 'unr.m').exists(),
+                     'chmod000', (folder / 'unr.stderr').read_text())
+                os.killpg(unr.pid, signal.SIGTERM)
+                finish(unr, -signal.SIGTERM)
+            finally:
+                cfg.chmod(0o600)
+
     for name, body in (('P5.errors.fallback no A counts visible runs at R', no_term_counts_r),
                        ('P5.preempt.cancel a cancel before COMMAND begins', cancel_before_command),
                        ('P5.lock a start is uncounted only while a counted run is on its branch', branch_coverage),
@@ -2443,7 +2687,8 @@ while not (folder / ('release-' + intent)).exists(): time.sleep(0.05)
                        ('Main 3852 one run covers every start on its branch, none on another', one_run_covers_branch),
                        ('Main 1712 a nested claimant is covered only on its own branch', nested_claimant_own_branch),
                        ('Main 1712 a stranger row before the claim leaves the client its own decision', stranger_row_before_claim),
-                       ('Main 3852 a CI-ready or parked run on the start\'s branch covers nothing', parked_run_covers_nothing)):
+                       ('Main 3852 a CI-ready or parked run on the start\'s branch covers nothing', parked_run_covers_nothing),
+                       ('Class headroom reserve protects high-priority starts from other saturation', class_headroom_reserve)):
         r28_case(name, body)
     (root / 'r28-admission.json').write_text(json.dumps(r28, indent=2))
     print(json.dumps(dict(r28=r28)), flush=True)
