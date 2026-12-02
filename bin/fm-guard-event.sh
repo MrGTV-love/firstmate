@@ -14,7 +14,7 @@
 #                           else main); an allow clears only its own class's denies
 #   --no-opportunity        one more rule row for an operation already counted
 #   --system <name>         default firstmate
-#   --guard-version <v>     default 1
+#   --guard-version <v>     default 2
 #   --head <sha>            refused/allowed commit, for read-only detection
 #   --base <ref>            base branch, for read-only detection
 #   --log <path>            default FM_GUARD_EVENT_LOG, else home's state log
@@ -32,7 +32,7 @@ GUARD=$1 DECISION=${2:-}
 case "$DECISION" in deny|warn|allow|error|bypass) ;; *) exit 0 ;; esac
 shift 2
 SOURCE_OK=true ELAPSED_MS=0 CLEARED_BY='' REPEAT=1 OVERRIDE=false
-SYSTEM=firstmate GUARD_VERSION=1 SESSION='' LOG='' RULE=$GUARD TASK=${FM_TASK_ID:-}
+SYSTEM=firstmate GUARD_VERSION=2 SESSION='' LOG='' RULE=$GUARD TASK=${FM_TASK_ID:-}
 HEAD='' BASE='' ACTOR=${FM_TASK_ID:+worker} OPPORTUNITY=true
 ACTOR=${ACTOR:-main}
 while [ $# -gt 0 ]; do

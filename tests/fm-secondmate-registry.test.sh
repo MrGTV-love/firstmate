@@ -1,0 +1,198 @@
+#!/usr/bin/env bash
+# Behavioral contract tests for state/homes-manifest.json (fm-homes-manifest.v1)
+# produced by bin/fm-secondmate-registry-lib.sh and synced across
+# bin/fm-home-seed.sh, bin/fm-remote-home-seed.sh, bin/fm-teardown.sh, and
+# bin/fm-bootstrap.sh.
+set -eu
+
+# shellcheck source=tests/lib.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+
+TMP_ROOT=$(fm_test_tmproot fm-secondmate-registry)
+trap fm_test_cleanup EXIT
+
+# shellcheck source=bin/fm-secondmate-registry-lib.sh
+. "$ROOT/bin/fm-secondmate-registry-lib.sh"
+
+stat_mtime_inode() {  # <path>
+  python3 -c 'import os,sys; st=os.lstat(sys.argv[1]); print(f"{st.st_mtime_ns}:{st.st_ino}:{st.st_mode & 0o777:03o}")' "$1"
+}
+
+test_absent_registry_emits_empty_manifest_with_0600() {
+  local case_dir="$TMP_ROOT/absent" manifest meta
+  mkdir -p "$case_dir"
+  secondmate_registry_sync_manifest "$case_dir/data/secondmates.md" "$case_dir/state" \
+    || fail "absent registry sync failed: $SECONDMATE_REGISTRY_ERROR"
+  manifest="$case_dir/state/homes-manifest.json"
+  assert_present "$manifest" "manifest must be created when registry is absent"
+  assert_equals '{"schema":"fm-homes-manifest.v1","entries":[],"unparsed_lines":0}' \
+    "$(cat "$manifest")" "absent registry manifest contents"
+  meta=$(stat_mtime_inode "$manifest")
+  assert_equals "600" "${meta##*:}" "manifest permissions must be 0600"
+  pass "absent registry materializes empty fm-homes-manifest.v1 with mode 0600"
+}
+
+test_mixed_entries_omit_prose_and_count_unparsed_lines() {
+  local case_dir="$TMP_ROOT/mixed" reg manifest raw
+  mkdir -p "$case_dir/data" "$case_dir/state"
+  reg="$case_dir/data/secondmates.md"
+  cat > "$reg" <<'EOF'
+# Secondmates
+
+Intro prose line that is not a bullet.
+- sm-alpha - Handles alpha (with parens; and semicolons) work (home: /abs/path/to/alpha; scope: alpha scope (nested; notes); projects: app-a, app-b; added 2026-10-29)
+- broken-bullet-without-structured-suffix
+- sm-remote - Remote box summary (host: box.tailnet; root: /srv/fm; home: /srv/homes/remote; scope: remote; work; projects: app-r; added 2026-11-01)
+- another-malformed - missing suffix fields
+EOF
+  secondmate_registry_sync_manifest "$reg" "$case_dir/state" \
+    || fail "mixed registry sync failed: $SECONDMATE_REGISTRY_ERROR"
+  manifest="$case_dir/state/homes-manifest.json"
+  raw=$(cat "$manifest")
+  assert_equals \
+    '{"schema":"fm-homes-manifest.v1","entries":[{"id":"sm-alpha","home":"/abs/path/to/alpha","remote":false,"host":null},{"id":"sm-remote","home":"/srv/homes/remote","remote":true,"host":"box.tailnet"}],"unparsed_lines":2}' \
+    "$raw" "mixed manifest JSON"
+  assert_not_contains "$raw" "Handles alpha" "prose summary leaked into manifest"
+  assert_not_contains "$raw" "alpha scope" "prose scope leaked into manifest"
+  assert_not_contains "$raw" "app-a" "projects field leaked into manifest"
+  pass "mixed local/remote entries use secondmate_registry_parse_line, omit prose, and count unparsed bullets"
+}
+
+test_idempotent_sync_preserves_mtime_and_refuses_symlinks() {
+  local case_dir="$TMP_ROOT/idempotent" reg manifest before after rc=0 sentinel
+  mkdir -p "$case_dir/data" "$case_dir/state" "$case_dir/outside"
+  reg="$case_dir/data/secondmates.md"
+  printf -- '- sm-one - One summary (home: /tmp/sm-one; scope: one; projects: ; added 2026-11-01)\n' > "$reg"
+  secondmate_registry_sync_manifest "$reg" "$case_dir/state" || fail "initial sync failed"
+  manifest="$case_dir/state/homes-manifest.json"
+  touch -t 202001010000 "$manifest"
+  before=$(stat_mtime_inode "$manifest")
+  secondmate_registry_sync_manifest "$reg" "$case_dir/state" || fail "idempotent sync failed"
+  after=$(stat_mtime_inode "$manifest")
+  assert_equals "$before" "$after" "byte-identical sync must keep mtime and inode unchanged"
+
+  printf -- '- sm-two - Two summary (home: /tmp/sm-two; scope: two; projects: ; added 2026-11-02)\n' >> "$reg"
+  secondmate_registry_sync_manifest "$reg" "$case_dir/state" || fail "updated sync failed"
+  after=$(stat_mtime_inode "$manifest")
+  [ "$before" != "$after" ] || fail "changed registry must replace manifest atomically"
+  assert_equals "2" "$(jq -r '.entries | length' "$manifest")" "updated entry count"
+
+  # Refuse symlinked state_dir.
+  ln -s "$case_dir/outside" "$case_dir/state-link"
+  rc=0
+  secondmate_registry_sync_manifest "$reg" "$case_dir/state-link" || rc=$?
+  [ "$rc" -ne 0 ] || fail "symlinked state_dir must be refused"
+  assert_absent "$case_dir/outside/homes-manifest.json" "symlinked state_dir must not write outside"
+
+  # Refuse symlinked target file.
+  sentinel="$case_dir/outside/sentinel.json"
+  printf 'untouched\n' > "$sentinel"
+  rm -f "$manifest"
+  ln -s "$sentinel" "$manifest"
+  rc=0
+  secondmate_registry_sync_manifest "$reg" "$case_dir/state" || rc=$?
+  [ "$rc" -ne 0 ] || fail "symlinked homes-manifest.json must be refused"
+  assert_equals "untouched" "$(cat "$sentinel")" "symlinked target must remain untouched"
+
+  # Refuse symlinked registry file.
+  rm -f "$manifest"
+  ln -s "$reg" "$case_dir/data/reg-link.md"
+  rc=0
+  secondmate_registry_sync_manifest "$case_dir/data/reg-link.md" "$case_dir/state" || rc=$?
+  [ "$rc" -ne 0 ] || fail "symlinked registry must be refused"
+  pass "cmp -s preserves mtime on unchanged sync and symlinks on state_dir, target, and registry are refused"
+}
+
+test_home_seed_teardown_remote_rollback_and_bootstrap_sync() {
+  local case_dir="$TMP_ROOT/lifecycle" main_home sub_home sub_real fakebin out rc=0 before after
+  main_home="$case_dir/main-home"
+  sub_home="$case_dir/sm-local"
+  mkdir -p "$main_home/data" "$main_home/state" "$main_home/config" "$main_home/projects" "$case_dir/user-home"
+  printf 'manual\n' > "$main_home/config/backlog-backend"
+  printf 'tmux\n' > "$main_home/config/backend"
+  printf '%s\n' "$$" > "$main_home/state/.lock"
+
+  # Seed a local project-less secondmate home -> homes-manifest.json records it.
+  out=$(FM_HOME="$main_home" HOME="$case_dir/user-home" \
+    FM_SECONDMATE_CHARTER="Maintain internal firstmate tooling." \
+    FM_SECONDMATE_SCOPE="firstmate internal tooling" \
+    "$ROOT/bin/fm-home-seed.sh" sm-local "$sub_home" --no-projects 2>&1) \
+    || fail "fm-home-seed.sh failed: $out"
+  sub_real=$(cd "$sub_home" && pwd -P)
+  assert_present "$main_home/state/homes-manifest.json" "fm-home-seed.sh did not create homes-manifest.json"
+  assert_equals "[{\"id\":\"sm-local\",\"home\":\"$sub_real\",\"remote\":false,\"host\":null}]" \
+    "$(jq -c '.entries' "$main_home/state/homes-manifest.json")" \
+    "manifest entry after local seed"
+
+  # Failed fm-remote-home-seed.sh preflight rolls back both data/secondmates.md and homes-manifest.json.
+  fakebin=$(fm_fakebin "$case_dir")
+  cat > "$fakebin/ssh" <<'SH'
+#!/usr/bin/env bash
+exit 1
+SH
+  chmod +x "$fakebin/ssh"
+  rc=0
+  out=$(PATH="$fakebin:$PATH" FM_HOME="$main_home" HOME="$case_dir/user-home" \
+    FM_SECONDMATE_CHARTER="Handle remote tasks." \
+    FM_SECONDMATE_SCOPE="remote tasks" \
+    "$ROOT/bin/fm-remote-home-seed.sh" sm-rem badbox /srv/fm /srv/sm-rem --no-projects 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "remote seed with failing ssh should have failed: $out"
+  assert_equals "[{\"id\":\"sm-local\",\"home\":\"$sub_real\",\"remote\":false,\"host\":null}]" \
+    "$(jq -c '.entries' "$main_home/state/homes-manifest.json")" \
+    "remote seed rollback must restore homes-manifest.json"
+
+  # Retiring sm-local via fm-teardown.sh updates homes-manifest.json to remove it.
+  cat > "$fakebin/tmux" <<'SH'
+#!/usr/bin/env bash
+exit 0
+SH
+  chmod +x "$fakebin/tmux"
+  cat > "$main_home/state/sm-local.meta" <<EOF
+window=firstmate:fm-sm-local
+worktree=$sub_real
+project=$sub_real
+harness=echo
+kind=secondmate
+backend=tmux
+mode=secondmate
+yolo=off
+home=$sub_real
+projects=
+EOF
+  out=$(PATH="$fakebin:$PATH" FM_HOME="$main_home" HOME="$case_dir/user-home" \
+    FM_STATE_OVERRIDE="$main_home/state" FM_DATA_OVERRIDE="$main_home/data" \
+    FM_CONFIG_OVERRIDE="$main_home/config" FM_PROJECTS_OVERRIDE="$main_home/projects" \
+    "$ROOT/bin/fm-teardown.sh" sm-local 2>&1) || fail "fm-teardown.sh failed: $out"
+  assert_equals '[]' "$(jq -c '.entries' "$main_home/state/homes-manifest.json")" \
+    "teardown must remove retired secondmate from homes-manifest.json"
+
+  # Bootstrap sync: detect-only writes nothing; mutable local phase materializes and stays idempotent.
+  rm -f "$main_home/state/homes-manifest.json"
+  printf -- '- sm-boot - Boot test (home: /tmp/sm-boot; scope: boot; projects: ; added 2026-11-05)\n' \
+    > "$main_home/data/secondmates.md"
+  FM_HOME="$main_home" HOME="$case_dir/user-home" \
+    FM_BOOTSTRAP_DETECT_ONLY=1 FM_BOOTSTRAP_NETWORK=skip \
+    "$ROOT/bin/fm-bootstrap.sh" >/dev/null 2>&1 || true
+  assert_absent "$main_home/state/homes-manifest.json" "detect-only bootstrap must not write homes-manifest.json"
+
+  FM_HOME="$main_home" HOME="$case_dir/user-home" \
+    FM_BOOTSTRAP_NETWORK=skip \
+    "$ROOT/bin/fm-bootstrap.sh" >/dev/null 2>&1 || true
+  assert_present "$main_home/state/homes-manifest.json" "bootstrap did not materialize homes-manifest.json"
+  assert_equals '[{"id":"sm-boot","home":"/tmp/sm-boot","remote":false,"host":null}]' \
+    "$(jq -c '.entries' "$main_home/state/homes-manifest.json")" \
+    "bootstrap manifest contents"
+  touch -t 202001010000 "$main_home/state/homes-manifest.json"
+  before=$(stat_mtime_inode "$main_home/state/homes-manifest.json")
+  FM_HOME="$main_home" HOME="$case_dir/user-home" \
+    FM_BOOTSTRAP_NETWORK=skip \
+    "$ROOT/bin/fm-bootstrap.sh" >/dev/null 2>&1 || true
+  after=$(stat_mtime_inode "$main_home/state/homes-manifest.json")
+  assert_equals "$before" "$after" "repeat bootstrap must preserve homes-manifest.json mtime"
+  pass "fm-home-seed, fm-remote-home-seed rollback, fm-teardown, and fm-bootstrap keep homes-manifest.json synchronized"
+}
+
+test_absent_registry_emits_empty_manifest_with_0600
+test_mixed_entries_omit_prose_and_count_unparsed_lines
+test_idempotent_sync_preserves_mtime_and_refuses_symlinks
+test_home_seed_teardown_remote_rollback_and_bootstrap_sync

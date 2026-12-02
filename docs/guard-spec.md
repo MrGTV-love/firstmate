@@ -91,7 +91,9 @@ telemetry:     one event per rule decision, guard, rule, task, session, decision
 test:          the fixture that proves both the block and the pass; a comma-separated list when the proof spans files, naming at least one file; each item loses only its outer spaces and tabs and must exist exactly as written
 ```
 
-Registry-only fields carry what the audit scores: `tier`, `harm`, `exemptions`, `proxy`, `proxy_reason`, `precheck_gap`, `instrumented`, and `emitters`.
+Registry-only fields carry what the audit scores: `tier`, `harm`, `exemptions`, `proxy`, `proxy_reason`, `precheck_gap`, `instrumented`, `emitters`, and `friction_category`.
+At `schema_version` 2, every active guard entry in `docs/guards/registry.json` declares a closed `friction_category` value (`teardown_preservation`, `pretool_guard`, `merge_delivery`, `dispatch_control`, or `lab_harness`), and optional top-level `friction_aliases` map uppercase pilot friction-ledger family identifiers to those same categories.
+`bin/fm_guard_audit.py` enforces presence and closed-set membership whenever `schema_version` is 2 or higher, and refuses `schema_version` downgrades against `--base` in `new-or-touched` mode.
 `emitters` lists host files that take the guard's decision and emit its event when the invariant is defined in a library the host calls; the writer call is then proven in the emitter rather than in the owner.
 Optional `sites` entries provide phased fallback selectors (`{file, match, within?}`) while runtime modules migrate to semantic `<guard_id>` emission; see [Refusal sites](#refusal-sites).
 An active guard added after the audit is named in the registry's `beyond_audit_active`, and a retirement beyond the audit is listed in its `beyond_audit_retired`; both stay outside the audited inventory that `bin/fm_guard_audit.py --counts` balances against `audited`.
@@ -189,7 +191,7 @@ launch, so the cut threshold for reversible guards is cost 5, not cost 1.
 One JSON line per rule decision, appended to `state/guard-events.jsonl`:
 
 ```json
-{"ts":"2026-10-31T12:00:00Z","guard":"spawn-worktree-isolation","rule":"isolated-worktree","task":"task-a","version":"1","system":"firstmate","session":"task-a","decision":"deny","source_ok":true,"elapsed_ms":14,"cleared_by":"","repeat":1,"override":false,"head":"","base":"","actor":"main","opportunity":true}
+{"ts":"2026-10-31T12:00:00Z","guard":"spawn-worktree-isolation","rule":"isolated-worktree","task":"task-a","version":"2","system":"firstmate","session":"task-a","decision":"deny","source_ok":true,"elapsed_ms":14,"cleared_by":"","repeat":1,"override":false,"head":"","base":"","actor":"main","opportunity":true}
 ```
 
 `bin/fm-guard-event.sh` is the single best-effort writer; its header owns the CLI.

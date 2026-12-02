@@ -2188,6 +2188,7 @@ remote_secondmate_teardown() {
   tmp="$SECONDMATE_REG.tmp.$$"
   grep -vE "^- $ID( |$)" "$SECONDMATE_REG" > "$tmp" || true
   mv -f -- "$tmp" "$SECONDMATE_REG"
+  secondmate_registry_sync_manifest "$SECONDMATE_REG" "$STATE" >/dev/null 2>&1 || true
   [ ! -e "$CONFIG/fleet-ledger" ] || FM_HOME=$FM_HOME FM_STATE_OVERRIDE=$STATE FM_CONFIG_OVERRIDE=$CONFIG "$SCRIPT_DIR/fm-fleet-ledger.sh" cleaned_up "$ID" || true
   status_retire_presentation_task "$STATE" "$ID" || return 1
   fm_backlog_atomic_transition remove "$STATE/$ID.meta" "task record" "$STATE" || return 1
@@ -7546,7 +7547,7 @@ cleanup_firstmate_home_children() {
           cleanup_firstmate_home_children "$child_home" || return $?
           remove_firstmate_home "$child_home" "child firstmate home" "$child_id" "$home/data/secondmates.md" || return $?
         fi
-        remove_secondmate_registry_entry "$child_id" "$home/data/secondmates.md" || return 1
+        remove_secondmate_registry_entry "$child_id" "$home/data/secondmates.md" "$sub_state" || return 1
         ;;
       orca)
         if [ -n "$child_wt" ] && [ -d "$child_wt" ]; then
@@ -7681,11 +7682,12 @@ cleanup_firstmate_home_children() {
 }
 
 remove_secondmate_registry_entry() {
-  local id=$1 reg=$2 tmp
+  local id=$1 reg=$2 state_dir=${3:-} tmp
   [ -f "$reg" ] || return 0
   tmp="$reg.tmp.$$"
   grep -vE "^- $id( |$)" "$reg" > "$tmp" || true
   mv "$tmp" "$reg"
+  [ -z "$state_dir" ] || secondmate_registry_sync_manifest "$reg" "$state_dir" >/dev/null 2>&1 || true
 }
 
 teardown_launch_home_token() {
@@ -8254,7 +8256,7 @@ if [ "$KIND" = secondmate ]; then
     pending_replies_cleanup_for_task "$STATE/pending-replies" "$PENDING_REPLIES_DIR_REAL" \
       || { echo "error: local pending-reply cleanup failed; preserving the secondmate route for retry" >&2; exit 1; }
   fi
-  remove_secondmate_registry_entry "$ID" "$SECONDMATE_REG" || exit 1
+  remove_secondmate_registry_entry "$ID" "$SECONDMATE_REG" "$STATE" || exit 1
 fi
 remove_grok_turnend_auth "$STATE" "$ID" || exit 1
 remove_kimi_turnend_auth "$STATE" "$ID" || exit 1

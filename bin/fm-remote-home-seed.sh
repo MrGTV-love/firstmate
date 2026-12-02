@@ -237,9 +237,14 @@ if ! secondmate_registry_validate_bindings "$REG" secondmate_registry_path_key "
   if [ "$REG_EXISTED" -eq 1 ]; then cp "$TMP/registry.before" "$REG"; else rm -f -- "$REG"; fi
   die "$SECONDMATE_REGISTRY_ERROR"
 fi
+if ! secondmate_registry_sync_manifest "$REG" "$STATE"; then
+  if [ "$REG_EXISTED" -eq 1 ]; then cp "$TMP/registry.before" "$REG"; else rm -f -- "$REG"; fi
+  die "$SECONDMATE_REGISTRY_ERROR"
+fi
 
 restore_registry_and_brief() {
   if [ "$REG_EXISTED" -eq 1 ]; then cp "$TMP/registry.before" "$REG"; else rm -f -- "$REG"; fi
+  secondmate_registry_sync_manifest "$REG" "$STATE" >/dev/null 2>&1 || true
   [ "$BRIEF_CREATED" -eq 0 ] || rm -f -- "$BRIEF"
 }
 

@@ -25,7 +25,7 @@ const DECISION_MS = 300_000;
 const BACKOFF_MS = 1_000;
 const RETRYABLE_FAILURES: ReadonlySet<GuardFailureType> = new Set(["TimeoutError", "TypeError", "Error"]);
 const lib = resolve(dirname(fileURLToPath(import.meta.url)), "../../fm-typesafe-lib.sh");
-/** The optional fm-friction.v1 writer (docs/configuration.md "Friction ledger"); every pre-tool refusal is mirrored under this guard id. */
+/** The optional fm-friction.v1.1 writer (docs/configuration.md "Friction ledger"); every pre-tool refusal is mirrored under this guard id. */
 const FRICTION_WRITER = resolve(dirname(fileURLToPath(import.meta.url)), "../../fm-friction-ledger.py");
 export const FRICTION_GUARD_ID = "FM-JEV-GUARD";
 // Optional telemetry only, so the writer is stopped at this bound and the refusal stands; never the decision budget.

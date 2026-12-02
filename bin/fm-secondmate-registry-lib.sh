@@ -309,3 +309,122 @@ secondmate_registry_validate_bindings() {
   fi
   return 0
 }
+
+# Materialize the closed fm-homes-manifest.v1 JSON file at
+# <state_dir>/homes-manifest.json using secondmate_registry_parse_line as the
+# single parser of data/secondmates.md. Emits only {id, home, remote, host} and
+# unparsed_lines (zero prose summary, scope, or projects). Atomic 0600 publish
+# skipped via cmp -s when byte-identical so mtime stays stable.
+secondmate_registry_sync_manifest() {
+  local reg=${1:-} state_dir=${2:-} target tmp entries_tmp line unparsed=0 rc=0
+  SECONDMATE_REGISTRY_ERROR=
+  if [ "$#" -ne 2 ] || [ -z "$reg" ] || [ -z "$state_dir" ]; then
+    SECONDMATE_REGISTRY_ERROR="usage: secondmate_registry_sync_manifest <reg_path> <state_dir>"
+    return 1
+  fi
+  if [ -L "$state_dir" ]; then
+    SECONDMATE_REGISTRY_ERROR="state directory must not be a symlink: $state_dir"
+    return 1
+  fi
+  if [ -e "$state_dir" ] && [ ! -d "$state_dir" ]; then
+    SECONDMATE_REGISTRY_ERROR="state path is not a directory: $state_dir"
+    return 1
+  fi
+  if [ ! -d "$state_dir" ]; then
+    mkdir -p "$state_dir" 2>/dev/null || {
+      SECONDMATE_REGISTRY_ERROR="cannot create state directory: $state_dir"
+      return 1
+    }
+  fi
+  if [ -L "$state_dir" ] || [ ! -d "$state_dir" ]; then
+    SECONDMATE_REGISTRY_ERROR="state directory is unavailable or unsafe: $state_dir"
+    return 1
+  fi
+  target="$state_dir/homes-manifest.json"
+  if [ -L "$target" ] || { [ -e "$target" ] && [ ! -f "$target" ]; }; then
+    SECONDMATE_REGISTRY_ERROR="homes manifest target must be a regular file: $target"
+    return 1
+  fi
+  if [ -L "$reg" ] || { [ -e "$reg" ] && [ ! -f "$reg" ]; }; then
+    SECONDMATE_REGISTRY_ERROR="secondmate registry is unavailable or unsafe: $reg"
+    return 1
+  fi
+  if ! command -v jq >/dev/null 2>&1; then
+    SECONDMATE_REGISTRY_ERROR="jq is required to sync homes manifest"
+    return 1
+  fi
+  tmp=$(mktemp "$state_dir/.homes-manifest.json.tmp.XXXXXX" 2>/dev/null) || {
+    SECONDMATE_REGISTRY_ERROR="cannot create homes manifest temp file in $state_dir"
+    return 1
+  }
+  entries_tmp=$(mktemp "${TMPDIR:-/tmp}/fm-homes-manifest-entries.XXXXXX" 2>/dev/null) || {
+    rm -f -- "$tmp"
+    SECONDMATE_REGISTRY_ERROR="cannot create homes manifest staging file"
+    return 1
+  }
+  chmod 600 "$tmp" 2>/dev/null || {
+    rm -f -- "$tmp" "$entries_tmp"
+    SECONDMATE_REGISTRY_ERROR="cannot set permissions on homes manifest temp file"
+    return 1
+  }
+  if [ -f "$reg" ]; then
+    if [ ! -r "$reg" ]; then
+      rm -f -- "$tmp" "$entries_tmp"
+      SECONDMATE_REGISTRY_ERROR="secondmate registry is unreadable: $reg"
+      return 1
+    fi
+    while IFS= read -r line || [ -n "$line" ]; do
+      case "$line" in
+        "- "*)
+          if secondmate_registry_parse_line "$line"; then
+            printf '%s\n%s\n%s\n%s\n' \
+              "$SECONDMATE_REGISTRY_ID" \
+              "$SECONDMATE_REGISTRY_HOME" \
+              "$SECONDMATE_REGISTRY_REMOTE" \
+              "$SECONDMATE_REGISTRY_HOST" >> "$entries_tmp"
+          else
+            unparsed=$((unparsed + 1))
+          fi
+          ;;
+      esac
+    done < "$reg"
+  fi
+  # shellcheck disable=SC2016 # $lines is a jq variable, not a shell one.
+  if ! jq -Rsc --argjson unparsed "$unparsed" '
+    split("\n") as $lines |
+    {
+      schema: "fm-homes-manifest.v1",
+      entries: [
+        range(0; ($lines | length) - 1; 4) |
+        {
+          id: $lines[.],
+          home: $lines[. + 1],
+          remote: ($lines[. + 2] == "1"),
+          host: (if $lines[. + 2] == "1" then $lines[. + 3] else null end)
+        }
+      ],
+      unparsed_lines: $unparsed
+    }
+  ' < "$entries_tmp" > "$tmp" 2>/dev/null; then
+    rm -f -- "$tmp" "$entries_tmp"
+    SECONDMATE_REGISTRY_ERROR="failed to encode homes manifest JSON"
+    return 1
+  fi
+  rm -f -- "$entries_tmp"
+  if command -v cmp >/dev/null 2>&1 && [ -f "$target" ] && [ ! -L "$target" ] && cmp -s "$tmp" "$target" 2>/dev/null; then
+    rm -f -- "$tmp"
+    return 0
+  fi
+  if [ -L "$target" ] || { [ -e "$target" ] && [ ! -f "$target" ]; }; then
+    rm -f -- "$tmp"
+    SECONDMATE_REGISTRY_ERROR="homes manifest target must be a regular file: $target"
+    return 1
+  fi
+  mv -f -- "$tmp" "$target" 2>/dev/null || {
+    rc=$?
+    rm -f -- "$tmp"
+    SECONDMATE_REGISTRY_ERROR="failed to publish homes manifest: $target"
+    return "$rc"
+  }
+  return 0
+}

@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
-"""Optional fm-friction.v1 telemetry; never a policy engine.
+"""Optional fm-friction.v1.1 telemetry; never a policy engine.
 
 Usage: FM_HOME=/absolute/home python3 bin/fm-friction-ledger.py < event.json
        ... fm-friction-ledger.py refusal GUARD RULE KIND SUBJECT EXIT_KIND TASK REVISION_FILE
        ... fm-friction-ledger.py outcome OUTCOME GUARD KIND SUBJECT TASK
-The stdin interface validates a complete event; refusal constructs a blocked event
-with hashed subject/task identities and source-file revision, never raw payloads.
+The stdin interface validates a complete event (fm-friction.v1 or fm-friction.v1.1);
+refusal constructs a fm-friction.v1.1 blocked event with friction_category from
+docs/guards/registry.json, hashed subject/task identities, and source-file revision,
+never raw payloads.
 FM_FRICTION_OPERATION_ID/EPISODE_ID, when supplied, are used instead of the event id.
-outcome appends a follow-up only for the supplied FM_FRICTION_OPERATION_ID, only when
-that operation already holds a blocked event for the same guard, task and subject
-(an empty SUBJECT means the whole operation), and a terminal outcome only once.
+outcome appends a fm-friction.v1.1 follow-up only for the supplied FM_FRICTION_OPERATION_ID,
+only when that operation already holds a blocked event (v1 or v1.1) for the same guard,
+task and subject (an empty SUBJECT means the whole operation), and a terminal outcome only once.
 Only explicit FM_HOME selects state/friction.jsonl; overrides and cwd cannot redirect it.
 One locked O_APPEND write publishes a bounded line. Duplicate event_id is a no-op.
 Lock contention is bounded. A corrupt/partial history is retained, never repaired or
@@ -37,7 +39,46 @@ TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}\Z")
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}\Z")
 OUTCOMES = {"blocked", "worked-around", "bypassed", "retried", "retry-succeeded", "completed", "abandoned", "escalated"}
 TERMINAL = {"retry-succeeded", "completed", "abandoned"}
-FIELDS = {"schema", "event_id", "at", "guard_id", "rule_id", "guard_revision", "task_id", "actor", "execution_kind", "subject", "attempt_id", "operation_id", "episode_id", "outcome", "reason", "exit_printed", "exit_kind", "proof_digest", "theater", "new_information", "first_block_at", "elapsed_ms", "adjudication"}
+FIELDS_V1 = {"schema", "event_id", "at", "guard_id", "rule_id", "guard_revision", "task_id", "actor", "execution_kind", "subject", "attempt_id", "operation_id", "episode_id", "outcome", "reason", "exit_printed", "exit_kind", "proof_digest", "theater", "new_information", "first_block_at", "elapsed_ms", "adjudication"}
+FIELDS_V1_1 = FIELDS_V1 | {"friction_category"}
+FIELDS = FIELDS_V1_1
+FRICTION_CATEGORIES_REGISTRY = {"teardown_preservation", "pretool_guard", "merge_delivery", "dispatch_control", "lab_harness"}
+FRICTION_CATEGORIES = FRICTION_CATEGORIES_REGISTRY | {"unknown"}
+REGISTRY_PATH = Path(__file__).resolve().parent.parent / "docs" / "guards" / "registry.json"
+_REGISTRY_CACHE = {}
+
+
+def _load_registry_categories(path):
+    cached = _REGISTRY_CACHE.get(path)
+    if cached is not None:
+        return cached
+    mapping = {}
+    try:
+        raw = json.loads(Path(path).read_text(encoding="utf-8"))
+        if isinstance(raw, dict):
+            aliases = raw.get("friction_aliases")
+            if isinstance(aliases, dict):
+                for gid, cat in aliases.items():
+                    if isinstance(gid, str) and gid and isinstance(cat, str) and cat in FRICTION_CATEGORIES_REGISTRY:
+                        mapping[gid] = cat
+            guards = raw.get("guards")
+            if isinstance(guards, list):
+                for entry in guards:
+                    if isinstance(entry, dict):
+                        gid = entry.get("id")
+                        cat = entry.get("friction_category")
+                        if isinstance(gid, str) and gid and isinstance(cat, str) and cat in FRICTION_CATEGORIES_REGISTRY:
+                            mapping[gid] = cat
+    except (OSError, ValueError, TypeError, KeyError):
+        mapping = {}
+    _REGISTRY_CACHE[path] = mapping
+    return mapping
+
+
+def guard_category(guard_id):
+    if not isinstance(guard_id, str) or not guard_id:
+        return "unknown"
+    return _load_registry_categories(REGISTRY_PATH).get(guard_id, "unknown")
 
 
 class LedgerError(Exception):
@@ -58,7 +99,18 @@ def timestamp(value):
 
 
 def validate(event):
-    if not isinstance(event, dict) or set(event) != FIELDS or event["schema"] != "fm-friction.v1":
+    if not isinstance(event, dict):
+        raise LedgerError("invalid schema or fields")
+    schema = event.get("schema")
+    if schema == "fm-friction.v1":
+        if set(event) != FIELDS_V1:
+            raise LedgerError("invalid schema or fields")
+    elif schema == "fm-friction.v1.1":
+        if set(event) != FIELDS_V1_1:
+            raise LedgerError("invalid schema or fields")
+        if event["friction_category"] not in FRICTION_CATEGORIES:
+            raise LedgerError("invalid event category")
+    else:
         raise LedgerError("invalid schema or fields")
     for field in ("event_id", "guard_id", "rule_id", "actor", "attempt_id", "operation_id", "episode_id", "reason", "new_information"):
         if not isinstance(event[field], str) or not TOKEN.fullmatch(event[field]):
@@ -104,8 +156,9 @@ def refusal(args):
     event_id = os.environ.get("FM_FRICTION_EVENT_ID") or str(uuid.uuid4())
     attempt = os.environ.get("FM_FRICTION_ATTEMPT_ID") or event_id
     operation = os.environ.get("FM_FRICTION_OPERATION_ID") or attempt
-    return {"schema": "fm-friction.v1", "event_id": event_id, "at": now,
-            "guard_id": guard, "rule_id": rule, "guard_revision": digest(Path(revision_file).read_text()),
+    return {"schema": "fm-friction.v1.1", "event_id": event_id, "at": now,
+            "guard_id": guard, "friction_category": guard_category(guard),
+            "rule_id": rule, "guard_revision": digest(Path(revision_file).read_text()),
             "task_id": digest(task) if task else "unknown", "actor": os.environ.get("FM_FRICTION_ACTOR", "unknown"),
             "execution_kind": os.environ.get("FM_FRICTION_EXECUTION_KIND", "live"),
             "subject": {"kind": kind, "identity": digest(subject), "head": "unknown"},
@@ -143,8 +196,9 @@ def outcome(args):
             began = dt.datetime.fromisoformat(first["first_block_at"][:-1] + "+00:00")
             elapsed = max(0, int((moment - began).total_seconds() * 1000))
         event_id = str(uuid.uuid4())
-        return {"schema": "fm-friction.v1", "event_id": event_id, "at": utc_stamp(moment),
-                "guard_id": guard, "rule_id": last["rule_id"], "guard_revision": last["guard_revision"],
+        return {"schema": "fm-friction.v1.1", "event_id": event_id, "at": utc_stamp(moment),
+                "guard_id": guard, "friction_category": last.get("friction_category") or guard_category(guard),
+                "rule_id": last["rule_id"], "guard_revision": last["guard_revision"],
                 "task_id": task_id, "actor": os.environ.get("FM_FRICTION_ACTOR", "unknown"),
                 "execution_kind": last["execution_kind"], "subject": last["subject"],
                 "attempt_id": event_id, "operation_id": operation, "episode_id": last["episode_id"],

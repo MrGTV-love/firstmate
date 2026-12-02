@@ -69,6 +69,7 @@ _VALID_LAYERS = frozenset({"impossible-by-construction", "machine-check", "runti
 _VALID_DECISIONS = frozenset({"deny", "warn", "allow"})
 _VALID_FAIL_DIRECTIONS = frozenset({"closed", "open"})
 _EVENT_DECISIONS = frozenset({"deny", "warn", "allow", "error", "bypass"})
+FRICTION_CATEGORIES_REGISTRY = frozenset({"teardown_preservation", "pretool_guard", "merge_delivery", "dispatch_control", "lab_harness"})
 _PY_FAST_TOKENS = ("fm-guard:", "fm_refuse", "fm_guard_event", "fm-guard-event.sh", "REFUSED", "GUARDS")
 _OTHER_FAST_TOKENS = ("fm-guard:", "fm_refuse", "fmRefuse", "fm_guard_event", "guardEvent", "fm-guard-event.sh", "REFUSED")
 
@@ -722,6 +723,23 @@ def audit_guards(
     if len(guards) != guards_count:
         violations.append(Finding("R1", "inventory", "registry guards array contains a non-object entry"))
 
+    raw_reg_schema = registry_obj.get("schema_version", 1)
+    if isinstance(raw_reg_schema, bool) or not isinstance(raw_reg_schema, int) or raw_reg_schema < 1:
+        violations.append(Finding("R1", "inventory", f"registry schema_version '{raw_reg_schema}' must be a positive integer"))
+        reg_schema_version = 1
+    else:
+        reg_schema_version = raw_reg_schema
+    if reg_schema_version >= 2 and "friction_aliases" in registry_obj:
+        aliases_raw = registry_obj.get("friction_aliases")
+        if not isinstance(aliases_raw, dict):
+            violations.append(Finding("R1", "inventory", "friction_aliases must be a JSON object mapping guard id to friction_category"))
+        else:
+            for alias_id, alias_cat in sorted(aliases_raw.items()):
+                if not isinstance(alias_id, str) or not alias_id:
+                    violations.append(Finding("R1", "inventory", "friction_aliases contains an empty guard id"))
+                elif not isinstance(alias_cat, str) or alias_cat not in FRICTION_CATEGORIES_REGISTRY:
+                    violations.append(Finding("R1", alias_id, f"friction_aliases category '{alias_cat}' is not in {sorted(FRICTION_CATEGORIES_REGISTRY)}"))
+
     spec_rel = registry_obj.get("spec")
     if isinstance(spec_rel, str) and spec_rel and not (root_dir / spec_rel).exists():
         registry_missing_count += 1
@@ -797,6 +815,13 @@ def audit_guards(
             violations.append(Finding("R3", gid, "trigger is empty"))
         if decision not in _VALID_DECISIONS:
             violations.append(Finding("R4", gid, f"decision '{decision}' is not deny, warn, or allow"))
+
+        if reg_schema_version >= 2:
+            fcat = entry.get("friction_category")
+            if not isinstance(fcat, str) or not fcat:
+                violations.append(Finding("R1", gid, "friction_category is not declared (required for schema_version >= 2)"))
+            elif fcat not in FRICTION_CATEGORIES_REGISTRY:
+                violations.append(Finding("R1", gid, f"friction_category '{fcat}' is not in {sorted(FRICTION_CATEGORIES_REGISTRY)}"))
 
         if not isinstance(remedy, str) or not remedy:
             violations.append(Finding("R2", gid, "remedy is empty"))
@@ -1052,6 +1077,10 @@ def audit_guards(
     reg_rel = _rel_under_root(root_dir, reg_file) or "docs/guards/registry.json"
     base_proc = _git(root_dir, "show", f"{base_ref}:{reg_rel}")
     touched_ids: set[str] = set()
+    base_reg_schema = 1
+    reg_schema_downgraded = False
+    aliases_changed = False
+    schema_invalid_changed = False
     cmp_ok = base_proc.returncode == 0
     if cmp_ok:
         try:
@@ -1059,6 +1088,14 @@ def audit_guards(
             if not isinstance(b_obj, dict) or not isinstance(b_obj.get("guards"), list):
                 cmp_ok = False
             else:
+                raw_base_sv = b_obj.get("schema_version", 1)
+                if isinstance(raw_base_sv, int) and not isinstance(raw_base_sv, bool):
+                    base_reg_schema = raw_base_sv
+                if reg_schema_version < base_reg_schema:
+                    reg_schema_downgraded = True
+                if raw_reg_schema != raw_base_sv and (isinstance(raw_reg_schema, bool) or not isinstance(raw_reg_schema, int) or raw_reg_schema < 1):
+                    schema_invalid_changed = True
+                aliases_changed = b_obj.get("friction_aliases") != registry_obj.get("friction_aliases")
                 was_map: dict[str, list[str]] = {}
                 now_map: dict[str, list[str]] = {}
                 for row in b_obj["guards"]:
@@ -1077,7 +1114,10 @@ def audit_guards(
         except json.JSONDecodeError:
             cmp_ok = False
 
-    matched_touched = any(f.subject_id in touched_ids for f in unallowlisted)
+    matched_touched = reg_schema_downgraded or schema_invalid_changed or any(
+        f.subject_id in touched_ids or (aliases_changed and "friction_aliases" in f.message)
+        for f in unallowlisted
+    )
     if emit_touched_telemetry:
         _emit_touched_event("error" if not cmp_ok else ("deny" if matched_touched else "allow"), cmp_ok, base_ref)
 
@@ -1096,8 +1136,16 @@ def audit_guards(
     scoped: list[Finding] = []
     if not cmp_ok:
         scoped.append(Finding("R1", "guard-lint-touched-registry", f"touched-registry comparison against '{base_ref}' failed; no touched guard is cleared"))
+    if reg_schema_downgraded:
+        scoped.append(Finding("R1", "inventory", f"registry schema_version downgraded from {base_reg_schema} to {reg_schema_version} against {base_ref}"))
     for f in unallowlisted:
-        if f.rule == "E2" or f.subject_id in touched_ids or (f.rule == "E1" and bool(guard_refs.get(f.subject_id, set()) & changed_files)):
+        if (
+            f.rule == "E2"
+            or f.subject_id in touched_ids
+            or (f.rule == "E1" and bool(guard_refs.get(f.subject_id, set()) & changed_files))
+            or (aliases_changed and "friction_aliases" in f.message)
+            or (schema_invalid_changed and "registry schema_version" in f.message)
+        ):
             scoped.append(f)
 
     allow_rel = _rel_under_root(root_dir, allow_file) or "docs/guards/lint-allowlist.json"

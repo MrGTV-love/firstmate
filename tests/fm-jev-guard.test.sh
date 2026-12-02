@@ -873,7 +873,7 @@ JS
 }
 
 # Every pre-tool refusal the audit recorded is mirrored into the optional
-# fm-friction.v1 ledger through the single writer; allows write nothing, a
+# fm-friction.v1.1 ledger through the single writer; allows write nothing, a
 # repeated event identity writes nothing, and a writer failure never changes
 # the refusal. Only digests and typed tokens reach the ledger.
 test_friction_refusal_ledger() {
@@ -895,14 +895,14 @@ test_friction_refusal_ledger() {
   digest_subject=$(sha text "t1:tool_call:write")
   digest_revision=$(sha file "$REPORT")
   jq -e --arg task "$digest_task" --arg subject "$digest_subject" --arg revision "$digest_revision" '
-    .schema == "fm-friction.v1" and .guard_id == "FM-JEV-GUARD" and .rule_id == "deterministic" and .outcome == "blocked"
+    .schema == "fm-friction.v1.1" and .friction_category == "pretool_guard" and .guard_id == "FM-JEV-GUARD" and .rule_id == "deterministic" and .outcome == "blocked"
     and .task_id == $task and .subject == {kind: "tool_call-write", identity: $subject, head: "unknown"}
     and .guard_revision == $revision and .actor == "worker" and .execution_kind == "test"
     and .exit_printed == true and .exit_kind == "machine" and .reason == "deterministic"
     and .theater == "unknown" and .new_information == "unknown" and .adjudication == "unknown"
     and .proof_digest == "unknown" and .elapsed_ms == null and .first_block_at == .at
     and .attempt_id == .event_id and .operation_id == .event_id and .episode_id == .event_id' <<<"$line" >/dev/null \
-    || fail "the Jev refusal event does not carry the expected fm-friction.v1 fields: $line"
+    || fail "the Jev refusal event does not carry the expected fm-friction.v1.1 fields: $line"
   scratch="$TMP_ROOT/friction-validate"
   mkdir -p "$scratch"
   printf '%s\n' "$line" | FM_HOME="$scratch" python3 "$ROOT/bin/fm-friction-ledger.py" 2>"$scratch/err"
@@ -992,7 +992,7 @@ JS
   guard_lines=$(grep -c "$guard_diagnostic" <<<"$out")
   [ "$writer_lines" -eq 1 ] || fail "the writer diagnostic was not printed exactly once, for the unwritable ledger: $out"
   [ "$guard_lines" -eq 1 ] || fail "the guard-side diagnostic was not printed exactly once, for the missing writer: $out"
-  pass "every pre-tool refusal mirrors one digest-only fm-friction.v1 event keyed by its audit branch; allows, repeated identities and writer failures write nothing and never change the refusal"
+  pass "every pre-tool refusal mirrors one digest-only fm-friction.v1.1 event keyed by its audit branch; allows, repeated identities and writer failures write nothing and never change the refusal"
 }
 
 test_bash_without_judgment

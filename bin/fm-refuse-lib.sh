@@ -4,7 +4,7 @@
 #   Lightweight semantic refusal (2-3 args, zero subprocess forks):
 #     fm_refuse GUARD_ID MESSAGE [REMEDY]
 #     fm_refuse_format GUARD_ID MESSAGE [REMEDY]
-#   Friction-ledger envelope refusal (7-8 args, fm-friction.v1):
+#   Friction-ledger envelope refusal (7-8 args, fm-friction.v1.1):
 #     fm_refuse GUARD RULE MISSING machine COMMAND SUBJECT_KIND SUBJECT [TASK]
 #     fm_refuse GUARD RULE MISSING human-only QUESTION SUBJECT_KIND SUBJECT [TASK]
 #

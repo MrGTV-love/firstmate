@@ -523,7 +523,41 @@ assert audit.main(["--root", str(clean), "--mode", "bogus"]) == 2
 assert audit.main(["--root", str(clean), "--no-such-flag"]) == 2
 assert audit.main(["--root", str(clean), "--dry-run"]) == 2
 assert audit.main(["--root", str(tmp / "no-such-root")]) == 2
+
+# --- (8) Registry schema_version 2 closed friction_category, friction_aliases, and downgrade refusal ---
+v2 = make_repo(git_init=True)
+edit_reg(v2, lambda r: r.update({"schema_version": 2}))
+rep_v2_missing = audit.audit_guards(v2)
+assert not rep_v2_missing.ok and any(f.rule == "R1" and f.subject_id == "gguard" and "friction_category" in f.message for f in rep_v2_missing.findings)
+
+for bad_cat in ("unknown", "other", "", 42):
+    edit_reg(v2, lambda r, bc=bad_cat: r["guards"][0].update({"friction_category": bc}))
+    rep_bad_cat = audit.audit_guards(v2)
+    assert not rep_bad_cat.ok and any(f.rule == "R1" and f.subject_id == "gguard" and "friction_category" in f.message for f in rep_bad_cat.findings)
+
+for good_cat in ("teardown_preservation", "pretool_guard", "merge_delivery", "dispatch_control", "lab_harness"):
+    edit_reg(v2, lambda r, gc=good_cat: r["guards"][0].update({"friction_category": gc}))
+    assert audit.audit_guards(v2).ok, f"expected valid friction_category {good_cat} to pass"
+
+# Upgrading 1 -> 2 passes new-or-touched when all touched guards carry valid friction_category.
+assert audit.audit_guards(v2, mode="new-or-touched", base_ref="HEAD", emit_touched_telemetry=False).ok
+
+# Valid friction_aliases passes; invalid alias category fails R1.
+edit_reg(v2, lambda r: r.update({"friction_aliases": {"FM-JEV-GUARD": "pretool_guard", "FM-TEARDOWN-PRESERVATION": "teardown_preservation"}}))
+assert audit.audit_guards(v2).ok
+git(v2, "commit", "-qam", "registry-v2")
+
+edit_reg(v2, lambda r: r.update({"friction_aliases": {"FM-JEV-GUARD": "unknown"}}))
+rep_bad_alias = audit.audit_guards(v2)
+assert not rep_bad_alias.ok and any(f.rule == "R1" and f.subject_id == "FM-JEV-GUARD" for f in rep_bad_alias.findings)
+rep_bad_alias_nt = audit.audit_guards(v2, mode="new-or-touched", base_ref="HEAD", emit_touched_telemetry=False)
+assert not rep_bad_alias_nt.ok and any(f.rule == "R1" and "friction_aliases" in f.message for f in rep_bad_alias_nt.findings)
+
+# Downgrading schema_version 2 -> 1 against --base is refused by new-or-touched.
+edit_reg(v2, lambda r: (r.update({"schema_version": 1}), r.pop("friction_aliases", None)))
+rep_down = audit.audit_guards(v2, mode="new-or-touched", base_ref="HEAD", emit_touched_telemetry=False)
+assert not rep_down.ok and any(f.rule == "R1" and f.subject_id == "inventory" and "downgraded" in f.message for f in rep_down.findings)
 PY
-pass "In-process Python fm_refuse.py and fm_guard_audit.py R1-R9, E1/E2, W1, X1, S5, and telemetry contracts"
+pass "In-process Python fm_refuse.py and fm_guard_audit.py R1-R9, E1/E2, W1, X1, S5, schema_version 2, and telemetry contracts"
 
 printf 'ok - fm-guard-audit\n'

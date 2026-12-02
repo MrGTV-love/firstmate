@@ -91,9 +91,10 @@ ledger_rows() {  # <jq filter>: print one compact row per ledger record
 }
 
 test_flag_on_records_the_task_lifecycle() {
-  local rows
+  local rows landed_commit
   make_case on-lifecycle on
   run_lifecycle
+  landed_commit=$(git -C "$PROJ_DIR" rev-parse --verify refs/heads/main)
 
   jq -e -s 'all(.[]; .v == 1 and (.ts | type) == "number" and (.task | type) == "string")' \
     "$HOME_DIR/state/fleet-ledger.jsonl" >/dev/null \
@@ -106,14 +107,14 @@ test_flag_on_records_the_task_lifecycle() {
 ["task.status","$TASK","resolved","pick-one"," [key=pick-one]  chose a"]
 ["task.status","$TASK",null,null,"partial line without its newline finished"]
 ["task.status","$TASK","done",null," ready in branch"]
-["task.merged","$TASK","local"]
+["task.merged","$TASK","local","$PROJ_DIR","fm/$TASK","$landed_commit"]
 ["task.cleaned_up","$TASK"]
 EOF
 )" "$rows" "ledger rows"
   assert_not_contains "$LEDGER_AFTER_POLL" "partial line" "the poll recorded a line before its newline arrived"
   assert_contains "$LEDGER_AFTER_POLL" '"state":"needs-decision"' "the watcher poll did not record the status lines"
   assert_absent "$HOME_DIR/state/.$TASK.fleet-ledger-offset" "cleanup left the task's ledger offset behind"
-  pass "flag on: dispatch, polled status lines, the local merge after its task's pending lines, and cleanup are recorded in order"
+  pass "flag on: dispatch, polled status lines, the local merge with project/branch/commit after its task's pending lines, and cleanup are recorded in order"
 }
 
 test_flag_on_records_a_pr_merge_once() {
@@ -479,6 +480,59 @@ test_flag_off_and_unwritable_ledger_for_the_new_records() {
   pass "flag off writes nothing, and an unwritable ledger fails with one line for the producer to ignore"
 }
 
+test_local_merge_optional_fields_and_commit_validation() {
+  local sha1=0123456789abcdef0123456789abcdef01234567
+  local sha256=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+  local rows rc=0 landed
+  make_case on-local-merge-args on
+  in_home "$ROOT/bin/fm-fleet-ledger.sh" merged m-bare local || fail "3-arg local merge failed"
+  in_home "$ROOT/bin/fm-fleet-ledger.sh" merged m-proj local /abs/proj || fail "4-arg local merge failed"
+  in_home "$ROOT/bin/fm-fleet-ledger.sh" merged m-branch local /abs/proj fm/custom || fail "5-arg local merge failed"
+  in_home "$ROOT/bin/fm-fleet-ledger.sh" merged m-sha1 local /abs/proj fm/custom "$sha1" || fail "6-arg sha1 failed"
+  in_home "$ROOT/bin/fm-fleet-ledger.sh" merged m-sha256 local /abs/proj fm/custom "$sha256" || fail "6-arg sha256 failed"
+  in_home "$ROOT/bin/fm-fleet-ledger.sh" merged m-empty local "" "" "" || fail "6-arg empty failed"
+  in_home "$ROOT/bin/fm-fleet-ledger.sh" merged m-bad-hex local /abs/proj fm/custom "not-a-sha" || fail "invalid commit must not fail"
+  in_home "$ROOT/bin/fm-fleet-ledger.sh" merged m-upper local /abs/proj fm/custom "0123456789ABCDEF0123456789abcdef01234567" || fail "uppercase commit must not fail"
+  in_home "$ROOT/bin/fm-fleet-ledger.sh" merged m-short local /abs/proj fm/custom "0123456789abcdef" || fail "short commit must not fail"
+  in_home "$ROOT/bin/fm-fleet-ledger.sh" merged m-nl local /abs/proj fm/custom "${sha1}"$'\n' || fail "newline commit must not fail"
+  in_home "$ROOT/bin/fm-fleet-ledger.sh" merged m-extra local /abs/proj fm/custom "$sha1" extra >/dev/null 2>&1 || rc=$?
+  assert_equals 2 "$rc" "7-arg merged local must fail with usage error"
+  rows=$(ledger_rows 'del(.ts)')
+  assert_equals "$(cat <<EOF
+{"v":1,"event":"task.merged","task":"m-bare","via":"local","project":null,"branch":null,"commit":null}
+{"v":1,"event":"task.merged","task":"m-proj","via":"local","project":"/abs/proj","branch":null,"commit":null}
+{"v":1,"event":"task.merged","task":"m-branch","via":"local","project":"/abs/proj","branch":"fm/custom","commit":null}
+{"v":1,"event":"task.merged","task":"m-sha1","via":"local","project":"/abs/proj","branch":"fm/custom","commit":"$sha1"}
+{"v":1,"event":"task.merged","task":"m-sha256","via":"local","project":"/abs/proj","branch":"fm/custom","commit":"$sha256"}
+{"v":1,"event":"task.merged","task":"m-empty","via":"local","project":null,"branch":null,"commit":null}
+{"v":1,"event":"task.merged","task":"m-bad-hex","via":"local","project":"/abs/proj","branch":"fm/custom","commit":null}
+{"v":1,"event":"task.merged","task":"m-upper","via":"local","project":"/abs/proj","branch":"fm/custom","commit":null}
+{"v":1,"event":"task.merged","task":"m-short","via":"local","project":"/abs/proj","branch":"fm/custom","commit":null}
+{"v":1,"event":"task.merged","task":"m-nl","via":"local","project":"/abs/proj","branch":"fm/custom","commit":null}
+EOF
+)" "$rows" "local merge optional field and commit coercion rows"
+
+  # Exercise fm-merge-local.sh with an explicit custom branch recorded in state/<id>.meta.
+  git -C "$WT_DIR" checkout -qb feat/custom-ship
+  printf 'custom\n' > "$WT_DIR/custom.txt"
+  git -C "$WT_DIR" add custom.txt
+  git -C "$WT_DIR" -c user.name='Firstmate Tests' -c user.email='tests@example.invalid' commit -qm 'custom'
+  cat > "$HOME_DIR/state/custom-land.meta" <<EOF
+kind=ship
+project=$PROJ_DIR
+worktree=$WT_DIR
+branch=feat/custom-ship
+mode=local-only
+yolo=off
+EOF
+  in_home "$ROOT/bin/fm-merge-local.sh" custom-land >/dev/null || fail "custom-branch local merge failed"
+  landed=$(git -C "$PROJ_DIR" rev-parse --verify refs/heads/main)
+  assert_equals "{\"v\":1,\"event\":\"task.merged\",\"task\":\"custom-land\",\"via\":\"local\",\"project\":\"$PROJ_DIR\",\"branch\":\"feat/custom-ship\",\"commit\":\"$landed\"}" \
+    "$(tail -n 1 "$HOME_DIR/state/fleet-ledger.jsonl" | jq -c 'del(.ts)')" \
+    "fm-merge-local custom branch ledger row"
+  pass "merged local records additive v:1 project/branch/commit, coerces invalid commits to null, and captures exact fast-forwarded tip in fm-merge-local.sh"
+}
+
 test_flag_on_records_the_task_lifecycle
 test_flag_on_records_a_pr_merge_once
 test_flag_on_records_a_pr_registration
@@ -496,3 +550,4 @@ test_closed_is_recorded_once_per_task_evidence_and_pr
 test_closed_is_recorded_again_after_a_new_dispatch
 test_answered_by_is_derived_from_home_role_and_source
 test_flag_off_and_unwritable_ledger_for_the_new_records
+test_local_merge_optional_fields_and_commit_validation
