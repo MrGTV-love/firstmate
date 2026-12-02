@@ -1,0 +1,241 @@
+
+===== S1 scaffold every variant; on-disk byte size must be < 4096 =====
+--mode no-mistakes                                             brief= 2871 bytes  render rc=0 render= 35836 bytes  rules=1 dod=1
+--mode no-mistakes --branch-prefix feat/ --base-branch release/2026.12 --herdr-lab brief= 2547 bytes  render rc=0 render= 38521 bytes  rules=1 dod=1
+--mode direct-PR                                               brief= 2869 bytes  render rc=0 render= 24784 bytes  rules=1 dod=1
+--mode direct-PR --forge forgejo --herdr-lab                   brief= 2519 bytes  render rc=0 render= 27392 bytes  rules=1 dod=1
+--mode direct-PR --forge gerrit --shape squash                 brief= 2895 bytes  render rc=0 render= 23412 bytes  rules=1 dod=1
+--mode local-only                                              brief= 2870 bytes  render rc=0 render= 21399 bytes  rules=1 dod=1
+--scout                                                        brief= 2968 bytes  render rc=0 render= 21082 bytes  rules=1 dod=1
+--scout --base-branch release/2026.12 --herdr-lab              brief= 2642 bytes  render rc=0 render= 23462 bytes  rules=1 dod=1
+
+===== S1b the compact ship brief on disk (# Setup headers) =====
+# Setup
+You are in a disposable git worktree of sample-proj, at a detached HEAD on a clean copy of its base branch.
+Base branch: release/2026.12
+Delivery contract: mode=no-mistakes
+Ship branch: feat/s1-2
+Brief format: compact-v1
+Herdr lifecycle: enabled
+
+
+===== S1c the compact scout brief # Setup =====
+# Setup
+You are in a disposable git worktree of sample-proj, at a detached HEAD on a clean copy of its base branch.
+Base branch: release/2026.12
+This is a SCOUT task: the deliverable is a written report, not a PR.
+Scout deliverable: <LAB>/main/data/s1-8/report.md
+Brief format: compact-v1
+Herdr lifecycle: enabled
+
+
+===== S1c2 section headings of the compact ship brief on disk (no fixed rules) =====
+3:# Task
+4:## Captain's intent
+7:## Firstmate spec
+12:### Out of scope
+14:# Setup
+22:## Definition Of Done (task)
+29:### Mandatory items
+36:### Supporting items
+39:### Hard gates
+42:### Honesty rule
+45:## How You're Graded
+
+===== S1d rendered launch contract headings (no-mistakes ship) =====
+5:# Task
+16:# Herdr isolation - HARD SAFETY CONTRACT
+39:# Setup
+55:# Rules
+147:# Waiting
+161:# Firstmate instruction inbox
+167:# Project memory
+171:# Definition of done
+
+===== S1e mode-specific Definition of done differs per mode (first 6 lines each) =====
+--- s1-1
+# Definition of done
+Delivery contract: mode=no-mistakes
+Ship branch: fm/s1-1
+The task is complete only when committed on your branch.
+When you believe it is complete, append `done [at=<epoch>]: {summary}` to the status file and stop.
+Firstmate will then instruct you to run /no-mistakes to validate and ship a PR.
+--- s1-3
+# Definition of done
+Delivery contract: mode=direct-PR
+Ship branch: fm/s1-3
+This task ships **direct-PR**: you raise the PR yourself, without the no-mistakes pipeline.
+The task is complete only when committed on your branch.
+When it is implemented and committed, push your branch and open a PR with `gh-axi` that is ready for review, not a draft.
+--- s1-6
+# Definition of done
+Delivery contract: mode=local-only
+Ship branch: fm/s1-6
+This task ships **local-only**: no remote, no PR, no pipeline.
+The task is complete only when committed on your branch `fm/s1-6`. Do NOT push, do NOT open a PR, do NOT merge.
+A `done:` is accepted when the named head is on this project's shared local branch, not only on a detached copy; the check tests that head, not merely that a branch moved.
+--- s1-7
+# Definition of done
+Write your findings to `<LAB>/main/data/s1-7/report.md`.
+The report must stand alone: what you did, what you found, the evidence (commands run, output, file:line references), and what you recommend.
+If your deliverable is a visual artifact the captain will review and iterate on, use the lavish-axi rule: arm your board with bin/fm-procevent-lavish.sh arm <artifact.html> --for <task-id>; never run 
+Before reporting the findings ready, read `<WORKTREE>/.agents/skills/captain-hold-lifecycle/SKILL.md` and inventory the whole report and any visual review for genuine unresolved captain choices. Inclu
+Do not invoke the captain-hold mutation commands or write protected task metadata from this worker. Send the report path and complete semantic inventory to the supervising firstmate through the status
+
+===== S2 spawn size cap boundaries. A passing cap is shown by the allow event; the spawn is then stopped by a deliberate --mode mismatch so no worker launches. =====
+4096 bytes, default cap -> cap allows
+  brief=4096 bytes  rc=1  meta-recorded=no
+  size-cap guard event: "decision":"allow" "cleared_by":"proceed" 
+  stderr: error: delivery mismatch for cap4096: the brief says mode=direct-PR but this spawn passed --mode local-only; correct the flag or re-scaffold the brief so the worker's instructions and the task record agree
+4097 bytes, default cap -> cap refuses
+  brief=4097 bytes  rc=1  meta-recorded=no
+  size-cap guard event: "decision":"deny" "cleared_by":"" 
+  stderr: error: <LAB>/main/data/cap4097/brief.md is 4097 bytes (> 4096 byte brief cap); keep task briefs concise (< 4 KB) and put large references in a task doc or DoD file, or pass --high-stakes-brief (8192 byte ceiling)
+(capmb holds 3477 characters)
+4097 bytes of mostly 2-byte characters (under 4096 characters) -> cap counts bytes, refuses
+  brief=4097 bytes  rc=1  meta-recorded=no
+  size-cap guard event: "decision":"deny" "cleared_by":"" 
+  stderr: error: <LAB>/main/data/capmb/brief.md is 4097 bytes (> 4096 byte brief cap); keep task briefs concise (< 4 KB) and put large references in a task doc or DoD file, or pass --high-stakes-brief (8192 byte ceiling)
+8192 bytes with --high-stakes-brief -> cap allows
+  brief=8192 bytes  rc=1  meta-recorded=no
+  size-cap guard event: "decision":"allow" "cleared_by":"high-stakes-brief" 
+  stderr: error: delivery mismatch for cap8192: the brief says mode=direct-PR but this spawn passed --mode local-only; correct the flag or re-scaffold the brief so the worker's instructions and the task record agree
+8193 bytes with --high-stakes-brief -> cap refuses
+  brief=8193 bytes  rc=1  meta-recorded=no
+  size-cap guard event: "decision":"deny" "cleared_by":"" 
+  stderr: error: <LAB>/main/data/cap8193/brief.md is 8193 bytes (> 8192 byte brief cap); keep task briefs concise (< 4 KB) and put large references in a task doc or DoD file, or pass --high-stakes-brief (8192 byte ceiling)
+the same 8192-byte brief without --high-stakes-brief -> cap refuses
+  brief=8192 bytes  rc=1  meta-recorded=no
+  size-cap guard event: "decision":"deny" "cleared_by":"" 
+  stderr: error: <LAB>/main/data/cap8192/brief.md is 8192 bytes (> 4096 byte brief cap); keep task briefs concise (< 4 KB) and put large references in a task doc or DoD file, or pass --high-stakes-brief (8192 byte ceiling)
+
+===== S3 legacy brief (no 'Brief format: compact-v1' line) larger than 4096 bytes =====
+render rc=0
+cmp: render output is byte-identical to the legacy brief
+legacy brief over the cap -> cap must not refuse it
+  brief=7404 bytes  rc=1  meta-recorded=no
+  size-cap guard event: 
+  (no spawn-brief-size-cap event at all)
+  stderr: warning: task legacy1: <LAB>/main/data/legacy1/brief.md has no ## Definition Of Done (task) section, so nothing grades this task; spawning anyway
+error: delivery mismatch for legacy1: the brief says mode=direct-PR but this spawn passed --mode local-only; correct the flag or re-scaffold the brief so the worker's instructions and the task record agree
+
+===== S4 compact ship brief that lost its Delivery contract line =====
+render rc=1 stdout-bytes=0 scout-rules-emitted=0
+error: <LAB>/main/data/nodc/brief.md is a compact brief whose # Setup must carry exactly one kind line - 'Delivery contract: mode=<mode>' for a ship or 'This is a SCOUT task: the deliverable is a written report, not a PR.' for a scout (found 0 and 0); re-scaffold it with bin/fm-brief.sh
+spawn of that brief as a ship task
+  brief=2835 bytes  rc=1  meta-recorded=no
+  size-cap guard event: "decision":"allow" "cleared_by":"proceed" 
+  stderr: error: <LAB>/main/data/nodc/brief.md is a compact brief whose # Setup must carry exactly one kind line - 'Delivery contract: mode=<mode>' for a ship or 'This is a SCOUT task: the deliverable is a written report, not a PR.' for a scout (found 0 and 0); re-scaffold it with bin/fm-brief.sh
+error: could not render current launch contract for <LAB>/main/data/nodc/brief.md
+
+===== S4b invalid Setup values each refuse the render =====
+s/^Delivery contract: mode=direct-PR/Delivery contract: mode=yolo-push/     edit-applied=yes rc=1 : error: fm_ship_rule_one: unknown delivery mode 'yolo-push'
+s/^Ship branch: .*/Ship branch: bad branch name/                            edit-applied=yes rc=1 : error: <LAB>/main/data/inv/brief.md.n is a compact ship brief whose # Setup must carry exactly one 'Ship branch: <valid git branch>' line; re-scaffold it with bin/fm-brief.sh
+s/^Herdr lifecycle: .*/Herdr lifecycle: maybe/                              edit-applied=yes rc=1 : error: <LAB>/main/data/inv/brief.md.n is a compact brief whose # Setup must carry exactly one 'Herdr lifecycle: enabled' or 'Herdr lifecycle: disabled' line; re-scaffold it with bin/fm-brief.sh
+s/^Base branch: .*/Base branch: bad branch name/                            edit-applied=yes rc=1 : error: fm_ship_rule_one: base branch 'bad branch name' is not a valid git branch name
+(duplicate the Herdr lifecycle line)                                        edit-applied=yes rc=1 : error: <LAB>/main/data/inv/brief.md.n is a compact brief whose # Setup must carry exactly one 'Herdr lifecycle: enabled' or 'Herdr lifecycle: disabled' line; re-scaffold it with bin/fm-brief.sh
+
+===== S4c a fenced fake Delivery contract in the task text does not change the render or the admission =====
+render rc=0
+rendered Definition of done opens with:
+# Definition of done
+Delivery contract: mode=direct-PR
+Ship branch: fm/fenced
+This task ships **direct-PR**: you raise the PR yourself, without the no-mistakes pipeline.
+spawn --mode local-only (matches only the fenced example)
+  brief=3055 bytes  rc=1  meta-recorded=no
+  size-cap guard event: "decision":"allow" "cleared_by":"proceed" 
+  stderr: error: delivery mismatch for fenced: the brief says mode=direct-PR but this spawn passed --mode local-only; correct the flag or re-scaffold the brief so the worker's instructions and the task record agree
+
+===== S5 send with --task writes task=<id> into the inbox record header =====
+single-task send with --task task-alpha
+  rc=0  inbox-records=1  new-state-files=[./.guard-watcher-stale-banner ./fm-machinery.inbox/001.msg ./pending-replies/c4344a4dc6acf74d ]
+  guard: "decision":"allow" "source_ok":true "cleared_by":"proceed" 
+  stderr: ●  WATCHER DOWN - SUPERVISION IS OFF
+●  This is a supervision warning only; the requested message WILL still be sent.
+--- inbox record (header + body):
+schema=fm-task-inbox.v1
+at=2026-12-02T10:15:17Z
+task=task-alpha
+--
+[fm-from-firstmate]⁣corr=c4344a4dc6acf74d Ship task-alpha via bin/fm-control.sh and report via fm-from-firstmate.
+===== S6 single-task guard: two registered tasks, and the 4096-byte limit =====
+names task-alpha (meta + backlog) and task-beta (meta)
+  rc=1  inbox-records=0  new-state-files=[]
+  guard: "decision":"deny" "source_ok":true "cleared_by":"" 
+  stderr: error: marked secondmate request to fm-machinery refused: references multiple existing tasks in fm-machinery (task-alpha, task-beta); send one fm-send per task (--task <id>) or pass --bulk-reconcile
+names bracketed backlog id task-gamma and [id:] tag task-delta
+  rc=1  inbox-records=0  new-state-files=[]
+  guard: "decision":"deny" "source_ok":true "cleared_by":"" 
+  stderr: error: marked secondmate request to fm-machinery refused: references multiple existing tasks in fm-machinery (task-delta, task-gamma); send one fm-send per task (--task <id>) or pass --bulk-reconcile
+prose rows are not ids: message says Fix and Review plus one real task
+  rc=0  inbox-records=1  new-state-files=[./fm-machinery.inbox/001.msg ./pending-replies/77fc059d1a748af8 ]
+  guard: "decision":"allow" "source_ok":true "cleared_by":"proceed" 
+  stderr: 
+unregistered names only (task-zeta, task-eta) -> not bundling
+  rc=0  inbox-records=1  new-state-files=[./fm-machinery.inbox/001.msg ./pending-replies/9f0eaf42c2f182b4 ]
+  guard: "decision":"allow" "source_ok":true "cleared_by":"proceed" 
+  stderr: 
+(message sizes: 4096, 4097, and multibyte 4097 bytes / 2057 characters)
+4096-byte single-task message
+  rc=0  inbox-records=1  new-state-files=[./fm-machinery.inbox/001.msg ./pending-replies/42c93643140466f5 ]
+  guard: "decision":"allow" "source_ok":true "cleared_by":"proceed" 
+  stderr: 
+4097-byte single-task message
+  rc=1  inbox-records=0  new-state-files=[]
+  guard: "decision":"deny" "source_ok":true "cleared_by":"" 
+  stderr: error: marked secondmate request to fm-machinery refused: message is 4097 bytes (> 4096 byte single-task limit); write detailed context to data/ or split into one request per task, or pass --bulk-reconcile
+4097-byte message made of 2-byte characters (2057 characters)
+  rc=1  inbox-records=0  new-state-files=[]
+  guard: "decision":"deny" "source_ok":true "cleared_by":"" 
+  stderr: error: marked secondmate request to fm-machinery refused: message is 4097 bytes (> 4096 byte single-task limit); write detailed context to data/ or split into one request per task, or pass --bulk-reconcile
+--bulk-reconcile with three tasks
+  rc=0  inbox-records=1  new-state-files=[./fm-machinery.inbox/001.msg ./pending-replies/4c2ad74b111c528e ]
+  guard: "decision":"allow" "source_ok":true "cleared_by":"bulk-reconcile" 
+  stderr: 
+--bulk-reconcile with the 4097-byte message
+  rc=0  inbox-records=1  new-state-files=[./fm-machinery.inbox/001.msg ./pending-replies/6f89efec02309dac ]
+  guard: "decision":"allow" "source_ok":true "cleared_by":"bulk-reconcile" 
+  stderr: 
+
+===== S7 fail closed when the secondmate home cannot be inspected =====
+home path does not exist
+  rc=1  inbox-records=0  new-state-files=[]
+  guard: "decision":"deny" "source_ok":false "cleared_by":"" 
+  stderr: error: marked secondmate request to fm-machinery refused: the existing tasks of fm-machinery (its home's state/*.meta and data/backlog.md) could not be read, so the request cannot be checked against them; restore that lookup or pass --bulk-reconcile
+no home recorded anywhere
+  rc=1  inbox-records=0  new-state-files=[]
+  guard: "decision":"deny" "source_ok":false "cleared_by":"" 
+  stderr: error: marked secondmate request to fm-machinery refused: the existing tasks of fm-machinery (its home's state/*.meta and data/backlog.md) could not be read, so the request cannot be checked against them; restore that lookup or pass --bulk-reconcile
+home under a chmod 000 ancestor, message names two tasks
+  rc=1  inbox-records=0  new-state-files=[]
+  guard: "decision":"deny" "source_ok":false "cleared_by":"" 
+  stderr: error: marked secondmate request to fm-machinery refused: the existing tasks of fm-machinery (its home's state/*.meta and data/backlog.md) could not be read, so the request cannot be checked against them; restore that lookup or pass --bulk-reconcile
+home under a chmod 000 ancestor, message names one task
+  rc=1  inbox-records=0  new-state-files=[]
+  guard: "decision":"deny" "source_ok":false "cleared_by":"" 
+  stderr: error: marked secondmate request to fm-machinery refused: the existing tasks of fm-machinery (its home's state/*.meta and data/backlog.md) could not be read, so the request cannot be checked against them; restore that lookup or pass --bulk-reconcile
+backlog.md exists but is unreadable
+  rc=1  inbox-records=0  new-state-files=[]
+  guard: "decision":"deny" "source_ok":false "cleared_by":"" 
+  stderr: error: marked secondmate request to fm-machinery refused: the existing tasks of fm-machinery (its home's state/*.meta and data/backlog.md) could not be read, so the request cannot be checked against them; restore that lookup or pass --bulk-reconcile
+control: same message once the home is readable again
+  rc=0  inbox-records=1  new-state-files=[./fm-machinery.inbox/001.msg ./pending-replies/9e8c7a7d4ecf582b ]
+  guard: "decision":"allow" "source_ok":true "cleared_by":"proceed" 
+  stderr: 
+
+final spawn-recorded task metas in lab home: 0
+
+===== S8 a spawn that passes admission writes the expanded launch-brief.md (tmux is a stub that fails, so no pane and no agent start; HOME is a throwaway) =====
+ok-ship: spawn rc=1 (the stub tmux stops it after admission)
+  last stderr line: 
+  brief.md 2872 bytes before, 2872 bytes after, content unchanged=yes
+  launch-brief.md written: 36919 bytes; top-level headings: # Current worker role contract|# Shared review rubric|# Task|# Herdr lifecycle declaration - NOT ENABLED|# Setup|# Rules|# Waiting|# Firstmate instruction inbox|# Project memory|# Definition of done|# Dispatch egress capabilities|
+  lines of the --render-launch output missing from launch-brief.md: 0
+  identical to --render-launch output: no (spawn adds 12099 bytes of launch overlay)
+ok-scout: spawn rc=1 (the stub tmux stops it after admission)
+  last stderr line: 
+  brief.md 2972 bytes before, 2972 bytes after, content unchanged=yes
+  launch-brief.md written: 33226 bytes; top-level headings: # Current worker role contract|# Shared review rubric|# Task|# Herdr lifecycle declaration - NOT ENABLED|# Setup|# Rules|# Waiting|# Firstmate instruction inbox|# Definition of done|# Dispatch egress capabilities|
+  lines of the --render-launch output missing from launch-brief.md: 0
+  identical to --render-launch output: no (spawn adds 12100 bytes of launch overlay)

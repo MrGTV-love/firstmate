@@ -1,0 +1,10 @@
+ok - single-task marked secondmate send writes task=<id> header without false positives on script/marker names
+ok - multi-task and >4096B secondmate requests fail closed before correlation/enqueue unless --bulk-reconcile is passed
+ok - task mentions use checkbox backlog rows and punctuation-delimited ids
+ok - a failed task lookup refuses before any expectation or record
+ok - an unrecorded, missing, or unreachable local home refuses before any expectation or record
+ok - backlog rows yield bracketed, tagged, and delimited ids, never prose words
+ok - only a request that reuses a correlation skips the guard
+ok - --task is refused where no inbox record would carry it
+ok - an idempotent enqueue never reuses a record bound to a different task
+ok - a remote secondmate send is checked against its own home and keeps task=<id>
