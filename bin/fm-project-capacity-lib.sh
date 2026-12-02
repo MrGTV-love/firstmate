@@ -64,9 +64,13 @@
 # provisioning before admission, or when any task is cleaned up and its record
 # removed. A relaunch takes the shared project lock whenever the declaration
 # caps any project, and classifies the record under it: a record that holds no
-# place, or whose latest event is `paused:`, is counted against capacity before
-# its agent is stopped, and the new incarnation claims a place upon
-# publication; an already-counted worker replaces its own place.
+# place - or, on the `bin/fm-control.sh <id> relaunch` path that is about to
+# stop its running agent, any record whose latest event is `paused:` - is
+# counted against capacity before its agent is stopped, and the new incarnation
+# claims a place upon publication; an already-counted worker replaces its own
+# place. Direct `bin/fm-spawn.sh --relaunch` only re-counts a `paused:` record
+# when its recorded endpoint is positively dead or missing (a live endpoint or
+# missing `window=` keeps its place).
 # The declaration is matched by the spawning clone's directory name, so clones
 # of one origin share the cap only when they use that same directory name. A
 # clone of that origin under a different directory name finds no declaration

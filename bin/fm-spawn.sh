@@ -4657,9 +4657,11 @@ TASK_EGRESS='[]'
 # any brief render, endpoint, worktree, record, or backlog move exists, so the
 # deferral leaves the task exactly as queued as it was. A relaunch of an active
 # worker replaces a worker that already holds a place, while a relaunch of a
-# record that holds no place (a pr= handoff no relaunch has reactivated, or an
-# inactive or paused latest status event of its incarnation) re-checks capacity
-# before reclaiming a place. A relaunch is classified under the project lock,
+# record that holds no place (a pr= handoff no relaunch has reactivated, a
+# terminal `done:`/`failed:` event, or a `paused:` event whose recorded
+# endpoint is positively dead or missing; a live endpoint or missing `window=`
+# keeps its place on direct `--relaunch`) re-checks capacity before reclaiming
+# a place. A relaunch is classified under the project lock,
 # below; a secondmate is not a worker.
 SPAWN_PROJECT_CAPACITY=
 SPAWN_PROJECT_CAPACITY_ANY=
