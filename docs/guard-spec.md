@@ -143,7 +143,7 @@ A rule that cannot be checked mechanically belongs in the reviewer's checklist, 
 ## Refusal sites
 
 Runtime modules bind guard refusals to `docs/guards/registry.json` by stable semantic `<guard_id>` tokens rather than exact prose substrings or per-file occurrence counts.
-`bin/fm_guard_audit.py` scans tracked runtime files (`bin/`, `scripts/`, `.claude/`, `.codex/`, `.cursor/`, `.dsh/`, `.grok/`, `.omp/`, `.opencode/`, `.pi/`, `.kimi/`, plus registry `owner` and `emitters` files) in a single pass and recognizes three canonical refusal token forms:
+`bin/fm_guard_audit.py` scans the runtime files git tracks or would track (`bin/`, `scripts/`, `.claude/`, `.codex/`, `.cursor/`, `.dsh/`, `.grok/`, `.omp/`, `.opencode/`, `.pi/`, `.kimi/`, plus registry `owner`, `emitters`, and `sites` files) in a single pass and recognizes three canonical refusal token forms:
 
 - Helper calls: `fm_refuse <guard_id> <message> [remedy]` and `fm_refuse_format` in `bin/fm-refuse-lib.sh` (alongside the 7/8-argument friction-ledger overload), `fm_refuse(guard_id, message, *, remedy=None, file=sys.stderr)` in `bin/fm_refuse.py`, and `fmRefuse(guardId, message, options?)` in `bin/fm_refuse.mjs`.
 - Literal refusal markers: `REFUSED [<guard_id>]:` and `REFUSED: guard=<guard_id>` outside comments and docstrings.
@@ -160,7 +160,7 @@ Rules E1, E2, W1, X1, and S5 are mechanically checked alongside R1 through R9:
 
 - **E1** Every active non-prose guard in `docs/guards/registry.json` resolves to at least one live refusal site via semantic `<guard_id>` discovery or phased legacy `sites` fallback; telemetry calls do not count.
 - **E2** Every explicit lowercase-kebab semantic `<guard_id>` emitted in runtime code, by a refusal or by telemetry, belongs to `docs/guards/registry.json`.
-- **W1** Every script path referenced by tracked harness hook registrations resolves under the repository root.
+- **W1** Every script path referenced by a harness hook registration resolves to an existing file under the repository root; only tracked registration files and those named by `--registrations` are read, so an untracked draft is ignored.
 - **X1** Every retired guard ID in `docs/guards/retired.json` has zero live references outside `retired.json` and its own `retirement_test` after masking literal occurrences of `retirement_test`.
 - **S5** In `new-or-touched` mode, `docs/guards/lint-allowlist.json` at `schema_version` 2 may only shrink against `--base`.
 
