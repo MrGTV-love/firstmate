@@ -3605,6 +3605,14 @@
       "portable_parallel_sublane": null,
       "extra_triggers": []
     },
+    "tests/fm-supervision-host-park.test.sh": {
+      "family": "afk",
+      "weight_ms": null,
+      "lint_weight_ms": null,
+      "proven_isolated": false,
+      "portable_parallel_sublane": null,
+      "extra_triggers": []
+    },
     "tests/fm-supervision-host.test.sh": {
       "family": "afk",
       "weight_ms": 503482,
