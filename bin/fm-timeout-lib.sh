@@ -364,6 +364,51 @@ fm_timeout_free_fd() {
   return 1
 }
 
+# fm_nap_open [dir]: open FM_NAP_FD on a FIFO that is unlinked at once and that
+# nothing writes, so a timed read of it is a wait that starts no process. Fails,
+# with FM_NAP_FD empty, where no FIFO can be made; fm_nap_half then sleeps.
+fm_nap_open() {
+  local dir
+  FM_NAP_FD=
+  dir=$(mktemp -d "${1:-${TMPDIR:-/tmp}}/.fm-nap.XXXXXX" 2>/dev/null) || return 1
+  if ! { mkfifo -m 600 "$dir/f" && FM_NAP_FD=$(fm_timeout_free_fd 20) \
+    && eval "exec $FM_NAP_FD<>\"\$dir/f\""; } 2>/dev/null; then
+    FM_NAP_FD=
+  fi
+  rm -rf -- "$dir"
+  [ -n "$FM_NAP_FD" ]
+}
+
+# fm_nap_half: wait about half a second for a poll loop and set FM_NAP_HALVES to
+# the half seconds it waited. A loop that slept `sleep 0.5` on every pass started
+# two processes a second for as long as it waited (a parked supervision host:
+# 117 a minute for each home, 2026-12-02, Mac-Studio). With FM_NAP_FD open the
+# wait is a timed read: half a second where bash takes a fraction (4 and later),
+# and one whole second on bash 3.2, whose read takes whole seconds only. A read
+# that comes back without having waited (a descriptor that went bad) closes the
+# descriptor, and this and every later nap is the sleep it replaced.
+fm_nap_half() {
+  local rc=0 before=$SECONDS
+  # shellcheck disable=SC2034 # Read by the caller's loop.
+  FM_NAP_HALVES=1
+  if [ -n "${FM_NAP_FD:-}" ]; then
+    if [ "${BASH_VERSINFO[0]:-3}" -ge 4 ]; then
+      IFS= read -r -t 0.5 -u "$FM_NAP_FD" _ 2>/dev/null || rc=$?
+      [ "$rc" -le 128 ] || return 0
+    else
+      IFS= read -r -t 1 -u "$FM_NAP_FD" _ 2>/dev/null || rc=$?
+      # shellcheck disable=SC2034
+      FM_NAP_HALVES=2
+      [ "$SECONDS" = "$before" ] || return 0
+    fi
+    eval "exec $FM_NAP_FD<&-" 2>/dev/null || true
+    FM_NAP_FD=
+    # shellcheck disable=SC2034
+    FM_NAP_HALVES=1
+  fi
+  sleep 0.5
+}
+
 # fm_timeout_open_status <prefix>: make a status file, open a write and a read
 # descriptor on it, and unlink it at once. The numbers go to FM_TIMEOUT_WFD and
 # FM_TIMEOUT_RFD. Nothing named stays on disk, so a caller that dies by TERM,

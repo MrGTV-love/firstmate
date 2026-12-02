@@ -557,6 +557,7 @@ stream_ready_line() {
 # rewrote nothing and cost each parked home a ps and an awk each second.
 await_close() {
   local i settled=0
+  [ -n "${FM_NAP_FD+set}" ] || fm_nap_open "$STATE" || true
   while kill -0 "$ARM_PID" 2>/dev/null; do
     if [ "$settled" -eq 0 ]; then
       # Settled only once the refresh reports the record holds the arm's present
@@ -567,12 +568,14 @@ await_close() {
     fi
     [ "$READY_PENDING" -eq 0 ] || stream_ready_line
     boundary_reached && return 1
-    # Probe the arm's exit twice a second between POLL-cadence checks, without
-    # changing the outer identity refresh, readiness, or boundary cadence.
+    # Probe the arm's exit twice a second between POLL-cadence checks (once a
+    # second on bash 3.2), without changing the outer identity refresh,
+    # readiness, or boundary cadence. The wait between probes starts no process
+    # (fm_nap_half).
     i=$((POLL * 2))
     while [ "$i" -gt 0 ] && kill -0 "$ARM_PID" 2>/dev/null; do
-      sleep 0.5
-      i=$((i - 1))
+      fm_nap_half
+      i=$((i - FM_NAP_HALVES))
     done
   done
   wait "$ARM_PID" 2>/dev/null || true
