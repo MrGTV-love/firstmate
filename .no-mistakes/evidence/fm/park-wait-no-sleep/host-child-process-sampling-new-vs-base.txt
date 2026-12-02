@@ -1,0 +1,8 @@
+root=/Users/charlesabrooker/.no-mistakes/worktrees/e2f2c2589455/01M8WDEYEY9ASYGQZRB72ZNXWT samples=45 distinct host-child processes in 8s: 1
+   1 bash
+boundary rc=0 wall=7s 1796250622 boundary after 7s
+root=/Users/charlesabrooker/tmp/nap-verify.3MRmm1/base samples=34 distinct host-child processes in 8s: 20
+   5 (sleep)
+   1 bash
+  14 sleep
+boundary rc=0 wall=7s 1796250648 boundary after 7s

@@ -1,0 +1,33 @@
+== S1: xtrace of a parked host: what runs per park second
+/Users/charlesabrooker/tmp/nap-verify.3MRmm1/drive.sh: line 21: /Users/charlesabrooker/tmp/fm-supervision-host.iPtqO1/trace/host.trace: No such file or directory
+/Users/charlesabrooker/tmp/nap-verify.3MRmm1/drive.sh: line 21: /Users/charlesabrooker/tmp/fm-supervision-host.iPtqO1/trace/host.trace: No such file or directory
+tail: /Users/charlesabrooker/tmp/fm-supervision-host.iPtqO1/trace/host.trace: No such file or directory
+head: illegal line count -- 0
+trace lines in 6s window: 0
+distinct commands in window:
+external-process commands (sleep|ps|awk|date|cat|head|wc|grep|sed) in window: 0
+fm_nap_half calls in window: 0
+read -t lines: 0  sample: 
+fifo/descriptor held by host:
+bash    14065 charlesabrooker   20u  FIFO             0t0          2641891083 /Users/charlesabrooker/tmp/fm-supervision-host.iPtqO1/trace/state/.fm-nap.EzeRs1/f
+leftover .fm-nap dirs in state: 0
+== S2: parked host still wakes on arm exit (status append)
+handled after 12s
+engine calls: 1
+== S3: TERM while parked in nap, repeated 6x with varied delays
+term1: host rc=143 alive=no record_left=no naps_left=0 watcher_alive=no took=1s
+term2: host rc=143 alive=no record_left=no naps_left=0 watcher_alive=no took=1s
+term3: host rc=143 alive=no record_left=no naps_left=0 watcher_alive=no took=1s
+term4: host rc=143 alive=no record_left=no naps_left=0 watcher_alive=no took=1s
+term5: host rc=143 alive=no record_left=no naps_left=0 watcher_alive=no took=0s
+term6: host rc=143 alive=no record_left=no naps_left=0 watcher_alive=no took=1s
+== S4: TERM while parked with a STOPPED arm (cleanup outlasts the 1s read deadline)
+stopped-arm: host rc=143 took=12s alive=no record_left=no arm_alive=no
+== S5: park boundary at 6s
+boundary: rc=0 after 9s wall; log: 1796250562 boundary after 8s
+1 boundary line(s) in host.out
+== S6: mkfifo unavailable -> host falls back to sleep and still wakes
+host-owned sleeps in 4s with no FIFO: 7
+handled after 10s
+== S7: library: descriptor gone to EOF (/dev/null) never makes a non-waiting loop
+bash 3.2.57(1)-release: calls=4 halves=8 in 4s fd_after=[20]

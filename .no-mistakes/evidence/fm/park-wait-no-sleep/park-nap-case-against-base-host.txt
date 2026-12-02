@@ -1,0 +1,3 @@
+# new park suite no-sleep case against base 2ccdb7956 bin/fm-supervision-host.sh
+not ok - park-nap: a parked host started sleep 11 times in 6 s; the wait between probes must start none
+exit=1

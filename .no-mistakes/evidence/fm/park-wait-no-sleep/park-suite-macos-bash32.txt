@@ -1,0 +1,3 @@
+ok - host: a parked host refreshed its settled arm identity 1 times in 6 s (at most 1)
+ok - host: a parked host started sleep 0 times in 6 s
+ok - host: fm_nap_half waits by a timed read and falls back to sleep on a bad descriptor

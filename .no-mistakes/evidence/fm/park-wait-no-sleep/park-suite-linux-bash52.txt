@@ -1,0 +1,5 @@
+GNU bash, version 5.2.21(1)-release (aarch64-unknown-linux-gnu)
+fatal: not a git repository: /Users/charlesabrooker/.no-mistakes/repos/e2f2c2589455.git/worktrees/01M8WDEYEY9ASYGQZRB72ZNXWT
+ok - host: a parked host refreshed its settled arm identity 1 times in 6 s (at most 1)
+ok - host: a parked host started sleep 0 times in 6 s
+ok - host: fm_nap_half waits by a timed read and falls back to sleep on a bad descriptor
