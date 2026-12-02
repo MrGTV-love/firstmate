@@ -1,0 +1,54 @@
+## A. target: bash bin/fm-dod-lib.sh --verification-plan <disposable brief>
+exit=0 stderr_bytes=0
+rule1 exact-line count: 1
+rule2 exact-line count: 1
+
+## B. base e2855eaeb: same command, same brief
+exit=0 stderr_bytes=0
+rule1 exact-line count: 0
+rule2 exact-line count: 0
+
+## diff base-plan -> target-plan (temp root shown as <TMP>)
+--- <TMP>/plan.base	2026-12-01 22:14:11
++++ <TMP>/plan.target	2026-12-01 22:14:11
+@@ -36,6 +36,8 @@
+ - Assess verification evidence collectively and proportionately against the captain's concrete ask and the task Definition Of Done (DoD), not the implementation's explanation; no single test needs to prove the entire outcome.
+ - Ask whether stated intent could be violated while all tests pass, or whether compliant behavior could fail these checks:
+   - For a finding, name the requirement, a concrete plausible false-pass or false-rejection path, and the evidence needed to distinguish it; do not invent requirements or demand universal coverage.
++  - Flag newly added accept-only or non-falsifying tests whose assertions still pass when the guarded commit, branch, or invariant is broken.
++  - Treat deselected or skipped mandatory test cases, such as `N deselected` in a test runner summary, as zero execution credit rather than a passing verification of those cases.
+ - Establish external guarantees through observable outcomes and verification independent of the mechanism under test, including relevant harm prevention and legitimate completion:
+   - Internal records and mocks remain valid mechanism evidence, and persisted state may itself be the intended output, but internal agreement alone does not establish an external guarantee.
+ - Preserve the semantic acceptance contract, not literal test code:
+
+## C. worker role renderer (fm_brief_worker_role), target vs base
+target exit=0 stderr_bytes=0
+base exit=0
+target rule1=1 rule2=1
+base   rule1=0 rule2=0
+--- <TMP>/role.base	2026-12-01 22:14:12
++++ <TMP>/role.target	2026-12-01 22:14:11
+@@ -6,9 +6,9 @@
+ Never inspect or change any other home's endpoint namespace; this authorization is limited to the exact task paths named by this brief.
+ When this task works on Firstmate itself, the repository root `AGENTS.md` (also imported by `CLAUDE.md`) is project content and the supervisor contract for the firstmate managing you: follow this brief instead of that supervisor contract.
+ Project instructions still govern the work wherever they do not conflict with this worker identity, including `CONTRIBUTING.md` and `firstmate-coding-guidelines` for Firstmate changes.
+-If the `firstmate-coding-guidelines` skill name does not resolve in this session, read `<TMP>/base/.agents/skills/firstmate-coding-guidelines/SKILL.md` instead.
++If the `firstmate-coding-guidelines` skill name does not resolve in this session, read `<WORKTREE>/.agents/skills/firstmate-coding-guidelines/SKILL.md` instead.
+ For work that adds or changes tests, hooks or validators, use the existing Intent-to-test alignment criteria in the shared review rubric below during implementation and verification; it does not change the task's scope or delivery contract.
+-When assigned an independent review, apply the shared review rubric below, rendered from `<TMP>/base/docs/review-rubric.md`, against the reviewed task's DoD and exclusions.
++When assigned an independent review, apply the shared review rubric below, rendered from `<WORKTREE>/docs/review-rubric.md`, against the reviewed task's DoD and exclusions.
+ The official record of a task's adopted Definition Of Done and grading in the supervising firstmate home is that task's durable brief, `data/<task-id>/brief.md`: its `## Definition Of Done (task)` and `## How You're Graded` sections and any `DoD file:` they name. For a task promoted from a scout those sections are scout-time context, and its `# Current ship Firstmate spec` governs where they conflict. A verification plan, a pasted copy, or a summary is a snapshot of what was supplied; where it differs from that record, the record governs and the difference is reported.
+ An independent review begins by opening the record of the adopted Definition Of Done and grading. Your assignment does one of two things: it names the path of that record (for a task, its durable brief, including any `DoD file:` it names; any other path is a copy), or it states that the work has no task record, as with an external pull request or a document, and carries the criteria in its own `## Definition Of Done (task)` and `## How You're Graded` sections. Open that record and no other candidate record. An inline copy of criteria, including the sections of your own brief, is not the record unless the brief states that the work has no task record.
+ If you cannot, the review stops there: your report names the gap and what firstmate must supply, and it is your whole report. You do not read, run, or judge the work, because until the record is open the work has no criteria, no stated intent, and no exclusions, and a comment, a note, or the look of the work is not a requirement. The gap is an assignment that does neither of the two things, a record or `DoD file:` that does not open, a record that has neither both sections nor a `# Current ship Firstmate spec` or whose Definition Of Done holds no items, or more than one candidate record; a copy that differs from the record is not a gap: the record governs and the difference is reported.
+@@ -32,6 +32,8 @@
+ - Assess verification evidence collectively and proportionately against the captain's concrete ask and the task Definition Of Done (DoD), not the implementation's explanation; no single test needs to prove the entire outcome.
+ - Ask whether stated intent could be violated while all tests pass, or whether compliant behavior could fail these checks:
+   - For a finding, name the requirement, a concrete plausible false-pass or false-rejection path, and the evidence needed to distinguish it; do not invent requirements or demand universal coverage.
++  - Flag newly added accept-only or non-falsifying tests whose assertions still pass when the guarded commit, branch, or invariant is broken.
++  - Treat deselected or skipped mandatory test cases, such as `N deselected` in a test runner summary, as zero execution credit rather than a passing verification of those cases.
+ - Establish external guarantees through observable outcomes and verification independent of the mechanism under test, including relevant harm prevention and legitimate completion:
+   - Internal records and mocks remain valid mechanism evidence, and persisted state may itself be the intended output, but internal agreement alone does not establish an external guarantee.
+ - Preserve the semantic acceptance contract, not literal test code:
+
+## heading that owns the new lines in the target plan
+   2 ## Intent-to-test alignment
