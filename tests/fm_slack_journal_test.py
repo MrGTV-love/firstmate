@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+import threading
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'bin'))
@@ -28,7 +29,7 @@ def temp_env(**updates: str):
             else:
                 os.environ[k] = v
 
-from fm_slack import SecretCollision, SlackError  # noqa: E402
+from fm_slack import SecretCollision, SlackError, private_dir  # noqa: E402
 from fm_slack_journal import (  # noqa: E402
     FakeClock,
     PlaneCustody,
@@ -328,6 +329,66 @@ class JournalAndCustodyTest(unittest.TestCase):
                 self.assertTrue(row.get('recorded'))
                 with self.assertRaisesRegex(SlackError, '^request_record_unwritable$'):
                     custody.owner.write_record(dict(row, recorded=False), fault_point='record-write')
+
+    def test_a_timed_out_read_of_their_journal_leaves_authority_unknown_and_later_writes_open(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            state_root = home / 'state' / 'slack-watch'
+            state_root.mkdir(parents=True)
+            os.mkfifo(state_root / SECOND_FILE)
+            try:
+                with PlaneCustody.open(state_root, home=home, clock=FakeClock(), second_io_wait=0.05) as custody:
+                    self.assertIsNone(custody.bookkeeping.recorded)
+                    with self.assertRaisesRegex(OSError, '^second_bookkeeping_stalled$'):
+                        _ = custody.second.state
+                    self.assertEqual(custody.second_io(lambda: 'written'), 'written')
+            finally:
+                while True:
+                    try:
+                        os.close(os.open(state_root / SECOND_FILE, os.O_WRONLY | os.O_NONBLOCK))
+                    except OSError:
+                        break
+
+    def test_an_unfinished_write_of_their_bookkeeping_still_closes_every_later_write_of_the_run(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            state_root = home / 'state' / 'slack-watch'
+            release = threading.Event()
+            try:
+                with PlaneCustody.open(state_root, home=home, clock=FakeClock(), second_io_wait=0.05) as custody:
+                    with self.assertRaisesRegex(OSError, '^second_bookkeeping_stalled$'):
+                        custody.second_io(release.wait)
+                    with self.assertRaisesRegex(OSError, '^second_bookkeeping_stalled$'):
+                        custody.second_io(lambda: 'written')
+                    self.assertEqual(custody.second_read(lambda: 'read'), 'read')
+            finally:
+                release.set()
+
+    def test_private_dir_restricts_only_the_directories_it_creates(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            parent = Path(tmp) / 'parent'
+            parent.mkdir()
+            parent.chmod(0o755)
+            private_dir(parent / 'new' / '..' / 'state')
+            self.assertEqual(parent.stat().st_mode & 0o777, 0o755)
+            self.assertEqual({name: (parent / name).stat().st_mode & 0o777 for name in ('new', 'state')}, {'new': 0o700, 'state': 0o700})
+            (parent / 'file').write_text('')
+            with self.assertRaises(FileExistsError):
+                private_dir(parent / 'missing' / '..' / 'file')
+
+    def test_a_per_thread_fake_clock_starts_every_new_thread_at_the_start(self):
+        clock = FakeClock(start=5.0, per_thread=True)
+        seen: list[float] = []
+
+        def lane() -> None:
+            seen.append(clock.monotonic())
+            clock.advance(100.0)
+
+        for _ in range(50):
+            worker = threading.Thread(target=lane)
+            worker.start()
+            worker.join()
+        self.assertEqual(seen, [5.0] * 50)
 
     def test_custody_files_are_private_under_an_open_umask_and_a_run_leaves_the_umask_alone(self):
         import fm_slack_watch

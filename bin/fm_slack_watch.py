@@ -231,6 +231,7 @@ class SlackPlane:
         self.cap = config.answer_cap
         self.sweep_id = config.sweep_id or uuid.uuid4().hex
         self.authors = {a for a in config.allowed_authors if not self.without_authority(a)}
+        self.unverified_authors = set(config.allowed_authors) - self.authors - {self.second} if self.bookkeeping.recorded is None else set()
 
         if isinstance(self.api, Slack) and not self.api.scopes and self.owner.state.get('scopes'):
             self.api.scopes = set(self.owner.state['scopes'])
@@ -936,12 +937,16 @@ class SlackPlane:
         if self.staging_only or failed(pending):
             return
         if pending.get('kind') == 'answer' and pending.get('author') not in self.authors:
+            if pending.get('author') in self.unverified_authors:
+                return
             journal.remove_pending(pending)
             journal.commit()
             return
         if pending.get('kind') == 'followup':
             dropped = (pending.get('author') != self.second) if is_sec else (pending.get('author') not in self.authors)
             if dropped:
+                if not is_sec and pending.get('author') in self.unverified_authors:
+                    return
                 journal.remove_pending(pending)
                 journal.commit()
                 return
@@ -2369,7 +2374,7 @@ def _reply_or_read(
     stdin: str | None,
     out: Out,
     transport_factory: Callable[..., Any] | None,
-    hold_intake: HoldIntake,
+    intake_for: Callable[[Path], HoldIntake],
     clock: Clock,
     custody_factory: Callable[..., Any] | None = None,
     plane_factory: Callable[..., Any] | None = None,
@@ -2403,7 +2408,7 @@ def _reply_or_read(
         open_custody = custody_factory or PlaneCustody.open
         make_plane = plane_factory or SlackPlane
         with open_custody(state_root, home=home, clock=clock, pace_on_entry=pace, replay_seed=seed) as custody:
-            plane = make_plane(config, custody, transport, hold_intake, clock, out, env=env)
+            plane = make_plane(config, custody, transport, intake_for(home), clock, out, env=env)
             plane.remember_safely()
             if name == 'read' and '@' in options['thread']:
                 refuse_a_value_that_the_marker_holds(plane.second_fixed_texts())
@@ -2457,13 +2462,13 @@ def run_plane(
             body = stdin if stdin is not None else sys.stdin.read()
             out.diagnostic('out', body.rstrip('\n'))
             return 0
-        home = _home_dir(eff_env).resolve()
-        state_dir = _state_home(eff_env)
-        state_root = _state_root(eff_env, home)
         reg = registrar or SubprocessCheckRegistrar(script_dir=ROOT, env=eff_env)
+
+        def intake_for(home: Path) -> HoldIntake:
+            return hold_intake or CaptainHoldIntake(home=home, state_dir=_state_home(eff_env), script_dir=ROOT, clock=clk, env=eff_env)
+
         if argv[0] in ('reply', 'read'):
             config = parse_plane_config(eff_env)
-            intake = hold_intake or CaptainHoldIntake(home=home, state_dir=state_dir, script_dir=ROOT, clock=clk, env=eff_env)
             return _reply_or_read(
                 argv[0],  # type: ignore[arg-type]
                 argv[1:],
@@ -2472,7 +2477,7 @@ def run_plane(
                 stdin=stdin,
                 out=out,
                 transport_factory=transport_factory,
-                hold_intake=intake,
+                intake_for=intake_for,
                 clock=clk,
                 custody_factory=custody_factory,
                 plane_factory=plane_factory,
@@ -2493,6 +2498,9 @@ def run_plane(
             refuse_a_value_that_the_marker_holds(COMMAND_FIXED_TEXT[action])
         if action == 'disarm':
             return _disarm(reg, out)
+        home = _home_dir(eff_env).resolve()
+        state_dir = _state_home(eff_env)
+        state_root = _state_root(eff_env, home)
         if action == 'resolve':
             assert request_ts is not None
             return _resolve_request(
@@ -2505,7 +2513,7 @@ def run_plane(
                 custody_factory=custody_factory,
             )
         config = parse_plane_config(eff_env)
-        intake = hold_intake or CaptainHoldIntake(home=home, state_dir=state_dir, script_dir=ROOT, clock=clk, env=eff_env)
+        intake = intake_for(home)
         if config.state != 'on':
             if action in ('arm', 'retarget'):
                 out.diagnostic('err', 'slack: refused: ' + config.reason)

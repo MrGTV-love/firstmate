@@ -212,7 +212,12 @@ class PlaneThread(threading.Thread):
 def private_dir(path):
     """Make a directory and its missing parents for the owner alone, whatever the process umask."""
     for missing in reversed([part for part in (path, *path.parents) if not part.exists()]):
-        missing.mkdir(mode=0o700, exist_ok=True)
+        try:
+            missing.mkdir(mode=0o700)
+        except FileExistsError:
+            if not missing.is_dir():
+                raise
+            continue
         missing.chmod(0o700)
 
 

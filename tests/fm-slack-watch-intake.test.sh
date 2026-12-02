@@ -56,27 +56,31 @@ printf 'ok - INTAKE-3\n'
 
 # INTAKE-6 (slack-dm-unbind-refuses-an-unreadable-folder): unbind waits on binding flock with no override and refuses chmod 000
 holder() {
-  perl -e 'use Fcntl qw(:flock); open(my $d, "<", $ARGV[0]) or die; flock($d, LOCK_SH) or die; $| = 1; print "held\n"; sleep $ARGV[1]' \
-    "$FM_STATE_OVERRIDE/decision-bindings" "$1" > "$TMP/holder.out" &
+  rm -f "$TMP/holder.out" "$TMP/holder.release"
+  perl -e 'use Fcntl qw(:flock); open(my $d, "<", $ARGV[0]) or die; flock($d, LOCK_SH) or die; $| = 1; print "held\n"; select(undef, undef, undef, 0.05) until -e $ARGV[1] or !-d $ARGV[2]' \
+    "$FM_STATE_OVERRIDE/decision-bindings" "$TMP/holder.release" "$TMP" > "$TMP/holder.out" &
   holder_pid=$!
   until [ -s "$TMP/holder.out" ]; do sleep 0.1; done
 }
 intake_home
-holder 2
+holder
 FM_BINDING_UNBIND_WAIT=0 "$CAPTAIN" unbind slack-dm > "$TMP/unbind.out" 2>&1 &
 unbind_pid=$!
 sleep 1
 kill -0 "$unbind_pid" 2>/dev/null || fail "INTAKE-6 [unbind no override] shortened unbind wait"
+: > "$TMP/holder.release"
 wait "$holder_pid" || true
 wait "$unbind_pid" || fail "INTAKE-6 [unbind wait] failed after holder exited"
 assert_contains "$(cat "$TMP/unbind.out")" 'unbound: slack-dm' "INTAKE-6 [unbind wait] output"
 "$CAPTAIN" binding slack-dm >/dev/null 2>&1 && fail "INTAKE-6 [unbind wait] binding remained"
 REAL_PERL=$(command -v perl)
 intake_home
-holder 2
+holder
 rm -f "$TMP/clock.log"
 PATH="$FIX/fake-clock:$PATH" FM_REAL_PERL="$REAL_PERL" FM_FAKE_CLOCK_LOG="$TMP/clock.log" "$CAPTAIN" unbind slack-dm > "$TMP/unbind.out" 2> "$TMP/unbind.err" &
 unbind_pid=$!
+until grep -q 'unbind is slow' "$TMP/clock.log" 2>/dev/null || ! kill -0 "$unbind_pid" 2>/dev/null; do sleep 0.1; done
+: > "$TMP/holder.release"
 wait "$holder_pid" || true
 wait "$unbind_pid" || fail "INTAKE-6 [unbind slow] failed"
 assert_eq "$(grep -c 'unbind is slow' "$TMP/unbind.err" || true)" 1 "INTAKE-6 [unbind slow] single alarm"

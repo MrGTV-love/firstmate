@@ -21,6 +21,7 @@ import tempfile
 import threading
 import time
 from typing import Any, Literal, Protocol, TypeVar
+import weakref
 
 from fm_slack import CALL, CUTOFF_JOIN, DeadlineSpent, PlaneThread, SecretCollision, SlackError, outbound_texts, private_dir, private_open, value_hits
 from fm_slack_protocol import (
@@ -121,13 +122,13 @@ class FakeClock:
         self._wall_base = time.time() + SECOND_POST_SPACING - start if wall_start is None else wall_start - start
         self._post_wall_base = time.time() + SECOND_POST_SPACING - start if post_wall_start is None else post_wall_start - start
         self._per_thread = per_thread
-        self._thread_times: dict[int, float] = {}
+        self._thread_times: weakref.WeakKeyDictionary[threading.Thread, float] = weakref.WeakKeyDictionary()
         self._lock = threading.Lock()
 
     def monotonic(self) -> float:
         with self._lock:
             if self._per_thread:
-                return self._thread_times.get(threading.get_ident(), self._start)
+                return self._thread_times.get(threading.current_thread(), self._start)
             return self._shared_mono
 
     def wall(self) -> float:
@@ -143,7 +144,7 @@ class FakeClock:
     def advance(self, seconds: float) -> None:
         with self._lock:
             if self._per_thread:
-                tid = threading.get_ident()
+                tid = threading.current_thread()
                 cur = self._thread_times.get(tid, self._start) + seconds
                 self._thread_times[tid] = cur
                 self._shared_mono = max(self._shared_mono, cur)
@@ -153,7 +154,7 @@ class FakeClock:
     def after(self, moment: float) -> None:
         with self._lock:
             if self._per_thread:
-                tid = threading.get_ident()
+                tid = threading.current_thread()
                 cur = max(self._thread_times.get(tid, self._start), moment)
                 self._thread_times[tid] = cur
                 self._shared_mono = max(self._shared_mono, cur)
@@ -268,6 +269,7 @@ class ActorJournal:
         schema: str,
         home: Path,
         io_runner: Callable[[Callable[[], T]], T],
+        read_runner: Callable[[Callable[[], T]], T] | None = None,
         replay_seed: Mapping[str, Any] | None = None,
     ) -> None:
         self.role = role
@@ -276,6 +278,7 @@ class ActorJournal:
         self.schema = schema
         self.home = home
         self.io_runner = io_runner
+        self.read_runner = read_runner or io_runner
         self.replay_seed = replay_seed if isinstance(replay_seed, dict) else None
         self.changed = False
         self.settled: set[str] = set()
@@ -359,7 +362,7 @@ class ActorJournal:
                 raise SlackError('unsafe_state_path')
             return path.read_text() if path.exists() else None
 
-        raw = self.io_runner(_read_second)
+        raw = self.read_runner(_read_second)
         if raw is not None:
             state = json.loads(raw)
             if not isinstance(state, dict) or state.get('schema') != self.schema:
@@ -822,12 +825,14 @@ class SecondBookkeeping:
         owner: ActorJournal,
         second: ActorJournal,
         io_runner: Callable[[Callable[[], Any]], Any],
+        read_runner: Callable[[Callable[[], Any]], Any],
         clock: Clock,
     ) -> None:
         self.root = state_root
         self.owner = owner
         self.second = second
         self.io_runner = io_runner
+        self.read_runner = read_runner
         self.clock = clock
         self.recorded: set[str] | None = self.recorded_id_hashes()
 
@@ -858,7 +863,7 @@ class SecondBookkeeping:
                             raise OSError('unsafe_state_path')
                         return p.read_text() if p.exists() else None
 
-                    raw = self.io_runner(_read_second_file)
+                    raw = self.read_runner(_read_second_file)
                     if raw is None:
                         continue
                     data = json.loads(raw)
@@ -1613,16 +1618,20 @@ class PlaneCustody:
             schema=SECOND_SCHEMA,
             home=home,
             io_runner=self.second_io,
+            read_runner=self.second_read,
         )
         self.second.sync_owner_context(self.owner.state)
-        self.bookkeeping = SecondBookkeeping(state_root, self.owner, self.second, self.second_io, clock)
+        self.bookkeeping = SecondBookkeeping(state_root, self.owner, self.second, self.second_io, self.second_read, clock)
 
-    def second_io(self, step: Callable[[], T]) -> T:
+    def second_read(self, step: Callable[[], T]) -> T:
+        return self.second_io(step, write=False)
+
+    def second_io(self, step: Callable[[], T], *, write: bool = True) -> T:
         if self.second_io_hook is not None:
             return self.second_io_hook(step, bool(self.their_check or self.in_their_pass))
         if self.their_check or self.in_their_pass:
             return step()
-        if self.second_io_stalled:
+        if write and self.second_io_stalled:
             raise OSError('second_bookkeeping_stalled')
         outcome: list[tuple[bool, Any]] = []
 
@@ -1636,7 +1645,7 @@ class PlaneCustody:
         worker.start()
         worker.join(self.second_io_wait)
         if not outcome:
-            self.second_io_stalled = True
+            self.second_io_stalled = self.second_io_stalled or write
             raise OSError('second_bookkeeping_stalled')
         finished, value = outcome[0]
         if not finished:

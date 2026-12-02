@@ -11032,6 +11032,46 @@ class Round12ReviewFindingsTest(InvariantScenario):
             self.assertEqual(rc, 0)
             self.assertIn('follow-up 200.000105', out.sent['out'])
 
+    def test_a_pending_delegate_follow_up_survives_unknown_authority_and_is_delivered_once_it_is_known(self):
+        delegate = 'U0DELEGATE01'
+        with self.home(scott=None, authors=','.join([INV_OWNER, delegate])) as home:
+            home.say('200.000100', 'owner req', user=INV_OWNER, dm=INV_OWNER_DM)
+            self.assertEqual(home.cli('poll').rc, 0)
+            home.say('200.000105', 'delegate follow-up', user=delegate, dm=INV_OWNER_DM, thread_ts='200.000100')
+            self.assertEqual(home.cli('poll', extra={'FM_SLACK_FAULT': 'after-stage'}).rc, 75)
+            staged = home.state()['pending']
+            self.assertEqual([(row['kind'], row['author']) for row in staged], [('followup', delegate)])
+
+            (home.state_dir / SECOND_FILE).write_text('{malformed')
+            unknown = home.cli('poll')
+            self.assertEqual((unknown.rc, unknown.out), (0, ''))
+            self.assertEqual(home.state()['pending'], staged)
+
+            (home.state_dir / SECOND_FILE).unlink()
+            known = home.cli('poll')
+            self.assertEqual(known.rc, 0)
+            self.assertIn('check: slack follow-up 200.000105 to request 200.000100 from ' + delegate, known.out)
+            self.assertEqual(home.state()['pending'], [])
+
+    def test_help_and_disarm_never_resolve_an_unresolvable_home(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            loop = Path(tmp) / 'loop'
+            loop.symlink_to(loop)
+            state = Path(tmp) / 'state'
+            state.mkdir()
+            env = {'FM_HOME': str(loop), 'FM_STATE_OVERRIDE': str(state), 'FM_SLACK_NO_NETWORK': '1'}
+            for argv in (['mirror', '--help'], ['poll', '--help'], ['check', '-h'], ['reply', '--help'], ['read', '-h']):
+                with self.subTest(argv=argv):
+                    stdout, stderr = io.StringIO(), io.StringIO()
+                    code = run_plane(argv, env=env, out=Out(stdout=stdout, stderr=stderr))
+                    self.assertEqual((code, stderr.getvalue()), (0, ''))
+                    self.assertTrue(stdout.getvalue().startswith('Usage: '), stdout.getvalue())
+            registrar = InMemoryCheckRegistrar(state)
+            stdout, stderr = io.StringIO(), io.StringIO()
+            code = run_plane(['check'], env={**env, 'FM_SLACK_CHECK_ACTION': 'disarm'}, registrar=registrar, out=Out(stdout=stdout, stderr=stderr))
+            self.assertEqual((code, stderr.getvalue()), (0, ''))
+            self.assertTrue(stdout.getvalue().startswith('disarmed: '), stdout.getvalue())
+
     def test_slack_3_second_check_passes_absolute_deadline_to_initial_is_bound(self):
         with self.home() as home:
             home.trust_check()
