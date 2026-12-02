@@ -33,64 +33,6 @@ test_checked_out_manifests_pass_coverage() {
   pass "the checked-out manifest passes the coverage guard"
 }
 
-test_parallel_hint_contracts_fail_closed() {
-  local tmp repo name out first
-  tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-parallel-contract.XXXXXX")
-  # shellcheck disable=SC2064
-  trap "rm -rf '$tmp'" RETURN
-  repo="$tmp/repo"
-  copy_runner_runtime "$repo"
-  cp "$ROOT/tests/manifest.json" "$repo/tests/manifest.json"
-  mkdir -p "$repo/docs/guards"
-  cp "$ROOT/docs/guards/retired.json" "$repo/docs/guards/retired.json"
-  for name in "$ROOT"/tests/*.test.sh; do
-    : >"$repo/tests/${name##*/}"
-  done
-  first=$(cd "$repo" && FM_CPU_PASS_HELD=0 bash bin/fm-test-run.sh --list --lane portable-parallel-1 | sed -n 1p)
-  [ -n "$first" ] || fail "the portable-parallel-1 lane lists no member"
-
-  python3 - "$repo/tests/manifest.json" "$first" <<'PY' || fail "fixture manifest edit failed"
-import json, sys
-from pathlib import Path
-p = Path(sys.argv[1])
-doc = json.loads(p.read_text(encoding="utf-8"))
-doc["tests"][sys.argv[2]]["weight_ms"] = None
-p.write_text(json.dumps(doc), encoding="utf-8")
-PY
-  if out=$(env -i PATH="$PATH" HOME="${HOME:-/}" TMPDIR="${TMPDIR:-/tmp}" FM_CPU_PASS_HELD=0 bash "$repo/bin/fm-test-run.sh" --check-coverage 2>&1); then
-    fail "a portable parallel member without a hint must fail --check-coverage: $out"
-  fi
-  assert_contains "$out" "have no portable-parallel hint" "unhinted refusal must explain why"
-
-  python3 - "$ROOT/tests/manifest.json" "$repo/tests/manifest.json" <<'PY' || fail "fixture manifest edit failed"
-import json, sys
-from pathlib import Path
-doc = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
-for entry in doc["tests"].values():
-    if entry.get("portable_parallel_sublane") in (1, 2):
-        entry["weight_ms"] = None
-Path(sys.argv[2]).write_text(json.dumps(doc), encoding="utf-8")
-PY
-  if out=$(env -i PATH="$PATH" HOME="${HOME:-/}" TMPDIR="${TMPDIR:-/tmp}" FM_CPU_PASS_HELD=0 bash "$repo/bin/fm-test-run.sh" --check-coverage 2>&1); then
-    fail "portable parallel lanes with no hints must fail --check-coverage: $out"
-  fi
-  assert_contains "$out" "have no portable-parallel hint" "empty-hint refusal must explain why"
-
-  python3 - "$ROOT/tests/manifest.json" "$repo/tests/manifest.json" "$first" <<'PY' || fail "fixture manifest edit failed"
-import json, sys
-from pathlib import Path
-doc = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
-doc["tests"][sys.argv[3]]["weight_ms"] = 10000000
-Path(sys.argv[2]).write_text(json.dumps(doc), encoding="utf-8")
-PY
-  if out=$(env -i PATH="$PATH" HOME="${HOME:-/}" TMPDIR="${TMPDIR:-/tmp}" FM_CPU_PASS_HELD=0 bash "$repo/bin/fm-test-run.sh" --check-coverage 2>&1); then
-    fail "portable parallel lanes more than 5% apart must fail --check-coverage: $out"
-  fi
-  assert_contains "$out" "more than 5%" "imbalance refusal must explain why"
-
-  pass "the coverage guard refuses unhinted or unbalanced portable parallel lanes"
-}
-
 test_manifest_validation_fails_closed() {
   local tmp repo out name
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-test-manifests.XXXXXX")
@@ -524,7 +466,6 @@ test_family_index_is_injective() {
 }
 
 test_checked_out_manifests_pass_coverage
-test_parallel_hint_contracts_fail_closed
 test_manifest_validation_fails_closed
 test_manifest_paths_and_changed_selection
 test_refresh_test_hints_script

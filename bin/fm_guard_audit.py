@@ -214,6 +214,7 @@ def _runtime_files(cache: _RepoCache, extra_owners: Sequence[str]) -> list[str]:
 
 def _hash_code_part(line: str) -> str:
     quote: str | None = None
+    word_start = True
     idx, n = 0, len(line)
     while idx < n:
         ch = line[idx]
@@ -228,16 +229,19 @@ def _hash_code_part(line: str) -> str:
                 quote = None
         else:
             if ch == "\\" and idx + 1 < n:
+                word_start = False
                 idx += 2
                 continue
             if ch == "$" and line[idx + 1 : idx + 2] == "'":
                 quote = "$'"
+                word_start = False
                 idx += 2
                 continue
             if ch in ("'", '"'):
                 quote = ch
-            elif ch == "#" and (idx == 0 or line[idx - 1] in " \t;"):
+            elif ch == "#" and word_start:
                 return line[:idx]
+            word_start = ch in " \t;"
         idx += 1
     return line
 
@@ -249,13 +253,17 @@ def _extract_hash_comment_tail(line: str) -> str | None:
     return None
 
 
-def _strip_js_comments_and_extract_tags(lines: list[str]) -> tuple[list[str], list[tuple[str, int]]]:
+def _strip_js_comments_and_extract_tags(lines: list[str]) -> tuple[list[str], list[str], list[tuple[str, int]]]:
     code_lines: list[str] = []
+    call_lines: list[str] = []
     tags: list[tuple[str, int]] = []
     in_block = False
+    in_template = False
     for lineno, raw in enumerate(lines, 1):
         out: list[str] = []
-        quote: str | None = None
+        call: list[str] = []
+        quote: str | None = "`" if in_template else None
+        template_call_start = 0
         idx, n = 0, len(raw)
         while idx < n:
             if in_block:
@@ -266,18 +274,20 @@ def _strip_js_comments_and_extract_tags(lines: list[str]) -> tuple[list[str], li
                 continue
             ch = raw[idx]
             if quote is not None:
-                out.append(ch)
-                if ch == "\\" and idx + 1 < n:
-                    out.append(raw[idx + 1])
-                    idx += 2
-                    continue
-                if ch == quote:
+                step = 2 if ch == "\\" and idx + 1 < n else 1
+                out.append(raw[idx : idx + step])
+                if not in_template:
+                    call.append(raw[idx : idx + step])
+                if step == 1 and ch == quote:
                     quote = None
-                idx += 1
+                    in_template = False
+                idx += step
                 continue
             if ch in ("'", '"', "`"):
                 quote = ch
                 out.append(ch)
+                call.append(ch)
+                template_call_start = len(call)
                 idx += 1
             elif ch == "/" and idx + 1 < n and raw[idx + 1] == "*":
                 in_block, idx = True, idx + 2
@@ -292,9 +302,14 @@ def _strip_js_comments_and_extract_tags(lines: list[str]) -> tuple[list[str], li
                 break
             else:
                 out.append(ch)
+                call.append(ch)
                 idx += 1
+        if quote == "`" and not in_template:
+            in_template = True
+            del call[template_call_start:]
         code_lines.append("".join(out))
-    return code_lines, tags
+        call_lines.append("".join(call))
+    return code_lines, call_lines, tags
 
 
 def _shell_words(text: str) -> list[tuple[str, bool]]:
@@ -496,11 +511,11 @@ def _scan_semantic_file(rel: str, lines: list[str], source: str) -> list[Emissio
             sites.append(EmissionSite(gid, rel, lineno, "semantic", lines[lineno - 1].strip()[:200] if 1 <= lineno <= len(lines) else ""))
 
     if kind == "js":
-        code_lines, tags = _strip_js_comments_and_extract_tags(lines)
+        code_lines, call_lines, tags = _strip_js_comments_and_extract_tags(lines)
         for gid, lineno in tags:
             add(gid, lineno)
         has_writer = "fm-guard-event.sh" in source
-        joined = "\n".join(code_lines)
+        joined = "\n".join(call_lines)
         if any(t in joined for t in ("fmRefuse", "fm_refuse")):
             for m in _JS_REFUSE_CALL_RE.finditer(joined):
                 add(m.group(2), joined.count("\n", 0, m.start()) + 1)
@@ -511,7 +526,7 @@ def _scan_semantic_file(rel: str, lines: list[str], source: str) -> list[Emissio
         if any(t in joined for t in ("fm-guard-event.sh", "GUARD_EVENT_WRITER")):
             for m in _JS_WRITER_ARR_RE.finditer(joined):
                 add(m.group(2), joined.count("\n", 0, m.start()) + 1)
-        if "REFUSED" in joined:
+        if "REFUSED" in source:
             for lineno, code in enumerate(code_lines, 1):
                 if "REFUSED" in code:
                     for rx in (_REFUSED_BRACKET_RE, _REFUSED_KV_RE):
@@ -1112,9 +1127,9 @@ def audit_guards(
                     reg_schema_downgraded = True
                 if base_reg_schema < 2 <= reg_schema_version:
                     reg_schema_upgraded = True
-                if raw_reg_schema != raw_base_sv and (isinstance(raw_reg_schema, bool) or not isinstance(raw_reg_schema, int) or raw_reg_schema < 1):
+                if json.dumps(raw_reg_schema) != json.dumps(raw_base_sv) and (isinstance(raw_reg_schema, bool) or not isinstance(raw_reg_schema, int) or raw_reg_schema < 1):
                     schema_invalid_changed = True
-                aliases_changed = ("friction_aliases" in b_obj, b_obj.get("friction_aliases")) != ("friction_aliases" in registry_obj, registry_obj.get("friction_aliases"))
+                aliases_changed = json.dumps(["friction_aliases" in b_obj, b_obj.get("friction_aliases")], sort_keys=True) != json.dumps(["friction_aliases" in registry_obj, registry_obj.get("friction_aliases")], sort_keys=True)
                 was_map: dict[str, list[str]] = {}
                 now_map: dict[str, list[str]] = {}
                 for row in b_obj["guards"]:
@@ -1157,12 +1172,13 @@ def audit_guards(
             refs.update(m["file"] for m in (entry.get("sites") or []) if isinstance(m, dict) and isinstance(m.get("file"), str))
             guard_refs[gid] = refs
 
-    base_emitted_cache: set[str] | None = None
+    base_removed_cache: set[str] | None = None
 
-    def base_emitted() -> set[str]:
-        nonlocal base_emitted_cache
-        if base_emitted_cache is not None:
-            return base_emitted_cache
+    def base_removed() -> set[str]:
+        nonlocal base_removed_cache
+        if base_removed_cache is not None:
+            return base_removed_cache
+        now_emitted = {(site.file, site.guard_id) for site in all_semantic_sites}
         found: set[str] = set()
         for rel in sorted(changed_files):
             parts = rel.split("/")
@@ -1178,8 +1194,9 @@ def audit_guards(
             if not ext and not (b_lines and b_lines[0].startswith("#!")):
                 continue
             for site in _scan_semantic_file(rel, b_lines, proc.stdout):
-                found.add(site.guard_id)
-        base_emitted_cache = found
+                if (rel, site.guard_id) not in now_emitted:
+                    found.add(site.guard_id)
+        base_removed_cache = found
         return found
 
     scoped: list[Finding] = []
@@ -1191,7 +1208,7 @@ def audit_guards(
         if (
             f.rule == "E2"
             or f.subject_id in touched_ids
-            or (f.rule == "E1" and (bool(guard_refs.get(f.subject_id, set()) & changed_files) or f.subject_id in base_emitted()))
+            or (f.rule == "E1" and (bool(guard_refs.get(f.subject_id, set()) & changed_files) or f.subject_id in base_removed()))
             or (aliases_changed and "friction_aliases" in f.message)
             or (reg_schema_upgraded and _is_v2_schema_finding(f))
             or (schema_invalid_changed and "registry schema_version" in f.message)

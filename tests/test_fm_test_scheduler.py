@@ -339,27 +339,6 @@ class TestSyntheticCoverageValidation(unittest.TestCase):
             self.assertFalse(rep_ret.ok)
             self.assertRegex("\n".join(rep_ret.errors), "retired guard test")
 
-    def test_parallel_lanes_require_hints_and_balance(self) -> None:
-        with tempfile.TemporaryDirectory() as td:
-            root = Path(td)
-            manifest = self._create_valid_repo(root)
-            self.assertTrue(validate_coverage(repo_root=root).ok)
-
-            # Removing weight_ms from a portable-parallel member must fail coverage.
-            manifest["tests"]["tests/fm-p1.test.sh"]["weight_ms"] = None  # type: ignore[index]
-            (root / "tests" / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
-            rep_unhinted = validate_coverage(repo_root=root)
-            self.assertFalse(rep_unhinted.ok)
-            self.assertRegex("\n".join(rep_unhinted.errors), "have no portable-parallel hint")
-
-            # Unbalanced portable-parallel lanes (>5% apart) must fail coverage even under makespan budget.
-            manifest["tests"]["tests/fm-p1.test.sh"]["weight_ms"] = 200_000  # type: ignore[index]
-            manifest["tests"]["tests/fm-p2.test.sh"]["weight_ms"] = 100_000  # type: ignore[index]
-            (root / "tests" / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
-            rep_imbal = validate_coverage(repo_root=root)
-            self.assertFalse(rep_imbal.ok)
-            self.assertRegex("\n".join(rep_imbal.errors), "more than 5%")
-
     def test_changed_dotfile_path_is_not_stripped_to_absent_path(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)

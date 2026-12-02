@@ -244,12 +244,53 @@ EOF
   assert_contains "$(cat "$main_home/data/secondmates.md")" "- sm-local " \
     "failed manifest publication must keep the registry route for retry"
 
+  # A registry swapped for a symlink must refuse the retry without being replaced or read through.
+  mv "$main_home/data/secondmates.md" "$case_dir/real-registry.md"
+  ln -s "$case_dir/real-registry.md" "$main_home/data/secondmates.md"
+  rc=0
+  out=$(PATH="$fakebin:$PATH" FM_HOME="$main_home" HOME="$case_dir/user-home" \
+    FM_STATE_OVERRIDE="$main_home/state" FM_DATA_OVERRIDE="$main_home/data" \
+    FM_CONFIG_OVERRIDE="$main_home/config" FM_PROJECTS_OVERRIDE="$main_home/projects" \
+    "$ROOT/bin/fm-teardown.sh" sm-local 2>&1) || rc=$?
+  [ "$rc" -ne 0 ] || fail "teardown must refuse a symlinked secondmates.md: $out"
+  [ -L "$main_home/data/secondmates.md" ] || fail "teardown replaced the symlinked secondmates.md"
+  assert_contains "$(cat "$case_dir/real-registry.md")" "- sm-local " "teardown must not rewrite through a symlinked registry"
+  assert_present "$main_home/state/sm-local.meta" "a refused symlinked registry must retain sm-local.meta for retry"
+  unlink "$main_home/data/secondmates.md"
+  mv "$case_dir/real-registry.md" "$main_home/data/secondmates.md"
+
   out=$(PATH="$fakebin:$PATH" FM_HOME="$main_home" HOME="$case_dir/user-home" \
     FM_STATE_OVERRIDE="$main_home/state" FM_DATA_OVERRIDE="$main_home/data" \
     FM_CONFIG_OVERRIDE="$main_home/config" FM_PROJECTS_OVERRIDE="$main_home/projects" \
     "$ROOT/bin/fm-teardown.sh" sm-local 2>&1) || fail "fm-teardown.sh retry failed: $out"
   assert_equals '[]' "$(jq -c '.entries' "$main_home/state/homes-manifest.json")" \
     "teardown must remove retired secondmate from homes-manifest.json"
+
+  # A registry deleted before teardown must not leave its homes in the manifest.
+  printf -- '- sm-gone - Gone (home: %s; scope: gone; projects: ; added 2026-11-05)\n' "$case_dir/sm-gone" \
+    > "$main_home/data/secondmates.md"
+  secondmate_registry_sync_manifest "$main_home/data/secondmates.md" "$main_home/state" \
+    || fail "could not publish the sm-gone manifest: $SECONDMATE_REGISTRY_ERROR"
+  assert_equals '["sm-gone"]' "$(jq -c '[.entries[].id]' "$main_home/state/homes-manifest.json")" "sm-gone manifest fixture"
+  unlink "$main_home/data/secondmates.md"
+  cat > "$main_home/state/sm-gone.meta" <<EOF
+window=firstmate:fm-sm-gone
+worktree=$case_dir/sm-gone
+project=$case_dir/sm-gone
+harness=echo
+kind=secondmate
+backend=tmux
+mode=secondmate
+yolo=off
+home=$case_dir/sm-gone
+projects=
+EOF
+  out=$(PATH="$fakebin:$PATH" FM_HOME="$main_home" HOME="$case_dir/user-home" \
+    FM_STATE_OVERRIDE="$main_home/state" FM_DATA_OVERRIDE="$main_home/data" \
+    FM_CONFIG_OVERRIDE="$main_home/config" FM_PROJECTS_OVERRIDE="$main_home/projects" \
+    "$ROOT/bin/fm-teardown.sh" sm-gone 2>&1) || fail "teardown with an absent registry failed: $out"
+  assert_equals '[]' "$(jq -c '.entries' "$main_home/state/homes-manifest.json")" \
+    "teardown with an absent registry must clear the stale homes-manifest.json"
 
   # Bootstrap sync: detect-only and held registry lock write nothing; unlocked mutable phase publishes idempotently.
   rm -f "$main_home/state/homes-manifest.json"

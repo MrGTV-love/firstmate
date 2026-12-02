@@ -102,7 +102,7 @@ if ! git check-ref-format --branch "$BRANCH" >/dev/null 2>&1; then
   echo "error: task $ID has an invalid recorded ship branch '$BRANCH'" >&2
   exit 1
 fi
-BRANCH_COMMIT=$(git -C "$PROJ" rev-parse --verify --quiet "refs/heads/$BRANCH^{commit}") || { echo "error: branch $BRANCH does not exist in $PROJ" >&2; exit 1; }
+git -C "$PROJ" rev-parse --verify --quiet "refs/heads/$BRANCH" >/dev/null || { echo "error: branch $BRANCH does not exist in $PROJ" >&2; exit 1; }
 
 DEFAULT=$(default_branch) || { echo "error: cannot determine default branch for $PROJ; expected origin/HEAD, main, or master" >&2; exit 1; }
 
@@ -115,8 +115,8 @@ if [ -n "$(git -C "$PROJ" status --porcelain 2>/dev/null | head -1)" ]; then
   exit 1
 fi
 
-# Clean fast-forward only: DEFAULT must be an ancestor of BRANCH_COMMIT.
-if ! git -C "$PROJ" merge-base --is-ancestor "$DEFAULT" "$BRANCH_COMMIT"; then
+# Clean fast-forward only: DEFAULT must be an ancestor of BRANCH.
+if ! git -C "$PROJ" merge-base --is-ancestor "$DEFAULT" "$BRANCH"; then
   echo "REFUSED: $BRANCH is not a fast-forward of $DEFAULT (it has diverged)." >&2
   echo "Have the crewmate rebase $BRANCH onto $DEFAULT, then retry." >&2
   exit 1
@@ -138,7 +138,7 @@ case "$hold_status" in
     ;;
 esac
 merge_status=0
-git -C "$PROJ" merge --ff-only "$BRANCH_COMMIT" >/dev/null || merge_status=$?
+git -C "$PROJ" merge --ff-only "$BRANCH" >/dev/null || merge_status=$?
 LANDED_COMMIT=
 [ "$merge_status" -ne 0 ] || LANDED_COMMIT=$(git -C "$PROJ" rev-parse --verify "refs/heads/$DEFAULT") || LANDED_COMMIT=
 fm_lock_release "$MERGE_CONTROL_LOCK" || true

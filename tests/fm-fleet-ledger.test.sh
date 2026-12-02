@@ -544,6 +544,40 @@ EOF
     "$(tail -n 1 "$HOME_DIR/state/fleet-ledger.jsonl" | jq -c 'del(.ts)')" \
     "fm-merge-local custom branch ledger row must carry the default branch tip captured after the merge"
 
+  # A ship branch that advances after its recorded commit was first read still
+  # lands whole: the merge names the branch, not an earlier snapshot of it.
+  local advanced real_git
+  git -C "$WT_DIR" checkout -qb feat/moving-ship main
+  printf 'moving\n' > "$WT_DIR/moving.txt"
+  git -C "$WT_DIR" add moving.txt
+  git -C "$WT_DIR" -c user.name='Firstmate Tests' -c user.email='tests@example.invalid' commit -qm 'moving ship'
+  landed=$(git -C "$WT_DIR" rev-parse --verify refs/heads/feat/moving-ship)
+  advanced=$(git -C "$WT_DIR" -c user.name='Firstmate Tests' -c user.email='tests@example.invalid' \
+    commit-tree "$landed^{tree}" -p "$landed" -m 'late advance')
+  real_git=$(command -v git)
+  cat > "$FAKEBIN/git" <<SH
+#!/usr/bin/env bash
+case " \$* " in
+  *" merge-base --is-ancestor "*) "$real_git" -C "$PROJ_DIR" update-ref refs/heads/feat/moving-ship "$advanced" "$landed" 2>/dev/null || true ;;
+esac
+exec "$real_git" "\$@"
+SH
+  chmod +x "$FAKEBIN/git"
+  cat > "$HOME_DIR/state/moving-land.meta" <<EOF
+kind=ship
+project=$PROJ_DIR
+worktree=$WT_DIR
+branch=feat/moving-ship
+mode=local-only
+yolo=off
+EOF
+  in_home "$ROOT/bin/fm-merge-local.sh" moving-land >/dev/null || fail "moving-branch local merge failed"
+  unlink "$FAKEBIN/git"
+  assert_equals "$advanced" "$(git -C "$PROJ_DIR" rev-parse --verify refs/heads/main)" \
+    "a ship branch advanced before the merge must land at its current tip"
+  assert_equals "{\"v\":1,\"event\":\"task.merged\",\"task\":\"moving-land\",\"via\":\"local\",\"project\":\"$PROJ_DIR\",\"branch\":\"feat/moving-ship\",\"commit\":\"$advanced\"}" \
+    "$(tail -n 1 "$HOME_DIR/state/fleet-ledger.jsonl" | jq -c 'del(.ts)')" \
+    "the ledger row must carry the advanced tip"
   pass "merged local records additive v:1 project/branch/commit, coerces invalid commits to null, and records the default branch tip fm-merge-local.sh captured after its merge"
 }
 
