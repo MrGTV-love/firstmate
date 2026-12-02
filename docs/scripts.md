@@ -39,6 +39,9 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | [`fm-dod-lib.sh`](../bin/fm-dod-lib.sh) | Own ship/scout worker role scope, ship definitions of done, the [task Definition of Done](configuration.md#task-definition-of-done-ship-and-scout-briefs) scaffold and its fresh-spawn placeholder check, the named-head reachability gate on ship `done:` acceptance, the no-mistakes `--intent` contract, and the separate no-mistakes verification plan (`--verification-plan <brief>`) |
 | [`fm-brief-heading-lib.sh`](../bin/fm-brief-heading-lib.sh) | Shared brief-section and legacy captain-provenance reader |
 | [`fm-skill-pick.sh`](../bin/fm-skill-pick.sh) | Pick the project skill a ship or scout worker loads at launch ([operator contract](configuration.md#worker-skill-selection)) |
+| [`fm-skill-turn.mjs`](../bin/fm-skill-turn.mjs) | Select and deliver skills before each turn for an opted-in session ([operator contract](configuration.md#zero-context-per-turn-skill-selection-configzero-context-skills)) |
+| [`fm-skill-index.mjs`](../bin/fm-skill-index.mjs) | Build the compiled skill index the per-turn picker reads from the authorized skill roots |
+| [`fm-claude-skill-hook.sh`](../bin/fm-claude-skill-hook.sh) | Claude hook adapter for the per-turn skill picker, and the opted-in interactive Claude and omp launcher |
 | [`fm-typesafe-lib.sh`](../bin/fm-typesafe-lib.sh) | Shared TypeSafe credential, transport, and never-send boundary ([operator contract](configuration.md#typed-dispatch-resolution-env-typesafe_api_key)) |
 | [`fm-typesafe-health.sh`](../bin/fm-typesafe-health.sh) | Probe and record the TypeSafe account's health and alert the captain once on credit or key failure ([operator contract](configuration.md#typesafe-account-health)) |
 | [`fm-jev-guard-hook.sh`](../bin/fm-jev-guard-hook.sh) | Run the ten-levels jev-guard as a Claude worker tool hook ([operator contract](configuration.md#jev-guard)) |

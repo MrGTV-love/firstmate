@@ -1237,7 +1237,8 @@ Focused regressions are in [`tests/fm-gh-rest.test.sh`](../tests/fm-gh-rest.test
 
 [`bin/fm-github-accounting.py`](../bin/fm-github-accounting.py)'s header and `--help` own the observer's launch/stop commands, private state format, cadences, retention, and argument projection.
 It does not wrap, throttle, or change GitHub callers or the sweep quota floor above.
-A primary home's watcher runs the owner's idempotent `start` as a detached, single-flight helper on each cycle (`github_accounting_tick` in `bin/fm-watch.sh`), so a reboot or a crash recovers at the next cycle and a running owner is left alone; a secondmate or disposable lab home never starts it.
+A primary home's watcher runs the owner's idempotent `start` as a detached, single-flight helper (`github_accounting_tick` in `bin/fm-watch.sh`) on each cycle in which the process the owner published in `owner.lock` is not alive, so a reboot or a crash recovers at the next cycle and a running owner is left alone; a secondmate or disposable lab home never starts it.
+While that process is alive the watcher skips the `start`, which is a `python3` launch, and asks it anyway at the first cycle a minute or more after its last ask, because another process can take the owner's pid after a crash.
 A plain `stop` therefore lasts until the next cycle: set `FM_GITHUB_ACCOUNTING=0` in the watcher's environment first to keep the observer off.
 A `start` that meets a held lock, such as a running `records` or `prune` or another `start`, starts nothing and exits 75 (busy); the watcher raises no wake, leaves the marker below unchanged, and asks again at its next cycle.
 Any other failed `start` raises one `check: github-accounting owner failed to start` wake.
@@ -3100,8 +3101,13 @@ With the directive present, every such line must be exactly one of the two canon
 A brief without such text is sent as before.
 This option protects only the marked occurrences in the brief, not copies elsewhere or dispatch-rule text; use literals when those must also be withheld.
 On 2026-10-07, the captain authorized worker skill selection to send the same sanitized, never-send-filtered task text used by `bin/fm-dispatch-resolve.sh` to TypeSafe and its OpenRouter fallback, ruling “I asked for A already.”
-This authorization does not widen any other sending boundary.
-Outside that worker skill-selection authorization, do not send real Vernant/customer text until separately authorized: TypeSafe's public terms have not established the required `standard_confidential/v1` processor protections of deletion within 30 days and no training, and the [Jev guard](#jev-guard) withholds every project except `firstmate`.
+On 2026-12-01, the operator ruled the earlier restriction on sending non-firstmate project and customer text stale and removed it.
+Opted-in [zero-context per-turn skill selection](#zero-context-per-turn-skill-selection-configzero-context-skills) sends never-send-filtered user prompts, assistant summaries, and shortlisted skill descriptions to TypeSafe and its OpenRouter fallback in every opted-in workspace.
+Both filters apply before either transport: the marked-region rules above remove enabled marked regions from each prompt and assistant summary before any request or stored prior turn, and a literal match anywhere in the complete request, including prior turns and skill descriptions, stops the request.
+When a turn's prompt carries a Firstmate doorbell, the text of the record the doorbell names is filtered and sent in its place: on Claude, an operational record replaces the whole prompt, with a launch brief reduced to its task text; on Claude and omp, a steering instruction replaces only its own doorbell line, and the other prompt lines stay.
+Each provider's own request, with its model id, passes the literal check again before its transport, and a request stopped there is not sent through the other provider.
+A stopped per-turn request sends nothing and selects skills locally.
+These authorizations do not widen any other sending boundary, and the [Jev guard](#jev-guard) still withholds every project except `firstmate`.
 
 Before sending, `bin/fm-typesafe-lib.sh` checks literal matches: for dispatch resolution, every string value and object key in the complete assembled request, including question keys built from judgment ids, project, sanitized task text, referenced judgment criteria, fixed question text and the requested model id (`jev-latest`); for worker skill selection, each complete outbound request, including task text, question instructions, assembled skill criteria, and the requested model ID, before either direct or fallback transport; [Jev guard](#jev-guard) owns its complete-request preflight; the shadow model picker checks every request string.
 A literal match stops the request: the resolver behaves exactly as when it is off, printing one `dispatch-resolve: off (...; nothing sent)` line on stderr and nothing on stdout, making no network or quota call, and exiting 0, so firstmate dispatches through its existing intake.
@@ -3383,7 +3389,14 @@ A raw omp command that names `OMP_PROFILE`, `PI_PROFILE` or `--profile` anywhere
 Admission sees only the command's literal text, so a selector that appears only after the pane's shell expansion (for example `"$PROFILE_FLAG"`) is admitted, and that profile's harness state writes fail closed.
 A home list that cannot be read, or a project whose worktrees Git cannot list, also refuses the launch instead of leaving those assets out.
 
-Inside its protected config home the running harness keeps only its measured runtime state writable: omp's `agent.db` and `models.db` with their WAL, SHM and journal files, its `sessions/` transcripts and exactly its project-scoped daemon directory; or Claude's `history.jsonl` with its `history.jsonl.lock` lock directory, its `backups/`, `statsig/` and `debug/` directories, and only this worker's own session state: `session-env/<session-id>/`, `file-history/<session-id>/`, `tasks/<session-id>/` (not exercised by a real session; model-free write proven), its transcript `projects/<slug>/<session-id>.jsonl` with the `projects/<slug>/<session-id>/` sidecar directory, and creation as a folder, but never as a symlink or plain file and never rename or deletion, of the `projects/<slug>` container that also holds other sessions' transcripts.
+Inside its protected config home the running harness keeps only its measured runtime state writable: omp's `agent.db` and `models.db` with their WAL, SHM and journal files, its `sessions/` transcripts, exactly its project-scoped daemon directory and the regular files directly inside the shared session-claim folder `run/session-owners`; or Claude's `history.jsonl` with its `history.jsonl.lock` lock directory, its `backups/`, `statsig/` and `debug/` directories, and only this worker's own session state: `session-env/<session-id>/`, `file-history/<session-id>/`, `tasks/<session-id>/` (not exercised by a real session; model-free write proven), its transcript `projects/<slug>/<session-id>.jsonl` with the `projects/<slug>/<session-id>/` sidecar directory, and creation as a folder, but never as a symlink or plain file and never rename or deletion, of the `projects/<slug>` container that also holds other sessions' transcripts.
+omp resolves `run/session-owners` below its base config root (`~/.omp`, or the `PI_CONFIG_DIR` root), never below `profiles/<profile>`, so a named `OMP_PROFILE` worker and a default worker share that one folder.
+There each session holds an advisory lock on its own `<session-id>.lock` file and writes and removes its own `<session-id>.draft.json` marker; omp 19.4.0 never removes a `.lock` file.
+The profile therefore refuses rename and deletion of every `.lock` file in that folder, in any letter case, a rename onto one, and rename and deletion of the folder itself, and refuses a new hard link to a file in that folder or at a name in it, so a worker cannot replace the file another live session holds its lock on.
+The grant is not limited to the worker's own session: a worker can still write any regular file in that folder and remove another session's `.draft.json` marker.
+A worker may create `run` and `run/session-owners` only as folders, and an entry inside `run/session-owners` only as a regular file, never as a symbolic link.
+The profile builder creates both folders when they are missing, each with owner-only mode `700`, and refuses to build while `run` or `run/session-owners` is a symbolic link, or while an entry inside `run/session-owners` is a symbolic link or a regular file with a second hard link; its error names the path and the link target or link count.
+[`tests/fm-write-confinement.py`](../tests/fm-write-confinement.py) exercises these session-claim rules confined and unconfined, on existing and new config roots.
 The profile grants no creation of the `session-env/`, `file-history/`, `tasks/` and `projects/` folders that hold other sessions' entries; before every confined Claude launch, relaunches through `bin/fm-control.sh <task> relaunch` included, `fm-spawn.sh` creates them and `projects/<slug>/` itself, outside the profile, each with owner-only mode `700`, as is a missing config root it creates, together with any missing parent folders of a `CLAUDE_CONFIG_DIR` set in the environment (a raw command's own `CLAUDE_CONFIG_DIR=` root whose parent folder is missing refuses instead), and it never changes the mode of a folder that already exists, so a worker on a new config root still writes its own session state.
 Claude's `.claude.json`, both `~/.claude.json` in the default layout and `.claude.json` with its atomic siblings under an overridden config root, stays protected, because it carries user-scoped MCP server commands that later unconfined sessions run.
 The slug is Claude's name for the task worktree path, every non-alphanumeric character replaced by `-`.
@@ -3697,6 +3710,7 @@ The retirement regressions are [`tests/fm-retired-jev-belay-stop.test.sh`](../te
 ## Worker skill selection
 
 Every ship and scout launch and relaunch with brief delivery runs `bin/fm-skill-pick.sh` once its task copy exists, to select a project skill for the task.
+A launch opted in to [zero-context per-turn skill selection](#zero-context-per-turn-skill-selection-configzero-context-skills) skips this launch-time pick.
 Secondmate charters are not judged.
 The picker reads the task copy's `.agents/skills` and `.claude/skills`; a firstmate task's copy holds firstmate's own skills.
 It runs the [TypeSafe skill-suggestion cookbook](https://docs.typesafe.ai/cookbooks/skill_suggestion) recipe on the vendored [hyper-jev](../.agents/skills/hyper-jev/SOURCE.md) client; the [picker header](../bin/fm-skill-pick.mjs) owns recipe mechanics, large-roster chunking, and roster rules.
@@ -3712,7 +3726,7 @@ Links without `SKILL.md` are not skills: they reserve no name and produce no man
 No-fit outcomes apply only to judged skills; when every discovered skill is excluded, selection is unavailable with the exclusion reasons, not a finding that no skill fits.
 A genuinely empty catalog reports that there are no skills to judge.
 When the picker cannot run, the launch continues and the instructions say why.
-The task record carries `skill_selection=` (picked, none, unavailable, or undelivered), `skill_selection_reason=`, and `skill_selection_picked=` when a pick is delivered.
+The task record carries `skill_selection=` (picked, none, unavailable, undelivered, or `zero-context-per-turn` for an opted-in launch), `skill_selection_reason=`, and `skill_selection_picked=` when a pick is delivered.
 Raw commands receive the selection when they contain `__BRIEF__` or `__BRIEFDOORBELL__`, or when their detected harness is Kimi or Rovo, which receives a brief-file pointer.
 Without any supported brief transport, selection is recorded as undelivered with its reason, no pick is claimed, and the command is unchanged.
 Failure to publish the selection overlay also records undelivered and clears the pick.
@@ -3726,7 +3740,7 @@ Privacy-hidden promotion instructions never revive the superseded spec.
 The picker uses the shared [TypeSafe key lookup](#typed-dispatch-resolution-env-typesafe_api_key), including the local primary-home fallback, and asks TypeSafe directly first when that key is available.
 When the TypeSafe key is absent or a direct request fails and `fm_openrouter_key` resolves a key, the same request and the rest of that pick go through OpenRouter.
 Privacy refusals, question-validation failures, and expiry of the picker's overall deadline stop selection without triggering provider fallback.
-[`bin/fm-typesafe-lib.sh`](../bin/fm-typesafe-lib.sh) owns the OpenRouter fallback-key lookup used only by the picker; the [Jev guard](#jev-guard) has no OpenRouter fallback.
+[`bin/fm-typesafe-lib.sh`](../bin/fm-typesafe-lib.sh) owns the OpenRouter fallback-key lookup used only by this picker and the per-turn picker below; the [Jev guard](#jev-guard) has no OpenRouter fallback.
 This is the captain's accepted policy: “openrouter is a fallback from directly using the typesafe api.”
 Fallback provenance is retained for picked, no-selection, and unavailable outcomes.
 Missing optional catalog directories are skipped; failures inspecting existing catalogs are unavailable with their actionable reason, not successful no-selection results.
@@ -3734,6 +3748,43 @@ The shared [key-handling contract](#typed-dispatch-resolution-env-typesafe_api_k
 
 [`tests/fm-skill-pick.test.sh`](../tests/fm-skill-pick.test.sh) exercises selection, both thresholds, the fallback, the never-send boundary, and chunking through the public tool.
 The cookbook's published rates are external design context, not validated performance evidence for this caller.
+
+### Zero-context per-turn skill selection (`config/zero-context-skills`)
+
+This opt-in is off by default.
+Create `config/zero-context-skills` (any content), or set `FM_ZERO_CONTEXT_SKILLS=1`, to turn it on for this home.
+It applies to ship and scout launches and relaunches on the omp harness that do not use a raw launch command; every other launch, including every secondmate, keeps the launch-time pick above.
+An omp worker launched with `--omp-no-helpers` is excluded too, so that posture makes no per-turn selection request.
+Managed Claude Code workers are not opted in yet: the opt-in needs `--disable-slash-commands`, which also disables the `/exit` that `bin/fm-control.sh` sends to stop a worker, so that path waits for the later proxy-stripping slice.
+An opted-in launch does not run `bin/fm-skill-pick.sh` and adds no skill-selection section to the launch instructions.
+Instead, a picker runs before each turn, selects zero or more skills for that turn's prompt, and delivers each selected `SKILL.md` body as turn context, so the session carries no always-loaded skill catalog.
+A skill that stays selected is delivered in full once and then continued by name until a compaction, after which it is delivered in full again.
+
+- omp workers launch with `skills.manualSkills: ["*"]`, `skills.enableSkillCommands: true`, and [`extensions/omp-zero-ctx-skill-picker.ts`](../extensions/omp-zero-ctx-skill-picker.ts).
+  omp's native `/skill:<name>` command keeps working and is not delivered a second time.
+  Delivery history is kept per omp conversation, not per branch, so after a `/tree` rewind a skill that was delivered only on the abandoned branch can arrive as a continuation without its body; this is a written limit of this slice.
+- An interactive session opts in by starting through `bin/fm-claude-skill-hook.sh --exec-claude [claude args...]` or `--exec-omp [omp args...]`; with the opt-in absent, both run the tool with the arguments unchanged.
+  An opted-in interactive Claude session starts with `--disable-slash-commands`, with `--add-dir` for a fresh per-launch `0700` overflow directory (holding only that launch's overflow manifests, removed on exit, and placed before `--settings` so positional prompts stay untouched), and with `UserPromptSubmit` and compact `SessionStart` hooks that run [`bin/fm-claude-skill-hook.sh`](../bin/fm-claude-skill-hook.sh).
+  The accepted cost is that Claude's built-in slash commands, including `/compact`, `/clear`, and `/exit`, are unavailable in that session; a prompt that starts with `/<skill>` still loads that skill through the hook.
+  Claude Code keeps at most 10,000 characters of hook context, so the hook delivers at most 9,500 characters for a turn: a selected skill whose body does not fit arrives as a `delivery="read_required"` block that names the `SKILL.md` file to read, and it is offered in full again on a later turn.
+  When even those blocks and the notices do not fit, the hook shortens them in turn - near-miss notices, then the continuation notes (merged into one list of names), then the lists of skill names in the degraded notice - and as a last step delivers a bounded summary that keeps the degraded reason and, whenever it names a selected or refused skill or omits any name, writes a private 0600 overflow manifest inside that per-launch overflow directory with every deactivated, selected (with its SKILL.md path), and refused (with its reason code) skill name.
+  The summary names that manifest, so a selected skill is never named without a path to its `SKILL.md` file.
+
+A skill with `disable-model-invocation: true` stays eligible for automatic selection, because local skills set it mainly to keep their descriptions out of Claude Code's own system prompt, which the picker replaces.
+A skill with `user-invocable: false` is refused when a prompt names it as `/<skill>`, and only such skills count as mandatory agent-only procedures.
+A skill the picker refuses to load, for that reason or because its file fails the delivery checks, is named with its reason code in a refused notice in the turn context, so the agent knows the procedure was not loaded.
+
+The picker asks TypeSafe directly first when its key is available, and sends the same request through OpenRouter when that key is absent or the direct request fails; [`bin/fm-typesafe-lib.sh`](../bin/fm-typesafe-lib.sh) resolves both keys.
+When no provider answers, or the never-send checks stop the request, the picker's local selection adds a degraded notice to the turn context.
+That notice names the skills it loaded and the mandatory skills the agent must still read itself.
+A local selection keeps every skill that was active before the turn and adds the mandatory skills it matches; it never tells the agent to stop following a skill, because an outage or a withheld request is not a change of topic.
+When the Claude hook cannot open the doorbell record or reduce a launch brief to its task sections, it passes none of the brief on: the picker sends nothing and returns that same local degraded notice.
+A worker's picker state lives under `data/<task>/skill-picker/`, apart from the home's `state/` records.
+The [never-send list](#typed-dispatch-resolution-env-typesafe_api_key) owns what the per-turn request may send and when it stops.
+The optional `config/skill-picker.json` tunes selection with `profile` (`recall`, the default, or `precision`) and numeric `mandatory_threshold` and `optional_threshold` overrides.
+
+The script headers own the mechanics: [`bin/fm-skill-turn.mjs`](../bin/fm-skill-turn.mjs) for the selection pipeline, session locking, replay of a repeated turn id, and exit codes; [`bin/fm-skill-index.mjs`](../bin/fm-skill-index.mjs) for the skill roots it reads and the files it refuses; and `bin/fm-claude-skill-hook.sh` for turn ids and the environment overrides.
+[`tests/fm-skill-turn.test.sh`](../tests/fm-skill-turn.test.sh), [`tests/fm-skill-turn-security.test.sh`](../tests/fm-skill-turn-security.test.sh), and [`tests/fm-skill-turn-adapters.test.sh`](../tests/fm-skill-turn-adapters.test.sh) exercise the picker, security and payload bounds, both launch paths, and the unchanged default launch.
 
 
 ## Toolchain
@@ -5216,6 +5267,7 @@ FM_TYPESAFE_HEALTH_BIN=   # test seam: the probe the watcher launches instead of
 FM_MEMORY_GUARD_BIN=   # test seam: the guard the watcher's memory probe and bin/fm-spawn.sh's admission run instead of bin/fm-mem-guard.sh
 FM_GITHUB_ACCOUNTING=1   # 0 stops a primary home's watcher from keeping the standing GitHub accounting owner running (see "Standing GitHub caller accounting"); anything else leaves it on
 FM_GITHUB_ACCOUNTING_BIN=   # test seam: the owner the watcher starts instead of bin/fm-github-accounting.py
+FM_GITHUB_ACCOUNTING_REASK_SECS=60   # test seam: the watcher's re-ask interval in seconds for the accounting owner start (default 60 seconds)
 FM_LAVISH_AUTO_RETIRE_INTERVAL=900   # seconds between the watcher's detached `bin/fm-procevent-lavish.sh sweep --auto` runs; 0 turns them off; a fresh watcher waits one full interval; invalid values use 900
 FM_TEST_KEY_SLOTS=2   # concurrent copies of one test.* key allowed host-wide by bin/fm-duration.py run and gate (bin/fm-test-run.sh wraps each script in gate); 0 turns the gate off; whole numbers up to 16 (docs/configuration.md "Test slots per key")
 FM_TEST_SLOT_WAIT_SECONDS=   # retired and ignored: a waiter waits for a slot until a holder ends (docs/configuration.md "Test slots per key")
