@@ -5,7 +5,8 @@
 //        --harness <claude|omp> [--fm-home <dir>] [--fm-root <dir>] [--home <dir>]
 //        [--config-dir <dir>] [--state-dir <dir>] [--cache <path>] [--no-cache]
 //        [--root <label>=<dir>]... [--only-roots] [--profile <recall|precision>]
-//        [--force-privacy-degraded <reason>] [--request-identity-sha256 <64-hex>] < turn.json
+//        [--force-privacy-degraded <reason>] [--request-identity-sha256 <64-hex>]
+//        [--doorbell-identity-sha256 <64-hex>] [--request-identity-unopened] < turn.json
 //   node bin/fm-skill-turn.mjs compact --session-id <id> [--state-dir <dir>]
 //   node bin/fm-skill-turn.mjs --help
 //
@@ -265,9 +266,11 @@ export async function acquireSessionLock(lockDir) {
  */
 function resolveSessionPaths(stateDir, sessionId) {
   const sessionsDir = path.join(stateDir, 'skill-picker-sessions');
+  const overflowDir = path.join(stateDir, 'skill-picker-overflow');
   const stem = `s_${sha256(String(sessionId))}`;
   return {
     sessionsDir,
+    overflowDir,
     stem,
     sessionFile: path.join(sessionsDir, `${stem}.json`),
     lockDir: path.join(sessionsDir, `${stem}.lock.d`),
@@ -287,6 +290,7 @@ function readSessionState(sessionFile) {
       prior_turns: [],
       turns_by_id: ownKeyMap(),
       compaction_epoch: 0,
+      last_turn_degraded: false,
     };
   }
   const parsed = JSON.parse(fs.readFileSync(sessionFile, 'utf8'));
@@ -297,6 +301,7 @@ function readSessionState(sessionFile) {
     prior_turns: Array.isArray(parsed.prior_turns) ? parsed.prior_turns : [],
     turns_by_id: ownKeyMap(parsed.turns_by_id),
     compaction_epoch: Number.isInteger(parsed.compaction_epoch) ? parsed.compaction_epoch : 0,
+    last_turn_degraded: parsed.last_turn_degraded === true,
   };
 }
 
@@ -479,9 +484,10 @@ function packNames(names, room) {
  * selected skill lists (with verified SKILL.md paths) whenever Claude's bounded overflow
  * summary cannot fit every name inline inside the 9,500-character hook limit.
  */
-function writeOverflowManifest(sessionsDir, stem, turnId, degraded, deactivatedNames, deliveries, unloadedMandatory) {
-  fs.mkdirSync(sessionsDir, { recursive: true, mode: 0o700 });
-  const manifestPath = path.join(sessionsDir, `${stem}.overflow.${sha256(String(turnId)).slice(0, 16)}.txt`);
+function writeOverflowManifest(overflowDir, stem, turnId, degraded, deactivatedNames, deliveries, unloadedMandatory) {
+  fs.mkdirSync(overflowDir, { recursive: true, mode: 0o700 });
+  const realDir = fs.realpathSync(overflowDir);
+  const manifestPath = path.join(realDir, `${stem}.${sha256(String(turnId)).slice(0, 16)}.txt`);
   const lines = [
     '# Firstmate skill picker overflow manifest',
     `turn_id: ${turnId}`,
@@ -638,7 +644,7 @@ export async function selectTurn(req, opts = {}) {
   const stateDir = opts.stateDir || path.join(os.homedir(), '.cache', 'fm-skills', 'sessions');
   const fmHome = opts.fmHome || process.env.FM_HOME || DEFAULT_FM_ROOT;
   const configDir = opts.configDir || process.env.FM_CONFIG_OVERRIDE || path.join(fmHome, 'config');
-  const { sessionsDir, stem, sessionFile, lockDir } = resolveSessionPaths(stateDir, req.session_id);
+  const { sessionsDir, overflowDir, stem, sessionFile, lockDir } = resolveSessionPaths(stateDir, req.session_id);
 
   const release = await acquireSessionLock(lockDir);
   let scratchDir = null;
@@ -647,8 +653,15 @@ export async function selectTurn(req, opts = {}) {
 
     // STAGE 0A: Canonical idempotency & conflict check BEFORE slash, privacy, or provider calls
     const reqHash = canonicalBaseRequestHash(req);
+    const doorbellHash = req.doorbell_identity_sha256
+      ? canonicalBaseRequestHash({ ...req, request_identity_sha256: req.doorbell_identity_sha256 })
+      : null;
     const priorRecord = Object.hasOwn(session.turns_by_id, req.turn_id) ? session.turns_by_id[req.turn_id] : null;
-    if (priorRecord && priorRecord.request_sha256 !== reqHash) {
+    const matchesPrior =
+      priorRecord &&
+      (priorRecord.request_sha256 === reqHash ||
+        (priorRecord.record_unopened === true && Boolean(priorRecord.doorbell_sha256) && priorRecord.doorbell_sha256 === doorbellHash));
+    if (priorRecord && !matchesPrior) {
       return {
         status: 'conflict',
         reason: 'turn_id_reused_with_modified_base_request',
@@ -761,7 +774,7 @@ export async function selectTurn(req, opts = {}) {
               deliveries,
               () =>
                 writeOverflowManifest(
-                  sessionsDir,
+                  overflowDir,
                   stem,
                   req.turn_id,
                   degraded ? { status: fields.base_status, reason: fields.reason } : null,
@@ -828,12 +841,15 @@ export async function selectTurn(req, opts = {}) {
       const result = deliver(targets, fields);
 
       session.active_skills = result.active_skills;
+      session.last_turn_degraded = fields.provider === 'local_degraded';
       session.prior_turns = [
         ...session.prior_turns.slice(-1),
         { user: sanitized.prompt, assistant_summary: '', active_skills: result.active_skills },
       ];
       session.turns_by_id[req.turn_id] = {
         request_sha256: reqHash,
+        ...(doorbellHash ? { doorbell_sha256: doorbellHash } : {}),
+        ...(req.request_identity_unopened ? { record_unopened: true } : {}),
         targets: targets.map(({ name, entry_path, realpath, content_sha256, refusal }) => ({ name, entry_path, realpath, content_sha256, refusal })),
         fields: { ...fields, deactivated_skills: result.deactivated_skills },
       };
@@ -1066,7 +1082,7 @@ export async function selectTurn(req, opts = {}) {
     }
 
     const keptPriorCount = [...mandatoryPicked, ...optionalPicked].filter((x) => priorActive.includes(x.name)).length;
-    if (pivotScore <= 0.35 && keptPriorCount > 0) {
+    if (pivotScore <= 0.35 && (keptPriorCount > 0 || priorActive.length > MAX_SHORTLIST || session.last_turn_degraded)) {
       for (const name of overflowPriorActive) {
         const skill = byName.get(name);
         if (skill && skill.is_agent_only && !mandatoryPicked.some((x) => x.name === name)) {
@@ -1104,7 +1120,8 @@ function printHelp() {
     '       --harness <claude|omp> [--fm-home <dir>] [--fm-root <dir>] [--home <dir>]\n' +
     '       [--config-dir <dir>] [--state-dir <dir>] [--cache <path>] [--no-cache]\n' +
     '       [--root <label>=<dir>]... [--only-roots] [--profile <recall|precision>]\n' +
-    '       [--force-privacy-degraded <reason>] [--request-identity-sha256 <64-hex>] < turn.json\n' +
+    '       [--force-privacy-degraded <reason>] [--request-identity-sha256 <64-hex>]\n' +
+    '       [--doorbell-identity-sha256 <64-hex>] [--request-identity-unopened] < turn.json\n' +
     '  node bin/fm-skill-turn.mjs compact --session-id <id> [--state-dir <dir>]\n'
   );
 }
@@ -1131,6 +1148,8 @@ function parseCliArgs(argv) {
     profile: null,
     forcePrivacyDegraded: null,
     requestIdentitySha256: null,
+    doorbellIdentitySha256: null,
+    requestIdentityUnopened: false,
     extraRoots: [],
     onlyRoots: false,
     useCache: true,
@@ -1154,6 +1173,11 @@ function parseCliArgs(argv) {
       opts.requestIdentitySha256 = argv[++i];
       if (!/^[0-9a-f]{64}$/.test(String(opts.requestIdentitySha256))) throw new Error('--request-identity-sha256 needs 64 lowercase hex characters');
     }
+    else if (a === '--doorbell-identity-sha256') {
+      opts.doorbellIdentitySha256 = argv[++i];
+      if (!/^[0-9a-f]{64}$/.test(String(opts.doorbellIdentitySha256))) throw new Error('--doorbell-identity-sha256 needs 64 lowercase hex characters');
+    }
+    else if (a === '--request-identity-unopened') opts.requestIdentityUnopened = true;
     else if (a === '--only-roots') opts.onlyRoots = true;
     else if (a === '--root') {
       const spec = argv[++i] || '';
@@ -1205,6 +1229,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
           workspace: opts.workspace,
           harness: opts.harness,
           request_identity_sha256: opts.requestIdentitySha256,
+          doorbell_identity_sha256: opts.doorbellIdentitySha256,
+          request_identity_unopened: opts.requestIdentityUnopened,
         },
         {
           fmHome: opts.fmHome,

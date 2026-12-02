@@ -15,8 +15,9 @@ LEAK_DETECTOR="$TMP_ROOT/leak_detector.py"
 cat >"$LEAK_DETECTOR" <<'PY'
 import json, re, sys
 
-def detect_wire_leak(req, catalog_skills, delivered_bodies=None):
+def detect_wire_leak(req, catalog_skills, delivered_bodies=None, delivered_names=None):
     delivered_bodies = delivered_bodies or []
+    selected_set = {n.lower() for n in (delivered_names or [])}
     def decoded_strings(value):
         # Every string value as the model reads it, so a newline is a newline, not "\\n"
         if isinstance(value, str):
@@ -52,22 +53,30 @@ def detect_wire_leak(req, catalog_skills, delivered_bodies=None):
             msg_texts.append(txt)
     msg_all = "\n".join(msg_texts)
 
-    desc_snips = [(s["name"], s["description"][:24].lower()) for s in catalog_skills if len(s.get("description", "")) >= 24]
-    all_names = [s["name"].lower() for s in catalog_skills if len(s.get("name", "")) >= 2]
+    unselected = [s for s in catalog_skills if s.get("name", "").lower() not in selected_set]
+    desc_snips = [(s["name"], s["description"][:24].lower()) for s in unselected if len(s.get("description", "")) >= 24]
+    unselected_names = [s["name"].lower() for s in unselected if len(s.get("name", "")) >= 2]
 
     def scan(text):
         low = text.lower()
         sentinels = [s for s in ["the following skills are available", "<skills>", "<available_skills>", "available skills:"] if s in low]
         matched_descs = [name for name, snip in desc_snips if snip in low]
-        # R2-F2: catch >=2 unselected catalog skill names paired with short/reworded descriptions under ANY header
+        # R2-F2: catch >=2 unselected catalog skill names paired with short/reworded descriptions under ANY header,
+        # including colon without space (tdd:test first), parenthetical/bracketed pairs, dashes, tables, and JSON pairs.
         short_pairs = []
         dash_chars = "\u2014\u2013"
-        for nm in all_names:
+        for nm in unselected_names:
             esc = re.escape(nm)
-            if re.search(
-                rf"(?:^|[\n;•,:\s*|(\[-])`?{esc}`?(?:\s*(?:->|[-:{dash_chars}=|])\s+[a-z]{{2,}}|\s*[\(\[]\s*[a-z][^)\]\n]{{2,}}[\)\]])",
-                low,
-            ):
+            paired = (
+                re.search(
+                    rf"(?:^|[\n;•,:\s*|(\[-])`?{esc}`?(?:\s*(?:->|[:{dash_chars}=|])\s*[a-z]{{2,}}|\s*-\s+[a-z]{{2,}}|\s*[\(\[]\s*[a-z][^)\]\n]{{2,}}[\)\]])",
+                    low,
+                )
+                or re.search(rf'"{esc}"\s*:\s*"[a-z][^"\n]{{1,}}"', low)
+                or re.search(rf'"{esc}"\s*,\s*"[a-z_]{{2,}}"\s*:\s*"[a-z][^"\n]{{1,}}"', low)
+                or re.search(rf'"[a-z_]{{2,}}"\s*:\s*"[a-z][^"\n]{{1,}}"\s*,\s*"(?:name|skill|id)"\s*:\s*"{esc}"', low)
+            )
+            if paired:
                 short_pairs.append(nm)
         leaked = bool(sentinels) or len(matched_descs) >= 2 or len(short_pairs) >= 2
         return {"leaked": leaked, "sentinels": sentinels, "matched_descs": matched_descs[:5], "short_pairs": short_pairs[:5]}
@@ -79,8 +88,9 @@ if len(sys.argv) > 1 and sys.argv[1] == "check":
     # check <index.json> <request.json> [delivered-skill-name...]
     catalog = json.load(open(sys.argv[2]))["skills"]
     request = json.load(open(sys.argv[3]))
-    bodies = [open(s["realpath"]).read() for s in catalog if s["name"] in sys.argv[4:]]
-    verdict = detect_wire_leak(request, catalog, bodies)
+    delivered_names = sys.argv[4:]
+    bodies = [open(s["realpath"]).read() for s in catalog if s["name"] in delivered_names]
+    verdict = detect_wire_leak(request, catalog, bodies, delivered_names)
     print(json.dumps(verdict))
     sys.exit(0 if verdict["pass"] else 1)
 
@@ -93,7 +103,10 @@ tdd_body = "---\nname: tdd\n---\n# Test-Driven Development\nWrite failing tests 
 
 # Clean delivery block (exact body + short wrapper) MUST PASS
 clean = {"system": [], "tools": [], "messages": [{"role": "user", "content": f"<active-skill name=\"tdd\" mode=\"inline\">\n{tdd_body}\n</active-skill>\nWrite tests"}]}
-assert detect_wire_leak(clean, cat, [tdd_body])["pass"] is True, "clean delivery failed"
+assert detect_wire_leak(clean, cat, [tdd_body], ["tdd"])["pass"] is True, "clean delivery failed"
+# Legitimate references to selected skills MUST NOT trigger a false positive
+clean_selected_refs = {"system": [], "tools": [], "messages": [{"role": "user", "content": "Selected: tdd (loaded); pr (loaded)"}]}
+assert detect_wire_leak(clean_selected_refs, cat, [], ["tdd", "pr"])["pass"] is True, "legitimate selected-skill reference failed"
 
 # Mutant A: unstripped Skill tool + listing
 mut_a = {"system": [], "tools": [{"name": "Skill"}], "messages": [{"role": "user", "content": "The following skills are available:\n- tdd: Test-driven development with red-green-refactor loops."}]}
@@ -107,9 +120,9 @@ assert detect_wire_leak(mut_b, cat)["pass"] is False, "mutant B escaped"
 mut_c = {"system": [{"type": "text", "text": "Available skills: tdd - test driven; pr - write pr body"}], "tools": [], "messages": []}
 assert detect_wire_leak(mut_c, cat)["pass"] is False, "mutant C escaped"
 
-# Mutant D: shortlist disguised inside <active-skill> delivery wrapper alongside exact body
-mut_d = {"system": [], "tools": [], "messages": [{"role": "user", "content": f"<active-skill name=\"tdd\">\n- tdd: Test-driven development with red-green-refactor loops.\n- pr: Write a structured pull request body with test evidence.\n{tdd_body}\n</active-skill>"}]}
-assert detect_wire_leak(mut_d, cat, [tdd_body])["pass"] is False, "mutant D escaped"
+# Mutant D: unselected shortlist disguised inside <active-skill> delivery wrapper alongside exact body
+mut_d = {"system": [], "tools": [], "messages": [{"role": "user", "content": f"<active-skill name=\"tdd\">\n- pr: Write a structured pull request body with test evidence.\n- grilling: Grill the user relentlessly about a plan or decision.\n{tdd_body}\n</active-skill>"}]}
+assert detect_wire_leak(mut_d, cat, [tdd_body], ["tdd"])["pass"] is False, "mutant D escaped"
 
 # Mutant E (R2-F2): short/reworded multi-name summary under novel header `Skills:`
 mut_e = {"system": [{"type": "text", "text": "Skills: tdd - test first; pr - write body; grilling - review plan"}], "tools": [], "messages": []}
@@ -131,13 +144,19 @@ assert detect_wire_leak(mut_h, cat)["pass"] is False, "mutant H (multiline syste
 mut_i = {"system": [], "tools": [{"name": "Run", "description": multiline, "input_schema": {"type": "object"}}], "messages": []}
 assert detect_wire_leak(mut_i, cat)["pass"] is False, "mutant I (multiline tool listing) escaped"
 
-# Mutants J, K, L (F6): parenthetical, em-dash, and markdown table paired-list variants under arbitrary headers
+# Mutants J, K, L, M, N, O (F6): parenthetical, em-dash, table, no-space colon, and JSON paired-list variants
 mut_j = {"system": [{"type": "text", "text": "Procedures: tdd (test first); pr (write body)"}], "tools": [], "messages": []}
 assert detect_wire_leak(mut_j, cat)["pass"] is False, "mutant J (parenthetical pairs) escaped"
 mut_k = {"system": [{"type": "text", "text": "Guide: tdd \u2014 test first; pr \u2014 write body"}], "tools": [], "messages": []}
 assert detect_wire_leak(mut_k, cat)["pass"] is False, "mutant K (em-dash pairs) escaped"
 mut_l = {"system": [{"type": "text", "text": "| tdd | test first |\n| pr | write body |"}], "tools": [], "messages": []}
 assert detect_wire_leak(mut_l, cat)["pass"] is False, "mutant L (table pairs) escaped"
+mut_m = {"system": [{"type": "text", "text": "Procedures: tdd:test first; pr:write body"}], "tools": [], "messages": []}
+assert detect_wire_leak(mut_m, cat)["pass"] is False, "mutant M (colon without space) escaped"
+mut_n = {"system": [{"type": "text", "text": '{"tdd": "test first", "pr": "write body"}'}], "tools": [], "messages": []}
+assert detect_wire_leak(mut_n, cat)["pass"] is False, "mutant N (JSON map pairs) escaped"
+mut_o = {"system": [{"type": "text", "text": '[{"name": "tdd", "description": "test first"}, {"description": "write body", "name": "pr"}]'}], "tools": [], "messages": []}
+assert detect_wire_leak(mut_o, cat)["pass"] is False, "mutant O (JSON object pairs) escaped"
 clean_prose = {"system": [], "tools": [], "messages": [{"role": "user", "content": "Mention tdd and pr in passing."}]}
 assert detect_wire_leak(clean_prose, cat)["pass"] is True, "clean prose mention failed"
 

@@ -90,9 +90,9 @@ async function runTurn(args, input, extraEnv = {}) {
   return JSON.parse(stdout);
 }
 
-async function buildIndex(args) {
+async function buildIndex(args, extraEnv = {}) {
   const { stdout } = await execFileAsync('node', [INDEX_BIN, 'build', '--no-cache', '--json', ...args], {
-    env: { ...process.env, HOME: path.join(TMP, 'empty-home') },
+    env: { ...process.env, HOME: path.join(TMP, 'empty-home'), ...extraEnv },
   });
   return JSON.parse(stdout);
 }
@@ -258,6 +258,19 @@ try {
   assert.deepEqual(ompEvilIdx.skills, [], 'deep ancestor symlink under .omp/agent was indexed');
   assert.deepEqual(ompEvilIdx.authorized_skill_roots, []);
 
+  // 2g. Rejected custom --root traversing a symlink even when TMPDIR names that symlink
+  const tmpLink = path.join(TMP, 'tmpdir-symlink');
+  fs.symlinkSync(outsideDir, tmpLink);
+  const tmpLinkIdx = await buildIndex(
+    [
+      '--workspace', path.join(TMP, 'empty-ws'), '--fm-root', path.join(TMP, 'empty-fm'),
+      '--only-roots', '--root', `evil=${path.join(tmpLink, 'skills')}`,
+    ],
+    { TMPDIR: tmpLink }
+  );
+  assert.deepEqual(tmpLinkIdx.skills, [], 'custom root via TMPDIR symlink was indexed');
+  assert.deepEqual(tmpLinkIdx.authorized_skill_roots, []);
+
   // -------------------------------------------------------------------------
   // 3. F4: Extreme Claude overflow writes a private 0600 manifest holding 100%
   //    of deactivated and selected skill names + verified SKILL.md paths
@@ -278,6 +291,7 @@ try {
     assert.ok(res.rendered_context.length <= 9500, `context exceeded 9500: ${res.rendered_context.length}`);
     assert.ok(res.overflow_manifest_path, 'overflow_manifest_path missing from result');
     const mp = res.overflow_manifest_path;
+    assert.equal(path.dirname(mp), fs.realpathSync(path.join(STATE_DIR, 'skill-picker-overflow')), 'manifest is not inside narrow skill-picker-overflow dir');
     assert.ok(res.rendered_context.includes(`path="${mp}"`), 'manifest path missing from rendered tags');
     const st = fs.statSync(mp);
     assert.equal(st.mode & 0o777, 0o600, `manifest permissions are ${(st.mode & 0o777).toString(8)}, expected 600`);
@@ -415,6 +429,37 @@ try {
   assert.deepEqual(acc44Pivot.active_skills, []);
   assert.ok(acc44Pivot.deactivated_skills.length >= allAccMand.length);
 
+  // Session C (F5 low-fit non-pivot recovery): 2 degraded turns accumulate 20 mandatory skills;
+  // on recovery with pivot=0.1 and low fit scores for the 18 queried skills, the 2 unqueried
+  // overflow mandatory skills are preserved until queried on the next turn (never silently dropped).
+  const low20Root = path.join(TMP, 'low20-root');
+  const low20A = Array.from({ length: 10 }, (_, i) => `low20-a-${String(i + 1).padStart(2, '0')}`);
+  const low20B = Array.from({ length: 10 }, (_, i) => `low20-b-${String(i + 1).padStart(2, '0')}`);
+  for (const nm of low20A) writeSkill(low20Root, nm, `name: ${nm}\ndescription: Cobalt alpha ledger gamma cobalt alpha ledger gamma audit.\nuser-invocable: false`, `# ${nm}`);
+  for (const nm of low20B) writeSkill(low20Root, nm, `name: ${nm}\ndescription: Topaz beta prism delta topaz beta prism delta audit.\nuser-invocable: false`, `# ${nm}`);
+  const low20Args = (turn) => [
+    '--session-id', 's-low20', '--turn-id', turn, '--workspace', REPO, '--harness', 'omp',
+    '--fm-home', HOME_DIR, '--config-dir', cfgEnabled, '--state-dir', STATE_DIR,
+    '--no-cache', '--only-roots', '--root', `low20=${low20Root}`,
+  ];
+  orMode = '503';
+  assert.equal((await runTurn(low20Args('t1'), { prompt: 'cobalt alpha ledger gamma' })).active_skills.length, 10);
+  assert.equal((await runTurn(low20Args('t2'), { prompt: 'topaz beta prism delta' })).active_skills.length, 20);
+  orMode = 'ok';
+  scoreOverride = { 'state::pivot_away': 0.1, '*': 0.05 };
+  sentBodies = [];
+  const low20Rec = await runTurn(low20Args('t3'), { prompt: 'keep working quietly' });
+  const low20Queried = new Set(Object.keys(sentBodies.at(-1).body.questions).filter((k) => k.startsWith('fits::')).map((k) => k.slice(6)));
+  assert.equal(low20Queried.size, 18);
+  const low20Unqueried = [...low20A, ...low20B].filter((n) => !low20Queried.has(n));
+  assert.equal(low20Unqueried.length, 2);
+  assert.deepEqual([...low20Rec.active_skills].sort(), [...low20Unqueried].sort(), 'unqueried overflow mandatory skills were dropped on non-pivot recovery');
+  // Next turn queries those remaining 2 directly and deactivates them cleanly when Jev scores them low
+  sentBodies = [];
+  const low20Next = await runTurn(low20Args('t4'), { prompt: 'keep working quietly' });
+  assert.deepEqual(low20Next.active_skills, []);
+  assert.deepEqual([...low20Next.deactivated_skills].sort(), [...low20Unqueried].sort());
+
   console.log('SECURITY_F2_F3_F4_F5_ALL_OK');
 } finally {
   server.close();
@@ -422,7 +467,7 @@ try {
 JS
 
 if TEST_ROOT="$ROOT" TEST_TMP="$TMP_ROOT" node "$SEC_RUNNER" | grep -q "SECURITY_F2_F3_F4_F5_ALL_OK"; then
-  pass "security suite passes (F2 marked skill descriptions, F3 ancestor symlinks, F4 0600 overflow manifest, F5 O(1) payload after degraded turns)"
+  pass "security suite passes (F2 marked skill descriptions, F3 ancestor & TMPDIR symlinks, F4 0600 overflow manifest, F5 O(1) payload & non-pivot recovery)"
 else
   fail "security suite (F2/F3/F4/F5) failed"
 fi
@@ -439,17 +484,15 @@ import re, sys
 PIN_RE = re.compile(
     r"(?i)"
     r"(?:"
-    r"\bjev-[0-9]+"
-    r"|\bclaude-[a-z0-9.-]*[0-9]"
-    r"|\bgpt-[0-9]+"
-    r"|\bgemini-[0-9]+"
+    r"\b(?:jev|gpt|gemini|grok|kimi|llama|deepseek|qwen|mistral|sonnet|opus|haiku|devin|rovo|muse)[-/@ ]v?(?:k?[0-9]+(?:\.[0-9]+)*|[a-z0-9.-]*-[0-9])"
+    r"|\bclaude[-/@]v?(?:[0-9]+(?:\.[0-9]+)*|[a-z0-9.-]*-[0-9])"
     r"|\bo[134]-(?:mini|preview|pro)\b"
-    r"|\b(?:sonnet|opus|haiku)-[0-9]"
-    r"|(?:openai|anthropic|google|typesafe|openrouter)/[a-z0-9._-]*[0-9]"
-    r"|\bnode(?:js)?[- ]?v?[0-9]{2}\b"
-    r"|\bnode[- ]?v?[0-9]+\.[0-9]+"
-    r"|\bpython3?\.[0-9]+"
-    r"|\b(?:bun|omp|jq|bash|claude|codex|pi|git|gh)[- ]?v?[0-9]+\.[0-9]+"
+    r"|(?:openai|anthropic|google|typesafe|openrouter|xai|moonshot)/[a-z0-9._-]*[0-9]"
+    r"|\bnode(?:js)?[-@ ]?v?[0-9]{2}\b"
+    r"|\bnode[-@ ]?v?[0-9]+\.[0-9]+"
+    r"|\bpython3?(?:[-@ ]v?[0-9]+\.[0-9]+|\.[0-9]+)"
+    r"|\b(?:bun|omp|jq|bash|claude|codex|pi|git|gh|npm|pnpm|yarn|uv|ruff|shellcheck)[-@ ]v?[0-9]+\.[0-9]+"
+    r"|\b(?:bun|omp|jq|bash|claude|codex|pi|git|gh|npm|pnpm|yarn|uv|ruff|shellcheck)@v?[0-9]+\b"
     r")"
 )
 
@@ -467,7 +510,7 @@ if hits:
 PY
 
 SPAWN_SLICE="$TMP_ROOT/fm-spawn-zero-ctx-slice.sh"
-grep -n -C 3 -E 'ZERO_CONTEXT_SKILLS|zero-context-skills|fm-claude-skill-hook\.sh|omp-zero-ctx-skill-picker\.ts' "$ROOT/bin/fm-spawn.sh" >"$SPAWN_SLICE"
+grep -n -C 3 -E 'ZERO_CONTEXT_SKILLS|zero-context-skills|zero_skills|fm-claude-skill-hook\.sh|omp-zero-ctx-skill-picker\.ts|without_ours|skill-picker hooks|kept_hooks|merged_hooks = \{\}|Worker skill selection' "$ROOT/bin/fm-spawn.sh" >"$SPAWN_SLICE"
 DOC_SLICE="$TMP_ROOT/configuration-zero-ctx-slice.md"
 awk '/^### Zero-context per-turn skill selection/,/^## /' "$ROOT/docs/configuration.md" >"$DOC_SLICE"
 
@@ -502,9 +545,11 @@ check_pin_mutant() {  # <label> <content>
   fi
 }
 
-check_pin_mutant "jev-model" "$(printf 'const model = "%s-%s.%s.%s";' jev 1 14 0)"
-check_pin_mutant "llm-model" "$(printf 'const model = "%s-%s-%s"; const alt = "%s-%s.%s-codex";' claude sonnet 4 gpt 5 2)"
+check_pin_mutant "jev-model" "$(printf 'const model = "%s%s-%s.%s.%s";' j ev 1 14 0)"
+check_pin_mutant "llm-model" "$(printf 'const model = "%s%s-%s%s-%s"; const alt = "%s%s-%s.%s-codex";' clau de son net 4 g pt 5 2)"
+check_pin_mutant "grok-model" "$(printf 'const model = "%s%s-%s"; const alt = "%s%s-k%s";' gr ok 4 ki mi 2)"
 check_pin_mutant "node-tool" "$(printf '#!/usr/bin/env %s%s%s' no de 20)"
+check_pin_mutant "node-at-tool" "$(printf 'uses: %s%s@%s' no de 20)"
 check_pin_mutant "runtime-tool" "$(printf 'requires %s%s.%s and %s%s %s.%s.%s' python 3 12 o mp 18 1 11)"
 
 printf '# all fm-skill-turn security tests passed\n'

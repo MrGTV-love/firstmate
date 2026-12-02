@@ -317,14 +317,36 @@ else
   fail "launch brief retry identity is wrong: conflict=$ident_conflict_out first=$ident_first retry=$ident_retry"
 fi
 
-# F1: A readable launch brief with no recognized task heading never falls back to sending the whole brief
+# Non-launch operational records (e.g. away-supervisor wakes) pass their opened body directly
+# to the picker for wake matching rather than requiring launch-brief task sections.
+away_doorbell=$(printf '%s\n' 'Supervisor escalate: stale: worker is stuck and needs deep inspection' |
+  FM_STATE_OVERRIDE="$ADAPT_STATE" bash "$ROOT/bin/fm-operational-input.sh" record away-supervisor)
+away_out=$(conv_event conv-away "$away_doorbell" | run_adapt_hook)
+if [ "$(delivery_mode "$away_out" stuck-crewmate-recovery)" = inline ] &&
+  jq -e '.hookSpecificOutput.additionalContext | contains("brief_extract_failed") | not' <<<"$away_out" >/dev/null; then
+  pass "bin/fm-claude-skill-hook.sh routes non-launch operational records (away-supervisor) to wake matching"
+else
+  fail "hook misrouted away-supervisor record as launch brief: $away_out"
+fi
+
+# F1: A readable launch brief with no recognized task heading, or a promoted ship brief whose
+# current specification is entirely inside a protected marked region (even with a prior active
+# skill in the session), sends zero provider requests and returns brief_extract_failed.
 nosection_doorbell=$(printf '%s\n' '# Notes' '' 'Plain unsectioned brief carrying NOSECTION_PRIVATE_TOKEN to Create and initialize a new Firstmate project.' |
   FM_STATE_OVERRIDE="$ADAPT_STATE" bash "$ROOT/bin/fm-operational-input.sh" record launch-brief)
 nosection_out=$(conv_event conv-nosection "$nosection_doorbell" | run_adapt_hook FM_CONFIG_OVERRIDE="$FAILCLOSED_CONFIG" \
   FM_TYPESAFE_TEST_ENDPOINT="$provider_url/ts" FM_OPENROUTER_TEST_ENDPOINT="$provider_url/or")
 
+printf '%s\n' 'kind=ship' >"$ADAPT_STATE/task-hidden-prom.meta"
+conv_event conv-hidden-prom '/tdd seed prior active skill' | run_adapt_hook >/dev/null
+hidden_prom_doorbell=$(printf '%s\n' '# Task' '' '## Firstmate spec' 'Old scout task.' '' \
+  '<!-- dispatch-never-send:start -->' '# Current ship Firstmate spec' 'HIDDEN_PROMOTED_SPEC_ONLY' '<!-- dispatch-never-send:end -->' |
+  FM_STATE_OVERRIDE="$ADAPT_STATE" bash "$ROOT/bin/fm-operational-input.sh" record launch-brief)
+hidden_prom_out=$(conv_event conv-hidden-prom "$hidden_prom_doorbell" | run_adapt_hook FM_SKILL_PICKER_SESSION_ID=task-hidden-prom \
+  FM_CONFIG_OVERRIDE="$FAILCLOSED_CONFIG" FM_TYPESAFE_TEST_ENDPOINT="$provider_url/ts" FM_OPENROUTER_TEST_ENDPOINT="$provider_url/or")
+
 # F8: A transient brief-open failure followed by a readable retry on the same turn id replays cleanly,
-# while a genuinely different doorbell on that same turn id still conflicts.
+# while a different doorbell OR replacing a readable record's content at the same path still conflicts.
 open_retry_doorbell=$(printf '%s\n' '# Task' '' '## Firstmate spec' 'Create and initialize a new Firstmate project.' |
   FM_STATE_OVERRIDE="$ADAPT_STATE" bash "$ROOT/bin/fm-operational-input.sh" record launch-brief)
 open_retry_file=$(bash -c '. "$1"; p=""; fm_operational_doorbell_path "$2" p && printf "%s" "$p"' _ "$ROOT/bin/fm-operational-input.sh" "$open_retry_doorbell")
@@ -335,16 +357,27 @@ mv "$open_retry_file.later" "$open_retry_file"
 open_retry_out=$(ident_event conv-open-retry brief-turn-open "$open_retry_doorbell" | run_ident_hook FM_CONFIG_OVERRIDE="$FAILCLOSED_CONFIG")
 open_retry=$(tail -n 1 "$TMP_ROOT/ident-receipts.jsonl")
 open_conflict_out=$(ident_event conv-open-retry brief-turn-open "$other_doorbell" | run_ident_hook FM_CONFIG_OVERRIDE="$FAILCLOSED_CONFIG")
+
+broken_hits=$(wc -l <"$PROVIDER_HITS" | tr -d ' ')
+
+replace_doorbell=$(printf '%s\n' '# Task' '' '## Firstmate spec' 'Create and initialize a new Firstmate project.' |
+  FM_STATE_OVERRIDE="$ADAPT_STATE" bash "$ROOT/bin/fm-operational-input.sh" record launch-brief)
+replace_file=$(bash -c '. "$1"; p=""; fm_operational_doorbell_path "$2" p && printf "%s" "$p"' _ "$ROOT/bin/fm-operational-input.sh" "$replace_doorbell")
+ident_event conv-replace-retry brief-turn-replace "$replace_doorbell" | run_ident_hook FM_CONFIG_OVERRIDE="$FAILCLOSED_CONFIG" >/dev/null
+printf '%s\n' '# Task' '' '## Firstmate spec' 'Different replaced task text.' |
+  bash "$ROOT/bin/fm-operational-input.sh" encode launch-brief >"$replace_file"
+replace_conflict_out=$(ident_event conv-replace-retry brief-turn-replace "$replace_doorbell" | run_ident_hook FM_CONFIG_OVERRIDE="$FAILCLOSED_CONFIG")
+
 if jq -e -n --argjson a "$open_first" --argjson b "$open_retry" \
     '$a.result.status == "degraded_privacy" and $a.result.idempotent_replay == false and $b.turn_id == "brief-turn-open" and $b.result.idempotent_replay == true' >/dev/null &&
   jq -e '.hookSpecificOutput.additionalContext | contains("degraded_privacy: brief_open_failed")' <<<"$open_retry_out" >/dev/null &&
-  jq -e '.hookSpecificOutput.additionalContext | startswith("<skill-picker-notice status=\"conflict\">")' <<<"$open_conflict_out" >/dev/null; then
-  pass "bin/fm-claude-skill-hook.sh replays cleanly across a transient brief-open failure and still conflicts on a different brief"
+  jq -e '.hookSpecificOutput.additionalContext | startswith("<skill-picker-notice status=\"conflict\">")' <<<"$open_conflict_out" >/dev/null &&
+  jq -e '.hookSpecificOutput.additionalContext | startswith("<skill-picker-notice status=\"conflict\">")' <<<"$replace_conflict_out" >/dev/null; then
+  pass "bin/fm-claude-skill-hook.sh replays cleanly across a transient brief-open failure and conflicts on a different or replaced brief"
 else
-  fail "brief open-failure retry identity is wrong: first=$open_first retry=$open_retry retry_out=$open_retry_out conflict=$open_conflict_out"
+  fail "brief open-failure or replace retry identity is wrong: first=$open_first retry=$open_retry open_conflict=$open_conflict_out replace_conflict=$replace_conflict_out"
 fi
 
-broken_hits=$(wc -l <"$PROVIDER_HITS" | tr -d ' ')
 # The same server does count a turn that is allowed to ask
 conv_event conv-counted "Create and initialize a new Firstmate project" | run_adapt_hook \
   FM_TYPESAFE_TEST_ENDPOINT="$provider_url/ts" FM_OPENROUTER_TEST_ENDPOINT="$provider_url/or" >/dev/null
@@ -361,11 +394,16 @@ if [ "$broken_hits" -eq 0 ] && [ "$counted_hits" -gt 0 ] &&
     and contains("degraded_privacy: brief_extract_failed")
     and contains("project-management") and contains("secondmate-provisioning") and contains("stuck-crewmate-recovery")
     and (contains("NOSECTION_PRIVATE_TOKEN") | not)' <<<"$nosection_out" >/dev/null &&
+  jq -e '.hookSpecificOutput.additionalContext
+    | startswith("<skill-picker-notice status=\"degraded\">")
+    and contains("degraded_privacy: brief_extract_failed")
+    and (contains("HIDDEN_PROMOTED_SPEC_ONLY") | not)' <<<"$hidden_prom_out" >/dev/null &&
   ! grep -q 'UNCLOSED_PRIVATE_REGION\|persistent secondmate home' "$(session_file "$ADAPT_PICKER" conv-broken)" &&
-  ! grep -q 'NOSECTION_PRIVATE_TOKEN' "$(session_file "$ADAPT_PICKER" conv-nosection)"; then
-  pass "bin/fm-claude-skill-hook.sh sends nothing for a malformed or sectionless launch brief and still gives the local degraded notice"
+  ! grep -q 'NOSECTION_PRIVATE_TOKEN' "$(session_file "$ADAPT_PICKER" conv-nosection)" &&
+  ! grep -q 'HIDDEN_PROMOTED_SPEC_ONLY' "$(session_file "$ADAPT_PICKER" conv-hidden-prom)"; then
+  pass "bin/fm-claude-skill-hook.sh sends nothing for malformed, sectionless, or entirely-hidden promoted launch briefs"
 else
-  fail "hook mishandled a launch brief it could not extract: hits=$broken_hits counted=$counted_hits broken=$broken_out nosection=$nosection_out"
+  fail "hook mishandled an unextractable launch brief: hits=$broken_hits counted=$counted_hits broken=$broken_out nosection=$nosection_out hidden=$hidden_prom_out"
 fi
 
 # A prompt larger than one process argument passes through whole, and a skill body over Claude's
@@ -521,7 +559,9 @@ if [ -s "$TMP_ROOT/exec-argv.json.settings-private" ] && [ ! -e "$exec_settings_
 else
   fail "opted-in interactive claude launch exposed or kept the merged settings: $exec_on_claude"
 fi
-if jq -e '.[0] == "--disable-slash-commands" and .[1] == "--settings" and .[3:] == ["--model","example","first prompt"]' <<<"$exec_on_claude" >/dev/null &&
+exec_overflow_dir=$(cd "$EXEC_STATE/skill-picker-overflow" && pwd -P)
+if jq -e --arg ov "$exec_overflow_dir" '.[0] == "--disable-slash-commands" and .[1] == "--settings" and .[3] == "--add-dir" and .[4] == $ov and .[5:] == ["--model","example","first prompt"]' <<<"$exec_on_claude" >/dev/null &&
+  [ -d "$exec_overflow_dir" ] &&
   jq -e '.model == "example"
     and (.hooks.UserPromptSubmit | length) == 2
     and .hooks.UserPromptSubmit[0].hooks[0].command == "true"
@@ -529,14 +569,14 @@ if jq -e '.[0] == "--disable-slash-commands" and .[1] == "--settings" and .[3:] 
     and (.hooks.SessionStart | length) == 1
     and .hooks.SessionStart[0].matcher == "compact"
     and (.hooks.SessionStart[0].hooks[0].command | endswith("fm-claude-skill-hook.sh --event compact"))' <<<"$exec_settings" >/dev/null; then
-  pass "opted-in interactive claude launch disables slash commands and merges the submit and compact hooks into --settings"
+  pass "opted-in interactive claude launch disables slash commands, merges hooks into --settings, and grants --add-dir for skill-picker-overflow"
 else
   fail "opted-in interactive claude launch is not wired: $exec_on_claude"
 fi
 
 # Arguments after the child's own "--" are the caller's prompt, even when one reads like an option
 exec_literal=$(run_exec claude -- --print -- --settings)
-if jq -e '.[0] == "--disable-slash-commands" and .[1] == "--settings" and (.[2] | fromjson | .hooks.UserPromptSubmit | length) == 1 and .[3:] == ["--print", "--", "--settings"]' <<<"$exec_literal" >/dev/null; then
+if jq -e --arg ov "$exec_overflow_dir" '.[0] == "--disable-slash-commands" and .[1] == "--settings" and (.[2] | fromjson | .hooks.UserPromptSubmit | length) == 1 and .[3] == "--add-dir" and .[4] == $ov and .[5:] == ["--print", "--", "--settings"]' <<<"$exec_literal" >/dev/null; then
   pass "opted-in interactive claude launch passes arguments after the child's -- untouched"
 else
   fail "opted-in interactive claude launch read a prompt after -- as its own option: $exec_literal"

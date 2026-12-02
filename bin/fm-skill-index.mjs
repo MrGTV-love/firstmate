@@ -140,11 +140,54 @@ function realDirWithoutSymlinksUnder(baseDir, relSegments) {
 }
 
 /**
+ * Walks every segment of an absolute path from the filesystem root using lstat, allowing only
+ * macOS's fixed OS-level root symlinks (/var -> /private/var and /tmp -> /private/tmp) and
+ * rejecting every other symlink anywhere along the path (never trusting TMPDIR).
+ */
+function realDirWithoutSymlinksFromRoot(normPath) {
+  const parsed = path.parse(normPath);
+  const segments = normPath.slice(parsed.root.length).split(path.sep).filter(Boolean);
+  let cur = parsed.root;
+  for (const seg of segments) {
+    if (seg === '.' || seg === '..') return null;
+    cur = path.join(cur, seg);
+    let st;
+    try {
+      st = fs.lstatSync(cur);
+    } catch {
+      return null;
+    }
+    if (st.isSymbolicLink()) {
+      if (process.platform === 'darwin' && (cur === '/var' || cur === '/tmp')) {
+        try {
+          const target = fs.realpathSync(cur);
+          if (target === `/private${cur}`) {
+            cur = target;
+            continue;
+          }
+        } catch {
+          return null;
+        }
+      }
+      return null;
+    }
+    if (!st.isDirectory()) return null;
+  }
+  try {
+    const real = fs.realpathSync(cur);
+    return real === cur ? real : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Resolves the realpath of a skill root that has zero symlink components below its base
- * directory (or below the deepest trusted prefix for custom roots), or null when it is absent,
- * traverses a symlink, or is broad. A root that resolves to the workspace, the user home, the
- * Firstmate code root, the Firstmate home, or any directory above one of them (the filesystem
- * root included) is not a skill directory and authorizes nothing.
+ * directory (or from the filesystem root for custom roots outside the four known bases, never
+ * trusting TMPDIR), or null when it is absent, traverses a symlink, or is broad. A root that
+ * resolves to the workspace, the user home, the Firstmate code root, the Firstmate home, or any
+ * directory above one of them (the filesystem root included) is not a skill directory and
+ * authorizes nothing.
  */
 function narrowRootRealpath(root, { workspace, fmRoot, fmHome, homeDir }) {
   let real = null;
@@ -152,7 +195,7 @@ function narrowRootRealpath(root, { workspace, fmRoot, fmHome, homeDir }) {
     real = realDirWithoutSymlinksUnder(root.base, root.rel);
   } else {
     const norm = path.resolve(root.path);
-    const candidateBases = [workspace, fmRoot, fmHome, homeDir, os.tmpdir(), '/tmp'].filter(Boolean);
+    const candidateBases = [workspace, fmRoot, fmHome, homeDir].filter(Boolean);
     let bestBase = null;
     let bestRel = null;
     for (const b of candidateBases) {
@@ -174,9 +217,7 @@ function narrowRootRealpath(root, { workspace, fmRoot, fmHome, homeDir }) {
     if (bestBase && bestRel) {
       real = realDirWithoutSymlinksUnder(bestBase, bestRel);
     } else {
-      const parsed = path.parse(norm);
-      const rel = norm.slice(parsed.root.length).split(path.sep).filter(Boolean);
-      real = realDirWithoutSymlinksUnder(parsed.root, rel);
+      real = realDirWithoutSymlinksFromRoot(norm);
     }
   }
   if (!real) return null;

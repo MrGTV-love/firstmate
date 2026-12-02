@@ -246,7 +246,9 @@ fm_typesafe_brief_task() {
     done
   )
   [ -n "$sections" ] || [ "$promoted" -eq 1 ] || return 0
-  FM_TYPESAFE_BRIEF_EXTRACTED=1
+  if [ -n "${sections//[[:space:]]/}" ]; then
+    FM_TYPESAFE_BRIEF_EXTRACTED=1
+  fi
   if [ "$kind" = scout ] || { [ -z "$kind" ] && grep -qxF 'This is a SCOUT task: the deliverable is a written report, not a PR.' "$output"; }; then
     sections=$'Brief kind: scout (report only)\n\n'"$sections"
   fi

@@ -8,17 +8,21 @@
 # Handles:
 #   - --exec-claude / --exec-omp: start an interactive session. With
 #     <config>/zero-context-skills present or FM_ZERO_CONTEXT_SKILLS=1, claude gets
-#     --disable-slash-commands plus a --settings value that adds this script's
+#     --disable-slash-commands, a --settings value that adds this script's
 #     UserPromptSubmit and SessionStart(compact) hooks to any --settings the caller
-#     passed, and omp gets a private --config overlay (skills.manualSkills ["*"],
+#     passed, and --add-dir for the narrow skill-picker-overflow directory so Claude
+#     can read overflow manifests even when outside-directory reads are blocked. omp
+#     gets a private --config overlay (skills.manualSkills ["*"],
 #     skills.enableSkillCommands) plus -e extensions/omp-zero-ctx-skill-picker.ts.
 #     Otherwise the tool is exec'd with the caller's arguments unchanged.
 #     CLAUDE_LAUNCH_BIN and OMP_BIN name the executables (default claude, omp).
 #     Arguments after the child's own "--" are passed on untouched.
-#   - A UserPromptSubmit prompt that is a Firstmate doorbell naming a record in
+#   - A UserPromptSubmit prompt carrying a Firstmate doorbell naming a record in
 #     this home's state/operational-inbox (FM_STATE_OVERRIDE, else FM_HOME/state) is
-#     replaced by that record's task text (the launch brief, through
-#     fm_typesafe_brief_task with the worker's current kind) before selection.
+#     opened: launch-brief records are reduced to their non-empty task sections via
+#     fm_typesafe_brief_task (with the worker's current kind), while other operational
+#     record kinds (such as away-supervisor or watcher wakes) pass their opened body
+#     to the picker for privacy filtering and wake matching.
 #   - A prompt carrying Firstmate task-inbox doorbell lines is replaced by the bodies
 #     of the "$FM_TASK_INBOX" records they name. The records are only read here.
 #     A file-backed --settings is merged into a private 0600 file that is removed when
@@ -116,15 +120,18 @@ exec_interactive() {  # <claude|omp> [--] [args...]
     .hooks.UserPromptSubmit = ((.hooks.UserPromptSubmit // []) + $add.UserPromptSubmit) |
     .hooks.SessionStart = ((.hooks.SessionStart // []) + $add.SessionStart)
   ' <<<"$base") || { echo "error: --settings is not a JSON object" >&2; exit 1; }
+  local overflow_dir
+  (umask 077 && mkdir -p "$state_dir/skill-picker-overflow") || exit 1
+  overflow_dir=$(cd "$state_dir/skill-picker-overflow" && pwd -P) || exit 1
   if [ -z "$settings_file" ]; then
-    exec "${CLAUDE_LAUNCH_BIN:-claude}" --disable-slash-commands --settings "$settings" ${args[@]+"${args[@]}"}
+    exec "${CLAUDE_LAUNCH_BIN:-claude}" --disable-slash-commands --settings "$settings" --add-dir "$overflow_dir" ${args[@]+"${args[@]}"}
   fi
   # A settings file can hold credentials, so its merged copy stays a private file and only
   # the path goes on claude's argument list.
   MERGED_SETTINGS=$(umask 077 && mkdir -p "$state_dir" && mktemp "$state_dir/claude-settings.XXXXXX") || exit 1
   trap 'rm -f -- "$MERGED_SETTINGS"' EXIT
   printf '%s\n' "$settings" >"$MERGED_SETTINGS" || exit 1
-  "${CLAUDE_LAUNCH_BIN:-claude}" --disable-slash-commands --settings "$MERGED_SETTINGS" ${args[@]+"${args[@]}"}
+  "${CLAUDE_LAUNCH_BIN:-claude}" --disable-slash-commands --settings "$MERGED_SETTINGS" --add-dir "$overflow_dir" ${args[@]+"${args[@]}"}
   exit $?
 }
 
@@ -212,13 +219,14 @@ if [ -z "$turn_id" ]; then
   fi
 fi
 
-# The brief's own task sections, as the launch-time picker sends them. When no recognized task
-# section can be extracted (never falling back to the whole brief), or the record cannot be
-# opened, the launch record is not passed on: the picker gets an empty prompt and
-# --force-privacy-degraded, so it sends nothing and gives its local degraded notice. The digest
-# of the incoming host prompt (containing the immutable doorbell line) stands for the prompt in
-# the picker's retry check, so a retry of one brief replays across open or extraction failures
-# and a different brief or prompt on the same turn id conflicts.
+# The brief's own task sections, as the launch-time picker sends them. When no non-empty
+# recognized task section can be extracted (never falling back to the whole brief, and never
+# accepting an empty promoted extraction), or the record cannot be opened, the launch record is
+# not passed on: the picker gets an empty prompt and --force-privacy-degraded, so it sends
+# nothing and gives its local degraded notice. Readable records pass both the record body digest
+# (--request-identity-sha256) and the doorbell prompt digest (--doorbell-identity-sha256); an
+# unopenable record also passes --request-identity-unopened so a transient open failure replays
+# on retry while replacing a readable record's content at the same path still conflicts.
 # Call it only in a command substitution: it sources the TypeSafe library, which clears
 # provider key variables in the shell that sources it.
 brief_task_text() {  # <brief-body>
@@ -231,7 +239,8 @@ brief_task_text() {  # <brief-body>
   # shellcheck source=bin/fm-typesafe-lib.sh
   . "$SCRIPT_DIR/fm-typesafe-lib.sh"
   if fm_typesafe_brief_task "$scratch/brief" "$config_dir/dispatch-never-send" "$scratch/task" "$kind" 2>/dev/null &&
-    [ "${FM_TYPESAFE_BRIEF_EXTRACTED:-0}" -eq 1 ]; then
+    [ "${FM_TYPESAFE_BRIEF_EXTRACTED:-0}" -eq 1 ] &&
+    grep -q '[^[:space:]]' "$scratch/task"; then
     cat "$scratch/task"
   else
     rc=1
@@ -241,19 +250,30 @@ brief_task_text() {  # <brief-body>
 }
 
 record_path=''
+record_kind=''
 steered=''
 force_degraded=''
 request_identity=''
+doorbell_identity=''
+request_unopened=0
 inbox_doorbell="^: Firstmate instruction waiting: '[^']*/([0-9A-Za-z._-]+\\.msg)' in \"\\\$FM_TASK_INBOX\""
 while IFS= read -r prompt_line; do
   if fm_operational_doorbell_path "$prompt_line" record_path; then
-    request_identity=$(sha256_of "$prompt")
-    if record_body=$(fm_operational_main open "$record_path" && printf x); then
-      prompt=$(brief_task_text "${record_body%x}") || {
-        prompt=''
-        force_degraded=brief_extract_failed
-      }
+    doorbell_identity=$(sha256_of "$prompt")
+    if fm_operational_doorbell_kind "$prompt_line" "$(fm_operational_home_state)" record_kind &&
+      record_body=$(fm_operational_main open "$record_path" && printf x); then
+      request_identity=$(sha256_of "${record_body%x}")
+      if [ "$record_kind" = launch-brief ]; then
+        prompt=$(brief_task_text "${record_body%x}") || {
+          prompt=''
+          force_degraded=brief_extract_failed
+        }
+      else
+        prompt=${record_body%x}
+      fi
     else
+      request_identity=$doorbell_identity
+      request_unopened=1
       prompt=''
       force_degraded=brief_open_failed
     fi
@@ -286,6 +306,12 @@ if [ -n "$force_degraded" ]; then
 fi
 if [ -n "$request_identity" ]; then
   turn_args+=(--request-identity-sha256 "$request_identity")
+fi
+if [ -n "$doorbell_identity" ]; then
+  turn_args+=(--doorbell-identity-sha256 "$doorbell_identity")
+fi
+if [ "$request_unopened" -eq 1 ]; then
+  turn_args+=(--request-identity-unopened)
 fi
 if [ -n "${FM_SKILL_CACHE_PATH:-}" ]; then
   turn_args+=(--cache "$FM_SKILL_CACHE_PATH")
