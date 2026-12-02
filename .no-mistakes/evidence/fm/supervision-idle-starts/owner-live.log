@@ -1,0 +1,38 @@
+== real owner at 97e8cfbd3: bin/fm-github-accounting.py run --duration 18
+   (throwaway state dir; ps wrapped to log each call time, then exec /bin/ps; gh-axi not on PATH, so no real GitHub call)
+ps calls: 18
+gaps between ps calls (s):
+0.96 1.00 1.01 1.01 1.01 1.00 1.01 0.99 1.01 1.01 1.00 1.01 1.00 1.01 1.01 1.01 1.02 
+== observations by kind
+owner|2
+process|17
+process_end|13
+quota|2
+sampling|3
+== sampling records
+{"failures": 0, "kind": "sampling", "max_gap_seconds": 0.0, "observed_at": 1796196503.1257799, "process_interval": 1.0, "run_id": "2333b22f55cc4fb28e713281799ec2c0", "scans": 1}
+{"failures": 0, "kind": "sampling", "max_gap_seconds": 1.010060791973956, "observed_at": 1796196518.1497731, "process_interval": 1.0, "run_id": "2333b22f55cc4fb28e713281799ec2c0", "scans": 14}
+{"failures": 0, "kind": "sampling", "max_gap_seconds": 1.0100185420596972, "observed_at": 1796196521.250754, "process_interval": 1.0, "run_id": "2333b22f55cc4fb28e713281799ec2c0", "scans": 3}
+== throwaway 5 s caller (a link to /bin/sleep named gh, pid 16362): started 1796196509.047, ended 1796196514.070
+   its rows (observed time | kind):
+   1796196509.270 | process
+   1796196514.302 | process_end
+   ps call start times near those rows:
+   1796196508.183
+   1796196509.185
+   1796196510.198
+   1796196511.192
+   1796196512.201
+   1796196513.212
+   1796196514.213
+   1796196515.222
+== throwaway 0.2 s caller (same link, pid 22955): started 1796196517.091, ended 1796196517.302  [approved cost: shorter than the scan pace, so it can be missed]
+   its rows (count): 2
+   ps call start times near it:
+   1796196516.223
+   1796196517.231
+   1796196518.244
+== owner.lock after the run: {"state": "running", "pid": 11725, "run_id": "2333b22f55cc4fb28e713281799ec2c0", "started_at": 1796196503.1249468}
+(other process rows left out: they name other programs on this host)
+note: in this run a scan started at 1796196517.231, inside the 0.2 s caller's life, so it was seen (2 rows: process and process_end). A scan that falls outside such a life misses it; that is the approved cost.
+note: owner.lock keeps its last text after the owner ends; no owner process was left (pgrep on the throwaway dir found none).
