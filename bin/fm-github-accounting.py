@@ -126,7 +126,8 @@ QUOTA_INTERVAL = 15.0
 # held a third of a core for each owner on the host. One a second holds about 7%.
 # The price is capture: a gh or gh-axi caller that lives for less than the pace
 # and falls between two scans leaves no process row, and a caller is first seen,
-# and its end is seen, up to one pace plus one read of the table after it happened.
+# and its end is seen, by the first scan that starts after it happened. Scans
+# start a pace apart, or when the earlier one ends if that is later.
 # measured: value=1.0 date=2026-12-01 host=Mac-Studio.local margin=15
 PROCESS_INTERVAL = 1.0
 RETENTION = 48 * 60 * 60

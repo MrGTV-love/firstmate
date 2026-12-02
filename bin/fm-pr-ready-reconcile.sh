@@ -102,14 +102,21 @@ crew_state_ready_url() {  # <id>
 # it cannot be read here (reconcile_one then reports it). The read starts no
 # process and sources nothing.
 record_can_act() {  # <meta>
-  local line kind='' mode=''
+  local line kind='' mode='' more=1
   { [ -f "$1" ] && [ ! -L "$1" ] && [ -r "$1" ]; } || return 0
-  while IFS= read -r line || [ -n "$line" ]; do
-    case "$line" in
-      kind=*) kind=${line#kind=} ;;
-      mode=*) mode=${line#mode=} ;;
-    esac
-  done < "$1" 2>/dev/null || return 0
+  # Each turn clears the line first and the loop ends on the first read that
+  # fails, so no read result can keep it going; the text of that last read is a
+  # final line with no newline and is still parsed.
+  {
+    while [ "$more" -eq 1 ]; do
+      line=
+      IFS= read -r line || more=0
+      case "$line" in
+        kind=*) kind=${line#kind=} ;;
+        mode=*) mode=${line#mode=} ;;
+      esac
+    done
+  } < "$1" 2>/dev/null || return 0
   [ "$kind" = ship ] || return 1
   case "$mode" in no-mistakes|direct-PR) return 0 ;; esac
   return 1

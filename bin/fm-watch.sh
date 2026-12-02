@@ -3539,13 +3539,13 @@ lavish_auto_retire_tick() {
 # published in its lock file is alive: that read and the signal-0 probe start no
 # process. A dead owner fails the probe, so its recovery still comes at the next
 # cycle. The probe cannot tell the owner from another process that took its pid
-# after a crash, so the start is asked anyway at the first cycle that comes a
-# re-ask interval or more after the last ask (so within that interval plus one poll); the
+# after a crash, so the start is asked anyway by the first run of this tick that
+# comes a re-ask interval or more after the last ask; the
 # owner's own lock, not the pid, stays the authority on whether one runs.
 GITHUB_ACCOUNTING_PID=
 GITHUB_ACCOUNTING_ASKED=-999999
-# Pace of that re-ask; it stops no work. With one poll it is the longest a pid taken over after
-# a crash can hold the owner down, set against the cost of one start: ten starts
+# Pace of that re-ask; it stops no work. A pid taken over after a crash holds the
+# owner down until that next ask. The pace is set against the cost of one start: ten starts
 # that found nothing to do took 0.091 s each (median, load average 44), so one a
 # minute is under 0.2% of one core.
 # measured: value=60 date=2026-12-01 host=Mac-Studio.local margin=660
