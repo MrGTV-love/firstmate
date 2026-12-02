@@ -180,7 +180,9 @@
     "disk-free-floor",
     "tier1-reap-active-records",
     "guard-readiness-gate",
-    "skill-turn-delivery-source-verified"
+    "skill-turn-delivery-source-verified",
+    "send-secondmate-single-task",
+    "spawn-brief-size-cap"
   ],
   "guards": [
     {
@@ -8264,6 +8266,76 @@
       "exemptions": [],
       "instrumented": false,
       "status": "active"
+    },
+    {
+      "id": "send-secondmate-single-task",
+      "version": "1",
+      "owner": "bin/fm-send.sh",
+      "invariant": "every unflagged marked parent-to-secondmate steer stays within 4096 bytes and addresses at most one existing task in the target secondmate home",
+      "layer": "runtime-block",
+      "source": "pre-marker message byte count and identifier-bounded matches against existing task IDs (state/*.meta stems and data/backlog.md checkbox-row ids) read in the target secondmate home, on its own host for a remote secondmate; a failed lookup, including an unrecorded, missing, or unreachable local home, denies with source-ok false",
+      "trigger": "MARK_FROM_FIRSTMATE=1 without --bulk-reconcile on a fire-and-forget request or one that reuses no pending-reply correlation, when the message exceeds 4096 bytes, references two or more existing task IDs, or the task lookup fails",
+      "decision": "deny",
+      "fail_direction": "closed",
+      "remedy": "split multi-task instructions into one bash bin/fm-send.sh <secondmate> --task <task-id> call per task, write bulky context under data/, or pass --bulk-reconcile for an explicit reconciliation sweep",
+      "budget": 1,
+      "budget_reason": "one refusal per bundled or oversized marked secondmate request before correlation creation or delivery",
+      "telemetry": "state/guard-events.jsonl",
+      "test": "tests/fm-send-single-task.test.sh",
+      "tier": "C",
+      "harm": "reversible",
+      "proxy": false,
+      "proxy_reason": "",
+      "precheck_gap": "",
+      "exemptions": [],
+      "instrumented": true,
+      "emitters": [
+        "bin/fm-send.sh"
+      ],
+      "status": "active",
+      "sites": [
+        {
+          "file": "bin/fm-send.sh",
+          "match": "send-secondmate-single-task deny"
+        },
+        {
+          "file": "bin/fm-send.sh",
+          "match": "echo \"error: marked secondmate request to $TARGET_TASK_ID refused: $send_bundle_reason\" >&2"
+        }
+      ]
+    },
+    {
+      "id": "spawn-brief-size-cap",
+      "version": "1",
+      "owner": "bin/fm-spawn.sh",
+      "invariant": "fresh compact-scaffolded crewmate briefs stay within 4096 bytes by default and 8192 bytes with --high-stakes-brief",
+      "layer": "runtime-block",
+      "source": "exact byte length of data/<id>/brief.md at fresh ship or scout dispatch",
+      "trigger": "RELAUNCH=0 on a compact-scaffolded brief whose byte size exceeds 4096 bytes (or 8192 bytes when --high-stakes-brief is set)",
+      "decision": "deny",
+      "fail_direction": "closed",
+      "remedy": "trim data/<id>/brief.md to task-specific intent, spec, and concise DoD items (moving bulky reference material to a separate doc or DoD file) before running bash bin/fm-spawn.sh, or pass --high-stakes-brief up to 8192 bytes",
+      "budget": 1,
+      "budget_reason": "one dispatch preflight refusal before worktree or endpoint allocation",
+      "telemetry": "state/guard-events.jsonl",
+      "test": "tests/fm-brief-compact.test.sh",
+      "tier": "C",
+      "harm": "reversible",
+      "proxy": false,
+      "proxy_reason": "",
+      "precheck_gap": "",
+      "exemptions": [],
+      "instrumented": true,
+      "emitters": [
+        "bin/fm-spawn.sh"
+      ],
+      "status": "active",
+      "sites": [
+        {
+          "file": "bin/fm-spawn.sh",
+          "match": "spawn-brief-size-cap deny"
+        }
+      ]
     }
   ],
   "excluded": [

@@ -1682,6 +1682,47 @@ test_spawn_relaunch_of_promoted_scout_uses_the_recorded_branch() {
   pass "fm-spawn --relaunch: a promoted scout with a recorded custom branch relaunches on it instead of being refused"
 }
 
+test_spawn_relaunch_refuses_a_compact_brief_whose_base_branch_drifted() {
+  local dir out rc brief
+  dir=$(new_case basedrift rl43)
+  add_ship_task "$dir" rl43 claude
+  brief="$dir/home/data/rl43/brief.md"
+  rm -f "$brief"
+  FM_HOME="$dir/home" "$BRIEF" rl43 proj --mode no-mistakes --base-branch release/1 >/dev/null \
+    || fail "could not scaffold the compact brief"
+  sed -e 's/{TASK}/Exercise relaunch behavior./' -e 's/{FIRSTMATE_SPEC}/Keep the recorded base./' "$brief" > "$brief.new" \
+    && mv "$brief.new" "$brief"
+  printf 'base_branch=release/1\n' >> "$dir/home/state/rl43.meta"
+  printf 'zsh' > "$dir/fake/command"
+  out=$(run_spawn "$dir" rl43 --relaunch) || fail "a relaunch on the recorded base must succeed: $out"
+  assert_contains "$out" "spawned rl43" "the matching relaunch should complete"
+  printf 'zsh' > "$dir/fake/command"
+  awk '{ print } /^Base branch: / { print }' "$brief" > "$brief.new" && mv "$brief.new" "$brief"
+  out=$(run_spawn "$dir" rl43 --relaunch) || fail "a repeated identical Base branch line must still relaunch: $out"
+
+  printf 'zsh' > "$dir/fake/command"
+  sed 's|^Base branch: .*|Base branch: release/2|' "$brief" > "$brief.new" && mv "$brief.new" "$brief"
+  out=$(run_spawn "$dir" rl43 --relaunch); rc=$?
+  expect_code 1 "$rc" "a changed Base branch must refuse the relaunch: $out"
+  assert_contains "$out" "admitted on (release/1)" "the refusal should name the recorded base"
+  assert_no_grep "release/2" "$dir/home/data/rl43/launch-brief.md" "a refused relaunch must not render the drifted base"
+
+  sed '/^Base branch: /d' "$brief" > "$brief.new" && mv "$brief.new" "$brief"
+  out=$(run_spawn "$dir" rl43 --relaunch); rc=$?
+  expect_code 1 "$rc" "a removed Base branch must refuse the relaunch: $out"
+  assert_contains "$out" "admitted on (release/1)" "the refusal should name the recorded base"
+
+  grep -v '^base_branch=' "$dir/home/state/rl43.meta" > "$dir/home/state/rl43.meta.new" \
+    && mv "$dir/home/state/rl43.meta.new" "$dir/home/state/rl43.meta"
+  out=$(run_spawn "$dir" rl43 --relaunch) || fail "a relaunch with no recorded and no brief base must succeed: $out"
+  printf 'zsh' > "$dir/fake/command"
+  awk '{ print } /^Ship branch: / { print "Base branch: release/2" }' "$brief" > "$brief.new" && mv "$brief.new" "$brief"
+  out=$(run_spawn "$dir" rl43 --relaunch); rc=$?
+  expect_code 1 "$rc" "a Base branch added after admission must refuse the relaunch: $out"
+  assert_contains "$out" "admitted on (none" "the refusal should say no base was recorded"
+  pass "fm-spawn --relaunch: a compact brief must still record the base branch the task was admitted on"
+}
+
 test_promoted_scout_relaunch_receives_the_current_delivery_contract() {
   local dir home id brief launch out mode rule
   for mode in no-mistakes direct-PR local-only; do
@@ -1714,7 +1755,7 @@ test_promoted_scout_relaunch_receives_the_current_delivery_contract() {
       || fail "$mode: scout promotion should succeed: $out"
     assert_grep 'This is a SCOUT task' "$brief" \
       "$mode: the reproduction fixture lost the original scout delivery text"
-    assert_grep 'Never push to any remote and never open a PR' "$brief" \
+    assert_grep 'Never push to any remote and never open a PR' <(FM_HOME="$home" "$BRIEF" --render-launch "$brief") \
       "$mode: the reproduction fixture lost the stale scout prohibition"
 
     printf 'zsh' > "$dir/fake/command"
@@ -2429,6 +2470,7 @@ test_explicit_secondmate_harness_ignores_configured_profile_axes
 test_ship_relaunch_ignores_the_crew_harness_config
 test_spawn_relaunch_without_a_harness_reuses_the_recorded_one
 test_spawn_relaunch_of_promoted_scout_uses_the_recorded_branch
+test_spawn_relaunch_refuses_a_compact_brief_whose_base_branch_drifted
 test_promoted_scout_relaunch_receives_the_current_delivery_contract
 test_relaunch_never_runs_the_task_definition_of_done_check
 test_relaunch_refuses_scaffold_spec_placeholder

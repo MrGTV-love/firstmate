@@ -50,12 +50,10 @@ TMP_ROOT=$(cd "$TMP_ROOT" && pwd)
 # FM_SEND_LOG. The default composer reads empty (clean submit);
 # FM_FAKE_TMUX_PENDING=1 keeps a proven pending composer with no busy footer,
 # so the real submit core exhausts its Enter budget and reports the pending
-# verdict. The ssh stub counts invocations, logs the wire line, and either
-# fails with FM_FAKE_SSH_RC (emitting FM_FAKE_SSH_STDERR as the remote
-# stderr), or decodes the entrypoint argv and executes the REAL host-local
-# command against the decoded remote home - with FM_FAKE_SSH_AMBIGUOUS=1
-# reporting ssh exit 255 after that execution (completion unknown, but the
-# remote leg actually ran).
+# verdict. The ssh stub runs the single-task guard's task-ids lookup for real,
+# uncounted; every other call it counts and logs, then fails with FM_FAKE_SSH_RC
+# (FM_FAKE_SSH_STDERR as the remote stderr) or executes the REAL host-local command
+# in the decoded remote home - FM_FAKE_SSH_AMBIGUOUS=1 then reports ssh exit 255.
 make_stubs() {  # <dir> -> echoes fakebin dir
   local dir=$1 fb="$1/fakebin"
   mkdir -p "$fb"
@@ -111,10 +109,23 @@ SH
 #!/usr/bin/env bash
 set -u
 cat > /dev/null
+wire=$*
+while [ "$#" -gt 0 ]; do
+  case "$1" in -o) shift 2 ;; --) shift; break ;; *) exit 90 ;; esac
+done
+shift 2  # host, fm-remote-entrypoint.sh
+home_b64=$3
+argv_b64=$4
+remote_home=$(perl -MMIME::Base64=decode_base64 -e 'print decode_base64($ARGV[0])' "$home_b64")
+rargs=()
+while IFS= read -r -d '' a; do rargs+=("$a"); done \
+  < <(perl -MMIME::Base64=decode_base64 -e 'print decode_base64($ARGV[0])' "$argv_b64")
+cmd=${rargs[0]}
+[ "${rargs[1]:-}" != task-ids ] || exec env FM_HOME="$remote_home" FM_ROOT_OVERRIDE="$FM_REMOTE_CODE_ROOT" "$FM_REMOTE_CODE_ROOT/bin/$cmd" "${rargs[@]:1}"
 count=$(cat "$FM_SSH_COUNT" 2>/dev/null || echo 0)
 count=$((count + 1))
 printf '%s\n' "$count" > "$FM_SSH_COUNT"
-printf '%s\n' "$*" >> "$FM_SSH_LOG"
+printf '%s\n' "$wire" >> "$FM_SSH_LOG"
 if [ -n "${FM_FAKE_SSH_HANG:-}" ]; then
   # A busy remote lane: the transport attempt never returns on its own. The
   # real sleep, because the stubbed one on PATH returns immediately.
@@ -128,17 +139,6 @@ if [ "${FM_FAKE_SSH_RC:-0}" -ne 0 ]; then
   [ -z "${FM_FAKE_SSH_STDERR:-}" ] || printf '%s\n' "$FM_FAKE_SSH_STDERR" >&2
   exit "${FM_FAKE_SSH_RC}"
 fi
-while [ "$#" -gt 0 ]; do
-  case "$1" in -o) shift 2 ;; --) shift; break ;; *) exit 90 ;; esac
-done
-shift 2  # host, fm-remote-entrypoint.sh
-home_b64=$3
-argv_b64=$4
-remote_home=$(perl -MMIME::Base64=decode_base64 -e 'print decode_base64($ARGV[0])' "$home_b64")
-rargs=()
-while IFS= read -r -d '' a; do rargs+=("$a"); done \
-  < <(perl -MMIME::Base64=decode_base64 -e 'print decode_base64($ARGV[0])' "$argv_b64")
-cmd=${rargs[0]}
 rc=0
 env FM_HOME="$remote_home" FM_ROOT_OVERRIDE="$FM_REMOTE_CODE_ROOT" \
   "$FM_REMOTE_CODE_ROOT/bin/$cmd" "${rargs[@]:1}" || rc=$?
@@ -152,9 +152,9 @@ SH
   printf '%s\n' "$fb"
 }
 
-setup_home() {  # <name> -> echoes a fresh home dir with an empty state/
+setup_home() {  # <name> -> echoes a fresh home dir with an empty state/ and a local secondmate home sm/
   local home="$TMP_ROOT/$1-$RANDOM"
-  mkdir -p "$home/state"
+  mkdir -p "$home/state" "$home/sm"
   printf '%s\n' "$home"
 }
 

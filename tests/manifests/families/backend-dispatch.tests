@@ -21,6 +21,7 @@ fm-launch-proof.test.sh
 fm-project-capacity.test.sh
 fm-send-inbox.test.sh
 fm-send-resolve-key.test.sh
+fm-send-single-task.test.sh
 fm-send-strict.test.sh
 fm-session-launch-policy.test.sh
 fm-spawn-acquisition-cleanup.test.sh

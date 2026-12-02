@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Spawn a direct report: a crewmate in a treehouse or Orca worktree, or a
 # secondmate in its isolated firstmate home.
-# Usage: fm-spawn.sh <task-id> <project-dir> --mode <no-mistakes|direct-PR|local-only> --yolo <on|off> [--branch-prefix <prefix>] [--base-branch <branch> | --reconciled-source <declaration>] [--owned-path <tracked-path>]... [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--backend <name>] [--herdr-resume-lock-wait]
-#        fm-spawn.sh <task-id> <project-dir> --scout [--fixed-family] [--base-branch <branch>] [--owned-path <tracked-path>]... [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--backend <name>] [--herdr-resume-lock-wait]
+# Usage: fm-spawn.sh <task-id> <project-dir> --mode <no-mistakes|direct-PR|local-only> --yolo <on|off> [--high-stakes-brief] [--branch-prefix <prefix>] [--base-branch <branch> | --reconciled-source <declaration>] [--owned-path <tracked-path>]... [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--backend <name>] [--herdr-resume-lock-wait]
+#        fm-spawn.sh <task-id> <project-dir> --scout [--fixed-family] [--high-stakes-brief] [--base-branch <branch>] [--owned-path <tracked-path>]... [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--backend <name>] [--herdr-resume-lock-wait]
 #        fm-spawn.sh <task-id> [<firstmate-home>] [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--backend <name>] --secondmate
 #   Every fresh spawn reads host memory once through fm-mem-guard.sh; its
 #   measured refusal returns 75 before task resources or backlog dispatch.
@@ -72,7 +72,7 @@
 #   advances its pooled copy to origin/<branch>, refusing when the project has no
 #   origin or origin lacks that branch, or when the project's registered forge
 #   cannot carry it. It must agree with every base line selected by
-#   fm_brief_base_branches in bin/fm-dod-lib.sh, which owns recognition.
+#   fm_brief_recorded_base_branches in bin/fm-brief-contract-lib.sh, which owns recognition.
 #   A brief with a selected line refuses a spawn without the flag. The spawn records it as
 #   base_branch= in state/<id>.meta, which a relaunch reuses and later review and
 #   cleanup read; it is refused on secondmates and relaunches, and without it
@@ -1235,6 +1235,8 @@ fm_backlog_directory_present "$STATE" "state directory" || {
 # fm-dod-lib.sh also owns the PR and classification imports needed below.
 # shellcheck source=bin/fm-dod-lib.sh
 . "$SCRIPT_DIR/fm-dod-lib.sh"
+# shellcheck source=bin/fm-brief-contract-lib.sh
+. "$SCRIPT_DIR/fm-brief-contract-lib.sh"
 # shellcheck source=bin/fm-role-lib.sh
 . "$SCRIPT_DIR/fm-role-lib.sh"
 # shellcheck source=bin/fm-trace-context-lib.sh
@@ -1299,6 +1301,7 @@ OMP_NO_HELPERS=0
 RELOCATE_TO=
 RELOCATE_SET=0
 ALLOW_API_KEY=0
+HIGH_STAKES_BRIEF=0
 # Opt-in only: exact-resume presentation-order lock waits instead of refusing.
 # Absent/unset keeps upstream refuse-on-contention. See header.
 HERDR_RESUME_LOCK_WAIT=0
@@ -1392,6 +1395,7 @@ for a in "$@"; do
   --fixed-family) FIXED_FAMILY=1 ;;
   --omp-no-helpers) OMP_NO_HELPERS=1 ;;
   --allow-api-key) ALLOW_API_KEY=1 ;;
+  --high-stakes-brief) HIGH_STAKES_BRIEF=1 ;;
   --herdr-resume-lock-wait) HERDR_RESUME_LOCK_WAIT=1 ;;
   --worktree) want_value=worktree ;;
   --worktree=*)
@@ -1585,9 +1589,17 @@ if [ "$RELAUNCH" -eq 1 ]; then
     echo "error: --relaunch reuses the task's recorded copy and source; --reconciled-source applies only to a fresh local-only ship" >&2
     exit 1
   }
+  [ "$HIGH_STAKES_BRIEF" -eq 0 ] || {
+    echo "error: --relaunch reuses the task's existing brief; --high-stakes-brief applies only to a fresh ship or scout spawn" >&2
+    exit 1
+  }
 else
   if [ "$FIXED_FAMILY" = 1 ] && [ "$KIND" != scout ]; then
     echo "error: --fixed-family applies only to scout tasks, including review readers; ships and secondmates cannot use it" >&2
+    exit 1
+  fi
+  if [ "$HIGH_STAKES_BRIEF" = 1 ] && [ "$KIND" = secondmate ]; then
+    echo "error: --high-stakes-brief applies only to ship and scout briefs, not --secondmate" >&2
     exit 1
   fi
   [ "$RELOCATE_SET" -eq 0 ] || {
@@ -2484,6 +2496,7 @@ if [ "${#POS[@]}" -gt 0 ] && [ "${POS[0]}" != "$idpart" ] && case "$idpart" in *
   [ "$ALLOW_API_KEY" -eq 0 ] || shared_args+=(--allow-api-key)
   [ "$OMP_NO_HELPERS" -eq 0 ] || shared_args+=(--omp-no-helpers)
   [ "$FIXED_FAMILY" -eq 0 ] || shared_args+=(--fixed-family)
+  [ "$HIGH_STAKES_BRIEF" -eq 0 ] || shared_args+=(--high-stakes-brief)
   [ "$BASE_BRANCH_SET" -eq 0 ] || shared_args+=(--base-branch "$BASE_BRANCH")
   for owned_path in ${SLOT_OWNED_PATHS[@]+"${SLOT_OWNED_PATHS[@]}"}; do
     shared_args+=(--owned-path "$owned_path")
@@ -5108,6 +5121,19 @@ if [ "$KIND" = ship ] || [ "$KIND" = scout ]; then
     if [ -n "$(fm_brief_review_record "$BRIEF")" ]; then
       "$SCRIPT_DIR/fm-guard-event.sh" spawn-brief-review-record allow --task "$ID" --cleared-by proceed 2>/dev/null || true
     fi
+    if fm_brief_is_compact_scaffold "$BRIEF"; then
+      brief_size_bytes=$(LC_ALL=C wc -c < "$BRIEF" | tr -d '[:space:]')
+      brief_size_limit=4096
+      if [ "$HIGH_STAKES_BRIEF" = 1 ]; then
+        brief_size_limit=8192
+      fi
+      if [ "$brief_size_bytes" -gt "$brief_size_limit" ]; then
+        "$SCRIPT_DIR/fm-guard-event.sh" spawn-brief-size-cap deny --task "$ID" --source-ok true 2>/dev/null || true
+        echo "error: $BRIEF is ${brief_size_bytes} bytes (> ${brief_size_limit} byte brief cap); keep task briefs concise (< 4 KB) and put large references in a task doc or DoD file, or pass --high-stakes-brief (8192 byte ceiling)" >&2
+        exit 1
+      fi
+      "$SCRIPT_DIR/fm-guard-event.sh" spawn-brief-size-cap allow --task "$ID" --cleared-by "$([ "$HIGH_STAKES_BRIEF" = 1 ] && echo high-stakes-brief || echo proceed)" 2>/dev/null || true
+    fi
     if ! fm_brief_heading_present "$BRIEF" "$FM_TASK_DOD_SECTION_TITLE"; then
       if [ "$KIND" = ship ] && [ "$MODE" = no-mistakes ]; then
         echo "warning: task $ID: $BRIEF has no $FM_TASK_DOD_SECTION_TITLE section, so nothing grades this task; its no-mistakes run cannot build its verification plan until the section is added; spawning anyway" >&2
@@ -5146,6 +5172,10 @@ if [ "$KIND" = ship ] || [ "$KIND" = scout ]; then
   fi
   if [ "$RELAUNCH" -eq 1 ]; then
     BASE_BRANCH=$(fm_meta_get "$RELAUNCH_META" base_branch)
+    if fm_brief_is_compact_scaffold "$BRIEF" && [ "$(fm_brief_recorded_base_branches "$BRIEF" | sort -u)" != "$BASE_BRANCH" ]; then
+      echo "error: $BRIEF # Setup must record the base branch task $ID was admitted on (${BASE_BRANCH:-none: no Base branch line}) and no other Base branch line; restore it before relaunch" >&2
+      exit 1
+    fi
   elif [ "$BASE_BRANCH_SET" -eq 1 ]; then
     [ -n "$BASE_BRANCH" ] || {
       echo "error: --base-branch requires a branch name" >&2
@@ -5153,11 +5183,11 @@ if [ "$KIND" = ship ] || [ "$KIND" = scout ]; then
     }
     BASE_FORGE=$("$FM_ROOT/bin/fm-project-mode.sh" --forge "$(basename "$PROJ_ABS")") || exit 1
     fm_base_branch_valid "$BASE_BRANCH" "$MODE" "${BASE_FORGE:-none}" "fm-spawn.sh --base-branch" || exit 1
-    if ! fm_brief_base_branches "$BRIEF" >/dev/null || fm_brief_base_branches "$BRIEF" | grep -vxF -- "$BASE_BRANCH" >/dev/null; then
+    if ! fm_brief_recorded_base_branches "$BRIEF" >/dev/null || fm_brief_recorded_base_branches "$BRIEF" | grep -vxF -- "$BASE_BRANCH" >/dev/null; then
       echo "error: $BRIEF must record Base branch: $BASE_BRANCH and no other Base branch line to spawn with --base-branch $BASE_BRANCH; scaffold it with bin/fm-brief.sh --base-branch $BASE_BRANCH" >&2
       exit 1
     fi
-  elif fm_brief_base_branches "$BRIEF" >/dev/null; then
+  elif fm_brief_recorded_base_branches "$BRIEF" >/dev/null; then
     echo "error: $BRIEF records a Base branch line but the spawn has no --base-branch; pass the brief's base with --base-branch or re-scaffold the brief without one" >&2
     exit 1
   fi
@@ -5182,13 +5212,17 @@ if [ "$KIND" = ship ] || [ "$KIND" = scout ]; then
   # whose skills form the catalog is in place.
   SOURCE_BRIEF=$BRIEF
   BRIEF="$DATA/$ID/launch-brief.md"
+  LAUNCH_BRIEF_KIND=$KIND
+  if [ "$RELAUNCH" = 1 ] && [ "$KIND" = ship ]; then
+    LAUNCH_BRIEF_KIND=
+  fi
   render_launch_brief() { # [skill-selection-section-file]
     local tmp="$DATA/$ID/.launch-brief.md.${BASHPID:-$$}"
     {
       fm_brief_worker_role "$STATE" "$ID" "$FM_ROOT" &&
         printf '\n' &&
         { if [ "$RECONCILE_ONLY" = 1 ]; then fm_brief_reconciliation_role; fi; } &&
-        awk '{ sub(/\r$/, ""); print }' "$SOURCE_BRIEF" &&
+        FM_BRIEF_SCRIPT_DIR="$SCRIPT_DIR" fm_brief_render_worker_contract "$SOURCE_BRIEF" "$ID" "$STATE" "$DATA" "$CONFIG" "$FM_ROOT" "$LAUNCH_BRIEF_KIND" &&
         printf '\n# Dispatch egress capabilities\nRecorded destination classes: %s.\nNative semantic find is available only with semantic-search authorization and existing project/helper eligibility; otherwise it is absent.\nNever write or enlarge the task grant from a worker.\n' "$TASK_EGRESS" &&
         { if [ "$FM_SLOT_ADOPTED" = 1 ]; then fm_slot_contract_adopted "$BRANCH"; elif [ "$FM_SLOT_PROVISIONED" = 1 ]; then fm_slot_contract "$BRANCH"; fi; } &&
         { [ -z "${1:-}" ] || cat "$1"; } &&
@@ -5237,10 +5271,11 @@ if [ "$KIND" = ship ]; then
   fi
   [ -n "$STANDING_FORGE" ] || STANDING_FORGE=none
   STANDING_MODE=$("$FM_ROOT/bin/fm-project-mode.sh" --raw "$PROJ_NAME" 2>/dev/null | cut -d' ' -f1) || STANDING_MODE=
-  BRIEF_MODE=$(sed -n 's/^Delivery contract: mode=\([^ ]*\).*$/\1/p' "$BRIEF" | head -n 1)
-  BRIEF_FORGE=$(sed -n 's/^Delivery contract: mode=[^ ]*.*[[:space:]]forge=\([^ ]*\).*$/\1/p' "$BRIEF" | head -n 1)
+  BRIEF_META=$(fm_brief_delivery_meta "$SOURCE_BRIEF")
+  BRIEF_MODE=$(fm_brief_contract_token "$BRIEF_META" mode)
+  BRIEF_FORGE=$(fm_brief_contract_token "$BRIEF_META" forge)
   [ -n "$BRIEF_FORGE" ] || BRIEF_FORGE=none
-  BRIEF_BRANCH=$(sed -n 's/^Ship branch: //p' "$BRIEF" | head -n 1)
+  BRIEF_BRANCH=$(fm_brief_meta_value "$BRIEF_META" 'Ship branch')
   if [ -n "$BRIEF_BRANCH" ]; then
     [ "$BRIEF_BRANCH" = "$BRANCH" ] || {
       echo "error: branch mismatch for $ID: the brief says branch=$BRIEF_BRANCH but this spawn selected branch=$BRANCH" >&2
@@ -5259,7 +5294,10 @@ if [ "$KIND" = ship ]; then
   else
     echo "warning: $BRIEF records no ship branch; defaulting to legacy branch $BRANCH" >&2
   fi
-  if [ -z "$BRIEF_MODE" ]; then
+  if [ -z "$BRIEF_MODE" ] && fm_brief_is_compact_scaffold "$SOURCE_BRIEF"; then
+    echo "error: $SOURCE_BRIEF is a compact brief that records no ship delivery contract; a ship task cannot launch on it - re-scaffold it with bin/fm-brief.sh --mode $MODE" >&2
+    exit 1
+  elif [ -z "$BRIEF_MODE" ]; then
     echo "warning: $BRIEF records no delivery contract line (scaffolded before ship briefs recorded one); launching on the explicit --mode $MODE - confirm its definition of done matches" >&2
   elif [ "$BRIEF_MODE" != "$MODE" ]; then
     echo "error: delivery mismatch for $ID: the brief says mode=$BRIEF_MODE but this spawn passed --mode $MODE; correct the flag or re-scaffold the brief so the worker's instructions and the task record agree" >&2
@@ -5269,14 +5307,14 @@ if [ "$KIND" = ship ]; then
   # as an upstream-consent= token on that same line; like mode and forge, the
   # brief and the spawn flag must agree so the worker's contract and the task
   # record carry the same authority.
-  BRIEF_CONSENT=$(sed -n 's/^Delivery contract: mode=[^ ]*.*[[:space:]]upstream-consent=\([^ ]*\).*$/\1/p' "$BRIEF" | head -n 1)
+  BRIEF_CONSENT=$(fm_brief_contract_token "$BRIEF_META" upstream-consent)
   if [ "$BRIEF_CONSENT" != "$UPSTREAM_CONSENT" ]; then
     echo "error: upstream-consent mismatch for $ID: $BRIEF records upstream-consent=${BRIEF_CONSENT:-none} but this spawn passed ${UPSTREAM_CONSENT:-none}; correct the flag or re-scaffold the brief so the worker's contract and the task record agree" >&2
     exit 1
   fi
   # A reconciled-successor source is bound the same way: the brief records the
   # sha256 of the exact declaration bytes this attempt judged.
-  BRIEF_RECONCILED=$(sed -n 's/^Delivery contract: mode=[^ ]*.*[[:space:]]reconciled-source=\([^ ]*\).*$/\1/p' "$BRIEF" | head -n 1)
+  BRIEF_RECONCILED=$(fm_brief_contract_token "$BRIEF_META" reconciled-source)
   if [ "$BRIEF_RECONCILED" != "${FM_RS_DECL_SHA256:-}" ]; then
     echo "error: reconciled-source mismatch for $ID: $BRIEF records reconciled-source=${BRIEF_RECONCILED:-none} but this spawn judged declaration ${FM_RS_DECL_SHA256:-none}; re-scaffold the brief with bin/fm-brief.sh --reconciled-source <the same declaration>" >&2
     exit 1

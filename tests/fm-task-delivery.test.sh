@@ -327,7 +327,8 @@ STUB
       || fail "$mode: ordinary ship brief generation should succeed"
     brief_dod="$TMP_ROOT/promote-dod/brief-dod-$id"
     delivered_dod="$TMP_ROOT/promote-dod/delivered-dod-$id"
-    awk '/^## Definition Of Done \(task\)$/ { emit=0 } /^# Definition of done$/ { emit=1 } emit' "$home/data/$id/brief.md" > "$brief_dod"
+    FM_HOME="$home" "$BRIEF" --render-launch "$home/data/$id/brief.md" \
+      | awk '/^## Definition Of Done \(task\)$/ { emit=0 } /^# Definition of done$/ { emit=1 } emit' > "$brief_dod"
     awk '/^# Definition of done$/ { emit=1 } emit' "$payload" > "$delivered_dod"
     # The brief's DoD slice keeps the blank line that separates it from the next section.
     printf '%s\n' "$(cat "$brief_dod")" > "$brief_dod.trim"
@@ -1405,9 +1406,7 @@ EOF
 
 # The point of binding the forge is that it changes what no-mistakes MEANS for the
 # worker. The brief must carry the per-run skip vocabulary, must keep every step
-# that does the reviewing, must require custody recovery before the worker may
-# report ready, and must end at a ready branch instead of a PR with green checks -
-# while the forge-independent half of the pipeline contract is unchanged.
+# The forge switches Gerrit no-mistakes to skip push/pr/ci, recover custody, and publish one change.
 test_forge_gerrit_changes_what_no_mistakes_means() {
   local home brief plain
   home="$TMP_ROOT/forge-dod/home"
@@ -1417,6 +1416,7 @@ test_forge_gerrit_changes_what_no_mistakes_means() {
   brief="$home/data/forge-dod-g1/brief.md"
   grep -qx "Delivery contract: mode=no-mistakes forge=gerrit shape=squash" "$brief" \
     || fail "the brief did not record the machine-readable forge in its delivery contract"
+  FM_HOME="$home" "$BRIEF" --render-launch "$brief" > "$brief.launch" && brief="$brief.launch"
 
   # shellcheck disable=SC2016 # Backticks are literal generated Markdown.
   assert_grep 'Pass `--skip push,pr,ci` on every `no-mistakes axi run` for this task' "$brief" \
@@ -1469,7 +1469,8 @@ test_forge_gerrit_changes_what_no_mistakes_means() {
   assert_grep 'NEVER pass `--yes` (or `-y`)' "$brief" "the gerrit worker lost the --yes ban"
   FM_HOME="$home" "$BRIEF" forge-dod-n1 other-project --mode no-mistakes >/dev/null \
     || fail "a default-forge no-mistakes brief should scaffold"
-  plain="$home/data/forge-dod-n1/brief.md"
+  plain="$home/data/forge-dod-n1/brief.md.launch"
+  FM_HOME="$home" "$BRIEF" --render-launch "$home/data/forge-dod-n1/brief.md" > "$plain"
   awk '/^You drive no-mistakes by responding to its gates/ { emit = 1 }
        emit { print }
        emit && /hard rule violation\.$/ { exit }' "$brief" > "$TMP_ROOT/forge-dod/gerrit-middle"
@@ -1737,7 +1738,7 @@ STUB
   rm "$home/data/$id/brief.md"
   FM_HOME="$home" "$BRIEF" "$id" proj --mode no-mistakes --forge gerrit >/dev/null 2>&1 \
     || fail "ordinary gerrit ship brief generation should succeed"
-  awk '/^## Definition Of Done \(task\)$/ { emit=0 } /^# Definition of done$/ { emit=1 } emit' "$home/data/$id/brief.md" > "$TMP_ROOT/forge-promote/brief-dod"
+  FM_HOME="$home" "$BRIEF" --render-launch "$home/data/$id/brief.md" | awk '/^## Definition Of Done \(task\)$/ { emit=0 } /^# Definition of done$/ { emit=1 } emit' > "$TMP_ROOT/forge-promote/brief-dod"
   awk '/^# Definition of done$/ { emit=1 } emit' "$payload" > "$TMP_ROOT/forge-promote/delivered-dod"
   printf '%s\n' "$(cat "$TMP_ROOT/forge-promote/brief-dod")" > "$TMP_ROOT/forge-promote/brief-dod.trim"
   printf '%s\n' "$(cat "$TMP_ROOT/forge-promote/delivered-dod")" > "$TMP_ROOT/forge-promote/delivered-dod.trim"
@@ -1801,9 +1802,7 @@ STUB
 }
 
 # direct-PR composes with the forge: the mode still means "publish without the
-# pipeline", and on Gerrit publishing is one gerrit-axi call rather than a push
-# plus a pull request. The worker reports the published change, never submits or
-# votes, and is kept to the one squashed shape the merge watch can follow.
+# Gerrit direct-PR publishes one squashed change via gerrit-axi without submitting.
 test_forge_gerrit_direct_pr_publishes_one_change() {
   local home brief out status
   home="$TMP_ROOT/forge-direct/home"
@@ -1813,6 +1812,7 @@ test_forge_gerrit_direct_pr_publishes_one_change() {
   brief="$home/data/forge-direct-g1/brief.md"
   grep -qx "Delivery contract: mode=direct-PR forge=gerrit shape=squash" "$brief" \
     || fail "the brief did not record the forge and shape in its delivery contract"
+  FM_HOME="$home" "$BRIEF" --render-launch "$brief" > "$brief.launch" && brief="$brief.launch"
   # shellcheck disable=SC2016 # Backticks are literal generated Markdown.
   assert_grep 'Run `gerrit-axi publish --squash --json`' "$brief" \
     "the direct-PR worker was not told to publish through the forge tool"
