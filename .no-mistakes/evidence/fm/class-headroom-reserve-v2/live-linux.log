@@ -1,0 +1,120 @@
+Linux aarch64
+1000
+/usr/bin/python3
+/usr/bin/git
+/usr/bin/bash
+/usr/bin/sqlite3
+Python 3.14.4
+
+=== S1 slack reserve holds a fresh other start; merge-train, machinery, vernant-build admit in the same state; other admits at the exact boundary ===
+    [other] fm-cpu-pass: pipeline-start waiting: counted=1 projected=9663676416 budget=18253594624 available=17179852800 held=1073741824 reservation=3221225472 active_term=1073741824 slack=8589934592 runs_measured=13 readings_measured=1 reserved=[active-1:active:1073741824] holding_only=[none] counted_runs=[active-1:1073741824] base_need=none base_budget=none class_reserve=8589934592 priority=other checkout=/repo pool=<tmp>/admission-vr_b97zj/s1/pool start_repo=unknown start_branch=unknown
+    [merge-train] fm-cpu-pass: pipeline-start admitted: counted=1 projected=9663676416 budget=18253594624 available=17179852800 held=1073741824 reservation=3221225472 active_term=1073741824 slack=8589934592 runs_measured=13 readings_measured=1 reserved=[active-1:active:1073741824] holding_only=[none] counted_runs=[active-1:1073741824] base_need=none base_budget=none priority=merge-train checkout=/repo pool=<tmp>/admission-vr_b97zj/s1/pool start_repo=unknown start_branch=unknown
+    [machinery] fm-cpu-pass: pipeline-start admitted: counted=1 projected=9663676416 budget=18253594624 available=17179852800 held=1073741824 reservation=3221225472 active_term=1073741824 slack=8589934592 runs_measured=13 readings_measured=1 reserved=[active-1:active:1073741824] holding_only=[none] counted_runs=[active-1:1073741824] base_need=none base_budget=none priority=machinery checkout=/repo pool=<tmp>/admission-vr_b97zj/s1/pool start_repo=unknown start_branch=unknown
+    [vernant-build] fm-cpu-pass: pipeline-start admitted: counted=1 projected=9663676416 budget=18253594624 available=17179852800 held=1073741824 reservation=3221225472 active_term=1073741824 slack=8589934592 runs_measured=13 readings_measured=1 reserved=[active-1:active:1073741824] holding_only=[none] counted_runs=[active-1:1073741824] base_need=none base_budget=none priority=vernant-build checkout=/repo pool=<tmp>/admission-vr_b97zj/s1/pool start_repo=unknown start_branch=unknown
+    [other, one page more memory] fm-cpu-pass: pipeline-start admitted: counted=1 projected=9663676416 budget=18253611008 available=17179869184 held=1073741824 reservation=3221225472 active_term=1073741824 slack=8589934592 runs_measured=13 readings_measured=1 reserved=[active-1:active:1073741824] holding_only=[none] counted_runs=[active-1:1073741824] base_need=none base_budget=none class_reserve=8589934592 priority=other checkout=/repo pool=<tmp>/admission-vr_b97zj/s1/pool start_repo=unknown start_branch=unknown
+--- result: pass
+
+=== S2 control: with the file absent, and with 0, a fresh other start admits in the same tight state ===
+    [absent] fm-cpu-pass: pipeline-start admitted: counted=1 projected=9663676416 budget=18253594624 available=17179852800 held=1073741824 reservation=3221225472 active_term=1073741824 slack=8589934592 runs_measured=13 readings_measured=1 reserved=[active-1:active:1073741824] holding_only=[none] counted_runs=[active-1:1073741824] base_need=none base_budget=none priority=other checkout=/repo pool=<tmp>/admission-vr_b97zj/s2-absent/pool start_repo=unknown start_branch=unknown
+    [zero] fm-cpu-pass: pipeline-start admitted: counted=1 projected=9663676416 budget=18253594624 available=17179852800 held=1073741824 reservation=3221225472 active_term=1073741824 slack=8589934592 runs_measured=13 readings_measured=1 reserved=[active-1:active:1073741824] holding_only=[none] counted_runs=[active-1:1073741824] base_need=none base_budget=none priority=other checkout=/repo pool=<tmp>/admission-vr_b97zj/s2-zero/pool start_repo=unknown start_branch=unknown
+--- result: pass
+
+=== S3 fixed 4 GiB reserve holds other; an idle host still admits one other start (one-start minimum) ===
+    [idle host] fm-cpu-pass: pipeline-start admitted: counted=0 projected=8589934592 budget=11811160064 available=11811160064 held=0 reservation=3221225472 active_term=1073741824 slack=8589934592 runs_measured=13 readings_measured=1 reserved=[none] holding_only=[none] counted_runs=[none] base_need=none base_budget=none class_reserve=4294967296 priority=other checkout=/repo pool=<tmp>/admission-vr_b97zj/s3/pool start_repo=unknown start_branch=unknown
+    [one active run, 11 GiB] fm-cpu-pass: pipeline-start waiting: counted=1 projected=9663676416 budget=12884901888 available=11811160064 held=1073741824 reservation=3221225472 active_term=1073741824 slack=8589934592 runs_measured=13 readings_measured=1 reserved=[active-1:active:1073741824] holding_only=[none] counted_runs=[active-1:1073741824] base_need=none base_budget=none class_reserve=4294967296 priority=other checkout=/repo pool=<tmp>/admission-vr_b97zj/s3/pool start_repo=unknown start_branch=unknown
+    [12 GiB] fm-cpu-pass: pipeline-start admitted: counted=1 projected=9663676416 budget=13958643712 available=12884901888 held=1073741824 reservation=3221225472 active_term=1073741824 slack=8589934592 runs_measured=13 readings_measured=1 reserved=[active-1:active:1073741824] holding_only=[none] counted_runs=[active-1:1073741824] base_need=none base_budget=none class_reserve=4294967296 priority=other checkout=/repo pool=<tmp>/admission-vr_b97zj/s3/pool start_repo=unknown start_branch=unknown
+--- result: pass
+
+=== S4 count fallback: other is capped one slot below the limit; machinery takes the reserved slot ===
+    [other] fm-cpu-pass: pipeline-start waiting: counted=1 limit=1 basis=fallback launched=0 pending=0 starts=1 priority=other class_reserve=1 checkout=/repo pool=<tmp>/admission-vr_b97zj/s4/pool start_repo=unknown start_branch=unknown
+    [machinery] fm-cpu-pass: pipeline-start admitted: counted=1 limit=2 basis=fallback launched=0 pending=0 starts=1 priority=machinery checkout=/repo pool=<tmp>/admission-vr_b97zj/s4/pool start_repo=unknown start_branch=unknown
+--- result: pass
+
+=== S5 adversarial: before activation the base rule admits, but never past the reserve ===
+    [other] fm-cpu-pass: pipeline-start waiting: counted=2 projected=23622320128 budget=30064771072 available=21474836480 held=8589934592 reservation=3221225472 active_term=1073741824 slack=8589934592 runs_measured=13 readings_measured=1 reserved=[a:step-unknown:7516192768,b:step-unknown:7516192768] holding_only=[none] counted_runs=[a:4294967296,b:4294967296] base_need=18253611008 base_budget=27917287424 class_reserve=8589934592 priority=other checkout=/repo pool=<tmp>/admission-vr_b97zj/s5/pool start_repo=unknown start_branch=unknown
+    [machinery] fm-cpu-pass: pipeline-start admitted: counted=2 projected=23622320128 budget=30064771072 available=21474836480 held=8589934592 reservation=3221225472 active_term=1073741824 slack=8589934592 runs_measured=13 readings_measured=1 reserved=[a:step-unknown:7516192768,b:step-unknown:7516192768] holding_only=[none] counted_runs=[a:4294967296,b:4294967296] base_need=18253611008 base_budget=27917287424 priority=machinery checkout=/repo pool=<tmp>/admission-vr_b97zj/s5/pool start_repo=unknown start_branch=unknown
+--- result: pass
+
+SUMMARY (reserve)
+  pass -> S1 slack reserve holds a fresh other start; merge-train, machinery, vernant-build admit in the same state; other admits at the exact boundary
+  pass -> S2 control: with the file absent, and with 0, a fresh other start admits in the same tight state
+  pass -> S3 fixed 4 GiB reserve holds other; an idle host still admits one other start (one-start minimum)
+  pass -> S4 count fallback: other is capped one slot below the limit; machinery takes the reserved slot
+  pass -> S5 adversarial: before activation the base rule admits, but never past the reserve
+GROUP reserve exit=0
+
+=== S7a a secondmate home two bindings below the root reads the root home reserve (4 GiB), not its own (slack = 8 GiB) ===
+    [FM_HOME=childfm] fm-cpu-pass: pipeline-start waiting: counted=1 projected=9663676416 budget=12884901888 available=11811160064 held=1073741824 reservation=3221225472 active_term=1073741824 slack=8589934592 runs_measured=13 readings_measured=1 reserved=[active-1:active:1073741824] holding_only=[none] counted_runs=[active-1:1073741824] base_need=none base_budget=none class_reserve=4294967296 priority=other checkout=/repo pool=<tmp>/admission-7s1vetcg/s7a/pool start_repo=unknown start_branch=unknown
+    [shell fm_firstmate_root_home] exit=0 <case>/rootfm
+--- result: pass
+
+=== S7b a remote-route binding ends the walk at the child home, which then owns the reserve ===
+    [route=remote] fm-cpu-pass: pipeline-start waiting: counted=1 projected=9663676416 budget=12884901888 available=11811160064 held=1073741824 reservation=3221225472 active_term=1073741824 slack=8589934592 runs_measured=13 readings_measured=1 reserved=[active-1:active:1073741824] holding_only=[none] counted_runs=[active-1:1073741824] base_need=none base_budget=none class_reserve=4294967296 priority=other checkout=/repo pool=<tmp>/admission-7s1vetcg/s7b/pool start_repo=unknown start_branch=unknown
+--- result: pass
+
+=== S7c adversarial: a garbage binding, a binding loop, a missing parent and a linked binding each hold every start and name the reserve file ===
+    [garbage] fm-cpu-pass: pipeline-start waiting: unknown: class reserve config <root home>/config/pipeline-class-reserve unreadable: root home unresolved: the parent binding of <tmp>/admission-7s1vetcg/s7c-garbage/fmhome cannot be read; counted=0 priority=machinery (a decision waits until every fact reads) checkout=/repo pool=<tmp>/admission-7s1vetcg/s7c-garbage/pool start_repo=unknown start_branch=unknown
+    [garbage] ...root home unresolved: the parent binding of <case>/fmhome cannot be read; counted=0 priority=machinery (a decision waits until every fact reads) checkout=/repo pool=<case>/pool start_repo=unknown start_branch=unk
+    [garbage shell fm_firstmate_root_home] exit=1
+    [loop] fm-cpu-pass: pipeline-start waiting: unknown: class reserve config <root home>/config/pipeline-class-reserve unreadable: root home unresolved: the parent binding of <tmp>/admission-7s1vetcg/s7c-loop/otherfm loops back to <tmp>/admission-7s1vetcg/s7c-loop/fmhome; counted=0 priority=machinery (a decision waits until every fact reads) checkout=/repo pool=<tmp>/admission-7s1vetcg/s7c-loop/pool start_repo=unknown start_branch=unknown
+    [loop] ...root home unresolved: the parent binding of <case>/otherfm loops back to <case>/fmhome; counted=0 priority=machinery (a decision waits until every fact reads) checkout=/repo pool=<tmp>/admission-7s1vetcg/
+    [loop shell fm_firstmate_root_home] exit=1
+    [missing-parent] fm-cpu-pass: pipeline-start waiting: unknown: class reserve config <root home>/config/pipeline-class-reserve unreadable: root home unresolved: the parent home <tmp>/admission-7s1vetcg/s7c-missing-parent/nowhere of <tmp>/admission-7s1vetcg/s7c-missing-parent/fmhome cannot be reached; counted=0 priority=machinery (a decision waits until every fact reads) checkout=/repo pool=<tmp>/admission-7s1vetcg/s7c-missing-parent/pool start_repo=unknown start_branch=unknown
+    [missing-parent] ...root home unresolved: the parent home <case>/nowhere of <case>/fmhome cannot be reached; counted=0 priority=machinery (a decision waits until every fact reads) checkout=/repo pool=/tmp/tmp.2QF12EDUI
+    [missing-parent shell fm_firstmate_root_home] exit=1
+    [linked-binding] fm-cpu-pass: pipeline-start waiting: unknown: class reserve config <root home>/config/pipeline-class-reserve unreadable: root home unresolved: the parent binding of <tmp>/admission-7s1vetcg/s7c-linked-binding/fmhome cannot be read; counted=0 priority=machinery (a decision waits until every fact reads) checkout=/repo pool=<tmp>/admission-7s1vetcg/s7c-linked-binding/pool start_repo=unknown start_branch=unknown
+    [linked-binding] ...root home unresolved: the parent binding of <case>/fmhome cannot be read; counted=0 priority=machinery (a decision waits until every fact reads) checkout=/repo pool=<case>/pool start_repo=unknown st
+    [linked-binding shell fm_firstmate_root_home] exit=1
+--- result: pass
+
+SUMMARY (walk)
+  pass -> S7a a secondmate home two bindings below the root reads the root home reserve (4 GiB), not its own (slack = 8 GiB)
+  pass -> S7b a remote-route binding ends the walk at the child home, which then owns the reserve
+  pass -> S7c adversarial: a garbage binding, a binding loop, a missing parent and a linked binding each hold every start and name the reserve file
+GROUP walk exit=0
+
+=== S8 adversarial: a FIFO with no writer at the reserve path does not block the start lock; the head start reports it, a second start still reads the queue, and both run once it is removed ===
+    [first, head of the queue] fm-cpu-pass: pipeline-start waiting: unknown: class reserve config <tmp>/admission-qt_pr2y1/s8/fmhome/config/pipeline-class-reserve unreadable: [Errno 22] not a regular file; counted=0 priority=machinery (a decision waits until every fact reads) checkout=/repo pool=<tmp>/admission-qt_pr2y1/s8/pool start_repo=unknown start_branch=unknown
+    [second, behind the first] fm-cpu-pass: pipeline-start waiting: counted=0 priority=other behind a higher-priority or earlier start checkout=/repo pool=<tmp>/admission-qt_pr2y1/s8/pool start_repo=unknown start_branch=unknown
+    both starts reported 2.4 s after launch; neither is stuck on the FIFO
+    [first, FIFO removed] fm-cpu-pass: pipeline-start admitted: counted=0 projected=8589934592 budget=42949672960 available=42949672960 held=0 reservation=3221225472 active_term=1073741824 slack=8589934592 runs_measured=13 readings_measured=1 reserved=[none] holding_only=[none] counted_runs=[none] base_need=none base_budget=none priority=machinery checkout=/repo pool=<tmp>/admission-qt_pr2y1/s8/pool start_repo=unknown start_branch=unknown
+    [second, FIFO removed] fm-cpu-pass: pipeline-start admitted: counted=0 projected=8589934592 budget=42949672960 available=42949672960 held=0 reservation=3221225472 active_term=1073741824 slack=8589934592 runs_measured=13 readings_measured=1 reserved=[none] holding_only=[none] counted_runs=[none] base_need=none base_budget=none priority=other checkout=/repo pool=<tmp>/admission-qt_pr2y1/s8/pool start_repo=unknown start_branch=unknown
+--- result: pass
+
+=== S9 adversarial: every other bad reserve file holds the start and names the file ===
+    [bogus-text] fm-cpu-pass: pipeline-start waiting: unknown: class reserve config <tmp>/admission-qt_pr2y1/s9-bogus-text/fmhome/config/pipeline-class-reserve malformed: invalid value 'bogus' (expected 'slack', '0', or positive GiB); counted=0 priority=machinery (a decision waits until every fact reads) checkout=/repo pool=<tmp>/admission-qt_pr2y1/s9-bogus-text/pool start_repo=unknown start_branch=unknown
+    [bogus-text] ...pipeline-class-reserve malformed: invalid value 'bogus' (expected 'slack', '0', or positive GiB); counted=0 priority=machinery (a decision waits until every fact reads) checkout=/repo pool=/tmp/tmp.2Q
+    [leading-zero] fm-cpu-pass: pipeline-start waiting: unknown: class reserve config <tmp>/admission-qt_pr2y1/s9-leading-zero/fmhome/config/pipeline-class-reserve malformed: invalid value '04' (expected 'slack', '0', or positive GiB); counted=0 priority=machinery (a decision waits until every fact reads) checkout=/repo pool=<tmp>/admission-qt_pr2y1/s9-leading-zero/pool start_repo=unknown start_branch=unknown
+    [leading-zero] ...pipeline-class-reserve malformed: invalid value '04' (expected 'slack', '0', or positive GiB); counted=0 priority=machinery (a decision waits until every fact reads) checkout=/repo pool=/tmp/tmp.2QF12
+    [negative] fm-cpu-pass: pipeline-start waiting: unknown: class reserve config <tmp>/admission-qt_pr2y1/s9-negative/fmhome/config/pipeline-class-reserve malformed: invalid value '-2' (expected 'slack', '0', or positive GiB); counted=0 priority=machinery (a decision waits until every fact reads) checkout=/repo pool=<tmp>/admission-qt_pr2y1/s9-negative/pool start_repo=unknown start_branch=unknown
+    [negative] ...pipeline-class-reserve malformed: invalid value '-2' (expected 'slack', '0', or positive GiB); counted=0 priority=machinery (a decision waits until every fact reads) checkout=/repo pool=/tmp/tmp.2QF12
+    [seven-digits] fm-cpu-pass: pipeline-start waiting: unknown: class reserve config <tmp>/admission-qt_pr2y1/s9-seven-digits/fmhome/config/pipeline-class-reserve malformed: invalid value '1000000' (expected 'slack', '0', or positive GiB); counted=0 priority=machinery (a decision waits until every fact reads) checkout=/repo pool=<tmp>/admission-qt_pr2y1/s9-seven-digits/pool start_repo=unknown start_branch=unknown
+    [seven-digits] ...pipeline-class-reserve malformed: invalid value '1000000' (expected 'slack', '0', or positive GiB); counted=0 priority=machinery (a decision waits until every fact reads) checkout=/repo pool=/tmp/tmp.
+    [two-lines] fm-cpu-pass: pipeline-start waiting: unknown: class reserve config <tmp>/admission-qt_pr2y1/s9-two-lines/fmhome/config/pipeline-class-reserve malformed: invalid value '2\n3' (expected 'slack', '0', or positive GiB); counted=0 priority=machinery (a decision waits until every fact reads) checkout=/repo pool=<tmp>/admission-qt_pr2y1/s9-two-lines/pool start_repo=unknown start_branch=unknown
+    [two-lines] ...pipeline-class-reserve malformed: invalid value '2\n3' (expected 'slack', '0', or positive GiB); counted=0 priority=machinery (a decision waits until every fact reads) checkout=/repo pool=/tmp/tmp.2QF
+    [empty] fm-cpu-pass: pipeline-start waiting: unknown: class reserve config <tmp>/admission-qt_pr2y1/s9-empty/fmhome/config/pipeline-class-reserve malformed: invalid value '' (expected 'slack', '0', or positive GiB); counted=0 priority=machinery (a decision waits until every fact reads) checkout=/repo pool=<tmp>/admission-qt_pr2y1/s9-empty/pool start_repo=unknown start_branch=unknown
+    [empty] ...pipeline-class-reserve malformed: invalid value '' (expected 'slack', '0', or positive GiB); counted=0 priority=machinery (a decision waits until every fact reads) checkout=/repo pool=/tmp/tmp.2QF12ED
+    [oversize] fm-cpu-pass: pipeline-start waiting: unknown: class reserve config <tmp>/admission-qt_pr2y1/s9-oversize/fmhome/config/pipeline-class-reserve unreadable: [Errno 27] longer than 64 bytes; counted=0 priority=machinery (a decision waits until every fact reads) checkout=/repo pool=<tmp>/admission-qt_pr2y1/s9-oversize/pool start_repo=unknown start_branch=unknown
+    [oversize] ...pipeline-class-reserve unreadable: [Errno 27] longer than 64 bytes; counted=0 priority=machinery (a decision waits until every fact reads) checkout=/repo pool=<tmp>/admission-qt_pr2y1/s9
+    [fifo-behind-link] fm-cpu-pass: pipeline-start waiting: unknown: class reserve config <tmp>/admission-qt_pr2y1/s9-fifo-behind-link/fmhome/config/pipeline-class-reserve unreadable: [Errno 22] not a regular file; counted=0 priority=machinery (a decision waits until every fact reads) checkout=/repo pool=<tmp>/admission-qt_pr2y1/s9-fifo-behind-link/pool start_repo=unknown start_branch=unknown
+    [fifo-behind-link] ...pipeline-class-reserve unreadable: [Errno 22] not a regular file; counted=0 priority=machinery (a decision waits until every fact reads) checkout=/repo pool=<tmp>/admission-qt_pr2y1/s9-f
+    [directory] fm-cpu-pass: pipeline-start waiting: unknown: class reserve config <tmp>/admission-qt_pr2y1/s9-directory/fmhome/config/pipeline-class-reserve unreadable: [Errno 22] not a regular file; counted=0 priority=machinery (a decision waits until every fact reads) checkout=/repo pool=<tmp>/admission-qt_pr2y1/s9-directory/pool start_repo=unknown start_branch=unknown
+    [directory] ...pipeline-class-reserve unreadable: [Errno 22] not a regular file; counted=0 priority=machinery (a decision waits until every fact reads) checkout=/repo pool=<tmp>/admission-qt_pr2y1/s9-d
+    [dangling-link] fm-cpu-pass: pipeline-start waiting: unknown: class reserve config <tmp>/admission-qt_pr2y1/s9-dangling-link/fmhome/config/pipeline-class-reserve unreadable: [Errno 2] No such file or directory: '<tmp>/admission-qt_pr2y1/s9-dangling-link/fmhome/config/pipeline-class-reserve'; counted=0 priority=machinery (a decision waits until every fact reads) checkout=/repo pool=<tmp>/admission-qt_pr2y1/s9-dangling-link/pool start_repo=unknown start_branch=unknown
+    [dangling-link] ...pipeline-class-reserve unreadable: [Errno 2] No such file or directory: '<tmp>/admission-qt_pr2y1/s9-dangling-link/fmhome/config/pipeline-class-reserve'; counted=0 priority=machinery (a 
+    [dangling-config-dir] fm-cpu-pass: pipeline-start waiting: unknown: class reserve config <tmp>/admission-qt_pr2y1/s9-dangling-config-dir/fmhome/config/pipeline-class-reserve unreadable: [Errno 2] No such file or directory: '<tmp>/admission-qt_pr2y1/s9-dangling-config-dir/fmhome/config/pipeline-class-reserve'; counted=0 priority=machinery (a decision waits until every fact reads) checkout=/repo pool=<tmp>/admission-qt_pr2y1/s9-dangling-config-dir/pool start_repo=unknown start_branch=unknown
+    [dangling-config-dir] ...pipeline-class-reserve unreadable: [Errno 2] No such file or directory: '<tmp>/admission-qt_pr2y1/s9-dangling-config-dir/fmhome/config/pipeline-class-reserve'; counted=0 priority=machine
+    [mode-000] fm-cpu-pass: pipeline-start waiting: unknown: class reserve config <tmp>/admission-qt_pr2y1/s9-mode-000/fmhome/config/pipeline-class-reserve unreadable: [Errno 13] Permission denied: '<tmp>/admission-qt_pr2y1/s9-mode-000/fmhome/config/pipeline-class-reserve'; counted=0 priority=machinery (a decision waits until every fact reads) checkout=/repo pool=<tmp>/admission-qt_pr2y1/s9-mode-000/pool start_repo=unknown start_branch=unknown
+    [mode-000] ...pipeline-class-reserve unreadable: [Errno 13] Permission denied: '<tmp>/admission-qt_pr2y1/s9-mode-000/fmhome/config/pipeline-class-reserve'; counted=0 priority=machinery (a decision wai
+--- result: pass
+
+=== S10 a link to a regular reserve file is followed and its value (4 GiB) is applied ===
+    [linked file] fm-cpu-pass: pipeline-start waiting: counted=1 projected=9663676416 budget=12884901888 available=11811160064 held=1073741824 reservation=3221225472 active_term=1073741824 slack=8589934592 runs_measured=13 readings_measured=1 reserved=[active-1:active:1073741824] holding_only=[none] counted_runs=[active-1:1073741824] base_need=none base_budget=none class_reserve=4294967296 priority=other checkout=/repo pool=<tmp>/admission-qt_pr2y1/s10/pool start_repo=unknown start_branch=unknown
+    [vernant-build] fm-cpu-pass: pipeline-start admitted: counted=1 projected=9663676416 budget=12884901888 available=11811160064 held=1073741824 reservation=3221225472 active_term=1073741824 slack=8589934592 runs_measured=13 readings_measured=1 reserved=[active-1:active:1073741824] holding_only=[none] counted_runs=[active-1:1073741824] base_need=none base_budget=none priority=vernant-build checkout=/repo pool=<tmp>/admission-qt_pr2y1/s10/pool start_repo=unknown start_branch=unknown
+--- result: pass
+
+SUMMARY (nonregular)
+  pass -> S8 adversarial: a FIFO with no writer at the reserve path does not block the start lock; the head start reports it, a second start still reads the queue, and both run once it is removed
+  pass -> S9 adversarial: every other bad reserve file holds the start and names the file
+  pass -> S10 a link to a regular reserve file is followed and its value (4 GiB) is applied
+GROUP nonregular exit=0

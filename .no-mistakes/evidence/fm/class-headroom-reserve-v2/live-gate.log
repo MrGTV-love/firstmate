@@ -1,0 +1,9 @@
+
+=== S6 a launch-gate CI resumption that arrives later runs ahead of a reserve-held fresh other start and is exempt from the reserve ===
+    [other, queued first] fm-cpu-pass: pipeline-start waiting: counted=2 projected=9663676416 budget=18253594624 available=17179852800 held=1073741824 reservation=3221225472 active_term=1073741824 slack=8589934592 runs_measured=13 readings_measured=1 reserved=[active-1:active:1073741824] holding_only=[ci-resume:ci-waiting:0:unseen] counted_runs=[active-1:1073741824,ci-resume:0] base_need=none base_budget=none class_reserve=8589934592 priority=other checkout=<worktree> pool=<tmp>/admission-hzz9ac6g/s6/pool start_repo=unknown start_branch=unknown
+    [launch-gate, queued later] fm-cpu-pass: launch-gate admitted: counted=2 projected=9663676416 budget=18253594624 available=17179852800 held=1073741824 reservation=3221225472 active_term=1073741824 slack=8589934592 runs_measured=13 readings_measured=1 reserved=[active-1:active:1073741824] holding_only=[ci-resume:waiter:0:unseen] counted_runs=[active-1:1073741824,ci-resume:0] base_need=none base_budget=none priority=other checkout=<worktree> pool=<tmp>/admission-hzz9ac6g/s6/pool start_repo=repo start_branch=unknown hold_bound=0s budget=1800s round_elapsed=unreadable ci_fix_p99=unreadable n=0 held=0 ambiguous=0 admitted_ns=1796186411227405000 published_ns=1796186411338913000 agent_started_ns=1796186411344592000 unlocked_ns=1796186411344595000
+    [launch-gate stderr] fm-cpu-pass: launch-gate run=ci-resume branch=None step=ci:running counted=yes agent_pid=None attempt=38991:1796186411212840000
+--- result: pass
+
+SUMMARY (gate)
+  pass -> S6 a launch-gate CI resumption that arrives later runs ahead of a reserve-held fresh other start and is exempt from the reserve

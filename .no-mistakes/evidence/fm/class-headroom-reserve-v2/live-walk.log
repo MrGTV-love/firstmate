@@ -1,0 +1,29 @@
+
+=== S7a a secondmate home two bindings below the root reads the root home reserve (4 GiB), not its own (slack = 8 GiB) ===
+    [FM_HOME=childfm] fm-cpu-pass: pipeline-start waiting: counted=1 projected=9663676416 budget=12884901888 available=11811160064 held=1073741824 reservation=3221225472 active_term=1073741824 slack=8589934592 runs_measured=13 readings_measured=1 reserved=[active-1:active:1073741824] holding_only=[none] counted_runs=[active-1:1073741824] base_need=none base_budget=none class_reserve=4294967296 priority=other checkout=<worktree> pool=<tmp>/admission-fkbrrojm/s7a/pool start_repo=unknown start_branch=unknown
+    [shell fm_firstmate_root_home] exit=0 <case>/rootfm
+--- result: pass
+
+=== S7b a remote-route binding ends the walk at the child home, which then owns the reserve ===
+    [route=remote] fm-cpu-pass: pipeline-start waiting: counted=1 projected=9663676416 budget=12884901888 available=11811160064 held=1073741824 reservation=3221225472 active_term=1073741824 slack=8589934592 runs_measured=13 readings_measured=1 reserved=[active-1:active:1073741824] holding_only=[none] counted_runs=[active-1:1073741824] base_need=none base_budget=none class_reserve=4294967296 priority=other checkout=<worktree> pool=<tmp>/admission-fkbrrojm/s7b/pool start_repo=unknown start_branch=unknown
+--- result: pass
+
+=== S7c adversarial: a garbage binding, a binding loop, a missing parent and a linked binding each hold every start and name the reserve file ===
+    [garbage] fm-cpu-pass: pipeline-start waiting: unknown: class reserve config <root home>/config/pipeline-class-reserve unreadable: root home unresolved: the parent binding of <tmp>/admission-fkbrrojm/s7c-garbage/fmhome cannot be read; counted=0 priority=machinery (a decision waits until every fact reads) checkout=<worktree> pool=<tmp>/admission-fkbrrojm/s7c-garbage/pool start_repo=unknown start_branch=unknown
+    [garbage] ...root home unresolved: the parent binding of <case>/fmhome cannot be read; counted=0 priority=machinery (a decision waits until every fact reads) checkout=<worktree> 
+    [garbage shell fm_firstmate_root_home] exit=1
+    [loop] fm-cpu-pass: pipeline-start waiting: unknown: class reserve config <root home>/config/pipeline-class-reserve unreadable: root home unresolved: the parent binding of <tmp>/admission-fkbrrojm/s7c-loop/otherfm loops back to <tmp>/admission-fkbrrojm/s7c-loop/fmhome; counted=0 priority=machinery (a decision waits until every fact reads) checkout=<worktree> pool=<tmp>/admission-fkbrrojm/s7c-loop/pool start_repo=unknown start_branch=unknown
+    [loop] ...root home unresolved: the parent binding of <case>/otherfm loops back to <case>/fmhome; counted=0 priority=machinery (a decision waits until every fact reads) checkout=<worktree>
+    [loop shell fm_firstmate_root_home] exit=1
+    [missing-parent] fm-cpu-pass: pipeline-start waiting: unknown: class reserve config <root home>/config/pipeline-class-reserve unreadable: root home unresolved: the parent home <tmp>/admission-fkbrrojm/s7c-missing-parent/nowhere of <tmp>/admission-fkbrrojm/s7c-missing-parent/fmhome cannot be reached; counted=0 priority=machinery (a decision waits until every fact reads) checkout=<worktree> pool=<tmp>/admission-fkbrrojm/s7c-missing-parent/pool start_repo=unknown start_branch=unknown
+    [missing-parent] ...root home unresolved: the parent home <case>/nowhere of <case>/fmhome cannot be reached; counted=0 priority=machinery (a decision waits until every fact reads) checkout=/User
+    [missing-parent shell fm_firstmate_root_home] exit=1
+    [linked-binding] fm-cpu-pass: pipeline-start waiting: unknown: class reserve config <root home>/config/pipeline-class-reserve unreadable: root home unresolved: the parent binding of <tmp>/admission-fkbrrojm/s7c-linked-binding/fmhome cannot be read; counted=0 priority=machinery (a decision waits until every fact reads) checkout=<worktree> pool=<tmp>/admission-fkbrrojm/s7c-linked-binding/pool start_repo=unknown start_branch=unknown
+    [linked-binding] ...root home unresolved: the parent binding of <case>/fmhome cannot be read; counted=0 priority=machinery (a decision waits until every fact reads) checkout=<worktree>
+    [linked-binding shell fm_firstmate_root_home] exit=1
+--- result: pass
+
+SUMMARY (walk)
+  pass -> S7a a secondmate home two bindings below the root reads the root home reserve (4 GiB), not its own (slack = 8 GiB)
+  pass -> S7b a remote-route binding ends the walk at the child home, which then owns the reserve
+  pass -> S7c adversarial: a garbage binding, a binding loop, a missing parent and a linked binding each hold every start and name the reserve file

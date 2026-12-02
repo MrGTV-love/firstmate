@@ -1,0 +1,41 @@
+CONTROL: a throwaway copy of the tree with the launch-gate sort key removed from first_pipeline_waiter (arrival order only).
+
+=== S6 a launch-gate CI resumption that arrives later runs ahead of a reserve-held fresh other start and is exempt from the reserve ===
+    [other, queued first] fm-cpu-pass: pipeline-start waiting: counted=2 projected=9663676416 budget=18253594624 available=17179852800 held=1073741824 reservation=3221225472 active_term=1073741824 slack=8589934592 runs_measured=13 readings_measured=1 reserved=[active-1:active:1073741824] holding_only=[ci-resume:ci-waiting:0:unseen] counted_runs=[active-1:1073741824,ci-resume:0] base_need=none base_budget=none class_reserve=8589934592 priority=other checkout=<mutated-copy> pool=<tmp>/admission-9c4bozvi/s6/pool start_repo=unknown start_branch=unknown
+Traceback (most recent call last):
+  File "<evidence>, line 85, in wrap
+    body()
+    ~~~~^^
+  File "<evidence>, line 196, in _
+    finish(launch_in(cli + ['launch-gate', '--', 'touch', str(folder / 'gate.m')], env, folder / 'gate', wt))
+    ~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<mutated-copy>/tests/fm_cpu_pass_fixture.py", line 556, in finish
+    assert actual == code, (actual, code, records)
+           ^^^^^^^^^^^^^^
+AssertionError: (75, 0, [{'command': ['bash', '<mutated-copy>/bin/fm-cpu-pass.sh', 'pipeline-start', '--priority', 'other', '--', 'touch', '<tmp>/admission-9c4bozvi/s6/other.m'], 'stdout': '<tmp>/admission-9c4bozvi/s6/other.stdout', 'stderr': '<tmp>/admission-9c4bozvi/s6/other.stderr'}, {'command': ['bash', '<mutated-copy>/bin/fm-cpu-pass.sh', 'launch-gate', '--', 'touch', '<tmp>/admission-9c4bozvi/s6/gate.m'], 'stdout': '<tmp>/admission-9c4bozvi/s6/gate.stdout', 'stderr': '<tmp>/admission-9c4bozvi/s6/gate.stderr'}])
+--- result: FAIL: AssertionError: (75, 0, [{'command': ['bash', '<mutated-copy>/bin/fm-cpu-pass.sh', 'pipeline-start', '--priority', 'other', '--', 'touch', '<tmp>/admission-9c4bozvi/s6/other.m'], 'stdout': '<tmp>/admission-9c4bozvi/s6/other.stdout', 'stderr': '<tmp>/admission-9c4bozvi/s6/other.stderr'}, {'command': ['bash', '<mutated-copy>/bin/fm-cpu-pass.sh', 'launch-gate', '--', 'touch', '<tmp>/admission-9c4bozvi/s6/gate.m'], 'stdout': '/private/tmp/fm-reserv
+
+SUMMARY (gate)
+  FAIL -> S6 a launch-gate CI resumption that arrives later runs ahead of a reserve-held fresh other start and is exempt from the reserve
+GROUP gate (macOS, mutated copy) exit=1
+
+--- Linux, same mutated copy ---
+
+=== S6-linux without macOS kernel process facts, a later launch-gate CI resumption is still decided ahead of the reserve-held fresh other start (it reaches its documented exit 75 refusal; the other start keeps waiting) ===
+    [other, queued first] fm-cpu-pass: pipeline-start waiting: counted=2 projected=9663676416 budget=18253594624 available=17179852800 held=1073741824 reservation=3221225472 active_term=1073741824 slack=8589934592 runs_measured=13 readings_measured=1 reserved=[active-1:active:1073741824] holding_only=[ci-resume:ci-waiting:0:unseen] counted_runs=[active-1:1073741824,ci-resume:0] base_need=none base_budget=none class_reserve=8589934592 priority=other checkout=/repo pool=<tmp>/admission-opipiaue/s6l/pool start_repo=unknown start_branch=unknown
+    [launch-gate, queued later] exit=75
+    [launch-gate stderr] fm-cpu-pass: launch-gate refused: hold bound reached: run ci-resume; hold_bound=0s budget=unreadable round_elapsed=unreadable ci_fix_p99=unreadable n=0 held=0 ambiguous=0; held 0s; last reading: counted=2 priority=other behind a higher-priority or earlier start; next action: this fix attempt ends and the run keeps its CI step; the daemon retries while auto_fix.ci allows, then parks the CI findings as an ask-user decision; answer it once capacity has returned
+    [launch-gate stderr] fm-cpu-pass: launch-gate run=ci-resume branch=None step=ci:running counted=yes agent_pid=None attempt=27:1796186429297852553
+Traceback (most recent call last):
+  File "/drv/drive_class_reserve.py", line 85, in wrap
+    body()
+    ~~~~^^
+  File "/drv/drive_class_reserve.py", line 233, in _
+    assert 'launch-gate refused: process facts unreadable' in text(folder, 'gate'), 'the gate was not admitted first'
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: the gate was not admitted first
+--- result: FAIL: AssertionError: the gate was not admitted first
+
+SUMMARY (gate_linux)
+  FAIL -> S6-linux without macOS kernel process facts, a later launch-gate CI resumption is still decided ahead of the reserve-held fresh other start (it reaches its documented exit 75 refusal; the other start keeps waiting)
+GROUP gate_linux exit=1

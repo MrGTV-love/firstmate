@@ -1,0 +1,11 @@
+
+=== S6-linux without macOS kernel process facts, a later launch-gate CI resumption is still decided ahead of the reserve-held fresh other start (it reaches its documented exit 75 refusal; the other start keeps waiting) ===
+    [other, queued first] fm-cpu-pass: pipeline-start waiting: counted=2 projected=9663676416 budget=18253594624 available=17179852800 held=1073741824 reservation=3221225472 active_term=1073741824 slack=8589934592 runs_measured=13 readings_measured=1 reserved=[active-1:active:1073741824] holding_only=[ci-resume:ci-waiting:0:unseen] counted_runs=[active-1:1073741824,ci-resume:0] base_need=none base_budget=none class_reserve=8589934592 priority=other checkout=/repo pool=<tmp>/admission-1k5v1cav/s6l/pool start_repo=unknown start_branch=unknown
+    [launch-gate, queued later] exit=75
+    [launch-gate stderr] fm-cpu-pass: launch-gate refused: process facts unreadable: run ci-resume; the attempt cannot be recorded before its agent runs: no kernel process identity and coalition facts on linux; next action: restore read access to the kernel process table; the next launch enters the gate again
+    [launch-gate stderr] fm-cpu-pass: launch-gate run=ci-resume branch=None step=ci:running counted=yes agent_pid=None attempt=28:1796186425270520093
+--- result: pass
+
+SUMMARY (gate_linux)
+  pass -> S6-linux without macOS kernel process facts, a later launch-gate CI resumption is still decided ahead of the reserve-held fresh other start (it reaches its documented exit 75 refusal; the other start keeps waiting)
+GROUP gate_linux exit=0
